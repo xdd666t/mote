@@ -1,0 +1,9 @@
+packages:
+  - "packages/core/*"
+  - "packages/app/*"
+  - "packages/domain"
+  - "packages/feature/*"
+  - "packages/desktop-app"
+
+allowBuilds:
+  esbuild: true

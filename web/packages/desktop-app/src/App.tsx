@@ -1,0 +1,95 @@
+import React, { useEffect, useMemo } from "react";
+import { SmartDialogProvider } from "fe-smart-dialog/react";
+import { AppEnvironmentProvider, BackendClient, useAppEnvironment } from "@mote/app-desktop-ipc";
+import { ShellPage, type RouteRendererMap } from "@mote/app-shell";
+import { MoteThemeProvider, MoteToast, useMoteTheme } from "@mote/core-design-system";
+import { MainRouteIds } from "@mote/core-navigation";
+import { OperationTraceKeys, OperationTraceManager } from "@mote/core-persistence";
+import { normalizeSettingsSnapshot } from "@mote/domain";
+import { AIHubPage } from "@mote/feature-aihub-ui";
+import { EnginesPage } from "@mote/feature-engines-ui";
+import { SettingsPage } from "@mote/feature-settings-ui";
+
+const ThemeSynchronizer: React.FC<{ readonly children: React.ReactNode }> = ({ children }) => {
+  const env = useAppEnvironment();
+  const theme = useMoteTheme();
+
+  useEffect(() => {
+    let cancelled = false;
+    void env.backend
+      .call("settings.snapshot", {})
+      .then((raw) => {
+        if (cancelled) return;
+        const norm = normalizeSettingsSnapshot(raw);
+        theme.applyAppearance(norm.settings.appearance);
+      })
+      .catch(() => {});
+
+    const unsub = env.backend.subscribe("settings.updated", (payload) => {
+      const norm = normalizeSettingsSnapshot(payload);
+      theme.applyAppearance(norm.settings.appearance);
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [env, theme]);
+
+  return <>{children}</>;
+};
+
+export const App: React.FC = () => {
+  const env = useMemo(() => {
+    const backend = new BackendClient();
+    const traceManager = new OperationTraceManager({ backend });
+    return { backend, traceManager };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      env.backend.close();
+    };
+  }, [env]);
+
+  const initialAppearance = useMemo(() => {
+    const mode = env.traceManager.get(OperationTraceKeys.settingsThemeMode);
+    const accent = env.traceManager.get(OperationTraceKeys.settingsAccentColor);
+    const fontSizeRaw = Number(env.traceManager.get(OperationTraceKeys.settingsFontSize));
+    const uiScaleRaw = Number(env.traceManager.get(OperationTraceKeys.settingsUIScale));
+    return {
+      themeMode: (mode === "light" || mode === "dark" ? mode : "system") as "system" | "light" | "dark",
+      accentColor: accent.startsWith("#") ? accent : "#2563EB",
+      fontSize: (fontSizeRaw === 16 || fontSizeRaw === 18 ? fontSizeRaw : 14) as 14 | 16 | 18,
+      uiScale: Number.isFinite(uiScaleRaw) && uiScaleRaw >= 85 && uiScaleRaw <= 130 ? uiScaleRaw : 100,
+    };
+  }, [env]);
+
+  const routeRenderers = useMemo<RouteRendererMap>(
+    () => ({
+      [MainRouteIds.aihub]: () => <AIHubPage />,
+      [MainRouteIds.engines]: () => <EnginesPage />,
+      [MainRouteIds.settings]: () => <SettingsPage />,
+    }),
+    [],
+  );
+
+  return (
+    <AppEnvironmentProvider value={env}>
+      <MoteThemeProvider
+        initialThemeMode={initialAppearance.themeMode}
+        initialAccentColor={initialAppearance.accentColor}
+        initialFontSize={initialAppearance.fontSize}
+        initialUIScale={initialAppearance.uiScale}
+      >
+        <ThemeSynchronizer>
+          <SmartDialogProvider
+            autoTrackHistory={false}
+            toastBuilder={(message) => <MoteToast message={message} />}
+          >
+            <ShellPage routeRenderers={routeRenderers} />
+          </SmartDialogProvider>
+        </ThemeSynchronizer>
+      </MoteThemeProvider>
+    </AppEnvironmentProvider>
+  );
+};

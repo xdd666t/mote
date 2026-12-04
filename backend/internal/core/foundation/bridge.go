@@ -1,0 +1,134 @@
+package foundation
+
+import (
+	"errors"
+	"sync"
+)
+
+// FileFilter 定义原生文件选择/保存对话框扩展名过滤条件。
+type FileFilter struct {
+	Name       string   `json:"name"`
+	Extensions []string `json:"extensions"`
+}
+
+// NativeDesktopBridge 抽象桌面宿主（如 egoist/mygo）的系统对话框、外壳与开机自启能力。
+// core 与 feature 层只依赖该接口，严禁直接导入 GUI 宿主包。
+type NativeDesktopBridge interface {
+	IsReady() bool
+	PickDirectories(title string, defaultDir string, multiple bool) ([]string, error)
+	PickFiles(title string, defaultDir string, multiple bool, filters []FileFilter) ([]string, error)
+	SaveFileDialog(title string, defaultPath string, filters []FileFilter) (string, error)
+	OpenPath(path string) error
+	ShowItemInFolder(path string)
+	OpenExternal(rawURL string) error
+	WriteClipboardText(text string)
+	ReadClipboardText() string
+	OpenAtLogin() bool
+	SetOpenAtLogin(enabled bool) error
+}
+
+var (
+	bridgeMu     sync.RWMutex
+	nativeBridge NativeDesktopBridge
+	errNoBridge  = errors.New("原生桌面桥接尚未就绪")
+)
+
+func RegisterNativeDesktopBridge(b NativeDesktopBridge) {
+	bridgeMu.Lock()
+	nativeBridge = b
+	bridgeMu.Unlock()
+}
+
+func currentBridge() NativeDesktopBridge {
+	bridgeMu.RLock()
+	b := nativeBridge
+	bridgeMu.RUnlock()
+	return b
+}
+
+func IsDesktopNativeReady() bool {
+	b := currentBridge()
+	return b != nil && b.IsReady()
+}
+
+func PickDirectories(title, defaultDir string, multiple bool) ([]string, error) {
+	b := currentBridge()
+	if b == nil || !b.IsReady() {
+		return nil, errNoBridge
+	}
+	return b.PickDirectories(title, defaultDir, multiple)
+}
+
+func PickFiles(title, defaultDir string, multiple bool, filters []FileFilter) ([]string, error) {
+	b := currentBridge()
+	if b == nil || !b.IsReady() {
+		return nil, errNoBridge
+	}
+	return b.PickFiles(title, defaultDir, multiple, filters)
+}
+
+func SaveFileDialog(title, defaultPath string, filters []FileFilter) (string, error) {
+	b := currentBridge()
+	if b == nil || !b.IsReady() {
+		return "", errNoBridge
+	}
+	return b.SaveFileDialog(title, defaultPath, filters)
+}
+
+func OpenPath(path string) error {
+	b := currentBridge()
+	if b == nil || !b.IsReady() {
+		return errNoBridge
+	}
+	return b.OpenPath(path)
+}
+
+func ShowItemInFolder(path string) error {
+	b := currentBridge()
+	if b == nil || !b.IsReady() {
+		return errNoBridge
+	}
+	b.ShowItemInFolder(path)
+	return nil
+}
+
+func OpenExternalURL(rawURL string) error {
+	b := currentBridge()
+	if b == nil || !b.IsReady() {
+		return errNoBridge
+	}
+	return b.OpenExternal(rawURL)
+}
+
+func WriteClipboardText(text string) error {
+	b := currentBridge()
+	if b == nil || !b.IsReady() {
+		return errNoBridge
+	}
+	b.WriteClipboardText(text)
+	return nil
+}
+
+func ReadClipboardText() string {
+	b := currentBridge()
+	if b == nil || !b.IsReady() {
+		return ""
+	}
+	return b.ReadClipboardText()
+}
+
+func OpenAtLogin() bool {
+	b := currentBridge()
+	if b == nil || !b.IsReady() {
+		return false
+	}
+	return b.OpenAtLogin()
+}
+
+func SetOpenAtLogin(enabled bool) error {
+	b := currentBridge()
+	if b == nil || !b.IsReady() {
+		return errNoBridge
+	}
+	return b.SetOpenAtLogin(enabled)
+}
