@@ -2,7 +2,7 @@
 
 export const DefaultOperationTraceValues = {
   "shell.active_route": "hub",
-  "shell.sidebar_collapsed": "false",
+  "shell.sidebar_collapsed": "true",
   "shell.sidebar_width": "196",
   "settings.theme_mode": "system",
   "settings.accent_color": "#2563EB",
