@@ -20,7 +20,7 @@ const WASM_EXCLUDE_DEPS = [
 
 export default defineConfig({
   plugins: [react()],
-  assetsInclude: ["**/*.wasm"],
+  assetsInclude: ["**/*.wasm", "**/*.bcmap"],
   worker: {
     format: "iife",
     rollupOptions: {
@@ -58,6 +58,21 @@ export default defineConfig({
           if (id.includes("node_modules/pinyin-pro")) return "vendor-pinyin";
           if (id.includes("node_modules/react") || id.includes("node_modules/scheduler")) return "vendor-react";
           if (id.includes("node_modules/lucide-react") || id.includes("node_modules/@dnd-kit")) return "vendor-ui";
+          if (id.includes("node_modules/pdfjs-dist")) return "vendor-pdfjs";
+          if (id.includes("node_modules/@cantoo/pdf-lib")) return "vendor-pdf-lib";
+          if (id.includes("node_modules/@neslinesli93/qpdf-wasm")) return "vendor-qpdf";
+          if (id.includes("node_modules/exceljs") || id.includes("node_modules/papaparse")) return "vendor-excel";
+          if (
+            id.includes("node_modules/docx-preview") ||
+            id.includes("node_modules/docx/") ||
+            id.includes("node_modules/mammoth") ||
+            id.includes("node_modules/marked") ||
+            id.includes("node_modules/turndown")
+          ) {
+            return "vendor-word";
+          }
+          if (id.includes("node_modules/pptxgenjs")) return "vendor-ppt";
+          if (id.includes("node_modules/fflate")) return "vendor-archive";
           return undefined;
         },
       },

@@ -219,3 +219,74 @@ func (s *Store) GetDocument(ctx context.Context, namespace, key string) (string,
 	}
 	return payload, true, nil
 }
+
+// DeleteDocument 原子删除指定命名空间键。
+func (s *Store) DeleteDocument(ctx context.Context, namespace, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return fmt.Errorf("数据库已关闭")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err = tx.ExecContext(ctx, `DELETE FROM kv_documents WHERE namespace = ? AND key = ?`, namespace, key); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DocumentEntry 表示 kv_documents 中的单条 JSON 记录。
+type DocumentEntry struct {
+	Key       string `json:"key"`
+	Payload   string `json:"payload"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+// ListDocuments 按命名空间与可选键前缀列出轻量 JSON 文档。
+func (s *Store) ListDocuments(ctx context.Context, namespace, keyPrefix string) ([]DocumentEntry, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.db == nil {
+		return nil, fmt.Errorf("数据库已关闭")
+	}
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if keyPrefix == "" {
+		rows, err = s.db.QueryContext(ctx, `SELECT key, payload, updated_at FROM kv_documents WHERE namespace = ? ORDER BY key ASC`, namespace)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `SELECT key, payload, updated_at FROM kv_documents WHERE namespace = ? AND key LIKE ? ESCAPE '\' ORDER BY key ASC`, namespace, escapeLikePrefix(keyPrefix)+"%")
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]DocumentEntry, 0, 16)
+	for rows.Next() {
+		var item DocumentEntry
+		if scanErr := rows.Scan(&item.Key, &item.Payload, &item.UpdatedAt); scanErr != nil {
+			return nil, scanErr
+		}
+		out = append(out, item)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func escapeLikePrefix(s string) string {
+	var b []byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '%' || c == '_' || c == '\\' {
+			b = append(b, '\\')
+		}
+		b = append(b, c)
+	}
+	return string(b)
+}

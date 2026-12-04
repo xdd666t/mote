@@ -240,23 +240,31 @@ export const ShellPage: React.FC<{
           className="flex h-screen w-screen flex-col overflow-hidden select-none"
           style={{ backgroundColor: "var(--mote-app-bg)", color: "var(--mote-text-primary)" }}
           onDragEnter={(e) => {
-            if (!e.dataTransfer?.types?.includes("Files")) return;
+            if (e.defaultPrevented || !e.dataTransfer?.types?.includes("Files")) return;
+            if ((e.target as HTMLElement | null)?.closest?.('[data-mote-local-drop-zone="true"]')) return;
             e.preventDefault();
             dragDepthRef.current += 1;
             state.setDragActive(true);
           }}
           onDragOver={(e) => {
-            if (!e.dataTransfer?.types?.includes("Files")) return;
+            if (e.defaultPrevented || !e.dataTransfer?.types?.includes("Files")) return;
+            if ((e.target as HTMLElement | null)?.closest?.('[data-mote-local-drop-zone="true"]')) return;
             e.preventDefault();
           }}
           onDragLeave={(e) => {
-            if (!e.dataTransfer?.types?.includes("Files")) return;
+            if (e.defaultPrevented || !e.dataTransfer?.types?.includes("Files")) return;
+            if ((e.target as HTMLElement | null)?.closest?.('[data-mote-local-drop-zone="true"]')) return;
             e.preventDefault();
             dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
             if (dragDepthRef.current === 0) state.setDragActive(false);
           }}
           onDrop={(e) => {
-            if (!e.dataTransfer?.files?.length) return;
+            if (e.defaultPrevented || !e.dataTransfer?.files?.length) return;
+            if ((e.target as HTMLElement | null)?.closest?.('[data-mote-local-drop-zone="true"]')) {
+              dragDepthRef.current = 0;
+              state.setDragActive(false);
+              return;
+            }
             e.preventDefault();
             dragDepthRef.current = 0;
             void vm.stageBrowserFiles(e.dataTransfer.files, true);
@@ -477,6 +485,14 @@ export const ShellPage: React.FC<{
             open={state.commandPaletteOpen}
             onClose={() => state.setCommandPaletteOpen(false)}
             onNavigate={(r) => vm.navigate(r)}
+            onNavigateDocSubTool={(toolId) =>
+              vm.relayToWorkshop({
+                targetRoute: MainRouteIds.doc,
+                subTab: toolId,
+                files: [],
+                sourceLabel: "命令面板",
+              })
+            }
             onOpenJobs={() => state.setJobDrawerOpen(true)}
           />
           <JobQueueDrawer

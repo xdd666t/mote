@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +21,15 @@ import (
 
 	"mote/backend/internal/core/persistence"
 )
+
+func init() {
+	// 确保 Windows 下静态服务返回标准 WebAssembly / ES Module Worker / CMap / 字体 MIME 类型。
+	_ = mime.AddExtensionType(".mjs", "text/javascript; charset=utf-8")
+	_ = mime.AddExtensionType(".wasm", "application/wasm")
+	_ = mime.AddExtensionType(".bcmap", "application/octet-stream")
+	_ = mime.AddExtensionType(".ttf", "font/ttf")
+	_ = mime.AddExtensionType(".pfb", "application/octet-stream")
+}
 
 const (
 	endpointFileName  = "mote-ipc.endpoint.json"
@@ -82,6 +92,7 @@ type Server struct {
 	cfg          ServerConfig
 	mu           sync.RWMutex
 	handlers     map[string]HandlerFunc
+	extraRoutes  map[string]http.HandlerFunc
 	fileRegistry *LocalFileRegistry
 	subMu        sync.Mutex
 	subscribers  map[uint64]chan BroadcastEvent
@@ -108,6 +119,7 @@ func NewServer(cfg ServerConfig) *Server {
 	return &Server{
 		cfg:          cfg,
 		handlers:     make(map[string]HandlerFunc),
+		extraRoutes:  make(map[string]http.HandlerFunc),
 		fileRegistry: NewLocalFileRegistry(stageDir),
 		subscribers:  make(map[uint64]chan BroadcastEvent),
 		endpointPath: filepath.Join(cfg.DataDir, endpointFileName),
@@ -119,6 +131,18 @@ func (s *Server) Register(method string, fn HandlerFunc) {
 	s.mu.Lock()
 	s.handlers[method] = fn
 	s.mu.Unlock()
+}
+
+// RegisterHTTPHandler 在 Start 前挂载额外的受控本地 HTTP 端点（用于二进制流式接口，避免 Base64 膨胀）。
+func (s *Server) RegisterHTTPHandler(pattern string, fn http.HandlerFunc) {
+	s.mu.Lock()
+	s.extraRoutes[pattern] = fn
+	s.mu.Unlock()
+}
+
+// CheckAuth 供外部挂载的二进制端点复用统一本地会话令牌鉴权逻辑。
+func (s *Server) CheckAuth(r *http.Request) bool {
+	return s.checkAuth(r)
 }
 
 func (s *Server) RegisteredMethods() []string {
@@ -206,6 +230,11 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/events", s.handleSSE)
 	mux.HandleFunc("/api/local-file/", s.handleLocalFile)
 	mux.HandleFunc("/api/stage-file", s.handleStageFile)
+	s.mu.RLock()
+	for pattern, fn := range s.extraRoutes {
+		mux.HandleFunc(pattern, fn)
+	}
+	s.mu.RUnlock()
 	if s.cfg.StaticFS != nil {
 		fileServer := http.FileServer(http.FS(s.cfg.StaticFS))
 		mux.Handle("/", fileServer)
@@ -262,7 +291,8 @@ func (s *Server) withLocalCORS(next http.Handler) http.Handler {
 		origin := strings.TrimSpace(r.Header.Get("Origin"))
 		if isTrustedLoopbackOrigin(origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Mote-Token, X-File-Name")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Mote-Token, X-File-Name, X-Vision-Target-Path, X-Vision-Dir, X-Vision-File-Name")
+			w.Header().Set("Access-Control-Expose-Headers", "X-Mote-Ext, X-Mote-Width, X-Mote-Height, X-Mote-Degraded-To-Thumb")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
 		}
 		if r.Method == http.MethodOptions {

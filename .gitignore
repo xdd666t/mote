@@ -4,6 +4,8 @@ backend/mote-desktop.exe
 backend/mote-desktop
 backend/cmd/mote-desktop/*.syso
 web/dist/
+web/public/cmaps/
+web/public/standard_fonts/
 web/node_modules/
 web/packages/**/node_modules/
 web/packages/**/dist/

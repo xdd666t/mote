@@ -46,6 +46,20 @@ function parseHexRgb(hex: string): [number, number, number] {
   return [Number.isNaN(r) ? 37 : r, Number.isNaN(g) ? 99 : g, Number.isNaN(b) ? 235 : b];
 }
 
+function rgbTriplet(hex: string): string {
+  const [r, g, b] = parseHexRgb(hex);
+  return `${r} ${g} ${b}`;
+}
+
+function mixRgbTriplet(hex: string, baseHex: string, ratio: number): string {
+  const [r1, g1, b1] = parseHexRgb(hex);
+  const [r2, g2, b2] = parseHexRgb(baseHex);
+  const r = Math.round(r1 * ratio + r2 * (1 - ratio));
+  const g = Math.round(g1 * ratio + g2 * (1 - ratio));
+  const b = Math.round(b1 * ratio + b2 * (1 - ratio));
+  return `${r} ${g} ${b}`;
+}
+
 function relativeLuminance(r: number, g: number, b: number): number {
   const toLinear = (c: number) => {
     const s = c / 255;
@@ -111,13 +125,28 @@ export const MoteThemeProvider: React.FC<{
     if (typeof document === "undefined") return;
     const root = document.documentElement;
     root.dataset.theme = resolvedDark ? "dark" : "light";
+    root.classList.toggle("dark", resolvedDark);
+    const hoverHex = adjustHexBrightness(accentColor, resolvedDark ? 1.12 : 0.88);
+    const onAccentHex = computeOnAccentColor(accentColor);
     root.style.setProperty("--mote-accent", accentColor);
-    root.style.setProperty("--mote-accent-hover", adjustHexBrightness(accentColor, resolvedDark ? 1.12 : 0.88));
+    root.style.setProperty("--mote-accent-hover", hoverHex);
     root.style.setProperty("--mote-accent-soft", hexWithAlpha(accentColor, resolvedDark ? 0.2 : 0.1));
     root.style.setProperty("--mote-accent-soft-strong", hexWithAlpha(accentColor, resolvedDark ? 0.3 : 0.16));
     root.style.setProperty("--mote-accent-ring", hexWithAlpha(accentColor, resolvedDark ? 0.44 : 0.28));
-    root.style.setProperty("--mote-on-accent", computeOnAccentColor(accentColor));
+    root.style.setProperty("--mote-on-accent", onAccentHex);
     root.style.setProperty("--mote-font-size-base", `${fontSize}px`);
+    // 同步 RGB 通道语义变量，使文档与 Office 深度工坊 100% 跟随 Mote 单骨架与 360° 色轮
+    root.style.setProperty("--color-accent", rgbTriplet(accentColor));
+    root.style.setProperty("--color-accent-hover", rgbTriplet(hoverHex));
+    root.style.setProperty("--color-accent-contrast", rgbTriplet(onAccentHex));
+    root.style.setProperty(
+      "--color-accent-soft",
+      mixRgbTriplet(accentColor, resolvedDark ? "#181e2b" : "#ffffff", resolvedDark ? 0.24 : 0.13),
+    );
+    root.style.setProperty(
+      "--color-accent-ink",
+      resolvedDark ? mixRgbTriplet(accentColor, "#ffffff", 0.56) : mixRgbTriplet(accentColor, "#0f172a", 0.82),
+    );
     // 严格通过根字号 rem 缩放界面，严禁 :root { zoom }
     const scaledRem = (16 * Math.max(85, Math.min(130, uiScale))) / 100;
     root.style.fontSize = `${scaledRem}px`;

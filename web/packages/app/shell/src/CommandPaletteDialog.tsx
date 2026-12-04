@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { pinyin } from "pinyin-pro";
 import { ArrowRight, Cpu, Layers, Search, Sparkles } from "lucide-react";
-import { MoteRoutes, type MainRouteId } from "@mote/core-navigation";
+import { DocSubTools, MainRouteIds, MoteRoutes, type MainRouteId } from "@mote/core-navigation";
 import { MoteBadge } from "@mote/core-design-system";
 
 interface PaletteItem {
@@ -24,8 +24,9 @@ export const CommandPaletteDialog: React.FC<{
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onNavigate: (route: MainRouteId) => void;
+  readonly onNavigateDocSubTool?: (toolId: string) => void;
   readonly onOpenJobs: () => void;
-}> = ({ open, onClose, onNavigate, onOpenJobs }) => {
+}> = ({ open, onClose, onNavigate, onNavigateDocSubTool, onOpenJobs }) => {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -43,8 +44,22 @@ export const CommandPaletteDialog: React.FC<{
       },
     }));
 
+    const docSubItems: PaletteItem[] = DocSubTools.map((tool) => ({
+      id: `doc-tool:${tool.id}`,
+      label: tool.name,
+      description: tool.description,
+      category: `文档 · ${tool.category}`,
+      searchable: buildSearchableText(`${tool.name} ${tool.shortName}`, tool.description, tool.keywords),
+      run: () => {
+        if (onNavigateDocSubTool) onNavigateDocSubTool(tool.id);
+        else onNavigate(MainRouteIds.doc);
+        onClose();
+      },
+    }));
+
     return [
       ...routeItems,
+      ...docSubItems,
       {
         id: "action:open-jobs",
         label: "打开后台任务队列",
@@ -57,7 +72,7 @@ export const CommandPaletteDialog: React.FC<{
         },
       },
     ];
-  }, [onNavigate, onClose, onOpenJobs]);
+  }, [onNavigate, onNavigateDocSubTool, onClose, onOpenJobs]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

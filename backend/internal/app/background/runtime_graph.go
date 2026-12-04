@@ -120,6 +120,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	)
 	g.AIHubRuntime = aihub.NewRuntime(paths, store, vault, logger, broadcast)
 	g.VisionRuntime = vision.NewRuntime(g.EngineRuntime.ResolveBinary, g.JobManager, logger)
+	g.VisionRuntime.SetStore(store)
 	g.DocRuntime = doc.NewRuntime(g.EngineRuntime.ResolveBinary, logger)
 	g.MediaRuntime = media.NewRuntime(g.EngineRuntime.ResolveBinary, g.EngineRuntime.ResolveModelDir, g.JobManager, logger, paths.TempDir)
 	g.SysGeekRuntime = sysgeek.NewRuntime(paths, store, logger)
@@ -127,6 +128,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 
 	g.registerCoreRPC()
 	g.registerWorkshopRPC()
+	g.registerVisionHTTP()
 
 	if err = g.RPCServer.Start(); err != nil {
 		_ = g.Shutdown(context.Background())

@@ -12,6 +12,7 @@ export const DefaultOperationTraceValues = {
   "aihub.active_tab": "quota",
   "aihub.selected_cli": "claude",
   "engines.active_category": "all",
+  "doc.active_tool": "pdf-pages",
 } as const;
 
 export type OperationTraceKey = keyof typeof DefaultOperationTraceValues;
@@ -28,4 +29,5 @@ export const OperationTraceKeys = {
   aihubActiveTab: "aihub.active_tab",
   aihubSelectedCLI: "aihub.selected_cli",
   enginesActiveCategory: "engines.active_category",
+  docActiveTool: "doc.active_tool",
 } as const satisfies Record<string, OperationTraceKey>;
