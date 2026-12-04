@@ -28,7 +28,6 @@ import { GlobalDropOverlay } from "./GlobalDropOverlay";
 import { HubOverviewPage } from "./HubOverviewPage";
 import { JobQueueDrawer } from "./JobQueueDrawer";
 import { getDefaultRouteMeta, ShellViewModel } from "./ShellViewModel";
-import { WorkshopPreviewPage } from "./WorkshopPreviewPage";
 
 export type RouteRendererMap = Partial<Record<MainRouteId, () => React.ReactNode>>;
 
@@ -105,10 +104,9 @@ export const ShellPage: React.FC<{
       return (
         <HubOverviewPage
           enginesSnapshot={state.enginesSnapshot}
-          proxyStatus={state.proxyStatus}
+          quotaSummary={state.quotaSummary}
           activeJobCount={state.activeJobCount}
           onNavigate={(r) => vm.navigate(r)}
-          onToggleProxy={() => void vm.toggleProxyQuick()}
           onOpenJobs={() => state.setJobDrawerOpen(true)}
           onFilesPicked={(names) => state.setDroppedFiles(names)}
         />
@@ -118,15 +116,7 @@ export const ShellPage: React.FC<{
     if (customRenderer) {
       return customRenderer();
     }
-    const meta = getDefaultRouteMeta(routeId);
-    return (
-      <WorkshopPreviewPage
-        route={meta}
-        enginesSnapshot={state.enginesSnapshot}
-        onInstallEngine={(id) => void vm.installEngineQuick(id)}
-        onOpenEngines={(r, opts) => vm.navigate(r, opts)}
-      />
-    );
+    return null;
   };
 
   return (
@@ -327,7 +317,7 @@ export const ShellPage: React.FC<{
               </kbd>
             </button>
 
-            {/* 组 3：持续运行态（AI 代理状态胶囊） + 组 4：原生窗口三键 */}
+            {/* 组 3：AI 额度速览胶囊 + 组 4：原生窗口三键 */}
             <div
               className="flex items-center gap-2 shrink-0"
               style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
@@ -337,24 +327,21 @@ export const ShellPage: React.FC<{
                 onClick={() => vm.navigate(MainRouteIds.aihub)}
                 className="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium cursor-pointer transition-colors hover:opacity-90"
                 style={{
-                  backgroundColor: state.proxyStatus?.running
-                    ? "var(--mote-success-soft)"
-                    : "var(--mote-surface-subtle)",
-                  color: state.proxyStatus?.running
-                    ? "var(--mote-success)"
-                    : "var(--mote-text-secondary)",
+                  backgroundColor:
+                    state.quotaSummary && state.quotaSummary.lowQuotaAccounts > 0
+                      ? "var(--mote-warning-soft)"
+                      : "var(--mote-surface-subtle)",
+                  color:
+                    state.quotaSummary && state.quotaSummary.lowQuotaAccounts > 0
+                      ? "var(--mote-warning)"
+                      : "var(--mote-text-secondary)",
                 }}
               >
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{
-                    backgroundColor: state.proxyStatus?.running
-                      ? "var(--mote-success)"
-                      : "var(--mote-text-tertiary)",
-                  }}
-                />
-                <span className="hidden sm:inline">
-                  {state.proxyStatus?.running ? "AI 代理在线" : "AI 代理待机"}
+                <Sparkles size={12} />
+                <span className="hidden sm:inline font-mono tabular-nums">
+                  {state.quotaSummary && state.quotaSummary.totalAccounts > 0
+                    ? `AI 额度 ${Math.round(state.quotaSummary.avgWindow5hPct)}%`
+                    : "AI 额度看板"}
                 </span>
               </button>
 
@@ -436,10 +423,8 @@ export const ShellPage: React.FC<{
         {/* 顶层全局交互层 */}
         <CommandPaletteDialog
           open={state.commandPaletteOpen}
-          proxyRunning={state.proxyStatus?.running ?? false}
           onClose={() => state.setCommandPaletteOpen(false)}
           onNavigate={(r) => vm.navigate(r)}
-          onToggleProxy={() => void vm.toggleProxyQuick()}
           onOpenJobs={() => state.setJobDrawerOpen(true)}
         />
         <JobQueueDrawer

@@ -134,13 +134,6 @@ func main() {
 		_ = app.Dock.SetIcon(foundation.BuildAppIconPNG(256))
 		tray, _ = desktophost.SetupSystemTray(desktophost.TrayCallbacks{
 			OnShowWindow: func() { _ = graph.ReattachWebWindow() },
-			OnToggleProxy: func() {
-				if graph.AIHubRuntime.IsProxyRunning() {
-					_, _ = graph.AIHubRuntime.StopProxy(context.Background())
-				} else {
-					_, _ = graph.AIHubRuntime.StartProxy()
-				}
-			},
 			OnExitApp: func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
