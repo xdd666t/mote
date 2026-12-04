@@ -1,0 +1,197 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"mote/backend/internal/app/background"
+	"mote/backend/internal/app/desktopipc"
+	"mote/backend/internal/core/foundation"
+	"mote/backend/internal/desktophost"
+)
+
+func main() {
+	var (
+		listenAddr  = flag.String("addr", "127.0.0.1:18180", "本地无头 IPC 监听地址")
+		dataRoot    = flag.String("data-dir", "", "自定义本地数据目录")
+		staticDir   = flag.String("static-dir", "", "前端静态产物目录 (web/dist)")
+		noWindow    = flag.Bool("no-window", false, "仅无头后台启动（不挂载 WebView）")
+		silent      = flag.Bool("silent", false, "静默后台自启进入托盘")
+		startup     = flag.Bool("startup", false, "开机自启静默拉起")
+		smokeVerify = flag.Bool("smoke-verify", false, "执行启动->卸载WebView->健康核对->优雅退出的打包自检")
+		devOpenIPC  = flag.Bool("dev-no-token", false, "本地浏览器开发联调模式（免会话 Token）")
+	)
+	flag.Parse()
+
+	debug.SetGCPercent(50)
+	debug.SetMemoryLimit(256 * 1024 * 1024)
+
+	app := mygo.App
+	app.SetName("Mote")
+	app.SetVersion(foundation.AppVersion())
+
+	silentStart := desktophost.ShouldStartSilently(*silent || *startup, *noWindow, app.WasOpenedAtLogin(), os.Args[1:])
+
+	paths, err := foundation.ResolveAppPaths(*dataRoot)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "初始化 Mote 本地目录失败: %v\n", err)
+		os.Exit(1)
+	}
+
+	if !*smokeVerify && !*noWindow {
+		if silentStart {
+			if desktopipc.IsInstanceAlive(paths.DataDir) || !app.RequestSingleInstanceLock() {
+				return
+			}
+		} else {
+			if desktopipc.TryWakeInstance(paths.DataDir) || !app.RequestSingleInstanceLock() {
+				return
+			}
+		}
+	}
+
+	wvManager := desktophost.NewWebViewManager(paths.RuntimeDir, *noWindow || *smokeVerify)
+	staticFS, staticErr := resolveStaticFS(*staticDir)
+	if staticErr != nil && !(*noWindow || *smokeVerify) {
+		fmt.Fprintf(os.Stderr, "未找到前端构建产物: %v\n", staticErr)
+		os.Exit(1)
+	}
+
+	sessionToken := desktopipc.GenerateSessionToken()
+	graph, err := background.NewRuntimeGraph(background.Config{
+		CustomDataRoot: *dataRoot,
+		ListenAddr:     *listenAddr,
+		SessionToken:   sessionToken,
+		RequireToken:   !*smokeVerify && !*devOpenIPC,
+		StaticFS:       staticFS,
+		WindowHost:     wvManager,
+		OnRequestQuit:  app.Quit,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "启动 Mote 运行时失败: %v\n", err)
+		os.Exit(1)
+	}
+
+	if *noWindow && !*smokeVerify {
+		fmt.Printf("Mote Headless Backend running at %s (PID=%d)\n", graph.RPCServer.BaseURL(), os.Getpid())
+		select {}
+	}
+
+	wvManager.SetWindowStateChangedCallback(func() {
+		graph.RPCServer.Broadcast("host.windowState", graph.WindowStatus())
+	})
+
+	embeddedReady, unsubMyGo := desktophost.BindMyGoIPC(graph.RPCServer, staticFS)
+	defer unsubMyGo()
+	wvManager.SetUseEmbeddedFrontend(embeddedReady)
+
+	wvManager.SetCloseHandler(func() error {
+		closeToTray := graph.SettingsRuntime.Snapshot().Settings.Behavior.CloseToTray
+		action := desktophost.DecideWindowCloseAction(closeToTray, graph.HasActiveBackgroundWork())
+		if action == desktophost.CloseActionExitAll {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = wvManager.UnloadWindowToBackground()
+				_ = graph.Shutdown(ctx)
+				app.Quit()
+			}()
+			return nil
+		}
+		return graph.UnloadWebToBackground()
+	})
+
+	var tray *mygo.Tray
+	app.OnSecondInstance(func(args []string, _ string) {
+		if desktophost.ShouldStartSilently(false, false, false, args) {
+			return
+		}
+		_ = graph.ReattachWebWindow()
+	})
+	app.OnWindowAllClosed(func() {})
+
+	app.WhenReady(func() {
+		if *smokeVerify {
+			_ = graph.UnloadWebToBackground()
+			raw, _ := json.Marshal(graph.BuildSmokeSnapshot())
+			fmt.Printf("MOTE_SMOKE_OK %s\n", string(raw))
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = graph.Shutdown(ctx)
+			app.Quit()
+			return
+		}
+
+		_ = app.Dock.SetIcon(foundation.BuildAppIconPNG(256))
+		tray, _ = desktophost.SetupSystemTray(desktophost.TrayCallbacks{
+			OnShowWindow: func() { _ = graph.ReattachWebWindow() },
+			OnToggleProxy: func() {
+				if graph.AIHubRuntime.IsProxyRunning() {
+					_, _ = graph.AIHubRuntime.StopProxy(context.Background())
+				} else {
+					_, _ = graph.AIHubRuntime.StartProxy()
+				}
+			},
+			OnExitApp: func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = wvManager.UnloadWindowToBackground()
+				_ = graph.Shutdown(ctx)
+				app.Quit()
+			},
+		})
+		_ = graph.SettingsRuntime.RefreshStartupStatus()
+
+		if !silentStart {
+			_ = wvManager.OpenWindow(graph.RPCServer.BaseURL())
+		} else {
+			_ = graph.UnloadWebToBackground()
+		}
+	})
+
+	app.OnWillQuit(func(_ *mygo.QuitEvent) {
+		if tray != nil {
+			tray.Destroy()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = wvManager.UnloadWindowToBackground()
+		_ = graph.Shutdown(ctx)
+	})
+
+	if err = app.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "Mote 运行时异常退出: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func resolveStaticFS(customDir string) (fs.FS, error) {
+	candidates := []string{}
+	if customDir != "" {
+		candidates = append(candidates, customDir)
+	}
+	if exePath, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exePath)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "web-dist"),
+			filepath.Join(exeDir, "..", "web", "dist"),
+		)
+	}
+	candidates = append(candidates, "web/dist", "../web/dist")
+	for _, dir := range candidates {
+		indexPath := filepath.Join(dir, "index.html")
+		if info, err := os.Stat(indexPath); err == nil && !info.IsDir() {
+			return os.DirFS(dir), nil
+		}
+	}
+	return nil, fmt.Errorf("未找到 index.html，已检查: %v", candidates)
+}

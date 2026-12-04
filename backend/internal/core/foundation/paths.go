@@ -1,0 +1,135 @@
+package foundation
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+)
+
+const defaultVersion = "0.1.0"
+
+var (
+	versionMu      sync.RWMutex
+	overrideVer    string
+	cachedVersion  string
+	versionResolve sync.Once
+)
+
+// SetBuildVersion 允许编译期 ldflags 或入口注入版本号。
+func SetBuildVersion(v string) {
+	versionMu.Lock()
+	overrideVer = strings.TrimSpace(v)
+	versionMu.Unlock()
+}
+
+// AppVersion 返回 Mote 当前语义化版本（唯一真相源为仓根 version.properties）。
+func AppVersion() string {
+	versionMu.RLock()
+	if overrideVer != "" {
+		v := overrideVer
+		versionMu.RUnlock()
+		return v
+	}
+	versionMu.RUnlock()
+
+	versionResolve.Do(func() {
+		cachedVersion = readVersionProperties()
+	})
+	if cachedVersion != "" {
+		return cachedVersion
+	}
+	return defaultVersion
+}
+
+func readVersionProperties() string {
+	candidates := []string{
+		"version.properties",
+		filepath.Join("..", "version.properties"),
+		filepath.Join("..", "..", "version.properties"),
+	}
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "version.properties"),
+			filepath.Join(exeDir, "..", "version.properties"),
+		)
+	}
+	for _, p := range candidates {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "version=") {
+				if val := strings.TrimSpace(strings.TrimPrefix(trimmed, "version=")); val != "" {
+					return val
+				}
+			}
+		}
+	}
+	return defaultVersion
+}
+
+// AppPaths 描述 Mote 本机全部持久化与运行期目录布局。
+type AppPaths struct {
+	DataDir    string `json:"dataDir"`
+	RuntimeDir string `json:"runtimeDir"`
+	EnginesDir string `json:"enginesDir"`
+	LogsDir    string `json:"logsDir"`
+	BackupsDir string `json:"backupsDir"`
+	TempDir    string `json:"tempDir"`
+	DBPath     string `json:"dbPath"`
+}
+
+// ResolveAppPaths 解析并确保 Mote 的本地数据根目录与各子目录就绪。
+func ResolveAppPaths(customRoot string) (AppPaths, error) {
+	root := strings.TrimSpace(customRoot)
+	if root == "" {
+		cfgDir, err := os.UserConfigDir()
+		if err != nil || strings.TrimSpace(cfgDir) == "" {
+			home, homeErr := os.UserHomeDir()
+			if homeErr != nil {
+				return AppPaths{}, homeErr
+			}
+			cfgDir = filepath.Join(home, ".config")
+		}
+		if runtime.GOOS == "windows" {
+			if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+				cfgDir = localAppData
+			}
+		}
+		root = filepath.Join(cfgDir, "Mote")
+	}
+
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return AppPaths{}, err
+	}
+
+	paths := AppPaths{
+		DataDir:    absRoot,
+		RuntimeDir: filepath.Join(absRoot, "runtime"),
+		EnginesDir: filepath.Join(absRoot, "engines"),
+		LogsDir:    filepath.Join(absRoot, "logs"),
+		BackupsDir: filepath.Join(absRoot, "backups"),
+		TempDir:    filepath.Join(absRoot, "tmp"),
+		DBPath:     filepath.Join(absRoot, "mote.db"),
+	}
+
+	for _, dir := range []string{
+		paths.DataDir,
+		paths.RuntimeDir,
+		paths.EnginesDir,
+		paths.LogsDir,
+		paths.BackupsDir,
+		paths.TempDir,
+	} {
+		if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+			return AppPaths{}, mkErr
+		}
+	}
+	return paths, nil
+}

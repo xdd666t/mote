@@ -1,0 +1,34 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "baseUrl": ".",
+    "paths": {
+      "@mote/core-foundation": ["packages/core/foundation/src/index.ts"],
+      "@mote/core-persistence": ["packages/core/persistence/src/index.ts"],
+      "@mote/core-navigation": ["packages/core/navigation/src/index.ts"],
+      "@mote/core-design-system": ["packages/core/design-system/src/index.ts"],
+      "@mote/app-desktop-ipc": ["packages/app/desktop-ipc/src/index.ts"],
+      "@mote/domain": ["packages/domain/src/index.ts"],
+      "@mote/app-shell": ["packages/app/shell/src/index.ts"],
+      "@mote/feature-engines-ui": ["packages/feature/engines-ui/src/index.ts"],
+      "@mote/feature-aihub-ui": ["packages/feature/aihub-ui/src/index.ts"],
+      "@mote/feature-settings-ui": ["packages/feature/settings-ui/src/index.ts"],
+      "@mote/desktop-app": ["packages/desktop-app/src/index.ts"]
+    }
+  },
+  "include": ["src", "packages"]
+}
