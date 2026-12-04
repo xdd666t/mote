@@ -36,6 +36,8 @@ type RenamePlanRequest struct {
 	Prefix      string `json:"prefix"`
 	Suffix      string `json:"suffix"`
 	AddSequence bool   `json:"addSequence"`
+	CaseMode    string `json:"caseMode,omitempty"`   // "keep" | "lower" | "upper"
+	ReplaceExt  string `json:"replaceExt,omitempty"` // e.g. ".jpg"
 }
 
 type DuplicateGroup struct {
@@ -53,12 +55,13 @@ type DedupScanResult struct {
 }
 
 type LANShareStatus struct {
-	Running   bool   `json:"running"`
-	ShareDir  string `json:"shareDir"`
-	URL       string `json:"url"`
-	PinCode   string `json:"pinCode"`
-	AllowUp   bool   `json:"allowUpload"`
-	FileCount int    `json:"fileCount"`
+	Running    bool   `json:"running"`
+	ShareDir   string `json:"shareDir"`
+	URL        string `json:"url"`
+	PinCode    string `json:"pinCode"`
+	AllowUp    bool   `json:"allowUpload"`
+	FileCount  int    `json:"fileCount"`
+	SharedText string `json:"sharedText"`
 }
 
 // PreviewBatchRename 扫描目录并实时预览正则/模板重命名差异与冲突校验。
@@ -105,7 +108,20 @@ func PreviewBatchRename(req RenamePlanRequest) ([]RenamePreviewItem, error) {
 			nextStem = fmt.Sprintf("%s_%03d", nextStem, seq)
 			seq++
 		}
-		newName := nextStem + ext
+		switch strings.ToLower(strings.TrimSpace(req.CaseMode)) {
+		case "lower":
+			nextStem = strings.ToLower(nextStem)
+		case "upper":
+			nextStem = strings.ToUpper(nextStem)
+		}
+		targetExt := ext
+		if replExt := strings.TrimSpace(req.ReplaceExt); replExt != "" {
+			if !strings.HasPrefix(replExt, ".") {
+				replExt = "." + replExt
+			}
+			targetExt = replExt
+		}
+		newName := nextStem + targetExt
 		nameCount[strings.ToLower(newName)]++
 		items = append(items, RenamePreviewItem{
 			OldPath: filepath.Join(dir, oldName),
@@ -215,15 +231,16 @@ func sha256File(p string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// lanShareServer 零云端局域网 HTTP 扫码互传服务（带一次性 6 位访问码）。
+// lanShareServer 零云端局域网 HTTP 扫码互传服务（带一次性 6 位访问码 + 手机电脑双向文本剪切板）。
 type lanShareServer struct {
-	mu       sync.Mutex
-	server   *http.Server
-	running  bool
-	shareDir string
-	url      string
-	pinCode  string
-	allowUp  bool
+	mu         sync.Mutex
+	server     *http.Server
+	running    bool
+	shareDir   string
+	url        string
+	pinCode    string
+	allowUp    bool
+	sharedText string
 }
 
 func (l *lanShareServer) Start(shareDir string, port int, allowUpload bool) (LANShareStatus, error) {
@@ -262,6 +279,7 @@ func (l *lanShareServer) Start(shareDir string, port int, allowUpload bool) (LAN
 	mux.HandleFunc("/", l.handleIndex)
 	mux.HandleFunc("/dl/", l.handleDownload)
 	mux.HandleFunc("/upload", l.handleUpload)
+	mux.HandleFunc("/api/text", l.handleTextSync)
 
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 15 * time.Second}
 	l.server = srv
@@ -302,13 +320,42 @@ func (l *lanShareServer) statusLocked() LANShareStatus {
 		}
 	}
 	return LANShareStatus{
-		Running:   l.running,
-		ShareDir:  l.shareDir,
-		URL:       l.url,
-		PinCode:   l.pinCode,
-		AllowUp:   l.allowUp,
-		FileCount: cnt,
+		Running:    l.running,
+		ShareDir:   l.shareDir,
+		URL:        l.url,
+		PinCode:    l.pinCode,
+		AllowUp:    l.allowUp,
+		FileCount:  cnt,
+		SharedText: l.sharedText,
 	}
+}
+
+func (l *lanShareServer) SetSharedText(text string) LANShareStatus {
+	l.mu.Lock()
+	l.sharedText = text
+	st := l.statusLocked()
+	l.mu.Unlock()
+	return st
+}
+
+func (l *lanShareServer) handleTextSync(w http.ResponseWriter, r *http.Request) {
+	if !l.verifyPin(r) {
+		http.Error(w, "401 Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.Method == http.MethodPost {
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 512*1024))
+		l.mu.Lock()
+		l.sharedText = string(raw)
+		l.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	l.mu.Lock()
+	txt := l.sharedText
+	l.mu.Unlock()
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(txt))
 }
 
 func (l *lanShareServer) verifyPin(r *http.Request) bool {
@@ -324,7 +371,7 @@ func (l *lanShareServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l.mu.Lock()
-	dir, pin, allowUp := l.shareDir, l.pinCode, l.allowUp
+	dir, pin, allowUp, sharedText := l.shareDir, l.pinCode, l.allowUp, l.sharedText
 	l.mu.Unlock()
 
 	entries, _ := os.ReadDir(dir)
@@ -334,14 +381,19 @@ func (l *lanShareServer) handleIndex(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		name := e.Name()
-		listHTML.WriteString(fmt.Sprintf(`<li><a href="/dl/%s?pin=%s">%s</a></li>`, html.EscapeString(name), pin, html.EscapeString(name)))
+		sz := ""
+		if fi, err := e.Info(); err == nil {
+			sz = fmt.Sprintf(" <small style='color:#64748b'>(%d KB)</small>", (fi.Size()+1023)/1024)
+		}
+		listHTML.WriteString(fmt.Sprintf(`<li><a href="/dl/%s?pin=%s" download>%s</a>%s</li>`, html.EscapeString(name), pin, html.EscapeString(name), sz))
 	}
 	uploadBlock := ""
 	if allowUp {
-		uploadBlock = fmt.Sprintf(`<form method="POST" action="/upload?pin=%s" enctype="multipart/form-data"><input type="file" name="file" required /><button type="submit">上传到电脑</button></form>`, pin)
+		uploadBlock = fmt.Sprintf(`<div class="card"><h3>上传文件到电脑（支持多选）</h3><input id="f" type="file" multiple /><button id="upBtn" onclick="doUp()">开始上传</button><div id="prog" style="margin-top:8px;font-size:12px;color:#2563eb"></div></div><script>function doUp(){const fs=document.getElementById('f').files;if(!fs.length)return;let i=0;function next(){if(i>=fs.length){location.reload();return;}const fd=new FormData();fd.append('file',fs[i]);const x=new XMLHttpRequest();x.upload.onprogress=e=>{if(e.lengthComputable)document.getElementById('prog').textContent='上传 '+(i+1)+'/'+fs.length+': '+Math.round(e.loaded/e.total*100)+'%%';};x.onload=()=>{i++;next();};x.open('POST','/upload?pin=%s');x.send(fd);}next();}</script>`, pin)
 	}
+	textBlock := fmt.Sprintf(`<div class="card"><h3>电脑 ↔ 手机文本快传</h3><textarea id="txt" rows="3" style="width:100%%;box-sizing:border-box;padding:8px;border:1px solid #cbd5e1;border-radius:8px">%s</textarea><div style="margin-top:8px;display:flex;gap:8px"><button onclick="sendTxt()">发送到电脑</button><button onclick="copyTxt()">复制文本</button></div></div><script>function sendTxt(){fetch('/api/text?pin=%s',{method:'POST',body:document.getElementById('txt').value}).then(()=>alert('已同步到电脑'));}function copyTxt(){navigator.clipboard?.writeText(document.getElementById('txt').value);}</script>`, html.EscapeString(sharedText), pin)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mote 局域网快传</title><style>body{font-family:sans-serif;max-width:680px;margin:24px auto;padding:0 16px;background:#f7f8fc;color:#181c26}li{margin:8px 0}a{color:#2563eb;text-decoration:none}form{margin:16px 0;padding:12px;background:#fff;border:1px solid #e5e9f2;border-radius:10px}</style></head><body><h2>Mote 局域网快传</h2>%s<ul>%s</ul></body></html>`, uploadBlock, listHTML.String())
+	_, _ = fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mote 局域网快传</title><style>body{font-family:-apple-system,sans-serif;max-width:680px;margin:18px auto;padding:0 14px;background:#f4f6fa;color:#111827}.card{margin:12px 0;padding:14px;background:#fff;border:1px solid #e2e8f0;border-radius:12px}h2,h3{margin:0 0 10px}ul{padding-left:18px}li{margin:8px 0}a{color:#2563eb;text-decoration:none}button{background:#2563eb;color:#fff;border:none;padding:7px 14px;border-radius:8px;cursor:pointer}</style></head><body><h2>Mote 局域网零云端快传</h2>%s%s<div class="card"><h3>电脑共享目录文件</h3><ul>%s</ul></div></body></html>`, textBlock, uploadBlock, listHTML.String())
 }
 
 func (l *lanShareServer) handleDownload(w http.ResponseWriter, r *http.Request) {

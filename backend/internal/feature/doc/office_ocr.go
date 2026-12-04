@@ -35,8 +35,9 @@ type OCRResult struct {
 }
 
 type OCRBlock struct {
-	Text  string  `json:"text"`
-	Score float64 `json:"score"`
+	Text  string        `json:"text"`
+	Score float64       `json:"score"`
+	Box   [4][2]float64 `json:"box,omitempty"`
 }
 
 type ConvertDocRequest struct {
@@ -212,14 +213,15 @@ func parsePaddleOCRJSONOutput(raw string) []OCRBlock {
 		var payload struct {
 			Code int `json:"code"`
 			Data []struct {
-				Text  string  `json:"text"`
-				Score float64 `json:"score"`
+				Text  string        `json:"text"`
+				Score float64       `json:"score"`
+				Box   [4][2]float64 `json:"box"`
 			} `json:"data"`
 		}
 		if json.Unmarshal([]byte(trimmed), &payload) == nil && len(payload.Data) > 0 {
 			for _, d := range payload.Data {
 				if t := strings.TrimSpace(d.Text); t != "" {
-					blocks = append(blocks, OCRBlock{Text: t, Score: d.Score})
+					blocks = append(blocks, OCRBlock{Text: t, Score: d.Score, Box: d.Box})
 				}
 			}
 			break

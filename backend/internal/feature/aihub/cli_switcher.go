@@ -304,36 +304,9 @@ func writeOpenCodeJSON(cfgPath, baseURL, apiKey, model string, mcpServers []MCPS
 }
 
 func writeCodexTOML(cfgPath, baseURL, apiKey, model string, mcpServers []MCPServerSpec) error {
-	var b strings.Builder
-	b.WriteString("# Managed by Mote AI Switcher (automatic rollback snapshots enabled)\n")
-	if model != "" {
-		b.WriteString(fmt.Sprintf("model = %q\n", model))
-	}
-	if baseURL != "" {
-		b.WriteString("model_provider = \"custom\"\n\n")
-		b.WriteString("[model_providers.custom]\n")
-		b.WriteString("name = \"Custom Provider\"\n")
-		b.WriteString(fmt.Sprintf("base_url = %q\n", strings.TrimRight(baseURL, "/")))
-		b.WriteString("wire_api = \"responses\"\n")
-		b.WriteString("env_key = \"OPENAI_API_KEY\"\n")
-	}
-
-	for _, srv := range mcpServers {
-		if !srv.Enabled || !targetIncluded(srv.Targets, "codex") {
-			continue
-		}
-		b.WriteString(fmt.Sprintf("\n[mcp_servers.%s]\n", sanitizeTOMLKey(srv.Name)))
-		b.WriteString(fmt.Sprintf("command = %q\n", srv.Command))
-		if len(srv.Args) > 0 {
-			quoted := make([]string, len(srv.Args))
-			for i, a := range srv.Args {
-				quoted[i] = fmt.Sprintf("%q", a)
-			}
-			b.WriteString(fmt.Sprintf("args = [%s]\n", strings.Join(quoted, ", ")))
-		}
-	}
-
-	if err := persistence.AtomicWriteFile(cfgPath, []byte(b.String()), 0o600); err != nil {
+	existingRaw, _ := os.ReadFile(cfgPath)
+	patched := PatchCodexTOML(string(existingRaw), baseURL, model, mcpServers)
+	if err := persistence.AtomicWriteFile(cfgPath, []byte(patched), 0o600); err != nil {
 		return err
 	}
 	if apiKey != "" {

@@ -2,7 +2,9 @@ package doc
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"image"
 	"image/color"
 	"image/png"
@@ -37,10 +39,20 @@ func TestPDFCPUFullRoundtripAndOfficeScrub(t *testing.T) {
 		t.Fatalf("unexpected inspect: %+v err=%v", insp, err)
 	}
 
-	// 3. 文字水印 + AES-256 加密 + 解密 + 优化
+	// 3. 文字水印（含中文与透明 PNG 印章）+ AES-256 加密 + 解密 + 优化
 	wmRes, err := rt.WatermarkPDF(ctx, pdfPath, "", "CONFIDENTIAL", 0.3)
 	if err != nil {
-		t.Fatalf("WatermarkPDF failed: %v", err)
+		t.Fatalf("WatermarkPDF ASCII failed: %v", err)
+	}
+	if _, err = rt.WatermarkPDF(ctx, pdfPath, "", "机密合同 严禁外传", 0.25); err != nil {
+		t.Fatalf("WatermarkPDF CJK failed: %v", err)
+	}
+	var pngBuf bytes.Buffer
+	stampImg := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	stampImg.Set(10, 10, color.RGBA{R: 220, G: 38, B: 38, A: 200})
+	_ = png.Encode(&pngBuf, stampImg)
+	if _, err = rt.WatermarkPDFWithImage(ctx, pdfPath, "", base64.StdEncoding.EncodeToString(pngBuf.Bytes()), 0.8, 0.4, 0, ""); err != nil {
+		t.Fatalf("WatermarkPDFWithImage failed: %v", err)
 	}
 	encRes, err := rt.EncryptPDF(ctx, wmRes.OutputPath, "", "mote-pass", "mote-owner")
 	if err != nil {
@@ -69,6 +81,20 @@ func TestPDFCPUFullRoundtripAndOfficeScrub(t *testing.T) {
 	afterMeta, err := InspectOfficeMetadata(scrubbed)
 	if err != nil || afterMeta.Props["creator"] != "" {
 		t.Fatalf("expected metadata stripped, got %+v err=%v", afterMeta, err)
+	}
+
+	// 5. OCR JSON 坐标框解析与 SaveBlob 落盘
+	blocks := parsePaddleOCRJSONOutput(`{"code":100,"data":[{"text":"发票代码 0123","score":0.99,"box":[[10,20],[100,20],[100,45],[10,45]]}]}`)
+	if len(blocks) != 1 || blocks[0].Text != "发票代码 0123" || blocks[0].Box[1][0] != 100 {
+		t.Fatalf("unexpected OCR blocks: %+v", blocks)
+	}
+	saved, err := rt.SaveBlob(SaveDocBlobRequest{
+		DataBase64: "JVBERi0xLjQK",
+		FileName:   "../contract?.pdf",
+		OutputDir:  dir,
+	})
+	if err != nil || saved.FileName != "contract_.pdf" {
+		t.Fatalf("SaveBlob failed: %+v err=%v", saved, err)
 	}
 }
 

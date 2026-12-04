@@ -1,5 +1,5 @@
-import { ObservableStateBase } from "@mote/core-foundation";
-import { MainRouteIds, type MainRouteId } from "@mote/core-navigation";
+import { ObservableStateBase, type LocalFileRef } from "@mote/core-foundation";
+import { MainRouteIds, type FileRelayPayload, type MainRouteId } from "@mote/core-navigation";
 import type { EngineHubSnapshot, JobRecord, QuotaSummary } from "@mote/domain";
 
 export class ShellState extends ObservableStateBase {
@@ -8,9 +8,14 @@ export class ShellState extends ObservableStateBase {
   public sidebarCollapsed = true;
   public commandPaletteOpen = false;
   public jobDrawerOpen = false;
+  public fileTrayOpen = false;
   public highlightEngineId: string | null = null;
-  public droppedFileNames: string[] = [];
+  public droppedFiles: LocalFileRef[] = [];
+  public stagingDrop = false;
   public dragActive = false;
+
+  public fileTray: LocalFileRef[] = [];
+  public pendingRelay: FileRelayPayload | null = null;
 
   public jobs: JobRecord[] = [];
   public activeJobCount = 0;
@@ -56,6 +61,13 @@ export class ShellState extends ObservableStateBase {
     }
   }
 
+  public setFileTrayOpen(open: boolean): void {
+    if (this.fileTrayOpen !== open) {
+      this.fileTrayOpen = open;
+      this.notify();
+    }
+  }
+
   public setDragActive(active: boolean): void {
     if (this.dragActive !== active) {
       this.dragActive = active;
@@ -63,9 +75,49 @@ export class ShellState extends ObservableStateBase {
     }
   }
 
-  public setDroppedFiles(fileNames: string[]): void {
-    this.droppedFileNames = fileNames;
+  public setStagingDrop(staging: boolean): void {
+    if (this.stagingDrop !== staging) {
+      this.stagingDrop = staging;
+      this.notify();
+    }
+  }
+
+  public setDroppedFiles(files: LocalFileRef[]): void {
+    this.droppedFiles = files;
     this.dragActive = false;
+    this.stagingDrop = false;
+    this.notify();
+  }
+
+  public addToFileTray(files: readonly LocalFileRef[], sourceLabel?: string): void {
+    if (files.length === 0) return;
+    const byToken = new Map<string, LocalFileRef>();
+    for (const f of files) {
+      byToken.set(f.token, sourceLabel && !f.sourceLabel ? { ...f, sourceLabel } : f);
+    }
+    for (const existing of this.fileTray) {
+      if (!byToken.has(existing.token)) {
+        byToken.set(existing.token, existing);
+      }
+    }
+    this.fileTray = Array.from(byToken.values()).slice(0, 60);
+    this.notify();
+  }
+
+  public removeFromFileTray(token: string): void {
+    this.fileTray = this.fileTray.filter((f) => f.token !== token);
+    this.notify();
+  }
+
+  public clearFileTray(): void {
+    if (this.fileTray.length > 0) {
+      this.fileTray = [];
+      this.notify();
+    }
+  }
+
+  public setPendingRelay(payload: FileRelayPayload | null): void {
+    this.pendingRelay = payload;
     this.notify();
   }
 

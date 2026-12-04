@@ -62,6 +62,26 @@ export class EnginesViewModel {
     }
   }
 
+  public async installModel(modelId: string, onOpenJobs?: () => void): Promise<void> {
+    try {
+      await this.env.backend.call("engines.installModel", { modelId });
+      showMoteToast("已提交离线 AI 模型后台下载与校验任务");
+      onOpenJobs?.();
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "下载模型失败");
+    }
+  }
+
+  public async uninstallModel(modelId: string): Promise<void> {
+    try {
+      const snap = (await this.env.backend.call("engines.uninstallModel", { modelId })) as unknown as EngineHubSnapshot;
+      if (snap) this.state.setSnapshot(snap);
+      showMoteToast("已卸载离线模型并释放磁盘空间");
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "卸载模型失败");
+    }
+  }
+
   public async pickBinaryAndFill(): Promise<void> {
     try {
       const res = await this.env.backend.call("host.pickFile", {

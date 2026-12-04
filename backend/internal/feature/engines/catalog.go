@@ -61,8 +61,11 @@ var BuiltinCatalog = []EngineSpec{
 		Summary:      "摄影级全格式元数据读写引擎，批量清理 GPS 定位、相机序列号与隐私编辑记录。",
 		RepoURL:      "https://exiftool.org",
 		ApproxSizeMB: 10,
-		BinaryNames:  []string{"exiftool.exe", "exiftool"},
+		BinaryNames:  []string{"exiftool.exe", "exiftool(-k).exe", "exiftool"},
 		HealthArgs:   []string{"-ver"},
+		DirectURLs: map[string]string{
+			"windows/amd64": "https://exiftool.org/exiftool-13.25_64.zip",
+		},
 	},
 	// 3. PDF & Office 文档引擎
 	{
@@ -211,8 +214,11 @@ var BuiltinCatalog = []EngineSpec{
 		Summary:      "全格式高速加密压缩与解压内核（7z / zip / rar / tar.zst / iso），支持分卷与包内树形预览。",
 		RepoURL:      "https://7-zip.org",
 		ApproxSizeMB: 3,
-		BinaryNames:  []string{"7zz.exe", "7z.exe", "7zz", "7z"},
+		BinaryNames:  []string{"7zz.exe", "7z.exe", "7za.exe", "7zr.exe", "7zz", "7z"},
 		HealthArgs:   []string{"i"},
+		DirectURLs: map[string]string{
+			"windows/amd64": "https://www.7-zip.org/a/7zr.exe",
+		},
 	},
 	{
 		ID:           "czkawka-cli",

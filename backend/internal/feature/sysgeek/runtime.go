@@ -25,11 +25,18 @@ type renameUndoEntry struct {
 	NewPath string `json:"newPath"`
 }
 
+type EngineAvailability struct {
+	SevenZipReady bool `json:"sevenZipReady"`
+	RipgrepReady  bool `json:"ripgrepReady"`
+	CzkawkaReady  bool `json:"czkawkaReady"`
+}
+
 type Runtime struct {
 	mu            sync.RWMutex
 	paths         foundation.AppPaths
 	store         *persistence.Store
 	logger        *logging.Logger
+	resolveBinary func(engineID string) (string, bool)
 	hostsProfiles []HostsProfile
 	lastRenameLog []renameUndoEntry
 	lanServer     *lanShareServer
@@ -45,6 +52,33 @@ func NewRuntime(paths foundation.AppPaths, store *persistence.Store, logger *log
 	}
 	r.loadHostsProfiles()
 	return r
+}
+
+func (r *Runtime) SetBinaryResolver(fn func(engineID string) (string, bool)) {
+	r.mu.Lock()
+	r.resolveBinary = fn
+	r.mu.Unlock()
+}
+
+func (r *Runtime) lookupBinary(id string) (string, bool) {
+	r.mu.RLock()
+	fn := r.resolveBinary
+	r.mu.RUnlock()
+	if fn == nil {
+		return "", false
+	}
+	return fn(id)
+}
+
+func (r *Runtime) Availability() EngineAvailability {
+	_, sz := r.lookupBinary("7zz")
+	_, rg := r.lookupBinary("ripgrep")
+	_, cz := r.lookupBinary("czkawka-cli")
+	return EngineAvailability{
+		SevenZipReady: sz,
+		RipgrepReady:  rg,
+		CzkawkaReady:  cz,
+	}
 }
 
 func (r *Runtime) loadHostsProfiles() {
@@ -186,6 +220,28 @@ func (r *Runtime) StopLANShare(ctx context.Context) LANShareStatus {
 
 func (r *Runtime) LANShareStatus() LANShareStatus {
 	return r.lanServer.Status()
+}
+
+func (r *Runtime) SetLANSharedText(text string) LANShareStatus {
+	return r.lanServer.SetSharedText(text)
+}
+
+// ComposeEnabledHosts 将所有启用状态的 Hosts 方案叠加合成为单一待写文本（SwitchHosts 风格）。
+func (r *Runtime) ComposeEnabledHosts() string {
+	r.mu.RLock()
+	profs := append([]HostsProfile(nil), r.hostsProfiles...)
+	r.mu.RUnlock()
+	var b strings.Builder
+	b.WriteString("# Managed by Mote Hosts Studio\n127.0.0.1 localhost\n::1 localhost\n")
+	for _, p := range profs {
+		if !p.Enabled {
+			continue
+		}
+		b.WriteString("\n# >>> MOTE PROFILE: " + p.Name + "\n")
+		b.WriteString(strings.TrimSpace(p.Content))
+		b.WriteString("\n# <<< MOTE PROFILE: " + p.Name + "\n")
+	}
+	return b.String()
 }
 
 func (r *Runtime) Shutdown(ctx context.Context) error {

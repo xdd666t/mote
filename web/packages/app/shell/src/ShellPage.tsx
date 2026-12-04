@@ -6,6 +6,7 @@ import {
   FileText,
   Film,
   Image as ImageIcon,
+  Inbox,
   Layers,
   Moon,
   PanelLeftClose,
@@ -17,17 +18,19 @@ import {
   Terminal,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
-import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
+import { useObserveState, useScopedViewModel, type LocalFileRef } from "@mote/core-foundation";
 import {
   MainRouteIds,
   MoteRoutes,
   NavigationProvider,
   type DropActionSuggestion,
+  type FileRelayPayload,
   type MainRouteId,
 } from "@mote/core-navigation";
 import { normalizeSettingsSnapshot } from "@mote/domain";
 import { useMoteTheme, WindowControls } from "@mote/core-design-system";
 import { CommandPaletteDialog } from "./CommandPaletteDialog";
+import { FileTrayDrawer } from "./FileTrayDrawer";
 import { GlobalDropOverlay } from "./GlobalDropOverlay";
 import { HubOverviewPage } from "./HubOverviewPage";
 import { JobQueueDrawer } from "./JobQueueDrawer";
@@ -171,17 +174,26 @@ export const ShellPage: React.FC<{
       clearHighlightEngine: () => state.clearHighlightEngine(),
       openJobDrawer: () => state.setJobDrawerOpen(true),
       openCommandPalette: () => state.setCommandPaletteOpen(true),
+      openFileTray: () => state.setFileTrayOpen(true),
+      fileTray: state.fileTray,
+      addToFileTray: (files: readonly LocalFileRef[], sourceLabel?: string) => state.addToFileTray(files, sourceLabel),
+      removeFromFileTray: (token: string) => state.removeFromFileTray(token),
+      clearFileTray: () => state.clearFileTray(),
+      pendingRelay: state.pendingRelay,
+      relayToWorkshop: (payload: Omit<FileRelayPayload, "id">) => vm.relayToWorkshop(payload),
+      consumeRelay: (route: MainRouteId) => vm.consumeRelay(route),
     }),
-    [state, state.activeRoute, state.highlightEngineId, vm],
+    [state, state.activeRoute, state.highlightEngineId, state.fileTray, state.pendingRelay, vm],
   );
 
-  const handleDropAction = (action: DropActionSuggestion) => {
+  const handleDropAction = (action: DropActionSuggestion, files: readonly LocalFileRef[]) => {
     state.setDroppedFiles([]);
-    if (action.engineId) {
-      vm.navigate(action.targetRoute, { highlightEngineId: action.engineId });
-      return;
-    }
-    vm.navigate(action.targetRoute);
+    vm.relayToWorkshop({
+      targetRoute: action.targetRoute,
+      subTab: action.subTab,
+      files,
+      sourceLabel: "全局投递",
+    });
   };
 
   const toggleQuickTheme = () => {
@@ -207,9 +219,13 @@ export const ShellPage: React.FC<{
           enginesSnapshot={state.enginesSnapshot}
           quotaSummary={state.quotaSummary}
           activeJobCount={state.activeJobCount}
+          fileTray={state.fileTray}
           onNavigate={(r) => vm.navigate(r)}
           onOpenJobs={() => state.setJobDrawerOpen(true)}
-          onFilesPicked={(names) => state.setDroppedFiles(names)}
+          onOpenFileTray={() => state.setFileTrayOpen(true)}
+          onPickNativeFiles={() => void vm.pickNativeFiles(true)}
+          onStageBrowserFiles={(files) => void vm.stageBrowserFiles(files, true)}
+          onRelay={(payload) => vm.relayToWorkshop(payload)}
         />
       );
     }
@@ -243,8 +259,7 @@ export const ShellPage: React.FC<{
             if (!e.dataTransfer?.files?.length) return;
             e.preventDefault();
             dragDepthRef.current = 0;
-            const names = Array.from(e.dataTransfer.files).map((f) => f.name);
-            state.setDroppedFiles(names);
+            void vm.stageBrowserFiles(e.dataTransfer.files, true);
           }}
         >
           {/* 极薄 36px 原生风窗口标题栏：零冗余、把 96% 垂直空间归还画布 */}
@@ -405,6 +420,15 @@ export const ShellPage: React.FC<{
                   icon={NavIcons.engines}
                 />
                 <RailTooltipButton
+                  label="文件暂存箱"
+                  active={state.fileTrayOpen}
+                  compact={compactSidebar}
+                  badge={state.fileTray.length}
+                  testId="footer-filetray-trigger"
+                  onClick={() => state.setFileTrayOpen(true)}
+                  icon={<Inbox size={17} strokeWidth={1.75} />}
+                />
+                <RailTooltipButton
                   label="任务队列"
                   active={state.jobDrawerOpen}
                   compact={compactSidebar}
@@ -463,9 +487,22 @@ export const ShellPage: React.FC<{
             onClearCompleted={() => void vm.clearCompletedJobs()}
             onOpenPath={(p) => vm.openPath(p)}
           />
+          <FileTrayDrawer
+            open={state.fileTrayOpen}
+            files={state.fileTray}
+            onClose={() => state.setFileTrayOpen(false)}
+            onPickFiles={() => void vm.pickNativeFiles(false)}
+            onRemove={(token) => state.removeFromFileTray(token)}
+            onClear={() => state.clearFileTray()}
+            onOpenPath={(p) => vm.openPath(p)}
+            onRelay={(targetRoute, files, subTab) =>
+              vm.relayToWorkshop({ targetRoute, subTab, files, sourceLabel: "文件暂存箱" })
+            }
+          />
           <GlobalDropOverlay
             dragActive={state.dragActive}
-            droppedFiles={state.droppedFileNames}
+            staging={state.stagingDrop}
+            droppedFiles={state.droppedFiles}
             onClear={() => state.setDroppedFiles([])}
             onPickAction={handleDropAction}
           />

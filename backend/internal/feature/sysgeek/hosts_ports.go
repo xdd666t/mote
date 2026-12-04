@@ -38,6 +38,7 @@ type PortEntry struct {
 	State       string `json:"state"`
 	PID         int    `json:"pid"`
 	ProcessName string `json:"processName"`
+	MemoryKB    int64  `json:"memoryKb,omitempty"`
 }
 
 func SystemHostsPath() string {
@@ -122,7 +123,7 @@ func listWindowsPorts(ctx context.Context) ([]PortEntry, error) {
 		return nil, fmt.Errorf("获取端口列表失败: %w", err)
 	}
 
-	pidNames := queryWindowsPIDNames(ctx)
+	pidNames, pidMem := queryWindowsPIDMeta(ctx)
 	entries := make([]PortEntry, 0, 64)
 	seen := make(map[string]struct{})
 
@@ -173,6 +174,7 @@ func listWindowsPorts(ctx context.Context) ([]PortEntry, error) {
 			State:       state,
 			PID:         pid,
 			ProcessName: name,
+			MemoryKB:    pidMem[pid],
 		})
 	}
 	sort.Slice(entries, func(i, j int) bool {
@@ -181,7 +183,7 @@ func listWindowsPorts(ctx context.Context) ([]PortEntry, error) {
 	return entries, nil
 }
 
-func queryWindowsPIDNames(ctx context.Context) map[int]string {
+func queryWindowsPIDMeta(ctx context.Context) (map[int]string, map[int]int64) {
 	out, err := process.RunOneShot(ctx, process.StartOptions{
 		Name:       "tasklist",
 		Executable: "tasklist.exe",
@@ -191,8 +193,9 @@ func queryWindowsPIDNames(ctx context.Context) map[int]string {
 		0: "System Idle Process",
 		4: "System",
 	}
+	mem := map[int]int64{}
 	if err != nil && strings.TrimSpace(out) == "" {
-		return res
+		return res, mem
 	}
 	for _, rawLine := range strings.Split(out, "\n") {
 		line := strings.TrimSpace(rawLine)
@@ -211,9 +214,20 @@ func queryWindowsPIDNames(ctx context.Context) map[int]string {
 			if name != "" {
 				res[pid] = name
 			}
+			if len(row) >= 5 {
+				digits := strings.Map(func(r rune) rune {
+					if r >= '0' && r <= '9' {
+						return r
+					}
+					return -1
+				}, row[4])
+				if kb, kErr := strconv.ParseInt(digits, 10, 64); kErr == nil {
+					mem[pid] = kb
+				}
+			}
 		}
 	}
-	return res
+	return res, mem
 }
 
 func listUnixPorts(ctx context.Context) ([]PortEntry, error) {
@@ -281,4 +295,20 @@ func (r *Runtime) KillProcessByPID(ctx context.Context, pid int) error {
 		return err
 	}
 	return proc.Kill()
+}
+
+// FlushDNS 刷新系统 DNS 缓存，使 Hosts 切换立即生效。
+func (r *Runtime) FlushDNS(ctx context.Context) (string, error) {
+	if runtime.GOOS == "windows" {
+		out, err := process.RunOneShot(ctx, process.StartOptions{
+			Name:       "ipconfig-flushdns",
+			Executable: "ipconfig.exe",
+			Args:       []string{"/flushdns"},
+		})
+		if err != nil {
+			return "", fmt.Errorf("刷新 DNS 缓存失败: %w", err)
+		}
+		return strings.TrimSpace(out), nil
+	}
+	return "非 Windows 平台无需 ipconfig /flushdns", nil
 }

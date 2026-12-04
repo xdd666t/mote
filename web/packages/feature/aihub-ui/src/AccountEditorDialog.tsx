@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import type { AccountProfile, AITargetKind, QuotaDisplayMode } from "@mote/domain";
-import { MoteButton, MoteDialogFrame, MoteInput, MoteSelect } from "@mote/core-design-system";
+import { MoteButton, MoteDialogFrame, MoteInput, MoteSelect, MoteSwitch } from "@mote/core-design-system";
 import type { AccountFormSubmit } from "./AIHubViewModel";
 
 const TargetPresets: readonly {
@@ -33,6 +33,7 @@ export const AccountEditorDialog: React.FC<{
   const [model, setModel] = useState("claude-sonnet-4-5");
   const [apiKey, setApiKey] = useState("");
   const [quotaMode, setQuotaMode] = useState<QuotaDisplayMode>("window");
+  const [showManualCalib, setShowManualCalib] = useState(false);
   const [quota5hPct, setQuota5hPct] = useState(100);
   const [quotaWeeklyPct, setQuotaWeeklyPct] = useState(100);
   const [resetHours, setResetHours] = useState(5);
@@ -236,34 +237,49 @@ export const AccountEditorDialog: React.FC<{
 
         {quotaMode !== "balance" && (
           <div
-            className="grid gap-3 rounded-[10px] p-3 sm:grid-cols-3"
+            className="flex flex-col gap-2.5 rounded-[10px] p-3"
             style={{ backgroundColor: "var(--mote-app-bg)", border: "1px solid var(--mote-border)" }}
           >
-            <label className="flex flex-col gap-1">
-              <div className="flex justify-between">
-                <span style={{ color: "var(--mote-text-secondary)" }}>5h 窗口余量</span>
-                <span className="font-mono font-semibold">{quota5hPct}%</span>
+            <div className="flex items-center justify-between text-xs">
+              <div>
+                <div className="font-medium" style={{ color: "var(--mote-text-primary)" }}>
+                  手动标注订阅窗口参考余量（可选）
+                </div>
+                <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                  真实 Token / 费用消耗请查看顶部「真实用量遥测」面板；仅在需手动记录官方订阅窗口时展开
+                </div>
               </div>
-              <input type="range" min={0} max={100} value={quota5hPct} onChange={(e) => setQuota5hPct(Number(e.target.value))} />
-            </label>
-            <label className="flex flex-col gap-1">
-              <div className="flex justify-between">
-                <span style={{ color: "var(--mote-text-secondary)" }}>7 天周余量</span>
-                <span className="font-mono font-semibold">{quotaWeeklyPct}%</span>
+              <MoteSwitch checked={showManualCalib} onChange={setShowManualCalib} ariaLabel="展开手动校准" />
+            </div>
+            {showManualCalib && (
+              <div className="grid gap-3 pt-1 sm:grid-cols-3">
+                <label className="flex flex-col gap-1">
+                  <div className="flex justify-between">
+                    <span style={{ color: "var(--mote-text-secondary)" }}>5h 窗口余量</span>
+                    <span className="font-mono font-semibold">{quota5hPct}%</span>
+                  </div>
+                  <input type="range" min={0} max={100} value={quota5hPct} onChange={(e) => setQuota5hPct(Number(e.target.value))} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <div className="flex justify-between">
+                    <span style={{ color: "var(--mote-text-secondary)" }}>7 天周余量</span>
+                    <span className="font-mono font-semibold">{quotaWeeklyPct}%</span>
+                  </div>
+                  <input type="range" min={0} max={100} value={quotaWeeklyPct} onChange={(e) => setQuotaWeeklyPct(Number(e.target.value))} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span style={{ color: "var(--mote-text-secondary)" }}>重置倒计时 (小时)</span>
+                  <MoteInput
+                    type="number"
+                    min={1}
+                    max={168}
+                    value={resetHours}
+                    onChange={(e) => setResetHours(Number(e.target.value) || 5)}
+                    className="h-7"
+                  />
+                </label>
               </div>
-              <input type="range" min={0} max={100} value={quotaWeeklyPct} onChange={(e) => setQuotaWeeklyPct(Number(e.target.value))} />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span style={{ color: "var(--mote-text-secondary)" }}>重置倒计时 (小时)</span>
-              <MoteInput
-                type="number"
-                min={1}
-                max={168}
-                value={resetHours}
-                onChange={(e) => setResetHours(Number(e.target.value) || 5)}
-                className="h-7"
-              />
-            </label>
+            )}
           </div>
         )}
 

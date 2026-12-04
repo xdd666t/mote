@@ -9,9 +9,11 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy } from "@dnd-kit/sortable";
 import {
+  Activity,
   Camera,
   Check,
   Edit3,
+  FileCode2,
   History,
   LayoutGrid,
   List,
@@ -32,15 +34,20 @@ import {
   MoteIconButton,
   MoteProgressBar,
   MoteSearchInput,
+  MoteSegmentedTabs,
   MoteSelect,
   MoteToolbar,
+  showMoteToast,
 } from "@mote/core-design-system";
 import { AccountEditorDialog } from "./AccountEditorDialog";
 import { AccountQuotaCard } from "./AccountQuotaCard";
 import type { AIFilterScope } from "./AIHubState";
 import { AIHubViewModel } from "./AIHubViewModel";
+import { GlobalRulesAndConfigPanel } from "./GlobalRulesAndConfigPanel";
 import { getProviderBrand, planBadgeTone, quotaTone } from "./providerMeta";
 import { SecondaryDrawers } from "./SecondaryDrawers";
+import { SwitchDiffDialog, type SwitchDiffData } from "./SwitchDiffDialog";
+import { UsageTelemetryPanel } from "./UsageTelemetryPanel";
 
 const ScopeDefs: readonly { readonly id: AIFilterScope; readonly label: string }[] = [
   { id: "all", label: "全部" },
@@ -61,9 +68,23 @@ export const AIHubPage: React.FC = () => {
   const state = useObserveState(vm.state);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [hubTab, setHubTab] = useState<"accounts" | "telemetry" | "rules">("accounts");
+  const [switchDiff, setSwitchDiff] = useState<SwitchDiffData | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   const [sortMode, setSortMode] = useState<SortMode>("manual");
+
+  const requestSwitchWithDiff = async (accountId: string) => {
+    try {
+      const res = (await env.backend.call("aihub.previewSwitchDiff", { id: accountId })) as unknown as Omit<
+        SwitchDiffData,
+        "accountId"
+      >;
+      setSwitchDiff({ accountId, ...res });
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "预览配置变更失败");
+    }
+  };
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
@@ -141,7 +162,51 @@ export const AIHubPage: React.FC = () => {
   const canDragSort = viewMode === "grid" && sortMode === "manual" && !searchQuery.trim();
 
   return (
-    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-3.5 p-5">
+    <div className="flex h-full w-full flex-col overflow-hidden">
+      <div
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2"
+        style={{ backgroundColor: "var(--mote-surface)", borderBottom: "1px solid var(--mote-border)" }}
+      >
+        <MoteSegmentedTabs
+          variant="subtle"
+          value={hubTab}
+          onChange={setHubTab}
+          items={[
+            { id: "accounts", label: "账号与无损切号", icon: <Sparkles size={12} />, testId: "aihub-tab-accounts" },
+            { id: "telemetry", label: "真实用量遥测 (5h/7d/30d)", icon: <Activity size={12} />, testId: "aihub-tab-telemetry" },
+            { id: "rules", label: "全局指令 & 原始配置", icon: <FileCode2 size={12} />, testId: "aihub-tab-rules" },
+          ]}
+        />
+        <div className="flex items-center gap-1.5">
+          <MoteIconButton
+            title="统一 MCP Servers 管理与探活"
+            aria-label="MCP 管理"
+            badge={snap?.mcpServers?.length ?? 0}
+            onClick={() => state.setSecondaryDrawer("mcp")}
+          >
+            <Server size={14} />
+          </MoteIconButton>
+          <MoteIconButton
+            title="配置自动备份与回滚快照"
+            aria-label="快照回滚"
+            badge={snap?.snapshots?.length ?? 0}
+            onClick={() => state.setSecondaryDrawer("snapshots")}
+          >
+            <History size={14} />
+          </MoteIconButton>
+        </div>
+      </div>
+
+      {hubTab === "telemetry" ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <UsageTelemetryPanel />
+        </div>
+      ) : hubTab === "rules" ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <GlobalRulesAndConfigPanel />
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
       {/* 第 1 行：极净单行浮动工具栏（零巨型 Hero，高密度直达操作） */}
       <MoteToolbar>
         <div className="flex flex-wrap items-center gap-2">
@@ -390,7 +455,7 @@ export const AIHubPage: React.FC = () => {
                   isActivating={state.activatingId === acc.id}
                   sortable={canDragSort}
                   nowMs={nowMs}
-                  onActivate={() => void vm.activateAccount(acc.id)}
+                  onActivate={() => void requestSwitchWithDiff(acc.id)}
                   onProbe={() => void vm.probeAccount(acc.id)}
                   onEdit={() => state.openEditAccount(acc)}
                   onDelete={() => state.setDeletingAccountId(acc.id)}
@@ -505,8 +570,8 @@ export const AIHubPage: React.FC = () => {
                           <MoteIconButton
                             size="sm"
                             active
-                            title="一键切换生效"
-                            onClick={() => void vm.activateAccount(acc.id)}
+                            title="预览 Diff 并切换生效"
+                            onClick={() => void requestSwitchWithDiff(acc.id)}
                           >
                             <Play size={12} />
                           </MoteIconButton>
@@ -529,6 +594,18 @@ export const AIHubPage: React.FC = () => {
           </table>
         </div>
       )}
+
+        </div>
+      )}
+
+      <SwitchDiffDialog
+        diff={switchDiff}
+        busy={state.activatingId !== null}
+        onClose={() => setSwitchDiff(null)}
+        onConfirm={(id) => {
+          void vm.activateAccount(id).then(() => setSwitchDiff(null));
+        }}
+      />
 
       <AccountEditorDialog
         open={state.accountModalOpen}

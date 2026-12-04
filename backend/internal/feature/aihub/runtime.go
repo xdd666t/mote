@@ -402,6 +402,67 @@ func (r *Runtime) ProbeAccountQuota(ctx context.Context, accountID string) (HubS
 	return snap, probeErr
 }
 
+// ImportBackupData 从备份恢复 AIHub 账号与 MCP 配置（按 ID 智能合并，不丢弃现有条目）。
+func (r *Runtime) ImportBackupData(ctx context.Context, accountsRaw, mcpsRaw json.RawMessage) (int, int, error) {
+	var inAccounts []AccountProfile
+	if len(accountsRaw) > 0 {
+		_ = json.Unmarshal(accountsRaw, &inAccounts)
+	}
+	var inMCPs []MCPServerSpec
+	if len(mcpsRaw) > 0 {
+		_ = json.Unmarshal(mcpsRaw, &inMCPs)
+	}
+	r.mu.Lock()
+	accIdx := make(map[string]int, len(r.state.Accounts))
+	for i, a := range r.state.Accounts {
+		accIdx[a.ID] = i
+	}
+	accAdded := 0
+	for _, a := range inAccounts {
+		if strings.TrimSpace(a.Name) == "" {
+			continue
+		}
+		if a.ID == "" {
+			a.ID = "acc_" + randomHex(6)
+		}
+		if idx, ok := accIdx[a.ID]; ok {
+			r.state.Accounts[idx] = a
+		} else {
+			a.Priority = len(r.state.Accounts)
+			accIdx[a.ID] = len(r.state.Accounts)
+			r.state.Accounts = append(r.state.Accounts, a)
+		}
+		accAdded++
+	}
+	mcpIdx := make(map[string]int, len(r.state.MCPServers))
+	for i, m := range r.state.MCPServers {
+		mcpIdx[m.ID] = i
+	}
+	mcpAdded := 0
+	for _, m := range inMCPs {
+		if strings.TrimSpace(m.Name) == "" {
+			continue
+		}
+		if m.ID == "" {
+			m.ID = "mcp_" + randomHex(5)
+		}
+		if idx, ok := mcpIdx[m.ID]; ok {
+			r.state.MCPServers[idx] = m
+		} else {
+			mcpIdx[m.ID] = len(r.state.MCPServers)
+			r.state.MCPServers = append(r.state.MCPServers, m)
+		}
+		mcpAdded++
+	}
+	err := r.saveStateLocked(ctx)
+	r.mu.Unlock()
+	if err != nil {
+		return 0, 0, err
+	}
+	r.broadcastSnapshot()
+	return accAdded, mcpAdded, nil
+}
+
 func defaultProviderForTarget(target string) string {
 	switch target {
 	case "claude":

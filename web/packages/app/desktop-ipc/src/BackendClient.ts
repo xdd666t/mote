@@ -1,3 +1,4 @@
+import type { LocalFileRef } from "@mote/core-foundation";
 import type {
   BackendEventTopicMap,
   KnownBackendEventTopic,
@@ -46,6 +47,7 @@ function resolveMyGoRuntime(): MyGoRuntimeBridge | null {
 
 export class BackendClient {
   private readonly baseUrl: string;
+  private httpBaseUrl = "";
   private reqCounter = 0;
   private eventSource: EventSource | null = null;
   private mygoEventUnsub: (() => void) | null = null;
@@ -54,6 +56,70 @@ export class BackendClient {
 
   public constructor(opts?: { baseUrl?: string }) {
     this.baseUrl = opts?.baseUrl ?? "";
+  }
+
+  public setHttpBaseUrl(url: string): void {
+    const clean = url.trim().replace(/\/+$/, "");
+    if (clean) this.httpBaseUrl = clean;
+  }
+
+  public getHttpBaseUrl(): string {
+    if (this.httpBaseUrl) return this.httpBaseUrl;
+    if (this.baseUrl) return this.baseUrl.replace(/\/+$/, "");
+    return "";
+  }
+
+  public resolveStreamUrl(refOrToken: string | LocalFileRef): string {
+    if (typeof refOrToken !== "string") {
+      if (refOrToken.streamUrl.startsWith("http://") || refOrToken.streamUrl.startsWith("https://")) {
+        return refOrToken.streamUrl;
+      }
+      return `${this.getHttpBaseUrl()}/api/local-file/${refOrToken.token}`;
+    }
+    if (refOrToken.startsWith("http://") || refOrToken.startsWith("https://")) return refOrToken;
+    return `${this.getHttpBaseUrl()}/api/local-file/${refOrToken}`;
+  }
+
+  /**
+   * 将前端拖入或剪贴板粘贴的 File 对象安全流式暂存至本地后端，返回带绝对路径与 Range 流 URL 的 LocalFileRef。
+   */
+  public async stageFile(file: File): Promise<LocalFileRef> {
+    const endpoint = `${this.getHttpBaseUrl()}/api/stage-file?name=${encodeURIComponent(file.name || "pasted.bin")}`;
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": file.type || "application/octet-stream",
+        "X-File-Name": encodeURIComponent(file.name || "pasted.bin"),
+      },
+      body: file,
+    });
+    const parsed = (await resp.json().catch(() => null)) as { ok?: boolean; file?: LocalFileRef; error?: string } | null;
+    if (!resp.ok || !parsed?.ok || !parsed.file) {
+      throw new BackendRpcError(`HTTP_${resp.status}`, parsed?.error ?? `暂存本地文件失败 (${file.name})`);
+    }
+    const f = parsed.file;
+    return {
+      ...f,
+      name: decodeURIComponent(f.name || file.name),
+      streamUrl: this.resolveStreamUrl(f),
+    };
+  }
+
+  public async stageFiles(files: FileList | readonly File[]): Promise<LocalFileRef[]> {
+    const list = Array.from(files);
+    const out: LocalFileRef[] = [];
+    for (const file of list) {
+      out.push(await this.stageFile(file));
+    }
+    return out;
+  }
+
+  public async registerLocalFiles(paths: readonly string[]): Promise<LocalFileRef[]> {
+    const cleaned = paths.map((p) => p.trim()).filter(Boolean);
+    if (cleaned.length === 0) return [];
+    const res = await this.call("host.registerLocalFiles", { paths: cleaned });
+    const raw = (res.files ?? []) as LocalFileRef[];
+    return raw.map((f) => ({ ...f, streamUrl: this.resolveStreamUrl(f) }));
   }
 
   public isUsingNativeIPC(): boolean {

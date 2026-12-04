@@ -1,4 +1,5 @@
 import React, { createContext, useContext } from "react";
+import type { LocalFileRef } from "@mote/core-foundation";
 
 export const MainRouteIds = {
   hub: "hub",
@@ -99,8 +100,18 @@ export interface DropActionSuggestion {
   readonly title: string;
   readonly subtitle: string;
   readonly targetRoute: MainRouteId;
+  readonly subTab?: string;
   readonly engineId?: string;
   readonly badge: string;
+}
+
+export interface FileRelayPayload {
+  readonly id: string;
+  readonly targetRoute: MainRouteId;
+  readonly subTab?: string;
+  readonly files: readonly LocalFileRef[];
+  readonly textPayload?: string;
+  readonly sourceLabel?: string;
 }
 
 const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "avif", "heic", "jxl", "bmp", "tiff", "svg", "gif"]);
@@ -134,69 +145,82 @@ export function analyzeDroppedFiles(fileNames: readonly string[]): {
   if (imgCount > 0) {
     suggestions.push(
       {
-        id: "vision-upscale",
-        title: `离线 AI 4× 无损超分 (${imgCount} 张)`,
-        subtitle: "调用 Upscayl / Real-ESRGAN Vulkan GPU 引擎放大",
+        id: "vision-compress",
+        title: `视觉工坊 · 压图 / 裁剪 / 调色 / 标注 (${imgCount} 张)`,
+        subtitle: "直入视觉队列，支持卷帘对比、目标体积二分、WebGL2 调色与套壳",
         targetRoute: MainRouteIds.vision,
-        engineId: "upscayl-ncnn",
-        badge: "视觉 AI",
+        subTab: "compress",
+        badge: "视觉工坊",
       },
       {
-        id: "vision-exif",
-        title: `批量抹除 GPS 与拍摄元数据 (${imgCount} 张)`,
-        subtitle: "经 ExifTool 彻底剥离隐私信息，原画质无损",
+        id: "vision-upscale",
+        title: `离线 GPU AI 2×/4× 无损超分 (${imgCount} 张)`,
+        subtitle: "调用 Upscayl / Real-ESRGAN Vulkan GPU 引擎批量放大并回流对比",
         targetRoute: MainRouteIds.vision,
-        engineId: "exiftool",
-        badge: "隐私护盾",
+        subTab: "upscale",
+        engineId: "upscayl-ncnn",
+        badge: "GPU 超分",
+      },
+      {
+        id: "doc-img-to-pdf",
+        title: `图片合成 PDF / 离线 OCR (${imgCount} 张)`,
+        subtitle: "无损拼合 PDF 或调用 PaddleOCR-json 离线提取文字",
+        targetRoute: MainRouteIds.doc,
+        subTab: "pdf",
+        badge: "文档 PDF",
       },
     );
   }
   if (docCount > 0) {
     suggestions.push(
       {
-        id: "doc-ocr",
-        title: `离线高精度 OCR 转可搜索 PDF (${docCount} 份)`,
-        subtitle: "使用 PaddleOCR-json 100% 本地识别文字层",
+        id: "doc-pdf-studio",
+        title: `PDF / Office 编排与加密水印 (${docCount} 份)`,
+        subtitle: "合并拆分、中文水印签章、无损压缩或隐私属性抹除",
         targetRoute: MainRouteIds.doc,
-        engineId: "paddleocr-json",
+        subTab: "pdf",
         badge: "文档 PDF",
       },
       {
         id: "doc-convert",
-        title: `Pandoc / pdfcpu 本地转换与编排 (${docCount} 份)`,
-        subtitle: "合并拆分、加密水印或跨格式无损互转",
+        title: `Pandoc / Typst / LibreOffice 格式互转 (${docCount} 份)`,
+        subtitle: "Markdown / DOCX / PDF / HTML / EPUB 离线无损转换",
         targetRoute: MainRouteIds.doc,
+        subTab: "convert",
         engineId: "pandoc",
-        badge: "文档 PDF",
+        badge: "万能互转",
       },
     );
   }
   if (mediaCount > 0) {
     suggestions.push(
       {
-        id: "media-transcribe",
-        title: `离线语音转文字与 SRT 字幕 (${mediaCount} 个)`,
-        subtitle: "SenseVoice / Whisper 本地转写，私密录音绝不上云",
-        targetRoute: MainRouteIds.media,
-        engineId: "sherpa-onnx",
-        badge: "离线转写",
-      },
-      {
         id: "media-ffmpeg",
-        title: `FFmpeg 无损快剪 / 压制 / 动图 (${mediaCount} 个)`,
-        subtitle: "关键帧毫秒截断、硬件编码压缩或两遍调色板 GIF",
+        title: `FFmpeg 可视时间轴快剪 / 压制 / GIF (${mediaCount} 个)`,
+        subtitle: "本地播放器实时预览、硬件加速压制、无损截断与调色板 GIF",
         targetRoute: MainRouteIds.media,
+        subTab: "ffmpeg",
         engineId: "ffmpeg",
         badge: "音视频",
+      },
+      {
+        id: "media-transcribe",
+        title: `Sherpa-ONNX 离线转写与 SRT 字幕 (${mediaCount} 个)`,
+        subtitle: "SenseVoice / Whisper 本地识别并生成可编辑时间轴字幕",
+        targetRoute: MainRouteIds.media,
+        subTab: "sherpa",
+        engineId: "sherpa-onnx",
+        badge: "离线转写",
       },
     );
   }
   if (archiveCount > 0) {
     suggestions.push({
       id: "sys-archive",
-      title: `7-Zip 本地安全预览与解压 (${archiveCount} 个)`,
-      subtitle: "防路径穿越解压与分卷校验",
+      title: `7-Zip 本地安全浏览与解压 (${archiveCount} 个)`,
+      subtitle: "树形结构预览、防路径穿越解压与 AES-256 加密打包",
       targetRoute: MainRouteIds.sysgeek,
+      subTab: "archive",
       engineId: "7zz",
       badge: "归档安全",
     });
@@ -204,9 +228,10 @@ export function analyzeDroppedFiles(fileNames: readonly string[]): {
 
   suggestions.push({
     id: "sys-age-encrypt",
-    title: `age 零信任本地加密 (${fileNames.length} 项)`,
-    subtitle: "纯 Go 内置加密并可生成离线 HTML 解密器",
+    title: `age 零信任流式加密 (${fileNames.length} 项)`,
+    subtitle: "纯 Go 内置现代加密算法，绝不上传任何云端服务器",
     targetRoute: MainRouteIds.sysgeek,
+    subTab: "files:age",
     engineId: "age-builtin",
     badge: "零信任",
   });
@@ -228,6 +253,14 @@ export interface NavigationContextValue {
   readonly clearHighlightEngine: () => void;
   readonly openJobDrawer: () => void;
   readonly openCommandPalette: () => void;
+  readonly openFileTray: () => void;
+  readonly fileTray: readonly LocalFileRef[];
+  readonly addToFileTray: (files: readonly LocalFileRef[], sourceLabel?: string) => void;
+  readonly removeFromFileTray: (token: string) => void;
+  readonly clearFileTray: () => void;
+  readonly pendingRelay: FileRelayPayload | null;
+  readonly relayToWorkshop: (payload: Omit<FileRelayPayload, "id">) => void;
+  readonly consumeRelay: (route: MainRouteId) => FileRelayPayload | null;
 }
 
 const NavigationContext = createContext<NavigationContextValue | null>(null);

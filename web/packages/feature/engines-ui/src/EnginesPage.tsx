@@ -42,6 +42,7 @@ export const EnginesPage: React.FC = () => {
   const state = useObserveState(vm.state);
 
   const allEngines = state.snapshot?.engines ?? [];
+  const allModels = state.snapshot?.models ?? [];
 
   const categoryItems = useMemo(() => {
     const counts = new Map<string, number>();
@@ -94,7 +95,7 @@ export const EnginesPage: React.FC = () => {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-3.5 p-5">
+    <div className="flex w-full flex-col gap-3.5 p-4">
       {/* 单行极简顶栏：分类胶囊 + 搜索 + 浓缩状态与快捷图标 */}
       <MoteToolbar>
         <MoteFilterPills
@@ -273,6 +274,89 @@ export const EnginesPage: React.FC = () => {
           );
         })}
       </div>
+
+      {/* 受管离线 AI 权重模型清单（如 SenseVoice / Silero VAD） */}
+      {allModels.length > 0 && (
+        <div className="flex flex-col gap-2.5 pt-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+              离线 AI 推理权重模型 ({allModels.filter((m) => m.status === "ready").length}/{allModels.length} 就绪)
+            </span>
+            <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+              配合 Sherpa-ONNX 实现 100% 本地无网语音转文字与字幕打轴
+            </span>
+          </div>
+          <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))" }}>
+            {allModels.map((m) => {
+              const ready = m.status === "ready";
+              const installing = m.status === "installing";
+              return (
+                <MoteCard key={m.spec.id} className="flex flex-col justify-between gap-2.5 p-4">
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[13px] font-semibold">{m.spec.name}</span>
+                      <MoteBadge tone={ready ? "success" : installing ? "accent" : m.status === "error" ? "danger" : "neutral"} dot>
+                        {ready ? "就绪" : installing ? "下载中" : m.status === "error" ? "异常" : `~${m.spec.approxSizeMB} MB`}
+                      </MoteBadge>
+                    </div>
+                    <p className="text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
+                      {m.spec.summary}
+                    </p>
+                    {m.modelDir && (
+                      <div
+                        className="truncate rounded-[7px] px-2 py-1 font-mono text-[10px]"
+                        title={m.modelDir}
+                        style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
+                      >
+                        {m.modelDir}
+                      </div>
+                    )}
+                    {m.lastError && (
+                      <div className="rounded-[7px] px-2 py-1 text-[11px]" style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}>
+                        {m.lastError}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
+                    <span className="font-mono text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                      {m.spec.license} {m.diskBytes > 0 ? `· ${formatBytes(m.diskBytes)}` : ""}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {m.canUninstall && (
+                        <MoteIconButton size="sm" variant="danger" title="卸载模型" onClick={() => void vm.uninstallModel(m.spec.id)}>
+                          <Trash2 size={12} />
+                        </MoteIconButton>
+                      )}
+                      {installing ? (
+                        <MoteButton size="sm" variant="secondary" disabled icon={<Loader2 size={12} className="animate-spin" />}>
+                          拉取中
+                        </MoteButton>
+                      ) : !ready ? (
+                        <MoteButton
+                          size="sm"
+                          variant="primary"
+                          icon={<Download size={12} />}
+                          onClick={() => void vm.installModel(m.spec.id, () => nav.openJobDrawer())}
+                        >
+                          一键下载模型
+                        </MoteButton>
+                      ) : (
+                        <span
+                          className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[11px] font-semibold"
+                          style={{ backgroundColor: "var(--mote-success-soft)", color: "var(--mote-success)" }}
+                        >
+                          <CheckCircle2 size={12} />
+                          已就绪
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </MoteCard>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <MoteDialogFrame
         open={state.bindModalEngineId !== null}

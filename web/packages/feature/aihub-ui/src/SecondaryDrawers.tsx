@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import { createPortal } from "react-dom";
-import { History, Plus, RefreshCw, RotateCcw, Server, Trash2, X } from "lucide-react";
+import { Activity, History, Plus, RefreshCw, RotateCcw, Server, Trash2, X } from "lucide-react";
+import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { formatBytes, formatTimeShort } from "@mote/core-foundation";
 import type { ConfigSnapshotRecord, MCPServerSpec } from "@mote/domain";
-import { MoteBadge, MoteButton, MoteInput, MoteSwitch } from "@mote/core-design-system";
+import { MoteBadge, MoteButton, MoteInput, MoteSwitch, showMoteToast } from "@mote/core-design-system";
 import type { SecondaryDrawerKind } from "./AIHubState";
 
 export const SecondaryDrawers: React.FC<{
@@ -25,10 +26,33 @@ export const SecondaryDrawers: React.FC<{
   onSyncMCP,
   onRestoreSnapshot,
 }) => {
+  const env = useAppEnvironment();
   const [name, setName] = useState("");
   const [cmd, setCmd] = useState("npx");
   const [argsText, setArgsText] = useState("-y @modelcontextprotocol/server-filesystem");
   const [syncTarget, setSyncTarget] = useState("claude");
+  const [healthMap, setHealthMap] = useState<Record<string, { ok: boolean; text: string }>>({});
+
+  const testServer = async (srv: MCPServerSpec) => {
+    try {
+      const res = (await env.backend.call("aihub.testMCPServer", srv as unknown as Record<string, unknown>)) as {
+        ok?: boolean;
+        latencyMs?: number;
+        serverInfo?: string;
+        error?: string;
+      };
+      setHealthMap((prev) => ({
+        ...prev,
+        [srv.id]: {
+          ok: Boolean(res.ok),
+          text: res.ok ? `${res.serverInfo ?? "就绪"} (${res.latencyMs ?? 0}ms)` : (res.error ?? "检测失败"),
+        },
+      }));
+      showMoteToast(res.ok ? `MCP ${srv.name} 可用 (${res.latencyMs ?? 0}ms)` : (res.error ?? "检测未通过"));
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "探活失败");
+    }
+  };
 
   if (kind === "none" || typeof document === "undefined") return null;
 
@@ -144,8 +168,19 @@ export const SecondaryDrawers: React.FC<{
                         <div className="truncate font-mono text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
                           {srv.command} {srv.args.join(" ")}
                         </div>
+                        {healthMap[srv.id] && (
+                          <div
+                            className="mt-0.5 truncate text-[10px]"
+                            style={{ color: healthMap[srv.id]!.ok ? "var(--mote-success)" : "var(--mote-danger)" }}
+                          >
+                            {healthMap[srv.id]!.text}
+                          </div>
+                        )}
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <MoteButton size="sm" variant="ghost" icon={<Activity size={12} />} onClick={() => void testServer(srv)}>
+                          探活
+                        </MoteButton>
                         <MoteSwitch
                           checked={srv.enabled}
                           ariaLabel={`启用 ${srv.name}`}

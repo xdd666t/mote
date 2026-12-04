@@ -34,21 +34,23 @@ type EngineHubSnapshot struct {
 	ReadyCount     int                    `json:"readyCount"`
 	TotalCount     int                    `json:"totalCount"`
 	Engines        []EngineStatusSnapshot `json:"engines"`
+	Models         []ModelStatusSnapshot  `json:"models"`
 }
 
 type Runtime struct {
-	mu          sync.RWMutex
-	paths       foundation.AppPaths
-	store       *persistence.Store
-	httpClient  *netutil.Client
-	jobManager  *jobs.Manager
-	logger      *logging.Logger
-	mirrorFunc  func() string
-	onBroadcast func(topic string, payload any)
-	customPaths map[string]string
-	installing  map[string]string // engineID -> jobID
-	lastErrors  map[string]string
-	cachedSnaps map[string]EngineStatusSnapshot
+	mu           sync.RWMutex
+	paths        foundation.AppPaths
+	store        *persistence.Store
+	httpClient   *netutil.Client
+	jobManager   *jobs.Manager
+	logger       *logging.Logger
+	mirrorFunc   func() string
+	onBroadcast  func(topic string, payload any)
+	customPaths  map[string]string
+	installing   map[string]string // engineID -> jobID
+	lastErrors   map[string]string
+	cachedSnaps  map[string]EngineStatusSnapshot
+	cachedModels []ModelStatusSnapshot
 }
 
 func NewRuntime(
@@ -129,9 +131,11 @@ func (r *Runtime) Rescan() EngineHubSnapshot {
 		snap := r.probeSingle(spec, platKey, customCopy[spec.ID], installCopy[spec.ID], errCopy[spec.ID])
 		next[spec.ID] = snap
 	}
+	models := r.probeModelsLocked(installCopy, errCopy)
 
 	r.mu.Lock()
 	r.cachedSnaps = next
+	r.cachedModels = models
 	r.mu.Unlock()
 
 	hubSnap := r.Snapshot()
@@ -142,7 +146,8 @@ func (r *Runtime) Rescan() EngineHubSnapshot {
 }
 
 func (r *Runtime) probeSingle(spec EngineSpec, platKey, customPath, installJobID, lastErr string) EngineStatusSnapshot {
-	canAuto := spec.GitHubRepo != "" && strings.TrimSpace(spec.AssetPatterns[platKey]) != ""
+	canAuto := (spec.GitHubRepo != "" && strings.TrimSpace(spec.AssetPatterns[platKey]) != "") ||
+		strings.TrimSpace(spec.DirectURLs[platKey]) != ""
 	if spec.Tier == "builtin" {
 		return EngineStatusSnapshot{
 			Spec:        spec,
@@ -246,6 +251,11 @@ func (r *Runtime) Snapshot() EngineHubSnapshot {
 		}
 		list = append(list, s)
 	}
+	modelsCopy := make([]ModelStatusSnapshot, len(r.cachedModels))
+	copy(modelsCopy, r.cachedModels)
+	for _, m := range modelsCopy {
+		totalBytes += m.DiskBytes
+	}
 	return EngineHubSnapshot{
 		PlatformKey:    platform.PlatformKey(),
 		EnginesDir:     r.paths.EnginesDir,
@@ -253,6 +263,7 @@ func (r *Runtime) Snapshot() EngineHubSnapshot {
 		ReadyCount:     readyCount,
 		TotalCount:     len(list),
 		Engines:        list,
+		Models:         modelsCopy,
 	}
 }
 
@@ -322,7 +333,8 @@ func (r *Runtime) Install(engineID string) (jobs.JobRecord, error) {
 	}
 	platKey := platform.PlatformKey()
 	pattern := strings.TrimSpace(spec.AssetPatterns[platKey])
-	if spec.GitHubRepo == "" || pattern == "" {
+	directURL := strings.TrimSpace(spec.DirectURLs[platKey])
+	if (spec.GitHubRepo == "" || pattern == "") && directURL == "" {
 		return jobs.JobRecord{}, fmt.Errorf("%s 暂未配置 %s 平台自动拉取源，请绑定本机已安装路径", spec.Name, platKey)
 	}
 
@@ -341,11 +353,19 @@ func (r *Runtime) Install(engineID string) (jobs.JobRecord, error) {
 			r.Rescan()
 		}()
 
-		report(8, "解析官方最新版本", spec.GitHubRepo)
-		assetURL, assetName, expectedSHA, err := r.resolveLatestGitHubAsset(ctx, spec.GitHubRepo, pattern)
-		if err != nil {
-			r.setLastError(spec.ID, err.Error())
-			return "", err
+		var assetURL, assetName, expectedSHA string
+		var err error
+		if directURL != "" {
+			assetURL = directURL
+			assetName = filepath.Base(directURL)
+			report(12, "准备官方直链安装源", assetName)
+		} else {
+			report(8, "解析官方最新版本", spec.GitHubRepo)
+			assetURL, assetName, expectedSHA, err = r.resolveLatestGitHubAsset(ctx, spec.GitHubRepo, pattern)
+			if err != nil {
+				r.setLastError(spec.ID, err.Error())
+				return "", err
+			}
 		}
 
 		urls := buildCandidateURLs(assetURL, r.mirrorPrefix())
@@ -393,6 +413,11 @@ func (r *Runtime) Install(engineID string) (jobs.JobRecord, error) {
 				r.setLastError(spec.ID, err.Error())
 				return "", err
 			}
+		case strings.HasSuffix(lowerName, ".tar.bz2") || strings.HasSuffix(lowerName, ".tbz2"):
+			if err = netutil.SafeExtractTarBz2(tmpArchive, stageDir); err != nil {
+				r.setLastError(spec.ID, err.Error())
+				return "", err
+			}
 		default:
 			rawBytes, readErr := os.ReadFile(tmpArchive)
 			if readErr != nil {
@@ -411,6 +436,10 @@ func (r *Runtime) Install(engineID string) (jobs.JobRecord, error) {
 			err = fmt.Errorf("安装包中未找到预期可执行文件 (%v)", spec.BinaryNames)
 			r.setLastError(spec.ID, err.Error())
 			return "", err
+		}
+		if strings.EqualFold(filepath.Base(binPath), "exiftool(-k).exe") {
+			normalized := filepath.Join(filepath.Dir(binPath), "exiftool.exe")
+			_ = os.Rename(binPath, normalized)
 		}
 
 		report(94, "原子切换目录", spec.ID)

@@ -3,10 +3,12 @@ package aihub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/logging"
@@ -94,5 +96,89 @@ func TestAccountSwitchCaptureAndRollback(t *testing.T) {
 	restoredRaw, _ := os.ReadFile(claudePath)
 	if string(restoredRaw) != originalContent {
 		t.Fatalf("rollback mismatch:\ngot:  %q\nwant: %q", string(restoredRaw), originalContent)
+	}
+}
+
+func TestPatchCodexTOMLPreservesUnrelatedUserSettings(t *testing.T) {
+	original := `# My custom Codex config
+model = "o3"
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+
+[features]
+shell_snapshot = true
+
+[projects."D:\\Develop\\GitHub\\mote"]
+trust_level = "trusted"
+`
+	patched := PatchCodexTOML(original, "https://relay.example.com/v1", "gpt-5.3-codex", []MCPServerSpec{
+		{Name: "fast", Command: "node", Args: []string{"server.js"}, Targets: []string{"codex"}, Enabled: true},
+	})
+	for _, mustKeep := range []string{
+		`# My custom Codex config`,
+		`approval_policy = "on-request"`,
+		`sandbox_mode = "workspace-write"`,
+		`[features]`,
+		`shell_snapshot = true`,
+		`[projects."D:\\Develop\\GitHub\\mote"]`,
+		`trust_level = "trusted"`,
+		`model = "gpt-5.3-codex"`,
+		`model_provider = "custom"`,
+		`[model_providers.custom]`,
+		`base_url = "https://relay.example.com/v1"`,
+		`[mcp_servers.fast]`,
+	} {
+		if !strings.Contains(patched, mustKeep) {
+			t.Fatalf("patched TOML missing %q:\n%s", mustKeep, patched)
+		}
+	}
+}
+
+func TestLocalUsageScannerAndDiffPreviewAndGlobalRules(t *testing.T) {
+	dir := t.TempDir()
+	homeDir := filepath.Join(dir, "home")
+	nowRFC := time.Now().UTC().Format(time.RFC3339)
+
+	// 1. 构造真实结构的 Claude / Codex / Gemini 本地日志
+	claudeLog := filepath.Join(homeDir, ".claude", "projects", "demo", "session.jsonl")
+	_ = persistence.AtomicWriteFile(claudeLog, []byte(fmt.Sprintf(
+		`{"timestamp":%q,"message":{"model":"claude-sonnet-4-5","usage":{"input_tokens":10000,"output_tokens":2000,"cache_read_input_tokens":5000}}}`+"\n",
+		nowRFC,
+	)), 0o644)
+
+	codexLog := filepath.Join(homeDir, ".codex", "sessions", "2026", "rollout.jsonl")
+	_ = persistence.AtomicWriteFile(codexLog, []byte(fmt.Sprintf(
+		`{"timestamp":%q,"payload":{"model":"gpt-5.3-codex"}}`+"\n"+
+			`{"timestamp":%q,"payload":{"info":{"last_token_usage":{"input_tokens":8000,"output_tokens":1000,"cached_input_tokens":2000}}}}`+"\n",
+		nowRFC, nowRFC,
+	)), 0o644)
+
+	geminiLog := filepath.Join(homeDir, ".gemini", "tmp", "p1", "chats", "chat1.json")
+	_ = persistence.AtomicWriteFile(geminiLog, []byte(fmt.Sprintf(
+		`{"messages":[{"timestamp":%q,"model":"gemini-2.5-pro","tokens":{"input":4000,"output":500,"cached":500}}]}`,
+		nowRFC,
+	)), 0o644)
+
+	paths, err := foundation.ResolveAppPaths(filepath.Join(dir, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := NewRuntimeWithHome(paths, homeDir, nil, nil, logging.NewLogger(50), nil)
+
+	report := rt.ScanLocalUsage()
+	if report.ScannedFiles != 3 || report.Window5hRequests != 3 || report.Window5hTokens != 33000 {
+		t.Fatalf("unexpected local usage report: %+v", report)
+	}
+	if report.Window5hCostUSD <= 0 || len(report.BySource) != 3 {
+		t.Fatalf("expected positive cost and 3 sources, got %+v", report)
+	}
+
+	// 2. 验证全局规则文件保存与读取
+	rules, err := rt.SaveGlobalRule(context.Background(), "claude", "# Always verify builds\n")
+	if err != nil {
+		t.Fatalf("SaveGlobalRule failed: %v", err)
+	}
+	if !rules[0].Exists || !strings.Contains(rules[0].Content, "Always verify builds") {
+		t.Fatalf("expected saved CLAUDE.md rule, got %+v", rules[0])
 	}
 }

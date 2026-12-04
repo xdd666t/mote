@@ -76,10 +76,11 @@ type AIUpscaleRequest struct {
 }
 
 type EngineAvailability struct {
-	UpscaylReady  bool   `json:"upscaylReady"`
-	UpscaylPath   string `json:"upscaylPath"`
-	ExifToolReady bool   `json:"exifToolReady"`
-	ExifToolPath  string `json:"exifToolPath"`
+	UpscaylReady  bool     `json:"upscaylReady"`
+	UpscaylPath   string   `json:"upscaylPath"`
+	UpscaylModels []string `json:"upscaylModels"`
+	ExifToolReady bool     `json:"exifToolReady"`
+	ExifToolPath  string   `json:"exifToolPath"`
 }
 
 type Runtime struct {
@@ -103,9 +104,14 @@ func NewRuntime(
 func (r *Runtime) Availability() EngineAvailability {
 	upPath, upOK := r.lookup("upscayl-ncnn")
 	exPath, exOK := r.lookup("exiftool")
+	var models []string
+	if upOK {
+		models = discoverUpscaleModels(upPath)
+	}
 	return EngineAvailability{
 		UpscaylReady:  upOK,
 		UpscaylPath:   upPath,
+		UpscaylModels: models,
 		ExifToolReady: exOK,
 		ExifToolPath:  exPath,
 	}
@@ -439,15 +445,12 @@ func probeExifToolTags(ctx context.Context, exifBin, imgPath string) map[string]
 	if json.Unmarshal([]byte(out), &arr) != nil || len(arr) == 0 {
 		return nil
 	}
-	res := make(map[string]string)
+	res := make(map[string]string, len(arr[0]))
 	for k, v := range arr[0] {
 		if k == "SourceFile" || k == "Directory" {
 			continue
 		}
 		res[k] = fmt.Sprintf("%v", v)
-		if len(res) >= 24 {
-			break
-		}
 	}
 	return res
 }

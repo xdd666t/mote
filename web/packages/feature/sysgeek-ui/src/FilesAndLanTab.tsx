@@ -33,6 +33,7 @@ interface LANStatus {
   pinCode: string;
   allowUpload: boolean;
   fileCount: number;
+  sharedText?: string;
 }
 
 interface RenameItem {
@@ -59,6 +60,7 @@ export const FilesAndLanTab: React.FC = () => {
   const [lanPort, setLanPort] = useState(18330);
   const [lanAllowUp, setLanAllowUp] = useState(true);
   const [lanStatus, setLanStatus] = useState<LANStatus | null>(null);
+  const [lanSharedText, setLanSharedText] = useState("");
   const [lanQR, setLanQR] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -73,6 +75,8 @@ export const FilesAndLanTab: React.FC = () => {
   const [prefix, setPrefix] = useState("");
   const [suffix, setSuffix] = useState("");
   const [addSequence, setAddSequence] = useState(false);
+  const [caseMode, setCaseMode] = useState<"keep" | "lower" | "upper">("keep");
+  const [replaceExt, setReplaceExt] = useState("");
   const [renItems, setRenItems] = useState<RenameItem[]>([]);
 
   const [dedupDir, setDedupDir] = useState("");
@@ -155,6 +159,8 @@ export const FilesAndLanTab: React.FC = () => {
     prefix,
     suffix,
     addSequence,
+    caseMode,
+    replaceExt,
   };
 
   const previewRename = async () => {
@@ -285,12 +291,43 @@ export const FilesAndLanTab: React.FC = () => {
             </div>
             {lanStatus?.running && (
               <div
-                className="rounded-[11px] p-3 text-xs"
+                className="flex flex-col gap-2 rounded-[11px] p-3 text-xs"
                 style={{ backgroundColor: "var(--mote-surface-subtle)" }}
               >
                 <div>访问地址：<code className="font-mono font-semibold">{lanStatus.url}</code></div>
-                <div className="mt-1">
+                <div>
                   PIN：<strong className="font-mono text-sm" style={{ color: "var(--mote-accent)" }}>{lanStatus.pinCode}</strong> · 共享 {lanStatus.fileCount} 项
+                </div>
+                <div className="mt-1 flex gap-2">
+                  <MoteInput
+                    value={lanSharedText}
+                    onChange={(e) => setLanSharedText(e.target.value)}
+                    placeholder="电脑 ↔ 手机双向文本/链接快传..."
+                    className="h-8 flex-1 text-xs"
+                  />
+                  <MoteButton
+                    size="sm"
+                    variant="secondary"
+                    onClick={async () => {
+                      const next = (await env.backend.call("sys.lanShareSetText", { text: lanSharedText })) as unknown as LANStatus;
+                      setLanStatus(next);
+                      showMoteToast("已同步文本到手机端页面");
+                    }}
+                  >
+                    推送到手机
+                  </MoteButton>
+                  <MoteButton
+                    size="sm"
+                    variant="ghost"
+                    onClick={async () => {
+                      const next = (await env.backend.call("sys.lanShareStatus", {})) as unknown as LANStatus;
+                      setLanStatus(next);
+                      setLanSharedText(next.sharedText ?? "");
+                      showMoteToast("已拉取手机最新发送的文本");
+                    }}
+                  >
+                    拉取
+                  </MoteButton>
                 </div>
               </div>
             )}
@@ -380,6 +417,19 @@ export const FilesAndLanTab: React.FC = () => {
               <MoteSwitch checked={addSequence} onChange={setAddSequence} ariaLabel="追加递增序号" />
               <span>追加 _001 序号</span>
             </div>
+            <div className="flex items-center gap-1.5">
+              <span>大小写:</span>
+              <select
+                value={caseMode}
+                onChange={(e) => setCaseMode(e.target.value as "keep" | "lower" | "upper")}
+                className="h-7 rounded border border-[var(--mote-border)] bg-[var(--mote-surface)] px-2 text-xs"
+              >
+                <option value="keep">保持</option>
+                <option value="lower">全小写</option>
+                <option value="upper">全大写</option>
+              </select>
+            </div>
+            <MoteInput value={replaceExt} onChange={(e) => setReplaceExt(e.target.value)} placeholder="改扩展名 (.jpg)" className="h-7 w-32 text-xs font-mono" />
           </div>
           {renItems.length > 0 && (
             <div className="max-h-56 overflow-y-auto rounded-[11px]" style={{ border: "1px solid var(--mote-border)" }}>

@@ -2,12 +2,17 @@ package doc
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"unicode"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
+	pdfcpufont "github.com/pdfcpu/pdfcpu/pkg/font"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 
 	"mote/backend/internal/core/logging"
@@ -192,6 +197,79 @@ func (r *Runtime) RotatePDF(ctx context.Context, inputPath, outputPath string, r
 	return buildPDFResult(ctx, out, info.Size(), fmt.Sprintf("顺时针旋转 %d°", rotation)), nil
 }
 
+var (
+	cjkFontOnce sync.Once
+	cjkFontName string
+)
+
+func ensureCJKFontInstalled(ctx context.Context) string {
+	cjkFontOnce.Do(func() {
+		_ = pdfcpufont.LoadUserFonts(ctx)
+		if existing := pickCJKFontName(ctx); existing != "" {
+			cjkFontName = existing
+			return
+		}
+		var candidates []string
+		if runtime.GOOS == "windows" {
+			winDir := os.Getenv("SystemRoot")
+			if winDir == "" {
+				winDir = `C:\Windows`
+			}
+			fontsDir := filepath.Join(winDir, "Fonts")
+			candidates = []string{
+				filepath.Join(fontsDir, "simhei.ttf"),
+				filepath.Join(fontsDir, "simkai.ttf"),
+				filepath.Join(fontsDir, "simfang.ttf"),
+				filepath.Join(fontsDir, "msyh.ttc"),
+				filepath.Join(fontsDir, "simsun.ttc"),
+			}
+		} else {
+			candidates = []string{
+				"/System/Library/Fonts/STHeiti Light.ttc",
+				"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+				"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+			}
+		}
+		for _, p := range candidates {
+			if info, err := os.Stat(p); err == nil && !info.IsDir() {
+				if err := api.InstallFonts(ctx, []string{p}); err == nil {
+					_ = pdfcpufont.LoadUserFonts(ctx)
+					if name := pickCJKFontName(ctx); name != "" {
+						cjkFontName = name
+						return
+					}
+				}
+			}
+		}
+	})
+	return cjkFontName
+}
+
+func pickCJKFontName(ctx context.Context) string {
+	names, err := pdfcpufont.UserFontNames(ctx)
+	if err != nil || len(names) == 0 {
+		return ""
+	}
+	for _, n := range names {
+		low := strings.ToLower(n)
+		if strings.Contains(low, "simhei") || strings.Contains(low, "yahei") || strings.Contains(low, "msyh") ||
+			strings.Contains(low, "simsun") || strings.Contains(low, "simkai") || strings.Contains(low, "noto") ||
+			strings.Contains(low, "heiti") || strings.Contains(low, "cjk") {
+			return n
+		}
+	}
+	return names[0]
+}
+
+func containsNonASCII(s string) bool {
+	for _, r := range s {
+		if r > unicode.MaxASCII {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Runtime) WatermarkPDF(ctx context.Context, inputPath, outputPath, text string, opacity float64) (PDFActionResult, error) {
 	clean := filepath.Clean(strings.TrimSpace(inputPath))
 	info, err := os.Stat(clean)
@@ -209,11 +287,63 @@ func (r *Runtime) WatermarkPDF(ctx context.Context, inputPath, outputPath, text 
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_watermark.pdf"
 	}
-	desc := fmt.Sprintf("font:Helvetica, points:42, scale:1.0 rel, rot:45, op:%.2f, fillc:#64748B", opacity)
+	fontName := "Helvetica"
+	if containsNonASCII(trimmedText) {
+		if installed := ensureCJKFontInstalled(ctx); installed != "" {
+			fontName = installed
+		} else {
+			return PDFActionResult{}, fmt.Errorf("本机未找到中文字体，请使用可视化画布水印模式（自动矢量合成任意中文与印章）")
+		}
+	}
+	desc := fmt.Sprintf("font:%s, points:42, scale:1.0 rel, rot:45, op:%.2f, fillc:#64748B", fontName, opacity)
 	if err = api.AddTextWatermarksFile(ctx, clean, out, nil, true, trimmedText, desc, model.NewDefaultConfiguration()); err != nil {
 		return PDFActionResult{}, fmt.Errorf("添加文字水印失败: %w", err)
 	}
 	return buildPDFResult(ctx, out, info.Size(), "已写入文字水印"), nil
+}
+
+// WatermarkPDFWithImage 使用前端渲染的透明高清 PNG（完美支持中文/Emoji/手写签名/印章/骑缝章）叠印至 PDF。
+func (r *Runtime) WatermarkPDFWithImage(ctx context.Context, inputPath, outputPath, pngBase64 string, opacity, scale float64, rotation int, pageRanges string) (PDFActionResult, error) {
+	clean := filepath.Clean(strings.TrimSpace(inputPath))
+	info, err := os.Stat(clean)
+	if err != nil {
+		return PDFActionResult{}, fmt.Errorf("源 PDF 不存在: %s", clean)
+	}
+	trimmed := strings.TrimSpace(pngBase64)
+	if idx := strings.Index(trimmed, ","); idx >= 0 {
+		trimmed = trimmed[idx+1:]
+	}
+	pngBytes, err := base64.StdEncoding.DecodeString(trimmed)
+	if err != nil || len(pngBytes) == 0 {
+		return PDFActionResult{}, fmt.Errorf("水印图像数据无效")
+	}
+	if opacity <= 0 || opacity > 1 {
+		opacity = 1.0
+	}
+	if scale <= 0 || scale > 2 {
+		scale = 1.0
+	}
+	tmpImg, err := os.CreateTemp("", "mote-wm-*.png")
+	if err != nil {
+		return PDFActionResult{}, err
+	}
+	tmpImgPath := tmpImg.Name()
+	_, wErr := tmpImg.Write(pngBytes)
+	cErr := tmpImg.Close()
+	defer func() { _ = os.Remove(tmpImgPath) }()
+	if wErr != nil || cErr != nil {
+		return PDFActionResult{}, fmt.Errorf("写入临时水印图片失败")
+	}
+
+	out := strings.TrimSpace(outputPath)
+	if out == "" {
+		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_stamped.pdf"
+	}
+	desc := fmt.Sprintf("scale:%.2f rel, rot:%d, op:%.2f", scale, rotation, opacity)
+	if err = api.AddImageWatermarksFile(ctx, clean, out, parsePageSelection(pageRanges), true, tmpImgPath, desc, model.NewDefaultConfiguration()); err != nil {
+		return PDFActionResult{}, fmt.Errorf("叠印图像水印/签章失败: %w", err)
+	}
+	return buildPDFResult(ctx, out, info.Size(), "已完成矢量水印/签章叠印"), nil
 }
 
 func (r *Runtime) EncryptPDF(ctx context.Context, inputPath, outputPath, userPW, ownerPW string) (PDFActionResult, error) {

@@ -1,200 +1,272 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import {
-  Cpu,
-  Eye,
-  FolderOpen,
-  Image as ImageIcon,
-  ShieldOff,
+  Crop,
+  FileImage,
+  Layers,
+  Palette,
   Sliders,
   Sparkles,
+  Stamp,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
-import { formatBytes } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import {
-  MoteBadge,
-  MoteButton,
-  MoteCard,
-  MoteIconButton,
-  MoteInput,
   MoteSegmentedTabs,
-  MoteSelect,
-  MoteSwitch,
-  MoteToolbar,
+  OutputActionBar,
   showMoteToast,
 } from "@mote/core-design-system";
-import { SplitCompareCurtain } from "./SplitCompareCurtain";
+import { VisionFilmstrip } from "./VisionFilmstrip";
+import {
+  loadImageElement,
+  type VisionAvailability,
+  type VisionImageItem,
+  type VisionSavedOutput,
+  type VisionStudioId,
+} from "./visionTypes";
 
-interface InspectData {
-  path: string;
-  fileName: string;
-  format: string;
-  width: number;
-  height: number;
-  sizeBytes: number;
-  previewData: string;
-  exifEngine: string;
-  metadataTags: Record<string, string>;
-}
+const CompressLabStudio = lazy(() =>
+  import("./studios/CompressLabStudio").then((m) => ({ default: m.CompressLabStudio })),
+);
+const FormatFactoryStudio = lazy(() =>
+  import("./studios/FormatFactoryStudio").then((m) => ({ default: m.FormatFactoryStudio })),
+);
+const CropResizeStudio = lazy(() =>
+  import("./studios/CropResizeStudio").then((m) => ({ default: m.CropResizeStudio })),
+);
+const ColorRetouchStudio = lazy(() =>
+  import("./studios/ColorRetouchStudio").then((m) => ({ default: m.ColorRetouchStudio })),
+);
+const MarkupStudio = lazy(() =>
+  import("./studios/MarkupStudio").then((m) => ({ default: m.MarkupStudio })),
+);
+const ComposeToolboxStudio = lazy(() =>
+  import("./studios/ComposeToolboxStudio").then((m) => ({ default: m.ComposeToolboxStudio })),
+);
+const UpscalePipelineStudio = lazy(() =>
+  import("./studios/UpscalePipelineStudio").then((m) => ({ default: m.UpscalePipelineStudio })),
+);
 
-interface ProcessedItem {
-  inputPath: string;
-  outputPath: string;
-  beforeBytes: number;
-  afterBytes: number;
-  savedPct: number;
-  width: number;
-  height: number;
-  previewData?: string;
-  error?: string;
-}
-
-type VisionTab = "compress" | "upscale" | "exif";
+const STUDIO_TABS: readonly { id: VisionStudioId; label: string; icon: React.ReactNode }[] = [
+  { id: "compress", label: "压缩竞技场", icon: <Sliders size={12} /> },
+  { id: "format", label: "格式与图标", icon: <FileImage size={12} /> },
+  { id: "crop", label: "裁剪与切图", icon: <Crop size={12} /> },
+  { id: "color", label: "WebGL2 调色", icon: <Palette size={12} /> },
+  { id: "markup", label: "标注与套壳", icon: <Stamp size={12} /> },
+  { id: "compose", label: "拼图/GIF/EXIF", icon: <Layers size={12} /> },
+  { id: "upscale", label: "GPU超分/流水线", icon: <Sparkles size={12} /> },
+];
 
 export const VisionPage: React.FC = () => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
-  const [tab, setTab] = useState<VisionTab>("compress");
-  const [avail, setAvail] = useState<{ upscaylReady: boolean; exifToolReady: boolean }>({
+
+  const [studio, setStudio] = useState<VisionStudioId>("compress");
+  const [avail, setAvail] = useState<VisionAvailability>({
     upscaylReady: false,
+    upscaylModels: [],
     exifToolReady: false,
   });
-
-  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
-  const [manualPath, setManualPath] = useState("");
-  const [inspected, setInspected] = useState<InspectData | null>(null);
-  const [processed, setProcessed] = useState<ProcessedItem[]>([]);
-  const [busy, setBusy] = useState(false);
-
-  const [targetFormat, setTargetFormat] = useState("jpeg");
-  const [quality, setQuality] = useState(85);
-  const [maxWidth, setMaxWidth] = useState(0);
-  const [stripMeta, setStripMeta] = useState(true);
-
-  const [scale, setScale] = useState<2 | 4>(4);
-  const [modelName, setModelName] = useState("realesrgan-x4plus");
+  const [items, setItems] = useState<VisionImageItem[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [lastOutput, setLastOutput] = useState<VisionSavedOutput | null>(null);
 
   useEffect(() => {
     void env.backend
       .call("vision.availability", {})
       .then((res) => {
-        const r = res as { upscaylReady?: boolean; exifToolReady?: boolean };
-        setAvail({ upscaylReady: Boolean(r.upscaylReady), exifToolReady: Boolean(r.exifToolReady) });
+        const r = res as Partial<VisionAvailability>;
+        setAvail({
+          upscaylReady: Boolean(r.upscaylReady),
+          upscaylPath: r.upscaylPath,
+          upscaylModels: Array.isArray(r.upscaylModels) ? r.upscaylModels : [],
+          exifToolReady: Boolean(r.exifToolReady),
+          exifToolPath: r.exifToolPath,
+        });
       })
       .catch(() => {});
   }, [env]);
 
-  const inspectFirst = async (path: string) => {
-    try {
-      const res = (await env.backend.call("vision.inspect", { path })) as unknown as InspectData;
-      setInspected(res);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "读取图片失败");
-    }
-  };
+  const appendPaths = useCallback(
+    async (paths: string[]) => {
+      if (paths.length === 0) return;
+      try {
+        const refs = await env.backend.registerLocalFiles(paths);
+        const created: VisionImageItem[] = [];
+        for (const ref of refs) {
+          const url = env.backend.resolveStreamUrl(ref);
+          let w = 0;
+          let h = 0;
+          try {
+            const img = await loadImageElement(url);
+            w = img.naturalWidth;
+            h = img.naturalHeight;
+          } catch {
+            // fallback
+          }
+          created.push({
+            id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            name: ref.name,
+            sourcePath: ref.path,
+            previewUrl: url,
+            width: w,
+            height: h,
+            sizeBytes: ref.sizeBytes,
+            mimeType: ref.mimeType || "image/png",
+          });
+        }
+        if (created.length > 0) {
+          setItems((prev) => [...prev, ...created]);
+          setActiveId((prev) => prev ?? created[0]!.id);
+        }
+      } catch (err) {
+        showMoteToast(err instanceof Error ? err.message : "加载本地图片失败");
+      }
+    },
+    [env],
+  );
 
-  const handlePickImages = async () => {
+  const appendBrowserFiles = useCallback(async (files: File[]) => {
+    const imgFiles = files.filter((f) => f.type.startsWith("image/"));
+    if (imgFiles.length === 0) return;
+    const created: VisionImageItem[] = [];
+    for (const file of imgFiles) {
+      const objUrl = URL.createObjectURL(file);
+      let w = 0;
+      let h = 0;
+      try {
+        const img = await loadImageElement(objUrl);
+        w = img.naturalWidth;
+        h = img.naturalHeight;
+      } catch {
+        // ignore
+      }
+      created.push({
+        id: `clip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: file.name || `clipboard_${Date.now()}.png`,
+        previewUrl: objUrl,
+        file,
+        blob: file,
+        width: w,
+        height: h,
+        sizeBytes: file.size,
+        mimeType: file.type || "image/png",
+        isObjectUrl: true,
+      });
+    }
+    if (created.length > 0) {
+      setItems((prev) => [...prev, ...created]);
+      setActiveId((prev) => prev ?? created[0]!.id);
+      showMoteToast(`已载入 ${created.length} 张图片`);
+    }
+  }, []);
+
+  // 接收跨工坊文件接力
+  useEffect(() => {
+    const relay = nav.consumeRelay(MainRouteIds.vision);
+    if (!relay) return;
+    const sub = relay.subTab as VisionStudioId | undefined;
+    if (sub && STUDIO_TABS.some((t) => t.id === sub)) {
+      setStudio(sub);
+    } else if (relay.subTab === "exif") {
+      setStudio("compose");
+    }
+    if (relay.files.length > 0) {
+      void appendPaths(relay.files.map((f) => f.path));
+    }
+  }, [nav, nav.pendingRelay, appendPaths]);
+
+  // 全局 Ctrl+V 剪贴板图片秒粘贴
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const list = e.clipboardData?.items;
+      if (!list) return;
+      const pasted: File[] = [];
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (item && item.type.startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) pasted.push(f);
+        }
+      }
+      if (pasted.length > 0) {
+        e.preventDefault();
+        void appendBrowserFiles(pasted);
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [appendBrowserFiles]);
+
+  const handlePickNative = async () => {
     try {
       const res = await env.backend.call("host.pickFiles", {
         title: "选择本地图片（支持多选批处理）",
-        extensions: ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif"],
+        extensions: ["png", "jpg", "jpeg", "webp", "avif", "bmp", "tif", "tiff", "gif", "svg"],
       });
       if (res.paths.length > 0) {
-        setSelectedPaths(res.paths);
-        setManualPath(res.paths[0]!);
-        setProcessed([]);
-        await inspectFirst(res.paths[0]!);
+        await appendPaths(res.paths);
       }
     } catch {
-      showMoteToast("请直接在路径栏输入本地图片绝对路径");
+      showMoteToast("请直接拖拽图片文件至窗口或按 Ctrl+V 粘贴截图");
     }
   };
 
-  const resolveActivePaths = (): string[] => {
-    if (selectedPaths.length > 0) return selectedPaths;
-    if (manualPath.trim()) return [manualPath.trim()];
-    return [];
+  const handleRemoveItem = (id: string) => {
+    setItems((prev) => {
+      const target = prev.find((i) => i.id === id);
+      if (target?.isObjectUrl) URL.revokeObjectURL(target.previewUrl);
+      const next = prev.filter((i) => i.id !== id);
+      if (activeId === id) {
+        setActiveId(next[0]?.id ?? null);
+      }
+      return next;
+    });
   };
 
-  const handleRunBatch = async () => {
-    const paths = resolveActivePaths();
-    if (paths.length === 0) {
-      showMoteToast("请先选择或输入本地图片路径");
-      return;
-    }
-    setBusy(true);
-    try {
-      const res = (await env.backend.call("vision.processBatch", {
-        inputPaths: paths,
-        targetFormat,
-        quality,
-        maxWidth,
-        stripMetadata: stripMeta,
-      })) as unknown as { items: ProcessedItem[]; succeeded: number; totalSaved: number };
-      setProcessed(res.items ?? []);
-      showMoteToast(`处理完成：成功 ${res.succeeded} 张，累计瘦身 ${formatBytes(res.totalSaved)}`);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "图片批处理失败");
-    } finally {
-      setBusy(false);
-    }
+  const handleClearItems = () => {
+    items.forEach((i) => {
+      if (i.isObjectUrl) URL.revokeObjectURL(i.previewUrl);
+    });
+    setItems([]);
+    setActiveId(null);
   };
 
-  const handleScrubExif = async () => {
-    const paths = resolveActivePaths();
-    if (paths.length === 0) {
-      showMoteToast("请先选择待清洗隐私元数据的图片");
-      return;
-    }
-    setBusy(true);
-    try {
-      const res = (await env.backend.call("vision.scrubExif", { paths })) as unknown as {
-        items: ProcessedItem[];
-        succeeded: number;
-      };
-      setProcessed(res.items ?? []);
-      showMoteToast(`已剥离 ${res.succeeded} 张图片的 GPS 与设备元数据`);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "隐私清洗失败");
-    } finally {
-      setBusy(false);
-    }
+  const handleReorderItems = (orderedIds: string[]) => {
+    setItems((prev) => {
+      const map = new Map(prev.map((i) => [i.id, i]));
+      return orderedIds.map((id) => map.get(id)).filter((x): x is VisionImageItem => Boolean(x));
+    });
   };
 
-  const handleRunUpscale = async () => {
-    const paths = resolveActivePaths();
-    if (paths.length === 0) {
-      showMoteToast("请先选择待超分的图片");
-      return;
-    }
-    try {
-      await env.backend.call("vision.upscaleAI", {
-        inputPath: paths[0],
-        scale,
-        modelName,
-      });
-      nav.openJobDrawer();
-      showMoteToast(`已提交 Vulkan GPU ${scale}× AI 超分任务`);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "提交 AI 超分失败");
-    }
-  };
+  const activeItem = items.find((i) => i.id === activeId) ?? items[0] ?? null;
 
-  const firstOutputPreview = processed[0]?.previewData;
+  const studioProps = {
+    items,
+    activeItem,
+    avail,
+    onSelectItem: setActiveId,
+    onReorderItems: handleReorderItems,
+    onAddLocalFiles: appendBrowserFiles,
+    onSavedOutput: setLastOutput,
+  };
 
   return (
-    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-3.5 p-5">
-      {/* 单行极简顶栏：胶囊功能切换 + 引擎微状态 */}
-      <MoteToolbar>
+    <div className="flex h-full w-full flex-col overflow-hidden">
+      {/* 固定顶栏：7 合一专业图像子工坊导航 + 引擎状态微胶囊 */}
+      <div
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2"
+        style={{ backgroundColor: "var(--mote-surface)", borderBottom: "1px solid var(--mote-border)" }}
+      >
         <MoteSegmentedTabs
           variant="subtle"
-          value={tab}
-          onChange={setTab}
-          items={[
-            { id: "compress", label: "压图与缩放", icon: <Sliders size={13} />, testId: "vision-tab-compress" },
-            { id: "upscale", label: "GPU 超分", icon: <Sparkles size={13} />, testId: "vision-tab-upscale" },
-            { id: "exif", label: "EXIF 抹除", icon: <ShieldOff size={13} />, testId: "vision-tab-exif" },
-          ]}
+          value={studio}
+          onChange={setStudio}
+          items={STUDIO_TABS.map((t) => ({
+            id: t.id,
+            label: t.label,
+            icon: t.icon,
+            testId: `vision-tab-${t.id}`,
+          }))}
         />
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -206,7 +278,7 @@ export const VisionPage: React.FC = () => {
               key={eng.id}
               type="button"
               onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: eng.id })}
-              className="mote-focus-ring inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-hover)]"
+              className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-hover)]"
               style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
             >
               <span
@@ -217,285 +289,89 @@ export const VisionPage: React.FC = () => {
             </button>
           ))}
         </div>
-      </MoteToolbar>
-
-      {/* 紧致源文件选择条 */}
-      <MoteToolbar className="py-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <MoteButton variant="primary" size="sm" icon={<ImageIcon size={13} />} onClick={() => void handlePickImages()}>
-            选择图片{selectedPaths.length > 0 ? ` (${selectedPaths.length})` : ""}
-          </MoteButton>
-          <div className="min-w-[200px] flex-1">
-            <MoteInput
-              value={manualPath}
-              onChange={(e) => {
-                setManualPath(e.target.value);
-                setSelectedPaths([]);
-              }}
-              placeholder="输入或粘贴本地图片绝对路径（支持 PNG / JPG / WebP / GIF）..."
-              className="h-8 text-xs"
-            />
-          </div>
-          <MoteButton
-            size="sm"
-            variant="secondary"
-            icon={<Eye size={13} />}
-            disabled={!manualPath.trim()}
-            onClick={() => void inspectFirst(manualPath.trim())}
-          >
-            预览
-          </MoteButton>
-        </div>
-      </MoteToolbar>
-
-      {/* 主工作区：左控制面板 + 右沉浸画质对比画布 */}
-      <div className="grid gap-3.5 lg:grid-cols-12">
-        <MoteCard className="flex flex-col justify-between gap-4 p-5 lg:col-span-4">
-          <div className="flex flex-col gap-4">
-            {tab === "compress" && (
-              <>
-                <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-semibold">批量压缩与格式转换</span>
-                  <MoteBadge tone="success">内置纯 Go</MoteBadge>
-                </div>
-
-                <div className="grid gap-3 text-xs sm:grid-cols-2">
-                  <label className="flex flex-col gap-1.5">
-                    <span style={{ color: "var(--mote-text-secondary)" }}>目标格式</span>
-                    <MoteSelect value={targetFormat} onChange={(e) => setTargetFormat(e.target.value)} className="w-full">
-                      <option value="jpeg">JPEG（高压缩比）</option>
-                      <option value="png">PNG（无损透明）</option>
-                      <option value="gif">GIF</option>
-                      <option value="keep">保持原格式</option>
-                    </MoteSelect>
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span style={{ color: "var(--mote-text-secondary)" }}>最大宽 px（0 不缩）</span>
-                    <MoteInput
-                      type="number"
-                      min={0}
-                      max={12000}
-                      value={maxWidth}
-                      onChange={(e) => setMaxWidth(Number(e.target.value) || 0)}
-                    />
-                  </label>
-                </div>
-
-                <label className="flex flex-col gap-2 text-xs">
-                  <div className="flex justify-between">
-                    <span style={{ color: "var(--mote-text-secondary)" }}>压缩画质</span>
-                    <span className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-accent)" }}>
-                      {quality}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={20}
-                    max={100}
-                    value={quality}
-                    onChange={(e) => setQuality(Number(e.target.value))}
-                    className="w-full cursor-pointer"
-                  />
-                </label>
-
-                <div
-                  className="flex items-center justify-between rounded-[11px] px-3 py-2.5 text-xs"
-                  style={{ backgroundColor: "var(--mote-surface-subtle)" }}
-                >
-                  <span style={{ color: "var(--mote-text-secondary)" }}>同步剥离 EXIF / GPS 元数据</span>
-                  <MoteSwitch checked={stripMeta} onChange={setStripMeta} ariaLabel="同时剥离元数据" />
-                </div>
-              </>
-            )}
-
-            {tab === "upscale" && (
-              <>
-                <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-semibold">Vulkan GPU 无损超分</span>
-                  <MoteBadge tone={avail.upscaylReady ? "success" : "warning"} dot>
-                    {avail.upscaylReady ? "就绪" : "待安装"}
-                  </MoteBadge>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  {([2, 4] as const).map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => setScale(s)}
-                      className="mote-focus-ring h-10 rounded-[11px] font-semibold cursor-pointer transition-all"
-                      style={{
-                        backgroundColor: scale === s ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
-                        color: scale === s ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                        border: scale === s ? "1px solid var(--mote-accent-ring)" : "1px solid transparent",
-                      }}
-                    >
-                      {s}× 细节重绘
-                    </button>
-                  ))}
-                </div>
-
-                <label className="flex flex-col gap-1.5 text-xs">
-                  <span style={{ color: "var(--mote-text-secondary)" }}>超分模型</span>
-                  <MoteSelect value={modelName} onChange={(e) => setModelName(e.target.value)} className="w-full">
-                    <option value="realesrgan-x4plus">真实照片通用 (realesrgan-x4plus)</option>
-                    <option value="realesrgan-x4plus-anime">二次元插画 (realesrgan-x4plus-anime)</option>
-                  </MoteSelect>
-                </label>
-              </>
-            )}
-
-            {tab === "exif" && (
-              <>
-                <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-semibold">拍摄元数据与 GPS 抹除</span>
-                  <MoteBadge tone={avail.exifToolReady ? "success" : "neutral"}>
-                    {avail.exifToolReady ? "ExifTool 无损" : "内置剥离"}
-                  </MoteBadge>
-                </div>
-
-                {inspected ? (
-                  <div
-                    className="max-h-[260px] overflow-y-auto rounded-[11px] p-3 text-xs"
-                    style={{ backgroundColor: "var(--mote-surface-subtle)" }}
-                  >
-                    {Object.keys(inspected.metadataTags).length === 0 ? (
-                      <div className="py-6 text-center" style={{ color: "var(--mote-text-tertiary)" }}>
-                        未检测到隐私元数据标签
-                      </div>
-                    ) : (
-                      Object.entries(inspected.metadataTags).map(([k, v]) => (
-                        <div
-                          key={k}
-                          className="flex justify-between gap-2 py-1.5"
-                          style={{ borderBottom: "1px solid var(--mote-border)" }}
-                        >
-                          <span style={{ color: "var(--mote-text-tertiary)" }}>{k}</span>
-                          <span className="truncate font-mono">{v}</span>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                ) : (
-                  <div
-                    className="rounded-[11px] px-3 py-6 text-center text-xs"
-                    style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
-                  >
-                    选择图片并点击「预览」即可检视完整 EXIF / GPS 字段
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-
-          <div className="pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
-            {tab === "compress" && (
-              <MoteButton variant="primary" className="w-full" disabled={busy} onClick={() => void handleRunBatch()}>
-                {busy ? "本地处理中..." : "开始批量处理"}
-              </MoteButton>
-            )}
-            {tab === "upscale" &&
-              (avail.upscaylReady ? (
-                <MoteButton variant="primary" className="w-full" icon={<Sparkles size={14} />} onClick={() => void handleRunUpscale()}>
-                  启动 GPU 异步超分
-                </MoteButton>
-              ) : (
-                <MoteButton
-                  variant="soft"
-                  className="w-full"
-                  icon={<Cpu size={14} />}
-                  onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "upscayl-ncnn" })}
-                >
-                  前往引擎中心拉取 Upscayl (~55 MB)
-                </MoteButton>
-              ))}
-            {tab === "exif" && (
-              <MoteButton variant="primary" className="w-full" disabled={busy} onClick={() => void handleScrubExif()}>
-                {busy ? "抹除中..." : "一键剥离全部隐私元数据"}
-              </MoteButton>
-            )}
-          </div>
-        </MoteCard>
-
-        {/* 右侧 60fps 实时前后对比画布与输出清单 */}
-        <MoteCard className="flex flex-col gap-3 p-5 lg:col-span-8">
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] font-semibold">画质对比画布</span>
-            {inspected && (
-              <span
-                className="rounded-full px-2.5 py-0.5 font-mono text-[11px] tabular-nums"
-                style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
-              >
-                {inspected.width}×{inspected.height} · {formatBytes(inspected.sizeBytes)}
-              </span>
-            )}
-          </div>
-
-          {inspected && firstOutputPreview ? (
-            <SplitCompareCurtain
-              beforeSrc={inspected.previewData}
-              afterSrc={firstOutputPreview}
-              beforeLabel={`原图 · ${formatBytes(processed[0]?.beforeBytes ?? inspected.sizeBytes)}`}
-              afterLabel={`处理后 · ${formatBytes(processed[0]?.afterBytes ?? 0)}`}
-            />
-          ) : inspected ? (
-            <div
-              className="flex h-[380px] items-center justify-center overflow-hidden rounded-[12px]"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-            >
-              <img src={inspected.previewData} alt={inspected.fileName} className="max-h-full max-w-full object-contain" />
-            </div>
-          ) : (
-            <div
-              className="flex h-[380px] flex-col items-center justify-center gap-2.5 rounded-[12px] text-center"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px dashed var(--mote-border-strong)" }}
-            >
-              <div
-                className="flex h-11 w-11 items-center justify-center rounded-[12px]"
-                style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-tertiary)" }}
-              >
-                <ImageIcon size={20} />
-              </div>
-              <span className="text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-                选择图片即刻预览，批处理完成后自动激活可拖动卷帘对比
-              </span>
-            </div>
-          )}
-
-          {processed.length > 0 && (
-            <div className="flex flex-col gap-1.5">
-              {processed.map((it) => (
-                <div
-                  key={it.inputPath}
-                  className="flex items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-xs"
-                  style={{ backgroundColor: "var(--mote-surface-subtle)" }}
-                >
-                  <span className="truncate font-mono">{it.outputPath || it.inputPath}</span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {it.error ? (
-                      <MoteBadge tone="danger">{it.error}</MoteBadge>
-                    ) : (
-                      <>
-                        <MoteBadge tone="success">
-                          {formatBytes(it.afterBytes)} ({it.savedPct >= 0 ? `-${it.savedPct}%` : `+${Math.abs(it.savedPct)}%`})
-                        </MoteBadge>
-                        <MoteIconButton
-                          size="sm"
-                          title="在文件夹中定位"
-                          onClick={() => void env.backend.call("host.showInFolder", { path: it.outputPath })}
-                        >
-                          <FolderOpen size={13} />
-                        </MoteIconButton>
-                      </>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </MoteCard>
       </div>
+
+      {/* 共享多图底片队列条 */}
+      <VisionFilmstrip
+        items={items}
+        activeId={activeItem?.id ?? null}
+        onSelect={setActiveId}
+        onRemove={handleRemoveItem}
+        onClear={handleClearItems}
+        onPickNative={() => void handlePickNative()}
+      />
+
+      {/* 按需懒加载子工坊主画布 */}
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <Suspense
+          fallback={
+            <div className="flex h-full items-center justify-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+              正在按需加载视觉工坊模块...
+            </div>
+          }
+        >
+          {studio === "compress" && <CompressLabStudio {...studioProps} />}
+          {studio === "format" && <FormatFactoryStudio {...studioProps} />}
+          {studio === "crop" && <CropResizeStudio {...studioProps} />}
+          {studio === "color" && <ColorRetouchStudio {...studioProps} />}
+          {studio === "markup" && <MarkupStudio {...studioProps} />}
+          {studio === "compose" && <ComposeToolboxStudio {...studioProps} />}
+          {studio === "upscale" && <UpscalePipelineStudio {...studioProps} />}
+        </Suspense>
+      </div>
+
+      {/* 跨工坊统一产物接力条 */}
+      {lastOutput && (
+        <div className="shrink-0 px-4 py-2" style={{ backgroundColor: "var(--mote-surface)", borderTop: "1px solid var(--mote-border)" }}>
+          <OutputActionBar
+            file={lastOutput.fileRef}
+            outputPath={lastOutput.path}
+            summary={lastOutput.summary}
+            onShowInFolder={() => void env.backend.call("host.showInFolder", { path: lastOutput.path })}
+            onSaveAs={() =>
+              void env.backend
+                .call("host.saveFileAs", { sourcePath: lastOutput.path, defaultName: lastOutput.fileName })
+                .then((res) => {
+                  if (res.savedPath) showMoteToast(`已另存至：${res.savedPath}`);
+                })
+            }
+            onPinToTray={() => {
+              if (lastOutput.fileRef) {
+                nav.addToFileTray([lastOutput.fileRef], "视觉工坊");
+                showMoteToast("已存入全局暂存箱");
+              }
+            }}
+            relayTargets={
+              lastOutput.fileRef
+                ? [
+                    {
+                      id: "to-doc-pdf",
+                      label: "送往 PDF 图转档",
+                      onClick: () =>
+                        nav.relayToWorkshop({
+                          targetRoute: MainRouteIds.doc,
+                          files: [lastOutput.fileRef!],
+                          subTab: "pdf-image",
+                          sourceLabel: "视觉工坊",
+                        }),
+                    },
+                    {
+                      id: "to-doc-ocr",
+                      label: "送往离线 OCR",
+                      onClick: () =>
+                        nav.relayToWorkshop({
+                          targetRoute: MainRouteIds.doc,
+                          files: [lastOutput.fileRef!],
+                          subTab: "ocr",
+                          sourceLabel: "视觉工坊",
+                        }),
+                    },
+                  ]
+                : []
+            }
+          />
+        </div>
+      )}
     </div>
   );
 };

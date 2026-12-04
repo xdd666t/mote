@@ -101,4 +101,34 @@ func TestAgeCryptoRenameDedupAndLANShare(t *testing.T) {
 		t.Fatalf("unexpected LAN response: status=%d", resp.StatusCode)
 	}
 	rt.StopLANShare(context.Background())
+
+	// 5. 归档打包/浏览/解压、本地 Ripgrep/Go 搜索与大文件/空目录扫描
+	zipOut := filepath.Join(dir, "pack.zip")
+	if _, err = rt.CreateArchive(context.Background(), ArchiveCreateRequest{
+		InputPaths: []string{secretFile},
+		OutputPath: zipOut,
+		Format:     "zip",
+	}); err != nil {
+		t.Fatalf("CreateArchive failed: %v", err)
+	}
+	listed, err := rt.ListArchive(context.Background(), zipOut, "")
+	if err != nil || len(listed.Entries) == 0 {
+		t.Fatalf("ListArchive failed: %+v err=%v", listed, err)
+	}
+	searchRes, err := rt.RipgrepSearch(context.Background(), RipgrepSearchRequest{
+		RootDir: dir,
+		Pattern: "zero-trust",
+	})
+	if err != nil || len(searchRes.Matches) == 0 {
+		t.Fatalf("RipgrepSearch failed: %+v err=%v", searchRes, err)
+	}
+	emptyDir := filepath.Join(dir, "empty_child")
+	_ = os.MkdirAll(emptyDir, 0o755)
+	cleanupRes, err := rt.ScanDiskCleanup(context.Background(), CleanupScanRequest{
+		RootDir: dir,
+		Mode:    "empty_dirs",
+	})
+	if err != nil || len(cleanupRes.Items) == 0 {
+		t.Fatalf("ScanDiskCleanup empty_dirs failed: %+v err=%v", cleanupRes, err)
+	}
 }

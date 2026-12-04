@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -94,6 +96,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	g.RPCServer = desktopipc.NewServer(desktopipc.ServerConfig{
 		ListenAddr:   cfg.ListenAddr,
 		DataDir:      paths.DataDir,
+		StageDir:     filepath.Join(paths.TempDir, "staged"),
 		SessionToken: cfg.SessionToken,
 		RequireToken: cfg.RequireToken,
 		StaticFS:     cfg.StaticFS,
@@ -118,8 +121,9 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	g.AIHubRuntime = aihub.NewRuntime(paths, store, vault, logger, broadcast)
 	g.VisionRuntime = vision.NewRuntime(g.EngineRuntime.ResolveBinary, g.JobManager, logger)
 	g.DocRuntime = doc.NewRuntime(g.EngineRuntime.ResolveBinary, logger)
-	g.MediaRuntime = media.NewRuntime(g.EngineRuntime.ResolveBinary, g.JobManager, logger, paths.TempDir)
+	g.MediaRuntime = media.NewRuntime(g.EngineRuntime.ResolveBinary, g.EngineRuntime.ResolveModelDir, g.JobManager, logger, paths.TempDir)
 	g.SysGeekRuntime = sysgeek.NewRuntime(paths, store, logger)
+	g.SysGeekRuntime.SetBinaryResolver(g.EngineRuntime.ResolveBinary)
 
 	g.registerCoreRPC()
 	g.registerWorkshopRPC()
@@ -143,6 +147,7 @@ func (g *RuntimeGraph) WindowStatus() map[string]any {
 		"nativeReady": foundation.IsDesktopNativeReady(),
 		"appVersion":  foundation.AppVersion(),
 		"platformKey": platform.PlatformKey(),
+		"httpBaseUrl": g.RPCServer.BaseURL(),
 	}
 }
 
@@ -309,6 +314,33 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		}
 		return map[string]any{"path": dirs[0]}, nil
 	})
+	reg("host.saveFileAs", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			SourcePath  string `json:"sourcePath"`
+			Title       string `json:"title"`
+			DefaultName string `json:"defaultName"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		src := filepath.Clean(p.SourcePath)
+		data, err := os.ReadFile(src)
+		if err != nil {
+			return nil, fmt.Errorf("读取源文件失败: %w", err)
+		}
+		defPath := p.DefaultName
+		if defPath == "" {
+			defPath = filepath.Base(src)
+		}
+		dest, err := foundation.SaveFileDialog(p.Title, defPath, nil)
+		if err != nil || dest == "" {
+			return map[string]any{"savedPath": nil}, nil
+		}
+		if err = persistence.AtomicWriteFile(dest, data, 0o644); err != nil {
+			return nil, err
+		}
+		return map[string]any{"savedPath": dest}, nil
+	})
 	reg("host.writeClipboard", func(_ context.Context, raw json.RawMessage) (any, error) {
 		p, err := desktopipc.DecodeParams[struct{ Text string `json:"text"` }](raw)
 		if err != nil {
@@ -316,6 +348,26 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		}
 		_ = foundation.WriteClipboardText(p.Text)
 		return map[string]any{"ok": true}, nil
+	})
+	reg("host.readClipboard", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return map[string]any{"text": foundation.ReadClipboardText()}, nil
+	})
+	reg("host.registerLocalFiles", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct{ Paths []string `json:"paths"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"files": g.RPCServer.RegisterLocalFiles(p.Paths)}, nil
+	})
+	reg("host.moveToTrash", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct{ Paths []string `json:"paths"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		if err = platform.MoveToTrash(p.Paths); err != nil {
+			return nil, err
+		}
+		return map[string]any{"trashed": len(p.Paths)}, nil
 	})
 
 	reg("trace.snapshot", func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -357,6 +409,54 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		return map[string]any{
 			"backupPath":        backupPath,
 			"decryptorHtmlPath": htmlPath,
+		}, nil
+	})
+	reg("settings.previewBackup", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			Path       string `json:"path"`
+			Passphrase string `json:"passphrase"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		prev, _, err := settings.PreviewBackup(p.Path, p.Passphrase)
+		return prev, err
+	})
+	reg("settings.importBackup", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			Path            string `json:"path"`
+			Passphrase      string `json:"passphrase"`
+			RestoreSettings bool   `json:"restoreSettings"`
+			RestoreAIHub    bool   `json:"restoreAIHub"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		prev, bundle, err := settings.PreviewBackup(p.Path, p.Passphrase)
+		if err != nil {
+			return nil, err
+		}
+		if prev.NeedsPassword || bundle == nil {
+			return nil, fmt.Errorf("该备份已加密，请先输入解密主密码")
+		}
+		restoredSettings := false
+		if p.RestoreSettings && bundle.Settings != nil {
+			if _, err = g.SettingsRuntime.Update(ctx, *bundle.Settings); err != nil {
+				return nil, err
+			}
+			restoredSettings = true
+		}
+		accCnt, mcpCnt := 0, 0
+		if p.RestoreAIHub {
+			accCnt, mcpCnt, err = g.AIHubRuntime.ImportBackupData(ctx, bundle.AIHubAccounts, bundle.MCPServers)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{
+			"restoredSettings": restoredSettings,
+			"restoredAccounts": accCnt,
+			"restoredMcps":     mcpCnt,
 		}, nil
 	})
 
@@ -422,6 +522,20 @@ func (g *RuntimeGraph) registerCoreRPC() {
 			return nil, err
 		}
 		return g.EngineRuntime.BindCustomPath(ctx, p.EngineID, p.BinaryPath)
+	})
+	reg("engines.installModel", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct{ ModelID string `json:"modelId"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		return g.EngineRuntime.InstallModel(p.ModelID)
+	})
+	reg("engines.uninstallModel", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct{ ModelID string `json:"modelId"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		return g.EngineRuntime.UninstallModel(p.ModelID)
 	})
 }
 

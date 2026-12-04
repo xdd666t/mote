@@ -40,7 +40,12 @@ func (r *Runtime) probeProviderQuota(ctx context.Context, acc AccountProfile, pl
 	case strings.Contains(base, "siliconflow"):
 		return probeSiliconFlow(ctx, client, base, plainKey)
 	default:
-		// 兼容 OpenAI / OneAPI / NewAPI / 自定义中转站：尝试探测 /v1/models 验证密钥连通性与延迟
+		// 先尝试 OneAPI / NewAPI / Veloera 兼容余额接口，再回退 /models 连通与模型清单发现
+		if base != "" && prov != "anthropic" && prov != "google" {
+			if out, ok := probeOneAPIBilling(ctx, client, base, plainKey); ok {
+				return out, nil
+			}
+		}
 		return probeConnectivity(ctx, client, prov, base, plainKey)
 	}
 }
@@ -219,14 +224,79 @@ func probeConnectivity(ctx context.Context, client *http.Client, prov, base, api
 		return probeOutcome{}, fmt.Errorf("端点连通测试失败: %w", err)
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16*1024))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return probeOutcome{}, fmt.Errorf("密钥鉴权失败 (HTTP %d)", resp.StatusCode)
 	}
 	if resp.StatusCode >= 400 {
 		return probeOutcome{}, fmt.Errorf("上游返回异常状态 HTTP %d", resp.StatusCode)
 	}
+	modelHint := ""
+	var modelsResp struct {
+		Data []any `json:"data"`
+	}
+	if json.Unmarshal(body, &modelsResp) == nil && len(modelsResp.Data) > 0 {
+		modelHint = fmt.Sprintf(" · 发现 %d 个可用模型", len(modelsResp.Data))
+	}
 	return probeOutcome{
-		Message: fmt.Sprintf("密钥有效 · 延迟 %d ms", time.Since(t0).Milliseconds()),
+		Message: fmt.Sprintf("密钥有效%s · 延迟 %d ms", modelHint, time.Since(t0).Milliseconds()),
 	}, nil
+}
+
+func probeOneAPIBilling(ctx context.Context, client *http.Client, base, apiKey string) (probeOutcome, bool) {
+	root := strings.TrimSuffix(strings.TrimRight(base, "/"), "/v1")
+	subReq, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/v1/dashboard/billing/subscription", nil)
+	if err != nil {
+		return probeOutcome{}, false
+	}
+	subReq.Header.Set("Authorization", "Bearer "+apiKey)
+	subResp, err := client.Do(subReq)
+	if err != nil {
+		return probeOutcome{}, false
+	}
+	defer subResp.Body.Close()
+	if subResp.StatusCode < 200 || subResp.StatusCode >= 300 {
+		return probeOutcome{}, false
+	}
+	subBody, _ := io.ReadAll(io.LimitReader(subResp.Body, 32*1024))
+	var sub struct {
+		HardLimitUSD float64 `json:"hard_limit_usd"`
+	}
+	if json.Unmarshal(subBody, &sub) != nil || sub.HardLimitUSD <= 0 {
+		return probeOutcome{}, false
+	}
+
+	now := time.Now()
+	usageURL := fmt.Sprintf("%s/v1/dashboard/billing/usage?start_date=%s&end_date=%s",
+		root, now.AddDate(0, 0, -90).Format("2006-01-02"), now.AddDate(0, 0, 1).Format("2006-01-02"))
+	uReq, err := http.NewRequestWithContext(ctx, http.MethodGet, usageURL, nil)
+	if err != nil {
+		return probeOutcome{}, false
+	}
+	uReq.Header.Set("Authorization", "Bearer "+apiKey)
+	uResp, err := client.Do(uReq)
+	var usedUSD float64
+	if err == nil {
+		defer uResp.Body.Close()
+		uBody, _ := io.ReadAll(io.LimitReader(uResp.Body, 32*1024))
+		var u struct {
+			TotalUsage float64 `json:"total_usage"` // cents
+		}
+		if json.Unmarshal(uBody, &u) == nil {
+			usedUSD = u.TotalUsage / 100.0
+		}
+	}
+	rem := sub.HardLimitUSD - usedUSD
+	if rem < 0 {
+		rem = 0
+	}
+	pct := clampPct(rem / sub.HardLimitUSD * 100.0)
+	return probeOutcome{
+		BalanceAmount:   rem,
+		BalanceCurrency: "USD",
+		BalanceTotal:    sub.HardLimitUSD,
+		Quota5hPct:      pct,
+		HasWindowPct:    true,
+		Message:         fmt.Sprintf("已同步中转站实时余额 ($%.2f / $%.2f)", rem, sub.HardLimitUSD),
+	}, true
 }

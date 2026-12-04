@@ -61,4 +61,19 @@ func TestVisionInspectResizeAndConvert(t *testing.T) {
 	if _, statErr := os.Stat(res.Items[0].OutputPath); statErr != nil {
 		t.Fatalf("output file missing: %v", statErr)
 	}
+
+	saved, err := rt.SaveBlob(SaveBlobRequest{
+		DataBase64: "data:text/plain;base64,aGVsbG8gbW90ZQ==",
+		FileName:   "../unsafe:name.txt",
+		OutputDir:  dir,
+	})
+	if err != nil {
+		t.Fatalf("SaveBlob failed: %v", err)
+	}
+	if saved.FileName != "unsafe_name.txt" || saved.SizeBytes != 10 {
+		t.Fatalf("unexpected SaveBlob result: %+v", saved)
+	}
+	if _, statErr := os.Stat(saved.Path); statErr != nil {
+		t.Fatalf("saved blob file missing: %v", statErr)
+	}
 }
