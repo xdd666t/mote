@@ -4,8 +4,34 @@ import react from "@vitejs/plugin-react";
 
 const rootDir = __dirname;
 
+const WASM_EXCLUDE_DEPS = [
+  "@jsquash/jpeg",
+  "@jsquash/webp",
+  "@jsquash/avif",
+  "@jsquash/oxipng",
+  "@jsquash/png",
+  "@jsquash/resize",
+  "@jsquash/jxl",
+  "@jsquash/qoi",
+  "libimagequant-wasm",
+  "libheif-js",
+  "@neslinesli93/qpdf-wasm",
+];
+
 export default defineConfig({
   plugins: [react()],
+  assetsInclude: ["**/*.wasm"],
+  worker: {
+    format: "iife",
+    rollupOptions: {
+      output: {
+        inlineDynamicImports: true,
+      },
+    },
+  },
+  optimizeDeps: {
+    exclude: WASM_EXCLUDE_DEPS,
+  },
   resolve: {
     alias: {
       "@mote/core-foundation": path.resolve(rootDir, "packages/core/foundation/src/index.ts"),

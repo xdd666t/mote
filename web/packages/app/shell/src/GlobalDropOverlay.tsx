@@ -1,19 +1,21 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import { ArrowRight, FileUp, ShieldCheck, X } from "lucide-react";
+import { ArrowRight, FileUp, Loader2, ShieldCheck, X } from "lucide-react";
+import { formatBytes, type LocalFileRef } from "@mote/core-foundation";
 import { analyzeDroppedFiles, type DropActionSuggestion } from "@mote/core-navigation";
 import { MoteBadge, MoteButton } from "@mote/core-design-system";
 
 export const GlobalDropOverlay: React.FC<{
   readonly dragActive: boolean;
-  readonly droppedFiles: readonly string[];
+  readonly staging: boolean;
+  readonly droppedFiles: readonly LocalFileRef[];
   readonly onClear: () => void;
-  readonly onPickAction: (action: DropActionSuggestion) => void;
-}> = ({ dragActive, droppedFiles, onClear, onPickAction }) => {
+  readonly onPickAction: (action: DropActionSuggestion, files: readonly LocalFileRef[]) => void;
+}> = ({ dragActive, staging, droppedFiles, onClear, onPickAction }) => {
   if (typeof document === "undefined") return null;
-  if (!dragActive && droppedFiles.length === 0) return null;
+  if (!dragActive && !staging && droppedFiles.length === 0) return null;
 
-  if (dragActive) {
+  if (dragActive || staging) {
     return createPortal(
       <div
         data-testid="global-drag-overlay"
@@ -31,14 +33,14 @@ export const GlobalDropOverlay: React.FC<{
             className="flex h-14 w-14 items-center justify-center rounded-2xl"
             style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
           >
-            <FileUp size={28} strokeWidth={1.8} />
+            {staging ? <Loader2 size={28} className="animate-spin" /> : <FileUp size={28} strokeWidth={1.8} />}
           </div>
           <div className="text-[16px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-            松手即投入 Mote 万能本地处理台
+            {staging ? "正在安全暂存到本地文件总线..." : "松手即投入 Mote 万能本地处理台"}
           </div>
           <div className="flex items-center gap-1.5 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
             <ShieldCheck size={14} />
-            100% 本地开源引擎处理，文件绝不上传至任何第三方服务器
+            100% 本机磁盘流式暂存并自动装入目标工坊队列，绝不上传云端
           </div>
         </div>
       </div>,
@@ -46,7 +48,8 @@ export const GlobalDropOverlay: React.FC<{
     );
   }
 
-  const analysis = analyzeDroppedFiles(droppedFiles);
+  const analysis = analyzeDroppedFiles(droppedFiles.map((f) => f.name));
+  const totalBytes = droppedFiles.reduce((acc, f) => acc + f.sizeBytes, 0);
 
   return createPortal(
     <div
@@ -58,7 +61,7 @@ export const GlobalDropOverlay: React.FC<{
       onMouseDown={onClear}
     >
       <div
-        className="mote-animate-panel w-full max-w-[540px] overflow-hidden rounded-[12px] shadow-2xl"
+        className="mote-animate-panel w-full max-w-[560px] overflow-hidden rounded-[12px] shadow-2xl"
         style={{
           backgroundColor: "var(--mote-surface)",
           border: "1px solid var(--mote-border)",
@@ -70,11 +73,14 @@ export const GlobalDropOverlay: React.FC<{
           style={{ borderBottom: "1px solid var(--mote-border)" }}
         >
           <div className="min-w-0">
-            <div className="text-[15px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-              已识别 {analysis.summary}
+            <div className="flex items-center gap-2 text-[15px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+              <span>已装载 {analysis.summary}</span>
+              <span className="font-mono text-xs font-normal" style={{ color: "var(--mote-text-tertiary)" }}>
+                {formatBytes(totalBytes)}
+              </span>
             </div>
             <div className="mt-0.5 truncate text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-              {droppedFiles.slice(0, 3).join("、")}
+              {droppedFiles.slice(0, 3).map((f) => f.name).join("、")}
               {droppedFiles.length > 3 ? ` 等 ${droppedFiles.length} 项` : ""}
             </div>
           </div>
@@ -94,7 +100,7 @@ export const GlobalDropOverlay: React.FC<{
             <button
               key={item.id}
               type="button"
-              onClick={() => onPickAction(item)}
+              onClick={() => onPickAction(item, droppedFiles)}
               className="mote-focus-ring group flex w-full items-center justify-between gap-3 rounded-[10px] px-3.5 py-3 text-left cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
               style={{ border: "1px solid var(--mote-border)" }}
             >
@@ -126,9 +132,9 @@ export const GlobalDropOverlay: React.FC<{
             color: "var(--mote-text-tertiary)",
           }}
         >
-          <span>所有文件仅在本机内存中处理</span>
+          <span>文件已同步加入左侧「文件暂存箱」，随时可跨工坊接力</span>
           <MoteButton size="sm" variant="ghost" onClick={onClear}>
-            取消
+            仅留在暂存箱
           </MoteButton>
         </div>
       </div>

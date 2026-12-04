@@ -56,6 +56,29 @@ export interface EngineStatusSnapshot {
   readonly canInstallAuto: boolean;
 }
 
+export interface ModelSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly engineId: string;
+  readonly category: "media" | "vision" | "doc";
+  readonly summary: string;
+  readonly license: string;
+  readonly approxSizeMB: number;
+  readonly downloadUrl: string;
+  readonly archiveName: string;
+  readonly requiredFiles: readonly string[];
+}
+
+export interface ModelStatusSnapshot {
+  readonly spec: ModelSpec;
+  readonly status: "ready" | "not_installed" | "installing" | "error";
+  readonly modelDir: string;
+  readonly diskBytes: number;
+  readonly installJobId?: string;
+  readonly lastError?: string;
+  readonly canUninstall: boolean;
+}
+
 export interface EngineHubSnapshot {
   readonly platformKey: string;
   readonly enginesDir: string;
@@ -63,6 +86,21 @@ export interface EngineHubSnapshot {
   readonly readyCount: number;
   readonly totalCount: number;
   readonly engines: readonly EngineStatusSnapshot[];
+  readonly models?: readonly ModelStatusSnapshot[];
+}
+
+export interface BackupPreviewResult {
+  readonly path: string;
+  readonly fileName: string;
+  readonly sizeBytes: number;
+  readonly encrypted: boolean;
+  readonly needsPassword: boolean;
+  readonly format: string;
+  readonly version: string;
+  readonly exportedAt: string;
+  readonly hasSettings: boolean;
+  readonly accountCount: number;
+  readonly mcpCount: number;
 }
 
 export interface JobRecord {

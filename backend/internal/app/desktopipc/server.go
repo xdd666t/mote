@@ -70,17 +70,19 @@ func GenerateSessionToken() string {
 type ServerConfig struct {
 	ListenAddr   string
 	DataDir      string
+	StageDir     string
 	SessionToken string
 	RequireToken bool
 	StaticFS     fs.FS
 	OnWake       func() error
 }
 
-// Server 提供本地回环 JSON-RPC、SSE 事件推送与安全静态前端托管。
+// Server 提供本地回环 JSON-RPC、SSE 事件推送、受控本地文件 Range 流代理与安全静态前端托管。
 type Server struct {
 	cfg          ServerConfig
 	mu           sync.RWMutex
 	handlers     map[string]HandlerFunc
+	fileRegistry *LocalFileRegistry
 	subMu        sync.Mutex
 	subscribers  map[uint64]chan BroadcastEvent
 	nextSubID    uint64
@@ -99,9 +101,14 @@ func NewServer(cfg ServerConfig) *Server {
 	if strings.TrimSpace(cfg.SessionToken) == "" {
 		cfg.SessionToken = GenerateSessionToken()
 	}
+	stageDir := strings.TrimSpace(cfg.StageDir)
+	if stageDir == "" && cfg.DataDir != "" {
+		stageDir = filepath.Join(cfg.DataDir, "temp", "staged")
+	}
 	return &Server{
 		cfg:          cfg,
 		handlers:     make(map[string]HandlerFunc),
+		fileRegistry: NewLocalFileRegistry(stageDir),
 		subscribers:  make(map[uint64]chan BroadcastEvent),
 		endpointPath: filepath.Join(cfg.DataDir, endpointFileName),
 		stopCh:       make(chan struct{}),
@@ -197,6 +204,8 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/api/wake", s.handleWake)
 	mux.HandleFunc("/api/rpc", s.handleRPC)
 	mux.HandleFunc("/api/events", s.handleSSE)
+	mux.HandleFunc("/api/local-file/", s.handleLocalFile)
+	mux.HandleFunc("/api/stage-file", s.handleStageFile)
 	if s.cfg.StaticFS != nil {
 		fileServer := http.FileServer(http.FS(s.cfg.StaticFS))
 		mux.Handle("/", fileServer)
@@ -253,8 +262,8 @@ func (s *Server) withLocalCORS(next http.Handler) http.Handler {
 		origin := strings.TrimSpace(r.Header.Get("Origin"))
 		if isTrustedLoopbackOrigin(origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Mote-Token")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Mote-Token, X-File-Name")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

@@ -3,6 +3,7 @@ package netutil
 import (
 	"archive/tar"
 	"archive/zip"
+	"compress/bzip2"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -286,6 +287,22 @@ func SafeExtractTarGz(tarGzPath, destDir string) error {
 	}
 	defer gzr.Close()
 
+	return safeExtractTarReader(gzr, destDir)
+}
+
+// SafeExtractTarBz2 防 Zip-Slip 与 Zip-Bomb 安全解压 .tar.bz2 归档（如 Sherpa-ONNX 模型包）。
+func SafeExtractTarBz2(tarBz2Path, destDir string) error {
+	f, err := os.Open(tarBz2Path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	bzr := bzip2.NewReader(f)
+	return safeExtractTarReader(bzr, destDir)
+}
+
+func safeExtractTarReader(r io.Reader, destDir string) error {
 	absDest, err := filepath.Abs(destDir)
 	if err != nil {
 		return err
@@ -294,7 +311,7 @@ func SafeExtractTarGz(tarGzPath, destDir string) error {
 		return err
 	}
 
-	tr := tar.NewReader(gzr)
+	tr := tar.NewReader(r)
 	var totalBytes int64
 	fileCount := 0
 	for {
