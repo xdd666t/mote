@@ -1,67 +1,157 @@
-import React, { useState } from "react";
-import * as Popover from "@radix-ui/react-popover";
+import React from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import {
-  Check,
-  Clock,
-  Edit3,
-  Loader2,
-  MoreHorizontal,
-  RefreshCw,
-  Trash2,
-  Zap,
-} from "lucide-react";
+import { Check, Clock, Edit3, Loader2, Play, RefreshCw, Trash2 } from "lucide-react";
 import { formatCountdown } from "@mote/core-foundation";
 import type { AccountProfile } from "@mote/domain";
-import { MoteButton } from "@mote/core-design-system";
-import { getProviderBrand, QuotaArcGauge } from "./QuotaArcGauge";
+import { MoteBadge, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
+import { getProviderBrand, planBadgeTone, quotaTone } from "./providerMeta";
 
 const SwitchableTargets = new Set(["claude", "codex", "gemini", "opencode"]);
 
-export const AccountQuotaCard: React.FC<{
+function formatBalanceNumber(amount: number): string {
+  const isInt = Math.abs(amount - Math.round(amount)) < 1e-6;
+  return amount.toLocaleString(undefined, {
+    minimumFractionDigits: isInt ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+const QuotaSubTile: React.FC<{
+  readonly label: string;
+  readonly pct: number;
+  readonly resetAt: number;
+  readonly nowMs: number;
+}> = ({ label, pct, resetAt, nowMs }) => {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  const tone = quotaTone(clamped);
+  const isDanger = tone === "danger";
+  const pctColor =
+    tone === "danger"
+      ? "var(--mote-danger)"
+      : tone === "warning"
+        ? "var(--mote-warning)"
+        : "var(--mote-text-primary)";
+
+  return (
+    <div
+      className="flex flex-col gap-1.5 rounded-[11px] px-3 py-2.5 transition-colors"
+      style={{ backgroundColor: isDanger ? "var(--mote-danger-soft)" : "var(--mote-surface-subtle)" }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span
+          className="truncate text-[11px] font-medium"
+          style={{ color: isDanger ? "var(--mote-danger)" : "var(--mote-text-secondary)" }}
+        >
+          {label}
+        </span>
+        <span className="font-mono text-[13px] font-bold leading-none tabular-nums" style={{ color: pctColor }}>
+          {clamped}%
+        </span>
+      </div>
+      <MoteProgressBar percent={clamped} tone={tone} height={4} />
+      <div
+        className="flex items-center gap-1 truncate font-mono text-[10px] leading-3.5 tabular-nums"
+        style={{ color: isDanger ? "var(--mote-danger)" : "var(--mote-text-tertiary)" }}
+      >
+        <Clock size={10} className="shrink-0 opacity-75" />
+        <span className="truncate">{resetAt > nowMs ? formatCountdown(resetAt, nowMs) : "已重置"}</span>
+      </div>
+    </div>
+  );
+};
+
+const BalanceQuotaBody: React.FC<{ readonly account: AccountProfile }> = ({ account }) => {
+  const curSymbol = account.balanceCurrency === "CNY" ? "¥" : "$";
+  const balancePct =
+    account.balanceTotal > 0
+      ? Math.max(0, Math.min(100, (account.balanceAmount / account.balanceTotal) * 100))
+      : account.balanceAmount > 0
+        ? 100
+        : 0;
+  const balTone = quotaTone(balancePct);
+  const statusColor =
+    balTone === "danger"
+      ? "var(--mote-danger)"
+      : balTone === "warning"
+        ? "var(--mote-warning)"
+        : "var(--mote-success)";
+
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex items-center justify-between text-xs">
+        <span style={{ color: "var(--mote-text-tertiary)" }}>可用余额</span>
+        <span className="font-semibold" style={{ color: statusColor }}>
+          {balTone === "danger" ? "偏低" : balTone === "warning" ? "注意" : "正常"}
+        </span>
+      </div>
+
+      <div className="flex items-baseline justify-between gap-2">
+        <span
+          className="font-mono text-[26px] font-bold leading-none tracking-tight tabular-nums"
+          style={{ color: "var(--mote-text-primary)" }}
+        >
+          {curSymbol}
+          {formatBalanceNumber(account.balanceAmount)}
+        </span>
+        {account.balanceTotal > 0 && (
+          <span
+            className="rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums"
+            style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
+          >
+            剩余 {Math.round(balancePct)}%
+          </span>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-1.5 rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+        <div className="flex items-center justify-between text-[11px]">
+          <span style={{ color: "var(--mote-text-secondary)" }}>预算水位</span>
+          <span className="font-mono tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+            {curSymbol}
+            {formatBalanceNumber(account.balanceAmount)} / {curSymbol}
+            {formatBalanceNumber(account.balanceTotal)}
+          </span>
+        </div>
+        <MoteProgressBar percent={balancePct} tone={balTone} height={4} />
+      </div>
+    </div>
+  );
+};
+
+export interface AccountCardProps {
   readonly account: AccountProfile;
   readonly isActive: boolean;
   readonly isProbing: boolean;
   readonly isActivating: boolean;
+  readonly sortable?: boolean;
   readonly nowMs: number;
   readonly onActivate: () => void;
   readonly onProbe: () => void;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
-}> = ({
+}
+
+export const AccountQuotaCard: React.FC<AccountCardProps> = ({
   account,
   isActive,
   isProbing,
   isActivating,
+  sortable = true,
   nowMs,
   onActivate,
   onProbe,
   onEdit,
   onDelete,
 }) => {
-  const [menuOpen, setMenuOpen] = useState(false);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: account.id,
+    disabled: !sortable,
   });
 
   const brand = getProviderBrand(account.provider);
   const canSwitchDisk = SwitchableTargets.has(account.target);
   const curSymbol = account.balanceCurrency === "CNY" ? "¥" : "$";
-  const balancePct =
-    account.balanceTotal > 0
-      ? Math.min(100, (account.balanceAmount / account.balanceTotal) * 100)
-      : account.balanceAmount > 0
-        ? 100
-        : 0;
-
-  const gaugeOuter = account.quotaMode === "balance" ? balancePct : account.quota5hPct;
-  const gaugeInner = account.quotaMode === "balance" ? undefined : account.quotaWeeklyPct;
-  const gaugeCenter =
-    account.quotaMode === "balance"
-      ? `${curSymbol}${account.balanceAmount.toFixed(account.balanceAmount >= 100 ? 0 : 1)}`
-      : `${Math.round(account.quota5hPct)}%`;
-  const gaugeSub = account.quotaMode === "balance" ? "余额" : "5H";
 
   return (
     <div
@@ -71,235 +161,129 @@ export const AccountQuotaCard: React.FC<{
         transition,
         opacity: isDragging ? 0.65 : 1,
         zIndex: isDragging ? 40 : "auto",
+        backgroundColor: "var(--mote-surface)",
+        border: isActive ? "1.5px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+        boxShadow: isActive
+          ? "0 0 0 3px var(--mote-accent-soft), var(--mote-shadow-card)"
+          : "var(--mote-shadow-card)",
       }}
-      {...attributes}
-      {...listeners}
+      {...(sortable ? attributes : {})}
+      {...(sortable ? listeners : {})}
       data-testid={`ai-account-card-${account.id}`}
-      className="group relative flex flex-col justify-between overflow-hidden rounded-[14px] p-5 cursor-grab active:cursor-grabbing transition-all duration-200"
+      className={`mote-card-interactive group flex flex-col justify-between gap-3 rounded-[16px] p-4 ${
+        sortable ? "cursor-grab active:cursor-grabbing" : ""
+      }`}
     >
-      {/* 卡片主体背景与激活微光描边 */}
-      <div
-        className="pointer-events-none absolute inset-0 rounded-[14px] transition-all duration-200"
-        style={{
-          backgroundColor: "var(--mote-surface)",
-          border: isActive
-            ? `1px solid ${brand.color}`
-            : "1px solid var(--mote-border)",
-          boxShadow: isActive
-            ? `0 8px 24px -12px ${brand.color}66, inset 0 1px 0 ${brand.color}33`
-            : "0 1px 3px rgba(15, 23, 42, 0.04)",
-        }}
-      />
-
-      {/* 顶部 2.5px 厂商专属高光带（仅生效态常亮，悬停微显） */}
-      <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] transition-opacity duration-200"
-        style={{
-          background: `linear-gradient(90deg, ${brand.color}, ${brand.color}55)`,
-          opacity: isActive ? 1 : 0.28,
-        }}
-      />
-
-      {/* 上半部：环形额度仪表盘 + 核心信息 */}
-      <div className="relative z-10 flex items-center gap-4">
-        <QuotaArcGauge
-          outerPct={gaugeOuter}
-          innerPct={gaugeInner}
-          centerLabel={gaugeCenter}
-          centerSub={gaugeSub}
-          size={86}
-        />
-
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span
-                className="inline-flex h-5 items-center rounded-[5px] px-1.5 font-mono text-[10px] font-bold tracking-wide shrink-0"
-                style={{ backgroundColor: brand.softBg, color: brand.color }}
-              >
-                {brand.shortCode}
-              </span>
-              <h3
-                className="truncate text-[15px] font-semibold tracking-tight"
-                style={{ color: "var(--mote-text-primary)" }}
-              >
-                {account.name}
-              </h3>
-            </div>
+      <div className="flex flex-col gap-3">
+        {/* 头部：品牌徽标 + 账号名 + 生效绿标 & 套餐徽章 */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] font-mono text-[10px] font-bold"
+              style={{ backgroundColor: brand.softBg, color: brand.color }}
+            >
+              {brand.shortCode}
+            </span>
+            <h3 className="truncate text-[14px] font-semibold tracking-tight" title={account.name} style={{ color: "var(--mote-text-primary)" }}>
+              {account.name}
+            </h3>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
-            <span className="font-medium uppercase">{account.target}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isActive && (
+              <span className="inline-flex h-5 items-center rounded-full px-2 text-[10px] font-bold" style={{ backgroundColor: "var(--mote-success)", color: "#ffffff" }}>
+                当前
+              </span>
+            )}
             {account.planLabel && (
-              <>
-                <span style={{ color: "var(--mote-border-strong)" }}>·</span>
-                <span>{account.planLabel}</span>
-              </>
-            )}
-            {account.quotaMode !== "balance" && (
-              <>
-                <span style={{ color: "var(--mote-border-strong)" }}>·</span>
-                <span className="font-mono tabular-nums">周 {Math.round(account.quotaWeeklyPct)}%</span>
-              </>
+              <MoteBadge tone={planBadgeTone(account.planLabel)} className="px-2 text-[10px]">
+                {account.planLabel}
+              </MoteBadge>
             )}
           </div>
+        </div>
 
-          {/* 倒计时或余额高亮条 */}
-          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px]">
-            {account.quotaMode !== "balance" && account.reset5hAt > nowMs && (
-              <span
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono tabular-nums"
-                style={{
-                  backgroundColor: "var(--mote-app-bg)",
-                  color: "var(--mote-text-secondary)",
-                }}
-              >
-                <Clock size={10} />
-                {formatCountdown(account.reset5hAt, nowMs)} 后重置
-              </span>
-            )}
+        {/* 主指标体 */}
+        {account.quotaMode === "balance" ? (
+          <BalanceQuotaBody account={account} />
+        ) : (
+          <div className="flex flex-col gap-2">
+            <div className="grid grid-cols-2 gap-2">
+              <QuotaSubTile label="5h 窗口" pct={account.quota5hPct} resetAt={account.reset5hAt} nowMs={nowMs} />
+              <QuotaSubTile label="7天 周期" pct={account.quotaWeeklyPct} resetAt={account.resetWeeklyAt} nowMs={nowMs} />
+            </div>
             {account.quotaMode === "both" && (
-              <span
-                className="inline-flex items-center rounded-full px-2 py-0.5 font-mono font-semibold tabular-nums"
-                style={{ backgroundColor: brand.softBg, color: brand.color }}
-              >
-                {curSymbol}
-                {account.balanceAmount.toFixed(2)}
-              </span>
+              <div className="flex items-center justify-between rounded-[10px] px-3 py-1.5 text-xs" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+                <span style={{ color: "var(--mote-text-secondary)" }}>账户余额</span>
+                <span className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                  {curSymbol}
+                  {formatBalanceNumber(account.balanceAmount)}
+                </span>
+              </div>
             )}
           </div>
+        )}
 
-          <div
-            className="truncate font-mono text-[11px]"
-            title={account.model || account.baseUrl}
-            style={{ color: "var(--mote-text-tertiary)" }}
-          >
-            {account.model || account.baseUrl || "官方默认端点"}
+        {/* 元信息微行 */}
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="rounded-[5px] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase shrink-0" style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}>
+              {account.target}
+            </span>
+            <span className="truncate font-mono" title={account.model || account.baseUrl} style={{ color: "var(--mote-text-tertiary)" }}>
+              {account.model || account.baseUrl || "官方默认端点"}
+            </span>
           </div>
+          {account.probeMessage && (
+            <span
+              className="max-w-[140px] truncate rounded-full px-2 py-0.5 text-[10px] font-medium shrink-0"
+              title={account.probeMessage}
+              style={{
+                backgroundColor: account.probeStatus === "error" ? "var(--mote-danger-soft)" : "var(--mote-surface-subtle)",
+                color: account.probeStatus === "error" ? "var(--mote-danger)" : "var(--mote-text-tertiary)",
+              }}
+            >
+              {account.probeMessage}
+            </span>
+          )}
         </div>
       </div>
 
-      {/* 探针反馈微提示（仅当有探针消息时出现） */}
-      {account.probeMessage && (
-        <div
-          className="relative z-10 mt-3 truncate rounded-[7px] px-2.5 py-1 text-[11px]"
-          title={account.probeMessage}
-          style={{
-            backgroundColor:
-              account.probeStatus === "error"
-                ? "var(--mote-danger-soft)"
-                : "var(--mote-app-bg)",
-            color:
-              account.probeStatus === "error"
-                ? "var(--mote-danger)"
-                : "var(--mote-text-secondary)",
-          }}
-        >
-          {account.probeMessage}
-        </div>
-      )}
-
-      {/* 极简底部动作区：唯一主动作 + 右侧收口 ··· */}
-      <div
-        className="relative z-10 mt-4 flex items-center justify-between gap-2 pt-3"
-        style={{ borderTop: "1px solid var(--mote-border)" }}
-        onPointerDown={(e) => e.stopPropagation()}
-      >
+      {/* 底部动作栏 */}
+      <div className="flex items-center justify-between gap-2 pt-2.5" style={{ borderTop: "1px solid var(--mote-border)" }} onPointerDown={(e) => e.stopPropagation()}>
         {isActive ? (
-          <span
-            className="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-xs font-semibold"
-            style={{
-              backgroundColor: "var(--mote-success-soft)",
-              color: "var(--mote-success)",
-            }}
-          >
-            <Check size={13} strokeWidth={2.4} />
-            当前生效中
+          <span className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2.5 text-[11px] font-semibold" style={{ backgroundColor: "var(--mote-success-soft)", color: "var(--mote-success)" }}>
+            <Check size={12} strokeWidth={2.5} />
+            生效中
           </span>
         ) : canSwitchDisk ? (
-          <MoteButton
-            size="sm"
-            variant="primary"
+          <button
+            type="button"
             disabled={isActivating}
-            icon={isActivating ? <Loader2 size={13} className="animate-spin" /> : <Zap size={13} />}
             onClick={onActivate}
             data-testid={`activate-account-${account.id}`}
+            className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[11px] font-semibold cursor-pointer transition-all hover:brightness-95 active:scale-[0.98]"
+            style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
           >
-            一键切换配置
-          </MoteButton>
+            {isActivating ? <Loader2 size={12} className="animate-spin" /> : <Play size={11} />}
+            <span>切换生效</span>
+          </button>
         ) : (
-          <MoteButton
-            size="sm"
-            variant="secondary"
-            disabled={isProbing}
-            icon={<RefreshCw size={12} className={isProbing ? "animate-spin" : ""} />}
-            onClick={onProbe}
-          >
-            刷新余额
-          </MoteButton>
+          <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            API 余额追踪
+          </span>
         )}
 
-        <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
-          <Popover.Trigger asChild>
-            <button
-              type="button"
-              aria-label="更多操作"
-              className="mote-focus-ring inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-              style={{ color: "var(--mote-text-secondary)" }}
-            >
-              <MoreHorizontal size={16} />
-            </button>
-          </Popover.Trigger>
-          <Popover.Portal>
-            <Popover.Content
-              align="end"
-              sideOffset={6}
-              className="mote-animate-panel z-[960] w-44 rounded-[10px] p-1.5 shadow-xl"
-              style={{
-                backgroundColor: "var(--mote-surface)",
-                border: "1px solid var(--mote-border)",
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onProbe();
-                }}
-                className="flex h-8 w-full items-center gap-2 rounded-[7px] px-2.5 text-xs cursor-pointer hover:bg-[var(--mote-surface-subtle)]"
-                style={{ color: "var(--mote-text-primary)" }}
-              >
-                <RefreshCw size={13} />
-                探测余额 / 连通性
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onEdit();
-                }}
-                className="flex h-8 w-full items-center gap-2 rounded-[7px] px-2.5 text-xs cursor-pointer hover:bg-[var(--mote-surface-subtle)]"
-                style={{ color: "var(--mote-text-primary)" }}
-              >
-                <Edit3 size={13} />
-                编辑档案与校准额度
-              </button>
-              <div className="my-1 h-px" style={{ backgroundColor: "var(--mote-border)" }} />
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onDelete();
-                }}
-                className="flex h-8 w-full items-center gap-2 rounded-[7px] px-2.5 text-xs cursor-pointer hover:bg-[var(--mote-danger-soft)]"
-                style={{ color: "var(--mote-danger)" }}
-              >
-                <Trash2 size={13} />
-                移除该账号
-              </button>
-            </Popover.Content>
-          </Popover.Portal>
-        </Popover.Root>
+        <div className="flex items-center gap-1">
+          <MoteIconButton size="sm" title="探测实时余额与连通性" aria-label="探测余额" disabled={isProbing} onClick={onProbe}>
+            <RefreshCw size={13} className={isProbing ? "animate-spin" : ""} />
+          </MoteIconButton>
+          <MoteIconButton size="sm" title="编辑档案与校准额度" aria-label="编辑账号" onClick={onEdit}>
+            <Edit3 size={13} />
+          </MoteIconButton>
+          <MoteIconButton size="sm" variant="danger" title="移除账号档案" aria-label="移除账号" onClick={onDelete}>
+            <Trash2 size={13} />
+          </MoteIconButton>
+        </div>
       </div>
     </div>
   );

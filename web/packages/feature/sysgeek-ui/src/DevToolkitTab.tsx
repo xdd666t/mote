@@ -5,7 +5,15 @@ import QRCode from "qrcode";
 import YAML from "yaml";
 import { Braces, Clock, Copy, KeyRound, QrCode, Regex, ShieldCheck } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
-import { MoteBadge, MoteButton, MoteCard, MoteInput, showMoteToast } from "@mote/core-design-system";
+import {
+  MoteBadge,
+  MoteButton,
+  MoteCard,
+  MoteFilterPills,
+  MoteIconButton,
+  MoteInput,
+  showMoteToast,
+} from "@mote/core-design-system";
 
 type DevToolId = "json" | "jwt" | "cron" | "regex" | "qr_hash";
 
@@ -20,25 +28,20 @@ export const DevToolkitTab: React.FC = () => {
   const env = useAppEnvironment();
   const [tool, setTool] = useState<DevToolId>("json");
 
-  // JSON / YAML
   const [jsonInput, setJsonInput] = useState(`{name: "Mote", localOnly: true, workshops: ["AI", "Vision", "Doc", "Media", "Sys"],}`);
   const [jsonOutput, setJsonOutput] = useState("");
   const [jsonError, setJsonError] = useState("");
 
-  // JWT
   const [jwtToken, setJwtToken] = useState(
     "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtb3RlLWxvY2FsIiwibmFtZSI6Ik1vdGUgRGVza3RvcCIsImlhdCI6MTc3MDAwMDAwMCwiZXhwIjoxODkzNDU2MDAwfQ.local-demo-signature",
   );
 
-  // Cron
   const [cronExpr, setCronExpr] = useState("0 9 * * 1-5");
 
-  // Regex
   const [regexPattern, setRegexPattern] = useState(`\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b`);
   const [regexFlags, setRegexFlags] = useState("g");
   const [regexSample, setRegexSample] = useState("联系邮箱：ops@mote.local 或 security@example.org（仅本机解析）");
 
-  // QR + SHA-256
   const [qrInput, setQrInput] = useState("https://github.com/xdd666t/mote");
   const [qrDataUrl, setQrDataUrl] = useState("");
   const [sha256Hex, setSha256Hex] = useState("");
@@ -147,49 +150,33 @@ export const DevToolkitTab: React.FC = () => {
   }, [tool, qrInput]);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        {(
-          [
-            { id: "json", label: "JSON 修复 & YAML 互转", icon: <Braces size={13} /> },
-            { id: "jwt", label: "JWT 离线解码", icon: <KeyRound size={13} /> },
-            { id: "cron", label: "Cron 中文语义", icon: <Clock size={13} /> },
-            { id: "regex", label: "正则实时测试", icon: <Regex size={13} /> },
-            { id: "qr_hash", label: "离线二维码 & SHA-256", icon: <QrCode size={13} /> },
-          ] as const
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            data-testid={`devtool-${item.id}`}
-            onClick={() => setTool(item.id)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-xs font-medium cursor-pointer transition-colors"
-            style={{
-              backgroundColor: tool === item.id ? "var(--mote-accent-soft)" : "var(--mote-surface)",
-              color: tool === item.id ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-              border: tool === item.id ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
-            }}
-          >
-            {item.icon}
-            <span>{item.label}</span>
-          </button>
-        ))}
+    <div className="flex flex-col gap-3.5">
+      <div>
+        <MoteFilterPills
+          value={tool}
+          onChange={setTool}
+          items={[
+            { id: "json", label: "JSON & YAML", icon: <Braces size={12} />, testId: "devtool-json" },
+            { id: "jwt", label: "JWT 解码", icon: <KeyRound size={12} />, testId: "devtool-jwt" },
+            { id: "cron", label: "Cron 语义", icon: <Clock size={12} />, testId: "devtool-cron" },
+            { id: "regex", label: "正则匹配", icon: <Regex size={12} />, testId: "devtool-regex" },
+            { id: "qr_hash", label: "二维码 & Hash", icon: <QrCode size={12} />, testId: "devtool-qr_hash" },
+          ]}
+        />
       </div>
 
       {tool === "json" && (
         <MoteCard className="flex flex-col gap-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-              内置 jsonrepair 容错引擎（支持尾逗号、无引号键名、单引号自动修复），全程零联网
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              <MoteButton variant="primary" size="sm" onClick={() => runJsonFormat("format")}>修复并美化</MoteButton>
-              <MoteButton size="sm" variant="secondary" onClick={() => runJsonFormat("minify")}>压缩单行</MoteButton>
-              <MoteButton size="sm" variant="secondary" onClick={() => runJsonFormat("to_yaml")}>转为 YAML</MoteButton>
-              <MoteButton size="sm" variant="secondary" onClick={() => runJsonFormat("from_yaml")}>YAML 转 JSON</MoteButton>
-              <MoteButton size="sm" variant="secondary" disabled={!jsonOutput} onClick={() => copyText(jsonOutput, "结果")}>
-                <Copy size={13} /> 复制结果
-              </MoteButton>
+            <span className="text-xs font-semibold">JSON 容错修复 & YAML 互转</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <MoteButton variant="primary" size="sm" onClick={() => runJsonFormat("format")}>修复美化</MoteButton>
+              <MoteButton size="sm" variant="secondary" onClick={() => runJsonFormat("minify")}>压缩</MoteButton>
+              <MoteButton size="sm" variant="secondary" onClick={() => runJsonFormat("to_yaml")}>→ YAML</MoteButton>
+              <MoteButton size="sm" variant="secondary" onClick={() => runJsonFormat("from_yaml")}>YAML → JSON</MoteButton>
+              <MoteIconButton title="复制结果" disabled={!jsonOutput} onClick={() => copyText(jsonOutput, "结果")}>
+                <Copy size={13} />
+              </MoteIconButton>
             </div>
           </div>
           {jsonError && <div className="text-xs" style={{ color: "var(--mote-danger)" }}>{jsonError}</div>}
@@ -197,17 +184,17 @@ export const DevToolkitTab: React.FC = () => {
             <textarea
               value={jsonInput}
               onChange={(e) => setJsonInput(e.target.value)}
-              rows={11}
-              className="w-full rounded-[8px] p-3 font-mono text-xs outline-none"
-              style={{ backgroundColor: "var(--mote-app-bg)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
+              rows={12}
+              className="mote-focus-ring w-full rounded-[11px] p-3.5 font-mono text-xs leading-6 outline-none"
+              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
             />
             <textarea
               readOnly
               value={jsonOutput}
-              placeholder="点击上方按钮输出格式化 JSON / YAML..."
-              rows={11}
-              className="w-full rounded-[8px] p-3 font-mono text-xs outline-none"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
+              placeholder="点击上方操作输出结果..."
+              rows={12}
+              className="w-full rounded-[11px] p-3.5 font-mono text-xs leading-6 outline-none"
+              style={{ backgroundColor: "var(--mote-app-bg)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
             />
           </div>
         </MoteCard>
@@ -216,12 +203,10 @@ export const DevToolkitTab: React.FC = () => {
       {tool === "jwt" && (
         <MoteCard className="flex flex-col gap-3 p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-              本地内存瞬时解码，绝不向第三方 JWT 网站上传您的生产 Token
-            </span>
+            <span className="text-xs font-semibold">JWT 本地离线解码</span>
             {jwtDecoded.ok && jwtDecoded.exp !== null && (
-              <MoteBadge tone={jwtDecoded.expired ? "danger" : "success"}>
-                {jwtDecoded.expired ? "已过期" : "有效期内"} · {new Date(jwtDecoded.exp).toLocaleString()}
+              <MoteBadge tone={jwtDecoded.expired ? "danger" : "success"} dot>
+                {jwtDecoded.expired ? "已过期" : "有效"} · {new Date(jwtDecoded.exp).toLocaleString()}
               </MoteBadge>
             )}
           </div>
@@ -229,26 +214,20 @@ export const DevToolkitTab: React.FC = () => {
             value={jwtToken}
             onChange={(e) => setJwtToken(e.target.value)}
             rows={3}
-            className="w-full rounded-[8px] p-3 font-mono text-xs outline-none"
-            style={{ backgroundColor: "var(--mote-app-bg)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
+            className="mote-focus-ring w-full rounded-[11px] p-3 font-mono text-xs outline-none"
+            style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
           />
           {jwtDecoded.ok ? (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <div>
                 <div className="mb-1 text-[11px] font-semibold" style={{ color: "var(--mote-text-tertiary)" }}>HEADER</div>
-                <pre
-                  className="overflow-auto rounded-[8px] p-3 font-mono text-xs"
-                  style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-                >
+                <pre className="overflow-auto rounded-[11px] p-3 font-mono text-xs" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
                   {jwtDecoded.header}
                 </pre>
               </div>
               <div>
                 <div className="mb-1 text-[11px] font-semibold" style={{ color: "var(--mote-text-tertiary)" }}>PAYLOAD</div>
-                <pre
-                  className="overflow-auto rounded-[8px] p-3 font-mono text-xs"
-                  style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-                >
+                <pre className="overflow-auto rounded-[11px] p-3 font-mono text-xs" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
                   {jwtDecoded.payload}
                 </pre>
               </div>
@@ -260,9 +239,11 @@ export const DevToolkitTab: React.FC = () => {
       )}
 
       {tool === "cron" && (
-        <MoteCard className="flex flex-col gap-3 p-4">
+        <MoteCard className="flex flex-col gap-3 p-5">
           <div className="flex flex-wrap items-center gap-2">
-            <MoteInput value={cronExpr} onChange={(e) => setCronExpr(e.target.value)} placeholder="例如：0 9 * * 1-5" />
+            <div className="min-w-[200px] flex-1">
+              <MoteInput value={cronExpr} onChange={(e) => setCronExpr(e.target.value)} placeholder="例如：0 9 * * 1-5" />
+            </div>
             {["*/15 * * * *", "0 9 * * 1-5", "30 2 1 * *"].map((presetExpr) => (
               <MoteButton key={presetExpr} size="sm" variant="secondary" onClick={() => setCronExpr(presetExpr)}>
                 {presetExpr}
@@ -270,10 +251,9 @@ export const DevToolkitTab: React.FC = () => {
             ))}
           </div>
           <div
-            className="rounded-[10px] p-4 text-sm font-medium"
+            className="rounded-[12px] p-4 text-[14px] font-semibold"
             style={{
               backgroundColor: "var(--mote-surface-subtle)",
-              border: "1px solid var(--mote-border)",
               color: cronExplain.ok ? "var(--mote-text-primary)" : "var(--mote-danger)",
             }}
           >
@@ -290,7 +270,7 @@ export const DevToolkitTab: React.FC = () => {
               <MoteInput value={regexPattern} onChange={(e) => setRegexPattern(e.target.value)} />
             </div>
             <div>
-              <label className="mb-1 block text-xs" style={{ color: "var(--mote-text-secondary)" }}>标志 (Flags)</label>
+              <label className="mb-1 block text-xs" style={{ color: "var(--mote-text-secondary)" }}>Flags</label>
               <MoteInput value={regexFlags} onChange={(e) => setRegexFlags(e.target.value)} />
             </div>
           </div>
@@ -298,8 +278,8 @@ export const DevToolkitTab: React.FC = () => {
             value={regexSample}
             onChange={(e) => setRegexSample(e.target.value)}
             rows={4}
-            className="w-full rounded-[8px] p-3 font-mono text-xs outline-none"
-            style={{ backgroundColor: "var(--mote-app-bg)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
+            className="mote-focus-ring w-full rounded-[11px] p-3 font-mono text-xs outline-none"
+            style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
           />
           <div className="flex flex-wrap items-center gap-2">
             {regexMatches.ok ? (
@@ -308,8 +288,8 @@ export const DevToolkitTab: React.FC = () => {
                 {regexMatches.matches.map((hit, idx) => (
                   <code
                     key={`${hit}-${idx}`}
-                    className="rounded px-2 py-0.5 font-mono text-xs"
-                    style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+                    className="rounded-[7px] px-2 py-0.5 font-mono text-xs"
+                    style={{ backgroundColor: "var(--mote-surface-subtle)" }}
                   >
                     {hit}
                   </code>
@@ -323,21 +303,19 @@ export const DevToolkitTab: React.FC = () => {
       )}
 
       {tool === "qr_hash" && (
-        <MoteCard className="grid grid-cols-1 gap-4 p-4 md:grid-cols-3">
+        <MoteCard className="grid grid-cols-1 gap-4 p-5 md:grid-cols-3">
           <div className="flex flex-col gap-3 md:col-span-2">
-            <label className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-              输入文本、Wi-Fi 配置或 URL（实时离线渲染二维码与 SHA-256 摘要）
-            </label>
+            <label className="text-xs font-semibold">离线二维码 & SHA-256 摘要</label>
             <textarea
               value={qrInput}
               onChange={(e) => setQrInput(e.target.value)}
               rows={5}
-              className="w-full rounded-[8px] p-3 font-mono text-xs outline-none"
-              style={{ backgroundColor: "var(--mote-app-bg)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
+              className="mote-focus-ring w-full rounded-[11px] p-3 font-mono text-xs outline-none"
+              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
             />
             <div
-              className="flex items-center justify-between gap-2 rounded-[8px] px-3 py-2"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+              className="flex items-center justify-between gap-2 rounded-[11px] px-3.5 py-2.5"
+              style={{ backgroundColor: "var(--mote-surface-subtle)" }}
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-1 text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
@@ -345,18 +323,18 @@ export const DevToolkitTab: React.FC = () => {
                 </div>
                 <div className="truncate font-mono text-xs">{sha256Hex || "-"}</div>
               </div>
-              <MoteButton size="sm" variant="secondary" disabled={!sha256Hex} onClick={() => copyText(sha256Hex, "SHA-256")}>
+              <MoteIconButton size="sm" title="复制摘要" disabled={!sha256Hex} onClick={() => copyText(sha256Hex, "SHA-256")}>
                 <Copy size={12} />
-              </MoteButton>
+              </MoteIconButton>
             </div>
           </div>
 
           <div
-            className="flex flex-col items-center justify-center rounded-[10px] p-4"
-            style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+            className="flex flex-col items-center justify-center rounded-[14px] p-4"
+            style={{ backgroundColor: "var(--mote-surface-subtle)" }}
           >
             {qrDataUrl ? (
-              <img src={qrDataUrl} alt="离线二维码" className="h-[180px] w-[180px] rounded-[8px] bg-white p-1.5" />
+              <img src={qrDataUrl} alt="离线二维码" className="h-[180px] w-[180px] rounded-[12px] bg-white p-2 shadow-sm" />
             ) : (
               <span className="text-xs" style={{ color: "var(--mote-text-tertiary)" }}>输入内容后即时生成</span>
             )}

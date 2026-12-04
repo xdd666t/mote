@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import type { AccountProfile, AITargetKind, QuotaDisplayMode } from "@mote/domain";
-import { MoteButton, MoteDialogFrame, MoteInput } from "@mote/core-design-system";
+import { MoteButton, MoteDialogFrame, MoteInput, MoteSelect } from "@mote/core-design-system";
 import type { AccountFormSubmit } from "./AIHubViewModel";
 
 const TargetPresets: readonly {
@@ -150,22 +150,17 @@ export const AccountEditorDialog: React.FC<{
             <span className="font-medium" style={{ color: "var(--mote-text-secondary)" }}>
               绑定工具目标
             </span>
-            <select
+            <MoteSelect
               value={target}
               onChange={(e) => handleTargetChange(e.target.value as AITargetKind)}
-              className="mote-focus-ring h-9 rounded-[8px] px-2.5 text-[13px]"
-              style={{
-                backgroundColor: "var(--mote-app-bg)",
-                color: "var(--mote-text-primary)",
-                border: "1px solid var(--mote-border)",
-              }}
+              className="w-full"
             >
               {TargetPresets.map((p) => (
                 <option key={p.target} value={p.target}>
                   {p.label}
                 </option>
               ))}
-            </select>
+            </MoteSelect>
           </label>
         </div>
 
@@ -174,15 +169,10 @@ export const AccountEditorDialog: React.FC<{
             <span className="font-medium" style={{ color: "var(--mote-text-secondary)" }}>
               厂商标识
             </span>
-            <select
+            <MoteSelect
               value={provider}
               onChange={(e) => setProvider(e.target.value)}
-              className="mote-focus-ring h-9 rounded-[8px] px-2.5 text-[13px]"
-              style={{
-                backgroundColor: "var(--mote-app-bg)",
-                color: "var(--mote-text-primary)",
-                border: "1px solid var(--mote-border)",
-              }}
+              className="w-full"
             >
               <option value="anthropic">Anthropic (Claude)</option>
               <option value="openai">OpenAI (Codex)</option>
@@ -190,7 +180,7 @@ export const AccountEditorDialog: React.FC<{
               <option value="deepseek">DeepSeek (支持查余额)</option>
               <option value="openrouter">OpenRouter (支持查余额)</option>
               <option value="custom">自定义兼容端点</option>
-            </select>
+            </MoteSelect>
           </label>
 
           <label className="flex flex-col gap-1.5">
@@ -204,20 +194,15 @@ export const AccountEditorDialog: React.FC<{
             <span className="font-medium" style={{ color: "var(--mote-text-secondary)" }}>
               额度展示模式
             </span>
-            <select
+            <MoteSelect
               value={quotaMode}
               onChange={(e) => setQuotaMode(e.target.value as QuotaDisplayMode)}
-              className="mote-focus-ring h-9 rounded-[8px] px-2.5 text-[13px]"
-              style={{
-                backgroundColor: "var(--mote-app-bg)",
-                color: "var(--mote-text-primary)",
-                border: "1px solid var(--mote-border)",
-              }}
+              className="w-full"
             >
-              <option value="window">5h + 周窗口双环</option>
+              <option value="window">5h + 7天窗口双格</option>
               <option value="balance">实时金额余额</option>
               <option value="both">窗口 + 金额双显</option>
-            </select>
+            </MoteSelect>
           </label>
         </div>
 
@@ -309,19 +294,15 @@ export const AccountEditorDialog: React.FC<{
             </label>
             <label className="flex flex-col gap-1">
               <span style={{ color: "var(--mote-text-secondary)" }}>币种</span>
-              <select
+              <MoteSelect
+                compact
                 value={balanceCurrency}
                 onChange={(e) => setBalanceCurrency(e.target.value as "USD" | "CNY")}
-                className="h-8 rounded-[8px] px-2 text-xs"
-                style={{
-                  backgroundColor: "var(--mote-surface)",
-                  color: "var(--mote-text-primary)",
-                  border: "1px solid var(--mote-border)",
-                }}
+                className="w-full"
               >
                 <option value="USD">USD ($)</option>
                 <option value="CNY">CNY (¥)</option>
-              </select>
+              </MoteSelect>
             </label>
           </div>
         )}

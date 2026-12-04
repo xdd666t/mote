@@ -1,13 +1,18 @@
 import React, { useEffect, useState } from "react";
 import { HexColorPicker } from "react-colorful";
 import {
+  Check,
+  Database,
   Download,
   FolderOpen,
   Monitor,
   Moon,
+  Palette,
   RefreshCw,
   Shield,
+  SlidersHorizontal,
   Sun,
+  Terminal,
   Trash2,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
@@ -25,8 +30,11 @@ import {
   MoteBadge,
   MoteButton,
   MoteCard,
+  MoteIconButton,
   MoteInput,
+  MoteSegmentedTabs,
   MoteSwitch,
+  MoteToolbar,
   showMoteToast,
   useMoteTheme,
 } from "@mote/core-design-system";
@@ -112,111 +120,85 @@ export const SettingsPage: React.FC = () => {
   const s = snapshot.settings;
 
   return (
-    <div className="mx-auto flex w-full max-w-[1000px] flex-col gap-4 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-[18px] font-bold" style={{ color: "var(--mote-text-primary)" }}>
-            设置与偏好
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-            冷浅灰 / 冷夜通透单骨架 · 所有设置修改即时落盘，支持零 CDN 离线 HTML 逃生舱备份。
-          </p>
-        </div>
-
-        <div
-          className="inline-flex items-center gap-1 rounded-[10px] p-1"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            border: "1px solid var(--mote-border)",
-          }}
-        >
-          {(
-            [
-              { id: "appearance", label: "外观" },
-              { id: "behavior", label: "托盘与引擎源" },
-              { id: "backup", label: "数据主权与备份" },
-              { id: "diagnostics", label: "诊断日志" },
-            ] as const
-          ).map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                data-testid={`settings-tab-${tab.id}`}
-                onClick={() => setActiveTab(tab.id)}
-                className="h-7 rounded-[7px] px-3 text-xs font-medium cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: active ? "var(--mote-accent)" : "transparent",
-                  color: active ? "var(--mote-on-accent)" : "var(--mote-text-secondary)",
-                }}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+    <div className="mx-auto flex w-full max-w-[1060px] flex-col gap-3.5 p-5">
+      {/* 单行极简顶栏 */}
+      <MoteToolbar>
+        <MoteSegmentedTabs
+          variant="subtle"
+          value={activeTab}
+          onChange={setActiveTab}
+          items={[
+            { id: "appearance", label: "外观", icon: <Palette size={13} />, testId: "settings-tab-appearance" },
+            { id: "behavior", label: "托盘与源", icon: <SlidersHorizontal size={13} />, testId: "settings-tab-behavior" },
+            { id: "backup", label: "数据备份", icon: <Database size={13} />, testId: "settings-tab-backup" },
+            { id: "diagnostics", label: "诊断日志", icon: <Terminal size={13} />, testId: "settings-tab-diagnostics" },
+          ]}
+        />
+        <span className="hidden text-[11px] sm:inline" style={{ color: "var(--mote-text-tertiary)" }}>
+          修改自动落盘 · 本地零上传
+        </span>
+      </MoteToolbar>
 
       {activeTab === "appearance" && (
-        <div className="grid gap-4 md:grid-cols-2">
-          {/* 360° WCAG 强调色轮（置于首位）+ 6 预设 */}
+        <div className="grid gap-3.5 md:grid-cols-2">
           <MoteCard className="flex flex-col gap-4 p-5">
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-[14px] font-semibold">360° WCAG 强调色</div>
+                <div className="text-[14px] font-semibold">360° 强调色</div>
                 <div className="text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-                  自动计算文字反色与柔和底纹对比度
+                  自动匹配 WCAG 文字对比与柔和底纹
                 </div>
               </div>
-              <span className="font-mono text-xs font-semibold" style={{ color: "var(--mote-accent)" }}>
+              <span
+                className="rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold"
+                style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+              >
                 {s.appearance.accentColor}
               </span>
             </div>
 
-            <div className="flex flex-col gap-3">
-              <HexColorPicker
-                color={s.appearance.accentColor}
-                onChange={(hex) =>
-                  void saveSettings({
-                    ...s,
-                    appearance: { ...s.appearance, accentColor: hex.toUpperCase() },
-                  })
-                }
-                style={{ width: "100%", height: "156px" }}
-              />
-              <div className="grid grid-cols-6 gap-2">
-                {AccentPresets.map((preset) => {
-                  const selected =
-                    preset.hex.toUpperCase() === s.appearance.accentColor.toUpperCase();
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      title={preset.label}
-                      aria-label={preset.label}
-                      onClick={() =>
-                        void saveSettings({
-                          ...s,
-                          appearance: { ...s.appearance, accentColor: preset.hex },
-                        })
-                      }
-                      className="h-7 rounded-[7px] cursor-pointer transition-transform hover:scale-105"
-                      style={{
-                        backgroundColor: preset.hex,
-                        boxShadow: selected ? "inset 0 0 0 2px #fff, 0 0 0 2px var(--mote-text-primary)" : "none",
-                      }}
-                    />
-                  );
-                })}
-              </div>
+            <HexColorPicker
+              color={s.appearance.accentColor}
+              onChange={(hex) =>
+                void saveSettings({
+                  ...s,
+                  appearance: { ...s.appearance, accentColor: hex.toUpperCase() },
+                })
+              }
+              style={{ width: "100%", height: "160px" }}
+            />
+
+            <div className="grid grid-cols-6 gap-2">
+              {AccentPresets.map((preset) => {
+                const selected = preset.hex.toUpperCase() === s.appearance.accentColor.toUpperCase();
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    title={preset.label}
+                    aria-label={preset.label}
+                    onClick={() =>
+                      void saveSettings({
+                        ...s,
+                        appearance: { ...s.appearance, accentColor: preset.hex },
+                      })
+                    }
+                    className="flex h-8 items-center justify-center rounded-[9px] cursor-pointer transition-transform hover:scale-105"
+                    style={{
+                      backgroundColor: preset.hex,
+                      boxShadow: selected ? "0 0 0 2px var(--mote-surface), 0 0 0 4px var(--mote-text-primary)" : "none",
+                    }}
+                  >
+                    {selected && <Check size={14} strokeWidth={2.8} color="#ffffff" />}
+                  </button>
+                );
+              })}
             </div>
           </MoteCard>
 
-          {/* 主题模式 + 字号 + rem 缩放 */}
           <MoteCard className="flex flex-col gap-5 p-5">
             <div>
-              <div className="text-[14px] font-semibold">明暗主题模式</div>
+              <div className="text-[14px] font-semibold">明暗主题</div>
               <div className="mt-2.5 grid grid-cols-3 gap-2">
                 {(
                   [
@@ -237,13 +219,11 @@ export const SettingsPage: React.FC = () => {
                           appearance: { ...s.appearance, themeMode: item.id as ThemeMode },
                         })
                       }
-                      className="flex h-9 items-center justify-center gap-1.5 rounded-[8px] text-xs font-medium cursor-pointer transition-colors"
+                      className="mote-focus-ring flex h-10 items-center justify-center gap-1.5 rounded-[11px] text-xs font-medium cursor-pointer transition-all"
                       style={{
-                        backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-app-bg)",
+                        backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
                         color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                        border: active
-                          ? "1px solid var(--mote-accent)"
-                          : "1px solid var(--mote-border)",
+                        border: active ? "1px solid var(--mote-accent-ring)" : "1px solid transparent",
                       }}
                     >
                       {item.icon}
@@ -274,13 +254,11 @@ export const SettingsPage: React.FC = () => {
                           appearance: { ...s.appearance, fontSize: sz },
                         })
                       }
-                      className="h-9 rounded-[8px] text-xs font-medium cursor-pointer"
+                      className="mote-focus-ring h-9 rounded-[10px] text-xs font-medium cursor-pointer transition-all"
                       style={{
-                        backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-app-bg)",
+                        backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
                         color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                        border: active
-                          ? "1px solid var(--mote-accent)"
-                          : "1px solid var(--mote-border)",
+                        border: active ? "1px solid var(--mote-accent-ring)" : "1px solid transparent",
                       }}
                     >
                       {sz === 14 ? "紧凑 14px" : sz === 16 ? "舒适 16px" : "大字 18px"}
@@ -293,7 +271,7 @@ export const SettingsPage: React.FC = () => {
             <div>
               <div className="flex items-center justify-between">
                 <span className="text-[14px] font-semibold">界面比例缩放 (rem)</span>
-                <span className="font-mono text-xs font-semibold" style={{ color: "var(--mote-accent)" }}>
+                <span className="font-mono text-xs font-semibold tabular-nums" style={{ color: "var(--mote-accent)" }}>
                   {s.appearance.uiScale}%
                 </span>
               </div>
@@ -327,7 +305,7 @@ export const SettingsPage: React.FC = () => {
             <div>
               <div className="text-[14px] font-semibold">关闭窗口退入托盘并卸载渲染进程</div>
               <div className="mt-0.5 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-                关闭主窗后自动销毁 WebView2 释放百兆内存，本地 AI 代理网关与后台任务队列继续无感保活。
+                关闭主窗后自动释放 WebView2 百兆内存，后台任务队列与本机调度继续静默保活。
               </div>
             </div>
             <MoteSwitch
@@ -346,7 +324,7 @@ export const SettingsPage: React.FC = () => {
             <div>
               <div className="text-[14px] font-semibold">开机静默自启到托盘</div>
               <div className="mt-0.5 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-                系统登录后静默驻留托盘不弹出主窗，随时为编程 CLI 提供本地多账号代理服务。
+                系统登录后静默驻留托盘不打扰桌面，随时响应唤起与本地批处理任务。
               </div>
             </div>
             <MoteSwitch
@@ -364,7 +342,7 @@ export const SettingsPage: React.FC = () => {
           >
             <div className="text-[14px] font-semibold">引擎下载加速镜像前缀（可选）</div>
             <div className="text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-              默认直连官方 GitHub Release 并校验 SHA-256；若网络受限可填写可信加速前缀（失败时自动回退官方源）。
+              默认直连 GitHub Release 并校验 SHA-256；受限网络可填加速前缀，失败自动回退官方源。
             </div>
             <div className="mt-1 flex items-center gap-2">
               <MoteInput
@@ -389,10 +367,10 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {activeTab === "backup" && (
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3.5">
           <MoteCard className="flex flex-col gap-3 p-5">
             <div className="text-[14px] font-semibold">本地数据目录</div>
-            <div className="grid gap-2 text-xs sm:grid-cols-3">
+            <div className="grid gap-2.5 text-xs sm:grid-cols-3">
               {[
                 { label: "数据根目录", path: snapshot.dataDir },
                 { label: "受管引擎目录", path: snapshot.enginesDir },
@@ -400,8 +378,8 @@ export const SettingsPage: React.FC = () => {
               ].map((row) => (
                 <div
                   key={row.label}
-                  className="flex flex-col justify-between gap-2 rounded-[8px] p-3"
-                  style={{ backgroundColor: "var(--mote-app-bg)", border: "1px solid var(--mote-border)" }}
+                  className="flex flex-col justify-between gap-2.5 rounded-[12px] p-3.5"
+                  style={{ backgroundColor: "var(--mote-surface-subtle)" }}
                 >
                   <span style={{ color: "var(--mote-text-tertiary)" }}>{row.label}</span>
                   <span className="truncate font-mono text-[11px]" title={row.path}>
@@ -422,15 +400,15 @@ export const SettingsPage: React.FC = () => {
             </div>
           </MoteCard>
 
-          <MoteCard className="flex flex-col gap-3 p-5">
+          <MoteCard className="flex flex-col gap-3.5 p-5">
             <div className="flex items-center gap-2">
               <Shield size={16} style={{ color: "var(--mote-accent)" }} />
               <span className="text-[14px] font-semibold">
-                导出本地快照与单文件离线 HTML 解密器
+                加密备份与单文件离线 HTML 解密器
               </span>
             </div>
             <p className="text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
-              输入主密码后使用 PBKDF2-SHA256 + AES-256-GCM 加密打包，并同目录生成零 CDN 单文件离线 `.html` 解密逃生舱——未来换机不装 Mote 也能双击浏览器脱机还原数据。
+              使用 PBKDF2-SHA256 + AES-256-GCM 加密导出，并同目录生成零 CDN 单文件 `.html` 解密逃生舱，换机脱机即可还原。
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <div className="min-w-[240px] flex-1">
@@ -438,19 +416,19 @@ export const SettingsPage: React.FC = () => {
                   type="password"
                   value={backupPassphrase}
                   onChange={(e) => setBackupPassphrase(e.target.value)}
-                  placeholder="设置加密主密码（留空可选择明文导出）"
+                  placeholder="设置加密主密码（留空可明文导出）"
                 />
               </div>
               <MoteButton variant="primary" icon={<Download size={14} />} onClick={() => void handleExportBackup(true)}>
-                加密导出 + 离线解密器
+                加密导出 + 解密器
               </MoteButton>
               <MoteButton variant="secondary" onClick={() => void handleExportBackup(false)}>
-                明文 JSON 导出
+                明文 JSON
               </MoteButton>
             </div>
             {lastBackupResult && (
               <div
-                className="rounded-[8px] p-3 text-xs"
+                className="rounded-[11px] p-3 text-xs"
                 style={{ backgroundColor: "var(--mote-success-soft)", color: "var(--mote-success)" }}
               >
                 <div>备份文件：{lastBackupResult.backupPath}</div>
@@ -467,33 +445,32 @@ export const SettingsPage: React.FC = () => {
         <MoteCard className="flex flex-col gap-3 p-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="text-[14px] font-semibold">本地脱敏运行日志</span>
+              <span className="text-[13px] font-semibold">本地脱敏运行日志</span>
               <MoteBadge tone="neutral">{logs.length} 条</MoteBadge>
             </div>
-            <div className="flex items-center gap-2">
-              <MoteButton size="sm" variant="secondary" icon={<RefreshCw size={13} />} onClick={() => void loadLogs()}>
-                刷新
-              </MoteButton>
-              <MoteButton
-                size="sm"
+            <div className="flex items-center gap-1.5">
+              <MoteIconButton title="刷新日志" onClick={() => void loadLogs()}>
+                <RefreshCw size={13} />
+              </MoteIconButton>
+              <MoteIconButton
                 variant="danger"
-                icon={<Trash2 size={13} />}
+                title="清空日志"
                 onClick={async () => {
                   await env.backend.call("diagnostics.clearLogs", {});
                   setLogs([]);
                 }}
               >
-                清空
-              </MoteButton>
+                <Trash2 size={13} />
+              </MoteIconButton>
             </div>
           </div>
 
           <div
-            className="max-h-[420px] overflow-y-auto rounded-[8px] p-3 font-mono text-[12px] leading-6"
-            style={{ backgroundColor: "var(--mote-app-bg)", border: "1px solid var(--mote-border)" }}
+            className="max-h-[460px] overflow-y-auto rounded-[11px] p-3.5 font-mono text-[12px] leading-6"
+            style={{ backgroundColor: "var(--mote-surface-subtle)" }}
           >
             {logs.length === 0 ? (
-              <div className="py-8 text-center" style={{ color: "var(--mote-text-tertiary)" }}>
+              <div className="py-10 text-center" style={{ color: "var(--mote-text-tertiary)" }}>
                 暂无运行日志
               </div>
             ) : (

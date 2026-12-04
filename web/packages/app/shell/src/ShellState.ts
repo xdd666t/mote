@@ -5,7 +5,7 @@ import type { EngineHubSnapshot, JobRecord, QuotaSummary } from "@mote/domain";
 export class ShellState extends ObservableStateBase {
   public activeRoute: MainRouteId = MainRouteIds.hub;
   public visitedRoutes: Set<MainRouteId> = new Set([MainRouteIds.hub]);
-  public sidebarCollapsed = false;
+  public sidebarCollapsed = true;
   public commandPaletteOpen = false;
   public jobDrawerOpen = false;
   public highlightEngineId: string | null = null;

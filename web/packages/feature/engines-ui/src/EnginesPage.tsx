@@ -19,11 +19,15 @@ import {
   MoteCard,
   MoteConfirmDialog,
   MoteDialogFrame,
+  MoteFilterPills,
+  MoteIconButton,
   MoteInput,
+  MoteSearchInput,
+  MoteToolbar,
 } from "@mote/core-design-system";
 import { EnginesViewModel } from "./EnginesViewModel";
 
-const CategoryTabs: readonly { readonly id: EngineCategory; readonly label: string }[] = [
+const CategoryDefs: readonly { readonly id: EngineCategory; readonly label: string }[] = [
   { id: "all", label: "全部" },
   { id: "vision", label: "视觉 AI" },
   { id: "doc", label: "文档 PDF" },
@@ -37,10 +41,23 @@ export const EnginesPage: React.FC = () => {
   const vm = useScopedViewModel(() => new EnginesViewModel(env));
   const state = useObserveState(vm.state);
 
+  const allEngines = state.snapshot?.engines ?? [];
+
+  const categoryItems = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of allEngines) {
+      counts.set(e.spec.category, (counts.get(e.spec.category) ?? 0) + 1);
+    }
+    return CategoryDefs.map((c) => ({
+      id: c.id,
+      label: c.label,
+      count: c.id === "all" ? allEngines.length : (counts.get(c.id) ?? 0),
+    }));
+  }, [allEngines]);
+
   const filteredEngines = useMemo(() => {
-    const list = state.snapshot?.engines ?? [];
     const kw = state.searchKeyword.trim().toLowerCase();
-    return list.filter((item) => {
+    return allEngines.filter((item) => {
       if (state.activeCategory !== "all" && item.spec.category !== state.activeCategory) {
         return false;
       }
@@ -51,113 +68,77 @@ export const EnginesPage: React.FC = () => {
         item.spec.id.toLowerCase().includes(kw)
       );
     });
-  }, [state.snapshot, state.activeCategory, state.searchKeyword]);
+  }, [allEngines, state.activeCategory, state.searchKeyword]);
 
   const statusMeta = (item: EngineStatusSnapshot) => {
     switch (item.status) {
       case "builtin":
-        return { label: "已内置", tone: "success" as const };
+        return { label: "内置", tone: "success" as const };
       case "ready":
         return {
           label:
             item.source === "system_path"
               ? "本机复用"
               : item.source === "custom_path"
-                ? "自定义绑定"
-                : "托管就绪",
+                ? "已绑定"
+                : "就绪",
           tone: "success" as const,
         };
       case "installing":
         return { label: "拉取中", tone: "accent" as const };
       case "error":
-        return { label: "安装异常", tone: "danger" as const };
+        return { label: "异常", tone: "danger" as const };
       default:
         return { label: "未安装", tone: "neutral" as const };
     }
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-4 p-6">
-      {/* 顶部单行控制区 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-[18px] font-bold" style={{ color: "var(--mote-text-primary)" }}>
-            开源引擎中心 (Engine Hub)
-          </h1>
-          <p className="mt-0.5 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-            核心功能全量封装权威开源库：按需拉取校验、自动复用本机 PATH，零污染、零重复造轮子。
-          </p>
-        </div>
+    <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-3.5 p-5">
+      {/* 单行极简顶栏：分类胶囊 + 搜索 + 浓缩状态与快捷图标 */}
+      <MoteToolbar>
+        <MoteFilterPills
+          items={categoryItems}
+          value={state.activeCategory}
+          onChange={(id) => vm.selectCategory(id)}
+        />
 
-        <div className="flex items-center gap-2 shrink-0">
-          <MoteBadge tone="accent">
-            已就绪 {state.snapshot?.readyCount ?? 0}/{state.snapshot?.totalCount ?? 0}
-          </MoteBadge>
-          <MoteBadge tone="neutral">
-            托管占用 {formatBytes(state.snapshot?.totalDiskBytes ?? 0)}
-          </MoteBadge>
-          <MoteButton
-            size="sm"
-            variant="secondary"
-            icon={<FolderOpen size={13} />}
-            onClick={() => vm.openEnginesDir()}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <MoteSearchInput
+            value={state.searchKeyword}
+            onChange={(v) => state.setSearchKeyword(v)}
+            placeholder="搜索引擎..."
+            ariaLabel="筛选开源引擎"
+            className="w-[180px]"
+          />
+          <div
+            className="hidden h-8 items-center gap-1.5 rounded-full px-3 font-mono text-[11px] font-semibold tabular-nums md:inline-flex"
+            style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
           >
-            打开目录
-          </MoteButton>
-          <MoteButton
-            size="sm"
-            variant="secondary"
-            icon={<RefreshCw size={13} className={state.rescanning ? "animate-spin" : ""} />}
+            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "var(--mote-success)" }} />
+            <span>
+              {state.snapshot?.readyCount ?? 0}/{state.snapshot?.totalCount ?? 0}
+            </span>
+            <span style={{ color: "var(--mote-border-strong)" }}>·</span>
+            <span>{formatBytes(state.snapshot?.totalDiskBytes ?? 0)}</span>
+          </div>
+          <MoteIconButton title="打开受管引擎目录" onClick={() => vm.openEnginesDir()}>
+            <FolderOpen size={14} />
+          </MoteIconButton>
+          <MoteIconButton
+            title="重新探测本机 PATH"
             disabled={state.rescanning}
             onClick={() => void vm.rescan()}
           >
-            重新探测
-          </MoteButton>
+            <RefreshCw size={14} className={state.rescanning ? "animate-spin" : ""} />
+          </MoteIconButton>
         </div>
-      </div>
+      </MoteToolbar>
 
-      {/* 分类分段 + 搜索 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          className="inline-flex items-center gap-1 rounded-[10px] p-1"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            border: "1px solid var(--mote-border)",
-          }}
-        >
-          {CategoryTabs.map((tab) => {
-            const active = state.activeCategory === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => vm.selectCategory(tab.id)}
-                className="h-7 rounded-[7px] px-3 text-xs font-medium cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: active ? "var(--mote-accent)" : "transparent",
-                  color: active ? "var(--mote-on-accent)" : "var(--mote-text-secondary)",
-                }}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="w-full max-w-[260px]">
-          <MoteInput
-            value={state.searchKeyword}
-            onChange={(e) => state.setSearchKeyword(e.target.value)}
-            placeholder="筛选引擎名称或能力..."
-            aria-label="筛选开源引擎"
-          />
-        </div>
-      </div>
-
-      {/* 引擎响应式网格 */}
+      {/* 三列极净开源引擎网格 */}
       <div
-        className="grid gap-3"
-        style={{ gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))" }}
+        className="grid gap-3.5"
+        style={{ gridTemplateColumns: "repeat(auto-fill, minmax(308px, 1fr))" }}
       >
         {filteredEngines.map((item) => {
           const st = statusMeta(item);
@@ -167,60 +148,56 @@ export const EnginesPage: React.FC = () => {
           return (
             <MoteCard
               key={item.spec.id}
+              active={highlighted}
+              interactive
               className="flex flex-col justify-between gap-3 p-4"
-              style={
-                highlighted
-                  ? { boxShadow: "inset 0 0 0 2px var(--mote-accent)" }
-                  : undefined
-              }
             >
-              <div>
+              <div className="flex flex-col gap-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
                         {item.spec.name}
                       </span>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <MoteBadge tone={st.tone} dot>
                         {st.label}
                       </MoteBadge>
-                      <MoteBadge tone="neutral">{item.spec.license}</MoteBadge>
-                      {item.spec.approxSizeMB > 0 && item.diskBytes === 0 && (
-                        <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                          约 {item.spec.approxSizeMB} MB
-                        </span>
-                      )}
-                      {item.diskBytes > 0 && (
-                        <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                          {formatBytes(item.diskBytes)}
-                        </span>
-                      )}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                      <span
+                        className="rounded-[5px] px-1.5 py-0.5 font-mono text-[10px]"
+                        style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
+                      >
+                        {item.spec.license}
+                      </span>
+                      {item.diskBytes > 0 ? (
+                        <span className="font-mono">{formatBytes(item.diskBytes)}</span>
+                      ) : item.spec.approxSizeMB > 0 ? (
+                        <span className="font-mono">~{item.spec.approxSizeMB} MB</span>
+                      ) : null}
                     </div>
                   </div>
-                  <button
-                    type="button"
+                  <MoteIconButton
+                    size="sm"
+                    variant="ghost"
                     title="打开官方开源仓库"
                     aria-label={`打开 ${item.spec.name} 官方仓库`}
                     onClick={() => vm.openRepo(item.spec.repoUrl)}
-                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] cursor-pointer hover:bg-[var(--mote-surface-subtle)]"
-                    style={{ color: "var(--mote-text-tertiary)" }}
                   >
-                    <ExternalLink size={14} />
-                  </button>
+                    <ExternalLink size={13} />
+                  </MoteIconButton>
                 </div>
 
-                <p className="mt-2.5 text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
+                <p className="line-clamp-2 text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
                   {item.spec.summary}
                 </p>
 
                 {item.binaryPath && (
                   <div
-                    className="mt-2 truncate rounded-[6px] px-2 py-1 font-mono text-[11px]"
+                    className="truncate rounded-[8px] px-2.5 py-1 font-mono text-[11px]"
                     title={item.binaryPath}
                     style={{
-                      backgroundColor: "var(--mote-app-bg)",
+                      backgroundColor: "var(--mote-surface-subtle)",
                       color: "var(--mote-text-tertiary)",
                     }}
                   >
@@ -229,7 +206,10 @@ export const EnginesPage: React.FC = () => {
                 )}
 
                 {item.lastError && (
-                  <div className="mt-2 text-[11px]" style={{ color: "var(--mote-danger)" }}>
+                  <div
+                    className="rounded-[8px] px-2.5 py-1 text-[11px]"
+                    style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
+                  >
                     {item.lastError}
                   </div>
                 )}
@@ -239,49 +219,51 @@ export const EnginesPage: React.FC = () => {
                 className="flex items-center justify-between gap-2 pt-2.5"
                 style={{ borderTop: "1px solid var(--mote-border)" }}
               >
-                <span className="truncate text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                  {item.versionText || (item.spec.tier === "system_probe" ? "探测本机安装" : "按需下载")}
+                <span className="truncate font-mono text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                  {item.versionText || (item.spec.tier === "system_probe" ? "探测本机安装" : "按需校验拉取")}
                 </span>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                   {item.spec.tier !== "builtin" && (
-                    <MoteButton
+                    <MoteIconButton
                       size="sm"
-                      variant="ghost"
-                      icon={<Link2 size={13} />}
+                      title="绑定本机自定义路径"
                       onClick={() => vm.state.openBindModal(item.spec.id, item.binaryPath)}
                     >
-                      路径
-                    </MoteButton>
+                      <Link2 size={13} />
+                    </MoteIconButton>
                   )}
 
                   {item.canUninstall && (
-                    <MoteButton
+                    <MoteIconButton
                       size="sm"
                       variant="danger"
-                      icon={<Trash2 size={13} />}
+                      title="卸载托管引擎"
                       onClick={() => vm.state.setUninstallTarget(item.spec.id)}
                     >
-                      卸载
-                    </MoteButton>
+                      <Trash2 size={13} />
+                    </MoteIconButton>
                   )}
 
                   {item.status === "installing" ? (
-                    <MoteButton size="sm" variant="secondary" disabled icon={<Loader2 size={13} className="animate-spin" />}>
-                      安装中
+                    <MoteButton size="sm" variant="secondary" disabled icon={<Loader2 size={12} className="animate-spin" />}>
+                      拉取中
                     </MoteButton>
                   ) : !isReady && item.canInstallAuto ? (
                     <MoteButton
                       size="sm"
                       variant="primary"
-                      icon={<Download size={13} />}
+                      icon={<Download size={12} />}
                       onClick={() => void vm.installEngine(item.spec.id, () => nav.openJobDrawer())}
                     >
-                      一键拉取
+                      安装
                     </MoteButton>
                   ) : isReady ? (
-                    <span className="inline-flex items-center gap-1 px-1.5 text-xs font-medium" style={{ color: "var(--mote-success)" }}>
-                      <CheckCircle2 size={14} />
+                    <span
+                      className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[11px] font-semibold"
+                      style={{ backgroundColor: "var(--mote-success-soft)", color: "var(--mote-success)" }}
+                    >
+                      <CheckCircle2 size={12} />
                       可用
                     </span>
                   ) : null}
@@ -292,12 +274,11 @@ export const EnginesPage: React.FC = () => {
         })}
       </div>
 
-      {/* 绑定本机路径弹窗 */}
       <MoteDialogFrame
         open={state.bindModalEngineId !== null}
         onClose={() => state.closeBindModal()}
         title="绑定本机已安装引擎路径"
-        subtitle="若本机已通过 Scoop / Winget / 官方安装包部署该工具，直接指向可执行文件即可零下载复用。"
+        subtitle="指向本机已部署的可执行文件，零重复下载直接复用。"
         size="sm"
         footer={
           <>
@@ -305,30 +286,27 @@ export const EnginesPage: React.FC = () => {
               取消
             </MoteButton>
             <MoteButton variant="primary" onClick={() => void vm.submitCustomPath()}>
-              保存并验证
+              保存验证
             </MoteButton>
           </>
         }
       >
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center gap-2">
-            <MoteInput
-              value={state.bindPathDraft}
-              onChange={(e) => state.setBindPathDraft(e.target.value)}
-              placeholder="例如 C:\Tools\ffmpeg.exe（留空可清除自定义绑定）"
-            />
-            <MoteButton variant="secondary" onClick={() => void vm.pickBinaryAndFill()}>
-              浏览
-            </MoteButton>
-          </div>
+        <div className="flex items-center gap-2">
+          <MoteInput
+            value={state.bindPathDraft}
+            onChange={(e) => state.setBindPathDraft(e.target.value)}
+            placeholder="例如 C:\Tools\ffmpeg.exe（留空清除绑定）"
+          />
+          <MoteButton variant="secondary" onClick={() => void vm.pickBinaryAndFill()}>
+            浏览
+          </MoteButton>
         </div>
       </MoteDialogFrame>
 
-      {/* 安全卸载确认弹窗 */}
       <MoteConfirmDialog
         open={state.uninstallTargetId !== null}
         title="卸载 Mote 托管引擎"
-        description="仅删除 Mote 引擎目录下的受管文件以释放硬盘空间，不会影响您系统 PATH 中的任何自有程序。"
+        description="仅删除 Mote 受管引擎目录文件，不影响系统 PATH 中的自有程序。"
         confirmLabel="确认卸载"
         danger
         onCancel={() => state.setUninstallTarget(null)}

@@ -3,7 +3,16 @@ import { Activity, Film, FolderOpen, Play, Scissors, SlidersHorizontal, Sparkles
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { formatBytes } from "@mote/core-foundation";
 import { useMoteNavigation } from "@mote/core-navigation";
-import { MoteBadge, MoteButton, MoteCard, MoteInput, showMoteToast } from "@mote/core-design-system";
+import {
+  MoteBadge,
+  MoteButton,
+  MoteCard,
+  MoteFilterPills,
+  MoteInput,
+  MoteSelect,
+  MoteSwitch,
+  showMoteToast,
+} from "@mote/core-design-system";
 
 type FFmpegMode = "trim" | "transcode" | "gif";
 
@@ -86,7 +95,7 @@ export const FFmpegStudioTab: React.FC<{ readonly ffmpegReady: boolean }> = ({ f
           startSec: Number(startSec) || 0,
           endSec: Number(endSec) || 0,
         });
-        showMoteToast("已提交无损快剪任务，可在右下角任务队列查看进度");
+        showMoteToast("已提交无损快剪任务");
       } else if (ffMode === "transcode") {
         await env.backend.call("media.transcode", {
           inputPath: mediaPath.trim(),
@@ -114,189 +123,147 @@ export const FFmpegStudioTab: React.FC<{ readonly ffmpegReady: boolean }> = ({ f
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      <MoteCard className="p-5">
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="min-w-[260px] flex-1">
-            <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-              <Film size={13} />
-              本地音视频源路径
-            </label>
+    <div className="flex flex-col gap-3.5">
+      <MoteCard className="p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <MoteButton size="sm" variant="primary" icon={<FolderOpen size={13} />} onClick={() => void pickMediaFile()}>
+            选择媒体
+          </MoteButton>
+          <div className="min-w-[240px] flex-1">
             <MoteInput
               value={mediaPath}
               onChange={(e) => setMediaPath(e.target.value)}
-              placeholder="选择或粘贴本地 MP4 / MKV / MOV / MP3 / WAV 文件路径..."
+              placeholder="选择或粘贴本地 MP4 / MKV / MOV / MP3 / WAV 路径..."
+              className="h-8 text-xs"
             />
           </div>
-          <MoteButton variant="secondary" onClick={() => void pickMediaFile()}>
-            <FolderOpen size={14} />
-            选择文件
-          </MoteButton>
           <MoteButton
+            size="sm"
             variant="secondary"
+            icon={<Activity size={13} />}
             disabled={probing || !mediaPath.trim()}
             onClick={() => void probeLocalMedia(mediaPath)}
           >
-            <Activity size={14} />
-            {probing ? "探测中..." : "ffprobe 探针"}
+            {probing ? "探测中..." : "媒体探针"}
           </MoteButton>
         </div>
 
         {probe && (
-          <div
-            className="mt-4 grid grid-cols-2 gap-3 rounded-[10px] p-3.5 sm:grid-cols-5"
-            style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-          >
-            <div>
-              <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>时长</div>
-              <div className="mt-0.5 font-mono text-sm font-semibold">{formatMediaDuration(probe.durationSec)}</div>
-            </div>
-            <div>
-              <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>分辨率</div>
-              <div className="mt-0.5 font-mono text-sm font-semibold">
-                {probe.width > 0 ? `${probe.width}×${probe.height}` : "纯音频"}
+          <div className="mt-3.5 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+            {[
+              { label: "时长", val: formatMediaDuration(probe.durationSec) },
+              { label: "分辨率", val: probe.width > 0 ? `${probe.width}×${probe.height}` : "纯音频" },
+              { label: "视频 / 音频编码", val: `${(probe.videoCodec || "-").toUpperCase()} / ${(probe.audioCodec || "-").toUpperCase()}` },
+              { label: "平均码率", val: `${probe.bitrateKbps || 0} kbps` },
+              { label: "文件体积", val: formatBytes(probe.sizeBytes) },
+            ].map((cell) => (
+              <div
+                key={cell.label}
+                className="rounded-[11px] px-3 py-2"
+                style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+              >
+                <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>{cell.label}</div>
+                <div className="mt-0.5 truncate font-mono text-[13px] font-bold tabular-nums">{cell.val}</div>
               </div>
-            </div>
-            <div>
-              <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>视频 / 音频编码</div>
-              <div className="mt-0.5 font-mono text-xs font-semibold">
-                {(probe.videoCodec || "-").toUpperCase()} / {(probe.audioCodec || "-").toUpperCase()}
-              </div>
-            </div>
-            <div>
-              <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>平均码率</div>
-              <div className="mt-0.5 font-mono text-sm font-semibold">{probe.bitrateKbps || 0} kbps</div>
-            </div>
-            <div>
-              <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>文件体积</div>
-              <div className="mt-0.5 font-mono text-sm font-semibold">{formatBytes(probe.sizeBytes)}</div>
-            </div>
+            ))}
           </div>
         )}
       </MoteCard>
 
-      <MoteCard className="p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {(
-              [
-                { id: "trim", label: "无损秒级快剪 (-c copy)", icon: <Scissors size={13} /> },
-                { id: "transcode", label: "智能压制 & 响度均衡", icon: <SlidersHorizontal size={13} /> },
-                { id: "gif", label: "双通道调色板 GIF", icon: <Sparkles size={13} /> },
-              ] as const
-            ).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setFFMode(m.id)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-3 text-xs font-medium cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: ffMode === m.id ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
-                  color: ffMode === m.id ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                  border: ffMode === m.id ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
-                }}
-              >
-                {m.icon}
-                <span>{m.label}</span>
-              </button>
-            ))}
-          </div>
+      <MoteCard className="flex flex-col gap-4 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <MoteFilterPills
+            value={ffMode}
+            onChange={setFFMode}
+            items={[
+              { id: "trim", label: "无损快剪", icon: <Scissors size={12} /> },
+              { id: "transcode", label: "压制 & 响度", icon: <SlidersHorizontal size={12} /> },
+              { id: "gif", label: "调色板 GIF", icon: <Sparkles size={12} /> },
+            ]}
+          />
           {!ffmpegReady && <MoteBadge tone="warning">需先在引擎中心安装 FFmpeg</MoteBadge>}
         </div>
 
         {ffMode === "trim" && (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1.5 block text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-                起始时间（秒）
-              </label>
+            <label className="flex flex-col gap-1.5 text-xs">
+              <span style={{ color: "var(--mote-text-secondary)" }}>起始时间（秒）</span>
               <MoteInput type="number" min={0} step={0.5} value={startSec} onChange={(e) => setStartSec(e.target.value)} />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-                结束时间（秒，0 表示至结尾）
-              </label>
+            </label>
+            <label className="flex flex-col gap-1.5 text-xs">
+              <span style={{ color: "var(--mote-text-secondary)" }}>结束时间（秒，0 表示至结尾）</span>
               <MoteInput type="number" min={0} step={0.5} value={endSec} onChange={(e) => setEndSec(e.target.value)} />
-            </div>
+            </label>
           </div>
         )}
 
         {ffMode === "transcode" && (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <label className="mb-1.5 block text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-                目标封装与编码预设
-              </label>
-              <select
-                value={preset}
-                onChange={(e) => setPreset(e.target.value)}
-                className="h-9 w-full rounded-[8px] px-3 text-xs outline-none"
-                style={{
-                  backgroundColor: "var(--mote-app-bg)",
-                  border: "1px solid var(--mote-border)",
-                  color: "var(--mote-text-primary)",
-                }}
-              >
-                <option value="mp4_h264">MP4 (H.264 + AAC 通用高兼容)</option>
+            <label className="flex flex-col gap-1.5 text-xs">
+              <span style={{ color: "var(--mote-text-secondary)" }}>编码封装预设</span>
+              <MoteSelect value={preset} onChange={(e) => setPreset(e.target.value)} className="w-full">
+                <option value="mp4_h264">MP4 (H.264 + AAC 通用)</option>
                 <option value="mp4_hevc">MP4 (H.265 HEVC 高压缩)</option>
                 <option value="webm">WebM (VP9 + Opus 网页直出)</option>
                 <option value="mp3">MP3 320k 纯音频提取</option>
                 <option value="flac">FLAC 无损音频提取</option>
-                <option value="wav_16k">WAV 16kHz 单声道 (适配离线语音识别)</option>
-              </select>
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-                画质 CRF 系数：<strong className="font-mono">{crf}</strong>（越小画质越高）
-              </label>
+                <option value="wav_16k">WAV 16kHz 单声道 (语音识别)</option>
+              </MoteSelect>
+            </label>
+            <label className="flex flex-col gap-2 text-xs">
+              <div className="flex justify-between">
+                <span style={{ color: "var(--mote-text-secondary)" }}>画质 CRF（越小越清晰）</span>
+                <span className="font-mono font-semibold" style={{ color: "var(--mote-accent)" }}>{crf}</span>
+              </div>
               <input
                 type="range"
                 min={18}
                 max={32}
                 value={crf}
                 onChange={(e) => setCrf(Number(e.target.value))}
-                className="mt-2 w-full accent-[var(--mote-accent)]"
+                className="mt-1.5 w-full cursor-pointer"
               />
-            </div>
+            </label>
             <div className="flex items-end">
-              <label className="flex h-9 cursor-pointer items-center gap-2 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-                <input
-                  type="checkbox"
-                  checked={loudnorm}
-                  onChange={(e) => setLoudnorm(e.target.checked)}
-                  className="h-4 w-4 accent-[var(--mote-accent)]"
-                />
-                启用 EBU R128 响度标准化 (loudnorm)
-              </label>
+              <div
+                className="flex h-9 w-full items-center justify-between rounded-[10px] px-3 text-xs"
+                style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+              >
+                <span style={{ color: "var(--mote-text-secondary)" }}>EBU R128 响度标准化</span>
+                <MoteSwitch checked={loudnorm} onChange={setLoudnorm} ariaLabel="启用响度标准化" />
+              </div>
             </div>
           </div>
         )}
 
         {ffMode === "gif" && (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div>
-              <label className="mb-1.5 block text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>起始（秒）</label>
+            <label className="flex flex-col gap-1.5 text-xs">
+              <span style={{ color: "var(--mote-text-secondary)" }}>起始（秒）</span>
               <MoteInput type="number" min={0} value={startSec} onChange={(e) => setStartSec(e.target.value)} />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>结束（秒）</label>
+            </label>
+            <label className="flex flex-col gap-1.5 text-xs">
+              <span style={{ color: "var(--mote-text-secondary)" }}>结束（秒）</span>
               <MoteInput type="number" min={1} value={endSec} onChange={(e) => setEndSec(e.target.value)} />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>帧率 FPS</label>
+            </label>
+            <label className="flex flex-col gap-1.5 text-xs">
+              <span style={{ color: "var(--mote-text-secondary)" }}>帧率 FPS</span>
               <MoteInput type="number" min={5} max={30} value={gifFps} onChange={(e) => setGifFps(Number(e.target.value))} />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>输出宽度 (px)</label>
+            </label>
+            <label className="flex flex-col gap-1.5 text-xs">
+              <span style={{ color: "var(--mote-text-secondary)" }}>输出宽度 px</span>
               <MoteInput type="number" min={240} max={1280} value={gifWidth} onChange={(e) => setGifWidth(Number(e.target.value))} />
-            </div>
+            </label>
           </div>
         )}
 
-        <div className="mt-5 flex items-center justify-end gap-2">
-          <MoteButton variant="primary" disabled={submitting} onClick={() => void submitFFmpegJob()}>
-            <Play size={14} />
-            {submitting ? "提交中..." : "提交至后台处理队列"}
+        <div className="flex items-center justify-between pt-3" style={{ borderTop: "1px solid var(--mote-border)" }}>
+          <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+            <Film size={13} />
+            后台异步队列执行，不阻塞主界面
+          </span>
+          <MoteButton variant="primary" icon={<Play size={13} />} disabled={submitting} onClick={() => void submitFFmpegJob()}>
+            {submitting ? "提交中..." : "提交至任务队列"}
           </MoteButton>
         </div>
       </MoteCard>

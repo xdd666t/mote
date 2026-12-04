@@ -16,7 +16,7 @@ import { VisionPage } from "@mote/feature-vision-ui";
 
 const ThemeSynchronizer: React.FC<{ readonly children: React.ReactNode }> = ({ children }) => {
   const env = useAppEnvironment();
-  const theme = useMoteTheme();
+  const { applyAppearance } = useMoteTheme();
 
   useEffect(() => {
     let cancelled = false;
@@ -25,19 +25,19 @@ const ThemeSynchronizer: React.FC<{ readonly children: React.ReactNode }> = ({ c
       .then((raw) => {
         if (cancelled) return;
         const norm = normalizeSettingsSnapshot(raw);
-        theme.applyAppearance(norm.settings.appearance);
+        applyAppearance(norm.settings.appearance);
       })
       .catch(() => {});
 
     const unsub = env.backend.subscribe("settings.updated", (payload) => {
       const norm = normalizeSettingsSnapshot(payload);
-      theme.applyAppearance(norm.settings.appearance);
+      applyAppearance(norm.settings.appearance);
     });
     return () => {
       cancelled = true;
       unsub();
     };
-  }, [env, theme]);
+  }, [env, applyAppearance]);
 
   return <>{children}</>;
 };

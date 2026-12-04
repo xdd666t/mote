@@ -4,44 +4,67 @@
 
 :root {
   color-scheme: light;
-  --mote-app-bg: #f7f8fc;
+  --mote-app-bg: #f6f7f9;
+  --mote-rail-bg: #fbfcfd;
   --mote-surface: #ffffff;
-  --mote-surface-subtle: #f1f4f9;
-  --mote-border: #e5e9f2;
-  --mote-border-strong: #cbd5e1;
-  --mote-text-primary: #181c26;
-  --mote-text-secondary: #4e5969;
-  --mote-text-tertiary: #86909c;
+  --mote-surface-subtle: #f2f4f8;
+  --mote-surface-hover: #eaedf3;
+  --mote-border: #e6eaf0;
+  --mote-border-strong: #d0d7e2;
+  --mote-text-primary: #111827;
+  --mote-text-secondary: #4b5563;
+  --mote-text-tertiary: #8792a2;
   --mote-accent: #2563eb;
   --mote-accent-hover: #1d4ed8;
-  --mote-accent-soft: rgba(37, 99, 235, 0.11);
+  --mote-accent-soft: rgba(37, 99, 235, 0.1);
+  --mote-accent-soft-strong: rgba(37, 99, 235, 0.16);
+  --mote-accent-ring: rgba(37, 99, 235, 0.28);
   --mote-on-accent: #ffffff;
-  --mote-success: #10b981;
-  --mote-success-soft: rgba(16, 185, 129, 0.12);
-  --mote-warning: #f59e0b;
-  --mote-warning-soft: rgba(245, 158, 11, 0.14);
-  --mote-danger: #ef4444;
-  --mote-danger-soft: rgba(239, 68, 68, 0.12);
-  --mote-radius-ctrl: 0.5rem;
-  --mote-radius-card: 0.75rem;
+  --mote-success: #16a34a;
+  --mote-success-soft: rgba(22, 163, 74, 0.11);
+  --mote-warning: #d97706;
+  --mote-warning-soft: rgba(217, 119, 6, 0.12);
+  --mote-danger: #e11d48;
+  --mote-danger-soft: rgba(225, 29, 72, 0.09);
+  --mote-purple: #7c3aed;
+  --mote-purple-soft: rgba(124, 58, 237, 0.1);
+  --mote-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03), 0 4px 14px -4px rgba(15, 23, 42, 0.045);
+  --mote-shadow-card-hover: 0 2px 6px rgba(15, 23, 42, 0.05), 0 10px 24px -8px rgba(15, 23, 42, 0.08);
+  --mote-shadow-pill: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 1px rgba(15, 23, 42, 0.03);
+  --mote-shadow-float: 0 18px 42px -12px rgba(15, 23, 42, 0.18), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+  --mote-radius-ctrl: 0.625rem;
+  --mote-radius-card: 1rem;
   --mote-font-size-base: 14px;
   accent-color: var(--mote-accent);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --mote-app-bg: #0e121b;
-  --mote-surface: #171d29;
-  --mote-surface-subtle: #1e2636;
-  --mote-border: #273042;
-  --mote-border-strong: #384660;
+  --mote-app-bg: #0f131b;
+  --mote-rail-bg: #131822;
+  --mote-surface: #181e2b;
+  --mote-surface-subtle: #202838;
+  --mote-surface-hover: #273145;
+  --mote-border: #253044;
+  --mote-border-strong: #374661;
   --mote-text-primary: #f1f5f9;
-  --mote-text-secondary: #9fb0c7;
-  --mote-text-tertiary: #6b7c95;
+  --mote-text-secondary: #9fb0c8;
+  --mote-text-tertiary: #6a7c96;
   --mote-accent-soft: rgba(59, 130, 246, 0.18);
-  --mote-success-soft: rgba(16, 185, 129, 0.18);
-  --mote-warning-soft: rgba(245, 158, 11, 0.2);
-  --mote-danger-soft: rgba(239, 68, 68, 0.2);
+  --mote-accent-soft-strong: rgba(59, 130, 246, 0.28);
+  --mote-accent-ring: rgba(59, 130, 246, 0.42);
+  --mote-success: #22c55e;
+  --mote-success-soft: rgba(34, 197, 94, 0.16);
+  --mote-warning: #f59e0b;
+  --mote-warning-soft: rgba(245, 158, 11, 0.18);
+  --mote-danger: #fb7185;
+  --mote-danger-soft: rgba(251, 113, 133, 0.16);
+  --mote-purple: #a78bfa;
+  --mote-purple-soft: rgba(167, 139, 250, 0.18);
+  --mote-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 18px -6px rgba(0, 0, 0, 0.34);
+  --mote-shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.38), 0 12px 28px -8px rgba(0, 0, 0, 0.45);
+  --mote-shadow-pill: 0 1px 3px rgba(0, 0, 0, 0.32);
+  --mote-shadow-float: 0 22px 48px -12px rgba(0, 0, 0, 0.62), 0 6px 16px -4px rgba(0, 0, 0, 0.35);
 }
 
 html,
@@ -55,6 +78,7 @@ body,
   background-color: var(--mote-app-bg);
   color: var(--mote-text-primary);
   font-size: var(--mote-font-size-base);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -85,6 +109,22 @@ body,
   box-shadow: inset 0 0 0 2px var(--mote-accent);
 }
 
+/* 卡片优雅微升质感 */
+.mote-card-interactive {
+  box-shadow: var(--mote-shadow-card);
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+.mote-card-interactive:hover {
+  box-shadow: var(--mote-shadow-card-hover);
+  border-color: var(--mote-border-strong);
+}
+
+/* 精致原生滑块跟随主题强调色 */
+input[type="range"] {
+  accent-color: var(--mote-accent);
+  height: 4px;
+}
+
 /* 双程平滑弹层过渡 */
 @keyframes moteFadeIn {
   from { opacity: 0; }
@@ -94,9 +134,16 @@ body,
   from { opacity: 0; transform: translateY(6px) scale(0.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+@keyframes moteSlideRight {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
 .mote-animate-fade {
   animation: moteFadeIn 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .mote-animate-panel {
-  animation: moteScaleIn 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: moteScaleIn 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.mote-animate-drawer {
+  animation: moteSlideRight 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }

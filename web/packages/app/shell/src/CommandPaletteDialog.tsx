@@ -90,10 +90,11 @@ export const CommandPaletteDialog: React.FC<{
       onMouseDown={onClose}
     >
       <div
-        className="mote-animate-panel flex w-full max-w-[560px] flex-col overflow-hidden rounded-[12px] shadow-2xl"
+        className="mote-animate-panel flex w-full max-w-[560px] flex-col overflow-hidden rounded-[16px]"
         style={{
           backgroundColor: "var(--mote-surface)",
           border: "1px solid var(--mote-border)",
+          boxShadow: "var(--mote-shadow-float)",
           maxHeight: "min(480px, 72vh)",
         }}
         onMouseDown={(e) => e.stopPropagation()}

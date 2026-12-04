@@ -35,7 +35,7 @@ export const SplitCompareCurtain: React.FC<{
       onPointerUp={() => {
         draggingRef.current = false;
       }}
-      className="relative h-[320px] w-full overflow-hidden rounded-[12px] select-none cursor-ew-resize"
+      className="relative h-[380px] w-full overflow-hidden rounded-[12px] select-none cursor-ew-resize"
       style={{
         backgroundColor: "var(--mote-app-bg)",
         border: "1px solid var(--mote-border)",

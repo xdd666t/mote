@@ -80,13 +80,14 @@ export const MoteDialogFrame: React.FC<{
       }}
     >
       <div
-        className="mote-animate-panel flex w-full flex-col overflow-hidden rounded-[12px] shadow-2xl"
+        className="mote-animate-panel flex w-full flex-col overflow-hidden rounded-[16px]"
         style={{
           maxWidth: `min(${maxW}, 94vw)`,
           height: fixedHeight,
           maxHeight: "min(680px, 88vh)",
           backgroundColor: "var(--mote-surface)",
           border: "1px solid var(--mote-border)",
+          boxShadow: "var(--mote-shadow-float)",
         }}
         onMouseDown={(e) => e.stopPropagation()}
       >

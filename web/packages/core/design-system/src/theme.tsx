@@ -113,13 +113,30 @@ export const MoteThemeProvider: React.FC<{
     root.dataset.theme = resolvedDark ? "dark" : "light";
     root.style.setProperty("--mote-accent", accentColor);
     root.style.setProperty("--mote-accent-hover", adjustHexBrightness(accentColor, resolvedDark ? 1.12 : 0.88));
-    root.style.setProperty("--mote-accent-soft", hexWithAlpha(accentColor, resolvedDark ? 0.2 : 0.11));
+    root.style.setProperty("--mote-accent-soft", hexWithAlpha(accentColor, resolvedDark ? 0.2 : 0.1));
+    root.style.setProperty("--mote-accent-soft-strong", hexWithAlpha(accentColor, resolvedDark ? 0.3 : 0.16));
+    root.style.setProperty("--mote-accent-ring", hexWithAlpha(accentColor, resolvedDark ? 0.44 : 0.28));
     root.style.setProperty("--mote-on-accent", computeOnAccentColor(accentColor));
     root.style.setProperty("--mote-font-size-base", `${fontSize}px`);
     // 严格通过根字号 rem 缩放界面，严禁 :root { zoom }
     const scaledRem = (16 * Math.max(85, Math.min(130, uiScale))) / 100;
     root.style.fontSize = `${scaledRem}px`;
   }, [resolvedDark, accentColor, fontSize, uiScale]);
+
+  const applyAppearance = React.useCallback(
+    (patch: {
+      themeMode?: MoteThemeMode;
+      accentColor?: string;
+      fontSize?: 14 | 16 | 18;
+      uiScale?: number;
+    }) => {
+      if (patch.themeMode !== undefined) setThemeMode(patch.themeMode);
+      if (patch.accentColor !== undefined) setAccentColor(patch.accentColor);
+      if (patch.fontSize !== undefined) setFontSize(patch.fontSize);
+      if (patch.uiScale !== undefined) setUIScale(patch.uiScale);
+    },
+    [],
+  );
 
   const value = useMemo<MoteThemeState>(
     () => ({
@@ -128,14 +145,9 @@ export const MoteThemeProvider: React.FC<{
       accentColor,
       fontSize,
       uiScale,
-      applyAppearance: (patch) => {
-        if (patch.themeMode !== undefined) setThemeMode(patch.themeMode);
-        if (patch.accentColor !== undefined) setAccentColor(patch.accentColor);
-        if (patch.fontSize !== undefined) setFontSize(patch.fontSize);
-        if (patch.uiScale !== undefined) setUIScale(patch.uiScale);
-      },
+      applyAppearance,
     }),
-    [themeMode, resolvedDark, accentColor, fontSize, uiScale],
+    [themeMode, resolvedDark, accentColor, fontSize, uiScale, applyAppearance],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

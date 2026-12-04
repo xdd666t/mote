@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   Activity,
   Cpu,
@@ -6,11 +7,13 @@ import {
   Film,
   Image as ImageIcon,
   Layers,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   Settings,
   Sparkles,
+  Sun,
   Terminal,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
@@ -22,7 +25,8 @@ import {
   type DropActionSuggestion,
   type MainRouteId,
 } from "@mote/core-navigation";
-import { WindowControls } from "@mote/core-design-system";
+import { normalizeSettingsSnapshot } from "@mote/domain";
+import { useMoteTheme, WindowControls } from "@mote/core-design-system";
 import { CommandPaletteDialog } from "./CommandPaletteDialog";
 import { GlobalDropOverlay } from "./GlobalDropOverlay";
 import { HubOverviewPage } from "./HubOverviewPage";
@@ -32,20 +36,101 @@ import { getDefaultRouteMeta, ShellViewModel } from "./ShellViewModel";
 export type RouteRendererMap = Partial<Record<MainRouteId, () => React.ReactNode>>;
 
 const NavIcons: Record<MainRouteId, React.ReactNode> = {
-  hub: <Layers size={16} strokeWidth={1.8} />,
-  aihub: <Sparkles size={16} strokeWidth={1.8} />,
-  vision: <ImageIcon size={16} strokeWidth={1.8} />,
-  doc: <FileText size={16} strokeWidth={1.8} />,
-  media: <Film size={16} strokeWidth={1.8} />,
-  sysgeek: <Terminal size={16} strokeWidth={1.8} />,
-  engines: <Cpu size={16} strokeWidth={1.8} />,
-  settings: <Settings size={16} strokeWidth={1.8} />,
+  hub: <Layers size={18} strokeWidth={1.75} />,
+  aihub: <Sparkles size={18} strokeWidth={1.75} />,
+  vision: <ImageIcon size={18} strokeWidth={1.75} />,
+  doc: <FileText size={18} strokeWidth={1.75} />,
+  media: <Film size={18} strokeWidth={1.75} />,
+  sysgeek: <Terminal size={18} strokeWidth={1.75} />,
+  engines: <Cpu size={17} strokeWidth={1.75} />,
+  settings: <Settings size={17} strokeWidth={1.75} />,
+};
+
+const RailTooltipButton: React.FC<{
+  readonly label: string;
+  readonly active?: boolean;
+  readonly compact: boolean;
+  readonly badge?: number;
+  readonly dotColor?: string;
+  readonly testId?: string;
+  readonly onClick: () => void;
+  readonly icon: React.ReactNode;
+}> = ({ label, active = false, compact, badge, dotColor, testId, onClick, icon }) => {
+  const btn = (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-label={label}
+      onClick={onClick}
+      className="mote-focus-ring relative flex h-10 w-full items-center gap-2.5 rounded-[11px] px-2.5 text-[13px] font-medium cursor-pointer transition-all duration-150"
+      style={{
+        justifyContent: compact ? "center" : "flex-start",
+        backgroundColor: active ? "var(--mote-accent-soft)" : "transparent",
+        color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+      }}
+    >
+      {active && (
+        <span
+          className="pointer-events-none absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full"
+          style={{ backgroundColor: "var(--mote-accent)" }}
+        />
+      )}
+      <span className="relative inline-flex shrink-0">
+        {icon}
+        {dotColor && (
+          <span
+            className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--mote-rail-bg)]"
+            style={{ backgroundColor: dotColor }}
+          />
+        )}
+      </span>
+      {!compact && <span className="flex-1 truncate text-left">{label}</span>}
+      {badge !== undefined && badge > 0 && (
+        <span
+          className={
+            compact
+              ? "pointer-events-none absolute right-1 top-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[9px] font-bold"
+              : "inline-flex h-4 min-w-[18px] items-center justify-center rounded-full px-1.5 font-mono text-[10px] font-semibold"
+          }
+          style={{
+            backgroundColor: "var(--mote-accent)",
+            color: "var(--mote-on-accent)",
+          }}
+        >
+          {badge}
+        </span>
+      )}
+    </button>
+  );
+
+  if (!compact) return btn;
+
+  return (
+    <Tooltip.Root delayDuration={240}>
+      <Tooltip.Trigger asChild>{btn}</Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content
+          side="right"
+          sideOffset={10}
+          className="mote-animate-fade z-[970] rounded-[8px] px-2.5 py-1.5 text-xs font-medium"
+          style={{
+            backgroundColor: "var(--mote-text-primary)",
+            color: "var(--mote-surface)",
+            boxShadow: "var(--mote-shadow-float)",
+          }}
+        >
+          {label}
+        </Tooltip.Content>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  );
 };
 
 export const ShellPage: React.FC<{
   readonly routeRenderers: RouteRendererMap;
 }> = ({ routeRenderers }) => {
   const env = useAppEnvironment();
+  const theme = useMoteTheme();
   const vm = useScopedViewModel(() => new ShellViewModel(env));
   const state = useObserveState(vm.state);
 
@@ -71,8 +156,8 @@ export const ShellPage: React.FC<{
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [state]);
 
-  const compactSidebar = state.sidebarCollapsed || viewportWidth < 880;
-  const sidebarWidth = compactSidebar ? 58 : 196;
+  const compactSidebar = state.sidebarCollapsed || viewportWidth < 960;
+  const sidebarWidth = compactSidebar ? 60 : 182;
   const activeRouteMeta = getDefaultRouteMeta(state.activeRoute);
   const primaryNavRoutes = MoteRoutes.filter(
     (r) => r.id !== MainRouteIds.engines && r.id !== MainRouteIds.settings,
@@ -99,6 +184,22 @@ export const ShellPage: React.FC<{
     vm.navigate(action.targetRoute);
   };
 
+  const toggleQuickTheme = () => {
+    const nextMode = theme.resolvedDark ? "light" : "dark";
+    theme.applyAppearance({ themeMode: nextMode });
+    env.traceManager.set("settings.theme_mode", nextMode);
+    void env.backend
+      .call("settings.snapshot", {})
+      .then((raw) => {
+        const norm = normalizeSettingsSnapshot(raw);
+        return env.backend.call("settings.update", {
+          ...norm.settings,
+          appearance: { ...norm.settings.appearance, themeMode: nextMode },
+        } as unknown as Record<string, unknown>);
+      })
+      .catch(() => {});
+  };
+
   const renderRouteBody = (routeId: MainRouteId): React.ReactNode => {
     if (routeId === MainRouteIds.hub) {
       return (
@@ -113,154 +214,44 @@ export const ShellPage: React.FC<{
       );
     }
     const customRenderer = routeRenderers[routeId];
-    if (customRenderer) {
-      return customRenderer();
-    }
-    return null;
+    return customRenderer ? customRenderer() : null;
   };
 
   return (
-    <NavigationProvider value={navCtx}>
-      <div
-        className="flex h-screen w-screen overflow-hidden select-none"
-        style={{ backgroundColor: "var(--mote-app-bg)", color: "var(--mote-text-primary)" }}
-        onDragEnter={(e) => {
-          if (!e.dataTransfer?.types?.includes("Files")) return;
-          e.preventDefault();
-          dragDepthRef.current += 1;
-          state.setDragActive(true);
-        }}
-        onDragOver={(e) => {
-          if (!e.dataTransfer?.types?.includes("Files")) return;
-          e.preventDefault();
-        }}
-        onDragLeave={(e) => {
-          if (!e.dataTransfer?.types?.includes("Files")) return;
-          e.preventDefault();
-          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-          if (dragDepthRef.current === 0) state.setDragActive(false);
-        }}
-        onDrop={(e) => {
-          if (!e.dataTransfer?.files?.length) return;
-          e.preventDefault();
-          dragDepthRef.current = 0;
-          const names = Array.from(e.dataTransfer.files).map((f) => f.name);
-          state.setDroppedFiles(names);
-        }}
-      >
-        {/* 左侧自适应紧凑导航栏 */}
-        <aside
-          data-testid="mote-sidebar"
-          className="flex h-full shrink-0 flex-col transition-[width] duration-200"
-          style={{
-            width: `${sidebarWidth}px`,
-            backgroundColor: "var(--mote-app-bg)",
-            borderRight: "1px solid var(--mote-border)",
+    <Tooltip.Provider>
+      <NavigationProvider value={navCtx}>
+        <div
+          className="flex h-screen w-screen flex-col overflow-hidden select-none"
+          style={{ backgroundColor: "var(--mote-app-bg)", color: "var(--mote-text-primary)" }}
+          onDragEnter={(e) => {
+            if (!e.dataTransfer?.types?.includes("Files")) return;
+            e.preventDefault();
+            dragDepthRef.current += 1;
+            state.setDragActive(true);
+          }}
+          onDragOver={(e) => {
+            if (!e.dataTransfer?.types?.includes("Files")) return;
+            e.preventDefault();
+          }}
+          onDragLeave={(e) => {
+            if (!e.dataTransfer?.types?.includes("Files")) return;
+            e.preventDefault();
+            dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+            if (dragDepthRef.current === 0) state.setDragActive(false);
+          }}
+          onDrop={(e) => {
+            if (!e.dataTransfer?.files?.length) return;
+            e.preventDefault();
+            dragDepthRef.current = 0;
+            const names = Array.from(e.dataTransfer.files).map((f) => f.name);
+            state.setDroppedFiles(names);
           }}
         >
-          {/* 品牌顶栏（与右侧标题栏精确 46px 等高齐平） */}
-          <div
-            className="flex h-[46px] shrink-0 items-center justify-between px-3"
-            style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
-            onMouseDown={() => vm.startWindowDrag()}
-          >
-            <div className="flex min-w-0 items-center gap-2.5">
-              <div
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-xs font-extrabold tracking-tight shadow-sm"
-                style={{
-                  backgroundColor: "var(--mote-accent)",
-                  color: "var(--mote-on-accent)",
-                }}
-              >
-                M
-              </div>
-              {!compactSidebar && (
-                <div className="min-w-0">
-                  <div className="truncate text-[14px] font-bold leading-tight">Mote</div>
-                  <div className="truncate text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                    v{state.appVersion} · 本地优先
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* 主工坊导航 */}
-          <nav className="flex-1 overflow-y-auto px-2 py-2" aria-label="主工坊导航">
-            <div className="flex flex-col gap-1">
-              {primaryNavRoutes.map((route) => {
-                const active = state.activeRoute === route.id;
-                return (
-                  <button
-                    key={route.id}
-                    type="button"
-                    title={route.label}
-                    data-testid={`nav-${route.id}`}
-                    onClick={() => vm.navigate(route.id)}
-                    className="mote-focus-ring flex h-9 w-full items-center gap-2.5 rounded-[8px] px-2.5 text-[13px] font-medium cursor-pointer transition-colors"
-                    style={{
-                      justifyContent: compactSidebar ? "center" : "flex-start",
-                      backgroundColor: active ? "var(--mote-surface)" : "transparent",
-                      color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                      boxShadow: active ? "0 1px 2px rgba(15, 23, 42, 0.06)" : "none",
-                      border: active ? "1px solid var(--mote-border)" : "1px solid transparent",
-                    }}
-                  >
-                    <span className="shrink-0">{NavIcons[route.id]}</span>
-                    {!compactSidebar && (
-                      <span className="flex-1 truncate text-left">{route.shortLabel}</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </nav>
-
-          {/* 底部齐平微 Dock（精确 44px 高度与右侧底栏齐平） */}
-          <div
-            className="flex h-[44px] shrink-0 items-center justify-between gap-1 px-2"
-            style={{ borderTop: "1px solid var(--mote-border)" }}
-          >
-            <button
-              type="button"
-              title="引擎中心"
-              data-testid="nav-engines"
-              onClick={() => vm.navigate(MainRouteIds.engines)}
-              className="mote-focus-ring flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[7px] px-2 text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface)]"
-              style={{
-                backgroundColor: state.activeRoute === MainRouteIds.engines ? "var(--mote-surface)" : "transparent",
-                color: state.activeRoute === MainRouteIds.engines ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-              }}
-            >
-              <Cpu size={15} />
-              {!compactSidebar && <span className="truncate">引擎</span>}
-            </button>
-            {!compactSidebar && (
-              <button
-                type="button"
-                title="设置与外观"
-                data-testid="nav-settings"
-                onClick={() => vm.navigate(MainRouteIds.settings)}
-                className="mote-focus-ring flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[7px] px-2 text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface)]"
-                style={{
-                  backgroundColor: state.activeRoute === MainRouteIds.settings ? "var(--mote-surface)" : "transparent",
-                  color: state.activeRoute === MainRouteIds.settings ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                }}
-              >
-                <Settings size={15} />
-                <span className="truncate">设置</span>
-              </button>
-            )}
-          </div>
-        </aside>
-
-        {/* 右侧主画布区（始终占 ≥75% 有效视口） */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {/* 无边框沉浸顶栏（严格单行 ≤4 组，46px 定高） */}
+          {/* 极薄 36px 原生风窗口标题栏：零冗余、把 96% 垂直空间归还画布 */}
           <header
-            className="flex h-[46px] shrink-0 items-center justify-between gap-3 px-3"
+            className="flex h-[36px] shrink-0 items-center justify-between px-3"
             style={{
-              backgroundColor: "var(--mote-surface)",
+              backgroundColor: "var(--mote-rail-bg)",
               borderBottom: "1px solid var(--mote-border)",
               WebkitAppRegion: "drag",
             } as React.CSSProperties}
@@ -273,89 +264,63 @@ export const ShellPage: React.FC<{
               vm.maximizeWindow();
             }}
           >
-            {/* 组 1：侧栏折叠 + 当前工坊极简标题 */}
-            <div
-              className="flex min-w-0 items-center gap-2 shrink-0"
-              style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-            >
-              <button
-                type="button"
-                aria-label={compactSidebar ? "展开侧边栏" : "收起侧边栏"}
-                onClick={() => vm.toggleSidebar()}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-[7px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-                style={{ color: "var(--mote-text-secondary)" }}
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] text-[10px] font-black"
+                style={{ backgroundColor: "var(--mote-accent)", color: "var(--mote-on-accent)" }}
               >
-                {compactSidebar ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
-              </button>
-              <span className="truncate text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                M
+              </span>
+              <span className="text-[12px] font-semibold tracking-tight" style={{ color: "var(--mote-text-primary)" }}>
+                Mote
+              </span>
+              <span className="text-[11px]" style={{ color: "var(--mote-border-strong)" }}>/</span>
+              <span className="truncate text-[12px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
                 {activeRouteMeta.label}
               </span>
             </div>
 
-            {/* 组 2：唯一全局检索入口 (Ctrl+K)，聚焦零伸缩 */}
-            <button
-              type="button"
-              data-testid="topbar-command-trigger"
-              onClick={() => state.setCommandPaletteOpen(true)}
-              className="mote-focus-ring flex h-8 min-w-[160px] max-w-[360px] flex-1 items-center justify-between gap-2 rounded-[8px] px-3 text-xs cursor-pointer transition-colors hover:border-[var(--mote-border-strong)]"
-              style={{
-                WebkitAppRegion: "no-drag",
-                backgroundColor: "var(--mote-app-bg)",
-                border: "1px solid var(--mote-border)",
-                color: "var(--mote-text-tertiary)",
-              } as React.CSSProperties}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <Search size={13} className="shrink-0" />
-                <span className="truncate">搜索工坊、引擎或快捷动作...</span>
-              </span>
-              <kbd
-                className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]"
-                style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
-              >
-                Ctrl+K
-              </kbd>
-            </button>
-
-            {/* 组 3：AI 额度速览胶囊 + 组 4：原生窗口三键 */}
             <div
-              className="flex items-center gap-2 shrink-0"
+              className="flex items-center gap-1 shrink-0"
               style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
             >
               <button
                 type="button"
-                onClick={() => vm.navigate(MainRouteIds.aihub)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium cursor-pointer transition-colors hover:opacity-90"
-                style={{
-                  backgroundColor:
-                    state.quotaSummary && state.quotaSummary.lowQuotaAccounts > 0
-                      ? "var(--mote-warning-soft)"
-                      : "var(--mote-surface-subtle)",
-                  color:
-                    state.quotaSummary && state.quotaSummary.lowQuotaAccounts > 0
-                      ? "var(--mote-warning)"
-                      : "var(--mote-text-secondary)",
-                }}
+                data-testid="topbar-command-trigger"
+                title="快速搜索 (Ctrl+K)"
+                aria-label="全局命令搜索"
+                onClick={() => state.setCommandPaletteOpen(true)}
+                className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                style={{ color: "var(--mote-text-tertiary)" }}
               >
-                <Sparkles size={12} />
-                <span className="hidden sm:inline font-mono tabular-nums">
-                  {state.quotaSummary && state.quotaSummary.totalAccounts > 0
-                    ? `AI 额度 ${Math.round(state.quotaSummary.avgWindow5hPct)}%`
-                    : "AI 额度看板"}
-                </span>
+                <Search size={13} />
+                <span className="hidden md:inline font-mono text-[10px]">Ctrl+K</span>
               </button>
 
-              {compactSidebar && (
+              {state.activeJobCount > 0 && (
                 <button
                   type="button"
-                  aria-label="设置"
-                  onClick={() => vm.navigate(MainRouteIds.settings)}
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-[7px] cursor-pointer hover:bg-[var(--mote-surface-subtle)]"
-                  style={{ color: "var(--mote-text-secondary)" }}
+                  onClick={() => state.setJobDrawerOpen(true)}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium cursor-pointer"
+                  style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
                 >
-                  <Settings size={15} />
+                  <Activity size={12} className="animate-pulse" />
+                  <span className="font-mono tabular-nums">{state.activeJobCount}</span>
                 </button>
               )}
+
+              <button
+                type="button"
+                title={theme.resolvedDark ? "切换浅色外观" : "切换冷夜深色"}
+                aria-label="切换明暗主题"
+                onClick={toggleQuickTheme}
+                className="mote-focus-ring inline-flex h-7 w-7 items-center justify-center rounded-[7px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                style={{ color: "var(--mote-text-secondary)" }}
+              >
+                {theme.resolvedDark ? <Sun size={13} /> : <Moon size={13} />}
+              </button>
+
+              <div className="mx-0.5 h-3.5 w-px" style={{ backgroundColor: "var(--mote-border)" }} />
 
               <WindowControls
                 onMinimize={() => vm.minimizeWindow()}
@@ -365,83 +330,147 @@ export const ShellPage: React.FC<{
             </div>
           </header>
 
-          {/* 主内容画布（Keep-Alive 保活切换，独立纵滚） */}
-          <main className="relative flex-1 overflow-hidden select-text">
-            {Array.from(state.visitedRoutes).map((routeId) => {
-              const visible = routeId === state.activeRoute;
-              return (
-                <div
-                  key={routeId}
-                  style={{ display: visible ? "block" : "none" }}
-                  className="h-full w-full overflow-y-auto"
-                >
-                  {renderRouteBody(routeId)}
-                </div>
-              );
-            })}
-          </main>
-
-          {/* 右侧底栏（与左侧微 Dock 精确 44px 齐平） */}
-          <footer
-            className="flex h-[44px] shrink-0 items-center justify-between px-4 text-xs"
-            style={{
-              backgroundColor: "var(--mote-surface)",
-              borderTop: "1px solid var(--mote-border)",
-              color: "var(--mote-text-tertiary)",
-            }}
-          >
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="truncate">
-                运行平台：<strong style={{ color: "var(--mote-text-secondary)" }}>{state.platformKey}</strong>
-              </span>
-              {state.enginesSnapshot && (
-                <span className="hidden sm:inline truncate">
-                  开源引擎就绪 {state.enginesSnapshot.readyCount}/{state.enginesSnapshot.totalCount}
-                </span>
-              )}
-            </div>
-
-            <button
-              type="button"
-              data-testid="footer-jobs-trigger"
-              onClick={() => state.setJobDrawerOpen(true)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+          {/* 主体：左侧极简 60px 图标轨 + 右侧沉浸画布 */}
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <aside
+              data-testid="mote-sidebar"
+              className="flex h-full shrink-0 flex-col justify-between py-3 transition-[width] duration-200"
               style={{
-                color: state.activeJobCount > 0 ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                width: `${sidebarWidth}px`,
+                backgroundColor: "var(--mote-rail-bg)",
+                borderRight: "1px solid var(--mote-border)",
               }}
             >
-              <Activity size={13} className={state.activeJobCount > 0 ? "animate-pulse" : ""} />
-              <span>
-                {state.activeJobCount > 0
-                  ? `${state.activeJobCount} 项后台任务执行中`
-                  : `任务队列 (${state.jobs.length})`}
-              </span>
-            </button>
-          </footer>
-        </div>
+              {/* 顶部主工坊图标轨 */}
+              <div className="flex flex-col gap-2 px-2">
+                <button
+                  type="button"
+                  title="返回工作台总览"
+                  onClick={() => vm.navigate(MainRouteIds.hub)}
+                  className="mote-focus-ring mx-auto mb-1 flex h-10 w-full items-center gap-2.5 rounded-[12px] px-2 cursor-pointer transition-all hover:brightness-95"
+                  style={{
+                    justifyContent: compactSidebar ? "center" : "flex-start",
+                    background: "linear-gradient(135deg, var(--mote-accent) 0%, var(--mote-accent-hover) 100%)",
+                    color: "var(--mote-on-accent)",
+                    boxShadow: "0 4px 12px -4px var(--mote-accent-ring)",
+                  }}
+                >
+                  <svg width="20" height="20" viewBox="0 0 64 64" className="shrink-0" aria-hidden="true">
+                    <path
+                      d="M15 47V18l17 16 17-16v29"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="6.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <circle cx="32" cy="14" r="4" fill="#67E8F9" />
+                  </svg>
+                  {!compactSidebar && (
+                    <span className="truncate text-[13px] font-bold tracking-tight">Mote Studio</span>
+                  )}
+                </button>
 
-        {/* 顶层全局交互层 */}
-        <CommandPaletteDialog
-          open={state.commandPaletteOpen}
-          onClose={() => state.setCommandPaletteOpen(false)}
-          onNavigate={(r) => vm.navigate(r)}
-          onOpenJobs={() => state.setJobDrawerOpen(true)}
-        />
-        <JobQueueDrawer
-          open={state.jobDrawerOpen}
-          jobs={state.jobs}
-          onClose={() => state.setJobDrawerOpen(false)}
-          onCancel={(id) => void vm.cancelJob(id)}
-          onClearCompleted={() => void vm.clearCompletedJobs()}
-          onOpenPath={(p) => vm.openPath(p)}
-        />
-        <GlobalDropOverlay
-          dragActive={state.dragActive}
-          droppedFiles={state.droppedFileNames}
-          onClear={() => state.setDroppedFiles([])}
-          onPickAction={handleDropAction}
-        />
-      </div>
-    </NavigationProvider>
+                <nav className="flex flex-col gap-1" aria-label="主工坊导航">
+                  {primaryNavRoutes.map((route) => (
+                    <RailTooltipButton
+                      key={route.id}
+                      label={route.shortLabel}
+                      active={state.activeRoute === route.id}
+                      compact={compactSidebar}
+                      testId={`nav-${route.id}`}
+                      onClick={() => vm.navigate(route.id)}
+                      icon={NavIcons[route.id]}
+                    />
+                  ))}
+                </nav>
+              </div>
+
+              {/* 底部系统功能微区 */}
+              <div
+                className="flex flex-col gap-1 px-2 pt-2.5"
+                style={{ borderTop: "1px solid var(--mote-border)" }}
+              >
+                <RailTooltipButton
+                  label="引擎中心"
+                  active={state.activeRoute === MainRouteIds.engines}
+                  compact={compactSidebar}
+                  dotColor={
+                    state.enginesSnapshot && state.enginesSnapshot.readyCount > 0
+                      ? "var(--mote-success)"
+                      : undefined
+                  }
+                  testId="nav-engines"
+                  onClick={() => vm.navigate(MainRouteIds.engines)}
+                  icon={NavIcons.engines}
+                />
+                <RailTooltipButton
+                  label="任务队列"
+                  active={state.jobDrawerOpen}
+                  compact={compactSidebar}
+                  badge={state.activeJobCount}
+                  testId="footer-jobs-trigger"
+                  onClick={() => state.setJobDrawerOpen(true)}
+                  icon={<Activity size={17} strokeWidth={1.75} className={state.activeJobCount > 0 ? "animate-pulse" : ""} />}
+                />
+                <RailTooltipButton
+                  label="设置"
+                  active={state.activeRoute === MainRouteIds.settings}
+                  compact={compactSidebar}
+                  testId="nav-settings"
+                  onClick={() => vm.navigate(MainRouteIds.settings)}
+                  icon={NavIcons.settings}
+                />
+                {viewportWidth >= 960 && (
+                  <RailTooltipButton
+                    label={compactSidebar ? "展开侧栏" : "收起侧栏"}
+                    compact={compactSidebar}
+                    onClick={() => vm.toggleSidebar()}
+                    icon={compactSidebar ? <PanelLeftOpen size={16} strokeWidth={1.75} /> : <PanelLeftClose size={16} strokeWidth={1.75} />}
+                  />
+                )}
+              </div>
+            </aside>
+
+            {/* 主工作区（Keep-Alive 零闪烁切换，100% 纵滚独立） */}
+            <main className="relative min-w-0 flex-1 overflow-hidden select-text">
+              {Array.from(state.visitedRoutes).map((routeId) => {
+                const visible = routeId === state.activeRoute;
+                return (
+                  <div
+                    key={routeId}
+                    style={{ display: visible ? "block" : "none" }}
+                    className="h-full w-full overflow-y-auto"
+                  >
+                    {renderRouteBody(routeId)}
+                  </div>
+                );
+              })}
+            </main>
+          </div>
+
+          <CommandPaletteDialog
+            open={state.commandPaletteOpen}
+            onClose={() => state.setCommandPaletteOpen(false)}
+            onNavigate={(r) => vm.navigate(r)}
+            onOpenJobs={() => state.setJobDrawerOpen(true)}
+          />
+          <JobQueueDrawer
+            open={state.jobDrawerOpen}
+            jobs={state.jobs}
+            onClose={() => state.setJobDrawerOpen(false)}
+            onCancel={(id) => void vm.cancelJob(id)}
+            onClearCompleted={() => void vm.clearCompletedJobs()}
+            onOpenPath={(p) => vm.openPath(p)}
+          />
+          <GlobalDropOverlay
+            dragActive={state.dragActive}
+            droppedFiles={state.droppedFileNames}
+            onClear={() => state.setDroppedFiles([])}
+            onPickAction={handleDropAction}
+          />
+        </div>
+      </NavigationProvider>
+    </Tooltip.Provider>
   );
 };

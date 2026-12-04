@@ -41,10 +41,11 @@ export const SecondaryDrawers: React.FC<{
       onMouseDown={onClose}
     >
       <div
-        className="mote-animate-panel flex h-full w-full max-w-[460px] flex-col shadow-2xl"
+        className="mote-animate-drawer flex h-full w-full max-w-[460px] flex-col"
         style={{
           backgroundColor: "var(--mote-surface)",
           borderLeft: "1px solid var(--mote-border)",
+          boxShadow: "var(--mote-shadow-float)",
         }}
         onMouseDown={(e) => e.stopPropagation()}
       >

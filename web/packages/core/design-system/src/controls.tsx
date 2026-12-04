@@ -2,7 +2,7 @@ import React from "react";
 import { clsx } from "clsx";
 import { Minus, Square, X } from "lucide-react";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "soft";
 export type ButtonSize = "sm" | "md";
 
 export interface MoteButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -21,40 +21,52 @@ export const MoteButton: React.FC<MoteButtonProps> = ({
   disabled,
   ...rest
 }) => {
-  const heightCls = size === "sm" ? "h-8 px-2.5 text-xs gap-1.5" : "h-9 px-3.5 text-[13px] gap-2";
+  const heightCls = size === "sm" ? "h-8 px-3 text-xs gap-1.5" : "h-9 px-3.5 text-[13px] gap-1.5";
   const variantStyle: React.CSSProperties =
     variant === "primary"
       ? {
           backgroundColor: "var(--mote-accent)",
           color: "var(--mote-on-accent)",
           border: "1px solid transparent",
+          boxShadow: "0 1px 2px rgba(15, 23, 42, 0.12)",
         }
-      : variant === "danger"
+      : variant === "soft"
         ? {
-            backgroundColor: "var(--mote-danger-soft)",
-            color: "var(--mote-danger)",
+            backgroundColor: "var(--mote-accent-soft)",
+            color: "var(--mote-accent)",
             border: "1px solid transparent",
           }
-        : variant === "ghost"
+        : variant === "danger"
           ? {
-              backgroundColor: "transparent",
-              color: "var(--mote-text-secondary)",
+              backgroundColor: "var(--mote-danger-soft)",
+              color: "var(--mote-danger)",
               border: "1px solid transparent",
             }
-          : {
-              backgroundColor: "var(--mote-surface)",
-              color: "var(--mote-text-primary)",
-              border: "1px solid var(--mote-border)",
-            };
+          : variant === "ghost"
+            ? {
+                backgroundColor: "transparent",
+                color: "var(--mote-text-secondary)",
+                border: "1px solid transparent",
+              }
+            : {
+                backgroundColor: "var(--mote-surface)",
+                color: "var(--mote-text-primary)",
+                border: "1px solid var(--mote-border)",
+                boxShadow: "0 1px 2px rgba(15, 23, 42, 0.03)",
+              };
 
   return (
     <button
       type="button"
       disabled={disabled}
       className={clsx(
-        "mote-focus-ring inline-flex items-center justify-center rounded-[8px] font-medium transition-opacity duration-150 select-none shrink-0",
+        "mote-focus-ring inline-flex items-center justify-center rounded-[10px] font-medium transition-all duration-150 select-none shrink-0 whitespace-nowrap",
         heightCls,
-        disabled ? "opacity-45 cursor-not-allowed" : "cursor-pointer hover:opacity-90 active:opacity-80",
+        disabled
+          ? "opacity-45 cursor-not-allowed"
+          : variant === "ghost"
+            ? "cursor-pointer hover:bg-[var(--mote-surface-subtle)] hover:text-[var(--mote-text-primary)] active:scale-[0.985]"
+            : "cursor-pointer hover:brightness-[0.97] active:scale-[0.985]",
         className,
       )}
       style={{ ...variantStyle, ...style }}
@@ -66,7 +78,7 @@ export const MoteButton: React.FC<MoteButtonProps> = ({
   );
 };
 
-export type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger";
+export type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger" | "purple";
 
 export const MoteBadge: React.FC<{
   readonly tone?: BadgeTone;
@@ -100,12 +112,17 @@ export const MoteBadge: React.FC<{
       fg: "var(--mote-danger)",
       dotColor: "var(--mote-danger)",
     },
+    purple: {
+      bg: "var(--mote-purple-soft)",
+      fg: "var(--mote-purple)",
+      dotColor: "var(--mote-purple)",
+    },
   };
   const colors = palette[tone];
   return (
     <span
       className={clsx(
-        "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium leading-4 whitespace-nowrap shrink-0",
+        "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold leading-4 whitespace-nowrap shrink-0",
         className,
       )}
       style={{ backgroundColor: colors.bg, color: colors.fg }}
@@ -123,14 +140,23 @@ export const MoteBadge: React.FC<{
 
 export const MoteCard: React.FC<{
   readonly className?: string;
+  readonly active?: boolean;
+  readonly interactive?: boolean;
   readonly style?: React.CSSProperties;
   readonly children: React.ReactNode;
-}> = ({ className, style, children }) => (
+}> = ({ className, active = false, interactive = false, style, children }) => (
   <div
-    className={clsx("rounded-[12px] transition-colors duration-150", className)}
+    className={clsx(
+      "rounded-[16px] transition-all duration-150",
+      interactive && "mote-card-interactive",
+      className,
+    )}
     style={{
       backgroundColor: "var(--mote-surface)",
-      border: "1px solid var(--mote-border)",
+      border: active ? "1.5px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+      boxShadow: active
+        ? "0 0 0 3px var(--mote-accent-soft), var(--mote-shadow-card)"
+        : "var(--mote-shadow-card)",
       ...style,
     }}
   >
@@ -173,11 +199,11 @@ export const MoteInput: React.FC<React.InputHTMLAttributes<HTMLInputElement>> = 
 }) => (
   <input
     className={clsx(
-      "mote-focus-ring h-9 w-full rounded-[8px] px-3 text-[13px] transition-colors",
+      "mote-focus-ring h-9 w-full rounded-[10px] px-3 text-[13px] transition-colors placeholder:text-[var(--mote-text-tertiary)]",
       className,
     )}
     style={{
-      backgroundColor: "var(--mote-app-bg)",
+      backgroundColor: "var(--mote-surface-subtle)",
       color: "var(--mote-text-primary)",
       border: "1px solid var(--mote-border)",
       ...style,
@@ -190,7 +216,7 @@ export const MoteProgressBar: React.FC<{
   readonly percent: number;
   readonly tone?: "accent" | "success" | "warning" | "danger";
   readonly height?: number;
-}> = ({ percent, tone = "accent", height = 6 }) => {
+}> = ({ percent, tone = "accent", height = 4 }) => {
   const clamped = Math.max(0, Math.min(100, percent));
   const colorVar =
     tone === "success"
@@ -203,7 +229,7 @@ export const MoteProgressBar: React.FC<{
   return (
     <div
       className="w-full overflow-hidden rounded-full"
-      style={{ height, backgroundColor: "var(--mote-surface-subtle)" }}
+      style={{ height, backgroundColor: "var(--mote-border)" }}
     >
       <div
         className="h-full rounded-full transition-all duration-300"
@@ -226,28 +252,28 @@ export const WindowControls: React.FC<{
       type="button"
       aria-label="最小化"
       onClick={onMinimize}
-      className="h-8 w-9 inline-flex items-center justify-center rounded-[6px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+      className="h-7 w-9 inline-flex items-center justify-center rounded-[6px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
       style={{ color: "var(--mote-text-secondary)" }}
     >
-      <Minus size={14} strokeWidth={1.8} />
+      <Minus size={13} strokeWidth={1.75} />
     </button>
     <button
       type="button"
       aria-label="最大化或还原"
       onClick={onMaximize}
-      className="h-8 w-9 inline-flex items-center justify-center rounded-[6px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+      className="h-7 w-9 inline-flex items-center justify-center rounded-[6px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
       style={{ color: "var(--mote-text-secondary)" }}
     >
-      <Square size={12} strokeWidth={1.8} />
+      <Square size={11} strokeWidth={1.75} />
     </button>
     <button
       type="button"
       aria-label="关闭窗口"
       onClick={onClose}
-      className="h-8 w-9 inline-flex items-center justify-center rounded-[6px] cursor-pointer transition-colors hover:bg-[var(--mote-danger)] hover:text-white"
+      className="h-7 w-9 inline-flex items-center justify-center rounded-[6px] cursor-pointer transition-colors hover:bg-[var(--mote-danger)] hover:text-white"
       style={{ color: "var(--mote-text-secondary)" }}
     >
-      <X size={15} strokeWidth={1.8} />
+      <X size={14} strokeWidth={1.75} />
     </button>
   </div>
 );
