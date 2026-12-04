@@ -105,6 +105,18 @@ export class BackendClient {
     };
   }
 
+  public resolveApiUrl(apiPath: string): string {
+    const clean = apiPath.startsWith("/") ? apiPath : `/${apiPath}`;
+    return `${this.getHttpBaseUrl()}${clean}`;
+  }
+
+  public async fetchBinaryResponse(
+    apiPath: string,
+    init?: RequestInit,
+  ): Promise<Response> {
+    return fetch(this.resolveApiUrl(apiPath), init);
+  }
+
   public async stageFiles(files: FileList | readonly File[]): Promise<LocalFileRef[]> {
     const list = Array.from(files);
     const out: LocalFileRef[] = [];

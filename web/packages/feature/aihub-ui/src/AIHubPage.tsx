@@ -36,7 +36,6 @@ import {
   MoteSearchInput,
   MoteSegmentedTabs,
   MoteSelect,
-  MoteToolbar,
   showMoteToast,
 } from "@mote/core-design-system";
 import { AccountEditorDialog } from "./AccountEditorDialog";
@@ -163,6 +162,7 @@ export const AIHubPage: React.FC = () => {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
+      {/* 单行合并顶栏：左导航页签 + 右侧账号工具组与全局操作 */}
       <div
         className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2"
         style={{ backgroundColor: "var(--mote-surface)", borderBottom: "1px solid var(--mote-border)" }}
@@ -172,12 +172,131 @@ export const AIHubPage: React.FC = () => {
           value={hubTab}
           onChange={setHubTab}
           items={[
-            { id: "accounts", label: "账号与无损切号", icon: <Sparkles size={12} />, testId: "aihub-tab-accounts" },
-            { id: "telemetry", label: "真实用量遥测 (5h/7d/30d)", icon: <Activity size={12} />, testId: "aihub-tab-telemetry" },
-            { id: "rules", label: "全局指令 & 原始配置", icon: <FileCode2 size={12} />, testId: "aihub-tab-rules" },
+            { id: "accounts", label: "账号切换", icon: <Sparkles size={12} />, testId: "aihub-tab-accounts" },
+            { id: "telemetry", label: "用量遥测", icon: <Activity size={12} />, testId: "aihub-tab-telemetry" },
+            { id: "rules", label: "指令与配置", icon: <FileCode2 size={12} />, testId: "aihub-tab-rules" },
           ]}
         />
-        <div className="flex items-center gap-1.5">
+
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+          {hubTab === "accounts" && (
+            <>
+              <MoteSearchInput
+                value={searchQuery}
+                onChange={setSearchQuery}
+                placeholder="搜索账号、模型..."
+                ariaLabel="搜索账号、模型或套餐"
+                className="w-[164px] xl:w-[200px]"
+              />
+
+              {/* 网格 / 列表视图切换 */}
+              <div
+                className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-[10px] p-0.5"
+                style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+              >
+                <button
+                  type="button"
+                  title="卡片网格视图"
+                  aria-label="卡片网格视图"
+                  onClick={() => setViewMode("grid")}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] cursor-pointer transition-all"
+                  style={{
+                    backgroundColor: viewMode === "grid" ? "var(--mote-accent)" : "transparent",
+                    color: viewMode === "grid" ? "var(--mote-on-accent)" : "var(--mote-text-tertiary)",
+                  }}
+                >
+                  <LayoutGrid size={14} />
+                </button>
+                <button
+                  type="button"
+                  title="紧凑列表视图"
+                  aria-label="紧凑列表视图"
+                  onClick={() => setViewMode("list")}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] cursor-pointer transition-all"
+                  style={{
+                    backgroundColor: viewMode === "list" ? "var(--mote-accent)" : "transparent",
+                    color: viewMode === "list" ? "var(--mote-on-accent)" : "var(--mote-text-tertiary)",
+                  }}
+                >
+                  <List size={14} />
+                </button>
+              </div>
+
+              <MoteSelect
+                compact
+                aria-label="排序方式"
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as SortMode)}
+              >
+                <option value="manual">拖拽排序</option>
+                <option value="quota_desc">按 5h 余量</option>
+                <option value="balance_desc">按余额降序</option>
+              </MoteSelect>
+
+              {summary && summary.totalAccounts > 0 && (
+                <div
+                  className="hidden h-8 items-center gap-1.5 rounded-full px-2.5 text-xs xl:inline-flex"
+                  style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
+                >
+                  <span className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                    5h {Math.round(summary.avgWindow5hPct)}%
+                  </span>
+                  {(summary.totalBalanceUsd > 0 || summary.totalBalanceCny > 0) && (
+                    <>
+                      <span style={{ color: "var(--mote-border-strong)" }}>·</span>
+                      <span className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                        {summary.totalBalanceUsd > 0 ? `$${summary.totalBalanceUsd.toFixed(2)}` : ""}
+                        {summary.totalBalanceUsd > 0 && summary.totalBalanceCny > 0 ? " / " : ""}
+                        {summary.totalBalanceCny > 0 ? `¥${summary.totalBalanceCny.toFixed(2)}` : ""}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+
+              <span
+                aria-hidden="true"
+                className="mx-0.5 hidden h-4 w-px shrink-0 sm:inline-block"
+                style={{ backgroundColor: "var(--mote-border)" }}
+              />
+
+              <MoteIconButton
+                variant="primary"
+                title="添加 AI 账号"
+                aria-label="添加账号"
+                data-testid="add-account-btn"
+                onClick={() => state.openCreateAccount()}
+              >
+                <Plus size={16} strokeWidth={2.3} />
+              </MoteIconButton>
+
+              <MoteIconButton
+                title="刷新全部实时额度"
+                aria-label="刷新额度"
+                onClick={() => void vm.probeAll()}
+              >
+                <RefreshCw size={14} className={state.probingIds.size > 0 ? "animate-spin" : ""} />
+              </MoteIconButton>
+
+              {(focusedCLI?.configExists || detectedCLIs.length > 0) && (
+                <MoteIconButton
+                  title={
+                    focusedCLI?.configExists
+                      ? `捕获本机 ${focusedCLI.displayName} 配置`
+                      : `捕获本机 ${detectedCLIs[0]?.displayName ?? "CLI"} 配置`
+                  }
+                  aria-label="捕获本机配置"
+                  onClick={() => {
+                    const target = focusedCLI?.configExists ? focusedCLI.target : detectedCLIs[0]?.target;
+                    if (target) void vm.captureCurrentCLI(target);
+                  }}
+                >
+                  <Camera size={14} />
+                </MoteIconButton>
+              )}
+            </>
+          )}
+
           <MoteIconButton
             title="统一 MCP Servers 管理与探活"
             aria-label="MCP 管理"
@@ -207,140 +326,7 @@ export const AIHubPage: React.FC = () => {
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
-      {/* 第 1 行：极净单行浮动工具栏（零巨型 Hero，高密度直达操作） */}
-      <MoteToolbar>
-        <div className="flex flex-wrap items-center gap-2">
-          <MoteSearchInput
-            value={searchQuery}
-            onChange={setSearchQuery}
-            placeholder="搜索账号、模型或套餐..."
-            className="w-[210px]"
-          />
-
-          {/* 网格 / 列表视图切换 */}
-          <div
-            className="inline-flex h-8 items-center gap-0.5 rounded-[10px] p-0.5"
-            style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-          >
-            <button
-              type="button"
-              title="卡片网格视图"
-              aria-label="卡片网格视图"
-              onClick={() => setViewMode("grid")}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] cursor-pointer transition-all"
-              style={{
-                backgroundColor: viewMode === "grid" ? "var(--mote-accent)" : "transparent",
-                color: viewMode === "grid" ? "var(--mote-on-accent)" : "var(--mote-text-tertiary)",
-              }}
-            >
-              <LayoutGrid size={14} />
-            </button>
-            <button
-              type="button"
-              title="紧凑列表视图"
-              aria-label="紧凑列表视图"
-              onClick={() => setViewMode("list")}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] cursor-pointer transition-all"
-              style={{
-                backgroundColor: viewMode === "list" ? "var(--mote-accent)" : "transparent",
-                color: viewMode === "list" ? "var(--mote-on-accent)" : "var(--mote-text-tertiary)",
-              }}
-            >
-              <List size={14} />
-            </button>
-          </div>
-
-          <MoteSelect
-            compact
-            aria-label="排序方式"
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as SortMode)}
-          >
-            <option value="manual">自定义拖拽排序</option>
-            <option value="quota_desc">按 5h 余量降序</option>
-            <option value="balance_desc">按余额降序</option>
-          </MoteSelect>
-        </div>
-
-        {/* 右侧：浓缩微指标 + 主蓝 `+` 钮 + 规整单线图标组 */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {summary && summary.totalAccounts > 0 && (
-            <div
-              className="mr-1 hidden items-center gap-2 rounded-full px-3 h-8 text-xs lg:inline-flex"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
-            >
-              <span className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
-                5h {Math.round(summary.avgWindow5hPct)}%
-              </span>
-              {(summary.totalBalanceUsd > 0 || summary.totalBalanceCny > 0) && (
-                <>
-                  <span style={{ color: "var(--mote-border-strong)" }}>·</span>
-                  <span className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
-                    {summary.totalBalanceUsd > 0 ? `$${summary.totalBalanceUsd.toFixed(2)}` : ""}
-                    {summary.totalBalanceUsd > 0 && summary.totalBalanceCny > 0 ? " / " : ""}
-                    {summary.totalBalanceCny > 0 ? `¥${summary.totalBalanceCny.toFixed(2)}` : ""}
-                  </span>
-                </>
-              )}
-            </div>
-          )}
-
-          <MoteIconButton
-            variant="primary"
-            title="添加 AI 账号"
-            aria-label="添加账号"
-            data-testid="add-account-btn"
-            onClick={() => state.openCreateAccount()}
-          >
-            <Plus size={16} strokeWidth={2.3} />
-          </MoteIconButton>
-
-          <MoteIconButton
-            title="刷新全部实时额度"
-            aria-label="刷新额度"
-            onClick={() => void vm.probeAll()}
-          >
-            <RefreshCw size={14} className={state.probingIds.size > 0 ? "animate-spin" : ""} />
-          </MoteIconButton>
-
-          {(focusedCLI?.configExists || detectedCLIs.length > 0) && (
-            <MoteIconButton
-              title={
-                focusedCLI?.configExists
-                  ? `捕获本机 ${focusedCLI.displayName} 配置`
-                  : `捕获本机 ${detectedCLIs[0]?.displayName ?? "CLI"} 配置`
-              }
-              aria-label="捕获本机配置"
-              onClick={() => {
-                const target = focusedCLI?.configExists ? focusedCLI.target : detectedCLIs[0]?.target;
-                if (target) void vm.captureCurrentCLI(target);
-              }}
-            >
-              <Camera size={14} />
-            </MoteIconButton>
-          )}
-
-          <MoteIconButton
-            title="统一 MCP Servers 管理"
-            aria-label="MCP 管理"
-            badge={snap?.mcpServers?.length ?? 0}
-            onClick={() => state.setSecondaryDrawer("mcp")}
-          >
-            <Server size={14} />
-          </MoteIconButton>
-
-          <MoteIconButton
-            title="配置自动备份与回滚快照"
-            aria-label="快照回滚"
-            badge={snap?.snapshots?.length ?? 0}
-            onClick={() => state.setSecondaryDrawer("snapshots")}
-          >
-            <History size={14} />
-          </MoteIconButton>
-        </div>
-      </MoteToolbar>
-
-      {/* 第 2 行：极瘦分组胶囊筛选条（带实时计数微标，单行贴合） */}
+      {/* 极瘦分组胶囊筛选条（带实时计数微标，单行贴合） */}
       <div
         className="flex flex-wrap items-center justify-between gap-2.5 rounded-[14px] px-3 py-1.5"
         style={{

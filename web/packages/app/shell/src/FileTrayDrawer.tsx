@@ -33,7 +33,17 @@ function compatibleTargetsFor(files: readonly LocalFileRef[]): Array<{ route: Ma
     out.push({ route: MainRouteIds.vision, subTab: "upscale", label: "GPU 超分" });
   }
   if (kinds.has("pdf") || kinds.has("office") || kinds.has("image")) {
-    out.push({ route: MainRouteIds.doc, subTab: "pdf", label: "送往文档 PDF" });
+    const exts = new Set(files.map((f) => (f.ext || "").toLowerCase()));
+    const subTab = exts.has("docx")
+      ? "word-studio"
+      : exts.has("xlsx") || exts.has("csv")
+        ? "excel-studio"
+        : exts.has("pptx")
+          ? "ppt-studio"
+          : kinds.has("pdf")
+            ? "pdf-pages"
+            : "image-to-pdf";
+    out.push({ route: MainRouteIds.doc, subTab, label: "送往文档 Office" });
   }
   if (kinds.has("video") || kinds.has("audio")) {
     out.push({ route: MainRouteIds.media, subTab: "ffmpeg", label: "送往 FFmpeg 剪辑" });

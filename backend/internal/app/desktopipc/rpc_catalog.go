@@ -86,7 +86,15 @@ var RPCSchemaCatalog = []RPCSchemaEntry{
 	{Method: "vision.scrubExif", ReqTS: "{ paths: string[] }", RespTS: "Record<string, unknown>"},
 	{Method: "vision.upscaleAI", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
 	{Method: "vision.upscaleBatch", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
+	{Method: "vision.discoverUpscaleModels", ReqTS: "{ customDir?: string }", RespTS: "{ models: unknown[] }"},
 	{Method: "vision.saveBlob", ReqTS: "{ dataBase64: string; fileName: string; outputDir?: string; sourcePath?: string }", RespTS: "{ path: string; fileName: string; sizeBytes: number }"},
+	{Method: "vision.pickSavePath", ReqTS: "{ title?: string; defaultName?: string; extensions?: string[] }", RespTS: "{ path: string | null }"},
+	{Method: "vision.kvGet", ReqTS: "{ key: string }", RespTS: "{ found: boolean; payload: string }"},
+	{Method: "vision.kvPut", ReqTS: "{ key: string; payload: string }", RespTS: "{ ok: boolean }"},
+	{Method: "vision.kvDelete", ReqTS: "{ key: string }", RespTS: "{ ok: boolean }"},
+	{Method: "vision.kvList", ReqTS: "{ prefix?: string }", RespTS: "{ entries: Array<{ key: string; payload: string; updatedAt: number }> }"},
+	{Method: "vision.onlineSearch", ReqTS: "{ provider: string; query: string; page?: number; sceneFilter?: string; aspectFilter?: string }", RespTS: "Record<string, unknown>"},
+	{Method: "vision.onlineSuggest", ReqTS: "{ query: string }", RespTS: "{ suggestions: string[] }"},
 
 	// 8. Phase 3 — PDF 与 Office 硬核文档工坊
 	{Method: "doc.availability", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},

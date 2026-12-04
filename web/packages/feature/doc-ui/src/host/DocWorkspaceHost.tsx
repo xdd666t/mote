@@ -1,0 +1,317 @@
+import React, { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Inbox, LayoutGrid, Loader2, MoreHorizontal, Pin, ShieldCheck } from "lucide-react";
+import { MainRouteIds } from "@mote/core-navigation";
+import {
+  createOfficeFileFromNativeFile,
+  getToolById,
+  WorkflowRuntimeProvider,
+  WorkspaceFooterBar,
+  type OfficeFileItem,
+  type ToastLevel,
+  type ToolId,
+  type ToolWorkspaceProps,
+  type WorkflowPreferences,
+  type WorkflowRuntimeContextValue,
+} from "../office/business";
+import { RadixAnchoredSurface } from "../office/shared/ui";
+import { cn } from "../office/shared/utils";
+import { SmartRouteBar } from "./SmartRouteBar";
+import { ToolCatalogDrawer } from "./ToolCatalogDrawer";
+import { useDocWorkspaceController } from "./useDocWorkspaceController";
+import { WorkspaceToolSwitcher } from "./WorkspaceToolSwitcher";
+
+const WORKSPACE_REGISTRY: Record<ToolId, React.LazyExoticComponent<React.FC<ToolWorkspaceProps>>> = {
+  "pdf-to-image": lazy(() => import("../office/features/pdf-to-image").then((m) => ({ default: m.PdfToImageWorkspace }))),
+  "image-to-pdf": lazy(() => import("../office/features/image-to-pdf").then((m) => ({ default: m.ImageToPdfWorkspace }))),
+  "pdf-pages": lazy(() => import("../office/features/pdf-pages").then((m) => ({ default: m.PdfPagesWorkspace }))),
+  "pdf-compress": lazy(() => import("../office/features/pdf-compress").then((m) => ({ default: m.PdfCompressWorkspace }))),
+  "pdf-security": lazy(() => import("../office/features/pdf-security").then((m) => ({ default: m.PdfSecurityWorkspace }))),
+  "pdf-watermark-stamp": lazy(() => import("../office/features/pdf-watermark-stamp").then((m) => ({ default: m.PdfWatermarkStampWorkspace }))),
+  "pdf-imposition": lazy(() => import("../office/features/pdf-imposition").then((m) => ({ default: m.PdfImpositionWorkspace }))),
+  "pdf-convert": lazy(() => import("../office/features/pdf-convert").then((m) => ({ default: m.PdfConvertWorkspace }))),
+  "word-studio": lazy(() => import("../office/features/word-studio").then((m) => ({ default: m.WordStudioWorkspace }))),
+  "excel-studio": lazy(() => import("../office/features/excel-studio").then((m) => ({ default: m.ExcelStudioWorkspace }))),
+  "ppt-studio": lazy(() => import("../office/features/ppt-studio").then((m) => ({ default: m.PptStudioWorkspace }))),
+  "doc-diff": lazy(() => import("../office/features/doc-diff").then((m) => ({ default: m.DocDiffWorkspace }))),
+  "privacy-scrub": lazy(() => import("../office/features/privacy-scrub").then((m) => ({ default: m.PrivacyScrubWorkspace }))),
+  "doc-ocr": lazy(() => import("../office/features/doc-ocr").then((m) => ({ default: m.DocOcrWorkspace }))),
+  "doc-engine-convert": lazy(() => import("../office/features/doc-engine-convert").then((m) => ({ default: m.DocEngineConvertWorkspace }))),
+};
+
+function isNativeFileDrag(e: React.DragEvent): boolean {
+  return Array.from(e.dataTransfer?.types ?? []).includes("Files");
+}
+
+const KeepAliveWorkspaceSlot: React.FC<{
+  slotId: ToolId;
+  isActive: boolean;
+  pendingFiles: readonly OfficeFileItem[];
+  trayFiles: readonly OfficeFileItem[];
+  workflowPrefs: WorkflowPreferences;
+  baseRuntime: WorkflowRuntimeContextValue;
+  onConsumePending: (toolId: ToolId) => void;
+  onAddToTray: (files: OfficeFileItem[], silent?: boolean) => void;
+  onRelayToTool: (targetId: ToolId, files: OfficeFileItem[], sourceLabel: string) => void;
+  onToast: (text: string, level?: ToastLevel) => void;
+}> = ({
+  slotId,
+  isActive,
+  pendingFiles,
+  trayFiles,
+  workflowPrefs,
+  baseRuntime,
+  onConsumePending,
+  onAddToTray,
+  onRelayToTool,
+  onToast,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const scrollTopRef = useRef(0);
+  const LazyWorkspace = WORKSPACE_REGISTRY[slotId];
+  const slotTool = getToolById(slotId);
+
+  useLayoutEffect(() => {
+    const el = containerRef.current as (HTMLDivElement & { inert?: boolean }) | null;
+    if (!el) return;
+    if (!isActive) {
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLElement && el.contains(activeEl)) activeEl.blur();
+    }
+    el.inert = !isActive;
+    if (isActive && scrollTopRef.current > 0) el.scrollTop = scrollTopRef.current;
+  }, [isActive]);
+
+  const slotRuntime = useMemo<WorkflowRuntimeContextValue>(
+    () => ({ ...baseRuntime, isWorkspaceActive: isActive }),
+    [baseRuntime, isActive],
+  );
+
+  const handleConsume = useCallback(() => onConsumePending(slotId), [onConsumePending, slotId]);
+
+  return (
+    <div
+      ref={containerRef}
+      data-workspace-slot={slotId}
+      data-workspace-active={isActive ? "true" : "false"}
+      onScroll={(e) => {
+        if (isActive) scrollTopRef.current = e.currentTarget.scrollTop;
+      }}
+      className={cn("om-scroll-stable min-h-0 flex-1 overflow-y-auto px-5 py-4", !isActive && "hidden")}
+    >
+      <div className="om-animate-fade mx-auto max-w-5xl">
+        <WorkflowRuntimeProvider value={slotRuntime}>
+          <Suspense
+            fallback={
+              <div className="flex min-h-[280px] flex-col items-center justify-center gap-2 rounded-2xl border border-line bg-sidebar/40 text-xs text-ink-muted">
+                <Loader2 className="h-5 w-5 animate-spin text-accent-ink" />
+                <span>正在按需加载本地离线工坊模块...</span>
+              </div>
+            }
+          >
+            <LazyWorkspace
+              toolId={slotId}
+              pendingFiles={pendingFiles}
+              onConsumePendingFiles={handleConsume}
+              trayFiles={trayFiles}
+              onAddToTray={onAddToTray}
+              onRelayToTool={(targetId, files) => onRelayToTool(targetId, files, slotTool.shortName)}
+              onRecordHistory={() => {}}
+              onToast={onToast}
+              workflowPrefs={workflowPrefs}
+            />
+          </Suspense>
+        </WorkflowRuntimeProvider>
+      </div>
+    </div>
+  );
+};
+
+export const DocWorkspaceHost: React.FC = () => {
+  const ctrl = useDocWorkspaceController();
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [trayDropActive, setTrayDropActive] = useState(false);
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const isPinned = ctrl.pinnedToolIds.includes(ctrl.activeToolId);
+  const acceptedFormatsLabel = `支持格式：${ctrl.activeTool.acceptedExtensions.map((e) => e.toUpperCase()).join(" · ")}`;
+
+  const handleFooterTrayDrop = async (e: React.DragEvent<HTMLButtonElement>) => {
+    if (!isNativeFileDrag(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setTrayDropActive(false);
+    const dropped = Array.from(e.dataTransfer?.files ?? []);
+    if (dropped.length === 0) return;
+    const items = await Promise.all(
+      dropped.map(async (f) => ({ ...(await createOfficeFileFromNativeFile(f, "local")), sourceLabel: "底栏直拖入箱" })),
+    );
+    ctrl.addToTray(items, false);
+  };
+
+  return (
+    <div
+      data-mote-local-drop-zone="true"
+      data-testid="doc-workspace-host"
+      onDragOver={(e) => {
+        if (e.defaultPrevented || !isNativeFileDrag(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(e) => {
+        if (e.defaultPrevented || !isNativeFileDrag(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void ctrl.handleDroppedFiles(Array.from(e.dataTransfer?.files ?? []));
+      }}
+      className="relative flex h-full w-full flex-col overflow-hidden bg-canvas text-ink"
+    >
+      <header className="flex h-[46px] shrink-0 items-center justify-between gap-2.5 border-b border-line/85 bg-surface/95 px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <WorkspaceToolSwitcher
+            activeTool={ctrl.activeTool}
+            pinnedToolIds={ctrl.pinnedToolIds}
+            keptToolIds={ctrl.lruSlots}
+            toolQueueCounts={ctrl.toolQueueCounts}
+            onSelectTool={ctrl.selectTool}
+            onOpenCommandPalette={ctrl.nav.openCommandPalette}
+          />
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="doc-catalog-trigger"
+            onClick={() => setCatalogOpen(true)}
+            className="om-btn-secondary h-7 px-2.5 py-0 text-2xs"
+          >
+            <LayoutGrid className="h-3.5 w-3.5 text-accent-ink" />
+            <span>全部工坊 (15)</span>
+          </button>
+
+          <button
+            ref={moreBtnRef}
+            type="button"
+            onClick={() => setMoreOpen((v) => !v)}
+            className={cn("om-icon-btn h-7 w-7 shrink-0", moreOpen && "bg-surface-hover text-ink")}
+            title="当前工坊更多操作"
+            aria-label="当前工坊更多操作"
+            aria-expanded={moreOpen}
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
+
+          <RadixAnchoredSurface
+            open={moreOpen}
+            anchor={moreBtnRef.current}
+            ignoreOutsideRefs={[moreBtnRef]}
+            onClose={() => setMoreOpen(false)}
+            side="bottom"
+            align="end"
+            sideOffset={6}
+            role="menu"
+            ariaLabel="当前工坊操作"
+            className="om-animate-menu w-[176px] rounded-xl border border-line bg-surface p-1.5 shadow-popover"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMoreOpen(false);
+                ctrl.togglePinTool(ctrl.activeToolId);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-ink transition-colors hover:bg-surface-hover"
+            >
+              <Pin className={cn("h-3.5 w-3.5 shrink-0", isPinned ? "text-accent-ink" : "text-ink-muted")} />
+              <span>{isPinned ? "取消置顶速切" : "置顶到常用速切"}</span>
+            </button>
+          </RadixAnchoredSurface>
+        </div>
+      </header>
+
+      {ctrl.lruSlots.map((slotId) => (
+        <KeepAliveWorkspaceSlot
+          key={slotId}
+          slotId={slotId}
+          isActive={slotId === ctrl.activeToolId}
+          pendingFiles={ctrl.toolInputs[slotId] ?? []}
+          trayFiles={ctrl.localTrayItems}
+          workflowPrefs={ctrl.workflowPrefs}
+          baseRuntime={ctrl.baseRuntime}
+          onConsumePending={ctrl.clearToolInputs}
+          onAddToTray={ctrl.addToTray}
+          onRelayToTool={ctrl.sendFilesToTool}
+          onToast={ctrl.pushToast}
+        />
+      ))}
+
+      {ctrl.smartRoute && (
+        <SmartRouteBar
+          routeId={ctrl.smartRoute.id}
+          files={ctrl.smartRoute.files}
+          reason={ctrl.smartRoute.reason}
+          activeToolId={ctrl.activeToolId}
+          onRouteToTool={(targetId, files) => ctrl.sendFilesToTool(targetId, files, "智能路由")}
+          onAddToTray={(files) => ctrl.addToTray(files, false)}
+          onDismiss={ctrl.dismissSmartRoute}
+        />
+      )}
+
+      <WorkspaceFooterBar>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-emerald-700 dark:text-emerald-300">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            100% 本地离线引擎就绪
+          </span>
+          <span className="shrink-0 text-line">|</span>
+          <span className="truncate text-ink-subtle" title={acceptedFormatsLabel}>
+            {acceptedFormatsLabel}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={ctrl.nav.openFileTray}
+          onDragEnter={(e) => {
+            if (!isNativeFileDrag(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setTrayDropActive(true);
+          }}
+          onDragOver={(e) => {
+            if (!isNativeFileDrag(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+            if (!trayDropActive) setTrayDropActive(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTrayDropActive(false);
+          }}
+          onDrop={(e) => void handleFooterTrayDrop(e)}
+          title="打开全局文件暂存箱（支持直接拖入本地文件）"
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-2xs font-medium transition-colors",
+            trayDropActive ? "bg-accent-soft text-accent-ink ring-2 ring-accent" : "text-ink-muted hover:bg-surface-hover hover:text-ink",
+          )}
+        >
+          <Inbox className="h-3.5 w-3.5 text-accent-ink" />
+          <span>{trayDropActive ? "释放入暂存箱" : `全局暂存箱 ${Math.max(ctrl.nav.fileTray.length, ctrl.localTrayItems.length)}`}</span>
+        </button>
+      </WorkspaceFooterBar>
+
+      <ToolCatalogDrawer
+        open={catalogOpen}
+        activeToolId={ctrl.activeToolId}
+        pinnedToolIds={ctrl.pinnedToolIds}
+        keptToolIds={ctrl.lruSlots}
+        availability={ctrl.avail}
+        onClose={() => setCatalogOpen(false)}
+        onSelectTool={ctrl.selectTool}
+        onTogglePin={ctrl.togglePinTool}
+        onOpenEngines={(engineId) => ctrl.nav.navigate(MainRouteIds.engines, { highlightEngineId: engineId })}
+      />
+    </div>
+  );
+};

@@ -37,7 +37,7 @@ interface WorkshopVisualMeta {
 const WorkshopVisualMap: Record<MainRouteId, WorkshopVisualMeta> = {
   hub: { icon: <Layers size={18} strokeWidth={1.8} />, tint: "var(--mote-accent-soft)", fg: "var(--mote-accent)", tags: [] },
   aihub: { icon: <Sparkles size={18} strokeWidth={1.8} />, tint: "var(--mote-accent-soft)", fg: "var(--mote-accent)", tags: ["本地日志用量", "无损配置切分", "MCP 探活"] },
-  vision: { icon: <ImageIcon size={18} strokeWidth={1.8} />, tint: "var(--mote-purple-soft)", fg: "var(--mote-purple)", tags: ["压缩竞技", "WebGL2 调色", "GPU 超分"] },
+  vision: { icon: <ImageIcon size={18} strokeWidth={1.8} />, tint: "var(--mote-purple-soft)", fg: "var(--mote-purple)", tags: ["WASM 压缩竞技", "WebGL2 / Konva", "GPU 超分 · 搜图"] },
   doc: { icon: <FileText size={18} strokeWidth={1.8} />, tint: "var(--mote-success-soft)", fg: "var(--mote-success)", tags: ["缩略图编排", "中文骑缝章", "Word/Excel/PPT"] },
   media: { icon: <Film size={18} strokeWidth={1.8} />, tint: "var(--mote-warning-soft)", fg: "var(--mote-warning)", tags: ["时间轴快剪", "GPU 硬编", "yt-dlp / ASR"] },
   sysgeek: { icon: <Terminal size={18} strokeWidth={1.8} />, tint: "rgba(13, 148, 136, 0.12)", fg: "#0d9488", tags: ["7zz / rg", "Hosts / PATH", "CodeMirror 6"] },

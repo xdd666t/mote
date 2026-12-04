@@ -14,4 +14,5 @@ var DefaultOperationTraceValues = map[string]string{
 	"aihub.active_tab":         "quota",
 	"aihub.selected_cli":       "claude",
 	"engines.active_category":  "all",
+	"doc.active_tool":          "pdf-pages",
 }

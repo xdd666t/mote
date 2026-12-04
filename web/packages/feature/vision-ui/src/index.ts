@@ -1,1 +1,1 @@
-export { VisionPage } from "./VisionPage";
+export { VisionPage } from './VisionPage';

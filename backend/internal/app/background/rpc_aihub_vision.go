@@ -3,8 +3,14 @@ package background
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 
 	"mote/backend/internal/app/desktopipc"
+	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/feature/aihub"
 	"mote/backend/internal/feature/vision"
 )
@@ -181,6 +187,15 @@ func (g *RuntimeGraph) registerVisionRPC() {
 		}
 		return g.VisionRuntime.SubmitAIUpscaleBatch(p)
 	})
+	reg("vision.discoverUpscaleModels", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			CustomDir string `json:"customDir"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"models": g.VisionRuntime.DiscoverModels(p.CustomDir)}, nil
+	})
 	reg("vision.saveBlob", func(_ context.Context, raw json.RawMessage) (any, error) {
 		p, err := desktopipc.DecodeParams[vision.SaveBlobRequest](raw)
 		if err != nil {
@@ -188,4 +203,189 @@ func (g *RuntimeGraph) registerVisionRPC() {
 		}
 		return g.VisionRuntime.SaveBlob(p)
 	})
+	reg("vision.pickSavePath", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			Title       string   `json:"title"`
+			DefaultName string   `json:"defaultName"`
+			Extensions  []string `json:"extensions"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		var filters []foundation.FileFilter
+		if len(p.Extensions) > 0 {
+			filters = []foundation.FileFilter{{Name: "导出文件", Extensions: p.Extensions}}
+		}
+		dest, pickErr := foundation.SaveFileDialog(p.Title, p.DefaultName, filters)
+		if pickErr != nil || strings.TrimSpace(dest) == "" {
+			return map[string]any{"path": nil}, nil
+		}
+		return map[string]any{"path": dest}, nil
+	})
+	reg("vision.kvGet", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct{ Key string `json:"key"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		payload, found, err := g.VisionRuntime.KVGet(ctx, p.Key)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"found": found, "payload": payload}, nil
+	})
+	reg("vision.kvPut", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			Key     string `json:"key"`
+			Payload string `json:"payload"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := g.VisionRuntime.KVPut(ctx, p.Key, p.Payload); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	reg("vision.kvDelete", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct{ Key string `json:"key"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := g.VisionRuntime.KVDelete(ctx, p.Key); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	reg("vision.kvList", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct{ Prefix string `json:"prefix"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		entries, err := g.VisionRuntime.KVList(ctx, p.Prefix)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"entries": entries}, nil
+	})
+	reg("vision.onlineSearch", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[vision.OnlineSearchRequest](raw)
+		if err != nil {
+			return nil, err
+		}
+		return g.VisionRuntime.Online().Search(ctx, p)
+	})
+	reg("vision.onlineSuggest", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct{ Query string `json:"query"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"suggestions": g.VisionRuntime.Online().Suggest(ctx, p.Query)}, nil
+	})
+}
+
+func (g *RuntimeGraph) registerVisionHTTP() {
+	g.RPCServer.RegisterHTTPHandler("/api/vision/online-binary", g.handleVisionOnlineBinary)
+	g.RPCServer.RegisterHTTPHandler("/api/vision/reverse-search", g.handleVisionReverseSearch)
+	g.RPCServer.RegisterHTTPHandler("/api/vision/write-file", g.handleVisionWriteFile)
+}
+
+func (g *RuntimeGraph) handleVisionOnlineBinary(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !g.RPCServer.CheckAuth(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	q := r.URL.Query()
+	res, err := g.VisionRuntime.Online().FetchBinary(
+		r.Context(),
+		q.Get("token"),
+		q.Get("preferThumb") == "1",
+		q.Get("strictOriginal") == "1",
+	)
+	if err != nil {
+		writeVisionJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", res.MimeType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Mote-Ext", res.Ext)
+	w.Header().Set("X-Mote-Width", strconv.Itoa(res.Width))
+	w.Header().Set("X-Mote-Height", strconv.Itoa(res.Height))
+	if res.DegradedToThumb {
+		w.Header().Set("X-Mote-Degraded-To-Thumb", "1")
+	} else {
+		w.Header().Set("X-Mote-Degraded-To-Thumb", "0")
+	}
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(res.Bytes)
+}
+
+func (g *RuntimeGraph) handleVisionReverseSearch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !g.RPCServer.CheckAuth(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	const maxBody = 8*1024*1024 + 1
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
+	if err != nil {
+		writeVisionJSONError(w, http.StatusBadRequest, "读取查询图片失败")
+		return
+	}
+	res, err := g.VisionRuntime.Online().ReverseSearchByImage(r.Context(), data)
+	if err != nil {
+		writeVisionJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(res)
+}
+
+func (g *RuntimeGraph) handleVisionWriteFile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !g.RPCServer.CheckAuth(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	const maxBody = 200*1024*1024 + 1
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxBody))
+	if err != nil {
+		writeVisionJSONError(w, http.StatusBadRequest, "读取写入数据失败")
+		return
+	}
+	targetPath, _ := url.QueryUnescape(strings.TrimSpace(r.Header.Get("X-Vision-Target-Path")))
+	outputDir, _ := url.QueryUnescape(strings.TrimSpace(r.Header.Get("X-Vision-Dir")))
+	fileName, _ := url.QueryUnescape(strings.TrimSpace(r.Header.Get("X-Vision-File-Name")))
+	if fileName == "" {
+		fileName = strings.TrimSpace(r.URL.Query().Get("name"))
+	}
+
+	var result vision.SaveBlobResult
+	if targetPath != "" {
+		result, err = g.VisionRuntime.WriteExactPath(targetPath, data)
+	} else {
+		result, err = g.VisionRuntime.SaveBinaryFile(data, fileName, outputDir, "")
+	}
+	if err != nil {
+		writeVisionJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": result})
+}
+
+func writeVisionJSONError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": msg})
 }

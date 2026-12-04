@@ -45,19 +45,19 @@ export const MoteRoutes: readonly RouteMeta[] = [
     id: MainRouteIds.vision,
     label: "视觉 AI 工坊",
     shortLabel: "视觉 AI",
-    description: "实时卷帘画质对比、批量压图转码、GPU 4× 超分与 EXIF 隐私抹除",
+    description: "9 大专业视觉工坊：WASM 压缩竞技、全能格式工厂、WebGL2 调色、Konva 标注套壳、GPU 超分与全网搜图",
     phaseStatus: "live",
     engineCategory: "vision",
-    keywords: ["image", "picture", "upscale", "exif", "图片", "超分", "压缩"],
+    keywords: ["image", "picture", "upscale", "exif", "search", "图片", "超分", "压缩", "调色", "搜图", "水印", "拼图"],
   },
   {
     id: MainRouteIds.doc,
-    label: "文档 PDF 工坊",
-    shortLabel: "文档 PDF",
-    description: "纯 Go 合并拆分加密水印、离线高精度 OCR、格式互转与 Office 脱敏",
+    label: "文档与 Office 深度工坊",
+    shortLabel: "文档 Office",
+    description: "15 大离线工坊：PDF 页面编排/水印骑缝章/QPDF 压缩加密/发票拼版/转 Word·PPT、Word/Excel/PPT 工坊、合同差异、隐私复检与 OCR/Typst",
     phaseStatus: "live",
     engineCategory: "doc",
-    keywords: ["pdf", "office", "word", "excel", "ocr", "pandoc", "typst", "文档"],
+    keywords: ["pdf", "office", "word", "excel", "ppt", "ocr", "pandoc", "typst", "文档", "水印", "骑缝章", "发票", "拆表", "比对"],
   },
   {
     id: MainRouteIds.media,
@@ -94,6 +94,33 @@ export const MoteRoutes: readonly RouteMeta[] = [
     keywords: ["settings", "theme", "backup", "appearance", "设置", "外观", "备份"],
   },
 ];
+
+export interface DocSubToolMeta {
+  readonly id: string;
+  readonly name: string;
+  readonly shortName: string;
+  readonly category: "PDF" | "Word" | "表格" | "PPT/安全" | "本地引擎";
+  readonly description: string;
+  readonly keywords: readonly string[];
+}
+
+export const DocSubTools: readonly DocSubToolMeta[] = [
+  { id: "pdf-pages", name: "PDF 页面工坊", shortName: "PDF 合并拆分", category: "PDF", description: "多文档色标混排、拖拽重排/旋转/插空白页、5 大智能拆分", keywords: ["pdf", "merge", "split", "hb", "cf", "合并", "拆分", "重排"] },
+  { id: "pdf-to-image", name: "PDF 转图片与长图", shortName: "PDF 转图片", category: "PDF", description: "缩略图双向选页、最高 300 DPI 高清导出与自动分段超长图", keywords: ["pdf", "image", "png", "jpg", "ztp", "转图片", "长图"] },
+  { id: "image-to-pdf", name: "图片转 PDF 与证件 A4", shortName: "图片转 PDF", category: "PDF", description: "拖拽排序与 Ctrl+V 贴图、身份证正反面 A4 防盗水印实时预览", keywords: ["img", "pdf", "tpzpdf", "证件", "身份证", "图片转pdf"] },
+  { id: "pdf-watermark-stamp", name: "PDF 水印与骑缝章", shortName: "水印与骑缝章", category: "PDF", description: "所见即所得实时预览、全汉字/Logo 水印、页码、白底抠章与骑缝章切片", keywords: ["watermark", "stamp", "seal", "sy", "qfz", "水印", "骑缝章", "盖章", "页码"] },
+  { id: "pdf-compress", name: "PDF 压缩与修复", shortName: "PDF 压缩", category: "PDF", description: "QPDF 无损瘦身、均衡/极限压缩、结构修复线性化与画质对比", keywords: ["compress", "qpdf", "repair", "ys", "压缩", "瘦身", "修复"] },
+  { id: "pdf-security", name: "PDF 加密与解密", shortName: "PDF 安全锁", category: "PDF", description: "AES-256 强加密、打印/复制/修改权限锁与加密态自动探测解锁", keywords: ["encrypt", "decrypt", "password", "jm", "加密", "解密", "密码"] },
+  { id: "pdf-imposition", name: "发票拼版与报销汇总", shortName: "发票拼版", category: "PDF", description: "电子发票 2合1/4合1 矢量无损拼版、自动识别金额导出 Excel 台账", keywords: ["invoice", "nup", "fp", "pb", "发票", "拼版", "报销"] },
+  { id: "pdf-convert", name: "PDF 转换与原图提取", shortName: "PDF 转换", category: "PDF", description: "PDF 转可编辑/高保真 Word、转 PPT 含演讲备注、MD 提取与去重原图", keywords: ["convert", "word", "ppt", "md", "zh", "转word", "转ppt", "提取原图"] },
+  { id: "word-studio", name: "Word 文档工坊", shortName: "Word 工坊", category: "Word", description: "纸张预览打印、导 MD/HTML、MD 转三套排版 Word、保图合并与提图", keywords: ["word", "docx", "markdown", "wd", "预览", "公文", "合并"] },
+  { id: "excel-studio", name: "Excel / CSV 数据工坊", shortName: "Excel 拆合洗", category: "表格", description: "多表对齐合并、按列拆表 ZIP、UTF-8 BOM 互转、去重脱敏与解锁保护", keywords: ["excel", "xlsx", "csv", "cb", "拆表", "合并表格", "脱敏", "解锁"] },
+  { id: "ppt-studio", name: "PPT 演示工坊", shortName: "PPT 工坊", category: "PPT/安全", description: "三档图片深度瘦身、全媒体画廊与演讲者备注提取、图片生成 PPTX", keywords: ["ppt", "pptx", "slides", "瘦身", "演讲备注", "图转ppt"] },
+  { id: "doc-diff", name: "合同与文档差异比对", shortName: "差异比对", category: "PPT/安全", description: "DOCX/PDF/MD/TXT 跨格式并排与行内修订、高危数值变更筛选与导出", keywords: ["diff", "compare", "contract", "bd", "cy", "合同", "差异", "比对"] },
+  { id: "privacy-scrub", name: "文档隐私体检与抹除", shortName: "隐私体检", category: "PPT/安全", description: "批量体检 PDF/Office 作者、公司、批注与修订痕迹，抹除后二次复检", keywords: ["privacy", "scrub", "metadata", "ys", "tm", "隐私", "脱敏", "元数据"] },
+  { id: "doc-ocr", name: "PaddleOCR 离线识字", shortName: "离线 OCR", category: "本地引擎", description: "100% 离线高精度中英日韩 OCR、支持粘贴截图与扫描件 PDF 逐页识字", keywords: ["ocr", "paddleocr", "text", "识字", "识别", "扫描件"] },
+  { id: "doc-engine-convert", name: "万能引擎互转与 Typst", shortName: "引擎互转/Typst", category: "本地引擎", description: "本机 LibreOffice/Pandoc 批转与 Typst 双栏毫秒级实时排版预览", keywords: ["pandoc", "libreoffice", "typst", "convert", "排版", "互转"] },
+] as const;
 
 export interface DropActionSuggestion {
   readonly id: string;
@@ -163,32 +190,40 @@ export function analyzeDroppedFiles(fileNames: readonly string[]): {
       },
       {
         id: "doc-img-to-pdf",
-        title: `图片合成 PDF / 离线 OCR (${imgCount} 张)`,
-        subtitle: "无损拼合 PDF 或调用 PaddleOCR-json 离线提取文字",
+        title: `图片合成 PDF / 证件 A4 / 离线 OCR (${imgCount} 张)`,
+        subtitle: "无损排版合成 PDF、制作证件防盗复印件或调用 PaddleOCR 离线识字",
         targetRoute: MainRouteIds.doc,
-        subTab: "pdf",
-        badge: "文档 PDF",
+        subTab: "image-to-pdf",
+        badge: "文档 Office",
       },
     );
   }
   if (docCount > 0) {
+    const exts = fileNames.map((n) => (n.includes(".") ? n.slice(n.lastIndexOf(".") + 1).toLowerCase() : ""));
+    const primarySubTab = exts.some((e) => e === "docx")
+      ? "word-studio"
+      : exts.some((e) => e === "xlsx" || e === "csv")
+        ? "excel-studio"
+        : exts.some((e) => e === "pptx")
+          ? "ppt-studio"
+          : "pdf-pages";
     suggestions.push(
       {
         id: "doc-pdf-studio",
-        title: `PDF / Office 编排与加密水印 (${docCount} 份)`,
-        subtitle: "合并拆分、中文水印签章、无损压缩或隐私属性抹除",
+        title: `文档与 Office 深度工坊 (${docCount} 份)`,
+        subtitle: "PDF 页面编排/水印骑缝章/QPDF 压缩加密，Word/Excel/PPT 专业工坊",
         targetRoute: MainRouteIds.doc,
-        subTab: "pdf",
-        badge: "文档 PDF",
+        subTab: primarySubTab,
+        badge: "文档 Office",
       },
       {
         id: "doc-convert",
-        title: `Pandoc / Typst / LibreOffice 格式互转 (${docCount} 份)`,
-        subtitle: "Markdown / DOCX / PDF / HTML / EPUB 离线无损转换",
+        title: `Pandoc / Typst / LibreOffice 本地互转 (${docCount} 份)`,
+        subtitle: "Office 高保真转 PDF 及 Markdown / DOCX / HTML / EPUB 离线无损转换",
         targetRoute: MainRouteIds.doc,
-        subTab: "convert",
+        subTab: "doc-engine-convert",
         engineId: "pandoc",
-        badge: "万能互转",
+        badge: "本地引擎",
       },
     );
   }

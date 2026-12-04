@@ -59,7 +59,15 @@ export interface RpcMethodMap {
   "vision.scrubExif": { req: { paths: string[] }; resp: Record<string, unknown> };
   "vision.upscaleAI": { req: Record<string, unknown>; resp: Record<string, unknown> };
   "vision.upscaleBatch": { req: Record<string, unknown>; resp: Record<string, unknown> };
+  "vision.discoverUpscaleModels": { req: { customDir?: string }; resp: { models: unknown[] } };
   "vision.saveBlob": { req: { dataBase64: string; fileName: string; outputDir?: string; sourcePath?: string }; resp: { path: string; fileName: string; sizeBytes: number } };
+  "vision.pickSavePath": { req: { title?: string; defaultName?: string; extensions?: string[] }; resp: { path: string | null } };
+  "vision.kvGet": { req: { key: string }; resp: { found: boolean; payload: string } };
+  "vision.kvPut": { req: { key: string; payload: string }; resp: { ok: boolean } };
+  "vision.kvDelete": { req: { key: string }; resp: { ok: boolean } };
+  "vision.kvList": { req: { prefix?: string }; resp: { entries: Array<{ key: string; payload: string; updatedAt: number }> } };
+  "vision.onlineSearch": { req: { provider: string; query: string; page?: number; sceneFilter?: string; aspectFilter?: string }; resp: Record<string, unknown> };
+  "vision.onlineSuggest": { req: { query: string }; resp: { suggestions: string[] } };
   "doc.availability": { req: Record<string, never>; resp: Record<string, unknown> };
   "doc.inspectPDF": { req: { path: string }; resp: Record<string, unknown> };
   "doc.mergePDFs": { req: { inputPaths: string[]; outputPath?: string }; resp: Record<string, unknown> };

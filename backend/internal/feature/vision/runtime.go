@@ -76,17 +76,24 @@ type AIUpscaleRequest struct {
 }
 
 type EngineAvailability struct {
-	UpscaylReady  bool     `json:"upscaylReady"`
-	UpscaylPath   string   `json:"upscaylPath"`
-	UpscaylModels []string `json:"upscaylModels"`
-	ExifToolReady bool     `json:"exifToolReady"`
-	ExifToolPath  string   `json:"exifToolPath"`
+	UpscaylReady     bool               `json:"upscaylReady"`
+	UpscaylPath      string             `json:"upscaylPath"`
+	UpscaylModelsDir string             `json:"upscaylModelsDir,omitempty"`
+	UpscaylModels    []string           `json:"upscaylModels"`
+	UpscaylModelInfo []UpscaleModelInfo `json:"upscaylModelInfo"`
+	ExifToolReady    bool               `json:"exifToolReady"`
+	ExifToolPath     string             `json:"exifToolPath"`
 }
 
+const visionKVNamespace = "vision"
+const maxVisionKVPayloadBytes = 512 * 1024
+
 type Runtime struct {
+	store         *persistence.Store
 	resolveBinary func(engineID string) (string, bool)
 	jobManager    *jobs.Manager
 	logger        *logging.Logger
+	online        *OnlineSearchService
 }
 
 func NewRuntime(
@@ -98,22 +105,94 @@ func NewRuntime(
 		resolveBinary: resolveBinary,
 		jobManager:    jobManager,
 		logger:        logger,
+		online:        NewOnlineSearchService(),
 	}
+}
+
+func (r *Runtime) SetStore(store *persistence.Store) {
+	r.store = store
+}
+
+func (r *Runtime) Online() *OnlineSearchService {
+	if r.online == nil {
+		r.online = NewOnlineSearchService()
+	}
+	return r.online
+}
+
+func (r *Runtime) KVGet(ctx context.Context, key string) (string, bool, error) {
+	if r.store == nil {
+		return "", false, nil
+	}
+	cleanKey := strings.TrimSpace(key)
+	if cleanKey == "" {
+		return "", false, fmt.Errorf("KV 键名不能为空")
+	}
+	return r.store.GetDocument(ctx, visionKVNamespace, cleanKey)
+}
+
+func (r *Runtime) KVPut(ctx context.Context, key, payload string) error {
+	if r.store == nil {
+		return nil
+	}
+	cleanKey := strings.TrimSpace(key)
+	if cleanKey == "" {
+		return fmt.Errorf("KV 键名不能为空")
+	}
+	if len(payload) > maxVisionKVPayloadBytes {
+		return fmt.Errorf("轻量配置文档超出 512 KB 上限，严禁写入图片二进制")
+	}
+	return r.store.PutDocument(ctx, visionKVNamespace, cleanKey, payload, time.Now().UnixMilli())
+}
+
+func (r *Runtime) KVDelete(ctx context.Context, key string) error {
+	if r.store == nil {
+		return nil
+	}
+	cleanKey := strings.TrimSpace(key)
+	if cleanKey == "" {
+		return nil
+	}
+	return r.store.DeleteDocument(ctx, visionKVNamespace, cleanKey)
+}
+
+func (r *Runtime) KVList(ctx context.Context, prefix string) ([]persistence.DocumentEntry, error) {
+	if r.store == nil {
+		return []persistence.DocumentEntry{}, nil
+	}
+	return r.store.ListDocuments(ctx, visionKVNamespace, strings.TrimSpace(prefix))
 }
 
 func (r *Runtime) Availability() EngineAvailability {
 	upPath, upOK := r.lookup("upscayl-ncnn")
 	exPath, exOK := r.lookup("exiftool")
-	var models []string
+	var (
+		modelsDir string
+		models    []string
+		infos     []UpscaleModelInfo
+	)
 	if upOK {
-		models = discoverUpscaleModels(upPath)
+		modelsDir = filepath.Join(filepath.Dir(upPath), "models")
+		infos = DiscoverUpscaleModelInfos(upPath, "")
+		models = make([]string, 0, len(infos))
+		for _, m := range infos {
+			models = append(models, m.ID)
+		}
+	} else {
+		infos = DefaultUpscaleModelInfos()
+		models = make([]string, 0, len(infos))
+		for _, m := range infos {
+			models = append(models, m.ID)
+		}
 	}
 	return EngineAvailability{
-		UpscaylReady:  upOK,
-		UpscaylPath:   upPath,
-		UpscaylModels: models,
-		ExifToolReady: exOK,
-		ExifToolPath:  exPath,
+		UpscaylReady:     upOK,
+		UpscaylPath:      upPath,
+		UpscaylModelsDir: modelsDir,
+		UpscaylModels:    models,
+		UpscaylModelInfo: infos,
+		ExifToolReady:    exOK,
+		ExifToolPath:     exPath,
 	}
 }
 
