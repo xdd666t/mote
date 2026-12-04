@@ -2,7 +2,6 @@ import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import { MainRouteIds, MoteRoutes, type MainRouteId } from "@mote/core-navigation";
 import { OperationTraceKeys } from "@mote/core-persistence";
 import type { AIHubSnapshot, EngineHubSnapshot, JobRecord } from "@mote/domain";
-import { showMoteToast } from "@mote/core-design-system";
 import { ShellState } from "./ShellState";
 
 export class ShellViewModel {
@@ -45,8 +44,8 @@ export class ShellViewModel {
       }),
       this.env.backend.subscribe("aihub.updated", (payload) => {
         const snap = payload as unknown as AIHubSnapshot;
-        if (snap?.proxyStatus) {
-          this.state.setProxyStatus(snap.proxyStatus);
+        if (snap?.summary) {
+          this.state.setQuotaSummary(snap.summary);
         }
       }),
     );
@@ -73,8 +72,8 @@ export class ShellViewModel {
     }
     if (aiRes.status === "fulfilled" && aiRes.value) {
       const snap = aiRes.value as unknown as AIHubSnapshot;
-      if (snap.proxyStatus) {
-        this.state.setProxyStatus(snap.proxyStatus);
+      if (snap.summary) {
+        this.state.setQuotaSummary(snap.summary);
       }
     }
   }
@@ -90,38 +89,12 @@ export class ShellViewModel {
     this.env.traceManager.set(OperationTraceKeys.shellSidebarCollapsed, String(next));
   }
 
-  public async toggleProxyQuick(): Promise<void> {
-    try {
-      const running = this.state.proxyStatus?.running ?? false;
-      const snap = (await this.env.backend.call(
-        running ? "aihub.stopProxy" : "aihub.startProxy",
-        {},
-      )) as unknown as AIHubSnapshot;
-      if (snap?.proxyStatus) {
-        this.state.setProxyStatus(snap.proxyStatus);
-      }
-      showMoteToast(running ? "本地 AI 代理网关已停止" : "本地 AI 代理网关已启动");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "切换代理状态失败");
-    }
-  }
-
   public async cancelJob(jobId: string): Promise<void> {
     await this.env.backend.call("jobs.cancel", { jobId });
   }
 
   public async clearCompletedJobs(): Promise<void> {
     await this.env.backend.call("jobs.clearCompleted", {});
-  }
-
-  public async installEngineQuick(engineId: string): Promise<void> {
-    try {
-      await this.env.backend.call("engines.install", { engineId });
-      this.state.setJobDrawerOpen(true);
-      showMoteToast("已提交引擎安装任务（SHA-256 校验下载）");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "启动引擎安装失败");
-    }
   }
 
   public openPath(path: string): void {

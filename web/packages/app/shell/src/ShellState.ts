@@ -1,6 +1,6 @@
 import { ObservableStateBase } from "@mote/core-foundation";
 import { MainRouteIds, type MainRouteId } from "@mote/core-navigation";
-import type { EngineHubSnapshot, JobRecord, ProxyRuntimeStatus } from "@mote/domain";
+import type { EngineHubSnapshot, JobRecord, QuotaSummary } from "@mote/domain";
 
 export class ShellState extends ObservableStateBase {
   public activeRoute: MainRouteId = MainRouteIds.hub;
@@ -15,7 +15,7 @@ export class ShellState extends ObservableStateBase {
   public jobs: JobRecord[] = [];
   public activeJobCount = 0;
   public enginesSnapshot: EngineHubSnapshot | null = null;
-  public proxyStatus: ProxyRuntimeStatus | null = null;
+  public quotaSummary: QuotaSummary | null = null;
   public appVersion = "0.1.0";
   public platformKey = "windows/amd64";
 
@@ -93,8 +93,8 @@ export class ShellState extends ObservableStateBase {
     this.notify();
   }
 
-  public setProxyStatus(status: ProxyRuntimeStatus): void {
-    this.proxyStatus = status;
+  public setQuotaSummary(summary: QuotaSummary): void {
+    this.quotaSummary = summary;
     this.notify();
   }
 

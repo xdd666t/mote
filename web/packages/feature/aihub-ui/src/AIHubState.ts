@@ -1,17 +1,17 @@
 import { ObservableStateBase } from "@mote/core-foundation";
-import type { AccountEntry, AIHubSnapshot } from "@mote/domain";
+import type { AccountProfile, AIHubSnapshot, AITargetKind } from "@mote/domain";
 
-export type AIHubTab = "quota" | "cli" | "logs";
-export type CLITargetId = "claude" | "codex" | "gemini" | "opencode";
+export type AIFilterScope = "all" | AITargetKind;
+export type SecondaryDrawerKind = "none" | "mcp" | "snapshots";
 
 export class AIHubState extends ObservableStateBase {
   public snapshot: AIHubSnapshot | null = null;
-  public activeTab: AIHubTab = "quota";
-  public selectedCLI: CLITargetId = "claude";
-  public showLocalKey = false;
-  public busyProxy = false;
+  public filterScope: AIFilterScope = "all";
+  public secondaryDrawer: SecondaryDrawerKind = "none";
+  public probingIds: Set<string> = new Set();
+  public activatingId: string | null = null;
 
-  public editingAccount: AccountEntry | null = null;
+  public editingAccount: AccountProfile | null = null;
   public accountModalOpen = false;
   public deletingAccountId: string | null = null;
 
@@ -20,30 +20,31 @@ export class AIHubState extends ObservableStateBase {
     this.notify();
   }
 
-  public setActiveTab(tab: AIHubTab): void {
-    if (this.activeTab !== tab) {
-      this.activeTab = tab;
+  public setFilterScope(scope: AIFilterScope): void {
+    if (this.filterScope !== scope) {
+      this.filterScope = scope;
       this.notify();
     }
   }
 
-  public setSelectedCLI(target: CLITargetId): void {
-    if (this.selectedCLI !== target) {
-      this.selectedCLI = target;
+  public setSecondaryDrawer(kind: SecondaryDrawerKind): void {
+    if (this.secondaryDrawer !== kind) {
+      this.secondaryDrawer = kind;
       this.notify();
     }
   }
 
-  public toggleShowLocalKey(): void {
-    this.showLocalKey = !this.showLocalKey;
+  public setProbing(id: string, active: boolean): void {
+    const next = new Set(this.probingIds);
+    if (active) next.add(id);
+    else next.delete(id);
+    this.probingIds = next;
     this.notify();
   }
 
-  public setBusyProxy(v: boolean): void {
-    if (this.busyProxy !== v) {
-      this.busyProxy = v;
-      this.notify();
-    }
+  public setActivatingId(id: string | null): void {
+    this.activatingId = id;
+    this.notify();
   }
 
   public openCreateAccount(): void {
@@ -52,7 +53,7 @@ export class AIHubState extends ObservableStateBase {
     this.notify();
   }
 
-  public openEditAccount(account: AccountEntry): void {
+  public openEditAccount(account: AccountProfile): void {
     this.editingAccount = account;
     this.accountModalOpen = true;
     this.notify();

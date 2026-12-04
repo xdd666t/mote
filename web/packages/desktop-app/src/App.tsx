@@ -7,8 +7,12 @@ import { MainRouteIds } from "@mote/core-navigation";
 import { OperationTraceKeys, OperationTraceManager } from "@mote/core-persistence";
 import { normalizeSettingsSnapshot } from "@mote/domain";
 import { AIHubPage } from "@mote/feature-aihub-ui";
+import { DocPage } from "@mote/feature-doc-ui";
 import { EnginesPage } from "@mote/feature-engines-ui";
+import { MediaPage } from "@mote/feature-media-ui";
 import { SettingsPage } from "@mote/feature-settings-ui";
+import { SysGeekPage } from "@mote/feature-sysgeek-ui";
+import { VisionPage } from "@mote/feature-vision-ui";
 
 const ThemeSynchronizer: React.FC<{ readonly children: React.ReactNode }> = ({ children }) => {
   const env = useAppEnvironment();
@@ -67,6 +71,10 @@ export const App: React.FC = () => {
   const routeRenderers = useMemo<RouteRendererMap>(
     () => ({
       [MainRouteIds.aihub]: () => <AIHubPage />,
+      [MainRouteIds.vision]: () => <VisionPage />,
+      [MainRouteIds.doc]: () => <DocPage />,
+      [MainRouteIds.media]: () => <MediaPage />,
+      [MainRouteIds.sysgeek]: () => <SysGeekPage />,
       [MainRouteIds.engines]: () => <EnginesPage />,
       [MainRouteIds.settings]: () => <SettingsPage />,
     }),

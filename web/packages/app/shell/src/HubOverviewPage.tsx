@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { formatBytes } from "@mote/core-foundation";
 import { MainRouteIds, MoteRoutes, type MainRouteId } from "@mote/core-navigation";
-import type { EngineHubSnapshot, ProxyRuntimeStatus } from "@mote/domain";
+import type { EngineHubSnapshot, QuotaSummary } from "@mote/domain";
 import { MoteBadge, MoteButton, MoteCard } from "@mote/core-design-system";
 
 const RouteIconMap: Record<MainRouteId, React.ReactNode> = {
@@ -30,18 +30,16 @@ const RouteIconMap: Record<MainRouteId, React.ReactNode> = {
 
 export const HubOverviewPage: React.FC<{
   readonly enginesSnapshot: EngineHubSnapshot | null;
-  readonly proxyStatus: ProxyRuntimeStatus | null;
+  readonly quotaSummary: QuotaSummary | null;
   readonly activeJobCount: number;
   readonly onNavigate: (route: MainRouteId) => void;
-  readonly onToggleProxy: () => void;
   readonly onOpenJobs: () => void;
   readonly onFilesPicked: (names: string[]) => void;
 }> = ({
   enginesSnapshot,
-  proxyStatus,
+  quotaSummary,
   activeJobCount,
   onNavigate,
-  onToggleProxy,
   onOpenJobs,
   onFilesPicked,
 }) => {
@@ -59,7 +57,6 @@ export const HubOverviewPage: React.FC<{
 
   return (
     <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-5 p-6">
-      {/* 万能文件投递台 Hero */}
       <MoteCard
         className="relative overflow-hidden p-5"
         style={{
@@ -79,7 +76,7 @@ export const HubOverviewPage: React.FC<{
               拖入任意本地文件，即刻匹配顶级开源引擎
             </h1>
             <p className="mt-1 text-[13px] leading-relaxed" style={{ color: "var(--mote-text-secondary)" }}>
-              图片、扫描 PDF、会议录音、视频或压缩包均可直接拖放至窗口任意位置；AI 多账号代理与后台队列关窗托盘常驻。
+              图片超分压图、PDF/Office 无损编排、音视频剪辑转写、高权限系统工具与 AI 额度秒切，全部在您的本机安全闭环完成。
             </p>
           </div>
 
@@ -107,13 +104,13 @@ export const HubOverviewPage: React.FC<{
               icon={<Sparkles size={15} />}
               onClick={() => onNavigate(MainRouteIds.aihub)}
             >
-              进入 AI 额度中心
+              AI 额度与切换
             </MoteButton>
           </div>
         </div>
       </MoteCard>
 
-      {/* 实时本地状态脉冲三卡 */}
+      {/* 三联全景状态卡片 */}
       <div
         className="grid gap-3"
         style={{ gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))" }}
@@ -121,26 +118,30 @@ export const HubOverviewPage: React.FC<{
         <MoteCard className="flex flex-col justify-between gap-3 p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-              本地 AI 故障转移网关
+              AI 额度与配置状态
             </span>
-            <MoteBadge tone={proxyStatus?.running ? "success" : "neutral"} dot>
-              {proxyStatus?.running ? "运行中" : "未启动"}
+            <MoteBadge tone="accent" dot>
+              已探测 {quotaSummary?.detectedCliCount ?? 0} 个 CLI
             </MoteBadge>
           </div>
           <div>
-            <div className="truncate font-mono text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-              {proxyStatus?.endpointUrl || "http://127.0.0.1:8317"}
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono text-[22px] font-bold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                {quotaSummary && quotaSummary.totalAccounts > 0
+                  ? `${Math.round(quotaSummary.avgWindow5hPct)}%`
+                  : "--"}
+              </span>
+              <span className="text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+                平均 5h 窗口余量 · {quotaSummary?.totalAccounts ?? 0} 个账号
+              </span>
             </div>
             <div className="mt-1 text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-              就绪账号 {proxyStatus?.readyAccountCount ?? 0} · 累计切号 {proxyStatus?.totalFailovers ?? 0} 次
+              直改本机 CLI 配置、自动备份回滚，零中间反代
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <MoteButton size="sm" variant={proxyStatus?.running ? "secondary" : "primary"} onClick={onToggleProxy}>
-              {proxyStatus?.running ? "停止网关" : "一键启动"}
-            </MoteButton>
-            <MoteButton size="sm" variant="ghost" onClick={() => onNavigate(MainRouteIds.aihub)}>
-              管理账号池
+          <div>
+            <MoteButton size="sm" variant="primary" onClick={() => onNavigate(MainRouteIds.aihub)}>
+              查看额度与切号
             </MoteButton>
           </div>
         </MoteCard>
@@ -150,16 +151,16 @@ export const HubOverviewPage: React.FC<{
             <span className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
               开源引擎中心 (Engine Hub)
             </span>
-            <MoteBadge tone="accent">
+            <MoteBadge tone="success">
               {enginesSnapshot ? `${enginesSnapshot.readyCount}/${enginesSnapshot.totalCount} 就绪` : "扫描中"}
             </MoteBadge>
           </div>
           <div>
-            <div className="text-[18px] font-bold" style={{ color: "var(--mote-text-primary)" }}>
+            <div className="font-mono text-[22px] font-bold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
               {enginesSnapshot ? formatBytes(enginesSnapshot.totalDiskBytes) : "0 B"}
             </div>
             <div className="mt-1 text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-              按需 SHA-256 校验拉取，自动复用系统 PATH 已有程序
+              按需 SHA-256 校验拉取，自动复用本机 PATH 程序
             </div>
           </div>
           <div>
@@ -172,19 +173,19 @@ export const HubOverviewPage: React.FC<{
         <MoteCard className="flex flex-col justify-between gap-3 p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-              后台任务与数据隐私
+              后台队列与隐私安全
             </span>
             <MoteBadge tone={activeJobCount > 0 ? "warning" : "success"} dot>
-              {activeJobCount > 0 ? `${activeJobCount} 进行中` : "空闲"}
+              {activeJobCount > 0 ? `${activeJobCount} 执行中` : "空闲"}
             </MoteBadge>
           </div>
           <div>
             <div className="flex items-center gap-1.5 text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
               <ShieldCheck size={16} style={{ color: "var(--mote-success)" }} />
-              AES-256-GCM 凭据加密就绪
+              AES-256-GCM + age 零信任护盾
             </div>
             <div className="mt-1 text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-              关窗自动卸载渲染进程释放百兆内存，托盘持续保活
+              关窗自动卸载渲染进程释放百兆内存，托盘无感保活
             </div>
           </div>
           <div>
@@ -195,14 +196,14 @@ export const HubOverviewPage: React.FC<{
         </MoteCard>
       </div>
 
-      {/* 工坊快捷矩阵 */}
+      {/* 全量硬核工坊矩阵 */}
       <div>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-            全部硬核工坊
+            全部本地硬核工坊
           </h2>
           <span className="text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-            按 Ctrl+K 快速检索直达
+            按 Ctrl+K 拼音首字母秒搜直达
           </span>
         </div>
 
@@ -228,14 +229,8 @@ export const HubOverviewPage: React.FC<{
                     <span
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]"
                       style={{
-                        backgroundColor:
-                          w.phaseStatus === "live"
-                            ? "var(--mote-accent-soft)"
-                            : "var(--mote-surface-subtle)",
-                        color:
-                          w.phaseStatus === "live"
-                            ? "var(--mote-accent)"
-                            : "var(--mote-text-secondary)",
+                        backgroundColor: "var(--mote-accent-soft)",
+                        color: "var(--mote-accent)",
                       }}
                     >
                       {RouteIconMap[w.id]}
@@ -251,16 +246,11 @@ export const HubOverviewPage: React.FC<{
                       )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <MoteBadge tone={w.phaseStatus === "live" ? "success" : "neutral"}>
-                      {w.phaseStatus === "live" ? "已上线" : "引擎预备"}
-                    </MoteBadge>
-                    <ArrowUpRight
-                      size={15}
-                      className="opacity-40 transition-opacity group-hover:opacity-100"
-                      style={{ color: "var(--mote-accent)" }}
-                    />
-                  </div>
+                  <ArrowUpRight
+                    size={16}
+                    className="opacity-45 transition-all group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
+                    style={{ color: "var(--mote-accent)" }}
+                  />
                 </div>
                 <p className="line-clamp-2 text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
                   {w.description}

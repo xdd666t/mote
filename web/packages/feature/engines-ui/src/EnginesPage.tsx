@@ -25,7 +25,6 @@ import { EnginesViewModel } from "./EnginesViewModel";
 
 const CategoryTabs: readonly { readonly id: EngineCategory; readonly label: string }[] = [
   { id: "all", label: "全部" },
-  { id: "ai", label: "AI 调度" },
   { id: "vision", label: "视觉 AI" },
   { id: "doc", label: "文档 PDF" },
   { id: "media", label: "音视频" },

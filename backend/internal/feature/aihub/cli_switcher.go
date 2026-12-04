@@ -35,18 +35,18 @@ func (r *Runtime) resolveCLIConfigPath(target string) (cliTargetMeta, string, er
 	return cliTargetMeta{}, "", fmt.Errorf("不支持的 CLI 工具目标: %s", target)
 }
 
-// inspectCLITargets 真实扫描本机各 AI 编程工具配置文件状态（绝不伪造）。
-func (r *Runtime) inspectCLITargets(proxyEndpoint string, activeMap map[string]string) []CLITargetStatus {
+// inspectCLITargets 真实扫描本机各 AI 编程工具配置文件状态。
+func (r *Runtime) inspectCLITargets(activeMap map[string]string, nameByID map[string]string) []CLITargetStatus {
 	out := make([]CLITargetStatus, 0, len(supportedCLITargets))
-	normProxy := strings.TrimRight(strings.TrimSpace(proxyEndpoint), "/")
-
 	for _, meta := range supportedCLITargets {
 		cfgPath := filepath.Join(append([]string{r.homeDir}, meta.RelPath...)...)
+		activeID := activeMap[meta.Target]
 		status := CLITargetStatus{
 			Target:          meta.Target,
 			DisplayName:     meta.DisplayName,
 			ConfigPath:      cfgPath,
-			ActiveProfileID: activeMap[meta.Target],
+			ActiveAccountID: activeID,
+			ActiveName:      nameByID[activeID],
 		}
 		raw, err := os.ReadFile(cfgPath)
 		if err != nil {
@@ -63,9 +63,6 @@ func (r *Runtime) inspectCLITargets(proxyEndpoint string, activeMap map[string]s
 			status.CurrentBaseURL, status.CurrentModel, status.MCPCount = parseGeminiConfig(raw)
 		case "opencode":
 			status.CurrentBaseURL, status.CurrentModel, status.MCPCount = parseOpenCodeConfig(raw)
-		}
-		if normProxy != "" && strings.HasPrefix(strings.TrimRight(status.CurrentBaseURL, "/"), normProxy) {
-			status.UsingMoteProxy = true
 		}
 		out = append(out, status)
 	}
@@ -131,9 +128,14 @@ func parseOpenCodeConfig(raw []byte) (baseURL, model string, mcpCount int) {
 		model = m
 	}
 	if prov, ok := doc["provider"].(map[string]any); ok {
-		if moteProv, ok := prov["mote"].(map[string]any); ok {
-			if opts, ok := moteProv["options"].(map[string]any); ok {
-				baseURL, _ = opts["baseURL"].(string)
+		for _, v := range prov {
+			if pMap, ok := v.(map[string]any); ok {
+				if opts, ok := pMap["options"].(map[string]any); ok {
+					if u, ok := opts["baseURL"].(string); ok && u != "" {
+						baseURL = u
+						break
+					}
+				}
 			}
 		}
 	}
@@ -158,7 +160,7 @@ func (r *Runtime) backupFileBeforeWrite(target, filePath, reason string) (*Confi
 	if err = persistence.AtomicWriteFile(backupPath, raw, 0o600); err != nil {
 		return nil, err
 	}
-	rec := &ConfigSnapshotRecord{
+	return &ConfigSnapshotRecord{
 		ID:         snapID,
 		Target:     target,
 		FilePath:   filePath,
@@ -166,27 +168,32 @@ func (r *Runtime) backupFileBeforeWrite(target, filePath, reason string) (*Confi
 		Reason:     reason,
 		ByteSize:   int64(len(raw)),
 		CreatedAt:  now.UnixMilli(),
-	}
-	return rec, nil
+	}, nil
 }
 
-func (r *Runtime) applyProfileToDisk(target, baseURL, apiKey, model string, extraEnv map[string]string, mcpServers []MCPServerSpec) error {
-	_, cfgPath, err := r.resolveCLIConfigPath(target)
+func (r *Runtime) applyAccountToDisk(acc AccountProfile, plainKey string, mcpServers []MCPServerSpec) error {
+	_, cfgPath, err := r.resolveCLIConfigPath(acc.Target)
 	if err != nil {
 		return err
 	}
-
-	switch target {
+	// 若该账号档案是从磁盘原样捕获的快照（且无额外覆盖字段），直接原样恢复配置
+	if acc.RawSnapshotPath != "" && acc.BaseURL == "" && plainKey == "" {
+		raw, readErr := os.ReadFile(acc.RawSnapshotPath)
+		if readErr == nil {
+			return persistence.AtomicWriteFile(cfgPath, raw, 0o600)
+		}
+	}
+	switch acc.Target {
 	case "claude":
-		return writeClaudeJSON(cfgPath, baseURL, apiKey, model, extraEnv, mcpServers)
+		return writeClaudeJSON(cfgPath, acc.BaseURL, plainKey, acc.Model, acc.ExtraEnv, mcpServers)
 	case "codex":
-		return writeCodexTOML(cfgPath, baseURL, apiKey, model, mcpServers)
+		return writeCodexTOML(cfgPath, acc.BaseURL, plainKey, acc.Model, mcpServers)
 	case "gemini":
-		return writeGeminiJSON(cfgPath, baseURL, apiKey, model, extraEnv, mcpServers)
+		return writeGeminiJSON(cfgPath, acc.BaseURL, plainKey, acc.Model, acc.ExtraEnv, mcpServers)
 	case "opencode":
-		return writeOpenCodeJSON(cfgPath, baseURL, apiKey, model, mcpServers)
+		return writeOpenCodeJSON(cfgPath, acc.BaseURL, plainKey, acc.Model, mcpServers)
 	default:
-		return fmt.Errorf("未支持的 CLI 配置目标: %s", target)
+		return fmt.Errorf("目标 %s 不支持自动写盘（仅作为额度追踪档案）", acc.Target)
 	}
 }
 
@@ -280,9 +287,9 @@ func writeOpenCodeJSON(cfgPath, baseURL, apiKey, model string, mcpServers []MCPS
 	if apiKey != "" {
 		opts["apiKey"] = apiKey
 	}
-	prov["mote"] = map[string]any{
+	prov["active"] = map[string]any{
 		"npm":     "@ai-sdk/openai-compatible",
-		"name":    "Mote Local Gateway",
+		"name":    "Active Provider",
 		"options": opts,
 	}
 	doc["provider"] = prov
@@ -298,18 +305,18 @@ func writeOpenCodeJSON(cfgPath, baseURL, apiKey, model string, mcpServers []MCPS
 
 func writeCodexTOML(cfgPath, baseURL, apiKey, model string, mcpServers []MCPServerSpec) error {
 	var b strings.Builder
-	b.WriteString("# Managed by Mote AI Hub (backup snapshots saved automatically)\n")
+	b.WriteString("# Managed by Mote AI Switcher (automatic rollback snapshots enabled)\n")
 	if model != "" {
 		b.WriteString(fmt.Sprintf("model = %q\n", model))
 	}
-	b.WriteString("model_provider = \"mote\"\n\n")
-	b.WriteString("[model_providers.mote]\n")
-	b.WriteString("name = \"Mote Gateway\"\n")
 	if baseURL != "" {
-		b.WriteString(fmt.Sprintf("base_url = %q\n", strings.TrimRight(baseURL, "/")+"/v1"))
+		b.WriteString("model_provider = \"custom\"\n\n")
+		b.WriteString("[model_providers.custom]\n")
+		b.WriteString("name = \"Custom Provider\"\n")
+		b.WriteString(fmt.Sprintf("base_url = %q\n", strings.TrimRight(baseURL, "/")))
+		b.WriteString("wire_api = \"responses\"\n")
+		b.WriteString("env_key = \"OPENAI_API_KEY\"\n")
 	}
-	b.WriteString("wire_api = \"responses\"\n")
-	b.WriteString("env_key = \"OPENAI_API_KEY\"\n")
 
 	for _, srv := range mcpServers {
 		if !srv.Enabled || !targetIncluded(srv.Targets, "codex") {
@@ -346,10 +353,7 @@ func buildMCPJSONMap(target string, servers []MCPServerSpec) map[string]any {
 		if !s.Enabled || !targetIncluded(s.Targets, target) {
 			continue
 		}
-		entry := map[string]any{
-			"command": s.Command,
-			"args":    s.Args,
-		}
+		entry := map[string]any{"command": s.Command, "args": s.Args}
 		if len(s.Env) > 0 {
 			entry["env"] = s.Env
 		}

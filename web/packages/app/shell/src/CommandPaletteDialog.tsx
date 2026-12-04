@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { pinyin } from "pinyin-pro";
-import { ArrowRight, Cpu, Power, Search, Terminal } from "lucide-react";
+import { ArrowRight, Cpu, Layers, Search, Sparkles } from "lucide-react";
 import { MoteRoutes, type MainRouteId } from "@mote/core-navigation";
 import { MoteBadge } from "@mote/core-design-system";
 
@@ -22,12 +22,10 @@ function buildSearchableText(label: string, desc: string, keywords: readonly str
 
 export const CommandPaletteDialog: React.FC<{
   readonly open: boolean;
-  readonly proxyRunning: boolean;
   readonly onClose: () => void;
   readonly onNavigate: (route: MainRouteId) => void;
-  readonly onToggleProxy: () => void;
   readonly onOpenJobs: () => void;
-}> = ({ open, proxyRunning, onClose, onNavigate, onToggleProxy, onOpenJobs }) => {
+}> = ({ open, onClose, onNavigate, onOpenJobs }) => {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -37,7 +35,7 @@ export const CommandPaletteDialog: React.FC<{
       id: `route:${r.id}`,
       label: r.label,
       description: r.description,
-      category: r.phaseStatus === "live" ? "工坊" : "路线图",
+      category: "工坊",
       searchable: buildSearchableText(r.label, r.description, r.keywords),
       run: () => {
         onNavigate(r.id);
@@ -45,22 +43,12 @@ export const CommandPaletteDialog: React.FC<{
       },
     }));
 
-    const quickActions: PaletteItem[] = [
-      {
-        id: "action:toggle-proxy",
-        label: proxyRunning ? "停止本地 AI 代理网关" : "启动本地 AI 代理网关",
-        description: "立即切换 127.0.0.1 本地多账号故障转移网关状态",
-        category: "快捷动作",
-        searchable: buildSearchableText("启停本地AI代理网关", "proxy gateway start stop", ["proxy", "ai", "dl"]),
-        run: () => {
-          onToggleProxy();
-          onClose();
-        },
-      },
+    return [
+      ...routeItems,
       {
         id: "action:open-jobs",
         label: "打开后台任务队列",
-        description: "查看正在进行的引擎下载与本地批处理任务进度",
+        description: "查看引擎拉取与本地批处理任务实时进度",
         category: "快捷动作",
         searchable: buildSearchableText("打开后台任务队列", "jobs tasks progress", ["job", "task", "rw"]),
         run: () => {
@@ -69,8 +57,7 @@ export const CommandPaletteDialog: React.FC<{
         },
       },
     ];
-    return [...quickActions, ...routeItems];
-  }, [proxyRunning, onNavigate, onClose, onToggleProxy, onOpenJobs]);
+  }, [onNavigate, onClose, onOpenJobs]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -135,7 +122,7 @@ export const CommandPaletteDialog: React.FC<{
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索工坊、开源引擎或快捷动作（支持拼音首字母，如 ed / yq）..."
+            placeholder="搜索工坊、开源引擎或快捷动作（支持拼音首字母，如 ed / pdf / yq）..."
             className="h-full flex-1 bg-transparent text-[14px] outline-none"
             style={{ color: "var(--mote-text-primary)" }}
           />
@@ -177,12 +164,12 @@ export const CommandPaletteDialog: React.FC<{
                         color: active ? "var(--mote-on-accent)" : "var(--mote-text-secondary)",
                       }}
                     >
-                      {item.id.startsWith("action:toggle") ? (
-                        <Power size={14} />
+                      {item.id.includes("aihub") ? (
+                        <Sparkles size={14} />
                       ) : item.id.includes("engines") ? (
                         <Cpu size={14} />
                       ) : (
-                        <Terminal size={14} />
+                        <Layers size={14} />
                       )}
                     </span>
                     <div className="min-w-0">
@@ -195,9 +182,7 @@ export const CommandPaletteDialog: React.FC<{
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <MoteBadge tone={item.category === "路线图" ? "neutral" : "accent"}>
-                      {item.category}
-                    </MoteBadge>
+                    <MoteBadge tone="accent">{item.category}</MoteBadge>
                     {active && <ArrowRight size={14} style={{ color: "var(--mote-accent)" }} />}
                   </div>
                 </button>

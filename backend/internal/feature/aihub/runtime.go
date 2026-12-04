@@ -18,33 +18,27 @@ import (
 
 const (
 	aihubNamespace = "aihub"
-	aihubStateKey  = "hub_state_v1"
-	maxRequestLogs = 200
+	aihubStateKey  = "hub_state_v2"
 	maxSnapshots   = 60
 )
 
 type persistedHubState struct {
-	Config         ProxyConfig            `json:"config"`
-	Accounts       []AccountEntry         `json:"accounts"`
-	Profiles       []CLIProfile           `json:"profiles"`
-	ActiveProfiles map[string]string      `json:"activeProfiles"`
+	Accounts       []AccountProfile       `json:"accounts"`
+	ActiveAccounts map[string]string      `json:"activeAccounts"` // target -> accountID
 	MCPServers     []MCPServerSpec        `json:"mcpServers"`
 	Snapshots      []ConfigSnapshotRecord `json:"snapshots"`
 }
 
-// Runtime 是 AI 额度切换与多通道调度中心的唯一无头状态机。
+// Runtime 专注 AI 账号实时额度遥测与本地 CLI 配置一键原子切换（零反代）。
 type Runtime struct {
-	mu                 sync.RWMutex
-	paths              foundation.AppPaths
-	homeDir            string
-	store              *persistence.Store
-	vault              *persistence.SecretVault
-	logger             *logging.Logger
-	resolveBinaryFunc  func(engineID string) (string, bool)
-	onBroadcast        func(topic string, payload any)
-	state              persistedHubState
-	requestLogs        []ProxyRequestLog
-	gateway            *localGateway
+	mu          sync.RWMutex
+	paths       foundation.AppPaths
+	homeDir     string
+	store       *persistence.Store
+	vault       *persistence.SecretVault
+	logger      *logging.Logger
+	onBroadcast func(topic string, payload any)
+	state       persistedHubState
 }
 
 func NewRuntime(
@@ -52,10 +46,9 @@ func NewRuntime(
 	store *persistence.Store,
 	vault *persistence.SecretVault,
 	logger *logging.Logger,
-	resolveBinaryFunc func(engineID string) (string, bool),
 	onBroadcast func(topic string, payload any),
 ) *Runtime {
-	return NewRuntimeWithHome(paths, platform.UserHomeDir(), store, vault, logger, resolveBinaryFunc, onBroadcast)
+	return NewRuntimeWithHome(paths, platform.UserHomeDir(), store, vault, logger, onBroadcast)
 }
 
 func NewRuntimeWithHome(
@@ -64,38 +57,24 @@ func NewRuntimeWithHome(
 	store *persistence.Store,
 	vault *persistence.SecretVault,
 	logger *logging.Logger,
-	resolveBinaryFunc func(engineID string) (string, bool),
 	onBroadcast func(topic string, payload any),
 ) *Runtime {
 	r := &Runtime{
-		paths:             paths,
-		homeDir:           homeDir,
-		store:             store,
-		vault:             vault,
-		logger:            logger,
-		resolveBinaryFunc: resolveBinaryFunc,
-		onBroadcast:       onBroadcast,
+		paths:       paths,
+		homeDir:     homeDir,
+		store:       store,
+		vault:       vault,
+		logger:      logger,
+		onBroadcast: onBroadcast,
 		state: persistedHubState{
-			Config:         defaultProxyConfig(),
-			ActiveProfiles: make(map[string]string),
+			Accounts:       make([]AccountProfile, 0),
+			ActiveAccounts: make(map[string]string),
+			MCPServers:     make([]MCPServerSpec, 0),
+			Snapshots:      make([]ConfigSnapshotRecord, 0),
 		},
 	}
-	r.gateway = newLocalGateway(r)
 	r.loadState()
 	return r
-}
-
-func defaultProxyConfig() ProxyConfig {
-	return ProxyConfig{
-		EngineMode:      "builtin_gateway",
-		Host:            "127.0.0.1",
-		Port:            8317,
-		LocalAPIKey:     "mote-sk-" + randomHex(12),
-		RoutingStrategy: "priority",
-		FailoverOn429:   true,
-		CooldownSeconds: 60,
-		AutoStart:       false,
-	}
 }
 
 func (r *Runtime) loadState() {
@@ -108,20 +87,8 @@ func (r *Runtime) loadState() {
 	}
 	var loaded persistedHubState
 	if json.Unmarshal([]byte(raw), &loaded) == nil {
-		if loaded.Config.Host == "" {
-			loaded.Config.Host = "127.0.0.1"
-		}
-		if loaded.Config.Port <= 0 {
-			loaded.Config.Port = 8317
-		}
-		if loaded.Config.LocalAPIKey == "" {
-			loaded.Config.LocalAPIKey = "mote-sk-" + randomHex(12)
-		}
-		if loaded.Config.CooldownSeconds <= 0 {
-			loaded.Config.CooldownSeconds = 60
-		}
-		if loaded.ActiveProfiles == nil {
-			loaded.ActiveProfiles = make(map[string]string)
+		if loaded.ActiveAccounts == nil {
+			loaded.ActiveAccounts = make(map[string]string)
 		}
 		r.state = loaded
 	}
@@ -138,37 +105,10 @@ func (r *Runtime) saveStateLocked(ctx context.Context) error {
 	return r.store.PutDocument(ctx, aihubNamespace, aihubStateKey, string(raw), time.Now().UnixMilli())
 }
 
-func (r *Runtime) resolveCLIProxyBinary() (string, bool) {
-	if r.resolveBinaryFunc == nil {
-		return "", false
-	}
-	return r.resolveBinaryFunc("cliproxyapi")
-}
-
-func (r *Runtime) currentConfig() ProxyConfig {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.state.Config
-}
-
 func (r *Runtime) Snapshot() HubSnapshot {
-	proxyStatus := r.gateway.Status()
-
 	r.mu.RLock()
-	now := time.Now().UnixMilli()
-	accounts := make([]AccountEntry, len(r.state.Accounts))
-	for i, acc := range r.state.Accounts {
-		if acc.Status == "cooldown" && acc.CooldownUntil > 0 && now >= acc.CooldownUntil {
-			acc.Status = "ready"
-			acc.CooldownUntil = 0
-		}
-		if acc.Models == nil {
-			acc.Models = []string{}
-		}
-		accounts[i] = acc
-	}
-	profiles := make([]CLIProfile, len(r.state.Profiles))
-	copy(profiles, r.state.Profiles)
+	accounts := make([]AccountProfile, len(r.state.Accounts))
+	copy(accounts, r.state.Accounts)
 	mcps := make([]MCPServerSpec, len(r.state.MCPServers))
 	copy(mcps, r.state.MCPServers)
 	for i := range mcps {
@@ -181,25 +121,52 @@ func (r *Runtime) Snapshot() HubSnapshot {
 	}
 	snaps := make([]ConfigSnapshotRecord, len(r.state.Snapshots))
 	copy(snaps, r.state.Snapshots)
-	logs := make([]ProxyRequestLog, len(r.requestLogs))
-	copy(logs, r.requestLogs)
-	activeMap := make(map[string]string, len(r.state.ActiveProfiles))
-	for k, v := range r.state.ActiveProfiles {
+	activeMap := make(map[string]string, len(r.state.ActiveAccounts))
+	for k, v := range r.state.ActiveAccounts {
 		activeMap[k] = v
 	}
-	cfg := r.state.Config
 	r.mu.RUnlock()
 
-	cliTargets := r.inspectCLITargets(proxyStatus.EndpointURL, activeMap)
+	nameByID := make(map[string]string, len(accounts))
+	summary := QuotaSummary{TotalAccounts: len(accounts)}
+	var sum5h float64
+	var winCnt int
+	for _, a := range accounts {
+		nameByID[a.ID] = a.Name
+		if a.QuotaMode != "balance" {
+			sum5h += a.Quota5hPct
+			winCnt++
+		}
+		if a.QuotaMode != "window" {
+			if strings.EqualFold(a.BalanceCurrency, "CNY") {
+				summary.TotalBalanceCNY += a.BalanceAmount
+			} else {
+				summary.TotalBalanceUSD += a.BalanceAmount
+			}
+		}
+		if a.QuotaMode != "balance" && a.Quota5hPct <= 20 {
+			summary.LowQuotaAccounts++
+		} else {
+			summary.HealthyAccounts++
+		}
+	}
+	if winCnt > 0 {
+		summary.AvgWindow5hPct = sum5h / float64(winCnt)
+	}
+
+	cliTargets := r.inspectCLITargets(activeMap, nameByID)
+	for _, t := range cliTargets {
+		if t.ConfigExists {
+			summary.DetectedCLICount++
+		}
+	}
+
 	return HubSnapshot{
-		Config:      cfg,
-		ProxyStatus: proxyStatus,
-		Accounts:    accounts,
-		CLITargets:  cliTargets,
-		Profiles:    profiles,
-		MCPServers:  mcps,
-		Snapshots:   snaps,
-		RequestLogs: logs,
+		Summary:    summary,
+		Accounts:   accounts,
+		CLITargets: cliTargets,
+		MCPServers: mcps,
+		Snapshots:  snaps,
 	}
 }
 
@@ -209,80 +176,26 @@ func (r *Runtime) broadcastSnapshot() {
 	}
 }
 
-func (r *Runtime) IsProxyRunning() bool {
-	return r.gateway.Status().Running
-}
-
-func (r *Runtime) StartProxy() (HubSnapshot, error) {
-	if err := r.gateway.Start(); err != nil {
-		r.broadcastSnapshot()
-		return r.Snapshot(), err
-	}
-	if r.logger != nil {
-		st := r.gateway.Status()
-		r.logger.Info("aihub", "本地 AI 网关已启动 (%s -> %s)", st.ActiveEngineMode, st.EndpointURL)
-	}
-	snap := r.Snapshot()
-	r.broadcastSnapshot()
-	return snap, nil
-}
-
-func (r *Runtime) StopProxy(ctx context.Context) (HubSnapshot, error) {
-	if err := r.gateway.Stop(ctx); err != nil {
-		return r.Snapshot(), err
-	}
-	if r.logger != nil {
-		r.logger.Info("aihub", "本地 AI 网关已停止")
-	}
-	snap := r.Snapshot()
-	r.broadcastSnapshot()
-	return snap, nil
-}
-
-func (r *Runtime) UpdateConfig(ctx context.Context, next ProxyConfig) (HubSnapshot, error) {
-	if strings.TrimSpace(next.Host) == "" {
-		next.Host = "127.0.0.1"
-	}
-	if next.Port <= 0 || next.Port > 65535 {
-		next.Port = 8317
-	}
-	if next.EngineMode != "builtin_gateway" && next.EngineMode != "cliproxyapi" {
-		next.EngineMode = "builtin_gateway"
-	}
-	if next.RoutingStrategy != "priority" && next.RoutingStrategy != "round_robin" && next.RoutingStrategy != "quota_drain" {
-		next.RoutingStrategy = "priority"
-	}
-	if next.CooldownSeconds < 5 {
-		next.CooldownSeconds = 60
-	}
-
-	r.mu.Lock()
-	if strings.TrimSpace(next.LocalAPIKey) == "" {
-		next.LocalAPIKey = r.state.Config.LocalAPIKey
-	}
-	r.state.Config = next
-	err := r.saveStateLocked(ctx)
-	r.mu.Unlock()
-	if err != nil {
-		return r.Snapshot(), err
-	}
-	snap := r.Snapshot()
-	r.broadcastSnapshot()
-	return snap, nil
-}
-
 func (r *Runtime) UpsertAccount(ctx context.Context, in AccountUpsertInput) (HubSnapshot, error) {
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		return r.Snapshot(), fmt.Errorf("账号名称不能为空")
 	}
+	target := strings.ToLower(strings.TrimSpace(in.Target))
+	if target == "" {
+		target = "claude"
+	}
 	provider := strings.ToLower(strings.TrimSpace(in.Provider))
 	if provider == "" {
-		provider = "openai"
+		provider = defaultProviderForTarget(target)
 	}
-	authMode := strings.ToLower(strings.TrimSpace(in.AuthMode))
-	if authMode != "oauth_cli" {
-		authMode = "api_key"
+	quotaMode := in.QuotaMode
+	if quotaMode != "balance" && quotaMode != "both" {
+		quotaMode = "window"
+	}
+	currency := strings.ToUpper(strings.TrimSpace(in.BalanceCurrency))
+	if currency != "CNY" {
+		currency = "USD"
 	}
 
 	var sealedKey, maskedKey string
@@ -314,50 +227,52 @@ func (r *Runtime) UpsertAccount(ctx context.Context, in AccountUpsertInput) (Hub
 	if idx >= 0 {
 		cur := r.state.Accounts[idx]
 		cur.Name = name
+		cur.Target = target
 		cur.Provider = provider
-		cur.AuthMode = authMode
+		cur.PlanLabel = strings.TrimSpace(in.PlanLabel)
 		cur.BaseURL = strings.TrimSpace(in.BaseURL)
-		cur.Models = cleanStringSlice(in.Models)
-		cur.Enabled = in.Enabled
-		cur.QuotaWindow5h = clampPct(in.QuotaWindow5h)
-		cur.QuotaWeekly = clampPct(in.QuotaWeekly)
+		cur.Model = strings.TrimSpace(in.Model)
+		cur.ExtraEnv = in.ExtraEnv
+		cur.QuotaMode = quotaMode
+		cur.Quota5hPct = clampPct(in.Quota5hPct)
+		cur.QuotaWeeklyPct = clampPct(in.QuotaWeeklyPct)
 		cur.Reset5hAt = in.Reset5hAt
 		cur.ResetWeeklyAt = in.ResetWeeklyAt
+		cur.BalanceAmount = in.BalanceAmount
+		cur.BalanceCurrency = currency
+		cur.BalanceTotal = in.BalanceTotal
+		cur.Notes = strings.TrimSpace(in.Notes)
 		if sealedKey != "" {
 			cur.APIKeySealed = sealedKey
 			cur.APIKeyMasked = maskedKey
 		}
-		if !cur.Enabled {
-			cur.Status = "disabled"
-		} else if cur.Status == "disabled" {
-			cur.Status = "ready"
-		}
 		cur.UpdatedAt = now
 		r.state.Accounts[idx] = cur
 	} else {
-		status := "ready"
-		if !in.Enabled {
-			status = "disabled"
-		}
-		entry := AccountEntry{
-			ID:            "acc_" + randomHex(6),
-			Name:          name,
-			Provider:      provider,
-			AuthMode:      authMode,
-			BaseURL:       strings.TrimSpace(in.BaseURL),
-			APIKeySealed:  sealedKey,
-			APIKeyMasked:  maskedKey,
-			Models:        cleanStringSlice(in.Models),
-			Enabled:       in.Enabled,
-			Priority:      len(r.state.Accounts),
-			QuotaWindow5h: clampPct(in.QuotaWindow5h),
-			QuotaWeekly:   clampPct(in.QuotaWeekly),
-			Reset5hAt:     in.Reset5hAt,
-			ResetWeeklyAt: in.ResetWeeklyAt,
-			Status:        status,
-			UpdatedAt:     now,
-		}
-		r.state.Accounts = append(r.state.Accounts, entry)
+		r.state.Accounts = append(r.state.Accounts, AccountProfile{
+			ID:              "acc_" + randomHex(6),
+			Name:            name,
+			Target:          target,
+			Provider:        provider,
+			PlanLabel:       strings.TrimSpace(in.PlanLabel),
+			BaseURL:         strings.TrimSpace(in.BaseURL),
+			Model:           strings.TrimSpace(in.Model),
+			APIKeySealed:    sealedKey,
+			APIKeyMasked:    maskedKey,
+			ExtraEnv:        in.ExtraEnv,
+			Priority:        len(r.state.Accounts),
+			QuotaMode:       quotaMode,
+			Quota5hPct:      clampPct(in.Quota5hPct),
+			QuotaWeeklyPct:  clampPct(in.QuotaWeeklyPct),
+			Reset5hAt:       in.Reset5hAt,
+			ResetWeeklyAt:   in.ResetWeeklyAt,
+			BalanceAmount:   in.BalanceAmount,
+			BalanceCurrency: currency,
+			BalanceTotal:    in.BalanceTotal,
+			ProbeStatus:     "idle",
+			Notes:           strings.TrimSpace(in.Notes),
+			UpdatedAt:       now,
+		})
 	}
 	err := r.saveStateLocked(ctx)
 	r.mu.Unlock()
@@ -371,7 +286,7 @@ func (r *Runtime) UpsertAccount(ctx context.Context, in AccountUpsertInput) (Hub
 
 func (r *Runtime) DeleteAccount(ctx context.Context, id string) (HubSnapshot, error) {
 	r.mu.Lock()
-	filtered := make([]AccountEntry, 0, len(r.state.Accounts))
+	filtered := make([]AccountProfile, 0, len(r.state.Accounts))
 	for _, a := range r.state.Accounts {
 		if a.ID != id {
 			a.Priority = len(filtered)
@@ -379,6 +294,11 @@ func (r *Runtime) DeleteAccount(ctx context.Context, id string) (HubSnapshot, er
 		}
 	}
 	r.state.Accounts = filtered
+	for t, activeID := range r.state.ActiveAccounts {
+		if activeID == id {
+			delete(r.state.ActiveAccounts, t)
+		}
+	}
 	err := r.saveStateLocked(ctx)
 	r.mu.Unlock()
 	if err != nil {
@@ -391,11 +311,11 @@ func (r *Runtime) DeleteAccount(ctx context.Context, id string) (HubSnapshot, er
 
 func (r *Runtime) ReorderAccounts(ctx context.Context, orderedIDs []string) (HubSnapshot, error) {
 	r.mu.Lock()
-	byID := make(map[string]AccountEntry, len(r.state.Accounts))
+	byID := make(map[string]AccountProfile, len(r.state.Accounts))
 	for _, a := range r.state.Accounts {
 		byID[a.ID] = a
 	}
-	rebuilt := make([]AccountEntry, 0, len(r.state.Accounts))
+	rebuilt := make([]AccountProfile, 0, len(r.state.Accounts))
 	seen := make(map[string]struct{}, len(r.state.Accounts))
 	for _, id := range orderedIDs {
 		if acc, ok := byID[id]; ok {
@@ -421,137 +341,78 @@ func (r *Runtime) ReorderAccounts(ctx context.Context, orderedIDs []string) (Hub
 	return snap, nil
 }
 
-func (r *Runtime) ResetAccountCooldown(ctx context.Context, id string) (HubSnapshot, error) {
-	r.mu.Lock()
-	for i := range r.state.Accounts {
-		if r.state.Accounts[i].ID == id {
-			r.state.Accounts[i].CooldownUntil = 0
-			r.state.Accounts[i].LastError = ""
-			if r.state.Accounts[i].Enabled {
-				r.state.Accounts[i].Status = "ready"
-			}
-			break
-		}
-	}
-	err := r.saveStateLocked(ctx)
-	r.mu.Unlock()
-	if err != nil {
-		return r.Snapshot(), err
-	}
-	snap := r.Snapshot()
-	r.broadcastSnapshot()
-	return snap, nil
-}
-
-func (r *Runtime) ClearRequestLogs() HubSnapshot {
-	r.mu.Lock()
-	r.requestLogs = nil
-	r.mu.Unlock()
-	snap := r.Snapshot()
-	r.broadcastSnapshot()
-	return snap
-}
-
-func (r *Runtime) Shutdown(ctx context.Context) error {
-	return r.gateway.Stop(ctx)
-}
-
-func (r *Runtime) resolvedActiveAccounts(model string) []resolvedAccount {
+// ProbeAccountQuota 实测单个账号的实时余额或端点连通性并更新遥测状态。
+func (r *Runtime) ProbeAccountQuota(ctx context.Context, accountID string) (HubSnapshot, error) {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	now := time.Now().UnixMilli()
-	out := make([]resolvedAccount, 0, len(r.state.Accounts))
-	for _, acc := range r.state.Accounts {
-		if !acc.Enabled {
-			continue
-		}
-		if acc.Status == "cooldown" && acc.CooldownUntil > now {
-			continue
-		}
-		if model != "" && len(acc.Models) > 0 && !containsModel(acc.Models, model) {
-			continue
-		}
-		plainKey := acc.APIKeySealed
-		if r.vault != nil {
-			if opened, err := r.vault.Open(acc.APIKeySealed); err == nil {
-				plainKey = opened
-			}
-		}
-		out = append(out, resolvedAccount{entry: acc, apiKey: plainKey})
-	}
-	return out
-}
-
-func (r *Runtime) accountMetrics() (ready, cooldown int, totalReqs, totalFailovers int64) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	now := time.Now().UnixMilli()
-	for _, a := range r.state.Accounts {
-		totalReqs += a.RequestCount
-		totalFailovers += a.FailoverCount
-		if !a.Enabled {
-			continue
-		}
-		if a.Status == "cooldown" && a.CooldownUntil > now {
-			cooldown++
-		} else {
-			ready++
-		}
-	}
-	return ready, cooldown, totalReqs, totalFailovers
-}
-
-func (r *Runtime) recordAccountResult(accountID string, statusCode int, latencyMs int64, model, method, path, failoverFrom, errSummary string, cooldownSec int, isFailover bool) {
-	now := time.Now().UnixMilli()
-	r.mu.Lock()
-	var accName, provider string
+	var targetAcc *AccountProfile
 	for i := range r.state.Accounts {
 		if r.state.Accounts[i].ID == accountID {
-			r.state.Accounts[i].RequestCount++
-			accName = r.state.Accounts[i].Name
-			provider = r.state.Accounts[i].Provider
-			if isFailover {
-				r.state.Accounts[i].FailoverCount++
-				r.state.Accounts[i].Status = "cooldown"
-				r.state.Accounts[i].CooldownUntil = now + int64(cooldownSec)*1000
-				r.state.Accounts[i].LastError = trimErrorText(errSummary)
-			} else if statusCode >= 200 && statusCode < 300 {
-				r.state.Accounts[i].Status = "ready"
-				r.state.Accounts[i].CooldownUntil = 0
-				r.state.Accounts[i].LastError = ""
+			cp := r.state.Accounts[i]
+			targetAcc = &cp
+			break
+		}
+	}
+	r.mu.RUnlock()
+	if targetAcc == nil {
+		return r.Snapshot(), fmt.Errorf("未找到账号: %s", accountID)
+	}
+
+	plainKey := targetAcc.APIKeySealed
+	if r.vault != nil && plainKey != "" {
+		if opened, err := r.vault.Open(plainKey); err == nil {
+			plainKey = opened
+		}
+	}
+
+	outcome, probeErr := r.probeProviderQuota(ctx, *targetAcc, plainKey)
+	now := time.Now().UnixMilli()
+
+	r.mu.Lock()
+	for i := range r.state.Accounts {
+		if r.state.Accounts[i].ID == accountID {
+			r.state.Accounts[i].LastProbedAt = now
+			if probeErr != nil {
+				r.state.Accounts[i].ProbeStatus = "error"
+				r.state.Accounts[i].ProbeMessage = logging.RedactSecrets(probeErr.Error())
+			} else {
+				r.state.Accounts[i].ProbeStatus = "ok"
+				r.state.Accounts[i].ProbeMessage = outcome.Message
+				if outcome.BalanceCurrency != "" {
+					r.state.Accounts[i].BalanceAmount = outcome.BalanceAmount
+					r.state.Accounts[i].BalanceCurrency = outcome.BalanceCurrency
+					if outcome.BalanceTotal > 0 {
+						r.state.Accounts[i].BalanceTotal = outcome.BalanceTotal
+					}
+					if r.state.Accounts[i].QuotaMode == "window" {
+						r.state.Accounts[i].QuotaMode = "both"
+					}
+				}
+				if outcome.HasWindowPct {
+					r.state.Accounts[i].Quota5hPct = outcome.Quota5hPct
+				}
 			}
 			break
 		}
 	}
-	logItem := ProxyRequestLog{
-		ID:           "req_" + randomHex(5),
-		Timestamp:    now,
-		Method:       method,
-		Path:         path,
-		Model:        model,
-		AccountID:    accountID,
-		AccountName:  accName,
-		Provider:     provider,
-		StatusCode:   statusCode,
-		LatencyMs:    latencyMs,
-		FailoverFrom: failoverFrom,
-		ErrorSummary: trimErrorText(errSummary),
-	}
-	r.requestLogs = append([]ProxyRequestLog{logItem}, r.requestLogs...)
-	if len(r.requestLogs) > maxRequestLogs {
-		r.requestLogs = r.requestLogs[:maxRequestLogs]
-	}
+	_ = r.saveStateLocked(ctx)
 	r.mu.Unlock()
+
+	snap := r.Snapshot()
 	r.broadcastSnapshot()
+	return snap, probeErr
 }
 
-func containsModel(models []string, target string) bool {
-	for _, m := range models {
-		if m == "*" || strings.EqualFold(strings.TrimSpace(m), strings.TrimSpace(target)) {
-			return true
-		}
+func defaultProviderForTarget(target string) string {
+	switch target {
+	case "claude":
+		return "anthropic"
+	case "codex":
+		return "openai"
+	case "gemini", "antigravity":
+		return "google"
+	default:
+		return "custom"
 	}
-	return false
 }
 
 func maskSecret(secret string) string {
@@ -562,16 +423,6 @@ func maskSecret(secret string) string {
 	return secret[:6] + "•••" + secret[n-4:]
 }
 
-func cleanStringSlice(items []string) []string {
-	out := make([]string, 0, len(items))
-	for _, s := range items {
-		if trimmed := strings.TrimSpace(s); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	return out
-}
-
 func clampPct(v float64) float64 {
 	if v < 0 {
 		return 0
@@ -580,14 +431,6 @@ func clampPct(v float64) float64 {
 		return 100
 	}
 	return v
-}
-
-func trimErrorText(s string) string {
-	clean := logging.RedactSecrets(strings.TrimSpace(s))
-	if len(clean) > 160 {
-		return clean[:160] + "…"
-	}
-	return clean
 }
 
 func randomHex(nBytes int) string {

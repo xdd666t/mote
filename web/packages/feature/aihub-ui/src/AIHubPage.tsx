@@ -1,256 +1,326 @@
-import React from "react";
-import { Copy, Cpu, Eye, EyeOff, Play, Square } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { SortableContext, arrayMove, rectSortingStrategy } from "@dnd-kit/sortable";
+import {
+  Camera,
+  History,
+  Plus,
+  RefreshCw,
+  Server,
+  Sparkles,
+} from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
-import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
-import {
-  MoteBadge,
-  MoteButton,
-  MoteCard,
-  MoteConfirmDialog,
-  MoteSwitch,
-} from "@mote/core-design-system";
+import { MoteBadge, MoteButton, MoteConfirmDialog } from "@mote/core-design-system";
 import { AccountEditorDialog } from "./AccountEditorDialog";
-import { AccountPoolSection } from "./AccountPoolSection";
-import type { AIHubTab } from "./AIHubState";
+import { AccountQuotaCard } from "./AccountQuotaCard";
+import type { AIFilterScope } from "./AIHubState";
 import { AIHubViewModel } from "./AIHubViewModel";
-import { CLISwitcherSection } from "./CLISwitcherSection";
-import { RequestLogsSection } from "./RequestLogsSection";
+import { SecondaryDrawers } from "./SecondaryDrawers";
+
+const ScopeFilters: readonly { readonly id: AIFilterScope; readonly label: string }[] = [
+  { id: "all", label: "全部账号" },
+  { id: "claude", label: "Claude Code" },
+  { id: "codex", label: "Codex CLI" },
+  { id: "gemini", label: "Gemini CLI" },
+  { id: "antigravity", label: "Antigravity" },
+  { id: "opencode", label: "OpenCode" },
+  { id: "api", label: "API 余额" },
+];
 
 export const AIHubPage: React.FC = () => {
   const env = useAppEnvironment();
-  const nav = useMoteNavigation();
   const vm = useScopedViewModel(() => new AIHubViewModel(env));
   const state = useObserveState(vm.state);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   const snap = state.snapshot;
-  const proxy = snap?.proxyStatus;
-  const cfg = snap?.config;
-  const running = proxy?.running ?? false;
+  const accounts = snap?.accounts ?? [];
+  const cliTargets = snap?.cliTargets ?? [];
+  const summary = snap?.summary;
+
+  const activeAccountIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of cliTargets) {
+      if (t.activeAccountId) set.add(t.activeAccountId);
+    }
+    return set;
+  }, [cliTargets]);
+
+  const visibleAccounts = useMemo(() => {
+    if (state.filterScope === "all") return accounts;
+    return accounts.filter((a) => a.target === state.filterScope);
+  }, [accounts, state.filterScope]);
+
+  const focusedCLI = useMemo(() => {
+    if (state.filterScope === "all" || state.filterScope === "api" || state.filterScope === "antigravity") {
+      return null;
+    }
+    return cliTargets.find((t) => t.target === state.filterScope) ?? null;
+  }, [cliTargets, state.filterScope]);
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIdx = accounts.findIndex((a) => a.id === active.id);
+    const newIdx = accounts.findIndex((a) => a.id === over.id);
+    if (oldIdx < 0 || newIdx < 0) return;
+    const reordered = arrayMove([...accounts], oldIdx, newIdx).map((a) => a.id);
+    void vm.reorderAccounts(reordered);
+  };
 
   return (
-    <div className="mx-auto flex w-full max-w-[1160px] flex-col gap-4 p-6">
-      {/* 顶部三合一本地代理控制横条 */}
-      <MoteCard className="flex flex-col gap-3.5 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <MoteButton
-              variant={running ? "danger" : "primary"}
-              disabled={state.busyProxy}
-              icon={running ? <Square size={13} /> : <Play size={13} />}
-              onClick={() => void vm.toggleProxy()}
-              data-testid="aihub-proxy-toggle"
-            >
-              {running ? "停止本地代理" : "启动本地代理"}
-            </MoteButton>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[15px] font-bold">本地统一 AI 故障转移网关</span>
-                <MoteBadge tone={running ? "success" : "neutral"} dot>
-                  {running ? "运行中" : "已待机"}
-                </MoteBadge>
-                <MoteBadge tone="accent">
-                  {proxy?.activeEngineMode === "cliproxyapi" ? "CLIProxyAPI 内核" : "内置纯 Go 网关"}
-                </MoteBadge>
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-3 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-                <button
-                  type="button"
-                  onClick={() => vm.copyText(proxy?.endpointUrl ?? "http://127.0.0.1:8317", "本地端点")}
-                  className="inline-flex items-center gap-1 font-mono cursor-pointer hover:text-[var(--mote-accent)]"
-                >
-                  {proxy?.endpointUrl ?? "http://127.0.0.1:8317"}
-                  <Copy size={11} />
-                </button>
-                <span className="inline-flex items-center gap-1 font-mono">
-                  Key:{" "}
-                  {state.showLocalKey
-                    ? cfg?.localApiKey ?? ""
-                    : "mote-sk-••••••••"}
-                  <button
-                    type="button"
-                    aria-label="显示或隐藏本地密钥"
-                    onClick={() => state.toggleShowLocalKey()}
-                    className="cursor-pointer hover:text-[var(--mote-accent)]"
-                  >
-                    {state.showLocalKey ? <EyeOff size={12} /> : <Eye size={12} />}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="复制本地密钥"
-                    onClick={() => vm.copyText(cfg?.localApiKey ?? "", "本地访问密钥")}
-                    className="cursor-pointer hover:text-[var(--mote-accent)]"
-                  >
-                    <Copy size={11} />
-                  </button>
-                </span>
-              </div>
+    <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-5 p-6">
+      {/* 极简旗舰级全景额度顶带（零反代噪音） */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-4 rounded-[16px] px-6 py-5"
+        style={{
+          background:
+            "linear-gradient(135deg, var(--mote-surface) 0%, var(--mote-surface) 62%, var(--mote-accent-soft) 100%)",
+          border: "1px solid var(--mote-border)",
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-6">
+          <div>
+            <div className="text-[11px] font-medium uppercase tracking-wider" style={{ color: "var(--mote-text-tertiary)" }}>
+              综合 5H 窗口水位
+            </div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="font-mono text-[30px] font-bold leading-none tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                {summary && summary.totalAccounts > 0 ? `${Math.round(summary.avgWindow5hPct)}%` : "--"}
+              </span>
+              <span className="text-xs" style={{ color: "var(--mote-text-secondary)" }}>
+                {summary?.totalAccounts ?? 0} 档案
+              </span>
             </div>
           </div>
 
-          {/* 策略与内核切换 */}
-          {cfg && (
-            <div className="flex flex-wrap items-center gap-2.5 text-xs">
-              <select
-                aria-label="网关内核模式"
-                value={cfg.engineMode}
-                onChange={(e) =>
-                  void vm.updateConfig(
-                    { engineMode: e.target.value as "builtin_gateway" | "cliproxyapi" },
-                    "已切换网关内核（重启代理生效）",
-                  )
-                }
-                className="mote-focus-ring h-8 rounded-[8px] px-2.5 text-xs"
-                style={{
-                  backgroundColor: "var(--mote-app-bg)",
-                  color: "var(--mote-text-primary)",
-                  border: "1px solid var(--mote-border)",
-                }}
-              >
-                <option value="builtin_gateway">内核：内置纯 Go 网关 (开箱即用)</option>
-                <option value="cliproxyapi">
-                  内核：托管 CLIProxyAPI {proxy?.cliProxyInstalled ? "(已就绪)" : "(需安装)"}
-                </option>
-              </select>
+          <div className="hidden h-10 w-px sm:block" style={{ backgroundColor: "var(--mote-border)" }} />
 
-              <select
-                aria-label="多账号路由策略"
-                value={cfg.routingStrategy}
-                onChange={(e) =>
-                  void vm.updateConfig(
-                    { routingStrategy: e.target.value as "priority" | "round_robin" | "quota_drain" },
-                    "已切换多账号调度策略",
-                  )
-                }
-                className="mote-focus-ring h-8 rounded-[8px] px-2.5 text-xs"
-                style={{
-                  backgroundColor: "var(--mote-app-bg)",
-                  color: "var(--mote-text-primary)",
-                  border: "1px solid var(--mote-border)",
-                }}
-              >
-                <option value="priority">策略：按拖拽优先级顺延</option>
-                <option value="round_robin">策略：轮询均衡 (Round-Robin)</option>
-                <option value="quota_drain">策略：高余量优先消耗</option>
-              </select>
-
-              <label className="inline-flex items-center gap-1.5" style={{ color: "var(--mote-text-secondary)" }}>
-                <span>429 自动切号</span>
-                <MoteSwitch
-                  checked={cfg.failoverOn429}
-                  ariaLabel="遇 429 自动故障转移"
-                  onChange={(v) => void vm.updateConfig({ failoverOn429: v })}
-                />
-              </label>
-
-              {!proxy?.cliProxyInstalled && (
-                <MoteButton
-                  size="sm"
-                  variant="ghost"
-                  icon={<Cpu size={13} />}
-                  onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "cliproxyapi" })}
-                >
-                  安装 CLIProxyAPI
-                </MoteButton>
+          <div>
+            <div className="text-[11px] font-medium uppercase tracking-wider" style={{ color: "var(--mote-text-tertiary)" }}>
+              实时追踪余额
+            </div>
+            <div className="mt-1 flex items-baseline gap-2.5 font-mono text-[20px] font-bold leading-none tabular-nums">
+              <span style={{ color: "var(--mote-text-primary)" }}>
+                ${(summary?.totalBalanceUsd ?? 0).toFixed(2)}
+              </span>
+              {(summary?.totalBalanceCny ?? 0) > 0 && (
+                <span className="text-[15px]" style={{ color: "var(--mote-text-secondary)" }}>
+                  ¥{(summary?.totalBalanceCny ?? 0).toFixed(2)}
+                </span>
               )}
             </div>
-          )}
+          </div>
+
+          <div className="hidden h-10 w-px md:block" style={{ backgroundColor: "var(--mote-border)" }} />
+
+          <div className="hidden md:block">
+            <div className="text-[11px] font-medium uppercase tracking-wider" style={{ color: "var(--mote-text-tertiary)" }}>
+              本机已探测工具
+            </div>
+            <div className="mt-1.5 flex items-center gap-1.5">
+              {cliTargets.map((t) => (
+                <button
+                  key={t.target}
+                  type="button"
+                  onClick={() => vm.selectScope(t.target)}
+                  className="inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium cursor-pointer transition-opacity hover:opacity-85"
+                  style={{
+                    backgroundColor: t.configExists ? "var(--mote-success-soft)" : "var(--mote-app-bg)",
+                    color: t.configExists ? "var(--mote-success)" : "var(--mote-text-tertiary)",
+                  }}
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: t.configExists ? "var(--mote-success)" : "var(--mote-border-strong)" }}
+                  />
+                  {t.displayName.split(" ")[0]}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
-        {proxy?.lastError && (
-          <div
-            className="rounded-[8px] px-3 py-2 text-xs"
-            style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
+        <div className="flex items-center gap-2 shrink-0">
+          <MoteButton
+            size="sm"
+            variant="ghost"
+            icon={<Server size={14} />}
+            onClick={() => state.setSecondaryDrawer("mcp")}
           >
-            {proxy.lastError}
-          </div>
-        )}
-      </MoteCard>
+            MCP ({snap?.mcpServers?.length ?? 0})
+          </MoteButton>
+          <MoteButton
+            size="sm"
+            variant="ghost"
+            icon={<History size={14} />}
+            onClick={() => state.setSecondaryDrawer("snapshots")}
+          >
+            快照 ({snap?.snapshots?.length ?? 0})
+          </MoteButton>
+          <MoteButton
+            size="sm"
+            variant="secondary"
+            icon={<RefreshCw size={13} className={state.probingIds.size > 0 ? "animate-spin" : ""} />}
+            onClick={() => void vm.probeAll()}
+          >
+            刷新额度
+          </MoteButton>
+          <MoteButton
+            size="sm"
+            variant="primary"
+            icon={<Plus size={14} />}
+            onClick={() => state.openCreateAccount()}
+            data-testid="add-account-btn"
+          >
+            添加账号
+          </MoteButton>
+        </div>
+      </div>
 
-      {/* 三视图分段切换 */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* 工具筛选胶囊轨 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div
-          className="inline-flex items-center gap-1 rounded-[10px] p-1"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            border: "1px solid var(--mote-border)",
-          }}
+          className="inline-flex flex-wrap items-center gap-1 rounded-[10px] p-1"
+          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
         >
-          {(
-            [
-              { id: "quota", label: `额度与账号池 (${snap?.accounts?.length ?? 0})` },
-              { id: "cli", label: "CLI 配置与 MCP 秒切" },
-              { id: "logs", label: `请求监视器 (${snap?.requestLogs?.length ?? 0})` },
-            ] as const
-          ).map((tab) => {
-            const active = state.activeTab === tab.id;
+          {ScopeFilters.map((item) => {
+            const active = state.filterScope === item.id;
             return (
               <button
-                key={tab.id}
+                key={item.id}
                 type="button"
-                data-testid={`aihub-tab-${tab.id}`}
-                onClick={() => vm.selectTab(tab.id as AIHubTab)}
-                className="h-8 rounded-[7px] px-3.5 text-xs font-medium cursor-pointer transition-colors"
+                data-testid={`ai-scope-${item.id}`}
+                onClick={() => vm.selectScope(item.id)}
+                className="h-7 rounded-[7px] px-3 text-xs font-medium cursor-pointer transition-colors"
                 style={{
                   backgroundColor: active ? "var(--mote-accent)" : "transparent",
                   color: active ? "var(--mote-on-accent)" : "var(--mote-text-secondary)",
                 }}
               >
-                {tab.label}
+                {item.label}
               </button>
             );
           })}
         </div>
 
-        <div className="flex items-center gap-2 text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-          <span>就绪账号 {proxy?.readyAccountCount ?? 0}</span>
-          <span>·</span>
-          <span>冷却中 {proxy?.cooldownAccountCount ?? 0}</span>
-          <span>·</span>
-          <span>累计切号 {proxy?.totalFailovers ?? 0}</span>
-        </div>
+        <span className="text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+          拖拽卡片自定义展示顺序 · 切换直写本机配置并自动留存快照
+        </span>
       </div>
 
-      {/* 视图正文 */}
-      {state.activeTab === "quota" && (
-        <AccountPoolSection
-          accounts={snap?.accounts ?? []}
-          onAdd={() => state.openCreateAccount()}
-          onEdit={(acc) => state.openEditAccount(acc)}
-          onDelete={(id) => state.setDeletingAccountId(id)}
-          onToggle={(id, enabled) => void vm.toggleAccountEnabled(id, enabled)}
-          onResetCooldown={(id) => void vm.resetCooldown(id)}
-          onReorder={(ids) => void vm.reorderAccounts(ids)}
-        />
+      {/* 选中具体 CLI 时的本机磁盘实时状态细带 + 一键捕获 */}
+      {focusedCLI && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] px-4 py-3 text-xs"
+          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+        >
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <MoteBadge tone={focusedCLI.configExists ? "success" : "neutral"} dot>
+              {focusedCLI.configExists ? "本机已配置" : "尚未初始化"}
+            </MoteBadge>
+            <span className="truncate font-mono text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+              {focusedCLI.configPath}
+            </span>
+            {focusedCLI.currentModel && (
+              <MoteBadge tone="accent">当前模型: {focusedCLI.currentModel}</MoteBadge>
+            )}
+            <span style={{ color: "var(--mote-text-secondary)" }}>MCP: {focusedCLI.mcpCount}</span>
+          </div>
+          {focusedCLI.configExists && (
+            <MoteButton
+              size="sm"
+              variant="secondary"
+              icon={<Camera size={13} />}
+              onClick={() => void vm.captureCurrentCLI(focusedCLI.target)}
+            >
+              捕获当前磁盘配置为新档案
+            </MoteButton>
+          )}
+        </div>
       )}
 
-      {state.activeTab === "cli" && (
-        <CLISwitcherSection
-          selectedCLI={state.selectedCLI}
-          cliTargets={snap?.cliTargets ?? []}
-          profiles={snap?.profiles ?? []}
-          mcpServers={snap?.mcpServers ?? []}
-          snapshots={snap?.snapshots ?? []}
-          onSelectCLI={(t) => vm.selectCLI(t)}
-          onConnectMoteProxy={(t) => void vm.applyCLIProxy(t)}
-          onSaveProfile={(p) => void vm.upsertCLIProfile(p)}
-          onApplyProfile={(t, id) => void vm.applyCLIProfile(t, id)}
-          onDeleteProfile={(id) => void vm.deleteCLIProfile(id)}
-          onSaveMCP={(s) => void vm.upsertMCP(s)}
-          onDeleteMCP={(id) => void vm.deleteMCP(id)}
-          onSyncMCP={(t) => void vm.syncMCP(t)}
-          onRestoreSnapshot={(id) => void vm.restoreSnapshot(id)}
-        />
+      {/* 核心视觉：高颜值双环额度与一键切换卡片墙 */}
+      {visibleAccounts.length === 0 ? (
+        <div
+          className="flex flex-col items-center justify-center gap-3.5 rounded-[16px] py-16 text-center"
+          style={{
+            backgroundColor: "var(--mote-surface)",
+            border: "1px dashed var(--mote-border-strong)",
+          }}
+        >
+          <div
+            className="flex h-12 w-12 items-center justify-center rounded-2xl"
+            style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+          >
+            <Sparkles size={22} />
+          </div>
+          <div>
+            <div className="text-[15px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+              {state.filterScope === "all" ? "建立你的本地 AI 额度与切号墙" : `暂无 ${state.filterScope} 账号档案`}
+            </div>
+            <p className="mt-1 max-w-[440px] text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
+              支持一键捕获本机已登录的 Codex / Claude / Gemini 配置，或登记多套账号与 OpenRouter / DeepSeek 密钥，直观掌握 5h/周余量并一键秒切。
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <MoteButton variant="primary" icon={<Plus size={14} />} onClick={() => state.openCreateAccount()}>
+              添加第一个账号
+            </MoteButton>
+            {cliTargets.some((t) => t.configExists) && (
+              <MoteButton
+                variant="secondary"
+                icon={<Camera size={14} />}
+                onClick={() => {
+                  const first = cliTargets.find((t) => t.configExists);
+                  if (first) void vm.captureCurrentCLI(first.target);
+                }}
+              >
+                一键捕获本机已探测配置
+              </MoteButton>
+            )}
+          </div>
+        </div>
+      ) : (
+        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+          <SortableContext items={visibleAccounts.map((a) => a.id)} strategy={rectSortingStrategy}>
+            <div
+              className="grid gap-4"
+              style={{ gridTemplateColumns: "repeat(auto-fill, minmax(330px, 1fr))" }}
+            >
+              {visibleAccounts.map((acc) => (
+                <AccountQuotaCard
+                  key={acc.id}
+                  account={acc}
+                  isActive={activeAccountIds.has(acc.id)}
+                  isProbing={state.probingIds.has(acc.id)}
+                  isActivating={state.activatingId === acc.id}
+                  nowMs={nowMs}
+                  onActivate={() => void vm.activateAccount(acc.id)}
+                  onProbe={() => void vm.probeAccount(acc.id)}
+                  onEdit={() => state.openEditAccount(acc)}
+                  onDelete={() => state.setDeletingAccountId(acc.id)}
+                />
+              ))}
+            </div>
+          </SortableContext>
+        </DndContext>
       )}
 
-      {state.activeTab === "logs" && (
-        <RequestLogsSection
-          logs={snap?.requestLogs ?? []}
-          onClear={() => void vm.clearLogs()}
-        />
-      )}
-
-      {/* 账号编辑与删除确认弹层 */}
       <AccountEditorDialog
         open={state.accountModalOpen}
         initial={state.editingAccount}
@@ -258,10 +328,21 @@ export const AIHubPage: React.FC = () => {
         onSubmit={(form) => void vm.saveAccount(form)}
       />
 
+      <SecondaryDrawers
+        kind={state.secondaryDrawer}
+        mcpServers={snap?.mcpServers ?? []}
+        snapshots={snap?.snapshots ?? []}
+        onClose={() => state.setSecondaryDrawer("none")}
+        onSaveMCP={(s) => void vm.upsertMCP(s)}
+        onDeleteMCP={(id) => void vm.deleteMCP(id)}
+        onSyncMCP={(t) => void vm.syncMCP(t)}
+        onRestoreSnapshot={(id) => void vm.restoreSnapshot(id)}
+      />
+
       <MoteConfirmDialog
         open={state.deletingAccountId !== null}
-        title="移出额度池账号"
-        description="移除后该账号及其本地加密密钥将立即从调度池删除，不会影响您上游服务商账户本身。"
+        title="移除该 AI 账号档案"
+        description="仅从 Mote 看板移除档案与本机加密副本，不会删除您磁盘上当前正在使用的配置文件。"
         confirmLabel="确认移除"
         danger
         onCancel={() => state.setDeletingAccountId(null)}

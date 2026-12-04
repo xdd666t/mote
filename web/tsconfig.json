@@ -26,6 +26,10 @@
       "@mote/app-shell": ["packages/app/shell/src/index.ts"],
       "@mote/feature-engines-ui": ["packages/feature/engines-ui/src/index.ts"],
       "@mote/feature-aihub-ui": ["packages/feature/aihub-ui/src/index.ts"],
+      "@mote/feature-vision-ui": ["packages/feature/vision-ui/src/index.ts"],
+      "@mote/feature-doc-ui": ["packages/feature/doc-ui/src/index.ts"],
+      "@mote/feature-media-ui": ["packages/feature/media-ui/src/index.ts"],
+      "@mote/feature-sysgeek-ui": ["packages/feature/sysgeek-ui/src/index.ts"],
       "@mote/feature-settings-ui": ["packages/feature/settings-ui/src/index.ts"],
       "@mote/desktop-app": ["packages/desktop-app/src/index.ts"]
     }

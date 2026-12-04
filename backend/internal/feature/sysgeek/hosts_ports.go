@@ -1,0 +1,284 @@
+package sysgeek
+
+import (
+	"context"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/process"
+)
+
+type HostsProfile struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Content   string `json:"content"`
+	Enabled   bool   `json:"enabled"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+type HostsSnapshot struct {
+	SystemPath    string         `json:"systemPath"`
+	SystemContent string         `json:"systemContent"`
+	Profiles      []HostsProfile `json:"profiles"`
+}
+
+type PortEntry struct {
+	Protocol    string `json:"protocol"`
+	LocalAddr   string `json:"localAddr"`
+	Port        int    `json:"port"`
+	State       string `json:"state"`
+	PID         int    `json:"pid"`
+	ProcessName string `json:"processName"`
+}
+
+func SystemHostsPath() string {
+	if runtime.GOOS == "windows" {
+		sysRoot := os.Getenv("SystemRoot")
+		if sysRoot == "" {
+			sysRoot = `C:\Windows`
+		}
+		return filepath.Join(sysRoot, "System32", "drivers", "etc", "hosts")
+	}
+	return "/etc/hosts"
+}
+
+func ReadSystemHosts() (string, string, error) {
+	p := SystemHostsPath()
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return p, "", err
+	}
+	return p, string(raw), nil
+}
+
+// ApplyHostsContent 写入系统 Hosts 前先自动备份，遇权限不足时按需唤起 Windows UAC 提权写入。
+func (r *Runtime) ApplyHostsContent(ctx context.Context, content string) (string, error) {
+	hostsPath := SystemHostsPath()
+	backupDir := filepath.Join(r.paths.BackupsDir, "hosts")
+	if existing, err := os.ReadFile(hostsPath); err == nil {
+		bakPath := filepath.Join(backupDir, fmt.Sprintf("hosts-%s.bak", time.Now().Format("20060102-150405")))
+		_ = persistence.AtomicWriteFile(bakPath, existing, 0o600)
+	}
+
+	if err := os.WriteFile(hostsPath, []byte(content), 0o644); err == nil {
+		return "已直接写入系统 Hosts（已自动留存备份）", nil
+	} else if !errors.Is(err, os.ErrPermission) && runtime.GOOS != "windows" {
+		return "", fmt.Errorf("写入系统 Hosts 失败: %w", err)
+	}
+
+	if runtime.GOOS != "windows" {
+		return "", fmt.Errorf("写入 %s 需要 root 权限，请使用 sudo 授权", hostsPath)
+	}
+
+	// Windows：将待写入内容暂存至安全临时文件，再触发一次性原生 UAC 复制覆盖（主进程保持普通用户态不破坏拖放 UIPI）
+	stagedPath := filepath.Join(r.paths.TempDir, fmt.Sprintf("mote-hosts-%d.txt", time.Now().UnixNano()))
+	if err := persistence.AtomicWriteFile(stagedPath, []byte(content), 0o644); err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Remove(stagedPath) }()
+
+	psScript := fmt.Sprintf(
+		`Start-Process -FilePath "cmd.exe" -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '/c copy /Y "%s" "%s"'`,
+		stagedPath, hostsPath,
+	)
+	out, err := process.RunOneShot(ctx, process.StartOptions{
+		Name:       "uac-hosts-write",
+		Executable: "powershell.exe",
+		Args:       []string{"-NoProfile", "-NonInteractive", "-Command", psScript},
+	})
+	if err != nil {
+		return "", fmt.Errorf("UAC 提权写入 Hosts 未完成或被用户取消: %w (%s)", err, strings.TrimSpace(out))
+	}
+	return "已通过按需 UAC 提权写入系统 Hosts（已留存备份）", nil
+}
+
+// ListListeningPorts 实时采集本机监听中的 TCP/UDP 端口、PID 与对应进程名。
+func (r *Runtime) ListListeningPorts(ctx context.Context) ([]PortEntry, error) {
+	c, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	if runtime.GOOS == "windows" {
+		return listWindowsPorts(c)
+	}
+	return listUnixPorts(c)
+}
+
+func listWindowsPorts(ctx context.Context) ([]PortEntry, error) {
+	netOut, err := process.RunOneShot(ctx, process.StartOptions{
+		Name:       "netstat",
+		Executable: "netstat.exe",
+		Args:       []string{"-ano"},
+	})
+	if err != nil && strings.TrimSpace(netOut) == "" {
+		return nil, fmt.Errorf("获取端口列表失败: %w", err)
+	}
+
+	pidNames := queryWindowsPIDNames(ctx)
+	entries := make([]PortEntry, 0, 64)
+	seen := make(map[string]struct{})
+
+	for _, line := range strings.Split(netOut, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		proto := strings.ToUpper(fields[0])
+		if proto != "TCP" && proto != "UDP" {
+			continue
+		}
+		localAddr := fields[1]
+		var state string
+		var pidStr string
+		if proto == "TCP" && len(fields) >= 5 {
+			state = strings.ToUpper(fields[3])
+			pidStr = fields[4]
+			if state != "LISTENING" {
+				continue
+			}
+		} else if proto == "UDP" {
+			state = "BOUND"
+			pidStr = fields[len(fields)-1]
+		} else {
+			continue
+		}
+
+		port := parsePortFromAddr(localAddr)
+		pid, pErr := strconv.Atoi(pidStr)
+		if port <= 0 || pErr != nil || pid <= 0 {
+			continue
+		}
+		dedupKey := fmt.Sprintf("%s:%d:%d", proto, port, pid)
+		if _, dup := seen[dedupKey]; dup {
+			continue
+		}
+		seen[dedupKey] = struct{}{}
+
+		name := pidNames[pid]
+		if name == "" {
+			name = "System/Unknown"
+		}
+		entries = append(entries, PortEntry{
+			Protocol:    proto,
+			LocalAddr:   localAddr,
+			Port:        port,
+			State:       state,
+			PID:         pid,
+			ProcessName: name,
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Port < entries[j].Port
+	})
+	return entries, nil
+}
+
+func queryWindowsPIDNames(ctx context.Context) map[int]string {
+	out, err := process.RunOneShot(ctx, process.StartOptions{
+		Name:       "tasklist",
+		Executable: "tasklist.exe",
+		Args:       []string{"/FO", "CSV", "/NH"},
+	})
+	res := map[int]string{
+		0: "System Idle Process",
+		4: "System",
+	}
+	if err != nil && strings.TrimSpace(out) == "" {
+		return res
+	}
+	for _, rawLine := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		reader := csv.NewReader(strings.NewReader(line))
+		reader.LazyQuotes = true
+		reader.FieldsPerRecord = -1
+		row, parseErr := reader.Read()
+		if parseErr != nil || len(row) < 2 {
+			continue
+		}
+		if pid, convErr := strconv.Atoi(strings.TrimSpace(row[1])); convErr == nil {
+			name := strings.TrimSpace(row[0])
+			if name != "" {
+				res[pid] = name
+			}
+		}
+	}
+	return res
+}
+
+func listUnixPorts(ctx context.Context) ([]PortEntry, error) {
+	out, err := process.RunOneShot(ctx, process.StartOptions{
+		Name:       "lsof",
+		Executable: "lsof",
+		Args:       []string{"-nP", "-iTCP", "-sTCP:LISTEN"},
+	})
+	if err != nil && strings.TrimSpace(out) == "" {
+		return []PortEntry{}, nil
+	}
+	entries := make([]PortEntry, 0)
+	for i, line := range strings.Split(out, "\n") {
+		if i == 0 {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 9 {
+			continue
+		}
+		pid, _ := strconv.Atoi(fields[1])
+		addr := fields[8]
+		port := parsePortFromAddr(addr)
+		if port > 0 && pid > 0 {
+			entries = append(entries, PortEntry{
+				Protocol:    "TCP",
+				LocalAddr:   addr,
+				Port:        port,
+				State:       "LISTENING",
+				PID:         pid,
+				ProcessName: fields[0],
+			})
+		}
+	}
+	return entries, nil
+}
+
+func parsePortFromAddr(addr string) int {
+	idx := strings.LastIndex(addr, ":")
+	if idx < 0 || idx+1 >= len(addr) {
+		return 0
+	}
+	p, _ := strconv.Atoi(addr[idx+1:])
+	return p
+}
+
+// KillProcessByPID 安全终止指定非系统关键进程（严禁终止 PID <= 4 或 Mote 自身）。
+func (r *Runtime) KillProcessByPID(ctx context.Context, pid int) error {
+	if pid <= 4 || pid == os.Getpid() {
+		return fmt.Errorf("出于安全保护，禁止终止系统核心进程或 Mote 自身 (PID=%d)", pid)
+	}
+	if runtime.GOOS == "windows" {
+		out, err := process.RunOneShot(ctx, process.StartOptions{
+			Name:       "taskkill",
+			Executable: "taskkill.exe",
+			Args:       []string{"/PID", strconv.Itoa(pid), "/T", "/F"},
+		})
+		if err != nil {
+			return fmt.Errorf("终止进程 %d 失败: %w (%s)", pid, err, strings.TrimSpace(out))
+		}
+		return nil
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return proc.Kill()
+}

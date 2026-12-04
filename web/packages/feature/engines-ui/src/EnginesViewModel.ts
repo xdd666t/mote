@@ -4,7 +4,7 @@ import type { EngineCategory, EngineHubSnapshot } from "@mote/domain";
 import { showMoteToast } from "@mote/core-design-system";
 import { EnginesState } from "./EnginesState";
 
-const VALID_CATEGORIES = new Set<EngineCategory>(["all", "ai", "vision", "doc", "media", "system"]);
+const VALID_CATEGORIES = new Set<EngineCategory>(["all", "vision", "doc", "media", "system"]);
 
 export class EnginesViewModel {
   public readonly state = new EnginesState();

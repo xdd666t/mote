@@ -1,22 +1,26 @@
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
-import type { AIHubSnapshot, MCPServerSpec, ProxyConfig } from "@mote/domain";
+import type { AIHubSnapshot, AITargetKind, MCPServerSpec, QuotaDisplayMode } from "@mote/domain";
 import { showMoteToast } from "@mote/core-design-system";
-import { AIHubState, type AIHubTab, type CLITargetId } from "./AIHubState";
+import { AIHubState, type AIFilterScope } from "./AIHubState";
 
 export interface AccountFormSubmit {
   readonly id?: string;
   readonly name: string;
+  readonly target: AITargetKind;
   readonly provider: string;
-  readonly authMode: "api_key" | "oauth_cli";
+  readonly planLabel: string;
   readonly baseUrl: string;
+  readonly model: string;
   readonly apiKey?: string;
-  readonly models: string[];
-  readonly enabled: boolean;
-  readonly quotaWindow5h: number;
-  readonly quotaWeekly: number;
+  readonly quotaMode: QuotaDisplayMode;
+  readonly quota5hPct: number;
+  readonly quotaWeeklyPct: number;
   readonly reset5hAt: number;
   readonly resetWeeklyAt: number;
+  readonly balanceAmount: number;
+  readonly balanceCurrency: "USD" | "CNY";
+  readonly balanceTotal: number;
+  readonly notes?: string;
 }
 
 export class AIHubViewModel {
@@ -26,15 +30,6 @@ export class AIHubViewModel {
 
   public constructor(env: AppEnvironment) {
     this.env = env;
-    const savedTab = env.traceManager.get(OperationTraceKeys.aihubActiveTab) as AIHubTab;
-    if (savedTab === "quota" || savedTab === "cli" || savedTab === "logs") {
-      this.state.setActiveTab(savedTab);
-    }
-    const savedCLI = env.traceManager.get(OperationTraceKeys.aihubSelectedCLI) as CLITargetId;
-    if (savedCLI === "claude" || savedCLI === "codex" || savedCLI === "gemini" || savedCLI === "opencode") {
-      this.state.setSelectedCLI(savedCLI);
-    }
-
     this.unsub = env.backend.subscribe("aihub.updated", (payload) => {
       if (payload && typeof payload === "object") {
         this.state.setSnapshot(payload as unknown as AIHubSnapshot);
@@ -52,47 +47,8 @@ export class AIHubViewModel {
     }
   }
 
-  public selectTab(tab: AIHubTab): void {
-    this.state.setActiveTab(tab);
-    this.env.traceManager.set(OperationTraceKeys.aihubActiveTab, tab);
-  }
-
-  public selectCLI(target: CLITargetId): void {
-    this.state.setSelectedCLI(target);
-    this.env.traceManager.set(OperationTraceKeys.aihubSelectedCLI, target);
-  }
-
-  public async toggleProxy(): Promise<void> {
-    const running = this.state.snapshot?.proxyStatus.running ?? false;
-    this.state.setBusyProxy(true);
-    try {
-      const snap = (await this.env.backend.call(
-        running ? "aihub.stopProxy" : "aihub.startProxy",
-        {},
-      )) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast(running ? "本地 AI 代理已停止" : "本地 AI 多账号代理已启动");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "代理启停失败");
-    } finally {
-      this.state.setBusyProxy(false);
-    }
-  }
-
-  public async updateConfig(patch: Partial<ProxyConfig>, toastMsg?: string): Promise<void> {
-    const cur = this.state.snapshot?.config;
-    if (!cur) return;
-    try {
-      const next: ProxyConfig = { ...cur, ...patch };
-      const snap = (await this.env.backend.call(
-        "aihub.updateConfig",
-        next as unknown as Record<string, unknown>,
-      )) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      if (toastMsg) showMoteToast(toastMsg);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "更新网关配置失败");
-    }
+  public selectScope(scope: AIFilterScope): void {
+    this.state.setFilterScope(scope);
   }
 
   public async saveAccount(form: AccountFormSubmit): Promise<void> {
@@ -103,28 +59,68 @@ export class AIHubViewModel {
       )) as unknown as AIHubSnapshot;
       if (snap) this.state.setSnapshot(snap);
       this.state.closeAccountModal();
-      showMoteToast(form.id ? "已更新账号配置" : "已添加账号至额度池");
+      showMoteToast(form.id ? "已更新账号档案" : "已添加账号至额度看板");
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "保存账号失败");
     }
   }
 
-  public async toggleAccountEnabled(id: string, enabled: boolean): Promise<void> {
-    const acc = this.state.snapshot?.accounts.find((a) => a.id === id);
-    if (!acc) return;
-    await this.saveAccount({
-      id: acc.id,
-      name: acc.name,
-      provider: acc.provider,
-      authMode: acc.authMode,
-      baseUrl: acc.baseUrl,
-      models: [...acc.models],
-      enabled,
-      quotaWindow5h: acc.quotaWindow5h,
-      quotaWeekly: acc.quotaWeekly,
-      reset5hAt: acc.reset5hAt,
-      resetWeeklyAt: acc.resetWeeklyAt,
-    });
+  public async activateAccount(id: string): Promise<void> {
+    this.state.setActivatingId(id);
+    try {
+      const snap = (await this.env.backend.call("aihub.activateAccount", {
+        id,
+      })) as unknown as AIHubSnapshot;
+      if (snap) this.state.setSnapshot(snap);
+      showMoteToast("已一键切换本地配置（原配置已自动备份快照）");
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "切换配置失败");
+    } finally {
+      this.state.setActivatingId(null);
+    }
+  }
+
+  public async captureCurrentCLI(target: string): Promise<void> {
+    try {
+      const snap = (await this.env.backend.call("aihub.captureCurrentCLI", {
+        target,
+      })) as unknown as AIHubSnapshot;
+      if (snap) this.state.setSnapshot(snap);
+      showMoteToast("已捕获当前磁盘配置为可切换档案");
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "捕获本机配置失败");
+    }
+  }
+
+  public async probeAccount(id: string): Promise<void> {
+    this.state.setProbing(id, true);
+    try {
+      const snap = (await this.env.backend.call("aihub.probeQuota", {
+        id,
+      })) as unknown as AIHubSnapshot;
+      if (snap) this.state.setSnapshot(snap);
+      showMoteToast("实时额度 / 连通探针已更新");
+    } catch (err) {
+      void this.refresh();
+      showMoteToast(err instanceof Error ? err.message : "探针检测未通过");
+    } finally {
+      this.state.setProbing(id, false);
+    }
+  }
+
+  public async probeAll(): Promise<void> {
+    const accounts = this.state.snapshot?.accounts ?? [];
+    if (accounts.length === 0) {
+      await this.refresh();
+      return;
+    }
+    const targets = accounts.filter((a) => Boolean(a.apiKeyMasked));
+    if (targets.length === 0) {
+      await this.refresh();
+      showMoteToast("已刷新全部本地 CLI 状态");
+      return;
+    }
+    await Promise.allSettled(targets.map((a) => this.probeAccount(a.id)));
   }
 
   public async confirmDeleteAccount(): Promise<void> {
@@ -134,7 +130,7 @@ export class AIHubViewModel {
     try {
       const snap = (await this.env.backend.call("aihub.deleteAccount", { id })) as unknown as AIHubSnapshot;
       if (snap) this.state.setSnapshot(snap);
-      showMoteToast("已移除账号");
+      showMoteToast("已移除账号档案");
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "删除账号失败");
     }
@@ -147,64 +143,7 @@ export class AIHubViewModel {
       })) as unknown as AIHubSnapshot;
       if (snap) this.state.setSnapshot(snap);
     } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "调整切号优先级失败");
-    }
-  }
-
-  public async resetCooldown(id: string): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call("aihub.resetCooldown", { id })) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast("已解除账号限流冷却");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "操作失败");
-    }
-  }
-
-  public async applyCLIProxy(target: CLITargetId): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call("aihub.applyCLIProfile", {
-        target,
-        connectMoteProxy: true,
-      })) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast(`已将 ${target} 一键接入 Mote 本地代理池（已自动备份原配置）`);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "写入配置失败");
-    }
-  }
-
-  public async upsertCLIProfile(payload: Record<string, unknown>): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call("aihub.upsertCLIProfile", payload)) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast("已保存配置方案");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "保存方案失败");
-    }
-  }
-
-  public async applyCLIProfile(target: CLITargetId, profileId: string): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call("aihub.applyCLIProfile", {
-        target,
-        profileId,
-        connectMoteProxy: false,
-      })) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast("配置已原子写入并自动生成回滚快照");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "切换方案失败");
-    }
-  }
-
-  public async deleteCLIProfile(id: string): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call("aihub.deleteCLIProfile", { id })) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast("已删除配置方案");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "删除方案失败");
+      showMoteToast(err instanceof Error ? err.message : "排序保存失败");
     }
   }
 
@@ -225,17 +164,16 @@ export class AIHubViewModel {
     try {
       const snap = (await this.env.backend.call("aihub.deleteMCPServer", { id })) as unknown as AIHubSnapshot;
       if (snap) this.state.setSnapshot(snap);
-      showMoteToast("已移除 MCP Server");
     } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "移除 MCP 失败");
+      showMoteToast(err instanceof Error ? err.message : "删除 MCP 失败");
     }
   }
 
-  public async syncMCP(target: CLITargetId): Promise<void> {
+  public async syncMCP(target: string): Promise<void> {
     try {
       const snap = (await this.env.backend.call("aihub.syncMCPToTarget", { target })) as unknown as AIHubSnapshot;
       if (snap) this.state.setSnapshot(snap);
-      showMoteToast(`已将已勾选 MCP 清单同步至 ${target}`);
+      showMoteToast(`已将 MCP 清单原子同步至 ${target}`);
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "同步 MCP 失败");
     }
@@ -245,22 +183,10 @@ export class AIHubViewModel {
     try {
       const snap = (await this.env.backend.call("aihub.restoreSnapshot", { snapshotId })) as unknown as AIHubSnapshot;
       if (snap) this.state.setSnapshot(snap);
-      showMoteToast("已原子回滚至所选历史快照");
+      showMoteToast("已原子回滚至所选配置快照");
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "回滚快照失败");
     }
-  }
-
-  public async clearLogs(): Promise<void> {
-    const snap = (await this.env.backend.call("aihub.clearRequestLogs", {})) as unknown as AIHubSnapshot;
-    if (snap) this.state.setSnapshot(snap);
-  }
-
-  public copyText(text: string, label: string): void {
-    void navigator.clipboard?.writeText(text).catch(() => {
-      void this.env.backend.call("host.writeClipboard", { text });
-    });
-    showMoteToast(`已复制${label}`);
   }
 
   public dispose(): void {

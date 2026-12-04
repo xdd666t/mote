@@ -4,162 +4,48 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"mote/backend/internal/core/persistence"
 )
 
-func (r *Runtime) UpsertCLIProfile(ctx context.Context, in CLIProfileUpsertInput) (HubSnapshot, error) {
-	if _, _, err := r.resolveCLIConfigPath(in.Target); err != nil {
-		return r.Snapshot(), err
-	}
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		return r.Snapshot(), fmt.Errorf("配置方案名称不能为空")
-	}
-	mode := in.Mode
-	if mode != "mote_proxy" {
-		mode = "direct"
-	}
-
-	var sealedKey, maskedKey string
-	if rawKey := strings.TrimSpace(in.APIKey); rawKey != "" {
-		maskedKey = maskSecret(rawKey)
-		if r.vault != nil {
-			var err error
-			sealedKey, err = r.vault.Seal(rawKey)
-			if err != nil {
-				return r.Snapshot(), err
-			}
-		} else {
-			sealedKey = rawKey
-		}
-	}
-
-	now := time.Now().UnixMilli()
-	r.mu.Lock()
-	idx := -1
-	if in.ID != "" {
-		for i := range r.state.Profiles {
-			if r.state.Profiles[i].ID == in.ID {
-				idx = i
-				break
-			}
-		}
-	}
-	if idx >= 0 {
-		cur := r.state.Profiles[idx]
-		cur.Name = name
-		cur.Mode = mode
-		cur.BaseURL = strings.TrimSpace(in.BaseURL)
-		cur.Model = strings.TrimSpace(in.Model)
-		cur.ExtraEnv = in.ExtraEnv
-		if sealedKey != "" {
-			cur.APIKeySealed = sealedKey
-			cur.APIKeyMasked = maskedKey
-		}
-		cur.UpdatedAt = now
-		r.state.Profiles[idx] = cur
-	} else {
-		r.state.Profiles = append(r.state.Profiles, CLIProfile{
-			ID:           "prof_" + randomHex(6),
-			Target:       in.Target,
-			Name:         name,
-			Mode:         mode,
-			BaseURL:      strings.TrimSpace(in.BaseURL),
-			Model:        strings.TrimSpace(in.Model),
-			APIKeySealed: sealedKey,
-			APIKeyMasked: maskedKey,
-			ExtraEnv:     in.ExtraEnv,
-			UpdatedAt:    now,
-		})
-	}
-	err := r.saveStateLocked(ctx)
-	r.mu.Unlock()
-	if err != nil {
-		return r.Snapshot(), err
-	}
-	snap := r.Snapshot()
-	r.broadcastSnapshot()
-	return snap, nil
-}
-
-func (r *Runtime) DeleteCLIProfile(ctx context.Context, profileID string) (HubSnapshot, error) {
-	r.mu.Lock()
-	next := make([]CLIProfile, 0, len(r.state.Profiles))
-	for _, p := range r.state.Profiles {
-		if p.ID != profileID {
-			next = append(next, p)
-		}
-	}
-	r.state.Profiles = next
-	err := r.saveStateLocked(ctx)
-	r.mu.Unlock()
-	if err != nil {
-		return r.Snapshot(), err
-	}
-	snap := r.Snapshot()
-	r.broadcastSnapshot()
-	return snap, nil
-}
-
-// ApplyCLIProfile 将指定方案（或一键 Mote 代理模式）原子写入目标 CLI 配置文件，并自动留存回滚快照。
-func (r *Runtime) ApplyCLIProfile(ctx context.Context, target, profileID string, connectMoteProxy bool) (HubSnapshot, error) {
-	_, cfgPath, err := r.resolveCLIConfigPath(target)
-	if err != nil {
-		return r.Snapshot(), err
-	}
-
-	proxySt := r.gateway.Status()
-	cfg := r.currentConfig()
-
-	var baseURL, apiKey, model, reason string
-	var extraEnv map[string]string
-	var mcps []MCPServerSpec
-
+// ActivateAccount 将所选账号配置原子写入对应 CLI 磁盘配置文件，写入前自动备份快照。
+func (r *Runtime) ActivateAccount(ctx context.Context, accountID string) (HubSnapshot, error) {
 	r.mu.RLock()
-	mcps = append([]MCPServerSpec(nil), r.state.MCPServers...)
-	var matched *CLIProfile
-	for i := range r.state.Profiles {
-		if r.state.Profiles[i].ID == profileID && r.state.Profiles[i].Target == target {
-			cp := r.state.Profiles[i]
+	var matched *AccountProfile
+	for i := range r.state.Accounts {
+		if r.state.Accounts[i].ID == accountID {
+			cp := r.state.Accounts[i]
 			matched = &cp
 			break
 		}
 	}
+	mcps := append([]MCPServerSpec(nil), r.state.MCPServers...)
 	r.mu.RUnlock()
 
-	if connectMoteProxy {
-		baseURL = proxySt.EndpointURL
-		apiKey = cfg.LocalAPIKey
-		reason = "一键接入 Mote 本地多账号代理网关"
-		profileID = "__mote_proxy__"
-	} else if matched != nil {
-		if matched.Mode == "mote_proxy" {
-			baseURL = proxySt.EndpointURL
-			apiKey = cfg.LocalAPIKey
-		} else {
-			baseURL = matched.BaseURL
-			if r.vault != nil {
-				apiKey, _ = r.vault.Open(matched.APIKeySealed)
-			} else {
-				apiKey = matched.APIKeySealed
-			}
+	if matched == nil {
+		return r.Snapshot(), fmt.Errorf("未找到目标账号配置: %s", accountID)
+	}
+	_, cfgPath, err := r.resolveCLIConfigPath(matched.Target)
+	if err != nil {
+		return r.Snapshot(), err
+	}
+
+	plainKey := matched.APIKeySealed
+	if r.vault != nil && plainKey != "" {
+		if opened, openErr := r.vault.Open(plainKey); openErr == nil {
+			plainKey = opened
 		}
-		model = matched.Model
-		extraEnv = matched.ExtraEnv
-		reason = "切换配置方案: " + matched.Name
-	} else {
-		return r.Snapshot(), fmt.Errorf("未找到目标 %s 的配置方案 %s", target, profileID)
 	}
 
-	snapRec, backupErr := r.backupFileBeforeWrite(target, cfgPath, reason)
+	snapRec, backupErr := r.backupFileBeforeWrite(matched.Target, cfgPath, "切换至账号: "+matched.Name)
 	if backupErr != nil {
-		return r.Snapshot(), fmt.Errorf("写入前创建安全快照失败: %w", backupErr)
+		return r.Snapshot(), fmt.Errorf("切换前备份原配置失败: %w", backupErr)
 	}
 
-	if err = r.applyProfileToDisk(target, baseURL, apiKey, model, extraEnv, mcps); err != nil {
+	if err = r.applyAccountToDisk(*matched, plainKey, mcps); err != nil {
 		return r.Snapshot(), err
 	}
 
@@ -170,14 +56,80 @@ func (r *Runtime) ApplyCLIProfile(ctx context.Context, target, profileID string,
 			r.state.Snapshots = r.state.Snapshots[:maxSnapshots]
 		}
 	}
-	r.state.ActiveProfiles[target] = profileID
+	r.state.ActiveAccounts[matched.Target] = matched.ID
 	err = r.saveStateLocked(ctx)
 	r.mu.Unlock()
 	if err != nil {
 		return r.Snapshot(), err
 	}
 	if r.logger != nil {
-		r.logger.Info("aihub", "已更新 %s 配置 (%s)", target, reason)
+		r.logger.Info("aihub", "已将 %s 切换至账号档案 [%s]", matched.Target, matched.Name)
+	}
+	snap := r.Snapshot()
+	r.broadcastSnapshot()
+	return snap, nil
+}
+
+// CaptureCurrentCLI 将本机磁盘上当前生效的 CLI 配置文件一键捕获并保存为可复用的账号档案。
+func (r *Runtime) CaptureCurrentCLI(ctx context.Context, target, profileName string) (HubSnapshot, error) {
+	meta, cfgPath, err := r.resolveCLIConfigPath(target)
+	if err != nil {
+		return r.Snapshot(), err
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return r.Snapshot(), fmt.Errorf("未检测到 %s 配置文件 (%s)", meta.DisplayName, cfgPath)
+	}
+
+	name := strings.TrimSpace(profileName)
+	if name == "" {
+		name = fmt.Sprintf("%s 本机配置 (%s)", meta.DisplayName, time.Now().Format("01-02 15:04"))
+	}
+
+	captureDir := filepath.Join(r.paths.BackupsDir, "aihub-captured", target)
+	capturePath := filepath.Join(captureDir, fmt.Sprintf("captured-%d-%s", time.Now().UnixMilli(), filepath.Base(cfgPath)))
+	if err = persistence.AtomicWriteFile(capturePath, raw, 0o600); err != nil {
+		return r.Snapshot(), err
+	}
+
+	var baseURL, model string
+	switch target {
+	case "claude":
+		baseURL, model, _ = parseClaudeConfig(raw)
+	case "codex":
+		baseURL, model, _ = parseCodexTOML(string(raw))
+	case "gemini":
+		baseURL, model, _ = parseGeminiConfig(raw)
+	case "opencode":
+		baseURL, model, _ = parseOpenCodeConfig(raw)
+	}
+
+	now := time.Now().UnixMilli()
+	newAcc := AccountProfile{
+		ID:              "acc_" + randomHex(6),
+		Name:            name,
+		Target:          target,
+		Provider:        defaultProviderForTarget(target),
+		PlanLabel:       "本机捕获快照",
+		BaseURL:         baseURL,
+		Model:           model,
+		RawSnapshotPath: capturePath,
+		QuotaMode:       "window",
+		Quota5hPct:      100,
+		QuotaWeeklyPct:  100,
+		BalanceCurrency: "USD",
+		ProbeStatus:     "idle",
+		UpdatedAt:       now,
+	}
+
+	r.mu.Lock()
+	newAcc.Priority = len(r.state.Accounts)
+	r.state.Accounts = append(r.state.Accounts, newAcc)
+	r.state.ActiveAccounts[target] = newAcc.ID
+	err = r.saveStateLocked(ctx)
+	r.mu.Unlock()
+	if err != nil {
+		return r.Snapshot(), err
 	}
 	snap := r.Snapshot()
 	r.broadcastSnapshot()
@@ -235,7 +187,6 @@ func (r *Runtime) DeleteMCPServer(ctx context.Context, id string) (HubSnapshot, 
 	return snap, nil
 }
 
-// SyncMCPToTarget 仅同步已勾选的 MCP Servers 到目标 CLI 配置文件并自动留存快照。
 func (r *Runtime) SyncMCPToTarget(ctx context.Context, target string) (HubSnapshot, error) {
 	_, cfgPath, err := r.resolveCLIConfigPath(target)
 	if err != nil {
@@ -249,7 +200,7 @@ func (r *Runtime) SyncMCPToTarget(ctx context.Context, target string) (HubSnapsh
 	mcps := append([]MCPServerSpec(nil), r.state.MCPServers...)
 	r.mu.RUnlock()
 
-	if err = r.applyProfileToDisk(target, "", "", "", nil, mcps); err != nil {
+	if err = r.applyAccountToDisk(AccountProfile{Target: target}, "", mcps); err != nil {
 		return r.Snapshot(), err
 	}
 	r.mu.Lock()
@@ -266,7 +217,6 @@ func (r *Runtime) SyncMCPToTarget(ctx context.Context, target string) (HubSnapsh
 	return snap, nil
 }
 
-// RestoreSnapshot 将历史备份快照原子还原回原配置文件。
 func (r *Runtime) RestoreSnapshot(ctx context.Context, snapshotID string) (HubSnapshot, error) {
 	r.mu.RLock()
 	var targetRec *ConfigSnapshotRecord

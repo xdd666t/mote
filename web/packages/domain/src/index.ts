@@ -29,7 +29,7 @@ export interface SettingsSnapshot {
   readonly nativeReady: boolean;
 }
 
-export type EngineCategory = "all" | "ai" | "vision" | "doc" | "media" | "system";
+export type EngineCategory = "all" | "vision" | "doc" | "media" | "system";
 export type EngineStatus = "builtin" | "ready" | "not_installed" | "installing" | "error";
 
 export interface EngineSpec {
@@ -87,47 +87,34 @@ export interface LogEntry {
   readonly message: string;
 }
 
-export interface ProxyConfig {
-  readonly engineMode: "builtin_gateway" | "cliproxyapi";
-  readonly host: string;
-  readonly port: number;
-  readonly localApiKey: string;
-  readonly routingStrategy: "priority" | "round_robin" | "quota_drain";
-  readonly failoverOn429: boolean;
-  readonly cooldownSeconds: number;
-  readonly autoStart: boolean;
-}
+// ===== AI 额度看板与账号配置切换（零反代） =====
 
-export interface AccountEntry {
+export type AITargetKind = "claude" | "codex" | "gemini" | "antigravity" | "opencode" | "api";
+export type QuotaDisplayMode = "window" | "balance" | "both";
+
+export interface AccountProfile {
   readonly id: string;
   readonly name: string;
+  readonly target: AITargetKind;
   readonly provider: string;
-  readonly authMode: "api_key" | "oauth_cli";
-  readonly baseUrl: string;
-  readonly apiKeyMasked: string;
-  readonly models: readonly string[];
-  readonly enabled: boolean;
-  readonly priority: number;
-  readonly quotaWindow5h: number;
-  readonly quotaWeekly: number;
-  readonly reset5hAt: number;
-  readonly resetWeeklyAt: number;
-  readonly status: "ready" | "cooldown" | "exhausted" | "disabled" | "error";
-  readonly cooldownUntil: number;
-  readonly requestCount: number;
-  readonly failoverCount: number;
-  readonly lastError: string;
-  readonly updatedAt: number;
-}
-
-export interface CLIProfile {
-  readonly id: string;
-  readonly target: "claude" | "codex" | "gemini" | "opencode";
-  readonly name: string;
-  readonly mode: "direct" | "mote_proxy";
+  readonly planLabel: string;
   readonly baseUrl: string;
   readonly model: string;
   readonly apiKeyMasked: string;
+  readonly rawSnapshotPath?: string;
+  readonly priority: number;
+  readonly quotaMode: QuotaDisplayMode;
+  readonly quota5hPct: number;
+  readonly quotaWeeklyPct: number;
+  readonly reset5hAt: number;
+  readonly resetWeeklyAt: number;
+  readonly balanceAmount: number;
+  readonly balanceCurrency: "USD" | "CNY";
+  readonly balanceTotal: number;
+  readonly lastProbedAt: number;
+  readonly probeStatus: "idle" | "ok" | "error";
+  readonly probeMessage?: string;
+  readonly notes?: string;
   readonly updatedAt: number;
 }
 
@@ -136,10 +123,10 @@ export interface CLITargetStatus {
   readonly displayName: string;
   readonly configPath: string;
   readonly configExists: boolean;
-  readonly activeProfileId: string;
+  readonly activeAccountId: string;
+  readonly activeName: string;
   readonly currentBaseUrl: string;
   readonly currentModel: string;
-  readonly usingMoteProxy: boolean;
   readonly mcpCount: number;
 }
 
@@ -162,45 +149,22 @@ export interface ConfigSnapshotRecord {
   readonly createdAt: number;
 }
 
-export interface ProxyRequestLog {
-  readonly id: string;
-  readonly timestamp: number;
-  readonly method: string;
-  readonly path: string;
-  readonly model: string;
-  readonly accountId: string;
-  readonly accountName: string;
-  readonly provider: string;
-  readonly statusCode: number;
-  readonly latencyMs: number;
-  readonly failoverFrom?: string;
-  readonly errorSummary?: string;
-}
-
-export interface ProxyRuntimeStatus {
-  readonly running: boolean;
-  readonly activeEngineMode: "builtin_gateway" | "cliproxyapi";
-  readonly endpointUrl: string;
-  readonly cliProxyInstalled: boolean;
-  readonly cliProxyBinaryPath: string;
-  readonly pid: number;
-  readonly startedAt: number;
-  readonly totalRequests: number;
-  readonly totalFailovers: number;
-  readonly readyAccountCount: number;
-  readonly cooldownAccountCount: number;
-  readonly lastError?: string;
+export interface QuotaSummary {
+  readonly totalAccounts: number;
+  readonly healthyAccounts: number;
+  readonly lowQuotaAccounts: number;
+  readonly avgWindow5hPct: number;
+  readonly totalBalanceUsd: number;
+  readonly totalBalanceCny: number;
+  readonly detectedCliCount: number;
 }
 
 export interface AIHubSnapshot {
-  readonly config: ProxyConfig;
-  readonly proxyStatus: ProxyRuntimeStatus;
-  readonly accounts: readonly AccountEntry[];
+  readonly summary: QuotaSummary;
+  readonly accounts: readonly AccountProfile[];
   readonly cliTargets: readonly CLITargetStatus[];
-  readonly profiles: readonly CLIProfile[];
   readonly mcpServers: readonly MCPServerSpec[];
   readonly snapshots: readonly ConfigSnapshotRecord[];
-  readonly requestLogs: readonly ProxyRequestLog[];
 }
 
 export const DefaultAppSettings: AppSettings = {

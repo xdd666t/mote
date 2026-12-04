@@ -48,15 +48,15 @@ func TestEngineHubProbeAndBindCustomPath(t *testing.T) {
 	}
 
 	// 绑定自定义本机可执行路径必须立即生效并持久化
-	fakeBin := filepath.Join(dir, "cli-proxy-api.exe")
+	fakeBin := filepath.Join(dir, "ffmpeg.exe")
 	if err = os.WriteFile(fakeBin, []byte("stub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := rt.BindCustomPath(context.Background(), "cliproxyapi", fakeBin)
+	updated, err := rt.BindCustomPath(context.Background(), "ffmpeg", fakeBin)
 	if err != nil {
 		t.Fatalf("BindCustomPath failed: %v", err)
 	}
-	resolved, ok := rt.ResolveBinary("cliproxyapi")
+	resolved, ok := rt.ResolveBinary("ffmpeg")
 	if !ok || resolved != fakeBin {
 		t.Fatalf("expected resolved binary %q, got %q (ok=%v)", fakeBin, resolved, ok)
 	}

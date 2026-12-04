@@ -33,26 +33,7 @@ type EngineStatusSnapshot struct {
 
 // BuiltinCatalog 列出全部官方认证开源引擎清单（严禁私造内核，全部直连上游权威发布源）。
 var BuiltinCatalog = []EngineSpec{
-	// 1. AI 额度切换与代理网关
-	{
-		ID:           "cliproxyapi",
-		Name:         "CLIProxyAPI",
-		Category:     "ai",
-		Tier:         "sidecar",
-		License:      "MIT",
-		Summary:      "Go 编写的 AI CLI 多账号代理网关，将 Claude Code / Codex / Antigravity / Gemini 转为标准本地端点并支持 429 自动故障转移。",
-		RepoURL:      "https://github.com/router-for-me/CLIProxyAPI",
-		ApproxSizeMB: 16,
-		BinaryNames:  []string{"cli-proxy-api.exe", "CLIProxyAPI.exe", "cli-proxy-api"},
-		HealthArgs:   []string{"--version"},
-		GitHubRepo:   "router-for-me/CLIProxyAPI",
-		AssetPatterns: map[string]string{
-			"windows/amd64": "windows_amd64.zip",
-			"darwin/arm64":  "darwin_arm64.tar.gz",
-			"linux/amd64":   "linux_amd64.tar.gz",
-		},
-	},
-	// 2. 视觉 & 本地 AI 引擎
+	// 1. 视觉 & 本地 AI 引擎
 	{
 		ID:           "upscayl-ncnn",
 		Name:         "Real-ESRGAN / Upscayl NCNN",

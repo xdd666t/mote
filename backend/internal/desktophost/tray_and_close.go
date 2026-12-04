@@ -34,9 +34,8 @@ func ShouldStartSilently(flagSilent, noWindow, openedAtLogin bool, args []string
 }
 
 type TrayCallbacks struct {
-	OnShowWindow  func()
-	OnToggleProxy func()
-	OnExitApp     func()
+	OnShowWindow func()
+	OnExitApp    func()
 }
 
 func SetupSystemTray(cb TrayCallbacks) (*mygo.Tray, error) {
@@ -50,15 +49,6 @@ func SetupSystemTray(cb TrayCallbacks) (*mygo.Tray, error) {
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				if cb.OnShowWindow != nil {
 					go cb.OnShowWindow()
-				}
-			},
-		},
-		{
-			ID:    "mote_toggle_proxy",
-			Label: "启停本地 AI 代理网关",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				if cb.OnToggleProxy != nil {
-					go cb.OnToggleProxy()
 				}
 			},
 		},
