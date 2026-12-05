@@ -86,13 +86,34 @@ func RunCaptureWithEnv(
 	return rr.data, exitCode, waitErr
 }
 
+// StoreAppInfo 描述 Windows Store / MSIX 封装应用的激活与安装信息。
+type StoreAppInfo struct {
+	AppUserModelID  string
+	PackageName     string
+	PackageFamily   string
+	Version         string
+	InstallLocation string
+	MainExePath     string
+}
+
 // LaunchDetached 启动独立桌面 GUI 应用，不纳入宿主 JobObject 强杀范围。
 func LaunchDetached(executable string, args []string) (int, error) {
+	return LaunchDetachedWithEnv(executable, args, nil, "")
+}
+
+// LaunchDetachedWithEnv 以自定义环境变量与工作目录启动独立 GUI 应用（严禁附加 CREATE_NO_WINDOW）。
+func LaunchDetachedWithEnv(executable string, args []string, extraEnv []string, workDir string) (int, error) {
 	if strings.TrimSpace(executable) == "" {
 		return 0, errors.New("目标应用可执行文件路径为空")
 	}
 	cmd := exec.Command(executable, args...)
 	configureDetachedCommand(cmd)
+	if len(extraEnv) > 0 {
+		cmd.Env = filterAndAppendEnv(os.Environ(), nil, extraEnv)
+	}
+	if strings.TrimSpace(workDir) != "" {
+		cmd.Dir = strings.TrimSpace(workDir)
+	}
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil
@@ -104,15 +125,58 @@ func LaunchDetached(executable string, args []string) (int, error) {
 	return pid, nil
 }
 
-// GracefulStopByImageNames 按进程映像名优雅关闭桌面客户端并等待其退出。
+// IsWindowsAppsPath 判断路径是否位于受保护的 Windows Store MSIX WindowsApps 目录内。
+func IsWindowsAppsPath(p string) bool {
+	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(p), "/", `\`))
+	return strings.Contains(norm, `\windowsapps\`)
+}
+
+// DetectStoreApp 探测已安装的 Windows Store / MSIX 应用及其 AppUserModelId 与主可执行路径。
+func DetectStoreApp(packageNames []string, appIDPrefixes []string, subExeNames []string) (StoreAppInfo, bool) {
+	return detectStoreAppPlatform(packageNames, appIDPrefixes, subExeNames)
+}
+
+// LaunchStoreApp 通过 Windows 系统入口 shell:AppsFolder\<AUMID> 激活 MSIX 应用，避免裸启 WindowsApps 崩溃。
+func LaunchStoreApp(ctx context.Context, aumid string) error {
+	if strings.TrimSpace(aumid) == "" {
+		return errors.New("Store AppUserModelId 为空")
+	}
+	return launchStoreAppPlatform(ctx, strings.TrimSpace(aumid))
+}
+
+// LaunchCommandInTerminal 在交互式终端中以指定工作目录与环境变量启动 CLI 命令。
+func LaunchCommandInTerminal(workDir string, command string, extraEnv []string) error {
+	if strings.TrimSpace(command) == "" {
+		return errors.New("终端启动命令为空")
+	}
+	return launchCommandInTerminalPlatform(strings.TrimSpace(workDir), strings.TrimSpace(command), extraEnv)
+}
+
+// GracefulStopByImageNames 按进程映像名优雅整树关闭桌面客户端并确认 0 残留。
 func GracefulStopByImageNames(ctx context.Context, imageNames []string, timeout time.Duration) error {
-	if len(imageNames) == 0 {
+	return StopProcessTreeByImageNames(ctx, imageNames, nil, timeout)
+}
+
+// StopProcessTreeByImageNames 按主进程映像名整树关停应用，并额外清理位于指定路径关键字下的关联子进程（如 WindowsApps 内嵌 app-server）。
+func StopProcessTreeByImageNames(ctx context.Context, imageNames []string, pathSubstrings []string, timeout time.Duration) error {
+	if len(imageNames) == 0 && len(pathSubstrings) == 0 {
 		return nil
 	}
 	if timeout <= 0 {
 		timeout = 8 * time.Second
 	}
-	return gracefulStopPlatform(ctx, imageNames, timeout)
+	return stopProcessTreePlatform(ctx, imageNames, pathSubstrings, timeout)
+}
+
+// StopProcessTreeByPIDs 按指定 PID 列表整树关停受管实例进程。
+func StopProcessTreeByPIDs(ctx context.Context, pids []uint32, force bool, timeout time.Duration) error {
+	if len(pids) == 0 {
+		return nil
+	}
+	if timeout <= 0 {
+		timeout = 6 * time.Second
+	}
+	return stopProcessTreeByPIDsPlatform(ctx, pids, force, timeout)
 }
 
 // IsAnyImageRunning 检测给定进程映像名中是否至少有一个当前正在运行。
@@ -121,6 +185,50 @@ func IsAnyImageRunning(imageNames []string) bool {
 		return false
 	}
 	return isAnyImageRunningPlatform(imageNames)
+}
+
+// IsPIDRunning 检测单个 PID 当前是否存活。
+func IsPIDRunning(pid uint32) bool {
+	if pid == 0 {
+		return false
+	}
+	return isPIDRunningPlatform(pid)
+}
+
+// FindPIDsByImageNames 返回当前匹配给定映像名的全部 PID。
+func FindPIDsByImageNames(imageNames []string) []uint32 {
+	if len(imageNames) == 0 {
+		return nil
+	}
+	return findPIDsByImageNamesPlatform(imageNames)
+}
+
+// WaitForNewProcessByImageNames 轮询等待目标应用的新进程 PID 上线。
+func WaitForNewProcessByImageNames(ctx context.Context, imageNames []string, excludePIDs map[uint32]struct{}, timeout time.Duration) (uint32, bool) {
+	if len(imageNames) == 0 {
+		return 0, false
+	}
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		pids := FindPIDsByImageNames(imageNames)
+		for _, pid := range pids {
+			if _, old := excludePIDs[pid]; !old {
+				return pid, true
+			}
+		}
+		if len(excludePIDs) == 0 && len(pids) > 0 {
+			return pids[0], true
+		}
+		select {
+		case <-ctx.Done():
+			return 0, false
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return 0, false
 }
 
 // GracefulStopByExecutablePath 按指定可执行文件的映像名优雅关闭进程。

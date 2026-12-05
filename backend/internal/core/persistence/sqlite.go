@@ -3,6 +3,7 @@ package persistence
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"sync"
 
@@ -104,6 +105,7 @@ func (s *Store) loadTraceSnapshot() error {
 		return err
 	}
 	defer rows.Close()
+	legacyAIHub := make(map[string]string)
 	for rows.Next() {
 		var k, v string
 		if scanErr := rows.Scan(&k, &v); scanErr != nil {
@@ -111,9 +113,68 @@ func (s *Store) loadTraceSnapshot() error {
 		}
 		if _, allowed := DefaultOperationTraceValues[k]; allowed {
 			s.trace[k] = v
+			continue
+		}
+		switch k {
+		case "aihub.sort_by", "aihub.search_query", "aihub.group_filter", "aihub.tier_filter", "aihub.health_filter", "aihub.tag_filter":
+			legacyAIHub[k] = v
 		}
 	}
-	return rows.Err()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	s.migrateLegacyAIHubFiltersLocked(legacyAIHub)
+	return nil
+}
+
+func (s *Store) migrateLegacyAIHubFiltersLocked(legacy map[string]string) {
+	if len(legacy) == 0 {
+		return
+	}
+	scope := s.trace["aihub.active_platform"]
+	switch scope {
+	case "all", "codex", "antigravity", "workbuddy":
+	default:
+		scope = "all"
+	}
+	targetKey := "aihub.tab_filter_" + scope
+	if s.trace[targetKey] != "" {
+		return
+	}
+	sortBy := legacy["aihub.sort_by"]
+	if sortBy == "" {
+		sortBy = "manual"
+	}
+	health := legacy["aihub.health_filter"]
+	if health == "" || (health == "expiring" && scope != "all" && scope != "workbuddy") {
+		health = "all"
+	}
+	payload := struct {
+		SortBy       string `json:"sortBy"`
+		SearchQuery  string `json:"searchQuery"`
+		GroupFilter  string `json:"groupFilter"`
+		TierFilter   string `json:"tierFilter"`
+		HealthFilter string `json:"healthFilter"`
+		TagFilter    string `json:"tagFilter"`
+	}{
+		SortBy:       sortBy,
+		SearchQuery:  legacy["aihub.search_query"],
+		GroupFilter:  legacy["aihub.group_filter"],
+		TierFilter:   legacy["aihub.tier_filter"],
+		HealthFilter: health,
+		TagFilter:    legacy["aihub.tag_filter"],
+	}
+	if payload.SortBy == "manual" &&
+		payload.SearchQuery == "" &&
+		payload.GroupFilter == "" &&
+		payload.TierFilter == "" &&
+		payload.HealthFilter == "all" &&
+		payload.TagFilter == "" {
+		return
+	}
+	if raw, err := json.Marshal(payload); err == nil {
+		s.trace[targetKey] = string(raw)
+	}
 }
 
 // TraceSnapshot 返回防御性拷贝后的全量现场记忆快照。

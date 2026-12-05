@@ -63,9 +63,45 @@ export class OperationTraceManager {
           this.values[key] = parsed[key];
         }
       }
+      this.migrateLegacyAIHubFilters(parsed);
     } catch {
       // 忽略损坏缓存，由后端快照兜底
     }
+  }
+
+  private migrateLegacyAIHubFilters(parsed: Record<string, unknown>): void {
+    const scopeRaw = this.values[OperationTraceKeys.aihubActivePlatform];
+    const scope =
+      scopeRaw === "all" || scopeRaw === "codex" || scopeRaw === "antigravity" || scopeRaw === "workbuddy"
+        ? scopeRaw
+        : "all";
+    const targetKey = `aihub.tab_filter_${scope}`;
+    if (this.values[targetKey]) return;
+    const sortBy = typeof parsed["aihub.sort_by"] === "string" && parsed["aihub.sort_by"] ? parsed["aihub.sort_by"] : "manual";
+    const searchQuery = typeof parsed["aihub.search_query"] === "string" ? parsed["aihub.search_query"] : "";
+    const groupFilter = typeof parsed["aihub.group_filter"] === "string" ? parsed["aihub.group_filter"] : "";
+    const tierFilter = typeof parsed["aihub.tier_filter"] === "string" ? parsed["aihub.tier_filter"] : "";
+    const rawHealth = typeof parsed["aihub.health_filter"] === "string" && parsed["aihub.health_filter"] ? parsed["aihub.health_filter"] : "all";
+    const healthFilter = rawHealth === "expiring" && scope !== "all" && scope !== "workbuddy" ? "all" : rawHealth;
+    const tagFilter = typeof parsed["aihub.tag_filter"] === "string" ? parsed["aihub.tag_filter"] : "";
+    if (
+      sortBy === "manual" &&
+      searchQuery === "" &&
+      groupFilter === "" &&
+      tierFilter === "" &&
+      healthFilter === "all" &&
+      tagFilter === ""
+    ) {
+      return;
+    }
+    this.values[targetKey] = JSON.stringify({
+      sortBy,
+      searchQuery,
+      groupFilter,
+      tierFilter,
+      healthFilter,
+      tagFilter,
+    });
   }
 
   private saveLocalCache(): void {
