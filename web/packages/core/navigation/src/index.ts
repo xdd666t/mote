@@ -8,6 +8,7 @@ export const MainRouteIds = {
   media: "media",
   sysgeek: "sysgeek",
   engines: "engines",
+  toolbox: "toolbox",
   settings: "settings",
 } as const;
 
@@ -21,6 +22,9 @@ export interface RouteMeta {
   readonly phaseStatus: "live" | "roadmap";
   readonly engineCategory?: string;
   readonly keywords: readonly string[];
+  readonly pinEligible: boolean;
+  readonly fixedSelectable: boolean;
+  readonly visibleInToolbox: boolean;
 }
 
 export const MoteRoutes: readonly RouteMeta[] = [
@@ -31,6 +35,9 @@ export const MoteRoutes: readonly RouteMeta[] = [
     description: "Codex、Antigravity 与 WorkBuddy（国内版）真实配额看板、积分签到与本机一键切号",
     phaseStatus: "live",
     keywords: ["ai", "quota", "codex", "antigravity", "workbuddy", "oauth", "额度", "切号", "签到", "积分"],
+    pinEligible: true,
+    fixedSelectable: false,
+    visibleInToolbox: true,
   },
   {
     id: MainRouteIds.vision,
@@ -40,15 +47,21 @@ export const MoteRoutes: readonly RouteMeta[] = [
     phaseStatus: "live",
     engineCategory: "vision",
     keywords: ["image", "picture", "upscale", "exif", "search", "图片", "超分", "压缩", "调色", "搜图", "水印", "拼图"],
+    pinEligible: true,
+    fixedSelectable: false,
+    visibleInToolbox: true,
   },
   {
     id: MainRouteIds.doc,
     label: "文档与 Office 深度工坊",
-    shortLabel: "文档 Office",
+    shortLabel: "Office",
     description: "15 大离线工坊：PDF 页面编排/水印骑缝章/QPDF 压缩加密/发票拼版/转 Word·PPT、Word/Excel/PPT 工坊、合同差异、隐私复检与 OCR/Typst",
     phaseStatus: "live",
     engineCategory: "doc",
     keywords: ["pdf", "office", "word", "excel", "ppt", "ocr", "pandoc", "typst", "文档", "水印", "骑缝章", "发票", "拆表", "比对"],
+    pinEligible: true,
+    fixedSelectable: false,
+    visibleInToolbox: true,
   },
   {
     id: MainRouteIds.media,
@@ -58,6 +71,9 @@ export const MoteRoutes: readonly RouteMeta[] = [
     phaseStatus: "live",
     engineCategory: "media",
     keywords: ["video", "audio", "ffmpeg", "yt-dlp", "whisper", "asr", "视频", "字幕", "转写"],
+    pinEligible: true,
+    fixedSelectable: false,
+    visibleInToolbox: true,
   },
   {
     id: MainRouteIds.sysgeek,
@@ -67,6 +83,9 @@ export const MoteRoutes: readonly RouteMeta[] = [
     phaseStatus: "live",
     engineCategory: "system",
     keywords: ["hosts", "port", "age", "rename", "dedup", "lan", "json", "jwt", "cron", "系统", "极客", "加密"],
+    pinEligible: true,
+    fixedSelectable: false,
+    visibleInToolbox: true,
   },
   {
     id: MainRouteIds.engines,
@@ -75,6 +94,20 @@ export const MoteRoutes: readonly RouteMeta[] = [
     description: "SHA-256 校验按需拉取顶级开源原生引擎，自动复用本机已装工具",
     phaseStatus: "live",
     keywords: ["engine", "sidecar", "ffmpeg", "cliproxyapi", "download", "引擎", "下载"],
+    pinEligible: true,
+    fixedSelectable: false,
+    visibleInToolbox: true,
+  },
+  {
+    id: MainRouteIds.toolbox,
+    label: "百宝箱",
+    shortLabel: "百宝箱",
+    description: "浏览、搜索全部本地工坊并自定义固定到侧边栏",
+    phaseStatus: "live",
+    keywords: ["toolbox", "all", "workshop", "pin", "百宝箱", "全部工坊", "侧边栏", "固定"],
+    pinEligible: false,
+    fixedSelectable: true,
+    visibleInToolbox: false,
   },
   {
     id: MainRouteIds.settings,
@@ -83,8 +116,77 @@ export const MoteRoutes: readonly RouteMeta[] = [
     description: "冷浅灰/冷夜外观、360° WCAG 色轮、托盘保活与离线加密备份",
     phaseStatus: "live",
     keywords: ["settings", "theme", "backup", "appearance", "设置", "外观", "备份"],
+    pinEligible: false,
+    fixedSelectable: true,
+    visibleInToolbox: false,
   },
 ];
+
+export const DefaultPinnedRouteIds: readonly MainRouteId[] = [
+  MainRouteIds.aihub,
+  MainRouteIds.vision,
+  MainRouteIds.doc,
+  MainRouteIds.media,
+  MainRouteIds.sysgeek,
+  MainRouteIds.engines,
+];
+
+const ROUTE_BY_ID = new Map<string, RouteMeta>(MoteRoutes.map((route) => [route.id, route]));
+const PIN_ELIGIBLE_SET = new Set<string>(
+  MoteRoutes.filter((route) => route.pinEligible).map((route) => route.id),
+);
+
+export const PINNED_ROUTES_EMPTY_SENTINEL = "__empty__";
+
+export function getRouteMetaById(id: string | null | undefined): RouteMeta | undefined {
+  if (!id) return undefined;
+  return ROUTE_BY_ID.get(id.trim());
+}
+
+export function normalizePinnedRouteIds(rawIds: readonly string[]): MainRouteId[] {
+  const out: MainRouteId[] = [];
+  for (const raw of rawIds) {
+    const id = raw.trim();
+    if (PIN_ELIGIBLE_SET.has(id) && !out.includes(id as MainRouteId)) {
+      out.push(id as MainRouteId);
+    }
+  }
+  return out;
+}
+
+export function parsePinnedRouteIds(raw: string | null | undefined): MainRouteId[] {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) {
+    return [...DefaultPinnedRouteIds];
+  }
+  if (trimmed === PINNED_ROUTES_EMPTY_SENTINEL) {
+    return [];
+  }
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return normalizePinnedRouteIds(parsed.map(String));
+      }
+    } catch {
+      return [...DefaultPinnedRouteIds];
+    }
+  }
+  return normalizePinnedRouteIds(trimmed.split(","));
+}
+
+export function serializePinnedRouteIds(ids: readonly MainRouteId[]): string {
+  const normalized = normalizePinnedRouteIds(ids);
+  return normalized.length === 0 ? PINNED_ROUTES_EMPTY_SENTINEL : normalized.join(",");
+}
+
+export function normalizeActiveRouteId(candidate: string | null | undefined): MainRouteId {
+  const trimmed = (candidate ?? "").trim();
+  if (ROUTE_BY_ID.has(trimmed)) {
+    return trimmed as MainRouteId;
+  }
+  return MainRouteIds.aihub;
+}
 
 export interface DocSubToolMeta {
   readonly id: string;

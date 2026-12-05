@@ -2,25 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import {
   Activity,
-  Cpu,
-  FileText,
-  Film,
-  Image as ImageIcon,
   Inbox,
   Moon,
   PanelLeftClose,
+  PanelLeftDashed,
   PanelLeftOpen,
   Search,
-  Settings,
-  Sparkles,
   Sun,
-  Terminal,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useObserveState, useScopedViewModel, type LocalFileRef } from "@mote/core-foundation";
 import {
   MainRouteIds,
-  MoteRoutes,
   NavigationProvider,
   type DropActionSuggestion,
   type FileRelayPayload,
@@ -32,99 +25,16 @@ import { CommandPaletteDialog } from "./CommandPaletteDialog";
 import { FileTrayDrawer } from "./FileTrayDrawer";
 import { GlobalDropOverlay } from "./GlobalDropOverlay";
 import { JobQueueDrawer } from "./JobQueueDrawer";
+import { ShellSidebarModes, ShellTestTags } from "./ShellContracts";
+import { ShellFooter } from "./ShellFooter";
+import { ShellLayoutSpec } from "./ShellSpecs";
 import { getDefaultRouteMeta, ShellViewModel } from "./ShellViewModel";
+import { SidebarHeader } from "./SidebarHeader";
+import { SidebarResizeHandle } from "./SidebarResizeHandle";
+import { SideNav } from "./SideNav";
+import { ToolboxPage } from "./ToolboxPage";
 
 export type RouteRendererMap = Partial<Record<MainRouteId, () => React.ReactNode>>;
-
-const NavIcons: Record<MainRouteId, React.ReactNode> = {
-  aihub: <Sparkles size={18} strokeWidth={1.75} />,
-  vision: <ImageIcon size={18} strokeWidth={1.75} />,
-  doc: <FileText size={18} strokeWidth={1.75} />,
-  media: <Film size={18} strokeWidth={1.75} />,
-  sysgeek: <Terminal size={18} strokeWidth={1.75} />,
-  engines: <Cpu size={17} strokeWidth={1.75} />,
-  settings: <Settings size={17} strokeWidth={1.75} />,
-};
-
-const RailTooltipButton: React.FC<{
-  readonly label: string;
-  readonly active?: boolean;
-  readonly compact: boolean;
-  readonly badge?: number;
-  readonly dotColor?: string;
-  readonly testId?: string;
-  readonly onClick: () => void;
-  readonly icon: React.ReactNode;
-}> = ({ label, active = false, compact, badge, dotColor, testId, onClick, icon }) => {
-  const btn = (
-    <button
-      type="button"
-      data-testid={testId}
-      aria-label={label}
-      onClick={onClick}
-      className="mote-focus-ring relative flex h-10 w-full items-center gap-2.5 rounded-[11px] px-2.5 text-[13px] font-medium cursor-pointer transition-all duration-150"
-      style={{
-        justifyContent: compact ? "center" : "flex-start",
-        backgroundColor: active ? "var(--mote-accent-soft)" : "transparent",
-        color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-      }}
-    >
-      {active && (
-        <span
-          className="pointer-events-none absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full"
-          style={{ backgroundColor: "var(--mote-accent)" }}
-        />
-      )}
-      <span className="relative inline-flex shrink-0">
-        {icon}
-        {dotColor && (
-          <span
-            className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-[var(--mote-rail-bg)]"
-            style={{ backgroundColor: dotColor }}
-          />
-        )}
-      </span>
-      {!compact && <span className="flex-1 truncate text-left">{label}</span>}
-      {badge !== undefined && badge > 0 && (
-        <span
-          className={
-            compact
-              ? "pointer-events-none absolute right-1 top-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[9px] font-bold"
-              : "inline-flex h-4 min-w-[18px] items-center justify-center rounded-full px-1.5 font-mono text-[10px] font-semibold"
-          }
-          style={{
-            backgroundColor: "var(--mote-accent)",
-            color: "var(--mote-on-accent)",
-          }}
-        >
-          {badge}
-        </span>
-      )}
-    </button>
-  );
-
-  if (!compact) return btn;
-
-  return (
-    <Tooltip.Root delayDuration={240}>
-      <Tooltip.Trigger asChild>{btn}</Tooltip.Trigger>
-      <Tooltip.Portal>
-        <Tooltip.Content
-          side="right"
-          sideOffset={10}
-          className="mote-animate-fade z-[970] rounded-[8px] px-2.5 py-1.5 text-xs font-medium"
-          style={{
-            backgroundColor: "var(--mote-text-primary)",
-            color: "var(--mote-surface)",
-            boxShadow: "var(--mote-shadow-float)",
-          }}
-        >
-          {label}
-        </Tooltip.Content>
-      </Tooltip.Portal>
-    </Tooltip.Root>
-  );
-};
 
 export const ShellPage: React.FC<{
   readonly routeRenderers: RouteRendererMap;
@@ -137,6 +47,7 @@ export const ShellPage: React.FC<{
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 1280,
   );
+  const [resizingSidebar, setResizingSidebar] = useState(false);
   const dragDepthRef = useRef(0);
 
   useEffect(() => {
@@ -156,24 +67,35 @@ export const ShellPage: React.FC<{
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [state]);
 
-  const compactSidebar = state.sidebarCollapsed || viewportWidth < 960;
-  const sidebarWidth = compactSidebar ? 60 : 182;
-  const activeRouteMeta = getDefaultRouteMeta(state.activeRoute);
-  const primaryNavRoutes = MoteRoutes.filter(
-    (r) => r.id !== MainRouteIds.engines && r.id !== MainRouteIds.settings,
+  const shellLayout = ShellLayoutSpec.forWidth(
+    viewportWidth,
+    state.sidebarWidth,
+    state.sidebarMode,
   );
+  const maxSidebarWidth = ShellLayoutSpec.maxSidebarWidthForViewport(viewportWidth);
+  const activeRouteMeta = getDefaultRouteMeta(state.activeRoute);
+  const isRailSidebar = state.sidebarMode === ShellSidebarModes.rail;
+  const isHiddenSidebar = state.sidebarMode === ShellSidebarModes.hidden;
+  const sidebarToggleMeta =
+    state.sidebarMode === ShellSidebarModes.expanded
+      ? { label: "切换为单图标侧边栏", title: "切换为单图标侧边栏（展开 → 单图标 → 隐藏）" }
+      : state.sidebarMode === ShellSidebarModes.rail
+        ? { label: "隐藏侧边栏", title: "隐藏侧边栏（全幅画布）" }
+        : { label: "展开侧边栏", title: "展开侧边栏" };
 
   const navCtx = useMemo(
     () => ({
       activeRoute: state.activeRoute,
-      navigate: (route: MainRouteId, opts?: { highlightEngineId?: string }) => vm.navigate(route, opts),
+      navigate: (route: MainRouteId, opts?: { highlightEngineId?: string }) =>
+        vm.navigate(route, opts),
       highlightEngineId: state.highlightEngineId,
       clearHighlightEngine: () => state.clearHighlightEngine(),
       openJobDrawer: () => state.setJobDrawerOpen(true),
       openCommandPalette: () => state.setCommandPaletteOpen(true),
       openFileTray: () => state.setFileTrayOpen(true),
       fileTray: state.fileTray,
-      addToFileTray: (files: readonly LocalFileRef[], sourceLabel?: string) => state.addToFileTray(files, sourceLabel),
+      addToFileTray: (files: readonly LocalFileRef[], sourceLabel?: string) =>
+        state.addToFileTray(files, sourceLabel),
       removeFromFileTray: (token: string) => state.removeFromFileTray(token),
       clearFileTray: () => state.clearFileTray(),
       pendingRelay: state.pendingRelay,
@@ -210,76 +132,190 @@ export const ShellPage: React.FC<{
   };
 
   const renderRouteBody = (routeId: MainRouteId): React.ReactNode => {
+    if (routeId === MainRouteIds.toolbox) {
+      return (
+        <ToolboxPage
+          pinnedRouteIds={state.pinnedRouteIds}
+          searchQuery={state.toolboxSearchQuery}
+          onSearchQueryChange={(query) => vm.setToolboxSearchQuery(query)}
+          onTogglePin={(id) => vm.togglePinRoute(id)}
+          onOpenRoute={(id) => vm.navigate(id)}
+        />
+      );
+    }
     const customRenderer = routeRenderers[routeId];
     return customRenderer ? customRenderer() : null;
   };
 
   return (
-    <Tooltip.Provider>
+    <Tooltip.Provider delayDuration={200}>
       <NavigationProvider value={navCtx}>
-        <div
-          className="flex h-screen w-screen flex-col overflow-hidden select-none"
-          style={{ backgroundColor: "var(--mote-app-bg)", color: "var(--mote-text-primary)" }}
-          onDragEnter={(e) => {
-            if (e.defaultPrevented || !e.dataTransfer?.types?.includes("Files")) return;
-            if ((e.target as HTMLElement | null)?.closest?.('[data-mote-local-drop-zone="true"]')) return;
-            e.preventDefault();
-            dragDepthRef.current += 1;
-            state.setDragActive(true);
-          }}
-          onDragOver={(e) => {
-            if (e.defaultPrevented || !e.dataTransfer?.types?.includes("Files")) return;
-            if ((e.target as HTMLElement | null)?.closest?.('[data-mote-local-drop-zone="true"]')) return;
-            e.preventDefault();
-          }}
-          onDragLeave={(e) => {
-            if (e.defaultPrevented || !e.dataTransfer?.types?.includes("Files")) return;
-            if ((e.target as HTMLElement | null)?.closest?.('[data-mote-local-drop-zone="true"]')) return;
-            e.preventDefault();
-            dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-            if (dragDepthRef.current === 0) state.setDragActive(false);
-          }}
-          onDrop={(e) => {
-            if (e.defaultPrevented || !e.dataTransfer?.files?.length) return;
-            if ((e.target as HTMLElement | null)?.closest?.('[data-mote-local-drop-zone="true"]')) {
-              dragDepthRef.current = 0;
-              state.setDragActive(false);
-              return;
-            }
-            e.preventDefault();
+      <div
+        className="flex h-screen w-screen flex-row overflow-hidden select-none"
+        style={{ backgroundColor: "var(--mote-app-bg)", color: "var(--mote-text-primary)" }}
+        onDragEnter={(e) => {
+          if (e.defaultPrevented || !e.dataTransfer?.types?.includes("Files")) return;
+          if ((e.target as HTMLElement | null)?.closest?.('[data-mote-local-drop-zone="true"]')) return;
+          e.preventDefault();
+          dragDepthRef.current += 1;
+          state.setDragActive(true);
+        }}
+        onDragOver={(e) => {
+          if (e.defaultPrevented || !e.dataTransfer?.types?.includes("Files")) return;
+          if ((e.target as HTMLElement | null)?.closest?.('[data-mote-local-drop-zone="true"]')) return;
+          e.preventDefault();
+        }}
+        onDragLeave={(e) => {
+          if (e.defaultPrevented || !e.dataTransfer?.types?.includes("Files")) return;
+          if ((e.target as HTMLElement | null)?.closest?.('[data-mote-local-drop-zone="true"]')) return;
+          e.preventDefault();
+          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+          if (dragDepthRef.current === 0) state.setDragActive(false);
+        }}
+        onDrop={(e) => {
+          if (e.defaultPrevented || !e.dataTransfer?.files?.length) return;
+          if ((e.target as HTMLElement | null)?.closest?.('[data-mote-local-drop-zone="true"]')) {
             dragDepthRef.current = 0;
-            void vm.stageBrowserFiles(e.dataTransfer.files, true);
-          }}
-        >
-          {/* 极薄 36px 原生风窗口标题栏：零冗余、把 96% 垂直空间归还画布 */}
+            state.setDragActive(false);
+            return;
+          }
+          e.preventDefault();
+          dragDepthRef.current = 0;
+          void vm.stageBrowserFiles(e.dataTransfer.files, true);
+        }}
+      >
+        {/* 左侧 100vh 全高侧边栏（支持图文展开 / 60px 单图标轨 / 完全隐藏三态） */}
+        {!isHiddenSidebar && (
+          <>
+            <aside
+              data-testid={ShellTestTags.sidebar}
+              data-sidebar-mode={state.sidebarMode}
+              className="flex h-full shrink-0 flex-col overflow-hidden"
+              style={{
+                width: `${shellLayout.sidebarWidth}px`,
+                backgroundColor: "var(--mote-rail-bg)",
+                borderRight: `${shellLayout.borderWidth}px solid var(--mote-border)`,
+                transition: resizingSidebar ? "none" : "width 140ms ease",
+              }}
+            >
+              <SidebarHeader
+                compactSidebar={shellLayout.compactSidebar}
+                iconOnly={shellLayout.iconOnly}
+                onStartDrag={() => vm.startWindowDrag()}
+                onMaximize={() => vm.maximizeWindow()}
+              />
+
+              <div style={{ height: `${shellLayout.headerBottomSpacing}px`, flexShrink: 0 }} />
+
+              <SideNav
+                items={state.sideNavItems}
+                selectedRouteId={state.activeRoute}
+                compactSidebar={shellLayout.compactSidebar}
+                iconOnly={shellLayout.iconOnly}
+                quickRemoveRouteId={state.quickRemoveRouteId}
+                onQuickRemoveRequested={(id) => vm.requestQuickRemove(id)}
+                onQuickRemoveDismissed={(id) => vm.dismissQuickRemove(id)}
+                onSelect={(id) => vm.navigate(id)}
+                onRemove={(id) => vm.unpinRoute(id)}
+                onMoveItem={(oldIndex, newIndex) =>
+                  vm.moveVisiblePinnedRoute(oldIndex, newIndex)
+                }
+              />
+
+              <ShellFooter
+                version={state.appVersion}
+                settingsSelected={state.activeRoute === MainRouteIds.settings}
+                compactSidebar={shellLayout.compactSidebar}
+                iconOnly={shellLayout.iconOnly}
+                onSelectSettings={() => vm.navigate(MainRouteIds.settings)}
+              />
+            </aside>
+
+            {!isRailSidebar && (
+              <SidebarResizeHandle
+                currentWidth={shellLayout.sidebarWidth}
+                minWidth={ShellLayoutSpec.minSidebarWidth}
+                maxWidth={maxSidebarWidth}
+                onPreviewWidth={(w) => vm.previewSidebarWidth(w, viewportWidth)}
+                onCommitWidth={(w) => vm.commitSidebarWidth(w, viewportWidth)}
+                onResetWidth={() => vm.resetSidebarWidth()}
+                onDraggingChange={setResizingSidebar}
+              />
+            )}
+          </>
+        )}
+
+        {/* 右侧主栏：极薄 36px 顶栏 + Keep-Alive 沉浸主画布 */}
+        <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
           <header
-            className="flex h-[36px] shrink-0 items-center justify-between px-3"
-            style={{
-              backgroundColor: "var(--mote-rail-bg)",
-              borderBottom: "1px solid var(--mote-border)",
-              WebkitAppRegion: "drag",
-            } as React.CSSProperties}
+            className="flex h-[36px] shrink-0 items-center justify-between gap-2 px-2.5"
+            style={
+              {
+                backgroundColor: "var(--mote-surface)",
+                borderBottom: "1px solid var(--mote-border)",
+                WebkitAppRegion: "drag",
+              } as React.CSSProperties
+            }
             onMouseDown={(e) => {
-              if ((e.target as HTMLElement).closest("button, input")) return;
+              if (e.button !== 0 || (e.target as HTMLElement).closest("button, input")) return;
               vm.startWindowDrag();
             }}
             onDoubleClick={(e) => {
-              if ((e.target as HTMLElement).closest("button, input")) return;
+              if (e.button !== 0 || (e.target as HTMLElement).closest("button, input")) return;
               vm.maximizeWindow();
             }}
           >
-            <div className="flex min-w-0 items-center gap-2">
-              <span
-                className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] text-[10px] font-black"
-                style={{ backgroundColor: "var(--mote-accent)", color: "var(--mote-on-accent)" }}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <button
+                type="button"
+                data-testid={ShellTestTags.sidebarToggle}
+                aria-label={sidebarToggleMeta.label}
+                title={sidebarToggleMeta.title}
+                onClick={() => vm.cycleSidebarMode()}
+                className="mote-focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                style={
+                  {
+                    color: "var(--mote-text-secondary)",
+                    WebkitAppRegion: "no-drag",
+                  } as React.CSSProperties
+                }
               >
-                M
-              </span>
-              <span className="text-[12px] font-semibold tracking-tight" style={{ color: "var(--mote-text-primary)" }}>
-                Mote
-              </span>
-              <span className="text-[11px]" style={{ color: "var(--mote-border-strong)" }}>/</span>
-              <span className="truncate text-[12px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+                {isHiddenSidebar ? (
+                  <PanelLeftOpen size={15} strokeWidth={1.75} />
+                ) : isRailSidebar ? (
+                  <PanelLeftDashed size={15} strokeWidth={1.75} />
+                ) : (
+                  <PanelLeftClose size={15} strokeWidth={1.75} />
+                )}
+              </button>
+
+              {isHiddenSidebar && (
+                <>
+                  <span
+                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] text-[10px] font-black"
+                    style={{
+                      backgroundColor: "var(--mote-accent)",
+                      color: "var(--mote-on-accent)",
+                    }}
+                  >
+                    M
+                  </span>
+                  <span
+                    className="text-[12px] font-semibold tracking-tight shrink-0"
+                    style={{ color: "var(--mote-text-primary)" }}
+                  >
+                    Mote
+                  </span>
+                  <span className="text-[11px] shrink-0" style={{ color: "var(--mote-border-strong)" }}>
+                    /
+                  </span>
+                </>
+              )}
+
+              <span
+                className="truncate text-[12px] font-semibold"
+                style={{ color: "var(--mote-text-primary)" }}
+              >
                 {activeRouteMeta.label}
               </span>
             </div>
@@ -297,31 +333,82 @@ export const ShellPage: React.FC<{
                 className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
                 style={{ color: "var(--mote-text-tertiary)" }}
               >
-                <Search size={13} />
+                <Search size={13} strokeWidth={1.8} />
                 <span className="hidden md:inline font-mono text-[10px]">Ctrl+K</span>
               </button>
 
-              {state.activeJobCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => state.setJobDrawerOpen(true)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium cursor-pointer"
-                  style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
-                >
-                  <Activity size={12} className="animate-pulse" />
-                  <span className="font-mono tabular-nums">{state.activeJobCount}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                data-testid="topbar-filetray-trigger"
+                title="文件暂存箱"
+                aria-label="文件暂存箱"
+                aria-pressed={state.fileTrayOpen}
+                onClick={() => state.setFileTrayOpen(true)}
+                className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                style={{
+                  backgroundColor: state.fileTrayOpen ? "var(--mote-accent-soft)" : "transparent",
+                  color: state.fileTrayOpen ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                }}
+              >
+                <Inbox size={14} strokeWidth={1.75} />
+                {state.fileTray.length > 0 && (
+                  <span
+                    className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[10px] font-semibold tabular-nums"
+                    style={{
+                      backgroundColor: "var(--mote-accent-soft)",
+                      color: "var(--mote-accent)",
+                    }}
+                  >
+                    {state.fileTray.length}
+                  </span>
+                )}
+              </button>
 
               <button
                 type="button"
+                data-testid="topbar-jobs-trigger"
+                title="后台任务队列"
+                aria-label="后台任务队列"
+                aria-pressed={state.jobDrawerOpen}
+                onClick={() => state.setJobDrawerOpen(true)}
+                className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                style={{
+                  backgroundColor:
+                    state.activeJobCount > 0 || state.jobDrawerOpen
+                      ? "var(--mote-accent-soft)"
+                      : "transparent",
+                  color:
+                    state.activeJobCount > 0 || state.jobDrawerOpen
+                      ? "var(--mote-accent)"
+                      : "var(--mote-text-secondary)",
+                }}
+              >
+                <Activity
+                  size={14}
+                  strokeWidth={1.75}
+                  className={state.activeJobCount > 0 ? "animate-pulse" : ""}
+                />
+                {state.activeJobCount > 0 && (
+                  <span className="font-mono text-[10px] font-semibold tabular-nums">
+                    {state.activeJobCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                data-testid="topbar-theme-toggle"
                 title={theme.resolvedDark ? "切换浅色外观" : "切换冷夜深色"}
                 aria-label="切换明暗主题"
                 onClick={toggleQuickTheme}
                 className="mote-focus-ring inline-flex h-7 w-7 items-center justify-center rounded-[7px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
                 style={{ color: "var(--mote-text-secondary)" }}
               >
-                {theme.resolvedDark ? <Sun size={13} /> : <Moon size={13} />}
+                {theme.resolvedDark ? (
+                  <Sun size={14} strokeWidth={1.75} />
+                ) : (
+                  <Moon size={14} strokeWidth={1.75} />
+                )}
               </button>
 
               <div className="mx-0.5 h-3.5 w-px" style={{ backgroundColor: "var(--mote-border)" }} />
@@ -334,144 +421,66 @@ export const ShellPage: React.FC<{
             </div>
           </header>
 
-          {/* 主体：左侧极简 60px 图标轨 + 右侧沉浸画布 */}
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            <aside
-              data-testid="mote-sidebar"
-              className="flex h-full shrink-0 flex-col justify-between py-3 transition-[width] duration-200"
-              style={{
-                width: `${sidebarWidth}px`,
-                backgroundColor: "var(--mote-rail-bg)",
-                borderRight: "1px solid var(--mote-border)",
-              }}
-            >
-              {/* 顶部主工坊图标轨 */}
-              <div className="flex flex-col gap-2 px-2">
-                <nav className="flex flex-col gap-1" aria-label="主工坊导航">
-                  {primaryNavRoutes.map((route) => (
-                    <RailTooltipButton
-                      key={route.id}
-                      label={route.shortLabel}
-                      active={state.activeRoute === route.id}
-                      compact={compactSidebar}
-                      testId={`nav-${route.id}`}
-                      onClick={() => vm.navigate(route.id)}
-                      icon={NavIcons[route.id]}
-                    />
-                  ))}
-                </nav>
-              </div>
-
-              {/* 底部系统功能微区 */}
-              <div
-                className="flex flex-col gap-1 px-2 pt-2.5"
-                style={{ borderTop: "1px solid var(--mote-border)" }}
-              >
-                <RailTooltipButton
-                  label="引擎中心"
-                  active={state.activeRoute === MainRouteIds.engines}
-                  compact={compactSidebar}
-                  testId="nav-engines"
-                  onClick={() => vm.navigate(MainRouteIds.engines)}
-                  icon={NavIcons.engines}
-                />
-                <RailTooltipButton
-                  label="文件暂存箱"
-                  active={state.fileTrayOpen}
-                  compact={compactSidebar}
-                  badge={state.fileTray.length}
-                  testId="footer-filetray-trigger"
-                  onClick={() => state.setFileTrayOpen(true)}
-                  icon={<Inbox size={17} strokeWidth={1.75} />}
-                />
-                <RailTooltipButton
-                  label="任务队列"
-                  active={state.jobDrawerOpen}
-                  compact={compactSidebar}
-                  badge={state.activeJobCount}
-                  testId="footer-jobs-trigger"
-                  onClick={() => state.setJobDrawerOpen(true)}
-                  icon={<Activity size={17} strokeWidth={1.75} className={state.activeJobCount > 0 ? "animate-pulse" : ""} />}
-                />
-                <RailTooltipButton
-                  label="设置"
-                  active={state.activeRoute === MainRouteIds.settings}
-                  compact={compactSidebar}
-                  testId="nav-settings"
-                  onClick={() => vm.navigate(MainRouteIds.settings)}
-                  icon={NavIcons.settings}
-                />
-                {viewportWidth >= 960 && (
-                  <RailTooltipButton
-                    label={compactSidebar ? "展开侧栏" : "收起侧栏"}
-                    compact={compactSidebar}
-                    onClick={() => vm.toggleSidebar()}
-                    icon={compactSidebar ? <PanelLeftOpen size={16} strokeWidth={1.75} /> : <PanelLeftClose size={16} strokeWidth={1.75} />}
-                  />
-                )}
-              </div>
-            </aside>
-
-            {/* 主工作区（Keep-Alive 零闪烁切换，100% 纵滚独立） */}
-            <main className="relative min-w-0 flex-1 overflow-hidden select-text">
-              {Array.from(state.visitedRoutes).map((routeId) => {
-                const visible = routeId === state.activeRoute;
-                return (
-                  <div
-                    key={routeId}
-                    style={{ display: visible ? "block" : "none" }}
-                    className="h-full w-full overflow-y-auto"
-                  >
-                    {renderRouteBody(routeId)}
-                  </div>
-                );
-              })}
-            </main>
-          </div>
-
-          <CommandPaletteDialog
-            open={state.commandPaletteOpen}
-            onClose={() => state.setCommandPaletteOpen(false)}
-            onNavigate={(r) => vm.navigate(r)}
-            onNavigateDocSubTool={(toolId) =>
-              vm.relayToWorkshop({
-                targetRoute: MainRouteIds.doc,
-                subTab: toolId,
-                files: [],
-                sourceLabel: "命令面板",
-              })
-            }
-            onOpenJobs={() => state.setJobDrawerOpen(true)}
-          />
-          <JobQueueDrawer
-            open={state.jobDrawerOpen}
-            jobs={state.jobs}
-            onClose={() => state.setJobDrawerOpen(false)}
-            onCancel={(id) => void vm.cancelJob(id)}
-            onClearCompleted={() => void vm.clearCompletedJobs()}
-            onOpenPath={(p) => vm.openPath(p)}
-          />
-          <FileTrayDrawer
-            open={state.fileTrayOpen}
-            files={state.fileTray}
-            onClose={() => state.setFileTrayOpen(false)}
-            onPickFiles={() => void vm.pickNativeFiles(false)}
-            onRemove={(token) => state.removeFromFileTray(token)}
-            onClear={() => state.clearFileTray()}
-            onOpenPath={(p) => vm.openPath(p)}
-            onRelay={(targetRoute, files, subTab) =>
-              vm.relayToWorkshop({ targetRoute, subTab, files, sourceLabel: "文件暂存箱" })
-            }
-          />
-          <GlobalDropOverlay
-            dragActive={state.dragActive}
-            staging={state.stagingDrop}
-            droppedFiles={state.droppedFiles}
-            onClear={() => state.setDroppedFiles([])}
-            onPickAction={handleDropAction}
-          />
+          {/* 主工作区（Keep-Alive 零闪烁切换，100% 独立纵滚） */}
+          <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden select-text">
+            {Array.from(state.visitedRoutes).map((routeId) => {
+              const visible = routeId === state.activeRoute;
+              return (
+                <div
+                  key={routeId}
+                  style={{ display: visible ? "block" : "none" }}
+                  className="h-full w-full overflow-y-auto"
+                >
+                  {renderRouteBody(routeId)}
+                </div>
+              );
+            })}
+          </main>
         </div>
-      </NavigationProvider>
+
+        <CommandPaletteDialog
+          open={state.commandPaletteOpen}
+          onClose={() => state.setCommandPaletteOpen(false)}
+          onNavigate={(r) => vm.navigate(r)}
+          onNavigateDocSubTool={(toolId) =>
+            vm.relayToWorkshop({
+              targetRoute: MainRouteIds.doc,
+              subTab: toolId,
+              files: [],
+              sourceLabel: "命令面板",
+            })
+          }
+          onOpenJobs={() => state.setJobDrawerOpen(true)}
+        />
+        <JobQueueDrawer
+          open={state.jobDrawerOpen}
+          jobs={state.jobs}
+          onClose={() => state.setJobDrawerOpen(false)}
+          onCancel={(id) => void vm.cancelJob(id)}
+          onClearCompleted={() => void vm.clearCompletedJobs()}
+          onOpenPath={(p) => vm.openPath(p)}
+        />
+        <FileTrayDrawer
+          open={state.fileTrayOpen}
+          files={state.fileTray}
+          onClose={() => state.setFileTrayOpen(false)}
+          onPickFiles={() => void vm.pickNativeFiles(false)}
+          onRemove={(token) => state.removeFromFileTray(token)}
+          onClear={() => state.clearFileTray()}
+          onOpenPath={(p) => vm.openPath(p)}
+          onRelay={(targetRoute, files, subTab) =>
+            vm.relayToWorkshop({ targetRoute, subTab, files, sourceLabel: "文件暂存箱" })
+          }
+        />
+        <GlobalDropOverlay
+          dragActive={state.dragActive}
+          staging={state.stagingDrop}
+          droppedFiles={state.droppedFiles}
+          onClear={() => state.setDroppedFiles([])}
+          onPickAction={handleDropAction}
+        />
+      </div>
+    </NavigationProvider>
     </Tooltip.Provider>
   );
 };
