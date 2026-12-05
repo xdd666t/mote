@@ -2,7 +2,6 @@ import React, { createContext, useContext } from "react";
 import type { LocalFileRef } from "@mote/core-foundation";
 
 export const MainRouteIds = {
-  hub: "hub",
   aihub: "aihub",
   vision: "vision",
   doc: "doc",
@@ -25,14 +24,6 @@ export interface RouteMeta {
 }
 
 export const MoteRoutes: readonly RouteMeta[] = [
-  {
-    id: MainRouteIds.hub,
-    label: "工作台",
-    shortLabel: "工作台",
-    description: "万能文件投递台与系统运行总览",
-    phaseStatus: "live",
-    keywords: ["home", "hub", "drop", "工作台", "投递"],
-  },
   {
     id: MainRouteIds.aihub,
     label: "AI 额度与切号",
