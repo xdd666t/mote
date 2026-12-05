@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Check, FolderKanban, Pin, RotateCcw, SlidersHorizontal } from "lucide-react";
+import { Check, FolderKanban, Pin, SlidersHorizontal } from "lucide-react";
 import type { AIPlatformScope, AccountGroup } from "@mote/domain";
 import type { AIHubConfigPreset, AIHubHealthFilter, AIHubSortBy } from "./AIHubState";
 import { ConfigPresetBar } from "./ConfigPresetBar";
@@ -187,7 +187,12 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
     [activePlatform],
   );
 
-  const activeCount = healthFilters.length + tierFilters.length + groupFilters.length + tagFilters.length;
+  const validTagSet = useMemo(() => new Set(allTags), [allTags]);
+  const effectiveTagFilters = useMemo(
+    () => tagFilters.filter((t) => validTagSet.has(t)),
+    [tagFilters, validTagSet],
+  );
+  const activeCount = healthFilters.length + tierFilters.length + groupFilters.length + effectiveTagFilters.length;
   const totalTierCount = useMemo(() => sumCounts(tierCounts), [tierCounts]);
   const totalGroupCount = useMemo(() => sumCounts(groupCounts), [groupCounts]);
   const activePreset = useMemo(
@@ -196,15 +201,16 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
   );
   const isPresetDirty = useMemo(() => {
     if (!activePreset) return false;
+    const presetValidTags = activePreset.tagFilters.filter((t) => validTagSet.has(t));
     return (
       activePreset.sortBy !== (sortBy ?? "manual") ||
       activePreset.currentFirst !== currentFirst ||
       !sameUnordered(activePreset.groupFilters, groupFilters) ||
       !sameUnordered(activePreset.tierFilters, tierFilters) ||
       !sameUnordered(activePreset.healthFilters, healthFilters) ||
-      !sameUnordered(activePreset.tagFilters, tagFilters)
+      !sameUnordered(presetValidTags, effectiveTagFilters)
     );
-  }, [activePreset, sortBy, currentFirst, groupFilters, tierFilters, healthFilters, tagFilters]);
+  }, [activePreset, sortBy, currentFirst, groupFilters, tierFilters, healthFilters, effectiveTagFilters, validTagSet]);
 
   const handleClearHealth = () => {
     if (healthFilters.length === 0) return;
@@ -230,46 +236,22 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
   return (
     <div className="relative flex shrink-0 items-center gap-1.5" ref={rootRef}>
       {/* 聚合配置（筛选 + 排序）触发按钮 */}
-      <div className="inline-flex shrink-0 items-center gap-1">
-        <button
-          type="button"
-          data-testid="filter-popover-trigger"
-          aria-expanded={open}
-          aria-haspopup="dialog"
-          onClick={() => setOpen((v) => !v)}
-          className="mote-focus-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
-          style={{
-            backgroundColor: open || activeCount > 0 ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
-            color: open || activeCount > 0 ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-            border: open || activeCount > 0 ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
-          }}
-        >
-          <SlidersHorizontal size={13} />
-          <span>配置</span>
-          {activeCount > 0 && (
-            <span
-              className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[10px] font-bold tabular-nums"
-              style={{ backgroundColor: "var(--mote-accent)", color: "#fff" }}
-            >
-              {activeCount}
-            </span>
-          )}
-        </button>
-
-        {activeCount > 0 && (
-          <button
-            type="button"
-            data-testid="filter-reset-btn"
-            title="清空全部筛选条件"
-            aria-label="清空全部筛选条件"
-            onClick={onResetFilters}
-            className="mote-focus-ring inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-            style={{ color: "var(--mote-text-tertiary)", border: "1px solid var(--mote-border)" }}
-          >
-            <RotateCcw size={13} />
-          </button>
-        )}
-      </div>
+      <button
+        type="button"
+        data-testid="filter-popover-trigger"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((v) => !v)}
+        className="mote-focus-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
+        style={{
+          backgroundColor: open ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+          color: open ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+          border: open ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+        }}
+      >
+        <SlidersHorizontal size={13} />
+        <span>配置</span>
+      </button>
 
       {/* 筛选与排序配置 Popover 面板 */}
       {open && (
@@ -429,7 +411,7 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
             <FilterSection title="自定义标签">
               <MultiChip
                 testId="filter-tag-all"
-                active={tagFilters.length === 0}
+                active={effectiveTagFilters.length === 0}
                 label="全部"
                 onClick={handleClearTags}
               />
@@ -437,7 +419,7 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
                 <MultiChip
                   key={tag}
                   testId={`filter-tag-${tag}`}
-                  active={tagFilters.includes(tag)}
+                  active={effectiveTagFilters.includes(tag)}
                   label={`#${tag}`}
                   onClick={() => onToggleTag(tag)}
                 />

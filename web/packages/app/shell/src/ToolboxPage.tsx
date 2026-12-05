@@ -1,0 +1,235 @@
+import React, { useMemo, useState } from "react";
+import { pinyin } from "pinyin-pro";
+import { Pin, PinOff, Search, X } from "lucide-react";
+import type { MainRouteId, RouteMeta } from "@mote/core-navigation";
+import { RouteGlyph } from "./NavIcons";
+import { ShellTestTags, ToolboxRouteMetas } from "./ShellContracts";
+
+function buildRouteSearchableText(route: RouteMeta): string {
+  const pyFull = pinyin(route.label, { toneType: "none", type: "array" }).join("");
+  const pyInitial = pinyin(route.label, { pattern: "first", toneType: "none", type: "array" }).join("");
+  return `${route.label} ${route.shortLabel} ${route.description} ${route.keywords.join(" ")} ${pyFull} ${pyInitial}`.toLowerCase();
+}
+
+export function filterToolboxRoutes(
+  keyword: string,
+  routes: readonly RouteMeta[] = ToolboxRouteMetas,
+): RouteMeta[] {
+  const normalized = keyword.trim().toLowerCase();
+  if (!normalized) return [...routes];
+  return routes.filter((route) => buildRouteSearchableText(route).includes(normalized));
+}
+
+export interface ToolboxPageProps {
+  readonly pinnedRouteIds: readonly MainRouteId[];
+  readonly searchQuery: string;
+  readonly onSearchQueryChange: (value: string) => void;
+  readonly onTogglePin: (routeId: MainRouteId) => void;
+  readonly onOpenRoute: (routeId: MainRouteId) => void;
+}
+
+const ToolboxCard: React.FC<{
+  readonly route: RouteMeta;
+  readonly pinned: boolean;
+  readonly onTogglePin: () => void;
+  readonly onOpen: () => void;
+}> = ({ route, pinned, onTogglePin, onOpen }) => {
+  const [cardHovered, setCardHovered] = useState(false);
+  const [btnHovered, setBtnHovered] = useState(false);
+
+  return (
+    <div
+      data-testid={ShellTestTags.toolboxCard(route.id)}
+      role="button"
+      tabIndex={0}
+      onMouseEnter={() => setCardHovered(true)}
+      onMouseLeave={() => setCardHovered(false)}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+      className="mote-focus-ring flex flex-col justify-between rounded-[12px] p-4 cursor-pointer transition-all duration-150"
+      style={{
+        minHeight: "144px",
+        backgroundColor: "var(--mote-surface)",
+        border: `1px solid ${cardHovered ? "var(--mote-accent-ring)" : "var(--mote-border)"}`,
+        boxShadow: cardHovered ? "var(--mote-shadow-card-hover)" : "var(--mote-shadow-card)",
+      }}
+    >
+      <div>
+        <div className="flex items-center gap-2.5">
+          <span
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
+            style={{
+              backgroundColor: "var(--mote-accent-soft)",
+              color: "var(--mote-accent)",
+            }}
+          >
+            <RouteGlyph routeId={route.id} size={17} strokeWidth={1.8} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span
+                className="truncate text-[15px] font-semibold"
+                style={{ color: "var(--mote-text-primary)" }}
+              >
+                {route.label}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <p
+          className="mt-2.5 text-[12px] leading-[18px]"
+          style={{
+            color: "var(--mote-text-secondary)",
+            overflow: "hidden",
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
+          }}
+        >
+          {route.description}
+        </p>
+      </div>
+
+      <div className="mt-3.5 flex items-center justify-between gap-2">
+        <span
+          className="text-[11px] font-medium"
+          style={{ color: pinned ? "var(--mote-accent)" : "var(--mote-text-tertiary)" }}
+        >
+          {pinned ? "已固定在侧栏" : "未固定"}
+        </span>
+
+        <button
+          type="button"
+          data-testid={ShellTestTags.toolboxPinAction(route.id)}
+          aria-pressed={pinned}
+          onMouseEnter={() => setBtnHovered(true)}
+          onMouseLeave={() => setBtnHovered(false)}
+          onClick={(e) => {
+            e.stopPropagation();
+            onTogglePin();
+          }}
+          className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-medium cursor-pointer transition-colors duration-150"
+          style={
+            pinned
+              ? {
+                  border: `1px solid ${btnHovered ? "var(--mote-danger)" : "var(--mote-border-strong)"}`,
+                  backgroundColor: btnHovered ? "var(--mote-danger-soft)" : "transparent",
+                  color: btnHovered ? "var(--mote-danger)" : "var(--mote-text-secondary)",
+                }
+              : {
+                  border: "1px solid transparent",
+                  backgroundColor: btnHovered ? "var(--mote-accent-hover)" : "var(--mote-accent)",
+                  color: "var(--mote-on-accent)",
+                }
+          }
+        >
+          {pinned ? <PinOff size={12} strokeWidth={2} /> : <Pin size={12} strokeWidth={2} />}
+          <span>{pinned ? "移除" : "添加到侧边栏"}</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export const ToolboxPage: React.FC<ToolboxPageProps> = ({
+  pinnedRouteIds,
+  searchQuery,
+  onSearchQueryChange,
+  onTogglePin,
+  onOpenRoute,
+}) => {
+  const visibleRoutes = useMemo(
+    () => filterToolboxRoutes(searchQuery, ToolboxRouteMetas),
+    [searchQuery],
+  );
+  const pinnedSet = useMemo(() => new Set<MainRouteId>(pinnedRouteIds), [pinnedRouteIds]);
+
+  return (
+    <div
+      data-testid={ShellTestTags.toolbox}
+      className="flex h-full w-full flex-col overflow-hidden px-5 py-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0 pb-4">
+        <div className="min-w-0">
+          <h1
+            className="text-[20px] font-bold tracking-tight"
+            style={{ color: "var(--mote-text-primary)" }}
+          >
+            百宝箱
+          </h1>
+          <p className="mt-0.5 text-[12px]" style={{ color: "var(--mote-text-secondary)" }}>
+            自定义侧边栏固定工坊与排序，点击任意卡片可立即进入
+          </p>
+        </div>
+
+        <div
+          className="flex h-9 w-[240px] max-w-full items-center gap-2 rounded-[9px] px-3"
+          style={{
+            backgroundColor: "var(--mote-surface)",
+            border: "1px solid var(--mote-border)",
+          }}
+        >
+          <Search size={14} style={{ color: "var(--mote-text-tertiary)" }} className="shrink-0" />
+          <input
+            data-testid={ShellTestTags.toolboxSearch}
+            type="text"
+            value={searchQuery}
+            onChange={(e) => onSearchQueryChange(e.target.value)}
+            placeholder="搜索工坊（支持拼音）"
+            aria-label="搜索工坊"
+            className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+            style={{ color: "var(--mote-text-primary)" }}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              aria-label="清空搜索"
+              onClick={() => onSearchQueryChange("")}
+              className="inline-flex h-5 w-5 items-center justify-center rounded cursor-pointer hover:bg-[var(--mote-surface-subtle)]"
+              style={{ color: "var(--mote-text-tertiary)" }}
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+        {visibleRoutes.length === 0 ? (
+          <div
+            data-testid="toolbox-empty-search"
+            className="flex h-48 items-center justify-center text-[13px]"
+            style={{ color: "var(--mote-text-tertiary)" }}
+          >
+            未找到匹配工坊
+          </div>
+        ) : (
+          <div
+            data-testid="toolbox-grid"
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(268px, 1fr))",
+              gap: "12px",
+            }}
+          >
+            {visibleRoutes.map((route) => (
+              <ToolboxCard
+                key={route.id}
+                route={route}
+                pinned={pinnedSet.has(route.id)}
+                onTogglePin={() => onTogglePin(route.id)}
+                onOpen={() => onOpenRoute(route.id)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

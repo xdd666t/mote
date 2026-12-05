@@ -2,8 +2,8 @@ import React from 'react';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { cn } from '../../shared/utils';
 
-export const WORKSPACE_HEADER_HEIGHT_CLASS = 'min-h-[3.125rem]';
-export const WORKSPACE_FOOTER_HEIGHT_CLASS = 'min-h-[2.5rem]';
+export const WORKSPACE_HEADER_HEIGHT_CLASS = 'h-[50px]';
+export const WORKSPACE_FOOTER_HEIGHT_CLASS = 'h-10';
 const SIDEBAR_TOGGLE_LEFT_PADDING_CLASS = 'pl-3.5';
 const WORKSPACE_HEADER_LEFT_PADDING_WITH_TOGGLE = 'pl-[3.125rem]';
 
@@ -11,15 +11,17 @@ export interface SidebarToggleButtonProps {
   collapsed: boolean;
   onToggle: () => void;
   className?: string;
+  testId?: string;
 }
 
 export const SidebarToggleButton: React.FC<SidebarToggleButtonProps> = ({
   collapsed,
   onToggle,
   className,
+  testId = 'doc-sidebar-toggle',
 }) => {
   const label = collapsed ? '展开侧边栏' : '收起侧边栏';
-  const tooltip = `${label} (Ctrl+\\ / Ctrl+B)`;
+  const tooltip = `${label} (Ctrl+B)`;
 
   return (
     <div
@@ -32,6 +34,7 @@ export const SidebarToggleButton: React.FC<SidebarToggleButtonProps> = ({
     >
       <button
         type="button"
+        data-testid={testId}
         onClick={onToggle}
         className="om-icon-btn pointer-events-auto h-7 w-7 shrink-0"
         title={tooltip}

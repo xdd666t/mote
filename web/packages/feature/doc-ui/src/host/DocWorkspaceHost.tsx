@@ -1,9 +1,10 @@
-import React, { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Inbox, LayoutGrid, Loader2, MoreHorizontal, Pin, ShieldCheck } from "lucide-react";
+import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Cpu, Inbox, LayoutGrid, Loader2, MoreHorizontal, Pin, ShieldCheck } from "lucide-react";
 import { MainRouteIds } from "@mote/core-navigation";
 import {
   createOfficeFileFromNativeFile,
   getToolById,
+  SidebarToggleButton,
   WorkflowRuntimeProvider,
   WorkspaceFooterBar,
   type OfficeFileItem,
@@ -15,6 +16,8 @@ import {
 } from "../office/business";
 import { RadixAnchoredSurface } from "../office/shared/ui";
 import { cn } from "../office/shared/utils";
+import { DocSidebar } from "./sidebar/DocSidebar";
+import { hasVisibleDocFloatingOverlay, useDocNarrowViewport } from "./sidebar/useDocSidebarOverlay";
 import { SmartRouteBar } from "./SmartRouteBar";
 import { ToolCatalogDrawer } from "./ToolCatalogDrawer";
 import { useDocWorkspaceController } from "./useDocWorkspaceController";
@@ -128,12 +131,39 @@ const KeepAliveWorkspaceSlot: React.FC<{
 
 export const DocWorkspaceHost: React.FC = () => {
   const ctrl = useDocWorkspaceController();
+  const isNarrow = useDocNarrowViewport();
+  const [narrowDrawerOpen, setNarrowDrawerOpen] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [trayDropActive, setTrayDropActive] = useState(false);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  useEffect(() => {
+    if (!isNarrow && narrowDrawerOpen) setNarrowDrawerOpen(false);
+  }, [isNarrow, narrowDrawerOpen]);
+
+  const handleToggleSidebar = useCallback(() => {
+    if (isNarrow) setNarrowDrawerOpen((v) => !v);
+    else ctrl.sidebar.toggleSidebarCollapsed();
+  }, [isNarrow, ctrl.sidebar]);
+
+  useEffect(() => {
+    if (ctrl.nav.activeRoute !== MainRouteIds.doc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
+        if (catalogOpen || hasVisibleDocFloatingOverlay(true)) return;
+        e.preventDefault();
+        handleToggleSidebar();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [ctrl.nav.activeRoute, catalogOpen, handleToggleSidebar]);
+
   const isPinned = ctrl.pinnedToolIds.includes(ctrl.activeToolId);
+  const showHeaderToolSwitcher = isNarrow || ctrl.sidebar.sidebarCollapsed;
   const acceptedFormatsLabel = `支持格式：${ctrl.activeTool.acceptedExtensions.map((e) => e.toUpperCase()).join(" · ")}`;
 
   const handleFooterTrayDrop = async (e: React.DragEvent<HTMLButtonElement>) => {
@@ -165,141 +195,215 @@ export const DocWorkspaceHost: React.FC = () => {
         e.stopPropagation();
         void ctrl.handleDroppedFiles(Array.from(e.dataTransfer?.files ?? []));
       }}
-      className="relative flex h-full w-full flex-col overflow-hidden bg-canvas text-ink"
+      className="relative flex h-full w-full overflow-hidden bg-canvas text-ink"
     >
-      <header className="flex h-[46px] shrink-0 items-center justify-between gap-2.5 border-b border-line/85 bg-surface/95 px-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <WorkspaceToolSwitcher
-            activeTool={ctrl.activeTool}
-            pinnedToolIds={ctrl.pinnedToolIds}
-            keptToolIds={ctrl.lruSlots}
-            toolQueueCounts={ctrl.toolQueueCounts}
-            onSelectTool={ctrl.selectTool}
-            onOpenCommandPalette={ctrl.nav.openCommandPalette}
-          />
-        </div>
+      <DocSidebar
+        isNarrow={isNarrow}
+        narrowDrawerOpen={narrowDrawerOpen}
+        sidebarCollapsed={ctrl.sidebar.sidebarCollapsed}
+        sidebarWidth={ctrl.sidebar.sidebarWidth}
+        activeSpace={ctrl.sidebar.sidebarSpace}
+        navCollapsed={ctrl.sidebar.navCollapsed}
+        activeToolId={ctrl.activeToolId}
+        orderedToolIds={ctrl.sidebar.orderedToolIds}
+        isCustomNavOrder={ctrl.sidebar.isCustomNavOrder}
+        keptToolIds={ctrl.lruSlots}
+        toolQueueCounts={ctrl.toolQueueCounts}
+        availability={ctrl.avail}
+        onCloseNarrowDrawer={() => setNarrowDrawerOpen(false)}
+        onCommitWidth={ctrl.sidebar.setSidebarWidth}
+        onChangeSpace={ctrl.sidebar.setSidebarSpace}
+        onToggleNavOpen={ctrl.sidebar.toggleNavCollapsed}
+        onSelectTool={ctrl.selectTool}
+        onUpdateNavOrder={ctrl.sidebar.updateNavOrder}
+        onResetNavOrder={() => {
+          ctrl.sidebar.resetNavOrder();
+          ctrl.pushToast("已恢复默认文档工坊排序");
+        }}
+        onImportFiles={() => void ctrl.handleImportFromDialog()}
+        onDropFilesToTool={(files, targetId) => void ctrl.handleDropFilesToTool(files, targetId)}
+        onOpenCatalog={() => setCatalogOpen(true)}
+        onOpenCommandPalette={ctrl.nav.openCommandPalette}
+        onOpenEngines={() => ctrl.nav.navigate(MainRouteIds.engines)}
+        onOpenSettings={() => ctrl.nav.navigate(MainRouteIds.settings)}
+      />
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="doc-catalog-trigger"
-            onClick={() => setCatalogOpen(true)}
-            className="om-btn-secondary h-7 px-2.5 py-0 text-2xs"
-          >
-            <LayoutGrid className="h-3.5 w-3.5 text-accent-ink" />
-            <span>全部工坊 (15)</span>
-          </button>
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+        <SidebarToggleButton
+          collapsed={isNarrow ? !narrowDrawerOpen : ctrl.sidebar.sidebarCollapsed}
+          onToggle={handleToggleSidebar}
+        />
 
-          <button
-            ref={moreBtnRef}
-            type="button"
-            onClick={() => setMoreOpen((v) => !v)}
-            className={cn("om-icon-btn h-7 w-7 shrink-0", moreOpen && "bg-surface-hover text-ink")}
-            title="当前工坊更多操作"
-            aria-label="当前工坊更多操作"
-            aria-expanded={moreOpen}
-          >
-            <MoreHorizontal className="h-4 w-4" />
-          </button>
+        <header className="flex h-[50px] shrink-0 items-center justify-between gap-2.5 border-b border-line/80 bg-canvas/95 pl-[3.125rem] pr-4">
+          <div className="flex min-w-0 items-center gap-2">
+            {showHeaderToolSwitcher ? (
+              <WorkspaceToolSwitcher
+                activeTool={ctrl.activeTool}
+                pinnedToolIds={ctrl.pinnedToolIds}
+                keptToolIds={ctrl.lruSlots}
+                toolQueueCounts={ctrl.toolQueueCounts}
+                onSelectTool={ctrl.selectTool}
+                onOpenCommandPalette={ctrl.nav.openCommandPalette}
+              />
+            ) : (
+              <h1
+                data-testid="doc-active-tool-title"
+                className="truncate text-[14px] font-bold text-ink"
+                title={ctrl.activeTool.name}
+              >
+                {ctrl.activeTool.name}
+              </h1>
+            )}
+          </div>
 
-          <RadixAnchoredSurface
-            open={moreOpen}
-            anchor={moreBtnRef.current}
-            ignoreOutsideRefs={[moreBtnRef]}
-            onClose={() => setMoreOpen(false)}
-            side="bottom"
-            align="end"
-            sideOffset={6}
-            role="menu"
-            ariaLabel="当前工坊操作"
-            className="om-animate-menu w-[176px] rounded-xl border border-line bg-surface p-1.5 shadow-popover"
-          >
+          <div className="flex shrink-0 items-center gap-1.5">
+            {showHeaderToolSwitcher && (
+              <button
+                type="button"
+                data-testid="doc-catalog-trigger"
+                onClick={() => setCatalogOpen(true)}
+                className="om-btn-secondary h-7 px-2.5 py-0 text-2xs"
+              >
+                <LayoutGrid className="h-3.5 w-3.5 text-accent-ink" />
+                <span>全部工坊 (15)</span>
+              </button>
+            )}
+
             <button
+              ref={moreBtnRef}
               type="button"
-              role="menuitem"
-              onClick={() => {
-                setMoreOpen(false);
-                ctrl.togglePinTool(ctrl.activeToolId);
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-ink transition-colors hover:bg-surface-hover"
+              onClick={() => setMoreOpen((v) => !v)}
+              className={cn("om-icon-btn h-7 w-7 shrink-0", moreOpen && "bg-surface-hover text-ink")}
+              title="当前工坊更多操作"
+              aria-label="当前工坊更多操作"
+              aria-expanded={moreOpen}
             >
-              <Pin className={cn("h-3.5 w-3.5 shrink-0", isPinned ? "text-accent-ink" : "text-ink-muted")} />
-              <span>{isPinned ? "取消置顶速切" : "置顶到常用速切"}</span>
+              <MoreHorizontal className="h-4 w-4" />
             </button>
-          </RadixAnchoredSurface>
-        </div>
-      </header>
 
-      {ctrl.lruSlots.map((slotId) => (
-        <KeepAliveWorkspaceSlot
-          key={slotId}
-          slotId={slotId}
-          isActive={slotId === ctrl.activeToolId}
-          pendingFiles={ctrl.toolInputs[slotId] ?? []}
-          trayFiles={ctrl.localTrayItems}
-          workflowPrefs={ctrl.workflowPrefs}
-          baseRuntime={ctrl.baseRuntime}
-          onConsumePending={ctrl.clearToolInputs}
-          onAddToTray={ctrl.addToTray}
-          onRelayToTool={ctrl.sendFilesToTool}
-          onToast={ctrl.pushToast}
-        />
-      ))}
+            <RadixAnchoredSurface
+              open={moreOpen}
+              anchor={moreBtnRef.current}
+              ignoreOutsideRefs={[moreBtnRef]}
+              onClose={() => setMoreOpen(false)}
+              side="bottom"
+              align="end"
+              sideOffset={6}
+              role="menu"
+              ariaLabel="当前工坊操作"
+              className="om-animate-menu w-[184px] rounded-xl border border-line bg-surface p-1.5 shadow-popover"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreOpen(false);
+                  ctrl.togglePinTool(ctrl.activeToolId);
+                }}
+                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-ink transition-colors hover:bg-surface-hover"
+              >
+                <Pin className={cn("h-3.5 w-3.5 shrink-0", isPinned ? "text-accent-ink" : "text-ink-muted")} />
+                <span>{isPinned ? "取消置顶速切" : "置顶到常用速切"}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setCatalogOpen(true);
+                }}
+                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-ink transition-colors hover:bg-surface-hover"
+              >
+                <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                <span>全部工坊全景 (15)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreOpen(false);
+                  ctrl.nav.navigate(MainRouteIds.engines);
+                }}
+                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-ink transition-colors hover:bg-surface-hover"
+              >
+                <Cpu className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                <span>管理外置引擎</span>
+              </button>
+            </RadixAnchoredSurface>
+          </div>
+        </header>
 
-      {ctrl.smartRoute && (
-        <SmartRouteBar
-          routeId={ctrl.smartRoute.id}
-          files={ctrl.smartRoute.files}
-          reason={ctrl.smartRoute.reason}
-          activeToolId={ctrl.activeToolId}
-          onRouteToTool={(targetId, files) => ctrl.sendFilesToTool(targetId, files, "智能路由")}
-          onAddToTray={(files) => ctrl.addToTray(files, false)}
-          onDismiss={ctrl.dismissSmartRoute}
-        />
-      )}
+        {ctrl.lruSlots.map((slotId) => (
+          <KeepAliveWorkspaceSlot
+            key={slotId}
+            slotId={slotId}
+            isActive={slotId === ctrl.activeToolId}
+            pendingFiles={ctrl.toolInputs[slotId] ?? []}
+            trayFiles={ctrl.localTrayItems}
+            workflowPrefs={ctrl.workflowPrefs}
+            baseRuntime={ctrl.baseRuntime}
+            onConsumePending={ctrl.clearToolInputs}
+            onAddToTray={ctrl.addToTray}
+            onRelayToTool={ctrl.sendFilesToTool}
+            onToast={ctrl.pushToast}
+          />
+        ))}
 
-      <WorkspaceFooterBar>
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-emerald-700 dark:text-emerald-300">
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-            100% 本地离线引擎就绪
-          </span>
-          <span className="shrink-0 text-line">|</span>
-          <span className="truncate text-ink-subtle" title={acceptedFormatsLabel}>
-            {acceptedFormatsLabel}
-          </span>
-        </div>
+        {ctrl.smartRoute && (
+          <SmartRouteBar
+            routeId={ctrl.smartRoute.id}
+            files={ctrl.smartRoute.files}
+            reason={ctrl.smartRoute.reason}
+            activeToolId={ctrl.activeToolId}
+            onRouteToTool={(targetId, files) => ctrl.sendFilesToTool(targetId, files, "智能路由")}
+            onAddToTray={(files) => ctrl.addToTray(files, false)}
+            onDismiss={ctrl.dismissSmartRoute}
+          />
+        )}
 
-        <button
-          type="button"
-          onClick={ctrl.nav.openFileTray}
-          onDragEnter={(e) => {
-            if (!isNativeFileDrag(e)) return;
-            e.preventDefault();
-            e.stopPropagation();
-            setTrayDropActive(true);
-          }}
-          onDragOver={(e) => {
-            if (!isNativeFileDrag(e)) return;
-            e.preventDefault();
-            e.stopPropagation();
-            if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-            if (!trayDropActive) setTrayDropActive(true);
-          }}
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTrayDropActive(false);
-          }}
-          onDrop={(e) => void handleFooterTrayDrop(e)}
-          title="打开全局文件暂存箱（支持直接拖入本地文件）"
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-2xs font-medium transition-colors",
-            trayDropActive ? "bg-accent-soft text-accent-ink ring-2 ring-accent" : "text-ink-muted hover:bg-surface-hover hover:text-ink",
-          )}
-        >
-          <Inbox className="h-3.5 w-3.5 text-accent-ink" />
-          <span>{trayDropActive ? "释放入暂存箱" : `全局暂存箱 ${Math.max(ctrl.nav.fileTray.length, ctrl.localTrayItems.length)}`}</span>
-        </button>
-      </WorkspaceFooterBar>
+        <WorkspaceFooterBar>
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-medium text-emerald-700 dark:text-emerald-300">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+              100% 本地离线引擎就绪
+            </span>
+            <span className="shrink-0 text-line">|</span>
+            <span className="truncate text-ink-subtle" title={acceptedFormatsLabel}>
+              {acceptedFormatsLabel}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={ctrl.nav.openFileTray}
+            onDragEnter={(e) => {
+              if (!isNativeFileDrag(e)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setTrayDropActive(true);
+            }}
+            onDragOver={(e) => {
+              if (!isNativeFileDrag(e)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+              if (!trayDropActive) setTrayDropActive(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTrayDropActive(false);
+            }}
+            onDrop={(e) => void handleFooterTrayDrop(e)}
+            title="打开全局文件暂存箱（支持直接拖入本地文件）"
+            className={cn(
+              "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-0.5 text-2xs font-medium transition-colors",
+              trayDropActive ? "bg-accent-soft text-accent-ink ring-2 ring-accent" : "text-ink-muted hover:bg-surface-hover hover:text-ink",
+            )}
+          >
+            <Inbox className="h-3.5 w-3.5 text-accent-ink" />
+            <span>{trayDropActive ? "释放入暂存箱" : `全局暂存箱 ${Math.max(ctrl.nav.fileTray.length, ctrl.localTrayItems.length)}`}</span>
+          </button>
+        </WorkspaceFooterBar>
+      </main>
 
       <ToolCatalogDrawer
         open={catalogOpen}

@@ -66,6 +66,8 @@ export const VisionWorkspaceRoot: React.FC = () => {
   const workerConcurrency = usePictureStore((s) => s.preferences.workerConcurrency);
   const [dropActive, setDropActive] = useState(false);
   const dragDepthRef = useRef(0);
+  const isVisionRouteActiveRef = useRef(nav.activeRoute === MainRouteIds.vision);
+  isVisionRouteActiveRef.current = nav.activeRoute === MainRouteIds.vision;
 
   useEffect(() => {
     setActivePlatformBridge(bridge);
@@ -177,6 +179,7 @@ export const VisionWorkspaceRoot: React.FC = () => {
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      if (!isVisionRouteActiveRef.current) return;
       if (isEditableTarget(e.target)) return;
       const list = e.clipboardData?.items;
       if (!list) return;
@@ -206,6 +209,7 @@ export const VisionWorkspaceRoot: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!isVisionRouteActiveRef.current) return;
       if (e.defaultPrevented) return;
       const mod = e.ctrlKey || e.metaKey;
       const keyLower = e.key.toLowerCase();

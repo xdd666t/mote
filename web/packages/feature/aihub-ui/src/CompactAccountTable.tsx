@@ -288,11 +288,12 @@ export const CompactAccountTable: React.FC<{
                     <MoteButton
                       size="sm"
                       variant={row.isActive ? "soft" : "primary"}
+                      title={row.isActive ? "重新写入本机凭据" : "切到此账号"}
                       disabled={switching}
                       icon={switching ? <Loader2 size={11} className="animate-spin" /> : row.isActive ? <Check size={11} /> : <Play size={11} />}
                       onClick={() => onSwitch(row.platform, row.id)}
                     >
-                      {row.isActive ? "重写" : "切号"}
+                      切号
                     </MoteButton>
                     {onOpenLaunchOptions && (
                       <MoteIconButton

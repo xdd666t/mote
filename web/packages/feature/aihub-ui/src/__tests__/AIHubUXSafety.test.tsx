@@ -117,21 +117,36 @@ describe("AIHub UX & safety upgrades", () => {
       />,
     );
 
-    // 不再平铺已选摘要标签和 +N 折叠标签，按钮改名为「配置」并展示计数徽章
+    // 不再平铺已选摘要标签、+N 折叠标签与外露清空按钮，按钮仅显示「配置」，不展示选中高亮与数字角标
     expect(screen.queryByTestId("active-filter-chip-h:healthy")).toBeNull();
     expect(screen.queryByTestId("active-filter-chip-t:ULTRA")).toBeNull();
     expect(screen.queryByTestId("active-filter-overflow")).toBeNull();
+    expect(screen.queryByTestId("filter-reset-btn")).toBeNull();
     const trigger = screen.getByTestId("filter-popover-trigger");
-    expect(trigger.textContent).toContain("配置");
-    expect(trigger.textContent).toContain("4");
+    expect(trigger.textContent?.trim()).toBe("配置");
 
-    // 展开配置面板，验证配置方案 Tab、显式保存、全部标签、异常选项、无完成按钮
+    // 展开配置面板，验证配置方案 Tab、平时绝不显示删除叉号、进入管理态并二次确认后才删除
     fireEvent.click(trigger);
     const panel = screen.getByTestId("filter-popover-panel");
     expect(within(panel).queryByText("完成")).toBeNull();
+    expect(within(panel).queryByTestId("config-preset-delete-p1")).toBeNull();
     expect(within(panel).getByTestId("config-preset-dirty-p1")).toBeTruthy();
     fireEvent.click(within(panel).getByTestId("config-preset-save-current"));
     expect(onSavePreset).toHaveBeenCalledWith("主力付费", "p1");
+
+    // 进入管理态 -> 点删除图标先弹确认条而不直接删 -> 取消不删 -> 再确认才删
+    fireEvent.click(within(panel).getByTestId("config-preset-manage-trigger"));
+    fireEvent.click(within(panel).getByTestId("config-preset-delete-p1"));
+    expect(onDeletePreset).not.toHaveBeenCalled();
+    expect(within(panel).getByTestId("config-preset-delete-confirm-bar").textContent).toContain("主力付费");
+    fireEvent.click(within(panel).getByTestId("config-preset-delete-cancel"));
+    expect(within(panel).queryByTestId("config-preset-delete-confirm-bar")).toBeNull();
+    expect(onDeletePreset).not.toHaveBeenCalled();
+    fireEvent.click(within(panel).getByTestId("config-preset-delete-p1"));
+    fireEvent.click(within(panel).getByTestId("config-preset-delete-confirm"));
+    expect(onDeletePreset).toHaveBeenCalledWith("p1");
+    fireEvent.click(within(panel).getByTestId("config-preset-manage-done"));
+    expect(within(panel).queryByTestId("config-preset-delete-p1")).toBeNull();
 
     // 另存新方案
     fireEvent.click(within(panel).getByTestId("config-preset-new-trigger"));
@@ -333,6 +348,8 @@ describe("AIHub UX & safety upgrades", () => {
 
     fireEvent.click(screen.getByTestId("ag-copy-validation-ag-verify"));
     expect(onCopyValidation).toHaveBeenCalledWith("https://accounts.google.com/verify?authuser=verify%40gmail.com");
+    // 卡片切号主按钮统一精简显示为「切号」
+    expect(screen.getByRole("button", { name: "切号" })).toBeTruthy();
 
     const onSaveSettings = vi.fn(async () => {});
     render(

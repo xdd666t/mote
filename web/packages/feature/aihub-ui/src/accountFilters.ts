@@ -246,9 +246,15 @@ export function collectAllTags(
   wb: readonly WorkBuddyAccountRecord[],
 ): string[] {
   const set = new Set<string>();
-  for (const a of codex) for (const t of a.tags ?? []) set.add(t);
-  for (const a of ag) for (const t of a.tags ?? []) set.add(t);
-  for (const a of wb) for (const t of a.tags ?? []) set.add(t);
+  const addTags = (tags?: readonly string[]) => {
+    for (const raw of tags ?? []) {
+      const clean = raw.trim();
+      if (clean) set.add(clean);
+    }
+  };
+  for (const a of codex) addTags(a.tags);
+  for (const a of ag) addTags(a.tags);
+  for (const a of wb) addTags(a.tags);
   return Array.from(set).sort();
 }
 

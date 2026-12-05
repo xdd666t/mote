@@ -2,8 +2,11 @@
 
 export const DefaultOperationTraceValues = {
   "shell.active_route": "aihub",
-  "shell.sidebar_collapsed": "true",
-  "shell.sidebar_width": "196",
+  "shell.sidebar_mode": "expanded",
+  "shell.sidebar_hidden": "false",
+  "shell.sidebar_width": "",
+  "shell.pinned_routes": "aihub,vision,doc,media,sysgeek,engines",
+  "toolbox.search_query": "",
 
   "settings.theme_mode": "system",
   "settings.accent_color": "#2563EB",
@@ -13,6 +16,7 @@ export const DefaultOperationTraceValues = {
   "settings.active_tab": "appearance",
 
   "aihub.active_platform": "all",
+  "aihub.hidden_platforms": "",
   "aihub.view_mode": "grid",
   "aihub.tab_filter_all": "",
   "aihub.tab_filter_codex": "",
@@ -23,6 +27,9 @@ export const DefaultOperationTraceValues = {
   "engines.search_keyword": "",
 
   "doc.active_tool": "pdf-pages",
+  "doc.sidebar_collapsed": "false",
+  "doc.sidebar_width": "192",
+  "doc.sidebar_space": "all",
 
   "media.active_tab": "ffmpeg",
   "media.ffmpeg_mode": "trim",
@@ -99,8 +106,11 @@ export type OperationTraceKey = keyof typeof DefaultOperationTraceValues;
 
 export const OperationTraceKeys = {
   shellActiveRoute: "shell.active_route",
-  shellSidebarCollapsed: "shell.sidebar_collapsed",
+  shellSidebarMode: "shell.sidebar_mode",
+  shellSidebarHidden: "shell.sidebar_hidden",
   shellSidebarWidth: "shell.sidebar_width",
+  shellPinnedRoutes: "shell.pinned_routes",
+  toolboxSearchQuery: "toolbox.search_query",
 
   settingsThemeMode: "settings.theme_mode",
   settingsAccentColor: "settings.accent_color",
@@ -110,6 +120,7 @@ export const OperationTraceKeys = {
   settingsActiveTab: "settings.active_tab",
 
   aihubActivePlatform: "aihub.active_platform",
+  aihubHiddenPlatforms: "aihub.hidden_platforms",
   aihubViewMode: "aihub.view_mode",
   aihubTabFilterAll: "aihub.tab_filter_all",
   aihubTabFilterCodex: "aihub.tab_filter_codex",
@@ -120,6 +131,9 @@ export const OperationTraceKeys = {
   enginesSearchKeyword: "engines.search_keyword",
 
   docActiveTool: "doc.active_tool",
+  docSidebarCollapsed: "doc.sidebar_collapsed",
+  docSidebarWidth: "doc.sidebar_width",
+  docSidebarSpace: "doc.sidebar_space",
 
   mediaActiveTab: "media.active_tab",
   mediaFfmpegMode: "media.ffmpeg_mode",

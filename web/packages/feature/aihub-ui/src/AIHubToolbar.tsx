@@ -18,10 +18,12 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
-import type { AIPlatformScope, QuotaSummary } from "@mote/domain";
+import type { AIPlatformId, AIPlatformScope, QuotaSummary } from "@mote/domain";
 import { MoteButton, MoteIconButton } from "@mote/core-design-system";
 import type { AIHubViewMode } from "./AIHubState";
 import { AccountFilterPopover, type AccountFilterPopoverProps } from "./AccountFilterPopover";
+import { PlatformMetaMap } from "./platformMeta";
+import { PlatformScopeTabs } from "./PlatformScopeTabs";
 import {
   PlatformSubTabs,
   ToolbarSearchPopover,
@@ -42,15 +44,9 @@ const ViewModeLabels: Record<AIHubViewMode, string> = {
   list: "列表",
 };
 
-const ScopeTabs: readonly { readonly id: AIPlatformScope; readonly label: string }[] = [
-  { id: "all", label: "总览" },
-  { id: "codex", label: "Codex" },
-  { id: "antigravity", label: "Antigravity" },
-  { id: "workbuddy", label: "WorkBuddy" },
-];
-
 export interface AIHubToolbarProps {
   readonly activePlatform: AIPlatformScope;
+  readonly hiddenPlatforms?: readonly AIPlatformId[];
   readonly viewMode: AIHubViewMode;
   readonly privacyMode: boolean;
   readonly refreshingAll: boolean;
@@ -62,6 +58,9 @@ export interface AIHubToolbarProps {
   readonly workBuddyCheckin?: WorkBuddyCheckinContext;
   readonly filterConfig?: ToolbarFilterConfig;
   readonly onSelectPlatform: (scope: AIPlatformScope) => void;
+  readonly onTogglePlatformHidden?: (platform: AIPlatformId) => void;
+  readonly onSetVisiblePlatformCount?: (count: number) => void;
+  readonly onShowAllPlatforms?: () => void;
   readonly onSearchChange: (q: string) => void;
   readonly onToggleViewMode: () => void;
   readonly onTogglePrivacy: () => void;
@@ -81,6 +80,7 @@ export interface AIHubToolbarProps {
 
 export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
   activePlatform,
+  hiddenPlatforms,
   viewMode,
   privacyMode,
   refreshingAll,
@@ -92,6 +92,9 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
   workBuddyCheckin,
   filterConfig,
   onSelectPlatform,
+  onTogglePlatformHidden,
+  onSetVisiblePlatformCount,
+  onShowAllPlatforms,
   onSearchChange,
   onToggleViewMode,
   onTogglePrivacy,
@@ -135,40 +138,19 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
         boxShadow: "var(--mote-shadow-card)",
       }}
     >
-      {/* 左侧导航区：三平台分段切换 */}
-      <div
-        role="tablist"
-        aria-label="AI 平台切换"
-        className="inline-flex h-8 shrink-0 flex-nowrap items-center gap-0.5 rounded-full p-0.5"
-        style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-      >
-        {ScopeTabs.map((tab) => {
-          const active = activePlatform === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-testid={`ai-tab-${tab.id}`}
-              onClick={() => onSelectPlatform(tab.id)}
-              className="mote-focus-ring inline-flex h-[26px] shrink-0 items-center rounded-full px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
-              style={{
-                backgroundColor: active ? "var(--mote-surface)" : "transparent",
-                color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                boxShadow: active ? "var(--mote-shadow-pill)" : "none",
-              }}
-            >
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* 左侧导航区：总览 + 外露平台 + 末尾管理/折叠切换入口 */}
+      <PlatformScopeTabs
+        activePlatform={activePlatform}
+        hiddenPlatforms={hiddenPlatforms}
+        summary={summary}
+        onSelectPlatform={onSelectPlatform}
+        onTogglePlatformHidden={onTogglePlatformHidden}
+        onSetVisiblePlatformCount={onSetVisiblePlatformCount}
+        onShowAllPlatforms={onShowAllPlatforms}
+      />
 
-      {/* 右侧功能区：子页签 + 配置（筛选/排序）+ 搜索图标弹窗 + 全签 + 隐私/刷新 + 导入 + 更多 */}
+      {/* 右侧功能区：配置（筛选/排序）+ 子页签 + 搜索图标弹窗 + 全签 + 隐私/刷新 + 导入 + 更多 */}
       <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
-        {subTabContext && <PlatformSubTabs context={subTabContext} />}
-
         {showFilterPopover && filterConfig && (
           <AccountFilterPopover
             activePlatform={activePlatform}
@@ -202,6 +184,8 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
             onOpenGroupManager={filterConfig.onOpenGroupManager}
           />
         )}
+
+        {subTabContext && <PlatformSubTabs context={subTabContext} />}
 
         <ToolbarSearchPopover value={searchQuery} onChange={onSearchChange} />
 
@@ -352,7 +336,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
                 {canRestartClient && onRestartClient && activePlatform !== "all" && (
                   <MenuItem
                     icon={<RotateCw size={13} />}
-                    label={`安全重启 ${ScopeTabs.find((t) => t.id === activePlatform)?.label ?? ""} 客户端`}
+                    label={`安全重启 ${PlatformMetaMap[activePlatform].label} 客户端`}
                     testId="ai-menu-restart-client"
                     onClick={() => {
                       setMenuOpen(false);

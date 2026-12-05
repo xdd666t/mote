@@ -292,6 +292,7 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
               <div className="inline-flex items-center">
                 <button
                   type="button"
+                  title={item.isActive ? "重新写入本机凭据" : "切到此账号"}
                   disabled={switching}
                   onClick={() => onSwitch(item.platform, item.id)}
                   className="mote-focus-ring inline-flex h-6 items-center gap-1 rounded-l-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-50"
@@ -301,7 +302,7 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                   }}
                 >
                   {switching ? <Loader2 size={10} className="animate-spin" /> : item.isActive ? <Check size={10} /> : <Play size={10} />}
-                  {item.isActive ? "重写" : "切号"}
+                  切号
                 </button>
                 <button
                   type="button"

@@ -270,4 +270,66 @@ describe("AIHubViewModel trace persistence", () => {
     vm.dispose();
     traceManager.dispose();
   });
+
+  it("prunes removed tags from both active filters and saved config presets and persists hidden platforms", async () => {
+    const { env, traceManager } = createTestEnv({
+      [OperationTraceKeys.aihubActivePlatform]: "antigravity",
+      [OperationTraceKeys.aihubTabFilterAntigravity]: JSON.stringify({
+        sortBy: "manual",
+        searchQuery: "",
+        groupFilters: ["g_personal", "g_deleted"],
+        tierFilters: ["PRO"],
+        healthFilters: [],
+        tagFilters: ["付费", "暂不可用"],
+        activePresetId: "p_main",
+        presets: [
+          {
+            id: "p_main",
+            name: "主力",
+            sortBy: "manual",
+            currentFirst: true,
+            groupFilters: ["g_personal", "g_deleted"],
+            tierFilters: ["PRO"],
+            healthFilters: [],
+            tagFilters: ["付费", "暂不可用"],
+          },
+        ],
+      }),
+    });
+
+    const vm = new AIHubViewModel(env);
+    await traceManager.hydrateFromBackend();
+    await vm.load();
+
+    // 「暂不可用」标签与「g_deleted」分组在当前快照不存在，必须同时从当前筛选和已保存方案中清除
+    expect(vm.state.tagFilters).toEqual(["付费"]);
+    expect(vm.state.groupFilters).toEqual(["g_personal"]);
+    expect(vm.state.configPresets[0]?.tagFilters).toEqual(["付费"]);
+    expect(vm.state.configPresets[0]?.groupFilters).toEqual(["g_personal"]);
+
+    // 切到默认再切回「主力」方案，绝不复活已删除的「暂不可用」标签
+    vm.selectConfigPreset("");
+    expect(vm.state.tagFilters).toEqual([]);
+    vm.selectConfigPreset("p_main");
+    expect(vm.state.tagFilters).toEqual(["付费"]);
+    expect(vm.state.groupFilters).toEqual(["g_personal"]);
+
+    // 管理平台外露数量与单个平台收纳，并在重启后恢复
+    vm.setVisiblePlatformCount(1);
+    expect(vm.state.hiddenPlatforms).toEqual(["antigravity", "workbuddy"]);
+    vm.togglePlatformHidden("antigravity");
+    expect(vm.state.hiddenPlatforms).toEqual(["workbuddy"]);
+
+    traceManager.flush();
+    vm.dispose();
+    traceManager.dispose();
+
+    const { env: env2, traceManager: tm2 } = createTestEnv();
+    const vm2 = new AIHubViewModel(env2);
+    await vm2.load();
+    expect(vm2.state.hiddenPlatforms).toEqual(["workbuddy"]);
+
+    vm2.dispose();
+    tm2.dispose();
+  });
 });

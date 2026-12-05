@@ -5,7 +5,11 @@
 :root {
   color-scheme: light;
   --mote-app-bg: #f6f7f9;
-  --mote-rail-bg: #fbfcfd;
+  --mote-rail-bg: #f7f8fc;
+  --mote-sidebar-item-hover: #edf0f6;
+  --mote-sidebar-item-selected: #ffffff;
+  --mote-sidebar-item-selected-border: rgba(208, 215, 226, 0.65);
+  --mote-sidebar-item-selected-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
   --mote-surface: #ffffff;
   --mote-surface-subtle: #f2f4f8;
   --mote-surface-hover: #eaedf3;
@@ -60,6 +64,10 @@
   color-scheme: dark;
   --mote-app-bg: #0f131b;
   --mote-rail-bg: #131822;
+  --mote-sidebar-item-hover: #1b2232;
+  --mote-sidebar-item-selected: #1f293c;
+  --mote-sidebar-item-selected-border: rgba(55, 70, 97, 0.55);
+  --mote-sidebar-item-selected-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
   --mote-surface: #181e2b;
   --mote-surface-subtle: #202838;
   --mote-surface-hover: #273145;
@@ -178,6 +186,10 @@ input[type="range"] {
   from { transform: translateX(24px); }
   to { transform: translateX(0); }
 }
+@keyframes omDrawerSlideInLeft {
+  from { opacity: 0; transform: translate3d(-10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
 .mote-animate-fade {
   animation: moteFadeIn 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -189,6 +201,9 @@ input[type="range"] {
 }
 .om-drawer-slide {
   animation: omDrawerSlideIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.om-animate-drawer-left {
+  animation: omDrawerSlideInLeft 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @layer components {

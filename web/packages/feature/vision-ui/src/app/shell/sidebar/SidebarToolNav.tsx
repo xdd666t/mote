@@ -221,15 +221,6 @@ export const SidebarToolNav: React.FC<SidebarToolNavProps> = (p) => {
                   <span className="shrink-0 rounded bg-accent px-1 py-[0.5px] text-[9.5px] font-semibold text-accent-contrast">
                     送入
                   </span>
-                ) : toolId === 'upscale' && !p.compact ? (
-                  <span
-                    className={cn(
-                      'shrink-0 rounded px-1 py-[0.5px] font-mono text-[9px] font-bold tracking-tight',
-                      isActive ? 'bg-accent text-accent-contrast' : 'bg-accent-soft text-accent-ink'
-                    )}
-                  >
-                    GPU
-                  </span>
                 ) : null}
               </button>
             );

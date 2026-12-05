@@ -39,10 +39,15 @@ export interface ExportDataParams {
 }
 
 export class AIHubTransferActions {
+  private readonly applySnapshot: (snap: AIHubSnapshot) => void;
+
   public constructor(
     private readonly env: AppEnvironment,
     private readonly state: AIHubState,
-  ) {}
+    onApplySnapshot?: (snap: AIHubSnapshot) => void,
+  ) {
+    this.applySnapshot = onApplySnapshot ?? ((snap) => this.state.setSnapshot(snap));
+  }
 
   public async pickImportFiles(): Promise<string[]> {
     try {
@@ -81,7 +86,7 @@ export class AIHubTransferActions {
   public async commitImport(params: CommitImportParams): Promise<ImportCommitResult> {
     const res = (await this.env.backend.call("aihub.commitImport", params)) as unknown as ImportCommitResult;
     if (res.snapshot) {
-      this.state.setSnapshot(res.snapshot);
+      this.applySnapshot(res.snapshot);
     }
     const parts = [`新增 ${res.importedCount}`, `更新 ${res.updatedCount}`];
     if (res.importedGroups > 0) parts.push(`分组 ${res.importedGroups}`);
@@ -167,7 +172,7 @@ export class AIHubTransferActions {
   public async restoreRecycled(recycleId: string): Promise<boolean> {
     try {
       const snap = (await this.env.backend.call("aihub.restoreRecycled", { recycleId })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast("已从回收站恢复该账号");
       return true;
     } catch (err) {
@@ -191,7 +196,7 @@ export class AIHubTransferActions {
   public async purgeRecycled(recycleIds: string[]): Promise<boolean> {
     try {
       const snap = (await this.env.backend.call("aihub.purgeRecycled", { recycleIds })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast("已永久销毁所选回收站记录");
       return true;
     } catch (err) {
@@ -203,7 +208,7 @@ export class AIHubTransferActions {
   public async emptyRecycleBin(platform: AIPlatformScope = "all"): Promise<boolean> {
     try {
       const snap = (await this.env.backend.call("aihub.emptyRecycleBin", { platform })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast("已清空回收站");
       return true;
     } catch (err) {
@@ -220,7 +225,7 @@ export class AIHubTransferActions {
   public async rollbackSwitch(snapshotId: string): Promise<boolean> {
     try {
       const snap = (await this.env.backend.call("aihub.rollbackSwitch", { snapshotId })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast("已原子回滚至切号前本机状态");
       return true;
     } catch (err) {

@@ -1,9 +1,27 @@
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import type { LocalFileRef } from "@mote/core-foundation";
-import { MainRouteIds, MoteRoutes, type FileRelayPayload, type MainRouteId } from "@mote/core-navigation";
+import {
+  getRouteMetaById,
+  MainRouteIds,
+  MoteRoutes,
+  normalizeActiveRouteId,
+  normalizePinnedRouteIds,
+  parsePinnedRouteIds,
+  serializePinnedRouteIds,
+  type FileRelayPayload,
+  type MainRouteId,
+} from "@mote/core-navigation";
 import { OperationTraceKeys } from "@mote/core-persistence";
 import { showMoteToast } from "@mote/core-design-system";
 import type { JobRecord } from "@mote/domain";
+import {
+  nextShellSidebarMode,
+  normalizeShellSidebarMode,
+  reorderVisiblePinnedRoutes,
+  ShellSidebarModes,
+  type ShellSidebarMode,
+} from "./ShellContracts";
+import { ShellLayoutSpec } from "./ShellSpecs";
 import { ShellState } from "./ShellState";
 
 export class ShellViewModel {
@@ -19,12 +37,35 @@ export class ShellViewModel {
   }
 
   private hydrateLocalTrace(): void {
-    const savedRoute = this.env.traceManager.get(OperationTraceKeys.shellActiveRoute);
-    if (MoteRoutes.some((r) => r.id === savedRoute)) {
-      this.state.setRoute(savedRoute as MainRouteId);
+    const savedRoute = normalizeActiveRouteId(
+      this.env.traceManager.get(OperationTraceKeys.shellActiveRoute),
+    );
+    this.state.setRoute(savedRoute);
+
+    const legacyHidden =
+      this.env.traceManager.get(OperationTraceKeys.shellSidebarHidden) === "true";
+    const savedMode = normalizeShellSidebarMode(
+      this.env.traceManager.get(OperationTraceKeys.shellSidebarMode),
+      legacyHidden,
+    );
+    this.state.setSidebarMode(savedMode);
+
+    const rawWidth = this.env.traceManager.get(OperationTraceKeys.shellSidebarWidth);
+    const parsedWidth = ShellLayoutSpec.parsePersistedSidebarWidth(rawWidth);
+    this.state.setSidebarWidth(parsedWidth);
+    const normalizedWidthStr = parsedWidth === null ? "" : String(parsedWidth);
+    if (rawWidth !== "" && rawWidth !== normalizedWidthStr) {
+      this.env.traceManager.set(OperationTraceKeys.shellSidebarWidth, normalizedWidthStr);
     }
-    const collapsed = this.env.traceManager.get(OperationTraceKeys.shellSidebarCollapsed) === "true";
-    this.state.setSidebarCollapsed(collapsed);
+
+    const rawPinned = this.env.traceManager.get(OperationTraceKeys.shellPinnedRoutes);
+    const parsedPinned = parsePinnedRouteIds(rawPinned);
+    this.state.setPinnedRouteIds(parsedPinned);
+
+    const savedToolboxQuery = this.env.traceManager.get(
+      OperationTraceKeys.toolboxSearchQuery,
+    );
+    this.state.setToolboxSearchQuery(savedToolboxQuery);
   }
 
   private bindEvents(): void {
@@ -70,8 +111,10 @@ export class ShellViewModel {
   }
 
   public navigate(route: MainRouteId, opts?: { highlightEngineId?: string }): void {
-    this.state.setRoute(route, opts?.highlightEngineId);
-    this.env.traceManager.set(OperationTraceKeys.shellActiveRoute, route);
+    const normalized = normalizeActiveRouteId(route);
+    this.state.setQuickRemoveRouteId(null);
+    this.state.setRoute(normalized, opts?.highlightEngineId);
+    this.env.traceManager.set(OperationTraceKeys.shellActiveRoute, normalized);
   }
 
   public relayToWorkshop(payload: Omit<FileRelayPayload, "id">): void {
@@ -131,11 +174,119 @@ export class ShellViewModel {
     }
   }
 
-  public toggleSidebar(): void {
-    const next = !this.state.sidebarCollapsed;
-    this.state.setSidebarCollapsed(next);
-    this.env.traceManager.set(OperationTraceKeys.shellSidebarCollapsed, String(next));
+  // --- 侧边栏三态（展开 / 单图标 / 隐藏）与拖拽调宽 ---
+
+  public setSidebarMode(mode: ShellSidebarMode): void {
+    this.state.setSidebarMode(mode);
+    this.env.traceManager.set(OperationTraceKeys.shellSidebarMode, mode);
+    this.env.traceManager.set(
+      OperationTraceKeys.shellSidebarHidden,
+      String(mode === ShellSidebarModes.hidden),
+    );
   }
+
+  public cycleSidebarMode(): void {
+    this.setSidebarMode(nextShellSidebarMode(this.state.sidebarMode));
+  }
+
+  public toggleSidebarRail(): void {
+    const next =
+      this.state.sidebarMode === ShellSidebarModes.rail
+        ? ShellSidebarModes.expanded
+        : ShellSidebarModes.rail;
+    this.setSidebarMode(next);
+  }
+
+  public toggleSidebarHidden(): void {
+    const next = this.state.sidebarHidden
+      ? ShellSidebarModes.expanded
+      : ShellSidebarModes.hidden;
+    this.setSidebarMode(next);
+  }
+
+  public previewSidebarWidth(width: number, viewportWidth?: number): void {
+    const clamped = ShellLayoutSpec.clampSidebarWidth(width, viewportWidth);
+    this.state.setSidebarWidth(clamped);
+  }
+
+  public commitSidebarWidth(width: number, viewportWidth?: number): void {
+    const clamped = ShellLayoutSpec.clampSidebarWidth(width, viewportWidth);
+    this.state.setSidebarWidth(clamped);
+    this.env.traceManager.set(OperationTraceKeys.shellSidebarWidth, String(clamped));
+  }
+
+  public resetSidebarWidth(): void {
+    this.state.setSidebarWidth(null);
+    this.env.traceManager.set(OperationTraceKeys.shellSidebarWidth, "");
+  }
+
+  // --- 百宝箱固定/移除与拖拽排序 ---
+
+  private persistPinnedRoutes(ids: readonly MainRouteId[]): void {
+    this.env.traceManager.set(
+      OperationTraceKeys.shellPinnedRoutes,
+      serializePinnedRouteIds(ids),
+    );
+  }
+
+  public pinRoute(routeId: MainRouteId): void {
+    const meta = getRouteMetaById(routeId);
+    if (!meta || !meta.pinEligible) return;
+    if (this.state.pinnedRouteIds.includes(routeId)) return;
+    const next = normalizePinnedRouteIds([...this.state.pinnedRouteIds, routeId]);
+    this.state.setPinnedRouteIds(next);
+    this.persistPinnedRoutes(next);
+  }
+
+  public unpinRoute(routeId: MainRouteId): void {
+    if (!this.state.pinnedRouteIds.includes(routeId)) return;
+    const next = normalizePinnedRouteIds(
+      this.state.pinnedRouteIds.filter((id) => id !== routeId),
+    );
+    const wasActive = this.state.activeRoute === routeId;
+    this.state.setPinnedRouteIds(next);
+    this.persistPinnedRoutes(next);
+    if (wasActive) {
+      this.navigate(MainRouteIds.toolbox);
+    }
+  }
+
+  public togglePinRoute(routeId: MainRouteId): void {
+    if (this.state.pinnedRouteIds.includes(routeId)) {
+      this.unpinRoute(routeId);
+    } else {
+      this.pinRoute(routeId);
+    }
+  }
+
+  public moveVisiblePinnedRoute(oldIndex: number, newIndex: number): void {
+    const reordered = reorderVisiblePinnedRoutes(
+      this.state.pinnedRouteIds,
+      this.state.visiblePinnedRouteIds,
+      oldIndex,
+      newIndex,
+    );
+    if (reordered.join(",") === this.state.pinnedRouteIds.join(",")) return;
+    this.state.setPinnedRouteIds(reordered);
+    this.persistPinnedRoutes(reordered);
+  }
+
+  public requestQuickRemove(routeId: MainRouteId): void {
+    this.state.setQuickRemoveRouteId(routeId);
+  }
+
+  public dismissQuickRemove(routeId?: MainRouteId): void {
+    if (!routeId || this.state.quickRemoveRouteId === routeId) {
+      this.state.setQuickRemoveRouteId(null);
+    }
+  }
+
+  public setToolboxSearchQuery(query: string): void {
+    this.state.setToolboxSearchQuery(query);
+    this.env.traceManager.set(OperationTraceKeys.toolboxSearchQuery, query);
+  }
+
+  // --- 任务与宿主窗口控制 ---
 
   public async cancelJob(jobId: string): Promise<void> {
     await this.env.backend.call("jobs.cancel", { jobId });

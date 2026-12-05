@@ -21,10 +21,14 @@ import { showMoteToast } from "@mote/core-design-system";
 import { collectScopedTags } from "./accountFilters";
 import { collectResetExpiredTargets } from "./quotaEffective";
 import {
+  AIHubPlatformIds,
   AIHubState,
   AIHubTabScopes,
+  parseHiddenPlatforms,
   parseTabFilterState,
+  serializeHiddenPlatforms,
   serializeTabFilterState,
+  type AIHubConfigPreset,
   type AIHubHealthFilter,
   type AIHubSortBy,
   type AIHubViewMode,
@@ -109,7 +113,7 @@ export class AIHubViewModel {
 
   public constructor(env: AppEnvironment) {
     this.env = env;
-    this.transfer = new AIHubTransferActions(env, this.state);
+    this.transfer = new AIHubTransferActions(env, this.state, (snap) => this.applySnapshot(snap));
 
     this.hydrateFromTrace();
     this.unsubTrace =
@@ -171,6 +175,8 @@ export class AIHubViewModel {
     if (savedScope === "all" || savedScope === "codex" || savedScope === "antigravity" || savedScope === "workbuddy") {
       this.state.setActivePlatform(savedScope);
     }
+    const savedHidden = this.env.traceManager.get(OperationTraceKeys.aihubHiddenPlatforms);
+    this.state.setHiddenPlatforms(parseHiddenPlatforms(savedHidden));
     const savedView = this.env.traceManager.get(OperationTraceKeys.aihubViewMode);
     if (savedView === "grid" || savedView === "list" || savedView === "compact") {
       this.state.setViewMode(savedView);
@@ -179,32 +185,68 @@ export class AIHubViewModel {
       const raw = this.env.traceManager.get(TabFilterTraceKeyMap[scope]);
       this.state.setTabFilterState(scope, parseTabFilterState(scope, raw));
     }
+    if (this.state.snapshot) {
+      this.reconcileFiltersWithSnapshot(this.state.snapshot);
+    }
   }
 
   private applySnapshot(snap: AIHubSnapshot): void {
     this.state.setSnapshot(snap);
+    this.reconcileFiltersWithSnapshot(snap);
+  }
+
+  private reconcileFiltersWithSnapshot(snap: AIHubSnapshot): void {
     const stalePatches: Partial<Record<OperationTraceKey, string>> = {};
     for (const scope of AIHubTabScopes) {
       const cur = this.state.getTabFilterState(scope);
-      const patch: { groupFilters?: readonly string[]; tagFilters?: readonly string[] } = {};
+      const scopedGroups = scope === "all" ? snap.groups : snap.groups.filter((g) => g.platform === scope);
+      const validGroupIds = new Set(scopedGroups.map((g) => g.id));
+      const validTags = new Set(
+        collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts),
+      );
+      const patch: {
+        groupFilters?: readonly string[];
+        tagFilters?: readonly string[];
+        presets?: readonly AIHubConfigPreset[];
+      } = {};
       if (cur.groupFilters.length > 0) {
-        const scopedGroups = scope === "all" ? snap.groups : snap.groups.filter((g) => g.platform === scope);
-        const validIds = new Set(scopedGroups.map((g) => g.id));
-        const nextGroups = cur.groupFilters.filter((gid) => gid === "__ungrouped__" || validIds.has(gid));
+        const nextGroups = cur.groupFilters.filter((gid) => gid === "__ungrouped__" || validGroupIds.has(gid));
         if (nextGroups.length !== cur.groupFilters.length) {
           patch.groupFilters = nextGroups;
         }
       }
       if (cur.tagFilters.length > 0) {
-        const scopedTags = new Set(
-          collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts),
-        );
-        const nextTags = cur.tagFilters.filter((t) => scopedTags.has(t));
+        const nextTags = cur.tagFilters.filter((t) => validTags.has(t));
         if (nextTags.length !== cur.tagFilters.length) {
           patch.tagFilters = nextTags;
         }
       }
-      if (patch.groupFilters !== undefined || patch.tagFilters !== undefined) {
+      const existingPresets = cur.presets ?? [];
+      if (existingPresets.length > 0) {
+        let presetsChanged = false;
+        const nextPresets = existingPresets.map((preset) => {
+          const nextPresetGroups = preset.groupFilters.filter(
+            (gid) => gid === "__ungrouped__" || validGroupIds.has(gid),
+          );
+          const nextPresetTags = preset.tagFilters.filter((t) => validTags.has(t));
+          if (
+            nextPresetGroups.length !== preset.groupFilters.length ||
+            nextPresetTags.length !== preset.tagFilters.length
+          ) {
+            presetsChanged = true;
+            return {
+              ...preset,
+              groupFilters: nextPresetGroups,
+              tagFilters: nextPresetTags,
+            };
+          }
+          return preset;
+        });
+        if (presetsChanged) {
+          patch.presets = nextPresets;
+        }
+      }
+      if (patch.groupFilters !== undefined || patch.tagFilters !== undefined || patch.presets !== undefined) {
         this.state.setTabFilterState(scope, patch);
         stalePatches[TabFilterTraceKeyMap[scope]] = serializeTabFilterState(this.state.getTabFilterState(scope));
       }
@@ -218,6 +260,28 @@ export class AIHubViewModel {
     if (this.state.activePlatform === scope) return;
     this.state.setActivePlatform(scope);
     this.env.traceManager.set(OperationTraceKeys.aihubActivePlatform, scope);
+  }
+
+  public setHiddenPlatforms(ids: readonly AIPlatformId[]): void {
+    if (!this.state.setHiddenPlatforms(ids)) return;
+    this.env.traceManager.set(OperationTraceKeys.aihubHiddenPlatforms, serializeHiddenPlatforms(this.state.hiddenPlatforms));
+  }
+
+  public togglePlatformHidden(platform: AIPlatformId): void {
+    const cur = this.state.hiddenPlatforms;
+    const next = cur.includes(platform) ? cur.filter((id) => id !== platform) : [...cur, platform];
+    this.setHiddenPlatforms(next);
+  }
+
+  public setVisiblePlatformCount(count: number): void {
+    const clamped = Math.max(0, Math.min(AIHubPlatformIds.length, Math.round(count)));
+    const curHidden = new Set(this.state.hiddenPlatforms);
+    const visibleOrder = [
+      ...AIHubPlatformIds.filter((id) => !curHidden.has(id)),
+      ...AIHubPlatformIds.filter((id) => curHidden.has(id)),
+    ];
+    const nextHidden = visibleOrder.slice(clamped);
+    this.setHiddenPlatforms(nextHidden);
   }
 
   public setViewMode(mode: AIHubViewMode): void {
@@ -316,13 +380,25 @@ export class AIHubViewModel {
     }
     const target = (cur.presets ?? []).find((p) => p.id === presetId);
     if (!target) return;
+    const snap = this.state.snapshot;
+    let nextGroups = [...target.groupFilters];
+    let nextTags = [...target.tagFilters];
+    if (snap) {
+      const scopedGroups = scope === "all" ? snap.groups : snap.groups.filter((g) => g.platform === scope);
+      const validGroupIds = new Set(scopedGroups.map((g) => g.id));
+      const validTags = new Set(
+        collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts),
+      );
+      nextGroups = nextGroups.filter((gid) => gid === "__ungrouped__" || validGroupIds.has(gid));
+      nextTags = nextTags.filter((t) => validTags.has(t));
+    }
     this.state.setTabFilterState(scope, {
       activePresetId: target.id,
       sortBy: target.sortBy,
-      groupFilters: [...target.groupFilters],
+      groupFilters: nextGroups,
       tierFilters: [...target.tierFilters],
       healthFilters: [...target.healthFilters],
-      tagFilters: [...target.tagFilters],
+      tagFilters: nextTags,
     });
     this.state.setCurrentFirst(target.currentFirst);
     this.persistTabFilter(scope);
@@ -385,7 +461,7 @@ export class AIHubViewModel {
     this.state.setReconciling(true);
     try {
       const snap = (await this.env.backend.call("aihub.reconcileLocal", {})) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast("已重新对账本机三平台登录状态");
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "本机对账失败");
@@ -406,7 +482,7 @@ export class AIHubViewModel {
   public async updateSettings(patch: SettingsUpdatePatch): Promise<void> {
     try {
       const snap = (await this.env.backend.call("aihub.updateSettings", patch as Record<string, unknown>)) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "保存设置失败");
     }
@@ -421,7 +497,7 @@ export class AIHubViewModel {
     this.state.setImportingPlatform(platform);
     try {
       const snap = (await this.env.backend.call("aihub.importLocal", { platform })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast(`已从本机导入 ${PlatformMetaMap[platform].label} 登录态`);
       return true;
     } catch (err) {
@@ -450,7 +526,7 @@ export class AIHubViewModel {
     try {
       const res = await this.env.backend.call("aihub.importTokens", { platform, raw });
       if (res.snapshot) {
-        this.state.setSnapshot(res.snapshot as unknown as AIHubSnapshot);
+        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
       }
       showMoteToast(`成功导入 ${res.importedCount} 个 ${PlatformMetaMap[platform].label} 账号`);
       return true;
@@ -484,7 +560,7 @@ export class AIHubViewModel {
         loginId,
         callbackUrl,
       })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast("手动回调授权成功");
       return true;
     } catch (err) {
@@ -496,7 +572,7 @@ export class AIHubViewModel {
   public async cancelOAuth(loginId = ""): Promise<void> {
     try {
       const snap = (await this.env.backend.call("aihub.cancelOAuth", { loginId })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
     } catch {
       // ignore cancel errors
     }
@@ -512,7 +588,7 @@ export class AIHubViewModel {
         model: form.model,
         notes: form.notes,
       })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast(form.id ? "Codex API Key 配置已更新" : "已新增 Codex API Key 账号");
       return true;
     } catch (err) {
@@ -526,7 +602,7 @@ export class AIHubViewModel {
     this.state.setBusyRefreshKey(key);
     try {
       const snap = (await this.env.backend.call("aihub.refreshAccount", { platform, id, force })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast("已刷新最新真实配额");
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "刷新配额失败");
@@ -539,7 +615,7 @@ export class AIHubViewModel {
     this.state.setRefreshingAll(true);
     try {
       const snap = (await this.env.backend.call("aihub.refreshAll", { scope, force })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast("已完成批量配额刷新");
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "部分账号刷新失败，请查看卡片状态");
@@ -618,7 +694,7 @@ export class AIHubViewModel {
     try {
       const res = await this.env.backend.call("aihub.workbuddyCheckin", { id });
       if (res.snapshot) {
-        this.state.setSnapshot(res.snapshot as unknown as AIHubSnapshot);
+        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
       }
       const st = res.state as unknown as WorkBuddyCheckinState | undefined;
       showMoteToast(st?.lastMessage || (st?.checkedInToday ? `签到完成，连续 ${st.streakDays} 天` : "签到完成"));
@@ -634,7 +710,7 @@ export class AIHubViewModel {
     try {
       const res = await this.env.backend.call("aihub.workbuddyCheckinAll", { trigger: "manual" });
       if (res.snapshot) {
-        this.state.setSnapshot(res.snapshot as unknown as AIHubSnapshot);
+        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
       }
       const log = res.log as unknown as WorkBuddyCheckinLogRecord | undefined;
       if (log) {
@@ -677,7 +753,7 @@ export class AIHubViewModel {
     }
     try {
       const snap = (await this.env.backend.call("aihub.reorderAccounts", { platform, orderedIds })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
     } catch (err) {
       if (prev) this.state.setSnapshot(prev);
       showMoteToast(err instanceof Error ? err.message : "保存排序失败");

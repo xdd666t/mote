@@ -235,17 +235,20 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
           <MoteButton
             size="sm"
             variant={isActive ? "soft" : "primary"}
+            title={
+              isActive
+                ? restartOnSwitch
+                  ? "重新写入本机并重启客户端"
+                  : "重新写入本机凭据"
+                : restartOnSwitch
+                  ? "切到此账号并重启客户端"
+                  : "切到此账号"
+            }
             disabled={isSwitching}
             icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
             onClick={onSwitch}
           >
-            {isActive
-              ? restartOnSwitch
-                ? "重写并重启"
-                : "重新写入本机"
-              : restartOnSwitch
-                ? "切号并重启"
-                : "切到此账号"}
+            切号
           </MoteButton>
           {onOpenLaunchOptions && (
             <MoteIconButton

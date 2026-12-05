@@ -83,13 +83,15 @@ describe("AIHubToolbar", () => {
     expect(within(toolbar).getByTestId("ai-tab-antigravity").textContent).toBe("Antigravity");
     expect(within(toolbar).getByTestId("ai-tab-workbuddy").textContent).toBe("WorkBuddy");
 
-    // 子页签位于配置左侧，搜索图标位于配置右侧；点击搜索图标弹出搜索弹窗
+    // 配置位于子页签左侧，搜索图标位于子页签右侧；点击搜索图标弹出搜索弹窗
     const subTabs = within(toolbar).getByTestId("aihub-platform-subtabs");
     const configBtn = within(toolbar).getByTestId("filter-popover-trigger");
     const searchBtn = within(toolbar).getByTestId("ai-search-trigger");
-    expect(subTabs.compareDocumentPosition(configBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(configBtn.compareDocumentPosition(searchBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(configBtn.compareDocumentPosition(subTabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(subTabs.compareDocumentPosition(searchBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByTestId("ai-search-popover")).toBeNull();
+    // 搜索按钮内不渲染小圆点装饰
+    expect(searchBtn.querySelector("span")).toBeNull();
 
     fireEvent.click(searchBtn);
     const searchInput = within(screen.getByTestId("ai-search-popover")).getByTestId("ai-search-input");
@@ -126,5 +128,63 @@ describe("AIHubToolbar", () => {
     fireEvent.click(moreBtn);
     fireEvent.click(within(screen.getByTestId("ai-more-dropdown")).getByTestId("ai-toggle-floating"));
     expect(onToggleFloatingCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("manages visible platform tabs via the trailing icon and allows switching to hidden platforms", () => {
+    const onSelectPlatform = vi.fn();
+    const onTogglePlatformHidden = vi.fn();
+    const onSetVisiblePlatformCount = vi.fn();
+    const onShowAllPlatforms = vi.fn();
+
+    render(
+      <AIHubToolbar
+        activePlatform="workbuddy"
+        hiddenPlatforms={["workbuddy"]}
+        viewMode="grid"
+        privacyMode={false}
+        refreshingAll={false}
+        reconciling={false}
+        searchQuery=""
+        onSelectPlatform={onSelectPlatform}
+        onTogglePlatformHidden={onTogglePlatformHidden}
+        onSetVisiblePlatformCount={onSetVisiblePlatformCount}
+        onShowAllPlatforms={onShowAllPlatforms}
+        onSearchChange={vi.fn()}
+        onToggleViewMode={vi.fn()}
+        onTogglePrivacy={vi.fn()}
+        onRefreshAll={vi.fn()}
+        onOpenImport={vi.fn()}
+        onImportAllLocal={vi.fn()}
+        onOpenBackupExport={vi.fn()}
+        onOpenRecycleBin={vi.fn()}
+        onOpenSwitchHistory={vi.fn()}
+        onReconcileLocal={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+
+    const toolbar = screen.getByTestId("aihub-toolbar");
+    // WorkBuddy 被收纳后不在主栏平铺，但因为当前正处于 WorkBuddy，末尾图标按钮会高亮回显其名称
+    expect(within(toolbar).queryByTestId("ai-tab-workbuddy")).toBeNull();
+    expect(within(toolbar).getByTestId("ai-tab-codex")).toBeTruthy();
+    expect(within(toolbar).getByTestId("ai-tab-antigravity")).toBeTruthy();
+    expect(within(toolbar).getByTestId("ai-platform-overflow-active-label").textContent).toBe("WorkBuddy");
+
+    // 打开末尾管理浮层，验证数量增减、外露开关、直接切换隐藏平台与全部显示
+    fireEvent.click(within(toolbar).getByTestId("ai-platform-overflow-trigger"));
+    const panel = screen.getByTestId("ai-platform-overflow-panel");
+    expect(within(panel).getByTestId("ai-platform-count-label").textContent).toBe("2/3");
+
+    fireEvent.click(within(panel).getByTestId("ai-platform-count-dec"));
+    expect(onSetVisiblePlatformCount).toHaveBeenCalledWith(1);
+
+    fireEvent.click(within(panel).getByTestId("ai-platform-pin-codex"));
+    expect(onTogglePlatformHidden).toHaveBeenCalledWith("codex");
+
+    fireEvent.click(within(panel).getByTestId("ai-platform-show-all"));
+    expect(onShowAllPlatforms).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(panel).getByTestId("ai-platform-menu-switch-workbuddy"));
+    expect(onSelectPlatform).toHaveBeenCalledWith("workbuddy");
   });
 });

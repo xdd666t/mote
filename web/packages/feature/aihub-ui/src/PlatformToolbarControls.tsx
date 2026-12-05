@@ -108,12 +108,6 @@ export const ToolbarSearchPopover: React.FC<{
         onClick={() => setOpen((v) => !v)}
       >
         <Search size={14} />
-        {hasQuery && !open && (
-          <span
-            className="pointer-events-none absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full"
-            style={{ backgroundColor: "var(--mote-accent)" }}
-          />
-        )}
       </MoteIconButton>
 
       {open && (

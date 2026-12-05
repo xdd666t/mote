@@ -23,8 +23,10 @@ import {
   type WorkflowPreferences,
   type WorkflowRuntimeContextValue,
 } from "../office/business";
-import { readLocalFileRefToBytes } from "../office/shared/platform";
+import { readLocalFileRefToBytes, usePlatform } from "../office/shared/platform";
 import { getFileExtension } from "../office/shared/utils";
+import { ALL_DOC_IMPORT_EXTENSIONS } from "./sidebar/docSidebarConstants";
+import { useDocSidebarState } from "./sidebar/useDocSidebarState";
 
 const MAX_KEEP_ALIVE_SLOTS = 3;
 const PREFS_STORAGE_KEY = "mote:doc:tool-prefs:v1";
@@ -86,6 +88,8 @@ function readStoredPinnedTools(): ToolId[] {
 export function useDocWorkspaceController() {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
+  const platform = usePlatform();
+  const sidebar = useDocSidebarState();
 
   const [activeToolId, setActiveToolId] = useState<ToolId>(() => {
     const saved = env.traceManager.get(OperationTraceKeys.docActiveTool);
@@ -170,9 +174,10 @@ export function useDocWorkspaceController() {
     (nextId: ToolId) => {
       setActiveToolId(nextId);
       setLruSlots((prev) => pushLruKeepAliveSlot(prev, nextId));
+      sidebar.ensureToolVisibleInSpace(nextId);
       env.traceManager.set(OperationTraceKeys.docActiveTool, nextId);
     },
-    [env],
+    [env, sidebar.ensureToolVisibleInSpace],
   );
 
   const sendFilesToTool = useCallback(
@@ -346,6 +351,85 @@ export function useDocWorkspaceController() {
     [activeTool, activeToolId, sendFilesToTool, triggerSmartRoute],
   );
 
+  const handleDropFilesToTool = useCallback(
+    async (dropped: readonly File[], targetToolId: ToolId) => {
+      if (dropped.length === 0) return;
+      const targetTool = getToolById(targetToolId);
+      const accepted: OfficeFileItem[] = [];
+      const routable: OfficeFileItem[] = [];
+      const unsupported: string[] = [];
+      for (const file of dropped) {
+        if (doesToolAcceptFile(targetTool, file.name)) {
+          accepted.push(await createOfficeFileFromNativeFile(file, "local"));
+        } else if (getCompatibleToolsForExtension(getFileExtension(file.name), targetTool.id).length > 0) {
+          routable.push(await createOfficeFileFromNativeFile(file, "local"));
+        } else {
+          unsupported.push(file.name);
+        }
+      }
+      if (accepted.length > 0) {
+        sendFilesToTool(targetToolId, accepted, "侧栏拖入");
+        showMoteToast(`已送入「${targetTool.shortName}」（${accepted.length} 个文件）`);
+      }
+      if (routable.length > 0) triggerSmartRoute(routable, "wrong-format");
+      if (unsupported.length > 0) {
+        const label = targetTool.acceptedExtensions.map((ext) => ext.toUpperCase()).join("/");
+        showMoteToast(formatRejectedFilesNotice(label, unsupported));
+      }
+    },
+    [sendFilesToTool, triggerSmartRoute],
+  );
+
+  const handleImportFromDialog = useCallback(async () => {
+    try {
+      const picked = await platform.openFileDialog({
+        title: "导入本地文档或图片",
+        multiple: true,
+        binary: true,
+        filters: [{ name: "支持的文档与图片", extensions: [...ALL_DOC_IMPORT_EXTENSIONS] }],
+      });
+      if (!picked || picked.length === 0) return;
+      const items: OfficeFileItem[] = [];
+      for (const res of picked) {
+        const bytes =
+          res.bytes ?? (res.content !== undefined ? new TextEncoder().encode(res.content) : null);
+        if (!bytes) continue;
+        items.push(
+          createOfficeFileFromBytes({
+            name: res.fileName,
+            bytes,
+            localPath: res.filePath,
+            sourceLabel: "侧栏导入",
+          }),
+        );
+      }
+      if (items.length === 0) return;
+      const accepted: OfficeFileItem[] = [];
+      const routable: OfficeFileItem[] = [];
+      const unsupported: string[] = [];
+      for (const item of items) {
+        if (doesToolAcceptFile(activeTool, item.name)) {
+          accepted.push(item);
+        } else if (getCompatibleToolsForExtension(item.extension, activeTool.id).length > 0) {
+          routable.push(item);
+        } else {
+          unsupported.push(item.name);
+        }
+      }
+      if (accepted.length > 0) {
+        sendFilesToTool(activeToolId, accepted, "侧栏导入");
+        showMoteToast(`已导入 ${accepted.length} 个文件到「${activeTool.shortName}」`);
+      }
+      if (routable.length > 0) triggerSmartRoute(routable, "wrong-format");
+      if (unsupported.length > 0) {
+        const label = activeTool.acceptedExtensions.map((ext) => ext.toUpperCase()).join("/");
+        showMoteToast(formatRejectedFilesNotice(label, unsupported));
+      }
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "导入本地文档失败");
+    }
+  }, [platform, activeTool, activeToolId, sendFilesToTool, triggerSmartRoute]);
+
   const clearToolInputs = useCallback((id: ToolId) => {
     setToolInputs((prev) => {
       if (!prev[id]?.length) return prev;
@@ -389,6 +473,7 @@ export function useDocWorkspaceController() {
   return {
     nav,
     avail,
+    sidebar,
     activeToolId,
     activeTool,
     lruSlots,
@@ -405,6 +490,8 @@ export function useDocWorkspaceController() {
     addToTray,
     togglePinTool,
     handleDroppedFiles,
+    handleDropFilesToTool,
+    handleImportFromDialog,
     dismissSmartRoute: () => setSmartRoute(null),
     pushToast: (text: string) => showMoteToast(text),
   };

@@ -278,6 +278,7 @@ export const AIHubPage: React.FC = () => {
       <div className="flex shrink-0 flex-col gap-2.5 px-4 pt-3.5 pb-2">
         <AIHubToolbar
           activePlatform={state.activePlatform}
+          hiddenPlatforms={state.hiddenPlatforms}
           viewMode={state.viewMode}
           privacyMode={privacy}
           refreshingAll={state.refreshingAll}
@@ -336,6 +337,9 @@ export const AIHubPage: React.FC = () => {
             onOpenGroupManager: () => vm.state.setGroupManagerOpen(true),
           }}
           onSelectPlatform={(p) => vm.setActivePlatform(p)}
+          onTogglePlatformHidden={(p) => vm.togglePlatformHidden(p)}
+          onSetVisiblePlatformCount={(count) => vm.setVisiblePlatformCount(count)}
+          onShowAllPlatforms={() => vm.setHiddenPlatforms([])}
           onSearchChange={(q) => vm.setSearchQuery(q)}
           onToggleViewMode={() => vm.cycleViewMode()}
           onTogglePrivacy={() => void vm.togglePrivacyMode()}
