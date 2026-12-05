@@ -9,7 +9,7 @@ import (
 
 	"mote/backend/internal/feature/aihub"
 	"mote/backend/internal/feature/settings"
-	"mote/backend/internal/feature/sysgeek"
+	"mote/backend/internal/feature/systools"
 	"mote/backend/internal/feature/webdav"
 )
 
@@ -46,7 +46,7 @@ func (g *RuntimeGraph) newWebdavDataPort() webdav.DataPort {
 func (p *backgroundWebdavPort) CollectPortableData() (webdav.PortableData, webdav.ManifestStats, error) {
 	curSettings := p.g.SettingsRuntime.Snapshot().Settings
 	aiSnap := p.g.AIHubRuntime.ExportSyncSnapshot()
-	hosts := p.g.SysGeekRuntime.ExportHostsProfiles()
+	hosts := p.g.SysToolsRuntime.ExportHostsProfiles()
 	trace := p.filterPortableTrace(p.g.Store.TraceSnapshot())
 
 	stats := webdav.ManifestStats{
@@ -55,6 +55,10 @@ func (p *backgroundWebdavPort) CollectPortableData() (webdav.PortableData, webda
 		CodexCount:        len(aiSnap.CodexAccounts),
 		AntigravityCount:  len(aiSnap.AntigravityAccounts),
 		WorkBuddyCount:    len(aiSnap.WorkBuddyAccounts),
+		TraeCount:         len(aiSnap.TraeAccounts),
+		QoderCount:        len(aiSnap.QoderAccounts),
+		KiroCount:         len(aiSnap.KiroAccounts),
+		CursorCount:       len(aiSnap.CursorAccounts),
 		GroupCount:        len(aiSnap.Groups),
 		WakeupTaskCount:   len(aiSnap.WakeupTasks),
 		HostsProfileCount: len(hosts),
@@ -102,13 +106,17 @@ func (p *backgroundWebdavPort) DiffPortableData(incoming webdav.PortableData, mo
 		addMod("Codex 账号", aiDiff.Codex.Added, aiDiff.Codex.Updated, aiDiff.Codex.KeptLocal, aiDiff.Codex.Removed)
 		addMod("Antigravity 账号", aiDiff.Antigravity.Added, aiDiff.Antigravity.Updated, aiDiff.Antigravity.KeptLocal, aiDiff.Antigravity.Removed)
 		addMod("WorkBuddy 账号", aiDiff.WorkBuddy.Added, aiDiff.WorkBuddy.Updated, aiDiff.WorkBuddy.KeptLocal, aiDiff.WorkBuddy.Removed)
+		addMod("Trae 账号", aiDiff.Trae.Added, aiDiff.Trae.Updated, aiDiff.Trae.KeptLocal, aiDiff.Trae.Removed)
+		addMod("Qoder 账号", aiDiff.Qoder.Added, aiDiff.Qoder.Updated, aiDiff.Qoder.KeptLocal, aiDiff.Qoder.Removed)
+		addMod("Kiro 账号", aiDiff.Kiro.Added, aiDiff.Kiro.Updated, aiDiff.Kiro.KeptLocal, aiDiff.Kiro.Removed)
+		addMod("Cursor 账号", aiDiff.Cursor.Added, aiDiff.Cursor.Updated, aiDiff.Cursor.KeptLocal, aiDiff.Cursor.Removed)
 		addMod("账号分组", aiDiff.Groups.Added, aiDiff.Groups.Updated, aiDiff.Groups.KeptLocal, aiDiff.Groups.Removed)
 		addMod("定时唤醒任务", aiDiff.WakeupTasks.Added, aiDiff.WakeupTasks.Updated, aiDiff.WakeupTasks.KeptLocal, aiDiff.WakeupTasks.Removed)
 	}
 
-	var inHosts []sysgeek.HostsProfile
+	var inHosts []systools.HostsProfile
 	if decodeInto(incoming.HostsProfile, &inHosts) {
-		a, u, k, r := p.g.SysGeekRuntime.DiffHostsProfiles(inHosts, mode)
+		a, u, k, r := p.g.SysToolsRuntime.DiffHostsProfiles(inHosts, mode)
 		addMod("Hosts 方案库", a, u, k, r)
 	}
 
@@ -162,9 +170,9 @@ func (p *backgroundWebdavPort) ApplyPortableData(ctx context.Context, incoming w
 		}
 	}
 
-	var inHosts []sysgeek.HostsProfile
+	var inHosts []systools.HostsProfile
 	if decodeInto(incoming.HostsProfile, &inHosts) {
-		if _, _, _, _, hErr := p.g.SysGeekRuntime.ApplyHostsProfiles(ctx, inHosts, mode); hErr != nil {
+		if _, _, _, _, hErr := p.g.SysToolsRuntime.ApplyHostsProfiles(ctx, inHosts, mode); hErr != nil {
 			return webdav.SyncDiffPreview{}, hErr
 		}
 	}
@@ -181,6 +189,7 @@ func (p *backgroundWebdavPort) ApplyPortableData(ctx context.Context, incoming w
 			if _, tErr := p.g.Store.WriteTraceBatch(ctx, cleanUpdates, time.Now().UnixMilli()); tErr != nil {
 				return webdav.SyncDiffPreview{}, tErr
 			}
+			p.g.refreshTrayIfTraceAffected(cleanUpdates)
 		}
 	}
 

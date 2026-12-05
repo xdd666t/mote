@@ -47,6 +47,30 @@ func TestAtomicWriteAndVaultRoundtrip(t *testing.T) {
 	if _, wrongErr := DecryptWithPassphrase("wrong-pass", salt, nonce, ct, iters); wrongErr == nil {
 		t.Fatal("expected wrong passphrase to fail")
 	}
+
+	rawBig := make([]byte, 0, 8192)
+	for i := 0; i < 256; i++ {
+		rawBig = append(rawBig, []byte(`{"account":"demo","quota":{"remaining":100}}`)...)
+	}
+	gz, err := GzipCompress(rawBig)
+	if err != nil || len(gz) >= len(rawBig)/5 {
+		t.Fatalf("GzipCompress ineffective: raw=%d gz=%d err=%v", len(rawBig), len(gz), err)
+	}
+	saltB, nonceB, ctB, itersB, err := EncryptBytesWithPassphrase("mote-bin-pass", gz)
+	if err != nil {
+		t.Fatalf("EncryptBytesWithPassphrase failed: %v", err)
+	}
+	decGz, err := DecryptBytesWithPassphrase("mote-bin-pass", saltB, nonceB, ctB, itersB)
+	if err != nil {
+		t.Fatalf("DecryptBytesWithPassphrase failed: %v", err)
+	}
+	restored, err := GzipDecompress(decGz, 1024*1024)
+	if err != nil || string(restored) != string(rawBig) {
+		t.Fatalf("GzipDecompress mismatch: len=%d err=%v", len(restored), err)
+	}
+	if _, bombErr := GzipDecompress(decGz, 128); bombErr == nil {
+		t.Fatal("expected gzip bomb size limit error")
+	}
 }
 
 func TestStoreTraceBatchPersistence(t *testing.T) {

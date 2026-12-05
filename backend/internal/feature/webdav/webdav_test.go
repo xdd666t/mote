@@ -301,7 +301,7 @@ func TestNutstoreRootFallbackAndPropfindXML(t *testing.T) {
 		t.Fatalf("export offline decryptor: %v", err)
 	}
 	htmlBytes, _ := os.ReadFile(htmlPath)
-	if !strings.Contains(string(htmlBytes), "Mote 离线加密备份解密器") {
+	if !strings.Contains(string(htmlBytes), "Mote 离线加密备份解密器") || !strings.Contains(string(htmlBytes), `"compression":"gzip"`) || !strings.Contains(string(htmlBytes), "DecompressionStream") {
 		t.Fatalf("unexpected decryptor html content")
 	}
 
@@ -338,6 +338,58 @@ func TestDetectNewerRemoteBackup(t *testing.T) {
 	}, "MoteBackups")
 	if dismissed != nil {
 		t.Fatalf("expected nil notice when dismissed, got %+v", dismissed)
+	}
+}
+
+func TestPackEncryptedArchiveCompressesBeforeEncrypt(t *testing.T) {
+	accounts := make([]map[string]any, 0, 40)
+	for i := 0; i < 40; i++ {
+		accounts = append(accounts, map[string]any{
+			"id":    "acc_" + jsonInt(i),
+			"email": "user" + jsonInt(i) + "@example.com",
+			"quota": map[string]any{
+				"models": []map[string]any{
+					{"name": "claude-sonnet-4", "remainingPercentage": 85, "resetTime": "2026-12-06T00:00:00Z"},
+					{"name": "gemini-2.5-pro", "remainingPercentage": 100, "resetTime": "2026-12-06T00:00:00Z"},
+					{"name": "gpt-5.2-codex", "remainingPercentage": 72, "resetTime": "2026-12-06T00:00:00Z"},
+				},
+			},
+		})
+	}
+	bundle := SyncBundle{
+		ExportedAt:  "2026-12-05T13:00:00Z",
+		ExportedMs:  time.Now().UnixMilli(),
+		DeviceName:  "test-host",
+		Fingerprint: "abc123",
+		Payload: PortableData{
+			AIHub: map[string]any{"antigravityAccounts": accounts},
+		},
+	}
+	rawJSON, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatalf("marshal bundle: %v", err)
+	}
+	zipBytes, err := PackEncryptedArchive(bundle, ManifestStats{AntigravityCount: len(accounts)}, "strong-sync-pass")
+	if err != nil {
+		t.Fatalf("pack archive: %v", err)
+	}
+	// 压缩后（含 ZIP 头 + Manifest + AES-GCM 密文）应远小于原始明文 JSON（至少压缩掉 70% 以上）
+	if len(zipBytes) >= len(rawJSON)/3 {
+		t.Fatalf("expected compressed encrypted archive << raw JSON, got zip=%d raw=%d", len(zipBytes), len(rawJSON))
+	}
+	man, payloadRaw, err := InspectArchive(zipBytes)
+	if err != nil {
+		t.Fatalf("inspect archive: %v", err)
+	}
+	if man.Compression != "gzip" || man.Stats.AntigravityCount != len(accounts) {
+		t.Fatalf("unexpected manifest: %+v", man)
+	}
+	restored, err := DecryptArchivePayload(payloadRaw, "strong-sync-pass")
+	if err != nil {
+		t.Fatalf("decrypt payload: %v", err)
+	}
+	if restored.Fingerprint != "abc123" || restored.DeviceName != "test-host" {
+		t.Fatalf("unexpected restored bundle: %+v", restored)
 	}
 }
 

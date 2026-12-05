@@ -12,6 +12,7 @@
     { "path": "./packages/feature/vision-ui" },
     { "path": "./packages/feature/doc-ui" },
     { "path": "./packages/feature/media-ui" },
+    { "path": "./packages/feature/systools-ui" },
     { "path": "./packages/feature/sysgeek-ui" },
     { "path": "./packages/feature/engines-ui" },
     { "path": "./packages/feature/settings-ui" },

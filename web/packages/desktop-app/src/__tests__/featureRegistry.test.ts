@@ -20,19 +20,21 @@ describe("Desktop FeatureRegistry integration", () => {
   });
 
   it("registers all workshops, default pins, doc command entries, and floating-card view", () => {
-    expect(getDefaultPinnedRouteIds()).toEqual(["aihub", "vision", "doc", "media", "sysgeek", "engines"]);
+    expect(getDefaultPinnedRouteIds()).toEqual(["aihub", "vision", "doc", "media", "systools", "sysgeek", "engines"]);
     expect(getRegisteredRoutes().map((r) => r.id)).toEqual([
       "aihub",
       "vision",
       "doc",
       "media",
+      "systools",
       "sysgeek",
       "engines",
       "toolbox",
       "settings",
     ]);
-    expect(getRegisteredCommandEntries().length).toBe(15);
+    expect(getRegisteredCommandEntries().length).toBe(20);
     expect(getRegisteredExtraView("floating-card")).not.toBeNull();
+    expect(getRegisteredExtraView("file-unlocker")).not.toBeNull();
   });
 
   it("aggregates drop suggestions and file tray targets across all registered workshops", () => {

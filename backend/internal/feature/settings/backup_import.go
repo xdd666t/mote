@@ -36,14 +36,15 @@ type DecodedBackupBundle struct {
 }
 
 type encryptedBackupEnvelope struct {
-	Format     string `json:"format"`
-	KDF        string `json:"kdf"`
-	Cipher     string `json:"cipher"`
-	Iterations int    `json:"iterations"`
-	Salt       string `json:"salt"`
-	Nonce      string `json:"nonce"`
-	Ciphertext string `json:"ciphertext"`
-	ExportedAt string `json:"exportedAt"`
+	Format      string `json:"format"`
+	KDF         string `json:"kdf"`
+	Cipher      string `json:"cipher"`
+	Compression string `json:"compression,omitempty"`
+	Iterations  int    `json:"iterations"`
+	Salt        string `json:"salt"`
+	Nonce       string `json:"nonce"`
+	Ciphertext  string `json:"ciphertext"`
+	ExportedAt  string `json:"exportedAt"`
 }
 
 // PreviewBackup 检查明文或加密备份文件，支持先探知加密态，再凭口令解密预览明细。
@@ -88,6 +89,12 @@ func PreviewBackup(filePath, passphrase string) (BackupPreviewResult, *DecodedBa
 		dec, decErr := persistence.DecryptWithPassphrase(passphrase, env.Salt, env.Nonce, env.Ciphertext, env.Iterations)
 		if decErr != nil {
 			return res, nil, fmt.Errorf("主密码错误或密文已损坏，解密失败")
+		}
+		if env.Compression == "gzip" {
+			dec, decErr = persistence.GzipDecompress(dec, 64*1024*1024)
+			if decErr != nil {
+				return res, nil, fmt.Errorf("解压加密备份失败: %w", decErr)
+			}
 		}
 		plainBytes = dec
 	} else if probe.Format != "mote-backup-v1" {

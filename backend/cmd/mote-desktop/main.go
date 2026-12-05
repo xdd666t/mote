@@ -22,16 +22,26 @@ import (
 
 func main() {
 	var (
-		listenAddr  = flag.String("addr", "127.0.0.1:18180", "本地无头 IPC 监听地址")
-		dataRoot    = flag.String("data-dir", "", "自定义本地数据目录")
-		staticDir   = flag.String("static-dir", "", "前端静态产物目录 (web/dist)")
-		noWindow    = flag.Bool("no-window", false, "仅无头后台启动（不挂载 WebView）")
-		silent      = flag.Bool("silent", false, "静默后台自启进入托盘")
-		startup     = flag.Bool("startup", false, "开机自启静默拉起")
-		smokeVerify = flag.Bool("smoke-verify", false, "执行启动->卸载WebView->健康核对->优雅退出的打包自检")
-		devOpenIPC  = flag.Bool("dev-no-token", false, "本地浏览器开发联调模式（免会话 Token）")
+		listenAddr         = flag.String("addr", "127.0.0.1:18180", "本地无头 IPC 监听地址")
+		dataRoot           = flag.String("data-dir", "", "自定义本地数据目录")
+		staticDir          = flag.String("static-dir", "", "前端静态产物目录 (web/dist)")
+		noWindow           = flag.Bool("no-window", false, "仅无头后台启动（不挂载 WebView）")
+		silent             = flag.Bool("silent", false, "静默后台自启进入托盘")
+		startup            = flag.Bool("startup", false, "开机自启静默拉起")
+		smokeVerify        = flag.Bool("smoke-verify", false, "执行启动->卸载WebView->健康核对->优雅退出的打包自检")
+		devOpenIPC         = flag.Bool("dev-no-token", false, "本地浏览器开发联调模式（免会话 Token）")
+		unlockTarget       = flag.String("unlock", "", "直接打开独立文件解除占用弹窗并扫描指定路径")
+		elevatedUnlockerOp = flag.String("elevated-unlocker-op", "", "按需单次 UAC 提权执行受控解锁任务文件后立即退出")
 	)
 	flag.Parse()
+
+	if *elevatedUnlockerOp != "" {
+		if err := background.ExecuteElevatedUnlockerJobFile(*elevatedUnlockerOp); err != nil {
+			fmt.Fprintf(os.Stderr, "执行按需提权解锁任务失败: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	debug.SetGCPercent(50)
 	debug.SetMemoryLimit(256 * 1024 * 1024)
@@ -41,6 +51,7 @@ func main() {
 	app.SetVersion(foundation.AppVersion())
 
 	silentStart := desktophost.ShouldStartSilently(*silent || *startup, *noWindow, app.WasOpenedAtLogin(), os.Args[1:])
+	launchUnlockerOnly := *unlockTarget != ""
 
 	paths, err := foundation.ResolveAppPaths(*dataRoot)
 	if err != nil {
@@ -49,7 +60,14 @@ func main() {
 	}
 
 	if !*smokeVerify && !*noWindow {
-		if silentStart {
+		if launchUnlockerOnly {
+			if desktopipc.TryWakeWithAction(paths.DataDir, contract.WakeAction{
+				Action:     "unlock",
+				TargetPath: *unlockTarget,
+			}) || !app.RequestSingleInstanceLock() {
+				return
+			}
+		} else if silentStart {
 			if desktopipc.IsInstanceAlive(paths.DataDir) || !app.RequestSingleInstanceLock() {
 				return
 			}
@@ -67,6 +85,8 @@ func main() {
 
 	wvManager := desktophost.NewWebViewManager(paths.RuntimeDir, *noWindow || *smokeVerify)
 	floatingCardMgr := desktophost.NewFloatingCardManager(*noWindow || *smokeVerify)
+	taskbarMgr := desktophost.NewTaskbarOverlayManager(*noWindow || *smokeVerify)
+	unlockerWinMgr := desktophost.NewUnlockerWindowManager(*noWindow || *smokeVerify)
 	var trayCtrl *desktophost.TrayController
 	staticFS, staticErr := resolveStaticFS(*staticDir)
 	if staticErr != nil && !(*noWindow || *smokeVerify) {
@@ -81,8 +101,10 @@ func main() {
 		SessionToken:     sessionToken,
 		RequireToken:     !*smokeVerify && !*devOpenIPC,
 		StaticFS:         staticFS,
-		WindowHost:       wvManager,
-		FloatingCardHost: floatingCardMgr,
+		WindowHost:         wvManager,
+		FloatingCardHost:   floatingCardMgr,
+		TaskbarMonitorHost: taskbarMgr,
+		FileUnlockerHost:   unlockerWinMgr,
 		OnTrayUpdated: func(contrib contract.TrayContribution) {
 			if trayCtrl != nil {
 				trayCtrl.ScheduleUpdate(contrib)
@@ -118,6 +140,8 @@ func main() {
 	defer unsubMyGo()
 	wvManager.SetUseEmbeddedFrontend(embeddedReady)
 	floatingCardMgr.SetUseEmbeddedFrontend(embeddedReady)
+	unlockerWinMgr.SetUseEmbeddedFrontend(embeddedReady)
+	unlockerWinMgr.SetTargetUpdatedCallback(graph.SysToolsRuntime.NotifyUnlockerTarget)
 
 	wvManager.SetCloseHandler(func() error {
 		closeToTray := graph.SettingsRuntime.Snapshot().Settings.Behavior.CloseToTray
@@ -137,6 +161,10 @@ func main() {
 
 	var tray *mygo.Tray
 	app.OnSecondInstance(func(args []string, _ string) {
+		if target := extractUnlockArg(args); target != "" {
+			_ = graph.SysToolsRuntime.OpenUnlockerWindow(target)
+			return
+		}
 		if desktophost.ShouldStartSilently(false, false, false, args) {
 			return
 		}
@@ -175,6 +203,8 @@ func main() {
 			OnExitApp: func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
+				taskbarMgr.Close()
+				unlockerWinMgr.CloseUnlocker()
 				floatingCardMgr.CloseFloatingCard()
 				_ = wvManager.UnloadWindowToBackground()
 				_ = graph.Shutdown(ctx)
@@ -186,7 +216,10 @@ func main() {
 		trayCtrl.ScheduleUpdate(graph.TrayContribution())
 		_ = graph.SettingsRuntime.RefreshStartupStatus()
 
-		if !silentStart {
+		if launchUnlockerOnly {
+			_ = graph.UnloadWebToBackground()
+			_ = graph.SysToolsRuntime.OpenUnlockerWindow(*unlockTarget)
+		} else if !silentStart {
 			_ = wvManager.OpenWindow(graph.RPCServer.BaseURL())
 		} else {
 			_ = graph.UnloadWebToBackground()
@@ -200,6 +233,8 @@ func main() {
 		if tray != nil {
 			tray.Destroy()
 		}
+		taskbarMgr.Close()
+		unlockerWinMgr.CloseUnlocker()
 		floatingCardMgr.CloseFloatingCard()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -211,6 +246,18 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Mote 运行时异常退出: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func extractUnlockArg(args []string) string {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--unlock" && i+1 < len(args) {
+			return args[i+1]
+		}
+		if len(args[i]) > len("--unlock=") && args[i][:len("--unlock=")] == "--unlock=" {
+			return args[i][len("--unlock="):]
+		}
+	}
+	return ""
 }
 
 func resolveStaticFS(customDir string) (fs.FS, error) {

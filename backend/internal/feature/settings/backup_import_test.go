@@ -1,7 +1,9 @@
 package settings
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"mote/backend/internal/core/foundation"
@@ -38,5 +40,9 @@ func TestEncryptedBackupExportPreviewAndDecrypt(t *testing.T) {
 	prevOK, bundleOK, err := PreviewBackup(encPath, "master-secret-2026")
 	if err != nil || bundleOK == nil || prevOK.AccountCount != 2 || prevOK.MCPCount != 1 || !prevOK.HasSettings {
 		t.Fatalf("unexpected decrypted preview: %+v err=%v", prevOK, err)
+	}
+	htmlBytes, err := os.ReadFile(htmlPath)
+	if err != nil || !strings.Contains(string(htmlBytes), `"compression":"gzip"`) || !strings.Contains(string(htmlBytes), "DecompressionStream") {
+		t.Fatalf("expected gzip-capable offline decryptor html, err=%v", err)
 	}
 }
