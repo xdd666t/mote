@@ -1,19 +1,21 @@
 import React from "react";
-import { CalendarCheck2, Check, Copy, Info, Loader2, Play, RefreshCw, Trash2 } from "lucide-react";
+import { CalendarCheck2, Check, ChevronDown, Copy, Edit3, Info, Loader2, Play, RefreshCw, Trash2 } from "lucide-react";
 import type {
   AIPlatformId,
   AntigravityAccountRecord,
   CodexAccountRecord,
   WorkBuddyAccountRecord,
 } from "@mote/domain";
-import { MoteBadge, MoteButton, MoteIconButton } from "@mote/core-design-system";
+import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   PlatformLogoIcon,
   PlatformMetaMap,
   formatCredits,
   maskIdentity,
   planBadgeTone,
+  quotaTone,
 } from "./platformMeta";
+import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
 
 export interface UnifiedTableRow {
   readonly platform: AIPlatformId;
@@ -21,8 +23,11 @@ export interface UnifiedTableRow {
   readonly title: string;
   readonly rawIdentity: string;
   readonly groupName?: string;
+  readonly tags?: readonly string[];
   readonly planLabel: string;
   readonly quotaSummary: string;
+  readonly quotaPercent?: number;
+  readonly resetHint?: string;
   readonly statusWarn?: string;
   readonly isActive: boolean;
   readonly canRefresh: boolean;
@@ -37,15 +42,17 @@ export function buildUnifiedTableRows(
   activeIds: Readonly<Record<string, string>>,
   privacyMode: boolean,
   groupNameById?: ReadonlyMap<string, string>,
+  nowMs = 0,
 ): UnifiedTableRow[] {
   const rows: UnifiedTableRow[] = [];
   for (const a of codex) {
     const q = a.quota;
+    const eff = getEffectiveCodexQuota(q, nowMs);
     const summary =
       a.authMode === "apikey"
         ? `API Key ${a.apiKeyMasked || ""}`
-        : q && (q.hourlyPresent || q.weeklyPresent)
-          ? `5h ${q.hourlyPercentage}% · 7d ${q.weeklyPercentage}%`
+        : eff
+          ? `5h ${eff.hourly?.percentage ?? q?.hourlyPercentage ?? 0}% · 7d ${eff.weekly?.percentage ?? q?.weeklyPercentage ?? 0}%`
           : "待刷新";
     rows.push({
       platform: "codex",
@@ -53,8 +60,11 @@ export function buildUnifiedTableRows(
       title: maskIdentity(a.displayName || a.email, privacyMode),
       rawIdentity: a.email || a.displayName || a.id,
       groupName: a.groupId ? groupNameById?.get(a.groupId) : undefined,
+      tags: a.tags,
       planLabel: (a.planType || (a.authMode === "apikey" ? "API KEY" : "CHATGPT")).toUpperCase(),
       quotaSummary: summary,
+      quotaPercent: a.authMode === "apikey" ? undefined : eff && eff.minPercentage >= 0 ? eff.minPercentage : undefined,
+      resetHint: eff?.hourly?.resetLabel || eff?.weekly?.resetLabel,
       statusWarn: a.disabled ? a.disabledReason || "已失效" : a.requiresReauth ? a.reauthReason || "需重新授权" : a.quotaError,
       isActive: activeIds.codex === a.id,
       canRefresh: a.authMode !== "apikey",
@@ -62,9 +72,13 @@ export function buildUnifiedTableRows(
   }
   for (const a of ag) {
     const q = a.quota;
+    const eff = getEffectiveAntigravityQuota(q?.buckets, nowMs);
     const summary =
-      q?.buckets && q.buckets.length > 0
-        ? q.buckets.slice(0, 2).map((b) => `${b.label} ${b.percentage}%`).join(" · ")
+      eff.buckets.length > 0
+        ? eff.buckets
+            .slice(0, 2)
+            .map(({ bucket, effective }) => `${bucket.label} ${effective.percentage}%`)
+            .join(" · ")
         : a.pendingOAuth
           ? "待 OAuth 授权"
           : q?.isForbidden
@@ -76,8 +90,11 @@ export function buildUnifiedTableRows(
       title: maskIdentity(a.email || a.displayName, privacyMode),
       rawIdentity: a.email || a.displayName || a.id,
       groupName: a.groupId ? groupNameById?.get(a.groupId) : undefined,
+      tags: a.tags,
       planLabel: (q?.subscriptionTier || "FREE").toUpperCase(),
       quotaSummary: summary,
+      quotaPercent: eff.minPercentage >= 0 ? eff.minPercentage : undefined,
+      resetHint: eff.buckets[0]?.effective.resetLabel,
       statusWarn: a.disabled ? a.disabledReason || "已失效" : a.requiresReauth || q?.isForbidden ? a.quotaError || "需验证" : a.quotaError,
       isActive: activeIds.antigravity === a.id,
       canRefresh: !a.pendingOAuth,
@@ -93,6 +110,7 @@ export function buildUnifiedTableRows(
       title: maskIdentity(a.nickname || a.email || a.uid, privacyMode),
       rawIdentity: a.email || a.uid || a.nickname || a.id,
       groupName: a.groupId ? groupNameById?.get(a.groupId) : undefined,
+      tags: a.tags,
       planLabel: q?.planLabel || "待刷新",
       quotaSummary: baseText + expText,
       statusWarn: a.requiresReauth ? a.reauthReason || "需重登" : a.quotaError,
@@ -116,6 +134,8 @@ export const CompactAccountTable: React.FC<{
   readonly onCopyIdentity: (identity: string) => void;
   readonly onOpenDetail: (platform: AIPlatformId, id: string) => void;
   readonly onSwitch: (platform: AIPlatformId, id: string) => void;
+  readonly onOpenLaunchOptions?: (platform: AIPlatformId, id: string, label: string) => void;
+  readonly onEdit?: (platform: AIPlatformId, id: string) => void;
   readonly onRefresh: (platform: AIPlatformId, id: string) => void;
   readonly onCheckin: (id: string) => void;
   readonly onDelete: (platform: AIPlatformId, id: string, label: string) => void;
@@ -130,6 +150,8 @@ export const CompactAccountTable: React.FC<{
   onCopyIdentity,
   onOpenDetail,
   onSwitch,
+  onOpenLaunchOptions,
+  onEdit,
   onRefresh,
   onCheckin,
   onDelete,
@@ -221,10 +243,31 @@ export const CompactAccountTable: React.FC<{
                   <div className="flex flex-wrap items-center gap-1">
                     <MoteBadge tone={planBadgeTone(row.planLabel)}>{row.planLabel}</MoteBadge>
                     {row.groupName && <MoteBadge tone="neutral">{row.groupName}</MoteBadge>}
+                    {(row.tags ?? []).slice(0, 2).map((t) => (
+                      <span
+                        key={t}
+                        className="rounded px-1.5 py-0.5 text-[10px]"
+                        style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
+                      >
+                        #{t}
+                      </span>
+                    ))}
                   </div>
                 </td>
                 <td className="px-3 py-2.5 font-mono tabular-nums">
-                  <div style={{ color: "var(--mote-text-primary)" }}>{row.quotaSummary}</div>
+                  <div className="flex items-center gap-2">
+                    <span style={{ color: "var(--mote-text-primary)" }}>{row.quotaSummary}</span>
+                    {row.quotaPercent !== undefined && (
+                      <div className="hidden w-16 sm:block">
+                        <MoteProgressBar percent={row.quotaPercent} tone={quotaTone(row.quotaPercent)} height={4} />
+                      </div>
+                    )}
+                  </div>
+                  {row.resetHint && !row.statusWarn && (
+                    <div className="mt-0.5 text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                      {row.resetHint}
+                    </div>
+                  )}
                   {row.statusWarn && (
                     <div className="mt-0.5 max-w-[240px] truncate text-[10px]" style={{ color: "var(--mote-danger)" }}>
                       {row.statusWarn}
@@ -232,7 +275,7 @@ export const CompactAccountTable: React.FC<{
                   )}
                 </td>
                 <td className="px-4 py-2.5">
-                  <div className="flex items-center justify-end gap-1.5">
+                  <div className="flex items-center justify-end gap-1">
                     <MoteButton
                       size="sm"
                       variant={row.isActive ? "soft" : "primary"}
@@ -242,9 +285,25 @@ export const CompactAccountTable: React.FC<{
                     >
                       {row.isActive ? "重写" : "切号"}
                     </MoteButton>
+                    {onOpenLaunchOptions && (
+                      <MoteIconButton
+                        size="sm"
+                        title="切号与启动选项"
+                        aria-label="切号与启动选项"
+                        disabled={switching}
+                        onClick={() => onOpenLaunchOptions(row.platform, row.id, row.title)}
+                      >
+                        <ChevronDown size={13} />
+                      </MoteIconButton>
+                    )}
                     <MoteIconButton size="sm" title="查看详情" aria-label="查看详情" onClick={() => onOpenDetail(row.platform, row.id)}>
                       <Info size={13} />
                     </MoteIconButton>
+                    {onEdit && (
+                      <MoteIconButton size="sm" title="编辑资料" aria-label="编辑资料" onClick={() => onEdit(row.platform, row.id)}>
+                        <Edit3 size={13} />
+                      </MoteIconButton>
+                    )}
                     {row.canCheckin && (
                       <MoteIconButton
                         size="sm"

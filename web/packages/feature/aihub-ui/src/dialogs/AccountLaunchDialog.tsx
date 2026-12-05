@@ -148,7 +148,7 @@ export const AccountLaunchDialog: React.FC<AccountLaunchDialogProps> = ({
                   : client?.clientExePath || "未自动探测到可执行文件"}
               </div>
               <div className="truncate font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                {client?.storeAppID || client?.storeAppId || client?.credentialPath || "本机凭据路径"}
+                {client?.storeAppId || client?.credentialPath || "本机凭据路径"}
               </div>
             </div>
           </div>

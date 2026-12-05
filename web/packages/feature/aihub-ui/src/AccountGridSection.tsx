@@ -31,6 +31,7 @@ export interface AccountGridSectionProps {
   readonly onOpenDetail: (platform: AIPlatformId, id: string) => void;
   readonly onOpenModels: (platform: AIPlatformId, id: string) => void;
   readonly onSwitch: (platform: AIPlatformId, id: string) => void;
+  readonly onOpenLaunchOptions?: (platform: AIPlatformId, id: string, label: string) => void;
   readonly onRefresh: (platform: AIPlatformId, id: string) => void;
   readonly onReauth: (platform: AIPlatformId, id: string) => void;
   readonly onCheckin: (id: string) => void;
@@ -61,6 +62,7 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
   onOpenDetail,
   onOpenModels,
   onSwitch,
+  onOpenLaunchOptions,
   onRefresh,
   onReauth,
   onCheckin,
@@ -90,6 +92,11 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           onCopyIdentity={() => onCopyIdentity(acc.email || acc.displayName || acc.id)}
           onOpenDetail={() => onOpenDetail("codex", acc.id)}
           onSwitch={() => onSwitch("codex", acc.id)}
+          onOpenLaunchOptions={
+            onOpenLaunchOptions
+              ? () => onOpenLaunchOptions("codex", acc.id, acc.displayName || acc.email)
+              : undefined
+          }
           onRefresh={() => onRefresh("codex", acc.id)}
           onReauth={() => onReauth("codex", acc.id)}
           onEdit={() => onEditCodex(acc)}
@@ -113,6 +120,11 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           onOpenDetail={() => onOpenDetail("antigravity", acc.id)}
           onOpenModels={() => onOpenModels("antigravity", acc.id)}
           onSwitch={() => onSwitch("antigravity", acc.id)}
+          onOpenLaunchOptions={
+            onOpenLaunchOptions
+              ? () => onOpenLaunchOptions("antigravity", acc.id, acc.email || acc.displayName || acc.id)
+              : undefined
+          }
           onRefresh={() => onRefresh("antigravity", acc.id)}
           onReauth={() => onReauth("antigravity", acc.id)}
           onOpenValidation={onOpenValidation}
@@ -137,6 +149,11 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           onCopyIdentity={() => onCopyIdentity(acc.email || acc.uid || acc.nickname || acc.id)}
           onOpenDetail={() => onOpenDetail("workbuddy", acc.id)}
           onSwitch={() => onSwitch("workbuddy", acc.id)}
+          onOpenLaunchOptions={
+            onOpenLaunchOptions
+              ? () => onOpenLaunchOptions("workbuddy", acc.id, acc.nickname || acc.email || acc.uid || acc.id)
+              : undefined
+          }
           onRefresh={() => onRefresh("workbuddy", acc.id)}
           onCheckin={() => onCheckin(acc.id)}
           onReauth={() => onReauth("workbuddy", acc.id)}

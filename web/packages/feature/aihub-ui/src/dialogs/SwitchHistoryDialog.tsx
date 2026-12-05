@@ -102,6 +102,9 @@ export const SwitchHistoryDialog: React.FC<SwitchHistoryDialogProps> = ({
                       <span className="truncate text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
                         {maskIdentity(h.accountLabel, privacyMode)}
                       </span>
+                      {h.trigger === "auto" && <MoteBadge tone="purple">自动守护</MoteBadge>}
+                      {h.trigger === "tray" && <MoteBadge tone="accent">托盘切换</MoteBadge>}
+                      {h.trigger === "floating" && <MoteBadge tone="accent">悬浮卡</MoteBadge>}
                       {h.restarted && <MoteBadge tone="success">已重启</MoteBadge>}
                       {h.wslSynced && <MoteBadge tone="accent">WSL已同步</MoteBadge>}
                     </div>
@@ -109,6 +112,12 @@ export const SwitchHistoryDialog: React.FC<SwitchHistoryDialogProps> = ({
                       {formatShortDateTime(h.switchedAt)} ({h.durationMs}ms)
                     </span>
                   </div>
+
+                  {h.autoReason && (
+                    <div className="text-[11px] font-medium" style={{ color: "var(--mote-accent)" }}>
+                      触发原因：{h.autoReason}
+                    </div>
+                  )}
 
                   <div className="truncate font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
                     {h.writtenTarget}

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CalendarCheck2,
   Check,
+  ChevronDown,
   Clock,
   Coins,
   Edit3,
@@ -39,6 +40,7 @@ export interface WorkBuddyAccountCardProps {
   readonly onCopyIdentity: () => void;
   readonly onOpenDetail: () => void;
   readonly onSwitch: () => void;
+  readonly onOpenLaunchOptions?: () => void;
   readonly onRefresh: () => void;
   readonly onCheckin: () => void;
   readonly onReauth: () => void;
@@ -61,6 +63,7 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
   onCopyIdentity,
   onOpenDetail,
   onSwitch,
+  onOpenLaunchOptions,
   onRefresh,
   onCheckin,
   onReauth,
@@ -199,15 +202,28 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-1.5">
-          <MoteButton
-            size="sm"
-            variant={isActive ? "soft" : "primary"}
-            disabled={isSwitching}
-            icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
-            onClick={onSwitch}
-          >
-            {isActive ? "重写" : "切号"}
-          </MoteButton>
+          <div className="flex items-center gap-1">
+            <MoteButton
+              size="sm"
+              variant={isActive ? "soft" : "primary"}
+              disabled={isSwitching}
+              icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
+              onClick={onSwitch}
+            >
+              {isActive ? "重写" : "切号"}
+            </MoteButton>
+            {onOpenLaunchOptions && (
+              <MoteIconButton
+                size="sm"
+                title="切号与重启选项"
+                aria-label="切号与重启选项"
+                disabled={isSwitching}
+                onClick={onOpenLaunchOptions}
+              >
+                <ChevronDown size={13} />
+              </MoteIconButton>
+            )}
+          </div>
           <MoteButton
             size="sm"
             variant={chk?.checkedInToday ? "ghost" : "secondary"}

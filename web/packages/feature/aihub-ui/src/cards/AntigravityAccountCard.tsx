@@ -2,6 +2,7 @@ import React from "react";
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   Clock,
   Edit3,
   ExternalLink,
@@ -15,11 +16,11 @@ import {
 import type { AntigravityAccountRecord } from "@mote/domain";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
-  formatRemainingDuration,
   maskIdentity,
   planBadgeTone,
   quotaTone,
 } from "../platformMeta";
+import { getEffectiveAntigravityQuota } from "../quotaEffective";
 import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
 
@@ -38,6 +39,7 @@ export interface AntigravityAccountCardProps {
   readonly onOpenDetail: () => void;
   readonly onOpenModels: () => void;
   readonly onSwitch: () => void;
+  readonly onOpenLaunchOptions?: () => void;
   readonly onRefresh: () => void;
   readonly onReauth: () => void;
   readonly onOpenValidation: (url: string) => void;
@@ -60,6 +62,7 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
   onOpenDetail,
   onOpenModels,
   onSwitch,
+  onOpenLaunchOptions,
   onRefresh,
   onReauth,
   onOpenValidation,
@@ -68,7 +71,7 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
 }) => {
   const q = account.quota;
   const tier = (q?.subscriptionTier || "FREE").toUpperCase();
-  const buckets = q?.buckets ?? [];
+  const eff = getEffectiveAntigravityQuota(q?.buckets, nowMs);
   const models = q?.models ?? [];
   const credits = q?.credits ?? [];
   const title = maskIdentity(account.email || account.displayName, privacyMode);
@@ -99,10 +102,10 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
       />
 
       {/* 分组配额桶（Gemini / Claude · 5h / Weekly） */}
-      {buckets.length > 0 ? (
+      {eff.buckets.length > 0 ? (
         <div className="grid grid-cols-2 gap-2">
-          {buckets.map((b) => {
-            const pct = Math.max(0, Math.min(100, Math.round(b.percentage)));
+          {eff.buckets.map(({ bucket: b, effective }) => {
+            const pct = effective.percentage;
             const tone = quotaTone(pct);
             const danger = tone === "danger";
             return (
@@ -120,7 +123,15 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
                   </span>
                   <span
                     className="font-mono text-[13px] font-bold leading-none tabular-nums"
-                    style={{ color: danger ? "var(--mote-danger)" : tone === "warning" ? "var(--mote-warning)" : "var(--mote-text-primary)" }}
+                    style={{
+                      color: danger
+                        ? "var(--mote-danger)"
+                        : tone === "warning"
+                          ? "var(--mote-warning)"
+                          : effective.predictedRestored
+                            ? "var(--mote-success)"
+                            : "var(--mote-text-primary)",
+                    }}
                   >
                     {pct}%
                   </span>
@@ -128,12 +139,10 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
                 <MoteProgressBar percent={pct} tone={tone} height={4} />
                 <div
                   className="flex items-center gap-1 truncate font-mono text-[10px] leading-3.5 tabular-nums"
-                  style={{ color: "var(--mote-text-tertiary)" }}
+                  style={{ color: effective.expiredReset ? "var(--mote-success)" : "var(--mote-text-tertiary)" }}
                 >
                   <Clock size={10} className="shrink-0 opacity-75" />
-                  <span className="truncate">
-                    {b.resetAt && b.resetAt > nowMs ? `${formatRemainingDuration(b.resetAt, nowMs)}后重置` : b.exhausted ? "已耗尽" : "正常"}
-                  </span>
+                  <span className="truncate">{effective.resetLabel}</span>
                 </div>
               </div>
             );
@@ -192,15 +201,28 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
         style={{ borderTop: "1px solid var(--mote-border)" }}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <MoteButton
-          size="sm"
-          variant={isActive ? "soft" : "primary"}
-          disabled={isSwitching || Boolean(account.pendingOAuth && !account.hasRefreshToken)}
-          icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
-          onClick={onSwitch}
-        >
-          {isActive ? "重新写入三端" : "切到此账号"}
-        </MoteButton>
+        <div className="flex items-center gap-1">
+          <MoteButton
+            size="sm"
+            variant={isActive ? "soft" : "primary"}
+            disabled={isSwitching || Boolean(account.pendingOAuth && !account.hasRefreshToken)}
+            icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
+            onClick={onSwitch}
+          >
+            {isActive ? "重新写入三端" : "切到此账号"}
+          </MoteButton>
+          {onOpenLaunchOptions && (
+            <MoteIconButton
+              size="sm"
+              title="选择 Desktop / IDE / CLI 启动方式"
+              aria-label="切号与启动选项"
+              disabled={isSwitching || Boolean(account.pendingOAuth && !account.hasRefreshToken)}
+              onClick={onOpenLaunchOptions}
+            >
+              <ChevronDown size={13} />
+            </MoteIconButton>
+          )}
+        </div>
         <div className="flex items-center gap-1">
           <MoteIconButton
             size="sm"

@@ -6,7 +6,6 @@ import {
   Clock,
   FolderInput,
   Loader2,
-  PictureInPicture2,
   Play,
   Plus,
   RefreshCw,
@@ -45,7 +44,6 @@ export interface DashboardOverviewSectionProps {
   readonly busySwitchKey: string | null;
   readonly importingPlatform: AIPlatformId | null;
   readonly batchBusy: boolean;
-  readonly floatingCardVisible: boolean;
   readonly onSelectPlatform: (platform: AIPlatformId) => void;
   readonly onSwitchAccount: (platform: AIPlatformId, accountId: string) => void;
   readonly onRefreshPlatform: (platform: AIPlatformId) => void;
@@ -53,7 +51,6 @@ export interface DashboardOverviewSectionProps {
   readonly onImportLocal: (platform: AIPlatformId) => void;
   readonly onOpenImport: (platform: AIPlatformId) => void;
   readonly onCheckinAllWorkBuddy: () => void;
-  readonly onToggleFloatingCard: () => void;
 }
 
 function clientStatusBadge(client: PlatformClientStatus | undefined): {
@@ -98,7 +95,6 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
   busySwitchKey,
   importingPlatform,
   batchBusy,
-  floatingCardVisible,
   onSelectPlatform,
   onSwitchAccount,
   onRefreshPlatform,
@@ -106,7 +102,6 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
   onImportLocal,
   onOpenImport,
   onCheckinAllWorkBuddy,
-  onToggleFloatingCard,
 }) => {
   const activeIds = snapshot.activeAccountIds ?? {};
   const clientsByPlatform = new Map(snapshot.clients.map((c) => [c.platform, c]));
@@ -150,8 +145,8 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {summary.workBuddyCount > 0 && (
+        {summary.workBuddyCount > 0 && (
+          <div className="flex items-center gap-1.5">
             <MoteButton
               size="sm"
               variant="secondary"
@@ -161,17 +156,8 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
             >
               WB 一键全签 ({summary.workBuddyCheckedIn}/{summary.workBuddyCount})
             </MoteButton>
-          )}
-          <MoteButton
-            size="sm"
-            variant={floatingCardVisible ? "soft" : "secondary"}
-            icon={<PictureInPicture2 size={12} />}
-            onClick={onToggleFloatingCard}
-            data-testid="dashboard-toggle-floating"
-          >
-            {floatingCardVisible ? "隐藏悬浮卡" : "悬浮额度卡"}
-          </MoteButton>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* 三平台双半区仪表盘卡片 */}

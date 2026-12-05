@@ -2,6 +2,7 @@ import React from "react";
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
   Clock,
   Edit3,
   Info,
@@ -14,21 +15,19 @@ import {
 import type { CodexAccountRecord } from "@mote/domain";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
-  formatRemainingDuration,
   maskIdentity,
   planBadgeTone,
   quotaTone,
 } from "../platformMeta";
+import { getEffectiveCodexQuota, type EffectiveWindowQuota } from "../quotaEffective";
 import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
 
 const CodexWindowTile: React.FC<{
   readonly label: string;
-  readonly pct: number;
-  readonly resetAt?: number;
-  readonly nowMs: number;
-}> = ({ label, pct, resetAt, nowMs }) => {
-  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  readonly window: EffectiveWindowQuota;
+}> = ({ label, window: win }) => {
+  const clamped = win.percentage;
   const tone = quotaTone(clamped);
   const danger = tone === "danger";
   const pctColor =
@@ -36,7 +35,9 @@ const CodexWindowTile: React.FC<{
       ? "var(--mote-danger)"
       : tone === "warning"
         ? "var(--mote-warning)"
-        : "var(--mote-text-primary)";
+        : win.predictedRestored
+          ? "var(--mote-success)"
+          : "var(--mote-text-primary)";
 
   return (
     <div
@@ -57,10 +58,10 @@ const CodexWindowTile: React.FC<{
       <MoteProgressBar percent={clamped} tone={tone} height={4} />
       <div
         className="flex items-center gap-1 truncate font-mono text-[10px] leading-3.5 tabular-nums"
-        style={{ color: "var(--mote-text-tertiary)" }}
+        style={{ color: win.expiredReset ? "var(--mote-success)" : "var(--mote-text-tertiary)" }}
       >
         <Clock size={10} className="shrink-0 opacity-75" />
-        <span className="truncate">{resetAt && resetAt > nowMs ? `${formatRemainingDuration(resetAt, nowMs)}后重置` : "待刷新"}</span>
+        <span className="truncate">{win.resetLabel}</span>
       </div>
     </div>
   );
@@ -80,6 +81,7 @@ export interface CodexAccountCardProps {
   readonly onCopyIdentity: () => void;
   readonly onOpenDetail: () => void;
   readonly onSwitch: () => void;
+  readonly onOpenLaunchOptions?: () => void;
   readonly onRefresh: () => void;
   readonly onReauth: () => void;
   readonly onEdit: () => void;
@@ -100,6 +102,7 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
   onCopyIdentity,
   onOpenDetail,
   onSwitch,
+  onOpenLaunchOptions,
   onRefresh,
   onReauth,
   onEdit,
@@ -109,6 +112,7 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
   const primaryTitle = maskIdentity(account.displayName || account.email, privacyMode);
   const planLabel = (account.planType || (isApiKey ? "API KEY" : "CHATGPT")).toUpperCase();
   const q = account.quota;
+  const eff = getEffectiveCodexQuota(q, nowMs);
   const expiryShort = account.subscriptionActiveUntil ? account.subscriptionActiveUntil.slice(0, 10) : "";
   const subtitle = [account.accountName || "Codex", isApiKey ? "API Key" : "ChatGPT OAuth", expiryShort ? `到期 ${expiryShort}` : "", account.notes]
     .filter(Boolean)
@@ -166,15 +170,11 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
             </div>
           )}
         </div>
-      ) : q && (q.hourlyPresent || q.weeklyPresent) ? (
+      ) : q && eff ? (
         <div className="flex flex-col gap-1.5">
           <div className="grid grid-cols-2 gap-2">
-            {q.hourlyPresent && (
-              <CodexWindowTile label="5h 主窗口" pct={q.hourlyPercentage} resetAt={q.hourlyResetAt} nowMs={nowMs} />
-            )}
-            {q.weeklyPresent && (
-              <CodexWindowTile label="7d 周窗口" pct={q.weeklyPercentage} resetAt={q.weeklyResetAt} nowMs={nowMs} />
-            )}
+            {eff.hourly && <CodexWindowTile label="5h 主窗口" window={eff.hourly} />}
+            {eff.weekly && <CodexWindowTile label="7d 周窗口" window={eff.weekly} />}
           </div>
           {(Boolean(q.resetCreditsAvailable) || q.codeReviewPresent) && (
             <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono tabular-nums">
@@ -229,15 +229,28 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
         style={{ borderTop: "1px solid var(--mote-border)" }}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <MoteButton
-          size="sm"
-          variant={isActive ? "soft" : "primary"}
-          disabled={isSwitching}
-          icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
-          onClick={onSwitch}
-        >
-          {isActive ? "重新写入本机" : "切到此账号"}
-        </MoteButton>
+        <div className="flex items-center gap-1">
+          <MoteButton
+            size="sm"
+            variant={isActive ? "soft" : "primary"}
+            disabled={isSwitching}
+            icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
+            onClick={onSwitch}
+          >
+            {isActive ? "重新写入本机" : "切到此账号"}
+          </MoteButton>
+          {onOpenLaunchOptions && (
+            <MoteIconButton
+              size="sm"
+              title="切号与启动选项"
+              aria-label="切号与启动选项"
+              disabled={isSwitching}
+              onClick={onOpenLaunchOptions}
+            >
+              <ChevronDown size={13} />
+            </MoteIconButton>
+          )}
+        </div>
         <div className="flex items-center gap-1">
           <MoteIconButton size="sm" title="查看账号详情" aria-label="查看账号详情" onClick={onOpenDetail}>
             <Info size={13} />

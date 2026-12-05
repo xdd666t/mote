@@ -38,7 +38,9 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   onClearCheckinLogs,
 }) => {
   const [tab, setTab] = useState<"general" | "linkage" | "checkin">("general");
+  const [activeInterval, setActiveIntervalVal] = useState(settings.activeRefreshMinutes ?? 2);
   const [interval, setIntervalVal] = useState(settings.autoRefreshMinutes);
+  const [codexPlanFilter, setCodexPlanFilter] = useState<string[]>([...(settings.codexRefreshPlanFilter ?? [])]);
   const [restartOnSwitch, setRestartOnSwitch] = useState(settings.restartOnSwitch);
   const [privacyMode, setPrivacyMode] = useState(settings.privacyMode);
   const [paths, setPaths] = useState<Record<string, string>>({});
@@ -66,7 +68,9 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   useEffect(() => {
     if (!open) return;
     setTab("general");
+    setActiveIntervalVal(settings.activeRefreshMinutes ?? 2);
     setIntervalVal(settings.autoRefreshMinutes);
+    setCodexPlanFilter([...(settings.codexRefreshPlanFilter ?? [])]);
     setRestartOnSwitch(settings.restartOnSwitch);
     setPrivacyMode(settings.privacyMode);
     setPaths({ ...(settings.customClientPaths ?? {}) });
@@ -84,7 +88,9 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
 
   const handleSave = async () => {
     await onSave({
+      activeRefreshMinutes: activeInterval,
       autoRefreshMinutes: interval,
+      codexRefreshPlanFilter: codexPlanFilter,
       restartOnSwitch,
       privacyMode,
       customClientPaths: paths,
@@ -137,8 +143,43 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
             <div className="flex flex-col gap-3 rounded-[12px] p-3.5" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>后台定时自动刷新</div>
-                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>静默轮询三平台配额与积分</div>
+                  <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>当前活跃账号高频刷新</div>
+                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>仅刷新三平台当前生效账号，实时更新托盘与悬浮小窗</div>
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="活跃账号高频刷新间隔"
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5"
+                  style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+                >
+                  {[
+                    { val: 0, label: "关闭" },
+                    { val: 1, label: "1m" },
+                    { val: 2, label: "2m" },
+                    { val: 5, label: "5m" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      role="radio"
+                      aria-checked={activeInterval === opt.val}
+                      onClick={() => setActiveIntervalVal(opt.val)}
+                      className="mote-focus-ring h-6 rounded-full px-2.5 font-mono text-[11px] font-medium cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: activeInterval === opt.val ? "var(--mote-accent-soft)" : "transparent",
+                        color: activeInterval === opt.val ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
+                <div>
+                  <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>全量账号池低频巡检</div>
+                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>分批巡检所有备用号配额与到期状态，降低限流风险</div>
                 </div>
                 <div
                   role="radiogroup"
@@ -148,10 +189,10 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
                 >
                   {[
                     { val: 0, label: "关闭" },
-                    { val: 2, label: "2m" },
                     { val: 5, label: "5m" },
-                    { val: 10, label: "10m" },
+                    { val: 15, label: "15m" },
                     { val: 30, label: "30m" },
+                    { val: 60, label: "60m" },
                   ].map((opt) => (
                     <button
                       key={opt.val}
@@ -168,6 +209,37 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
                       {opt.label}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
+                <div>
+                  <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>Codex 后台巡检套餐范围</div>
+                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>不选则巡检全部套餐；可跳过 Free 节省请求</div>
+                </div>
+                <div className="flex items-center gap-1">
+                  {["PRO", "PLUS", "TEAM", "FREE"].map((plan) => {
+                    const active = codexPlanFilter.includes(plan);
+                    return (
+                      <button
+                        key={plan}
+                        type="button"
+                        onClick={() =>
+                          setCodexPlanFilter((prev) =>
+                            active ? prev.filter((p) => p !== plan) : [...prev, plan],
+                          )
+                        }
+                        className="h-6 rounded-full px-2 font-mono text-[10px] font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
+                          color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                          border: active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+                        }}
+                      >
+                        {plan}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -191,7 +263,11 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
             <div className="flex flex-col gap-2">
               <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>客户端可执行文件路径（留空自动探测）</div>
               {PathKeys.map((item) => {
-                const detectedExe = item.key !== "antigravity_ide" ? clients.find((c) => c.platform === item.key)?.clientExePath || "" : "";
+                const matchedClient = item.key !== "antigravity_ide" ? clients.find((c) => c.platform === item.key) : undefined;
+                const detectedExe =
+                  matchedClient?.installKind === "msix"
+                    ? `已自动识别 Store MSIX (${matchedClient.storeAppId || "WindowsApps"})`
+                    : matchedClient?.clientExePath || "";
                 const val = paths[item.key] ?? "";
                 return (
                   <div key={item.key} className="flex items-center gap-1.5">

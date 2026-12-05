@@ -4,16 +4,17 @@ import {
   Eye,
   EyeOff,
   FolderInput,
+  Grid2x2,
   History,
   LayoutGrid,
   List,
   MoreHorizontal,
+  PictureInPicture2,
   Plus,
   RefreshCw,
   ScanSearch,
   Settings2,
   Trash2,
-  Upload,
 } from "lucide-react";
 import type { AIPlatformScope, QuotaSummary } from "@mote/domain";
 import { MoteButton, MoteIconButton, MoteSearchInput } from "@mote/core-design-system";
@@ -34,11 +35,13 @@ export interface AIHubToolbarProps {
   readonly reconciling: boolean;
   readonly searchQuery: string;
   readonly summary?: QuotaSummary;
+  readonly floatingCardVisible?: boolean;
   readonly onSelectPlatform: (scope: AIPlatformScope) => void;
   readonly onSearchChange: (q: string) => void;
   readonly onToggleViewMode: () => void;
   readonly onTogglePrivacy: () => void;
   readonly onRefreshAll: () => void;
+  readonly onToggleFloatingCard?: () => void;
   readonly onOpenImport: () => void;
   readonly onImportAllLocal: () => void;
   readonly onOpenBackupExport: () => void;
@@ -56,11 +59,13 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
   reconciling,
   searchQuery,
   summary,
+  floatingCardVisible,
   onSelectPlatform,
   onSearchChange,
   onToggleViewMode,
   onTogglePrivacy,
   onRefreshAll,
+  onToggleFloatingCard,
   onOpenImport,
   onImportAllLocal,
   onOpenBackupExport,
@@ -136,15 +141,27 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
 
       {/* 右侧操作组：视图切换 + 隐私脱敏 + 刷新全部紧邻导入按钮左侧 */}
       <div className="flex shrink-0 items-center gap-1.5" data-testid="aihub-toolbar-actions">
-        {/* 组 3：视图切换 + 隐私脱敏 + 刷新全部 */}
+        {/* 组 3：视图切换 + 隐私脱敏 + 刷新全部 (+ 悬浮窗) */}
         <div className="flex shrink-0 items-center gap-1" data-testid="aihub-toolbar-utility-actions">
           <MoteIconButton
-            title={viewMode === "grid" ? "切换列表视图" : "切换卡片视图"}
-            aria-label="切换卡片与列表视图"
+            title={
+              viewMode === "grid"
+                ? "当前：卡片视图（点击切紧凑视图）"
+                : viewMode === "compact"
+                  ? "当前：紧凑视图（点击切列表视图）"
+                  : "当前：列表视图（点击切卡片视图）"
+            }
+            aria-label="切换卡片、紧凑与列表视图"
             data-testid="ai-toggle-view"
             onClick={onToggleViewMode}
           >
-            {viewMode === "grid" ? <List size={14} /> : <LayoutGrid size={14} />}
+            {viewMode === "grid" ? (
+              <LayoutGrid size={14} />
+            ) : viewMode === "compact" ? (
+              <Grid2x2 size={14} />
+            ) : (
+              <List size={14} />
+            )}
           </MoteIconButton>
           <MoteIconButton
             title={privacyMode ? "关闭隐私脱敏" : "开启隐私脱敏"}
@@ -164,6 +181,17 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
           >
             <RefreshCw size={14} className={refreshingAll ? "animate-spin" : ""} />
           </MoteIconButton>
+          {onToggleFloatingCard && (
+            <MoteIconButton
+              title={floatingCardVisible ? "隐藏置顶悬浮额度卡" : "打开置顶悬浮额度卡"}
+              aria-label="切换置顶悬浮额度卡"
+              data-testid="ai-toggle-floating"
+              active={floatingCardVisible}
+              onClick={onToggleFloatingCard}
+            >
+              <PictureInPicture2 size={14} />
+            </MoteIconButton>
+          )}
         </div>
 
         {/* 组 4：导入/添加主按钮 + ··· 更多菜单 */}
@@ -200,15 +228,6 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
               }}
             >
               <MenuItem
-                icon={<Upload size={13} />}
-                label="导入备份 (.zip / .json)"
-                testId="ai-menu-import"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenImport();
-                }}
-              />
-              <MenuItem
                 icon={<FolderInput size={13} />}
                 label="一键读取本机全部客户端"
                 onClick={() => {
@@ -216,6 +235,16 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
                   onImportAllLocal();
                 }}
               />
+              {onToggleFloatingCard && (
+                <MenuItem
+                  icon={<PictureInPicture2 size={13} />}
+                  label={floatingCardVisible ? "隐藏置顶悬浮额度卡" : "打开置顶悬浮额度卡"}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onToggleFloatingCard();
+                  }}
+                />
+              )}
               <MenuItem
                 icon={<Archive size={13} />}
                 label="备份管理与安全导出"

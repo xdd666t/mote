@@ -2,16 +2,18 @@ import React from "react";
 import {
   AlertTriangle,
   ArrowUpDown,
+  BellRing,
   CalendarCheck2,
-  FolderInput,
   FolderKanban,
-  Globe,
+  Layers,
+  Pin,
   RotateCcw,
   RotateCw,
   ScanSearch,
+  Users,
 } from "lucide-react";
 import type { AIPlatformId, AIPlatformScope, AccountGroup, PlatformClientStatus } from "@mote/domain";
-import type { AIHubHealthFilter, AIHubSortBy } from "./AIHubState";
+import type { AIHubHealthFilter, AIHubSortBy, PlatformSubTab } from "./AIHubState";
 import { PlatformLogoIcon, PlatformMetaMap, maskIdentity } from "./platformMeta";
 
 const HealthPills: readonly { readonly id: AIHubHealthFilter; readonly label: string }[] = [
@@ -97,9 +99,15 @@ export interface SinglePlatformClientContext {
   readonly wbCount: number;
   readonly onReconcile: () => void;
   readonly onRestartClient: (target?: string) => void;
-  readonly onImportLocal: () => void;
-  readonly onOpenOAuth: () => void;
   readonly onCheckinAllWorkBuddy: () => void;
+}
+
+export interface PlatformSubTabContext {
+  readonly activeSubTab: PlatformSubTab;
+  readonly accountsCount: number;
+  readonly instancesCount: number;
+  readonly wakeupCount: number;
+  readonly onChangeSubTab: (tab: PlatformSubTab) => void;
 }
 
 export interface AccountFilterBarProps {
@@ -112,14 +120,17 @@ export interface AccountFilterBarProps {
   readonly healthFilter: AIHubHealthFilter;
   readonly tagFilter: string;
   readonly sortBy: AIHubSortBy;
+  readonly currentFirst?: boolean;
   readonly hasActiveFilter: boolean;
   readonly showFilters?: boolean;
+  readonly subTabContext?: PlatformSubTabContext;
   readonly clientContext?: SinglePlatformClientContext;
   readonly onGroupChange: (gid: string) => void;
   readonly onTierChange: (tier: string) => void;
   readonly onHealthChange: (h: AIHubHealthFilter) => void;
   readonly onTagChange: (tag: string) => void;
   readonly onSortChange: (sort: AIHubSortBy) => void;
+  readonly onToggleCurrentFirst?: () => void;
   readonly onResetFilters: () => void;
   readonly onOpenGroupManager: () => void;
 }
@@ -155,14 +166,17 @@ export const AccountFilterBar: React.FC<AccountFilterBarProps> = ({
   healthFilter,
   tagFilter,
   sortBy,
+  currentFirst = true,
   hasActiveFilter,
   showFilters = true,
+  subTabContext,
   clientContext,
   onGroupChange,
   onTierChange,
   onHealthChange,
   onTagChange,
   onSortChange,
+  onToggleCurrentFirst,
   onResetFilters,
   onOpenGroupManager,
 }) => {
@@ -179,14 +193,55 @@ export const AccountFilterBar: React.FC<AccountFilterBarProps> = ({
   return (
     <div
       data-testid="aihub-filter-bar"
-      className="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto rounded-[12px] px-2.5 py-1.5 text-xs"
+      className="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto rounded-[12px] px-2.5 py-1.5 text-xs [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       style={{
         backgroundColor: "var(--mote-surface)",
         border: "1px solid var(--mote-border)",
       }}
     >
-      {/* 左侧：本机客户端状态紧凑胶囊 + 分组下拉 + 健康状态胶囊 */}
+      {/* 左侧：单平台子页签 + 客户端紧凑胶囊 + 分组 + 健康胶囊（严格单行） */}
       <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+        {subTabContext && (
+          <>
+            <div
+              data-testid="aihub-platform-subtabs"
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-[8px] p-0.5"
+              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+            >
+              {(
+                [
+                  { id: "accounts", label: "账号", count: subTabContext.accountsCount, icon: <Users size={11} /> },
+                  { id: "instances", label: "多开", count: subTabContext.instancesCount, icon: <Layers size={11} /> },
+                  { id: "automation", label: "守护", count: subTabContext.wakeupCount, icon: <BellRing size={11} /> },
+                ] as readonly { id: PlatformSubTab; label: string; count: number; icon: React.ReactNode }[]
+              ).map((tab) => {
+                const active = subTabContext.activeSubTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    data-testid={`platform-subtab-${tab.id}`}
+                    title={`${tab.label} (${tab.count})`}
+                    onClick={() => subTabContext.onChangeSubTab(tab.id)}
+                    className="mote-focus-ring inline-flex h-6 shrink-0 items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: active ? "var(--mote-surface)" : "transparent",
+                      color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                      boxShadow: active ? "var(--mote-shadow-pill)" : "none",
+                    }}
+                  >
+                    {tab.icon}
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {(clientContext || showFilters) && (
+              <span className="h-4 w-px shrink-0" style={{ backgroundColor: "var(--mote-border)" }} />
+            )}
+          </>
+        )}
+
         {clientContext && (
           <>
             <div
@@ -231,20 +286,16 @@ export const AccountFilterBar: React.FC<AccountFilterBarProps> = ({
               <span>
                 {clientContext.client.syncWarning
                   ? "需同步"
-                  : clientContext.client.diskMatched
-                    ? "已对账"
-                    : clientContext.client.detected
-                      ? "本机就绪"
-                      : "未检出"}
+                  : clientContext.client.installKind === "msix"
+                    ? clientContext.client.running
+                      ? "MSIX 运行中"
+                      : "MSIX 就绪"
+                    : clientContext.client.diskMatched
+                      ? "已对账"
+                      : clientContext.client.detected
+                        ? "本机就绪"
+                        : "未检出"}
               </span>
-              {clientContext.client.activeLabel && (
-                <span
-                  className="hidden max-w-[132px] truncate font-mono text-[10px] xl:inline"
-                  style={{ color: "var(--mote-text-secondary)" }}
-                >
-                  · {maskIdentity(clientContext.client.activeLabel, clientContext.privacyMode)}
-                </span>
-              )}
             </div>
             {showFilters && <span className="h-4 w-px shrink-0" style={{ backgroundColor: "var(--mote-border)" }} />}
           </>
@@ -345,6 +396,24 @@ export const AccountFilterBar: React.FC<AccountFilterBarProps> = ({
               </select>
             </label>
 
+            {onToggleCurrentFirst && (
+              <button
+                type="button"
+                title={currentFirst ? "当前账号已置顶显示（点击取消）" : "将当前生效账号置顶显示"}
+                aria-label="当前账号置顶"
+                data-testid="filter-current-first"
+                onClick={onToggleCurrentFirst}
+                className="mote-focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: currentFirst ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+                  color: currentFirst ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                  border: currentFirst ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+                }}
+              >
+                <Pin size={12} />
+              </button>
+            )}
+
             <button
               type="button"
               title="管理账号分组"
@@ -401,10 +470,10 @@ export const AccountFilterBar: React.FC<AccountFilterBarProps> = ({
               <ScanSearch size={13} />
             </button>
 
-            {clientContext.client.clientExeExists && (
+            {(clientContext.client.clientExeExists || clientContext.client.installKind === "msix") && (
               <button
                 type="button"
-                title="重启客户端"
+                title="安全重启客户端"
                 aria-label="重启客户端"
                 onClick={() => clientContext.onRestartClient()}
                 className="mote-focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
@@ -413,30 +482,6 @@ export const AccountFilterBar: React.FC<AccountFilterBarProps> = ({
                 <RotateCw size={13} />
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={clientContext.onImportLocal}
-              className="mote-focus-ring inline-flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-2 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-              style={{
-                backgroundColor: "var(--mote-surface-subtle)",
-                color: "var(--mote-text-primary)",
-                border: "1px solid var(--mote-border)",
-              }}
-            >
-              <FolderInput size={12} />
-              导入本机
-            </button>
-
-            <button
-              type="button"
-              onClick={clientContext.onOpenOAuth}
-              className="mote-focus-ring inline-flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-2 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-              style={{ color: "var(--mote-text-secondary)", border: "1px solid var(--mote-border)" }}
-            >
-              <Globe size={12} />
-              OAuth
-            </button>
           </>
         )}
       </div>

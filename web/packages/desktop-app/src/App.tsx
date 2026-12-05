@@ -10,7 +10,7 @@ import {
   normalizeSettingsSnapshot,
   registerUpdaterPromptPresenter,
 } from "@mote/domain";
-import { AIHubPage } from "@mote/feature-aihub-ui";
+import { AIHubPage, FloatingCardApp } from "@mote/feature-aihub-ui";
 import { DocPage } from "@mote/feature-doc-ui";
 import { EnginesPage } from "@mote/feature-engines-ui";
 import { MediaPage } from "@mote/feature-media-ui";
@@ -48,6 +48,11 @@ const ThemeSynchronizer: React.FC<{ readonly children: React.ReactNode }> = ({ c
 };
 
 export const App: React.FC = () => {
+  const isFloatingCard = useMemo(() => {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).get("view") === "floating-card";
+  }, []);
+
   const env = useMemo(() => {
     const backend = new BackendClient();
     const traceManager = new OperationTraceManager({ backend });
@@ -55,6 +60,14 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (isFloatingCard) {
+      void env.traceManager.hydrateFromBackend().catch(() => {});
+      return () => {
+        env.traceManager.dispose?.();
+        env.backend.close();
+      };
+    }
+
     registerDesktopUpdaterPresenter();
     let cancelled = false;
     const promptSession = createUpdaterPromptSession({
@@ -84,7 +97,7 @@ export const App: React.FC = () => {
       env.traceManager.dispose?.();
       env.backend.close();
     };
-  }, [env]);
+  }, [env, isFloatingCard]);
 
   const initialAppearance = useMemo(() => {
     const mode = env.traceManager.get(OperationTraceKeys.settingsThemeMode);
@@ -125,7 +138,7 @@ export const App: React.FC = () => {
             autoTrackHistory={false}
             toastBuilder={(message) => <MoteToast message={message} />}
           >
-            <ShellPage routeRenderers={routeRenderers} />
+            {isFloatingCard ? <FloatingCardApp /> : <ShellPage routeRenderers={routeRenderers} />}
           </SmartDialogProvider>
         </ThemeSynchronizer>
       </MoteThemeProvider>
