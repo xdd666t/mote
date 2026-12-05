@@ -23,6 +23,10 @@ export interface RpcMethodMap {
   "settings.exportBackup": { req: { passphrase?: string }; resp: { backupPath: string; decryptorHtmlPath?: string } };
   "settings.previewBackup": { req: { path: string; passphrase?: string }; resp: Record<string, unknown> };
   "settings.importBackup": { req: { path: string; passphrase?: string; restoreSettings?: boolean; restoreAIHub?: boolean }; resp: { restoredSettings: boolean; restoredAccounts: number; restoredMcps: number } };
+  "updater.status": { req: Record<string, never>; resp: Record<string, unknown> };
+  "updater.check": { req: { manual?: boolean }; resp: Record<string, unknown> };
+  "updater.install": { req: Record<string, never>; resp: Record<string, unknown> };
+  "updater.skipVersion": { req: { version?: string }; resp: Record<string, unknown> };
   "jobs.snapshot": { req: Record<string, never>; resp: { jobs: unknown[]; activeCount: number } };
   "jobs.cancel": { req: { jobId: string }; resp: { cancelled: boolean } };
   "jobs.clearCompleted": { req: Record<string, never>; resp: { removed: number } };
@@ -162,7 +166,10 @@ export type KnownRpcMethod = keyof RpcMethodMap;
 
 export interface BackendEventTopicMap {
   "host.windowState": Record<string, unknown>;
+  "host.appForeground": { reason?: string };
   "settings.updated": Record<string, unknown>;
+  "updater.status": Record<string, unknown>;
+  "updater.progress": Record<string, unknown>;
   "jobs.updated": Record<string, unknown>;
   "jobs.snapshot": Record<string, unknown>;
   "engines.updated": Record<string, unknown>;

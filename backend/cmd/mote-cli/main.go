@@ -3,42 +3,121 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"mote/backend/internal/cli"
 )
 
 func main() {
-	if len(os.Args) < 3 {
+	os.Exit(execute(os.Args[1:]))
+}
+
+func execute(args []string) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		printUsage()
-		os.Exit(1)
+		return 0
 	}
-	repoRoot, err := cli.FindRepoRoot()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%v\n", err)
-		os.Exit(1)
+	if len(args) < 2 {
+		fmt.Fprintf(os.Stderr, "[mote-cli] 缺少子命令，当前参数: %v\n", args)
+		printUsage()
+		return 2
 	}
 
-	group, sub := os.Args[1], os.Args[2]
+	group, sub := args[0], args[1]
+	valFlags := map[string]bool{
+		"repo-root":      true,
+		"root":           true,
+		"version":        true,
+		"tag":            true,
+		"release-name":   true,
+		"repo-owner":     true,
+		"repo-name":      true,
+		"token":          true,
+		"installer-path": true,
+		"notes":          true,
+	}
+	flags := cli.ParseArgsFlexible(args[2:], valFlags)
+
+	repoRoot, err := cli.FindRepoRoot(flags.Strings["repo-root"])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[mote-cli] %v\n", err)
+		return 1
+	}
+
 	switch group + ":" + sub {
 	case "arch:gen-rpc":
 		if err := cli.GenerateRPCContract(repoRoot); err != nil {
 			fmt.Fprintf(os.Stderr, "[arch gen-rpc] 失败: %v\n", err)
-			os.Exit(1)
+			return 1
 		}
 		fmt.Println("[arch gen-rpc] 已同步生成 web/packages/app/desktop-ipc/src/RpcContractMap.ts")
+		return 0
 	case "arch:check":
-		os.Exit(cli.RunArchCheck(repoRoot))
+		return cli.RunArchCheck(repoRoot)
+
+	case "changelog:next-version":
+		return cli.PrintNextVersion(repoRoot)
+	case "changelog:add":
+		text := strings.TrimSpace(strings.Join(flags.Positionals, " "))
+		return cli.RecordChangelogEntry(repoRoot, text)
+	case "changelog:check":
+		return cli.ValidateChangelogConsistency(repoRoot)
+	case "changelog:normalize":
+		return cli.NormalizeChangelogCommand(repoRoot)
+
+	case "windows:generate-icon":
+		return cli.GenerateAppIcon(repoRoot)
+	case "windows:stop-processes":
+		return cli.StopMoteProcesses(flags.Strings["root"])
 	case "windows:build-exe":
-		os.Exit(cli.BuildWindowsExe(repoRoot))
+		return cli.BuildWindowsExeWithOptions(repoRoot, cli.WindowsBuildOptions{
+			SkipTests: flags.Bools["skip-tests"],
+		})
+	case "windows:build-installer":
+		return cli.BuildWindowsInstaller(repoRoot, cli.WindowsBuildOptions{
+			SkipTests: flags.Bools["skip-tests"],
+		})
+
+	case "release:keygen":
+		return cli.GenerateMygoUpdateKeypair(repoRoot, flags.Bools["force"])
+	case "release:build-and-package":
+		return cli.BuildAndPackageRelease(repoRoot, flags.Bools["skip-tests"])
+	case "release:publish-release":
+		return cli.PublishGitHubRelease(repoRoot, cli.PublishReleaseOptions{
+			Version:           flags.Strings["version"],
+			Tag:               flags.Strings["tag"],
+			ReleaseName:       flags.Strings["release-name"],
+			RepoOwner:         flags.Strings["repo-owner"],
+			RepoName:          flags.Strings["repo-name"],
+			Token:             flags.Strings["token"],
+			InstallerPath:     flags.Strings["installer-path"],
+			Notes:             flags.Strings["notes"],
+			ForceUpdate:       flags.Bools["force-update"],
+			Draft:             flags.Bools["draft"],
+			Prerelease:        flags.Bools["prerelease"],
+			OverwriteExisting: flags.Bools["overwrite-existing"],
+			DryRun:            flags.Bools["dry-run"],
+			BumpVersion:       (flags.Bools["bump-version"] || flags.Bools["bump"]) && !flags.Bools["no-bump"],
+			Rebuild:           flags.Bools["rebuild"] || flags.Bools["force-build"],
+			SkipTests:         flags.Bools["skip-tests"],
+		})
+
 	default:
+		fmt.Fprintf(os.Stderr, "[mote-cli] 未知命令: %s %s\n", group, sub)
 		printUsage()
-		os.Exit(1)
+		return 2
 	}
 }
 
 func printUsage() {
-	fmt.Println("Usage: mote-cli <group> <command>")
-	fmt.Println("  arch gen-rpc       从 Go rpc_catalog.go 生成前端强类型 RpcContractMap.ts")
-	fmt.Println("  arch check         执行全仓分层边界、行数预算、RPC 零漂移与 OperationTrace 门禁")
-	fmt.Println("  windows build-exe  构建前端 + 零 CGO Windows EXE 并执行 --smoke-verify")
+	fmt.Println(`Mote Unified Go CLI
+
+用法:
+  go -C backend run ./cmd/mote-cli <group> <command> [options]
+
+支持的领域与命令:
+  arch        gen-rpc | check
+  changelog   next-version | add <text> | check | normalize
+  windows     generate-icon | stop-processes [--root <dir>] | build-exe [--skip-tests] | build-installer [--skip-tests]
+  release     keygen [--force] | build-and-package [--skip-tests] | publish-release [--bump-version] [--no-bump] [--rebuild] [--force-update] [--draft] [--prerelease] [--overwrite-existing] [--dry-run] [--notes <text>] [--version <x.y.z>]`)
 }

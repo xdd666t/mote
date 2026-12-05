@@ -1,6 +1,7 @@
 {
   "name": "mote-web",
   "private": true,
+  "license": "MIT",
   "version": "0.1.0",
   "type": "module",
   "packageManager": "pnpm@12.23.0",
@@ -53,6 +54,7 @@
     "@mote/feature-media-ui": "workspace:*",
     "@mote/feature-settings-ui": "workspace:*",
     "@mote/feature-sysgeek-ui": "workspace:*",
+    "@mote/feature-updater-ui": "workspace:*",
     "@mote/feature-vision-ui": "workspace:*",
     "@neslinesli93/qpdf-wasm": "^0.3.1",
     "@radix-ui/react-dialog": "^1.3.1",

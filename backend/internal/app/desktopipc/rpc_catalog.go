@@ -36,12 +36,16 @@ var RPCSchemaCatalog = []RPCSchemaEntry{
 	{Method: "trace.snapshot", ReqTS: "Record<string, never>", RespTS: "Record<string, string>"},
 	{Method: "trace.writeBatch", ReqTS: "{ updates: Record<string, string> }", RespTS: "Record<string, string>"},
 
-	// 3. 系统设置与离线加密备份
+	// 3. 系统设置、应用更新与离线加密备份
 	{Method: "settings.snapshot", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 	{Method: "settings.update", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
 	{Method: "settings.exportBackup", ReqTS: "{ passphrase?: string }", RespTS: "{ backupPath: string; decryptorHtmlPath?: string }"},
 	{Method: "settings.previewBackup", ReqTS: "{ path: string; passphrase?: string }", RespTS: "Record<string, unknown>"},
 	{Method: "settings.importBackup", ReqTS: "{ path: string; passphrase?: string; restoreSettings?: boolean; restoreAIHub?: boolean }", RespTS: "{ restoredSettings: boolean; restoredAccounts: number; restoredMcps: number }"},
+	{Method: "updater.status", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
+	{Method: "updater.check", ReqTS: "{ manual?: boolean }", RespTS: "Record<string, unknown>"},
+	{Method: "updater.install", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
+	{Method: "updater.skipVersion", ReqTS: "{ version?: string }", RespTS: "Record<string, unknown>"},
 
 	// 4. 后台异步任务队列与诊断日志
 	{Method: "jobs.snapshot", ReqTS: "Record<string, never>", RespTS: "{ jobs: unknown[]; activeCount: number }"},
@@ -194,7 +198,10 @@ var RPCSchemaCatalog = []RPCSchemaEntry{
 // EventTopicCatalog 是后端广播事件主题的唯一真相源。
 var EventTopicCatalog = []EventTopicEntry{
 	{Topic: "host.windowState", PayloadTS: "Record<string, unknown>"},
+	{Topic: "host.appForeground", PayloadTS: "{ reason?: string }"},
 	{Topic: "settings.updated", PayloadTS: "Record<string, unknown>"},
+	{Topic: "updater.status", PayloadTS: "Record<string, unknown>"},
+	{Topic: "updater.progress", PayloadTS: "Record<string, unknown>"},
 	{Topic: "jobs.updated", PayloadTS: "Record<string, unknown>"},
 	{Topic: "jobs.snapshot", PayloadTS: "Record<string, unknown>"},
 	{Topic: "engines.updated", PayloadTS: "Record<string, unknown>"},

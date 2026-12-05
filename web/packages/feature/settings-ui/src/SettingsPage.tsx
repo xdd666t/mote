@@ -11,20 +11,25 @@ import {
   RefreshCw,
   Shield,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Terminal,
   Trash2,
   Upload,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import {
   DefaultAppSettings,
+  dispatchUpdaterPrompt,
   normalizeSettingsSnapshot,
+  normalizeUpdaterStatus,
   type AppSettings,
   type BackupPreviewResult,
   type LogEntry,
   type SettingsSnapshot,
   type ThemeMode,
+  type UpdaterStatus,
 } from "@mote/domain";
 import { formatBytes, formatTimeShort } from "@mote/core-foundation";
 import {
@@ -61,6 +66,11 @@ export const SettingsPage: React.FC = () => {
   const [importPreview, setImportPreview] = useState<BackupPreviewResult | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>(() => normalizeUpdaterStatus({}));
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [autoCheckUpdate, setAutoCheckUpdate] = useState<boolean>(
+    () => env.traceManager.get(OperationTraceKeys.updaterAutoCheck) !== "false",
+  );
 
   const loadSettings = async () => {
     try {
@@ -85,7 +95,65 @@ export const SettingsPage: React.FC = () => {
 
   useEffect(() => {
     void loadSettings();
-  }, []);
+    let cancelled = false;
+    void env.backend
+      .call("updater.status", {})
+      .then((raw) => {
+        if (!cancelled) setUpdaterStatus(normalizeUpdaterStatus(raw));
+      })
+      .catch(() => {});
+    const unsubStatus = env.backend.subscribe("updater.status", (raw) => {
+      setUpdaterStatus(normalizeUpdaterStatus(raw));
+    });
+    const unsubProgress = env.backend.subscribe("updater.progress", (raw) => {
+      setUpdaterStatus(normalizeUpdaterStatus(raw));
+    });
+    return () => {
+      cancelled = true;
+      unsubStatus();
+      unsubProgress();
+    };
+  }, [env]);
+
+  const openUpdaterModal = (st: UpdaterStatus) => {
+    dispatchUpdaterPrompt(
+      st,
+      () => {
+        void env.backend.call("updater.install", {}).catch(() => {});
+      },
+      {
+        onRetry: () => {
+          void handleManualCheckUpdate();
+        },
+        onSkipVersion: (ver) => {
+          void env.backend.call("updater.skipVersion", { version: ver }).catch(() => {});
+        },
+      },
+    );
+  };
+
+  const handleManualCheckUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const raw = await env.backend.call("updater.check", { manual: true });
+      const st = normalizeUpdaterStatus(raw);
+      setUpdaterStatus(st);
+      if (st.hasUpdate || st.readyToInstall) {
+        openUpdaterModal(st);
+      } else if (st.phase === "Unsupported") {
+        showMoteToast(st.message || "当前为开发或未打包模式，自更新未启用");
+      } else if (st.phase === "Failed") {
+        showMoteToast(st.message || "检查更新失败，请检查网络或代理设置");
+      } else {
+        showMoteToast(`当前已是最新版本 v${st.currentVersion}`);
+      }
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "检查更新失败");
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   useEffect(() => {
     if (activeTab === "diagnostics") {
@@ -351,7 +419,87 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {activeTab === "behavior" && (
-        <MoteCard className="flex flex-col gap-4 p-5">
+        <div className="flex flex-col gap-3.5">
+          <MoteCard className="flex flex-col gap-4 p-5" data-testid="settings-updater-card">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Sparkles size={15} style={{ color: "var(--mote-accent)" }} />
+                  <span className="text-[14px] font-semibold">应用版本与自动更新</span>
+                  <MoteBadge tone="neutral">v{updaterStatus.currentVersion || snapshot.appVersion}</MoteBadge>
+                  {updaterStatus.readyToInstall ? (
+                    <MoteBadge tone="success">已就绪 v{updaterStatus.latestVersion}</MoteBadge>
+                  ) : updaterStatus.phase === "Downloading" ? (
+                    <MoteBadge tone="accent">下载中 {updaterStatus.progressPercent}%</MoteBadge>
+                  ) : updaterStatus.phase === "Failed" ? (
+                    <MoteBadge tone="danger">更新失败</MoteBadge>
+                  ) : !updaterStatus.updateEnabled ? (
+                    <MoteBadge tone="neutral">开发模式</MoteBadge>
+                  ) : (
+                    <MoteBadge tone="neutral">已是最新</MoteBadge>
+                  )}
+                </div>
+                <div className="text-xs" style={{ color: "var(--mote-text-secondary)" }}>
+                  基于 MyGo 公开 GitHub Release 免 Token 直连与 Ed25519 防篡改签名验签，自动复用系统代理与下方镜像加速源。
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {updaterStatus.readyToInstall ? (
+                  <>
+                    <MoteButton size="sm" variant="secondary" onClick={() => openUpdaterModal(updaterStatus)}>
+                      查看更新内容
+                    </MoteButton>
+                    <MoteButton
+                      size="sm"
+                      variant="primary"
+                      data-testid="settings-relaunch-update-btn"
+                      onClick={() => void env.backend.call("updater.install", {}).catch(() => {})}
+                    >
+                      立即重启更新
+                    </MoteButton>
+                  </>
+                ) : (
+                  <MoteButton
+                    size="sm"
+                    variant="primary"
+                    disabled={checkingUpdate || updaterStatus.phase === "Downloading"}
+                    data-testid="settings-check-update-btn"
+                    icon={<RefreshCw size={13} className={checkingUpdate ? "animate-spin" : ""} />}
+                    onClick={() => void handleManualCheckUpdate()}
+                  >
+                    {checkingUpdate
+                      ? "检查中..."
+                      : updaterStatus.phase === "Downloading"
+                        ? `下载中 ${updaterStatus.progressPercent}%`
+                        : "检查更新"}
+                  </MoteButton>
+                )}
+              </div>
+            </div>
+
+            <div
+              className="flex items-center justify-between gap-4 pt-4"
+              style={{ borderTop: "1px solid var(--mote-border)" }}
+            >
+              <div>
+                <div className="text-[13px] font-semibold">启动及回到前台时自动检查更新</div>
+                <div className="mt-0.5 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
+                  发现新版本后自动静默下载并完成本地验签替换，重启即可无缝升级。
+                </div>
+              </div>
+              <MoteSwitch
+                checked={autoCheckUpdate}
+                ariaLabel="启动及回到前台时自动检查更新"
+                onChange={(v) => {
+                  setAutoCheckUpdate(v);
+                  env.traceManager.set(OperationTraceKeys.updaterAutoCheck, String(v));
+                  showMoteToast(v ? "已开启自动检查更新" : "已关闭自动检查更新");
+                }}
+              />
+            </div>
+          </MoteCard>
+
+          <MoteCard className="flex flex-col gap-4 p-5">
           <div className="flex items-center justify-between gap-4">
             <div>
               <div className="text-[14px] font-semibold">关闭窗口退入托盘并卸载渲染进程</div>
@@ -414,7 +562,8 @@ export const SettingsPage: React.FC = () => {
               </MoteButton>
             </div>
           </div>
-        </MoteCard>
+          </MoteCard>
+        </div>
       )}
 
       {activeTab === "backup" && (
