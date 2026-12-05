@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "@mote/domain";
 import {
   collectAllTags,
+  collectScopedCategoryCounts,
   collectScopedTags,
   collectScopedTiers,
   filterAndSortAntigravity,
   filterAndSortCodex,
   filterAndSortWorkBuddy,
+  mergeVisibleReorder,
 } from "../accountFilters";
 import { AIHubState } from "../AIHubState";
 import { buildUnifiedTableRows } from "../CompactAccountTable";
@@ -219,6 +221,62 @@ describe("aihub-ui formatting & privacy helpers", () => {
     expect(collectScopedTags("workbuddy", sampleCodex, sampleAG, sampleWB)).toEqual(["自动签到"]);
     expect(collectScopedTiers("codex", sampleCodex, sampleAG, sampleWB).sort()).toEqual(["FREE", "PRO"]);
     expect(collectScopedTiers("antigravity", sampleCodex, sampleAG, sampleWB)).toEqual(["PRO"]);
+    expect(collectScopedCategoryCounts("codex", sampleCodex, sampleAG, sampleWB)).toEqual({
+      tierCounts: { PRO: 1, FREE: 1 },
+      groupCounts: { g_codex: 1, __ungrouped__: 1 },
+    });
+    expect(collectScopedCategoryCounts("antigravity", sampleCodex, sampleAG, sampleWB)).toEqual({
+      tierCounts: { PRO: 1 },
+      groupCounts: { g_ag: 1 },
+    });
+    expect(collectScopedCategoryCounts("all", sampleCodex, sampleAG, sampleWB)).toEqual({
+      tierCounts: { PRO: 3, FREE: 1 },
+      groupCounts: { g_codex: 1, g_ag: 1, __ungrouped__: 2 },
+    });
+    expect(mergeVisibleReorder(["a", "b", "c", "d", "e"], ["e", "b", "d"])).toEqual(["a", "e", "c", "b", "d"]);
+    expect(mergeVisibleReorder(["a", "b", "c"], ["c", "a", "b"])).toEqual(["c", "a", "b"]);
+
+    // 只要账号无异常问题均属于「健康」（含低余量正常账号），「异常」单独筛出报错/需验证账号
+    const healthyCodex = filterAndSortCodex(sampleCodex, {
+      keyword: "",
+      groupFilters: [],
+      tierFilters: [],
+      healthFilters: ["healthy"],
+      tagFilters: [],
+      sortBy: "manual",
+    });
+    expect(healthyCodex.map((a) => a.id)).toEqual(["c2", "c1"]);
+
+    const agWithAbnormal: AntigravityAccountRecord[] = [
+      ...sampleAG,
+      {
+        ...sampleAG[0]!,
+        id: "a_err",
+        email: "err@gmail.com",
+        quotaError: "Cloud Code 限制",
+        priority: 1,
+      },
+    ];
+    expect(
+      filterAndSortAntigravity(agWithAbnormal, {
+        keyword: "",
+        groupFilters: [],
+        tierFilters: [],
+        healthFilters: ["healthy"],
+        tagFilters: [],
+        sortBy: "manual",
+      }).map((a) => a.id),
+    ).toEqual(["a1"]);
+    expect(
+      filterAndSortAntigravity(agWithAbnormal, {
+        keyword: "",
+        groupFilters: [],
+        tierFilters: [],
+        healthFilters: ["abnormal"],
+        tagFilters: [],
+        sortBy: "manual",
+      }).map((a) => a.id),
+    ).toEqual(["a_err"]);
   });
 
   it("manages AIHubState modal, independent per-tab filters, and multi-select transitions cleanly", () => {

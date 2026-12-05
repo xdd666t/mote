@@ -1,5 +1,8 @@
 import React from "react";
-import { CalendarCheck2, Check, ChevronDown, Copy, Edit3, Info, Loader2, Play, RefreshCw, Trash2 } from "lucide-react";
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { CalendarCheck2, Check, ChevronDown, Copy, Edit3, GripVertical, Info, Loader2, Play, RefreshCw, Trash2 } from "lucide-react";
 import type {
   AIPlatformId,
   AntigravityAccountRecord,
@@ -124,11 +127,14 @@ export function buildUnifiedTableRows(
 }
 
 export const CompactAccountTable: React.FC<{
+  readonly singlePlatform?: AIPlatformId | null;
+  readonly canDragSort?: boolean;
   readonly rows: readonly UnifiedTableRow[];
   readonly selectedKeys: ReadonlySet<string>;
   readonly busyRefreshKey: string | null;
   readonly busySwitchKey: string | null;
   readonly busyCheckinId: string | null;
+  readonly onReorder?: (platform: AIPlatformId, orderedIds: string[]) => void;
   readonly onToggleSelect: (platform: AIPlatformId, id: string) => void;
   readonly onToggleSelectAll: () => void;
   readonly onCopyIdentity: (identity: string) => void;
@@ -140,11 +146,14 @@ export const CompactAccountTable: React.FC<{
   readonly onCheckin: (id: string) => void;
   readonly onDelete: (platform: AIPlatformId, id: string, label: string) => void;
 }> = ({
+  singlePlatform = null,
+  canDragSort = false,
   rows,
   selectedKeys,
   busyRefreshKey,
   busySwitchKey,
   busyCheckinId,
+  onReorder,
   onToggleSelect,
   onToggleSelectAll,
   onCopyIdentity,
@@ -156,9 +165,11 @@ export const CompactAccountTable: React.FC<{
   onCheckin,
   onDelete,
 }) => {
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const sortableEnabled = Boolean(canDragSort && singlePlatform && onReorder);
   const allSelected = rows.length > 0 && rows.every((r) => selectedKeys.has(`${r.platform}:${r.id}`));
 
-  return (
+  const tableBody = (
     <div
       className="overflow-x-auto rounded-[14px]"
       style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
@@ -166,7 +177,7 @@ export const CompactAccountTable: React.FC<{
       <table className="w-full min-w-[660px] border-collapse text-left text-xs">
         <thead>
           <tr style={{ borderBottom: "1px solid var(--mote-border)", color: "var(--mote-text-tertiary)" }}>
-            <th className="w-9 px-3 py-2.5">
+            <th className={sortableEnabled ? "w-14 px-3 py-2.5" : "w-9 px-3 py-2.5"}>
               <input
                 type="checkbox"
                 checked={allSelected}
@@ -191,22 +202,20 @@ export const CompactAccountTable: React.FC<{
             const checked = selectedKeys.has(key);
 
             return (
-              <tr
-                key={key}
-                className="transition-colors hover:bg-[var(--mote-surface-subtle)]"
-                style={{
-                  borderBottom: "1px solid var(--mote-border)",
-                  backgroundColor: checked ? "var(--mote-accent-soft)" : undefined,
-                }}
-              >
+              <SortableTableRow key={key} id={row.id} sortable={sortableEnabled} checked={checked}>
                 <td className="px-3 py-2.5">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    aria-label={`选择 ${row.title}`}
-                    onChange={() => onToggleSelect(row.platform, row.id)}
-                    className="h-3.5 w-3.5 cursor-pointer accent-[var(--mote-accent)]"
-                  />
+                  <div className="flex items-center gap-1.5">
+                    {sortableEnabled && (
+                      <GripVertical size={13} className="shrink-0 opacity-45" style={{ color: "var(--mote-text-tertiary)" }} />
+                    )}
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      aria-label={`选择 ${row.title}`}
+                      onChange={() => onToggleSelect(row.platform, row.id)}
+                      className="h-3.5 w-3.5 cursor-pointer accent-[var(--mote-accent)]"
+                    />
+                  </div>
                 </td>
                 <td className="px-3 py-2.5">
                   <div className="flex items-center gap-2.5">
@@ -337,11 +346,70 @@ export const CompactAccountTable: React.FC<{
                     </MoteIconButton>
                   </div>
                 </td>
-              </tr>
+              </SortableTableRow>
             );
           })}
         </tbody>
       </table>
     </div>
+  );
+
+  if (!sortableEnabled || !singlePlatform || !onReorder) {
+    return tableBody;
+  }
+
+  const ids = rows.map((r) => r.id);
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIdx = ids.indexOf(String(active.id));
+    const newIdx = ids.indexOf(String(over.id));
+    if (oldIdx < 0 || newIdx < 0) return;
+    onReorder(singlePlatform, arrayMove([...ids], oldIdx, newIdx));
+  };
+
+  return (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+        {tableBody}
+      </SortableContext>
+    </DndContext>
+  );
+};
+
+const SortableTableRow: React.FC<{
+  readonly id: string;
+  readonly sortable: boolean;
+  readonly checked: boolean;
+  readonly children: React.ReactNode;
+}> = ({ id, sortable, checked, children }) => {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id,
+    disabled: !sortable,
+  });
+  return (
+    <tr
+      ref={setNodeRef}
+      className={`transition-colors hover:bg-[var(--mote-surface-subtle)] ${
+        sortable ? "cursor-grab active:cursor-grabbing" : ""
+      }`}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+        opacity: isDragging ? 0.65 : 1,
+        position: isDragging ? "relative" : undefined,
+        zIndex: isDragging ? 20 : undefined,
+        borderBottom: "1px solid var(--mote-border)",
+        backgroundColor: isDragging
+          ? "var(--mote-surface-subtle)"
+          : checked
+            ? "var(--mote-accent-soft)"
+            : undefined,
+      }}
+      {...(sortable ? attributes : {})}
+      {...(sortable ? listeners : {})}
+    >
+      {children}
+    </tr>
   );
 };

@@ -62,8 +62,14 @@ func TestSafetyDefaultsAndOneTimeMigration(t *testing.T) {
 			AutoRefreshMinutes:   15,
 			RestartOnSwitch:      false,
 			AutoGuard: AutoGuardSettings{
-				Codex:       CodexAutoSwitchConfig{ScopeMode: "all", RestartOnAutoSwitch: false},
-				Antigravity: AntigravityAutoSwitchConfig{ScopeMode: "all", RestartOnAutoSwitch: false},
+				Codex: CodexAutoSwitchConfig{ScopeMode: "all", RestartOnAutoSwitch: false},
+				Antigravity: AntigravityAutoSwitchConfig{
+					ScopeMode:           "all",
+					AutoSwitchEnabled:   true,
+					ClaudeEnabled:       true,
+					GeminiEnabled:       true,
+					RestartOnAutoSwitch: false,
+				},
 			},
 		},
 	}
@@ -74,12 +80,25 @@ func TestSafetyDefaultsAndOneTimeMigration(t *testing.T) {
 	if legacy.Settings.ActiveRefreshMinutes != 5 || legacy.Settings.AutoRefreshMinutes != 30 {
 		t.Fatalf("expected aggressive refresh intervals migrated to 5/30, got %d/%d", legacy.Settings.ActiveRefreshMinutes, legacy.Settings.AutoRefreshMinutes)
 	}
+	if legacy.Settings.AutoGuard.Antigravity.AutoSwitchEnabled ||
+		legacy.Settings.AutoGuard.Antigravity.ClaudeEnabled ||
+		legacy.Settings.AutoGuard.Antigravity.GeminiEnabled {
+		t.Fatalf("expected legacy Antigravity auto-switch/model-family toggles migrated to false, got %+v", legacy.Settings.AutoGuard.Antigravity)
+	}
 
-	// 迁移标记置位后，若用户再次主动关闭 RestartOnSwitch，应尊重用户新选择
+	// 迁移标记置位后，若用户再次主动关闭 RestartOnSwitch 或开启 Antigravity 守护开关，应尊重用户新选择
 	legacy.Settings.RestartOnSwitch = false
+	legacy.Settings.AutoGuard.Antigravity.AutoSwitchEnabled = true
+	legacy.Settings.AutoGuard.Antigravity.ClaudeEnabled = true
+	legacy.Settings.AutoGuard.Antigravity.GeminiEnabled = true
 	normalizeLoadedStateV4(&legacy)
 	if legacy.Settings.RestartOnSwitch {
 		t.Fatalf("expected explicit user override RestartOnSwitch=false preserved after migration")
+	}
+	if !legacy.Settings.AutoGuard.Antigravity.AutoSwitchEnabled ||
+		!legacy.Settings.AutoGuard.Antigravity.ClaudeEnabled ||
+		!legacy.Settings.AutoGuard.Antigravity.GeminiEnabled {
+		t.Fatalf("expected explicit user Antigravity guard overrides preserved after migration, got %+v", legacy.Settings.AutoGuard.Antigravity)
 	}
 }
 

@@ -298,6 +298,77 @@ export class AIHubViewModel {
     this.persistTabFilter(scope);
   }
 
+  public selectConfigPreset(presetId: string): void {
+    const scope = this.state.activePlatform;
+    const cur = this.state.getTabFilterState(scope);
+    if (!presetId) {
+      this.state.setTabFilterState(scope, {
+        activePresetId: "",
+        sortBy: "manual",
+        groupFilters: [],
+        tierFilters: [],
+        healthFilters: [],
+        tagFilters: [],
+      });
+      this.state.setCurrentFirst(true);
+      this.persistTabFilter(scope);
+      return;
+    }
+    const target = (cur.presets ?? []).find((p) => p.id === presetId);
+    if (!target) return;
+    this.state.setTabFilterState(scope, {
+      activePresetId: target.id,
+      sortBy: target.sortBy,
+      groupFilters: [...target.groupFilters],
+      tierFilters: [...target.tierFilters],
+      healthFilters: [...target.healthFilters],
+      tagFilters: [...target.tagFilters],
+    });
+    this.state.setCurrentFirst(target.currentFirst);
+    this.persistTabFilter(scope);
+  }
+
+  public saveConfigPreset(name: string, overwriteId?: string): void {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    const scope = this.state.activePlatform;
+    const cur = this.state.getTabFilterState(scope);
+    const existing = cur.presets ?? [];
+    const snapshot = {
+      sortBy: cur.sortBy,
+      currentFirst: this.state.currentFirst,
+      groupFilters: [...cur.groupFilters],
+      tierFilters: [...cur.tierFilters],
+      healthFilters: [...cur.healthFilters],
+      tagFilters: [...cur.tagFilters],
+    };
+    if (overwriteId && existing.some((p) => p.id === overwriteId)) {
+      const nextPresets = existing.map((p) => (p.id === overwriteId ? { ...p, name: cleanName, ...snapshot } : p));
+      this.state.setTabFilterState(scope, { presets: nextPresets, activePresetId: overwriteId });
+      this.persistTabFilter(scope);
+      showMoteToast(`已保存配置「${cleanName}」`);
+      return;
+    }
+    const newId = `preset_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const nextPresets = [...existing, { id: newId, name: cleanName, ...snapshot }];
+    this.state.setTabFilterState(scope, { presets: nextPresets, activePresetId: newId });
+    this.persistTabFilter(scope);
+    showMoteToast(`已保存新配置「${cleanName}」`);
+  }
+
+  public deleteConfigPreset(presetId: string): void {
+    const scope = this.state.activePlatform;
+    const cur = this.state.getTabFilterState(scope);
+    const existing = cur.presets ?? [];
+    const removed = existing.find((p) => p.id === presetId);
+    if (!removed) return;
+    const nextPresets = existing.filter((p) => p.id !== presetId);
+    const nextActiveId = cur.activePresetId === presetId ? "" : (cur.activePresetId ?? "");
+    this.state.setTabFilterState(scope, { presets: nextPresets, activePresetId: nextActiveId });
+    this.persistTabFilter(scope);
+    showMoteToast(`已删除配置「${removed.name}」`);
+  }
+
   public async load(): Promise<void> {
     this.state.setLoading(true);
     try {
@@ -577,10 +648,38 @@ export class AIHubViewModel {
   }
 
   public async reorderAccounts(platform: AIPlatformId, orderedIds: string[]): Promise<void> {
+    const prev = this.state.snapshot;
+    if (prev) {
+      const reorderList = <T extends { readonly id: string; readonly priority: number }>(items: readonly T[]): T[] => {
+        const byId = new Map(items.map((it) => [it.id, it]));
+        const seen = new Set<string>();
+        const out: T[] = [];
+        for (const id of orderedIds) {
+          const it = byId.get(id);
+          if (it) {
+            out.push({ ...it, priority: out.length });
+            seen.add(id);
+          }
+        }
+        for (const it of items) {
+          if (!seen.has(it.id)) {
+            out.push({ ...it, priority: out.length });
+          }
+        }
+        return out;
+      };
+      this.state.setSnapshot({
+        ...prev,
+        codexAccounts: platform === "codex" ? reorderList(prev.codexAccounts) : prev.codexAccounts,
+        antigravityAccounts: platform === "antigravity" ? reorderList(prev.antigravityAccounts) : prev.antigravityAccounts,
+        workBuddyAccounts: platform === "workbuddy" ? reorderList(prev.workBuddyAccounts) : prev.workBuddyAccounts,
+      });
+    }
     try {
       const snap = (await this.env.backend.call("aihub.reorderAccounts", { platform, orderedIds })) as unknown as AIHubSnapshot;
       this.state.setSnapshot(snap);
     } catch (err) {
+      if (prev) this.state.setSnapshot(prev);
       showMoteToast(err instanceof Error ? err.message : "保存排序失败");
     }
   }

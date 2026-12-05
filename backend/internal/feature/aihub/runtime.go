@@ -289,7 +289,7 @@ func (r *Runtime) loadOrMigrateState() {
 	if raw, ok, err := r.store.GetDocument(context.Background(), aihubNamespace, aihubStateKeyV4); err == nil && ok && strings.TrimSpace(raw) != "" {
 		var loaded persistedHubStateV4
 		if json.Unmarshal([]byte(raw), &loaded) == nil {
-			needSave := !loaded.SwitchRestartMigrated || !loaded.SafetyDefaultsMigrated
+			needSave := !loaded.SwitchRestartMigrated || !loaded.SafetyDefaultsMigrated || !loaded.AntigravityGuardDefaultsMigrated
 			normalizeLoadedStateV4(&loaded)
 			r.state = loaded
 			if needSave {

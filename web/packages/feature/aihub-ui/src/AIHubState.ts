@@ -11,11 +11,22 @@ import type {
 export type AIHubViewMode = "compact" | "list" | "grid";
 export type PlatformSubTab = "accounts" | "instances" | "automation";
 export type AIHubSortBy = "manual" | "quota_desc" | "quota_asc" | "reset_asc" | "recent";
-export type AIHubHealthFilter = "healthy" | "low" | "reauth" | "expiring";
+export type AIHubHealthFilter = "healthy" | "low" | "abnormal" | "reauth" | "expiring";
 export type ImportWizardTab = "file" | "local" | "oauth" | "token";
 export type ExportMode = "encrypted" | "sanitized";
 
 export const AIHubTabScopes: readonly AIPlatformScope[] = ["all", "codex", "antigravity", "workbuddy"];
+
+export interface AIHubConfigPreset {
+  readonly id: string;
+  readonly name: string;
+  readonly sortBy: AIHubSortBy;
+  readonly currentFirst: boolean;
+  readonly groupFilters: readonly string[];
+  readonly tierFilters: readonly string[];
+  readonly healthFilters: readonly AIHubHealthFilter[];
+  readonly tagFilters: readonly string[];
+}
 
 export interface AIHubTabFilterState {
   readonly sortBy: AIHubSortBy;
@@ -24,6 +35,8 @@ export interface AIHubTabFilterState {
   readonly tierFilters: readonly string[];
   readonly healthFilters: readonly AIHubHealthFilter[];
   readonly tagFilters: readonly string[];
+  readonly activePresetId?: string;
+  readonly presets?: readonly AIHubConfigPreset[];
 }
 
 export function createDefaultTabFilterState(): AIHubTabFilterState {
@@ -34,6 +47,8 @@ export function createDefaultTabFilterState(): AIHubTabFilterState {
     tierFilters: [],
     healthFilters: [],
     tagFilters: [],
+    activePresetId: "",
+    presets: [],
   };
 }
 
@@ -75,13 +90,67 @@ function normalizeHealthList(
   const seen = new Set<AIHubHealthFilter>();
   const out: AIHubHealthFilter[] = [];
   for (const h of candidates) {
-    if (h !== "healthy" && h !== "low" && h !== "reauth" && h !== "expiring") continue;
+    if (h !== "healthy" && h !== "low" && h !== "abnormal" && h !== "reauth" && h !== "expiring") continue;
     if (h === "expiring" && scope !== "all" && scope !== "workbuddy") continue;
     if (seen.has(h)) continue;
     seen.add(h);
     out.push(h);
   }
   return out;
+}
+
+function normalizeSortBy(raw: unknown): AIHubSortBy {
+  return raw === "manual" || raw === "quota_desc" || raw === "quota_asc" || raw === "reset_asc" || raw === "recent"
+    ? raw
+    : "manual";
+}
+
+function normalizePresets(scope: AIPlatformScope, raw: unknown): AIHubConfigPreset[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: AIHubConfigPreset[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === "string" ? rec.id.trim() : "";
+    const name = typeof rec.name === "string" ? rec.name.trim() : "";
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name,
+      sortBy: normalizeSortBy(rec.sortBy),
+      currentFirst: typeof rec.currentFirst === "boolean" ? rec.currentFirst : true,
+      groupFilters: normalizeStringList(rec.groupFilters, undefined),
+      tierFilters: normalizeStringList(rec.tierFilters, undefined),
+      healthFilters: normalizeHealthList(scope, rec.healthFilters, undefined),
+      tagFilters: normalizeStringList(rec.tagFilters, undefined),
+    });
+  }
+  return out;
+}
+
+function samePresets(a: readonly AIHubConfigPreset[] | undefined, b: readonly AIHubConfigPreset[] | undefined): boolean {
+  const la = a ?? [];
+  const lb = b ?? [];
+  if (la.length !== lb.length) return false;
+  for (let i = 0; i < la.length; i++) {
+    const x = la[i]!;
+    const y = lb[i]!;
+    if (
+      x.id !== y.id ||
+      x.name !== y.name ||
+      x.sortBy !== y.sortBy ||
+      x.currentFirst !== y.currentFirst ||
+      !sameStringArray(x.groupFilters, y.groupFilters) ||
+      !sameStringArray(x.tierFilters, y.tierFilters) ||
+      !sameStringArray(x.healthFilters, y.healthFilters) ||
+      !sameStringArray(x.tagFilters, y.tagFilters)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
@@ -96,15 +165,10 @@ export function sanitizeTabFilterState(
   scope: AIPlatformScope,
   raw: Record<string, unknown>,
 ): AIHubTabFilterState {
-  const sortRaw = raw.sortBy;
-  const sortBy: AIHubSortBy =
-    sortRaw === "manual" ||
-    sortRaw === "quota_desc" ||
-    sortRaw === "quota_asc" ||
-    sortRaw === "reset_asc" ||
-    sortRaw === "recent"
-      ? sortRaw
-      : "manual";
+  const sortBy = normalizeSortBy(raw.sortBy);
+  const presets = normalizePresets(scope, raw.presets);
+  const rawActiveId = typeof raw.activePresetId === "string" ? raw.activePresetId.trim() : "";
+  const activePresetId = rawActiveId && presets.some((p) => p.id === rawActiveId) ? rawActiveId : "";
 
   return {
     sortBy,
@@ -113,6 +177,8 @@ export function sanitizeTabFilterState(
     tierFilters: normalizeStringList(raw.tierFilters, raw.tierFilter),
     healthFilters: normalizeHealthList(scope, raw.healthFilters, raw.healthFilter),
     tagFilters: normalizeStringList(raw.tagFilters, raw.tagFilter),
+    activePresetId,
+    presets,
   };
 }
 
@@ -123,7 +189,9 @@ export function isDefaultTabFilterState(s: AIHubTabFilterState): boolean {
     s.groupFilters.length === 0 &&
     s.tierFilters.length === 0 &&
     s.healthFilters.length === 0 &&
-    s.tagFilters.length === 0
+    s.tagFilters.length === 0 &&
+    !s.activePresetId &&
+    (s.presets?.length ?? 0) === 0
   );
 }
 
@@ -227,6 +295,14 @@ export class AIHubState extends ObservableStateBase {
 
   public get tagFilters(): readonly string[] {
     return this.activeTabFilter.tagFilters;
+  }
+
+  public get configPresets(): readonly AIHubConfigPreset[] {
+    return this.activeTabFilter.presets ?? [];
+  }
+
+  public get activePresetId(): string {
+    return this.activeTabFilter.activePresetId ?? "";
   }
 
   public getTabFilterState(scope: AIPlatformScope): AIHubTabFilterState {
@@ -352,10 +428,12 @@ export class AIHubState extends ObservableStateBase {
     if (
       prev.sortBy === next.sortBy &&
       prev.searchQuery === next.searchQuery &&
+      (prev.activePresetId ?? "") === (next.activePresetId ?? "") &&
       sameStringArray(prev.groupFilters, next.groupFilters) &&
       sameStringArray(prev.tierFilters, next.tierFilters) &&
       sameStringArray(prev.healthFilters, next.healthFilters) &&
-      sameStringArray(prev.tagFilters, next.tagFilters)
+      sameStringArray(prev.tagFilters, next.tagFilters) &&
+      samePresets(prev.presets, next.presets)
     ) {
       return false;
     }

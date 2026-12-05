@@ -308,8 +308,9 @@ type persistedHubStateV4 struct {
 	Instances           []ManagedInstance            `json:"instances,omitempty"`
 	WakeupTasks            []WakeupTask         `json:"wakeupTasks,omitempty"`
 	WakeupHistory          []WakeupHistoryEntry `json:"wakeupHistory,omitempty"`
-	SwitchRestartMigrated  bool                 `json:"switchRestartMigrated,omitempty"`
-	SafetyDefaultsMigrated bool                 `json:"safetyDefaultsMigrated,omitempty"`
+	SwitchRestartMigrated            bool                 `json:"switchRestartMigrated,omitempty"`
+	SafetyDefaultsMigrated           bool                 `json:"safetyDefaultsMigrated,omitempty"`
+	AntigravityGuardDefaultsMigrated bool                 `json:"antigravityGuardDefaultsMigrated,omitempty"`
 }
 
 type wbCheckinSchedule struct {
@@ -356,8 +357,9 @@ func defaultStateV4() persistedHubStateV4 {
 		Instances:              make([]ManagedInstance, 0),
 		WakeupTasks:            make([]WakeupTask, 0),
 		WakeupHistory:          make([]WakeupHistoryEntry, 0),
-		SwitchRestartMigrated:  true,
-		SafetyDefaultsMigrated: true,
+		SwitchRestartMigrated:            true,
+		SafetyDefaultsMigrated:           true,
+		AntigravityGuardDefaultsMigrated: true,
 	}
 }
 
@@ -439,6 +441,12 @@ func normalizeLoadedStateV4(s *persistedHubStateV4) {
 			s.Settings.AutoRefreshMinutes = 30
 		}
 		s.SafetyDefaultsMigrated = true
+	}
+	if !s.AntigravityGuardDefaultsMigrated {
+		s.Settings.AutoGuard.Antigravity.AutoSwitchEnabled = false
+		s.Settings.AutoGuard.Antigravity.ClaudeEnabled = false
+		s.Settings.AutoGuard.Antigravity.GeminiEnabled = false
+		s.AntigravityGuardDefaultsMigrated = true
 	}
 }
 

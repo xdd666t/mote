@@ -1,10 +1,10 @@
 import { ObservableStateBase, type LocalFileRef } from "@mote/core-foundation";
 import { MainRouteIds, type FileRelayPayload, type MainRouteId } from "@mote/core-navigation";
-import type { EngineHubSnapshot, JobRecord, QuotaSummary } from "@mote/domain";
+import type { JobRecord } from "@mote/domain";
 
 export class ShellState extends ObservableStateBase {
-  public activeRoute: MainRouteId = MainRouteIds.hub;
-  public visitedRoutes: Set<MainRouteId> = new Set([MainRouteIds.hub]);
+  public activeRoute: MainRouteId = MainRouteIds.aihub;
+  public visitedRoutes: Set<MainRouteId> = new Set([MainRouteIds.aihub]);
   public sidebarCollapsed = true;
   public commandPaletteOpen = false;
   public jobDrawerOpen = false;
@@ -19,8 +19,6 @@ export class ShellState extends ObservableStateBase {
 
   public jobs: JobRecord[] = [];
   public activeJobCount = 0;
-  public enginesSnapshot: EngineHubSnapshot | null = null;
-  public quotaSummary: QuotaSummary | null = null;
   public appVersion = "0.1.0";
   public platformKey = "windows/amd64";
 
@@ -137,16 +135,6 @@ export class ShellState extends ObservableStateBase {
       this.jobs = [job, ...this.jobs].slice(0, 100);
     }
     this.activeJobCount = activeCount;
-    this.notify();
-  }
-
-  public setEnginesSnapshot(snap: EngineHubSnapshot): void {
-    this.enginesSnapshot = snap;
-    this.notify();
-  }
-
-  public setQuotaSummary(summary: QuotaSummary): void {
-    this.quotaSummary = summary;
     this.notify();
   }
 

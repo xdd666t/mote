@@ -3,15 +3,15 @@ import { FolderInput, Globe, Upload } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
 import { DefaultAutoGuardSettings, type AIHubSettings, type AIPlatformId } from "@mote/domain";
-import { MoteButton, MoteConfirmDialog } from "@mote/core-design-system";
+import { MoteButton, MoteConfirmDialog, showMoteToast } from "@mote/core-design-system";
 import {
+  collectScopedCategoryCounts,
   collectScopedTags,
-  collectScopedTiers,
   filterAndSortAntigravity,
   filterAndSortCodex,
   filterAndSortWorkBuddy,
+  mergeVisibleReorder,
 } from "./accountFilters";
-import { AccountFilterBar } from "./AccountFilterBar";
 import { AccountGridSection } from "./AccountGridSection";
 import { AIHubToolbar } from "./AIHubToolbar";
 import { AIHubViewModel } from "./AIHubViewModel";
@@ -127,9 +127,9 @@ export const AIHubPage: React.FC = () => {
     [state.activePlatform, snap?.codexAccounts, snap?.antigravityAccounts, snap?.workBuddyAccounts],
   );
 
-  const scopedTiers = useMemo(
+  const categoryCounts = useMemo(
     () =>
-      collectScopedTiers(
+      collectScopedCategoryCounts(
         state.activePlatform,
         snap?.codexAccounts ?? [],
         snap?.antigravityAccounts ?? [],
@@ -137,6 +137,7 @@ export const AIHubPage: React.FC = () => {
       ),
     [state.activePlatform, snap?.codexAccounts, snap?.antigravityAccounts, snap?.workBuddyAccounts],
   );
+  const scopedTiers = useMemo(() => Object.keys(categoryCounts.tierCounts), [categoryCounts.tierCounts]);
 
   const visibleCount = filteredCodex.length + filteredAG.length + filteredWB.length;
   const scopedTotalCount =
@@ -160,9 +161,29 @@ export const AIHubPage: React.FC = () => {
   const canDragSort =
     singlePlatform !== null &&
     state.platformSubTab === "accounts" &&
-    !hasActiveFilter &&
     state.sortBy === "manual" &&
-    state.viewMode === "grid";
+    visibleCount > 1;
+
+  const handleReorder = (platform: AIPlatformId, reorderedVisibleIds: string[]) => {
+    if (!snap) return;
+    const allSortedIds = (
+      platform === "codex"
+        ? snap.codexAccounts
+        : platform === "antigravity"
+          ? snap.antigravityAccounts
+          : snap.workBuddyAccounts
+    )
+      .slice()
+      .sort((a, b) => a.priority - b.priority)
+      .map((a) => a.id);
+
+    const activeId = activeIds[platform];
+    if (state.currentFirst && activeId && reorderedVisibleIds.includes(activeId) && reorderedVisibleIds[0] !== activeId) {
+      vm.state.setCurrentFirst(false);
+      showMoteToast("已取消当前号置顶以应用手动排序");
+    }
+    void vm.reorderAccounts(platform, mergeVisibleReorder(allSortedIds, reorderedVisibleIds));
+  };
 
   const unifiedRows = useMemo(
     () => buildUnifiedTableRows(filteredCodex, filteredAG, filteredWB, activeIds, privacy, groupNameById, nowMs),
@@ -245,13 +266,15 @@ export const AIHubPage: React.FC = () => {
     }
   };
 
-  const showFilterBar =
+  const showFilterPopover =
     Boolean(snap) &&
-    (singlePlatform !== null || (state.activePlatform === "all" && Boolean(state.searchQuery.trim())));
+    (singlePlatform !== null || (state.activePlatform === "all" && Boolean(state.searchQuery.trim()))) &&
+    state.platformSubTab === "accounts" &&
+    (scopedTotalCount > 0 || hasActiveFilter);
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden" data-testid="aihub-page">
-      {/* 固定顶部区：工具栏 + 单行整合状态筛选条 + 批量操作条 */}
+      {/* 固定顶部区：单行融合顶栏 + 批量操作条 */}
       <div className="flex shrink-0 flex-col gap-2.5 px-4 pt-3.5 pb-2">
         <AIHubToolbar
           activePlatform={state.activePlatform}
@@ -262,6 +285,56 @@ export const AIHubPage: React.FC = () => {
           searchQuery={state.searchQuery}
           summary={snap?.summary}
           floatingCardVisible={state.floatingCardState.visible}
+          subTabContext={
+            snap && singlePlatform
+              ? {
+                  activeSubTab: state.platformSubTab,
+                  accountsCount: scopedTotalCount,
+                  instancesCount: scopedInstancesCount,
+                  wakeupCount: scopedWakeupCount,
+                  onChangeSubTab: (tab) => vm.state.setPlatformSubTab(tab),
+                }
+              : undefined
+          }
+          workBuddyCheckin={
+            snap && singlePlatform === "workbuddy" && snap.summary.workBuddyCount > 0
+              ? {
+                  busy: state.batchBusy,
+                  onCheckinAll: () => void vm.performWorkBuddyCheckinAll(),
+                }
+              : undefined
+          }
+          filterConfig={{
+            visible: showFilterPopover,
+            groups,
+            allTags: scopedTags,
+            availableTiers: scopedTiers,
+            tierCounts: categoryCounts.tierCounts,
+            groupCounts: categoryCounts.groupCounts,
+            groupFilters: state.groupFilters,
+            tierFilters: state.tierFilters,
+            healthFilters: state.healthFilters,
+            tagFilters: state.tagFilters,
+            sortBy: state.sortBy,
+            currentFirst: state.currentFirst,
+            presets: state.configPresets,
+            activePresetId: state.activePresetId,
+            onToggleGroup: (gid) => vm.toggleGroupFilter(gid),
+            onToggleTier: (t) => vm.toggleTierFilter(t),
+            onToggleHealth: (h) => vm.toggleHealthFilter(h),
+            onToggleTag: (t) => vm.toggleTagFilter(t),
+            onClearGroups: () => vm.setGroupFilters([]),
+            onClearTiers: () => vm.setTierFilters([]),
+            onClearHealth: () => vm.setHealthFilters([]),
+            onClearTags: () => vm.setTagFilters([]),
+            onSortChange: (s) => vm.setSortBy(s),
+            onToggleCurrentFirst: () => vm.state.setCurrentFirst(!state.currentFirst),
+            onSelectPreset: (pid) => vm.selectConfigPreset(pid),
+            onSavePreset: (name, overwriteId) => vm.saveConfigPreset(name, overwriteId),
+            onDeletePreset: (pid) => vm.deleteConfigPreset(pid),
+            onResetFilters: () => vm.resetFilters(),
+            onOpenGroupManager: () => vm.state.setGroupManagerOpen(true),
+          }}
           onSelectPlatform={(p) => vm.setActivePlatform(p)}
           onSearchChange={(q) => vm.setSearchQuery(q)}
           onToggleViewMode={() => vm.cycleViewMode()}
@@ -279,56 +352,6 @@ export const AIHubPage: React.FC = () => {
           onRestartClient={singlePlatform ? () => void vm.restartClient(singlePlatform) : undefined}
           onOpenSettings={() => vm.state.setSettingsDialogOpen(true)}
         />
-
-        {showFilterBar && (
-          <AccountFilterBar
-            activePlatform={state.activePlatform}
-            groups={groups}
-            allTags={scopedTags}
-            availableTiers={scopedTiers}
-            groupFilters={state.groupFilters}
-            tierFilters={state.tierFilters}
-            healthFilters={state.healthFilters}
-            tagFilters={state.tagFilters}
-            sortBy={state.sortBy}
-            currentFirst={state.currentFirst}
-            showFilters={state.platformSubTab === "accounts" && (scopedTotalCount > 0 || hasActiveFilter)}
-            subTabContext={
-              singlePlatform
-                ? {
-                    activeSubTab: state.platformSubTab,
-                    accountsCount: scopedTotalCount,
-                    instancesCount: scopedInstancesCount,
-                    wakeupCount: scopedWakeupCount,
-                    onChangeSubTab: (tab) => vm.state.setPlatformSubTab(tab),
-                  }
-                : undefined
-            }
-            clientContext={
-              snap && singlePlatform && focusedClient
-                ? {
-                    platform: singlePlatform,
-                    client: focusedClient,
-                    privacyMode: privacy,
-                    reconciling: state.reconciling,
-                    batchBusy: state.batchBusy,
-                    wbCount: snap.summary.workBuddyCount,
-                    onReconcile: () => void vm.reconcileLocal(),
-                    onRestartClient: (t) => void vm.restartClient(singlePlatform, t),
-                    onCheckinAllWorkBuddy: () => void vm.performWorkBuddyCheckinAll(),
-                  }
-                : undefined
-            }
-            onToggleGroup={(gid) => vm.toggleGroupFilter(gid)}
-            onToggleTier={(t) => vm.toggleTierFilter(t)}
-            onToggleHealth={(h) => vm.toggleHealthFilter(h)}
-            onToggleTag={(t) => vm.toggleTagFilter(t)}
-            onSortChange={(s) => vm.setSortBy(s)}
-            onToggleCurrentFirst={() => vm.state.setCurrentFirst(!state.currentFirst)}
-            onResetFilters={() => vm.resetFilters()}
-            onOpenGroupManager={() => vm.state.setGroupManagerOpen(true)}
-          />
-        )}
 
         {state.platformSubTab === "accounts" && (
           <BatchActionBar
@@ -468,11 +491,14 @@ export const AIHubPage: React.FC = () => {
           </div>
         ) : state.viewMode === "list" ? (
           <CompactAccountTable
+            singlePlatform={singlePlatform}
+            canDragSort={canDragSort}
             rows={unifiedRows}
             selectedKeys={state.selectedKeys}
             busyRefreshKey={state.busyRefreshKey}
             busySwitchKey={state.busySwitchKey}
             busyCheckinId={state.busyCheckinId}
+            onReorder={handleReorder}
             onToggleSelect={(p, id) => vm.state.toggleSelect(p, id)}
             onToggleSelectAll={() =>
               state.selectedKeys.size === visibleKeys.length ? vm.state.clearSelection() : vm.state.selectMany(visibleKeys)
@@ -489,6 +515,7 @@ export const AIHubPage: React.FC = () => {
         ) : state.viewMode === "compact" ? (
           <CompactAccountGrid
             singlePlatform={singlePlatform}
+            canDragSort={canDragSort}
             codexAccounts={filteredCodex}
             antigravityAccounts={filteredAG}
             workBuddyAccounts={filteredWB}
@@ -499,6 +526,7 @@ export const AIHubPage: React.FC = () => {
             busyCheckinId={state.busyCheckinId}
             privacyMode={privacy}
             nowMs={nowMs}
+            onReorder={handleReorder}
             onToggleSelect={(p, id) => vm.state.toggleSelect(p, id)}
             onCopyIdentity={(id) => void vm.copyText(id, "账号标识")}
             onOpenDetail={(p, id) => vm.state.setDetailTarget({ platform: p, id })}
@@ -523,7 +551,7 @@ export const AIHubPage: React.FC = () => {
             privacyMode={privacy}
             restartOnSwitch={settings.restartOnSwitch}
             nowMs={nowMs}
-            onReorder={(p, ids) => void vm.reorderAccounts(p, ids)}
+            onReorder={handleReorder}
             onToggleSelect={(p, id) => vm.state.toggleSelect(p, id)}
             onCopyIdentity={(id) => void vm.copyText(id, "账号标识")}
             onOpenDetail={(p, id) => vm.state.setDetailTarget({ platform: p, id, section: "all" })}

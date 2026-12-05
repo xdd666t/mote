@@ -3,7 +3,7 @@ import type { LocalFileRef } from "@mote/core-foundation";
 import { MainRouteIds, MoteRoutes, type FileRelayPayload, type MainRouteId } from "@mote/core-navigation";
 import { OperationTraceKeys } from "@mote/core-persistence";
 import { showMoteToast } from "@mote/core-design-system";
-import type { AIHubSnapshot, EngineHubSnapshot, JobRecord } from "@mote/domain";
+import type { JobRecord } from "@mote/domain";
 import { ShellState } from "./ShellState";
 
 export class ShellViewModel {
@@ -47,17 +47,6 @@ export class ShellViewModel {
         const data = payload as { jobs?: JobRecord[]; activeCount?: number };
         this.state.setJobs(data.jobs ?? [], data.activeCount ?? 0);
       }),
-      this.env.backend.subscribe("engines.updated", (payload) => {
-        if (payload && typeof payload === "object") {
-          this.state.setEnginesSnapshot(payload as unknown as EngineHubSnapshot);
-        }
-      }),
-      this.env.backend.subscribe("aihub.updated", (payload) => {
-        const snap = payload as unknown as AIHubSnapshot;
-        if (snap?.summary) {
-          this.state.setQuotaSummary(snap.summary);
-        }
-      }),
     );
   }
 
@@ -65,11 +54,9 @@ export class ShellViewModel {
     await this.env.traceManager.hydrateFromBackend();
     this.hydrateLocalTrace();
 
-    const [hostRes, jobsRes, enginesRes, aiRes] = await Promise.allSettled([
+    const [hostRes, jobsRes] = await Promise.allSettled([
       this.env.backend.call("host.windowStatus", {}),
       this.env.backend.call("jobs.snapshot", {}),
-      this.env.backend.call("engines.snapshot", {}),
-      this.env.backend.call("aihub.snapshot", {}),
     ]);
     if (hostRes.status === "fulfilled" && hostRes.value) {
       if (hostRes.value.httpBaseUrl) {
@@ -79,15 +66,6 @@ export class ShellViewModel {
     }
     if (jobsRes.status === "fulfilled" && jobsRes.value) {
       this.state.setJobs((jobsRes.value.jobs as JobRecord[]) ?? [], jobsRes.value.activeCount ?? 0);
-    }
-    if (enginesRes.status === "fulfilled" && enginesRes.value) {
-      this.state.setEnginesSnapshot(enginesRes.value as unknown as EngineHubSnapshot);
-    }
-    if (aiRes.status === "fulfilled" && aiRes.value) {
-      const snap = aiRes.value as unknown as AIHubSnapshot;
-      if (snap.summary) {
-        this.state.setQuotaSummary(snap.summary);
-      }
     }
   }
 

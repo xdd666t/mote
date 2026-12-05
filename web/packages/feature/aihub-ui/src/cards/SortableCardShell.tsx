@@ -30,10 +30,11 @@ export const SortableCardShell: React.FC<{
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
-    opacity: isDragging ? 0.55 : 1,
+    opacity: isDragging ? 0.65 : 1,
+    zIndex: isDragging ? 30 : undefined,
     backgroundColor: "var(--mote-surface)",
     border: borderColor,
-    boxShadow,
+    boxShadow: isDragging ? "var(--mote-shadow-float)" : boxShadow,
   };
 
   return (

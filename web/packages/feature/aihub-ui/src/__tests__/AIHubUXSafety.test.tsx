@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DefaultAutoGuardSettings, type AIHubSettings, type AIHubSnapshot, type AntigravityAccountRecord } from "@mote/domain";
-import { AccountFilterBar } from "../AccountFilterBar";
+import { AccountFilterPopover } from "../AccountFilterPopover";
 import { createDefaultTabFilterState } from "../AIHubState";
 import { DashboardOverviewSection } from "../DashboardOverviewSection";
 import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
@@ -64,47 +64,108 @@ describe("AIHub UX & safety upgrades", () => {
     });
   });
 
-  it("supports multi-select filter popover, 1-2 inline summary chips + overflow, and sort-menu pin toggle", () => {
+  it("supports unified config popover with presets, All chips, abnormal filter, sort/pin, tier/group counts, and no Done button", () => {
     const onToggleTier = vi.fn();
     const onToggleHealth = vi.fn();
+    const onClearHealth = vi.fn();
+    const onSortChange = vi.fn();
     const onToggleCurrentFirst = vi.fn();
+    const onSelectPreset = vi.fn();
+    const onSavePreset = vi.fn();
+    const onDeletePreset = vi.fn();
     render(
-      <AccountFilterBar
+      <AccountFilterPopover
         activePlatform="antigravity"
-        groups={[{ id: "g1", platform: "antigravity", name: "个人", order: 0, createdAt: 1 }]}
+        groups={[
+          { id: "g1", platform: "antigravity", name: "个人", order: 0, createdAt: 1 },
+          { id: "g2", platform: "antigravity", name: "公司", order: 1, createdAt: 2 },
+        ]}
         allTags={["付费", "主力"]}
+        tierCounts={{ ULTRA: 2, ULTRA_LITE: 1, PRO: 3 }}
+        groupCounts={{ g1: 4, g2: 0, __ungrouped__: 2 }}
         groupFilters={["g1"]}
         tierFilters={["ULTRA", "PRO"]}
         healthFilters={["healthy"]}
         tagFilters={[]}
         sortBy="manual"
         currentFirst={true}
+        presets={[
+          {
+            id: "p1",
+            name: "主力付费",
+            sortBy: "quota_desc",
+            currentFirst: true,
+            groupFilters: ["g1"],
+            tierFilters: ["ULTRA"],
+            healthFilters: ["healthy"],
+            tagFilters: [],
+          },
+        ]}
+        activePresetId="p1"
         onToggleGroup={vi.fn()}
         onToggleTier={onToggleTier}
         onToggleHealth={onToggleHealth}
         onToggleTag={vi.fn()}
-        onSortChange={vi.fn()}
+        onClearHealth={onClearHealth}
+        onSortChange={onSortChange}
         onToggleCurrentFirst={onToggleCurrentFirst}
+        onSelectPreset={onSelectPreset}
+        onSavePreset={onSavePreset}
+        onDeletePreset={onDeletePreset}
         onResetFilters={vi.fn()}
         onOpenGroupManager={vi.fn()}
       />,
     );
 
-    // 4 个已选条件 -> 平铺 2 个摘要标签 + "+2" 折叠标签
-    expect(screen.getByTestId("active-filter-chip-h:healthy")).toBeTruthy();
-    expect(screen.getByTestId("active-filter-chip-t:ULTRA")).toBeTruthy();
-    expect(screen.getByTestId("active-filter-overflow").textContent).toBe("+2");
+    // 不再平铺已选摘要标签和 +N 折叠标签，按钮改名为「配置」并展示计数徽章
+    expect(screen.queryByTestId("active-filter-chip-h:healthy")).toBeNull();
+    expect(screen.queryByTestId("active-filter-chip-t:ULTRA")).toBeNull();
+    expect(screen.queryByTestId("active-filter-overflow")).toBeNull();
+    const trigger = screen.getByTestId("filter-popover-trigger");
+    expect(trigger.textContent).toContain("配置");
+    expect(trigger.textContent).toContain("4");
 
-    // 展开筛选面板，支持点击 ULTRA LITE 等多选芯片
-    fireEvent.click(screen.getByTestId("filter-popover-trigger"));
+    // 展开配置面板，验证配置方案 Tab、显式保存、全部标签、异常选项、无完成按钮
+    fireEvent.click(trigger);
     const panel = screen.getByTestId("filter-popover-panel");
+    expect(within(panel).queryByText("完成")).toBeNull();
+    expect(within(panel).getByTestId("config-preset-dirty-p1")).toBeTruthy();
+    fireEvent.click(within(panel).getByTestId("config-preset-save-current"));
+    expect(onSavePreset).toHaveBeenCalledWith("主力付费", "p1");
+
+    // 另存新方案
+    fireEvent.click(within(panel).getByTestId("config-preset-new-trigger"));
+    fireEvent.change(within(panel).getByTestId("config-preset-name-input"), { target: { value: "异常排查" } });
+    fireEvent.click(within(panel).getByTestId("config-preset-save-confirm"));
+    expect(onSavePreset).toHaveBeenCalledWith("异常排查");
+
+    // 四个维度均带「全部」标签，未筛选维度默认选中「全部」
+    expect(within(panel).getByTestId("filter-health-all").getAttribute("aria-pressed")).toBe("false");
+    expect(within(panel).getByTestId("filter-tag-all").getAttribute("aria-pressed")).toBe("true");
+    expect(within(panel).getByTestId("filter-tier-all-count").textContent).toBe("6");
+    expect(within(panel).getByTestId("filter-group-all-count").textContent).toBe("6");
+    fireEvent.click(within(panel).getByTestId("filter-health-all"));
+    expect(onClearHealth).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(panel).getByTestId("filter-health-abnormal"));
+    expect(onToggleHealth).toHaveBeenCalledWith("abnormal");
+
+    fireEvent.click(within(panel).getByTestId("sort-option-quota_desc"));
+    expect(onSortChange).toHaveBeenCalledWith("quota_desc");
+    fireEvent.click(within(panel).getByTestId("filter-current-first"));
+    expect(onToggleCurrentFirst).toHaveBeenCalled();
+
+    expect(within(panel).getByTestId("filter-tier-ULTRA-count").textContent).toBe("2");
+    expect(within(panel).getByTestId("filter-tier-ULTRA_LITE-count").textContent).toBe("1");
+    expect(within(panel).getByTestId("filter-tier-PRO-count").textContent).toBe("3");
+    expect(within(panel).getByTestId("filter-tier-FREE-count").textContent).toBe("0");
+    expect(within(panel).getByTestId("filter-group-g1-count").textContent).toBe("4");
+    expect(within(panel).getByTestId("filter-group-g2-count").textContent).toBe("0");
+    expect(within(panel).getByTestId("filter-group-__ungrouped__-count").textContent).toBe("2");
+    expect(within(panel).queryByTestId("filter-health-healthy-count")).toBeNull();
+    expect(within(panel).queryByTestId("filter-tag-付费-count")).toBeNull();
+
     fireEvent.click(within(panel).getByTestId("filter-tier-ULTRA_LITE"));
     expect(onToggleTier).toHaveBeenCalledWith("ULTRA_LITE");
-
-    // 展开排序菜单，当前账号置顶收纳在内
-    fireEvent.click(screen.getByTestId("filter-sort-trigger"));
-    fireEvent.click(screen.getByTestId("filter-current-first"));
-    expect(onToggleCurrentFirst).toHaveBeenCalled();
   });
 
   it("scopes DashboardOverviewSection recommendations by each tab's active filter and omits count badges", () => {

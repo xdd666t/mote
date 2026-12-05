@@ -1,4 +1,7 @@
 import React from "react";
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import {
   AlertTriangle,
   CalendarCheck2,
@@ -44,6 +47,7 @@ interface CompactItem {
 
 export interface CompactAccountGridProps {
   readonly singlePlatform: AIPlatformId | null;
+  readonly canDragSort?: boolean;
   readonly codexAccounts: readonly CodexAccountRecord[];
   readonly antigravityAccounts: readonly AntigravityAccountRecord[];
   readonly workBuddyAccounts: readonly WorkBuddyAccountRecord[];
@@ -54,6 +58,7 @@ export interface CompactAccountGridProps {
   readonly busyCheckinId: string | null;
   readonly privacyMode: boolean;
   readonly nowMs: number;
+  readonly onReorder?: (platform: AIPlatformId, orderedIds: string[]) => void;
   readonly onToggleSelect: (platform: AIPlatformId, id: string) => void;
   readonly onCopyIdentity: (identity: string) => void;
   readonly onOpenDetail: (platform: AIPlatformId, id: string) => void;
@@ -65,6 +70,7 @@ export interface CompactAccountGridProps {
 
 export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
   singlePlatform,
+  canDragSort = false,
   codexAccounts,
   antigravityAccounts,
   workBuddyAccounts,
@@ -75,6 +81,7 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
   busyCheckinId,
   privacyMode,
   nowMs,
+  onReorder,
   onToggleSelect,
   onCopyIdentity,
   onOpenDetail,
@@ -151,7 +158,10 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
     });
   }
 
-  return (
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const sortableEnabled = Boolean(canDragSort && singlePlatform && onReorder);
+
+  const gridBody = (
     <div
       data-testid="aihub-compact-grid"
       className="grid gap-2"
@@ -166,19 +176,13 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
         const checkingIn = item.platform === "workbuddy" && busyCheckinId === item.id;
 
         return (
-          <div
+          <SortableCompactCard
             key={key}
-            data-testid={`compact-card-${item.platform}-${item.id}`}
-            className="flex flex-col justify-between gap-2 rounded-[11px] p-2.5 transition-colors"
-            style={{
-              backgroundColor: "var(--mote-surface)",
-              border: item.isActive
-                ? "1.5px solid var(--mote-accent)"
-                : checked
-                  ? "1.5px solid var(--mote-accent-ring, var(--mote-accent))"
-                  : "1px solid var(--mote-border)",
-              boxShadow: item.isActive ? "0 0 0 2px var(--mote-accent-soft)" : "var(--mote-shadow-card)",
-            }}
+            id={item.id}
+            sortable={sortableEnabled}
+            testId={`compact-card-${item.platform}-${item.id}`}
+            isActive={item.isActive}
+            checked={checked}
           >
             {/* 头部：勾选 + 标识 + 等级 */}
             <div className="flex items-center justify-between gap-1.5">
@@ -349,9 +353,75 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                 </MoteIconButton>
               </div>
             </div>
-          </div>
+          </SortableCompactCard>
         );
       })}
+    </div>
+  );
+
+  if (!sortableEnabled || !singlePlatform || !onReorder) {
+    return gridBody;
+  }
+
+  const ids = items.map((i) => i.id);
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIdx = ids.indexOf(String(active.id));
+    const newIdx = ids.indexOf(String(over.id));
+    if (oldIdx < 0 || newIdx < 0) return;
+    onReorder(singlePlatform, arrayMove([...ids], oldIdx, newIdx));
+  };
+
+  return (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+      <SortableContext items={ids} strategy={rectSortingStrategy}>
+        {gridBody}
+      </SortableContext>
+    </DndContext>
+  );
+};
+
+const SortableCompactCard: React.FC<{
+  readonly id: string;
+  readonly sortable: boolean;
+  readonly testId: string;
+  readonly isActive: boolean;
+  readonly checked: boolean;
+  readonly children: React.ReactNode;
+}> = ({ id, sortable, testId, isActive, checked, children }) => {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id,
+    disabled: !sortable,
+  });
+  return (
+    <div
+      ref={setNodeRef}
+      data-testid={testId}
+      className={`flex flex-col justify-between gap-2 rounded-[11px] p-2.5 transition-colors ${
+        sortable ? "cursor-grab active:cursor-grabbing" : ""
+      }`}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+        opacity: isDragging ? 0.65 : 1,
+        zIndex: isDragging ? 30 : undefined,
+        backgroundColor: "var(--mote-surface)",
+        border: isActive
+          ? "1.5px solid var(--mote-accent)"
+          : checked
+            ? "1.5px solid var(--mote-accent-ring, var(--mote-accent))"
+            : "1px solid var(--mote-border)",
+        boxShadow: isDragging
+          ? "var(--mote-shadow-float)"
+          : isActive
+            ? "0 0 0 2px var(--mote-accent-soft)"
+            : "var(--mote-shadow-card)",
+      }}
+      {...(sortable ? attributes : {})}
+      {...(sortable ? listeners : {})}
+    >
+      {children}
     </div>
   );
 };

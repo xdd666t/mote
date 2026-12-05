@@ -348,13 +348,13 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
               />
               <ToggleRow
                 title="监测 Claude 模型族"
-                desc="低于下方阈值时触发预警或自动切换"
+                desc="默认关闭；低于下方阈值时触发预警或自动切换"
                 checked={guard.antigravity.claudeEnabled}
                 onChange={(v) => updateGuardImmediate((g) => ({ ...g, antigravity: { ...g.antigravity, claudeEnabled: v } }))}
               />
               <ToggleRow
                 title="监测 Gemini 模型族"
-                desc="低于下方阈值时触发预警或自动切换"
+                desc="默认关闭；低于下方阈值时触发预警或自动切换"
                 checked={guard.antigravity.geminiEnabled}
                 onChange={(v) => updateGuardImmediate((g) => ({ ...g, antigravity: { ...g.antigravity, geminiEnabled: v } }))}
               />

@@ -80,12 +80,14 @@ export function filterAndSortCodex(
     if (!matchTiers(tier, c.tierFilters)) return false;
     if (c.healthFilters.length > 0) {
       const needsReauth = a.requiresReauth || Boolean(a.disabled) || Boolean(a.deviceRestricted);
+      const abnormal = needsReauth || Boolean(a.quotaError?.trim());
       const score = codexQuotaScore(a, c.nowMs ?? 0);
       const low = score >= 0 && score <= 20;
       const matched = c.healthFilters.some((h) => {
         if (h === "reauth") return needsReauth;
+        if (h === "abnormal") return abnormal;
         if (h === "low") return low;
-        if (h === "healthy") return !needsReauth && !low;
+        if (h === "healthy") return !abnormal;
         return false;
       });
       if (!matched) return false;
@@ -132,12 +134,19 @@ export function filterAndSortAntigravity(
     if (!matchTiers(tier, c.tierFilters)) return false;
     if (c.healthFilters.length > 0) {
       const needsReauth = a.requiresReauth || Boolean(a.disabled) || Boolean(a.quota?.isForbidden) || Boolean(a.pendingOAuth);
+      const abnormal =
+        needsReauth ||
+        Boolean(a.quotaError?.trim()) ||
+        Boolean(a.errorReason?.trim()) ||
+        Boolean(a.validationUrl?.trim()) ||
+        Boolean(a.quotaErrorCode && a.quotaErrorCode >= 400);
       const score = antigravityQuotaScore(a, c.nowMs ?? 0);
       const low = score >= 0 && score <= 20;
       const matched = c.healthFilters.some((h) => {
         if (h === "reauth") return needsReauth;
+        if (h === "abnormal") return abnormal;
         if (h === "low") return low;
-        if (h === "healthy") return !needsReauth && !low;
+        if (h === "healthy") return !abnormal;
         return false;
       });
       if (!matched) return false;
@@ -180,13 +189,15 @@ export function filterAndSortWorkBuddy(
     if (!matchTiers(tier, c.tierFilters)) return false;
     if (c.healthFilters.length > 0) {
       const needsReauth = a.requiresReauth;
+      const abnormal = needsReauth || Boolean(a.quotaError?.trim());
       const expiring = (a.quota?.expiring24h ?? 0) > 0;
       const low = Boolean(a.quota && !a.quota.unlimited && (!a.quota.dosageNormal || (a.quota.hasTotalLeft && a.quota.totalLeft <= 10)));
       const matched = c.healthFilters.some((h) => {
         if (h === "reauth") return needsReauth;
+        if (h === "abnormal") return abnormal;
         if (h === "low") return low;
         if (h === "expiring") return expiring;
-        if (h === "healthy") return !needsReauth && !low;
+        if (h === "healthy") return !abnormal;
         return false;
       });
       if (!matched) return false;
@@ -253,27 +264,71 @@ export function collectScopedTags(
   return collectAllTags(codex, ag, wb);
 }
 
+export interface ScopedCategoryCounts {
+  readonly tierCounts: Readonly<Record<string, number>>;
+  readonly groupCounts: Readonly<Record<string, number>>;
+}
+
+export function collectScopedCategoryCounts(
+  scope: AIPlatformScope,
+  codex: readonly CodexAccountRecord[],
+  ag: readonly AntigravityAccountRecord[],
+  wb: readonly WorkBuddyAccountRecord[],
+): ScopedCategoryCounts {
+  const tierCounts: Record<string, number> = {};
+  const groupCounts: Record<string, number> = {};
+  const bump = (tier: string, groupId: string | undefined) => {
+    tierCounts[tier] = (tierCounts[tier] ?? 0) + 1;
+    const gKey = groupId || "__ungrouped__";
+    groupCounts[gKey] = (groupCounts[gKey] ?? 0) + 1;
+  };
+  if (scope === "all" || scope === "codex") {
+    for (const a of codex) {
+      bump(normalizeTier(a.authMode === "apikey" ? "API_KEY" : a.planType || "FREE"), a.groupId);
+    }
+  }
+  if (scope === "all" || scope === "antigravity") {
+    for (const a of ag) {
+      bump(normalizeTier(a.quota?.subscriptionTier || "FREE"), a.groupId);
+    }
+  }
+  if (scope === "all" || scope === "workbuddy") {
+    for (const a of wb) {
+      bump(normalizeTier(a.quota?.planBadge || a.planType || "FREE"), a.groupId);
+    }
+  }
+  return { tierCounts, groupCounts };
+}
+
+export function mergeVisibleReorder(
+  allOrderedIds: readonly string[],
+  reorderedVisibleIds: readonly string[],
+): string[] {
+  if (reorderedVisibleIds.length === 0) return [...allOrderedIds];
+  const visibleSet = new Set(reorderedVisibleIds);
+  const out: string[] = [];
+  let cursor = 0;
+  for (const id of allOrderedIds) {
+    if (visibleSet.has(id) && cursor < reorderedVisibleIds.length) {
+      out.push(reorderedVisibleIds[cursor]!);
+      cursor += 1;
+    } else {
+      out.push(id);
+    }
+  }
+  while (cursor < reorderedVisibleIds.length) {
+    const id = reorderedVisibleIds[cursor]!;
+    if (!out.includes(id)) out.push(id);
+    cursor += 1;
+  }
+  return out;
+}
+
 export function collectScopedTiers(
   scope: AIPlatformScope,
   codex: readonly CodexAccountRecord[],
   ag: readonly AntigravityAccountRecord[],
   wb: readonly WorkBuddyAccountRecord[],
 ): string[] {
-  const set = new Set<string>();
-  if (scope === "all" || scope === "codex") {
-    for (const a of codex) {
-      set.add(normalizeTier(a.authMode === "apikey" ? "API_KEY" : a.planType || "FREE"));
-    }
-  }
-  if (scope === "all" || scope === "antigravity") {
-    for (const a of ag) {
-      set.add(normalizeTier(a.quota?.subscriptionTier || "FREE"));
-    }
-  }
-  if (scope === "all" || scope === "workbuddy") {
-    for (const a of wb) {
-      set.add(normalizeTier(a.quota?.planBadge || a.planType || "FREE"));
-    }
-  }
-  return Array.from(set);
+  return Object.keys(collectScopedCategoryCounts(scope, codex, ag, wb).tierCounts);
 }
