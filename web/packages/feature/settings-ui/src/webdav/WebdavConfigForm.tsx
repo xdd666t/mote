@@ -75,7 +75,7 @@ export const WebdavConfigForm: React.FC<WebdavConfigFormProps> = ({
   const hasSyncKey = snapshot.config.hasSyncPassphrase || Boolean(syncPassDraft.trim());
 
   return (
-    <div className="flex flex-col gap-3.5">
+    <div className="flex flex-col gap-3">
       {/* E2EE 安全护栏横幅 */}
       <div
         className="flex items-center justify-between gap-2.5 rounded-[11px] px-3 py-2 text-xs"
@@ -134,7 +134,7 @@ export const WebdavConfigForm: React.FC<WebdavConfigFormProps> = ({
       {/* 服务地址 */}
       <div className="flex flex-col gap-1">
         <label className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-          WebDAV 服务地址（仅支持公网 HTTPS，禁止本机/内网地址）
+          WebDAV 服务地址（支持公网 HTTPS 与局域网 NAS，自动复用系统代理）
         </label>
         <MoteInput
           type="url"
@@ -226,10 +226,16 @@ export const WebdavConfigForm: React.FC<WebdavConfigFormProps> = ({
                 color:
                   snapshot.config.hasSyncPassphrase && !syncPassDraft
                     ? "var(--mote-success)"
-                    : "var(--mote-text-tertiary)",
+                    : !hasSyncKey
+                      ? "var(--mote-warning)"
+                      : "var(--mote-text-tertiary)",
               }}
             >
-              {snapshot.config.hasSyncPassphrase && !syncPassDraft ? "已托管" : "必填"}
+              {snapshot.config.hasSyncPassphrase && !syncPassDraft
+                ? "已托管"
+                : !hasSyncKey
+                  ? "上传必填"
+                  : "待保存"}
             </span>
           </div>
           <div className="relative">
@@ -240,9 +246,16 @@ export const WebdavConfigForm: React.FC<WebdavConfigFormProps> = ({
               onChange={(e) => onChangeSyncPassDraft(e.target.value)}
               onBlur={onBlurPersist}
               placeholder={
-                snapshot.config.hasSyncPassphrase ? "已托管，输入新密码可更换" : "设置跨机解密主密码..."
+                snapshot.config.hasSyncPassphrase ? "已托管，输入新密码可更换" : "设置跨机解密主密码（上传必填）..."
               }
               className="pr-9"
+              style={
+                !hasSyncKey
+                  ? {
+                      border: "1px solid var(--mote-warning)",
+                    }
+                  : undefined
+              }
             />
             <button
               type="button"
@@ -307,6 +320,7 @@ export const WebdavConfigForm: React.FC<WebdavConfigFormProps> = ({
         </div>
         <MoteSwitch
           checked={autoSync}
+          disabled={!hasSyncKey && !autoSync}
           ariaLabel="开启 24 小时后台静默加密同步"
           onChange={onChangeAutoSync}
         />
@@ -364,9 +378,10 @@ export const WebdavConfigForm: React.FC<WebdavConfigFormProps> = ({
         <MoteButton
           size="sm"
           variant="primary"
-          disabled={busy || Boolean(urlHint)}
+          disabled={busy || Boolean(urlHint) || !hasSyncKey}
           data-testid="webdav-upload-btn"
-          icon={<CloudUpload size={14} />}
+          title={!hasSyncKey ? "请先设置「同步加密主密码」后再执行云端上传" : undefined}
+          icon={hasSyncKey ? <CloudUpload size={14} /> : <Lock size={14} />}
           onClick={onUploadNow}
         >
           {operation === "uploading" ? "加密同步中..." : "立即加密同步"}
@@ -381,6 +396,16 @@ export const WebdavConfigForm: React.FC<WebdavConfigFormProps> = ({
         >
           {operation === "restoring" ? "拉取预览中..." : "从最新快照恢复"}
         </MoteButton>
+        {!hasSyncKey && (
+          <span
+            data-testid="webdav-upload-passphrase-hint"
+            className="inline-flex items-center gap-1 text-[11px] font-medium"
+            style={{ color: "var(--mote-warning)" }}
+          >
+            <Lock size={12} />
+            上传前必须先设置同步加密主密码
+          </span>
+        )}
       </div>
     </div>
   );

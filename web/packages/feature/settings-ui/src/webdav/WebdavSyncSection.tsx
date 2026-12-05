@@ -32,7 +32,7 @@ export const WebdavSyncSection: React.FC<WebdavSyncSectionProps> = ({ onRestored
               : { tone: "accent" as const, label: "已就绪" };
 
   return (
-    <MoteCard className="flex flex-col gap-3.5 p-5" data-testid="settings-webdav-card">
+    <MoteCard className="flex flex-col gap-3 p-4" data-testid="settings-webdav-card">
       {/* 顶部标题与总开关 */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
@@ -57,10 +57,10 @@ export const WebdavSyncSection: React.FC<WebdavSyncSectionProps> = ({ onRestored
       {/* 未启用时 0px 收起表单，仅留 1 行精炼说明 */}
       {!ctrl.enabled ? (
         <p className="text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
-          开启后可接入坚果云、Nextcloud 等公网 HTTPS WebDAV 服务，全量同步外观设置、AIHub 三平台凭据分组、Hosts 方案与现场记忆（全程 PBKDF2 + AES-256-GCM 密文上云，支持 24h 指纹去重自动备份与差异预览恢复）。
+          开启后可接入坚果云、Nextcloud、自建局域网 NAS 等 WebDAV 服务（自动复用系统代理），全量同步外观设置、AIHub 三平台凭据分组、Hosts 方案与现场记忆（全程 PBKDF2 + AES-256-GCM 密文上云，支持 24h 指纹去重自动备份与差异预览恢复）。
         </p>
       ) : (
-        <div className="flex flex-col gap-3.5">
+        <div className="flex flex-col gap-3">
           {/* 启动/巡检发现远端较新快照温柔提示条 */}
           {notice && (
             <div

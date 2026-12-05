@@ -256,4 +256,78 @@ describe("WebdavSyncSection", () => {
       });
     });
   });
+
+  it("blocks WebDAV upload and 24h auto-sync until master passphrase is set, then unlocks upload", async () => {
+    const { env, callSpy } = createMockEnv({
+      snapshot: {
+        config: {
+          enabled: true,
+          autoSync: false,
+          url: "https://dav.jianguoyun.com/dav",
+          username: "alice@example.com",
+          remoteDir: "MoteBackups",
+          retentionDays: 30,
+          intervalHours: 24,
+          hasPassword: true,
+          hasSyncPassphrase: false,
+        },
+        operation: "idle",
+        deviceName: "DEV-PC",
+      },
+      onCall: (method) => {
+        if (method === "webdav.uploadNow") {
+          return {
+            skipped: false,
+            fileName: "mote-backup-2026-12-05_21-00-00.enc.zip",
+            sizeBytes: 2048,
+            message: "加密同步上传成功",
+          };
+        }
+        return undefined;
+      },
+    });
+
+    render(
+      <AppEnvironmentProvider value={env}>
+        <WebdavSyncSection />
+      </AppEnvironmentProvider>,
+    );
+
+    const uploadBtn = (await screen.findByTestId("webdav-upload-btn")) as HTMLButtonElement;
+    const autoSyncSwitch = screen.getByRole("switch", {
+      name: "开启 24 小时后台静默加密同步",
+    }) as HTMLButtonElement;
+
+    expect(uploadBtn.disabled).toBe(true);
+    expect(autoSyncSwitch.disabled).toBe(true);
+    expect(screen.getByTestId("webdav-upload-passphrase-hint")).toBeTruthy();
+
+    // 仅输入空白字符仍不可上传
+    fireEvent.change(screen.getByTestId("webdav-sync-pass-input"), {
+      target: { value: "   " },
+    });
+    expect(uploadBtn.disabled).toBe(true);
+    fireEvent.click(uploadBtn);
+    expect(callSpy).not.toHaveBeenCalledWith("webdav.uploadNow", expect.anything());
+
+    // 填写有效同步主密码后立即解锁上传并携带主密码落盘
+    fireEvent.change(screen.getByTestId("webdav-sync-pass-input"), {
+      target: { value: "my-master-secret" },
+    });
+    expect(uploadBtn.disabled).toBe(false);
+    expect(autoSyncSwitch.disabled).toBe(false);
+    expect(screen.queryByTestId("webdav-upload-passphrase-hint")).toBeNull();
+
+    fireEvent.click(uploadBtn);
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith(
+        "webdav.updateConfig",
+        expect.objectContaining({
+          enabled: true,
+          syncPassphrase: "my-master-secret",
+        }),
+      );
+      expect(callSpy).toHaveBeenCalledWith("webdav.uploadNow", { force: true });
+    });
+  });
 });
