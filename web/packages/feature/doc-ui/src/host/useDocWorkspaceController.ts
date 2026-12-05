@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { DOC_ROUTE_ID } from "../manifest";
+import "../generated/rpcContract";
+import { DocTraceKeys } from "../generated/traceKeys";
 import { showMoteToast } from "@mote/core-design-system";
 import {
   createOfficeFileFromBytes,
@@ -92,7 +94,7 @@ export function useDocWorkspaceController() {
   const sidebar = useDocSidebarState();
 
   const [activeToolId, setActiveToolId] = useState<ToolId>(() => {
-    const saved = env.traceManager.get(OperationTraceKeys.docActiveTool);
+    const saved = env.traceManager.get(DocTraceKeys.docActiveTool);
     return isValidToolId(saved) ? saved : "pdf-pages";
   });
   const [lruSlots, setLruSlots] = useState<ToolId[]>(() => [activeToolId]);
@@ -100,7 +102,7 @@ export function useDocWorkspaceController() {
   useEffect(() => {
     if (typeof env.traceManager.subscribe !== "function") return;
     return env.traceManager.subscribe(() => {
-      const saved = env.traceManager.get(OperationTraceKeys.docActiveTool);
+      const saved = env.traceManager.get(DocTraceKeys.docActiveTool);
       if (isValidToolId(saved)) {
         setActiveToolId((prev) => {
           if (prev === saved) return prev;
@@ -175,7 +177,7 @@ export function useDocWorkspaceController() {
       setActiveToolId(nextId);
       setLruSlots((prev) => pushLruKeepAliveSlot(prev, nextId));
       sidebar.ensureToolVisibleInSpace(nextId);
-      env.traceManager.set(OperationTraceKeys.docActiveTool, nextId);
+      env.traceManager.set(DocTraceKeys.docActiveTool, nextId);
     },
     [env, sidebar.ensureToolVisibleInSpace],
   );
@@ -192,7 +194,7 @@ export function useDocWorkspaceController() {
   );
 
   useEffect(() => {
-    const relay = nav.consumeRelay(MainRouteIds.doc);
+    const relay = nav.consumeRelay(DOC_ROUTE_ID);
     if (!relay) return;
     const targetTool = resolveRelayToolId(relay.subTab, relay.files[0]?.ext);
     if (relay.files.length === 0) {
@@ -288,7 +290,7 @@ export function useDocWorkspaceController() {
       void stageItemsToRefs(files).then((valid) => {
         if (valid.length > 0) {
           nav.relayToWorkshop({
-            targetRoute: MainRouteIds.sysgeek,
+            targetRoute: "sysgeek",
             subTab: "files:age",
             files: valid,
             sourceLabel: "文档与 Office 工坊",
@@ -300,7 +302,7 @@ export function useDocWorkspaceController() {
   );
 
   useEffect(() => {
-    if (nav.activeRoute !== MainRouteIds.doc) return;
+    if (nav.activeRoute !== DOC_ROUTE_ID) return;
     const onPaste = (e: ClipboardEvent) => {
       const el = document.activeElement as HTMLElement | null;
       if (el?.tagName === "INPUT" || el?.tagName === "TEXTAREA" || el?.isContentEditable) return;

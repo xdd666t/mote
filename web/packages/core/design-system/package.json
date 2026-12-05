@@ -3,5 +3,22 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "main": "./src/index.ts"
+  "main": "./src/index.ts",
+  "types": "./.tsbuild/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./.tsbuild/index.d.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@mote/core-foundation": "workspace:*",
+    "clsx": "^2.1.1",
+    "fe-smart-dialog": "^1.0.1",
+    "lucide-react": "^0.511.0"
+  },
+  "peerDependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  }
 }

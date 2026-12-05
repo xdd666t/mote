@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
-import { DefaultOperationTraceValues, type OperationTraceKey } from "@mote/core-persistence";
+import { getTraceDefaultValue, type OperationTraceKey } from "@mote/core-persistence";
 import { useAppEnvironment } from "./AppEnvironmentProvider";
 
 const noopSubscribe = () => () => {};
@@ -29,7 +29,7 @@ export function useTraceState<T extends string>(
 
   const getSnapshot = useCallback(() => {
     const raw = traceManager.get(key);
-    return normalizeRef.current(raw || DefaultOperationTraceValues[key]);
+    return normalizeRef.current(raw || getTraceDefaultValue(key));
   }, [traceManager, key]);
 
   const value = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
@@ -73,7 +73,7 @@ export function useTraceNumber(
   min?: number,
   max?: number,
 ): [number, (next: number | ((prev: number) => number)) => void] {
-  const fallbackNum = Number(DefaultOperationTraceValues[key]) || 0;
+  const fallbackNum = Number(getTraceDefaultValue(key)) || 0;
   const [raw, setRaw] = useTraceState(key, (v) => {
     const parsed = Number(v);
     if (!Number.isFinite(parsed)) return String(fallbackNum);

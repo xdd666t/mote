@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Check, Edit3, Plus, Trash2 } from "lucide-react";
-import type { AIPlatformId, AccountGroup } from "@mote/domain";
+import type { AIPlatformId, AccountGroup } from "../types";
 import { MoteButton, MoteDialogFrame, MoteIconButton, MoteInput } from "@mote/core-design-system";
 import { PlatformList, PlatformMetaMap } from "../platformMeta";
 

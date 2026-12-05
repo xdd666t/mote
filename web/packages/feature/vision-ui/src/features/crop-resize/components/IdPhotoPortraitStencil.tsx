@@ -12,7 +12,9 @@ export interface IdPhotoStencilProps extends RectStencilProps {
   showPortraitGuide?: boolean;
 }
 
-export const IdPhotoPortraitStencil = forwardRef<RectStencilHandle, IdPhotoStencilProps>(
+export const IdPhotoPortraitStencil: React.ForwardRefExoticComponent<
+  IdPhotoStencilProps & React.RefAttributes<unknown>
+> = forwardRef<RectStencilHandle, IdPhotoStencilProps>(
   ({ showPortraitGuide = false, ...rest }, ref) => {
     const state = rest.cropper.getState();
     const stencilBox = showPortraitGuide && state ? getStencilCoordinates(state) : null;

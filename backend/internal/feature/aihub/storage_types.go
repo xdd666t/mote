@@ -298,6 +298,7 @@ type persistedHubStateV4 struct {
 	Settings            AIHubSettings                `json:"settings"`
 	ActiveAccountIDs    map[string]string            `json:"activeAccountIds"`
 	Groups              []AccountGroup               `json:"groups"`
+	Tags                []AccountTag                 `json:"tags"`
 	CodexAccounts       []storedCodexAccount         `json:"codexAccounts"`
 	AntigravityAccounts []storedAntigravityAccount   `json:"antigravityAccounts"`
 	WorkBuddyAccounts   []storedWorkBuddyAccount     `json:"workBuddyAccounts"`
@@ -347,6 +348,7 @@ func defaultStateV4() persistedHubStateV4 {
 		},
 		ActiveAccountIDs:       map[string]string{},
 		Groups:                 make([]AccountGroup, 0),
+		Tags:                   make([]AccountTag, 0),
 		CodexAccounts:          make([]storedCodexAccount, 0),
 		AntigravityAccounts:    make([]storedAntigravityAccount, 0),
 		WorkBuddyAccounts:      make([]storedWorkBuddyAccount, 0),
@@ -393,6 +395,9 @@ func normalizeLoadedStateV4(s *persistedHubStateV4) {
 	}
 	if s.Groups == nil {
 		s.Groups = make([]AccountGroup, 0)
+	}
+	if s.Tags == nil {
+		s.Tags = make([]AccountTag, 0)
 	}
 	if s.CodexAccounts == nil {
 		s.CodexAccounts = make([]storedCodexAccount, 0)

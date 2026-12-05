@@ -19,7 +19,7 @@ import type {
   ImportPreviewResult,
   OAuthSessionView,
   PlatformClientStatus,
-} from "@mote/domain";
+} from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput, MoteSegmentedTabs } from "@mote/core-design-system";
 import type { ImportWizardTab } from "../AIHubState";
 import type { CommitImportParams, PreviewImportParams } from "../AIHubTransferActions";

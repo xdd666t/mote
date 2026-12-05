@@ -2,7 +2,7 @@ import './vision.css';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus } from 'lucide-react';
 import { useAppEnvironment } from '@mote/app-desktop-ipc';
-import { MainRouteIds, useMoteNavigation } from '@mote/core-navigation';
+import { useMoteNavigation } from '@mote/core-navigation';
 import {
   normalizeNavItemOrder,
   pictureEventBus,
@@ -66,8 +66,8 @@ export const VisionWorkspaceRoot: React.FC = () => {
   const workerConcurrency = usePictureStore((s) => s.preferences.workerConcurrency);
   const [dropActive, setDropActive] = useState(false);
   const dragDepthRef = useRef(0);
-  const isVisionRouteActiveRef = useRef(nav.activeRoute === MainRouteIds.vision);
-  isVisionRouteActiveRef.current = nav.activeRoute === MainRouteIds.vision;
+  const isVisionRouteActiveRef = useRef(nav.activeRoute === 'vision');
+  isVisionRouteActiveRef.current = nav.activeRoute === 'vision';
 
   useEffect(() => {
     setActivePlatformBridge(bridge);
@@ -125,7 +125,7 @@ export const VisionWorkspaceRoot: React.FC = () => {
   }, [bridge]);
 
   useEffect(() => {
-    const relay = nav.consumeRelay(MainRouteIds.vision);
+    const relay = nav.consumeRelay('vision');
     if (!relay) return;
     const store = usePictureStore.getState();
 

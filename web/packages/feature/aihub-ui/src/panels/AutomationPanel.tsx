@@ -22,7 +22,7 @@ import {
   type CodexAccountRecord,
   type WakeupHistoryEntry,
   type WakeupTask,
-} from "@mote/domain";
+} from "../types";
 import {
   MoteBadge,
   MoteButton,

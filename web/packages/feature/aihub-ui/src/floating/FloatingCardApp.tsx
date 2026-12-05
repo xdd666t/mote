@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
-import type { AIPlatformId } from "@mote/domain";
+import type { AIPlatformId } from "../types";
 import { MoteBadge, MoteButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   pickRecommendedAntigravity,

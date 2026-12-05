@@ -291,6 +291,9 @@ func (r *Runtime) loadOrMigrateState() {
 		if json.Unmarshal([]byte(raw), &loaded) == nil {
 			needSave := !loaded.SwitchRestartMigrated || !loaded.SafetyDefaultsMigrated || !loaded.AntigravityGuardDefaultsMigrated
 			normalizeLoadedStateV4(&loaded)
+			if syncAccountTagsIntoRegistry(&loaded) {
+				needSave = true
+			}
 			r.state = loaded
 			if needSave {
 				_ = r.saveStateLocked(context.Background())
@@ -318,6 +321,7 @@ func (r *Runtime) loadOrMigrateState() {
 }
 
 func (r *Runtime) saveStateLocked(ctx context.Context) error {
+	syncAccountTagsIntoRegistry(&r.state)
 	if r.store == nil {
 		return nil
 	}
@@ -385,6 +389,8 @@ func (r *Runtime) snapshotInternal(forceReconcile bool) HubSnapshot {
 	}
 	groups := make([]AccountGroup, len(r.state.Groups))
 	copy(groups, r.state.Groups)
+	tags := make([]AccountTag, len(r.state.Tags))
+	copy(tags, r.state.Tags)
 
 	codexStored := make([]storedCodexAccount, len(r.state.CodexAccounts))
 	copy(codexStored, r.state.CodexAccounts)
@@ -434,6 +440,7 @@ func (r *Runtime) snapshotInternal(forceReconcile bool) HubSnapshot {
 		Settings:            settings,
 		Clients:             clients,
 		Groups:              groups,
+		Tags:                tags,
 		ActiveAccountIDs:    resolvedActive,
 		CodexAccounts:       codexPublic,
 		AntigravityAccounts: agPublic,

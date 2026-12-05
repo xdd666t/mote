@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"mote/backend/internal/app/background"
+	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 )
 
@@ -35,14 +35,14 @@ func (m *FloatingCardManager) SetUseEmbeddedFrontend(enabled bool) {
 	m.mu.Unlock()
 }
 
-func (m *FloatingCardManager) FloatingCardState() background.FloatingCardState {
+func (m *FloatingCardManager) FloatingCardState() contract.FloatingCardState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	vis := m.visible
 	if !m.headlessSim {
 		vis = m.win != nil && !m.win.IsDestroyed() && m.win.IsVisible()
 	}
-	return background.FloatingCardState{
+	return contract.FloatingCardState{
 		Visible:     vis,
 		AlwaysOnTop: m.alwaysOnTop,
 		Opacity:     m.opacity,
@@ -50,7 +50,7 @@ func (m *FloatingCardManager) FloatingCardState() background.FloatingCardState {
 	}
 }
 
-func (m *FloatingCardManager) ToggleFloatingCard(baseURL string, visible *bool) (background.FloatingCardState, error) {
+func (m *FloatingCardManager) ToggleFloatingCard(baseURL string, visible *bool) (contract.FloatingCardState, error) {
 	m.mu.Lock()
 	curVisible := m.visible
 	if !m.headlessSim {
@@ -63,7 +63,7 @@ func (m *FloatingCardManager) ToggleFloatingCard(baseURL string, visible *bool) 
 
 	if m.headlessSim {
 		m.visible = wantVisible
-		st := background.FloatingCardState{
+		st := contract.FloatingCardState{
 			Visible:     m.visible,
 			AlwaysOnTop: m.alwaysOnTop,
 			Opacity:     m.opacity,
@@ -145,7 +145,7 @@ func (m *FloatingCardManager) ToggleFloatingCard(baseURL string, visible *bool) 
 	return m.FloatingCardState(), nil
 }
 
-func (m *FloatingCardManager) SetFloatingCardOptions(alwaysOnTop *bool, opacity *float64) background.FloatingCardState {
+func (m *FloatingCardManager) SetFloatingCardOptions(alwaysOnTop *bool, opacity *float64) contract.FloatingCardState {
 	m.mu.Lock()
 	if alwaysOnTop != nil {
 		m.alwaysOnTop = *alwaysOnTop

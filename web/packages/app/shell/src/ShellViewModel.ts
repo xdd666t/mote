@@ -1,9 +1,9 @@
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import type { LocalFileRef } from "@mote/core-foundation";
 import {
+  findRouteMetaOrFirst,
   getRouteMetaById,
   MainRouteIds,
-  MoteRoutes,
   normalizeActiveRouteId,
   normalizePinnedRouteIds,
   parsePinnedRouteIds,
@@ -324,7 +324,7 @@ export class ShellViewModel {
 }
 
 export function getDefaultRouteMeta(route: MainRouteId) {
-  return MoteRoutes.find((r) => r.id === route) ?? MoteRoutes[0]!;
+  return findRouteMetaOrFirst(route);
 }
 
 export { MainRouteIds };

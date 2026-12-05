@@ -2,7 +2,7 @@ import type {
   AntigravityAccountRecord,
   CodexAccountRecord,
   WorkBuddyAccountRecord,
-} from "@mote/domain";
+} from "./types";
 import { normalizeTier } from "./accountFilters";
 import { formatCredits } from "./platformMeta";
 import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";

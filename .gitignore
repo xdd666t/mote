@@ -12,6 +12,8 @@ web/public/standard_fonts/
 web/node_modules/
 web/packages/**/node_modules/
 web/packages/**/dist/
+web/packages/**/.tsbuild/
+web/.tsbuild/
 *.tsbuildinfo
 
 # Local runtime & user data

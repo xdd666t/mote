@@ -2,10 +2,11 @@ package persistence
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"mote/backend/internal/core/contract"
 )
 
 func TestAtomicWriteAndVaultRoundtrip(t *testing.T) {
@@ -55,9 +56,9 @@ func TestStoreTraceBatchPersistence(t *testing.T) {
 		t.Fatalf("OpenStore failed: %v", err)
 	}
 	snap, err := store.WriteTraceBatch(context.Background(), map[string]string{
-		"shell.active_route":   "aihub",
-		"settings.theme_mode":  "dark",
-		"unknown.ignored_key":  "hack",
+		"shell.active_route":  "aihub",
+		"settings.theme_mode": "dark",
+		"unknown.ignored_key": "hack",
 	}, 1000)
 	if err != nil {
 		t.Fatalf("WriteTraceBatch failed: %v", err)
@@ -82,25 +83,14 @@ func TestStoreTraceBatchPersistence(t *testing.T) {
 	}
 }
 
-func TestStoreMigratesLegacyAIHubFilters(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+func TestStoreTraceNamespaceRegistrationAndMigration(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "ns.db")
 	store, err := OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore failed: %v", err)
 	}
-	legacyRows := map[string]string{
-		"aihub.active_platform": "codex",
-		"aihub.sort_by":         "quota_desc",
-		"aihub.search_query":    "team",
-		"aihub.group_filter":    "g_codex",
-		"aihub.tier_filter":     "ENTERPRISE",
-		"aihub.health_filter":   "expiring",
-		"aihub.tag_filter":      "主力",
-	}
-	for k, v := range legacyRows {
-		if _, execErr := store.DB().Exec(`INSERT INTO operation_trace(key, value, updated_at) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, k, v, 1000); execErr != nil {
-			t.Fatalf("insert legacy row %s failed: %v", k, execErr)
-		}
+	if _, execErr := store.DB().Exec(`INSERT INTO operation_trace(key, value, updated_at) VALUES('demo.legacy_v1', 'hello', 1000), ('demo.saved', 'persisted', 1000)`); execErr != nil {
+		t.Fatalf("seed rows failed: %v", execErr)
 	}
 	if err = store.Close(); err != nil {
 		t.Fatalf("Close failed: %v", err)
@@ -112,22 +102,45 @@ func TestStoreMigratesLegacyAIHubFilters(t *testing.T) {
 	}
 	defer reopened.Close()
 
-	if reopened.ReadTrace("aihub.tab_filter_antigravity") != "" || reopened.ReadTrace("aihub.tab_filter_all") != "" {
-		t.Fatalf("non-active tabs must remain empty after legacy migration")
+	// 前缀不匹配必须拒绝
+	if badErr := reopened.RegisterTraceNamespace(contract.TraceNamespace{
+		Prefix:   "demo",
+		Defaults: map[string]string{"other.key": "1"},
+	}); badErr == nil {
+		t.Fatal("expected mismatched prefix registration to fail")
 	}
-	raw := reopened.ReadTrace("aihub.tab_filter_codex")
-	if raw == "" {
-		t.Fatal("expected legacy filters to migrate into active codex tab")
+
+	err = reopened.RegisterTraceNamespace(contract.TraceNamespace{
+		Prefix: "demo",
+		Defaults: map[string]string{
+			"demo.saved":    "default",
+			"demo.migrated": "",
+			"demo.dir":      "",
+		},
+		NonPortableKeys: []string{"demo.dir"},
+		Migrate: func(raw map[string]string, target map[string]string) {
+			if target["demo.migrated"] == "" && raw["demo.legacy_v1"] != "" {
+				target["demo.migrated"] = "v2:" + raw["demo.legacy_v1"]
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("RegisterTraceNamespace failed: %v", err)
 	}
-	var parsed map[string]string
-	if err = json.Unmarshal([]byte(raw), &parsed); err != nil {
-		t.Fatalf("invalid migrated JSON %q: %v", raw, err)
+
+	if reopened.ReadTrace("demo.saved") != "persisted" {
+		t.Fatalf("expected persisted value, got %q", reopened.ReadTrace("demo.saved"))
 	}
-	if parsed["sortBy"] != "quota_desc" || parsed["searchQuery"] != "team" || parsed["groupFilter"] != "g_codex" || parsed["tierFilter"] != "ENTERPRISE" || parsed["tagFilter"] != "主力" {
-		t.Fatalf("unexpected migrated fields: %#v", parsed)
+	if reopened.ReadTrace("demo.migrated") != "v2:hello" {
+		t.Fatalf("expected migrated value, got %q", reopened.ReadTrace("demo.migrated"))
 	}
-	// codex 不支持 expiring 健康筛选项，迁移时应自动规范化为 all
-	if parsed["healthFilter"] != "all" {
-		t.Fatalf("expected codex expiring healthFilter to normalize to all, got %q", parsed["healthFilter"])
+	if !reopened.IsNonPortableTraceKey("demo.dir") {
+		t.Fatal("expected demo.dir to be marked non-portable")
+	}
+	if _, wErr := reopened.WriteTraceBatch(context.Background(), map[string]string{"demo.saved": "updated"}, 2000); wErr != nil {
+		t.Fatalf("WriteTraceBatch on registered namespace failed: %v", wErr)
+	}
+	if reopened.ReadTrace("demo.saved") != "updated" {
+		t.Fatalf("expected updated value, got %q", reopened.ReadTrace("demo.saved"))
 	}
 }

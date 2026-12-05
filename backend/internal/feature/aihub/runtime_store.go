@@ -562,7 +562,7 @@ func normalizeTags(tags []string) []string {
 	seen := make(map[string]struct{}, len(tags))
 	out := make([]string, 0, len(tags))
 	for _, raw := range tags {
-		t := strings.TrimSpace(raw)
+		t := cleanTagName(raw)
 		if t == "" {
 			continue
 		}

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { CalendarCheck2, FolderOpen, Link2, RotateCcw, Settings2, Trash2 } from "lucide-react";
-import type { AIHubSettings, PlatformClientStatus, WorkBuddyCheckinLogRecord } from "@mote/domain";
+import type { AIHubSettings, PlatformClientStatus, WorkBuddyCheckinLogRecord } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput, MoteSegmentedTabs, MoteSwitch } from "@mote/core-design-system";
 import type { SettingsUpdatePatch } from "../AIHubViewModel";
 import { PlatformMetaMap, formatShortDateTime } from "../platformMeta";

@@ -92,8 +92,10 @@ export const workerWasm = {
       await resizeWasmMod.default(requireModule('squoosh_resize'));
       return resizeWasmMod;
     }),
-  libheif: () =>
+  libheif: (): Promise<import('../codecs/wasmInit').LibHeifModule> =>
     cachedInstance('libheif', async () => {
-      return typeof libheifLoader === 'function' ? await libheifLoader() : libheifLoader;
+      return (typeof libheifLoader === 'function'
+        ? await libheifLoader()
+        : libheifLoader) as unknown as import('../codecs/wasmInit').LibHeifModule;
     }),
 };

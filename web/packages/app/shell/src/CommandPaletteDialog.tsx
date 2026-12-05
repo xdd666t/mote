@@ -1,12 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { pinyin } from "pinyin-pro";
-import { ArrowRight, Cpu, Layers, Search, Sparkles } from "lucide-react";
-import { DocSubTools, MainRouteIds, MoteRoutes, type MainRouteId } from "@mote/core-navigation";
+import { ArrowRight, Layers, Search } from "lucide-react";
+import {
+  getRegisteredCommandEntries,
+  getRegisteredRoutes,
+  type MainRouteId,
+} from "@mote/core-navigation";
 import { MoteBadge } from "@mote/core-design-system";
+import { RouteGlyph } from "./NavIcons";
 
 interface PaletteItem {
   readonly id: string;
+  readonly routeId?: MainRouteId;
   readonly label: string;
   readonly description: string;
   readonly category: string;
@@ -24,16 +30,17 @@ export const CommandPaletteDialog: React.FC<{
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onNavigate: (route: MainRouteId) => void;
-  readonly onNavigateDocSubTool?: (toolId: string) => void;
+  readonly onRunCommandEntry?: (route: MainRouteId, subTab?: string) => void;
   readonly onOpenJobs: () => void;
-}> = ({ open, onClose, onNavigate, onNavigateDocSubTool, onOpenJobs }) => {
+}> = ({ open, onClose, onNavigate, onRunCommandEntry, onOpenJobs }) => {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const allItems = useMemo<PaletteItem[]>(() => {
-    const routeItems: PaletteItem[] = MoteRoutes.map((r) => ({
+    const routeItems: PaletteItem[] = getRegisteredRoutes().map((r) => ({
       id: `route:${r.id}`,
+      routeId: r.id,
       label: r.label,
       description: r.description,
       category: "工坊",
@@ -44,22 +51,30 @@ export const CommandPaletteDialog: React.FC<{
       },
     }));
 
-    const docSubItems: PaletteItem[] = DocSubTools.map((tool) => ({
-      id: `doc-tool:${tool.id}`,
-      label: tool.name,
-      description: tool.description,
-      category: `文档 · ${tool.category}`,
-      searchable: buildSearchableText(`${tool.name} ${tool.shortName}`, tool.description, tool.keywords),
+    const featureCommandItems: PaletteItem[] = getRegisteredCommandEntries().map((entry) => ({
+      id: `cmd:${entry.id}`,
+      routeId: entry.targetRoute,
+      label: entry.label,
+      description: entry.description,
+      category: entry.category,
+      searchable: buildSearchableText(
+        entry.shortLabel ? `${entry.label} ${entry.shortLabel}` : entry.label,
+        entry.description,
+        entry.keywords,
+      ),
       run: () => {
-        if (onNavigateDocSubTool) onNavigateDocSubTool(tool.id);
-        else onNavigate(MainRouteIds.doc);
+        if (entry.subTab && onRunCommandEntry) {
+          onRunCommandEntry(entry.targetRoute, entry.subTab);
+        } else {
+          onNavigate(entry.targetRoute);
+        }
         onClose();
       },
     }));
 
     return [
       ...routeItems,
-      ...docSubItems,
+      ...featureCommandItems,
       {
         id: "action:open-jobs",
         label: "打开后台任务队列",
@@ -72,7 +87,7 @@ export const CommandPaletteDialog: React.FC<{
         },
       },
     ];
-  }, [onNavigate, onNavigateDocSubTool, onClose, onOpenJobs]);
+  }, [open, onNavigate, onRunCommandEntry, onClose, onOpenJobs]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -180,10 +195,8 @@ export const CommandPaletteDialog: React.FC<{
                         color: active ? "var(--mote-on-accent)" : "var(--mote-text-secondary)",
                       }}
                     >
-                      {item.id.includes("aihub") ? (
-                        <Sparkles size={14} />
-                      ) : item.id.includes("engines") ? (
-                        <Cpu size={14} />
+                      {item.routeId ? (
+                        <RouteGlyph routeId={item.routeId} size={14} strokeWidth={1.8} />
                       ) : (
                         <Layers size={14} />
                       )}

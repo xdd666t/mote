@@ -14,7 +14,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { SysGeekTraceKeys } from "./generated/traceKeys";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import { MoteBadge, SplitWorkbenchLayout } from "@mote/core-design-system";
 import { FilesAndLanTab } from "./FilesAndLanTab";
@@ -105,7 +105,7 @@ export const SysGeekPage: React.FC = () => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
 
-  const [tool, setTool] = useTraceState<SysToolId>(OperationTraceKeys.sysgeekActiveTool, normalizeSysTool);
+  const [tool, setTool] = useTraceState<SysToolId>(SysGeekTraceKeys.sysgeekActiveTool, normalizeSysTool);
   const [avail, setAvail] = useState({ sevenZipReady: false, ripgrepReady: false, czkawkaReady: false });
   const [relayedText, setRelayedText] = useState<string | undefined>(undefined);
   const [relayedArchivePath, setRelayedArchivePath] = useState<string | undefined>(undefined);
@@ -119,7 +119,7 @@ export const SysGeekPage: React.FC = () => {
   }, [env]);
 
   useEffect(() => {
-    const relay = nav.consumeRelay(MainRouteIds.sysgeek);
+    const relay = nav.consumeRelay("sysgeek");
     if (!relay) return;
     if (relay.textPayload) setRelayedText(relay.textPayload);
     if (relay.files[0]) setRelayedArchivePath(relay.files[0].path);

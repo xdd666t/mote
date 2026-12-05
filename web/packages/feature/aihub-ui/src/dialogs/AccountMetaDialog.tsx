@@ -1,33 +1,75 @@
-import React, { useEffect, useState } from "react";
-import type { AccountGroup } from "@mote/domain";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Tags } from "lucide-react";
+import type { AIPlatformId, AccountGroup, AccountTag } from "../types";
 import { MoteButton, MoteDialogFrame, MoteInput } from "@mote/core-design-system";
 import type { MetaEditTarget } from "../AIHubState";
 import type { CodexAPIKeyForm } from "../AIHubViewModel";
+import { TagSelector } from "../TagSelector";
 
 export const AccountMetaDialog: React.FC<{
   readonly target: MetaEditTarget | null;
   readonly groups: readonly AccountGroup[];
+  readonly tags?: readonly AccountTag[];
+  readonly fallbackTagsByPlatform?: Readonly<Record<AIPlatformId, readonly string[]>>;
   readonly onClose: () => void;
   readonly onSaveMeta: (notes: string, tags: string[], groupId: string) => Promise<boolean>;
   readonly onSaveCodexApiKey: (form: CodexAPIKeyForm) => Promise<boolean>;
-}> = ({ target, groups, onClose, onSaveMeta, onSaveCodexApiKey }) => {
+  readonly onCreateTag?: (platform: AIPlatformId, name: string) => Promise<string | null>;
+  readonly onOpenTagManager?: () => void;
+}> = ({
+  target,
+  groups,
+  tags = [],
+  fallbackTagsByPlatform,
+  onClose,
+  onSaveMeta,
+  onSaveCodexApiKey,
+  onCreateTag,
+  onOpenTagManager,
+}) => {
   const [notes, setNotes] = useState("");
-  const [tagsText, setTagsText] = useState("");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [groupId, setGroupId] = useState("");
   const [name, setName] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
   const [saving, setSaving] = useState(false);
+  const prevScopedTagsRef = useRef<readonly AccountTag[]>([]);
 
   const isCodexApiKey = Boolean(target?.codexApiKeyRecord && target.codexApiKeyRecord.authMode === "apikey");
   const scopedGroups = target ? groups.filter((g) => g.platform === target.platform) : [];
+  const scopedRegisteredTags = useMemo(
+    () =>
+      target
+        ? tags
+            .filter((t) => t.platform === target.platform)
+            .slice()
+            .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+        : [],
+    [target, tags],
+  );
+  const availableTags = useMemo(() => {
+    if (!target) return [];
+    const registered = scopedRegisteredTags.map((t) => t.name);
+    const fallback = fallbackTagsByPlatform?.[target.platform] ?? [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const t of [...registered, ...fallback]) {
+      const lower = t.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      out.push(t);
+    }
+    return out;
+  }, [target, scopedRegisteredTags, fallbackTagsByPlatform]);
 
   useEffect(() => {
     if (!target) return;
     setNotes(target.notes);
-    setTagsText(target.tags.join(", "));
+    setSelectedTags([...target.tags]);
     setGroupId(target.groupId);
+    prevScopedTagsRef.current = scopedRegisteredTags;
     if (target.codexApiKeyRecord) {
       setName(target.codexApiKeyRecord.displayName || target.codexApiKeyRecord.email);
       setApiKey("");
@@ -36,14 +78,44 @@ export const AccountMetaDialog: React.FC<{
     }
   }, [target]);
 
+  useEffect(() => {
+    if (!target) return;
+    const prev = prevScopedTagsRef.current;
+    prevScopedTagsRef.current = scopedRegisteredTags;
+    if (prev.length === 0) return;
+    const nextById = new Map(scopedRegisteredTags.map((t) => [t.id, t.name]));
+    const renamed = new Map<string, string>();
+    const deleted = new Set<string>();
+    for (const oldTag of prev) {
+      const nextName = nextById.get(oldTag.id);
+      if (!nextName) {
+        deleted.add(oldTag.name.toLowerCase());
+      } else if (nextName !== oldTag.name) {
+        renamed.set(oldTag.name.toLowerCase(), nextName);
+      }
+    }
+    if (renamed.size === 0 && deleted.size === 0) return;
+    setSelectedTags((cur) => {
+      const out: string[] = [];
+      const seen = new Set<string>();
+      for (const item of cur) {
+        const lower = item.toLowerCase();
+        if (deleted.has(lower)) continue;
+        const mapped = renamed.get(lower) ?? item;
+        const mk = mapped.toLowerCase();
+        if (!seen.has(mk)) {
+          seen.add(mk);
+          out.push(mapped);
+        }
+      }
+      return out;
+    });
+  }, [target, scopedRegisteredTags]);
+
   const handleSubmit = async () => {
     if (!target) return;
     setSaving(true);
     try {
-      const tags = tagsText
-        .split(/[,，\n]/)
-        .map((s) => s.trim())
-        .filter(Boolean);
       let ok = true;
       if (isCodexApiKey) {
         ok = await onSaveCodexApiKey({
@@ -56,7 +128,7 @@ export const AccountMetaDialog: React.FC<{
         });
       }
       if (ok) {
-        ok = await onSaveMeta(notes.trim(), tags, groupId);
+        ok = await onSaveMeta(notes.trim(), selectedTags, groupId);
       }
       if (ok) onClose();
     } finally {
@@ -71,7 +143,7 @@ export const AccountMetaDialog: React.FC<{
       title={isCodexApiKey ? "编辑 Codex API Key" : "编辑账号备注、标签与分组"}
       subtitle={target?.label}
       size="sm"
-      fixedHeight={isCodexApiKey ? "500px" : "360px"}
+      fixedHeight={isCodexApiKey ? "540px" : "430px"}
       footer={
         <>
           <MoteButton variant="secondary" onClick={onClose}>取消</MoteButton>
@@ -129,8 +201,35 @@ export const AccountMetaDialog: React.FC<{
           <MoteInput value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="如：主力工作号 / 备用号" />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>标签（逗号分隔）</label>
-          <MoteInput value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="如：主力, 团队, 自动签到" />
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <label className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+              自定义标签（直接点选或新建）
+            </label>
+            {onOpenTagManager && (
+              <button
+                type="button"
+                data-testid="meta-open-tag-manager"
+                onClick={onOpenTagManager}
+                className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline"
+                style={{ color: "var(--mote-accent)" }}
+              >
+                <Tags size={11} />
+                管理标签
+              </button>
+            )}
+          </div>
+          <TagSelector
+            availableTags={availableTags}
+            selectedTags={selectedTags}
+            onChangeSelected={setSelectedTags}
+            onCreateTag={
+              target && onCreateTag
+                ? (tagName) => onCreateTag(target.platform, tagName)
+                : undefined
+            }
+            disabled={saving}
+            testIdPrefix="meta-tag-selector"
+          />
         </div>
       </div>
     </MoteDialogFrame>

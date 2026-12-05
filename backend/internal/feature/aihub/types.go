@@ -86,6 +86,15 @@ type AccountGroup struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
+// AccountTag 表示按平台划分的自定义账号标签（与 AccountGroup 同级的一等实体）。
+type AccountTag struct {
+	ID        string `json:"id"`
+	Platform  string `json:"platform"`
+	Name      string `json:"name"`
+	Order     int    `json:"order"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
 // OAuthSessionView 描述当前进行中的 OAuth / 设备码授权状态。
 type OAuthSessionView struct {
 	Platform        string `json:"platform"`
@@ -464,6 +473,7 @@ type HubSnapshot struct {
 	Settings            AIHubSettings              `json:"settings"`
 	Clients             []PlatformClientStatus     `json:"clients"`
 	Groups              []AccountGroup             `json:"groups"`
+	Tags                []AccountTag               `json:"tags"`
 	ActiveAccountIDs    map[string]string          `json:"activeAccountIds"`
 	CodexAccounts       []CodexAccountRecord       `json:"codexAccounts"`
 	AntigravityAccounts []AntigravityAccountRecord `json:"antigravityAccounts"`

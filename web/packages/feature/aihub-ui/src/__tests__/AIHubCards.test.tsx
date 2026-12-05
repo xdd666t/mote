@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "@mote/domain";
+import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "../types";
 import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
 import { CodexAccountCard } from "../cards/CodexAccountCard";
 import { WorkBuddyAccountCard } from "../cards/WorkBuddyAccountCard";

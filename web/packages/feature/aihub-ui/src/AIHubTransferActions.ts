@@ -10,7 +10,7 @@ import type {
   RecycledAccountView,
   SwitchHistoryEntry,
   WorkBuddyCheckinLogRecord,
-} from "@mote/domain";
+} from "./types";
 import { showMoteToast } from "@mote/core-design-system";
 import type { AIHubState, ExportMode } from "./AIHubState";
 
@@ -40,13 +40,16 @@ export interface ExportDataParams {
 
 export class AIHubTransferActions {
   private readonly applySnapshot: (snap: AIHubSnapshot) => void;
+  private readonly persistScopes?: (scopes: readonly AIPlatformScope[]) => void;
 
   public constructor(
     private readonly env: AppEnvironment,
     private readonly state: AIHubState,
     onApplySnapshot?: (snap: AIHubSnapshot) => void,
+    onPersistScopes?: (scopes: readonly AIPlatformScope[]) => void,
   ) {
     this.applySnapshot = onApplySnapshot ?? ((snap) => this.state.setSnapshot(snap));
+    this.persistScopes = onPersistScopes;
   }
 
   public async pickImportFiles(): Promise<string[]> {
@@ -247,6 +250,39 @@ export class AIHubTransferActions {
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "清空签到日志失败");
       return false;
+    }
+  }
+
+  public async upsertTag(platform: AIPlatformId, name: string, id = ""): Promise<string | null> {
+    const clean = name.trim().replace(/^#+/, "").trim();
+    if (!clean) return null;
+    const prevTag = id ? this.state.snapshot?.tags?.find((t) => t.id === id) : undefined;
+    try {
+      const res = await this.env.backend.call("aihub.upsertTag", { platform, id, name: clean });
+      const savedTag = res.tag as { readonly name?: string } | undefined;
+      const savedName = savedTag?.name?.trim() || clean;
+      if (prevTag && prevTag.name !== savedName) {
+        const affected = this.state.renameTagInFilters(prevTag.platform, prevTag.name, savedName);
+        if (affected.length > 0) this.persistScopes?.(affected);
+      }
+      if (res.snapshot) {
+        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
+      }
+      showMoteToast(id ? `标签已重命名为 #${savedName}` : `已新建标签 #${savedName}`);
+      return savedName;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "保存标签失败");
+      return null;
+    }
+  }
+
+  public async deleteTag(id: string): Promise<void> {
+    try {
+      const snap = (await this.env.backend.call("aihub.deleteTag", { id })) as unknown as AIHubSnapshot;
+      this.applySnapshot(snap);
+      showMoteToast("已删除标签并同步从所有账号移除");
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "删除标签失败");
     }
   }
 }

@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Cpu, FolderOpen, Search } from "lucide-react";
 import { useAppEnvironment, useTraceBool, useTraceString } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { SysGeekTraceKeys } from "../generated/traceKeys";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import {
   MoteBadge,
@@ -23,11 +23,11 @@ export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> =
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
 
-  const [rootDir, setRootDir] = useTraceString(OperationTraceKeys.sysgeekRipgrepDir);
-  const [pattern, setPattern] = useTraceString(OperationTraceKeys.sysgeekRipgrepPattern);
-  const [globFilter, setGlobFilter] = useTraceString(OperationTraceKeys.sysgeekRipgrepGlob);
-  const [isRegex, setIsRegex] = useTraceBool(OperationTraceKeys.sysgeekRipgrepRegex);
-  const [caseSensitive, setCaseSensitive] = useTraceBool(OperationTraceKeys.sysgeekRipgrepCase);
+  const [rootDir, setRootDir] = useTraceString(SysGeekTraceKeys.sysgeekRipgrepDir);
+  const [pattern, setPattern] = useTraceString(SysGeekTraceKeys.sysgeekRipgrepPattern);
+  const [globFilter, setGlobFilter] = useTraceString(SysGeekTraceKeys.sysgeekRipgrepGlob);
+  const [isRegex, setIsRegex] = useTraceBool(SysGeekTraceKeys.sysgeekRipgrepRegex);
+  const [caseSensitive, setCaseSensitive] = useTraceBool(SysGeekTraceKeys.sysgeekRipgrepCase);
   const [matches, setMatches] = useState<RgMatch[]>([]);
   const [meta, setMeta] = useState<{ engine: string; ms: number; truncated: boolean } | null>(null);
   const [busy, setBusy] = useState(false);

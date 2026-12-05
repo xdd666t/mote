@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DefaultAutoGuardSettings, type AIHubSettings, type AIHubSnapshot, type AntigravityAccountRecord } from "@mote/domain";
+import { DefaultAutoGuardSettings, type AIHubSettings, type AIHubSnapshot, type AntigravityAccountRecord } from "../types";
 import { AccountFilterPopover } from "../AccountFilterPopover";
 import { createDefaultTabFilterState } from "../AIHubState";
 import { DashboardOverviewSection } from "../DashboardOverviewSection";

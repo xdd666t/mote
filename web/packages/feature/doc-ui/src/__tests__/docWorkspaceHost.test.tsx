@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
-import { MainRouteIds, NavigationProvider, type NavigationContextValue } from "@mote/core-navigation";
+import { NavigationProvider, type NavigationContextValue } from "@mote/core-navigation";
 import { DocPage } from "../DocPage";
 
 function setViewportWidth(width: number) {
@@ -50,7 +50,7 @@ function createMockEnv(initialTrace?: Record<string, string>): AppEnvironment {
 
 function createMockNav(): NavigationContextValue {
   return {
-    activeRoute: MainRouteIds.doc,
+    activeRoute: "doc",
     navigate: vi.fn(),
     highlightEngineId: null,
     clearHighlightEngine: vi.fn(),

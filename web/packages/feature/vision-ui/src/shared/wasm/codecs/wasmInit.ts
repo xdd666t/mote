@@ -160,10 +160,24 @@ export function getResizeWasm() {
   });
 }
 
-export function getLibHeifWasm() {
+export interface LibHeifDecodedImage {
+  get_width(): number;
+  get_height(): number;
+  display(
+    imageData: { data: Uint8ClampedArray; width: number; height: number },
+    cb: (displayData: unknown) => void
+  ): void;
+  free?(): void;
+}
+
+export interface LibHeifModule {
+  HeifDecoder: new () => { decode(data: Uint8Array): LibHeifDecodedImage[] };
+}
+
+export function getLibHeifWasm(): Promise<LibHeifModule> {
   return cached('libheif', async () => {
     const mod = await import('libheif-js/libheif-wasm/libheif-bundle.mjs');
     const loader = mod.default;
-    return typeof loader === 'function' ? await loader() : loader;
+    return (typeof loader === 'function' ? await loader() : loader) as unknown as LibHeifModule;
   });
 }

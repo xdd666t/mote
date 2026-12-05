@@ -1,23 +1,19 @@
 import React, { useEffect, useMemo } from "react";
 import { SmartDialogProvider } from "fe-smart-dialog/react";
 import { AppEnvironmentProvider, BackendClient, useAppEnvironment } from "@mote/app-desktop-ipc";
-import { ShellPage, type RouteRendererMap } from "@mote/app-shell";
+import { ShellPage } from "@mote/app-shell";
 import { MoteThemeProvider, MoteToast, useMoteTheme } from "@mote/core-design-system";
-import { MainRouteIds } from "@mote/core-navigation";
+import { getRegisteredExtraView, getRegisteredRouteRenderers } from "@mote/core-navigation";
 import { OperationTraceKeys, OperationTraceManager } from "@mote/core-persistence";
 import {
   createUpdaterPromptSession,
   normalizeSettingsSnapshot,
   registerUpdaterPromptPresenter,
 } from "@mote/domain";
-import { AIHubPage, FloatingCardApp } from "@mote/feature-aihub-ui";
-import { DocPage } from "@mote/feature-doc-ui";
-import { EnginesPage } from "@mote/feature-engines-ui";
-import { MediaPage } from "@mote/feature-media-ui";
-import { SettingsPage } from "@mote/feature-settings-ui";
-import { SysGeekPage } from "@mote/feature-sysgeek-ui";
 import { registerDesktopUpdaterPresenter } from "@mote/feature-updater-ui";
-import { VisionPage } from "@mote/feature-vision-ui";
+import { ensureDesktopFeaturesRegistered } from "./featureRegistry";
+
+ensureDesktopFeaturesRegistered();
 
 const ThemeSynchronizer: React.FC<{ readonly children: React.ReactNode }> = ({ children }) => {
   const env = useAppEnvironment();
@@ -48,10 +44,15 @@ const ThemeSynchronizer: React.FC<{ readonly children: React.ReactNode }> = ({ c
 };
 
 export const App: React.FC = () => {
-  const isFloatingCard = useMemo(() => {
-    if (typeof window === "undefined") return false;
-    return new URLSearchParams(window.location.search).get("view") === "floating-card";
+  const extraViewKey = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(window.location.search).get("view");
   }, []);
+
+  const extraViewRenderer = useMemo(
+    () => getRegisteredExtraView(extraViewKey),
+    [extraViewKey],
+  );
 
   const env = useMemo(() => {
     const backend = new BackendClient();
@@ -60,7 +61,7 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (isFloatingCard) {
+    if (extraViewRenderer) {
       void env.traceManager.hydrateFromBackend().catch(() => {});
       return () => {
         env.traceManager.dispose?.();
@@ -97,7 +98,7 @@ export const App: React.FC = () => {
       env.traceManager.dispose?.();
       env.backend.close();
     };
-  }, [env, isFloatingCard]);
+  }, [env, extraViewRenderer]);
 
   const initialAppearance = useMemo(() => {
     const mode = env.traceManager.get(OperationTraceKeys.settingsThemeMode);
@@ -112,18 +113,7 @@ export const App: React.FC = () => {
     };
   }, [env]);
 
-  const routeRenderers = useMemo<RouteRendererMap>(
-    () => ({
-      [MainRouteIds.aihub]: () => <AIHubPage />,
-      [MainRouteIds.vision]: () => <VisionPage />,
-      [MainRouteIds.doc]: () => <DocPage />,
-      [MainRouteIds.media]: () => <MediaPage />,
-      [MainRouteIds.sysgeek]: () => <SysGeekPage />,
-      [MainRouteIds.engines]: () => <EnginesPage />,
-      [MainRouteIds.settings]: () => <SettingsPage />,
-    }),
-    [],
-  );
+  const routeRenderers = useMemo(() => getRegisteredRouteRenderers(), []);
 
   return (
     <AppEnvironmentProvider value={env}>
@@ -138,7 +128,7 @@ export const App: React.FC = () => {
             autoTrackHistory={false}
             toastBuilder={(message) => <MoteToast message={message} />}
           >
-            {isFloatingCard ? <FloatingCardApp /> : <ShellPage routeRenderers={routeRenderers} />}
+            {extraViewRenderer ? extraViewRenderer() : <ShellPage routeRenderers={routeRenderers} />}
           </SmartDialogProvider>
         </ThemeSynchronizer>
       </MoteThemeProvider>

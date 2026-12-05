@@ -1,9 +1,10 @@
 import type {
   AIPlatformScope,
+  AccountTag,
   AntigravityAccountRecord,
   CodexAccountRecord,
   WorkBuddyAccountRecord,
-} from "@mote/domain";
+} from "./types";
 import type { AIHubHealthFilter, AIHubSortBy } from "./AIHubState";
 import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
 
@@ -244,18 +245,35 @@ export function collectAllTags(
   codex: readonly CodexAccountRecord[],
   ag: readonly AntigravityAccountRecord[],
   wb: readonly WorkBuddyAccountRecord[],
+  registeredTags?: readonly AccountTag[],
 ): string[] {
-  const set = new Set<string>();
-  const addTags = (tags?: readonly string[]) => {
+  const ordered: string[] = [];
+  const seenLower = new Set<string>();
+  const addOne = (raw: string) => {
+    const clean = raw.trim().replace(/^#+/, "").trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seenLower.has(key)) return;
+    seenLower.add(key);
+    ordered.push(clean);
+  };
+  if (registeredTags && registeredTags.length > 0) {
+    const sortedReg = [...registeredTags].sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+    for (const t of sortedReg) addOne(t.name);
+  }
+  const discovered: string[] = [];
+  const collectAccountTags = (tags?: readonly string[]) => {
     for (const raw of tags ?? []) {
-      const clean = raw.trim();
-      if (clean) set.add(clean);
+      const clean = raw.trim().replace(/^#+/, "").trim();
+      if (clean && !seenLower.has(clean.toLowerCase())) discovered.push(clean);
     }
   };
-  for (const a of codex) addTags(a.tags);
-  for (const a of ag) addTags(a.tags);
-  for (const a of wb) addTags(a.tags);
-  return Array.from(set).sort();
+  for (const a of codex) collectAccountTags(a.tags);
+  for (const a of ag) collectAccountTags(a.tags);
+  for (const a of wb) collectAccountTags(a.tags);
+  discovered.sort();
+  for (const d of discovered) addOne(d);
+  return ordered;
 }
 
 export function collectScopedTags(
@@ -263,16 +281,22 @@ export function collectScopedTags(
   codex: readonly CodexAccountRecord[],
   ag: readonly AntigravityAccountRecord[],
   wb: readonly WorkBuddyAccountRecord[],
+  registeredTags?: readonly AccountTag[],
 ): string[] {
-  if (scope === "codex") return collectAllTags(codex, [], []);
-  if (scope === "antigravity") return collectAllTags([], ag, []);
-  if (scope === "workbuddy") return collectAllTags([], [], wb);
-  return collectAllTags(codex, ag, wb);
+  const scopedReg =
+    scope === "all"
+      ? registeredTags
+      : registeredTags?.filter((t) => t.platform === scope);
+  if (scope === "codex") return collectAllTags(codex, [], [], scopedReg);
+  if (scope === "antigravity") return collectAllTags([], ag, [], scopedReg);
+  if (scope === "workbuddy") return collectAllTags([], [], wb, scopedReg);
+  return collectAllTags(codex, ag, wb, scopedReg);
 }
 
 export interface ScopedCategoryCounts {
   readonly tierCounts: Readonly<Record<string, number>>;
   readonly groupCounts: Readonly<Record<string, number>>;
+  readonly tagCounts: Readonly<Record<string, number>>;
 }
 
 export function collectScopedCategoryCounts(
@@ -280,30 +304,49 @@ export function collectScopedCategoryCounts(
   codex: readonly CodexAccountRecord[],
   ag: readonly AntigravityAccountRecord[],
   wb: readonly WorkBuddyAccountRecord[],
+  registeredTags?: readonly AccountTag[],
 ): ScopedCategoryCounts {
   const tierCounts: Record<string, number> = {};
   const groupCounts: Record<string, number> = {};
-  const bump = (tier: string, groupId: string | undefined) => {
+  const tagCounts: Record<string, number> = {};
+  const canonicalByLower = new Map<string, string>();
+  const scopedTags = collectScopedTags(scope, codex, ag, wb, registeredTags);
+  for (const t of scopedTags) {
+    tagCounts[t] = 0;
+    canonicalByLower.set(t.toLowerCase(), t);
+  }
+  const bump = (tier: string, groupId: string | undefined, tags?: readonly string[]) => {
     tierCounts[tier] = (tierCounts[tier] ?? 0) + 1;
     const gKey = groupId || "__ungrouped__";
     groupCounts[gKey] = (groupCounts[gKey] ?? 0) + 1;
+    if (!tags || tags.length === 0) return;
+    const seenOnAccount = new Set<string>();
+    for (const raw of tags) {
+      const clean = raw.trim().replace(/^#+/, "").trim();
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      if (seenOnAccount.has(lower)) continue;
+      seenOnAccount.add(lower);
+      const canonical = canonicalByLower.get(lower) ?? clean;
+      tagCounts[canonical] = (tagCounts[canonical] ?? 0) + 1;
+    }
   };
   if (scope === "all" || scope === "codex") {
     for (const a of codex) {
-      bump(normalizeTier(a.authMode === "apikey" ? "API_KEY" : a.planType || "FREE"), a.groupId);
+      bump(normalizeTier(a.authMode === "apikey" ? "API_KEY" : a.planType || "FREE"), a.groupId, a.tags);
     }
   }
   if (scope === "all" || scope === "antigravity") {
     for (const a of ag) {
-      bump(normalizeTier(a.quota?.subscriptionTier || "FREE"), a.groupId);
+      bump(normalizeTier(a.quota?.subscriptionTier || "FREE"), a.groupId, a.tags);
     }
   }
   if (scope === "all" || scope === "workbuddy") {
     for (const a of wb) {
-      bump(normalizeTier(a.quota?.planBadge || a.planType || "FREE"), a.groupId);
+      bump(normalizeTier(a.quota?.planBadge || a.planType || "FREE"), a.groupId, a.tags);
     }
   }
-  return { tierCounts, groupCounts };
+  return { tierCounts, groupCounts, tagCounts };
 }
 
 export function mergeVisibleReorder(

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { DocTraceKeys } from "../../generated/traceKeys";
 import { ALL_TOOL_IDS, type ToolId } from "../../office/business";
 import {
   DEFAULT_DOC_SIDEBAR_WIDTH,
@@ -35,14 +35,14 @@ export function useDocSidebarState() {
   const env = useAppEnvironment();
 
   const [sidebarCollapsed, setSidebarCollapsedState] = useState<boolean>(
-    () => env.traceManager.get(OperationTraceKeys.docSidebarCollapsed) === "true",
+    () => env.traceManager.get(DocTraceKeys.docSidebarCollapsed) === "true",
   );
   const [sidebarWidth, setSidebarWidthState] = useState<number>(() => {
-    const saved = env.traceManager.get(OperationTraceKeys.docSidebarWidth);
+    const saved = env.traceManager.get(DocTraceKeys.docSidebarWidth);
     return saved ? normalizeDocSidebarWidth(saved) : DEFAULT_DOC_SIDEBAR_WIDTH;
   });
   const [sidebarSpace, setSidebarSpaceState] = useState<DocSidebarSpaceKey>(() =>
-    normalizeDocSidebarSpace(env.traceManager.get(OperationTraceKeys.docSidebarSpace)),
+    normalizeDocSidebarSpace(env.traceManager.get(DocTraceKeys.docSidebarSpace)),
   );
   const [navCollapsed, setNavCollapsedState] = useState<boolean>(readStoredNavCollapsed);
   const [orderedToolIds, setOrderedToolIdsState] = useState<ToolId[]>(readStoredNavOrder);
@@ -50,9 +50,9 @@ export function useDocSidebarState() {
   useEffect(() => {
     if (typeof env.traceManager.subscribe !== "function") return;
     return env.traceManager.subscribe(() => {
-      const nextCollapsed = env.traceManager.get(OperationTraceKeys.docSidebarCollapsed) === "true";
-      const nextWidthRaw = env.traceManager.get(OperationTraceKeys.docSidebarWidth);
-      const nextSpace = normalizeDocSidebarSpace(env.traceManager.get(OperationTraceKeys.docSidebarSpace));
+      const nextCollapsed = env.traceManager.get(DocTraceKeys.docSidebarCollapsed) === "true";
+      const nextWidthRaw = env.traceManager.get(DocTraceKeys.docSidebarWidth);
+      const nextSpace = normalizeDocSidebarSpace(env.traceManager.get(DocTraceKeys.docSidebarSpace));
       setSidebarCollapsedState((prev) => (prev === nextCollapsed ? prev : nextCollapsed));
       if (nextWidthRaw) {
         const nextWidth = normalizeDocSidebarWidth(nextWidthRaw);
@@ -65,7 +65,7 @@ export function useDocSidebarState() {
   const setSidebarCollapsed = useCallback(
     (collapsed: boolean) => {
       setSidebarCollapsedState(collapsed);
-      env.traceManager.set(OperationTraceKeys.docSidebarCollapsed, collapsed ? "true" : "false");
+      env.traceManager.set(DocTraceKeys.docSidebarCollapsed, collapsed ? "true" : "false");
     },
     [env],
   );
@@ -73,7 +73,7 @@ export function useDocSidebarState() {
   const toggleSidebarCollapsed = useCallback(() => {
     setSidebarCollapsedState((prev) => {
       const next = !prev;
-      env.traceManager.set(OperationTraceKeys.docSidebarCollapsed, next ? "true" : "false");
+      env.traceManager.set(DocTraceKeys.docSidebarCollapsed, next ? "true" : "false");
       return next;
     });
   }, [env]);
@@ -82,7 +82,7 @@ export function useDocSidebarState() {
     (width: number) => {
       const normalized = normalizeDocSidebarWidth(width);
       setSidebarWidthState(normalized);
-      env.traceManager.set(OperationTraceKeys.docSidebarWidth, String(normalized));
+      env.traceManager.set(DocTraceKeys.docSidebarWidth, String(normalized));
     },
     [env],
   );
@@ -91,7 +91,7 @@ export function useDocSidebarState() {
     (space: DocSidebarSpaceKey) => {
       const normalized = normalizeDocSidebarSpace(space);
       setSidebarSpaceState(normalized);
-      env.traceManager.set(OperationTraceKeys.docSidebarSpace, normalized);
+      env.traceManager.set(DocTraceKeys.docSidebarSpace, normalized);
     },
     [env],
   );
@@ -101,7 +101,7 @@ export function useDocSidebarState() {
       setSidebarSpaceState((prev) => {
         if (prev === "all") return prev;
         if (filterDocToolIdsBySpace(ALL_TOOL_IDS, prev).includes(toolId)) return prev;
-        env.traceManager.set(OperationTraceKeys.docSidebarSpace, "all");
+        env.traceManager.set(DocTraceKeys.docSidebarSpace, "all");
         return "all";
       });
     },

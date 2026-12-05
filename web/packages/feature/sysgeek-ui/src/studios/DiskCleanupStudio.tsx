@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Cpu, FolderOpen, HardDrive, Trash2 } from "lucide-react";
 import { useAppEnvironment, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { SysGeekTraceKeys } from "../generated/traceKeys";
 import { formatBytes } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import {
@@ -30,10 +30,10 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
   const nav = useMoteNavigation();
 
   const [mode, setMode] = useTraceState<CleanupMode>(
-    OperationTraceKeys.sysgeekCleanupMode,
+    SysGeekTraceKeys.sysgeekCleanupMode,
     normalizeCleanupMode,
   );
-  const [rootDir, setRootDir] = useTraceString(OperationTraceKeys.sysgeekCleanupDir);
+  const [rootDir, setRootDir] = useTraceString(SysGeekTraceKeys.sysgeekCleanupDir);
   const [items, setItems] = useState<CleanupItem[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [scanMeta, setScanMeta] = useState<{ engine: string; reclaim: number; ms: number } | null>(null);

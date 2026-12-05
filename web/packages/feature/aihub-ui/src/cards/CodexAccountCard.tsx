@@ -12,7 +12,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import type { CodexAccountRecord } from "@mote/domain";
+import type { CodexAccountRecord } from "../types";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   maskIdentity,

@@ -17,7 +17,7 @@ import type {
   CodexAccountRecord,
   ManagedInstance,
   WorkBuddyAccountRecord,
-} from "@mote/domain";
+} from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteIconButton, MoteInput } from "@mote/core-design-system";
 import type { ManagedInstanceForm } from "../AIHubViewModel";
 import { PlatformMetaMap, maskIdentity } from "../platformMeta";

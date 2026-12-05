@@ -14,7 +14,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import type { AntigravityAccountRecord } from "@mote/domain";
+import type { AntigravityAccountRecord } from "../types";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   maskIdentity,

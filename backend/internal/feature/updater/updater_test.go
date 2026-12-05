@@ -9,19 +9,20 @@ import (
 	"testing"
 	"time"
 
+	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/persistence"
 )
 
 type mockDesktopProvider struct {
 	enabled      bool
-	checkFn      func(ctx context.Context) (*DesktopReleaseInfo, error)
+	checkFn      func(ctx context.Context) (*contract.DesktopReleaseInfo, error)
 	relaunchCnt  atomic.Int32
 	cleanupCnt   atomic.Int32
 	relaunchDone chan struct{}
 }
 
 func (m *mockDesktopProvider) Enabled() bool { return m.enabled }
-func (m *mockDesktopProvider) Check(ctx context.Context) (*DesktopReleaseInfo, error) {
+func (m *mockDesktopProvider) Check(ctx context.Context) (*contract.DesktopReleaseInfo, error) {
 	if m.checkFn != nil {
 		return m.checkFn(ctx)
 	}
@@ -91,8 +92,8 @@ func TestUpdaterCheckDownloadReadyReuseAndRelaunch(t *testing.T) {
 	provider := &mockDesktopProvider{
 		enabled:      true,
 		relaunchDone: make(chan struct{}, 1),
-		checkFn: func(ctx context.Context) (*DesktopReleaseInfo, error) {
-			return &DesktopReleaseInfo{
+		checkFn: func(ctx context.Context) (*contract.DesktopReleaseInfo, error) {
+			return &contract.DesktopReleaseInfo{
 				Version:     "0.1.1",
 				Notes:       "- 优化更新体验",
 				ForceUpdate: false,
@@ -148,8 +149,8 @@ func TestUpdaterSkipVersionAndForceUpdateGuard(t *testing.T) {
 	force := false
 	rt.SetDesktopUpdateProvider(&mockDesktopProvider{
 		enabled: true,
-		checkFn: func(ctx context.Context) (*DesktopReleaseInfo, error) {
-			return &DesktopReleaseInfo{
+		checkFn: func(ctx context.Context) (*contract.DesktopReleaseInfo, error) {
+			return &contract.DesktopReleaseInfo{
 				Version:     "0.1.2",
 				Notes:       "- 测试版本",
 				ForceUpdate: force,
@@ -197,7 +198,7 @@ func TestUpdaterManualCheckErrorAndSilentAutoError(t *testing.T) {
 	rt := NewRuntime("0.1.0", nil, nil, nil)
 	rt.SetDesktopUpdateProvider(&mockDesktopProvider{
 		enabled: true,
-		checkFn: func(ctx context.Context) (*DesktopReleaseInfo, error) {
+		checkFn: func(ctx context.Context) (*contract.DesktopReleaseInfo, error) {
 			return nil, errors.New("network unreachable")
 		},
 	})

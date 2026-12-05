@@ -9,7 +9,7 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
-import type { AIHubSettings, AIPlatformId, PlatformClientStatus } from "@mote/domain";
+import type { AIHubSettings, AIPlatformId, PlatformClientStatus } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput } from "@mote/core-design-system";
 import type { LaunchDialogTarget } from "../AIHubState";
 import type { SwitchAccountCallOptions } from "../AIHubViewModel";

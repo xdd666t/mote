@@ -1,7 +1,7 @@
 import { ObservableStateBase, type LocalFileRef } from "@mote/core-foundation";
 import {
-  DefaultPinnedRouteIds,
-  MainRouteIds,
+  getDefaultHomeRouteId,
+  getDefaultPinnedRouteIds,
   normalizePinnedRouteIds,
   type FileRelayPayload,
   type MainRouteId,
@@ -16,11 +16,11 @@ import {
 } from "./ShellContracts";
 
 export class ShellState extends ObservableStateBase {
-  public activeRoute: MainRouteId = MainRouteIds.aihub;
-  public visitedRoutes: Set<MainRouteId> = new Set([MainRouteIds.aihub]);
+  public activeRoute: MainRouteId = getDefaultHomeRouteId();
+  public visitedRoutes: Set<MainRouteId> = new Set([getDefaultHomeRouteId()]);
   public sidebarMode: ShellSidebarMode = ShellSidebarModes.expanded;
   public sidebarWidth: number | null = null;
-  public pinnedRouteIds: MainRouteId[] = [...DefaultPinnedRouteIds];
+  public pinnedRouteIds: MainRouteId[] = [...getDefaultPinnedRouteIds()];
   public quickRemoveRouteId: MainRouteId | null = null;
   public toolboxSearchQuery = "";
 

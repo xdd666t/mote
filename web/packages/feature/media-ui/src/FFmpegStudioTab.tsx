@@ -11,7 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useAppEnvironment, useTraceBool, useTraceNumber, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { MediaTraceKeys } from "./generated/traceKeys";
 import { formatBytes, type LocalFileRef } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import {
@@ -52,28 +52,28 @@ export const FFmpegStudioTab: React.FC<{
   const nav = useMoteNavigation();
 
   const activeFile = files[activeIndex] ?? files[0] ?? null;
-  const [mode, setMode] = useTraceState<StudioMode>(OperationTraceKeys.mediaFfmpegMode, normalizeStudioMode);
+  const [mode, setMode] = useTraceState<StudioMode>(MediaTraceKeys.mediaFfmpegMode, normalizeStudioMode);
   const [probe, setProbe] = useState<MediaProbe | null>(null);
   const [timeline, setTimeline] = useState<TimelinePreview | null>(null);
   const [loadingTimeline, setLoadingTimeline] = useState(false);
 
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(15);
-  const [accurateTrim, setAccurateTrim] = useTraceBool(OperationTraceKeys.mediaFfmpegAccurateTrim);
+  const [accurateTrim, setAccurateTrim] = useTraceBool(MediaTraceKeys.mediaFfmpegAccurateTrim);
 
-  const [preset, setPreset] = useTraceString(OperationTraceKeys.mediaFfmpegPreset);
-  const [encoder, setEncoder] = useTraceString(OperationTraceKeys.mediaFfmpegEncoder);
-  const [crf, setCrf] = useTraceNumber(OperationTraceKeys.mediaFfmpegCrf, 0, 51);
+  const [preset, setPreset] = useTraceString(MediaTraceKeys.mediaFfmpegPreset);
+  const [encoder, setEncoder] = useTraceString(MediaTraceKeys.mediaFfmpegEncoder);
+  const [crf, setCrf] = useTraceNumber(MediaTraceKeys.mediaFfmpegCrf, 0, 51);
   const [targetSizeMB, setTargetSizeMB] = useState(0);
-  const [scaleHeight, setScaleHeight] = useTraceNumber(OperationTraceKeys.mediaFfmpegScaleHeight, 0);
-  const [fps, setFps] = useTraceNumber(OperationTraceKeys.mediaFfmpegFps, 0);
-  const [speed, setSpeed] = useTraceNumber(OperationTraceKeys.mediaFfmpegSpeed, 0.25, 8);
-  const [rotate, setRotate] = useTraceNumber(OperationTraceKeys.mediaFfmpegRotate, 0, 270);
-  const [loudnorm, setLoudnorm] = useTraceBool(OperationTraceKeys.mediaFfmpegLoudnorm);
-  const [muteAudio, setMuteAudio] = useTraceBool(OperationTraceKeys.mediaFfmpegMuteAudio);
+  const [scaleHeight, setScaleHeight] = useTraceNumber(MediaTraceKeys.mediaFfmpegScaleHeight, 0);
+  const [fps, setFps] = useTraceNumber(MediaTraceKeys.mediaFfmpegFps, 0);
+  const [speed, setSpeed] = useTraceNumber(MediaTraceKeys.mediaFfmpegSpeed, 0.25, 8);
+  const [rotate, setRotate] = useTraceNumber(MediaTraceKeys.mediaFfmpegRotate, 0, 270);
+  const [loudnorm, setLoudnorm] = useTraceBool(MediaTraceKeys.mediaFfmpegLoudnorm);
+  const [muteAudio, setMuteAudio] = useTraceBool(MediaTraceKeys.mediaFfmpegMuteAudio);
 
   const [subPath, setSubPath] = useState("");
-  const [hardBurn, setHardBurn] = useTraceBool(OperationTraceKeys.mediaFfmpegHardBurn);
+  const [hardBurn, setHardBurn] = useTraceBool(MediaTraceKeys.mediaFfmpegHardBurn);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -427,7 +427,7 @@ export const FFmpegStudioTab: React.FC<{
               {
                 id: "relay-asr",
                 label: "送往离线转写",
-                onClick: () => nav.relayToWorkshop({ targetRoute: MainRouteIds.media, subTab: "sherpa", files: [lastOutput], sourceLabel: "FFmpeg 产物" }),
+                onClick: () => nav.relayToWorkshop({ targetRoute: "media", subTab: "sherpa", files: [lastOutput], sourceLabel: "FFmpeg 产物" }),
               },
             ]}
           />

@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/logging"
 	"mote/backend/internal/core/persistence"
@@ -28,9 +29,9 @@ type Runtime struct {
 	store           *persistence.Store
 	logger          *logging.Logger
 	onBroadcast     func(topic string, payload any)
-	desktopProvider DesktopUpdateProvider
+	desktopProvider contract.DesktopUpdateProvider
 	status          Status
-	pending         *DesktopReleaseInfo
+	pending         *contract.DesktopReleaseInfo
 	relaunchDelay   time.Duration
 }
 
@@ -70,7 +71,7 @@ func NewRuntime(
 }
 
 // SetDesktopUpdateProvider 由桌面宿主在启动装配阶段注入基于 MyGo 的原生自更新提供器。
-func (r *Runtime) SetDesktopUpdateProvider(provider DesktopUpdateProvider) {
+func (r *Runtime) SetDesktopUpdateProvider(provider contract.DesktopUpdateProvider) {
 	enabled := provider != nil && provider.Enabled()
 	r.mu.Lock()
 	r.desktopProvider = provider
@@ -78,7 +79,7 @@ func (r *Runtime) SetDesktopUpdateProvider(provider DesktopUpdateProvider) {
 	r.mu.Unlock()
 }
 
-func (r *Runtime) activeProvider() DesktopUpdateProvider {
+func (r *Runtime) activeProvider() contract.DesktopUpdateProvider {
 	r.mu.RLock()
 	p := r.desktopProvider
 	r.mu.RUnlock()
@@ -361,7 +362,7 @@ func (r *Runtime) InstallAndRestart() Status {
 	return st
 }
 
-func (r *Runtime) finishInstallAndRelaunch(provider DesktopUpdateProvider, pending *DesktopReleaseInfo, delay time.Duration) {
+func (r *Runtime) finishInstallAndRelaunch(provider contract.DesktopUpdateProvider, pending *contract.DesktopReleaseInfo, delay time.Duration) {
 	if !r.beginActiveTask() {
 		return
 	}

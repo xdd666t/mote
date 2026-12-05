@@ -5,7 +5,7 @@ import { isSafe as checkRedosSafe } from "redos-detector";
 import { Cron } from "croner";
 import cronstrue from "cronstrue/i18n";
 import { useAppEnvironment, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { SysGeekTraceKeys } from "../generated/traceKeys";
 import {
   MoteBadge,
   MoteButton,
@@ -36,7 +36,7 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
 }) => {
   const env = useAppEnvironment();
   const [sub, setSub] = useTraceState<"jwt" | "regex" | "cron">(
-    OperationTraceKeys.sysgeekDevJwtSub,
+    SysGeekTraceKeys.sysgeekDevJwtSub,
     normalizeJwtSub,
   );
 
@@ -44,7 +44,7 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
   const [jwtToken, setJwtToken] = useState(initialSub === "jwt" && initialText ? initialText : "");
   const [jwtSecret, setJwtSecret] = useState("mote-local-dev-secret-key-256");
   const [jwtAlg, setJwtAlg] = useTraceState<"HS256" | "HS384" | "HS512">(
-    OperationTraceKeys.sysgeekDevJwtAlg,
+    SysGeekTraceKeys.sysgeekDevJwtAlg,
     normalizeJwtAlg,
   );
   const [jwtPayloadDraft, setJwtPayloadDraft] = useState(`{\n  "sub": "user_1001",\n  "role": "admin",\n  "scope": ["read", "write"]\n}`);
@@ -52,11 +52,11 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
 
   // Regex
   const [regexPat, setRegexPat] = useState("[\\w.-]+@[\\w.-]+\\.[a-zA-Z]{2,}");
-  const [regexFlags, setRegexFlags] = useTraceString(OperationTraceKeys.sysgeekDevRegexFlags);
+  const [regexFlags, setRegexFlags] = useTraceString(SysGeekTraceKeys.sysgeekDevRegexFlags);
   const [regexText, setRegexText] = useState("联系邮箱：alice@example.com 或 dev.ops@mote.local，手机 13800138000");
 
   // Cron & Timestamp
-  const [cronExpr, setCronExpr] = useTraceString(OperationTraceKeys.sysgeekDevCronExpr);
+  const [cronExpr, setCronExpr] = useTraceString(SysGeekTraceKeys.sysgeekDevCronExpr);
   const [tsInput, setTsInput] = useState(String(Math.floor(Date.now() / 1000)));
 
   useEffect(() => {

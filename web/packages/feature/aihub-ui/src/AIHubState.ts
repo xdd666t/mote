@@ -6,7 +6,7 @@ import type {
   AIPlatformScope,
   CodexAccountRecord,
   FloatingCardState,
-} from "@mote/domain";
+} from "./types";
 
 export type AIHubViewMode = "compact" | "list" | "grid";
 export type PlatformSubTab = "accounts" | "instances" | "automation";
@@ -367,6 +367,7 @@ export class AIHubState extends ObservableStateBase {
   public recycleBinOpen = false;
   public switchHistoryOpen = false;
   public groupManagerOpen = false;
+  public tagManagerOpen = false;
   public settingsDialogOpen = false;
 
   public detailTarget: AccountDetailTarget | null = null;
@@ -611,6 +612,52 @@ export class AIHubState extends ObservableStateBase {
   public setGroupManagerOpen(open: boolean): void {
     this.groupManagerOpen = open;
     this.notify();
+  }
+
+  public setTagManagerOpen(open: boolean): void {
+    this.tagManagerOpen = open;
+    this.notify();
+  }
+
+  public renameTagInFilters(platform: AIPlatformId, oldName: string, newName: string): AIPlatformScope[] {
+    const oldLower = oldName.trim().toLowerCase();
+    const cleanNew = newName.trim();
+    if (!oldLower || !cleanNew || oldName === cleanNew) return [];
+    const replaceList = (list: readonly string[]): { changed: boolean; next: string[] } => {
+      let changed = false;
+      const out: string[] = [];
+      const seen = new Set<string>();
+      for (const item of list) {
+        const mapped = item.trim().toLowerCase() === oldLower ? cleanNew : item;
+        if (mapped !== item) changed = true;
+        const k = mapped.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          out.push(mapped);
+        }
+      }
+      return { changed, next: out };
+    };
+    const affected: AIPlatformScope[] = [];
+    for (const scope of [platform, "all"] as const) {
+      const cur = this.getTabFilterState(scope);
+      const tf = replaceList(cur.tagFilters);
+      let presetsChanged = false;
+      const nextPresets = (cur.presets ?? []).map((p) => {
+        const ptf = replaceList(p.tagFilters);
+        if (!ptf.changed) return p;
+        presetsChanged = true;
+        return { ...p, tagFilters: ptf.next };
+      });
+      if (tf.changed || presetsChanged) {
+        this.setTabFilterState(scope, {
+          ...(tf.changed ? { tagFilters: tf.next } : {}),
+          ...(presetsChanged ? { presets: nextPresets } : {}),
+        });
+        affected.push(scope);
+      }
+    }
+    return affected;
   }
 
   public setSettingsDialogOpen(open: boolean): void {

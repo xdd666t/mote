@@ -4,7 +4,7 @@ import { jsonrepair } from "jsonrepair";
 import { jsonpath } from "json-p3";
 import jmespath from "jmespath";
 import { useAppEnvironment, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { SysGeekTraceKeys } from "../generated/traceKeys";
 import { MoteBadge, MoteButton, MoteInput, MoteSelect, showMoteToast } from "@mote/core-design-system";
 import { CodeMirrorEditor } from "./CodeMirrorEditor";
 
@@ -89,10 +89,10 @@ export const JsonStudioPro: React.FC<{ readonly initialText?: string }> = ({ ini
 }`,
   );
   const [queryMode, setQueryMode] = useTraceState<"jsonpath" | "jmespath" | "ts" | "go">(
-    OperationTraceKeys.sysgeekDevJsonMode,
+    SysGeekTraceKeys.sysgeekDevJsonMode,
     normalizeJsonQueryMode,
   );
-  const [queryExpr, setQueryExpr] = useTraceString(OperationTraceKeys.sysgeekDevJsonExpr);
+  const [queryExpr, setQueryExpr] = useTraceString(SysGeekTraceKeys.sysgeekDevJsonExpr);
 
   const parsed = useMemo(() => {
     try {

@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { classifyFileExt, formatBytes, type LocalFileRef } from "@mote/core-foundation";
-import { MainRouteIds, type MainRouteId } from "@mote/core-navigation";
+import { getFileTrayTargets, type MainRouteId } from "@mote/core-navigation";
 import { MoteBadge, MoteButton, MoteIconButton } from "@mote/core-design-system";
 
 function fileKindIcon(ext: string): React.ReactNode {
@@ -23,37 +23,6 @@ function fileKindIcon(ext: string): React.ReactNode {
   if (kind === "video" || kind === "audio") return <Film size={14} style={{ color: "var(--mote-warning)" }} />;
   if (kind === "archive") return <FileArchive size={14} style={{ color: "var(--mote-accent)" }} />;
   return <Inbox size={14} style={{ color: "var(--mote-text-tertiary)" }} />;
-}
-
-function compatibleTargetsFor(files: readonly LocalFileRef[]): Array<{ route: MainRouteId; subTab?: string; label: string }> {
-  const kinds = new Set(files.map((f) => classifyFileExt(f.ext || f.name)));
-  const out: Array<{ route: MainRouteId; subTab?: string; label: string }> = [];
-  if (kinds.has("image")) {
-    out.push({ route: MainRouteIds.vision, subTab: "compress", label: "送往视觉工坊" });
-    out.push({ route: MainRouteIds.vision, subTab: "upscale", label: "GPU 超分" });
-  }
-  if (kinds.has("pdf") || kinds.has("office") || kinds.has("image")) {
-    const exts = new Set(files.map((f) => (f.ext || "").toLowerCase()));
-    const subTab = exts.has("docx")
-      ? "word-studio"
-      : exts.has("xlsx") || exts.has("csv")
-        ? "excel-studio"
-        : exts.has("pptx")
-          ? "ppt-studio"
-          : kinds.has("pdf")
-            ? "pdf-pages"
-            : "image-to-pdf";
-    out.push({ route: MainRouteIds.doc, subTab, label: "送往文档 Office" });
-  }
-  if (kinds.has("video") || kinds.has("audio")) {
-    out.push({ route: MainRouteIds.media, subTab: "ffmpeg", label: "送往 FFmpeg 剪辑" });
-    out.push({ route: MainRouteIds.media, subTab: "sherpa", label: "送往离线转写" });
-  }
-  if (kinds.has("archive")) {
-    out.push({ route: MainRouteIds.sysgeek, subTab: "archive", label: "7-Zip 浏览解压" });
-  }
-  out.push({ route: MainRouteIds.sysgeek, subTab: "files:age", label: "age 加密" });
-  return out;
 }
 
 export const FileTrayDrawer: React.FC<{
@@ -74,7 +43,7 @@ export const FileTrayDrawer: React.FC<{
     return picked.length > 0 ? picked : files;
   }, [files, selectedTokens]);
 
-  const targets = useMemo(() => compatibleTargetsFor(activeBatch), [activeBatch]);
+  const targets = useMemo(() => getFileTrayTargets(activeBatch), [activeBatch]);
 
   if (!open || typeof document === "undefined") return null;
 

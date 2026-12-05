@@ -10,7 +10,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useAppEnvironment, useTraceBool, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { SysGeekTraceKeys } from "./generated/traceKeys";
 import {
   MoteBadge,
   MoteButton,
@@ -65,10 +65,10 @@ export const PortsPanel: React.FC = () => {
   const env = useAppEnvironment();
   const [ports, setPorts] = useState<PortEntry[]>([]);
   const [loading, setLoading] = useState(false);
-  const [autoRefresh, setAutoRefresh] = useTraceBool(OperationTraceKeys.sysgeekPortsAutoRefresh);
-  const [query, setQuery] = useTraceString(OperationTraceKeys.sysgeekPortsQuery);
+  const [autoRefresh, setAutoRefresh] = useTraceBool(SysGeekTraceKeys.sysgeekPortsAutoRefresh);
+  const [query, setQuery] = useTraceString(SysGeekTraceKeys.sysgeekPortsQuery);
   const [proto, setProto] = useTraceState<"ALL" | "TCP" | "UDP">(
-    OperationTraceKeys.sysgeekPortsProto,
+    SysGeekTraceKeys.sysgeekPortsProto,
     normalizeProto,
   );
   const [killTarget, setKillTarget] = useState<PortEntry | null>(null);
@@ -348,7 +348,7 @@ export const HostsPanel: React.FC = () => {
 export const EnvVaultPanel: React.FC = () => {
   const env = useAppEnvironment();
   const [snap, setSnap] = useState<EnvSnapshot | null>(null);
-  const [query, setQuery] = useTraceString(OperationTraceKeys.sysgeekEnvQuery);
+  const [query, setQuery] = useTraceString(SysGeekTraceKeys.sysgeekEnvQuery);
   const [newPath, setNewPath] = useState("");
   const [newKey, setNewKey] = useState("");
   const [newVal, setNewVal] = useState("");

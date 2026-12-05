@@ -449,7 +449,7 @@ export function createMotePlatformBridge(
       const refs = await ensureLocalFileRefs(env, items);
       if (refs.length > 0) {
         nav.relayToWorkshop({
-          targetRoute: MainRouteIds.doc,
+          targetRoute: 'doc',
           subTab,
           files: refs,
           sourceLabel: '视觉 AI 工坊',

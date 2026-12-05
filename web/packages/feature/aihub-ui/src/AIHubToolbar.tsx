@@ -16,9 +16,10 @@ import {
   RotateCw,
   ScanSearch,
   Settings2,
+  Tags,
   Trash2,
 } from "lucide-react";
-import type { AIPlatformId, AIPlatformScope, QuotaSummary } from "@mote/domain";
+import type { AIPlatformId, AIPlatformScope, QuotaSummary } from "./types";
 import { MoteButton, MoteIconButton } from "@mote/core-design-system";
 import type { AIHubViewMode } from "./AIHubState";
 import { AccountFilterPopover, type AccountFilterPopoverProps } from "./AccountFilterPopover";
@@ -73,6 +74,7 @@ export interface AIHubToolbarProps {
   readonly onOpenSwitchHistory: () => void;
   readonly onReconcileLocal: () => void;
   readonly onOpenGroupManager?: () => void;
+  readonly onOpenTagManager?: () => void;
   readonly canRestartClient?: boolean;
   readonly onRestartClient?: () => void;
   readonly onOpenSettings: () => void;
@@ -107,6 +109,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
   onOpenSwitchHistory,
   onReconcileLocal,
   onOpenGroupManager,
+  onOpenTagManager,
   canRestartClient,
   onRestartClient,
   onOpenSettings,
@@ -159,6 +162,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
             availableTiers={filterConfig.availableTiers}
             tierCounts={filterConfig.tierCounts}
             groupCounts={filterConfig.groupCounts}
+            tagCounts={filterConfig.tagCounts}
             groupFilters={filterConfig.groupFilters}
             tierFilters={filterConfig.tierFilters}
             healthFilters={filterConfig.healthFilters}
@@ -182,6 +186,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
             onDeletePreset={filterConfig.onDeletePreset}
             onResetFilters={filterConfig.onResetFilters}
             onOpenGroupManager={filterConfig.onOpenGroupManager}
+            onOpenTagManager={filterConfig.onOpenTagManager}
           />
         )}
 
@@ -330,6 +335,17 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
                     onClick={() => {
                       setMenuOpen(false);
                       onOpenGroupManager();
+                    }}
+                  />
+                )}
+                {onOpenTagManager && (
+                  <MenuItem
+                    icon={<Tags size={13} />}
+                    label="管理自定义标签"
+                    testId="ai-menu-tags"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenTagManager();
                     }}
                   />
                 )}

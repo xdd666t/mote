@@ -11,7 +11,7 @@ import {
   Subtitles,
 } from "lucide-react";
 import { useAppEnvironment, useTraceBool, useTraceNumber, useTraceString } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { MediaTraceKeys } from "./generated/traceKeys";
 import type { LocalFileRef } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import {
@@ -43,10 +43,10 @@ export const SherpaStudioTab: React.FC<{
   const nav = useMoteNavigation();
   const playerRef = useRef<HTMLVideoElement | null>(null);
 
-  const [language, setLanguage] = useTraceString(OperationTraceKeys.mediaSherpaLanguage);
-  const [chunkSec, setChunkSec] = useTraceNumber(OperationTraceKeys.mediaSherpaChunkSec, 5, 120);
-  const [useItn, setUseItn] = useTraceBool(OperationTraceKeys.mediaSherpaUseItn);
-  const [customModelDir, setCustomModelDir] = useTraceString(OperationTraceKeys.mediaSherpaModelDir);
+  const [language, setLanguage] = useTraceString(MediaTraceKeys.mediaSherpaLanguage);
+  const [chunkSec, setChunkSec] = useTraceNumber(MediaTraceKeys.mediaSherpaChunkSec, 5, 120);
+  const [useItn, setUseItn] = useTraceBool(MediaTraceKeys.mediaSherpaUseItn);
+  const [customModelDir, setCustomModelDir] = useTraceString(MediaTraceKeys.mediaSherpaModelDir);
   const [submitting, setSubmitting] = useState(false);
 
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);

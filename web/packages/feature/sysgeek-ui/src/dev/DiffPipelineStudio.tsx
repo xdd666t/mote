@@ -3,7 +3,7 @@ import { Copy, GitCompare, Plus, Trash2, Workflow } from "lucide-react";
 import { MergeView } from "@codemirror/merge";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { SysGeekTraceKeys } from "../generated/traceKeys";
 import { MoteButton, MoteSegmentedTabs, MoteSelect, showMoteToast } from "@mote/core-design-system";
 
 type PipeOp =
@@ -74,7 +74,7 @@ const normalizeDiffSub = (raw: string): "diff" | "pipeline" => (raw === "pipelin
 export const DiffPipelineStudio: React.FC = () => {
   const env = useAppEnvironment();
   const [sub, setSub] = useTraceState<"diff" | "pipeline">(
-    OperationTraceKeys.sysgeekDevDiffSub,
+    SysGeekTraceKeys.sysgeekDevDiffSub,
     normalizeDiffSub,
   );
   const mergeHostRef = useRef<HTMLDivElement | null>(null);

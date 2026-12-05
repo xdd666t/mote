@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Eye, EyeOff, LayoutGrid, Minus, Plus } from "lucide-react";
-import type { AIPlatformId, AIPlatformScope, QuotaSummary } from "@mote/domain";
+import type { AIPlatformId, AIPlatformScope, QuotaSummary } from "./types";
 import { AIHubPlatformIds } from "./AIHubState";
 import { PlatformLogoIcon, PlatformMetaMap } from "./platformMeta";
 

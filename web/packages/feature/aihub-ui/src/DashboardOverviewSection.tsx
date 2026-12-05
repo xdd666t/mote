@@ -19,7 +19,7 @@ import type {
   CodexAccountRecord,
   PlatformClientStatus,
   WorkBuddyAccountRecord,
-} from "@mote/domain";
+} from "./types";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   filterAndSortAntigravity,

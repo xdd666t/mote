@@ -1,5 +1,5 @@
 import React from "react";
-import type { AIPlatformId } from "@mote/domain";
+import type { AIPlatformId } from "./types";
 
 export interface PlatformVisualMeta {
   readonly id: AIPlatformId;

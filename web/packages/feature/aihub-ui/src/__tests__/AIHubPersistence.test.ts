@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys, OperationTraceManager, type TraceBackendTransport } from "@mote/core-persistence";
+import { OperationTraceManager, type TraceBackendTransport } from "@mote/core-persistence";
+import { AIHubTraceKeys } from "../generated/traceKeys";
+import "../traceMigration";
 import { AIHubViewModel } from "../AIHubViewModel";
 
 function installMemoryLocalStorage() {
@@ -227,9 +229,9 @@ describe("AIHubViewModel trace persistence", () => {
 
   it("updates per-tab state when backend SQLite trace snapshot arrives after mount and cleans stale tab tags independently", async () => {
     const { env, traceManager } = createTestEnv({
-      [OperationTraceKeys.aihubActivePlatform]: "antigravity",
+      [AIHubTraceKeys.aihubActivePlatform]: "antigravity",
       // 模拟老版本单选字符串持久化格式，验证平滑向前迁移为多选数组
-      [OperationTraceKeys.aihubTabFilterAntigravity]: JSON.stringify({
+      [AIHubTraceKeys.aihubTabFilterAntigravity]: JSON.stringify({
         sortBy: "quota_desc",
         searchQuery: "",
         groupFilter: "g_personal",
@@ -237,7 +239,7 @@ describe("AIHubViewModel trace persistence", () => {
         healthFilter: "healthy",
         tagFilter: "付费",
       }),
-      [OperationTraceKeys.aihubTabFilterCodex]: JSON.stringify({
+      [AIHubTraceKeys.aihubTabFilterCodex]: JSON.stringify({
         sortBy: "recent",
         searchQuery: "cx",
         groupFilter: "g_personal", // 不属于 codex 的分组，加载快照后应只清理 codex
@@ -273,8 +275,8 @@ describe("AIHubViewModel trace persistence", () => {
 
   it("prunes removed tags from both active filters and saved config presets and persists hidden platforms", async () => {
     const { env, traceManager } = createTestEnv({
-      [OperationTraceKeys.aihubActivePlatform]: "antigravity",
-      [OperationTraceKeys.aihubTabFilterAntigravity]: JSON.stringify({
+      [AIHubTraceKeys.aihubActivePlatform]: "antigravity",
+      [AIHubTraceKeys.aihubTabFilterAntigravity]: JSON.stringify({
         sortBy: "manual",
         searchQuery: "",
         groupFilters: ["g_personal", "g_deleted"],
@@ -331,5 +333,30 @@ describe("AIHubViewModel trace persistence", () => {
 
     vm2.dispose();
     tm2.dispose();
+  });
+
+  it("migrates legacy global AIHub filter keys in localStorage into the active tab", () => {
+    window.localStorage.setItem(
+      "mote.operation_trace.v1",
+      JSON.stringify({
+        "aihub.active_platform": "antigravity",
+        "aihub.sort_by": "quota_asc",
+        "aihub.health_filter": "healthy",
+        "aihub.tag_filter": "付费",
+      }),
+    );
+    const { traceManager } = createTestEnv();
+
+    expect(traceManager.get(AIHubTraceKeys.aihubTabFilterCodex)).toBe("");
+    expect(JSON.parse(traceManager.get(AIHubTraceKeys.aihubTabFilterAntigravity))).toEqual({
+      sortBy: "quota_asc",
+      searchQuery: "",
+      groupFilter: "",
+      tierFilter: "",
+      healthFilter: "healthy",
+      tagFilter: "付费",
+    });
+
+    traceManager.dispose();
   });
 });

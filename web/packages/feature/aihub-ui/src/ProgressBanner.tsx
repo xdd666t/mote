@@ -1,6 +1,6 @@
 import React from "react";
 import { CheckCircle2, Loader2, X } from "lucide-react";
-import type { AIHubProgressEvent } from "@mote/domain";
+import type { AIHubProgressEvent } from "./types";
 import { MoteProgressBar } from "@mote/core-design-system";
 
 const KindLabel: Record<AIHubProgressEvent["kind"], string> = {

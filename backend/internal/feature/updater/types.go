@@ -1,7 +1,6 @@
 package updater
 
 import (
-	"context"
 	"strconv"
 	"strings"
 )
@@ -23,22 +22,6 @@ type Status struct {
 	Message         string  `json:"message"`
 	UnsignedDesktop bool    `json:"unsignedDesktop"`
 	ReleaseNotes    string  `json:"releaseNotes"`
-}
-
-// DesktopReleaseInfo 描述桌面宿主原生自更新器（MyGo）返回的远端版本信息与热更新安装动作。
-type DesktopReleaseInfo struct {
-	Version     string
-	Notes       string
-	ForceUpdate bool
-	Install     func(ctx context.Context, onProgress func(downloaded, total int64)) error
-}
-
-// DesktopUpdateProvider 抽象桌面 GUI 框架的自更新检查、原地热更新与重启能力，使 feature/updater 保持纯无头解耦。
-type DesktopUpdateProvider interface {
-	Enabled() bool
-	Check(ctx context.Context) (*DesktopReleaseInfo, error)
-	Relaunch()
-	CleanupLeftovers()
 }
 
 // NormalizeSemver 清洗版本号前缀与空白。

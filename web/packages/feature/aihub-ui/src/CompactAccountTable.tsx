@@ -8,7 +8,7 @@ import type {
   AntigravityAccountRecord,
   CodexAccountRecord,
   WorkBuddyAccountRecord,
-} from "@mote/domain";
+} from "./types";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   PlatformLogoIcon,

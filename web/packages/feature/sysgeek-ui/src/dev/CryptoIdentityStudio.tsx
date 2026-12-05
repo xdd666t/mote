@@ -8,7 +8,7 @@ import * as OTPAuth from "otpauth";
 import { ZxcvbnFactory } from "@zxcvbn-ts/core";
 import * as zxcvbnCommon from "@zxcvbn-ts/language-common";
 import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { SysGeekTraceKeys } from "../generated/traceKeys";
 import {
   MoteBadge,
   MoteButton,
@@ -52,7 +52,7 @@ const normalizeSmAlgo = (raw: string): "sm4" | "sm2" => (raw === "sm2" ? "sm2" :
 export const CryptoIdentityStudio: React.FC = () => {
   const env = useAppEnvironment();
   const [sub, setSub] = useTraceState<"hash" | "sm" | "identity">(
-    OperationTraceKeys.sysgeekDevCryptoSub,
+    SysGeekTraceKeys.sysgeekDevCryptoSub,
     normalizeCryptoSub,
   );
 
@@ -62,7 +62,7 @@ export const CryptoIdentityStudio: React.FC = () => {
   const [hashes, setHashes] = useState({ sha256: "", sha512: "", hmac: "", sm3: "" });
 
   // 国密 SM2/SM4
-  const [smAlgo, setSmAlgo] = useTraceState<"sm4" | "sm2">(OperationTraceKeys.sysgeekDevSmAlgo, normalizeSmAlgo);
+  const [smAlgo, setSmAlgo] = useTraceState<"sm4" | "sm2">(SysGeekTraceKeys.sysgeekDevSmAlgo, normalizeSmAlgo);
   const [sm4Key, setSm4Key] = useState("0123456789abcdeffedcba9876543210"); // 32 hex chars = 128-bit
   const [smInput, setSmInput] = useState("国密 SM4/SM2 本地离线加解密测试");
   const [smOutput, setSmOutput] = useState("");

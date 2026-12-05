@@ -1,6 +1,6 @@
 import React from "react";
 import { Copy } from "lucide-react";
-import type { AIPlatformId } from "@mote/domain";
+import type { AIPlatformId } from "../types";
 import { PlatformLogoIcon, PlatformMetaMap } from "../platformMeta";
 
 export interface AccountCardHeaderProps {

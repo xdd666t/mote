@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Cpu, Download, Film, Layers, Mic } from "lucide-react";
 import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { MediaTraceKeys } from "./generated/traceKeys";
 import type { LocalFileRef } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import type { JobRecord } from "@mote/domain";
@@ -36,7 +36,7 @@ export const MediaPage: React.FC = () => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
 
-  const [tab, setTab] = useTraceState<MediaTab>(OperationTraceKeys.mediaActiveTab, normalizeMediaTab);
+  const [tab, setTab] = useTraceState<MediaTab>(MediaTraceKeys.mediaActiveTab, normalizeMediaTab);
   const [avail, setAvail] = useState<MediaAvailability>(DEFAULT_AVAIL);
   const [files, setFiles] = useState<LocalFileRef[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -84,7 +84,7 @@ export const MediaPage: React.FC = () => {
 
   // 接收全局拖放、文件暂存箱或智能嗅探器接力送入的媒体文件 / 视频链接
   useEffect(() => {
-    const relay = nav.consumeRelay(MainRouteIds.media);
+    const relay = nav.consumeRelay("media");
     if (!relay) return;
     if (relay.subTab === "ytdlp" || relay.subTab === "sherpa" || relay.subTab === "concat_gif" || relay.subTab === "ffmpeg") {
       setTab(relay.subTab);

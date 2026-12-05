@@ -1,10 +1,27 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const WEB_ROOT = path.resolve(__dirname, "..");
+
+function resolvePdfjsDistDir() {
+  const candidates = [
+    path.join(WEB_ROOT, "packages", "feature", "doc-ui", "package.json"),
+    path.join(WEB_ROOT, "package.json"),
+  ];
+  for (const pkgJson of candidates) {
+    try {
+      const req = createRequire(pkgJson);
+      return path.dirname(req.resolve("pdfjs-dist/package.json"));
+    } catch {
+      // continue
+    }
+  }
+  return path.join(WEB_ROOT, "node_modules", "pdfjs-dist");
+}
 
 const CJK_CMAP_FILES = [
   "Adobe-GB1-UCS2.bcmap",
@@ -33,7 +50,7 @@ function walkFiles(dir) {
 }
 
 function syncCjkCmaps() {
-  const srcDir = path.join(WEB_ROOT, "node_modules", "pdfjs-dist", "cmaps");
+  const srcDir = path.join(resolvePdfjsDistDir(), "cmaps");
   const destDir = path.join(WEB_ROOT, "public", "cmaps");
   if (!fs.existsSync(srcDir)) {
     throw new Error(`Missing pdfjs-dist cmaps directory: ${srcDir}`);
@@ -52,7 +69,7 @@ function syncCjkCmaps() {
 }
 
 function syncStandardFonts() {
-  const srcDir = path.join(WEB_ROOT, "node_modules", "pdfjs-dist", "standard_fonts");
+  const srcDir = path.join(resolvePdfjsDistDir(), "standard_fonts");
   const destDir = path.join(WEB_ROOT, "public", "standard_fonts");
   if (!fs.existsSync(srcDir)) {
     throw new Error(`Missing pdfjs-dist standard_fonts directory: ${srcDir}`);

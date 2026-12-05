@@ -1,0 +1,28 @@
+import { Sparkles } from "lucide-react";
+import type { FeatureManifest } from "@mote/core-navigation";
+import { AIHubPage } from "./AIHubPage";
+import { FloatingCardApp } from "./floating/FloatingCardApp";
+
+export const AIHUB_ROUTE_ID = "aihub";
+
+export const aihubFeatureManifest: FeatureManifest = {
+  id: AIHUB_ROUTE_ID,
+  order: 10,
+  defaultPinned: true,
+  route: {
+    id: AIHUB_ROUTE_ID,
+    label: "AI 额度与切号",
+    shortLabel: "AI 额度",
+    description: "Codex、Antigravity 与 WorkBuddy（国内版）真实配额看板、积分签到与本机一键切号",
+    phaseStatus: "live",
+    keywords: ["ai", "quota", "codex", "antigravity", "workbuddy", "oauth", "额度", "切号", "签到", "积分"],
+    pinEligible: true,
+    fixedSelectable: false,
+    visibleInToolbox: true,
+  },
+  icon: Sparkles,
+  renderPage: () => <AIHubPage />,
+  extraViews: {
+    "floating-card": () => <FloatingCardApp />,
+  },
+};

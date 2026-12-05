@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
-import { DefaultPinnedRouteIds, MainRouteIds } from "@mote/core-navigation";
+import {
+  clearFeatureManifests,
+  getDefaultPinnedRouteIds,
+  MainRouteIds,
+  registerFeatureManifests,
+  type FeatureManifest,
+} from "@mote/core-navigation";
 import { OperationTraceKeys, OperationTraceManager, type TraceBackendTransport } from "@mote/core-persistence";
 import {
   buildSideNavItems,
@@ -11,6 +17,131 @@ import {
   SideNavItemStatus,
   sideNavItemTranslationY,
 } from "../index";
+
+const StubIcon = () => null;
+
+const TEST_MANIFESTS: readonly FeatureManifest[] = [
+  {
+    id: "aihub",
+    order: 10,
+    route: {
+      id: "aihub",
+      label: "AI 额度与切号",
+      shortLabel: "AI 额度",
+      description: "配额看板",
+      phaseStatus: "live",
+      keywords: ["ai", "quota"],
+      pinEligible: true,
+      fixedSelectable: false,
+      visibleInToolbox: true,
+    },
+    icon: StubIcon,
+    renderPage: () => null,
+  },
+  {
+    id: "vision",
+    order: 20,
+    route: {
+      id: "vision",
+      label: "视觉 AI 工坊",
+      shortLabel: "视觉 AI",
+      description: "图像处理",
+      phaseStatus: "live",
+      keywords: ["image", "vision"],
+      pinEligible: true,
+      fixedSelectable: false,
+      visibleInToolbox: true,
+    },
+    icon: StubIcon,
+    renderPage: () => null,
+  },
+  {
+    id: "doc",
+    order: 30,
+    route: {
+      id: "doc",
+      label: "文档与 Office 深度工坊",
+      shortLabel: "Office",
+      description: "PDF 与办公文档",
+      phaseStatus: "live",
+      keywords: ["pdf", "office"],
+      pinEligible: true,
+      fixedSelectable: false,
+      visibleInToolbox: true,
+    },
+    icon: StubIcon,
+    renderPage: () => null,
+  },
+  {
+    id: "media",
+    order: 40,
+    route: {
+      id: "media",
+      label: "音视频转写",
+      shortLabel: "音视频",
+      description: "FFmpeg 与语音转写",
+      phaseStatus: "live",
+      keywords: ["video", "audio"],
+      pinEligible: true,
+      fixedSelectable: false,
+      visibleInToolbox: true,
+    },
+    icon: StubIcon,
+    renderPage: () => null,
+  },
+  {
+    id: "sysgeek",
+    order: 50,
+    route: {
+      id: "sysgeek",
+      label: "系统与极客",
+      shortLabel: "系统极客",
+      description: "端口 Hosts 与极客工具",
+      phaseStatus: "live",
+      keywords: ["hosts", "port"],
+      pinEligible: true,
+      fixedSelectable: false,
+      visibleInToolbox: true,
+    },
+    icon: StubIcon,
+    renderPage: () => null,
+  },
+  {
+    id: MainRouteIds.engines,
+    order: 60,
+    route: {
+      id: MainRouteIds.engines,
+      label: "引擎中心",
+      shortLabel: "引擎中心",
+      description: "开源引擎管理",
+      phaseStatus: "live",
+      keywords: ["engine"],
+      pinEligible: true,
+      fixedSelectable: false,
+      visibleInToolbox: true,
+    },
+    icon: StubIcon,
+    renderPage: () => null,
+  },
+  {
+    id: MainRouteIds.settings,
+    order: 90,
+    defaultPinned: false,
+    route: {
+      id: MainRouteIds.settings,
+      label: "设置",
+      shortLabel: "设置",
+      description: "外观与备份",
+      phaseStatus: "live",
+      keywords: ["settings"],
+      pinEligible: false,
+      fixedSelectable: true,
+      visibleInToolbox: false,
+    },
+    icon: StubIcon,
+    renderPage: () => null,
+  },
+];
 
 function installMemoryLocalStorage() {
   const store = new Map<string, string>();
@@ -113,16 +244,19 @@ describe("ShellLayoutSpec & sideNavItemTranslationY", () => {
 describe("ShellViewModel sidebar & toolbox orchestration", () => {
   beforeEach(() => {
     installMemoryLocalStorage();
+    clearFeatureManifests();
+    registerFeatureManifests(TEST_MANIFESTS);
   });
 
   it("defaults to expanded sidebar with all 6 workshops pinned", () => {
     const { env } = createTestEnv();
     const vm = new ShellViewModel(env);
+    const defaultPinned = getDefaultPinnedRouteIds();
 
     expect(vm.state.sidebarHidden).toBe(false);
     expect(vm.state.sidebarWidth).toBeNull();
-    expect(vm.state.pinnedRouteIds).toEqual(DefaultPinnedRouteIds);
-    expect(vm.state.sideNavItems.map((i) => i.routeId)).toEqual(DefaultPinnedRouteIds);
+    expect(vm.state.pinnedRouteIds).toEqual(defaultPinned);
+    expect(vm.state.sideNavItems.map((i) => i.routeId)).toEqual(defaultPinned);
 
     vm.dispose();
     env.traceManager.dispose();
@@ -192,7 +326,7 @@ describe("ShellViewModel sidebar & toolbox orchestration", () => {
     vm.setSidebarMode(ShellSidebarModes.rail);
     const vmRestored = new ShellViewModel(env);
     expect(vmRestored.state.sidebarMode).toBe(ShellSidebarModes.rail);
-    expect(vmRestored.state.sideNavItems.find((i) => i.routeId === MainRouteIds.doc)?.label).toBe("Office");
+    expect(vmRestored.state.sideNavItems.find((i) => i.routeId === "doc")?.label).toBe("Office");
 
     vm.dispose();
     vmRestored.dispose();
@@ -206,11 +340,11 @@ describe("ShellViewModel sidebar & toolbox orchestration", () => {
     // 将 index 0 (aihub) 拖到 index 2 (doc) 之后 -> newIndex = 3
     vm.moveVisiblePinnedRoute(0, 3);
     expect(vm.state.pinnedRouteIds).toEqual([
-      MainRouteIds.vision,
-      MainRouteIds.doc,
-      MainRouteIds.aihub,
-      MainRouteIds.media,
-      MainRouteIds.sysgeek,
+      "vision",
+      "doc",
+      "aihub",
+      "media",
+      "sysgeek",
       MainRouteIds.engines,
     ]);
     expect(env.traceManager.get(OperationTraceKeys.shellPinnedRoutes)).toBe(
@@ -225,27 +359,27 @@ describe("ShellViewModel sidebar & toolbox orchestration", () => {
     const { env } = createTestEnv();
     const vm = new ShellViewModel(env);
 
-    vm.navigate(MainRouteIds.doc);
-    expect(vm.state.activeRoute).toBe(MainRouteIds.doc);
+    vm.navigate("doc");
+    expect(vm.state.activeRoute).toBe("doc");
 
-    vm.unpinRoute(MainRouteIds.doc);
-    expect(vm.state.pinnedRouteIds).not.toContain(MainRouteIds.doc);
+    vm.unpinRoute("doc");
+    expect(vm.state.pinnedRouteIds).not.toContain("doc");
     expect(vm.state.activeRoute).toBe(MainRouteIds.toolbox);
 
     // 从百宝箱或命令面板打开未固定工坊 -> 侧边栏临时呈现，但不污染已固定列表
-    vm.navigate(MainRouteIds.doc);
-    expect(vm.state.activeRoute).toBe(MainRouteIds.doc);
-    expect(vm.state.pinnedRouteIds).not.toContain(MainRouteIds.doc);
+    vm.navigate("doc");
+    expect(vm.state.activeRoute).toBe("doc");
+    expect(vm.state.pinnedRouteIds).not.toContain("doc");
     const items = buildSideNavItems(vm.state.pinnedRouteIds, vm.state.activeRoute);
-    const transient = items.find((i) => i.routeId === MainRouteIds.doc);
+    const transient = items.find((i) => i.routeId === "doc");
     expect(transient?.status).toBe(SideNavItemStatus.TransientSelected);
     expect(transient?.removable).toBe(false);
     expect(transient?.showDragHandle).toBe(false);
 
     // 重新固定回侧边栏
-    vm.pinRoute(MainRouteIds.doc);
-    expect(vm.state.pinnedRouteIds).toContain(MainRouteIds.doc);
-    const pinnedItem = vm.state.sideNavItems.find((i) => i.routeId === MainRouteIds.doc);
+    vm.pinRoute("doc");
+    expect(vm.state.pinnedRouteIds).toContain("doc");
+    const pinnedItem = vm.state.sideNavItems.find((i) => i.routeId === "doc");
     expect(pinnedItem?.status).toBe(SideNavItemStatus.Pinned);
 
     vm.dispose();
@@ -256,7 +390,7 @@ describe("ShellViewModel sidebar & toolbox orchestration", () => {
     const { env } = createTestEnv();
     const vm = new ShellViewModel(env);
 
-    for (const id of [...DefaultPinnedRouteIds]) {
+    for (const id of [...getDefaultPinnedRouteIds()]) {
       vm.unpinRoute(id);
     }
     expect(vm.state.pinnedRouteIds).toEqual([]);
@@ -273,9 +407,9 @@ describe("ShellViewModel sidebar & toolbox orchestration", () => {
 
   it("filters toolbox routes by Chinese text, keywords, and pinyin initials", () => {
     expect(filterToolboxRoutes("").length).toBe(6);
-    expect(filterToolboxRoutes("pdf").map((r) => r.id)).toEqual([MainRouteIds.doc]);
+    expect(filterToolboxRoutes("pdf").map((r) => r.id)).toEqual(["doc"]);
     expect(filterToolboxRoutes("yqzx").map((r) => r.id)).toEqual([MainRouteIds.engines]);
-    expect(filterToolboxRoutes("音视频").map((r) => r.id)).toEqual([MainRouteIds.media]);
+    expect(filterToolboxRoutes("音视频").map((r) => r.id)).toEqual(["media"]);
     expect(filterToolboxRoutes("不存在的工坊名")).toEqual([]);
   });
 });

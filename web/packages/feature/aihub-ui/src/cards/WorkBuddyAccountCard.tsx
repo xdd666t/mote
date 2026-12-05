@@ -13,7 +13,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import type { WorkBuddyAccountRecord } from "@mote/domain";
+import type { WorkBuddyAccountRecord } from "../types";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   formatCredits,

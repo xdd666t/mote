@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Archive, Cpu, FolderOpen, Lock, PackageOpen, PackagePlus } from "lucide-react";
 import { useAppEnvironment, useTraceNumber, useTraceState } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { SysGeekTraceKeys } from "../generated/traceKeys";
 import { formatBytes } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import {
@@ -39,11 +39,11 @@ export const ArchiveStudio: React.FC<{ readonly sevenZipReady: boolean; readonly
 
   const [createInputs, setCreateInputs] = useState<string[]>([]);
   const [createFmt, setCreateFmt] = useTraceState<"7z" | "zip" | "tar">(
-    OperationTraceKeys.sysgeekArchiveFmt,
+    SysGeekTraceKeys.sysgeekArchiveFmt,
     normalizeArchiveFmt,
   );
   const [createPassword, setCreatePassword] = useState("");
-  const [createLevel, setCreateLevel] = useTraceNumber(OperationTraceKeys.sysgeekArchiveLevel, 0, 9);
+  const [createLevel, setCreateLevel] = useTraceNumber(SysGeekTraceKeys.sysgeekArchiveLevel, 0, 9);
   const [lastOutput, setLastOutput] = useState("");
   const [busy, setBusy] = useState(false);
 

@@ -7,7 +7,7 @@ import {
   type AntigravityAccountRecord,
   type CodexAccountRecord,
   type WorkBuddyAccountRecord,
-} from "@mote/domain";
+} from "../types";
 import {
   pickRecommendedAntigravity,
   pickRecommendedCodex,

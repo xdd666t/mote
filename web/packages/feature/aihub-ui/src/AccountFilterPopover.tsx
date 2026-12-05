@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Check, FolderKanban, Pin, SlidersHorizontal } from "lucide-react";
-import type { AIPlatformScope, AccountGroup } from "@mote/domain";
+import { Check, FolderKanban, Pin, SlidersHorizontal, Tags } from "lucide-react";
+import type { AIPlatformScope, AccountGroup } from "./types";
 import type { AIHubConfigPreset, AIHubHealthFilter, AIHubSortBy } from "./AIHubState";
 import { ConfigPresetBar } from "./ConfigPresetBar";
 
@@ -97,6 +97,7 @@ export interface AccountFilterPopoverProps {
   readonly availableTiers?: readonly string[];
   readonly tierCounts?: Readonly<Record<string, number>>;
   readonly groupCounts?: Readonly<Record<string, number>>;
+  readonly tagCounts?: Readonly<Record<string, number>>;
   readonly groupFilters: readonly string[];
   readonly tierFilters: readonly string[];
   readonly healthFilters: readonly AIHubHealthFilter[];
@@ -120,6 +121,7 @@ export interface AccountFilterPopoverProps {
   readonly onDeletePreset?: (presetId: string) => void;
   readonly onResetFilters: () => void;
   readonly onOpenGroupManager: () => void;
+  readonly onOpenTagManager?: () => void;
 }
 
 export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
@@ -129,6 +131,7 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
   availableTiers,
   tierCounts,
   groupCounts,
+  tagCounts,
   groupFilters,
   tierFilters,
   healthFilters,
@@ -152,6 +155,7 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
   onDeletePreset,
   onResetFilters,
   onOpenGroupManager,
+  onOpenTagManager,
 }) => {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -407,23 +411,51 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
           )}
 
           {/* 4. 自定义标签（多选） */}
-          {allTags.length > 0 && (
-            <FilterSection title="自定义标签">
-              <MultiChip
-                testId="filter-tag-all"
-                active={effectiveTagFilters.length === 0}
-                label="全部"
-                onClick={handleClearTags}
-              />
-              {allTags.map((tag) => (
-                <MultiChip
-                  key={tag}
-                  testId={`filter-tag-${tag}`}
-                  active={effectiveTagFilters.includes(tag)}
-                  label={`#${tag}`}
-                  onClick={() => onToggleTag(tag)}
-                />
-              ))}
+          {(allTags.length > 0 || Boolean(onOpenTagManager)) && (
+            <FilterSection
+              title="自定义标签"
+              action={
+                onOpenTagManager ? (
+                  <button
+                    type="button"
+                    data-testid="popover-open-tag-manager"
+                    onClick={() => {
+                      setOpen(false);
+                      onOpenTagManager();
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline"
+                    style={{ color: "var(--mote-accent)" }}
+                  >
+                    <Tags size={11} />
+                    管理标签
+                  </button>
+                ) : undefined
+              }
+            >
+              {allTags.length > 0 ? (
+                <>
+                  <MultiChip
+                    testId="filter-tag-all"
+                    active={effectiveTagFilters.length === 0}
+                    label="全部"
+                    onClick={handleClearTags}
+                  />
+                  {allTags.map((tag) => (
+                    <MultiChip
+                      key={tag}
+                      testId={`filter-tag-${tag}`}
+                      active={effectiveTagFilters.includes(tag)}
+                      label={`#${tag}`}
+                      count={tagCounts ? (tagCounts[tag] ?? 0) : undefined}
+                      onClick={() => onToggleTag(tag)}
+                    />
+                  ))}
+                </>
+              ) : (
+                <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                  暂无标签，点击右侧「管理标签」新建
+                </span>
+              )}
             </FilterSection>
           )}
 

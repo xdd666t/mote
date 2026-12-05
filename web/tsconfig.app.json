@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./.tsbuild",
+    "tsBuildInfoFile": "./.tsbuild/tsconfig.app.tsbuildinfo"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "./packages/desktop-app" }
+  ]
+}

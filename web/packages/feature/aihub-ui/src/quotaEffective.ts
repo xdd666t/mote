@@ -3,7 +3,7 @@ import type {
   AIPlatformId,
   AntigravityQuotaBucket,
   CodexQuota,
-} from "@mote/domain";
+} from "./types";
 import { formatRemainingDuration } from "./platformMeta";
 
 export interface EffectiveWindowQuota {

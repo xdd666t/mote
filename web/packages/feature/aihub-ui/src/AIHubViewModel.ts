@@ -1,5 +1,7 @@
+import "./generated/rpcContract";
+import "./traceMigration";
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys, type OperationTraceKey } from "@mote/core-persistence";
+import { AIHubTraceKeys, type AIHubTraceKey } from "./generated/traceKeys";
 import type {
   AIHubProgressEvent,
   AIHubSnapshot,
@@ -16,7 +18,7 @@ import type {
   WorkBuddyAutoCheckinSettings,
   WorkBuddyCheckinLogRecord,
   WorkBuddyCheckinState,
-} from "@mote/domain";
+} from "./types";
 import { showMoteToast } from "@mote/core-design-system";
 import { collectScopedTags } from "./accountFilters";
 import { collectResetExpiredTargets } from "./quotaEffective";
@@ -36,11 +38,11 @@ import {
 import { AIHubTransferActions } from "./AIHubTransferActions";
 import { PlatformMetaMap } from "./platformMeta";
 
-const TabFilterTraceKeyMap: Record<AIPlatformScope, OperationTraceKey> = {
-  all: OperationTraceKeys.aihubTabFilterAll,
-  codex: OperationTraceKeys.aihubTabFilterCodex,
-  antigravity: OperationTraceKeys.aihubTabFilterAntigravity,
-  workbuddy: OperationTraceKeys.aihubTabFilterWorkbuddy,
+const TabFilterTraceKeyMap: Record<AIPlatformScope, AIHubTraceKey> = {
+  all: AIHubTraceKeys.aihubTabFilterAll,
+  codex: AIHubTraceKeys.aihubTabFilterCodex,
+  antigravity: AIHubTraceKeys.aihubTabFilterAntigravity,
+  workbuddy: AIHubTraceKeys.aihubTabFilterWorkbuddy,
 };
 
 export interface CodexAPIKeyForm {
@@ -113,7 +115,7 @@ export class AIHubViewModel {
 
   public constructor(env: AppEnvironment) {
     this.env = env;
-    this.transfer = new AIHubTransferActions(env, this.state, (snap) => this.applySnapshot(snap));
+    this.transfer = new AIHubTransferActions(env, this.state, (snap) => this.applySnapshot(snap), (scopes) => scopes.forEach((s) => this.persistTabFilter(s)));
 
     this.hydrateFromTrace();
     this.unsubTrace =
@@ -153,14 +155,14 @@ export class AIHubViewModel {
     }
   }
 
-  private writeTraceBatch(updates: Partial<Record<OperationTraceKey, string>>): void {
+  private writeTraceBatch(updates: Partial<Record<AIHubTraceKey, string>>): void {
     if (typeof this.env.traceManager.setBatch === "function") {
       this.env.traceManager.setBatch(updates);
       return;
     }
     for (const [k, v] of Object.entries(updates)) {
       if (typeof v === "string") {
-        this.env.traceManager.set(k as OperationTraceKey, v);
+        this.env.traceManager.set(k as AIHubTraceKey, v);
       }
     }
   }
@@ -171,13 +173,13 @@ export class AIHubViewModel {
   }
 
   private hydrateFromTrace(): void {
-    const savedScope = this.env.traceManager.get(OperationTraceKeys.aihubActivePlatform);
+    const savedScope = this.env.traceManager.get(AIHubTraceKeys.aihubActivePlatform);
     if (savedScope === "all" || savedScope === "codex" || savedScope === "antigravity" || savedScope === "workbuddy") {
       this.state.setActivePlatform(savedScope);
     }
-    const savedHidden = this.env.traceManager.get(OperationTraceKeys.aihubHiddenPlatforms);
+    const savedHidden = this.env.traceManager.get(AIHubTraceKeys.aihubHiddenPlatforms);
     this.state.setHiddenPlatforms(parseHiddenPlatforms(savedHidden));
-    const savedView = this.env.traceManager.get(OperationTraceKeys.aihubViewMode);
+    const savedView = this.env.traceManager.get(AIHubTraceKeys.aihubViewMode);
     if (savedView === "grid" || savedView === "list" || savedView === "compact") {
       this.state.setViewMode(savedView);
     }
@@ -196,13 +198,13 @@ export class AIHubViewModel {
   }
 
   private reconcileFiltersWithSnapshot(snap: AIHubSnapshot): void {
-    const stalePatches: Partial<Record<OperationTraceKey, string>> = {};
+    const stalePatches: Partial<Record<AIHubTraceKey, string>> = {};
     for (const scope of AIHubTabScopes) {
       const cur = this.state.getTabFilterState(scope);
       const scopedGroups = scope === "all" ? snap.groups : snap.groups.filter((g) => g.platform === scope);
       const validGroupIds = new Set(scopedGroups.map((g) => g.id));
       const validTags = new Set(
-        collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts),
+        collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts, snap.tags),
       );
       const patch: {
         groupFilters?: readonly string[];
@@ -259,12 +261,12 @@ export class AIHubViewModel {
   public setActivePlatform(scope: AIPlatformScope): void {
     if (this.state.activePlatform === scope) return;
     this.state.setActivePlatform(scope);
-    this.env.traceManager.set(OperationTraceKeys.aihubActivePlatform, scope);
+    this.env.traceManager.set(AIHubTraceKeys.aihubActivePlatform, scope);
   }
 
   public setHiddenPlatforms(ids: readonly AIPlatformId[]): void {
     if (!this.state.setHiddenPlatforms(ids)) return;
-    this.env.traceManager.set(OperationTraceKeys.aihubHiddenPlatforms, serializeHiddenPlatforms(this.state.hiddenPlatforms));
+    this.env.traceManager.set(AIHubTraceKeys.aihubHiddenPlatforms, serializeHiddenPlatforms(this.state.hiddenPlatforms));
   }
 
   public togglePlatformHidden(platform: AIPlatformId): void {
@@ -286,7 +288,7 @@ export class AIHubViewModel {
 
   public setViewMode(mode: AIHubViewMode): void {
     this.state.setViewMode(mode);
-    this.env.traceManager.set(OperationTraceKeys.aihubViewMode, mode);
+    this.env.traceManager.set(AIHubTraceKeys.aihubViewMode, mode);
   }
 
   public cycleViewMode(): void {
@@ -387,7 +389,7 @@ export class AIHubViewModel {
       const scopedGroups = scope === "all" ? snap.groups : snap.groups.filter((g) => g.platform === scope);
       const validGroupIds = new Set(scopedGroups.map((g) => g.id));
       const validTags = new Set(
-        collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts),
+        collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts, snap.tags),
       );
       nextGroups = nextGroups.filter((gid) => gid === "__ungrouped__" || validGroupIds.has(gid));
       nextTags = nextTags.filter((t) => validTags.has(t));

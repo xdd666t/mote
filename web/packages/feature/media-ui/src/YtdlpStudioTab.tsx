@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Activity, Check, Cpu, Download, FolderOpen, Globe, ListVideo } from "lucide-react";
 import { useAppEnvironment, useTraceBool, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { MediaTraceKeys } from "./generated/traceKeys";
 import { formatBytes } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import {
@@ -34,18 +34,18 @@ export const YtdlpStudioTab: React.FC<{
   const nav = useMoteNavigation();
 
   const [url, setUrl] = useState(initialUrl ?? "");
-  const [cookiesBrowser, setCookiesBrowser] = useTraceString(OperationTraceKeys.mediaYtdlpCookies);
-  const [proxyUrl, setProxyUrl] = useTraceString(OperationTraceKeys.mediaYtdlpProxy);
-  const [outputDir, setOutputDir] = useTraceString(OperationTraceKeys.mediaYtdlpOutputDir);
-  const [mode, setMode] = useTraceState<YtdlpMode>(OperationTraceKeys.mediaYtdlpMode, normalizeYtdlpMode);
+  const [cookiesBrowser, setCookiesBrowser] = useTraceString(MediaTraceKeys.mediaYtdlpCookies);
+  const [proxyUrl, setProxyUrl] = useTraceString(MediaTraceKeys.mediaYtdlpProxy);
+  const [outputDir, setOutputDir] = useTraceString(MediaTraceKeys.mediaYtdlpOutputDir);
+  const [mode, setMode] = useTraceState<YtdlpMode>(MediaTraceKeys.mediaYtdlpMode, normalizeYtdlpMode);
   const [selectedFormatId, setSelectedFormatId] = useState("");
-  const [subtitles, setSubtitles] = useTraceBool(OperationTraceKeys.mediaYtdlpSubtitles);
-  const [embedThumb, setEmbedThumb] = useTraceBool(OperationTraceKeys.mediaYtdlpEmbedThumb);
+  const [subtitles, setSubtitles] = useTraceBool(MediaTraceKeys.mediaYtdlpSubtitles);
+  const [embedThumb, setEmbedThumb] = useTraceBool(MediaTraceKeys.mediaYtdlpEmbedThumb);
 
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<YTDLPProbe | null>(null);
   const [formatFilter, setFormatFilter] = useTraceState<"video" | "audio">(
-    OperationTraceKeys.mediaYtdlpFormatFilter,
+    MediaTraceKeys.mediaYtdlpFormatFilter,
     normalizeFormatFilter,
   );
   const [selectedEntries, setSelectedEntries] = useState<Set<number>>(() => new Set());

@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Cpu, Inbox, LayoutGrid, Loader2, MoreHorizontal, Pin, ShieldCheck } from "lucide-react";
 import { MainRouteIds } from "@mote/core-navigation";
+import { DOC_ROUTE_ID } from "../manifest";
 import {
   createOfficeFileFromNativeFile,
   getToolById,
@@ -148,7 +149,7 @@ export const DocWorkspaceHost: React.FC = () => {
   }, [isNarrow, ctrl.sidebar]);
 
   useEffect(() => {
-    if (ctrl.nav.activeRoute !== MainRouteIds.doc) return;
+    if (ctrl.nav.activeRoute !== DOC_ROUTE_ID) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const mod = e.ctrlKey || e.metaKey;

@@ -18,7 +18,7 @@ import type {
   ExportDataResult,
   ImportCommitResult,
   ImportPreviewResult,
-} from "@mote/domain";
+} from "../types";
 import {
   MoteBadge,
   MoteButton,

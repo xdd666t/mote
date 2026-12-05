@@ -50,12 +50,14 @@ func (r *Runtime) ApplySyncSnapshot(ctx context.Context, incoming SyncSnapshot, 
 
 	if isReplace {
 		r.state.Groups = append([]AccountGroup(nil), incoming.Groups...)
+		r.state.Tags = append([]AccountTag(nil), incoming.Tags...)
 		r.state.WakeupTasks = append([]WakeupTask(nil), incoming.WakeupTasks...)
 		r.state.CodexAccounts = codexIn
 		r.state.AntigravityAccounts = agIn
 		r.state.WorkBuddyAccounts = wbIn
 	} else {
 		r.mergeGroupsLocked(incoming.Groups)
+		r.mergeTagsLocked(incoming.Tags)
 		r.mergeWakeupTasksLocked(incoming.WakeupTasks)
 		r.mergeCodexLocked(codexIn)
 		r.mergeAntigravityLocked(agIn)
@@ -176,6 +178,33 @@ func (r *Runtime) mergeGroupsLocked(incoming []AccountGroup) {
 			idxByID[g.ID] = len(r.state.Groups)
 			r.state.Groups = append(r.state.Groups, g)
 		}
+	}
+}
+
+func (r *Runtime) mergeTagsLocked(incoming []AccountTag) {
+	idxByID := make(map[string]int, len(r.state.Tags))
+	seenName := make(map[string]struct{}, len(r.state.Tags))
+	for i, t := range r.state.Tags {
+		idxByID[t.ID] = i
+		seenName[t.Platform+":"+strings.ToLower(t.Name)] = struct{}{}
+	}
+	for _, t := range incoming {
+		name := cleanTagName(t.Name)
+		if name == "" || !isValidPlatform(t.Platform) {
+			continue
+		}
+		t.Name = name
+		if idx, ok := idxByID[t.ID]; ok {
+			r.state.Tags[idx].Name = name
+			continue
+		}
+		k := t.Platform + ":" + strings.ToLower(name)
+		if _, dup := seenName[k]; dup {
+			continue
+		}
+		seenName[k] = struct{}{}
+		idxByID[t.ID] = len(r.state.Tags)
+		r.state.Tags = append(r.state.Tags, t)
 	}
 }
 

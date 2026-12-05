@@ -1,4 +1,5 @@
 import React, { useMemo } from "react";
+import "./doc.css";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { createMotePlatformBridge, PlatformProvider } from "./office/shared/platform";
 import { DocWorkspaceHost } from "./host/DocWorkspaceHost";

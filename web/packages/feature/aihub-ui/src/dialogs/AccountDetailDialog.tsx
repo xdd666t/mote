@@ -4,7 +4,7 @@ import type {
   AntigravityAccountRecord,
   CodexAccountRecord,
   WorkBuddyAccountRecord,
-} from "@mote/domain";
+} from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteProgressBar } from "@mote/core-design-system";
 import {
   formatCredits,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "@mote/domain";
+import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "../types";
 import {
   collectAllTags,
   collectScopedCategoryCounts,
@@ -224,14 +224,17 @@ describe("aihub-ui formatting & privacy helpers", () => {
     expect(collectScopedCategoryCounts("codex", sampleCodex, sampleAG, sampleWB)).toEqual({
       tierCounts: { PRO: 1, FREE: 1 },
       groupCounts: { g_codex: 1, __ungrouped__: 1 },
+      tagCounts: { 主力: 1, 团队: 1, 备用: 1 },
     });
     expect(collectScopedCategoryCounts("antigravity", sampleCodex, sampleAG, sampleWB)).toEqual({
       tierCounts: { PRO: 1 },
       groupCounts: { g_ag: 1 },
+      tagCounts: { PRO号: 1 },
     });
     expect(collectScopedCategoryCounts("all", sampleCodex, sampleAG, sampleWB)).toEqual({
       tierCounts: { PRO: 3, FREE: 1 },
       groupCounts: { g_codex: 1, g_ag: 1, __ungrouped__: 2 },
+      tagCounts: { PRO号: 1, 主力: 1, 团队: 1, 备用: 1, 自动签到: 1 },
     });
     expect(mergeVisibleReorder(["a", "b", "c", "d", "e"], ["e", "b", "d"])).toEqual(["a", "e", "c", "b", "d"]);
     expect(mergeVisibleReorder(["a", "b", "c"], ["c", "a", "b"])).toEqual(["c", "a", "b"]);

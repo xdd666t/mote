@@ -6,7 +6,7 @@ import type {
   AntigravityAccountRecord,
   CodexAccountRecord,
   WorkBuddyAccountRecord,
-} from "@mote/domain";
+} from "./types";
 import { AntigravityAccountCard } from "./cards/AntigravityAccountCard";
 import { CodexAccountCard } from "./cards/CodexAccountCard";
 import { WorkBuddyAccountCard } from "./cards/WorkBuddyAccountCard";

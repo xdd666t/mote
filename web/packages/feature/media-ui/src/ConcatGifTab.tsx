@@ -11,7 +11,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from "@dnd-kit/utilities";
 import { Film, Layers, Plus, Sparkles, Trash2 } from "lucide-react";
 import { useAppEnvironment, useTraceBool, useTraceNumber, useTraceState } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { MediaTraceKeys } from "./generated/traceKeys";
 import { formatBytes, type LocalFileRef } from "@mote/core-foundation";
 import { useMoteNavigation } from "@mote/core-navigation";
 import {
@@ -69,7 +69,7 @@ export const ConcatGifTab: React.FC<{
 }> = ({ ffmpegReady, files, onAddFiles }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
-  const [subMode, setSubMode] = useTraceState<"gif" | "concat">(OperationTraceKeys.mediaConcatSubmode, normalizeConcatMode);
+  const [subMode, setSubMode] = useTraceState<"gif" | "concat">(MediaTraceKeys.mediaConcatSubmode, normalizeConcatMode);
 
   // GIF 制作状态
   const activeVideo = files[0] ?? null;
@@ -77,12 +77,12 @@ export const ConcatGifTab: React.FC<{
   const [timeline, setTimeline] = useState<TimelinePreview | null>(null);
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(6);
-  const [gifFps, setGifFps] = useTraceNumber(OperationTraceKeys.mediaConcatGifFps, 1, 60);
-  const [gifWidth, setGifWidth] = useTraceNumber(OperationTraceKeys.mediaConcatGifWidth, 120, 4096);
+  const [gifFps, setGifFps] = useTraceNumber(MediaTraceKeys.mediaConcatGifFps, 1, 60);
+  const [gifWidth, setGifWidth] = useTraceNumber(MediaTraceKeys.mediaConcatGifWidth, 120, 4096);
 
   // 多段拼接状态
   const [clips, setClips] = useState<LocalFileRef[]>(() => [...files]);
-  const [reencode, setReencode] = useTraceBool(OperationTraceKeys.mediaConcatReencode);
+  const [reencode, setReencode] = useTraceBool(MediaTraceKeys.mediaConcatReencode);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {

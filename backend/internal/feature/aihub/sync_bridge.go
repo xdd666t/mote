@@ -123,6 +123,7 @@ type SyncWorkBuddyEntry struct {
 type SyncSnapshot struct {
 	Settings            *AIHubSettings         `json:"settings,omitempty"`
 	Groups              []AccountGroup         `json:"groups,omitempty"`
+	Tags                []AccountTag           `json:"tags,omitempty"`
 	WakeupTasks         []WakeupTask           `json:"wakeupTasks,omitempty"`
 	CodexAccounts       []SyncCodexEntry       `json:"codexAccounts,omitempty"`
 	AntigravityAccounts []SyncAntigravityEntry `json:"antigravityAccounts,omitempty"`
@@ -137,12 +138,14 @@ func (r *Runtime) ExportSyncSnapshot() SyncSnapshot {
 	agSrc := append([]storedAntigravityAccount(nil), st.AntigravityAccounts...)
 	wbSrc := append([]storedWorkBuddyAccount(nil), st.WorkBuddyAccounts...)
 	groups := append([]AccountGroup(nil), st.Groups...)
+	tags := append([]AccountTag(nil), st.Tags...)
 	tasks := append([]WakeupTask(nil), st.WakeupTasks...)
 	settingsCopy := st.Settings
 	settingsCopy.CustomClientPaths = nil
 	r.mu.RUnlock()
 
 	sort.Slice(groups, func(i, j int) bool { return groups[i].ID < groups[j].ID })
+	sort.Slice(tags, func(i, j int) bool { return tags[i].ID < tags[j].ID })
 	sort.Slice(tasks, func(i, j int) bool { return tasks[i].ID < tasks[j].ID })
 
 	codex := make([]SyncCodexEntry, 0, len(codexSrc))
@@ -201,6 +204,7 @@ func (r *Runtime) ExportSyncSnapshot() SyncSnapshot {
 	return SyncSnapshot{
 		Settings:            &settingsCopy,
 		Groups:              groups,
+		Tags:                tags,
 		WakeupTasks:         tasks,
 		CodexAccounts:       codex,
 		AntigravityAccounts: ag,

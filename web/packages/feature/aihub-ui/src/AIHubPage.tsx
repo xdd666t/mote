@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { FolderInput, Globe, Upload } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
-import { DefaultAutoGuardSettings, type AIHubSettings, type AIPlatformId } from "@mote/domain";
+import { DefaultAutoGuardSettings, type AIHubSettings, type AIPlatformId } from "./types";
 import { MoteButton, MoteConfirmDialog, showMoteToast } from "@mote/core-design-system";
 import {
   collectScopedCategoryCounts,
@@ -13,6 +13,7 @@ import {
   mergeVisibleReorder,
 } from "./accountFilters";
 import { AccountGridSection } from "./AccountGridSection";
+import { AIHubLoadingSkeleton } from "./AIHubLoadingSkeleton";
 import { AIHubToolbar } from "./AIHubToolbar";
 import { AIHubViewModel } from "./AIHubViewModel";
 import { BatchActionBar } from "./BatchActionBar";
@@ -28,6 +29,7 @@ import { GroupManagerDialog } from "./dialogs/GroupManagerDialog";
 import { ImportWizardDialog } from "./dialogs/ImportWizardDialog";
 import { RecycleBinDialog } from "./dialogs/RecycleBinDialog";
 import { SwitchHistoryDialog } from "./dialogs/SwitchHistoryDialog";
+import { TagManagerDialog } from "./dialogs/TagManagerDialog";
 import { AutomationPanel } from "./panels/AutomationPanel";
 import { InstancesPanel } from "./panels/InstancesPanel";
 import { PlatformMetaMap, maskIdentity } from "./platformMeta";
@@ -69,6 +71,7 @@ export const AIHubPage: React.FC = () => {
   const privacy = settings.privacyMode;
   const activeIds = snap?.activeAccountIds ?? {};
   const groups = snap?.groups ?? [];
+  const registeredTags = snap?.tags ?? [];
   const groupNameById = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups]);
 
   const baseCriteria = useMemo(
@@ -123,8 +126,9 @@ export const AIHubPage: React.FC = () => {
         snap?.codexAccounts ?? [],
         snap?.antigravityAccounts ?? [],
         snap?.workBuddyAccounts ?? [],
+        registeredTags,
       ),
-    [state.activePlatform, snap?.codexAccounts, snap?.antigravityAccounts, snap?.workBuddyAccounts],
+    [state.activePlatform, snap?.codexAccounts, snap?.antigravityAccounts, snap?.workBuddyAccounts, registeredTags],
   );
 
   const categoryCounts = useMemo(
@@ -134,8 +138,25 @@ export const AIHubPage: React.FC = () => {
         snap?.codexAccounts ?? [],
         snap?.antigravityAccounts ?? [],
         snap?.workBuddyAccounts ?? [],
+        registeredTags,
       ),
-    [state.activePlatform, snap?.codexAccounts, snap?.antigravityAccounts, snap?.workBuddyAccounts],
+    [state.activePlatform, snap?.codexAccounts, snap?.antigravityAccounts, snap?.workBuddyAccounts, registeredTags],
+  );
+  const tagUsageCountsByPlatform = useMemo(
+    () => ({
+      codex: collectScopedCategoryCounts("codex", snap?.codexAccounts ?? [], [], [], registeredTags).tagCounts,
+      antigravity: collectScopedCategoryCounts("antigravity", [], snap?.antigravityAccounts ?? [], [], registeredTags).tagCounts,
+      workbuddy: collectScopedCategoryCounts("workbuddy", [], [], snap?.workBuddyAccounts ?? [], registeredTags).tagCounts,
+    }),
+    [snap?.codexAccounts, snap?.antigravityAccounts, snap?.workBuddyAccounts, registeredTags],
+  );
+  const fallbackTagsByPlatform = useMemo(
+    () => ({
+      codex: Object.keys(tagUsageCountsByPlatform.codex),
+      antigravity: Object.keys(tagUsageCountsByPlatform.antigravity),
+      workbuddy: Object.keys(tagUsageCountsByPlatform.workbuddy),
+    }),
+    [tagUsageCountsByPlatform],
   );
   const scopedTiers = useMemo(() => Object.keys(categoryCounts.tierCounts), [categoryCounts.tierCounts]);
 
@@ -312,6 +333,7 @@ export const AIHubPage: React.FC = () => {
             availableTiers: scopedTiers,
             tierCounts: categoryCounts.tierCounts,
             groupCounts: categoryCounts.groupCounts,
+            tagCounts: categoryCounts.tagCounts,
             groupFilters: state.groupFilters,
             tierFilters: state.tierFilters,
             healthFilters: state.healthFilters,
@@ -335,6 +357,7 @@ export const AIHubPage: React.FC = () => {
             onDeletePreset: (pid) => vm.deleteConfigPreset(pid),
             onResetFilters: () => vm.resetFilters(),
             onOpenGroupManager: () => vm.state.setGroupManagerOpen(true),
+            onOpenTagManager: () => vm.state.setTagManagerOpen(true),
           }}
           onSelectPlatform={(p) => vm.setActivePlatform(p)}
           onTogglePlatformHidden={(p) => vm.togglePlatformHidden(p)}
@@ -352,6 +375,7 @@ export const AIHubPage: React.FC = () => {
           onOpenSwitchHistory={() => vm.state.setSwitchHistoryOpen(true)}
           onReconcileLocal={() => void vm.reconcileLocal()}
           onOpenGroupManager={() => vm.state.setGroupManagerOpen(true)}
+          onOpenTagManager={() => vm.state.setTagManagerOpen(true)}
           canRestartClient={Boolean(focusedClient && (focusedClient.clientExeExists || focusedClient.installKind === "msix"))}
           onRestartClient={singlePlatform ? () => void vm.restartClient(singlePlatform) : undefined}
           onOpenSettings={() => vm.state.setSettingsDialogOpen(true)}
@@ -363,11 +387,14 @@ export const AIHubPage: React.FC = () => {
             totalVisibleCount={visibleCount}
             singlePlatform={singlePlatform}
             groups={groups}
+            availableTags={singlePlatform ? fallbackTagsByPlatform[singlePlatform] : []}
             busy={state.batchBusy}
             onSelectAllVisible={() => vm.state.selectMany(visibleKeys)}
             onClearSelection={() => vm.state.clearSelection()}
             onBatchRefresh={() => singlePlatform && void vm.batchRefresh(singlePlatform, selectedIdsForPlatform)}
             onBatchUpdateTags={(m, tags) => singlePlatform && void vm.batchUpdateTags(singlePlatform, selectedIdsForPlatform, m, tags)}
+            onCreateTag={singlePlatform ? (name) => vm.transfer.upsertTag(singlePlatform, name) : undefined}
+            onOpenTagManager={() => vm.state.setTagManagerOpen(true)}
             onBatchAssignGroup={(gid) => singlePlatform && void vm.batchAssignGroup(singlePlatform, selectedIdsForPlatform, gid)}
             onBatchExport={() =>
               singlePlatform &&
@@ -705,6 +732,8 @@ export const AIHubPage: React.FC = () => {
       <AccountMetaDialog
         target={state.metaEditTarget}
         groups={groups}
+        tags={registeredTags}
+        fallbackTagsByPlatform={fallbackTagsByPlatform}
         onClose={() => vm.state.setMetaEditTarget(null)}
         onSaveMeta={(notes, tags, groupId) =>
           state.metaEditTarget
@@ -712,6 +741,18 @@ export const AIHubPage: React.FC = () => {
             : Promise.resolve(false)
         }
         onSaveCodexApiKey={(form) => vm.upsertCodexApiKey(form)}
+        onCreateTag={(p, name) => vm.transfer.upsertTag(p, name)}
+        onOpenTagManager={() => vm.state.setTagManagerOpen(true)}
+      />
+
+      <TagManagerDialog
+        open={state.tagManagerOpen}
+        initialPlatform={defaultPlatform}
+        tags={registeredTags}
+        tagUsageCountsByPlatform={tagUsageCountsByPlatform}
+        onClose={() => vm.state.setTagManagerOpen(false)}
+        onUpsertTag={(p, name, id) => vm.transfer.upsertTag(p, name, id)}
+        onDeleteTag={(id) => vm.transfer.deleteTag(id)}
       />
 
       <MoteConfirmDialog
@@ -734,32 +775,3 @@ export const AIHubPage: React.FC = () => {
     </div>
   );
 };
-
-const AIHubLoadingSkeleton: React.FC = () => (
-  <div data-testid="aihub-loading-skeleton" className="flex flex-col gap-3 animate-pulse">
-    <div
-      className="h-10 rounded-[12px]"
-      style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
-    />
-    <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(308px, 1fr))" }}>
-      {[0, 1, 2].map((idx) => (
-        <div
-          key={idx}
-          className="flex h-[268px] flex-col justify-between gap-3 rounded-[15px] p-4"
-          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
-        >
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-[10px]" style={{ backgroundColor: "var(--mote-surface-subtle)" }} />
-            <div className="flex flex-1 flex-col gap-1.5">
-              <div className="h-3.5 w-24 rounded" style={{ backgroundColor: "var(--mote-surface-subtle)" }} />
-              <div className="h-3 w-16 rounded" style={{ backgroundColor: "var(--mote-surface-subtle)" }} />
-            </div>
-          </div>
-          <div className="h-24 rounded-[12px]" style={{ backgroundColor: "var(--mote-surface-subtle)" }} />
-          <div className="h-14 rounded-[12px]" style={{ backgroundColor: "var(--mote-surface-subtle)" }} />
-          <div className="h-6 rounded-[8px]" style={{ backgroundColor: "var(--mote-surface-subtle)" }} />
-        </div>
-      ))}
-    </div>
-  </div>
-);

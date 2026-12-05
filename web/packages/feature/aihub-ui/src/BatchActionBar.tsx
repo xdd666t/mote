@@ -1,18 +1,22 @@
 import React, { useState } from "react";
 import { CheckSquare, Download, FolderKanban, RefreshCw, Tag, Trash2, X } from "lucide-react";
-import type { AIPlatformId, AccountGroup } from "@mote/domain";
-import { MoteButton, MoteInput } from "@mote/core-design-system";
+import type { AIPlatformId, AccountGroup } from "./types";
+import { MoteButton } from "@mote/core-design-system";
+import { TagSelector } from "./TagSelector";
 
 export interface BatchActionBarProps {
   readonly selectedCount: number;
   readonly totalVisibleCount: number;
   readonly singlePlatform: AIPlatformId | null;
   readonly groups: readonly AccountGroup[];
+  readonly availableTags?: readonly string[];
   readonly busy: boolean;
   readonly onSelectAllVisible: () => void;
   readonly onClearSelection: () => void;
   readonly onBatchRefresh: () => void;
   readonly onBatchUpdateTags: (mode: "add" | "replace" | "remove", tags: string[]) => void;
+  readonly onCreateTag?: (name: string) => Promise<string | null>;
+  readonly onOpenTagManager?: () => void;
   readonly onBatchAssignGroup: (groupId: string) => void;
   readonly onBatchExport: () => void;
   readonly onBatchDelete: () => void;
@@ -23,17 +27,20 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
   totalVisibleCount,
   singlePlatform,
   groups,
+  availableTags = [],
   busy,
   onSelectAllVisible,
   onClearSelection,
   onBatchRefresh,
   onBatchUpdateTags,
+  onCreateTag,
+  onOpenTagManager,
   onBatchAssignGroup,
   onBatchExport,
   onBatchDelete,
 }) => {
   const [tagPanelOpen, setTagPanelOpen] = useState(false);
-  const [tagInput, setTagInput] = useState("");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [tagMode, setTagMode] = useState<"add" | "remove" | "replace">("add");
 
   if (selectedCount === 0) return null;
@@ -41,13 +48,9 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
   const platformGroups = singlePlatform ? groups.filter((g) => g.platform === singlePlatform) : [];
 
   const submitTags = () => {
-    const tags = tagInput
-      .split(/[,，\n]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (tags.length === 0 && tagMode !== "replace") return;
-    onBatchUpdateTags(tagMode, tags);
-    setTagInput("");
+    if (selectedTags.length === 0 && tagMode !== "replace") return;
+    onBatchUpdateTags(tagMode, selectedTags);
+    setSelectedTags([]);
     setTagPanelOpen(false);
   };
 
@@ -139,36 +142,61 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
 
       {tagPanelOpen && singlePlatform && (
         <div
-          className="flex flex-wrap items-center gap-2 rounded-[9px] px-2.5 py-2"
+          data-testid="batch-tag-panel"
+          className="flex flex-col gap-2 rounded-[9px] px-2.5 py-2"
           style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
         >
-          <select
-            value={tagMode}
-            onChange={(e) => setTagMode(e.target.value as "add" | "remove" | "replace")}
-            className="h-7 rounded-[7px] px-2 text-[11px] outline-none"
-            style={{
-              backgroundColor: "var(--mote-surface-subtle)",
-              color: "var(--mote-text-primary)",
-              border: "1px solid var(--mote-border)",
-            }}
-          >
-            <option value="add">追加标签</option>
-            <option value="remove">移除标签</option>
-            <option value="replace">替换全部标签</option>
-          </select>
-          <div className="min-w-[180px] flex-1">
-            <MoteInput
-              value={tagInput}
-              onChange={(e) => setTagInput(e.target.value)}
-              placeholder="多个标签用逗号分隔，例如：主力, 团队"
-            />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <select
+              aria-label="批量标签模式"
+              value={tagMode}
+              onChange={(e) => setTagMode(e.target.value as "add" | "remove" | "replace")}
+              className="h-7 rounded-[7px] px-2 text-[11px] outline-none"
+              style={{
+                backgroundColor: "var(--mote-surface-subtle)",
+                color: "var(--mote-text-primary)",
+                border: "1px solid var(--mote-border)",
+              }}
+            >
+              <option value="add">追加标签</option>
+              <option value="remove">移除标签</option>
+              <option value="replace">替换全部标签</option>
+            </select>
+            <div className="flex items-center gap-1.5">
+              <MoteButton
+                size="sm"
+                variant="primary"
+                data-testid="batch-tag-apply"
+                disabled={busy || (selectedTags.length === 0 && tagMode !== "replace")}
+                onClick={submitTags}
+              >
+                {tagMode === "replace" && selectedTags.length === 0 ? "清空全部标签" : "应用"}
+              </MoteButton>
+              <MoteButton
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSelectedTags([]);
+                  setTagPanelOpen(false);
+                }}
+              >
+                取消
+              </MoteButton>
+            </div>
           </div>
-          <MoteButton size="sm" variant="primary" onClick={submitTags}>
-            应用
-          </MoteButton>
-          <MoteButton size="sm" variant="ghost" onClick={() => setTagPanelOpen(false)}>
-            取消
-          </MoteButton>
+          <TagSelector
+            compact
+            availableTags={availableTags}
+            selectedTags={selectedTags}
+            onChangeSelected={setSelectedTags}
+            onCreateTag={onCreateTag}
+            onOpenTagManager={onOpenTagManager}
+            allowCreate={tagMode !== "remove"}
+            disabled={busy}
+            emptyHint={tagMode === "remove" ? "当前平台暂无可移除标签" : "暂无标签，可直接在下方新建"}
+            placeholder="输入新标签名，回车新增并选中"
+            testIdPrefix="batch-tag-selector"
+          />
         </div>
       )}
     </div>
