@@ -1,0 +1,259 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
+import { WebdavSyncSection } from "../webdav/WebdavSyncSection";
+
+afterEach(() => {
+  cleanup();
+});
+
+function createMockEnv(overrides: {
+  snapshot?: Record<string, unknown>;
+  backups?: Array<Record<string, unknown>>;
+  preview?: Record<string, unknown>;
+  onCall?: (method: string, params: Record<string, unknown>) => unknown;
+}) {
+  const callSpy = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (overrides.onCall) {
+      const custom = overrides.onCall(method, params);
+      if (custom !== undefined) return custom;
+    }
+    switch (method) {
+      case "webdav.snapshot":
+        return (
+          overrides.snapshot ?? {
+            config: {
+              enabled: false,
+              autoSync: false,
+              url: "",
+              username: "",
+              remoteDir: "MoteBackups",
+              retentionDays: 30,
+              intervalHours: 24,
+              hasPassword: false,
+              hasSyncPassphrase: false,
+            },
+            operation: "idle",
+            deviceName: "DEV-PC",
+          }
+        );
+      case "webdav.updateConfig":
+        return {
+          config: {
+            enabled: Boolean(params.enabled),
+            autoSync: Boolean(params.autoSync),
+            url: String(params.url ?? ""),
+            username: String(params.username ?? ""),
+            remoteDir: String(params.remoteDir ?? "MoteBackups"),
+            retentionDays: Number(params.retentionDays ?? 30),
+            intervalHours: 24,
+            hasPassword: Boolean(params.password) || Boolean((overrides.snapshot?.config as any)?.hasPassword),
+            hasSyncPassphrase:
+              Boolean(params.syncPassphrase) || Boolean((overrides.snapshot?.config as any)?.hasSyncPassphrase),
+          },
+          operation: "idle",
+          deviceName: "DEV-PC",
+        };
+      case "webdav.testConnection":
+        return {
+          ok: true,
+          baseUrl: "https://dav.jianguoyun.com/dav",
+          remoteDir: "我的坚果云/MoteBackups",
+          targetDirUrl: "https://dav.jianguoyun.com/dav/%E6%88%91%E7%9A%84%E5%9D%9A%E6%9E%9C%E4%BA%91/MoteBackups",
+          message: "WebDAV 连接成功，已自动创建并使用目录「我的坚果云/MoteBackups」",
+        };
+      case "webdav.listBackups":
+        return { items: overrides.backups ?? [] };
+      case "webdav.previewRestore":
+        return (
+          overrides.preview ?? {
+            fileName: "mote-backup-2026-12-05_18-30-00.enc.zip",
+            sizeBytes: 4096,
+            unlocked: true,
+            autoUnlockedVault: true,
+            needsPassword: false,
+            manifest: {
+              format: "mote-webdav-sync-v1",
+              appVersion: "0.2.0",
+              createdAt: "2026-12-05T10:30:00Z",
+              createdAtMs: 1764930600000,
+              deviceName: "OFFICE-PC",
+              encrypted: true,
+              kdf: "PBKDF2-SHA256",
+              cipher: "AES-256-GCM",
+              iterations: 210000,
+              fingerprint: "abc",
+              stats: {
+                hasSettings: true,
+                hasAihubSettings: true,
+                codexCount: 3,
+                antigravityCount: 2,
+                workbuddyCount: 1,
+                groupCount: 2,
+                wakeupTaskCount: 1,
+                hostsProfileCount: 2,
+                traceKeyCount: 12,
+              },
+            },
+            mergeDiff: {
+              mode: "merge",
+              totalAdded: 2,
+              totalUpdated: 1,
+              totalKept: 3,
+              totalRemoved: 0,
+              modules: [
+                { label: "Codex 账号", added: 2, updated: 1, keptLocal: 0, removed: 0 },
+                { label: "Hosts 方案库", added: 0, updated: 0, keptLocal: 3, removed: 0 },
+              ],
+            },
+            replaceDiff: {
+              mode: "replace",
+              totalAdded: 2,
+              totalUpdated: 4,
+              totalKept: 0,
+              totalRemoved: 1,
+              modules: [{ label: "Codex 账号", added: 2, updated: 4, keptLocal: 0, removed: 1 }],
+            },
+          }
+        );
+      case "webdav.applyRestore":
+        return {
+          fileName: params.fileName,
+          mode: params.mode,
+          diff: { mode: params.mode, totalAdded: 2, totalUpdated: 1, totalKept: 3, totalRemoved: 0, modules: [] },
+        };
+      case "webdav.deleteBackup":
+        return { ok: true };
+      case "webdav.dismissNotice":
+        return {
+          config: overrides.snapshot?.config ?? { enabled: true },
+          operation: "idle",
+          deviceName: "DEV-PC",
+        };
+      default:
+        return {};
+    }
+  });
+
+  const env = {
+    backend: {
+      call: callSpy,
+      subscribe: vi.fn(() => () => {}),
+    },
+  } as unknown as AppEnvironment;
+
+  return { env, callSpy };
+}
+
+describe("WebdavSyncSection", () => {
+  it("collapses form when disabled and reveals form + Nutstore preset when enabled", async () => {
+    const { env, callSpy } = createMockEnv({});
+    render(
+      <AppEnvironmentProvider value={env}>
+        <WebdavSyncSection />
+      </AppEnvironmentProvider>,
+    );
+
+    expect(screen.queryByTestId("webdav-url-input")).toBeNull();
+    const toggle = screen.getByRole("switch", { name: "启用 WebDAV 云端加密同步" });
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("webdav-url-input")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("webdav-preset-jianguoyun"));
+    expect((screen.getByTestId("webdav-url-input") as HTMLInputElement).value).toBe(
+      "https://dav.jianguoyun.com/dav/",
+    );
+
+    fireEvent.change(screen.getByTestId("webdav-username-input"), {
+      target: { value: "alice@example.com" },
+    });
+    fireEvent.click(screen.getByTestId("webdav-test-btn"));
+
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith("webdav.testConnection", {});
+    });
+  });
+
+  it("shows remote notice banner, opens restore diff preview, and supports 2-step delete", async () => {
+    const { env, callSpy } = createMockEnv({
+      snapshot: {
+        config: {
+          enabled: true,
+          autoSync: true,
+          url: "https://dav.jianguoyun.com/dav",
+          username: "alice@example.com",
+          remoteDir: "MoteBackups",
+          retentionDays: 30,
+          intervalHours: 24,
+          hasPassword: true,
+          hasSyncPassphrase: true,
+        },
+        operation: "idle",
+        deviceName: "DEV-PC",
+        remoteNotice: {
+          fileName: "mote-backup-2026-12-05_18-30-00.enc.zip",
+          createdAt: 1764930600000,
+          sizeBytes: 4096,
+          encrypted: true,
+          remoteDir: "MoteBackups",
+        },
+      },
+      backups: [
+        {
+          fileName: "mote-backup-2026-12-05_18-30-00.enc.zip",
+          href: "/dav/MoteBackups/mote-backup-2026-12-05_18-30-00.enc.zip",
+          encrypted: true,
+          sizeBytes: 4096,
+          createdAt: 1764930600000,
+        },
+      ],
+    });
+
+    const onRestored = vi.fn();
+    render(
+      <AppEnvironmentProvider value={env}>
+        <WebdavSyncSection onRestored={onRestored} />
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("webdav-remote-notice")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "预览合并" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alertdialog", { name: "确认从云端快照恢复" })).toBeTruthy();
+      expect(screen.getByText("预计新增 +2")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "确认智能合并恢复" }));
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith("webdav.applyRestore", {
+        fileName: "mote-backup-2026-12-05_18-30-00.enc.zip",
+        mode: "merge",
+        passphrase: undefined,
+      });
+      expect(onRestored).toHaveBeenCalled();
+    });
+
+    // 展开历史列表并验证二次确认删除
+    fireEvent.click(screen.getByText(/远端历史快照/));
+    await waitFor(() => {
+      expect(screen.getByText("mote-backup-2026-12-05_18-30-00.enc.zip")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    expect(callSpy).not.toHaveBeenCalledWith("webdav.deleteBackup", expect.anything());
+
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith("webdav.deleteBackup", {
+        fileName: "mote-backup-2026-12-05_18-30-00.enc.zip",
+      });
+    });
+  });
+});
