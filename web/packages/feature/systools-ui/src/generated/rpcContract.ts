@@ -30,6 +30,7 @@ declare module "@mote/app-desktop-ipc" {
   interface BackendEventTopicMap {
     "systools.metrics": Record<string, unknown>;
     "systools.taskbarState": Record<string, unknown>;
+    "systools.taskbarQuota": Record<string, unknown>;
     "systools.unlockerTarget": { targetPath: string };
     "systools.navigateTool": { tool: string };
   }

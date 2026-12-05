@@ -3,9 +3,11 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  Check,
   Cpu,
   Gauge,
   HardDrive,
+  Layers,
   Lock,
   MonitorOff,
   MousePointerClick,
@@ -28,15 +30,22 @@ import {
   DEFAULT_TASKBAR_CONFIG,
   type NetworkAdapterInfo,
   type SystemMetricsSample,
+  type TaskbarAIQuotaSnapshot,
+  type TaskbarAiQuotaMode,
   type TaskbarMonitorConfig,
   type TaskbarMonitorDock,
   type TaskbarMonitorSnapshot,
   type TaskbarMonitorState,
   type TaskbarMonitorStyle,
+  type TaskbarMonitorSurface,
   type TaskbarMonitorTheme,
   type TaskbarSpeedUnit,
 } from "../types";
-import { TaskbarPreviewStage, ThroughputSparkline } from "./TaskbarPreviewStage";
+import {
+  TaskbarPreviewStage,
+  ThroughputSparkline,
+  type PreviewBackdropTone,
+} from "./TaskbarPreviewStage";
 
 const EMPTY_SAMPLE: SystemMetricsSample = {
   uploadBps: 0,
@@ -49,14 +58,45 @@ const EMPTY_SAMPLE: SystemMetricsSample = {
   timestampMs: 0,
 };
 
-const STYLE_PRESETS: readonly {
+const EMPTY_QUOTA: TaskbarAIQuotaSnapshot = {
+  platforms: [],
+  updatedAt: 0,
+};
+
+const QUICK_PRESETS: readonly {
   readonly id: TaskbarMonitorStyle;
   readonly title: string;
   readonly desc: string;
+  readonly patch: Partial<TaskbarMonitorConfig>;
 }[] = [
-  { id: "trio", title: "三联状态胶囊", desc: "网速 + CPU + 内存一体显示" },
-  { id: "capsule", title: "精致网速胶囊", desc: "半透明微描边双行网速" },
-  { id: "minimal", title: "极简原生文字", desc: "零底板通透融入任务栏" },
+  {
+    id: "trio",
+    title: "全能融合（推荐）",
+    desc: "网速 + 极简 CPU/内存 + AI 额度微圆环",
+    patch: { style: "trio", surface: "seamless", showNet: true, showCpuRam: true, showAiQuota: true },
+  },
+  {
+    id: "capsule",
+    title: "通透玻璃网速",
+    desc: "低透明度微玻璃双行网速",
+    patch: { style: "capsule", surface: "glass", showNet: true, showCpuRam: false, showAiQuota: false },
+  },
+  {
+    id: "minimal",
+    title: "极简纯网速",
+    desc: "零底板紧凑双行网速，最小宽度",
+    patch: { style: "minimal", surface: "seamless", showNet: true, showCpuRam: false, showAiQuota: false },
+  },
+];
+
+const AI_PLATFORM_OPTIONS: readonly { readonly id: string; readonly label: string }[] = [
+  { id: "codex", label: "Codex" },
+  { id: "antigravity", label: "Antigravity" },
+  { id: "workbuddy", label: "WorkBuddy" },
+  { id: "cursor", label: "Cursor" },
+  { id: "trae", label: "Trae" },
+  { id: "qoder", label: "Qoder" },
+  { id: "kiro", label: "Kiro" },
 ];
 
 export const TaskbarMonitorStudio: React.FC = () => {
@@ -71,7 +111,8 @@ export const TaskbarMonitorStudio: React.FC = () => {
   const [latest, setLatest] = useState<SystemMetricsSample>(EMPTY_SAMPLE);
   const [history, setHistory] = useState<SystemMetricsSample[]>([]);
   const [adapters, setAdapters] = useState<NetworkAdapterInfo[]>([]);
-  const [previewLight, setPreviewLight] = useState(true);
+  const [aiQuota, setAiQuota] = useState<TaskbarAIQuotaSnapshot>(EMPTY_QUOTA);
+  const [backdrop, setBackdrop] = useState<PreviewBackdropTone>("warm");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -83,11 +124,14 @@ export const TaskbarMonitorStudio: React.FC = () => {
         const snap = raw as unknown as TaskbarMonitorSnapshot;
         if (snap?.state) {
           setState(snap.state);
-          setPreviewLight(snap.state.systemLightTheme);
+          setBackdrop(snap.state.systemLightTheme ? "warm" : "dark");
         }
         if (snap?.latest) setLatest(snap.latest);
         if (Array.isArray(snap?.history)) setHistory(snap.history);
         if (Array.isArray(snap?.adapters)) setAdapters(snap.adapters);
+        if (snap?.aiQuota && Array.isArray(snap.aiQuota.platforms)) {
+          setAiQuota(snap.aiQuota);
+        }
       })
       .catch(() => {});
 
@@ -106,10 +150,16 @@ export const TaskbarMonitorStudio: React.FC = () => {
       if (st?.config) setState(st);
     });
 
+    const unsubQuota = env.backend.subscribe("systools.taskbarQuota", (raw) => {
+      const q = raw as unknown as TaskbarAIQuotaSnapshot;
+      if (q && Array.isArray(q.platforms)) setAiQuota(q);
+    });
+
     return () => {
       active = false;
       unsubMetrics();
       unsubState();
+      unsubQuota();
     };
   }, [env]);
 
@@ -135,12 +185,54 @@ export const TaskbarMonitorStudio: React.FC = () => {
   );
 
   const cfg = state.config;
+  const showNet = cfg.showNet ?? true;
+  const showCpuRam = cfg.showCpuRam ?? cfg.style === "trio";
+  const showAiQuota = cfg.showAiQuota ?? cfg.style === "trio";
+  const surface: TaskbarMonitorSurface = cfg.surface ?? (cfg.style === "capsule" ? "glass" : "seamless");
+  const aiQuotaMode: TaskbarAiQuotaMode = cfg.aiQuotaMode ?? "ring";
+  const pinnedPlatforms = cfg.aiPlatforms ?? [];
+
+  const toggleModule = (key: "showNet" | "showCpuRam" | "showAiQuota") => {
+    const next = { showNet, showCpuRam, showAiQuota, [key]: !({ showNet, showCpuRam, showAiQuota }[key]) };
+    if (!next.showNet && !next.showCpuRam && !next.showAiQuota) {
+      showMoteToast("请至少保留一个任务栏显示模块");
+      return;
+    }
+    void applyPatch(next);
+  };
+
+  const togglePinnedPlatform = (platformId: string) => {
+    if (pinnedPlatforms.includes(platformId)) {
+      void applyPatch({ aiPlatforms: pinnedPlatforms.filter((p) => p !== platformId) });
+      return;
+    }
+    if (pinnedPlatforms.length >= 2) {
+      showMoteToast("任务栏最多同时固定 2 个 AI 平台（超出可通过鼠标滚轮切换）");
+      return;
+    }
+    void applyPatch({ aiPlatforms: [...pinnedPlatforms, platformId] });
+  };
+
   const cpuPct = Math.round(latest.cpuPercent || 0);
   const memPct = Math.round(latest.memPercent || 0);
+  const availablePlatformSet = new Set(aiQuota.platforms.map((p) => p.platform));
+
+  const statusBadge = () => {
+    if (!cfg.enabled) return <MoteBadge tone="neutral">未启用</MoteBadge>;
+    if (state.hiddenByFullscreen) return <MoteBadge tone="warning">全屏已自动隐藏</MoteBadge>;
+    if (state.visible) {
+      return (
+        <MoteBadge tone="success">
+          {state.ownerBound ? "运行中 · Win11 内核融合" : "运行中 · <2MB 内存"}
+        </MoteBadge>
+      );
+    }
+    return <MoteBadge tone="warning">等待桌面就绪</MoteBadge>;
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3.5 overflow-y-auto p-4">
-      {/* 顶栏总开关 + 状态徽章 */}
+      {/* 顶栏总开关 */}
       <MoteCard className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-4 py-3">
         <div className="flex items-center gap-3">
           <div
@@ -151,17 +243,11 @@ export const TaskbarMonitorStudio: React.FC = () => {
           </div>
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center gap-2">
-              <span className="text-[13.5px] font-semibold">任务栏网速状态胶囊</span>
-              {cfg.enabled ? (
-                <MoteBadge tone={state.hiddenByFullscreen ? "warning" : "success"}>
-                  {state.hiddenByFullscreen ? "全屏已自动隐藏" : "运行中 · <2MB 内存"}
-                </MoteBadge>
-              ) : (
-                <MoteBadge tone="neutral">未启用</MoteBadge>
-              )}
+              <span className="text-[13.5px] font-semibold">任务栏融合控制台</span>
+              {statusBadge()}
             </div>
             <span className="text-[11.5px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              独立原生 Win32 透明置顶叠加层，零 Explorer 注入，关主窗口进托盘仍常驻显示
+              自由组合网速、极简 CPU/内存与 AI 额度微圆环 · 单击额度即弹 Fluent 快捷切号浮层
             </span>
           </div>
         </div>
@@ -173,11 +259,11 @@ export const TaskbarMonitorStudio: React.FC = () => {
           <MoteSwitch
             checked={cfg.enabled}
             disabled={saving}
-            ariaLabel="开启任务栏网速状态胶囊"
+            ariaLabel="开启任务栏融合控制台"
             onChange={(checked) =>
               void applyPatch(
                 { enabled: checked },
-                checked ? "任务栏状态胶囊已开启（可直接在任务栏上拖动微调位置）" : "任务栏状态胶囊已隐藏",
+                checked ? "任务栏融合控制台已开启（单击 AI 额度可直切账号）" : "任务栏融合控制台已隐藏",
               )
             }
           />
@@ -188,8 +274,9 @@ export const TaskbarMonitorStudio: React.FC = () => {
       <TaskbarPreviewStage
         config={cfg}
         sample={latest}
-        previewLight={previewLight}
-        onTogglePreviewLight={setPreviewLight}
+        aiQuota={aiQuota}
+        backdrop={backdrop}
+        onChangeBackdrop={setBackdrop}
       />
 
       {/* 实时吞吐波形 + 四项核心指标 */}
@@ -239,18 +326,7 @@ export const TaskbarMonitorStudio: React.FC = () => {
               <span>处理器 CPU</span>
               <Cpu size={13} style={{ color: "var(--mote-accent)" }} />
             </div>
-            <div className="flex items-baseline justify-between">
-              <span className="font-mono text-[15px] font-bold tabular-nums">{cpuPct}%</span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-              <div
-                className="h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${Math.max(3, cpuPct)}%`,
-                  backgroundColor: cpuPct >= 90 ? "var(--mote-danger)" : cpuPct >= 75 ? "#D97706" : "var(--mote-accent)",
-                }}
-              />
-            </div>
+            <span className="font-mono text-[15px] font-bold tabular-nums">{cpuPct}%</span>
           </MoteCard>
 
           <MoteCard className="flex flex-col justify-between gap-1.5 p-3.5">
@@ -264,57 +340,157 @@ export const TaskbarMonitorStudio: React.FC = () => {
                 {formatMemGb(latest.memUsedMb)} / {formatMemGb(latest.memTotalMb)}
               </span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-              <div
-                className="h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${Math.max(3, memPct)}%`,
-                  backgroundColor: memPct >= 90 ? "var(--mote-danger)" : memPct >= 75 ? "#D97706" : "var(--mote-accent)",
-                }}
-              />
-            </div>
           </MoteCard>
         </div>
       </div>
 
-      {/* 外观风格 & 行为定制双栏 */}
+      {/* 模块化自定义 & 行为策略双栏 */}
       <div className="grid shrink-0 grid-cols-1 gap-3.5 lg:grid-cols-12">
         <MoteCard className="flex flex-col gap-3.5 p-4 lg:col-span-7">
-          <div className="flex items-center gap-2 text-xs font-semibold">
-            <Sparkles size={13} style={{ color: "var(--mote-accent)" }} />
-            <span>外观风格与停靠定位</span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {STYLE_PRESETS.map((preset) => {
-              const active = cfg.style === preset.id;
-              return (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <Layers size={13} style={{ color: "var(--mote-accent)" }} />
+              <span>自定义显示模块与 AI 额度</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {QUICK_PRESETS.map((preset) => (
                 <button
                   key={preset.id}
                   type="button"
                   data-testid={`taskbar-style-${preset.id}`}
-                  onClick={() => void applyPatch({ style: preset.id })}
-                  className="mote-focus-ring flex flex-col items-start gap-1 rounded-[10px] p-3 text-left cursor-pointer transition-all"
+                  onClick={() => void applyPatch(preset.patch)}
+                  className="rounded-[6px] px-2 py-0.5 text-[10.5px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-accent-soft)]"
                   style={{
-                    backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
-                    border: active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+                    backgroundColor: cfg.style === preset.id ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+                    color: cfg.style === preset.id ? "var(--mote-accent)" : "var(--mote-text-secondary)",
                   }}
                 >
-                  <span
-                    className="text-xs font-semibold"
-                    style={{ color: active ? "var(--mote-accent)" : "var(--mote-text-primary)" }}
-                  >
-                    {preset.title}
-                  </span>
-                  <span className="text-[11px] leading-4" style={{ color: "var(--mote-text-tertiary)" }}>
-                    {preset.desc}
-                  </span>
+                  {preset.title.replace("（推荐）", "")}
                 </button>
-              );
-            })}
+              ))}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+          {/* 三大模块自由勾选卡片 */}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {(
+              [
+                { key: "showNet", title: "实时网速", desc: "双行纤细矢量箭头与分列速率", active: showNet },
+                { key: "showCpuRam", title: "CPU & 内存", desc: "去进度条极简双行，省 ~50px 空间", active: showCpuRam },
+                { key: "showAiQuota", title: "AI 额度仪表", desc: "矢量微圆环，单击直接切号", active: showAiQuota },
+              ] as const
+            ).map((mod) => (
+              <button
+                key={mod.key}
+                type="button"
+                data-testid={`taskbar-module-${mod.key}`}
+                onClick={() => toggleModule(mod.key)}
+                className="mote-focus-ring flex flex-col items-start gap-1 rounded-[10px] p-3 text-left cursor-pointer transition-all"
+                style={{
+                  backgroundColor: mod.active ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+                  border: mod.active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+                }}
+              >
+                <div className="flex w-full items-center justify-between">
+                  <span
+                    className="text-xs font-semibold"
+                    style={{ color: mod.active ? "var(--mote-accent)" : "var(--mote-text-primary)" }}
+                  >
+                    {mod.title}
+                  </span>
+                  <span
+                    className="inline-flex h-4 w-4 items-center justify-center rounded-full"
+                    style={{
+                      backgroundColor: mod.active ? "var(--mote-accent)" : "transparent",
+                      border: mod.active ? "none" : "1px solid var(--mote-border)",
+                      color: "#FFFFFF",
+                    }}
+                  >
+                    {mod.active && <Check size={10} strokeWidth={3} />}
+                  </span>
+                </div>
+                <span className="text-[10.5px] leading-4" style={{ color: "var(--mote-text-tertiary)" }}>
+                  {mod.desc}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          {/* AI 平台固定与仪表样式 */}
+          {showAiQuota && (
+            <div
+              className="flex flex-col gap-2.5 rounded-[10px] p-3"
+              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+                  <Sparkles size={12} style={{ color: "var(--mote-accent)" }} />
+                  展示 AI 平台（最多固定 2 个，留空自动轮换）
+                </span>
+                <MoteFilterPills<TaskbarAiQuotaMode>
+                  value={aiQuotaMode}
+                  onChange={(mode) => void applyPatch({ aiQuotaMode: mode })}
+                  items={[
+                    { id: "ring", label: "微圆环仪表" },
+                    { id: "compact", label: "超紧凑微点" },
+                  ]}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void applyPatch({ aiPlatforms: [] })}
+                  className="rounded-[7px] px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: pinnedPlatforms.length === 0 ? "var(--mote-accent)" : "var(--mote-surface)",
+                    color: pinnedPlatforms.length === 0 ? "#FFFFFF" : "var(--mote-text-secondary)",
+                    border: "1px solid var(--mote-border)",
+                  }}
+                >
+                  自动活跃（滚轮切换）
+                </button>
+                {AI_PLATFORM_OPTIONS.map((p) => {
+                  const selected = pinnedPlatforms.includes(p.id);
+                  const hasAcc = availablePlatformSet.has(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      data-testid={`taskbar-ai-platform-${p.id}`}
+                      onClick={() => togglePinnedPlatform(p.id)}
+                      className="inline-flex items-center gap-1 rounded-[7px] px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: selected ? "var(--mote-accent-soft)" : "var(--mote-surface)",
+                        color: selected ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                        border: selected ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+                        opacity: hasAcc || selected ? 1 : 0.6,
+                      }}
+                    >
+                      <span>{p.label}</span>
+                      {hasAcc && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <span className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+              外观材质
+            </span>
+            <MoteFilterPills<TaskbarMonitorSurface>
+              value={surface}
+              onChange={(s) => void applyPatch({ surface: s })}
+              items={[
+                { id: "seamless", label: "原生无缝融合" },
+                { id: "glass", label: "通透微玻璃" },
+              ]}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <span className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
               停靠位置
             </span>
@@ -361,8 +537,8 @@ export const TaskbarMonitorStudio: React.FC = () => {
               onChange={(theme) => void applyPatch({ theme })}
               items={[
                 { id: "auto", label: "跟随系统任务栏" },
-                { id: "light", label: "浅色玻璃" },
-                { id: "dark", label: "冷夜玻璃" },
+                { id: "light", label: "浅色墨" },
+                { id: "dark", label: "深色墨" },
               ]}
             />
           </div>
@@ -392,10 +568,7 @@ export const TaskbarMonitorStudio: React.FC = () => {
             <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
               网络接口
             </span>
-            <MoteSelect
-              value={cfg.adapterName}
-              onChange={(e) => void applyPatch({ adapterName: e.target.value })}
-            >
+            <MoteSelect value={cfg.adapterName} onChange={(e) => void applyPatch({ adapterName: e.target.value })}>
               <option value="">自动聚合活跃物理网卡（推荐）</option>
               {adapters.map((a) => (
                 <option key={a.name} value={a.name}>
@@ -431,7 +604,7 @@ export const TaskbarMonitorStudio: React.FC = () => {
               {
                 icon: <Gauge size={13} />,
                 label: "随 Mote 启动自动显示",
-                sub: "下次启动自动恢复任务栏状态胶囊",
+                sub: "桌面就绪后自动恢复任务栏融合控制台",
                 checked: cfg.autoStart,
                 onChange: (v: boolean) => void applyPatch({ autoStart: v }),
               },
@@ -451,8 +624,11 @@ export const TaskbarMonitorStudio: React.FC = () => {
             ))}
           </div>
 
-          <p className="rounded-[9px] px-3 py-2 text-[11px] leading-4" style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}>
-            提示：未锁定时可在任务栏上直接拖动胶囊微调位置；右键胶囊可快捷切风格或隐藏；双击直达本设置页。
+          <p
+            className="rounded-[9px] px-3 py-2 text-[11px] leading-4"
+            style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
+          >
+            交互提示：单击 AI 额度位弹出快捷切号浮层；滚轮在额度位滚动切平台；右键弹出零延迟原生切号菜单与模块开关；未锁定时可直接拖拽微调位置。
           </p>
         </MoteCard>
       </div>

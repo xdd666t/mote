@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"mote/backend/internal/core/foundation"
@@ -14,7 +16,9 @@ import (
 
 // WindowsBuildOptions 定义桌面端 EXE 与安装包构建选项。
 type WindowsBuildOptions struct {
-	SkipTests bool
+	SkipTests   bool
+	ForceWeb    bool
+	Compression string // fast | normal | max（空默认 normal）
 }
 
 func buildStopProcessesInRootScript(targetRoot string) string {
@@ -48,6 +52,17 @@ func StopMoteProcesses(targetRoot string) int {
 		_, _ = RunCapture("", nil, "pkill", "-f", pattern)
 		return 0
 	}
+	if killed := stopMoteProcessesNative(cleanedTarget); killed >= 0 {
+		if killed > 0 {
+			time.Sleep(200 * time.Millisecond)
+			if cleanedTarget != "" {
+				fmt.Printf("[windows] 已清理目录 %s 下的 %d 个 Mote 进程\n", cleanedTarget, killed)
+			} else {
+				fmt.Printf("[windows] 已清理 %d 个运行中的 Mote.exe 进程\n", killed)
+			}
+		}
+		return 0
+	}
 	if cleanedTarget != "" {
 		psScript := buildStopProcessesInRootScript(cleanedTarget)
 		_, _ = RunCapture("", nil, "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript)
@@ -71,7 +86,7 @@ func GenerateAppIcon(repoRoot string) int {
 	pngPath := filepath.Join(assetsDir, "Mote.png")
 	icoPath := filepath.Join(assetsDir, "Mote.ico")
 
-	if err := os.WriteFile(pngPath, foundation.BuildAppIconPNG(256), 0o644); err != nil {
+	if _, err := WriteFileIfChanged(pngPath, foundation.BuildAppIconPNG(256), 0o644); err != nil {
 		fmt.Fprintf(os.Stderr, "[generate-icon] 写入 PNG 失败: %v\n", err)
 		return 1
 	}
@@ -80,7 +95,7 @@ func GenerateAppIcon(repoRoot string) int {
 		fmt.Fprintf(os.Stderr, "[generate-icon] ICO 编码失败: %v\n", err)
 		return 1
 	}
-	if err := os.WriteFile(icoPath, icoBytes, 0o644); err != nil {
+	if _, err := WriteFileIfChanged(icoPath, icoBytes, 0o644); err != nil {
 		fmt.Fprintf(os.Stderr, "[generate-icon] 写入 ICO 失败: %v\n", err)
 		return 1
 	}
@@ -95,7 +110,7 @@ func GenerateAppIcon(repoRoot string) int {
 		fmt.Fprintf(os.Stderr, "[generate-icon] 构建 Windows PE 资源 (.syso) 失败: %v\n", err)
 		return 1
 	}
-	if err := os.WriteFile(sysoPath, sysoBytes, 0o644); err != nil {
+	if _, err := WriteFileIfChanged(sysoPath, sysoBytes, 0o644); err != nil {
 		fmt.Fprintf(os.Stderr, "[generate-icon] 写入 Windows PE 资源 (.syso) 失败: %v\n", err)
 		return 1
 	}
@@ -117,7 +132,7 @@ func BuildWindowsExe(repoRoot string) int {
 	return BuildWindowsExeWithOptions(repoRoot, WindowsBuildOptions{})
 }
 
-// BuildWindowsExeWithOptions 按指定构建选项编译 Windows 桌面端 EXE、同步图标与 web-dist 并执行冒烟验证。
+// BuildWindowsExeWithOptions 按指定构建选项并行编译前端与零 CGO Windows 桌面端 EXE、增量同步 web-dist 并执行冒烟验证。
 func BuildWindowsExeWithOptions(repoRoot string, opts WindowsBuildOptions) int {
 	SetupToolPaths(repoRoot)
 	t0 := time.Now()
@@ -125,66 +140,147 @@ func BuildWindowsExeWithOptions(repoRoot string, opts WindowsBuildOptions) int {
 	backendDir := filepath.Join(repoRoot, "backend")
 	distDir := filepath.Join(repoRoot, "dist", "windows")
 	webDistTarget := filepath.Join(distDir, "web-dist")
+	exeOut := filepath.Join(distDir, "Mote.exe")
+
+	fmt.Println("==> 1/3 并行执行架构门禁、Web 前端构建（支持源码指纹缓存）与零 CGO Go 桌面端编译")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var (
+		wg          sync.WaitGroup
+		archCode    int
+		webCode     int
+		goCode      int
+		archDur     time.Duration
+		webDur      time.Duration
+		goDur       time.Duration
+		webCacheHit bool
+	)
 
 	if !opts.SkipTests {
-		if code := RunArchCheck(repoRoot); code != 0 {
-			return code
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			start := time.Now()
+			archCode = RunArchCheck(repoRoot)
+			archDur = time.Since(start)
+			if archCode != 0 {
+				cancel()
+			}
+		}()
 	}
 
-	if code := GenerateAppIcon(repoRoot); code != 0 {
-		return code
-	}
-	sysoPath := filepath.Join(backendDir, "cmd", "mote-desktop", "rsrc_windows_amd64.syso")
-	defer func() {
-		_ = os.Remove(sysoPath)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		start := time.Now()
+		sourceHash, hit, hashErr := CheckWebBuildCache(webDir)
+		if hashErr == nil && hit && !opts.ForceWeb {
+			webCacheHit = true
+			webDur = time.Since(start)
+			fmt.Printf("[build-exe] Web 源码未变更，命中缓存跳过 pnpm build (%.2fs)\n", webDur.Seconds())
+			return
+		}
+		if ctx.Err() != nil {
+			webDur = time.Since(start)
+			return
+		}
+		webEnv := map[string]string{"UV_THREADPOOL_SIZE": "16"}
+		if err := RunStreamingContext(ctx, webDir, webEnv, "pnpm", "build"); err != nil {
+			if ctx.Err() == nil {
+				fmt.Fprintf(os.Stderr, "[build-exe] 前端构建失败: %v\n", err)
+			}
+			webCode = 1
+			webDur = time.Since(start)
+			cancel()
+			return
+		}
+		if err := WriteWebBuildStamp(webDir, sourceHash); err != nil {
+			fmt.Fprintf(os.Stderr, "[build-exe] 提示: 写入前端构建缓存戳失败: %v\n", err)
+		}
+		webDur = time.Since(start)
 	}()
 
-	fmt.Println("==> 1/4 构建 Web 前端生产产物 (pnpm build)")
-	if err := RunStreaming(webDir, nil, "pnpm", "build"); err != nil {
-		fmt.Fprintf(os.Stderr, "[build-exe] 前端构建失败: %v\n", err)
-		return 1
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		start := time.Now()
+		if code := GenerateAppIcon(repoRoot); code != 0 {
+			goCode = code
+			goDur = time.Since(start)
+			cancel()
+			return
+		}
+		sysoPath := filepath.Join(backendDir, "cmd", "mote-desktop", "rsrc_windows_amd64.syso")
+		defer func() {
+			_ = os.Remove(sysoPath)
+		}()
+
+		StopMoteProcesses(distDir)
+		if err := os.MkdirAll(distDir, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "[build-exe] 创建输出目录失败: %v\n", err)
+			goCode = 1
+			goDur = time.Since(start)
+			cancel()
+			return
+		}
+		if ctx.Err() != nil {
+			goDur = time.Since(start)
+			return
+		}
+		version, verErr := ReadVersionName(repoRoot)
+		if verErr != nil || strings.TrimSpace(version) == "" {
+			version = "0.1.0"
+		}
+		ldflags := fmt.Sprintf("-s -w -H=windowsgui -X mote/backend/internal/core/foundation.BuildVersion=%s", version)
+		if mygoFlags := mygoUpdateLdflags(repoRoot); mygoFlags != "" {
+			ldflags += mygoFlags
+		} else {
+			fmt.Fprintln(os.Stderr, "[build-exe] 提示: mygo.config.ts 尚未配置 updates.publicKey，本次产物自更新将处于未启用态（运行 `mote-cli release keygen` 即可启用）")
+		}
+
+		buildEnv := map[string]string{"CGO_ENABLED": "0"}
+		if err := RunStreamingContext(ctx, backendDir, buildEnv, "go", "build", "-trimpath", "-ldflags="+ldflags, "-o", exeOut, "./cmd/mote-desktop"); err != nil {
+			if ctx.Err() == nil {
+				fmt.Fprintf(os.Stderr, "[build-exe] Go 编译失败: %v\n", err)
+			}
+			goCode = 1
+			goDur = time.Since(start)
+			cancel()
+			return
+		}
+
+		icoSrc := filepath.Join(repoRoot, "docs", "installer", "assets", "Mote.ico")
+		if rawIcon, readErr := os.ReadFile(icoSrc); readErr == nil {
+			_, _ = WriteFileIfChanged(filepath.Join(distDir, "Mote.ico"), rawIcon, 0o644)
+		}
+		goDur = time.Since(start)
+	}()
+
+	wg.Wait()
+	if archCode != 0 {
+		return archCode
+	}
+	if webCode != 0 {
+		return webCode
+	}
+	if goCode != 0 {
+		return goCode
 	}
 
-	fmt.Println("==> 2/4 编译纯 Go 零 CGO Windows 桌面端 EXE (注入版本号与 MyGo 公开更新源)")
-	StopMoteProcesses(distDir)
-	_ = os.RemoveAll(distDir)
-	if err := os.MkdirAll(distDir, 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "[build-exe] 创建输出目录失败: %v\n", err)
+	fmt.Println("==> 2/3 增量同步旁置前端静态资源 (web-dist)")
+	tSync := time.Now()
+	syncStats, err := SyncDirIncremental(filepath.Join(webDir, "dist"), webDistTarget)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[build-exe] 同步前端产物失败: %v\n", err)
 		return 1
 	}
-	version, verErr := ReadVersionName(repoRoot)
-	if verErr != nil || strings.TrimSpace(version) == "" {
-		version = "0.1.0"
-	}
-	ldflags := fmt.Sprintf("-s -w -H=windowsgui -X mote/backend/internal/core/foundation.BuildVersion=%s", version)
-	if mygoFlags := mygoUpdateLdflags(repoRoot); mygoFlags != "" {
-		ldflags += mygoFlags
-	} else {
-		fmt.Fprintln(os.Stderr, "[build-exe] 提示: mygo.config.ts 尚未配置 updates.publicKey，本次产物自更新将处于未启用态（运行 `mote-cli release keygen` 即可启用）")
-	}
-
-	exeOut := filepath.Join(distDir, "Mote.exe")
-	buildEnv := map[string]string{"CGO_ENABLED": "0"}
-	if err := RunStreaming(backendDir, buildEnv, "go", "build", "-trimpath", "-ldflags="+ldflags, "-o", exeOut, "./cmd/mote-desktop"); err != nil {
-		fmt.Fprintf(os.Stderr, "[build-exe] Go 编译失败: %v\n", err)
-		return 1
-	}
-
-	icoSrc := filepath.Join(repoRoot, "docs", "installer", "assets", "Mote.ico")
-	if fileExists(icoSrc) {
-		_ = CopyFile(icoSrc, filepath.Join(distDir, "Mote.ico"))
-	}
+	syncDur := time.Since(tSync)
+	fmt.Printf("[build-exe] web-dist 同步完成 (%.2fs: 复制 %d, 跳过 %d, 清理 %d)\n", syncDur.Seconds(), syncStats.Copied, syncStats.Skipped, syncStats.Removed)
 	RefreshWindowsShellIconCache()
 
-	fmt.Println("==> 3/4 同步旁置前端静态资源 (web-dist)")
-	_ = os.RemoveAll(webDistTarget)
-	if err := CopyDirRecursive(filepath.Join(webDir, "dist"), webDistTarget); err != nil {
-		fmt.Fprintf(os.Stderr, "[build-exe] 复制前端产物失败: %v\n", err)
-		return 1
-	}
-
-	fmt.Println("==> 4/4 执行打包冒烟自检 (--smoke-verify)")
+	fmt.Println("==> 3/3 执行打包冒烟自检 (--smoke-verify)")
+	tSmoke := time.Now()
 	smokeDataDir, err := os.MkdirTemp("", "mote-smoke-*")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[build-exe] 创建临时自检目录失败: %v\n", err)
@@ -205,8 +301,38 @@ func BuildWindowsExeWithOptions(repoRoot string, opts WindowsBuildOptions) int {
 		fmt.Fprintf(os.Stderr, "[build-exe] 冒烟自检失败: err=%v, stdout=%s, stderr=%s\n", err, res.Stdout, res.Stderr)
 		return 1
 	}
-	fmt.Printf("[build-exe] 打包与冒烟自检通过 (%.2fs) -> %s\n%s\n", time.Since(t0).Seconds(), exeOut, strings.TrimSpace(res.Stdout))
+	smokeDur := time.Since(tSmoke)
+	webModeLabel := "rebuild"
+	if webCacheHit {
+		webModeLabel = "cached"
+	}
+	fmt.Printf("[build-exe] 打包与冒烟自检通过 (总计 %.2fs | arch=%.2fs web[%s]=%.2fs go=%.2fs sync=%.2fs smoke=%.2fs) -> %s\n%s\n",
+		time.Since(t0).Seconds(), archDur.Seconds(), webModeLabel, webDur.Seconds(), goDur.Seconds(), syncDur.Seconds(), smokeDur.Seconds(), exeOut, strings.TrimSpace(res.Stdout))
 	return 0
+}
+
+func resolveInnoCompression(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "fast":
+		return "lzma2/fast"
+	case "max", "ultra":
+		return "lzma2"
+	case "", "normal":
+		return "lzma2/normal"
+	default:
+		return strings.TrimSpace(mode)
+	}
+}
+
+func resolveInnoThreads() int {
+	n := runtime.NumCPU()
+	if n > 8 {
+		return 8
+	}
+	if n < 2 {
+		return 2
+	}
+	return n
 }
 
 func findInnoSetupCompiler() string {
@@ -275,9 +401,12 @@ func BuildWindowsInstaller(repoRoot string, opts WindowsBuildOptions) int {
 		fmt.Fprintf(os.Stderr, "[build-installer] 创建输出目录失败: %v\n", err)
 		return 1
 	}
+	tInstaller := time.Now()
 	issPath := filepath.Join(repoRoot, "docs", "scripts", "windows", "mote.iss")
 	iconPath := filepath.Join(repoRoot, "docs", "installer", "assets", "Mote.ico")
 	outputBaseName := fmt.Sprintf("Mote-Setup-%s", version)
+	compressionMode := resolveInnoCompression(opts.Compression)
+	compressionThreads := resolveInnoThreads()
 
 	args := []string{
 		fmt.Sprintf("/DMyAppVersion=%s", version),
@@ -285,9 +414,11 @@ func BuildWindowsInstaller(repoRoot string, opts WindowsBuildOptions) int {
 		fmt.Sprintf("/DOutputDir=%s", outDir),
 		fmt.Sprintf("/DSetupIconFile=%s", iconPath),
 		fmt.Sprintf("/DOutputBaseName=%s", outputBaseName),
+		fmt.Sprintf("/DCompressionMode=%s", compressionMode),
+		fmt.Sprintf("/DCompressionThreads=%d", compressionThreads),
 		issPath,
 	}
-	fmt.Printf("[build-installer] 调用 ISCC 编译安装包 (%s, v%s)...\n", outputBaseName, version)
+	fmt.Printf("[build-installer] 调用 ISCC 编译安装包 (%s, v%s, compression=%s, threads=%d)...\n", outputBaseName, version, compressionMode, compressionThreads)
 	if err := RunStreaming(repoRoot, nil, iscc, args...); err != nil {
 		fmt.Fprintf(os.Stderr, "[build-installer] ISCC 编译失败: %v\n", err)
 		return 1
@@ -308,6 +439,10 @@ func BuildWindowsInstaller(repoRoot string, opts WindowsBuildOptions) int {
 	}
 
 	hash, _ := Sha256File(expectedInstaller)
-	fmt.Printf("[build-installer] 安装包生成成功:\n  - %s\n  - %s (已由 .gitignore 忽略)\n  - SHA256=%s\n", expectedInstaller, docsInstallerPath, hash)
+	sizeMB := 0.0
+	if st, statErr := os.Stat(expectedInstaller); statErr == nil {
+		sizeMB = float64(st.Size()) / (1024 * 1024)
+	}
+	fmt.Printf("[build-installer] 安装包生成成功 (ISCC %.2fs, %.2f MB):\n  - %s\n  - %s (已由 .gitignore 忽略)\n  - SHA256=%s\n", time.Since(tInstaller).Seconds(), sizeMB, expectedInstaller, docsInstallerPath, hash)
 	return 0
 }

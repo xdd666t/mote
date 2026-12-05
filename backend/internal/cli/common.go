@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // FindRepoRoot 向上查找包含 version.properties 与 backend/go.mod 的 Mote 仓库根目录。
@@ -123,8 +126,13 @@ func ResolveBinary(name string) string {
 
 // RunStreaming 在指定工作目录执行外部命令并将输出实时转发至终端。
 func RunStreaming(cwd string, env map[string]string, name string, args ...string) error {
+	return RunStreamingContext(context.Background(), cwd, env, name, args...)
+}
+
+// RunStreamingContext 支持上下文取消的流式命令执行；在 Windows 下取消时主动清理整个子进程树以实现快速失败。
+func RunStreamingContext(ctx context.Context, cwd string, env map[string]string, name string, args ...string) error {
 	bin := ResolveBinary(name)
-	cmd := exec.Command(bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
@@ -137,6 +145,16 @@ func RunStreaming(cwd string, env map[string]string, name string, args ...string
 			merged = append(merged, fmt.Sprintf("%s=%s", k, v))
 		}
 		cmd.Env = merged
+	}
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		if runtime.GOOS == "windows" {
+			_ = exec.Command("taskkill", "/F", "/T", "/PID", strconv.Itoa(cmd.Process.Pid)).Run()
+		}
+		return cmd.Process.Kill()
 	}
 	return cmd.Run()
 }

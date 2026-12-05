@@ -196,7 +196,7 @@ func writeTarGz(archivePath, dir string) (int64, []byte, error) {
 		return 0, nil, err
 	}
 	sum := sha256.New()
-	gz, _ := gzip.NewWriterLevel(io.MultiWriter(f, sum), gzip.BestCompression)
+	gz, _ := gzip.NewWriterLevel(io.MultiWriter(f, sum), gzip.DefaultCompression)
 	tw := tar.NewWriter(gz)
 	walkErr := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == dir {

@@ -13,6 +13,7 @@ type TaskbarOverlayManager struct {
 	mu     sync.Mutex
 	cfg    contract.TaskbarMonitorConfig
 	sample contract.SystemMetricsSample
+	quota  contract.TaskbarAIQuotaSnapshot
 }
 
 func NewTaskbarOverlayManager(_ bool) *TaskbarOverlayManager {
@@ -34,10 +35,11 @@ func (m *TaskbarOverlayManager) State() contract.TaskbarMonitorState {
 func (m *TaskbarOverlayManager) ApplyConfig(cfg contract.TaskbarMonitorConfig) (contract.TaskbarMonitorState, error) {
 	m.mu.Lock()
 	m.cfg = contract.NormalizeTaskbarMonitorConfig(cfg)
-	m.cfg.Enabled = false
 	m.mu.Unlock()
 	return m.State(), nil
 }
+
+func (m *TaskbarOverlayManager) NotifyNativeReady() {}
 
 func (m *TaskbarOverlayManager) PushSample(sample contract.SystemMetricsSample) {
 	m.mu.Lock()
@@ -45,6 +47,17 @@ func (m *TaskbarOverlayManager) PushSample(sample contract.SystemMetricsSample) 
 	m.mu.Unlock()
 }
 
-func (m *TaskbarOverlayManager) SetConfigChangedCallback(_ func(contract.TaskbarMonitorConfig)) {}
-func (m *TaskbarOverlayManager) SetOpenSettingsCallback(_ func())                              {}
-func (m *TaskbarOverlayManager) Close()                                                        {}
+func (m *TaskbarOverlayManager) PushAIQuota(snap contract.TaskbarAIQuotaSnapshot) {
+	m.mu.Lock()
+	m.quota = snap
+	m.mu.Unlock()
+}
+
+func (m *TaskbarOverlayManager) SelectPlatform(_ string) {}
+
+func (m *TaskbarOverlayManager) SetConfigChangedCallback(_ func(contract.TaskbarMonitorConfig))         {}
+func (m *TaskbarOverlayManager) SetOpenSettingsCallback(_ func())                                       {}
+func (m *TaskbarOverlayManager) SetQuotaMenuProvider(_ func() contract.TrayContribution)                {}
+func (m *TaskbarOverlayManager) SetTrayActionHandler(_ func(actionID string))                           {}
+func (m *TaskbarOverlayManager) SetOpenPopoverCallback(_ func(contract.TaskbarAnchorRect, string))      {}
+func (m *TaskbarOverlayManager) Close()                                                                 {}
