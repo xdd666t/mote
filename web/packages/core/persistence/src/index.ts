@@ -21,10 +21,36 @@ export class OperationTraceManager {
   private readonly listeners = new Set<() => void>();
   private pending: Record<string, string> = {};
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private detachLifecycle: (() => void) | null = null;
 
   public constructor(opts: { backend: TraceBackendTransport }) {
     this.backend = opts.backend;
     this.hydrateFromLocalCache();
+    this.attachLifecycleFlush();
+  }
+
+  private attachLifecycleFlush(): void {
+    if (typeof window === "undefined") return;
+    const onHide = () => {
+      this.flush();
+    };
+    const onVisChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        this.flush();
+      }
+    };
+    window.addEventListener("pagehide", onHide);
+    window.addEventListener("beforeunload", onHide);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisChange);
+    }
+    this.detachLifecycle = () => {
+      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("beforeunload", onHide);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisChange);
+      }
+    };
   }
 
   private hydrateFromLocalCache(): void {
@@ -74,6 +100,21 @@ export class OperationTraceManager {
     this.scheduleFlush();
   }
 
+  public setBatch(updates: Partial<Record<OperationTraceKey, string>>): void {
+    let changed = false;
+    for (const [k, v] of Object.entries(updates)) {
+      if (typeof v !== "string") continue;
+      if (this.values[k] === v) continue;
+      this.values[k] = v;
+      this.pending[k] = v;
+      changed = true;
+    }
+    if (!changed) return;
+    this.saveLocalCache();
+    this.emit();
+    this.scheduleFlush();
+  }
+
   public async hydrateFromBackend(): Promise<void> {
     try {
       const remote = await this.backend.call<Record<string, string>>("trace.snapshot", {});
@@ -94,18 +135,33 @@ export class OperationTraceManager {
     }
   }
 
+  public flush(): void {
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    const batch = { ...this.pending };
+    this.pending = {};
+    if (Object.keys(batch).length === 0) return;
+    void this.backend.call("trace.writeBatch", { updates: batch }).catch(() => {
+      // 若窗口销毁或离线导致失败，合并回 pending 并在本地缓存中保留最新值
+      this.pending = { ...batch, ...this.pending };
+    });
+  }
+
+  public dispose(): void {
+    this.flush();
+    this.detachLifecycle?.();
+    this.detachLifecycle = null;
+  }
+
   private scheduleFlush(): void {
     if (this.flushTimer !== null) {
       clearTimeout(this.flushTimer);
     }
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
-      const batch = { ...this.pending };
-      this.pending = {};
-      if (Object.keys(batch).length === 0) return;
-      void this.backend.call("trace.writeBatch", { updates: batch }).catch(() => {
-        // 下次变更重新聚合写入
-      });
-    }, 100);
+      this.flush();
+    }, 80);
   }
 }
