@@ -302,6 +302,9 @@ importers:
       '@mote/feature-sysgeek-ui':
         specifier: workspace:*
         version: link:packages/feature/sysgeek-ui
+      '@mote/feature-updater-ui':
+        specifier: workspace:*
+        version: link:packages/feature/updater-ui
       '@mote/feature-vision-ui':
         specifier: workspace:*
         version: link:packages/feature/vision-ui
@@ -565,6 +568,8 @@ importers:
   packages/feature/settings-ui: {}
 
   packages/feature/sysgeek-ui: {}
+
+  packages/feature/updater-ui: {}
 
   packages/feature/vision-ui: {}
 

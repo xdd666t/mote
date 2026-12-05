@@ -59,6 +59,11 @@ func main() {
 		}
 	}
 
+	if !*smokeVerify {
+		desktophost.CleanupStaleUpdateDirs()
+	}
+	desktophost.InstallDesktopNetworkHooks()
+
 	wvManager := desktophost.NewWebViewManager(paths.RuntimeDir, *noWindow || *smokeVerify)
 	staticFS, staticErr := resolveStaticFS(*staticDir)
 	if staticErr != nil && !(*noWindow || *smokeVerify) {
@@ -79,6 +84,11 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "启动 Mote 运行时失败: %v\n", err)
 		os.Exit(1)
+	}
+	if !*smokeVerify {
+		graph.UpdaterRuntime.SetDesktopUpdateProvider(desktophost.NewMyGoUpdateProvider(func() string {
+			return graph.SettingsRuntime.Snapshot().Settings.Behavior.DownloadMirrorPrefix
+		}))
 	}
 
 	if *noWindow && !*smokeVerify {
@@ -134,6 +144,10 @@ func main() {
 		_ = app.Dock.SetIcon(foundation.BuildAppIconPNG(256))
 		tray, _ = desktophost.SetupSystemTray(desktophost.TrayCallbacks{
 			OnShowWindow: func() { _ = graph.ReattachWebWindow() },
+			OnCheckUpdate: func() {
+				_ = graph.ReattachWebWindow()
+				_, _ = graph.UpdaterRuntime.CheckAndPrepareUpdate(context.Background(), true)
+			},
 			OnExitApp: func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()

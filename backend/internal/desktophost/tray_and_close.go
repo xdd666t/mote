@@ -34,8 +34,9 @@ func ShouldStartSilently(flagSilent, noWindow, openedAtLogin bool, args []string
 }
 
 type TrayCallbacks struct {
-	OnShowWindow func()
-	OnExitApp    func()
+	OnShowWindow  func()
+	OnCheckUpdate func()
+	OnExitApp     func()
 }
 
 func SetupSystemTray(cb TrayCallbacks) (*mygo.Tray, error) {
@@ -49,6 +50,15 @@ func SetupSystemTray(cb TrayCallbacks) (*mygo.Tray, error) {
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				if cb.OnShowWindow != nil {
 					go cb.OnShowWindow()
+				}
+			},
+		},
+		{
+			ID:    "mote_check_update",
+			Label: "检查更新…",
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				if cb.OnCheckUpdate != nil {
+					go cb.OnCheckUpdate()
 				}
 			},
 		},

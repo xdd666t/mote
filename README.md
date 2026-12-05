@@ -52,3 +52,7 @@ pnpm --dir web build
 # 5. 一键打包零 CGO Windows 桌面端 EXE 并执行 --smoke-verify 自检
 go -C backend run ./cmd/mote-cli windows build-exe
 ```
+
+## 开源协议
+
+本项目基于 [MIT License](./LICENSE) 开源（Copyright (c) 2026 xdd666t），允许自由使用、复制、修改、合并、发布、分发与商用，仅需保留版权与许可声明。

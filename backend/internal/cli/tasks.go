@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"go/parser"
 	"go/token"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -17,30 +15,6 @@ import (
 )
 
 const maxGoLines = 600
-
-// FindRepoRoot 向上查找包含 version.properties 与 backend/go.mod 的仓根。
-func FindRepoRoot() (string, error) {
-	wd, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	dir := wd
-	for {
-		if fileExists(filepath.Join(dir, "version.properties")) && fileExists(filepath.Join(dir, "backend", "go.mod")) {
-			return dir, nil
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return "", fmt.Errorf("未找到 Mote 仓库根目录 (起始: %s)", wd)
-		}
-		dir = parent
-	}
-}
-
-func fileExists(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && !info.IsDir()
-}
 
 // GenerateRPCContract 从 Go 权威目录生成 web/packages/app/desktop-ipc/src/RpcContractMap.ts。
 func GenerateRPCContract(repoRoot string) error {
@@ -248,92 +222,4 @@ func checkWebBoundaries(packagesRoot string) []string {
 		return nil
 	})
 	return errs
-}
-
-// BuildWindowsExe 编译前端静态资源与零 CGO Windows 单文件 EXE，并执行 --smoke-verify 冒烟验证。
-func BuildWindowsExe(repoRoot string) int {
-	webDir := filepath.Join(repoRoot, "web")
-	backendDir := filepath.Join(repoRoot, "backend")
-	distDir := filepath.Join(repoRoot, "dist", "windows")
-	webDistTarget := filepath.Join(distDir, "web-dist")
-
-	fmt.Println("==> 1/4 构建 Web 前端生产产物 (pnpm build)")
-	if err := runCmd(webDir, nil, "pnpm", "build"); err != nil {
-		fmt.Fprintf(os.Stderr, "[build-exe] 前端构建失败: %v\n", err)
-		return 1
-	}
-
-	fmt.Println("==> 2/4 编译纯 Go 零 CGO Windows 桌面端 EXE")
-	if err := os.MkdirAll(distDir, 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "[build-exe] 创建输出目录失败: %v\n", err)
-		return 1
-	}
-	exeOut := filepath.Join(distDir, "Mote.exe")
-	env := append(os.Environ(), "CGO_ENABLED=0")
-	if err := runCmd(backendDir, env, "go", "build", "-trimpath", "-ldflags", "-s -w -H windowsgui", "-o", exeOut, "./cmd/mote-desktop"); err != nil {
-		fmt.Fprintf(os.Stderr, "[build-exe] Go 编译失败: %v\n", err)
-		return 1
-	}
-
-	fmt.Println("==> 3/4 同步旁置前端静态资源 (web-dist)")
-	_ = os.RemoveAll(webDistTarget)
-	if err := copyDir(filepath.Join(webDir, "dist"), webDistTarget); err != nil {
-		fmt.Fprintf(os.Stderr, "[build-exe] 复制前端产物失败: %v\n", err)
-		return 1
-	}
-
-	fmt.Println("==> 4/4 执行打包冒烟自检 (--smoke-verify)")
-	smokeDir, mkErr := os.MkdirTemp("", "mote-smoke-verify-*")
-	if mkErr != nil {
-		fmt.Fprintf(os.Stderr, "[build-exe] 创建冒烟临时目录失败: %v\n", mkErr)
-		return 1
-	}
-	defer os.RemoveAll(smokeDir)
-	cmd := exec.Command(exeOut, "--smoke-verify", "--data-dir", smokeDir, "--static-dir", webDistTarget)
-	out, err := cmd.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "MOTE_SMOKE_OK") {
-		fmt.Fprintf(os.Stderr, "[build-exe] 冒烟自检失败: err=%v, output=%s\n", err, string(out))
-		return 1
-	}
-	fmt.Printf("[build-exe] 打包与冒烟自检全部通过 -> %s\n%s\n", exeOut, strings.TrimSpace(string(out)))
-	return 0
-}
-
-func runCmd(dir string, env []string, name string, args ...string) error {
-	cmd := exec.Command(name, args...)
-	cmd.Dir = dir
-	if env != nil {
-		cmd.Env = env
-	}
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
-}
-
-func copyDir(src, dst string) error {
-	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(src, p)
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		in, err := os.Open(p)
-		if err != nil {
-			return err
-		}
-		defer in.Close()
-		out, err := os.Create(target)
-		if err != nil {
-			return err
-		}
-		_, copyErr := io.Copy(out, in)
-		closeErr := out.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		return closeErr
-	})
 }

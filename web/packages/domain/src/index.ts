@@ -605,3 +605,6 @@ export function normalizeSettingsSnapshot(raw: unknown): SettingsSnapshot {
     nativeReady: Boolean(obj.nativeReady),
   };
 }
+
+export * from "./updater/UpdatePromptContracts";
+export * from "./updater/UpdaterController";

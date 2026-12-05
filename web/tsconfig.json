@@ -31,6 +31,7 @@
       "@mote/feature-media-ui": ["packages/feature/media-ui/src/index.ts"],
       "@mote/feature-sysgeek-ui": ["packages/feature/sysgeek-ui/src/index.ts"],
       "@mote/feature-settings-ui": ["packages/feature/settings-ui/src/index.ts"],
+      "@mote/feature-updater-ui": ["packages/feature/updater-ui/src/index.ts"],
       "@mote/desktop-app": ["packages/desktop-app/src/index.ts"]
     }
   },
