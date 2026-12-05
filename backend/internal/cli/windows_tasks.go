@@ -17,22 +17,41 @@ type WindowsBuildOptions struct {
 	SkipTests bool
 }
 
-// StopMoteProcesses 清理运行中的 Mote.exe 进程，避免打包或安装时文件占用。
-func StopMoteProcesses(targetRoot string) int {
-	if runtime.GOOS != "windows" {
-		_, _ = RunCapture("", nil, "pkill", "-f", "Mote")
-		return 0
+func buildStopProcessesInRootScript(targetRoot string) string {
+	cleaned := strings.TrimSpace(targetRoot)
+	if cleaned != "" {
+		if absTarget, err := filepath.Abs(cleaned); err == nil {
+			cleaned = absTarget
+		}
 	}
+	escaped := strings.ReplaceAll(cleaned, "'", "''")
+	return fmt.Sprintf(
+		`$root = [System.IO.Path]::GetFullPath('%s').TrimEnd('\', '/') + '\'; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+		escaped,
+	)
+}
+
+// StopMoteProcesses 清理运行中的 Mote.exe 进程，避免打包或安装时文件占用。
+// 当 targetRoot 非空时，仅清理可执行文件位于该目录树下的进程，避免误杀其他目录中正常运行的安装版实例。
+func StopMoteProcesses(targetRoot string) int {
 	cleanedTarget := strings.TrimSpace(targetRoot)
 	if cleanedTarget != "" {
 		if absTarget, err := filepath.Abs(cleanedTarget); err == nil {
 			cleanedTarget = absTarget
 		}
-		psScript := fmt.Sprintf(
-			`$root = [System.IO.Path]::GetFullPath(%q); Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq 'Mote.exe' -or ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
-			cleanedTarget,
-		)
+	}
+	if runtime.GOOS != "windows" {
+		pattern := "Mote"
+		if cleanedTarget != "" {
+			pattern = cleanedTarget
+		}
+		_, _ = RunCapture("", nil, "pkill", "-f", pattern)
+		return 0
+	}
+	if cleanedTarget != "" {
+		psScript := buildStopProcessesInRootScript(cleanedTarget)
 		_, _ = RunCapture("", nil, "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", psScript)
+		time.Sleep(200 * time.Millisecond)
 		fmt.Printf("[windows] 已清理目录 %s 下的 Mote 进程\n", cleanedTarget)
 		return 0
 	}
@@ -113,7 +132,6 @@ func BuildWindowsExeWithOptions(repoRoot string, opts WindowsBuildOptions) int {
 		}
 	}
 
-	StopMoteProcesses("")
 	if code := GenerateAppIcon(repoRoot); code != 0 {
 		return code
 	}
@@ -129,6 +147,7 @@ func BuildWindowsExeWithOptions(repoRoot string, opts WindowsBuildOptions) int {
 	}
 
 	fmt.Println("==> 2/4 编译纯 Go 零 CGO Windows 桌面端 EXE (注入版本号与 MyGo 公开更新源)")
+	StopMoteProcesses(distDir)
 	_ = os.RemoveAll(distDir)
 	if err := os.MkdirAll(distDir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "[build-exe] 创建输出目录失败: %v\n", err)
