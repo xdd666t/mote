@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"mote/backend/internal/core/process"
 )
 
 // reconcileClientsCached 在 2 秒缓存期内复用磁盘对账结果，避免前端高频拉取 Snapshot 造成反复磁盘与凭据库 I/O。
@@ -23,9 +21,16 @@ func (r *Runtime) reconcileClientsCached(
 		r.reconcileMu.Lock()
 		if !r.reconcileCache.at.IsZero() && time.Since(r.reconcileCache.at) < reconcileCacheTTL && len(r.reconcileCache.clients) == 3 {
 			clientsCopy := append([]PlatformClientStatus(nil), r.reconcileCache.clients...)
-			activeCopy := make(map[string]string, len(r.reconcileCache.active))
+			activeCopy := make(map[string]string, len(r.reconcileCache.active)+len(activeMap))
+			for k, v := range activeMap {
+				if v != "" {
+					activeCopy[k] = v
+				}
+			}
 			for k, v := range r.reconcileCache.active {
-				activeCopy[k] = v
+				if v != "" {
+					activeCopy[k] = v
+				}
 			}
 			r.reconcileMu.Unlock()
 			return clientsCopy, activeCopy
@@ -67,8 +72,9 @@ func (r *Runtime) reconcileClientsCached(
 
 func (r *Runtime) reconcileCodexClient(settings AIHubSettings, fallbackID string, list []storedCodexAccount) (PlatformClientStatus, string) {
 	detected, credPath := r.detectCodexLocalCredential()
-	exePath := r.resolveClientExecutable(PlatformCodex, settings.CustomClientPaths)
-	running := !r.isolatedHost && process.IsAnyImageRunning([]string{"Codex.exe", "codex.exe"})
+	inst := r.resolveCodexInstall(settings.CustomClientPaths)
+	exePath := inst.ExePath
+	running := !r.isolatedHost && r.launcher().IsAnyImageRunning([]string{"Codex.exe", "ChatGPT.exe"})
 
 	var diskID, diskLabel string
 	if raw, err := r.readCodexLocalAuthRaw(); err == nil {
@@ -117,19 +123,22 @@ func (r *Runtime) reconcileCodexClient(settings AIHubSettings, fallbackID string
 	}
 
 	return PlatformClientStatus{
-		Platform:        PlatformCodex,
-		DisplayName:     "Codex",
-		Detected:        detected,
-		Running:         running,
-		CredentialPath:  credPath,
-		ClientExePath:   exePath,
-		ClientExeExists: fileExistsRegular(exePath),
-		ActiveAccountID: activeID,
-		ActiveLabel:     activeLabel,
-		DiskMatched:     diskID != "",
-		SyncWarning:     syncWarn,
-		Detail:          clientStatusDetail(detected, exePath),
-		Targets:         targets,
+		Platform:         PlatformCodex,
+		DisplayName:      "Codex",
+		Detected:         detected,
+		Running:          running,
+		CredentialPath:   credPath,
+		ClientExePath:    exePath,
+		ClientExeExists:  inst.StoreAppID != "" || fileExistsRegular(exePath),
+		InstallKind:      inst.InstallKind,
+		StoreAppID:       inst.StoreAppID,
+		InstalledVersion: inst.Version,
+		ActiveAccountID:  activeID,
+		ActiveLabel:      activeLabel,
+		DiskMatched:      diskID != "",
+		SyncWarning:      syncWarn,
+		Detail:           clientStatusDetail(detected, exePath, inst.StoreAppID),
+		Targets:          targets,
 	}, diskID
 }
 
@@ -180,8 +189,8 @@ func (r *Runtime) matchCodexRawAgainstList(raw []byte, list []storedCodexAccount
 func (r *Runtime) reconcileAntigravityClient(settings AIHubSettings, fallbackID string, list []storedAntigravityAccount) (PlatformClientStatus, string) {
 	detected, credPath := r.detectAntigravityLocalCredential()
 	exePath := r.resolveClientExecutable(PlatformAntigravity, settings.CustomClientPaths)
-	desktopRunning := !r.isolatedHost && process.IsAnyImageRunning([]string{"Antigravity.exe"})
-	ideRunning := !r.isolatedHost && process.IsAnyImageRunning([]string{"Antigravity IDE.exe"})
+	desktopRunning := !r.isolatedHost && r.launcher().IsAnyImageRunning([]string{"Antigravity.exe"})
+	ideRunning := !r.isolatedHost && r.launcher().IsAnyImageRunning([]string{"Antigravity IDE.exe"})
 
 	// 1. Desktop (WinCred / fallback)
 	desktopRT := ""
@@ -214,8 +223,9 @@ func (r *Runtime) reconcileAntigravityClient(settings AIHubSettings, fallbackID 
 	ideID, ideLabel := r.matchAGRefreshAgainstList(ideRT, list)
 
 	// 3. CLI (agy)
+	cliBin := r.detectAgyCLIBinary()
 	cliPath := filepath.Join(r.homeDir, ".gemini", "antigravity-cli", agCLISessionFileName)
-	cliDetected := fileExistsRegular(cliPath)
+	cliDetected := fileExistsRegular(cliPath) || cliBin != ""
 	cliRT := ""
 	if cliDetected {
 		if raw, err := os.ReadFile(cliPath); err == nil {
@@ -256,6 +266,11 @@ func (r *Runtime) reconcileAntigravityClient(settings AIHubSettings, fallbackID 
 		},
 	}
 
+	agExeExists := fileExistsRegular(exePath)
+	agInstallKind := "none"
+	if agExeExists {
+		agInstallKind = "exe"
+	}
 	return PlatformClientStatus{
 		Platform:        PlatformAntigravity,
 		DisplayName:     "Antigravity",
@@ -263,12 +278,13 @@ func (r *Runtime) reconcileAntigravityClient(settings AIHubSettings, fallbackID 
 		Running:         desktopRunning || ideRunning,
 		CredentialPath:  credPath,
 		ClientExePath:   exePath,
-		ClientExeExists: fileExistsRegular(exePath),
+		ClientExeExists: agExeExists,
+		InstallKind:     agInstallKind,
 		ActiveAccountID: activeID,
 		ActiveLabel:     activeLabel,
 		DiskMatched:     diskID != "",
 		SyncWarning:     syncWarn,
-		Detail:          clientStatusDetail(detected, exePath),
+		Detail:          clientStatusDetail(detected, exePath, ""),
 		Targets:         targets,
 	}, diskID
 }
@@ -289,7 +305,7 @@ func (r *Runtime) matchAGRefreshAgainstList(rt string, list []storedAntigravityA
 func (r *Runtime) reconcileWorkBuddyClient(settings AIHubSettings, fallbackID string, list []storedWorkBuddyAccount) (PlatformClientStatus, string) {
 	detected, credPath := r.detectWorkBuddyLocalCredential()
 	exePath := r.resolveClientExecutable(PlatformWorkBuddy, settings.CustomClientPaths)
-	running := !r.isolatedHost && process.IsAnyImageRunning([]string{"WorkBuddy.exe", "WorkBuddy-app.exe"})
+	running := !r.isolatedHost && r.launcher().IsAnyImageRunning([]string{"WorkBuddy.exe", "WorkBuddy-app.exe"})
 
 	var diskID, diskLabel string
 	authFile := r.workBuddyAuthFilePath()
@@ -337,6 +353,11 @@ func (r *Runtime) reconcileWorkBuddyClient(settings AIHubSettings, fallbackID st
 		},
 	}
 
+	wbExeExists := fileExistsRegular(exePath)
+	wbInstallKind := "none"
+	if wbExeExists {
+		wbInstallKind = "exe"
+	}
 	return PlatformClientStatus{
 		Platform:        PlatformWorkBuddy,
 		DisplayName:     "WorkBuddy",
@@ -344,11 +365,12 @@ func (r *Runtime) reconcileWorkBuddyClient(settings AIHubSettings, fallbackID st
 		Running:         running,
 		CredentialPath:  credPath,
 		ClientExePath:   exePath,
-		ClientExeExists: fileExistsRegular(exePath),
+		ClientExeExists: wbExeExists,
+		InstallKind:     wbInstallKind,
 		ActiveAccountID: activeID,
 		ActiveLabel:     activeLabel,
 		DiskMatched:     diskID != "",
-		Detail:          clientStatusDetail(detected, exePath),
+		Detail:          clientStatusDetail(detected, exePath, ""),
 		Targets:         targets,
 	}, diskID
 }

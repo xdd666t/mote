@@ -86,6 +86,16 @@ func computeSummary(
 
 func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (HubSnapshot, error) {
 	r.mu.Lock()
+	if in.ActiveRefreshMinutes != nil {
+		m := *in.ActiveRefreshMinutes
+		if m < 0 {
+			m = 0
+		}
+		if m > 60 {
+			m = 60
+		}
+		r.state.Settings.ActiveRefreshMinutes = m
+	}
 	if in.AutoRefreshMinutes != nil {
 		m := *in.AutoRefreshMinutes
 		if m < 0 {
@@ -95,6 +105,15 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 			m = 120
 		}
 		r.state.Settings.AutoRefreshMinutes = m
+	}
+	if in.CodexRefreshPlanFilter != nil {
+		cleaned := make([]string, 0, len(*in.CodexRefreshPlanFilter))
+		for _, item := range *in.CodexRefreshPlanFilter {
+			if t := strings.ToUpper(strings.TrimSpace(item)); t != "" {
+				cleaned = append(cleaned, t)
+			}
+		}
+		r.state.Settings.CodexRefreshPlanFilter = cleaned
 	}
 	if in.RestartOnSwitch != nil {
 		r.state.Settings.RestartOnSwitch = *in.RestartOnSwitch
@@ -163,6 +182,19 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 		}
 		r.state.Settings.AutoBackup = ab
 	}
+	if in.AutoGuard != nil {
+		ag := *in.AutoGuard
+		if ag.Codex.ScopeMode == "" {
+			ag.Codex.ScopeMode = "all"
+		}
+		if ag.Antigravity.ScopeMode == "" {
+			ag.Antigravity.ScopeMode = "all"
+		}
+		r.state.Settings.AutoGuard = ag
+	}
+	if in.WakeupRiskAccepted != nil {
+		r.state.Settings.WakeupRiskAccepted = *in.WakeupRiskAccepted
+	}
 	err := r.saveStateLocked(ctx)
 	r.mu.Unlock()
 	if err != nil {
@@ -170,8 +202,10 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 	}
 	r.invalidateReconcileCache()
 	wakeSignal(r.schedWake)
+	wakeSignal(r.activeSchedWake)
 	wakeSignal(r.checkinWake)
 	wakeSignal(r.backupWake)
+	wakeSignal(r.wakeupWake)
 	snap := r.Snapshot()
 	r.broadcastSnapshotWith(snap)
 	return snap, nil

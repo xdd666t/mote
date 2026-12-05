@@ -15,7 +15,6 @@ import (
 	_ "modernc.org/sqlite"
 
 	"mote/backend/internal/core/persistence"
-	"mote/backend/internal/core/process"
 )
 
 const (
@@ -251,7 +250,8 @@ func (r *Runtime) upsertAntigravityAccount(ctx context.Context, email, displayNa
 	return saved, saveErr
 }
 
-func (r *Runtime) switchAntigravityAccount(ctx context.Context, accountID string, restartClient bool) (SwitchAccountResult, error) {
+func (r *Runtime) switchAntigravityAccount(ctx context.Context, opts SwitchAccountOptions, restartClient bool) (SwitchAccountResult, error) {
+	accountID := opts.AccountID
 	lock := r.lockForAccount(PlatformAntigravity, accountID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -264,6 +264,8 @@ func (r *Runtime) switchAntigravityAccount(ctx context.Context, accountID string
 	if acc.PendingOAuth && strings.TrimSpace(r.openSecret(acc.RefreshTokenSealed)) == "" {
 		return SwitchAccountResult{}, errors.New("该账号处于待授权状态，请先完成 OAuth 授权后再切换")
 	}
+	taskID := "sw_" + randomHex(4)
+	r.emitSwitchStage(taskID, 1, 4, acc.Email, "正在刷新并校验 Google Token")
 	access, refresh, idTok, expirySec, err := r.ensureAntigravityFreshToken(ctx, acc)
 	if err != nil {
 		return SwitchAccountResult{}, fmt.Errorf("切号前刷新 Google Token 失败: %w", err)
@@ -274,8 +276,8 @@ func (r *Runtime) switchAntigravityAccount(ctx context.Context, accountID string
 	syncCLI := r.state.Settings.AntigravitySyncCLI
 	r.mu.RUnlock()
 
-	desktopRunning := !r.isolatedHost && process.IsAnyImageRunning([]string{"Antigravity.exe"})
-	ideRunning := !r.isolatedHost && process.IsAnyImageRunning([]string{"Antigravity IDE.exe"})
+	desktopRunning := !r.isolatedHost && r.launcher().IsAnyImageRunning([]string{"Antigravity.exe"})
+	ideRunning := !r.isolatedHost && r.launcher().IsAnyImageRunning([]string{"Antigravity IDE.exe"})
 	fbPath := r.antigravityFallbackPath()
 	cliDir := filepath.Join(r.homeDir, ".gemini", "antigravity-cli")
 	cliPath := filepath.Join(cliDir, agCLISessionFileName)
@@ -293,12 +295,22 @@ func (r *Runtime) switchAntigravityAccount(ctx context.Context, accountID string
 	}
 	snapID := r.captureSwitchSnapshot(PlatformAntigravity, snapFiles, [][2]string{{agWinCredTarget, agWinCredUser}})
 
+	target := strings.ToLower(strings.TrimSpace(opts.Target))
 	var warns []string
-	if restartClient {
-		_ = r.stopPlatformClient(ctx, PlatformAntigravity)
-	} else if desktopRunning || (ideRunning && syncIDE) {
+	if restartClient && target != "cli" {
+		r.emitSwitchStage(taskID, 2, 4, acc.Email, "正在关闭 Antigravity 客户端进程树")
+		stopTarget := PlatformAntigravity
+		if target == "ide" {
+			stopTarget = "antigravity_ide"
+		} else if target == "desktop" {
+			stopTarget = "antigravity_desktop"
+		}
+		_ = r.stopPlatformClient(ctx, stopTarget)
+	} else if !restartClient && (desktopRunning || (ideRunning && syncIDE)) {
 		warns = append(warns, "检测到 Antigravity 客户端正在运行，请重启客户端以加载新账号并防止旧登录态回刷")
 	}
+
+	r.emitSwitchStage(taskID, 3, 4, acc.Email, "正在原子写入三端凭据")
 
 	var credPayload agSystemCredentialPayload
 	credPayload.Token.AccessToken = access
@@ -360,13 +372,24 @@ func (r *Runtime) switchAntigravityAccount(ctx context.Context, accountID string
 
 	restarted := false
 	if restartClient {
-		if launchErr := r.launchPlatformClient(PlatformAntigravity); launchErr != nil {
+		r.emitSwitchStage(taskID, 4, 4, acc.Email, "正在启动目标客户端")
+		var launchErr error
+		switch target {
+		case "cli":
+			launchErr = r.launchAntigravityCLI(opts.WorkDir)
+		case "ide":
+			launchErr = r.launchPlatformClient(ctx, "antigravity_ide")
+		default:
+			launchErr = r.launchPlatformClient(ctx, PlatformAntigravity)
+		}
+		if launchErr != nil {
 			warns = append(warns, launchErr.Error())
 		} else {
 			restarted = true
 		}
 	}
 	warnText := strings.Join(warns, "；")
+	r.emitSwitchDone(taskID, acc.Email, warnText)
 	writtenStr := strings.Join(writtenTargets, " | ")
 	r.recordSwitchHistory(ctx, SwitchHistoryEntry{
 		Platform:      PlatformAntigravity,
@@ -375,6 +398,8 @@ func (r *Runtime) switchAntigravityAccount(ctx context.Context, accountID string
 		SnapshotID:    snapID,
 		WrittenTarget: writtenStr,
 		Targets:       writtenTargets,
+		Trigger:       nonEmptyOr(opts.Trigger, "manual"),
+		AutoReason:    opts.AutoReason,
 		Restarted:     restarted,
 		Warning:       warnText,
 		SwitchedAt:    time.Now().UnixMilli(),

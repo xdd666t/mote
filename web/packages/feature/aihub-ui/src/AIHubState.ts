@@ -5,13 +5,100 @@ import type {
   AIPlatformId,
   AIPlatformScope,
   CodexAccountRecord,
+  FloatingCardState,
 } from "@mote/domain";
 
-export type AIHubViewMode = "grid" | "list";
+export type AIHubViewMode = "compact" | "list" | "grid";
+export type PlatformSubTab = "accounts" | "instances" | "automation";
 export type AIHubSortBy = "manual" | "quota_desc" | "quota_asc" | "reset_asc" | "recent";
 export type AIHubHealthFilter = "all" | "healthy" | "low" | "reauth" | "expiring";
 export type ImportWizardTab = "file" | "local" | "oauth" | "token";
 export type ExportMode = "encrypted" | "sanitized";
+
+export const AIHubTabScopes: readonly AIPlatformScope[] = ["all", "codex", "antigravity", "workbuddy"];
+
+export interface AIHubTabFilterState {
+  readonly sortBy: AIHubSortBy;
+  readonly searchQuery: string;
+  readonly groupFilter: string;
+  readonly tierFilter: string;
+  readonly healthFilter: AIHubHealthFilter;
+  readonly tagFilter: string;
+}
+
+export function createDefaultTabFilterState(): AIHubTabFilterState {
+  return {
+    sortBy: "manual",
+    searchQuery: "",
+    groupFilter: "",
+    tierFilter: "",
+    healthFilter: "all",
+    tagFilter: "",
+  };
+}
+
+export function sanitizeTabFilterState(
+  scope: AIPlatformScope,
+  raw: Partial<Record<keyof AIHubTabFilterState, unknown>>,
+): AIHubTabFilterState {
+  const sortRaw = raw.sortBy;
+  const sortBy: AIHubSortBy =
+    sortRaw === "manual" ||
+    sortRaw === "quota_desc" ||
+    sortRaw === "quota_asc" ||
+    sortRaw === "reset_asc" ||
+    sortRaw === "recent"
+      ? sortRaw
+      : "manual";
+
+  const healthRaw = raw.healthFilter;
+  let healthFilter: AIHubHealthFilter =
+    healthRaw === "all" ||
+    healthRaw === "healthy" ||
+    healthRaw === "low" ||
+    healthRaw === "reauth" ||
+    healthRaw === "expiring"
+      ? healthRaw
+      : "all";
+  if (healthFilter === "expiring" && scope !== "all" && scope !== "workbuddy") {
+    healthFilter = "all";
+  }
+
+  return {
+    sortBy,
+    searchQuery: typeof raw.searchQuery === "string" ? raw.searchQuery : "",
+    groupFilter: typeof raw.groupFilter === "string" ? raw.groupFilter : "",
+    tierFilter: typeof raw.tierFilter === "string" ? raw.tierFilter : "",
+    healthFilter,
+    tagFilter: typeof raw.tagFilter === "string" ? raw.tagFilter : "",
+  };
+}
+
+export function isDefaultTabFilterState(s: AIHubTabFilterState): boolean {
+  return (
+    s.sortBy === "manual" &&
+    s.searchQuery === "" &&
+    s.groupFilter === "" &&
+    s.tierFilter === "" &&
+    s.healthFilter === "all" &&
+    s.tagFilter === ""
+  );
+}
+
+export function serializeTabFilterState(s: AIHubTabFilterState): string {
+  return isDefaultTabFilterState(s) ? "" : JSON.stringify(s);
+}
+
+export function parseTabFilterState(scope: AIPlatformScope, raw: string): AIHubTabFilterState {
+  if (!raw) return createDefaultTabFilterState();
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return createDefaultTabFilterState();
+    return sanitizeTabFilterState(scope, parsed as Partial<Record<keyof AIHubTabFilterState, unknown>>);
+  } catch {
+    return createDefaultTabFilterState();
+  }
+}
 
 export interface MetaEditTarget {
   readonly platform: AIPlatformId;
@@ -35,6 +122,12 @@ export interface AccountDetailTarget {
   readonly section?: "all" | "models";
 }
 
+export interface LaunchDialogTarget {
+  readonly platform: AIPlatformId;
+  readonly accountId: string;
+  readonly accountLabel: string;
+}
+
 export interface BackupDialogOptions {
   readonly initialTab?: "export" | "backups";
   readonly initialMode?: ExportMode;
@@ -50,13 +143,53 @@ export class AIHubState extends ObservableStateBase {
   public batchBusy = false;
 
   public activePlatform: AIPlatformScope = "all";
+  public platformSubTab: PlatformSubTab = "accounts";
   public viewMode: AIHubViewMode = "grid";
-  public sortBy: AIHubSortBy = "manual";
-  public searchQuery = "";
-  public groupFilter = "";
-  public tierFilter = "";
-  public healthFilter: AIHubHealthFilter = "all";
-  public tagFilter = "";
+  public currentFirst = true;
+  public floatingCardState: FloatingCardState = {
+    visible: false,
+    alwaysOnTop: true,
+    opacity: 0.96,
+    supported: false,
+  };
+  private tabFilters: Record<AIPlatformScope, AIHubTabFilterState> = {
+    all: createDefaultTabFilterState(),
+    codex: createDefaultTabFilterState(),
+    antigravity: createDefaultTabFilterState(),
+    workbuddy: createDefaultTabFilterState(),
+  };
+
+  public get activeTabFilter(): AIHubTabFilterState {
+    return this.tabFilters[this.activePlatform];
+  }
+
+  public get sortBy(): AIHubSortBy {
+    return this.activeTabFilter.sortBy;
+  }
+
+  public get searchQuery(): string {
+    return this.activeTabFilter.searchQuery;
+  }
+
+  public get groupFilter(): string {
+    return this.activeTabFilter.groupFilter;
+  }
+
+  public get tierFilter(): string {
+    return this.activeTabFilter.tierFilter;
+  }
+
+  public get healthFilter(): AIHubHealthFilter {
+    return this.activeTabFilter.healthFilter;
+  }
+
+  public get tagFilter(): string {
+    return this.activeTabFilter.tagFilter;
+  }
+
+  public getTabFilterState(scope: AIPlatformScope): AIHubTabFilterState {
+    return this.tabFilters[scope];
+  }
 
   public selectedKeys: ReadonlySet<string> = new Set();
   public progress: AIHubProgressEvent | null = null;
@@ -64,6 +197,8 @@ export class AIHubState extends ObservableStateBase {
   public busyRefreshKey: string | null = null;
   public busySwitchKey: string | null = null;
   public busyCheckinId: string | null = null;
+  public busyInstanceId: string | null = null;
+  public busyWakeupId: string | null = null;
   public importingPlatform: AIPlatformId | null = null;
 
   public importDialogOpen = false;
@@ -81,6 +216,7 @@ export class AIHubState extends ObservableStateBase {
   public detailTarget: AccountDetailTarget | null = null;
   public metaEditTarget: MetaEditTarget | null = null;
   public deleteTarget: DeleteConfirmTarget | null = null;
+  public launchDialogTarget: LaunchDialogTarget | null = null;
 
   public setSnapshot(snap: AIHubSnapshot): void {
     this.snapshot = snap;
@@ -122,11 +258,44 @@ export class AIHubState extends ObservableStateBase {
   public setActivePlatform(scope: AIPlatformScope): void {
     if (this.activePlatform !== scope) {
       this.activePlatform = scope;
-      this.groupFilter = "";
-      this.tierFilter = "";
+      if (scope === "all") {
+        this.platformSubTab = "accounts";
+      }
       this.selectedKeys = new Set();
       this.notify();
     }
+  }
+
+  public setPlatformSubTab(tab: PlatformSubTab): void {
+    if (this.platformSubTab === tab) return;
+    this.platformSubTab = tab;
+    this.notify();
+  }
+
+  public setCurrentFirst(enabled: boolean): void {
+    if (this.currentFirst === enabled) return;
+    this.currentFirst = enabled;
+    this.notify();
+  }
+
+  public setFloatingCardState(next: FloatingCardState): void {
+    this.floatingCardState = next;
+    this.notify();
+  }
+
+  public setBusyInstanceId(id: string | null): void {
+    this.busyInstanceId = id;
+    this.notify();
+  }
+
+  public setBusyWakeupId(id: string | null): void {
+    this.busyWakeupId = id;
+    this.notify();
+  }
+
+  public setLaunchDialogTarget(target: LaunchDialogTarget | null): void {
+    this.launchDialogTarget = target;
+    this.notify();
   }
 
   public setViewMode(mode: AIHubViewMode): void {
@@ -135,58 +304,56 @@ export class AIHubState extends ObservableStateBase {
     this.notify();
   }
 
-  public setSortBy(sort: AIHubSortBy): void {
-    if (this.sortBy === sort) return;
-    this.sortBy = sort;
-    this.notify();
-  }
-
-  public setSearchQuery(q: string): void {
-    if (this.searchQuery === q) return;
-    this.searchQuery = q;
-    this.notify();
-  }
-
-  public setGroupFilter(gid: string): void {
-    if (this.groupFilter === gid) return;
-    this.groupFilter = gid;
-    this.notify();
-  }
-
-  public setTierFilter(tier: string): void {
-    if (this.tierFilter === tier) return;
-    this.tierFilter = tier;
-    this.notify();
-  }
-
-  public setHealthFilter(health: AIHubHealthFilter): void {
-    if (this.healthFilter === health) return;
-    this.healthFilter = health;
-    this.notify();
-  }
-
-  public setTagFilter(tag: string): void {
-    if (this.tagFilter === tag) return;
-    this.tagFilter = tag;
-    this.notify();
-  }
-
-  public resetFilters(): void {
+  public setTabFilterState(scope: AIPlatformScope, patch: Partial<AIHubTabFilterState>): boolean {
+    const prev = this.tabFilters[scope];
+    const next = sanitizeTabFilterState(scope, { ...prev, ...patch });
     if (
-      this.searchQuery === "" &&
-      this.groupFilter === "" &&
-      this.tierFilter === "" &&
-      this.healthFilter === "all" &&
-      this.tagFilter === ""
+      prev.sortBy === next.sortBy &&
+      prev.searchQuery === next.searchQuery &&
+      prev.groupFilter === next.groupFilter &&
+      prev.tierFilter === next.tierFilter &&
+      prev.healthFilter === next.healthFilter &&
+      prev.tagFilter === next.tagFilter
     ) {
-      return;
+      return false;
     }
-    this.searchQuery = "";
-    this.groupFilter = "";
-    this.tierFilter = "";
-    this.healthFilter = "all";
-    this.tagFilter = "";
+    this.tabFilters = { ...this.tabFilters, [scope]: next };
     this.notify();
+    return true;
+  }
+
+  public setSortBy(sort: AIHubSortBy, scope: AIPlatformScope = this.activePlatform): void {
+    this.setTabFilterState(scope, { sortBy: sort });
+  }
+
+  public setSearchQuery(q: string, scope: AIPlatformScope = this.activePlatform): void {
+    this.setTabFilterState(scope, { searchQuery: q });
+  }
+
+  public setGroupFilter(gid: string, scope: AIPlatformScope = this.activePlatform): void {
+    this.setTabFilterState(scope, { groupFilter: gid });
+  }
+
+  public setTierFilter(tier: string, scope: AIPlatformScope = this.activePlatform): void {
+    this.setTabFilterState(scope, { tierFilter: tier });
+  }
+
+  public setHealthFilter(health: AIHubHealthFilter, scope: AIPlatformScope = this.activePlatform): void {
+    this.setTabFilterState(scope, { healthFilter: health });
+  }
+
+  public setTagFilter(tag: string, scope: AIPlatformScope = this.activePlatform): void {
+    this.setTabFilterState(scope, { tagFilter: tag });
+  }
+
+  public resetFilters(scope: AIPlatformScope = this.activePlatform): void {
+    this.setTabFilterState(scope, {
+      searchQuery: "",
+      groupFilter: "",
+      tierFilter: "",
+      healthFilter: "all",
+      tagFilter: "",
+    });
   }
 
   public toggleSelect(platform: AIPlatformId, id: string): void {

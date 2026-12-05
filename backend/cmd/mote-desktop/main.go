@@ -17,6 +17,7 @@ import (
 	"mote/backend/internal/app/desktopipc"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/desktophost"
+	"mote/backend/internal/feature/aihub"
 )
 
 func main() {
@@ -65,6 +66,8 @@ func main() {
 	desktophost.InstallDesktopNetworkHooks()
 
 	wvManager := desktophost.NewWebViewManager(paths.RuntimeDir, *noWindow || *smokeVerify)
+	floatingCardMgr := desktophost.NewFloatingCardManager(*noWindow || *smokeVerify)
+	var trayCtrl *desktophost.TrayController
 	staticFS, staticErr := resolveStaticFS(*staticDir)
 	if staticErr != nil && !(*noWindow || *smokeVerify) {
 		fmt.Fprintf(os.Stderr, "未找到前端构建产物: %v\n", staticErr)
@@ -73,18 +76,29 @@ func main() {
 
 	sessionToken := desktopipc.GenerateSessionToken()
 	graph, err := background.NewRuntimeGraph(background.Config{
-		CustomDataRoot: *dataRoot,
-		ListenAddr:     *listenAddr,
-		SessionToken:   sessionToken,
-		RequireToken:   !*smokeVerify && !*devOpenIPC,
-		StaticFS:       staticFS,
-		WindowHost:     wvManager,
-		OnRequestQuit:  app.Quit,
+		CustomDataRoot:   *dataRoot,
+		ListenAddr:       *listenAddr,
+		SessionToken:     sessionToken,
+		RequireToken:     !*smokeVerify && !*devOpenIPC,
+		StaticFS:         staticFS,
+		WindowHost:       wvManager,
+		FloatingCardHost: floatingCardMgr,
+		OnAIHubUpdated: func(snap aihub.HubSnapshot) {
+			if trayCtrl != nil {
+				trayCtrl.ScheduleUpdate(snap)
+			}
+		},
+		OnRequestQuit: app.Quit,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "启动 Mote 运行时失败: %v\n", err)
 		os.Exit(1)
 	}
+	graph.AIHubRuntime.SetNotificationHandler(func(n aihub.DesktopNotification) {
+		desktophost.ShowDesktopNotification(n.Title, n.Body, func() {
+			_ = graph.ReattachWebWindow()
+		})
+	})
 	if !*smokeVerify {
 		graph.UpdaterRuntime.SetDesktopUpdateProvider(desktophost.NewMyGoUpdateProvider(func() string {
 			return graph.SettingsRuntime.Snapshot().Settings.Behavior.DownloadMirrorPrefix
@@ -103,6 +117,7 @@ func main() {
 	embeddedReady, unsubMyGo := desktophost.BindMyGoIPC(graph.RPCServer, staticFS)
 	defer unsubMyGo()
 	wvManager.SetUseEmbeddedFrontend(embeddedReady)
+	floatingCardMgr.SetUseEmbeddedFrontend(embeddedReady)
 
 	wvManager.SetCloseHandler(func() error {
 		closeToTray := graph.SettingsRuntime.Snapshot().Settings.Behavior.CloseToTray
@@ -142,8 +157,30 @@ func main() {
 		}
 
 		_ = app.Dock.SetIcon(foundation.BuildAppIconPNG(256))
-		tray, _ = desktophost.SetupSystemTray(desktophost.TrayCallbacks{
+		trayCallbacks := desktophost.TrayCallbacks{
 			OnShowWindow: func() { _ = graph.ReattachWebWindow() },
+			OnToggleFloatingCard: func() {
+				_, _ = floatingCardMgr.ToggleFloatingCard(graph.RPCServer.BaseURL(), nil)
+			},
+			OnQuickSwitchAccount: func(platform, accountID string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				res, sErr := graph.AIHubRuntime.SwitchAccountWithOptions(ctx, aihub.SwitchAccountOptions{
+					Platform:  platform,
+					AccountID: accountID,
+					Trigger:   "tray",
+				})
+				if sErr != nil {
+					desktophost.ShowDesktopNotification("托盘切号失败", sErr.Error(), nil)
+				} else {
+					desktophost.ShowDesktopNotification("已切换 "+platform+" 账号", res.AccountLabel, nil)
+				}
+			},
+			OnRefreshPlatform: func(platform string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+				defer cancel()
+				_, _ = graph.AIHubRuntime.RefreshAll(ctx, platform, true)
+			},
 			OnCheckUpdate: func() {
 				_ = graph.ReattachWebWindow()
 				_, _ = graph.UpdaterRuntime.CheckAndPrepareUpdate(context.Background(), true)
@@ -151,11 +188,15 @@ func main() {
 			OnExitApp: func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
+				floatingCardMgr.CloseFloatingCard()
 				_ = wvManager.UnloadWindowToBackground()
 				_ = graph.Shutdown(ctx)
 				app.Quit()
 			},
-		})
+		}
+		tray, _ = desktophost.SetupSystemTray(trayCallbacks)
+		trayCtrl = desktophost.NewTrayController(tray, trayCallbacks)
+		trayCtrl.ScheduleUpdate(graph.AIHubRuntime.Snapshot())
 		_ = graph.SettingsRuntime.RefreshStartupStatus()
 
 		if !silentStart {
@@ -166,9 +207,13 @@ func main() {
 	})
 
 	app.OnWillQuit(func(_ *mygo.QuitEvent) {
+		if trayCtrl != nil {
+			trayCtrl.Close()
+		}
 		if tray != nil {
 			tray.Destroy()
 		}
+		floatingCardMgr.CloseFloatingCard()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = wvManager.UnloadWindowToBackground()

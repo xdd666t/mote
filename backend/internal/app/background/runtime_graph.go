@@ -43,7 +43,9 @@ type Config struct {
 	RequireToken   bool
 	StaticFS              fs.FS
 	WindowHost            WindowHost
+	FloatingCardHost      FloatingCardHost
 	DesktopUpdateProvider updater.DesktopUpdateProvider
+	OnAIHubUpdated        func(aihub.HubSnapshot)
 	OnRequestQuit         func()
 }
 
@@ -63,8 +65,10 @@ type RuntimeGraph struct {
 	DocRuntime      *doc.Runtime
 	MediaRuntime    *media.Runtime
 	SysGeekRuntime  *sysgeek.Runtime
-	RPCServer       *desktopipc.Server
-	WindowHost      WindowHost
+	RPCServer        *desktopipc.Server
+	WindowHost       WindowHost
+	FloatingCardHost FloatingCardHost
+	onAIHubUpdated   func(aihub.HubSnapshot)
 
 	shutdownOnce sync.Once
 }
@@ -92,8 +96,10 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		Store:      store,
 		Vault:      vault,
 		Logger:     logger,
-		HTTPClient: httpClient,
-		WindowHost: cfg.WindowHost,
+		HTTPClient:       httpClient,
+		WindowHost:       cfg.WindowHost,
+		FloatingCardHost: cfg.FloatingCardHost,
+		onAIHubUpdated:   cfg.OnAIHubUpdated,
 	}
 
 	g.RPCServer = desktopipc.NewServer(desktopipc.ServerConfig{
@@ -108,6 +114,11 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 
 	broadcast := func(topic string, payload any) {
 		g.RPCServer.Broadcast(topic, payload)
+		if topic == "aihub.updated" && g.onAIHubUpdated != nil {
+			if snap, ok := payload.(aihub.HubSnapshot); ok {
+				g.onAIHubUpdated(snap)
+			}
+		}
 	}
 
 	g.JobManager = jobs.NewManager(store, 3, broadcast)
@@ -136,6 +147,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	g.registerCoreRPC()
 	g.registerUpdaterRPC()
 	g.registerWorkshopRPC()
+	g.registerAIHubAdvancedRPC()
 	g.registerVisionHTTP()
 
 	if err = g.RPCServer.Start(); err != nil {

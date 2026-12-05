@@ -22,15 +22,63 @@ const HealthPills: readonly { readonly id: AIHubHealthFilter; readonly label: st
   { id: "expiring", label: "临期" },
 ];
 
-const TierOptions: readonly { readonly value: string; readonly label: string }[] = [
-  { value: "", label: "全部套餐" },
-  { value: "ULTRA", label: "ULTRA" },
-  { value: "PRO", label: "PRO / PLUS" },
-  { value: "ENTERPRISE", label: "企业版 / Team" },
-  { value: "FREE", label: "FREE" },
-  { value: "TRIAL", label: "TRIAL" },
-  { value: "API_KEY", label: "API Key" },
-];
+const TierOptionsByScope: Record<AIPlatformScope, readonly { readonly value: string; readonly label: string }[]> = {
+  all: [
+    { value: "", label: "全部套餐" },
+    { value: "ULTRA", label: "ULTRA" },
+    { value: "PRO", label: "PRO / PLUS" },
+    { value: "ENTERPRISE", label: "企业版 / Team" },
+    { value: "FREE", label: "FREE" },
+    { value: "TRIAL", label: "TRIAL" },
+    { value: "API_KEY", label: "API Key" },
+  ],
+  codex: [
+    { value: "", label: "全部套餐" },
+    { value: "PRO", label: "PRO / PLUS" },
+    { value: "ENTERPRISE", label: "Team / 企业版" },
+    { value: "FREE", label: "FREE" },
+    { value: "API_KEY", label: "API Key" },
+  ],
+  antigravity: [
+    { value: "", label: "全部套餐" },
+    { value: "ULTRA", label: "ULTRA" },
+    { value: "PRO", label: "PRO" },
+    { value: "FREE", label: "FREE" },
+  ],
+  workbuddy: [
+    { value: "", label: "全部套餐" },
+    { value: "ULTRA", label: "旗舰版 / ULTRA" },
+    { value: "PRO", label: "专业版 / PRO" },
+    { value: "ENTERPRISE", label: "企业版" },
+    { value: "TRIAL", label: "试用版" },
+    { value: "FREE", label: "免费版" },
+  ],
+};
+
+const FallbackTierLabels: Readonly<Record<string, string>> = {
+  ULTRA: "ULTRA",
+  PRO: "PRO / PLUS",
+  ENTERPRISE: "企业版 / Team",
+  FREE: "FREE",
+  TRIAL: "TRIAL",
+  API_KEY: "API Key",
+};
+
+function buildScopedTierOptions(
+  scope: AIPlatformScope,
+  availableTiers: readonly string[] | undefined,
+  currentTier: string,
+): readonly { readonly value: string; readonly label: string }[] {
+  const base = TierOptionsByScope[scope];
+  const seen = new Set(base.map((opt) => opt.value));
+  const extras: { readonly value: string; readonly label: string }[] = [];
+  for (const tier of [...(availableTiers ?? []), currentTier]) {
+    if (!tier || seen.has(tier)) continue;
+    seen.add(tier);
+    extras.push({ value: tier, label: FallbackTierLabels[tier] ?? tier });
+  }
+  return extras.length > 0 ? [...base, ...extras] : base;
+}
 
 const SortOptions: readonly { readonly value: AIHubSortBy; readonly label: string }[] = [
   { value: "manual", label: "手动顺序" },
@@ -58,6 +106,7 @@ export interface AccountFilterBarProps {
   readonly activePlatform: AIPlatformScope;
   readonly groups: readonly AccountGroup[];
   readonly allTags: readonly string[];
+  readonly availableTiers?: readonly string[];
   readonly groupFilter: string;
   readonly tierFilter: string;
   readonly healthFilter: AIHubHealthFilter;
@@ -100,6 +149,7 @@ export const AccountFilterBar: React.FC<AccountFilterBarProps> = ({
   activePlatform,
   groups,
   allTags,
+  availableTiers,
   groupFilter,
   tierFilter,
   healthFilter,
@@ -118,6 +168,7 @@ export const AccountFilterBar: React.FC<AccountFilterBarProps> = ({
 }) => {
   const scopedGroups =
     activePlatform === "all" ? groups : groups.filter((g) => g.platform === activePlatform);
+  const tierOptions = buildScopedTierOptions(activePlatform, availableTiers, tierFilter);
 
   const selectStyle: React.CSSProperties = {
     backgroundColor: "var(--mote-surface-subtle)",
@@ -251,7 +302,7 @@ export const AccountFilterBar: React.FC<AccountFilterBarProps> = ({
               className="mote-focus-ring h-7 rounded-[8px] px-1.5 text-[11px] font-medium cursor-pointer outline-none"
               style={selectStyle}
             >
-              {TierOptions.map((opt) => (
+              {tierOptions.map((opt) => (
                 <option key={opt.value || "all"} value={opt.value}>
                   {opt.label}
                 </option>

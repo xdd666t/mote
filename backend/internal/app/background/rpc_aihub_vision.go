@@ -141,15 +141,11 @@ func (g *RuntimeGraph) registerAIHubRPC() {
 		return g.AIHubRuntime.RefreshAll(ctx, p.Scope, p.Force)
 	})
 	reg("aihub.switchAccount", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := desktopipc.DecodeParams[struct {
-			Platform      string `json:"platform"`
-			ID            string `json:"id"`
-			RestartClient *bool  `json:"restartClient"`
-		}](raw)
+		p, err := desktopipc.DecodeParams[aihub.SwitchAccountOptions](raw)
 		if err != nil {
 			return nil, err
 		}
-		return g.AIHubRuntime.SwitchAccount(ctx, p.Platform, p.ID, p.RestartClient)
+		return g.AIHubRuntime.SwitchAccountWithOptions(ctx, p)
 	})
 	reg("aihub.workbuddyCheckinStatus", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := desktopipc.DecodeParams[struct {

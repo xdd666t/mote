@@ -129,7 +129,7 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 	var warnMsg, warnReason, warnURL string
 	var warnCode int
 	var needsReauth bool
-	if summaryErr != nil && isExplicitAGDenial(summaryErr) {
+	if summaryErr != nil && isExplicitAGDenial(summaryErr) && !isSpuriousAGSubscriptionError(summaryErr, quota) {
 		quota.IsForbidden = true
 		warnMsg, warnCode, warnReason, warnURL, needsReauth = summaryErr.Message, summaryErr.Code, summaryErr.Reason, summaryErr.ValidationURL, true
 	}

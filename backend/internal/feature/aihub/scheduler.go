@@ -52,10 +52,107 @@ func (r *Runtime) startScheduler() {
 	}()
 }
 
+func (r *Runtime) startActiveAccountScheduler() {
+	r.bgWG.Add(1)
+	go func() {
+		defer r.bgWG.Done()
+		for {
+			r.mu.RLock()
+			mins := r.state.Settings.ActiveRefreshMinutes
+			r.mu.RUnlock()
+
+			if mins <= 0 {
+				select {
+				case <-r.bgCtx.Done():
+					return
+				case <-r.activeSchedWake:
+					continue
+				}
+			}
+
+			timer := time.NewTimer(time.Duration(mins) * time.Minute)
+			select {
+			case <-r.bgCtx.Done():
+				timer.Stop()
+				return
+			case <-r.activeSchedWake:
+				timer.Stop()
+				continue
+			case <-timer.C:
+				ctx, cancel := context.WithTimeout(r.bgCtx, 45*time.Second)
+				r.refreshActiveAccountsOnly(ctx)
+				cancel()
+			}
+		}
+	}()
+}
+
+// refreshActiveAccountsOnly 仅高频刷新三平台当前激活的 1~3 个账号并评估低额预警/自动切号，避免全池限流。
+func (r *Runtime) refreshActiveAccountsOnly(ctx context.Context) {
+	snap := r.Snapshot()
+	active := snap.ActiveAccountIDs
+	if len(active) == 0 {
+		return
+	}
+	changed := false
+	if cid := strings.TrimSpace(active[PlatformCodex]); cid != "" {
+		if err := r.refreshCodexAccount(ctx, cid); err == nil {
+			changed = true
+			r.evaluateAutoGuard(ctx, PlatformCodex)
+		}
+	}
+	if aid := strings.TrimSpace(active[PlatformAntigravity]); aid != "" {
+		if err := r.refreshAntigravityAccount(ctx, aid, false); err == nil {
+			changed = true
+			r.evaluateAutoGuard(ctx, PlatformAntigravity)
+		}
+	}
+	if wid := strings.TrimSpace(active[PlatformWorkBuddy]); wid != "" {
+		if err := r.refreshWorkBuddyAccount(ctx, wid); err == nil {
+			changed = true
+			r.evaluateAutoGuard(ctx, PlatformWorkBuddy)
+		}
+	}
+	if changed {
+		r.broadcastSnapshot()
+	}
+}
+
+func (r *Runtime) emitSwitchStage(taskID string, step, total int, label, message string) {
+	r.broadcastProgress(ProgressEvent{
+		TaskID:       taskID,
+		Kind:         "switch_account",
+		Status:       "running",
+		Completed:    step,
+		Total:        total,
+		CurrentLabel: label,
+		Message:      message,
+	})
+}
+
+func (r *Runtime) emitSwitchDone(taskID, label, warn string) {
+	status := "completed"
+	msg := "切号完成"
+	if warn != "" {
+		msg = warn
+	}
+	r.broadcastProgress(ProgressEvent{
+		TaskID:       taskID,
+		Kind:         "switch_account",
+		Status:       status,
+		Completed:    4,
+		Total:        4,
+		Succeeded:    1,
+		CurrentLabel: label,
+		Message:      msg,
+	})
+}
+
 // RefreshAccount 刷新单个指定平台的账号配额。
 func (r *Runtime) RefreshAccount(ctx context.Context, platformID, accountID string, force bool) (HubSnapshot, error) {
+	plat := strings.ToLower(strings.TrimSpace(platformID))
 	var err error
-	switch strings.ToLower(strings.TrimSpace(platformID)) {
+	switch plat {
 	case PlatformCodex:
 		err = r.refreshCodexAccount(ctx, accountID)
 	case PlatformAntigravity:
@@ -64,6 +161,9 @@ func (r *Runtime) RefreshAccount(ctx context.Context, platformID, accountID stri
 		err = r.refreshWorkBuddyAccount(ctx, accountID)
 	default:
 		return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
+	}
+	if err == nil {
+		r.evaluateAutoGuard(ctx, plat)
 	}
 	snap := r.Snapshot()
 	r.broadcastSnapshotWith(snap)
@@ -78,12 +178,25 @@ func (r *Runtime) RefreshAll(ctx context.Context, scope string, force bool) (Hub
 	}
 
 	r.mu.RLock()
+	planFilter := make(map[string]struct{}, len(r.state.Settings.CodexRefreshPlanFilter))
+	for _, p := range r.state.Settings.CodexRefreshPlanFilter {
+		if trimmed := strings.ToUpper(strings.TrimSpace(p)); trimmed != "" {
+			planFilter[trimmed] = struct{}{}
+		}
+	}
 	var targets []refreshTarget
 	if scope == "all" || scope == PlatformCodex {
 		for _, a := range r.state.CodexAccounts {
-			if a.AuthMode != "apikey" {
-				targets = append(targets, refreshTarget{PlatformCodex, a.ID, nonEmptyOr(a.DisplayName, a.Email)})
+			if a.AuthMode == "apikey" {
+				continue
 			}
+			if !force && len(planFilter) > 0 {
+				pt := strings.ToUpper(strings.TrimSpace(a.PlanType))
+				if _, ok := planFilter[pt]; !ok {
+					continue
+				}
+			}
+			targets = append(targets, refreshTarget{PlatformCodex, a.ID, nonEmptyOr(a.DisplayName, a.Email)})
 		}
 	}
 	if scope == "all" || scope == PlatformAntigravity {
@@ -275,24 +388,33 @@ func (r *Runtime) ImportTokens(ctx context.Context, platformID, raw string) (Hub
 
 // SwitchAccount 统一分派一键切换指定平台本机客户端账号（带切前快照、三端同步与可选重启）。
 func (r *Runtime) SwitchAccount(ctx context.Context, platformID, accountID string, restartOverride *bool) (SwitchAccountResult, error) {
+	return r.SwitchAccountWithOptions(ctx, SwitchAccountOptions{
+		Platform:      platformID,
+		AccountID:     accountID,
+		RestartClient: restartOverride,
+	})
+}
+
+// SwitchAccountWithOptions 支持按目标端（Desktop / IDE / CLI / Specified）与实例执行安全切号。
+func (r *Runtime) SwitchAccountWithOptions(ctx context.Context, opts SwitchAccountOptions) (SwitchAccountResult, error) {
 	r.mu.RLock()
 	restart := r.state.Settings.RestartOnSwitch
 	r.mu.RUnlock()
-	if restartOverride != nil {
-		restart = *restartOverride
+	if opts.RestartClient != nil {
+		restart = *opts.RestartClient
 	}
 
 	var res SwitchAccountResult
 	var err error
-	switch strings.ToLower(strings.TrimSpace(platformID)) {
+	switch strings.ToLower(strings.TrimSpace(opts.Platform)) {
 	case PlatformCodex:
-		res, err = r.switchCodexAccount(ctx, accountID, restart)
+		res, err = r.switchCodexAccount(ctx, opts, restart)
 	case PlatformAntigravity:
-		res, err = r.switchAntigravityAccount(ctx, accountID, restart)
+		res, err = r.switchAntigravityAccount(ctx, opts, restart)
 	case PlatformWorkBuddy:
-		res, err = r.switchWorkBuddyAccount(ctx, accountID, restart)
+		res, err = r.switchWorkBuddyAccount(ctx, opts, restart)
 	default:
-		return SwitchAccountResult{Snapshot: r.Snapshot()}, fmt.Errorf("不支持的平台: %s", platformID)
+		return SwitchAccountResult{Snapshot: r.Snapshot()}, fmt.Errorf("不支持的平台: %s", opts.Platform)
 	}
 	r.invalidateReconcileCache()
 	res.Snapshot = r.Snapshot()

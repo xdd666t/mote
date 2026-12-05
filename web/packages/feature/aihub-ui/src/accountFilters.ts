@@ -1,9 +1,11 @@
 import type {
+  AIPlatformScope,
   AntigravityAccountRecord,
   CodexAccountRecord,
   WorkBuddyAccountRecord,
 } from "@mote/domain";
 import type { AIHubHealthFilter, AIHubSortBy } from "./AIHubState";
+import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
 
 export interface AccountFilterCriteria {
   readonly keyword: string;
@@ -12,6 +14,9 @@ export interface AccountFilterCriteria {
   readonly healthFilter: AIHubHealthFilter;
   readonly tagFilter: string;
   readonly sortBy: AIHubSortBy;
+  readonly activeAccountId?: string;
+  readonly currentFirst?: boolean;
+  readonly nowMs?: number;
 }
 
 function matchGroup(groupId: string | undefined, groupFilter: string): boolean {
@@ -27,7 +32,7 @@ function matchTag(tags: readonly string[] | undefined, tagFilter: string): boole
   return tags.some((t) => t.toLowerCase() === target);
 }
 
-function normalizeTier(raw: string | undefined): string {
+export function normalizeTier(raw: string | undefined): string {
   const u = (raw ?? "").toUpperCase();
   if (!u) return "FREE";
   if (u.includes("API")) return "API_KEY";
@@ -39,9 +44,13 @@ function normalizeTier(raw: string | undefined): string {
   return u;
 }
 
-export function codexQuotaScore(a: CodexAccountRecord): number {
+export function codexQuotaScore(a: CodexAccountRecord, nowMs = 0): number {
   if (a.authMode === "apikey") return 100;
   if (!a.quota) return -1;
+  if (nowMs > 0) {
+    const eff = getEffectiveCodexQuota(a.quota, nowMs);
+    return eff ? eff.minPercentage : -1;
+  }
   const vals: number[] = [];
   if (a.quota.hourlyPresent) vals.push(a.quota.hourlyPercentage);
   if (a.quota.weeklyPresent) vals.push(a.quota.weeklyPercentage);
@@ -68,7 +77,7 @@ export function filterAndSortCodex(
     }
     if (c.healthFilter !== "all") {
       const needsReauth = a.requiresReauth || Boolean(a.disabled);
-      const score = codexQuotaScore(a);
+      const score = codexQuotaScore(a, c.nowMs ?? 0);
       const low = score >= 0 && score <= 20;
       if (c.healthFilter === "reauth" && !needsReauth) return false;
       if (c.healthFilter === "low" && !low) return false;
@@ -81,12 +90,22 @@ export function filterAndSortCodex(
     }
     return true;
   });
-  return sortList(out, c.sortBy, codexQuotaScore, codexEarliestReset, (a) => Math.max(a.lastSwitchedAt ?? 0, a.lastUsedAt));
+  return sortList(
+    out,
+    c.sortBy,
+    (a) => codexQuotaScore(a, c.nowMs ?? 0),
+    codexEarliestReset,
+    (a) => Math.max(a.lastSwitchedAt ?? 0, a.lastUsedAt),
+    c.currentFirst ? c.activeAccountId : undefined,
+  );
 }
 
-export function antigravityQuotaScore(a: AntigravityAccountRecord): number {
+export function antigravityQuotaScore(a: AntigravityAccountRecord, nowMs = 0): number {
   const buckets = a.quota?.buckets ?? [];
   if (buckets.length === 0) return -1;
+  if (nowMs > 0) {
+    return getEffectiveAntigravityQuota(buckets, nowMs).minPercentage;
+  }
   return Math.min(...buckets.map((b) => b.percentage));
 }
 
@@ -109,7 +128,7 @@ export function filterAndSortAntigravity(
     }
     if (c.healthFilter !== "all") {
       const needsReauth = a.requiresReauth || Boolean(a.disabled) || Boolean(a.quota?.isForbidden) || Boolean(a.pendingOAuth);
-      const score = antigravityQuotaScore(a);
+      const score = antigravityQuotaScore(a, c.nowMs ?? 0);
       const low = score >= 0 && score <= 20;
       if (c.healthFilter === "reauth" && !needsReauth) return false;
       if (c.healthFilter === "low" && !low) return false;
@@ -122,7 +141,14 @@ export function filterAndSortAntigravity(
     }
     return true;
   });
-  return sortList(out, c.sortBy, antigravityQuotaScore, antigravityEarliestReset, (a) => Math.max(a.lastSwitchedAt ?? 0, a.lastUsedAt));
+  return sortList(
+    out,
+    c.sortBy,
+    (a) => antigravityQuotaScore(a, c.nowMs ?? 0),
+    antigravityEarliestReset,
+    (a) => Math.max(a.lastSwitchedAt ?? 0, a.lastUsedAt),
+    c.currentFirst ? c.activeAccountId : undefined,
+  );
 }
 
 export function workbuddyQuotaScore(a: WorkBuddyAccountRecord): number {
@@ -162,20 +188,31 @@ export function filterAndSortWorkBuddy(
     }
     return true;
   });
-  return sortList(out, c.sortBy, workbuddyQuotaScore, workbuddyEarliestExpiry, (a) => Math.max(a.lastSwitchedAt ?? 0, a.lastUsedAt));
+  return sortList(
+    out,
+    c.sortBy,
+    workbuddyQuotaScore,
+    workbuddyEarliestExpiry,
+    (a) => Math.max(a.lastSwitchedAt ?? 0, a.lastUsedAt),
+    c.currentFirst ? c.activeAccountId : undefined,
+  );
 }
 
-function sortList<T extends { readonly priority: number }>(
+function sortList<T extends { readonly id: string; readonly priority: number }>(
   items: T[],
   sortBy: AIHubSortBy,
   scoreFn: (item: T) => number,
   resetFn: (item: T) => number,
   recentFn: (item: T) => number,
+  pinFirstId?: string,
 ): T[] {
-  if (sortBy === "manual") {
-    return items.sort((a, b) => a.priority - b.priority);
-  }
   return items.sort((a, b) => {
+    if (pinFirstId) {
+      const aPin = a.id === pinFirstId ? 1 : 0;
+      const bPin = b.id === pinFirstId ? 1 : 0;
+      if (aPin !== bPin) return bPin - aPin;
+    }
+    if (sortBy === "manual") return a.priority - b.priority;
     if (sortBy === "quota_desc") return scoreFn(b) - scoreFn(a);
     if (sortBy === "quota_asc") return scoreFn(a) - scoreFn(b);
     if (sortBy === "reset_asc") return resetFn(a) - resetFn(b);
@@ -193,4 +230,41 @@ export function collectAllTags(
   for (const a of ag) for (const t of a.tags ?? []) set.add(t);
   for (const a of wb) for (const t of a.tags ?? []) set.add(t);
   return Array.from(set).sort();
+}
+
+export function collectScopedTags(
+  scope: AIPlatformScope,
+  codex: readonly CodexAccountRecord[],
+  ag: readonly AntigravityAccountRecord[],
+  wb: readonly WorkBuddyAccountRecord[],
+): string[] {
+  if (scope === "codex") return collectAllTags(codex, [], []);
+  if (scope === "antigravity") return collectAllTags([], ag, []);
+  if (scope === "workbuddy") return collectAllTags([], [], wb);
+  return collectAllTags(codex, ag, wb);
+}
+
+export function collectScopedTiers(
+  scope: AIPlatformScope,
+  codex: readonly CodexAccountRecord[],
+  ag: readonly AntigravityAccountRecord[],
+  wb: readonly WorkBuddyAccountRecord[],
+): string[] {
+  const set = new Set<string>();
+  if (scope === "all" || scope === "codex") {
+    for (const a of codex) {
+      set.add(normalizeTier(a.authMode === "apikey" ? "API_KEY" : a.planType || "FREE"));
+    }
+  }
+  if (scope === "all" || scope === "antigravity") {
+    for (const a of ag) {
+      set.add(normalizeTier(a.quota?.subscriptionTier || "FREE"));
+    }
+  }
+  if (scope === "all" || scope === "workbuddy") {
+    for (const a of wb) {
+      set.add(normalizeTier(a.quota?.planBadge || a.planType || "FREE"));
+    }
+  }
+  return Array.from(set);
 }

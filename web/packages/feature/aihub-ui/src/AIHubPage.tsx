@@ -5,7 +5,8 @@ import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
 import type { AIHubSettings, AIPlatformId } from "@mote/domain";
 import { MoteButton, MoteConfirmDialog } from "@mote/core-design-system";
 import {
-  collectAllTags,
+  collectScopedTags,
+  collectScopedTiers,
   filterAndSortAntigravity,
   filterAndSortCodex,
   filterAndSortWorkBuddy,
@@ -83,13 +84,37 @@ export const AIHubPage: React.FC = () => {
     [snap?.workBuddyAccounts, state.activePlatform, criteria],
   );
 
-  const allTags = useMemo(
-    () => collectAllTags(snap?.codexAccounts ?? [], snap?.antigravityAccounts ?? [], snap?.workBuddyAccounts ?? []),
-    [snap?.codexAccounts, snap?.antigravityAccounts, snap?.workBuddyAccounts],
+  const scopedTags = useMemo(
+    () =>
+      collectScopedTags(
+        state.activePlatform,
+        snap?.codexAccounts ?? [],
+        snap?.antigravityAccounts ?? [],
+        snap?.workBuddyAccounts ?? [],
+      ),
+    [state.activePlatform, snap?.codexAccounts, snap?.antigravityAccounts, snap?.workBuddyAccounts],
+  );
+
+  const scopedTiers = useMemo(
+    () =>
+      collectScopedTiers(
+        state.activePlatform,
+        snap?.codexAccounts ?? [],
+        snap?.antigravityAccounts ?? [],
+        snap?.workBuddyAccounts ?? [],
+      ),
+    [state.activePlatform, snap?.codexAccounts, snap?.antigravityAccounts, snap?.workBuddyAccounts],
   );
 
   const visibleCount = filteredCodex.length + filteredAG.length + filteredWB.length;
-  const totalCount = snap?.summary.totalAccounts ?? 0;
+  const scopedTotalCount =
+    state.activePlatform === "codex"
+      ? (snap?.codexAccounts.length ?? 0)
+      : state.activePlatform === "antigravity"
+        ? (snap?.antigravityAccounts.length ?? 0)
+        : state.activePlatform === "workbuddy"
+          ? (snap?.workBuddyAccounts.length ?? 0)
+          : (snap?.summary.totalAccounts ?? 0);
   const singlePlatform: AIPlatformId | null = state.activePlatform === "all" ? null : state.activePlatform;
   const hasActiveFilter = Boolean(state.searchQuery.trim() || state.groupFilter || state.tierFilter || state.healthFilter !== "all" || state.tagFilter);
   const canDragSort = singlePlatform !== null && !hasActiveFilter && state.sortBy === "manual" && state.viewMode === "grid";
@@ -163,18 +188,19 @@ export const AIHubPage: React.FC = () => {
         />
       )}
 
-      {(Boolean(snap && singlePlatform && focusedClient) || totalCount > 0 || hasActiveFilter) && (
+      {(Boolean(snap && singlePlatform && focusedClient) || scopedTotalCount > 0 || hasActiveFilter) && (
         <AccountFilterBar
           activePlatform={state.activePlatform}
           groups={groups}
-          allTags={allTags}
+          allTags={scopedTags}
+          availableTiers={scopedTiers}
           groupFilter={state.groupFilter}
           tierFilter={state.tierFilter}
           healthFilter={state.healthFilter}
           tagFilter={state.tagFilter}
           sortBy={state.sortBy}
           hasActiveFilter={hasActiveFilter}
-          showFilters={totalCount > 0 || hasActiveFilter}
+          showFilters={scopedTotalCount > 0 || hasActiveFilter}
           clientContext={
             snap && singlePlatform && focusedClient
               ? {

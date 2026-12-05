@@ -23,9 +23,11 @@ type AutoBackupSettings struct {
 	LastBackupAt  int64  `json:"lastBackupAt,omitempty"`
 }
 
-// AIHubSettings 持久化用户的刷新、三端联动、WSL、自动签到与自动备份偏好。
+// AIHubSettings 持久化用户的刷新、三端联动、WSL、自动签到、守护与自动备份偏好。
 type AIHubSettings struct {
-	AutoRefreshMinutes      int                          `json:"autoRefreshMinutes"` // 0 | 2 | 5 | 10 | 30
+	ActiveRefreshMinutes    int                          `json:"activeRefreshMinutes"` // 0 | 1 | 2 | 5，当前活跃账号高频刷新
+	AutoRefreshMinutes      int                          `json:"autoRefreshMinutes"`   // 0 | 5 | 15 | 30 | 60，全量低频巡检
+	CodexRefreshPlanFilter  []string                     `json:"codexRefreshPlanFilter,omitempty"`
 	RestartOnSwitch         bool                         `json:"restartOnSwitch"`
 	PrivacyMode             bool                         `json:"privacyMode"`
 	CustomClientPaths       map[string]string            `json:"customClientPaths,omitempty"`
@@ -37,6 +39,8 @@ type AIHubSettings struct {
 	AntigravitySyncCLI      bool                         `json:"antigravitySyncCli"`
 	WorkBuddyAutoCheckin    WorkBuddyAutoCheckinSettings `json:"workbuddyAutoCheckin"`
 	AutoBackup              AutoBackupSettings           `json:"autoBackup"`
+	AutoGuard               AutoGuardSettings            `json:"autoGuard"`
+	WakeupRiskAccepted      bool                         `json:"wakeupRiskAccepted"`
 }
 
 // ClientTargetStatus 描述单平台下某一具体本机端（如 Antigravity Desktop / IDE / CLI 或 Codex Default / WSL）的实时对账态。
@@ -54,19 +58,22 @@ type ClientTargetStatus struct {
 
 // PlatformClientStatus 描述本机三大客户端的实时探测、运行态与磁盘对账状态。
 type PlatformClientStatus struct {
-	Platform        string               `json:"platform"` // "codex" | "antigravity" | "workbuddy"
-	DisplayName     string               `json:"displayName"`
-	Detected        bool                 `json:"detected"`
-	Running         bool                 `json:"running"`
-	CredentialPath  string               `json:"credentialPath"`
-	ClientExePath   string               `json:"clientExePath,omitempty"`
-	ClientExeExists bool                 `json:"clientExeExists"`
-	ActiveAccountID string               `json:"activeAccountId,omitempty"`
-	ActiveLabel     string               `json:"activeLabel,omitempty"`
-	DiskMatched     bool                 `json:"diskMatched"`
-	SyncWarning     string               `json:"syncWarning,omitempty"`
-	Detail          string               `json:"detail,omitempty"`
-	Targets         []ClientTargetStatus `json:"targets,omitempty"`
+	Platform         string               `json:"platform"` // "codex" | "antigravity" | "workbuddy"
+	DisplayName      string               `json:"displayName"`
+	Detected         bool                 `json:"detected"`
+	Running          bool                 `json:"running"`
+	CredentialPath   string               `json:"credentialPath"`
+	ClientExePath    string               `json:"clientExePath,omitempty"`
+	ClientExeExists  bool                 `json:"clientExeExists"`
+	InstallKind      string               `json:"installKind,omitempty"`      // "msix" | "exe" | "none"
+	StoreAppID       string               `json:"storeAppId,omitempty"`       // Windows Store AppUserModelId
+	InstalledVersion string               `json:"installedVersion,omitempty"` // MSIX / 客户端版本
+	ActiveAccountID  string               `json:"activeAccountId,omitempty"`
+	ActiveLabel      string               `json:"activeLabel,omitempty"`
+	DiskMatched      bool                 `json:"diskMatched"`
+	SyncWarning      string               `json:"syncWarning,omitempty"`
+	Detail           string               `json:"detail,omitempty"`
+	Targets          []ClientTargetStatus `json:"targets,omitempty"`
 }
 
 // AccountGroup 表示按平台划分的自定义账号分组（兼容导入 cockpit-tools 分组）。
@@ -342,6 +349,8 @@ type SwitchHistoryEntry struct {
 	SnapshotID    string   `json:"snapshotId,omitempty"`
 	WrittenTarget string   `json:"writtenTarget"`
 	Targets       []string `json:"targets,omitempty"`
+	Trigger       string   `json:"trigger,omitempty"`    // "manual" | "auto" | "tray" | "floating"
+	AutoReason    string   `json:"autoReason,omitempty"`
 	Restarted     bool     `json:"restarted"`
 	WSLSynced     bool     `json:"wslSynced,omitempty"`
 	Warning       string   `json:"warning,omitempty"`
@@ -456,6 +465,8 @@ type HubSnapshot struct {
 	CodexAccounts       []CodexAccountRecord       `json:"codexAccounts"`
 	AntigravityAccounts []AntigravityAccountRecord `json:"antigravityAccounts"`
 	WorkBuddyAccounts   []WorkBuddyAccountRecord   `json:"workBuddyAccounts"`
+	Instances           []ManagedInstance          `json:"instances,omitempty"`
+	WakeupTasks         []WakeupTask               `json:"wakeupTasks,omitempty"`
 	OAuthSession        *OAuthSessionView          `json:"oauthSession,omitempty"`
 }
 
@@ -484,7 +495,9 @@ type CodexAPIKeyInput struct {
 
 // SettingsPatchInput 是更新 AIHubSettings 的增量入参。
 type SettingsPatchInput struct {
+	ActiveRefreshMinutes    *int                          `json:"activeRefreshMinutes,omitempty"`
 	AutoRefreshMinutes      *int                          `json:"autoRefreshMinutes,omitempty"`
+	CodexRefreshPlanFilter  *[]string                     `json:"codexRefreshPlanFilter,omitempty"`
 	RestartOnSwitch         *bool                         `json:"restartOnSwitch,omitempty"`
 	PrivacyMode             *bool                         `json:"privacyMode,omitempty"`
 	CustomClientPaths       map[string]string             `json:"customClientPaths,omitempty"`
@@ -496,4 +509,6 @@ type SettingsPatchInput struct {
 	AntigravitySyncCLI      *bool                         `json:"antigravitySyncCli,omitempty"`
 	WorkBuddyAutoCheckin    *WorkBuddyAutoCheckinSettings `json:"workbuddyAutoCheckin,omitempty"`
 	AutoBackup              *AutoBackupSettings           `json:"autoBackup,omitempty"`
+	AutoGuard               *AutoGuardSettings            `json:"autoGuard,omitempty"`
+	WakeupRiskAccepted      *bool                         `json:"wakeupRiskAccepted,omitempty"`
 }

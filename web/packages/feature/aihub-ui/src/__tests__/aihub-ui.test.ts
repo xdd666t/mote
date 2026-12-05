@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "@mote/domain";
 import {
   collectAllTags,
+  collectScopedTags,
+  collectScopedTiers,
   filterAndSortAntigravity,
   filterAndSortCodex,
   filterAndSortWorkBuddy,
@@ -201,19 +203,39 @@ describe("aihub-ui formatting & privacy helpers", () => {
     expect(agByTag.map((a) => a.id)).toEqual(["a1"]);
 
     expect(collectAllTags(sampleCodex, sampleAG, sampleWB)).toEqual(["PRO号", "主力", "团队", "备用", "自动签到"]);
+    expect(collectScopedTags("codex", sampleCodex, sampleAG, sampleWB)).toEqual(["主力", "团队", "备用"]);
+    expect(collectScopedTags("antigravity", sampleCodex, sampleAG, sampleWB)).toEqual(["PRO号"]);
+    expect(collectScopedTags("workbuddy", sampleCodex, sampleAG, sampleWB)).toEqual(["自动签到"]);
+    expect(collectScopedTiers("codex", sampleCodex, sampleAG, sampleWB).sort()).toEqual(["FREE", "PRO"]);
+    expect(collectScopedTiers("antigravity", sampleCodex, sampleAG, sampleWB)).toEqual(["PRO"]);
   });
 
-  it("manages AIHubState modal, filter, and multi-select transitions cleanly", () => {
+  it("manages AIHubState modal, independent per-tab filters, and multi-select transitions cleanly", () => {
     const st = new AIHubState();
     st.setActivePlatform("workbuddy");
     st.toggleSelect("workbuddy", "w1");
     expect(st.selectedKeys.has("workbuddy:w1")).toBe(true);
 
-    // Switching platform clears selection and group filter
+    // Switching platform clears selection, keeps each tab's filter/sort independent
     st.setGroupFilter("g1");
+    st.setHealthFilter("expiring");
+    st.setSortBy("quota_desc");
+    st.setSearchQuery("wb-query");
+
     st.setActivePlatform("codex");
     expect(st.selectedKeys.size).toBe(0);
     expect(st.groupFilter).toBe("");
+    expect(st.healthFilter).toBe("all");
+    expect(st.sortBy).toBe("manual");
+    expect(st.searchQuery).toBe("");
+
+    st.setHealthFilter("healthy");
+    st.setSortBy("reset_asc");
+    st.setActivePlatform("workbuddy");
+    expect(st.groupFilter).toBe("g1");
+    expect(st.healthFilter).toBe("expiring");
+    expect(st.sortBy).toBe("quota_desc");
+    expect(st.searchQuery).toBe("wb-query");
 
     st.openImportDialog("workbuddy", "file");
     expect(st.importDialogOpen).toBe(true);

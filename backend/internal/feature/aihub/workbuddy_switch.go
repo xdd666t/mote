@@ -14,7 +14,8 @@ import (
 	"mote/backend/internal/core/persistence"
 )
 
-func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, accountID string, restartClient bool) (SwitchAccountResult, error) {
+func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, opts SwitchAccountOptions, restartClient bool) (SwitchAccountResult, error) {
+	accountID := opts.AccountID
 	lock := r.lockForAccount(PlatformWorkBuddy, accountID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -28,11 +29,15 @@ func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, accountID string, 
 	if accessToken == "" {
 		return SwitchAccountResult{}, errors.New("WorkBuddy 账号缺少有效 accessToken")
 	}
+	label := nonEmptyOr(acc.Nickname, nonEmptyOr(acc.Email, acc.UID))
+	taskID := "sw_" + randomHex(4)
+	r.emitSwitchStage(taskID, 1, 4, label, "准备切号并留存快照")
 
 	authFile := r.workBuddyAuthFilePath()
 	snapID := r.captureSwitchSnapshot(PlatformWorkBuddy, []string{authFile, workBuddyLogoutMarkerPath(authFile)}, nil)
 
 	if restartClient {
+		r.emitSwitchStage(taskID, 2, 4, label, "正在完整关闭 WorkBuddy 客户端")
 		_ = r.stopPlatformClient(ctx, PlatformWorkBuddy)
 	}
 	var existingBytes []byte
@@ -106,6 +111,7 @@ func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, accountID string, 
 			}
 		}
 	}
+	r.emitSwitchStage(taskID, 3, 4, label, "正在原子写入 WorkBuddy 登录态")
 	if err = persistence.AtomicWriteFile(authFile, append(encoded, '\n'), 0o600); err != nil {
 		return SwitchAccountResult{}, fmt.Errorf("写入 WorkBuddy 登录文件失败: %w", err)
 	}
@@ -139,13 +145,14 @@ func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, accountID string, 
 	var restartWarn string
 	restarted := false
 	if restartClient {
-		if launchErr := r.launchPlatformClient(PlatformWorkBuddy); launchErr != nil {
+		r.emitSwitchStage(taskID, 4, 4, label, "正在重新启动 WorkBuddy")
+		if launchErr := r.launchPlatformClient(ctx, PlatformWorkBuddy); launchErr != nil {
 			restartWarn = launchErr.Error()
 		} else {
 			restarted = true
 		}
 	}
-	label := nonEmptyOr(acc.Nickname, nonEmptyOr(acc.Email, acc.UID))
+	r.emitSwitchDone(taskID, label, restartWarn)
 	r.recordSwitchHistory(ctx, SwitchHistoryEntry{
 		Platform:      PlatformWorkBuddy,
 		AccountID:     acc.ID,
@@ -153,6 +160,8 @@ func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, accountID string, 
 		SnapshotID:    snapID,
 		WrittenTarget: authFile,
 		Targets:       []string{authFile},
+		Trigger:       nonEmptyOr(opts.Trigger, "manual"),
+		AutoReason:    opts.AutoReason,
 		Restarted:     restarted,
 		Warning:       restartWarn,
 		SwitchedAt:    time.Now().UnixMilli(),
@@ -271,6 +280,47 @@ func buildWBClientSession(
 			out = append(out, deepCloneJSONMap(accObj))
 		}
 		return out
+	}
+	// 对齐 cockpit-tools #3482：若原 workbuddy-desktop.info 顶层已保留登录兼容字段，
+	// 同步刷新为新账号的值（不凭空新增原文件不存在的顶层字段），确保 WorkBuddy 5.12.1+ 正确加载工作空间与最近会话。
+	rootSyncPairs := [][2]string{
+		{"accessToken", "accessToken"},
+		{"access_token", "accessToken"},
+		{"token", "accessToken"},
+		{"refreshToken", "refreshToken"},
+		{"refresh_token", "refreshToken"},
+		{"tokenType", "tokenType"},
+		{"token_type", "tokenType"},
+		{"domain", "domain"},
+		{"scope", "scope"},
+		{"expiresAt", "expiresAt"},
+		{"expires_at", "expiresAt"},
+		{"refreshExpiresAt", "refreshExpiresAt"},
+		{"expiresIn", "expiresIn"},
+		{"refreshExpiresIn", "refreshExpiresIn"},
+		{"lastRefreshTime", "lastRefreshTime"},
+	}
+	for _, pair := range rootSyncPairs {
+		if prev, exists := session[pair[0]]; exists {
+			if (pair[1] == "accessToken" || pair[1] == "refreshToken") {
+				if s, ok := prev.(string); ok && strings.TrimSpace(s) == "" {
+					delete(session, pair[0])
+					continue
+				}
+			}
+			if val, ok := authObj[pair[1]]; ok && val != nil {
+				session[pair[0]] = val
+			} else {
+				delete(session, pair[0])
+			}
+		}
+	}
+	for _, idKey := range []string{"uid", "nickname", "enterpriseId", "enterpriseName"} {
+		if _, exists := session[idKey]; exists {
+			if val, ok := accObj[idKey]; ok {
+				session[idKey] = val
+			}
+		}
 	}
 	session["account"] = accObj
 	session["auth"] = authObj

@@ -300,6 +300,9 @@ type persistedHubStateV4 struct {
 	SwitchHistory       []SwitchHistoryEntry         `json:"switchHistory,omitempty"`
 	CheckinLogs         []WorkBuddyCheckinLogRecord  `json:"checkinLogs,omitempty"`
 	CheckinSchedules    map[string]wbCheckinSchedule `json:"checkinSchedules,omitempty"`
+	Instances           []ManagedInstance            `json:"instances,omitempty"`
+	WakeupTasks         []WakeupTask                 `json:"wakeupTasks,omitempty"`
+	WakeupHistory       []WakeupHistoryEntry         `json:"wakeupHistory,omitempty"`
 }
 
 type wbCheckinSchedule struct {
@@ -312,12 +315,13 @@ func defaultStateV4() persistedHubStateV4 {
 	return persistedHubStateV4{
 		Version: 4,
 		Settings: AIHubSettings{
-			AutoRefreshMinutes: defaultRefreshMin,
-			RestartOnSwitch:    false,
-			PrivacyMode:        false,
-			CustomClientPaths:  map[string]string{},
-			AntigravitySyncIDE: true,
-			AntigravitySyncCLI: true,
+			ActiveRefreshMinutes: 2,
+			AutoRefreshMinutes:   15,
+			RestartOnSwitch:      true,
+			PrivacyMode:          false,
+			CustomClientPaths:    map[string]string{},
+			AntigravitySyncIDE:   true,
+			AntigravitySyncCLI:   true,
 			WorkBuddyAutoCheckin: WorkBuddyAutoCheckinSettings{
 				Enabled:   false,
 				StartTime: "08:30",
@@ -330,6 +334,7 @@ func defaultStateV4() persistedHubStateV4 {
 				MaxCount:      20,
 				Format:        "vault",
 			},
+			AutoGuard: defaultAutoGuardSettings(),
 		},
 		ActiveAccountIDs:    map[string]string{},
 		Groups:              make([]AccountGroup, 0),
@@ -340,6 +345,9 @@ func defaultStateV4() persistedHubStateV4 {
 		SwitchHistory:       make([]SwitchHistoryEntry, 0),
 		CheckinLogs:         make([]WorkBuddyCheckinLogRecord, 0),
 		CheckinSchedules:    map[string]wbCheckinSchedule{},
+		Instances:           make([]ManagedInstance, 0),
+		WakeupTasks:         make([]WakeupTask, 0),
+		WakeupHistory:       make([]WakeupHistoryEntry, 0),
 	}
 }
 
@@ -394,6 +402,18 @@ func normalizeLoadedStateV4(s *persistedHubStateV4) {
 	}
 	if s.CheckinSchedules == nil {
 		s.CheckinSchedules = map[string]wbCheckinSchedule{}
+	}
+	if s.Instances == nil {
+		s.Instances = make([]ManagedInstance, 0)
+	}
+	if s.WakeupTasks == nil {
+		s.WakeupTasks = make([]WakeupTask, 0)
+	}
+	if s.WakeupHistory == nil {
+		s.WakeupHistory = make([]WakeupHistoryEntry, 0)
+	}
+	if s.Settings.AutoGuard.Codex.ScopeMode == "" {
+		s.Settings.AutoGuard = defaultAutoGuardSettings()
 	}
 }
 

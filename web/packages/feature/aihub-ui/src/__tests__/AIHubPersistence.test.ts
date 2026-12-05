@@ -28,18 +28,18 @@ function createTestEnv(initialRemote: Record<string, string> = {}) {
     if (method === "aihub.snapshot") {
       return {
         summary: {
-          totalAccounts: 1,
-          codexCount: 0,
+          totalAccounts: 3,
+          codexCount: 1,
           antigravityCount: 1,
-          workBuddyCount: 0,
-          healthyAccounts: 1,
+          workBuddyCount: 1,
+          healthyAccounts: 3,
           lowQuotaAccounts: 0,
           needsReauthAccounts: 0,
           recycledCount: 0,
-          workBuddyTotalLeft: 0,
-          workBuddyExpiring: 0,
-          workBuddyCheckedIn: 0,
-          detectedClients: 1,
+          workBuddyTotalLeft: 900,
+          workBuddyExpiring: 10,
+          workBuddyCheckedIn: 1,
+          detectedClients: 3,
         },
         settings: {
           autoRefreshMinutes: 5,
@@ -53,9 +53,27 @@ function createTestEnv(initialRemote: Record<string, string> = {}) {
           autoBackup: { enabled: false, intervalHours: 24, retentionDays: 15, maxCount: 20, format: "vault" },
         },
         clients: [],
-        groups: [{ id: "g_personal", platform: "antigravity", name: "个人" }],
+        groups: [
+          { id: "g_codex", platform: "codex", name: "Codex组" },
+          { id: "g_personal", platform: "antigravity", name: "个人" },
+          { id: "g_wb", platform: "workbuddy", name: "WB组" },
+        ],
         activeAccountIds: {},
-        codexAccounts: [],
+        codexAccounts: [
+          {
+            id: "cx-1",
+            email: "cx@openai.com",
+            authMode: "oauth",
+            planType: "team",
+            groupId: "g_codex",
+            tags: ["主力"],
+            requiresReauth: false,
+            priority: 0,
+            createdAt: 1,
+            lastUsedAt: 1,
+            lastRefreshedAt: 1,
+          },
+        ],
         antigravityAccounts: [
           {
             id: "ag-1",
@@ -70,7 +88,19 @@ function createTestEnv(initialRemote: Record<string, string> = {}) {
             lastRefreshedAt: 1,
           },
         ],
-        workBuddyAccounts: [],
+        workBuddyAccounts: [
+          {
+            id: "wb-1",
+            email: "wb@qq.com",
+            groupId: "g_wb",
+            tags: ["自动签到"],
+            requiresReauth: false,
+            priority: 0,
+            createdAt: 1,
+            lastUsedAt: 1,
+            lastRefreshedAt: 1,
+          },
+        ],
       };
     }
     return {};
@@ -94,19 +124,50 @@ describe("AIHubViewModel trace persistence", () => {
     installMemoryLocalStorage();
   });
 
-  it("persists and restores all toolbar and filter bar selections across ViewModel lifecycles", async () => {
+  it("keeps and persists independent sort, search, and filter state for each tab", async () => {
     const { env: env1, traceManager: tm1 } = createTestEnv();
     const vm1 = new AIHubViewModel(env1);
     await vm1.load();
 
+    // 总览 tab 设置独立条件
+    vm1.setSortBy("recent");
+    vm1.setSearchQuery("overview");
+    vm1.setHealthFilter("low");
+
+    // Codex tab 设置独立条件
+    vm1.setActivePlatform("codex");
+    expect(vm1.state.sortBy).toBe("manual");
+    expect(vm1.state.searchQuery).toBe("");
+    expect(vm1.state.healthFilter).toBe("all");
+    vm1.setSortBy("reset_asc");
+    vm1.setSearchQuery("cx");
+    vm1.setGroupFilter("g_codex");
+    vm1.setTierFilter("ENTERPRISE");
+    vm1.setHealthFilter("healthy");
+    vm1.setTagFilter("主力");
+
+    // Antigravity tab 设置独立条件
     vm1.setActivePlatform("antigravity");
+    expect(vm1.state.sortBy).toBe("manual");
+    expect(vm1.state.healthFilter).toBe("all");
+    expect(vm1.state.tagFilter).toBe("");
     vm1.setViewMode("list");
     vm1.setSortBy("quota_desc");
     vm1.setSearchQuery("xdd");
     vm1.setGroupFilter("g_personal");
-    vm1.setTierFilter("ULTRA LITE");
-    vm1.setHealthFilter("healthy");
+    vm1.setTierFilter("ULTRA");
+    vm1.setHealthFilter("reauth");
     vm1.setTagFilter("付费");
+
+    // WorkBuddy tab 设置独立条件（含临期）
+    vm1.setActivePlatform("workbuddy");
+    vm1.setSortBy("quota_asc");
+    vm1.setGroupFilter("g_wb");
+    vm1.setHealthFilter("expiring");
+    vm1.setTagFilter("自动签到");
+
+    // 切回 Antigravity，保持原样不被 WorkBuddy 或 Codex 污染
+    vm1.setActivePlatform("antigravity");
     tm1.flush();
     vm1.dispose();
     tm1.dispose();
@@ -121,34 +182,88 @@ describe("AIHubViewModel trace persistence", () => {
     expect(vm2.state.sortBy).toBe("quota_desc");
     expect(vm2.state.searchQuery).toBe("xdd");
     expect(vm2.state.groupFilter).toBe("g_personal");
-    expect(vm2.state.tierFilter).toBe("ULTRA LITE");
-    expect(vm2.state.healthFilter).toBe("healthy");
+    expect(vm2.state.tierFilter).toBe("ULTRA");
+    expect(vm2.state.healthFilter).toBe("reauth");
     expect(vm2.state.tagFilter).toBe("付费");
 
-    // 重置筛选同步清空持久化记录
+    // 切换到 Codex：完整保留 Codex 自己的筛选与排序
+    vm2.setActivePlatform("codex");
+    expect(vm2.state.sortBy).toBe("reset_asc");
+    expect(vm2.state.searchQuery).toBe("cx");
+    expect(vm2.state.groupFilter).toBe("g_codex");
+    expect(vm2.state.tierFilter).toBe("ENTERPRISE");
+    expect(vm2.state.healthFilter).toBe("healthy");
+    expect(vm2.state.tagFilter).toBe("主力");
+
+    // 切换到 WorkBuddy：完整保留 WorkBuddy 自己的筛选与排序
+    vm2.setActivePlatform("workbuddy");
+    expect(vm2.state.sortBy).toBe("quota_asc");
+    expect(vm2.state.groupFilter).toBe("g_wb");
+    expect(vm2.state.healthFilter).toBe("expiring");
+    expect(vm2.state.tagFilter).toBe("自动签到");
+
+    // 切换到总览：完整保留总览自己的筛选与排序
+    vm2.setActivePlatform("all");
+    expect(vm2.state.sortBy).toBe("recent");
+    expect(vm2.state.searchQuery).toBe("overview");
+    expect(vm2.state.healthFilter).toBe("low");
+
+    // 重置当前 tab（总览）筛选，仅清空总览，绝不影响其他 tab
     vm2.resetFilters();
-    expect(tm2.get(OperationTraceKeys.aihubSearchQuery)).toBe("");
-    expect(tm2.get(OperationTraceKeys.aihubGroupFilter)).toBe("");
-    expect(tm2.get(OperationTraceKeys.aihubTierFilter)).toBe("");
-    expect(tm2.get(OperationTraceKeys.aihubHealthFilter)).toBe("all");
-    expect(tm2.get(OperationTraceKeys.aihubTagFilter)).toBe("");
+    expect(vm2.state.searchQuery).toBe("");
+    expect(vm2.state.healthFilter).toBe("all");
+    expect(vm2.state.sortBy).toBe("recent");
+
+    vm2.setActivePlatform("codex");
+    expect(vm2.state.searchQuery).toBe("cx");
+    expect(vm2.state.groupFilter).toBe("g_codex");
+    expect(vm2.state.tierFilter).toBe("ENTERPRISE");
+    expect(vm2.state.healthFilter).toBe("healthy");
+    expect(vm2.state.tagFilter).toBe("主力");
 
     vm2.dispose();
     tm2.dispose();
   });
 
-  it("updates state when backend SQLite trace snapshot arrives after mount", async () => {
+  it("updates per-tab state when backend SQLite trace snapshot arrives after mount and cleans stale tab tags independently", async () => {
     const { env, traceManager } = createTestEnv({
       [OperationTraceKeys.aihubActivePlatform]: "antigravity",
-      [OperationTraceKeys.aihubGroupFilter]: "g_personal",
-      [OperationTraceKeys.aihubHealthFilter]: "healthy",
+      [OperationTraceKeys.aihubTabFilterAntigravity]: JSON.stringify({
+        sortBy: "quota_desc",
+        searchQuery: "",
+        groupFilter: "g_personal",
+        tierFilter: "PRO",
+        healthFilter: "healthy",
+        tagFilter: "付费",
+      }),
+      [OperationTraceKeys.aihubTabFilterCodex]: JSON.stringify({
+        sortBy: "recent",
+        searchQuery: "cx",
+        groupFilter: "g_personal", // 不属于 codex 的分组，加载快照后应只清理 codex
+        tierFilter: "ENTERPRISE",
+        healthFilter: "low",
+        tagFilter: "付费", // 不属于 codex 的标签，加载快照后应只清理 codex
+      }),
     });
     const vm = new AIHubViewModel(env);
     await traceManager.hydrateFromBackend();
+    await vm.load();
 
+    // Antigravity 的合法分组和标签保持不变
     expect(vm.state.activePlatform).toBe("antigravity");
+    expect(vm.state.sortBy).toBe("quota_desc");
     expect(vm.state.groupFilter).toBe("g_personal");
     expect(vm.state.healthFilter).toBe("healthy");
+    expect(vm.state.tagFilter).toBe("付费");
+
+    // Codex 的跨平台无效分组与标签已被独立清理，但自身合法的 sort/search/tier/health 保持不变
+    vm.setActivePlatform("codex");
+    expect(vm.state.sortBy).toBe("recent");
+    expect(vm.state.searchQuery).toBe("cx");
+    expect(vm.state.tierFilter).toBe("ENTERPRISE");
+    expect(vm.state.healthFilter).toBe("low");
+    expect(vm.state.groupFilter).toBe("");
+    expect(vm.state.tagFilter).toBe("");
 
     vm.dispose();
     traceManager.dispose();

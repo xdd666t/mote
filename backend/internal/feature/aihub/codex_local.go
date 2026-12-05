@@ -328,7 +328,8 @@ func (r *Runtime) upsertCodexFromOAuthTokensCAS(ctx context.Context, tokens code
 	return saved, saveErr
 }
 
-func (r *Runtime) switchCodexAccount(ctx context.Context, accountID string, restartClient bool) (SwitchAccountResult, error) {
+func (r *Runtime) switchCodexAccount(ctx context.Context, opts SwitchAccountOptions, restartClient bool) (SwitchAccountResult, error) {
+	accountID := opts.AccountID
 	lock := r.lockForAccount(PlatformCodex, accountID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -338,6 +339,9 @@ func (r *Runtime) switchCodexAccount(ctx context.Context, accountID string, rest
 	if !ok {
 		return SwitchAccountResult{}, fmt.Errorf("未找到 Codex 账号: %s", accountID)
 	}
+	label := nonEmptyOr(acc.DisplayName, acc.Email)
+	taskID := "sw_" + randomHex(4)
+	r.emitSwitchStage(taskID, 1, 4, label, "正在校验凭据与留存切前快照")
 	if acc.AuthMode != "apikey" {
 		access := r.openSecret(acc.AccessTokenSealed)
 		refresh := r.openSecret(acc.RefreshTokenSealed)
@@ -370,13 +374,18 @@ func (r *Runtime) switchCodexAccount(ctx context.Context, accountID string, rest
 
 	var warns []string
 	restarted := false
-	useSpecified := settings.CodexRestartAppOnSwitch && strings.TrimSpace(settings.CodexSpecifiedAppPath) != ""
-	if useSpecified {
-		_ = process.GracefulStopByExecutablePath(ctx, settings.CodexSpecifiedAppPath, 4*time.Second)
-	} else if restartClient {
-		_ = r.stopPlatformClient(ctx, PlatformCodex)
+	target := strings.ToLower(strings.TrimSpace(opts.Target))
+	useSpecified := (target == "specified" || (target == "" && settings.CodexRestartAppOnSwitch)) && strings.TrimSpace(settings.CodexSpecifiedAppPath) != ""
+	if restartClient {
+		r.emitSwitchStage(taskID, 2, 4, label, "正在完整关闭 Codex 客户端进程树")
+		if useSpecified && !process.IsWindowsAppsPath(settings.CodexSpecifiedAppPath) {
+			_ = r.launcher().StopProcessTree(ctx, []string{filepath.Base(settings.CodexSpecifiedAppPath)}, nil, 6*time.Second)
+		} else {
+			_ = r.stopPlatformClient(ctx, PlatformCodex)
+		}
 	}
 
+	r.emitSwitchStage(taskID, 3, 4, label, "正在原子写入 Codex 登录凭据")
 	nextPayload, err := r.buildCodexAuthPayload(acc)
 	if err != nil {
 		return SwitchAccountResult{}, err
@@ -422,24 +431,26 @@ func (r *Runtime) switchCodexAccount(ctx context.Context, accountID string, rest
 	r.touchLastSwitched(ctx, PlatformCodex, acc.ID)
 	r.setActiveAccount(ctx, PlatformCodex, acc.ID)
 
-	if useSpecified {
-		if !fileExistsRegular(settings.CodexSpecifiedAppPath) {
-			warns = append(warns, "指定重启应用路径不存在: "+settings.CodexSpecifiedAppPath)
-		} else if _, lErr := process.LaunchDetached(settings.CodexSpecifiedAppPath, nil); lErr != nil {
-			warns = append(warns, "重启指定应用失败: "+lErr.Error())
+	if restartClient {
+		r.emitSwitchStage(taskID, 4, 4, label, "正在重启 Codex 客户端并确认进程上线")
+		if useSpecified && !process.IsWindowsAppsPath(settings.CodexSpecifiedAppPath) {
+			if !fileExistsRegular(settings.CodexSpecifiedAppPath) {
+				warns = append(warns, "指定重启应用路径不存在: "+settings.CodexSpecifiedAppPath)
+			} else if _, lErr := r.launcher().LaunchDetachedWithEnv(settings.CodexSpecifiedAppPath, nil, nil, ""); lErr != nil {
+				warns = append(warns, "重启指定应用失败: "+lErr.Error())
+			} else {
+				restarted = true
+			}
 		} else {
-			restarted = true
-		}
-	} else if restartClient {
-		if launchErr := r.launchPlatformClient(PlatformCodex); launchErr != nil {
-			warns = append(warns, launchErr.Error())
-		} else {
-			restarted = true
+			if launchErr := r.launchPlatformClient(ctx, PlatformCodex); launchErr != nil {
+				warns = append(warns, launchErr.Error())
+			} else {
+				restarted = true
+			}
 		}
 	}
-
-	label := nonEmptyOr(acc.DisplayName, acc.Email)
 	warnText := strings.Join(warns, "；")
+	r.emitSwitchDone(taskID, label, warnText)
 	writtenStr := strings.Join(writtenTargets, " | ")
 	r.recordSwitchHistory(ctx, SwitchHistoryEntry{
 		Platform:      PlatformCodex,
@@ -448,6 +459,8 @@ func (r *Runtime) switchCodexAccount(ctx context.Context, accountID string, rest
 		SnapshotID:    snapID,
 		WrittenTarget: writtenStr,
 		Targets:       writtenTargets,
+		Trigger:       nonEmptyOr(opts.Trigger, "manual"),
+		AutoReason:    opts.AutoReason,
 		Restarted:     restarted,
 		WSLSynced:     wslSynced,
 		Warning:       warnText,

@@ -7,6 +7,7 @@ const KindLabel: Record<AIHubProgressEvent["kind"], string> = {
   import_refresh: "导入后后台配额同步",
   refresh_all: "批量配额刷新",
   batch_checkin: "WorkBuddy 批量签到",
+  switch_account: "安全切号与客户端重启",
 };
 
 export const ProgressBanner: React.FC<{

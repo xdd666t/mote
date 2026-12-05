@@ -6,17 +6,38 @@ import type {
   AIPlatformId,
   AIPlatformScope,
   AutoBackupSettings,
+  AutoGuardSettings,
+  FloatingCardState,
+  ManagedInstance,
   OAuthSessionView,
   SwitchAccountResult,
+  WakeupHistoryEntry,
+  WakeupTask,
   WorkBuddyAutoCheckinSettings,
   WorkBuddyCheckinLogRecord,
   WorkBuddyCheckinState,
 } from "@mote/domain";
 import { showMoteToast } from "@mote/core-design-system";
-import { collectAllTags } from "./accountFilters";
-import { AIHubState, type AIHubHealthFilter, type AIHubSortBy, type AIHubViewMode } from "./AIHubState";
+import { collectScopedTags } from "./accountFilters";
+import { collectResetExpiredTargets } from "./quotaEffective";
+import {
+  AIHubState,
+  AIHubTabScopes,
+  parseTabFilterState,
+  serializeTabFilterState,
+  type AIHubHealthFilter,
+  type AIHubSortBy,
+  type AIHubViewMode,
+} from "./AIHubState";
 import { AIHubTransferActions } from "./AIHubTransferActions";
 import { PlatformMetaMap } from "./platformMeta";
+
+const TabFilterTraceKeyMap: Record<AIPlatformScope, OperationTraceKey> = {
+  all: OperationTraceKeys.aihubTabFilterAll,
+  codex: OperationTraceKeys.aihubTabFilterCodex,
+  antigravity: OperationTraceKeys.aihubTabFilterAntigravity,
+  workbuddy: OperationTraceKeys.aihubTabFilterWorkbuddy,
+};
 
 export interface CodexAPIKeyForm {
   readonly id?: string;
@@ -28,7 +49,9 @@ export interface CodexAPIKeyForm {
 }
 
 export interface SettingsUpdatePatch {
+  readonly activeRefreshMinutes?: number;
   readonly autoRefreshMinutes?: number;
+  readonly codexRefreshPlanFilter?: readonly string[];
   readonly restartOnSwitch?: boolean;
   readonly privacyMode?: boolean;
   readonly customClientPaths?: Record<string, string>;
@@ -40,6 +63,37 @@ export interface SettingsUpdatePatch {
   readonly antigravitySyncCli?: boolean;
   readonly workbuddyAutoCheckin?: WorkBuddyAutoCheckinSettings;
   readonly autoBackup?: AutoBackupSettings;
+  readonly autoGuard?: AutoGuardSettings;
+  readonly wakeupRiskAccepted?: boolean;
+}
+
+export interface SwitchAccountCallOptions {
+  readonly restartClient?: boolean;
+  readonly target?: string;
+  readonly workDir?: string;
+  readonly instanceId?: string;
+  readonly trigger?: string;
+}
+
+export interface ManagedInstanceForm {
+  readonly id?: string;
+  readonly platform: AIPlatformId;
+  readonly name: string;
+  readonly bindAccountId?: string;
+  readonly launchMode?: "app" | "cli";
+  readonly workDir?: string;
+  readonly extraArgs?: string;
+}
+
+export interface WakeupTaskForm {
+  readonly id?: string;
+  readonly platform: AIPlatformId;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly mode: "schedule" | "on_reset";
+  readonly times?: readonly string[];
+  readonly accountIds?: readonly string[];
+  readonly model?: string;
 }
 
 export class AIHubViewModel {
@@ -50,6 +104,7 @@ export class AIHubViewModel {
   private readonly unsubProgress: () => void;
   private readonly unsubTrace: () => void;
   private progressClearTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly expiredRefreshCooldown = new Map<string, number>();
 
   public constructor(env: AppEnvironment) {
     this.env = env;
@@ -105,57 +160,47 @@ export class AIHubViewModel {
     }
   }
 
+  private persistTabFilter(scope: AIPlatformScope): void {
+    const key = TabFilterTraceKeyMap[scope];
+    this.env.traceManager.set(key, serializeTabFilterState(this.state.getTabFilterState(scope)));
+  }
+
   private hydrateFromTrace(): void {
     const savedScope = this.env.traceManager.get(OperationTraceKeys.aihubActivePlatform);
     if (savedScope === "all" || savedScope === "codex" || savedScope === "antigravity" || savedScope === "workbuddy") {
       this.state.setActivePlatform(savedScope);
     }
     const savedView = this.env.traceManager.get(OperationTraceKeys.aihubViewMode);
-    if (savedView === "grid" || savedView === "list") {
+    if (savedView === "grid" || savedView === "list" || savedView === "compact") {
       this.state.setViewMode(savedView);
     }
-    const savedSort = this.env.traceManager.get(OperationTraceKeys.aihubSortBy);
-    if (
-      savedSort === "manual" ||
-      savedSort === "quota_desc" ||
-      savedSort === "quota_asc" ||
-      savedSort === "reset_asc" ||
-      savedSort === "recent"
-    ) {
-      this.state.setSortBy(savedSort);
+    for (const scope of AIHubTabScopes) {
+      const raw = this.env.traceManager.get(TabFilterTraceKeyMap[scope]);
+      this.state.setTabFilterState(scope, parseTabFilterState(scope, raw));
     }
-    this.state.setSearchQuery(this.env.traceManager.get(OperationTraceKeys.aihubSearchQuery));
-    this.state.setGroupFilter(this.env.traceManager.get(OperationTraceKeys.aihubGroupFilter));
-    this.state.setTierFilter(this.env.traceManager.get(OperationTraceKeys.aihubTierFilter));
-    const savedHealth = this.env.traceManager.get(OperationTraceKeys.aihubHealthFilter);
-    if (
-      savedHealth === "all" ||
-      savedHealth === "healthy" ||
-      savedHealth === "low" ||
-      savedHealth === "reauth" ||
-      savedHealth === "expiring"
-    ) {
-      this.state.setHealthFilter(savedHealth);
-    }
-    this.state.setTagFilter(this.env.traceManager.get(OperationTraceKeys.aihubTagFilter));
   }
 
   private applySnapshot(snap: AIHubSnapshot): void {
     this.state.setSnapshot(snap);
     const stalePatches: Partial<Record<OperationTraceKey, string>> = {};
-    if (
-      this.state.groupFilter &&
-      this.state.groupFilter !== "__ungrouped__" &&
-      !snap.groups.some((g) => g.id === this.state.groupFilter)
-    ) {
-      this.state.setGroupFilter("");
-      stalePatches[OperationTraceKeys.aihubGroupFilter] = "";
-    }
-    if (this.state.tagFilter) {
-      const tags = collectAllTags(snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts);
-      if (!tags.includes(this.state.tagFilter)) {
-        this.state.setTagFilter("");
-        stalePatches[OperationTraceKeys.aihubTagFilter] = "";
+    for (const scope of AIHubTabScopes) {
+      const cur = this.state.getTabFilterState(scope);
+      const patch: { groupFilter?: string; tagFilter?: string } = {};
+      if (cur.groupFilter && cur.groupFilter !== "__ungrouped__") {
+        const scopedGroups = scope === "all" ? snap.groups : snap.groups.filter((g) => g.platform === scope);
+        if (!scopedGroups.some((g) => g.id === cur.groupFilter)) {
+          patch.groupFilter = "";
+        }
+      }
+      if (cur.tagFilter) {
+        const scopedTags = collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts);
+        if (!scopedTags.includes(cur.tagFilter)) {
+          patch.tagFilter = "";
+        }
+      }
+      if (patch.groupFilter !== undefined || patch.tagFilter !== undefined) {
+        this.state.setTabFilterState(scope, patch);
+        stalePatches[TabFilterTraceKeyMap[scope]] = serializeTabFilterState(this.state.getTabFilterState(scope));
       }
     }
     if (Object.keys(stalePatches).length > 0) {
@@ -166,11 +211,7 @@ export class AIHubViewModel {
   public setActivePlatform(scope: AIPlatformScope): void {
     if (this.state.activePlatform === scope) return;
     this.state.setActivePlatform(scope);
-    this.writeTraceBatch({
-      [OperationTraceKeys.aihubActivePlatform]: scope,
-      [OperationTraceKeys.aihubGroupFilter]: "",
-      [OperationTraceKeys.aihubTierFilter]: "",
-    });
+    this.env.traceManager.set(OperationTraceKeys.aihubActivePlatform, scope);
   }
 
   public setViewMode(mode: AIHubViewMode): void {
@@ -178,45 +219,53 @@ export class AIHubViewModel {
     this.env.traceManager.set(OperationTraceKeys.aihubViewMode, mode);
   }
 
+  public cycleViewMode(): void {
+    const order: readonly AIHubViewMode[] = ["grid", "compact", "list"];
+    const idx = order.indexOf(this.state.viewMode);
+    const next = order[(idx + 1) % order.length] ?? "grid";
+    this.setViewMode(next);
+  }
+
   public setSortBy(sort: AIHubSortBy): void {
-    this.state.setSortBy(sort);
-    this.env.traceManager.set(OperationTraceKeys.aihubSortBy, sort);
+    const scope = this.state.activePlatform;
+    this.state.setSortBy(sort, scope);
+    this.persistTabFilter(scope);
   }
 
   public setSearchQuery(query: string): void {
-    this.state.setSearchQuery(query);
-    this.env.traceManager.set(OperationTraceKeys.aihubSearchQuery, query);
+    const scope = this.state.activePlatform;
+    this.state.setSearchQuery(query, scope);
+    this.persistTabFilter(scope);
   }
 
   public setGroupFilter(groupId: string): void {
-    this.state.setGroupFilter(groupId);
-    this.env.traceManager.set(OperationTraceKeys.aihubGroupFilter, groupId);
+    const scope = this.state.activePlatform;
+    this.state.setGroupFilter(groupId, scope);
+    this.persistTabFilter(scope);
   }
 
   public setTierFilter(tier: string): void {
-    this.state.setTierFilter(tier);
-    this.env.traceManager.set(OperationTraceKeys.aihubTierFilter, tier);
+    const scope = this.state.activePlatform;
+    this.state.setTierFilter(tier, scope);
+    this.persistTabFilter(scope);
   }
 
   public setHealthFilter(health: AIHubHealthFilter): void {
-    this.state.setHealthFilter(health);
-    this.env.traceManager.set(OperationTraceKeys.aihubHealthFilter, health);
+    const scope = this.state.activePlatform;
+    this.state.setHealthFilter(health, scope);
+    this.persistTabFilter(scope);
   }
 
   public setTagFilter(tag: string): void {
-    this.state.setTagFilter(tag);
-    this.env.traceManager.set(OperationTraceKeys.aihubTagFilter, tag);
+    const scope = this.state.activePlatform;
+    this.state.setTagFilter(tag, scope);
+    this.persistTabFilter(scope);
   }
 
   public resetFilters(): void {
-    this.state.resetFilters();
-    this.writeTraceBatch({
-      [OperationTraceKeys.aihubSearchQuery]: "",
-      [OperationTraceKeys.aihubGroupFilter]: "",
-      [OperationTraceKeys.aihubTierFilter]: "",
-      [OperationTraceKeys.aihubHealthFilter]: "all",
-      [OperationTraceKeys.aihubTagFilter]: "",
-    });
+    const scope = this.state.activePlatform;
+    this.state.resetFilters(scope);
+    this.persistTabFilter(scope);
   }
 
   public async load(): Promise<void> {
@@ -224,6 +273,7 @@ export class AIHubViewModel {
     try {
       const snap = (await this.env.backend.call("aihub.snapshot", {})) as unknown as AIHubSnapshot;
       this.applySnapshot(snap);
+      void this.loadFloatingCardStatus();
     } catch (err) {
       this.state.setLoading(false);
       showMoteToast(err instanceof Error ? err.message : "加载 AI 额度数据失败");
@@ -397,17 +447,27 @@ export class AIHubViewModel {
     }
   }
 
-  public async switchAccount(platform: AIPlatformId, id: string, restartClient?: boolean): Promise<void> {
+  public async switchAccount(
+    platform: AIPlatformId,
+    id: string,
+    options?: boolean | SwitchAccountCallOptions,
+  ): Promise<boolean> {
+    const opts: SwitchAccountCallOptions =
+      typeof options === "boolean" ? { restartClient: options } : (options ?? {});
     const key = `${platform}:${id}`;
     this.state.setBusySwitchKey(key);
     try {
       const res = (await this.env.backend.call("aihub.switchAccount", {
         platform,
         id,
-        restartClient,
+        restartClient: opts.restartClient,
+        target: opts.target,
+        workDir: opts.workDir,
+        instanceId: opts.instanceId,
+        trigger: opts.trigger,
       })) as unknown as SwitchAccountResult;
       if (res.snapshot) {
-        this.state.setSnapshot(res.snapshot);
+        this.applySnapshot(res.snapshot);
       }
       const wslNote = res.wslSynced ? "（已同步 WSL）" : "";
       if (res.restartWarn) {
@@ -417,10 +477,38 @@ export class AIHubViewModel {
       } else {
         showMoteToast(`已写入 ${PlatformMetaMap[platform].label} 本机凭据：${res.accountLabel}${wslNote}`);
       }
+      return true;
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "切换账号失败");
+      return false;
     } finally {
       this.state.setBusySwitchKey(null);
+    }
+  }
+
+  /**
+   * 检测配额重置倒计时已经归零的账号，在 90s 冷却期内最多静默补刷 2 个，避免长期停留在过期 0%。
+   */
+  public checkResetExpiredAccounts(nowMs: number): void {
+    const snap = this.state.snapshot;
+    if (!snap || this.state.refreshingAll || this.state.busyRefreshKey) return;
+    const targets = collectResetExpiredTargets(snap, nowMs);
+    let dispatched = 0;
+    for (const t of targets) {
+      if (dispatched >= 2) break;
+      const key = `${t.platform}:${t.id}`;
+      const last = this.expiredRefreshCooldown.get(key) ?? 0;
+      if (nowMs - last < 90_000) continue;
+      this.expiredRefreshCooldown.set(key, nowMs);
+      dispatched++;
+      void this.env.backend
+        .call("aihub.refreshAccount", { platform: t.platform, id: t.id, force: true })
+        .then((raw) => {
+          if (raw && typeof raw === "object") {
+            this.applySnapshot(raw as unknown as AIHubSnapshot);
+          }
+        })
+        .catch(() => {});
     }
   }
 
@@ -476,7 +564,7 @@ export class AIHubViewModel {
         tags,
         groupId,
       })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast("账号资料已保存");
       return true;
     } catch (err) {
@@ -492,7 +580,7 @@ export class AIHubViewModel {
         ids.length === 1
           ? ((await this.env.backend.call("aihub.deleteAccount", { platform, id: ids[0]! })) as unknown as AIHubSnapshot)
           : ((await this.env.backend.call("aihub.batchDelete", { platform, ids: [...ids] })) as unknown as AIHubSnapshot);
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       this.state.setDeleteTarget(null);
       this.state.clearSelection();
       showMoteToast(`已移入加密回收站（${ids.length} 个账号，可随时恢复）`);
@@ -506,7 +594,7 @@ export class AIHubViewModel {
     this.state.setBatchBusy(true);
     try {
       const snap = (await this.env.backend.call("aihub.batchRefresh", { platform, ids: [...ids], force: true })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast(`已完成 ${ids.length} 个选中账号配额刷新`);
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "批量刷新存在失败项");
@@ -520,7 +608,7 @@ export class AIHubViewModel {
     this.state.setBatchBusy(true);
     try {
       const snap = (await this.env.backend.call("aihub.batchUpdateTags", { platform, ids: [...ids], mode, tags })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast(`已更新 ${ids.length} 个账号标签`);
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "批量更新标签失败");
@@ -534,7 +622,7 @@ export class AIHubViewModel {
     this.state.setBatchBusy(true);
     try {
       const snap = (await this.env.backend.call("aihub.batchAssignGroup", { platform, ids: [...ids], groupId })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast(groupId ? `已将 ${ids.length} 个账号移入分组` : `已将 ${ids.length} 个账号移出分组`);
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "批量分组失败");
@@ -547,7 +635,7 @@ export class AIHubViewModel {
     try {
       const res = await this.env.backend.call("aihub.upsertGroup", { platform, id, name });
       if (res.snapshot) {
-        this.state.setSnapshot(res.snapshot as unknown as AIHubSnapshot);
+        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
       }
       showMoteToast(id ? "分组已重命名" : `已新建分组「${name}」`);
       return true;
@@ -560,7 +648,7 @@ export class AIHubViewModel {
   public async deleteGroup(id: string): Promise<void> {
     try {
       const snap = (await this.env.backend.call("aihub.deleteGroup", { id })) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
       showMoteToast("已删除分组（账号已保留）");
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "删除分组失败");
@@ -585,5 +673,195 @@ export class AIHubViewModel {
     if (!text) return;
     await this.env.backend.call("host.writeClipboard", { text }).catch(() => {});
     showMoteToast(`已复制${label}`);
+  }
+
+  public async openPath(path: string): Promise<void> {
+    if (!path) return;
+    await this.env.backend.call("host.openPath", { path }).catch(() => {});
+  }
+
+  public async loadFloatingCardStatus(): Promise<void> {
+    try {
+      const st = (await this.env.backend.call("aihub.floatingCardStatus", {})) as unknown as FloatingCardState;
+      if (st && typeof st.visible === "boolean") {
+        this.state.setFloatingCardState(st);
+      }
+    } catch {
+      // ignore in headless/test environments
+    }
+  }
+
+  public async toggleFloatingCard(visible?: boolean): Promise<void> {
+    try {
+      const st = (await this.env.backend.call("aihub.toggleFloatingCard", { visible })) as unknown as FloatingCardState;
+      if (st && typeof st.visible === "boolean") {
+        this.state.setFloatingCardState(st);
+        if (!st.supported) {
+          showMoteToast("当前非原生桌面环境，暂不支持独立置顶悬浮窗");
+        }
+      }
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "切换悬浮额度小窗失败");
+    }
+  }
+
+  public async setFloatingCardOptions(opts: { alwaysOnTop?: boolean; opacity?: number }): Promise<void> {
+    try {
+      const st = (await this.env.backend.call("aihub.setFloatingCardOptions", opts)) as unknown as FloatingCardState;
+      if (st && typeof st.visible === "boolean") {
+        this.state.setFloatingCardState(st);
+      }
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "更新悬浮窗配置失败");
+    }
+  }
+
+  public async upsertInstance(form: ManagedInstanceForm): Promise<ManagedInstance | null> {
+    try {
+      const res = await this.env.backend.call("aihub.upsertInstance", {
+        id: form.id,
+        platform: form.platform,
+        name: form.name,
+        bindAccountId: form.bindAccountId,
+        launchMode: form.launchMode ?? "app",
+        workDir: form.workDir,
+        extraArgs: form.extraArgs,
+      });
+      if (res.snapshot) {
+        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
+      }
+      showMoteToast(form.id ? `实例「${form.name}」已更新` : `已新建多开实例「${form.name}」`);
+      return (res.instance as unknown as ManagedInstance) ?? null;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "保存多开实例失败");
+      return null;
+    }
+  }
+
+  public async deleteInstance(id: string): Promise<boolean> {
+    this.state.setBusyInstanceId(id);
+    try {
+      const snap = (await this.env.backend.call("aihub.deleteInstance", { id })) as unknown as AIHubSnapshot;
+      this.applySnapshot(snap);
+      showMoteToast("已删除多开实例");
+      return true;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "删除多开实例失败");
+      return false;
+    } finally {
+      this.state.setBusyInstanceId(null);
+    }
+  }
+
+  public async startInstance(id: string): Promise<boolean> {
+    this.state.setBusyInstanceId(id);
+    try {
+      const res = await this.env.backend.call("aihub.startInstance", { id });
+      if (res.snapshot) {
+        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
+      }
+      showMoteToast("已启动独立多开实例");
+      return true;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "启动多开实例失败");
+      return false;
+    } finally {
+      this.state.setBusyInstanceId(null);
+    }
+  }
+
+  public async stopInstance(id: string, force = false): Promise<boolean> {
+    this.state.setBusyInstanceId(id);
+    try {
+      const snap = (await this.env.backend.call("aihub.stopInstance", { id, force })) as unknown as AIHubSnapshot;
+      this.applySnapshot(snap);
+      showMoteToast(force ? "已强制结束实例进程树" : "已优雅停止实例");
+      return true;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "停止实例失败");
+      return false;
+    } finally {
+      this.state.setBusyInstanceId(null);
+    }
+  }
+
+  public async stopAllInstances(platform: AIPlatformId, force = false): Promise<void> {
+    this.state.setBatchBusy(true);
+    try {
+      const res = await this.env.backend.call("aihub.stopAllInstances", { platform, force });
+      if (res.snapshot) {
+        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
+      }
+      showMoteToast(`已停止 ${res.stopped ?? 0} 个 ${PlatformMetaMap[platform].label} 实例`);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "全部停止实例失败");
+    } finally {
+      this.state.setBatchBusy(false);
+    }
+  }
+
+  public async upsertWakeupTask(form: WakeupTaskForm): Promise<WakeupTask | null> {
+    try {
+      const res = await this.env.backend.call("aihub.upsertWakeupTask", {
+        id: form.id,
+        platform: form.platform,
+        name: form.name,
+        enabled: form.enabled,
+        mode: form.mode,
+        times: form.times ? [...form.times] : undefined,
+        accountIds: form.accountIds ? [...form.accountIds] : undefined,
+        model: form.model,
+      });
+      if (res.snapshot) {
+        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
+      }
+      showMoteToast(form.id ? `唤醒任务「${form.name}」已更新` : `已新建唤醒任务「${form.name}」`);
+      return (res.task as unknown as WakeupTask) ?? null;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "保存唤醒任务失败");
+      return null;
+    }
+  }
+
+  public async deleteWakeupTask(id: string): Promise<boolean> {
+    this.state.setBusyWakeupId(id);
+    try {
+      const snap = (await this.env.backend.call("aihub.deleteWakeupTask", { id })) as unknown as AIHubSnapshot;
+      this.applySnapshot(snap);
+      showMoteToast("已删除唤醒任务");
+      return true;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "删除唤醒任务失败");
+      return false;
+    } finally {
+      this.state.setBusyWakeupId(null);
+    }
+  }
+
+  public async runWakeupTaskNow(id: string): Promise<WakeupHistoryEntry | null> {
+    this.state.setBusyWakeupId(id);
+    try {
+      const res = await this.env.backend.call("aihub.runWakeupTaskNow", { id });
+      if (res.snapshot) {
+        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
+      }
+      const entry = res.entry as unknown as WakeupHistoryEntry | undefined;
+      showMoteToast(entry?.summary || "唤醒任务执行完成");
+      return entry ?? null;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "立即执行唤醒失败");
+      return null;
+    } finally {
+      this.state.setBusyWakeupId(null);
+    }
+  }
+
+  public async listWakeupHistory(platform = ""): Promise<readonly WakeupHistoryEntry[]> {
+    try {
+      const res = await this.env.backend.call("aihub.listWakeupHistory", { platform });
+      return (res.entries as unknown as WakeupHistoryEntry[]) ?? [];
+    } catch {
+      return [];
+    }
   }
 }

@@ -18,10 +18,34 @@ func configureDetachedCommand(cmd *exec.Cmd) {
 	}
 }
 
-func gracefulStopPlatform(_ context.Context, _ []string, _ time.Duration) error {
+func stopProcessTreePlatform(_ context.Context, _ []string, _ []string, _ time.Duration) error {
+	return nil
+}
+
+func stopProcessTreeByPIDsPlatform(_ context.Context, _ []uint32, _ bool, _ time.Duration) error {
 	return nil
 }
 
 func isAnyImageRunningPlatform(_ []string) bool {
 	return false
+}
+
+func isPIDRunningPlatform(_ uint32) bool {
+	return false
+}
+
+func findPIDsByImageNamesPlatform(_ []string) []uint32 {
+	return nil
+}
+
+func detectStoreAppPlatform(_ []string, _ []string, _ []string) (StoreAppInfo, bool) {
+	return StoreAppInfo{}, false
+}
+
+func launchStoreAppPlatform(_ context.Context, _ string) error {
+	return nil
+}
+
+func launchCommandInTerminalPlatform(_ string, _ string, _ []string) error {
+	return nil
 }

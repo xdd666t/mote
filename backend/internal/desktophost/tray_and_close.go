@@ -34,45 +34,19 @@ func ShouldStartSilently(flagSilent, noWindow, openedAtLogin bool, args []string
 }
 
 type TrayCallbacks struct {
-	OnShowWindow  func()
-	OnCheckUpdate func()
-	OnExitApp     func()
+	OnShowWindow         func()
+	OnToggleFloatingCard func()
+	OnQuickSwitchAccount func(platform, accountID string)
+	OnRefreshPlatform    func(platform string)
+	OnCheckUpdate        func()
+	OnExitApp            func()
 }
 
 func SetupSystemTray(cb TrayCallbacks) (*mygo.Tray, error) {
 	if !foundation.IsDesktopNativeReady() {
 		return nil, nil
 	}
-	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{
-			ID:    "mote_show_window",
-			Label: "打开 Mote 主窗口",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				if cb.OnShowWindow != nil {
-					go cb.OnShowWindow()
-				}
-			},
-		},
-		{
-			ID:    "mote_check_update",
-			Label: "检查更新…",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				if cb.OnCheckUpdate != nil {
-					go cb.OnCheckUpdate()
-				}
-			},
-		},
-		mygo.Separator(),
-		{
-			ID:    "mote_exit_app",
-			Label: "彻底退出 Mote",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				if cb.OnExitApp != nil {
-					go cb.OnExitApp()
-				}
-			},
-		},
-	})
+	menu := mygo.NewMenu(BuildTrayMenuItems(nil, cb))
 
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID:      "mote_tray",

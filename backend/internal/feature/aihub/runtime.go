@@ -38,13 +38,20 @@ type Runtime struct {
 	localAppDir  string
 	isolatedHost bool
 	creds        genericCredentialStore
+	procLauncher clientLauncher
 	store        *persistence.Store
 	vault        *persistence.SecretVault
 	logger       *logging.Logger
 	onBroadcast  func(topic string, payload any)
+	onNotify     func(DesktopNotification)
 	httpClient   *http.Client
 	state        persistedHubStateV4
 	accountLocks sync.Map // string(platform:id) -> *sync.Mutex
+
+	// 低额预警与自动切号防抖状态
+	autoGuardMu    sync.Mutex
+	autoAlertLast  map[string]int64
+	autoSwitchLast map[string]int64
 
 	// 可替换外部端点与测试 OAuth 凭据（生产 OAuth 客户端凭据仅由环境变量提供，严禁源码硬编码）
 	codexUsageURL       string
@@ -93,14 +100,16 @@ type Runtime struct {
 	previewMu      sync.Mutex
 	importPreviews map[string]*pendingImportBundle
 
-	// 后台定时自动刷新 / 自动签到 / 自动备份生命周期
-	bgCtx       context.Context
-	bgCancel    context.CancelFunc
-	bgWG        sync.WaitGroup
-	schedWake   chan struct{}
-	checkinWake chan struct{}
-	backupWake  chan struct{}
-	closeOnce   sync.Once
+	// 后台定时自动刷新 / 自动签到 / 自动备份 / 定时唤醒生命周期
+	bgCtx           context.Context
+	bgCancel        context.CancelFunc
+	bgWG            sync.WaitGroup
+	schedWake       chan struct{}
+	activeSchedWake chan struct{}
+	checkinWake     chan struct{}
+	backupWake      chan struct{}
+	wakeupWake      chan struct{}
+	closeOnce       sync.Once
 }
 
 func NewRuntime(
@@ -159,17 +168,24 @@ func newRuntimeInternal(
 			creds = osCredentialStore{}
 		}
 	}
+	var defaultLauncher clientLauncher = osClientLauncher{}
+	if isolatedHost {
+		defaultLauncher = noopClientLauncher{}
+	}
 	r := &Runtime{
-		paths:        paths,
-		homeDir:      homeDir,
-		appDataDir:   appData,
-		localAppDir:  localApp,
-		isolatedHost: isolatedHost,
-		creds:        creds,
-		store:        store,
-		vault:        vault,
-		logger:       logger,
-		onBroadcast:  onBroadcast,
+		paths:               paths,
+		homeDir:             homeDir,
+		appDataDir:          appData,
+		localAppDir:         localApp,
+		isolatedHost:        isolatedHost,
+		creds:               creds,
+		procLauncher:        defaultLauncher,
+		store:               store,
+		vault:               vault,
+		logger:              logger,
+		onBroadcast:         onBroadcast,
+		autoAlertLast:       make(map[string]int64),
+		autoSwitchLast:      make(map[string]int64),
 		httpClient: &http.Client{
 			Timeout: 25 * time.Second,
 		},
@@ -186,14 +202,18 @@ func newRuntimeInternal(
 		bgCtx:               bgCtx,
 		bgCancel:            bgCancel,
 		schedWake:           make(chan struct{}, 1),
+		activeSchedWake:     make(chan struct{}, 1),
 		checkinWake:         make(chan struct{}, 1),
 		backupWake:          make(chan struct{}, 1),
+		wakeupWake:          make(chan struct{}, 1),
 		state:               defaultStateV4(),
 	}
 	r.loadOrMigrateState()
 	r.startScheduler()
+	r.startActiveAccountScheduler()
 	r.startWorkBuddyAutoCheckinLoop()
 	r.startAutoBackupLoop()
+	r.startWakeupLoop()
 	return r
 }
 
@@ -206,6 +226,32 @@ func (r *Runtime) credStore() genericCredentialStore {
 		return r.creds
 	}
 	return osCredentialStore{}
+}
+
+func (r *Runtime) launcher() clientLauncher {
+	if r.procLauncher != nil {
+		return r.procLauncher
+	}
+	if r.isolatedHost {
+		return noopClientLauncher{}
+	}
+	return osClientLauncher{}
+}
+
+// SetNotificationHandler 注册宿主桌面原生通知回调（由 desktophost 通过 mygo.NewNotification 实现）。
+func (r *Runtime) SetNotificationHandler(fn func(DesktopNotification)) {
+	r.mu.Lock()
+	r.onNotify = fn
+	r.mu.Unlock()
+}
+
+func (r *Runtime) notifyDesktop(n DesktopNotification) {
+	r.mu.RLock()
+	fn := r.onNotify
+	r.mu.RUnlock()
+	if fn != nil {
+		go fn(n)
+	}
 }
 
 func (r *Runtime) readWinCred(target string) ([]byte, bool, error) {
@@ -339,7 +385,17 @@ func (r *Runtime) snapshotInternal(forceReconcile bool) HubSnapshot {
 	wbStored := make([]storedWorkBuddyAccount, len(r.state.WorkBuddyAccounts))
 	copy(wbStored, r.state.WorkBuddyAccounts)
 	recycledCount := len(r.state.RecycledAccounts)
+	instances := make([]ManagedInstance, len(r.state.Instances))
+	copy(instances, r.state.Instances)
+	wakeupTasks := make([]WakeupTask, len(r.state.WakeupTasks))
+	copy(wakeupTasks, r.state.WakeupTasks)
 	r.mu.RUnlock()
+
+	for i := range instances {
+		if instances[i].LastPID > 0 {
+			instances[i].Running = r.launcher().IsPIDRunning(instances[i].LastPID)
+		}
+	}
 
 	codexPublic := make([]CodexAccountRecord, len(codexStored))
 	for i, s := range codexStored {
@@ -374,6 +430,8 @@ func (r *Runtime) snapshotInternal(forceReconcile bool) HubSnapshot {
 		CodexAccounts:       codexPublic,
 		AntigravityAccounts: agPublic,
 		WorkBuddyAccounts:   wbPublic,
+		Instances:           instances,
+		WakeupTasks:         wakeupTasks,
 		OAuthSession:        oauthCopy,
 	}
 }
