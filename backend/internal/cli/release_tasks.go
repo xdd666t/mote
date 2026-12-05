@@ -1,0 +1,334 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// PublishReleaseOptions 定义公开仓库 GitHub Release 一键发布参数。
+type PublishReleaseOptions struct {
+	Version           string
+	Tag               string
+	ReleaseName       string
+	RepoOwner         string
+	RepoName          string
+	Token             string
+	InstallerPath     string
+	Notes             string
+	ForceUpdate       bool
+	Draft             bool
+	Prerelease        bool
+	OverwriteExisting bool
+	DryRun            bool
+	BumpVersion       bool
+	Rebuild           bool
+	SkipTests         bool
+}
+
+type moteReleaseMetadata struct {
+	Version        string            `json:"version"`
+	ForceUpdate    bool              `json:"forceUpdate"`
+	Sha256         map[string]string `json:"sha256"`
+	InstallerAsset string            `json:"installerAsset,omitempty"`
+}
+
+// ReleaseAssetMeta 描述发布资产文件名与 64 位小写 SHA-256 摘要。
+type ReleaseAssetMeta struct {
+	Name   string
+	SHA256 string
+}
+
+// resolveGitHubPublishToken 仅用于开发者本机发布上传 GitHub Releases 时的写权限认证；
+// 绝不打包进入客户端产物（Mote.exe 运行期零 GitHub Token）。
+func resolveGitHubPublishToken(repoRoot string, explicit string) string {
+	if strings.TrimSpace(explicit) != "" {
+		return strings.TrimSpace(explicit)
+	}
+	for _, envKey := range []string{"GITHUB_TOKEN", "GH_TOKEN", "MOTE_GITHUB_TOKEN"} {
+		if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
+			return v
+		}
+	}
+	if props, err := ReadPropertiesFile(filepath.Join(repoRoot, "local.properties")); err == nil {
+		for _, k := range []string{"github.token", "GITHUB_TOKEN", "gh.token", "mote.github.token"} {
+			if v := strings.TrimSpace(props[k]); v != "" {
+				return v
+			}
+		}
+	}
+	if ghRes, err := RunCapture(repoRoot, nil, "gh", "auth", "token", "--hostname", "github.com"); err == nil && ghRes.ExitCode == 0 {
+		if tok := strings.TrimSpace(ghRes.Stdout); tok != "" {
+			return tok
+		}
+	}
+	if tok := resolveGitCredentialToken(repoRoot); tok != "" {
+		return tok
+	}
+	return ""
+}
+
+func resolveGitCredentialToken(repoRoot string) string {
+	cmd := exec.Command("git", "credential", "fill")
+	if repoRoot != "" {
+		cmd.Dir = repoRoot
+	}
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
+	cmd.Stdin = strings.NewReader("protocol=https\nhost=github.com\n\n")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(line, "password=") {
+			if tok := strings.TrimSpace(strings.TrimPrefix(line, "password=")); tok != "" {
+				return tok
+			}
+		}
+	}
+	return ""
+}
+
+func extractChangelogNotesForVersion(repoRoot string, version string) string {
+	target, err := ParseSemVer(version)
+	if err != nil {
+		return "- 常规体验优化与问题修复"
+	}
+	rawBytes, err := os.ReadFile(filepath.Join(repoRoot, "CHANGELOG.md"))
+	if err == nil {
+		_, sections := SplitChangelogSections(string(rawBytes))
+		for _, sec := range sections {
+			if sec.Version.Compare(target) == 0 {
+				lines := strings.Split(sec.RawText, "\n")
+				if len(lines) > 1 {
+					body := strings.TrimSpace(strings.Join(lines[1:], "\n"))
+					if body != "" {
+						return body
+					}
+				}
+			}
+		}
+	}
+	return "- 常规体验优化与问题修复"
+}
+
+func buildReleaseBody(version string, notes string, assets []ReleaseAssetMeta, forceUpdate bool) (string, error) {
+	if len(assets) == 0 {
+		return "", fmt.Errorf("release assets 不能为空")
+	}
+	shaMap := make(map[string]string, len(assets))
+	installerAsset := ""
+	for _, a := range assets {
+		name := strings.TrimSpace(a.Name)
+		h := strings.ToLower(strings.TrimSpace(a.SHA256))
+		if name == "" || h == "" {
+			continue
+		}
+		shaMap[name] = h
+		if strings.HasSuffix(strings.ToLower(name), ".exe") && installerAsset == "" {
+			installerAsset = name
+		}
+	}
+	if installerAsset == "" {
+		return "", fmt.Errorf("release assets 缺少有效的 Windows .exe 安装包或 SHA-256 摘要")
+	}
+	meta := moteReleaseMetadata{
+		Version:        version,
+		ForceUpdate:    forceUpdate,
+		Sha256:         shaMap,
+		InstallerAsset: installerAsset,
+	}
+	metaJSON, err := json.Marshal(meta)
+	if err != nil {
+		return "", fmt.Errorf("编码 release 元数据失败: %w", err)
+	}
+	var sb strings.Builder
+	sb.WriteString("### 更新内容\n")
+	sb.WriteString(strings.TrimSpace(notes))
+	sb.WriteString("\n\n### 更新策略\n")
+	sb.WriteString(fmt.Sprintf("- `forceUpdate`: `%v`\n", forceUpdate))
+	sb.WriteString("\n### 校验信息\n")
+	sb.WriteString("| 文件 | SHA-256 |\n")
+	sb.WriteString("| :--- | :--- |\n")
+	for _, a := range assets {
+		sb.WriteString(fmt.Sprintf("| `%s` | `%s` |\n", a.Name, strings.ToLower(a.SHA256)))
+	}
+	sb.WriteString("\n")
+	sb.WriteString(fmt.Sprintf("<!-- mote_release: %s -->\n", string(metaJSON)))
+	return sb.String(), nil
+}
+
+// BuildAndPackageRelease 构建 Windows 安装包与 MyGo Ed25519 签名热更新套件并汇总产物摘要。
+func BuildAndPackageRelease(repoRoot string, skipTests bool) int {
+	version, err := ReadVersionName(repoRoot)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[release] %v\n", err)
+		return 1
+	}
+	fmt.Printf("[release] 开始构建发布产物 (v%s)...\n", version)
+	if code := BuildWindowsInstaller(repoRoot, WindowsBuildOptions{SkipTests: skipTests}); code != 0 {
+		return code
+	}
+	installerPath := filepath.Join(repoRoot, "dist", "installer", fmt.Sprintf("Mote-Setup-%s.exe", version))
+	hash, err := Sha256File(installerPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[release] 计算安装包哈希失败: %v\n", err)
+		return 1
+	}
+	notes := extractChangelogNotesForVersion(repoRoot, version)
+	forceUpdate := ReadForceUpdateFlag(repoRoot)
+	updateFiles, bundleErr := buildMygoUpdateBundle(repoRoot, version, notes, forceUpdate)
+	if bundleErr != nil {
+		fmt.Fprintf(os.Stderr, "[release] 生成 MyGo 热更新归档失败: %v\n", bundleErr)
+		return 1
+	}
+	fmt.Printf("[release] 发布产物就绪:\n  - Windows 安装包: %s\n  - SHA-256: %s\n", installerPath, hash)
+	for _, uf := range updateFiles {
+		uh, _ := Sha256File(uf)
+		fmt.Printf("  - MyGo 更新资产: %s (SHA-256=%s)\n", uf, uh)
+	}
+	return 0
+}
+
+// PublishGitHubRelease 一键递增版本/构建安装包与 MyGo 签名更新包并发布到公开 GitHub Releases。
+func PublishGitHubRelease(repoRoot string, opts PublishReleaseOptions) int {
+	if opts.BumpVersion && !opts.DryRun {
+		notes := strings.TrimSpace(opts.Notes)
+		if notes == "" {
+			notes = "- 常规体验优化与问题修复"
+		}
+		if code := RecordChangelogEntry(repoRoot, notes); code != 0 {
+			return code
+		}
+	}
+
+	if code := ValidateChangelogConsistency(repoRoot); code != 0 {
+		return code
+	}
+
+	version := strings.TrimPrefix(strings.TrimSpace(opts.Version), "v")
+	if version == "" || (opts.BumpVersion && !opts.DryRun) {
+		v, err := ReadVersionName(repoRoot)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[publish-release] %v\n", err)
+			return 1
+		}
+		version = v
+	}
+
+	tag := strings.TrimSpace(opts.Tag)
+	if tag == "" || (opts.BumpVersion && !opts.DryRun) {
+		tag = "v" + version
+	}
+	releaseName := strings.TrimSpace(opts.ReleaseName)
+	if releaseName == "" || (opts.BumpVersion && !opts.DryRun) {
+		releaseName = "Mote " + tag
+	}
+	owner := strings.TrimSpace(opts.RepoOwner)
+	repo := strings.TrimSpace(opts.RepoName)
+	if owner == "" || repo == "" {
+		if _, gh, err := mygoUpdateConfig(repoRoot); err == nil {
+			if parts := strings.SplitN(gh, "/", 2); len(parts) == 2 {
+				if owner == "" {
+					owner = parts[0]
+				}
+				if repo == "" {
+					repo = parts[1]
+				}
+			}
+		}
+	}
+	if owner == "" {
+		owner = "xdd666t"
+	}
+	if repo == "" {
+		repo = "mote"
+	}
+
+	installerPath := strings.TrimSpace(opts.InstallerPath)
+	if installerPath == "" || (opts.BumpVersion && !opts.DryRun) {
+		installerPath = filepath.Join(repoRoot, "dist", "installer", fmt.Sprintf("Mote-Setup-%s.exe", version))
+	}
+	if opts.Rebuild || !fileExists(installerPath) {
+		fmt.Printf("[publish-release] 自动构建 Windows 安装包 (v%s)...\n", version)
+		if code := BuildWindowsInstaller(repoRoot, WindowsBuildOptions{SkipTests: opts.SkipTests}); code != 0 {
+			return code
+		}
+	}
+	if !fileExists(installerPath) {
+		fmt.Fprintf(os.Stderr, "[publish-release] 缺少安装包文件: %s\n", installerPath)
+		return 1
+	}
+
+	effectiveForceUpdate := opts.ForceUpdate || ReadForceUpdateFlag(repoRoot)
+	notes := strings.TrimSpace(opts.Notes)
+	if notes == "" {
+		notes = extractChangelogNotesForVersion(repoRoot, version)
+	}
+
+	updateFiles, bundleErr := buildMygoUpdateBundle(repoRoot, version, notes, effectiveForceUpdate)
+	if bundleErr != nil {
+		fmt.Fprintf(os.Stderr, "[publish-release] %v\n", bundleErr)
+		return 1
+	}
+
+	assetsToUpload := append([]string{installerPath}, updateFiles...)
+	assetsMeta := make([]ReleaseAssetMeta, 0, len(assetsToUpload))
+	for _, p := range assetsToUpload {
+		h, hErr := Sha256File(p)
+		if hErr != nil {
+			fmt.Fprintf(os.Stderr, "[publish-release] 计算资产 %s SHA-256 失败: %v\n", filepath.Base(p), hErr)
+			return 1
+		}
+		assetsMeta = append(assetsMeta, ReleaseAssetMeta{
+			Name:   filepath.Base(p),
+			SHA256: h,
+		})
+	}
+
+	body, err := buildReleaseBody(version, notes, assetsMeta, effectiveForceUpdate)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[publish-release] %v\n", err)
+		return 1
+	}
+
+	if opts.DryRun {
+		fmt.Printf("[publish-release] Dry-Run 预演（未修改线上 GitHub Release）:\n  Repo: %s/%s\n  Tag: %s\n  Title: %s\n  ForceUpdate: %v\n  Upload Order:\n",
+			owner, repo, tag, releaseName, effectiveForceUpdate)
+		for i, am := range assetsMeta {
+			fmt.Printf("    %d. %s (SHA-256: %s)\n", i+1, am.Name, am.SHA256)
+		}
+		fmt.Printf("\n%s\n", body)
+		return 0
+	}
+
+	token := resolveGitHubPublishToken(repoRoot, opts.Token)
+	if token == "" {
+		fmt.Fprintln(os.Stderr, "[publish-release] 未检测到发布用 GitHub 写权限凭据，请设置 GITHUB_TOKEN / GH_TOKEN、配置 local.properties (github.token) 或登录 Git Credential Manager")
+		return 1
+	}
+
+	apiClient, uploadClient := newGitHubHTTPClients()
+	relResp, err := upsertGitHubRelease(apiClient, owner, repo, token, tag, releaseName, body, opts.Draft, opts.Prerelease)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[publish-release] 创建或更新 GitHub Release 失败: %v\n", err)
+		return 1
+	}
+
+	// 按安全顺序上传：先传 Setup.exe 与 .tar.gz，最后传 update-windows-amd64.json，确保客户端永远不会读到缺少归档的清单。
+	for _, assetPath := range assetsToUpload {
+		assetName := filepath.Base(assetPath)
+		overwrite := opts.OverwriteExisting || strings.HasPrefix(assetName, "update-") && strings.HasSuffix(assetName, ".json")
+		fmt.Printf("[publish-release] 正在上传资产: %s ...\n", assetName)
+		if err := uploadGitHubReleaseAssetWithRetry(apiClient, uploadClient, owner, repo, relResp.ID, relResp.UploadURL, token, assetPath, overwrite); err != nil {
+			fmt.Fprintf(os.Stderr, "[publish-release] 上传资产 %s 失败: %v\n", assetName, err)
+			return 1
+		}
+	}
+
+	fmt.Printf("[publish-release] 发布成功: %s\n", relResp.HTMLURL)
+	return 0
+}

@@ -8,4 +8,8 @@ export default defineConfig({
   devCommand: "pnpm --dir web dev",
   buildCommand: "pnpm --dir web build",
   frontendDist: "web/dist",
+  updates: {
+    publicKey: "rSB3JocicMPxXRCkFQHBkwEpj/HimjuaxzILOyetyG4=",
+    github: "xdd666t/mote",
+  },
 });

@@ -338,6 +338,7 @@ func buildWindowsVersionInfo(version string, langID uint16) []byte {
 		{"FileDescription", "Mote"},
 		{"FileVersion", version},
 		{"InternalName", "Mote.exe"},
+		{"LegalCopyright", "Copyright (c) 2026 xdd666t. MIT License."},
 		{"OriginalFilename", "Mote.exe"},
 		{"ProductName", "Mote"},
 		{"ProductVersion", version},

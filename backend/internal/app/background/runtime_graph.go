@@ -23,6 +23,7 @@ import (
 	"mote/backend/internal/feature/media"
 	"mote/backend/internal/feature/settings"
 	"mote/backend/internal/feature/sysgeek"
+	"mote/backend/internal/feature/updater"
 	"mote/backend/internal/feature/vision"
 )
 
@@ -40,9 +41,10 @@ type Config struct {
 	ListenAddr     string
 	SessionToken   string
 	RequireToken   bool
-	StaticFS       fs.FS
-	WindowHost     WindowHost
-	OnRequestQuit  func()
+	StaticFS              fs.FS
+	WindowHost            WindowHost
+	DesktopUpdateProvider updater.DesktopUpdateProvider
+	OnRequestQuit         func()
 }
 
 // RuntimeGraph 是 Mote 后端唯一组合根，持有全部核心原语与五大工坊无头运行时。
@@ -54,6 +56,7 @@ type RuntimeGraph struct {
 	HTTPClient      *netutil.Client
 	JobManager      *jobs.Manager
 	SettingsRuntime *settings.Runtime
+	UpdaterRuntime  *updater.Runtime
 	EngineRuntime   *engines.Runtime
 	AIHubRuntime    *aihub.Runtime
 	VisionRuntime   *vision.Runtime
@@ -109,6 +112,10 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 
 	g.JobManager = jobs.NewManager(store, 3, broadcast)
 	g.SettingsRuntime = settings.NewRuntime(store, paths, broadcast)
+	g.UpdaterRuntime = updater.NewRuntime(foundation.AppVersion(), store, logger, broadcast)
+	if cfg.DesktopUpdateProvider != nil {
+		g.UpdaterRuntime.SetDesktopUpdateProvider(cfg.DesktopUpdateProvider)
+	}
 	g.EngineRuntime = engines.NewRuntime(
 		paths,
 		store,
@@ -127,6 +134,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	g.SysGeekRuntime.SetBinaryResolver(g.EngineRuntime.ResolveBinary)
 
 	g.registerCoreRPC()
+	g.registerUpdaterRPC()
 	g.registerWorkshopRPC()
 	g.registerVisionHTTP()
 
@@ -161,6 +169,7 @@ func (g *RuntimeGraph) ReattachWebWindow() error {
 		return err
 	}
 	g.RPCServer.Broadcast("host.windowState", g.WindowStatus())
+	g.RPCServer.Broadcast("host.appForeground", map[string]any{"reason": "window_reattach"})
 	return nil
 }
 
@@ -206,6 +215,11 @@ func (g *RuntimeGraph) Shutdown(ctx context.Context) error {
 		}
 		if g.AIHubRuntime != nil {
 			g.AIHubRuntime.Shutdown(ctx)
+		}
+		if g.UpdaterRuntime != nil {
+			if err := g.UpdaterRuntime.Shutdown(ctx); err != nil && firstErr == nil {
+				firstErr = err
+			}
 		}
 		if g.SysGeekRuntime != nil {
 			_ = g.SysGeekRuntime.Shutdown(ctx)

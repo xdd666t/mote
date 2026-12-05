@@ -1,0 +1,250 @@
+package cli
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	mygoUpdateTarget   = "windows-amd64"
+	mygoUpdateKeyEnv   = "MYGO_UPDATER_PRIVATE_KEY"
+	mygoUpdateKeyFile  = "config/update-keys/mygo-update.key"
+	mygoUpdatePubFile  = "config/update-keys/mygo-update.pub"
+	mygoPackagePrefix  = "github.com/egoist/mygo."
+	mygoUpdateEntryExe = "Mote.exe"
+	defaultGitHubSlug  = "xdd666t/mote"
+)
+
+var (
+	mygoUpdatePublicKeyRegex = regexp.MustCompile(`publicKey:\s*"([^"]+)"`)
+	mygoUpdateGitHubRegex    = regexp.MustCompile(`github:\s*"([^"]+)"`)
+	mygoUpdatesBlockRegex    = regexp.MustCompile(`(?s)updates:\s*\{[^}]*\}`)
+)
+
+// GenerateMygoUpdateKeypair 生成 Ed25519 更新签名密钥对：私钥写本机 gitignored 目录，公钥自动写入 mygo.config.ts。
+func GenerateMygoUpdateKeypair(repoRoot string, force bool) int {
+	privPath := filepath.Join(repoRoot, filepath.FromSlash(mygoUpdateKeyFile))
+	pubPath := filepath.Join(repoRoot, filepath.FromSlash(mygoUpdatePubFile))
+	if !force && fileExists(privPath) {
+		fmt.Fprintf(os.Stderr, "[release keygen] 已存在签名私钥: %s（若确需重签请追加 --force，注意更换密钥会导致旧版客户端无法自动升级）\n", privPath)
+		return 1
+	}
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[release keygen] 生成 Ed25519 密钥对失败: %v\n", err)
+		return 1
+	}
+	if err := os.MkdirAll(filepath.Dir(privPath), 0o700); err != nil {
+		fmt.Fprintf(os.Stderr, "[release keygen] 创建密钥目录失败: %v\n", err)
+		return 1
+	}
+	privText := base64.StdEncoding.EncodeToString(priv)
+	pubText := base64.StdEncoding.EncodeToString(pub)
+	if err := os.WriteFile(privPath, []byte(privText+"\n"), 0o600); err != nil {
+		fmt.Fprintf(os.Stderr, "[release keygen] 写入私钥失败: %v\n", err)
+		return 1
+	}
+	if err := os.WriteFile(pubPath, []byte(pubText+"\n"), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "[release keygen] 写入公钥失败: %v\n", err)
+		return 1
+	}
+	if err := writeMygoConfigUpdates(repoRoot, pubText, defaultGitHubSlug); err != nil {
+		fmt.Fprintf(os.Stderr, "[release keygen] 回写 mygo.config.ts 失败: %v\n", err)
+		return 1
+	}
+	fmt.Printf("[release keygen] 已生成 MyGo 更新签名密钥对并同步 mygo.config.ts:\n  - 公钥 (已写入 mygo.config.ts): %s\n  - 私钥 (已 gitignore，请妥善离线备份): %s\n", pubText, privPath)
+	return 0
+}
+
+func writeMygoConfigUpdates(repoRoot, publicKey, githubSlug string) error {
+	cfgPath := filepath.Join(repoRoot, "mygo.config.ts")
+	rawBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return err
+	}
+	content := string(rawBytes)
+	updatesBlock := fmt.Sprintf("updates: {\n    publicKey: %q,\n    github: %q,\n  }", publicKey, githubSlug)
+	if mygoUpdatesBlockRegex.MatchString(content) {
+		content = mygoUpdatesBlockRegex.ReplaceAllString(content, updatesBlock)
+	} else {
+		idx := strings.LastIndex(content, "});")
+		if idx < 0 {
+			return fmt.Errorf("mygo.config.ts 缺少 defineConfig 结束标记")
+		}
+		prefix := strings.TrimRight(content[:idx], " \t\r\n")
+		if !strings.HasSuffix(prefix, ",") {
+			prefix += ","
+		}
+		content = prefix + "\n  " + updatesBlock + ",\n});\n"
+	}
+	return os.WriteFile(cfgPath, []byte(content), 0o644)
+}
+
+// mygoUpdateConfig 读取 mygo.config.ts 中 updates.publicKey 与 updates.github，作为 MyGo 更新套件的唯一配置源。
+func mygoUpdateConfig(repoRoot string) (publicKey string, github string, err error) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "mygo.config.ts"))
+	if err != nil {
+		return "", "", fmt.Errorf("读取 mygo.config.ts 失败: %w", err)
+	}
+	pk := mygoUpdatePublicKeyRegex.FindStringSubmatch(string(raw))
+	gh := mygoUpdateGitHubRegex.FindStringSubmatch(string(raw))
+	if len(pk) != 2 || len(gh) != 2 {
+		return "", "", fmt.Errorf("mygo.config.ts 缺少 updates.publicKey 或 updates.github，请先运行 `mote-cli release keygen`")
+	}
+	return strings.TrimSpace(pk[1]), strings.TrimSpace(gh[1]), nil
+}
+
+// mygoUpdateLdflags 返回与 `mygo build` 同款的链接参数：标记生产模式并编译公开更新清单地址与公钥，使 mygo.Updater.Enabled() 为真。
+func mygoUpdateLdflags(repoRoot string) string {
+	pub, gh, err := mygoUpdateConfig(repoRoot)
+	if err != nil {
+		return ""
+	}
+	feed := fmt.Sprintf("https://github.com/%s/releases/latest/download/update-%s.json", gh, mygoUpdateTarget)
+	return fmt.Sprintf(" -X %sproduction=1 -X %spackageUpdateFeed=%s -X %spackageUpdateKey=%s", mygoPackagePrefix, mygoPackagePrefix, feed, mygoPackagePrefix, pub)
+}
+
+func loadMygoUpdateSigningKey(repoRoot, publicKey string) (ed25519.PrivateKey, error) {
+	text := strings.TrimSpace(os.Getenv(mygoUpdateKeyEnv))
+	if text == "" {
+		candidates := []string{
+			filepath.Join(repoRoot, filepath.FromSlash(mygoUpdateKeyFile)),
+		}
+		if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+			candidates = append(candidates, filepath.Join(cfgDir, "mygo", "update-keys", "mygo-update.key"))
+		}
+		for _, p := range candidates {
+			if raw, err := os.ReadFile(p); err == nil && strings.TrimSpace(string(raw)) != "" {
+				text = strings.TrimSpace(string(raw))
+				break
+			}
+		}
+	}
+	if text == "" {
+		return nil, fmt.Errorf("缺少更新签名私钥：请设置 %s 或运行 `mote-cli release keygen` 生成 %s", mygoUpdateKeyEnv, mygoUpdateKeyFile)
+	}
+	b, err := base64.StdEncoding.DecodeString(text)
+	if err != nil || len(b) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("更新签名私钥格式无效")
+	}
+	key := ed25519.PrivateKey(b)
+	if base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)) != publicKey {
+		return nil, fmt.Errorf("更新签名私钥与 mygo.config.ts 的 updates.publicKey 不匹配")
+	}
+	return key, nil
+}
+
+// buildMygoUpdateBundle 按 MyGo 更新格式将 dist/windows 打成已签名 tar.gz 并写出 update-windows-amd64.json，
+// 返回切片按安全上传顺序排列：[archivePath, manifestPath]（清单始终排在最后上传）。
+func buildMygoUpdateBundle(repoRoot, version, notes string, forceUpdate bool) ([]string, error) {
+	pub, gh, err := mygoUpdateConfig(repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	key, err := loadMygoUpdateSigningKey(repoRoot, pub)
+	if err != nil {
+		return nil, err
+	}
+	appDir := filepath.Join(repoRoot, "dist", "windows")
+	if !fileExists(filepath.Join(appDir, mygoUpdateEntryExe)) {
+		return nil, fmt.Errorf("缺少 %s，请先构建 Windows 桌面端", filepath.Join(appDir, mygoUpdateEntryExe))
+	}
+	outDir := filepath.Join(repoRoot, "dist", "update")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return nil, err
+	}
+	archiveName := fmt.Sprintf("Mote-%s-%s.tar.gz", version, mygoUpdateTarget)
+	manifestName := fmt.Sprintf("update-%s.json", mygoUpdateTarget)
+	archivePath := filepath.Join(outDir, archiveName)
+	size, digest, err := writeTarGz(archivePath, appDir)
+	if err != nil {
+		return nil, fmt.Errorf("生成更新归档失败: %w", err)
+	}
+	manifest := map[string]any{
+		"version":     version,
+		"notes":       strings.TrimSpace(notes),
+		"date":        time.Now().UTC().Format(time.RFC3339),
+		"url":         fmt.Sprintf("https://github.com/%s/releases/download/v%s/%s", gh, version, archiveName),
+		"size":        size,
+		"signature":   base64.StdEncoding.EncodeToString(ed25519.Sign(key, digest)),
+		"forceUpdate": forceUpdate,
+	}
+	data, _ := json.MarshalIndent(manifest, "", "  ")
+	manifestPath := filepath.Join(outDir, manifestName)
+	if err := os.WriteFile(manifestPath, append(data, '\n'), 0o644); err != nil {
+		return nil, err
+	}
+	return []string{archivePath, manifestPath}, nil
+}
+
+// writeTarGz 将 dir 下的全部文件按相对路径写入 gzip 压缩的 tar，返回归档大小与 SHA-256 摘要。
+func writeTarGz(archivePath, dir string) (int64, []byte, error) {
+	f, err := os.Create(archivePath)
+	if err != nil {
+		return 0, nil, err
+	}
+	sum := sha256.New()
+	gz, _ := gzip.NewWriterLevel(io.MultiWriter(f, sum), gzip.BestCompression)
+	tw := tar.NewWriter(gz)
+	walkErr := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == dir {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		hdr, err := tar.FileInfoHeader(info, "")
+		if err != nil {
+			return err
+		}
+		hdr.Name = filepath.ToSlash(rel)
+		if d.IsDir() {
+			hdr.Name += "/"
+		}
+		hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname = 0, 0, "", ""
+		if err := tw.WriteHeader(hdr); err != nil || !info.Mode().IsRegular() {
+			return err
+		}
+		src, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(tw, src)
+		closeErr := src.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
+	})
+	if err := firstError(walkErr, tw.Close(), gz.Close(), f.Close()); err != nil {
+		return 0, nil, err
+	}
+	st, err := os.Stat(archivePath)
+	if err != nil {
+		return 0, nil, err
+	}
+	return st.Size(), sum.Sum(nil), nil
+}
+
+func firstError(errs ...error) error {
+	for _, e := range errs {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
