@@ -9,8 +9,9 @@ export const DefaultOperationTraceValues = {
   "settings.font_size": "14",
   "settings.ui_scale": "100",
   "settings.close_to_tray": "true",
-  "aihub.active_tab": "quota",
-  "aihub.selected_cli": "claude",
+  "aihub.active_platform": "all",
+  "aihub.view_mode": "grid",
+  "aihub.sort_by": "manual",
   "engines.active_category": "all",
   "doc.active_tool": "pdf-pages",
 } as const;
@@ -26,8 +27,9 @@ export const OperationTraceKeys = {
   settingsFontSize: "settings.font_size",
   settingsUIScale: "settings.ui_scale",
   settingsCloseToTray: "settings.close_to_tray",
-  aihubActiveTab: "aihub.active_tab",
-  aihubSelectedCLI: "aihub.selected_cli",
+  aihubActivePlatform: "aihub.active_platform",
+  aihubViewMode: "aihub.view_mode",
+  aihubSortBy: "aihub.sort_by",
   enginesActiveCategory: "engines.active_category",
   docActiveTool: "doc.active_tool",
 } as const satisfies Record<string, OperationTraceKey>;

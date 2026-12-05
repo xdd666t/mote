@@ -35,11 +35,11 @@ export const MoteRoutes: readonly RouteMeta[] = [
   },
   {
     id: MainRouteIds.aihub,
-    label: "AI 额度与切换",
+    label: "AI 额度与切号",
     shortLabel: "AI 额度",
-    description: "5h/周窗口实时余量看板、余额探针与 Claude/Codex/Gemini 配置一键秒切",
+    description: "Codex、Antigravity 与 WorkBuddy（国内版）真实配额看板、积分签到与本机一键切号",
     phaseStatus: "live",
-    keywords: ["ai", "quota", "claude", "codex", "gemini", "antigravity", "mcp", "额度", "切号", "配置"],
+    keywords: ["ai", "quota", "codex", "antigravity", "workbuddy", "oauth", "额度", "切号", "签到", "积分"],
   },
   {
     id: MainRouteIds.vision,

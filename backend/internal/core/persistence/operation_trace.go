@@ -11,8 +11,9 @@ var DefaultOperationTraceValues = map[string]string{
 	"settings.font_size":       "14",
 	"settings.ui_scale":        "100",
 	"settings.close_to_tray":   "true",
-	"aihub.active_tab":         "quota",
-	"aihub.selected_cli":       "claude",
+	"aihub.active_platform":    "all",
+	"aihub.view_mode":          "grid",
+	"aihub.sort_by":            "manual",
 	"engines.active_category":  "all",
 	"doc.active_tool":          "pdf-pages",
 }
