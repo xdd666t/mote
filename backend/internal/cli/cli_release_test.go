@@ -178,3 +178,27 @@ func TestBuildReleaseBodyContainsMetadataAndTable(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildStopProcessesInRootScriptScopesToTargetDir(t *testing.T) {
+	targetDir := filepath.Join(t.TempDir(), "dist", "windows")
+	script := buildStopProcessesInRootScript(targetDir)
+	if strings.Contains(script, "Mote.exe") && strings.Contains(script, "-or") {
+		t.Fatalf("script must not unconditionally kill all Mote.exe processes: %s", script)
+	}
+	if !strings.Contains(script, `.TrimEnd('\', '/') + '\'`) {
+		t.Fatalf("script must enforce trailing directory separator to avoid sibling-dir prefix match: %s", script)
+	}
+	if !strings.Contains(script, "$_.ExecutablePath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)") {
+		t.Fatalf("script must filter strictly by ExecutablePath prefix: %s", script)
+	}
+
+	quotedDir := filepath.Join(t.TempDir(), "user's build", "windows")
+	quotedScript := buildStopProcessesInRootScript(quotedDir)
+	if !strings.Contains(quotedScript, "user''s build") {
+		t.Fatalf("script must escape single quotes in target path: %s", quotedScript)
+	}
+
+	if code := StopMoteProcesses(t.TempDir()); code != 0 {
+		t.Fatalf("StopMoteProcesses on empty temp dir returned %d, want 0", code)
+	}
+}
