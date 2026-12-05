@@ -418,11 +418,6 @@ export const ShellPage: React.FC<{
                   label="引擎中心"
                   active={state.activeRoute === MainRouteIds.engines}
                   compact={compactSidebar}
-                  dotColor={
-                    state.enginesSnapshot && state.enginesSnapshot.readyCount > 0
-                      ? "var(--mote-success)"
-                      : undefined
-                  }
                   testId="nav-engines"
                   onClick={() => vm.navigate(MainRouteIds.engines)}
                   icon={NavIcons.engines}
