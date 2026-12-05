@@ -2,7 +2,7 @@ import React from "react";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { CalendarCheck2, Check, ChevronDown, Copy, Download, Edit3, GripVertical, Info, Loader2, Play, RefreshCw, Trash2 } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, Edit3, GripVertical, Loader2, Play, RefreshCw } from "lucide-react";
 import {
   formatCentsUSD,
   formatQoderChannelLabel,
@@ -26,6 +26,7 @@ import {
   quotaTone,
 } from "./platformMeta";
 import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
+import { AccountOverflowMenu } from "./cards/AccountCardFooter";
 import { AntigravityCliActionButton } from "./cards/AntigravityCliActionButton";
 import { resolveAntigravityAlertAction, type AntigravityAlertAction } from "./cards/antigravityErrorAction";
 
@@ -408,7 +409,7 @@ export const CompactAccountTable: React.FC<{
                     </div>
                   )}
                 </td>
-                <td className="px-4 py-2.5">
+                <td className="px-4 py-2.5" onPointerDown={(e) => e.stopPropagation()}>
                   <div className="flex items-center justify-end gap-1">
                     <MoteButton
                       size="sm"
@@ -449,31 +450,6 @@ export const CompactAccountTable: React.FC<{
                         <Download size={13} />
                       </MoteIconButton>
                     )}
-                    <MoteIconButton size="sm" title="查看详情" aria-label="查看详情" onClick={() => onOpenDetail(row.platform, row.id)}>
-                      <Info size={13} />
-                    </MoteIconButton>
-                    {onEdit && (
-                      <MoteIconButton size="sm" title="编辑资料" aria-label="编辑资料" onClick={() => onEdit(row.platform, row.id)}>
-                        <Edit3 size={13} />
-                      </MoteIconButton>
-                    )}
-                    {row.canCheckin && (
-                      <MoteIconButton
-                        size="sm"
-                        title={row.checkedInToday ? "今日已签到" : "执行每日签到"}
-                        aria-label="每日签到"
-                        disabled={checkingIn}
-                        onClick={() => {
-                          if (onCheckinPlatform && (row.platform === "workbuddy" || row.platform === "trae" || row.platform === "qoder")) {
-                            onCheckinPlatform(row.platform, row.id);
-                          } else if (row.platform === "workbuddy") {
-                            onCheckin(row.id);
-                          }
-                        }}
-                      >
-                        <CalendarCheck2 size={13} />
-                      </MoteIconButton>
-                    )}
                     {row.canRefresh && (
                       <MoteIconButton
                         size="sm"
@@ -485,15 +461,36 @@ export const CompactAccountTable: React.FC<{
                         <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
                       </MoteIconButton>
                     )}
-                    <MoteIconButton
-                      size="sm"
-                      variant="danger"
-                      title="移入回收站"
-                      aria-label="移入回收站"
-                      onClick={() => onDelete(row.platform, row.id, row.title)}
-                    >
-                      <Trash2 size={13} />
-                    </MoteIconButton>
+                    {onEdit && (
+                      <MoteIconButton
+                        size="sm"
+                        title="编辑备注与标签"
+                        aria-label="编辑备注与标签"
+                        onClick={() => onEdit(row.platform, row.id)}
+                      >
+                        <Edit3 size={13} />
+                      </MoteIconButton>
+                    )}
+                    <AccountOverflowMenu
+                      moreButtonTestId={`table-more-${row.platform}-${row.id}`}
+                      checkin={
+                        row.canCheckin
+                          ? {
+                              checkedInToday: Boolean(row.checkedInToday),
+                              busy: checkingIn,
+                              onClick: () => {
+                                if (onCheckinPlatform && (row.platform === "workbuddy" || row.platform === "trae" || row.platform === "qoder")) {
+                                  onCheckinPlatform(row.platform, row.id);
+                                } else if (row.platform === "workbuddy") {
+                                  onCheckin(row.id);
+                                }
+                              },
+                            }
+                          : undefined
+                      }
+                      onOpenDetail={() => onOpenDetail(row.platform, row.id)}
+                      onDelete={() => onDelete(row.platform, row.id, row.title)}
+                    />
                   </div>
                 </td>
               </SortableTableRow>

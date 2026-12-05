@@ -86,6 +86,7 @@ func main() {
 	wvManager := desktophost.NewWebViewManager(paths.RuntimeDir, *noWindow || *smokeVerify)
 	floatingCardMgr := desktophost.NewFloatingCardManager(*noWindow || *smokeVerify)
 	taskbarMgr := desktophost.NewTaskbarOverlayManager(*noWindow || *smokeVerify)
+	taskbarPopoverMgr := desktophost.NewTaskbarPopoverManager(*noWindow || *smokeVerify)
 	unlockerWinMgr := desktophost.NewUnlockerWindowManager(*noWindow || *smokeVerify)
 	var trayCtrl *desktophost.TrayController
 	staticFS, staticErr := resolveStaticFS(*staticDir)
@@ -104,6 +105,7 @@ func main() {
 		WindowHost:         wvManager,
 		FloatingCardHost:   floatingCardMgr,
 		TaskbarMonitorHost: taskbarMgr,
+		TaskbarPopoverHost: taskbarPopoverMgr,
 		FileUnlockerHost:   unlockerWinMgr,
 		OnTrayUpdated: func(contrib contract.TrayContribution) {
 			if trayCtrl != nil {
@@ -140,6 +142,7 @@ func main() {
 	defer unsubMyGo()
 	wvManager.SetUseEmbeddedFrontend(embeddedReady)
 	floatingCardMgr.SetUseEmbeddedFrontend(embeddedReady)
+	taskbarPopoverMgr.SetUseEmbeddedFrontend(embeddedReady)
 	unlockerWinMgr.SetUseEmbeddedFrontend(embeddedReady)
 	unlockerWinMgr.SetTargetUpdatedCallback(graph.SysToolsRuntime.NotifyUnlockerTarget)
 
@@ -203,6 +206,7 @@ func main() {
 			OnExitApp: func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
+				taskbarPopoverMgr.ClosePopover()
 				taskbarMgr.Close()
 				unlockerWinMgr.CloseUnlocker()
 				floatingCardMgr.CloseFloatingCard()
@@ -214,6 +218,7 @@ func main() {
 		tray, _ = desktophost.SetupSystemTray(trayCallbacks)
 		trayCtrl = desktophost.NewTrayController(tray, trayCallbacks)
 		trayCtrl.ScheduleUpdate(graph.TrayContribution())
+		graph.NotifyDesktopNativeReady()
 		_ = graph.SettingsRuntime.RefreshStartupStatus()
 
 		if launchUnlockerOnly {
@@ -233,6 +238,7 @@ func main() {
 		if tray != nil {
 			tray.Destroy()
 		}
+		taskbarPopoverMgr.ClosePopover()
 		taskbarMgr.Close()
 		unlockerWinMgr.CloseUnlocker()
 		floatingCardMgr.CloseFloatingCard()

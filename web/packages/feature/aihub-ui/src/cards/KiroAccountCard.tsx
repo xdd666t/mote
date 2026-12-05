@@ -2,19 +2,10 @@ import React from "react";
 import {
   AlertTriangle,
   Ban,
-  Check,
-  ChevronDown,
   Clock,
-  Download,
-  Edit3,
-  Info,
-  Loader2,
-  Play,
-  RefreshCw,
-  Trash2,
 } from "lucide-react";
 import type { KiroAccountRecord } from "../types";
-import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
+import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
 import {
   formatCredits,
   formatRemainingDuration,
@@ -22,6 +13,7 @@ import {
   planBadgeTone,
   quotaTone,
 } from "../platformMeta";
+import { AccountCardFooter } from "./AccountCardFooter";
 import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
 
@@ -187,56 +179,30 @@ export const KiroAccountCard: React.FC<KiroAccountCardProps> = ({
         </div>
       )}
 
-      <div
-        className="flex items-center justify-between gap-2 pt-2"
-        style={{ borderTop: "1px solid var(--mote-border)" }}
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-1">
-          <MoteButton
-            size="sm"
-            variant={isActive ? "soft" : "primary"}
-            title={
-              isActive
-                ? restartOnSwitch
-                  ? "当前已是此账号，点击可再次切号并重启 Kiro"
-                  : "当前已是此账号，点击可重新写入凭据"
-                : restartOnSwitch
-                  ? "切到此账号并重启 Kiro"
-                  : "切到此账号"
-            }
-            disabled={isSwitching || account.isBanned}
-            icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
-            onClick={onSwitch}
-          >
-            切号
-          </MoteButton>
-          {onOpenLaunchOptions && (
-            <MoteIconButton size="sm" title="切号与重启选项" aria-label="切号与重启选项" disabled={isSwitching || account.isBanned} onClick={onOpenLaunchOptions}>
-              <ChevronDown size={13} />
-            </MoteIconButton>
-          )}
-        </div>
-        <div className="flex items-center gap-1">
-          {onExport && (
-            <MoteIconButton size="sm" title="导出账号（cockpit-tools / Mote 格式）" aria-label="导出账号" onClick={onExport}>
-              <Download size={13} />
-            </MoteIconButton>
-          )}
-          <MoteIconButton size="sm" title="查看详情" aria-label="查看详情" onClick={onOpenDetail}>
-            <Info size={13} />
-          </MoteIconButton>
-          <MoteIconButton size="sm" title="刷新配额" aria-label="刷新配额" disabled={isRefreshing} onClick={onRefresh}>
-            <RefreshCw size={13} className={isRefreshing ? "animate-spin" : ""} />
-          </MoteIconButton>
-          <MoteIconButton size="sm" title="编辑备注、标签与分组" aria-label="编辑资料" onClick={onEdit}>
-            <Edit3 size={13} />
-          </MoteIconButton>
-          <MoteIconButton size="sm" variant="danger" title="移入回收站" aria-label="移入回收站" onClick={onDelete}>
-            <Trash2 size={13} />
-          </MoteIconButton>
-        </div>
-      </div>
+      <AccountCardFooter
+        isActive={isActive}
+        isSwitching={isSwitching}
+        isRefreshing={isRefreshing}
+        switchTitle={
+          isActive
+            ? restartOnSwitch
+              ? "当前已是此账号，点击可再次切号并重启 Kiro"
+              : "当前已是此账号，点击可重新写入凭据"
+            : restartOnSwitch
+              ? "切到此账号并重启 Kiro"
+              : "切到此账号"
+        }
+        switchDisabled={isSwitching || account.isBanned}
+        onSwitch={onSwitch}
+        onOpenLaunchOptions={onOpenLaunchOptions}
+        exportTestId={`kiro-export-${account.id}`}
+        onExport={onExport}
+        onRefresh={onRefresh}
+        moreButtonTestId={`kiro-more-${account.id}`}
+        onOpenDetail={onOpenDetail}
+        onEdit={onEdit}
+        onDelete={onDelete}
+      />
     </SortableCardShell>
   );
 };

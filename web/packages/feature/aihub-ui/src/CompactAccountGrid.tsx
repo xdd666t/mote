@@ -4,12 +4,10 @@ import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from "@d
 import { CSS } from "@dnd-kit/utilities";
 import {
   AlertTriangle,
-  CalendarCheck2,
   Check,
   ChevronDown,
   Copy,
   Download,
-  Info,
   Loader2,
   Play,
   RefreshCw,
@@ -40,6 +38,7 @@ import {
   quotaTone,
 } from "./platformMeta";
 import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
+import { AccountOverflowMenu } from "./cards/AccountCardFooter";
 import { AntigravityCliActionButton } from "./cards/AntigravityCliActionButton";
 import { resolveAntigravityAlertAction, type AntigravityAlertAction } from "./cards/antigravityErrorAction";
 
@@ -421,7 +420,11 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
             )}
 
             {/* 紧凑底栏操作 */}
-            <div className="flex items-center justify-between gap-1 pt-1" style={{ borderTop: "1px solid var(--mote-border)" }}>
+            <div
+              className="flex items-center justify-between gap-1 pt-1"
+              style={{ borderTop: "1px solid var(--mote-border)" }}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
               <div className="inline-flex items-center">
                 <button
                   type="button"
@@ -464,7 +467,7 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center gap-0.5">
+              <div className="flex shrink-0 items-center gap-0.5">
                 {onExport && (
                   <MoteIconButton
                     size="sm"
@@ -473,23 +476,6 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                     onClick={() => onExport(item.platform, item.id, item.rawIdentity)}
                   >
                     <Download size={12} />
-                  </MoteIconButton>
-                )}
-                {item.canCheckin && (
-                  <MoteIconButton
-                    size="sm"
-                    title={item.checkedInToday ? "今日已签到" : "每日签到"}
-                    aria-label="每日签到"
-                    disabled={checkingIn}
-                    onClick={() => {
-                      if (onCheckinPlatform && (item.platform === "workbuddy" || item.platform === "trae" || item.platform === "qoder")) {
-                        onCheckinPlatform(item.platform, item.id);
-                      } else if (item.platform === "workbuddy") {
-                        onCheckin(item.id);
-                      }
-                    }}
-                  >
-                    <CalendarCheck2 size={12} />
                   </MoteIconButton>
                 )}
                 {item.canRefresh && (
@@ -503,14 +489,25 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                     <RefreshCw size={12} className={refreshing ? "animate-spin" : ""} />
                   </MoteIconButton>
                 )}
-                <MoteIconButton
-                  size="sm"
-                  title="查看详情"
-                  aria-label="查看详情"
-                  onClick={() => onOpenDetail(item.platform, item.id)}
-                >
-                  <Info size={12} />
-                </MoteIconButton>
+                <AccountOverflowMenu
+                  moreButtonTestId={`compact-more-${item.platform}-${item.id}`}
+                  checkin={
+                    item.canCheckin
+                      ? {
+                          checkedInToday: Boolean(item.checkedInToday),
+                          busy: checkingIn,
+                          onClick: () => {
+                            if (onCheckinPlatform && (item.platform === "workbuddy" || item.platform === "trae" || item.platform === "qoder")) {
+                              onCheckinPlatform(item.platform, item.id);
+                            } else if (item.platform === "workbuddy") {
+                              onCheckin(item.id);
+                            }
+                          },
+                        }
+                      : undefined
+                  }
+                  onOpenDetail={() => onOpenDetail(item.platform, item.id)}
+                />
               </div>
             </div>
           </SortableCompactCard>

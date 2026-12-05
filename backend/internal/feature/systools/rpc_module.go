@@ -46,6 +46,7 @@ func Contract() contract.FeatureContract {
 		EventTopics: []contract.EventTopicEntry{
 			{Topic: "systools.metrics", PayloadTS: "Record<string, unknown>"},
 			{Topic: "systools.taskbarState", PayloadTS: "Record<string, unknown>"},
+			{Topic: "systools.taskbarQuota", PayloadTS: "Record<string, unknown>"},
 			{Topic: "systools.unlockerTarget", PayloadTS: "{ targetPath: string }"},
 			{Topic: "systools.navigateTool", PayloadTS: "{ tool: string }"},
 		},

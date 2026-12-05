@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "../types";
 import { CompactAccountGrid } from "../CompactAccountGrid";
 import { CompactAccountTable, buildUnifiedTableRows } from "../CompactAccountTable";
+import { ActiveWorkBuddySummary } from "../DashboardOverviewActiveBodies";
 import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
 import { CodexAccountCard } from "../cards/CodexAccountCard";
 import { WorkBuddyAccountCard } from "../cards/WorkBuddyAccountCard";
@@ -67,10 +68,13 @@ const wbAccount: WorkBuddyAccountRecord = {
 };
 
 describe("AIHub account cards & model list entry", () => {
-  it("hides inline model capsules, places tags under tier badge, and opens model list & export from footer icons", () => {
+  it("hides inline model capsules, places tags under tier badge, exposes export/refresh, and collapses secondary actions into overflow menu", () => {
     const onOpenDetail = vi.fn();
     const onOpenModels = vi.fn();
     const onExport = vi.fn();
+    const onRefresh = vi.fn();
+    const onEdit = vi.fn();
+    const onDelete = vi.fn();
 
     render(
       <AntigravityAccountCard
@@ -88,12 +92,12 @@ describe("AIHub account cards & model list entry", () => {
         onOpenDetail={onOpenDetail}
         onOpenModels={onOpenModels}
         onSwitch={vi.fn()}
-        onRefresh={vi.fn()}
+        onRefresh={onRefresh}
         onReauth={vi.fn()}
         onOpenValidation={vi.fn()}
         onExport={onExport}
-        onEdit={vi.fn()}
-        onDelete={vi.fn()}
+        onEdit={onEdit}
+        onDelete={onDelete}
       />,
     );
 
@@ -109,19 +113,91 @@ describe("AIHub account cards & model list entry", () => {
     expect(within(tags).getByText("#付费")).toBeTruthy();
     expect(within(card).getByText("Antigravity").parentElement?.contains(tags)).toBe(true);
 
-    // 底部导出图标位于模型列表图标左侧，模型列表图标紧邻详情 (i) 图标左侧
+    // 底栏外露：导出 -> 刷新 -> 编辑 -> 更多(···)；详情 / 模型列表 / 删除收进更多菜单
     const exportBtn = within(card).getByTestId("ag-export-ag-1");
-    const modelsBtn = within(card).getByTestId("ag-models-ag-1");
-    const detailBtn = within(card).getByLabelText("查看详情");
-    expect(exportBtn.nextElementSibling).toBe(modelsBtn);
-    expect(modelsBtn.nextElementSibling).toBe(detailBtn);
+    const refreshBtn = within(card).getByLabelText("刷新配额");
+    const editBtn = within(card).getByLabelText("编辑备注与标签");
+    const moreBtn = within(card).getByTestId("ag-more-ag-1");
+    expect(exportBtn.nextElementSibling).toBe(refreshBtn);
+    expect(refreshBtn.nextElementSibling).toBe(editBtn);
+    expect(editBtn.nextElementSibling?.contains(moreBtn)).toBe(true);
+    expect(within(card).queryByTestId("ag-models-ag-1")).toBeNull();
+    expect(within(card).queryByLabelText("查看详情")).toBeNull();
+    expect(within(card).queryByLabelText("移入回收站")).toBeNull();
 
     fireEvent.click(exportBtn);
     expect(onExport).toHaveBeenCalledTimes(1);
-    fireEvent.click(modelsBtn);
+    fireEvent.click(refreshBtn);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    fireEvent.click(editBtn);
+    expect(onEdit).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(moreBtn);
+    expect(screen.queryByRole("menuitem", { name: "编辑备注与标签" })).toBeNull();
+    fireEvent.click(screen.getByTestId("ag-models-ag-1"));
     expect(onOpenModels).toHaveBeenCalledTimes(1);
-    fireEvent.click(detailBtn);
+
+    fireEvent.click(moreBtn);
+    fireEvent.click(screen.getByRole("menuitem", { name: "查看详情" }));
     expect(onOpenDetail).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(moreBtn);
+    fireEvent.click(screen.getByRole("menuitem", { name: "移入回收站" }));
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes streak days from WorkBuddy card and overview, and moves checkin/detail/edit/delete into overflow menu", () => {
+    const onCheckin = vi.fn();
+    const onExport = vi.fn();
+    const wbCheckedIn: WorkBuddyAccountRecord = {
+      ...wbAccount,
+      checkin: { checkedInToday: true, active: true, streakDays: 67 },
+    };
+
+    render(
+      <div>
+        <WorkBuddyAccountCard
+          account={wbCheckedIn}
+          isActive={true}
+          selected={false}
+          isRefreshing={false}
+          isSwitching={false}
+          isCheckingIn={false}
+          privacyMode={false}
+          sortable={false}
+          nowMs={1000}
+          onToggleSelect={vi.fn()}
+          onCopyIdentity={vi.fn()}
+          onOpenDetail={vi.fn()}
+          onSwitch={vi.fn()}
+          onRefresh={vi.fn()}
+          onCheckin={onCheckin}
+          onReauth={vi.fn()}
+          onExport={onExport}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+        <ActiveWorkBuddySummary account={wbCheckedIn} privacyMode={false} />
+      </div>,
+    );
+
+    const wbCard = screen.getByTestId("wb-card-wb-1");
+    expect(wbCard.textContent).not.toContain("67天");
+    expect(wbCard.textContent).not.toContain("已签");
+    expect(screen.queryByText(/67天/)).toBeNull();
+    expect(screen.getByText("今日已签")).toBeTruthy();
+
+    fireEvent.click(within(wbCard).getByTestId("wb-export-wb-1"));
+    expect(onExport).toHaveBeenCalledTimes(1);
+
+    const moreBtn = within(wbCard).getByTestId("wb-more-wb-1");
+    fireEvent.click(moreBtn);
+    const checkinItem = screen.getByTestId("wb-checkin-wb-1");
+    expect(checkinItem.textContent).toContain("每日签到");
+    expect(checkinItem.textContent).toContain("已签");
+    expect(checkinItem.textContent).not.toContain("67");
+    fireEvent.click(checkinItem);
+    expect(onCheckin).toHaveBeenCalledTimes(1);
   });
 
   it("aligns group and tag pills with platform subtitle in Codex and WorkBuddy cards", () => {

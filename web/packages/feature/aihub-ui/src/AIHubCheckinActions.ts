@@ -102,7 +102,7 @@ export class AIHubCheckinActions {
       }
       if (platform === "workbuddy") {
         const st = res.state as unknown as WorkBuddyCheckinState | undefined;
-        showMoteToast(st?.lastMessage || (st?.checkedInToday ? `签到完成，连续 ${st.streakDays} 天` : "签到完成"));
+        showMoteToast(st?.lastMessage || (st?.checkedInToday ? "WorkBuddy 今日已签到" : "签到完成"));
       } else if (platform === "trae") {
         const st = res.state as unknown as TraeCheckinState | undefined;
         showMoteToast(st?.lastMessage || (st?.checkedInToday ? "Trae CN 今日已签到" : "Trae CN 签到完成"));

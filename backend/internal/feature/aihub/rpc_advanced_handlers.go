@@ -141,6 +141,18 @@ func (r *Runtime) registerAdvancedRPC(reg contract.RPCRegistrar, deps RPCHostDep
 		}
 		return map[string]any{"ok": true}, nil
 	})
+	bind("aihub.selectTaskbarPlatform", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		if deps.OnSelectTaskbarPlatform != nil {
+			deps.OnSelectTaskbarPlatform(p.Platform)
+		}
+		return map[string]any{"ok": true}, nil
+	})
 	bind("aihub.agyCliStatus", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			Force bool `json:"force"`

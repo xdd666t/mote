@@ -1,21 +1,11 @@
 import React from "react";
 import {
   AlertTriangle,
-  CalendarCheck2,
-  Check,
-  ChevronDown,
   Clock,
   Coins,
-  Download,
-  Edit3,
-  Info,
-  Loader2,
-  Play,
-  RefreshCw,
-  Trash2,
 } from "lucide-react";
 import type { WorkBuddyAccountRecord } from "../types";
-import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
+import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
 import {
   formatCredits,
   formatRemainingDuration,
@@ -23,6 +13,7 @@ import {
   planBadgeTone,
   quotaTone,
 } from "../platformMeta";
+import { AccountCardFooter } from "./AccountCardFooter";
 import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
 
@@ -201,79 +192,39 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
       )}
 
       {/* 底栏动作 */}
-      <div
-        className="flex items-center justify-between gap-2 pt-2"
-        style={{ borderTop: "1px solid var(--mote-border)" }}
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-1.5">
-          <div className="flex items-center gap-1">
-            <MoteButton
-              size="sm"
-              variant={isActive ? "soft" : "primary"}
-              title={
-                isActive
-                  ? restartOnSwitch
-                    ? "当前已是此账号，点击可再次切号并重启客户端"
-                    : "当前已是此账号，点击可重新写入凭据"
-                  : restartOnSwitch
-                    ? "切到此账号并重启客户端"
-                    : "切到此账号"
-              }
-              disabled={isSwitching}
-              icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
-              onClick={onSwitch}
-            >
-              切号
-            </MoteButton>
-            {onOpenLaunchOptions && (
-              <MoteIconButton
-                size="sm"
-                title="切号与重启选项"
-                aria-label="切号与重启选项"
-                disabled={isSwitching}
-                onClick={onOpenLaunchOptions}
-              >
-                <ChevronDown size={13} />
-              </MoteIconButton>
-            )}
-          </div>
-          <MoteButton
-            size="sm"
-            variant={chk?.checkedInToday ? "ghost" : "secondary"}
-            disabled={isCheckingIn}
-            icon={isCheckingIn ? <Loader2 size={12} className="animate-spin" /> : <CalendarCheck2 size={12} />}
-            onClick={onCheckin}
-          >
-            {chk?.checkedInToday ? `已签 ${chk.streakDays || 1}天` : "每日签到"}
-          </MoteButton>
-        </div>
-        <div className="flex items-center gap-1">
-          {onExport && (
-            <MoteIconButton
-              size="sm"
-              data-testid={`wb-export-${account.id}`}
-              title="导出此账号（cockpit-tools / Mote 格式）"
-              aria-label="导出账号"
-              onClick={onExport}
-            >
-              <Download size={13} />
-            </MoteIconButton>
-          )}
-          <MoteIconButton size="sm" title="查看积分包与详情" aria-label="查看详情" onClick={onOpenDetail}>
-            <Info size={13} />
-          </MoteIconButton>
-          <MoteIconButton size="sm" title="刷新积分与签到状态" aria-label="刷新积分与签到状态" disabled={isRefreshing} onClick={onRefresh}>
-            <RefreshCw size={13} className={isRefreshing ? "animate-spin" : ""} />
-          </MoteIconButton>
-          <MoteIconButton size="sm" title="编辑备注、标签与分组" aria-label="编辑备注与标签" onClick={onEdit}>
-            <Edit3 size={13} />
-          </MoteIconButton>
-          <MoteIconButton size="sm" variant="danger" title="移入回收站" aria-label="移入回收站" onClick={onDelete}>
-            <Trash2 size={13} />
-          </MoteIconButton>
-        </div>
-      </div>
+      <AccountCardFooter
+        isActive={isActive}
+        isSwitching={isSwitching}
+        isRefreshing={isRefreshing}
+        switchTitle={
+          isActive
+            ? restartOnSwitch
+              ? "当前已是此账号，点击可再次切号并重启客户端"
+              : "当前已是此账号，点击可重新写入凭据"
+            : restartOnSwitch
+              ? "切到此账号并重启客户端"
+              : "切到此账号"
+        }
+        switchDisabled={isSwitching}
+        onSwitch={onSwitch}
+        onOpenLaunchOptions={onOpenLaunchOptions}
+        exportTestId={`wb-export-${account.id}`}
+        onExport={onExport}
+        refreshTitle="刷新积分与签到状态"
+        refreshAriaLabel="刷新积分与签到状态"
+        onRefresh={onRefresh}
+        moreButtonTestId={`wb-more-${account.id}`}
+        checkin={{
+          checkedInToday: Boolean(chk?.checkedInToday),
+          busy: isCheckingIn,
+          testId: `wb-checkin-${account.id}`,
+          onClick: onCheckin,
+        }}
+        detailLabel="查看详情"
+        onOpenDetail={onOpenDetail}
+        onEdit={onEdit}
+        onDelete={onDelete}
+      />
     </SortableCardShell>
   );
 };

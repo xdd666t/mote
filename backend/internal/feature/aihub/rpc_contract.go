@@ -76,6 +76,7 @@ func Contract() contract.FeatureContract {
 			{Method: "aihub.toggleFloatingCard", ReqTS: "{ visible?: boolean }", RespTS: "{ visible: boolean; alwaysOnTop: boolean; opacity: number; supported: boolean }"},
 			{Method: "aihub.setFloatingCardOptions", ReqTS: "{ alwaysOnTop?: boolean; opacity?: number; hoverOpaque?: boolean }", RespTS: "{ visible: boolean; alwaysOnTop: boolean; opacity: number; supported: boolean }"},
 			{Method: "aihub.focusMainWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
+			{Method: "aihub.selectTaskbarPlatform", ReqTS: "{ platform: string }", RespTS: "{ ok: boolean }"},
 			{Method: "aihub.agyCliStatus", ReqTS: "{ force?: boolean }", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.installAgyCli", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.cancelAgyCliInstall", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
@@ -84,6 +85,7 @@ func Contract() contract.FeatureContract {
 		EventTopics: []contract.EventTopicEntry{
 			{Topic: "aihub.updated", PayloadTS: "Record<string, unknown>"},
 			{Topic: "aihub.progress", PayloadTS: "Record<string, unknown>"},
+			{Topic: "aihub.popoverPlatform", PayloadTS: "{ platform: string }"},
 		},
 	}
 }

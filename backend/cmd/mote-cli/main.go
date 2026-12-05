@@ -38,6 +38,7 @@ func execute(args []string) int {
 		"token":          true,
 		"installer-path": true,
 		"notes":          true,
+		"compression":    true,
 	}
 	flags := cli.ParseArgsFlexible(args[2:], valFlags)
 
@@ -105,17 +106,25 @@ func execute(args []string) int {
 		return cli.StopMoteProcesses(flags.Strings["root"])
 	case "windows:build-exe":
 		return cli.BuildWindowsExeWithOptions(repoRoot, cli.WindowsBuildOptions{
-			SkipTests: flags.Bools["skip-tests"],
+			SkipTests:   flags.Bools["skip-tests"],
+			ForceWeb:    flags.Bools["force-web"] || flags.Bools["no-cache"],
+			Compression: flags.Strings["compression"],
 		})
 	case "windows:build-installer":
 		return cli.BuildWindowsInstaller(repoRoot, cli.WindowsBuildOptions{
-			SkipTests: flags.Bools["skip-tests"],
+			SkipTests:   flags.Bools["skip-tests"],
+			ForceWeb:    flags.Bools["force-web"] || flags.Bools["no-cache"],
+			Compression: flags.Strings["compression"],
 		})
 
 	case "release:keygen":
 		return cli.GenerateMygoUpdateKeypair(repoRoot, flags.Bools["force"])
 	case "release:build-and-package":
-		return cli.BuildAndPackageRelease(repoRoot, flags.Bools["skip-tests"])
+		return cli.BuildAndPackageRelease(repoRoot, cli.WindowsBuildOptions{
+			SkipTests:   flags.Bools["skip-tests"],
+			ForceWeb:    flags.Bools["force-web"] || flags.Bools["no-cache"],
+			Compression: flags.Strings["compression"],
+		})
 	case "release:publish-release":
 		return cli.PublishGitHubRelease(repoRoot, cli.PublishReleaseOptions{
 			Version:           flags.Strings["version"],
@@ -134,6 +143,8 @@ func execute(args []string) int {
 			BumpVersion:       (flags.Bools["bump-version"] || flags.Bools["bump"]) && !flags.Bools["no-bump"],
 			Rebuild:           flags.Bools["rebuild"] || flags.Bools["force-build"],
 			SkipTests:         flags.Bools["skip-tests"],
+			ForceWeb:          flags.Bools["force-web"] || flags.Bools["no-cache"],
+			Compression:       flags.Strings["compression"],
 		})
 
 	default:
@@ -152,6 +163,6 @@ func printUsage() {
 支持的领域与命令:
   arch        gen-rpc [--feature <id>] | gen-trace [--feature <id>] | gen-contracts [--feature <id>] | check [--scope <id>] [--base <ref>] | test-feature <id>
   changelog   next-version | add <text> | check | normalize
-  windows     generate-icon | stop-processes [--root <dir>] | build-exe [--skip-tests] | build-installer [--skip-tests]
-  release     keygen [--force] | build-and-package [--skip-tests] | publish-release [--bump-version] [--no-bump] [--rebuild] [--force-update] [--draft] [--prerelease] [--overwrite-existing] [--dry-run] [--notes <text>] [--version <x.y.z>]`)
+  windows     generate-icon | stop-processes [--root <dir>] | build-exe [--skip-tests] [--force-web] | build-installer [--skip-tests] [--force-web] [--compression fast|normal|max]
+  release     keygen [--force] | build-and-package [--skip-tests] [--force-web] [--compression fast|normal|max] | publish-release [--bump-version] [--no-bump] [--rebuild] [--force-web] [--compression fast|normal|max] [--force-update] [--draft] [--prerelease] [--overwrite-existing] [--dry-run] [--notes <text>] [--version <x.y.z>]`)
 }

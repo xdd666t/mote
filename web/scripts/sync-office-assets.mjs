@@ -49,6 +49,19 @@ function walkFiles(dir) {
   return results;
 }
 
+function copyFileIfChanged(srcPath, destPath) {
+  const srcStat = fs.statSync(srcPath);
+  if (fs.existsSync(destPath)) {
+    const destStat = fs.statSync(destPath);
+    if (destStat.size === srcStat.size && Math.abs(destStat.mtimeMs - srcStat.mtimeMs) < 1) {
+      return false;
+    }
+  }
+  fs.copyFileSync(srcPath, destPath);
+  fs.utimesSync(destPath, srcStat.atime, srcStat.mtime);
+  return true;
+}
+
 function syncCjkCmaps() {
   const srcDir = path.join(resolvePdfjsDistDir(), "cmaps");
   const destDir = path.join(WEB_ROOT, "public", "cmaps");
@@ -62,10 +75,11 @@ function syncCjkCmaps() {
     if (!fs.existsSync(srcPath)) {
       throw new Error(`Missing required CJK CMap file: ${srcPath}`);
     }
-    fs.copyFileSync(srcPath, path.join(destDir, fileName));
-    copied += 1;
+    if (copyFileIfChanged(srcPath, path.join(destDir, fileName))) {
+      copied += 1;
+    }
   }
-  console.log(`[sync-office-assets] Synced ${copied} offline CJK CMap files to web/public/cmaps/.`);
+  console.log(`[sync-office-assets] Checked ${CJK_CMAP_FILES.length} offline CJK CMap files (${copied} updated) in web/public/cmaps/.`);
 }
 
 function syncStandardFonts() {
@@ -75,17 +89,20 @@ function syncStandardFonts() {
     throw new Error(`Missing pdfjs-dist standard_fonts directory: ${srcDir}`);
   }
   fs.mkdirSync(destDir, { recursive: true });
+  let total = 0;
   let copied = 0;
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
     if (!entry.isFile()) continue;
     if (!/\.(pfb|ttf)$/i.test(entry.name)) continue;
-    fs.copyFileSync(path.join(srcDir, entry.name), path.join(destDir, entry.name));
-    copied += 1;
+    total += 1;
+    if (copyFileIfChanged(path.join(srcDir, entry.name), path.join(destDir, entry.name))) {
+      copied += 1;
+    }
   }
-  if (copied === 0) {
+  if (total === 0) {
     throw new Error(`No standard font files found in ${srcDir}`);
   }
-  console.log(`[sync-office-assets] Synced ${copied} offline standard font files to web/public/standard_fonts/.`);
+  console.log(`[sync-office-assets] Checked ${total} offline standard font files (${copied} updated) in web/public/standard_fonts/.`);
 }
 
 function verifyDistAssets() {

@@ -38,6 +38,10 @@ describe("AIHubToolbar", () => {
           detectedClients: 3,
         }}
         floatingCardVisible={false}
+        workBuddyCheckin={{
+          busy: false,
+          onCheckinAll: vi.fn(),
+        }}
         subTabContext={{
           activeSubTab: "accounts",
           accountsCount: 27,
@@ -83,10 +87,12 @@ describe("AIHubToolbar", () => {
     expect(within(toolbar).getByTestId("ai-tab-antigravity").textContent).toBe("Antigravity");
     expect(within(toolbar).getByTestId("ai-tab-workbuddy").textContent).toBe("WorkBuddy");
 
-    // 配置位于子页签左侧，搜索图标位于子页签右侧；点击搜索图标弹出搜索弹窗
+    // 全签位于配置左侧，配置位于子页签左侧，搜索图标位于子页签右侧；点击搜索图标弹出搜索弹窗
+    const checkinBtn = within(toolbar).getByTestId("ai-checkin-all");
     const subTabs = within(toolbar).getByTestId("aihub-platform-subtabs");
     const configBtn = within(toolbar).getByTestId("filter-popover-trigger");
     const searchBtn = within(toolbar).getByTestId("ai-search-trigger");
+    expect(checkinBtn.compareDocumentPosition(configBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(configBtn.compareDocumentPosition(subTabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(subTabs.compareDocumentPosition(searchBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByTestId("ai-search-popover")).toBeNull();

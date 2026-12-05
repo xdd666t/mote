@@ -1,26 +1,18 @@
 import React from "react";
 import {
   AlertTriangle,
-  Check,
-  ChevronDown,
   Clock,
-  Download,
-  Edit3,
-  Info,
   KeyRound,
-  Loader2,
-  Play,
-  RefreshCw,
-  Trash2,
 } from "lucide-react";
 import type { CodexAccountRecord } from "../types";
-import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
+import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
 import {
   maskIdentity,
   planBadgeTone,
   quotaTone,
 } from "../platformMeta";
 import { getEffectiveCodexQuota, type EffectiveWindowQuota } from "../quotaEffective";
+import { AccountCardFooter } from "./AccountCardFooter";
 import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
 
@@ -230,72 +222,35 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
       )}
 
       {/* 底栏动作 */}
-      <div
-        className="flex items-center justify-between gap-2 pt-2"
-        style={{ borderTop: "1px solid var(--mote-border)" }}
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-1">
-          <MoteButton
-            size="sm"
-            variant={isActive ? "soft" : "primary"}
-            title={
-              !isApiKey && (account.deviceRestricted || account.tokenRevoked || account.requiresReauth)
-                ? "账号受限或授权已失效，请先重新授权后再切号"
-                : isActive
-                  ? restartOnSwitch
-                    ? "当前已是此账号，点击可再次切号并重启客户端"
-                    : "当前已是此账号，点击可重新写入凭据"
-                  : restartOnSwitch
-                    ? "切到此账号并重启客户端"
-                    : "切到此账号"
-            }
-            disabled={isSwitching || (!isApiKey && Boolean(account.deviceRestricted || account.tokenRevoked || account.requiresReauth))}
-            icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
-            onClick={onSwitch}
-          >
-            切号
-          </MoteButton>
-          {onOpenLaunchOptions && (
-            <MoteIconButton
-              size="sm"
-              title="切号与启动选项"
-              aria-label="切号与启动选项"
-              disabled={isSwitching}
-              onClick={onOpenLaunchOptions}
-            >
-              <ChevronDown size={13} />
-            </MoteIconButton>
-          )}
-        </div>
-        <div className="flex items-center gap-1">
-          {onExport && (
-            <MoteIconButton
-              size="sm"
-              data-testid={`codex-export-${account.id}`}
-              title="导出此账号（cockpit-tools / Mote 格式）"
-              aria-label="导出账号"
-              onClick={onExport}
-            >
-              <Download size={13} />
-            </MoteIconButton>
-          )}
-          <MoteIconButton size="sm" title="查看账号详情" aria-label="查看账号详情" onClick={onOpenDetail}>
-            <Info size={13} />
-          </MoteIconButton>
-          {!isApiKey && (
-            <MoteIconButton size="sm" title="刷新配额" aria-label="刷新配额" disabled={isRefreshing} onClick={onRefresh}>
-              <RefreshCw size={13} className={isRefreshing ? "animate-spin" : ""} />
-            </MoteIconButton>
-          )}
-          <MoteIconButton size="sm" title="编辑备注、标签与分组" aria-label="编辑备注与配置" onClick={onEdit}>
-            <Edit3 size={13} />
-          </MoteIconButton>
-          <MoteIconButton size="sm" variant="danger" title="移入回收站" aria-label="移入回收站" onClick={onDelete}>
-            <Trash2 size={13} />
-          </MoteIconButton>
-        </div>
-      </div>
+      <AccountCardFooter
+        isActive={isActive}
+        isSwitching={isSwitching}
+        isRefreshing={isRefreshing}
+        switchTitle={
+          !isApiKey && (account.deviceRestricted || account.tokenRevoked || account.requiresReauth)
+            ? "账号受限或授权已失效，请先重新授权后再切号"
+            : isActive
+              ? restartOnSwitch
+                ? "当前已是此账号，点击可再次切号并重启客户端"
+                : "当前已是此账号，点击可重新写入凭据"
+              : restartOnSwitch
+                ? "切到此账号并重启客户端"
+                : "切到此账号"
+        }
+        switchDisabled={isSwitching || (!isApiKey && Boolean(account.deviceRestricted || account.tokenRevoked || account.requiresReauth))}
+        onSwitch={onSwitch}
+        launchOptionsTitle="切号与启动选项"
+        launchOptionsAriaLabel="切号与启动选项"
+        launchOptionsDisabled={isSwitching}
+        onOpenLaunchOptions={onOpenLaunchOptions}
+        exportTestId={`codex-export-${account.id}`}
+        onExport={onExport}
+        onRefresh={!isApiKey ? onRefresh : undefined}
+        moreButtonTestId={`codex-more-${account.id}`}
+        onOpenDetail={onOpenDetail}
+        onEdit={onEdit}
+        onDelete={onDelete}
+      />
     </SortableCardShell>
   );
 };

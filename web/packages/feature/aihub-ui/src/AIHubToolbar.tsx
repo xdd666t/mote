@@ -156,8 +156,10 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
         onShowAllPlatforms={onShowAllPlatforms}
       />
 
-      {/* 右侧功能区：配置（筛选/排序）+ 子页签 + 搜索图标弹窗 + 全签 + 隐私/刷新 + 导入 + 更多 */}
+      {/* 右侧功能区：全签 + 配置（筛选/排序）+ 子页签 + 搜索图标弹窗 + 隐私/刷新 + 导入 + 更多 */}
       <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+        {workBuddyCheckin && <WorkBuddyCheckinAllButton context={workBuddyCheckin} />}
+
         {showFilterPopover && filterConfig && (
           <AccountFilterPopover
             activePlatform={activePlatform}
@@ -199,8 +201,6 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
         {subTabContext && <PlatformSubTabs context={subTabContext} />}
 
         <ToolbarSearchPopover value={searchQuery} onChange={onSearchChange} />
-
-        {workBuddyCheckin && <WorkBuddyCheckinAllButton context={workBuddyCheckin} />}
 
         <div className="flex shrink-0 items-center gap-1.5" data-testid="aihub-toolbar-actions">
           {/* 仅保留隐私脱敏 + 刷新全部，视图切换与悬浮窗收至更多菜单 */}

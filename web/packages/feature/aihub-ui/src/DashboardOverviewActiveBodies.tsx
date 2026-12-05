@@ -112,7 +112,7 @@ export const ActiveWorkBuddySummary: React.FC<{
         </span>
         <div className="flex items-center gap-1.5">
           {q && q.expiring24h > 0 && <MoteBadge tone="warning">24h到期 {formatCredits(q.expiring24h)}</MoteBadge>}
-          {account.checkin?.checkedInToday && <MoteBadge tone="success">已签 {account.checkin.streakDays || 1}天</MoteBadge>}
+          {account.checkin?.checkedInToday && <MoteBadge tone="success">今日已签</MoteBadge>}
         </div>
       </div>
     </div>

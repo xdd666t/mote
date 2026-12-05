@@ -9,8 +9,9 @@ import (
 
 // RPCHostDeps 是宿主层向 AIHub 注入的可选窗口桥接端口。
 type RPCHostDeps struct {
-	FloatingCardHost contract.FloatingCardHost
-	FocusMainWindow  func() error
+	FloatingCardHost        contract.FloatingCardHost
+	FocusMainWindow         func() error
+	OnSelectTaskbarPlatform func(platform string)
 }
 
 // RegisterRPC 将 AIHub 工坊全部 RPC 处理器自治挂载到统一 IPC 路由器。

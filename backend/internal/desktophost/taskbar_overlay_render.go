@@ -4,18 +4,14 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/draw"
 	"math"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/font/opentype"
-	"golang.org/x/image/math/fixed"
-	"golang.org/x/image/vector"
 
 	"mote/backend/internal/core/contract"
 )
@@ -105,67 +101,184 @@ func (c *overlayFontCache) face(semi bool, sizePt float64, dpi int) font.Face {
 	return fc
 }
 
-type overlayPalette struct {
-	bgTop      color.NRGBA
-	bgBottom   color.NRGBA
-	border     color.NRGBA
-	topSheen   color.NRGBA
-	divider    color.NRGBA
-	textMain   color.NRGBA
-	textMuted  color.NRGBA
-	textShadow color.NRGBA
-	upAccent   color.NRGBA
-	downAccent color.NRGBA
-	barTrack   color.NRGBA
-	barLow     color.NRGBA
-	barWarn    color.NRGBA
-	barHigh    color.NRGBA
+type surfaceColors struct {
+	top      color.NRGBA
+	bottom   color.NRGBA
+	border   color.NRGBA
+	topSheen color.NRGBA
 }
 
+type overlayPalette struct {
+	hoverPlate    surfaceColors
+	slotHover     surfaceColors
+	glassPlate    surfaceColors
+	floatingPlate surfaceColors
+	divider       color.NRGBA
+	textMain      color.NRGBA
+	textUnit      color.NRGBA
+	textLabel     color.NRGBA
+	upAccent      color.NRGBA
+	downAccent    color.NRGBA
+	ringTrack     color.NRGBA
+	ringHealthy   color.NRGBA
+	ringWarn      color.NRGBA
+	ringCritical  color.NRGBA
+	ringUnlimited color.NRGBA
+	heatWarn      color.NRGBA
+	heatHigh      color.NRGBA
+}
+
+// resolveOverlayPalette 采用 Windows 11 Fluent 中性半透明墨色体系：
+// 次级文字、分隔线与圆环轨道全部使用中性黑白 Alpha 混合，自动吸收任意暖色/冷色/深色任务栏底色。
 func resolveOverlayPalette(light bool) overlayPalette {
 	if light {
 		return overlayPalette{
-			bgTop:      color.NRGBA{255, 255, 255, 224},
-			bgBottom:   color.NRGBA{244, 247, 252, 214},
-			border:     color.NRGBA{15, 23, 42, 34},
-			topSheen:   color.NRGBA{255, 255, 255, 210},
-			divider:    color.NRGBA{15, 23, 42, 26},
-			textMain:   color.NRGBA{15, 23, 42, 248},
-			textMuted:  color.NRGBA{71, 85, 105, 235},
-			textShadow: color.NRGBA{255, 255, 255, 165},
-			upAccent:   color.NRGBA{79, 70, 229, 255},
-			downAccent: color.NRGBA{5, 150, 105, 255},
-			barTrack:   color.NRGBA{15, 23, 42, 24},
-			barLow:     color.NRGBA{37, 99, 235, 235},
-			barWarn:    color.NRGBA{217, 119, 6, 245},
-			barHigh:    color.NRGBA{220, 38, 38, 245},
+			hoverPlate: surfaceColors{
+				top:      color.NRGBA{255, 255, 255, 118},
+				bottom:   color.NRGBA{255, 255, 255, 92},
+				border:   color.NRGBA{0, 0, 0, 16},
+				topSheen: color.NRGBA{255, 255, 255, 160},
+			},
+			slotHover: surfaceColors{
+				top:      color.NRGBA{255, 255, 255, 138},
+				bottom:   color.NRGBA{255, 255, 255, 108},
+				border:   color.NRGBA{0, 0, 0, 20},
+				topSheen: color.NRGBA{255, 255, 255, 185},
+			},
+			glassPlate: surfaceColors{
+				top:      color.NRGBA{255, 255, 255, 88},
+				bottom:   color.NRGBA{255, 255, 255, 62},
+				border:   color.NRGBA{0, 0, 0, 18},
+				topSheen: color.NRGBA{255, 255, 255, 148},
+			},
+			floatingPlate: surfaceColors{
+				top:      color.NRGBA{251, 252, 254, 232},
+				bottom:   color.NRGBA{242, 245, 250, 224},
+				border:   color.NRGBA{0, 0, 0, 26},
+				topSheen: color.NRGBA{255, 255, 255, 215},
+			},
+			divider:       color.NRGBA{0, 0, 0, 26},
+			textMain:      color.NRGBA{18, 20, 24, 242},
+			textUnit:      color.NRGBA{18, 20, 24, 150},
+			textLabel:     color.NRGBA{18, 20, 24, 148},
+			upAccent:      color.NRGBA{79, 98, 216, 230},
+			downAccent:    color.NRGBA{13, 138, 104, 234},
+			ringTrack:     color.NRGBA{0, 0, 0, 28},
+			ringHealthy:   color.NRGBA{13, 148, 106, 238},
+			ringWarn:      color.NRGBA{202, 122, 0, 242},
+			ringCritical:  color.NRGBA{202, 46, 32, 244},
+			ringUnlimited: color.NRGBA{0, 103, 192, 238},
+			heatWarn:      color.NRGBA{190, 108, 0, 242},
+			heatHigh:      color.NRGBA{196, 43, 28, 245},
 		}
 	}
 	return overlayPalette{
-		bgTop:      color.NRGBA{30, 38, 54, 216},
-		bgBottom:   color.NRGBA{20, 26, 38, 212},
-		border:     color.NRGBA{248, 250, 252, 38},
-		topSheen:   color.NRGBA{255, 255, 255, 36},
-		divider:    color.NRGBA{248, 250, 252, 30},
-		textMain:   color.NRGBA{248, 250, 252, 250},
-		textMuted:  color.NRGBA{148, 163, 184, 240},
-		textShadow: color.NRGBA{10, 14, 22, 185},
-		upAccent:   color.NRGBA{129, 140, 248, 255},
-		downAccent: color.NRGBA{52, 211, 153, 255},
-		barTrack:   color.NRGBA{248, 250, 252, 32},
-		barLow:     color.NRGBA{96, 165, 250, 240},
-		barWarn:    color.NRGBA{251, 191, 36, 245},
-		barHigh:    color.NRGBA{248, 113, 113, 245},
+		hoverPlate: surfaceColors{
+			top:      color.NRGBA{255, 255, 255, 24},
+			bottom:   color.NRGBA{255, 255, 255, 16},
+			border:   color.NRGBA{255, 255, 255, 24},
+			topSheen: color.NRGBA{255, 255, 255, 42},
+		},
+		slotHover: surfaceColors{
+			top:      color.NRGBA{255, 255, 255, 34},
+			bottom:   color.NRGBA{255, 255, 255, 22},
+			border:   color.NRGBA{255, 255, 255, 34},
+			topSheen: color.NRGBA{255, 255, 255, 58},
+		},
+		glassPlate: surfaceColors{
+			top:      color.NRGBA{255, 255, 255, 22},
+			bottom:   color.NRGBA{255, 255, 255, 13},
+			border:   color.NRGBA{255, 255, 255, 26},
+			topSheen: color.NRGBA{255, 255, 255, 44},
+		},
+		floatingPlate: surfaceColors{
+			top:      color.NRGBA{32, 36, 44, 228},
+			bottom:   color.NRGBA{24, 27, 34, 222},
+			border:   color.NRGBA{255, 255, 255, 34},
+			topSheen: color.NRGBA{255, 255, 255, 52},
+		},
+		divider:       color.NRGBA{255, 255, 255, 32},
+		textMain:      color.NRGBA{255, 255, 255, 244},
+		textUnit:      color.NRGBA{255, 255, 255, 156},
+		textLabel:     color.NRGBA{255, 255, 255, 154},
+		upAccent:      color.NRGBA{142, 154, 255, 238},
+		downAccent:    color.NRGBA{52, 211, 153, 238},
+		ringTrack:     color.NRGBA{255, 255, 255, 38},
+		ringHealthy:   color.NRGBA{52, 211, 153, 242},
+		ringWarn:      color.NRGBA{251, 191, 36, 244},
+		ringCritical:  color.NRGBA{255, 123, 114, 246},
+		ringUnlimited: color.NRGBA{96, 205, 255, 242},
+		heatWarn:      color.NRGBA{252, 211, 77, 244},
+		heatHigh:      color.NRGBA{255, 123, 114, 246},
 	}
 }
 
-// RenderTaskbarOverlayRGBA 将任务栏网速/三联胶囊渲染为预乘 Alpha 的 RGBA 画布。
+func platformBrandDotColor(platform string, light bool) color.NRGBA {
+	if light {
+		switch platform {
+		case "codex":
+			return color.NRGBA{16, 148, 112, 240}
+		case "antigravity":
+			return color.NRGBA{79, 98, 224, 240}
+		case "workbuddy":
+			return color.NRGBA{217, 119, 6, 240}
+		case "cursor":
+			return color.NRGBA{8, 145, 178, 240}
+		case "trae":
+			return color.NRGBA{219, 39, 119, 240}
+		case "qoder":
+			return color.NRGBA{124, 58, 237, 240}
+		case "kiro":
+			return color.NRGBA{147, 51, 234, 240}
+		default:
+			return color.NRGBA{0, 103, 192, 235}
+		}
+	}
+	switch platform {
+	case "codex":
+		return color.NRGBA{52, 211, 153, 245}
+	case "antigravity":
+		return color.NRGBA{129, 140, 248, 245}
+	case "workbuddy":
+		return color.NRGBA{251, 191, 36, 245}
+	case "cursor":
+		return color.NRGBA{56, 189, 248, 245}
+	case "trae":
+		return color.NRGBA{244, 114, 182, 245}
+	case "qoder":
+		return color.NRGBA{167, 139, 250, 245}
+	case "kiro":
+		return color.NRGBA{192, 132, 252, 245}
+	default:
+		return color.NRGBA{96, 205, 255, 240}
+	}
+}
+
+// RenderTaskbarOverlayRGBA 兼容渲染入口（默认无 AI 快照、静息态）。
 func RenderTaskbarOverlayRGBA(
 	w, h, dpi int,
 	cfg contract.TaskbarMonitorConfig,
 	sample contract.SystemMetricsSample,
 	systemLightTheme bool,
 ) *image.RGBA {
+	plan := ComputeOverlayLayoutPlan(cfg, contract.TaskbarAIQuotaSnapshot{}, 0, dpi, h)
+	plan.Width = w
+	plan.Height = h
+	return RenderTaskbarOverlayComposite(plan, dpi, cfg, sample, systemLightTheme, false, -1)
+}
+
+// RenderTaskbarOverlayComposite 按动态多模块布局、悬停分区与实时 AI 额度渲染预乘 Alpha 位图。
+// hoverAISlot >= 0 表示鼠标正停留在第 hoverAISlot 个 AI 额度槽上（独立高亮 + 切号指示符）。
+func RenderTaskbarOverlayComposite(
+	plan OverlayLayoutPlan,
+	dpi int,
+	cfg contract.TaskbarMonitorConfig,
+	sample contract.SystemMetricsSample,
+	systemLightTheme bool,
+	hovered bool,
+	hoverAISlot int,
+) *image.RGBA {
+	w, h := plan.Width, plan.Height
 	if w < 16 {
 		w = 16
 	}
@@ -188,313 +301,199 @@ func RenderTaskbarOverlayRGBA(
 	pal := resolveOverlayPalette(isLight)
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 
-	// 1. 磨砂胶囊底板（极简文字模式不画底板）
-	if cfg.Style != "minimal" {
-		radius := px(9.5)
-		if radius > float64(h)/2-1 {
-			radius = float64(h)/2 - 1
+	// 1. 整体背景材质
+	surface := cfg.EffectiveSurface()
+	if cfg.Dock == "floating" {
+		radius := clampRadius(px(8.0), h)
+		surf := pal.floatingPlate
+		if hovered {
+			surf = boostSurfaceHover(surf, isLight)
 		}
-		drawGlassCapsule(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, pal)
-	}
-
-	speedFace := sharedOverlayFonts.face(true, 8.6, dpi)
-	labelFace := sharedOverlayFonts.face(true, 7.2, dpi)
-	valFace := sharedOverlayFonts.face(true, 8.2, dpi)
-
-	upText := strings.TrimSpace(FormatCompactSpeed(sample.UploadBps, cfg.Unit))
-	downText := strings.TrimSpace(FormatCompactSpeed(sample.DownloadBps, cfg.Unit))
-
-	topBaseline := int(math.Round(float64(h)*0.42)) + int(math.Round(px(1.2)))
-	botBaseline := int(math.Round(float64(h)*0.84)) - int(math.Round(px(0.5)))
-
-	arrowX := px(10)
-	textLeft := int(math.Round(px(22)))
-	netRight := w - int(math.Round(px(10)))
-	if cfg.Style == "minimal" {
-		arrowX = px(4)
-		textLeft = int(math.Round(px(15)))
-		netRight = w - int(math.Round(px(4)))
-	}
-	if cfg.Style == "trio" {
-		netRight = int(math.Round(px(110)))
-	}
-
-	// 2. 矢量上传 / 下载箭头与速率数值（右对齐防抖）
-	arrowSize := px(5.6)
-	drawArrowUp(img, arrowX, float64(h)*0.29, arrowSize, pal.upAccent)
-	drawArrowDown(img, arrowX, float64(h)*0.71, arrowSize, pal.downAccent)
-
-	drawTextAligned(img, speedFace, upText, textLeft, netRight, topBaseline, pal.textMain, cfg.Style == "minimal", pal.textShadow)
-	drawTextAligned(img, speedFace, downText, textLeft, netRight, botBaseline, pal.textMain, cfg.Style == "minimal", pal.textShadow)
-
-	// 3. 三联模式：分隔线 + CPU / 内存紧凑遥测 + 微型进度条
-	if cfg.Style == "trio" {
-		divX := int(math.Round(px(118)))
-		divTop := int(math.Round(px(6)))
-		divBot := h - int(math.Round(px(6)))
-		for y := divTop; y < divBot; y++ {
-			blendPixel(img, divX, y, pal.divider)
+		drawFluentPlate(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, surf)
+	} else if surface == "glass" {
+		radius := clampRadius(px(6.0), h)
+		surf := pal.glassPlate
+		if hovered && hoverAISlot < 0 {
+			surf = pal.hoverPlate
 		}
+		drawFluentPlate(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, surf)
+	} else if hovered && hoverAISlot < 0 {
+		radius := clampRadius(px(5.0), h)
+		drawFluentPlate(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, pal.hoverPlate)
+	} else if !cfg.ClickThrough {
+		// 视觉不可见的 1/255 命中底板，保证透明融合态下整条稳定响应悬停/点击/滚轮
+		radius := clampRadius(px(5.0), h)
+		drawRoundedRectFill(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, color.NRGBA{0, 0, 0, 1})
+	}
 
+	// 若鼠标停留在某个 AI 额度槽上，绘制独立分区 Fluent 柔和底板，传达“单击可切号”
+	if hovered && hoverAISlot >= 0 && hoverAISlot < len(plan.AISlots) {
+		slot := plan.AISlots[hoverAISlot]
+		padX := px(3.0)
+		padY := px(2.0)
+		sx := math.Max(1.0, float64(slot.Left)-padX)
+		sr := math.Min(float64(w)-1.0, float64(slot.Right)+padX)
+		drawFluentPlate(img, sx, padY, sr-sx, float64(h)-padY*2, clampRadius(px(5.0), h), pal.slotHover)
+	}
+
+	speedValFace := sharedOverlayFonts.face(true, 8.4, dpi)
+	speedUnitFace := sharedOverlayFonts.face(false, 7.0, dpi)
+	labelFace := sharedOverlayFonts.face(false, 7.0, dpi)
+	pctFace := sharedOverlayFonts.face(true, 8.2, dpi)
+	aiSubFace := sharedOverlayFonts.face(false, 6.9, dpi)
+	microTagFace := sharedOverlayFonts.face(true, 6.1, dpi)
+
+	row1Center := float64(h) * 0.335
+	row2Center := float64(h) * 0.675
+	topSpeedBase := baselineForCenter(speedValFace, row1Center)
+	botSpeedBase := baselineForCenter(speedValFace, row2Center)
+	topLabelBase := baselineForCenter(labelFace, row1Center)
+	botLabelBase := baselineForCenter(labelFace, row2Center)
+	topPctBase := baselineForCenter(pctFace, row1Center)
+	botPctBase := baselineForCenter(pctFace, row2Center)
+	botAISubBase := baselineForCenter(aiSubFace, row2Center)
+	botMicroTagBase := baselineForCenter(microTagFace, row2Center)
+
+	// 2. 实时网速模块
+	if plan.ShowNet {
+		upVal, upUnit := FormatCompactSpeedParts(sample.UploadBps, cfg.Unit)
+		downVal, downUnit := FormatCompactSpeedParts(sample.DownloadBps, cfg.Unit)
+		arrowX := math.Floor(float64(plan.NetLeft)+px(4.5)) + 0.5
+		valMinLeft := plan.NetLeft + int(math.Round(px(10.0)))
+		valRight := plan.NetLeft + int(math.Round(px(36.0)))
+		unitLeft := plan.NetLeft + int(math.Round(px(38.5)))
+		arrowH := px(6.8)
+
+		drawSlenderArrowUp(img, arrowX, row1Center, arrowH, scale, pal.upAccent)
+		drawSlenderArrowDown(img, arrowX, row2Center, arrowH, scale, pal.downAccent)
+		drawTextRight(img, speedValFace, upVal, valMinLeft, valRight, topSpeedBase, pal.textMain)
+		drawTextLeft(img, speedUnitFace, upUnit, unitLeft, topSpeedBase, pal.textUnit)
+		drawTextRight(img, speedValFace, downVal, valMinLeft, valRight, botSpeedBase, pal.textMain)
+		drawTextLeft(img, speedUnitFace, downUnit, unitLeft, botSpeedBase, pal.textUnit)
+	}
+
+	// 3. CPU & RAM 极简无进度条模块（立省 ~50 DIP）
+	if plan.ShowCpuRam {
+		if plan.CpuDivX > 0 {
+			drawVerticalDivider(img, plan.CpuDivX, h, scale, pal.divider)
+		}
 		cpuPct := clampPercent(sample.CPUPercent)
 		memPct := clampPercent(sample.MemPercent)
+		cpuCol := resolveHeatInk(cpuPct, pal)
+		memCol := resolveHeatInk(memPct, pal)
 
-		metricLeft := int(math.Round(px(126)))
-		metricRight := w - int(math.Round(px(10)))
-		barLeft := float64(metricLeft) + px(26)
-		barWidth := float64(metricRight) - barLeft - px(28)
-		barH := math.Max(2.2, px(2.6))
+		drawTextLeft(img, labelFace, "CPU", plan.CpuLeft, topLabelBase, pal.textLabel)
+		drawTextRight(img, pctFace, fmt.Sprintf("%d%%", int(math.Round(cpuPct))), plan.CpuLeft+int(math.Round(px(21))), plan.CpuRight, topPctBase, cpuCol)
+		drawTextLeft(img, labelFace, "RAM", plan.CpuLeft, botLabelBase, pal.textLabel)
+		drawTextRight(img, pctFace, fmt.Sprintf("%d%%", int(math.Round(memPct))), plan.CpuLeft+int(math.Round(px(21))), plan.CpuRight, botPctBase, memCol)
+	}
 
-		// CPU 行
-		drawTextLeft(img, labelFace, "CPU", metricLeft, topBaseline, pal.textMuted)
-		if barWidth >= px(16) {
-			drawMicroBar(img, barLeft, float64(h)*0.29-barH/2, barWidth, barH, cpuPct, pal)
+	// 4. AI 额度微圆环仪表模块（专属平台几何徽标 + 与 CPU/RAM 严格对称的 5h/7d 双行排版）
+	for _, slot := range plan.AISlots {
+		if slot.DivX > 0 {
+			drawVerticalDivider(img, slot.DivX, h, scale, pal.divider)
 		}
-		drawTextAligned(img, valFace, fmt.Sprintf("%d%%", int(math.Round(cpuPct))), metricLeft, metricRight, topBaseline, pal.textMain, false, color.NRGBA{})
+		q := slot.Quota
+		brandCol := platformBrandDotColor(q.Platform, isLight)
+		ringCol := resolveQuotaRingColor(q, pal)
 
-		// RAM 行
-		drawTextLeft(img, labelFace, "RAM", metricLeft, botBaseline, pal.textMuted)
-		if barWidth >= px(16) {
-			drawMicroBar(img, barLeft, float64(h)*0.71-barH/2, barWidth, barH, memPct, pal)
+		textLeft := slot.Left
+		if !plan.CompactAI {
+			ringCx := float64(slot.Left) + px(10.2)
+			ringCy := float64(h) * 0.50
+			ringR := px(8.8)
+			ringStroke := math.Max(1.6, px(1.85))
+			drawMiniQuotaRing(img, ringCx, ringCy, ringR, ringStroke, q.PrimaryPct, q.Unlimited, ringCol, pal.ringTrack)
+			drawPlatformVectorGlyph(img, q.Platform, ringCx, ringCy, px(4.3), scale, brandCol)
+			textLeft = slot.Left + int(math.Round(px(23.5)))
+		} else {
+			// 紧凑模式上下对称栈叠：上行绘平台极简几何标识，下行正下方居中放 2 字母平台短码（与左侧 ↑/↓ 双行严丝合缝）
+			glyphCx := float64(slot.Left) + px(6.8)
+			drawPlatformVectorGlyph(img, q.Platform, glyphCx, row1Center, px(3.85), scale, brandCol)
+			tagCol := brandCol
+			tagCol.A = clampByte(float64(brandCol.A) * 0.85)
+			drawTextCentered(img, microTagFace, platformMicroCode(q.Platform), glyphCx, botMicroTagBase, tagCol)
+			textLeft = slot.Left + int(math.Round(px(17.5)))
 		}
-		drawTextAligned(img, valFace, fmt.Sprintf("%d%%", int(math.Round(memPct))), metricLeft, metricRight, botBaseline, pal.textMain, false, color.NRGBA{})
+
+		rightEdge := slot.Right
+		valMinLeft := textLeft + int(math.Round(px(15.0)))
+
+		// 上行：5h / PT / TR / QD / KR / CR（左，与 CPU 同字号）+ 主数值（右对齐，与 22% 同字号）
+		pLabel := sanitizeOverlayText(q.PrimaryLabel)
+		if pLabel == "" {
+			pLabel = sanitizeOverlayText(q.ShortName)
+		}
+		pText := sanitizeOverlayText(q.PrimaryText)
+		if pText == "" {
+			pText = "--"
+		}
+		drawTextLeft(img, labelFace, pLabel, textLeft, topLabelBase, pal.textLabel)
+		pValCol := resolveQuotaValueInk(q.PrimaryPct, q.Unlimited, q.HasAlert, pal)
+		drawTextRight(img, pctFace, pText, valMinLeft, rightEdge, topPctBase, pValCol)
+
+		// 下行：7d / 24h / RST / EXP（左，与 RAM 同字号）+ 次数值（右对齐，严格对称）
+		sLabel := sanitizeOverlayText(q.SecondaryLabel)
+		sText := sanitizeOverlayText(q.SecondaryText)
+		if sText == "" {
+			sText = sanitizeOverlayText(q.AccountLabel)
+		}
+		if sText == "" {
+			sText = sanitizeOverlayText(q.PlanBadge)
+		}
+		if sLabel != "" {
+			drawTextLeft(img, labelFace, sLabel, textLeft, botLabelBase, pal.textLabel)
+			sValCol := pal.textUnit
+			sFace := aiSubFace
+			if q.SecondaryPct >= 0 {
+				sFace = pctFace
+				sValCol = resolveQuotaValueInk(q.SecondaryPct, false, q.SecondaryPct < 20, pal)
+			}
+			drawTextRight(img, sFace, truncateTextToWidth(sFace, sText, rightEdge-valMinLeft+4), valMinLeft, rightEdge, botPctBase, sValCol)
+		} else if sText != "" {
+			sub := truncateTextToWidth(aiSubFace, sText, rightEdge-textLeft)
+			drawTextRight(img, aiSubFace, sub, textLeft, rightEdge, botAISubBase, pal.textUnit)
+		}
 	}
 
 	return img
 }
 
-func clampPercent(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-		return 0
+func resolveQuotaValueInk(pct int, unlimited bool, alert bool, pal overlayPalette) color.NRGBA {
+	if unlimited {
+		return pal.textMain
 	}
-	if v > 100 {
-		return 100
+	if alert || (pct >= 0 && pct < 20) {
+		return pal.ringCritical
 	}
-	return v
+	if pct >= 0 && pct < 45 {
+		return pal.heatWarn
+	}
+	return pal.textMain
 }
 
-func drawGlassCapsule(img *image.RGBA, x, y, w, h, r float64, pal overlayPalette) {
-	cx := x + w/2
-	cy := y + h/2
-	hx := w/2 - r
-	hy := h/2 - r
-	bounds := img.Bounds()
-	for py := bounds.Min.Y; py < bounds.Max.Y; py++ {
-		t := float64(py-bounds.Min.Y) / math.Max(1, float64(bounds.Dy()-1))
-		fill := lerpNRGBA(pal.bgTop, pal.bgBottom, t)
-		for px := bounds.Min.X; px < bounds.Max.X; px++ {
-			fx := math.Abs(float64(px)+0.5-cx) - hx
-			fy := math.Abs(float64(py)+0.5-cy) - hy
-			ox := math.Max(fx, 0)
-			oy := math.Max(fy, 0)
-			dist := math.Hypot(ox, oy) + math.Min(math.Max(fx, fy), 0) - r
-
-			// 抗锯齿填充覆盖率
-			cov := clamp01(0.5 - dist)
-			if cov <= 0 {
-				continue
-			}
-			c := fill
-			c.A = uint8(math.Round(float64(c.A) * cov))
-			blendPixel(img, px, py, c)
-
-			// 1px 精致边框描边
-			borderCov := clamp01(1.0 - math.Abs(dist+0.5))
-			if borderCov > 0 {
-				bc := pal.border
-				if float64(py) < y+2.2 {
-					bc = lerpNRGBA(pal.topSheen, pal.border, 0.55)
-				}
-				bc.A = uint8(math.Round(float64(bc.A) * borderCov))
-				blendPixel(img, px, py, bc)
-			}
-		}
+func resolveHeatInk(pct float64, pal overlayPalette) color.NRGBA {
+	if pct >= 88 {
+		return pal.heatHigh
 	}
+	if pct >= 70 {
+		return pal.heatWarn
+	}
+	return pal.textMain
 }
 
-func drawMicroBar(img *image.RGBA, x, y, w, h, pct float64, pal overlayPalette) {
-	r := h / 2
-	drawRoundedRectFill(img, x, y, w, h, r, pal.barTrack)
-	fillW := w * (pct / 100.0)
-	if fillW < h {
-		fillW = h
+func resolveQuotaRingColor(q contract.TaskbarAIPlatformQuota, pal overlayPalette) color.NRGBA {
+	if q.Unlimited {
+		return pal.ringUnlimited
 	}
-	barColor := pal.barLow
-	if pct >= 90 {
-		barColor = pal.barHigh
-	} else if pct >= 75 {
-		barColor = pal.barWarn
+	if q.PrimaryPct < 0 {
+		return pal.ringUnlimited
 	}
-	drawRoundedRectFill(img, x, y, fillW, h, r, barColor)
+	if q.PrimaryPct < 20 || q.HasAlert {
+		return pal.ringCritical
+	}
+	if q.PrimaryPct < 45 {
+		return pal.ringWarn
+	}
+	return pal.ringHealthy
 }
-
-func drawRoundedRectFill(img *image.RGBA, x, y, w, h, r float64, col color.NRGBA) {
-	if w <= 0 || h <= 0 {
-		return
-	}
-	if r > w/2 {
-		r = w / 2
-	}
-	if r > h/2 {
-		r = h / 2
-	}
-	minX := maxInt(img.Bounds().Min.X, int(math.Floor(x-1)))
-	maxX := minInt(img.Bounds().Max.X, int(math.Ceil(x+w+1)))
-	minY := maxInt(img.Bounds().Min.Y, int(math.Floor(y-1)))
-	maxY := minInt(img.Bounds().Max.Y, int(math.Ceil(y+h+1)))
-	cx := x + w/2
-	cy := y + h/2
-	hx := w/2 - r
-	hy := h/2 - r
-	for py := minY; py < maxY; py++ {
-		for px := minX; px < maxX; px++ {
-			fx := math.Abs(float64(px)+0.5-cx) - hx
-			fy := math.Abs(float64(py)+0.5-cy) - hy
-			dist := math.Hypot(math.Max(fx, 0), math.Max(fy, 0)) + math.Min(math.Max(fx, fy), 0) - r
-			cov := clamp01(0.5 - dist)
-			if cov <= 0 {
-				continue
-			}
-			c := col
-			c.A = uint8(math.Round(float64(c.A) * cov))
-			blendPixel(img, px, py, c)
-		}
-	}
-}
-
-func drawArrowUp(img *image.RGBA, cx, cy, size float64, col color.NRGBA) {
-	b := img.Bounds()
-	ras := vector.NewRasterizer(b.Dx(), b.Dy())
-	half := float32(size * 0.55)
-	top := float32(cy - size*0.48)
-	bot := float32(cy + size*0.44)
-	mid := float32(cx)
-	ras.MoveTo(mid, top)
-	ras.LineTo(mid+half, bot)
-	ras.LineTo(mid-half, bot)
-	ras.ClosePath()
-	ras.Draw(img, b, image.NewUniform(col), image.Point{})
-}
-
-func drawArrowDown(img *image.RGBA, cx, cy, size float64, col color.NRGBA) {
-	b := img.Bounds()
-	ras := vector.NewRasterizer(b.Dx(), b.Dy())
-	half := float32(size * 0.55)
-	top := float32(cy - size*0.44)
-	bot := float32(cy + size*0.48)
-	mid := float32(cx)
-	ras.MoveTo(mid-half, top)
-	ras.LineTo(mid+half, top)
-	ras.LineTo(mid, bot)
-	ras.ClosePath()
-	ras.Draw(img, b, image.NewUniform(col), image.Point{})
-}
-
-func drawTextLeft(img *image.RGBA, fc font.Face, text string, x, baseline int, col color.NRGBA) {
-	d := &font.Drawer{
-		Dst:  img,
-		Src:  image.NewUniform(col),
-		Face: fc,
-		Dot:  fixed.P(x, baseline),
-	}
-	d.DrawString(text)
-}
-
-func drawTextAligned(img *image.RGBA, fc font.Face, text string, minLeft, rightEdge, baseline int, col color.NRGBA, shadow bool, shadowCol color.NRGBA) {
-	adv := font.MeasureString(fc, text).Round()
-	x := rightEdge - adv
-	if x < minLeft {
-		x = minLeft
-	}
-	if shadow {
-		drawTextLeft(img, fc, text, x, baseline+1, shadowCol)
-	}
-	drawTextLeft(img, fc, text, x, baseline, col)
-}
-
-func lerpNRGBA(a, b color.NRGBA, t float64) color.NRGBA {
-	t = clamp01(t)
-	lerp := func(x, y uint8) uint8 {
-		return uint8(math.Round(float64(x)*(1-t) + float64(y)*t))
-	}
-	return color.NRGBA{
-		R: lerp(a.R, b.R),
-		G: lerp(a.G, b.G),
-		B: lerp(a.B, b.B),
-		A: lerp(a.A, b.A),
-	}
-}
-
-func blendPixel(img *image.RGBA, x, y int, src color.NRGBA) {
-	if !image.Pt(x, y).In(img.Bounds()) || src.A == 0 {
-		return
-	}
-	off := img.PixOffset(x, y)
-	sa := float64(src.A) / 255.0
-	sr := float64(src.R) * sa
-	sg := float64(src.G) * sa
-	sb := float64(src.B) * sa
-
-	inv := 1.0 - sa
-	dr := float64(img.Pix[off+0])
-	dg := float64(img.Pix[off+1])
-	db := float64(img.Pix[off+2])
-	da := float64(img.Pix[off+3])
-
-	img.Pix[off+0] = clampByte(sr + dr*inv)
-	img.Pix[off+1] = clampByte(sg + dg*inv)
-	img.Pix[off+2] = clampByte(sb + db*inv)
-	img.Pix[off+3] = clampByte(float64(src.A) + da*inv)
-}
-
-func clamp01(v float64) float64 {
-	if v < 0 {
-		return 0
-	}
-	if v > 1 {
-		return 1
-	}
-	return v
-}
-
-func clampByte(v float64) uint8 {
-	if v < 0 {
-		return 0
-	}
-	if v > 255 {
-		return 255
-	}
-	return uint8(math.Round(v))
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
-// rgbaToPremultipliedBGRA 将 image.RGBA (已预乘 Alpha) 复制为 Win32 UpdateLayeredWindow 所需的 BGRA 字节序列。
-func rgbaToPremultipliedBGRA(img *image.RGBA, dst []byte) {
-	src := img.Pix
-	n := len(src)
-	if len(dst) < n {
-		n = len(dst)
-	}
-	for i := 0; i+3 < n; i += 4 {
-		dst[i+0] = src[i+2] // B
-		dst[i+1] = src[i+1] // G
-		dst[i+2] = src[i+0] // R
-		dst[i+3] = src[i+3] // A
-	}
-}
-
-// unused draw import guard for vector.Draw compatibility
-var _ = draw.Over

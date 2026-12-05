@@ -1,4 +1,3 @@
-import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TraeAccountCard } from "../cards/TraeAccountCard";
@@ -221,6 +220,8 @@ describe("AIHub Four New Platforms (Trae / Qoder / Kiro / Cursor)", () => {
         onDelete={vi.fn()}
       />,
     );
+    expect(screen.queryByTestId("trae-checkin-tr_cn_1")).toBeNull();
+    fireEvent.click(screen.getByTestId("trae-more-tr_cn_1"));
     const btn = screen.getByTestId("trae-checkin-tr_cn_1");
     fireEvent.click(btn);
     expect(onCheckin).toHaveBeenCalledTimes(1);
@@ -247,6 +248,7 @@ describe("AIHub Four New Platforms (Trae / Qoder / Kiro / Cursor)", () => {
         onDelete={vi.fn()}
       />,
     );
+    fireEvent.click(screen.getByTestId("trae-more-tr_gl_1"));
     expect(screen.queryByTestId("trae-checkin-tr_gl_1")).toBeNull();
   });
 
@@ -313,6 +315,8 @@ describe("AIHub Four New Platforms (Trae / Qoder / Kiro / Cursor)", () => {
       </div>,
     );
 
+    expect(screen.queryByTestId("qoder-checkin-qd_cn_1")).toBeNull();
+    fireEvent.click(screen.getByTestId("qoder-more-qd_cn_1"));
     fireEvent.click(screen.getByTestId("qoder-checkin-qd_cn_1"));
     expect(onQoderCheckin).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("kiro-banned-kr_banned").textContent).toContain("TemporarilySuspended");

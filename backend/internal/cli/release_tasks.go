@@ -27,6 +27,8 @@ type PublishReleaseOptions struct {
 	BumpVersion       bool
 	Rebuild           bool
 	SkipTests         bool
+	ForceWeb          bool
+	Compression       string
 }
 
 type moteReleaseMetadata struct {
@@ -162,14 +164,14 @@ func buildReleaseBody(version string, notes string, assets []ReleaseAssetMeta, f
 }
 
 // BuildAndPackageRelease 构建 Windows 安装包与 MyGo Ed25519 签名热更新套件并汇总产物摘要。
-func BuildAndPackageRelease(repoRoot string, skipTests bool) int {
+func BuildAndPackageRelease(repoRoot string, opts WindowsBuildOptions) int {
 	version, err := ReadVersionName(repoRoot)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[release] %v\n", err)
 		return 1
 	}
 	fmt.Printf("[release] 开始构建发布产物 (v%s)...\n", version)
-	if code := BuildWindowsInstaller(repoRoot, WindowsBuildOptions{SkipTests: skipTests}); code != 0 {
+	if code := BuildWindowsInstaller(repoRoot, opts); code != 0 {
 		return code
 	}
 	installerPath := filepath.Join(repoRoot, "dist", "installer", fmt.Sprintf("Mote-Setup-%s.exe", version))
@@ -254,7 +256,11 @@ func PublishGitHubRelease(repoRoot string, opts PublishReleaseOptions) int {
 	}
 	if opts.Rebuild || !fileExists(installerPath) {
 		fmt.Printf("[publish-release] 自动构建 Windows 安装包 (v%s)...\n", version)
-		if code := BuildWindowsInstaller(repoRoot, WindowsBuildOptions{SkipTests: opts.SkipTests}); code != 0 {
+		if code := BuildWindowsInstaller(repoRoot, WindowsBuildOptions{
+			SkipTests:   opts.SkipTests,
+			ForceWeb:    opts.ForceWeb,
+			Compression: opts.Compression,
+		}); code != 0 {
 			return code
 		}
 	}

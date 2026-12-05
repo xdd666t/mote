@@ -67,6 +67,7 @@ declare module "@mote/app-desktop-ipc" {
     "aihub.toggleFloatingCard": { req: { visible?: boolean }; resp: { visible: boolean; alwaysOnTop: boolean; opacity: number; supported: boolean } };
     "aihub.setFloatingCardOptions": { req: { alwaysOnTop?: boolean; opacity?: number; hoverOpaque?: boolean }; resp: { visible: boolean; alwaysOnTop: boolean; opacity: number; supported: boolean } };
     "aihub.focusMainWindow": { req: Record<string, never>; resp: { ok: boolean } };
+    "aihub.selectTaskbarPlatform": { req: { platform: string }; resp: { ok: boolean } };
     "aihub.agyCliStatus": { req: { force?: boolean }; resp: Record<string, unknown> };
     "aihub.installAgyCli": { req: Record<string, never>; resp: Record<string, unknown> };
     "aihub.cancelAgyCliInstall": { req: Record<string, never>; resp: Record<string, unknown> };
@@ -76,6 +77,7 @@ declare module "@mote/app-desktop-ipc" {
   interface BackendEventTopicMap {
     "aihub.updated": Record<string, unknown>;
     "aihub.progress": Record<string, unknown>;
+    "aihub.popoverPlatform": { platform: string };
   }
 }
 
