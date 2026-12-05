@@ -1,0 +1,293 @@
+package aihub
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"mote/backend/internal/core/persistence"
+)
+
+func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, accountID string, restartClient bool) (SwitchAccountResult, error) {
+	lock := r.lockForAccount(PlatformWorkBuddy, accountID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	started := time.Now()
+	acc, ok := r.findWorkBuddyAccount(accountID)
+	if !ok {
+		return SwitchAccountResult{}, fmt.Errorf("未找到 WorkBuddy 账号: %s", accountID)
+	}
+	accessToken := strings.TrimSpace(r.openSecret(acc.AccessTokenSealed))
+	if accessToken == "" {
+		return SwitchAccountResult{}, errors.New("WorkBuddy 账号缺少有效 accessToken")
+	}
+
+	authFile := r.workBuddyAuthFilePath()
+	snapID := r.captureSwitchSnapshot(PlatformWorkBuddy, []string{authFile, workBuddyLogoutMarkerPath(authFile)}, nil)
+
+	if restartClient {
+		_ = r.stopPlatformClient(ctx, PlatformWorkBuddy)
+	}
+	var existingBytes []byte
+	var existingHash [32]byte
+	hasExisting := false
+	var existingJSON map[string]any
+	if raw, err := os.ReadFile(authFile); err == nil {
+		existingBytes = raw
+		existingHash = sha256.Sum256(raw)
+		hasExisting = true
+		if uErr := json.Unmarshal(raw, &existingJSON); uErr != nil {
+			return SwitchAccountResult{}, fmt.Errorf("现有 WorkBuddy 登录信息不是有效 JSON，已停止覆盖: %w", uErr)
+		}
+	}
+
+	var authRaw, profileRaw map[string]any
+	if s := r.openSecret(acc.AuthRawSealed); s != "" {
+		_ = json.Unmarshal([]byte(s), &authRaw)
+	}
+	if s := r.openSecret(acc.ProfileRawSealed); s != "" {
+		_ = json.Unmarshal([]byte(s), &profileRaw)
+	}
+
+	encrypt := containsWBEncryptedWrapper(existingJSON) || containsWBEncryptedWrapper(authRaw) || containsWBEncryptedWrapper(profileRaw)
+	var wbKey *wbOfficialKey
+	if encrypt {
+		var kErr error
+		wbKey, kErr = r.getWorkBuddyOfficialKey(ctx)
+		if kErr != nil {
+			return SwitchAccountResult{}, kErr
+		}
+		if existingJSON != nil {
+			if err := decodeWBSessionWithKey(existingJSON, wbKey); err != nil {
+				return SwitchAccountResult{}, err
+			}
+		}
+		if authRaw != nil {
+			if err := decodeWBSessionWithKey(authRaw, wbKey); err != nil {
+				return SwitchAccountResult{}, err
+			}
+		}
+		if profileRaw != nil {
+			wrap := map[string]any{"account": profileRaw}
+			if err := decodeWBSessionWithKey(wrap, wbKey); err != nil {
+				return SwitchAccountResult{}, err
+			}
+			profileRaw, _ = wrap["account"].(map[string]any)
+		}
+	}
+
+	session := buildWBClientSession(acc, accessToken, r.openSecret(acc.RefreshTokenSealed), authRaw, profileRaw, existingJSON)
+	toWrite := session
+	if encrypt {
+		var eErr error
+		toWrite, eErr = encodeWBSessionWithKey(session, wbKey)
+		if eErr != nil {
+			return SwitchAccountResult{}, eErr
+		}
+	}
+	encoded, err := json.MarshalIndent(toWrite, "", "  ")
+	if err != nil {
+		return SwitchAccountResult{}, err
+	}
+
+	if hasExisting {
+		curBytes, rErr := os.ReadFile(authFile)
+		if rErr == nil && !bytes.Equal(existingBytes, curBytes) {
+			curHash := sha256.Sum256(curBytes)
+			if curHash != existingHash {
+				return SwitchAccountResult{}, errors.New("WorkBuddy 登录信息在切号期间被官方客户端更新，已停止覆盖，请重试")
+			}
+		}
+	}
+	if err = persistence.AtomicWriteFile(authFile, append(encoded, '\n'), 0o600); err != nil {
+		return SwitchAccountResult{}, fmt.Errorf("写入 WorkBuddy 登录文件失败: %w", err)
+	}
+	_ = os.Remove(workBuddyLogoutMarkerPath(authFile))
+
+	verifyBytes, err := os.ReadFile(authFile)
+	if err != nil {
+		return SwitchAccountResult{}, fmt.Errorf("回读校验 WorkBuddy 登录文件失败: %w", err)
+	}
+	var verified map[string]any
+	if err = json.Unmarshal(verifyBytes, &verified); err != nil {
+		return SwitchAccountResult{}, fmt.Errorf("回读校验 WorkBuddy JSON 失败: %w", err)
+	}
+	if encrypt {
+		if err = decodeWBSessionWithKey(verified, wbKey); err != nil {
+			return SwitchAccountResult{}, err
+		}
+	}
+	authObj, _ := verified["auth"].(map[string]any)
+	if firstString(authObj, "accessToken") != accessToken {
+		return SwitchAccountResult{}, errors.New("校验 WorkBuddy 登录信息失败，未写入目标账号")
+	}
+	for _, reqKey := range []string{"account", "auth", "accounts", "allAccounts"} {
+		if _, exists := verified[reqKey]; !exists {
+			return SwitchAccountResult{}, fmt.Errorf("校验 WorkBuddy 登录信息失败，缺少官方字段 %s", reqKey)
+		}
+	}
+
+	r.touchLastSwitched(ctx, PlatformWorkBuddy, acc.ID)
+	r.setActiveAccount(ctx, PlatformWorkBuddy, acc.ID)
+	var restartWarn string
+	restarted := false
+	if restartClient {
+		if launchErr := r.launchPlatformClient(PlatformWorkBuddy); launchErr != nil {
+			restartWarn = launchErr.Error()
+		} else {
+			restarted = true
+		}
+	}
+	label := nonEmptyOr(acc.Nickname, nonEmptyOr(acc.Email, acc.UID))
+	r.recordSwitchHistory(ctx, SwitchHistoryEntry{
+		Platform:      PlatformWorkBuddy,
+		AccountID:     acc.ID,
+		AccountLabel:  label,
+		SnapshotID:    snapID,
+		WrittenTarget: authFile,
+		Targets:       []string{authFile},
+		Restarted:     restarted,
+		Warning:       restartWarn,
+		SwitchedAt:    time.Now().UnixMilli(),
+		DurationMs:    time.Since(started).Milliseconds(),
+	})
+	return SwitchAccountResult{
+		Platform:      PlatformWorkBuddy,
+		AccountID:     acc.ID,
+		AccountLabel:  label,
+		SnapshotID:    snapID,
+		Restarted:     restarted,
+		RestartWarn:   restartWarn,
+		WrittenTarget: authFile,
+	}, nil
+}
+
+func buildWBClientSession(
+	acc storedWorkBuddyAccount,
+	accessToken, refreshToken string,
+	authRaw, profileRaw, existing map[string]any,
+) map[string]any {
+	accObj := deepCloneJSONMap(profileRaw)
+	if accObj == nil && authRaw != nil {
+		if nested, ok := authRaw["account"].(map[string]any); ok {
+			accObj = deepCloneJSONMap(nested)
+		}
+	}
+	if accObj == nil {
+		accObj = map[string]any{}
+	}
+	if acc.UID != "" {
+		accObj["uid"] = acc.UID
+	}
+	if acc.Nickname != "" {
+		accObj["nickname"] = acc.Nickname
+	}
+	if acc.EnterpriseID != "" {
+		accObj["enterpriseId"] = acc.EnterpriseID
+	}
+	if acc.EnterpriseName != "" {
+		accObj["enterpriseName"] = acc.EnterpriseName
+	}
+	setDefault(accObj, "type", "personal")
+	setDefault(accObj, "accountType", "")
+	setDefault(accObj, "idp", "")
+	setDefault(accObj, "oneidAccountId", "")
+	setDefault(accObj, "areaInfoComplete", false)
+	setDefault(accObj, "isCurrentOneIdEnterprise", false)
+	setDefault(accObj, "isFirstLogin", false)
+	accObj["lastLogin"] = true
+	accObj["pluginEnabled"] = true
+	setDefault(accObj, "deployStatus", map[string]any{"statusCode": 0, "statusMsg": "", "detailMsg": ""})
+	setDefault(accObj, "sso", map[string]any{"domain": "", "domainModifiedTimes": 0})
+
+	var authObj map[string]any
+	if authRaw != nil {
+		if nested, ok := authRaw["auth"].(map[string]any); ok {
+			authObj = deepCloneJSONMap(nested)
+		} else if _, hasTok := authRaw["accessToken"]; hasTok {
+			authObj = deepCloneJSONMap(authRaw)
+		}
+	}
+	if authObj == nil {
+		authObj = map[string]any{}
+	}
+	nowMs := time.Now().UnixMilli()
+	authObj["accessToken"] = accessToken
+	authObj["refreshToken"] = refreshToken
+	authObj["tokenType"] = nonEmptyOr(acc.TokenType, "Bearer")
+	authObj["domain"] = acc.Domain
+	authObj["lastRefreshTime"] = nowMs
+	if acc.ExpiresAt > 0 {
+		authObj["expiresAt"] = acc.ExpiresAt
+		secLeft := maxInt64(0, (acc.ExpiresAt-nowMs)/1000)
+		authObj["expiresIn"] = secLeft
+		refExp, ok := jsonInt64Field(authObj, "refreshExpiresAt", "refresh_expires_at")
+		if !ok || refExp <= 0 {
+			refExp = acc.ExpiresAt
+		}
+		authObj["refreshExpiresAt"] = refExp
+		authObj["refreshExpiresIn"] = maxInt64(0, (refExp-nowMs)/1000)
+	} else {
+		setDefault(authObj, "expiresIn", 0)
+		setDefault(authObj, "refreshExpiresIn", 0)
+	}
+	setDefault(authObj, "scope", "openid profile offline_access email")
+
+	base := existing
+	if base == nil {
+		base = authRaw
+	}
+	session := deepCloneJSONMap(base)
+	if session == nil {
+		session = map[string]any{}
+	}
+	mergeList := func(key string) []any {
+		rawList, _ := session[key].([]any)
+		out := make([]any, 0, len(rawList)+1)
+		found := false
+		for _, item := range rawList {
+			m, ok := item.(map[string]any)
+			if !ok {
+				out = append(out, item)
+				continue
+			}
+			if acc.UID != "" && firstString(m, "uid") == acc.UID {
+				out = append(out, deepCloneJSONMap(accObj))
+				found = true
+			} else {
+				cp := deepCloneJSONMap(m)
+				cp["lastLogin"] = false
+				out = append(out, cp)
+			}
+		}
+		if !found {
+			out = append(out, deepCloneJSONMap(accObj))
+		}
+		return out
+	}
+	session["account"] = accObj
+	session["auth"] = authObj
+	session["accounts"] = mergeList("accounts")
+	session["allAccounts"] = mergeList("allAccounts")
+	return session
+}
+
+func setDefault(m map[string]any, k string, v any) {
+	if _, exists := m[k]; !exists {
+		m[k] = v
+	}
+}
+
+func maxInt64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}

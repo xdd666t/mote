@@ -1,0 +1,329 @@
+package aihub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"mote/backend/internal/core/logging"
+)
+
+func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string) error {
+	lock := r.lockForAccount(PlatformWorkBuddy, accountID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	acc, ok := r.findWorkBuddyAccount(accountID)
+	if !ok {
+		return fmt.Errorf("未找到 WorkBuddy 账号: %s", accountID)
+	}
+	origAccessSealed := acc.AccessTokenSealed
+	origRefreshSealed := acc.RefreshTokenSealed
+	access := strings.TrimSpace(r.openSecret(origAccessSealed))
+	refresh := strings.TrimSpace(r.openSecret(origRefreshSealed))
+	domain := acc.Domain
+	if access == "" {
+		return errors.New("WorkBuddy 账号缺少 accessToken")
+	}
+
+	// 尝试静默刷新 Token（失败时回退原 accessToken 继续查询）
+	if refresh != "" {
+		if tokData, err := r.refreshWorkBuddyToken(ctx, access, refresh, domain); err == nil {
+			nextAccess := firstString(tokData, "accessToken", "access_token")
+			nextRefresh := firstString(tokData, "refreshToken", "refresh_token")
+			nextDomain := firstString(tokData, "domain")
+			nextExp := parseWBTokenExpiryMs(tokData)
+			if nextAccess != "" {
+				access = nextAccess
+				if sealed, sErr := r.sealSecret(nextAccess); sErr == nil {
+					acc.AccessTokenSealed = sealed
+				}
+			}
+			if nextRefresh != "" {
+				refresh = nextRefresh
+				if sealed, sErr := r.sealSecret(nextRefresh); sErr == nil {
+					acc.RefreshTokenSealed = sealed
+				}
+			}
+			if nextDomain != "" {
+				domain = nextDomain
+				acc.Domain = nextDomain
+			}
+			if nextExp > 0 {
+				acc.ExpiresAt = nextExp
+			}
+		}
+	}
+
+	dosageDoc, _ := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-dosage-notify", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
+	paymentDoc, _ := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-payment-type", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
+
+	var resDoc map[string]any
+	var resErr error
+	if acc.EnterpriseID != "" {
+		entDoc, eErr := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-enterprise-user-usage", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
+		if eErr != nil {
+			resErr = eErr
+		} else {
+			resDoc = wrapWBEnterpriseUsage(entDoc)
+		}
+	} else {
+		body := map[string]any{
+			"PageNumber":      1,
+			"PageSize":        100,
+			"ProductCode":     "p_tcaca",
+			"Status":          []int{0, 3},
+			"OnlyValidPeriod": true,
+		}
+		resDoc, resErr = r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-user-resource", body, access, acc.UID, "", domain)
+	}
+
+	checkinState, checkinErr := r.fetchWorkBuddyCheckinStatus(ctx, access, acc.UID, acc.EnterpriseID, domain)
+
+	nowMs := time.Now().UnixMilli()
+	var profileMap map[string]any
+	if s := r.openSecret(acc.ProfileRawSealed); s != "" {
+		_ = json.Unmarshal([]byte(s), &profileMap)
+	}
+
+	quota := buildWorkBuddyQuota(resDoc, dosageDoc, paymentDoc, profileMap, nowMs)
+	var quotaRawSealed string
+	if resErr == nil && resDoc != nil {
+		rawBundle := map[string]any{"userResource": resDoc}
+		if dosageDoc != nil {
+			rawBundle["dosage"] = dosageDoc
+		}
+		if paymentDoc != nil {
+			rawBundle["paymentType"] = paymentDoc
+		}
+		if b, mErr := json.Marshal(rawBundle); mErr == nil {
+			quotaRawSealed, _ = r.sealSecret(string(b))
+		}
+	}
+	var errMsg string
+	reauth := false
+	if resErr != nil {
+		errMsg = logging.RedactSecrets(resErr.Error())
+		lower := strings.ToLower(errMsg)
+		if strings.Contains(lower, "http=401") || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "token") {
+			reauth = true
+		}
+	}
+
+	r.mu.Lock()
+	for i := range r.state.WorkBuddyAccounts {
+		a := &r.state.WorkBuddyAccounts[i]
+		if a.ID == accountID {
+			// CAS 防竞态：若并发 OAuth 重登期间凭据已更新，则不覆盖新凭据
+			if a.AccessTokenSealed == origAccessSealed && a.RefreshTokenSealed == origRefreshSealed {
+				a.AccessTokenSealed = acc.AccessTokenSealed
+				a.RefreshTokenSealed = acc.RefreshTokenSealed
+				a.Domain = acc.Domain
+				a.ExpiresAt = acc.ExpiresAt
+			}
+			if resErr == nil {
+				a.Quota = quota
+				if quotaRawSealed != "" {
+					a.QuotaRawSealed = quotaRawSealed
+				}
+				if quota.PaymentType != "" {
+					a.PaymentType = quota.PaymentType
+				}
+			} else if a.Quota == nil {
+				a.Quota = quota
+			}
+			if checkinErr == nil {
+				cp := checkinState
+				a.Checkin = &cp
+			}
+			a.QuotaError = errMsg
+			a.RequiresReauth = reauth
+			if reauth {
+				a.ReauthReason = errMsg
+			} else {
+				a.ReauthReason = ""
+			}
+			a.LastRefreshedAt = nowMs
+			break
+		}
+	}
+	_ = r.saveStateLocked(ctx)
+	r.mu.Unlock()
+	return resErr
+}
+
+// GetWorkBuddyCheckinStatus 查询国内版 WorkBuddy 每日签到状态。
+func (r *Runtime) GetWorkBuddyCheckinStatus(ctx context.Context, accountID string) (WorkBuddyCheckinState, error) {
+	acc, ok := r.findWorkBuddyAccount(accountID)
+	if !ok {
+		return WorkBuddyCheckinState{}, fmt.Errorf("未找到 WorkBuddy 账号: %s", accountID)
+	}
+	access := strings.TrimSpace(r.openSecret(acc.AccessTokenSealed))
+	state, err := r.fetchWorkBuddyCheckinStatus(ctx, access, acc.UID, acc.EnterpriseID, acc.Domain)
+	if err != nil {
+		return WorkBuddyCheckinState{}, err
+	}
+	r.mu.Lock()
+	for i := range r.state.WorkBuddyAccounts {
+		if r.state.WorkBuddyAccounts[i].ID == accountID {
+			cp := state
+			r.state.WorkBuddyAccounts[i].Checkin = &cp
+			break
+		}
+	}
+	_ = r.saveStateLocked(ctx)
+	r.mu.Unlock()
+	r.broadcastSnapshot()
+	return state, nil
+}
+
+// PerformWorkBuddyCheckin 执行一次国内版 WorkBuddy 每日签到并刷新积分。
+func (r *Runtime) PerformWorkBuddyCheckin(ctx context.Context, accountID string) (HubSnapshot, WorkBuddyCheckinState, error) {
+	acc, ok := r.findWorkBuddyAccount(accountID)
+	if !ok {
+		return r.Snapshot(), WorkBuddyCheckinState{}, fmt.Errorf("未找到 WorkBuddy 账号: %s", accountID)
+	}
+	access := strings.TrimSpace(r.openSecret(acc.AccessTokenSealed))
+	req, err := r.newWorkBuddyRequest(ctx, http.MethodPost, "/v2/billing/meter/daily-checkin", map[string]any{}, access, acc.UID, acc.EnterpriseID, acc.Domain, false)
+	if err != nil {
+		return r.Snapshot(), WorkBuddyCheckinState{}, err
+	}
+	resp, err := r.httpClient.Do(req)
+	if err != nil {
+		return r.Snapshot(), WorkBuddyCheckinState{}, fmt.Errorf("请求 daily-checkin 失败: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+	var doc map[string]any
+	if err = json.Unmarshal(raw, &doc); err != nil {
+		return r.Snapshot(), WorkBuddyCheckinState{}, fmt.Errorf("解析 daily-checkin 响应失败: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg := nonEmptyOr(firstString(doc, "message", "msg"), fmt.Sprintf("HTTP %d", resp.StatusCode))
+		return r.Snapshot(), WorkBuddyCheckinState{}, fmt.Errorf("签到请求失败: %s", msg)
+	}
+
+	code, _ := jsonInt64Field(doc, "code")
+	apiMsg := firstString(doc, "message", "msg")
+	state := WorkBuddyCheckinState{
+		Active:        true,
+		LastCheckinAt: time.Now().UnixMilli(),
+	}
+	if acc.Checkin != nil {
+		state = *acc.Checkin
+		state.LastCheckinAt = time.Now().UnixMilli()
+	}
+
+	if code != 0 {
+		state.LastMessage = nonEmptyOr(apiMsg, fmt.Sprintf("签到未完成 (code=%d)", code))
+		if strings.Contains(state.LastMessage, "已签到") || strings.Contains(strings.ToLower(state.LastMessage), "already") {
+			state.CheckedInToday = true
+		}
+	} else {
+		data, _ := doc["data"].(map[string]any)
+		state.CheckedInToday = true
+		if streak, ok := jsonInt64Field(data, "streak_days", "streakDays"); ok {
+			state.StreakDays = int(streak)
+		} else {
+			state.StreakDays++
+		}
+		if credit, ok := jsonInt64Field(data, "credit", "today_credit", "todayCredit"); ok {
+			state.TodayCredit = credit
+		}
+		state.LastMessage = nonEmptyOr(firstString(data, "message"), "今日签到成功")
+	}
+
+	r.mu.Lock()
+	for i := range r.state.WorkBuddyAccounts {
+		if r.state.WorkBuddyAccounts[i].ID == accountID {
+			cp := state
+			r.state.WorkBuddyAccounts[i].Checkin = &cp
+			break
+		}
+	}
+	_ = r.saveStateLocked(ctx)
+	r.mu.Unlock()
+
+	if code == 0 {
+		_ = r.refreshWorkBuddyAccount(ctx, accountID)
+	}
+	snap := r.Snapshot()
+	r.broadcastSnapshot()
+	return snap, state, nil
+}
+
+func (r *Runtime) fetchWorkBuddyCheckinStatus(ctx context.Context, access, uid, entID, domain string) (WorkBuddyCheckinState, error) {
+	paths := []string{"/v2/billing/meter/checkin-activity-status", "/v2/billing/meter/checkin-status"}
+	var lastErr error
+	for _, p := range paths {
+		doc, err := r.postWorkBuddyBilling(ctx, p, map[string]any{}, access, uid, entID, domain)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if code, ok := jsonInt64Field(doc, "code"); ok && code != 0 {
+			lastErr = fmt.Errorf("%s 返回 code=%d", p, code)
+			continue
+		}
+		data, _ := doc["data"].(map[string]any)
+		if data == nil {
+			lastErr = fmt.Errorf("%s 缺少 data", p)
+			continue
+		}
+		state := WorkBuddyCheckinState{
+			CheckedInToday: parseJSONBool(data, "today_checked_in", "todayCheckedIn", false),
+			Active:         parseJSONBool(data, "active", "Active", true),
+		}
+		if v, ok := jsonInt64Field(data, "streak_days", "streakDays"); ok {
+			state.StreakDays = int(v)
+		}
+		if v, ok := jsonInt64Field(data, "daily_credit", "dailyCredit"); ok {
+			state.DailyCredit = v
+		}
+		if v, ok := jsonInt64Field(data, "today_credit", "todayCredit"); ok {
+			state.TodayCredit = v
+		}
+		if v, ok := jsonInt64Field(data, "next_streak_day", "nextStreakDay"); ok {
+			state.NextStreakDay = int(v)
+		}
+		if v, ok := jsonInt64Field(data, "streak_bonus_credit", "streakBonusCredit"); ok {
+			state.StreakBonusCredit = v
+		}
+		return state, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("查询签到状态失败")
+	}
+	return WorkBuddyCheckinState{}, lastErr
+}
+
+func (r *Runtime) postWorkBuddyBilling(ctx context.Context, path string, body any, access, uid, entID, domain string) (map[string]any, error) {
+	req, err := r.newWorkBuddyRequest(ctx, http.MethodPost, path, body, access, uid, entID, domain, false)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("请求 %s 失败: %w", path, err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	var doc map[string]any
+	if err = json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("解析 %s 响应失败 (http=%d): %w", path, resp.StatusCode, err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg := nonEmptyOr(firstString(doc, "message", "msg"), "unknown error")
+		return nil, fmt.Errorf("请求 %s 失败 (http=%d): %s", path, resp.StatusCode, msg)
+	}
+	if code, ok := jsonInt64Field(doc, "code"); ok && code != 0 && code != 200 {
+		msg := nonEmptyOr(firstString(doc, "message", "msg"), "unknown error")
+		return nil, fmt.Errorf("请求 %s 失败 (code=%d): %s", path, code, msg)
+	}
+	return doc, nil
+}

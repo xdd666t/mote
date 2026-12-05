@@ -1,195 +1,482 @@
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
-import type { AIHubSnapshot, AITargetKind, MCPServerSpec, QuotaDisplayMode } from "@mote/domain";
+import { OperationTraceKeys } from "@mote/core-persistence";
+import type {
+  AIHubProgressEvent,
+  AIHubSnapshot,
+  AIPlatformId,
+  AIPlatformScope,
+  AutoBackupSettings,
+  OAuthSessionView,
+  SwitchAccountResult,
+  WorkBuddyAutoCheckinSettings,
+  WorkBuddyCheckinLogRecord,
+  WorkBuddyCheckinState,
+} from "@mote/domain";
 import { showMoteToast } from "@mote/core-design-system";
-import { AIHubState, type AIFilterScope } from "./AIHubState";
+import { AIHubState, type AIHubSortBy, type AIHubViewMode } from "./AIHubState";
+import { AIHubTransferActions } from "./AIHubTransferActions";
+import { PlatformMetaMap } from "./platformMeta";
 
-export interface AccountFormSubmit {
+export interface CodexAPIKeyForm {
   readonly id?: string;
   readonly name: string;
-  readonly target: AITargetKind;
-  readonly provider: string;
-  readonly planLabel: string;
+  readonly apiKey: string;
   readonly baseUrl: string;
   readonly model: string;
-  readonly apiKey?: string;
-  readonly quotaMode: QuotaDisplayMode;
-  readonly quota5hPct: number;
-  readonly quotaWeeklyPct: number;
-  readonly reset5hAt: number;
-  readonly resetWeeklyAt: number;
-  readonly balanceAmount: number;
-  readonly balanceCurrency: "USD" | "CNY";
-  readonly balanceTotal: number;
-  readonly notes?: string;
+  readonly notes: string;
+}
+
+export interface SettingsUpdatePatch {
+  readonly autoRefreshMinutes?: number;
+  readonly restartOnSwitch?: boolean;
+  readonly privacyMode?: boolean;
+  readonly customClientPaths?: Record<string, string>;
+  readonly codexSyncWsl?: boolean;
+  readonly codexWslConfigDir?: string;
+  readonly codexRestartAppOnSwitch?: boolean;
+  readonly codexSpecifiedAppPath?: string;
+  readonly antigravitySyncIde?: boolean;
+  readonly antigravitySyncCli?: boolean;
+  readonly workbuddyAutoCheckin?: WorkBuddyAutoCheckinSettings;
+  readonly autoBackup?: AutoBackupSettings;
 }
 
 export class AIHubViewModel {
   public readonly state = new AIHubState();
+  public readonly transfer: AIHubTransferActions;
   private readonly env: AppEnvironment;
-  private readonly unsub: () => void;
+  private readonly unsubUpdated: () => void;
+  private readonly unsubProgress: () => void;
+  private progressClearTimer: ReturnType<typeof setTimeout> | null = null;
 
   public constructor(env: AppEnvironment) {
     this.env = env;
-    this.unsub = env.backend.subscribe("aihub.updated", (payload) => {
+    this.transfer = new AIHubTransferActions(env, this.state);
+
+    const savedScope = env.traceManager.get(OperationTraceKeys.aihubActivePlatform);
+    if (savedScope === "all" || savedScope === "codex" || savedScope === "antigravity" || savedScope === "workbuddy") {
+      this.state.setActivePlatform(savedScope);
+    }
+    const savedView = env.traceManager.get(OperationTraceKeys.aihubViewMode);
+    if (savedView === "grid" || savedView === "list") {
+      this.state.setViewMode(savedView);
+    }
+    const savedSort = env.traceManager.get(OperationTraceKeys.aihubSortBy);
+    if (savedSort === "manual" || savedSort === "quota_desc" || savedSort === "quota_asc" || savedSort === "reset_asc" || savedSort === "recent") {
+      this.state.setSortBy(savedSort);
+    }
+
+    this.unsubUpdated = env.backend.subscribe("aihub.updated", (payload) => {
       if (payload && typeof payload === "object") {
         this.state.setSnapshot(payload as unknown as AIHubSnapshot);
       }
     });
-    void this.refresh();
-  }
-
-  public async refresh(): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call("aihub.snapshot", {})) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "加载 AI 额度中心失败");
-    }
-  }
-
-  public selectScope(scope: AIFilterScope): void {
-    this.state.setFilterScope(scope);
-  }
-
-  public async saveAccount(form: AccountFormSubmit): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call(
-        "aihub.upsertAccount",
-        form as unknown as Record<string, unknown>,
-      )) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      this.state.closeAccountModal();
-      showMoteToast(form.id ? "已更新账号档案" : "已添加账号至额度看板");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "保存账号失败");
-    }
-  }
-
-  public async activateAccount(id: string): Promise<void> {
-    this.state.setActivatingId(id);
-    try {
-      const snap = (await this.env.backend.call("aihub.activateAccount", {
-        id,
-      })) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast("已一键切换本地配置（原配置已自动备份快照）");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "切换配置失败");
-    } finally {
-      this.state.setActivatingId(null);
-    }
-  }
-
-  public async captureCurrentCLI(target: string): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call("aihub.captureCurrentCLI", {
-        target,
-      })) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast("已捕获当前磁盘配置为可切换档案");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "捕获本机配置失败");
-    }
-  }
-
-  public async probeAccount(id: string): Promise<void> {
-    this.state.setProbing(id, true);
-    try {
-      const snap = (await this.env.backend.call("aihub.probeQuota", {
-        id,
-      })) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast("实时额度 / 连通探针已更新");
-    } catch (err) {
-      void this.refresh();
-      showMoteToast(err instanceof Error ? err.message : "探针检测未通过");
-    } finally {
-      this.state.setProbing(id, false);
-    }
-  }
-
-  public async probeAll(): Promise<void> {
-    const accounts = this.state.snapshot?.accounts ?? [];
-    if (accounts.length === 0) {
-      await this.refresh();
-      return;
-    }
-    const targets = accounts.filter((a) => Boolean(a.apiKeyMasked));
-    if (targets.length === 0) {
-      await this.refresh();
-      showMoteToast("已刷新全部本地 CLI 状态");
-      return;
-    }
-    await Promise.allSettled(targets.map((a) => this.probeAccount(a.id)));
-  }
-
-  public async confirmDeleteAccount(): Promise<void> {
-    const id = this.state.deletingAccountId;
-    if (!id) return;
-    this.state.setDeletingAccountId(null);
-    try {
-      const snap = (await this.env.backend.call("aihub.deleteAccount", { id })) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast("已移除账号档案");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "删除账号失败");
-    }
-  }
-
-  public async reorderAccounts(orderedIds: string[]): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call("aihub.reorderAccounts", {
-        orderedIds,
-      })) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "排序保存失败");
-    }
-  }
-
-  public async upsertMCP(server: MCPServerSpec): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call(
-        "aihub.upsertMCPServer",
-        server as unknown as Record<string, unknown>,
-      )) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast("已保存 MCP Server");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "保存 MCP 失败");
-    }
-  }
-
-  public async deleteMCP(id: string): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call("aihub.deleteMCPServer", { id })) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "删除 MCP 失败");
-    }
-  }
-
-  public async syncMCP(target: string): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call("aihub.syncMCPToTarget", { target })) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast(`已将 MCP 清单原子同步至 ${target}`);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "同步 MCP 失败");
-    }
-  }
-
-  public async restoreSnapshot(snapshotId: string): Promise<void> {
-    try {
-      const snap = (await this.env.backend.call("aihub.restoreSnapshot", { snapshotId })) as unknown as AIHubSnapshot;
-      if (snap) this.state.setSnapshot(snap);
-      showMoteToast("已原子回滚至所选配置快照");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "回滚快照失败");
-    }
+    this.unsubProgress = env.backend.subscribe("aihub.progress", (payload) => {
+      if (!payload || typeof payload !== "object") return;
+      const ev = payload as unknown as AIHubProgressEvent;
+      if (this.progressClearTimer) {
+        clearTimeout(this.progressClearTimer);
+        this.progressClearTimer = null;
+      }
+      this.state.setProgress(ev);
+      if (ev.status === "completed" || ev.status === "failed") {
+        this.progressClearTimer = setTimeout(() => {
+          this.state.setProgress(null);
+        }, 6000);
+      }
+    });
+    void this.load();
   }
 
   public dispose(): void {
-    this.unsub();
+    this.unsubUpdated();
+    this.unsubProgress();
+    if (this.progressClearTimer) {
+      clearTimeout(this.progressClearTimer);
+      this.progressClearTimer = null;
+    }
+  }
+
+  public setActivePlatform(scope: AIPlatformScope): void {
+    this.state.setActivePlatform(scope);
+    this.env.traceManager.set(OperationTraceKeys.aihubActivePlatform, scope);
+  }
+
+  public setViewMode(mode: AIHubViewMode): void {
+    this.state.setViewMode(mode);
+    this.env.traceManager.set(OperationTraceKeys.aihubViewMode, mode);
+  }
+
+  public setSortBy(sort: AIHubSortBy): void {
+    this.state.setSortBy(sort);
+    this.env.traceManager.set(OperationTraceKeys.aihubSortBy, sort);
+  }
+
+  public async load(): Promise<void> {
+    this.state.setLoading(true);
+    try {
+      const snap = (await this.env.backend.call("aihub.snapshot", {})) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+    } catch (err) {
+      this.state.setLoading(false);
+      showMoteToast(err instanceof Error ? err.message : "加载 AI 额度数据失败");
+    }
+  }
+
+  public async reconcileLocal(): Promise<void> {
+    this.state.setReconciling(true);
+    try {
+      const snap = (await this.env.backend.call("aihub.reconcileLocal", {})) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+      showMoteToast("已重新对账本机三平台登录状态");
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "本机对账失败");
+    } finally {
+      this.state.setReconciling(false);
+    }
+  }
+
+  public async restartClient(platform: AIPlatformId, target = ""): Promise<void> {
+    try {
+      await this.env.backend.call("aihub.restartClient", { platform, target });
+      showMoteToast(`已重启 ${PlatformMetaMap[platform].label}${target ? ` (${target})` : ""}`);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "重启客户端失败");
+    }
+  }
+
+  public async updateSettings(patch: SettingsUpdatePatch): Promise<void> {
+    try {
+      const snap = (await this.env.backend.call("aihub.updateSettings", patch as Record<string, unknown>)) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "保存设置失败");
+    }
+  }
+
+  public async togglePrivacyMode(): Promise<void> {
+    const cur = this.state.snapshot?.settings.privacyMode ?? false;
+    await this.updateSettings({ privacyMode: !cur });
+  }
+
+  public async importLocal(platform: AIPlatformId): Promise<boolean> {
+    this.state.setImportingPlatform(platform);
+    try {
+      const snap = (await this.env.backend.call("aihub.importLocal", { platform })) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+      showMoteToast(`已从本机导入 ${PlatformMetaMap[platform].label} 登录态`);
+      return true;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : `导入 ${PlatformMetaMap[platform].label} 失败`);
+      return false;
+    } finally {
+      this.state.setImportingPlatform(null);
+    }
+  }
+
+  public async importAllDetectedLocal(): Promise<void> {
+    const detected = (this.state.snapshot?.clients ?? []).filter((c) => c.detected);
+    if (detected.length === 0) {
+      showMoteToast("未检测到已登录的本机客户端");
+      return;
+    }
+    let okCount = 0;
+    for (const c of detected) {
+      const ok = await this.importLocal(c.platform);
+      if (ok) okCount++;
+    }
+    showMoteToast(`批量本机导入完成：成功 ${okCount}/${detected.length}`);
+  }
+
+  public async importTokens(platform: AIPlatformId, raw: string): Promise<boolean> {
+    try {
+      const res = await this.env.backend.call("aihub.importTokens", { platform, raw });
+      if (res.snapshot) {
+        this.state.setSnapshot(res.snapshot as unknown as AIHubSnapshot);
+      }
+      showMoteToast(`成功导入 ${res.importedCount} 个 ${PlatformMetaMap[platform].label} 账号`);
+      return true;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "导入凭据失败");
+      return false;
+    }
+  }
+
+  public async startOAuth(platform: AIPlatformId, mode: "browser" | "device" = "browser", reauthAccountId = ""): Promise<OAuthSessionView | null> {
+    try {
+      const session = (await this.env.backend.call("aihub.startOAuth", {
+        platform,
+        mode,
+        reauthAccountId,
+      })) as unknown as OAuthSessionView;
+      if (session.authUrl) {
+        await this.env.backend.call("host.openExternal", { url: session.authUrl }).catch(() => {});
+      }
+      return session;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "发起 OAuth 授权失败");
+      return null;
+    }
+  }
+
+  public async submitOAuthCallback(platform: AIPlatformId, loginId: string, callbackUrl: string): Promise<boolean> {
+    try {
+      const snap = (await this.env.backend.call("aihub.submitOAuthCallback", {
+        platform,
+        loginId,
+        callbackUrl,
+      })) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+      showMoteToast("手动回调授权成功");
+      return true;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "回调解析失败");
+      return false;
+    }
+  }
+
+  public async cancelOAuth(loginId = ""): Promise<void> {
+    try {
+      const snap = (await this.env.backend.call("aihub.cancelOAuth", { loginId })) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+    } catch {
+      // ignore cancel errors
+    }
+  }
+
+  public async upsertCodexApiKey(form: CodexAPIKeyForm): Promise<boolean> {
+    try {
+      const snap = (await this.env.backend.call("aihub.upsertCodexApiKey", {
+        id: form.id,
+        name: form.name,
+        apiKey: form.apiKey,
+        baseUrl: form.baseUrl,
+        model: form.model,
+        notes: form.notes,
+      })) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+      showMoteToast(form.id ? "Codex API Key 配置已更新" : "已新增 Codex API Key 账号");
+      return true;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "保存 API Key 失败");
+      return false;
+    }
+  }
+
+  public async refreshAccount(platform: AIPlatformId, id: string, force = true): Promise<void> {
+    const key = `${platform}:${id}`;
+    this.state.setBusyRefreshKey(key);
+    try {
+      const snap = (await this.env.backend.call("aihub.refreshAccount", { platform, id, force })) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+      showMoteToast("已刷新最新真实配额");
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "刷新配额失败");
+    } finally {
+      this.state.setBusyRefreshKey(null);
+    }
+  }
+
+  public async refreshAll(scope: AIPlatformScope = this.state.activePlatform, force = true): Promise<void> {
+    this.state.setRefreshingAll(true);
+    try {
+      const snap = (await this.env.backend.call("aihub.refreshAll", { scope, force })) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+      showMoteToast("已完成批量配额刷新");
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "部分账号刷新失败，请查看卡片状态");
+    } finally {
+      this.state.setRefreshingAll(false);
+    }
+  }
+
+  public async switchAccount(platform: AIPlatformId, id: string, restartClient?: boolean): Promise<void> {
+    const key = `${platform}:${id}`;
+    this.state.setBusySwitchKey(key);
+    try {
+      const res = (await this.env.backend.call("aihub.switchAccount", {
+        platform,
+        id,
+        restartClient,
+      })) as unknown as SwitchAccountResult;
+      if (res.snapshot) {
+        this.state.setSnapshot(res.snapshot);
+      }
+      const wslNote = res.wslSynced ? "（已同步 WSL）" : "";
+      if (res.restartWarn) {
+        showMoteToast(`已切至 ${res.accountLabel}${wslNote}，提示：${res.restartWarn}`);
+      } else if (res.restarted) {
+        showMoteToast(`已切至 ${res.accountLabel}${wslNote} 并重启客户端`);
+      } else {
+        showMoteToast(`已写入 ${PlatformMetaMap[platform].label} 本机凭据：${res.accountLabel}${wslNote}`);
+      }
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "切换账号失败");
+    } finally {
+      this.state.setBusySwitchKey(null);
+    }
+  }
+
+  public async performWorkBuddyCheckin(id: string): Promise<void> {
+    this.state.setBusyCheckinId(id);
+    try {
+      const res = await this.env.backend.call("aihub.workbuddyCheckin", { id });
+      if (res.snapshot) {
+        this.state.setSnapshot(res.snapshot as unknown as AIHubSnapshot);
+      }
+      const st = res.state as unknown as WorkBuddyCheckinState | undefined;
+      showMoteToast(st?.lastMessage || (st?.checkedInToday ? `签到完成，连续 ${st.streakDays} 天` : "签到完成"));
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "每日签到失败");
+    } finally {
+      this.state.setBusyCheckinId(null);
+    }
+  }
+
+  public async performWorkBuddyCheckinAll(): Promise<void> {
+    this.state.setBatchBusy(true);
+    try {
+      const res = await this.env.backend.call("aihub.workbuddyCheckinAll", { trigger: "manual" });
+      if (res.snapshot) {
+        this.state.setSnapshot(res.snapshot as unknown as AIHubSnapshot);
+      }
+      const log = res.log as unknown as WorkBuddyCheckinLogRecord | undefined;
+      if (log) {
+        showMoteToast(`批量签到完成：新签 ${log.successCount}、已签 ${log.alreadyCheckedCount}、失败 ${log.failedCount}`);
+      }
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "批量签到失败");
+    } finally {
+      this.state.setBatchBusy(false);
+    }
+  }
+
+  public async reorderAccounts(platform: AIPlatformId, orderedIds: string[]): Promise<void> {
+    try {
+      const snap = (await this.env.backend.call("aihub.reorderAccounts", { platform, orderedIds })) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "保存排序失败");
+    }
+  }
+
+  public async updateAccountMeta(platform: AIPlatformId, id: string, notes: string, tags: string[], groupId?: string): Promise<boolean> {
+    try {
+      const snap = (await this.env.backend.call("aihub.updateAccountMeta", {
+        platform,
+        id,
+        notes,
+        tags,
+        groupId,
+      })) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+      showMoteToast("账号资料已保存");
+      return true;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "保存资料失败");
+      return false;
+    }
+  }
+
+  public async deleteAccounts(platform: AIPlatformId, ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return;
+    try {
+      const snap =
+        ids.length === 1
+          ? ((await this.env.backend.call("aihub.deleteAccount", { platform, id: ids[0]! })) as unknown as AIHubSnapshot)
+          : ((await this.env.backend.call("aihub.batchDelete", { platform, ids: [...ids] })) as unknown as AIHubSnapshot);
+      this.state.setSnapshot(snap);
+      this.state.setDeleteTarget(null);
+      this.state.clearSelection();
+      showMoteToast(`已移入加密回收站（${ids.length} 个账号，可随时恢复）`);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "移入回收站失败");
+    }
+  }
+
+  public async batchRefresh(platform: AIPlatformId, ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return;
+    this.state.setBatchBusy(true);
+    try {
+      const snap = (await this.env.backend.call("aihub.batchRefresh", { platform, ids: [...ids], force: true })) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+      showMoteToast(`已完成 ${ids.length} 个选中账号配额刷新`);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "批量刷新存在失败项");
+    } finally {
+      this.state.setBatchBusy(false);
+    }
+  }
+
+  public async batchUpdateTags(platform: AIPlatformId, ids: readonly string[], mode: "add" | "replace" | "remove", tags: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    this.state.setBatchBusy(true);
+    try {
+      const snap = (await this.env.backend.call("aihub.batchUpdateTags", { platform, ids: [...ids], mode, tags })) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+      showMoteToast(`已更新 ${ids.length} 个账号标签`);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "批量更新标签失败");
+    } finally {
+      this.state.setBatchBusy(false);
+    }
+  }
+
+  public async batchAssignGroup(platform: AIPlatformId, ids: readonly string[], groupId: string): Promise<void> {
+    if (ids.length === 0) return;
+    this.state.setBatchBusy(true);
+    try {
+      const snap = (await this.env.backend.call("aihub.batchAssignGroup", { platform, ids: [...ids], groupId })) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+      showMoteToast(groupId ? `已将 ${ids.length} 个账号移入分组` : `已将 ${ids.length} 个账号移出分组`);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "批量分组失败");
+    } finally {
+      this.state.setBatchBusy(false);
+    }
+  }
+
+  public async upsertGroup(platform: AIPlatformId, name: string, id = ""): Promise<boolean> {
+    try {
+      const res = await this.env.backend.call("aihub.upsertGroup", { platform, id, name });
+      if (res.snapshot) {
+        this.state.setSnapshot(res.snapshot as unknown as AIHubSnapshot);
+      }
+      showMoteToast(id ? "分组已重命名" : `已新建分组「${name}」`);
+      return true;
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "保存分组失败");
+      return false;
+    }
+  }
+
+  public async deleteGroup(id: string): Promise<void> {
+    try {
+      const snap = (await this.env.backend.call("aihub.deleteGroup", { id })) as unknown as AIHubSnapshot;
+      this.state.setSnapshot(snap);
+      showMoteToast("已删除分组（账号已保留）");
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "删除分组失败");
+    }
+  }
+
+  public async pickClientExecutable(label: string): Promise<string | null> {
+    try {
+      const res = await this.env.backend.call("host.pickFile", { title: `选择 ${label} 可执行文件` });
+      return res.path;
+    } catch {
+      return null;
+    }
+  }
+
+  public async openExternal(url: string): Promise<void> {
+    if (!url) return;
+    await this.env.backend.call("host.openExternal", { url }).catch(() => {});
+  }
+
+  public async copyText(text: string, label = "内容"): Promise<void> {
+    if (!text) return;
+    await this.env.backend.call("host.writeClipboard", { text }).catch(() => {});
+    showMoteToast(`已复制${label}`);
   }
 }

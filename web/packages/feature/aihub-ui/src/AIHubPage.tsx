@@ -1,624 +1,507 @@
 import React, { useEffect, useMemo, useState } from "react";
-import {
-  DndContext,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type DragEndEvent,
-} from "@dnd-kit/core";
-import { SortableContext, arrayMove, rectSortingStrategy } from "@dnd-kit/sortable";
-import {
-  Activity,
-  Camera,
-  Check,
-  Edit3,
-  FileCode2,
-  History,
-  LayoutGrid,
-  List,
-  Play,
-  Plus,
-  RefreshCw,
-  Server,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
+import { FolderInput, Globe, Upload } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
+import type { AIHubSettings, AIPlatformId } from "@mote/domain";
+import { MoteButton, MoteConfirmDialog } from "@mote/core-design-system";
 import {
-  MoteBadge,
-  MoteButton,
-  MoteConfirmDialog,
-  MoteFilterPills,
-  MoteIconButton,
-  MoteProgressBar,
-  MoteSearchInput,
-  MoteSegmentedTabs,
-  MoteSelect,
-  showMoteToast,
-} from "@mote/core-design-system";
-import { AccountEditorDialog } from "./AccountEditorDialog";
-import { AccountQuotaCard } from "./AccountQuotaCard";
-import type { AIFilterScope } from "./AIHubState";
+  collectAllTags,
+  filterAndSortAntigravity,
+  filterAndSortCodex,
+  filterAndSortWorkBuddy,
+} from "./accountFilters";
+import { AccountFilterBar } from "./AccountFilterBar";
+import { AccountGridSection } from "./AccountGridSection";
+import { AIHubToolbar } from "./AIHubToolbar";
 import { AIHubViewModel } from "./AIHubViewModel";
-import { GlobalRulesAndConfigPanel } from "./GlobalRulesAndConfigPanel";
-import { getProviderBrand, planBadgeTone, quotaTone } from "./providerMeta";
-import { SecondaryDrawers } from "./SecondaryDrawers";
-import { SwitchDiffDialog, type SwitchDiffData } from "./SwitchDiffDialog";
-import { UsageTelemetryPanel } from "./UsageTelemetryPanel";
+import { BatchActionBar } from "./BatchActionBar";
+import { CompactAccountTable, buildUnifiedTableRows } from "./CompactAccountTable";
+import { AccountDetailDialog, type ResolvedDetailAccount } from "./dialogs/AccountDetailDialog";
+import { AccountMetaDialog } from "./dialogs/AccountMetaDialog";
+import { AIHubSettingsDialog } from "./dialogs/AIHubSettingsDialog";
+import { BackupExportDialog } from "./dialogs/BackupExportDialog";
+import { GroupManagerDialog } from "./dialogs/GroupManagerDialog";
+import { ImportWizardDialog } from "./dialogs/ImportWizardDialog";
+import { RecycleBinDialog } from "./dialogs/RecycleBinDialog";
+import { SwitchHistoryDialog } from "./dialogs/SwitchHistoryDialog";
+import { FocusedClientBar, PlatformOverviewStrip } from "./PlatformOverviewStrip";
+import { PlatformMetaMap, maskIdentity } from "./platformMeta";
+import { ProgressBanner } from "./ProgressBanner";
 
-const ScopeDefs: readonly { readonly id: AIFilterScope; readonly label: string }[] = [
-  { id: "all", label: "全部" },
-  { id: "claude", label: "Claude" },
-  { id: "codex", label: "Codex" },
-  { id: "gemini", label: "Gemini" },
-  { id: "antigravity", label: "Antigravity" },
-  { id: "opencode", label: "OpenCode" },
-  { id: "api", label: "API 余额" },
-];
-
-type ViewMode = "grid" | "list";
-type SortMode = "manual" | "quota_desc" | "balance_desc";
+const DefaultSettings: AIHubSettings = {
+  autoRefreshMinutes: 5,
+  restartOnSwitch: false,
+  privacyMode: false,
+  codexSyncWsl: false,
+  codexRestartAppOnSwitch: false,
+  antigravitySyncIde: true,
+  antigravitySyncCli: true,
+  workbuddyAutoCheckin: { enabled: false, startTime: "08:30", endTime: "10:30" },
+  autoBackup: { enabled: false, intervalHours: 24, retentionDays: 15, maxCount: 20, format: "vault" },
+};
 
 export const AIHubPage: React.FC = () => {
   const env = useAppEnvironment();
   const vm = useScopedViewModel(() => new AIHubViewModel(env));
   const state = useObserveState(vm.state);
-
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [hubTab, setHubTab] = useState<"accounts" | "telemetry" | "rules">("accounts");
-  const [switchDiff, setSwitchDiff] = useState<SwitchDiffData | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [viewMode, setViewMode] = useState<ViewMode>("grid");
-  const [sortMode, setSortMode] = useState<SortMode>("manual");
-
-  const requestSwitchWithDiff = async (accountId: string) => {
-    try {
-      const res = (await env.backend.call("aihub.previewSwitchDiff", { id: accountId })) as unknown as Omit<
-        SwitchDiffData,
-        "accountId"
-      >;
-      setSwitchDiff({ accountId, ...res });
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "预览配置变更失败");
-    }
-  };
-
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    const timer = setInterval(() => setNowMs(Date.now()), 30000);
     return () => clearInterval(timer);
   }, []);
 
   const snap = state.snapshot;
-  const accounts = snap?.accounts ?? [];
-  const cliTargets = snap?.cliTargets ?? [];
-  const summary = snap?.summary;
+  const settings = snap?.settings ?? DefaultSettings;
+  const privacy = settings.privacyMode;
+  const activeIds = snap?.activeAccountIds ?? {};
+  const groups = snap?.groups ?? [];
+  const groupNameById = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups]);
 
-  const activeAccountIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const t of cliTargets) {
-      if (t.activeAccountId) set.add(t.activeAccountId);
+  const criteria = useMemo(
+    () => ({
+      keyword: state.searchQuery,
+      groupFilter: state.groupFilter,
+      tierFilter: state.tierFilter,
+      healthFilter: state.healthFilter,
+      tagFilter: state.tagFilter,
+      sortBy: state.sortBy,
+    }),
+    [state.searchQuery, state.groupFilter, state.tierFilter, state.healthFilter, state.tagFilter, state.sortBy],
+  );
+
+  const filteredCodex = useMemo(
+    () => (state.activePlatform === "all" || state.activePlatform === "codex" ? filterAndSortCodex(snap?.codexAccounts ?? [], criteria) : []),
+    [snap?.codexAccounts, state.activePlatform, criteria],
+  );
+  const filteredAG = useMemo(
+    () => (state.activePlatform === "all" || state.activePlatform === "antigravity" ? filterAndSortAntigravity(snap?.antigravityAccounts ?? [], criteria) : []),
+    [snap?.antigravityAccounts, state.activePlatform, criteria],
+  );
+  const filteredWB = useMemo(
+    () => (state.activePlatform === "all" || state.activePlatform === "workbuddy" ? filterAndSortWorkBuddy(snap?.workBuddyAccounts ?? [], criteria) : []),
+    [snap?.workBuddyAccounts, state.activePlatform, criteria],
+  );
+
+  const allTags = useMemo(
+    () => collectAllTags(snap?.codexAccounts ?? [], snap?.antigravityAccounts ?? [], snap?.workBuddyAccounts ?? []),
+    [snap?.codexAccounts, snap?.antigravityAccounts, snap?.workBuddyAccounts],
+  );
+
+  const visibleCount = filteredCodex.length + filteredAG.length + filteredWB.length;
+  const totalCount = snap?.summary.totalAccounts ?? 0;
+  const singlePlatform: AIPlatformId | null = state.activePlatform === "all" ? null : state.activePlatform;
+  const hasActiveFilter = Boolean(state.searchQuery.trim() || state.groupFilter || state.tierFilter || state.healthFilter !== "all" || state.tagFilter);
+  const canDragSort = singlePlatform !== null && !hasActiveFilter && state.sortBy === "manual" && state.viewMode === "grid";
+
+  const unifiedRows = useMemo(
+    () => buildUnifiedTableRows(filteredCodex, filteredAG, filteredWB, activeIds, privacy, groupNameById),
+    [filteredCodex, filteredAG, filteredWB, activeIds, privacy, groupNameById],
+  );
+
+  const visibleKeys = useMemo(() => unifiedRows.map((r) => `${r.platform}:${r.id}`), [unifiedRows]);
+
+  const selectedIdsForPlatform = useMemo(() => {
+    if (!singlePlatform) return [];
+    const prefix = `${singlePlatform}:`;
+    return Array.from(state.selectedKeys)
+      .filter((k) => k.startsWith(prefix))
+      .map((k) => k.slice(prefix.length));
+  }, [singlePlatform, state.selectedKeys]);
+
+  const resolvedDetail: ResolvedDetailAccount | null = useMemo(() => {
+    if (!state.detailTarget || !snap) return null;
+    if (state.detailTarget.platform === "codex") {
+      const rec = snap.codexAccounts.find((a) => a.id === state.detailTarget?.id);
+      return rec ? { platform: "codex", record: rec } : null;
     }
-    return set;
-  }, [cliTargets]);
-
-  const scopeItems = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const a of accounts) {
-      counts.set(a.target, (counts.get(a.target) ?? 0) + 1);
+    if (state.detailTarget.platform === "antigravity") {
+      const rec = snap.antigravityAccounts.find((a) => a.id === state.detailTarget?.id);
+      return rec ? { platform: "antigravity", record: rec } : null;
     }
-    return ScopeDefs.map((s) => ({
-      id: s.id,
-      label: s.label,
-      count: s.id === "all" ? accounts.length : (counts.get(s.id) ?? 0),
-      testId: `ai-scope-${s.id}`,
-    }));
-  }, [accounts]);
+    const rec = snap.workBuddyAccounts.find((a) => a.id === state.detailTarget?.id);
+    return rec ? { platform: "workbuddy", record: rec } : null;
+  }, [state.detailTarget, snap]);
 
-  const visibleAccounts = useMemo(() => {
-    const kw = searchQuery.trim().toLowerCase();
-    const filtered = accounts.filter((a) => {
-      if (state.filterScope !== "all" && a.target !== state.filterScope) return false;
-      if (!kw) return true;
-      return (
-        a.name.toLowerCase().includes(kw) ||
-        a.model.toLowerCase().includes(kw) ||
-        a.planLabel.toLowerCase().includes(kw) ||
-        a.provider.toLowerCase().includes(kw)
-      );
-    });
-    if (sortMode === "quota_desc") {
-      return [...filtered].sort((a, b) => b.quota5hPct - a.quota5hPct);
-    }
-    if (sortMode === "balance_desc") {
-      return [...filtered].sort((a, b) => b.balanceAmount - a.balanceAmount);
-    }
-    return filtered;
-  }, [accounts, state.filterScope, searchQuery, sortMode]);
-
-  const focusedCLI = useMemo(() => {
-    if (state.filterScope === "all" || state.filterScope === "api" || state.filterScope === "antigravity") {
-      return null;
-    }
-    return cliTargets.find((t) => t.target === state.filterScope) ?? null;
-  }, [cliTargets, state.filterScope]);
-
-  const detectedCLIs = useMemo(() => cliTargets.filter((t) => t.configExists), [cliTargets]);
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-    const oldIdx = accounts.findIndex((a) => a.id === active.id);
-    const newIdx = accounts.findIndex((a) => a.id === over.id);
-    if (oldIdx < 0 || newIdx < 0) return;
-    const reordered = arrayMove([...accounts], oldIdx, newIdx).map((a) => a.id);
-    void vm.reorderAccounts(reordered);
-  };
-
-  const canDragSort = viewMode === "grid" && sortMode === "manual" && !searchQuery.trim();
+  const focusedClient = singlePlatform ? snap?.clients.find((c) => c.platform === singlePlatform) : undefined;
+  const defaultPlatform: AIPlatformId = singlePlatform ?? "codex";
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden">
-      {/* 单行合并顶栏：左导航页签 + 右侧账号工具组与全局操作 */}
-      <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2"
-        style={{ backgroundColor: "var(--mote-surface)", borderBottom: "1px solid var(--mote-border)" }}
-      >
-        <MoteSegmentedTabs
-          variant="subtle"
-          value={hubTab}
-          onChange={setHubTab}
-          items={[
-            { id: "accounts", label: "账号切换", icon: <Sparkles size={12} />, testId: "aihub-tab-accounts" },
-            { id: "telemetry", label: "用量遥测", icon: <Activity size={12} />, testId: "aihub-tab-telemetry" },
-            { id: "rules", label: "指令与配置", icon: <FileCode2 size={12} />, testId: "aihub-tab-rules" },
-          ]}
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto px-4 py-3.5" data-testid="aihub-page">
+      <AIHubToolbar
+        activePlatform={state.activePlatform}
+        viewMode={state.viewMode}
+        privacyMode={privacy}
+        refreshingAll={state.refreshingAll}
+        reconciling={state.reconciling}
+        searchQuery={state.searchQuery}
+        summary={snap?.summary}
+        onSelectPlatform={(p) => vm.setActivePlatform(p)}
+        onSearchChange={(q) => vm.state.setSearchQuery(q)}
+        onToggleViewMode={() => vm.setViewMode(state.viewMode === "grid" ? "list" : "grid")}
+        onTogglePrivacy={() => void vm.togglePrivacyMode()}
+        onRefreshAll={() => void vm.refreshAll()}
+        onOpenImport={() => vm.state.openImportDialog(defaultPlatform, "file")}
+        onImportAllLocal={() => void vm.importAllDetectedLocal()}
+        onOpenBackupExport={() => vm.state.openBackupDialog({ initialTab: "export", platform: state.activePlatform })}
+        onOpenRecycleBin={() => vm.state.setRecycleBinOpen(true)}
+        onOpenSwitchHistory={() => vm.state.setSwitchHistoryOpen(true)}
+        onReconcileLocal={() => void vm.reconcileLocal()}
+        onOpenSettings={() => vm.state.setSettingsDialogOpen(true)}
+      />
+
+      <ProgressBanner progress={state.progress} onDismiss={() => vm.state.setProgress(null)} />
+
+      {snap && state.activePlatform === "all" && (
+        <PlatformOverviewStrip
+          snapshot={snap}
+          importingPlatform={state.importingPlatform}
+          batchBusy={state.batchBusy}
+          onSelectPlatform={(p) => vm.setActivePlatform(p)}
+          onImportLocal={(p) => void vm.importLocal(p)}
+          onCheckinAllWorkBuddy={() => void vm.performWorkBuddyCheckinAll()}
         />
+      )}
 
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-          {hubTab === "accounts" && (
-            <>
-              <MoteSearchInput
-                value={searchQuery}
-                onChange={setSearchQuery}
-                placeholder="搜索账号、模型..."
-                ariaLabel="搜索账号、模型或套餐"
-                className="w-[164px] xl:w-[200px]"
-              />
-
-              {/* 网格 / 列表视图切换 */}
-              <div
-                className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-[10px] p-0.5"
-                style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-              >
-                <button
-                  type="button"
-                  title="卡片网格视图"
-                  aria-label="卡片网格视图"
-                  onClick={() => setViewMode("grid")}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] cursor-pointer transition-all"
-                  style={{
-                    backgroundColor: viewMode === "grid" ? "var(--mote-accent)" : "transparent",
-                    color: viewMode === "grid" ? "var(--mote-on-accent)" : "var(--mote-text-tertiary)",
-                  }}
-                >
-                  <LayoutGrid size={14} />
-                </button>
-                <button
-                  type="button"
-                  title="紧凑列表视图"
-                  aria-label="紧凑列表视图"
-                  onClick={() => setViewMode("list")}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] cursor-pointer transition-all"
-                  style={{
-                    backgroundColor: viewMode === "list" ? "var(--mote-accent)" : "transparent",
-                    color: viewMode === "list" ? "var(--mote-on-accent)" : "var(--mote-text-tertiary)",
-                  }}
-                >
-                  <List size={14} />
-                </button>
-              </div>
-
-              <MoteSelect
-                compact
-                aria-label="排序方式"
-                value={sortMode}
-                onChange={(e) => setSortMode(e.target.value as SortMode)}
-              >
-                <option value="manual">拖拽排序</option>
-                <option value="quota_desc">按 5h 余量</option>
-                <option value="balance_desc">按余额降序</option>
-              </MoteSelect>
-
-              {summary && summary.totalAccounts > 0 && (
-                <div
-                  className="hidden h-8 items-center gap-1.5 rounded-full px-2.5 text-xs xl:inline-flex"
-                  style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
-                >
-                  <span className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
-                    5h {Math.round(summary.avgWindow5hPct)}%
-                  </span>
-                  {(summary.totalBalanceUsd > 0 || summary.totalBalanceCny > 0) && (
-                    <>
-                      <span style={{ color: "var(--mote-border-strong)" }}>·</span>
-                      <span className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
-                        {summary.totalBalanceUsd > 0 ? `$${summary.totalBalanceUsd.toFixed(2)}` : ""}
-                        {summary.totalBalanceUsd > 0 && summary.totalBalanceCny > 0 ? " / " : ""}
-                        {summary.totalBalanceCny > 0 ? `¥${summary.totalBalanceCny.toFixed(2)}` : ""}
-                      </span>
-                    </>
-                  )}
-                </div>
-              )}
-
-              <span
-                aria-hidden="true"
-                className="mx-0.5 hidden h-4 w-px shrink-0 sm:inline-block"
-                style={{ backgroundColor: "var(--mote-border)" }}
-              />
-
-              <MoteIconButton
-                variant="primary"
-                title="添加 AI 账号"
-                aria-label="添加账号"
-                data-testid="add-account-btn"
-                onClick={() => state.openCreateAccount()}
-              >
-                <Plus size={16} strokeWidth={2.3} />
-              </MoteIconButton>
-
-              <MoteIconButton
-                title="刷新全部实时额度"
-                aria-label="刷新额度"
-                onClick={() => void vm.probeAll()}
-              >
-                <RefreshCw size={14} className={state.probingIds.size > 0 ? "animate-spin" : ""} />
-              </MoteIconButton>
-
-              {(focusedCLI?.configExists || detectedCLIs.length > 0) && (
-                <MoteIconButton
-                  title={
-                    focusedCLI?.configExists
-                      ? `捕获本机 ${focusedCLI.displayName} 配置`
-                      : `捕获本机 ${detectedCLIs[0]?.displayName ?? "CLI"} 配置`
-                  }
-                  aria-label="捕获本机配置"
-                  onClick={() => {
-                    const target = focusedCLI?.configExists ? focusedCLI.target : detectedCLIs[0]?.target;
-                    if (target) void vm.captureCurrentCLI(target);
-                  }}
-                >
-                  <Camera size={14} />
-                </MoteIconButton>
-              )}
-            </>
-          )}
-
-          <MoteIconButton
-            title="统一 MCP Servers 管理与探活"
-            aria-label="MCP 管理"
-            badge={snap?.mcpServers?.length ?? 0}
-            onClick={() => state.setSecondaryDrawer("mcp")}
-          >
-            <Server size={14} />
-          </MoteIconButton>
-          <MoteIconButton
-            title="配置自动备份与回滚快照"
-            aria-label="快照回滚"
-            badge={snap?.snapshots?.length ?? 0}
-            onClick={() => state.setSecondaryDrawer("snapshots")}
-          >
-            <History size={14} />
-          </MoteIconButton>
-        </div>
-      </div>
-
-      {hubTab === "telemetry" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <UsageTelemetryPanel />
-        </div>
-      ) : hubTab === "rules" ? (
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <GlobalRulesAndConfigPanel />
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
-      {/* 极瘦分组胶囊筛选条（带实时计数微标，单行贴合） */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-2.5 rounded-[14px] px-3 py-1.5"
-        style={{
-          backgroundColor: "var(--mote-surface)",
-          border: "1px solid var(--mote-border)",
-          boxShadow: "var(--mote-shadow-card)",
-        }}
-      >
-        <MoteFilterPills
-          items={scopeItems}
-          value={state.filterScope}
-          onChange={(id) => vm.selectScope(id)}
+      {snap && singlePlatform && focusedClient && (
+        <FocusedClientBar
+          platform={singlePlatform}
+          client={focusedClient}
+          privacyMode={privacy}
+          reconciling={state.reconciling}
+          batchBusy={state.batchBusy}
+          wbCount={snap.summary.workBuddyCount}
+          onReconcile={() => void vm.reconcileLocal()}
+          onRestartClient={(t) => void vm.restartClient(singlePlatform, t)}
+          onImportLocal={() => void vm.importLocal(singlePlatform)}
+          onOpenOAuth={() => vm.state.openImportDialog(singlePlatform, "oauth")}
+          onCheckinAllWorkBuddy={() => void vm.performWorkBuddyCheckinAll()}
         />
+      )}
 
-        {focusedCLI ? (
-          <div className="flex items-center gap-2 text-xs">
-            <span
-              className="hidden max-w-[240px] truncate font-mono text-[11px] xl:inline"
-              title={focusedCLI.configPath}
-              style={{ color: "var(--mote-text-tertiary)" }}
-            >
-              {focusedCLI.configPath}
-            </span>
-            {focusedCLI.configExists ? (
-              <MoteButton
-                size="sm"
-                variant="soft"
-                icon={<Camera size={12} />}
-                onClick={() => void vm.captureCurrentCLI(focusedCLI.target)}
-              >
-                捕获当前磁盘配置
+      {(totalCount > 0 || hasActiveFilter) && (
+        <AccountFilterBar
+          activePlatform={state.activePlatform}
+          groups={groups}
+          allTags={allTags}
+          groupFilter={state.groupFilter}
+          tierFilter={state.tierFilter}
+          healthFilter={state.healthFilter}
+          tagFilter={state.tagFilter}
+          sortBy={state.sortBy}
+          hasActiveFilter={hasActiveFilter}
+          onGroupChange={(gid) => vm.state.setGroupFilter(gid)}
+          onTierChange={(t) => vm.state.setTierFilter(t)}
+          onHealthChange={(h) => vm.state.setHealthFilter(h)}
+          onTagChange={(t) => vm.state.setTagFilter(t)}
+          onSortChange={(s) => vm.setSortBy(s)}
+          onResetFilters={() => vm.state.resetFilters()}
+          onOpenGroupManager={() => vm.state.setGroupManagerOpen(true)}
+        />
+      )}
+
+      <BatchActionBar
+        selectedCount={state.selectedKeys.size}
+        totalVisibleCount={visibleCount}
+        singlePlatform={singlePlatform}
+        groups={groups}
+        busy={state.batchBusy}
+        onSelectAllVisible={() => vm.state.selectMany(visibleKeys)}
+        onClearSelection={() => vm.state.clearSelection()}
+        onBatchRefresh={() => singlePlatform && void vm.batchRefresh(singlePlatform, selectedIdsForPlatform)}
+        onBatchUpdateTags={(m, tags) => singlePlatform && void vm.batchUpdateTags(singlePlatform, selectedIdsForPlatform, m, tags)}
+        onBatchAssignGroup={(gid) => singlePlatform && void vm.batchAssignGroup(singlePlatform, selectedIdsForPlatform, gid)}
+        onBatchExport={() =>
+          singlePlatform &&
+          vm.state.openBackupDialog({
+            initialTab: "export",
+            platform: singlePlatform,
+            accountIds: selectedIdsForPlatform,
+          })
+        }
+        onBatchDelete={() =>
+          singlePlatform &&
+          selectedIdsForPlatform.length > 0 &&
+          vm.state.setDeleteTarget({
+            platform: singlePlatform,
+            ids: selectedIdsForPlatform,
+            label: `${selectedIdsForPlatform.length} 个已勾选账号`,
+          })
+        }
+      />
+
+      {visibleCount === 0 ? (
+        <div
+          data-testid="aihub-empty"
+          className="flex flex-1 flex-col items-center justify-center gap-3 rounded-[16px] px-6 py-12 text-center"
+          style={{ backgroundColor: "var(--mote-surface)", border: "1px dashed var(--mote-border-strong)" }}
+        >
+          <div className="text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+            {hasActiveFilter ? "未找到符合筛选条件的账号" : singlePlatform ? `尚未添加 ${PlatformMetaMap[singlePlatform].label} 账号` : "尚未导入 AI 平台账号"}
+          </div>
+          <p className="max-w-[420px] text-xs leading-5" style={{ color: "var(--mote-text-tertiary)" }}>
+            {hasActiveFilter
+              ? "尝试清空搜索关键字或重置筛选条件。"
+              : "支持直接导入 cockpit-tools 全量 ZIP/JSON 备份、读取本机客户端登录态，或通过浏览器 OAuth 同步 Codex / Antigravity / WorkBuddy 真实配额。"}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {hasActiveFilter ? (
+              <MoteButton variant="secondary" onClick={() => vm.state.resetFilters()}>
+                重置筛选条件
               </MoteButton>
             ) : (
-              <MoteBadge tone="neutral">本机未探测到配置</MoteBadge>
+              <>
+                <MoteButton variant="primary" icon={<Upload size={14} />} onClick={() => vm.state.openImportDialog(defaultPlatform, "file")}>
+                  导入 cockpit-tools 备份 (.zip / .json)
+                </MoteButton>
+                <MoteButton
+                  variant="secondary"
+                  icon={<FolderInput size={14} />}
+                  onClick={() => (singlePlatform ? void vm.importLocal(singlePlatform) : void vm.importAllDetectedLocal())}
+                >
+                  {singlePlatform ? `读取本机 ${PlatformMetaMap[singlePlatform].label}` : "一键读取本机客户端"}
+                </MoteButton>
+                <MoteButton variant="ghost" icon={<Globe size={14} />} onClick={() => vm.state.openImportDialog(defaultPlatform, "oauth")}>
+                  OAuth 登录
+                </MoteButton>
+              </>
             )}
           </div>
-        ) : (
-          <div className="hidden items-center gap-1.5 text-[11px] xl:flex" style={{ color: "var(--mote-text-tertiary)" }}>
-            {cliTargets.map((cli) => (
-              <button
-                key={cli.target}
-                type="button"
-                title={cli.configExists ? `点击筛选 ${cli.displayName}` : `${cli.displayName} 尚未检测到配置文件`}
-                onClick={() => vm.selectScope(cli.target)}
-                className="inline-flex h-6 items-center gap-1 rounded-full px-2 font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-                style={{ color: cli.configExists ? "var(--mote-text-secondary)" : "var(--mote-text-tertiary)" }}
-              >
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: cli.configExists ? "var(--mote-success)" : "var(--mote-border-strong)" }}
-                />
-                <span>{cli.displayName.split(" ")[0]}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* 主体：三列精致卡片网格 / 紧凑数据列表 */}
-      {visibleAccounts.length === 0 ? (
-        <div
-          className="flex flex-col items-center justify-center gap-3.5 rounded-[16px] py-16 text-center"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            border: "1px dashed var(--mote-border-strong)",
-          }}
-        >
-          <div
-            className="flex h-11 w-11 items-center justify-center rounded-[14px]"
-            style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
-          >
-            <Sparkles size={20} />
-          </div>
-          <div>
-            <div className="text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-              {accounts.length === 0 ? "添加你的首个 AI 账号档案" : "无匹配账号"}
-            </div>
-            <p className="mt-1 max-w-[400px] text-xs leading-5" style={{ color: "var(--mote-text-tertiary)" }}>
-              追踪 5h / 7 天窗口余量与 API 余额，一键秒切本机 CLI 配置文件并自动留存快照。
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <MoteButton variant="primary" size="sm" icon={<Plus size={14} />} onClick={() => state.openCreateAccount()}>
-              添加账号
-            </MoteButton>
-            {detectedCLIs.map((cli) => (
-              <MoteButton
-                key={cli.target}
-                variant="secondary"
-                size="sm"
-                icon={<Camera size={13} />}
-                onClick={() => void vm.captureCurrentCLI(cli.target)}
-              >
-                捕获 {cli.displayName.split(" ")[0]}
-              </MoteButton>
-            ))}
-          </div>
         </div>
-      ) : viewMode === "grid" ? (
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-          <SortableContext items={visibleAccounts.map((a) => a.id)} strategy={rectSortingStrategy}>
-            <div
-              className="grid gap-3.5"
-              style={{ gridTemplateColumns: "repeat(auto-fill, minmax(312px, 1fr))" }}
-            >
-              {visibleAccounts.map((acc) => (
-                <AccountQuotaCard
-                  key={acc.id}
-                  account={acc}
-                  isActive={activeAccountIds.has(acc.id)}
-                  isProbing={state.probingIds.has(acc.id)}
-                  isActivating={state.activatingId === acc.id}
-                  sortable={canDragSort}
-                  nowMs={nowMs}
-                  onActivate={() => void requestSwitchWithDiff(acc.id)}
-                  onProbe={() => void vm.probeAccount(acc.id)}
-                  onEdit={() => state.openEditAccount(acc)}
-                  onDelete={() => state.setDeletingAccountId(acc.id)}
-                />
-              ))}
-            </div>
-          </SortableContext>
-        </DndContext>
+      ) : state.viewMode === "list" ? (
+        <CompactAccountTable
+          rows={unifiedRows}
+          selectedKeys={state.selectedKeys}
+          busyRefreshKey={state.busyRefreshKey}
+          busySwitchKey={state.busySwitchKey}
+          busyCheckinId={state.busyCheckinId}
+          onToggleSelect={(p, id) => vm.state.toggleSelect(p, id)}
+          onToggleSelectAll={() =>
+            state.selectedKeys.size === visibleKeys.length ? vm.state.clearSelection() : vm.state.selectMany(visibleKeys)
+          }
+          onCopyIdentity={(id) => void vm.copyText(id, "账号标识")}
+          onOpenDetail={(p, id) => vm.state.setDetailTarget({ platform: p, id })}
+          onSwitch={(p, id) => void vm.switchAccount(p, id)}
+          onRefresh={(p, id) => void vm.refreshAccount(p, id, true)}
+          onCheckin={(id) => void vm.performWorkBuddyCheckin(id)}
+          onDelete={(platform, id, label) => vm.state.setDeleteTarget({ platform, ids: [id], label })}
+        />
       ) : (
-        <div
-          className="overflow-hidden rounded-[16px]"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            border: "1px solid var(--mote-border)",
-            boxShadow: "var(--mote-shadow-card)",
+        <AccountGridSection
+          singlePlatform={singlePlatform}
+          canDragSort={canDragSort}
+          codexAccounts={filteredCodex}
+          antigravityAccounts={filteredAG}
+          workBuddyAccounts={filteredWB}
+          activeIds={activeIds}
+          groupNameById={groupNameById}
+          selectedKeys={state.selectedKeys}
+          busyRefreshKey={state.busyRefreshKey}
+          busySwitchKey={state.busySwitchKey}
+          busyCheckinId={state.busyCheckinId}
+          privacyMode={privacy}
+          nowMs={nowMs}
+          onReorder={(p, ids) => void vm.reorderAccounts(p, ids)}
+          onToggleSelect={(p, id) => vm.state.toggleSelect(p, id)}
+          onCopyIdentity={(id) => void vm.copyText(id, "账号标识")}
+          onOpenDetail={(p, id) => vm.state.setDetailTarget({ platform: p, id })}
+          onSwitch={(p, id) => void vm.switchAccount(p, id)}
+          onRefresh={(p, id) => void vm.refreshAccount(p, id, true)}
+          onReauth={(p, id) => {
+            vm.state.openImportDialog(p, "oauth");
+            void vm.startOAuth(p, "browser", id);
           }}
-        >
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr
-                style={{
-                  backgroundColor: "var(--mote-surface-subtle)",
-                  borderBottom: "1px solid var(--mote-border)",
-                  color: "var(--mote-text-tertiary)",
-                }}
-              >
-                <th className="px-4 py-2.5 font-medium">账号</th>
-                <th className="px-3 py-2.5 font-medium">目标 / 套餐</th>
-                <th className="px-3 py-2.5 font-medium">5h 窗口 / 余额</th>
-                <th className="px-3 py-2.5 font-medium">7天周期</th>
-                <th className="px-4 py-2.5 text-right font-medium">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleAccounts.map((acc) => {
-                const brand = getProviderBrand(acc.provider);
-                const active = activeAccountIds.has(acc.id);
-                const curSymbol = acc.balanceCurrency === "CNY" ? "¥" : "$";
-                const canSwitch = ["claude", "codex", "gemini", "opencode"].includes(acc.target);
-                return (
-                  <tr
-                    key={acc.id}
-                    className="transition-colors hover:bg-[var(--mote-surface-subtle)]"
-                    style={{ borderBottom: "1px solid var(--mote-border)" }}
-                  >
-                    <td className="px-4 py-2.5">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] font-mono text-[10px] font-bold"
-                          style={{ backgroundColor: brand.softBg, color: brand.color }}
-                        >
-                          {brand.shortCode}
-                        </span>
-                        <span className="font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-                          {acc.name}
-                        </span>
-                        {active && (
-                          <span
-                            className="inline-flex h-4 items-center rounded-full px-1.5 text-[10px] font-bold"
-                            style={{ backgroundColor: "var(--mote-success)", color: "#fff" }}
-                          >
-                            当前
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-[11px] uppercase" style={{ color: "var(--mote-text-secondary)" }}>
-                          {acc.target}
-                        </span>
-                        {acc.planLabel && <MoteBadge tone={planBadgeTone(acc.planLabel)}>{acc.planLabel}</MoteBadge>}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      {acc.quotaMode === "balance" ? (
-                        <span className="font-mono text-[13px] font-bold tabular-nums">
-                          {curSymbol}
-                          {acc.balanceAmount.toFixed(2)}
-                        </span>
-                      ) : (
-                        <div className="flex w-32 items-center gap-2">
-                          <MoteProgressBar percent={acc.quota5hPct} tone={quotaTone(acc.quota5hPct)} height={4} />
-                          <span className="w-9 text-right font-mono font-semibold tabular-nums">
-                            {Math.round(acc.quota5hPct)}%
-                          </span>
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      {acc.quotaMode === "balance" ? (
-                        <span style={{ color: "var(--mote-text-tertiary)" }}>--</span>
-                      ) : (
-                        <div className="flex w-32 items-center gap-2">
-                          <MoteProgressBar percent={acc.quotaWeeklyPct} tone={quotaTone(acc.quotaWeeklyPct)} height={4} />
-                          <span className="w-9 text-right font-mono font-semibold tabular-nums">
-                            {Math.round(acc.quotaWeeklyPct)}%
-                          </span>
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <div className="flex items-center justify-end gap-1">
-                        {active ? (
-                          <span
-                            className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold"
-                            style={{ color: "var(--mote-success)" }}
-                          >
-                            <Check size={12} /> 生效
-                          </span>
-                        ) : canSwitch ? (
-                          <MoteIconButton
-                            size="sm"
-                            active
-                            title="预览 Diff 并切换生效"
-                            onClick={() => void requestSwitchWithDiff(acc.id)}
-                          >
-                            <Play size={12} />
-                          </MoteIconButton>
-                        ) : null}
-                        <MoteIconButton size="sm" title="刷新探测" onClick={() => void vm.probeAccount(acc.id)}>
-                          <RefreshCw size={12} className={state.probingIds.has(acc.id) ? "animate-spin" : ""} />
-                        </MoteIconButton>
-                        <MoteIconButton size="sm" title="编辑" onClick={() => state.openEditAccount(acc)}>
-                          <Edit3 size={12} />
-                        </MoteIconButton>
-                        <MoteIconButton size="sm" variant="danger" title="移除" onClick={() => state.setDeletingAccountId(acc.id)}>
-                          <Trash2 size={12} />
-                        </MoteIconButton>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+          onCheckin={(id) => void vm.performWorkBuddyCheckin(id)}
+          onOpenValidation={(url) => void vm.openExternal(url)}
+          onEditCodex={(acc) =>
+            vm.state.setMetaEditTarget({
+              platform: "codex",
+              id: acc.id,
+              label: acc.displayName || acc.email,
+              notes: acc.notes ?? "",
+              tags: acc.tags ?? [],
+              groupId: acc.groupId ?? "",
+              codexApiKeyRecord: acc.authMode === "apikey" ? acc : undefined,
+            })
+          }
+          onEditAG={(acc) =>
+            vm.state.setMetaEditTarget({
+              platform: "antigravity",
+              id: acc.id,
+              label: acc.email || acc.displayName || acc.id,
+              notes: acc.notes ?? "",
+              tags: acc.tags ?? [],
+              groupId: acc.groupId ?? "",
+            })
+          }
+          onEditWB={(acc) =>
+            vm.state.setMetaEditTarget({
+              platform: "workbuddy",
+              id: acc.id,
+              label: acc.nickname || acc.email || acc.uid || acc.id,
+              notes: acc.notes ?? "",
+              tags: acc.tags ?? [],
+              groupId: acc.groupId ?? "",
+            })
+          }
+          onDelete={(platform, id, label) => vm.state.setDeleteTarget({ platform, ids: [id], label })}
+        />
       )}
 
-        </div>
-      )}
+      {/* 弹窗矩阵（全部独立定高 MoteDialogFrame） */}
+      <ImportWizardDialog
+        open={state.importDialogOpen}
+        initialPlatform={state.importDialogPlatform}
+        initialTab={state.importDialogTab}
+        clients={snap?.clients ?? []}
+        oauthSession={snap?.oauthSession}
+        importingPlatform={state.importingPlatform}
+        onClose={() => vm.state.closeImportDialog()}
+        onPickImportFiles={() => vm.transfer.pickImportFiles()}
+        onPreviewImport={(p) => vm.transfer.previewImport(p)}
+        onCommitImport={(p) => vm.transfer.commitImport(p)}
+        onImportLocal={(p) => vm.importLocal(p)}
+        onImportTokens={(p, raw) => vm.importTokens(p, raw)}
+        onStartOAuth={(p, mode) => vm.startOAuth(p, mode)}
+        onSubmitOAuthCallback={(p, lid, url) => vm.submitOAuthCallback(p, lid, url)}
+        onCancelOAuth={(lid) => vm.cancelOAuth(lid)}
+        onSaveCodexApiKey={(form) => vm.upsertCodexApiKey(form)}
+        onOpenExternal={(url) => void vm.openExternal(url)}
+        onCopyText={(t, lbl) => void vm.copyText(t, lbl)}
+      />
 
-      <SwitchDiffDialog
-        diff={switchDiff}
-        busy={state.activatingId !== null}
-        onClose={() => setSwitchDiff(null)}
-        onConfirm={(id) => {
-          void vm.activateAccount(id).then(() => setSwitchDiff(null));
+      <BackupExportDialog
+        open={state.backupDialogOpen}
+        options={state.backupDialogOptions}
+        autoBackupSettings={settings.autoBackup}
+        onClose={() => vm.state.closeBackupDialog()}
+        onExportData={(p) => vm.transfer.exportData(p)}
+        onPickSavePath={(t, d, exts) => vm.transfer.pickSavePath(t, d, exts)}
+        onSaveSettings={(patch) => vm.updateSettings(patch)}
+        onListBackups={() => vm.transfer.listBackups()}
+        onCreateBackup={(fmt, pass) => vm.transfer.createBackup(fmt, pass)}
+        onDeleteBackup={(fn) => vm.transfer.deleteBackup(fn)}
+        onCleanupBackups={() => vm.transfer.cleanupBackups()}
+        onOpenBackupDir={() => vm.transfer.openBackupDir()}
+        onPreviewImport={(p) => vm.transfer.previewImport(p)}
+        onCommitImport={(p) => vm.transfer.commitImport(p)}
+      />
+
+      <AccountDetailDialog
+        detail={resolvedDetail}
+        groupName={resolvedDetail?.record.groupId ? groupNameById.get(resolvedDetail.record.groupId) : undefined}
+        privacyMode={privacy}
+        nowMs={nowMs}
+        onClose={() => vm.state.setDetailTarget(null)}
+        onCopyText={(t, lbl) => void vm.copyText(t, lbl)}
+        onOpenExternal={(url) => void vm.openExternal(url)}
+        onOpenEdit={() => {
+          if (!resolvedDetail) return;
+          vm.state.setDetailTarget(null);
+          if (resolvedDetail.platform === "codex") {
+            const a = resolvedDetail.record;
+            vm.state.setMetaEditTarget({
+              platform: "codex",
+              id: a.id,
+              label: a.displayName || a.email,
+              notes: a.notes ?? "",
+              tags: a.tags ?? [],
+              groupId: a.groupId ?? "",
+              codexApiKeyRecord: a.authMode === "apikey" ? a : undefined,
+            });
+          } else if (resolvedDetail.platform === "antigravity") {
+            const a = resolvedDetail.record;
+            vm.state.setMetaEditTarget({
+              platform: "antigravity",
+              id: a.id,
+              label: a.email || a.displayName || a.id,
+              notes: a.notes ?? "",
+              tags: a.tags ?? [],
+              groupId: a.groupId ?? "",
+            });
+          } else {
+            const a = resolvedDetail.record;
+            vm.state.setMetaEditTarget({
+              platform: "workbuddy",
+              id: a.id,
+              label: a.nickname || a.email || a.uid || a.id,
+              notes: a.notes ?? "",
+              tags: a.tags ?? [],
+              groupId: a.groupId ?? "",
+            });
+          }
         }}
       />
 
-      <AccountEditorDialog
-        open={state.accountModalOpen}
-        initial={state.editingAccount}
-        onClose={() => state.closeAccountModal()}
-        onSubmit={(form) => void vm.saveAccount(form)}
+      <RecycleBinDialog
+        open={state.recycleBinOpen}
+        privacyMode={privacy}
+        onClose={() => vm.state.setRecycleBinOpen(false)}
+        onListRecycled={(p) => vm.transfer.listRecycled(p)}
+        onRestore={(rid) => vm.transfer.restoreRecycled(rid)}
+        onExportRecycled={(ids) => vm.transfer.exportRecycled(ids)}
+        onPurge={(ids) => vm.transfer.purgeRecycled(ids)}
+        onEmpty={(p) => vm.transfer.emptyRecycleBin(p)}
       />
 
-      <SecondaryDrawers
-        kind={state.secondaryDrawer}
-        mcpServers={snap?.mcpServers ?? []}
-        snapshots={snap?.snapshots ?? []}
-        onClose={() => state.setSecondaryDrawer("none")}
-        onSaveMCP={(s) => void vm.upsertMCP(s)}
-        onDeleteMCP={(id) => void vm.deleteMCP(id)}
-        onSyncMCP={(t) => void vm.syncMCP(t)}
-        onRestoreSnapshot={(id) => void vm.restoreSnapshot(id)}
+      <SwitchHistoryDialog
+        open={state.switchHistoryOpen}
+        privacyMode={privacy}
+        onClose={() => vm.state.setSwitchHistoryOpen(false)}
+        onListHistory={(p) => vm.transfer.listSwitchHistory(p)}
+        onRollback={(sid) => vm.transfer.rollbackSwitch(sid)}
+      />
+
+      <GroupManagerDialog
+        open={state.groupManagerOpen}
+        initialPlatform={defaultPlatform}
+        groups={groups}
+        onClose={() => vm.state.setGroupManagerOpen(false)}
+        onUpsertGroup={(p, name, id) => vm.upsertGroup(p, name, id)}
+        onDeleteGroup={(id) => vm.deleteGroup(id)}
+      />
+
+      <AIHubSettingsDialog
+        open={state.settingsDialogOpen}
+        settings={settings}
+        clients={snap?.clients ?? []}
+        onClose={() => vm.state.setSettingsDialogOpen(false)}
+        onSave={(patch) => vm.updateSettings(patch)}
+        onPickClientExe={(lbl) => vm.pickClientExecutable(lbl)}
+        onPickDirectory={(t) => vm.transfer.pickDirectory(t)}
+        onCheckinAllWorkBuddy={() => vm.performWorkBuddyCheckinAll()}
+        onListCheckinLogs={() => vm.transfer.listCheckinLogs()}
+        onClearCheckinLogs={() => vm.transfer.clearCheckinLogs()}
+      />
+
+      <AccountMetaDialog
+        target={state.metaEditTarget}
+        groups={groups}
+        onClose={() => vm.state.setMetaEditTarget(null)}
+        onSaveMeta={(notes, tags, groupId) =>
+          state.metaEditTarget
+            ? vm.updateAccountMeta(state.metaEditTarget.platform, state.metaEditTarget.id, notes, tags, groupId)
+            : Promise.resolve(false)
+        }
+        onSaveCodexApiKey={(form) => vm.upsertCodexApiKey(form)}
       />
 
       <MoteConfirmDialog
-        open={state.deletingAccountId !== null}
-        title="移除该 AI 账号档案"
-        description="仅从 Mote 移除档案与加密副本，不会删除磁盘上当前正在使用的配置文件。"
-        confirmLabel="确认移除"
+        open={Boolean(state.deleteTarget)}
+        title="移入加密回收站"
+        description={
+          state.deleteTarget
+            ? `确定将 ${PlatformMetaMap[state.deleteTarget.platform].label}「${maskIdentity(state.deleteTarget.label, privacy)}」移入加密回收站吗？凭据副本将被保留，可随时在回收站无损恢复，不会影响本机官方客户端登录文件。`
+            : ""
+        }
+        confirmLabel="移入回收站"
         danger
-        onCancel={() => state.setDeletingAccountId(null)}
-        onConfirm={() => void vm.confirmDeleteAccount()}
+        onCancel={() => vm.state.setDeleteTarget(null)}
+        onConfirm={() => {
+          if (state.deleteTarget) {
+            void vm.deleteAccounts(state.deleteTarget.platform, state.deleteTarget.ids);
+          }
+        }}
       />
     </div>
   );

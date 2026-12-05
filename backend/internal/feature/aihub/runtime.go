@@ -2,10 +2,10 @@ package aihub
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -17,28 +17,80 @@ import (
 )
 
 const (
-	aihubNamespace = "aihub"
-	aihubStateKey  = "hub_state_v2"
-	maxSnapshots   = 60
+	defaultRefreshMin     = 5
+	reconcileCacheTTL     = 2 * time.Second
+	maxSwitchHistoryItems = 60
+	maxCheckinLogDays     = 30
 )
 
-type persistedHubState struct {
-	Accounts       []AccountProfile       `json:"accounts"`
-	ActiveAccounts map[string]string      `json:"activeAccounts"` // target -> accountID
-	MCPServers     []MCPServerSpec        `json:"mcpServers"`
-	Snapshots      []ConfigSnapshotRecord `json:"snapshots"`
+type cachedReconcile struct {
+	at      time.Time
+	clients []PlatformClientStatus
+	active  map[string]string
 }
 
-// Runtime 专注 AI 账号实时额度遥测与本地 CLI 配置一键原子切换（零反代）。
+// Runtime 是 Mote 三平台（Codex / Antigravity / WorkBuddy）真实额度与安全切号中心无头运行时。
 type Runtime struct {
-	mu          sync.RWMutex
-	paths       foundation.AppPaths
-	homeDir     string
-	store       *persistence.Store
-	vault       *persistence.SecretVault
-	logger      *logging.Logger
-	onBroadcast func(topic string, payload any)
-	state       persistedHubState
+	mu           sync.RWMutex
+	paths        foundation.AppPaths
+	homeDir      string
+	appDataDir   string
+	localAppDir  string
+	isolatedHost bool
+	creds        genericCredentialStore
+	store        *persistence.Store
+	vault        *persistence.SecretVault
+	logger       *logging.Logger
+	onBroadcast  func(topic string, payload any)
+	httpClient   *http.Client
+	state        persistedHubStateV4
+	accountLocks sync.Map // string(platform:id) -> *sync.Mutex
+
+	// 可替换外部端点与测试 OAuth 凭据（生产 OAuth 客户端凭据仅由环境变量提供，严禁源码硬编码）
+	codexUsageURL       string
+	codexAuthBaseURL    string
+	codexCheckURL       string
+	codexOAuthClientID  string
+	antigravityTokenURL string
+	antigravityUserURL  string
+	antigravityDailyURL string
+	antigravityProdURL  string
+	agOAuthClientID     string
+	agOAuthClientSecret string
+	workbuddyAPIBase    string
+
+	// OAuth 活动会话管理
+	oauthMu      sync.Mutex
+	oauthSession *OAuthSessionView
+	oauthCancel  context.CancelFunc
+	codexPending *codexPendingOAuth
+	agPending    *agPendingOAuth
+
+	// Antigravity 60s 内存配额缓存
+	agCacheMu sync.Mutex
+	agCache   map[string]agCachedQuota
+
+	// WorkBuddy 5.6+ 官方加密密钥缓存（60s TTL + 5s 失败冷却）
+	wbKeyMu       sync.Mutex
+	wbKeyCache    wbKeyState
+	wbKeyOverride *wbOfficialKey
+
+	// 磁盘实时对账短缓存（避免高频 Snapshot 反复读文件）
+	reconcileMu    sync.Mutex
+	reconcileCache cachedReconcile
+
+	// 导入预览临时会话缓存（最多保留 8 份，15 分钟自动过期）
+	previewMu      sync.Mutex
+	importPreviews map[string]*pendingImportBundle
+
+	// 后台定时自动刷新 / 自动签到 / 自动备份生命周期
+	bgCtx       context.Context
+	bgCancel    context.CancelFunc
+	bgWG        sync.WaitGroup
+	schedWake   chan struct{}
+	checkinWake chan struct{}
+	backupWake  chan struct{}
+	closeOnce   sync.Once
 }
 
 func NewRuntime(
@@ -48,9 +100,20 @@ func NewRuntime(
 	logger *logging.Logger,
 	onBroadcast func(topic string, payload any),
 ) *Runtime {
-	return NewRuntimeWithHome(paths, platform.UserHomeDir(), store, vault, logger, onBroadcast)
+	homeDir := platform.UserHomeDir()
+	appData := strings.TrimSpace(os.Getenv("APPDATA"))
+	if appData == "" && homeDir != "" {
+		appData = filepath.Join(homeDir, "AppData", "Roaming")
+	}
+	localApp := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
+	if localApp == "" && homeDir != "" {
+		localApp = filepath.Join(homeDir, "AppData", "Local")
+	}
+	return newRuntimeInternal(paths, homeDir, appData, localApp, false, osCredentialStore{}, store, vault, logger, onBroadcast)
 }
 
+// NewRuntimeWithHome 构建宿主完全隔离的 Runtime（用于单测或沙盒）：
+// 严格从传入 homeDir 派生 AppData/LocalAppData/.codex，并注入内存凭据库，绝不读写宿主系统凭据或环境变量目录。
 func NewRuntimeWithHome(
 	paths foundation.AppPaths,
 	homeDir string,
@@ -59,38 +122,134 @@ func NewRuntimeWithHome(
 	logger *logging.Logger,
 	onBroadcast func(topic string, payload any),
 ) *Runtime {
-	r := &Runtime{
-		paths:       paths,
-		homeDir:     homeDir,
-		store:       store,
-		vault:       vault,
-		logger:      logger,
-		onBroadcast: onBroadcast,
-		state: persistedHubState{
-			Accounts:       make([]AccountProfile, 0),
-			ActiveAccounts: make(map[string]string),
-			MCPServers:     make([]MCPServerSpec, 0),
-			Snapshots:      make([]ConfigSnapshotRecord, 0),
-		},
+	appData := ""
+	localApp := ""
+	if strings.TrimSpace(homeDir) != "" {
+		appData = filepath.Join(homeDir, "AppData", "Roaming")
+		localApp = filepath.Join(homeDir, "AppData", "Local")
 	}
-	r.loadState()
+	return newRuntimeInternal(paths, homeDir, appData, localApp, true, newMemoryCredentialStore(), store, vault, logger, onBroadcast)
+}
+
+func newRuntimeInternal(
+	paths foundation.AppPaths,
+	homeDir, appData, localApp string,
+	isolatedHost bool,
+	creds genericCredentialStore,
+	store *persistence.Store,
+	vault *persistence.SecretVault,
+	logger *logging.Logger,
+	onBroadcast func(topic string, payload any),
+) *Runtime {
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	if creds == nil {
+		if isolatedHost {
+			creds = newMemoryCredentialStore()
+		} else {
+			creds = osCredentialStore{}
+		}
+	}
+	r := &Runtime{
+		paths:        paths,
+		homeDir:      homeDir,
+		appDataDir:   appData,
+		localAppDir:  localApp,
+		isolatedHost: isolatedHost,
+		creds:        creds,
+		store:        store,
+		vault:        vault,
+		logger:       logger,
+		onBroadcast:  onBroadcast,
+		httpClient: &http.Client{
+			Timeout: 25 * time.Second,
+		},
+		codexUsageURL:       "https://chatgpt.com/backend-api/wham/usage",
+		codexAuthBaseURL:    "https://auth.openai.com",
+		codexCheckURL:       "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27",
+		antigravityTokenURL: "https://oauth2.googleapis.com/token",
+		antigravityUserURL:  "https://www.googleapis.com/oauth2/v2/userinfo",
+		antigravityDailyURL: "https://daily-cloudcode-pa.googleapis.com",
+		antigravityProdURL:  "https://cloudcode-pa.googleapis.com",
+		workbuddyAPIBase:    "https://copilot.tencent.com",
+		agCache:             make(map[string]agCachedQuota),
+		importPreviews:      make(map[string]*pendingImportBundle),
+		bgCtx:               bgCtx,
+		bgCancel:            bgCancel,
+		schedWake:           make(chan struct{}, 1),
+		checkinWake:         make(chan struct{}, 1),
+		backupWake:          make(chan struct{}, 1),
+		state:               defaultStateV4(),
+	}
+	r.loadOrMigrateState()
+	r.startScheduler()
+	r.startWorkBuddyAutoCheckinLoop()
+	r.startAutoBackupLoop()
 	return r
 }
 
-func (r *Runtime) loadState() {
+func (r *Runtime) credStore() genericCredentialStore {
+	if r.creds != nil {
+		return r.creds
+	}
+	if r.isolatedHost {
+		r.creds = newMemoryCredentialStore()
+		return r.creds
+	}
+	return osCredentialStore{}
+}
+
+func (r *Runtime) readWinCred(target string) ([]byte, bool, error) {
+	return r.credStore().Read(target)
+}
+
+func (r *Runtime) writeWinCred(target, userName string, secret []byte) error {
+	return r.credStore().Write(target, userName, secret)
+}
+
+func (r *Runtime) deleteWinCred(target string) error {
+	return r.credStore().Delete(target)
+}
+
+// Shutdown 逆序回收全部后台协程与活动 OAuth 本地监听。
+func (r *Runtime) Shutdown(_ context.Context) {
+	r.closeOnce.Do(func() {
+		r.CancelOAuth("")
+		r.bgCancel()
+		r.bgWG.Wait()
+		if r.httpClient != nil {
+			r.httpClient.CloseIdleConnections()
+		}
+	})
+}
+
+func (r *Runtime) loadOrMigrateState() {
 	if r.store == nil {
 		return
 	}
-	raw, ok, err := r.store.GetDocument(context.Background(), aihubNamespace, aihubStateKey)
-	if err != nil || !ok || strings.TrimSpace(raw) == "" {
-		return
-	}
-	var loaded persistedHubState
-	if json.Unmarshal([]byte(raw), &loaded) == nil {
-		if loaded.ActiveAccounts == nil {
-			loaded.ActiveAccounts = make(map[string]string)
+	if raw, ok, err := r.store.GetDocument(context.Background(), aihubNamespace, aihubStateKeyV4); err == nil && ok && strings.TrimSpace(raw) != "" {
+		var loaded persistedHubStateV4
+		if json.Unmarshal([]byte(raw), &loaded) == nil {
+			normalizeLoadedStateV4(&loaded)
+			r.state = loaded
+			return
 		}
-		r.state = loaded
+	}
+	if v3Raw, ok, err := r.store.GetDocument(context.Background(), aihubNamespace, aihubStateKeyV3); err == nil && ok && strings.TrimSpace(v3Raw) != "" {
+		if migrated, good := migrateV3ToV4(v3Raw); good {
+			r.state = migrated
+			_ = r.saveStateLocked(context.Background())
+			return
+		}
+	}
+	if v2Raw, ok, err := r.store.GetDocument(context.Background(), aihubNamespace, aihubStateKeyV2); err == nil && ok && strings.TrimSpace(v2Raw) != "" {
+		migrated, count := migrateV2ToV4(v2Raw)
+		if count > 0 {
+			r.state = migrated
+			_ = r.saveStateLocked(context.Background())
+			if r.logger != nil {
+				r.logger.Info("aihub", "已从旧版 v2 配置平滑迁移 %d 个 Codex API Key 账号", count)
+			}
+		}
 	}
 }
 
@@ -102,71 +261,110 @@ func (r *Runtime) saveStateLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return r.store.PutDocument(ctx, aihubNamespace, aihubStateKey, string(raw), time.Now().UnixMilli())
+	return r.store.PutDocument(ctx, aihubNamespace, aihubStateKeyV4, string(raw), time.Now().UnixMilli())
 }
 
-func (r *Runtime) Snapshot() HubSnapshot {
-	r.mu.RLock()
-	accounts := make([]AccountProfile, len(r.state.Accounts))
-	copy(accounts, r.state.Accounts)
-	mcps := make([]MCPServerSpec, len(r.state.MCPServers))
-	copy(mcps, r.state.MCPServers)
-	for i := range mcps {
-		if mcps[i].Args == nil {
-			mcps[i].Args = []string{}
-		}
-		if mcps[i].Targets == nil {
-			mcps[i].Targets = []string{}
-		}
+func (r *Runtime) sealSecret(plain string) (string, error) {
+	if plain == "" || r.vault == nil {
+		return plain, nil
 	}
-	snaps := make([]ConfigSnapshotRecord, len(r.state.Snapshots))
-	copy(snaps, r.state.Snapshots)
-	activeMap := make(map[string]string, len(r.state.ActiveAccounts))
-	for k, v := range r.state.ActiveAccounts {
+	return r.vault.Seal(plain)
+}
+
+func (r *Runtime) openSecret(sealed string) string {
+	if sealed == "" || r.vault == nil {
+		return sealed
+	}
+	opened, err := r.vault.Open(sealed)
+	if err != nil {
+		return ""
+	}
+	return opened
+}
+
+func (r *Runtime) lockForAccount(platformID, accountID string) *sync.Mutex {
+	key := platformID + ":" + accountID
+	v, _ := r.accountLocks.LoadOrStore(key, &sync.Mutex{})
+	return v.(*sync.Mutex)
+}
+
+func (r *Runtime) invalidateReconcileCache() {
+	r.reconcileMu.Lock()
+	r.reconcileCache.at = time.Time{}
+	r.reconcileMu.Unlock()
+}
+
+// Snapshot 返回零凭据且完成本机磁盘对账的完整三平台快照。
+func (r *Runtime) Snapshot() HubSnapshot {
+	return r.snapshotInternal(false)
+}
+
+// ReconcileLocal 强制穿透缓存重新对账本机三平台客户端与磁盘凭据状态。
+func (r *Runtime) ReconcileLocal() HubSnapshot {
+	snap := r.snapshotInternal(true)
+	r.broadcastSnapshotWith(snap)
+	return snap
+}
+
+func (r *Runtime) snapshotInternal(forceReconcile bool) HubSnapshot {
+	r.mu.RLock()
+	settings := r.state.Settings
+	customPaths := make(map[string]string, len(settings.CustomClientPaths))
+	for k, v := range settings.CustomClientPaths {
+		customPaths[k] = v
+	}
+	settings.CustomClientPaths = customPaths
+
+	activeMap := make(map[string]string, len(r.state.ActiveAccountIDs))
+	for k, v := range r.state.ActiveAccountIDs {
 		activeMap[k] = v
 	}
+	groups := make([]AccountGroup, len(r.state.Groups))
+	copy(groups, r.state.Groups)
+
+	codexStored := make([]storedCodexAccount, len(r.state.CodexAccounts))
+	copy(codexStored, r.state.CodexAccounts)
+	agStored := make([]storedAntigravityAccount, len(r.state.AntigravityAccounts))
+	copy(agStored, r.state.AntigravityAccounts)
+	wbStored := make([]storedWorkBuddyAccount, len(r.state.WorkBuddyAccounts))
+	copy(wbStored, r.state.WorkBuddyAccounts)
+	recycledCount := len(r.state.RecycledAccounts)
 	r.mu.RUnlock()
 
-	nameByID := make(map[string]string, len(accounts))
-	summary := QuotaSummary{TotalAccounts: len(accounts)}
-	var sum5h float64
-	var winCnt int
-	for _, a := range accounts {
-		nameByID[a.ID] = a.Name
-		if a.QuotaMode != "balance" {
-			sum5h += a.Quota5hPct
-			winCnt++
-		}
-		if a.QuotaMode != "window" {
-			if strings.EqualFold(a.BalanceCurrency, "CNY") {
-				summary.TotalBalanceCNY += a.BalanceAmount
-			} else {
-				summary.TotalBalanceUSD += a.BalanceAmount
-			}
-		}
-		if a.QuotaMode != "balance" && a.Quota5hPct <= 20 {
-			summary.LowQuotaAccounts++
-		} else {
-			summary.HealthyAccounts++
-		}
+	codexPublic := make([]CodexAccountRecord, len(codexStored))
+	for i, s := range codexStored {
+		codexPublic[i] = s.toPublic()
 	}
-	if winCnt > 0 {
-		summary.AvgWindow5hPct = sum5h / float64(winCnt)
+	agPublic := make([]AntigravityAccountRecord, len(agStored))
+	for i, s := range agStored {
+		agPublic[i] = s.toPublic()
+	}
+	wbPublic := make([]WorkBuddyAccountRecord, len(wbStored))
+	for i, s := range wbStored {
+		wbPublic[i] = s.toPublic()
 	}
 
-	cliTargets := r.inspectCLITargets(activeMap, nameByID)
-	for _, t := range cliTargets {
-		if t.ConfigExists {
-			summary.DetectedCLICount++
-		}
+	r.oauthMu.Lock()
+	var oauthCopy *OAuthSessionView
+	if r.oauthSession != nil {
+		cp := *r.oauthSession
+		oauthCopy = &cp
 	}
+	r.oauthMu.Unlock()
+
+	clients, resolvedActive := r.reconcileClientsCached(forceReconcile, settings, activeMap, codexStored, agStored, wbStored)
+	summary := computeSummary(codexPublic, agPublic, wbPublic, clients, recycledCount)
 
 	return HubSnapshot{
-		Summary:    summary,
-		Accounts:   accounts,
-		CLITargets: cliTargets,
-		MCPServers: mcps,
-		Snapshots:  snaps,
+		Summary:             summary,
+		Settings:            settings,
+		Clients:             clients,
+		Groups:              groups,
+		ActiveAccountIDs:    resolvedActive,
+		CodexAccounts:       codexPublic,
+		AntigravityAccounts: agPublic,
+		WorkBuddyAccounts:   wbPublic,
+		OAuthSession:        oauthCopy,
 	}
 }
 
@@ -176,326 +374,21 @@ func (r *Runtime) broadcastSnapshot() {
 	}
 }
 
-func (r *Runtime) UpsertAccount(ctx context.Context, in AccountUpsertInput) (HubSnapshot, error) {
-	name := strings.TrimSpace(in.Name)
-	if name == "" {
-		return r.Snapshot(), fmt.Errorf("账号名称不能为空")
+func (r *Runtime) broadcastSnapshotWith(snap HubSnapshot) {
+	if r.onBroadcast != nil {
+		r.onBroadcast("aihub.updated", snap)
 	}
-	target := strings.ToLower(strings.TrimSpace(in.Target))
-	if target == "" {
-		target = "claude"
-	}
-	provider := strings.ToLower(strings.TrimSpace(in.Provider))
-	if provider == "" {
-		provider = defaultProviderForTarget(target)
-	}
-	quotaMode := in.QuotaMode
-	if quotaMode != "balance" && quotaMode != "both" {
-		quotaMode = "window"
-	}
-	currency := strings.ToUpper(strings.TrimSpace(in.BalanceCurrency))
-	if currency != "CNY" {
-		currency = "USD"
-	}
-
-	var sealedKey, maskedKey string
-	if rawKey := strings.TrimSpace(in.APIKey); rawKey != "" {
-		maskedKey = maskSecret(rawKey)
-		if r.vault != nil {
-			var err error
-			sealedKey, err = r.vault.Seal(rawKey)
-			if err != nil {
-				return r.Snapshot(), err
-			}
-		} else {
-			sealedKey = rawKey
-		}
-	}
-
-	now := time.Now().UnixMilli()
-	r.mu.Lock()
-	idx := -1
-	if in.ID != "" {
-		for i := range r.state.Accounts {
-			if r.state.Accounts[i].ID == in.ID {
-				idx = i
-				break
-			}
-		}
-	}
-
-	if idx >= 0 {
-		cur := r.state.Accounts[idx]
-		cur.Name = name
-		cur.Target = target
-		cur.Provider = provider
-		cur.PlanLabel = strings.TrimSpace(in.PlanLabel)
-		cur.BaseURL = strings.TrimSpace(in.BaseURL)
-		cur.Model = strings.TrimSpace(in.Model)
-		cur.ExtraEnv = in.ExtraEnv
-		cur.QuotaMode = quotaMode
-		cur.Quota5hPct = clampPct(in.Quota5hPct)
-		cur.QuotaWeeklyPct = clampPct(in.QuotaWeeklyPct)
-		cur.Reset5hAt = in.Reset5hAt
-		cur.ResetWeeklyAt = in.ResetWeeklyAt
-		cur.BalanceAmount = in.BalanceAmount
-		cur.BalanceCurrency = currency
-		cur.BalanceTotal = in.BalanceTotal
-		cur.Notes = strings.TrimSpace(in.Notes)
-		if sealedKey != "" {
-			cur.APIKeySealed = sealedKey
-			cur.APIKeyMasked = maskedKey
-		}
-		cur.UpdatedAt = now
-		r.state.Accounts[idx] = cur
-	} else {
-		r.state.Accounts = append(r.state.Accounts, AccountProfile{
-			ID:              "acc_" + randomHex(6),
-			Name:            name,
-			Target:          target,
-			Provider:        provider,
-			PlanLabel:       strings.TrimSpace(in.PlanLabel),
-			BaseURL:         strings.TrimSpace(in.BaseURL),
-			Model:           strings.TrimSpace(in.Model),
-			APIKeySealed:    sealedKey,
-			APIKeyMasked:    maskedKey,
-			ExtraEnv:        in.ExtraEnv,
-			Priority:        len(r.state.Accounts),
-			QuotaMode:       quotaMode,
-			Quota5hPct:      clampPct(in.Quota5hPct),
-			QuotaWeeklyPct:  clampPct(in.QuotaWeeklyPct),
-			Reset5hAt:       in.Reset5hAt,
-			ResetWeeklyAt:   in.ResetWeeklyAt,
-			BalanceAmount:   in.BalanceAmount,
-			BalanceCurrency: currency,
-			BalanceTotal:    in.BalanceTotal,
-			ProbeStatus:     "idle",
-			Notes:           strings.TrimSpace(in.Notes),
-			UpdatedAt:       now,
-		})
-	}
-	err := r.saveStateLocked(ctx)
-	r.mu.Unlock()
-	if err != nil {
-		return r.Snapshot(), err
-	}
-	snap := r.Snapshot()
-	r.broadcastSnapshot()
-	return snap, nil
 }
 
-func (r *Runtime) DeleteAccount(ctx context.Context, id string) (HubSnapshot, error) {
-	r.mu.Lock()
-	filtered := make([]AccountProfile, 0, len(r.state.Accounts))
-	for _, a := range r.state.Accounts {
-		if a.ID != id {
-			a.Priority = len(filtered)
-			filtered = append(filtered, a)
-		}
+func (r *Runtime) broadcastProgress(ev ProgressEvent) {
+	if r.onBroadcast != nil {
+		r.onBroadcast("aihub.progress", ev)
 	}
-	r.state.Accounts = filtered
-	for t, activeID := range r.state.ActiveAccounts {
-		if activeID == id {
-			delete(r.state.ActiveAccounts, t)
-		}
-	}
-	err := r.saveStateLocked(ctx)
-	r.mu.Unlock()
-	if err != nil {
-		return r.Snapshot(), err
-	}
-	snap := r.Snapshot()
-	r.broadcastSnapshot()
-	return snap, nil
 }
 
-func (r *Runtime) ReorderAccounts(ctx context.Context, orderedIDs []string) (HubSnapshot, error) {
-	r.mu.Lock()
-	byID := make(map[string]AccountProfile, len(r.state.Accounts))
-	for _, a := range r.state.Accounts {
-		byID[a.ID] = a
-	}
-	rebuilt := make([]AccountProfile, 0, len(r.state.Accounts))
-	seen := make(map[string]struct{}, len(r.state.Accounts))
-	for _, id := range orderedIDs {
-		if acc, ok := byID[id]; ok {
-			acc.Priority = len(rebuilt)
-			rebuilt = append(rebuilt, acc)
-			seen[id] = struct{}{}
-		}
-	}
-	for _, a := range r.state.Accounts {
-		if _, ok := seen[a.ID]; !ok {
-			a.Priority = len(rebuilt)
-			rebuilt = append(rebuilt, a)
-		}
-	}
-	r.state.Accounts = rebuilt
-	err := r.saveStateLocked(ctx)
-	r.mu.Unlock()
-	if err != nil {
-		return r.Snapshot(), err
-	}
-	snap := r.Snapshot()
-	r.broadcastSnapshot()
-	return snap, nil
-}
-
-// ProbeAccountQuota 实测单个账号的实时余额或端点连通性并更新遥测状态。
-func (r *Runtime) ProbeAccountQuota(ctx context.Context, accountID string) (HubSnapshot, error) {
-	r.mu.RLock()
-	var targetAcc *AccountProfile
-	for i := range r.state.Accounts {
-		if r.state.Accounts[i].ID == accountID {
-			cp := r.state.Accounts[i]
-			targetAcc = &cp
-			break
-		}
-	}
-	r.mu.RUnlock()
-	if targetAcc == nil {
-		return r.Snapshot(), fmt.Errorf("未找到账号: %s", accountID)
-	}
-
-	plainKey := targetAcc.APIKeySealed
-	if r.vault != nil && plainKey != "" {
-		if opened, err := r.vault.Open(plainKey); err == nil {
-			plainKey = opened
-		}
-	}
-
-	outcome, probeErr := r.probeProviderQuota(ctx, *targetAcc, plainKey)
-	now := time.Now().UnixMilli()
-
-	r.mu.Lock()
-	for i := range r.state.Accounts {
-		if r.state.Accounts[i].ID == accountID {
-			r.state.Accounts[i].LastProbedAt = now
-			if probeErr != nil {
-				r.state.Accounts[i].ProbeStatus = "error"
-				r.state.Accounts[i].ProbeMessage = logging.RedactSecrets(probeErr.Error())
-			} else {
-				r.state.Accounts[i].ProbeStatus = "ok"
-				r.state.Accounts[i].ProbeMessage = outcome.Message
-				if outcome.BalanceCurrency != "" {
-					r.state.Accounts[i].BalanceAmount = outcome.BalanceAmount
-					r.state.Accounts[i].BalanceCurrency = outcome.BalanceCurrency
-					if outcome.BalanceTotal > 0 {
-						r.state.Accounts[i].BalanceTotal = outcome.BalanceTotal
-					}
-					if r.state.Accounts[i].QuotaMode == "window" {
-						r.state.Accounts[i].QuotaMode = "both"
-					}
-				}
-				if outcome.HasWindowPct {
-					r.state.Accounts[i].Quota5hPct = outcome.Quota5hPct
-				}
-			}
-			break
-		}
-	}
-	_ = r.saveStateLocked(ctx)
-	r.mu.Unlock()
-
-	snap := r.Snapshot()
-	r.broadcastSnapshot()
-	return snap, probeErr
-}
-
-// ImportBackupData 从备份恢复 AIHub 账号与 MCP 配置（按 ID 智能合并，不丢弃现有条目）。
-func (r *Runtime) ImportBackupData(ctx context.Context, accountsRaw, mcpsRaw json.RawMessage) (int, int, error) {
-	var inAccounts []AccountProfile
-	if len(accountsRaw) > 0 {
-		_ = json.Unmarshal(accountsRaw, &inAccounts)
-	}
-	var inMCPs []MCPServerSpec
-	if len(mcpsRaw) > 0 {
-		_ = json.Unmarshal(mcpsRaw, &inMCPs)
-	}
-	r.mu.Lock()
-	accIdx := make(map[string]int, len(r.state.Accounts))
-	for i, a := range r.state.Accounts {
-		accIdx[a.ID] = i
-	}
-	accAdded := 0
-	for _, a := range inAccounts {
-		if strings.TrimSpace(a.Name) == "" {
-			continue
-		}
-		if a.ID == "" {
-			a.ID = "acc_" + randomHex(6)
-		}
-		if idx, ok := accIdx[a.ID]; ok {
-			r.state.Accounts[idx] = a
-		} else {
-			a.Priority = len(r.state.Accounts)
-			accIdx[a.ID] = len(r.state.Accounts)
-			r.state.Accounts = append(r.state.Accounts, a)
-		}
-		accAdded++
-	}
-	mcpIdx := make(map[string]int, len(r.state.MCPServers))
-	for i, m := range r.state.MCPServers {
-		mcpIdx[m.ID] = i
-	}
-	mcpAdded := 0
-	for _, m := range inMCPs {
-		if strings.TrimSpace(m.Name) == "" {
-			continue
-		}
-		if m.ID == "" {
-			m.ID = "mcp_" + randomHex(5)
-		}
-		if idx, ok := mcpIdx[m.ID]; ok {
-			r.state.MCPServers[idx] = m
-		} else {
-			mcpIdx[m.ID] = len(r.state.MCPServers)
-			r.state.MCPServers = append(r.state.MCPServers, m)
-		}
-		mcpAdded++
-	}
-	err := r.saveStateLocked(ctx)
-	r.mu.Unlock()
-	if err != nil {
-		return 0, 0, err
-	}
-	r.broadcastSnapshot()
-	return accAdded, mcpAdded, nil
-}
-
-func defaultProviderForTarget(target string) string {
-	switch target {
-	case "claude":
-		return "anthropic"
-	case "codex":
-		return "openai"
-	case "gemini", "antigravity":
-		return "google"
+func wakeSignal(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
 	default:
-		return "custom"
 	}
-}
-
-func maskSecret(secret string) string {
-	n := len(secret)
-	if n <= 8 {
-		return "****"
-	}
-	return secret[:6] + "•••" + secret[n-4:]
-}
-
-func clampPct(v float64) float64 {
-	if v < 0 {
-		return 0
-	}
-	if v > 100 {
-		return 100
-	}
-	return v
-}
-
-func randomHex(nBytes int) string {
-	b := make([]byte, nBytes)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }

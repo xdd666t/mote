@@ -1,0 +1,332 @@
+package aihub
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"mote/backend/internal/core/logging"
+)
+
+const (
+	envAntigravityOAuthClientID     = "MOTE_ANTIGRAVITY_OAUTH_CLIENT_ID"
+	envAntigravityOAuthClientSecret = "MOTE_ANTIGRAVITY_OAUTH_CLIENT_SECRET"
+	agOAuthAuthURL                  = "https://accounts.google.com/o/oauth2/v2/auth"
+	agNativeOAuthUA                 = "vscode/1.X.X (Antigravity/4.3.0)"
+	agTokenSkewSeconds              = 900
+)
+
+func (r *Runtime) resolveAntigravityOAuthClient() (string, string, error) {
+	clientID := strings.TrimSpace(r.agOAuthClientID)
+	if clientID == "" && !r.isolatedHost {
+		clientID = strings.TrimSpace(os.Getenv(envAntigravityOAuthClientID))
+	}
+	clientSecret := strings.TrimSpace(r.agOAuthClientSecret)
+	if clientSecret == "" && !r.isolatedHost {
+		clientSecret = strings.TrimSpace(os.Getenv(envAntigravityOAuthClientSecret))
+	}
+	if clientID == "" || clientSecret == "" {
+		return "", "", fmt.Errorf("未配置 Antigravity OAuth 客户端凭据，请先设置环境变量 %s 与 %s（源码不内置明文密钥）", envAntigravityOAuthClientID, envAntigravityOAuthClientSecret)
+	}
+	return clientID, clientSecret, nil
+}
+
+type agPendingOAuth struct {
+	LoginID         string
+	State           string
+	RedirectURI     string
+	ReauthAccountID string
+	ExpiresAt       int64
+}
+
+type agTokenResponse struct {
+	AccessToken  string `json:"access_token"`
+	ExpiresIn    int64  `json:"expires_in"`
+	TokenType    string `json:"token_type"`
+	RefreshToken string `json:"refresh_token"`
+	IDToken      string `json:"id_token"`
+	Scope        string `json:"scope"`
+}
+
+type agUserInfo struct {
+	ID         string `json:"id"`
+	Email      string `json:"email"`
+	Name       string `json:"name"`
+	GivenName  string `json:"given_name"`
+	FamilyName string `json:"family_name"`
+}
+
+func (u agUserInfo) displayName() string {
+	if strings.TrimSpace(u.Name) != "" {
+		return strings.TrimSpace(u.Name)
+	}
+	full := strings.TrimSpace(u.GivenName + " " + u.FamilyName)
+	return full
+}
+
+func (r *Runtime) startAntigravityOAuth(reauthAccountID string) (OAuthSessionView, error) {
+	clientID, _, err := r.resolveAntigravityOAuthClient()
+	if err != nil {
+		return OAuthSessionView{}, err
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return OAuthSessionView{}, fmt.Errorf("无法创建 Antigravity OAuth 本地回调端口: %w", err)
+	}
+	addr := listener.Addr().(*net.TCPAddr)
+	redirectURI := fmt.Sprintf("http://127.0.0.1:%d/oauth/callback", addr.Port)
+	loginID := "ag_oauth_" + randomHex(6)
+	state := randomBase64URL(24)
+
+	scopes := strings.Join([]string{
+		"openid",
+		"https://www.googleapis.com/auth/cloud-platform",
+		"https://www.googleapis.com/auth/userinfo.email",
+		"https://www.googleapis.com/auth/userinfo.profile",
+		"https://www.googleapis.com/auth/cclog",
+		"https://www.googleapis.com/auth/experimentsandconfigs",
+		"https://www.googleapis.com/auth/aicode",
+	}, " ")
+
+	q := url.Values{}
+	q.Set("client_id", clientID)
+	q.Set("redirect_uri", redirectURI)
+	q.Set("response_type", "code")
+	q.Set("scope", scopes)
+	q.Set("access_type", "offline")
+	q.Set("prompt", "consent")
+	q.Set("include_granted_scopes", "true")
+	q.Set("state", state)
+	authURL := agOAuthAuthURL + "?" + q.Encode()
+
+	expiresAt := time.Now().Add(5 * time.Minute).UnixMilli()
+	view := OAuthSessionView{
+		Platform:        PlatformAntigravity,
+		Mode:            "browser",
+		LoginID:         loginID,
+		AuthURL:         authURL,
+		CallbackHint:    "请在浏览器完成 Google 账号授权，完成后将自动导入并刷新配额；也可手动粘贴回调链接。",
+		ReauthAccountID: strings.TrimSpace(reauthAccountID),
+		Status:          "pending",
+		ExpiresAt:       expiresAt,
+	}
+	ctx := r.beginOAuthSession(view)
+	r.oauthMu.Lock()
+	r.agPending = &agPendingOAuth{
+		LoginID:         loginID,
+		State:           state,
+		RedirectURI:     redirectURI,
+		ReauthAccountID: strings.TrimSpace(reauthAccountID),
+		ExpiresAt:       expiresAt,
+	}
+	r.oauthMu.Unlock()
+
+	r.spawnLoopbackOAuthServer(ctx, listener, "/oauth/callback", func(reqURL *url.URL) (string, error) {
+		return r.handleAntigravityCallbackQuery(ctx, loginID, reqURL.Query())
+	})
+	return view, nil
+}
+
+func (r *Runtime) handleAntigravityCallbackQuery(ctx context.Context, loginID string, q url.Values) (string, error) {
+	if errParam := strings.TrimSpace(q.Get("error")); errParam != "" {
+		msg := "Google 授权被取消或拒绝: " + errParam
+		r.finishOAuthSession(loginID, "failed", msg)
+		return "", errors.New(msg)
+	}
+	code := strings.TrimSpace(q.Get("code"))
+	gotState := strings.TrimSpace(q.Get("state"))
+	if code == "" || gotState == "" {
+		return "", errors.New("回调缺少 code 或 state")
+	}
+
+	r.oauthMu.Lock()
+	pending := r.agPending
+	r.oauthMu.Unlock()
+	if pending == nil || pending.LoginID != loginID {
+		return "", errors.New("Antigravity OAuth 会话已失效，请重新发起")
+	}
+	if gotState != pending.State {
+		return "", errors.New("回调 state 校验失败")
+	}
+
+	tok, err := r.exchangeAntigravityCode(ctx, code, pending.RedirectURI)
+	if err != nil {
+		r.finishOAuthSession(loginID, "failed", logging.RedactSecrets(err.Error()))
+		return "", err
+	}
+	userInfo, err := r.fetchAntigravityUserInfo(ctx, tok.AccessToken)
+	if err != nil {
+		r.finishOAuthSession(loginID, "failed", logging.RedactSecrets(err.Error()))
+		return "", err
+	}
+	acc, err := r.upsertAntigravityAccount(ctx, userInfo.Email, userInfo.displayName(), tok, pending.ReauthAccountID)
+	if err != nil {
+		r.finishOAuthSession(loginID, "failed", logging.RedactSecrets(err.Error()))
+		return "", err
+	}
+	_ = r.refreshAntigravityAccount(ctx, acc.ID, true)
+	r.finishOAuthSession(loginID, "completed", "")
+	return acc.Email, nil
+}
+
+func (r *Runtime) submitAntigravityCallbackURL(ctx context.Context, loginID, rawURL string) error {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("回调链接格式无效: %w", err)
+	}
+	_, err = r.handleAntigravityCallbackQuery(ctx, loginID, parsed.Query())
+	return err
+}
+
+func (r *Runtime) exchangeAntigravityCode(ctx context.Context, code, redirectURI string) (agTokenResponse, error) {
+	clientID, clientSecret, err := r.resolveAntigravityOAuthClient()
+	if err != nil {
+		return agTokenResponse{}, err
+	}
+	form := url.Values{}
+	form.Set("client_id", clientID)
+	form.Set("client_secret", clientSecret)
+	form.Set("code", code)
+	form.Set("redirect_uri", redirectURI)
+	form.Set("grant_type", "authorization_code")
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.antigravityTokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return agTokenResponse{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", agNativeOAuthUA)
+
+	resp, err := r.httpClient.Do(req)
+	if err != nil {
+		return agTokenResponse{}, fmt.Errorf("Google Token 交换网络失败: %w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return agTokenResponse{}, fmt.Errorf("Google Token 交换失败 (HTTP %d)", resp.StatusCode)
+	}
+	var out agTokenResponse
+	if err = json.Unmarshal(body, &out); err != nil {
+		return agTokenResponse{}, fmt.Errorf("解析 Google Token 响应失败: %w", err)
+	}
+	if strings.TrimSpace(out.AccessToken) == "" {
+		return agTokenResponse{}, errors.New("Google 未返回 access_token")
+	}
+	return out, nil
+}
+
+func (r *Runtime) refreshAntigravityToken(ctx context.Context, refreshToken string) (agTokenResponse, string, error) {
+	clientID, clientSecret, err := r.resolveAntigravityOAuthClient()
+	if err != nil {
+		return agTokenResponse{}, "missing_oauth_config", err
+	}
+	form := url.Values{}
+	form.Set("client_id", clientID)
+	form.Set("client_secret", clientSecret)
+	form.Set("refresh_token", refreshToken)
+	form.Set("grant_type", "refresh_token")
+
+	for attempt := 0; attempt < 2; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.antigravityTokenURL, strings.NewReader(form.Encode()))
+		if err != nil {
+			return agTokenResponse{}, "", err
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("User-Agent", agNativeOAuthUA)
+
+		resp, err := r.httpClient.Do(req)
+		if err != nil {
+			return agTokenResponse{}, "transport", fmt.Errorf("Google Token 刷新网络失败: %w", err)
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+		resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			var out agTokenResponse
+			if err = json.Unmarshal(body, &out); err != nil {
+				return agTokenResponse{}, "", fmt.Errorf("解析 Google 刷新响应失败: %w", err)
+			}
+			if strings.TrimSpace(out.RefreshToken) == "" {
+				out.RefreshToken = refreshToken
+			}
+			return out, "", nil
+		}
+		errCode := extractJSONErrorCode(body)
+		if attempt == 0 && errCode == "invalid_grant" {
+			select {
+			case <-ctx.Done():
+				return agTokenResponse{}, errCode, ctx.Err()
+			case <-time.After(500 * time.Millisecond):
+			}
+			continue
+		}
+		return agTokenResponse{}, errCode, fmt.Errorf("Google Token 刷新失败 (HTTP %d, code=%s)", resp.StatusCode, errCode)
+	}
+	return agTokenResponse{}, "", errors.New("Google Token 刷新重试耗尽")
+}
+
+func (r *Runtime) fetchAntigravityUserInfo(ctx context.Context, accessToken string) (agUserInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.antigravityUserURL, nil)
+	if err != nil {
+		return agUserInfo{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	resp, err := r.httpClient.Do(req)
+	if err != nil {
+		return agUserInfo{}, fmt.Errorf("获取 Google 用户资料网络失败: %w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return agUserInfo{}, fmt.Errorf("获取 Google 用户资料失败 (HTTP %d)", resp.StatusCode)
+	}
+	var info agUserInfo
+	if err = json.Unmarshal(body, &info); err != nil {
+		return agUserInfo{}, fmt.Errorf("解析 Google 用户资料失败: %w", err)
+	}
+	if strings.TrimSpace(info.Email) == "" {
+		return agUserInfo{}, errors.New("Google 用户资料缺少 email")
+	}
+	return info, nil
+}
+
+func (r *Runtime) ensureAntigravityFreshToken(ctx context.Context, acc storedAntigravityAccount) (string, string, string, int64, error) {
+	access := strings.TrimSpace(r.openSecret(acc.AccessTokenSealed))
+	refresh := strings.TrimSpace(r.openSecret(acc.RefreshTokenSealed))
+	idTok := strings.TrimSpace(r.openSecret(acc.IDTokenSealed))
+	now := time.Now().Unix()
+
+	if access != "" && acc.TokenExpirySec > now+agTokenSkewSeconds {
+		return access, refresh, idTok, acc.TokenExpirySec, nil
+	}
+	if refresh == "" {
+		if access != "" {
+			return access, "", idTok, acc.TokenExpirySec, nil
+		}
+		return "", "", "", 0, fmt.Errorf("缺少 refresh_token，请重新授权")
+	}
+
+	tok, errCode, err := r.refreshAntigravityToken(ctx, refresh)
+	if err != nil {
+		if access != "" && acc.TokenExpirySec > now+30 && errCode != "invalid_grant" && errCode != "invalid_client" {
+			return access, refresh, idTok, acc.TokenExpirySec, nil
+		}
+		return "", "", "", 0, err
+	}
+	if tok.IDToken == "" {
+		tok.IDToken = idTok
+	}
+	updated, upErr := r.upsertAntigravityAccount(ctx, acc.Email, acc.DisplayName, tok, acc.ID)
+	if upErr != nil {
+		return tok.AccessToken, tok.RefreshToken, tok.IDToken, now + tok.ExpiresIn, nil
+	}
+	return tok.AccessToken, tok.RefreshToken, tok.IDToken, updated.TokenExpirySec, nil
+}

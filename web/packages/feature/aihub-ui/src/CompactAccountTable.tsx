@@ -1,0 +1,288 @@
+import React from "react";
+import { CalendarCheck2, Check, Copy, Info, Loader2, Play, RefreshCw, Trash2 } from "lucide-react";
+import type {
+  AIPlatformId,
+  AntigravityAccountRecord,
+  CodexAccountRecord,
+  WorkBuddyAccountRecord,
+} from "@mote/domain";
+import { MoteBadge, MoteButton, MoteIconButton } from "@mote/core-design-system";
+import {
+  PlatformLogoIcon,
+  PlatformMetaMap,
+  formatCredits,
+  maskIdentity,
+  planBadgeTone,
+} from "./platformMeta";
+
+export interface UnifiedTableRow {
+  readonly platform: AIPlatformId;
+  readonly id: string;
+  readonly title: string;
+  readonly rawIdentity: string;
+  readonly groupName?: string;
+  readonly planLabel: string;
+  readonly quotaSummary: string;
+  readonly statusWarn?: string;
+  readonly isActive: boolean;
+  readonly canRefresh: boolean;
+  readonly canCheckin?: boolean;
+  readonly checkedInToday?: boolean;
+}
+
+export function buildUnifiedTableRows(
+  codex: readonly CodexAccountRecord[],
+  ag: readonly AntigravityAccountRecord[],
+  wb: readonly WorkBuddyAccountRecord[],
+  activeIds: Readonly<Record<string, string>>,
+  privacyMode: boolean,
+  groupNameById?: ReadonlyMap<string, string>,
+): UnifiedTableRow[] {
+  const rows: UnifiedTableRow[] = [];
+  for (const a of codex) {
+    const q = a.quota;
+    const summary =
+      a.authMode === "apikey"
+        ? `API Key ${a.apiKeyMasked || ""}`
+        : q && (q.hourlyPresent || q.weeklyPresent)
+          ? `5h ${q.hourlyPercentage}% · 7d ${q.weeklyPercentage}%`
+          : "待刷新";
+    rows.push({
+      platform: "codex",
+      id: a.id,
+      title: maskIdentity(a.displayName || a.email, privacyMode),
+      rawIdentity: a.email || a.displayName || a.id,
+      groupName: a.groupId ? groupNameById?.get(a.groupId) : undefined,
+      planLabel: (a.planType || (a.authMode === "apikey" ? "API KEY" : "CHATGPT")).toUpperCase(),
+      quotaSummary: summary,
+      statusWarn: a.disabled ? a.disabledReason || "已失效" : a.requiresReauth ? a.reauthReason || "需重新授权" : a.quotaError,
+      isActive: activeIds.codex === a.id,
+      canRefresh: a.authMode !== "apikey",
+    });
+  }
+  for (const a of ag) {
+    const q = a.quota;
+    const summary =
+      q?.buckets && q.buckets.length > 0
+        ? q.buckets.slice(0, 2).map((b) => `${b.label} ${b.percentage}%`).join(" · ")
+        : a.pendingOAuth
+          ? "待 OAuth 授权"
+          : q?.isForbidden
+            ? "需账号验证"
+            : "待刷新";
+    rows.push({
+      platform: "antigravity",
+      id: a.id,
+      title: maskIdentity(a.email || a.displayName, privacyMode),
+      rawIdentity: a.email || a.displayName || a.id,
+      groupName: a.groupId ? groupNameById?.get(a.groupId) : undefined,
+      planLabel: (q?.subscriptionTier || "FREE").toUpperCase(),
+      quotaSummary: summary,
+      statusWarn: a.disabled ? a.disabledReason || "已失效" : a.requiresReauth || q?.isForbidden ? a.quotaError || "需验证" : a.quotaError,
+      isActive: activeIds.antigravity === a.id,
+      canRefresh: !a.pendingOAuth,
+    });
+  }
+  for (const a of wb) {
+    const q = a.quota;
+    const baseText = q?.unlimited ? "无限制" : q?.hasTotalLeft ? `剩余 ${formatCredits(q.totalLeft)} 积分` : "待刷新";
+    const expText = q && q.expiring24h > 0 ? ` · 24h到期 ${formatCredits(q.expiring24h)}` : "";
+    rows.push({
+      platform: "workbuddy",
+      id: a.id,
+      title: maskIdentity(a.nickname || a.email || a.uid, privacyMode),
+      rawIdentity: a.email || a.uid || a.nickname || a.id,
+      groupName: a.groupId ? groupNameById?.get(a.groupId) : undefined,
+      planLabel: q?.planLabel || "待刷新",
+      quotaSummary: baseText + expText,
+      statusWarn: a.requiresReauth ? a.reauthReason || "需重登" : a.quotaError,
+      isActive: activeIds.workbuddy === a.id,
+      canRefresh: true,
+      canCheckin: true,
+      checkedInToday: a.checkin?.checkedInToday,
+    });
+  }
+  return rows;
+}
+
+export const CompactAccountTable: React.FC<{
+  readonly rows: readonly UnifiedTableRow[];
+  readonly selectedKeys: ReadonlySet<string>;
+  readonly busyRefreshKey: string | null;
+  readonly busySwitchKey: string | null;
+  readonly busyCheckinId: string | null;
+  readonly onToggleSelect: (platform: AIPlatformId, id: string) => void;
+  readonly onToggleSelectAll: () => void;
+  readonly onCopyIdentity: (identity: string) => void;
+  readonly onOpenDetail: (platform: AIPlatformId, id: string) => void;
+  readonly onSwitch: (platform: AIPlatformId, id: string) => void;
+  readonly onRefresh: (platform: AIPlatformId, id: string) => void;
+  readonly onCheckin: (id: string) => void;
+  readonly onDelete: (platform: AIPlatformId, id: string, label: string) => void;
+}> = ({
+  rows,
+  selectedKeys,
+  busyRefreshKey,
+  busySwitchKey,
+  busyCheckinId,
+  onToggleSelect,
+  onToggleSelectAll,
+  onCopyIdentity,
+  onOpenDetail,
+  onSwitch,
+  onRefresh,
+  onCheckin,
+  onDelete,
+}) => {
+  const allSelected = rows.length > 0 && rows.every((r) => selectedKeys.has(`${r.platform}:${r.id}`));
+
+  return (
+    <div
+      className="overflow-x-auto rounded-[14px]"
+      style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+    >
+      <table className="w-full min-w-[660px] border-collapse text-left text-xs">
+        <thead>
+          <tr style={{ borderBottom: "1px solid var(--mote-border)", color: "var(--mote-text-tertiary)" }}>
+            <th className="w-9 px-3 py-2.5">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                aria-label="全选列表"
+                onChange={onToggleSelectAll}
+                className="h-3.5 w-3.5 cursor-pointer accent-[var(--mote-accent)]"
+              />
+            </th>
+            <th className="px-3 py-2.5 font-medium">平台 / 账号</th>
+            <th className="px-3 py-2.5 font-medium">套餐 / 分组</th>
+            <th className="px-3 py-2.5 font-medium">真实配额 / 积分</th>
+            <th className="px-4 py-2.5 text-right font-medium">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const meta = PlatformMetaMap[row.platform];
+            const key = `${row.platform}:${row.id}`;
+            const switching = busySwitchKey === key;
+            const refreshing = busyRefreshKey === key;
+            const checkingIn = row.platform === "workbuddy" && busyCheckinId === row.id;
+            const checked = selectedKeys.has(key);
+
+            return (
+              <tr
+                key={key}
+                className="transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                style={{
+                  borderBottom: "1px solid var(--mote-border)",
+                  backgroundColor: checked ? "var(--mote-accent-soft)" : undefined,
+                }}
+              >
+                <td className="px-3 py-2.5">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    aria-label={`选择 ${row.title}`}
+                    onChange={() => onToggleSelect(row.platform, row.id)}
+                    className="h-3.5 w-3.5 cursor-pointer accent-[var(--mote-accent)]"
+                  />
+                </td>
+                <td className="px-3 py-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]"
+                      style={{ backgroundColor: meta.softBg, color: meta.accent }}
+                    >
+                      <PlatformLogoIcon platform={row.platform} size={14} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="max-w-[190px] truncate font-medium" style={{ color: "var(--mote-text-primary)" }}>
+                          {row.title}
+                        </span>
+                        <button
+                          type="button"
+                          title="复制账号"
+                          aria-label="复制账号"
+                          onClick={() => onCopyIdentity(row.rawIdentity)}
+                          className="rounded p-0.5 opacity-55 cursor-pointer hover:opacity-100"
+                          style={{ color: "var(--mote-text-tertiary)" }}
+                        >
+                          <Copy size={11} />
+                        </button>
+                        {row.isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
+                      </div>
+                      <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                        {meta.label}
+                      </div>
+                    </div>
+                  </div>
+                </td>
+                <td className="px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <MoteBadge tone={planBadgeTone(row.planLabel)}>{row.planLabel}</MoteBadge>
+                    {row.groupName && <MoteBadge tone="neutral">{row.groupName}</MoteBadge>}
+                  </div>
+                </td>
+                <td className="px-3 py-2.5 font-mono tabular-nums">
+                  <div style={{ color: "var(--mote-text-primary)" }}>{row.quotaSummary}</div>
+                  {row.statusWarn && (
+                    <div className="mt-0.5 max-w-[240px] truncate text-[10px]" style={{ color: "var(--mote-danger)" }}>
+                      {row.statusWarn}
+                    </div>
+                  )}
+                </td>
+                <td className="px-4 py-2.5">
+                  <div className="flex items-center justify-end gap-1.5">
+                    <MoteButton
+                      size="sm"
+                      variant={row.isActive ? "soft" : "primary"}
+                      disabled={switching}
+                      icon={switching ? <Loader2 size={11} className="animate-spin" /> : row.isActive ? <Check size={11} /> : <Play size={11} />}
+                      onClick={() => onSwitch(row.platform, row.id)}
+                    >
+                      {row.isActive ? "重写" : "切号"}
+                    </MoteButton>
+                    <MoteIconButton size="sm" title="查看详情" aria-label="查看详情" onClick={() => onOpenDetail(row.platform, row.id)}>
+                      <Info size={13} />
+                    </MoteIconButton>
+                    {row.canCheckin && (
+                      <MoteIconButton
+                        size="sm"
+                        title={row.checkedInToday ? "今日已签到" : "执行每日签到"}
+                        aria-label="每日签到"
+                        disabled={checkingIn}
+                        onClick={() => onCheckin(row.id)}
+                      >
+                        <CalendarCheck2 size={13} />
+                      </MoteIconButton>
+                    )}
+                    {row.canRefresh && (
+                      <MoteIconButton
+                        size="sm"
+                        title="刷新配额"
+                        aria-label="刷新配额"
+                        disabled={refreshing}
+                        onClick={() => onRefresh(row.platform, row.id)}
+                      >
+                        <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
+                      </MoteIconButton>
+                    )}
+                    <MoteIconButton
+                      size="sm"
+                      variant="danger"
+                      title="移入回收站"
+                      aria-label="移入回收站"
+                      onClick={() => onDelete(row.platform, row.id, row.title)}
+                    >
+                      <Trash2 size={13} />
+                    </MoteIconButton>
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+};

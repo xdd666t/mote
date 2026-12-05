@@ -21,129 +21,166 @@ func (g *RuntimeGraph) registerAIHubRPC() {
 	reg("aihub.snapshot", func(_ context.Context, _ json.RawMessage) (any, error) {
 		return g.AIHubRuntime.Snapshot(), nil
 	})
-	reg("aihub.upsertAccount", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := desktopipc.DecodeParams[aihub.AccountUpsertInput](raw)
+	reg("aihub.updateSettings", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[aihub.SettingsPatchInput](raw)
 		if err != nil {
 			return nil, err
 		}
-		return g.AIHubRuntime.UpsertAccount(ctx, p)
+		return g.AIHubRuntime.UpdateSettings(ctx, p)
+	})
+	reg("aihub.importLocal", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			Platform string `json:"platform"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return g.AIHubRuntime.ImportLocal(ctx, p.Platform)
+	})
+	reg("aihub.importTokens", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			Platform string `json:"platform"`
+			Raw      string `json:"raw"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		snap, cnt, err := g.AIHubRuntime.ImportTokens(ctx, p.Platform, p.Raw)
+		return map[string]any{"snapshot": snap, "importedCount": cnt}, err
+	})
+	reg("aihub.startOAuth", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			Platform        string `json:"platform"`
+			Mode            string `json:"mode"`
+			ReauthAccountID string `json:"reauthAccountId"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return g.AIHubRuntime.StartOAuth(ctx, p.Platform, p.Mode, p.ReauthAccountID)
+	})
+	reg("aihub.submitOAuthCallback", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			Platform    string `json:"platform"`
+			LoginID     string `json:"loginId"`
+			CallbackURL string `json:"callbackUrl"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return g.AIHubRuntime.SubmitOAuthCallback(ctx, p.Platform, p.LoginID, p.CallbackURL)
+	})
+	reg("aihub.cancelOAuth", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			LoginID string `json:"loginId"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return g.AIHubRuntime.CancelOAuth(p.LoginID), nil
+	})
+	reg("aihub.upsertCodexApiKey", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[aihub.CodexAPIKeyInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		return g.AIHubRuntime.UpsertCodexAPIKey(ctx, p)
 	})
 	reg("aihub.deleteAccount", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := desktopipc.DecodeParams[struct{ ID string `json:"id"` }](raw)
+		p, err := desktopipc.DecodeParams[struct {
+			Platform string `json:"platform"`
+			ID       string `json:"id"`
+		}](raw)
 		if err != nil {
 			return nil, err
 		}
-		return g.AIHubRuntime.DeleteAccount(ctx, p.ID)
+		return g.AIHubRuntime.DeleteAccount(ctx, p.Platform, p.ID)
 	})
 	reg("aihub.reorderAccounts", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := desktopipc.DecodeParams[struct {
+			Platform   string   `json:"platform"`
 			OrderedIDs []string `json:"orderedIds"`
 		}](raw)
 		if err != nil {
 			return nil, err
 		}
-		return g.AIHubRuntime.ReorderAccounts(ctx, p.OrderedIDs)
+		return g.AIHubRuntime.ReorderAccounts(ctx, p.Platform, p.OrderedIDs)
 	})
-	reg("aihub.activateAccount", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := desktopipc.DecodeParams[struct{ ID string `json:"id"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.AIHubRuntime.ActivateAccount(ctx, p.ID)
-	})
-	reg("aihub.captureCurrentCLI", func(ctx context.Context, raw json.RawMessage) (any, error) {
+	reg("aihub.updateAccountMeta", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := desktopipc.DecodeParams[struct {
-			Target string `json:"target"`
-			Name   string `json:"name"`
+			Platform string   `json:"platform"`
+			ID       string   `json:"id"`
+			Notes    string   `json:"notes"`
+			Tags     []string `json:"tags"`
+			GroupID  *string  `json:"groupId"`
 		}](raw)
 		if err != nil {
 			return nil, err
 		}
-		return g.AIHubRuntime.CaptureCurrentCLI(ctx, p.Target, p.Name)
+		return g.AIHubRuntime.UpdateAccountMeta(ctx, p.Platform, p.ID, p.Notes, p.Tags, p.GroupID)
 	})
-	reg("aihub.probeQuota", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := desktopipc.DecodeParams[struct{ ID string `json:"id"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.AIHubRuntime.ProbeAccountQuota(ctx, p.ID)
-	})
-	reg("aihub.upsertMCPServer", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := desktopipc.DecodeParams[aihub.MCPServerSpec](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.AIHubRuntime.UpsertMCPServer(ctx, p)
-	})
-	reg("aihub.deleteMCPServer", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := desktopipc.DecodeParams[struct{ ID string `json:"id"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.AIHubRuntime.DeleteMCPServer(ctx, p.ID)
-	})
-	reg("aihub.syncMCPToTarget", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := desktopipc.DecodeParams[struct{ Target string `json:"target"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.AIHubRuntime.SyncMCPToTarget(ctx, p.Target)
-	})
-	reg("aihub.restoreSnapshot", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := desktopipc.DecodeParams[struct{ SnapshotID string `json:"snapshotId"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.AIHubRuntime.RestoreSnapshot(ctx, p.SnapshotID)
-	})
-	reg("aihub.usageStats", func(_ context.Context, _ json.RawMessage) (any, error) {
-		return g.AIHubRuntime.ScanLocalUsage(), nil
-	})
-	reg("aihub.previewSwitchDiff", func(_ context.Context, raw json.RawMessage) (any, error) {
-		p, err := desktopipc.DecodeParams[struct{ ID string `json:"id"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.AIHubRuntime.PreviewSwitchDiff(p.ID)
-	})
-	reg("aihub.readRawConfig", func(_ context.Context, raw json.RawMessage) (any, error) {
-		p, err := desktopipc.DecodeParams[struct{ Target string `json:"target"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.AIHubRuntime.ReadRawCLIConfig(p.Target)
-	})
-	reg("aihub.saveRawConfig", func(ctx context.Context, raw json.RawMessage) (any, error) {
+	reg("aihub.refreshAccount", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := desktopipc.DecodeParams[struct {
-			Target  string `json:"target"`
-			Content string `json:"content"`
+			Platform string `json:"platform"`
+			ID       string `json:"id"`
+			Force    bool   `json:"force"`
 		}](raw)
 		if err != nil {
 			return nil, err
 		}
-		return g.AIHubRuntime.SaveRawCLIConfig(ctx, p.Target, p.Content)
+		return g.AIHubRuntime.RefreshAccount(ctx, p.Platform, p.ID, p.Force)
 	})
-	reg("aihub.testMCPServer", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := desktopipc.DecodeParams[aihub.MCPServerSpec](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.AIHubRuntime.TestMCPServer(ctx, p), nil
-	})
-	reg("aihub.listGlobalRules", func(_ context.Context, _ json.RawMessage) (any, error) {
-		return map[string]any{"rules": g.AIHubRuntime.ListGlobalRules()}, nil
-	})
-	reg("aihub.saveGlobalRule", func(ctx context.Context, raw json.RawMessage) (any, error) {
+	reg("aihub.refreshAll", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := desktopipc.DecodeParams[struct {
-			RuleID  string `json:"ruleId"`
-			Content string `json:"content"`
+			Scope string `json:"scope"`
+			Force bool   `json:"force"`
 		}](raw)
 		if err != nil {
 			return nil, err
 		}
-		rules, err := g.AIHubRuntime.SaveGlobalRule(ctx, p.RuleID, p.Content)
-		return map[string]any{"rules": rules}, err
+		return g.AIHubRuntime.RefreshAll(ctx, p.Scope, p.Force)
 	})
+	reg("aihub.switchAccount", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			Platform      string `json:"platform"`
+			ID            string `json:"id"`
+			RestartClient *bool  `json:"restartClient"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return g.AIHubRuntime.SwitchAccount(ctx, p.Platform, p.ID, p.RestartClient)
+	})
+	reg("aihub.workbuddyCheckinStatus", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			ID string `json:"id"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return g.AIHubRuntime.GetWorkBuddyCheckinStatus(ctx, p.ID)
+	})
+	reg("aihub.workbuddyCheckin", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			ID string `json:"id"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		snap, state, err := g.AIHubRuntime.PerformWorkBuddyCheckin(ctx, p.ID)
+		return map[string]any{"snapshot": snap, "state": state}, err
+	})
+	reg("aihub.exportAccounts", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := desktopipc.DecodeParams[struct {
+			Platform string `json:"platform"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		content, err := g.AIHubRuntime.ExportAccounts(p.Platform)
+		return map[string]any{"content": content}, err
+	})
+	g.registerAIHubTransferRPC()
 }
 
 func (g *RuntimeGraph) registerVisionRPC() {

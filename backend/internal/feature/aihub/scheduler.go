@@ -1,0 +1,303 @@
+package aihub
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const maxConcurrentRefresh = 5
+
+type refreshTarget struct {
+	platform string
+	id       string
+	label    string
+}
+
+func (r *Runtime) startScheduler() {
+	r.bgWG.Add(1)
+	go func() {
+		defer r.bgWG.Done()
+		for {
+			r.mu.RLock()
+			mins := r.state.Settings.AutoRefreshMinutes
+			r.mu.RUnlock()
+
+			if mins <= 0 {
+				select {
+				case <-r.bgCtx.Done():
+					return
+				case <-r.schedWake:
+					continue
+				}
+			}
+
+			timer := time.NewTimer(time.Duration(mins) * time.Minute)
+			select {
+			case <-r.bgCtx.Done():
+				timer.Stop()
+				return
+			case <-r.schedWake:
+				timer.Stop()
+				continue
+			case <-timer.C:
+				ctx, cancel := context.WithTimeout(r.bgCtx, 90*time.Second)
+				_, _ = r.RefreshAll(ctx, "all", false)
+				cancel()
+			}
+		}
+	}()
+}
+
+// RefreshAccount 刷新单个指定平台的账号配额。
+func (r *Runtime) RefreshAccount(ctx context.Context, platformID, accountID string, force bool) (HubSnapshot, error) {
+	var err error
+	switch strings.ToLower(strings.TrimSpace(platformID)) {
+	case PlatformCodex:
+		err = r.refreshCodexAccount(ctx, accountID)
+	case PlatformAntigravity:
+		err = r.refreshAntigravityAccount(ctx, accountID, force)
+	case PlatformWorkBuddy:
+		err = r.refreshWorkBuddyAccount(ctx, accountID)
+	default:
+		return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
+	}
+	snap := r.Snapshot()
+	r.broadcastSnapshotWith(snap)
+	return snap, err
+}
+
+// RefreshAll 按有界并发（<=5）批量刷新全部或单平台账号配额，并实时经 SSE 推送进度。
+func (r *Runtime) RefreshAll(ctx context.Context, scope string, force bool) (HubSnapshot, error) {
+	scope = strings.ToLower(strings.TrimSpace(scope))
+	if scope == "" {
+		scope = "all"
+	}
+
+	r.mu.RLock()
+	var targets []refreshTarget
+	if scope == "all" || scope == PlatformCodex {
+		for _, a := range r.state.CodexAccounts {
+			if a.AuthMode != "apikey" {
+				targets = append(targets, refreshTarget{PlatformCodex, a.ID, nonEmptyOr(a.DisplayName, a.Email)})
+			}
+		}
+	}
+	if scope == "all" || scope == PlatformAntigravity {
+		for _, a := range r.state.AntigravityAccounts {
+			if !a.PendingOAuth {
+				targets = append(targets, refreshTarget{PlatformAntigravity, a.ID, nonEmptyOr(a.Email, a.DisplayName)})
+			}
+		}
+	}
+	if scope == "all" || scope == PlatformWorkBuddy {
+		for _, a := range r.state.WorkBuddyAccounts {
+			targets = append(targets, refreshTarget{PlatformWorkBuddy, a.ID, nonEmptyOr(a.Nickname, a.Email)})
+		}
+	}
+	r.mu.RUnlock()
+
+	if len(targets) == 0 {
+		return r.Snapshot(), nil
+	}
+	firstErr := r.runRefreshTargetsSync(ctx, "refresh_all", "ref_"+randomHex(4), targets, force)
+	snap := r.Snapshot()
+	r.broadcastSnapshotWith(snap)
+	return snap, firstErr
+}
+
+// BatchRefreshAccounts 刷新勾选的一组同平台账号并推送进度。
+func (r *Runtime) BatchRefreshAccounts(ctx context.Context, platformID string, ids []string, force bool) (HubSnapshot, error) {
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	idSet := makeIDSet(ids)
+	var targets []refreshTarget
+	r.mu.RLock()
+	switch plat {
+	case PlatformCodex:
+		for _, a := range r.state.CodexAccounts {
+			if _, ok := idSet[a.ID]; ok && a.AuthMode != "apikey" {
+				targets = append(targets, refreshTarget{PlatformCodex, a.ID, nonEmptyOr(a.DisplayName, a.Email)})
+			}
+		}
+	case PlatformAntigravity:
+		for _, a := range r.state.AntigravityAccounts {
+			if _, ok := idSet[a.ID]; ok && !a.PendingOAuth {
+				targets = append(targets, refreshTarget{PlatformAntigravity, a.ID, nonEmptyOr(a.Email, a.DisplayName)})
+			}
+		}
+	case PlatformWorkBuddy:
+		for _, a := range r.state.WorkBuddyAccounts {
+			if _, ok := idSet[a.ID]; ok {
+				targets = append(targets, refreshTarget{PlatformWorkBuddy, a.ID, nonEmptyOr(a.Nickname, a.Email)})
+			}
+		}
+	default:
+		r.mu.RUnlock()
+		return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
+	}
+	r.mu.RUnlock()
+	if len(targets) == 0 {
+		return r.Snapshot(), nil
+	}
+	firstErr := r.runRefreshTargetsSync(ctx, "refresh_all", "bref_"+randomHex(4), targets, force)
+	snap := r.Snapshot()
+	r.broadcastSnapshotWith(snap)
+	return snap, firstErr
+}
+
+// launchAsyncRefreshTargets 在后台协程中有界并发刷新刚导入的账号，不阻塞 RPC 调用。
+func (r *Runtime) launchAsyncRefreshTargets(kind string, targets []refreshTarget, force bool) string {
+	taskID := "bg_" + randomHex(5)
+	r.bgWG.Add(1)
+	go func() {
+		defer r.bgWG.Done()
+		ctx, cancel := context.WithTimeout(r.bgCtx, 3*time.Minute)
+		defer cancel()
+		_ = r.runRefreshTargetsSync(ctx, kind, taskID, targets, force)
+		r.broadcastSnapshot()
+	}()
+	return taskID
+}
+
+func (r *Runtime) runRefreshTargetsSync(ctx context.Context, kind, taskID string, targets []refreshTarget, force bool) error {
+	total := len(targets)
+	r.broadcastProgress(ProgressEvent{
+		TaskID: taskID, Kind: kind, Status: "running", Total: total,
+	})
+	sem := make(chan struct{}, maxConcurrentRefresh)
+	var wg sync.WaitGroup
+	var errMu sync.Mutex
+	var firstErr error
+	var completed, succeeded, failed atomic.Int32
+
+	for _, t := range targets {
+		wg.Add(1)
+		go func(tk refreshTarget) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
+
+			var err error
+			switch tk.platform {
+			case PlatformCodex:
+				err = r.refreshCodexAccount(ctx, tk.id)
+			case PlatformAntigravity:
+				err = r.refreshAntigravityAccount(ctx, tk.id, force)
+			case PlatformWorkBuddy:
+				err = r.refreshWorkBuddyAccount(ctx, tk.id)
+			}
+			if err != nil {
+				failed.Add(1)
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				errMu.Unlock()
+			} else {
+				succeeded.Add(1)
+			}
+			done := int(completed.Add(1))
+			r.broadcastProgress(ProgressEvent{
+				TaskID:       taskID,
+				Kind:         kind,
+				Status:       "running",
+				Completed:    done,
+				Total:        total,
+				Succeeded:    int(succeeded.Load()),
+				Failed:       int(failed.Load()),
+				CurrentLabel: tk.label,
+			})
+			if done%3 == 0 || done == total {
+				r.broadcastSnapshot()
+			}
+		}(t)
+	}
+	wg.Wait()
+	r.broadcastProgress(ProgressEvent{
+		TaskID:    taskID,
+		Kind:      kind,
+		Status:    "completed",
+		Completed: total,
+		Total:     total,
+		Succeeded: int(succeeded.Load()),
+		Failed:    int(failed.Load()),
+	})
+	return firstErr
+}
+
+// ImportLocal 统一分派一键从本机客户端导入登录态。
+func (r *Runtime) ImportLocal(ctx context.Context, platformID string) (HubSnapshot, error) {
+	var err error
+	switch strings.ToLower(strings.TrimSpace(platformID)) {
+	case PlatformCodex:
+		err = r.importCodexFromLocal(ctx)
+	case PlatformAntigravity:
+		err = r.importAntigravityFromLocal(ctx)
+	case PlatformWorkBuddy:
+		err = r.importWorkBuddyFromLocal(ctx)
+	default:
+		return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
+	}
+	r.invalidateReconcileCache()
+	snap := r.Snapshot()
+	r.broadcastSnapshotWith(snap)
+	return snap, err
+}
+
+// ImportTokens 统一分派从粘贴的 Token / JSON 批量导入账号（小批量同步刷新，大批量走后台并发队列）。
+func (r *Runtime) ImportTokens(ctx context.Context, platformID, raw string) (HubSnapshot, int, error) {
+	prev, err := r.PreviewImport(nil, raw, platformID, "")
+	if err != nil {
+		return r.Snapshot(), 0, err
+	}
+	syncRefresh := prev.TotalAccounts <= 3
+	res, err := r.CommitImport(ctx, ImportCommitInput{
+		PreviewID:    prev.PreviewID,
+		ImportGroups: true,
+		RefreshAfter: !syncRefresh,
+	})
+	if err != nil {
+		return r.Snapshot(), 0, err
+	}
+	if syncRefresh {
+		snap, _ := r.RefreshAll(ctx, platformID, true)
+		return snap, res.ImportedCount + res.UpdatedCount, nil
+	}
+	return res.Snapshot, res.ImportedCount + res.UpdatedCount, nil
+}
+
+// SwitchAccount 统一分派一键切换指定平台本机客户端账号（带切前快照、三端同步与可选重启）。
+func (r *Runtime) SwitchAccount(ctx context.Context, platformID, accountID string, restartOverride *bool) (SwitchAccountResult, error) {
+	r.mu.RLock()
+	restart := r.state.Settings.RestartOnSwitch
+	r.mu.RUnlock()
+	if restartOverride != nil {
+		restart = *restartOverride
+	}
+
+	var res SwitchAccountResult
+	var err error
+	switch strings.ToLower(strings.TrimSpace(platformID)) {
+	case PlatformCodex:
+		res, err = r.switchCodexAccount(ctx, accountID, restart)
+	case PlatformAntigravity:
+		res, err = r.switchAntigravityAccount(ctx, accountID, restart)
+	case PlatformWorkBuddy:
+		res, err = r.switchWorkBuddyAccount(ctx, accountID, restart)
+	default:
+		return SwitchAccountResult{Snapshot: r.Snapshot()}, fmt.Errorf("不支持的平台: %s", platformID)
+	}
+	r.invalidateReconcileCache()
+	res.Snapshot = r.Snapshot()
+	if err == nil {
+		r.broadcastSnapshotWith(res.Snapshot)
+	}
+	return res, err
+}

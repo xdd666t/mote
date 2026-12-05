@@ -36,7 +36,7 @@ interface WorkshopVisualMeta {
 
 const WorkshopVisualMap: Record<MainRouteId, WorkshopVisualMeta> = {
   hub: { icon: <Layers size={18} strokeWidth={1.8} />, tint: "var(--mote-accent-soft)", fg: "var(--mote-accent)", tags: [] },
-  aihub: { icon: <Sparkles size={18} strokeWidth={1.8} />, tint: "var(--mote-accent-soft)", fg: "var(--mote-accent)", tags: ["本地日志用量", "无损配置切分", "MCP 探活"] },
+  aihub: { icon: <Sparkles size={18} strokeWidth={1.8} />, tint: "var(--mote-accent-soft)", fg: "var(--mote-accent)", tags: ["Codex", "Antigravity", "WorkBuddy 积分"] },
   vision: { icon: <ImageIcon size={18} strokeWidth={1.8} />, tint: "var(--mote-purple-soft)", fg: "var(--mote-purple)", tags: ["WASM 压缩竞技", "WebGL2 / Konva", "GPU 超分 · 搜图"] },
   doc: { icon: <FileText size={18} strokeWidth={1.8} />, tint: "var(--mote-success-soft)", fg: "var(--mote-success)", tags: ["缩略图编排", "中文骑缝章", "Word/Excel/PPT"] },
   media: { icon: <Film size={18} strokeWidth={1.8} />, tint: "var(--mote-warning-soft)", fg: "var(--mote-warning)", tags: ["时间轴快剪", "GPU 硬编", "yt-dlp / ASR"] },
@@ -170,7 +170,7 @@ export const HubOverviewPage: React.FC<{
             <span className="font-mono font-semibold tabular-nums">
               {quotaSummary && quotaSummary.totalAccounts > 0
                 ? `${quotaSummary.totalAccounts} 账号`
-                : `${quotaSummary?.detectedCliCount ?? 0} CLI`}
+                : `${quotaSummary?.detectedClients ?? 0} 客户端`}
             </span>
           </button>
 
@@ -337,7 +337,7 @@ export const HubOverviewPage: React.FC<{
                   <MoteBadge tone={quotaSummary && quotaSummary.totalAccounts > 0 ? "accent" : "neutral"}>
                     {quotaSummary && quotaSummary.totalAccounts > 0
                       ? `${quotaSummary.totalAccounts} 账号`
-                      : `${quotaSummary?.detectedCliCount ?? 0} CLI`}
+                      : `${quotaSummary?.detectedClients ?? 0} 客户端`}
                   </MoteBadge>
                 );
               } else if (w.id === MainRouteIds.engines && enginesSnapshot) {

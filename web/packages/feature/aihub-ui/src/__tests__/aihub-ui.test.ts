@@ -1,0 +1,225 @@
+import { describe, expect, it } from "vitest";
+import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "@mote/domain";
+import {
+  collectAllTags,
+  filterAndSortAntigravity,
+  filterAndSortCodex,
+  filterAndSortWorkBuddy,
+} from "../accountFilters";
+import { AIHubState } from "../AIHubState";
+import { buildUnifiedTableRows } from "../CompactAccountTable";
+import { formatCredits, formatRemainingDuration, maskIdentity, planBadgeTone, quotaTone } from "../platformMeta";
+
+const sampleCodex: CodexAccountRecord[] = [
+  {
+    id: "c1",
+    email: "dev@openai.com",
+    authMode: "oauth",
+    planType: "pro",
+    groupId: "g_codex",
+    tags: ["主力", "团队"],
+    quota: {
+      hourlyPercentage: 72,
+      hourlyResetAt: 2_000_000,
+      hourlyPresent: true,
+      weeklyPercentage: 45,
+      weeklyResetAt: 5_000_000,
+      weeklyPresent: true,
+      updatedAt: 1,
+    },
+    requiresReauth: false,
+    priority: 1,
+    createdAt: 1,
+    lastUsedAt: 100,
+    lastRefreshedAt: 1,
+  },
+  {
+    id: "c2",
+    email: "low@openai.com",
+    authMode: "oauth",
+    planType: "free",
+    tags: ["备用"],
+    quota: {
+      hourlyPercentage: 10,
+      hourlyResetAt: 1_500_000,
+      hourlyPresent: true,
+      weeklyPercentage: 80,
+      weeklyPresent: true,
+      updatedAt: 1,
+    },
+    requiresReauth: false,
+    priority: 0,
+    createdAt: 1,
+    lastUsedAt: 50,
+    lastRefreshedAt: 1,
+  },
+];
+
+const sampleAG: AntigravityAccountRecord[] = [
+  {
+    id: "a1",
+    email: "ag@gmail.com",
+    isGcpTos: false,
+    groupId: "g_ag",
+    tags: ["PRO号"],
+    quota: {
+      subscriptionTier: "PRO",
+      isGcpTos: false,
+      isForbidden: false,
+      stale: false,
+      buckets: [{ key: "gemini:5h", group: "gemini", period: "5h", label: "Gemini · 5h", percentage: 85, exhausted: false }],
+      updatedAt: 1,
+    },
+    requiresReauth: false,
+    priority: 0,
+    createdAt: 1,
+    lastUsedAt: 1,
+    lastRefreshedAt: 1,
+  },
+];
+
+const sampleWB: WorkBuddyAccountRecord[] = [
+  {
+    id: "w1",
+    email: "wb@qq.com",
+    nickname: "测试大橘",
+    tags: ["自动签到"],
+    quota: {
+      planBadge: "PRO",
+      planLabel: "专业版",
+      totalLeft: 900,
+      hasTotalLeft: true,
+      unlimited: false,
+      expiring24h: 30,
+      nextExpiryAt: 1_900_000,
+      dosageNormal: true,
+      updatedAt: 1,
+    },
+    checkin: { checkedInToday: false, active: true, streakDays: 3 },
+    requiresReauth: false,
+    priority: 0,
+    createdAt: 1,
+    lastUsedAt: 1,
+    lastRefreshedAt: 1,
+  },
+];
+
+describe("aihub-ui formatting & privacy helpers", () => {
+  it("masks email and uid cleanly when privacyMode is enabled", () => {
+    expect(maskIdentity("alice.smith@example.com", false)).toBe("alice.smith@example.com");
+    expect(maskIdentity("alice.smith@example.com", true)).toBe("al***@example.com");
+    expect(maskIdentity("wb_user_8842", true)).toBe("wb***42");
+    expect(maskIdentity("abc", true)).toBe("****");
+  });
+
+  it("formats credits, durations, and tones deterministically", () => {
+    expect(formatCredits(1234.5)).toBe("1,234.5");
+    expect(formatCredits(900)).toBe("900");
+    expect(quotaTone(15)).toBe("danger");
+    expect(quotaTone(40)).toBe("warning");
+    expect(quotaTone(85)).toBe("success");
+    expect(planBadgeTone("ULTRA")).toBe("warning");
+    expect(planBadgeTone("ENTERPRISE")).toBe("purple");
+    expect(planBadgeTone("PRO")).toBe("accent");
+    const now = 1_700_000_000_000;
+    expect(formatRemainingDuration(now + 2 * 3_600_000 + 15 * 60_000, now)).toBe("2小时 15分");
+    expect(formatRemainingDuration(now - 1000, now)).toBe("已到期");
+  });
+
+  it("builds unified rows across Codex, Antigravity, and WorkBuddy with privacy mode & group names", () => {
+    const groups = new Map([["g_codex", "主力工作区"]]);
+    const rows = buildUnifiedTableRows(sampleCodex.slice(0, 1), sampleAG, sampleWB, { codex: "c1" }, true, groups);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]?.title).toBe("de***@openai.com");
+    expect(rows[0]?.groupName).toBe("主力工作区");
+    expect(rows[0]?.isActive).toBe(true);
+    expect(rows[0]?.quotaSummary).toContain("5h 72%");
+    expect(rows[1]?.quotaSummary).toContain("Gemini · 5h 85%");
+    expect(rows[2]?.quotaSummary).toContain("剩余 900 积分");
+    expect(rows[2]?.quotaSummary).toContain("24h到期 30");
+  });
+
+  it("filters and sorts accounts deterministically by group, tier, health, tag, and quota", () => {
+    const lowOnly = filterAndSortCodex(sampleCodex, {
+      keyword: "",
+      groupFilter: "",
+      tierFilter: "",
+      healthFilter: "low",
+      tagFilter: "",
+      sortBy: "manual",
+    });
+    expect(lowOnly.map((a) => a.id)).toEqual(["c2"]);
+
+    const descOrder = filterAndSortCodex(sampleCodex, {
+      keyword: "",
+      groupFilter: "",
+      tierFilter: "",
+      healthFilter: "all",
+      tagFilter: "",
+      sortBy: "quota_desc",
+    });
+    expect(descOrder.map((a) => a.id)).toEqual(["c1", "c2"]);
+
+    const resetEarliest = filterAndSortCodex(sampleCodex, {
+      keyword: "",
+      groupFilter: "",
+      tierFilter: "",
+      healthFilter: "all",
+      tagFilter: "",
+      sortBy: "reset_asc",
+    });
+    expect(resetEarliest.map((a) => a.id)).toEqual(["c2", "c1"]);
+
+    const ungrouped = filterAndSortCodex(sampleCodex, {
+      keyword: "",
+      groupFilter: "__ungrouped__",
+      tierFilter: "",
+      healthFilter: "all",
+      tagFilter: "",
+      sortBy: "manual",
+    });
+    expect(ungrouped.map((a) => a.id)).toEqual(["c2"]);
+
+    const expiringWB = filterAndSortWorkBuddy(sampleWB, {
+      keyword: "",
+      groupFilter: "",
+      tierFilter: "PRO",
+      healthFilter: "expiring",
+      tagFilter: "自动签到",
+      sortBy: "quota_desc",
+    });
+    expect(expiringWB.map((a) => a.id)).toEqual(["w1"]);
+
+    const agByTag = filterAndSortAntigravity(sampleAG, {
+      keyword: "",
+      groupFilter: "g_ag",
+      tierFilter: "PRO",
+      healthFilter: "healthy",
+      tagFilter: "PRO号",
+      sortBy: "manual",
+    });
+    expect(agByTag.map((a) => a.id)).toEqual(["a1"]);
+
+    expect(collectAllTags(sampleCodex, sampleAG, sampleWB)).toEqual(["PRO号", "主力", "团队", "备用", "自动签到"]);
+  });
+
+  it("manages AIHubState modal, filter, and multi-select transitions cleanly", () => {
+    const st = new AIHubState();
+    st.setActivePlatform("workbuddy");
+    st.toggleSelect("workbuddy", "w1");
+    expect(st.selectedKeys.has("workbuddy:w1")).toBe(true);
+
+    // Switching platform clears selection and group filter
+    st.setGroupFilter("g1");
+    st.setActivePlatform("codex");
+    expect(st.selectedKeys.size).toBe(0);
+    expect(st.groupFilter).toBe("");
+
+    st.openImportDialog("workbuddy", "file");
+    expect(st.importDialogOpen).toBe(true);
+    expect(st.importDialogPlatform).toBe("workbuddy");
+    expect(st.importDialogTab).toBe("file");
+    st.closeImportDialog();
+    expect(st.importDialogOpen).toBe(false);
+  });
+});
