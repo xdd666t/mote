@@ -13,21 +13,10 @@ import (
 	"mote/backend/internal/feature/webdav"
 )
 
-var nonPortableTraceKeys = map[string]struct{}{
-	"shell.sidebar_width":  {},
-	"sysgeek.lan_dir":      {},
-	"sysgeek.rename_dir":   {},
-	"sysgeek.dedup_dir":    {},
-	"sysgeek.ripgrep_dir":  {},
-	"sysgeek.cleanup_dir":  {},
-	"media.ytdlp_output_dir": {},
-	"media.sherpa_model_dir": {},
-}
-
-func filterPortableTrace(all map[string]string) map[string]string {
+func (p *backgroundWebdavPort) filterPortableTrace(all map[string]string) map[string]string {
 	out := make(map[string]string, len(all))
 	for k, v := range all {
-		if _, skip := nonPortableTraceKeys[k]; skip {
+		if p.g.Store.IsNonPortableTraceKey(k) {
 			continue
 		}
 		out[k] = v
@@ -58,7 +47,7 @@ func (p *backgroundWebdavPort) CollectPortableData() (webdav.PortableData, webda
 	curSettings := p.g.SettingsRuntime.Snapshot().Settings
 	aiSnap := p.g.AIHubRuntime.ExportSyncSnapshot()
 	hosts := p.g.SysGeekRuntime.ExportHostsProfiles()
-	trace := filterPortableTrace(p.g.Store.TraceSnapshot())
+	trace := p.filterPortableTrace(p.g.Store.TraceSnapshot())
 
 	stats := webdav.ManifestStats{
 		HasSettings:       true,
@@ -124,8 +113,8 @@ func (p *backgroundWebdavPort) DiffPortableData(incoming webdav.PortableData, mo
 	}
 
 	if len(incoming.Trace) > 0 {
-		localTrace := filterPortableTrace(p.g.Store.TraceSnapshot())
-		inTrace := filterPortableTrace(incoming.Trace)
+		localTrace := p.filterPortableTrace(p.g.Store.TraceSnapshot())
+		inTrace := p.filterPortableTrace(incoming.Trace)
 		added, updated, kept := 0, 0, 0
 		for k, v := range inTrace {
 			lv, exists := localTrace[k]
@@ -181,7 +170,7 @@ func (p *backgroundWebdavPort) ApplyPortableData(ctx context.Context, incoming w
 	}
 
 	if len(incoming.Trace) > 0 {
-		inTrace := filterPortableTrace(incoming.Trace)
+		inTrace := p.filterPortableTrace(incoming.Trace)
 		cleanUpdates := make(map[string]string, len(inTrace))
 		for k, v := range inTrace {
 			if strings.TrimSpace(k) != "" {

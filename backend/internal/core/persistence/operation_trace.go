@@ -1,7 +1,8 @@
 package persistence
 
-// OperationTraceKeys 定义全仓前端/后端 1:1 严格对齐的轻量现场记忆键表。
-// 修改该文件后必须同步更新 web/packages/core/persistence/src/OperationTraceKeys.ts 并通过 mote-cli arch check。
+// DefaultOperationTraceValues 定义平台壳与核心底座的轻量现场记忆键表。
+// 各业务工坊（aihub / doc / media / sysgeek 等）的私有键在各自 internal/feature/<id>/ 中自声明，
+// 由 mote-cli arch gen-trace 同步至对应前端包并经 arch check 强制校验。
 var DefaultOperationTraceValues = map[string]string{
 	"shell.active_route":   "aihub",
 	"shell.sidebar_mode":   "expanded",
@@ -17,89 +18,14 @@ var DefaultOperationTraceValues = map[string]string{
 	"settings.close_to_tray": "true",
 	"settings.active_tab":    "appearance",
 
-	"aihub.active_platform":        "all",
-	"aihub.hidden_platforms":       "",
-	"aihub.view_mode":              "grid",
-	"aihub.tab_filter_all":         "",
-	"aihub.tab_filter_codex":       "",
-	"aihub.tab_filter_antigravity": "",
-	"aihub.tab_filter_workbuddy":   "",
-
 	"engines.active_category": "all",
 	"engines.search_keyword":  "",
 
-	"doc.active_tool":       "pdf-pages",
-	"doc.sidebar_collapsed": "false",
-	"doc.sidebar_width":     "192",
-	"doc.sidebar_space":     "all",
-
-	"media.active_tab":           "ffmpeg",
-	"media.ffmpeg_mode":          "trim",
-	"media.ffmpeg_preset":        "mp4_h264",
-	"media.ffmpeg_encoder":       "auto",
-	"media.ffmpeg_crf":           "23",
-	"media.ffmpeg_accurate_trim": "false",
-	"media.ffmpeg_scale_height":  "0",
-	"media.ffmpeg_fps":           "0",
-	"media.ffmpeg_speed":         "1",
-	"media.ffmpeg_rotate":        "0",
-	"media.ffmpeg_loudnorm":      "false",
-	"media.ffmpeg_mute_audio":    "false",
-	"media.ffmpeg_hard_burn":     "true",
-	"media.concat_submode":       "gif",
-	"media.concat_gif_fps":       "15",
-	"media.concat_gif_width":     "640",
-	"media.concat_reencode":      "false",
-	"media.ytdlp_mode":           "1080p",
-	"media.ytdlp_cookies":        "",
-	"media.ytdlp_proxy":          "",
-	"media.ytdlp_output_dir":     "",
-	"media.ytdlp_subtitles":      "false",
-	"media.ytdlp_embed_thumb":    "true",
-	"media.ytdlp_format_filter":  "video",
-	"media.sherpa_language":      "auto",
-	"media.sherpa_chunk_sec":     "25",
-	"media.sherpa_use_itn":       "true",
-	"media.sherpa_model_dir":     "",
-
-	"sysgeek.active_tool":        "ports",
-	"sysgeek.ports_proto":        "ALL",
-	"sysgeek.ports_query":        "",
-	"sysgeek.ports_auto_refresh": "false",
-	"sysgeek.env_query":          "",
-	"sysgeek.files_subtab":       "lan",
-	"sysgeek.lan_dir":            "",
-	"sysgeek.lan_port":           "18330",
-	"sysgeek.lan_allow_up":       "true",
-	"sysgeek.rename_dir":         "",
-	"sysgeek.rename_regex":       "false",
-	"sysgeek.rename_seq":         "false",
-	"sysgeek.rename_case":        "keep",
-	"sysgeek.dedup_dir":          "",
-	"sysgeek.dedup_min_kb":       "4",
-	"sysgeek.archive_fmt":        "7z",
-	"sysgeek.archive_level":      "5",
-	"sysgeek.ripgrep_dir":        "",
-	"sysgeek.ripgrep_pattern":    "",
-	"sysgeek.ripgrep_glob":       "",
-	"sysgeek.ripgrep_regex":      "false",
-	"sysgeek.ripgrep_case":       "false",
-	"sysgeek.cleanup_mode":       "duplicates",
-	"sysgeek.cleanup_dir":        "",
-	"sysgeek.dev_json_mode":      "jsonpath",
-	"sysgeek.dev_json_expr":      "$.engines[*].id",
-	"sysgeek.dev_convert_mode":   "convert",
-	"sysgeek.dev_convert_src":    "json",
-	"sysgeek.dev_convert_dst":    "yaml",
-	"sysgeek.dev_sql_dialect":    "postgresql",
-	"sysgeek.dev_jwt_sub":        "jwt",
-	"sysgeek.dev_jwt_alg":        "HS256",
-	"sysgeek.dev_regex_flags":    "g",
-	"sysgeek.dev_cron_expr":      "0 9 * * 1-5",
-	"sysgeek.dev_crypto_sub":     "hash",
-	"sysgeek.dev_sm_algo":        "sm4",
-	"sysgeek.dev_diff_sub":       "diff",
-
 	"updater.auto_check":      "true",
 	"updater.skipped_version": "",
+}
+
+// CoreNonPortableTraceKeys 标记仅限本机生效、不参与跨机同步的平台级轨迹键。
+var CoreNonPortableTraceKeys = []string{
+	"shell.sidebar_width",
 }

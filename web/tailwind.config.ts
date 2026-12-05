@@ -2,7 +2,12 @@ import type { Config } from "tailwindcss";
 
 export default {
   darkMode: ["class", '[data-theme="dark"]'],
-  content: ["./index.html", "./src/**/*.{ts,tsx}", "./packages/**/*.{ts,tsx}"],
+  content: [
+    "./index.html",
+    "./src/**/*.{ts,tsx}",
+    "./packages/{core,app,feature}/*/src/**/*.{ts,tsx}",
+    "./packages/{domain,desktop-app}/src/**/*.{ts,tsx}",
+  ],
   theme: {
     extend: {
       fontSize: {

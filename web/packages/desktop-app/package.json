@@ -3,5 +3,34 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "main": "./src/index.ts"
+  "main": "./src/index.ts",
+  "types": "./.tsbuild/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./.tsbuild/index.d.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@mote/app-desktop-ipc": "workspace:*",
+    "@mote/app-shell": "workspace:*",
+    "@mote/core-design-system": "workspace:*",
+    "@mote/core-foundation": "workspace:*",
+    "@mote/core-navigation": "workspace:*",
+    "@mote/core-persistence": "workspace:*",
+    "@mote/domain": "workspace:*",
+    "@mote/feature-aihub-ui": "workspace:*",
+    "@mote/feature-doc-ui": "workspace:*",
+    "@mote/feature-engines-ui": "workspace:*",
+    "@mote/feature-media-ui": "workspace:*",
+    "@mote/feature-settings-ui": "workspace:*",
+    "@mote/feature-sysgeek-ui": "workspace:*",
+    "@mote/feature-updater-ui": "workspace:*",
+    "@mote/feature-vision-ui": "workspace:*",
+    "fe-smart-dialog": "^1.0.1"
+  },
+  "peerDependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  }
 }

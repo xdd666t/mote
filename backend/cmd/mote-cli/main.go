@@ -27,6 +27,9 @@ func execute(args []string) int {
 	valFlags := map[string]bool{
 		"repo-root":      true,
 		"root":           true,
+		"feature":        true,
+		"scope":          true,
+		"base":           true,
 		"version":        true,
 		"tag":            true,
 		"release-name":   true,
@@ -46,14 +49,45 @@ func execute(args []string) int {
 
 	switch group + ":" + sub {
 	case "arch:gen-rpc":
-		if err := cli.GenerateRPCContract(repoRoot); err != nil {
-			fmt.Fprintf(os.Stderr, "[arch gen-rpc] 失败: %v\n", err)
+		written, genErr := cli.GenerateRPCContracts(repoRoot, flags.Strings["feature"])
+		if genErr != nil {
+			fmt.Fprintf(os.Stderr, "[arch gen-rpc] 失败: %v\n", genErr)
 			return 1
 		}
-		fmt.Println("[arch gen-rpc] 已同步生成 web/packages/app/desktop-ipc/src/RpcContractMap.ts")
+		fmt.Printf("[arch gen-rpc] 已同步生成 %d 份 RPC 契约文件\n", len(written))
+		return 0
+	case "arch:gen-trace":
+		written, genErr := cli.GenerateTraceContracts(repoRoot, flags.Strings["feature"])
+		if genErr != nil {
+			fmt.Fprintf(os.Stderr, "[arch gen-trace] 失败: %v\n", genErr)
+			return 1
+		}
+		fmt.Printf("[arch gen-trace] 已同步生成 %d 份 OperationTrace 契约文件\n", len(written))
+		return 0
+	case "arch:gen-contracts":
+		rpcFiles, genErr := cli.GenerateRPCContracts(repoRoot, flags.Strings["feature"])
+		if genErr != nil {
+			fmt.Fprintf(os.Stderr, "[arch gen-contracts] RPC 生成失败: %v\n", genErr)
+			return 1
+		}
+		traceFiles, genErr := cli.GenerateTraceContracts(repoRoot, flags.Strings["feature"])
+		if genErr != nil {
+			fmt.Fprintf(os.Stderr, "[arch gen-contracts] Trace 生成失败: %v\n", genErr)
+			return 1
+		}
+		fmt.Printf("[arch gen-contracts] 已同步生成 %d 份 RPC 契约与 %d 份 OperationTrace 契约\n", len(rpcFiles), len(traceFiles))
 		return 0
 	case "arch:check":
-		return cli.RunArchCheck(repoRoot)
+		return cli.RunArchCheckWithOptions(repoRoot, cli.ArchCheckOptions{
+			Scope: flags.Strings["scope"],
+			Base:  flags.Strings["base"],
+		})
+	case "arch:test-feature":
+		target := flags.Strings["feature"]
+		if target == "" && len(flags.Positionals) > 0 {
+			target = flags.Positionals[0]
+		}
+		return cli.RunTestFeature(repoRoot, target)
 
 	case "changelog:next-version":
 		return cli.PrintNextVersion(repoRoot)
@@ -116,7 +150,7 @@ func printUsage() {
   go -C backend run ./cmd/mote-cli <group> <command> [options]
 
 支持的领域与命令:
-  arch        gen-rpc | check
+  arch        gen-rpc [--feature <id>] | gen-trace [--feature <id>] | gen-contracts [--feature <id>] | check [--scope <id>] [--base <ref>] | test-feature <id>
   changelog   next-version | add <text> | check | normalize
   windows     generate-icon | stop-processes [--root <dir>] | build-exe [--skip-tests] | build-installer [--skip-tests]
   release     keygen [--force] | build-and-package [--skip-tests] | publish-release [--bump-version] [--no-bump] [--rebuild] [--force-update] [--draft] [--prerelease] [--overwrite-existing] [--dry-run] [--notes <text>] [--version <x.y.z>]`)

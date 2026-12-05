@@ -19,8 +19,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/netproxy"
 
+	"mote/backend/internal/core/contract"
 	netutil "mote/backend/internal/core/http"
-	"mote/backend/internal/feature/updater"
 )
 
 const (
@@ -44,7 +44,7 @@ func InstallDesktopNetworkHooks() {
 }
 
 // NewMyGoUpdateProvider 提供公开仓库免 Token 的 Windows 桌面端 MyGo 原生自更新器桥接实现。
-func NewMyGoUpdateProvider(mirrorPrefixGetter func() string) updater.DesktopUpdateProvider {
+func NewMyGoUpdateProvider(mirrorPrefixGetter func() string) contract.DesktopUpdateProvider {
 	return &mygoUpdateProvider{
 		mirrorPrefix: mirrorPrefixGetter,
 	}
@@ -73,7 +73,7 @@ func (p *mygoUpdateProvider) resolveMirrorPrefix() string {
 	return strings.TrimRight(strings.TrimSpace(p.mirrorPrefix()), "/")
 }
 
-func (p *mygoUpdateProvider) Check(ctx context.Context) (*updater.DesktopReleaseInfo, error) {
+func (p *mygoUpdateProvider) Check(ctx context.Context) (*contract.DesktopReleaseInfo, error) {
 	if !p.Enabled() {
 		return nil, nil
 	}
@@ -104,7 +104,7 @@ func (p *mygoUpdateProvider) Check(ctx context.Context) (*updater.DesktopRelease
 		defer CleanupStaleUpdateDirs()
 		return origInstall(installCtx, onProgress)
 	}
-	return &updater.DesktopReleaseInfo{
+	return &contract.DesktopReleaseInfo{
 		Version:     up.Version,
 		Notes:       notes,
 		ForceUpdate: src.lastForceUpdate(),

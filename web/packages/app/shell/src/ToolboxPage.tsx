@@ -3,7 +3,7 @@ import { pinyin } from "pinyin-pro";
 import { Pin, PinOff, Search, X } from "lucide-react";
 import type { MainRouteId, RouteMeta } from "@mote/core-navigation";
 import { RouteGlyph } from "./NavIcons";
-import { ShellTestTags, ToolboxRouteMetas } from "./ShellContracts";
+import { getToolboxRouteMetas, ShellTestTags } from "./ShellContracts";
 
 function buildRouteSearchableText(route: RouteMeta): string {
   const pyFull = pinyin(route.label, { toneType: "none", type: "array" }).join("");
@@ -13,7 +13,7 @@ function buildRouteSearchableText(route: RouteMeta): string {
 
 export function filterToolboxRoutes(
   keyword: string,
-  routes: readonly RouteMeta[] = ToolboxRouteMetas,
+  routes: readonly RouteMeta[] = getToolboxRouteMetas(),
 ): RouteMeta[] {
   const normalized = keyword.trim().toLowerCase();
   if (!normalized) return [...routes];
@@ -145,7 +145,7 @@ export const ToolboxPage: React.FC<ToolboxPageProps> = ({
   onOpenRoute,
 }) => {
   const visibleRoutes = useMemo(
-    () => filterToolboxRoutes(searchQuery, ToolboxRouteMetas),
+    () => filterToolboxRoutes(searchQuery, getToolboxRouteMetas()),
     [searchQuery],
   );
   const pinnedSet = useMemo(() => new Set<MainRouteId>(pinnedRouteIds), [pinnedRouteIds]);

@@ -1,37 +1,26 @@
 import React from "react";
+import { LayoutGrid, Layers, Settings } from "lucide-react";
 import {
-  Cpu,
-  FileText,
-  Film,
-  Image as ImageIcon,
-  LayoutGrid,
-  Settings,
-  Sparkles,
-  Terminal,
-} from "lucide-react";
-import type { MainRouteId } from "@mote/core-navigation";
+  getRegisteredFeatureManifest,
+  MainRouteIds,
+  type MainRouteId,
+} from "@mote/core-navigation";
 
 export const RouteGlyph: React.FC<{
   readonly routeId: MainRouteId;
   readonly size?: number;
   readonly strokeWidth?: number;
 }> = ({ routeId, size = 18, strokeWidth = 1.75 }) => {
-  switch (routeId) {
-    case "aihub":
-      return <Sparkles size={size} strokeWidth={strokeWidth} />;
-    case "vision":
-      return <ImageIcon size={size} strokeWidth={strokeWidth} />;
-    case "doc":
-      return <FileText size={size} strokeWidth={strokeWidth} />;
-    case "media":
-      return <Film size={size} strokeWidth={strokeWidth} />;
-    case "sysgeek":
-      return <Terminal size={size} strokeWidth={strokeWidth} />;
-    case "engines":
-      return <Cpu size={size} strokeWidth={strokeWidth} />;
-    case "toolbox":
-      return <LayoutGrid size={size} strokeWidth={strokeWidth} />;
-    case "settings":
-      return <Settings size={size} strokeWidth={strokeWidth} />;
+  const manifest = getRegisteredFeatureManifest(routeId);
+  if (manifest) {
+    const Icon = manifest.icon;
+    return <Icon size={size} strokeWidth={strokeWidth} />;
   }
+  if (routeId === MainRouteIds.toolbox) {
+    return <LayoutGrid size={size} strokeWidth={strokeWidth} />;
+  }
+  if (routeId === MainRouteIds.settings) {
+    return <Settings size={size} strokeWidth={strokeWidth} />;
+  }
+  return <Layers size={size} strokeWidth={strokeWidth} />;
 };

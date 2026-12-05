@@ -442,10 +442,10 @@ export const ShellPage: React.FC<{
           open={state.commandPaletteOpen}
           onClose={() => state.setCommandPaletteOpen(false)}
           onNavigate={(r) => vm.navigate(r)}
-          onNavigateDocSubTool={(toolId) =>
+          onRunCommandEntry={(targetRoute, subTab) =>
             vm.relayToWorkshop({
-              targetRoute: MainRouteIds.doc,
-              subTab: toolId,
+              targetRoute,
+              subTab,
               files: [],
               sourceLabel: "命令面板",
             })

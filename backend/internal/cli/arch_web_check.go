@@ -1,0 +1,303 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+const defaultMaxWebLines = 800
+
+type lineBaselineConfig struct {
+	MaxWebLines      int            `json:"maxWebLines"`
+	LegacyAllowances map[string]int `json:"legacyAllowances"`
+}
+
+var (
+	tsFromImportRe    = regexp.MustCompile(`(?m)(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?)\s+from\s+["']([^"']+)["']`)
+	tsSideEffectImpRe = regexp.MustCompile(`(?m)^\s*import\s+["']([^"']+)["']`)
+	tsDynamicImpRe    = regexp.MustCompile(`(?:import|require)\(\s*["']([^"']+)["']\s*\)`)
+	tsBackendCallRe   = regexp.MustCompile(`backend\.(?:call|subscribe)\(\s*["']([a-z0-9_]+)\.[a-zA-Z0-9_]+["']`)
+	tsBlockCommentRe  = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	tsLineCommentRe   = regexp.MustCompile(`(?m)//.*$`)
+)
+
+// autonomousWorkshopRPCPrefixMap 定义独立业务工坊允许调用的自身 RPC 前缀（除共享平台前缀外）。
+var autonomousWorkshopRPCPrefixMap = map[string]string{
+	"aihub-ui":   "aihub",
+	"vision-ui":  "vision",
+	"doc-ui":     "doc",
+	"media-ui":   "media",
+	"sysgeek-ui": "sys",
+}
+
+var sharedPlatformRPCPrefixes = map[string]bool{
+	"host":        true,
+	"trace":       true,
+	"jobs":        true,
+	"diagnostics": true,
+	"engines":     true,
+}
+
+func loadWebLineBaseline(repoRoot string) lineBaselineConfig {
+	cfg := lineBaselineConfig{
+		MaxWebLines:      defaultMaxWebLines,
+		LegacyAllowances: map[string]int{},
+	}
+	raw, err := os.ReadFile(filepath.Join(repoRoot, ".arch-line-baseline.json"))
+	if err != nil {
+		return cfg
+	}
+	if err = json.Unmarshal(raw, &cfg); err == nil {
+		if cfg.MaxWebLines <= 0 {
+			cfg.MaxWebLines = defaultMaxWebLines
+		}
+		if cfg.LegacyAllowances == nil {
+			cfg.LegacyAllowances = map[string]int{}
+		}
+	}
+	return cfg
+}
+
+type packageManifestJSON struct {
+	Name             string            `json:"name"`
+	Exports          any               `json:"exports"`
+	Dependencies     map[string]string `json:"dependencies"`
+	PeerDependencies map[string]string `json:"peerDependencies"`
+}
+
+func loadPackageDeclaredDeps(pkgRoot string, cache map[string]map[string]bool) (map[string]bool, bool) {
+	if cached, ok := cache[pkgRoot]; ok {
+		return cached, true
+	}
+	raw, err := os.ReadFile(filepath.Join(pkgRoot, "package.json"))
+	if err != nil {
+		return nil, false
+	}
+	var manifest packageManifestJSON
+	if json.Unmarshal(raw, &manifest) != nil {
+		return nil, false
+	}
+	declared := make(map[string]bool, len(manifest.Dependencies)+len(manifest.PeerDependencies))
+	for k := range manifest.Dependencies {
+		declared[k] = true
+	}
+	for k := range manifest.PeerDependencies {
+		declared[k] = true
+	}
+	// 仅当该包已启用显式 exports 边界时强制执行声明依赖一致性（避免误伤极简单测夹具）
+	if manifest.Exports == nil {
+		return nil, false
+	}
+	cache[pkgRoot] = declared
+	return declared, true
+}
+
+func specifierToPackageName(spec string) string {
+	clean := spec
+	if idx := strings.IndexByte(clean, '?'); idx >= 0 {
+		clean = clean[:idx]
+	}
+	if clean == "" || strings.HasPrefix(clean, ".") || strings.HasPrefix(clean, "node:") {
+		return ""
+	}
+	if strings.HasPrefix(clean, "@") {
+		parts := strings.Split(clean, "/")
+		if len(parts) >= 2 {
+			return parts[0] + "/" + parts[1]
+		}
+		return clean
+	}
+	if idx := strings.IndexByte(clean, '/'); idx >= 0 {
+		return clean[:idx]
+	}
+	return clean
+}
+
+// checkWebBoundaries 执行前端全矩阵依赖隔离、公开出口、相对路径防越狱、跨工坊 RPC 禁调与 800 行棘轮检查。
+func checkWebBoundaries(repoRoot, packagesRoot string) []string {
+	if !fileExists(filepath.Join(packagesRoot, "desktop-app", "package.json")) {
+		return nil
+	}
+	baseline := loadWebLineBaseline(repoRoot)
+	depCache := make(map[string]map[string]bool)
+	var errs []string
+
+	_ = filepath.WalkDir(packagesRoot, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if !strings.HasSuffix(p, ".ts") && !strings.HasSuffix(p, ".tsx") {
+			return nil
+		}
+		slashFull := filepath.ToSlash(p)
+		if strings.Contains(slashFull, "/__tests__/") || strings.HasSuffix(slashFull, ".test.ts") || strings.HasSuffix(slashFull, ".test.tsx") {
+			return nil
+		}
+		rel, _ := filepath.Rel(packagesRoot, p)
+		slashRel := filepath.ToSlash(rel)
+		repoRel, _ := filepath.Rel(repoRoot, p)
+		repoSlashRel := filepath.ToSlash(repoRel)
+
+		raw, readErr := os.ReadFile(p)
+		if readErr != nil {
+			return nil
+		}
+
+		// 1. 前端单文件 800 行硬上限 + 存量超标文件 delta <= 0 棘轮（自动生成文件跳过）
+		if !strings.Contains(slashRel, "/src/generated/") && !strings.HasSuffix(slashRel, "/RpcContractMap.ts") && !strings.HasSuffix(slashRel, "/OperationTraceKeys.ts") {
+			lines := countPhysicalLines(raw)
+			capLimit := baseline.MaxWebLines
+			if legacyCap, ok := baseline.LegacyAllowances[repoSlashRel]; ok && legacyCap > capLimit {
+				capLimit = legacyCap
+			}
+			if lines > capLimit {
+				errs = append(errs, fmt.Sprintf("Web 单文件超行数上限 (%d > %d): %s", lines, capLimit, repoSlashRel))
+			}
+		}
+
+		if strings.HasPrefix(slashRel, "domain/") && strings.HasSuffix(slashRel, ".tsx") {
+			errs = append(errs, fmt.Sprintf("domain 包禁止包含 .tsx 文件: %s", slashRel))
+		}
+
+		pkgRoot, layer, pkgName := classifyWebPackage(packagesRoot, slashRel)
+		stripped := stripTSComments(string(raw))
+		specifiers := extractTSSpecifiers(stripped)
+
+		declaredDeps, enforceDeps := loadPackageDeclaredDeps(pkgRoot, depCache)
+		for _, spec := range specifiers {
+			errs = append(errs, validateWebSpecifier(p, pkgRoot, slashRel, layer, pkgName, spec)...)
+			if enforceDeps {
+				if depPkg := specifierToPackageName(spec); depPkg != "" && !declaredDeps[depPkg] {
+					errs = append(errs, fmt.Sprintf("禁止幽灵依赖：包 %s/%s 的 package.json 未声明 %s（引用自 %s）", layer, pkgName, depPkg, slashRel))
+				}
+			}
+		}
+
+		// 2. 独立业务工坊禁止私调其他业务工坊的 RPC / SSE 事件
+		if layer == "feature" {
+			if selfPrefix, isWorkshop := autonomousWorkshopRPCPrefixMap[pkgName]; isWorkshop {
+				for _, m := range tsBackendCallRe.FindAllStringSubmatch(stripped, -1) {
+					callPrefix := m[1]
+					if callPrefix != selfPrefix && !sharedPlatformRPCPrefixes[callPrefix] {
+						errs = append(errs, fmt.Sprintf("禁止工坊 %s 跨模块调用 %s.* RPC/事件 (%s)", pkgName, callPrefix, slashRel))
+					}
+				}
+			}
+		}
+
+		return nil
+	})
+	return errs
+}
+
+func classifyWebPackage(packagesRoot, slashRel string) (pkgRoot, layer, pkgName string) {
+	parts := strings.Split(slashRel, "/")
+	if len(parts) >= 2 && (parts[0] == "core" || parts[0] == "app" || parts[0] == "feature") {
+		return filepath.Join(packagesRoot, parts[0], parts[1]), parts[0], parts[1]
+	}
+	if len(parts) >= 1 {
+		return filepath.Join(packagesRoot, parts[0]), parts[0], parts[0]
+	}
+	return packagesRoot, "", ""
+}
+
+func stripTSComments(src string) string {
+	noBlock := tsBlockCommentRe.ReplaceAllString(src, "")
+	return tsLineCommentRe.ReplaceAllString(noBlock, "")
+}
+
+func extractTSSpecifiers(src string) []string {
+	seen := make(map[string]struct{})
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		if _, ok := seen[s]; ok {
+			return
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	for _, m := range tsFromImportRe.FindAllStringSubmatch(src, -1) {
+		add(m[1])
+	}
+	for _, m := range tsSideEffectImpRe.FindAllStringSubmatch(src, -1) {
+		add(m[1])
+	}
+	for _, m := range tsDynamicImpRe.FindAllStringSubmatch(src, -1) {
+		add(m[1])
+	}
+	return out
+}
+
+func validateWebSpecifier(filePath, pkgRoot, slashRel, layer, pkgName, spec string) []string {
+	var errs []string
+
+	// A. 相对路径导入严禁越狱跳出所属包根目录
+	if strings.HasPrefix(spec, ".") {
+		resolved := filepath.Clean(filepath.Join(filepath.Dir(filePath), filepath.FromSlash(spec)))
+		relToPkg, err := filepath.Rel(pkgRoot, resolved)
+		if err != nil || relToPkg == ".." || strings.HasPrefix(relToPkg, ".."+string(os.PathSeparator)) {
+			errs = append(errs, fmt.Sprintf("禁止相对路径越狱跨包导入 (%s -> %s)", slashRel, spec))
+		}
+		return errs
+	}
+
+	// B. 全仓禁止深层穿透 @mote/<pkg>/<subpath>
+	if strings.HasPrefix(spec, "@mote/") {
+		rest := strings.TrimPrefix(spec, "@mote/")
+		if strings.Contains(rest, "/") {
+			errs = append(errs, fmt.Sprintf("禁止绕过 index.ts 深层穿透导入内部路径 (%s -> %s)", slashRel, spec))
+			return errs
+		}
+	}
+
+	// C. 分层单向 DAG 矩阵检查
+	switch layer {
+	case "core":
+		if strings.HasPrefix(spec, "@mote/app-") ||
+			spec == "@mote/domain" ||
+			strings.HasPrefix(spec, "@mote/feature-") ||
+			spec == "@mote/desktop-app" {
+			errs = append(errs, fmt.Sprintf("core/* 禁止向上依赖 (%s -> %s)", slashRel, spec))
+		}
+
+	case "app":
+		if pkgName == "desktop-ipc" {
+			if spec == "@mote/app-shell" || spec == "@mote/domain" || strings.HasPrefix(spec, "@mote/feature-") || spec == "@mote/desktop-app" {
+				errs = append(errs, fmt.Sprintf("app/desktop-ipc 禁止向上依赖 (%s -> %s)", slashRel, spec))
+			}
+		} else if pkgName == "shell" {
+			if strings.HasPrefix(spec, "@mote/feature-") || spec == "@mote/desktop-app" {
+				errs = append(errs, fmt.Sprintf("app/shell 禁止直接依赖 feature/* 或 desktop-app (%s -> %s)", slashRel, spec))
+			}
+		}
+
+	case "domain":
+		if spec == "react" || spec == "react-dom" || strings.HasPrefix(spec, "react/") || strings.HasPrefix(spec, "react-dom/") || spec == "fe-smart-dialog" || strings.HasPrefix(spec, "fe-smart-dialog/") {
+			errs = append(errs, fmt.Sprintf("domain 包禁止导入 react 或 fe-smart-dialog (%s -> %s)", slashRel, spec))
+		}
+		if spec == "@mote/app-shell" || strings.HasPrefix(spec, "@mote/feature-") || spec == "@mote/desktop-app" {
+			errs = append(errs, fmt.Sprintf("domain 包禁止向上依赖 (%s -> %s)", slashRel, spec))
+		}
+
+	case "feature":
+		if spec == "@mote/app-shell" || spec == "@mote/desktop-app" {
+			errs = append(errs, fmt.Sprintf("feature/* 禁止反向依赖壳层 (%s -> %s)", slashRel, spec))
+		}
+		if strings.HasPrefix(spec, "@mote/feature-") {
+			targetPkg := strings.TrimPrefix(spec, "@mote/feature-")
+			if targetPkg != pkgName {
+				errs = append(errs, fmt.Sprintf("禁止前端 feature 跨包直连 (%s -> %s)", slashRel, spec))
+			}
+		}
+	}
+
+	return errs
+}

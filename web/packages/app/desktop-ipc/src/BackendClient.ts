@@ -4,7 +4,7 @@ import type {
   KnownBackendEventTopic,
   KnownRpcMethod,
   RpcMethodMap,
-} from "./RpcContractMap";
+} from "./index";
 
 export interface MyGoRuntimeBridge {
   call<T = unknown>(serviceMethod: string, ...args: unknown[]): Promise<T>;

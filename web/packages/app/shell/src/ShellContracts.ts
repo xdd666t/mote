@@ -1,7 +1,8 @@
 import {
+  BuiltInToolboxRouteMeta,
+  getRegisteredRoutes,
   getRouteMetaById,
   MainRouteIds,
-  MoteRoutes,
   normalizePinnedRouteIds,
   type MainRouteId,
   type RouteMeta,
@@ -68,16 +69,14 @@ export const ShellTestTags = {
   toolboxPinAction: (routeId: string) => `toolbox-pin-action-${routeId}`,
 } as const;
 
-export const ToolboxRouteMetas: readonly RouteMeta[] = MoteRoutes.filter(
-  (route) => route.visibleInToolbox,
-);
-
-const toolboxMeta = getRouteMetaById(MainRouteIds.toolbox)!;
+export function getToolboxRouteMetas(): readonly RouteMeta[] {
+  return getRegisteredRoutes().filter((route) => route.visibleInToolbox);
+}
 
 export const FixedToolboxNavItem: MoteSideNavItem = {
   routeId: MainRouteIds.toolbox,
-  label: toolboxMeta.shortLabel,
-  fullLabel: toolboxMeta.label,
+  label: BuiltInToolboxRouteMeta.shortLabel,
+  fullLabel: BuiltInToolboxRouteMeta.label,
   status: SideNavItemStatus.Fixed,
   removable: false,
   showDragHandle: false,

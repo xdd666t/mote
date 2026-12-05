@@ -1,0 +1,26 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./.tsbuild",
+    "tsBuildInfoFile": "./.tsbuild/tsconfig.tsbuildinfo"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../core/foundation" },
+    { "path": "../core/persistence" },
+    { "path": "../core/navigation" },
+    { "path": "../core/design-system" },
+    { "path": "../app/desktop-ipc" },
+    { "path": "../domain" },
+    { "path": "../app/shell" },
+    { "path": "../feature/aihub-ui" },
+    { "path": "../feature/vision-ui" },
+    { "path": "../feature/doc-ui" },
+    { "path": "../feature/media-ui" },
+    { "path": "../feature/sysgeek-ui" },
+    { "path": "../feature/engines-ui" },
+    { "path": "../feature/settings-ui" },
+    { "path": "../feature/updater-ui" }
+  ]
+}

@@ -36,8 +36,7 @@ func ShouldStartSilently(flagSilent, noWindow, openedAtLogin bool, args []string
 type TrayCallbacks struct {
 	OnShowWindow         func()
 	OnToggleFloatingCard func()
-	OnQuickSwitchAccount func(platform, accountID string)
-	OnRefreshPlatform    func(platform string)
+	OnFeatureAction      func(actionID string)
 	OnCheckUpdate        func()
 	OnExitApp            func()
 }
