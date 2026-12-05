@@ -72,7 +72,6 @@ type Runtime struct {
 	bgCancel     context.CancelFunc
 	bgWG         sync.WaitGroup
 	shutdownOnce sync.Once
-	allowPriv    bool
 }
 
 func defaultPersistedConfig() persistedConfig {
@@ -96,7 +95,7 @@ func NewRuntime(
 	dataPort DataPort,
 	onBroadcast func(topic string, payload any),
 ) *Runtime {
-	return newRuntimeWithOptions(paths, store, vault, logger, dataPort, onBroadcast, false, nil, true)
+	return newRuntimeWithOptions(paths, store, vault, logger, dataPort, onBroadcast, nil, true)
 }
 
 func newRuntimeWithOptions(
@@ -106,7 +105,6 @@ func newRuntimeWithOptions(
 	logger *logging.Logger,
 	dataPort DataPort,
 	onBroadcast func(topic string, payload any),
-	allowPrivateForTest bool,
 	tlsCfg *tls.Config,
 	startBg bool,
 ) *Runtime {
@@ -122,13 +120,12 @@ func newRuntimeWithOptions(
 		logger:      logger,
 		dataPort:    dataPort,
 		onBroadcast: onBroadcast,
-		client:      newTransportClient(allowPrivateForTest, tlsCfg),
+		client:      newTransportClient(tlsCfg),
 		deviceName:  hostName,
 		config:      defaultPersistedConfig(),
 		operation:   "idle",
 		bgCtx:       bgCtx,
 		bgCancel:    bgCancel,
-		allowPriv:   allowPrivateForTest,
 	}
 	r.load()
 	if startBg {
@@ -310,7 +307,7 @@ func (r *Runtime) recordSyncError(ctx context.Context, err error) {
 // UpdateConfig 更新并持久化 WebDAV 配置；非空密码与主密码经 SecretVault 密封存储。
 func (r *Runtime) UpdateConfig(ctx context.Context, in ConfigInput) (StatusSnapshot, error) {
 	if strings.TrimSpace(in.URL) != "" {
-		cleanURL, err := NormalizeBaseURL(in.URL, r.allowPriv)
+		cleanURL, err := NormalizeBaseURL(in.URL)
 		if err != nil {
 			return r.Snapshot(), err
 		}

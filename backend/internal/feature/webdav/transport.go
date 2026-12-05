@@ -40,55 +40,22 @@ type httpResponseData struct {
 }
 
 type transportClient struct {
-	httpClient          *http.Client
-	allowPrivateForTest bool
+	httpClient *http.Client
 }
 
-func newTransportClient(allowPrivateForTest bool, tlsCfg *tls.Config) *transportClient {
+func newTransportClient(tlsCfg *tls.Config) *transportClient {
 	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	tr := &http.Transport{
 		Proxy:                 netutil.ResolveProxy,
+		DialContext:           dialer.DialContext,
 		MaxIdleConns:          8,
 		MaxIdleConnsPerHost:   4,
 		IdleConnTimeout:       60 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second,
 		TLSClientConfig:       tlsCfg,
 	}
-	if !allowPrivateForTest {
-		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			cleanHost := strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
-			if ip := net.ParseIP(cleanHost); ip != nil {
-				if isForbiddenIP(ip) {
-					return nil, fmt.Errorf("forbidden target ip: %s", cleanHost)
-				}
-				return dialer.DialContext(ctx, network, addr)
-			}
-			addrs, err := net.DefaultResolver.LookupIPAddr(ctx, cleanHost)
-			if err != nil {
-				return nil, err
-			}
-			if len(addrs) == 0 {
-				return nil, fmt.Errorf("dns lookup returned no addresses for %s", cleanHost)
-			}
-			var firstValid net.IP
-			for _, a := range addrs {
-				if isForbiddenIP(a.IP) && !isTunnelFakeIP(a.IP) {
-					return nil, fmt.Errorf("dns resolved to forbidden local/private address for %s: %s", cleanHost, a.IP.String())
-				}
-				if firstValid == nil {
-					firstValid = a.IP
-				}
-			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(firstValid.String(), port))
-		}
-	}
 
 	return &transportClient{
-		allowPrivateForTest: allowPrivateForTest,
 		httpClient: &http.Client{
 			Transport: tr,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -110,8 +77,8 @@ func encodeRemoteDirPath(remoteDir string) string {
 	return strings.Join(escaped, "/")
 }
 
-func resolveTargetURLs(rawURL, rawRemoteDir string, allowPrivateForTest bool) (baseURL, remoteDir, targetDirURL string, err error) {
-	baseURL, err = NormalizeBaseURL(rawURL, allowPrivateForTest)
+func resolveTargetURLs(rawURL, rawRemoteDir string) (baseURL, remoteDir, targetDirURL string, err error) {
+	baseURL, err = NormalizeBaseURL(rawURL)
 	if err != nil {
 		return "", "", "", err
 	}

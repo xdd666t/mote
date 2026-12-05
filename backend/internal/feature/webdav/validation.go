@@ -3,7 +3,6 @@ package webdav
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -25,108 +24,8 @@ func (e *WebdavRequestError) Error() string {
 	return e.Message
 }
 
-func isForbiddenIPv4(ip net.IP) bool {
-	v4 := ip.To4()
-	if v4 == nil {
-		return true
-	}
-	a, b, c := v4[0], v4[1], v4[2]
-	if a == 0 || a == 10 || a == 127 || a >= 224 {
-		return true
-	}
-	if a == 100 && b >= 64 && b <= 127 {
-		return true
-	}
-	if a == 169 && b == 254 {
-		return true
-	}
-	if a == 172 && b >= 16 && b <= 31 {
-		return true
-	}
-	if a == 192 && b == 0 && (c == 0 || c == 2) {
-		return true
-	}
-	if a == 192 && b == 168 {
-		return true
-	}
-	if a == 198 && (b == 18 || b == 19) {
-		return true
-	}
-	if a == 198 && b == 51 && c == 100 {
-		return true
-	}
-	if a == 203 && b == 0 && c == 113 {
-		return true
-	}
-	return false
-}
-
-// isTunnelFakeIP 识别 Clash/Mihomo 等 TUN 虚拟网卡分配的 198.18.0.0/15 假 IP。
-func isTunnelFakeIP(ip net.IP) bool {
-	v4 := ip.To4()
-	if v4 == nil {
-		return false
-	}
-	return v4[0] == 198 && (v4[1] == 18 || v4[1] == 19)
-}
-
-func isForbiddenIP(ip net.IP) bool {
-	if ip == nil {
-		return true
-	}
-	if v4 := ip.To4(); v4 != nil {
-		return isForbiddenIPv4(v4)
-	}
-	if ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
-		return true
-	}
-	// fc00::/7 Unique Local IPv6
-	if len(ip) == net.IPv6len && (ip[0]&0xfe) == 0xfc {
-		return true
-	}
-	// 64:ff9b::/96 NAT64, 100::/64 Discard, 2001:db8::/32 Docs
-	if len(ip) == net.IPv6len {
-		if ip[0] == 0x00 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b {
-			return true
-		}
-		if ip[0] == 0x01 && ip[1] == 0x00 && ip[2] == 0x00 && ip[3] == 0x00 {
-			return true
-		}
-		if ip[0] == 0x20 && ip[1] == 0x01 && ip[2] == 0x0d && ip[3] == 0xb8 {
-			return true
-		}
-	}
-	return false
-}
-
-// IsPrivateOrLocalHost 判断主机名或 IP 字面量是否指向本机、局域网或保留地址。
-func IsPrivateOrLocalHost(hostname string) bool {
-	clean := strings.TrimSpace(strings.ToLower(hostname))
-	clean = strings.TrimPrefix(clean, "[")
-	clean = strings.TrimSuffix(clean, "]")
-	if idx := strings.IndexByte(clean, '%'); idx != -1 {
-		clean = clean[:idx]
-	}
-	clean = strings.TrimRight(clean, ".")
-	if clean == "" {
-		return true
-	}
-	if clean == "localhost" ||
-		strings.HasSuffix(clean, ".localhost") ||
-		strings.HasSuffix(clean, ".local") ||
-		strings.HasSuffix(clean, ".internal") ||
-		strings.HasSuffix(clean, ".localdomain") ||
-		strings.HasSuffix(clean, ".home.arpa") {
-		return true
-	}
-	if ip := net.ParseIP(clean); ip != nil {
-		return isForbiddenIP(ip)
-	}
-	return false
-}
-
-// NormalizeBaseURL 严格校验并标准化公网 HTTPS WebDAV 基础地址（对标 note_manager 安全红线）。
-func NormalizeBaseURL(raw string, allowPrivateForTest bool) (string, error) {
+// NormalizeBaseURL 校验并标准化 WebDAV 基础地址（允许公网 HTTPS、自建局域网 NAS 及代理/TUN 环境）。
+func NormalizeBaseURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", errors.New("WebDAV 服务地址不能为空")
@@ -136,20 +35,14 @@ func NormalizeBaseURL(raw string, allowPrivateForTest bool) (string, error) {
 		return "", errors.New("WebDAV 服务地址格式无效")
 	}
 	scheme := strings.ToLower(parsed.Scheme)
-	if !allowPrivateForTest && scheme != "https" {
-		return "", errors.New("出于安全规范要求，WebDAV 服务地址必须使用 https://")
-	}
-	if allowPrivateForTest && scheme != "https" && scheme != "http" {
-		return "", errors.New("WebDAV 服务地址协议无效")
+	if scheme != "https" && scheme != "http" {
+		return "", errors.New("WebDAV 服务地址必须以 https:// 或 http:// 开头")
 	}
 	if parsed.User != nil {
 		return "", errors.New("WebDAV 服务地址中请勿直接嵌入用户名或密码")
 	}
 	if parsed.RawQuery != "" || parsed.Fragment != "" {
 		return "", errors.New("WebDAV 服务地址不应包含查询参数或锚点")
-	}
-	if !allowPrivateForTest && IsPrivateOrLocalHost(parsed.Hostname()) {
-		return "", errors.New("出于安全规范要求，禁止连接本机或内网 WebDAV 地址，请使用公网 https:// 服务")
 	}
 	cleanPath := strings.TrimRight(parsed.EscapedPath(), "/")
 	return fmt.Sprintf("%s://%s%s", scheme, parsed.Host, cleanPath), nil
@@ -255,10 +148,6 @@ func FormatWebdavError(err error) string {
 	combined := strings.ToLower(msg + "\n" + body)
 
 	switch {
-	case strings.Contains(combined, "forbidden target ip") ||
-		strings.Contains(combined, "forbidden local") ||
-		strings.Contains(combined, "禁止连接本机或内网"):
-		return "WebDAV 安全策略拦截：目标地址解析为本机或内网保留 IP（如开启代理/TUN 虚拟网卡，请将 WebDAV 域名加入直连）。"
 	case status == 401 || strings.Contains(combined, "401") || strings.Contains(combined, "unauthorized"):
 		return "WebDAV 鉴权失败（401）：请检查账号与应用专用密码；若使用坚果云，请在官网「账户信息 → 安全选项」生成第三方应用密码而非登录密码。"
 	case strings.Contains(combined, "ancestors") || status == 405 || (status == 409 && strings.Contains(combined, "ancestor")) || strings.Contains(combined, "method not allowed"):

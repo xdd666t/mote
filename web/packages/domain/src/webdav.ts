@@ -252,22 +252,16 @@ export function formatWebdavDateTime(ts?: number): string {
 export function validateWebdavUrlHint(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  if (!/^https:\/\//i.test(trimmed)) {
-    return "仅支持公网 https:// 地址（禁止 http:// 与内网地址）";
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return "WebDAV 服务地址需以 https:// 或 http:// 开头";
   }
   try {
     const parsed = new URL(trimmed);
     if (parsed.username || parsed.password) {
       return "请勿在 URL 中直接嵌入账号或密码";
     }
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === "localhost" ||
-      host.endsWith(".local") ||
-      host.endsWith(".internal") ||
-      /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)
-    ) {
-      return "禁止连接本机或内网 WebDAV 地址，请使用公网 HTTPS";
+    if (parsed.search || parsed.hash) {
+      return "WebDAV 服务地址不应包含查询参数或锚点";
     }
     return null;
   } catch {
