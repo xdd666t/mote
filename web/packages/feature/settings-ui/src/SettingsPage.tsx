@@ -17,7 +17,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceBool, useTraceState } from "@mote/app-desktop-ipc";
 import { OperationTraceKeys } from "@mote/core-persistence";
 import {
   DefaultAppSettings,
@@ -48,10 +48,16 @@ import {
 
 type SettingsTab = "appearance" | "behavior" | "backup" | "diagnostics";
 
+const normalizeSettingsTab = (raw: string): SettingsTab =>
+  raw === "behavior" || raw === "backup" || raw === "diagnostics" ? raw : "appearance";
+
 export const SettingsPage: React.FC = () => {
   const env = useAppEnvironment();
   const theme = useMoteTheme();
-  const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
+  const [activeTab, setActiveTab] = useTraceState<SettingsTab>(
+    OperationTraceKeys.settingsActiveTab,
+    normalizeSettingsTab,
+  );
   const [snapshot, setSnapshot] = useState<SettingsSnapshot>(() =>
     normalizeSettingsSnapshot({ settings: DefaultAppSettings }),
   );
@@ -68,9 +74,7 @@ export const SettingsPage: React.FC = () => {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>(() => normalizeUpdaterStatus({}));
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [autoCheckUpdate, setAutoCheckUpdate] = useState<boolean>(
-    () => env.traceManager.get(OperationTraceKeys.updaterAutoCheck) !== "false",
-  );
+  const [autoCheckUpdate, setAutoCheckUpdate] = useTraceBool(OperationTraceKeys.updaterAutoCheck);
 
   const loadSettings = async () => {
     try {
@@ -492,7 +496,6 @@ export const SettingsPage: React.FC = () => {
                 ariaLabel="启动及回到前台时自动检查更新"
                 onChange={(v) => {
                   setAutoCheckUpdate(v);
-                  env.traceManager.set(OperationTraceKeys.updaterAutoCheck, String(v));
                   showMoteToast(v ? "已开启自动检查更新" : "已关闭自动检查更新");
                 }}
               />
