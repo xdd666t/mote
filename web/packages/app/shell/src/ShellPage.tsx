@@ -7,7 +7,6 @@ import {
   Film,
   Image as ImageIcon,
   Inbox,
-  Layers,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -32,14 +31,12 @@ import { useMoteTheme, WindowControls } from "@mote/core-design-system";
 import { CommandPaletteDialog } from "./CommandPaletteDialog";
 import { FileTrayDrawer } from "./FileTrayDrawer";
 import { GlobalDropOverlay } from "./GlobalDropOverlay";
-import { HubOverviewPage } from "./HubOverviewPage";
 import { JobQueueDrawer } from "./JobQueueDrawer";
 import { getDefaultRouteMeta, ShellViewModel } from "./ShellViewModel";
 
 export type RouteRendererMap = Partial<Record<MainRouteId, () => React.ReactNode>>;
 
 const NavIcons: Record<MainRouteId, React.ReactNode> = {
-  hub: <Layers size={18} strokeWidth={1.75} />,
   aihub: <Sparkles size={18} strokeWidth={1.75} />,
   vision: <ImageIcon size={18} strokeWidth={1.75} />,
   doc: <FileText size={18} strokeWidth={1.75} />,
@@ -213,22 +210,6 @@ export const ShellPage: React.FC<{
   };
 
   const renderRouteBody = (routeId: MainRouteId): React.ReactNode => {
-    if (routeId === MainRouteIds.hub) {
-      return (
-        <HubOverviewPage
-          enginesSnapshot={state.enginesSnapshot}
-          quotaSummary={state.quotaSummary}
-          activeJobCount={state.activeJobCount}
-          fileTray={state.fileTray}
-          onNavigate={(r) => vm.navigate(r)}
-          onOpenJobs={() => state.setJobDrawerOpen(true)}
-          onOpenFileTray={() => state.setFileTrayOpen(true)}
-          onPickNativeFiles={() => void vm.pickNativeFiles(true)}
-          onStageBrowserFiles={(files) => void vm.stageBrowserFiles(files, true)}
-          onRelay={(payload) => vm.relayToWorkshop(payload)}
-        />
-      );
-    }
     const customRenderer = routeRenderers[routeId];
     return customRenderer ? customRenderer() : null;
   };
@@ -366,34 +347,6 @@ export const ShellPage: React.FC<{
             >
               {/* 顶部主工坊图标轨 */}
               <div className="flex flex-col gap-2 px-2">
-                <button
-                  type="button"
-                  title="返回工作台总览"
-                  onClick={() => vm.navigate(MainRouteIds.hub)}
-                  className="mote-focus-ring mx-auto mb-1 flex h-10 w-full items-center gap-2.5 rounded-[12px] px-2 cursor-pointer transition-all hover:brightness-95"
-                  style={{
-                    justifyContent: compactSidebar ? "center" : "flex-start",
-                    background: "linear-gradient(135deg, var(--mote-accent) 0%, var(--mote-accent-hover) 100%)",
-                    color: "var(--mote-on-accent)",
-                    boxShadow: "0 4px 12px -4px var(--mote-accent-ring)",
-                  }}
-                >
-                  <svg width="20" height="20" viewBox="0 0 64 64" className="shrink-0" aria-hidden="true">
-                    <path
-                      d="M15 47V18l17 16 17-16v29"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="6.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <circle cx="32" cy="14" r="4" fill="#67E8F9" />
-                  </svg>
-                  {!compactSidebar && (
-                    <span className="truncate text-[13px] font-bold tracking-tight">Mote Studio</span>
-                  )}
-                </button>
-
                 <nav className="flex flex-col gap-1" aria-label="主工坊导航">
                   {primaryNavRoutes.map((route) => (
                     <RailTooltipButton

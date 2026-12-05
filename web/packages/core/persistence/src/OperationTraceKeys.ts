@@ -1,7 +1,7 @@
 // 与 backend/internal/core/persistence/operation_trace.go 保持 1:1 严格一致（由 mote-cli arch check 强制校验）。
 
 export const DefaultOperationTraceValues = {
-  "shell.active_route": "hub",
+  "shell.active_route": "aihub",
   "shell.sidebar_collapsed": "true",
   "shell.sidebar_width": "196",
 

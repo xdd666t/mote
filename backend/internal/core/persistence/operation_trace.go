@@ -3,7 +3,7 @@ package persistence
 // OperationTraceKeys 定义全仓前端/后端 1:1 严格对齐的轻量现场记忆键表。
 // 修改该文件后必须同步更新 web/packages/core/persistence/src/OperationTraceKeys.ts 并通过 mote-cli arch check。
 var DefaultOperationTraceValues = map[string]string{
-	"shell.active_route":      "hub",
+	"shell.active_route":      "aihub",
 	"shell.sidebar_collapsed": "true",
 	"shell.sidebar_width":     "196",
 
