@@ -382,13 +382,14 @@ func TestAntigravityQuota403AndSwitchInjection(t *testing.T) {
 	origCred := []byte(`{"token":{"access_token":"orig-access","refresh_token":"orig-refresh"}}`)
 	_ = memCreds.Write(agWinCredTarget, agWinCredUser, origCred)
 
-	// 切号写入系统凭据库 + state.vscdb（WinCred 成功时绝不写入 ~/.gemini 明文回退文件）
+	// 切号写入系统凭据库 + 桌面回退文件 + state.vscdb（与 cockpit-tools 双写策略一致，防止旧回退文件复活旧账号）
 	swRes, err := rt.SwitchAccount(ctx, PlatformAntigravity, ag.ID, boolPtr(false))
 	if err != nil {
 		t.Fatalf("switch antigravity failed: %v", err)
 	}
-	if fileExistsRegular(rt.antigravityFallbackPath()) {
-		t.Fatalf("expected no plaintext fallback token file when system credential store succeeded")
+	fbRaw, fbErr := os.ReadFile(rt.antigravityFallbackPath())
+	if fbErr != nil || !strings.Contains(string(fbRaw), "1//ag-refresh") {
+		t.Fatalf("expected desktop fallback token file synced with new account, err=%v raw=%s", fbErr, string(fbRaw))
 	}
 	gotCred, found, _ := memCreds.Read(agWinCredTarget)
 	if !found || !strings.Contains(string(gotCred), "1//ag-refresh") {
@@ -696,5 +697,98 @@ func TestV2ToV3CodexAPIKeyMigrationAndCRUD(t *testing.T) {
 	snap, err = rt.DeleteAccount(context.Background(), PlatformCodex, snap.CodexAccounts[0].ID)
 	if err != nil || len(snap.CodexAccounts) != 0 {
 		t.Fatalf("delete account failed: %v", err)
+	}
+}
+
+func TestOAuthExternalFileAndLocalClientDiscovery(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. 验证从隔离目录中模拟的本机 Antigravity 客户端 (app.asar + language_server.exe) 自动发现并多密钥配对
+	rt, _ := newTestRuntime(t)
+	rt.agOAuthClientID = ""
+	rt.agOAuthClientSecret = ""
+	rt.codexOAuthClientID = ""
+
+	agResDir := filepath.Join(rt.localAppDir, "Programs", "Antigravity", "resources")
+	agBinDir := filepath.Join(agResDir, "bin")
+	_ = os.MkdirAll(agBinDir, 0o755)
+
+	fakeOtherCID := "888888888888-aaaaaaaaaaaaaaaaaaaaaaaaaaaa.apps.googleusercontent.com"
+	fakeTargetCID := "107100600001-bbbbbbbbbbbbbbbbbbbbbbbbbbbb.apps.googleusercontent.com"
+	fakeSecPrefix := "GOC" + "SPX-"
+	fakeWrongSec1 := fakeSecPrefix + "WrongSecretOne11111111111111"
+	fakeRightSec := fakeSecPrefix + "RightSecretTwo22222222222222"
+	fakeWrongSec3 := fakeSecPrefix + "WrongSecretThr33333333333333"
+
+	mockAsar := `other_config: { clientId: '` + fakeOtherCID + `', scopes: ['openid'] } ` +
+		`desktop_config: { clientId: '` + fakeTargetCID + `', scopes: ['openid', 'https://www.googleapis.com/auth/aicode'] }`
+	if err := os.WriteFile(filepath.Join(agResDir, "app.asar"), []byte(mockAsar), 0o600); err != nil {
+		t.Fatalf("write mock app.asar: %v", err)
+	}
+	mockLS := "header..." + fakeWrongSec1 + "mid..." + fakeRightSec + "tail..." + fakeWrongSec3 + "cid:" + fakeOtherCID
+	if err := os.WriteFile(filepath.Join(agBinDir, "language_server.exe"), []byte(mockLS), 0o600); err != nil {
+		t.Fatalf("write mock language_server.exe: %v", err)
+	}
+
+	var tokenHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokenHits++
+		_ = r.ParseForm()
+		gotCID := r.FormValue("client_id")
+		gotSec := r.FormValue("client_secret")
+		gotRT := r.FormValue("refresh_token")
+		if gotCID != fakeTargetCID || gotSec != fakeRightSec {
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_client"})
+			return
+		}
+		if gotRT == "mote_oauth_client_pair_probe" {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "invalid_grant"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "ya29.discovered-access",
+			"refresh_token": gotRT,
+			"expires_in":    3600,
+		})
+	}))
+	defer srv.Close()
+	rt.antigravityTokenURL = srv.URL
+
+	tok, errCode, err := rt.refreshAntigravityToken(ctx, "1//test-refresh-discovered")
+	if err != nil || errCode != "" || tok.AccessToken != "ya29.discovered-access" {
+		t.Fatalf("expected auto-discovered Antigravity OAuth refresh to succeed, got tok=%+v errCode=%q err=%v", tok, errCode, err)
+	}
+	hitsAfterFirst := tokenHits
+	// 二次刷新必须命中内存/密文缓存，不再重复探测
+	tok2, _, err := rt.refreshAntigravityToken(ctx, "1//test-refresh-discovered")
+	if err != nil || tok2.AccessToken != "ya29.discovered-access" || tokenHits != hitsAfterFirst+1 {
+		t.Fatalf("expected cached verified pair on second refresh (hits=%d -> %d), err=%v", hitsAfterFirst, tokenHits, err)
+	}
+
+	// 2. 验证 Codex 从 id_token 的 aud 声明自动发现 client_id
+	codexJWT := makeFakeJWT(map[string]any{
+		"email": "aud-test@openai.com",
+		"aud":   []string{"app_TestDiscoveredCodex123456"},
+		"exp":   time.Now().Add(time.Hour).Unix(),
+	})
+	gotCodexCID, err := rt.resolveCodexOAuthClientID(codexJWT)
+	if err != nil || gotCodexCID != "app_TestDiscoveredCodex123456" {
+		t.Fatalf("expected Codex client_id from JWT aud, got %q err=%v", gotCodexCID, err)
+	}
+
+	// 3. 验证外部配置文件 <DataDir>/oauth_clients.json 优先于本机扫描
+	extPayload := `{"antigravity":{"client_id":"ext-ag-cid","client_secret":"ext-ag-sec"},"codex":{"client_id":"app_ExternalFileCodex999999"}}`
+	if err := os.WriteFile(rt.externalOAuthClientsPath(), []byte(extPayload), 0o600); err != nil {
+		t.Fatalf("write oauth_clients.json: %v", err)
+	}
+	extCID, extSec, err := rt.resolveAntigravityOAuthClient()
+	if err != nil || extCID != "ext-ag-cid" || extSec != "ext-ag-sec" {
+		t.Fatalf("expected external oauth_clients.json to override local scan, got cid=%q sec=%q err=%v", extCID, extSec, err)
+	}
+	extCodexCID, err := rt.resolveCodexOAuthClientID()
+	if err != nil || extCodexCID != "app_ExternalFileCodex999999" {
+		t.Fatalf("expected external codex client_id, got %q err=%v", extCodexCID, err)
 	}
 }

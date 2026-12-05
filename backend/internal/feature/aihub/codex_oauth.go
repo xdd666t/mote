@@ -28,15 +28,30 @@ const (
 	codexDeviceRedirectURI = "https://auth.openai.com/deviceauth/callback"
 )
 
-func (r *Runtime) resolveCodexOAuthClientID() (string, error) {
+func (r *Runtime) resolveCodexOAuthClientID(hintIDToken ...string) (string, error) {
 	cid := strings.TrimSpace(r.codexOAuthClientID)
-	if cid == "" && !r.isolatedHost {
+	if cid != "" {
+		return cid, nil
+	}
+	if !r.isolatedHost {
 		cid = strings.TrimSpace(os.Getenv(envCodexOAuthClientID))
+		if cid != "" {
+			return cid, nil
+		}
 	}
-	if cid == "" {
-		return "", fmt.Errorf("未配置 Codex OAuth Client ID，请先设置环境变量 %s（源码不内置明文客户端凭据）", envCodexOAuthClientID)
+	if ext, ok := r.readExternalOAuthClientsFile(); ok {
+		if c := strings.TrimSpace(ext.Codex.ClientID); c != "" {
+			return c, nil
+		}
 	}
-	return cid, nil
+	var hint string
+	if len(hintIDToken) > 0 {
+		hint = hintIDToken[0]
+	}
+	if cid = r.discoverCodexClientIDFromLocalSources(hint); cid != "" {
+		return cid, nil
+	}
+	return "", fmt.Errorf("未自动发现 Codex OAuth Client ID，请先在本机登录 Codex，或配置 %s / 环境变量 %s", oauthClientsFileName, envCodexOAuthClientID)
 }
 
 type codexTokenBundle struct {
@@ -338,7 +353,7 @@ func (r *Runtime) exchangeCodexCode(ctx context.Context, code, verifier, redirec
 }
 
 func (r *Runtime) refreshCodexToken(ctx context.Context, refreshToken, currentIDToken string) (codexTokenBundle, string, error) {
-	clientID, err := r.resolveCodexOAuthClientID()
+	clientID, err := r.resolveCodexOAuthClientID(currentIDToken)
 	if err != nil {
 		return codexTokenBundle{}, "missing_oauth_config", err
 	}

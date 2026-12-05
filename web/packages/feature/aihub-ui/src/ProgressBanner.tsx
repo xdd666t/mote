@@ -20,49 +20,49 @@ export const ProgressBanner: React.FC<{
   return (
     <div
       data-testid="aihub-progress-banner"
-      className="flex shrink-0 flex-col gap-1.5 rounded-[12px] px-3.5 py-2.5"
+      role="status"
+      aria-live="polite"
+      className="mote-animate-panel fixed bottom-4 right-4 z-40 flex w-[296px] max-w-[calc(100vw-32px)] flex-col gap-1.5 rounded-[12px] px-3 py-2.5 backdrop-blur-md"
       style={{
         backgroundColor: "var(--mote-surface)",
-        border: "1px solid var(--mote-border)",
-        boxShadow: "var(--mote-shadow-card)",
+        border: "1px solid var(--mote-border-strong)",
+        boxShadow: "var(--mote-shadow-float)",
       }}
     >
       <div className="flex items-center justify-between gap-2 text-xs">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           {done ? (
-            <CheckCircle2 size={14} style={{ color: "var(--mote-success)" }} className="shrink-0" />
+            <CheckCircle2 size={13} style={{ color: "var(--mote-success)" }} className="shrink-0" />
           ) : (
-            <Loader2 size={14} className="shrink-0 animate-spin" style={{ color: "var(--mote-accent)" }} />
+            <Loader2 size={13} className="shrink-0 animate-spin" style={{ color: "var(--mote-accent)" }} />
           )}
-          <span className="font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+          <span className="truncate font-semibold" style={{ color: "var(--mote-text-primary)" }}>
             {KindLabel[progress.kind] ?? "后台任务"}
           </span>
-          <span className="font-mono text-[11px] tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
-            {progress.completed} / {progress.total}
+          <span className="shrink-0 font-mono text-[11px] tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
+            {progress.completed}/{progress.total}
           </span>
-          {progress.currentLabel && !done && (
-            <span className="max-w-[200px] truncate text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              · {progress.currentLabel}
-            </span>
-          )}
         </div>
-        <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums">
-          <span style={{ color: "var(--mote-success)" }}>成功 {progress.succeeded}</span>
-          {progress.failed > 0 && <span style={{ color: "var(--mote-danger)" }}>失败 {progress.failed}</span>}
-          {done && (
-            <button
-              type="button"
-              aria-label="关闭进度条"
-              onClick={onDismiss}
-              className="rounded p-0.5 cursor-pointer hover:bg-[var(--mote-surface-subtle)]"
-              style={{ color: "var(--mote-text-tertiary)" }}
-            >
-              <X size={13} />
-            </button>
-          )}
+        <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums">
+          <span style={{ color: "var(--mote-success)" }}>{progress.succeeded}</span>
+          {progress.failed > 0 && <span style={{ color: "var(--mote-danger)" }}>/{progress.failed}失败</span>}
+          <button
+            type="button"
+            aria-label="关闭进度提示"
+            onClick={onDismiss}
+            className="rounded p-0.5 cursor-pointer hover:bg-[var(--mote-surface-subtle)]"
+            style={{ color: "var(--mote-text-tertiary)" }}
+          >
+            <X size={12} />
+          </button>
         </div>
       </div>
-      <MoteProgressBar percent={pct} tone={progress.failed > 0 && done ? "warning" : "accent"} height={4} />
+      {progress.currentLabel && !done && (
+        <div className="truncate text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          {progress.currentLabel}
+        </div>
+      )}
+      <MoteProgressBar percent={pct} tone={progress.failed > 0 && done ? "warning" : "accent"} height={3} />
     </div>
   );
 };

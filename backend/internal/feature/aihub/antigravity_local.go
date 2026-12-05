@@ -274,7 +274,8 @@ func (r *Runtime) switchAntigravityAccount(ctx context.Context, accountID string
 	syncCLI := r.state.Settings.AntigravitySyncCLI
 	r.mu.RUnlock()
 
-	ideRunning := !r.isolatedHost && process.IsAnyImageRunning([]string{"Antigravity IDE.exe", "Antigravity.exe"})
+	desktopRunning := !r.isolatedHost && process.IsAnyImageRunning([]string{"Antigravity.exe"})
+	ideRunning := !r.isolatedHost && process.IsAnyImageRunning([]string{"Antigravity IDE.exe"})
 	fbPath := r.antigravityFallbackPath()
 	cliDir := filepath.Join(r.homeDir, ".gemini", "antigravity-cli")
 	cliPath := filepath.Join(cliDir, agCLISessionFileName)
@@ -295,8 +296,8 @@ func (r *Runtime) switchAntigravityAccount(ctx context.Context, accountID string
 	var warns []string
 	if restartClient {
 		_ = r.stopPlatformClient(ctx, PlatformAntigravity)
-	} else if ideRunning && syncIDE {
-		warns = append(warns, "检测到 Antigravity 客户端正在运行，建议重启以加载新账号并防止旧登录态回刷")
+	} else if desktopRunning || (ideRunning && syncIDE) {
+		warns = append(warns, "检测到 Antigravity 客户端正在运行，请重启客户端以加载新账号并防止旧登录态回刷")
 	}
 
 	var credPayload agSystemCredentialPayload
@@ -311,14 +312,28 @@ func (r *Runtime) switchAntigravityAccount(ctx context.Context, accountID string
 		return SwitchAccountResult{}, err
 	}
 
-	// 优先写入操作系统受保护凭据库（Windows Credential Manager）；成功时不再向 ~/.gemini 明文落盘回退文件。
-	writtenTargets := make([]string, 0, 4)
-	if wErr := r.writeWinCred(agWinCredTarget, agWinCredUser, payloadBytes); wErr == nil {
-		writtenTargets = append(writtenTargets, "CredManager:"+agWinCredTarget)
-	} else {
-		if err = persistence.AtomicWriteFile(fbPath, payloadBytes, 0o600); err != nil {
-			return SwitchAccountResult{}, fmt.Errorf("写入 Antigravity 系统凭据与回退文件均失败: %w", err)
+	// 与官方 compositeTokenStorage 及 cockpit-tools 对齐：同时写入系统凭据库与桌面回退文件，
+	// 防止旧回退文件在 Keyring 超时时把上一个账号复活。若含 id_token 超过 Windows 2560B 上限则对系统凭据省略 id_token。
+	writtenTargets := make([]string, 0, 5)
+	winCredBytes := payloadBytes
+	if len(winCredBytes) > 2560 && credPayload.IDToken != "" {
+		slim := credPayload
+		slim.IDToken = ""
+		if slimBytes, sErr := json.Marshal(slim); sErr == nil {
+			winCredBytes = slimBytes
 		}
+	}
+	winCredOK := false
+	if wErr := r.writeWinCred(agWinCredTarget, agWinCredUser, winCredBytes); wErr == nil {
+		winCredOK = true
+		writtenTargets = append(writtenTargets, "CredManager:"+agWinCredTarget)
+	}
+	if fbErr := persistence.AtomicWriteFile(fbPath, payloadBytes, 0o600); fbErr != nil {
+		if !winCredOK {
+			return SwitchAccountResult{}, fmt.Errorf("写入 Antigravity 系统凭据与回退文件均失败: %w", fbErr)
+		}
+		warns = append(warns, fmt.Sprintf("同步桌面回退凭据失败: %v", fbErr))
+	} else {
 		writtenTargets = append(writtenTargets, fbPath)
 	}
 

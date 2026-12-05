@@ -24,7 +24,7 @@ import { GroupManagerDialog } from "./dialogs/GroupManagerDialog";
 import { ImportWizardDialog } from "./dialogs/ImportWizardDialog";
 import { RecycleBinDialog } from "./dialogs/RecycleBinDialog";
 import { SwitchHistoryDialog } from "./dialogs/SwitchHistoryDialog";
-import { FocusedClientBar, PlatformOverviewStrip } from "./PlatformOverviewStrip";
+import { PlatformOverviewStrip } from "./PlatformOverviewStrip";
 import { PlatformMetaMap, maskIdentity } from "./platformMeta";
 import { ProgressBanner } from "./ProgressBanner";
 
@@ -163,23 +163,7 @@ export const AIHubPage: React.FC = () => {
         />
       )}
 
-      {snap && singlePlatform && focusedClient && (
-        <FocusedClientBar
-          platform={singlePlatform}
-          client={focusedClient}
-          privacyMode={privacy}
-          reconciling={state.reconciling}
-          batchBusy={state.batchBusy}
-          wbCount={snap.summary.workBuddyCount}
-          onReconcile={() => void vm.reconcileLocal()}
-          onRestartClient={(t) => void vm.restartClient(singlePlatform, t)}
-          onImportLocal={() => void vm.importLocal(singlePlatform)}
-          onOpenOAuth={() => vm.state.openImportDialog(singlePlatform, "oauth")}
-          onCheckinAllWorkBuddy={() => void vm.performWorkBuddyCheckinAll()}
-        />
-      )}
-
-      {(totalCount > 0 || hasActiveFilter) && (
+      {(Boolean(snap && singlePlatform && focusedClient) || totalCount > 0 || hasActiveFilter) && (
         <AccountFilterBar
           activePlatform={state.activePlatform}
           groups={groups}
@@ -190,6 +174,24 @@ export const AIHubPage: React.FC = () => {
           tagFilter={state.tagFilter}
           sortBy={state.sortBy}
           hasActiveFilter={hasActiveFilter}
+          showFilters={totalCount > 0 || hasActiveFilter}
+          clientContext={
+            snap && singlePlatform && focusedClient
+              ? {
+                  platform: singlePlatform,
+                  client: focusedClient,
+                  privacyMode: privacy,
+                  reconciling: state.reconciling,
+                  batchBusy: state.batchBusy,
+                  wbCount: snap.summary.workBuddyCount,
+                  onReconcile: () => void vm.reconcileLocal(),
+                  onRestartClient: (t) => void vm.restartClient(singlePlatform, t),
+                  onImportLocal: () => void vm.importLocal(singlePlatform),
+                  onOpenOAuth: () => vm.state.openImportDialog(singlePlatform, "oauth"),
+                  onCheckinAllWorkBuddy: () => void vm.performWorkBuddyCheckinAll(),
+                }
+              : undefined
+          }
           onGroupChange={(gid) => vm.state.setGroupFilter(gid)}
           onTierChange={(t) => vm.state.setTierFilter(t)}
           onHealthChange={(h) => vm.state.setHealthFilter(h)}

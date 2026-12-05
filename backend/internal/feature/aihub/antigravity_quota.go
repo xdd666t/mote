@@ -57,8 +57,17 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 
 	access, _, _, _, err := r.ensureAntigravityFreshToken(ctx, acc)
 	if err != nil {
-		reauth := strings.Contains(strings.ToLower(err.Error()), "invalid_grant")
-		r.markAntigravityStaleError(ctx, accountID, logging.RedactSecrets(err.Error()), 401, "INVALID_GRANT", "", reauth)
+		lowerErr := strings.ToLower(err.Error())
+		reauth := strings.Contains(lowerErr, "invalid_grant")
+		reason := "TOKEN_REFRESH_FAILED"
+		code := 401
+		if reauth {
+			reason = "INVALID_GRANT"
+		} else if strings.Contains(err.Error(), "未自动发现") || strings.Contains(err.Error(), "未配置") {
+			reason = "MISSING_OAUTH_CONFIG"
+			code = 0
+		}
+		r.markAntigravityStaleError(ctx, accountID, logging.RedactSecrets(err.Error()), code, reason, "", reauth)
 		return err
 	}
 	if strings.HasSuffix(acc.Email, "@pending.local") {
@@ -275,6 +284,8 @@ func normalizeAGSubscriptionTier(raw string) string {
 	switch {
 	case u == "":
 		return ""
+	case strings.Contains(u, "ULTRA") && strings.Contains(u, "LITE"):
+		return "ULTRA LITE"
 	case strings.Contains(u, "ULTRA"):
 		return "ULTRA"
 	case strings.Contains(u, "PRO"):

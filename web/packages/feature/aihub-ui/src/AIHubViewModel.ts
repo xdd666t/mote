@@ -82,7 +82,7 @@ export class AIHubViewModel {
       if (ev.status === "completed" || ev.status === "failed") {
         this.progressClearTimer = setTimeout(() => {
           this.state.setProgress(null);
-        }, 6000);
+        }, 3000);
       }
     });
     void this.load();

@@ -557,8 +557,8 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
             ) : (
               <div className="rounded-[12px] p-3.5 text-xs leading-5" style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}>
                 点击上方按钮将在系统默认浏览器打开官方登录页，所有 Token 直接与官方服务器交换并经本机 AES-256-GCM 加密存储，不经过任何第三方中转。
-                {platform === "antigravity" && "（源码不内置明文 OAuth 密钥，使用浏览器 OAuth 前需先在运行环境配置 MOTE_ANTIGRAVITY_OAUTH_CLIENT_ID 与 MOTE_ANTIGRAVITY_OAUTH_CLIENT_SECRET）"}
-                {platform === "codex" && "（源码不内置明文客户端凭据，使用 Codex OAuth 前需先在运行环境配置 MOTE_CODEX_OAUTH_CLIENT_ID）"}
+                {platform === "antigravity" && "（自动复用本机已安装 Antigravity 客户端 OAuth 配置，无需内置密钥，亦支持在数据目录 oauth_clients.json 或环境变量中自定义覆盖）"}
+                {platform === "codex" && "（自动复用本机 Codex 会话或客户端 OAuth 配置，亦支持在数据目录 oauth_clients.json 或环境变量中自定义覆盖）"}
               </div>
             )}
           </div>

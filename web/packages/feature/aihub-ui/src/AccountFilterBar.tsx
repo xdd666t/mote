@@ -1,14 +1,25 @@
 import React from "react";
-import { ArrowUpDown, FolderKanban, RotateCcw } from "lucide-react";
-import type { AIPlatformScope, AccountGroup } from "@mote/domain";
+import {
+  AlertTriangle,
+  ArrowUpDown,
+  CalendarCheck2,
+  FolderInput,
+  FolderKanban,
+  Globe,
+  RotateCcw,
+  RotateCw,
+  ScanSearch,
+} from "lucide-react";
+import type { AIPlatformId, AIPlatformScope, AccountGroup, PlatformClientStatus } from "@mote/domain";
 import type { AIHubHealthFilter, AIHubSortBy } from "./AIHubState";
+import { PlatformLogoIcon, PlatformMetaMap, maskIdentity } from "./platformMeta";
 
 const HealthPills: readonly { readonly id: AIHubHealthFilter; readonly label: string }[] = [
-  { id: "all", label: "全部状态" },
+  { id: "all", label: "全部" },
   { id: "healthy", label: "健康" },
   { id: "low", label: "低额" },
   { id: "reauth", label: "待处理" },
-  { id: "expiring", label: "24h 临期" },
+  { id: "expiring", label: "临期" },
 ];
 
 const TierOptions: readonly { readonly value: string; readonly label: string }[] = [
@@ -29,6 +40,20 @@ const SortOptions: readonly { readonly value: AIHubSortBy; readonly label: strin
   { value: "recent", label: "最近切换 / 使用" },
 ];
 
+export interface SinglePlatformClientContext {
+  readonly platform: AIPlatformId;
+  readonly client: PlatformClientStatus;
+  readonly privacyMode: boolean;
+  readonly reconciling: boolean;
+  readonly batchBusy: boolean;
+  readonly wbCount: number;
+  readonly onReconcile: () => void;
+  readonly onRestartClient: (target?: string) => void;
+  readonly onImportLocal: () => void;
+  readonly onOpenOAuth: () => void;
+  readonly onCheckinAllWorkBuddy: () => void;
+}
+
 export interface AccountFilterBarProps {
   readonly activePlatform: AIPlatformScope;
   readonly groups: readonly AccountGroup[];
@@ -39,6 +64,8 @@ export interface AccountFilterBarProps {
   readonly tagFilter: string;
   readonly sortBy: AIHubSortBy;
   readonly hasActiveFilter: boolean;
+  readonly showFilters?: boolean;
+  readonly clientContext?: SinglePlatformClientContext;
   readonly onGroupChange: (gid: string) => void;
   readonly onTierChange: (tier: string) => void;
   readonly onHealthChange: (h: AIHubHealthFilter) => void;
@@ -46,6 +73,27 @@ export interface AccountFilterBarProps {
   readonly onSortChange: (sort: AIHubSortBy) => void;
   readonly onResetFilters: () => void;
   readonly onOpenGroupManager: () => void;
+}
+
+function buildClientTooltip(ctx: SinglePlatformClientContext): string {
+  const parts: string[] = [];
+  const c = ctx.client;
+  parts.push(c.diskMatched ? "磁盘已对账" : c.detected ? "本机凭据就绪" : "未检测到本机登录");
+  if (c.activeLabel) {
+    parts.push(`当前：${maskIdentity(c.activeLabel, ctx.privacyMode)}`);
+  }
+  if (c.targets && c.targets.length > 0) {
+    for (const t of c.targets) {
+      const detail = t.activeLabel
+        ? `${t.label}: ${maskIdentity(t.activeLabel, ctx.privacyMode)}`
+        : `${t.label}${t.detected ? (t.running ? " (运行中)" : " (已检出)") : " (未检出)"}`;
+      parts.push(detail);
+    }
+  }
+  if (c.syncWarning) {
+    parts.push(`提示：${c.syncWarning}`);
+  }
+  return parts.join("\n");
 }
 
 export const AccountFilterBar: React.FC<AccountFilterBarProps> = ({
@@ -58,6 +106,8 @@ export const AccountFilterBar: React.FC<AccountFilterBarProps> = ({
   tagFilter,
   sortBy,
   hasActiveFilter,
+  showFilters = true,
+  clientContext,
   onGroupChange,
   onTierChange,
   onHealthChange,
@@ -69,141 +119,274 @@ export const AccountFilterBar: React.FC<AccountFilterBarProps> = ({
   const scopedGroups =
     activePlatform === "all" ? groups : groups.filter((g) => g.platform === activePlatform);
 
+  const selectStyle: React.CSSProperties = {
+    backgroundColor: "var(--mote-surface-subtle)",
+    color: "var(--mote-text-secondary)",
+    border: "1px solid var(--mote-border)",
+  };
+
   return (
     <div
       data-testid="aihub-filter-bar"
-      className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-xs"
+      className="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto rounded-[12px] px-2.5 py-1.5 text-xs"
       style={{
         backgroundColor: "var(--mote-surface)",
         border: "1px solid var(--mote-border)",
       }}
     >
-      {/* 左侧：分组胶囊 + 状态筛选 */}
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        {scopedGroups.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 pr-1.5" style={{ borderRight: "1px solid var(--mote-border)" }}>
-            <FilterPill active={groupFilter === ""} onClick={() => onGroupChange("")}>
-              全部分组
-            </FilterPill>
-            {scopedGroups.map((g) => (
-              <FilterPill key={g.id} active={groupFilter === g.id} onClick={() => onGroupChange(groupFilter === g.id ? "" : g.id)}>
-                {g.name}
-              </FilterPill>
-            ))}
-            <FilterPill
-              active={groupFilter === "__ungrouped__"}
-              onClick={() => onGroupChange(groupFilter === "__ungrouped__" ? "" : "__ungrouped__")}
+      {/* 左侧：本机客户端状态紧凑胶囊 + 分组下拉 + 健康状态胶囊 */}
+      <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+        {clientContext && (
+          <>
+            <div
+              title={buildClientTooltip(clientContext)}
+              data-testid="aihub-client-status-chip"
+              className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[11px] font-medium whitespace-nowrap"
+              style={{
+                backgroundColor: clientContext.client.syncWarning
+                  ? "var(--mote-warning-soft)"
+                  : clientContext.client.detected
+                    ? "var(--mote-success-soft, var(--mote-surface-subtle))"
+                    : "var(--mote-surface-subtle)",
+                color: clientContext.client.syncWarning
+                  ? "var(--mote-warning)"
+                  : clientContext.client.detected
+                    ? "var(--mote-text-primary)"
+                    : "var(--mote-text-tertiary)",
+                border: "1px solid var(--mote-border)",
+              }}
             >
-              未分组
-            </FilterPill>
+              <span
+                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px]"
+                style={{
+                  backgroundColor: PlatformMetaMap[clientContext.platform].softBg,
+                  color: PlatformMetaMap[clientContext.platform].accent,
+                }}
+              >
+                <PlatformLogoIcon platform={clientContext.platform} size={11} />
+              </span>
+              {clientContext.client.syncWarning ? (
+                <AlertTriangle size={11} className="shrink-0" style={{ color: "var(--mote-warning)" }} />
+              ) : (
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: clientContext.client.detected
+                      ? "var(--mote-success)"
+                      : "var(--mote-border-strong)",
+                  }}
+                />
+              )}
+              <span>
+                {clientContext.client.syncWarning
+                  ? "需同步"
+                  : clientContext.client.diskMatched
+                    ? "已对账"
+                    : clientContext.client.detected
+                      ? "本机就绪"
+                      : "未检出"}
+              </span>
+              {clientContext.client.activeLabel && (
+                <span
+                  className="hidden max-w-[132px] truncate font-mono text-[10px] xl:inline"
+                  style={{ color: "var(--mote-text-secondary)" }}
+                >
+                  · {maskIdentity(clientContext.client.activeLabel, clientContext.privacyMode)}
+                </span>
+              )}
+            </div>
+            {showFilters && <span className="h-4 w-px shrink-0" style={{ backgroundColor: "var(--mote-border)" }} />}
+          </>
+        )}
+
+        {showFilters && scopedGroups.length > 0 && (
+          <select
+            aria-label="按分组筛选"
+            data-testid="filter-group-select"
+            value={groupFilter}
+            onChange={(e) => onGroupChange(e.target.value)}
+            className="mote-focus-ring h-7 max-w-[110px] shrink-0 rounded-[8px] px-2 text-[11px] font-medium cursor-pointer outline-none"
+            style={selectStyle}
+          >
+            <option value="">全部分组</option>
+            {scopedGroups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+            <option value="__ungrouped__">未分组</option>
+          </select>
+        )}
+
+        {showFilters && (
+          <div className="flex shrink-0 items-center gap-1">
+            {HealthPills.map((p) => {
+              if (p.id === "expiring" && activePlatform !== "all" && activePlatform !== "workbuddy") {
+                return null;
+              }
+              return (
+                <FilterPill
+                  key={p.id}
+                  active={healthFilter === p.id}
+                  testId={`filter-health-${p.id}`}
+                  onClick={() => onHealthChange(p.id)}
+                >
+                  {p.label}
+                </FilterPill>
+              );
+            })}
           </div>
         )}
-
-        <div className="flex flex-wrap items-center gap-1">
-          {HealthPills.map((p) => {
-            if (p.id === "expiring" && activePlatform !== "all" && activePlatform !== "workbuddy") {
-              return null;
-            }
-            return (
-              <FilterPill
-                key={p.id}
-                active={healthFilter === p.id}
-                testId={`filter-health-${p.id}`}
-                onClick={() => onHealthChange(p.id)}
-              >
-                {p.label}
-              </FilterPill>
-            );
-          })}
-        </div>
       </div>
 
-      {/* 右侧：套餐 / 标签 / 排序 / 分组管理 */}
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-        <select
-          aria-label="按套餐筛选"
-          data-testid="filter-tier-select"
-          value={tierFilter}
-          onChange={(e) => onTierChange(e.target.value)}
-          className="mote-focus-ring h-7 rounded-[8px] px-2 text-[11px] font-medium cursor-pointer outline-none"
-          style={{
-            backgroundColor: "var(--mote-surface-subtle)",
-            color: "var(--mote-text-secondary)",
-            border: "1px solid var(--mote-border)",
-          }}
-        >
-          {TierOptions.map((opt) => (
-            <option key={opt.value || "all"} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+      {/* 右侧：套餐 / 标签 / 排序 / 分组管理 + 单平台快捷操作 */}
+      <div className="flex shrink-0 items-center gap-1.5">
+        {showFilters && (
+          <>
+            <select
+              aria-label="按套餐筛选"
+              data-testid="filter-tier-select"
+              value={tierFilter}
+              onChange={(e) => onTierChange(e.target.value)}
+              className="mote-focus-ring h-7 rounded-[8px] px-1.5 text-[11px] font-medium cursor-pointer outline-none"
+              style={selectStyle}
+            >
+              {TierOptions.map((opt) => (
+                <option key={opt.value || "all"} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
 
-        {allTags.length > 0 && (
-          <select
-            aria-label="按标签筛选"
-            data-testid="filter-tag-select"
-            value={tagFilter}
-            onChange={(e) => onTagChange(e.target.value)}
-            className="mote-focus-ring h-7 max-w-[120px] rounded-[8px] px-2 text-[11px] font-medium cursor-pointer outline-none"
-            style={{
-              backgroundColor: "var(--mote-surface-subtle)",
-              color: "var(--mote-text-secondary)",
-              border: "1px solid var(--mote-border)",
-            }}
-          >
-            <option value="">全部标签</option>
-            {allTags.map((t) => (
-              <option key={t} value={t}>
-                #{t}
-              </option>
-            ))}
-          </select>
+            {allTags.length > 0 && (
+              <select
+                aria-label="按标签筛选"
+                data-testid="filter-tag-select"
+                value={tagFilter}
+                onChange={(e) => onTagChange(e.target.value)}
+                className="mote-focus-ring h-7 max-w-[104px] rounded-[8px] px-1.5 text-[11px] font-medium cursor-pointer outline-none"
+                style={selectStyle}
+              >
+                <option value="">全部标签</option>
+                {allTags.map((t) => (
+                  <option key={t} value={t}>
+                    #{t}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <label className="inline-flex shrink-0 items-center gap-1">
+              <ArrowUpDown size={11} style={{ color: "var(--mote-text-tertiary)" }} />
+              <select
+                aria-label="排序方式"
+                data-testid="filter-sort-select"
+                value={sortBy}
+                onChange={(e) => onSortChange(e.target.value as AIHubSortBy)}
+                className="mote-focus-ring h-7 rounded-[8px] px-1.5 text-[11px] font-medium cursor-pointer outline-none"
+                style={selectStyle}
+              >
+                {SortOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <button
+              type="button"
+              title="管理账号分组"
+              aria-label="管理账号分组"
+              data-testid="open-group-manager"
+              onClick={onOpenGroupManager}
+              className="mote-focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+              style={{ color: "var(--mote-text-secondary)", border: "1px solid var(--mote-border)" }}
+            >
+              <FolderKanban size={13} />
+            </button>
+
+            {hasActiveFilter && (
+              <button
+                type="button"
+                title="重置筛选条件"
+                onClick={onResetFilters}
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer hover:underline"
+                style={{ color: "var(--mote-accent)" }}
+              >
+                <RotateCcw size={11} />
+                重置
+              </button>
+            )}
+          </>
         )}
 
-        <label className="inline-flex items-center gap-1">
-          <ArrowUpDown size={12} style={{ color: "var(--mote-text-tertiary)" }} />
-          <select
-            aria-label="排序方式"
-            data-testid="filter-sort-select"
-            value={sortBy}
-            onChange={(e) => onSortChange(e.target.value as AIHubSortBy)}
-            className="mote-focus-ring h-7 rounded-[8px] px-2 text-[11px] font-medium cursor-pointer outline-none"
-            style={{
-              backgroundColor: "var(--mote-surface-subtle)",
-              color: "var(--mote-text-secondary)",
-              border: "1px solid var(--mote-border)",
-            }}
-          >
-            {SortOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {clientContext && (
+          <>
+            {showFilters && <span className="h-4 w-px shrink-0" style={{ backgroundColor: "var(--mote-border)" }} />}
 
-        <button
-          type="button"
-          data-testid="open-group-manager"
-          onClick={onOpenGroupManager}
-          className="mote-focus-ring inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-          style={{ color: "var(--mote-text-secondary)", border: "1px solid var(--mote-border)" }}
-        >
-          <FolderKanban size={12} />
-          分组
-        </button>
+            {clientContext.platform === "workbuddy" && clientContext.wbCount > 0 && (
+              <button
+                type="button"
+                disabled={clientContext.batchBusy}
+                onClick={clientContext.onCheckinAllWorkBuddy}
+                className="mote-focus-ring inline-flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-2 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)] disabled:opacity-50"
+                style={selectStyle}
+              >
+                <CalendarCheck2 size={12} />
+                全签
+              </button>
+            )}
 
-        {hasActiveFilter && (
-          <button
-            type="button"
-            onClick={onResetFilters}
-            className="inline-flex h-7 items-center gap-1 rounded-[8px] px-2 text-[11px] font-medium cursor-pointer hover:underline"
-            style={{ color: "var(--mote-accent)" }}
-          >
-            <RotateCcw size={11} />
-            重置
-          </button>
+            <button
+              type="button"
+              title="重新对账本机登录态"
+              aria-label="重新对账本机登录态"
+              disabled={clientContext.reconciling}
+              onClick={clientContext.onReconcile}
+              className="mote-focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)] disabled:opacity-50"
+              style={{ color: "var(--mote-text-secondary)", border: "1px solid var(--mote-border)" }}
+            >
+              <ScanSearch size={13} />
+            </button>
+
+            {clientContext.client.clientExeExists && (
+              <button
+                type="button"
+                title="重启客户端"
+                aria-label="重启客户端"
+                onClick={() => clientContext.onRestartClient()}
+                className="mote-focus-ring inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                style={{ color: "var(--mote-text-secondary)", border: "1px solid var(--mote-border)" }}
+              >
+                <RotateCw size={13} />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={clientContext.onImportLocal}
+              className="mote-focus-ring inline-flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-2 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+              style={{
+                backgroundColor: "var(--mote-surface-subtle)",
+                color: "var(--mote-text-primary)",
+                border: "1px solid var(--mote-border)",
+              }}
+            >
+              <FolderInput size={12} />
+              导入本机
+            </button>
+
+            <button
+              type="button"
+              onClick={clientContext.onOpenOAuth}
+              className="mote-focus-ring inline-flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-2 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+              style={{ color: "var(--mote-text-secondary)", border: "1px solid var(--mote-border)" }}
+            >
+              <Globe size={12} />
+              OAuth
+            </button>
+          </>
         )}
       </div>
     </div>
@@ -220,7 +403,7 @@ const FilterPill: React.FC<{
     type="button"
     data-testid={testId}
     onClick={onClick}
-    className="mote-focus-ring h-6 rounded-full px-2.5 text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
+    className="mote-focus-ring h-6 shrink-0 rounded-full px-2 text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap"
     style={{
       backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
       color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",

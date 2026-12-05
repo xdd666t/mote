@@ -11,11 +11,11 @@
 
 ## 2. 源码与 Git 历史严禁硬编码 OAuth 密钥或真实凭据
 
-- Antigravity 与 Codex 的 OAuth 客户端参数绝不可明文写死在 Go/TS 源码或提交历史中，统一在运行期通过环境变量注入：
-  - `MOTE_ANTIGRAVITY_OAUTH_CLIENT_ID`
-  - `MOTE_ANTIGRAVITY_OAUTH_CLIENT_SECRET`
-  - `MOTE_CODEX_OAUTH_CLIENT_ID`
-- 单测仅允许在内存字段（如 `rt.agOAuthClientID`）注入明显无害的占位值，且必须覆盖「未配置环境变量时明确报错、不回退硬编码值」的回归断言。
+- Antigravity 与 Codex 的 OAuth 客户端参数绝不可明文写死在 Go/TS 源码或提交历史中，统一在运行期按以下优先级从外部来源读取：
+  1. 环境变量：`MOTE_ANTIGRAVITY_OAUTH_CLIENT_ID`、`MOTE_ANTIGRAVITY_OAUTH_CLIENT_SECRET`、`MOTE_CODEX_OAUTH_CLIENT_ID`；
+  2. 本地数据目录外部配置文件：`<DataDir>/oauth_clients.json`（不入仓）；
+  3. 本机已安装官方客户端只读自动发现（Antigravity 的 `resources/app.asar` + `language_server`，Codex 的 `id_token` `aud` 声明或本机 `codex.exe`），发现并配对验证后经 `SecretVault` 密文缓存于 SQLite（按源文件大小/修改时间指纹失效）。
+- 单测仅允许在内存字段（如 `rt.agOAuthClientID`）或隔离临时目录的模拟外部文件中注入明显无害的占位值，且必须覆盖「无环境变量、无外部文件且无本机客户端时明确报错、不回退硬编码值」的回归断言。
 
 ## 3. 全链路禁止明文授权信息落盘
 
@@ -26,7 +26,7 @@
   - 定时自动备份与一键托管备份默认使用本机密钥库加密格式（`vault` / `mote-aihub-vault-v1`）或主密码加密格式（`encrypted`），无主密码时严禁静默降级为明文 ZIP/JSON。
   - 回收站导出未提供主密码时仅输出零凭据脱敏清单；提供主密码时输出 `mote-aihub-encrypted-v1` 密文。
   - 导入链路保留对用户既有 `cockpit-tools` ZIP/JSON 备份的只读解析兼容，方便一次性迁入加密库。
-- **Antigravity 切号落盘策略**：优先写入操作系统受保护凭据库（Windows Credential Manager `gemini:antigravity`）；系统凭据写入成功时，不再向 `~/.gemini/jetski-standalone-oauth-token` 额外写入明文回退文件。
+- **Antigravity 切号落盘策略**：与官方 `compositeTokenStorage` 及 `cockpit-tools` 保持一致，同步原子写入操作系统受保护凭据库（Windows Credential Manager `gemini:antigravity`）与桌面回退文件（`~/.gemini/jetski-standalone-oauth-token`），防止旧回退文件在 Keyring 超时时复活上一个账号。
 
 ## 4. 切号并发与一致性约束
 

@@ -59,6 +59,16 @@ type Runtime struct {
 	agOAuthClientSecret string
 	workbuddyAPIBase    string
 
+	// OAuth 客户端凭据外部发现与单次验证缓存（源码不内置密钥）
+	oauthDiscoveryMu     sync.Mutex
+	agDiscoveredID       string
+	agDiscoveredSecrets  []string
+	agDiscoveredVerified bool
+	agDiscoveredSrcPath  string
+	agDiscoveredSrcSize  int64
+	agDiscoveredSrcMod   int64
+	codexDiscoveredID    string
+
 	// OAuth 活动会话管理
 	oauthMu      sync.Mutex
 	oauthSession *OAuthSessionView

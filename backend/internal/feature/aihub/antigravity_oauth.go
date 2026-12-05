@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -25,18 +24,11 @@ const (
 )
 
 func (r *Runtime) resolveAntigravityOAuthClient() (string, string, error) {
-	clientID := strings.TrimSpace(r.agOAuthClientID)
-	if clientID == "" && !r.isolatedHost {
-		clientID = strings.TrimSpace(os.Getenv(envAntigravityOAuthClientID))
+	cand, err := r.resolveAntigravityOAuthCandidates()
+	if err != nil {
+		return "", "", err
 	}
-	clientSecret := strings.TrimSpace(r.agOAuthClientSecret)
-	if clientSecret == "" && !r.isolatedHost {
-		clientSecret = strings.TrimSpace(os.Getenv(envAntigravityOAuthClientSecret))
-	}
-	if clientID == "" || clientSecret == "" {
-		return "", "", fmt.Errorf("未配置 Antigravity OAuth 客户端凭据，请先设置环境变量 %s 与 %s（源码不内置明文密钥）", envAntigravityOAuthClientID, envAntigravityOAuthClientSecret)
-	}
-	return clientID, clientSecret, nil
+	return cand.ClientID, cand.Secrets[0], nil
 }
 
 type agPendingOAuth struct {
@@ -187,7 +179,7 @@ func (r *Runtime) submitAntigravityCallbackURL(ctx context.Context, loginID, raw
 }
 
 func (r *Runtime) exchangeAntigravityCode(ctx context.Context, code, redirectURI string) (agTokenResponse, error) {
-	clientID, clientSecret, err := r.resolveAntigravityOAuthClient()
+	clientID, clientSecret, err := r.ensureVerifiedAntigravityOAuthClient(ctx)
 	if err != nil {
 		return agTokenResponse{}, err
 	}
@@ -225,50 +217,89 @@ func (r *Runtime) exchangeAntigravityCode(ctx context.Context, code, redirectURI
 }
 
 func (r *Runtime) refreshAntigravityToken(ctx context.Context, refreshToken string) (agTokenResponse, string, error) {
-	clientID, clientSecret, err := r.resolveAntigravityOAuthClient()
+	cand, err := r.resolveAntigravityOAuthCandidates()
 	if err != nil {
 		return agTokenResponse{}, "missing_oauth_config", err
 	}
-	form := url.Values{}
-	form.Set("client_id", clientID)
-	form.Set("client_secret", clientSecret)
-	form.Set("refresh_token", refreshToken)
-	form.Set("grant_type", "refresh_token")
+	// 当本机客户端存在多个候选密钥且尚未完成首次配对时，先通过 ensureVerifiedAntigravityOAuthClient
+	// 在互斥锁下完成一次确定性配对并持久化缓存，避免并发刷新 20+ 账号时重复试错。
+	secretsToTry := cand.Secrets
+	if !cand.Verified && len(secretsToTry) > 1 {
+		if _, verifiedSec, vErr := r.ensureVerifiedAntigravityOAuthClient(ctx); vErr == nil && verifiedSec != "" {
+			ordered := make([]string, 0, len(secretsToTry))
+			ordered = append(ordered, verifiedSec)
+			for _, s := range secretsToTry {
+				if s != verifiedSec {
+					ordered = append(ordered, s)
+				}
+			}
+			secretsToTry = ordered
+		}
+	}
 
-	for attempt := 0; attempt < 2; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.antigravityTokenURL, strings.NewReader(form.Encode()))
-		if err != nil {
-			return agTokenResponse{}, "", err
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("User-Agent", agNativeOAuthUA)
+	var lastErrCode string
+	var lastErr error
+	for _, clientSecret := range secretsToTry {
+		form := url.Values{}
+		form.Set("client_id", cand.ClientID)
+		form.Set("client_secret", clientSecret)
+		form.Set("refresh_token", refreshToken)
+		form.Set("grant_type", "refresh_token")
 
-		resp, err := r.httpClient.Do(req)
-		if err != nil {
-			return agTokenResponse{}, "transport", fmt.Errorf("Google Token 刷新网络失败: %w", err)
-		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
-		resp.Body.Close()
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			var out agTokenResponse
-			if err = json.Unmarshal(body, &out); err != nil {
-				return agTokenResponse{}, "", fmt.Errorf("解析 Google 刷新响应失败: %w", err)
+		clientRejected := false
+		for attempt := 0; attempt < 2; attempt++ {
+			req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, r.antigravityTokenURL, strings.NewReader(form.Encode()))
+			if reqErr != nil {
+				return agTokenResponse{}, "", reqErr
 			}
-			if strings.TrimSpace(out.RefreshToken) == "" {
-				out.RefreshToken = refreshToken
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("User-Agent", agNativeOAuthUA)
+
+			resp, doErr := r.httpClient.Do(req)
+			if doErr != nil {
+				return agTokenResponse{}, "transport", fmt.Errorf("Google Token 刷新网络失败: %w", doErr)
 			}
-			return out, "", nil
-		}
-		errCode := extractJSONErrorCode(body)
-		if attempt == 0 && errCode == "invalid_grant" {
-			select {
-			case <-ctx.Done():
-				return agTokenResponse{}, errCode, ctx.Err()
-			case <-time.After(500 * time.Millisecond):
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+			resp.Body.Close()
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				var out agTokenResponse
+				if err = json.Unmarshal(body, &out); err != nil {
+					return agTokenResponse{}, "", fmt.Errorf("解析 Google 刷新响应失败: %w", err)
+				}
+				if strings.TrimSpace(out.RefreshToken) == "" {
+					out.RefreshToken = refreshToken
+				}
+				if !cand.Verified {
+					r.lockVerifiedAntigravitySecret(cand.ClientID, clientSecret, cand.SourcePath, cand.SourceSize, cand.SourceModUnix)
+				}
+				return out, "", nil
 			}
-			continue
+			errCode := strings.ToLower(extractJSONErrorCode(body))
+			if errCode == "invalid_client" || errCode == "unauthorized_client" {
+				lastErrCode = errCode
+				lastErr = fmt.Errorf("Google Token 刷新失败 (HTTP %d, code=%s)", resp.StatusCode, errCode)
+				clientRejected = true
+				break
+			}
+			if !cand.Verified && errCode != "" {
+				r.lockVerifiedAntigravitySecret(cand.ClientID, clientSecret, cand.SourcePath, cand.SourceSize, cand.SourceModUnix)
+			}
+			if attempt == 0 && errCode == "invalid_grant" {
+				select {
+				case <-ctx.Done():
+					return agTokenResponse{}, errCode, ctx.Err()
+				case <-time.After(500 * time.Millisecond):
+				}
+				continue
+			}
+			return agTokenResponse{}, errCode, fmt.Errorf("Google Token 刷新失败 (HTTP %d, code=%s)", resp.StatusCode, errCode)
 		}
-		return agTokenResponse{}, errCode, fmt.Errorf("Google Token 刷新失败 (HTTP %d, code=%s)", resp.StatusCode, errCode)
+		if !clientRejected {
+			break
+		}
+	}
+	if lastErr != nil {
+		return agTokenResponse{}, lastErrCode, lastErr
 	}
 	return agTokenResponse{}, "", errors.New("Google Token 刷新重试耗尽")
 }
