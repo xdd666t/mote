@@ -43,6 +43,11 @@ func resolvePlatformProxy(req *http.Request) (*url.URL, error) {
 	return http.ProxyFromEnvironment(req)
 }
 
+// ResolveProxy 解析当前平台生效的系统代理或环境变量代理（供核心与特性 HTTP 客户端复用）。
+func ResolveProxy(req *http.Request) (*url.URL, error) {
+	return resolvePlatformProxy(req)
+}
+
 const (
 	DefaultMaxDownloadBytes int64 = 1024 * 1024 * 1024 // 1 GB safety cap
 	MaxExtractFiles         int   = 10_000

@@ -128,4 +128,23 @@ describe("OperationTraceManager", () => {
 
     mgr.dispose();
   });
+
+  it("migrates legacy sidebar trace keys so existing users get expanded responsive sidebar", () => {
+    window.localStorage.setItem(
+      "mote.operation_trace.v1",
+      JSON.stringify({
+        "shell.sidebar_collapsed": "true",
+        "shell.sidebar_width": "196",
+      }),
+    );
+    const call = vi.fn(async () => ({}));
+    const backend = { call } as unknown as TraceBackendTransport;
+    const mgr = new OperationTraceManager({ backend });
+
+    expect(mgr.get(OperationTraceKeys.shellSidebarHidden)).toBe("false");
+    expect(mgr.get(OperationTraceKeys.shellSidebarWidth)).toBe("");
+    expect(mgr.get(OperationTraceKeys.shellPinnedRoutes)).toBe("aihub,vision,doc,media,sysgeek,engines");
+
+    mgr.dispose();
+  });
 });

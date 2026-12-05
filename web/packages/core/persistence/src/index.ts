@@ -64,8 +64,22 @@ export class OperationTraceManager {
         }
       }
       this.migrateLegacyAIHubFilters(parsed);
+      this.migrateLegacySidebarTrace(parsed);
     } catch {
       // 忽略损坏缓存，由后端快照兜底
+    }
+  }
+
+  private migrateLegacySidebarTrace(parsed: Record<string, unknown>): void {
+    // 一次性从旧版 60px 纯图标侧栏迁移：若旧缓存存在 shell.sidebar_collapsed 且未记录新键 shell.sidebar_hidden，
+    // 清除历史未启用的 196px 默认宽度，让用户首开直接享受全新 208px/178px 响应式展开侧栏。
+    if (
+      typeof parsed["shell.sidebar_collapsed"] === "string" &&
+      typeof parsed["shell.sidebar_hidden"] !== "string"
+    ) {
+      if (this.values[OperationTraceKeys.shellSidebarWidth] === "196") {
+        this.values[OperationTraceKeys.shellSidebarWidth] = "";
+      }
     }
   }
 

@@ -3,9 +3,12 @@ package persistence
 // OperationTraceKeys 定义全仓前端/后端 1:1 严格对齐的轻量现场记忆键表。
 // 修改该文件后必须同步更新 web/packages/core/persistence/src/OperationTraceKeys.ts 并通过 mote-cli arch check。
 var DefaultOperationTraceValues = map[string]string{
-	"shell.active_route":      "aihub",
-	"shell.sidebar_collapsed": "true",
-	"shell.sidebar_width":     "196",
+	"shell.active_route":   "aihub",
+	"shell.sidebar_mode":   "expanded",
+	"shell.sidebar_hidden": "false",
+	"shell.sidebar_width":  "",
+	"shell.pinned_routes":  "aihub,vision,doc,media,sysgeek,engines",
+	"toolbox.search_query": "",
 
 	"settings.theme_mode":    "system",
 	"settings.accent_color":  "#2563EB",
@@ -15,6 +18,7 @@ var DefaultOperationTraceValues = map[string]string{
 	"settings.active_tab":    "appearance",
 
 	"aihub.active_platform":        "all",
+	"aihub.hidden_platforms":       "",
 	"aihub.view_mode":              "grid",
 	"aihub.tab_filter_all":         "",
 	"aihub.tab_filter_codex":       "",
@@ -24,7 +28,10 @@ var DefaultOperationTraceValues = map[string]string{
 	"engines.active_category": "all",
 	"engines.search_keyword":  "",
 
-	"doc.active_tool": "pdf-pages",
+	"doc.active_tool":       "pdf-pages",
+	"doc.sidebar_collapsed": "false",
+	"doc.sidebar_width":     "192",
+	"doc.sidebar_space":     "all",
 
 	"media.active_tab":           "ffmpeg",
 	"media.ffmpeg_mode":          "trim",
