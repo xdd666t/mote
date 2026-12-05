@@ -64,11 +64,19 @@ type FloatingCardState struct {
 	Supported   bool    `json:"supported"`
 }
 
+// FloatingCardOptions 描述对悬浮额度小窗外观与交互状态的增量更新。
+// HoverOpaque 仅用于鼠标移入时临时恢复 100% 不透明，不覆盖用户配置的 Opacity。
+type FloatingCardOptions struct {
+	AlwaysOnTop *bool    `json:"alwaysOnTop,omitempty"`
+	Opacity     *float64 `json:"opacity,omitempty"`
+	HoverOpaque *bool    `json:"hoverOpaque,omitempty"`
+}
+
 // FloatingCardHost 由 desktophost 实现，避免 feature 或 app/background 反向依赖 mygo。
 type FloatingCardHost interface {
 	FloatingCardState() FloatingCardState
 	ToggleFloatingCard(baseURL string, visible *bool) (FloatingCardState, error)
-	SetFloatingCardOptions(alwaysOnTop *bool, opacity *float64) FloatingCardState
+	SetFloatingCardOptions(opts FloatingCardOptions) FloatingCardState
 	CloseFloatingCard()
 }
 
