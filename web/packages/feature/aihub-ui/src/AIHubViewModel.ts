@@ -1,5 +1,5 @@
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
-import { OperationTraceKeys } from "@mote/core-persistence";
+import { OperationTraceKeys, type OperationTraceKey } from "@mote/core-persistence";
 import type {
   AIHubProgressEvent,
   AIHubSnapshot,
@@ -13,7 +13,8 @@ import type {
   WorkBuddyCheckinState,
 } from "@mote/domain";
 import { showMoteToast } from "@mote/core-design-system";
-import { AIHubState, type AIHubSortBy, type AIHubViewMode } from "./AIHubState";
+import { collectAllTags } from "./accountFilters";
+import { AIHubState, type AIHubHealthFilter, type AIHubSortBy, type AIHubViewMode } from "./AIHubState";
 import { AIHubTransferActions } from "./AIHubTransferActions";
 import { PlatformMetaMap } from "./platformMeta";
 
@@ -47,28 +48,22 @@ export class AIHubViewModel {
   private readonly env: AppEnvironment;
   private readonly unsubUpdated: () => void;
   private readonly unsubProgress: () => void;
+  private readonly unsubTrace: () => void;
   private progressClearTimer: ReturnType<typeof setTimeout> | null = null;
 
   public constructor(env: AppEnvironment) {
     this.env = env;
     this.transfer = new AIHubTransferActions(env, this.state);
 
-    const savedScope = env.traceManager.get(OperationTraceKeys.aihubActivePlatform);
-    if (savedScope === "all" || savedScope === "codex" || savedScope === "antigravity" || savedScope === "workbuddy") {
-      this.state.setActivePlatform(savedScope);
-    }
-    const savedView = env.traceManager.get(OperationTraceKeys.aihubViewMode);
-    if (savedView === "grid" || savedView === "list") {
-      this.state.setViewMode(savedView);
-    }
-    const savedSort = env.traceManager.get(OperationTraceKeys.aihubSortBy);
-    if (savedSort === "manual" || savedSort === "quota_desc" || savedSort === "quota_asc" || savedSort === "reset_asc" || savedSort === "recent") {
-      this.state.setSortBy(savedSort);
-    }
+    this.hydrateFromTrace();
+    this.unsubTrace =
+      typeof env.traceManager.subscribe === "function"
+        ? env.traceManager.subscribe(() => this.hydrateFromTrace())
+        : () => {};
 
     this.unsubUpdated = env.backend.subscribe("aihub.updated", (payload) => {
       if (payload && typeof payload === "object") {
-        this.state.setSnapshot(payload as unknown as AIHubSnapshot);
+        this.applySnapshot(payload as unknown as AIHubSnapshot);
       }
     });
     this.unsubProgress = env.backend.subscribe("aihub.progress", (payload) => {
@@ -89,6 +84,7 @@ export class AIHubViewModel {
   }
 
   public dispose(): void {
+    this.unsubTrace();
     this.unsubUpdated();
     this.unsubProgress();
     if (this.progressClearTimer) {
@@ -97,9 +93,84 @@ export class AIHubViewModel {
     }
   }
 
+  private writeTraceBatch(updates: Partial<Record<OperationTraceKey, string>>): void {
+    if (typeof this.env.traceManager.setBatch === "function") {
+      this.env.traceManager.setBatch(updates);
+      return;
+    }
+    for (const [k, v] of Object.entries(updates)) {
+      if (typeof v === "string") {
+        this.env.traceManager.set(k as OperationTraceKey, v);
+      }
+    }
+  }
+
+  private hydrateFromTrace(): void {
+    const savedScope = this.env.traceManager.get(OperationTraceKeys.aihubActivePlatform);
+    if (savedScope === "all" || savedScope === "codex" || savedScope === "antigravity" || savedScope === "workbuddy") {
+      this.state.setActivePlatform(savedScope);
+    }
+    const savedView = this.env.traceManager.get(OperationTraceKeys.aihubViewMode);
+    if (savedView === "grid" || savedView === "list") {
+      this.state.setViewMode(savedView);
+    }
+    const savedSort = this.env.traceManager.get(OperationTraceKeys.aihubSortBy);
+    if (
+      savedSort === "manual" ||
+      savedSort === "quota_desc" ||
+      savedSort === "quota_asc" ||
+      savedSort === "reset_asc" ||
+      savedSort === "recent"
+    ) {
+      this.state.setSortBy(savedSort);
+    }
+    this.state.setSearchQuery(this.env.traceManager.get(OperationTraceKeys.aihubSearchQuery));
+    this.state.setGroupFilter(this.env.traceManager.get(OperationTraceKeys.aihubGroupFilter));
+    this.state.setTierFilter(this.env.traceManager.get(OperationTraceKeys.aihubTierFilter));
+    const savedHealth = this.env.traceManager.get(OperationTraceKeys.aihubHealthFilter);
+    if (
+      savedHealth === "all" ||
+      savedHealth === "healthy" ||
+      savedHealth === "low" ||
+      savedHealth === "reauth" ||
+      savedHealth === "expiring"
+    ) {
+      this.state.setHealthFilter(savedHealth);
+    }
+    this.state.setTagFilter(this.env.traceManager.get(OperationTraceKeys.aihubTagFilter));
+  }
+
+  private applySnapshot(snap: AIHubSnapshot): void {
+    this.state.setSnapshot(snap);
+    const stalePatches: Partial<Record<OperationTraceKey, string>> = {};
+    if (
+      this.state.groupFilter &&
+      this.state.groupFilter !== "__ungrouped__" &&
+      !snap.groups.some((g) => g.id === this.state.groupFilter)
+    ) {
+      this.state.setGroupFilter("");
+      stalePatches[OperationTraceKeys.aihubGroupFilter] = "";
+    }
+    if (this.state.tagFilter) {
+      const tags = collectAllTags(snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts);
+      if (!tags.includes(this.state.tagFilter)) {
+        this.state.setTagFilter("");
+        stalePatches[OperationTraceKeys.aihubTagFilter] = "";
+      }
+    }
+    if (Object.keys(stalePatches).length > 0) {
+      this.writeTraceBatch(stalePatches);
+    }
+  }
+
   public setActivePlatform(scope: AIPlatformScope): void {
+    if (this.state.activePlatform === scope) return;
     this.state.setActivePlatform(scope);
-    this.env.traceManager.set(OperationTraceKeys.aihubActivePlatform, scope);
+    this.writeTraceBatch({
+      [OperationTraceKeys.aihubActivePlatform]: scope,
+      [OperationTraceKeys.aihubGroupFilter]: "",
+      [OperationTraceKeys.aihubTierFilter]: "",
+    });
   }
 
   public setViewMode(mode: AIHubViewMode): void {
@@ -112,11 +183,47 @@ export class AIHubViewModel {
     this.env.traceManager.set(OperationTraceKeys.aihubSortBy, sort);
   }
 
+  public setSearchQuery(query: string): void {
+    this.state.setSearchQuery(query);
+    this.env.traceManager.set(OperationTraceKeys.aihubSearchQuery, query);
+  }
+
+  public setGroupFilter(groupId: string): void {
+    this.state.setGroupFilter(groupId);
+    this.env.traceManager.set(OperationTraceKeys.aihubGroupFilter, groupId);
+  }
+
+  public setTierFilter(tier: string): void {
+    this.state.setTierFilter(tier);
+    this.env.traceManager.set(OperationTraceKeys.aihubTierFilter, tier);
+  }
+
+  public setHealthFilter(health: AIHubHealthFilter): void {
+    this.state.setHealthFilter(health);
+    this.env.traceManager.set(OperationTraceKeys.aihubHealthFilter, health);
+  }
+
+  public setTagFilter(tag: string): void {
+    this.state.setTagFilter(tag);
+    this.env.traceManager.set(OperationTraceKeys.aihubTagFilter, tag);
+  }
+
+  public resetFilters(): void {
+    this.state.resetFilters();
+    this.writeTraceBatch({
+      [OperationTraceKeys.aihubSearchQuery]: "",
+      [OperationTraceKeys.aihubGroupFilter]: "",
+      [OperationTraceKeys.aihubTierFilter]: "",
+      [OperationTraceKeys.aihubHealthFilter]: "all",
+      [OperationTraceKeys.aihubTagFilter]: "",
+    });
+  }
+
   public async load(): Promise<void> {
     this.state.setLoading(true);
     try {
       const snap = (await this.env.backend.call("aihub.snapshot", {})) as unknown as AIHubSnapshot;
-      this.state.setSnapshot(snap);
+      this.applySnapshot(snap);
     } catch (err) {
       this.state.setLoading(false);
       showMoteToast(err instanceof Error ? err.message : "加载 AI 额度数据失败");

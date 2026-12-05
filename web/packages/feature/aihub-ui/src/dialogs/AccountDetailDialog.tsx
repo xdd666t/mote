@@ -29,6 +29,7 @@ const WBGroupKindLabel: Record<string, string> = {
 
 export const AccountDetailDialog: React.FC<{
   readonly detail: ResolvedDetailAccount | null;
+  readonly section?: "all" | "models";
   readonly groupName?: string;
   readonly privacyMode: boolean;
   readonly nowMs: number;
@@ -36,12 +37,14 @@ export const AccountDetailDialog: React.FC<{
   readonly onCopyText: (text: string, label?: string) => void;
   readonly onOpenExternal: (url: string) => void;
   readonly onOpenEdit: () => void;
-}> = ({ detail, groupName, privacyMode, nowMs, onClose, onCopyText, onOpenExternal, onOpenEdit }) => {
+}> = ({ detail, section = "all", groupName, privacyMode, nowMs, onClose, onCopyText, onOpenExternal, onOpenEdit }) => {
   const title = detail
     ? detail.platform === "codex"
       ? "Codex 账号详情"
       : detail.platform === "antigravity"
-        ? "Antigravity 全量模型与配额详情"
+        ? section === "models"
+          ? "Antigravity 模型配额列表"
+          : "Antigravity 全量模型与配额详情"
         : "WorkBuddy 积分包与签到详情"
     : "账号详情";
 
@@ -75,7 +78,12 @@ export const AccountDetailDialog: React.FC<{
     >
       {detail?.platform === "codex" && <CodexDetailBody rec={detail.record} nowMs={nowMs} />}
       {detail?.platform === "antigravity" && (
-        <AntigravityDetailBody rec={detail.record} nowMs={nowMs} onOpenExternal={onOpenExternal} />
+        <AntigravityDetailBody
+          rec={detail.record}
+          modelsOnly={section === "models"}
+          nowMs={nowMs}
+          onOpenExternal={onOpenExternal}
+        />
       )}
       {detail?.platform === "workbuddy" && <WorkBuddyDetailBody rec={detail.record} nowMs={nowMs} />}
     </MoteDialogFrame>
@@ -145,22 +153,25 @@ const CodexDetailBody: React.FC<{ readonly rec: CodexAccountRecord; readonly now
 
 const AntigravityDetailBody: React.FC<{
   readonly rec: AntigravityAccountRecord;
+  readonly modelsOnly?: boolean;
   readonly nowMs: number;
   readonly onOpenExternal: (url: string) => void;
-}> = ({ rec, nowMs, onOpenExternal }) => {
+}> = ({ rec, modelsOnly = false, nowMs, onOpenExternal }) => {
   const q = rec.quota;
   const models = q?.models ?? [];
   const credits = q?.credits ?? [];
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1.5 rounded-[11px] p-3" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>
-        <MetaRow label="订阅等级" value={(q?.subscriptionTier || "FREE").toUpperCase()} />
-        <MetaRow label="GCP Project ID" value={rec.projectId || q?.projectId} />
-        <MetaRow label="GCP Terms of Service" value={rec.isGcpTos ? "是" : "否"} />
-        <MetaRow label="Refresh Token" value={rec.hasRefreshToken ? "已加密存储" : "缺失"} />
-        <MetaRow label="最近刷新" value={formatShortDateTime(rec.lastRefreshedAt)} />
-        <MetaRow label="最近切号" value={formatShortDateTime(rec.lastSwitchedAt)} />
-      </div>
+      {!modelsOnly && (
+        <div className="flex flex-col gap-1.5 rounded-[11px] p-3" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>
+          <MetaRow label="订阅等级" value={(q?.subscriptionTier || "FREE").toUpperCase()} />
+          <MetaRow label="GCP Project ID" value={rec.projectId || q?.projectId} />
+          <MetaRow label="GCP Terms of Service" value={rec.isGcpTos ? "是" : "否"} />
+          <MetaRow label="Refresh Token" value={rec.hasRefreshToken ? "已加密存储" : "缺失"} />
+          <MetaRow label="最近刷新" value={formatShortDateTime(rec.lastRefreshedAt)} />
+          <MetaRow label="最近切号" value={formatShortDateTime(rec.lastSwitchedAt)} />
+        </div>
+      )}
 
       {rec.validationUrl && (
         <MoteButton size="sm" variant="secondary" icon={<ExternalLink size={12} />} onClick={() => onOpenExternal(rec.validationUrl!)}>

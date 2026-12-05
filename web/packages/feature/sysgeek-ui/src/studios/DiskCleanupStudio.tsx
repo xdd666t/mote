@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Cpu, FolderOpen, HardDrive, Trash2 } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import { formatBytes } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import {
@@ -19,12 +20,20 @@ interface CleanupItem {
   detail?: string;
 }
 
+type CleanupMode = "duplicates" | "big_files" | "empty_dirs" | "similar_images";
+
+const normalizeCleanupMode = (raw: string): CleanupMode =>
+  raw === "big_files" || raw === "empty_dirs" || raw === "similar_images" ? raw : "duplicates";
+
 export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = ({ czkawkaReady }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
 
-  const [mode, setMode] = useState<"duplicates" | "big_files" | "empty_dirs" | "similar_images">("duplicates");
-  const [rootDir, setRootDir] = useState("");
+  const [mode, setMode] = useTraceState<CleanupMode>(
+    OperationTraceKeys.sysgeekCleanupMode,
+    normalizeCleanupMode,
+  );
+  const [rootDir, setRootDir] = useTraceString(OperationTraceKeys.sysgeekCleanupDir);
   const [items, setItems] = useState<CleanupItem[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [scanMeta, setScanMeta] = useState<{ engine: string; reclaim: number; ms: number } | null>(null);

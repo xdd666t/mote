@@ -83,14 +83,6 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
     return () => document.removeEventListener("mousedown", onDocDown);
   }, [menuOpen]);
 
-  const countForScope = (id: AIPlatformScope): number => {
-    if (!summary) return 0;
-    if (id === "all") return summary.totalAccounts;
-    if (id === "codex") return summary.codexCount;
-    if (id === "antigravity") return summary.antigravityCount;
-    return summary.workBuddyCount;
-  };
-
   const recycledCount = summary?.recycledCount ?? 0;
 
   return (
@@ -112,7 +104,6 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
       >
         {ScopeTabs.map((tab) => {
           const active = activePlatform === tab.id;
-          const cnt = countForScope(tab.id);
           return (
             <button
               key={tab.id}
@@ -121,7 +112,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
               aria-selected={active}
               data-testid={`ai-tab-${tab.id}`}
               onClick={() => onSelectPlatform(tab.id)}
-              className="mote-focus-ring inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
+              className="mote-focus-ring inline-flex h-7 shrink-0 items-center rounded-full px-3 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
               style={{
                 backgroundColor: active ? "var(--mote-surface)" : "transparent",
                 color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
@@ -129,15 +120,6 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
               }}
             >
               <span>{tab.label}</span>
-              <span
-                className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[10px] font-semibold tabular-nums"
-                style={{
-                  backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-border)",
-                  color: active ? "var(--mote-accent)" : "var(--mote-text-tertiary)",
-                }}
-              >
-                {cnt}
-              </span>
             </button>
           );
         })}
@@ -152,135 +134,138 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
         className="min-w-[88px] max-w-[220px] flex-1"
       />
 
-      {/* 组 3：视图切换 + 隐私脱敏 + 刷新全部 */}
-      <div className="flex shrink-0 items-center gap-1">
-        <MoteIconButton
-          title={viewMode === "grid" ? "切换列表视图" : "切换卡片视图"}
-          aria-label="切换卡片与列表视图"
-          data-testid="ai-toggle-view"
-          onClick={onToggleViewMode}
-        >
-          {viewMode === "grid" ? <List size={14} /> : <LayoutGrid size={14} />}
-        </MoteIconButton>
-        <MoteIconButton
-          title={privacyMode ? "关闭隐私脱敏" : "开启隐私脱敏"}
-          aria-label="切换隐私脱敏模式"
-          data-testid="ai-toggle-privacy"
-          active={privacyMode}
-          onClick={onTogglePrivacy}
-        >
-          {privacyMode ? <EyeOff size={14} /> : <Eye size={14} />}
-        </MoteIconButton>
-        <MoteIconButton
-          title="刷新当前可见账号配额"
-          aria-label="刷新配额"
-          data-testid="ai-refresh-all"
-          disabled={refreshingAll}
-          onClick={onRefreshAll}
-        >
-          <RefreshCw size={14} className={refreshingAll ? "animate-spin" : ""} />
-        </MoteIconButton>
-      </div>
-
-      {/* 组 4：导入/添加主按钮 + ··· 更多菜单 */}
-      <div className="relative flex shrink-0 items-center gap-1.5" ref={menuRef}>
-        <MoteButton
-          size="sm"
-          variant="primary"
-          data-testid="ai-add-account"
-          icon={<Plus size={14} />}
-          onClick={onOpenImport}
-        >
-          <span>导入</span>
-          <span className="hidden lg:inline"> / 添加</span>
-        </MoteButton>
-        <MoteIconButton
-          title="更多操作、备份、回收站与设置"
-          aria-label="更多操作与设置"
-          data-testid="ai-more-menu"
-          active={menuOpen}
-          onClick={() => setMenuOpen((v) => !v)}
-        >
-          <MoreHorizontal size={15} />
-        </MoteIconButton>
-
-        {menuOpen && (
-          <div
-            role="menu"
-            data-testid="ai-more-dropdown"
-            className="mote-animate-panel absolute right-0 top-10 z-50 flex w-[206px] flex-col gap-0.5 rounded-[12px] p-1.5"
-            style={{
-              backgroundColor: "var(--mote-surface)",
-              border: "1px solid var(--mote-border)",
-              boxShadow: "var(--mote-shadow-float)",
-            }}
+      {/* 右侧操作组：视图切换 + 隐私脱敏 + 刷新全部紧邻导入按钮左侧 */}
+      <div className="flex shrink-0 items-center gap-1.5" data-testid="aihub-toolbar-actions">
+        {/* 组 3：视图切换 + 隐私脱敏 + 刷新全部 */}
+        <div className="flex shrink-0 items-center gap-1" data-testid="aihub-toolbar-utility-actions">
+          <MoteIconButton
+            title={viewMode === "grid" ? "切换列表视图" : "切换卡片视图"}
+            aria-label="切换卡片与列表视图"
+            data-testid="ai-toggle-view"
+            onClick={onToggleViewMode}
           >
-            <MenuItem
-              icon={<Upload size={13} />}
-              label="导入备份 (.zip / .json)"
-              testId="ai-menu-import"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenImport();
+            {viewMode === "grid" ? <List size={14} /> : <LayoutGrid size={14} />}
+          </MoteIconButton>
+          <MoteIconButton
+            title={privacyMode ? "关闭隐私脱敏" : "开启隐私脱敏"}
+            aria-label="切换隐私脱敏模式"
+            data-testid="ai-toggle-privacy"
+            active={privacyMode}
+            onClick={onTogglePrivacy}
+          >
+            {privacyMode ? <EyeOff size={14} /> : <Eye size={14} />}
+          </MoteIconButton>
+          <MoteIconButton
+            title="刷新当前可见账号配额"
+            aria-label="刷新配额"
+            data-testid="ai-refresh-all"
+            disabled={refreshingAll}
+            onClick={onRefreshAll}
+          >
+            <RefreshCw size={14} className={refreshingAll ? "animate-spin" : ""} />
+          </MoteIconButton>
+        </div>
+
+        {/* 组 4：导入/添加主按钮 + ··· 更多菜单 */}
+        <div className="relative flex shrink-0 items-center gap-1.5" ref={menuRef}>
+          <MoteButton
+            size="sm"
+            variant="primary"
+            data-testid="ai-add-account"
+            icon={<Plus size={14} />}
+            onClick={onOpenImport}
+          >
+            <span>导入</span>
+            <span className="hidden lg:inline"> / 添加</span>
+          </MoteButton>
+          <MoteIconButton
+            title="更多操作、备份、回收站与设置"
+            aria-label="更多操作与设置"
+            data-testid="ai-more-menu"
+            active={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
+          >
+            <MoreHorizontal size={15} />
+          </MoteIconButton>
+
+          {menuOpen && (
+            <div
+              role="menu"
+              data-testid="ai-more-dropdown"
+              className="mote-animate-panel absolute right-0 top-10 z-50 flex w-[206px] flex-col gap-0.5 rounded-[12px] p-1.5"
+              style={{
+                backgroundColor: "var(--mote-surface)",
+                border: "1px solid var(--mote-border)",
+                boxShadow: "var(--mote-shadow-float)",
               }}
-            />
-            <MenuItem
-              icon={<FolderInput size={13} />}
-              label="一键读取本机全部客户端"
-              onClick={() => {
-                setMenuOpen(false);
-                onImportAllLocal();
-              }}
-            />
-            <MenuItem
-              icon={<Archive size={13} />}
-              label="备份管理与安全导出"
-              testId="ai-menu-backup"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenBackupExport();
-              }}
-            />
-            <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
-            <MenuItem
-              icon={<Trash2 size={13} />}
-              label="加密回收站"
-              badge={recycledCount > 0 ? String(recycledCount) : undefined}
-              testId="ai-menu-recycle"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenRecycleBin();
-              }}
-            />
-            <MenuItem
-              icon={<History size={13} />}
-              label="切号审计与快照回滚"
-              testId="ai-menu-history"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenSwitchHistory();
-              }}
-            />
-            <MenuItem
-              icon={<ScanSearch size={13} />}
-              label={reconciling ? "正在重新对账本机..." : "重新对账本机登录态"}
-              onClick={() => {
-                setMenuOpen(false);
-                onReconcileLocal();
-              }}
-            />
-            <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
-            <MenuItem
-              icon={<Settings2 size={13} />}
-              label="刷新、联动与签到设置"
-              testId="ai-open-settings"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenSettings();
-              }}
-            />
-          </div>
-        )}
+            >
+              <MenuItem
+                icon={<Upload size={13} />}
+                label="导入备份 (.zip / .json)"
+                testId="ai-menu-import"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenImport();
+                }}
+              />
+              <MenuItem
+                icon={<FolderInput size={13} />}
+                label="一键读取本机全部客户端"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onImportAllLocal();
+                }}
+              />
+              <MenuItem
+                icon={<Archive size={13} />}
+                label="备份管理与安全导出"
+                testId="ai-menu-backup"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenBackupExport();
+                }}
+              />
+              <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
+              <MenuItem
+                icon={<Trash2 size={13} />}
+                label="加密回收站"
+                badge={recycledCount > 0 ? String(recycledCount) : undefined}
+                testId="ai-menu-recycle"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenRecycleBin();
+                }}
+              />
+              <MenuItem
+                icon={<History size={13} />}
+                label="切号审计与快照回滚"
+                testId="ai-menu-history"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenSwitchHistory();
+                }}
+              />
+              <MenuItem
+                icon={<ScanSearch size={13} />}
+                label={reconciling ? "正在重新对账本机..." : "重新对账本机登录态"}
+                onClick={() => {
+                  setMenuOpen(false);
+                  onReconcileLocal();
+                }}
+              />
+              <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
+              <MenuItem
+                icon={<Settings2 size={13} />}
+                label="刷新、联动与签到设置"
+                testId="ai-open-settings"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenSettings();
+                }}
+              />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

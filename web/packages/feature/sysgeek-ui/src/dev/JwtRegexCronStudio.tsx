@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Clock, KeyRound, Regex as RegexIcon, ShieldAlert, ShieldCheck } from "lucide-react";
 import { SignJWT, decodeJwt, decodeProtectedHeader, jwtVerify } from "jose";
 import { isSafe as checkRedosSafe } from "redos-detector";
 import { Cron } from "croner";
 import cronstrue from "cronstrue/i18n";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import {
   MoteBadge,
   MoteButton,
@@ -23,28 +24,46 @@ const REGEX_PRESETS = [
   { label: "ReDoS 危险示例", pattern: "(a+)+$" },
 ];
 
+const normalizeJwtSub = (raw: string): "jwt" | "regex" | "cron" =>
+  raw === "regex" || raw === "cron" ? raw : "jwt";
+
+const normalizeJwtAlg = (raw: string): "HS256" | "HS384" | "HS512" =>
+  raw === "HS384" || raw === "HS512" ? raw : "HS256";
+
 export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex" | "cron"; readonly initialText?: string }> = ({
-  initialSub = "jwt",
+  initialSub,
   initialText,
 }) => {
   const env = useAppEnvironment();
-  const [sub, setSub] = useState<"jwt" | "regex" | "cron">(initialSub);
+  const [sub, setSub] = useTraceState<"jwt" | "regex" | "cron">(
+    OperationTraceKeys.sysgeekDevJwtSub,
+    normalizeJwtSub,
+  );
 
   // JWT
   const [jwtToken, setJwtToken] = useState(initialSub === "jwt" && initialText ? initialText : "");
   const [jwtSecret, setJwtSecret] = useState("mote-local-dev-secret-key-256");
-  const [jwtAlg, setJwtAlg] = useState<"HS256" | "HS384" | "HS512">("HS256");
+  const [jwtAlg, setJwtAlg] = useTraceState<"HS256" | "HS384" | "HS512">(
+    OperationTraceKeys.sysgeekDevJwtAlg,
+    normalizeJwtAlg,
+  );
   const [jwtPayloadDraft, setJwtPayloadDraft] = useState(`{\n  "sub": "user_1001",\n  "role": "admin",\n  "scope": ["read", "write"]\n}`);
   const [jwtVerifyStatus, setJwtVerifyStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
   // Regex
   const [regexPat, setRegexPat] = useState("[\\w.-]+@[\\w.-]+\\.[a-zA-Z]{2,}");
-  const [regexFlags, setRegexFlags] = useState("g");
+  const [regexFlags, setRegexFlags] = useTraceString(OperationTraceKeys.sysgeekDevRegexFlags);
   const [regexText, setRegexText] = useState("联系邮箱：alice@example.com 或 dev.ops@mote.local，手机 13800138000");
 
   // Cron & Timestamp
-  const [cronExpr, setCronExpr] = useState(initialSub === "cron" && initialText ? initialText : "0 9 * * 1-5");
+  const [cronExpr, setCronExpr] = useTraceString(OperationTraceKeys.sysgeekDevCronExpr);
   const [tsInput, setTsInput] = useState(String(Math.floor(Date.now() / 1000)));
+
+  useEffect(() => {
+    if (initialSub) setSub(initialSub);
+    if (initialSub === "cron" && initialText) setCronExpr(initialText);
+    if (initialSub === "jwt" && initialText) setJwtToken(initialText);
+  }, [initialSub, initialText, setSub, setCronExpr]);
 
   const jwtDecoded = useMemo(() => {
     if (!jwtToken.trim()) return null;

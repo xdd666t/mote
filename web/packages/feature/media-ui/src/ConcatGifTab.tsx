@@ -10,7 +10,8 @@ import {
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Film, Layers, Plus, Sparkles, Trash2 } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceBool, useTraceNumber, useTraceState } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import { formatBytes, type LocalFileRef } from "@mote/core-foundation";
 import { useMoteNavigation } from "@mote/core-navigation";
 import {
@@ -59,6 +60,8 @@ const SortableClipRow: React.FC<{
   );
 };
 
+const normalizeConcatMode = (raw: string): "gif" | "concat" => (raw === "concat" ? "concat" : "gif");
+
 export const ConcatGifTab: React.FC<{
   readonly ffmpegReady: boolean;
   readonly files: readonly LocalFileRef[];
@@ -66,7 +69,7 @@ export const ConcatGifTab: React.FC<{
 }> = ({ ffmpegReady, files, onAddFiles }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
-  const [subMode, setSubMode] = useState<"gif" | "concat">("gif");
+  const [subMode, setSubMode] = useTraceState<"gif" | "concat">(OperationTraceKeys.mediaConcatSubmode, normalizeConcatMode);
 
   // GIF 制作状态
   const activeVideo = files[0] ?? null;
@@ -74,12 +77,12 @@ export const ConcatGifTab: React.FC<{
   const [timeline, setTimeline] = useState<TimelinePreview | null>(null);
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(6);
-  const [gifFps, setGifFps] = useState(15);
-  const [gifWidth, setGifWidth] = useState(640);
+  const [gifFps, setGifFps] = useTraceNumber(OperationTraceKeys.mediaConcatGifFps, 1, 60);
+  const [gifWidth, setGifWidth] = useTraceNumber(OperationTraceKeys.mediaConcatGifWidth, 120, 4096);
 
   // 多段拼接状态
   const [clips, setClips] = useState<LocalFileRef[]>(() => [...files]);
-  const [reencode, setReencode] = useState(false);
+  const [reencode, setReencode] = useTraceBool(OperationTraceKeys.mediaConcatReencode);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {

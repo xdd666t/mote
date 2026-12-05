@@ -137,7 +137,7 @@ export const AIHubPage: React.FC = () => {
         searchQuery={state.searchQuery}
         summary={snap?.summary}
         onSelectPlatform={(p) => vm.setActivePlatform(p)}
-        onSearchChange={(q) => vm.state.setSearchQuery(q)}
+        onSearchChange={(q) => vm.setSearchQuery(q)}
         onToggleViewMode={() => vm.setViewMode(state.viewMode === "grid" ? "list" : "grid")}
         onTogglePrivacy={() => void vm.togglePrivacyMode()}
         onRefreshAll={() => void vm.refreshAll()}
@@ -192,12 +192,12 @@ export const AIHubPage: React.FC = () => {
                 }
               : undefined
           }
-          onGroupChange={(gid) => vm.state.setGroupFilter(gid)}
-          onTierChange={(t) => vm.state.setTierFilter(t)}
-          onHealthChange={(h) => vm.state.setHealthFilter(h)}
-          onTagChange={(t) => vm.state.setTagFilter(t)}
+          onGroupChange={(gid) => vm.setGroupFilter(gid)}
+          onTierChange={(t) => vm.setTierFilter(t)}
+          onHealthChange={(h) => vm.setHealthFilter(h)}
+          onTagChange={(t) => vm.setTagFilter(t)}
           onSortChange={(s) => vm.setSortBy(s)}
-          onResetFilters={() => vm.state.resetFilters()}
+          onResetFilters={() => vm.resetFilters()}
           onOpenGroupManager={() => vm.state.setGroupManagerOpen(true)}
         />
       )}
@@ -248,7 +248,7 @@ export const AIHubPage: React.FC = () => {
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             {hasActiveFilter ? (
-              <MoteButton variant="secondary" onClick={() => vm.state.resetFilters()}>
+              <MoteButton variant="secondary" onClick={() => vm.resetFilters()}>
                 重置筛选条件
               </MoteButton>
             ) : (
@@ -306,7 +306,8 @@ export const AIHubPage: React.FC = () => {
           onReorder={(p, ids) => void vm.reorderAccounts(p, ids)}
           onToggleSelect={(p, id) => vm.state.toggleSelect(p, id)}
           onCopyIdentity={(id) => void vm.copyText(id, "账号标识")}
-          onOpenDetail={(p, id) => vm.state.setDetailTarget({ platform: p, id })}
+          onOpenDetail={(p, id) => vm.state.setDetailTarget({ platform: p, id, section: "all" })}
+          onOpenModels={(p, id) => vm.state.setDetailTarget({ platform: p, id, section: "models" })}
           onSwitch={(p, id) => void vm.switchAccount(p, id)}
           onRefresh={(p, id) => void vm.refreshAccount(p, id, true)}
           onReauth={(p, id) => {
@@ -391,6 +392,7 @@ export const AIHubPage: React.FC = () => {
 
       <AccountDetailDialog
         detail={resolvedDetail}
+        section={state.detailTarget?.section ?? "all"}
         groupName={resolvedDetail?.record.groupId ? groupNameById.get(resolvedDetail.record.groupId) : undefined}
         privacyMode={privacy}
         nowMs={nowMs}

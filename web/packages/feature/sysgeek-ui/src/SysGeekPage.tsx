@@ -13,7 +13,8 @@ import {
   ShieldCheck,
   Terminal,
 } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import { MoteBadge, SplitWorkbenchLayout } from "@mote/core-design-system";
 import { FilesAndLanTab } from "./FilesAndLanTab";
@@ -54,6 +55,24 @@ type SysToolId =
   | "dev-crypto"
   | "dev-diff";
 
+const VALID_SYS_TOOLS = new Set<SysToolId>([
+  "ports",
+  "hosts",
+  "env",
+  "archive",
+  "search",
+  "cleanup",
+  "files",
+  "dev-json",
+  "dev-convert",
+  "dev-jwt",
+  "dev-crypto",
+  "dev-diff",
+]);
+
+const normalizeSysTool = (raw: string): SysToolId =>
+  VALID_SYS_TOOLS.has(raw as SysToolId) ? (raw as SysToolId) : "ports";
+
 const TOOL_GROUPS: readonly {
   readonly title: string;
   readonly items: readonly { id: SysToolId; label: string; icon: React.ReactNode }[];
@@ -86,11 +105,11 @@ export const SysGeekPage: React.FC = () => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
 
-  const [tool, setTool] = useState<SysToolId>("ports");
+  const [tool, setTool] = useTraceState<SysToolId>(OperationTraceKeys.sysgeekActiveTool, normalizeSysTool);
   const [avail, setAvail] = useState({ sevenZipReady: false, ripgrepReady: false, czkawkaReady: false });
   const [relayedText, setRelayedText] = useState<string | undefined>(undefined);
   const [relayedArchivePath, setRelayedArchivePath] = useState<string | undefined>(undefined);
-  const [jwtInitialSub, setJwtInitialSub] = useState<"jwt" | "regex" | "cron">("jwt");
+  const [jwtInitialSub, setJwtInitialSub] = useState<"jwt" | "regex" | "cron" | undefined>(undefined);
 
   useEffect(() => {
     void env.backend

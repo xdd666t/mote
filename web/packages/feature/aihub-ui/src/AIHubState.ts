@@ -32,6 +32,7 @@ export interface DeleteConfirmTarget {
 export interface AccountDetailTarget {
   readonly platform: AIPlatformId;
   readonly id: string;
+  readonly section?: "all" | "models";
 }
 
 export interface BackupDialogOptions {
@@ -129,41 +130,57 @@ export class AIHubState extends ObservableStateBase {
   }
 
   public setViewMode(mode: AIHubViewMode): void {
+    if (this.viewMode === mode) return;
     this.viewMode = mode;
     this.notify();
   }
 
   public setSortBy(sort: AIHubSortBy): void {
+    if (this.sortBy === sort) return;
     this.sortBy = sort;
     this.notify();
   }
 
   public setSearchQuery(q: string): void {
+    if (this.searchQuery === q) return;
     this.searchQuery = q;
     this.notify();
   }
 
   public setGroupFilter(gid: string): void {
+    if (this.groupFilter === gid) return;
     this.groupFilter = gid;
     this.notify();
   }
 
   public setTierFilter(tier: string): void {
+    if (this.tierFilter === tier) return;
     this.tierFilter = tier;
     this.notify();
   }
 
   public setHealthFilter(health: AIHubHealthFilter): void {
+    if (this.healthFilter === health) return;
     this.healthFilter = health;
     this.notify();
   }
 
   public setTagFilter(tag: string): void {
+    if (this.tagFilter === tag) return;
     this.tagFilter = tag;
     this.notify();
   }
 
   public resetFilters(): void {
+    if (
+      this.searchQuery === "" &&
+      this.groupFilter === "" &&
+      this.tierFilter === "" &&
+      this.healthFilter === "all" &&
+      this.tagFilter === ""
+    ) {
+      return;
+    }
     this.searchQuery = "";
     this.groupFilter = "";
     this.tierFilter = "";

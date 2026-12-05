@@ -29,6 +29,7 @@ export interface AccountGridSectionProps {
   readonly onToggleSelect: (platform: AIPlatformId, id: string) => void;
   readonly onCopyIdentity: (identity: string) => void;
   readonly onOpenDetail: (platform: AIPlatformId, id: string) => void;
+  readonly onOpenModels: (platform: AIPlatformId, id: string) => void;
   readonly onSwitch: (platform: AIPlatformId, id: string) => void;
   readonly onRefresh: (platform: AIPlatformId, id: string) => void;
   readonly onReauth: (platform: AIPlatformId, id: string) => void;
@@ -58,6 +59,7 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
   onToggleSelect,
   onCopyIdentity,
   onOpenDetail,
+  onOpenModels,
   onSwitch,
   onRefresh,
   onReauth,
@@ -109,6 +111,7 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           onToggleSelect={() => onToggleSelect("antigravity", acc.id)}
           onCopyIdentity={() => onCopyIdentity(acc.email || acc.displayName || acc.id)}
           onOpenDetail={() => onOpenDetail("antigravity", acc.id)}
+          onOpenModels={() => onOpenModels("antigravity", acc.id)}
           onSwitch={() => onSwitch("antigravity", acc.id)}
           onRefresh={() => onRefresh("antigravity", acc.id)}
           onReauth={() => onReauth("antigravity", acc.id)}

@@ -3,10 +3,10 @@ import {
   AlertTriangle,
   Check,
   Clock,
-  Copy,
   Edit3,
   ExternalLink,
   Info,
+  LayoutList,
   Loader2,
   Play,
   RefreshCw,
@@ -15,13 +15,12 @@ import {
 import type { AntigravityAccountRecord } from "@mote/domain";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
-  PlatformLogoIcon,
-  PlatformMetaMap,
   formatRemainingDuration,
   maskIdentity,
   planBadgeTone,
   quotaTone,
 } from "../platformMeta";
+import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
 
 export interface AntigravityAccountCardProps {
@@ -37,6 +36,7 @@ export interface AntigravityAccountCardProps {
   readonly onToggleSelect: () => void;
   readonly onCopyIdentity: () => void;
   readonly onOpenDetail: () => void;
+  readonly onOpenModels: () => void;
   readonly onSwitch: () => void;
   readonly onRefresh: () => void;
   readonly onReauth: () => void;
@@ -58,6 +58,7 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
   onToggleSelect,
   onCopyIdentity,
   onOpenDetail,
+  onOpenModels,
   onSwitch,
   onRefresh,
   onReauth,
@@ -65,64 +66,37 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
   onEdit,
   onDelete,
 }) => {
-  const brand = PlatformMetaMap.antigravity;
   const q = account.quota;
   const tier = (q?.subscriptionTier || "FREE").toUpperCase();
   const buckets = q?.buckets ?? [];
   const models = q?.models ?? [];
   const credits = q?.credits ?? [];
   const title = maskIdentity(account.email || account.displayName, privacyMode);
+  const subtitle = ["Antigravity", credits.length > 0 ? `AI Credits ${credits[0]?.amount}` : "", account.notes]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <SortableCardShell id={account.id} sortable={sortable} isActive={isActive} selected={selected} testId={`ag-card-${account.id}`}>
-      {/* 头部 */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <input
-            type="checkbox"
-            checked={selected}
-            aria-label={`选择 ${title}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onChange={onToggleSelect}
-            className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--mote-accent)]"
-          />
-          <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
-            style={{ backgroundColor: brand.softBg, color: brand.accent }}
-          >
-            <PlatformLogoIcon platform="antigravity" size={16} />
-          </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1">
-              <span className="truncate text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-                {title}
-              </span>
-              <button
-                type="button"
-                title="复制邮箱"
-                aria-label="复制邮箱"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={onCopyIdentity}
-                className="shrink-0 rounded p-0.5 opacity-60 cursor-pointer hover:opacity-100"
-                style={{ color: "var(--mote-text-tertiary)" }}
-              >
-                <Copy size={11} />
-              </button>
-            </div>
-            <div className="mt-0.5 truncate text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              {["Antigravity", credits.length > 0 ? `AI Credits ${credits[0]?.amount}` : "", account.notes]
-                .filter(Boolean)
-                .join(" · ")}
-            </div>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {account.pendingOAuth && <MoteBadge tone="warning">待授权</MoteBadge>}
-          {account.disabled && <MoteBadge tone="danger">已失效</MoteBadge>}
-          <MoteBadge tone={planBadgeTone(tier)}>{tier}</MoteBadge>
-          {isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
-        </div>
-      </div>
+      <AccountCardHeader
+        platform="antigravity"
+        title={title}
+        subtitle={subtitle}
+        copyLabel="复制邮箱"
+        selected={selected}
+        groupName={groupName}
+        tags={account.tags}
+        onToggleSelect={onToggleSelect}
+        onCopyIdentity={onCopyIdentity}
+        badges={
+          <>
+            {account.pendingOAuth && <MoteBadge tone="warning">待授权</MoteBadge>}
+            {account.disabled && <MoteBadge tone="danger">已失效</MoteBadge>}
+            <MoteBadge tone={planBadgeTone(tier)}>{tier}</MoteBadge>
+            {isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
+          </>
+        }
+      />
 
       {/* 分组配额桶（Gemini / Claude · 5h / Weekly） */}
       {buckets.length > 0 ? (
@@ -178,35 +152,6 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
         </div>
       )}
 
-      {/* 单模型余量紧凑胶囊 */}
-      {models.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {models.slice(0, 3).map((m) => (
-            <span
-              key={m.name}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
-            >
-              <span className="max-w-[104px] truncate">{m.displayName}</span>
-              <span className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
-                {m.percentage}%
-              </span>
-            </span>
-          ))}
-          {models.length > 3 && (
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={onOpenDetail}
-              className="text-[10px] font-medium cursor-pointer hover:underline"
-              style={{ color: "var(--mote-accent)" }}
-            >
-              +{models.length - 3} 模型
-            </button>
-          )}
-        </div>
-      )}
-
       {/* 403 验证 / 失效告警条 */}
       {(account.requiresReauth || account.disabled || q?.isForbidden || account.quotaError) && (
         <div
@@ -241,29 +186,6 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
         </div>
       )}
 
-      {/* 分组与标签 */}
-      {(groupName || (account.tags && account.tags.length > 0)) && (
-        <div className="flex flex-wrap gap-1">
-          {groupName && (
-            <span
-              className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
-              style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
-            >
-              {groupName}
-            </span>
-          )}
-          {(account.tags ?? []).map((t) => (
-            <span
-              key={t}
-              className="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
-            >
-              #{t}
-            </span>
-          ))}
-        </div>
-      )}
-
       {/* 底栏动作 */}
       <div
         className="flex items-center justify-between gap-2 pt-2"
@@ -280,7 +202,16 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
           {isActive ? "重新写入三端" : "切到此账号"}
         </MoteButton>
         <div className="flex items-center gap-1">
-          <MoteIconButton size="sm" title="查看全部模型与详情" aria-label="查看详情" onClick={onOpenDetail}>
+          <MoteIconButton
+            size="sm"
+            data-testid={`ag-models-${account.id}`}
+            title={models.length > 0 ? `查看模型列表 (${models.length})` : "查看模型列表"}
+            aria-label="查看模型列表"
+            onClick={onOpenModels}
+          >
+            <LayoutList size={13} />
+          </MoteIconButton>
+          <MoteIconButton size="sm" title="查看账号详情" aria-label="查看详情" onClick={onOpenDetail}>
             <Info size={13} />
           </MoteIconButton>
           <MoteIconButton size="sm" title="刷新配额" aria-label="刷新配额" disabled={isRefreshing} onClick={onRefresh}>

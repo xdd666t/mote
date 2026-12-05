@@ -10,7 +10,8 @@ import {
   Subtitles,
   Trash2,
 } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceBool, useTraceNumber, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import { formatBytes, type LocalFileRef } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import {
@@ -35,6 +36,9 @@ import {
 
 type StudioMode = "trim" | "transcode" | "subtitle";
 
+const normalizeStudioMode = (raw: string): StudioMode =>
+  raw === "transcode" || raw === "subtitle" ? raw : "trim";
+
 export const FFmpegStudioTab: React.FC<{
   readonly avail: MediaAvailability;
   readonly files: readonly LocalFileRef[];
@@ -48,28 +52,28 @@ export const FFmpegStudioTab: React.FC<{
   const nav = useMoteNavigation();
 
   const activeFile = files[activeIndex] ?? files[0] ?? null;
-  const [mode, setMode] = useState<StudioMode>("trim");
+  const [mode, setMode] = useTraceState<StudioMode>(OperationTraceKeys.mediaFfmpegMode, normalizeStudioMode);
   const [probe, setProbe] = useState<MediaProbe | null>(null);
   const [timeline, setTimeline] = useState<TimelinePreview | null>(null);
   const [loadingTimeline, setLoadingTimeline] = useState(false);
 
   const [startSec, setStartSec] = useState(0);
   const [endSec, setEndSec] = useState(15);
-  const [accurateTrim, setAccurateTrim] = useState(false);
+  const [accurateTrim, setAccurateTrim] = useTraceBool(OperationTraceKeys.mediaFfmpegAccurateTrim);
 
-  const [preset, setPreset] = useState("mp4_h264");
-  const [encoder, setEncoder] = useState("auto");
-  const [crf, setCrf] = useState(23);
+  const [preset, setPreset] = useTraceString(OperationTraceKeys.mediaFfmpegPreset);
+  const [encoder, setEncoder] = useTraceString(OperationTraceKeys.mediaFfmpegEncoder);
+  const [crf, setCrf] = useTraceNumber(OperationTraceKeys.mediaFfmpegCrf, 0, 51);
   const [targetSizeMB, setTargetSizeMB] = useState(0);
-  const [scaleHeight, setScaleHeight] = useState(0);
-  const [fps, setFps] = useState(0);
-  const [speed, setSpeed] = useState(1);
-  const [rotate, setRotate] = useState(0);
-  const [loudnorm, setLoudnorm] = useState(false);
-  const [muteAudio, setMuteAudio] = useState(false);
+  const [scaleHeight, setScaleHeight] = useTraceNumber(OperationTraceKeys.mediaFfmpegScaleHeight, 0);
+  const [fps, setFps] = useTraceNumber(OperationTraceKeys.mediaFfmpegFps, 0);
+  const [speed, setSpeed] = useTraceNumber(OperationTraceKeys.mediaFfmpegSpeed, 0.25, 8);
+  const [rotate, setRotate] = useTraceNumber(OperationTraceKeys.mediaFfmpegRotate, 0, 270);
+  const [loudnorm, setLoudnorm] = useTraceBool(OperationTraceKeys.mediaFfmpegLoudnorm);
+  const [muteAudio, setMuteAudio] = useTraceBool(OperationTraceKeys.mediaFfmpegMuteAudio);
 
   const [subPath, setSubPath] = useState("");
-  const [hardBurn, setHardBurn] = useState(true);
+  const [hardBurn, setHardBurn] = useTraceBool(OperationTraceKeys.mediaFfmpegHardBurn);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {

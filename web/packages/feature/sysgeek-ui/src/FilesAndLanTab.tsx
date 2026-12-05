@@ -12,7 +12,8 @@ import {
   Unlock,
   Wand2,
 } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceBool, useTraceNumber, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import { formatBytes } from "@mote/core-foundation";
 import {
   MoteBadge,
@@ -52,13 +53,19 @@ interface DedupResult {
   elapsedMs: number;
 }
 
+const normalizeFileSubTab = (raw: string): FileSubTab =>
+  raw === "age" || raw === "rename" || raw === "dedup" ? raw : "lan";
+
+const normalizeCaseMode = (raw: string): "keep" | "lower" | "upper" =>
+  raw === "lower" || raw === "upper" ? raw : "keep";
+
 export const FilesAndLanTab: React.FC = () => {
   const env = useAppEnvironment();
-  const [sub, setSub] = useState<FileSubTab>("lan");
+  const [sub, setSub] = useTraceState<FileSubTab>(OperationTraceKeys.sysgeekFilesSubtab, normalizeFileSubTab);
 
-  const [lanDir, setLanDir] = useState("");
-  const [lanPort, setLanPort] = useState(18330);
-  const [lanAllowUp, setLanAllowUp] = useState(true);
+  const [lanDir, setLanDir] = useTraceString(OperationTraceKeys.sysgeekLanDir);
+  const [lanPort, setLanPort] = useTraceNumber(OperationTraceKeys.sysgeekLanPort, 1024, 65535);
+  const [lanAllowUp, setLanAllowUp] = useTraceBool(OperationTraceKeys.sysgeekLanAllowUp);
   const [lanStatus, setLanStatus] = useState<LANStatus | null>(null);
   const [lanSharedText, setLanSharedText] = useState("");
   const [lanQR, setLanQR] = useState("");
@@ -68,19 +75,22 @@ export const FilesAndLanTab: React.FC = () => {
   const [agePass, setAgePass] = useState("");
   const [ageResult, setAgeResult] = useState("");
 
-  const [renDir, setRenDir] = useState("");
+  const [renDir, setRenDir] = useTraceString(OperationTraceKeys.sysgeekRenameDir);
   const [findPattern, setFindPattern] = useState("");
   const [replaceWith, setReplaceWith] = useState("");
-  const [useRegex, setUseRegex] = useState(false);
+  const [useRegex, setUseRegex] = useTraceBool(OperationTraceKeys.sysgeekRenameRegex);
   const [prefix, setPrefix] = useState("");
   const [suffix, setSuffix] = useState("");
-  const [addSequence, setAddSequence] = useState(false);
-  const [caseMode, setCaseMode] = useState<"keep" | "lower" | "upper">("keep");
+  const [addSequence, setAddSequence] = useTraceBool(OperationTraceKeys.sysgeekRenameSeq);
+  const [caseMode, setCaseMode] = useTraceState<"keep" | "lower" | "upper">(
+    OperationTraceKeys.sysgeekRenameCase,
+    normalizeCaseMode,
+  );
   const [replaceExt, setReplaceExt] = useState("");
   const [renItems, setRenItems] = useState<RenameItem[]>([]);
 
-  const [dedupDir, setDedupDir] = useState("");
-  const [dedupMinKB, setDedupMinKB] = useState(4);
+  const [dedupDir, setDedupDir] = useTraceString(OperationTraceKeys.sysgeekDedupDir);
+  const [dedupMinKB, setDedupMinKB] = useTraceNumber(OperationTraceKeys.sysgeekDedupMinKb, 0);
   const [dedupRes, setDedupRes] = useState<DedupResult | null>(null);
 
   useEffect(() => {

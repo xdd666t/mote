@@ -5,7 +5,8 @@ import * as TOML from "smol-toml";
 import { XMLBuilder, XMLParser } from "fast-xml-parser";
 import Papa from "papaparse";
 import { format as formatSql } from "sql-formatter";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import {
   MoteButton,
   MoteSegmentedTabs,
@@ -55,15 +56,29 @@ function stringifyData(val: unknown, fmt: DataFmt): string {
 const langForFmt = (f: DataFmt): CodeLang =>
   f === "json" ? "json" : f === "yaml" ? "yaml" : f === "xml" ? "xml" : "plain";
 
+const normalizeConvertMode = (raw: string): "convert" | "sql" => (raw === "sql" ? "sql" : "convert");
+
+const normalizeDataFmt = (raw: string): DataFmt =>
+  raw === "yaml" || raw === "toml" || raw === "xml" || raw === "csv" ? raw : "json";
+
+const normalizeSqlDialect = (raw: string): "sql" | "mysql" | "postgresql" | "sqlite" =>
+  raw === "sql" || raw === "mysql" || raw === "sqlite" ? raw : "postgresql";
+
 export const FormatConvertStudio: React.FC = () => {
   const env = useAppEnvironment();
-  const [mode, setMode] = useState<"convert" | "sql">("convert");
-  const [srcFmt, setSrcFmt] = useState<DataFmt>("json");
-  const [dstFmt, setDstFmt] = useState<DataFmt>("yaml");
+  const [mode, setMode] = useTraceState<"convert" | "sql">(
+    OperationTraceKeys.sysgeekDevConvertMode,
+    normalizeConvertMode,
+  );
+  const [srcFmt, setSrcFmt] = useTraceState<DataFmt>(OperationTraceKeys.sysgeekDevConvertSrc, normalizeDataFmt);
+  const [dstFmt, setDstFmt] = useTraceState<DataFmt>(OperationTraceKeys.sysgeekDevConvertDst, normalizeDataFmt);
   const [srcText, setSrcText] = useState(`{\n  "app": "mote",\n  "port": 19090,\n  "features": ["vision", "pdf", "media", "sysgeek"]\n}`);
   const [dstText, setDstText] = useState("");
 
-  const [sqlDialect, setSqlDialect] = useState<"sql" | "mysql" | "postgresql" | "sqlite">("postgresql");
+  const [sqlDialect, setSqlDialect] = useTraceState<"sql" | "mysql" | "postgresql" | "sqlite">(
+    OperationTraceKeys.sysgeekDevSqlDialect,
+    normalizeSqlDialect,
+  );
   const [sqlInput, setSqlInput] = useState("select u.id, u.name, count(o.id) as order_cnt from users u left join orders o on u.id = o.user_id where u.active = 1 group by u.id, u.name order by order_cnt desc limit 20;");
   const [sqlOutput, setSqlOutput] = useState("");
 

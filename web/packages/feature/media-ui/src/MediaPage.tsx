@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Cpu, Download, Film, Layers, Mic } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import type { LocalFileRef } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import type { JobRecord } from "@mote/domain";
@@ -12,6 +13,9 @@ import { SherpaStudioTab } from "./SherpaStudioTab";
 import { YtdlpStudioTab } from "./YtdlpStudioTab";
 
 type MediaTab = "ffmpeg" | "concat_gif" | "ytdlp" | "sherpa";
+
+const normalizeMediaTab = (raw: string): MediaTab =>
+  raw === "concat_gif" || raw === "ytdlp" || raw === "sherpa" ? raw : "ffmpeg";
 
 const DEFAULT_AVAIL: MediaAvailability = {
   ffmpegReady: false,
@@ -32,7 +36,7 @@ export const MediaPage: React.FC = () => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
 
-  const [tab, setTab] = useState<MediaTab>("ffmpeg");
+  const [tab, setTab] = useTraceState<MediaTab>(OperationTraceKeys.mediaActiveTab, normalizeMediaTab);
   const [avail, setAvail] = useState<MediaAvailability>(DEFAULT_AVAIL);
   const [files, setFiles] = useState<LocalFileRef[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Activity, Check, Cpu, Download, FolderOpen, Globe, ListVideo } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceBool, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import { formatBytes } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import {
@@ -16,6 +17,15 @@ import {
 } from "@mote/core-design-system";
 import { formatMediaDuration, type MediaAvailability, type YTDLPProbe } from "./mediaTypes";
 
+type YtdlpMode = "1080p" | "best_video" | "720p" | "audio_mp3" | "audio_flac" | "custom_format";
+
+const normalizeYtdlpMode = (raw: string): YtdlpMode =>
+  raw === "best_video" || raw === "720p" || raw === "audio_mp3" || raw === "audio_flac" || raw === "custom_format"
+    ? raw
+    : "1080p";
+
+const normalizeFormatFilter = (raw: string): "video" | "audio" => (raw === "audio" ? "audio" : "video");
+
 export const YtdlpStudioTab: React.FC<{
   readonly avail: MediaAvailability;
   readonly initialUrl?: string;
@@ -24,17 +34,20 @@ export const YtdlpStudioTab: React.FC<{
   const nav = useMoteNavigation();
 
   const [url, setUrl] = useState(initialUrl ?? "");
-  const [cookiesBrowser, setCookiesBrowser] = useState("");
-  const [proxyUrl, setProxyUrl] = useState("");
-  const [outputDir, setOutputDir] = useState("");
-  const [mode, setMode] = useState<"1080p" | "best_video" | "720p" | "audio_mp3" | "audio_flac" | "custom_format">("1080p");
+  const [cookiesBrowser, setCookiesBrowser] = useTraceString(OperationTraceKeys.mediaYtdlpCookies);
+  const [proxyUrl, setProxyUrl] = useTraceString(OperationTraceKeys.mediaYtdlpProxy);
+  const [outputDir, setOutputDir] = useTraceString(OperationTraceKeys.mediaYtdlpOutputDir);
+  const [mode, setMode] = useTraceState<YtdlpMode>(OperationTraceKeys.mediaYtdlpMode, normalizeYtdlpMode);
   const [selectedFormatId, setSelectedFormatId] = useState("");
-  const [subtitles, setSubtitles] = useState(false);
-  const [embedThumb, setEmbedThumb] = useState(true);
+  const [subtitles, setSubtitles] = useTraceBool(OperationTraceKeys.mediaYtdlpSubtitles);
+  const [embedThumb, setEmbedThumb] = useTraceBool(OperationTraceKeys.mediaYtdlpEmbedThumb);
 
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<YTDLPProbe | null>(null);
-  const [formatFilter, setFormatFilter] = useState<"video" | "audio">("video");
+  const [formatFilter, setFormatFilter] = useTraceState<"video" | "audio">(
+    OperationTraceKeys.mediaYtdlpFormatFilter,
+    normalizeFormatFilter,
+  );
   const [selectedEntries, setSelectedEntries] = useState<Set<number>>(() => new Set());
   const [submitting, setSubmitting] = useState(false);
 

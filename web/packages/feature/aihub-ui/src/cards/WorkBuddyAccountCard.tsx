@@ -5,7 +5,6 @@ import {
   Check,
   Clock,
   Coins,
-  Copy,
   Edit3,
   Info,
   Loader2,
@@ -16,14 +15,13 @@ import {
 import type { WorkBuddyAccountRecord } from "@mote/domain";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
-  PlatformLogoIcon,
-  PlatformMetaMap,
   formatCredits,
   formatRemainingDuration,
   maskIdentity,
   planBadgeTone,
   quotaTone,
 } from "../platformMeta";
+import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
 
 export interface WorkBuddyAccountCardProps {
@@ -69,59 +67,32 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
   onEdit,
   onDelete,
 }) => {
-  const brand = PlatformMetaMap.workbuddy;
   const q = account.quota;
   const chk = account.checkin;
   const displayTitle = maskIdentity(account.nickname || account.email || account.uid, privacyMode);
   const groups = q?.groups ?? [];
   const hasExpiring24h = (q?.expiring24h ?? 0) > 0;
+  const subtitle = ["WorkBuddy 国内版", account.enterpriseName, account.notes].filter(Boolean).join(" · ");
 
   return (
     <SortableCardShell id={account.id} sortable={sortable} isActive={isActive} selected={selected} testId={`wb-card-${account.id}`}>
-      {/* 头部 */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <input
-            type="checkbox"
-            checked={selected}
-            aria-label={`选择 ${displayTitle}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onChange={onToggleSelect}
-            className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--mote-accent)]"
-          />
-          <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
-            style={{ backgroundColor: brand.softBg, color: brand.accent }}
-          >
-            <PlatformLogoIcon platform="workbuddy" size={16} />
-          </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1">
-              <span className="truncate text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-                {displayTitle}
-              </span>
-              <button
-                type="button"
-                title="复制账号标识"
-                aria-label="复制账号标识"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={onCopyIdentity}
-                className="shrink-0 rounded p-0.5 opacity-60 cursor-pointer hover:opacity-100"
-                style={{ color: "var(--mote-text-tertiary)" }}
-              >
-                <Copy size={11} />
-              </button>
-            </div>
-            <div className="mt-0.5 truncate text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              {["WorkBuddy 国内版", account.enterpriseName, account.notes].filter(Boolean).join(" · ")}
-            </div>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <MoteBadge tone={planBadgeTone(q?.planBadge)}>{q?.planLabel || "待刷新"}</MoteBadge>
-          {isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
-        </div>
-      </div>
+      <AccountCardHeader
+        platform="workbuddy"
+        title={displayTitle}
+        subtitle={subtitle}
+        copyLabel="复制账号标识"
+        selected={selected}
+        groupName={groupName}
+        tags={account.tags}
+        onToggleSelect={onToggleSelect}
+        onCopyIdentity={onCopyIdentity}
+        badges={
+          <>
+            <MoteBadge tone={planBadgeTone(q?.planBadge)}>{q?.planLabel || "待刷新"}</MoteBadge>
+            {isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
+          </>
+        }
+      />
 
       {/* 总积分主视觉 + 24h 临期预警 */}
       <div
@@ -218,29 +189,6 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
               重新登录
             </button>
           )}
-        </div>
-      )}
-
-      {/* 分组与标签 */}
-      {(groupName || (account.tags && account.tags.length > 0)) && (
-        <div className="flex flex-wrap gap-1">
-          {groupName && (
-            <span
-              className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
-              style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
-            >
-              {groupName}
-            </span>
-          )}
-          {(account.tags ?? []).map((t) => (
-            <span
-              key={t}
-              className="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
-            >
-              #{t}
-            </span>
-          ))}
         </div>
       )}
 

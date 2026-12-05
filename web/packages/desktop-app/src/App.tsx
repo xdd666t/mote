@@ -81,6 +81,7 @@ export const App: React.FC = () => {
       detachForeground();
       promptSession.dispose();
       registerUpdaterPromptPresenter(null);
+      env.traceManager.dispose?.();
       env.backend.close();
     };
   }, [env]);

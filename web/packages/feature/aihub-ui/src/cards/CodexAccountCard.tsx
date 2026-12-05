@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Check,
   Clock,
-  Copy,
   Edit3,
   Info,
   KeyRound,
@@ -15,13 +14,12 @@ import {
 import type { CodexAccountRecord } from "@mote/domain";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
-  PlatformLogoIcon,
-  PlatformMetaMap,
   formatRemainingDuration,
   maskIdentity,
   planBadgeTone,
   quotaTone,
 } from "../platformMeta";
+import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
 
 const CodexWindowTile: React.FC<{
@@ -107,61 +105,34 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
   onEdit,
   onDelete,
 }) => {
-  const brand = PlatformMetaMap.codex;
   const isApiKey = account.authMode === "apikey";
   const primaryTitle = maskIdentity(account.displayName || account.email, privacyMode);
   const planLabel = (account.planType || (isApiKey ? "API KEY" : "CHATGPT")).toUpperCase();
   const q = account.quota;
   const expiryShort = account.subscriptionActiveUntil ? account.subscriptionActiveUntil.slice(0, 10) : "";
+  const subtitle = [account.accountName || "Codex", isApiKey ? "API Key" : "ChatGPT OAuth", expiryShort ? `到期 ${expiryShort}` : "", account.notes]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <SortableCardShell id={account.id} sortable={sortable} isActive={isActive} selected={selected} testId={`codex-card-${account.id}`}>
-      {/* 头部 */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <input
-            type="checkbox"
-            checked={selected}
-            aria-label={`选择 ${primaryTitle}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onChange={onToggleSelect}
-            className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--mote-accent)]"
-          />
-          <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
-            style={{ backgroundColor: brand.softBg, color: brand.accent }}
-          >
-            <PlatformLogoIcon platform="codex" size={16} />
-          </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1">
-              <span className="truncate text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-                {primaryTitle}
-              </span>
-              <button
-                type="button"
-                title="复制账号"
-                aria-label="复制账号"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={onCopyIdentity}
-                className="shrink-0 rounded p-0.5 opacity-60 cursor-pointer hover:opacity-100"
-                style={{ color: "var(--mote-text-tertiary)" }}
-              >
-                <Copy size={11} />
-              </button>
-            </div>
-            <div className="mt-0.5 truncate text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              {[account.accountName || "Codex", isApiKey ? "API Key" : "ChatGPT OAuth", expiryShort ? `到期 ${expiryShort}` : "", account.notes]
-                .filter(Boolean)
-                .join(" · ")}
-            </div>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <MoteBadge tone={planBadgeTone(planLabel)}>{planLabel}</MoteBadge>
-          {isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
-        </div>
-      </div>
+      <AccountCardHeader
+        platform="codex"
+        title={primaryTitle}
+        subtitle={subtitle}
+        copyLabel="复制账号"
+        selected={selected}
+        groupName={groupName}
+        tags={account.tags}
+        onToggleSelect={onToggleSelect}
+        onCopyIdentity={onCopyIdentity}
+        badges={
+          <>
+            <MoteBadge tone={planBadgeTone(planLabel)}>{planLabel}</MoteBadge>
+            {isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
+          </>
+        }
+      />
 
       {/* 主体 */}
       {isApiKey ? (
@@ -249,29 +220,6 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
               重新授权
             </button>
           )}
-        </div>
-      )}
-
-      {/* 分组与标签 */}
-      {(groupName || (account.tags && account.tags.length > 0)) && (
-        <div className="flex flex-wrap gap-1">
-          {groupName && (
-            <span
-              className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
-              style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
-            >
-              {groupName}
-            </span>
-          )}
-          {(account.tags ?? []).map((t) => (
-            <span
-              key={t}
-              className="rounded-md px-1.5 py-0.5 text-[10px] font-medium"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
-            >
-              #{t}
-            </span>
-          ))}
         </div>
       )}
 

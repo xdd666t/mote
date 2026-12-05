@@ -3,7 +3,8 @@ import { Braces, Copy, Sparkles, Wand2 } from "lucide-react";
 import { jsonrepair } from "jsonrepair";
 import { jsonpath } from "json-p3";
 import jmespath from "jmespath";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import { MoteBadge, MoteButton, MoteInput, MoteSelect, showMoteToast } from "@mote/core-design-system";
 import { CodeMirrorEditor } from "./CodeMirrorEditor";
 
@@ -71,6 +72,9 @@ function generateGoStruct(obj: unknown, rootName = "RootObject"): string {
   return defs.reverse().join("\n\n") || `type ${rootName} any`;
 }
 
+const normalizeJsonQueryMode = (raw: string): "jsonpath" | "jmespath" | "ts" | "go" =>
+  raw === "jmespath" || raw === "ts" || raw === "go" ? raw : "jsonpath";
+
 export const JsonStudioPro: React.FC<{ readonly initialText?: string }> = ({ initialText }) => {
   const env = useAppEnvironment();
   const [source, setSource] = useState(
@@ -84,8 +88,11 @@ export const JsonStudioPro: React.FC<{ readonly initialText?: string }> = ({ ini
   ]
 }`,
   );
-  const [queryMode, setQueryMode] = useState<"jsonpath" | "jmespath" | "ts" | "go">("jsonpath");
-  const [queryExpr, setQueryExpr] = useState("$.engines[*].id");
+  const [queryMode, setQueryMode] = useTraceState<"jsonpath" | "jmespath" | "ts" | "go">(
+    OperationTraceKeys.sysgeekDevJsonMode,
+    normalizeJsonQueryMode,
+  );
+  const [queryExpr, setQueryExpr] = useTraceString(OperationTraceKeys.sysgeekDevJsonExpr);
 
   const parsed = useMemo(() => {
     try {

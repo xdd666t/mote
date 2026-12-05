@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Archive, Cpu, FolderOpen, Lock, PackageOpen, PackagePlus } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceNumber, useTraceState } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import { formatBytes } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import {
@@ -20,6 +21,9 @@ interface ArchiveEntry {
   encrypted: boolean;
 }
 
+const normalizeArchiveFmt = (raw: string): "7z" | "zip" | "tar" =>
+  raw === "zip" || raw === "tar" ? raw : "7z";
+
 export const ArchiveStudio: React.FC<{ readonly sevenZipReady: boolean; readonly initialPath?: string }> = ({
   sevenZipReady,
   initialPath,
@@ -34,9 +38,12 @@ export const ArchiveStudio: React.FC<{ readonly sevenZipReady: boolean; readonly
   const [totalSize, setTotalSize] = useState(0);
 
   const [createInputs, setCreateInputs] = useState<string[]>([]);
-  const [createFmt, setCreateFmt] = useState<"7z" | "zip" | "tar">("7z");
+  const [createFmt, setCreateFmt] = useTraceState<"7z" | "zip" | "tar">(
+    OperationTraceKeys.sysgeekArchiveFmt,
+    normalizeArchiveFmt,
+  );
   const [createPassword, setCreatePassword] = useState("");
-  const [createLevel, setCreateLevel] = useState(5);
+  const [createLevel, setCreateLevel] = useTraceNumber(OperationTraceKeys.sysgeekArchiveLevel, 0, 9);
   const [lastOutput, setLastOutput] = useState("");
   const [busy, setBusy] = useState(false);
 

@@ -92,6 +92,20 @@ export function useDocWorkspaceController() {
     return isValidToolId(saved) ? saved : "pdf-pages";
   });
   const [lruSlots, setLruSlots] = useState<ToolId[]>(() => [activeToolId]);
+
+  useEffect(() => {
+    if (typeof env.traceManager.subscribe !== "function") return;
+    return env.traceManager.subscribe(() => {
+      const saved = env.traceManager.get(OperationTraceKeys.docActiveTool);
+      if (isValidToolId(saved)) {
+        setActiveToolId((prev) => {
+          if (prev === saved) return prev;
+          setLruSlots((slots) => pushLruKeepAliveSlot(slots, saved));
+          return saved;
+        });
+      }
+    });
+  }, [env]);
   const [pinnedToolIds, setPinnedToolIds] = useState<ToolId[]>(readStoredPinnedTools);
   const [toolPrefs, setToolPrefs] = useState<ToolPreferencesMap>(readStoredToolPrefs);
   const [toolInputs, setToolInputs] = useState<Partial<Record<ToolId, OfficeFileItem[]>>>({});

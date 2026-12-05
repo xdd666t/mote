@@ -7,7 +7,8 @@ import { nanoid } from "nanoid";
 import * as OTPAuth from "otpauth";
 import { ZxcvbnFactory } from "@zxcvbn-ts/core";
 import * as zxcvbnCommon from "@zxcvbn-ts/language-common";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import {
   MoteBadge,
   MoteButton,
@@ -43,9 +44,17 @@ async function hmacSha256Hex(secret: string, input: string): Promise<string> {
     .join("");
 }
 
+const normalizeCryptoSub = (raw: string): "hash" | "sm" | "identity" =>
+  raw === "sm" || raw === "identity" ? raw : "hash";
+
+const normalizeSmAlgo = (raw: string): "sm4" | "sm2" => (raw === "sm2" ? "sm2" : "sm4");
+
 export const CryptoIdentityStudio: React.FC = () => {
   const env = useAppEnvironment();
-  const [sub, setSub] = useState<"hash" | "sm" | "identity">("hash");
+  const [sub, setSub] = useTraceState<"hash" | "sm" | "identity">(
+    OperationTraceKeys.sysgeekDevCryptoSub,
+    normalizeCryptoSub,
+  );
 
   // Hash & HMAC & AES
   const [plain, setPlain] = useState("hello mote zero-trust");
@@ -53,7 +62,7 @@ export const CryptoIdentityStudio: React.FC = () => {
   const [hashes, setHashes] = useState({ sha256: "", sha512: "", hmac: "", sm3: "" });
 
   // 国密 SM2/SM4
-  const [smAlgo, setSmAlgo] = useState<"sm4" | "sm2">("sm4");
+  const [smAlgo, setSmAlgo] = useTraceState<"sm4" | "sm2">(OperationTraceKeys.sysgeekDevSmAlgo, normalizeSmAlgo);
   const [sm4Key, setSm4Key] = useState("0123456789abcdeffedcba9876543210"); // 32 hex chars = 128-bit
   const [smInput, setSmInput] = useState("国密 SM4/SM2 本地离线加解密测试");
   const [smOutput, setSmOutput] = useState("");

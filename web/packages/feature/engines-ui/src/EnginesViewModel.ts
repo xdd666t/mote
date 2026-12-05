@@ -10,19 +10,29 @@ export class EnginesViewModel {
   public readonly state = new EnginesState();
   private readonly env: AppEnvironment;
   private readonly unsub: () => void;
+  private readonly unsubTrace: () => void;
 
   public constructor(env: AppEnvironment) {
     this.env = env;
-    const saved = env.traceManager.get(OperationTraceKeys.enginesActiveCategory) as EngineCategory;
-    if (VALID_CATEGORIES.has(saved)) {
-      this.state.setActiveCategory(saved);
-    }
+    this.hydrateFromTrace();
+    this.unsubTrace =
+      typeof env.traceManager.subscribe === "function"
+        ? env.traceManager.subscribe(() => this.hydrateFromTrace())
+        : () => {};
     this.unsub = env.backend.subscribe("engines.updated", (payload) => {
       if (payload && typeof payload === "object") {
         this.state.setSnapshot(payload as unknown as EngineHubSnapshot);
       }
     });
     void this.loadSnapshot();
+  }
+
+  private hydrateFromTrace(): void {
+    const saved = this.env.traceManager.get(OperationTraceKeys.enginesActiveCategory) as EngineCategory;
+    if (VALID_CATEGORIES.has(saved)) {
+      this.state.setActiveCategory(saved);
+    }
+    this.state.setSearchKeyword(this.env.traceManager.get(OperationTraceKeys.enginesSearchKeyword));
   }
 
   public async loadSnapshot(): Promise<void> {
@@ -37,6 +47,11 @@ export class EnginesViewModel {
   public selectCategory(cat: EngineCategory): void {
     this.state.setActiveCategory(cat);
     this.env.traceManager.set(OperationTraceKeys.enginesActiveCategory, cat);
+  }
+
+  public setSearchKeyword(kw: string): void {
+    this.state.setSearchKeyword(kw);
+    this.env.traceManager.set(OperationTraceKeys.enginesSearchKeyword, kw);
   }
 
   public async rescan(): Promise<void> {
@@ -140,6 +155,7 @@ export class EnginesViewModel {
   }
 
   public dispose(): void {
+    this.unsubTrace();
     this.unsub();
   }
 }

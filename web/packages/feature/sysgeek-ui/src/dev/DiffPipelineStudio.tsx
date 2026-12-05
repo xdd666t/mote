@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, GitCompare, Plus, Trash2, Workflow } from "lucide-react";
 import { MergeView } from "@codemirror/merge";
 import { EditorView, lineNumbers } from "@codemirror/view";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import { MoteButton, MoteSegmentedTabs, MoteSelect, showMoteToast } from "@mote/core-design-system";
 
 type PipeOp =
@@ -68,9 +69,14 @@ function runPipeOp(val: string, op: PipeOp): string {
   }
 }
 
+const normalizeDiffSub = (raw: string): "diff" | "pipeline" => (raw === "pipeline" ? "pipeline" : "diff");
+
 export const DiffPipelineStudio: React.FC = () => {
   const env = useAppEnvironment();
-  const [sub, setSub] = useState<"diff" | "pipeline">("diff");
+  const [sub, setSub] = useTraceState<"diff" | "pipeline">(
+    OperationTraceKeys.sysgeekDevDiffSub,
+    normalizeDiffSub,
+  );
   const mergeHostRef = useRef<HTMLDivElement | null>(null);
 
   const [pipeInput, setPipeInput] = useState('{"token":"mote_2026","lang":"中文"}');

@@ -107,7 +107,7 @@ export const EnginesPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <MoteSearchInput
             value={state.searchKeyword}
-            onChange={(v) => state.setSearchKeyword(v)}
+            onChange={(v) => vm.setSearchKeyword(v)}
             placeholder="搜索引擎..."
             ariaLabel="筛选开源引擎"
             className="w-[180px]"
