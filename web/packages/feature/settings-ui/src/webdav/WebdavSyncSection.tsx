@@ -6,7 +6,7 @@ import { MoteBadge, MoteButton, MoteCard, MoteSwitch } from "@mote/core-design-s
 import { useWebdavController } from "./useWebdavController";
 import { WebdavBackupList } from "./WebdavBackupList";
 import { WebdavConfigForm } from "./WebdavConfigForm";
-import { WebdavRestoreConfirmCard } from "./WebdavRestoreConfirmCard";
+import { WebdavRestoreConfirmDialog } from "./WebdavRestoreConfirmDialog";
 
 export interface WebdavSyncSectionProps {
   readonly onRestored?: () => Promise<void> | void;
@@ -127,24 +127,24 @@ export const WebdavSyncSection: React.FC<WebdavSyncSectionProps> = ({ onRestored
             onPreviewLatest={() => void ctrl.handlePreviewLatest()}
           />
 
-          {ctrl.restorePreview && (
-            <WebdavRestoreConfirmCard
-              preview={ctrl.restorePreview}
-              restoreMode={ctrl.restoreMode}
-              customDecryptPwd={ctrl.customDecryptPwd}
-              useCustomDecryptPwd={ctrl.useCustomDecryptPwd}
-              previewBusy={ctrl.previewBusy}
-              applyBusy={ctrl.applyBusy}
-              onChangeMode={ctrl.setRestoreMode}
-              onChangeDecryptPwd={ctrl.setCustomDecryptPwd}
-              onToggleCustomDecryptPwd={() => ctrl.setUseCustomDecryptPwd((v) => !v)}
-              onDecryptPreview={() =>
-                void ctrl.handlePreviewRestore(ctrl.restorePreview!.fileName, ctrl.customDecryptPwd)
+          <WebdavRestoreConfirmDialog
+            preview={ctrl.restorePreview}
+            restoreMode={ctrl.restoreMode}
+            customDecryptPwd={ctrl.customDecryptPwd}
+            useCustomDecryptPwd={ctrl.useCustomDecryptPwd}
+            previewBusy={ctrl.previewBusy}
+            applyBusy={ctrl.applyBusy}
+            onChangeMode={ctrl.setRestoreMode}
+            onChangeDecryptPwd={ctrl.setCustomDecryptPwd}
+            onToggleCustomDecryptPwd={() => ctrl.setUseCustomDecryptPwd((v) => !v)}
+            onDecryptPreview={() => {
+              if (ctrl.restorePreview) {
+                void ctrl.handlePreviewRestore(ctrl.restorePreview.fileName, ctrl.customDecryptPwd);
               }
-              onCancel={() => ctrl.setRestorePreview(null)}
-              onConfirm={() => void ctrl.handleApplyRestore()}
-            />
-          )}
+            }}
+            onCancel={() => ctrl.setRestorePreview(null)}
+            onConfirm={() => void ctrl.handleApplyRestore()}
+          />
 
           <WebdavBackupList
             open={ctrl.showBackups}

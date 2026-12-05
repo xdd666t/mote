@@ -85,6 +85,7 @@ type ServerConfig struct {
 	RequireToken bool
 	StaticFS     fs.FS
 	OnWake       func() error
+	OnWakeAction func(contract.WakeAction) error
 }
 
 // Server 提供本地回环 JSON-RPC、SSE 事件推送、受控本地文件 Range 流代理与安全静态前端托管。
@@ -378,7 +379,16 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	if s.cfg.OnWake != nil {
+	var act contract.WakeAction
+	if r.Body != nil {
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 16*1024))
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			_ = json.Unmarshal(raw, &act)
+		}
+	}
+	if strings.TrimSpace(act.Action) != "" && s.cfg.OnWakeAction != nil {
+		_ = s.cfg.OnWakeAction(act)
+	} else if s.cfg.OnWake != nil {
 		_ = s.cfg.OnWake()
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -480,13 +490,28 @@ func (s *Server) handleSSE(w http.ResponseWriter, r *http.Request) {
 
 // TryWakeInstance 检测已有常驻后台实例并发送安全唤醒信号。
 func TryWakeInstance(dataDir string) bool {
+	return TryWakeWithAction(dataDir, contract.WakeAction{})
+}
+
+// TryWakeWithAction 向已运行后台实例发送带动作参数的本地安全唤醒信号（如资源管理器右键解锁目标路径）。
+func TryWakeWithAction(dataDir string, act contract.WakeAction) bool {
 	meta, ok := readEndpointMeta(dataDir)
 	if !ok {
 		return false
 	}
-	req, err := http.NewRequest(http.MethodPost, meta.BaseURL+"/api/wake", nil)
+	var body io.Reader
+	if strings.TrimSpace(act.Action) != "" {
+		raw, err := json.Marshal(act)
+		if err == nil {
+			body = strings.NewReader(string(raw))
+		}
+	}
+	req, err := http.NewRequest(http.MethodPost, meta.BaseURL+"/api/wake", body)
 	if err != nil {
 		return false
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("X-Mote-Token", meta.Token)
 	resp, err := (&http.Client{Timeout: 1200 * time.Millisecond}).Do(req)

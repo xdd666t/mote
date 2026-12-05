@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,25 +20,74 @@ import (
 )
 
 const (
-	webdavManifestFormat   = "mote-webdav-sync-v1"
-	webdavBundleFormat     = "mote-sync-bundle-v1"
-	webdavEnvelopeFormat   = "mote-encrypted-backup-v1"
-	manifestEntryName      = "manifest.json"
-	encryptedPayloadEntry  = "payload.mote.enc.json"
-	maxArchiveEntries      = 32
-	maxArchiveEntryBytes   = 32 * 1024 * 1024
-	maxArchiveTotalBytes   = 64 * 1024 * 1024
+	webdavManifestFormat  = "mote-webdav-sync-v1"
+	webdavBundleFormat    = "mote-sync-bundle-v1"
+	webdavEnvelopeFormat  = "mote-encrypted-backup-v1"
+	manifestEntryName     = "manifest.json"
+	encryptedPayloadEntry = "payload.mote.enc"
+	maxArchiveEntries     = 32
+	maxArchiveEntryBytes  = 32 * 1024 * 1024
+	maxArchiveTotalBytes  = 64 * 1024 * 1024
+
+	// 二进制加密信封帧格式（零 Base64 膨胀）：
+	// Magic(8B="MOTEENC1") | Version(1B=1) | Flags(1B: bit0=gzip) | Iterations(4B BE) | Salt(16B) | Nonce(12B) | Ciphertext(...)
+	binaryEnvelopeMagic      = "MOTEENC1"
+	binaryEnvelopeVersion    = byte(1)
+	binaryEnvelopeFlagGzip   = byte(1 << 0)
+	binaryEnvelopeSaltLen    = 16
+	binaryEnvelopeNonceLen   = 12
+	binaryEnvelopeHeaderSize = 8 + 1 + 1 + 4 + binaryEnvelopeSaltLen + binaryEnvelopeNonceLen
 )
 
 type encryptedEnvelope struct {
-	Format     string `json:"format"`
-	KDF        string `json:"kdf"`
-	Cipher     string `json:"cipher"`
-	Iterations int    `json:"iterations"`
-	Salt       string `json:"salt"`
-	Nonce      string `json:"nonce"`
-	Ciphertext string `json:"ciphertext"`
-	ExportedAt string `json:"exportedAt"`
+	Format      string `json:"format"`
+	KDF         string `json:"kdf"`
+	Cipher      string `json:"cipher"`
+	Compression string `json:"compression,omitempty"`
+	Iterations  int    `json:"iterations"`
+	Salt        string `json:"salt"`
+	Nonce       string `json:"nonce"`
+	Ciphertext  string `json:"ciphertext"`
+	ExportedAt  string `json:"exportedAt"`
+}
+
+func encodeBinaryEnvelope(flags byte, iterations int, salt, nonce, ciphertext []byte) ([]byte, error) {
+	if len(salt) != binaryEnvelopeSaltLen || len(nonce) != binaryEnvelopeNonceLen {
+		return nil, errors.New("加密参数长度异常，无法封装二进制载荷")
+	}
+	if iterations <= 0 {
+		return nil, errors.New("PBKDF2 迭代次数无效")
+	}
+	out := make([]byte, binaryEnvelopeHeaderSize+len(ciphertext))
+	copy(out[0:8], binaryEnvelopeMagic)
+	out[8] = binaryEnvelopeVersion
+	out[9] = flags
+	binary.BigEndian.PutUint32(out[10:14], uint32(iterations))
+	copy(out[14:30], salt)
+	copy(out[30:42], nonce)
+	copy(out[42:], ciphertext)
+	return out, nil
+}
+
+func decodeBinaryEnvelope(raw []byte) (flags byte, iterations int, salt, nonce, ciphertext []byte, err error) {
+	if len(raw) < binaryEnvelopeHeaderSize+16 {
+		return 0, 0, nil, nil, nil, errors.New("加密载荷不完整或已损坏")
+	}
+	if string(raw[0:8]) != binaryEnvelopeMagic {
+		return 0, 0, nil, nil, nil, errors.New("不支持的加密载荷格式（魔数不匹配）")
+	}
+	if raw[8] != binaryEnvelopeVersion {
+		return 0, 0, nil, nil, nil, fmt.Errorf("不支持的加密载荷版本: %d", raw[8])
+	}
+	flags = raw[9]
+	iterations = int(binary.BigEndian.Uint32(raw[10:14]))
+	if iterations <= 0 {
+		return 0, 0, nil, nil, nil, errors.New("加密载荷 KDF 迭代次数非法")
+	}
+	salt = raw[14:30]
+	nonce = raw[30:42]
+	ciphertext = raw[42:]
+	return flags, iterations, salt, nonce, ciphertext, nil
 }
 
 var volatileFingerprintKeys = map[string]struct{}{
@@ -90,7 +141,7 @@ func ComputePortableFingerprint(data PortableData) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// PackEncryptedArchive 将脱敏 Manifest 与 PBKDF2+AES-256-GCM 密文载荷封装为受控 .enc.zip 归档字节。
+// PackEncryptedArchive 先对紧凑 JSON 执行 gzip-9 压缩，再用 PBKDF2+AES-256-GCM 加密为紧凑二进制载荷，封装为受控 .enc.zip 归档。
 func PackEncryptedArchive(bundle SyncBundle, stats ManifestStats, passphrase string) ([]byte, error) {
 	if strings.TrimSpace(passphrase) == "" {
 		return nil, errors.New("未设置同步加密主密码，拒绝上传未加密云端备份")
@@ -101,26 +152,19 @@ func PackEncryptedArchive(bundle SyncBundle, stats ManifestStats, passphrase str
 	if bundle.Version == "" {
 		bundle.Version = foundation.AppVersion()
 	}
-	plainBytes, err := json.MarshalIndent(bundle, "", "  ")
+	plainBytes, err := json.Marshal(bundle)
 	if err != nil {
 		return nil, err
 	}
-	salt, nonce, ct, iters, encErr := persistence.EncryptWithPassphrase(passphrase, plainBytes)
+	compressed, err := persistence.GzipCompress(plainBytes)
+	if err != nil {
+		return nil, fmt.Errorf("压缩同步数据包失败: %w", err)
+	}
+	salt, nonce, ct, iters, encErr := persistence.EncryptBytesWithPassphrase(passphrase, compressed)
 	if encErr != nil {
 		return nil, encErr
 	}
-
-	env := encryptedEnvelope{
-		Format:     webdavEnvelopeFormat,
-		KDF:        "PBKDF2-SHA256",
-		Cipher:     "AES-256-GCM",
-		Iterations: iters,
-		Salt:       salt,
-		Nonce:      nonce,
-		Ciphertext: ct,
-		ExportedAt: bundle.ExportedAt,
-	}
-	envBytes, err := json.MarshalIndent(env, "", "  ")
+	payloadBin, err := encodeBinaryEnvelope(binaryEnvelopeFlagGzip, iters, salt, nonce, ct)
 	if err != nil {
 		return nil, err
 	}
@@ -134,11 +178,12 @@ func PackEncryptedArchive(bundle SyncBundle, stats ManifestStats, passphrase str
 		Encrypted:   true,
 		KDF:         "PBKDF2-SHA256",
 		Cipher:      "AES-256-GCM",
+		Compression: "gzip",
 		Iterations:  iters,
 		Fingerprint: bundle.Fingerprint,
 		Stats:       stats,
 	}
-	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
+	manifestBytes, err := json.Marshal(manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -160,16 +205,17 @@ func PackEncryptedArchive(bundle SyncBundle, stats ManifestStats, passphrase str
 		return nil, err
 	}
 
+	// 二进制密文已是高熵随机字节，采用 Store 避免无意义的二次 Deflate 开销。
 	pw, err := zw.CreateHeader(&zip.FileHeader{
 		Name:     encryptedPayloadEntry,
-		Method:   zip.Deflate,
+		Method:   zip.Store,
 		Modified: time.UnixMilli(bundle.ExportedMs),
 	})
 	if err != nil {
 		_ = zw.Close()
 		return nil, err
 	}
-	if _, err = pw.Write(envBytes); err != nil {
+	if _, err = pw.Write(payloadBin); err != nil {
 		_ = zw.Close()
 		return nil, err
 	}
@@ -247,21 +293,48 @@ func InspectArchive(zipBytes []byte) (Manifest, []byte, error) {
 	return man, envRaw, nil
 }
 
-// DecryptArchivePayload 用主密码解密归档密文载荷并还原 SyncBundle。
-func DecryptArchivePayload(envRaw []byte, passphrase string) (SyncBundle, error) {
+// BuildOfflineEnvelopeJSON 将二进制加密载荷转换为离线单文件 HTML 解密器所需的 JSON 信封。
+func BuildOfflineEnvelopeJSON(payloadRaw []byte, exportedAt string) ([]byte, error) {
+	flags, iters, salt, nonce, ct, err := decodeBinaryEnvelope(payloadRaw)
+	if err != nil {
+		return nil, err
+	}
+	compression := ""
+	if flags&binaryEnvelopeFlagGzip != 0 {
+		compression = "gzip"
+	}
+	env := encryptedEnvelope{
+		Format:      webdavEnvelopeFormat,
+		KDF:         "PBKDF2-SHA256",
+		Cipher:      "AES-256-GCM",
+		Compression: compression,
+		Iterations:  iters,
+		Salt:        base64.StdEncoding.EncodeToString(salt),
+		Nonce:       base64.StdEncoding.EncodeToString(nonce),
+		Ciphertext:  base64.StdEncoding.EncodeToString(ct),
+		ExportedAt:  exportedAt,
+	}
+	return json.Marshal(env)
+}
+
+// DecryptArchivePayload 用主密码解密二进制归档载荷，自动执行 gzip 解压并还原 SyncBundle。
+func DecryptArchivePayload(payloadRaw []byte, passphrase string) (SyncBundle, error) {
 	if strings.TrimSpace(passphrase) == "" {
 		return SyncBundle{}, errors.New("请输入解密主密码")
 	}
-	var env encryptedEnvelope
-	if err := json.Unmarshal(envRaw, &env); err != nil {
-		return SyncBundle{}, fmt.Errorf("解析加密信封失败: %w", err)
+	flags, iters, salt, nonce, ct, err := decodeBinaryEnvelope(payloadRaw)
+	if err != nil {
+		return SyncBundle{}, fmt.Errorf("解析加密载荷失败: %w", err)
 	}
-	if env.Format != webdavEnvelopeFormat {
-		return SyncBundle{}, fmt.Errorf("不支持的加密信封格式: %s", env.Format)
-	}
-	plain, err := persistence.DecryptWithPassphrase(passphrase, env.Salt, env.Nonce, env.Ciphertext, env.Iterations)
+	plain, err := persistence.DecryptBytesWithPassphrase(passphrase, salt, nonce, ct, iters)
 	if err != nil {
 		return SyncBundle{}, errors.New("同步主密码错误或密文已损坏，解密失败")
+	}
+	if flags&binaryEnvelopeFlagGzip != 0 {
+		plain, err = persistence.GzipDecompress(plain, maxArchiveEntryBytes)
+		if err != nil {
+			return SyncBundle{}, fmt.Errorf("解压同步数据包失败: %w", err)
+		}
 	}
 	var bundle SyncBundle
 	if err = json.Unmarshal(plain, &bundle); err != nil {

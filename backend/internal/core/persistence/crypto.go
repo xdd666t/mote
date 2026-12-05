@@ -1,6 +1,8 @@
 package persistence
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/pbkdf2"
@@ -108,55 +110,76 @@ func (v *SecretVault) Open(ciphertext string) (string, error) {
 	return string(plain), nil
 }
 
-// EncryptWithPassphrase 使用 PBKDF2-SHA256 + AES-256-GCM 加密导出快照，返回 salt/nonce/ciphertext 供离线 HTML 解密器使用。
-func EncryptWithPassphrase(passphrase string, plaintext []byte) (saltB64, nonceB64, cipherB64 string, iterations int, err error) {
-	if strings.TrimSpace(passphrase) == "" {
-		return "", "", "", 0, errors.New("加密主密码不能为空")
+// GzipCompress 使用最高压缩率（BestCompression）对字节切片执行 gzip 压缩。
+func GzipCompress(data []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	gw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		return nil, err
 	}
-	salt := make([]byte, vaultSaltLen)
+	if _, err = gw.Write(data); err != nil {
+		_ = gw.Close()
+		return nil, err
+	}
+	if err = gw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// GzipDecompress 执行带上限保护（防 Gzip-Bomb）的 gzip 解压；maxBytes <= 0 时默认上限 64 MB。
+func GzipDecompress(data []byte, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = 64 * 1024 * 1024
+	}
+	gr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = gr.Close() }()
+	out, err := io.ReadAll(io.LimitReader(gr, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(out)) > maxBytes {
+		return nil, errors.New("解压内容超出安全大小上限")
+	}
+	return out, nil
+}
+
+// EncryptBytesWithPassphrase 使用 PBKDF2-SHA256 + AES-256-GCM 加密原始字节，返回原始二进制 salt/nonce/ciphertext（零 Base64 膨胀）。
+func EncryptBytesWithPassphrase(passphrase string, plaintext []byte) (salt, nonce, ciphertext []byte, iterations int, err error) {
+	if strings.TrimSpace(passphrase) == "" {
+		return nil, nil, nil, 0, errors.New("加密主密码不能为空")
+	}
+	salt = make([]byte, vaultSaltLen)
 	if _, err = io.ReadFull(rand.Reader, salt); err != nil {
-		return "", "", "", 0, err
+		return nil, nil, nil, 0, err
 	}
 	derivedKey, err := pbkdf2.Key(sha256.New, passphrase, salt, vaultPBKDF2Iters, vaultKeyLen)
 	if err != nil {
-		return "", "", "", 0, err
+		return nil, nil, nil, 0, err
 	}
 	block, err := aes.NewCipher(derivedKey)
 	if err != nil {
-		return "", "", "", 0, err
+		return nil, nil, nil, 0, err
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return "", "", "", 0, err
+		return nil, nil, nil, 0, err
 	}
-	nonce := make([]byte, gcm.NonceSize())
+	nonce = make([]byte, gcm.NonceSize())
 	if _, err = io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", "", "", 0, err
+		return nil, nil, nil, 0, err
 	}
 	sealed := gcm.Seal(nil, nonce, plaintext, nil)
-	return base64.StdEncoding.EncodeToString(salt),
-		base64.StdEncoding.EncodeToString(nonce),
-		base64.StdEncoding.EncodeToString(sealed),
-		vaultPBKDF2Iters,
-		nil
+	return salt, nonce, sealed, vaultPBKDF2Iters, nil
 }
 
-// DecryptWithPassphrase 使用 PBKDF2-SHA256 + AES-256-GCM 解密快照。
-func DecryptWithPassphrase(passphrase, saltB64, nonceB64, cipherB64 string, iterations int) ([]byte, error) {
+// DecryptBytesWithPassphrase 使用 PBKDF2-SHA256 + AES-256-GCM 解密原始二进制密文。
+func DecryptBytesWithPassphrase(passphrase string, salt, nonce, ciphertext []byte, iterations int) ([]byte, error) {
 	if iterations <= 0 {
 		iterations = vaultPBKDF2Iters
-	}
-	salt, err := base64.StdEncoding.DecodeString(saltB64)
-	if err != nil {
-		return nil, err
-	}
-	nonce, err := base64.StdEncoding.DecodeString(nonceB64)
-	if err != nil {
-		return nil, err
-	}
-	ciphertext, err := base64.StdEncoding.DecodeString(cipherB64)
-	if err != nil {
-		return nil, err
 	}
 	derivedKey, err := pbkdf2.Key(sha256.New, passphrase, salt, iterations, vaultKeyLen)
 	if err != nil {
@@ -170,5 +193,38 @@ func DecryptWithPassphrase(passphrase, saltB64, nonceB64, cipherB64 string, iter
 	if err != nil {
 		return nil, err
 	}
+	if len(nonce) != gcm.NonceSize() {
+		return nil, errors.New("密文 Nonce 长度无效")
+	}
 	return gcm.Open(nil, nonce, ciphertext, nil)
+}
+
+// EncryptWithPassphrase 使用 PBKDF2-SHA256 + AES-256-GCM 加密导出快照，返回 Base64 编码的 salt/nonce/ciphertext 供 JSON 信封与离线 HTML 解密器使用。
+func EncryptWithPassphrase(passphrase string, plaintext []byte) (saltB64, nonceB64, cipherB64 string, iterations int, err error) {
+	salt, nonce, sealed, iters, err := EncryptBytesWithPassphrase(passphrase, plaintext)
+	if err != nil {
+		return "", "", "", 0, err
+	}
+	return base64.StdEncoding.EncodeToString(salt),
+		base64.StdEncoding.EncodeToString(nonce),
+		base64.StdEncoding.EncodeToString(sealed),
+		iters,
+		nil
+}
+
+// DecryptWithPassphrase 使用 PBKDF2-SHA256 + AES-256-GCM 解密 Base64 编码快照。
+func DecryptWithPassphrase(passphrase, saltB64, nonceB64, cipherB64 string, iterations int) ([]byte, error) {
+	salt, err := base64.StdEncoding.DecodeString(saltB64)
+	if err != nil {
+		return nil, err
+	}
+	nonce, err := base64.StdEncoding.DecodeString(nonceB64)
+	if err != nil {
+		return nil, err
+	}
+	ciphertext, err := base64.StdEncoding.DecodeString(cipherB64)
+	if err != nil {
+		return nil, err
+	}
+	return DecryptBytesWithPassphrase(passphrase, salt, nonce, ciphertext, iterations)
 }

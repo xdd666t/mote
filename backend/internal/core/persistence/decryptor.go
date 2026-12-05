@@ -43,6 +43,13 @@ func BuildOfflineDecryptorHTML(embeddedEnvelopeJSON string) string {
 <script id="mote-payload" type="application/json">` + safeJSON + `</script>
 <script>
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const gunzip = async (buf) => {
+  if (typeof DecompressionStream !== "function") {
+    throw new Error("当前浏览器不支持原生 gzip 解压，请使用新版 Chrome / Edge / Firefox / Safari");
+  }
+  const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+};
 document.getElementById("btn").addEventListener("click", async () => {
   const errEl = document.getElementById("err");
   const outEl = document.getElementById("out");
@@ -60,8 +67,16 @@ document.getElementById("btn").addEventListener("click", async () => {
       false,
       ["decrypt"]
     );
-    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(env.nonce) }, key, b64(env.ciphertext));
-    outEl.value = new TextDecoder().decode(plain);
+    let plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(env.nonce) }, key, b64(env.ciphertext));
+    if (env.compression === "gzip") {
+      plain = await gunzip(plain);
+    }
+    const text = new TextDecoder().decode(plain);
+    try {
+      outEl.value = JSON.stringify(JSON.parse(text), null, 2);
+    } catch (_) {
+      outEl.value = text;
+    }
   } catch (e) {
     errEl.textContent = "解密失败：" + (e && e.message ? e.message : "密码错误或密文损坏");
   }

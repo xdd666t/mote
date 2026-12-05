@@ -90,6 +90,10 @@ type ManifestStats struct {
 	CodexCount        int  `json:"codexCount"`
 	AntigravityCount  int  `json:"antigravityCount"`
 	WorkBuddyCount    int  `json:"workbuddyCount"`
+	TraeCount         int  `json:"traeCount,omitempty"`
+	QoderCount        int  `json:"qoderCount,omitempty"`
+	KiroCount         int  `json:"kiroCount,omitempty"`
+	CursorCount       int  `json:"cursorCount,omitempty"`
 	GroupCount        int  `json:"groupCount"`
 	WakeupTaskCount   int  `json:"wakeupTaskCount"`
 	HostsProfileCount int  `json:"hostsProfileCount"`
@@ -106,6 +110,7 @@ type Manifest struct {
 	Encrypted   bool          `json:"encrypted"`
 	KDF         string        `json:"kdf"`
 	Cipher      string        `json:"cipher"`
+	Compression string        `json:"compression,omitempty"`
 	Iterations  int           `json:"iterations"`
 	Fingerprint string        `json:"fingerprint"`
 	Stats       ManifestStats `json:"stats"`

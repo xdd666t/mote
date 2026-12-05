@@ -46,6 +46,7 @@ export default defineConfig({
       "@mote/feature-vision-ui": path.resolve(rootDir, "packages/feature/vision-ui/src/index.ts"),
       "@mote/feature-doc-ui": path.resolve(rootDir, "packages/feature/doc-ui/src/index.ts"),
       "@mote/feature-media-ui": path.resolve(rootDir, "packages/feature/media-ui/src/index.ts"),
+      "@mote/feature-systools-ui": path.resolve(rootDir, "packages/feature/systools-ui/src/index.ts"),
       "@mote/feature-sysgeek-ui": path.resolve(rootDir, "packages/feature/sysgeek-ui/src/index.ts"),
       "@mote/feature-settings-ui": path.resolve(rootDir, "packages/feature/settings-ui/src/index.ts"),
       "@mote/feature-updater-ui": path.resolve(rootDir, "packages/feature/updater-ui/src/index.ts"),

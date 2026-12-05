@@ -226,10 +226,16 @@ describe("WebdavSyncSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "预览合并" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("alertdialog", { name: "确认从云端快照恢复" })).toBeTruthy();
+      expect(screen.getByRole("dialog", { name: "确认从云端快照恢复" })).toBeTruthy();
       expect(screen.getByText("预计新增 +2")).toBeTruthy();
     });
 
+    // 切换为完整覆盖时出现高危提示并更新确认按钮文案，随后切回智能合并
+    fireEvent.click(screen.getByLabelText(/完整覆盖/));
+    expect(screen.getByText(/当前已选「完整覆盖」/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "确认完整覆盖恢复" })).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText(/智能合并/));
     fireEvent.click(screen.getByRole("button", { name: "确认智能合并恢复" }));
     await waitFor(() => {
       expect(callSpy).toHaveBeenCalledWith("webdav.applyRestore", {
@@ -238,6 +244,7 @@ describe("WebdavSyncSection", () => {
         passphrase: undefined,
       });
       expect(onRestored).toHaveBeenCalled();
+      expect(screen.queryByRole("dialog", { name: "确认从云端快照恢复" })).toBeNull();
     });
 
     // 展开历史列表并验证二次确认删除

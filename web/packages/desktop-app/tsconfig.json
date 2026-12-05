@@ -18,6 +18,7 @@
     { "path": "../feature/vision-ui" },
     { "path": "../feature/doc-ui" },
     { "path": "../feature/media-ui" },
+    { "path": "../feature/systools-ui" },
     { "path": "../feature/sysgeek-ui" },
     { "path": "../feature/engines-ui" },
     { "path": "../feature/settings-ui" },

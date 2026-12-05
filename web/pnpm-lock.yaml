@@ -371,6 +371,9 @@ importers:
       '@mote/feature-sysgeek-ui':
         specifier: workspace:*
         version: link:../feature/sysgeek-ui
+      '@mote/feature-systools-ui':
+        specifier: workspace:*
+        version: link:../feature/systools-ui
       '@mote/feature-updater-ui':
         specifier: workspace:*
         version: link:../feature/updater-ui
@@ -728,6 +731,30 @@ importers:
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
+
+  packages/feature/systools-ui:
+    dependencies:
+      '@mote/app-desktop-ipc':
+        specifier: workspace:*
+        version: link:../../app/desktop-ipc
+      '@mote/core-design-system':
+        specifier: workspace:*
+        version: link:../../core/design-system
+      '@mote/core-foundation':
+        specifier: workspace:*
+        version: link:../../core/foundation
+      '@mote/core-navigation':
+        specifier: workspace:*
+        version: link:../../core/navigation
+      '@mote/core-persistence':
+        specifier: workspace:*
+        version: link:../../core/persistence
+      lucide-react:
+        specifier: ^0.511.0
+        version: 0.511.0(react@19.3.1)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
 
   packages/feature/updater-ui:
     dependencies:
