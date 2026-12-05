@@ -12,11 +12,36 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
+
+var (
+	platformProxyMu sync.RWMutex
+	platformProxyFn func(*http.Request) (*url.URL, error)
+)
+
+// SetPlatformProxyProvider 允许桌面宿主（如 desktophost/mygo）注入系统级代理探测函数（WinHTTP/WinINET/PAC），
+// 同时保持 core/http 零 GUI 宿主依赖。
+func SetPlatformProxyProvider(fn func(*http.Request) (*url.URL, error)) {
+	platformProxyMu.Lock()
+	platformProxyFn = fn
+	platformProxyMu.Unlock()
+}
+
+func resolvePlatformProxy(req *http.Request) (*url.URL, error) {
+	platformProxyMu.RLock()
+	fn := platformProxyFn
+	platformProxyMu.RUnlock()
+	if fn != nil {
+		return fn(req)
+	}
+	return http.ProxyFromEnvironment(req)
+}
 
 const (
 	DefaultMaxDownloadBytes int64 = 1024 * 1024 * 1024 // 1 GB safety cap
@@ -35,7 +60,7 @@ func NewClient(timeout time.Duration) *Client {
 		timeout = 10 * time.Minute
 	}
 	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		Proxy:                 resolvePlatformProxy,
 		MaxIdleConns:          16,
 		MaxIdleConnsPerHost:   8,
 		IdleConnTimeout:       60 * time.Second,

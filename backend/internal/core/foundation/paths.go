@@ -10,6 +10,9 @@ import (
 
 const defaultVersion = "0.1.0"
 
+// BuildVersion 可在编译期通过 -ldflags "-X mote/backend/internal/core/foundation.BuildVersion=x.y.z" 注入。
+var BuildVersion = ""
+
 var (
 	versionMu      sync.RWMutex
 	overrideVer    string
@@ -24,7 +27,7 @@ func SetBuildVersion(v string) {
 	versionMu.Unlock()
 }
 
-// AppVersion 返回 Mote 当前语义化版本（唯一真相源为仓根 version.properties）。
+// AppVersion 返回 Mote 当前语义化版本（编译注入优先，其次读取仓根 version.properties）。
 func AppVersion() string {
 	versionMu.RLock()
 	if overrideVer != "" {
@@ -33,6 +36,10 @@ func AppVersion() string {
 		return v
 	}
 	versionMu.RUnlock()
+
+	if injected := strings.TrimSpace(BuildVersion); injected != "" {
+		return strings.TrimPrefix(injected, "v")
+	}
 
 	versionResolve.Do(func() {
 		cachedVersion = readVersionProperties()
@@ -65,7 +72,12 @@ func readVersionProperties() string {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, "version=") {
 				if val := strings.TrimSpace(strings.TrimPrefix(trimmed, "version=")); val != "" {
-					return val
+					return strings.TrimPrefix(val, "v")
+				}
+			}
+			if strings.HasPrefix(trimmed, "versionName=") {
+				if val := strings.TrimSpace(strings.TrimPrefix(trimmed, "versionName=")); val != "" {
+					return strings.TrimPrefix(val, "v")
 				}
 			}
 		}
