@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -19,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/persistence"
 )
 
@@ -37,7 +37,7 @@ const (
 	subscriberBufSize = 64
 )
 
-type HandlerFunc func(ctx context.Context, rawParams json.RawMessage) (any, error)
+type HandlerFunc = contract.HandlerFunc
 
 type BroadcastEvent struct {
 	Topic     string `json:"topic"`
@@ -91,9 +91,10 @@ type ServerConfig struct {
 type Server struct {
 	cfg          ServerConfig
 	mu           sync.RWMutex
-	handlers     map[string]HandlerFunc
-	extraRoutes  map[string]http.HandlerFunc
-	fileRegistry *LocalFileRegistry
+	handlers         map[string]HandlerFunc
+	extraRoutes      map[string]http.HandlerFunc
+	extraCORSHeaders []string
+	fileRegistry     *LocalFileRegistry
 	subMu        sync.Mutex
 	subscribers  map[uint64]chan BroadcastEvent
 	nextSubID    uint64
@@ -138,6 +139,28 @@ func (s *Server) RegisterHTTPHandler(pattern string, fn http.HandlerFunc) {
 	s.mu.Lock()
 	s.extraRoutes[pattern] = fn
 	s.mu.Unlock()
+}
+
+// AllowCORSHeaders 允许业务工坊按需声明自定义本地请求头，避免 desktopipc 硬编码单模块私货。
+func (s *Server) AllowCORSHeaders(headers ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range headers {
+		clean := strings.TrimSpace(h)
+		if clean == "" {
+			continue
+		}
+		exists := false
+		for _, cur := range s.extraCORSHeaders {
+			if strings.EqualFold(cur, clean) {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			s.extraCORSHeaders = append(s.extraCORSHeaders, clean)
+		}
+	}
 }
 
 // CheckAuth 供外部挂载的二进制端点复用统一本地会话令牌鉴权逻辑。
@@ -290,8 +313,14 @@ func (s *Server) withLocalCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := strings.TrimSpace(r.Header.Get("Origin"))
 		if isTrustedLoopbackOrigin(origin) {
+			allowHeaders := "Content-Type, Authorization, X-Mote-Token, X-File-Name"
+			s.mu.RLock()
+			if len(s.extraCORSHeaders) > 0 {
+				allowHeaders += ", " + strings.Join(s.extraCORSHeaders, ", ")
+			}
+			s.mu.RUnlock()
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Mote-Token, X-File-Name, X-Vision-Target-Path, X-Vision-Dir, X-Vision-File-Name")
+			w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
 			w.Header().Set("Access-Control-Expose-Headers", "X-Mote-Ext, X-Mote-Width, X-Mote-Height, X-Mote-Degraded-To-Thumb")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
 		}
@@ -497,14 +526,7 @@ func readEndpointMeta(dataDir string) (endpointMetadata, bool) {
 	return meta, true
 }
 
-// DecodeParams 是统一的 JSON-RPC 入参解码辅助函数。
+// DecodeParams 复用 core/contract.DecodeParams 统一解码 JSON-RPC 参数。
 func DecodeParams[T any](raw json.RawMessage) (T, error) {
-	var out T
-	if len(raw) == 0 {
-		return out, nil
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return out, errors.New("参数格式无效: " + err.Error())
-	}
-	return out, nil
+	return contract.DecodeParams[T](raw)
 }

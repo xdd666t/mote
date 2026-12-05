@@ -15,9 +15,9 @@ import (
 
 	"mote/backend/internal/app/background"
 	"mote/backend/internal/app/desktopipc"
+	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/desktophost"
-	"mote/backend/internal/feature/aihub"
 )
 
 func main() {
@@ -83,9 +83,9 @@ func main() {
 		StaticFS:         staticFS,
 		WindowHost:       wvManager,
 		FloatingCardHost: floatingCardMgr,
-		OnAIHubUpdated: func(snap aihub.HubSnapshot) {
+		OnTrayUpdated: func(contrib contract.TrayContribution) {
 			if trayCtrl != nil {
-				trayCtrl.ScheduleUpdate(snap)
+				trayCtrl.ScheduleUpdate(contrib)
 			}
 		},
 		OnRequestQuit: app.Quit,
@@ -94,8 +94,8 @@ func main() {
 		fmt.Fprintf(os.Stderr, "启动 Mote 运行时失败: %v\n", err)
 		os.Exit(1)
 	}
-	graph.AIHubRuntime.SetNotificationHandler(func(n aihub.DesktopNotification) {
-		desktophost.ShowDesktopNotification(n.Title, n.Body, func() {
+	graph.SetDesktopNotificationHandler(func(title, body string) {
+		desktophost.ShowDesktopNotification(title, body, func() {
 			_ = graph.ReattachWebWindow()
 		})
 	})
@@ -162,24 +162,11 @@ func main() {
 			OnToggleFloatingCard: func() {
 				_, _ = floatingCardMgr.ToggleFloatingCard(graph.RPCServer.BaseURL(), nil)
 			},
-			OnQuickSwitchAccount: func(platform, accountID string) {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				res, sErr := graph.AIHubRuntime.SwitchAccountWithOptions(ctx, aihub.SwitchAccountOptions{
-					Platform:  platform,
-					AccountID: accountID,
-					Trigger:   "tray",
-				})
-				if sErr != nil {
-					desktophost.ShowDesktopNotification("托盘切号失败", sErr.Error(), nil)
-				} else {
-					desktophost.ShowDesktopNotification("已切换 "+platform+" 账号", res.AccountLabel, nil)
+			OnFeatureAction: func(actionID string) {
+				notif, _ := graph.HandleTrayAction(context.Background(), actionID)
+				if notif != nil && notif.Title != "" {
+					desktophost.ShowDesktopNotification(notif.Title, notif.Body, nil)
 				}
-			},
-			OnRefreshPlatform: func(platform string) {
-				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-				defer cancel()
-				_, _ = graph.AIHubRuntime.RefreshAll(ctx, platform, true)
 			},
 			OnCheckUpdate: func() {
 				_ = graph.ReattachWebWindow()
@@ -196,7 +183,7 @@ func main() {
 		}
 		tray, _ = desktophost.SetupSystemTray(trayCallbacks)
 		trayCtrl = desktophost.NewTrayController(tray, trayCallbacks)
-		trayCtrl.ScheduleUpdate(graph.AIHubRuntime.Snapshot())
+		trayCtrl.ScheduleUpdate(graph.TrayContribution())
 		_ = graph.SettingsRuntime.RefreshStartupStatus()
 
 		if !silentStart {

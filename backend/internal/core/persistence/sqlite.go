@@ -3,18 +3,23 @@ package persistence
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 
 	_ "modernc.org/sqlite"
+
+	"mote/backend/internal/core/contract"
 )
 
 // Store 封装纯 Go 嵌入式 SQLite (WAL 模式) 持久化与 OperationTrace 内存投影。
 type Store struct {
-	mu    sync.RWMutex
-	db    *sql.DB
-	trace map[string]string
+	mu          sync.RWMutex
+	db          *sql.DB
+	trace       map[string]string
+	allowed     map[string]string
+	rawTrace    map[string]string
+	nonPortable map[string]struct{}
 }
 
 // OpenStore 打开并初始化 Mote SQLite 数据库与全部核心表结构。
@@ -33,11 +38,18 @@ func OpenStore(dbPath string) (*Store, error) {
 	}
 
 	s := &Store{
-		db:    db,
-		trace: make(map[string]string, len(DefaultOperationTraceValues)),
+		db:          db,
+		trace:       make(map[string]string, len(DefaultOperationTraceValues)),
+		allowed:     make(map[string]string, len(DefaultOperationTraceValues)),
+		rawTrace:    make(map[string]string),
+		nonPortable: make(map[string]struct{}, len(CoreNonPortableTraceKeys)),
 	}
 	for k, v := range DefaultOperationTraceValues {
 		s.trace[k] = v
+		s.allowed[k] = v
+	}
+	for _, k := range CoreNonPortableTraceKeys {
+		s.nonPortable[k] = struct{}{}
 	}
 	if err = s.loadTraceSnapshot(); err != nil {
 		_ = db.Close()
@@ -105,76 +117,77 @@ func (s *Store) loadTraceSnapshot() error {
 		return err
 	}
 	defer rows.Close()
-	legacyAIHub := make(map[string]string)
 	for rows.Next() {
 		var k, v string
 		if scanErr := rows.Scan(&k, &v); scanErr != nil {
 			return scanErr
 		}
-		if _, allowed := DefaultOperationTraceValues[k]; allowed {
+		s.rawTrace[k] = v
+		if _, allowed := s.allowed[k]; allowed {
 			s.trace[k] = v
-			continue
-		}
-		switch k {
-		case "aihub.sort_by", "aihub.search_query", "aihub.group_filter", "aihub.tier_filter", "aihub.health_filter", "aihub.tag_filter":
-			legacyAIHub[k] = v
 		}
 	}
-	if err = rows.Err(); err != nil {
-		return err
+	return rows.Err()
+}
+
+// RegisterTraceNamespace 允许各业务工坊自注册专属 OperationTrace 命名空间、默认值、
+// 非便携键标记以及历史旧键迁移器，彻底解除 core/persistence 对业务模块的硬编码耦合。
+func (s *Store) RegisterTraceNamespace(ns contract.TraceNamespace) error {
+	prefix := strings.TrimSpace(ns.Prefix)
+	if prefix == "" {
+		return fmt.Errorf("TraceNamespace 缺少前缀")
 	}
-	s.migrateLegacyAIHubFiltersLocked(legacyAIHub)
+	wantPrefix := prefix + "."
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for k, defVal := range ns.Defaults {
+		if !strings.HasPrefix(k, wantPrefix) {
+			return fmt.Errorf("OperationTrace 键 %q 不符合命名空间前缀 %q", k, wantPrefix)
+		}
+		if _, dup := s.allowed[k]; dup {
+			return fmt.Errorf("OperationTrace 键重复注册: %s", k)
+		}
+		s.allowed[k] = defVal
+		if rawVal, exists := s.rawTrace[k]; exists {
+			s.trace[k] = rawVal
+		} else {
+			s.trace[k] = defVal
+		}
+	}
+	for _, k := range ns.NonPortableKeys {
+		if strings.TrimSpace(k) != "" {
+			s.nonPortable[k] = struct{}{}
+		}
+	}
+	if ns.Migrate != nil && len(s.rawTrace) > 0 {
+		rawCopy := make(map[string]string, len(s.rawTrace))
+		for k, v := range s.rawTrace {
+			rawCopy[k] = v
+		}
+		ns.Migrate(rawCopy, s.trace)
+	}
 	return nil
 }
 
-func (s *Store) migrateLegacyAIHubFiltersLocked(legacy map[string]string) {
-	if len(legacy) == 0 {
-		return
+// IsNonPortableTraceKey 判断轨迹键是否属于本机私有路径/布局状态（不参与跨机同步）。
+func (s *Store) IsNonPortableTraceKey(key string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.nonPortable[key]
+	return ok
+}
+
+// AllowedTraceDefaults 返回已注册的全部平台与工坊 OperationTrace 键默认值拷贝。
+func (s *Store) AllowedTraceDefaults() map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]string, len(s.allowed))
+	for k, v := range s.allowed {
+		out[k] = v
 	}
-	scope := s.trace["aihub.active_platform"]
-	switch scope {
-	case "all", "codex", "antigravity", "workbuddy":
-	default:
-		scope = "all"
-	}
-	targetKey := "aihub.tab_filter_" + scope
-	if s.trace[targetKey] != "" {
-		return
-	}
-	sortBy := legacy["aihub.sort_by"]
-	if sortBy == "" {
-		sortBy = "manual"
-	}
-	health := legacy["aihub.health_filter"]
-	if health == "" || (health == "expiring" && scope != "all" && scope != "workbuddy") {
-		health = "all"
-	}
-	payload := struct {
-		SortBy       string `json:"sortBy"`
-		SearchQuery  string `json:"searchQuery"`
-		GroupFilter  string `json:"groupFilter"`
-		TierFilter   string `json:"tierFilter"`
-		HealthFilter string `json:"healthFilter"`
-		TagFilter    string `json:"tagFilter"`
-	}{
-		SortBy:       sortBy,
-		SearchQuery:  legacy["aihub.search_query"],
-		GroupFilter:  legacy["aihub.group_filter"],
-		TierFilter:   legacy["aihub.tier_filter"],
-		HealthFilter: health,
-		TagFilter:    legacy["aihub.tag_filter"],
-	}
-	if payload.SortBy == "manual" &&
-		payload.SearchQuery == "" &&
-		payload.GroupFilter == "" &&
-		payload.TierFilter == "" &&
-		payload.HealthFilter == "all" &&
-		payload.TagFilter == "" {
-		return
-	}
-	if raw, err := json.Marshal(payload); err == nil {
-		s.trace[targetKey] = string(raw)
-	}
+	return out
 }
 
 // TraceSnapshot 返回防御性拷贝后的全量现场记忆快照。
@@ -219,7 +232,7 @@ func (s *Store) WriteTraceBatch(ctx context.Context, updates map[string]string, 
 
 	validUpdates := make(map[string]string, len(updates))
 	for k, v := range updates {
-		if _, ok := DefaultOperationTraceValues[k]; !ok {
+		if _, ok := s.allowed[k]; !ok {
 			continue
 		}
 		if _, execErr := stmt.ExecContext(ctx, k, v, nowUnixMs); execErr != nil {
@@ -232,6 +245,7 @@ func (s *Store) WriteTraceBatch(ctx context.Context, updates map[string]string, 
 	}
 	for k, v := range validUpdates {
 		s.trace[k] = v
+		s.rawTrace[k] = v
 	}
 	out := make(map[string]string, len(s.trace))
 	for k, v := range s.trace {

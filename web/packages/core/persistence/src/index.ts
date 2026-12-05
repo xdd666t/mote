@@ -1,23 +1,83 @@
 import {
   DefaultOperationTraceValues,
   OperationTraceKeys,
-  type OperationTraceKey,
+  type CoreOperationTraceKey,
+  type CoreOperationTraceKeyMap,
 } from "./OperationTraceKeys";
 
-export { DefaultOperationTraceValues, OperationTraceKeys, type OperationTraceKey };
+export interface OperationTraceKeyMap extends CoreOperationTraceKeyMap {}
+export type OperationTraceKey = keyof OperationTraceKeyMap;
+
+export {
+  DefaultOperationTraceValues,
+  OperationTraceKeys,
+  type CoreOperationTraceKey,
+  type CoreOperationTraceKeyMap,
+};
 
 export interface TraceBackendTransport {
   call<T = unknown>(method: string, params?: unknown): Promise<T>;
 }
 
+export type TraceMigrationFn = (
+  raw: Readonly<Record<string, string>>,
+  values: Record<string, string>,
+) => void;
+
+export interface TraceNamespaceRegistration {
+  readonly prefix: string;
+  readonly defaults: Readonly<Record<string, string>>;
+  readonly migrate?: TraceMigrationFn;
+}
+
 const LOCAL_STORAGE_KEY = "mote.operation_trace.v1";
+const VALID_TRACE_KEY_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
+
+const registeredDefaults: Record<string, string> = { ...DefaultOperationTraceValues };
+const registeredMigrations = new Map<string, TraceMigrationFn>();
+const activeManagers = new Set<OperationTraceManager>();
+
+/**
+ * 供各自治业务工坊注册专属 OperationTrace 命名空间默认值（与可选历史旧键迁移器）。
+ * 支持懒加载模块在主壳启动之后按需注册，已存活的 OperationTraceManager 会立即补齐默认值并执行迁移。
+ */
+export function registerTraceNamespace(reg: TraceNamespaceRegistration): void {
+  const prefix = reg.prefix.trim();
+  if (!prefix) return;
+  for (const [k, v] of Object.entries(reg.defaults)) {
+    registeredDefaults[k] = v;
+  }
+  if (reg.migrate) {
+    registeredMigrations.set(prefix, reg.migrate);
+  }
+  for (const mgr of activeManagers) {
+    mgr.applyNamespaceRegistration(prefix, reg.defaults, reg.migrate);
+  }
+}
+
+/**
+ * 为已声明命名空间附加幂等历史旧键迁移器（与自动生成的 traceKeys.ts 解耦）。
+ */
+export function registerTraceMigration(prefix: string, migrate: TraceMigrationFn): void {
+  const clean = prefix.trim();
+  if (!clean) return;
+  registeredMigrations.set(clean, migrate);
+  for (const mgr of activeManagers) {
+    mgr.applyNamespaceMigration(migrate);
+  }
+}
+
+export function getTraceDefaultValue(key: string): string {
+  return registeredDefaults[key] ?? "";
+}
 
 /**
  * 现场记忆管理器：即时落盘本地缓存 + 异步防抖同步至 Go SQLite，保障零闪烁首屏恢复。
  */
 export class OperationTraceManager {
   private readonly backend: TraceBackendTransport;
-  private readonly values: Record<string, string> = { ...DefaultOperationTraceValues };
+  private readonly values: Record<string, string> = { ...registeredDefaults };
+  private readonly rawLocalCache: Record<string, string> = {};
   private readonly listeners = new Set<() => void>();
   private pending: Record<string, string> = {};
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -27,6 +87,7 @@ export class OperationTraceManager {
     this.backend = opts.backend;
     this.hydrateFromLocalCache();
     this.attachLifecycleFlush();
+    activeManagers.add(this);
   }
 
   private attachLifecycleFlush(): void {
@@ -58,13 +119,15 @@ export class OperationTraceManager {
       const raw = window.localStorage?.getItem(LOCAL_STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Record<string, unknown>;
-      for (const key of Object.keys(DefaultOperationTraceValues)) {
-        if (typeof parsed[key] === "string") {
-          this.values[key] = parsed[key];
-        }
+      for (const [key, val] of Object.entries(parsed)) {
+        if (typeof val !== "string" || !VALID_TRACE_KEY_RE.test(key)) continue;
+        this.rawLocalCache[key] = val;
+        this.values[key] = val;
       }
-      this.migrateLegacyAIHubFilters(parsed);
       this.migrateLegacySidebarTrace(parsed);
+      for (const migrate of registeredMigrations.values()) {
+        migrate(this.rawLocalCache, this.values);
+      }
     } catch {
       // 忽略损坏缓存，由后端快照兜底
     }
@@ -83,39 +146,39 @@ export class OperationTraceManager {
     }
   }
 
-  private migrateLegacyAIHubFilters(parsed: Record<string, unknown>): void {
-    const scopeRaw = this.values[OperationTraceKeys.aihubActivePlatform];
-    const scope =
-      scopeRaw === "all" || scopeRaw === "codex" || scopeRaw === "antigravity" || scopeRaw === "workbuddy"
-        ? scopeRaw
-        : "all";
-    const targetKey = `aihub.tab_filter_${scope}`;
-    if (this.values[targetKey]) return;
-    const sortBy = typeof parsed["aihub.sort_by"] === "string" && parsed["aihub.sort_by"] ? parsed["aihub.sort_by"] : "manual";
-    const searchQuery = typeof parsed["aihub.search_query"] === "string" ? parsed["aihub.search_query"] : "";
-    const groupFilter = typeof parsed["aihub.group_filter"] === "string" ? parsed["aihub.group_filter"] : "";
-    const tierFilter = typeof parsed["aihub.tier_filter"] === "string" ? parsed["aihub.tier_filter"] : "";
-    const rawHealth = typeof parsed["aihub.health_filter"] === "string" && parsed["aihub.health_filter"] ? parsed["aihub.health_filter"] : "all";
-    const healthFilter = rawHealth === "expiring" && scope !== "all" && scope !== "workbuddy" ? "all" : rawHealth;
-    const tagFilter = typeof parsed["aihub.tag_filter"] === "string" ? parsed["aihub.tag_filter"] : "";
-    if (
-      sortBy === "manual" &&
-      searchQuery === "" &&
-      groupFilter === "" &&
-      tierFilter === "" &&
-      healthFilter === "all" &&
-      tagFilter === ""
-    ) {
-      return;
+  /** @internal */
+  public applyNamespaceRegistration(
+    _prefix: string,
+    defaults: Readonly<Record<string, string>>,
+    migrate?: TraceMigrationFn,
+  ): void {
+    let changed = false;
+    for (const [k, defVal] of Object.entries(defaults)) {
+      if (!(k in this.values)) {
+        this.values[k] = this.rawLocalCache[k] ?? defVal;
+        changed = true;
+      }
     }
-    this.values[targetKey] = JSON.stringify({
-      sortBy,
-      searchQuery,
-      groupFilter,
-      tierFilter,
-      healthFilter,
-      tagFilter,
-    });
+    if (migrate && Object.keys(this.rawLocalCache).length > 0) {
+      const before = JSON.stringify(this.values);
+      migrate(this.rawLocalCache, this.values);
+      if (JSON.stringify(this.values) !== before) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.emit();
+    }
+  }
+
+  /** @internal */
+  public applyNamespaceMigration(migrate: TraceMigrationFn): void {
+    if (Object.keys(this.rawLocalCache).length === 0) return;
+    const before = JSON.stringify(this.values);
+    migrate(this.rawLocalCache, this.values);
+    if (JSON.stringify(this.values) !== before) {
+      this.emit();
+    }
   }
 
   private saveLocalCache(): void {
@@ -138,12 +201,13 @@ export class OperationTraceManager {
   }
 
   public get(key: OperationTraceKey): string {
-    return this.values[key] ?? DefaultOperationTraceValues[key];
+    return this.values[key] ?? getTraceDefaultValue(key);
   }
 
   public set(key: OperationTraceKey, value: string): void {
     if (this.values[key] === value) return;
     this.values[key] = value;
+    this.rawLocalCache[key] = value;
     this.pending[key] = value;
     this.saveLocalCache();
     this.emit();
@@ -156,6 +220,7 @@ export class OperationTraceManager {
       if (typeof v !== "string") continue;
       if (this.values[k] === v) continue;
       this.values[k] = v;
+      this.rawLocalCache[k] = v;
       this.pending[k] = v;
       changed = true;
     }
@@ -170,9 +235,11 @@ export class OperationTraceManager {
       const remote = await this.backend.call<Record<string, string>>("trace.snapshot", {});
       if (!remote || typeof remote !== "object") return;
       let changed = false;
-      for (const key of Object.keys(DefaultOperationTraceValues)) {
-        if (typeof remote[key] === "string" && !(key in this.pending) && this.values[key] !== remote[key]) {
-          this.values[key] = remote[key];
+      for (const [key, val] of Object.entries(remote)) {
+        if (typeof val !== "string" || !VALID_TRACE_KEY_RE.test(key)) continue;
+        this.rawLocalCache[key] = val;
+        if (!(key in this.pending) && this.values[key] !== val) {
+          this.values[key] = val;
           changed = true;
         }
       }
@@ -201,6 +268,7 @@ export class OperationTraceManager {
 
   public dispose(): void {
     this.flush();
+    activeManagers.delete(this);
     this.detachLifecycle?.();
     this.detachLifecycle = null;
   }

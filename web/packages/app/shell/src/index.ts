@@ -14,7 +14,7 @@ export {
   ShellSidebarModes,
   SideNavItemStatus,
   ShellTestTags,
-  ToolboxRouteMetas,
+  getToolboxRouteMetas,
   FixedToolboxNavItem,
   buildSideNavItems,
   normalizeShellSidebarMode,
