@@ -292,10 +292,12 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
               <div className="inline-flex items-center">
                 <button
                   type="button"
-                  title={item.isActive ? "重新写入本机凭据" : "切到此账号"}
-                  disabled={switching}
-                  onClick={() => onSwitch(item.platform, item.id)}
-                  className="mote-focus-ring inline-flex h-6 items-center gap-1 rounded-l-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors disabled:opacity-50"
+                  title={item.isActive ? "当前已是此账号" : "切到此账号"}
+                  disabled={switching || item.isActive}
+                  onClick={item.isActive ? undefined : () => onSwitch(item.platform, item.id)}
+                  className={`mote-focus-ring inline-flex h-6 items-center gap-1 rounded-l-[7px] px-2 text-[11px] font-medium transition-colors ${
+                    switching || item.isActive ? "opacity-45 cursor-not-allowed" : "cursor-pointer"
+                  }`}
                   style={{
                     backgroundColor: item.isActive ? "var(--mote-accent-soft)" : "var(--mote-accent)",
                     color: item.isActive ? "var(--mote-accent)" : "var(--mote-on-accent, #fff)",
@@ -314,7 +316,7 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                   style={{
                     backgroundColor: item.isActive ? "var(--mote-accent-soft)" : "var(--mote-accent)",
                     color: item.isActive ? "var(--mote-accent)" : "var(--mote-on-accent, #fff)",
-                    borderLeft: "1px solid rgba(255,255,255,0.22)",
+                    borderLeft: item.isActive ? "1px solid var(--mote-accent-ring)" : "1px solid rgba(255,255,255,0.22)",
                   }}
                 >
                   <ChevronDown size={11} />

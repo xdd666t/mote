@@ -124,17 +124,14 @@ func (r *Runtime) registerAdvancedRPC(reg contract.RPCRegistrar, deps RPCHostDep
 		return deps.FloatingCardHost.ToggleFloatingCard(reg.BaseURL(), p.Visible)
 	})
 	bind("aihub.setFloatingCardOptions", func(_ context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct {
-			AlwaysOnTop *bool    `json:"alwaysOnTop"`
-			Opacity     *float64 `json:"opacity"`
-		}](raw)
+		p, err := contract.DecodeParams[contract.FloatingCardOptions](raw)
 		if err != nil {
 			return nil, err
 		}
 		if deps.FloatingCardHost == nil {
 			return contract.FloatingCardState{AlwaysOnTop: true, Opacity: 1.0, Supported: false}, nil
 		}
-		return deps.FloatingCardHost.SetFloatingCardOptions(p.AlwaysOnTop, p.Opacity), nil
+		return deps.FloatingCardHost.SetFloatingCardOptions(p), nil
 	})
 	bind("aihub.focusMainWindow", func(_ context.Context, _ json.RawMessage) (any, error) {
 		if deps.FocusMainWindow != nil {

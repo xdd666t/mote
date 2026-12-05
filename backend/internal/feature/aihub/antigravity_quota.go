@@ -44,12 +44,13 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 		return fmt.Errorf("未找到 Antigravity 账号: %s", accountID)
 	}
 
-	if !force {
+	if !force && !hasPriorAGDenialState(&acc) && acc.QuotaError == "" && (acc.Quota == nil || !acc.Quota.Stale) {
 		r.agCacheMu.Lock()
 		cached, hit := r.agCache[acc.Email]
 		r.agCacheMu.Unlock()
-		if hit && time.Since(cached.UpdatedAt) < agCacheTTL && cached.Quota != nil {
-			r.applyAntigravityQuota(ctx, accountID, cached.Quota, "", 0, "", "", false)
+		if hit && time.Since(cached.UpdatedAt) < agCacheTTL && cached.Quota != nil &&
+			!cached.Quota.IsForbidden && !cached.Quota.Stale && len(cached.Quota.Buckets) > 0 {
+			r.applyAntigravityQuota(ctx, accountID, cached.Quota, "", 0, "", "", false, false, false)
 			return nil
 		}
 	}
@@ -58,37 +59,23 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 	strictCLI := r.state.Settings.AntigravityStrictCLIMode
 	r.mu.RUnlock()
 
+	var cliValidationErr *agyCLIQuotaError
+
 	// 优先使用本机官方签名的 agy CLI 隔离查额（对齐 cockpit-tools，最大程度避免私有 HTTP 指纹风控）
 	if cliOut, cliErr := r.fetchAntigravityQuotaViaCLI(ctx, acc); cliErr == nil && cliOut != nil && cliOut.Quota != nil {
 		if cliOut.RenewedAccess != "" {
 			r.persistAntigravityRenewedToken(ctx, accountID, cliOut)
 		}
 		quota := cliOut.Quota
-		if acc.Quota != nil {
-			if quota.SubscriptionTier == "" {
-				quota.SubscriptionTier = acc.Quota.SubscriptionTier
-			}
-			if quota.TierID == "" {
-				quota.TierID = acc.Quota.TierID
-			}
-			if quota.ProjectID == "" {
-				quota.ProjectID = nonEmptyOr(acc.ProjectID, acc.Quota.ProjectID)
-			}
-			if !quota.IsGCPTos {
-				quota.IsGCPTos = acc.IsGCPTos || acc.Quota.IsGCPTos
-			}
-			if len(quota.Models) == 0 && len(acc.Quota.Models) > 0 {
-				quota.Models = append([]AntigravityModelQuota(nil), acc.Quota.Models...)
-			}
-			if len(quota.Credits) == 0 && len(acc.Quota.Credits) > 0 {
-				quota.Credits = append([]AntigravityCredit(nil), acc.Quota.Credits...)
-			}
+		preservePreviousAGQuota(quota, acc.Quota, len(quota.Buckets) == 0)
+		if len(quota.Buckets) > 0 && !quota.Stale {
+			r.agCacheMu.Lock()
+			r.agCache[acc.Email] = agCachedQuota{UpdatedAt: time.Now(), Quota: quota}
+			r.agCacheMu.Unlock()
 		}
-		r.agCacheMu.Lock()
-		r.agCache[acc.Email] = agCachedQuota{UpdatedAt: time.Now(), Quota: quota}
-		r.agCacheMu.Unlock()
 		r.riskGuard.clearAccountBackoff(PlatformAntigravity, accountID)
-		r.applyAntigravityQuota(ctx, accountID, quota, "", 0, "", "", false)
+		cliStale := len(quota.Buckets) == 0
+		r.applyAntigravityQuota(ctx, accountID, quota, "", 0, "", "", false, cliStale, cliStale)
 		return nil
 	} else if cliErr != nil {
 		if !cliErr.FallbackOK {
@@ -96,9 +83,17 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 			r.markAntigravityStaleError(ctx, accountID, cliErr.Message, 403, cliErr.Code, "", reauth)
 			return cliErr
 		}
+		if cliErr.Code == "VALIDATION_REQUIRED" {
+			cliValidationErr = cliErr
+		}
 		if strictCLI {
 			msg := "已开启仅官方 agy CLI 安全模式：" + cliErr.Message + "（已禁止回退直连私有 HTTP 接口）"
-			r.markAntigravityStaleError(ctx, accountID, msg, 0, cliErr.Code, "", false)
+			isValidation := cliErr.Code == "VALIDATION_REQUIRED"
+			errCode := 0
+			if isValidation {
+				errCode = http.StatusForbidden
+			}
+			r.markAntigravityStaleError(ctx, accountID, msg, errCode, cliErr.Code, "", isValidation)
 			return fmt.Errorf("%s", msg)
 		}
 	}
@@ -137,7 +132,7 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 	}
 
 	baseURL := r.resolveAntigravityBaseURL(acc.IsGCPTos, acc.ProjectID)
-	projectID, tierID, tierLabel, credits := r.loadAntigravityCodeAssist(ctx, baseURL, access, acc.ProjectID)
+	projectID, tierID, tierLabel, credits, codeAssistErr := r.loadAntigravityCodeAssist(ctx, baseURL, access, acc.ProjectID, acc.Email)
 	effectiveProject := nonEmptyOr(projectID, validAGProjectID(acc.ProjectID))
 
 	modelsPayload, modelsErr := r.postAntigravityCloudCode(ctx, baseURL+"/v1internal:fetchAvailableModels", access, effectiveProject, acc.Email)
@@ -151,10 +146,12 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 			ProjectID:        effectiveProject,
 			IsGCPTos:         acc.IsGCPTos,
 			IsForbidden:      true,
+			Stale:            true,
 			Credits:          credits,
 			UpdatedAt:        time.Now().UnixMilli(),
 		}
-		r.applyAntigravityQuota(ctx, accountID, q, modelsErr.Message, modelsErr.Code, modelsErr.Reason, modelsErr.ValidationURL, true)
+		preservePreviousAGQuota(q, acc.Quota, true)
+		r.applyAntigravityQuota(ctx, accountID, q, modelsErr.Message, modelsErr.Code, modelsErr.Reason, modelsErr.ValidationURL, true, true, true)
 		return fmt.Errorf("%s", modelsErr.Message)
 	}
 
@@ -164,8 +161,11 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 	}
 	if modelsErr != nil && summaryErr != nil {
 		errObj := summaryErr
-		if errObj == nil {
+		if !isExplicitAGDenial(errObj) && isExplicitAGDenial(modelsErr) {
 			errObj = modelsErr
+		}
+		if !isExplicitAGDenial(errObj) && isAGValidationDenial(codeAssistErr) {
+			errObj = codeAssistErr
 		}
 		reauth := isExplicitAGDenial(errObj) || errObj.Code == http.StatusUnauthorized
 		r.markAntigravityStaleError(ctx, accountID, errObj.Message, errObj.Code, errObj.Reason, errObj.ValidationURL, reauth)
@@ -173,23 +173,56 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 	}
 
 	quota := buildAntigravityQuota(modelsPayload, summaryPayload, tierLabel, tierID, effectiveProject, acc.IsGCPTos, credits)
-	if quota.SubscriptionTier == "" && acc.Quota != nil {
-		quota.SubscriptionTier = acc.Quota.SubscriptionTier
+	// 对齐 cockpit-tools：只要 retrieveUserQuotaSummary 未返回有效分组配额桶，就标为 summaryStale，
+	// 保留上次成功数据与历史验证告警，避免被旧接口 403/空桶洗白。
+	summaryStale := len(quota.Buckets) == 0
+	if summaryStale {
+		quota.Stale = true
 	}
-	r.agCacheMu.Lock()
-	r.agCache[acc.Email] = agCachedQuota{UpdatedAt: time.Now(), Quota: quota}
-	r.agCacheMu.Unlock()
+	preservePreviousAGQuota(quota, acc.Quota, summaryStale)
 
 	var warnMsg, warnReason, warnURL string
 	var warnCode int
 	var needsReauth bool
-	if summaryErr != nil && isExplicitAGDenial(summaryErr) && !isSpuriousAGSubscriptionError(summaryErr, quota) {
-		quota.IsForbidden = true
-		warnMsg, warnCode, warnReason, warnURL, needsReauth = summaryErr.Message, summaryErr.Code, summaryErr.Reason, summaryErr.ValidationURL, true
-	} else {
-		r.riskGuard.clearAccountBackoff(PlatformAntigravity, accountID)
+
+	explicitSummaryDenial := false
+	if summaryErr != nil {
+		if modelsErr != nil {
+			explicitSummaryDenial = isExplicitAGDenial(summaryErr)
+		} else {
+			explicitSummaryDenial = isAGValidationDenial(summaryErr) ||
+				(isExplicitAGDenial(summaryErr) && !isSpuriousAGSubscriptionError(summaryErr, quota))
+		}
 	}
-	r.applyAntigravityQuota(ctx, accountID, quota, warnMsg, warnCode, warnReason, warnURL, needsReauth)
+
+	switch {
+	case explicitSummaryDenial:
+		quota.IsForbidden = true
+		quota.Stale = true
+		warnMsg, warnCode, warnReason, warnURL, needsReauth = summaryErr.Message, summaryErr.Code, summaryErr.Reason, summaryErr.ValidationURL, true
+	case summaryStale && isAGValidationDenial(codeAssistErr):
+		quota.IsForbidden = true
+		quota.Stale = true
+		warnMsg, warnCode, warnReason, warnURL, needsReauth = codeAssistErr.Message, codeAssistErr.Code, codeAssistErr.Reason, codeAssistErr.ValidationURL, true
+	case summaryStale && cliValidationErr != nil:
+		quota.IsForbidden = true
+		quota.Stale = true
+		warnMsg, warnCode, warnReason, needsReauth = cliValidationErr.Message, http.StatusForbidden, cliValidationErr.Code, true
+	default:
+		if !summaryStale {
+			r.riskGuard.clearAccountBackoff(PlatformAntigravity, accountID)
+			r.agCacheMu.Lock()
+			r.agCache[acc.Email] = agCachedQuota{UpdatedAt: time.Now(), Quota: quota}
+			r.agCacheMu.Unlock()
+		}
+	}
+	// 防卡死脱困：当 fetchAvailableModels 正常返回有效模型且无新的验证拒绝，
+	// 同时 loadCodeAssist 明确识别为 FREE 或 retrieveUserQuotaSummary 明确改报 SUBSCRIPTION_REQUIRED 时，
+	// 允许解除历史 VALIDATION_REQUIRED，避免掉订阅的免费号永久卡死在旧验证态。
+	explicitNonValidationFree := modelsErr == nil && len(quota.Models) > 0 &&
+		(tierLabel == "FREE" || isSpuriousAGSubscriptionError(summaryErr, quota))
+	preserveDenialOnStale := summaryStale && !explicitNonValidationFree
+	r.applyAntigravityQuota(ctx, accountID, quota, warnMsg, warnCode, warnReason, warnURL, needsReauth, summaryStale, preserveDenialOnStale)
 	return nil
 }
 
@@ -265,7 +298,7 @@ func agPlatformEnum() string {
 	return "PLATFORM_UNSPECIFIED"
 }
 
-func (r *Runtime) loadAntigravityCodeAssist(ctx context.Context, baseURL, accessToken, preferredProject string) (projectID, tierID, tierLabel string, credits []AntigravityCredit) {
+func (r *Runtime) loadAntigravityCodeAssist(ctx context.Context, baseURL, accessToken, preferredProject, email string) (projectID, tierID, tierLabel string, credits []AntigravityCredit, apiErr *agGoogleAPIError) {
 	meta := map[string]any{
 		"ideName":       "antigravity",
 		"ideType":       "ANTIGRAVITY",
@@ -288,7 +321,7 @@ func (r *Runtime) loadAntigravityCodeAssist(ctx context.Context, baseURL, access
 	reqBytes, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1internal:loadCodeAssist", bytes.NewReader(reqBytes))
 	if err != nil {
-		return "", "", "", nil
+		return "", "", "", nil, nil
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", "application/json")
@@ -297,21 +330,26 @@ func (r *Runtime) loadAntigravityCodeAssist(ctx context.Context, baseURL, access
 
 	resp, err := r.httpClient.Do(req)
 	if err != nil {
-		return "", "", "", nil
+		return "", "", "", nil, nil
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", "", nil
+		if resp.StatusCode == http.StatusForbidden {
+			if parsed := parseAGGoogleError(resp.StatusCode, body, email); isExplicitAGDenial(parsed) {
+				return "", "", "", nil, parsed
+			}
+		}
+		return "", "", "", nil, nil
 	}
 
 	var doc struct {
-		Project      any `json:"cloudaicompanionProject"`
-		PaidTier     *agTierRaw `json:"paidTier"`
-		CurrentTier  *agTierRaw `json:"currentTier"`
+		Project     any        `json:"cloudaicompanionProject"`
+		PaidTier    *agTierRaw `json:"paidTier"`
+		CurrentTier *agTierRaw `json:"currentTier"`
 	}
 	if json.Unmarshal(body, &doc) != nil {
-		return "", "", "", nil
+		return "", "", "", nil, nil
 	}
 	projectID = extractAGProjectID(doc.Project)
 	if doc.PaidTier != nil {
@@ -330,7 +368,7 @@ func (r *Runtime) loadAntigravityCodeAssist(ctx context.Context, baseURL, access
 		tierID = doc.CurrentTier.resolvedID()
 	}
 	tierLabel = normalizeAGSubscriptionTier(tierID)
-	return projectID, tierID, tierLabel, credits
+	return projectID, tierID, tierLabel, credits, nil
 }
 
 type agTierRaw struct {
@@ -414,27 +452,42 @@ func (r *Runtime) postAntigravityCloudCode(ctx context.Context, endpoint, access
 	return out, nil
 }
 
-func (r *Runtime) applyAntigravityQuota(ctx context.Context, accountID string, quota *AntigravityQuota, errMsg string, errCode int, reason, validationURL string, reauth bool) {
+func (r *Runtime) applyAntigravityQuota(ctx context.Context, accountID string, quota *AntigravityQuota, errMsg string, errCode int, reason, validationURL string, reauth, summaryStale, preserveDenialOnStale bool) {
 	now := time.Now().UnixMilli()
 	r.mu.Lock()
 	for i := range r.state.AntigravityAccounts {
 		a := &r.state.AntigravityAccounts[i]
 		if a.ID == accountID {
+			prevQuota := a.Quota
+			preservePreviousAGQuota(quota, prevQuota, summaryStale)
+			preservePriorDenial := preserveDenialOnStale && !reauth && errMsg == "" && hasPriorAGDenialState(a)
+			if preservePriorDenial {
+				if (prevQuota != nil && prevQuota.IsForbidden) || a.ErrorReason == "VALIDATION_REQUIRED" || strings.TrimSpace(a.ValidationURL) != "" {
+					quota.IsForbidden = true
+				}
+				quota.Stale = true
+			}
 			a.Quota = quota
 			if quota.ProjectID != "" {
 				a.ProjectID = quota.ProjectID
 			}
-			a.QuotaError = errMsg
-			a.QuotaErrorCode = errCode
-			a.ErrorReason = reason
-			a.ValidationURL = validationURL
-			a.RequiresReauth = reauth
-			if reauth {
-				a.ReauthReason = errMsg
-			} else {
-				a.ReauthReason = ""
-				a.Disabled = false
-				a.DisabledReason = ""
+			if !preservePriorDenial {
+				a.QuotaError = errMsg
+				a.QuotaErrorCode = errCode
+				a.ErrorReason = reason
+				if validationURL != "" {
+					a.ValidationURL = validationURL
+				} else if !reauth || (reason != "" && reason != "VALIDATION_REQUIRED") {
+					a.ValidationURL = ""
+				}
+				a.RequiresReauth = reauth
+				if reauth {
+					a.ReauthReason = errMsg
+				} else {
+					a.ReauthReason = ""
+					a.Disabled = false
+					a.DisabledReason = ""
+				}
 			}
 			a.LastRefreshedAt = now
 			break
@@ -452,10 +505,21 @@ func (r *Runtime) markAntigravityStaleError(ctx context.Context, accountID, errM
 			if a.Quota != nil {
 				a.Quota.Stale = true
 			}
+			if reason == "VALIDATION_REQUIRED" || strings.TrimSpace(validationURL) != "" {
+				if a.Quota == nil {
+					a.Quota = &AntigravityQuota{UpdatedAt: time.Now().UnixMilli()}
+				}
+				a.Quota.IsForbidden = true
+				a.Quota.Stale = true
+			}
 			a.QuotaError = errMsg
 			a.QuotaErrorCode = errCode
 			a.ErrorReason = reason
-			a.ValidationURL = validationURL
+			if strings.TrimSpace(validationURL) != "" {
+				a.ValidationURL = validationURL
+			} else if reason != "" && reason != "VALIDATION_REQUIRED" && reauth {
+				a.ValidationURL = ""
+			}
 			if reauth {
 				a.RequiresReauth = true
 				a.ReauthReason = errMsg

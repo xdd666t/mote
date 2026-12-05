@@ -229,6 +229,13 @@ func (r *Runtime) upsertAntigravityAccount(ctx context.Context, email, displayNa
 		existing.DisabledReason = ""
 		existing.RequiresReauth = false
 		existing.ReauthReason = ""
+		existing.QuotaError = ""
+		existing.QuotaErrorCode = 0
+		existing.ErrorReason = ""
+		existing.ValidationURL = ""
+		if existing.Quota != nil {
+			existing.Quota.IsForbidden = false
+		}
 		existing.LastUsedAt = now
 		saved = *existing
 	} else {

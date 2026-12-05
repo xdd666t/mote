@@ -1,10 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "../types";
+import { CompactAccountGrid } from "../CompactAccountGrid";
+import { CompactAccountTable, buildUnifiedTableRows } from "../CompactAccountTable";
 import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
 import { CodexAccountCard } from "../cards/CodexAccountCard";
 import { WorkBuddyAccountCard } from "../cards/WorkBuddyAccountCard";
 import { AccountDetailDialog } from "../dialogs/AccountDetailDialog";
+
+afterEach(() => {
+  cleanup();
+});
 
 const agAccount: AntigravityAccountRecord = {
   id: "ag-1",
@@ -205,5 +211,192 @@ describe("AIHub account cards & model list entry", () => {
     expect(screen.getByText("Antigravity 全量模型与配额详情")).toBeTruthy();
     expect(screen.getByText("GCP Terms of Service")).toBeTruthy();
     expect(screen.getByText("Claude Opus 4.5 (High)")).toBeTruthy();
+  });
+
+  it("disables the switch button on active accounts across cards, compact grid, and table", () => {
+    const onSwitchCodexActive = vi.fn();
+    const onSwitchCodexIdle = vi.fn();
+    const onSwitchAG = vi.fn();
+    const onSwitchWB = vi.fn();
+    const onOpenLaunch = vi.fn();
+    const codexIdle: CodexAccountRecord = { ...codexAccount, id: "cx-2", email: "spare@openai.com" };
+
+    render(
+      <div>
+        <CodexAccountCard
+          account={codexAccount}
+          isActive={true}
+          selected={false}
+          isRefreshing={false}
+          isSwitching={false}
+          privacyMode={false}
+          sortable={false}
+          nowMs={1000}
+          onToggleSelect={vi.fn()}
+          onCopyIdentity={vi.fn()}
+          onOpenDetail={vi.fn()}
+          onSwitch={onSwitchCodexActive}
+          onOpenLaunchOptions={onOpenLaunch}
+          onRefresh={vi.fn()}
+          onReauth={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+        <CodexAccountCard
+          account={codexIdle}
+          isActive={false}
+          selected={false}
+          isRefreshing={false}
+          isSwitching={false}
+          privacyMode={false}
+          sortable={false}
+          nowMs={1000}
+          onToggleSelect={vi.fn()}
+          onCopyIdentity={vi.fn()}
+          onOpenDetail={vi.fn()}
+          onSwitch={onSwitchCodexIdle}
+          onRefresh={vi.fn()}
+          onReauth={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+        <AntigravityAccountCard
+          account={agAccount}
+          isActive={true}
+          selected={false}
+          isRefreshing={false}
+          isSwitching={false}
+          privacyMode={false}
+          sortable={false}
+          nowMs={1000}
+          onToggleSelect={vi.fn()}
+          onCopyIdentity={vi.fn()}
+          onOpenDetail={vi.fn()}
+          onOpenModels={vi.fn()}
+          onSwitch={onSwitchAG}
+          onRefresh={vi.fn()}
+          onReauth={vi.fn()}
+          onOpenValidation={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+        <WorkBuddyAccountCard
+          account={wbAccount}
+          isActive={true}
+          selected={false}
+          isRefreshing={false}
+          isSwitching={false}
+          isCheckingIn={false}
+          privacyMode={false}
+          sortable={false}
+          nowMs={1000}
+          onToggleSelect={vi.fn()}
+          onCopyIdentity={vi.fn()}
+          onOpenDetail={vi.fn()}
+          onSwitch={onSwitchWB}
+          onRefresh={vi.fn()}
+          onCheckin={vi.fn()}
+          onReauth={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </div>,
+    );
+
+    const activeCxBtn = within(screen.getByTestId("codex-card-cx-1")).getByRole("button", { name: "切号" }) as HTMLButtonElement;
+    expect(activeCxBtn.disabled).toBe(true);
+    expect(activeCxBtn.title).toBe("当前已是此账号");
+    fireEvent.click(activeCxBtn);
+    expect(onSwitchCodexActive).not.toHaveBeenCalled();
+
+    const activeCxLaunchBtn = within(screen.getByTestId("codex-card-cx-1")).getByRole("button", { name: "切号与启动选项" }) as HTMLButtonElement;
+    expect(activeCxLaunchBtn.disabled).toBe(false);
+    fireEvent.click(activeCxLaunchBtn);
+    expect(onOpenLaunch).toHaveBeenCalledTimes(1);
+
+    const idleCxBtn = within(screen.getByTestId("codex-card-cx-2")).getByRole("button", { name: "切号" }) as HTMLButtonElement;
+    expect(idleCxBtn.disabled).toBe(false);
+    fireEvent.click(idleCxBtn);
+    expect(onSwitchCodexIdle).toHaveBeenCalledTimes(1);
+
+    const activeAgBtn = within(screen.getByTestId("ag-card-ag-1")).getByRole("button", { name: "切号" }) as HTMLButtonElement;
+    expect(activeAgBtn.disabled).toBe(true);
+    fireEvent.click(activeAgBtn);
+    expect(onSwitchAG).not.toHaveBeenCalled();
+
+    const activeWbBtn = within(screen.getByTestId("wb-card-wb-1")).getByRole("button", { name: "切号" }) as HTMLButtonElement;
+    expect(activeWbBtn.disabled).toBe(true);
+    fireEvent.click(activeWbBtn);
+    expect(onSwitchWB).not.toHaveBeenCalled();
+
+    cleanup();
+
+    const onGridSwitch = vi.fn();
+    render(
+      <CompactAccountGrid
+        singlePlatform="codex"
+        codexAccounts={[codexAccount, codexIdle]}
+        antigravityAccounts={[]}
+        workBuddyAccounts={[]}
+        activeIds={{ codex: "cx-1" }}
+        selectedKeys={new Set()}
+        busyRefreshKey={null}
+        busySwitchKey={null}
+        busyCheckinId={null}
+        privacyMode={false}
+        nowMs={1000}
+        onToggleSelect={vi.fn()}
+        onCopyIdentity={vi.fn()}
+        onOpenDetail={vi.fn()}
+        onSwitch={onGridSwitch}
+        onOpenLaunchOptions={vi.fn()}
+        onRefresh={vi.fn()}
+        onCheckin={vi.fn()}
+      />,
+    );
+
+    const gridActiveBtn = within(screen.getByTestId("compact-card-codex-cx-1")).getByRole("button", { name: "切号" }) as HTMLButtonElement;
+    expect(gridActiveBtn.disabled).toBe(true);
+    expect(gridActiveBtn.title).toBe("当前已是此账号");
+    fireEvent.click(gridActiveBtn);
+    expect(onGridSwitch).not.toHaveBeenCalled();
+
+    const gridIdleBtn = within(screen.getByTestId("compact-card-codex-cx-2")).getByRole("button", { name: "切号" }) as HTMLButtonElement;
+    expect(gridIdleBtn.disabled).toBe(false);
+    fireEvent.click(gridIdleBtn);
+    expect(onGridSwitch).toHaveBeenCalledWith("codex", "cx-2");
+
+    cleanup();
+
+    const onTableSwitch = vi.fn();
+    const rows = buildUnifiedTableRows([codexAccount, codexIdle], [], [], { codex: "cx-1" }, false);
+    render(
+      <CompactAccountTable
+        singlePlatform="codex"
+        rows={rows}
+        selectedKeys={new Set()}
+        busyRefreshKey={null}
+        busySwitchKey={null}
+        busyCheckinId={null}
+        onToggleSelect={vi.fn()}
+        onToggleSelectAll={vi.fn()}
+        onCopyIdentity={vi.fn()}
+        onOpenDetail={vi.fn()}
+        onSwitch={onTableSwitch}
+        onRefresh={vi.fn()}
+        onCheckin={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    const tableButtons = screen.getAllByRole("button", { name: "切号" }) as HTMLButtonElement[];
+    expect(tableButtons).toHaveLength(2);
+    expect(tableButtons[0]!.disabled).toBe(true);
+    expect(tableButtons[0]!.title).toBe("当前已是此账号");
+    expect(tableButtons[1]!.disabled).toBe(false);
+    fireEvent.click(tableButtons[0]!);
+    fireEvent.click(tableButtons[1]!);
+    expect(onTableSwitch).toHaveBeenCalledTimes(1);
+    expect(onTableSwitch).toHaveBeenCalledWith("codex", "cx-2");
   });
 });

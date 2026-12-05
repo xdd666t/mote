@@ -297,7 +297,7 @@ export class AIHubState extends ObservableStateBase {
   public floatingCardState: FloatingCardState = {
     visible: false,
     alwaysOnTop: true,
-    opacity: 0.96,
+    opacity: 1.0,
     supported: false,
   };
   private tabFilters: Record<AIPlatformScope, AIHubTabFilterState> = {

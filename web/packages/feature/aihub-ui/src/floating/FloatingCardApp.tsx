@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Blend,
   Clock,
   ExternalLink,
   Loader2,
@@ -8,7 +9,6 @@ import {
   Play,
   RefreshCw,
   Sparkles,
-  SunDim,
   X,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
@@ -40,12 +40,29 @@ const FloatingTabs: readonly { readonly id: AIPlatformId; readonly short: string
   { id: "workbuddy", short: "WB" },
 ];
 
+const FloatingOpacityMinPct = 50;
+const FloatingOpacityMaxPct = 100;
+const FloatingOpacityPresets: readonly number[] = [55, 70, 85, 100];
+
 export const FloatingCardApp: React.FC = () => {
   const env = useAppEnvironment();
   const vm = useScopedViewModel(() => new AIHubViewModel(env));
   const state = useObserveState(vm.state);
   const [platform, setPlatform] = useState<AIPlatformId>("codex");
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [opacityMenuOpen, setOpacityMenuOpen] = useState(false);
+  const [draftOpacity, setDraftOpacity] = useState<number | null>(null);
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const opacityPopoverRef = useRef<HTMLDivElement | null>(null);
+  const opacityBtnWrapRef = useRef<HTMLDivElement | null>(null);
+  const hoveredRef = useRef(false);
+  const opacityMenuOpenRef = useRef(false);
+  const lastSentHoverOpaqueRef = useRef<boolean | null>(null);
+  const pendingOpacityRef = useRef<number | null>(null);
+  const opacityInFlightRef = useRef(false);
+
+  opacityMenuOpenRef.current = opacityMenuOpen;
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -103,15 +120,134 @@ export const FloatingCardApp: React.FC = () => {
     void vm.setFloatingCardOptions({ alwaysOnTop: !cardState.alwaysOnTop });
   };
 
-  const handleCycleOpacity = () => {
-    const next = cardState.opacity >= 0.9 ? 0.8 : 0.96;
-    void vm.setFloatingCardOptions({ opacity: next });
+  const configuredOpacity = draftOpacity ?? cardState.opacity;
+  const opacityPct = Math.min(
+    FloatingOpacityMaxPct,
+    Math.max(FloatingOpacityMinPct, Math.round(configuredOpacity * 100)),
+  );
+  const isTranslucent = opacityPct < FloatingOpacityMaxPct;
+
+  const syncHoverOpaque = useCallback(
+    (hovered: boolean, menuOpen: boolean, opacity: number) => {
+      const wantHoverOpaque = hovered && !menuOpen && opacity < 0.995;
+      if (lastSentHoverOpaqueRef.current === wantHoverOpaque) {
+        return;
+      }
+      lastSentHoverOpaqueRef.current = wantHoverOpaque;
+      void vm.setFloatingCardOptions({ hoverOpaque: wantHoverOpaque });
+    },
+    [vm],
+  );
+
+  const flushOpacityQueue = useCallback(async () => {
+    if (opacityInFlightRef.current) {
+      return;
+    }
+    opacityInFlightRef.current = true;
+    try {
+      while (pendingOpacityRef.current !== null) {
+        const nextOpacity = pendingOpacityRef.current;
+        pendingOpacityRef.current = null;
+        const wantHoverOpaque = hoveredRef.current && !opacityMenuOpenRef.current && nextOpacity < 0.995;
+        lastSentHoverOpaqueRef.current = wantHoverOpaque;
+        await vm.setFloatingCardOptions({ opacity: nextOpacity, hoverOpaque: wantHoverOpaque });
+      }
+    } finally {
+      opacityInFlightRef.current = false;
+      if (pendingOpacityRef.current === null) {
+        setDraftOpacity(null);
+      } else {
+        void flushOpacityQueue();
+      }
+    }
+  }, [vm]);
+
+  const applyOpacityPct = useCallback(
+    (pct: number) => {
+      const clampedPct = Math.min(FloatingOpacityMaxPct, Math.max(FloatingOpacityMinPct, Math.round(pct)));
+      const nextOpacity = Number((clampedPct / 100).toFixed(2));
+      setDraftOpacity(nextOpacity);
+      pendingOpacityRef.current = nextOpacity;
+      void flushOpacityQueue();
+    },
+    [flushOpacityQueue],
+  );
+
+  useEffect(() => {
+    syncHoverOpaque(hoveredRef.current, opacityMenuOpen, configuredOpacity);
+  }, [opacityMenuOpen, configuredOpacity, syncHoverOpaque]);
+
+  useEffect(() => {
+    const handleDocLeave = () => {
+      hoveredRef.current = false;
+      syncHoverOpaque(false, opacityMenuOpenRef.current, draftOpacity ?? cardState.opacity);
+    };
+    const handleWindowBlur = () => {
+      setOpacityMenuOpen(false);
+      const stillHovered = Boolean(rootRef.current?.matches(":hover"));
+      hoveredRef.current = stillHovered;
+      syncHoverOpaque(stillHovered, false, draftOpacity ?? cardState.opacity);
+    };
+    document.documentElement.addEventListener("mouseleave", handleDocLeave);
+    window.addEventListener("blur", handleWindowBlur);
+    return () => {
+      document.documentElement.removeEventListener("mouseleave", handleDocLeave);
+      window.removeEventListener("blur", handleWindowBlur);
+    };
+  }, [cardState.opacity, draftOpacity, syncHoverOpaque]);
+
+  useEffect(() => {
+    if (!opacityMenuOpen) {
+      return;
+    }
+    const handlePointerDown = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (!target) {
+        return;
+      }
+      if (opacityPopoverRef.current?.contains(target) || opacityBtnWrapRef.current?.contains(target)) {
+        return;
+      }
+      setOpacityMenuOpen(false);
+    };
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setOpacityMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [opacityMenuOpen]);
+
+  const handleRootMouseEnter = () => {
+    hoveredRef.current = true;
+    syncHoverOpaque(true, opacityMenuOpenRef.current, configuredOpacity);
+  };
+
+  const handleRootMouseMove = () => {
+    if (!hoveredRef.current) {
+      hoveredRef.current = true;
+      syncHoverOpaque(true, opacityMenuOpenRef.current, configuredOpacity);
+    }
+  };
+
+  const handleRootMouseLeave = () => {
+    hoveredRef.current = false;
+    syncHoverOpaque(false, opacityMenuOpenRef.current, configuredOpacity);
   };
 
   return (
     <div
+      ref={rootRef}
       data-testid="aihub-floating-card"
-      className="flex h-screen w-screen flex-col overflow-hidden select-none"
+      onMouseEnter={handleRootMouseEnter}
+      onMouseMove={handleRootMouseMove}
+      onMouseLeave={handleRootMouseLeave}
+      className="relative flex h-screen w-screen flex-col overflow-hidden select-none"
       style={{
         backgroundColor: "var(--mote-bg)",
         color: "var(--mote-text-primary)",
@@ -158,12 +294,15 @@ export const FloatingCardApp: React.FC = () => {
           >
             {cardState.alwaysOnTop ? <Pin size={12} /> : <PinOff size={12} />}
           </TinyWinBtn>
-          <TinyWinBtn
-            title={`切换透明度 (当前 ${Math.round(cardState.opacity * 100)}%)`}
-            onClick={handleCycleOpacity}
-          >
-            <SunDim size={12} />
-          </TinyWinBtn>
+          <div ref={opacityBtnWrapRef} className="inline-flex">
+            <TinyWinBtn
+              title={isTranslucent ? `调节透明度（当前 ${opacityPct}%，移入恢复 100%）` : "调节透明度（当前 100%）"}
+              active={opacityMenuOpen || isTranslucent}
+              onClick={() => setOpacityMenuOpen((open) => !open)}
+            >
+              <Blend size={12} />
+            </TinyWinBtn>
+          </div>
           <TinyWinBtn
             title="刷新当前平台配额"
             disabled={state.refreshingAll}
@@ -181,6 +320,66 @@ export const FloatingCardApp: React.FC = () => {
       </div>
 
       {/* 主体：当前生效配额 + 推荐一键切换 */}
+      {opacityMenuOpen && (
+        <div
+          ref={opacityPopoverRef}
+          data-testid="floating-opacity-popover"
+          style={{
+            ...NoDragStyle,
+            backgroundColor: "var(--mote-surface)",
+            border: "1px solid var(--mote-border-strong)",
+            boxShadow: "0 8px 24px rgba(15, 23, 42, 0.16)",
+          }}
+          className="absolute right-2 top-10 z-30 flex w-[198px] flex-col gap-2 rounded-[10px] p-2.5"
+        >
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+              窗口透明度
+            </span>
+            <span
+              className="font-mono font-semibold tabular-nums"
+              style={{ color: isTranslucent ? "var(--mote-accent)" : "var(--mote-text-primary)" }}
+            >
+              {opacityPct}%
+            </span>
+          </div>
+          <input
+            type="range"
+            data-testid="floating-opacity-slider"
+            aria-label="调节悬浮窗透明度"
+            min={FloatingOpacityMinPct}
+            max={FloatingOpacityMaxPct}
+            step={1}
+            value={opacityPct}
+            onChange={(ev) => applyOpacityPct(Number(ev.target.value))}
+            className="h-1.5 w-full cursor-pointer"
+            style={{ accentColor: "var(--mote-accent)" }}
+          />
+          <div className="grid grid-cols-4 gap-1">
+            {FloatingOpacityPresets.map((preset) => {
+              const selected = opacityPct === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => applyOpacityPct(preset)}
+                  className="h-6 rounded-[6px] font-mono text-[10px] font-semibold tabular-nums cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: selected ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+                    color: selected ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                    border: selected ? "1px solid var(--mote-accent-ring, var(--mote-accent))" : "1px solid transparent",
+                  }}
+                >
+                  {preset}%
+                </button>
+              );
+            })}
+          </div>
+          <div className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            移入窗口自动恢复 100%
+          </div>
+        </div>
+      )}
       <div className="flex flex-1 min-h-0 flex-col justify-between gap-2 overflow-y-auto p-2.5">
         {!snap ? (
           <div className="flex flex-1 items-center justify-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
@@ -272,6 +471,7 @@ const TinyWinBtn: React.FC<{
     type="button"
     title={title}
     aria-label={title}
+    aria-pressed={active}
     disabled={disabled}
     onClick={onClick}
     className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)] disabled:opacity-45"

@@ -91,6 +91,64 @@ func isExplicitAGDenial(err *agGoogleAPIError) bool {
 	return err.Reason == "VALIDATION_REQUIRED" || err.Reason == "SUBSCRIPTION_REQUIRED" || strings.TrimSpace(err.ValidationURL) != ""
 }
 
+func isAGValidationDenial(err *agGoogleAPIError) bool {
+	if err == nil {
+		return false
+	}
+	return err.Reason == "VALIDATION_REQUIRED" ||
+		strings.TrimSpace(err.ValidationURL) != "" ||
+		strings.Contains(err.Message, "Verify your account")
+}
+
+func hasPriorAGDenialState(a *storedAntigravityAccount) bool {
+	if a == nil {
+		return false
+	}
+	if a.RequiresReauth || strings.TrimSpace(a.ValidationURL) != "" || (a.Quota != nil && a.Quota.IsForbidden) {
+		return true
+	}
+	return a.ErrorReason == "VALIDATION_REQUIRED" || a.ErrorReason == "SUBSCRIPTION_REQUIRED"
+}
+
+// preservePreviousAGQuota 对齐 cockpit-tools preserve_failed_quota_summary：
+// 当本次刷新因 403/受限/接口退化未能拿回最新分组配额桶或套餐元数据时，
+// 保留上次成功的套餐、项目、积分与配额桶（「上次成功数据」），防止被空值覆盖。
+func preservePreviousAGQuota(quota, prev *AntigravityQuota, summaryStale bool) {
+	if quota == nil || prev == nil {
+		return
+	}
+	sameProject := quota.ProjectID == "" || prev.ProjectID == "" || quota.ProjectID == prev.ProjectID
+	sameTier := quota.SubscriptionTier == "" || prev.SubscriptionTier == "" || quota.SubscriptionTier == prev.SubscriptionTier
+	if !sameProject || !sameTier {
+		return
+	}
+	if quota.SubscriptionTier == "" {
+		quota.SubscriptionTier = prev.SubscriptionTier
+	}
+	if quota.TierID == "" {
+		quota.TierID = prev.TierID
+	}
+	if quota.ProjectID == "" {
+		quota.ProjectID = prev.ProjectID
+	}
+	if !quota.IsGCPTos {
+		quota.IsGCPTos = prev.IsGCPTos
+	}
+	if len(quota.Credits) == 0 && len(prev.Credits) > 0 {
+		quota.Credits = append([]AntigravityCredit(nil), prev.Credits...)
+	}
+	if summaryStale || quota.IsForbidden {
+		if len(quota.Buckets) == 0 && len(prev.Buckets) > 0 {
+			quota.Buckets = append([]AntigravityQuotaBucket(nil), prev.Buckets...)
+			quota.Stale = true
+		}
+		if len(quota.Models) == 0 && len(prev.Models) > 0 {
+			quota.Models = append([]AntigravityModelQuota(nil), prev.Models...)
+			quota.Stale = true
+		}
+	}
+}
+
 func buildAntigravityQuota(
 	modelsPayload, summaryPayload map[string]any,
 	tierLabel, tierID, projectID string,

@@ -227,16 +227,14 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
             variant={isActive ? "soft" : "primary"}
             title={
               isActive
-                ? restartOnSwitch
-                  ? "重新写入三端并重启客户端"
-                  : "重新写入三端凭据"
+                ? "当前已是此账号"
                 : restartOnSwitch
                   ? "切到此账号并重启客户端"
                   : "切到此账号"
             }
-            disabled={isSwitching || Boolean(account.pendingOAuth && !account.hasRefreshToken)}
+            disabled={isActive || isSwitching || Boolean(account.pendingOAuth && !account.hasRefreshToken)}
             icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
-            onClick={onSwitch}
+            onClick={isActive ? undefined : onSwitch}
           >
             切号
           </MoteButton>

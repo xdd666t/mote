@@ -912,14 +912,13 @@ export class AIHubViewModel {
     }
   }
 
-  public async setFloatingCardOptions(opts: { alwaysOnTop?: boolean; opacity?: number }): Promise<void> {
+  public async setFloatingCardOptions(opts: { alwaysOnTop?: boolean; opacity?: number; hoverOpaque?: boolean }): Promise<void> {
+    const hoverOnly = opts.alwaysOnTop === undefined && opts.opacity === undefined && opts.hoverOpaque !== undefined;
     try {
       const st = (await this.env.backend.call("aihub.setFloatingCardOptions", opts)) as unknown as FloatingCardState;
-      if (st && typeof st.visible === "boolean") {
-        this.state.setFloatingCardState(st);
-      }
+      if (st && typeof st.visible === "boolean") this.state.setFloatingCardState(st);
     } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "更新悬浮窗配置失败");
+      if (!hoverOnly) showMoteToast(err instanceof Error ? err.message : "更新悬浮窗配置失败");
     }
   }
 

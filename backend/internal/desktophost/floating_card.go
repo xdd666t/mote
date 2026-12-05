@@ -19,14 +19,29 @@ type FloatingCardManager struct {
 	visible             bool
 	alwaysOnTop         bool
 	opacity             float64
+	hoverOpaque         bool
 }
 
 func NewFloatingCardManager(headlessSim bool) *FloatingCardManager {
 	return &FloatingCardManager{
 		headlessSim: headlessSim,
 		alwaysOnTop: true,
-		opacity:     0.96,
+		opacity:     1.0,
 	}
+}
+
+func (m *FloatingCardManager) effectiveOpacityLocked() float64 {
+	if m.hoverOpaque {
+		return 1.0
+	}
+	return m.opacity
+}
+
+// EffectiveOpacity 返回当前实际应用到原生窗口的不透明度（供测试与状态诊断）。
+func (m *FloatingCardManager) EffectiveOpacity() float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.effectiveOpacityLocked()
 }
 
 func (m *FloatingCardManager) SetUseEmbeddedFrontend(enabled bool) {
@@ -63,6 +78,7 @@ func (m *FloatingCardManager) ToggleFloatingCard(baseURL string, visible *bool) 
 
 	if m.headlessSim {
 		m.visible = wantVisible
+		m.hoverOpaque = false
 		st := contract.FloatingCardState{
 			Visible:     m.visible,
 			AlwaysOnTop: m.alwaysOnTop,
@@ -76,6 +92,7 @@ func (m *FloatingCardManager) ToggleFloatingCard(baseURL string, visible *bool) 
 	if !wantVisible {
 		win := m.win
 		m.visible = false
+		m.hoverOpaque = false
 		m.mu.Unlock()
 		if win != nil && !win.IsDestroyed() {
 			win.Hide()
@@ -86,7 +103,8 @@ func (m *FloatingCardManager) ToggleFloatingCard(baseURL string, visible *bool) 
 	if m.win != nil && !m.win.IsDestroyed() {
 		win := m.win
 		top := m.alwaysOnTop
-		op := m.opacity
+		m.hoverOpaque = false
+		op := m.effectiveOpacityLocked()
 		m.visible = true
 		m.mu.Unlock()
 		win.SetAlwaysOnTop(top)
@@ -101,7 +119,8 @@ func (m *FloatingCardManager) ToggleFloatingCard(baseURL string, visible *bool) 
 		loadURL = "/?view=floating-card"
 	}
 	top := m.alwaysOnTop
-	op := m.opacity
+	m.hoverOpaque = false
+	op := m.effectiveOpacityLocked()
 	opts := mygo.WindowOptions{
 		Title:           "Mote AI 悬浮额度卡",
 		URL:             loadURL,
@@ -145,24 +164,27 @@ func (m *FloatingCardManager) ToggleFloatingCard(baseURL string, visible *bool) 
 	return m.FloatingCardState(), nil
 }
 
-func (m *FloatingCardManager) SetFloatingCardOptions(alwaysOnTop *bool, opacity *float64) contract.FloatingCardState {
+func (m *FloatingCardManager) SetFloatingCardOptions(opts contract.FloatingCardOptions) contract.FloatingCardState {
 	m.mu.Lock()
-	if alwaysOnTop != nil {
-		m.alwaysOnTop = *alwaysOnTop
+	if opts.AlwaysOnTop != nil {
+		m.alwaysOnTop = *opts.AlwaysOnTop
 	}
-	if opacity != nil {
-		v := *opacity
-		if v < 0.55 {
-			v = 0.55
+	if opts.Opacity != nil {
+		v := *opts.Opacity
+		if v < 0.50 {
+			v = 0.50
 		}
 		if v > 1.0 {
 			v = 1.0
 		}
 		m.opacity = v
 	}
+	if opts.HoverOpaque != nil {
+		m.hoverOpaque = *opts.HoverOpaque
+	}
 	win := m.win
 	top := m.alwaysOnTop
-	op := m.opacity
+	op := m.effectiveOpacityLocked()
 	headless := m.headlessSim
 	m.mu.Unlock()
 
@@ -178,6 +200,7 @@ func (m *FloatingCardManager) CloseFloatingCard() {
 	win := m.win
 	m.win = nil
 	m.visible = false
+	m.hoverOpaque = false
 	headless := m.headlessSim
 	m.mu.Unlock()
 	if !headless && win != nil && !win.IsDestroyed() {

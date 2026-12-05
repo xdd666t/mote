@@ -210,16 +210,14 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
               variant={isActive ? "soft" : "primary"}
               title={
                 isActive
-                  ? restartOnSwitch
-                    ? "重新写入并重启客户端"
-                    : "重新写入本机凭据"
+                  ? "当前已是此账号"
                   : restartOnSwitch
                     ? "切到此账号并重启客户端"
                     : "切到此账号"
               }
-              disabled={isSwitching}
+              disabled={isActive || isSwitching}
               icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
-              onClick={onSwitch}
+              onClick={isActive ? undefined : onSwitch}
             >
               切号
             </MoteButton>

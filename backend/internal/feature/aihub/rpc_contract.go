@@ -69,7 +69,7 @@ func Contract() contract.FeatureContract {
 			{Method: "aihub.listWakeupHistory", ReqTS: "{ platform?: string }", RespTS: "{ entries: unknown[] }"},
 			{Method: "aihub.floatingCardStatus", ReqTS: "Record<string, never>", RespTS: "{ visible: boolean; alwaysOnTop: boolean; opacity: number; supported: boolean }"},
 			{Method: "aihub.toggleFloatingCard", ReqTS: "{ visible?: boolean }", RespTS: "{ visible: boolean; alwaysOnTop: boolean; opacity: number; supported: boolean }"},
-			{Method: "aihub.setFloatingCardOptions", ReqTS: "{ alwaysOnTop?: boolean; opacity?: number }", RespTS: "{ visible: boolean; alwaysOnTop: boolean; opacity: number; supported: boolean }"},
+			{Method: "aihub.setFloatingCardOptions", ReqTS: "{ alwaysOnTop?: boolean; opacity?: number; hoverOpaque?: boolean }", RespTS: "{ visible: boolean; alwaysOnTop: boolean; opacity: number; supported: boolean }"},
 			{Method: "aihub.focusMainWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
 		},
 		EventTopics: []contract.EventTopicEntry{
