@@ -25,6 +25,7 @@ import (
 	"mote/backend/internal/feature/sysgeek"
 	"mote/backend/internal/feature/updater"
 	"mote/backend/internal/feature/vision"
+	"mote/backend/internal/feature/webdav"
 )
 
 type WindowHost interface {
@@ -65,6 +66,7 @@ type RuntimeGraph struct {
 	DocRuntime      *doc.Runtime
 	MediaRuntime    *media.Runtime
 	SysGeekRuntime  *sysgeek.Runtime
+	WebdavRuntime   *webdav.Runtime
 	RPCServer        *desktopipc.Server
 	WindowHost       WindowHost
 	FloatingCardHost FloatingCardHost
@@ -143,11 +145,13 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	g.MediaRuntime = media.NewRuntime(g.EngineRuntime.ResolveBinary, g.EngineRuntime.ResolveModelDir, g.JobManager, logger, paths.TempDir)
 	g.SysGeekRuntime = sysgeek.NewRuntime(paths, store, logger)
 	g.SysGeekRuntime.SetBinaryResolver(g.EngineRuntime.ResolveBinary)
+	g.WebdavRuntime = webdav.NewRuntime(paths, store, vault, logger, g.newWebdavDataPort(), broadcast)
 
 	g.registerCoreRPC()
 	g.registerUpdaterRPC()
 	g.registerWorkshopRPC()
 	g.registerAIHubAdvancedRPC()
+	g.registerWebdavRPC()
 	g.registerVisionHTTP()
 
 	if err = g.RPCServer.Start(); err != nil {
@@ -235,6 +239,9 @@ func (g *RuntimeGraph) Shutdown(ctx context.Context) error {
 		}
 		if g.SysGeekRuntime != nil {
 			_ = g.SysGeekRuntime.Shutdown(ctx)
+		}
+		if g.WebdavRuntime != nil {
+			_ = g.WebdavRuntime.Shutdown(ctx)
 		}
 		if g.JobManager != nil {
 			if err := g.JobManager.Shutdown(ctx); err != nil && firstErr == nil {

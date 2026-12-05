@@ -23,6 +23,16 @@ export interface RpcMethodMap {
   "settings.exportBackup": { req: { passphrase?: string }; resp: { backupPath: string; decryptorHtmlPath?: string } };
   "settings.previewBackup": { req: { path: string; passphrase?: string }; resp: Record<string, unknown> };
   "settings.importBackup": { req: { path: string; passphrase?: string; restoreSettings?: boolean; restoreAIHub?: boolean }; resp: { restoredSettings: boolean; restoredAccounts: number; restoredMcps: number } };
+  "webdav.snapshot": { req: Record<string, never>; resp: Record<string, unknown> };
+  "webdav.updateConfig": { req: Record<string, unknown>; resp: Record<string, unknown> };
+  "webdav.testConnection": { req: Record<string, unknown>; resp: Record<string, unknown> };
+  "webdav.listBackups": { req: Record<string, never>; resp: { items: unknown[] } };
+  "webdav.uploadNow": { req: { force?: boolean }; resp: Record<string, unknown> };
+  "webdav.previewRestore": { req: { fileName: string; passphrase?: string }; resp: Record<string, unknown> };
+  "webdav.applyRestore": { req: { fileName: string; mode: string; passphrase?: string }; resp: Record<string, unknown> };
+  "webdav.deleteBackup": { req: { fileName: string }; resp: { ok: boolean } };
+  "webdav.exportDecryptor": { req: { fileName: string }; resp: { htmlPath: string } };
+  "webdav.dismissNotice": { req: Record<string, never>; resp: Record<string, unknown> };
   "updater.status": { req: Record<string, never>; resp: Record<string, unknown> };
   "updater.check": { req: { manual?: boolean }; resp: Record<string, unknown> };
   "updater.install": { req: Record<string, never>; resp: Record<string, unknown> };
@@ -182,6 +192,7 @@ export interface BackendEventTopicMap {
   "host.windowState": Record<string, unknown>;
   "host.appForeground": { reason?: string };
   "settings.updated": Record<string, unknown>;
+  "webdav.updated": Record<string, unknown>;
   "updater.status": Record<string, unknown>;
   "updater.progress": Record<string, unknown>;
   "jobs.updated": Record<string, unknown>;
