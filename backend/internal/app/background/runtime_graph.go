@@ -204,6 +204,9 @@ func (g *RuntimeGraph) Shutdown(ctx context.Context) error {
 				firstErr = err
 			}
 		}
+		if g.AIHubRuntime != nil {
+			g.AIHubRuntime.Shutdown(ctx)
+		}
 		if g.SysGeekRuntime != nil {
 			_ = g.SysGeekRuntime.Shutdown(ctx)
 		}
@@ -400,10 +403,9 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		if err != nil {
 			return nil, err
 		}
-		aiSnap := g.AIHubRuntime.Snapshot()
 		backupPath, htmlPath, expErr := g.SettingsRuntime.ExportBackup(p.Passphrase, map[string]any{
-			"aihubAccounts": aiSnap.Accounts,
-			"mcpServers":    aiSnap.MCPServers,
+			"aihubAccounts": g.AIHubRuntime.ExportBackupAccounts(),
+			"mcpServers":    []any{},
 		})
 		if expErr != nil {
 			return nil, expErr

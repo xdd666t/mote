@@ -1,0 +1,25 @@
+//go:build !windows
+
+package platform
+
+import "errors"
+
+func ReadGenericCredential(_ string) ([]byte, bool, error) {
+	return nil, false, nil
+}
+
+func WriteGenericCredential(_, _ string, _ []byte) error {
+	return errors.New("当前平台不支持 Windows Credential Manager")
+}
+
+func DeleteGenericCredential(_ string) error {
+	return nil
+}
+
+func DPAPIUnprotect(_ []byte) ([]byte, error) {
+	return nil, errors.New("当前平台不支持 Windows DPAPI")
+}
+
+func DecryptElectronSafeStorage(_ string, _ []byte) ([]byte, error) {
+	return nil, errors.New("当前平台不支持 Windows Electron SafeStorage 解密")
+}

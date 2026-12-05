@@ -283,7 +283,13 @@ func BuildWindowsExe(repoRoot string) int {
 	}
 
 	fmt.Println("==> 4/4 执行打包冒烟自检 (--smoke-verify)")
-	cmd := exec.Command(exeOut, "--smoke-verify", "--static-dir", webDistTarget)
+	smokeDir, mkErr := os.MkdirTemp("", "mote-smoke-verify-*")
+	if mkErr != nil {
+		fmt.Fprintf(os.Stderr, "[build-exe] 创建冒烟临时目录失败: %v\n", mkErr)
+		return 1
+	}
+	defer os.RemoveAll(smokeDir)
+	cmd := exec.Command(exeOut, "--smoke-verify", "--data-dir", smokeDir, "--static-dir", webDistTarget)
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "MOTE_SMOKE_OK") {
 		fmt.Fprintf(os.Stderr, "[build-exe] 冒烟自检失败: err=%v, output=%s\n", err, string(out))
