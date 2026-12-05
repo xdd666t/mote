@@ -145,8 +145,128 @@ export interface AutoBackupSettings {
   readonly lastBackupAt?: number;
 }
 
+export interface CodexAutoSwitchConfig {
+  readonly alertEnabled: boolean;
+  readonly autoSwitchEnabled: boolean;
+  readonly primaryThreshold: number;
+  readonly secondaryThreshold: number;
+  readonly scopeMode: "all" | "group" | "selected";
+  readonly candidateGroupId?: string;
+  readonly candidateAccountIds?: readonly string[];
+  readonly restartOnAutoSwitch: boolean;
+}
+
+export interface AntigravityAutoSwitchConfig {
+  readonly alertEnabled: boolean;
+  readonly autoSwitchEnabled: boolean;
+  readonly claudeEnabled: boolean;
+  readonly claudeThreshold: number;
+  readonly geminiEnabled: boolean;
+  readonly geminiThreshold: number;
+  readonly fiveHourThreshold: number;
+  readonly weeklyThreshold: number;
+  readonly scopeMode: "all" | "group" | "selected";
+  readonly candidateGroupId?: string;
+  readonly candidateAccountIds?: readonly string[];
+  readonly restartOnAutoSwitch: boolean;
+}
+
+export interface WorkBuddyAlertConfig {
+  readonly alertEnabled: boolean;
+  readonly minCreditsThreshold: number;
+  readonly expiring24hAlert: boolean;
+}
+
+export interface AutoGuardSettings {
+  readonly codex: CodexAutoSwitchConfig;
+  readonly antigravity: AntigravityAutoSwitchConfig;
+  readonly workbuddy: WorkBuddyAlertConfig;
+}
+
+export const DefaultAutoGuardSettings: AutoGuardSettings = {
+  codex: {
+    alertEnabled: true,
+    autoSwitchEnabled: false,
+    primaryThreshold: 15,
+    secondaryThreshold: 10,
+    scopeMode: "all",
+    restartOnAutoSwitch: true,
+  },
+  antigravity: {
+    alertEnabled: true,
+    autoSwitchEnabled: false,
+    claudeEnabled: true,
+    claudeThreshold: 15,
+    geminiEnabled: true,
+    geminiThreshold: 15,
+    fiveHourThreshold: 15,
+    weeklyThreshold: 10,
+    scopeMode: "all",
+    restartOnAutoSwitch: true,
+  },
+  workbuddy: {
+    alertEnabled: true,
+    minCreditsThreshold: 20,
+    expiring24hAlert: true,
+  },
+};
+
+export interface ManagedInstance {
+  readonly id: string;
+  readonly platform: AIPlatformId;
+  readonly name: string;
+  readonly isDefault?: boolean;
+  readonly profileDir: string;
+  readonly bindAccountId?: string;
+  readonly launchMode: "app" | "cli";
+  readonly workDir?: string;
+  readonly extraArgs?: string;
+  readonly lastPid?: number;
+  readonly running: boolean;
+  readonly createdAt: number;
+  readonly lastLaunchedAt?: number;
+}
+
+export interface WakeupTask {
+  readonly id: string;
+  readonly platform: AIPlatformId;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly mode: "schedule" | "on_reset";
+  readonly times?: readonly string[];
+  readonly accountIds?: readonly string[];
+  readonly model?: string;
+  readonly lastRunAt?: number;
+  readonly lastStatus?: "ok" | "partial" | "failed" | string;
+  readonly lastSummary?: string;
+  readonly createdAt: number;
+}
+
+export interface WakeupHistoryEntry {
+  readonly id: string;
+  readonly taskId: string;
+  readonly taskName: string;
+  readonly platform: AIPlatformId;
+  readonly trigger: "schedule" | "on_reset" | "manual" | string;
+  readonly total: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly summary: string;
+  readonly durationMs: number;
+  readonly executedAt: number;
+}
+
+export interface FloatingCardState {
+  readonly visible: boolean;
+  readonly alwaysOnTop: boolean;
+  readonly opacity: number;
+  readonly supported: boolean;
+}
+
 export interface AIHubSettings {
+  readonly activeRefreshMinutes?: number;
   readonly autoRefreshMinutes: number;
+  readonly codexRefreshPlanFilter?: readonly string[];
   readonly restartOnSwitch: boolean;
   readonly privacyMode: boolean;
   readonly customClientPaths?: Readonly<Record<string, string>>;
@@ -158,6 +278,8 @@ export interface AIHubSettings {
   readonly antigravitySyncCli: boolean;
   readonly workbuddyAutoCheckin: WorkBuddyAutoCheckinSettings;
   readonly autoBackup: AutoBackupSettings;
+  readonly autoGuard?: AutoGuardSettings;
+  readonly wakeupRiskAccepted?: boolean;
 }
 
 export interface ClientTargetStatus {
@@ -180,6 +302,9 @@ export interface PlatformClientStatus {
   readonly credentialPath: string;
   readonly clientExePath?: string;
   readonly clientExeExists: boolean;
+  readonly installKind?: "msix" | "exe" | "none" | string;
+  readonly storeAppId?: string;
+  readonly installedVersion?: string;
   readonly activeAccountId?: string;
   readonly activeLabel?: string;
   readonly diskMatched: boolean;
@@ -444,6 +569,8 @@ export interface SwitchHistoryEntry {
   readonly snapshotId?: string;
   readonly writtenTarget: string;
   readonly targets?: readonly string[];
+  readonly trigger?: "manual" | "auto" | "tray" | "floating" | string;
+  readonly autoReason?: string;
   readonly restarted: boolean;
   readonly wslSynced?: boolean;
   readonly warning?: string;
@@ -511,7 +638,7 @@ export interface ExportDataResult {
 
 export interface AIHubProgressEvent {
   readonly taskId: string;
-  readonly kind: "import_refresh" | "refresh_all" | "batch_checkin";
+  readonly kind: "import_refresh" | "refresh_all" | "batch_checkin" | "switch_account";
   readonly status: "running" | "completed" | "failed";
   readonly completed: number;
   readonly total: number;
@@ -550,6 +677,8 @@ export interface AIHubSnapshot {
   readonly codexAccounts: readonly CodexAccountRecord[];
   readonly antigravityAccounts: readonly AntigravityAccountRecord[];
   readonly workBuddyAccounts: readonly WorkBuddyAccountRecord[];
+  readonly instances?: readonly ManagedInstance[];
+  readonly wakeupTasks?: readonly WakeupTask[];
   readonly oauthSession?: OAuthSessionView;
 }
 

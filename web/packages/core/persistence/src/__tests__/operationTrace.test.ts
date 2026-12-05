@@ -34,19 +34,25 @@ describe("OperationTraceManager", () => {
     const backend = { call } as unknown as TraceBackendTransport;
     const mgr = new OperationTraceManager({ backend });
 
-    mgr.set(OperationTraceKeys.aihubHealthFilter, "healthy");
+    const codexTabJson = JSON.stringify({
+      sortBy: "quota_desc",
+      searchQuery: "",
+      groupFilter: "g_personal",
+      tierFilter: "PRO",
+      healthFilter: "healthy",
+      tagFilter: "",
+    });
+    mgr.set(OperationTraceKeys.aihubTabFilterCodex, codexTabJson);
     mgr.setBatch({
-      [OperationTraceKeys.aihubGroupFilter]: "g_personal",
-      [OperationTraceKeys.aihubTierFilter]: "PRO",
+      [OperationTraceKeys.aihubActivePlatform]: "codex",
       [OperationTraceKeys.mediaActiveTab]: "ytdlp",
       [OperationTraceKeys.sysgeekActiveTool]: "dev-json",
     });
 
     // 同步恢复（模拟新窗口/页面重建）
     const restored = new OperationTraceManager({ backend });
-    expect(restored.get(OperationTraceKeys.aihubHealthFilter)).toBe("healthy");
-    expect(restored.get(OperationTraceKeys.aihubGroupFilter)).toBe("g_personal");
-    expect(restored.get(OperationTraceKeys.aihubTierFilter)).toBe("PRO");
+    expect(restored.get(OperationTraceKeys.aihubTabFilterCodex)).toBe(codexTabJson);
+    expect(restored.get(OperationTraceKeys.aihubActivePlatform)).toBe("codex");
     expect(restored.get(OperationTraceKeys.mediaActiveTab)).toBe("ytdlp");
     expect(restored.get(OperationTraceKeys.sysgeekActiveTool)).toBe("dev-json");
 
@@ -54,9 +60,8 @@ describe("OperationTraceManager", () => {
     mgr.flush();
     expect(call).toHaveBeenCalledWith("trace.writeBatch", {
       updates: {
-        [OperationTraceKeys.aihubHealthFilter]: "healthy",
-        [OperationTraceKeys.aihubGroupFilter]: "g_personal",
-        [OperationTraceKeys.aihubTierFilter]: "PRO",
+        [OperationTraceKeys.aihubTabFilterCodex]: codexTabJson,
+        [OperationTraceKeys.aihubActivePlatform]: "codex",
         [OperationTraceKeys.mediaActiveTab]: "ytdlp",
         [OperationTraceKeys.sysgeekActiveTool]: "dev-json",
       },
@@ -67,11 +72,19 @@ describe("OperationTraceManager", () => {
   });
 
   it("hydrates missing local values from backend SQLite snapshot and notifies subscribers", async () => {
+    const agTabJson = JSON.stringify({
+      sortBy: "recent",
+      searchQuery: "",
+      groupFilter: "",
+      tierFilter: "",
+      healthFilter: "all",
+      tagFilter: "付费",
+    });
     const call = vi.fn(async (method: string) => {
       if (method === "trace.snapshot") {
         return {
           [OperationTraceKeys.settingsActiveTab]: "backup",
-          [OperationTraceKeys.aihubTagFilter]: "付费",
+          [OperationTraceKeys.aihubTabFilterAntigravity]: agTabJson,
         };
       }
       return {};
@@ -83,8 +96,35 @@ describe("OperationTraceManager", () => {
 
     await mgr.hydrateFromBackend();
     expect(mgr.get(OperationTraceKeys.settingsActiveTab)).toBe("backup");
-    expect(mgr.get(OperationTraceKeys.aihubTagFilter)).toBe("付费");
+    expect(mgr.get(OperationTraceKeys.aihubTabFilterAntigravity)).toBe(agTabJson);
     expect(listener).toHaveBeenCalledTimes(1);
+
+    mgr.dispose();
+  });
+
+  it("migrates legacy global AIHub filter keys in localStorage into the active tab", () => {
+    window.localStorage.setItem(
+      "mote.operation_trace.v1",
+      JSON.stringify({
+        "aihub.active_platform": "antigravity",
+        "aihub.sort_by": "quota_asc",
+        "aihub.health_filter": "healthy",
+        "aihub.tag_filter": "付费",
+      }),
+    );
+    const call = vi.fn(async () => ({}));
+    const backend = { call } as unknown as TraceBackendTransport;
+    const mgr = new OperationTraceManager({ backend });
+
+    expect(mgr.get(OperationTraceKeys.aihubTabFilterCodex)).toBe("");
+    expect(JSON.parse(mgr.get(OperationTraceKeys.aihubTabFilterAntigravity))).toEqual({
+      sortBy: "quota_asc",
+      searchQuery: "",
+      groupFilter: "",
+      tierFilter: "",
+      healthFilter: "healthy",
+      tagFilter: "付费",
+    });
 
     mgr.dispose();
   });

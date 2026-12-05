@@ -14,12 +14,10 @@ export const DefaultOperationTraceValues = {
 
   "aihub.active_platform": "all",
   "aihub.view_mode": "grid",
-  "aihub.sort_by": "manual",
-  "aihub.search_query": "",
-  "aihub.group_filter": "",
-  "aihub.tier_filter": "",
-  "aihub.health_filter": "all",
-  "aihub.tag_filter": "",
+  "aihub.tab_filter_all": "",
+  "aihub.tab_filter_codex": "",
+  "aihub.tab_filter_antigravity": "",
+  "aihub.tab_filter_workbuddy": "",
 
   "engines.active_category": "all",
   "engines.search_keyword": "",
@@ -113,12 +111,10 @@ export const OperationTraceKeys = {
 
   aihubActivePlatform: "aihub.active_platform",
   aihubViewMode: "aihub.view_mode",
-  aihubSortBy: "aihub.sort_by",
-  aihubSearchQuery: "aihub.search_query",
-  aihubGroupFilter: "aihub.group_filter",
-  aihubTierFilter: "aihub.tier_filter",
-  aihubHealthFilter: "aihub.health_filter",
-  aihubTagFilter: "aihub.tag_filter",
+  aihubTabFilterAll: "aihub.tab_filter_all",
+  aihubTabFilterCodex: "aihub.tab_filter_codex",
+  aihubTabFilterAntigravity: "aihub.tab_filter_antigravity",
+  aihubTabFilterWorkbuddy: "aihub.tab_filter_workbuddy",
 
   enginesActiveCategory: "engines.active_category",
   enginesSearchKeyword: "engines.search_keyword",
