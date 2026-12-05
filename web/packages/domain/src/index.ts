@@ -740,3 +740,4 @@ export function normalizeSettingsSnapshot(raw: unknown): SettingsSnapshot {
 
 export * from "./updater/UpdatePromptContracts";
 export * from "./updater/UpdaterController";
+export * from "./webdav";

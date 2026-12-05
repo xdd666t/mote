@@ -1,0 +1,374 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import {
+  DefaultWebdavStatusSnapshot,
+  normalizeWebdavSnapshot,
+  type WebdavBackupItem,
+  type WebdavRestoreApplyResult,
+  type WebdavRestorePreviewResult,
+  type WebdavStatusSnapshot,
+  type WebdavTestConnectionResult,
+  type WebdavUploadResult,
+} from "@mote/domain";
+import { showMoteToast } from "@mote/core-design-system";
+
+export interface UseWebdavControllerOptions {
+  readonly onRestored?: () => Promise<void> | void;
+}
+
+export function useWebdavController(options: UseWebdavControllerOptions = {}) {
+  const env = useAppEnvironment();
+  const [snapshot, setSnapshot] = useState<WebdavStatusSnapshot>(DefaultWebdavStatusSnapshot);
+
+  // 本地输入草稿态（防 SSE 广播覆盖用户正在输入的文本）
+  const [enabled, setEnabled] = useState(false);
+  const [autoSync, setAutoSync] = useState(false);
+  const [url, setUrl] = useState("");
+  const [username, setUsername] = useState("");
+  const [passwordDraft, setPasswordDraft] = useState("");
+  const [syncPassDraft, setSyncPassDraft] = useState("");
+  const [remoteDir, setRemoteDir] = useState("MoteBackups");
+  const [retentionDays, setRetentionDays] = useState(30);
+
+  const [showBackups, setShowBackups] = useState(false);
+  const [backups, setBackups] = useState<readonly WebdavBackupItem[]>([]);
+  const [listLoading, setListLoading] = useState(false);
+  const [confirmDeleteFile, setConfirmDeleteFile] = useState<string | null>(null);
+
+  const [restorePreview, setRestorePreview] = useState<WebdavRestorePreviewResult | null>(null);
+  const [restoreMode, setRestoreMode] = useState<"merge" | "replace">("merge");
+  const [customDecryptPwd, setCustomDecryptPwd] = useState("");
+  const [useCustomDecryptPwd, setUseCustomDecryptPwd] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [decryptorExportingFile, setDecryptorExportingFile] = useState<string | null>(null);
+
+  const hydratedRef = useRef(false);
+  const dirtyTextRef = useRef(false);
+
+  const syncDraftFromSnapshot = useCallback((norm: WebdavStatusSnapshot, forceOverwrite = false) => {
+    setSnapshot(norm);
+    if (!hydratedRef.current || forceOverwrite || !dirtyTextRef.current) {
+      hydratedRef.current = true;
+      setEnabled(norm.config.enabled);
+      setAutoSync(norm.config.autoSync);
+      setUrl(norm.config.url);
+      setUsername(norm.config.username);
+      setRemoteDir(norm.config.remoteDir);
+      setRetentionDays(norm.config.retentionDays);
+    }
+  }, []);
+
+  const loadSnapshot = useCallback(async () => {
+    try {
+      const raw = await env.backend.call("webdav.snapshot", {});
+      syncDraftFromSnapshot(normalizeWebdavSnapshot(raw), true);
+    } catch {
+      // 忽略离屏首帧错误
+    }
+  }, [env, syncDraftFromSnapshot]);
+
+  useEffect(() => {
+    void loadSnapshot();
+    const unsub = env.backend.subscribe("webdav.updated", (raw) => {
+      syncDraftFromSnapshot(normalizeWebdavSnapshot(raw), false);
+    });
+    return () => unsub();
+  }, [env, loadSnapshot, syncDraftFromSnapshot]);
+
+  const persistConfig = useCallback(
+    async (overrides?: {
+      enabled?: boolean;
+      autoSync?: boolean;
+      url?: string;
+      username?: string;
+      password?: string;
+      syncPassphrase?: string;
+      remoteDir?: string;
+      retentionDays?: number;
+    }): Promise<WebdavStatusSnapshot> => {
+      const nextPayload = {
+        enabled: overrides?.enabled ?? enabled,
+        autoSync: overrides?.autoSync ?? autoSync,
+        url: (overrides?.url ?? url).trim(),
+        username: (overrides?.username ?? username).trim(),
+        password: (overrides?.password ?? passwordDraft).trim(),
+        syncPassphrase: (overrides?.syncPassphrase ?? syncPassDraft).trim(),
+        remoteDir: (overrides?.remoteDir ?? remoteDir).trim() || "MoteBackups",
+        retentionDays: Number.isFinite(overrides?.retentionDays ?? retentionDays)
+          ? Math.max(0, Math.min(3650, Math.round(overrides?.retentionDays ?? retentionDays)))
+          : 30,
+        intervalHours: 24,
+      };
+      const raw = await env.backend.call("webdav.updateConfig", nextPayload);
+      const norm = normalizeWebdavSnapshot(raw);
+      dirtyTextRef.current = false;
+      syncDraftFromSnapshot(norm, true);
+      if (nextPayload.password) setPasswordDraft("");
+      if (nextPayload.syncPassphrase) setSyncPassDraft("");
+      return norm;
+    },
+    [autoSync, enabled, env, passwordDraft, remoteDir, retentionDays, syncDraftFromSnapshot, syncPassDraft, url, username],
+  );
+
+  const busy = snapshot.operation !== "idle" || previewBusy || applyBusy;
+
+  const handleToggleEnabled = async (next: boolean) => {
+    setEnabled(next);
+    try {
+      await persistConfig({ enabled: next });
+      showMoteToast(next ? "已启用 WebDAV 云端同步" : "已停用 WebDAV 云端同步");
+    } catch (err) {
+      setEnabled(!next);
+      showMoteToast(err instanceof Error ? err.message : "保存 WebDAV 开关失败");
+    }
+  };
+
+  const handleToggleAutoSync = async (next: boolean) => {
+    if (next && !snapshot.config.hasSyncPassphrase && !syncPassDraft.trim()) {
+      showMoteToast("请先设置「同步加密主密码」后再开启 24 小时自动备份");
+      return;
+    }
+    setAutoSync(next);
+    try {
+      await persistConfig({ autoSync: next });
+      showMoteToast(next ? "已开启 24 小时后台静默加密备份" : "已关闭 24 小时自动备份");
+    } catch (err) {
+      setAutoSync(!next);
+      showMoteToast(err instanceof Error ? err.message : "更新自动备份策略失败");
+    }
+  };
+
+  const handleRefreshList = useCallback(async () => {
+    setListLoading(true);
+    try {
+      const res = await env.backend.call("webdav.listBackups", {});
+      setBackups((res.items as WebdavBackupItem[]) ?? []);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "拉取远端快照列表失败");
+    } finally {
+      setListLoading(false);
+    }
+  }, [env]);
+
+  const handleToggleBackups = () => {
+    const next = !showBackups;
+    setShowBackups(next);
+    if (next && url.trim() && !busy) {
+      void handleRefreshList();
+    }
+  };
+
+  const handleSaveAndTest = async () => {
+    if (busy) return;
+    try {
+      await persistConfig({ enabled: true });
+      const res = (await env.backend.call("webdav.testConnection", {})) as unknown as WebdavTestConnectionResult;
+      await loadSnapshot();
+      showMoteToast(res.message || "WebDAV 连接校验成功");
+      if (showBackups) {
+        void handleRefreshList();
+      }
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "连接测试失败");
+    }
+  };
+
+  const handleUploadNow = async (force = false) => {
+    if (busy) return;
+    try {
+      await persistConfig({ enabled: true });
+      const res = (await env.backend.call("webdav.uploadNow", { force })) as unknown as WebdavUploadResult;
+      await loadSnapshot();
+      showMoteToast(res.message);
+      if (!res.skipped) {
+        setShowBackups(true);
+        void handleRefreshList();
+      }
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "云端加密上传失败");
+    }
+  };
+
+  const handlePreviewRestore = async (fileName: string, passphrase?: string) => {
+    setPreviewBusy(true);
+    try {
+      const res = (await env.backend.call("webdav.previewRestore", {
+        fileName,
+        passphrase: passphrase?.trim() || undefined,
+      })) as unknown as WebdavRestorePreviewResult;
+      setRestorePreview(res);
+      if (!passphrase) {
+        setRestoreMode("merge");
+        setCustomDecryptPwd("");
+        setUseCustomDecryptPwd(false);
+      }
+      if (res.decryptError) {
+        showMoteToast(res.decryptError);
+      }
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "拉取快照预览失败");
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
+  const handlePreviewLatest = async () => {
+    if (busy) return;
+    setListLoading(true);
+    try {
+      await persistConfig({ enabled: true });
+      const res = await env.backend.call("webdav.listBackups", {});
+      const items = (res.items as WebdavBackupItem[]) ?? [];
+      setBackups(items);
+      if (items.length === 0) {
+        showMoteToast("远端目录中暂无可恢复的加密快照");
+        return;
+      }
+      await handlePreviewRestore(items[0].fileName);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "获取最新快照失败");
+    } finally {
+      setListLoading(false);
+    }
+  };
+
+  const handleApplyRestore = async () => {
+    if (!restorePreview || applyBusy) return;
+    const effectivePwd =
+      restorePreview.autoUnlockedVault && !useCustomDecryptPwd ? undefined : customDecryptPwd.trim();
+    if (!restorePreview.unlocked && !effectivePwd) {
+      showMoteToast("请先输入该快照的同步加密主密码并解密预览");
+      return;
+    }
+    setApplyBusy(true);
+    try {
+      const res = (await env.backend.call("webdav.applyRestore", {
+        fileName: restorePreview.fileName,
+        mode: restoreMode,
+        passphrase: effectivePwd,
+      })) as unknown as WebdavRestoreApplyResult;
+      setRestorePreview(null);
+      setCustomDecryptPwd("");
+      setUseCustomDecryptPwd(false);
+      await loadSnapshot();
+      await options.onRestored?.();
+      showMoteToast(
+        `已${res.mode === "replace" ? "覆盖" : "合并"}恢复：新增 ${res.diff.totalAdded} · 更新 ${res.diff.totalUpdated}`,
+      );
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "云端恢复失败");
+    } finally {
+      setApplyBusy(false);
+    }
+  };
+
+  const handleDeleteBackup = async (item: WebdavBackupItem) => {
+    if (busy) return;
+    if (confirmDeleteFile !== item.fileName) {
+      setConfirmDeleteFile(item.fileName);
+      return;
+    }
+    setConfirmDeleteFile(null);
+    try {
+      await env.backend.call("webdav.deleteBackup", { fileName: item.fileName });
+      setBackups((prev) => prev.filter((x) => x.fileName !== item.fileName));
+      showMoteToast(`已删除云端快照：${item.fileName}`);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "删除远端快照失败");
+    }
+  };
+
+  const handleExportDecryptor = async (fileName: string) => {
+    if (decryptorExportingFile) return;
+    setDecryptorExportingFile(fileName);
+    try {
+      const res = await env.backend.call("webdav.exportDecryptor", { fileName });
+      showMoteToast(`已生成离线单文件解密器：${res.htmlPath}`);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "导出离线解密器失败");
+    } finally {
+      setDecryptorExportingFile(null);
+    }
+  };
+
+  const handleDismissNotice = async () => {
+    try {
+      const raw = await env.backend.call("webdav.dismissNotice", {});
+      syncDraftFromSnapshot(normalizeWebdavSnapshot(raw), false);
+    } catch {
+      // ignore
+    }
+  };
+
+  const markDirty = () => {
+    dirtyTextRef.current = true;
+  };
+
+  return {
+    snapshot,
+    busy,
+    enabled,
+    autoSync,
+    url,
+    setUrl: (v: string) => {
+      markDirty();
+      setUrl(v);
+    },
+    username,
+    setUsername: (v: string) => {
+      markDirty();
+      setUsername(v);
+    },
+    passwordDraft,
+    setPasswordDraft,
+    syncPassDraft,
+    setSyncPassDraft,
+    remoteDir,
+    setRemoteDir: (v: string) => {
+      markDirty();
+      setRemoteDir(v);
+    },
+    retentionDays,
+    setRetentionDays: (v: number) => {
+      markDirty();
+      setRetentionDays(v);
+    },
+    applyPreset: (presetUrl: string, presetDir: string) => {
+      markDirty();
+      setUrl(presetUrl);
+      if (!remoteDir.trim() || remoteDir === "MoteBackups") {
+        setRemoteDir(presetDir);
+      }
+    },
+    showBackups,
+    backups,
+    listLoading,
+    confirmDeleteFile,
+    setConfirmDeleteFile,
+    restorePreview,
+    setRestorePreview,
+    restoreMode,
+    setRestoreMode,
+    customDecryptPwd,
+    setCustomDecryptPwd,
+    useCustomDecryptPwd,
+    setUseCustomDecryptPwd,
+    previewBusy,
+    applyBusy,
+    decryptorExportingFile,
+    persistConfig,
+    handleToggleEnabled,
+    handleToggleAutoSync,
+    handleSaveAndTest,
+    handleUploadNow,
+    handlePreviewLatest,
+    handlePreviewRestore,
+    handleApplyRestore,
+    handleToggleBackups,
+    handleRefreshList,
+    handleDeleteBackup,
+    handleExportDecryptor,
+    handleDismissNotice,
+  };
+}

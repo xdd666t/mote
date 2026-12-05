@@ -45,6 +45,7 @@ import {
   showMoteToast,
   useMoteTheme,
 } from "@mote/core-design-system";
+import { WebdavSyncSection } from "./webdav/WebdavSyncSection";
 
 type SettingsTab = "appearance" | "behavior" | "backup" | "diagnostics";
 
@@ -602,6 +603,8 @@ export const SettingsPage: React.FC = () => {
               ))}
             </div>
           </MoteCard>
+
+          <WebdavSyncSection onRestored={loadSettings} />
 
           <MoteCard className="flex flex-col gap-3.5 p-5">
             <div className="flex items-center gap-2">
