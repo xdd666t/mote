@@ -141,63 +141,74 @@ describe("aihub-ui formatting & privacy helpers", () => {
     expect(rows[2]?.quotaSummary).toContain("24h到期 30");
   });
 
-  it("filters and sorts accounts deterministically by group, tier, health, tag, and quota", () => {
+  it("filters and sorts accounts deterministically by multi-select group, tier, health, tag, and quota", () => {
     const lowOnly = filterAndSortCodex(sampleCodex, {
       keyword: "",
-      groupFilter: "",
-      tierFilter: "",
-      healthFilter: "low",
-      tagFilter: "",
+      groupFilters: [],
+      tierFilters: [],
+      healthFilters: ["low"],
+      tagFilters: [],
       sortBy: "manual",
     });
     expect(lowOnly.map((a) => a.id)).toEqual(["c2"]);
 
     const descOrder = filterAndSortCodex(sampleCodex, {
       keyword: "",
-      groupFilter: "",
-      tierFilter: "",
-      healthFilter: "all",
-      tagFilter: "",
+      groupFilters: [],
+      tierFilters: [],
+      healthFilters: [],
+      tagFilters: [],
       sortBy: "quota_desc",
     });
     expect(descOrder.map((a) => a.id)).toEqual(["c1", "c2"]);
 
     const resetEarliest = filterAndSortCodex(sampleCodex, {
       keyword: "",
-      groupFilter: "",
-      tierFilter: "",
-      healthFilter: "all",
-      tagFilter: "",
+      groupFilters: [],
+      tierFilters: [],
+      healthFilters: [],
+      tagFilters: [],
       sortBy: "reset_asc",
     });
     expect(resetEarliest.map((a) => a.id)).toEqual(["c2", "c1"]);
 
     const ungrouped = filterAndSortCodex(sampleCodex, {
       keyword: "",
-      groupFilter: "__ungrouped__",
-      tierFilter: "",
-      healthFilter: "all",
-      tagFilter: "",
+      groupFilters: ["__ungrouped__"],
+      tierFilters: [],
+      healthFilters: [],
+      tagFilters: [],
       sortBy: "manual",
     });
     expect(ungrouped.map((a) => a.id)).toEqual(["c2"]);
 
+    // 同维度多选取并集 (PRO OR FREE)
+    const multiTier = filterAndSortCodex(sampleCodex, {
+      keyword: "",
+      groupFilters: [],
+      tierFilters: ["PRO", "FREE"],
+      healthFilters: [],
+      tagFilters: [],
+      sortBy: "manual",
+    });
+    expect(multiTier.map((a) => a.id)).toEqual(["c2", "c1"]);
+
     const expiringWB = filterAndSortWorkBuddy(sampleWB, {
       keyword: "",
-      groupFilter: "",
-      tierFilter: "PRO",
-      healthFilter: "expiring",
-      tagFilter: "自动签到",
+      groupFilters: [],
+      tierFilters: ["PRO"],
+      healthFilters: ["expiring"],
+      tagFilters: ["自动签到"],
       sortBy: "quota_desc",
     });
     expect(expiringWB.map((a) => a.id)).toEqual(["w1"]);
 
     const agByTag = filterAndSortAntigravity(sampleAG, {
       keyword: "",
-      groupFilter: "g_ag",
-      tierFilter: "PRO",
-      healthFilter: "healthy",
-      tagFilter: "PRO号",
+      groupFilters: ["g_ag"],
+      tierFilters: ["PRO"],
+      healthFilters: ["healthy"],
+      tagFilters: ["PRO号"],
       sortBy: "manual",
     });
     expect(agByTag.map((a) => a.id)).toEqual(["a1"]);
@@ -217,23 +228,23 @@ describe("aihub-ui formatting & privacy helpers", () => {
     expect(st.selectedKeys.has("workbuddy:w1")).toBe(true);
 
     // Switching platform clears selection, keeps each tab's filter/sort independent
-    st.setGroupFilter("g1");
-    st.setHealthFilter("expiring");
+    st.setGroupFilters(["g1"]);
+    st.setHealthFilters(["expiring"]);
     st.setSortBy("quota_desc");
     st.setSearchQuery("wb-query");
 
     st.setActivePlatform("codex");
     expect(st.selectedKeys.size).toBe(0);
-    expect(st.groupFilter).toBe("");
-    expect(st.healthFilter).toBe("all");
+    expect(st.groupFilters).toEqual([]);
+    expect(st.healthFilters).toEqual([]);
     expect(st.sortBy).toBe("manual");
     expect(st.searchQuery).toBe("");
 
-    st.setHealthFilter("healthy");
+    st.setHealthFilters(["healthy", "low"]);
     st.setSortBy("reset_asc");
     st.setActivePlatform("workbuddy");
-    expect(st.groupFilter).toBe("g1");
-    expect(st.healthFilter).toBe("expiring");
+    expect(st.groupFilters).toEqual(["g1"]);
+    expect(st.healthFilters).toEqual(["expiring"]);
     expect(st.sortBy).toBe("quota_desc");
     expect(st.searchQuery).toBe("wb-query");
 

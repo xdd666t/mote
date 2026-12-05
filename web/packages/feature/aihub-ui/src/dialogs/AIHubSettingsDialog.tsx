@@ -38,7 +38,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   onClearCheckinLogs,
 }) => {
   const [tab, setTab] = useState<"general" | "linkage" | "checkin">("general");
-  const [activeInterval, setActiveIntervalVal] = useState(settings.activeRefreshMinutes ?? 2);
+  const [activeInterval, setActiveIntervalVal] = useState(settings.activeRefreshMinutes ?? 5);
   const [interval, setIntervalVal] = useState(settings.autoRefreshMinutes);
   const [codexPlanFilter, setCodexPlanFilter] = useState<string[]>([...(settings.codexRefreshPlanFilter ?? [])]);
   const [restartOnSwitch, setRestartOnSwitch] = useState(settings.restartOnSwitch);
@@ -47,6 +47,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
 
   const [agSyncIde, setAgSyncIde] = useState(settings.antigravitySyncIde);
   const [agSyncCli, setAgSyncCli] = useState(settings.antigravitySyncCli);
+  const [agStrictCli, setAgStrictCli] = useState(Boolean(settings.antigravityStrictCliMode));
   const [codexSyncWsl, setCodexSyncWsl] = useState(settings.codexSyncWsl);
   const [codexWslDir, setCodexWslDir] = useState(settings.codexWslConfigDir ?? "");
   const [codexRestartApp, setCodexRestartApp] = useState(settings.codexRestartAppOnSwitch);
@@ -68,7 +69,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   useEffect(() => {
     if (!open) return;
     setTab("general");
-    setActiveIntervalVal(settings.activeRefreshMinutes ?? 2);
+    setActiveIntervalVal(settings.activeRefreshMinutes ?? 5);
     setIntervalVal(settings.autoRefreshMinutes);
     setCodexPlanFilter([...(settings.codexRefreshPlanFilter ?? [])]);
     setRestartOnSwitch(settings.restartOnSwitch);
@@ -76,6 +77,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
     setPaths({ ...(settings.customClientPaths ?? {}) });
     setAgSyncIde(settings.antigravitySyncIde);
     setAgSyncCli(settings.antigravitySyncCli);
+    setAgStrictCli(Boolean(settings.antigravityStrictCliMode));
     setCodexSyncWsl(settings.codexSyncWsl);
     setCodexWslDir(settings.codexWslConfigDir ?? "");
     setCodexRestartApp(settings.codexRestartAppOnSwitch);
@@ -96,6 +98,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
       customClientPaths: paths,
       antigravitySyncIde: agSyncIde,
       antigravitySyncCli: agSyncCli,
+      antigravityStrictCliMode: agStrictCli,
       codexSyncWsl,
       codexWslConfigDir: codexWslDir.trim(),
       codexRestartAppOnSwitch: codexRestartApp,
@@ -143,8 +146,8 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
             <div className="flex flex-col gap-3 rounded-[12px] p-3.5" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>当前活跃账号高频刷新</div>
-                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>仅刷新三平台当前生效账号，实时更新托盘与悬浮小窗</div>
+                  <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>当前活跃账号自动刷新</div>
+                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>仅刷新三平台当前生效账号，推荐 ≥5m 降低风控风险</div>
                 </div>
                 <div
                   role="radiogroup"
@@ -154,9 +157,9 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
                 >
                   {[
                     { val: 0, label: "关闭" },
-                    { val: 1, label: "1m" },
-                    { val: 2, label: "2m" },
                     { val: 5, label: "5m" },
+                    { val: 10, label: "10m" },
+                    { val: 15, label: "15m" },
                   ].map((opt) => (
                     <button
                       key={opt.val}
@@ -178,8 +181,8 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
 
               <div className="flex items-center justify-between gap-3 pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
                 <div>
-                  <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>全量账号池低频巡检</div>
-                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>分批巡检所有备用号配额与到期状态，降低限流风险</div>
+                  <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>全量账号池串行巡检</div>
+                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>严格单线程串行 + 随机抖动并自动跳过异常账号，推荐 30m 或关闭</div>
                 </div>
                 <div
                   role="radiogroup"
@@ -189,7 +192,6 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
                 >
                   {[
                     { val: 0, label: "关闭" },
-                    { val: 5, label: "5m" },
                     { val: 15, label: "15m" },
                     { val: 30, label: "30m" },
                     { val: 60, label: "60m" },
@@ -320,6 +322,13 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
                   <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>若已初始化 ~/.gemini/antigravity-cli，切号时同步刷新令牌</div>
                 </div>
                 <MoteSwitch checked={agSyncCli} onChange={setAgSyncCli} ariaLabel="同步写入 agy CLI" />
+              </div>
+              <div className="flex items-center justify-between gap-3 pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
+                <div>
+                  <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>仅使用官方 agy CLI 查额（严格防风控模式）</div>
+                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>默认已优先走本机官方 agy；开启后若未安装 agy 将绝不回退直连私有 HTTP 接口</div>
+                </div>
+                <MoteSwitch checked={agStrictCli} onChange={setAgStrictCli} ariaLabel="仅使用官方 agy CLI 查额" />
               </div>
             </div>
 

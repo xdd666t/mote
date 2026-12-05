@@ -22,10 +22,16 @@ import type {
 } from "@mote/domain";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
+  filterAndSortAntigravity,
+  filterAndSortCodex,
+  filterAndSortWorkBuddy,
+} from "./accountFilters";
+import {
   pickRecommendedAntigravity,
   pickRecommendedCodex,
   pickRecommendedWorkBuddy,
 } from "./accountRecommendations";
+import type { AIHubTabFilterState } from "./AIHubState";
 import {
   PlatformLogoIcon,
   PlatformMetaMap,
@@ -44,6 +50,7 @@ export interface DashboardOverviewSectionProps {
   readonly busySwitchKey: string | null;
   readonly importingPlatform: AIPlatformId | null;
   readonly batchBusy: boolean;
+  readonly tabFilters?: Readonly<Record<AIPlatformId, AIHubTabFilterState>>;
   readonly onSelectPlatform: (platform: AIPlatformId) => void;
   readonly onSwitchAccount: (platform: AIPlatformId, accountId: string) => void;
   readonly onRefreshPlatform: (platform: AIPlatformId) => void;
@@ -95,6 +102,7 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
   busySwitchKey,
   importingPlatform,
   batchBusy,
+  tabFilters,
   onSelectPlatform,
   onSwitchAccount,
   onRefreshPlatform,
@@ -110,9 +118,65 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
   const activeAG = snapshot.antigravityAccounts.find((a) => a.id === activeIds.antigravity);
   const activeWB = snapshot.workBuddyAccounts.find((a) => a.id === activeIds.workbuddy);
 
-  const recCodex = pickRecommendedCodex(snapshot.codexAccounts, activeCodex?.id, nowMs);
-  const recAG = pickRecommendedAntigravity(snapshot.antigravityAccounts, activeAG?.id, nowMs);
-  const recWB = pickRecommendedWorkBuddy(snapshot.workBuddyAccounts, activeWB?.id);
+  const hasTabFilter = (f: AIHubTabFilterState | undefined): boolean =>
+    Boolean(
+      f &&
+        (f.searchQuery.trim() ||
+          f.groupFilters.length > 0 ||
+          f.tierFilters.length > 0 ||
+          f.healthFilters.length > 0 ||
+          f.tagFilters.length > 0),
+    );
+
+  const codexFilter = tabFilters?.codex;
+  const agFilter = tabFilters?.antigravity;
+  const wbFilter = tabFilters?.workbuddy;
+
+  const codexRecPool =
+    codexFilter && hasTabFilter(codexFilter)
+      ? filterAndSortCodex(snapshot.codexAccounts, {
+          keyword: codexFilter.searchQuery,
+          groupFilters: codexFilter.groupFilters,
+          tierFilters: codexFilter.tierFilters,
+          healthFilters: codexFilter.healthFilters,
+          tagFilters: codexFilter.tagFilters,
+          sortBy: codexFilter.sortBy,
+          activeAccountId: activeCodex?.id,
+          nowMs,
+        })
+      : snapshot.codexAccounts;
+
+  const agRecPool =
+    agFilter && hasTabFilter(agFilter)
+      ? filterAndSortAntigravity(snapshot.antigravityAccounts, {
+          keyword: agFilter.searchQuery,
+          groupFilters: agFilter.groupFilters,
+          tierFilters: agFilter.tierFilters,
+          healthFilters: agFilter.healthFilters,
+          tagFilters: agFilter.tagFilters,
+          sortBy: agFilter.sortBy,
+          activeAccountId: activeAG?.id,
+          nowMs,
+        })
+      : snapshot.antigravityAccounts;
+
+  const wbRecPool =
+    wbFilter && hasTabFilter(wbFilter)
+      ? filterAndSortWorkBuddy(snapshot.workBuddyAccounts, {
+          keyword: wbFilter.searchQuery,
+          groupFilters: wbFilter.groupFilters,
+          tierFilters: wbFilter.tierFilters,
+          healthFilters: wbFilter.healthFilters,
+          tagFilters: wbFilter.tagFilters,
+          sortBy: wbFilter.sortBy,
+          activeAccountId: activeWB?.id,
+          nowMs,
+        })
+      : snapshot.workBuddyAccounts;
+
+  const recCodex = pickRecommendedCodex(codexRecPool, activeCodex?.id, nowMs);
+  const recAG = pickRecommendedAntigravity(agRecPool, activeAG?.id, nowMs);
+  const recWB = pickRecommendedWorkBuddy(wbRecPool, activeWB?.id);
 
   const summary = snapshot.summary;
 
@@ -168,6 +232,7 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
         <PlatformSplitCard
           platform="codex"
           totalCount={snapshot.codexAccounts.length}
+          filterScoped={hasTabFilter(codexFilter)}
           client={clientsByPlatform.get("codex")}
           refreshing={refreshingAll}
           importing={importingPlatform === "codex"}
@@ -198,6 +263,7 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
         <PlatformSplitCard
           platform="antigravity"
           totalCount={snapshot.antigravityAccounts.length}
+          filterScoped={hasTabFilter(agFilter)}
           client={clientsByPlatform.get("antigravity")}
           refreshing={refreshingAll}
           importing={importingPlatform === "antigravity"}
@@ -228,6 +294,7 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
         <PlatformSplitCard
           platform="workbuddy"
           totalCount={snapshot.workBuddyAccounts.length}
+          filterScoped={hasTabFilter(wbFilter)}
           client={clientsByPlatform.get("workbuddy")}
           refreshing={refreshingAll}
           importing={importingPlatform === "workbuddy"}
@@ -302,6 +369,7 @@ interface RecommendedCardModel {
 const PlatformSplitCard: React.FC<{
   readonly platform: AIPlatformId;
   readonly totalCount: number;
+  readonly filterScoped?: boolean;
   readonly client: PlatformClientStatus | undefined;
   readonly refreshing: boolean;
   readonly importing: boolean;
@@ -315,6 +383,7 @@ const PlatformSplitCard: React.FC<{
 }> = ({
   platform,
   totalCount,
+  filterScoped = false,
   client,
   refreshing,
   importing,
@@ -354,12 +423,6 @@ const PlatformSplitCard: React.FC<{
               <h3 className="truncate text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
                 {meta.label}
               </h3>
-              <span
-                className="inline-flex h-4 min-w-[20px] items-center justify-center rounded-full px-1.5 font-mono text-[10px] font-semibold tabular-nums"
-                style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
-              >
-                {totalCount}
-              </span>
             </div>
             <div className="mt-0.5 flex items-center gap-1.5" title={badge.detail}>
               <MoteBadge tone={badge.tone} dot>
@@ -452,6 +515,14 @@ const PlatformSplitCard: React.FC<{
           >
             <Sparkles size={11} />
             推荐切换
+            {filterScoped && (
+              <span
+                className="rounded px-1 py-0.5 text-[9px] font-medium normal-case"
+                style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-accent)" }}
+              >
+                按筛选范围
+              </span>
+            )}
           </span>
           {recommended && <MoteBadge tone={planBadgeTone(recommended.tier)}>{recommended.tier}</MoteBadge>}
         </div>
@@ -479,7 +550,13 @@ const PlatformSplitCard: React.FC<{
           </div>
         ) : (
           <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-            <span>{totalCount <= 1 ? "添加更多备用账号即可启用智能推荐" : "当前账号已是可用池内最优余量"}</span>
+            <span>
+              {filterScoped
+                ? "当前筛选范围内暂无更优备用账号"
+                : totalCount <= 1
+                  ? "添加更多备用账号即可启用智能推荐"
+                  : "当前账号已是可用池内最优余量"}
+            </span>
             <button
               type="button"
               onClick={onOpenImport}
@@ -500,7 +577,7 @@ const PlatformSplitCard: React.FC<{
         className="mote-focus-ring flex items-center justify-between rounded-[9px] px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
         style={{ color: "var(--mote-text-secondary)" }}
       >
-        <span>查看全部 {totalCount} 个账号、多开与守护</span>
+        <span>查看全部账号、多开与守护</span>
         <ArrowRight size={13} style={{ color: "var(--mote-accent)" }} />
       </button>
     </section>

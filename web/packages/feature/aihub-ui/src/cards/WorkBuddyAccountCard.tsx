@@ -34,6 +34,7 @@ export interface WorkBuddyAccountCardProps {
   readonly isSwitching: boolean;
   readonly isCheckingIn: boolean;
   readonly privacyMode: boolean;
+  readonly restartOnSwitch?: boolean;
   readonly sortable: boolean;
   readonly nowMs: number;
   readonly onToggleSelect: () => void;
@@ -57,6 +58,7 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
   isSwitching,
   isCheckingIn,
   privacyMode,
+  restartOnSwitch = true,
   sortable,
   nowMs,
   onToggleSelect,
@@ -210,7 +212,7 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
               icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
               onClick={onSwitch}
             >
-              {isActive ? "重写" : "切号"}
+              {isActive ? (restartOnSwitch ? "重写重启" : "重写") : restartOnSwitch ? "切号重启" : "切号"}
             </MoteButton>
             {onOpenLaunchOptions && (
               <MoteIconButton

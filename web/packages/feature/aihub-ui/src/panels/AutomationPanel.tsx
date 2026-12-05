@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlarmClock,
   BellRing,
@@ -71,6 +71,10 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
   const initialGuard = settings.autoGuard ?? DefaultAutoGuardSettings;
   const [guard, setGuard] = useState<AutoGuardSettings>(initialGuard);
   const [savingGuard, setSavingGuard] = useState(false);
+  const [savedIndicator, setSavedIndicator] = useState<"idle" | "saving" | "saved">("idle");
+  const dirtyRef = useRef(false);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestGuardRef = useRef<AutoGuardSettings>(initialGuard);
 
   const [history, setHistory] = useState<readonly WakeupHistoryEntry[]>([]);
   const [showHistory, setShowHistory] = useState(false);
@@ -80,15 +84,66 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
   const [taskName, setTaskName] = useState("");
   const [taskMode, setTaskMode] = useState<"schedule" | "on_reset">("schedule");
   const [taskTimes, setTaskTimes] = useState("08:00, 13:30");
-  const [taskEnabled, setTaskEnabled] = useState(true);
+  const [taskEnabled, setTaskEnabled] = useState(false);
   const [taskAccountIds, setTaskAccountIds] = useState<string[]>([]);
   const [savingTask, setSavingTask] = useState(false);
 
   const [pendingRiskAction, setPendingRiskAction] = useState<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
-    setGuard(settings.autoGuard ?? DefaultAutoGuardSettings);
+    if (!dirtyRef.current && settings.autoGuard) {
+      setGuard(settings.autoGuard);
+      latestGuardRef.current = settings.autoGuard;
+    }
   }, [settings.autoGuard]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, []);
+
+  const persistGuard = async (next: AutoGuardSettings) => {
+    latestGuardRef.current = next;
+    dirtyRef.current = true;
+    setSavingGuard(true);
+    setSavedIndicator("saving");
+    try {
+      await onSaveSettings({ autoGuard: next });
+      dirtyRef.current = false;
+      setSavedIndicator("saved");
+    } finally {
+      setSavingGuard(false);
+    }
+  };
+
+  // 开关/范围变更立即持久化到 SQLite，防止切换页签或 SSE 推送冲掉配置
+  const updateGuardImmediate = (updater: (prev: AutoGuardSettings) => AutoGuardSettings) => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const next = updater(latestGuardRef.current);
+    setGuard(next);
+    void persistGuard(next);
+  };
+
+  // 数值阈值变更先更新草稿并 450ms 防抖自动落盘
+  const updateGuardDebounced = (updater: (prev: AutoGuardSettings) => AutoGuardSettings) => {
+    const next = updater(latestGuardRef.current);
+    latestGuardRef.current = next;
+    dirtyRef.current = true;
+    setGuard(next);
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      void persistGuard(latestGuardRef.current);
+    }, 450);
+  };
 
   const reloadHistory = async () => {
     if (platform === "workbuddy") return;
@@ -121,12 +176,11 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
   }, [platform, codexAccounts, antigravityAccounts, privacyMode]);
 
   const handleSaveGuard = async () => {
-    setSavingGuard(true);
-    try {
-      await onSaveSettings({ autoGuard: guard });
-    } finally {
-      setSavingGuard(false);
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
     }
+    await persistGuard(latestGuardRef.current);
   };
 
   const runWithRiskConfirmation = (action: () => Promise<void>) => {
@@ -142,7 +196,7 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
     setTaskName(`${meta.label} 定时唤醒`);
     setTaskMode("schedule");
     setTaskTimes("08:00, 13:30");
-    setTaskEnabled(true);
+    setTaskEnabled(false);
     setTaskAccountIds([]);
     setTaskDialogOpen(true);
   };
@@ -208,16 +262,23 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
               </p>
             </div>
           </div>
-          <MoteButton
-            size="sm"
-            variant="primary"
-            disabled={savingGuard}
-            data-testid="guard-save-btn"
-            icon={savingGuard ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
-            onClick={() => void handleSaveGuard()}
-          >
-            保存守护策略
-          </MoteButton>
+          <div className="flex items-center gap-2">
+            {savedIndicator === "saved" && !savingGuard && (
+              <span className="text-[11px] font-medium" style={{ color: "var(--mote-success)" }}>
+                已自动保存
+              </span>
+            )}
+            <MoteButton
+              size="sm"
+              variant="primary"
+              disabled={savingGuard}
+              data-testid="guard-save-btn"
+              icon={savingGuard ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />}
+              onClick={() => void handleSaveGuard()}
+            >
+              保存守护策略
+            </MoteButton>
+          </div>
         </div>
 
         {platform === "codex" && (
@@ -225,21 +286,21 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
             <SettingCard>
               <ToggleRow
                 title="开启低额桌面预警通知"
-                desc="5h 或 7d 窗口跌破阈值时弹出 Windows 系统通知"
+                desc="默认关闭；开启后 5h 或 7d 窗口跌破阈值时弹出 Windows 系统通知"
                 checked={guard.codex.alertEnabled}
-                onChange={(v) => setGuard((g) => ({ ...g, codex: { ...g.codex, alertEnabled: v } }))}
+                onChange={(v) => updateGuardImmediate((g) => ({ ...g, codex: { ...g.codex, alertEnabled: v } }))}
               />
               <ToggleRow
                 title="低额时自动切换最优备用号"
-                desc="自动从候选池挑选余量最高且健康的 Codex 账号接管"
+                desc="默认关闭；开启后自动从候选池挑选余量最高且健康的 Codex 账号接管"
                 checked={guard.codex.autoSwitchEnabled}
-                onChange={(v) => setGuard((g) => ({ ...g, codex: { ...g.codex, autoSwitchEnabled: v } }))}
+                onChange={(v) => updateGuardImmediate((g) => ({ ...g, codex: { ...g.codex, autoSwitchEnabled: v } }))}
               />
               <ToggleRow
                 title="自动切号时安全重启 Codex"
                 desc="先结束进程树再经 MSIX/EXE 重新拉起，防止旧会话异常"
                 checked={guard.codex.restartOnAutoSwitch}
-                onChange={(v) => setGuard((g) => ({ ...g, codex: { ...g.codex, restartOnAutoSwitch: v } }))}
+                onChange={(v) => updateGuardImmediate((g) => ({ ...g, codex: { ...g.codex, restartOnAutoSwitch: v } }))}
               />
             </SettingCard>
 
@@ -249,21 +310,21 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
                 value={guard.codex.primaryThreshold}
                 min={1}
                 max={90}
-                onChange={(v) => setGuard((g) => ({ ...g, codex: { ...g.codex, primaryThreshold: v } }))}
+                onChange={(v) => updateGuardDebounced((g) => ({ ...g, codex: { ...g.codex, primaryThreshold: v } }))}
               />
               <NumberField
                 label="7d 周窗口触发阈值 (%)"
                 value={guard.codex.secondaryThreshold}
                 min={1}
                 max={90}
-                onChange={(v) => setGuard((g) => ({ ...g, codex: { ...g.codex, secondaryThreshold: v } }))}
+                onChange={(v) => updateGuardDebounced((g) => ({ ...g, codex: { ...g.codex, secondaryThreshold: v } }))}
               />
               <ScopeSelector
                 scopeMode={guard.codex.scopeMode}
                 groupId={guard.codex.candidateGroupId ?? ""}
                 groups={scopedGroups}
                 onChange={(scopeMode, candidateGroupId) =>
-                  setGuard((g) => ({ ...g, codex: { ...g.codex, scopeMode, candidateGroupId } }))
+                  updateGuardImmediate((g) => ({ ...g, codex: { ...g.codex, scopeMode, candidateGroupId } }))
                 }
               />
             </SettingCard>
@@ -275,33 +336,33 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
             <SettingCard>
               <ToggleRow
                 title="开启低额桌面预警通知"
-                desc="监测 Claude / Gemini 模型族与 5h / Weekly 窗口"
+                desc="默认关闭；开启后监测 Claude / Gemini 模型族与 5h / Weekly 窗口"
                 checked={guard.antigravity.alertEnabled}
-                onChange={(v) => setGuard((g) => ({ ...g, antigravity: { ...g.antigravity, alertEnabled: v } }))}
+                onChange={(v) => updateGuardImmediate((g) => ({ ...g, antigravity: { ...g.antigravity, alertEnabled: v } }))}
               />
               <ToggleRow
                 title="低额时自动切换最优备用号"
-                desc="自动写入 Desktop / IDE / CLI 三端并记录切前快照"
+                desc="默认关闭；开启后自动写入 Desktop / IDE / CLI 三端并记录切前快照"
                 checked={guard.antigravity.autoSwitchEnabled}
-                onChange={(v) => setGuard((g) => ({ ...g, antigravity: { ...g.antigravity, autoSwitchEnabled: v } }))}
+                onChange={(v) => updateGuardImmediate((g) => ({ ...g, antigravity: { ...g.antigravity, autoSwitchEnabled: v } }))}
               />
               <ToggleRow
                 title="监测 Claude 模型族"
                 desc="低于下方阈值时触发预警或自动切换"
                 checked={guard.antigravity.claudeEnabled}
-                onChange={(v) => setGuard((g) => ({ ...g, antigravity: { ...g.antigravity, claudeEnabled: v } }))}
+                onChange={(v) => updateGuardImmediate((g) => ({ ...g, antigravity: { ...g.antigravity, claudeEnabled: v } }))}
               />
               <ToggleRow
                 title="监测 Gemini 模型族"
                 desc="低于下方阈值时触发预警或自动切换"
                 checked={guard.antigravity.geminiEnabled}
-                onChange={(v) => setGuard((g) => ({ ...g, antigravity: { ...g.antigravity, geminiEnabled: v } }))}
+                onChange={(v) => updateGuardImmediate((g) => ({ ...g, antigravity: { ...g.antigravity, geminiEnabled: v } }))}
               />
               <ToggleRow
                 title="自动切号时重启 Antigravity"
                 desc="关闭旧客户端进程并重新拉起以立即生效"
                 checked={guard.antigravity.restartOnAutoSwitch}
-                onChange={(v) => setGuard((g) => ({ ...g, antigravity: { ...g.antigravity, restartOnAutoSwitch: v } }))}
+                onChange={(v) => updateGuardImmediate((g) => ({ ...g, antigravity: { ...g.antigravity, restartOnAutoSwitch: v } }))}
               />
             </SettingCard>
 
@@ -312,28 +373,28 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
                   value={guard.antigravity.claudeThreshold}
                   min={1}
                   max={90}
-                  onChange={(v) => setGuard((g) => ({ ...g, antigravity: { ...g.antigravity, claudeThreshold: v } }))}
+                  onChange={(v) => updateGuardDebounced((g) => ({ ...g, antigravity: { ...g.antigravity, claudeThreshold: v } }))}
                 />
                 <NumberField
                   label="Gemini 阈值 (%)"
                   value={guard.antigravity.geminiThreshold}
                   min={1}
                   max={90}
-                  onChange={(v) => setGuard((g) => ({ ...g, antigravity: { ...g.antigravity, geminiThreshold: v } }))}
+                  onChange={(v) => updateGuardDebounced((g) => ({ ...g, antigravity: { ...g.antigravity, geminiThreshold: v } }))}
                 />
                 <NumberField
                   label="5h 窗口阈值 (%)"
                   value={guard.antigravity.fiveHourThreshold}
                   min={1}
                   max={90}
-                  onChange={(v) => setGuard((g) => ({ ...g, antigravity: { ...g.antigravity, fiveHourThreshold: v } }))}
+                  onChange={(v) => updateGuardDebounced((g) => ({ ...g, antigravity: { ...g.antigravity, fiveHourThreshold: v } }))}
                 />
                 <NumberField
                   label="Weekly 阈值 (%)"
                   value={guard.antigravity.weeklyThreshold}
                   min={1}
                   max={90}
-                  onChange={(v) => setGuard((g) => ({ ...g, antigravity: { ...g.antigravity, weeklyThreshold: v } }))}
+                  onChange={(v) => updateGuardDebounced((g) => ({ ...g, antigravity: { ...g.antigravity, weeklyThreshold: v } }))}
                 />
               </div>
               <ScopeSelector
@@ -341,7 +402,7 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
                 groupId={guard.antigravity.candidateGroupId ?? ""}
                 groups={scopedGroups}
                 onChange={(scopeMode, candidateGroupId) =>
-                  setGuard((g) => ({ ...g, antigravity: { ...g.antigravity, scopeMode, candidateGroupId } }))
+                  updateGuardImmediate((g) => ({ ...g, antigravity: { ...g.antigravity, scopeMode, candidateGroupId } }))
                 }
               />
             </SettingCard>
@@ -353,15 +414,15 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
             <SettingCard>
               <ToggleRow
                 title="开启 WorkBuddy 低积分与临期提醒"
-                desc="当当前账号剩余积分低于阈值或 24 小时内有积分过期时推送系统通知"
+                desc="默认关闭；开启后当剩余积分低于阈值或 24 小时内有积分过期时推送通知"
                 checked={guard.workbuddy.alertEnabled}
-                onChange={(v) => setGuard((g) => ({ ...g, workbuddy: { ...g.workbuddy, alertEnabled: v } }))}
+                onChange={(v) => updateGuardImmediate((g) => ({ ...g, workbuddy: { ...g.workbuddy, alertEnabled: v } }))}
               />
               <ToggleRow
                 title="24 小时临期积分预警"
                 desc="及时提醒优先消耗即将过期的奖励包积分"
                 checked={guard.workbuddy.expiring24hAlert}
-                onChange={(v) => setGuard((g) => ({ ...g, workbuddy: { ...g.workbuddy, expiring24hAlert: v } }))}
+                onChange={(v) => updateGuardImmediate((g) => ({ ...g, workbuddy: { ...g.workbuddy, expiring24hAlert: v } }))}
               />
             </SettingCard>
 
@@ -371,7 +432,7 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
                 value={guard.workbuddy.minCreditsThreshold}
                 min={0}
                 max={10000}
-                onChange={(v) => setGuard((g) => ({ ...g, workbuddy: { ...g.workbuddy, minCreditsThreshold: v } }))}
+                onChange={(v) => updateGuardDebounced((g) => ({ ...g, workbuddy: { ...g.workbuddy, minCreditsThreshold: v } }))}
               />
               <div className="flex items-center justify-between gap-2 pt-2 text-xs" style={{ borderTop: "1px solid var(--mote-border)" }}>
                 <span className="inline-flex items-center gap-1.5" style={{ color: "var(--mote-text-secondary)" }}>

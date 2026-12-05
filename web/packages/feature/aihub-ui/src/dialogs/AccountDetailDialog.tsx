@@ -83,6 +83,7 @@ export const AccountDetailDialog: React.FC<{
           modelsOnly={section === "models"}
           nowMs={nowMs}
           onOpenExternal={onOpenExternal}
+          onCopyText={onCopyText}
         />
       )}
       {detail?.platform === "workbuddy" && <WorkBuddyDetailBody rec={detail.record} nowMs={nowMs} />}
@@ -156,7 +157,8 @@ const AntigravityDetailBody: React.FC<{
   readonly modelsOnly?: boolean;
   readonly nowMs: number;
   readonly onOpenExternal: (url: string) => void;
-}> = ({ rec, modelsOnly = false, nowMs, onOpenExternal }) => {
+  readonly onCopyText: (text: string, label?: string) => void;
+}> = ({ rec, modelsOnly = false, nowMs, onOpenExternal, onCopyText }) => {
   const q = rec.quota;
   const models = q?.models ?? [];
   const credits = q?.credits ?? [];
@@ -174,9 +176,20 @@ const AntigravityDetailBody: React.FC<{
       )}
 
       {rec.validationUrl && (
-        <MoteButton size="sm" variant="secondary" icon={<ExternalLink size={12} />} onClick={() => onOpenExternal(rec.validationUrl!)}>
-          打开 Google 账号验证链接
-        </MoteButton>
+        <div className="flex flex-wrap items-center gap-2">
+          <MoteButton size="sm" variant="secondary" icon={<ExternalLink size={12} />} onClick={() => onOpenExternal(rec.validationUrl!)}>
+            打开 Google 账号验证链接
+          </MoteButton>
+          <MoteButton
+            size="sm"
+            variant="ghost"
+            data-testid="detail-copy-validation-url"
+            icon={<Copy size={12} />}
+            onClick={() => onCopyText(rec.validationUrl!, "验证链接（可粘贴到其他浏览器打开）")}
+          >
+            复制验证链接
+          </MoteButton>
+        </div>
       )}
 
       {credits.length > 0 && (

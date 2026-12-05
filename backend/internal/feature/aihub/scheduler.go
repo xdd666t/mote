@@ -9,7 +9,10 @@ import (
 	"time"
 )
 
-const maxConcurrentRefresh = 5
+const (
+	maxConcurrentRefresh     = 3
+	maxConcurrentAutoRefresh = 1
+)
 
 type refreshTarget struct {
 	platform string
@@ -44,8 +47,8 @@ func (r *Runtime) startScheduler() {
 				timer.Stop()
 				continue
 			case <-timer.C:
-				ctx, cancel := context.WithTimeout(r.bgCtx, 90*time.Second)
-				_, _ = r.RefreshAll(ctx, "all", false)
+				ctx, cancel := context.WithTimeout(r.bgCtx, 4*time.Minute)
+				r.refreshAllBackground(ctx)
 				cancel()
 			}
 		}
@@ -87,33 +90,116 @@ func (r *Runtime) startActiveAccountScheduler() {
 	}()
 }
 
-// refreshActiveAccountsOnly 仅高频刷新三平台当前激活的 1~3 个账号并评估低额预警/自动切号，避免全池限流。
+// refreshActiveAccountsOnly 低频刷新三平台当前激活的 1~3 个账号并评估低额预警/自动切号；自动跳过异常/冷却中账号。
 func (r *Runtime) refreshActiveAccountsOnly(ctx context.Context) {
 	snap := r.Snapshot()
 	active := snap.ActiveAccountIDs
 	if len(active) == 0 {
 		return
 	}
+	now := time.Now()
 	changed := false
 	if cid := strings.TrimSpace(active[PlatformCodex]); cid != "" {
-		if err := r.refreshCodexAccount(ctx, cid); err == nil {
-			changed = true
-			r.evaluateAutoGuard(ctx, PlatformCodex)
+		if acc, ok := r.findCodexAccount(cid); ok && !shouldSkipCodexBackgroundRefresh(acc) {
+			if allowed, _ := r.riskGuard.canAutoRefreshAccount(PlatformCodex, cid, now); allowed {
+				r.riskGuard.markAutoRefreshAttempt(PlatformCodex, cid, now)
+				if err := r.refreshCodexAccountWithMode(ctx, cid, false); err == nil {
+					changed = true
+					r.evaluateAutoGuard(ctx, PlatformCodex)
+				}
+			}
 		}
 	}
 	if aid := strings.TrimSpace(active[PlatformAntigravity]); aid != "" {
-		if err := r.refreshAntigravityAccount(ctx, aid, false); err == nil {
-			changed = true
-			r.evaluateAutoGuard(ctx, PlatformAntigravity)
+		if acc, ok := r.findAntigravityAccount(aid); ok && !shouldSkipAntigravityBackgroundRefresh(acc) {
+			if allowed, _ := r.riskGuard.canAutoRefreshAccount(PlatformAntigravity, aid, now); allowed {
+				r.riskGuard.markAutoRefreshAttempt(PlatformAntigravity, aid, now)
+				if err := r.refreshAntigravityAccount(ctx, aid, false); err == nil {
+					changed = true
+					r.evaluateAutoGuard(ctx, PlatformAntigravity)
+				}
+			}
 		}
 	}
 	if wid := strings.TrimSpace(active[PlatformWorkBuddy]); wid != "" {
-		if err := r.refreshWorkBuddyAccount(ctx, wid); err == nil {
-			changed = true
-			r.evaluateAutoGuard(ctx, PlatformWorkBuddy)
+		if acc, ok := r.findWorkBuddyAccount(wid); ok && !shouldSkipWorkBuddyBackgroundRefresh(acc) {
+			if allowed, _ := r.riskGuard.canAutoRefreshAccount(PlatformWorkBuddy, wid, now); allowed {
+				r.riskGuard.markAutoRefreshAttempt(PlatformWorkBuddy, wid, now)
+				if err := r.refreshWorkBuddyAccount(ctx, wid); err == nil {
+					changed = true
+					r.evaluateAutoGuard(ctx, PlatformWorkBuddy)
+				}
+			}
 		}
 	}
 	if changed {
+		r.broadcastSnapshot()
+	}
+}
+
+// refreshAllBackground 后台定时全量巡检：严格串行（并发=1）+ 账号间随机抖动 + 自动跳过禁用/风控/冷却中账号。
+func (r *Runtime) refreshAllBackground(ctx context.Context) {
+	r.mu.RLock()
+	planFilter := make(map[string]struct{}, len(r.state.Settings.CodexRefreshPlanFilter))
+	for _, p := range r.state.Settings.CodexRefreshPlanFilter {
+		if trimmed := strings.ToUpper(strings.TrimSpace(p)); trimmed != "" {
+			planFilter[trimmed] = struct{}{}
+		}
+	}
+	var targets []refreshTarget
+	for _, a := range r.state.CodexAccounts {
+		if shouldSkipCodexBackgroundRefresh(a) {
+			continue
+		}
+		if len(planFilter) > 0 {
+			pt := strings.ToUpper(strings.TrimSpace(a.PlanType))
+			if _, ok := planFilter[pt]; !ok {
+				continue
+			}
+		}
+		targets = append(targets, refreshTarget{PlatformCodex, a.ID, nonEmptyOr(a.DisplayName, a.Email)})
+	}
+	for _, a := range r.state.AntigravityAccounts {
+		if shouldSkipAntigravityBackgroundRefresh(a) {
+			continue
+		}
+		targets = append(targets, refreshTarget{PlatformAntigravity, a.ID, nonEmptyOr(a.Email, a.DisplayName)})
+	}
+	for _, a := range r.state.WorkBuddyAccounts {
+		if shouldSkipWorkBuddyBackgroundRefresh(a) {
+			continue
+		}
+		targets = append(targets, refreshTarget{PlatformWorkBuddy, a.ID, nonEmptyOr(a.Nickname, a.Email)})
+	}
+	r.mu.RUnlock()
+
+	if len(targets) == 0 {
+		return
+	}
+	dispatched := 0
+	for _, tk := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		now := time.Now()
+		if allowed, _ := r.riskGuard.canAutoRefreshAccount(tk.platform, tk.id, now); !allowed {
+			continue
+		}
+		if dispatched > 0 && !r.sleepWithJitter(ctx, 1000, 2500) {
+			break
+		}
+		dispatched++
+		r.riskGuard.markAutoRefreshAttempt(tk.platform, tk.id, now)
+		switch tk.platform {
+		case PlatformCodex:
+			_ = r.refreshCodexAccountWithMode(ctx, tk.id, false)
+		case PlatformAntigravity:
+			_ = r.refreshAntigravityAccount(ctx, tk.id, false)
+		case PlatformWorkBuddy:
+			_ = r.refreshWorkBuddyAccount(ctx, tk.id)
+		}
+	}
+	if dispatched > 0 {
 		r.broadcastSnapshot()
 	}
 }
@@ -286,9 +372,9 @@ func (r *Runtime) runRefreshTargetsSync(ctx context.Context, kind, taskID string
 	var firstErr error
 	var completed, succeeded, failed atomic.Int32
 
-	for _, t := range targets {
+	for idx, t := range targets {
 		wg.Add(1)
-		go func(tk refreshTarget) {
+		go func(i int, tk refreshTarget) {
 			defer wg.Done()
 			select {
 			case sem <- struct{}{}:
@@ -296,11 +382,14 @@ func (r *Runtime) runRefreshTargetsSync(ctx context.Context, kind, taskID string
 				return
 			}
 			defer func() { <-sem }()
+			if i > 0 && !r.sleepWithJitter(ctx, 250, 600) {
+				return
+			}
 
 			var err error
 			switch tk.platform {
 			case PlatformCodex:
-				err = r.refreshCodexAccount(ctx, tk.id)
+				err = r.refreshCodexAccountWithMode(ctx, tk.id, force)
 			case PlatformAntigravity:
 				err = r.refreshAntigravityAccount(ctx, tk.id, force)
 			case PlatformWorkBuddy:
@@ -330,7 +419,7 @@ func (r *Runtime) runRefreshTargetsSync(ctx context.Context, kind, taskID string
 			if done%3 == 0 || done == total {
 				r.broadcastSnapshot()
 			}
-		}(t)
+		}(idx, t)
 	}
 	wg.Wait()
 	r.broadcastProgress(ProgressEvent{

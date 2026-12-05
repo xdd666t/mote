@@ -19,14 +19,51 @@ import (
 )
 
 const (
-	envCodexOAuthClientID  = "MOTE_CODEX_OAUTH_CLIENT_ID"
-	codexOAuthScopes       = "openid profile email offline_access api.connectors.read api.connectors.invoke"
-	codexOAuthOriginator   = "Codex Desktop"
-	codexOAuthCallbackPort = 1455
-	codexTokenSkewSeconds  = 300
-	codexDeviceVerifyURL   = "https://auth.openai.com/codex/device"
-	codexDeviceRedirectURI = "https://auth.openai.com/deviceauth/callback"
+	envCodexOAuthClientID   = "MOTE_CODEX_OAUTH_CLIENT_ID"
+	codexOAuthScopes        = "openid profile email offline_access api.connectors.read api.connectors.invoke"
+	codexOAuthOriginator    = "Codex Desktop"
+	codexDefaultClientVer   = "26.1.0"
+	codexWebReferer         = "https://chatgpt.com/"
+	codexWebUserAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
+	codexOAuthCallbackPort  = 1455
+	codexTokenSkewSeconds   = 300
+	codexDeviceVerifyURL    = "https://auth.openai.com/codex/device"
+	codexDeviceRedirectURI  = "https://auth.openai.com/deviceauth/callback"
 )
+
+func (r *Runtime) codexOfficialClientVersion() string {
+	if !r.isolatedHost {
+		r.mu.RLock()
+		custom := r.state.Settings.CustomClientPaths
+		r.mu.RUnlock()
+		if inst := r.resolveCodexInstall(custom); strings.TrimSpace(inst.Version) != "" {
+			return strings.TrimSpace(inst.Version)
+		}
+	}
+	return codexDefaultClientVer
+}
+
+func (r *Runtime) codexDesktopUserAgent() string {
+	osLabel := runtime.GOOS
+	switch runtime.GOOS {
+	case "windows":
+		osLabel = "Windows"
+	case "darwin":
+		osLabel = "Mac OS"
+	case "linux":
+		osLabel = "Linux"
+	}
+	archLabel := runtime.GOARCH
+	if archLabel == "amd64" {
+		archLabel = "x86_64"
+	}
+	return fmt.Sprintf("%s/%s (%s; %s)", codexOAuthOriginator, r.codexOfficialClientVersion(), osLabel, archLabel)
+}
+
+func (r *Runtime) applyCodexAuthIdentityHeaders(req *http.Request) {
+	req.Header.Set("User-Agent", r.codexDesktopUserAgent())
+	req.Header.Set("originator", codexOAuthOriginator)
+}
 
 func (r *Runtime) resolveCodexOAuthClientID(hintIDToken ...string) (string, error) {
 	cid := strings.TrimSpace(r.codexOAuthClientID)
@@ -200,6 +237,7 @@ func (r *Runtime) startCodexDeviceOAuth(ctx context.Context, reauthAccountID str
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	r.applyCodexAuthIdentityHeaders(req)
 	resp, err := r.httpClient.Do(req)
 	if err != nil {
 		return OAuthSessionView{}, fmt.Errorf("请求 Codex 设备授权码失败: %w", err)
@@ -271,6 +309,7 @@ func (r *Runtime) pollCodexDeviceToken(ctx context.Context, loginID, deviceID, u
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json")
+		r.applyCodexAuthIdentityHeaders(req)
 		resp, err := r.httpClient.Do(req)
 		if err != nil {
 			continue
@@ -325,6 +364,7 @@ func (r *Runtime) exchangeCodexCode(ctx context.Context, code, verifier, redirec
 		return codexTokenBundle{}, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.applyCodexAuthIdentityHeaders(req)
 	resp, err := r.httpClient.Do(req)
 	if err != nil {
 		return codexTokenBundle{}, fmt.Errorf("Codex Token 交换网络失败: %w", err)
@@ -367,8 +407,7 @@ func (r *Runtime) refreshCodexToken(ctx context.Context, refreshToken, currentID
 		return codexTokenBundle{}, "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", fmt.Sprintf("%s/1.0 (%s; %s)", codexOAuthOriginator, runtime.GOOS, runtime.GOARCH))
-	req.Header.Set("originator", codexOAuthOriginator)
+	r.applyCodexAuthIdentityHeaders(req)
 
 	resp, err := r.httpClient.Do(req)
 	if err != nil {

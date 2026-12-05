@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -251,7 +249,7 @@ func (r *Runtime) executeWakeupTask(ctx context.Context, task WakeupTask, trigge
 	r.mu.RLock()
 	if task.Platform == PlatformAntigravity {
 		for _, a := range r.state.AntigravityAccounts {
-			if a.Disabled || a.PendingOAuth {
+			if shouldSkipAntigravityBackgroundRefresh(a) {
 				continue
 			}
 			if len(idSet) == 0 {
@@ -262,7 +260,7 @@ func (r *Runtime) executeWakeupTask(ctx context.Context, task WakeupTask, trigge
 		}
 	} else if task.Platform == PlatformCodex {
 		for _, a := range r.state.CodexAccounts {
-			if a.AuthMode == "apikey" || a.Disabled {
+			if shouldSkipCodexBackgroundRefresh(a) {
 				continue
 			}
 			if len(idSet) == 0 {
@@ -274,37 +272,35 @@ func (r *Runtime) executeWakeupTask(ctx context.Context, task WakeupTask, trigge
 	}
 	r.mu.RUnlock()
 
-	var okCnt, failCnt atomic.Int32
-	sem := make(chan struct{}, 3)
-	var wg sync.WaitGroup
-	for _, accID := range targetIDs {
-		wg.Add(1)
-		go func(id string) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-			case <-ctx.Done():
-				failCnt.Add(1)
-				return
+	succeeded := 0
+	failed := 0
+	isManual := trigger == "manual"
+	for idx, accID := range targetIDs {
+		if ctx.Err() != nil {
+			break
+		}
+		if !isManual {
+			now := time.Now()
+			if allowed, _ := r.riskGuard.canAutoRefreshAccount(task.Platform, accID, now); !allowed {
+				continue
 			}
-			defer func() { <-sem }()
-			var err error
-			if task.Platform == PlatformAntigravity {
-				err = r.refreshAntigravityAccount(ctx, id, true)
-			} else {
-				err = r.refreshCodexAccount(ctx, id)
-			}
-			if err != nil {
-				failCnt.Add(1)
-			} else {
-				okCnt.Add(1)
-			}
-		}(accID)
+			r.riskGuard.markAutoRefreshAttempt(task.Platform, accID, now)
+		}
+		if idx > 0 && !r.sleepWithJitter(ctx, 1000, 2200) {
+			break
+		}
+		var err error
+		if task.Platform == PlatformAntigravity {
+			err = r.refreshAntigravityAccount(ctx, accID, isManual)
+		} else {
+			err = r.refreshCodexAccountWithMode(ctx, accID, isManual)
+		}
+		if err != nil {
+			failed++
+		} else {
+			succeeded++
+		}
 	}
-	wg.Wait()
-
-	succeeded := int(okCnt.Load())
-	failed := int(failCnt.Load())
 	status := "ok"
 	if failed > 0 && succeeded == 0 {
 		status = "failed"

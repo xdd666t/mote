@@ -424,12 +424,15 @@ func TestAntigravityQuota403AndSwitchInjection(t *testing.T) {
 		t.Fatalf("expected original credential restored in memory store, got found=%v val=%s", found, string(restoredCred))
 	}
 
-	// 403 VALIDATION_REQUIRED 识别
+	// 403 VALIDATION_REQUIRED 识别（自动补齐 authuser/login_hint/Email 便于复制到其他浏览器验证）
 	forbiddenMode = true
 	snap, _ = rt.RefreshAccount(ctx, PlatformAntigravity, ag.ID, true)
 	ag2 := snap.AntigravityAccounts[0]
-	if !ag2.RequiresReauth || ag2.Quota == nil || !ag2.Quota.IsForbidden || ag2.ValidationURL != "https://accounts.google.com/verify" {
-		t.Fatalf("expected 403 forbidden state, got: %+v", ag2)
+	if !ag2.RequiresReauth || ag2.Quota == nil || !ag2.Quota.IsForbidden ||
+		!strings.HasPrefix(ag2.ValidationURL, "https://accounts.google.com/verify?") ||
+		!strings.Contains(ag2.ValidationURL, "authuser=ag%40example.com") ||
+		!strings.Contains(ag2.ValidationURL, "login_hint=ag%40example.com") {
+		t.Fatalf("expected 403 forbidden state with email-targeted validation url, got: %+v", ag2)
 	}
 }
 

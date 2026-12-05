@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 
@@ -55,6 +54,55 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 		}
 	}
 
+	r.mu.RLock()
+	strictCLI := r.state.Settings.AntigravityStrictCLIMode
+	r.mu.RUnlock()
+
+	// 优先使用本机官方签名的 agy CLI 隔离查额（对齐 cockpit-tools，最大程度避免私有 HTTP 指纹风控）
+	if cliOut, cliErr := r.fetchAntigravityQuotaViaCLI(ctx, acc); cliErr == nil && cliOut != nil && cliOut.Quota != nil {
+		if cliOut.RenewedAccess != "" {
+			r.persistAntigravityRenewedToken(ctx, accountID, cliOut)
+		}
+		quota := cliOut.Quota
+		if acc.Quota != nil {
+			if quota.SubscriptionTier == "" {
+				quota.SubscriptionTier = acc.Quota.SubscriptionTier
+			}
+			if quota.TierID == "" {
+				quota.TierID = acc.Quota.TierID
+			}
+			if quota.ProjectID == "" {
+				quota.ProjectID = nonEmptyOr(acc.ProjectID, acc.Quota.ProjectID)
+			}
+			if !quota.IsGCPTos {
+				quota.IsGCPTos = acc.IsGCPTos || acc.Quota.IsGCPTos
+			}
+			if len(quota.Models) == 0 && len(acc.Quota.Models) > 0 {
+				quota.Models = append([]AntigravityModelQuota(nil), acc.Quota.Models...)
+			}
+			if len(quota.Credits) == 0 && len(acc.Quota.Credits) > 0 {
+				quota.Credits = append([]AntigravityCredit(nil), acc.Quota.Credits...)
+			}
+		}
+		r.agCacheMu.Lock()
+		r.agCache[acc.Email] = agCachedQuota{UpdatedAt: time.Now(), Quota: quota}
+		r.agCacheMu.Unlock()
+		r.riskGuard.clearAccountBackoff(PlatformAntigravity, accountID)
+		r.applyAntigravityQuota(ctx, accountID, quota, "", 0, "", "", false)
+		return nil
+	} else if cliErr != nil {
+		if !cliErr.FallbackOK {
+			reauth := cliErr.Code == "INVALID_GRANT" || cliErr.Code == "SUBSCRIPTION_REQUIRED" || cliErr.Code == "ANTIGRAVITY_QUOTA_AUTH_REQUIRED"
+			r.markAntigravityStaleError(ctx, accountID, cliErr.Message, 403, cliErr.Code, "", reauth)
+			return cliErr
+		}
+		if strictCLI {
+			msg := "已开启仅官方 agy CLI 安全模式：" + cliErr.Message + "（已禁止回退直连私有 HTTP 接口）"
+			r.markAntigravityStaleError(ctx, accountID, msg, 0, cliErr.Code, "", false)
+			return fmt.Errorf("%s", msg)
+		}
+	}
+
 	access, _, _, _, err := r.ensureAntigravityFreshToken(ctx, acc)
 	if err != nil {
 		lowerErr := strings.ToLower(err.Error())
@@ -92,7 +140,10 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 	projectID, tierID, tierLabel, credits := r.loadAntigravityCodeAssist(ctx, baseURL, access, acc.ProjectID)
 	effectiveProject := nonEmptyOr(projectID, validAGProjectID(acc.ProjectID))
 
-	modelsPayload, modelsErr := r.postAntigravityCloudCode(ctx, baseURL+"/v1internal:fetchAvailableModels", access, effectiveProject)
+	modelsPayload, modelsErr := r.postAntigravityCloudCode(ctx, baseURL+"/v1internal:fetchAvailableModels", access, effectiveProject, acc.Email)
+	if modelsErr != nil && modelsErr.Code == http.StatusTooManyRequests {
+		r.riskGuard.recordRateLimitOrRisk(PlatformAntigravity, accountID, 0, "antigravity_429", true)
+	}
 	if modelsErr != nil && isExplicitAGDenial(modelsErr) {
 		q := &AntigravityQuota{
 			SubscriptionTier: tierLabel,
@@ -107,7 +158,10 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 		return fmt.Errorf("%s", modelsErr.Message)
 	}
 
-	summaryPayload, summaryErr := r.postAntigravityCloudCode(ctx, baseURL+"/v1internal:retrieveUserQuotaSummary", access, effectiveProject)
+	summaryPayload, summaryErr := r.postAntigravityCloudCode(ctx, baseURL+"/v1internal:retrieveUserQuotaSummary", access, effectiveProject, acc.Email)
+	if summaryErr != nil && summaryErr.Code == http.StatusTooManyRequests {
+		r.riskGuard.recordRateLimitOrRisk(PlatformAntigravity, accountID, 0, "antigravity_429", true)
+	}
 	if modelsErr != nil && summaryErr != nil {
 		errObj := summaryErr
 		if errObj == nil {
@@ -132,9 +186,42 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 	if summaryErr != nil && isExplicitAGDenial(summaryErr) && !isSpuriousAGSubscriptionError(summaryErr, quota) {
 		quota.IsForbidden = true
 		warnMsg, warnCode, warnReason, warnURL, needsReauth = summaryErr.Message, summaryErr.Code, summaryErr.Reason, summaryErr.ValidationURL, true
+	} else {
+		r.riskGuard.clearAccountBackoff(PlatformAntigravity, accountID)
 	}
 	r.applyAntigravityQuota(ctx, accountID, quota, warnMsg, warnCode, warnReason, warnURL, needsReauth)
 	return nil
+}
+
+func (r *Runtime) persistAntigravityRenewedToken(ctx context.Context, accountID string, out *agyCLIQuotaOutcome) {
+	if out == nil || strings.TrimSpace(out.RenewedAccess) == "" {
+		return
+	}
+	accSealed, err := r.sealSecret(out.RenewedAccess)
+	if err != nil {
+		return
+	}
+	refSealed, _ := r.sealSecret(out.RenewedRef)
+	idSealed, _ := r.sealSecret(out.RenewedIDTok)
+	r.mu.Lock()
+	for i := range r.state.AntigravityAccounts {
+		a := &r.state.AntigravityAccounts[i]
+		if a.ID == accountID {
+			a.AccessTokenSealed = accSealed
+			if refSealed != "" {
+				a.RefreshTokenSealed = refSealed
+			}
+			if idSealed != "" {
+				a.IDTokenSealed = idSealed
+			}
+			if out.RenewedExpiry > 0 {
+				a.TokenExpirySec = out.RenewedExpiry
+			}
+			break
+		}
+	}
+	_ = r.saveStateLocked(ctx)
+	r.mu.Unlock()
 }
 
 func (r *Runtime) resolveAntigravityBaseURL(isGCPTos bool, projectID string) string {
@@ -152,14 +239,14 @@ func validAGProjectID(pid string) string {
 	return t
 }
 
-func agCloudCodeUA() string {
+func (r *Runtime) agCloudCodeUA() string {
 	osName := runtime.GOOS
 	arch := runtime.GOARCH
-	return fmt.Sprintf("antigravity/%s (aidev_client; os_type=%s; arch=%s; cl=%s)", agDefaultIDEVersion, osName, arch, agDefaultCloudCodeCL)
+	return fmt.Sprintf("antigravity/%s (aidev_client; os_type=%s; arch=%s; cl=%s)", r.detectInstalledAntigravityVersion(), osName, arch, agDefaultCloudCodeCL)
 }
 
-func agLoadCodeAssistUA() string {
-	return fmt.Sprintf("antigravity/%s %s/%s google-api-nodejs-client/%s", agDefaultIDEVersion, runtime.GOOS, runtime.GOARCH, agDefaultNodeClientVer)
+func (r *Runtime) agLoadCodeAssistUA() string {
+	return fmt.Sprintf("antigravity/%s %s/%s google-api-nodejs-client/%s", r.detectInstalledAntigravityVersion(), runtime.GOOS, runtime.GOARCH, r.detectInstalledGoogleAuthLibVersion())
 }
 
 func agPlatformEnum() string {
@@ -182,7 +269,7 @@ func (r *Runtime) loadAntigravityCodeAssist(ctx context.Context, baseURL, access
 	meta := map[string]any{
 		"ideName":       "antigravity",
 		"ideType":       "ANTIGRAVITY",
-		"ideVersion":    agDefaultIDEVersion,
+		"ideVersion":    r.detectInstalledAntigravityVersion(),
 		"pluginVersion": "1.0.0",
 		"platform":      agPlatformEnum(),
 		"updateChannel": "stable",
@@ -205,7 +292,7 @@ func (r *Runtime) loadAntigravityCodeAssist(ctx context.Context, baseURL, access
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", agLoadCodeAssistUA())
+	req.Header.Set("User-Agent", r.agLoadCodeAssistUA())
 	req.Header.Set("x-goog-api-client", "gl-node/"+agDefaultNodeVer)
 
 	resp, err := r.httpClient.Do(req)
@@ -297,7 +384,7 @@ func normalizeAGSubscriptionTier(raw string) string {
 	}
 }
 
-func (r *Runtime) postAntigravityCloudCode(ctx context.Context, endpoint, accessToken, projectID string) (map[string]any, *agGoogleAPIError) {
+func (r *Runtime) postAntigravityCloudCode(ctx context.Context, endpoint, accessToken, projectID, email string) (map[string]any, *agGoogleAPIError) {
 	bodyObj := map[string]any{}
 	if projectID != "" {
 		bodyObj["project"] = projectID
@@ -309,7 +396,7 @@ func (r *Runtime) postAntigravityCloudCode(ctx context.Context, endpoint, access
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", agCloudCodeUA())
+	req.Header.Set("User-Agent", r.agCloudCodeUA())
 
 	resp, err := r.httpClient.Do(req)
 	if err != nil {
@@ -318,209 +405,13 @@ func (r *Runtime) postAntigravityCloudCode(ctx context.Context, endpoint, access
 	defer resp.Body.Close()
 	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, parseAGGoogleError(resp.StatusCode, rawResp)
+		return nil, parseAGGoogleError(resp.StatusCode, rawResp, email)
 	}
 	var out map[string]any
 	if err = json.Unmarshal(rawResp, &out); err != nil {
 		return nil, &agGoogleAPIError{Code: resp.StatusCode, Message: "解析 Cloud Code 响应失败: " + err.Error()}
 	}
 	return out, nil
-}
-
-func parseAGGoogleError(status int, body []byte) *agGoogleAPIError {
-	out := &agGoogleAPIError{
-		Code:    status,
-		Message: fmt.Sprintf("Cloud Code 返回 HTTP %d", status),
-	}
-	var doc struct {
-		Error struct {
-			Message string `json:"message"`
-			Details []struct {
-				Reason   string            `json:"reason"`
-				Metadata map[string]string `json:"metadata"`
-			} `json:"details"`
-		} `json:"error"`
-	}
-	if json.Unmarshal(body, &doc) == nil {
-		if strings.TrimSpace(doc.Error.Message) != "" {
-			out.Message = strings.TrimSpace(doc.Error.Message)
-		}
-		for _, d := range doc.Error.Details {
-			if out.Reason == "" && d.Reason != "" {
-				out.Reason = d.Reason
-			}
-			if out.ValidationURL == "" && d.Metadata != nil && d.Metadata["validation_url"] != "" {
-				out.ValidationURL = d.Metadata["validation_url"]
-			}
-		}
-	}
-	if out.Reason == "" {
-		if strings.Contains(out.Message, "Verify your account") {
-			out.Reason = "VALIDATION_REQUIRED"
-		} else if strings.Contains(out.Message, "Subscription required") {
-			out.Reason = "SUBSCRIPTION_REQUIRED"
-		}
-	}
-	return out
-}
-
-func isExplicitAGDenial(err *agGoogleAPIError) bool {
-	if err == nil {
-		return false
-	}
-	return err.Reason == "VALIDATION_REQUIRED" || err.Reason == "SUBSCRIPTION_REQUIRED" || strings.TrimSpace(err.ValidationURL) != ""
-}
-
-func buildAntigravityQuota(
-	modelsPayload, summaryPayload map[string]any,
-	tierLabel, tierID, projectID string,
-	isGCPTos bool,
-	credits []AntigravityCredit,
-) *AntigravityQuota {
-	q := &AntigravityQuota{
-		SubscriptionTier: tierLabel,
-		TierID:           tierID,
-		ProjectID:        projectID,
-		IsGCPTos:         isGCPTos,
-		Credits:          credits,
-		UpdatedAt:        time.Now().UnixMilli(),
-	}
-
-	// 1. 解析 retrieveUserQuotaSummary 分组配额桶（Gemini/Claude 5h & Weekly）
-	if groups, ok := summaryPayload["groups"].([]any); ok {
-		for _, rawGroup := range groups {
-			gMap, ok := rawGroup.(map[string]any)
-			if !ok {
-				continue
-			}
-			buckets, _ := gMap["buckets"].([]any)
-			for _, rawBucket := range buckets {
-				bMap, ok := rawBucket.(map[string]any)
-				if !ok {
-					continue
-				}
-				bucketID := strings.TrimSpace(firstString(bMap, "bucketId"))
-				if bucketID == "" || isRetiredArgonBucket(bucketID) {
-					continue
-				}
-				frac, hasFrac := bMap["remainingFraction"].(float64)
-				if !hasFrac {
-					continue
-				}
-				period := strings.TrimSpace(firstString(bMap, "window"))
-				if period == "" {
-					if strings.HasSuffix(bucketID, "weekly") {
-						period = "weekly"
-					} else if strings.HasSuffix(bucketID, "5h") {
-						period = "5h"
-					}
-				}
-				groupKey := normalizeAGBucketGroupKey(bucketID, period)
-				canonicalKey := groupKey
-				if period != "" {
-					canonicalKey = groupKey + ":" + period
-				}
-				resetRaw := strings.TrimSpace(firstString(bMap, "resetTime"))
-				q.Buckets = append(q.Buckets, AntigravityQuotaBucket{
-					Key:        canonicalKey,
-					Group:      groupKey,
-					Period:     period,
-					Label:      formatAGBucketLabel(groupKey, period),
-					Percentage: int(frac * 100),
-					ResetAt:    parseISO8601Ms(resetRaw),
-					ResetRaw:   resetRaw,
-					Exhausted:  frac == 0,
-				})
-			}
-		}
-	}
-	sort.Slice(q.Buckets, func(i, j int) bool {
-		return agBucketOrder(q.Buckets[i].Key) < agBucketOrder(q.Buckets[j].Key)
-	})
-
-	// 2. 解析 fetchAvailableModels 单模型配额明细
-	if modelsMap, ok := modelsPayload["models"].(map[string]any); ok {
-		for name, rawInfo := range modelsMap {
-			lower := strings.ToLower(name)
-			if strings.Contains(lower, "argon") {
-				continue
-			}
-			if !strings.Contains(lower, "gemini") && !strings.Contains(lower, "claude") && !strings.Contains(lower, "carbon") && !strings.Contains(lower, "gpt") {
-				continue
-			}
-			infoMap, ok := rawInfo.(map[string]any)
-			if !ok {
-				continue
-			}
-			qInfo, ok := infoMap["quotaInfo"].(map[string]any)
-			if !ok {
-				continue
-			}
-			frac, _ := qInfo["remainingFraction"].(float64)
-			resetRaw := strings.TrimSpace(firstString(qInfo, "resetTime"))
-			disp := strings.TrimSpace(firstString(infoMap, "displayName"))
-			if disp == "" {
-				disp = name
-			}
-			q.Models = append(q.Models, AntigravityModelQuota{
-				Name:        name,
-				DisplayName: disp,
-				Percentage:  int(frac * 100),
-				ResetAt:     parseISO8601Ms(resetRaw),
-				ResetRaw:    resetRaw,
-			})
-		}
-	}
-	sort.Slice(q.Models, func(i, j int) bool {
-		return q.Models[i].DisplayName < q.Models[j].DisplayName
-	})
-	return q
-}
-
-func isRetiredArgonBucket(id string) bool {
-	lower := strings.ToLower(strings.TrimSpace(id))
-	return lower == "argon:weekly" || lower == "argon:5h" ||
-		(strings.HasPrefix(lower, "gemini-argon-") && (strings.HasSuffix(lower, "-weekly") || strings.HasSuffix(lower, "-5h")))
-}
-
-func normalizeAGBucketGroupKey(id, period string) string {
-	key := strings.TrimSpace(id)
-	if period != "" && strings.HasSuffix(key, period) {
-		key = strings.TrimRight(strings.TrimSuffix(key, period), ":-")
-	}
-	switch strings.ToLower(key) {
-	case "3p":
-		return "claude"
-	case "gemini-carbon-wtu", "gemini-carbon":
-		return "carbon"
-	default:
-		return strings.ToLower(key)
-	}
-}
-
-func formatAGBucketLabel(group, period string) string {
-	gName := strings.ToUpper(group[:1]) + group[1:]
-	if group == "claude" {
-		gName = "Claude"
-	} else if group == "gemini" {
-		gName = "Gemini"
-	}
-	pName := period
-	if period == "weekly" {
-		pName = "Weekly"
-	}
-	if pName == "" {
-		return gName
-	}
-	return gName + " · " + pName
-}
-
-func agBucketOrder(key string) int {
-	orders := map[string]int{"gemini:5h": 1, "gemini:weekly": 2, "claude:5h": 3, "claude:weekly": 4}
-	if n, ok := orders[key]; ok {
-		return n
-	}
-	return 99
 }
 
 func (r *Runtime) applyAntigravityQuota(ctx context.Context, accountID string, quota *AntigravityQuota, errMsg string, errCode int, reason, validationURL string, reauth bool) {

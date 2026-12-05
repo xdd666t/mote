@@ -24,6 +24,7 @@ export interface AccountGridSectionProps {
   readonly busySwitchKey: string | null;
   readonly busyCheckinId: string | null;
   readonly privacyMode: boolean;
+  readonly restartOnSwitch?: boolean;
   readonly nowMs: number;
   readonly onReorder: (platform: AIPlatformId, orderedIds: string[]) => void;
   readonly onToggleSelect: (platform: AIPlatformId, id: string) => void;
@@ -36,6 +37,7 @@ export interface AccountGridSectionProps {
   readonly onReauth: (platform: AIPlatformId, id: string) => void;
   readonly onCheckin: (id: string) => void;
   readonly onOpenValidation: (url: string) => void;
+  readonly onCopyValidation?: (url: string) => void;
   readonly onEditCodex: (acc: CodexAccountRecord) => void;
   readonly onEditAG: (acc: AntigravityAccountRecord) => void;
   readonly onEditWB: (acc: WorkBuddyAccountRecord) => void;
@@ -55,6 +57,7 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
   busySwitchKey,
   busyCheckinId,
   privacyMode,
+  restartOnSwitch = true,
   nowMs,
   onReorder,
   onToggleSelect,
@@ -67,6 +70,7 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
   onReauth,
   onCheckin,
   onOpenValidation,
+  onCopyValidation,
   onEditCodex,
   onEditAG,
   onEditWB,
@@ -86,6 +90,7 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           isRefreshing={busyRefreshKey === `codex:${acc.id}`}
           isSwitching={busySwitchKey === `codex:${acc.id}`}
           privacyMode={privacyMode}
+          restartOnSwitch={restartOnSwitch}
           sortable={sortable}
           nowMs={nowMs}
           onToggleSelect={() => onToggleSelect("codex", acc.id)}
@@ -113,6 +118,7 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           isRefreshing={busyRefreshKey === `antigravity:${acc.id}`}
           isSwitching={busySwitchKey === `antigravity:${acc.id}`}
           privacyMode={privacyMode}
+          restartOnSwitch={restartOnSwitch}
           sortable={sortable}
           nowMs={nowMs}
           onToggleSelect={() => onToggleSelect("antigravity", acc.id)}
@@ -128,6 +134,7 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           onRefresh={() => onRefresh("antigravity", acc.id)}
           onReauth={() => onReauth("antigravity", acc.id)}
           onOpenValidation={onOpenValidation}
+          onCopyValidation={onCopyValidation}
           onEdit={() => onEditAG(acc)}
           onDelete={() => onDelete("antigravity", acc.id, acc.email || acc.displayName || acc.id)}
         />
@@ -143,6 +150,7 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           isSwitching={busySwitchKey === `workbuddy:${acc.id}`}
           isCheckingIn={busyCheckinId === acc.id}
           privacyMode={privacyMode}
+          restartOnSwitch={restartOnSwitch}
           sortable={sortable}
           nowMs={nowMs}
           onToggleSelect={() => onToggleSelect("workbuddy", acc.id)}

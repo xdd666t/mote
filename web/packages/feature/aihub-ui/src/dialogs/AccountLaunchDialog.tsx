@@ -48,9 +48,9 @@ export const AccountLaunchDialog: React.FC<AccountLaunchDialogProps> = ({
 
   useEffect(() => {
     if (!target) return;
-    setMode(settings.restartOnSwitch ? "restart" : "write_only");
+    setMode("restart");
     setWorkDir("");
-  }, [target, settings.restartOnSwitch]);
+  }, [target]);
 
   if (!target) return null;
 

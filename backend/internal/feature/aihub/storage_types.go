@@ -36,6 +36,9 @@ type storedCodexAccount struct {
 	ReauthReason            string      `json:"reauthReason,omitempty"`
 	Disabled                bool        `json:"disabled"`
 	DisabledReason          string      `json:"disabledReason,omitempty"`
+	DeviceRestricted        bool        `json:"deviceRestricted,omitempty"`
+	DeviceRestrictedReason  string      `json:"deviceRestrictedReason,omitempty"`
+	LastAccountCheckAt      int64       `json:"lastAccountCheckAt,omitempty"`
 	GroupID                 string      `json:"groupId,omitempty"`
 	Tags                    []string    `json:"tags,omitempty"`
 	Notes                   string      `json:"notes,omitempty"`
@@ -88,6 +91,8 @@ func (s storedCodexAccount) toPublic() CodexAccountRecord {
 		ReauthReason:            s.ReauthReason,
 		Disabled:                s.Disabled,
 		DisabledReason:          s.DisabledReason,
+		DeviceRestricted:        s.DeviceRestricted,
+		DeviceRestrictedReason:  s.DeviceRestrictedReason,
 		GroupID:                 s.GroupID,
 		Tags:                    tags,
 		Notes:                   s.Notes,
@@ -301,8 +306,10 @@ type persistedHubStateV4 struct {
 	CheckinLogs         []WorkBuddyCheckinLogRecord  `json:"checkinLogs,omitempty"`
 	CheckinSchedules    map[string]wbCheckinSchedule `json:"checkinSchedules,omitempty"`
 	Instances           []ManagedInstance            `json:"instances,omitempty"`
-	WakeupTasks         []WakeupTask                 `json:"wakeupTasks,omitempty"`
-	WakeupHistory       []WakeupHistoryEntry         `json:"wakeupHistory,omitempty"`
+	WakeupTasks            []WakeupTask         `json:"wakeupTasks,omitempty"`
+	WakeupHistory          []WakeupHistoryEntry `json:"wakeupHistory,omitempty"`
+	SwitchRestartMigrated  bool                 `json:"switchRestartMigrated,omitempty"`
+	SafetyDefaultsMigrated bool                 `json:"safetyDefaultsMigrated,omitempty"`
 }
 
 type wbCheckinSchedule struct {
@@ -315,13 +322,14 @@ func defaultStateV4() persistedHubStateV4 {
 	return persistedHubStateV4{
 		Version: 4,
 		Settings: AIHubSettings{
-			ActiveRefreshMinutes: 2,
-			AutoRefreshMinutes:   15,
-			RestartOnSwitch:      true,
-			PrivacyMode:          false,
-			CustomClientPaths:    map[string]string{},
-			AntigravitySyncIDE:   true,
-			AntigravitySyncCLI:   true,
+			ActiveRefreshMinutes:     5,
+			AutoRefreshMinutes:       30,
+			RestartOnSwitch:          true,
+			PrivacyMode:              false,
+			CustomClientPaths:        map[string]string{},
+			AntigravitySyncIDE:       true,
+			AntigravitySyncCLI:       true,
+			AntigravityStrictCLIMode: false,
 			WorkBuddyAutoCheckin: WorkBuddyAutoCheckinSettings{
 				Enabled:   false,
 				StartTime: "08:30",
@@ -336,18 +344,20 @@ func defaultStateV4() persistedHubStateV4 {
 			},
 			AutoGuard: defaultAutoGuardSettings(),
 		},
-		ActiveAccountIDs:    map[string]string{},
-		Groups:              make([]AccountGroup, 0),
-		CodexAccounts:       make([]storedCodexAccount, 0),
-		AntigravityAccounts: make([]storedAntigravityAccount, 0),
-		WorkBuddyAccounts:   make([]storedWorkBuddyAccount, 0),
-		RecycledAccounts:    make([]storedRecycledAccount, 0),
-		SwitchHistory:       make([]SwitchHistoryEntry, 0),
-		CheckinLogs:         make([]WorkBuddyCheckinLogRecord, 0),
-		CheckinSchedules:    map[string]wbCheckinSchedule{},
-		Instances:           make([]ManagedInstance, 0),
-		WakeupTasks:         make([]WakeupTask, 0),
-		WakeupHistory:       make([]WakeupHistoryEntry, 0),
+		ActiveAccountIDs:       map[string]string{},
+		Groups:                 make([]AccountGroup, 0),
+		CodexAccounts:          make([]storedCodexAccount, 0),
+		AntigravityAccounts:    make([]storedAntigravityAccount, 0),
+		WorkBuddyAccounts:      make([]storedWorkBuddyAccount, 0),
+		RecycledAccounts:       make([]storedRecycledAccount, 0),
+		SwitchHistory:          make([]SwitchHistoryEntry, 0),
+		CheckinLogs:            make([]WorkBuddyCheckinLogRecord, 0),
+		CheckinSchedules:       map[string]wbCheckinSchedule{},
+		Instances:              make([]ManagedInstance, 0),
+		WakeupTasks:            make([]WakeupTask, 0),
+		WakeupHistory:          make([]WakeupHistoryEntry, 0),
+		SwitchRestartMigrated:  true,
+		SafetyDefaultsMigrated: true,
 	}
 }
 
@@ -415,6 +425,21 @@ func normalizeLoadedStateV4(s *persistedHubStateV4) {
 	if s.Settings.AutoGuard.Codex.ScopeMode == "" {
 		s.Settings.AutoGuard = defaultAutoGuardSettings()
 	}
+	if !s.SwitchRestartMigrated {
+		s.Settings.RestartOnSwitch = true
+		s.Settings.AutoGuard.Codex.RestartOnAutoSwitch = true
+		s.Settings.AutoGuard.Antigravity.RestartOnAutoSwitch = true
+		s.SwitchRestartMigrated = true
+	}
+	if !s.SafetyDefaultsMigrated {
+		if s.Settings.ActiveRefreshMinutes > 0 && s.Settings.ActiveRefreshMinutes < 5 {
+			s.Settings.ActiveRefreshMinutes = 5
+		}
+		if s.Settings.AutoRefreshMinutes > 0 && s.Settings.AutoRefreshMinutes < 30 {
+			s.Settings.AutoRefreshMinutes = 30
+		}
+		s.SafetyDefaultsMigrated = true
+	}
 }
 
 // migrateV3ToV4 将旧版 hub_state_v3 无损迁入 v4 结构。
@@ -431,7 +456,7 @@ func migrateV3ToV4(raw string) (persistedHubStateV4, bool) {
 	}
 	st := defaultStateV4()
 	st.Settings.AutoRefreshMinutes = v3.Settings.AutoRefreshMinutes
-	st.Settings.RestartOnSwitch = v3.Settings.RestartOnSwitch
+	st.Settings.RestartOnSwitch = true
 	st.Settings.PrivacyMode = v3.Settings.PrivacyMode
 	if v3.Settings.CustomClientPaths != nil {
 		st.Settings.CustomClientPaths = v3.Settings.CustomClientPaths

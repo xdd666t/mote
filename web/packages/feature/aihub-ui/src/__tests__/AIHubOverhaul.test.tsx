@@ -263,10 +263,10 @@ describe("AIHub P1-P4 overhaul helpers and views", () => {
   it("pins active account first when currentFirst is enabled", () => {
     const pinned = filterAndSortCodex(codexList, {
       keyword: "",
-      groupFilter: "",
-      tierFilter: "",
-      healthFilter: "all",
-      tagFilter: "",
+      groupFilters: [],
+      tierFilters: [],
+      healthFilters: [],
+      tagFilters: [],
       sortBy: "quota_desc",
       activeAccountId: "cx-active",
       currentFirst: true,
@@ -277,10 +277,10 @@ describe("AIHub P1-P4 overhaul helpers and views", () => {
 
     const unpinned = filterAndSortCodex(codexList, {
       keyword: "",
-      groupFilter: "",
-      tierFilter: "",
-      healthFilter: "all",
-      tagFilter: "",
+      groupFilters: [],
+      tierFilters: [],
+      healthFilters: [],
+      tagFilters: [],
       sortBy: "quota_desc",
       activeAccountId: "cx-active",
       currentFirst: false,

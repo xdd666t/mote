@@ -132,39 +132,39 @@ describe("AIHubViewModel trace persistence", () => {
     // 总览 tab 设置独立条件
     vm1.setSortBy("recent");
     vm1.setSearchQuery("overview");
-    vm1.setHealthFilter("low");
+    vm1.setHealthFilters(["low"]);
 
-    // Codex tab 设置独立条件
+    // Codex tab 设置独立条件（含多选）
     vm1.setActivePlatform("codex");
     expect(vm1.state.sortBy).toBe("manual");
     expect(vm1.state.searchQuery).toBe("");
-    expect(vm1.state.healthFilter).toBe("all");
+    expect(vm1.state.healthFilters).toEqual([]);
     vm1.setSortBy("reset_asc");
     vm1.setSearchQuery("cx");
-    vm1.setGroupFilter("g_codex");
-    vm1.setTierFilter("ENTERPRISE");
-    vm1.setHealthFilter("healthy");
-    vm1.setTagFilter("主力");
+    vm1.setGroupFilters(["g_codex"]);
+    vm1.setTierFilters(["ENTERPRISE", "PRO"]);
+    vm1.setHealthFilters(["healthy"]);
+    vm1.setTagFilters(["主力"]);
 
     // Antigravity tab 设置独立条件
     vm1.setActivePlatform("antigravity");
     expect(vm1.state.sortBy).toBe("manual");
-    expect(vm1.state.healthFilter).toBe("all");
-    expect(vm1.state.tagFilter).toBe("");
+    expect(vm1.state.healthFilters).toEqual([]);
+    expect(vm1.state.tagFilters).toEqual([]);
     vm1.setViewMode("list");
     vm1.setSortBy("quota_desc");
     vm1.setSearchQuery("xdd");
-    vm1.setGroupFilter("g_personal");
-    vm1.setTierFilter("ULTRA");
-    vm1.setHealthFilter("reauth");
-    vm1.setTagFilter("付费");
+    vm1.setGroupFilters(["g_personal"]);
+    vm1.setTierFilters(["ULTRA", "ULTRA_LITE"]);
+    vm1.setHealthFilters(["reauth"]);
+    vm1.setTagFilters(["付费"]);
 
     // WorkBuddy tab 设置独立条件（含临期）
     vm1.setActivePlatform("workbuddy");
     vm1.setSortBy("quota_asc");
-    vm1.setGroupFilter("g_wb");
-    vm1.setHealthFilter("expiring");
-    vm1.setTagFilter("自动签到");
+    vm1.setGroupFilters(["g_wb"]);
+    vm1.setHealthFilters(["expiring"]);
+    vm1.setTagFilters(["自动签到"]);
 
     // 切回 Antigravity，保持原样不被 WorkBuddy 或 Codex 污染
     vm1.setActivePlatform("antigravity");
@@ -181,45 +181,45 @@ describe("AIHubViewModel trace persistence", () => {
     expect(vm2.state.viewMode).toBe("list");
     expect(vm2.state.sortBy).toBe("quota_desc");
     expect(vm2.state.searchQuery).toBe("xdd");
-    expect(vm2.state.groupFilter).toBe("g_personal");
-    expect(vm2.state.tierFilter).toBe("ULTRA");
-    expect(vm2.state.healthFilter).toBe("reauth");
-    expect(vm2.state.tagFilter).toBe("付费");
+    expect(vm2.state.groupFilters).toEqual(["g_personal"]);
+    expect(vm2.state.tierFilters).toEqual(["ULTRA", "ULTRA_LITE"]);
+    expect(vm2.state.healthFilters).toEqual(["reauth"]);
+    expect(vm2.state.tagFilters).toEqual(["付费"]);
 
     // 切换到 Codex：完整保留 Codex 自己的筛选与排序
     vm2.setActivePlatform("codex");
     expect(vm2.state.sortBy).toBe("reset_asc");
     expect(vm2.state.searchQuery).toBe("cx");
-    expect(vm2.state.groupFilter).toBe("g_codex");
-    expect(vm2.state.tierFilter).toBe("ENTERPRISE");
-    expect(vm2.state.healthFilter).toBe("healthy");
-    expect(vm2.state.tagFilter).toBe("主力");
+    expect(vm2.state.groupFilters).toEqual(["g_codex"]);
+    expect(vm2.state.tierFilters).toEqual(["ENTERPRISE", "PRO"]);
+    expect(vm2.state.healthFilters).toEqual(["healthy"]);
+    expect(vm2.state.tagFilters).toEqual(["主力"]);
 
     // 切换到 WorkBuddy：完整保留 WorkBuddy 自己的筛选与排序
     vm2.setActivePlatform("workbuddy");
     expect(vm2.state.sortBy).toBe("quota_asc");
-    expect(vm2.state.groupFilter).toBe("g_wb");
-    expect(vm2.state.healthFilter).toBe("expiring");
-    expect(vm2.state.tagFilter).toBe("自动签到");
+    expect(vm2.state.groupFilters).toEqual(["g_wb"]);
+    expect(vm2.state.healthFilters).toEqual(["expiring"]);
+    expect(vm2.state.tagFilters).toEqual(["自动签到"]);
 
     // 切换到总览：完整保留总览自己的筛选与排序
     vm2.setActivePlatform("all");
     expect(vm2.state.sortBy).toBe("recent");
     expect(vm2.state.searchQuery).toBe("overview");
-    expect(vm2.state.healthFilter).toBe("low");
+    expect(vm2.state.healthFilters).toEqual(["low"]);
 
     // 重置当前 tab（总览）筛选，仅清空总览，绝不影响其他 tab
     vm2.resetFilters();
     expect(vm2.state.searchQuery).toBe("");
-    expect(vm2.state.healthFilter).toBe("all");
+    expect(vm2.state.healthFilters).toEqual([]);
     expect(vm2.state.sortBy).toBe("recent");
 
     vm2.setActivePlatform("codex");
     expect(vm2.state.searchQuery).toBe("cx");
-    expect(vm2.state.groupFilter).toBe("g_codex");
-    expect(vm2.state.tierFilter).toBe("ENTERPRISE");
-    expect(vm2.state.healthFilter).toBe("healthy");
-    expect(vm2.state.tagFilter).toBe("主力");
+    expect(vm2.state.groupFilters).toEqual(["g_codex"]);
+    expect(vm2.state.tierFilters).toEqual(["ENTERPRISE", "PRO"]);
+    expect(vm2.state.healthFilters).toEqual(["healthy"]);
+    expect(vm2.state.tagFilters).toEqual(["主力"]);
 
     vm2.dispose();
     tm2.dispose();
@@ -228,6 +228,7 @@ describe("AIHubViewModel trace persistence", () => {
   it("updates per-tab state when backend SQLite trace snapshot arrives after mount and cleans stale tab tags independently", async () => {
     const { env, traceManager } = createTestEnv({
       [OperationTraceKeys.aihubActivePlatform]: "antigravity",
+      // 模拟老版本单选字符串持久化格式，验证平滑向前迁移为多选数组
       [OperationTraceKeys.aihubTabFilterAntigravity]: JSON.stringify({
         sortBy: "quota_desc",
         searchQuery: "",
@@ -252,18 +253,19 @@ describe("AIHubViewModel trace persistence", () => {
     // Antigravity 的合法分组和标签保持不变
     expect(vm.state.activePlatform).toBe("antigravity");
     expect(vm.state.sortBy).toBe("quota_desc");
-    expect(vm.state.groupFilter).toBe("g_personal");
-    expect(vm.state.healthFilter).toBe("healthy");
-    expect(vm.state.tagFilter).toBe("付费");
+    expect(vm.state.groupFilters).toEqual(["g_personal"]);
+    expect(vm.state.tierFilters).toEqual(["PRO"]);
+    expect(vm.state.healthFilters).toEqual(["healthy"]);
+    expect(vm.state.tagFilters).toEqual(["付费"]);
 
     // Codex 的跨平台无效分组与标签已被独立清理，但自身合法的 sort/search/tier/health 保持不变
     vm.setActivePlatform("codex");
     expect(vm.state.sortBy).toBe("recent");
     expect(vm.state.searchQuery).toBe("cx");
-    expect(vm.state.tierFilter).toBe("ENTERPRISE");
-    expect(vm.state.healthFilter).toBe("low");
-    expect(vm.state.groupFilter).toBe("");
-    expect(vm.state.tagFilter).toBe("");
+    expect(vm.state.tierFilters).toEqual(["ENTERPRISE"]);
+    expect(vm.state.healthFilters).toEqual(["low"]);
+    expect(vm.state.groupFilters).toEqual([]);
+    expect(vm.state.tagFilters).toEqual([]);
 
     vm.dispose();
     traceManager.dispose();

@@ -142,6 +142,10 @@ func decorateWorkBuddyAuthURL(rawURL, sessionID string) string {
 	if err != nil {
 		return rawURL
 	}
+	// 对齐 cockpit-tools：旧版 copilot.tencent.com/login 会跳转到 CodeBuddy 入口，规范化为 www.workbuddy.cn/login。
+	if strings.EqualFold(u.Scheme, "https") && strings.EqualFold(u.Hostname(), "copilot.tencent.com") && u.Port() == "" && (u.Path == "/login" || u.Path == "/login/") {
+		u.Host = "www.workbuddy.cn"
+	}
 	q := u.Query()
 	q.Set("loginSessionId", sessionID)
 	u.RawQuery = q.Encode()

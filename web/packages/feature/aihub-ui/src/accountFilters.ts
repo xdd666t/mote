@@ -9,33 +9,38 @@ import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEff
 
 export interface AccountFilterCriteria {
   readonly keyword: string;
-  readonly groupFilter: string;
-  readonly tierFilter: string;
-  readonly healthFilter: AIHubHealthFilter;
-  readonly tagFilter: string;
+  readonly groupFilters: readonly string[];
+  readonly tierFilters: readonly string[];
+  readonly healthFilters: readonly AIHubHealthFilter[];
+  readonly tagFilters: readonly string[];
   readonly sortBy: AIHubSortBy;
   readonly activeAccountId?: string;
   readonly currentFirst?: boolean;
   readonly nowMs?: number;
 }
 
-function matchGroup(groupId: string | undefined, groupFilter: string): boolean {
-  if (!groupFilter) return true;
-  if (groupFilter === "__ungrouped__") return !groupId;
-  return groupId === groupFilter;
+function matchGroups(groupId: string | undefined, groupFilters: readonly string[]): boolean {
+  if (groupFilters.length === 0) return true;
+  return groupFilters.some((g) => (g === "__ungrouped__" ? !groupId : groupId === g));
 }
 
-function matchTag(tags: readonly string[] | undefined, tagFilter: string): boolean {
-  if (!tagFilter) return true;
+function matchTags(tags: readonly string[] | undefined, tagFilters: readonly string[]): boolean {
+  if (tagFilters.length === 0) return true;
   if (!tags || tags.length === 0) return false;
-  const target = tagFilter.toLowerCase();
-  return tags.some((t) => t.toLowerCase() === target);
+  const lowerSet = new Set(tags.map((t) => t.toLowerCase()));
+  return tagFilters.some((tf) => lowerSet.has(tf.toLowerCase()));
+}
+
+function matchTiers(tier: string, tierFilters: readonly string[]): boolean {
+  if (tierFilters.length === 0) return true;
+  return tierFilters.includes(tier);
 }
 
 export function normalizeTier(raw: string | undefined): string {
   const u = (raw ?? "").toUpperCase();
   if (!u) return "FREE";
   if (u.includes("API")) return "API_KEY";
+  if (u.includes("ULTRA") && u.includes("LITE")) return "ULTRA_LITE";
   if (u.includes("ULTRA") || u.includes("FLAGSHIP")) return "ULTRA";
   if (u.includes("ENTERPRISE") || u.includes("TEAM")) return "ENTERPRISE";
   if (u.includes("PRO") || u.includes("PLUS")) return "PRO";
@@ -69,20 +74,21 @@ export function filterAndSortCodex(
 ): CodexAccountRecord[] {
   const kw = c.keyword.trim().toLowerCase();
   const out = list.filter((a) => {
-    if (!matchGroup(a.groupId, c.groupFilter)) return false;
-    if (!matchTag(a.tags, c.tagFilter)) return false;
-    if (c.tierFilter) {
-      const tier = normalizeTier(a.authMode === "apikey" ? "API_KEY" : a.planType || "FREE");
-      if (tier !== c.tierFilter) return false;
-    }
-    if (c.healthFilter !== "all") {
-      const needsReauth = a.requiresReauth || Boolean(a.disabled);
+    if (!matchGroups(a.groupId, c.groupFilters)) return false;
+    if (!matchTags(a.tags, c.tagFilters)) return false;
+    const tier = normalizeTier(a.authMode === "apikey" ? "API_KEY" : a.planType || "FREE");
+    if (!matchTiers(tier, c.tierFilters)) return false;
+    if (c.healthFilters.length > 0) {
+      const needsReauth = a.requiresReauth || Boolean(a.disabled) || Boolean(a.deviceRestricted);
       const score = codexQuotaScore(a, c.nowMs ?? 0);
       const low = score >= 0 && score <= 20;
-      if (c.healthFilter === "reauth" && !needsReauth) return false;
-      if (c.healthFilter === "low" && !low) return false;
-      if (c.healthFilter === "healthy" && (needsReauth || low)) return false;
-      if (c.healthFilter === "expiring") return false;
+      const matched = c.healthFilters.some((h) => {
+        if (h === "reauth") return needsReauth;
+        if (h === "low") return low;
+        if (h === "healthy") return !needsReauth && !low;
+        return false;
+      });
+      if (!matched) return false;
     }
     if (kw) {
       const hay = `${a.email} ${a.displayName ?? ""} ${a.accountName ?? ""} ${a.planType ?? ""} ${a.notes ?? ""} ${(a.tags ?? []).join(" ")}`.toLowerCase();
@@ -120,20 +126,21 @@ export function filterAndSortAntigravity(
 ): AntigravityAccountRecord[] {
   const kw = c.keyword.trim().toLowerCase();
   const out = list.filter((a) => {
-    if (!matchGroup(a.groupId, c.groupFilter)) return false;
-    if (!matchTag(a.tags, c.tagFilter)) return false;
-    if (c.tierFilter) {
-      const tier = normalizeTier(a.quota?.subscriptionTier || "FREE");
-      if (tier !== c.tierFilter) return false;
-    }
-    if (c.healthFilter !== "all") {
+    if (!matchGroups(a.groupId, c.groupFilters)) return false;
+    if (!matchTags(a.tags, c.tagFilters)) return false;
+    const tier = normalizeTier(a.quota?.subscriptionTier || "FREE");
+    if (!matchTiers(tier, c.tierFilters)) return false;
+    if (c.healthFilters.length > 0) {
       const needsReauth = a.requiresReauth || Boolean(a.disabled) || Boolean(a.quota?.isForbidden) || Boolean(a.pendingOAuth);
       const score = antigravityQuotaScore(a, c.nowMs ?? 0);
       const low = score >= 0 && score <= 20;
-      if (c.healthFilter === "reauth" && !needsReauth) return false;
-      if (c.healthFilter === "low" && !low) return false;
-      if (c.healthFilter === "healthy" && (needsReauth || low)) return false;
-      if (c.healthFilter === "expiring") return false;
+      const matched = c.healthFilters.some((h) => {
+        if (h === "reauth") return needsReauth;
+        if (h === "low") return low;
+        if (h === "healthy") return !needsReauth && !low;
+        return false;
+      });
+      if (!matched) return false;
     }
     if (kw) {
       const hay = `${a.email} ${a.displayName ?? ""} ${a.projectId ?? ""} ${a.quota?.subscriptionTier ?? ""} ${a.notes ?? ""} ${(a.tags ?? []).join(" ")}`.toLowerCase();
@@ -167,20 +174,22 @@ export function filterAndSortWorkBuddy(
 ): WorkBuddyAccountRecord[] {
   const kw = c.keyword.trim().toLowerCase();
   const out = list.filter((a) => {
-    if (!matchGroup(a.groupId, c.groupFilter)) return false;
-    if (!matchTag(a.tags, c.tagFilter)) return false;
-    if (c.tierFilter) {
-      const tier = normalizeTier(a.quota?.planBadge || a.planType || "FREE");
-      if (tier !== c.tierFilter) return false;
-    }
-    if (c.healthFilter !== "all") {
+    if (!matchGroups(a.groupId, c.groupFilters)) return false;
+    if (!matchTags(a.tags, c.tagFilters)) return false;
+    const tier = normalizeTier(a.quota?.planBadge || a.planType || "FREE");
+    if (!matchTiers(tier, c.tierFilters)) return false;
+    if (c.healthFilters.length > 0) {
       const needsReauth = a.requiresReauth;
       const expiring = (a.quota?.expiring24h ?? 0) > 0;
       const low = Boolean(a.quota && !a.quota.unlimited && (!a.quota.dosageNormal || (a.quota.hasTotalLeft && a.quota.totalLeft <= 10)));
-      if (c.healthFilter === "reauth" && !needsReauth) return false;
-      if (c.healthFilter === "low" && !low) return false;
-      if (c.healthFilter === "expiring" && !expiring) return false;
-      if (c.healthFilter === "healthy" && (needsReauth || low)) return false;
+      const matched = c.healthFilters.some((h) => {
+        if (h === "reauth") return needsReauth;
+        if (h === "low") return low;
+        if (h === "expiring") return expiring;
+        if (h === "healthy") return !needsReauth && !low;
+        return false;
+      });
+      if (!matched) return false;
     }
     if (kw) {
       const hay = `${a.nickname ?? ""} ${a.email} ${a.uid ?? ""} ${a.enterpriseName ?? ""} ${a.quota?.planLabel ?? ""} ${a.notes ?? ""} ${(a.tags ?? []).join(" ")}`.toLowerCase();

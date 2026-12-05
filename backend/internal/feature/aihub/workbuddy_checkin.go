@@ -53,6 +53,9 @@ func (r *Runtime) PerformWorkBuddyCheckinAll(ctx context.Context, trigger string
 			entry.Message = "今日已签到"
 			logRec.AlreadyCheckedCount++
 		} else {
+			if idx > 0 && !r.sleepWithJitter(ctx, 1200, 2800) {
+				break
+			}
 			_, state, err := r.PerformWorkBuddyCheckin(ctx, acc.ID)
 			if err != nil {
 				entry.Status = "failed"

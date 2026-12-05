@@ -32,12 +32,12 @@ func computeSummary(
 		}
 	}
 	for _, a := range codex {
-		if a.RequiresReauth || a.Disabled {
+		if a.RequiresReauth || a.Disabled || a.DeviceRestricted {
 			s.NeedsReauthAccounts++
 		}
 		if a.Quota != nil && ((a.Quota.HourlyPresent && a.Quota.HourlyPercentage <= 20) || (a.Quota.WeeklyPresent && a.Quota.WeeklyPercentage <= 20)) {
 			s.LowQuotaAccounts++
-		} else if !a.RequiresReauth && !a.Disabled {
+		} else if !a.RequiresReauth && !a.Disabled && !a.DeviceRestricted {
 			s.HealthyAccounts++
 		}
 	}
@@ -154,6 +154,9 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 	}
 	if in.AntigravitySyncCLI != nil {
 		r.state.Settings.AntigravitySyncCLI = *in.AntigravitySyncCLI
+	}
+	if in.AntigravityStrictCLIMode != nil {
+		r.state.Settings.AntigravityStrictCLIMode = *in.AntigravityStrictCLIMode
 	}
 	if in.WorkBuddyAutoCheckin != nil {
 		cfg := *in.WorkBuddyAutoCheckin

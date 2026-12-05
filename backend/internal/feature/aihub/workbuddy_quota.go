@@ -31,56 +31,86 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 		return errors.New("WorkBuddy 账号缺少 accessToken")
 	}
 
-	// 尝试静默刷新 Token（失败时回退原 accessToken 继续查询）
-	if refresh != "" {
-		if tokData, err := r.refreshWorkBuddyToken(ctx, access, refresh, domain); err == nil {
-			nextAccess := firstString(tokData, "accessToken", "access_token")
-			nextRefresh := firstString(tokData, "refreshToken", "refresh_token")
-			nextDomain := firstString(tokData, "domain")
-			nextExp := parseWBTokenExpiryMs(tokData)
-			if nextAccess != "" {
-				access = nextAccess
-				if sealed, sErr := r.sealSecret(nextAccess); sErr == nil {
-					acc.AccessTokenSealed = sealed
-				}
-			}
-			if nextRefresh != "" {
-				refresh = nextRefresh
-				if sealed, sErr := r.sealSecret(nextRefresh); sErr == nil {
-					acc.RefreshTokenSealed = sealed
-				}
-			}
-			if nextDomain != "" {
-				domain = nextDomain
-				acc.Domain = nextDomain
-			}
-			if nextExp > 0 {
-				acc.ExpiresAt = nextExp
+	// 仅在 Token 临期（<= 10 分钟）时主动刷新，避免每次查额高频轮换腾讯网关 Token 触发风控或踢掉官方客户端。
+	wbRefreshLeadMs := int64(10 * 60 * 1000)
+	refreshedOnce := false
+	tryRefreshWB := func() bool {
+		if refresh == "" || refreshedOnce {
+			return false
+		}
+		refreshedOnce = true
+		tokData, err := r.refreshWorkBuddyToken(ctx, access, refresh, domain)
+		if err != nil {
+			return false
+		}
+		nextAccess := firstString(tokData, "accessToken", "access_token")
+		nextRefresh := firstString(tokData, "refreshToken", "refresh_token")
+		nextDomain := firstString(tokData, "domain")
+		nextExp := parseWBTokenExpiryMs(tokData)
+		changed := false
+		if nextAccess != "" {
+			access = nextAccess
+			changed = true
+			if sealed, sErr := r.sealSecret(nextAccess); sErr == nil {
+				acc.AccessTokenSealed = sealed
 			}
 		}
+		if nextRefresh != "" {
+			refresh = nextRefresh
+			if sealed, sErr := r.sealSecret(nextRefresh); sErr == nil {
+				acc.RefreshTokenSealed = sealed
+			}
+		}
+		if nextDomain != "" {
+			domain = nextDomain
+			acc.Domain = nextDomain
+		}
+		if nextExp > 0 {
+			acc.ExpiresAt = nextExp
+		}
+		return changed
 	}
 
-	dosageDoc, _ := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-dosage-notify", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
-	paymentDoc, _ := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-payment-type", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
+	if acc.ExpiresAt > 0 && time.Now().UnixMilli() >= acc.ExpiresAt-wbRefreshLeadMs {
+		tryRefreshWB()
+	}
 
-	var resDoc map[string]any
-	var resErr error
-	if acc.EnterpriseID != "" {
-		entDoc, eErr := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-enterprise-user-usage", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
-		if eErr != nil {
-			resErr = eErr
+	queryWBBilling := func() (map[string]any, map[string]any, map[string]any, error) {
+		dosage, _ := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-dosage-notify", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
+		payment, _ := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-payment-type", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
+		var res map[string]any
+		var err error
+		if acc.EnterpriseID != "" {
+			entDoc, eErr := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-enterprise-user-usage", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
+			if eErr != nil {
+				err = eErr
+			} else {
+				res = wrapWBEnterpriseUsage(entDoc)
+			}
 		} else {
-			resDoc = wrapWBEnterpriseUsage(entDoc)
+			body := map[string]any{
+				"PageNumber":      1,
+				"PageSize":        100,
+				"ProductCode":     "p_tcaca",
+				"Status":          []int{0, 3},
+				"OnlyValidPeriod": true,
+			}
+			res, err = r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-user-resource", body, access, acc.UID, "", domain)
 		}
-	} else {
-		body := map[string]any{
-			"PageNumber":      1,
-			"PageSize":        100,
-			"ProductCode":     "p_tcaca",
-			"Status":          []int{0, 3},
-			"OnlyValidPeriod": true,
+		return dosage, payment, res, err
+	}
+
+	dosageDoc, paymentDoc, resDoc, resErr := queryWBBilling()
+	if resErr != nil {
+		lowerErr := strings.ToLower(resErr.Error())
+		if (strings.Contains(lowerErr, "http=401") || strings.Contains(lowerErr, "unauthorized") || strings.Contains(lowerErr, "token")) && tryRefreshWB() {
+			dosageDoc, paymentDoc, resDoc, resErr = queryWBBilling()
 		}
-		resDoc, resErr = r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-user-resource", body, access, acc.UID, "", domain)
+	}
+	if resErr != nil && strings.Contains(resErr.Error(), "http=429") {
+		r.riskGuard.recordRateLimitOrRisk(PlatformWorkBuddy, accountID, 0, "workbuddy_429", true)
+	} else if resErr == nil {
+		r.riskGuard.clearAccountBackoff(PlatformWorkBuddy, accountID)
 	}
 
 	checkinState, checkinErr := r.fetchWorkBuddyCheckinStatus(ctx, access, acc.UID, acc.EnterpriseID, domain)

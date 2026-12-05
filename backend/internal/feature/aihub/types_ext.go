@@ -135,7 +135,7 @@ type DesktopNotification struct {
 func defaultAutoGuardSettings() AutoGuardSettings {
 	return AutoGuardSettings{
 		Codex: CodexAutoSwitchConfig{
-			AlertEnabled:        true,
+			AlertEnabled:        false,
 			AutoSwitchEnabled:   false,
 			PrimaryThreshold:    15,
 			SecondaryThreshold:  10,
@@ -143,11 +143,11 @@ func defaultAutoGuardSettings() AutoGuardSettings {
 			RestartOnAutoSwitch: true,
 		},
 		Antigravity: AntigravityAutoSwitchConfig{
-			AlertEnabled:        true,
+			AlertEnabled:        false,
 			AutoSwitchEnabled:   false,
-			ClaudeEnabled:       true,
+			ClaudeEnabled:       false,
 			ClaudeThreshold:     15,
-			GeminiEnabled:       true,
+			GeminiEnabled:       false,
 			GeminiThreshold:     15,
 			FiveHourThreshold:   15,
 			WeeklyThreshold:     10,
@@ -155,9 +155,9 @@ func defaultAutoGuardSettings() AutoGuardSettings {
 			RestartOnAutoSwitch: true,
 		},
 		WorkBuddy: WorkBuddyAlertConfig{
-			AlertEnabled:        true,
+			AlertEnabled:        false,
 			MinCreditsThreshold: 20,
-			Expiring24hAlert:    true,
+			Expiring24hAlert:    false,
 		},
 	}
 }

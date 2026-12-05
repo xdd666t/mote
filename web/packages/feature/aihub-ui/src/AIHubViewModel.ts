@@ -61,6 +61,7 @@ export interface SettingsUpdatePatch {
   readonly codexSpecifiedAppPath?: string;
   readonly antigravitySyncIde?: boolean;
   readonly antigravitySyncCli?: boolean;
+  readonly antigravityStrictCliMode?: boolean;
   readonly workbuddyAutoCheckin?: WorkBuddyAutoCheckinSettings;
   readonly autoBackup?: AutoBackupSettings;
   readonly autoGuard?: AutoGuardSettings;
@@ -185,20 +186,25 @@ export class AIHubViewModel {
     const stalePatches: Partial<Record<OperationTraceKey, string>> = {};
     for (const scope of AIHubTabScopes) {
       const cur = this.state.getTabFilterState(scope);
-      const patch: { groupFilter?: string; tagFilter?: string } = {};
-      if (cur.groupFilter && cur.groupFilter !== "__ungrouped__") {
+      const patch: { groupFilters?: readonly string[]; tagFilters?: readonly string[] } = {};
+      if (cur.groupFilters.length > 0) {
         const scopedGroups = scope === "all" ? snap.groups : snap.groups.filter((g) => g.platform === scope);
-        if (!scopedGroups.some((g) => g.id === cur.groupFilter)) {
-          patch.groupFilter = "";
+        const validIds = new Set(scopedGroups.map((g) => g.id));
+        const nextGroups = cur.groupFilters.filter((gid) => gid === "__ungrouped__" || validIds.has(gid));
+        if (nextGroups.length !== cur.groupFilters.length) {
+          patch.groupFilters = nextGroups;
         }
       }
-      if (cur.tagFilter) {
-        const scopedTags = collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts);
-        if (!scopedTags.includes(cur.tagFilter)) {
-          patch.tagFilter = "";
+      if (cur.tagFilters.length > 0) {
+        const scopedTags = new Set(
+          collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts),
+        );
+        const nextTags = cur.tagFilters.filter((t) => scopedTags.has(t));
+        if (nextTags.length !== cur.tagFilters.length) {
+          patch.tagFilters = nextTags;
         }
       }
-      if (patch.groupFilter !== undefined || patch.tagFilter !== undefined) {
+      if (patch.groupFilters !== undefined || patch.tagFilters !== undefined) {
         this.state.setTabFilterState(scope, patch);
         stalePatches[TabFilterTraceKeyMap[scope]] = serializeTabFilterState(this.state.getTabFilterState(scope));
       }
@@ -238,28 +244,52 @@ export class AIHubViewModel {
     this.persistTabFilter(scope);
   }
 
-  public setGroupFilter(groupId: string): void {
+  public setGroupFilters(groupIds: readonly string[]): void {
     const scope = this.state.activePlatform;
-    this.state.setGroupFilter(groupId, scope);
+    this.state.setGroupFilters(groupIds, scope);
     this.persistTabFilter(scope);
   }
 
-  public setTierFilter(tier: string): void {
+  public toggleGroupFilter(groupId: string): void {
+    const cur = this.state.groupFilters;
+    const next = cur.includes(groupId) ? cur.filter((id) => id !== groupId) : [...cur, groupId];
+    this.setGroupFilters(next);
+  }
+
+  public setTierFilters(tiers: readonly string[]): void {
     const scope = this.state.activePlatform;
-    this.state.setTierFilter(tier, scope);
+    this.state.setTierFilters(tiers, scope);
     this.persistTabFilter(scope);
   }
 
-  public setHealthFilter(health: AIHubHealthFilter): void {
+  public toggleTierFilter(tier: string): void {
+    const cur = this.state.tierFilters;
+    const next = cur.includes(tier) ? cur.filter((t) => t !== tier) : [...cur, tier];
+    this.setTierFilters(next);
+  }
+
+  public setHealthFilters(healths: readonly AIHubHealthFilter[]): void {
     const scope = this.state.activePlatform;
-    this.state.setHealthFilter(health, scope);
+    this.state.setHealthFilters(healths, scope);
     this.persistTabFilter(scope);
   }
 
-  public setTagFilter(tag: string): void {
+  public toggleHealthFilter(health: AIHubHealthFilter): void {
+    const cur = this.state.healthFilters;
+    const next = cur.includes(health) ? cur.filter((h) => h !== health) : [...cur, health];
+    this.setHealthFilters(next);
+  }
+
+  public setTagFilters(tags: readonly string[]): void {
     const scope = this.state.activePlatform;
-    this.state.setTagFilter(tag, scope);
+    this.state.setTagFilters(tags, scope);
     this.persistTabFilter(scope);
+  }
+
+  public toggleTagFilter(tag: string): void {
+    const cur = this.state.tagFilters;
+    const next = cur.includes(tag) ? cur.filter((t) => t !== tag) : [...cur, tag];
+    this.setTagFilters(next);
   }
 
   public resetFilters(): void {
@@ -487,7 +517,7 @@ export class AIHubViewModel {
   }
 
   /**
-   * 检测配额重置倒计时已经归零的账号，在 90s 冷却期内最多静默补刷 2 个，避免长期停留在过期 0%。
+   * 检测配额重置倒计时已经归零的账号，在 5 分钟冷却期内最多温和补刷 2 个（尊重后端缓存与风控退避）。
    */
   public checkResetExpiredAccounts(nowMs: number): void {
     const snap = this.state.snapshot;
@@ -498,11 +528,11 @@ export class AIHubViewModel {
       if (dispatched >= 2) break;
       const key = `${t.platform}:${t.id}`;
       const last = this.expiredRefreshCooldown.get(key) ?? 0;
-      if (nowMs - last < 90_000) continue;
+      if (nowMs - last < 300_000) continue;
       this.expiredRefreshCooldown.set(key, nowMs);
       dispatched++;
       void this.env.backend
-        .call("aihub.refreshAccount", { platform: t.platform, id: t.id, force: true })
+        .call("aihub.refreshAccount", { platform: t.platform, id: t.id, force: false })
         .then((raw) => {
           if (raw && typeof raw === "object") {
             this.applySnapshot(raw as unknown as AIHubSnapshot);

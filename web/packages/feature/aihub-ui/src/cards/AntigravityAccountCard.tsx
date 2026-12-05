@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Copy,
   Edit3,
   ExternalLink,
   Info,
@@ -32,6 +33,7 @@ export interface AntigravityAccountCardProps {
   readonly isRefreshing: boolean;
   readonly isSwitching: boolean;
   readonly privacyMode: boolean;
+  readonly restartOnSwitch?: boolean;
   readonly sortable: boolean;
   readonly nowMs: number;
   readonly onToggleSelect: () => void;
@@ -43,6 +45,7 @@ export interface AntigravityAccountCardProps {
   readonly onRefresh: () => void;
   readonly onReauth: () => void;
   readonly onOpenValidation: (url: string) => void;
+  readonly onCopyValidation?: (url: string) => void;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
 }
@@ -55,6 +58,7 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
   isRefreshing,
   isSwitching,
   privacyMode,
+  restartOnSwitch = true,
   sortable,
   nowMs,
   onToggleSelect,
@@ -66,6 +70,7 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
   onRefresh,
   onReauth,
   onOpenValidation,
+  onCopyValidation,
   onEdit,
   onDelete,
 }) => {
@@ -173,15 +178,30 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
           </span>
           <div className="flex shrink-0 items-center gap-2">
             {account.validationUrl && (
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => onOpenValidation(account.validationUrl!)}
-                className="inline-flex items-center gap-0.5 font-semibold underline cursor-pointer"
-              >
-                去验证
-                <ExternalLink size={10} />
-              </button>
+              <>
+                {onCopyValidation && (
+                  <button
+                    type="button"
+                    data-testid={`ag-copy-validation-${account.id}`}
+                    title="复制验证链接，可粘贴到其他浏览器打开"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => onCopyValidation(account.validationUrl!)}
+                    className="inline-flex items-center gap-0.5 font-semibold underline cursor-pointer"
+                  >
+                    <Copy size={10} />
+                    复制链接
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => onOpenValidation(account.validationUrl!)}
+                  className="inline-flex items-center gap-0.5 font-semibold underline cursor-pointer"
+                >
+                  去验证
+                  <ExternalLink size={10} />
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -209,7 +229,13 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
             icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
             onClick={onSwitch}
           >
-            {isActive ? "重新写入三端" : "切到此账号"}
+            {isActive
+              ? restartOnSwitch
+                ? "重写并重启"
+                : "重新写入三端"
+              : restartOnSwitch
+                ? "切号并重启"
+                : "切到此账号"}
           </MoteButton>
           {onOpenLaunchOptions && (
             <MoteIconButton

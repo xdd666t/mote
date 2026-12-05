@@ -75,6 +75,7 @@ export interface CodexAccountCardProps {
   readonly isRefreshing: boolean;
   readonly isSwitching: boolean;
   readonly privacyMode: boolean;
+  readonly restartOnSwitch?: boolean;
   readonly sortable: boolean;
   readonly nowMs: number;
   readonly onToggleSelect: () => void;
@@ -96,6 +97,7 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
   isRefreshing,
   isSwitching,
   privacyMode,
+  restartOnSwitch = true,
   sortable,
   nowMs,
   onToggleSelect,
@@ -200,15 +202,15 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
         </div>
       )}
 
-      {/* 异常 / 失效提示 */}
-      {(account.requiresReauth || account.disabled || account.quotaError) && (
+      {/* 异常 / 失效 / 设备受限提示 */}
+      {(account.requiresReauth || account.disabled || account.deviceRestricted || account.quotaError) && (
         <div
           className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
           style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
         >
           <span className="flex min-w-0 items-center gap-1.5 truncate">
             <AlertTriangle size={12} className="shrink-0" />
-            <span className="truncate">{account.disabledReason || account.reauthReason || account.quotaError}</span>
+            <span className="truncate">{account.deviceRestrictedReason || account.disabledReason || account.reauthReason || account.quotaError}</span>
           </span>
           {(account.requiresReauth || account.disabled) && !isApiKey && (
             <button
@@ -237,7 +239,13 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
             icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
             onClick={onSwitch}
           >
-            {isActive ? "重新写入本机" : "切到此账号"}
+            {isActive
+              ? restartOnSwitch
+                ? "重写并重启"
+                : "重新写入本机"
+              : restartOnSwitch
+                ? "切号并重启"
+                : "切到此账号"}
           </MoteButton>
           {onOpenLaunchOptions && (
             <MoteIconButton

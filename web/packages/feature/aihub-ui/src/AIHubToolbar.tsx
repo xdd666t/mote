@@ -4,6 +4,7 @@ import {
   Eye,
   EyeOff,
   FolderInput,
+  FolderKanban,
   Grid2x2,
   History,
   LayoutGrid,
@@ -12,6 +13,7 @@ import {
   PictureInPicture2,
   Plus,
   RefreshCw,
+  RotateCw,
   ScanSearch,
   Settings2,
   Trash2,
@@ -48,6 +50,9 @@ export interface AIHubToolbarProps {
   readonly onOpenRecycleBin: () => void;
   readonly onOpenSwitchHistory: () => void;
   readonly onReconcileLocal: () => void;
+  readonly onOpenGroupManager?: () => void;
+  readonly canRestartClient?: boolean;
+  readonly onRestartClient?: () => void;
   readonly onOpenSettings: () => void;
 }
 
@@ -72,6 +77,9 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
   onOpenRecycleBin,
   onOpenSwitchHistory,
   onReconcileLocal,
+  onOpenGroupManager,
+  canRestartClient,
+  onRestartClient,
   onOpenSettings,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -282,6 +290,28 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
                   onReconcileLocal();
                 }}
               />
+              {onOpenGroupManager && (
+                <MenuItem
+                  icon={<FolderKanban size={13} />}
+                  label="管理账号分组"
+                  testId="ai-menu-groups"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenGroupManager();
+                  }}
+                />
+              )}
+              {canRestartClient && onRestartClient && activePlatform !== "all" && (
+                <MenuItem
+                  icon={<RotateCw size={13} />}
+                  label={`安全重启 ${ScopeTabs.find((t) => t.id === activePlatform)?.label ?? ""} 客户端`}
+                  testId="ai-menu-restart-client"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onRestartClient();
+                  }}
+                />
+              )}
               <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
               <MenuItem
                 icon={<Settings2 size={13} />}

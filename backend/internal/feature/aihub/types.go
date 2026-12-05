@@ -35,9 +35,10 @@ type AIHubSettings struct {
 	CodexWSLConfigDir       string                       `json:"codexWslConfigDir,omitempty"`
 	CodexRestartAppOnSwitch bool                         `json:"codexRestartAppOnSwitch"`
 	CodexSpecifiedAppPath   string                       `json:"codexSpecifiedAppPath,omitempty"`
-	AntigravitySyncIDE      bool                         `json:"antigravitySyncIde"`
-	AntigravitySyncCLI      bool                         `json:"antigravitySyncCli"`
-	WorkBuddyAutoCheckin    WorkBuddyAutoCheckinSettings `json:"workbuddyAutoCheckin"`
+	AntigravitySyncIDE       bool                         `json:"antigravitySyncIde"`
+	AntigravitySyncCLI       bool                         `json:"antigravitySyncCli"`
+	AntigravityStrictCLIMode bool                         `json:"antigravityStrictCliMode"`
+	WorkBuddyAutoCheckin     WorkBuddyAutoCheckinSettings `json:"workbuddyAutoCheckin"`
 	AutoBackup              AutoBackupSettings           `json:"autoBackup"`
 	AutoGuard               AutoGuardSettings            `json:"autoGuard"`
 	WakeupRiskAccepted      bool                         `json:"wakeupRiskAccepted"`
@@ -142,6 +143,8 @@ type CodexAccountRecord struct {
 	ReauthReason            string      `json:"reauthReason,omitempty"`
 	Disabled                bool        `json:"disabled"`
 	DisabledReason          string      `json:"disabledReason,omitempty"`
+	DeviceRestricted        bool        `json:"deviceRestricted,omitempty"`
+	DeviceRestrictedReason  string      `json:"deviceRestrictedReason,omitempty"`
 	GroupID                 string      `json:"groupId,omitempty"`
 	Tags                    []string    `json:"tags,omitempty"`
 	Notes                   string      `json:"notes,omitempty"`
@@ -505,9 +508,10 @@ type SettingsPatchInput struct {
 	CodexWSLConfigDir       *string                       `json:"codexWslConfigDir,omitempty"`
 	CodexRestartAppOnSwitch *bool                         `json:"codexRestartAppOnSwitch,omitempty"`
 	CodexSpecifiedAppPath   *string                       `json:"codexSpecifiedAppPath,omitempty"`
-	AntigravitySyncIDE      *bool                         `json:"antigravitySyncIde,omitempty"`
-	AntigravitySyncCLI      *bool                         `json:"antigravitySyncCli,omitempty"`
-	WorkBuddyAutoCheckin    *WorkBuddyAutoCheckinSettings `json:"workbuddyAutoCheckin,omitempty"`
+	AntigravitySyncIDE       *bool                         `json:"antigravitySyncIde,omitempty"`
+	AntigravitySyncCLI       *bool                         `json:"antigravitySyncCli,omitempty"`
+	AntigravityStrictCLIMode *bool                         `json:"antigravityStrictCliMode,omitempty"`
+	WorkBuddyAutoCheckin     *WorkBuddyAutoCheckinSettings `json:"workbuddyAutoCheckin,omitempty"`
 	AutoBackup              *AutoBackupSettings           `json:"autoBackup,omitempty"`
 	AutoGuard               *AutoGuardSettings            `json:"autoGuard,omitempty"`
 	WakeupRiskAccepted      *bool                         `json:"wakeupRiskAccepted,omitempty"`

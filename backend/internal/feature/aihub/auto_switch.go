@@ -94,7 +94,7 @@ func pickBestCodexCandidate(list []CodexAccountRecord, cur *CodexAccountRecord, 
 	bestScore := curScore
 	for i := range list {
 		c := &list[i]
-		if c.ID == cur.ID || c.AuthMode == "apikey" || c.Disabled || c.RequiresReauth || c.Quota == nil {
+		if c.ID == cur.ID || c.AuthMode == "apikey" || c.Disabled || c.RequiresReauth || c.DeviceRestricted || c.Quota == nil {
 			continue
 		}
 		if !matchAutoSwitchScope(c.ID, c.GroupID, cfg.ScopeMode, cfg.CandidateGroupID, cfg.CandidateAccountIDs) {

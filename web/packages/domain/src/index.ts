@@ -185,7 +185,7 @@ export interface AutoGuardSettings {
 
 export const DefaultAutoGuardSettings: AutoGuardSettings = {
   codex: {
-    alertEnabled: true,
+    alertEnabled: false,
     autoSwitchEnabled: false,
     primaryThreshold: 15,
     secondaryThreshold: 10,
@@ -193,11 +193,11 @@ export const DefaultAutoGuardSettings: AutoGuardSettings = {
     restartOnAutoSwitch: true,
   },
   antigravity: {
-    alertEnabled: true,
+    alertEnabled: false,
     autoSwitchEnabled: false,
-    claudeEnabled: true,
+    claudeEnabled: false,
     claudeThreshold: 15,
-    geminiEnabled: true,
+    geminiEnabled: false,
     geminiThreshold: 15,
     fiveHourThreshold: 15,
     weeklyThreshold: 10,
@@ -205,9 +205,9 @@ export const DefaultAutoGuardSettings: AutoGuardSettings = {
     restartOnAutoSwitch: true,
   },
   workbuddy: {
-    alertEnabled: true,
+    alertEnabled: false,
     minCreditsThreshold: 20,
-    expiring24hAlert: true,
+    expiring24hAlert: false,
   },
 };
 
@@ -276,6 +276,7 @@ export interface AIHubSettings {
   readonly codexSpecifiedAppPath?: string;
   readonly antigravitySyncIde: boolean;
   readonly antigravitySyncCli: boolean;
+  readonly antigravityStrictCliMode?: boolean;
   readonly workbuddyAutoCheckin: WorkBuddyAutoCheckinSettings;
   readonly autoBackup: AutoBackupSettings;
   readonly autoGuard?: AutoGuardSettings;
@@ -375,6 +376,8 @@ export interface CodexAccountRecord {
   readonly reauthReason?: string;
   readonly disabled?: boolean;
   readonly disabledReason?: string;
+  readonly deviceRestricted?: boolean;
+  readonly deviceRestrictedReason?: string;
   readonly groupId?: string;
   readonly tags?: readonly string[];
   readonly notes?: string;

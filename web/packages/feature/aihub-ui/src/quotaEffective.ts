@@ -122,7 +122,7 @@ export function collectResetExpiredTargets(
   if (!snap || nowMs <= 0) return [];
   const targets: ResetExpiredTarget[] = [];
   for (const a of snap.codexAccounts) {
-    if (a.authMode === "apikey" || a.disabled || a.requiresReauth) continue;
+    if (a.authMode === "apikey" || a.disabled || a.requiresReauth || a.deviceRestricted) continue;
     const eff = getEffectiveCodexQuota(a.quota, nowMs);
     if (eff?.anyExpired) {
       targets.push({ platform: "codex", id: a.id });

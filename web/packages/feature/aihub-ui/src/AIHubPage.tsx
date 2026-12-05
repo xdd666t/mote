@@ -34,14 +34,15 @@ import { PlatformMetaMap, maskIdentity } from "./platformMeta";
 import { ProgressBanner } from "./ProgressBanner";
 
 const DefaultSettings: AIHubSettings = {
-  activeRefreshMinutes: 2,
-  autoRefreshMinutes: 15,
+  activeRefreshMinutes: 5,
+  autoRefreshMinutes: 30,
   restartOnSwitch: true,
   privacyMode: false,
   codexSyncWsl: false,
   codexRestartAppOnSwitch: false,
   antigravitySyncIde: true,
   antigravitySyncCli: true,
+  antigravityStrictCliMode: false,
   workbuddyAutoCheckin: { enabled: false, startTime: "08:30", endTime: "10:30" },
   autoBackup: { enabled: false, intervalHours: 24, retentionDays: 15, maxCount: 20, format: "vault" },
   autoGuard: DefaultAutoGuardSettings,
@@ -73,20 +74,20 @@ export const AIHubPage: React.FC = () => {
   const baseCriteria = useMemo(
     () => ({
       keyword: state.searchQuery,
-      groupFilter: state.groupFilter,
-      tierFilter: state.tierFilter,
-      healthFilter: state.healthFilter,
-      tagFilter: state.tagFilter,
+      groupFilters: state.groupFilters,
+      tierFilters: state.tierFilters,
+      healthFilters: state.healthFilters,
+      tagFilters: state.tagFilters,
       sortBy: state.sortBy,
       currentFirst: state.currentFirst,
       nowMs,
     }),
     [
       state.searchQuery,
-      state.groupFilter,
-      state.tierFilter,
-      state.healthFilter,
-      state.tagFilter,
+      state.groupFilters,
+      state.tierFilters,
+      state.healthFilters,
+      state.tagFilters,
       state.sortBy,
       state.currentFirst,
       nowMs,
@@ -149,7 +150,11 @@ export const AIHubPage: React.FC = () => {
 
   const singlePlatform: AIPlatformId | null = state.activePlatform === "all" ? null : state.activePlatform;
   const hasActiveFilter = Boolean(
-    state.searchQuery.trim() || state.groupFilter || state.tierFilter || state.healthFilter !== "all" || state.tagFilter,
+    state.searchQuery.trim() ||
+      state.groupFilters.length > 0 ||
+      state.tierFilters.length > 0 ||
+      state.healthFilters.length > 0 ||
+      state.tagFilters.length > 0,
   );
   const showOverviewOnly = state.activePlatform === "all" && !state.searchQuery.trim();
   const canDragSort =
@@ -269,6 +274,9 @@ export const AIHubPage: React.FC = () => {
           onOpenRecycleBin={() => vm.state.setRecycleBinOpen(true)}
           onOpenSwitchHistory={() => vm.state.setSwitchHistoryOpen(true)}
           onReconcileLocal={() => void vm.reconcileLocal()}
+          onOpenGroupManager={() => vm.state.setGroupManagerOpen(true)}
+          canRestartClient={Boolean(focusedClient && (focusedClient.clientExeExists || focusedClient.installKind === "msix"))}
+          onRestartClient={singlePlatform ? () => void vm.restartClient(singlePlatform) : undefined}
           onOpenSettings={() => vm.state.setSettingsDialogOpen(true)}
         />
 
@@ -278,13 +286,12 @@ export const AIHubPage: React.FC = () => {
             groups={groups}
             allTags={scopedTags}
             availableTiers={scopedTiers}
-            groupFilter={state.groupFilter}
-            tierFilter={state.tierFilter}
-            healthFilter={state.healthFilter}
-            tagFilter={state.tagFilter}
+            groupFilters={state.groupFilters}
+            tierFilters={state.tierFilters}
+            healthFilters={state.healthFilters}
+            tagFilters={state.tagFilters}
             sortBy={state.sortBy}
             currentFirst={state.currentFirst}
-            hasActiveFilter={hasActiveFilter}
             showFilters={state.platformSubTab === "accounts" && (scopedTotalCount > 0 || hasActiveFilter)}
             subTabContext={
               singlePlatform
@@ -312,10 +319,10 @@ export const AIHubPage: React.FC = () => {
                   }
                 : undefined
             }
-            onGroupChange={(gid) => vm.setGroupFilter(gid)}
-            onTierChange={(t) => vm.setTierFilter(t)}
-            onHealthChange={(h) => vm.setHealthFilter(h)}
-            onTagChange={(t) => vm.setTagFilter(t)}
+            onToggleGroup={(gid) => vm.toggleGroupFilter(gid)}
+            onToggleTier={(t) => vm.toggleTierFilter(t)}
+            onToggleHealth={(h) => vm.toggleHealthFilter(h)}
+            onToggleTag={(t) => vm.toggleTagFilter(t)}
             onSortChange={(s) => vm.setSortBy(s)}
             onToggleCurrentFirst={() => vm.state.setCurrentFirst(!state.currentFirst)}
             onResetFilters={() => vm.resetFilters()}
@@ -369,6 +376,11 @@ export const AIHubPage: React.FC = () => {
             busySwitchKey={state.busySwitchKey}
             importingPlatform={state.importingPlatform}
             batchBusy={state.batchBusy}
+            tabFilters={{
+              codex: state.getTabFilterState("codex"),
+              antigravity: state.getTabFilterState("antigravity"),
+              workbuddy: state.getTabFilterState("workbuddy"),
+            }}
             onSelectPlatform={(p) => vm.setActivePlatform(p)}
             onSwitchAccount={(p, id) => void vm.switchAccount(p, id)}
             onRefreshPlatform={(p) => void vm.refreshAll(p, true)}
@@ -509,6 +521,7 @@ export const AIHubPage: React.FC = () => {
             busySwitchKey={state.busySwitchKey}
             busyCheckinId={state.busyCheckinId}
             privacyMode={privacy}
+            restartOnSwitch={settings.restartOnSwitch}
             nowMs={nowMs}
             onReorder={(p, ids) => void vm.reorderAccounts(p, ids)}
             onToggleSelect={(p, id) => vm.state.toggleSelect(p, id)}
@@ -524,6 +537,7 @@ export const AIHubPage: React.FC = () => {
             }}
             onCheckin={(id) => void vm.performWorkBuddyCheckin(id)}
             onOpenValidation={(url) => void vm.openExternal(url)}
+            onCopyValidation={(url) => void vm.copyText(url, "验证链接（可粘贴到其他浏览器打开）")}
             onEditCodex={(acc) => openEditById("codex", acc.id)}
             onEditAG={(acc) => openEditById("antigravity", acc.id)}
             onEditWB={(acc) => openEditById("workbuddy", acc.id)}

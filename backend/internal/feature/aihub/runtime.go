@@ -49,9 +49,12 @@ type Runtime struct {
 	accountLocks sync.Map // string(platform:id) -> *sync.Mutex
 
 	// 低额预警与自动切号防抖状态
-	autoGuardMu    sync.Mutex
-	autoAlertLast  map[string]int64
-	autoSwitchLast map[string]int64
+	autoGuardMu       sync.Mutex
+	autoAlertLast     map[string]int64
+	autoSwitchLast    map[string]int64
+	riskGuard         *riskGuardState
+	agyRunner         agyCLIRunner
+	agyBinaryOverride string
 
 	// 可替换外部端点与测试 OAuth 凭据（生产 OAuth 客户端凭据仅由环境变量提供，严禁源码硬编码）
 	codexUsageURL       string
@@ -186,6 +189,7 @@ func newRuntimeInternal(
 		onBroadcast:         onBroadcast,
 		autoAlertLast:       make(map[string]int64),
 		autoSwitchLast:      make(map[string]int64),
+		riskGuard:           newRiskGuardState(),
 		httpClient: &http.Client{
 			Timeout: 25 * time.Second,
 		},
@@ -285,8 +289,12 @@ func (r *Runtime) loadOrMigrateState() {
 	if raw, ok, err := r.store.GetDocument(context.Background(), aihubNamespace, aihubStateKeyV4); err == nil && ok && strings.TrimSpace(raw) != "" {
 		var loaded persistedHubStateV4
 		if json.Unmarshal([]byte(raw), &loaded) == nil {
+			needSave := !loaded.SwitchRestartMigrated || !loaded.SafetyDefaultsMigrated
 			normalizeLoadedStateV4(&loaded)
 			r.state = loaded
+			if needSave {
+				_ = r.saveStateLocked(context.Background())
+			}
 			return
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/process"
 )
 
 // StartInstance 为指定受管多开实例写入绑定账号凭据并启动独立隔离进程。
@@ -43,6 +44,9 @@ func (r *Runtime) StartInstance(ctx context.Context, instanceID string) (HubSnap
 			launchErr = r.launcher().LaunchInTerminal(inst.WorkDir, "codex", []string{"CODEX_HOME=" + inst.ProfileDir})
 		} else {
 			codexInst := r.resolveCodexInstall(customPaths)
+			if codexInst.InstallKind == "msix" || process.IsWindowsAppsPath(codexInst.ExePath) {
+				return r.Snapshot(), ManagedInstance{}, errors.New("Windows Store MSIX 版 Codex 受系统包沙盒限制不支持直接裸启桌面端多开；请改用 CLI 隔离模式，或在设置中指定独立安装的 Codex.exe 路径")
+			}
 			if codexInst.ExePath == "" {
 				return r.Snapshot(), ManagedInstance{}, errors.New("未定位到 Codex 可执行文件，请先确认已安装 Codex 或在设置中指定路径")
 			}
@@ -56,24 +60,29 @@ func (r *Runtime) StartInstance(ctx context.Context, instanceID string) (HubSnap
 		}
 
 	case PlatformAntigravity:
-		if inst.BindAccountID != "" {
-			noRestart := false
-			_, _ = r.SwitchAccountWithOptions(ctx, SwitchAccountOptions{
-				Platform:      PlatformAntigravity,
-				AccountID:     inst.BindAccountID,
-				RestartClient: &noRestart,
-				Trigger:       "manual",
-			})
+		// 严格隔离：仅将绑定账号凭据写入实例专属 GEMINI_HOME，绝不覆写全局 Windows 凭据管理器，防止污染主实例登录态。
+		if err := r.prepareAntigravityInstanceDir(ctx, inst); err != nil {
+			return r.Snapshot(), ManagedInstance{}, err
+		}
+		agEnv := []string{
+			"HOME=" + inst.ProfileDir,
+			"USERPROFILE=" + inst.ProfileDir,
+			"GEMINI_HOME=" + filepath.Join(inst.ProfileDir, ".gemini"),
+			agCLIForceProfileEnv + "=1",
 		}
 		if inst.LaunchMode == "cli" {
-			launchErr = r.launchAntigravityCLI(inst.WorkDir)
+			cliCmd := "agy"
+			if bin := r.detectAgyCLIBinary(); bin != "" {
+				cliCmd = "& " + "'" + strings.ReplaceAll(bin, "'", "''") + "'"
+			}
+			launchErr = r.launcher().LaunchInTerminal(inst.WorkDir, cliCmd, agEnv)
 		} else {
 			exe := r.resolveClientExecutable(PlatformAntigravity, customPaths)
 			if exe == "" {
 				return r.Snapshot(), ManagedInstance{}, errors.New("未定位到 Antigravity 可执行文件，请在设置中指定路径")
 			}
 			args := append([]string{"--user-data-dir=" + inst.ProfileDir}, extraArgs...)
-			pid, launchErr = r.launcher().LaunchDetachedWithEnv(exe, args, nil, inst.WorkDir)
+			pid, launchErr = r.launcher().LaunchDetachedWithEnv(exe, args, agEnv, inst.WorkDir)
 		}
 
 	case PlatformWorkBuddy:
@@ -173,6 +182,43 @@ func (r *Runtime) StopAllInstances(ctx context.Context, platformID string, force
 	snap := r.Snapshot()
 	r.broadcastSnapshotWith(snap)
 	return snap, len(pids), nil
+}
+
+func (r *Runtime) prepareAntigravityInstanceDir(ctx context.Context, inst ManagedInstance) error {
+	geminiDir := filepath.Join(inst.ProfileDir, ".gemini")
+	if err := os.MkdirAll(geminiDir, 0o700); err != nil {
+		return fmt.Errorf("准备 Antigravity 实例凭据目录失败: %w", err)
+	}
+	if strings.TrimSpace(inst.BindAccountID) == "" {
+		return nil
+	}
+	acc, ok := r.findAntigravityAccount(inst.BindAccountID)
+	if !ok {
+		return fmt.Errorf("实例绑定的 Antigravity 账号不存在: %s", inst.BindAccountID)
+	}
+	access, refresh, idTok, expirySec, err := r.ensureAntigravityFreshToken(ctx, acc)
+	if err != nil {
+		return fmt.Errorf("准备实例 Antigravity Token 失败: %w", err)
+	}
+	var payload agSystemCredentialPayload
+	payload.Token.AccessToken = access
+	payload.Token.TokenType = "Bearer"
+	payload.Token.RefreshToken = refresh
+	payload.Token.Expiry = time.Unix(expirySec, 0).UTC().Format("2006-01-02T15:04:05.000000Z")
+	payload.AuthMethod = "consumer"
+	payload.IDToken = idTok
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	if err = persistence.AtomicWriteFile(filepath.Join(geminiDir, agFallbackFileName), raw, 0o600); err != nil {
+		return fmt.Errorf("写入 Antigravity 实例凭据失败: %w", err)
+	}
+	cliDir := filepath.Join(geminiDir, "antigravity-cli")
+	if err = os.MkdirAll(cliDir, 0o700); err == nil {
+		_ = persistence.AtomicWriteFile(filepath.Join(cliDir, agCLISessionFileName), raw, 0o600)
+	}
+	return nil
 }
 
 func (r *Runtime) prepareCodexInstanceDir(inst ManagedInstance) error {
