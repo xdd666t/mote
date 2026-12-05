@@ -134,6 +134,7 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
         onCopyIdentity={onCopyIdentity}
         badges={
           <>
+            {account.tokenRevoked && <MoteBadge tone="danger">已撤销</MoteBadge>}
             <MoteBadge tone={planBadgeTone(planLabel)}>{planLabel}</MoteBadge>
             {isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
           </>
@@ -238,11 +239,13 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
             title={
               isActive
                 ? "当前已是此账号"
-                : restartOnSwitch
-                  ? "切到此账号并重启客户端"
-                  : "切到此账号"
+                : !isApiKey && (account.deviceRestricted || account.tokenRevoked || account.requiresReauth)
+                  ? "账号受限或授权已失效，请先重新授权后再切号"
+                  : restartOnSwitch
+                    ? "切到此账号并重启客户端"
+                    : "切到此账号"
             }
-            disabled={isActive || isSwitching}
+            disabled={isActive || isSwitching || (!isApiKey && Boolean(account.deviceRestricted || account.tokenRevoked || account.requiresReauth))}
             icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
             onClick={isActive ? undefined : onSwitch}
           >

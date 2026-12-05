@@ -255,6 +255,7 @@ export interface CodexAccountRecord {
   readonly quotaError?: string;
   readonly requiresReauth: boolean;
   readonly reauthReason?: string;
+  readonly tokenRevoked?: boolean;
   readonly disabled?: boolean;
   readonly disabledReason?: string;
   readonly deviceRestricted?: boolean;
@@ -319,6 +320,7 @@ export interface AntigravityAccountRecord {
   readonly hasRefreshToken?: boolean;
   readonly hasAccessToken?: boolean;
   readonly tokenExpirySec?: number;
+  readonly scopeWarning?: string;
   readonly quota?: AntigravityQuota;
   readonly quotaError?: string;
   readonly quotaErrorCode?: number;
@@ -520,9 +522,30 @@ export interface ExportDataResult {
   readonly accountCount: number;
 }
 
+export interface AgyCLIInstallStatus {
+  readonly supported: boolean;
+  readonly minimumVersion: string;
+  readonly ready: boolean;
+  readonly state: "ready" | "missing" | "outdated" | "probe_failed" | string;
+  readonly resolvedPath?: string;
+  readonly configuredPath?: string;
+  readonly usesConfiguredPath: boolean;
+  readonly defaultInstallPath?: string;
+  readonly installCommand: string;
+  readonly guideUrl: string;
+  readonly installedVersion?: string;
+  readonly targetVersion?: string;
+  readonly jobId?: string;
+  readonly phase: "idle" | "checking" | "downloading" | "verifying" | "installing" | "installed" | "failed" | "cancelled" | string;
+  readonly receivedBytes: number;
+  readonly totalBytes?: number;
+  readonly error?: string;
+  readonly errorDetail?: string;
+}
+
 export interface AIHubProgressEvent {
   readonly taskId: string;
-  readonly kind: "import_refresh" | "refresh_all" | "batch_checkin" | "switch_account";
+  readonly kind: "import_refresh" | "refresh_all" | "batch_checkin" | "switch_account" | "install_agy_cli";
   readonly status: "running" | "completed" | "failed";
   readonly completed: number;
   readonly total: number;

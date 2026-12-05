@@ -37,8 +37,8 @@ func TestSafetyDefaultsAndOneTimeMigration(t *testing.T) {
 	if !def.Settings.RestartOnSwitch {
 		t.Fatalf("expected default RestartOnSwitch=true")
 	}
-	if def.Settings.ActiveRefreshMinutes != 5 || def.Settings.AutoRefreshMinutes != 30 {
-		t.Fatalf("expected safe refresh defaults 5/30, got %d/%d", def.Settings.ActiveRefreshMinutes, def.Settings.AutoRefreshMinutes)
+	if def.Settings.ActiveRefreshMinutes != 0 || def.Settings.AutoRefreshMinutes != 30 {
+		t.Fatalf("expected safe refresh defaults 0/30, got %d/%d", def.Settings.ActiveRefreshMinutes, def.Settings.AutoRefreshMinutes)
 	}
 	if def.Settings.AutoGuard.Codex.AutoSwitchEnabled || def.Settings.AutoGuard.Codex.AlertEnabled {
 		t.Fatalf("expected Codex auto-guard triggers default false, got %+v", def.Settings.AutoGuard.Codex)
@@ -77,8 +77,8 @@ func TestSafetyDefaultsAndOneTimeMigration(t *testing.T) {
 	if !legacy.Settings.RestartOnSwitch || !legacy.Settings.AutoGuard.Codex.RestartOnAutoSwitch || !legacy.Settings.AutoGuard.Antigravity.RestartOnAutoSwitch {
 		t.Fatalf("expected one-time restart migration to true, got %+v", legacy.Settings)
 	}
-	if legacy.Settings.ActiveRefreshMinutes != 5 || legacy.Settings.AutoRefreshMinutes != 30 {
-		t.Fatalf("expected aggressive refresh intervals migrated to 5/30, got %d/%d", legacy.Settings.ActiveRefreshMinutes, legacy.Settings.AutoRefreshMinutes)
+	if legacy.Settings.ActiveRefreshMinutes != 0 || legacy.Settings.AutoRefreshMinutes != 30 {
+		t.Fatalf("expected aggressive refresh intervals migrated to 0/30, got %d/%d", legacy.Settings.ActiveRefreshMinutes, legacy.Settings.AutoRefreshMinutes)
 	}
 	if legacy.Settings.AutoGuard.Antigravity.AutoSwitchEnabled ||
 		legacy.Settings.AutoGuard.Antigravity.ClaudeEnabled ||
@@ -283,6 +283,7 @@ func TestAntigravityCLIFirstAndStrictModeAndInstanceIsolation(t *testing.T) {
 			}
 			b, _ := json.Marshal(renewed)
 			_ = os.WriteFile(filepath.Join(workDir, ".gemini", "antigravity-cli", agCLISessionFileName), b, 0o600)
+			_ = os.WriteFile(filepath.Join(workDir, ".gemini", "antigravity-cli", "cli.log"), []byte("composite_token_storage.go: Using file-based token storage\nserver_oauth.go: applyAuthResult: email=cliuser@example.com\n"), 0o600)
 			return process.CaptureResult{
 				Stdout: []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.82,"reset_time":"2026-12-05T19:00:00Z"}]}]}}}`),
 				ExitCode: 0,
@@ -351,10 +352,15 @@ func TestWorkBuddySkipsUnnecessaryTokenRefresh(t *testing.T) {
 				"code": 0,
 				"data": map[string]any{"accessToken": "wb-new", "refreshToken": "wb-rt-new", "expiresIn": 7200},
 			})
-		case "/v2/billing/meter/get-user-resource":
+		case "/v2/billing/meter/get-user-resource-summary":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
-				"data": map[string]any{"Response": map[string]any{"Data": map[string]any{"Accounts": []any{}}}},
+				"data": map[string]any{"Packages": []any{}},
+			})
+		case "/v2/billing/meter/get-user-resource-paid-packages", "/v2/billing/meter/get-user-resource-free-packages":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{"Accounts": []any{}, "TotalCount": 0},
 			})
 		default:
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{}})

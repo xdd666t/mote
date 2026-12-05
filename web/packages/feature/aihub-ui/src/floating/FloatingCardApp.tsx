@@ -30,6 +30,7 @@ import {
   quotaTone,
 } from "../platformMeta";
 import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "../quotaEffective";
+import { useForegroundActiveRefresh } from "../useForegroundActiveRefresh";
 
 const DragRegionStyle = { WebkitAppRegion: "drag" } as React.CSSProperties;
 const NoDragStyle = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
@@ -66,12 +67,16 @@ export const FloatingCardApp: React.FC = () => {
 
   useEffect(() => {
     const timer = setInterval(() => {
-      const now = Date.now();
-      setNowMs(now);
-      vm.checkResetExpiredAccounts(now);
+      setNowMs(Date.now());
     }, 30_000);
     return () => clearInterval(timer);
-  }, [vm]);
+  }, []);
+
+  const platformRef = useRef<AIPlatformId>(platform);
+  platformRef.current = platform;
+  useForegroundActiveRefresh(() => {
+    void vm.refreshActiveOnForeground(platformRef.current);
+  });
 
   const snap = state.snapshot;
   const privacy = snap?.settings.privacyMode ?? false;

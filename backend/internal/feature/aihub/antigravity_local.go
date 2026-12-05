@@ -223,6 +223,9 @@ func (r *Runtime) upsertAntigravityAccount(ctx context.Context, email, displayNa
 		if tok.IDToken != "" {
 			existing.IDTokenSealed = idSealed
 		}
+		if strings.TrimSpace(tok.Scope) != "" {
+			existing.OAuthScope = strings.TrimSpace(tok.Scope)
+		}
 		existing.TokenExpirySec = expirySec
 		existing.PendingOAuth = false
 		existing.Disabled = false
@@ -247,6 +250,7 @@ func (r *Runtime) upsertAntigravityAccount(ctx context.Context, email, displayNa
 			RefreshTokenSealed: refreshSealed,
 			IDTokenSealed:      idSealed,
 			TokenExpirySec:     expirySec,
+			OAuthScope:         strings.TrimSpace(tok.Scope),
 			CreatedAt:          now,
 			LastUsedAt:         now,
 		}
@@ -259,6 +263,10 @@ func (r *Runtime) upsertAntigravityAccount(ctx context.Context, email, displayNa
 
 func (r *Runtime) switchAntigravityAccount(ctx context.Context, opts SwitchAccountOptions, restartClient bool) (SwitchAccountResult, error) {
 	accountID := opts.AccountID
+	platLock := r.lockForPlatformSwitch(PlatformAntigravity)
+	platLock.Lock()
+	defer platLock.Unlock()
+
 	lock := r.lockForAccount(PlatformAntigravity, accountID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -268,8 +276,21 @@ func (r *Runtime) switchAntigravityAccount(ctx context.Context, opts SwitchAccou
 	if !ok {
 		return SwitchAccountResult{}, fmt.Errorf("未找到 Antigravity 账号: %s", accountID)
 	}
-	if acc.PendingOAuth && strings.TrimSpace(r.openSecret(acc.RefreshTokenSealed)) == "" {
-		return SwitchAccountResult{}, errors.New("该账号处于待授权状态，请先完成 OAuth 授权后再切换")
+	rawRefresh := strings.TrimSpace(r.openSecret(acc.RefreshTokenSealed))
+	if err := validateAntigravitySwitchPreconditions(acc, rawRefresh); err != nil {
+		return SwitchAccountResult{}, err
+	}
+	if sanitizeAntigravityProjectMetadata(&acc) {
+		r.mu.Lock()
+		for i := range r.state.AntigravityAccounts {
+			if r.state.AntigravityAccounts[i].ID == acc.ID {
+				r.state.AntigravityAccounts[i].IsGCPTos = acc.IsGCPTos
+				r.state.AntigravityAccounts[i].ProjectID = acc.ProjectID
+				break
+			}
+		}
+		_ = r.saveStateLocked(ctx)
+		r.mu.Unlock()
 	}
 	taskID := "sw_" + randomHex(4)
 	r.emitSwitchStage(taskID, 1, 4, acc.Email, "正在刷新并校验 Google Token")
@@ -331,30 +352,21 @@ func (r *Runtime) switchAntigravityAccount(ctx context.Context, opts SwitchAccou
 		return SwitchAccountResult{}, err
 	}
 
-	// 与官方 compositeTokenStorage 及 cockpit-tools 对齐：同时写入系统凭据库与桌面回退文件，
-	// 防止旧回退文件在 Keyring 超时时把上一个账号复活。若含 id_token 超过 Windows 2560B 上限则对系统凭据省略 id_token。
+	// 与官方 compositeTokenStorage 及 cockpit-tools/antigravity_credential.rs 对齐：
+	// 全有或全无一致写入系统凭据库与桌面回退文件；超过 2560B 或 WinCred 写入失败均显式报错，绝不静默撕裂双端凭据。
 	writtenTargets := make([]string, 0, 5)
-	winCredBytes := payloadBytes
-	if len(winCredBytes) > 2560 && credPayload.IDToken != "" {
-		slim := credPayload
-		slim.IDToken = ""
-		if slimBytes, sErr := json.Marshal(slim); sErr == nil {
-			winCredBytes = slimBytes
-		}
+	winCredBytes, sizeErr := agPrepareWinCredPayload(payloadBytes)
+	if sizeErr != nil {
+		return SwitchAccountResult{}, sizeErr
 	}
-	winCredOK := false
-	if wErr := r.writeWinCred(agWinCredTarget, agWinCredUser, winCredBytes); wErr == nil {
-		winCredOK = true
-		writtenTargets = append(writtenTargets, "CredManager:"+agWinCredTarget)
+	if wErr := r.writeWinCred(agWinCredTarget, agWinCredUser, winCredBytes); wErr != nil {
+		return SwitchAccountResult{}, fmt.Errorf("写入 Antigravity 系统凭据失败（已留存快照 %s 可一键回滚）: %w", snapID, wErr)
 	}
+	writtenTargets = append(writtenTargets, "CredManager:"+agWinCredTarget)
 	if fbErr := persistence.AtomicWriteFile(fbPath, payloadBytes, 0o600); fbErr != nil {
-		if !winCredOK {
-			return SwitchAccountResult{}, fmt.Errorf("写入 Antigravity 系统凭据与回退文件均失败: %w", fbErr)
-		}
-		warns = append(warns, fmt.Sprintf("同步桌面回退凭据失败: %v", fbErr))
-	} else {
-		writtenTargets = append(writtenTargets, fbPath)
+		return SwitchAccountResult{}, fmt.Errorf("同步写入 Antigravity 桌面回退凭据失败（已留存快照 %s 可一键回滚）: %w", snapID, fbErr)
 	}
+	writtenTargets = append(writtenTargets, fbPath)
 
 	if syncCLI {
 		if st, sErr := os.Stat(cliDir); sErr == nil && st.IsDir() {
@@ -458,21 +470,35 @@ func injectAntigravityStateDB(ctx context.Context, dbPath string, acc storedAnti
 			currentTopic = decoded
 		}
 	}
-	topic, err := agRemoveUnifiedTopicEntry(currentTopic, "oauthTokenInfoSentinelKey")
+	topic, err := agRemoveUnifiedTopicEntry(currentTopic, agOAuthTokenSentinelKey)
 	if err != nil {
 		topic = nil
 	}
+	if cleaned, rErr := agRemoveUnifiedTopicEntry(topic, agAuthContextSentinelKey); rErr == nil {
+		topic = cleaned
+	}
 	oauthInfo := agCreateOAuthInfo(access, refresh, expirySec, acc.IsGCPTos, idTok, acc.Email)
-	topic = append(topic, agCreateUnifiedTopicEntry("oauthTokenInfoSentinelKey", oauthInfo)...)
+	topic = append(topic, agCreateUnifiedTopicEntry(agOAuthTokenSentinelKey, oauthInfo)...)
 	if _, err = conn.ExecContext(ctx, "INSERT OR REPLACE INTO ItemTable (key, value) VALUES (?, ?)",
 		"antigravityUnifiedStateSync.oauthToken", base64.StdEncoding.EncodeToString(topic)); err != nil {
 		return err
 	}
 	if acc.Email != "" {
-		userTopic := agCreateUnifiedTopicEntry("userStatusSentinelKey", agCreateMinimalUserStatusPayload(acc.Email))
-		if _, err = conn.ExecContext(ctx, "INSERT OR REPLACE INTO ItemTable (key, value) VALUES (?, ?)",
-			"antigravityUnifiedStateSync.userStatus", base64.StdEncoding.EncodeToString(userTopic)); err != nil {
-			return err
+		preserveUserStatus := false
+		var curStatusB64 string
+		if conn.QueryRowContext(ctx, "SELECT value FROM ItemTable WHERE key = ?", "antigravityUnifiedStateSync.userStatus").Scan(&curStatusB64) == nil {
+			if rawStatus, dErr := base64.StdEncoding.DecodeString(strings.TrimSpace(curStatusB64)); dErr == nil {
+				if strings.EqualFold(agExtractUserStatusEmail(rawStatus), strings.TrimSpace(acc.Email)) {
+					preserveUserStatus = true
+				}
+			}
+		}
+		if !preserveUserStatus {
+			userTopic := agCreateUnifiedTopicEntry(agUserStatusSentinelKey, agCreateMinimalUserStatusPayload(acc.Email))
+			if _, err = conn.ExecContext(ctx, "INSERT OR REPLACE INTO ItemTable (key, value) VALUES (?, ?)",
+				"antigravityUnifiedStateSync.userStatus", base64.StdEncoding.EncodeToString(userTopic)); err != nil {
+				return err
+			}
 		}
 	}
 	projID := validAGProjectID(acc.ProjectID)

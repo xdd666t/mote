@@ -12,7 +12,9 @@ import (
 
 const (
 	// minAutoAccountRefreshInterval 为自动后台巡检的单账号硬底线最小刷新间隔，防止多入口叠加高频打爆风控。
-	minAutoAccountRefreshInterval = 120 * time.Second
+	minAutoAccountRefreshInterval = 5 * time.Minute
+	// minForegroundActiveRefreshInterval 为窗口从后台切回前台时刷新当前活跃账号的最小冷却间隔，防止高频 Alt-Tab 连续触发。
+	minForegroundActiveRefreshInterval = 60 * time.Second
 	// codexAccountCheckCacheTTL 为 accounts/check 订阅元数据最小缓存时长（24 小时），避免每次刷配额双倍打请求。
 	codexAccountCheckCacheTTL = 24 * time.Hour
 	// maxRiskBackoffDuration 429 / 连续风控退避上限。
@@ -28,17 +30,19 @@ type riskCooldownEntry struct {
 }
 
 type riskGuardState struct {
-	mu              sync.Mutex
-	accountCooldown map[string]riskCooldownEntry
-	platformBackoff map[string]riskCooldownEntry
-	lastAutoRefresh map[string]time.Time
+	mu                sync.Mutex
+	accountCooldown   map[string]riskCooldownEntry
+	platformBackoff   map[string]riskCooldownEntry
+	lastAutoRefresh   map[string]time.Time
+	lastForegroundRef map[string]time.Time
 }
 
 func newRiskGuardState() *riskGuardState {
 	return &riskGuardState{
-		accountCooldown: make(map[string]riskCooldownEntry),
-		platformBackoff: make(map[string]riskCooldownEntry),
-		lastAutoRefresh: make(map[string]time.Time),
+		accountCooldown:   make(map[string]riskCooldownEntry),
+		platformBackoff:   make(map[string]riskCooldownEntry),
+		lastAutoRefresh:   make(map[string]time.Time),
+		lastForegroundRef: make(map[string]time.Time),
 	}
 }
 
@@ -75,6 +79,38 @@ func (g *riskGuardState) markAutoRefreshAttempt(platformID, accountID string, no
 	key := g.accountKey(platformID, accountID)
 	g.mu.Lock()
 	g.lastAutoRefresh[key] = now
+	g.mu.Unlock()
+}
+
+// canForegroundRefreshAccount 判断窗口从后台切回前台时是否允许刷新当前活跃账号（强制尊重平台/账号退避及 60s 前台冷却）。
+func (g *riskGuardState) canForegroundRefreshAccount(platformID, accountID string, now time.Time) (bool, string) {
+	if g == nil {
+		return true, ""
+	}
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	key := g.accountKey(plat, accountID)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if p, ok := g.platformBackoff[plat]; ok && now.Before(p.Until) {
+		return false, p.Reason
+	}
+	if a, ok := g.accountCooldown[key]; ok && now.Before(a.Until) {
+		return false, a.Reason
+	}
+	if last, ok := g.lastForegroundRef[key]; ok && now.Sub(last) < minForegroundActiveRefreshInterval {
+		return false, "foreground_cooldown"
+	}
+	return true, ""
+}
+
+func (g *riskGuardState) markForegroundRefreshAttempt(platformID, accountID string, now time.Time) {
+	if g == nil {
+		return
+	}
+	key := g.accountKey(platformID, accountID)
+	g.mu.Lock()
+	g.lastForegroundRef[key] = now
 	g.mu.Unlock()
 }
 
@@ -224,12 +260,12 @@ func isExplicitCodexDeviceLimitMessage(body []byte) bool {
 	return false
 }
 
-// shouldSkipCodexBackgroundRefresh 后台自动巡检与定时唤醒跳过已失效/需重授权/设备受限账号，避免反复触碰风控。
+// shouldSkipCodexBackgroundRefresh 后台自动巡检与定时唤醒跳过已失效/需重授权/已撤销/设备受限账号，避免反复触碰风控。
 func shouldSkipCodexBackgroundRefresh(a storedCodexAccount) bool {
-	return a.AuthMode == "apikey" || a.Disabled || a.RequiresReauth || a.DeviceRestricted
+	return a.AuthMode == "apikey" || a.Disabled || a.RequiresReauth || a.TokenRevoked || a.DeviceRestricted
 }
 
-// shouldSkipAntigravityBackgroundRefresh 后台自动巡检跳过禁用/待授权/明确受限(403/VALIDATION_REQUIRED)/需重授权账号。
+// shouldSkipAntigravityBackgroundRefresh 后台自动巡检跳过禁用/待授权/明确受限(403/VALIDATION_REQUIRED/ACCOUNT_DISABLED)/需重授权账号。
 func shouldSkipAntigravityBackgroundRefresh(a storedAntigravityAccount) bool {
 	if a.PendingOAuth || a.Disabled || a.RequiresReauth {
 		return true
@@ -237,7 +273,8 @@ func shouldSkipAntigravityBackgroundRefresh(a storedAntigravityAccount) bool {
 	if a.Quota != nil && a.Quota.IsForbidden {
 		return true
 	}
-	if a.ErrorReason == "VALIDATION_REQUIRED" || a.ErrorReason == "SUBSCRIPTION_REQUIRED" || a.ErrorReason == "INVALID_GRANT" {
+	switch strings.ToUpper(strings.TrimSpace(a.ErrorReason)) {
+	case "VALIDATION_REQUIRED", "SUBSCRIPTION_REQUIRED", "INVALID_GRANT", "ACCOUNT_DISABLED", "AUTH_FAILED", "AGY_CLI_ISOLATION_MISMATCH":
 		return true
 	}
 	return false

@@ -24,7 +24,7 @@ const (
 	agCLIForceProfileEnv  = "AGY_FORCE_PROFILE_TOKEN"
 	agCLIUsageTimeout     = 30 * time.Second
 	agCLICreditsTimeout   = 12 * time.Second
-	agCLIVersionTimeout   = 4 * time.Second
+	agCLIVersionTimeout   = 8 * time.Second
 	agCLIMaxConcurrent    = 2
 	agCLIRegionRejection  = "your current account is not eligible for antigravity, because it is not currently available in your location"
 )
@@ -132,12 +132,12 @@ func (r *Runtime) fetchAntigravityQuotaViaCLI(ctx context.Context, acc storedAnt
 	case agCLISemaphore <- struct{}{}:
 		defer func() { <-agCLISemaphore }()
 	case <-ctx.Done():
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_TIMEOUT", Message: ctx.Err().Error(), FallbackOK: true}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_TIMEOUT", Message: ctx.Err().Error(), FallbackOK: false}
 	}
 
 	tmpHome, err := os.MkdirTemp("", "mote-agy-*")
 	if err != nil {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: "创建隔离目录失败: " + err.Error(), FallbackOK: true}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: "创建隔离目录失败: " + err.Error(), FallbackOK: false}
 	}
 	defer os.RemoveAll(tmpHome)
 	_ = os.Chmod(tmpHome, 0o700)
@@ -150,6 +150,7 @@ func (r *Runtime) fetchAntigravityQuotaViaCLI(ctx context.Context, acc storedAnt
 		"TMP=" + tmpHome,
 		"TEMP=" + tmpHome,
 		"GEMINI_HOME=" + filepath.Join(tmpHome, ".gemini"),
+		agDesktopForceFileTokenEnv + "=1",
 		agCLIForceProfileEnv + "=1",
 		"AGY_CLI_NONINTERACTIVE_HEADLESS=1",
 		"AGY_CLI_DISABLE_AUTO_UPDATE=true",
@@ -161,6 +162,9 @@ func (r *Runtime) fetchAntigravityQuotaViaCLI(ctx context.Context, acc storedAnt
 		"AGY_ADC_AUTH",
 		"GOOGLE_GEMINI_BASE_URL",
 		"CLOUD_CODE_URL",
+		"ANTIGRAVITY_GEMINI_DIR",
+		"ANTIGRAVITY_APP_DATA_DIR",
+		"JETSKI_OAUTH_TOKEN",
 	}
 
 	// 1. 校验 agy 版本 >= 1.5.22
@@ -171,22 +175,22 @@ func (r *Runtime) fetchAntigravityQuotaViaCLI(ctx context.Context, acc storedAnt
 		return nil, &agyCLIQuotaError{
 			Code:       "ANTIGRAVITY_QUOTA_CLI_IO",
 			Message:    "探测 agy CLI 版本失败",
-			FallbackOK: true,
+			FallbackOK: false,
 		}
 	}
 	_, parsedVer, okVer := parseAgyCLIVersion(verRes.Stdout)
 	if !okVer || !isAgyCLIVersionCompatible(parsedVer) {
 		return nil, &agyCLIQuotaError{
 			Code:       "ANTIGRAVITY_QUOTA_CLI_OUTDATED",
-			Message:    fmt.Sprintf("本机 agy CLI 版本过低（需 >= %d.%d.%d）", agCLIMinMajor, agCLIMinMinor, agCLIMinPatch),
-			FallbackOK: true,
+			Message:    fmt.Sprintf("本机 agy CLI 版本过低（需 >= %d.%d.%d），请升级后再查额", agCLIMinMajor, agCLIMinMinor, agCLIMinPatch),
+			FallbackOK: false,
 		}
 	}
 
 	// 2. 写入账号隔离凭据文件
 	profileDir := filepath.Join(tmpHome, ".gemini", "antigravity-cli")
 	if err = os.MkdirAll(profileDir, 0o700); err != nil {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: err.Error(), FallbackOK: true}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: err.Error(), FallbackOK: false}
 	}
 	expSec := acc.TokenExpirySec
 	if expSec <= 0 {
@@ -208,7 +212,7 @@ func (r *Runtime) fetchAntigravityQuotaViaCLI(ctx context.Context, acc storedAnt
 	credBytes, _ := json.Marshal(credMap)
 	tokenFile := filepath.Join(profileDir, agCLISessionFileName)
 	if err = persistence.AtomicWriteFile(tokenFile, credBytes, 0o600); err != nil {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: err.Error(), FallbackOK: true}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: err.Error(), FallbackOK: false}
 	}
 
 	// 3. 调用官方 `agy usage --json`
@@ -216,7 +220,7 @@ func (r *Runtime) fetchAntigravityQuotaViaCLI(ctx context.Context, acc storedAnt
 	usageRes, usageErr := runner(usageCtx, binary, []string{"usage", "--json"}, tmpHome, extraEnv, removeEnv)
 	usageCancel()
 	if errors.Is(usageErr, context.DeadlineExceeded) {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_TIMEOUT", Message: "agy usage 超时", FallbackOK: true}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_TIMEOUT", Message: "agy usage 超时", FallbackOK: false}
 	}
 
 	quota, parseErr := parseAgyCLIUsageOutput(usageRes.Stdout, usageRes.Stderr, usageErr == nil && usageRes.ExitCode == 0)
@@ -224,12 +228,12 @@ func (r *Runtime) fetchAntigravityQuotaViaCLI(ctx context.Context, acc storedAnt
 		return nil, parseErr
 	}
 
-	// 4. 若 cli.log 存在且记录了账号邮箱，核验未发生身份串号
+	// 4. 严格校验 cli.log 确认使用了隔离文件存储且身份与目标账号一致，防止静默回退系统 Keyring 导致串号污染
 	if !verifyAgyCLIProfileIdentity(profileDir, acc.Email) {
 		return nil, &agyCLIQuotaError{
-			Code:       "ANTIGRAVITY_QUOTA_CLI_IDENTITY_MISMATCH",
-			Message:    "agy CLI 运行身份与目标账号不一致，已丢弃结果",
-			FallbackOK: true,
+			Code:       "AGY_CLI_ISOLATION_MISMATCH",
+			Message:    "agy CLI 未确认使用隔离文件存储或运行身份与目标账号不一致，已拒绝写入以防串号",
+			FallbackOK: false,
 		}
 	}
 
@@ -282,23 +286,25 @@ func parseAgyCLIUsageOutput(stdout, stderr []byte, success bool) (*AntigravityQu
 	}
 	unmarshalErr := json.Unmarshal(stdout, &envelope)
 	if unmarshalErr != nil || !success || !strings.EqualFold(envelope.Status, "SUCCESS") || envelope.Command == nil {
-		combined := strings.ToLower(envelope.Error + "\n" + string(stderr))
+		combined := strings.ToLower(envelope.Error + "\n" + string(stdout) + "\n" + string(stderr))
 		switch {
 		case strings.Contains(combined, "invalid_grant"):
 			return nil, &agyCLIQuotaError{Code: "INVALID_GRANT", Message: "Google 授权已失效 (invalid_grant)，请重新授权", FallbackOK: false}
+		case strings.Contains(combined, "account_disabled") || strings.Contains(combined, "account has been disabled"):
+			return nil, &agyCLIQuotaError{Code: "ACCOUNT_DISABLED", Message: "账号已被停用或受限 (ACCOUNT_DISABLED)，已熔断停刷", FallbackOK: false}
 		case strings.Contains(combined, "validation_required") || strings.Contains(combined, "verify your account"):
-			return nil, &agyCLIQuotaError{Code: "VALIDATION_REQUIRED", Message: "Verify your account to continue.", FallbackOK: true}
+			return nil, &agyCLIQuotaError{Code: "VALIDATION_REQUIRED", Message: "Verify your account to continue.", FallbackOK: false}
 		case strings.Contains(combined, "subscription_required") || strings.Contains(combined, "subscription required"):
 			return nil, &agyCLIQuotaError{Code: "SUBSCRIPTION_REQUIRED", Message: "当前账号需要有效订阅才能使用 Antigravity", FallbackOK: false}
 		case strings.Contains(combined, agCLIRegionRejection):
 			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_REGION_INELIGIBLE", Message: "当前出口地区不支持 Antigravity 服务", FallbackOK: false}
 		default:
-			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_FAILED", Message: nonEmptyOr(strings.TrimSpace(envelope.Error), "agy CLI 返回异常"), FallbackOK: true}
+			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_FAILED", Message: nonEmptyOr(strings.TrimSpace(envelope.Error), "agy CLI 返回异常"), FallbackOK: false}
 		}
 	}
 
 	if strings.TrimPrefix(strings.TrimSpace(envelope.Command.Name), "/") != "usage" {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_INVALID_RESPONSE", Message: "agy usage 响应格式不匹配", FallbackOK: true}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_INVALID_RESPONSE", Message: "agy usage 响应格式不匹配", FallbackOK: false}
 	}
 
 	q := &AntigravityQuota{
@@ -340,7 +346,7 @@ func parseAgyCLIUsageOutput(stdout, stderr []byte, success bool) (*AntigravityQu
 		}
 	}
 	if len(q.Buckets) == 0 {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_INVALID_RESPONSE", Message: "agy usage 未返回有效配额桶", FallbackOK: true}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_INVALID_RESPONSE", Message: "agy usage 未返回有效配额桶", FallbackOK: false}
 	}
 	sort.Slice(q.Buckets, func(i, j int) bool {
 		return agBucketOrder(q.Buckets[i].Key) < agBucketOrder(q.Buckets[j].Key)
@@ -367,23 +373,65 @@ func parseAgyCLICreditsOutput(stdout []byte) (uint64, bool) {
 	return doc.Command.Data.RemainingCredits, true
 }
 
+// verifyAgyCLIProfileIdentity 对齐 cockpit-tools/antigravity_cli_quota.rs + t3code_antigravity_identity.rs：
+// 必须存在 cli.log、必须明确使用 file-based token storage（未静默回退全局 Keyring），且最后一次 applyAuthResult 邮箱必须与目标账号匹配。
 func verifyAgyCLIProfileIdentity(profileDir, expectedEmail string) bool {
-	raw, err := os.ReadFile(filepath.Join(profileDir, "cli.log"))
-	if err != nil || len(raw) == 0 {
-		return true // 若当前 agy 版本未写 cli.log，不误拒隔离目录内的结果
+	logPath := filepath.Join(profileDir, "cli.log")
+	f, err := os.Open(logPath)
+	if err != nil {
+		return false
 	}
-	content := strings.ToLower(string(raw))
+	defer f.Close()
+	if st, sErr := f.Stat(); sErr == nil && st.Size() > 64*1024 {
+		_, _ = f.Seek(st.Size()-64*1024, 0)
+	}
+	buf := make([]byte, 64*1024)
+	n, _ := f.Read(buf)
+	if n <= 0 {
+		return false
+	}
+	text := string(buf[:n])
+	lines := strings.Split(text, "\n")
+
+	usesFileStorage := false
+	for _, line := range lines {
+		if strings.Contains(line, "composite_token_storage.go:") && strings.Contains(line, "Using file-based token storage") {
+			usesFileStorage = true
+			break
+		}
+	}
+	if !usesFileStorage {
+		return false
+	}
+
 	target := strings.ToLower(strings.TrimSpace(expectedEmail))
 	if target == "" || strings.HasSuffix(target, "@pending.local") {
 		return true
 	}
-	if strings.Contains(content, target) {
-		return true
+	var observedEmail string
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := lines[i]
+		if !strings.Contains(line, "server_oauth.go:") {
+			continue
+		}
+		_, tail, found := strings.Cut(line, "applyAuthResult: email=")
+		if !found {
+			continue
+		}
+		fields := strings.Fields(tail)
+		if len(fields) == 0 {
+			continue
+		}
+		cand := strings.ToLower(strings.Trim(fields[0], `",;`))
+		if strings.Contains(cand, "@") {
+			observedEmail = cand
+			break
+		}
 	}
-	// 仅当日志显式打印了其它邮箱账号时判定为串号
-	emailRe := regexp.MustCompile(`[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
-	matches := emailRe.FindAllString(content, 4)
-	return len(matches) == 0
+	if observedEmail == "" {
+		return false
+	}
+	return observedEmail == target
 }
 
 type agRenewedToken struct {

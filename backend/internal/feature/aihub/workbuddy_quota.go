@@ -34,6 +34,7 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 	// 仅在 Token 临期（<= 10 分钟）时主动刷新，避免每次查额高频轮换腾讯网关 Token 触发风控或踢掉官方客户端。
 	wbRefreshLeadMs := int64(10 * 60 * 1000)
 	refreshedOnce := false
+	var tokenRefreshErr error
 	tryRefreshWB := func() bool {
 		if refresh == "" || refreshedOnce {
 			return false
@@ -41,6 +42,7 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 		refreshedOnce = true
 		tokData, err := r.refreshWorkBuddyToken(ctx, access, refresh, domain)
 		if err != nil {
+			tokenRefreshErr = err
 			return false
 		}
 		nextAccess := firstString(tokData, "accessToken", "access_token")
@@ -75,6 +77,26 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 		tryRefreshWB()
 	}
 
+	// 严格按 uid + enterpriseId 同步账号最新资料（不串选同 Token 下其他企业身份）
+	if prof, pErr := r.fetchWorkBuddyProfileStrict(ctx, acc, access, domain); pErr == nil {
+		if prof.Nickname != "" {
+			acc.Nickname = prof.Nickname
+		}
+		if prof.EnterpriseName != "" {
+			acc.EnterpriseName = prof.EnterpriseName
+		}
+		if prof.Email != "" && (!strings.Contains(acc.Email, "@") || strings.Contains(prof.Email, "@")) {
+			acc.Email = prof.Email
+		}
+		if prof.ProfileRaw != nil {
+			if b, mErr := json.Marshal(prof.ProfileRaw); mErr == nil {
+				if sealed, sErr := r.sealSecret(string(b)); sErr == nil {
+					acc.ProfileRawSealed = sealed
+				}
+			}
+		}
+	}
+
 	queryWBBilling := func() (map[string]any, map[string]any, map[string]any, error) {
 		dosage, _ := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-dosage-notify", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
 		payment, _ := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-payment-type", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
@@ -88,26 +110,16 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 				res = wrapWBEnterpriseUsage(entDoc)
 			}
 		} else {
-			body := map[string]any{
-				"PageNumber":      1,
-				"PageSize":        100,
-				"ProductCode":     "p_tcaca",
-				"Status":          []int{0, 3},
-				"OnlyValidPeriod": true,
-			}
-			res, err = r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-user-resource", body, access, acc.UID, "", domain)
+			res, err = r.fetchWorkBuddyResourceV59(ctx, access, acc.UID, domain)
 		}
 		return dosage, payment, res, err
 	}
 
 	dosageDoc, paymentDoc, resDoc, resErr := queryWBBilling()
-	if resErr != nil {
-		lowerErr := strings.ToLower(resErr.Error())
-		if (strings.Contains(lowerErr, "http=401") || strings.Contains(lowerErr, "unauthorized") || strings.Contains(lowerErr, "token")) && tryRefreshWB() {
-			dosageDoc, paymentDoc, resDoc, resErr = queryWBBilling()
-		}
+	if resErr != nil && isWBQuotaUnauthorizedError(resErr.Error()) && tryRefreshWB() {
+		dosageDoc, paymentDoc, resDoc, resErr = queryWBBilling()
 	}
-	if resErr != nil && strings.Contains(resErr.Error(), "http=429") {
+	if resErr != nil && isWBQuotaRateLimitedError(resErr.Error()) {
 		r.riskGuard.recordRateLimitOrRisk(PlatformWorkBuddy, accountID, 0, "workbuddy_429", true)
 	} else if resErr == nil {
 		r.riskGuard.clearAccountBackoff(PlatformWorkBuddy, accountID)
@@ -138,11 +150,9 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 	var errMsg string
 	reauth := false
 	if resErr != nil {
-		errMsg = logging.RedactSecrets(resErr.Error())
-		lower := strings.ToLower(errMsg)
-		if strings.Contains(lower, "http=401") || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "token") {
-			reauth = true
-		}
+		var classified string
+		reauth, classified = classifyWorkBuddyQuotaRefreshError(tokenRefreshErr, resErr, refresh != "")
+		errMsg = logging.RedactSecrets(classified)
 	}
 
 	r.mu.Lock()
@@ -155,6 +165,14 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 				a.RefreshTokenSealed = acc.RefreshTokenSealed
 				a.Domain = acc.Domain
 				a.ExpiresAt = acc.ExpiresAt
+			}
+			a.Nickname = nonEmptyOr(acc.Nickname, a.Nickname)
+			a.EnterpriseName = nonEmptyOr(acc.EnterpriseName, a.EnterpriseName)
+			if acc.Email != "" {
+				a.Email = acc.Email
+			}
+			if acc.ProfileRawSealed != "" {
+				a.ProfileRawSealed = acc.ProfileRawSealed
 			}
 			if resErr == nil {
 				a.Quota = quota

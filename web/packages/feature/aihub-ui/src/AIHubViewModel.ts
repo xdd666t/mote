@@ -21,7 +21,6 @@ import type {
 } from "./types";
 import { showMoteToast } from "@mote/core-design-system";
 import { collectScopedTags } from "./accountFilters";
-import { collectResetExpiredTargets } from "./quotaEffective";
 import {
   AIHubPlatformIds,
   AIHubState,
@@ -111,7 +110,6 @@ export class AIHubViewModel {
   private readonly unsubProgress: () => void;
   private readonly unsubTrace: () => void;
   private progressClearTimer: ReturnType<typeof setTimeout> | null = null;
-  private readonly expiredRefreshCooldown = new Map<string, number>();
 
   public constructor(env: AppEnvironment) {
     this.env = env;
@@ -131,6 +129,7 @@ export class AIHubViewModel {
     this.unsubProgress = env.backend.subscribe("aihub.progress", (payload) => {
       if (!payload || typeof payload !== "object") return;
       const ev = payload as unknown as AIHubProgressEvent;
+      if (ev.kind === "install_agy_cli") return;
       if (this.progressClearTimer) {
         clearTimeout(this.progressClearTimer);
         this.progressClearTimer = null;
@@ -666,28 +665,17 @@ export class AIHubViewModel {
   }
 
   /**
-   * 检测配额重置倒计时已经归零的账号，在 5 分钟冷却期内最多温和补刷 2 个（尊重后端缓存与风控退避）。
+   * 窗口从后台切回前台可见时调用后端受控通道刷新当前活跃账号（强制走后端 60s 冷却 + riskGuard 退避 + 非侵入模式）。
    */
-  public checkResetExpiredAccounts(nowMs: number): void {
-    const snap = this.state.snapshot;
-    if (!snap || this.state.refreshingAll || this.state.busyRefreshKey) return;
-    const targets = collectResetExpiredTargets(snap, nowMs);
-    let dispatched = 0;
-    for (const t of targets) {
-      if (dispatched >= 2) break;
-      const key = `${t.platform}:${t.id}`;
-      const last = this.expiredRefreshCooldown.get(key) ?? 0;
-      if (nowMs - last < 300_000) continue;
-      this.expiredRefreshCooldown.set(key, nowMs);
-      dispatched++;
-      void this.env.backend
-        .call("aihub.refreshAccount", { platform: t.platform, id: t.id, force: false })
-        .then((raw) => {
-          if (raw && typeof raw === "object") {
-            this.applySnapshot(raw as unknown as AIHubSnapshot);
-          }
-        })
-        .catch(() => {});
+  public async refreshActiveOnForeground(scope: AIPlatformScope): Promise<void> {
+    if (!this.state.snapshot || this.state.refreshingAll || this.state.busyRefreshKey) return;
+    try {
+      const res = await this.env.backend.call("aihub.refreshActiveOnForeground", { scope });
+      if (res?.snapshot && typeof res.snapshot === "object") {
+        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
+      }
+    } catch {
+      // 静默忽略前台顺手刷新失败，不打扰用户
     }
   }
 

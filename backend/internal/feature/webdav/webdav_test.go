@@ -72,32 +72,51 @@ func newTestRuntime(t *testing.T, server *httptest.Server, port DataPort) *Runti
 	if server != nil {
 		tlsCfg = server.Client().Transport.(*http.Transport).TLSClientConfig
 	}
-	return newRuntimeWithOptions(paths, store, vault, logging.NewLogger(100), port, nil, true, tlsCfg, false)
+	return newRuntimeWithOptions(paths, store, vault, logging.NewLogger(100), port, nil, tlsCfg, false)
 }
 
-func TestValidationAndSSRFGuards(t *testing.T) {
+func TestValidationAndProxyCompatibility(t *testing.T) {
 	badURLs := []string{
 		"",
-		"http://dav.jianguoyun.com/dav/",
+		"ftp://dav.jianguoyun.com/dav/",
 		"https://user:pass@dav.jianguoyun.com/dav/",
 		"https://dav.jianguoyun.com/dav/?foo=1",
-		"https://localhost/dav/",
-		"https://127.0.0.1/dav/",
-		"https://192.168.1.10/dav/",
-		"https://10.0.0.1/dav/",
-		"https://169.254.169.254/latest/meta-data/",
-		"https://[::1]/dav/",
-		"https://nas.local/dav/",
+		"https://dav.jianguoyun.com/dav/#hash",
 	}
 	for _, raw := range badURLs {
-		if _, err := NormalizeBaseURL(raw, false); err == nil {
-			t.Fatalf("expected SSRF/validation error for %q", raw)
+		if _, err := NormalizeBaseURL(raw); err == nil {
+			t.Fatalf("expected validation error for %q", raw)
 		}
 	}
 
-	got, err := NormalizeBaseURL("https://dav.jianguoyun.com/dav/", false)
-	if err != nil || got != "https://dav.jianguoyun.com/dav" {
-		t.Fatalf("unexpected normalized url: %q err=%v", got, err)
+	validCases := []struct {
+		raw  string
+		want string
+	}{
+		{"https://dav.jianguoyun.com/dav/", "https://dav.jianguoyun.com/dav"},
+		{"http://192.168.1.10:5244/dav/", "http://192.168.1.10:5244/dav"},
+		{"http://127.0.0.1:7890/dav/", "http://127.0.0.1:7890/dav"},
+		{"https://nas.local/dav/", "https://nas.local/dav"},
+	}
+	for _, tc := range validCases {
+		got, err := NormalizeBaseURL(tc.raw)
+		if err != nil || got != tc.want {
+			t.Fatalf("expected valid normalized url for %q -> %q, got %q err=%v", tc.raw, tc.want, got, err)
+		}
+	}
+
+	// 验证默认客户端可直接连接本地代理/回环与局域网服务，不再被误拦截
+	localSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer localSrv.Close()
+	client := newTransportClient(nil)
+	resp, err := client.send(context.Background(), "u", "p", httpRequestSpec{
+		URL:    localSrv.URL + "/dav/",
+		Method: http.MethodOptions,
+	})
+	if err != nil || !resp.OK {
+		t.Fatalf("expected loopback/proxy-compatible transport to succeed, got resp=%+v err=%v", resp, err)
 	}
 
 	badDirs := []string{`foo\bar`, `../secret`, `foo/../bar`, `foo//bar`, `foo%2fbar`, `foo?a=1`}
@@ -115,7 +134,7 @@ func TestValidationAndSSRFGuards(t *testing.T) {
 }
 
 func TestCrossOriginRedirectBlocked(t *testing.T) {
-	client := newTransportClient(true, nil)
+	client := newTransportClient(nil)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://evil.example.com/steal", http.StatusFound)
 	}))

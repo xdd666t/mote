@@ -35,6 +35,10 @@ type agGoogleAPIError struct {
 }
 
 func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID string, force bool) error {
+	return r.refreshAntigravityAccountWithMode(ctx, accountID, force, true)
+}
+
+func (r *Runtime) refreshAntigravityAccountWithMode(ctx context.Context, accountID string, force, isManual bool) error {
 	lock := r.lockForAccount(PlatformAntigravity, accountID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -61,7 +65,8 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 
 	var cliValidationErr *agyCLIQuotaError
 
-	// 优先使用本机官方签名的 agy CLI 隔离查额（对齐 cockpit-tools，最大程度避免私有 HTTP 指纹风控）
+	// 保守混合查额：始终优先走本机官方签名 agy CLI；明确拒绝/风控/隔离异常立刻硬熔断，
+	// 后台自动巡检彻底禁止回退直连 Go HTTP，仅在手动单刷且本机确无 agy 时允许单次 HTTP 查额。
 	if cliOut, cliErr := r.fetchAntigravityQuotaViaCLI(ctx, acc); cliErr == nil && cliOut != nil && cliOut.Quota != nil {
 		if cliOut.RenewedAccess != "" {
 			r.persistAntigravityRenewedToken(ctx, accountID, cliOut)
@@ -79,21 +84,26 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 		return nil
 	} else if cliErr != nil {
 		if !cliErr.FallbackOK {
-			reauth := cliErr.Code == "INVALID_GRANT" || cliErr.Code == "SUBSCRIPTION_REQUIRED" || cliErr.Code == "ANTIGRAVITY_QUOTA_AUTH_REQUIRED"
-			r.markAntigravityStaleError(ctx, accountID, cliErr.Message, 403, cliErr.Code, "", reauth)
+			isForbidden := cliErr.Code == "VALIDATION_REQUIRED" || cliErr.Code == "ACCOUNT_DISABLED" || cliErr.Code == "SUBSCRIPTION_REQUIRED"
+			reauth := isForbidden || cliErr.Code == "INVALID_GRANT" || cliErr.Code == "ANTIGRAVITY_QUOTA_AUTH_REQUIRED"
+			errCode := 0
+			if isForbidden || cliErr.Code == "INVALID_GRANT" {
+				errCode = http.StatusForbidden
+			}
+			if cliErr.Code == "VALIDATION_REQUIRED" || cliErr.Code == "ACCOUNT_DISABLED" {
+				r.riskGuard.recordRateLimitOrRisk(PlatformAntigravity, accountID, 0, strings.ToLower(cliErr.Code), false)
+			}
+			r.markAntigravityStaleError(ctx, accountID, cliErr.Message, errCode, cliErr.Code, "", reauth)
 			return cliErr
 		}
-		if cliErr.Code == "VALIDATION_REQUIRED" {
-			cliValidationErr = cliErr
+		if !isManual {
+			msg := "后台巡检仅允许官方 agy CLI 查额：未检测到本机 agy CLI，已跳过 HTTP 回退以防风控"
+			r.markAntigravityStaleError(ctx, accountID, msg, 0, cliErr.Code, "", false)
+			return fmt.Errorf("%s", msg)
 		}
 		if strictCLI {
 			msg := "已开启仅官方 agy CLI 安全模式：" + cliErr.Message + "（已禁止回退直连私有 HTTP 接口）"
-			isValidation := cliErr.Code == "VALIDATION_REQUIRED"
-			errCode := 0
-			if isValidation {
-				errCode = http.StatusForbidden
-			}
-			r.markAntigravityStaleError(ctx, accountID, msg, errCode, cliErr.Code, "", isValidation)
+			r.markAntigravityStaleError(ctx, accountID, msg, 0, cliErr.Code, "", false)
 			return fmt.Errorf("%s", msg)
 		}
 	}
@@ -133,6 +143,26 @@ func (r *Runtime) refreshAntigravityAccount(ctx context.Context, accountID strin
 
 	baseURL := r.resolveAntigravityBaseURL(acc.IsGCPTos, acc.ProjectID)
 	projectID, tierID, tierLabel, credits, codeAssistErr := r.loadAntigravityCodeAssist(ctx, baseURL, access, acc.ProjectID, acc.Email)
+	if codeAssistErr != nil {
+		if codeAssistErr.Code == http.StatusTooManyRequests {
+			r.riskGuard.recordRateLimitOrRisk(PlatformAntigravity, accountID, 0, "antigravity_429", true)
+			r.markAntigravityStaleError(ctx, accountID, codeAssistErr.Message, codeAssistErr.Code, "RATE_LIMITED", "", false)
+			return fmt.Errorf("%s", codeAssistErr.Message)
+		}
+		if isExplicitAGDenial(codeAssistErr) {
+			r.riskGuard.recordRateLimitOrRisk(PlatformAntigravity, accountID, 0, strings.ToLower(codeAssistErr.Reason), false)
+			q := &AntigravityQuota{
+				ProjectID:   validAGProjectID(acc.ProjectID),
+				IsGCPTos:    acc.IsGCPTos,
+				IsForbidden: true,
+				Stale:       true,
+				UpdatedAt:   time.Now().UnixMilli(),
+			}
+			preservePreviousAGQuota(q, acc.Quota, true)
+			r.applyAntigravityQuota(ctx, accountID, q, codeAssistErr.Message, codeAssistErr.Code, codeAssistErr.Reason, codeAssistErr.ValidationURL, true, true, true)
+			return fmt.Errorf("%s", codeAssistErr.Message)
+		}
+	}
 	effectiveProject := nonEmptyOr(projectID, validAGProjectID(acc.ProjectID))
 
 	modelsPayload, modelsErr := r.postAntigravityCloudCode(ctx, baseURL+"/v1internal:fetchAvailableModels", access, effectiveProject, acc.Email)
@@ -335,6 +365,9 @@ func (r *Runtime) loadAntigravityCodeAssist(ctx context.Context, baseURL, access
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return "", "", "", nil, &agGoogleAPIError{Code: http.StatusTooManyRequests, Message: "Google Cloud Code 限流 (HTTP 429)，已进入指数退避冷却", Reason: "RATE_LIMITED"}
+		}
 		if resp.StatusCode == http.StatusForbidden {
 			if parsed := parseAGGoogleError(resp.StatusCode, body, email); isExplicitAGDenial(parsed) {
 				return "", "", "", nil, parsed
@@ -505,7 +538,7 @@ func (r *Runtime) markAntigravityStaleError(ctx context.Context, accountID, errM
 			if a.Quota != nil {
 				a.Quota.Stale = true
 			}
-			if reason == "VALIDATION_REQUIRED" || strings.TrimSpace(validationURL) != "" {
+			if reason == "VALIDATION_REQUIRED" || reason == "ACCOUNT_DISABLED" || reason == "SUBSCRIPTION_REQUIRED" || strings.TrimSpace(validationURL) != "" {
 				if a.Quota == nil {
 					a.Quota = &AntigravityQuota{UpdatedAt: time.Now().UnixMilli()}
 				}

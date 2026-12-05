@@ -166,6 +166,28 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
         </div>
       )}
 
+      {/* 缺少 aicode Scope 预警条 */}
+      {account.scopeWarning && !(account.requiresReauth || account.disabled || q?.isForbidden || account.quotaError) && (
+        <div
+          data-testid={`ag-scope-warn-${account.id}`}
+          className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
+          style={{ backgroundColor: "var(--mote-warning-soft)", color: "var(--mote-warning)" }}
+        >
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            <AlertTriangle size={12} className="shrink-0" />
+            <span className="truncate">{account.scopeWarning}</span>
+          </span>
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={onReauth}
+            className="shrink-0 font-semibold underline cursor-pointer"
+          >
+            重新授权
+          </button>
+        </div>
+      )}
+
       {/* 403 验证 / 失效告警条 */}
       {(account.requiresReauth || account.disabled || q?.isForbidden || account.quotaError) && (
         <div

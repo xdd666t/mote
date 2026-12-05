@@ -34,6 +34,7 @@ type storedCodexAccount struct {
 	QuotaError              string      `json:"quotaError,omitempty"`
 	RequiresReauth          bool        `json:"requiresReauth"`
 	ReauthReason            string      `json:"reauthReason,omitempty"`
+	TokenRevoked            bool        `json:"tokenRevoked,omitempty"`
 	Disabled                bool        `json:"disabled"`
 	DisabledReason          string      `json:"disabledReason,omitempty"`
 	DeviceRestricted        bool        `json:"deviceRestricted,omitempty"`
@@ -89,6 +90,7 @@ func (s storedCodexAccount) toPublic() CodexAccountRecord {
 		QuotaError:              s.QuotaError,
 		RequiresReauth:          s.RequiresReauth,
 		ReauthReason:            s.ReauthReason,
+		TokenRevoked:            s.TokenRevoked,
 		Disabled:                s.Disabled,
 		DisabledReason:          s.DisabledReason,
 		DeviceRestricted:        s.DeviceRestricted,
@@ -130,6 +132,7 @@ type storedAntigravityAccount struct {
 	LastSwitchedAt     int64             `json:"lastSwitchedAt,omitempty"`
 	LastRefreshedAt    int64             `json:"lastRefreshedAt"`
 	TokenExpirySec     int64             `json:"tokenExpirySec,omitempty"`
+	OAuthScope         string            `json:"oauthScope,omitempty"`
 	AccessTokenSealed  string            `json:"accessTokenSealed,omitempty"`
 	RefreshTokenSealed string            `json:"refreshTokenSealed,omitempty"`
 	IDTokenSealed      string            `json:"idTokenSealed,omitempty"`
@@ -154,6 +157,7 @@ func (s storedAntigravityAccount) toPublic() AntigravityAccountRecord {
 		}
 		quota = &cp
 	}
+	_, scopeWarn := checkAntigravityOAuthScope(s.OAuthScope)
 	return AntigravityAccountRecord{
 		ID:              s.ID,
 		Email:           s.Email,
@@ -166,6 +170,7 @@ func (s storedAntigravityAccount) toPublic() AntigravityAccountRecord {
 		HasRefreshToken: strings.TrimSpace(s.RefreshTokenSealed) != "",
 		HasAccessToken:  strings.TrimSpace(s.AccessTokenSealed) != "",
 		TokenExpirySec:  s.TokenExpirySec,
+		ScopeWarning:    scopeWarn,
 		Quota:           quota,
 		QuotaError:      s.QuotaError,
 		QuotaErrorCode:  s.QuotaErrorCode,
@@ -312,6 +317,7 @@ type persistedHubStateV4 struct {
 	SwitchRestartMigrated            bool                 `json:"switchRestartMigrated,omitempty"`
 	SafetyDefaultsMigrated           bool                 `json:"safetyDefaultsMigrated,omitempty"`
 	AntigravityGuardDefaultsMigrated bool                 `json:"antigravityGuardDefaultsMigrated,omitempty"`
+	SafeRefreshCadenceMigrated       bool                 `json:"safeRefreshCadenceMigrated,omitempty"`
 }
 
 type wbCheckinSchedule struct {
@@ -324,7 +330,7 @@ func defaultStateV4() persistedHubStateV4 {
 	return persistedHubStateV4{
 		Version: 4,
 		Settings: AIHubSettings{
-			ActiveRefreshMinutes:     5,
+			ActiveRefreshMinutes:     0,
 			AutoRefreshMinutes:       30,
 			RestartOnSwitch:          true,
 			PrivacyMode:              false,
@@ -362,6 +368,7 @@ func defaultStateV4() persistedHubStateV4 {
 		SwitchRestartMigrated:            true,
 		SafetyDefaultsMigrated:           true,
 		AntigravityGuardDefaultsMigrated: true,
+		SafeRefreshCadenceMigrated:       true,
 	}
 }
 
@@ -452,6 +459,15 @@ func normalizeLoadedStateV4(s *persistedHubStateV4) {
 		s.Settings.AutoGuard.Antigravity.ClaudeEnabled = false
 		s.Settings.AutoGuard.Antigravity.GeminiEnabled = false
 		s.AntigravityGuardDefaultsMigrated = true
+	}
+	if !s.SafeRefreshCadenceMigrated {
+		if s.Settings.ActiveRefreshMinutes > 0 && s.Settings.ActiveRefreshMinutes < 15 {
+			s.Settings.ActiveRefreshMinutes = 0
+		}
+		if s.Settings.AutoRefreshMinutes > 0 && s.Settings.AutoRefreshMinutes < 30 {
+			s.Settings.AutoRefreshMinutes = 30
+		}
+		s.SafeRefreshCadenceMigrated = true
 	}
 }
 

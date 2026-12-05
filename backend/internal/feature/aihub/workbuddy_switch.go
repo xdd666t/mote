@@ -16,6 +16,10 @@ import (
 
 func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, opts SwitchAccountOptions, restartClient bool) (SwitchAccountResult, error) {
 	accountID := opts.AccountID
+	platLock := r.lockForPlatformSwitch(PlatformWorkBuddy)
+	platLock.Lock()
+	defer platLock.Unlock()
+
 	lock := r.lockForAccount(PlatformWorkBuddy, accountID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -39,6 +43,13 @@ func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, opts SwitchAccount
 	if restartClient {
 		r.emitSwitchStage(taskID, 2, 4, label, "正在完整关闭 WorkBuddy 客户端")
 		_ = r.stopPlatformClient(ctx, PlatformWorkBuddy)
+	}
+	markerPath := workBuddyLogoutMarkerPath(authFile)
+	var markerHashBefore [32]byte
+	hasMarkerBefore := false
+	if rawMarker, mErr := os.ReadFile(markerPath); mErr == nil {
+		markerHashBefore = sha256.Sum256(rawMarker)
+		hasMarkerBefore = true
 	}
 	var existingBytes []byte
 	var existingHash [32]byte
@@ -115,7 +126,11 @@ func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, opts SwitchAccount
 	if err = persistence.AtomicWriteFile(authFile, append(encoded, '\n'), 0o600); err != nil {
 		return SwitchAccountResult{}, fmt.Errorf("写入 WorkBuddy 登录文件失败: %w", err)
 	}
-	_ = os.Remove(workBuddyLogoutMarkerPath(authFile))
+	if hasMarkerBefore {
+		if curMarker, mErr := os.ReadFile(markerPath); mErr == nil && sha256.Sum256(curMarker) == markerHashBefore {
+			_ = os.Remove(markerPath)
+		}
+	}
 
 	verifyBytes, err := os.ReadFile(authFile)
 	if err != nil {
@@ -133,6 +148,16 @@ func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, opts SwitchAccount
 	authObj, _ := verified["auth"].(map[string]any)
 	if firstString(authObj, "accessToken") != accessToken {
 		return SwitchAccountResult{}, errors.New("校验 WorkBuddy 登录信息失败，未写入目标账号")
+	}
+	for _, rootField := range []string{"accessToken", "access_token", "token"} {
+		if rawVal, exists := verified[rootField]; exists && rawVal != nil {
+			if s, ok := rawVal.(string); ok {
+				_, normalized := extractWBTokenParts(s)
+				if strings.TrimSpace(normalized) != accessToken {
+					return SwitchAccountResult{}, fmt.Errorf("校验 WorkBuddy 顶层字段 %s 失败，未与目标账号同步一致", rootField)
+				}
+			}
+		}
 	}
 	for _, reqKey := range []string{"account", "auth", "accounts", "allAccounts"} {
 		if _, exists := verified[reqKey]; !exists {

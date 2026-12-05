@@ -534,44 +534,61 @@ func TestWorkBuddyEncryptedLocalImportCreditsCheckinAndSwitch(t *testing.T) {
 			})
 		case "/v2/billing/meter/get-payment-type":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": "pro"})
-		case "/v2/billing/meter/get-user-resource":
-			soonExp := time.Now().Add(12 * time.Hour).UnixMilli()
+		case "/v2/billing/meter/get-user-resource-summary":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"Packages": []map[string]any{
+						{"PackageCode": wbPkgProMon, "CycleRemainCapacity": 750},
+						{"PackageCode": wbPkgActivity, "CycleRemainCapacity": 30},
+						{"PackageCode": wbPkgExtra, "CycleRemainCapacity": 120},
+					},
+				},
+			})
+		case "/v2/billing/meter/get-user-resource-paid-packages":
 			laterExp := time.Now().Add(48 * time.Hour).UnixMilli()
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
 				"data": map[string]any{
-					"Response": map[string]any{
-						"Data": map[string]any{
-							"Accounts": []map[string]any{
-								{
-									"ResourceId":                 "r_pro",
-									"PackageCode":                wbPkgProMon,
-									"PackageName":                "专业版月包",
-									"Status":                     0,
-									"CycleCapacitySizePrecise":   "1000",
-									"CycleCapacityRemainPrecise": "750",
-								},
-								{
-									"ResourceId":  "r_daily_slice",
-									"PackageCode": wbPkgActivity,
-									"PackageName": "签到活动包",
-									"Status":      0,
-									"CapacityType": 4,
-									"SlicePeriodUsageDetails": []map[string]any{
-										{"SlicePeriodCapacitySizePrecise": "50", "SlicePeriodCapacityRemainPrecise": "30"},
-									},
-									"DeductionEndTime": soonExp,
-								},
-								{
-									"ResourceId":                 "r_addon",
-									"PackageCode":                wbPkgExtra,
-									"PackageName":                "加量包",
-									"Status":                     0,
-									"CycleCapacitySizePrecise":   "200",
-									"CycleCapacityRemainPrecise": "120",
-									"DeductionEndTime":           laterExp,
-								},
+					"TotalCount": 2,
+					"Accounts": []map[string]any{
+						{
+							"ResourceId":                 "r_pro",
+							"PackageCode":                wbPkgProMon,
+							"PackageName":                "专业版月包",
+							"Status":                     0,
+							"CycleCapacitySizePrecise":   "1000",
+							"CycleCapacityRemainPrecise": "750",
+						},
+						{
+							"ResourceId":                 "r_addon",
+							"PackageCode":                wbPkgExtra,
+							"PackageName":                "加量包",
+							"Status":                     0,
+							"CycleCapacitySizePrecise":   "200",
+							"CycleCapacityRemainPrecise": "120",
+							"DeductionEndTime":           laterExp,
+						},
+					},
+				},
+			})
+		case "/v2/billing/meter/get-user-resource-free-packages":
+			soonExp := time.Now().Add(12 * time.Hour).UnixMilli()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"TotalCount": 1,
+					"Accounts": []map[string]any{
+						{
+							"ResourceId":   "r_daily_slice",
+							"PackageCode":  wbPkgActivity,
+							"PackageName":  "签到活动包",
+							"Status":       0,
+							"CapacityType": 4,
+							"SlicePeriodUsageDetails": []map[string]any{
+								{"SlicePeriodCapacitySizePrecise": "50", "SlicePeriodCapacityRemainPrecise": "30"},
 							},
+							"DeductionEndTime": soonExp,
 						},
 					},
 				},

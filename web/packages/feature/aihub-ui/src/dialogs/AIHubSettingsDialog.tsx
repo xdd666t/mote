@@ -22,6 +22,7 @@ const PathKeys: readonly { readonly key: string; readonly label: string }[] = [
   { key: "codex", label: "Codex" },
   { key: "antigravity", label: "Antigravity Desktop" },
   { key: "antigravity_ide", label: "Antigravity IDE" },
+  { key: "antigravity_cli", label: "Antigravity CLI (agy)" },
   { key: "workbuddy", label: "WorkBuddy" },
 ];
 
@@ -38,7 +39,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   onClearCheckinLogs,
 }) => {
   const [tab, setTab] = useState<"general" | "linkage" | "checkin">("general");
-  const [activeInterval, setActiveIntervalVal] = useState(settings.activeRefreshMinutes ?? 5);
+  const [activeInterval, setActiveIntervalVal] = useState(settings.activeRefreshMinutes ?? 0);
   const [interval, setIntervalVal] = useState(settings.autoRefreshMinutes);
   const [codexPlanFilter, setCodexPlanFilter] = useState<string[]>([...(settings.codexRefreshPlanFilter ?? [])]);
   const [restartOnSwitch, setRestartOnSwitch] = useState(settings.restartOnSwitch);
@@ -69,7 +70,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   useEffect(() => {
     if (!open) return;
     setTab("general");
-    setActiveIntervalVal(settings.activeRefreshMinutes ?? 5);
+    setActiveIntervalVal(settings.activeRefreshMinutes ?? 0);
     setIntervalVal(settings.autoRefreshMinutes);
     setCodexPlanFilter([...(settings.codexRefreshPlanFilter ?? [])]);
     setRestartOnSwitch(settings.restartOnSwitch);
@@ -147,7 +148,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>当前活跃账号自动刷新</div>
-                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>仅刷新三平台当前生效账号，推荐 ≥5m 降低风控风险</div>
+                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>默认关闭以降低风控（切回前台会自动安全刷一次）；如需定时可设 ≥15m</div>
                 </div>
                 <div
                   role="radiogroup"
@@ -157,9 +158,9 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
                 >
                   {[
                     { val: 0, label: "关闭" },
-                    { val: 5, label: "5m" },
-                    { val: 10, label: "10m" },
                     { val: 15, label: "15m" },
+                    { val: 30, label: "30m" },
+                    { val: 60, label: "60m" },
                   ].map((opt) => (
                     <button
                       key={opt.val}
@@ -192,9 +193,9 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
                 >
                   {[
                     { val: 0, label: "关闭" },
-                    { val: 15, label: "15m" },
                     { val: 30, label: "30m" },
                     { val: 60, label: "60m" },
+                    { val: 120, label: "120m" },
                   ].map((opt) => (
                     <button
                       key={opt.val}
@@ -325,8 +326,8 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
               </div>
               <div className="flex items-center justify-between gap-3 pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
                 <div>
-                  <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>仅使用官方 agy CLI 查额（严格防风控模式）</div>
-                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>默认已优先走本机官方 agy；开启后若未安装 agy 将绝不回退直连私有 HTTP 接口</div>
+                  <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>仅使用官方 agy CLI 查额（严格模式）</div>
+                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>默认采用保守混合策略：优先 agy CLI、后台永不回退 HTTP、遇 VALIDATION_REQUIRED 立即熔断；开启后连手动单刷也禁止回退 HTTP</div>
                 </div>
                 <MoteSwitch checked={agStrictCli} onChange={setAgStrictCli} ariaLabel="仅使用官方 agy CLI 查额" />
               </div>

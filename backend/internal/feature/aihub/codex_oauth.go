@@ -25,8 +25,9 @@ const (
 	codexDefaultClientVer   = "26.1.0"
 	codexWebReferer         = "https://chatgpt.com/"
 	codexWebUserAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
-	codexOAuthCallbackPort  = 1455
-	codexTokenSkewSeconds   = 300
+	codexOAuthCallbackPort         = 1455
+	codexOAuthFallbackCallbackPort = 1457
+	codexTokenSkewSeconds          = 300
 	codexDeviceVerifyURL    = "https://auth.openai.com/codex/device"
 	codexDeviceRedirectURI  = "https://auth.openai.com/deviceauth/callback"
 )
@@ -47,7 +48,7 @@ func (r *Runtime) codexDesktopUserAgent() string {
 	osLabel := runtime.GOOS
 	switch runtime.GOOS {
 	case "windows":
-		osLabel = "Windows"
+		osLabel = "Windows 11"
 	case "darwin":
 		osLabel = "Mac OS"
 	case "linux":
@@ -123,7 +124,16 @@ func (r *Runtime) startCodexBrowserOAuth(reauthAccountID string) (OAuthSessionVi
 	state := randomBase64URL(24)
 	verifier := randomBase64URL(32)
 	challenge := pkceChallenge(verifier)
-	redirectURI := fmt.Sprintf("http://localhost:%d/auth/callback", codexOAuthCallbackPort)
+	callbackPort := codexOAuthCallbackPort
+	listener, bindErr := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", callbackPort))
+	if bindErr != nil {
+		if alt, altErr := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", codexOAuthFallbackCallbackPort)); altErr == nil {
+			listener = alt
+			bindErr = nil
+			callbackPort = codexOAuthFallbackCallbackPort
+		}
+	}
+	redirectURI := fmt.Sprintf("http://localhost:%d/auth/callback", callbackPort)
 
 	q := url.Values{}
 	q.Set("response_type", "code")
@@ -139,10 +149,9 @@ func (r *Runtime) startCodexBrowserOAuth(reauthAccountID string) (OAuthSessionVi
 	authURL := strings.TrimRight(r.codexAuthBaseURL, "/") + "/oauth/authorize?" + q.Encode()
 
 	expiresAt := time.Now().Add(5 * time.Minute).UnixMilli()
-	listener, bindErr := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", codexOAuthCallbackPort))
 	hint := "完成浏览器授权后会自动回到 Mote；若未自动跳转，可复制浏览器地址栏回调链接粘贴至下方。"
 	if bindErr != nil {
-		hint = fmt.Sprintf("本地端口 %d 已被占用，完成登录后请直接复制浏览器地址栏的 http://localhost:%d/auth/callback?... 链接粘贴至下方，或改用设备码登录。", codexOAuthCallbackPort, codexOAuthCallbackPort)
+		hint = fmt.Sprintf("本地端口 %d/%d 均被占用，完成登录后请直接复制浏览器地址栏的 http://localhost:%d/auth/callback?... 链接粘贴至下方，或改用设备码登录。", codexOAuthCallbackPort, codexOAuthFallbackCallbackPort, callbackPort)
 	}
 
 	view := OAuthSessionView{
@@ -318,6 +327,10 @@ func (r *Runtime) pollCodexDeviceToken(ctx context.Context, loginID, deviceID, u
 		resp.Body.Close()
 
 		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusBadRequest {
+			if isExplicitCodexDeviceLimitMessage(body) {
+				r.finishOAuthSession(loginID, "failed", codexDeviceRestrictedMsg)
+				return
+			}
 			continue // 尚未在浏览器确认
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {

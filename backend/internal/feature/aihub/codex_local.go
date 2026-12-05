@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"mote/backend/internal/core/logging"
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/core/process"
 )
@@ -68,8 +69,13 @@ func (r *Runtime) detectCodexLocalCredential() (bool, string) {
 
 func (r *Runtime) readCodexLocalAuthRaw() ([]byte, error) {
 	home := r.codexHomeDir()
-	if isCodexDirectKeyringStore(home) {
+	mode := parseCodexCredStoreMode(home)
+	if mode == codexCredStoreKeyring || isCodexDirectKeyringStore(home) {
 		if raw, err := r.readCodexWindowsDirectAuth(home); err == nil && len(raw) > 0 {
+			return raw, nil
+		}
+		agePath := filepath.Join(home, "secrets", "codex_auth.age")
+		if raw, err := r.readCodexWindowsAgeAuth(home, agePath); err == nil && len(raw) > 0 {
 			return raw, nil
 		}
 	}
@@ -330,6 +336,10 @@ func (r *Runtime) upsertCodexFromOAuthTokensCAS(ctx context.Context, tokens code
 
 func (r *Runtime) switchCodexAccount(ctx context.Context, opts SwitchAccountOptions, restartClient bool) (SwitchAccountResult, error) {
 	accountID := opts.AccountID
+	platLock := r.lockForPlatformSwitch(PlatformCodex)
+	platLock.Lock()
+	defer platLock.Unlock()
+
 	lock := r.lockForAccount(PlatformCodex, accountID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -339,6 +349,14 @@ func (r *Runtime) switchCodexAccount(ctx context.Context, opts SwitchAccountOpti
 	if !ok {
 		return SwitchAccountResult{}, fmt.Errorf("未找到 Codex 账号: %s", accountID)
 	}
+	if err := validateCodexSwitchPreconditions(acc); err != nil {
+		return SwitchAccountResult{}, err
+	}
+	// 切号覆盖本地 auth.json 前，先回采当前正在生效的官方账号最新轮换 Token，避免 A→B→A 丢失 A 的 refresh_token。
+	r.syncActiveCodexAccountBeforeSwitch(ctx)
+	if latest, found := r.findCodexAccount(accountID); found {
+		acc = latest
+	}
 	label := nonEmptyOr(acc.DisplayName, acc.Email)
 	taskID := "sw_" + randomHex(4)
 	r.emitSwitchStage(taskID, 1, 4, label, "正在校验凭据与留存切前快照")
@@ -346,10 +364,14 @@ func (r *Runtime) switchCodexAccount(ctx context.Context, opts SwitchAccountOpti
 		access := r.openSecret(acc.AccessTokenSealed)
 		refresh := r.openSecret(acc.RefreshTokenSealed)
 		if isCodexJWTExpired(access) && refresh != "" {
-			if refreshed, _, err := r.refreshCodexToken(ctx, refresh, r.openSecret(acc.IDTokenSealed)); err == nil {
-				if updated, upErr := r.upsertCodexFromOAuthTokensCAS(ctx, refreshed, acc.AccountID, acc.ID, acc.TokenGeneration); upErr == nil {
-					acc = updated
-				}
+			refreshed, errCode, err := r.refreshCodexToken(ctx, refresh, r.openSecret(acc.IDTokenSealed))
+			if err != nil {
+				_, reauth, revoked, friendly := classifyCodexAuthError(errCode, err.Error())
+				r.recordCodexErrorWithRevoked(ctx, accountID, logging.RedactSecrets(friendly), reauth, revoked)
+				return SwitchAccountResult{}, fmt.Errorf("切号前刷新过期 Codex Token 失败（已中止切号，未关闭客户端）: %s", logging.RedactSecrets(friendly))
+			}
+			if updated, upErr := r.upsertCodexFromOAuthTokensCAS(ctx, refreshed, acc.AccountID, acc.ID, acc.TokenGeneration); upErr == nil {
+				acc = updated
 			}
 		}
 	}
@@ -391,25 +413,12 @@ func (r *Runtime) switchCodexAccount(ctx context.Context, opts SwitchAccountOpti
 		return SwitchAccountResult{}, err
 	}
 	merged := mergeCodexAuthJSON(authPath, nextPayload)
-	encoded, err := json.MarshalIndent(merged, "", "  ")
+	writtenTargets, err := r.writeCodexCredStoreForSwitch(home, authPath, agePath, merged)
 	if err != nil {
 		return SwitchAccountResult{}, err
 	}
-	if err = persistence.AtomicWriteFile(authPath, append(encoded, '\n'), 0o600); err != nil {
-		return SwitchAccountResult{}, fmt.Errorf("写入 Codex auth.json 失败: %w", err)
-	}
-	writtenTargets := []string{authPath}
 	if acc.AuthMode == "apikey" && (acc.APIBaseURL != "" || acc.APIModel != "") {
 		_ = patchCodexConfigTOML(cfgPath, acc.APIBaseURL, acc.APIModel)
-	}
-	if isCodexDirectKeyringStore(home) {
-		if wErr := r.writeCodexWindowsDirectAuth(home, merged); wErr == nil {
-			writtenTargets = append(writtenTargets, "CredManager:Codex Auth")
-		}
-	} else if _, statErr := os.Stat(agePath); statErr == nil {
-		if wErr := r.writeCodexWindowsAgeAuth(home, agePath, merged); wErr == nil {
-			writtenTargets = append(writtenTargets, agePath)
-		}
 	}
 
 	wslSynced := false

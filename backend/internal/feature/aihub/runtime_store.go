@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 )
@@ -88,20 +87,22 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 	r.mu.Lock()
 	if in.ActiveRefreshMinutes != nil {
 		m := *in.ActiveRefreshMinutes
-		if m < 0 {
+		if m <= 0 {
 			m = 0
-		}
-		if m > 60 {
+		} else if m < 15 {
+			m = 15
+		} else if m > 60 {
 			m = 60
 		}
 		r.state.Settings.ActiveRefreshMinutes = m
 	}
 	if in.AutoRefreshMinutes != nil {
 		m := *in.AutoRefreshMinutes
-		if m < 0 {
+		if m <= 0 {
 			m = 0
-		}
-		if m > 120 {
+		} else if m < 30 {
+			m = 30
+		} else if m > 120 {
 			m = 120
 		}
 		r.state.Settings.AutoRefreshMinutes = m
@@ -553,30 +554,6 @@ func makeIDSet(ids []string) map[string]struct{} {
 		}
 	}
 	return s
-}
-
-func normalizeTags(tags []string) []string {
-	if len(tags) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(tags))
-	out := make([]string, 0, len(tags))
-	for _, raw := range tags {
-		t := cleanTagName(raw)
-		if t == "" {
-			continue
-		}
-		k := strings.ToLower(t)
-		if _, dup := seen[k]; !dup {
-			seen[k] = struct{}{}
-			out = append(out, t)
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	sort.Strings(out)
-	return out
 }
 
 func maskSecret(secret string) string {

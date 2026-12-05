@@ -328,7 +328,7 @@ func buildWorkBuddyQuota(resDoc, dosageDoc, paymentDoc, profileMap map[string]an
 	}
 	// 优先遵循官方 resourceSummary.Packages 的 CycleRemainCapacity 汇总（与 cockpit-tools workbuddyCredits.ts 对齐）
 	if summary != nil {
-		if pkgs, ok := summary["Packages"].([]any); ok {
+		if pkgs, ok := summary["Packages"].([]any); ok && (len(pkgs) > 0 || len(q.Groups) == 0) {
 			q.HasTotalLeft = true
 			var sum float64
 			for _, rawPkg := range pkgs {

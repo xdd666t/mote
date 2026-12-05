@@ -37,10 +37,13 @@ func parseAGGoogleError(status int, body []byte, email string) *agGoogleAPIError
 		}
 	}
 	if out.Reason == "" {
+		lowerMsg := strings.ToLower(out.Message)
 		if strings.Contains(out.Message, "Verify your account") {
 			out.Reason = "VALIDATION_REQUIRED"
 		} else if strings.Contains(out.Message, "Subscription required") {
 			out.Reason = "SUBSCRIPTION_REQUIRED"
+		} else if strings.Contains(lowerMsg, "account_disabled") || strings.Contains(lowerMsg, "account has been disabled") {
+			out.Reason = "ACCOUNT_DISABLED"
 		}
 	}
 	return out
@@ -88,7 +91,10 @@ func isExplicitAGDenial(err *agGoogleAPIError) bool {
 	if err == nil {
 		return false
 	}
-	return err.Reason == "VALIDATION_REQUIRED" || err.Reason == "SUBSCRIPTION_REQUIRED" || strings.TrimSpace(err.ValidationURL) != ""
+	return err.Reason == "VALIDATION_REQUIRED" ||
+		err.Reason == "ACCOUNT_DISABLED" ||
+		err.Reason == "SUBSCRIPTION_REQUIRED" ||
+		strings.TrimSpace(err.ValidationURL) != ""
 }
 
 func isAGValidationDenial(err *agGoogleAPIError) bool {
@@ -107,7 +113,7 @@ func hasPriorAGDenialState(a *storedAntigravityAccount) bool {
 	if a.RequiresReauth || strings.TrimSpace(a.ValidationURL) != "" || (a.Quota != nil && a.Quota.IsForbidden) {
 		return true
 	}
-	return a.ErrorReason == "VALIDATION_REQUIRED" || a.ErrorReason == "SUBSCRIPTION_REQUIRED"
+	return a.ErrorReason == "VALIDATION_REQUIRED" || a.ErrorReason == "ACCOUNT_DISABLED" || a.ErrorReason == "SUBSCRIPTION_REQUIRED"
 }
 
 // preservePreviousAGQuota 对齐 cockpit-tools preserve_failed_quota_summary：

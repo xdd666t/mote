@@ -141,4 +141,29 @@ func (r *Runtime) registerAdvancedRPC(reg contract.RPCRegistrar, deps RPCHostDep
 		}
 		return map[string]any{"ok": true}, nil
 	})
+	bind("aihub.agyCliStatus", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Force bool `json:"force"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.GetAgyCLIInstallStatus(ctx, p.Force), nil
+	})
+	bind("aihub.installAgyCli", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return r.StartAgyCLIInstall()
+	})
+	bind("aihub.cancelAgyCliInstall", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		return r.CancelAgyCLIInstall(ctx), nil
+	})
+	bind("aihub.refreshActiveOnForeground", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Scope string `json:"scope"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		snap, refreshed := r.RefreshActiveOnForeground(ctx, p.Scope)
+		return map[string]any{"snapshot": snap, "refreshed": refreshed}, nil
+	})
 }

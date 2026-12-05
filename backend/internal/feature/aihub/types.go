@@ -150,6 +150,7 @@ type CodexAccountRecord struct {
 	QuotaError              string      `json:"quotaError,omitempty"`
 	RequiresReauth          bool        `json:"requiresReauth"`
 	ReauthReason            string      `json:"reauthReason,omitempty"`
+	TokenRevoked            bool        `json:"tokenRevoked,omitempty"`
 	Disabled                bool        `json:"disabled"`
 	DisabledReason          string      `json:"disabledReason,omitempty"`
 	DeviceRestricted        bool        `json:"deviceRestricted,omitempty"`
@@ -219,6 +220,7 @@ type AntigravityAccountRecord struct {
 	HasRefreshToken bool              `json:"hasRefreshToken"`
 	HasAccessToken  bool              `json:"hasAccessToken"`
 	TokenExpirySec  int64             `json:"tokenExpirySec,omitempty"`
+	ScopeWarning    string            `json:"scopeWarning,omitempty"`
 	Quota           *AntigravityQuota `json:"quota,omitempty"`
 	QuotaError      string            `json:"quotaError,omitempty"`
 	QuotaErrorCode  int               `json:"quotaErrorCode,omitempty"`

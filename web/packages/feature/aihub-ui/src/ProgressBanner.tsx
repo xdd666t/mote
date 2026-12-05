@@ -8,13 +8,14 @@ const KindLabel: Record<AIHubProgressEvent["kind"], string> = {
   refresh_all: "批量配额刷新",
   batch_checkin: "WorkBuddy 批量签到",
   switch_account: "安全切号与客户端重启",
+  install_agy_cli: "安装官方 agy CLI",
 };
 
 export const ProgressBanner: React.FC<{
   readonly progress: AIHubProgressEvent | null;
   readonly onDismiss: () => void;
 }> = ({ progress, onDismiss }) => {
-  if (!progress) return null;
+  if (!progress || progress.kind === "install_agy_cli") return null;
   const pct = progress.total > 0 ? Math.min(100, Math.round((progress.completed / progress.total) * 100)) : 0;
   const done = progress.status === "completed" || progress.status === "failed";
 
@@ -23,7 +24,7 @@ export const ProgressBanner: React.FC<{
       data-testid="aihub-progress-banner"
       role="status"
       aria-live="polite"
-      className="mote-animate-panel fixed bottom-4 right-4 z-40 flex w-[296px] max-w-[calc(100vw-32px)] flex-col gap-1.5 rounded-[12px] px-3 py-2.5 backdrop-blur-md"
+      className="mote-animate-panel pointer-events-auto flex w-[296px] max-w-[calc(100vw-32px)] flex-col gap-1.5 rounded-[12px] px-3 py-2.5 backdrop-blur-md"
       style={{
         backgroundColor: "var(--mote-surface)",
         border: "1px solid var(--mote-border-strong)",

@@ -32,11 +32,13 @@ import { SwitchHistoryDialog } from "./dialogs/SwitchHistoryDialog";
 import { TagManagerDialog } from "./dialogs/TagManagerDialog";
 import { AutomationPanel } from "./panels/AutomationPanel";
 import { InstancesPanel } from "./panels/InstancesPanel";
+import { AntigravityCliFloatingCard } from "./AntigravityCliFloatingCard";
 import { PlatformMetaMap, maskIdentity } from "./platformMeta";
 import { ProgressBanner } from "./ProgressBanner";
+import { useForegroundActiveRefresh } from "./useForegroundActiveRefresh";
 
 const DefaultSettings: AIHubSettings = {
-  activeRefreshMinutes: 5,
+  activeRefreshMinutes: 0,
   autoRefreshMinutes: 30,
   restartOnSwitch: true,
   privacyMode: false,
@@ -58,13 +60,13 @@ export const AIHubPage: React.FC = () => {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      const now = Date.now();
-      setNowMs(now);
-      vm.checkResetExpiredAccounts(now);
-    }, 30_000);
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
     return () => clearInterval(timer);
-  }, [vm]);
+  }, []);
+
+  useForegroundActiveRefresh(() => {
+    void vm.refreshActiveOnForeground(state.activePlatform);
+  });
 
   const snap = state.snapshot;
   const settings = snap?.settings ?? DefaultSettings;
@@ -605,7 +607,22 @@ export const AIHubPage: React.FC = () => {
         )}
       </div>
 
-      <ProgressBanner progress={state.progress} onDismiss={() => vm.state.setProgress(null)} />
+      <div className="pointer-events-none fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2">
+        <ProgressBanner progress={state.progress} onDismiss={() => vm.state.setProgress(null)} />
+        <AntigravityCliFloatingCard
+          visible={state.activePlatform === "antigravity"}
+          onPickManualPath={() => vm.pickClientExecutable("Antigravity CLI (agy)")}
+          onSaveManualPath={async (exePath) => {
+            await vm.updateSettings({
+              customClientPaths: { ...(settings.customClientPaths ?? {}), antigravity_cli: exePath },
+            });
+          }}
+          onCopyText={(text, lbl) => vm.copyText(text, lbl)}
+          onRefreshAfterInstall={async () => {
+            await (activeIds.antigravity ? vm.refreshAccount("antigravity", activeIds.antigravity, true) : vm.refreshAll("antigravity", false));
+          }}
+        />
+      </div>
 
       {/* 弹窗矩阵（全部独立定高 MoteDialogFrame） */}
       <AccountLaunchDialog
@@ -622,12 +639,7 @@ export const AIHubPage: React.FC = () => {
         onPickClientExe={(lbl) => vm.pickClientExecutable(lbl)}
         onPickDirectory={(t) => vm.transfer.pickDirectory(t)}
         onSaveCustomPath={(key, exePath) =>
-          vm.updateSettings({
-            customClientPaths: {
-              ...(settings.customClientPaths ?? {}),
-              [key]: exePath,
-            },
-          })
+          vm.updateSettings({ customClientPaths: { ...(settings.customClientPaths ?? {}), [key]: exePath } })
         }
         onCopyText={(t, lbl) => void vm.copyText(t, lbl)}
       />

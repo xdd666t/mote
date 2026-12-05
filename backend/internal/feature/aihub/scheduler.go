@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	maxConcurrentRefresh     = 3
+	maxConcurrentRefresh     = 2
 	maxConcurrentAutoRefresh = 1
 )
 
@@ -103,7 +103,9 @@ func (r *Runtime) refreshActiveAccountsOnly(ctx context.Context) {
 		if acc, ok := r.findCodexAccount(cid); ok && !shouldSkipCodexBackgroundRefresh(acc) {
 			if allowed, _ := r.riskGuard.canAutoRefreshAccount(PlatformCodex, cid, now); allowed {
 				r.riskGuard.markAutoRefreshAttempt(PlatformCodex, cid, now)
-				if err := r.refreshCodexAccountWithMode(ctx, cid, false); err == nil {
+				if err := r.refreshFlight.Do(ctx, PlatformCodex+":"+cid, func() error {
+					return r.refreshCodexAccountWithMode(ctx, cid, false)
+				}); err == nil {
 					changed = true
 					r.evaluateAutoGuard(ctx, PlatformCodex)
 				}
@@ -114,7 +116,9 @@ func (r *Runtime) refreshActiveAccountsOnly(ctx context.Context) {
 		if acc, ok := r.findAntigravityAccount(aid); ok && !shouldSkipAntigravityBackgroundRefresh(acc) {
 			if allowed, _ := r.riskGuard.canAutoRefreshAccount(PlatformAntigravity, aid, now); allowed {
 				r.riskGuard.markAutoRefreshAttempt(PlatformAntigravity, aid, now)
-				if err := r.refreshAntigravityAccount(ctx, aid, false); err == nil {
+				if err := r.refreshFlight.Do(ctx, PlatformAntigravity+":"+aid, func() error {
+					return r.refreshAntigravityAccountWithMode(ctx, aid, false, false)
+				}); err == nil {
 					changed = true
 					r.evaluateAutoGuard(ctx, PlatformAntigravity)
 				}
@@ -125,7 +129,9 @@ func (r *Runtime) refreshActiveAccountsOnly(ctx context.Context) {
 		if acc, ok := r.findWorkBuddyAccount(wid); ok && !shouldSkipWorkBuddyBackgroundRefresh(acc) {
 			if allowed, _ := r.riskGuard.canAutoRefreshAccount(PlatformWorkBuddy, wid, now); allowed {
 				r.riskGuard.markAutoRefreshAttempt(PlatformWorkBuddy, wid, now)
-				if err := r.refreshWorkBuddyAccount(ctx, wid); err == nil {
+				if err := r.refreshFlight.Do(ctx, PlatformWorkBuddy+":"+wid, func() error {
+					return r.refreshWorkBuddyAccount(ctx, wid)
+				}); err == nil {
 					changed = true
 					r.evaluateAutoGuard(ctx, PlatformWorkBuddy)
 				}
@@ -192,11 +198,17 @@ func (r *Runtime) refreshAllBackground(ctx context.Context) {
 		r.riskGuard.markAutoRefreshAttempt(tk.platform, tk.id, now)
 		switch tk.platform {
 		case PlatformCodex:
-			_ = r.refreshCodexAccountWithMode(ctx, tk.id, false)
+			_ = r.refreshFlight.Do(ctx, PlatformCodex+":"+tk.id, func() error {
+				return r.refreshCodexAccountWithMode(ctx, tk.id, false)
+			})
 		case PlatformAntigravity:
-			_ = r.refreshAntigravityAccount(ctx, tk.id, false)
+			_ = r.refreshFlight.Do(ctx, PlatformAntigravity+":"+tk.id, func() error {
+				return r.refreshAntigravityAccountWithMode(ctx, tk.id, false, false)
+			})
 		case PlatformWorkBuddy:
-			_ = r.refreshWorkBuddyAccount(ctx, tk.id)
+			_ = r.refreshFlight.Do(ctx, PlatformWorkBuddy+":"+tk.id, func() error {
+				return r.refreshWorkBuddyAccount(ctx, tk.id)
+			})
 		}
 	}
 	if dispatched > 0 {
@@ -234,17 +246,23 @@ func (r *Runtime) emitSwitchDone(taskID, label, warn string) {
 	})
 }
 
-// RefreshAccount 刷新单个指定平台的账号配额。
+// RefreshAccount 刷新单个指定平台的账号配额（同账号并发单飞去重）。
 func (r *Runtime) RefreshAccount(ctx context.Context, platformID, accountID string, force bool) (HubSnapshot, error) {
 	plat := strings.ToLower(strings.TrimSpace(platformID))
 	var err error
 	switch plat {
 	case PlatformCodex:
-		err = r.refreshCodexAccount(ctx, accountID)
+		err = r.refreshFlight.Do(ctx, plat+":"+accountID, func() error {
+			return r.refreshCodexAccount(ctx, accountID)
+		})
 	case PlatformAntigravity:
-		err = r.refreshAntigravityAccount(ctx, accountID, force)
+		err = r.refreshFlight.Do(ctx, plat+":"+accountID, func() error {
+			return r.refreshAntigravityAccountWithMode(ctx, accountID, force, true)
+		})
 	case PlatformWorkBuddy:
-		err = r.refreshWorkBuddyAccount(ctx, accountID)
+		err = r.refreshFlight.Do(ctx, plat+":"+accountID, func() error {
+			return r.refreshWorkBuddyAccount(ctx, accountID)
+		})
 	default:
 		return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
 	}
@@ -389,11 +407,17 @@ func (r *Runtime) runRefreshTargetsSync(ctx context.Context, kind, taskID string
 			var err error
 			switch tk.platform {
 			case PlatformCodex:
-				err = r.refreshCodexAccountWithMode(ctx, tk.id, force)
+				err = r.refreshFlight.Do(ctx, tk.platform+":"+tk.id, func() error {
+					return r.refreshCodexAccountWithMode(ctx, tk.id, force)
+				})
 			case PlatformAntigravity:
-				err = r.refreshAntigravityAccount(ctx, tk.id, force)
+				err = r.refreshFlight.Do(ctx, tk.platform+":"+tk.id, func() error {
+					return r.refreshAntigravityAccountWithMode(ctx, tk.id, force, kind != "import_refresh")
+				})
 			case PlatformWorkBuddy:
-				err = r.refreshWorkBuddyAccount(ctx, tk.id)
+				err = r.refreshFlight.Do(ctx, tk.platform+":"+tk.id, func() error {
+					return r.refreshWorkBuddyAccount(ctx, tk.id)
+				})
 			}
 			if err != nil {
 				failed.Add(1)

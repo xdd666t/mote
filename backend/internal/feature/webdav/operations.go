@@ -25,7 +25,7 @@ func (r *Runtime) TestConnection(ctx context.Context, override *ConfigInput) (Te
 	if err != nil {
 		return TestConnectionResult{}, err
 	}
-	baseURL, remoteDir, targetDirURL, err := resolveTargetURLs(cfg.URL, cfg.RemoteDir, r.allowPriv)
+	baseURL, remoteDir, targetDirURL, err := resolveTargetURLs(cfg.URL, cfg.RemoteDir)
 	if err != nil {
 		return TestConnectionResult{}, err
 	}
@@ -59,7 +59,7 @@ func (r *Runtime) TestConnection(ctx context.Context, override *ConfigInput) (Te
 }
 
 func (r *Runtime) listBackupsInternal(ctx context.Context, cfg persistedConfig, pass string) ([]RemoteBackupItem, string, string, error) {
-	baseURL, remoteDir, targetDirURL, err := resolveTargetURLs(cfg.URL, cfg.RemoteDir, r.allowPriv)
+	baseURL, remoteDir, targetDirURL, err := resolveTargetURLs(cfg.URL, cfg.RemoteDir)
 	if err != nil {
 		return nil, "", "", err
 	}
@@ -166,7 +166,7 @@ func (r *Runtime) uploadInternal(ctx context.Context, force bool, now time.Time)
 		return UploadResult{}, err
 	}
 
-	baseURL, remoteDir, _, err := resolveTargetURLs(cfg.URL, cfg.RemoteDir, r.allowPriv)
+	baseURL, remoteDir, _, err := resolveTargetURLs(cfg.URL, cfg.RemoteDir)
 	if err != nil {
 		r.recordSyncError(ctx, err)
 		return UploadResult{}, err
@@ -247,7 +247,7 @@ func (r *Runtime) cleanupExpiredRemoteBackups(ctx context.Context, cfg persisted
 	if err != nil {
 		return nil
 	}
-	_, _, targetDirURL, err := resolveTargetURLs(cfg.URL, cfg.RemoteDir, r.allowPriv)
+	_, _, targetDirURL, err := resolveTargetURLs(cfg.URL, cfg.RemoteDir)
 	if err != nil {
 		return nil
 	}
@@ -278,7 +278,7 @@ func (r *Runtime) downloadBackupBytes(ctx context.Context, cfg persistedConfig, 
 	if !IsBackupFileName(fileName) {
 		return nil, fmt.Errorf("非法的备份文件名，拒绝下载: %s", fileName)
 	}
-	_, _, targetDirURL, err := resolveTargetURLs(cfg.URL, cfg.RemoteDir, r.allowPriv)
+	_, _, targetDirURL, err := resolveTargetURLs(cfg.URL, cfg.RemoteDir)
 	if err != nil {
 		return nil, err
 	}
@@ -428,7 +428,7 @@ func (r *Runtime) DeleteBackup(ctx context.Context, fileName string) error {
 	if err != nil {
 		return err
 	}
-	_, _, targetDirURL, err := resolveTargetURLs(cfg.URL, cfg.RemoteDir, r.allowPriv)
+	_, _, targetDirURL, err := resolveTargetURLs(cfg.URL, cfg.RemoteDir)
 	if err != nil {
 		return err
 	}

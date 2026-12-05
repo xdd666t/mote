@@ -60,16 +60,14 @@ func (r *Runtime) StartInstance(ctx context.Context, instanceID string) (HubSnap
 		}
 
 	case PlatformAntigravity:
-		// 严格隔离：仅将绑定账号凭据写入实例专属 GEMINI_HOME，绝不覆写全局 Windows 凭据管理器，防止污染主实例登录态。
+		// 严格隔离：先校验目录不与默认目录重叠，再仅写入实例专属 GEMINI_HOME，绝不覆写全局 Windows 凭据管理器。
+		if err := r.validateAntigravityInstanceDir(inst.ProfileDir); err != nil {
+			return r.Snapshot(), ManagedInstance{}, err
+		}
 		if err := r.prepareAntigravityInstanceDir(ctx, inst); err != nil {
 			return r.Snapshot(), ManagedInstance{}, err
 		}
-		agEnv := []string{
-			"HOME=" + inst.ProfileDir,
-			"USERPROFILE=" + inst.ProfileDir,
-			"GEMINI_HOME=" + filepath.Join(inst.ProfileDir, ".gemini"),
-			agCLIForceProfileEnv + "=1",
-		}
+		agEnv := agDesktopIsolatedEnv(inst.ProfileDir)
 		if inst.LaunchMode == "cli" {
 			cliCmd := "agy"
 			if bin := r.detectAgyCLIBinary(); bin != "" {
@@ -80,6 +78,9 @@ func (r *Runtime) StartInstance(ctx context.Context, instanceID string) (HubSnap
 			exe := r.resolveClientExecutable(PlatformAntigravity, customPaths)
 			if exe == "" {
 				return r.Snapshot(), ManagedInstance{}, errors.New("未定位到 Antigravity 可执行文件，请在设置中指定路径")
+			}
+			if err := r.verifyAntigravityDesktopIsolationSupport(exe); err != nil {
+				return r.Snapshot(), ManagedInstance{}, err
 			}
 			args := append([]string{"--user-data-dir=" + inst.ProfileDir}, extraArgs...)
 			pid, launchErr = r.launcher().LaunchDetachedWithEnv(exe, args, agEnv, inst.WorkDir)

@@ -85,13 +85,27 @@ func (r *Runtime) refreshCodexAccountWithMode(ctx context.Context, accountID str
 		} else {
 			refreshed, errCode, err := r.refreshCodexToken(ctx, refresh, idTok)
 			if err != nil {
-				if isCodexReauthError(errCode, err.Error()) {
-					r.recordCodexError(ctx, accountID, logging.RedactSecrets(err.Error()), true)
-					return err
+				class, reauth, revoked, friendly := classifyCodexAuthError(errCode, err.Error())
+				if class == codexAuthErrReused {
+					// 若官方客户端刚完成轮换，尝试一次权威本地回采自愈
+					if synced, changed := r.syncCodexAccountFromLocalAuthority(ctx, acc); changed {
+						acc = synced
+						gen = synced.TokenGeneration
+						access = strings.TrimSpace(r.openSecret(synced.AccessTokenSealed))
+						refresh = strings.TrimSpace(r.openSecret(synced.RefreshTokenSealed))
+						idTok = strings.TrimSpace(r.openSecret(synced.IDTokenSealed))
+						err = nil
+					}
 				}
-				if access == "" {
-					r.recordCodexError(ctx, accountID, logging.RedactSecrets(err.Error()), false)
-					return err
+				if err != nil {
+					if reauth {
+						r.recordCodexErrorWithRevoked(ctx, accountID, logging.RedactSecrets(friendly), true, revoked)
+						return err
+					}
+					if access == "" {
+						r.recordCodexErrorWithRevoked(ctx, accountID, logging.RedactSecrets(friendly), false, false)
+						return err
+					}
 				}
 			} else {
 				if updated, upErr := r.upsertCodexFromOAuthTokensCAS(ctx, refreshed, acc.AccountID, acc.ID, gen); upErr == nil {
@@ -124,18 +138,29 @@ func (r *Runtime) refreshCodexAccountWithMode(ctx context.Context, accountID str
 		if err != nil && statusCode == http.StatusUnauthorized && !officialUsingAccount {
 			refreshed, errCode, refErr := r.refreshCodexToken(ctx, refresh, idTok)
 			if refErr != nil {
-				reauth := isCodexReauthError(errCode, refErr.Error())
-				r.recordCodexError(ctx, accountID, logging.RedactSecrets(refErr.Error()), reauth)
-				return refErr
-			}
-			if updated, upErr := r.upsertCodexFromOAuthTokensCAS(ctx, refreshed, acc.AccountID, acc.ID, gen); upErr == nil {
-				acc = updated
-				access = strings.TrimSpace(r.openSecret(updated.AccessTokenSealed))
+				class, reauth, revoked, friendly := classifyCodexAuthError(errCode, refErr.Error())
+				if class == codexAuthErrReused {
+					if synced, changed := r.syncCodexAccountFromLocalAuthority(ctx, acc); changed {
+						acc = synced
+						access = strings.TrimSpace(r.openSecret(synced.AccessTokenSealed))
+						quota, planType, statusCode, retryAfter, err = r.fetchCodexUsage(ctx, acc, access, accountHeader)
+						refErr = nil
+					}
+				}
+				if refErr != nil {
+					r.recordCodexErrorWithRevoked(ctx, accountID, logging.RedactSecrets(friendly), reauth, revoked)
+					return refErr
+				}
 			} else {
-				access = refreshed.AccessToken
+				if updated, upErr := r.upsertCodexFromOAuthTokensCAS(ctx, refreshed, acc.AccountID, acc.ID, gen); upErr == nil {
+					acc = updated
+					access = strings.TrimSpace(r.openSecret(updated.AccessTokenSealed))
+				} else {
+					access = refreshed.AccessToken
+				}
+				accountHeader = nonEmptyOr(acc.AccountID, extractCodexIdentity(refreshed.IDToken, access).AccountID)
+				quota, planType, statusCode, retryAfter, err = r.fetchCodexUsage(ctx, acc, access, accountHeader)
 			}
-			accountHeader = nonEmptyOr(acc.AccountID, extractCodexIdentity(refreshed.IDToken, access).AccountID)
-			quota, planType, statusCode, retryAfter, err = r.fetchCodexUsage(ctx, acc, access, accountHeader)
 		} else if err != nil && statusCode == http.StatusUnauthorized && officialUsingAccount {
 			// 官方客户端正在持有该账号的轮换 refresh_token，延后等待客户端自行续期，不标错不抢刷。
 			return nil
@@ -150,8 +175,12 @@ func (r *Runtime) refreshCodexAccountWithMode(ctx context.Context, accountID str
 		if statusCode == http.StatusTooManyRequests {
 			r.riskGuard.recordRateLimitOrRisk(PlatformCodex, accountID, retryAfter, "codex_429", true)
 		}
-		reauth := statusCode == http.StatusUnauthorized
-		r.recordCodexError(ctx, accountID, logging.RedactSecrets(err.Error()), reauth)
+		_, reauth, revoked, friendly := classifyCodexAuthError("", err.Error())
+		// 仅在服务端明确返回撤销/重用错误码时才锁死 RequiresReauth，避免代理/网关瞬态 401 误伤健康账号。
+		if statusCode == http.StatusUnauthorized && !reauth && refresh == "" {
+			reauth = true
+		}
+		r.recordCodexErrorWithRevoked(ctx, accountID, logging.RedactSecrets(friendly), reauth, revoked)
 		return err
 	}
 
@@ -161,6 +190,15 @@ func (r *Runtime) refreshCodexAccountWithMode(ctx context.Context, accountID str
 	shouldCheckMeta := acc.PlanType == "" || acc.SubscriptionActiveUntil == "" || isManual || (now-acc.LastAccountCheckAt >= codexAccountCheckCacheTTL.Milliseconds())
 	if shouldCheckMeta {
 		checkMeta = r.fetchCodexAccountCheck(ctx, access, accountHeader)
+		if checkMeta.PlanType == "" || checkMeta.SubscriptionActiveUntil == "" {
+			subMeta := r.fetchCodexSubscriptionFallback(ctx, access, accountHeader)
+			if checkMeta.PlanType == "" {
+				checkMeta.PlanType = subMeta.PlanType
+			}
+			if checkMeta.SubscriptionActiveUntil == "" {
+				checkMeta.SubscriptionActiveUntil = subMeta.SubscriptionActiveUntil
+			}
+		}
 	}
 
 	r.riskGuard.clearAccountBackoff(PlatformCodex, accountID)
@@ -187,6 +225,7 @@ func (r *Runtime) refreshCodexAccountWithMode(ctx context.Context, accountID str
 			a.QuotaError = ""
 			a.RequiresReauth = false
 			a.ReauthReason = ""
+			a.TokenRevoked = false
 			a.Disabled = false
 			a.DisabledReason = ""
 			a.DeviceRestricted = false
@@ -198,73 +237,6 @@ func (r *Runtime) refreshCodexAccountWithMode(ctx context.Context, accountID str
 	_ = r.saveStateLocked(ctx)
 	r.mu.Unlock()
 	return nil
-}
-
-// syncCodexAccountFromLocalAuthority 读取本机官方 Codex auth.json，若属于同一账号且 access_token 更新鲜则同步回库。
-func (r *Runtime) syncCodexAccountFromLocalAuthority(ctx context.Context, acc storedCodexAccount) (storedCodexAccount, bool) {
-	raw, err := r.readCodexLocalAuthRaw()
-	if err != nil {
-		return acc, false
-	}
-	var af codexAuthFile
-	if json.Unmarshal(raw, &af) != nil || af.Tokens == nil {
-		return acc, false
-	}
-	localAccTok := strings.TrimSpace(af.Tokens.AccessToken)
-	localIDTok := strings.TrimSpace(af.Tokens.IDToken)
-	localRefTok := strings.TrimSpace(af.Tokens.RefreshToken)
-	if localAccTok == "" {
-		return acc, false
-	}
-	ident := extractCodexIdentity(localIDTok, localAccTok)
-	localAccountID := nonEmptyOr(strings.TrimSpace(af.Tokens.AccountID), ident.AccountID)
-	matched := false
-	if acc.AccountID != "" && localAccountID != "" && strings.EqualFold(acc.AccountID, localAccountID) {
-		matched = true
-	} else if acc.Email != "" && ident.Email != "" && strings.EqualFold(acc.Email, ident.Email) {
-		matched = true
-	}
-	if !matched {
-		return acc, false
-	}
-	curAccTok := strings.TrimSpace(r.openSecret(acc.AccessTokenSealed))
-	curRefTok := strings.TrimSpace(r.openSecret(acc.RefreshTokenSealed))
-	if localAccTok == curAccTok && (localRefTok == "" || localRefTok == curRefTok) {
-		return acc, false
-	}
-	// 仅当本机 access_token 未过期，或库内 token 已过期时才回读覆盖
-	if isCodexJWTExpired(localAccTok) && !isCodexJWTExpired(curAccTok) {
-		return acc, false
-	}
-	updated, upErr := r.upsertCodexFromOAuthTokensCAS(ctx, codexTokenBundle{
-		IDToken:      nonEmptyOr(localIDTok, r.openSecret(acc.IDTokenSealed)),
-		AccessToken:  localAccTok,
-		RefreshToken: nonEmptyOr(localRefTok, curRefTok),
-	}, localAccountID, acc.ID, acc.TokenGeneration)
-	if upErr != nil {
-		return acc, false
-	}
-	return updated, true
-}
-
-func (r *Runtime) isCodexAccountUsedByRunningClient(acc storedCodexAccount) bool {
-	if !r.launcher().IsAnyImageRunning([]string{"Codex.exe", "ChatGPT.exe"}) {
-		return false
-	}
-	raw, err := r.readCodexLocalAuthRaw()
-	if err != nil {
-		return false
-	}
-	var af codexAuthFile
-	if json.Unmarshal(raw, &af) != nil || af.Tokens == nil {
-		return false
-	}
-	ident := extractCodexIdentity(af.Tokens.IDToken, af.Tokens.AccessToken)
-	localAccountID := nonEmptyOr(strings.TrimSpace(af.Tokens.AccountID), ident.AccountID)
-	if acc.AccountID != "" && localAccountID != "" && strings.EqualFold(acc.AccountID, localAccountID) {
-		return true
-	}
-	return acc.Email != "" && ident.Email != "" && strings.EqualFold(acc.Email, ident.Email)
 }
 
 func (r *Runtime) fetchCodexUsage(ctx context.Context, acc storedCodexAccount, accessToken, chatgptAccountID string) (*CodexQuota, string, int, time.Duration, error) {
@@ -501,6 +473,10 @@ func isCodexReauthError(errCode, msg string) bool {
 }
 
 func (r *Runtime) recordCodexError(ctx context.Context, accountID, errMsg string, requiresReauth bool) {
+	r.recordCodexErrorWithRevoked(ctx, accountID, errMsg, requiresReauth, false)
+}
+
+func (r *Runtime) recordCodexErrorWithRevoked(ctx context.Context, accountID, errMsg string, requiresReauth, tokenRevoked bool) {
 	r.mu.Lock()
 	for i := range r.state.CodexAccounts {
 		if r.state.CodexAccounts[i].ID == accountID {
@@ -508,6 +484,9 @@ func (r *Runtime) recordCodexError(ctx context.Context, accountID, errMsg string
 			if requiresReauth {
 				r.state.CodexAccounts[i].RequiresReauth = true
 				r.state.CodexAccounts[i].ReauthReason = errMsg
+			}
+			if tokenRevoked {
+				r.state.CodexAccounts[i].TokenRevoked = true
 			}
 			break
 		}

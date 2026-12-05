@@ -18,6 +18,7 @@ import (
 const (
 	wbAPIPrefix       = "/v2/plugin"
 	wbPlatformParam   = "workbuddy"
+	wbDefaultDomain   = "copilot.tencent.com"
 	wbChromeUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 	wbOAuthTimeout    = 10 * time.Minute
 	wbOAuthPollEvery  = 1500 * time.Millisecond
@@ -278,8 +279,53 @@ func (r *Runtime) fetchWorkBuddyAccountsByToken(ctx context.Context, accessToken
 	return parseWBProfileMap(picked), nil
 }
 
+func (r *Runtime) fetchWorkBuddyProfileStrict(ctx context.Context, acc storedWorkBuddyAccount, accessToken, domain string) (wbUpsertInput, error) {
+	uid := strings.TrimSpace(acc.UID)
+	if uid == "" {
+		return wbUpsertInput{}, errors.New("缺少 UID，无法严格匹配资料")
+	}
+	entID := strings.TrimSpace(acc.EnterpriseID)
+	req, err := r.newWorkBuddyRequest(ctx, http.MethodGet, wbAPIPrefix+"/accounts", nil, accessToken, "", "", domain, false)
+	if err != nil {
+		return wbUpsertInput{}, err
+	}
+	resp, err := r.httpClient.Do(req)
+	if err != nil {
+		return wbUpsertInput{}, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return wbUpsertInput{}, fmt.Errorf("请求账号资料失败 (HTTP %d)", resp.StatusCode)
+	}
+	var doc map[string]any
+	if err = json.Unmarshal(raw, &doc); err != nil {
+		return wbUpsertInput{}, err
+	}
+	if code, ok := jsonInt64Field(doc, "code"); ok && code != 0 && code != 200 {
+		return wbUpsertInput{}, fmt.Errorf("请求账号资料失败 (code=%d)", code)
+	}
+	data, _ := doc["data"].(map[string]any)
+	arr, _ := data["accounts"].([]any)
+	for _, it := range arr {
+		m, ok := it.(map[string]any)
+		if !ok {
+			continue
+		}
+		if strings.TrimSpace(firstString(m, "uid", "id")) == uid &&
+			strings.TrimSpace(firstString(m, "enterpriseId", "enterprise_id")) == entID {
+			return parseWBProfileMap(m), nil
+		}
+	}
+	return wbUpsertInput{}, errors.New("账号资料响应中未找到匹配的 UID 和企业身份")
+}
+
 func (r *Runtime) refreshWorkBuddyToken(ctx context.Context, accessToken, refreshToken, domain string) (map[string]any, error) {
-	req, err := r.newWorkBuddyRequest(ctx, http.MethodPost, wbAPIPrefix+"/auth/token/refresh", map[string]any{}, accessToken, "", "", domain, false)
+	effectiveDomain := strings.TrimSpace(domain)
+	if effectiveDomain == "" {
+		effectiveDomain = wbDefaultDomain
+	}
+	req, err := r.newWorkBuddyRequest(ctx, http.MethodPost, wbAPIPrefix+"/auth/token/refresh", map[string]any{}, accessToken, "", "", effectiveDomain, false)
 	if err != nil {
 		return nil, err
 	}

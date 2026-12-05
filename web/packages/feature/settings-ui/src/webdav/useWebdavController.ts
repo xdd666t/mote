@@ -176,8 +176,16 @@ export function useWebdavController(options: UseWebdavControllerOptions = {}) {
 
   const handleUploadNow = async (force = false) => {
     if (busy) return;
+    if (!snapshot.config.hasSyncPassphrase && !syncPassDraft.trim()) {
+      showMoteToast("请先设置「同步加密主密码」后再执行云端上传（Mote 严禁明文凭据上云）");
+      return;
+    }
     try {
-      await persistConfig({ enabled: true });
+      const saved = await persistConfig({ enabled: true });
+      if (!saved.config.hasSyncPassphrase) {
+        showMoteToast("请先设置「同步加密主密码」后再执行云端上传（Mote 严禁明文凭据上云）");
+        return;
+      }
       const res = (await env.backend.call("webdav.uploadNow", { force })) as unknown as WebdavUploadResult;
       await loadSnapshot();
       showMoteToast(res.message);

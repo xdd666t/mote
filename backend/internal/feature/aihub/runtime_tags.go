@@ -16,6 +16,30 @@ func cleanTagName(raw string) string {
 	return t
 }
 
+func normalizeTags(tags []string) []string {
+	if len(tags) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(tags))
+	out := make([]string, 0, len(tags))
+	for _, raw := range tags {
+		t := cleanTagName(raw)
+		if t == "" {
+			continue
+		}
+		k := strings.ToLower(t)
+		if _, dup := seen[k]; !dup {
+			seen[k] = struct{}{}
+			out = append(out, t)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Strings(out)
+	return out
+}
+
 func isValidPlatform(plat string) bool {
 	return plat == PlatformCodex || plat == PlatformAntigravity || plat == PlatformWorkBuddy
 }

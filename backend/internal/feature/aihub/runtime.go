@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"mote/backend/internal/core/foundation"
+	netutil "mote/backend/internal/core/http"
 	"mote/backend/internal/core/logging"
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/core/platform"
@@ -45,22 +46,31 @@ type Runtime struct {
 	onBroadcast  func(topic string, payload any)
 	onNotify     func(DesktopNotification)
 	httpClient   *http.Client
-	state        persistedHubStateV4
-	accountLocks sync.Map // string(platform:id) -> *sync.Mutex
+	state               persistedHubStateV4
+	accountLocks        sync.Map // string(platform:id) -> *sync.Mutex
+	platformSwitchLocks sync.Map // string(switch:platform) -> *sync.Mutex
+	refreshFlight       *accountRefreshFlight
 
 	// 低额预警与自动切号防抖状态
-	autoGuardMu       sync.Mutex
-	autoAlertLast     map[string]int64
-	autoSwitchLast    map[string]int64
-	riskGuard         *riskGuardState
-	agyRunner         agyCLIRunner
-	agyBinaryOverride string
+	autoGuardMu          sync.Mutex
+	autoAlertLast        map[string]int64
+	autoSwitchLast       map[string]int64
+	riskGuard            *riskGuardState
+	agyRunner            agyCLIRunner
+	agyBinaryOverride    string
+	agyManifestBaseURL   string
+	agyAllowLoopbackTest bool
+	agyInstallMu         sync.Mutex
+	agyInstallJob        *agyCLIInstallJob
+	agyProbeMu           sync.Mutex
+	agyProbeCache        *agyCLIProbeCache
 
 	// 可替换外部端点与测试 OAuth 凭据（生产 OAuth 客户端凭据仅由环境变量提供，严禁源码硬编码）
-	codexUsageURL       string
-	codexAuthBaseURL    string
-	codexCheckURL       string
-	codexOAuthClientID  string
+	codexUsageURL         string
+	codexAuthBaseURL      string
+	codexCheckURL         string
+	codexSubscriptionsURL string
+	codexOAuthClientID    string
 	antigravityTokenURL string
 	antigravityUserURL  string
 	antigravityDailyURL string
@@ -190,12 +200,21 @@ func newRuntimeInternal(
 		autoAlertLast:       make(map[string]int64),
 		autoSwitchLast:      make(map[string]int64),
 		riskGuard:           newRiskGuardState(),
+		refreshFlight:       newAccountRefreshFlight(),
 		httpClient: &http.Client{
 			Timeout: 25 * time.Second,
+			Transport: &http.Transport{
+				Proxy:                 netutil.ResolveProxy,
+				MaxIdleConns:          16,
+				MaxIdleConnsPerHost:   8,
+				IdleConnTimeout:       60 * time.Second,
+				ResponseHeaderTimeout: 20 * time.Second,
+			},
 		},
-		codexUsageURL:       "https://chatgpt.com/backend-api/wham/usage",
-		codexAuthBaseURL:    "https://auth.openai.com",
-		codexCheckURL:       "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27",
+		codexUsageURL:         "https://chatgpt.com/backend-api/wham/usage",
+		codexAuthBaseURL:      "https://auth.openai.com",
+		codexCheckURL:         "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27",
+		codexSubscriptionsURL: "https://chatgpt.com/backend-api/subscriptions",
 		antigravityTokenURL: "https://oauth2.googleapis.com/token",
 		antigravityUserURL:  "https://www.googleapis.com/oauth2/v2/userinfo",
 		antigravityDailyURL: "https://daily-cloudcode-pa.googleapis.com",
@@ -289,7 +308,7 @@ func (r *Runtime) loadOrMigrateState() {
 	if raw, ok, err := r.store.GetDocument(context.Background(), aihubNamespace, aihubStateKeyV4); err == nil && ok && strings.TrimSpace(raw) != "" {
 		var loaded persistedHubStateV4
 		if json.Unmarshal([]byte(raw), &loaded) == nil {
-			needSave := !loaded.SwitchRestartMigrated || !loaded.SafetyDefaultsMigrated || !loaded.AntigravityGuardDefaultsMigrated
+			needSave := !loaded.SwitchRestartMigrated || !loaded.SafetyDefaultsMigrated || !loaded.AntigravityGuardDefaultsMigrated || !loaded.SafeRefreshCadenceMigrated
 			normalizeLoadedStateV4(&loaded)
 			if syncAccountTagsIntoRegistry(&loaded) {
 				needSave = true
