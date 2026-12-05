@@ -4,9 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
+)
+
+var (
+	agValidationURLFieldRe  = regexp.MustCompile(`(?i)"validation_?url"\s*:\s*"((?:\\.|[^"\\])+)"`)
+	agGoogleVerifyURLTextRe = regexp.MustCompile(`https://(?:accounts|myaccount|support)\.google\.com/[^\s"'<>\\\x60]+`)
 )
 
 func parseAGGoogleError(status int, body []byte, email string) *agGoogleAPIError {
@@ -84,6 +90,60 @@ func formatGoogleValidationURL(rawURL, email string) string {
 		q.Set("Email", trimmedEmail)
 	}
 	parsed.RawQuery = q.Encode()
+	return parsed.String()
+}
+
+// extractGoogleValidationURL 从 agy CLI 的 stdout/stderr/cli.log 中尽力提取 Google 验证链接，
+// 并自动补齐 authuser/login_hint/Email 参数，避免 CLI 熔断时丢失“去验证”入口。
+func extractGoogleValidationURL(email string, sources ...[]byte) string {
+	for _, src := range sources {
+		if len(src) == 0 {
+			continue
+		}
+		if m := agValidationURLFieldRe.FindSubmatch(src); len(m) == 2 {
+			var decoded string
+			if json.Unmarshal([]byte(`"`+string(m[1])+`"`), &decoded) == nil {
+				if cleaned := sanitizeExtractedValidationURL(decoded); cleaned != "" {
+					return formatGoogleValidationURL(cleaned, email)
+				}
+			}
+		}
+	}
+	for _, src := range sources {
+		if len(src) == 0 {
+			continue
+		}
+		matches := agGoogleVerifyURLTextRe.FindAllString(string(src), 8)
+		for _, raw := range matches {
+			cleaned := sanitizeExtractedValidationURL(raw)
+			if cleaned == "" {
+				continue
+			}
+			// 排除 OAuth 授权/令牌端点自身，仅保留账号验证/挑战/继续页面链接
+			lower := strings.ToLower(cleaned)
+			if strings.Contains(lower, "/o/oauth2/") || strings.Contains(lower, "/oauth2/") {
+				continue
+			}
+			return formatGoogleValidationURL(cleaned, email)
+		}
+	}
+	return ""
+}
+
+func sanitizeExtractedValidationURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	trimmed = strings.TrimRight(trimmed, `.,;)]}"'`)
+	if trimmed == "" {
+		return ""
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host != "accounts.google.com" && host != "myaccount.google.com" && host != "support.google.com" && !strings.HasSuffix(host, ".google.com") {
+		return ""
+	}
 	return parsed.String()
 }
 

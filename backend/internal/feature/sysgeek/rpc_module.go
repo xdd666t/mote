@@ -17,12 +17,8 @@ func Contract() contract.FeatureContract {
 		Trace: &contract.TraceNamespace{
 			Prefix: "sysgeek",
 			Defaults: map[string]string{
-				"sysgeek.active_tool":        "ports",
-				"sysgeek.ports_proto":        "ALL",
-				"sysgeek.ports_query":        "",
-				"sysgeek.ports_auto_refresh": "false",
-				"sysgeek.env_query":          "",
-				"sysgeek.files_subtab":       "lan",
+				"sysgeek.active_tool":      "archive",
+				"sysgeek.files_subtab":     "lan",
 				"sysgeek.lan_dir":            "",
 				"sysgeek.lan_port":           "18330",
 				"sysgeek.lan_allow_up":       "true",
@@ -65,18 +61,6 @@ func Contract() contract.FeatureContract {
 		},
 		RPCSchemas: []contract.RPCSchemaEntry{
 			{Method: "sys.availability", ReqTS: "Record<string, never>", RespTS: "{ sevenZipReady: boolean; ripgrepReady: boolean; czkawkaReady: boolean }"},
-			{Method: "sys.hostsSnapshot", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
-			{Method: "sys.upsertHostsProfile", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
-			{Method: "sys.deleteHostsProfile", ReqTS: "{ id: string }", RespTS: "Record<string, unknown>"},
-			{Method: "sys.composeHosts", ReqTS: "Record<string, never>", RespTS: "{ content: string }"},
-			{Method: "sys.applyHosts", ReqTS: "{ content: string }", RespTS: "{ message: string }"},
-			{Method: "sys.flushDNS", ReqTS: "Record<string, never>", RespTS: "{ message: string }"},
-			{Method: "sys.listPorts", ReqTS: "Record<string, never>", RespTS: "{ ports: unknown[] }"},
-			{Method: "sys.killProcess", ReqTS: "{ pid: number }", RespTS: "{ ok: boolean }"},
-			{Method: "sys.inspectEnv", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
-			{Method: "sys.saveUserPath", ReqTS: "{ entries: string[] }", RespTS: "{ backupPath: string }"},
-			{Method: "sys.upsertUserEnv", ReqTS: "{ key: string; value: string }", RespTS: "{ backupPath: string }"},
-			{Method: "sys.deleteUserEnv", ReqTS: "{ key: string }", RespTS: "{ backupPath: string }"},
 			{Method: "sys.archiveList", ReqTS: "{ archivePath: string; password?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "sys.archiveExtract", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
 			{Method: "sys.archiveCreate", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
@@ -103,38 +87,6 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar) {
 
 	bind("sys.availability", func(_ context.Context, _ json.RawMessage) (any, error) {
 		return r.Availability(), nil
-	})
-	bind("sys.hostsSnapshot", func(_ context.Context, _ json.RawMessage) (any, error) {
-		return r.HostsSnapshot(), nil
-	})
-	bind("sys.upsertHostsProfile", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[HostsProfile](raw)
-		if err != nil {
-			return nil, err
-		}
-		return r.UpsertHostsProfile(ctx, p)
-	})
-	bind("sys.deleteHostsProfile", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct{ ID string `json:"id"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return r.DeleteHostsProfile(ctx, p.ID)
-	})
-	bind("sys.composeHosts", func(_ context.Context, _ json.RawMessage) (any, error) {
-		return map[string]any{"content": r.ComposeEnabledHosts()}, nil
-	})
-	bind("sys.applyHosts", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct{ Content string `json:"content"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		msg, err := r.ApplyHostsContent(ctx, p.Content)
-		return map[string]any{"message": msg}, err
-	})
-	bind("sys.flushDNS", func(ctx context.Context, _ json.RawMessage) (any, error) {
-		msg, err := r.FlushDNS(ctx)
-		return map[string]any{"message": msg}, err
 	})
 	bind("sys.archiveList", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -181,50 +133,6 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar) {
 		}
 		n, err := r.TrashCleanupFiles(p.Paths)
 		return map[string]any{"trashed": n}, err
-	})
-	bind("sys.listPorts", func(ctx context.Context, _ json.RawMessage) (any, error) {
-		list, err := r.ListListeningPorts(ctx)
-		if list == nil {
-			list = []PortEntry{}
-		}
-		return map[string]any{"ports": list}, err
-	})
-	bind("sys.killProcess", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct{ PID int `json:"pid"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"ok": true}, r.KillProcessByPID(ctx, p.PID)
-	})
-	bind("sys.inspectEnv", func(_ context.Context, _ json.RawMessage) (any, error) {
-		return InspectEnvironment(), nil
-	})
-	bind("sys.saveUserPath", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct{ Entries []string `json:"entries"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		bak, err := r.SaveUserPath(ctx, p.Entries)
-		return map[string]any{"backupPath": bak}, err
-	})
-	bind("sys.upsertUserEnv", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct {
-			Key   string `json:"key"`
-			Value string `json:"value"`
-		}](raw)
-		if err != nil {
-			return nil, err
-		}
-		bak, err := r.UpsertUserEnvVar(ctx, p.Key, p.Value)
-		return map[string]any{"backupPath": bak}, err
-	})
-	bind("sys.deleteUserEnv", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct{ Key string `json:"key"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		bak, err := r.DeleteUserEnvVar(ctx, p.Key)
-		return map[string]any{"backupPath": bak}, err
 	})
 	bind("sys.ageEncrypt", func(_ context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {

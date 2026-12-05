@@ -4,6 +4,10 @@ const (
 	PlatformCodex       = "codex"
 	PlatformAntigravity = "antigravity"
 	PlatformWorkBuddy   = "workbuddy"
+	PlatformTrae        = "trae"
+	PlatformQoder       = "qoder"
+	PlatformKiro        = "kiro"
+	PlatformCursor      = "cursor"
 )
 
 // WorkBuddyAutoCheckinSettings 配置国内版 WorkBuddy 每日错峰自动签到窗口。
@@ -39,6 +43,8 @@ type AIHubSettings struct {
 	AntigravitySyncCLI       bool                         `json:"antigravitySyncCli"`
 	AntigravityStrictCLIMode bool                         `json:"antigravityStrictCliMode"`
 	WorkBuddyAutoCheckin     WorkBuddyAutoCheckinSettings `json:"workbuddyAutoCheckin"`
+	TraeAutoCheckin          TraeAutoCheckinSettings      `json:"traeAutoCheckin"`
+	QoderAutoCheckin         QoderAutoCheckinSettings     `json:"qoderAutoCheckin"`
 	AutoBackup              AutoBackupSettings           `json:"autoBackup"`
 	AutoGuard               AutoGuardSettings            `json:"autoGuard"`
 	WakeupRiskAccepted      bool                         `json:"wakeupRiskAccepted"`
@@ -106,6 +112,8 @@ type OAuthSessionView struct {
 	ReauthAccountID string `json:"reauthAccountId,omitempty"`
 	Status          string `json:"status"` // "pending" | "completed" | "failed" | "cancelled"
 	Error           string `json:"error,omitempty"`
+	Warning         string `json:"warning,omitempty"`
+	ValidationURL   string `json:"validationUrl,omitempty"`
 	ExpiresAt       int64  `json:"expiresAt"` // Unix ms
 }
 
@@ -334,6 +342,10 @@ type QuotaSummary struct {
 	CodexCount          int     `json:"codexCount"`
 	AntigravityCount    int     `json:"antigravityCount"`
 	WorkBuddyCount      int     `json:"workBuddyCount"`
+	TraeCount           int     `json:"traeCount"`
+	QoderCount          int     `json:"qoderCount"`
+	KiroCount           int     `json:"kiroCount"`
+	CursorCount         int     `json:"cursorCount"`
 	HealthyAccounts     int     `json:"healthyAccounts"`
 	LowQuotaAccounts    int     `json:"lowQuotaAccounts"`
 	NeedsReauthAccounts int     `json:"needsReauthAccounts"`
@@ -341,6 +353,8 @@ type QuotaSummary struct {
 	WorkBuddyTotalLeft  float64 `json:"workBuddyTotalLeft"`
 	WorkBuddyExpiring   float64 `json:"workBuddyExpiring"`
 	WorkBuddyCheckedIn  int     `json:"workBuddyCheckedIn"`
+	TraeCheckedIn       int     `json:"traeCheckedIn"`
+	QoderCheckedIn      int     `json:"qoderCheckedIn"`
 	DetectedClients     int     `json:"detectedClients"`
 }
 
@@ -480,6 +494,10 @@ type HubSnapshot struct {
 	CodexAccounts       []CodexAccountRecord       `json:"codexAccounts"`
 	AntigravityAccounts []AntigravityAccountRecord `json:"antigravityAccounts"`
 	WorkBuddyAccounts   []WorkBuddyAccountRecord   `json:"workBuddyAccounts"`
+	TraeAccounts        []TraeAccountRecord        `json:"traeAccounts"`
+	QoderAccounts       []QoderAccountRecord       `json:"qoderAccounts"`
+	KiroAccounts        []KiroAccountRecord        `json:"kiroAccounts"`
+	CursorAccounts      []CursorAccountRecord      `json:"cursorAccounts"`
 	Instances           []ManagedInstance          `json:"instances,omitempty"`
 	WakeupTasks         []WakeupTask               `json:"wakeupTasks,omitempty"`
 	OAuthSession        *OAuthSessionView          `json:"oauthSession,omitempty"`
@@ -524,6 +542,8 @@ type SettingsPatchInput struct {
 	AntigravitySyncCLI       *bool                         `json:"antigravitySyncCli,omitempty"`
 	AntigravityStrictCLIMode *bool                         `json:"antigravityStrictCliMode,omitempty"`
 	WorkBuddyAutoCheckin     *WorkBuddyAutoCheckinSettings `json:"workbuddyAutoCheckin,omitempty"`
+	TraeAutoCheckin          *TraeAutoCheckinSettings      `json:"traeAutoCheckin,omitempty"`
+	QoderAutoCheckin         *QoderAutoCheckinSettings     `json:"qoderAutoCheckin,omitempty"`
 	AutoBackup              *AutoBackupSettings           `json:"autoBackup,omitempty"`
 	AutoGuard               *AutoGuardSettings            `json:"autoGuard,omitempty"`
 	WakeupRiskAccepted      *bool                         `json:"wakeupRiskAccepted,omitempty"`

@@ -151,8 +151,12 @@ func (r *Runtime) startWorkBuddyAutoCheckinLoop() {
 				return
 			case <-r.checkinWake:
 				r.runDueAutoCheckins()
+				r.runDueTraeAutoCheckins()
+				r.runDueQoderAutoCheckins()
 			case <-ticker.C:
 				r.runDueAutoCheckins()
+				r.runDueTraeAutoCheckins()
+				r.runDueQoderAutoCheckins()
 			}
 		}
 	}()

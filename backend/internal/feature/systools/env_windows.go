@@ -1,6 +1,6 @@
 //go:build windows
 
-package sysgeek
+package systools
 
 import (
 	"fmt"

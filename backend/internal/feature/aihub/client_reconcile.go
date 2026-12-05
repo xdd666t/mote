@@ -16,10 +16,14 @@ func (r *Runtime) reconcileClientsCached(
 	codexList []storedCodexAccount,
 	agList []storedAntigravityAccount,
 	wbList []storedWorkBuddyAccount,
+	traeList []storedTraeAccount,
+	qoderList []storedQoderAccount,
+	kiroList []storedKiroAccount,
+	cursorList []storedCursorAccount,
 ) ([]PlatformClientStatus, map[string]string) {
 	if !force {
 		r.reconcileMu.Lock()
-		if !r.reconcileCache.at.IsZero() && time.Since(r.reconcileCache.at) < reconcileCacheTTL && len(r.reconcileCache.clients) == 3 {
+		if !r.reconcileCache.at.IsZero() && time.Since(r.reconcileCache.at) < reconcileCacheTTL && len(r.reconcileCache.clients) == 7 {
 			clientsCopy := append([]PlatformClientStatus(nil), r.reconcileCache.clients...)
 			activeCopy := make(map[string]string, len(r.reconcileCache.active)+len(activeMap))
 			for k, v := range activeMap {
@@ -55,8 +59,24 @@ func (r *Runtime) reconcileClientsCached(
 	if wbDiskID != "" {
 		resolvedActive[PlatformWorkBuddy] = wbDiskID
 	}
+	traeClient, traeDiskID := r.reconcileTraeClient(settings, activeMap[PlatformTrae], traeList)
+	if traeDiskID != "" {
+		resolvedActive[PlatformTrae] = traeDiskID
+	}
+	qoderClient, qoderDiskID := r.reconcileQoderClient(settings, activeMap[PlatformQoder], qoderList)
+	if qoderDiskID != "" {
+		resolvedActive[PlatformQoder] = qoderDiskID
+	}
+	kiroClient, kiroDiskID := r.reconcileKiroClient(settings, activeMap[PlatformKiro], kiroList)
+	if kiroDiskID != "" {
+		resolvedActive[PlatformKiro] = kiroDiskID
+	}
+	cursorClient, cursorDiskID := r.reconcileCursorClient(settings, activeMap[PlatformCursor], cursorList)
+	if cursorDiskID != "" {
+		resolvedActive[PlatformCursor] = cursorDiskID
+	}
 
-	clients := []PlatformClientStatus{codexClient, agClient, wbClient}
+	clients := []PlatformClientStatus{codexClient, agClient, wbClient, traeClient, qoderClient, kiroClient, cursorClient}
 	r.reconcileMu.Lock()
 	r.reconcileCache = cachedReconcile{
 		at:      time.Now(),

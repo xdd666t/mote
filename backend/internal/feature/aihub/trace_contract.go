@@ -18,6 +18,10 @@ func TraceNamespace() *contract.TraceNamespace {
 			"aihub.tab_filter_codex":       "",
 			"aihub.tab_filter_antigravity": "",
 			"aihub.tab_filter_workbuddy":   "",
+			"aihub.tab_filter_trae":        "",
+			"aihub.tab_filter_qoder":       "",
+			"aihub.tab_filter_kiro":        "",
+			"aihub.tab_filter_cursor":      "",
 		},
 		Migrate: migrateLegacyAIHubFilters,
 	}
@@ -45,7 +49,7 @@ func migrateLegacyAIHubFilters(raw map[string]string, target map[string]string) 
 
 	scope := target["aihub.active_platform"]
 	switch scope {
-	case "all", "codex", "antigravity", "workbuddy":
+	case "all", "codex", "antigravity", "workbuddy", "trae", "qoder", "kiro", "cursor":
 	default:
 		scope = "all"
 	}

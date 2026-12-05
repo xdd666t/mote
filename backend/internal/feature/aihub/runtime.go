@@ -78,6 +78,15 @@ type Runtime struct {
 	agOAuthClientID     string
 	agOAuthClientSecret string
 	workbuddyAPIBase    string
+	traeCNAPIBase       string
+	traeGlobalAPIBase   string
+	qoderCNAPIBase      string
+	qoderGlobalAPIBase  string
+	kiroAuthBaseURL     string
+	kiroMgmtBaseURL     string
+	kiroOIDCBaseURL     string
+	cursorAPIBaseURL    string
+	cursorWebBaseURL    string
 
 	// OAuth 客户端凭据外部发现与单次验证缓存（源码不内置密钥）
 	oauthDiscoveryMu     sync.Mutex
@@ -92,9 +101,13 @@ type Runtime struct {
 	// OAuth 活动会话管理
 	oauthMu      sync.Mutex
 	oauthSession *OAuthSessionView
-	oauthCancel  context.CancelFunc
-	codexPending *codexPendingOAuth
-	agPending    *agPendingOAuth
+	oauthCancel   context.CancelFunc
+	codexPending  *codexPendingOAuth
+	agPending     *agPendingOAuth
+	traePending   *traePendingOAuth
+	qoderPending  *qoderPendingOAuth
+	kiroPending   *kiroPendingOAuth
+	cursorPending *cursorPendingOAuth
 
 	// Antigravity 60s 内存配额缓存
 	agCacheMu sync.Mutex
@@ -220,6 +233,13 @@ func newRuntimeInternal(
 		antigravityDailyURL: "https://daily-cloudcode-pa.googleapis.com",
 		antigravityProdURL:  "https://cloudcode-pa.googleapis.com",
 		workbuddyAPIBase:    "https://copilot.tencent.com",
+		traeCNAPIBase:       "https://api.trae.cn",
+		traeGlobalAPIBase:   "https://grow-normal.trae.ai",
+		qoderCNAPIBase:      "https://openapi.qoder.com.cn",
+		qoderGlobalAPIBase:  "https://openapi.qoder.sh",
+		kiroAuthBaseURL:     "https://prod.us-east-1.auth.desktop.kiro.dev",
+		cursorAPIBaseURL:    "https://api2.cursor.sh",
+		cursorWebBaseURL:    "https://cursor.com",
 		agCache:             make(map[string]agCachedQuota),
 		importPreviews:      make(map[string]*pendingImportBundle),
 		bgCtx:               bgCtx,
@@ -417,6 +437,14 @@ func (r *Runtime) snapshotInternal(forceReconcile bool) HubSnapshot {
 	copy(agStored, r.state.AntigravityAccounts)
 	wbStored := make([]storedWorkBuddyAccount, len(r.state.WorkBuddyAccounts))
 	copy(wbStored, r.state.WorkBuddyAccounts)
+	traeStored := make([]storedTraeAccount, len(r.state.TraeAccounts))
+	copy(traeStored, r.state.TraeAccounts)
+	qoderStored := make([]storedQoderAccount, len(r.state.QoderAccounts))
+	copy(qoderStored, r.state.QoderAccounts)
+	kiroStored := make([]storedKiroAccount, len(r.state.KiroAccounts))
+	copy(kiroStored, r.state.KiroAccounts)
+	cursorStored := make([]storedCursorAccount, len(r.state.CursorAccounts))
+	copy(cursorStored, r.state.CursorAccounts)
 	recycledCount := len(r.state.RecycledAccounts)
 	instances := make([]ManagedInstance, len(r.state.Instances))
 	copy(instances, r.state.Instances)
@@ -442,6 +470,22 @@ func (r *Runtime) snapshotInternal(forceReconcile bool) HubSnapshot {
 	for i, s := range wbStored {
 		wbPublic[i] = s.toPublic()
 	}
+	traePublic := make([]TraeAccountRecord, len(traeStored))
+	for i, s := range traeStored {
+		traePublic[i] = s.toPublic()
+	}
+	qoderPublic := make([]QoderAccountRecord, len(qoderStored))
+	for i, s := range qoderStored {
+		qoderPublic[i] = s.toPublic()
+	}
+	kiroPublic := make([]KiroAccountRecord, len(kiroStored))
+	for i, s := range kiroStored {
+		kiroPublic[i] = s.toPublic()
+	}
+	cursorPublic := make([]CursorAccountRecord, len(cursorStored))
+	for i, s := range cursorStored {
+		cursorPublic[i] = s.toPublic()
+	}
 
 	r.oauthMu.Lock()
 	var oauthCopy *OAuthSessionView
@@ -451,8 +495,8 @@ func (r *Runtime) snapshotInternal(forceReconcile bool) HubSnapshot {
 	}
 	r.oauthMu.Unlock()
 
-	clients, resolvedActive := r.reconcileClientsCached(forceReconcile, settings, activeMap, codexStored, agStored, wbStored)
-	summary := computeSummary(codexPublic, agPublic, wbPublic, clients, recycledCount)
+	clients, resolvedActive := r.reconcileClientsCached(forceReconcile, settings, activeMap, codexStored, agStored, wbStored, traeStored, qoderStored, kiroStored, cursorStored)
+	summary := computeSummary(codexPublic, agPublic, wbPublic, traePublic, qoderPublic, kiroPublic, cursorPublic, clients, recycledCount)
 
 	return HubSnapshot{
 		Summary:             summary,
@@ -464,6 +508,10 @@ func (r *Runtime) snapshotInternal(forceReconcile bool) HubSnapshot {
 		CodexAccounts:       codexPublic,
 		AntigravityAccounts: agPublic,
 		WorkBuddyAccounts:   wbPublic,
+		TraeAccounts:        traePublic,
+		QoderAccounts:       qoderPublic,
+		KiroAccounts:        kiroPublic,
+		CursorAccounts:      cursorPublic,
 		Instances:           instances,
 		WakeupTasks:         wakeupTasks,
 		OAuthSession:        oauthCopy,

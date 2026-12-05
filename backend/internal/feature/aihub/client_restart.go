@@ -154,6 +154,8 @@ func (r *Runtime) resolveClientExecutable(platformID string, customPaths map[str
 			if progFiles86 != "" {
 				candidates = append(candidates, filepath.Join(progFiles86, "WorkBuddy", "WorkBuddy.exe"))
 			}
+		default:
+			candidates = append(candidates, r.resolveNewPlatformExecutableCandidates(platformID, localApp, progFiles, progFiles86)...)
 		}
 	case "darwin":
 		if r.isolatedHost {
@@ -174,6 +176,8 @@ func (r *Runtime) resolveClientExecutable(platformID string, customPaths map[str
 				"/Applications/WorkBuddy.app/Contents/MacOS/WorkBuddy",
 				"/Applications/WorkBuddy.app/Contents/MacOS/Electron",
 			}
+		default:
+			candidates = append(candidates, r.resolveNewPlatformExecutableCandidates(platformID, "", "", "")...)
 		}
 	default:
 		if r.isolatedHost {
@@ -184,6 +188,8 @@ func (r *Runtime) resolveClientExecutable(platformID string, customPaths map[str
 			candidates = []string{"/usr/bin/antigravity", "/opt/antigravity/antigravity"}
 		case PlatformWorkBuddy:
 			candidates = []string{"/usr/bin/workbuddy", "/usr/local/bin/workbuddy", "/opt/workbuddy/workbuddy"}
+		default:
+			candidates = append(candidates, r.resolveNewPlatformExecutableCandidates(platformID, "", "", "")...)
 		}
 	}
 	for _, cand := range candidates {
@@ -213,7 +219,7 @@ func (r *Runtime) stopPlatformClient(ctx context.Context, platformID string) err
 	case PlatformWorkBuddy:
 		names = []string{"WorkBuddy.exe", "WorkBuddy-app.exe"}
 	default:
-		return nil
+		return r.stopNewPlatformClient(ctx, platformID)
 	}
 	return r.launcher().StopProcessTree(ctx, names, pathSubs, 8*time.Second)
 }
@@ -300,6 +306,20 @@ func (r *Runtime) RestartPlatformClient(ctx context.Context, platformID, target 
 	case PlatformWorkBuddy:
 		_ = r.stopPlatformClient(ctx, PlatformWorkBuddy)
 		return r.launchPlatformClient(ctx, PlatformWorkBuddy)
+	case PlatformTrae:
+		key := nonEmptyOr(tgt, PlatformTrae)
+		_ = r.stopPlatformClient(ctx, key)
+		return r.launchPlatformClient(ctx, key)
+	case PlatformQoder:
+		key := nonEmptyOr(tgt, PlatformQoder)
+		_ = r.stopPlatformClient(ctx, key)
+		return r.launchPlatformClient(ctx, key)
+	case PlatformKiro:
+		_ = r.stopPlatformClient(ctx, PlatformKiro)
+		return r.launchPlatformClient(ctx, PlatformKiro)
+	case PlatformCursor:
+		_ = r.stopPlatformClient(ctx, PlatformCursor)
+		return r.launchPlatformClient(ctx, PlatformCursor)
 	default:
 		return fmt.Errorf("不支持的平台: %s", platformID)
 	}

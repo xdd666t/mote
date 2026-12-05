@@ -1,4 +1,4 @@
-package sysgeek
+package systools
 
 import (
 	"context"

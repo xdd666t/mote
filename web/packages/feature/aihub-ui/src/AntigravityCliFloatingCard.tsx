@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,32 +11,9 @@ import {
   X,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
-import { MoteButton, MoteProgressBar, showMoteToast } from "@mote/core-design-system";
-import type { AIHubProgressEvent, AgyCLIInstallStatus } from "./types";
-
-const DISMISS_SESSION_KEY = "mote.aihub.agyCliFloatingDismissed.v1";
-
-function isBusyPhase(phase?: string): boolean {
-  return phase === "checking" || phase === "downloading" || phase === "verifying" || phase === "installing";
-}
-
-function readSessionDismissed(): boolean {
-  try {
-    return typeof sessionStorage !== "undefined" && sessionStorage.getItem(DISMISS_SESSION_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function writeSessionDismissed(dismissed: boolean): void {
-  try {
-    if (typeof sessionStorage === "undefined") return;
-    if (dismissed) sessionStorage.setItem(DISMISS_SESSION_KEY, "1");
-    else sessionStorage.removeItem(DISMISS_SESSION_KEY);
-  } catch {
-    // ignore
-  }
-}
+import { MoteButton, MoteProgressBar } from "@mote/core-design-system";
+import type { AgyCLIInstallStatus } from "./types";
+import { useAgyCliController, type AgyCliController } from "./useAgyCliInstaller";
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -83,6 +60,7 @@ function friendlyErrorText(status: AgyCLIInstallStatus): string {
 
 export interface AntigravityCliFloatingCardProps {
   readonly visible: boolean;
+  readonly controller?: AgyCliController;
   readonly onPickManualPath: () => Promise<string | null>;
   readonly onSaveManualPath: (exePath: string) => Promise<void>;
   readonly onCopyText: (text: string, label: string) => Promise<void>;
@@ -91,79 +69,16 @@ export interface AntigravityCliFloatingCardProps {
 
 export const AntigravityCliFloatingCard: React.FC<AntigravityCliFloatingCardProps> = ({
   visible,
+  controller,
   onPickManualPath,
   onSaveManualPath,
   onCopyText,
   onRefreshAfterInstall,
 }) => {
   const env = useAppEnvironment();
-  const [status, setStatus] = useState<AgyCLIInstallStatus | null>(null);
-  const [dismissed, setDismissed] = useState<boolean>(() => readSessionDismissed());
-  const [starting, setStarting] = useState(false);
-  const [justInstalled, setJustInstalled] = useState(false);
-  const wasBusyRef = useRef(false);
-  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const fetchStatus = useCallback(
-    async (force: boolean) => {
-      try {
-        const next = (await env.backend.call("aihub.agyCliStatus", { force })) as unknown as AgyCLIInstallStatus;
-        if (next && typeof next === "object") {
-          setStatus(next);
-          if (next.ready) {
-            writeSessionDismissed(false);
-            setDismissed(false);
-            if (wasBusyRef.current) {
-              wasBusyRef.current = false;
-              setJustInstalled(true);
-              showMoteToast(`官方 agy CLI ${next.installedVersion ? `v${next.installedVersion} ` : ""}已安装就绪`);
-              if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-              hideTimerRef.current = setTimeout(() => setJustInstalled(false), 5000);
-            }
-          } else if (isBusyPhase(next.phase)) {
-            wasBusyRef.current = true;
-          } else if (next.phase === "failed" || next.phase === "cancelled") {
-            wasBusyRef.current = false;
-          }
-        }
-      } catch {
-        // 隔离或旧版后端不支持时静默跳过
-      }
-    },
-    [env.backend],
-  );
-
-  // 仅当用户切换到 Antigravity 视图时按需探测一次
-  useEffect(() => {
-    if (!visible) return;
-    void fetchStatus(false);
-  }, [visible, fetchStatus]);
-
-  // 订阅安装进度事件 + 安装中兜底轮询确保字节数与终态实时同步
-  const busy = starting || isBusyPhase(status?.phase);
-  useEffect(() => {
-    const unsub = env.backend.subscribe("aihub.progress", (payload) => {
-      if (!payload || typeof payload !== "object") return;
-      const ev = payload as unknown as AIHubProgressEvent;
-      if (ev.kind !== "install_agy_cli") return;
-      void fetchStatus(ev.status === "completed" || ev.status === "failed");
-    });
-    return () => unsub();
-  }, [env.backend, fetchStatus]);
-
-  useEffect(() => {
-    if (!busy) return;
-    const timer = setInterval(() => {
-      void fetchStatus(false);
-    }, 900);
-    return () => clearInterval(timer);
-  }, [busy, fetchStatus]);
-
-  useEffect(() => {
-    return () => {
-      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-    };
-  }, []);
+  const internal = useAgyCliController(env, { enabled: !controller && visible });
+  const ctrl = controller ?? internal;
+  const { status, busy, justInstalled, dismissed } = ctrl;
 
   if (!visible || !status) return null;
   if (status.ready && !busy && !justInstalled) return null;
@@ -182,42 +97,11 @@ export const AntigravityCliFloatingCard: React.FC<AntigravityCliFloatingCardProp
             ? 8
             : null;
 
-  const handleInstall = async () => {
-    if (busy) return;
-    setStarting(true);
-    setJustInstalled(false);
-    wasBusyRef.current = true;
-    try {
-      const next = (await env.backend.call("aihub.installAgyCli", {})) as unknown as AgyCLIInstallStatus;
-      if (next && typeof next === "object") {
-        setStatus(next);
-      }
-    } catch (err) {
-      wasBusyRef.current = false;
-      showMoteToast(err instanceof Error ? err.message : "启动 agy CLI 安装失败");
-      void fetchStatus(true);
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  const handleCancel = async () => {
-    try {
-      const next = (await env.backend.call("aihub.cancelAgyCliInstall", {})) as unknown as AgyCLIInstallStatus;
-      if (next && typeof next === "object") {
-        setStatus(next);
-      }
-      wasBusyRef.current = false;
-    } catch {
-      // ignore
-    }
-  };
-
   const handlePickManual = async () => {
     const picked = await onPickManualPath();
     if (!picked) return;
     await onSaveManualPath(picked);
-    await fetchStatus(true);
+    await ctrl.fetchStatus(true);
   };
 
   return (
@@ -281,14 +165,7 @@ export const AntigravityCliFloatingCard: React.FC<AntigravityCliFloatingCardProp
             type="button"
             data-testid="agy-cli-floating-dismiss"
             aria-label="关闭 agy CLI 安装提示"
-            onClick={() => {
-              if (justInstalled) {
-                setJustInstalled(false);
-              } else {
-                writeSessionDismissed(true);
-                setDismissed(true);
-              }
-            }}
+            onClick={() => ctrl.dismiss()}
             className="shrink-0 rounded p-0.5 cursor-pointer hover:bg-[var(--mote-surface-subtle)]"
             style={{ color: "var(--mote-text-tertiary)" }}
           >
@@ -325,7 +202,7 @@ export const AntigravityCliFloatingCard: React.FC<AntigravityCliFloatingCardProp
               variant="primary"
               icon={<RefreshCw size={12} />}
               onClick={() => {
-                setJustInstalled(false);
+                ctrl.clearJustInstalled();
                 void onRefreshAfterInstall();
               }}
             >
@@ -333,7 +210,7 @@ export const AntigravityCliFloatingCard: React.FC<AntigravityCliFloatingCardProp
             </MoteButton>
           )
         ) : busy ? (
-          <MoteButton size="sm" variant="secondary" data-testid="agy-cli-cancel-btn" onClick={() => void handleCancel()}>
+          <MoteButton size="sm" variant="secondary" data-testid="agy-cli-cancel-btn" onClick={() => void ctrl.cancelInstall()}>
             取消安装
           </MoteButton>
         ) : (
@@ -352,7 +229,7 @@ export const AntigravityCliFloatingCard: React.FC<AntigravityCliFloatingCardProp
                   size="sm"
                   variant="ghost"
                   icon={<RefreshCw size={12} />}
-                  onClick={() => void fetchStatus(true)}
+                  onClick={() => void ctrl.fetchStatus(true)}
                 >
                   重检
                 </MoteButton>
@@ -372,7 +249,7 @@ export const AntigravityCliFloatingCard: React.FC<AntigravityCliFloatingCardProp
                 variant="primary"
                 data-testid="agy-cli-install-btn"
                 icon={<Download size={12} />}
-                onClick={() => void handleInstall()}
+                onClick={() => void ctrl.startInstall()}
               >
                 {failed ? "重试安装" : isOutdated ? "一键升级" : "一键安装"}
               </MoteButton>

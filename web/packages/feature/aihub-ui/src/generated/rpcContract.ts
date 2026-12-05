@@ -4,9 +4,9 @@ declare module "@mote/app-desktop-ipc" {
   interface RpcMethodMap {
     "aihub.snapshot": { req: Record<string, never>; resp: Record<string, unknown> };
     "aihub.updateSettings": { req: Record<string, unknown>; resp: Record<string, unknown> };
-    "aihub.importLocal": { req: { platform: string }; resp: Record<string, unknown> };
-    "aihub.importTokens": { req: { platform: string; raw: string }; resp: { snapshot: Record<string, unknown>; importedCount: number } };
-    "aihub.startOAuth": { req: { platform: string; mode?: string; reauthAccountId?: string }; resp: Record<string, unknown> };
+    "aihub.importLocal": { req: { platform: string; target?: string }; resp: Record<string, unknown> };
+    "aihub.importTokens": { req: { platform: string; raw: string; variant?: string; channel?: string }; resp: { snapshot: Record<string, unknown>; importedCount: number } };
+    "aihub.startOAuth": { req: { platform: string; mode?: string; reauthAccountId?: string; variant?: string; channel?: string; region?: string; startUrl?: string }; resp: Record<string, unknown> };
     "aihub.submitOAuthCallback": { req: { platform: string; loginId: string; callbackUrl: string }; resp: Record<string, unknown> };
     "aihub.cancelOAuth": { req: { loginId?: string }; resp: Record<string, unknown> };
     "aihub.upsertCodexApiKey": { req: { id?: string; name?: string; apiKey: string; baseUrl?: string; model?: string; notes?: string }; resp: Record<string, unknown> };
@@ -20,7 +20,7 @@ declare module "@mote/app-desktop-ipc" {
     "aihub.restartClient": { req: { platform: string; target?: string }; resp: { ok: boolean } };
     "aihub.previewImport": { req: { filePaths?: string[]; rawText?: string; fileName?: string; fileBytesBase64?: string; platformHint?: string; passphrase?: string }; resp: Record<string, unknown> };
     "aihub.commitImport": { req: { previewId: string; platforms?: string[]; importGroups?: boolean; refreshAfter?: boolean }; resp: Record<string, unknown> };
-    "aihub.exportData": { req: { mode: string; platform?: string; accountIds?: string[]; passphrase?: string; savePath?: string }; resp: Record<string, unknown> };
+    "aihub.exportData": { req: { mode: string; platform?: string; accountIds?: string[]; passphrase?: string; savePath?: string; stripPersonalMeta?: boolean }; resp: Record<string, unknown> };
     "aihub.pickSavePath": { req: { title?: string; defaultName?: string; extensions?: string[] }; resp: { path: string | null } };
     "aihub.listBackups": { req: Record<string, never>; resp: { dir: string; entries: unknown[] } };
     "aihub.createBackup": { req: { trigger?: string; format?: string; passphrase?: string }; resp: Record<string, unknown> };
@@ -47,6 +47,11 @@ declare module "@mote/app-desktop-ipc" {
     "aihub.workbuddyCheckinAll": { req: { trigger?: string }; resp: { snapshot: Record<string, unknown>; log: Record<string, unknown> } };
     "aihub.workbuddyCheckinLogs": { req: Record<string, never>; resp: { logs: unknown[] } };
     "aihub.clearWorkbuddyCheckinLogs": { req: Record<string, never>; resp: { ok: boolean } };
+    "aihub.platformCheckinStatus": { req: { platform: string; id: string }; resp: Record<string, unknown> };
+    "aihub.platformCheckin": { req: { platform: string; id: string }; resp: { snapshot: Record<string, unknown>; state: Record<string, unknown> } };
+    "aihub.platformCheckinAll": { req: { platform: string; trigger?: string }; resp: { snapshot: Record<string, unknown>; log: Record<string, unknown> } };
+    "aihub.platformCheckinLogs": { req: { platform: string }; resp: { logs: unknown[] } };
+    "aihub.clearPlatformCheckinLogs": { req: { platform: string }; resp: { ok: boolean } };
     "aihub.exportAccounts": { req: { platform?: string }; resp: { content: string } };
     "aihub.listInstances": { req: { platform?: string }; resp: { entries: unknown[] } };
     "aihub.upsertInstance": { req: { id?: string; platform: string; name: string; bindAccountId?: string; launchMode?: string; workDir?: string; extraArgs?: string }; resp: { snapshot: Record<string, unknown>; instance: Record<string, unknown> } };

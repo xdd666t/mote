@@ -56,6 +56,10 @@ export interface WebdavManifestStats {
   readonly codexCount: number;
   readonly antigravityCount: number;
   readonly workbuddyCount: number;
+  readonly traeCount?: number;
+  readonly qoderCount?: number;
+  readonly kiroCount?: number;
+  readonly cursorCount?: number;
   readonly groupCount: number;
   readonly wakeupTaskCount: number;
   readonly hostsProfileCount: number;
@@ -71,6 +75,7 @@ export interface WebdavManifest {
   readonly encrypted: boolean;
   readonly kdf: string;
   readonly cipher: string;
+  readonly compression?: string;
   readonly iterations: number;
   readonly fingerprint: string;
   readonly stats: WebdavManifestStats;

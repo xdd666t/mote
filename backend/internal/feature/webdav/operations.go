@@ -460,11 +460,15 @@ func (r *Runtime) ExportOfflineDecryptor(ctx context.Context, fileName string) (
 	if err != nil {
 		return "", err
 	}
-	_, envRaw, err := InspectArchive(rawBytes)
+	manifest, payloadRaw, err := InspectArchive(rawBytes)
 	if err != nil {
 		return "", err
 	}
-	htmlDoc := persistence.BuildOfflineDecryptorHTML(string(envRaw))
+	envJSON, err := BuildOfflineEnvelopeJSON(payloadRaw, manifest.CreatedAt)
+	if err != nil {
+		return "", err
+	}
+	htmlDoc := persistence.BuildOfflineDecryptorHTML(string(envJSON))
 	baseStem := strings.TrimSuffix(fileName, ".enc.zip")
 	outPath := filepath.Join(r.paths.BackupsDir, baseStem+"-decryptor.html")
 	if err = persistence.AtomicWriteFile(outPath, []byte(htmlDoc), 0o644); err != nil {

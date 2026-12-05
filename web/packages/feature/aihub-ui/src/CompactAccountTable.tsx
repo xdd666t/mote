@@ -2,13 +2,20 @@ import React from "react";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { CalendarCheck2, Check, ChevronDown, Copy, Edit3, GripVertical, Info, Loader2, Play, RefreshCw, Trash2 } from "lucide-react";
-import type {
-  AIPlatformId,
-  AntigravityAccountRecord,
-  CodexAccountRecord,
-  WorkBuddyAccountRecord,
+import { CalendarCheck2, Check, ChevronDown, Copy, Download, Edit3, GripVertical, Info, Loader2, Play, RefreshCw, Trash2 } from "lucide-react";
+import {
+  formatCentsUSD,
+  formatQoderChannelLabel,
+  formatTraeVariantLabel,
+  isQoderCNChannel,
+  isTraeCNVariant,
+  type AIPlatformId,
+  type AntigravityAccountRecord,
+  type CodexAccountRecord,
+  type WorkBuddyAccountRecord,
 } from "./types";
+import type { ExtraPlatformLists } from "./accountFilters";
+import type { CheckinPlatformId } from "./AIHubCheckinActions";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   PlatformLogoIcon,
@@ -19,6 +26,8 @@ import {
   quotaTone,
 } from "./platformMeta";
 import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
+import { AntigravityCliActionButton } from "./cards/AntigravityCliActionButton";
+import { resolveAntigravityAlertAction, type AntigravityAlertAction } from "./cards/antigravityErrorAction";
 
 export interface UnifiedTableRow {
   readonly platform: AIPlatformId;
@@ -32,6 +41,7 @@ export interface UnifiedTableRow {
   readonly quotaPercent?: number;
   readonly resetHint?: string;
   readonly statusWarn?: string;
+  readonly cliAction?: Extract<AntigravityAlertAction, { readonly kind: "install_cli" | "refresh" }> | null;
   readonly isActive: boolean;
   readonly canRefresh: boolean;
   readonly canCheckin?: boolean;
@@ -46,6 +56,8 @@ export function buildUnifiedTableRows(
   privacyMode: boolean,
   groupNameById?: ReadonlyMap<string, string>,
   nowMs = 0,
+  agyCliOpts?: { readonly agyCliInstalling?: boolean; readonly agyCliReady?: boolean; readonly hasInstallHandler?: boolean },
+  extras?: ExtraPlatformLists,
 ): UnifiedTableRow[] {
   const rows: UnifiedTableRow[] = [];
   for (const a of codex) {
@@ -87,6 +99,7 @@ export function buildUnifiedTableRows(
           : q?.isForbidden
             ? "需账号验证"
             : "待刷新";
+    const rawAction = resolveAntigravityAlertAction(a, agyCliOpts);
     rows.push({
       platform: "antigravity",
       id: a.id,
@@ -99,6 +112,7 @@ export function buildUnifiedTableRows(
       quotaPercent: eff.minPercentage >= 0 ? eff.minPercentage : undefined,
       resetHint: eff.buckets[0]?.effective.resetLabel,
       statusWarn: a.disabled ? a.disabledReason || "已失效" : a.requiresReauth || q?.isForbidden ? a.quotaError || "需验证" : a.quotaError,
+      cliAction: rawAction && rawAction.kind !== "reauth" ? rawAction : null,
       isActive: activeIds.antigravity === a.id,
       canRefresh: !a.pendingOAuth,
     });
@@ -123,6 +137,97 @@ export function buildUnifiedTableRows(
       checkedInToday: a.checkin?.checkedInToday,
     });
   }
+  for (const a of extras?.trae ?? []) {
+    const q = a.quota;
+    const vLabel = formatTraeVariantLabel(a.variant);
+    const summary = q?.creditsUnlimited
+      ? `${vLabel} · 无限制`
+      : q?.hasUsage
+        ? `${vLabel} · 剩余 ${q.remainingPercent}%`
+        : `${vLabel} · 待刷新`;
+    rows.push({
+      platform: "trae",
+      id: a.id,
+      title: maskIdentity(a.nickname || a.email || a.userId, privacyMode),
+      rawIdentity: a.email || a.userId || a.nickname || a.id,
+      groupName: a.groupId ? groupNameById?.get(a.groupId) : undefined,
+      tags: a.tags,
+      planLabel: (q?.planLabel || a.planType || vLabel).toUpperCase(),
+      quotaSummary: summary,
+      quotaPercent: q?.hasUsage ? (q.creditsUnlimited ? 100 : q.remainingPercent) : undefined,
+      statusWarn: a.requiresReauth ? a.reauthReason || "需重登" : a.quotaError,
+      isActive: activeIds.trae === a.id,
+      canRefresh: true,
+      canCheckin: isTraeCNVariant(a.variant),
+      checkedInToday: a.checkin?.checkedInToday,
+    });
+  }
+  for (const a of extras?.qoder ?? []) {
+    const q = a.quota;
+    const chLabel = formatQoderChannelLabel(a.channel);
+    const summary = q?.hasUsage ? `${chLabel} · 剩余 ${q.remainingPercent}%` : `${chLabel} · 待刷新`;
+    rows.push({
+      platform: "qoder",
+      id: a.id,
+      title: maskIdentity(a.displayName || a.email || a.userId, privacyMode),
+      rawIdentity: a.email || a.userId || a.displayName || a.id,
+      groupName: a.groupId ? groupNameById?.get(a.groupId) : undefined,
+      tags: a.tags,
+      planLabel: (q?.planTag || a.planType || chLabel).toUpperCase(),
+      quotaSummary: summary,
+      quotaPercent: q?.hasUsage ? q.remainingPercent : undefined,
+      statusWarn: a.requiresReauth ? a.reauthReason || "需重登" : a.quotaError,
+      isActive: activeIds.qoder === a.id,
+      canRefresh: true,
+      canCheckin: isQoderCNChannel(a.channel),
+      checkedInToday: a.checkin?.checkedInToday,
+    });
+  }
+  for (const a of extras?.kiro ?? []) {
+    const q = a.quota;
+    const summary = a.isBanned
+      ? "账号已暂停"
+      : q?.hasCredits
+        ? `${formatCredits(q.creditsRemaining)} / ${formatCredits(q.creditsTotal)} Credits (${q.remainingPercent}%)`
+        : "待刷新";
+    rows.push({
+      platform: "kiro",
+      id: a.id,
+      title: maskIdentity(a.email || a.userId, privacyMode),
+      rawIdentity: a.email || a.userId || a.id,
+      groupName: a.groupId ? groupNameById?.get(a.groupId) : undefined,
+      tags: a.tags,
+      planLabel: (q?.planName || q?.planTier || "FREE").toUpperCase(),
+      quotaSummary: summary,
+      quotaPercent: q?.hasCredits ? q.remainingPercent : undefined,
+      statusWarn: a.isBanned ? a.statusReason || "账号已暂停" : a.requiresReauth ? a.reauthReason || "需重登" : a.quotaError,
+      isActive: activeIds.kiro === a.id,
+      canRefresh: true,
+    });
+  }
+  for (const a of extras?.cursor ?? []) {
+    const q = a.quota;
+    const walletStr = q?.credits?.balanceCents !== undefined ? ` · 钱包 ${formatCentsUSD(q.credits.balanceCents)}` : "";
+    const summary = q?.isUnlimited
+      ? `无限制${walletStr}`
+      : q?.hasUsage
+        ? `剩余 ${q.remainingPercent}%${walletStr}`
+        : `待刷新${walletStr}`;
+    rows.push({
+      platform: "cursor",
+      id: a.id,
+      title: maskIdentity(a.email || a.name || a.authId, privacyMode),
+      rawIdentity: a.email || a.name || a.authId || a.id,
+      groupName: a.groupId ? groupNameById?.get(a.groupId) : undefined,
+      tags: a.tags,
+      planLabel: (q?.planLabel || q?.planBadge || a.membershipType || "FREE").toUpperCase(),
+      quotaSummary: summary,
+      quotaPercent: q?.hasUsage ? (q.isUnlimited ? 100 : q.remainingPercent) : undefined,
+      statusWarn: a.isBanned ? a.statusReason || "账号受限" : a.requiresReauth ? a.reauthReason || "需重登" : a.quotaError,
+      isActive: activeIds.cursor === a.id,
+      canRefresh: true,
+    });
+  }
   return rows;
 }
 
@@ -134,6 +239,7 @@ export const CompactAccountTable: React.FC<{
   readonly busyRefreshKey: string | null;
   readonly busySwitchKey: string | null;
   readonly busyCheckinId: string | null;
+  readonly restartOnSwitch?: boolean;
   readonly onReorder?: (platform: AIPlatformId, orderedIds: string[]) => void;
   readonly onToggleSelect: (platform: AIPlatformId, id: string) => void;
   readonly onToggleSelectAll: () => void;
@@ -141,9 +247,12 @@ export const CompactAccountTable: React.FC<{
   readonly onOpenDetail: (platform: AIPlatformId, id: string) => void;
   readonly onSwitch: (platform: AIPlatformId, id: string) => void;
   readonly onOpenLaunchOptions?: (platform: AIPlatformId, id: string, label: string) => void;
+  readonly onExport?: (platform: AIPlatformId, id: string, label: string) => void;
   readonly onEdit?: (platform: AIPlatformId, id: string) => void;
   readonly onRefresh: (platform: AIPlatformId, id: string) => void;
   readonly onCheckin: (id: string) => void;
+  readonly onCheckinPlatform?: (platform: CheckinPlatformId, id: string) => void;
+  readonly onInstallAgyCli?: () => void;
   readonly onDelete: (platform: AIPlatformId, id: string, label: string) => void;
 }> = ({
   singlePlatform = null,
@@ -153,6 +262,7 @@ export const CompactAccountTable: React.FC<{
   busyRefreshKey,
   busySwitchKey,
   busyCheckinId,
+  restartOnSwitch = true,
   onReorder,
   onToggleSelect,
   onToggleSelectAll,
@@ -160,9 +270,12 @@ export const CompactAccountTable: React.FC<{
   onOpenDetail,
   onSwitch,
   onOpenLaunchOptions,
+  onExport,
   onEdit,
   onRefresh,
   onCheckin,
+  onCheckinPlatform,
+  onInstallAgyCli,
   onDelete,
 }) => {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -198,7 +311,9 @@ export const CompactAccountTable: React.FC<{
             const key = `${row.platform}:${row.id}`;
             const switching = busySwitchKey === key;
             const refreshing = busyRefreshKey === key;
-            const checkingIn = row.platform === "workbuddy" && busyCheckinId === row.id;
+            const checkingIn =
+              busyCheckinId === `${row.platform}:${row.id}` ||
+              (row.platform === "workbuddy" && busyCheckinId === row.id);
             const checked = selectedKeys.has(key);
 
             return (
@@ -278,8 +393,18 @@ export const CompactAccountTable: React.FC<{
                     </div>
                   )}
                   {row.statusWarn && (
-                    <div className="mt-0.5 max-w-[240px] truncate text-[10px]" style={{ color: "var(--mote-danger)" }}>
-                      {row.statusWarn}
+                    <div className="mt-0.5 flex max-w-[260px] items-center gap-1.5 text-[10px]" style={{ color: "var(--mote-danger)" }}>
+                      <span className="truncate" title={row.statusWarn}>{row.statusWarn}</span>
+                      {row.cliAction && (
+                        <AntigravityCliActionButton
+                          action={row.cliAction}
+                          testIdPrefix="table"
+                          accountId={row.id}
+                          isRefreshing={refreshing}
+                          onInstall={onInstallAgyCli}
+                          onRefresh={() => onRefresh(row.platform, row.id)}
+                        />
+                      )}
                     </div>
                   )}
                 </td>
@@ -288,10 +413,18 @@ export const CompactAccountTable: React.FC<{
                     <MoteButton
                       size="sm"
                       variant={row.isActive ? "soft" : "primary"}
-                      title={row.isActive ? "当前已是此账号" : "切到此账号"}
-                      disabled={row.isActive || switching}
+                      title={
+                        row.isActive
+                          ? restartOnSwitch
+                            ? "当前已是此账号，点击可再次切号并重启客户端"
+                            : "当前已是此账号，点击可重新写入凭据"
+                          : restartOnSwitch
+                            ? "切到此账号并重启客户端"
+                            : "切到此账号"
+                      }
+                      disabled={switching}
                       icon={switching ? <Loader2 size={11} className="animate-spin" /> : row.isActive ? <Check size={11} /> : <Play size={11} />}
-                      onClick={row.isActive ? undefined : () => onSwitch(row.platform, row.id)}
+                      onClick={() => onSwitch(row.platform, row.id)}
                     >
                       切号
                     </MoteButton>
@@ -304,6 +437,16 @@ export const CompactAccountTable: React.FC<{
                         onClick={() => onOpenLaunchOptions(row.platform, row.id, row.title)}
                       >
                         <ChevronDown size={13} />
+                      </MoteIconButton>
+                    )}
+                    {onExport && (
+                      <MoteIconButton
+                        size="sm"
+                        title="导出此账号（cockpit-tools / Mote 格式）"
+                        aria-label="导出账号"
+                        onClick={() => onExport(row.platform, row.id, row.rawIdentity)}
+                      >
+                        <Download size={13} />
                       </MoteIconButton>
                     )}
                     <MoteIconButton size="sm" title="查看详情" aria-label="查看详情" onClick={() => onOpenDetail(row.platform, row.id)}>
@@ -320,7 +463,13 @@ export const CompactAccountTable: React.FC<{
                         title={row.checkedInToday ? "今日已签到" : "执行每日签到"}
                         aria-label="每日签到"
                         disabled={checkingIn}
-                        onClick={() => onCheckin(row.id)}
+                        onClick={() => {
+                          if (onCheckinPlatform && (row.platform === "workbuddy" || row.platform === "trae" || row.platform === "qoder")) {
+                            onCheckinPlatform(row.platform, row.id);
+                          } else if (row.platform === "workbuddy") {
+                            onCheckin(row.id);
+                          }
+                        }}
                       >
                         <CalendarCheck2 size={13} />
                       </MoteIconButton>

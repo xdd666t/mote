@@ -51,6 +51,30 @@ func (r *Runtime) BatchUpdateTags(ctx context.Context, platformID string, ids []
 				r.state.WorkBuddyAccounts[i].Tags = apply(r.state.WorkBuddyAccounts[i].Tags)
 			}
 		}
+	case PlatformTrae:
+		for i := range r.state.TraeAccounts {
+			if _, ok := idSet[r.state.TraeAccounts[i].ID]; ok {
+				r.state.TraeAccounts[i].Tags = apply(r.state.TraeAccounts[i].Tags)
+			}
+		}
+	case PlatformQoder:
+		for i := range r.state.QoderAccounts {
+			if _, ok := idSet[r.state.QoderAccounts[i].ID]; ok {
+				r.state.QoderAccounts[i].Tags = apply(r.state.QoderAccounts[i].Tags)
+			}
+		}
+	case PlatformKiro:
+		for i := range r.state.KiroAccounts {
+			if _, ok := idSet[r.state.KiroAccounts[i].ID]; ok {
+				r.state.KiroAccounts[i].Tags = apply(r.state.KiroAccounts[i].Tags)
+			}
+		}
+	case PlatformCursor:
+		for i := range r.state.CursorAccounts {
+			if _, ok := idSet[r.state.CursorAccounts[i].ID]; ok {
+				r.state.CursorAccounts[i].Tags = apply(r.state.CursorAccounts[i].Tags)
+			}
+		}
 	default:
 		r.mu.Unlock()
 		return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
@@ -89,6 +113,30 @@ func (r *Runtime) BatchAssignGroup(ctx context.Context, platformID string, ids [
 				r.state.WorkBuddyAccounts[i].GroupID = gid
 			}
 		}
+	case PlatformTrae:
+		for i := range r.state.TraeAccounts {
+			if _, ok := idSet[r.state.TraeAccounts[i].ID]; ok {
+				r.state.TraeAccounts[i].GroupID = gid
+			}
+		}
+	case PlatformQoder:
+		for i := range r.state.QoderAccounts {
+			if _, ok := idSet[r.state.QoderAccounts[i].ID]; ok {
+				r.state.QoderAccounts[i].GroupID = gid
+			}
+		}
+	case PlatformKiro:
+		for i := range r.state.KiroAccounts {
+			if _, ok := idSet[r.state.KiroAccounts[i].ID]; ok {
+				r.state.KiroAccounts[i].GroupID = gid
+			}
+		}
+	case PlatformCursor:
+		for i := range r.state.CursorAccounts {
+			if _, ok := idSet[r.state.CursorAccounts[i].ID]; ok {
+				r.state.CursorAccounts[i].GroupID = gid
+			}
+		}
 	default:
 		r.mu.Unlock()
 		return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
@@ -107,7 +155,7 @@ func (r *Runtime) BatchAssignGroup(ctx context.Context, platformID string, ids [
 func (r *Runtime) UpsertGroup(ctx context.Context, platformID, id, name string) (HubSnapshot, AccountGroup, error) {
 	plat := strings.ToLower(strings.TrimSpace(platformID))
 	cleanName := strings.TrimSpace(name)
-	if plat != PlatformCodex && plat != PlatformAntigravity && plat != PlatformWorkBuddy {
+	if !isValidPlatform(plat) {
 		return r.Snapshot(), AccountGroup{}, fmt.Errorf("不支持的平台: %s", platformID)
 	}
 	if cleanName == "" {
@@ -174,6 +222,26 @@ func (r *Runtime) DeleteGroup(ctx context.Context, id string) (HubSnapshot, erro
 	for i := range r.state.WorkBuddyAccounts {
 		if r.state.WorkBuddyAccounts[i].GroupID == gid {
 			r.state.WorkBuddyAccounts[i].GroupID = ""
+		}
+	}
+	for i := range r.state.TraeAccounts {
+		if r.state.TraeAccounts[i].GroupID == gid {
+			r.state.TraeAccounts[i].GroupID = ""
+		}
+	}
+	for i := range r.state.QoderAccounts {
+		if r.state.QoderAccounts[i].GroupID == gid {
+			r.state.QoderAccounts[i].GroupID = ""
+		}
+	}
+	for i := range r.state.KiroAccounts {
+		if r.state.KiroAccounts[i].GroupID == gid {
+			r.state.KiroAccounts[i].GroupID = ""
+		}
+	}
+	for i := range r.state.CursorAccounts {
+		if r.state.CursorAccounts[i].GroupID == gid {
+			r.state.CursorAccounts[i].GroupID = ""
 		}
 	}
 	err := r.saveStateLocked(ctx)

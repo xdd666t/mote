@@ -10,7 +10,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useAppEnvironment, useTraceBool, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
-import { SysGeekTraceKeys } from "./generated/traceKeys";
+import { SysToolsTraceKeys } from "../generated/traceKeys";
 import {
   MoteBadge,
   MoteButton,
@@ -65,10 +65,10 @@ export const PortsPanel: React.FC = () => {
   const env = useAppEnvironment();
   const [ports, setPorts] = useState<PortEntry[]>([]);
   const [loading, setLoading] = useState(false);
-  const [autoRefresh, setAutoRefresh] = useTraceBool(SysGeekTraceKeys.sysgeekPortsAutoRefresh);
-  const [query, setQuery] = useTraceString(SysGeekTraceKeys.sysgeekPortsQuery);
+  const [autoRefresh, setAutoRefresh] = useTraceBool(SysToolsTraceKeys.systoolsPortsAutoRefresh);
+  const [query, setQuery] = useTraceString(SysToolsTraceKeys.systoolsPortsQuery);
   const [proto, setProto] = useTraceState<"ALL" | "TCP" | "UDP">(
-    SysGeekTraceKeys.sysgeekPortsProto,
+    SysToolsTraceKeys.systoolsPortsProto,
     normalizeProto,
   );
   const [killTarget, setKillTarget] = useState<PortEntry | null>(null);
@@ -76,7 +76,7 @@ export const PortsPanel: React.FC = () => {
   const loadPorts = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await env.backend.call("sys.listPorts", {});
+      const res = await env.backend.call("systools.listPorts", {});
       setPorts((res.ports ?? []) as PortEntry[]);
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : String(err));
@@ -114,7 +114,7 @@ export const PortsPanel: React.FC = () => {
     const target = killTarget;
     setKillTarget(null);
     try {
-      await env.backend.call("sys.killProcess", { pid: target.pid });
+      await env.backend.call("systools.killProcess", { pid: target.pid });
       showMoteToast(`已终止进程 ${target.processName} (PID ${target.pid})`);
       void loadPorts();
     } catch (err) {
@@ -213,7 +213,7 @@ export const HostsPanel: React.FC = () => {
 
   const load = useCallback(async () => {
     try {
-      const res = (await env.backend.call("sys.hostsSnapshot", {})) as unknown as HostsSnapshot;
+      const res = (await env.backend.call("systools.hostsSnapshot", {})) as unknown as HostsSnapshot;
       setSnap(res);
       setEditor(res.systemContent ?? "");
     } catch (err) {
@@ -226,7 +226,7 @@ export const HostsPanel: React.FC = () => {
   }, [load]);
 
   const toggleProfile = async (prof: HostsProfile, enabled: boolean) => {
-    const next = (await env.backend.call("sys.upsertHostsProfile", {
+    const next = (await env.backend.call("systools.upsertHostsProfile", {
       ...prof,
       enabled,
     })) as unknown as HostsSnapshot;
@@ -234,14 +234,14 @@ export const HostsPanel: React.FC = () => {
   };
 
   const composeEnabled = async () => {
-    const res = await env.backend.call("sys.composeHosts", {});
+    const res = await env.backend.call("systools.composeHosts", {});
     setEditor(res.content);
     showMoteToast("已将所有启用方案叠加合成为待写 Hosts（点击「写入系统」立即生效）");
   };
 
   const flushDns = async () => {
     try {
-      await env.backend.call("sys.flushDNS", {});
+      await env.backend.call("systools.flushDNS", {});
       showMoteToast("已刷新 Windows DNS 解析缓存");
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "刷新 DNS 失败");
@@ -252,7 +252,7 @@ export const HostsPanel: React.FC = () => {
     <div className="grid h-full min-h-0 grid-cols-1 gap-3.5 overflow-y-auto p-4 lg:grid-cols-12">
       <MoteCard className="flex flex-col gap-3 p-4 lg:col-span-4">
         <div className="flex items-center justify-between">
-          <span className="text-[13px] font-semibold">可组合 Hosts 方案库 (SwitchHosts)</span>
+          <span className="text-[13px] font-semibold">可组合 Hosts 方案库</span>
           <MoteButton size="sm" variant="soft" icon={<Layers size={12} />} onClick={() => void composeEnabled()}>
             合成启用项
           </MoteButton>
@@ -267,7 +267,7 @@ export const HostsPanel: React.FC = () => {
             onClick={async () => {
               setBusy(true);
               try {
-                const res = (await env.backend.call("sys.upsertHostsProfile", {
+                const res = (await env.backend.call("systools.upsertHostsProfile", {
                   name: newName.trim(),
                   content: editor,
                   enabled: true,
@@ -294,7 +294,7 @@ export const HostsPanel: React.FC = () => {
                 size="sm"
                 variant="danger"
                 onClick={async () => {
-                  const res = (await env.backend.call("sys.deleteHostsProfile", { id: p.id })) as unknown as HostsSnapshot;
+                  const res = (await env.backend.call("systools.deleteHostsProfile", { id: p.id })) as unknown as HostsSnapshot;
                   setSnap(res);
                 }}
               >
@@ -320,7 +320,7 @@ export const HostsPanel: React.FC = () => {
               onClick={async () => {
                 setBusy(true);
                 try {
-                  const res = await env.backend.call("sys.applyHosts", { content: editor });
+                  const res = await env.backend.call("systools.applyHosts", { content: editor });
                   showMoteToast(res.message || "已写入系统 Hosts");
                   void load();
                 } catch (err) {
@@ -348,14 +348,14 @@ export const HostsPanel: React.FC = () => {
 export const EnvVaultPanel: React.FC = () => {
   const env = useAppEnvironment();
   const [snap, setSnap] = useState<EnvSnapshot | null>(null);
-  const [query, setQuery] = useTraceString(SysGeekTraceKeys.sysgeekEnvQuery);
+  const [query, setQuery] = useTraceString(SysToolsTraceKeys.systoolsEnvQuery);
   const [newPath, setNewPath] = useState("");
   const [newKey, setNewKey] = useState("");
   const [newVal, setNewVal] = useState("");
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const res = (await env.backend.call("sys.inspectEnv", {})) as unknown as EnvSnapshot;
+    const res = (await env.backend.call("systools.inspectEnv", {})) as unknown as EnvSnapshot;
     setSnap(res);
   }, [env]);
 
@@ -386,7 +386,7 @@ export const EnvVaultPanel: React.FC = () => {
                   setBusy(true);
                   try {
                     const alive = snap.userPathEntries.filter((e) => e.exists).map((e) => e.path);
-                    await env.backend.call("sys.saveUserPath", { entries: alive });
+                    await env.backend.call("systools.saveUserPath", { entries: alive });
                     showMoteToast("已清理用户级死链并广播 WM_SETTINGCHANGE");
                     void load();
                   } finally {
@@ -408,7 +408,7 @@ export const EnvVaultPanel: React.FC = () => {
                 if (!snap) return;
                 setBusy(true);
                 try {
-                  await env.backend.call("sys.saveUserPath", { entries: [...snap.userPathEntries.map((e) => e.path), newPath.trim()] });
+                  await env.backend.call("systools.saveUserPath", { entries: [...snap.userPathEntries.map((e) => e.path), newPath.trim()] });
                   setNewPath("");
                   void load();
                 } finally {
@@ -423,14 +423,14 @@ export const EnvVaultPanel: React.FC = () => {
             {(snap?.userPathEntries ?? []).map((e, i) => (
               <div key={e.path + i} className="flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-xs" style={{ backgroundColor: e.exists ? "var(--mote-surface-subtle)" : "var(--mote-danger-soft)" }}>
                 <span className="truncate font-mono">{e.path}</span>
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex shrink-0 items-center gap-1">
                   {!e.exists && <AlertTriangle size={11} className="text-red-500" />}
                   <MoteIconButton
                     size="sm"
                     variant="danger"
                     onClick={async () => {
                       if (!snap) return;
-                      await env.backend.call("sys.saveUserPath", { entries: snap.userPathEntries.map((x) => x.path).filter((p) => p !== e.path) });
+                      await env.backend.call("systools.saveUserPath", { entries: snap.userPathEntries.map((x) => x.path).filter((p) => p !== e.path) });
                       void load();
                     }}
                   >
@@ -471,7 +471,7 @@ export const EnvVaultPanel: React.FC = () => {
             variant="primary"
             disabled={!newKey.trim() || busy}
             onClick={async () => {
-              await env.backend.call("sys.upsertUserEnv", { key: newKey.trim(), value: newVal });
+              await env.backend.call("systools.upsertUserEnv", { key: newKey.trim(), value: newVal });
               setNewKey("");
               setNewVal("");
               void load();
@@ -491,7 +491,7 @@ export const EnvVaultPanel: React.FC = () => {
                   <td className="break-all px-2.5 py-1.5 font-mono" style={{ color: "var(--mote-text-secondary)" }}>{v.value}</td>
                   <td className="w-10 px-2 py-1.5 text-right">
                     {v.scope === "user" && (
-                      <MoteIconButton size="sm" variant="danger" onClick={async () => { await env.backend.call("sys.deleteUserEnv", { key: v.key }); void load(); }}>
+                      <MoteIconButton size="sm" variant="danger" onClick={async () => { await env.backend.call("systools.deleteUserEnv", { key: v.key }); void load(); }}>
                         <Trash2 size={11} />
                       </MoteIconButton>
                     )}

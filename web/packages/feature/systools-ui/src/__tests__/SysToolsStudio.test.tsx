@@ -1,0 +1,175 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
+import { OperationTraceManager } from "@mote/core-persistence";
+import { FileUnlockerStudio } from "../studios/FileUnlockerStudio";
+import { TaskbarMonitorStudio } from "../studios/TaskbarMonitorStudio";
+import { systoolsFeatureManifest } from "../manifest";
+
+function createMockEnv(callSpy: ReturnType<typeof vi.fn>): AppEnvironment {
+  const backend = {
+    call: callSpy,
+    subscribe: vi.fn(() => () => {}),
+    close: vi.fn(),
+  } as unknown as AppEnvironment["backend"];
+  const traceManager = new OperationTraceManager({ backend });
+  return { backend, traceManager };
+}
+
+describe("systools-ui", () => {
+  it("registers standalone systools route and file-unlocker extra view", () => {
+    expect(systoolsFeatureManifest.id).toBe("systools");
+    expect(systoolsFeatureManifest.route.label).toBe("系统工具");
+    expect(systoolsFeatureManifest.extraViews?.["file-unlocker"]).toBeDefined();
+  });
+
+  it("renders TaskbarMonitorStudio trio capsule preview and persists style switch", async () => {
+    const callSpy = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "systools.taskbarStatus") {
+        return {
+          state: {
+            config: {
+              enabled: true,
+              style: "trio",
+              dock: "left",
+              theme: "auto",
+              unit: "bytes",
+              adapterName: "",
+              offsetX: 10,
+              floatX: 0,
+              floatY: 0,
+              locked: false,
+              clickThrough: false,
+              hideOnFullscreen: true,
+              autoStart: true,
+            },
+            visible: true,
+            supported: true,
+            systemLightTheme: true,
+            hiddenByFullscreen: false,
+          },
+          latest: {
+            uploadBps: 128 * 1024,
+            downloadBps: 3.4 * 1024 * 1024,
+            cpuPercent: 22,
+            memPercent: 58,
+            memUsedMb: 9216,
+            memTotalMb: 16384,
+            adapterName: "WLAN",
+            timestampMs: Date.now(),
+          },
+          history: [],
+          adapters: [{ name: "WLAN", description: "Wi-Fi 6", up: true, physical: true, speedMbps: 866 }],
+        };
+      }
+      if (method === "systools.setTaskbarConfig") {
+        return {
+          config: params,
+          visible: Boolean(params?.enabled),
+          supported: true,
+          systemLightTheme: true,
+          hiddenByFullscreen: false,
+        };
+      }
+      return {};
+    });
+
+    const env = createMockEnv(callSpy);
+    render(
+      <AppEnvironmentProvider value={env}>
+        <TaskbarMonitorStudio />
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("taskbar-capsule-preview")).toBeTruthy();
+      expect(screen.getAllByText("3.4 MB/s").length).toBeGreaterThanOrEqual(1);
+    });
+
+    fireEvent.click(screen.getByTestId("taskbar-style-minimal"));
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith(
+        "systools.setTaskbarConfig",
+        expect.objectContaining({ style: "minimal" }),
+      );
+    });
+  });
+
+  it("renders FileUnlockerStudio with HKCU context menu status and locking process unlock action", async () => {
+    const callSpy = vi.fn(async (method: string) => {
+      if (method === "systools.contextMenuStatus") {
+        return {
+          supported: true,
+          registered: true,
+          pathMatches: true,
+          currentExePath: "C:\\Mote\\Mote.exe",
+          registeredExePath: "C:\\Mote\\Mote.exe",
+          scope: "HKCU",
+          win11Hint: "零管理员写入当前用户注册表",
+        };
+      }
+      if (method === "systools.unlockerScan") {
+        return {
+          targetPath: "D:\\demo\\locked.txt",
+          exists: true,
+          isDir: false,
+          isReadOnly: false,
+          sizeBytes: 2048,
+          isElevated: false,
+          hasProtectedLocks: false,
+          scanDurationMs: 42,
+          processes: [
+            {
+              pid: 4321,
+              name: "node.exe",
+              exePath: "C:\\Program Files\\nodejs\\node.exe",
+              appType: "console",
+              handles: [{ handleValue: 128, objectPath: "D:\\demo\\locked.txt", accessMask: 0x12019f, canCloseDirectly: true }],
+              handleCount: 1,
+              canUnlockWithoutAdmin: true,
+              requiresAdmin: false,
+              isCriticalSystem: false,
+              isExplorer: false,
+              source: "nt+rm",
+            },
+          ],
+        };
+      }
+      if (method === "systools.unlockerAction") {
+        return {
+          success: true,
+          message: "已温和释放 1 个占用句柄",
+          closedHandles: 1,
+          needsAdminForResidual: false,
+          usedElevation: false,
+          deleted: false,
+          scheduledRebootDelete: false,
+        };
+      }
+      return {};
+    });
+
+    const env = createMockEnv(callSpy);
+    render(
+      <AppEnvironmentProvider value={env}>
+        <FileUnlockerStudio initialPath="D:\demo\locked.txt" />
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("已注册 · 零管理员 HKCU")).toBeTruthy();
+      expect(screen.getByText("node.exe")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("解除占用"));
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith(
+        "systools.unlockerAction",
+        expect.objectContaining({
+          targetPath: "D:\\demo\\locked.txt",
+          action: "unlock",
+        }),
+      );
+    });
+  });
+});

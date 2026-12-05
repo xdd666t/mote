@@ -36,6 +36,7 @@ export interface ExportDataParams {
   readonly accountIds?: readonly string[];
   readonly passphrase?: string;
   readonly savePath?: string;
+  readonly stripPersonalMeta?: boolean;
 }
 
 export class AIHubTransferActions {
@@ -104,6 +105,7 @@ export class AIHubTransferActions {
       accountIds: params.accountIds ? [...params.accountIds] : undefined,
       passphrase: params.passphrase,
       savePath: params.savePath,
+      stripPersonalMeta: params.stripPersonalMeta,
     })) as unknown as ExportDataResult;
     if (res.savedPath) {
       showMoteToast(`已导出 ${res.accountCount} 个账号至 ${res.fileName}`);
@@ -237,14 +239,21 @@ export class AIHubTransferActions {
     }
   }
 
-  public async listCheckinLogs(): Promise<readonly WorkBuddyCheckinLogRecord[]> {
-    const res = await this.env.backend.call("aihub.workbuddyCheckinLogs", {});
+  public async listCheckinLogs(platform: "workbuddy" | "trae" | "qoder" = "workbuddy"): Promise<readonly WorkBuddyCheckinLogRecord[]> {
+    const res =
+      platform === "workbuddy"
+        ? await this.env.backend.call("aihub.workbuddyCheckinLogs", {})
+        : await this.env.backend.call("aihub.platformCheckinLogs", { platform });
     return (res.logs ?? []) as unknown as WorkBuddyCheckinLogRecord[];
   }
 
-  public async clearCheckinLogs(): Promise<boolean> {
+  public async clearCheckinLogs(platform: "workbuddy" | "trae" | "qoder" = "workbuddy"): Promise<boolean> {
     try {
-      await this.env.backend.call("aihub.clearWorkbuddyCheckinLogs", {});
+      if (platform === "workbuddy") {
+        await this.env.backend.call("aihub.clearWorkbuddyCheckinLogs", {});
+      } else {
+        await this.env.backend.call("aihub.clearPlatformCheckinLogs", { platform });
+      }
       showMoteToast("已清空历史签到日志");
       return true;
     } catch (err) {

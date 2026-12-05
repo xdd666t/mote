@@ -16,11 +16,33 @@ const (
 	trayActionRefreshPrefix = "aihub:refresh:"
 )
 
+var trayFilterPlatforms = []string{
+	PlatformCodex,
+	PlatformAntigravity,
+	PlatformWorkBuddy,
+	PlatformTrae,
+	PlatformQoder,
+	PlatformKiro,
+	PlatformCursor,
+}
+
 var _ contract.TrayContributor = (*Runtime)(nil)
 
-// TrayContribution 返回当前三平台实时余量摘要与快捷切号子菜单（纯数据契约，零 GUI 依赖）。
+// TrayContribution 返回当前各平台实时余量摘要与按筛选范围收敛的快捷切号子菜单（纯数据契约，零 GUI 依赖）。
 func (r *Runtime) TrayContribution() contract.TrayContribution {
-	return BuildTrayContribution(r.Snapshot())
+	var filters map[string]string
+	if r.store != nil {
+		filters = make(map[string]string, len(trayFilterPlatforms))
+		for _, p := range trayFilterPlatforms {
+			if raw := r.store.ReadTrace("aihub.tab_filter_" + p); raw != "" {
+				filters[p] = raw
+			}
+		}
+	}
+	return BuildTrayContributionWithOptions(r.Snapshot(), TrayBuildOptions{
+		TabFilters: filters,
+		NowMs:      time.Now().UnixMilli(),
+	})
 }
 
 // HandleTrayAction 处理由系统托盘触发的 AIHub 快捷切号与配额刷新动作。
@@ -65,16 +87,40 @@ func (r *Runtime) HandleTrayAction(ctx context.Context, actionID string) (bool, 
 	return false, nil, nil
 }
 
-// BuildTrayContribution 从 AIHub 快照纯函数式构建托盘悬停摘要片段与三平台快捷子菜单。
+// BuildTrayContribution 从 AIHub 快照纯函数式构建托盘悬停摘要片段与各平台快捷子菜单。
 func BuildTrayContribution(snap HubSnapshot) contract.TrayContribution {
+	return BuildTrayContributionWithOptions(snap, TrayBuildOptions{})
+}
+
+// BuildTrayContributionWithOptions 结合 OperationTrace 中的平台筛选与排序条件构建托盘菜单，
+// 保证推荐逻辑、有效配额预测与可见账号范围与总览页完全一致。
+func BuildTrayContributionWithOptions(snap HubSnapshot, opts TrayBuildOptions) contract.TrayContribution {
+	nowMs := resolveTrayNowMs(opts.NowMs)
+	parsedFilters := make(map[string]trayTabFilterState, len(trayFilterPlatforms))
+	for _, p := range trayFilterPlatforms {
+		parsedFilters[p] = parseTrayTabFilter(p, opts.TabFilters[p])
+	}
+
 	var fragments []string
-	if cur := findActiveCodex(&snap); cur != nil && cur.Quota != nil && (cur.Quota.HourlyPresent || cur.Quota.WeeklyPresent) {
-		fragments = append(fragments, fmt.Sprintf("Codex %d%%/%d%%", cur.Quota.HourlyPercentage, cur.Quota.WeeklyPercentage))
+	if cur := findActiveCodex(&snap); cur != nil {
+		if eff, ok := getEffectiveCodexQuota(cur.Quota, nowMs); ok {
+			switch {
+			case eff.HasHourly && eff.HasWeekly:
+				fragments = append(fragments, fmt.Sprintf("Codex %d%%/%d%%", eff.HourlyPct, eff.WeeklyPct))
+			case eff.HasHourly:
+				fragments = append(fragments, fmt.Sprintf("Codex 5h %d%%", eff.HourlyPct))
+			case eff.HasWeekly:
+				fragments = append(fragments, fmt.Sprintf("Codex 7d %d%%", eff.WeeklyPct))
+			}
+		}
 	}
 	if cur := findActiveAG(&snap); cur != nil && cur.Quota != nil && len(cur.Quota.Buckets) > 0 {
-		fragments = append(fragments, fmt.Sprintf("AG %d%%", agMinBucketPct(cur.Quota.Buckets)))
+		eff := getEffectiveAGQuota(cur.Quota.Buckets, nowMs)
+		if eff.MinPercentage >= 0 {
+			fragments = append(fragments, fmt.Sprintf("AG %d%%", eff.MinPercentage))
+		}
 	}
-	if cur := findActiveWB(&snap); cur != nil && cur.Quota != nil && cur.Quota.HasTotalLeft {
+	if cur := findActiveWB(&snap); cur != nil && cur.Quota != nil && (cur.Quota.Unlimited || cur.Quota.HasTotalLeft) {
 		if cur.Quota.Unlimited {
 			fragments = append(fragments, "WB 无限")
 		} else {
@@ -83,160 +129,220 @@ func BuildTrayContribution(snap HubSnapshot) contract.TrayContribution {
 	}
 
 	var items []contract.TrayMenuItemSpec
-	if m, ok := buildCodexTraySubmenu(&snap); ok {
+	if m, ok := buildCodexTraySubmenu(&snap, parsedFilters[PlatformCodex], nowMs); ok {
 		items = append(items, m)
 	}
-	if m, ok := buildAGTraySubmenu(&snap); ok {
+	if m, ok := buildAGTraySubmenu(&snap, parsedFilters[PlatformAntigravity], nowMs); ok {
 		items = append(items, m)
 	}
-	if m, ok := buildWBTraySubmenu(&snap); ok {
+	if m, ok := buildWBTraySubmenu(&snap, parsedFilters[PlatformWorkBuddy]); ok {
 		items = append(items, m)
 	}
+	fragments, items = appendNewPlatformTrayContributions(&snap, parsedFilters, nowMs, fragments, items)
 	return contract.TrayContribution{
 		TooltipFragments: fragments,
 		Items:            items,
 	}
 }
 
-func buildCodexTraySubmenu(snap *HubSnapshot) (contract.TrayMenuItemSpec, bool) {
+func buildCodexTraySubmenu(snap *HubSnapshot, filter trayTabFilterState, nowMs int64) (contract.TrayMenuItemSpec, bool) {
 	if len(snap.CodexAccounts) == 0 {
 		return contract.TrayMenuItemSpec{}, false
 	}
 	activeID := snap.ActiveAccountIDs[PlatformCodex]
 	cur := findActiveCodex(snap)
-	header := fmt.Sprintf("Codex (%d)", len(snap.CodexAccounts))
+	filterScoped := filter.hasActiveFilter()
+	visible := filterAndSortCodexAccounts(snap.CodexAccounts, filter, activeID, nowMs)
+
+	header := formatPlatformHeaderCount("Codex", len(visible), len(snap.CodexAccounts), filterScoped)
 	if cur != nil {
 		label := shortTrayLabel(firstNonEmpty(cur.DisplayName, cur.Email), snap.Settings.PrivacyMode)
-		if cur.Quota != nil && (cur.Quota.HourlyPresent || cur.Quota.WeeklyPresent) {
-			header = fmt.Sprintf("Codex · %s (5h %d%% / 7d %d%%)", label, cur.Quota.HourlyPercentage, cur.Quota.WeeklyPercentage)
+		if cur.AuthMode == "apikey" {
+			header = fmt.Sprintf("Codex · %s (API Key)", label)
+		} else if eff, ok := getEffectiveCodexQuota(cur.Quota, nowMs); ok {
+			header = fmt.Sprintf("Codex · %s (%s)", label, formatCodexEffectiveInline(eff))
 		} else {
 			header = fmt.Sprintf("Codex · %s", label)
 		}
 	}
+
 	var sub []contract.TrayMenuItemSpec
-	if rec := pickRecommendedCodex(snap.CodexAccounts, activeID); rec != nil {
-		recLabel := shortTrayLabel(firstNonEmpty(rec.DisplayName, rec.Email), snap.Settings.PrivacyMode)
+	if rec := pickRecommendedCodex(visible, activeID, nowMs); rec != nil {
+		recLabel := shortTrayLabel(firstNonEmpty(rec.Account.DisplayName, rec.Account.Email), snap.Settings.PrivacyMode)
 		sub = append(sub, contract.TrayMenuItemSpec{
-			ID:       "tray_codex_rec_" + rec.ID,
-			Label:    fmt.Sprintf("一键切到推荐号: %s (%d%%/%d%%)", recLabel, rec.Quota.HourlyPercentage, rec.Quota.WeeklyPercentage),
-			ActionID: trayActionSwitchPrefix + PlatformCodex + ":" + rec.ID,
+			ID:       "tray_codex_rec_" + rec.Account.ID,
+			Label:    formatRecommendedLabel(recLabel, rec.Reason, filterScoped),
+			ActionID: trayActionSwitchPrefix + PlatformCodex + ":" + rec.Account.ID,
 		})
 	}
-	sub = append(sub,
-		contract.TrayMenuItemSpec{
-			ID:       "tray_codex_refresh",
-			Label:    "刷新 Codex 配额",
-			ActionID: trayActionRefreshPrefix + PlatformCodex,
-		},
-		contract.TrayMenuItemSpec{Separator: true},
-	)
+	sub = append(sub, contract.TrayMenuItemSpec{
+		ID:       "tray_codex_refresh",
+		Label:    "刷新 Codex 配额",
+		ActionID: trayActionRefreshPrefix + PlatformCodex,
+	})
 
-	limit := minInt(len(snap.CodexAccounts), trayMaxAccounts)
-	for i := 0; i < limit; i++ {
-		acc := snap.CodexAccounts[i]
-		lbl := shortTrayLabel(firstNonEmpty(acc.DisplayName, acc.Email), snap.Settings.PrivacyMode)
-		if acc.Quota != nil && (acc.Quota.HourlyPresent || acc.Quota.WeeklyPresent) {
-			lbl = fmt.Sprintf("%s  [%d%% / %d%%]", lbl, acc.Quota.HourlyPercentage, acc.Quota.WeeklyPercentage)
+	if len(visible) > 0 {
+		sub = append(sub, contract.TrayMenuItemSpec{Separator: true})
+		limit := minInt(len(visible), trayMaxAccounts)
+		for i := 0; i < limit; i++ {
+			acc := visible[i]
+			lbl := shortTrayLabel(firstNonEmpty(acc.DisplayName, acc.Email), snap.Settings.PrivacyMode)
+			if acc.AuthMode == "apikey" {
+				lbl = fmt.Sprintf("%s  [API Key]", lbl)
+			} else if eff, ok := getEffectiveCodexQuota(acc.Quota, nowMs); ok {
+				lbl = fmt.Sprintf("%s  [%s]", lbl, formatCodexEffectiveInline(eff))
+			}
+			sub = append(sub, contract.TrayMenuItemSpec{
+				ID:       "tray_codex_" + acc.ID,
+				Label:    lbl,
+				Checked:  acc.ID == activeID,
+				ActionID: trayActionSwitchPrefix + PlatformCodex + ":" + acc.ID,
+			})
 		}
-		sub = append(sub, contract.TrayMenuItemSpec{
-			ID:       "tray_codex_" + acc.ID,
-			Label:    lbl,
-			Checked:  acc.ID == activeID,
-			ActionID: trayActionSwitchPrefix + PlatformCodex + ":" + acc.ID,
-		})
 	}
 	return contract.TrayMenuItemSpec{ID: "tray_group_codex", Label: header, Submenu: sub}, true
 }
 
-func buildAGTraySubmenu(snap *HubSnapshot) (contract.TrayMenuItemSpec, bool) {
+func buildAGTraySubmenu(snap *HubSnapshot, filter trayTabFilterState, nowMs int64) (contract.TrayMenuItemSpec, bool) {
 	if len(snap.AntigravityAccounts) == 0 {
 		return contract.TrayMenuItemSpec{}, false
 	}
 	activeID := snap.ActiveAccountIDs[PlatformAntigravity]
 	cur := findActiveAG(snap)
-	header := fmt.Sprintf("Antigravity (%d)", len(snap.AntigravityAccounts))
+	filterScoped := filter.hasActiveFilter()
+	visible := filterAndSortAGAccounts(snap.AntigravityAccounts, filter, activeID, nowMs)
+
+	header := formatPlatformHeaderCount("Antigravity", len(visible), len(snap.AntigravityAccounts), filterScoped)
 	if cur != nil {
 		label := shortTrayLabel(firstNonEmpty(cur.Email, cur.DisplayName), snap.Settings.PrivacyMode)
 		if cur.Quota != nil && len(cur.Quota.Buckets) > 0 {
-			header = fmt.Sprintf("Antigravity · %s (%d%%)", label, agMinBucketPct(cur.Quota.Buckets))
+			eff := getEffectiveAGQuota(cur.Quota.Buckets, nowMs)
+			header = fmt.Sprintf("Antigravity · %s (%d%%)", label, eff.MinPercentage)
 		} else {
 			header = fmt.Sprintf("Antigravity · %s", label)
 		}
 	}
+
 	var sub []contract.TrayMenuItemSpec
-	if rec := pickRecommendedAG(snap.AntigravityAccounts, activeID); rec != nil {
-		recLabel := shortTrayLabel(firstNonEmpty(rec.Email, rec.DisplayName), snap.Settings.PrivacyMode)
+	if rec := pickRecommendedAG(visible, activeID, nowMs); rec != nil {
+		recLabel := shortTrayLabel(firstNonEmpty(rec.Account.Email, rec.Account.DisplayName), snap.Settings.PrivacyMode)
 		sub = append(sub, contract.TrayMenuItemSpec{
-			ID:       "tray_ag_rec_" + rec.ID,
-			Label:    fmt.Sprintf("一键切到推荐号: %s (%d%%)", recLabel, agMinBucketPct(rec.Quota.Buckets)),
-			ActionID: trayActionSwitchPrefix + PlatformAntigravity + ":" + rec.ID,
+			ID:       "tray_ag_rec_" + rec.Account.ID,
+			Label:    formatRecommendedLabel(recLabel, rec.Reason, filterScoped),
+			ActionID: trayActionSwitchPrefix + PlatformAntigravity + ":" + rec.Account.ID,
 		})
 	}
-	sub = append(sub,
-		contract.TrayMenuItemSpec{
-			ID:       "tray_ag_refresh",
-			Label:    "刷新 Antigravity 配额",
-			ActionID: trayActionRefreshPrefix + PlatformAntigravity,
-		},
-		contract.TrayMenuItemSpec{Separator: true},
-	)
+	sub = append(sub, contract.TrayMenuItemSpec{
+		ID:       "tray_ag_refresh",
+		Label:    "刷新 Antigravity 配额",
+		ActionID: trayActionRefreshPrefix + PlatformAntigravity,
+	})
 
-	limit := minInt(len(snap.AntigravityAccounts), trayMaxAccounts)
-	for i := 0; i < limit; i++ {
-		acc := snap.AntigravityAccounts[i]
-		lbl := shortTrayLabel(firstNonEmpty(acc.Email, acc.DisplayName), snap.Settings.PrivacyMode)
-		if acc.Quota != nil && len(acc.Quota.Buckets) > 0 {
-			lbl = fmt.Sprintf("%s  [%d%%]", lbl, agMinBucketPct(acc.Quota.Buckets))
+	if len(visible) > 0 {
+		sub = append(sub, contract.TrayMenuItemSpec{Separator: true})
+		limit := minInt(len(visible), trayMaxAccounts)
+		for i := 0; i < limit; i++ {
+			acc := visible[i]
+			lbl := shortTrayLabel(firstNonEmpty(acc.Email, acc.DisplayName), snap.Settings.PrivacyMode)
+			if acc.Quota != nil && len(acc.Quota.Buckets) > 0 {
+				eff := getEffectiveAGQuota(acc.Quota.Buckets, nowMs)
+				summary := formatAGEffectiveSummary(eff)
+				if eff.AnyExpired {
+					summary += "（已重置）"
+				}
+				if summary != "" {
+					lbl = fmt.Sprintf("%s  [%s]", lbl, summary)
+				}
+			}
+			sub = append(sub, contract.TrayMenuItemSpec{
+				ID:       "tray_ag_" + acc.ID,
+				Label:    lbl,
+				Checked:  acc.ID == activeID,
+				ActionID: trayActionSwitchPrefix + PlatformAntigravity + ":" + acc.ID,
+			})
 		}
-		sub = append(sub, contract.TrayMenuItemSpec{
-			ID:       "tray_ag_" + acc.ID,
-			Label:    lbl,
-			Checked:  acc.ID == activeID,
-			ActionID: trayActionSwitchPrefix + PlatformAntigravity + ":" + acc.ID,
-		})
 	}
 	return contract.TrayMenuItemSpec{ID: "tray_group_ag", Label: header, Submenu: sub}, true
 }
 
-func buildWBTraySubmenu(snap *HubSnapshot) (contract.TrayMenuItemSpec, bool) {
+func buildWBTraySubmenu(snap *HubSnapshot, filter trayTabFilterState) (contract.TrayMenuItemSpec, bool) {
 	if len(snap.WorkBuddyAccounts) == 0 {
 		return contract.TrayMenuItemSpec{}, false
 	}
 	activeID := snap.ActiveAccountIDs[PlatformWorkBuddy]
 	cur := findActiveWB(snap)
-	header := fmt.Sprintf("WorkBuddy (%d)", len(snap.WorkBuddyAccounts))
+	filterScoped := filter.hasActiveFilter()
+	visible := filterAndSortWBAccounts(snap.WorkBuddyAccounts, filter, activeID)
+
+	header := formatPlatformHeaderCount("WorkBuddy", len(visible), len(snap.WorkBuddyAccounts), filterScoped)
 	if cur != nil {
 		label := shortTrayLabel(firstNonEmpty(cur.Nickname, firstNonEmpty(cur.Email, cur.UID)), snap.Settings.PrivacyMode)
-		if cur.Quota != nil && cur.Quota.HasTotalLeft {
-			header = fmt.Sprintf("WorkBuddy · %s (%.0f分)", label, math.Round(cur.Quota.TotalLeft))
+		if cur.Quota != nil && cur.Quota.Unlimited {
+			header = fmt.Sprintf("WorkBuddy · %s (无限制)", label)
+		} else if cur.Quota != nil && cur.Quota.HasTotalLeft {
+			header = fmt.Sprintf("WorkBuddy · %s (%s 积分)", label, formatTrayCredits(cur.Quota.TotalLeft))
 		} else {
 			header = fmt.Sprintf("WorkBuddy · %s", label)
 		}
 	}
-	sub := []contract.TrayMenuItemSpec{
-		{
-			ID:       "tray_wb_refresh",
-			Label:    "刷新 WorkBuddy 积分",
-			ActionID: trayActionRefreshPrefix + PlatformWorkBuddy,
-		},
-		{Separator: true},
-	}
 
-	limit := minInt(len(snap.WorkBuddyAccounts), trayMaxAccounts)
-	for i := 0; i < limit; i++ {
-		acc := snap.WorkBuddyAccounts[i]
-		lbl := shortTrayLabel(firstNonEmpty(acc.Nickname, firstNonEmpty(acc.Email, acc.UID)), snap.Settings.PrivacyMode)
-		if acc.Quota != nil && acc.Quota.HasTotalLeft {
-			lbl = fmt.Sprintf("%s  [%.0f分]", lbl, math.Round(acc.Quota.TotalLeft))
-		}
+	var sub []contract.TrayMenuItemSpec
+	if rec := pickRecommendedWB(visible, activeID); rec != nil {
+		recLabel := shortTrayLabel(firstNonEmpty(rec.Account.Nickname, firstNonEmpty(rec.Account.Email, rec.Account.UID)), snap.Settings.PrivacyMode)
 		sub = append(sub, contract.TrayMenuItemSpec{
-			ID:       "tray_wb_" + acc.ID,
-			Label:    lbl,
-			Checked:  acc.ID == activeID,
-			ActionID: trayActionSwitchPrefix + PlatformWorkBuddy + ":" + acc.ID,
+			ID:       "tray_wb_rec_" + rec.Account.ID,
+			Label:    formatRecommendedLabel(recLabel, rec.Reason, filterScoped),
+			ActionID: trayActionSwitchPrefix + PlatformWorkBuddy + ":" + rec.Account.ID,
 		})
 	}
+	sub = append(sub, contract.TrayMenuItemSpec{
+		ID:       "tray_wb_refresh",
+		Label:    "刷新 WorkBuddy 积分",
+		ActionID: trayActionRefreshPrefix + PlatformWorkBuddy,
+	})
+
+	if len(visible) > 0 {
+		sub = append(sub, contract.TrayMenuItemSpec{Separator: true})
+		limit := minInt(len(visible), trayMaxAccounts)
+		for i := 0; i < limit; i++ {
+			acc := visible[i]
+			lbl := shortTrayLabel(firstNonEmpty(acc.Nickname, firstNonEmpty(acc.Email, acc.UID)), snap.Settings.PrivacyMode)
+			if acc.Quota != nil && acc.Quota.Unlimited {
+				lbl = fmt.Sprintf("%s  [无限制]", lbl)
+			} else if acc.Quota != nil && acc.Quota.HasTotalLeft {
+				badge := fmt.Sprintf("%s 积分", formatTrayCredits(acc.Quota.TotalLeft))
+				if acc.Quota.Expiring24h > 0 {
+					badge += fmt.Sprintf(" · 24h到期 %s", formatTrayCredits(acc.Quota.Expiring24h))
+				}
+				lbl = fmt.Sprintf("%s  [%s]", lbl, badge)
+			}
+			sub = append(sub, contract.TrayMenuItemSpec{
+				ID:       "tray_wb_" + acc.ID,
+				Label:    lbl,
+				Checked:  acc.ID == activeID,
+				ActionID: trayActionSwitchPrefix + PlatformWorkBuddy + ":" + acc.ID,
+			})
+		}
+	}
 	return contract.TrayMenuItemSpec{ID: "tray_group_wb", Label: header, Submenu: sub}, true
+}
+
+func formatPlatformHeaderCount(name string, visibleCount, totalCount int, filterScoped bool) string {
+	if filterScoped {
+		return fmt.Sprintf("%s (%d/%d)", name, visibleCount, totalCount)
+	}
+	return fmt.Sprintf("%s (%d)", name, totalCount)
+}
+
+func formatCodexEffectiveInline(eff effectiveCodexResult) string {
+	var parts []string
+	if eff.HasHourly {
+		parts = append(parts, fmt.Sprintf("5h %d%%", eff.HourlyPct))
+	}
+	if eff.HasWeekly {
+		parts = append(parts, fmt.Sprintf("7d %d%%", eff.WeeklyPct))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func findActiveCodex(snap *HubSnapshot) *CodexAccountRecord {
@@ -269,50 +375,6 @@ func findActiveWB(snap *HubSnapshot) *WorkBuddyAccountRecord {
 	return nil
 }
 
-func pickRecommendedCodex(list []CodexAccountRecord, activeID string) *CodexAccountRecord {
-	var best *CodexAccountRecord
-	bestScore := -1
-	for i := range list {
-		a := &list[i]
-		if a.ID == activeID || a.AuthMode == "apikey" || a.Disabled || a.RequiresReauth || a.Quota == nil {
-			continue
-		}
-		sc := (a.Quota.HourlyPercentage + a.Quota.WeeklyPercentage) / 2
-		if sc > bestScore {
-			bestScore = sc
-			best = a
-		}
-	}
-	return best
-}
-
-func pickRecommendedAG(list []AntigravityAccountRecord, activeID string) *AntigravityAccountRecord {
-	var best *AntigravityAccountRecord
-	bestScore := -1
-	for i := range list {
-		a := &list[i]
-		if a.ID == activeID || a.Disabled || a.RequiresReauth || a.PendingOAuth || a.Quota == nil || a.Quota.IsForbidden || len(a.Quota.Buckets) == 0 {
-			continue
-		}
-		sc := agMinBucketPct(a.Quota.Buckets)
-		if sc > bestScore {
-			bestScore = sc
-			best = a
-		}
-	}
-	return best
-}
-
-func agMinBucketPct(buckets []AntigravityQuotaBucket) int {
-	minPct := 100
-	for _, b := range buckets {
-		if b.Percentage < minPct {
-			minPct = b.Percentage
-		}
-	}
-	return minPct
-}
-
 func shortTrayLabel(raw string, privacy bool) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -320,15 +382,19 @@ func shortTrayLabel(raw string, privacy bool) string {
 	}
 	if privacy {
 		if at := strings.IndexByte(s, '@'); at > 1 {
-			return s[:minInt(2, at)] + "***@" + s[at+1:]
+			local := []rune(s[:at])
+			prefixLen := minInt(2, len(local))
+			return string(local[:prefixLen]) + "***@" + s[at+1:]
 		}
-		if len(s) > 4 {
-			return s[:2] + "***" + s[len(s)-2:]
+		runes := []rune(s)
+		if len(runes) > 4 {
+			return string(runes[:2]) + "***" + string(runes[len(runes)-2:])
 		}
 		return "****"
 	}
-	if len(s) > 26 {
-		return s[:23] + "..."
+	runes := []rune(s)
+	if len(runes) > 26 {
+		return string(runes[:23]) + "..."
 	}
 	return s
 }

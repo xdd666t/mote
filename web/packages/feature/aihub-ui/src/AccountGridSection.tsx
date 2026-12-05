@@ -5,10 +5,19 @@ import type {
   AIPlatformId,
   AntigravityAccountRecord,
   CodexAccountRecord,
+  CursorAccountRecord,
+  KiroAccountRecord,
+  QoderAccountRecord,
+  TraeAccountRecord,
   WorkBuddyAccountRecord,
 } from "./types";
+import type { CheckinPlatformId } from "./AIHubCheckinActions";
 import { AntigravityAccountCard } from "./cards/AntigravityAccountCard";
 import { CodexAccountCard } from "./cards/CodexAccountCard";
+import { CursorAccountCard } from "./cards/CursorAccountCard";
+import { KiroAccountCard } from "./cards/KiroAccountCard";
+import { QoderAccountCard } from "./cards/QoderAccountCard";
+import { TraeAccountCard } from "./cards/TraeAccountCard";
 import { WorkBuddyAccountCard } from "./cards/WorkBuddyAccountCard";
 
 export interface AccountGridSectionProps {
@@ -17,6 +26,10 @@ export interface AccountGridSectionProps {
   readonly codexAccounts: readonly CodexAccountRecord[];
   readonly antigravityAccounts: readonly AntigravityAccountRecord[];
   readonly workBuddyAccounts: readonly WorkBuddyAccountRecord[];
+  readonly traeAccounts?: readonly TraeAccountRecord[];
+  readonly qoderAccounts?: readonly QoderAccountRecord[];
+  readonly kiroAccounts?: readonly KiroAccountRecord[];
+  readonly cursorAccounts?: readonly CursorAccountRecord[];
   readonly activeIds: Readonly<Record<string, string>>;
   readonly groupNameById: ReadonlyMap<string, string>;
   readonly selectedKeys: ReadonlySet<string>;
@@ -26,6 +39,8 @@ export interface AccountGridSectionProps {
   readonly privacyMode: boolean;
   readonly restartOnSwitch?: boolean;
   readonly nowMs: number;
+  readonly agyCliInstalling?: boolean;
+  readonly agyCliReady?: boolean;
   readonly onReorder: (platform: AIPlatformId, orderedIds: string[]) => void;
   readonly onToggleSelect: (platform: AIPlatformId, id: string) => void;
   readonly onCopyIdentity: (identity: string) => void;
@@ -35,12 +50,16 @@ export interface AccountGridSectionProps {
   readonly onOpenLaunchOptions?: (platform: AIPlatformId, id: string, label: string) => void;
   readonly onRefresh: (platform: AIPlatformId, id: string) => void;
   readonly onReauth: (platform: AIPlatformId, id: string) => void;
+  readonly onInstallAgyCli?: () => void;
   readonly onCheckin: (id: string) => void;
+  readonly onCheckinPlatform?: (platform: CheckinPlatformId, id: string) => void;
   readonly onOpenValidation: (url: string) => void;
   readonly onCopyValidation?: (url: string) => void;
+  readonly onExport?: (platform: AIPlatformId, id: string, label: string) => void;
   readonly onEditCodex: (acc: CodexAccountRecord) => void;
   readonly onEditAG: (acc: AntigravityAccountRecord) => void;
   readonly onEditWB: (acc: WorkBuddyAccountRecord) => void;
+  readonly onEditAccount?: (platform: AIPlatformId, id: string) => void;
   readonly onDelete: (platform: AIPlatformId, id: string, label: string) => void;
 }
 
@@ -50,6 +69,10 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
   codexAccounts,
   antigravityAccounts,
   workBuddyAccounts,
+  traeAccounts = [],
+  qoderAccounts = [],
+  kiroAccounts = [],
+  cursorAccounts = [],
   activeIds,
   groupNameById,
   selectedKeys,
@@ -59,6 +82,8 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
   privacyMode,
   restartOnSwitch = true,
   nowMs,
+  agyCliInstalling = false,
+  agyCliReady = false,
   onReorder,
   onToggleSelect,
   onCopyIdentity,
@@ -68,15 +93,25 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
   onOpenLaunchOptions,
   onRefresh,
   onReauth,
+  onInstallAgyCli,
   onCheckin,
+  onCheckinPlatform,
   onOpenValidation,
   onCopyValidation,
+  onExport,
   onEditCodex,
   onEditAG,
   onEditWB,
+  onEditAccount,
   onDelete,
 }) => {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const isCheckingIn = (p: CheckinPlatformId, id: string) =>
+    busyCheckinId === `${p}:${id}` || (p === "workbuddy" && busyCheckinId === id);
+  const triggerCheckin = (p: CheckinPlatformId, id: string) => {
+    if (onCheckinPlatform) onCheckinPlatform(p, id);
+    else if (p === "workbuddy") onCheckin(id);
+  };
 
   const renderCards = (sortable: boolean) => (
     <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(312px, 1fr))" }}>
@@ -104,6 +139,7 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           }
           onRefresh={() => onRefresh("codex", acc.id)}
           onReauth={() => onReauth("codex", acc.id)}
+          onExport={onExport ? () => onExport("codex", acc.id, acc.displayName || acc.email || acc.id) : undefined}
           onEdit={() => onEditCodex(acc)}
           onDelete={() => onDelete("codex", acc.id, acc.displayName || acc.email)}
         />
@@ -121,6 +157,8 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           restartOnSwitch={restartOnSwitch}
           sortable={sortable}
           nowMs={nowMs}
+          agyCliInstalling={agyCliInstalling}
+          agyCliReady={agyCliReady}
           onToggleSelect={() => onToggleSelect("antigravity", acc.id)}
           onCopyIdentity={() => onCopyIdentity(acc.email || acc.displayName || acc.id)}
           onOpenDetail={() => onOpenDetail("antigravity", acc.id)}
@@ -133,8 +171,10 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           }
           onRefresh={() => onRefresh("antigravity", acc.id)}
           onReauth={() => onReauth("antigravity", acc.id)}
+          onInstallAgyCli={onInstallAgyCli}
           onOpenValidation={onOpenValidation}
           onCopyValidation={onCopyValidation}
+          onExport={onExport ? () => onExport("antigravity", acc.id, acc.email || acc.displayName || acc.id) : undefined}
           onEdit={() => onEditAG(acc)}
           onDelete={() => onDelete("antigravity", acc.id, acc.email || acc.displayName || acc.id)}
         />
@@ -148,7 +188,7 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           selected={selectedKeys.has(`workbuddy:${acc.id}`)}
           isRefreshing={busyRefreshKey === `workbuddy:${acc.id}`}
           isSwitching={busySwitchKey === `workbuddy:${acc.id}`}
-          isCheckingIn={busyCheckinId === acc.id}
+          isCheckingIn={isCheckingIn("workbuddy", acc.id)}
           privacyMode={privacyMode}
           restartOnSwitch={restartOnSwitch}
           sortable={sortable}
@@ -163,12 +203,129 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
               : undefined
           }
           onRefresh={() => onRefresh("workbuddy", acc.id)}
-          onCheckin={() => onCheckin(acc.id)}
+          onCheckin={() => triggerCheckin("workbuddy", acc.id)}
           onReauth={() => onReauth("workbuddy", acc.id)}
+          onExport={onExport ? () => onExport("workbuddy", acc.id, acc.nickname || acc.email || acc.uid || acc.id) : undefined}
           onEdit={() => onEditWB(acc)}
           onDelete={() => onDelete("workbuddy", acc.id, acc.nickname || acc.email || acc.uid || acc.id)}
         />
       ))}
+      {traeAccounts.map((acc) => {
+        const label = acc.nickname || acc.email || acc.userId || acc.id;
+        return (
+          <TraeAccountCard
+            key={acc.id}
+            account={acc}
+            groupName={acc.groupId ? groupNameById.get(acc.groupId) : undefined}
+            isActive={activeIds.trae === acc.id}
+            selected={selectedKeys.has(`trae:${acc.id}`)}
+            isRefreshing={busyRefreshKey === `trae:${acc.id}`}
+            isSwitching={busySwitchKey === `trae:${acc.id}`}
+            isCheckingIn={isCheckingIn("trae", acc.id)}
+            privacyMode={privacyMode}
+            restartOnSwitch={restartOnSwitch}
+            sortable={sortable}
+            nowMs={nowMs}
+            onToggleSelect={() => onToggleSelect("trae", acc.id)}
+            onCopyIdentity={() => onCopyIdentity(acc.email || acc.userId || label)}
+            onOpenDetail={() => onOpenDetail("trae", acc.id)}
+            onSwitch={() => onSwitch("trae", acc.id)}
+            onOpenLaunchOptions={onOpenLaunchOptions ? () => onOpenLaunchOptions("trae", acc.id, label) : undefined}
+            onRefresh={() => onRefresh("trae", acc.id)}
+            onCheckin={() => triggerCheckin("trae", acc.id)}
+            onReauth={() => onReauth("trae", acc.id)}
+            onExport={onExport ? () => onExport("trae", acc.id, label) : undefined}
+            onEdit={() => onEditAccount?.("trae", acc.id)}
+            onDelete={() => onDelete("trae", acc.id, label)}
+          />
+        );
+      })}
+      {qoderAccounts.map((acc) => {
+        const label = acc.displayName || acc.email || acc.userId || acc.id;
+        return (
+          <QoderAccountCard
+            key={acc.id}
+            account={acc}
+            groupName={acc.groupId ? groupNameById.get(acc.groupId) : undefined}
+            isActive={activeIds.qoder === acc.id}
+            selected={selectedKeys.has(`qoder:${acc.id}`)}
+            isRefreshing={busyRefreshKey === `qoder:${acc.id}`}
+            isSwitching={busySwitchKey === `qoder:${acc.id}`}
+            isCheckingIn={isCheckingIn("qoder", acc.id)}
+            privacyMode={privacyMode}
+            restartOnSwitch={restartOnSwitch}
+            sortable={sortable}
+            nowMs={nowMs}
+            onToggleSelect={() => onToggleSelect("qoder", acc.id)}
+            onCopyIdentity={() => onCopyIdentity(acc.email || acc.userId || label)}
+            onOpenDetail={() => onOpenDetail("qoder", acc.id)}
+            onSwitch={() => onSwitch("qoder", acc.id)}
+            onOpenLaunchOptions={onOpenLaunchOptions ? () => onOpenLaunchOptions("qoder", acc.id, label) : undefined}
+            onRefresh={() => onRefresh("qoder", acc.id)}
+            onCheckin={() => triggerCheckin("qoder", acc.id)}
+            onReauth={() => onReauth("qoder", acc.id)}
+            onExport={onExport ? () => onExport("qoder", acc.id, label) : undefined}
+            onEdit={() => onEditAccount?.("qoder", acc.id)}
+            onDelete={() => onDelete("qoder", acc.id, label)}
+          />
+        );
+      })}
+      {kiroAccounts.map((acc) => {
+        const label = acc.email || acc.userId || acc.id;
+        return (
+          <KiroAccountCard
+            key={acc.id}
+            account={acc}
+            groupName={acc.groupId ? groupNameById.get(acc.groupId) : undefined}
+            isActive={activeIds.kiro === acc.id}
+            selected={selectedKeys.has(`kiro:${acc.id}`)}
+            isRefreshing={busyRefreshKey === `kiro:${acc.id}`}
+            isSwitching={busySwitchKey === `kiro:${acc.id}`}
+            privacyMode={privacyMode}
+            restartOnSwitch={restartOnSwitch}
+            sortable={sortable}
+            nowMs={nowMs}
+            onToggleSelect={() => onToggleSelect("kiro", acc.id)}
+            onCopyIdentity={() => onCopyIdentity(label)}
+            onOpenDetail={() => onOpenDetail("kiro", acc.id)}
+            onSwitch={() => onSwitch("kiro", acc.id)}
+            onOpenLaunchOptions={onOpenLaunchOptions ? () => onOpenLaunchOptions("kiro", acc.id, label) : undefined}
+            onRefresh={() => onRefresh("kiro", acc.id)}
+            onReauth={() => onReauth("kiro", acc.id)}
+            onExport={onExport ? () => onExport("kiro", acc.id, label) : undefined}
+            onEdit={() => onEditAccount?.("kiro", acc.id)}
+            onDelete={() => onDelete("kiro", acc.id, label)}
+          />
+        );
+      })}
+      {cursorAccounts.map((acc) => {
+        const label = acc.email || acc.name || acc.authId || acc.id;
+        return (
+          <CursorAccountCard
+            key={acc.id}
+            account={acc}
+            groupName={acc.groupId ? groupNameById.get(acc.groupId) : undefined}
+            isActive={activeIds.cursor === acc.id}
+            selected={selectedKeys.has(`cursor:${acc.id}`)}
+            isRefreshing={busyRefreshKey === `cursor:${acc.id}`}
+            isSwitching={busySwitchKey === `cursor:${acc.id}`}
+            privacyMode={privacyMode}
+            restartOnSwitch={restartOnSwitch}
+            sortable={sortable}
+            nowMs={nowMs}
+            onToggleSelect={() => onToggleSelect("cursor", acc.id)}
+            onCopyIdentity={() => onCopyIdentity(label)}
+            onOpenDetail={() => onOpenDetail("cursor", acc.id)}
+            onSwitch={() => onSwitch("cursor", acc.id)}
+            onOpenLaunchOptions={onOpenLaunchOptions ? () => onOpenLaunchOptions("cursor", acc.id, label) : undefined}
+            onRefresh={() => onRefresh("cursor", acc.id)}
+            onReauth={() => onReauth("cursor", acc.id)}
+            onExport={onExport ? () => onExport("cursor", acc.id, label) : undefined}
+            onEdit={() => onEditAccount?.("cursor", acc.id)}
+            onDelete={() => onDelete("cursor", acc.id, label)}
+          />
+        );
+      })}
     </div>
   );
 
@@ -181,7 +338,15 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
       ? codexAccounts.map((a) => a.id)
       : singlePlatform === "antigravity"
         ? antigravityAccounts.map((a) => a.id)
-        : workBuddyAccounts.map((a) => a.id);
+        : singlePlatform === "workbuddy"
+          ? workBuddyAccounts.map((a) => a.id)
+          : singlePlatform === "trae"
+            ? traeAccounts.map((a) => a.id)
+            : singlePlatform === "qoder"
+              ? qoderAccounts.map((a) => a.id)
+              : singlePlatform === "kiro"
+                ? kiroAccounts.map((a) => a.id)
+                : cursorAccounts.map((a) => a.id);
 
   const handleDragEnd = (event: DragEndEvent) => {
     const { active, over } = event;

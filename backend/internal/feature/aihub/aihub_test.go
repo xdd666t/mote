@@ -481,11 +481,11 @@ func TestHostIsolationAndNoHardcodedOAuthSecrets(t *testing.T) {
 	if _, err = rt.ExportData(ExportDataInput{Mode: "cockpit_zip"}); err == nil {
 		t.Fatal("expected plaintext cockpit_zip export to be rejected")
 	}
-	if _, err = rt.ExportData(ExportDataInput{Mode: "cockpit_json"}); err == nil {
-		t.Fatal("expected plaintext cockpit_json export to be rejected")
-	}
 	if _, err = rt.CreateManagedBackup(context.Background(), "manual", "cockpit_zip", ""); err == nil {
 		t.Fatal("expected plaintext cockpit_zip managed backup to be rejected")
+	}
+	if _, err = rt.CreateManagedBackup(context.Background(), "manual", "cockpit_json", ""); err == nil {
+		t.Fatal("expected plaintext cockpit_json managed backup to be rejected")
 	}
 	if _, err = rt.CreateManagedBackup(context.Background(), "manual", "encrypted", ""); err == nil {
 		t.Fatal("expected encrypted managed backup without passphrase to fail rather than downgrade")

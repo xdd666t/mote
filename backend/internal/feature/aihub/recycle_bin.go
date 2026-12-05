@@ -91,6 +91,62 @@ func (r *Runtime) RestoreRecycled(ctx context.Context, recycleID string) (HubSna
 		rec := *entry.WorkBuddy
 		rec.Priority = len(r.state.WorkBuddyAccounts)
 		r.state.WorkBuddyAccounts = append(r.state.WorkBuddyAccounts, rec)
+	case PlatformTrae:
+		if entry.Trae == nil {
+			r.mu.Unlock()
+			return r.Snapshot(), fmt.Errorf("回收站 Trae 快照损坏")
+		}
+		for _, cur := range r.state.TraeAccounts {
+			if cur.ID == entry.Trae.ID || (entry.Trae.UserID != "" && strings.EqualFold(cur.UserID, entry.Trae.UserID) && normalizeTraeVariant(cur.Variant) == normalizeTraeVariant(entry.Trae.Variant)) {
+				r.mu.Unlock()
+				return r.Snapshot(), fmt.Errorf("该 Trae 账号已存在于活跃列表中，回收站副本已保留")
+			}
+		}
+		rec := *entry.Trae
+		rec.Priority = len(r.state.TraeAccounts)
+		r.state.TraeAccounts = append(r.state.TraeAccounts, rec)
+	case PlatformQoder:
+		if entry.Qoder == nil {
+			r.mu.Unlock()
+			return r.Snapshot(), fmt.Errorf("回收站 Qoder 快照损坏")
+		}
+		for _, cur := range r.state.QoderAccounts {
+			if cur.ID == entry.Qoder.ID || (entry.Qoder.UserID != "" && strings.EqualFold(cur.UserID, entry.Qoder.UserID) && normalizeQoderChannel(cur.Channel) == normalizeQoderChannel(entry.Qoder.Channel)) {
+				r.mu.Unlock()
+				return r.Snapshot(), fmt.Errorf("该 Qoder 账号已存在于活跃列表中，回收站副本已保留")
+			}
+		}
+		rec := *entry.Qoder
+		rec.Priority = len(r.state.QoderAccounts)
+		r.state.QoderAccounts = append(r.state.QoderAccounts, rec)
+	case PlatformKiro:
+		if entry.Kiro == nil {
+			r.mu.Unlock()
+			return r.Snapshot(), fmt.Errorf("回收站 Kiro 快照损坏")
+		}
+		for _, cur := range r.state.KiroAccounts {
+			if cur.ID == entry.Kiro.ID || (entry.Kiro.UserID != "" && strings.EqualFold(cur.UserID, entry.Kiro.UserID)) {
+				r.mu.Unlock()
+				return r.Snapshot(), fmt.Errorf("该 Kiro 账号已存在于活跃列表中，回收站副本已保留")
+			}
+		}
+		rec := *entry.Kiro
+		rec.Priority = len(r.state.KiroAccounts)
+		r.state.KiroAccounts = append(r.state.KiroAccounts, rec)
+	case PlatformCursor:
+		if entry.Cursor == nil {
+			r.mu.Unlock()
+			return r.Snapshot(), fmt.Errorf("回收站 Cursor 快照损坏")
+		}
+		for _, cur := range r.state.CursorAccounts {
+			if cur.ID == entry.Cursor.ID || (entry.Cursor.AuthID != "" && strings.EqualFold(cur.AuthID, entry.Cursor.AuthID)) {
+				r.mu.Unlock()
+				return r.Snapshot(), fmt.Errorf("该 Cursor 账号已存在于活跃列表中，回收站副本已保留")
+			}
+		}
+		rec := *entry.Cursor
+		rec.Priority = len(r.state.CursorAccounts)
+		r.state.CursorAccounts = append(r.state.CursorAccounts, rec)
 	default:
 		r.mu.Unlock()
 		return r.Snapshot(), fmt.Errorf("不支持的回收站平台: %s", entry.Platform)
@@ -113,12 +169,20 @@ func (r *Runtime) ExportRecycled(recycleIDs []string, passphrase string) (string
 	idSet := makeIDSet(recycleIDs)
 	r.mu.RLock()
 	var (
-		codexPub []CodexAccountRecord
-		agPub    []AntigravityAccountRecord
-		wbPub    []WorkBuddyAccountRecord
-		codexRaw []any
-		agRaw    []any
-		wbRaw    []any
+		codexPub  []CodexAccountRecord
+		agPub     []AntigravityAccountRecord
+		wbPub     []WorkBuddyAccountRecord
+		traePub   []TraeAccountRecord
+		qoderPub  []QoderAccountRecord
+		kiroPub   []KiroAccountRecord
+		cursorPub []CursorAccountRecord
+		codexRaw  []any
+		agRaw     []any
+		wbRaw     []any
+		traeRaw   []any
+		qoderRaw  []any
+		kiroRaw   []any
+		cursorRaw []any
 	)
 	wantEncrypted := strings.TrimSpace(passphrase) != ""
 	for _, rec := range r.state.RecycledAccounts {
@@ -152,12 +216,44 @@ func (r *Runtime) ExportRecycled(recycleIDs []string, passphrase string) (string
 					wbPub = append(wbPub, rec.WorkBuddy.toPublic())
 				}
 			}
+		case PlatformTrae:
+			if rec.Trae != nil {
+				if wantEncrypted {
+					traeRaw = append(traeRaw, r.toTraeCockpitExportItem(*rec.Trae))
+				} else {
+					traePub = append(traePub, rec.Trae.toPublic())
+				}
+			}
+		case PlatformQoder:
+			if rec.Qoder != nil {
+				if wantEncrypted {
+					qoderRaw = append(qoderRaw, r.toQoderCockpitExportItem(*rec.Qoder))
+				} else {
+					qoderPub = append(qoderPub, rec.Qoder.toPublic())
+				}
+			}
+		case PlatformKiro:
+			if rec.Kiro != nil {
+				if wantEncrypted {
+					kiroRaw = append(kiroRaw, r.toKiroCockpitExportItem(*rec.Kiro))
+				} else {
+					kiroPub = append(kiroPub, rec.Kiro.toPublic())
+				}
+			}
+		case PlatformCursor:
+			if rec.Cursor != nil {
+				if wantEncrypted {
+					cursorRaw = append(cursorRaw, r.toCursorCockpitExportItem(*rec.Cursor))
+				} else {
+					cursorPub = append(cursorPub, rec.Cursor.toPublic())
+				}
+			}
 		}
 	}
 	r.mu.RUnlock()
 
 	if wantEncrypted {
-		bundle := r.buildCockpitAccountTransferBundle(codexRaw, agRaw, wbRaw)
+		bundle := r.buildCockpitAccountTransferBundleAll(codexRaw, agRaw, wbRaw, traeRaw, qoderRaw, kiroRaw, cursorRaw)
 		plain, err := json.Marshal(bundle)
 		if err != nil {
 			return "", false, err
@@ -191,6 +287,10 @@ func (r *Runtime) ExportRecycled(recycleIDs []string, passphrase string) (string
 		"codexAccounts":       codexPub,
 		"antigravityAccounts": agPub,
 		"workBuddyAccounts":   wbPub,
+		"traeAccounts":        traePub,
+		"qoderAccounts":       qoderPub,
+		"kiroAccounts":        kiroPub,
+		"cursorAccounts":      cursorPub,
 	}
 	encoded, err := json.MarshalIndent(sanitized, "", "  ")
 	if err != nil {

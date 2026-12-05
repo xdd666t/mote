@@ -284,6 +284,10 @@ type storedRecycledAccount struct {
 	Codex         *storedCodexAccount       `json:"codex,omitempty"`
 	Antigravity   *storedAntigravityAccount `json:"antigravity,omitempty"`
 	WorkBuddy     *storedWorkBuddyAccount   `json:"workBuddy,omitempty"`
+	Trae          *storedTraeAccount        `json:"trae,omitempty"`
+	Qoder         *storedQoderAccount       `json:"qoder,omitempty"`
+	Kiro          *storedKiroAccount        `json:"kiro,omitempty"`
+	Cursor        *storedCursorAccount      `json:"cursor,omitempty"`
 }
 
 func (r storedRecycledAccount) toView() RecycledAccountView {
@@ -304,13 +308,21 @@ type persistedHubStateV4 struct {
 	ActiveAccountIDs    map[string]string            `json:"activeAccountIds"`
 	Groups              []AccountGroup               `json:"groups"`
 	Tags                []AccountTag                 `json:"tags"`
-	CodexAccounts       []storedCodexAccount         `json:"codexAccounts"`
-	AntigravityAccounts []storedAntigravityAccount   `json:"antigravityAccounts"`
-	WorkBuddyAccounts   []storedWorkBuddyAccount     `json:"workBuddyAccounts"`
-	RecycledAccounts    []storedRecycledAccount      `json:"recycledAccounts,omitempty"`
-	SwitchHistory       []SwitchHistoryEntry         `json:"switchHistory,omitempty"`
-	CheckinLogs         []WorkBuddyCheckinLogRecord  `json:"checkinLogs,omitempty"`
-	CheckinSchedules    map[string]wbCheckinSchedule `json:"checkinSchedules,omitempty"`
+	CodexAccounts         []storedCodexAccount         `json:"codexAccounts"`
+	AntigravityAccounts   []storedAntigravityAccount   `json:"antigravityAccounts"`
+	WorkBuddyAccounts     []storedWorkBuddyAccount     `json:"workBuddyAccounts"`
+	TraeAccounts          []storedTraeAccount          `json:"traeAccounts,omitempty"`
+	QoderAccounts         []storedQoderAccount         `json:"qoderAccounts,omitempty"`
+	KiroAccounts          []storedKiroAccount          `json:"kiroAccounts,omitempty"`
+	CursorAccounts        []storedCursorAccount        `json:"cursorAccounts,omitempty"`
+	RecycledAccounts      []storedRecycledAccount      `json:"recycledAccounts,omitempty"`
+	SwitchHistory         []SwitchHistoryEntry         `json:"switchHistory,omitempty"`
+	CheckinLogs           []WorkBuddyCheckinLogRecord  `json:"checkinLogs,omitempty"`
+	CheckinSchedules      map[string]wbCheckinSchedule `json:"checkinSchedules,omitempty"`
+	TraeCheckinLogs       []PlatformCheckinLogRecord   `json:"traeCheckinLogs,omitempty"`
+	TraeCheckinSchedules  map[string]wbCheckinSchedule `json:"traeCheckinSchedules,omitempty"`
+	QoderCheckinLogs      []PlatformCheckinLogRecord   `json:"qoderCheckinLogs,omitempty"`
+	QoderCheckinSchedules map[string]wbCheckinSchedule `json:"qoderCheckinSchedules,omitempty"`
 	Instances           []ManagedInstance            `json:"instances,omitempty"`
 	WakeupTasks            []WakeupTask         `json:"wakeupTasks,omitempty"`
 	WakeupHistory          []WakeupHistoryEntry `json:"wakeupHistory,omitempty"`
@@ -343,6 +355,16 @@ func defaultStateV4() persistedHubStateV4 {
 				StartTime: "08:30",
 				EndTime:   "10:30",
 			},
+			TraeAutoCheckin: TraeAutoCheckinSettings{
+				Enabled:   false,
+				StartTime: "08:30",
+				EndTime:   "10:30",
+			},
+			QoderAutoCheckin: QoderAutoCheckinSettings{
+				Enabled:   false,
+				StartTime: "08:30",
+				EndTime:   "10:30",
+			},
 			AutoBackup: AutoBackupSettings{
 				Enabled:       false,
 				IntervalHours: 24,
@@ -358,10 +380,18 @@ func defaultStateV4() persistedHubStateV4 {
 		CodexAccounts:          make([]storedCodexAccount, 0),
 		AntigravityAccounts:    make([]storedAntigravityAccount, 0),
 		WorkBuddyAccounts:      make([]storedWorkBuddyAccount, 0),
+		TraeAccounts:           make([]storedTraeAccount, 0),
+		QoderAccounts:          make([]storedQoderAccount, 0),
+		KiroAccounts:           make([]storedKiroAccount, 0),
+		CursorAccounts:         make([]storedCursorAccount, 0),
 		RecycledAccounts:       make([]storedRecycledAccount, 0),
 		SwitchHistory:          make([]SwitchHistoryEntry, 0),
 		CheckinLogs:            make([]WorkBuddyCheckinLogRecord, 0),
 		CheckinSchedules:       map[string]wbCheckinSchedule{},
+		TraeCheckinLogs:        make([]PlatformCheckinLogRecord, 0),
+		TraeCheckinSchedules:   map[string]wbCheckinSchedule{},
+		QoderCheckinLogs:       make([]PlatformCheckinLogRecord, 0),
+		QoderCheckinSchedules:  map[string]wbCheckinSchedule{},
 		Instances:              make([]ManagedInstance, 0),
 		WakeupTasks:            make([]WakeupTask, 0),
 		WakeupHistory:          make([]WakeupHistoryEntry, 0),
@@ -436,6 +466,7 @@ func normalizeLoadedStateV4(s *persistedHubStateV4) {
 	if s.WakeupHistory == nil {
 		s.WakeupHistory = make([]WakeupHistoryEntry, 0)
 	}
+	normalizeNewPlatformsStateV4(s)
 	if s.Settings.AutoGuard.Codex.ScopeMode == "" {
 		s.Settings.AutoGuard = defaultAutoGuardSettings()
 	}

@@ -311,10 +311,13 @@ func TestCockpitZipPreviewCommitAndThreeTrackExportRoundtrip(t *testing.T) {
 		t.Fatalf("expected offline workbuddy quota 155.5 / expiring 35, got %+v", wb01.Quota)
 	}
 
-	// 轨道 1：主密码口令加密导出 -> 新建空 Runtime 解密导入往返
+	// 轨道 1：主密码口令加密导出（内置 Mote 最优结构 + gzip-9） -> 新建空 Runtime 解密导入往返
 	encRes, err := rt.ExportData(ExportDataInput{Mode: "encrypted", Platform: "all", Passphrase: "strong-passphrase-42"})
 	if err != nil || encRes.AccountCount != 37 {
 		t.Fatalf("encrypted export failed: err=%v res=%+v", err, encRes)
+	}
+	if !strings.Contains(encRes.Content, `"compression":"gzip"`) {
+		t.Fatalf("expected gzip compression metadata in encrypted export envelope")
 	}
 	if strings.Contains(encRes.Content, "1//zip-ag-rt-01") || strings.Contains(encRes.Content, "wb_tok_01") {
 		t.Fatal("encrypted export leaked plaintext secrets")
@@ -335,6 +338,80 @@ func TestCockpitZipPreviewCommitAndThreeTrackExportRoundtrip(t *testing.T) {
 	reCommit, err := rtFresh.CommitImport(ctx, ImportCommitInput{PreviewID: decPrev.PreviewID, ImportGroups: true, RefreshAfter: false})
 	if err != nil || reCommit.ImportedCount != 37 {
 		t.Fatalf("encrypted roundtrip commit failed: %v", err)
+	}
+	freshSnap := rtFresh.Snapshot()
+	if len(freshSnap.WorkBuddyAccounts) != 8 || freshSnap.WorkBuddyAccounts[0].Quota == nil || freshSnap.WorkBuddyAccounts[0].Quota.TotalLeft != 155.5 {
+		t.Fatalf("expected structured WorkBuddy quota preserved across gzip Mote portable export, got %+v", freshSnap.WorkBuddyAccounts)
+	}
+
+	// 轨道 1b：单账号 cockpit-tools 兼容 JSON 导出（数组形态，可直接导入 cockpit-tools）与无损回导
+	cockpitSingleRes, err := rt.ExportData(ExportDataInput{
+		Mode:       "cockpit_json",
+		Platform:   PlatformAntigravity,
+		AccountIDs: []string{ag01.ID},
+	})
+	if err != nil || cockpitSingleRes.AccountCount != 1 {
+		t.Fatalf("single cockpit_json export failed: err=%v res=%+v", err, cockpitSingleRes)
+	}
+	var cockpitArr []map[string]any
+	if uErr := json.Unmarshal([]byte(cockpitSingleRes.Content), &cockpitArr); uErr != nil || len(cockpitArr) != 1 {
+		t.Fatalf("expected JSON array for single-platform cockpit_json, got err=%v content=%s", uErr, cockpitSingleRes.Content)
+	}
+	if cockpitArr[0]["email"] != "ag01@example.com" || cockpitArr[0]["refresh_token"] != "1//zip-ag-rt-01" {
+		t.Fatalf("unexpected cockpit_json item: %+v", cockpitArr[0])
+	}
+	// 单账号分享导出必须自动剥离个人分组、标签、备注等私有组织字段
+	if _, hasTags := cockpitArr[0]["tags"]; hasTags {
+		t.Fatalf("expected single-account cockpit_json to strip personal tags, got %+v", cockpitArr[0])
+	}
+	if _, hasNotes := cockpitArr[0]["notes"]; hasNotes {
+		t.Fatalf("expected single-account cockpit_json to strip personal notes, got %+v", cockpitArr[0])
+	}
+	rtCockpit, _ := newTestRuntime(t)
+	cpPrev, err := rtCockpit.PreviewImport(nil, cockpitSingleRes.Content, PlatformAntigravity, "")
+	if err != nil || cpPrev.TotalAccounts != 1 {
+		t.Fatalf("cockpit_json re-import preview failed: err=%v prev=%+v", err, cpPrev)
+	}
+
+	// 轨道 1c：Mote 原生最优结构 JSON（mote.aihub.portable.v1）单账号导出验证（剔除冗余 quotaRaw 及个人分组/标签/备注/排序，保留结构化配额）
+	moteSingleRes, err := rt.ExportData(ExportDataInput{
+		Mode:       "mote_json",
+		Platform:   PlatformWorkBuddy,
+		AccountIDs: []string{wb01.ID},
+	})
+	if err != nil || moteSingleRes.AccountCount != 1 {
+		t.Fatalf("single mote_json export failed: err=%v res=%+v", err, moteSingleRes)
+	}
+	var parsedMoteSingle MotePortableBundle
+	if uErr := json.Unmarshal([]byte(moteSingleRes.Content), &parsedMoteSingle); uErr != nil {
+		t.Fatalf("unmarshal single mote_json failed: %v", uErr)
+	}
+	if parsedMoteSingle.Schema != motePortableSchemaV1 || len(parsedMoteSingle.Groups) != 0 || len(parsedMoteSingle.Tags) != 0 {
+		t.Fatalf("single-account mote_json should strip top-level groups/tags, got %+v", parsedMoteSingle)
+	}
+	if len(parsedMoteSingle.WorkBuddyAccounts) != 1 {
+		t.Fatalf("expected 1 workbuddy account, got %d", len(parsedMoteSingle.WorkBuddyAccounts))
+	}
+	wbExported := parsedMoteSingle.WorkBuddyAccounts[0]
+	if wbExported.GroupID != "" || len(wbExported.Tags) != 0 || wbExported.Notes != "" || wbExported.Priority != 0 || wbExported.LastSwitchedAt != 0 || wbExported.LastUsedAt != 0 {
+		t.Fatalf("single-account mote_json should strip personal metadata, got %+v", wbExported)
+	}
+	for _, forbidden := range []string{`"quotaRaw"`, `"groupId"`, `"tags"`, `"notes"`, `"priority"`} {
+		if strings.Contains(moteSingleRes.Content, forbidden) {
+			t.Fatalf("single-account mote_json should strip %s, got: %s", forbidden, moteSingleRes.Content)
+		}
+	}
+	rtMote, _ := newTestRuntime(t)
+	motePrev, err := rtMote.PreviewImport(nil, moteSingleRes.Content, "", "")
+	if err != nil || motePrev.TotalAccounts != 1 || motePrev.DetectedFormat != motePortableSchemaV1 {
+		t.Fatalf("mote_json preview failed: err=%v prev=%+v", err, motePrev)
+	}
+	moteCommit, err := rtMote.CommitImport(ctx, ImportCommitInput{PreviewID: motePrev.PreviewID, ImportGroups: true, RefreshAfter: false})
+	if err != nil || moteCommit.ImportedCount != 1 {
+		t.Fatalf("mote_json commit failed: err=%v res=%+v", err, moteCommit)
+	}
+	if wbRe := rtMote.Snapshot().WorkBuddyAccounts[0]; wbRe.Quota == nil || wbRe.Quota.TotalLeft != 155.5 {
+		t.Fatalf("expected WorkBuddy quota preserved in mote_json roundtrip, got %+v", wbRe.Quota)
 	}
 
 	// 轨道 2：本机密钥库 AES-256-GCM 托管备份、密文校验、还原预览与清理

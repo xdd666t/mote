@@ -5,6 +5,7 @@ import { enginesFeatureManifest } from "@mote/feature-engines-ui";
 import { mediaFeatureManifest } from "@mote/feature-media-ui";
 import { settingsFeatureManifest } from "@mote/feature-settings-ui";
 import { sysgeekFeatureManifest } from "@mote/feature-sysgeek-ui";
+import { systoolsFeatureManifest } from "@mote/feature-systools-ui";
 import { visionFeatureManifest } from "@mote/feature-vision-ui";
 
 /**
@@ -16,6 +17,7 @@ export const DESKTOP_FEATURE_MANIFESTS: readonly FeatureManifest[] = [
   visionFeatureManifest,
   docFeatureManifest,
   mediaFeatureManifest,
+  systoolsFeatureManifest,
   sysgeekFeatureManifest,
   enginesFeatureManifest,
   settingsFeatureManifest,

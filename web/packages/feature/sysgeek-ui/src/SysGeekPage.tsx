@@ -5,20 +5,16 @@ import {
   Braces,
   FolderLock,
   GitCompare,
-  Globe,
   HardDrive,
   KeyRound,
-  Network,
   Search,
   ShieldCheck,
-  Terminal,
 } from "lucide-react";
 import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
 import { SysGeekTraceKeys } from "./generated/traceKeys";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import { MoteBadge, SplitWorkbenchLayout } from "@mote/core-design-system";
 import { FilesAndLanTab } from "./FilesAndLanTab";
-import { EnvVaultPanel, HostsPanel, PortsPanel } from "./PortsHostsEnvPanels";
 
 const ArchiveStudio = lazy(() => import("./studios/ArchiveStudio").then((m) => ({ default: m.ArchiveStudio })));
 const RipgrepSearchStudio = lazy(() =>
@@ -42,9 +38,6 @@ const DiffPipelineStudio = lazy(() =>
 );
 
 type SysToolId =
-  | "ports"
-  | "hosts"
-  | "env"
   | "archive"
   | "search"
   | "cleanup"
@@ -56,9 +49,6 @@ type SysToolId =
   | "dev-diff";
 
 const VALID_SYS_TOOLS = new Set<SysToolId>([
-  "ports",
-  "hosts",
-  "env",
   "archive",
   "search",
   "cleanup",
@@ -71,18 +61,15 @@ const VALID_SYS_TOOLS = new Set<SysToolId>([
 ]);
 
 const normalizeSysTool = (raw: string): SysToolId =>
-  VALID_SYS_TOOLS.has(raw as SysToolId) ? (raw as SysToolId) : "ports";
+  VALID_SYS_TOOLS.has(raw as SysToolId) ? (raw as SysToolId) : "archive";
 
 const TOOL_GROUPS: readonly {
   readonly title: string;
   readonly items: readonly { id: SysToolId; label: string; icon: React.ReactNode }[];
 }[] = [
   {
-    title: "系统与磁盘引擎",
+    title: "磁盘与安全引擎",
     items: [
-      { id: "ports", label: "端口与进程透视", icon: <Network size={13} /> },
-      { id: "hosts", label: "Hosts 组合方案", icon: <Globe size={13} /> },
-      { id: "env", label: "双轨 PATH 环境", icon: <Terminal size={13} /> },
       { id: "archive", label: "7-Zip 安全归档", icon: <Archive size={13} /> },
       { id: "search", label: "Ripgrep 极速搜索", icon: <Search size={13} /> },
       { id: "cleanup", label: "磁盘清理/回收站", icon: <HardDrive size={13} /> },
@@ -126,8 +113,6 @@ export const SysGeekPage: React.FC = () => {
 
     const sub = relay.subTab ?? "";
     if (sub === "archive") setTool("archive");
-    else if (sub === "hosts") setTool("hosts");
-    else if (sub === "env") setTool("env");
     else if (sub.startsWith("files")) setTool("files");
     else if (sub === "devtools:json") setTool("dev-json");
     else if (sub === "devtools:jwt") {
@@ -211,9 +196,6 @@ export const SysGeekPage: React.FC = () => {
           </div>
         }
       >
-        {tool === "ports" && <PortsPanel />}
-        {tool === "hosts" && <HostsPanel />}
-        {tool === "env" && <EnvVaultPanel />}
         {tool === "archive" && <ArchiveStudio sevenZipReady={avail.sevenZipReady} initialPath={relayedArchivePath} />}
         {tool === "search" && <RipgrepSearchStudio ripgrepReady={avail.ripgrepReady} />}
         {tool === "cleanup" && <DiskCleanupStudio czkawkaReady={avail.czkawkaReady} />}

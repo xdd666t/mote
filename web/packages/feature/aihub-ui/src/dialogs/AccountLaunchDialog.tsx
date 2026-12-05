@@ -170,7 +170,15 @@ export const AccountLaunchDialog: React.FC<AccountLaunchDialogProps> = ({
                   : "完整结束 Codex 进程树后写入 auth.json 并重启桌面端。"
                 : platform === "antigravity"
                   ? "同步写入三端凭据后优雅关闭并重新拉起 Antigravity Desktop。"
-                  : "同步写入 WorkBuddy 5.12+ 认证字段后关闭并重启客户端。"
+                  : platform === "workbuddy"
+                    ? "同步写入 WorkBuddy 5.12+ 认证字段后关闭并重启客户端。"
+                    : platform === "trae"
+                      ? "按该账号变体（国内/国际/SOLO）使用 ByteCrypto 加密写入 storage.json，优雅关闭并拉起对应 Trae 客户端。"
+                      : platform === "qoder"
+                        ? "严格按国内/国际隔离渠道写入凭据并同步客户端状态，绝不跨渠道串写，随后重启对应渠道 Qoder。"
+                        : platform === "kiro"
+                          ? "写入 ~/.aws/sso/cache/kiro-auth-token.json（及 IdC 设备凭据）并同步重启 Kiro IDE。"
+                          : "使用 SQLite BEGIN IMMEDIATE 单事务原子写入 Cursor state.vscdb（自动清理旧会话键）并重启 Cursor。"
             }
             badge={isMSIX ? "MSIX 安全模式" : undefined}
             onClick={() => setMode("restart")}

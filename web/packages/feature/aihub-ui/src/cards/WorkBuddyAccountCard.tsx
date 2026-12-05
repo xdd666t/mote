@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Clock,
   Coins,
+  Download,
   Edit3,
   Info,
   Loader2,
@@ -45,6 +46,7 @@ export interface WorkBuddyAccountCardProps {
   readonly onRefresh: () => void;
   readonly onCheckin: () => void;
   readonly onReauth: () => void;
+  readonly onExport?: () => void;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
 }
@@ -69,6 +71,7 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
   onRefresh,
   onCheckin,
   onReauth,
+  onExport,
   onEdit,
   onDelete,
 }) => {
@@ -210,14 +213,16 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
               variant={isActive ? "soft" : "primary"}
               title={
                 isActive
-                  ? "当前已是此账号"
+                  ? restartOnSwitch
+                    ? "当前已是此账号，点击可再次切号并重启客户端"
+                    : "当前已是此账号，点击可重新写入凭据"
                   : restartOnSwitch
                     ? "切到此账号并重启客户端"
                     : "切到此账号"
               }
-              disabled={isActive || isSwitching}
+              disabled={isSwitching}
               icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
-              onClick={isActive ? undefined : onSwitch}
+              onClick={onSwitch}
             >
               切号
             </MoteButton>
@@ -244,6 +249,17 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
           </MoteButton>
         </div>
         <div className="flex items-center gap-1">
+          {onExport && (
+            <MoteIconButton
+              size="sm"
+              data-testid={`wb-export-${account.id}`}
+              title="导出此账号（cockpit-tools / Mote 格式）"
+              aria-label="导出账号"
+              onClick={onExport}
+            >
+              <Download size={13} />
+            </MoteIconButton>
+          )}
           <MoteIconButton size="sm" title="查看积分包与详情" aria-label="查看详情" onClick={onOpenDetail}>
             <Info size={13} />
           </MoteIconButton>

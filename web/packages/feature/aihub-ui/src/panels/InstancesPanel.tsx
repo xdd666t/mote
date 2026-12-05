@@ -15,7 +15,11 @@ import type {
   AIPlatformId,
   AntigravityAccountRecord,
   CodexAccountRecord,
+  CursorAccountRecord,
+  KiroAccountRecord,
   ManagedInstance,
+  QoderAccountRecord,
+  TraeAccountRecord,
   WorkBuddyAccountRecord,
 } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteIconButton, MoteInput } from "@mote/core-design-system";
@@ -28,6 +32,10 @@ export interface InstancesPanelProps {
   readonly codexAccounts: readonly CodexAccountRecord[];
   readonly antigravityAccounts: readonly AntigravityAccountRecord[];
   readonly workBuddyAccounts: readonly WorkBuddyAccountRecord[];
+  readonly traeAccounts?: readonly TraeAccountRecord[];
+  readonly qoderAccounts?: readonly QoderAccountRecord[];
+  readonly kiroAccounts?: readonly KiroAccountRecord[];
+  readonly cursorAccounts?: readonly CursorAccountRecord[];
   readonly privacyMode: boolean;
   readonly busyInstanceId: string | null;
   readonly batchBusy: boolean;
@@ -46,6 +54,10 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({
   codexAccounts,
   antigravityAccounts,
   workBuddyAccounts,
+  traeAccounts = [],
+  qoderAccounts = [],
+  kiroAccounts = [],
+  cursorAccounts = [],
   privacyMode,
   busyInstanceId,
   batchBusy,
@@ -75,22 +87,25 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({
 
   const accountOptions = useMemo(() => {
     if (platform === "codex") {
-      return codexAccounts.map((a) => ({
-        id: a.id,
-        label: maskIdentity(a.displayName || a.email, privacyMode),
-      }));
+      return codexAccounts.map((a) => ({ id: a.id, label: maskIdentity(a.displayName || a.email, privacyMode) }));
     }
     if (platform === "antigravity") {
-      return antigravityAccounts.map((a) => ({
-        id: a.id,
-        label: maskIdentity(a.email || a.displayName || a.id, privacyMode),
-      }));
+      return antigravityAccounts.map((a) => ({ id: a.id, label: maskIdentity(a.email || a.displayName || a.id, privacyMode) }));
     }
-    return workBuddyAccounts.map((a) => ({
-      id: a.id,
-      label: maskIdentity(a.nickname || a.email || a.uid || a.id, privacyMode),
-    }));
-  }, [platform, codexAccounts, antigravityAccounts, workBuddyAccounts, privacyMode]);
+    if (platform === "workbuddy") {
+      return workBuddyAccounts.map((a) => ({ id: a.id, label: maskIdentity(a.nickname || a.email || a.uid || a.id, privacyMode) }));
+    }
+    if (platform === "trae") {
+      return traeAccounts.map((a) => ({ id: a.id, label: maskIdentity(a.nickname || a.email || a.userId || a.id, privacyMode) }));
+    }
+    if (platform === "qoder") {
+      return qoderAccounts.map((a) => ({ id: a.id, label: maskIdentity(a.displayName || a.email || a.userId || a.id, privacyMode) }));
+    }
+    if (platform === "kiro") {
+      return kiroAccounts.map((a) => ({ id: a.id, label: maskIdentity(a.email || a.userId || a.id, privacyMode) }));
+    }
+    return cursorAccounts.map((a) => ({ id: a.id, label: maskIdentity(a.email || a.name || a.authId || a.id, privacyMode) }));
+  }, [platform, codexAccounts, antigravityAccounts, workBuddyAccounts, traeAccounts, qoderAccounts, kiroAccounts, cursorAccounts, privacyMode]);
 
   const accountLabelById = useMemo(
     () => new Map(accountOptions.map((o) => [o.id, o.label])),
@@ -117,6 +132,8 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({
     setEditorOpen(true);
   };
 
+  const supportsCli = platform === "codex" || platform === "antigravity";
+
   const handleSave = async () => {
     if (!name.trim()) return;
     setSaving(true);
@@ -126,7 +143,7 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({
         platform,
         name: name.trim(),
         bindAccountId,
-        launchMode: platform === "workbuddy" ? "app" : launchMode,
+        launchMode: supportsCli ? launchMode : "app",
         workDir: workDir.trim(),
         extraArgs: extraArgs.trim(),
       });
@@ -141,7 +158,9 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({
       ? "每个 Codex 实例拥有独立 CODEX_HOME 与用户数据目录，并自动共享主目录的 skills / rules / AGENTS.md 资产。"
       : platform === "antigravity"
         ? "支持桌面端 --user-data-dir 独立窗口多开，或以独立账号配置直接唤起 agy CLI 终端。"
-        : "每个 WorkBuddy 实例使用独立用户数据目录并同步写入 5.12+ 认证凭据，多号并行互不串号。";
+        : platform === "workbuddy"
+          ? "每个 WorkBuddy 实例使用独立用户数据目录并同步写入 5.12+ 认证凭据，多号并行互不串号。"
+          : `每个 ${meta.label} 实例分配独立 --user-data-dir 隔离目录并自动写入绑定账号凭据，多窗口并行互不串号。`;
 
   return (
     <div className="flex flex-col gap-3" data-testid={`instances-panel-${platform}`}>
@@ -376,7 +395,7 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({
             </select>
           </label>
 
-          {platform !== "workbuddy" && (
+          {supportsCli && (
             <div className="flex flex-col gap-1">
               <span className="font-medium" style={{ color: "var(--mote-text-secondary)" }}>
                 启动模式

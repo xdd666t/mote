@@ -23,6 +23,7 @@ import (
 	"mote/backend/internal/feature/media"
 	"mote/backend/internal/feature/settings"
 	"mote/backend/internal/feature/sysgeek"
+	"mote/backend/internal/feature/systools"
 	"mote/backend/internal/feature/updater"
 	"mote/backend/internal/feature/vision"
 	"mote/backend/internal/feature/webdav"
@@ -45,6 +46,8 @@ type Config struct {
 	StaticFS              fs.FS
 	WindowHost            WindowHost
 	FloatingCardHost      contract.FloatingCardHost
+	TaskbarMonitorHost    contract.TaskbarMonitorHost
+	FileUnlockerHost      contract.FileUnlockerWindowHost
 	DesktopUpdateProvider contract.DesktopUpdateProvider
 	OnTrayUpdated         func(contract.TrayContribution)
 	OnRequestQuit         func()
@@ -64,12 +67,15 @@ type RuntimeGraph struct {
 	AIHubRuntime     *aihub.Runtime
 	VisionRuntime    *vision.Runtime
 	DocRuntime       *doc.Runtime
-	MediaRuntime     *media.Runtime
-	SysGeekRuntime   *sysgeek.Runtime
-	WebdavRuntime    *webdav.Runtime
-	RPCServer        *desktopipc.Server
-	WindowHost       WindowHost
-	FloatingCardHost contract.FloatingCardHost
+	MediaRuntime       *media.Runtime
+	SysToolsRuntime    *systools.Runtime
+	SysGeekRuntime     *sysgeek.Runtime
+	WebdavRuntime      *webdav.Runtime
+	RPCServer          *desktopipc.Server
+	WindowHost         WindowHost
+	FloatingCardHost   contract.FloatingCardHost
+	TaskbarMonitorHost contract.TaskbarMonitorHost
+	FileUnlockerHost   contract.FileUnlockerWindowHost
 	trayContributors []contract.TrayContributor
 	onTrayUpdated    func(contract.TrayContribution)
 
@@ -100,9 +106,11 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		Vault:            vault,
 		Logger:           logger,
 		HTTPClient:       httpClient,
-		WindowHost:       cfg.WindowHost,
-		FloatingCardHost: cfg.FloatingCardHost,
-		onTrayUpdated:    cfg.OnTrayUpdated,
+		WindowHost:         cfg.WindowHost,
+		FloatingCardHost:   cfg.FloatingCardHost,
+		TaskbarMonitorHost: cfg.TaskbarMonitorHost,
+		FileUnlockerHost:   cfg.FileUnlockerHost,
+		onTrayUpdated:      cfg.OnTrayUpdated,
 	}
 
 	g.RPCServer = desktopipc.NewServer(desktopipc.ServerConfig{
@@ -113,6 +121,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		RequireToken: cfg.RequireToken,
 		StaticFS:     cfg.StaticFS,
 		OnWake:       func() error { return g.ReattachWebWindow() },
+		OnWakeAction: func(act contract.WakeAction) error { return g.HandleWakeAction(act) },
 	})
 
 	// 自动汇聚注册全部自治业务工坊的 OperationTrace 命名空间与自定义 CORS 头
@@ -130,7 +139,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 
 	broadcast := func(topic string, payload any) {
 		g.RPCServer.Broadcast(topic, payload)
-		if topic == "aihub.updated" && g.onTrayUpdated != nil {
+		if (topic == "aihub.updated" || topic == "systools.taskbarState") && g.onTrayUpdated != nil {
 			g.onTrayUpdated(g.TrayContribution())
 		}
 	}
@@ -151,7 +160,8 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		broadcast,
 	)
 	g.AIHubRuntime = aihub.NewRuntime(paths, store, vault, logger, broadcast)
-	g.trayContributors = []contract.TrayContributor{g.AIHubRuntime}
+	g.SysToolsRuntime = systools.NewRuntime(paths, store, logger, broadcast)
+	g.trayContributors = []contract.TrayContributor{g.AIHubRuntime, g.SysToolsRuntime}
 	g.VisionRuntime = vision.NewRuntime(g.EngineRuntime.ResolveBinary, g.JobManager, logger)
 	g.VisionRuntime.SetStore(store)
 	g.DocRuntime = doc.NewRuntime(g.EngineRuntime.ResolveBinary, logger)
@@ -178,6 +188,14 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	g.VisionRuntime.RegisterRPC(g.RPCServer)
 	g.DocRuntime.RegisterRPC(g.RPCServer)
 	g.MediaRuntime.RegisterRPC(g.RPCServer)
+	g.SysToolsRuntime.RegisterRPC(g.RPCServer, systools.RPCHostDeps{
+		TaskbarHost:  g.TaskbarMonitorHost,
+		UnlockerHost: g.FileUnlockerHost,
+		BaseURL:      g.RPCServer.BaseURL,
+		FocusMainWindow: func() error {
+			return g.ReattachWebWindow()
+		},
+	})
 	g.SysGeekRuntime.RegisterRPC(g.RPCServer)
 
 	if err = g.RPCServer.Start(); err != nil {
@@ -213,6 +231,18 @@ func (g *RuntimeGraph) TrayContribution() contract.TrayContribution {
 		merged.Items = append(merged.Items, part.Items...)
 	}
 	return merged
+}
+
+func (g *RuntimeGraph) refreshTrayIfTraceAffected(updates map[string]string) {
+	if g.onTrayUpdated == nil || len(updates) == 0 {
+		return
+	}
+	for k := range updates {
+		if strings.HasPrefix(k, "aihub.tab_filter_") {
+			g.onTrayUpdated(g.TrayContribution())
+			return
+		}
+	}
 }
 
 func (g *RuntimeGraph) HandleTrayAction(ctx context.Context, actionID string) (*contract.DesktopNotification, error) {
@@ -251,6 +281,30 @@ func (g *RuntimeGraph) ReattachWebWindow() error {
 	g.RPCServer.Broadcast("host.windowState", g.WindowStatus())
 	g.RPCServer.Broadcast("host.appForeground", map[string]any{"reason": "window_reattach"})
 	return nil
+}
+
+// HandleWakeAction 处理单实例本地 IPC 传入的定向动作（如右键解除占用、直达系统工具子模块）。
+func (g *RuntimeGraph) HandleWakeAction(act contract.WakeAction) error {
+	switch strings.TrimSpace(act.Action) {
+	case "unlock":
+		if g.SysToolsRuntime != nil {
+			return g.SysToolsRuntime.OpenUnlockerWindow(act.TargetPath)
+		}
+	case "open-systools":
+		if err := g.ReattachWebWindow(); err != nil {
+			return err
+		}
+		if strings.TrimSpace(act.SubTool) != "" {
+			g.RPCServer.Broadcast("systools.navigateTool", map[string]string{"tool": act.SubTool})
+		}
+		return nil
+	}
+	return g.ReattachWebWindow()
+}
+
+// ExecuteElevatedUnlockerJobFile 供 mote-desktop 无头按需提权子进程直接执行单次受控任务。
+func ExecuteElevatedUnlockerJobFile(jobPath string) error {
+	return systools.ExecuteElevatedUnlockerJobFile(jobPath)
 }
 
 func (g *RuntimeGraph) UnloadWebToBackground() error {
@@ -300,6 +354,9 @@ func (g *RuntimeGraph) Shutdown(ctx context.Context) error {
 			if err := g.UpdaterRuntime.Shutdown(ctx); err != nil && firstErr == nil {
 				firstErr = err
 			}
+		}
+		if g.SysToolsRuntime != nil {
+			_ = g.SysToolsRuntime.Shutdown(ctx)
 		}
 		if g.SysGeekRuntime != nil {
 			_ = g.SysGeekRuntime.Shutdown(ctx)

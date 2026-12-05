@@ -8,17 +8,28 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Download,
   Info,
   Loader2,
   Play,
   RefreshCw,
 } from "lucide-react";
-import type {
-  AIPlatformId,
-  AntigravityAccountRecord,
-  CodexAccountRecord,
-  WorkBuddyAccountRecord,
+import {
+  formatCentsUSD,
+  formatQoderChannelLabel,
+  formatTraeVariantLabel,
+  isQoderCNChannel,
+  isTraeCNVariant,
+  type AIPlatformId,
+  type AntigravityAccountRecord,
+  type CodexAccountRecord,
+  type CursorAccountRecord,
+  type KiroAccountRecord,
+  type QoderAccountRecord,
+  type TraeAccountRecord,
+  type WorkBuddyAccountRecord,
 } from "./types";
+import type { CheckinPlatformId } from "./AIHubCheckinActions";
 import { MoteBadge, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   PlatformLogoIcon,
@@ -29,6 +40,8 @@ import {
   quotaTone,
 } from "./platformMeta";
 import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
+import { AntigravityCliActionButton } from "./cards/AntigravityCliActionButton";
+import { resolveAntigravityAlertAction, type AntigravityAlertAction } from "./cards/antigravityErrorAction";
 
 interface CompactItem {
   readonly platform: AIPlatformId;
@@ -40,6 +53,7 @@ interface CompactItem {
   readonly chips: readonly { readonly label: string; readonly pct: number; readonly hint?: string }[];
   readonly creditsText?: string;
   readonly warning?: string;
+  readonly cliAction?: Extract<AntigravityAlertAction, { readonly kind: "install_cli" | "refresh" }> | null;
   readonly canRefresh: boolean;
   readonly canCheckin?: boolean;
   readonly checkedInToday?: boolean;
@@ -51,13 +65,20 @@ export interface CompactAccountGridProps {
   readonly codexAccounts: readonly CodexAccountRecord[];
   readonly antigravityAccounts: readonly AntigravityAccountRecord[];
   readonly workBuddyAccounts: readonly WorkBuddyAccountRecord[];
+  readonly traeAccounts?: readonly TraeAccountRecord[];
+  readonly qoderAccounts?: readonly QoderAccountRecord[];
+  readonly kiroAccounts?: readonly KiroAccountRecord[];
+  readonly cursorAccounts?: readonly CursorAccountRecord[];
   readonly activeIds: Readonly<Record<string, string>>;
   readonly selectedKeys: ReadonlySet<string>;
   readonly busyRefreshKey: string | null;
   readonly busySwitchKey: string | null;
   readonly busyCheckinId: string | null;
   readonly privacyMode: boolean;
+  readonly restartOnSwitch?: boolean;
   readonly nowMs: number;
+  readonly agyCliInstalling?: boolean;
+  readonly agyCliReady?: boolean;
   readonly onReorder?: (platform: AIPlatformId, orderedIds: string[]) => void;
   readonly onToggleSelect: (platform: AIPlatformId, id: string) => void;
   readonly onCopyIdentity: (identity: string) => void;
@@ -66,6 +87,9 @@ export interface CompactAccountGridProps {
   readonly onOpenLaunchOptions: (platform: AIPlatformId, id: string, label: string) => void;
   readonly onRefresh: (platform: AIPlatformId, id: string) => void;
   readonly onCheckin: (id: string) => void;
+  readonly onCheckinPlatform?: (platform: CheckinPlatformId, id: string) => void;
+  readonly onExport?: (platform: AIPlatformId, id: string, label: string) => void;
+  readonly onInstallAgyCli?: () => void;
 }
 
 export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
@@ -74,13 +98,20 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
   codexAccounts,
   antigravityAccounts,
   workBuddyAccounts,
+  traeAccounts = [],
+  qoderAccounts = [],
+  kiroAccounts = [],
+  cursorAccounts = [],
   activeIds,
   selectedKeys,
   busyRefreshKey,
   busySwitchKey,
   busyCheckinId,
   privacyMode,
+  restartOnSwitch = true,
   nowMs,
+  agyCliInstalling = false,
+  agyCliReady = false,
   onReorder,
   onToggleSelect,
   onCopyIdentity,
@@ -89,6 +120,9 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
   onOpenLaunchOptions,
   onRefresh,
   onCheckin,
+  onCheckinPlatform,
+  onExport,
+  onInstallAgyCli,
 }) => {
   const items: CompactItem[] = [];
 
@@ -118,6 +152,11 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
       pct: effective.percentage,
       hint: effective.resetLabel,
     }));
+    const rawAction = resolveAntigravityAlertAction(a, {
+      agyCliReady,
+      agyCliInstalling,
+      hasInstallHandler: Boolean(onInstallAgyCli),
+    });
     items.push({
       platform: "antigravity",
       id: a.id,
@@ -131,6 +170,7 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
         : a.requiresReauth || a.quota?.isForbidden
           ? a.quotaError || "需验证"
           : a.quotaError,
+      cliAction: rawAction && rawAction.kind !== "reauth" ? rawAction : null,
       canRefresh: !a.pendingOAuth,
     });
   }
@@ -158,6 +198,85 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
     });
   }
 
+  for (const a of traeAccounts) {
+    const q = a.quota;
+    const vLabel = formatTraeVariantLabel(a.variant);
+    const chips = q?.hasUsage ? [{ label: vLabel, pct: q.creditsUnlimited ? 100 : q.remainingPercent }] : [];
+    items.push({
+      platform: "trae",
+      id: a.id,
+      title: maskIdentity(a.nickname || a.email || a.userId, privacyMode),
+      rawIdentity: a.email || a.userId || a.nickname || a.id,
+      planLabel: (q?.planLabel || a.planType || vLabel).toUpperCase(),
+      isActive: activeIds.trae === a.id,
+      chips,
+      creditsText: q?.creditsUnlimited ? `${vLabel} · 无限制` : `${vLabel} · 待刷新`,
+      warning: a.requiresReauth ? a.reauthReason || "需重登" : a.quotaError,
+      canRefresh: true,
+      canCheckin: isTraeCNVariant(a.variant),
+      checkedInToday: a.checkin?.checkedInToday,
+    });
+  }
+
+  for (const a of qoderAccounts) {
+    const q = a.quota;
+    const chLabel = formatQoderChannelLabel(a.channel);
+    const chips = q?.hasUsage ? [{ label: chLabel, pct: q.remainingPercent }] : [];
+    items.push({
+      platform: "qoder",
+      id: a.id,
+      title: maskIdentity(a.displayName || a.email || a.userId, privacyMode),
+      rawIdentity: a.email || a.userId || a.displayName || a.id,
+      planLabel: (q?.planTag || a.planType || chLabel).toUpperCase(),
+      isActive: activeIds.qoder === a.id,
+      chips,
+      creditsText: `${chLabel} · 待刷新`,
+      warning: a.requiresReauth ? a.reauthReason || "需重登" : a.quotaError,
+      canRefresh: true,
+      canCheckin: isQoderCNChannel(a.channel),
+      checkedInToday: a.checkin?.checkedInToday,
+    });
+  }
+
+  for (const a of kiroAccounts) {
+    const q = a.quota;
+    const chips = q?.hasCredits
+      ? [{ label: "Credits", pct: q.remainingPercent, hint: `${formatCredits(q.creditsRemaining)}/${formatCredits(q.creditsTotal)}` }]
+      : [];
+    items.push({
+      platform: "kiro",
+      id: a.id,
+      title: maskIdentity(a.email || a.userId, privacyMode),
+      rawIdentity: a.email || a.userId || a.id,
+      planLabel: (q?.planName || q?.planTier || "FREE").toUpperCase(),
+      isActive: activeIds.kiro === a.id,
+      chips,
+      creditsText: a.isBanned ? "已暂停" : "待刷新",
+      warning: a.isBanned ? a.statusReason || "账号已暂停" : a.requiresReauth ? a.reauthReason || "需重登" : a.quotaError,
+      canRefresh: true,
+    });
+  }
+
+  for (const a of cursorAccounts) {
+    const q = a.quota;
+    const chips = q?.hasUsage
+      ? [{ label: q.allowancePeriod === "weekly" ? "周额度" : "月额度", pct: q.isUnlimited ? 100 : q.remainingPercent }]
+      : [];
+    const walletStr = q?.credits?.balanceCents !== undefined ? `钱包 ${formatCentsUSD(q.credits.balanceCents)}` : undefined;
+    items.push({
+      platform: "cursor",
+      id: a.id,
+      title: maskIdentity(a.email || a.name || a.authId, privacyMode),
+      rawIdentity: a.email || a.name || a.authId || a.id,
+      planLabel: (q?.planLabel || q?.planBadge || a.membershipType || "FREE").toUpperCase(),
+      isActive: activeIds.cursor === a.id,
+      chips,
+      creditsText: q?.isUnlimited ? walletStr || "无限制" : walletStr || "待刷新",
+      warning: a.isBanned ? a.statusReason || "账号受限" : a.requiresReauth ? a.reauthReason || "需重登" : a.quotaError,
+      canRefresh: true,
+    });
+  }
+
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const sortableEnabled = Boolean(canDragSort && singlePlatform && onReorder);
 
@@ -173,7 +292,9 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
         const checked = selectedKeys.has(key);
         const switching = busySwitchKey === key;
         const refreshing = busyRefreshKey === key;
-        const checkingIn = item.platform === "workbuddy" && busyCheckinId === item.id;
+        const checkingIn =
+          busyCheckinId === `${item.platform}:${item.id}` ||
+          (item.platform === "workbuddy" && busyCheckinId === item.id);
 
         return (
           <SortableCompactCard
@@ -278,12 +399,24 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
 
             {item.warning && (
               <div
-                className="flex items-center gap-1 truncate text-[10px]"
+                className="flex items-center justify-between gap-1.5 text-[10px]"
                 style={{ color: "var(--mote-danger)" }}
                 title={item.warning}
               >
-                <AlertTriangle size={10} className="shrink-0" />
-                <span className="truncate">{item.warning}</span>
+                <span className="flex min-w-0 items-center gap-1 truncate">
+                  <AlertTriangle size={10} className="shrink-0" />
+                  <span className="truncate">{item.warning}</span>
+                </span>
+                {item.cliAction && (
+                  <AntigravityCliActionButton
+                    action={item.cliAction}
+                    testIdPrefix="compact"
+                    accountId={item.id}
+                    isRefreshing={refreshing}
+                    onInstall={onInstallAgyCli}
+                    onRefresh={() => onRefresh(item.platform, item.id)}
+                  />
+                )}
               </div>
             )}
 
@@ -292,11 +425,19 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
               <div className="inline-flex items-center">
                 <button
                   type="button"
-                  title={item.isActive ? "当前已是此账号" : "切到此账号"}
-                  disabled={switching || item.isActive}
-                  onClick={item.isActive ? undefined : () => onSwitch(item.platform, item.id)}
+                  title={
+                    item.isActive
+                      ? restartOnSwitch
+                        ? "当前已是此账号，点击可再次切号并重启客户端"
+                        : "当前已是此账号，点击可重新写入凭据"
+                      : restartOnSwitch
+                        ? "切到此账号并重启客户端"
+                        : "切到此账号"
+                  }
+                  disabled={switching}
+                  onClick={() => onSwitch(item.platform, item.id)}
                   className={`mote-focus-ring inline-flex h-6 items-center gap-1 rounded-l-[7px] px-2 text-[11px] font-medium transition-colors ${
-                    switching || item.isActive ? "opacity-45 cursor-not-allowed" : "cursor-pointer"
+                    switching ? "opacity-45 cursor-not-allowed" : "cursor-pointer hover:opacity-90"
                   }`}
                   style={{
                     backgroundColor: item.isActive ? "var(--mote-accent-soft)" : "var(--mote-accent)",
@@ -324,13 +465,29 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
               </div>
 
               <div className="flex items-center gap-0.5">
+                {onExport && (
+                  <MoteIconButton
+                    size="sm"
+                    title="导出账号（cockpit-tools / Mote 格式）"
+                    aria-label="导出账号"
+                    onClick={() => onExport(item.platform, item.id, item.rawIdentity)}
+                  >
+                    <Download size={12} />
+                  </MoteIconButton>
+                )}
                 {item.canCheckin && (
                   <MoteIconButton
                     size="sm"
                     title={item.checkedInToday ? "今日已签到" : "每日签到"}
                     aria-label="每日签到"
                     disabled={checkingIn}
-                    onClick={() => onCheckin(item.id)}
+                    onClick={() => {
+                      if (onCheckinPlatform && (item.platform === "workbuddy" || item.platform === "trae" || item.platform === "qoder")) {
+                        onCheckinPlatform(item.platform, item.id);
+                      } else if (item.platform === "workbuddy") {
+                        onCheckin(item.id);
+                      }
+                    }}
                   >
                     <CalendarCheck2 size={12} />
                   </MoteIconButton>

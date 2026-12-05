@@ -173,7 +173,12 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		if err != nil {
 			return nil, err
 		}
-		return g.Store.WriteTraceBatch(ctx, p.Updates, time.Now().UnixMilli())
+		snap, writeErr := g.Store.WriteTraceBatch(ctx, p.Updates, time.Now().UnixMilli())
+		if writeErr != nil {
+			return nil, writeErr
+		}
+		g.refreshTrayIfTraceAffected(p.Updates)
+		return snap, nil
 	})
 
 	reg("settings.snapshot", func(_ context.Context, _ json.RawMessage) (any, error) {

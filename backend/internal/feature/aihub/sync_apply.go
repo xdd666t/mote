@@ -35,6 +35,10 @@ func (r *Runtime) ApplySyncSnapshot(ctx context.Context, incoming SyncSnapshot, 
 		}
 		wbIn = append(wbIn, rec)
 	}
+	traeIn, qoderIn, kiroIn, cursorIn, err := r.sealNewPlatformSyncEntries(incoming)
+	if err != nil {
+		return SyncDiffPreview{}, err
+	}
 
 	r.mu.Lock()
 	if incoming.Settings != nil {
@@ -55,6 +59,10 @@ func (r *Runtime) ApplySyncSnapshot(ctx context.Context, incoming SyncSnapshot, 
 		r.state.CodexAccounts = codexIn
 		r.state.AntigravityAccounts = agIn
 		r.state.WorkBuddyAccounts = wbIn
+		r.state.TraeAccounts = traeIn
+		r.state.QoderAccounts = qoderIn
+		r.state.KiroAccounts = kiroIn
+		r.state.CursorAccounts = cursorIn
 	} else {
 		r.mergeGroupsLocked(incoming.Groups)
 		r.mergeTagsLocked(incoming.Tags)
@@ -62,9 +70,10 @@ func (r *Runtime) ApplySyncSnapshot(ctx context.Context, incoming SyncSnapshot, 
 		r.mergeCodexLocked(codexIn)
 		r.mergeAntigravityLocked(agIn)
 		r.mergeWorkBuddyLocked(wbIn)
+		r.mergeNewPlatformsSyncLocked(traeIn, qoderIn, kiroIn, cursorIn)
 	}
 
-	err := r.saveStateLocked(ctx)
+	err = r.saveStateLocked(ctx)
 	r.mu.Unlock()
 	if err != nil {
 		return SyncDiffPreview{}, err
@@ -147,10 +156,6 @@ func (r *Runtime) sealWorkBuddyEntry(e SyncWorkBuddyEntry) (storedWorkBuddyAccou
 	if err != nil {
 		return storedWorkBuddyAccount{}, err
 	}
-	quotaRawSealed, err := r.sealSecret(e.QuotaRaw)
-	if err != nil {
-		return storedWorkBuddyAccount{}, err
-	}
 	return storedWorkBuddyAccount{
 		ID: e.ID, Email: e.Email, UID: e.UID, Nickname: e.Nickname,
 		EnterpriseID: e.EnterpriseID, EnterpriseName: e.EnterpriseName, Domain: e.Domain,
@@ -160,7 +165,7 @@ func (r *Runtime) sealWorkBuddyEntry(e SyncWorkBuddyEntry) (storedWorkBuddyAccou
 		CreatedAt: e.CreatedAt, LastUsedAt: e.LastUsedAt, LastSwitchedAt: e.LastSwitchedAt,
 		LastRefreshedAt: e.LastRefreshedAt, TokenType: e.TokenType, ExpiresAt: e.ExpiresAt,
 		AccessTokenSealed: accessSealed, RefreshTokenSealed: refreshSealed,
-		AuthRawSealed: authRawSealed, ProfileRawSealed: profileRawSealed, QuotaRawSealed: quotaRawSealed,
+		AuthRawSealed: authRawSealed, ProfileRawSealed: profileRawSealed,
 	}, nil
 }
 
@@ -286,6 +291,9 @@ func (r *Runtime) mergeWorkBuddyLocked(incoming []storedWorkBuddyAccount) {
 			rTs := maxTs(inc.LastUsedAt, inc.LastSwitchedAt, inc.LastRefreshedAt)
 			if rTs > lTs {
 				inc.Priority = cur.Priority
+				if inc.QuotaRawSealed == "" {
+					inc.QuotaRawSealed = cur.QuotaRawSealed
+				}
 				*cur = inc
 			}
 		} else {

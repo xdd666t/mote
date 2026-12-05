@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { CalendarCheck2, FolderOpen, Link2, RotateCcw, Settings2, Trash2 } from "lucide-react";
 import type { AIHubSettings, PlatformClientStatus, WorkBuddyCheckinLogRecord } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput, MoteSegmentedTabs, MoteSwitch } from "@mote/core-design-system";
+import type { CheckinPlatformId } from "../AIHubCheckinActions";
 import type { SettingsUpdatePatch } from "../AIHubViewModel";
 import { PlatformMetaMap, formatShortDateTime } from "../platformMeta";
 
@@ -14,8 +15,9 @@ export interface AIHubSettingsDialogProps {
   readonly onPickClientExe: (label: string) => Promise<string | null>;
   readonly onPickDirectory: (title: string) => Promise<string | null>;
   readonly onCheckinAllWorkBuddy: () => Promise<void>;
-  readonly onListCheckinLogs: () => Promise<readonly WorkBuddyCheckinLogRecord[]>;
-  readonly onClearCheckinLogs: () => Promise<boolean>;
+  readonly onCheckinAllPlatform?: (platform: CheckinPlatformId) => Promise<void>;
+  readonly onListCheckinLogs: (platform?: CheckinPlatformId) => Promise<readonly WorkBuddyCheckinLogRecord[]>;
+  readonly onClearCheckinLogs: (platform?: CheckinPlatformId) => Promise<boolean>;
 }
 
 const PathKeys: readonly { readonly key: string; readonly label: string }[] = [
@@ -24,6 +26,10 @@ const PathKeys: readonly { readonly key: string; readonly label: string }[] = [
   { key: "antigravity_ide", label: "Antigravity IDE" },
   { key: "antigravity_cli", label: "Antigravity CLI (agy)" },
   { key: "workbuddy", label: "WorkBuddy" },
+  { key: "trae", label: "Trae" },
+  { key: "qoder", label: "Qoder" },
+  { key: "kiro", label: "Kiro" },
+  { key: "cursor", label: "Cursor" },
 ];
 
 export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
@@ -35,10 +41,12 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   onPickClientExe,
   onPickDirectory,
   onCheckinAllWorkBuddy,
+  onCheckinAllPlatform,
   onListCheckinLogs,
   onClearCheckinLogs,
 }) => {
   const [tab, setTab] = useState<"general" | "linkage" | "checkin">("general");
+  const [checkinPlatform, setCheckinPlatform] = useState<CheckinPlatformId>("workbuddy");
   const [activeInterval, setActiveIntervalVal] = useState(settings.activeRefreshMinutes ?? 0);
   const [interval, setIntervalVal] = useState(settings.autoRefreshMinutes);
   const [codexPlanFilter, setCodexPlanFilter] = useState<string[]>([...(settings.codexRefreshPlanFilter ?? [])]);
@@ -57,11 +65,17 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   const [wbAutoEnabled, setWbAutoEnabled] = useState(settings.workbuddyAutoCheckin.enabled);
   const [wbStart, setWbStart] = useState(settings.workbuddyAutoCheckin.startTime || "08:30");
   const [wbEnd, setWbEnd] = useState(settings.workbuddyAutoCheckin.endTime || "10:30");
+  const [traeAutoEnabled, setTraeAutoEnabled] = useState(settings.traeAutoCheckin?.enabled ?? false);
+  const [traeStart, setTraeStart] = useState(settings.traeAutoCheckin?.startTime || "08:30");
+  const [traeEnd, setTraeEnd] = useState(settings.traeAutoCheckin?.endTime || "10:30");
+  const [qoderAutoEnabled, setQoderAutoEnabled] = useState(settings.qoderAutoCheckin?.enabled ?? false);
+  const [qoderStart, setQoderStart] = useState(settings.qoderAutoCheckin?.startTime || "08:30");
+  const [qoderEnd, setQoderEnd] = useState(settings.qoderAutoCheckin?.endTime || "10:30");
   const [checkinLogs, setCheckinLogs] = useState<readonly WorkBuddyCheckinLogRecord[]>([]);
 
-  const reloadLogs = async () => {
+  const reloadLogs = async (plat: CheckinPlatformId = checkinPlatform) => {
     try {
-      setCheckinLogs(await onListCheckinLogs());
+      setCheckinLogs(await onListCheckinLogs(plat));
     } catch {
       // ignore
     }
@@ -70,6 +84,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   useEffect(() => {
     if (!open) return;
     setTab("general");
+    setCheckinPlatform("workbuddy");
     setActiveIntervalVal(settings.activeRefreshMinutes ?? 0);
     setIntervalVal(settings.autoRefreshMinutes);
     setCodexPlanFilter([...(settings.codexRefreshPlanFilter ?? [])]);
@@ -86,8 +101,19 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
     setWbAutoEnabled(settings.workbuddyAutoCheckin.enabled);
     setWbStart(settings.workbuddyAutoCheckin.startTime || "08:30");
     setWbEnd(settings.workbuddyAutoCheckin.endTime || "10:30");
-    void reloadLogs();
+    setTraeAutoEnabled(settings.traeAutoCheckin?.enabled ?? false);
+    setTraeStart(settings.traeAutoCheckin?.startTime || "08:30");
+    setTraeEnd(settings.traeAutoCheckin?.endTime || "10:30");
+    setQoderAutoEnabled(settings.qoderAutoCheckin?.enabled ?? false);
+    setQoderStart(settings.qoderAutoCheckin?.startTime || "08:30");
+    setQoderEnd(settings.qoderAutoCheckin?.endTime || "10:30");
+    void reloadLogs("workbuddy");
   }, [open, settings]);
+
+  useEffect(() => {
+    if (!open || tab !== "checkin") return;
+    void reloadLogs(checkinPlatform);
+  }, [open, tab, checkinPlatform]);
 
   const handleSave = async () => {
     await onSave({
@@ -109,6 +135,16 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
         startTime: wbStart.trim() || "08:30",
         endTime: wbEnd.trim() || "10:30",
       },
+      traeAutoCheckin: {
+        enabled: traeAutoEnabled,
+        startTime: traeStart.trim() || "08:30",
+        endTime: traeEnd.trim() || "10:30",
+      },
+      qoderAutoCheckin: {
+        enabled: qoderAutoEnabled,
+        startTime: qoderStart.trim() || "08:30",
+        endTime: qoderEnd.trim() || "10:30",
+      },
     });
     onClose();
   };
@@ -118,7 +154,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
       open={open}
       onClose={onClose}
       title="AI 额度中心设置"
-      subtitle="配置后台刷新、Antigravity 三端联动、Codex WSL 同步与 WorkBuddy 错峰自动签到"
+      subtitle="配置后台刷新、三端联动、WSL 同步与 WorkBuddy / Trae CN / Qoder CN 错峰自动签到"
       size="md"
       fixedHeight="580px"
       footer={
@@ -380,37 +416,96 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
 
         {tab === "checkin" && (
           <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-2.5 rounded-[12px] p-3.5" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>WorkBuddy 每日错峰自动签到</div>
-                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>在时间窗口内为每个账号随机分配独立分钟执行签到，避免集中请求</div>
-                </div>
-                <MoteSwitch checked={wbAutoEnabled} onChange={setWbAutoEnabled} ariaLabel="开启 WorkBuddy 错峰自动签到" />
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs">
-                  <span style={{ color: "var(--mote-text-secondary)" }}>窗口：</span>
-                  <div className="w-[96px]">
-                    <MoteInput type="time" value={wbStart} onChange={(e) => setWbStart(e.target.value)} />
-                  </div>
-                  <span style={{ color: "var(--mote-text-tertiary)" }}>至</span>
-                  <div className="w-[96px]">
-                    <MoteInput type="time" value={wbEnd} onChange={(e) => setWbEnd(e.target.value)} />
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <MoteButton size="sm" variant="secondary" icon={<CalendarCheck2 size={12} />} onClick={() => void onCheckinAllWorkBuddy().then(() => reloadLogs())}>
-                    立即全签
-                  </MoteButton>
-                  {checkinLogs.length > 0 && (
-                    <MoteButton size="sm" variant="ghost" icon={<Trash2 size={12} />} onClick={() => void onClearCheckinLogs().then(() => reloadLogs())}>
-                      清空日志
-                    </MoteButton>
-                  )}
-                </div>
-              </div>
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  { id: "workbuddy", label: "WorkBuddy" },
+                  { id: "trae", label: "Trae CN" },
+                  { id: "qoder", label: "Qoder CN" },
+                ] as readonly { id: CheckinPlatformId; label: string }[]
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  data-testid={`settings-checkin-tab-${p.id}`}
+                  onClick={() => setCheckinPlatform(p.id)}
+                  className="h-7 rounded-full px-3 text-xs font-medium cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: checkinPlatform === p.id ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+                    color: checkinPlatform === p.id ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                    border: checkinPlatform === p.id ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
             </div>
+
+            {(() => {
+              const isWB = checkinPlatform === "workbuddy";
+              const isTrae = checkinPlatform === "trae";
+              const enabled = isWB ? wbAutoEnabled : isTrae ? traeAutoEnabled : qoderAutoEnabled;
+              const setEnabled = isWB ? setWbAutoEnabled : isTrae ? setTraeAutoEnabled : setQoderAutoEnabled;
+              const start = isWB ? wbStart : isTrae ? traeStart : qoderStart;
+              const setStart = isWB ? setWbStart : isTrae ? setTraeStart : setQoderStart;
+              const end = isWB ? wbEnd : isTrae ? traeEnd : qoderEnd;
+              const setEnd = isWB ? setWbEnd : isTrae ? setTraeEnd : setQoderEnd;
+              const label = isWB ? "WorkBuddy" : isTrae ? "Trae CN" : "Qoder CN";
+              return (
+                <div className="flex flex-col gap-2.5 rounded-[12px] p-3.5" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                        {label} 每日错峰自动签到
+                      </div>
+                      <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                        在时间窗口内为每个账号随机分配独立分钟执行签到，避免集中请求
+                      </div>
+                    </div>
+                    <MoteSwitch checked={enabled} onChange={setEnabled} ariaLabel={`开启 ${label} 错峰自动签到`} />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span style={{ color: "var(--mote-text-secondary)" }}>窗口：</span>
+                      <div className="w-[96px]">
+                        <MoteInput type="time" value={start} onChange={(e) => setStart(e.target.value)} />
+                      </div>
+                      <span style={{ color: "var(--mote-text-tertiary)" }}>至</span>
+                      <div className="w-[96px]">
+                        <MoteInput type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <MoteButton
+                        size="sm"
+                        variant="secondary"
+                        icon={<CalendarCheck2 size={12} />}
+                        onClick={() =>
+                          void (isWB
+                            ? onCheckinAllWorkBuddy()
+                            : onCheckinAllPlatform
+                              ? onCheckinAllPlatform(checkinPlatform)
+                              : Promise.resolve()
+                          ).then(() => reloadLogs(checkinPlatform))
+                        }
+                      >
+                        立即全签
+                      </MoteButton>
+                      {checkinLogs.length > 0 && (
+                        <MoteButton
+                          size="sm"
+                          variant="ghost"
+                          icon={<Trash2 size={12} />}
+                          onClick={() => void onClearCheckinLogs(checkinPlatform).then(() => reloadLogs(checkinPlatform))}
+                        >
+                          清空日志
+                        </MoteButton>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
               近 30 天签到执行记录 ({checkinLogs.length})

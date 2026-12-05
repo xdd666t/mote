@@ -8,6 +8,10 @@ export const AIHubTraceDefaults = {
   "aihub.tab_filter_all": "",
   "aihub.tab_filter_antigravity": "",
   "aihub.tab_filter_codex": "",
+  "aihub.tab_filter_cursor": "",
+  "aihub.tab_filter_kiro": "",
+  "aihub.tab_filter_qoder": "",
+  "aihub.tab_filter_trae": "",
   "aihub.tab_filter_workbuddy": "",
   "aihub.view_mode": "grid",
 } as const;
@@ -20,6 +24,10 @@ export const AIHubTraceKeys = {
   aihubTabFilterAll: "aihub.tab_filter_all",
   aihubTabFilterAntigravity: "aihub.tab_filter_antigravity",
   aihubTabFilterCodex: "aihub.tab_filter_codex",
+  aihubTabFilterCursor: "aihub.tab_filter_cursor",
+  aihubTabFilterKiro: "aihub.tab_filter_kiro",
+  aihubTabFilterQoder: "aihub.tab_filter_qoder",
+  aihubTabFilterTrae: "aihub.tab_filter_trae",
   aihubTabFilterWorkbuddy: "aihub.tab_filter_workbuddy",
   aihubViewMode: "aihub.view_mode",
 } as const satisfies Record<string, AIHubTraceKey>;
@@ -31,6 +39,10 @@ declare module "@mote/core-persistence" {
     "aihub.tab_filter_all": string;
     "aihub.tab_filter_antigravity": string;
     "aihub.tab_filter_codex": string;
+    "aihub.tab_filter_cursor": string;
+    "aihub.tab_filter_kiro": string;
+    "aihub.tab_filter_qoder": string;
+    "aihub.tab_filter_trae": string;
     "aihub.tab_filter_workbuddy": string;
     "aihub.view_mode": string;
   }

@@ -19,6 +19,10 @@ function getPlatformCount(id: AIPlatformId, summary?: QuotaSummary): number | un
   if (id === "codex") return summary.codexCount;
   if (id === "antigravity") return summary.antigravityCount;
   if (id === "workbuddy") return summary.workBuddyCount;
+  if (id === "trae") return summary.traeCount;
+  if (id === "qoder") return summary.qoderCount;
+  if (id === "kiro") return summary.kiroCount;
+  if (id === "cursor") return summary.cursorCount;
   return undefined;
 }
 

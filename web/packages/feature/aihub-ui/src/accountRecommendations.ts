@@ -1,7 +1,14 @@
-import type {
-  AntigravityAccountRecord,
-  CodexAccountRecord,
-  WorkBuddyAccountRecord,
+import {
+  formatCentsUSD,
+  formatQoderChannelLabel,
+  formatTraeVariantLabel,
+  type AntigravityAccountRecord,
+  type CodexAccountRecord,
+  type CursorAccountRecord,
+  type KiroAccountRecord,
+  type QoderAccountRecord,
+  type TraeAccountRecord,
+  type WorkBuddyAccountRecord,
 } from "./types";
 import { normalizeTier } from "./accountFilters";
 import { formatCredits } from "./platformMeta";
@@ -172,4 +179,90 @@ export function pickRecommendedWorkBuddy(
   const best = ranked[0];
   if (!best) return null;
   return { account: best.account, reason: best.reason, score: best.score };
+}
+
+export function pickRecommendedTrae(
+  accounts: readonly TraeAccountRecord[],
+  activeId: string | undefined,
+): RecommendedCandidate<TraeAccountRecord> | null {
+  const eligible = accounts.filter((a) => a.id !== activeId && !a.requiresReauth);
+  if (eligible.length === 0) return null;
+  const ranked = eligible
+    .map((account) => {
+      const q = account.quota;
+      const score = q?.creditsUnlimited ? 100 : q?.hasUsage ? q.remainingPercent : 0;
+      const variantLabel = formatTraeVariantLabel(account.variant);
+      const reason = q?.creditsUnlimited
+        ? `${variantLabel} · 无限积分`
+        : q?.hasUsage
+          ? `${variantLabel} · 剩余 ${q.remainingPercent}%`
+          : `${variantLabel} · 待刷新`;
+      return { account, score, tier: tierRank(q?.planLabel || account.planType), reason };
+    })
+    .sort((a, b) => b.score - a.score || b.tier - a.tier || a.account.priority - b.account.priority);
+  const best = ranked[0];
+  return best ? { account: best.account, reason: best.reason, score: best.score } : null;
+}
+
+export function pickRecommendedQoder(
+  accounts: readonly QoderAccountRecord[],
+  activeId: string | undefined,
+): RecommendedCandidate<QoderAccountRecord> | null {
+  const eligible = accounts.filter((a) => a.id !== activeId && !a.requiresReauth);
+  if (eligible.length === 0) return null;
+  const ranked = eligible
+    .map((account) => {
+      const q = account.quota;
+      const score = q?.hasUsage ? q.remainingPercent : 0;
+      const chLabel = formatQoderChannelLabel(account.channel);
+      const reason = q?.hasUsage ? `${chLabel} · 剩余 ${q.remainingPercent}%` : `${chLabel} · 待刷新`;
+      return { account, score, tier: tierRank(q?.planTag || account.planType), reason };
+    })
+    .sort((a, b) => b.score - a.score || b.tier - a.tier || a.account.priority - b.account.priority);
+  const best = ranked[0];
+  return best ? { account: best.account, reason: best.reason, score: best.score } : null;
+}
+
+export function pickRecommendedKiro(
+  accounts: readonly KiroAccountRecord[],
+  activeId: string | undefined,
+): RecommendedCandidate<KiroAccountRecord> | null {
+  const eligible = accounts.filter((a) => a.id !== activeId && !a.requiresReauth && !a.isBanned);
+  if (eligible.length === 0) return null;
+  const ranked = eligible
+    .map((account) => {
+      const q = account.quota;
+      const score = q?.hasCredits ? q.remainingPercent : 0;
+      const reason = q?.hasCredits
+        ? `剩余 ${formatCredits(q.creditsRemaining)} Credits (${q.remainingPercent}%)`
+        : "待刷新 Credits";
+      return { account, score, tier: tierRank(q?.planName || q?.planTier), reason };
+    })
+    .sort((a, b) => b.score - a.score || b.tier - a.tier || a.account.priority - b.account.priority);
+  const best = ranked[0];
+  return best ? { account: best.account, reason: best.reason, score: best.score } : null;
+}
+
+export function pickRecommendedCursor(
+  accounts: readonly CursorAccountRecord[],
+  activeId: string | undefined,
+): RecommendedCandidate<CursorAccountRecord> | null {
+  const eligible = accounts.filter((a) => a.id !== activeId && !a.requiresReauth && !a.isBanned);
+  if (eligible.length === 0) return null;
+  const ranked = eligible
+    .map((account) => {
+      const q = account.quota;
+      const score = q?.isUnlimited ? 100 : q?.hasUsage ? q.remainingPercent : 0;
+      const walletHint =
+        q?.credits?.balanceCents !== undefined ? ` · 钱包 ${formatCentsUSD(q.credits.balanceCents)}` : "";
+      const reason = q?.isUnlimited
+        ? `无限制${walletHint}`
+        : q?.hasUsage
+          ? `剩余 ${q.remainingPercent}%${walletHint}`
+          : `待刷新${walletHint}`;
+      return { account, score, tier: tierRank(q?.planBadge || account.membershipType), reason };
+    })
+    .sort((a, b) => b.score - a.score || b.tier - a.tier || a.account.priority - b.account.priority);
+  const best = ranked[0];
+  return best ? { account: best.account, reason: best.reason, score: best.score } : null;
 }

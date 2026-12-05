@@ -570,6 +570,26 @@ func TestAgyCLIInstallerResumeVerifyExtractAndCancel(t *testing.T) {
 		return process.CaptureResult{ExitCode: 0}, nil
 	}
 
+	cliBlockedAcc, err := rt.upsertAntigravityAccount(ctx, "cli-blocked@example.com", "CLI Blocked", agTokenResponse{
+		AccessToken:  "acc-cli",
+		RefreshToken: "ref-cli",
+		ExpiresIn:    3600,
+	}, "")
+	if err != nil {
+		t.Fatalf("upsert cli-blocked failed: %v", err)
+	}
+	rt.markAntigravityStaleError(ctx, cliBlockedAcc.ID, "后台巡检仅允许官方 agy CLI 查额：未检测到本机 agy CLI，已跳过 HTTP 回退以防风控", 0, "ANTIGRAVITY_QUOTA_CLI_REQUIRED", "", false)
+
+	realReauthAcc, err := rt.upsertAntigravityAccount(ctx, "real-reauth@example.com", "Real Reauth", agTokenResponse{
+		AccessToken:  "acc-reauth",
+		RefreshToken: "ref-reauth",
+		ExpiresIn:    3600,
+	}, "")
+	if err != nil {
+		t.Fatalf("upsert real-reauth failed: %v", err)
+	}
+	rt.markAntigravityStaleError(ctx, realReauthAcc.ID, "Verify your account to continue.", http.StatusForbidden, "VALIDATION_REQUIRED", "https://accounts.google.com/verify", true)
+
 	st, err := rt.StartAgyCLIInstall()
 	if err != nil {
 		t.Fatalf("StartAgyCLIInstall failed: %v", err)
@@ -595,6 +615,30 @@ func TestAgyCLIInstallerResumeVerifyExtractAndCancel(t *testing.T) {
 	}
 	if _, err := os.Stat(finalSt.ResolvedPath); err != nil {
 		t.Fatalf("expected published agy binary at %s: %v", finalSt.ResolvedPath, err)
+	}
+	clearedAcc, _ := rt.findAntigravityAccount(cliBlockedAcc.ID)
+	if clearedAcc.QuotaError != "" || clearedAcc.ErrorReason != "" || clearedAcc.RequiresReauth {
+		t.Fatalf("expected stale ANTIGRAVITY_QUOTA_CLI_REQUIRED error cleared after install, got %+v", clearedAcc)
+	}
+	keptReauthAcc, _ := rt.findAntigravityAccount(realReauthAcc.ID)
+	if !keptReauthAcc.RequiresReauth || keptReauthAcc.ErrorReason != "VALIDATION_REQUIRED" || keptReauthAcc.QuotaError == "" {
+		t.Fatalf("expected real VALIDATION_REQUIRED reauth preserved after install, got %+v", keptReauthAcc)
+	}
+
+	// Custom antigravity_cli path saved via UpdateSettings clears ANTIGRAVITY_QUOTA_CLI_OUTDATED when ready
+	rt.markAntigravityStaleError(ctx, cliBlockedAcc.ID, "本机 agy CLI 版本过低（需 >= 1.5.22），请升级后再查额", 0, "ANTIGRAVITY_QUOTA_CLI_OUTDATED", "", false)
+	snapAfterSet, err := rt.UpdateSettings(ctx, SettingsPatchInput{
+		CustomClientPaths: map[string]string{"antigravity_cli": finalSt.ResolvedPath},
+	})
+	if err != nil {
+		t.Fatalf("UpdateSettings with antigravity_cli failed: %v", err)
+	}
+	if snapAfterSet.Settings.CustomClientPaths["antigravity_cli"] != finalSt.ResolvedPath {
+		t.Fatalf("expected antigravity_cli path persisted, got %+v", snapAfterSet.Settings.CustomClientPaths)
+	}
+	clearedOutdated, _ := rt.findAntigravityAccount(cliBlockedAcc.ID)
+	if clearedOutdated.QuotaError != "" || clearedOutdated.ErrorReason != "" {
+		t.Fatalf("expected ANTIGRAVITY_QUOTA_CLI_OUTDATED cleared after UpdateSettings, got %+v", clearedOutdated)
 	}
 
 	// 4. Tampered SHA-512 must fail with ANTIGRAVITY_CLI_CHECKSUM_MISMATCH

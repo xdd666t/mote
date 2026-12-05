@@ -41,7 +41,11 @@ func normalizeTags(tags []string) []string {
 }
 
 func isValidPlatform(plat string) bool {
-	return plat == PlatformCodex || plat == PlatformAntigravity || plat == PlatformWorkBuddy
+	switch plat {
+	case PlatformCodex, PlatformAntigravity, PlatformWorkBuddy, PlatformTrae, PlatformQoder, PlatformKiro, PlatformCursor:
+		return true
+	}
+	return false
 }
 
 // syncAccountTagsIntoRegistry 确保所有活跃账号上的标签均登记在一等标签注册表 s.Tags 中（平滑向前迁移与单一真相源兜底）。
@@ -107,7 +111,7 @@ func syncAccountTagsIntoRegistry(s *persistedHubStateV4) bool {
 		}
 	}
 
-	var codexDiscovered, agDiscovered, wbDiscovered []string
+	var codexDiscovered, agDiscovered, wbDiscovered, traeDiscovered, qoderDiscovered, kiroDiscovered, cursorDiscovered []string
 	for _, a := range s.CodexAccounts {
 		codexDiscovered = append(codexDiscovered, a.Tags...)
 	}
@@ -117,9 +121,25 @@ func syncAccountTagsIntoRegistry(s *persistedHubStateV4) bool {
 	for _, a := range s.WorkBuddyAccounts {
 		wbDiscovered = append(wbDiscovered, a.Tags...)
 	}
+	for _, a := range s.TraeAccounts {
+		traeDiscovered = append(traeDiscovered, a.Tags...)
+	}
+	for _, a := range s.QoderAccounts {
+		qoderDiscovered = append(qoderDiscovered, a.Tags...)
+	}
+	for _, a := range s.KiroAccounts {
+		kiroDiscovered = append(kiroDiscovered, a.Tags...)
+	}
+	for _, a := range s.CursorAccounts {
+		cursorDiscovered = append(cursorDiscovered, a.Tags...)
+	}
 	registerMissing(PlatformCodex, codexDiscovered)
 	registerMissing(PlatformAntigravity, agDiscovered)
 	registerMissing(PlatformWorkBuddy, wbDiscovered)
+	registerMissing(PlatformTrae, traeDiscovered)
+	registerMissing(PlatformQoder, qoderDiscovered)
+	registerMissing(PlatformKiro, kiroDiscovered)
+	registerMissing(PlatformCursor, cursorDiscovered)
 	return changed
 }
 
@@ -274,6 +294,22 @@ func (r *Runtime) cascadeRenameTagLocked(plat, oldName, newName string) {
 		for i := range r.state.WorkBuddyAccounts {
 			r.state.WorkBuddyAccounts[i].Tags = renameTagInSlice(r.state.WorkBuddyAccounts[i].Tags, oldName, newName)
 		}
+	case PlatformTrae:
+		for i := range r.state.TraeAccounts {
+			r.state.TraeAccounts[i].Tags = renameTagInSlice(r.state.TraeAccounts[i].Tags, oldName, newName)
+		}
+	case PlatformQoder:
+		for i := range r.state.QoderAccounts {
+			r.state.QoderAccounts[i].Tags = renameTagInSlice(r.state.QoderAccounts[i].Tags, oldName, newName)
+		}
+	case PlatformKiro:
+		for i := range r.state.KiroAccounts {
+			r.state.KiroAccounts[i].Tags = renameTagInSlice(r.state.KiroAccounts[i].Tags, oldName, newName)
+		}
+	case PlatformCursor:
+		for i := range r.state.CursorAccounts {
+			r.state.CursorAccounts[i].Tags = renameTagInSlice(r.state.CursorAccounts[i].Tags, oldName, newName)
+		}
 	}
 	for i := range r.state.RecycledAccounts {
 		rec := &r.state.RecycledAccounts[i]
@@ -288,6 +324,18 @@ func (r *Runtime) cascadeRenameTagLocked(plat, oldName, newName string) {
 		}
 		if rec.WorkBuddy != nil {
 			rec.WorkBuddy.Tags = renameTagInSlice(rec.WorkBuddy.Tags, oldName, newName)
+		}
+		if rec.Trae != nil {
+			rec.Trae.Tags = renameTagInSlice(rec.Trae.Tags, oldName, newName)
+		}
+		if rec.Qoder != nil {
+			rec.Qoder.Tags = renameTagInSlice(rec.Qoder.Tags, oldName, newName)
+		}
+		if rec.Kiro != nil {
+			rec.Kiro.Tags = renameTagInSlice(rec.Kiro.Tags, oldName, newName)
+		}
+		if rec.Cursor != nil {
+			rec.Cursor.Tags = renameTagInSlice(rec.Cursor.Tags, oldName, newName)
 		}
 	}
 }
@@ -306,6 +354,22 @@ func (r *Runtime) cascadeRemoveTagLocked(plat, targetName string) {
 		for i := range r.state.WorkBuddyAccounts {
 			r.state.WorkBuddyAccounts[i].Tags = removeTagFromSlice(r.state.WorkBuddyAccounts[i].Tags, targetName)
 		}
+	case PlatformTrae:
+		for i := range r.state.TraeAccounts {
+			r.state.TraeAccounts[i].Tags = removeTagFromSlice(r.state.TraeAccounts[i].Tags, targetName)
+		}
+	case PlatformQoder:
+		for i := range r.state.QoderAccounts {
+			r.state.QoderAccounts[i].Tags = removeTagFromSlice(r.state.QoderAccounts[i].Tags, targetName)
+		}
+	case PlatformKiro:
+		for i := range r.state.KiroAccounts {
+			r.state.KiroAccounts[i].Tags = removeTagFromSlice(r.state.KiroAccounts[i].Tags, targetName)
+		}
+	case PlatformCursor:
+		for i := range r.state.CursorAccounts {
+			r.state.CursorAccounts[i].Tags = removeTagFromSlice(r.state.CursorAccounts[i].Tags, targetName)
+		}
 	}
 	for i := range r.state.RecycledAccounts {
 		rec := &r.state.RecycledAccounts[i]
@@ -320,6 +384,18 @@ func (r *Runtime) cascadeRemoveTagLocked(plat, targetName string) {
 		}
 		if rec.WorkBuddy != nil {
 			rec.WorkBuddy.Tags = removeTagFromSlice(rec.WorkBuddy.Tags, targetName)
+		}
+		if rec.Trae != nil {
+			rec.Trae.Tags = removeTagFromSlice(rec.Trae.Tags, targetName)
+		}
+		if rec.Qoder != nil {
+			rec.Qoder.Tags = removeTagFromSlice(rec.Qoder.Tags, targetName)
+		}
+		if rec.Kiro != nil {
+			rec.Kiro.Tags = removeTagFromSlice(rec.Kiro.Tags, targetName)
+		}
+		if rec.Cursor != nil {
+			rec.Cursor.Tags = removeTagFromSlice(rec.Cursor.Tags, targetName)
 		}
 	}
 }

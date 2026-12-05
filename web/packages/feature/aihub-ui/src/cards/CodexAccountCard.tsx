@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Download,
   Edit3,
   Info,
   KeyRound,
@@ -85,6 +86,7 @@ export interface CodexAccountCardProps {
   readonly onOpenLaunchOptions?: () => void;
   readonly onRefresh: () => void;
   readonly onReauth: () => void;
+  readonly onExport?: () => void;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
 }
@@ -107,6 +109,7 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
   onOpenLaunchOptions,
   onRefresh,
   onReauth,
+  onExport,
   onEdit,
   onDelete,
 }) => {
@@ -237,17 +240,19 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
             size="sm"
             variant={isActive ? "soft" : "primary"}
             title={
-              isActive
-                ? "当前已是此账号"
-                : !isApiKey && (account.deviceRestricted || account.tokenRevoked || account.requiresReauth)
-                  ? "账号受限或授权已失效，请先重新授权后再切号"
+              !isApiKey && (account.deviceRestricted || account.tokenRevoked || account.requiresReauth)
+                ? "账号受限或授权已失效，请先重新授权后再切号"
+                : isActive
+                  ? restartOnSwitch
+                    ? "当前已是此账号，点击可再次切号并重启客户端"
+                    : "当前已是此账号，点击可重新写入凭据"
                   : restartOnSwitch
                     ? "切到此账号并重启客户端"
                     : "切到此账号"
             }
-            disabled={isActive || isSwitching || (!isApiKey && Boolean(account.deviceRestricted || account.tokenRevoked || account.requiresReauth))}
+            disabled={isSwitching || (!isApiKey && Boolean(account.deviceRestricted || account.tokenRevoked || account.requiresReauth))}
             icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
-            onClick={isActive ? undefined : onSwitch}
+            onClick={onSwitch}
           >
             切号
           </MoteButton>
@@ -264,6 +269,17 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
           )}
         </div>
         <div className="flex items-center gap-1">
+          {onExport && (
+            <MoteIconButton
+              size="sm"
+              data-testid={`codex-export-${account.id}`}
+              title="导出此账号（cockpit-tools / Mote 格式）"
+              aria-label="导出账号"
+              onClick={onExport}
+            >
+              <Download size={13} />
+            </MoteIconButton>
+          )}
           <MoteIconButton size="sm" title="查看账号详情" aria-label="查看账号详情" onClick={onOpenDetail}>
             <Info size={13} />
           </MoteIconButton>

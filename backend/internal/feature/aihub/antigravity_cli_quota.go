@@ -46,9 +46,10 @@ type agyCLIQuotaOutcome struct {
 }
 
 type agyCLIQuotaError struct {
-	Code        string
-	Message     string
-	FallbackOK  bool // 为 true 表示属于环境/CLI缺失类错误，非严格模式可安全回退 HTTP；明确账号拒绝(VALIDATION_REQUIRED/invalid_grant)不回退
+	Code          string
+	Message       string
+	ValidationURL string
+	FallbackOK    bool // 为 true 表示属于环境/CLI缺失类错误，非严格模式可安全回退 HTTP；明确账号拒绝(VALIDATION_REQUIRED/invalid_grant)不回退
 }
 
 func (e *agyCLIQuotaError) Error() string {
@@ -225,6 +226,13 @@ func (r *Runtime) fetchAntigravityQuotaViaCLI(ctx context.Context, acc storedAnt
 
 	quota, parseErr := parseAgyCLIUsageOutput(usageRes.Stdout, usageRes.Stderr, usageErr == nil && usageRes.ExitCode == 0)
 	if parseErr != nil {
+		if parseErr.Code == "VALIDATION_REQUIRED" {
+			var cliLogBytes []byte
+			if rawLog, rErr := readTailBytes(filepath.Join(profileDir, "cli.log"), 64*1024); rErr == nil {
+				cliLogBytes = rawLog
+			}
+			parseErr.ValidationURL = extractGoogleValidationURL(acc.Email, usageRes.Stdout, usageRes.Stderr, cliLogBytes)
+		}
 		return nil, parseErr
 	}
 
@@ -373,24 +381,31 @@ func parseAgyCLICreditsOutput(stdout []byte) (uint64, bool) {
 	return doc.Command.Data.RemainingCredits, true
 }
 
+func readTailBytes(path string, maxBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st, sErr := f.Stat(); sErr == nil && st.Size() > maxBytes {
+		_, _ = f.Seek(st.Size()-maxBytes, 0)
+	}
+	buf := make([]byte, maxBytes)
+	n, err := f.Read(buf)
+	if n <= 0 {
+		return nil, err
+	}
+	return buf[:n], nil
+}
+
 // verifyAgyCLIProfileIdentity 对齐 cockpit-tools/antigravity_cli_quota.rs + t3code_antigravity_identity.rs：
 // 必须存在 cli.log、必须明确使用 file-based token storage（未静默回退全局 Keyring），且最后一次 applyAuthResult 邮箱必须与目标账号匹配。
 func verifyAgyCLIProfileIdentity(profileDir, expectedEmail string) bool {
-	logPath := filepath.Join(profileDir, "cli.log")
-	f, err := os.Open(logPath)
-	if err != nil {
+	buf, err := readTailBytes(filepath.Join(profileDir, "cli.log"), 64*1024)
+	if err != nil || len(buf) == 0 {
 		return false
 	}
-	defer f.Close()
-	if st, sErr := f.Stat(); sErr == nil && st.Size() > 64*1024 {
-		_, _ = f.Seek(st.Size()-64*1024, 0)
-	}
-	buf := make([]byte, 64*1024)
-	n, _ := f.Read(buf)
-	if n <= 0 {
-		return false
-	}
-	text := string(buf[:n])
+	text := string(buf)
 	lines := strings.Split(text, "\n")
 
 	usesFileStorage := false

@@ -28,6 +28,8 @@ func (r *Runtime) evaluateAutoGuard(ctx context.Context, platformID string) {
 		r.evalAntigravityGuard(ctx, guard.Antigravity, activeID, snap.AntigravityAccounts)
 	case PlatformWorkBuddy:
 		r.evalWorkBuddyGuard(guard.WorkBuddy, activeID, snap.WorkBuddyAccounts)
+	case PlatformTrae, PlatformQoder, PlatformKiro, PlatformCursor:
+		r.evalNewPlatformGuard(ctx, platformID, snap, activeID)
 	}
 }
 

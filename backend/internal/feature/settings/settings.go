@@ -195,13 +195,12 @@ func (r *Runtime) ExportBackup(passphrase string, extraPayload map[string]any) (
 	for k, v := range extraPayload {
 		bundle[k] = v
 	}
-	plainJSON, err := json.MarshalIndent(bundle, "", "  ")
-	if err != nil {
-		return "", "", err
-	}
-
 	ts := time.Now().Format("20060102-150405")
 	if strings.TrimSpace(passphrase) == "" {
+		plainJSON, err := json.MarshalIndent(bundle, "", "  ")
+		if err != nil {
+			return "", "", err
+		}
 		outPath := filepath.Join(r.paths.BackupsDir, fmt.Sprintf("mote-backup-%s.json", ts))
 		if writeErr := persistence.AtomicWriteFile(outPath, plainJSON, 0o600); writeErr != nil {
 			return "", "", writeErr
@@ -209,21 +208,30 @@ func (r *Runtime) ExportBackup(passphrase string, extraPayload map[string]any) (
 		return outPath, "", nil
 	}
 
-	salt, nonce, ct, iters, encErr := persistence.EncryptWithPassphrase(passphrase, plainJSON)
+	compactJSON, err := json.Marshal(bundle)
+	if err != nil {
+		return "", "", err
+	}
+	compressed, err := persistence.GzipCompress(compactJSON)
+	if err != nil {
+		return "", "", err
+	}
+	salt, nonce, ct, iters, encErr := persistence.EncryptWithPassphrase(passphrase, compressed)
 	if encErr != nil {
 		return "", "", encErr
 	}
 	envelope := map[string]any{
-		"format":     "mote-encrypted-backup-v1",
-		"kdf":        "PBKDF2-SHA256",
-		"cipher":     "AES-256-GCM",
-		"iterations": iters,
-		"salt":       salt,
-		"nonce":      nonce,
-		"ciphertext": ct,
-		"exportedAt": time.Now().UTC().Format(time.RFC3339),
+		"format":      "mote-encrypted-backup-v1",
+		"kdf":         "PBKDF2-SHA256",
+		"cipher":      "AES-256-GCM",
+		"compression": "gzip",
+		"iterations":  iters,
+		"salt":        salt,
+		"nonce":       nonce,
+		"ciphertext":  ct,
+		"exportedAt":  time.Now().UTC().Format(time.RFC3339),
 	}
-	encBytes, err := json.MarshalIndent(envelope, "", "  ")
+	encBytes, err := json.Marshal(envelope)
 	if err != nil {
 		return "", "", err
 	}

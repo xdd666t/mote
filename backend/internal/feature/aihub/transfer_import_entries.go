@@ -335,6 +335,12 @@ func (r *Runtime) importAntigravityEntryLocal(ctx context.Context, m map[string]
 	tags := extractStringSliceField(m, "tags")
 	notes := firstString(m, "notes", "note", "account_note", "remark")
 	displayName := firstString(m, "name", "displayName")
+	structuredQuota := parseStructuredAntigravityQuota(m["quota"])
+	if expirySec == 0 {
+		if v, ok := jsonInt64Field(m, "tokenExpirySec", "token_expiry_sec"); ok && v > 0 {
+			expirySec = v
+		}
+	}
 	now := time.Now().UnixMilli()
 	targetID := stableID("ag", email)
 
@@ -368,6 +374,9 @@ func (r *Runtime) importAntigravityEntryLocal(ctx context.Context, m map[string]
 		if expirySec > 0 {
 			existing.TokenExpirySec = expirySec
 		}
+		if structuredQuota != nil {
+			existing.Quota = structuredQuota
+		}
 		if len(tags) > 0 {
 			existing.Tags = normalizeTags(append(existing.Tags, tags...))
 		}
@@ -386,6 +395,7 @@ func (r *Runtime) importAntigravityEntryLocal(ctx context.Context, m map[string]
 			ProjectID:          projectID,
 			IsGCPTos:           isGCPTos,
 			PendingOAuth:       pendingOAuth && refresh == "",
+			Quota:              structuredQuota,
 			GroupID:            groupID,
 			Tags:               tags,
 			Notes:              notes,

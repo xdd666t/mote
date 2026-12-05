@@ -34,20 +34,25 @@ type pendingImportBundle struct {
 	CodexItems       []map[string]any
 	AntigravityItems []map[string]any
 	WorkBuddyItems   []map[string]any
+	TraeItems        []map[string]any
+	QoderItems       []map[string]any
+	KiroItems        []map[string]any
+	CursorItems      []map[string]any
 	Groups           []parsedImportGroup
 	SkippedPlatforms []ImportSkippedPlatform
 	Warnings         []string
 }
 
 type encryptedAIHubEnvelope struct {
-	Format     string `json:"format"`
-	KDF        string `json:"kdf"`
-	Cipher     string `json:"cipher"`
-	Iterations int    `json:"iterations"`
-	Salt       string `json:"salt"`
-	Nonce      string `json:"nonce"`
-	Ciphertext string `json:"ciphertext"`
-	ExportedAt string `json:"exportedAt"`
+	Format      string `json:"format"`
+	KDF         string `json:"kdf"`
+	Cipher      string `json:"cipher"`
+	Compression string `json:"compression,omitempty"`
+	Iterations  int    `json:"iterations"`
+	Salt        string `json:"salt"`
+	Nonce       string `json:"nonce"`
+	Ciphertext  string `json:"ciphertext"`
+	ExportedAt  string `json:"exportedAt"`
 }
 
 // PreviewImport 解析一个或多个本地文件（.zip / .json）或原始粘贴文本，返回预览统计而不写库。
@@ -111,9 +116,10 @@ func (r *Runtime) PreviewImport(filePaths []string, rawText, platformHint, passp
 	}
 
 	dedupeAntigravityImportItems(bundle)
-	total := len(bundle.CodexItems) + len(bundle.AntigravityItems) + len(bundle.WorkBuddyItems)
+	total := len(bundle.CodexItems) + len(bundle.AntigravityItems) + len(bundle.WorkBuddyItems) +
+		len(bundle.TraeItems) + len(bundle.QoderItems) + len(bundle.KiroItems) + len(bundle.CursorItems)
 	if total == 0 {
-		return ImportPreviewResult{}, errors.New("未识别到有效的 Codex、Antigravity 或 WorkBuddy 账号数据")
+		return ImportPreviewResult{}, errors.New("未识别到有效的 AIHub 平台账号数据")
 	}
 	bundle.SourceLabel = strings.Join(labelParts, ", ")
 	if bundle.DetectedFormat == "" {
@@ -157,8 +163,9 @@ func (r *Runtime) PreviewImportBytes(fileName string, data []byte, platformHint,
 		}
 	}
 	dedupeAntigravityImportItems(bundle)
-	if len(bundle.CodexItems)+len(bundle.AntigravityItems)+len(bundle.WorkBuddyItems) == 0 {
-		return ImportPreviewResult{}, errors.New("未识别到有效的 Codex、Antigravity 或 WorkBuddy 账号数据")
+	if len(bundle.CodexItems)+len(bundle.AntigravityItems)+len(bundle.WorkBuddyItems)+
+		len(bundle.TraeItems)+len(bundle.QoderItems)+len(bundle.KiroItems)+len(bundle.CursorItems) == 0 {
+		return ImportPreviewResult{}, errors.New("未识别到有效的 AIHub 平台账号数据")
 	}
 	bundle.SourceLabel = cleanName
 	if bundle.DetectedFormat == "" {
@@ -179,6 +186,10 @@ func (r *Runtime) CommitImport(ctx context.Context, in ImportCommitInput) (Impor
 		PlatformCodex:       true,
 		PlatformAntigravity: true,
 		PlatformWorkBuddy:   true,
+		PlatformTrae:        true,
+		PlatformQoder:       true,
+		PlatformKiro:        true,
+		PlatformCursor:      true,
 	}
 	if len(in.Platforms) > 0 {
 		allow = map[string]bool{}
@@ -209,6 +220,10 @@ func (r *Runtime) CommitImport(ctx context.Context, in ImportCommitInput) (Impor
 		PlatformCodex:       0,
 		PlatformAntigravity: 0,
 		PlatformWorkBuddy:   0,
+		PlatformTrae:        0,
+		PlatformQoder:       0,
+		PlatformKiro:        0,
+		PlatformCursor:      0,
 	}
 	var newCount, updCount int
 	var refreshTargets []refreshTarget
@@ -270,6 +285,70 @@ func (r *Runtime) CommitImport(ctx context.Context, in ImportCommitInput) (Impor
 				updCount++
 			}
 			refreshTargets = append(refreshTargets, refreshTarget{platform: PlatformWorkBuddy, id: id, label: nonEmptyOr(firstString(item, "nickname", "email"), id)})
+		}
+	}
+	if allow[PlatformTrae] {
+		for _, item := range bundle.TraeItems {
+			id, isNew, err := r.importTraeEntryLocal(ctx, item, firstString(item, "_mote_variant"))
+			if err != nil {
+				warnings = append(warnings, "Trae 跳过条目: "+err.Error())
+				continue
+			}
+			byPlat[PlatformTrae]++
+			if isNew {
+				newCount++
+			} else {
+				updCount++
+			}
+			refreshTargets = append(refreshTargets, refreshTarget{platform: PlatformTrae, id: id, label: nonEmptyOr(firstString(item, "nickname", "email"), id)})
+		}
+	}
+	if allow[PlatformQoder] {
+		for _, item := range bundle.QoderItems {
+			id, isNew, err := r.importQoderEntryLocal(ctx, item, firstString(item, "_mote_channel"))
+			if err != nil {
+				warnings = append(warnings, "Qoder 跳过条目: "+err.Error())
+				continue
+			}
+			byPlat[PlatformQoder]++
+			if isNew {
+				newCount++
+			} else {
+				updCount++
+			}
+			refreshTargets = append(refreshTargets, refreshTarget{platform: PlatformQoder, id: id, label: nonEmptyOr(firstString(item, "display_name", "email"), id)})
+		}
+	}
+	if allow[PlatformKiro] {
+		for _, item := range bundle.KiroItems {
+			id, isNew, err := r.importKiroEntryLocal(ctx, item)
+			if err != nil {
+				warnings = append(warnings, "Kiro 跳过条目: "+err.Error())
+				continue
+			}
+			byPlat[PlatformKiro]++
+			if isNew {
+				newCount++
+			} else {
+				updCount++
+			}
+			refreshTargets = append(refreshTargets, refreshTarget{platform: PlatformKiro, id: id, label: nonEmptyOr(firstString(item, "email"), id)})
+		}
+	}
+	if allow[PlatformCursor] {
+		for _, item := range bundle.CursorItems {
+			id, isNew, err := r.importCursorEntryLocal(ctx, item)
+			if err != nil {
+				warnings = append(warnings, "Cursor 跳过条目: "+err.Error())
+				continue
+			}
+			byPlat[PlatformCursor]++
+			if isNew {
+				newCount++
+			} else {
+				updCount++
+			}
+			refreshTargets = append(refreshTargets, refreshTarget{platform: PlatformCursor, id: id, label: nonEmptyOr(firstString(item, "email", "name"), id)})
 		}
 	}
 
@@ -384,6 +463,18 @@ func (r *Runtime) buildImportPreviewResult(b *pendingImportBundle) ImportPreview
 			Platform: PlatformWorkBuddy, Total: len(b.WorkBuddyItems), NewCount: len(b.WorkBuddyItems) - upd, UpdateCount: upd, GroupCount: groupCount[PlatformWorkBuddy],
 		})
 	}
+	if len(b.TraeItems) > 0 {
+		plats = append(plats, ImportPlatformPreview{Platform: PlatformTrae, Total: len(b.TraeItems), NewCount: len(b.TraeItems), GroupCount: groupCount[PlatformTrae]})
+	}
+	if len(b.QoderItems) > 0 {
+		plats = append(plats, ImportPlatformPreview{Platform: PlatformQoder, Total: len(b.QoderItems), NewCount: len(b.QoderItems), GroupCount: groupCount[PlatformQoder]})
+	}
+	if len(b.KiroItems) > 0 {
+		plats = append(plats, ImportPlatformPreview{Platform: PlatformKiro, Total: len(b.KiroItems), NewCount: len(b.KiroItems), GroupCount: groupCount[PlatformKiro]})
+	}
+	if len(b.CursorItems) > 0 {
+		plats = append(plats, ImportPlatformPreview{Platform: PlatformCursor, Total: len(b.CursorItems), NewCount: len(b.CursorItems), GroupCount: groupCount[PlatformCursor]})
+	}
 	return ImportPreviewResult{
 		PreviewID:        b.ID,
 		DetectedFormat:   b.DetectedFormat,
@@ -393,7 +484,7 @@ func (r *Runtime) buildImportPreviewResult(b *pendingImportBundle) ImportPreview
 		Platforms:        plats,
 		SkippedPlatforms: b.SkippedPlatforms,
 		Warnings:         b.Warnings,
-		TotalAccounts:    len(b.CodexItems) + len(b.AntigravityItems) + len(b.WorkBuddyItems),
+		TotalAccounts:    len(b.CodexItems) + len(b.AntigravityItems) + len(b.WorkBuddyItems) + len(b.TraeItems) + len(b.QoderItems) + len(b.KiroItems) + len(b.CursorItems),
 		TotalGroups:      len(b.Groups),
 	}
 }

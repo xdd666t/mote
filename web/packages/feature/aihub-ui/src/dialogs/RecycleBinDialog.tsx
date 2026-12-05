@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Download, RotateCcw, Trash2 } from "lucide-react";
 import type { AIPlatformScope, RecycledAccountView } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteIconButton } from "@mote/core-design-system";
+import { AIHubTabScopes } from "../AIHubState";
 import { PlatformLogoIcon, PlatformMetaMap, formatShortDateTime, maskIdentity } from "../platformMeta";
 
 export interface RecycleBinDialogProps {
@@ -88,8 +89,8 @@ export const RecycleBinDialog: React.FC<RecycleBinDialogProps> = ({
       }
     >
       <div className="flex flex-col gap-3">
-        <div className="flex items-center gap-1.5">
-          {(["all", "codex", "antigravity", "workbuddy"] as const).map((p) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {AIHubTabScopes.map((p) => (
             <button
               key={p}
               type="button"

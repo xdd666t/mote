@@ -300,4 +300,57 @@ func (r *Runtime) registerTransferRPC(reg contract.RPCRegistrar) {
 		}
 		return map[string]any{"ok": true}, nil
 	})
+	bind("aihub.platformCheckinStatus", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+			ID       string `json:"id"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.GetPlatformCheckinStatus(ctx, p.Platform, p.ID)
+	})
+	bind("aihub.platformCheckin", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+			ID       string `json:"id"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		snap, state, err := r.PerformPlatformCheckin(ctx, p.Platform, p.ID)
+		return map[string]any{"snapshot": snap, "state": state}, err
+	})
+	bind("aihub.platformCheckinAll", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+			Trigger  string `json:"trigger"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		snap, logRec, err := r.PerformPlatformCheckinAll(ctx, p.Platform, p.Trigger)
+		return map[string]any{"snapshot": snap, "log": logRec}, err
+	})
+	bind("aihub.platformCheckinLogs", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"logs": r.ListPlatformCheckinLogs(p.Platform)}, nil
+	})
+	bind("aihub.clearPlatformCheckinLogs", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		if err := r.ClearPlatformCheckinLogs(ctx, p.Platform); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
 }

@@ -10,17 +10,20 @@ import type {
   AutoBackupSettings,
   AutoGuardSettings,
   FloatingCardState,
+  ImportTokensExtraOptions,
   ManagedInstance,
   OAuthSessionView,
+  QoderAutoCheckinSettings,
+  StartOAuthExtraOptions,
   SwitchAccountResult,
+  TraeAutoCheckinSettings,
   WakeupHistoryEntry,
   WakeupTask,
   WorkBuddyAutoCheckinSettings,
-  WorkBuddyCheckinLogRecord,
-  WorkBuddyCheckinState,
 } from "./types";
 import { showMoteToast } from "@mote/core-design-system";
 import { collectScopedTags } from "./accountFilters";
+import { AIHubCheckinActions, type CheckinPlatformId } from "./AIHubCheckinActions";
 import {
   AIHubPlatformIds,
   AIHubState,
@@ -42,6 +45,10 @@ const TabFilterTraceKeyMap: Record<AIPlatformScope, AIHubTraceKey> = {
   codex: AIHubTraceKeys.aihubTabFilterCodex,
   antigravity: AIHubTraceKeys.aihubTabFilterAntigravity,
   workbuddy: AIHubTraceKeys.aihubTabFilterWorkbuddy,
+  trae: AIHubTraceKeys.aihubTabFilterTrae,
+  qoder: AIHubTraceKeys.aihubTabFilterQoder,
+  kiro: AIHubTraceKeys.aihubTabFilterKiro,
+  cursor: AIHubTraceKeys.aihubTabFilterCursor,
 };
 
 export interface CodexAPIKeyForm {
@@ -68,6 +75,8 @@ export interface SettingsUpdatePatch {
   readonly antigravitySyncCli?: boolean;
   readonly antigravityStrictCliMode?: boolean;
   readonly workbuddyAutoCheckin?: WorkBuddyAutoCheckinSettings;
+  readonly traeAutoCheckin?: TraeAutoCheckinSettings;
+  readonly qoderAutoCheckin?: QoderAutoCheckinSettings;
   readonly autoBackup?: AutoBackupSettings;
   readonly autoGuard?: AutoGuardSettings;
   readonly wakeupRiskAccepted?: boolean;
@@ -105,6 +114,7 @@ export interface WakeupTaskForm {
 export class AIHubViewModel {
   public readonly state = new AIHubState();
   public readonly transfer: AIHubTransferActions;
+  public readonly actions: AIHubCheckinActions;
   private readonly env: AppEnvironment;
   private readonly unsubUpdated: () => void;
   private readonly unsubProgress: () => void;
@@ -114,6 +124,7 @@ export class AIHubViewModel {
   public constructor(env: AppEnvironment) {
     this.env = env;
     this.transfer = new AIHubTransferActions(env, this.state, (snap) => this.applySnapshot(snap), (scopes) => scopes.forEach((s) => this.persistTabFilter(s)));
+    this.actions = new AIHubCheckinActions(env, this.state, (snap) => this.applySnapshot(snap));
 
     this.hydrateFromTrace();
     this.unsubTrace =
@@ -173,8 +184,8 @@ export class AIHubViewModel {
 
   private hydrateFromTrace(): void {
     const savedScope = this.env.traceManager.get(AIHubTraceKeys.aihubActivePlatform);
-    if (savedScope === "all" || savedScope === "codex" || savedScope === "antigravity" || savedScope === "workbuddy") {
-      this.state.setActivePlatform(savedScope);
+    if ((AIHubTabScopes as readonly string[]).includes(savedScope)) {
+      this.state.setActivePlatform(savedScope as AIPlatformScope);
     }
     const savedHidden = this.env.traceManager.get(AIHubTraceKeys.aihubHiddenPlatforms);
     this.state.setHiddenPlatforms(parseHiddenPlatforms(savedHidden));
@@ -203,7 +214,12 @@ export class AIHubViewModel {
       const scopedGroups = scope === "all" ? snap.groups : snap.groups.filter((g) => g.platform === scope);
       const validGroupIds = new Set(scopedGroups.map((g) => g.id));
       const validTags = new Set(
-        collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts, snap.tags),
+        collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts, snap.tags, {
+          trae: snap.traeAccounts,
+          qoder: snap.qoderAccounts,
+          kiro: snap.kiroAccounts,
+          cursor: snap.cursorAccounts,
+        }),
       );
       const patch: {
         groupFilters?: readonly string[];
@@ -388,7 +404,12 @@ export class AIHubViewModel {
       const scopedGroups = scope === "all" ? snap.groups : snap.groups.filter((g) => g.platform === scope);
       const validGroupIds = new Set(scopedGroups.map((g) => g.id));
       const validTags = new Set(
-        collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts, snap.tags),
+        collectScopedTags(scope, snap.codexAccounts, snap.antigravityAccounts, snap.workBuddyAccounts, snap.tags, {
+          trae: snap.traeAccounts,
+          qoder: snap.qoderAccounts,
+          kiro: snap.kiroAccounts,
+          cursor: snap.cursorAccounts,
+        }),
       );
       nextGroups = nextGroups.filter((gid) => gid === "__ungrouped__" || validGroupIds.has(gid));
       nextTags = nextTags.filter((t) => validTags.has(t));
@@ -463,7 +484,7 @@ export class AIHubViewModel {
     try {
       const snap = (await this.env.backend.call("aihub.reconcileLocal", {})) as unknown as AIHubSnapshot;
       this.applySnapshot(snap);
-      showMoteToast("已重新对账本机三平台登录状态");
+      showMoteToast("已重新对账本机全部平台登录状态");
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "本机对账失败");
     } finally {
@@ -494,19 +515,8 @@ export class AIHubViewModel {
     await this.updateSettings({ privacyMode: !cur });
   }
 
-  public async importLocal(platform: AIPlatformId): Promise<boolean> {
-    this.state.setImportingPlatform(platform);
-    try {
-      const snap = (await this.env.backend.call("aihub.importLocal", { platform })) as unknown as AIHubSnapshot;
-      this.applySnapshot(snap);
-      showMoteToast(`已从本机导入 ${PlatformMetaMap[platform].label} 登录态`);
-      return true;
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : `导入 ${PlatformMetaMap[platform].label} 失败`);
-      return false;
-    } finally {
-      this.state.setImportingPlatform(null);
-    }
+  public importLocal(platform: AIPlatformId, target = ""): Promise<boolean> {
+    return this.actions.importLocal(platform, target);
   }
 
   public async importAllDetectedLocal(): Promise<void> {
@@ -523,35 +533,17 @@ export class AIHubViewModel {
     showMoteToast(`批量本机导入完成：成功 ${okCount}/${detected.length}`);
   }
 
-  public async importTokens(platform: AIPlatformId, raw: string): Promise<boolean> {
-    try {
-      const res = await this.env.backend.call("aihub.importTokens", { platform, raw });
-      if (res.snapshot) {
-        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
-      }
-      showMoteToast(`成功导入 ${res.importedCount} 个 ${PlatformMetaMap[platform].label} 账号`);
-      return true;
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "导入凭据失败");
-      return false;
-    }
+  public importTokens(platform: AIPlatformId, raw: string, opts?: ImportTokensExtraOptions): Promise<boolean> {
+    return this.actions.importTokens(platform, raw, opts);
   }
 
-  public async startOAuth(platform: AIPlatformId, mode: "browser" | "device" = "browser", reauthAccountId = ""): Promise<OAuthSessionView | null> {
-    try {
-      const session = (await this.env.backend.call("aihub.startOAuth", {
-        platform,
-        mode,
-        reauthAccountId,
-      })) as unknown as OAuthSessionView;
-      if (session.authUrl) {
-        await this.env.backend.call("host.openExternal", { url: session.authUrl }).catch(() => {});
-      }
-      return session;
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "发起 OAuth 授权失败");
-      return null;
-    }
+  public startOAuth(
+    platform: AIPlatformId,
+    mode: "browser" | "device" = "browser",
+    reauthAccountId = "",
+    opts?: StartOAuthExtraOptions,
+  ): Promise<OAuthSessionView | null> {
+    return this.actions.startOAuth(platform, mode, reauthAccountId, opts);
   }
 
   public async submitOAuthCallback(platform: AIPlatformId, loginId: string, callbackUrl: string): Promise<boolean> {
@@ -679,38 +671,20 @@ export class AIHubViewModel {
     }
   }
 
-  public async performWorkBuddyCheckin(id: string): Promise<void> {
-    this.state.setBusyCheckinId(id);
-    try {
-      const res = await this.env.backend.call("aihub.workbuddyCheckin", { id });
-      if (res.snapshot) {
-        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
-      }
-      const st = res.state as unknown as WorkBuddyCheckinState | undefined;
-      showMoteToast(st?.lastMessage || (st?.checkedInToday ? `签到完成，连续 ${st.streakDays} 天` : "签到完成"));
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "每日签到失败");
-    } finally {
-      this.state.setBusyCheckinId(null);
-    }
+  public performWorkBuddyCheckin(id: string): Promise<void> {
+    return this.actions.performPlatformCheckin("workbuddy", id);
   }
 
-  public async performWorkBuddyCheckinAll(): Promise<void> {
-    this.state.setBatchBusy(true);
-    try {
-      const res = await this.env.backend.call("aihub.workbuddyCheckinAll", { trigger: "manual" });
-      if (res.snapshot) {
-        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
-      }
-      const log = res.log as unknown as WorkBuddyCheckinLogRecord | undefined;
-      if (log) {
-        showMoteToast(`批量签到完成：新签 ${log.successCount}、已签 ${log.alreadyCheckedCount}、失败 ${log.failedCount}`);
-      }
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "批量签到失败");
-    } finally {
-      this.state.setBatchBusy(false);
-    }
+  public performWorkBuddyCheckinAll(): Promise<void> {
+    return this.actions.performPlatformCheckinAll("workbuddy");
+  }
+
+  public performPlatformCheckin(platform: CheckinPlatformId, id: string): Promise<void> {
+    return this.actions.performPlatformCheckin(platform, id);
+  }
+
+  public performPlatformCheckinAll(platform: CheckinPlatformId): Promise<void> {
+    return this.actions.performPlatformCheckinAll(platform);
   }
 
   public async reorderAccounts(platform: AIPlatformId, orderedIds: string[]): Promise<void> {
@@ -739,6 +713,10 @@ export class AIHubViewModel {
         codexAccounts: platform === "codex" ? reorderList(prev.codexAccounts) : prev.codexAccounts,
         antigravityAccounts: platform === "antigravity" ? reorderList(prev.antigravityAccounts) : prev.antigravityAccounts,
         workBuddyAccounts: platform === "workbuddy" ? reorderList(prev.workBuddyAccounts) : prev.workBuddyAccounts,
+        traeAccounts: platform === "trae" ? reorderList(prev.traeAccounts ?? []) : prev.traeAccounts,
+        qoderAccounts: platform === "qoder" ? reorderList(prev.qoderAccounts ?? []) : prev.qoderAccounts,
+        kiroAccounts: platform === "kiro" ? reorderList(prev.kiroAccounts ?? []) : prev.kiroAccounts,
+        cursorAccounts: platform === "cursor" ? reorderList(prev.cursorAccounts ?? []) : prev.cursorAccounts,
       });
     }
     try {

@@ -3,18 +3,6 @@
 declare module "@mote/app-desktop-ipc" {
   interface RpcMethodMap {
     "sys.availability": { req: Record<string, never>; resp: { sevenZipReady: boolean; ripgrepReady: boolean; czkawkaReady: boolean } };
-    "sys.hostsSnapshot": { req: Record<string, never>; resp: Record<string, unknown> };
-    "sys.upsertHostsProfile": { req: Record<string, unknown>; resp: Record<string, unknown> };
-    "sys.deleteHostsProfile": { req: { id: string }; resp: Record<string, unknown> };
-    "sys.composeHosts": { req: Record<string, never>; resp: { content: string } };
-    "sys.applyHosts": { req: { content: string }; resp: { message: string } };
-    "sys.flushDNS": { req: Record<string, never>; resp: { message: string } };
-    "sys.listPorts": { req: Record<string, never>; resp: { ports: unknown[] } };
-    "sys.killProcess": { req: { pid: number }; resp: { ok: boolean } };
-    "sys.inspectEnv": { req: Record<string, never>; resp: Record<string, unknown> };
-    "sys.saveUserPath": { req: { entries: string[] }; resp: { backupPath: string } };
-    "sys.upsertUserEnv": { req: { key: string; value: string }; resp: { backupPath: string } };
-    "sys.deleteUserEnv": { req: { key: string }; resp: { backupPath: string } };
     "sys.archiveList": { req: { archivePath: string; password?: string }; resp: Record<string, unknown> };
     "sys.archiveExtract": { req: Record<string, unknown>; resp: Record<string, unknown> };
     "sys.archiveCreate": { req: Record<string, unknown>; resp: Record<string, unknown> };

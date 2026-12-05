@@ -63,8 +63,6 @@ func (r *Runtime) refreshAntigravityAccountWithMode(ctx context.Context, account
 	strictCLI := r.state.Settings.AntigravityStrictCLIMode
 	r.mu.RUnlock()
 
-	var cliValidationErr *agyCLIQuotaError
-
 	// 保守混合查额：始终优先走本机官方签名 agy CLI；明确拒绝/风控/隔离异常立刻硬熔断，
 	// 后台自动巡检彻底禁止回退直连 Go HTTP，仅在手动单刷且本机确无 agy 时允许单次 HTTP 查额。
 	if cliOut, cliErr := r.fetchAntigravityQuotaViaCLI(ctx, acc); cliErr == nil && cliOut != nil && cliOut.Quota != nil {
@@ -93,7 +91,7 @@ func (r *Runtime) refreshAntigravityAccountWithMode(ctx context.Context, account
 			if cliErr.Code == "VALIDATION_REQUIRED" || cliErr.Code == "ACCOUNT_DISABLED" {
 				r.riskGuard.recordRateLimitOrRisk(PlatformAntigravity, accountID, 0, strings.ToLower(cliErr.Code), false)
 			}
-			r.markAntigravityStaleError(ctx, accountID, cliErr.Message, errCode, cliErr.Code, "", reauth)
+			r.markAntigravityStaleError(ctx, accountID, cliErr.Message, errCode, cliErr.Code, cliErr.ValidationURL, reauth)
 			return cliErr
 		}
 		if !isManual {
@@ -234,10 +232,6 @@ func (r *Runtime) refreshAntigravityAccountWithMode(ctx context.Context, account
 		quota.IsForbidden = true
 		quota.Stale = true
 		warnMsg, warnCode, warnReason, warnURL, needsReauth = codeAssistErr.Message, codeAssistErr.Code, codeAssistErr.Reason, codeAssistErr.ValidationURL, true
-	case summaryStale && cliValidationErr != nil:
-		quota.IsForbidden = true
-		quota.Stale = true
-		warnMsg, warnCode, warnReason, needsReauth = cliValidationErr.Message, http.StatusForbidden, cliValidationErr.Code, true
 	default:
 		if !summaryStale {
 			r.riskGuard.clearAccountBackoff(PlatformAntigravity, accountID)

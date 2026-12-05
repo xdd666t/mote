@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import type { AIPlatformScope, SwitchHistoryEntry } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame } from "@mote/core-design-system";
+import { AIHubTabScopes } from "../AIHubState";
 import { PlatformLogoIcon, PlatformMetaMap, formatShortDateTime, maskIdentity } from "../platformMeta";
 
 export interface SwitchHistoryDialogProps {
@@ -55,8 +56,8 @@ export const SwitchHistoryDialog: React.FC<SwitchHistoryDialogProps> = ({
       }
     >
       <div className="flex flex-col gap-3">
-        <div className="flex items-center gap-1.5">
-          {(["all", "codex", "antigravity", "workbuddy"] as const).map((p) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {AIHubTabScopes.map((p) => (
             <button
               key={p}
               type="button"

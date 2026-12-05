@@ -3,7 +3,7 @@
 import { registerTraceNamespace } from "@mote/core-persistence";
 
 export const SysGeekTraceDefaults = {
-  "sysgeek.active_tool": "ports",
+  "sysgeek.active_tool": "archive",
   "sysgeek.archive_fmt": "7z",
   "sysgeek.archive_level": "5",
   "sysgeek.cleanup_dir": "",
@@ -23,14 +23,10 @@ export const SysGeekTraceDefaults = {
   "sysgeek.dev_regex_flags": "g",
   "sysgeek.dev_sm_algo": "sm4",
   "sysgeek.dev_sql_dialect": "postgresql",
-  "sysgeek.env_query": "",
   "sysgeek.files_subtab": "lan",
   "sysgeek.lan_allow_up": "true",
   "sysgeek.lan_dir": "",
   "sysgeek.lan_port": "18330",
-  "sysgeek.ports_auto_refresh": "false",
-  "sysgeek.ports_proto": "ALL",
-  "sysgeek.ports_query": "",
   "sysgeek.rename_case": "keep",
   "sysgeek.rename_dir": "",
   "sysgeek.rename_regex": "false",
@@ -65,14 +61,10 @@ export const SysGeekTraceKeys = {
   sysgeekDevRegexFlags: "sysgeek.dev_regex_flags",
   sysgeekDevSmAlgo: "sysgeek.dev_sm_algo",
   sysgeekDevSqlDialect: "sysgeek.dev_sql_dialect",
-  sysgeekEnvQuery: "sysgeek.env_query",
   sysgeekFilesSubtab: "sysgeek.files_subtab",
   sysgeekLanAllowUp: "sysgeek.lan_allow_up",
   sysgeekLanDir: "sysgeek.lan_dir",
   sysgeekLanPort: "sysgeek.lan_port",
-  sysgeekPortsAutoRefresh: "sysgeek.ports_auto_refresh",
-  sysgeekPortsProto: "sysgeek.ports_proto",
-  sysgeekPortsQuery: "sysgeek.ports_query",
   sysgeekRenameCase: "sysgeek.rename_case",
   sysgeekRenameDir: "sysgeek.rename_dir",
   sysgeekRenameRegex: "sysgeek.rename_regex",
@@ -106,14 +98,10 @@ declare module "@mote/core-persistence" {
     "sysgeek.dev_regex_flags": string;
     "sysgeek.dev_sm_algo": string;
     "sysgeek.dev_sql_dialect": string;
-    "sysgeek.env_query": string;
     "sysgeek.files_subtab": string;
     "sysgeek.lan_allow_up": string;
     "sysgeek.lan_dir": string;
     "sysgeek.lan_port": string;
-    "sysgeek.ports_auto_refresh": string;
-    "sysgeek.ports_proto": string;
-    "sysgeek.ports_query": string;
     "sysgeek.rename_case": string;
     "sysgeek.rename_dir": string;
     "sysgeek.rename_regex": string;

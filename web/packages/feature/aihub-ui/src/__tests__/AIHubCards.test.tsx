@@ -67,9 +67,10 @@ const wbAccount: WorkBuddyAccountRecord = {
 };
 
 describe("AIHub account cards & model list entry", () => {
-  it("hides inline model capsules, places tags under tier badge, and opens model list from footer icon", () => {
+  it("hides inline model capsules, places tags under tier badge, and opens model list & export from footer icons", () => {
     const onOpenDetail = vi.fn();
     const onOpenModels = vi.fn();
+    const onExport = vi.fn();
 
     render(
       <AntigravityAccountCard
@@ -90,6 +91,7 @@ describe("AIHub account cards & model list entry", () => {
         onRefresh={vi.fn()}
         onReauth={vi.fn()}
         onOpenValidation={vi.fn()}
+        onExport={onExport}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
       />,
@@ -107,11 +109,15 @@ describe("AIHub account cards & model list entry", () => {
     expect(within(tags).getByText("#付费")).toBeTruthy();
     expect(within(card).getByText("Antigravity").parentElement?.contains(tags)).toBe(true);
 
-    // 底部模型列表图标紧邻详情 (i) 图标左侧
+    // 底部导出图标位于模型列表图标左侧，模型列表图标紧邻详情 (i) 图标左侧
+    const exportBtn = within(card).getByTestId("ag-export-ag-1");
     const modelsBtn = within(card).getByTestId("ag-models-ag-1");
     const detailBtn = within(card).getByLabelText("查看详情");
+    expect(exportBtn.nextElementSibling).toBe(modelsBtn);
     expect(modelsBtn.nextElementSibling).toBe(detailBtn);
 
+    fireEvent.click(exportBtn);
+    expect(onExport).toHaveBeenCalledTimes(1);
     fireEvent.click(modelsBtn);
     expect(onOpenModels).toHaveBeenCalledTimes(1);
     fireEvent.click(detailBtn);
@@ -213,7 +219,7 @@ describe("AIHub account cards & model list entry", () => {
     expect(screen.getByText("Claude Opus 4.5 (High)")).toBeTruthy();
   });
 
-  it("disables the switch button on active accounts across cards, compact grid, and table", () => {
+  it("allows re-switching and restarting active accounts across cards, compact grid, and table", () => {
     const onSwitchCodexActive = vi.fn();
     const onSwitchCodexIdle = vi.fn();
     const onSwitchAG = vi.fn();
@@ -288,6 +294,7 @@ describe("AIHub account cards & model list entry", () => {
           isSwitching={false}
           isCheckingIn={false}
           privacyMode={false}
+          restartOnSwitch={false}
           sortable={false}
           nowMs={1000}
           onToggleSelect={vi.fn()}
@@ -304,10 +311,10 @@ describe("AIHub account cards & model list entry", () => {
     );
 
     const activeCxBtn = within(screen.getByTestId("codex-card-cx-1")).getByRole("button", { name: "切号" }) as HTMLButtonElement;
-    expect(activeCxBtn.disabled).toBe(true);
-    expect(activeCxBtn.title).toBe("当前已是此账号");
+    expect(activeCxBtn.disabled).toBe(false);
+    expect(activeCxBtn.title).toBe("当前已是此账号，点击可再次切号并重启客户端");
     fireEvent.click(activeCxBtn);
-    expect(onSwitchCodexActive).not.toHaveBeenCalled();
+    expect(onSwitchCodexActive).toHaveBeenCalledTimes(1);
 
     const activeCxLaunchBtn = within(screen.getByTestId("codex-card-cx-1")).getByRole("button", { name: "切号与启动选项" }) as HTMLButtonElement;
     expect(activeCxLaunchBtn.disabled).toBe(false);
@@ -320,14 +327,16 @@ describe("AIHub account cards & model list entry", () => {
     expect(onSwitchCodexIdle).toHaveBeenCalledTimes(1);
 
     const activeAgBtn = within(screen.getByTestId("ag-card-ag-1")).getByRole("button", { name: "切号" }) as HTMLButtonElement;
-    expect(activeAgBtn.disabled).toBe(true);
+    expect(activeAgBtn.disabled).toBe(false);
+    expect(activeAgBtn.title).toBe("当前已是此账号，点击可再次切号并重启客户端");
     fireEvent.click(activeAgBtn);
-    expect(onSwitchAG).not.toHaveBeenCalled();
+    expect(onSwitchAG).toHaveBeenCalledTimes(1);
 
     const activeWbBtn = within(screen.getByTestId("wb-card-wb-1")).getByRole("button", { name: "切号" }) as HTMLButtonElement;
-    expect(activeWbBtn.disabled).toBe(true);
+    expect(activeWbBtn.disabled).toBe(false);
+    expect(activeWbBtn.title).toBe("当前已是此账号，点击可重新写入凭据");
     fireEvent.click(activeWbBtn);
-    expect(onSwitchWB).not.toHaveBeenCalled();
+    expect(onSwitchWB).toHaveBeenCalledTimes(1);
 
     cleanup();
 
@@ -356,10 +365,10 @@ describe("AIHub account cards & model list entry", () => {
     );
 
     const gridActiveBtn = within(screen.getByTestId("compact-card-codex-cx-1")).getByRole("button", { name: "切号" }) as HTMLButtonElement;
-    expect(gridActiveBtn.disabled).toBe(true);
-    expect(gridActiveBtn.title).toBe("当前已是此账号");
+    expect(gridActiveBtn.disabled).toBe(false);
+    expect(gridActiveBtn.title).toBe("当前已是此账号，点击可再次切号并重启客户端");
     fireEvent.click(gridActiveBtn);
-    expect(onGridSwitch).not.toHaveBeenCalled();
+    expect(onGridSwitch).toHaveBeenCalledWith("codex", "cx-1");
 
     const gridIdleBtn = within(screen.getByTestId("compact-card-codex-cx-2")).getByRole("button", { name: "切号" }) as HTMLButtonElement;
     expect(gridIdleBtn.disabled).toBe(false);
@@ -391,12 +400,13 @@ describe("AIHub account cards & model list entry", () => {
 
     const tableButtons = screen.getAllByRole("button", { name: "切号" }) as HTMLButtonElement[];
     expect(tableButtons).toHaveLength(2);
-    expect(tableButtons[0]!.disabled).toBe(true);
-    expect(tableButtons[0]!.title).toBe("当前已是此账号");
+    expect(tableButtons[0]!.disabled).toBe(false);
+    expect(tableButtons[0]!.title).toBe("当前已是此账号，点击可再次切号并重启客户端");
     expect(tableButtons[1]!.disabled).toBe(false);
     fireEvent.click(tableButtons[0]!);
     fireEvent.click(tableButtons[1]!);
-    expect(onTableSwitch).toHaveBeenCalledTimes(1);
-    expect(onTableSwitch).toHaveBeenCalledWith("codex", "cx-2");
+    expect(onTableSwitch).toHaveBeenCalledTimes(2);
+    expect(onTableSwitch).toHaveBeenNthCalledWith(1, "codex", "cx-1");
+    expect(onTableSwitch).toHaveBeenNthCalledWith(2, "codex", "cx-2");
   });
 });

@@ -17,14 +17,39 @@ import type {
   AIPlatformId,
   ImportCommitResult,
   ImportPreviewResult,
+  ImportTokensExtraOptions,
   OAuthSessionView,
   PlatformClientStatus,
+  QoderChannel,
+  StartOAuthExtraOptions,
+  TraeVariant,
 } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput, MoteSegmentedTabs } from "@mote/core-design-system";
 import type { ImportWizardTab } from "../AIHubState";
 import type { CommitImportParams, PreviewImportParams } from "../AIHubTransferActions";
 import type { CodexAPIKeyForm } from "../AIHubViewModel";
 import { PlatformList, PlatformLogoIcon, PlatformMetaMap } from "../platformMeta";
+import {
+  KiroOAuthConfig,
+  LocalPlatformDescription,
+  PlatformShortHint,
+  QoderChannelPicker,
+  TokenPlatformPlaceholder,
+  TraeVariantPicker,
+  type KiroOAuthMode,
+} from "./ImportPlatformExtras";
+
+function makePlatformBoolMap(defaultVal: boolean): Record<AIPlatformId, boolean> {
+  return {
+    codex: defaultVal,
+    antigravity: defaultVal,
+    workbuddy: defaultVal,
+    trae: defaultVal,
+    qoder: defaultVal,
+    kiro: defaultVal,
+    cursor: defaultVal,
+  };
+}
 
 export interface ImportWizardDialogProps {
   readonly open: boolean;
@@ -37,9 +62,13 @@ export interface ImportWizardDialogProps {
   readonly onPickImportFiles: () => Promise<string[]>;
   readonly onPreviewImport: (params: PreviewImportParams) => Promise<ImportPreviewResult>;
   readonly onCommitImport: (params: CommitImportParams) => Promise<ImportCommitResult>;
-  readonly onImportLocal: (platform: AIPlatformId) => Promise<boolean>;
-  readonly onImportTokens: (platform: AIPlatformId, raw: string) => Promise<boolean>;
-  readonly onStartOAuth: (platform: AIPlatformId, mode: "browser" | "device") => Promise<OAuthSessionView | null>;
+  readonly onImportLocal: (platform: AIPlatformId, target?: string) => Promise<boolean>;
+  readonly onImportTokens: (platform: AIPlatformId, raw: string, opts?: ImportTokensExtraOptions) => Promise<boolean>;
+  readonly onStartOAuth: (
+    platform: AIPlatformId,
+    mode: "browser" | "device",
+    opts?: StartOAuthExtraOptions,
+  ) => Promise<OAuthSessionView | null>;
   readonly onSubmitOAuthCallback: (platform: AIPlatformId, loginId: string, callbackUrl: string) => Promise<boolean>;
   readonly onCancelOAuth: (loginId: string) => Promise<void>;
   readonly onSaveCodexApiKey: (form: CodexAPIKeyForm) => Promise<boolean>;
@@ -84,11 +113,15 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
   const [pendingParams, setPendingParams] = useState<PreviewImportParams | null>(null);
   const [passphrase, setPassphrase] = useState("");
   const [previewError, setPreviewError] = useState("");
-  const [selectedPlatforms, setSelectedPlatforms] = useState<Record<AIPlatformId, boolean>>({
-    codex: true,
-    antigravity: true,
-    workbuddy: true,
-  });
+  const [selectedPlatforms, setSelectedPlatforms] = useState<Record<AIPlatformId, boolean>>(() =>
+    makePlatformBoolMap(true),
+  );
+  const [traeVariant, setTraeVariant] = useState<TraeVariant>("trae_cn");
+  const [traeLocalTarget, setTraeLocalTarget] = useState<TraeVariant | "">("");
+  const [qoderChannel, setQoderChannel] = useState<QoderChannel>("qoder_cn");
+  const [kiroMode, setKiroMode] = useState<KiroOAuthMode>("google");
+  const [kiroRegion, setKiroRegion] = useState("us-east-1");
+  const [kiroStartUrl, setKiroStartUrl] = useState("");
   const [importGroups, setImportGroups] = useState(true);
   const [refreshAfter, setRefreshAfter] = useState(true);
   const [parsing, setParsing] = useState(false);
@@ -114,7 +147,13 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
     setPendingParams(null);
     setPassphrase("");
     setPreviewError("");
-    setSelectedPlatforms({ codex: true, antigravity: true, workbuddy: true });
+    setSelectedPlatforms(makePlatformBoolMap(true));
+    setTraeVariant("trae_cn");
+    setTraeLocalTarget("");
+    setQoderChannel("qoder_cn");
+    setKiroMode("google");
+    setKiroRegion("us-east-1");
+    setKiroStartUrl("");
     setImportGroups(true);
     setRefreshAfter(true);
     setRawToken("");
@@ -134,7 +173,7 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
       const res = await onPreviewImport(params);
       setPendingParams(params);
       setPreview(res);
-      const sel: Record<AIPlatformId, boolean> = { codex: false, antigravity: false, workbuddy: false };
+      const sel = makePlatformBoolMap(false);
       for (const p of res.platforms) {
         if (p.total > 0) sel[p.platform] = true;
       }
@@ -240,7 +279,7 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
                 拖拽 cockpit-tools 备份 (.zip / .json) 或 Mote 加密备份到此处
               </div>
               <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                仅导入 Codex、Antigravity 与 WorkBuddy 三个平台，其余平台将自动安全跳过并保留分组与标签
+                全面兼容 Codex、Antigravity、WorkBuddy、Trae、Qoder、Kiro 与 Cursor 全量备份并保留分组与标签
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                 <MoteButton size="sm" variant="primary" disabled={parsing} onClick={() => void handleNativePick()}>
@@ -403,7 +442,7 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
 
         {/* 平台选择条（仅本机/OAuth/Token 模式显示） */}
         {tab !== "file" && (
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             {PlatformList.map((pid) => {
               const meta = PlatformMetaMap[pid];
               const selected = platform === pid;
@@ -413,7 +452,7 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
                   type="button"
                   data-testid={`add-platform-${pid}`}
                   onClick={() => setPlatform(pid)}
-                  className="mote-focus-ring flex items-center gap-2 rounded-[11px] px-3 py-2 text-left transition-colors cursor-pointer"
+                  className="mote-focus-ring flex items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left transition-colors cursor-pointer"
                   style={{
                     backgroundColor: selected ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
                     border: selected ? "1.5px solid var(--mote-accent)" : "1px solid var(--mote-border)",
@@ -421,15 +460,15 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
                   }}
                 >
                   <span
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px]"
                     style={{ backgroundColor: meta.softBg, color: meta.accent }}
                   >
-                    <PlatformLogoIcon platform={pid} size={15} />
+                    <PlatformLogoIcon platform={pid} size={13} />
                   </span>
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-semibold">{meta.label}</div>
-                    <div className="truncate text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                      {pid === "workbuddy" ? "国内版" : pid === "codex" ? "OAuth / Key" : "Google"}
+                    <div className="truncate text-[11px] font-semibold">{meta.label}</div>
+                    <div className="truncate text-[9px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                      {PlatformShortHint[pid]}
                     </div>
                   </div>
                 </button>
@@ -449,20 +488,27 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
                 {clientStatus?.detected ? "已检测到凭据" : "未检测到"}
               </MoteBadge>
             </div>
+            {platform === "trae" && (
+              <TraeVariantPicker value={traeLocalTarget} allowAll onChange={setTraeLocalTarget} />
+            )}
+            {platform === "qoder" && (
+              <QoderChannelPicker value={qoderChannel} onChange={setQoderChannel} />
+            )}
             <div className="rounded-[9px] px-3 py-2 font-mono text-[11px] break-all" style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-secondary)" }}>
               {clientStatus?.credentialPath || "自动探测默认客户端凭据位置"}
             </div>
             <p className="text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
-              {platform === "codex" && "自动读取 ~/.codex/auth.json、codex_auth.age 或 Windows 凭据管理器直连凭据（Codex Auth），导入后立即查询 5h / 7d 真实配额。"}
-              {platform === "antigravity" && "自动读取 Windows 凭据管理器 (gemini:antigravity)、~/.gemini 令牌或 IDE state.vscdb，导入后自动同步 Cloud Code 配额。"}
-              {platform === "workbuddy" && "自动解密读取 workbuddy-desktop.info（支持 5.6+ 字段加密与旧版 state.vscdb 回退），导入后自动同步国内版积分与签到状态。"}
+              {LocalPlatformDescription[platform]}
             </p>
             <div className="pt-1">
               <MoteButton
                 variant="primary"
                 disabled={isImportingLocal}
                 icon={isImportingLocal ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}
-                onClick={() => void onImportLocal(platform).then((ok) => ok && onClose())}
+                onClick={() => {
+                  const target = platform === "trae" ? traeLocalTarget : platform === "qoder" ? qoderChannel : "";
+                  void onImportLocal(platform, target).then((ok) => ok && onClose());
+                }}
               >
                 {isImportingLocal ? "正在读取本机登录态..." : `一键导入本机 ${PlatformMetaMap[platform].label} 账号`}
               </MoteButton>
@@ -473,9 +519,48 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
         {/* Tab 3: 浏览器 OAuth / 设备码 */}
         {tab === "oauth" && (
           <div className="flex flex-col gap-3">
+            {platform === "trae" && (
+              <TraeVariantPicker value={traeVariant} onChange={(v) => v && setTraeVariant(v)} />
+            )}
+            {platform === "qoder" && (
+              <QoderChannelPicker value={qoderChannel} onChange={setQoderChannel} />
+            )}
+            {platform === "kiro" && (
+              <KiroOAuthConfig
+                mode={kiroMode}
+                region={kiroRegion}
+                startUrl={kiroStartUrl}
+                onModeChange={setKiroMode}
+                onRegionChange={setKiroRegion}
+                onStartUrlChange={setKiroStartUrl}
+              />
+            )}
             <div className="flex flex-wrap items-center gap-2">
-              <MoteButton variant="primary" icon={<Globe size={14} />} onClick={() => void onStartOAuth(platform, "browser")}>
-                {platform === "workbuddy" ? "打开腾讯 WorkBuddy 登录页" : `打开 ${PlatformMetaMap[platform].label} 浏览器授权`}
+              <MoteButton
+                variant="primary"
+                icon={<Globe size={14} />}
+                onClick={() => {
+                  if (platform === "trae") {
+                    void onStartOAuth("trae", "browser", { variant: traeVariant });
+                  } else if (platform === "qoder") {
+                    void onStartOAuth("qoder", "browser", { channel: qoderChannel });
+                  } else if (platform === "kiro") {
+                    const isDevice = kiroMode === "builder_id" || kiroMode === "idc";
+                    void onStartOAuth("kiro", isDevice ? "device" : "browser", {
+                      variant: kiroMode,
+                      region: kiroRegion.trim() || "us-east-1",
+                      startUrl: kiroMode === "idc" ? kiroStartUrl.trim() : undefined,
+                    });
+                  } else {
+                    void onStartOAuth(platform, "browser");
+                  }
+                }}
+              >
+                {platform === "workbuddy"
+                  ? "打开腾讯 WorkBuddy 登录页"
+                  : platform === "kiro" && (kiroMode === "builder_id" || kiroMode === "idc")
+                    ? "获取 AWS 设备授权码"
+                    : `打开 ${PlatformMetaMap[platform].label} 浏览器授权`}
               </MoteButton>
               {platform === "codex" && (
                 <MoteButton variant="secondary" icon={<KeyRound size={14} />} onClick={() => void onStartOAuth("codex", "device")}>
@@ -494,23 +579,57 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
                     {activeOAuth.status === "pending" && <Loader2 size={13} className="animate-spin" style={{ color: "var(--mote-accent)" }} />}
-                    {activeOAuth.status === "completed" && <CheckCircle2 size={13} style={{ color: "var(--mote-success)" }} />}
+                    {activeOAuth.status === "completed" && !activeOAuth.warning && <CheckCircle2 size={13} style={{ color: "var(--mote-success)" }} />}
+                    {activeOAuth.status === "completed" && activeOAuth.warning && <AlertTriangle size={13} style={{ color: "var(--mote-warning)" }} />}
                     {activeOAuth.status === "failed" && <XCircle size={13} style={{ color: "var(--mote-danger)" }} />}
                     {activeOAuth.status === "pending"
                       ? "等待浏览器完成授权..."
                       : activeOAuth.status === "completed"
-                        ? "授权成功，账号已同步"
+                        ? activeOAuth.warning
+                          ? "授权已同步，但账号当前受限"
+                          : "授权成功，账号已同步"
                         : activeOAuth.error || "授权失败"}
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    <MoteButton size="sm" variant="ghost" icon={<ExternalLink size={12} />} onClick={() => onOpenExternal(activeOAuth.authUrl)}>
-                      重开链接
-                    </MoteButton>
-                    <MoteButton size="sm" variant="ghost" icon={<Copy size={12} />} onClick={() => onCopyText(activeOAuth.authUrl, "授权链接")}>
-                      复制
-                    </MoteButton>
-                  </div>
+                  {activeOAuth.status !== "completed" && (
+                    <div className="flex items-center gap-1.5">
+                      <MoteButton size="sm" variant="ghost" icon={<ExternalLink size={12} />} onClick={() => onOpenExternal(activeOAuth.authUrl)}>
+                        重开链接
+                      </MoteButton>
+                      <MoteButton size="sm" variant="ghost" icon={<Copy size={12} />} onClick={() => onCopyText(activeOAuth.authUrl, "授权链接")}>
+                        复制
+                      </MoteButton>
+                    </div>
+                  )}
                 </div>
+                {activeOAuth.status === "completed" && activeOAuth.warning && (
+                  <div
+                    data-testid="oauth-completed-warning"
+                    className="flex flex-col gap-2 rounded-[9px] px-3 py-2 text-[11px] leading-4"
+                    style={{ backgroundColor: "var(--mote-warning-soft)", color: "var(--mote-warning)" }}
+                  >
+                    <span>{activeOAuth.warning}</span>
+                    {activeOAuth.validationUrl && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <MoteButton
+                          size="sm"
+                          variant="secondary"
+                          icon={<ExternalLink size={12} />}
+                          onClick={() => onOpenExternal(activeOAuth.validationUrl!)}
+                        >
+                          去验证
+                        </MoteButton>
+                        <MoteButton
+                          size="sm"
+                          variant="ghost"
+                          icon={<Copy size={12} />}
+                          onClick={() => onCopyText(activeOAuth.validationUrl!, "验证链接（可粘贴到其他浏览器打开）")}
+                        >
+                          复制验证链接
+                        </MoteButton>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {activeOAuth.userCode && (
                   <div className="flex items-center justify-between rounded-[9px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}>
                     <div>
@@ -529,7 +648,9 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
                     {activeOAuth.callbackHint}
                   </p>
                 )}
-                {activeOAuth.status === "pending" && activeOAuth.mode === "browser" && platform !== "workbuddy" && (
+                {activeOAuth.status === "pending" &&
+                  activeOAuth.mode === "browser" &&
+                  (platform === "codex" || platform === "antigravity" || platform === "trae" || platform === "kiro") && (
                   <div className="flex items-center gap-2 pt-1">
                     <MoteInput
                       value={callbackUrl}
@@ -628,17 +749,17 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
               </div>
             ) : (
               <div className="flex flex-col gap-2.5">
+                {platform === "trae" && (
+                  <TraeVariantPicker value={traeVariant} onChange={(v) => v && setTraeVariant(v)} />
+                )}
+                {platform === "qoder" && (
+                  <QoderChannelPicker value={qoderChannel} onChange={setQoderChannel} />
+                )}
                 <textarea
                   value={rawToken}
                   onChange={(e) => setRawToken(e.target.value)}
                   rows={6}
-                  placeholder={
-                    platform === "codex"
-                      ? "粘贴 Codex refresh_token / auth.json 内容 / sk- API Key，或 JSON 数组批量导入"
-                      : platform === "antigravity"
-                        ? "粘贴 Google refresh_token (1//...) 或 JSON 对象/数组批量导入"
-                        : "粘贴 WorkBuddy Access Token 或 workbuddy-desktop.info JSON 内容"
-                  }
+                  placeholder={TokenPlatformPlaceholder[platform]}
                   className="mote-focus-ring w-full resize-none rounded-[10px] p-3 font-mono text-xs outline-none"
                   style={{
                     backgroundColor: "var(--mote-surface-subtle)",
@@ -653,7 +774,10 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
                     onClick={async () => {
                       setSubmitting(true);
                       try {
-                        const ok = await onImportTokens(platform, rawToken);
+                        const ok = await onImportTokens(platform, rawToken, {
+                          variant: platform === "trae" ? traeVariant : undefined,
+                          channel: platform === "qoder" ? qoderChannel : undefined,
+                        });
                         if (ok) onClose();
                       } finally {
                         setSubmitting(false);

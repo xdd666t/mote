@@ -7,6 +7,9 @@ import type {
 } from "./types";
 import type { AIHubHealthFilter, AIHubSortBy } from "./AIHubState";
 import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
+import type { ExtraPlatformLists } from "./accountFiltersPlatforms";
+
+export * from "./accountFiltersPlatforms";
 
 export interface AccountFilterCriteria {
   readonly keyword: string;
@@ -246,6 +249,7 @@ export function collectAllTags(
   ag: readonly AntigravityAccountRecord[],
   wb: readonly WorkBuddyAccountRecord[],
   registeredTags?: readonly AccountTag[],
+  extras?: ExtraPlatformLists,
 ): string[] {
   const ordered: string[] = [];
   const seenLower = new Set<string>();
@@ -271,6 +275,10 @@ export function collectAllTags(
   for (const a of codex) collectAccountTags(a.tags);
   for (const a of ag) collectAccountTags(a.tags);
   for (const a of wb) collectAccountTags(a.tags);
+  for (const a of extras?.trae ?? []) collectAccountTags(a.tags);
+  for (const a of extras?.qoder ?? []) collectAccountTags(a.tags);
+  for (const a of extras?.kiro ?? []) collectAccountTags(a.tags);
+  for (const a of extras?.cursor ?? []) collectAccountTags(a.tags);
   discovered.sort();
   for (const d of discovered) addOne(d);
   return ordered;
@@ -282,6 +290,7 @@ export function collectScopedTags(
   ag: readonly AntigravityAccountRecord[],
   wb: readonly WorkBuddyAccountRecord[],
   registeredTags?: readonly AccountTag[],
+  extras?: ExtraPlatformLists,
 ): string[] {
   const scopedReg =
     scope === "all"
@@ -290,7 +299,11 @@ export function collectScopedTags(
   if (scope === "codex") return collectAllTags(codex, [], [], scopedReg);
   if (scope === "antigravity") return collectAllTags([], ag, [], scopedReg);
   if (scope === "workbuddy") return collectAllTags([], [], wb, scopedReg);
-  return collectAllTags(codex, ag, wb, scopedReg);
+  if (scope === "trae") return collectAllTags([], [], [], scopedReg, { trae: extras?.trae });
+  if (scope === "qoder") return collectAllTags([], [], [], scopedReg, { qoder: extras?.qoder });
+  if (scope === "kiro") return collectAllTags([], [], [], scopedReg, { kiro: extras?.kiro });
+  if (scope === "cursor") return collectAllTags([], [], [], scopedReg, { cursor: extras?.cursor });
+  return collectAllTags(codex, ag, wb, scopedReg, extras);
 }
 
 export interface ScopedCategoryCounts {
@@ -305,12 +318,13 @@ export function collectScopedCategoryCounts(
   ag: readonly AntigravityAccountRecord[],
   wb: readonly WorkBuddyAccountRecord[],
   registeredTags?: readonly AccountTag[],
+  extras?: ExtraPlatformLists,
 ): ScopedCategoryCounts {
   const tierCounts: Record<string, number> = {};
   const groupCounts: Record<string, number> = {};
   const tagCounts: Record<string, number> = {};
   const canonicalByLower = new Map<string, string>();
-  const scopedTags = collectScopedTags(scope, codex, ag, wb, registeredTags);
+  const scopedTags = collectScopedTags(scope, codex, ag, wb, registeredTags, extras);
   for (const t of scopedTags) {
     tagCounts[t] = 0;
     canonicalByLower.set(t.toLowerCase(), t);
@@ -344,6 +358,26 @@ export function collectScopedCategoryCounts(
   if (scope === "all" || scope === "workbuddy") {
     for (const a of wb) {
       bump(normalizeTier(a.quota?.planBadge || a.planType || "FREE"), a.groupId, a.tags);
+    }
+  }
+  if (scope === "all" || scope === "trae") {
+    for (const a of extras?.trae ?? []) {
+      bump(normalizeTier(a.quota?.planLabel || a.planType || "FREE"), a.groupId, a.tags);
+    }
+  }
+  if (scope === "all" || scope === "qoder") {
+    for (const a of extras?.qoder ?? []) {
+      bump(normalizeTier(a.quota?.planTag || a.planType || "FREE"), a.groupId, a.tags);
+    }
+  }
+  if (scope === "all" || scope === "kiro") {
+    for (const a of extras?.kiro ?? []) {
+      bump(normalizeTier(a.quota?.planName || a.quota?.planTier || "FREE"), a.groupId, a.tags);
+    }
+  }
+  if (scope === "all" || scope === "cursor") {
+    for (const a of extras?.cursor ?? []) {
+      bump(normalizeTier(a.quota?.planBadge || a.membershipType || "FREE"), a.groupId, a.tags);
     }
   }
   return { tierCounts, groupCounts, tagCounts };

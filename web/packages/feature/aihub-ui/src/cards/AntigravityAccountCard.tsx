@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Clock,
   Copy,
+  Download,
   Edit3,
   ExternalLink,
   Info,
@@ -23,6 +24,8 @@ import {
 } from "../platformMeta";
 import { getEffectiveAntigravityQuota } from "../quotaEffective";
 import { AccountCardHeader } from "./AccountCardHeader";
+import { AntigravityCliActionButton } from "./AntigravityCliActionButton";
+import { getAntigravityForbiddenHint, resolveAntigravityAlertAction } from "./antigravityErrorAction";
 import { SortableCardShell } from "./SortableCardShell";
 
 export interface AntigravityAccountCardProps {
@@ -36,6 +39,8 @@ export interface AntigravityAccountCardProps {
   readonly restartOnSwitch?: boolean;
   readonly sortable: boolean;
   readonly nowMs: number;
+  readonly agyCliInstalling?: boolean;
+  readonly agyCliReady?: boolean;
   readonly onToggleSelect: () => void;
   readonly onCopyIdentity: () => void;
   readonly onOpenDetail: () => void;
@@ -44,8 +49,10 @@ export interface AntigravityAccountCardProps {
   readonly onOpenLaunchOptions?: () => void;
   readonly onRefresh: () => void;
   readonly onReauth: () => void;
+  readonly onInstallAgyCli?: () => void;
   readonly onOpenValidation: (url: string) => void;
   readonly onCopyValidation?: (url: string) => void;
+  readonly onExport?: () => void;
   readonly onEdit: () => void;
   readonly onDelete: () => void;
 }
@@ -61,6 +68,8 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
   restartOnSwitch = true,
   sortable,
   nowMs,
+  agyCliInstalling = false,
+  agyCliReady = false,
   onToggleSelect,
   onCopyIdentity,
   onOpenDetail,
@@ -69,8 +78,10 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
   onOpenLaunchOptions,
   onRefresh,
   onReauth,
+  onInstallAgyCli,
   onOpenValidation,
   onCopyValidation,
+  onExport,
   onEdit,
   onDelete,
 }) => {
@@ -83,6 +94,11 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
   const subtitle = ["Antigravity", credits.length > 0 ? `AI Credits ${credits[0]?.amount}` : "", account.notes]
     .filter(Boolean)
     .join(" · ");
+  const alertAction = resolveAntigravityAlertAction(account, {
+    agyCliReady,
+    agyCliInstalling,
+    hasInstallHandler: Boolean(onInstallAgyCli),
+  });
 
   return (
     <SortableCardShell id={account.id} sortable={sortable} isActive={isActive} selected={selected} testId={`ag-card-${account.id}`}>
@@ -161,13 +177,13 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
           {account.pendingOAuth
             ? "该账号为占位导入，尚未绑定 refresh_token，点击下方重新授权。"
             : q?.isForbidden
-              ? "账号当前受 Cloud Code 限制，请完成验证后刷新。"
+              ? getAntigravityForbiddenHint(account)
               : "尚未拉取分组配额，点击刷新获取 Gemini / Claude 余量。"}
         </div>
       )}
 
       {/* 缺少 aicode Scope 预警条 */}
-      {account.scopeWarning && !(account.requiresReauth || account.disabled || q?.isForbidden || account.quotaError) && (
+      {account.scopeWarning && !(account.requiresReauth || account.disabled || q?.isForbidden || account.pendingOAuth || account.quotaError) && (
         <div
           data-testid={`ag-scope-warn-${account.id}`}
           className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
@@ -188,15 +204,20 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
         </div>
       )}
 
-      {/* 403 验证 / 失效告警条 */}
-      {(account.requiresReauth || account.disabled || q?.isForbidden || account.quotaError) && (
+      {/* 403 验证 / CLI 缺失 / 失效告警条 */}
+      {(account.requiresReauth || account.disabled || q?.isForbidden || account.pendingOAuth || account.quotaError) && (
         <div
           className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
           style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
         >
           <span className="flex min-w-0 items-center gap-1.5 truncate">
             <AlertTriangle size={12} className="shrink-0" />
-            <span className="truncate">{account.disabledReason || account.quotaError || account.reauthReason || "账号需重新验证或授权"}</span>
+            <span className="truncate">
+              {account.disabledReason ||
+                account.quotaError ||
+                account.reauthReason ||
+                (account.pendingOAuth ? "该账号尚未绑定 OAuth 凭据" : "账号需重新验证或授权")}
+            </span>
           </span>
           <div className="flex shrink-0 items-center gap-2">
             {account.validationUrl && (
@@ -225,14 +246,27 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
                 </button>
               </>
             )}
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={onReauth}
-              className="font-semibold underline cursor-pointer"
-            >
-              重新授权
-            </button>
+            {(alertAction?.kind === "install_cli" || alertAction?.kind === "refresh") && (
+              <AntigravityCliActionButton
+                action={alertAction}
+                testIdPrefix="ag"
+                accountId={account.id}
+                isRefreshing={isRefreshing}
+                onInstall={onInstallAgyCli}
+                onRefresh={onRefresh}
+              />
+            )}
+            {alertAction?.kind === "reauth" && (
+              <button
+                type="button"
+                data-testid={`ag-reauth-${account.id}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={onReauth}
+                className="font-semibold underline cursor-pointer"
+              >
+                {alertAction.label}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -249,14 +283,16 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
             variant={isActive ? "soft" : "primary"}
             title={
               isActive
-                ? "当前已是此账号"
+                ? restartOnSwitch
+                  ? "当前已是此账号，点击可再次切号并重启客户端"
+                  : "当前已是此账号，点击可重新写入凭据"
                 : restartOnSwitch
                   ? "切到此账号并重启客户端"
                   : "切到此账号"
             }
-            disabled={isActive || isSwitching || Boolean(account.pendingOAuth && !account.hasRefreshToken)}
+            disabled={isSwitching || Boolean(account.pendingOAuth && !account.hasRefreshToken)}
             icon={isSwitching ? <Loader2 size={12} className="animate-spin" /> : isActive ? <Check size={12} /> : <Play size={12} />}
-            onClick={isActive ? undefined : onSwitch}
+            onClick={onSwitch}
           >
             切号
           </MoteButton>
@@ -273,6 +309,17 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
           )}
         </div>
         <div className="flex items-center gap-1">
+          {onExport && (
+            <MoteIconButton
+              size="sm"
+              data-testid={`ag-export-${account.id}`}
+              title="导出此账号（cockpit-tools / Mote 格式）"
+              aria-label="导出账号"
+              onClick={onExport}
+            >
+              <Download size={13} />
+            </MoteIconButton>
+          )}
           <MoteIconButton
             size="sm"
             data-testid={`ag-models-${account.id}`}

@@ -6,6 +6,7 @@ import type {
   AIPlatformScope,
   CodexAccountRecord,
   FloatingCardState,
+  RegionFilterValue,
 } from "./types";
 
 export type AIHubViewMode = "compact" | "list" | "grid";
@@ -13,10 +14,27 @@ export type PlatformSubTab = "accounts" | "instances" | "automation";
 export type AIHubSortBy = "manual" | "quota_desc" | "quota_asc" | "reset_asc" | "recent";
 export type AIHubHealthFilter = "healthy" | "low" | "abnormal" | "reauth" | "expiring";
 export type ImportWizardTab = "file" | "local" | "oauth" | "token";
-export type ExportMode = "encrypted" | "sanitized";
+export type ExportMode = "cockpit_json" | "mote_json" | "encrypted" | "sanitized";
 
-export const AIHubTabScopes: readonly AIPlatformScope[] = ["all", "codex", "antigravity", "workbuddy"];
-export const AIHubPlatformIds: readonly AIPlatformId[] = ["codex", "antigravity", "workbuddy"];
+export const AIHubTabScopes: readonly AIPlatformScope[] = [
+  "all",
+  "codex",
+  "antigravity",
+  "workbuddy",
+  "trae",
+  "qoder",
+  "kiro",
+  "cursor",
+];
+export const AIHubPlatformIds: readonly AIPlatformId[] = [
+  "codex",
+  "antigravity",
+  "workbuddy",
+  "trae",
+  "qoder",
+  "kiro",
+  "cursor",
+];
 
 export function parseHiddenPlatforms(raw: string | undefined): AIPlatformId[] {
   if (!raw || !raw.trim()) return [];
@@ -280,6 +298,7 @@ export interface BackupDialogOptions {
   readonly initialMode?: ExportMode;
   readonly platform?: AIPlatformScope;
   readonly accountIds?: readonly string[];
+  readonly singleAccountLabel?: string;
 }
 
 export class AIHubState extends ObservableStateBase {
@@ -305,6 +324,14 @@ export class AIHubState extends ObservableStateBase {
     codex: createDefaultTabFilterState(),
     antigravity: createDefaultTabFilterState(),
     workbuddy: createDefaultTabFilterState(),
+    trae: createDefaultTabFilterState(),
+    qoder: createDefaultTabFilterState(),
+    kiro: createDefaultTabFilterState(),
+    cursor: createDefaultTabFilterState(),
+  };
+  public regionFilters: Readonly<Record<"trae" | "qoder", RegionFilterValue>> = {
+    trae: "all",
+    qoder: "all",
   };
 
   public get activeTabFilter(): AIHubTabFilterState {
@@ -383,6 +410,10 @@ export class AIHubState extends ObservableStateBase {
       for (const a of snap.codexAccounts) valid.add(`codex:${a.id}`);
       for (const a of snap.antigravityAccounts) valid.add(`antigravity:${a.id}`);
       for (const a of snap.workBuddyAccounts) valid.add(`workbuddy:${a.id}`);
+      for (const a of snap.traeAccounts ?? []) valid.add(`trae:${a.id}`);
+      for (const a of snap.qoderAccounts ?? []) valid.add(`qoder:${a.id}`);
+      for (const a of snap.kiroAccounts ?? []) valid.add(`kiro:${a.id}`);
+      for (const a of snap.cursorAccounts ?? []) valid.add(`cursor:${a.id}`);
       const next = new Set<string>();
       for (const k of this.selectedKeys) {
         if (valid.has(k)) next.add(k);
@@ -442,6 +473,12 @@ export class AIHubState extends ObservableStateBase {
   public setPlatformSubTab(tab: PlatformSubTab): void {
     if (this.platformSubTab === tab) return;
     this.platformSubTab = tab;
+    this.notify();
+  }
+
+  public setRegionFilter(platform: "trae" | "qoder", value: RegionFilterValue): void {
+    if (this.regionFilters[platform] === value) return;
+    this.regionFilters = { ...this.regionFilters, [platform]: value };
     this.notify();
   }
 
@@ -679,4 +716,41 @@ export class AIHubState extends ObservableStateBase {
     this.deleteTarget = target;
     this.notify();
   }
+}
+
+export function resolveMetaEditTarget(
+  snap: AIHubSnapshot | null,
+  platform: AIPlatformId,
+  id: string,
+): MetaEditTarget | null {
+  if (!snap) return null;
+  if (platform === "codex") {
+    const acc = snap.codexAccounts.find((a) => a.id === id);
+    if (!acc) return null;
+    return { platform, id: acc.id, label: acc.displayName || acc.email, notes: acc.notes ?? "", tags: acc.tags ?? [], groupId: acc.groupId ?? "", codexApiKeyRecord: acc.authMode === "apikey" ? acc : undefined };
+  }
+  const pick = (acc: { readonly id: string; readonly notes?: string; readonly tags?: readonly string[]; readonly groupId?: string } | undefined, label: string): MetaEditTarget | null =>
+    acc ? { platform, id: acc.id, label, notes: acc.notes ?? "", tags: acc.tags ?? [], groupId: acc.groupId ?? "" } : null;
+  if (platform === "antigravity") {
+    const acc = snap.antigravityAccounts.find((a) => a.id === id);
+    return pick(acc, acc?.email || acc?.displayName || id);
+  }
+  if (platform === "workbuddy") {
+    const acc = snap.workBuddyAccounts.find((a) => a.id === id);
+    return pick(acc, acc?.nickname || acc?.email || acc?.uid || id);
+  }
+  if (platform === "trae") {
+    const acc = (snap.traeAccounts ?? []).find((a) => a.id === id);
+    return pick(acc, acc?.nickname || acc?.email || acc?.userId || id);
+  }
+  if (platform === "qoder") {
+    const acc = (snap.qoderAccounts ?? []).find((a) => a.id === id);
+    return pick(acc, acc?.displayName || acc?.email || acc?.userId || id);
+  }
+  if (platform === "kiro") {
+    const acc = (snap.kiroAccounts ?? []).find((a) => a.id === id);
+    return pick(acc, acc?.email || acc?.userId || id);
+  }
+  const acc = (snap.cursorAccounts ?? []).find((a) => a.id === id);
+  return pick(acc, acc?.email || acc?.name || acc?.authId || id);
 }

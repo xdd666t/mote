@@ -18,6 +18,10 @@ type SyncDiffPreview struct {
 	Codex       SyncModuleDiff `json:"codex"`
 	Antigravity SyncModuleDiff `json:"antigravity"`
 	WorkBuddy   SyncModuleDiff `json:"workbuddy"`
+	Trae        SyncModuleDiff `json:"trae"`
+	Qoder       SyncModuleDiff `json:"qoder"`
+	Kiro        SyncModuleDiff `json:"kiro"`
+	Cursor      SyncModuleDiff `json:"cursor"`
 	Groups      SyncModuleDiff `json:"groups"`
 	WakeupTasks SyncModuleDiff `json:"wakeupTasks"`
 }
@@ -47,9 +51,9 @@ type SyncCodexEntry struct {
 	GroupID                 string      `json:"groupId,omitempty"`
 	Tags                    []string    `json:"tags,omitempty"`
 	Notes                   string      `json:"notes,omitempty"`
-	Priority                int         `json:"priority"`
-	CreatedAt               int64       `json:"createdAt"`
-	LastUsedAt              int64       `json:"lastUsedAt"`
+	Priority                int         `json:"priority,omitempty"`
+	CreatedAt               int64       `json:"createdAt,omitempty"`
+	LastUsedAt              int64       `json:"lastUsedAt,omitempty"`
 	LastSwitchedAt          int64       `json:"lastSwitchedAt,omitempty"`
 	LastRefreshedAt         int64       `json:"lastRefreshedAt,omitempty"`
 	TokenGeneration         int64       `json:"tokenGeneration,omitempty"`
@@ -76,9 +80,9 @@ type SyncAntigravityEntry struct {
 	GroupID         string            `json:"groupId,omitempty"`
 	Tags            []string          `json:"tags,omitempty"`
 	Notes           string            `json:"notes,omitempty"`
-	Priority        int               `json:"priority"`
-	CreatedAt       int64             `json:"createdAt"`
-	LastUsedAt      int64             `json:"lastUsedAt"`
+	Priority        int               `json:"priority,omitempty"`
+	CreatedAt       int64             `json:"createdAt,omitempty"`
+	LastUsedAt      int64             `json:"lastUsedAt,omitempty"`
 	LastSwitchedAt  int64             `json:"lastSwitchedAt,omitempty"`
 	LastRefreshedAt int64             `json:"lastRefreshedAt,omitempty"`
 	TokenExpirySec  int64             `json:"tokenExpirySec,omitempty"`
@@ -105,9 +109,9 @@ type SyncWorkBuddyEntry struct {
 	GroupID         string                 `json:"groupId,omitempty"`
 	Tags            []string               `json:"tags,omitempty"`
 	Notes           string                 `json:"notes,omitempty"`
-	Priority        int                    `json:"priority"`
-	CreatedAt       int64                  `json:"createdAt"`
-	LastUsedAt      int64                  `json:"lastUsedAt"`
+	Priority        int                    `json:"priority,omitempty"`
+	CreatedAt       int64                  `json:"createdAt,omitempty"`
+	LastUsedAt      int64                  `json:"lastUsedAt,omitempty"`
 	LastSwitchedAt  int64                  `json:"lastSwitchedAt,omitempty"`
 	LastRefreshedAt int64                  `json:"lastRefreshedAt,omitempty"`
 	TokenType       string                 `json:"tokenType,omitempty"`
@@ -116,7 +120,6 @@ type SyncWorkBuddyEntry struct {
 	RefreshToken    string                 `json:"refreshToken,omitempty"`
 	AuthRaw         string                 `json:"authRaw,omitempty"`
 	ProfileRaw      string                 `json:"profileRaw,omitempty"`
-	QuotaRaw        string                 `json:"quotaRaw,omitempty"`
 }
 
 // SyncSnapshot 是 AIHub 的全量跨机同步载荷（不含本机绝对路径与进程实例）。
@@ -128,6 +131,10 @@ type SyncSnapshot struct {
 	CodexAccounts       []SyncCodexEntry       `json:"codexAccounts,omitempty"`
 	AntigravityAccounts []SyncAntigravityEntry `json:"antigravityAccounts,omitempty"`
 	WorkBuddyAccounts   []SyncWorkBuddyEntry   `json:"workBuddyAccounts,omitempty"`
+	TraeAccounts        []SyncTraeEntry        `json:"traeAccounts,omitempty"`
+	QoderAccounts       []SyncQoderEntry       `json:"qoderAccounts,omitempty"`
+	KiroAccounts        []SyncKiroEntry        `json:"kiroAccounts,omitempty"`
+	CursorAccounts      []SyncCursorEntry      `json:"cursorAccounts,omitempty"`
 }
 
 // ExportSyncSnapshot 导出可移植且已解封凭据的 AIHub 全量配置（由调用方外层加密）。
@@ -137,6 +144,10 @@ func (r *Runtime) ExportSyncSnapshot() SyncSnapshot {
 	codexSrc := append([]storedCodexAccount(nil), st.CodexAccounts...)
 	agSrc := append([]storedAntigravityAccount(nil), st.AntigravityAccounts...)
 	wbSrc := append([]storedWorkBuddyAccount(nil), st.WorkBuddyAccounts...)
+	traeSrc := append([]storedTraeAccount(nil), st.TraeAccounts...)
+	qoderSrc := append([]storedQoderAccount(nil), st.QoderAccounts...)
+	kiroSrc := append([]storedKiroAccount(nil), st.KiroAccounts...)
+	cursorSrc := append([]storedCursorAccount(nil), st.CursorAccounts...)
 	groups := append([]AccountGroup(nil), st.Groups...)
 	tags := append([]AccountTag(nil), st.Tags...)
 	tasks := append([]WakeupTask(nil), st.WakeupTasks...)
@@ -197,10 +208,10 @@ func (r *Runtime) ExportSyncSnapshot() SyncSnapshot {
 			RefreshToken: r.openSecret(a.RefreshTokenSealed),
 			AuthRaw:      r.openSecret(a.AuthRawSealed),
 			ProfileRaw:   r.openSecret(a.ProfileRawSealed),
-			QuotaRaw:     r.openSecret(a.QuotaRawSealed),
 		})
 	}
 
+	trae, qoder, kiro, cursor := r.exportNewPlatformSyncEntries(traeSrc, qoderSrc, kiroSrc, cursorSrc)
 	return SyncSnapshot{
 		Settings:            &settingsCopy,
 		Groups:              groups,
@@ -209,6 +220,10 @@ func (r *Runtime) ExportSyncSnapshot() SyncSnapshot {
 		CodexAccounts:       codex,
 		AntigravityAccounts: ag,
 		WorkBuddyAccounts:   wb,
+		TraeAccounts:        trae,
+		QoderAccounts:       qoder,
+		KiroAccounts:        kiro,
+		CursorAccounts:      cursor,
 	}
 }
 
@@ -302,6 +317,7 @@ func (r *Runtime) DiffSyncSnapshot(incoming SyncSnapshot, mode string) SyncDiffP
 		func(t WakeupTask) (string, int64) { return t.ID, maxTs(t.LastRunAt, t.CreatedAt) },
 		func(t WakeupTask) (string, int64) { return t.ID, maxTs(t.LastRunAt, t.CreatedAt) },
 	)
+	r.diffNewPlatformSync(st, incoming, isReplace, &out)
 	return out
 }
 

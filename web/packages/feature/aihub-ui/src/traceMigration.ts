@@ -10,7 +10,14 @@ export function migrateLegacyAIHubFilters(
 ): void {
   const scopeRaw = values[AIHubTraceKeys.aihubActivePlatform];
   const scope =
-    scopeRaw === "all" || scopeRaw === "codex" || scopeRaw === "antigravity" || scopeRaw === "workbuddy"
+    scopeRaw === "all" ||
+    scopeRaw === "codex" ||
+    scopeRaw === "antigravity" ||
+    scopeRaw === "workbuddy" ||
+    scopeRaw === "trae" ||
+    scopeRaw === "qoder" ||
+    scopeRaw === "kiro" ||
+    scopeRaw === "cursor"
       ? scopeRaw
       : "all";
   const targetKey = `aihub.tab_filter_${scope}`;

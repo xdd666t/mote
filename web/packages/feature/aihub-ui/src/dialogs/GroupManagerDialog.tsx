@@ -79,7 +79,7 @@ export const GroupManagerDialog: React.FC<GroupManagerDialogProps> = ({
       }
     >
       <div className="flex flex-col gap-3.5">
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           {PlatformList.map((pid) => (
             <button
               key={pid}
@@ -88,7 +88,7 @@ export const GroupManagerDialog: React.FC<GroupManagerDialogProps> = ({
                 setPlatform(pid);
                 setEditingId(null);
               }}
-              className="h-8 rounded-[9px] text-xs font-semibold cursor-pointer transition-colors"
+              className="h-7 rounded-[8px] px-2.5 text-xs font-semibold cursor-pointer transition-colors"
               style={{
                 backgroundColor: platform === pid ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
                 color: platform === pid ? "var(--mote-accent)" : "var(--mote-text-secondary)",

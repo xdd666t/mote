@@ -47,11 +47,36 @@ type WorkBuddyAlertConfig struct {
 	Expiring24hAlert     bool    `json:"expiring24hAlert"`
 }
 
-// AutoGuardSettings 聚合三平台的低额预警与自动切号守护配置。
+// PercentAutoSwitchConfig 配置按剩余百分比阈值的低额预警与自动切号策略（Trae / Qoder / Kiro / Cursor 共用）。
+type PercentAutoSwitchConfig struct {
+	AlertEnabled        bool     `json:"alertEnabled"`
+	AutoSwitchEnabled   bool     `json:"autoSwitchEnabled"`
+	Threshold           int      `json:"threshold"` // 剩余百分比阈值（%）
+	ScopeMode           string   `json:"scopeMode"` // "all" | "group" | "selected"
+	CandidateGroupID    string   `json:"candidateGroupId,omitempty"`
+	CandidateAccountIDs []string `json:"candidateAccountIds,omitempty"`
+	RestartOnAutoSwitch bool     `json:"restartOnAutoSwitch"`
+}
+
+func defaultPercentAutoSwitchConfig() PercentAutoSwitchConfig {
+	return PercentAutoSwitchConfig{
+		AlertEnabled:        false,
+		AutoSwitchEnabled:   false,
+		Threshold:           15,
+		ScopeMode:           "all",
+		RestartOnAutoSwitch: true,
+	}
+}
+
+// AutoGuardSettings 聚合全平台的低额预警与自动切号守护配置。
 type AutoGuardSettings struct {
 	Codex       CodexAutoSwitchConfig       `json:"codex"`
 	Antigravity AntigravityAutoSwitchConfig `json:"antigravity"`
 	WorkBuddy   WorkBuddyAlertConfig        `json:"workbuddy"`
+	Trae        PercentAutoSwitchConfig     `json:"trae"`
+	Qoder       PercentAutoSwitchConfig     `json:"qoder"`
+	Kiro        PercentAutoSwitchConfig     `json:"kiro"`
+	Cursor      PercentAutoSwitchConfig     `json:"cursor"`
 }
 
 // ManagedInstance 表示一个受管多开实例（独立目录、独立绑定账号与生命周期）。
@@ -159,5 +184,9 @@ func defaultAutoGuardSettings() AutoGuardSettings {
 			MinCreditsThreshold: 20,
 			Expiring24hAlert:    false,
 		},
+		Trae:   defaultPercentAutoSwitchConfig(),
+		Qoder:  defaultPercentAutoSwitchConfig(),
+		Kiro:   defaultPercentAutoSwitchConfig(),
+		Cursor: defaultPercentAutoSwitchConfig(),
 	}
 }

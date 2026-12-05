@@ -40,7 +40,7 @@ func (r *Runtime) ListInstances(platformID string) []ManagedInstance {
 // UpsertInstance 新建或编辑一个受管多开实例（目录严格限定在受管根目录下）。
 func (r *Runtime) UpsertInstance(ctx context.Context, in ManagedInstanceInput) (HubSnapshot, ManagedInstance, error) {
 	plat := strings.ToLower(strings.TrimSpace(in.Platform))
-	if plat != PlatformCodex && plat != PlatformAntigravity && plat != PlatformWorkBuddy {
+	if !isValidPlatform(plat) {
 		return r.Snapshot(), ManagedInstance{}, fmt.Errorf("不支持的多开平台: %s", in.Platform)
 	}
 	name := strings.TrimSpace(in.Name)

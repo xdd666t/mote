@@ -1,4 +1,4 @@
-package sysgeek
+package systools
 
 import (
 	"context"
@@ -80,7 +80,6 @@ func (r *Runtime) ApplyHostsContent(ctx context.Context, content string) (string
 		return "", fmt.Errorf("写入 %s 需要 root 权限，请使用 sudo 授权", hostsPath)
 	}
 
-	// Windows：将待写入内容暂存至安全临时文件，再触发一次性原生 UAC 复制覆盖（主进程保持普通用户态不破坏拖放 UIPI）
 	stagedPath := filepath.Join(r.paths.TempDir, fmt.Sprintf("mote-hosts-%d.txt", time.Now().UnixNano()))
 	if err := persistence.AtomicWriteFile(stagedPath, []byte(content), 0o644); err != nil {
 		return "", err

@@ -3,8 +3,12 @@ package aihub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -428,5 +432,108 @@ func TestAntigravityReOAuthClearsPriorValidationState(t *testing.T) {
 	ag := snap.AntigravityAccounts[0]
 	if ag.RequiresReauth || ag.ErrorReason != "" || ag.QuotaError != "" || ag.ValidationURL != "" || ag.Quota == nil || ag.Quota.IsForbidden {
 		t.Fatalf("re-oauth must clear prior validation state so plain 403 does not deadlock, got %+v (quota=%+v)", ag, ag.Quota)
+	}
+}
+
+func TestAntigravityCLIValidationURLExtractionAndOAuthCompletionNotice(t *testing.T) {
+	t.Setenv(envAntigravityOAuthClientID, "test-ag-client-id")
+	t.Setenv(envAntigravityOAuthClientSecret, "test-ag-client-secret")
+
+	rt, _ := newTestRuntime(t)
+	ctx := context.Background()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  "ya29.oauth-fresh",
+				"refresh_token": "1//oauth-fresh-rt",
+				"expires_in":    3600,
+				"scope":         agRequiredAICodeScope,
+			})
+		case "/userinfo":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"email": "hds666g@gmail.com",
+				"name":  "HDS User",
+			})
+		default:
+			t.Errorf("unexpected HTTP fallback path on CLI VALIDATION_REQUIRED: %s", r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	rt.antigravityTokenURL = srv.URL + "/token"
+	rt.antigravityUserURL = srv.URL + "/userinfo"
+	rt.antigravityDailyURL = srv.URL
+	rt.antigravityProdURL = srv.URL
+
+	// 1. CLI 报错 VALIDATION_REQUIRED 且 validation_url 仅出现在 cli.log 中时，应提取并补齐 authuser/login_hint，
+	// 同时 OAuth 完成后在 OAuthSessionView 中如实返回 warning 与 validationUrl（而不是静默绿色成功）。
+	rt.agyBinaryOverride = "mock-agy"
+	cliLogWithURL := true
+	rt.agyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
+		if len(args) > 0 && args[0] == "--version" {
+			return process.CaptureResult{Stdout: []byte("agy 1.6.5\n"), ExitCode: 0}, nil
+		}
+		if cliLogWithURL {
+			profileDir := filepath.Join(workDir, ".gemini", "antigravity-cli")
+			_ = os.MkdirAll(profileDir, 0o700)
+			_ = os.WriteFile(
+				filepath.Join(profileDir, "cli.log"),
+				[]byte(`{"error":{"details":[{"reason":"VALIDATION_REQUIRED","metadata":{"validation_url":"https://accounts.google.com/signin/continue?sarp=1\u0026scc=1"}}]}}`+"\n"),
+				0o600,
+			)
+		}
+		return process.CaptureResult{
+			Stdout:   []byte(`{"status":"ERROR","error":"VALIDATION_REQUIRED: Verify your account to continue."}`),
+			ExitCode: 1,
+		}, errors.New("exit 1")
+	}
+
+	view, err := rt.StartOAuth(ctx, PlatformAntigravity, "browser", "")
+	if err != nil {
+		t.Fatalf("StartOAuth failed: %v", err)
+	}
+	parsedAuth, err := url.Parse(view.AuthURL)
+	if err != nil {
+		t.Fatalf("parse auth url failed: %v", err)
+	}
+	state := parsedAuth.Query().Get("state")
+	if _, err = rt.SubmitOAuthCallback(ctx, PlatformAntigravity, view.LoginID, "http://127.0.0.1/oauth/callback?code=auth-code-1&state="+url.QueryEscape(state)); err != nil {
+		t.Fatalf("SubmitOAuthCallback failed: %v", err)
+	}
+
+	snap := rt.Snapshot()
+	if snap.OAuthSession == nil || snap.OAuthSession.Status != "completed" {
+		t.Fatalf("expected completed oauth session, got %+v", snap.OAuthSession)
+	}
+	if !strings.Contains(snap.OAuthSession.Warning, "VALIDATION_REQUIRED") || !strings.Contains(snap.OAuthSession.Warning, "重复授权无法解除") {
+		t.Fatalf("expected VALIDATION_REQUIRED warning on oauth session, got %+v", snap.OAuthSession)
+	}
+	if snap.OAuthSession.CallbackHint != "" {
+		t.Fatalf("expected stale pre-auth callbackHint cleared after completion, got %q", snap.OAuthSession.CallbackHint)
+	}
+	if !strings.HasPrefix(snap.OAuthSession.ValidationURL, "https://accounts.google.com/signin/continue?") ||
+		!strings.Contains(snap.OAuthSession.ValidationURL, "authuser=hds666g%40gmail.com") ||
+		!strings.Contains(snap.OAuthSession.ValidationURL, "login_hint=hds666g%40gmail.com") {
+		t.Fatalf("expected extracted & formatted validation URL on oauth session, got %q", snap.OAuthSession.ValidationURL)
+	}
+	if len(snap.AntigravityAccounts) != 1 || snap.AntigravityAccounts[0].ValidationURL != snap.OAuthSession.ValidationURL {
+		t.Fatalf("expected account ValidationURL synced from CLI cli.log, got %+v", snap.AntigravityAccounts)
+	}
+
+	// 2. CLI 未输出任何 validation_url 时，同样给出清晰 warning（提示重走 OAuth 无法解除）且不崩溃。
+	cliLogWithURL = false
+	view2, err := rt.StartOAuth(ctx, PlatformAntigravity, "browser", snap.AntigravityAccounts[0].ID)
+	if err != nil {
+		t.Fatalf("StartOAuth #2 failed: %v", err)
+	}
+	parsedAuth2, _ := url.Parse(view2.AuthURL)
+	if _, err = rt.SubmitOAuthCallback(ctx, PlatformAntigravity, view2.LoginID, "http://127.0.0.1/oauth/callback?code=auth-code-2&state="+url.QueryEscape(parsedAuth2.Query().Get("state"))); err != nil {
+		t.Fatalf("SubmitOAuthCallback #2 failed: %v", err)
+	}
+	snap2 := rt.Snapshot()
+	if snap2.OAuthSession == nil || snap2.OAuthSession.Warning == "" || snap2.OAuthSession.ValidationURL != "" {
+		t.Fatalf("expected warning without validationUrl when CLI omits URL, got %+v", snap2.OAuthSession)
 	}
 }

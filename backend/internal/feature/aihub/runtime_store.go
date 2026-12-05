@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -15,6 +14,10 @@ func computeSummary(
 	codex []CodexAccountRecord,
 	ag []AntigravityAccountRecord,
 	wb []WorkBuddyAccountRecord,
+	trae []TraeAccountRecord,
+	qoder []QoderAccountRecord,
+	kiro []KiroAccountRecord,
+	cursor []CursorAccountRecord,
 	clients []PlatformClientStatus,
 	recycledCount int,
 ) QuotaSummary {
@@ -80,6 +83,7 @@ func computeSummary(
 			s.HealthyAccounts++
 		}
 	}
+	computeSummaryNewPlatforms(&s, trae, qoder, kiro, cursor)
 	return s
 }
 
@@ -122,18 +126,22 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 	if in.PrivacyMode != nil {
 		r.state.Settings.PrivacyMode = *in.PrivacyMode
 	}
+	agyPathUpdated := false
 	if in.CustomClientPaths != nil {
 		if r.state.Settings.CustomClientPaths == nil {
 			r.state.Settings.CustomClientPaths = map[string]string{}
 		}
 		for k, v := range in.CustomClientPaths {
 			key := strings.ToLower(strings.TrimSpace(k))
-			if key == PlatformCodex || key == PlatformAntigravity || key == PlatformWorkBuddy || key == "antigravity_ide" {
+			if isValidCustomClientPathKey(key) {
 				trimmed := strings.TrimSpace(v)
 				if trimmed == "" {
 					delete(r.state.Settings.CustomClientPaths, key)
 				} else {
 					r.state.Settings.CustomClientPaths[key] = trimmed
+				}
+				if key == "antigravity_cli" {
+					agyPathUpdated = true
 				}
 			}
 		}
@@ -168,6 +176,18 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 			cfg.EndTime = "10:30"
 		}
 		r.state.Settings.WorkBuddyAutoCheckin = cfg
+	}
+	if in.TraeAutoCheckin != nil {
+		cfg := *in.TraeAutoCheckin
+		cfg.StartTime = nonEmptyOr(cfg.StartTime, "08:30")
+		cfg.EndTime = nonEmptyOr(cfg.EndTime, "10:30")
+		r.state.Settings.TraeAutoCheckin = cfg
+	}
+	if in.QoderAutoCheckin != nil {
+		cfg := *in.QoderAutoCheckin
+		cfg.StartTime = nonEmptyOr(cfg.StartTime, "08:30")
+		cfg.EndTime = nonEmptyOr(cfg.EndTime, "10:30")
+		r.state.Settings.QoderAutoCheckin = cfg
 	}
 	if in.AutoBackup != nil {
 		ab := *in.AutoBackup
@@ -205,6 +225,12 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 		return r.Snapshot(), err
 	}
 	r.invalidateReconcileCache()
+	if agyPathUpdated {
+		r.invalidateAgyProbeCache()
+		if r.inspectLocalAgyCLI(ctx, true).Ready {
+			r.clearStaleAgyCLIBlockedErrors(ctx)
+		}
+	}
 	wakeSignal(r.schedWake)
 	wakeSignal(r.activeSchedWake)
 	wakeSignal(r.checkinWake)
@@ -310,8 +336,12 @@ func (r *Runtime) BatchDeleteAccounts(ctx context.Context, platformID string, id
 		}
 		r.state.WorkBuddyAccounts = next
 	default:
-		r.mu.Unlock()
-		return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
+		if n, handled := r.batchDeleteNewPlatformLocked(plat, idSet, now); handled {
+			moved = n
+		} else {
+			r.mu.Unlock()
+			return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
+		}
 	}
 
 	if _, dropActive := idSet[r.state.ActiveAccountIDs[plat]]; dropActive {
@@ -339,6 +369,10 @@ func cloneStateForDeleteRollback(st persistedHubStateV4) persistedHubStateV4 {
 	cp.CodexAccounts = append([]storedCodexAccount(nil), st.CodexAccounts...)
 	cp.AntigravityAccounts = append([]storedAntigravityAccount(nil), st.AntigravityAccounts...)
 	cp.WorkBuddyAccounts = append([]storedWorkBuddyAccount(nil), st.WorkBuddyAccounts...)
+	cp.TraeAccounts = append([]storedTraeAccount(nil), st.TraeAccounts...)
+	cp.QoderAccounts = append([]storedQoderAccount(nil), st.QoderAccounts...)
+	cp.KiroAccounts = append([]storedKiroAccount(nil), st.KiroAccounts...)
+	cp.CursorAccounts = append([]storedCursorAccount(nil), st.CursorAccounts...)
 	cp.RecycledAccounts = append([]storedRecycledAccount(nil), st.RecycledAccounts...)
 	cp.ActiveAccountIDs = make(map[string]string, len(st.ActiveAccountIDs))
 	for k, v := range st.ActiveAccountIDs {
@@ -357,8 +391,10 @@ func (r *Runtime) ReorderAccounts(ctx context.Context, platformID string, ordere
 	case PlatformWorkBuddy:
 		r.state.WorkBuddyAccounts = reorderSlice(r.state.WorkBuddyAccounts, orderedIDs, func(a storedWorkBuddyAccount) string { return a.ID }, func(a *storedWorkBuddyAccount, p int) { a.Priority = p })
 	default:
-		r.mu.Unlock()
-		return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
+		if !r.reorderNewPlatformLocked(strings.ToLower(strings.TrimSpace(platformID)), orderedIDs) {
+			r.mu.Unlock()
+			return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
+		}
 	}
 	err := r.saveStateLocked(ctx)
 	r.mu.Unlock()
@@ -412,6 +448,8 @@ func (r *Runtime) UpdateAccountMeta(ctx context.Context, platformID, id, notes s
 				break
 			}
 		}
+	default:
+		found = r.updateNewPlatformMetaLocked(strings.ToLower(strings.TrimSpace(platformID)), id, cleanNotes, cleanTags, groupID)
 	}
 	if !found {
 		r.mu.Unlock()
@@ -425,66 +463,6 @@ func (r *Runtime) UpdateAccountMeta(ctx context.Context, platformID, id, notes s
 	snap := r.Snapshot()
 	r.broadcastSnapshotWith(snap)
 	return snap, nil
-}
-
-// ExportBackupAccounts 返回供 Mote 整机加密备份打包的完整三平台凭据集合（外层受 Mote 主密码 AES-256-GCM 保护）。
-func (r *Runtime) ExportBackupAccounts() []any {
-	r.mu.RLock()
-	codex := append([]storedCodexAccount(nil), r.state.CodexAccounts...)
-	ag := append([]storedAntigravityAccount(nil), r.state.AntigravityAccounts...)
-	wb := append([]storedWorkBuddyAccount(nil), r.state.WorkBuddyAccounts...)
-	r.mu.RUnlock()
-
-	out := make([]any, 0, len(codex)+len(ag)+len(wb))
-	for _, a := range codex {
-		out = append(out, map[string]any{"platform": PlatformCodex, "record": r.toCodexCockpitExportItem(a)})
-	}
-	for _, a := range ag {
-		out = append(out, map[string]any{"platform": PlatformAntigravity, "record": r.toAntigravityCockpitExportItem(a)})
-	}
-	for _, a := range wb {
-		out = append(out, map[string]any{"platform": PlatformWorkBuddy, "record": r.toWorkBuddyCockpitExportItem(a)})
-	}
-	return out
-}
-
-// ImportBackupData 兼容 Mote 整机备份恢复，完整解封并合并三平台凭据与元数据。
-func (r *Runtime) ImportBackupData(ctx context.Context, accountsRaw, _ json.RawMessage) (int, int, error) {
-	if len(accountsRaw) == 0 {
-		return 0, 0, nil
-	}
-	var items []struct {
-		Platform string          `json:"platform"`
-		Record   json.RawMessage `json:"record"`
-	}
-	if err := json.Unmarshal(accountsRaw, &items); err != nil {
-		return 0, 0, nil
-	}
-	added := 0
-	for _, it := range items {
-		var m map[string]any
-		if json.Unmarshal(it.Record, &m) != nil {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(it.Platform)) {
-		case PlatformCodex:
-			if _, _, err := r.importCodexEntryLocal(ctx, m, ""); err == nil {
-				added++
-			}
-		case PlatformAntigravity:
-			if _, _, err := r.importAntigravityEntryLocal(ctx, m, ""); err == nil {
-				added++
-			}
-		case PlatformWorkBuddy:
-			if _, _, err := r.importWorkBuddyEntryLocal(ctx, m, ""); err == nil {
-				added++
-			}
-		}
-	}
-	if added > 0 {
-		r.broadcastSnapshot()
-	}
-	return added, 0, nil
 }
 
 func (r *Runtime) upsertCodexLocked(rec storedCodexAccount) {

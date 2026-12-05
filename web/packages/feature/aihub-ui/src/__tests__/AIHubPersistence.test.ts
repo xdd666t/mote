@@ -318,9 +318,9 @@ describe("AIHubViewModel trace persistence", () => {
 
     // 管理平台外露数量与单个平台收纳，并在重启后恢复
     vm.setVisiblePlatformCount(1);
-    expect(vm.state.hiddenPlatforms).toEqual(["antigravity", "workbuddy"]);
+    expect(vm.state.hiddenPlatforms).toEqual(["antigravity", "workbuddy", "trae", "qoder", "kiro", "cursor"]);
     vm.togglePlatformHidden("antigravity");
-    expect(vm.state.hiddenPlatforms).toEqual(["workbuddy"]);
+    expect(vm.state.hiddenPlatforms).toEqual(["workbuddy", "trae", "qoder", "kiro", "cursor"]);
 
     traceManager.flush();
     vm.dispose();
@@ -329,7 +329,7 @@ describe("AIHubViewModel trace persistence", () => {
     const { env: env2, traceManager: tm2 } = createTestEnv();
     const vm2 = new AIHubViewModel(env2);
     await vm2.load();
-    expect(vm2.state.hiddenPlatforms).toEqual(["workbuddy"]);
+    expect(vm2.state.hiddenPlatforms).toEqual(["workbuddy", "trae", "qoder", "kiro", "cursor"]);
 
     vm2.dispose();
     tm2.dispose();

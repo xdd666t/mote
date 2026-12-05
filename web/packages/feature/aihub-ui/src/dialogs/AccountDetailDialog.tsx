@@ -3,6 +3,10 @@ import { AlertTriangle, Clock, Copy, Edit3, ExternalLink } from "lucide-react";
 import type {
   AntigravityAccountRecord,
   CodexAccountRecord,
+  CursorAccountRecord,
+  KiroAccountRecord,
+  QoderAccountRecord,
+  TraeAccountRecord,
   WorkBuddyAccountRecord,
 } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteProgressBar } from "@mote/core-design-system";
@@ -14,11 +18,22 @@ import {
   planBadgeTone,
   quotaTone,
 } from "../platformMeta";
+import { detectAntigravityCloudCodeRestriction, getAntigravityForbiddenHint } from "../cards/antigravityErrorAction";
+import {
+  CursorDetailBody,
+  KiroDetailBody,
+  QoderDetailBody,
+  TraeDetailBody,
+} from "./PlatformDetailSections";
 
 export type ResolvedDetailAccount =
   | { readonly platform: "codex"; readonly record: CodexAccountRecord }
   | { readonly platform: "antigravity"; readonly record: AntigravityAccountRecord }
-  | { readonly platform: "workbuddy"; readonly record: WorkBuddyAccountRecord };
+  | { readonly platform: "workbuddy"; readonly record: WorkBuddyAccountRecord }
+  | { readonly platform: "trae"; readonly record: TraeAccountRecord }
+  | { readonly platform: "qoder"; readonly record: QoderAccountRecord }
+  | { readonly platform: "kiro"; readonly record: KiroAccountRecord }
+  | { readonly platform: "cursor"; readonly record: CursorAccountRecord };
 
 const WBGroupKindLabel: Record<string, string> = {
   planBase: "套餐基础",
@@ -45,13 +60,29 @@ export const AccountDetailDialog: React.FC<{
         ? section === "models"
           ? "Antigravity 模型配额列表"
           : "Antigravity 全量模型与配额详情"
-        : "WorkBuddy 积分包与签到详情"
+        : detail.platform === "workbuddy"
+          ? "WorkBuddy 积分包与签到详情"
+          : detail.platform === "trae"
+            ? "Trae 账号与配额详情"
+            : detail.platform === "qoder"
+              ? "Qoder 渠道隔离与配额详情"
+              : detail.platform === "kiro"
+                ? "Kiro Credits 与 AWS 授权详情"
+                : "Cursor 订阅与计费钱包详情"
     : "账号详情";
 
   const identity = detail
     ? detail.platform === "workbuddy"
       ? detail.record.nickname || detail.record.email || detail.record.uid || detail.record.id
-      : detail.record.email || detail.record.displayName || detail.record.id
+      : detail.platform === "trae"
+        ? detail.record.nickname || detail.record.email || detail.record.userId || detail.record.id
+        : detail.platform === "qoder"
+          ? detail.record.displayName || detail.record.email || detail.record.userId || detail.record.id
+          : detail.platform === "kiro"
+            ? detail.record.email || detail.record.userId || detail.record.id
+            : detail.platform === "cursor"
+              ? detail.record.email || detail.record.name || detail.record.authId || detail.record.id
+              : detail.record.email || detail.record.displayName || detail.record.id
     : "";
 
   return (
@@ -87,6 +118,12 @@ export const AccountDetailDialog: React.FC<{
         />
       )}
       {detail?.platform === "workbuddy" && <WorkBuddyDetailBody rec={detail.record} nowMs={nowMs} />}
+      {detail?.platform === "trae" && <TraeDetailBody rec={detail.record} nowMs={nowMs} />}
+      {detail?.platform === "qoder" && (
+        <QoderDetailBody rec={detail.record} nowMs={nowMs} onOpenExternal={onOpenExternal} />
+      )}
+      {detail?.platform === "kiro" && <KiroDetailBody rec={detail.record} nowMs={nowMs} />}
+      {detail?.platform === "cursor" && <CursorDetailBody rec={detail.record} nowMs={nowMs} />}
     </MoteDialogFrame>
   );
 };
@@ -175,7 +212,7 @@ const AntigravityDetailBody: React.FC<{
         </div>
       )}
 
-      {rec.validationUrl && (
+      {rec.validationUrl ? (
         <div className="flex flex-wrap items-center gap-2">
           <MoteButton size="sm" variant="secondary" icon={<ExternalLink size={12} />} onClick={() => onOpenExternal(rec.validationUrl!)}>
             打开 Google 账号验证链接
@@ -190,7 +227,14 @@ const AntigravityDetailBody: React.FC<{
             复制验证链接
           </MoteButton>
         </div>
-      )}
+      ) : detectAntigravityCloudCodeRestriction(rec) ? (
+        <div
+          className="rounded-[9px] px-3 py-2 text-xs leading-5"
+          style={{ backgroundColor: "var(--mote-warning-soft)", color: "var(--mote-warning)" }}
+        >
+          {getAntigravityForbiddenHint(rec)}
+        </div>
+      ) : null}
 
       {credits.length > 0 && (
         <div className="flex flex-wrap gap-2">

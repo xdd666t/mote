@@ -138,6 +138,9 @@ func (r *Runtime) refreshActiveAccountsOnly(ctx context.Context) {
 			}
 		}
 	}
+	if r.refreshActiveNewPlatforms(ctx, "all", active, now, false) > 0 {
+		changed = true
+	}
 	if changed {
 		r.broadcastSnapshot()
 	}
@@ -177,6 +180,7 @@ func (r *Runtime) refreshAllBackground(ctx context.Context) {
 		}
 		targets = append(targets, refreshTarget{PlatformWorkBuddy, a.ID, nonEmptyOr(a.Nickname, a.Email)})
 	}
+	targets = r.appendNewPlatformRefreshTargetsLocked("all", targets, true)
 	r.mu.RUnlock()
 
 	if len(targets) == 0 {
@@ -209,6 +213,8 @@ func (r *Runtime) refreshAllBackground(ctx context.Context) {
 			_ = r.refreshFlight.Do(ctx, PlatformWorkBuddy+":"+tk.id, func() error {
 				return r.refreshWorkBuddyAccount(ctx, tk.id)
 			})
+		default:
+			_, _ = r.refreshNewPlatformTarget(ctx, tk.platform, tk.id)
 		}
 	}
 	if dispatched > 0 {
@@ -264,7 +270,11 @@ func (r *Runtime) RefreshAccount(ctx context.Context, platformID, accountID stri
 			return r.refreshWorkBuddyAccount(ctx, accountID)
 		})
 	default:
-		return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
+		var handled bool
+		err, handled = r.refreshNewPlatformTarget(ctx, plat, accountID)
+		if !handled {
+			return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
+		}
 	}
 	if err == nil {
 		r.evaluateAutoGuard(ctx, plat)
@@ -315,6 +325,7 @@ func (r *Runtime) RefreshAll(ctx context.Context, scope string, force bool) (Hub
 			targets = append(targets, refreshTarget{PlatformWorkBuddy, a.ID, nonEmptyOr(a.Nickname, a.Email)})
 		}
 	}
+	targets = r.appendNewPlatformRefreshTargetsLocked(scope, targets, false)
 	r.mu.RUnlock()
 
 	if len(targets) == 0 {
@@ -352,8 +363,12 @@ func (r *Runtime) BatchRefreshAccounts(ctx context.Context, platformID string, i
 			}
 		}
 	default:
-		r.mu.RUnlock()
-		return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
+		if extra, ok := r.batchNewPlatformTargetsLocked(plat, idSet); ok {
+			targets = extra
+		} else {
+			r.mu.RUnlock()
+			return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
+		}
 	}
 	r.mu.RUnlock()
 	if len(targets) == 0 {
@@ -418,6 +433,8 @@ func (r *Runtime) runRefreshTargetsSync(ctx context.Context, kind, taskID string
 				err = r.refreshFlight.Do(ctx, tk.platform+":"+tk.id, func() error {
 					return r.refreshWorkBuddyAccount(ctx, tk.id)
 				})
+			default:
+				err, _ = r.refreshNewPlatformTarget(ctx, tk.platform, tk.id)
 			}
 			if err != nil {
 				failed.Add(1)
@@ -460,21 +477,7 @@ func (r *Runtime) runRefreshTargetsSync(ctx context.Context, kind, taskID string
 
 // ImportLocal 统一分派一键从本机客户端导入登录态。
 func (r *Runtime) ImportLocal(ctx context.Context, platformID string) (HubSnapshot, error) {
-	var err error
-	switch strings.ToLower(strings.TrimSpace(platformID)) {
-	case PlatformCodex:
-		err = r.importCodexFromLocal(ctx)
-	case PlatformAntigravity:
-		err = r.importAntigravityFromLocal(ctx)
-	case PlatformWorkBuddy:
-		err = r.importWorkBuddyFromLocal(ctx)
-	default:
-		return r.Snapshot(), fmt.Errorf("不支持的平台: %s", platformID)
-	}
-	r.invalidateReconcileCache()
-	snap := r.Snapshot()
-	r.broadcastSnapshotWith(snap)
-	return snap, err
+	return r.ImportLocalWithTarget(ctx, platformID, "")
 }
 
 // ImportTokens 统一分派从粘贴的 Token / JSON 批量导入账号（小批量同步刷新，大批量走后台并发队列）。
@@ -526,6 +529,8 @@ func (r *Runtime) SwitchAccountWithOptions(ctx context.Context, opts SwitchAccou
 		res, err = r.switchAntigravityAccount(ctx, opts, restart)
 	case PlatformWorkBuddy:
 		res, err = r.switchWorkBuddyAccount(ctx, opts, restart)
+	case PlatformTrae, PlatformQoder, PlatformKiro, PlatformCursor:
+		res, err = r.switchNewPlatformWithOptions(ctx, opts, restart)
 	default:
 		return SwitchAccountResult{Snapshot: r.Snapshot()}, fmt.Errorf("不支持的平台: %s", opts.Platform)
 	}

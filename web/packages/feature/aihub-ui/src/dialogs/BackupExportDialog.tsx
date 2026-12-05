@@ -50,28 +50,60 @@ export interface BackupExportDialogProps {
   readonly onCommitImport: (params: CommitImportParams) => Promise<ImportCommitResult>;
 }
 
-const ExportTracks: readonly {
+interface ExportTrackMeta {
   readonly id: ExportMode;
   readonly title: string;
   readonly desc: string;
+  readonly singleDesc: string;
   readonly badge: string;
-  readonly tone: "success" | "neutral";
-}[] = [
+  readonly tone: "accent" | "success" | "neutral";
+}
+
+const ExportTracks: readonly ExportTrackMeta[] = [
+  {
+    id: "cockpit_json",
+    title: "cockpit-tools 兼容 JSON",
+    desc: "兼容 jlcodes99/cockpit-tools 直接导入（单平台导出标准数组，全平台导出 data-transfer 迁移包）。",
+    singleDesc: "兼容 jlcodes99/cockpit-tools 直接导入，仅含该账号登录凭据与基础标识（自动剥离个人分组、标签与备注）。",
+    badge: "互通",
+    tone: "accent",
+  },
+  {
+    id: "mote_json",
+    title: "Mote 最优结构 JSON",
+    desc: "mote.aihub.portable.v1：剔除冗余原始报文，完整保留分组、标签、排序、结构化配额与凭据，Mote 100% 无损导入。",
+    singleDesc: "mote.aihub.portable.v1：剔除冗余报文及个人分组、标签、备注与排序，仅保留凭据与结构化配额，方便分享给朋友无损导入。",
+    badge: "Mote 原生",
+    tone: "accent",
+  },
   {
     id: "encrypted",
-    title: "主密码加密备份（推荐）",
-    desc: "PBKDF2-SHA256 210k + AES-256-GCM 封装三平台全量凭据与分组，可跨设备安全迁移。",
-    badge: "零明文",
+    title: "Mote 加密压缩备份",
+    desc: "内置 Mote 最优结构 + gzip-9 压缩 + PBKDF2-SHA256 / AES-256-GCM 加密，体积小且零明文泄露。",
+    singleDesc: "内置精简 Mote 结构（不含个人分组/标签/备注）+ gzip-9 压缩与 AES-256-GCM 主密码加密，适合安全传给朋友。",
+    badge: "加密推荐",
     tone: "success",
   },
   {
     id: "sanitized",
-    title: "零凭据脱敏清单 JSON",
-    desc: "仅导出邮箱/套餐/配额统计，不含任何 Token 或 API Key，适合排障或对账分享。",
+    title: "零凭据脱敏清单",
+    desc: "仅导出邮箱、套餐与配额统计，不含任何 Token 或 API Key，适合排障或对账分享。",
+    singleDesc: "仅导出邮箱、套餐与配额统计（不含凭据、分组、标签与备注），适合对账或状态核对。",
     badge: "无凭据",
     tone: "neutral",
   },
 ];
+
+const PlatformDisplayLabel: Readonly<Record<AIPlatformScope, string>> = {
+  all: "全部七平台",
+  codex: "Codex",
+  antigravity: "Antigravity",
+  workbuddy: "WorkBuddy",
+  trae: "Trae",
+  qoder: "Qoder",
+  kiro: "Kiro",
+  cursor: "Cursor",
+};
 
 function normalizeBackupFormat(fmt: string | undefined): "vault" | "encrypted" {
   return fmt === "encrypted" ? "encrypted" : "vault";
@@ -140,6 +172,8 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
   }, [open, options, autoBackupSettings]);
 
   const scopedIds = options.accountIds && options.accountIds.length > 0 ? options.accountIds : undefined;
+  const isSingleAccount = Boolean(options.singleAccountLabel && scopedIds?.length === 1);
+  const isPlaintextSecretMode = mode === "cockpit_json" || mode === "mote_json";
 
   const validateExport = (): string | null => {
     if (mode === "encrypted") {
@@ -162,9 +196,13 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
       if (toFile) {
         const stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 19);
         const defName =
-          mode === "encrypted"
-            ? `mote_aihub_encrypted_${stamp}.json`
-            : `mote_aihub_sanitized_${stamp}.json`;
+          mode === "cockpit_json"
+            ? `cockpit_${platform}_${stamp}.json`
+            : mode === "mote_json"
+              ? `mote_aihub_${platform}_${stamp}.json`
+              : mode === "encrypted"
+                ? `mote_aihub_encrypted_${stamp}.json`
+                : `mote_aihub_sanitized_${stamp}.json`;
         const picked = await onPickSavePath("选择导出保存位置", defName, ["json"]);
         if (!picked) {
           setBusy(false);
@@ -178,6 +216,7 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
         accountIds: scopedIds,
         passphrase: mode === "encrypted" ? passphrase : undefined,
         savePath,
+        stripPersonalMeta: isSingleAccount,
       });
     } catch (e) {
       setErrorText(e instanceof Error ? e.message : "导出失败");
@@ -223,21 +262,27 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
     <MoteDialogFrame
       open={open}
       onClose={onClose}
-      title="备份管理与加密安全导出"
-      subtitle="全链路零明文落盘：支持主密码加密导出、零凭据脱敏清单与本机密钥库加密托管备份"
-      size="md"
-      fixedHeight="572px"
+      title={isSingleAccount ? "导出账号" : "备份管理与账号导出"}
+      subtitle={
+        isSingleAccount
+          ? "单账号分享导出：已自动剥离个人分组、标签、备注与排序，方便直接分享给朋友使用"
+          : "支持 cockpit-tools 互通导出、Mote 最优结构、gzip 加密导出与本机密钥库托管备份"
+      }
+      size="lg"
+      fixedHeight={isSingleAccount ? undefined : "590px"}
     >
       <div className="flex flex-col gap-3.5">
-        <MoteSegmentedTabs
-          variant="subtle"
-          value={tab}
-          onChange={setTab}
-          items={[
-            { id: "export", label: "加密安全导出", icon: <ShieldCheck size={13} />, testId: "backup-tab-export" },
-            { id: "backups", label: `加密托管备份 (${backups.length})`, icon: <Archive size={13} />, testId: "backup-tab-list" },
-          ]}
-        />
+        {!isSingleAccount && (
+          <MoteSegmentedTabs
+            variant="subtle"
+            value={tab}
+            onChange={setTab}
+            items={[
+              { id: "export", label: "账号导出", icon: <ShieldCheck size={13} />, testId: "backup-tab-export" },
+              { id: "backups", label: `加密托管备份 (${backups.length})`, icon: <Archive size={13} />, testId: "backup-tab-list" },
+            ]}
+          />
+        )}
 
         {errorText && (
           <div
@@ -249,11 +294,15 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
           </div>
         )}
 
-        {tab === "export" && (
+        {(isSingleAccount || tab === "export") && (
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-medium" style={{ color: "var(--mote-text-secondary)" }}>导出范围</span>
-              {scopedIds ? (
+              {isSingleAccount ? (
+                <MoteBadge tone="accent">
+                  {options.singleAccountLabel} · {PlatformDisplayLabel[platform]}
+                </MoteBadge>
+              ) : scopedIds ? (
                 <MoteBadge tone="accent">已锁定勾选的 {scopedIds.length} 个账号</MoteBadge>
               ) : (
                 <select
@@ -266,10 +315,14 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
                     border: "1px solid var(--mote-border)",
                   }}
                 >
-                  <option value="all">全部三平台（Codex + Antigravity + WorkBuddy）</option>
+                  <option value="all">全部平台（7 大 AI 平台）</option>
                   <option value="codex">仅 Codex</option>
                   <option value="antigravity">仅 Antigravity</option>
                   <option value="workbuddy">仅 WorkBuddy</option>
+                  <option value="trae">仅 Trae</option>
+                  <option value="qoder">仅 Qoder</option>
+                  <option value="kiro">仅 Kiro</option>
+                  <option value="cursor">仅 Cursor</option>
                 </select>
               )}
             </div>
@@ -299,12 +352,28 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
                       <MoteBadge tone={tr.tone}>{tr.badge}</MoteBadge>
                     </div>
                     <p className="text-[11px] leading-4" style={{ color: "var(--mote-text-secondary)" }}>
-                      {tr.desc}
+                      {isSingleAccount ? tr.singleDesc : tr.desc}
                     </p>
                   </button>
                 );
               })}
             </div>
+
+            {isPlaintextSecretMode && (
+              <div
+                className="flex items-center gap-2 rounded-[10px] px-3 py-2 text-[11px]"
+                style={{
+                  backgroundColor: "var(--mote-warning-soft)",
+                  color: "var(--mote-warning)",
+                  border: "1px solid var(--mote-warning)",
+                }}
+              >
+                <AlertTriangle size={13} className="shrink-0" />
+                <span>
+                  此格式包含明文登录凭据（Token / Key），仅用于受信任设备或 cockpit-tools 导入，请妥善保管、切勿公开分享。
+                </span>
+              </div>
+            )}
 
             {mode === "encrypted" && (
               <div className="grid grid-cols-2 gap-2.5 rounded-[11px] p-3" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>
@@ -345,7 +414,7 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
           </div>
         )}
 
-        {tab === "backups" && (
+        {!isSingleAccount && tab === "backups" && (
           <div className="flex flex-col gap-3">
             {/* 自动备份策略 */}
             <div className="flex flex-col gap-2.5 rounded-[11px] p-3" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>

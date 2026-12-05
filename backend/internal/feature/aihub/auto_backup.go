@@ -83,11 +83,12 @@ func (r *Runtime) CreateManagedBackup(ctx context.Context, trigger, format, pass
 			return AutoBackupEntry{}, errors.New("本机加密密钥库未就绪，拒绝写入明文备份")
 		}
 		codexItems, agItems, wbItems, groups := r.collectCockpitExportData("all", nil)
-		totalCnt := len(codexItems) + len(agItems) + len(wbItems)
+		traeItems, qoderItems, kiroItems, cursorItems := r.collectNewPlatformCockpitItems("all", nil)
+		totalCnt := len(codexItems) + len(agItems) + len(wbItems) + len(traeItems) + len(qoderItems) + len(kiroItems) + len(cursorItems)
 		if totalCnt == 0 {
 			return AutoBackupEntry{}, errors.New("当前没有可备份的账号")
 		}
-		bundle := r.buildCockpitDataTransferBundle(codexItems, agItems, wbItems, groups)
+		bundle := r.buildCockpitDataTransferBundleAll(codexItems, agItems, wbItems, traeItems, qoderItems, kiroItems, cursorItems, groups)
 		plain, err := json.Marshal(bundle)
 		if err != nil {
 			return AutoBackupEntry{}, err
@@ -105,6 +106,18 @@ func (r *Runtime) CreateManagedBackup(ctx context.Context, trigger, format, pass
 		}
 		if len(wbItems) > 0 {
 			plats[PlatformWorkBuddy] = len(wbItems)
+		}
+		if len(traeItems) > 0 {
+			plats[PlatformTrae] = len(traeItems)
+		}
+		if len(qoderItems) > 0 {
+			plats[PlatformQoder] = len(qoderItems)
+		}
+		if len(kiroItems) > 0 {
+			plats[PlatformKiro] = len(kiroItems)
+		}
+		if len(cursorItems) > 0 {
+			plats[PlatformCursor] = len(cursorItems)
 		}
 		env := vaultAIHubEnvelope{
 			Format:       moteVaultBackupFmt,
@@ -447,4 +460,10 @@ func (r *Runtime) buildCockpitDataTransferBundle(codexItems, agItems, wbItems []
 			"platform_account_groups": map[string]any{"workbuddy": wbGroups},
 		},
 	}
+}
+
+func (r *Runtime) buildCockpitDataTransferBundleAll(codexItems, agItems, wbItems, traeItems, qoderItems, kiroItems, cursorItems []any, groups []AccountGroup) map[string]any {
+	base := r.buildCockpitDataTransferBundle(codexItems, agItems, wbItems, groups)
+	base["accounts"] = r.buildCockpitAccountTransferBundleAll(codexItems, agItems, wbItems, traeItems, qoderItems, kiroItems, cursorItems)
+	return base
 }

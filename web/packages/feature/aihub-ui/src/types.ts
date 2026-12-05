@@ -1,6 +1,18 @@
-// AI 额度看板与三平台切号中心 (Codex / Antigravity / WorkBuddy) 私有领域契约与快照模型。
+// AI 额度看板与七平台切号中心 (Codex / Antigravity / WorkBuddy / Trae / Qoder / Kiro / Cursor) 私有领域契约与快照模型。
+import {
+  DefaultPercentAutoSwitchConfig,
+  type CursorAccountRecord,
+  type KiroAccountRecord,
+  type PercentAutoSwitchConfig,
+  type QoderAccountRecord,
+  type QoderAutoCheckinSettings,
+  type TraeAccountRecord,
+  type TraeAutoCheckinSettings,
+} from "./typesPlatforms";
 
-export type AIPlatformId = "codex" | "antigravity" | "workbuddy";
+export * from "./typesPlatforms";
+
+export type AIPlatformId = "codex" | "antigravity" | "workbuddy" | "trae" | "qoder" | "kiro" | "cursor";
 export type AIPlatformScope = "all" | AIPlatformId;
 
 export interface WorkBuddyAutoCheckinSettings {
@@ -54,6 +66,10 @@ export interface AutoGuardSettings {
   readonly codex: CodexAutoSwitchConfig;
   readonly antigravity: AntigravityAutoSwitchConfig;
   readonly workbuddy: WorkBuddyAlertConfig;
+  readonly trae?: PercentAutoSwitchConfig;
+  readonly qoder?: PercentAutoSwitchConfig;
+  readonly kiro?: PercentAutoSwitchConfig;
+  readonly cursor?: PercentAutoSwitchConfig;
 }
 
 export const DefaultAutoGuardSettings: AutoGuardSettings = {
@@ -82,6 +98,10 @@ export const DefaultAutoGuardSettings: AutoGuardSettings = {
     minCreditsThreshold: 20,
     expiring24hAlert: false,
   },
+  trae: { ...DefaultPercentAutoSwitchConfig },
+  qoder: { ...DefaultPercentAutoSwitchConfig },
+  kiro: { ...DefaultPercentAutoSwitchConfig },
+  cursor: { ...DefaultPercentAutoSwitchConfig },
 };
 
 export interface ManagedInstance {
@@ -151,10 +171,30 @@ export interface AIHubSettings {
   readonly antigravitySyncCli: boolean;
   readonly antigravityStrictCliMode?: boolean;
   readonly workbuddyAutoCheckin: WorkBuddyAutoCheckinSettings;
+  readonly traeAutoCheckin?: TraeAutoCheckinSettings;
+  readonly qoderAutoCheckin?: QoderAutoCheckinSettings;
   readonly autoBackup: AutoBackupSettings;
   readonly autoGuard?: AutoGuardSettings;
   readonly wakeupRiskAccepted?: boolean;
 }
+
+export const DefaultAIHubSettings: AIHubSettings = {
+  activeRefreshMinutes: 0,
+  autoRefreshMinutes: 30,
+  restartOnSwitch: true,
+  privacyMode: false,
+  codexSyncWsl: false,
+  codexRestartAppOnSwitch: false,
+  antigravitySyncIde: true,
+  antigravitySyncCli: true,
+  antigravityStrictCliMode: false,
+  workbuddyAutoCheckin: { enabled: false, startTime: "08:30", endTime: "10:30" },
+  traeAutoCheckin: { enabled: false, startTime: "08:30", endTime: "10:30" },
+  qoderAutoCheckin: { enabled: false, startTime: "08:30", endTime: "10:30" },
+  autoBackup: { enabled: false, intervalHours: 24, retentionDays: 15, maxCount: 20, format: "vault" },
+  autoGuard: DefaultAutoGuardSettings,
+  wakeupRiskAccepted: false,
+};
 
 export interface ClientTargetStatus {
   readonly id: string;
@@ -213,6 +253,8 @@ export interface OAuthSessionView {
   readonly reauthAccountId?: string;
   readonly status: "pending" | "completed" | "failed" | "cancelled";
   readonly error?: string;
+  readonly warning?: string;
+  readonly validationUrl?: string;
   readonly expiresAt: number;
 }
 
@@ -428,6 +470,10 @@ export interface QuotaSummary {
   readonly codexCount: number;
   readonly antigravityCount: number;
   readonly workBuddyCount: number;
+  readonly traeCount?: number;
+  readonly qoderCount?: number;
+  readonly kiroCount?: number;
+  readonly cursorCount?: number;
   readonly healthyAccounts: number;
   readonly lowQuotaAccounts: number;
   readonly needsReauthAccounts: number;
@@ -435,6 +481,8 @@ export interface QuotaSummary {
   readonly workBuddyTotalLeft: number;
   readonly workBuddyExpiring: number;
   readonly workBuddyCheckedIn: number;
+  readonly traeCheckedIn?: number;
+  readonly qoderCheckedIn?: number;
   readonly detectedClients: number;
 }
 
@@ -575,6 +623,8 @@ export interface WorkBuddyCheckinLogRecord {
   readonly details: readonly WorkBuddyCheckinAccountLog[];
 }
 
+export type PlatformCheckinLogRecord = WorkBuddyCheckinLogRecord;
+
 export interface AIHubSnapshot {
   readonly summary: QuotaSummary;
   readonly settings: AIHubSettings;
@@ -585,6 +635,10 @@ export interface AIHubSnapshot {
   readonly codexAccounts: readonly CodexAccountRecord[];
   readonly antigravityAccounts: readonly AntigravityAccountRecord[];
   readonly workBuddyAccounts: readonly WorkBuddyAccountRecord[];
+  readonly traeAccounts?: readonly TraeAccountRecord[];
+  readonly qoderAccounts?: readonly QoderAccountRecord[];
+  readonly kiroAccounts?: readonly KiroAccountRecord[];
+  readonly cursorAccounts?: readonly CursorAccountRecord[];
   readonly instances?: readonly ManagedInstance[];
   readonly wakeupTasks?: readonly WakeupTask[];
   readonly oauthSession?: OAuthSessionView;

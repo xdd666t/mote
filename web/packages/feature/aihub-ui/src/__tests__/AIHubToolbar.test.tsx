@@ -173,10 +173,10 @@ describe("AIHubToolbar", () => {
     // 打开末尾管理浮层，验证数量增减、外露开关、直接切换隐藏平台与全部显示
     fireEvent.click(within(toolbar).getByTestId("ai-platform-overflow-trigger"));
     const panel = screen.getByTestId("ai-platform-overflow-panel");
-    expect(within(panel).getByTestId("ai-platform-count-label").textContent).toBe("2/3");
+    expect(within(panel).getByTestId("ai-platform-count-label").textContent).toBe("6/7");
 
     fireEvent.click(within(panel).getByTestId("ai-platform-count-dec"));
-    expect(onSetVisiblePlatformCount).toHaveBeenCalledWith(1);
+    expect(onSetVisiblePlatformCount).toHaveBeenCalledWith(5);
 
     fireEvent.click(within(panel).getByTestId("ai-platform-pin-codex"));
     expect(onTogglePlatformHidden).toHaveBeenCalledWith("codex");

@@ -103,6 +103,36 @@ func (r *Runtime) StartInstance(ctx context.Context, instanceID string) (HubSnap
 		args := append([]string{"--user-data-dir=" + inst.ProfileDir}, extraArgs...)
 		pid, launchErr = r.launcher().LaunchDetachedWithEnv(exe, args, nil, inst.WorkDir)
 
+	case PlatformTrae, PlatformQoder, PlatformKiro, PlatformCursor:
+		if inst.BindAccountID != "" {
+			noRestart := false
+			_, _ = r.SwitchAccountWithOptions(ctx, SwitchAccountOptions{
+				Platform:      inst.Platform,
+				AccountID:     inst.BindAccountID,
+				RestartClient: &noRestart,
+				Trigger:       "manual",
+			})
+		}
+		exeKey := inst.Platform
+		if inst.Platform == PlatformTrae && inst.BindAccountID != "" {
+			if acc, ok := r.findTraeAccount(inst.BindAccountID); ok {
+				exeKey = normalizeTraeVariant(acc.Variant)
+			}
+		} else if inst.Platform == PlatformQoder && inst.BindAccountID != "" {
+			if acc, ok := r.findQoderAccount(inst.BindAccountID); ok {
+				exeKey = normalizeQoderChannel(acc.Channel)
+			}
+		}
+		exe := r.resolveClientExecutable(exeKey, customPaths)
+		if exe == "" {
+			exe = r.resolveClientExecutable(inst.Platform, customPaths)
+		}
+		if exe == "" {
+			return r.Snapshot(), ManagedInstance{}, fmt.Errorf("未定位到 %s 可执行文件，请在设置中指定路径", inst.Platform)
+		}
+		args := append([]string{"--user-data-dir=" + inst.ProfileDir}, extraArgs...)
+		pid, launchErr = r.launcher().LaunchDetachedWithEnv(exe, args, nil, inst.WorkDir)
+
 	default:
 		return r.Snapshot(), ManagedInstance{}, fmt.Errorf("不支持的多开平台: %s", inst.Platform)
 	}

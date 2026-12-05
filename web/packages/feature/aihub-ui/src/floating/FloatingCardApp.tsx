@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Blend,
-  Clock,
   ExternalLink,
   Loader2,
   Pin,
@@ -14,23 +13,29 @@ import {
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
 import type { AIPlatformId } from "../types";
-import { MoteBadge, MoteButton, MoteProgressBar } from "@mote/core-design-system";
+import { MoteButton } from "@mote/core-design-system";
 import {
   pickRecommendedAntigravity,
   pickRecommendedCodex,
+  pickRecommendedCursor,
+  pickRecommendedKiro,
+  pickRecommendedQoder,
+  pickRecommendedTrae,
   pickRecommendedWorkBuddy,
 } from "../accountRecommendations";
 import { AIHubViewModel } from "../AIHubViewModel";
-import {
-  PlatformLogoIcon,
-  PlatformMetaMap,
-  formatCredits,
-  maskIdentity,
-  planBadgeTone,
-  quotaTone,
-} from "../platformMeta";
-import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "../quotaEffective";
+import { PlatformLogoIcon, PlatformMetaMap, maskIdentity } from "../platformMeta";
 import { useForegroundActiveRefresh } from "../useForegroundActiveRefresh";
+import {
+  EmptyFloatingBody,
+  FloatingAGBody,
+  FloatingCodexBody,
+  FloatingCursorBody,
+  FloatingKiroBody,
+  FloatingQoderBody,
+  FloatingTraeBody,
+  FloatingWBBody,
+} from "./FloatingCardBody";
 
 const DragRegionStyle = { WebkitAppRegion: "drag" } as React.CSSProperties;
 const NoDragStyle = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
@@ -39,6 +44,10 @@ const FloatingTabs: readonly { readonly id: AIPlatformId; readonly short: string
   { id: "codex", short: "Codex" },
   { id: "antigravity", short: "AG" },
   { id: "workbuddy", short: "WB" },
+  { id: "trae", short: "Trae" },
+  { id: "qoder", short: "Qoder" },
+  { id: "kiro", short: "Kiro" },
+  { id: "cursor", short: "Cursor" },
 ];
 
 const FloatingOpacityMinPct = 50;
@@ -87,29 +96,33 @@ export const FloatingCardApp: React.FC = () => {
   const activeCodex = snap?.codexAccounts.find((a) => a.id === activeIds.codex);
   const activeAG = snap?.antigravityAccounts.find((a) => a.id === activeIds.antigravity);
   const activeWB = snap?.workBuddyAccounts.find((a) => a.id === activeIds.workbuddy);
+  const activeTrae = (snap?.traeAccounts ?? []).find((a) => a.id === activeIds.trae);
+  const activeQoder = (snap?.qoderAccounts ?? []).find((a) => a.id === activeIds.qoder);
+  const activeKiro = (snap?.kiroAccounts ?? []).find((a) => a.id === activeIds.kiro);
+  const activeCursor = (snap?.cursorAccounts ?? []).find((a) => a.id === activeIds.cursor);
 
   const recCodex = snap ? pickRecommendedCodex(snap.codexAccounts, activeCodex?.id, nowMs) : null;
   const recAG = snap ? pickRecommendedAntigravity(snap.antigravityAccounts, activeAG?.id, nowMs) : null;
   const recWB = snap ? pickRecommendedWorkBuddy(snap.workBuddyAccounts, activeWB?.id) : null;
+  const recTrae = snap ? pickRecommendedTrae(snap.traeAccounts ?? [], activeTrae?.id) : null;
+  const recQoder = snap ? pickRecommendedQoder(snap.qoderAccounts ?? [], activeQoder?.id) : null;
+  const recKiro = snap ? pickRecommendedKiro(snap.kiroAccounts ?? [], activeKiro?.id) : null;
+  const recCursor = snap ? pickRecommendedCursor(snap.cursorAccounts ?? [], activeCursor?.id) : null;
 
   const recInfo =
     platform === "codex"
-      ? recCodex && {
-          id: recCodex.account.id,
-          label: maskIdentity(recCodex.account.displayName || recCodex.account.email, privacy),
-          reason: recCodex.reason,
-        }
+      ? recCodex && { id: recCodex.account.id, label: maskIdentity(recCodex.account.displayName || recCodex.account.email, privacy), reason: recCodex.reason }
       : platform === "antigravity"
-        ? recAG && {
-            id: recAG.account.id,
-            label: maskIdentity(recAG.account.email || recAG.account.displayName, privacy),
-            reason: recAG.reason,
-          }
-        : recWB && {
-            id: recWB.account.id,
-            label: maskIdentity(recWB.account.nickname || recWB.account.email || recWB.account.uid, privacy),
-            reason: recWB.reason,
-          };
+        ? recAG && { id: recAG.account.id, label: maskIdentity(recAG.account.email || recAG.account.displayName, privacy), reason: recAG.reason }
+        : platform === "workbuddy"
+          ? recWB && { id: recWB.account.id, label: maskIdentity(recWB.account.nickname || recWB.account.email || recWB.account.uid, privacy), reason: recWB.reason }
+          : platform === "trae"
+            ? recTrae && { id: recTrae.account.id, label: maskIdentity(recTrae.account.nickname || recTrae.account.email || recTrae.account.userId, privacy), reason: recTrae.reason }
+            : platform === "qoder"
+              ? recQoder && { id: recQoder.account.id, label: maskIdentity(recQoder.account.displayName || recQoder.account.email || recQoder.account.userId, privacy), reason: recQoder.reason }
+              : platform === "kiro"
+                ? recKiro && { id: recKiro.account.id, label: maskIdentity(recKiro.account.email || recKiro.account.userId, privacy), reason: recKiro.reason }
+                : recCursor && { id: recCursor.account.id, label: maskIdentity(recCursor.account.email || recCursor.account.name || recCursor.account.authId, privacy), reason: recCursor.reason };
 
   const switchingRec = recInfo ? state.busySwitchKey === `${platform}:${recInfo.id}` : false;
 
@@ -268,7 +281,7 @@ export const FloatingCardApp: React.FC = () => {
         }}
         className="flex h-9 shrink-0 items-center justify-between gap-1.5 px-2.5"
       >
-        <div className="flex items-center gap-1" style={NoDragStyle}>
+        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto" style={NoDragStyle}>
           {FloatingTabs.map((t) => {
             const active = platform === t.id;
             const tMeta = PlatformMetaMap[t.id];
@@ -278,7 +291,7 @@ export const FloatingCardApp: React.FC = () => {
                 type="button"
                 data-testid={`floating-tab-${t.id}`}
                 onClick={() => setPlatform(t.id)}
-                className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] font-semibold cursor-pointer transition-colors"
+                className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-1.5 text-[10px] font-semibold cursor-pointer transition-colors"
                 style={{
                   backgroundColor: active ? tMeta.softBg : "transparent",
                   color: active ? tMeta.accent : "var(--mote-text-secondary)",
@@ -418,6 +431,34 @@ export const FloatingCardApp: React.FC = () => {
                   <EmptyFloatingBody label={`尚未匹配本机 ${meta.label} 账号`} />
                 )
               )}
+              {platform === "trae" && (
+                activeTrae ? (
+                  <FloatingTraeBody account={activeTrae} privacy={privacy} nowMs={nowMs} />
+                ) : (
+                  <EmptyFloatingBody label={`尚未匹配本机 ${meta.label} 账号`} />
+                )
+              )}
+              {platform === "qoder" && (
+                activeQoder ? (
+                  <FloatingQoderBody account={activeQoder} privacy={privacy} nowMs={nowMs} />
+                ) : (
+                  <EmptyFloatingBody label={`尚未匹配本机 ${meta.label} 账号`} />
+                )
+              )}
+              {platform === "kiro" && (
+                activeKiro ? (
+                  <FloatingKiroBody account={activeKiro} privacy={privacy} nowMs={nowMs} />
+                ) : (
+                  <EmptyFloatingBody label={`尚未匹配本机 ${meta.label} 账号`} />
+                )
+              )}
+              {platform === "cursor" && (
+                activeCursor ? (
+                  <FloatingCursorBody account={activeCursor} privacy={privacy} nowMs={nowMs} />
+                ) : (
+                  <EmptyFloatingBody label={`尚未匹配本机 ${meta.label} 账号`} />
+                )
+              )}
             </div>
 
             {recInfo ? (
@@ -488,118 +529,3 @@ const TinyWinBtn: React.FC<{
     {children}
   </button>
 );
-
-const EmptyFloatingBody: React.FC<{ readonly label: string }> = ({ label }) => (
-  <div className="py-3 text-center text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-    {label}
-  </div>
-);
-
-const FloatingCodexBody: React.FC<{
-  readonly account: NonNullable<ReturnType<NonNullable<AIHubViewModel["state"]["snapshot"]>["codexAccounts"]["find"]>>;
-  readonly privacy: boolean;
-  readonly nowMs: number;
-}> = ({ account, privacy, nowMs }) => {
-  const eff = getEffectiveCodexQuota(account.quota, nowMs);
-  const plan = (account.planType || (account.authMode === "apikey" ? "API KEY" : "CHATGPT")).toUpperCase();
-  return (
-    <>
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-semibold">{maskIdentity(account.displayName || account.email, privacy)}</span>
-        <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
-      </div>
-      {eff ? (
-        <div className="grid grid-cols-2 gap-1.5">
-          {eff.hourly && <FloatingMeter label="5h" pct={eff.hourly.percentage} hint={eff.hourly.resetLabel} />}
-          {eff.weekly && <FloatingMeter label="7d" pct={eff.weekly.percentage} hint={eff.weekly.resetLabel} />}
-        </div>
-      ) : (
-        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-          {account.authMode === "apikey" ? `API Key ${account.apiKeyMasked || ""}` : "待刷新配额"}
-        </div>
-      )}
-    </>
-  );
-};
-
-const FloatingAGBody: React.FC<{
-  readonly account: NonNullable<ReturnType<NonNullable<AIHubViewModel["state"]["snapshot"]>["antigravityAccounts"]["find"]>>;
-  readonly privacy: boolean;
-  readonly nowMs: number;
-}> = ({ account, privacy, nowMs }) => {
-  const eff = getEffectiveAntigravityQuota(account.quota?.buckets, nowMs);
-  const tier = (account.quota?.subscriptionTier || "FREE").toUpperCase();
-  return (
-    <>
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-semibold">{maskIdentity(account.email || account.displayName, privacy)}</span>
-        <MoteBadge tone={planBadgeTone(tier)}>{tier}</MoteBadge>
-      </div>
-      {eff.buckets.length > 0 ? (
-        <div className="grid grid-cols-2 gap-1.5">
-          {eff.buckets.slice(0, 4).map(({ bucket, effective }) => (
-            <FloatingMeter key={bucket.key} label={bucket.label} pct={effective.percentage} hint={effective.resetLabel} />
-          ))}
-        </div>
-      ) : (
-        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>待刷新模型配额</div>
-      )}
-    </>
-  );
-};
-
-const FloatingWBBody: React.FC<{
-  readonly account: NonNullable<ReturnType<NonNullable<AIHubViewModel["state"]["snapshot"]>["workBuddyAccounts"]["find"]>>;
-  readonly privacy: boolean;
-}> = ({ account, privacy }) => {
-  const q = account.quota;
-  return (
-    <>
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-semibold">
-          {maskIdentity(account.nickname || account.email || account.uid, privacy)}
-        </span>
-        <MoteBadge tone={planBadgeTone(q?.planBadge)}>{q?.planLabel || "待刷新"}</MoteBadge>
-      </div>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="font-mono text-[16px] font-bold tabular-nums">
-          {q?.unlimited ? "无限制" : q?.hasTotalLeft ? `${formatCredits(q.totalLeft)} 积分` : "--"}
-        </span>
-        {q && q.expiring24h > 0 && <MoteBadge tone="warning">24h到期 {formatCredits(q.expiring24h)}</MoteBadge>}
-      </div>
-    </>
-  );
-};
-
-const FloatingMeter: React.FC<{
-  readonly label: string;
-  readonly pct: number;
-  readonly hint: string;
-}> = ({ label, pct, hint }) => {
-  const tone = quotaTone(pct);
-  return (
-    <div className="flex flex-col gap-1 rounded-[7px] px-2 py-1" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-      <div className="flex items-center justify-between gap-1 text-[10px]">
-        <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>{label}</span>
-        <span
-          className="font-mono font-bold tabular-nums"
-          style={{
-            color:
-              tone === "danger"
-                ? "var(--mote-danger)"
-                : tone === "warning"
-                  ? "var(--mote-warning)"
-                  : "var(--mote-text-primary)",
-          }}
-        >
-          {pct}%
-        </span>
-      </div>
-      <MoteProgressBar percent={pct} tone={tone} height={3} />
-      <div className="flex items-center gap-0.5 truncate font-mono text-[9px]" style={{ color: "var(--mote-text-tertiary)" }}>
-        <Clock size={8} className="shrink-0 opacity-75" />
-        <span className="truncate">{hint}</span>
-      </div>
-    </div>
-  );
-};

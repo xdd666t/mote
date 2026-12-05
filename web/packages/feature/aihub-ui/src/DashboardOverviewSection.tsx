@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowRight,
   CalendarCheck2,
-  Clock,
   FolderInput,
   Loader2,
   Play,
@@ -12,35 +11,50 @@ import {
   RotateCw,
   Sparkles,
 } from "lucide-react";
-import type {
-  AIHubSnapshot,
-  AIPlatformId,
-  AntigravityAccountRecord,
-  CodexAccountRecord,
-  PlatformClientStatus,
-  WorkBuddyAccountRecord,
+import {
+  isQoderCNChannel,
+  isTraeCNVariant,
+  type AIHubSnapshot,
+  type AIPlatformId,
+  type PlatformClientStatus,
 } from "./types";
-import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
+import { MoteBadge, MoteButton, MoteIconButton } from "@mote/core-design-system";
 import {
   filterAndSortAntigravity,
   filterAndSortCodex,
+  filterAndSortCursor,
+  filterAndSortKiro,
+  filterAndSortQoder,
+  filterAndSortTrae,
   filterAndSortWorkBuddy,
 } from "./accountFilters";
 import {
   pickRecommendedAntigravity,
   pickRecommendedCodex,
+  pickRecommendedCursor,
+  pickRecommendedKiro,
+  pickRecommendedQoder,
+  pickRecommendedTrae,
   pickRecommendedWorkBuddy,
 } from "./accountRecommendations";
+import type { CheckinPlatformId } from "./AIHubCheckinActions";
 import type { AIHubTabFilterState } from "./AIHubState";
+import {
+  ActiveAntigravitySummary,
+  ActiveCodexSummary,
+  ActiveCursorSummary,
+  ActiveKiroSummary,
+  ActiveQoderSummary,
+  ActiveTraeSummary,
+  ActiveWorkBuddySummary,
+} from "./DashboardOverviewActiveBodies";
 import {
   PlatformLogoIcon,
   PlatformMetaMap,
   formatCredits,
   maskIdentity,
   planBadgeTone,
-  quotaTone,
 } from "./platformMeta";
-import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
 
 export interface DashboardOverviewSectionProps {
   readonly snapshot: AIHubSnapshot;
@@ -50,7 +64,7 @@ export interface DashboardOverviewSectionProps {
   readonly busySwitchKey: string | null;
   readonly importingPlatform: AIPlatformId | null;
   readonly batchBusy: boolean;
-  readonly tabFilters?: Readonly<Record<AIPlatformId, AIHubTabFilterState>>;
+  readonly tabFilters?: Partial<Readonly<Record<AIPlatformId, AIHubTabFilterState>>>;
   readonly onSelectPlatform: (platform: AIPlatformId) => void;
   readonly onSwitchAccount: (platform: AIPlatformId, accountId: string) => void;
   readonly onRefreshPlatform: (platform: AIPlatformId) => void;
@@ -58,6 +72,7 @@ export interface DashboardOverviewSectionProps {
   readonly onImportLocal: (platform: AIPlatformId) => void;
   readonly onOpenImport: (platform: AIPlatformId) => void;
   readonly onCheckinAllWorkBuddy: () => void;
+  readonly onCheckinAllPlatform?: (platform: CheckinPlatformId) => void;
 }
 
 function clientStatusBadge(client: PlatformClientStatus | undefined): {
@@ -110,13 +125,23 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
   onImportLocal,
   onOpenImport,
   onCheckinAllWorkBuddy,
+  onCheckinAllPlatform,
 }) => {
   const activeIds = snapshot.activeAccountIds ?? {};
   const clientsByPlatform = new Map(snapshot.clients.map((c) => [c.platform, c]));
 
+  const traeAccounts = snapshot.traeAccounts ?? [];
+  const qoderAccounts = snapshot.qoderAccounts ?? [];
+  const kiroAccounts = snapshot.kiroAccounts ?? [];
+  const cursorAccounts = snapshot.cursorAccounts ?? [];
+
   const activeCodex = snapshot.codexAccounts.find((a) => a.id === activeIds.codex);
   const activeAG = snapshot.antigravityAccounts.find((a) => a.id === activeIds.antigravity);
   const activeWB = snapshot.workBuddyAccounts.find((a) => a.id === activeIds.workbuddy);
+  const activeTrae = traeAccounts.find((a) => a.id === activeIds.trae);
+  const activeQoder = qoderAccounts.find((a) => a.id === activeIds.qoder);
+  const activeKiro = kiroAccounts.find((a) => a.id === activeIds.kiro);
+  const activeCursor = cursorAccounts.find((a) => a.id === activeIds.cursor);
 
   const hasTabFilter = (f: AIHubTabFilterState | undefined): boolean =>
     Boolean(
@@ -131,54 +156,41 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
   const codexFilter = tabFilters?.codex;
   const agFilter = tabFilters?.antigravity;
   const wbFilter = tabFilters?.workbuddy;
+  const traeFilter = tabFilters?.trae;
+  const qoderFilter = tabFilters?.qoder;
+  const kiroFilter = tabFilters?.kiro;
+  const cursorFilter = tabFilters?.cursor;
 
-  const codexRecPool =
-    codexFilter && hasTabFilter(codexFilter)
-      ? filterAndSortCodex(snapshot.codexAccounts, {
-          keyword: codexFilter.searchQuery,
-          groupFilters: codexFilter.groupFilters,
-          tierFilters: codexFilter.tierFilters,
-          healthFilters: codexFilter.healthFilters,
-          tagFilters: codexFilter.tagFilters,
-          sortBy: codexFilter.sortBy,
-          activeAccountId: activeCodex?.id,
-          nowMs,
-        })
-      : snapshot.codexAccounts;
+  const toCriteria = (f: AIHubTabFilterState, activeId?: string) => ({
+    keyword: f.searchQuery,
+    groupFilters: f.groupFilters,
+    tierFilters: f.tierFilters,
+    healthFilters: f.healthFilters,
+    tagFilters: f.tagFilters,
+    sortBy: f.sortBy,
+    activeAccountId: activeId,
+    nowMs,
+  });
 
-  const agRecPool =
-    agFilter && hasTabFilter(agFilter)
-      ? filterAndSortAntigravity(snapshot.antigravityAccounts, {
-          keyword: agFilter.searchQuery,
-          groupFilters: agFilter.groupFilters,
-          tierFilters: agFilter.tierFilters,
-          healthFilters: agFilter.healthFilters,
-          tagFilters: agFilter.tagFilters,
-          sortBy: agFilter.sortBy,
-          activeAccountId: activeAG?.id,
-          nowMs,
-        })
-      : snapshot.antigravityAccounts;
-
-  const wbRecPool =
-    wbFilter && hasTabFilter(wbFilter)
-      ? filterAndSortWorkBuddy(snapshot.workBuddyAccounts, {
-          keyword: wbFilter.searchQuery,
-          groupFilters: wbFilter.groupFilters,
-          tierFilters: wbFilter.tierFilters,
-          healthFilters: wbFilter.healthFilters,
-          tagFilters: wbFilter.tagFilters,
-          sortBy: wbFilter.sortBy,
-          activeAccountId: activeWB?.id,
-          nowMs,
-        })
-      : snapshot.workBuddyAccounts;
+  const codexRecPool = codexFilter && hasTabFilter(codexFilter) ? filterAndSortCodex(snapshot.codexAccounts, toCriteria(codexFilter, activeCodex?.id)) : snapshot.codexAccounts;
+  const agRecPool = agFilter && hasTabFilter(agFilter) ? filterAndSortAntigravity(snapshot.antigravityAccounts, toCriteria(agFilter, activeAG?.id)) : snapshot.antigravityAccounts;
+  const wbRecPool = wbFilter && hasTabFilter(wbFilter) ? filterAndSortWorkBuddy(snapshot.workBuddyAccounts, toCriteria(wbFilter, activeWB?.id)) : snapshot.workBuddyAccounts;
+  const traeRecPool = traeFilter && hasTabFilter(traeFilter) ? filterAndSortTrae(traeAccounts, toCriteria(traeFilter, activeTrae?.id)) : traeAccounts;
+  const qoderRecPool = qoderFilter && hasTabFilter(qoderFilter) ? filterAndSortQoder(qoderAccounts, toCriteria(qoderFilter, activeQoder?.id)) : qoderAccounts;
+  const kiroRecPool = kiroFilter && hasTabFilter(kiroFilter) ? filterAndSortKiro(kiroAccounts, toCriteria(kiroFilter, activeKiro?.id)) : kiroAccounts;
+  const cursorRecPool = cursorFilter && hasTabFilter(cursorFilter) ? filterAndSortCursor(cursorAccounts, toCriteria(cursorFilter, activeCursor?.id)) : cursorAccounts;
 
   const recCodex = pickRecommendedCodex(codexRecPool, activeCodex?.id, nowMs);
   const recAG = pickRecommendedAntigravity(agRecPool, activeAG?.id, nowMs);
   const recWB = pickRecommendedWorkBuddy(wbRecPool, activeWB?.id);
+  const recTrae = pickRecommendedTrae(traeRecPool, activeTrae?.id);
+  const recQoder = pickRecommendedQoder(qoderRecPool, activeQoder?.id);
+  const recKiro = pickRecommendedKiro(kiroRecPool, activeKiro?.id);
+  const recCursor = pickRecommendedCursor(cursorRecPool, activeCursor?.id);
 
   const summary = snapshot.summary;
+  const traeCNCount = traeAccounts.filter((a) => isTraeCNVariant(a.variant)).length;
+  const qoderCNCount = qoderAccounts.filter((a) => isQoderCNChannel(a.channel)).length;
 
   return (
     <div className="flex flex-col gap-3" data-testid="aihub-dashboard-overview">
@@ -209,17 +221,23 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
           )}
         </div>
 
-        {summary.workBuddyCount > 0 && (
-          <div className="flex items-center gap-1.5">
-            <MoteButton
-              size="sm"
-              variant="secondary"
-              disabled={batchBusy}
-              icon={<CalendarCheck2 size={12} />}
-              onClick={onCheckinAllWorkBuddy}
-            >
-              WB 一键全签 ({summary.workBuddyCheckedIn}/{summary.workBuddyCount})
-            </MoteButton>
+        {(summary.workBuddyCount > 0 || traeCNCount > 0 || qoderCNCount > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {summary.workBuddyCount > 0 && (
+              <MoteButton size="sm" variant="secondary" disabled={batchBusy} icon={<CalendarCheck2 size={12} />} onClick={onCheckinAllWorkBuddy}>
+                WB 全签 ({summary.workBuddyCheckedIn}/{summary.workBuddyCount})
+              </MoteButton>
+            )}
+            {traeCNCount > 0 && onCheckinAllPlatform && (
+              <MoteButton size="sm" variant="secondary" disabled={batchBusy} icon={<CalendarCheck2 size={12} />} onClick={() => onCheckinAllPlatform("trae")}>
+                Trae CN 全签 ({summary.traeCheckedIn ?? 0}/{traeCNCount})
+              </MoteButton>
+            )}
+            {qoderCNCount > 0 && onCheckinAllPlatform && (
+              <MoteButton size="sm" variant="secondary" disabled={batchBusy} icon={<CalendarCheck2 size={12} />} onClick={() => onCheckinAllPlatform("qoder")}>
+                Qoder CN 全签 ({summary.qoderCheckedIn ?? 0}/{qoderCNCount})
+              </MoteButton>
+            )}
           </div>
         )}
       </div>
@@ -317,6 +335,114 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
                   reason: recWB.reason,
                   switching: busySwitchKey === `workbuddy:${recWB.account.id}`,
                   onSwitch: () => onSwitchAccount("workbuddy", recWB.account.id),
+                }
+              : null
+          }
+        />
+
+        <PlatformSplitCard
+          platform="trae"
+          totalCount={traeAccounts.length}
+          filterScoped={hasTabFilter(traeFilter)}
+          client={clientsByPlatform.get("trae")}
+          refreshing={refreshingAll}
+          importing={importingPlatform === "trae"}
+          onOpenAll={() => onSelectPlatform("trae")}
+          onRefresh={() => onRefreshPlatform("trae")}
+          onRestart={() => onRestartClient("trae")}
+          onImportLocal={() => onImportLocal("trae")}
+          onOpenImport={() => onOpenImport("trae")}
+          currentBody={activeTrae ? <ActiveTraeSummary account={activeTrae} privacyMode={privacyMode} nowMs={nowMs} /> : null}
+          recommended={
+            recTrae
+              ? {
+                  id: recTrae.account.id,
+                  label: maskIdentity(recTrae.account.nickname || recTrae.account.email || recTrae.account.userId, privacyMode),
+                  tier: (recTrae.account.quota?.planLabel || recTrae.account.planType || "FREE").toUpperCase(),
+                  reason: recTrae.reason,
+                  switching: busySwitchKey === `trae:${recTrae.account.id}`,
+                  onSwitch: () => onSwitchAccount("trae", recTrae.account.id),
+                }
+              : null
+          }
+        />
+
+        <PlatformSplitCard
+          platform="qoder"
+          totalCount={qoderAccounts.length}
+          filterScoped={hasTabFilter(qoderFilter)}
+          client={clientsByPlatform.get("qoder")}
+          refreshing={refreshingAll}
+          importing={importingPlatform === "qoder"}
+          onOpenAll={() => onSelectPlatform("qoder")}
+          onRefresh={() => onRefreshPlatform("qoder")}
+          onRestart={() => onRestartClient("qoder")}
+          onImportLocal={() => onImportLocal("qoder")}
+          onOpenImport={() => onOpenImport("qoder")}
+          currentBody={activeQoder ? <ActiveQoderSummary account={activeQoder} privacyMode={privacyMode} nowMs={nowMs} /> : null}
+          recommended={
+            recQoder
+              ? {
+                  id: recQoder.account.id,
+                  label: maskIdentity(recQoder.account.displayName || recQoder.account.email || recQoder.account.userId, privacyMode),
+                  tier: (recQoder.account.quota?.planTag || recQoder.account.planType || "FREE").toUpperCase(),
+                  reason: recQoder.reason,
+                  switching: busySwitchKey === `qoder:${recQoder.account.id}`,
+                  onSwitch: () => onSwitchAccount("qoder", recQoder.account.id),
+                }
+              : null
+          }
+        />
+
+        <PlatformSplitCard
+          platform="kiro"
+          totalCount={kiroAccounts.length}
+          filterScoped={hasTabFilter(kiroFilter)}
+          client={clientsByPlatform.get("kiro")}
+          refreshing={refreshingAll}
+          importing={importingPlatform === "kiro"}
+          onOpenAll={() => onSelectPlatform("kiro")}
+          onRefresh={() => onRefreshPlatform("kiro")}
+          onRestart={() => onRestartClient("kiro")}
+          onImportLocal={() => onImportLocal("kiro")}
+          onOpenImport={() => onOpenImport("kiro")}
+          currentBody={activeKiro ? <ActiveKiroSummary account={activeKiro} privacyMode={privacyMode} nowMs={nowMs} /> : null}
+          recommended={
+            recKiro
+              ? {
+                  id: recKiro.account.id,
+                  label: maskIdentity(recKiro.account.email || recKiro.account.userId, privacyMode),
+                  tier: (recKiro.account.quota?.planName || recKiro.account.quota?.planTier || "FREE").toUpperCase(),
+                  reason: recKiro.reason,
+                  switching: busySwitchKey === `kiro:${recKiro.account.id}`,
+                  onSwitch: () => onSwitchAccount("kiro", recKiro.account.id),
+                }
+              : null
+          }
+        />
+
+        <PlatformSplitCard
+          platform="cursor"
+          totalCount={cursorAccounts.length}
+          filterScoped={hasTabFilter(cursorFilter)}
+          client={clientsByPlatform.get("cursor")}
+          refreshing={refreshingAll}
+          importing={importingPlatform === "cursor"}
+          onOpenAll={() => onSelectPlatform("cursor")}
+          onRefresh={() => onRefreshPlatform("cursor")}
+          onRestart={() => onRestartClient("cursor")}
+          onImportLocal={() => onImportLocal("cursor")}
+          onOpenImport={() => onOpenImport("cursor")}
+          currentBody={activeCursor ? <ActiveCursorSummary account={activeCursor} privacyMode={privacyMode} nowMs={nowMs} /> : null}
+          recommended={
+            recCursor
+              ? {
+                  id: recCursor.account.id,
+                  label: maskIdentity(recCursor.account.email || recCursor.account.name || recCursor.account.authId, privacyMode),
+                  tier: (recCursor.account.quota?.planLabel || recCursor.account.quota?.planBadge || "FREE").toUpperCase(),
+                  reason: recCursor.reason,
+                  switching: busySwitchKey === `cursor:${recCursor.account.id}`,
+                  onSwitch: () => onSwitchAccount("cursor", recCursor.account.id),
                 }
               : null
           }
@@ -581,149 +707,5 @@ const PlatformSplitCard: React.FC<{
         <ArrowRight size={13} style={{ color: "var(--mote-accent)" }} />
       </button>
     </section>
-  );
-};
-
-const ActiveCodexSummary: React.FC<{
-  readonly account: CodexAccountRecord;
-  readonly privacyMode: boolean;
-  readonly nowMs: number;
-}> = ({ account, privacyMode, nowMs }) => {
-  const isApiKey = account.authMode === "apikey";
-  const plan = (account.planType || (isApiKey ? "API KEY" : "CHATGPT")).toUpperCase();
-  const eff = getEffectiveCodexQuota(account.quota, nowMs);
-
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-          {maskIdentity(account.displayName || account.email, privacyMode)}
-        </span>
-        <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
-      </div>
-      {isApiKey ? (
-        <div className="font-mono text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
-          API Key · {account.apiKeyMasked || "sk-••••"}
-        </div>
-      ) : eff ? (
-        <div className="grid grid-cols-2 gap-2">
-          {eff.hourly && (
-            <MiniQuotaCell label="5h 主窗口" pct={eff.hourly.percentage} hint={eff.hourly.resetLabel} />
-          )}
-          {eff.weekly && (
-            <MiniQuotaCell label="7d 周窗口" pct={eff.weekly.percentage} hint={eff.weekly.resetLabel} />
-          )}
-        </div>
-      ) : (
-        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-          尚未拉取配额，点击右上角刷新
-        </div>
-      )}
-    </div>
-  );
-};
-
-const ActiveAntigravitySummary: React.FC<{
-  readonly account: AntigravityAccountRecord;
-  readonly privacyMode: boolean;
-  readonly nowMs: number;
-}> = ({ account, privacyMode, nowMs }) => {
-  const tier = (account.quota?.subscriptionTier || "FREE").toUpperCase();
-  const eff = getEffectiveAntigravityQuota(account.quota?.buckets, nowMs);
-
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-          {maskIdentity(account.email || account.displayName, privacyMode)}
-        </span>
-        <MoteBadge tone={planBadgeTone(tier)}>{tier}</MoteBadge>
-      </div>
-      {eff.buckets.length > 0 ? (
-        <div className="grid grid-cols-2 gap-2">
-          {eff.buckets.slice(0, 4).map(({ bucket, effective }) => (
-            <MiniQuotaCell
-              key={bucket.key}
-              label={bucket.label}
-              pct={effective.percentage}
-              hint={effective.resetLabel}
-            />
-          ))}
-        </div>
-      ) : (
-        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-          {account.quota?.isForbidden ? "账号受限，需验证" : "尚未拉取模型配额"}
-        </div>
-      )}
-    </div>
-  );
-};
-
-const ActiveWorkBuddySummary: React.FC<{
-  readonly account: WorkBuddyAccountRecord;
-  readonly privacyMode: boolean;
-}> = ({ account, privacyMode }) => {
-  const q = account.quota;
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-          {maskIdentity(account.nickname || account.email || account.uid, privacyMode)}
-        </span>
-        <MoteBadge tone={planBadgeTone(q?.planBadge)}>{q?.planLabel || "待刷新"}</MoteBadge>
-      </div>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="font-mono text-[18px] font-bold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
-          {q?.unlimited ? "无限制" : q?.hasTotalLeft ? formatCredits(q.totalLeft) : "--"}
-          {!q?.unlimited && q?.hasTotalLeft && (
-            <span className="ml-1 text-[11px] font-normal" style={{ color: "var(--mote-text-tertiary)" }}>
-              积分
-            </span>
-          )}
-        </span>
-        <div className="flex items-center gap-1.5">
-          {q && q.expiring24h > 0 && (
-            <MoteBadge tone="warning">24h到期 {formatCredits(q.expiring24h)}</MoteBadge>
-          )}
-          {account.checkin?.checkedInToday && (
-            <MoteBadge tone="success">已签 {account.checkin.streakDays || 1}天</MoteBadge>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const MiniQuotaCell: React.FC<{
-  readonly label: string;
-  readonly pct: number;
-  readonly hint: string;
-}> = ({ label, pct, hint }) => {
-  const tone = quotaTone(pct);
-  const color =
-    tone === "danger"
-      ? "var(--mote-danger)"
-      : tone === "warning"
-        ? "var(--mote-warning)"
-        : "var(--mote-text-primary)";
-  return (
-    <div
-      className="flex flex-col gap-1 rounded-[8px] px-2.5 py-1.5"
-      style={{ backgroundColor: "var(--mote-surface)" }}
-    >
-      <div className="flex items-center justify-between gap-1 text-[11px]">
-        <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
-          {label}
-        </span>
-        <span className="font-mono font-bold tabular-nums" style={{ color }}>
-          {pct}%
-        </span>
-      </div>
-      <MoteProgressBar percent={pct} tone={tone} height={3} />
-      <div className="flex items-center gap-1 truncate font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-        <Clock size={9} className="shrink-0 opacity-75" />
-        <span className="truncate">{hint}</span>
-      </div>
-    </div>
   );
 };

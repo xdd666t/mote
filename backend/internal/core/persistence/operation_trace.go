@@ -8,7 +8,7 @@ var DefaultOperationTraceValues = map[string]string{
 	"shell.sidebar_mode":   "expanded",
 	"shell.sidebar_hidden": "false",
 	"shell.sidebar_width":  "",
-	"shell.pinned_routes":  "aihub,vision,doc,media,sysgeek,engines",
+	"shell.pinned_routes":  "aihub,vision,doc,media,systools,sysgeek,engines",
 	"toolbox.search_query": "",
 
 	"settings.theme_mode":    "system",

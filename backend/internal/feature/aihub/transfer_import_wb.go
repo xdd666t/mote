@@ -15,6 +15,11 @@ func (r *Runtime) importWorkBuddyEntryLocal(ctx context.Context, m map[string]an
 	if authRawObj == nil {
 		authRawObj, _ = m["auth"].(map[string]any)
 	}
+	if authRawObj == nil {
+		if rawStr := firstString(m, "authRaw"); rawStr != "" {
+			_ = json.Unmarshal([]byte(rawStr), &authRawObj)
+		}
+	}
 	if accessRaw == "" && authRawObj != nil {
 		accessRaw = firstString(authRawObj, "accessToken", "access_token")
 	}
@@ -26,6 +31,11 @@ func (r *Runtime) importWorkBuddyEntryLocal(ctx context.Context, m map[string]an
 	profileRawObj, _ := m["profile_raw"].(map[string]any)
 	if profileRawObj == nil {
 		profileRawObj, _ = m["account"].(map[string]any)
+	}
+	if profileRawObj == nil {
+		if rawStr := firstString(m, "profileRaw"); rawStr != "" {
+			_ = json.Unmarshal([]byte(rawStr), &profileRawObj)
+		}
 	}
 	quotaRawObj, _ := m["quota_raw"].(map[string]any)
 
@@ -49,6 +59,9 @@ func (r *Runtime) importWorkBuddyEntryLocal(ctx context.Context, m map[string]an
 	if quotaRawObj != nil {
 		offlineQuota = buildWorkBuddyQuotaFromRaw(quotaRawObj, profileRawObj, paymentType, nowMs)
 	}
+	if offlineQuota == nil {
+		offlineQuota = parseStructuredWorkBuddyQuota(m["quota"])
+	}
 	var checkin *WorkBuddyCheckinState
 	if streak, hasStreak := jsonInt64Field(m, "checkin_streak", "checkinStreak"); hasStreak || m["last_checkin_time"] != nil {
 		lastTs, _ := jsonInt64Field(m, "last_checkin_time", "lastCheckinTime")
@@ -66,6 +79,9 @@ func (r *Runtime) importWorkBuddyEntryLocal(ctx context.Context, m map[string]an
 			TodayCredit:    todayCredit,
 			LastCheckinAt:  lastMs,
 		}
+	}
+	if checkin == nil {
+		checkin = parseStructuredWorkBuddyCheckin(m["checkin"])
 	}
 
 	accessSealed, err := r.sealSecret(cleanTok)

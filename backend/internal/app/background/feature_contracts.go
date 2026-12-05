@@ -11,6 +11,7 @@ import (
 	"mote/backend/internal/feature/doc"
 	"mote/backend/internal/feature/media"
 	"mote/backend/internal/feature/sysgeek"
+	"mote/backend/internal/feature/systools"
 	"mote/backend/internal/feature/vision"
 )
 
@@ -22,6 +23,7 @@ func WorkshopFeatureContracts() []contract.FeatureContract {
 		vision.Contract(),
 		doc.Contract(),
 		media.Contract(),
+		systools.Contract(),
 		sysgeek.Contract(),
 	}
 }

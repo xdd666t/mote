@@ -3,8 +3,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
 import { AntigravityCliFloatingCard } from "../AntigravityCliFloatingCard";
+import { useAgyCliController } from "../useAgyCliInstaller";
 import { useForegroundActiveRefresh } from "../useForegroundActiveRefresh";
 import { AIHubSettingsDialog } from "../dialogs/AIHubSettingsDialog";
+import { ImportWizardDialog } from "../dialogs/ImportWizardDialog";
 import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
 import { CodexAccountCard } from "../cards/CodexAccountCard";
 import {
@@ -356,5 +358,430 @@ describe("AIHub anti-ban hardening & agy CLI floating card", () => {
     expect(cxCard.textContent).toContain("已撤销");
     const switchBtn = within(cxCard).getByRole("button", { name: /切号/ });
     expect((switchBtn as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows install/installing/upgrade/refresh instead of reauth when agy CLI is missing or outdated", async () => {
+    const cliMissingAccount: AntigravityAccountRecord = {
+      id: "ag-cli-missing",
+      email: "xdd666a@outlook.com",
+      isGcpTos: false,
+      pendingOAuth: false,
+      disabled: false,
+      requiresReauth: false,
+      errorReason: "ANTIGRAVITY_QUOTA_CLI_REQUIRED",
+      quotaError: "后台巡检仅允许官方 agy CLI 查额：未检测到本机 agy CLI，已跳过 HTTP 回退以防风控",
+      priority: 0,
+      createdAt: 1,
+      lastUsedAt: 1,
+      lastRefreshedAt: 1,
+    };
+
+    const onInstall = vi.fn();
+    const onRefresh = vi.fn();
+    const onReauth = vi.fn();
+    const { rerender } = render(
+      <AntigravityAccountCard
+        account={cliMissingAccount}
+        isActive={false}
+        selected={false}
+        isRefreshing={false}
+        isSwitching={false}
+        privacyMode={false}
+        sortable={false}
+        nowMs={Date.now()}
+        agyCliInstalling={false}
+        agyCliReady={false}
+        onToggleSelect={vi.fn()}
+        onCopyIdentity={vi.fn()}
+        onOpenDetail={vi.fn()}
+        onOpenModels={vi.fn()}
+        onOpenValidation={vi.fn()}
+        onSwitch={vi.fn()}
+        onRefresh={onRefresh}
+        onReauth={onReauth}
+        onInstallAgyCli={onInstall}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    const card = screen.getByTestId("ag-card-ag-cli-missing");
+    expect(within(card).queryByText("重新授权")).toBeNull();
+    const installBtn = within(card).getByTestId("ag-install-cli-ag-cli-missing");
+    expect(installBtn.textContent).toContain("安装");
+    fireEvent.click(installBtn);
+    expect(onInstall).toHaveBeenCalledTimes(1);
+    expect(onReauth).not.toHaveBeenCalled();
+
+    // 安装中状态展示"安装中..."
+    rerender(
+      <AntigravityAccountCard
+        account={cliMissingAccount}
+        isActive={false}
+        selected={false}
+        isRefreshing={false}
+        isSwitching={false}
+        privacyMode={false}
+        sortable={false}
+        nowMs={Date.now()}
+        agyCliInstalling={true}
+        agyCliReady={false}
+        onToggleSelect={vi.fn()}
+        onCopyIdentity={vi.fn()}
+        onOpenDetail={vi.fn()}
+        onOpenModels={vi.fn()}
+        onOpenValidation={vi.fn()}
+        onSwitch={vi.fn()}
+        onRefresh={onRefresh}
+        onReauth={onReauth}
+        onInstallAgyCli={onInstall}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(within(card).getByTestId("ag-install-cli-ag-cli-missing").textContent).toContain("安装中...");
+
+    // 已安装就绪但卡片尚存旧提示时改为"刷新"
+    rerender(
+      <AntigravityAccountCard
+        account={cliMissingAccount}
+        isActive={false}
+        selected={false}
+        isRefreshing={false}
+        isSwitching={false}
+        privacyMode={false}
+        sortable={false}
+        nowMs={Date.now()}
+        agyCliInstalling={false}
+        agyCliReady={true}
+        onToggleSelect={vi.fn()}
+        onCopyIdentity={vi.fn()}
+        onOpenDetail={vi.fn()}
+        onOpenModels={vi.fn()}
+        onOpenValidation={vi.fn()}
+        onSwitch={vi.fn()}
+        onRefresh={onRefresh}
+        onReauth={onReauth}
+        onInstallAgyCli={onInstall}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    const refreshBtn = within(card).getByTestId("ag-cli-refresh-ag-cli-missing");
+    expect(refreshBtn.textContent).toContain("刷新");
+    fireEvent.click(refreshBtn);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    // 版本过旧时展示"升级"而非"重新授权"
+    rerender(
+      <AntigravityAccountCard
+        account={{
+          ...cliMissingAccount,
+          errorReason: "ANTIGRAVITY_QUOTA_CLI_OUTDATED",
+          quotaError: "本机 agy CLI 版本过低（需 >= 1.5.22），请升级后再查额",
+        }}
+        isActive={false}
+        selected={false}
+        isRefreshing={false}
+        isSwitching={false}
+        privacyMode={false}
+        sortable={false}
+        nowMs={Date.now()}
+        agyCliInstalling={false}
+        agyCliReady={false}
+        onToggleSelect={vi.fn()}
+        onCopyIdentity={vi.fn()}
+        onOpenDetail={vi.fn()}
+        onOpenModels={vi.fn()}
+        onOpenValidation={vi.fn()}
+        onSwitch={vi.fn()}
+        onRefresh={onRefresh}
+        onReauth={onReauth}
+        onInstallAgyCli={onInstall}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(within(card).queryByText("重新授权")).toBeNull();
+    expect(within(card).getByTestId("ag-install-cli-ag-cli-missing").textContent).toContain("升级");
+
+    // 限流等非授权类错误同样不误显示"重新授权"
+    rerender(
+      <AntigravityAccountCard
+        account={{
+          ...cliMissingAccount,
+          errorReason: "RATE_LIMITED",
+          quotaError: "Google Cloud Code 限流 (HTTP 429)，已进入指数退避冷却",
+        }}
+        isActive={false}
+        selected={false}
+        isRefreshing={false}
+        isSwitching={false}
+        privacyMode={false}
+        sortable={false}
+        nowMs={Date.now()}
+        onToggleSelect={vi.fn()}
+        onCopyIdentity={vi.fn()}
+        onOpenDetail={vi.fn()}
+        onOpenModels={vi.fn()}
+        onOpenValidation={vi.fn()}
+        onSwitch={onRefresh}
+        onRefresh={onRefresh}
+        onReauth={onReauth}
+        onInstallAgyCli={onInstall}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(within(card).queryByText("重新授权")).toBeNull();
+    expect(within(card).queryByTestId("ag-install-cli-ag-cli-missing")).toBeNull();
+  });
+
+  it("reveals dismissed floating installer card and starts agy CLI install when clicking install on account card", async () => {
+    const { env, callSpy } = createMockEnv(missingStatus);
+    const cliMissingAccount: AntigravityAccountRecord = {
+      id: "ag-link",
+      email: "link@gmail.com",
+      isGcpTos: false,
+      pendingOAuth: false,
+      disabled: false,
+      requiresReauth: false,
+      errorReason: "ANTIGRAVITY_QUOTA_CLI_REQUIRED",
+      quotaError: "后台巡检仅允许官方 agy CLI 查额：未检测到本机 agy CLI，已跳过 HTTP 回退以防风控",
+      priority: 0,
+      createdAt: 1,
+      lastUsedAt: 1,
+      lastRefreshedAt: 1,
+    };
+
+    const Harness: React.FC = () => {
+      const ctrl = useAgyCliController(env, { enabled: true });
+      return (
+        <div>
+          <AntigravityAccountCard
+            account={cliMissingAccount}
+            isActive={false}
+            selected={false}
+            isRefreshing={false}
+            isSwitching={false}
+            privacyMode={false}
+            sortable={false}
+            nowMs={Date.now()}
+            agyCliInstalling={ctrl.busy}
+            agyCliReady={ctrl.ready}
+            onToggleSelect={vi.fn()}
+            onCopyIdentity={vi.fn()}
+            onOpenDetail={vi.fn()}
+            onOpenModels={vi.fn()}
+            onOpenValidation={vi.fn()}
+            onSwitch={vi.fn()}
+            onRefresh={vi.fn()}
+            onReauth={vi.fn()}
+            onInstallAgyCli={() => void ctrl.installOrReveal()}
+            onEdit={vi.fn()}
+            onDelete={vi.fn()}
+          />
+          <AntigravityCliFloatingCard
+            visible={true}
+            controller={ctrl}
+            onPickManualPath={vi.fn(async () => null)}
+            onSaveManualPath={vi.fn(async () => {})}
+            onCopyText={vi.fn(async () => {})}
+          />
+        </div>
+      );
+    };
+
+    render(
+      <AppEnvironmentProvider value={env}>
+        <Harness />
+      </AppEnvironmentProvider>,
+    );
+
+    const floating = await screen.findByTestId("agy-cli-install-floating");
+    fireEvent.click(within(floating).getByTestId("agy-cli-floating-dismiss"));
+    expect(screen.queryByTestId("agy-cli-install-floating")).toBeNull();
+
+    // 从账号卡点击"安装"，重新唤起悬浮卡并触发后端安装
+    fireEvent.click(screen.getByTestId("ag-install-cli-ag-link"));
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith("aihub.installAgyCli", {});
+      expect(screen.getByTestId("agy-cli-install-floating")).toBeTruthy();
+      expect(screen.getByTestId("ag-install-cli-ag-link").textContent).toContain("安装中...");
+    });
+  });
+
+  it("does not mislead VALIDATION_REQUIRED into reauth loop and shows OAuth completion warning with verify actions", () => {
+    const onRefresh = vi.fn();
+    const onReauth = vi.fn();
+    const onOpenValidation = vi.fn();
+    const onCopyValidation = vi.fn();
+
+    const validationNoUrl: AntigravityAccountRecord = {
+      id: "ag-val-no-url",
+      email: "hds666g@gmail.com",
+      isGcpTos: false,
+      pendingOAuth: false,
+      disabled: false,
+      requiresReauth: true,
+      errorReason: "VALIDATION_REQUIRED",
+      quotaError: "Verify your account to continue.",
+      quota: {
+        subscriptionTier: "FREE",
+        isGcpTos: false,
+        isForbidden: true,
+        stale: true,
+        buckets: [],
+        models: [],
+        updatedAt: 1,
+      },
+      priority: 0,
+      createdAt: 1,
+      lastUsedAt: 1,
+      lastRefreshedAt: 1,
+    };
+
+    const { rerender } = render(
+      <AntigravityAccountCard
+        account={validationNoUrl}
+        isActive={false}
+        selected={false}
+        isRefreshing={false}
+        isSwitching={false}
+        privacyMode={false}
+        sortable={false}
+        nowMs={Date.now()}
+        onToggleSelect={vi.fn()}
+        onCopyIdentity={vi.fn()}
+        onOpenDetail={vi.fn()}
+        onOpenModels={vi.fn()}
+        onOpenValidation={onOpenValidation}
+        onCopyValidation={onCopyValidation}
+        onSwitch={vi.fn()}
+        onRefresh={onRefresh}
+        onReauth={onReauth}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    const card = screen.getByTestId("ag-card-ag-val-no-url");
+    expect(within(card).queryByText("重新授权")).toBeNull();
+    expect(card.textContent).toContain("重复 OAuth 授权无法解除");
+    const refreshAction = within(card).getByTestId("ag-cli-refresh-ag-val-no-url");
+    expect(refreshAction.textContent).toContain("验证后刷新");
+    fireEvent.click(refreshAction);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onReauth).not.toHaveBeenCalled();
+
+    // 带 validationUrl 时只显示"去验证 / 复制链接"，不误显示"重新授权"
+    rerender(
+      <AntigravityAccountCard
+        account={{
+          ...validationNoUrl,
+          validationUrl: "https://accounts.google.com/signin/continue?authuser=hds666g%40gmail.com",
+        }}
+        isActive={false}
+        selected={false}
+        isRefreshing={false}
+        isSwitching={false}
+        privacyMode={false}
+        sortable={false}
+        nowMs={Date.now()}
+        onToggleSelect={vi.fn()}
+        onCopyIdentity={vi.fn()}
+        onOpenDetail={vi.fn()}
+        onOpenModels={vi.fn()}
+        onOpenValidation={onOpenValidation}
+        onCopyValidation={onCopyValidation}
+        onSwitch={vi.fn()}
+        onRefresh={onRefresh}
+        onReauth={onReauth}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(within(card).queryByText("重新授权")).toBeNull();
+    expect(within(card).getByText("去验证")).toBeTruthy();
+    expect(within(card).getByTestId("ag-copy-validation-ag-val-no-url")).toBeTruthy();
+
+    // 真正的令牌失效 (INVALID_GRANT) 仍保留"重新授权"
+    rerender(
+      <AntigravityAccountCard
+        account={{
+          ...validationNoUrl,
+          errorReason: "INVALID_GRANT",
+          quotaError: "Google 授权已失效 (invalid_grant)，请重新授权",
+          disabled: true,
+          quota: { ...validationNoUrl.quota!, isForbidden: false },
+        }}
+        isActive={false}
+        selected={false}
+        isRefreshing={false}
+        isSwitching={false}
+        privacyMode={false}
+        sortable={false}
+        nowMs={Date.now()}
+        onToggleSelect={vi.fn()}
+        onCopyIdentity={vi.fn()}
+        onOpenDetail={vi.fn()}
+        onOpenModels={vi.fn()}
+        onOpenValidation={onOpenValidation}
+        onCopyValidation={onCopyValidation}
+        onSwitch={vi.fn()}
+        onRefresh={onRefresh}
+        onReauth={onReauth}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    expect(within(card).getByTestId("ag-reauth-ag-val-no-url").textContent).toBe("重新授权");
+
+    // ImportWizardDialog 在 OAuth 完成后携带 warning + validationUrl 时应明确警示并提供去验证入口
+    const onOpenExternal = vi.fn();
+    const onCopyText = vi.fn();
+    render(
+      <ImportWizardDialog
+        open={true}
+        initialPlatform="antigravity"
+        initialTab="oauth"
+        clients={[]}
+        oauthSession={{
+          platform: "antigravity",
+          mode: "browser",
+          loginId: "ag_oauth_1",
+          authUrl: "https://accounts.google.com/o/oauth2/v2/auth?state=used",
+          status: "completed",
+          warning: "OAuth 令牌已同步，但该账号仍受 Google Cloud Code 核验限制 (VALIDATION_REQUIRED)。",
+          validationUrl: "https://accounts.google.com/signin/continue?authuser=hds666g%40gmail.com",
+          expiresAt: Date.now() + 60_000,
+        }}
+        importingPlatform={null}
+        onClose={vi.fn()}
+        onPickImportFiles={vi.fn(async () => [])}
+        onPreviewImport={vi.fn(async () => ({} as never))}
+        onCommitImport={vi.fn(async () => ({} as never))}
+        onImportLocal={vi.fn(async () => true)}
+        onImportTokens={vi.fn(async () => true)}
+        onStartOAuth={vi.fn(async () => null)}
+        onSubmitOAuthCallback={vi.fn(async () => true)}
+        onCancelOAuth={vi.fn(async () => {})}
+        onSaveCodexApiKey={vi.fn(async () => true)}
+        onOpenExternal={onOpenExternal}
+        onCopyText={onCopyText}
+      />,
+    );
+    expect(screen.getByText("授权已同步，但账号当前受限")).toBeTruthy();
+    expect(screen.queryByText("授权成功，账号已同步")).toBeNull();
+    expect(screen.queryByText("重开链接")).toBeNull();
+    const warningBox = screen.getByTestId("oauth-completed-warning");
+    expect(warningBox.textContent).toContain("VALIDATION_REQUIRED");
+    fireEvent.click(within(warningBox).getByRole("button", { name: /去验证/ }));
+    expect(onOpenExternal).toHaveBeenCalledWith("https://accounts.google.com/signin/continue?authuser=hds666g%40gmail.com");
+    fireEvent.click(within(warningBox).getByRole("button", { name: /复制验证链接/ }));
+    expect(onCopyText).toHaveBeenCalledWith(
+      "https://accounts.google.com/signin/continue?authuser=hds666g%40gmail.com",
+      "验证链接（可粘贴到其他浏览器打开）",
+    );
   });
 });

@@ -27,13 +27,15 @@ import { PlatformMetaMap } from "./platformMeta";
 import { PlatformScopeTabs } from "./PlatformScopeTabs";
 import {
   PlatformSubTabs,
+  RegionFilterPill,
   ToolbarSearchPopover,
   WorkBuddyCheckinAllButton,
   type PlatformSubTabContext,
+  type RegionFilterContext,
   type WorkBuddyCheckinContext,
 } from "./PlatformToolbarControls";
 
-export type { PlatformSubTabContext, WorkBuddyCheckinContext };
+export type { PlatformSubTabContext, RegionFilterContext, WorkBuddyCheckinContext };
 
 export type ToolbarFilterConfig = Omit<AccountFilterPopoverProps, "activePlatform"> & {
   readonly visible?: boolean;
@@ -56,6 +58,7 @@ export interface AIHubToolbarProps {
   readonly summary?: QuotaSummary;
   readonly floatingCardVisible?: boolean;
   readonly subTabContext?: PlatformSubTabContext;
+  readonly regionFilter?: RegionFilterContext;
   readonly workBuddyCheckin?: WorkBuddyCheckinContext;
   readonly filterConfig?: ToolbarFilterConfig;
   readonly onSelectPlatform: (scope: AIPlatformScope) => void;
@@ -91,6 +94,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
   summary,
   floatingCardVisible,
   subTabContext,
+  regionFilter,
   workBuddyCheckin,
   filterConfig,
   onSelectPlatform,
@@ -189,6 +193,8 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
             onOpenTagManager={filterConfig.onOpenTagManager}
           />
         )}
+
+        {regionFilter && <RegionFilterPill context={regionFilter} />}
 
         {subTabContext && <PlatformSubTabs context={subTabContext} />}
 

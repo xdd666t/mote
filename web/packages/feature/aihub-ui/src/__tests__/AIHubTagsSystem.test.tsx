@@ -83,6 +83,10 @@ describe("AIHub first-class tag system", () => {
           codex: {},
           antigravity: { 付费: 3, 闲置: 0 },
           workbuddy: {},
+          trae: {},
+          qoder: {},
+          kiro: {},
+          cursor: {},
         }}
         onClose={vi.fn()}
         onUpsertTag={onUpsertTag}

@@ -30,33 +30,38 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCHostDeps) {
 	bind("aihub.importLocal", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			Platform string `json:"platform"`
+			Target   string `json:"target"`
 		}](raw)
 		if err != nil {
 			return nil, err
 		}
-		return r.ImportLocal(ctx, p.Platform)
+		return r.ImportLocalWithTarget(ctx, p.Platform, p.Target)
 	})
 	bind("aihub.importTokens", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			Platform string `json:"platform"`
 			Raw      string `json:"raw"`
+			Variant  string `json:"variant"`
+			Channel  string `json:"channel"`
 		}](raw)
 		if err != nil {
 			return nil, err
 		}
-		snap, cnt, err := r.ImportTokens(ctx, p.Platform, p.Raw)
+		hint := p.Platform
+		if p.Platform == PlatformTrae && p.Variant != "" {
+			hint = p.Variant
+		} else if p.Platform == PlatformQoder && p.Channel != "" {
+			hint = p.Channel
+		}
+		snap, cnt, err := r.ImportTokens(ctx, hint, p.Raw)
 		return map[string]any{"snapshot": snap, "importedCount": cnt}, err
 	})
 	bind("aihub.startOAuth", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct {
-			Platform        string `json:"platform"`
-			Mode            string `json:"mode"`
-			ReauthAccountID string `json:"reauthAccountId"`
-		}](raw)
+		p, err := contract.DecodeParams[StartOAuthOptions](raw)
 		if err != nil {
 			return nil, err
 		}
-		return r.StartOAuth(ctx, p.Platform, p.Mode, p.ReauthAccountID)
+		return r.StartOAuthWithOptions(ctx, p)
 	})
 	bind("aihub.submitOAuthCallback", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {

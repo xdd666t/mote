@@ -62,6 +62,32 @@ const TierOptionsByScope: Record<AIPlatformScope, readonly { readonly value: str
     { value: "TRIAL", label: "试用版" },
     { value: "FREE", label: "免费版" },
   ],
+  trae: [
+    { value: "ULTRA", label: "ULTRA" },
+    { value: "PRO", label: "PRO" },
+    { value: "ENTERPRISE", label: "企业版" },
+    { value: "FREE", label: "FREE" },
+  ],
+  qoder: [
+    { value: "ULTRA", label: "ULTRA" },
+    { value: "PRO", label: "PRO" },
+    { value: "ENTERPRISE", label: "企业版" },
+    { value: "TRIAL", label: "试用版" },
+    { value: "FREE", label: "FREE" },
+  ],
+  kiro: [
+    { value: "PRO", label: "PRO / PRO+" },
+    { value: "ENTERPRISE", label: "Enterprise / Power" },
+    { value: "TRIAL", label: "Free Trial" },
+    { value: "FREE", label: "FREE" },
+  ],
+  cursor: [
+    { value: "ULTRA", label: "ULTRA" },
+    { value: "PRO", label: "PRO / PRO+" },
+    { value: "ENTERPRISE", label: "Team / Enterprise" },
+    { value: "TRIAL", label: "Free Trial" },
+    { value: "FREE", label: "FREE" },
+  ],
 };
 
 const FallbackTierLabels: Readonly<Record<string, string>> = {

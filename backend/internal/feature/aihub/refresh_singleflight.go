@@ -118,6 +118,7 @@ func (r *Runtime) RefreshActiveOnForeground(ctx context.Context, scope string) (
 			}
 		}
 	}
+	refreshed += r.refreshActiveNewPlatforms(ctx, normScope, active, now, true)
 
 	nextSnap := r.Snapshot()
 	if refreshed > 0 {

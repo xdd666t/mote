@@ -1,0 +1,201 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AppEnvironment } from "@mote/app-desktop-ipc";
+import { showMoteToast } from "@mote/core-design-system";
+import type { AIHubProgressEvent, AgyCLIInstallStatus } from "./types";
+
+const DISMISS_SESSION_KEY = "mote.aihub.agyCliFloatingDismissed.v1";
+
+export function isAgyCliBusyPhase(phase?: string): boolean {
+  return phase === "checking" || phase === "downloading" || phase === "verifying" || phase === "installing";
+}
+
+function readSessionDismissed(): boolean {
+  try {
+    return typeof sessionStorage !== "undefined" && sessionStorage.getItem(DISMISS_SESSION_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeSessionDismissed(dismissed: boolean): void {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (dismissed) sessionStorage.setItem(DISMISS_SESSION_KEY, "1");
+    else sessionStorage.removeItem(DISMISS_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export interface AgyCliController {
+  readonly status: AgyCLIInstallStatus | null;
+  readonly busy: boolean;
+  readonly ready: boolean;
+  readonly justInstalled: boolean;
+  readonly dismissed: boolean;
+  readonly forceVisible: boolean;
+  readonly fetchStatus: (force: boolean) => Promise<AgyCLIInstallStatus | null>;
+  readonly startInstall: () => Promise<void>;
+  readonly installOrReveal: () => Promise<void>;
+  readonly cancelInstall: () => Promise<void>;
+  readonly dismiss: () => void;
+  readonly clearJustInstalled: () => void;
+}
+
+/**
+ * 统一管理官方 agy CLI 的探测、进度订阅、单飞安装触发与右下角悬浮窗显隐状态，
+ * 供 AntigravityCliFloatingCard 与账号卡片上的"安装"按钮共享同一份状态源。
+ */
+export function useAgyCliController(
+  env: AppEnvironment,
+  options: { readonly enabled: boolean },
+): AgyCliController {
+  const { enabled } = options;
+  const [status, setStatus] = useState<AgyCLIInstallStatus | null>(null);
+  const [dismissed, setDismissed] = useState<boolean>(() => readSessionDismissed());
+  const [starting, setStarting] = useState(false);
+  const [justInstalled, setJustInstalled] = useState(false);
+  const [forceVisible, setForceVisible] = useState(false);
+  const wasBusyRef = useRef(false);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const fetchStatus = useCallback(
+    async (force: boolean): Promise<AgyCLIInstallStatus | null> => {
+      try {
+        const next = (await env.backend.call("aihub.agyCliStatus", { force })) as unknown as AgyCLIInstallStatus;
+        if (next && typeof next === "object") {
+          setStatus(next);
+          if (next.ready) {
+            writeSessionDismissed(false);
+            setDismissed(false);
+            if (wasBusyRef.current) {
+              wasBusyRef.current = false;
+              setJustInstalled(true);
+              showMoteToast(`官方 agy CLI ${next.installedVersion ? `v${next.installedVersion} ` : ""}已安装就绪`);
+              if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+              hideTimerRef.current = setTimeout(() => {
+                setJustInstalled(false);
+                setForceVisible(false);
+              }, 5000);
+            }
+          } else if (isAgyCliBusyPhase(next.phase)) {
+            wasBusyRef.current = true;
+          } else if (next.phase === "failed" || next.phase === "cancelled") {
+            wasBusyRef.current = false;
+          }
+          return next;
+        }
+      } catch {
+        // 隔离或旧版后端不支持时静默跳过
+      }
+      return null;
+    },
+    [env.backend],
+  );
+
+  useEffect(() => {
+    if (!enabled) return;
+    void fetchStatus(false);
+  }, [enabled, fetchStatus]);
+
+  const busy = starting || isAgyCliBusyPhase(status?.phase);
+
+  useEffect(() => {
+    const unsub = env.backend.subscribe("aihub.progress", (payload) => {
+      if (!payload || typeof payload !== "object") return;
+      const ev = payload as unknown as AIHubProgressEvent;
+      if (ev.kind !== "install_agy_cli") return;
+      void fetchStatus(ev.status === "completed" || ev.status === "failed");
+    });
+    return () => unsub();
+  }, [env.backend, fetchStatus]);
+
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setInterval(() => {
+      void fetchStatus(false);
+    }, 900);
+    return () => clearInterval(timer);
+  }, [busy, fetchStatus]);
+
+  useEffect(() => {
+    return () => {
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    };
+  }, []);
+
+  const startInstall = useCallback(async () => {
+    if (busy) return;
+    setStarting(true);
+    setJustInstalled(false);
+    wasBusyRef.current = true;
+    try {
+      const next = (await env.backend.call("aihub.installAgyCli", {})) as unknown as AgyCLIInstallStatus;
+      if (next && typeof next === "object") {
+        setStatus(next);
+      }
+    } catch (err) {
+      wasBusyRef.current = false;
+      showMoteToast(err instanceof Error ? err.message : "启动 agy CLI 安装失败");
+      void fetchStatus(true);
+    } finally {
+      setStarting(false);
+    }
+  }, [busy, env.backend, fetchStatus]);
+
+  const installOrReveal = useCallback(async () => {
+    writeSessionDismissed(false);
+    setDismissed(false);
+    setForceVisible(true);
+    const cur = status ?? (await fetchStatus(false));
+    if (cur?.ready || isAgyCliBusyPhase(cur?.phase) || starting) {
+      return;
+    }
+    if (cur && !cur.supported) {
+      return;
+    }
+    await startInstall();
+  }, [status, fetchStatus, starting, startInstall]);
+
+  const cancelInstall = useCallback(async () => {
+    try {
+      const next = (await env.backend.call("aihub.cancelAgyCliInstall", {})) as unknown as AgyCLIInstallStatus;
+      if (next && typeof next === "object") {
+        setStatus(next);
+      }
+      wasBusyRef.current = false;
+    } catch {
+      // ignore
+    }
+  }, [env.backend]);
+
+  const dismiss = useCallback(() => {
+    if (justInstalled) {
+      setJustInstalled(false);
+    } else {
+      writeSessionDismissed(true);
+      setDismissed(true);
+    }
+    setForceVisible(false);
+  }, [justInstalled]);
+
+  const clearJustInstalled = useCallback(() => {
+    setJustInstalled(false);
+    setForceVisible(false);
+  }, []);
+
+  return {
+    status,
+    busy,
+    ready: Boolean(status?.ready),
+    justInstalled,
+    dismissed,
+    forceVisible,
+    fetchStatus,
+    startInstall,
+    installOrReveal,
+    cancelInstall,
+    dismiss,
+    clearJustInstalled,
+  };
+}

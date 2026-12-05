@@ -16,18 +16,34 @@ import (
 )
 
 func (r *Runtime) StartOAuth(ctx context.Context, platformID, mode, reauthAccountID string) (OAuthSessionView, error) {
-	switch strings.ToLower(strings.TrimSpace(platformID)) {
+	return r.StartOAuthWithOptions(ctx, StartOAuthOptions{
+		Platform:        platformID,
+		Mode:            mode,
+		ReauthAccountID: reauthAccountID,
+	})
+}
+
+func (r *Runtime) StartOAuthWithOptions(ctx context.Context, opts StartOAuthOptions) (OAuthSessionView, error) {
+	switch strings.ToLower(strings.TrimSpace(opts.Platform)) {
 	case PlatformCodex:
-		if strings.EqualFold(strings.TrimSpace(mode), "device") {
-			return r.startCodexDeviceOAuth(ctx, reauthAccountID)
+		if strings.EqualFold(strings.TrimSpace(opts.Mode), "device") {
+			return r.startCodexDeviceOAuth(ctx, opts.ReauthAccountID)
 		}
-		return r.startCodexBrowserOAuth(reauthAccountID)
+		return r.startCodexBrowserOAuth(opts.ReauthAccountID)
 	case PlatformAntigravity:
-		return r.startAntigravityOAuth(reauthAccountID)
+		return r.startAntigravityOAuth(opts.ReauthAccountID)
 	case PlatformWorkBuddy:
-		return r.startWorkBuddyOAuth(ctx, reauthAccountID)
+		return r.startWorkBuddyOAuth(ctx, opts.ReauthAccountID)
+	case PlatformTrae:
+		return r.startTraeOAuth(ctx, opts.Variant, opts.ReauthAccountID)
+	case PlatformQoder:
+		return r.startQoderOAuth(ctx, opts.Channel, opts.ReauthAccountID)
+	case PlatformKiro:
+		return r.startKiroOAuth(ctx, opts)
+	case PlatformCursor:
+		return r.startCursorOAuth(ctx, opts.ReauthAccountID)
 	default:
-		return OAuthSessionView{}, fmt.Errorf("不支持的 OAuth 平台: %s", platformID)
+		return OAuthSessionView{}, fmt.Errorf("不支持的 OAuth 平台: %s", opts.Platform)
 	}
 }
 
@@ -38,6 +54,10 @@ func (r *Runtime) SubmitOAuthCallback(ctx context.Context, platformID, loginID, 
 		err = r.submitCodexCallbackURL(ctx, loginID, callbackURL)
 	case PlatformAntigravity:
 		err = r.submitAntigravityCallbackURL(ctx, loginID, callbackURL)
+	case PlatformTrae:
+		err = r.submitTraeCallbackURL(ctx, loginID, callbackURL)
+	case PlatformKiro:
+		err = r.submitKiroCallbackURL(ctx, loginID, callbackURL)
 	default:
 		return r.Snapshot(), fmt.Errorf("平台 %s 不支持手动回调链接", platformID)
 	}
@@ -56,6 +76,10 @@ func (r *Runtime) CancelOAuth(loginID string) HubSnapshot {
 		r.oauthSession = nil
 		r.codexPending = nil
 		r.agPending = nil
+		r.traePending = nil
+		r.qoderPending = nil
+		r.kiroPending = nil
+		r.cursorPending = nil
 	}
 	r.oauthMu.Unlock()
 	snap := r.Snapshot()
@@ -78,13 +102,26 @@ func (r *Runtime) beginOAuthSession(view OAuthSessionView) context.Context {
 }
 
 func (r *Runtime) finishOAuthSession(loginID, status, errMsg string) {
+	r.finishOAuthSessionWithNotice(loginID, status, errMsg, "", "", "")
+}
+
+func (r *Runtime) finishOAuthSessionWithNotice(loginID, status, errMsg, warning, validationURL, callbackHint string) {
 	r.oauthMu.Lock()
 	if r.oauthSession != nil && r.oauthSession.LoginID == loginID {
 		r.oauthSession.Status = status
 		r.oauthSession.Error = errMsg
+		r.oauthSession.Warning = warning
+		r.oauthSession.ValidationURL = validationURL
+		if callbackHint != "" || status == "completed" {
+			r.oauthSession.CallbackHint = callbackHint
+		}
 		if status == "completed" {
 			r.codexPending = nil
 			r.agPending = nil
+			r.traePending = nil
+			r.qoderPending = nil
+			r.kiroPending = nil
+			r.cursorPending = nil
 		}
 	}
 	r.oauthMu.Unlock()
@@ -227,6 +264,14 @@ func parseISO8601Ms(raw string) int64 {
 		return t.UnixMilli()
 	}
 	return 0
+}
+
+func randomUUIDv4() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 func nonEmptyOr(primary, fallback string) string {

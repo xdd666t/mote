@@ -295,6 +295,7 @@ func (r *Runtime) runAgyCLIInstallJob(ctx context.Context, jobID, slug, targetPa
 			s.Error = ""
 			s.ErrorDetail = ""
 		})
+		r.clearStaleAgyCLIBlockedErrors(context.Background())
 		r.broadcastSnapshot()
 		return
 	}
@@ -318,6 +319,28 @@ func (r *Runtime) runAgyCLIInstallJob(ctx context.Context, jobID, slug, targetPa
 			s.ErrorDetail = errDetail
 		}
 	})
+}
+
+func (r *Runtime) clearStaleAgyCLIBlockedErrors(ctx context.Context) {
+	r.mu.Lock()
+	changed := false
+	for i := range r.state.AntigravityAccounts {
+		a := &r.state.AntigravityAccounts[i]
+		if a.RequiresReauth || a.Disabled {
+			continue
+		}
+		reason := strings.ToUpper(strings.TrimSpace(a.ErrorReason))
+		if reason == "ANTIGRAVITY_QUOTA_CLI_REQUIRED" || reason == "ANTIGRAVITY_QUOTA_CLI_OUTDATED" {
+			a.QuotaError = ""
+			a.QuotaErrorCode = 0
+			a.ErrorReason = ""
+			changed = true
+		}
+	}
+	if changed {
+		_ = r.saveStateLocked(ctx)
+	}
+	r.mu.Unlock()
 }
 
 func (r *Runtime) executeAgyCLIInstallPipeline(ctx context.Context, jobID, slug, targetPath string) (version, installedPath, errCode, errDetail string) {

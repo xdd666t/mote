@@ -164,9 +164,36 @@ func (r *Runtime) handleAntigravityCallbackQuery(ctx context.Context, loginID st
 		r.finishOAuthSession(loginID, "failed", logging.RedactSecrets(err.Error()))
 		return "", err
 	}
-	_ = r.refreshAntigravityAccount(ctx, acc.ID, true)
-	r.finishOAuthSession(loginID, "completed", "")
+	refreshErr := r.refreshAntigravityAccount(ctx, acc.ID, true)
+	after, _ := r.findAntigravityAccount(acc.ID)
+	warning, validationURL, hint := buildAntigravityOAuthCompletionNotice(after, acc.Email, refreshErr)
+	r.finishOAuthSessionWithNotice(loginID, "completed", "", warning, validationURL, hint)
 	return acc.Email, nil
+}
+
+func buildAntigravityOAuthCompletionNotice(acc storedAntigravityAccount, email string, refreshErr error) (warning, validationURL, hint string) {
+	validationURL = strings.TrimSpace(acc.ValidationURL)
+	reason := strings.ToUpper(strings.TrimSpace(acc.ErrorReason))
+	switch {
+	case reason == "VALIDATION_REQUIRED" || strings.Contains(acc.QuotaError, "Verify your account"):
+		if validationURL != "" {
+			warning = "OAuth 令牌已同步，但该账号仍受 Google Cloud Code 核验限制 (VALIDATION_REQUIRED)。重复授权无法解除，请先点击下方「去验证」完成核验后再刷新。"
+		} else {
+			warning = "OAuth 令牌已同步，但该账号仍受 Google Cloud Code 核验限制 (VALIDATION_REQUIRED)。重复授权无法解除，请先在官方 Antigravity 客户端或浏览器完成 Google 账号验证后再刷新。"
+		}
+		return warning, validationURL, ""
+	case reason == "ACCOUNT_DISABLED":
+		return "OAuth 令牌已同步，但该账号已被 Google 停用或受限 (ACCOUNT_DISABLED)，已自动熔断停刷。", "", ""
+	case reason == "SUBSCRIPTION_REQUIRED":
+		return "OAuth 令牌已同步，但该账号当前需要有效订阅才能使用 Antigravity (SUBSCRIPTION_REQUIRED)。", "", ""
+	case refreshErr != nil:
+		return "OAuth 令牌已同步，但立即刷新配额未成功：" + logging.RedactSecrets(refreshErr.Error()), validationURL, ""
+	default:
+		if strings.TrimSpace(email) != "" {
+			return "", "", fmt.Sprintf("账号 %s 已完成同步并刷新配额。", email)
+		}
+		return "", "", "账号已完成同步并刷新配额。"
+	}
 }
 
 func (r *Runtime) submitAntigravityCallbackURL(ctx context.Context, loginID, rawURL string) error {

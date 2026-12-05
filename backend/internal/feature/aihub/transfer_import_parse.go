@@ -70,6 +70,14 @@ func parseCockpitZipIntoBundle(data []byte, vault *persistence.SecretVault, bund
 		"accounts/antigravity.json":     PlatformAntigravity,
 		"accounts/antigravity_ide.json": PlatformAntigravity,
 		"accounts/workbuddy.json":       PlatformWorkBuddy,
+		"accounts/trae.json":            TraeVariantGlobal,
+		"accounts/trae_cn.json":         TraeVariantCN,
+		"accounts/trae_solo.json":       TraeVariantSolo,
+		"accounts/trae_solo_cn.json":    TraeVariantSoloCN,
+		"accounts/qoder.json":           QoderChannelGlobal,
+		"accounts/qoder_cn.json":        QoderChannelCN,
+		"accounts/kiro.json":            PlatformKiro,
+		"accounts/cursor.json":          PlatformCursor,
 	}
 	for path, raw := range entries {
 		if !strings.HasPrefix(path, "accounts/") || !strings.HasSuffix(path, ".json") {
@@ -126,11 +134,21 @@ func parseJSONOrTextIntoBundle(text, platformHint, passphrase string, vault *per
 			if err != nil {
 				return false, errors.New("主密码错误或加密数据已损坏")
 			}
+			if env.Compression == "gzip" {
+				plain, err = persistence.GzipDecompress(plain, maxZipTotalBytes)
+				if err != nil {
+					return false, fmt.Errorf("解压加密备份失败: %w", err)
+				}
+			}
 			_, err = parseJSONOrTextIntoBundle(string(plain), platformHint, "", vault, bundle)
 			bundle.DetectedFormat = moteEncExportFmt
 			return false, err
 		}
 		schema := firstString(root, "schema")
+		if schema == motePortableSchemaV1 {
+			parseMotePortableBundleIntoPending(root, bundle)
+			return false, nil
+		}
 		if schema == "cockpit-tools.data-transfer" {
 			bundle.DetectedFormat = schema
 			bundle.ExportedAt = firstString(root, "exported_at")
@@ -181,6 +199,14 @@ func parseJSONOrTextIntoBundle(text, platformHint, passphrase string, vault *per
 			bundle.AntigravityItems = append(bundle.AntigravityItems, map[string]any{"refresh_token": tok})
 		case hint == PlatformWorkBuddy:
 			bundle.WorkBuddyItems = append(bundle.WorkBuddyItems, map[string]any{"access_token": tok})
+		case hint == PlatformTrae || hint == TraeVariantCN || hint == TraeVariantSolo || hint == TraeVariantSoloCN:
+			bundle.TraeItems = append(bundle.TraeItems, map[string]any{"access_token": tok, "_mote_variant": hint})
+		case hint == PlatformQoder || hint == QoderChannelCN:
+			bundle.QoderItems = append(bundle.QoderItems, map[string]any{"access_token": tok, "_mote_channel": hint})
+		case hint == PlatformKiro:
+			bundle.KiroItems = append(bundle.KiroItems, map[string]any{"refresh_token": tok})
+		case hint == PlatformCursor || strings.Contains(tok, "WorkosCursorSessionToken=") || strings.Contains(tok, "::"):
+			bundle.CursorItems = append(bundle.CursorItems, map[string]any{"access_token": tok})
 		case hint == PlatformCodex || strings.HasPrefix(tok, "sk-"):
 			if strings.HasPrefix(tok, "sk-") {
 				bundle.CodexItems = append(bundle.CodexItems, map[string]any{"auth_mode": "apikey", "OPENAI_API_KEY": tok})
@@ -241,6 +267,34 @@ func parseCockpitPlatformsMap(raw any, bundle *pendingImportBundle) {
 					bundle.WorkBuddyItems = append(bundle.WorkBuddyItems, m)
 				}
 			}
+		case "trae", "trae_cn", "trae_solo", "trae_solo_cn":
+			v := strings.ToLower(k)
+			for _, el := range arr {
+				if m, ok := el.(map[string]any); ok {
+					m["_mote_variant"] = v
+					bundle.TraeItems = append(bundle.TraeItems, m)
+				}
+			}
+		case "qoder", "qoder_cn":
+			ch := strings.ToLower(k)
+			for _, el := range arr {
+				if m, ok := el.(map[string]any); ok {
+					m["_mote_channel"] = ch
+					bundle.QoderItems = append(bundle.QoderItems, m)
+				}
+			}
+		case "kiro":
+			for _, el := range arr {
+				if m, ok := el.(map[string]any); ok {
+					bundle.KiroItems = append(bundle.KiroItems, m)
+				}
+			}
+		case "cursor":
+			for _, el := range arr {
+				if m, ok := el.(map[string]any); ok {
+					bundle.CursorItems = append(bundle.CursorItems, m)
+				}
+			}
 		default:
 			bundle.SkippedPlatforms = append(bundle.SkippedPlatforms, ImportSkippedPlatform{Platform: k, Count: len(arr)})
 		}
@@ -287,6 +341,14 @@ func parseCockpitConfigGroups(cfg map[string]any, bundle *pendingImportBundle) {
 		extractGroupList(PlatformWorkBuddy, pGroups["workbuddy"])
 		extractGroupList(PlatformCodex, pGroups["codex"])
 		extractGroupList(PlatformAntigravity, pGroups["antigravity"])
+		extractGroupList(PlatformTrae, pGroups["trae"])
+		extractGroupList(PlatformTrae, pGroups["trae_cn"])
+		extractGroupList(PlatformTrae, pGroups["trae_solo"])
+		extractGroupList(PlatformTrae, pGroups["trae_solo_cn"])
+		extractGroupList(PlatformQoder, pGroups["qoder"])
+		extractGroupList(PlatformQoder, pGroups["qoder_cn"])
+		extractGroupList(PlatformKiro, pGroups["kiro"])
+		extractGroupList(PlatformCursor, pGroups["cursor"])
 	}
 }
 
@@ -301,6 +363,36 @@ func classifyAndAppendItem(m map[string]any, platformHint string, bundle *pendin
 		return
 	case PlatformWorkBuddy:
 		bundle.WorkBuddyItems = append(bundle.WorkBuddyItems, m)
+		return
+	case PlatformTrae, TraeVariantCN, TraeVariantSolo, TraeVariantSoloCN:
+		m["_mote_variant"] = hint
+		bundle.TraeItems = append(bundle.TraeItems, m)
+		return
+	case PlatformQoder, QoderChannelCN:
+		m["_mote_channel"] = hint
+		bundle.QoderItems = append(bundle.QoderItems, m)
+		return
+	case PlatformKiro:
+		bundle.KiroItems = append(bundle.KiroItems, m)
+		return
+	case PlatformCursor:
+		bundle.CursorItems = append(bundle.CursorItems, m)
+		return
+	}
+	if m["trae_auth_raw"] != nil || m["trae_usage_raw"] != nil || m["trae_entitlement_raw"] != nil || m["trae_server_raw"] != nil {
+		bundle.TraeItems = append(bundle.TraeItems, m)
+		return
+	}
+	if m["auth_user_info_raw"] != nil || m["auth_credit_usage_raw"] != nil || m["auth_user_plan_raw"] != nil {
+		bundle.QoderItems = append(bundle.QoderItems, m)
+		return
+	}
+	if m["kiro_auth_token_raw"] != nil || m["kiro_usage_raw"] != nil || m["idc_region"] != nil || m["client_id_hash"] != nil {
+		bundle.KiroItems = append(bundle.KiroItems, m)
+		return
+	}
+	if m["cursor_auth_raw"] != nil || m["cursor_usage_raw"] != nil || m["membership_type"] != nil || m["sand_usage"] != nil {
+		bundle.CursorItems = append(bundle.CursorItems, m)
 		return
 	}
 	if m["quota_raw"] != nil || m["profile_raw"] != nil || m["auth_raw"] != nil || m["dosage_notify_code"] != nil || m["checkin_streak"] != nil || m["allAccounts"] != nil {

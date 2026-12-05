@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { BellRing, CalendarCheck2, Layers, Search, Users, X } from "lucide-react";
 import { MoteIconButton } from "@mote/core-design-system";
 import type { PlatformSubTab } from "./AIHubState";
+import type { RegionFilterValue } from "./types";
 
 export interface PlatformSubTabContext {
   readonly activeSubTab: PlatformSubTab;
@@ -11,10 +12,56 @@ export interface PlatformSubTabContext {
   readonly onChangeSubTab: (tab: PlatformSubTab) => void;
 }
 
+export interface RegionFilterContext {
+  readonly value: RegionFilterValue;
+  readonly cnCount: number;
+  readonly globalCount: number;
+  readonly onChange: (value: RegionFilterValue) => void;
+}
+
 export interface WorkBuddyCheckinContext {
   readonly busy: boolean;
+  readonly label?: string;
+  readonly testId?: string;
   readonly onCheckinAll: () => void;
 }
+
+export const RegionFilterPill: React.FC<{ readonly context: RegionFilterContext }> = ({ context }) => (
+  <div
+    data-testid="aihub-region-filter"
+    role="group"
+    aria-label="区域渠道筛选"
+    className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-[9px] p-0.5"
+    style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+  >
+    {(
+      [
+        { id: "all", label: "全部" },
+        { id: "cn", label: `国内 ${context.cnCount}` },
+        { id: "global", label: `国际 ${context.globalCount}` },
+      ] as readonly { id: RegionFilterValue; label: string }[]
+    ).map((opt) => {
+      const active = context.value === opt.id;
+      return (
+        <button
+          key={opt.id}
+          type="button"
+          data-testid={`region-filter-${opt.id}`}
+          aria-pressed={active}
+          onClick={() => context.onChange(opt.id)}
+          className="mote-focus-ring inline-flex h-[26px] shrink-0 items-center rounded-[7px] px-2 text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+          style={{
+            backgroundColor: active ? "var(--mote-surface)" : "transparent",
+            color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+            boxShadow: active ? "var(--mote-shadow-pill)" : "none",
+          }}
+        >
+          {opt.label}
+        </button>
+      );
+    })}
+  </div>
+);
 
 export const PlatformSubTabs: React.FC<{ readonly context: PlatformSubTabContext }> = ({ context }) => (
   <div
@@ -54,6 +101,7 @@ export const PlatformSubTabs: React.FC<{ readonly context: PlatformSubTabContext
 export const WorkBuddyCheckinAllButton: React.FC<{ readonly context: WorkBuddyCheckinContext }> = ({ context }) => (
   <button
     type="button"
+    data-testid={context.testId ?? "ai-checkin-all"}
     disabled={context.busy}
     onClick={context.onCheckinAll}
     className="mote-focus-ring inline-flex h-8 shrink-0 items-center gap-1 rounded-[9px] px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)] disabled:opacity-50"
@@ -64,7 +112,7 @@ export const WorkBuddyCheckinAllButton: React.FC<{ readonly context: WorkBuddyCh
     }}
   >
     <CalendarCheck2 size={13} />
-    全签
+    {context.label ?? "全签"}
   </button>
 );
 
