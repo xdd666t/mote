@@ -16,4 +16,6 @@ var DefaultOperationTraceValues = map[string]string{
 	"aihub.sort_by":            "manual",
 	"engines.active_category":  "all",
 	"doc.active_tool":          "pdf-pages",
+	"updater.auto_check":       "true",
+	"updater.skipped_version":  "",
 }

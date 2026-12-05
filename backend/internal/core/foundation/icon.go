@@ -6,10 +6,18 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"sync"
 )
 
-// BuildAppIconPNG 动态生成抗锯齿高清 Mote 品牌圆角图标 PNG（四角透明无白底）。
-func BuildAppIconPNG(size int) []byte {
+var (
+	iconPNG64Once  sync.Once
+	iconPNG64Data  []byte
+	iconPNG256Once sync.Once
+	iconPNG256Data []byte
+)
+
+// RenderAppIconImage 生成抗锯齿高清 Mote 品牌圆角图标 NRGBA 位图（四角透明无白底）。
+func RenderAppIconImage(size int) *image.NRGBA {
 	if size < 16 {
 		size = 64
 	}
@@ -90,8 +98,30 @@ func BuildAppIconPNG(size int) []byte {
 		}
 	}
 
+	return img
+}
+
+// BuildAppIconPNG 动态生成抗锯齿高清 Mote 品牌圆角图标 PNG（64/256 常用尺寸自动缓存）。
+func BuildAppIconPNG(size int) []byte {
+	switch size {
+	case 64:
+		iconPNG64Once.Do(func() {
+			iconPNG64Data = encodeAppIconPNG(64)
+		})
+		return iconPNG64Data
+	case 256, 0:
+		iconPNG256Once.Do(func() {
+			iconPNG256Data = encodeAppIconPNG(256)
+		})
+		return iconPNG256Data
+	default:
+		return encodeAppIconPNG(size)
+	}
+}
+
+func encodeAppIconPNG(size int) []byte {
 	var buf bytes.Buffer
-	_ = png.Encode(&buf, img)
+	_ = png.Encode(&buf, RenderAppIconImage(size))
 	return buf.Bytes()
 }
 

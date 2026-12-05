@@ -14,6 +14,8 @@ export const DefaultOperationTraceValues = {
   "aihub.sort_by": "manual",
   "engines.active_category": "all",
   "doc.active_tool": "pdf-pages",
+  "updater.auto_check": "true",
+  "updater.skipped_version": "",
 } as const;
 
 export type OperationTraceKey = keyof typeof DefaultOperationTraceValues;
@@ -32,4 +34,6 @@ export const OperationTraceKeys = {
   aihubSortBy: "aihub.sort_by",
   enginesActiveCategory: "engines.active_category",
   docActiveTool: "doc.active_tool",
+  updaterAutoCheck: "updater.auto_check",
+  updaterSkippedVersion: "updater.skipped_version",
 } as const satisfies Record<string, OperationTraceKey>;

@@ -3,6 +3,9 @@ dist/
 backend/mote-desktop.exe
 backend/mote-desktop
 backend/cmd/mote-desktop/*.syso
+docs/installer/*.exe
+config/update-keys/
+local.properties
 web/dist/
 web/public/cmaps/
 web/public/standard_fonts/
