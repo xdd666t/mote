@@ -1,4 +1,6 @@
 export type TaskbarMonitorStyle = "trio" | "capsule" | "minimal";
+export type TaskbarMonitorSurface = "seamless" | "glass";
+export type TaskbarAiQuotaMode = "ring" | "compact";
 export type TaskbarMonitorDock = "left" | "tray-left" | "floating";
 export type TaskbarMonitorTheme = "auto" | "light" | "dark";
 export type TaskbarSpeedUnit = "bytes" | "bits";
@@ -6,6 +8,12 @@ export type TaskbarSpeedUnit = "bytes" | "bits";
 export interface TaskbarMonitorConfig {
   enabled: boolean;
   style: TaskbarMonitorStyle;
+  surface?: TaskbarMonitorSurface;
+  showNet?: boolean;
+  showCpuRam?: boolean;
+  showAiQuota?: boolean;
+  aiPlatforms?: string[];
+  aiQuotaMode?: TaskbarAiQuotaMode;
   dock: TaskbarMonitorDock;
   theme: TaskbarMonitorTheme;
   unit: TaskbarSpeedUnit;
@@ -25,6 +33,29 @@ export interface TaskbarMonitorState {
   supported: boolean;
   systemLightTheme: boolean;
   hiddenByFullscreen: boolean;
+  ownerBound?: boolean;
+}
+
+export interface TaskbarAIPlatformQuota {
+  platform: string;
+  shortName: string;
+  accountId: string;
+  accountLabel: string;
+  planBadge: string;
+  primaryLabel?: string;
+  primaryPct: number;
+  primaryText: string;
+  secondaryLabel?: string;
+  secondaryPct?: number;
+  secondaryText: string;
+  unlimited: boolean;
+  accountCount: number;
+  hasAlert: boolean;
+}
+
+export interface TaskbarAIQuotaSnapshot {
+  platforms: TaskbarAIPlatformQuota[];
+  updatedAt: number;
 }
 
 export interface SystemMetricsSample {
@@ -51,6 +82,7 @@ export interface TaskbarMonitorSnapshot {
   latest: SystemMetricsSample;
   history: SystemMetricsSample[];
   adapters: NetworkAdapterInfo[];
+  aiQuota?: TaskbarAIQuotaSnapshot;
 }
 
 export interface ContextMenuStatus {
@@ -116,6 +148,12 @@ export interface UnlockerActionResult {
 export const DEFAULT_TASKBAR_CONFIG: TaskbarMonitorConfig = {
   enabled: false,
   style: "trio",
+  surface: "seamless",
+  showNet: true,
+  showCpuRam: true,
+  showAiQuota: true,
+  aiPlatforms: [],
+  aiQuotaMode: "ring",
   dock: "left",
   theme: "auto",
   unit: "bytes",

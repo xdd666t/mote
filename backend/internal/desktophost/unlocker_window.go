@@ -9,6 +9,7 @@ import (
 )
 
 // UnlockerWindowManager 管理独立精巧的文件解除占用弹窗（/?view=file-unlocker）。
+// 小窗打开即常驻置顶，并在唤醒或复用时主动提升到系统前台，避免被主窗口或资源管理器遮挡。
 type UnlockerWindowManager struct {
 	mu                  sync.Mutex
 	win                 *mygo.Window
@@ -52,43 +53,15 @@ func (m *UnlockerWindowManager) OpenUnlocker(baseURL string, targetPath string) 
 		if cb != nil && cleanTarget != "" {
 			cb(cleanTarget)
 		}
-		win.Show()
-		win.Focus()
+		presentUnlockerWindow(win)
 		return nil
 	}
 
-	query := "view=file-unlocker"
-	if cleanTarget != "" {
-		query += "&target=" + url.QueryEscape(cleanTarget)
-	}
-	loadURL := strings.TrimRight(baseURL, "/") + "/?" + query
-	if m.useEmbeddedFrontend {
-		loadURL = "/?" + query
-	}
-
-	opts := mygo.WindowOptions{
-		Title:           "Mote 文件解除占用",
-		URL:             loadURL,
-		Width:           590,
-		Height:          480,
-		MinWidth:        500,
-		MinHeight:       400,
-		MaxWidth:        900,
-		MaxHeight:       760,
-		Frameless:       true,
-		Hidden:          true,
-		DisableMaximize: true,
-		StateKey:        "mote_systools_file_unlocker",
-		BackgroundColor: "light-dark(#f7f8fc, #0e121b)",
-		Page: mygo.PageOptions{
-			TrustedOrigins: trustedLocalOrigins(baseURL),
-		},
-	}
-
+	opts := buildUnlockerWindowOptions(baseURL, cleanTarget, m.useEmbeddedFrontend)
 	win := mygo.NewWindow(opts)
+	win.SetAlwaysOnTop(true)
 	win.OnReadyToShow(func() {
-		win.Show()
-		win.Focus()
+		presentUnlockerWindow(win)
 	})
 	win.OnClosed(func() {
 		m.mu.Lock()
@@ -111,4 +84,49 @@ func (m *UnlockerWindowManager) CloseUnlocker() {
 	if !headless && win != nil && !win.IsDestroyed() {
 		win.Close()
 	}
+}
+
+func buildUnlockerWindowOptions(baseURL string, cleanTarget string, useEmbeddedFrontend bool) mygo.WindowOptions {
+	query := "view=file-unlocker"
+	if cleanTarget != "" {
+		query += "&target=" + url.QueryEscape(cleanTarget)
+	}
+	loadURL := strings.TrimRight(baseURL, "/") + "/?" + query
+	if useEmbeddedFrontend {
+		loadURL = "/?" + query
+	}
+	return mygo.WindowOptions{
+		Title:           "Mote 文件解除占用",
+		URL:             loadURL,
+		Width:           590,
+		Height:          480,
+		MinWidth:        500,
+		MinHeight:       400,
+		MaxWidth:        900,
+		MaxHeight:       760,
+		Frameless:       true,
+		Hidden:          true,
+		AlwaysOnTop:     true,
+		DisableMaximize: true,
+		StateKey:        "mote_systools_file_unlocker",
+		BackgroundColor: "light-dark(#f7f8fc, #0e121b)",
+		Page: mygo.PageOptions{
+			TrustedOrigins: trustedLocalOrigins(baseURL),
+		},
+	}
+}
+
+func presentUnlockerWindow(win *mygo.Window) {
+	if win == nil || win.IsDestroyed() {
+		return
+	}
+	win.SetAlwaysOnTop(true)
+	win.Show()
+	win.Focus()
+	mygo.RunOnMain(func() {
+		if win.IsDestroyed() {
+			return
+		}
+		bringWindowToFront(win.NativeHandle(), true)
+	})
 }

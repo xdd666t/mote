@@ -47,6 +47,7 @@ type Config struct {
 	WindowHost            WindowHost
 	FloatingCardHost      contract.FloatingCardHost
 	TaskbarMonitorHost    contract.TaskbarMonitorHost
+	TaskbarPopoverHost    contract.TaskbarPopoverHost
 	FileUnlockerHost      contract.FileUnlockerWindowHost
 	DesktopUpdateProvider contract.DesktopUpdateProvider
 	OnTrayUpdated         func(contract.TrayContribution)
@@ -55,18 +56,18 @@ type Config struct {
 
 // RuntimeGraph 是 Mote 后端唯一组合根，持有全部核心原语与五大工坊无头运行时。
 type RuntimeGraph struct {
-	Paths            foundation.AppPaths
-	Store            *persistence.Store
-	Vault            *persistence.SecretVault
-	Logger           *logging.Logger
-	HTTPClient       *netutil.Client
-	JobManager       *jobs.Manager
-	SettingsRuntime  *settings.Runtime
-	UpdaterRuntime   *updater.Runtime
-	EngineRuntime    *engines.Runtime
-	AIHubRuntime     *aihub.Runtime
-	VisionRuntime    *vision.Runtime
-	DocRuntime       *doc.Runtime
+	Paths              foundation.AppPaths
+	Store              *persistence.Store
+	Vault              *persistence.SecretVault
+	Logger             *logging.Logger
+	HTTPClient         *netutil.Client
+	JobManager         *jobs.Manager
+	SettingsRuntime    *settings.Runtime
+	UpdaterRuntime     *updater.Runtime
+	EngineRuntime      *engines.Runtime
+	AIHubRuntime       *aihub.Runtime
+	VisionRuntime      *vision.Runtime
+	DocRuntime         *doc.Runtime
 	MediaRuntime       *media.Runtime
 	SysToolsRuntime    *systools.Runtime
 	SysGeekRuntime     *sysgeek.Runtime
@@ -75,9 +76,11 @@ type RuntimeGraph struct {
 	WindowHost         WindowHost
 	FloatingCardHost   contract.FloatingCardHost
 	TaskbarMonitorHost contract.TaskbarMonitorHost
+	TaskbarPopoverHost contract.TaskbarPopoverHost
 	FileUnlockerHost   contract.FileUnlockerWindowHost
-	trayContributors []contract.TrayContributor
-	onTrayUpdated    func(contract.TrayContribution)
+	trayContributors   []contract.TrayContributor
+	onTrayUpdated      func(contract.TrayContribution)
+	onNotify           func(title, body string)
 
 	shutdownOnce sync.Once
 }
@@ -109,6 +112,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		WindowHost:         cfg.WindowHost,
 		FloatingCardHost:   cfg.FloatingCardHost,
 		TaskbarMonitorHost: cfg.TaskbarMonitorHost,
+		TaskbarPopoverHost: cfg.TaskbarPopoverHost,
 		FileUnlockerHost:   cfg.FileUnlockerHost,
 		onTrayUpdated:      cfg.OnTrayUpdated,
 	}
@@ -139,6 +143,9 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 
 	broadcast := func(topic string, payload any) {
 		g.RPCServer.Broadcast(topic, payload)
+		if topic == "aihub.updated" && g.SysToolsRuntime != nil && g.AIHubRuntime != nil {
+			g.SysToolsRuntime.NotifyAIQuotaUpdated(g.AIHubRuntime.BuildTaskbarQuotaSnapshot())
+		}
 		if (topic == "aihub.updated" || topic == "systools.taskbarState") && g.onTrayUpdated != nil {
 			g.onTrayUpdated(g.TrayContribution())
 		}
@@ -184,6 +191,11 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 			}
 			return g.WindowHost.OpenWindow(g.RPCServer.BaseURL())
 		},
+		OnSelectTaskbarPlatform: func(platform string) {
+			if g.TaskbarMonitorHost != nil {
+				g.TaskbarMonitorHost.SelectPlatform(platform)
+			}
+		},
 	})
 	g.VisionRuntime.RegisterRPC(g.RPCServer)
 	g.DocRuntime.RegisterRPC(g.RPCServer)
@@ -191,11 +203,33 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	g.SysToolsRuntime.RegisterRPC(g.RPCServer, systools.RPCHostDeps{
 		TaskbarHost:  g.TaskbarMonitorHost,
 		UnlockerHost: g.FileUnlockerHost,
-		BaseURL:      g.RPCServer.BaseURL,
+		AIQuotaProvider: func() contract.TaskbarAIQuotaSnapshot {
+			return g.AIHubRuntime.BuildTaskbarQuotaSnapshot()
+		},
+		BaseURL: g.RPCServer.BaseURL,
 		FocusMainWindow: func() error {
 			return g.ReattachWebWindow()
 		},
 	})
+	if g.TaskbarMonitorHost != nil {
+		g.TaskbarMonitorHost.SetQuotaMenuProvider(func() contract.TrayContribution {
+			return g.AIHubRuntime.TrayContribution()
+		})
+		g.TaskbarMonitorHost.SetTrayActionHandler(func(actionID string) {
+			notif, _ := g.HandleTrayAction(context.Background(), actionID)
+			if notif != nil && notif.Title != "" && g.onNotify != nil {
+				g.onNotify(notif.Title, notif.Body)
+			}
+		})
+		g.TaskbarMonitorHost.SetOpenPopoverCallback(func(anchor contract.TaskbarAnchorRect, platform string) {
+			if platform != "" {
+				g.RPCServer.Broadcast("aihub.popoverPlatform", map[string]string{"platform": platform})
+			}
+			if g.TaskbarPopoverHost != nil {
+				_ = g.TaskbarPopoverHost.TogglePopover(g.RPCServer.BaseURL(), anchor, platform)
+			}
+		})
+	}
 	g.SysGeekRuntime.RegisterRPC(g.RPCServer)
 
 	if err = g.RPCServer.Start(); err != nil {
@@ -208,6 +242,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 }
 
 func (g *RuntimeGraph) SetDesktopNotificationHandler(fn func(title, body string)) {
+	g.onNotify = fn
 	if g.AIHubRuntime == nil {
 		return
 	}
@@ -218,6 +253,13 @@ func (g *RuntimeGraph) SetDesktopNotificationHandler(fn func(title, body string)
 	g.AIHubRuntime.SetNotificationHandler(func(n aihub.DesktopNotification) {
 		fn(n.Title, n.Body)
 	})
+}
+
+// NotifyDesktopNativeReady 在桌面宿主（mygo）完成原生与 DPI 初始化后触发，补启任务栏监控条并同步首批 AI 额度。
+func (g *RuntimeGraph) NotifyDesktopNativeReady() {
+	if g.SysToolsRuntime != nil {
+		g.SysToolsRuntime.OnDesktopNativeReady()
+	}
 }
 
 func (g *RuntimeGraph) TrayContribution() contract.TrayContribution {
@@ -234,12 +276,17 @@ func (g *RuntimeGraph) TrayContribution() contract.TrayContribution {
 }
 
 func (g *RuntimeGraph) refreshTrayIfTraceAffected(updates map[string]string) {
-	if g.onTrayUpdated == nil || len(updates) == 0 {
+	if len(updates) == 0 {
 		return
 	}
 	for k := range updates {
 		if strings.HasPrefix(k, "aihub.tab_filter_") {
-			g.onTrayUpdated(g.TrayContribution())
+			if g.onTrayUpdated != nil {
+				g.onTrayUpdated(g.TrayContribution())
+			}
+			if g.SysToolsRuntime != nil && g.AIHubRuntime != nil {
+				g.SysToolsRuntime.NotifyAIQuotaUpdated(g.AIHubRuntime.BuildTaskbarQuotaSnapshot())
+			}
 			return
 		}
 	}

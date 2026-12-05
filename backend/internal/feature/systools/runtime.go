@@ -23,38 +23,41 @@ const (
 	trayToggleTaskbarID    = "systools.toggle_taskbar_monitor"
 )
 
-// TaskbarMonitorSnapshot 描述「任务栏网速」工作台的一次性完整快照。
+// TaskbarMonitorSnapshot 描述「任务栏网速与 AI 额度」工作台的一次性完整快照。
 type TaskbarMonitorSnapshot struct {
-	State    contract.TaskbarMonitorState   `json:"state"`
-	Latest   contract.SystemMetricsSample   `json:"latest"`
-	History  []contract.SystemMetricsSample `json:"history"`
-	Adapters []NetworkAdapterInfo           `json:"adapters"`
+	State    contract.TaskbarMonitorState    `json:"state"`
+	Latest   contract.SystemMetricsSample    `json:"latest"`
+	History  []contract.SystemMetricsSample  `json:"history"`
+	Adapters []NetworkAdapterInfo            `json:"adapters"`
+	AIQuota  contract.TaskbarAIQuotaSnapshot `json:"aiQuota"`
 }
 
 // RPCHostDeps 由 background 组合根注入，避免 systools 反向依赖 desktophost 或 mygo。
 type RPCHostDeps struct {
 	TaskbarHost     contract.TaskbarMonitorHost
 	UnlockerHost    contract.FileUnlockerWindowHost
+	AIQuotaProvider func() contract.TaskbarAIQuotaSnapshot
 	BaseURL         func() string
 	FocusMainWindow func() error
 }
 
 type Runtime struct {
-	mu            sync.RWMutex
-	paths         foundation.AppPaths
-	store         *persistence.Store
-	logger        *logging.Logger
-	broadcast     func(topic string, payload any)
-	collector     *metricsCollector
-	taskbarHost   contract.TaskbarMonitorHost
-	unlockerHost  contract.FileUnlockerWindowHost
-	baseURL       func() string
-	focusMainWin  func() error
-	taskbarCfg    contract.TaskbarMonitorConfig
-	history       []contract.SystemMetricsSample
-	hostsProfiles []HostsProfile
-	stopCh        chan struct{}
-	stopOnce      sync.Once
+	mu              sync.RWMutex
+	paths           foundation.AppPaths
+	store           *persistence.Store
+	logger          *logging.Logger
+	broadcast       func(topic string, payload any)
+	collector       *metricsCollector
+	taskbarHost     contract.TaskbarMonitorHost
+	unlockerHost    contract.FileUnlockerWindowHost
+	aiQuotaProvider func() contract.TaskbarAIQuotaSnapshot
+	baseURL         func() string
+	focusMainWin    func() error
+	taskbarCfg      contract.TaskbarMonitorConfig
+	history         []contract.SystemMetricsSample
+	hostsProfiles   []HostsProfile
+	stopCh          chan struct{}
+	stopOnce        sync.Once
 }
 
 func NewRuntime(
@@ -88,6 +91,7 @@ func (r *Runtime) BindHostDeps(deps RPCHostDeps) {
 	r.mu.Lock()
 	r.taskbarHost = deps.TaskbarHost
 	r.unlockerHost = deps.UnlockerHost
+	r.aiQuotaProvider = deps.AIQuotaProvider
 	r.baseURL = deps.BaseURL
 	r.focusMainWin = deps.FocusMainWindow
 	cfg := r.taskbarCfg
@@ -102,10 +106,47 @@ func (r *Runtime) BindHostDeps(deps RPCHostDeps) {
 			r.handleOpenTaskbarSettings()
 		})
 		deps.TaskbarHost.PushSample(latest)
-		if cfg.Enabled && cfg.AutoStart {
+		if deps.AIQuotaProvider != nil {
+			deps.TaskbarHost.PushAIQuota(deps.AIQuotaProvider())
+		}
+		if cfg.Enabled && cfg.AutoStart && foundation.IsDesktopNativeReady() {
 			_, _ = deps.TaskbarHost.ApplyConfig(cfg)
 		}
 	}
+}
+
+// OnDesktopNativeReady 在 mygo 桌面原生运行时与 DPI 感知初始化完成后自动拉起任务栏融合条。
+func (r *Runtime) OnDesktopNativeReady() {
+	r.mu.RLock()
+	cfg := r.taskbarCfg
+	host := r.taskbarHost
+	latest := r.latestSampleLocked()
+	quotaFn := r.aiQuotaProvider
+	r.mu.RUnlock()
+	if host == nil {
+		return
+	}
+	host.NotifyNativeReady()
+	host.PushSample(latest)
+	if quotaFn != nil {
+		host.PushAIQuota(quotaFn())
+	}
+	if cfg.Enabled && cfg.AutoStart {
+		if st, err := host.ApplyConfig(cfg); err == nil {
+			r.emit("systools.taskbarState", st)
+		}
+	}
+}
+
+// NotifyAIQuotaUpdated 接收来自组合根的 AI 额度快照更新，实时推送到任务栏与设置页预览。
+func (r *Runtime) NotifyAIQuotaUpdated(snap contract.TaskbarAIQuotaSnapshot) {
+	r.mu.RLock()
+	host := r.taskbarHost
+	r.mu.RUnlock()
+	if host != nil {
+		host.PushAIQuota(snap)
+	}
+	r.emit("systools.taskbarQuota", snap)
 }
 
 func (r *Runtime) emit(topic string, payload any) {
@@ -196,19 +237,25 @@ func (r *Runtime) TaskbarState() contract.TaskbarMonitorState {
 	}
 }
 
-// TaskbarSnapshot 返回完整状态、实时采样、历史序列与网卡清单。
+// TaskbarSnapshot 返回完整状态、实时采样、历史序列、网卡清单与当前 AI 额度快照。
 func (r *Runtime) TaskbarSnapshot() TaskbarMonitorSnapshot {
 	st := r.TaskbarState()
 	r.mu.RLock()
 	hist := make([]contract.SystemMetricsSample, len(r.history))
 	copy(hist, r.history)
 	latest := r.latestSampleLocked()
+	quotaFn := r.aiQuotaProvider
 	r.mu.RUnlock()
+	var aiQuota contract.TaskbarAIQuotaSnapshot
+	if quotaFn != nil {
+		aiQuota = quotaFn()
+	}
 	return TaskbarMonitorSnapshot{
 		State:    st,
 		Latest:   latest,
 		History:  hist,
 		Adapters: r.collector.ListAdapters(),
+		AIQuota:  aiQuota,
 	}
 }
 

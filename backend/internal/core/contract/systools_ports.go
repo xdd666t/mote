@@ -1,27 +1,80 @@
 package contract
 
-// TaskbarMonitorConfig 描述任务栏网速与系统状态悬浮胶囊的持久化配置。
+import "strings"
+
+// TaskbarMonitorConfig 描述任务栏原生融合监控条的持久化配置。
 type TaskbarMonitorConfig struct {
-	Enabled          bool   `json:"enabled"`
-	Style            string `json:"style"`            // "trio" | "capsule" | "minimal"
-	Dock             string `json:"dock"`             // "left" | "tray-left" | "floating"
-	Theme            string `json:"theme"`            // "auto" | "light" | "dark"
-	Unit             string `json:"unit"`             // "bytes" | "bits"
-	AdapterName      string `json:"adapterName"`      // 空字符串表示自动聚合活跃物理网卡
-	OffsetX          int    `json:"offsetX"`          // 任务栏停靠时的水平微调偏移 (DIP)
-	FloatX           int    `json:"floatX"`           // 桌面自由悬浮模式 X 坐标
-	FloatY           int    `json:"floatY"`           // 桌面自由悬浮模式 Y 坐标
-	Locked           bool   `json:"locked"`           // 锁定位置禁止拖拽
-	ClickThrough     bool   `json:"clickThrough"`     // 鼠标穿透
-	HideOnFullscreen bool   `json:"hideOnFullscreen"` // 全屏应用/游戏时自动隐藏
-	AutoStart        bool   `json:"autoStart"`        // Mote 启动时自动开启任务栏状态胶囊
+	Enabled          bool     `json:"enabled"`
+	Style            string   `json:"style"`                 // 兼容旧字段："trio" | "capsule" | "minimal"
+	Surface          string   `json:"surface,omitempty"`     // "seamless"（原生无底板融合） | "glass"（通透微玻璃）
+	ShowNet          *bool    `json:"showNet,omitempty"`     // 显示实时上传/下载网速
+	ShowCpuRam       *bool    `json:"showCpuRam,omitempty"`  // 显示紧凑无进度条 CPU & 内存
+	ShowAiQuota      *bool    `json:"showAiQuota,omitempty"` // 显示 AI 额度微圆环仪表
+	AiPlatforms      []string `json:"aiPlatforms,omitempty"` // 固定显示的 AI 平台（最多 2 个），空表示自动显示最活跃平台
+	AiQuotaMode      string   `json:"aiQuotaMode,omitempty"` // "ring"（矢量微圆环+双行） | "compact"（超紧凑微点）
+	Dock             string   `json:"dock"`                  // "left" | "tray-left" | "floating"
+	Theme            string   `json:"theme"`                 // "auto" | "light" | "dark"
+	Unit             string   `json:"unit"`                  // "bytes" | "bits"
+	AdapterName      string   `json:"adapterName"`           // 空字符串表示自动聚合活跃物理网卡
+	OffsetX          int      `json:"offsetX"`               // 任务栏停靠时的水平微调偏移 (DIP)
+	FloatX           int      `json:"floatX"`                // 桌面自由悬浮模式 X 坐标
+	FloatY           int      `json:"floatY"`                // 桌面自由悬浮模式 Y 坐标
+	Locked           bool     `json:"locked"`                // 锁定位置禁止拖拽
+	ClickThrough     bool     `json:"clickThrough"`          // 鼠标穿透
+	HideOnFullscreen bool     `json:"hideOnFullscreen"`      // 全屏应用/游戏时自动隐藏
+	AutoStart        bool     `json:"autoStart"`             // Mote 启动时自动开启任务栏监控条
 }
 
-// DefaultTaskbarMonitorConfig 返回默认开箱即用的三联状态胶囊配置。
+// BoolPtr 返回 bool 指针，便于构造可向后兼容序列化的配置项。
+func BoolPtr(v bool) *bool { return &v }
+
+// EffectiveShowNet 返回是否启用实时网速模块。
+func (c TaskbarMonitorConfig) EffectiveShowNet() bool {
+	if c.ShowNet != nil {
+		return *c.ShowNet
+	}
+	return true
+}
+
+// EffectiveShowCpuRam 返回是否启用无进度条极简 CPU/内存模块。
+func (c TaskbarMonitorConfig) EffectiveShowCpuRam() bool {
+	if c.ShowCpuRam != nil {
+		return *c.ShowCpuRam
+	}
+	return c.Style == "" || c.Style == "trio"
+}
+
+// EffectiveShowAiQuota 返回是否启用 AI 额度微仪表模块。
+func (c TaskbarMonitorConfig) EffectiveShowAiQuota() bool {
+	if c.ShowAiQuota != nil {
+		return *c.ShowAiQuota
+	}
+	return c.Style == "" || c.Style == "trio"
+}
+
+// EffectiveSurface 返回最终任务栏材质（"seamless" | "glass"）。
+func (c TaskbarMonitorConfig) EffectiveSurface() string {
+	switch c.Surface {
+	case "seamless", "glass":
+		return c.Surface
+	}
+	if c.Style == "capsule" {
+		return "glass"
+	}
+	return "seamless"
+}
+
+// DefaultTaskbarMonitorConfig 返回默认开箱即用的三联原生融合配置（网速 + CPU/RAM + AI 额度）。
 func DefaultTaskbarMonitorConfig() TaskbarMonitorConfig {
 	return TaskbarMonitorConfig{
 		Enabled:          false,
 		Style:            "trio",
+		Surface:          "seamless",
+		ShowNet:          BoolPtr(true),
+		ShowCpuRam:       BoolPtr(true),
+		ShowAiQuota:      BoolPtr(true),
+		AiPlatforms:      []string{},
+		AiQuotaMode:      "ring",
 		Dock:             "left",
 		Theme:            "auto",
 		Unit:             "bytes",
@@ -36,13 +89,72 @@ func DefaultTaskbarMonitorConfig() TaskbarMonitorConfig {
 	}
 }
 
-// NormalizeTaskbarMonitorConfig 规范化并修补非法配置字段。
+var validTaskbarAIPlatforms = map[string]bool{
+	"codex":       true,
+	"antigravity": true,
+	"workbuddy":   true,
+	"trae":        true,
+	"qoder":       true,
+	"kiro":        true,
+	"cursor":      true,
+}
+
+// NormalizeTaskbarMonitorConfig 规范化配置并平滑向后迁移旧 style 配置。
 func NormalizeTaskbarMonitorConfig(in TaskbarMonitorConfig) TaskbarMonitorConfig {
 	switch in.Style {
 	case "trio", "capsule", "minimal":
 	default:
 		in.Style = "trio"
 	}
+
+	// 平滑迁移缺失的新字段
+	showNet := in.EffectiveShowNet()
+	showCpu := in.EffectiveShowCpuRam()
+	showAI := in.EffectiveShowAiQuota()
+	if !showNet && !showCpu && !showAI {
+		showNet = true
+	}
+	in.ShowNet = BoolPtr(showNet)
+	in.ShowCpuRam = BoolPtr(showCpu)
+	in.ShowAiQuota = BoolPtr(showAI)
+
+	in.Surface = in.EffectiveSurface()
+	switch in.AiQuotaMode {
+	case "ring", "compact":
+	default:
+		in.AiQuotaMode = "ring"
+	}
+
+	// 过滤非法或重复平台，最多固定 2 个避免撑爆任务栏
+	if len(in.AiPlatforms) > 0 {
+		seen := make(map[string]bool, 2)
+		clean := make([]string, 0, 2)
+		for _, raw := range in.AiPlatforms {
+			p := strings.ToLower(strings.TrimSpace(raw))
+			if !validTaskbarAIPlatforms[p] || seen[p] {
+				continue
+			}
+			seen[p] = true
+			clean = append(clean, p)
+			if len(clean) >= 2 {
+				break
+			}
+		}
+		in.AiPlatforms = clean
+	} else {
+		in.AiPlatforms = []string{}
+	}
+
+	// 保持旧 style 字段语义一致，便于右键或外部兼容读取
+	switch {
+	case showCpu || showAI:
+		in.Style = "trio"
+	case in.Surface == "glass":
+		in.Style = "capsule"
+	default:
+		in.Style = "minimal"
+	}
+
 	switch in.Dock {
 	case "left", "tray-left", "floating":
 	default:
@@ -74,6 +186,7 @@ type TaskbarMonitorState struct {
 	Supported          bool                 `json:"supported"`
 	SystemLightTheme   bool                 `json:"systemLightTheme"`
 	HiddenByFullscreen bool                 `json:"hiddenByFullscreen"`
+	OwnerBound         bool                 `json:"ownerBound"`
 }
 
 // SystemMetricsSample 描述单秒实时网速与 CPU/内存采样点。
@@ -88,14 +201,60 @@ type SystemMetricsSample struct {
 	TimestampMs int64   `json:"timestampMs"`
 }
 
+// TaskbarAIPlatformQuota 描述单个 AI 平台在任务栏微仪表上渲染所需的精炼配额摘要（纯数据契约）。
+type TaskbarAIPlatformQuota struct {
+	Platform       string `json:"platform"`       // "codex" | "antigravity" | "workbuddy" | "trae" | "qoder" | "kiro" | "cursor"
+	ShortName      string `json:"shortName"`      // "Codex" | "AG" | "WB" | "Trae" | "Qoder" | "Kiro" | "Cursor"
+	AccountID      string `json:"accountId"`
+	AccountLabel   string `json:"accountLabel"`   // 已按隐私模式脱敏的短名
+	PlanBadge      string `json:"planBadge"`      // "PRO" | "PLUS" | "API" ...
+	PrimaryLabel   string `json:"primaryLabel"`   // 上行短标签："5h" | "余" | "额" | "API"
+	PrimaryPct     int    `json:"primaryPct"`     // 0..100，-1 表示无百分比
+	PrimaryText    string `json:"primaryText"`    // 上行短值："100%" | "50%" | "无限" | "1.2k" | "Key" | "--"
+	SecondaryLabel string `json:"secondaryLabel"` // 下行短标签："7d" | "24h" | "置" | "WB"
+	SecondaryPct   int    `json:"secondaryPct"`   // 0..100，-1 表示非百分比
+	SecondaryText  string `json:"secondaryText"`  // 下行短值："71%" | "87%" | "50" | "4h后" | "PRO"
+	Unlimited      bool   `json:"unlimited"`
+	AccountCount   int    `json:"accountCount"`
+	HasAlert       bool   `json:"hasAlert"` // 剩余额度过低 (<20%)
+}
+
+// TaskbarAIQuotaSnapshot 描述全平台实时 AI 额度汇总快照。
+type TaskbarAIQuotaSnapshot struct {
+	Platforms []TaskbarAIPlatformQuota `json:"platforms"`
+	UpdatedAt int64                    `json:"updatedAt"`
+}
+
+// TaskbarAnchorRect 描述任务栏叠加层或交互分区在屏幕物理像素中的锚点位置，供弹出切号浮层定位。
+type TaskbarAnchorRect struct {
+	Left   int `json:"left"`
+	Top    int `json:"top"`
+	Right  int `json:"right"`
+	Bottom int `json:"bottom"`
+	DPI    int `json:"dpi"`
+}
+
 // TaskbarMonitorHost 由 desktophost 实现，使 systools 后端无需反向依赖 Win32/mygo。
 type TaskbarMonitorHost interface {
 	State() TaskbarMonitorState
 	ApplyConfig(cfg TaskbarMonitorConfig) (TaskbarMonitorState, error)
+	NotifyNativeReady()
 	PushSample(sample SystemMetricsSample)
+	PushAIQuota(snap TaskbarAIQuotaSnapshot)
+	SelectPlatform(platform string)
 	SetConfigChangedCallback(fn func(TaskbarMonitorConfig))
 	SetOpenSettingsCallback(fn func())
+	SetQuotaMenuProvider(fn func() TrayContribution)
+	SetTrayActionHandler(fn func(actionID string))
+	SetOpenPopoverCallback(fn func(anchor TaskbarAnchorRect, platform string))
 	Close()
+}
+
+// TaskbarPopoverHost 由 desktophost 实现，负责在任务栏正上方弹出无边框 Fluent 快捷切号浮层。
+type TaskbarPopoverHost interface {
+	TogglePopover(baseURL string, anchor TaskbarAnchorRect, platform string) error
+	HidePopover()
+	ClosePopover()
 }
 
 // FileUnlockerWindowHost 由 desktophost 实现，用于从资源管理器右键毫秒级唤起独立精巧文件解锁窗。

@@ -18,6 +18,14 @@
   #define OutputBaseName "Mote-Setup-" + MyAppVersion
 #endif
 
+#ifndef CompressionMode
+  #define CompressionMode "lzma2/normal"
+#endif
+
+#ifndef CompressionThreads
+  #define CompressionThreads "8"
+#endif
+
 #define MyAppName "Mote"
 #define MyAppExeName "Mote.exe"
 #define MyAppPublisher "Mote"
@@ -40,8 +48,10 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBaseName}
-Compression=lzma2
+Compression={#CompressionMode}
 SolidCompression=yes
+LZMAUseSeparateProcess=yes
+LZMANumBlockThreads={#CompressionThreads}
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
