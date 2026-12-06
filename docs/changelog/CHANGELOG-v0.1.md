@@ -1,5 +1,11 @@
 # Changelog Archive (v0.1)
 
+## v0.1.38 (2026-12-06)
+- 修复独立用量统计窗口顶部空白区域无法拖动及主体内容未撑满默认窗宽问题：放宽正文最大宽度至 1280px 使其在 1080px 默认弹窗下与顶栏左右精准对齐，在顶栏接入 startWindowDrag 原生拖拽与双击最大化并将 no-drag 严格收窄至导航胶囊与右侧按钮组（改动：PlatformUsageView.tsx、PlatformUsageWindow.test.tsx）
+
+## v0.1.37 (2026-12-06)
+- 优化任务栏性能与网络浮窗反馈提示：在 PopoverChrome 新增不占位的悬浮胶囊轻提示 PopoverFloatingNotice，替换 TaskbarPerfPopover 与 TaskbarNetPopover 的内联横幅，消除内存瘦身等操作引起的布局抖动
+
 ## v0.1.36 (2026-12-06)
 - 精修独立用量统计窗口视觉与交互体验：全页去除生硬等宽字体改用无衬线 tabular-nums 排版与紧凑计数，统一低饱和单主色与 155° 微渐变 KPI 卡片，修复热力图 53/7 方形比例、迷你折线 non-scaling-stroke 线宽与纤细双环图，新增零延迟自定义悬浮 Tooltip、居中无割裂胶囊顶栏并修复时间筛选框文案截断（改动：UsageSurfaceTokens.tsx、UsageCharts.tsx、UsageOverviewTab.tsx、PlatformUsageView.tsx、UsageEventsTab.tsx、UsageQuotaPricingTab.tsx、KiroCreditsLedgerTab.tsx、aihub-usage.test.tsx）
 

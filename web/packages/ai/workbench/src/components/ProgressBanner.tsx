@@ -5,8 +5,10 @@ import { maskIdentity, type ProgressEvent, type ProgressTrack } from "@mote/ai-s
 const KindLabel: Record<string, string> = {
   import_refresh: "导入后后台配额同步",
   refresh_all: "批量配额刷新",
+  batch_refresh: "批量配额刷新",
   batch_checkin: "批量签到",
   switch_account: "安全切号与客户端重启",
+  switch: "安全切号与客户端重启",
   install_cli: "安装官方 CLI",
 };
 

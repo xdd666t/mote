@@ -2,10 +2,8 @@ package antigravity
 
 import (
 	"context"
-	"encoding/json"
 	"math"
 	"strings"
-	"time"
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
@@ -174,11 +172,16 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 				cycStart = b.ResetAt - winMs
 			}
 			obsCost, obsTok, obsReqs, unp := p.measurePoolWindow(filtered, pool, cycStart, nowMs, rates, pricingMode)
+			_, rFrac := remoteBucketAnchor(b)
 			est := p.calibrator.EstimateOnly(usage.QuotaBucketInput{
 				HistoryID: key + "::" + b.Key, BucketKey: b.Key, PoolKey: pool, Period: b.Period, Label: b.Label,
-				RemainingFraction: bucketFraction(b), ResetTimeMs: b.ResetAt, WindowMs: winMs, PriorBudgetUsd: priorTierBudgetUsd(tier, b.Period),
+				RemainingFraction: rFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs, PriorBudgetUsd: priorTierBudgetUsd(tier, b.Period),
 			}, obsCost, obsTok, obsReqs, unp, nowMs)
 			est.Live = b.Live
+			if b.Live != nil && b.Live.Projected {
+				est.RemainingFraction = bucketFraction(b)
+				est.RemainingUsd = math.Round(est.PredictedTotalUsd*est.RemainingFraction*100) / 100
+			}
 			sum.Buckets = append(sum.Buckets, est)
 			if b.Period == "weekly" && est.PredictedTotalUsd > sum.PredictedWeeklyUsd {
 				sum.PredictedWeeklyUsd, sum.RemainingWeeklyUsd = est.PredictedTotalUsd, est.RemainingUsd
@@ -207,42 +210,6 @@ func (p *Plugin) measurePoolWindow(events []spi.UsageEvent, pool string, startMs
 	return
 }
 
-func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, _ json.RawMessage, _ int64) {
-	q := decodeQuota(acc)
-	if q == nil || p.calibrator == nil || p.scanner == nil {
-		return
-	}
-	nowMs := time.Now().UnixMilli()
-	res, _ := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{BypassThrottle: false})
-	key := p.UsageAccountKey(acc)
-	rates := p.PricingRates()
-	var mine []spi.UsageEvent
-	for _, ev := range res.Events {
-		if strings.EqualFold(ev.AccountEmail, key) {
-			mine = append(mine, ev)
-		}
-	}
-	for _, b := range q.Buckets {
-		pool := bucketPoolKey(b.Group, b.Key)
-		if pool == "" {
-			continue
-		}
-		winMs := int64(agFiveHoursMs)
-		if b.Period == "weekly" {
-			winMs = agSevenDaysMs
-		}
-		cycStart := nowMs - winMs
-		if b.ResetAt > nowMs {
-			cycStart = b.ResetAt - winMs
-		}
-		obsCost, obsTok, obsReqs, unp := p.measurePoolWindow(mine, pool, cycStart, nowMs, rates, "promo")
-		p.calibrator.ObserveAndEstimate(usage.QuotaBucketInput{
-			HistoryID: key + "::" + b.Key, BucketKey: b.Key, PoolKey: pool, Period: b.Period, Label: b.Label,
-			RemainingFraction: bucketFraction(b), ResetTimeMs: b.ResetAt, WindowMs: winMs, PriorBudgetUsd: priorTierBudgetUsd(q.SubscriptionTier, b.Period),
-		}, obsCost, obsTok, obsReqs, unp, nowMs)
-	}
-}
-
 func (p *Plugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEntry { return nil }
 
 func (p *Plugin) SmartRefreshTelemetry() *spi.SmartRefreshStatus {
@@ -253,112 +220,4 @@ func (p *Plugin) SmartRefreshTelemetry() *spi.SmartRefreshStatus {
 	cp := p.scanner.smartStatus
 	p.scanner.smartMu.Unlock()
 	return &cp
-}
-
-func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, nowMs int64) (json.RawMessage, bool) {
-	q := decodeQuota(acc)
-	if q == nil || len(q.Buckets) == 0 || q.UpdatedAt <= 0 || p.scanner == nil {
-		return nil, false
-	}
-	res, _ := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{})
-	key := p.UsageAccountKey(acc)
-	rates := p.PricingRates()
-	var mine []spi.UsageEvent
-	for _, ev := range res.Events {
-		if strings.EqualFold(ev.AccountEmail, key) && ev.TimestampMs > q.UpdatedAt {
-			mine = append(mine, ev)
-		}
-	}
-	if len(mine) == 0 {
-		return nil, false
-	}
-	changed := false
-	for i := range q.Buckets {
-		b := &q.Buckets[i]
-		pool := bucketPoolKey(b.Group, b.Key)
-		if pool == "" {
-			continue
-		}
-		deltaCost, _, deltaReqs, unp := p.measurePoolWindow(mine, pool, q.UpdatedAt, nowMs, rates, "promo")
-		if deltaReqs == 0 || deltaCost <= 0 {
-			continue
-		}
-		budget := priorTierBudgetUsd(q.SubscriptionTier, b.Period)
-		dropPct := (deltaCost / budget) * 100.0
-		anchorFrac := bucketFraction(*b)
-		projPct := max(0, int(math.Round(anchorFrac*100.0-dropPct)))
-		if projPct != b.Percentage || b.Live == nil {
-			b.Percentage = projPct
-			b.Live = &spi.LiveQuotaWindowMeta{
-				Projected: true, AnchorPercentage: int(math.Round(anchorFrac * 100)), AnchorFraction: anchorFrac,
-				AnchorAtMs: q.UpdatedAt, EstimatedDropPct: math.Round(dropPct*10) / 10,
-				DeltaCostUsd: math.Round(deltaCost*10000) / 10000, DeltaRequests: deltaReqs,
-				BudgetUsd: budget, BudgetSource: "prior", BudgetConfidence: "prior", UnpricedRequests: unp,
-			}
-			changed = true
-		}
-	}
-	if !changed {
-		return nil, false
-	}
-	return hostenv.MustMarshalJSON(q), true
-}
-
-func (p *Plugin) EvaluateSmartRefresh(ctx context.Context, acc spi.StoredAccount, nowMs int64) (bool, string) {
-	cfg := p.loadSettings(ctx).SmartRefresh
-	if !cfg.Enabled || p.scanner == nil {
-		return false, ""
-	}
-	q := decodeQuota(acc)
-	if q == nil || len(q.Buckets) == 0 {
-		return false, ""
-	}
-	p.scanner.smartMu.Lock()
-	defer p.scanner.smartMu.Unlock()
-	cutoff := nowMs - 3600*1000
-	kept := p.scanner.smartHistory[:0]
-	for _, ts := range p.scanner.smartHistory {
-		if ts > cutoff {
-			kept = append(kept, ts)
-		}
-	}
-	p.scanner.smartHistory = kept
-	base5h, baseWeekly := TierSmartRefreshThresholds(cfg, q.SubscriptionTier)
-	cooldownSec := max(MinSmartRefreshCooldownSec, cfg.MinCooldownSeconds)
-	st := &p.scanner.smartStatus
-	st.Enabled, st.Profile, st.ActiveAccountID, st.ActiveEmail, st.Tier = true, cfg.Profile, acc.ID, acc.Identity, q.SubscriptionTier
-	st.Threshold5hPct, st.ThresholdWeeklyPct = base5h, baseWeekly
-	st.HourlyRefreshesUsed, st.HourlyRefreshesMax, st.LastCheckAtMs = len(kept), cfg.MaxHourlyRefreshes, nowMs
-
-	if len(kept) >= cfg.MaxHourlyRefreshes {
-		st.LastSkipReason = "hourly_cap"
-		return false, ""
-	}
-	if st.LastTriggeredAtMs > 0 && nowMs-st.LastTriggeredAtMs < int64(cooldownSec)*1000 {
-		st.CooldownRemainingS = int((int64(cooldownSec)*1000 - (nowMs - st.LastTriggeredAtMs)) / 1000)
-		st.LastSkipReason = "cooldown"
-		return false, ""
-	}
-	st.CooldownRemainingS = 0
-	for _, b := range q.Buckets {
-		if b.Live == nil {
-			continue
-		}
-		th5h, thW := base5h, baseWeekly
-		if cfg.LowQuotaAccelerate && bucketFraction(b) <= 0.20 {
-			th5h = math.Max(2.0, th5h*0.5)
-			thW = math.Max(1.0, thW*0.5)
-		}
-		if b.Period == "5h" && b.Live.EstimatedDropPct >= th5h {
-			st.Threshold5hPct, st.EstDrop5hPct, st.LastTriggeredAtMs, st.LastTriggerReason, st.LastSkipReason = th5h, b.Live.EstimatedDropPct, nowMs, "5h_drop_threshold", ""
-			p.scanner.smartHistory = append(p.scanner.smartHistory, nowMs)
-			return true, "5h_drop_threshold"
-		}
-		if b.Period == "weekly" && b.Live.EstimatedDropPct >= thW {
-			st.ThresholdWeeklyPct, st.EstDropWeeklyPct, st.LastTriggeredAtMs, st.LastTriggerReason, st.LastSkipReason = thW, b.Live.EstimatedDropPct, nowMs, "weekly_drop_threshold", ""
-			p.scanner.smartHistory = append(p.scanner.smartHistory, nowMs)
-			return true, "weekly_drop_threshold"
-		}
-	}
-	return false, ""
 }

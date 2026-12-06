@@ -87,6 +87,7 @@ export interface AccountProjection {
   readonly eligibleForAuto: boolean;
   readonly unlimited?: boolean;
   readonly expiringSoon?: boolean;
+  readonly lastUsedAt?: number;
 }
 
 export interface PublicAccountEnvelope<TPayload = Record<string, unknown>, TQuota = Record<string, unknown>> {
@@ -223,6 +224,7 @@ export interface OverviewPlatformCard {
   readonly summary: PlatformSummary;
   readonly client: ClientStatus;
   readonly accounts: readonly AccountProjection[];
+  readonly groups?: readonly AccountGroup[];
 }
 
 export interface OverviewSnapshot {

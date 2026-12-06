@@ -51,20 +51,22 @@ type Credentials struct {
 
 // Quota 是 Codex 5h/7d/CodeReview 配额快照（存 ai_accounts.quota_json）。
 type Quota struct {
-	HourlyPercentage      int                      `json:"hourlyPercentage"`
-	HourlyPresent         bool                     `json:"hourlyPresent"`
-	HourlyResetAt         int64                    `json:"hourlyResetAt,omitempty"`
-	HourlyWindowMinutes   int64                    `json:"hourlyWindowMinutes,omitempty"`
-	WeeklyPercentage      int                      `json:"weeklyPercentage"`
-	WeeklyPresent         bool                     `json:"weeklyPresent"`
-	WeeklyResetAt         int64                    `json:"weeklyResetAt,omitempty"`
-	WeeklyWindowMinutes   int64                    `json:"weeklyWindowMinutes,omitempty"`
-	CodeReviewPercentage  int                      `json:"codeReviewPercentage,omitempty"`
-	CodeReviewPresent     bool                     `json:"codeReviewPresent,omitempty"`
-	ResetCreditsAvailable int                      `json:"resetCreditsAvailable,omitempty"`
-	HourlyLive            *spi.LiveQuotaWindowMeta `json:"hourlyLive,omitempty"`
-	WeeklyLive            *spi.LiveQuotaWindowMeta `json:"weeklyLive,omitempty"`
-	UpdatedAt             int64                    `json:"updatedAt"`
+	HourlyPercentage       int                      `json:"hourlyPercentage"`
+	HourlyRemotePercentage *int                     `json:"hourlyRemotePercentage,omitempty"`
+	HourlyPresent          bool                     `json:"hourlyPresent"`
+	HourlyResetAt          int64                    `json:"hourlyResetAt,omitempty"`
+	HourlyWindowMinutes    int64                    `json:"hourlyWindowMinutes,omitempty"`
+	WeeklyPercentage       int                      `json:"weeklyPercentage"`
+	WeeklyRemotePercentage *int                     `json:"weeklyRemotePercentage,omitempty"`
+	WeeklyPresent          bool                     `json:"weeklyPresent"`
+	WeeklyResetAt          int64                    `json:"weeklyResetAt,omitempty"`
+	WeeklyWindowMinutes    int64                    `json:"weeklyWindowMinutes,omitempty"`
+	CodeReviewPercentage   int                      `json:"codeReviewPercentage,omitempty"`
+	CodeReviewPresent      bool                     `json:"codeReviewPresent,omitempty"`
+	ResetCreditsAvailable  int                      `json:"resetCreditsAvailable,omitempty"`
+	HourlyLive             *spi.LiveQuotaWindowMeta `json:"hourlyLive,omitempty"`
+	WeeklyLive             *spi.LiveQuotaWindowMeta `json:"weeklyLive,omitempty"`
+	UpdatedAt              int64                    `json:"updatedAt"`
 }
 
 // AutoSwitchConfig 是 Codex 专属 5h/7d 双阈值自动切号守卫配置。
@@ -79,13 +81,26 @@ type AutoSwitchConfig struct {
 	RestartOnAutoSwitch bool     `json:"restartOnAutoSwitch"`
 }
 
+const MinCodexSmartRefreshCooldownSec = 90
+
+// CodexSmartRefreshSettings 配置 Codex 消费驱动主动刷新阈值与频率护栏。
+type CodexSmartRefreshSettings struct {
+	Enabled            bool    `json:"enabled"`
+	Drop5hPct          float64 `json:"drop5hPct"`
+	DropWeeklyPct      float64 `json:"dropWeeklyPct"`
+	MinCooldownSeconds int     `json:"minCooldownSeconds"`
+	MaxHourlyRefreshes int     `json:"maxHourlyRefreshes"`
+}
+
 // Settings 是 Codex 专属平台设置（存 ai_settings platform="codex"）。
 type Settings struct {
-	AutoSwitch         AutoSwitchConfig `json:"autoSwitch"`
-	SyncWSL            bool             `json:"syncWsl"`
-	WSLConfigDir       string           `json:"wslConfigDir,omitempty"`
-	RestartAppOnSwitch bool             `json:"restartAppOnSwitch"`
-	SpecifiedAppPath   string           `json:"specifiedAppPath,omitempty"`
+	AutoSwitch         AutoSwitchConfig          `json:"autoSwitch"`
+	SmartRefresh       CodexSmartRefreshSettings `json:"smartRefresh"`
+	RefreshPlanFilter  []string                  `json:"refreshPlanFilter,omitempty"`
+	SyncWSL            bool                      `json:"syncWsl"`
+	WSLConfigDir       string                    `json:"wslConfigDir,omitempty"`
+	RestartAppOnSwitch bool                      `json:"restartAppOnSwitch"`
+	SpecifiedAppPath   string                    `json:"specifiedAppPath,omitempty"`
 }
 
 // APIKeyInput 是新增/编辑 Codex API Key 账号的入参。
@@ -114,6 +129,13 @@ func DefaultSettings() Settings {
 			ScopeMode:           "all",
 			RestartOnAutoSwitch: true,
 		},
+		SmartRefresh: CodexSmartRefreshSettings{
+			Enabled:            true,
+			Drop5hPct:          12,
+			DropWeeklyPct:      5,
+			MinCooldownSeconds: 180,
+			MaxHourlyRefreshes: 10,
+		},
 	}
 }
 
@@ -129,6 +151,50 @@ func NormalizeSettings(in Settings) Settings {
 		in.AutoSwitch.ScopeMode = strings.ToLower(strings.TrimSpace(in.AutoSwitch.ScopeMode))
 	default:
 		in.AutoSwitch.ScopeMode = "all"
+	}
+	sr := &in.SmartRefresh
+	if sr.Drop5hPct <= 0 {
+		sr.Drop5hPct = 12
+	} else if sr.Drop5hPct < 2 {
+		sr.Drop5hPct = 2
+	} else if sr.Drop5hPct > 50 {
+		sr.Drop5hPct = 50
+	}
+	if sr.DropWeeklyPct <= 0 {
+		sr.DropWeeklyPct = 5
+	} else if sr.DropWeeklyPct < 1 {
+		sr.DropWeeklyPct = 1
+	} else if sr.DropWeeklyPct > 30 {
+		sr.DropWeeklyPct = 30
+	}
+	if sr.MinCooldownSeconds <= 0 {
+		sr.MinCooldownSeconds = 180
+	} else if sr.MinCooldownSeconds < MinCodexSmartRefreshCooldownSec {
+		sr.MinCooldownSeconds = MinCodexSmartRefreshCooldownSec
+	} else if sr.MinCooldownSeconds > 3600 {
+		sr.MinCooldownSeconds = 3600
+	}
+	if sr.MaxHourlyRefreshes <= 0 {
+		sr.MaxHourlyRefreshes = 10
+	} else if sr.MaxHourlyRefreshes < 4 {
+		sr.MaxHourlyRefreshes = 4
+	} else if sr.MaxHourlyRefreshes > 30 {
+		sr.MaxHourlyRefreshes = 30
+	}
+	if len(in.RefreshPlanFilter) > 0 {
+		seen := make(map[string]struct{}, len(in.RefreshPlanFilter))
+		clean := make([]string, 0, len(in.RefreshPlanFilter))
+		for _, p := range in.RefreshPlanFilter {
+			u := strings.ToUpper(strings.TrimSpace(p))
+			switch u {
+			case "PRO", "PLUS", "TEAM", "FREE":
+				if _, dup := seen[u]; !dup {
+					seen[u] = struct{}{}
+					clean = append(clean, u)
+				}
+			}
+		}
+		in.RefreshPlanFilter = clean
 	}
 	in.WSLConfigDir = strings.TrimSpace(in.WSLConfigDir)
 	in.SpecifiedAppPath = strings.TrimSpace(in.SpecifiedAppPath)
@@ -205,14 +271,14 @@ func effectiveQuota(q *Quota, nowMs int64) (hasH bool, hPct int, hasW bool, wPct
 	if q.HourlyPresent {
 		hasH = true
 		hPct = hostenv.ClampQuotaInt(q.HourlyPercentage)
-		if q.HourlyResetAt > 0 && nowMs >= q.HourlyResetAt {
+		if q.HourlyResetAt > 0 && nowMs >= q.HourlyResetAt && (q.HourlyLive == nil || !q.HourlyLive.AnchorFromReset) {
 			hPct = 100
 		}
 	}
 	if q.WeeklyPresent {
 		hasW = true
 		wPct = hostenv.ClampQuotaInt(q.WeeklyPercentage)
-		if q.WeeklyResetAt > 0 && nowMs >= q.WeeklyResetAt {
+		if q.WeeklyResetAt > 0 && nowMs >= q.WeeklyResetAt && (q.WeeklyLive == nil || !q.WeeklyLive.AnchorFromReset) {
 			wPct = 100
 		}
 	}

@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AppEnvironmentProvider, type BackendClient } from "@mote/app-desktop-ipc";
 import type { OperationTraceManager } from "@mote/core-persistence";
 import {
@@ -10,7 +10,17 @@ import {
   type PlatformSnapshot,
   type PublicAccountEnvelope,
 } from "@mote/ai-sdk";
-import { AIRuntimeProvider, StandardPlatformWorkbench } from "../index";
+import {
+  AIRuntimeProvider,
+  BackupExportDialog,
+  ProgressBanner,
+  QuotaRefreshStrategyDialog,
+  StandardPlatformWorkbench,
+} from "../index";
+
+afterEach(() => {
+  cleanup();
+});
 
 const MOCK_DESC: PlatformDescriptor = {
   id: "demo",
@@ -193,5 +203,146 @@ describe("@mote/ai-workbench", () => {
     });
     expect(screen.getByText("账号")).toBeTruthy();
     clearAIPlatformPlugins();
+  });
+
+  it("renders dual-track ProgressBanner with visible and hidden tracks and real labels", () => {
+    render(
+      <ProgressBanner
+        progress={{
+          taskId: "t1",
+          kind: "refresh_all",
+          completed: 2,
+          done: 2,
+          total: 5,
+          succeeded: 2,
+          failed: 0,
+          activeTrack: "visible",
+          currentLabel: "alice@demo.test",
+          status: "running",
+          tracks: [
+            {
+              key: "visible",
+              label: "当前筛选可见",
+              completed: 2,
+              done: 2,
+              total: 3,
+              succeeded: 2,
+              failed: 0,
+              currentLabel: "alice@demo.test",
+              status: "running",
+            },
+            {
+              key: "hidden",
+              label: "已筛选隐藏",
+              completed: 0,
+              done: 0,
+              total: 2,
+              succeeded: 0,
+              failed: 0,
+              status: "pending",
+            },
+          ],
+        }}
+        onDismiss={() => {}}
+      />,
+    );
+
+    const banner = screen.getByTestId("aihub-progress-banner");
+    expect(banner.textContent).toContain("当前筛选可见");
+    expect(banner.textContent).toContain("已筛选隐藏");
+    expect(banner.textContent).toContain("alice@demo.test");
+    expect(screen.getByTestId("aihub-progress-track-visible")).toBeTruthy();
+    expect(screen.getByTestId("aihub-progress-track-hidden")).toBeTruthy();
+  });
+
+  it("exports encrypted bundle via native host.pickSavePath dialog", async () => {
+    const backendCall = vi.fn(async (method: string) => {
+      if (method === "ai.getOverview") return MOCK_OVERVIEW;
+      if (method === "ai.getPlatformSnapshot") return MOCK_SNAP;
+      if (method === "host.pickSavePath") return { path: "D:\\exports\\mote-backup.json" };
+      if (method === "ai.exportData") {
+        return {
+          payload: "{}",
+          savedPath: "D:\\exports\\mote-backup.json",
+          decryptorPath: "D:\\exports\\mote-offline-decryptor.html",
+          count: 1,
+        };
+      }
+      return {};
+    });
+    const backend = {
+      call: backendCall,
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: fakeTraceManager }}>
+        <AIRuntimeProvider>
+          <BackupExportDialog
+            open
+            initialTab="export"
+            platform="demo"
+            onClose={() => {}}
+          />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText(/至少 4 位加密口令/), { target: { value: "secret123" } });
+    fireEvent.change(screen.getByPlaceholderText(/再次输入主密码/), { target: { value: "secret123" } });
+    fireEvent.click(screen.getByTestId("export-save-file-btn"));
+
+    await waitFor(() => {
+      expect(backendCall).toHaveBeenCalledWith(
+        "host.pickSavePath",
+        expect.objectContaining({ defaultName: expect.stringContaining(".json") }),
+      );
+      expect(backendCall).toHaveBeenCalledWith(
+        "ai.exportData",
+        expect.objectContaining({ savePath: "D:\\exports\\mote-backup.json" }),
+      );
+    });
+  });
+
+  it("preserves independent quotaRefreshCustomProfile across preset mode toggles and triggers recompute on save", async () => {
+    const onSaveGlobal = vi.fn(async () => {});
+    const onAfterSaveRecompute = vi.fn();
+    const customSettings = {
+      ...MOCK_SNAP.globalSettings,
+      quotaRefreshCustomProfile: {
+        ...MOCK_SNAP.globalSettings.refreshStrategy,
+        mode: "custom" as const,
+        localPollSeconds: 60,
+        floorClampPct: 3,
+      },
+    };
+
+    render(
+      <QuotaRefreshStrategyDialog
+        open
+        catalog={[MOCK_DESC]}
+        settings={customSettings}
+        onClose={() => {}}
+        onSaveGlobal={onSaveGlobal}
+        onAfterSaveRecompute={onAfterSaveRecompute}
+      />,
+    );
+
+    // 切到 local_first 预设再切回 custom，自定义参数应保持 localPollSeconds=60 不丢失
+    fireEvent.click(screen.getByTestId("qrs-mode-local_first"));
+    fireEvent.click(screen.getByTestId("qrs-mode-custom"));
+    fireEvent.click(screen.getByTestId("qrs-save-btn"));
+
+    await waitFor(() => {
+      expect(onSaveGlobal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          refreshStrategy: expect.objectContaining({ mode: "custom", localPollSeconds: 60, floorClampPct: 3 }),
+          quotaRefreshCustomProfile: expect.objectContaining({ localPollSeconds: 60, floorClampPct: 3 }),
+        }),
+      );
+      expect(onAfterSaveRecompute).toHaveBeenCalledTimes(1);
+    });
   });
 });

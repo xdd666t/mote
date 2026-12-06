@@ -22,6 +22,18 @@ export const traeAIPlugin: AIPlatformClientPlugin<TraePayload, TraeQuota, TraeSe
   brandColorDark: "#38BDF8",
   brandSoftBg: "rgba(14, 165, 233, 0.12)",
   usageMenuLabel: "Trae 用量分析",
+  usagePriorBudgetFallback: (tier) => {
+    const up = tier.trim().toUpperCase();
+    if (up.includes("ULTRA")) return 120;
+    if (up.includes("PRO") || up.includes("ENTERPRISE") || up.includes("TEAM")) return 40;
+    return 10;
+  },
+  tierFilterOptions: [
+    { value: "ULTRA", label: "ULTRA" },
+    { value: "PRO", label: "PRO" },
+    { value: "ENTERPRISE", label: "企业版" },
+    { value: "FREE", label: "FREE" },
+  ],
   shortHint: "四变体",
   localImportDesc:
     "自动使用 ByteCrypto 解密读取本机 Trae 国内版 / 国际版 / SOLO 四变体 storage.json 登录态，导入后自动同步配额与 CN 签到状态。",
@@ -31,6 +43,7 @@ export const traeAIPlugin: AIPlatformClientPlugin<TraePayload, TraeQuota, TraeSe
   isolationHint:
     "支持四变体独立目录隔离多开 + 粘性设备指纹 + 代理回环桥；切号仅作用同变体实例，互不串写。",
   instanceVariantOptions: [
+    { value: "", label: "跟随绑定账号渠道（默认）" },
     { value: "trae_cn", label: "Trae CN（国内版）" },
     { value: "trae", label: "Trae（国际版）" },
     { value: "trae_solo_cn", label: "Trae SOLO CN" },

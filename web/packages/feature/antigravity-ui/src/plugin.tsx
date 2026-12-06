@@ -4,6 +4,7 @@ import { formatLiveQuotaTooltip, maskIdentity } from "@mote/ai-sdk";
 import { AntigravityAccountCard } from "./AntigravityAccountCard";
 import { AntigravityDetailBody } from "./AntigravityDetailBody";
 import { AntigravityIcon } from "./AntigravityIcon";
+import { AntigravityInlineAlertActions } from "./AntigravityInlineAlertActions";
 import {
   ActiveAntigravitySummary,
   AntigravityAutoGuardSection,
@@ -90,6 +91,11 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
     const disabled = isAntigravityDisabled(acc);
     const eff = getEffectiveAntigravityQuota(q?.buckets, ctx.nowMs);
     const rawIdentity = acc.identity || acc.displayName || acc.id;
+    const warning = disabled
+      ? p.disabledReason || "已失效"
+      : acc.requiresReauth || q?.isForbidden
+        ? acc.quotaError || "需验证"
+        : acc.quotaError || (p.pendingOAuth ? "待 OAuth 授权" : undefined);
     return {
       platform: "antigravity",
       id: acc.id,
@@ -103,11 +109,10 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
         hint: effective.resetLabel,
         tooltip: formatLiveQuotaTooltip(effective.live),
       })),
-      warning: disabled
-        ? p.disabledReason || "已失效"
-        : acc.requiresReauth || q?.isForbidden
-          ? acc.quotaError || "需验证"
-          : acc.quotaError,
+      warning,
+      alertAction: warning ? (
+        <AntigravityInlineAlertActions account={acc} ctx={ctx} testIdPrefix="compact-ag" />
+      ) : undefined,
       canRefresh: !p.pendingOAuth,
     };
   },
@@ -135,6 +140,11 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
       })
       .filter(Boolean)
       .join("\n");
+    const statusWarn = disabled
+      ? p.disabledReason || "已失效"
+      : acc.requiresReauth || q?.isForbidden
+        ? acc.quotaError || "需验证"
+        : acc.quotaError || (p.pendingOAuth ? "待 OAuth 授权" : undefined);
     return {
       platform: "antigravity",
       id: acc.id,
@@ -147,11 +157,10 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
       quotaTooltip: agTips || undefined,
       quotaPercent: eff.minPercentage >= 0 ? eff.minPercentage : undefined,
       resetHint: eff.buckets[0]?.effective.resetLabel,
-      statusWarn: disabled
-        ? p.disabledReason || "已失效"
-        : acc.requiresReauth || q?.isForbidden
-          ? acc.quotaError || "需验证"
-          : acc.quotaError,
+      statusWarn,
+      alertAction: statusWarn ? (
+        <AntigravityInlineAlertActions account={acc} ctx={ctx} testIdPrefix="table-ag" />
+      ) : undefined,
       isActive: ctx.isActive,
       canRefresh: !p.pendingOAuth,
     };

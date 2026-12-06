@@ -7,6 +7,7 @@ import {
   getAllAIPlatformPlugins,
   resolvePlatformQuickView,
   useAIStore,
+  useForegroundActiveRefresh,
   useOverviewSnapshot,
 } from "@mote/ai-sdk";
 import {
@@ -63,6 +64,8 @@ const AIOverviewPageContent: React.FC = () => {
     }
   }, [overview, loadingOverview, loadOverview]);
 
+  useForegroundActiveRefresh("all");
+
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 30_000);
     return () => clearInterval(timer);
@@ -75,13 +78,18 @@ const AIOverviewPageContent: React.FC = () => {
 
   const groupNameById = useMemo(() => {
     const map = new Map<string, string>();
+    for (const card of overview?.platforms ?? []) {
+      for (const g of card.groups ?? []) {
+        map.set(g.id, g.name);
+      }
+    }
     for (const snap of Object.values(platformsMap)) {
       for (const g of snap.groups ?? []) {
         map.set(g.id, g.name);
       }
     }
     return map;
-  }, [platformsMap]);
+  }, [overview?.platforms, platformsMap]);
 
   const isSearching = Boolean(searchQuery.trim());
 

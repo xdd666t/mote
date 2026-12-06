@@ -44,6 +44,7 @@ export interface GlobalAISettings {
   readonly displayCurrency: string;
   readonly pricingMode: "standard" | "promo";
   readonly refreshStrategy: QuotaRefreshStrategySettings;
+  readonly quotaRefreshCustomProfile?: QuotaRefreshStrategySettings;
   readonly autoBackup: AutoBackupSettings;
   readonly wakeupRiskAccepted: boolean;
 }
@@ -122,6 +123,7 @@ export interface ManagedInstance {
   readonly extraArgs?: string;
   readonly fingerprintMode?: string;
   readonly fingerprintId?: string;
+  readonly inlineFingerprint?: DeviceFingerprintProfile;
   readonly disableTelemetry?: boolean;
   readonly proxy?: ProxyBindingConfig;
   readonly lastPid?: number;

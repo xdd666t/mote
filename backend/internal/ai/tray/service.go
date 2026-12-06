@@ -2,9 +2,7 @@ package tray
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -14,10 +12,11 @@ import (
 )
 
 const (
-	trayMaxAccounts     = 8
-	ActionSwitchPrefix  = "ai:switch:"
-	ActionRefreshPrefix = "ai:refresh:"
-	TabFilterTracePfx   = "ai.tab_filter_"
+	trayMaxAccounts      = 8
+	ActionSwitchPrefix   = "ai:switch:"
+	ActionRefreshPrefix  = "ai:refresh:"
+	TabFilterTracePfx    = "ai.tab_filter_"
+	CurrentFirstTraceKey = "ai.current_first"
 )
 
 // ActionHandler 抽象系统托盘对微内核运行时快照、切号与刷新的回调端口（完全零平台硬编码）。
@@ -43,7 +42,7 @@ func NewService(repo *store.Repository, handler ActionHandler) *Service {
 }
 
 func (s *Service) TrayRefreshTracePrefixes() []string {
-	return []string{TabFilterTracePfx}
+	return []string{TabFilterTracePfx, CurrentFirstTraceKey}
 }
 
 func (s *Service) TrayContribution() contract.TrayContribution {
@@ -59,14 +58,18 @@ func (s *Service) TrayContribution() contract.TrayContribution {
 		ov = s.handler.BuildOverview(context.Background())
 	}
 	filters := make(map[string]string, len(ov.Platforms))
+	currentFirst := true
 	if s.repo != nil {
 		for _, card := range ov.Platforms {
 			if raw := s.repo.ReadTrace(TabFilterTracePfx + card.Descriptor.ID); raw != "" {
 				filters[card.Descriptor.ID] = raw
 			}
 		}
+		if rawCF := strings.ToLower(strings.TrimSpace(s.repo.ReadTrace(CurrentFirstTraceKey))); rawCF == "false" || rawCF == "0" {
+			currentFirst = false
+		}
 	}
-	return BuildTrayContribution(ov, filters)
+	return BuildTrayContributionWithOptions(ov, filters, currentFirst)
 }
 
 func (s *Service) HandleTrayAction(ctx context.Context, actionID string) (bool, error) {
@@ -180,37 +183,13 @@ func BuildTaskbarQuotaSnapshot(ov spi.OverviewSnapshot) contract.TaskbarAIQuotaS
 	}
 }
 
-type tabFilterState struct {
-	Query     string `json:"query"`
-	Tier      string `json:"tier"`
-	Health    string `json:"health"`
-	Partition string `json:"partition"`
-	Sort      string `json:"sort"`
-}
-
-func (f tabFilterState) active() bool {
-	return f.Query != "" ||
-		(f.Tier != "" && f.Tier != "all") ||
-		(f.Health != "" && f.Health != "all") ||
-		(f.Partition != "" && f.Partition != "all")
-}
-
-func parseTabFilter(raw string) tabFilterState {
-	var f tabFilterState
-	if strings.TrimSpace(raw) == "" {
-		return f
-	}
-	_ = json.Unmarshal([]byte(raw), &f)
-	f.Query = strings.ToLower(strings.TrimSpace(f.Query))
-	f.Tier = strings.ToLower(strings.TrimSpace(f.Tier))
-	f.Health = strings.ToLower(strings.TrimSpace(f.Health))
-	f.Partition = strings.ToLower(strings.TrimSpace(f.Partition))
-	f.Sort = strings.ToLower(strings.TrimSpace(f.Sort))
-	return f
-}
-
 // BuildTrayContribution 基于 OverviewSnapshot + AccountProjection 纯函数生成托盘悬停摘要与各平台子菜单（零平台硬编码）。
 func BuildTrayContribution(ov spi.OverviewSnapshot, tabFilters map[string]string) contract.TrayContribution {
+	return BuildTrayContributionWithOptions(ov, tabFilters, true)
+}
+
+// BuildTrayContributionWithOptions 生成托盘菜单，支持同步前端 ai.current_first 置顶偏好。
+func BuildTrayContributionWithOptions(ov spi.OverviewSnapshot, tabFilters map[string]string, currentFirst bool) contract.TrayContribution {
 	privacy := ov.GlobalSettings.PrivacyMode
 	var fragments []string
 	var items []contract.TrayMenuItemSpec
@@ -226,7 +205,7 @@ func BuildTrayContribution(ov spi.OverviewSnapshot, tabFilters map[string]string
 		}
 
 		flt := parseTabFilter(tabFilters[d.ID])
-		visible := filterAndSortProjections(card.Accounts, flt, card.ActiveAccountID)
+		visible := filterAndSortProjections(card.Accounts, flt, card.ActiveAccountID, currentFirst)
 		scoped := flt.active()
 
 		header := formatHeaderCount(d.DisplayName, len(visible), len(card.Accounts), scoped)
@@ -295,40 +274,6 @@ func BuildTrayContribution(ov spi.OverviewSnapshot, tabFilters map[string]string
 		TooltipFragments: fragments,
 		Items:            items,
 	}
-}
-
-func filterAndSortProjections(all []spi.AccountProjection, flt tabFilterState, activeID string) []spi.AccountProjection {
-	out := make([]spi.AccountProjection, 0, len(all))
-	for _, a := range all {
-		if flt.Query != "" {
-			hay := strings.ToLower(a.SearchHaystack + " " + a.Title + " " + a.Subtitle + " " + a.PlanLabel)
-			if !strings.Contains(hay, flt.Query) {
-				continue
-			}
-		}
-		if flt.Tier != "" && flt.Tier != "all" && strings.ToLower(a.TierKey) != flt.Tier {
-			continue
-		}
-		if flt.Health != "" && flt.Health != "all" && strings.ToLower(a.Health) != flt.Health {
-			continue
-		}
-		if flt.Partition != "" && flt.Partition != "all" && strings.ToLower(a.PartitionKey) != flt.Partition {
-			continue
-		}
-		out = append(out, a)
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if flt.Sort == "quota" || flt.Sort == "score" {
-			if out[i].Score != out[j].Score {
-				return out[i].Score > out[j].Score
-			}
-		}
-		if (out[i].ID == activeID) != (out[j].ID == activeID) {
-			return out[i].ID == activeID
-		}
-		return out[i].Score > out[j].Score
-	})
-	return out
 }
 
 func pickRecommendedProjection(visible []spi.AccountProjection, activeID string) *spi.AccountProjection {

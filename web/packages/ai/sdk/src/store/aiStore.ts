@@ -18,9 +18,9 @@ import type {
 } from "../types";
 import {
   DefaultAccountTabFilterState,
-  effectiveGroupFilters,
-  normalizeSortBy,
-  type AIConfigPreset,
+  applyConfigPresetSelection,
+  buildDeletedConfigPreset,
+  buildSavedConfigPreset,
   type AccountTabFilterState,
 } from "../filters";
 
@@ -88,7 +88,13 @@ export interface AIStoreState {
   ) => Promise<Record<string, unknown>>;
   readonly switchAccount: (opts: SwitchOptions) => Promise<SwitchResult>;
   readonly refreshAccount: (platform: string, id: string, force?: boolean) => Promise<PlatformSnapshot>;
-  readonly refreshAll: (scope?: string, priorityKeys?: readonly string[]) => Promise<{ taskId: string }>;
+  readonly refreshAll: (
+    scope?: string,
+    visibleKeys?: readonly string[],
+    force?: boolean,
+  ) => Promise<{ taskId: string }>;
+  readonly refreshActiveOnForeground: (scope?: string) => Promise<{ refreshed: number }>;
+  readonly recomputeLiveQuota: () => Promise<{ changedPlatforms: string[] }>;
   readonly batchRefresh: (platform: string, ids: readonly string[], force?: boolean) => Promise<{ taskId: string }>;
   readonly deleteAccounts: (platform: string, ids: readonly string[]) => Promise<PlatformSnapshot>;
   readonly reorderAccounts: (platform: string, orderedIds: readonly string[]) => Promise<PlatformSnapshot>;
@@ -350,12 +356,13 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
       }
     },
 
-    async refreshAll(scope, priorityKeys) {
+    async refreshAll(scope, visibleKeys, force = true) {
       set({ refreshingAll: true });
       try {
         return (await backend.call("ai.refreshAll", {
           scope,
-          priorityKeys: priorityKeys && priorityKeys.length > 0 ? [...priorityKeys] : undefined,
+          force,
+          visibleKeys: visibleKeys !== undefined ? [...visibleKeys] : undefined,
         })) as unknown as { taskId: string };
       } catch (err) {
         set({ refreshingAll: false });
@@ -363,12 +370,30 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
       }
     },
 
+    async refreshActiveOnForeground(scope) {
+      return (await backend.call("ai.refreshActiveOnForeground", {
+        scope,
+      })) as unknown as { refreshed: number };
+    },
+
+    async recomputeLiveQuota() {
+      return (await backend.call("ai.recomputeLiveQuota", {})) as unknown as {
+        changedPlatforms: string[];
+      };
+    },
+
     async batchRefresh(platform, ids, force = true) {
-      return (await backend.call("ai.batchRefresh", {
-        platform: platform.trim().toLowerCase(),
-        ids: [...ids],
-        force,
-      })) as unknown as { taskId: string };
+      set({ batchBusy: true });
+      try {
+        return (await backend.call("ai.batchRefresh", {
+          platform: platform.trim().toLowerCase(),
+          ids: [...ids],
+          force,
+        })) as unknown as { taskId: string };
+      } catch (err) {
+        set({ batchBusy: false });
+        throw err;
+      }
     },
 
     async deleteAccounts(platform, ids) {
@@ -633,62 +658,21 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
 
     selectConfigPreset(platform, presetId) {
       const key = platform.trim().toLowerCase();
-      const cur = get().tabFilters[key] ?? DefaultAccountTabFilterState;
-      if (!presetId) {
-        const next: AccountTabFilterState = {
-          ...DefaultAccountTabFilterState,
-          query: cur.query,
-          presets: cur.presets,
-          activePresetId: "",
-        };
-        set((s) => ({ tabFilters: { ...s.tabFilters, [key]: next } }));
-        return next;
-      }
-      const preset = cur.presets.find((p) => p.id === presetId);
-      if (!preset) return cur;
-      const next: AccountTabFilterState = {
-        ...cur,
-        groupId: "",
-        groupFilters: [...preset.groupFilters],
-        tierFilters: [...preset.tierFilters],
-        healthFilters: [...preset.healthFilters],
-        tagFilters: [...preset.tagFilters],
-        partitionKey: preset.partitionKey ?? "",
-        sortBy: normalizeSortBy(preset.sortBy),
-        activePresetId: preset.id,
-      };
+      const st = get();
+      const cur = st.tabFilters[key] ?? DefaultAccountTabFilterState;
+      const { nextFilter, nextCurrentFirst } = applyConfigPresetSelection(cur, presetId, st.currentFirst);
       set((s) => ({
-        currentFirst: preset.currentFirst ?? s.currentFirst,
-        tabFilters: { ...s.tabFilters, [key]: next },
+        currentFirst: nextCurrentFirst,
+        tabFilters: { ...s.tabFilters, [key]: nextFilter },
       }));
-      return next;
+      return nextFilter;
     },
 
     saveConfigPreset(platform, name, overwriteId) {
       const key = platform.trim().toLowerCase();
       const st = get();
       const cur = st.tabFilters[key] ?? DefaultAccountTabFilterState;
-      const id = overwriteId || `preset_${Date.now().toString(36)}`;
-      const entry: AIConfigPreset = {
-        id,
-        name: name.trim() || "未命名方案",
-        groupFilters: [...effectiveGroupFilters(cur)],
-        tierFilters: [...cur.tierFilters],
-        healthFilters: [...cur.healthFilters],
-        tagFilters: [...cur.tagFilters],
-        partitionKey: cur.partitionKey,
-        sortBy: normalizeSortBy(cur.sortBy),
-        currentFirst: st.currentFirst,
-      };
-      const exists = cur.presets.some((p) => p.id === id);
-      const nextPresets = exists
-        ? cur.presets.map((p) => (p.id === id ? entry : p))
-        : [...cur.presets, entry];
-      const next: AccountTabFilterState = {
-        ...cur,
-        presets: nextPresets,
-        activePresetId: id,
-      };
+      const next = buildSavedConfigPreset(cur, st.currentFirst, name, overwriteId);
       set((s) => ({ tabFilters: { ...s.tabFilters, [key]: next } }));
       return next;
     },
@@ -696,11 +680,7 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
     deleteConfigPreset(platform, presetId) {
       const key = platform.trim().toLowerCase();
       const cur = get().tabFilters[key] ?? DefaultAccountTabFilterState;
-      const next: AccountTabFilterState = {
-        ...cur,
-        presets: cur.presets.filter((p) => p.id !== presetId),
-        activePresetId: cur.activePresetId === presetId ? "" : cur.activePresetId,
-      };
+      const next = buildDeletedConfigPreset(cur, presetId);
       set((s) => ({ tabFilters: { ...s.tabFilters, [key]: next } }));
       return next;
     },
@@ -760,10 +740,11 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
         clearTimeout(clearProgressTimer);
         clearProgressTimer = null;
       }
-      store.setState({
+      store.setState((s) => ({
         progress: ev,
-        refreshingAll: ev.kind === "refresh_all" && ev.status === "running",
-      });
+        refreshingAll: ev.kind === "refresh_all" ? ev.status === "running" : s.refreshingAll,
+        batchBusy: ev.kind === "batch_refresh" ? ev.status === "running" : s.batchBusy,
+      }));
       if (ev.status === "completed" || ev.status === "failed") {
         clearProgressTimer = setTimeout(() => {
           const cur = store.getState().progress;

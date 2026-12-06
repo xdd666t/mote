@@ -45,8 +45,28 @@ export interface CodexAutoSwitchConfig {
   readonly restartOnAutoSwitch: boolean;
 }
 
+export const CodexSmartRefreshMinCooldownSeconds = 90;
+
+export interface CodexSmartRefreshSettings {
+  readonly enabled: boolean;
+  readonly drop5hPct: number;
+  readonly dropWeeklyPct: number;
+  readonly minCooldownSeconds: number;
+  readonly maxHourlyRefreshes: number;
+}
+
+export const DefaultCodexSmartRefreshSettings: CodexSmartRefreshSettings = {
+  enabled: true,
+  drop5hPct: 12,
+  dropWeeklyPct: 5,
+  minCooldownSeconds: 180,
+  maxHourlyRefreshes: 10,
+};
+
 export interface CodexSettings {
   readonly autoSwitch?: CodexAutoSwitchConfig;
+  readonly smartRefresh?: CodexSmartRefreshSettings;
+  readonly refreshPlanFilter?: readonly string[];
   readonly syncWsl?: boolean;
   readonly wslConfigDir?: string;
   readonly restartAppOnSwitch?: boolean;

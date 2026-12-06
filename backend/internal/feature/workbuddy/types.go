@@ -214,6 +214,8 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 	plan := "FREE"
 	if q != nil && q.PlanBadge != "" && q.PlanBadge != "UNKNOWN" {
 		plan = q.PlanBadge
+	} else if q != nil && q.PlanLabel != "" {
+		plan = q.PlanLabel
 	}
 
 	proj := spi.AccountProjection{
@@ -266,6 +268,7 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 				Key: "credits", Label: "积分", Percentage: pct, ValueText: proj.PrimaryMetric, Tone: tone,
 			})
 			if q.Expiring24h > 0 {
+				proj.ExpiringSoon = true
 				proj.QuotaChips = append(proj.QuotaChips, spi.QuotaChip{
 					Key: "expiring", Label: "24h过期", Percentage: 20, ValueText: hostenv.FormatCompactCredits(q.Expiring24h), Tone: "warning",
 				})
@@ -371,4 +374,11 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 		Reason:  fmt.Sprintf("WorkBuddy 剩余积分 %.0f 低于阈值 %.0f", q.TotalLeft, cfg.CreditLeftThreshold),
 		Restart: cfg.RestartOnAutoSwitch,
 	}
+}
+
+func (p *Plugin) ShouldAutoRefreshAccount(_ context.Context, acc spi.StoredAccount, force bool) bool {
+	if force {
+		return true
+	}
+	return !acc.RequiresReauth && acc.Status != "disabled" && acc.Status != "banned"
 }

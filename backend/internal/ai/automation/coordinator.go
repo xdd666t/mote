@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -12,12 +11,14 @@ import (
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/ai/store"
+	"mote/backend/internal/ai/usage"
 )
 
-// RefreshTarget 描述一次刷新任务的目标平台与账号 ID。
+// RefreshTarget 描述一次刷新任务的目标平台、账号 ID 与展示名称。
 type RefreshTarget struct {
 	Platform  string `json:"platform"`
 	AccountID string `json:"accountId"`
+	Label     string `json:"label,omitempty"`
 }
 
 // HostPort 隔离 automation 调度器与外层微内核运行时（完全平台无关，0 个平台专用方法）。
@@ -34,13 +35,18 @@ type HostPort interface {
 
 // Coordinator 统一编排后台定时刷新、活跃号策略、自动切号守卫、全平台定时签到、定时唤醒与实时配额推算。
 type Coordinator struct {
-	repo   *store.Repository
-	env    *hostenv.Env
-	host   HostPort
-	Safety *SwitchSafety
+	repo    *store.Repository
+	env     *hostenv.Env
+	host    HostPort
+	Safety  *SwitchSafety
+	liveLog *usage.LiveQuotaDebugLogger
 
 	autoGuardMu    sync.Mutex
 	autoSwitchLast map[string]int64
+
+	liveMu         sync.Mutex
+	resetTriggered map[string]int64
+	preGuardLast   map[string]int64
 
 	bgCtx      context.Context
 	bgWG       *sync.WaitGroup
@@ -52,12 +58,19 @@ type Coordinator struct {
 }
 
 func NewCoordinator(repo *store.Repository, env *hostenv.Env, host HostPort, bgCtx context.Context, bgWG *sync.WaitGroup) *Coordinator {
+	var liveLog *usage.LiveQuotaDebugLogger
+	if env != nil {
+		liveLog = usage.NewLiveQuotaDebugLogger(env.AppPaths, env.Log)
+	}
 	return &Coordinator{
 		repo:           repo,
 		env:            env,
 		host:           host,
 		Safety:         NewSwitchSafety(repo, env),
+		liveLog:        liveLog,
 		autoSwitchLast: make(map[string]int64),
+		resetTriggered: make(map[string]int64),
+		preGuardLast:   make(map[string]int64),
 		bgCtx:          bgCtx,
 		bgWG:           bgWG,
 		schedWake:      make(chan struct{}, 1),
@@ -113,17 +126,6 @@ func (c *Coordinator) WakeWakeupLoop()  { wakeChan(c.wakeupWk) }
 func (c *Coordinator) WakeLiveLoop()    { wakeChan(c.liveWk) }
 func (c *Coordinator) WakeCheckinLoop() { wakeChan(c.checkinWk) }
 
-func (c *Coordinator) LiveQuotaLogPath() string {
-	if c == nil || c.env == nil {
-		return ""
-	}
-	base := spi.NonEmptyOr(c.env.AppPaths.LogsDir, c.env.AppPaths.DataDir)
-	if base == "" {
-		return ""
-	}
-	return filepath.Join(base, "ai_live_quota_debug.jsonl")
-}
-
 func (c *Coordinator) currentRefreshStrategy(ctx context.Context) spi.QuotaRefreshStrategySettings {
 	if c == nil || c.repo == nil {
 		return spi.DefaultGlobalAISettings().RefreshStrategy
@@ -137,25 +139,7 @@ func (c *Coordinator) isPlatformAutoRefreshEnabled(ctx context.Context, platform
 	if strat.Mode == "manual_only" {
 		return false
 	}
-	if strat.PlatformAutoRefresh != nil {
-		if enabled, ok := strat.PlatformAutoRefresh[platformID]; ok {
-			return enabled
-		}
-	}
-	return true
-}
-
-func (c *Coordinator) isPlatformLiveProjectionEnabled(ctx context.Context, platformID string) bool {
-	strat := c.currentRefreshStrategy(ctx)
-	if strat.Mode == "manual_only" || strat.Mode == "remote_first" {
-		return false
-	}
-	if strat.PlatformLiveProjection != nil {
-		if enabled, ok := strat.PlatformLiveProjection[platformID]; ok {
-			return enabled
-		}
-	}
-	return true
+	return spi.IsPlatformAutoRefreshEnabled(strat, platformID)
 }
 
 func (c *Coordinator) runFullRefreshLoop() {
@@ -262,35 +246,6 @@ func (c *Coordinator) runLiveQuotaLoop() {
 	}
 }
 
-func (c *Coordinator) tickLiveQuotaPlugins(ctx context.Context) {
-	nowMs := time.Now().UnixMilli()
-	for _, plug := range c.host.AllPlugins() {
-		lq, ok := plug.(spi.LiveQuotaCapable)
-		if !ok {
-			continue
-		}
-		plat := plug.Descriptor().ID
-		if !c.isPlatformLiveProjectionEnabled(ctx, plat) {
-			continue
-		}
-		activeID := c.repo.GetActiveAccountID(ctx, plat)
-		if activeID == "" {
-			continue
-		}
-		acc, found, err := c.repo.GetAccount(ctx, plat, activeID)
-		if err != nil || !found {
-			continue
-		}
-		if updatedQuota, changed := lq.ProjectLiveQuota(ctx, acc, nowMs); changed && len(updatedQuota) > 0 {
-			_, _ = c.repo.ApplyAccountMutation(ctx, plat, acc.ID, spi.AccountMutation{Quota: updatedQuota})
-			c.host.NotifyPlatformChanged(plat)
-		}
-		if shouldRefresh, _ := lq.EvaluateSmartRefresh(ctx, acc, nowMs); shouldRefresh {
-			_ = c.host.RefreshAccount(ctx, plat, acc.ID, false)
-		}
-	}
-}
-
 // RefreshActiveAccountsOnly 仅刷新各平台当前激活账号，降低风控与 API 请求频率。
 func (c *Coordinator) RefreshActiveAccountsOnly(ctx context.Context) {
 	strat := c.currentRefreshStrategy(ctx)
@@ -324,13 +279,17 @@ func (c *Coordinator) RefreshAllBackground(ctx context.Context) {
 	if strat.Mode == "manual_only" {
 		return
 	}
-	if spi.IsTimeInQuietHours(strat, time.Now()) {
+	now := time.Now()
+	if spi.IsTimeInQuietHours(strat, now) {
 		return
 	}
 	if strat.Mode == "local_first" {
-		c.RefreshActiveAccountsOnly(ctx)
+		if strat.ActiveRefreshMinutes > 0 {
+			c.RefreshActiveAccountsOnly(ctx)
+		}
 		return
 	}
+	nowMs := now.UnixMilli()
 	var targets []RefreshTarget
 	for _, plug := range c.host.AllPlugins() {
 		plat := plug.Descriptor().ID
@@ -341,11 +300,29 @@ func (c *Coordinator) RefreshAllBackground(ctx context.Context) {
 		if err != nil {
 			continue
 		}
+		rf, hasFilter := plug.(spi.RefreshFilterCapable)
 		for _, a := range accs {
 			if a.RequiresReauth || a.Status == "banned" || a.Status == "disabled" {
 				continue
 			}
-			targets = append(targets, RefreshTarget{Platform: plat, AccountID: a.ID})
+			proj := plug.ProjectAccount(a, nowMs)
+			if !proj.CanRefresh {
+				continue
+			}
+			if hasFilter && !rf.ShouldAutoRefreshAccount(ctx, a, false) {
+				continue
+			}
+			if c.env != nil && c.env.RiskGuard != nil {
+				if ok, _ := c.env.RiskGuard.CanAutoRefreshAccount(plat, a.ID, now); !ok {
+					continue
+				}
+				c.env.RiskGuard.MarkAutoRefreshAttempt(plat, a.ID, now)
+			}
+			targets = append(targets, RefreshTarget{
+				Platform:  plat,
+				AccountID: a.ID,
+				Label:     spi.NonEmptyOr(proj.Title, a.Identity),
+			})
 		}
 	}
 	c.runRefreshTargetsSync(ctx, "", "background", targets, false, true)
@@ -355,14 +332,24 @@ func (c *Coordinator) RefreshAllBackground(ctx context.Context) {
 func (c *Coordinator) LaunchAsyncRefreshTargets(kind string, targets []RefreshTarget, force bool) string {
 	taskID := "rf_" + spi.RandomHex(6)
 	if len(targets) == 0 {
+		c.host.BroadcastProgress(spi.ProgressEvent{
+			TaskID:    taskID,
+			Kind:      kind,
+			Done:      0,
+			Completed: 0,
+			Total:     0,
+			Status:    "completed",
+			Message:   "当前无可刷新账号",
+		})
 		return taskID
 	}
 	runCtx := c.bgCtx
 	if runCtx == nil {
 		runCtx = context.Background()
 	}
+	cp := append([]RefreshTarget(nil), targets...)
 	c.spawn(func() {
-		c.runRefreshTargetsSync(runCtx, taskID, kind, targets, force, false)
+		c.runRefreshTargetsSync(runCtx, taskID, kind, cp, force, false)
 	})
 	return taskID
 }
@@ -380,11 +367,13 @@ func (c *Coordinator) runRefreshTargetsSync(ctx context.Context, taskID, kind st
 			return
 		default:
 		}
+		curLabel := spi.NonEmptyOr(t.Label, t.AccountID)
 		if taskID != "" {
 			c.host.BroadcastProgress(spi.ProgressEvent{
-				TaskID: taskID, Kind: kind, Platform: t.Platform, Label: "刷新账号配额",
-				Done: i, Total: total, Succeeded: succeeded, Failed: failed,
-				Message: fmt.Sprintf("%s (%d/%d)", t.Platform, i+1, total), Status: "running",
+				TaskID: taskID, Kind: kind, Platform: t.Platform,
+				CurrentKey: t.Key(), CurrentLabel: curLabel, Label: curLabel,
+				Done: i, Completed: i, Total: total, Succeeded: succeeded, Failed: failed,
+				Message: fmt.Sprintf("%s (%d/%d)", curLabel, i+1, total), Status: "running",
 			})
 		}
 		if err := c.host.RefreshAccount(ctx, t.Platform, t.AccountID, force); err == nil {
@@ -393,8 +382,12 @@ func (c *Coordinator) runRefreshTargetsSync(ctx context.Context, taskID, kind st
 		} else {
 			failed++
 		}
-		if gentle && i+1 < total && c.env != nil {
-			if !c.env.SleepWithJitter(ctx, 250, 900) {
+		if i+1 < total && c.env != nil {
+			minMs, maxMs := 250, 600
+			if gentle {
+				maxMs = 900
+			}
+			if !c.env.SleepWithJitter(ctx, minMs, maxMs) {
 				return
 			}
 		}
@@ -405,7 +398,7 @@ func (c *Coordinator) runRefreshTargetsSync(ctx context.Context, taskID, kind st
 	if taskID != "" {
 		c.host.BroadcastProgress(spi.ProgressEvent{
 			TaskID: taskID, Kind: kind, Label: "刷新完成",
-			Done: total, Total: total, Succeeded: succeeded, Failed: failed,
+			Done: total, Completed: total, Total: total, Succeeded: succeeded, Failed: failed,
 			Message: fmt.Sprintf("已完成 %d 个账号配额刷新", total), Status: "completed",
 		})
 	}

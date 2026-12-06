@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { AIStoreContext, type AIStoreState } from "./store/aiStore";
+import { persistAICurrentFirst } from "./store/traceSync";
 import type { OverviewSnapshot, PlatformSnapshot } from "./types";
 import {
   DefaultAccountTabFilterState,
@@ -85,8 +86,13 @@ export function usePlatformTabFilter(platform: string): {
 
   const selectPreset = useCallback(
     (presetId: string) => {
+      const prevCF = storeApi.getState().currentFirst;
       const next = storeApi.getState().selectConfigPreset(key, presetId);
       env.traceManager.set(traceKey as never, serializeAccountTabFilter(next));
+      const nextCF = storeApi.getState().currentFirst;
+      if (nextCF !== prevCF) {
+        persistAICurrentFirst(env.traceManager, nextCF);
+      }
     },
     [env.traceManager, key, storeApi, traceKey],
   );
@@ -119,6 +125,7 @@ export function useForegroundActiveRefresh(
   cooldownMs = 90_000,
 ): void {
   const key = platform.trim().toLowerCase();
+  const env = useAppEnvironment();
   const storeApi = AIStoreContext.useStoreApi();
   const lastRunRef = useRef(0);
 
@@ -132,16 +139,20 @@ export function useForegroundActiveRefresh(
       const fgEnabled = st.overview?.globalSettings?.refreshStrategy?.foregroundRefreshEnabled ?? true;
       if (!fgEnabled) return;
       lastRunRef.current = now;
-      void st.reconcilePlatform(key);
+      void st.refreshActiveOnForeground(key).catch(() => undefined);
     };
     const onVis = () => {
       if (document.visibilityState === "visible") maybeTrigger();
     };
     window.addEventListener("focus", maybeTrigger);
     document.addEventListener("visibilitychange", onVis);
+    const unsubFg = env.backend.subscribe("host.appForeground", () => {
+      maybeTrigger();
+    });
     return () => {
       window.removeEventListener("focus", maybeTrigger);
       document.removeEventListener("visibilitychange", onVis);
+      unsubFg();
     };
-  }, [cooldownMs, enabled, key, storeApi]);
+  }, [cooldownMs, enabled, env.backend, key, storeApi]);
 }
