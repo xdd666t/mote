@@ -169,7 +169,7 @@ func ComputeOverlayLayoutPlanWithPlatform(
 
 	if plan.ShowNet {
 		plan.NetLeft = cursor
-		cursor += dip(64)
+		cursor += dip(58)
 		plan.NetRight = cursor
 		hasPrev = true
 	}

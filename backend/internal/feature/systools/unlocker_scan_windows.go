@@ -147,6 +147,10 @@ func ScanFileLocks(ctx context.Context, rawTarget string) (UnlockerScanResult, e
 			res.Notice = "目标文件或文件夹已不存在（可能已被删除或移动）"
 			return res, nil
 		}
+		res.Exists = true
+		if !elevated {
+			res.HasProtectedLocks = true
+		}
 		res.Notice = fmt.Sprintf("读取目标属性受限: %v", statErr)
 	} else {
 		res.Exists = true

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { HexColorPicker } from "react-colorful";
 import {
   Check,
@@ -66,18 +66,23 @@ export const SettingsPage: React.FC = () => {
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>(() => normalizeUpdaterStatus({}));
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [autoCheckUpdate, setAutoCheckUpdate] = useTraceBool(OperationTraceKeys.updaterAutoCheck);
+  const settingsRef = useRef<AppSettings>(DefaultAppSettings);
+  const saveSeqRef = useRef(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  settingsRef.current = snapshot.settings;
 
-  const loadSettings = async () => {
+  const loadSettings = useCallback(async () => {
     try {
       const raw = await env.backend.call("settings.snapshot", {});
       const norm = normalizeSettingsSnapshot(raw);
+      settingsRef.current = norm.settings;
       setSnapshot(norm);
       setMirrorDraft(norm.settings.behavior.downloadMirrorPrefix);
       theme.applyAppearance(norm.settings.appearance);
     } catch {
       // 忽略离线首帧异常
     }
-  };
+  }, [env, theme]);
 
   const loadLogs = async () => {
     try {
@@ -103,12 +108,24 @@ export const SettingsPage: React.FC = () => {
     const unsubProgress = env.backend.subscribe("updater.progress", (raw) => {
       setUpdaterStatus(normalizeUpdaterStatus(raw));
     });
+    const unsubSettings = env.backend.subscribe("settings.updated", (raw) => {
+      const norm = normalizeSettingsSnapshot(raw);
+      settingsRef.current = norm.settings;
+      setSnapshot(norm);
+      setMirrorDraft(norm.settings.behavior.downloadMirrorPrefix);
+      theme.applyAppearance(norm.settings.appearance);
+    });
     return () => {
       cancelled = true;
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
       unsubStatus();
       unsubProgress();
+      unsubSettings();
     };
-  }, [env]);
+  }, [env, loadSettings, theme]);
 
   const openUpdaterModal = (st: UpdaterStatus) => {
     dispatchUpdaterPrompt(
@@ -157,16 +174,44 @@ export const SettingsPage: React.FC = () => {
   }, [activeTab]);
 
   const saveSettings = async (next: AppSettings, toastMsg?: string) => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const prevSettings = settingsRef.current;
+    settingsRef.current = next;
+    const seq = ++saveSeqRef.current;
     setSnapshot((prev) => ({ ...prev, settings: next }));
     theme.applyAppearance(next.appearance);
     try {
       const raw = await env.backend.call("settings.update", next as unknown as Record<string, unknown>);
-      const norm = normalizeSettingsSnapshot(raw);
-      setSnapshot(norm);
+      if (seq === saveSeqRef.current) {
+        const norm = normalizeSettingsSnapshot(raw);
+        settingsRef.current = norm.settings;
+        setSnapshot(norm);
+      }
       if (toastMsg) showMoteToast(toastMsg);
     } catch (err) {
+      if (seq === saveSeqRef.current) {
+        settingsRef.current = prevSettings;
+        setSnapshot((prev) => ({ ...prev, settings: prevSettings }));
+        theme.applyAppearance(prevSettings.appearance);
+      }
       showMoteToast(err instanceof Error ? err.message : "保存设置失败");
     }
+  };
+
+  const scheduleSaveSettings = (next: AppSettings) => {
+    settingsRef.current = next;
+    setSnapshot((prev) => ({ ...prev, settings: next }));
+    theme.applyAppearance(next.appearance);
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      void saveSettings(settingsRef.current);
+    }, 120);
   };
 
   const s = snapshot.settings;
@@ -234,9 +279,9 @@ export const SettingsPage: React.FC = () => {
             <HexColorPicker
               color={s.appearance.accentColor}
               onChange={(hex) =>
-                void saveSettings({
-                  ...s,
-                  appearance: { ...s.appearance, accentColor: hex.toUpperCase() },
+                scheduleSaveSettings({
+                  ...settingsRef.current,
+                  appearance: { ...settingsRef.current.appearance, accentColor: hex.toUpperCase() },
                 })
               }
               style={{ width: "100%", height: "160px" }}
@@ -356,9 +401,9 @@ export const SettingsPage: React.FC = () => {
                 step={5}
                 value={s.appearance.uiScale}
                 onChange={(e) =>
-                  void saveSettings({
-                    ...s,
-                    appearance: { ...s.appearance, uiScale: Number(e.target.value) },
+                  scheduleSaveSettings({
+                    ...settingsRef.current,
+                    appearance: { ...settingsRef.current.appearance, uiScale: Number(e.target.value) },
                   })
                 }
                 className="mt-3 w-full cursor-pointer"
@@ -501,6 +546,15 @@ export const SettingsPage: React.FC = () => {
               <MoteInput
                 value={mirrorDraft}
                 onChange={(e) => setMirrorDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void saveSettings(
+                      { ...settingsRef.current, behavior: { ...settingsRef.current.behavior, downloadMirrorPrefix: mirrorDraft.trim() } },
+                      "已保存下载镜像配置",
+                    );
+                  }
+                }}
                 placeholder="例如 https://ghfast.top（留空直连官方源）"
               />
               <MoteButton
@@ -547,8 +601,13 @@ export const SettingsPage: React.FC = () => {
                 variant="danger"
                 title="清空日志"
                 onClick={async () => {
-                  await env.backend.call("diagnostics.clearLogs", {});
-                  setLogs([]);
+                  try {
+                    await env.backend.call("diagnostics.clearLogs", {});
+                    setLogs([]);
+                    showMoteToast("已清空运行日志");
+                  } catch (err) {
+                    showMoteToast(err instanceof Error ? err.message : "清空日志失败");
+                  }
                 }}
               >
                 <Trash2 size={13} />

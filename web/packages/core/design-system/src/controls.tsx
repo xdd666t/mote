@@ -138,14 +138,14 @@ export const MoteBadge: React.FC<{
   );
 };
 
-export const MoteCard: React.FC<{
-  readonly className?: string;
-  readonly active?: boolean;
-  readonly interactive?: boolean;
-  readonly style?: React.CSSProperties;
-  readonly children: React.ReactNode;
-}> = ({ className, active = false, interactive = false, style, children }) => (
+export const MoteCard: React.FC<
+  React.HTMLAttributes<HTMLDivElement> & {
+    readonly active?: boolean;
+    readonly interactive?: boolean;
+  }
+> = ({ className, active = false, interactive = false, style, children, ...rest }) => (
   <div
+    {...rest}
     className={clsx(
       "rounded-[16px] transition-all duration-150",
       interactive && "mote-card-interactive",

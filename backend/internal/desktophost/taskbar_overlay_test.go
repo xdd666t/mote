@@ -12,10 +12,10 @@ func TestComputeTaskbarOverlayRectAndFormat(t *testing.T) {
 	tray := OverlayRect{Left: 1680, Top: 1032, Right: 1920, Bottom: 1080}
 	mon := OverlayRect{Left: 0, Top: 0, Right: 1920, Bottom: 1080}
 
-	// 1. 默认网速 + 极简无进度条 CPU/RAM（无 AI 账号时紧凑 140x38）
+	// 1. 默认网速 + 极简无进度条 CPU/RAM（无 AI 账号时紧凑 133x38）
 	cfg := contract.DefaultTaskbarMonitorConfig()
 	rLeft := ComputeTaskbarOverlayRect(cfg, 96, tb, tray, mon)
-	if rLeft.Left != 10 || rLeft.Width() != 139 || rLeft.Height() != 38 {
+	if rLeft.Left != 10 || rLeft.Width() != 133 || rLeft.Height() != 38 {
 		t.Fatalf("unexpected left dock rect without AI accounts: %+v", rLeft)
 	}
 	if rLeft.Top != 1032+5 {

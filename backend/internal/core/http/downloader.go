@@ -49,10 +49,10 @@ func ResolveProxy(req *http.Request) (*url.URL, error) {
 }
 
 const (
-	DefaultMaxDownloadBytes int64 = 1024 * 1024 * 1024 // 1 GB safety cap
+	DefaultMaxDownloadBytes int64 = 2 * 1024 * 1024 * 1024 // 2 GB safety cap
 	MaxExtractFiles         int   = 10_000
-	MaxExtractSingleFile    int64 = 512 * 1024 * 1024  // 512 MB per file
-	MaxExtractTotalBytes    int64 = 2 * 1024 * 1024 * 1024
+	MaxExtractSingleFile    int64 = 1024 * 1024 * 1024     // 1 GB per file
+	MaxExtractTotalBytes    int64 = 3 * 1024 * 1024 * 1024 // 3 GB total cap
 )
 
 // Client 持有受控连接池与超时策略，退出时必须关闭闲置连接。
@@ -155,6 +155,14 @@ func (c *Client) downloadSingle(
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return "", fmt.Errorf("下载失败 HTTP %d (%s)", resp.StatusCode, rawURL)
+	}
+	lowerDest := strings.ToLower(destPath)
+	contentType := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+	if strings.Contains(contentType, "text/html") &&
+		!strings.HasSuffix(lowerDest, ".html") &&
+		!strings.HasSuffix(lowerDest, ".htm") {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return "", fmt.Errorf("下载源返回了 HTML 页面而非二进制文件 (%s)", rawURL)
 	}
 
 	tmpFile, err := os.CreateTemp(filepath.Dir(destPath), ".mote-dl-*.part")
@@ -284,6 +292,7 @@ func extractZipEntry(f *zip.File, target string, maxSingle int64) (int64, error)
 	if mode == 0 {
 		mode = 0o644
 	}
+	mode |= 0o200 // 确保 owner 可写，避免 Windows 卸载只读文件失败
 	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return 0, err
@@ -368,7 +377,7 @@ func safeExtractTarReader(r io.Reader, destDir string) error {
 			if err = os.MkdirAll(target, 0o755); err != nil {
 				return err
 			}
-		case tar.TypeReg:
+		case tar.TypeReg, tar.TypeRegA:
 			if err = os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}
@@ -376,6 +385,7 @@ func safeExtractTarReader(r io.Reader, destDir string) error {
 			if mode == 0 {
 				mode = 0o644
 			}
+			mode |= 0o200 // 确保 owner 可写，避免 Windows 卸载只读文件失败
 			out, createErr := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 			if createErr != nil {
 				return createErr
@@ -402,13 +412,26 @@ func safeExtractTarReader(r io.Reader, destDir string) error {
 }
 
 func safeJoinDest(absDest, entryName string) (string, error) {
-	cleaned := filepath.Clean(entryName)
-	if filepath.IsAbs(cleaned) || strings.HasPrefix(cleaned, "..") {
-		return "", fmt.Errorf("拦截非法归档路径穿越: %s", entryName)
+	// 统一斜杠后再检查，防止跨平台归档中的反斜杠或 Windows 盘符相对路径穿越（如 C:evil.txt / ..\evil）
+	normalized := strings.ReplaceAll(strings.TrimSpace(entryName), "\\", "/")
+	if normalized == "" {
+		return "", fmt.Errorf("拦截空归档路径: %q", entryName)
+	}
+	if strings.HasPrefix(normalized, "/") || strings.Contains(normalized, "\x00") {
+		return "", fmt.Errorf("拦截非法归档绝对路径: %s", entryName)
+	}
+	for _, seg := range strings.Split(normalized, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("拦截非法归档路径穿越: %s", entryName)
+		}
+	}
+	cleaned := filepath.Clean(filepath.FromSlash(normalized))
+	if filepath.IsAbs(cleaned) || filepath.VolumeName(cleaned) != "" {
+		return "", fmt.Errorf("拦截非法归档盘符或绝对路径: %s", entryName)
 	}
 	target := filepath.Join(absDest, cleaned)
 	rel, err := filepath.Rel(absDest, target)
-	if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", fmt.Errorf("拦截非法归档逃逸路径: %s", entryName)
 	}
 	return target, nil

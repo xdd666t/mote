@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Layers,
@@ -72,16 +72,24 @@ export const PortsPanel: React.FC = () => {
     normalizeProto,
   );
   const [killTarget, setKillTarget] = useState<PortEntry | null>(null);
+  const reqSeqRef = useRef(0);
 
   const loadPorts = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
       const res = await env.backend.call("systools.listPorts", {});
-      setPorts((res.ports ?? []) as PortEntry[]);
+      if (seq === reqSeqRef.current) {
+        setPorts((res.ports ?? []) as PortEntry[]);
+      }
     } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : String(err));
+      if (seq === reqSeqRef.current) {
+        showMoteToast(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [env]);
 
@@ -163,30 +171,53 @@ export const PortsPanel: React.FC = () => {
             </tr>
           </thead>
           <tbody>
-            {filtered.slice(0, 200).map((e, idx) => (
-              <tr key={`${e.protocol}-${e.localAddr}-${e.pid}-${idx}`} className="hover:bg-[var(--mote-surface-subtle)]" style={{ borderBottom: "1px solid var(--mote-border)" }}>
-                <td className="px-3.5 py-2"><MoteBadge tone={e.protocol === "TCP" ? "accent" : "neutral"}>{e.protocol}</MoteBadge></td>
-                <td className="px-3 py-2 font-mono font-bold tabular-nums">{e.port}</td>
-                <td className="px-3 py-2 font-mono" style={{ color: "var(--mote-text-secondary)" }}>{e.localAddr}</td>
-                <td className="px-3 py-2 font-medium">{e.processName || "-"}</td>
-                <td className="px-3 py-2 font-mono tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>{e.pid}</td>
-                <td className="px-3 py-2 text-right font-mono tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
-                  {e.memoryKb ? `${(e.memoryKb / 1024).toFixed(1)} MB` : "-"}
-                </td>
-                <td className="px-3.5 py-2 text-right">
-                  {e.pid > 4 && (
-                    <button
-                      type="button"
-                      onClick={() => setKillTarget(e)}
-                      className="rounded-[7px] px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
-                      style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
-                    >
-                      结束
-                    </button>
-                  )}
+            {loading && ports.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="px-4 py-12 text-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+                  正在采集本机 TCP/UDP 监听端口与进程信息...
                 </td>
               </tr>
-            ))}
+            ) : filtered.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="px-4 py-12 text-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+                  {query.trim() || proto !== "ALL" ? "未找到匹配的监听端口或进程" : "当前未检测到监听中的端口"}
+                </td>
+              </tr>
+            ) : (
+              <>
+                {filtered.slice(0, 200).map((e, idx) => (
+                  <tr key={`${e.protocol}-${e.localAddr}-${e.pid}-${idx}`} className="hover:bg-[var(--mote-surface-subtle)]" style={{ borderBottom: "1px solid var(--mote-border)" }}>
+                    <td className="px-3.5 py-2"><MoteBadge tone={e.protocol === "TCP" ? "accent" : "neutral"}>{e.protocol}</MoteBadge></td>
+                    <td className="px-3 py-2 font-mono font-bold tabular-nums">{e.port}</td>
+                    <td className="px-3 py-2 font-mono" style={{ color: "var(--mote-text-secondary)" }}>{e.localAddr}</td>
+                    <td className="px-3 py-2 font-medium">{e.processName || "-"}</td>
+                    <td className="px-3 py-2 font-mono tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>{e.pid}</td>
+                    <td className="px-3 py-2 text-right font-mono tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+                      {e.memoryKb ? `${(e.memoryKb / 1024).toFixed(1)} MB` : "-"}
+                    </td>
+                    <td className="px-3.5 py-2 text-right">
+                      {e.pid > 4 && (
+                        <button
+                          type="button"
+                          onClick={() => setKillTarget(e)}
+                          className="rounded-[7px] px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                          style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
+                        >
+                          结束
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {filtered.length > 200 && (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-2.5 text-center text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                      已展示前 200 条（共 {filtered.length} 条），请输入端口、进程名或 PID 缩小范围
+                    </td>
+                  </tr>
+                )}
+              </>
+            )}
           </tbody>
         </table>
       </div>
@@ -210,6 +241,7 @@ export const HostsPanel: React.FC = () => {
   const [editor, setEditor] = useState("");
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<HostsProfile | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -226,17 +258,25 @@ export const HostsPanel: React.FC = () => {
   }, [load]);
 
   const toggleProfile = async (prof: HostsProfile, enabled: boolean) => {
-    const next = (await env.backend.call("systools.upsertHostsProfile", {
-      ...prof,
-      enabled,
-    })) as unknown as HostsSnapshot;
-    setSnap(next);
+    try {
+      const next = (await env.backend.call("systools.upsertHostsProfile", {
+        ...prof,
+        enabled,
+      })) as unknown as HostsSnapshot;
+      setSnap(next);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "更新方案状态失败");
+    }
   };
 
   const composeEnabled = async () => {
-    const res = await env.backend.call("systools.composeHosts", {});
-    setEditor(res.content);
-    showMoteToast("已将所有启用方案叠加合成为待写 Hosts（点击「写入系统」立即生效）");
+    try {
+      const res = await env.backend.call("systools.composeHosts", {});
+      setEditor(res.content);
+      showMoteToast("已将所有启用方案叠加合成为待写 Hosts（点击「写入系统」立即生效）");
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "合成 Hosts 失败");
+    }
   };
 
   const flushDns = async () => {
@@ -275,6 +315,8 @@ export const HostsPanel: React.FC = () => {
                 setSnap(res);
                 setNewName("");
                 showMoteToast("方案已保存");
+              } catch (err) {
+                showMoteToast(err instanceof Error ? err.message : "保存方案失败");
               } finally {
                 setBusy(false);
               }
@@ -284,26 +326,51 @@ export const HostsPanel: React.FC = () => {
           </MoteButton>
         </div>
         <div className="flex flex-col gap-1.5">
-          {(snap?.profiles ?? []).map((p) => (
-            <div key={p.id} className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-2 text-xs" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-              <button type="button" onClick={() => setEditor(p.content)} className="min-w-0 flex-1 truncate text-left font-medium cursor-pointer">
-                {p.name}
-              </button>
-              <MoteSwitch checked={p.enabled} onChange={(v) => void toggleProfile(p, v)} ariaLabel={`启用 ${p.name}`} />
-              <MoteIconButton
-                size="sm"
-                variant="danger"
-                onClick={async () => {
-                  const res = (await env.backend.call("systools.deleteHostsProfile", { id: p.id })) as unknown as HostsSnapshot;
-                  setSnap(res);
-                }}
-              >
-                <Trash2 size={11} />
-              </MoteIconButton>
+          {(snap?.profiles ?? []).length === 0 ? (
+            <div className="rounded-[9px] px-3 py-6 text-center text-[11px]" style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}>
+              暂无已保存方案，可将右侧内容存为新方案
             </div>
-          ))}
+          ) : (
+            (snap?.profiles ?? []).map((p) => (
+              <div key={p.id} className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-2 text-xs" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+                <button type="button" onClick={() => setEditor(p.content)} className="min-w-0 flex-1 truncate text-left font-medium cursor-pointer">
+                  {p.name}
+                </button>
+                <MoteSwitch checked={p.enabled} onChange={(v) => void toggleProfile(p, v)} ariaLabel={`启用 ${p.name}`} />
+                <MoteIconButton
+                  size="sm"
+                  variant="danger"
+                  title={`删除方案 ${p.name}`}
+                  onClick={() => setDeleteTarget(p)}
+                >
+                  <Trash2 size={11} />
+                </MoteIconButton>
+              </div>
+            ))
+          )}
         </div>
       </MoteCard>
+
+      <MoteConfirmDialog
+        open={deleteTarget !== null}
+        danger
+        title="确认删除 Hosts 方案？"
+        description={deleteTarget ? `删除方案「${deleteTarget.name}」（不会改动当前系统 Hosts 文件）。` : ""}
+        confirmLabel="删除方案"
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          if (!target) return;
+          try {
+            const res = (await env.backend.call("systools.deleteHostsProfile", { id: target.id })) as unknown as HostsSnapshot;
+            setSnap(res);
+            showMoteToast(`已删除方案「${target.name}」`);
+          } catch (err) {
+            showMoteToast(err instanceof Error ? err.message : "删除方案失败");
+          }
+        }}
+      />
 
       <MoteCard className="flex flex-col gap-3 p-4 lg:col-span-8">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -353,10 +420,15 @@ export const EnvVaultPanel: React.FC = () => {
   const [newKey, setNewKey] = useState("");
   const [newVal, setNewVal] = useState("");
   const [busy, setBusy] = useState(false);
+  const [deleteEnvKey, setDeleteEnvKey] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const res = (await env.backend.call("systools.inspectEnv", {})) as unknown as EnvSnapshot;
-    setSnap(res);
+    try {
+      const res = (await env.backend.call("systools.inspectEnv", {})) as unknown as EnvSnapshot;
+      setSnap(res);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "读取环境变量失败");
+    }
   }, [env]);
 
   useEffect(() => {
@@ -389,6 +461,8 @@ export const EnvVaultPanel: React.FC = () => {
                     await env.backend.call("systools.saveUserPath", { entries: alive });
                     showMoteToast("已清理用户级死链并广播 WM_SETTINGCHANGE");
                     void load();
+                  } catch (err) {
+                    showMoteToast(err instanceof Error ? err.message : "清理死链失败");
                   } finally {
                     setBusy(false);
                   }
@@ -410,7 +484,10 @@ export const EnvVaultPanel: React.FC = () => {
                 try {
                   await env.backend.call("systools.saveUserPath", { entries: [...snap.userPathEntries.map((e) => e.path), newPath.trim()] });
                   setNewPath("");
+                  showMoteToast("已追加用户级 PATH 并自动备份");
                   void load();
+                } catch (err) {
+                  showMoteToast(err instanceof Error ? err.message : "追加用户 PATH 失败");
                 } finally {
                   setBusy(false);
                 }
@@ -428,10 +505,22 @@ export const EnvVaultPanel: React.FC = () => {
                   <MoteIconButton
                     size="sm"
                     variant="danger"
+                    disabled={busy}
+                    title={`移除 PATH 项 ${e.path}`}
                     onClick={async () => {
-                      if (!snap) return;
-                      await env.backend.call("systools.saveUserPath", { entries: snap.userPathEntries.map((x) => x.path).filter((p) => p !== e.path) });
-                      void load();
+                      if (!snap || busy) return;
+                      setBusy(true);
+                      try {
+                        await env.backend.call("systools.saveUserPath", {
+                          entries: snap.userPathEntries.filter((_, idx) => idx !== i).map((x) => x.path),
+                        });
+                        showMoteToast("已移除该用户 PATH 项并自动备份");
+                        void load();
+                      } catch (err) {
+                        showMoteToast(err instanceof Error ? err.message : "移除 PATH 项失败");
+                      } finally {
+                        setBusy(false);
+                      }
                     }}
                   >
                     <Trash2 size={11} />
@@ -471,11 +560,19 @@ export const EnvVaultPanel: React.FC = () => {
             variant="primary"
             disabled={!newKey.trim() || busy}
             onClick={async () => {
-              await env.backend.call("systools.upsertUserEnv", { key: newKey.trim(), value: newVal });
-              setNewKey("");
-              setNewVal("");
-              void load();
-              showMoteToast("已写入用户环境变量");
+              if (busy) return;
+              setBusy(true);
+              try {
+                await env.backend.call("systools.upsertUserEnv", { key: newKey.trim(), value: newVal });
+                setNewKey("");
+                setNewVal("");
+                void load();
+                showMoteToast("已写入用户环境变量");
+              } catch (err) {
+                showMoteToast(err instanceof Error ? err.message : "写入用户环境变量失败");
+              } finally {
+                setBusy(false);
+              }
             }}
           >
             写入用户变量
@@ -484,24 +581,65 @@ export const EnvVaultPanel: React.FC = () => {
         <div className="max-h-64 overflow-y-auto rounded-[10px]" style={{ border: "1px solid var(--mote-border)" }}>
           <table className="w-full text-left text-xs">
             <tbody>
-              {filteredVars.slice(0, 150).map((v) => (
-                <tr key={(v.scope ?? "") + v.key} style={{ borderBottom: "1px solid var(--mote-border)" }}>
-                  <td className="w-16 px-2.5 py-1.5"><MoteBadge tone={v.scope === "user" ? "accent" : "neutral"}>{v.scope === "user" ? "用户" : "系统"}</MoteBadge></td>
-                  <td className="w-48 px-2.5 py-1.5 font-mono font-semibold">{v.key}</td>
-                  <td className="break-all px-2.5 py-1.5 font-mono" style={{ color: "var(--mote-text-secondary)" }}>{v.value}</td>
-                  <td className="w-10 px-2 py-1.5 text-right">
-                    {v.scope === "user" && (
-                      <MoteIconButton size="sm" variant="danger" onClick={async () => { await env.backend.call("systools.deleteUserEnv", { key: v.key }); void load(); }}>
-                        <Trash2 size={11} />
-                      </MoteIconButton>
-                    )}
+              {filteredVars.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-3 py-8 text-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+                    未找到匹配的环境变量
                   </td>
                 </tr>
-              ))}
+              ) : (
+                <>
+                  {filteredVars.slice(0, 150).map((v) => (
+                    <tr key={(v.scope ?? "") + v.key} style={{ borderBottom: "1px solid var(--mote-border)" }}>
+                      <td className="w-16 px-2.5 py-1.5"><MoteBadge tone={v.scope === "user" ? "accent" : "neutral"}>{v.scope === "user" ? "用户" : "系统"}</MoteBadge></td>
+                      <td className="w-48 px-2.5 py-1.5 font-mono font-semibold">{v.key}</td>
+                      <td className="break-all px-2.5 py-1.5 font-mono" style={{ color: "var(--mote-text-secondary)" }}>{v.value}</td>
+                      <td className="w-10 px-2 py-1.5 text-right">
+                        {v.scope === "user" && (
+                          <MoteIconButton size="sm" variant="danger" disabled={busy} title={`删除用户变量 ${v.key}`} onClick={() => setDeleteEnvKey(v.key)}>
+                            <Trash2 size={11} />
+                          </MoteIconButton>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredVars.length > 150 && (
+                    <tr>
+                      <td colSpan={4} className="px-3 py-2 text-center text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                        已展示前 150 条（共 {filteredVars.length} 条），请输入关键词筛选
+                      </td>
+                    </tr>
+                  )}
+                </>
+              )}
             </tbody>
           </table>
         </div>
       </MoteCard>
+
+      <MoteConfirmDialog
+        open={deleteEnvKey !== null}
+        danger
+        title="确认删除用户环境变量？"
+        description={deleteEnvKey ? `将从 HKCU\\Environment 删除变量「${deleteEnvKey}」（删除前会自动留存快照备份）。` : ""}
+        confirmLabel="确认删除"
+        onCancel={() => setDeleteEnvKey(null)}
+        onConfirm={async () => {
+          const targetKey = deleteEnvKey;
+          setDeleteEnvKey(null);
+          if (!targetKey) return;
+          setBusy(true);
+          try {
+            await env.backend.call("systools.deleteUserEnv", { key: targetKey });
+            showMoteToast(`已删除用户环境变量「${targetKey}」`);
+            void load();
+          } catch (err) {
+            showMoteToast(err instanceof Error ? err.message : "删除环境变量失败");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   CheckCircle2,
   CloudUpload,
@@ -69,6 +69,11 @@ export const WebdavConfigForm: React.FC<WebdavConfigFormProps> = ({
 }) => {
   const [showPass, setShowPass] = useState(false);
   const [showSyncPass, setShowSyncPass] = useState(false);
+  const [retentionDraft, setRetentionDraft] = useState(String(retentionDays));
+
+  useEffect(() => {
+    setRetentionDraft(String(retentionDays));
+  }, [retentionDays]);
 
   const urlHint = validateWebdavUrlHint(url);
   const activePreset = WebdavProviderPresets.find((p) => url.trim().startsWith(p.url.replace("USERNAME/", "")));
@@ -82,7 +87,7 @@ export const WebdavConfigForm: React.FC<WebdavConfigFormProps> = ({
         style={{
           backgroundColor: hasSyncKey ? "var(--mote-success-soft)" : "var(--mote-warning-soft)",
           color: hasSyncKey ? "var(--mote-success)" : "var(--mote-warning)",
-          border: `1px solid ${hasSyncKey ? "var(--mote-success)" : "var(--mote-warning)"}33`,
+          border: `1px solid color-mix(in srgb, ${hasSyncKey ? "var(--mote-success)" : "var(--mote-warning)"} 28%, transparent)`,
         }}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -297,9 +302,23 @@ export const WebdavConfigForm: React.FC<WebdavConfigFormProps> = ({
             type="number"
             min={0}
             max={3650}
-            value={retentionDays}
-            onChange={(e) => onChangeRetentionDays(Number(e.target.value))}
-            onBlur={onBlurPersist}
+            value={retentionDraft}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setRetentionDraft(raw);
+              if (raw.trim() !== "") {
+                const parsed = Number(raw);
+                if (Number.isFinite(parsed)) {
+                  onChangeRetentionDays(Math.max(0, Math.min(3650, Math.round(parsed))));
+                }
+              }
+            }}
+            onBlur={() => {
+              if (retentionDraft.trim() === "") {
+                setRetentionDraft(String(retentionDays));
+              }
+              onBlurPersist();
+            }}
           />
         </div>
       </div>
