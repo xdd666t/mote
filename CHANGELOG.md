@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
 - 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
 
+## v0.1.33 (2026-12-06)
+- 界面调整：将「系统工具 → 任务栏监控」预览背景切换栏的「冷浅栏」调整至最左侧并设为浅色任务栏默认选中项（顺序：冷浅栏 / 暖米栏 / 深色栏）。改动文件：web/packages/feature/systools-ui/src/studios/TaskbarPreviewStage.tsx、web/packages/feature/systools-ui/src/studios/TaskbarMonitorStudio.tsx、web/packages/feature/systools-ui/src/__tests__/SysToolsStudio.test.tsx。
+
 ## v0.1.32 (2026-12-06)
 - 交互统一：将「系统工具 → 任务栏监控」预览胶囊（TaskbarPreviewStage）的鼠标悬停效果与底部真实 Win11 任务栏原生叠加层对齐，移除外框整体高亮，改为网速、CPU/内存与各 AI 额度槽三类交互分区各自独立呈现一致的 Fluent 半透明渐变高亮底板（slotHover）。改动文件：web/packages/feature/systools-ui/src/studios/TaskbarPreviewStage.tsx、web/packages/feature/systools-ui/src/__tests__/SysToolsStudio.test.tsx。
 
@@ -35,7 +38,3 @@
 
 ## v0.1.23 (2026-12-06)
 - 架构重构：彻底拆分非 AI 重型工坊（视觉、文档 Office、音视频、系统极客、引擎中心）至独立无界仓库（Boundless），并在 Mote 内新增无界融合宿主模块（boundless / feature-boundless-ui）。实现运行期热挂载本机无界包、导入 .zip 扩展包、连接远程/纯 Web 服务、动态注册侧栏与百宝箱节点（含主题实时同步、全局拖放与命令面板联动）及一键彻底卸载与进程清理；移除 367 个重型前端依赖与 5 个旧工坊前后端包。改动涉及 backend/internal/feature/boundless/、backend/internal/app/{background,desktopipc}/、backend/internal/core/persistence/、backend/internal/cli/、web/packages/feature/boundless-ui/、web/packages/{core/foundation,core/navigation,app/shell,app/desktop-ipc,domain,desktop-app}/、web/{package.json,vite.config.ts,tsconfig*.json}、AGENTS.md、README.md。
-
-## v0.1.22 (2026-12-06)
-- 修复 v0.1.21 AIHub 前端拆包后 Tailwind 样式大面积丢失及用量统计界面细节缺陷：在 web/tailwind.config.ts 补齐 packages/aihub/*/src 扫描并在 arch check 新增 Tailwind 覆盖率硬门禁，防止拆包丢样式复发；将用量窗口筛选下拉统一迁移为 MoteSelect 消除原生箭头与文字重叠及深色白底，修正模型健康时间线存在错误时四舍五入误显 100% 的问题，并修复全仓残余无效 Tailwind v3 类名（改动：web/tailwind.config.ts、backend/internal/cli/arch_web_check.go、backend/internal/cli/arch_check_test.go、web/packages/aihub/usage/*、web/packages/aihub/automation/*、web/packages/aihub/platforms/*、web/packages/feature/doc-ui/*、web/packages/feature/vision-ui/*）
-- 移除用量摘要条悬停浮窗底部不可点击的「详情 >」/「诊断 >」假入口：MoteTooltip 为 pointer-events-none 纯信息浮窗，鼠标无法移入点击，清理 TooltipCardFooter 右侧强调 CTA 与箭头图标并补充单测断言（改动：web/packages/aihub/usage/src/PlatformUsageStrip.tsx、web/packages/feature/aihub-ui/src/__tests__/PlatformUsage.test.tsx）

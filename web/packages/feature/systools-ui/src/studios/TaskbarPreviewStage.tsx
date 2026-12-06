@@ -430,8 +430,8 @@ export const TaskbarPreviewStage: React.FC<TaskbarPreviewStageProps> = ({
         >
           {(
             [
-              { id: "warm", label: "暖米栏", icon: <Palette size={11} /> },
               { id: "cool", label: "冷浅栏", icon: <Sun size={11} /> },
+              { id: "warm", label: "暖米栏", icon: <Palette size={11} /> },
               { id: "dark", label: "深色栏", icon: <Moon size={11} /> },
             ] as const
           ).map((item) => {
