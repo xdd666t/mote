@@ -28,6 +28,7 @@ export interface PopoverPlatformHeaderProps {
   readonly activePlatform: AIPlatformId;
   readonly hiddenPlatforms: readonly AIPlatformId[];
   readonly platformCounts: Readonly<Record<AIPlatformId, number>>;
+  readonly initialLoading?: boolean;
   readonly refreshing: boolean;
   readonly onSelectPlatform: (platform: AIPlatformId) => void;
   readonly onTogglePlatformHidden: (platform: AIPlatformId) => void;
@@ -42,6 +43,7 @@ export const PopoverPlatformHeader: React.FC<PopoverPlatformHeaderProps> = ({
   activePlatform,
   hiddenPlatforms,
   platformCounts,
+  initialLoading = false,
   refreshing,
   onSelectPlatform,
   onTogglePlatformHidden,
@@ -105,78 +107,94 @@ export const PopoverPlatformHeader: React.FC<PopoverPlatformHeaderProps> = ({
       }}
     >
       {/* 左侧：融合式胶囊平台切换轨道 + 末尾常驻 [⊞] 外露管理/收纳切换入口 */}
-      <div
-        className="inline-flex h-[30px] min-w-0 max-w-full items-center gap-0.5 rounded-full p-[3px]"
-        style={{
-          backgroundColor: "var(--mote-surface-subtle)",
-          border: "1px solid var(--mote-border)",
-        }}
-      >
+      {initialLoading ? (
         <div
-          role="tablist"
-          aria-label="快捷切号平台切换"
-          className="flex min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {visibleTabs.map((pid) => {
-            const active = pid === activePlatform;
-            const count = platformCounts[pid] ?? 0;
-            return (
-              <button
-                key={pid}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`popover-tab-${pid}`}
-                title={`${PlatformMetaMap[pid].label} · ${count} 账号`}
-                onClick={() => onSelectPlatform(pid)}
-                className="mote-focus-ring inline-flex h-[24px] shrink-0 items-center gap-1 rounded-full px-2 text-[11px] whitespace-nowrap cursor-pointer transition-all"
-                style={{
-                  backgroundColor: active ? "var(--mote-surface)" : "transparent",
-                  color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                  fontWeight: active ? 600 : 500,
-                  boxShadow: active ? "var(--mote-shadow-pill)" : "none",
-                }}
-              >
-                <PlatformLogoIcon platform={pid} size={11.5} />
-                <span>{POPOVER_PLATFORM_SHORT[pid]}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <button
-          ref={triggerRef}
-          type="button"
-          data-testid="popover-platform-overflow-trigger"
-          aria-expanded={menuOpen}
-          aria-haspopup="dialog"
-          aria-label="管理平台显示与切换其他平台"
-          title={
-            hiddenSet.size > 0
-              ? `管理外露平台与切换已收纳平台（已收纳 ${hiddenSet.size} 个）`
-              : "管理外露平台与切换全部平台"
-          }
-          onClick={() => setMenuOpen((v) => !v)}
-          className={`mote-focus-ring inline-flex h-[24px] shrink-0 items-center justify-center gap-1 rounded-full text-[11px] whitespace-nowrap cursor-pointer transition-all ${
-            activeInOverflow ? "px-2 font-semibold" : "w-[24px]"
-          }`}
+          data-testid="popover-header-skeleton-tabs"
+          className="inline-flex h-[30px] items-center gap-1 rounded-full p-[3px]"
           style={{
-            backgroundColor: activeInOverflow || menuOpen ? "var(--mote-surface)" : "transparent",
-            color:
-              activeInOverflow || menuOpen
-                ? "var(--mote-accent)"
-                : "var(--mote-text-tertiary)",
-            boxShadow: activeInOverflow || menuOpen ? "var(--mote-shadow-pill)" : "none",
+            backgroundColor: "var(--mote-surface-subtle)",
+            border: "1px solid var(--mote-border)",
           }}
         >
-          <LayoutGrid size={11.5} className="shrink-0" />
-          {activeInOverflow && (
-            <span data-testid="popover-platform-overflow-active-label">
-              {POPOVER_PLATFORM_SHORT[activePlatform]}
-            </span>
-          )}
-        </button>
-      </div>
+          <span className="mote-shimmer h-[22px] w-[52px] rounded-full" />
+          <span className="mote-shimmer-accent h-[22px] w-[42px] rounded-full" />
+          <span className="mote-shimmer h-[22px] w-[42px] rounded-full" />
+          <span className="mote-shimmer h-[22px] w-[22px] rounded-full" />
+        </div>
+      ) : (
+        <div
+          className="inline-flex h-[30px] min-w-0 max-w-full items-center gap-0.5 rounded-full p-[3px]"
+          style={{
+            backgroundColor: "var(--mote-surface-subtle)",
+            border: "1px solid var(--mote-border)",
+          }}
+        >
+          <div
+            role="tablist"
+            aria-label="快捷切号平台切换"
+            className="flex min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {visibleTabs.map((pid) => {
+              const active = pid === activePlatform;
+              const count = platformCounts[pid] ?? 0;
+              return (
+                <button
+                  key={pid}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`popover-tab-${pid}`}
+                  title={`${PlatformMetaMap[pid].label} · ${count} 账号`}
+                  onClick={() => onSelectPlatform(pid)}
+                  className="mote-focus-ring inline-flex h-[24px] shrink-0 items-center gap-1 rounded-full px-2 text-[11px] whitespace-nowrap cursor-pointer transition-all"
+                  style={{
+                    backgroundColor: active ? "var(--mote-surface)" : "transparent",
+                    color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                    fontWeight: active ? 600 : 500,
+                    boxShadow: active ? "var(--mote-shadow-pill)" : "none",
+                  }}
+                >
+                  <PlatformLogoIcon platform={pid} size={11.5} />
+                  <span>{POPOVER_PLATFORM_SHORT[pid]}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            ref={triggerRef}
+            type="button"
+            data-testid="popover-platform-overflow-trigger"
+            aria-expanded={menuOpen}
+            aria-haspopup="dialog"
+            aria-label="管理平台显示与切换其他平台"
+            title={
+              hiddenSet.size > 0
+                ? `管理外露平台与切换已收纳平台（已收纳 ${hiddenSet.size} 个）`
+                : "管理外露平台与切换全部平台"
+            }
+            onClick={() => setMenuOpen((v) => !v)}
+            className={`mote-focus-ring inline-flex h-[24px] shrink-0 items-center justify-center gap-1 rounded-full text-[11px] whitespace-nowrap cursor-pointer transition-all ${
+              activeInOverflow ? "px-2 font-semibold" : "w-[24px]"
+            }`}
+            style={{
+              backgroundColor: activeInOverflow || menuOpen ? "var(--mote-surface)" : "transparent",
+              color:
+                activeInOverflow || menuOpen
+                  ? "var(--mote-accent)"
+                  : "var(--mote-text-tertiary)",
+              boxShadow: activeInOverflow || menuOpen ? "var(--mote-shadow-pill)" : "none",
+            }}
+          >
+            <LayoutGrid size={11.5} className="shrink-0" />
+            {activeInOverflow && (
+              <span data-testid="popover-platform-overflow-active-label">
+                {POPOVER_PLATFORM_SHORT[activePlatform]}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* 右侧：紧凑工具图标组（刷新 / 打开主窗 / 关闭） */}
       <div className="flex shrink-0 items-center gap-0.5">
@@ -184,12 +202,12 @@ export const PopoverPlatformHeader: React.FC<PopoverPlatformHeaderProps> = ({
           type="button"
           title={`刷新 ${PlatformMetaMap[activePlatform].label} 配额与用量`}
           aria-label="刷新当前平台配额"
-          disabled={refreshing}
+          disabled={refreshing || initialLoading}
           onClick={onRefresh}
           className="mote-focus-ring inline-flex h-[26px] w-[26px] items-center justify-center rounded-[7px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)] disabled:opacity-45"
           style={{ color: "var(--mote-text-secondary)" }}
         >
-          <RefreshCw size={12.5} className={refreshing ? "animate-spin" : ""} />
+          <RefreshCw size={12.5} className={refreshing || initialLoading ? "animate-spin" : ""} />
         </button>
         <button
           type="button"

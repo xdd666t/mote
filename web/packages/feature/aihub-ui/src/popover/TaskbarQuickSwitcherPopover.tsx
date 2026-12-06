@@ -3,6 +3,7 @@ import {
   Check,
   Loader2,
   Play,
+  RefreshCw,
   Sparkles,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
@@ -30,6 +31,7 @@ import {
   FloatingWBBody,
 } from "../floating/FloatingCardBody";
 import { PopoverPlatformHeader } from "./PopoverPlatformHeader";
+import { TaskbarPopoverSkeleton } from "./TaskbarPopoverSkeleton";
 
 function readInitialPlatform(): AIPlatformId {
   if (typeof window === "undefined") return "codex";
@@ -199,13 +201,15 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
 
   const switchingRec = recInfo ? state.busySwitchKey === `${platform}:${recInfo.id}` : false;
   const refreshing = Boolean(state.refreshingAll);
+  const initialLoading = !snap && state.loading;
+  const loadFailed = !snap && !state.loading;
 
   return (
     <div
       data-testid="taskbar-quick-switcher-popover"
       className="flex h-screen w-screen flex-col overflow-hidden select-none"
       style={{
-        backgroundColor: "var(--mote-bg-canvas)",
+        backgroundColor: "var(--mote-app-bg)",
         color: "var(--mote-text-primary)",
         border: "1px solid var(--mote-border)",
       }}
@@ -215,6 +219,7 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
         activePlatform={platform}
         hiddenPlatforms={state.hiddenPlatforms}
         platformCounts={platformCounts}
+        initialLoading={initialLoading}
         refreshing={refreshing}
         onSelectPlatform={(pid) => {
           setUserPickedPlatform(true);
@@ -232,8 +237,29 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
         onClose={() => window.close()}
       />
 
-      {/* 主体：当前活跃配额大卡 + 一键推荐切号 + 全账号单击切换列表 */}
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
+      {/* 主体：首屏骨架 / 失败重试 / 真实配额与账号列表 */}
+      {initialLoading ? (
+        <TaskbarPopoverSkeleton />
+      ) : loadFailed ? (
+        <div
+          data-testid="popover-load-error"
+          className="mote-animate-fade flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 p-5 text-center"
+        >
+          <p className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+            未能加载账号配额信息
+          </p>
+          <MoteButton
+            size="sm"
+            variant="secondary"
+            data-testid="popover-retry-load"
+            icon={<RefreshCw size={12} />}
+            onClick={() => void vm.load()}
+          >
+            重新加载
+          </MoteButton>
+        </div>
+      ) : (
+        <div className="mote-animate-fade flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
         <div
           className="flex flex-col gap-2 rounded-[12px] p-2.5"
           style={{
@@ -428,7 +454,8 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
             })
           )}
         </div>
-      </div>
+        </div>
+      )}
     </div>
   );
 };

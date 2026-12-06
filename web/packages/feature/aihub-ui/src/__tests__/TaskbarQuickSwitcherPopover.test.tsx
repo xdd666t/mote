@@ -166,4 +166,103 @@ describe("TaskbarQuickSwitcherPopover", () => {
     });
     expect(screen.getByTestId("popover-platform-overflow-active-label").textContent).toBe("AG");
   });
+
+  it("renders shimmer skeleton while initial snapshot is pending without flashing empty copy", async () => {
+    const deferred: { resolve: ((val: unknown) => void) | null } = { resolve: null };
+    const callSpy = vi.fn((method: string) => {
+      if (method === "aihub.snapshot") {
+        return new Promise((resolve) => {
+          deferred.resolve = resolve;
+        });
+      }
+      return Promise.resolve({});
+    });
+
+    const env = createMockEnv(callSpy);
+    render(
+      <AppEnvironmentProvider value={env}>
+        <TaskbarQuickSwitcherPopover />
+      </AppEnvironmentProvider>,
+    );
+
+    expect(screen.getByTestId("popover-loading-skeleton")).toBeTruthy();
+    expect(screen.getByTestId("popover-header-skeleton-tabs")).toBeTruthy();
+    expect(screen.queryByText(/暂无激活/)).toBeNull();
+    expect(screen.queryByText(/尚未添加该平台账号/)).toBeNull();
+
+    deferred.resolve?.({
+      settings: { privacyMode: false },
+      activeAccountIds: { codex: "c1" },
+      codexAccounts: [
+        {
+          id: "c1",
+          email: "ready@example.com",
+          displayName: "ReadyUser",
+          planType: "pro",
+          quota: { hourlyPresent: true, hourlyPercentage: 88, weeklyPresent: true, weeklyPercentage: 92 },
+        },
+      ],
+      antigravityAccounts: [],
+      workBuddyAccounts: [],
+      traeAccounts: [],
+      qoderAccounts: [],
+      kiroAccounts: [],
+      cursorAccounts: [],
+      groups: [],
+      tags: [],
+      instances: [],
+      autoSwitchLogs: [],
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("popover-loading-skeleton")).toBeNull();
+      expect(screen.getByTestId("popover-account-c1")).toBeTruthy();
+    });
+  });
+
+  it("shows retry state when initial snapshot fails and recovers on retry click", async () => {
+    let attempts = 0;
+    const callSpy = vi.fn(async (method: string) => {
+      if (method === "aihub.snapshot") {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error("backend unavailable");
+        }
+        return {
+          settings: { privacyMode: false },
+          activeAccountIds: {},
+          codexAccounts: [],
+          antigravityAccounts: [],
+          workBuddyAccounts: [],
+          traeAccounts: [],
+          qoderAccounts: [],
+          kiroAccounts: [],
+          cursorAccounts: [],
+          groups: [],
+          tags: [],
+          instances: [],
+          autoSwitchLogs: [],
+        };
+      }
+      return {};
+    });
+
+    const env = createMockEnv(callSpy);
+    render(
+      <AppEnvironmentProvider value={env}>
+        <TaskbarQuickSwitcherPopover />
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("popover-load-error")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("popover-retry-load"));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("popover-load-error")).toBeNull();
+      expect(screen.getByText("尚未添加该平台账号")).toBeTruthy();
+    });
+  });
 });
