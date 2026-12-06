@@ -15,31 +15,51 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"mote/backend/internal/core/platform"
 )
 
 const (
-	vaultPrefix         = "enc:v1:"
-	vaultKeyLen         = 32
-	vaultPBKDF2Iters    = 210_000
-	vaultSaltLen        = 16
+	vaultPrefix             = "enc:v1:"
+	vaultDPAPIKeyPrefix     = "dpapi:v1:"
+	vaultKeyLen             = 32
+	vaultPBKDF2Iters        = 210_000
+	vaultSaltLen            = 16
+	vaultDPAPIDescription   = "Mote SecretVault Master Key"
+	vaultProtectionDPAPI    = "windows-dpapi"
+	vaultProtectionFileOnly = "file-0600"
 )
 
+var vaultDPAPIEntropy = []byte("mote:secret-vault:v1")
+
 // SecretVault 使用本机 256-bit 随机主密钥对敏感 API Key / OAuth Token 进行 AES-256-GCM 静态加密。
+// 在 Windows 上，主密钥文件 vault.key 通过 Windows DPAPI（CurrentUser + 应用独立熵）加密保护。
 type SecretVault struct {
-	key []byte
+	key            []byte
+	protectionMode string
 }
 
-// OpenSecretVault 在数据目录中加载或初始化本机加密主密钥（严禁明文回退或弱混淆）。
+// ProtectionMode 返回当前主密钥落盘保护模式（Windows 为 "windows-dpapi"，其他平台为 "file-0600"）。
+func (v *SecretVault) ProtectionMode() string {
+	if v == nil {
+		return ""
+	}
+	return v.protectionMode
+}
+
+// IsDPAPIProtected 报告当前主密钥是否由 Windows DPAPI 当前用户上下文保护。
+func (v *SecretVault) IsDPAPIProtected() bool {
+	return v != nil && v.protectionMode == vaultProtectionDPAPI
+}
+
+// OpenSecretVault 在数据目录中加载或初始化本机加密主密钥（Windows 下强制使用 DPAPI 封装，存量明文自动无损升级，绝不静默覆盖损坏密钥）。
 func OpenSecretVault(dataDir string) (*SecretVault, error) {
 	keyPath := filepath.Join(dataDir, "vault.key")
 	raw, err := os.ReadFile(keyPath)
 	if err == nil {
-		decoded, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
-		if decErr == nil && len(decoded) == vaultKeyLen {
-			return &SecretVault{key: decoded}, nil
-		}
+		return loadOrMigrateVaultKey(keyPath, raw)
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("读取本机密钥文件失败: %w", err)
 	}
 
@@ -47,11 +67,63 @@ func OpenSecretVault(dataDir string) (*SecretVault, error) {
 	if _, randErr := io.ReadFull(rand.Reader, key); randErr != nil {
 		return nil, fmt.Errorf("生成本机随机主密钥失败: %w", randErr)
 	}
+	if platform.SupportsDPAPI() {
+		if writeErr := writeVaultKeyDPAPI(keyPath, key); writeErr != nil {
+			clear(key)
+			return nil, fmt.Errorf("使用 Windows DPAPI 持久化主密钥失败: %w", writeErr)
+		}
+		return &SecretVault{key: key, protectionMode: vaultProtectionDPAPI}, nil
+	}
 	encoded := base64.StdEncoding.EncodeToString(key) + "\n"
 	if writeErr := AtomicWriteFile(keyPath, []byte(encoded), 0o600); writeErr != nil {
+		clear(key)
 		return nil, fmt.Errorf("持久化本机主密钥失败: %w", writeErr)
 	}
-	return &SecretVault{key: key}, nil
+	return &SecretVault{key: key, protectionMode: vaultProtectionFileOnly}, nil
+}
+
+func loadOrMigrateVaultKey(keyPath string, raw []byte) (*SecretVault, error) {
+	text := strings.TrimSpace(string(raw))
+	if strings.HasPrefix(text, vaultDPAPIKeyPrefix) {
+		if !platform.SupportsDPAPI() {
+			return nil, errors.New("vault.key 使用 Windows DPAPI 保护，当前非 Windows 平台无法解密")
+		}
+		blob, decErr := base64.StdEncoding.DecodeString(strings.TrimPrefix(text, vaultDPAPIKeyPrefix))
+		if decErr != nil || len(blob) == 0 {
+			return nil, errors.New("解析 DPAPI vault.key 失败（已拒绝覆盖以防既有凭据永久丢失）")
+		}
+		key, unprotErr := platform.DPAPIUnprotectWithEntropy(blob, vaultDPAPIEntropy)
+		if unprotErr != nil {
+			return nil, fmt.Errorf("Windows DPAPI 解密 vault.key 失败（可能属于其他 Windows 用户或机器，已拒绝覆盖以防凭据丢失）: %w", unprotErr)
+		}
+		if len(key) != vaultKeyLen {
+			clear(key)
+			return nil, fmt.Errorf("vault.key 解密后的主密钥长度异常: %d", len(key))
+		}
+		return &SecretVault{key: key, protectionMode: vaultProtectionDPAPI}, nil
+	}
+
+	decoded, decErr := base64.StdEncoding.DecodeString(text)
+	if decErr != nil || len(decoded) != vaultKeyLen {
+		return nil, errors.New("vault.key 格式无效或已损坏（已拒绝自动覆盖以防既有凭据永久无法解密）")
+	}
+	if platform.SupportsDPAPI() {
+		if migErr := writeVaultKeyDPAPI(keyPath, decoded); migErr != nil {
+			clear(decoded)
+			return nil, fmt.Errorf("升级旧版 vault.key 至 Windows DPAPI 失败: %w", migErr)
+		}
+		return &SecretVault{key: decoded, protectionMode: vaultProtectionDPAPI}, nil
+	}
+	return &SecretVault{key: decoded, protectionMode: vaultProtectionFileOnly}, nil
+}
+
+func writeVaultKeyDPAPI(keyPath string, key []byte) error {
+	protected, err := platform.DPAPIProtectWithEntropy(key, vaultDPAPIEntropy, vaultDPAPIDescription)
+	if err != nil {
+		return err
+	}
+	encoded := vaultDPAPIKeyPrefix + base64.StdEncoding.EncodeToString(protected) + "\n"
+	return AtomicWriteFile(keyPath, []byte(encoded), 0o600)
 }
 
 // Seal 使用随机 Nonce 对明文执行 AES-256-GCM 认证加密。

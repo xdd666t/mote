@@ -1,9 +1,14 @@
 package persistence
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"mote/backend/internal/core/contract"
@@ -70,6 +75,118 @@ func TestAtomicWriteAndVaultRoundtrip(t *testing.T) {
 	}
 	if _, bombErr := GzipDecompress(decGz, 128); bombErr == nil {
 		t.Fatal("expected gzip bomb size limit error")
+	}
+}
+
+func TestSecretVaultDPAPIProtectionMigrationAndFailClosed(t *testing.T) {
+	// 1. 新建 vault.key 在 Windows 上必须使用 dpapi:v1: 密封落盘，且二次打开可无缝解密
+	freshDir := t.TempDir()
+	v1, err := OpenSecretVault(freshDir)
+	if err != nil {
+		t.Fatalf("OpenSecretVault(fresh) failed: %v", err)
+	}
+	rawKeyFile, err := os.ReadFile(filepath.Join(freshDir, "vault.key"))
+	if err != nil {
+		t.Fatalf("read vault.key failed: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if !v1.IsDPAPIProtected() || v1.ProtectionMode() != vaultProtectionDPAPI {
+			t.Fatalf("expected windows-dpapi protection, got %q", v1.ProtectionMode())
+		}
+		if !strings.HasPrefix(strings.TrimSpace(string(rawKeyFile)), vaultDPAPIKeyPrefix) {
+			t.Fatalf("expected vault.key to start with %q, got %q", vaultDPAPIKeyPrefix, string(rawKeyFile))
+		}
+		rawB64 := base64.StdEncoding.EncodeToString(v1.key)
+		if strings.Contains(string(rawKeyFile), rawB64) {
+			t.Fatal("vault.key on Windows must not contain raw base64 master key")
+		}
+	}
+	sealed, err := v1.Seal("oauth-refresh-token-xyz")
+	if err != nil {
+		t.Fatalf("Seal failed: %v", err)
+	}
+	v2, err := OpenSecretVault(freshDir)
+	if err != nil {
+		t.Fatalf("reopen OpenSecretVault failed: %v", err)
+	}
+	opened, err := v2.Open(sealed)
+	if err != nil || opened != "oauth-refresh-token-xyz" {
+		t.Fatalf("reopened vault decrypt mismatch: %q, err=%v", opened, err)
+	}
+
+	// 2. 存量旧版明文 Base64 vault.key 必须无损迁移至 dpapi:v1:，既有密文 100% 可解密
+	legacyDir := t.TempDir()
+	legacyKey := make([]byte, vaultKeyLen)
+	if _, err = rand.Read(legacyKey); err != nil {
+		t.Fatalf("rand.Read failed: %v", err)
+	}
+	legacyVault := &SecretVault{key: append([]byte(nil), legacyKey...)}
+	legacyCipher, err := legacyVault.Seal("legacy-account-token-999")
+	if err != nil {
+		t.Fatalf("legacy Seal failed: %v", err)
+	}
+	legacyKeyPath := filepath.Join(legacyDir, "vault.key")
+	legacyPlainText := base64.StdEncoding.EncodeToString(legacyKey) + "\n"
+	if err = os.WriteFile(legacyKeyPath, []byte(legacyPlainText), 0o600); err != nil {
+		t.Fatalf("write legacy vault.key failed: %v", err)
+	}
+
+	migrated, err := OpenSecretVault(legacyDir)
+	if err != nil {
+		t.Fatalf("OpenSecretVault(legacy) migration failed: %v", err)
+	}
+	decryptedLegacy, err := migrated.Open(legacyCipher)
+	if err != nil || decryptedLegacy != "legacy-account-token-999" {
+		t.Fatalf("migrated vault failed to decrypt legacy ciphertext: %q, err=%v", decryptedLegacy, err)
+	}
+	migratedRaw, err := os.ReadFile(legacyKeyPath)
+	if err != nil {
+		t.Fatalf("read migrated vault.key failed: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		if !strings.HasPrefix(strings.TrimSpace(string(migratedRaw)), vaultDPAPIKeyPrefix) {
+			t.Fatalf("legacy vault.key was not upgraded to DPAPI: %q", string(migratedRaw))
+		}
+		if strings.Contains(string(migratedRaw), strings.TrimSpace(legacyPlainText)) {
+			t.Fatal("migrated vault.key still contains plaintext base64 key")
+		}
+	}
+	reopenedAfterMig, err := OpenSecretVault(legacyDir)
+	if err != nil {
+		t.Fatalf("reopen after migration failed: %v", err)
+	}
+	decryptedAgain, err := reopenedAfterMig.Open(legacyCipher)
+	if err != nil || decryptedAgain != "legacy-account-token-999" {
+		t.Fatalf("reopened migrated vault decrypt mismatch: %q, err=%v", decryptedAgain, err)
+	}
+
+	// 3. 损坏或跨机器无法解密的 vault.key 必须 Fail-Closed 报错且严禁覆盖原文件
+	corruptDir := t.TempDir()
+	corruptPath := filepath.Join(corruptDir, "vault.key")
+	corruptPayload := []byte("dpapi:v1:bm90LWEtdmFsaWQtZHBhcGktYmxvYg==\n")
+	if err = os.WriteFile(corruptPath, corruptPayload, 0o600); err != nil {
+		t.Fatalf("write corrupt vault.key failed: %v", err)
+	}
+	if _, err = OpenSecretVault(corruptDir); err == nil {
+		t.Fatal("expected corrupted DPAPI vault.key to fail closed")
+	}
+	afterCorrupt, err := os.ReadFile(corruptPath)
+	if err != nil || !bytes.Equal(afterCorrupt, corruptPayload) {
+		t.Fatalf("corrupted vault.key must not be overwritten; got %q", string(afterCorrupt))
+	}
+
+	garbageDir := t.TempDir()
+	garbagePath := filepath.Join(garbageDir, "vault.key")
+	garbagePayload := []byte("not-valid-base64-at-all!!!\n")
+	if err = os.WriteFile(garbagePath, garbagePayload, 0o600); err != nil {
+		t.Fatalf("write garbage vault.key failed: %v", err)
+	}
+	if _, err = OpenSecretVault(garbageDir); err == nil {
+		t.Fatal("expected garbage vault.key to fail closed")
+	}
+	afterGarbage, err := os.ReadFile(garbagePath)
+	if err != nil || !bytes.Equal(afterGarbage, garbagePayload) {
+		t.Fatalf("garbage vault.key must not be overwritten; got %q", string(afterGarbage))
 	}
 }
 

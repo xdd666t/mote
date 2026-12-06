@@ -15,6 +15,8 @@ export {
   type BoundlessLocalDetection,
   type BoundlessManifest,
   type BoundlessStatusSnapshot,
+  type BoundlessUpdatePhase,
+  type BoundlessUpdateStatus,
   type BoundlessWorkshopManifest,
 } from "./fusionBridge";
 export {

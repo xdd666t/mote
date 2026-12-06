@@ -89,6 +89,35 @@ export interface BoundlessManifest {
   readonly workshops: readonly BoundlessWorkshopManifest[];
 }
 
+export type BoundlessUpdatePhase =
+  | "idle"
+  | "checking"
+  | "available"
+  | "downloading"
+  | "verifying"
+  | "applying"
+  | "failed";
+
+export interface BoundlessUpdateStatus {
+  readonly phase: BoundlessUpdatePhase;
+  readonly currentVersion?: string;
+  readonly latestVersion?: string;
+  readonly hasUpdate: boolean;
+  readonly canDirectUpgrade: boolean;
+  readonly updateSource?: string;
+  readonly releaseNotes?: string;
+  readonly releaseUrl?: string;
+  readonly publishedAt?: string;
+  readonly assetSizeBytes?: number;
+  readonly skippedVersion?: string;
+  readonly progressPercent: number;
+  readonly downloadedBytes: number;
+  readonly totalBytes: number;
+  readonly checkedAt?: number;
+  readonly message?: string;
+  readonly error?: string;
+}
+
 export interface BoundlessStatusSnapshot {
   readonly installed: boolean;
   readonly running: boolean;
@@ -104,6 +133,7 @@ export interface BoundlessStatusSnapshot {
   readonly manifest?: BoundlessManifest | null;
   readonly lastError?: string;
   readonly managedDir: string;
+  readonly update: BoundlessUpdateStatus;
 }
 
 export interface BoundlessLocalDetection {
@@ -247,6 +277,40 @@ export function resolveWorkshopEntryUrl(endpoint: string, entryPath: string, cha
   return url.toString();
 }
 
+const VALID_UPDATE_PHASES = new Set<BoundlessUpdatePhase>([
+  "idle",
+  "checking",
+  "available",
+  "downloading",
+  "verifying",
+  "applying",
+  "failed",
+]);
+
+function parseUpdateStatus(raw: unknown): BoundlessUpdateStatus {
+  const u = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const rawPhase = typeof u.phase === "string" ? (u.phase as BoundlessUpdatePhase) : "idle";
+  return {
+    phase: VALID_UPDATE_PHASES.has(rawPhase) ? rawPhase : "idle",
+    currentVersion: typeof u.currentVersion === "string" ? u.currentVersion : undefined,
+    latestVersion: typeof u.latestVersion === "string" ? u.latestVersion : undefined,
+    hasUpdate: Boolean(u.hasUpdate),
+    canDirectUpgrade: Boolean(u.canDirectUpgrade),
+    updateSource: typeof u.updateSource === "string" ? u.updateSource : undefined,
+    releaseNotes: typeof u.releaseNotes === "string" ? u.releaseNotes : undefined,
+    releaseUrl: typeof u.releaseUrl === "string" ? u.releaseUrl : undefined,
+    publishedAt: typeof u.publishedAt === "string" ? u.publishedAt : undefined,
+    assetSizeBytes: typeof u.assetSizeBytes === "number" ? u.assetSizeBytes : undefined,
+    skippedVersion: typeof u.skippedVersion === "string" ? u.skippedVersion : undefined,
+    progressPercent: typeof u.progressPercent === "number" ? u.progressPercent : 0,
+    downloadedBytes: typeof u.downloadedBytes === "number" ? u.downloadedBytes : 0,
+    totalBytes: typeof u.totalBytes === "number" ? u.totalBytes : 0,
+    checkedAt: typeof u.checkedAt === "number" ? u.checkedAt : undefined,
+    message: typeof u.message === "string" ? u.message : undefined,
+    error: typeof u.error === "string" ? u.error : undefined,
+  };
+}
+
 export function parseBoundlessStatusSnapshot(raw: unknown): BoundlessStatusSnapshot {
   const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const manifestCandidate = obj.manifest;
@@ -275,6 +339,7 @@ export function parseBoundlessStatusSnapshot(raw: unknown): BoundlessStatusSnaps
     manifest,
     lastError: typeof obj.lastError === "string" ? obj.lastError : undefined,
     managedDir: typeof obj.managedDir === "string" ? obj.managedDir : "",
+    update: parseUpdateStatus(obj.update),
   };
 }
 

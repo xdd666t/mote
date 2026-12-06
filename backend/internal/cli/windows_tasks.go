@@ -119,9 +119,9 @@ func GenerateAppIcon(repoRoot string) int {
 	return 0
 }
 
-// RefreshWindowsShellIconCache 通知 Windows Shell 刷新可执行文件与任务栏图标缓存。
+// RefreshWindowsShellIconCache 通知 Windows Shell 刷新可执行文件与任务栏图标缓存（无头 CI 环境跳过）。
 func RefreshWindowsShellIconCache() {
-	if runtime.GOOS != "windows" {
+	if runtime.GOOS != "windows" || strings.TrimSpace(os.Getenv("CI")) != "" || strings.TrimSpace(os.Getenv("GITHUB_ACTIONS")) != "" {
 		return
 	}
 	_, _ = RunCapture("", nil, "ie4uinit.exe", "-show")
@@ -300,6 +300,17 @@ func BuildWindowsExeWithOptions(repoRoot string, opts WindowsBuildOptions) int {
 	if err != nil || !strings.Contains(res.Stdout, "MOTE_SMOKE_OK") {
 		fmt.Fprintf(os.Stderr, "[build-exe] 冒烟自检失败: err=%v, stdout=%s, stderr=%s\n", err, res.Stdout, res.Stderr)
 		return 1
+	}
+	if runtime.GOOS == "windows" {
+		if !strings.Contains(res.Stdout, `"vaultProtection":"windows-dpapi"`) {
+			fmt.Fprintf(os.Stderr, "[build-exe] 冒烟自检失败: SecretVault 未启用 Windows DPAPI 保护: %s\n", res.Stdout)
+			return 1
+		}
+		vaultKeyBytes, vkErr := os.ReadFile(filepath.Join(smokeDataDir, "vault.key"))
+		if vkErr != nil || !strings.HasPrefix(strings.TrimSpace(string(vaultKeyBytes)), "dpapi:v1:") {
+			fmt.Fprintf(os.Stderr, "[build-exe] 冒烟自检失败: vault.key 未使用 dpapi:v1: 封装 (err=%v)\n", vkErr)
+			return 1
+		}
 	}
 	smokeDur := time.Since(tSmoke)
 	webModeLabel := "rebuild"

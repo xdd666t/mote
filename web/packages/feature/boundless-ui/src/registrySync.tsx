@@ -85,6 +85,7 @@ export function syncBoundlessSnapshotToRegistry(
   const endpointUrl = snapshot.endpointUrl;
   const sessionToken = snapshot.sessionToken;
   const nativeBackend = snapshot.nativeBackend;
+  const version = snapshot.version;
 
   const featureManifests: FeatureManifest[] = nextWorkshops.map((ws) => {
     activeBoundlessRouteIds.add(ws.id);
@@ -96,6 +97,7 @@ export function syncBoundlessSnapshotToRegistry(
           endpointUrl={endpointUrl}
           sessionToken={sessionToken}
           nativeBackend={nativeBackend}
+          version={version}
         />
       ),
     });

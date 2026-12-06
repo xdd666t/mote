@@ -340,4 +340,111 @@ describe("Boundless Host Fusion Bridge", () => {
 
     unsubPurge();
   });
+
+  it("shows update pill, opens upgrade dialog, handles active-job force confirm, and renders download progress", async () => {
+    let upgradeAttempt = 0;
+    const listeners: Array<(payload: unknown) => void> = [];
+    const callMock = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "boundless.status") {
+        return {
+          ...SAMPLE_SNAPSHOT,
+          mode: "managed",
+          update: {
+            phase: "available",
+            currentVersion: "0.1.0",
+            latestVersion: "0.2.0",
+            hasUpdate: true,
+            canDirectUpgrade: true,
+            updateSource: "github",
+            releaseNotes: "支持事务升级与失败自动回滚",
+            assetSizeBytes: 24 * 1024 * 1024,
+          },
+        };
+      }
+      if (method === "boundless.upgrade") {
+        upgradeAttempt += 1;
+        if (!params?.force) {
+          throw new Error("BOUNDLESS_ACTIVE_JOBS: 无界工坊当前有正在运行的后台任务");
+        }
+        return {
+          ...SAMPLE_SNAPSHOT,
+          mode: "managed",
+          version: "0.2.0",
+          update: {
+            phase: "idle",
+            currentVersion: "0.2.0",
+            latestVersion: "0.2.0",
+            hasUpdate: false,
+            canDirectUpgrade: true,
+          },
+        };
+      }
+      return {};
+    });
+
+    const env = {
+      backend: {
+        call: callMock,
+        subscribe: vi.fn((_topic: string, cb: (payload: unknown) => void) => {
+          listeners.push(cb);
+          return () => {};
+        }),
+        resolveStreamUrl: (f: { streamUrl: string }) => f.streamUrl,
+      },
+      traceManager: { get: () => "", set: () => {} },
+      queryClient: createMoteQueryClient(),
+    } as unknown as AppEnvironment;
+
+    render(
+      <AppEnvironmentProvider value={env}>
+        <MoteThemeProvider>
+          <MoteOverlayProvider>
+            <BoundlessToolboxSection />
+          </MoteOverlayProvider>
+        </MoteThemeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    const upgradeBtn = await screen.findByTestId("boundless-upgrade-btn");
+    expect(upgradeBtn.textContent).toContain("v0.2.0");
+
+    fireEvent.click(upgradeBtn);
+    const dialog = await screen.findByTestId("boundless-upgrade-dialog");
+    expect(dialog.textContent).toContain("支持事务升级与失败自动回滚");
+
+    // 首次点击触发活跃任务拦截，弹出二次强制确认框
+    fireEvent.click(screen.getByTestId("boundless-confirm-upgrade-btn"));
+    const forceBtn = await screen.findByText("强制升级");
+    expect(upgradeAttempt).toBe(1);
+
+    // 确认强制升级，透传 force: true 并完成升级
+    fireEvent.click(forceBtn);
+    await waitFor(() => {
+      expect(callMock).toHaveBeenCalledWith(
+        "boundless.upgrade",
+        expect.objectContaining({ force: true }),
+      );
+    });
+
+    // 模拟广播下载进度：顶部条展示实时进度条且绝不内联渲染错误
+    for (const cb of listeners) {
+      cb({
+        ...SAMPLE_SNAPSHOT,
+        mode: "managed",
+        update: {
+          phase: "downloading",
+          progressPercent: 45,
+          downloadedBytes: 10 * 1024 * 1024,
+          totalBytes: 22 * 1024 * 1024,
+          error: "不应内联展示的错误",
+        },
+      });
+    }
+    const bar = await screen.findByTestId("boundless-progress-bar");
+    expect(bar).toBeTruthy();
+    expect(bar.className).toContain("absolute");
+    expect(bar.className).toContain("pointer-events-none");
+    expect(screen.getByTestId("boundless-toolbox-section").textContent).toContain("45%");
+    expect(screen.getByTestId("boundless-toolbox-section").textContent).not.toContain("不应内联展示的错误");
+  });
 });

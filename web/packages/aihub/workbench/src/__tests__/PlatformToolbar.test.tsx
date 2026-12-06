@@ -62,8 +62,8 @@ function renderToolbar(overrides: Partial<React.ComponentProps<typeof PlatformTo
 describe("PlatformToolbar left-aligned sub-tabs & overflow actions", () => {
   it("places [账号 | 多开 | 守护] at the far left and removes legacy PlatformScopeTabs", () => {
     const { onChangeSubTab } = renderToolbar({
-      leftExtra: <span data-testid="custom-left-extra">CN/Global</span>,
       rightExtra: <span data-testid="custom-right-extra">CheckinAll</span>,
+      afterFilterExtra: <span data-testid="custom-after-filter-extra">CN/Global</span>,
       filterConfig: {
         groups: [],
         allTags: [],
@@ -96,15 +96,16 @@ describe("PlatformToolbar left-aligned sub-tabs & overflow actions", () => {
     const leftZone = screen.getByTestId("aihub-toolbar-left");
     const subTabs = within(leftZone).getByTestId("aihub-platform-subtabs");
     expect(leftZone.firstElementChild).toBe(subTabs);
-    expect(within(leftZone).getByTestId("custom-left-extra")).toBeTruthy();
 
     const filterTrigger = screen.getByTestId("filter-popover-trigger");
+    const afterFilterExtra = screen.getByTestId("custom-after-filter-extra");
     const searchTrigger = screen.getByTestId("ai-search-trigger");
     const actionsZone = screen.getByTestId("aihub-toolbar-actions");
 
-    // DOM order strictly guarantees sub-tabs are leftmost, preceding right-side controls
+    // DOM order strictly guarantees sub-tabs are leftmost, and afterFilterExtra sits between filter and search
     expect(Boolean(subTabs.compareDocumentPosition(filterTrigger) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    expect(Boolean(subTabs.compareDocumentPosition(searchTrigger) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(filterTrigger.compareDocumentPosition(afterFilterExtra) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(afterFilterExtra.compareDocumentPosition(searchTrigger) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(Boolean(subTabs.compareDocumentPosition(actionsZone) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(screen.getByTestId("custom-right-extra")).toBeTruthy();
 

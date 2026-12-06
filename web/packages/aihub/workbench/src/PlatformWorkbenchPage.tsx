@@ -65,8 +65,8 @@ export interface PlatformWorkbenchPageProps<T extends { readonly id: string; rea
   readonly renderCard: (account: T, ctx: PlatformCardRenderContext) => React.ReactNode;
   readonly toCompactItem: (account: T, ctx: PlatformRowAdapterContext) => CompactAccountItem;
   readonly toTableRow: (account: T, ctx: PlatformRowAdapterContext) => UnifiedTableRow;
-  readonly renderToolbarLeftExtra?: (wb: PlatformWorkbenchState) => React.ReactNode;
   readonly renderToolbarRightExtra?: (wb: PlatformWorkbenchState) => React.ReactNode;
+  readonly renderToolbarAfterFilterExtra?: (wb: PlatformWorkbenchState) => React.ReactNode;
   readonly renderFloatingExtra?: (wb: PlatformWorkbenchState, visibleAccounts: readonly T[]) => React.ReactNode;
   readonly usageMenuLabel?: string;
   readonly hasExtraActiveFilter?: (wb: PlatformWorkbenchState) => boolean;
@@ -79,8 +79,8 @@ function PlatformWorkbenchInner<T extends { readonly id: string; readonly groupI
   renderCard,
   toCompactItem,
   toTableRow,
-  renderToolbarLeftExtra,
   renderToolbarRightExtra,
+  renderToolbarAfterFilterExtra,
   renderFloatingExtra,
   usageMenuLabel,
   hasExtraActiveFilter,
@@ -210,8 +210,8 @@ function PlatformWorkbenchInner<T extends { readonly id: string; readonly groupI
             wakeupCount: scopedWakeupCount,
             onChangeSubTab: (tab) => store.getState().setPlatformSubTab(platform, tab),
           }}
-          leftExtra={renderToolbarLeftExtra?.(wb)}
           rightExtra={renderToolbarRightExtra?.(wb)}
+          afterFilterExtra={renderToolbarAfterFilterExtra?.(wb)}
           filterConfig={{
             visible: showFilterPopover,
             groups,

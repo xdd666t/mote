@@ -12,6 +12,9 @@ declare module "@mote/app-desktop-ipc" {
     "boundless.start": { req: Record<string, never>; resp: Record<string, unknown> };
     "boundless.stop": { req: Record<string, never>; resp: Record<string, unknown> };
     "boundless.ackInitialPins": { req: { installId?: string }; resp: Record<string, unknown> };
+    "boundless.checkUpdate": { req: { manual?: boolean }; resp: Record<string, unknown> };
+    "boundless.upgrade": { req: { source?: string; expectedSha256?: string; force?: boolean; switchToManaged?: boolean }; resp: Record<string, unknown> };
+    "boundless.skipUpdate": { req: { version: string }; resp: Record<string, unknown> };
     "boundless.uninstall": { req: Record<string, never>; resp: Record<string, unknown> };
   }
 

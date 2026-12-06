@@ -27,6 +27,9 @@ func Contract() contract.FeatureContract {
 			{Method: "boundless.start", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "boundless.stop", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "boundless.ackInitialPins", ReqTS: "{ installId?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "boundless.checkUpdate", ReqTS: "{ manual?: boolean }", RespTS: "Record<string, unknown>"},
+			{Method: "boundless.upgrade", ReqTS: "{ source?: string; expectedSha256?: string; force?: boolean; switchToManaged?: boolean }", RespTS: "Record<string, unknown>"},
+			{Method: "boundless.skipUpdate", ReqTS: "{ version: string }", RespTS: "Record<string, unknown>"},
 			{Method: "boundless.uninstall", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 		},
 	}
@@ -95,6 +98,35 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar) {
 			return nil, err
 		}
 		return r.AckInitialPins(ctx, p.InstallID)
+	})
+	bind("boundless.checkUpdate", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Manual *bool `json:"manual"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		manual := true
+		if p.Manual != nil {
+			manual = *p.Manual
+		}
+		return r.CheckUpdate(ctx, manual)
+	})
+	bind("boundless.upgrade", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[UpgradeOptions](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.Upgrade(ctx, p)
+	})
+	bind("boundless.skipUpdate", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Version string `json:"version"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.SkipUpdateVersion(ctx, p.Version)
 	})
 	bind("boundless.uninstall", func(ctx context.Context, _ json.RawMessage) (any, error) {
 		return r.Uninstall(ctx)

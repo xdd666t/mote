@@ -42,6 +42,7 @@ export interface BoundlessWorkshopHostProps {
   readonly endpointUrl: string;
   readonly sessionToken?: string;
   readonly nativeBackend: boolean;
+  readonly version?: string;
 }
 
 export const BoundlessWorkshopHost: React.FC<BoundlessWorkshopHostProps> = ({
@@ -49,6 +50,7 @@ export const BoundlessWorkshopHost: React.FC<BoundlessWorkshopHostProps> = ({
   endpointUrl,
   sessionToken,
   nativeBackend,
+  version,
 }) => {
   const env = useAppEnvironment();
   const theme = useMoteTheme();
@@ -62,7 +64,7 @@ export const BoundlessWorkshopHost: React.FC<BoundlessWorkshopHostProps> = ({
   const readyRef = useRef(false);
   const queuedRelayRef = useRef<BoundlessRelayPayload | null>(null);
 
-  const channel = useMemo(() => randomChannelId(), [workshop.id, endpointUrl, reloadSeed]);
+  const channel = useMemo(() => randomChannelId(), [workshop.id, endpointUrl, version, reloadSeed]);
   const entryUrl = useMemo(() => {
     if (!endpointUrl) return "";
     return resolveWorkshopEntryUrl(endpointUrl, workshop.entryPath, channel);

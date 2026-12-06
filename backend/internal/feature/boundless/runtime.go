@@ -21,25 +21,34 @@ import (
 	"mote/backend/internal/core/process"
 )
 
-// Runtime 负责 Mote 对无界（Boundless）外部模块的发现、安装、托管启停与彻底卸载。
+// Runtime 负责 Mote 对无界（Boundless）外部模块的发现、安装、升级、托管启停与彻底卸载。
 type Runtime struct {
 	mu          sync.Mutex
+	opMu        sync.Mutex
 	paths       foundation.AppPaths
 	store       *persistence.Store
 	httpClient  *netutil.Client
 	logger      *logging.Logger
 	onBroadcast func(topic string, payload any)
 
-	managedDir    string
-	cfg           ConfigState
-	proc          *process.ManagedProcess
-	endpointURL   string
-	sessionToken  string
-	manifestRaw   json.RawMessage
-	version       string
-	nativeBackend bool
-	lastError     string
-	shuttingDown  bool
+	mirrorPrefixFn  func() string
+	smokeVerifyFn   func(ctx context.Context, layout resolvedPackLayout, tempDir string) error
+	startPackFn     func(ctx context.Context, layout resolvedPackLayout) (string, string, json.RawMessage, manifestHeader, error)
+	hasActiveWorkFn func() bool
+
+	managedDir      string
+	cfg             ConfigState
+	proc            *process.ManagedProcess
+	endpointURL     string
+	sessionToken    string
+	manifestRaw     json.RawMessage
+	version         string
+	nativeBackend   bool
+	lastError       string
+	shuttingDown    bool
+	update          UpdateStatus
+	cachedRelease   *releaseAssetInfo
+	cachedReleaseAt time.Time
 }
 
 func NewRuntime(
@@ -61,8 +70,17 @@ func NewRuntime(
 			Mode:      ModeUninstalled,
 			AutoStart: true,
 		},
+		update: UpdateStatus{
+			Phase: UpdatePhaseIdle,
+		},
 	}
+	recoverManagedDirIfNeeded(r.managedDir)
 	r.loadConfig()
+	r.mu.Lock()
+	r.update.CurrentVersion = r.currentVersionLocked()
+	r.update.SkippedVersion = normalizeSemver(r.cfg.SkippedVersion)
+	r.update.CanDirectUpgrade = r.cfg.Mode == ModeManaged
+	r.mu.Unlock()
 	return r
 }
 
@@ -114,9 +132,25 @@ func (r *Runtime) StartAsyncIfInstalled() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if _, err := r.Start(ctx); err != nil && r.logger != nil {
-			r.logger.Warn("boundless", "自动挂载无界模块失败: %v", err)
+		if _, err := r.Start(ctx); err != nil {
+			if r.logger != nil {
+				r.logger.Warn("boundless", "自动挂载无界模块失败: %v", err)
+			}
+			return
 		}
+		// 冷启后延迟静默检查一次新版本，不阻塞主窗口，也不弹出失败噪声。
+		timer := time.NewTimer(8 * time.Second)
+		defer timer.Stop()
+		<-timer.C
+		r.mu.Lock()
+		shouldCheck := !r.shuttingDown && r.cfg.Installed && (r.cfg.Mode == ModeManaged || r.cfg.Mode == ModeLocalDir)
+		r.mu.Unlock()
+		if !shouldCheck {
+			return
+		}
+		chkCtx, chkCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer chkCancel()
+		_, _ = r.CheckUpdate(chkCtx, false)
 	}()
 }
 
@@ -130,7 +164,11 @@ func (r *Runtime) snapshotLocked() StatusSnapshot {
 	running := false
 	switch r.cfg.Mode {
 	case ModeManaged, ModeLocalDir:
-		running = r.proc != nil && r.proc.IsRunning() && r.endpointURL != ""
+		if r.startPackFn != nil {
+			running = r.endpointURL != "" && len(r.manifestRaw) > 0
+		} else {
+			running = r.proc != nil && r.proc.IsRunning() && r.endpointURL != ""
+		}
 	case ModeRemoteURL:
 		running = r.endpointURL != "" && len(r.manifestRaw) > 0
 	}
@@ -140,6 +178,17 @@ func (r *Runtime) snapshotLocked() StatusSnapshot {
 	if len(r.manifestRaw) > 0 {
 		manifestCopy = append(json.RawMessage(nil), r.manifestRaw...)
 	}
+	curVer := r.currentVersionLocked()
+	upd := r.update
+	if upd.Phase == "" {
+		upd.Phase = UpdatePhaseIdle
+	}
+	if upd.CurrentVersion == "" {
+		upd.CurrentVersion = curVer
+	}
+	if upd.SkippedVersion == "" {
+		upd.SkippedVersion = normalizeSemver(r.cfg.SkippedVersion)
+	}
 	return StatusSnapshot{
 		Installed:            r.cfg.Installed,
 		Running:              running,
@@ -147,14 +196,15 @@ func (r *Runtime) snapshotLocked() StatusSnapshot {
 		InstallID:            r.cfg.InstallID,
 		NeedsInitialPinReset: r.cfg.Installed && r.cfg.InstallID != "" && r.cfg.SyncedPinInstallID != r.cfg.InstallID,
 		SourcePath:           r.cfg.SourcePath,
-		EndpointURL:      r.endpointURL,
-		SessionToken:     r.sessionToken,
-		Version:          r.version,
-		NativeBackend:    r.nativeBackend,
-		EnabledWorkshops: enabledCopy,
-		Manifest:         manifestCopy,
-		LastError:        r.lastError,
-		ManagedDir:       r.managedDir,
+		EndpointURL:          r.endpointURL,
+		SessionToken:         r.sessionToken,
+		Version:              curVer,
+		NativeBackend:        r.nativeBackend,
+		EnabledWorkshops:     enabledCopy,
+		Manifest:             manifestCopy,
+		LastError:            r.lastError,
+		ManagedDir:           r.managedDir,
+		Update:               upd,
 	}
 }
 
@@ -162,111 +212,6 @@ func (r *Runtime) emitSnapshot() {
 	if r.onBroadcast != nil {
 		r.onBroadcast("boundless.updated", r.Snapshot())
 	}
-}
-
-// AutoInstall 零表单一键安装无界模块：优先复用本机已构建包，否则自动拉取 GitHub 最新正式扩展包。
-func (r *Runtime) AutoInstall(ctx context.Context) (StatusSnapshot, error) {
-	if detected := DetectLocalBoundless(); detected.Found {
-		if detected.Kind == "zip" {
-			return r.InstallArchive(ctx, detected.SourcePath, "")
-		}
-		return r.MountLocal(ctx, detected.SourcePath)
-	}
-	asset, err := resolveLatestReleaseAsset(ctx, r.rawHTTPClient())
-	if err != nil {
-		return r.Snapshot(), err
-	}
-	return r.InstallArchive(ctx, asset.DownloadURL, asset.SHA256)
-}
-
-func (r *Runtime) MountLocal(ctx context.Context, localDir string) (StatusSnapshot, error) {
-	layout, err := resolvePackLayout(localDir)
-	if err != nil {
-		return r.Snapshot(), err
-	}
-	r.mu.Lock()
-	r.stopProcLocked()
-	r.cfg.Installed = true
-	r.cfg.Mode = ModeLocalDir
-	r.cfg.InstallID = randomBoundlessToken()[:16]
-	r.cfg.SyncedPinInstallID = ""
-	r.cfg.SourcePath = layout.RootDir
-	r.cfg.RemoteURL = ""
-	r.cfg.RemoteToken = ""
-	r.cfg.AutoStart = true
-	r.lastError = ""
-	saveErr := r.saveConfigLocked(ctx)
-	r.mu.Unlock()
-	if saveErr != nil {
-		return r.Snapshot(), saveErr
-	}
-	return r.Start(ctx)
-}
-
-func (r *Runtime) MountRemote(ctx context.Context, rawURL, token string) (StatusSnapshot, error) {
-	cleanURL := strings.TrimRight(strings.TrimSpace(rawURL), "/")
-	rawManifest, hdr, err := fetchAndValidateManifest(ctx, r.rawHTTPClient(), cleanURL)
-	if err != nil {
-		return r.Snapshot(), err
-	}
-
-	r.mu.Lock()
-	r.stopProcLocked()
-	r.cfg.Installed = true
-	r.cfg.Mode = ModeRemoteURL
-	r.cfg.InstallID = randomBoundlessToken()[:16]
-	r.cfg.SyncedPinInstallID = ""
-	r.cfg.SourcePath = ""
-	r.cfg.RemoteURL = cleanURL
-	r.cfg.RemoteToken = strings.TrimSpace(token)
-	r.cfg.AutoStart = true
-	if len(r.cfg.EnabledWorkshops) == 0 {
-		r.cfg.EnabledWorkshops = extractWorkshopIDs(hdr)
-	}
-	r.endpointURL = cleanURL
-	r.sessionToken = strings.TrimSpace(token)
-	r.manifestRaw = rawManifest
-	r.version = hdr.Version
-	r.nativeBackend = hdr.Capabilities.NativeBackend
-	r.lastError = ""
-	saveErr := r.saveConfigLocked(ctx)
-	snap := r.snapshotLocked()
-	r.mu.Unlock()
-
-	if saveErr != nil {
-		return snap, saveErr
-	}
-	r.emitSnapshot()
-	return snap, nil
-}
-
-func (r *Runtime) InstallArchive(ctx context.Context, source, expectedSHA256 string) (StatusSnapshot, error) {
-	r.mu.Lock()
-	r.stopProcLocked()
-	managedDir := r.managedDir
-	r.mu.Unlock()
-
-	layout, err := installArchiveIntoDir(ctx, r.httpClient, source, expectedSHA256, managedDir, r.paths.TempDir)
-	if err != nil {
-		return r.Snapshot(), err
-	}
-
-	r.mu.Lock()
-	r.cfg.Installed = true
-	r.cfg.Mode = ModeManaged
-	r.cfg.InstallID = randomBoundlessToken()[:16]
-	r.cfg.SyncedPinInstallID = ""
-	r.cfg.SourcePath = layout.RootDir
-	r.cfg.RemoteURL = ""
-	r.cfg.RemoteToken = ""
-	r.cfg.AutoStart = true
-	r.lastError = ""
-	saveErr := r.saveConfigLocked(ctx)
-	r.mu.Unlock()
-	if saveErr != nil {
-		return r.Snapshot(), saveErr
-	}
-	return r.Start(ctx)
 }
 
 func (r *Runtime) Start(ctx context.Context) (StatusSnapshot, error) {
@@ -297,23 +242,38 @@ func (r *Runtime) Start(ctx context.Context) (StatusSnapshot, error) {
 		return r.Snapshot(), err
 	}
 
+	r.mu.Lock()
+	customStart := r.startPackFn
+	r.mu.Unlock()
+	if customStart != nil {
+		baseURL, token, rawManifest, hdr, sErr := customStart(ctx, layout)
+		if sErr != nil {
+			r.setErrorAndBroadcast(sErr.Error())
+			return r.Snapshot(), sErr
+		}
+		return r.finalizeStartedPack(ctx, baseURL, token, rawManifest, hdr), nil
+	}
+
 	token := randomBoundlessToken()
 	readyCh := make(chan string, 1)
 	var readyOnce sync.Once
+	args := []string{
+		"--addr", "127.0.0.1:0",
+		"--data-dir", filepath.Join(r.paths.DataDir, "modules", "boundless-data"),
+		"--engines-dir", r.paths.EnginesDir,
+		"--static-dir", layout.WebDistDir,
+		"--parent-pid", strconv.Itoa(os.Getpid()),
+	}
+	if mirror := r.resolveMirrorPrefix(); mirror != "" {
+		args = append(args, "--mirror-prefix", mirror)
+	}
 
 	r.mu.Lock()
 	r.stopProcLocked()
-	boundlessDataDir := filepath.Join(r.paths.DataDir, "modules", "boundless-data")
 	proc, startErr := process.StartProcess(process.StartOptions{
 		Name:       "boundlessd",
 		Executable: layout.BinaryPath,
-		Args: []string{
-			"--addr", "127.0.0.1:0",
-			"--data-dir", boundlessDataDir,
-			"--engines-dir", r.paths.EnginesDir,
-			"--static-dir", layout.WebDistDir,
-			"--parent-pid", strconv.Itoa(os.Getpid()),
-		},
+		Args:       args,
 		WorkDir:  filepath.Dir(layout.BinaryPath),
 		ExtraEnv: []string{"BOUNDLESS_SESSION_TOKEN=" + token},
 		OnLine: func(line string) {
@@ -389,25 +349,40 @@ func (r *Runtime) Start(ctx context.Context) (StatusSnapshot, error) {
 		return snap, mErr
 	}
 
+	return r.finalizeStartedPack(ctx, baseURL, token, rawManifest, hdr), nil
+}
+
+func (r *Runtime) finalizeStartedPack(ctx context.Context, baseURL, token string, rawManifest json.RawMessage, hdr manifestHeader) StatusSnapshot {
+	normVer := normalizeSemver(hdr.Version)
 	r.mu.Lock()
 	r.endpointURL = baseURL
 	r.sessionToken = token
 	r.manifestRaw = rawManifest
-	r.version = hdr.Version
+	r.version = normVer
 	r.nativeBackend = hdr.Capabilities.NativeBackend
 	r.lastError = ""
+	needsSave := false
+	if normVer != "" && r.cfg.InstalledVersion != normVer {
+		r.cfg.InstalledVersion = normVer
+		needsSave = true
+	}
 	if len(r.cfg.EnabledWorkshops) == 0 {
 		r.cfg.EnabledWorkshops = extractWorkshopIDs(hdr)
+		needsSave = true
+	}
+	if needsSave {
 		_ = r.saveConfigLocked(ctx)
 	}
+	r.update.CurrentVersion = normVer
+	r.update.CanDirectUpgrade = r.cfg.Mode == ModeManaged
 	snap := r.snapshotLocked()
 	r.mu.Unlock()
 
 	if r.logger != nil {
-		r.logger.Info("boundless", "无界模块已挂载运行 (v%s, %s)", hdr.Version, baseURL)
+		r.logger.Info("boundless", "无界模块已挂载运行 (v%s, %s)", normVer, baseURL)
 	}
 	r.emitSnapshot()
-	return snap, nil
+	return snap
 }
 
 func (r *Runtime) Stop() StatusSnapshot {
@@ -464,6 +439,9 @@ func (r *Runtime) AckInitialPins(ctx context.Context, installID string) (StatusS
 
 // Uninstall 彻底卸载无界模块：停掉进程树、清空挂载配置、物理删除受管安装目录（绝不删除外部源码目录）。
 func (r *Runtime) Uninstall(ctx context.Context) (StatusSnapshot, error) {
+	r.opMu.Lock()
+	defer r.opMu.Unlock()
+
 	r.mu.Lock()
 	prevMode := r.cfg.Mode
 	managedDir := r.managedDir
@@ -479,6 +457,8 @@ func (r *Runtime) Uninstall(ctx context.Context) (StatusSnapshot, error) {
 	r.version = ""
 	r.nativeBackend = false
 	r.lastError = ""
+	r.cachedRelease = nil
+	r.update = UpdateStatus{Phase: UpdatePhaseIdle}
 	saveErr := r.saveConfigLocked(ctx)
 	snap := r.snapshotLocked()
 	r.mu.Unlock()
@@ -486,6 +466,7 @@ func (r *Runtime) Uninstall(ctx context.Context) (StatusSnapshot, error) {
 	if prevMode == ModeManaged && strings.TrimSpace(managedDir) != "" {
 		_ = os.RemoveAll(managedDir)
 	}
+	cleanupStaleManagedDirs(managedDir)
 	if r.logger != nil {
 		r.logger.Info("boundless", "已彻底卸载无界模块 (原模式=%s)", prevMode)
 	}
@@ -493,12 +474,16 @@ func (r *Runtime) Uninstall(ctx context.Context) (StatusSnapshot, error) {
 	return snap, saveErr
 }
 
-// HasActiveWork 快速探测受管 boundlessd 是否存在运行中后台任务，避免关闭 Mote 误杀进行中任务。
+// HasActiveWork 快速探测受管 boundlessd 是否存在运行中后台任务，避免关闭 Mote 或升级时误杀进行中任务。
 func (r *Runtime) HasActiveWork() bool {
 	r.mu.Lock()
+	customCheck := r.hasActiveWorkFn
 	running := r.proc != nil && r.proc.IsRunning() && r.endpointURL != ""
 	ep := r.endpointURL
 	r.mu.Unlock()
+	if customCheck != nil {
+		return customCheck()
+	}
 	if !running {
 		return false
 	}
