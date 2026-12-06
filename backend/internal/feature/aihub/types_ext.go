@@ -173,13 +173,6 @@ type WakeupHistoryEntry struct {
 	ExecutedAt int64  `json:"executedAt"`
 }
 
-// DesktopNotification 描述需要交由宿主弹出的系统原生通知。
-type DesktopNotification struct {
-	Title    string `json:"title"`
-	Body     string `json:"body"`
-	Platform string `json:"platform,omitempty"`
-}
-
 func defaultAutoGuardSettings() AutoGuardSettings {
 	return AutoGuardSettings{
 		Codex: CodexAutoSwitchConfig{

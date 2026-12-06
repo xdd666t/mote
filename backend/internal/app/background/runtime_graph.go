@@ -80,7 +80,6 @@ type RuntimeGraph struct {
 	UsageWindowHost    contract.PlatformUsageWindowHost
 	trayContributors   []contract.TrayContributor
 	onTrayUpdated      func(contract.TrayContribution)
-	onNotify           func(title, body string)
 
 	shutdownOnce sync.Once
 }
@@ -247,10 +246,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 			return g.AIHubRuntime.TrayContribution()
 		})
 		g.TaskbarMonitorHost.SetTrayActionHandler(func(actionID string) {
-			notif, _ := g.HandleTrayAction(context.Background(), actionID)
-			if notif != nil && notif.Title != "" && g.onNotify != nil {
-				g.onNotify(notif.Title, notif.Body)
-			}
+			_ = g.HandleTrayAction(context.Background(), actionID)
 		})
 		g.TaskbarMonitorHost.SetOpenPopoverCallback(func(anchor contract.TaskbarAnchorRect, target contract.TaskbarPopoverTarget) {
 			norm := contract.NormalizeTaskbarPopoverTarget(target)
@@ -279,20 +275,6 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 
 	logger.Info("runtime", "Mote 本地全能运行时就绪 (v%s, %s)", foundation.AppVersion(), g.RPCServer.BaseURL())
 	return g, nil
-}
-
-func (g *RuntimeGraph) SetDesktopNotificationHandler(fn func(title, body string)) {
-	g.onNotify = fn
-	if g.AIHubRuntime == nil {
-		return
-	}
-	if fn == nil {
-		g.AIHubRuntime.SetNotificationHandler(nil)
-		return
-	}
-	g.AIHubRuntime.SetNotificationHandler(func(n aihub.DesktopNotification) {
-		fn(n.Title, n.Body)
-	})
 }
 
 // NotifyDesktopNativeReady 在桌面宿主（mygo）完成原生与 DPI 初始化后触发，补启任务栏监控条并同步首批 AI 额度。
@@ -332,16 +314,16 @@ func (g *RuntimeGraph) refreshTrayIfTraceAffected(updates map[string]string) {
 	}
 }
 
-func (g *RuntimeGraph) HandleTrayAction(ctx context.Context, actionID string) (*contract.DesktopNotification, error) {
+func (g *RuntimeGraph) HandleTrayAction(ctx context.Context, actionID string) error {
 	for _, c := range g.trayContributors {
 		if c == nil {
 			continue
 		}
-		if handled, notif, err := c.HandleTrayAction(ctx, actionID); handled {
-			return notif, err
+		if handled, err := c.HandleTrayAction(ctx, actionID); handled {
+			return err
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 func (g *RuntimeGraph) WindowStatus() map[string]any {

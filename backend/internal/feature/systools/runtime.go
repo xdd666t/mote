@@ -348,16 +348,16 @@ func (r *Runtime) TrayContribution() contract.TrayContribution {
 	}
 }
 
-func (r *Runtime) HandleTrayAction(ctx context.Context, actionID string) (bool, *contract.DesktopNotification, error) {
+func (r *Runtime) HandleTrayAction(ctx context.Context, actionID string) (bool, error) {
 	if actionID != trayToggleTaskbarID {
-		return false, nil, nil
+		return false, nil
 	}
 	r.mu.RLock()
 	cfg := r.taskbarCfg
 	r.mu.RUnlock()
 	cfg.Enabled = !cfg.Enabled
 	_, err := r.SetTaskbarConfig(ctx, cfg)
-	return true, nil, err
+	return true, err
 }
 
 func (r *Runtime) loadTaskbarConfig() {

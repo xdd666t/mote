@@ -296,20 +296,10 @@ func TestAntigravitySpuriousSubscriptionErrorFiltered(t *testing.T) {
 	}
 }
 
-func TestAutoSwitchThresholdCooldownAndNotification(t *testing.T) {
+func TestAutoSwitchThresholdAndCooldown(t *testing.T) {
 	mock := newMockLauncher()
 	rt, _ := newIsolatedTestRuntime(t, mock)
 	ctx := context.Background()
-
-	var notifMu sync.Mutex
-	var notifs []DesktopNotification
-	doneCh := make(chan struct{}, 2)
-	rt.SetNotificationHandler(func(n DesktopNotification) {
-		notifMu.Lock()
-		notifs = append(notifs, n)
-		notifMu.Unlock()
-		doneCh <- struct{}{}
-	})
 
 	lowSealed, _ := rt.sealSecret("tok-low")
 	highSealed, _ := rt.sealSecret("tok-high")
@@ -347,11 +337,6 @@ func TestAutoSwitchThresholdCooldownAndNotification(t *testing.T) {
 	hist := rt.ListSwitchHistory(PlatformCodex)
 	if len(hist) == 0 || hist[0].Trigger != "auto" || !strings.Contains(hist[0].AutoReason, "5h") {
 		t.Fatalf("expected auto trigger history entry, got %+v", hist)
-	}
-	select {
-	case <-doneCh:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("expected desktop notification on auto-switch")
 	}
 }
 

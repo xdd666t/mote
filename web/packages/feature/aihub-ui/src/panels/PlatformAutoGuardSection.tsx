@@ -41,12 +41,6 @@ export const PlatformAutoGuardSection: React.FC<PlatformAutoGuardSectionProps> =
       <div className="grid gap-3 md:grid-cols-2">
         <SettingCard>
           <ToggleRow
-            title="开启低额桌面预警通知"
-            desc="默认关闭；开启后 5h 或 7d 窗口跌破阈值时弹出 Windows 系统通知"
-            checked={guard.codex.alertEnabled}
-            onChange={(v) => onUpdateImmediate((g) => ({ ...g, codex: { ...g.codex, alertEnabled: v } }))}
-          />
-          <ToggleRow
             title="低额时自动切换最优备用号"
             desc="默认关闭；开启后自动从候选池挑选余量最高且健康的 Codex 账号接管"
             checked={guard.codex.autoSwitchEnabled}
@@ -92,12 +86,6 @@ export const PlatformAutoGuardSection: React.FC<PlatformAutoGuardSectionProps> =
     return (
       <div className="grid gap-3 md:grid-cols-2">
         <SettingCard>
-          <ToggleRow
-            title="开启低额桌面预警通知"
-            desc="默认关闭；开启后监测 Claude / Gemini 模型族与 5h / Weekly 窗口"
-            checked={guard.antigravity.alertEnabled}
-            onChange={(v) => onUpdateImmediate((g) => ({ ...g, antigravity: { ...g.antigravity, alertEnabled: v } }))}
-          />
           <ToggleRow
             title="低额时自动切换最优备用号"
             desc="默认关闭；开启后自动写入 Desktop / IDE / CLI 三端并记录切前快照"
@@ -172,29 +160,7 @@ export const PlatformAutoGuardSection: React.FC<PlatformAutoGuardSectionProps> =
     return (
       <div className="grid gap-3 md:grid-cols-2">
         <SettingCard>
-          <ToggleRow
-            title="开启 WorkBuddy 低积分与临期提醒"
-            desc="默认关闭；开启后当剩余积分低于阈值或 24 小时内有积分过期时推送通知"
-            checked={guard.workbuddy.alertEnabled}
-            onChange={(v) => onUpdateImmediate((g) => ({ ...g, workbuddy: { ...g.workbuddy, alertEnabled: v } }))}
-          />
-          <ToggleRow
-            title="24 小时临期积分预警"
-            desc="及时提醒优先消耗即将过期的奖励包积分"
-            checked={guard.workbuddy.expiring24hAlert}
-            onChange={(v) => onUpdateImmediate((g) => ({ ...g, workbuddy: { ...g.workbuddy, expiring24hAlert: v } }))}
-          />
-        </SettingCard>
-
-        <SettingCard>
-          <NumberField
-            label="低积分预警阈值（积分）"
-            value={guard.workbuddy.minCreditsThreshold}
-            min={0}
-            max={10000}
-            onChange={(v) => onUpdateDebounced((g) => ({ ...g, workbuddy: { ...g.workbuddy, minCreditsThreshold: v } }))}
-          />
-          <div className="flex items-center justify-between gap-2 pt-2 text-xs" style={{ borderTop: "1px solid var(--mote-border)" }}>
+          <div className="flex items-center justify-between gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5" style={{ color: "var(--mote-text-secondary)" }}>
               <CalendarCheck2 size={13} />
               错峰自动签到：{settings.workbuddyAutoCheckin.enabled ? `${settings.workbuddyAutoCheckin.startTime} - ${settings.workbuddyAutoCheckin.endTime}` : "未开启"}
@@ -226,12 +192,6 @@ export const PlatformAutoGuardSection: React.FC<PlatformAutoGuardSectionProps> =
   return (
     <div className="grid gap-3 md:grid-cols-2">
       <SettingCard>
-        <ToggleRow
-          title={`开启 ${meta.label} 低额桌面预警通知`}
-          desc="默认关闭；当前生效账号剩余配额百分比低于阈值时弹出系统通知"
-          checked={cfg.alertEnabled}
-          onChange={(v) => patchPlatform({ alertEnabled: v }, true)}
-        />
         <ToggleRow
           title={`低额时自动切换最优 ${meta.label} 备用号`}
           desc={

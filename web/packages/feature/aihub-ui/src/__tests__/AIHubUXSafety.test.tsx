@@ -380,7 +380,7 @@ describe("AIHub UX & safety upgrades", () => {
       expect(onSaveSettings).toHaveBeenCalledWith(
         expect.objectContaining({
           autoGuard: expect.objectContaining({
-            antigravity: expect.objectContaining({ alertEnabled: true }),
+            antigravity: expect.objectContaining({ autoSwitchEnabled: true }),
           }),
         }),
       );

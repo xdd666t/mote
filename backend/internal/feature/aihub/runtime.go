@@ -44,7 +44,6 @@ type Runtime struct {
 	vault        *persistence.SecretVault
 	logger       *logging.Logger
 	onBroadcast  func(topic string, payload any)
-	onNotify     func(DesktopNotification)
 	httpClient   *http.Client
 	proxyPool    *proxyTransportPool
 	proxyBridges *instanceProxyBridgeManager
@@ -54,9 +53,8 @@ type Runtime struct {
 	platformSwitchLocks sync.Map // string(switch:platform) -> *sync.Mutex
 	refreshFlight       *accountRefreshFlight
 
-	// 低额预警与自动切号防抖状态
+	// 自动切号防抖状态
 	autoGuardMu          sync.Mutex
-	autoAlertLast        map[string]int64
 	autoSwitchLast       map[string]int64
 	riskGuard            *riskGuardState
 	agyRunner            agyCLIRunner
@@ -227,7 +225,6 @@ func newRuntimeInternal(
 		vault:               vault,
 		logger:              logger,
 		onBroadcast:         onBroadcast,
-		autoAlertLast:       make(map[string]int64),
 		autoSwitchLast:      make(map[string]int64),
 		riskGuard:           newRiskGuardState(),
 		refreshFlight:       newAccountRefreshFlight(),
@@ -303,22 +300,6 @@ func (r *Runtime) launcher() clientLauncher {
 		return noopClientLauncher{}
 	}
 	return osClientLauncher{}
-}
-
-// SetNotificationHandler 注册宿主桌面原生通知回调（由 desktophost 通过 mygo.NewNotification 实现）。
-func (r *Runtime) SetNotificationHandler(fn func(DesktopNotification)) {
-	r.mu.Lock()
-	r.onNotify = fn
-	r.mu.Unlock()
-}
-
-func (r *Runtime) notifyDesktop(n DesktopNotification) {
-	r.mu.RLock()
-	fn := r.onNotify
-	r.mu.RUnlock()
-	if fn != nil {
-		go fn(n)
-	}
 }
 
 func (r *Runtime) readWinCred(target string) ([]byte, bool, error) {

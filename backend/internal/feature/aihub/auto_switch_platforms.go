@@ -22,7 +22,7 @@ func (r *Runtime) evalPercentPlatformGuard(
 	activeID string,
 	items []percentGuardCandidate,
 ) {
-	if !cfg.AlertEnabled && !cfg.AutoSwitchEnabled {
+	if !cfg.AutoSwitchEnabled {
 		return
 	}
 	var cur *percentGuardCandidate
@@ -71,23 +71,9 @@ func (r *Runtime) evalPercentPlatformGuard(
 				AutoReason:    reason,
 			})
 			if err == nil {
-				r.notifyDesktop(DesktopNotification{
-					Title:    "Mote 已自动切换 " + displayName + " 账号",
-					Body:     fmt.Sprintf("%s，已自动切至 %s（余量 %d%%）", reason, best.Label, best.Remaining),
-					Platform: platformID,
-				})
 				return
 			}
 		}
-	}
-
-	if cfg.AlertEnabled && r.canTriggerAlert(platformID+":"+cur.ID) {
-		r.markAlert(platformID + ":" + cur.ID)
-		r.notifyDesktop(DesktopNotification{
-			Title:    displayName + " 低额预警",
-			Body:     fmt.Sprintf("当前账号 %s：%s", cur.Label, reason),
-			Platform: platformID,
-		})
 	}
 }
 

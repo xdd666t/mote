@@ -8,11 +8,10 @@ import (
 )
 
 const (
-	autoAlertCooldownSec  = 10 * 60
 	autoSwitchCooldownSec = 3 * 60
 )
 
-// evaluateAutoGuard 在活跃账号刷新后检查低额预警与自动切号策略（带冷却与防乒乓保护，严格只采信远端权威配额）。
+// evaluateAutoGuard 在活跃账号刷新后检查自动切号策略（带冷却与防乒乓保护，严格只采信远端权威配额）。
 func (r *Runtime) evaluateAutoGuard(ctx context.Context, platformID string) {
 	snap := r.snapshotAuthoritative()
 	guard := snap.Settings.AutoGuard
@@ -26,15 +25,13 @@ func (r *Runtime) evaluateAutoGuard(ctx context.Context, platformID string) {
 		r.evalCodexGuard(ctx, guard.Codex, activeID, snap.CodexAccounts)
 	case PlatformAntigravity:
 		r.evalAntigravityGuard(ctx, guard.Antigravity, activeID, snap.AntigravityAccounts)
-	case PlatformWorkBuddy:
-		r.evalWorkBuddyGuard(guard.WorkBuddy, activeID, snap.WorkBuddyAccounts)
 	case PlatformTrae, PlatformQoder, PlatformKiro, PlatformCursor:
 		r.evalNewPlatformGuard(ctx, platformID, snap, activeID)
 	}
 }
 
 func (r *Runtime) evalCodexGuard(ctx context.Context, cfg CodexAutoSwitchConfig, activeID string, list []CodexAccountRecord) {
-	if !cfg.AlertEnabled && !cfg.AutoSwitchEnabled {
+	if !cfg.AutoSwitchEnabled {
 		return
 	}
 	var cur *CodexAccountRecord
@@ -78,23 +75,9 @@ func (r *Runtime) evalCodexGuard(ctx context.Context, cfg CodexAutoSwitchConfig,
 				AutoReason:    reason,
 			})
 			if err == nil {
-				r.notifyDesktop(DesktopNotification{
-					Title:    "Mote 已自动切换 Codex 账号",
-					Body:     fmt.Sprintf("%s，已自动切至 %s", reason, nonEmptyOr(best.DisplayName, best.Email)),
-					Platform: PlatformCodex,
-				})
 				return
 			}
 		}
-	}
-
-	if cfg.AlertEnabled && r.canTriggerAlert(PlatformCodex+":"+cur.ID) {
-		r.markAlert(PlatformCodex + ":" + cur.ID)
-		r.notifyDesktop(DesktopNotification{
-			Title:    "Codex 低额预警",
-			Body:     fmt.Sprintf("当前账号 %s：%s", nonEmptyOr(cur.DisplayName, cur.Email), reason),
-			Platform: PlatformCodex,
-		})
 	}
 }
 
@@ -145,7 +128,7 @@ func codexScore(a *CodexAccountRecord) int {
 }
 
 func (r *Runtime) evalAntigravityGuard(ctx context.Context, cfg AntigravityAutoSwitchConfig, activeID string, list []AntigravityAccountRecord) {
-	if !cfg.AlertEnabled && !cfg.AutoSwitchEnabled {
+	if !cfg.AutoSwitchEnabled {
 		return
 	}
 	var cur *AntigravityAccountRecord
@@ -176,23 +159,9 @@ func (r *Runtime) evalAntigravityGuard(ctx context.Context, cfg AntigravityAutoS
 				AutoReason:    reason,
 			})
 			if err == nil {
-				r.notifyDesktop(DesktopNotification{
-					Title:    "Mote 已自动切换 Antigravity 账号",
-					Body:     fmt.Sprintf("%s，已自动切至 %s", reason, best.Email),
-					Platform: PlatformAntigravity,
-				})
 				return
 			}
 		}
-	}
-
-	if cfg.AlertEnabled && r.canTriggerAlert(PlatformAntigravity+":"+cur.ID) {
-		r.markAlert(PlatformAntigravity + ":" + cur.ID)
-		r.notifyDesktop(DesktopNotification{
-			Title:    "Antigravity 低额预警",
-			Body:     fmt.Sprintf("当前账号 %s：%s", cur.Email, reason),
-			Platform: PlatformAntigravity,
-		})
 	}
 }
 
@@ -273,41 +242,6 @@ func agScore(a *AntigravityAccountRecord, cfg AntigravityAutoSwitchConfig) int {
 	return sum / cnt
 }
 
-func (r *Runtime) evalWorkBuddyGuard(cfg WorkBuddyAlertConfig, activeID string, list []WorkBuddyAccountRecord) {
-	if !cfg.AlertEnabled {
-		return
-	}
-	for i := range list {
-		a := &list[i]
-		if a.ID != activeID || a.Quota == nil {
-			continue
-		}
-		label := nonEmptyOr(a.Nickname, nonEmptyOr(a.Email, a.UID))
-		if !a.Quota.Unlimited && a.Quota.HasTotalLeft && cfg.MinCreditsThreshold > 0 && a.Quota.TotalLeft <= cfg.MinCreditsThreshold {
-			key := PlatformWorkBuddy + ":low:" + a.ID
-			if r.canTriggerAlert(key) {
-				r.markAlert(key)
-				r.notifyDesktop(DesktopNotification{
-					Title:    "WorkBuddy 低积分预警",
-					Body:     fmt.Sprintf("当前账号 %s 剩余 %.1f 积分", label, a.Quota.TotalLeft),
-					Platform: PlatformWorkBuddy,
-				})
-			}
-		} else if cfg.Expiring24hAlert && a.Quota.Expiring24h > 0 {
-			key := PlatformWorkBuddy + ":exp:" + a.ID
-			if r.canTriggerAlert(key) {
-				r.markAlert(key)
-				r.notifyDesktop(DesktopNotification{
-					Title:    "WorkBuddy 24h 积分临期提醒",
-					Body:     fmt.Sprintf("账号 %s 有 %.1f 积分将在 24 小时内到期", label, a.Quota.Expiring24h),
-					Platform: PlatformWorkBuddy,
-				})
-			}
-		}
-		break
-	}
-}
-
 func matchAutoSwitchScope(accountID, groupID, scopeMode, candGroup string, candIDs []string) bool {
 	switch strings.ToLower(strings.TrimSpace(scopeMode)) {
 	case "group":
@@ -322,19 +256,6 @@ func matchAutoSwitchScope(accountID, groupID, scopeMode, candGroup string, candI
 	default:
 		return true
 	}
-}
-
-func (r *Runtime) canTriggerAlert(key string) bool {
-	r.autoGuardMu.Lock()
-	defer r.autoGuardMu.Unlock()
-	last := r.autoAlertLast[key]
-	return time.Now().Unix()-last >= autoAlertCooldownSec
-}
-
-func (r *Runtime) markAlert(key string) {
-	r.autoGuardMu.Lock()
-	r.autoAlertLast[key] = time.Now().Unix()
-	r.autoGuardMu.Unlock()
 }
 
 func (r *Runtime) canTriggerAutoSwitch(platformID string) bool {

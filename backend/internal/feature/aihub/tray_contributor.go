@@ -46,45 +46,36 @@ func (r *Runtime) TrayContribution() contract.TrayContribution {
 }
 
 // HandleTrayAction 处理由系统托盘触发的 AIHub 快捷切号与配额刷新动作。
-func (r *Runtime) HandleTrayAction(ctx context.Context, actionID string) (bool, *contract.DesktopNotification, error) {
+func (r *Runtime) HandleTrayAction(ctx context.Context, actionID string) (bool, error) {
 	if strings.HasPrefix(actionID, trayActionSwitchPrefix) {
 		rest := strings.TrimPrefix(actionID, trayActionSwitchPrefix)
 		parts := strings.SplitN(rest, ":", 2)
 		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
-			return true, nil, fmt.Errorf("无效的托盘切号指令: %s", actionID)
+			return true, fmt.Errorf("无效的托盘切号指令: %s", actionID)
 		}
 		platform, accountID := parts[0], parts[1]
 		switchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		res, err := r.SwitchAccountWithOptions(switchCtx, SwitchAccountOptions{
+		_, err := r.SwitchAccountWithOptions(switchCtx, SwitchAccountOptions{
 			Platform:  platform,
 			AccountID: accountID,
 			Trigger:   "tray",
 		})
-		if err != nil {
-			return true, &contract.DesktopNotification{
-				Title: "托盘切号失败",
-				Body:  err.Error(),
-			}, err
-		}
-		return true, &contract.DesktopNotification{
-			Title: "已切换 " + platform + " 账号",
-			Body:  res.AccountLabel,
-		}, nil
+		return true, err
 	}
 
 	if strings.HasPrefix(actionID, trayActionRefreshPrefix) {
 		platform := strings.TrimSpace(strings.TrimPrefix(actionID, trayActionRefreshPrefix))
 		if platform == "" {
-			return true, nil, fmt.Errorf("无效的托盘刷新指令: %s", actionID)
+			return true, fmt.Errorf("无效的托盘刷新指令: %s", actionID)
 		}
 		refreshCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
 		_, err := r.RefreshAll(refreshCtx, platform, true)
-		return true, nil, err
+		return true, err
 	}
 
-	return false, nil, nil
+	return false, nil
 }
 
 // BuildTrayContribution 从 AIHub 快照纯函数式构建托盘悬停摘要片段与各平台快捷子菜单。

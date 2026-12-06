@@ -2,12 +2,6 @@ package contract
 
 import "context"
 
-// DesktopNotification 描述可由业务工坊发出的系统原生桌面通知。
-type DesktopNotification struct {
-	Title string
-	Body  string
-}
-
 // TrayMenuItemSpec 描述与具体 GUI 框架解耦的系统托盘菜单项节点（支持分隔线、勾选态、动作 ID 与嵌套子菜单）。
 type TrayMenuItemSpec struct {
 	ID        string
@@ -28,7 +22,7 @@ type TrayContribution struct {
 // 使 desktophost 仅按纯数据契约渲染托盘，彻底消除对 feature/* 的依赖。
 type TrayContributor interface {
 	TrayContribution() TrayContribution
-	HandleTrayAction(ctx context.Context, actionID string) (handled bool, notif *DesktopNotification, err error)
+	HandleTrayAction(ctx context.Context, actionID string) (handled bool, err error)
 }
 
 // DesktopReleaseInfo 描述桌面宿主原生自更新器（MyGo）返回的远端版本信息与热更新安装动作。
