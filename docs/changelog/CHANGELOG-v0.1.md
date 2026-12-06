@@ -1,5 +1,8 @@
 # Changelog Archive (v0.1)
 
+## v0.1.23 (2026-12-06)
+- 架构重构：彻底拆分非 AI 重型工坊（视觉、文档 Office、音视频、系统极客、引擎中心）至独立无界仓库（Boundless），并在 Mote 内新增无界融合宿主模块（boundless / feature-boundless-ui）。实现运行期热挂载本机无界包、导入 .zip 扩展包、连接远程/纯 Web 服务、动态注册侧栏与百宝箱节点（含主题实时同步、全局拖放与命令面板联动）及一键彻底卸载与进程清理；移除 367 个重型前端依赖与 5 个旧工坊前后端包。改动涉及 backend/internal/feature/boundless/、backend/internal/app/{background,desktopipc}/、backend/internal/core/persistence/、backend/internal/cli/、web/packages/feature/boundless-ui/、web/packages/{core/foundation,core/navigation,app/shell,app/desktop-ipc,domain,desktop-app}/、web/{package.json,vite.config.ts,tsconfig*.json}、AGENTS.md、README.md。
+
 ## v0.1.22 (2026-12-06)
 - 修复 v0.1.21 AIHub 前端拆包后 Tailwind 样式大面积丢失及用量统计界面细节缺陷：在 web/tailwind.config.ts 补齐 packages/aihub/*/src 扫描并在 arch check 新增 Tailwind 覆盖率硬门禁，防止拆包丢样式复发；将用量窗口筛选下拉统一迁移为 MoteSelect 消除原生箭头与文字重叠及深色白底，修正模型健康时间线存在错误时四舍五入误显 100% 的问题，并修复全仓残余无效 Tailwind v3 类名（改动：web/tailwind.config.ts、backend/internal/cli/arch_web_check.go、backend/internal/cli/arch_check_test.go、web/packages/aihub/usage/*、web/packages/aihub/automation/*、web/packages/aihub/platforms/*、web/packages/feature/doc-ui/*、web/packages/feature/vision-ui/*）
 - 移除用量摘要条悬停浮窗底部不可点击的「详情 >」/「诊断 >」假入口：MoteTooltip 为 pointer-events-none 纯信息浮窗，鼠标无法移入点击，清理 TooltipCardFooter 右侧强调 CTA 与箭头图标并补充单测断言（改动：web/packages/aihub/usage/src/PlatformUsageStrip.tsx、web/packages/feature/aihub-ui/src/__tests__/PlatformUsage.test.tsx）

@@ -91,8 +91,8 @@ void React; void toast; void Dialog; void useQuery; void createStore; void Bound
 
 	// 3. core 向上依赖 domain
 	mustWriteFile(t, filepath.Join(pkgs, "core", "foundation", "src", "bad_core.ts"), `
-import type { JobRecord } from "@mote/domain";
-export type Bad = JobRecord;
+import type { AppSettings } from "@mote/domain";
+export type Bad = AppSettings;
 `)
 
 	// 4. 存量超标文件继续增长 -> 棘轮阻断

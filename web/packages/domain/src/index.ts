@@ -43,20 +43,6 @@ export interface BackupPreviewResult {
   readonly mcpCount: number;
 }
 
-export interface JobRecord {
-  readonly id: string;
-  readonly kind: string;
-  readonly title: string;
-  readonly status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
-  readonly progress: number;
-  readonly stage: string;
-  readonly detail: string;
-  readonly outputPath: string;
-  readonly errorMessage: string;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-}
-
 export interface LogEntry {
   readonly id: number;
   readonly timestamp: number;

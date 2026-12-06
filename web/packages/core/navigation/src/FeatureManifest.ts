@@ -3,8 +3,6 @@ import {
   classifyFileExt,
   registerSmartSniffRules,
   unregisterSmartSniffRules,
-  type LocalFileKind,
-  type LocalFileRef,
   type SmartSniffRule,
 } from "@mote/core-foundation";
 
@@ -41,12 +39,6 @@ export interface DropActionSuggestion {
   readonly badge: string;
 }
 
-export interface FileTrayTargetSuggestion {
-  readonly route: MainRouteId;
-  readonly subTab?: string;
-  readonly label: string;
-}
-
 export interface FileKindCounts {
   readonly image: number;
   readonly doc: number;
@@ -79,10 +71,6 @@ export interface FeatureManifest {
     fileNames: readonly string[],
     counts: FileKindCounts,
   ) => readonly DropActionSuggestion[];
-  readonly matchFileTrayTargets?: (
-    files: readonly LocalFileRef[],
-    kinds: ReadonlySet<LocalFileKind>,
-  ) => readonly FileTrayTargetSuggestion[];
   readonly smartSniffRules?: readonly SmartSniffRule[];
 }
 
@@ -333,18 +321,4 @@ export function analyzeDroppedFiles(fileNames: readonly string[]): {
   const summary = parts.length > 0 ? parts.join(" · ") : `${fileNames.length} 个本地文件`;
 
   return { total: fileNames.length, summary, suggestions };
-}
-
-/**
- * 汇总已注册工坊的文件暂存箱接力目标。
- */
-export function getFileTrayTargets(files: readonly LocalFileRef[]): readonly FileTrayTargetSuggestion[] {
-  const kinds = new Set<LocalFileKind>(files.map((f) => classifyFileExt(f.ext || f.name)));
-  const out: FileTrayTargetSuggestion[] = [];
-  for (const m of orderedManifests) {
-    if (m.matchFileTrayTargets) {
-      out.push(...m.matchFileTrayTargets(files, kinds));
-    }
-  }
-  return out;
 }

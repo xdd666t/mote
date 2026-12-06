@@ -22,7 +22,6 @@ import {
   type MainRouteId,
 } from "@mote/core-navigation";
 import { OperationTraceKeys } from "@mote/core-persistence";
-import type { JobRecord } from "@mote/domain";
 import {
   buildSideNavItems,
   buildSideNavSections,
@@ -47,31 +46,21 @@ export interface ShellStoreState {
   readonly toolboxSearchQuery: string;
 
   readonly commandPaletteOpen: boolean;
-  readonly jobDrawerOpen: boolean;
-  readonly fileTrayOpen: boolean;
   readonly highlightEngineId: string | null;
   readonly droppedFiles: readonly LocalFileRef[];
   readonly stagingDrop: boolean;
   readonly dragActive: boolean;
 
-  readonly fileTray: readonly LocalFileRef[];
   readonly pendingRelay: FileRelayPayload | null;
 
-  readonly jobs: readonly JobRecord[];
-  readonly activeJobCount: number;
   readonly appVersion: string;
   readonly platformKey: string;
 
   readonly clearHighlightEngine: () => void;
   readonly setCommandPaletteOpen: (open: boolean) => void;
   readonly toggleCommandPalette: () => void;
-  readonly setJobDrawerOpen: (open: boolean) => void;
-  readonly setFileTrayOpen: (open: boolean) => void;
   readonly setDragActive: (active: boolean) => void;
   readonly setDroppedFiles: (files: readonly LocalFileRef[]) => void;
-  readonly addToFileTray: (files: readonly LocalFileRef[], sourceLabel?: string) => void;
-  readonly removeFromFileTray: (token: string) => void;
-  readonly clearFileTray: () => void;
 
   readonly navigate: (route: MainRouteId, opts?: { highlightEngineId?: string }) => void;
   readonly relayToWorkshop: (payload: Omit<FileRelayPayload, "id">) => void;
@@ -98,8 +87,6 @@ export interface ShellStoreState {
   readonly dismissQuickRemove: (routeId?: MainRouteId) => void;
   readonly setToolboxSearchQuery: (query: string) => void;
 
-  readonly cancelJob: (jobId: string) => Promise<void>;
-  readonly clearCompletedJobs: () => Promise<void>;
   readonly openPath: (path: string) => void;
   readonly minimizeWindow: () => void;
   readonly maximizeWindow: () => void;
@@ -209,22 +196,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
       });
     };
 
-    const addToFileTray = (files: readonly LocalFileRef[], sourceLabel?: string) => {
-      if (files.length === 0) return;
-      set((prev) => {
-        const byToken = new Map<string, LocalFileRef>();
-        for (const f of files) {
-          byToken.set(f.token, sourceLabel && !f.sourceLabel ? { ...f, sourceLabel } : f);
-        }
-        for (const existing of prev.fileTray) {
-          if (!byToken.has(existing.token)) {
-            byToken.set(existing.token, existing);
-          }
-        }
-        return { fileTray: Array.from(byToken.values()).slice(0, 60) };
-      });
-    };
-
     const setSidebarMode = (mode: ShellSidebarMode) => {
       if (get().sidebarMode !== mode) {
         set({ sidebarMode: mode });
@@ -277,18 +248,13 @@ export function createShellStore(env: AppEnvironment): ShellStore {
       toolboxSearchQuery: "",
 
       commandPaletteOpen: false,
-      jobDrawerOpen: false,
-      fileTrayOpen: false,
       highlightEngineId: null,
       droppedFiles: [],
       stagingDrop: false,
       dragActive: false,
 
-      fileTray: [],
       pendingRelay: null,
 
-      jobs: [],
-      activeJobCount: 0,
       appVersion: "0.1.0",
       platformKey: "windows/amd64",
 
@@ -308,18 +274,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
         set((prev) => ({ commandPaletteOpen: !prev.commandPaletteOpen }));
       },
 
-      setJobDrawerOpen: (open) => {
-        if (get().jobDrawerOpen !== open) {
-          set({ jobDrawerOpen: open });
-        }
-      },
-
-      setFileTrayOpen: (open) => {
-        if (get().fileTrayOpen !== open) {
-          set({ fileTrayOpen: open });
-        }
-      },
-
       setDragActive: (active) => {
         if (get().dragActive !== active) {
           set({ dragActive: active });
@@ -330,18 +284,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
         set({ droppedFiles: files, dragActive: false, stagingDrop: false });
       },
 
-      addToFileTray,
-
-      removeFromFileTray: (token) => {
-        set((prev) => ({ fileTray: prev.fileTray.filter((f) => f.token !== token) }));
-      },
-
-      clearFileTray: () => {
-        if (get().fileTray.length > 0) {
-          set({ fileTray: [] });
-        }
-      },
-
       navigate,
 
       relayToWorkshop: (payload) => {
@@ -349,9 +291,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
           ...payload,
           id: `relay-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         };
-        if (full.files.length > 0) {
-          addToFileTray(full.files, full.sourceLabel);
-        }
         set({ pendingRelay: full });
         navigate(full.targetRoute);
       },
@@ -369,7 +308,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
         set({ stagingDrop: true, dragActive: false });
         try {
           const refs = await env.backend.stageFiles(list);
-          addToFileTray(refs, "拖拽投递");
           if (openDropPicker) {
             set({ droppedFiles: refs, dragActive: false, stagingDrop: false });
           } else {
@@ -391,7 +329,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
           if (!res.paths || res.paths.length === 0) return [];
           const refs = await env.backend.registerLocalFiles(res.paths);
           if (refs.length > 0) {
-            addToFileTray(refs, "本地选取");
             if (openDropPicker) {
               set({ droppedFiles: refs, dragActive: false, stagingDrop: false });
             }
@@ -488,14 +425,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
           set({ toolboxSearchQuery: query });
         }
         env.traceManager.set(OperationTraceKeys.toolboxSearchQuery, query);
-      },
-
-      cancelJob: async (jobId) => {
-        await env.backend.call("jobs.cancel", { jobId });
-      },
-
-      clearCompletedJobs: async () => {
-        await env.backend.call("jobs.clearCompleted", {});
       },
 
       openPath: (path) => {
@@ -597,42 +526,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
         activeRoute: purgedSet.has(prev.activeRoute) ? MainRouteIds.toolbox : prev.activeRoute,
       }));
     }),
-    env.backend.subscribe("jobs.updated", (payload) => {
-      const data = payload as { job?: JobRecord; activeCount?: number };
-      if (!data.job) return;
-      const incoming = data.job;
-      store.setState((prev) => {
-        const idx = prev.jobs.findIndex((item) => item.id === incoming.id);
-        let jobs: JobRecord[];
-        if (idx >= 0) {
-          jobs = [...prev.jobs];
-          jobs[idx] = incoming;
-        } else {
-          jobs = [incoming, ...prev.jobs].slice(0, 100);
-        }
-        return {
-          jobs,
-          activeJobCount: data.activeCount ?? prev.activeJobCount,
-        };
-      });
-      if (incoming.status === "succeeded" && incoming.outputPath) {
-        void env.backend
-          .registerLocalFiles([incoming.outputPath])
-          .then((refs) => {
-            if (!disposed && refs.length > 0) {
-              store.getState().addToFileTray(refs, incoming.title);
-            }
-          })
-          .catch(() => {});
-      }
-    }),
-    env.backend.subscribe("jobs.snapshot", (payload) => {
-      const data = payload as { jobs?: JobRecord[]; activeCount?: number };
-      store.setState({
-        jobs: data.jobs ?? [],
-        activeJobCount: data.activeCount ?? 0,
-      });
-    }),
     env.backend.subscribe("trace.updated", (payload) => {
       const updates = (payload as { updates?: Record<string, string> } | null)?.updates;
       if (!updates || typeof updates !== "object") return;
@@ -672,10 +565,7 @@ export function createShellStore(env: AppEnvironment): ShellStore {
     if (disposed) return;
     hydrateLocalTrace();
 
-    const [hostRes, jobsRes] = await Promise.allSettled([
-      env.backend.call("host.windowStatus", {}),
-      env.backend.call("jobs.snapshot", {}),
-    ]);
+    const [hostRes] = await Promise.allSettled([env.backend.call("host.windowStatus", {})]);
     if (disposed) return;
     if (hostRes.status === "fulfilled" && hostRes.value) {
       if (hostRes.value.httpBaseUrl) {
@@ -687,12 +577,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
       store.setState({
         appVersion: hostRes.value.appVersion,
         platformKey: hostRes.value.platformKey,
-      });
-    }
-    if (jobsRes.status === "fulfilled" && jobsRes.value) {
-      store.setState({
-        jobs: (jobsRes.value.jobs as JobRecord[]) ?? [],
-        activeJobCount: jobsRes.value.activeCount ?? 0,
       });
     }
   })();

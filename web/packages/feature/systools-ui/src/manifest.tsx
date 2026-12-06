@@ -1,7 +1,6 @@
 import type {
   DropActionSuggestion,
   FeatureManifest,
-  FileTrayTargetSuggestion,
 } from "@mote/core-navigation";
 import { FileUnlockerWindowApp } from "./floating/FileUnlockerWindowApp";
 import { TaskbarNetPopover } from "./popover/TaskbarNetPopover";
@@ -108,12 +107,6 @@ export const systoolsFeatureManifest: FeatureManifest = {
         badge: "系统工具",
       });
     }
-    return out;
-  },
-  matchFileTrayTargets: () => {
-    const out: FileTrayTargetSuggestion[] = [
-      { route: SYSTOOLS_ROUTE_ID, subTab: "file-unlocker", label: "解除占用 / 删除" },
-    ];
     return out;
   },
 };

@@ -13,7 +13,6 @@ import (
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	netutil "mote/backend/internal/core/http"
-	"mote/backend/internal/core/jobs"
 	"mote/backend/internal/core/logging"
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/core/platform"
@@ -57,7 +56,6 @@ type RuntimeGraph struct {
 	Vault              *persistence.SecretVault
 	Logger             *logging.Logger
 	HTTPClient         *netutil.Client
-	JobManager         *jobs.Manager
 	SettingsRuntime    *settings.Runtime
 	UpdaterRuntime     *updater.Runtime
 	AIHubRuntime       *aihub.Runtime
@@ -142,7 +140,6 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		}
 	}
 
-	g.JobManager = jobs.NewManager(store, 3, broadcast)
 	g.SettingsRuntime = settings.NewRuntime(store, paths, broadcast)
 	g.UpdaterRuntime = updater.NewRuntime(foundation.AppVersion(), store, logger, broadcast)
 	if cfg.DesktopUpdateProvider != nil {
@@ -410,9 +407,6 @@ func (g *RuntimeGraph) UnloadWebToBackground() error {
 }
 
 func (g *RuntimeGraph) HasActiveBackgroundWork() bool {
-	if g.JobManager != nil && g.JobManager.ActiveCount() > 0 {
-		return true
-	}
 	if g.BoundlessRuntime != nil && g.BoundlessRuntime.HasActiveWork() {
 		return true
 	}
@@ -456,11 +450,6 @@ func (g *RuntimeGraph) Shutdown(ctx context.Context) error {
 		}
 		if g.WebdavRuntime != nil {
 			_ = g.WebdavRuntime.Shutdown(ctx)
-		}
-		if g.JobManager != nil {
-			if err := g.JobManager.Shutdown(ctx); err != nil && firstErr == nil {
-				firstErr = err
-			}
 		}
 		if g.HTTPClient != nil {
 			g.HTTPClient.CloseIdleConnections()
