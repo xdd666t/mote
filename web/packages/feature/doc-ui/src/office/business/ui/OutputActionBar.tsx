@@ -143,7 +143,7 @@ export const OutputActionBar: React.FC<OutputActionBarProps> = ({
   currentToolId,
   recommendedToolIds,
   beforeBytes,
-  zipFileName = 'office-master-outputs.zip',
+  zipFileName = 'mote-office-outputs.zip',
   passivePreview = false,
   workflowPrefs: propWorkflowPrefs,
   trayFiles: propTrayFiles,
@@ -187,6 +187,10 @@ export const OutputActionBar: React.FC<OutputActionBarProps> = ({
     outputs.length > 0 &&
     (outputs.every((item) => trayIdSet.has(item.id)) ||
       (locallyStagedSig !== '' && locallyStagedSig === batchSignature));
+
+  useEffect(() => {
+    setLastSavedPath(null);
+  }, [batchSignature]);
 
   useEffect(() => {
     if (passivePreview || !batchSignature) {

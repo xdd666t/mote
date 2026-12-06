@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SidebarToggleButton, type ToolId } from '../../../business';
-import type { OnlineImageBinaryResult } from '../../../shared/platform';
+import { useMoteVisionExtras, type OnlineImageBinaryResult } from '../../../shared/platform';
 import type { OnlineSearchHostPort } from '../contracts';
 import { useOnlineImageActions, type ResolvedOnlineImageMeta } from '../hooks/useOnlineImageActions';
 import { useOnlineSearchController } from '../hooks/useOnlineSearchController';
@@ -86,12 +86,16 @@ export const OnlineSearchWorkspace: React.FC<OnlineSearchWorkspaceProps> = ({ po
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const lastSelectedIndexRef = useRef<number | null>(null);
 
+  const extras = useMoteVisionExtras();
+  const hasNativeDialogs = Boolean(port.bridge.isUtools || extras?.isDesktopNative);
   const ctrl = useOnlineSearchController(port);
   const reverse = useReverseImageSearch(port, ctrl.sceneFilter, ctrl.aspectFilter);
   const actions = useOnlineImageActions(port);
   const handleSilentClipboardFallback = useCallback(() => {
-    if (port.bridge.isUtools) void reverse.searchFromClipboard({ silent: true });
-  }, [port.bridge.isUtools, reverse]);
+    if (hasNativeDialogs || typeof port.bridge.readClipboardImage === 'function') {
+      void reverse.searchFromClipboard({ silent: true });
+    }
+  }, [hasNativeDialogs, port.bridge.readClipboardImage, reverse]);
 
   const gestures = useReverseImageWorkspaceGestures({
     active: reverse.active,
@@ -172,9 +176,9 @@ export const OnlineSearchWorkspace: React.FC<OnlineSearchWorkspaceProps> = ({ po
   );
 
   const handleSwapReverseImage = useCallback(() => {
-    if (port.bridge.isUtools) void reverse.searchFromLocalDialog();
+    if (hasNativeDialogs) void reverse.searchFromLocalDialog();
     else swapFileInputRef.current?.click();
-  }, [port.bridge.isUtools, reverse]);
+  }, [hasNativeDialogs, reverse]);
 
   const handleResetFilters = useCallback(() => {
     ctrl.setSceneFilter('all');
@@ -267,7 +271,7 @@ export const OnlineSearchWorkspace: React.FC<OnlineSearchWorkspaceProps> = ({ po
         }
         onSearchClipboardImage={() => void reverse.searchFromClipboard()}
         onPickLocalImage={
-          port.bridge.isUtools ? () => void reverse.searchFromLocalDialog() : undefined
+          hasNativeDialogs ? () => void reverse.searchFromLocalDialog() : undefined
         }
         onSelectLocalImageFile={reverse.searchFromFile}
       />

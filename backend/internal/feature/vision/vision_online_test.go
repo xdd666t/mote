@@ -167,3 +167,41 @@ func TestVisionKVStoreAndUpscaleCLIArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestReadWebPDimsVP8XCarryBit(t *testing.T) {
+	// Width = 512 (stored as 511 = 0x0001ff), Height = 1024 (stored as 1023 = 0x0003ff)
+	buf := make([]byte, 30)
+	copy(buf[0:4], "RIFF")
+	copy(buf[8:12], "WEBP")
+	copy(buf[12:16], "VP8X")
+	buf[24], buf[25], buf[26] = 0xff, 0x01, 0x00
+	buf[27], buf[28], buf[29] = 0xff, 0x03, 0x00
+
+	w, h := readWebPDims(buf)
+	if w != 512 || h != 1024 {
+		t.Fatalf("expected 512x1024 for VP8X WebP, got %dx%d", w, h)
+	}
+}
+
+func TestSubmitAIUpscaleRejectsEmptyAndDirPaths(t *testing.T) {
+	rt := NewRuntime(func(id string) (string, bool) {
+		if id == "upscayl-ncnn" {
+			return "fake-upscayl.exe", true
+		}
+		return "", false
+	}, nil, nil)
+
+	if _, err := rt.SubmitAIUpscale(AIUpscaleRequest{InputPath: "   "}); err == nil {
+		t.Fatal("expected error for blank InputPath")
+	}
+	dir := t.TempDir()
+	if _, err := rt.SubmitAIUpscale(AIUpscaleRequest{InputPath: dir}); err == nil {
+		t.Fatal("expected error for directory InputPath")
+	}
+	if _, err := rt.SubmitAIUpscaleBatch(BatchUpscaleRequest{InputPaths: []string{"", "   "}}); err == nil {
+		t.Fatal("expected error for blank batch InputPaths")
+	}
+	if _, err := rt.SubmitAIUpscaleBatch(BatchUpscaleRequest{InputPaths: []string{dir}}); err == nil {
+		t.Fatal("expected error for directory in batch InputPaths")
+	}
+}

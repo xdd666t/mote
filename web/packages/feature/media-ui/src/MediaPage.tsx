@@ -42,7 +42,17 @@ export const MediaPage: React.FC = () => {
   const [activeIndex, setActiveIndex] = useState(0);
   const [lastOutput, setLastOutput] = useState<LocalFileRef | null>(null);
   const [ytInitialUrl, setYtInitialUrl] = useState("");
-  const [latestSrtPath, setLatestSrtPath] = useState("");
+  const [latestSrtEvent, setLatestSrtEvent] = useState<{ path: string; jobId: string } | null>(null);
+
+  const registerOutputFile = (path: string) => {
+    if (!path) return;
+    void env.backend
+      .registerLocalFiles([path])
+      .then((refs) => {
+        if (refs[0]) setLastOutput(refs[0]);
+      })
+      .catch(() => {});
+  };
 
   useEffect(() => {
     const loadAvail = () => {
@@ -63,17 +73,17 @@ export const MediaPage: React.FC = () => {
     const unsubJobs = env.backend.subscribe("jobs.updated", (payload) => {
       const data = payload as { job?: JobRecord };
       const j = data.job;
-      if (!j || j.status !== "succeeded" || !j.outputPath) return;
-      if (j.kind === "media.transcribe" && j.outputPath.toLowerCase().endsWith(".srt")) {
-        setLatestSrtPath(j.outputPath);
+      if (!j || !j.kind.startsWith("media.")) return;
+      if (j.status === "failed") {
+        showMoteToast(j.errorMessage || `${j.title} 执行失败`);
+        return;
       }
-      if (j.kind.startsWith("media.") && j.kind !== "media.ytdlp") {
-        void env.backend
-          .registerLocalFiles([j.outputPath])
-          .then((refs) => {
-            if (refs[0]) setLastOutput(refs[0]);
-          })
-          .catch(() => {});
+      if (j.status !== "succeeded" || !j.outputPath) return;
+      if (j.kind === "media.transcribe" && j.outputPath.toLowerCase().endsWith(".srt")) {
+        setLatestSrtEvent({ path: j.outputPath, jobId: j.id });
+      }
+      if (j.kind !== "media.ytdlp") {
+        registerOutputFile(j.outputPath);
       }
     });
     return () => {
@@ -94,14 +104,15 @@ export const MediaPage: React.FC = () => {
       setTab("ytdlp");
     }
     if (relay.files.length > 0) {
-      setFiles((prev) => {
-        const seen = new Set(prev.map((f) => f.token));
-        const merged = [...prev, ...relay.files.filter((f) => !seen.has(f.token))];
-        setActiveIndex(prev.length);
-        return merged;
-      });
+      const seen = new Set(files.map((f) => f.token));
+      const added = relay.files.filter((f) => !seen.has(f.token));
+      const merged = [...files, ...added];
+      const targetToken = relay.files[0]?.token;
+      const targetIdx = targetToken ? merged.findIndex((f) => f.token === targetToken) : 0;
+      setFiles(merged);
+      setActiveIndex(targetIdx >= 0 ? targetIdx : 0);
     }
-  }, [nav, nav.pendingRelay]);
+  }, [nav, nav.pendingRelay, files]);
 
   const handleAddMediaFiles = async () => {
     try {
@@ -112,12 +123,15 @@ export const MediaPage: React.FC = () => {
       if (res.paths.length > 0) {
         const refs = await env.backend.registerLocalFiles(res.paths);
         if (refs.length > 0) {
-          setFiles((prev) => {
-            const seen = new Set(prev.map((f) => f.token));
-            const next = [...prev, ...refs.filter((f) => !seen.has(f.token))];
-            if (prev.length === 0) setActiveIndex(0);
-            return next;
-          });
+          const seen = new Set(files.map((f) => f.token));
+          const added = refs.filter((f) => !seen.has(f.token));
+          const next = [...files, ...added];
+          setFiles(next);
+          if (files.length === 0) {
+            setActiveIndex(0);
+          } else if (added.length > 0) {
+            setActiveIndex(files.length);
+          }
           nav.addToFileTray(refs, "音视频工坊");
         }
       }
@@ -127,11 +141,17 @@ export const MediaPage: React.FC = () => {
   };
 
   const removeFile = (token: string) => {
-    setFiles((prev) => {
-      const next = prev.filter((f) => f.token !== token);
-      if (activeIndex >= next.length) setActiveIndex(Math.max(0, next.length - 1));
-      return next;
-    });
+    const removedIdx = files.findIndex((f) => f.token === token);
+    if (removedIdx < 0) return;
+    const next = files.filter((f) => f.token !== token);
+    setFiles(next);
+    if (next.length === 0) {
+      setActiveIndex(0);
+    } else if (removedIdx < activeIndex) {
+      setActiveIndex(activeIndex - 1);
+    } else if (activeIndex >= next.length) {
+      setActiveIndex(next.length - 1);
+    }
   };
 
   const engineBadges = [
@@ -203,6 +223,9 @@ export const MediaPage: React.FC = () => {
           <ConcatGifTab
             ffmpegReady={avail.ffmpegReady}
             files={files}
+            activeIndex={activeIndex}
+            lastOutput={lastOutput}
+            onSelectIndex={setActiveIndex}
             onAddFiles={() => void handleAddMediaFiles()}
           />
         )}
@@ -211,7 +234,9 @@ export const MediaPage: React.FC = () => {
           <SherpaStudioTab
             avail={avail}
             activeFile={files[activeIndex] ?? files[0] ?? null}
-            latestSrtPath={latestSrtPath}
+            latestSrtEvent={latestSrtEvent}
+            lastOutput={lastOutput}
+            onOutputReady={registerOutputFile}
             onPickMedia={() => void handleAddMediaFiles()}
           />
         )}

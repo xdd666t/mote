@@ -18,6 +18,7 @@ import {
 } from "./accountFilters";
 import {
   buildFallbackTagsByPlatform,
+  buildPlatformVisibleKeys,
   buildTagUsageCountsByPlatform,
   countPlatformRegions,
   extractExtraLists,
@@ -223,6 +224,7 @@ export const AIHubPage: React.FC = () => {
   );
 
   const visibleKeys = useMemo(() => unifiedRows.map((r) => `${r.platform}:${r.id}`), [unifiedRows]);
+  const activeRefreshKey = state.busyRefreshKey ?? (state.progress?.status === "running" && state.progress.currentKey ? state.progress.currentKey : null);
 
   const selectedIdsForPlatform = useMemo(() => {
     if (!singlePlatform) return [];
@@ -348,7 +350,7 @@ export const AIHubPage: React.FC = () => {
           onSearchChange={(q) => vm.setSearchQuery(q)}
           onToggleViewMode={() => vm.cycleViewMode()}
           onTogglePrivacy={() => void vm.togglePrivacyMode()}
-          onRefreshAll={() => void vm.refreshAll()}
+          onRefreshAll={() => void vm.refreshAll(state.activePlatform, true, visibleKeys)}
           onToggleFloatingCard={() => void vm.toggleFloatingCard()}
           onOpenImport={() => vm.state.openImportDialog(defaultPlatform, "file")}
           onImportAllLocal={() => void vm.importAllDetectedLocal()}
@@ -423,7 +425,13 @@ export const AIHubPage: React.FC = () => {
             }}
             onSelectPlatform={(p) => vm.setActivePlatform(p)}
             onSwitchAccount={(p, id) => void vm.switchAccount(p, id)}
-            onRefreshPlatform={(p) => void vm.refreshAll(p, true)}
+            onRefreshPlatform={(p) =>
+              void vm.refreshAll(
+                p,
+                true,
+                buildPlatformVisibleKeys(snap, p, state.getTabFilterState(p), p === "trae" || p === "qoder" ? state.regionFilters[p] : "all", activeIds[p], state.currentFirst, nowMs),
+              )
+            }
             onRestartClient={(p) => void vm.restartClient(p)}
             onImportLocal={(p) => void vm.importLocal(p)}
             onOpenImport={(p) => vm.state.openImportDialog(p, "file")}
@@ -488,7 +496,7 @@ export const AIHubPage: React.FC = () => {
             canDragSort={canDragSort}
             rows={unifiedRows}
             selectedKeys={state.selectedKeys}
-            busyRefreshKey={state.busyRefreshKey}
+            busyRefreshKey={activeRefreshKey}
             busySwitchKey={state.busySwitchKey}
             busyCheckinId={state.busyCheckinId}
             restartOnSwitch={settings.restartOnSwitch}
@@ -524,7 +532,7 @@ export const AIHubPage: React.FC = () => {
             cursorAccounts={filteredCursor}
             activeIds={activeIds}
             selectedKeys={state.selectedKeys}
-            busyRefreshKey={state.busyRefreshKey}
+            busyRefreshKey={activeRefreshKey}
             busySwitchKey={state.busySwitchKey}
             busyCheckinId={state.busyCheckinId}
             privacyMode={privacy}
@@ -560,7 +568,7 @@ export const AIHubPage: React.FC = () => {
             activeIds={activeIds}
             groupNameById={groupNameById}
             selectedKeys={state.selectedKeys}
-            busyRefreshKey={state.busyRefreshKey}
+            busyRefreshKey={activeRefreshKey}
             busySwitchKey={state.busySwitchKey}
             busyCheckinId={state.busyCheckinId}
             privacyMode={privacy}
@@ -598,7 +606,7 @@ export const AIHubPage: React.FC = () => {
       </div>
 
       <div className="pointer-events-none fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2">
-        <ProgressBanner progress={state.progress} onDismiss={() => vm.state.setProgress(null)} />
+        <ProgressBanner progress={state.progress} privacyMode={privacy} onDismiss={() => vm.state.setProgress(null)} />
         <AntigravityCliFloatingCard
           visible={state.activePlatform === "antigravity" || agyCli.forceVisible}
           controller={agyCli}

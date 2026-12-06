@@ -120,7 +120,7 @@ const sysgeekSniffRules: readonly SmartSniffRule[] = [
         preview: `色值 ${text.toUpperCase()}`,
         copyValue: text.toUpperCase(),
         targetRoute: SYSGEEK_ROUTE_ID,
-        targetSubTab: "devtools:qr_hash",
+        targetSubTab: "devtools:crypto",
       };
     },
   },
@@ -162,7 +162,7 @@ const sysgeekSniffRules: readonly SmartSniffRule[] = [
           preview: decoded.slice(0, 96),
           copyValue: decoded,
           targetRoute: SYSGEEK_ROUTE_ID,
-          targetSubTab: "devtools:json",
+          targetSubTab: "devtools:pipeline",
         };
       } catch {
         return null;

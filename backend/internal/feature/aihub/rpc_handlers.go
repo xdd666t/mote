@@ -137,13 +137,14 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCHostDeps) {
 	})
 	bind("aihub.refreshAll", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
-			Scope string `json:"scope"`
-			Force bool   `json:"force"`
+			Scope       string    `json:"scope"`
+			Force       bool      `json:"force"`
+			VisibleKeys *[]string `json:"visibleKeys,omitempty"`
 		}](raw)
 		if err != nil {
 			return nil, err
 		}
-		return r.RefreshAll(ctx, p.Scope, p.Force)
+		return r.RefreshAllWithOrder(ctx, p.Scope, p.Force, p.VisibleKeys)
 	})
 	bind("aihub.switchAccount", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[SwitchAccountOptions](raw)

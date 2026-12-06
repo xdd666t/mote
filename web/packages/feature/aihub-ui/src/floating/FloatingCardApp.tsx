@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Blend,
   ExternalLink,
@@ -13,18 +13,10 @@ import {
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
 import type { AIPlatformId } from "../types";
-import { MoteButton } from "@mote/core-design-system";
-import {
-  pickRecommendedAntigravity,
-  pickRecommendedCodex,
-  pickRecommendedCursor,
-  pickRecommendedKiro,
-  pickRecommendedQoder,
-  pickRecommendedTrae,
-  pickRecommendedWorkBuddy,
-} from "../accountRecommendations";
+import { MoteBadge, MoteButton } from "@mote/core-design-system";
 import { AIHubViewModel } from "../AIHubViewModel";
-import { PlatformLogoIcon, PlatformMetaMap, maskIdentity } from "../platformMeta";
+import { PlatformLogoIcon, PlatformMetaMap, planBadgeTone } from "../platformMeta";
+import { resolvePlatformQuickView, useTraceSyncOnWindowActivate } from "../platformScopedSelection";
 import { useForegroundActiveRefresh } from "../useForegroundActiveRefresh";
 import {
   EmptyFloatingBody,
@@ -83,6 +75,7 @@ export const FloatingCardApp: React.FC = () => {
 
   const platformRef = useRef<AIPlatformId>(platform);
   platformRef.current = platform;
+  useTraceSyncOnWindowActivate(env.traceManager);
   useForegroundActiveRefresh(() => {
     void vm.refreshActiveOnForeground(platformRef.current);
   });
@@ -101,28 +94,18 @@ export const FloatingCardApp: React.FC = () => {
   const activeKiro = (snap?.kiroAccounts ?? []).find((a) => a.id === activeIds.kiro);
   const activeCursor = (snap?.cursorAccounts ?? []).find((a) => a.id === activeIds.cursor);
 
-  const recCodex = snap ? pickRecommendedCodex(snap.codexAccounts, activeCodex?.id, nowMs) : null;
-  const recAG = snap ? pickRecommendedAntigravity(snap.antigravityAccounts, activeAG?.id, nowMs) : null;
-  const recWB = snap ? pickRecommendedWorkBuddy(snap.workBuddyAccounts, activeWB?.id) : null;
-  const recTrae = snap ? pickRecommendedTrae(snap.traeAccounts ?? [], activeTrae?.id) : null;
-  const recQoder = snap ? pickRecommendedQoder(snap.qoderAccounts ?? [], activeQoder?.id) : null;
-  const recKiro = snap ? pickRecommendedKiro(snap.kiroAccounts ?? [], activeKiro?.id) : null;
-  const recCursor = snap ? pickRecommendedCursor(snap.cursorAccounts ?? [], activeCursor?.id) : null;
-
-  const recInfo =
-    platform === "codex"
-      ? recCodex && { id: recCodex.account.id, label: maskIdentity(recCodex.account.displayName || recCodex.account.email, privacy), reason: recCodex.reason }
-      : platform === "antigravity"
-        ? recAG && { id: recAG.account.id, label: maskIdentity(recAG.account.email || recAG.account.displayName, privacy), reason: recAG.reason }
-        : platform === "workbuddy"
-          ? recWB && { id: recWB.account.id, label: maskIdentity(recWB.account.nickname || recWB.account.email || recWB.account.uid, privacy), reason: recWB.reason }
-          : platform === "trae"
-            ? recTrae && { id: recTrae.account.id, label: maskIdentity(recTrae.account.nickname || recTrae.account.email || recTrae.account.userId, privacy), reason: recTrae.reason }
-            : platform === "qoder"
-              ? recQoder && { id: recQoder.account.id, label: maskIdentity(recQoder.account.displayName || recQoder.account.email || recQoder.account.userId, privacy), reason: recQoder.reason }
-              : platform === "kiro"
-                ? recKiro && { id: recKiro.account.id, label: maskIdentity(recKiro.account.email || recKiro.account.userId, privacy), reason: recKiro.reason }
-                : recCursor && { id: recCursor.account.id, label: maskIdentity(recCursor.account.email || recCursor.account.name || recCursor.account.authId, privacy), reason: recCursor.reason };
+  const platformTabFilter = state.getTabFilterState(platform);
+  const quickView = useMemo(
+    () =>
+      resolvePlatformQuickView(snap, platform, {
+        tabFilter: platformTabFilter,
+        currentFirst: state.currentFirst,
+        privacyMode: privacy,
+        nowMs,
+      }),
+    [snap, platform, platformTabFilter, state.currentFirst, privacy, nowMs],
+  );
+  const recInfo = quickView.recommended;
 
   const switchingRec = recInfo ? state.busySwitchKey === `${platform}:${recInfo.id}` : false;
 
@@ -322,9 +305,9 @@ export const FloatingCardApp: React.FC = () => {
             </TinyWinBtn>
           </div>
           <TinyWinBtn
-            title="刷新当前平台配额"
+            title="刷新当前平台配额（先按序刷新可见账号）"
             disabled={state.refreshingAll}
-            onClick={() => void vm.refreshAll(platform, true)}
+            onClick={() => void vm.refreshAll(platform, true, quickView.visibleKeys)}
           >
             <RefreshCw size={12} className={state.refreshingAll ? "animate-spin" : ""} />
           </TinyWinBtn>
@@ -463,6 +446,7 @@ export const FloatingCardApp: React.FC = () => {
 
             {recInfo ? (
               <div
+                data-testid="floating-recommended-card"
                 className="flex items-center justify-between gap-2 rounded-[10px] px-2.5 py-2"
                 style={{
                   backgroundColor: "var(--mote-accent-soft)",
@@ -470,12 +454,23 @@ export const FloatingCardApp: React.FC = () => {
                 }}
               >
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1 text-[10px] font-semibold" style={{ color: "var(--mote-accent)" }}>
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold" style={{ color: "var(--mote-accent)" }}>
                     <Sparkles size={10} />
                     <span>推荐切换</span>
+                    {quickView.filterScoped && (
+                      <span
+                        className="rounded px-1 py-[1px] text-[9px] font-medium"
+                        style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-accent)" }}
+                      >
+                        按筛选范围
+                      </span>
+                    )}
                   </div>
-                  <div className="truncate text-[11px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-                    {recInfo.label}
+                  <div className="mt-0.5 flex items-center gap-1.5">
+                    <span className="truncate text-[11px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                      {recInfo.label}
+                    </span>
+                    {recInfo.tier && <MoteBadge tone={planBadgeTone(recInfo.tier)}>{recInfo.tier}</MoteBadge>}
                   </div>
                   <div className="truncate font-mono text-[10px]" style={{ color: "var(--mote-text-secondary)" }}>
                     {recInfo.reason}
@@ -484,6 +479,7 @@ export const FloatingCardApp: React.FC = () => {
                 <MoteButton
                   size="sm"
                   variant="primary"
+                  data-testid="floating-switch-recommended"
                   disabled={switchingRec}
                   icon={switchingRec ? <Loader2 size={11} className="animate-spin" /> : <Play size={10} />}
                   onClick={() => void vm.switchAccount(platform, recInfo.id, { trigger: "floating" })}
@@ -493,10 +489,11 @@ export const FloatingCardApp: React.FC = () => {
               </div>
             ) : (
               <div
+                data-testid="floating-recommended-empty"
                 className="rounded-[10px] px-2.5 py-1.5 text-center text-[10px]"
                 style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
               >
-                当前账号已是该平台可用池内最优
+                {quickView.emptyRecommendationHint}
               </div>
             )}
           </>

@@ -96,7 +96,11 @@ export const SysGeekPage: React.FC = () => {
   const [avail, setAvail] = useState({ sevenZipReady: false, ripgrepReady: false, czkawkaReady: false });
   const [relayedText, setRelayedText] = useState<string | undefined>(undefined);
   const [relayedArchivePath, setRelayedArchivePath] = useState<string | undefined>(undefined);
+  const [relayedAgePath, setRelayedAgePath] = useState<string | undefined>(undefined);
+  const [filesInitialSub, setFilesInitialSub] = useState<"lan" | "age" | "rename" | "dedup" | undefined>(undefined);
   const [jwtInitialSub, setJwtInitialSub] = useState<"jwt" | "regex" | "cron" | undefined>(undefined);
+  const [diffInitialSub, setDiffInitialSub] = useState<"diff" | "pipeline" | undefined>(undefined);
+  const [relaySeq, setRelaySeq] = useState(0);
 
   useEffect(() => {
     void env.backend
@@ -108,23 +112,37 @@ export const SysGeekPage: React.FC = () => {
   useEffect(() => {
     const relay = nav.consumeRelay("sysgeek");
     if (!relay) return;
+    setRelaySeq((n) => n + 1);
     if (relay.textPayload) setRelayedText(relay.textPayload);
-    if (relay.files[0]) setRelayedArchivePath(relay.files[0].path);
+    const firstFile = relay.files[0]?.path;
 
     const sub = relay.subTab ?? "";
-    if (sub === "archive") setTool("archive");
-    else if (sub.startsWith("files")) setTool("files");
-    else if (sub === "devtools:json") setTool("dev-json");
-    else if (sub === "devtools:jwt") {
+    if (sub === "archive") {
+      if (firstFile) setRelayedArchivePath(firstFile);
+      setTool("archive");
+    } else if (sub === "files:age") {
+      if (firstFile) setRelayedAgePath(firstFile);
+      setFilesInitialSub("age");
+      setTool("files");
+    } else if (sub.startsWith("files")) {
+      setTool("files");
+    } else if (sub === "devtools:json") {
+      setTool("dev-json");
+    } else if (sub === "devtools:jwt") {
       setJwtInitialSub("jwt");
       setTool("dev-jwt");
     } else if (sub === "devtools:cron" || sub === "devtools:time") {
       setJwtInitialSub("cron");
       setTool("dev-jwt");
+    } else if (sub === "devtools:crypto" || sub === "devtools:qr_hash") {
+      setTool("dev-crypto");
+    } else if (sub === "devtools:pipeline" || sub === "devtools:diff") {
+      setDiffInitialSub(sub === "devtools:pipeline" ? "pipeline" : "diff");
+      setTool("dev-diff");
     } else if (sub.startsWith("devtools")) {
       setTool("dev-json");
     }
-  }, [nav, nav.pendingRelay]);
+  }, [nav, nav.pendingRelay, setTool]);
 
   return (
     <SplitWorkbenchLayout
@@ -196,19 +214,21 @@ export const SysGeekPage: React.FC = () => {
           </div>
         }
       >
-        {tool === "archive" && <ArchiveStudio sevenZipReady={avail.sevenZipReady} initialPath={relayedArchivePath} />}
+        {tool === "archive" && (
+          <ArchiveStudio sevenZipReady={avail.sevenZipReady} initialPath={relayedArchivePath} relaySeq={relaySeq} />
+        )}
         {tool === "search" && <RipgrepSearchStudio ripgrepReady={avail.ripgrepReady} />}
         {tool === "cleanup" && <DiskCleanupStudio czkawkaReady={avail.czkawkaReady} />}
         {tool === "files" && (
-          <div className="p-4">
-            <FilesAndLanTab />
+          <div className="h-full min-h-0 overflow-y-auto p-4">
+            <FilesAndLanTab initialSub={filesInitialSub} initialAgePath={relayedAgePath} relaySeq={relaySeq} />
           </div>
         )}
-        {tool === "dev-json" && <JsonStudioPro initialText={relayedText} />}
+        {tool === "dev-json" && <JsonStudioPro initialText={relayedText} relaySeq={relaySeq} />}
         {tool === "dev-convert" && <FormatConvertStudio />}
-        {tool === "dev-jwt" && <JwtRegexCronStudio initialSub={jwtInitialSub} initialText={relayedText} />}
+        {tool === "dev-jwt" && <JwtRegexCronStudio initialSub={jwtInitialSub} initialText={relayedText} relaySeq={relaySeq} />}
         {tool === "dev-crypto" && <CryptoIdentityStudio />}
-        {tool === "dev-diff" && <DiffPipelineStudio />}
+        {tool === "dev-diff" && <DiffPipelineStudio initialSub={diffInitialSub} initialText={relayedText} relaySeq={relaySeq} />}
       </Suspense>
     </SplitWorkbenchLayout>
   );

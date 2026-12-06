@@ -49,60 +49,77 @@ export async function runOfflineOcrPipeline(params: {
   const results: OcrPageResult[] = [];
   const scale = Math.max(1.5, pdfDpi / 72);
 
-  for (let fi = 0; fi < files.length; fi += 1) {
-    if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
-    const file = files[fi]!;
+  try {
+    for (let fi = 0; fi < files.length; fi += 1) {
+      if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
+      const file = files[fi]!;
 
-    if (file.extension === "pdf") {
-      onProgress({ current: fi, total: files.length, stage: `正在解析扫描 PDF：${file.name}` });
-      const pdfDoc = await openPdfJsDocument(file.bytes);
-      try {
-        const totalPages = pdfDoc.numPages;
-        for (let p = 1; p <= totalPages; p += 1) {
-          if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
-          onProgress({
-            current: p - 1,
-            total: totalPages,
-            stage: `PaddleOCR 识别 ${file.name} 第 ${p}/${totalPages} 页...`,
-          });
-          const page = await pdfDoc.getPage(p);
-          const pngBlob = await renderPdfPageToBlob(page, "image/png", 1, scale);
-          const pngName = `${file.name.replace(/\.pdf$/i, "")}_p${p}.png`;
-          const staged = await env.backend.stageFile(new File([pngBlob], pngName, { type: "image/png" }));
-          const previewUrl = URL.createObjectURL(pngBlob);
-          const dims = await measureImageDimensions(previewUrl);
-          const ocr = await runSingleOcrCall(env, staged.path);
-          results.push({
-            id: `${file.id}-p${p}`,
-            label: `${file.name} · 第 ${p} 页`,
-            previewUrl,
-            width: dims.width,
-            height: dims.height,
-            ...ocr,
-          });
+      if (file.extension === "pdf") {
+        onProgress({ current: fi, total: files.length, stage: `正在解析扫描 PDF：${file.name}` });
+        const pdfDoc = await openPdfJsDocument(file.bytes);
+        try {
+          const totalPages = pdfDoc.numPages;
+          for (let p = 1; p <= totalPages; p += 1) {
+            if (signal.aborted) throw new DOMException("已取消识别", "AbortError");
+            onProgress({
+              current: p - 1,
+              total: totalPages,
+              stage: `PaddleOCR 识别 ${file.name} 第 ${p}/${totalPages} 页...`,
+            });
+            const page = await pdfDoc.getPage(p);
+            const pngBlob = await renderPdfPageToBlob(page, "image/png", 1, scale);
+            const pngName = `${file.name.replace(/\.pdf$/i, "")}_p${p}.png`;
+            const staged = await env.backend.stageFile(new File([pngBlob], pngName, { type: "image/png" }));
+            const previewUrl = URL.createObjectURL(pngBlob);
+            try {
+              const dims = await measureImageDimensions(previewUrl);
+              const ocr = await runSingleOcrCall(env, staged.path);
+              results.push({
+                id: `${file.id}-p${p}`,
+                label: `${file.name} · 第 ${p} 页`,
+                previewUrl,
+                width: dims.width,
+                height: dims.height,
+                ...ocr,
+              });
+            } catch (err) {
+              URL.revokeObjectURL(previewUrl);
+              throw err;
+            }
+          }
+        } finally {
+          await pdfDoc.destroy();
         }
-      } finally {
-        await pdfDoc.destroy();
+        continue;
       }
-      continue;
+
+      onProgress({ current: fi, total: files.length, stage: `PaddleOCR 识别图片：${file.name}` });
+      const imgPath = await ensureLocalImagePath(env, file);
+      const copy = new ArrayBuffer(file.bytes.byteLength);
+      new Uint8Array(copy).set(file.bytes);
+      const previewUrl = URL.createObjectURL(new Blob([copy], { type: file.mimeType || "image/png" }));
+      try {
+        const dims = await measureImageDimensions(previewUrl);
+        const ocr = await runSingleOcrCall(env, imgPath);
+        results.push({
+          id: file.id,
+          label: file.name,
+          previewUrl,
+          width: dims.width,
+          height: dims.height,
+          ...ocr,
+        });
+      } catch (err) {
+        URL.revokeObjectURL(previewUrl);
+        throw err;
+      }
     }
 
-    onProgress({ current: fi, total: files.length, stage: `PaddleOCR 识别图片：${file.name}` });
-    const imgPath = await ensureLocalImagePath(env, file);
-    const copy = new ArrayBuffer(file.bytes.byteLength);
-    new Uint8Array(copy).set(file.bytes);
-    const previewUrl = URL.createObjectURL(new Blob([copy], { type: file.mimeType || "image/png" }));
-    const dims = await measureImageDimensions(previewUrl);
-    const ocr = await runSingleOcrCall(env, imgPath);
-    results.push({
-      id: file.id,
-      label: file.name,
-      previewUrl,
-      width: dims.width,
-      height: dims.height,
-      ...ocr,
-    });
+    return results;
+  } catch (err) {
+    for (const item of results) {
+      URL.revokeObjectURL(item.previewUrl);
+    }
+    throw err;
   }
-
-  return results;
 }

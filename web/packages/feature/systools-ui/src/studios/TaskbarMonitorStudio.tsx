@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowDown,
@@ -114,6 +114,10 @@ export const TaskbarMonitorStudio: React.FC = () => {
   const [aiQuota, setAiQuota] = useState<TaskbarAIQuotaSnapshot>(EMPTY_QUOTA);
   const [backdrop, setBackdrop] = useState<PreviewBackdropTone>("warm");
   const [saving, setSaving] = useState(false);
+  const configRef = useRef<TaskbarMonitorConfig>(DEFAULT_TASKBAR_CONFIG);
+  const saveSeqRef = useRef(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  configRef.current = state.config;
 
   useEffect(() => {
     let active = true;
@@ -157,6 +161,10 @@ export const TaskbarMonitorStudio: React.FC = () => {
 
     return () => {
       active = false;
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
       unsubMetrics();
       unsubState();
       unsubQuota();
@@ -165,7 +173,13 @@ export const TaskbarMonitorStudio: React.FC = () => {
 
   const applyPatch = useCallback(
     async (patch: Partial<TaskbarMonitorConfig>, toastMsg?: string) => {
-      const nextCfg: TaskbarMonitorConfig = { ...state.config, ...patch };
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      const nextCfg: TaskbarMonitorConfig = { ...configRef.current, ...patch };
+      configRef.current = nextCfg;
+      const seq = ++saveSeqRef.current;
       setState((prev) => ({ ...prev, config: nextCfg }));
       setSaving(true);
       try {
@@ -173,15 +187,36 @@ export const TaskbarMonitorStudio: React.FC = () => {
           "systools.setTaskbarConfig",
           nextCfg as unknown as Record<string, unknown>,
         )) as unknown as TaskbarMonitorState;
-        if (res?.config) setState(res);
+        if (seq === saveSeqRef.current && res?.config) {
+          configRef.current = res.config;
+          setState(res);
+        }
         if (toastMsg) showMoteToast(toastMsg);
       } catch (err) {
         showMoteToast(err instanceof Error ? err.message : "保存任务栏配置失败");
       } finally {
-        setSaving(false);
+        if (seq === saveSeqRef.current) {
+          setSaving(false);
+        }
       }
     },
-    [env, state.config],
+    [env],
+  );
+
+  const schedulePatch = useCallback(
+    (patch: Partial<TaskbarMonitorConfig>) => {
+      const nextCfg: TaskbarMonitorConfig = { ...configRef.current, ...patch };
+      configRef.current = nextCfg;
+      setState((prev) => ({ ...prev, config: nextCfg }));
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
+        void applyPatch({});
+      }, 120);
+    },
+    [applyPatch],
   );
 
   const cfg = state.config;
@@ -403,7 +438,7 @@ export const TaskbarMonitorStudio: React.FC = () => {
                     style={{
                       backgroundColor: mod.active ? "var(--mote-accent)" : "transparent",
                       border: mod.active ? "none" : "1px solid var(--mote-border)",
-                      color: "#FFFFFF",
+                      color: "var(--mote-on-accent)",
                     }}
                   >
                     {mod.active && <Check size={10} strokeWidth={3} />}
@@ -444,7 +479,7 @@ export const TaskbarMonitorStudio: React.FC = () => {
                   className="rounded-[7px] px-2.5 py-1 text-[11px] font-medium cursor-pointer transition-colors"
                   style={{
                     backgroundColor: pinnedPlatforms.length === 0 ? "var(--mote-accent)" : "var(--mote-surface)",
-                    color: pinnedPlatforms.length === 0 ? "#FFFFFF" : "var(--mote-text-secondary)",
+                    color: pinnedPlatforms.length === 0 ? "var(--mote-on-accent)" : "var(--mote-text-secondary)",
                     border: "1px solid var(--mote-border)",
                   }}
                 >
@@ -516,7 +551,7 @@ export const TaskbarMonitorStudio: React.FC = () => {
                 max={480}
                 step={2}
                 value={cfg.offsetX}
-                onChange={(e) => void applyPatch({ offsetX: Number(e.target.value) })}
+                onChange={(e) => schedulePatch({ offsetX: Number(e.target.value) })}
                 className="flex-1 cursor-pointer accent-[var(--mote-accent)]"
               />
               <span className="w-12 text-right font-mono text-xs tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>

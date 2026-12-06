@@ -9,6 +9,7 @@ import {
   Mic,
   Play,
   Subtitles,
+  Trash2,
 } from "lucide-react";
 import { useAppEnvironment, useTraceBool, useTraceNumber, useTraceString } from "@mote/app-desktop-ipc";
 import { MediaTraceKeys } from "./generated/traceKeys";
@@ -18,10 +19,12 @@ import {
   MoteBadge,
   MoteButton,
   MoteCard,
+  MoteIconButton,
   MoteInput,
   MoteSearchInput,
   MoteSelect,
   MoteSwitch,
+  OutputActionBar,
   SplitWorkbenchLayout,
   showMoteToast,
 } from "@mote/core-design-system";
@@ -36,22 +39,27 @@ import {
 export const SherpaStudioTab: React.FC<{
   readonly avail: MediaAvailability;
   readonly activeFile: LocalFileRef | null;
-  readonly latestSrtPath?: string;
+  readonly latestSrtEvent?: { readonly path: string; readonly jobId: string } | null;
+  readonly lastOutput: LocalFileRef | null;
+  readonly onOutputReady: (path: string) => void;
   readonly onPickMedia: () => void;
-}> = ({ avail, activeFile, latestSrtPath, onPickMedia }) => {
+}> = ({ avail, activeFile, latestSrtEvent, lastOutput, onOutputReady, onPickMedia }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
   const playerRef = useRef<HTMLVideoElement | null>(null);
+  const lastLoadedJobIdRef = useRef<string>("");
 
   const [language, setLanguage] = useTraceString(MediaTraceKeys.mediaSherpaLanguage);
-  const [chunkSec, setChunkSec] = useTraceNumber(MediaTraceKeys.mediaSherpaChunkSec, 5, 120);
+  const [chunkSec, setChunkSec] = useTraceNumber(MediaTraceKeys.mediaSherpaChunkSec, 8, 60);
   const [useItn, setUseItn] = useTraceBool(MediaTraceKeys.mediaSherpaUseItn);
   const [customModelDir, setCustomModelDir] = useTraceString(MediaTraceKeys.mediaSherpaModelDir);
   const [submitting, setSubmitting] = useState(false);
+  const [burning, setBurning] = useState(false);
 
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [loadedSrtPath, setLoadedSrtPath] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [playbackSec, setPlaybackSec] = useState(0);
 
   const loadTranscriptFile = async (filePath: string) => {
     try {
@@ -65,14 +73,21 @@ export const SherpaStudioTab: React.FC<{
   };
 
   useEffect(() => {
-    if (latestSrtPath && latestSrtPath !== loadedSrtPath) {
-      void loadTranscriptFile(latestSrtPath);
+    if (latestSrtEvent && latestSrtEvent.jobId !== lastLoadedJobIdRef.current) {
+      lastLoadedJobIdRef.current = latestSrtEvent.jobId;
+      void loadTranscriptFile(latestSrtEvent.path);
     }
-  }, [latestSrtPath]);
+  }, [latestSrtEvent]);
+
+  const modelReady = avail.senseVoiceReady || customModelDir.trim().length > 0;
 
   const handleTranscribe = async () => {
     if (!activeFile) {
       showMoteToast("请先选择待转写的音频或视频文件");
+      return;
+    }
+    if (!modelReady) {
+      showMoteToast("请先点击「一键下载 SenseVoice 模型」或指定本地自定义模型目录");
       return;
     }
     setSubmitting(true);
@@ -80,7 +95,7 @@ export const SherpaStudioTab: React.FC<{
       await env.backend.call("media.transcribeOffline", {
         inputPath: activeFile.path,
         modelDir: customModelDir.trim(),
-        chunkSec,
+        chunkSec: Math.max(8, Math.min(60, Math.round(chunkSec || 25))),
         language,
         useItn,
       });
@@ -107,13 +122,18 @@ export const SherpaStudioTab: React.FC<{
     setSegments((prev) => prev.map((s, i) => (i === idx ? { ...s, text } : s)));
   };
 
+  const removeSegment = (idx: number) => {
+    setSegments((prev) => prev.filter((_, i) => i !== idx).map((s, i) => ({ ...s, index: i + 1 })));
+  };
+
   const shiftAllTimestamps = (deltaSec: number) => {
     setSegments((prev) =>
-      prev.map((s) => ({
-        ...s,
-        startSec: Math.max(0, Math.round((s.startSec + deltaSec) * 100) / 100),
-        endSec: Math.max(0.1, Math.round((s.endSec + deltaSec) * 100) / 100),
-      })),
+      prev.map((s) => {
+        const nextStart = Math.max(0, Math.round((s.startSec + deltaSec) * 100) / 100);
+        const rawEnd = Math.round((s.endSec + deltaSec) * 100) / 100;
+        const nextEnd = Math.max(nextStart + 0.1, rawEnd);
+        return { ...s, startSec: nextStart, endSec: nextEnd };
+      }),
     );
     showMoteToast(`全部时间轴已偏移 ${deltaSec > 0 ? `+${deltaSec}s` : `${deltaSec}s`}`);
   };
@@ -132,6 +152,7 @@ export const SherpaStudioTab: React.FC<{
         format,
         segments,
       });
+      onOutputReady(res.outputPath);
       showMoteToast(`已导出 ${format.toUpperCase()}：${res.outputPath}`);
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "导出字幕失败");
@@ -140,8 +161,14 @@ export const SherpaStudioTab: React.FC<{
 
   const burnEditedSRT = async () => {
     if (!activeFile || segments.length === 0) return;
+    if (!avail.ffmpegReady) {
+      showMoteToast("硬烧录字幕需要 FFmpeg 引擎，请前往引擎中心安装");
+      nav.navigate(MainRouteIds.engines, { highlightEngineId: "ffmpeg" });
+      return;
+    }
     const base = activeFile.path.replace(/\.[^.]+$/, "");
     const srtOut = `${base}_edited.srt`;
+    setBurning(true);
     try {
       await env.backend.call("media.exportTranscript", { outputPath: srtOut, format: "srt", segments });
       await env.backend.call("media.burnSubtitle", { videoPath: activeFile.path, subtitlePath: srtOut, hardBurn: true });
@@ -149,6 +176,8 @@ export const SherpaStudioTab: React.FC<{
       nav.openJobDrawer();
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "字幕烧录失败");
+    } finally {
+      setBurning(false);
     }
   };
 
@@ -222,8 +251,18 @@ export const SherpaStudioTab: React.FC<{
                 </MoteSelect>
               </label>
               <label className="flex flex-col gap-1">
-                <span style={{ color: "var(--mote-text-secondary)" }}>切片时长 (秒)</span>
-                <MoteInput type="number" min={10} max={60} value={chunkSec} onChange={(e) => setChunkSec(Number(e.target.value) || 25)} className="h-8 text-xs font-mono" />
+                <span style={{ color: "var(--mote-text-secondary)" }}>切片时长 (8-60秒)</span>
+                <MoteInput
+                  type="number"
+                  min={8}
+                  max={60}
+                  value={chunkSec}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (Number.isFinite(v) && v > 0) setChunkSec(v);
+                  }}
+                  className="h-8 text-xs font-mono"
+                />
               </label>
             </div>
 
@@ -234,7 +273,22 @@ export const SherpaStudioTab: React.FC<{
 
             <label className="flex flex-col gap-1">
               <span style={{ color: "var(--mote-text-tertiary)" }}>自定义模型目录（留空用托管模型）</span>
-              <MoteInput value={customModelDir} onChange={(e) => setCustomModelDir(e.target.value)} placeholder="留空自动使用 SenseVoice-Small" className="h-8 text-xs" />
+              <div className="flex gap-1.5">
+                <MoteInput value={customModelDir} onChange={(e) => setCustomModelDir(e.target.value)} placeholder="留空自动使用 SenseVoice-Small" className="h-8 text-xs" />
+                <MoteButton
+                  size="sm"
+                  variant="secondary"
+                  icon={<FolderOpen size={12} />}
+                  onClick={async () => {
+                    try {
+                      const r = await env.backend.call("host.pickDirectory", { title: "选择 SenseVoice 模型目录" });
+                      if (r.path) setCustomModelDir(r.path);
+                    } catch {
+                      showMoteToast("请直接输入模型目录路径");
+                    }
+                  }}
+                />
+              </div>
             </label>
 
             <MoteButton
@@ -242,8 +296,15 @@ export const SherpaStudioTab: React.FC<{
               variant="secondary"
               icon={<FileText size={12} />}
               onClick={async () => {
-                const r = await env.backend.call("host.pickFile", { title: "打开已有 .srt 或 .mote-transcript.json" });
-                if (r.path) void loadTranscriptFile(r.path);
+                try {
+                  const r = await env.backend.call("host.pickFiles", {
+                    title: "打开已有 .srt / .vtt 或 .mote-transcript.json",
+                    extensions: ["srt", "vtt", "json"],
+                  });
+                  if (r.paths[0]) void loadTranscriptFile(r.paths[0]);
+                } catch {
+                  showMoteToast("当前环境无法打开本地文件选择器");
+                }
               }}
             >
               打开已有 SRT 字幕校对
@@ -255,13 +316,27 @@ export const SherpaStudioTab: React.FC<{
               variant="primary"
               className="w-full"
               icon={<Mic size={13} />}
-              disabled={submitting || !activeFile || !avail.sherpaReady}
+              disabled={submitting || !activeFile || !avail.sherpaReady || !modelReady}
               onClick={() => void handleTranscribe()}
             >
               {submitting ? "提交转写中..." : "开始 100% 离线转写"}
             </MoteButton>
           </div>
         </div>
+      }
+      footer={
+        lastOutput ? (
+          <OutputActionBar
+            file={lastOutput}
+            summary="最近导出/处理产物已就绪"
+            onShowInFolder={() => void env.backend.call("host.showInFolder", { path: lastOutput.path })}
+            onSaveAs={() => void env.backend.call("host.saveFileAs", { sourcePath: lastOutput.path, title: "另存产物" })}
+            onPinToTray={() => {
+              nav.addToFileTray([lastOutput], "音视频工坊");
+              showMoteToast("已存入跨工坊暂存箱");
+            }}
+          />
+        ) : undefined
       }
     >
       <div className="flex h-full flex-col gap-3 p-4">
@@ -272,6 +347,7 @@ export const SherpaStudioTab: React.FC<{
               ref={playerRef}
               src={env.backend.resolveStreamUrl(activeFile)}
               controls
+              onTimeUpdate={(e) => setPlaybackSec(e.currentTarget.currentTime)}
               className={isAudioOnlyExt(activeFile.ext || activeFile.name) ? "h-10 w-full" : "h-[120px] w-[214px] rounded-[8px] bg-black object-contain"}
             />
             {!isAudioOnlyExt(activeFile.ext || activeFile.name) && (
@@ -318,8 +394,8 @@ export const SherpaStudioTab: React.FC<{
                 </MoteButton>
               ))}
               {activeFile && !isAudioOnlyExt(activeFile.ext || activeFile.name) && (
-                <MoteButton size="sm" variant="primary" icon={<Subtitles size={11} />} disabled={segments.length === 0} onClick={() => void burnEditedSRT()}>
-                  烧录进视频
+                <MoteButton size="sm" variant="primary" icon={<Subtitles size={11} />} disabled={segments.length === 0 || burning} onClick={() => void burnEditedSRT()}>
+                  {burning ? "提交中..." : "烧录进视频"}
                 </MoteButton>
               )}
             </div>
@@ -329,39 +405,48 @@ export const SherpaStudioTab: React.FC<{
             {filtered.length === 0 ? (
               <div className="flex h-full min-h-[220px] flex-col items-center justify-center gap-2 text-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
                 <Mic size={22} />
-                <span>执行离线转写或打开已有 `.srt` 字幕文件后，在此进行交互式听音校对与导出</span>
+                <span>执行离线转写或打开已有 SRT/VTT 字幕文件后，在此进行交互式听音校对与导出</span>
               </div>
             ) : (
               <div className="flex flex-col gap-1.5">
-                {filtered.map(({ seg, origIdx }) => (
-                  <div
-                    key={origIdx}
-                    className="flex items-start gap-2.5 rounded-[10px] p-2"
-                    style={{ backgroundColor: "var(--mote-surface-subtle)" }}
-                  >
-                    <button
-                      type="button"
-                      title="点击跳转播放器至此时间点"
-                      onClick={() => jumpPlay(seg.startSec)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 font-mono text-[11px] font-semibold cursor-pointer transition-colors hover:brightness-95"
-                      style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
-                    >
-                      <Play size={10} />
-                      <span>{formatPreciseTime(seg.startSec)}</span>
-                    </button>
-                    <textarea
-                      value={seg.text}
-                      onChange={(e) => updateSegmentText(origIdx, e.target.value)}
-                      rows={2}
-                      className="mote-focus-ring min-w-0 flex-1 resize-none rounded-[8px] px-2.5 py-1.5 text-xs leading-5 outline-none"
+                {filtered.map(({ seg, origIdx }) => {
+                  const isActiveRow = playbackSec >= seg.startSec && playbackSec <= seg.endSec && playbackSec > 0;
+                  return (
+                    <div
+                      key={origIdx}
+                      className="flex items-start gap-2.5 rounded-[10px] p-2 transition-colors"
                       style={{
-                        backgroundColor: "var(--mote-surface)",
-                        border: "1px solid var(--mote-border)",
-                        color: "var(--mote-text-primary)",
+                        backgroundColor: isActiveRow ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+                        border: isActiveRow ? "1px solid var(--mote-accent)" : "1px solid transparent",
                       }}
-                    />
-                  </div>
-                ))}
+                    >
+                      <button
+                        type="button"
+                        title="点击跳转播放器至此时间点"
+                        onClick={() => jumpPlay(seg.startSec)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 font-mono text-[11px] font-semibold cursor-pointer transition-colors hover:brightness-95"
+                        style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+                      >
+                        <Play size={10} />
+                        <span>{formatPreciseTime(seg.startSec)}</span>
+                      </button>
+                      <textarea
+                        value={seg.text}
+                        onChange={(e) => updateSegmentText(origIdx, e.target.value)}
+                        rows={2}
+                        className="mote-focus-ring min-w-0 flex-1 resize-none rounded-[8px] px-2.5 py-1.5 text-xs leading-5 outline-none"
+                        style={{
+                          backgroundColor: "var(--mote-surface)",
+                          border: "1px solid var(--mote-border)",
+                          color: "var(--mote-text-primary)",
+                        }}
+                      />
+                      <MoteIconButton size="sm" variant="danger" title="删除此段字幕" onClick={() => removeSegment(origIdx)}>
+                        <Trash2 size={12} />
+                      </MoteIconButton>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

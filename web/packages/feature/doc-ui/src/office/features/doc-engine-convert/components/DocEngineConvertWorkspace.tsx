@@ -60,7 +60,7 @@ export const DocEngineConvertWorkspace: React.FC<DocEngineConvertWorkspaceProps>
         </button>
       </div>
 
-      {tab === "convert" ? (
+      <div className={tab === "convert" ? undefined : "hidden"}>
         <EngineBatchConvertTab
           queue={queue}
           onAddFiles={handleIncoming}
@@ -72,14 +72,15 @@ export const DocEngineConvertWorkspace: React.FC<DocEngineConvertWorkspaceProps>
           onRecordHistory={onRecordHistory}
           onToast={onToast}
         />
-      ) : (
+      </div>
+      <div className={tab === "typst" ? undefined : "hidden"}>
         <TypstStudioTab
           onAddToTray={onAddToTray}
           onRelayToTool={onRelayToTool}
           onRecordHistory={onRecordHistory}
           onToast={onToast}
         />
-      )}
+      </div>
     </div>
   );
 };

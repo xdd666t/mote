@@ -128,7 +128,7 @@ export function createMotePlatformBridge(env: AppEnvironment | null): PlatformBr
             title: options.title ?? `保存 ${fileName}`,
             defaultName: fileName,
           });
-          return saved.savedPath ?? null;
+          return saved.savedPath || null;
         } catch {
           // fallback to browser download below
         }
@@ -194,7 +194,24 @@ export function createMotePlatformBridge(env: AppEnvironment | null): PlatformBr
       typeof document !== "undefined" && document.documentElement.dataset.theme === "dark",
     consumePendingPluginEnter: () => null,
     onPluginEnter: () => () => {},
-    onThemeChange: webFallback.onThemeChange,
+    onThemeChange: (handler) => {
+      if (typeof document === "undefined" || typeof MutationObserver === "undefined") {
+        return webFallback.onThemeChange(handler);
+      }
+      let lastDark = document.documentElement.dataset.theme === "dark";
+      const observer = new MutationObserver(() => {
+        const nextDark = document.documentElement.dataset.theme === "dark";
+        if (nextDark !== lastDark) {
+          lastDark = nextDark;
+          handler(nextDark);
+        }
+      });
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
+      return () => observer.disconnect();
+    },
   };
 }
 

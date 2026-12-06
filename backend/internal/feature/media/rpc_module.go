@@ -22,6 +22,7 @@ func Contract() contract.FeatureContract {
 				"media.ffmpeg_preset":        "mp4_h264",
 				"media.ffmpeg_encoder":       "auto",
 				"media.ffmpeg_crf":           "23",
+				"media.ffmpeg_audio_bitrate": "192",
 				"media.ffmpeg_accurate_trim": "false",
 				"media.ffmpeg_scale_height":  "0",
 				"media.ffmpeg_fps":           "0",

@@ -14,7 +14,7 @@ declare module "@mote/app-desktop-ipc" {
     "aihub.reorderAccounts": { req: { platform: string; orderedIds: string[] }; resp: Record<string, unknown> };
     "aihub.updateAccountMeta": { req: { platform: string; id: string; notes?: string; tags?: string[]; groupId?: string }; resp: Record<string, unknown> };
     "aihub.refreshAccount": { req: { platform: string; id: string; force?: boolean }; resp: Record<string, unknown> };
-    "aihub.refreshAll": { req: { scope?: string; force?: boolean }; resp: Record<string, unknown> };
+    "aihub.refreshAll": { req: { scope?: string; force?: boolean; visibleKeys?: string[] }; resp: Record<string, unknown> };
     "aihub.switchAccount": { req: { platform: string; id: string; restartClient?: boolean; target?: string; workDir?: string; instanceId?: string; trigger?: string }; resp: Record<string, unknown> };
     "aihub.reconcileLocal": { req: Record<string, never>; resp: Record<string, unknown> };
     "aihub.restartClient": { req: { platform: string; target?: string }; resp: { ok: boolean } };

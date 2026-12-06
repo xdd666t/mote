@@ -147,9 +147,8 @@ export class AIHubViewModel {
       }
       this.state.setProgress(ev);
       if (ev.status === "completed" || ev.status === "failed") {
-        this.progressClearTimer = setTimeout(() => {
-          this.state.setProgress(null);
-        }, 3000);
+        const delayMs = ev.tracks && ev.tracks.length > 1 ? 3800 : 3000;
+        this.progressClearTimer = setTimeout(() => this.state.setProgress(null), delayMs);
       }
     });
     void this.load();
@@ -604,10 +603,11 @@ export class AIHubViewModel {
     }
   }
 
-  public async refreshAll(scope: AIPlatformScope = this.state.activePlatform, force = true): Promise<void> {
+  public async refreshAll(scope: AIPlatformScope = this.state.activePlatform, force = true, visibleKeys?: readonly string[]): Promise<void> {
     this.state.setRefreshingAll(true);
     try {
-      const snap = (await this.env.backend.call("aihub.refreshAll", { scope, force })) as unknown as AIHubSnapshot;
+      const payload = visibleKeys !== undefined ? { scope, force, visibleKeys: [...visibleKeys] } : { scope, force };
+      const snap = (await this.env.backend.call("aihub.refreshAll", payload)) as unknown as AIHubSnapshot;
       this.applySnapshot(snap);
       showMoteToast("已完成批量配额刷新");
     } catch (err) {

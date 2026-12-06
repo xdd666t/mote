@@ -158,3 +158,23 @@ func TestRealFileLockScanGentleUnlockAndPermanentDelete(t *testing.T) {
 		t.Fatalf("expected file to be deleted, statErr=%v", statErr)
 	}
 }
+
+func TestUnlockerValidationRejectsDotRenameAndEmptyReveal(t *testing.T) {
+	if err := RevealPathInExplorer(context.Background(), "   "); err == nil {
+		t.Fatalf("expected empty target path to be rejected by RevealPathInExplorer")
+	}
+	dir := t.TempDir()
+	sample := filepath.Join(dir, "sample.txt")
+	if err := os.WriteFile(sample, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{".", "..", "a/b", ""} {
+		if _, err := ExecuteUnlockerAction(context.Background(), UnlockerActionRequest{
+			TargetPath: sample,
+			Action:     "rename",
+			NewName:    bad,
+		}); err == nil {
+			t.Fatalf("expected rename to %q to fail", bad)
+		}
+	}
+}

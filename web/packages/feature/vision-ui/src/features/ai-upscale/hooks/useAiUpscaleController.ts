@@ -51,7 +51,7 @@ const FALLBACK_BUILTIN_MODELS: readonly UpscaleModelInfo[] = [
     source: 'builtin',
   },
   {
-    id: 'realesr-animevideov3-x4',
+    id: 'realesr-animevideov3',
     displayName: 'AnimeVideo v3 极速版',
     category: 'fast',
     nativeScale: 4,
@@ -67,8 +67,16 @@ function parseManifestFromDetail(detail?: string): UpscaleOutputManifestItem[] {
   try {
     const parsed = JSON.parse(trimmed) as unknown;
     if (Array.isArray(parsed)) return parsed as UpscaleOutputManifestItem[];
-    if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items)) {
-      return (parsed as { items: UpscaleOutputManifestItem[] }).items;
+    if (parsed && typeof parsed === 'object') {
+      const obj = parsed as { items?: unknown; outputs?: unknown };
+      if (Array.isArray(obj.items) && obj.items.length > 0) {
+        return obj.items as UpscaleOutputManifestItem[];
+      }
+      if (Array.isArray(obj.outputs) && obj.outputs.length > 0) {
+        return obj.outputs
+          .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+          .map((outputPath) => ({ outputPath }));
+      }
     }
   } catch {
     // plain text detail
@@ -76,8 +84,18 @@ function parseManifestFromDetail(detail?: string): UpscaleOutputManifestItem[] {
   return [];
 }
 
-async function probeImageDimensions(bytes: Uint8Array, mimeType: string): Promise<{ width: number; height: number }> {
-  if (typeof window === 'undefined' || typeof URL === 'undefined' || typeof Image === 'undefined') {
+async function probeImageDimensions(
+  bytes: Uint8Array,
+  mimeType: string,
+  timeoutMs = 2500
+): Promise<{ width: number; height: number }> {
+  const isJsdom = typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || '');
+  if (
+    isJsdom ||
+    typeof window === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof Image === 'undefined'
+  ) {
     return { width: 0, height: 0 };
   }
   const copy = new Uint8Array(bytes.byteLength);
@@ -86,8 +104,19 @@ async function probeImageDimensions(bytes: Uint8Array, mimeType: string): Promis
   try {
     const dims = await new Promise<{ width: number; height: number }>((resolve) => {
       const img = new Image();
-      img.onload = () => resolve({ width: img.naturalWidth || 0, height: img.naturalHeight || 0 });
-      img.onerror = () => resolve({ width: 0, height: 0 });
+      const timer = window.setTimeout(() => {
+        img.onload = null;
+        img.onerror = null;
+        resolve({ width: 0, height: 0 });
+      }, timeoutMs);
+      const done = (width: number, height: number) => {
+        window.clearTimeout(timer);
+        img.onload = null;
+        img.onerror = null;
+        resolve({ width, height });
+      };
+      img.onload = () => done(img.naturalWidth || 0, img.naturalHeight || 0);
+      img.onerror = () => done(0, 0);
       img.src = blobUrl;
     });
     return dims;
@@ -332,7 +361,7 @@ export function useAiUpscaleController(port: AiUpscaleHostPort) {
           void refreshAvailability();
         } else if (ev.status === 'failed' || ev.status === 'cancelled') {
           setInstallProgress(null);
-          portRef.current.onPushToast(ev.error || 'Upscayl 引擎下载未完成', 'error');
+          portRef.current.onPushToast(ev.errorMessage || ev.error || 'Upscayl 引擎下载未完成', 'error');
         } else {
           setInstallProgress({
             jobId: ev.id,
@@ -357,7 +386,7 @@ export function useAiUpscaleController(port: AiUpscaleHostPort) {
         portRef.current.onPushToast('已中止 GPU 超分任务', 'info');
       } else if (ev.status === 'failed') {
         setActiveJob(null);
-        const msg = ev.error || 'Vulkan GPU 超分失败，请检查模型目录或尝试降低 Tile 分块';
+        const msg = ev.errorMessage || ev.error || 'Vulkan GPU 超分失败，请检查模型目录或尝试降低 Tile 分块';
         for (const id of curJob.assetIds) {
           portRef.current.onSetAssetStatus(id, 'error', msg);
         }
@@ -439,7 +468,7 @@ export function useAiUpscaleController(port: AiUpscaleHostPort) {
           outputFormat: cur.outputFormat,
         });
 
-        setActiveJob({
+        const nextJob: UpscaleActiveJob = {
           jobId,
           mode,
           assetIds,
@@ -447,7 +476,9 @@ export function useAiUpscaleController(port: AiUpscaleHostPort) {
           progress: 4,
           stage: cur.doubleUpscale ? '第 1/2 轮 GPU 推理初始化...' : '正在唤醒 Vulkan GPU 管线...',
           startedAt: Date.now(),
-        });
+        };
+        activeJobRef.current = nextJob;
+        setActiveJob(nextJob);
       } catch (err) {
         for (const asset of targets) {
           portRef.current.onSetAssetStatus(asset.id, 'idle');
@@ -472,7 +503,9 @@ export function useAiUpscaleController(port: AiUpscaleHostPort) {
     if (!extras || installJobRef.current) return;
     try {
       const { jobId } = await extras.installEngine('upscayl-ncnn');
-      setInstallProgress({ jobId, progress: 2, stage: '正在连接高速镜像源并校验 SHA-256...' });
+      const nextInstall: EngineInstallProgress = { jobId, progress: 2, stage: '正在连接高速镜像源并校验 SHA-256...' };
+      installJobRef.current = nextInstall;
+      setInstallProgress(nextInstall);
     } catch (err) {
       portRef.current.onPushToast(extractErrorMessage(err, '触发引擎安装失败'), 'error');
     }

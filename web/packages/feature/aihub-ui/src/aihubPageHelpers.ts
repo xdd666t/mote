@@ -5,9 +5,20 @@ import {
   type AIPlatformId,
   type AIPlatformScope,
   type AccountTag,
+  type RegionFilterValue,
 } from "./types";
-import { collectScopedCategoryCounts, type ExtraPlatformLists } from "./accountFilters";
-import type { AccountDetailTarget } from "./AIHubState";
+import {
+  collectScopedCategoryCounts,
+  filterAndSortAntigravity,
+  filterAndSortCodex,
+  filterAndSortCursor,
+  filterAndSortKiro,
+  filterAndSortQoder,
+  filterAndSortTrae,
+  filterAndSortWorkBuddy,
+  type ExtraPlatformLists,
+} from "./accountFilters";
+import type { AIHubTabFilterState, AccountDetailTarget } from "./AIHubState";
 import type { ResolvedDetailAccount } from "./dialogs/AccountDetailDialog";
 
 export function extractExtraLists(snap: AIHubSnapshot | null): ExtraPlatformLists {
@@ -137,4 +148,43 @@ export function countPlatformRegions(
   const list = snap.qoderAccounts ?? [];
   const cnCount = list.filter((a) => isQoderCNChannel(a.channel)).length;
   return { cnCount, globalCount: list.length - cnCount };
+}
+
+export function buildPlatformVisibleKeys(
+  snap: AIHubSnapshot | null,
+  platform: AIPlatformId,
+  tabFilter: AIHubTabFilterState,
+  regionFilter: RegionFilterValue,
+  activeAccountId: string | undefined,
+  currentFirst: boolean,
+  nowMs: number,
+): string[] {
+  if (!snap) return [];
+  const criteria = {
+    keyword: tabFilter.searchQuery,
+    groupFilters: tabFilter.groupFilters,
+    tierFilters: tabFilter.tierFilters,
+    healthFilters: tabFilter.healthFilters,
+    tagFilters: tabFilter.tagFilters,
+    sortBy: tabFilter.sortBy,
+    currentFirst,
+    activeAccountId,
+    nowMs,
+  };
+  switch (platform) {
+    case "codex":
+      return filterAndSortCodex(snap.codexAccounts, criteria).map((a) => `codex:${a.id}`);
+    case "antigravity":
+      return filterAndSortAntigravity(snap.antigravityAccounts, criteria).map((a) => `antigravity:${a.id}`);
+    case "workbuddy":
+      return filterAndSortWorkBuddy(snap.workBuddyAccounts, criteria).map((a) => `workbuddy:${a.id}`);
+    case "trae":
+      return filterAndSortTrae(snap.traeAccounts ?? [], { ...criteria, regionFilter }).map((a) => `trae:${a.id}`);
+    case "qoder":
+      return filterAndSortQoder(snap.qoderAccounts ?? [], { ...criteria, regionFilter }).map((a) => `qoder:${a.id}`);
+    case "kiro":
+      return filterAndSortKiro(snap.kiroAccounts ?? [], criteria).map((a) => `kiro:${a.id}`);
+    case "cursor":
+      return filterAndSortCursor(snap.cursorAccounts ?? [], criteria).map((a) => `cursor:${a.id}`);
+  }
 }

@@ -22,15 +22,6 @@ func (m *TaskbarOverlayManager) showContextMenu(hwnd uintptr) {
 	}
 	defer procDestroyMenu.Call(hMenu)
 
-	var subMenus []uintptr
-	defer func() {
-		for _, sub := range subMenus {
-			if sub != 0 {
-				_, _, _ = procDestroyMenu.Call(sub)
-			}
-		}
-	}()
-
 	dynamicActions := make(map[uintptr]string)
 	nextDynID := uintptr(menuDynamicActionBase)
 
@@ -58,7 +49,6 @@ func (m *TaskbarOverlayManager) showContextMenu(hwnd uintptr) {
 			if subH == 0 {
 				continue
 			}
-			subMenus = append(subMenus, subH)
 			for _, child := range group.Submenu {
 				if child.Separator {
 					addSep(subH)

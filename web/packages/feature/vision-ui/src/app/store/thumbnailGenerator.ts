@@ -59,9 +59,44 @@ async function encodeScaledCanvasToBlobUrl(
 }
 
 /**
+ * Generates a <= 96px thumbnail Blob URL from an already browser-renderable
+ * display URL (e.g. PNG compatibility preview URL of QOI/TIFF/JXL/HEIC assets).
+ */
+export async function generateThumbnailFromDisplayUrl(
+  displayUrl: string,
+  maxEdge = DEFAULT_THUMB_MAX_EDGE
+): Promise<string | undefined> {
+  if (
+    !displayUrl ||
+    isJsdom() ||
+    typeof Image === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return undefined;
+  }
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('display url thumbnail decode failed'));
+      el.src = displayUrl;
+    });
+    return await encodeScaledCanvasToBlobUrl(
+      img,
+      img.naturalWidth || img.width,
+      img.naturalHeight || img.height,
+      maxEdge
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Generates a lightweight memory-only <= 96px thumbnail Blob URL so queue lists
  * and header switchers never decode full-resolution 4K textures into tiny 32px boxes.
- * Never persisted to utools.db; callers must revoke via revokeSafeObjectUrl().
+ * Callers must revoke via revokeSafeObjectUrl().
  */
 export async function generateThumbnailBlobUrl(
   bytes: Uint8Array,

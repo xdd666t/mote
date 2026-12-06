@@ -193,7 +193,7 @@ const QrSettingsSection: React.FC<{
 );
 
 export const QrStudioView: React.FC<QrStudioViewProps> = (p) => {
-  const [qrText, setQrText] = useState('https://u.tools');
+  const [qrText, setQrText] = useState('https://github.com/xdd666t/mote');
   const [qrSize, setQrSize] = useState(320);
   const [qrFg, setQrFg] = useState('#0f172a');
   const [qrBg, setQrBg] = useState('#ffffff');

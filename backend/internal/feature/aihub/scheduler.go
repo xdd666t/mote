@@ -284,57 +284,9 @@ func (r *Runtime) RefreshAccount(ctx context.Context, platformID, accountID stri
 	return snap, err
 }
 
-// RefreshAll 按有界并发（<=5）批量刷新全部或单平台账号配额，并实时经 SSE 推送进度。
+// RefreshAll 批量刷新全部或单平台账号配额，并实时经 SSE 推送进度。
 func (r *Runtime) RefreshAll(ctx context.Context, scope string, force bool) (HubSnapshot, error) {
-	scope = strings.ToLower(strings.TrimSpace(scope))
-	if scope == "" {
-		scope = "all"
-	}
-
-	r.mu.RLock()
-	planFilter := make(map[string]struct{}, len(r.state.Settings.CodexRefreshPlanFilter))
-	for _, p := range r.state.Settings.CodexRefreshPlanFilter {
-		if trimmed := strings.ToUpper(strings.TrimSpace(p)); trimmed != "" {
-			planFilter[trimmed] = struct{}{}
-		}
-	}
-	var targets []refreshTarget
-	if scope == "all" || scope == PlatformCodex {
-		for _, a := range r.state.CodexAccounts {
-			if a.AuthMode == "apikey" {
-				continue
-			}
-			if !force && len(planFilter) > 0 {
-				pt := strings.ToUpper(strings.TrimSpace(a.PlanType))
-				if _, ok := planFilter[pt]; !ok {
-					continue
-				}
-			}
-			targets = append(targets, refreshTarget{PlatformCodex, a.ID, nonEmptyOr(a.DisplayName, a.Email)})
-		}
-	}
-	if scope == "all" || scope == PlatformAntigravity {
-		for _, a := range r.state.AntigravityAccounts {
-			if !a.PendingOAuth {
-				targets = append(targets, refreshTarget{PlatformAntigravity, a.ID, nonEmptyOr(a.Email, a.DisplayName)})
-			}
-		}
-	}
-	if scope == "all" || scope == PlatformWorkBuddy {
-		for _, a := range r.state.WorkBuddyAccounts {
-			targets = append(targets, refreshTarget{PlatformWorkBuddy, a.ID, nonEmptyOr(a.Nickname, a.Email)})
-		}
-	}
-	targets = r.appendNewPlatformRefreshTargetsLocked(scope, targets, false)
-	r.mu.RUnlock()
-
-	if len(targets) == 0 {
-		return r.Snapshot(), nil
-	}
-	firstErr := r.runRefreshTargetsSync(ctx, "refresh_all", "ref_"+randomHex(4), targets, force)
-	snap := r.Snapshot()
-	r.broadcastSnapshotWith(snap)
-	return snap, firstErr
+	return r.RefreshAllWithOrder(ctx, scope, force, nil)
 }
 
 // BatchRefreshAccounts 刷新勾选的一组同平台账号并推送进度。
@@ -419,23 +371,7 @@ func (r *Runtime) runRefreshTargetsSync(ctx context.Context, kind, taskID string
 				return
 			}
 
-			var err error
-			switch tk.platform {
-			case PlatformCodex:
-				err = r.refreshFlight.Do(ctx, tk.platform+":"+tk.id, func() error {
-					return r.refreshCodexAccountWithMode(ctx, tk.id, force)
-				})
-			case PlatformAntigravity:
-				err = r.refreshFlight.Do(ctx, tk.platform+":"+tk.id, func() error {
-					return r.refreshAntigravityAccountWithMode(ctx, tk.id, force, kind != "import_refresh")
-				})
-			case PlatformWorkBuddy:
-				err = r.refreshFlight.Do(ctx, tk.platform+":"+tk.id, func() error {
-					return r.refreshWorkBuddyAccount(ctx, tk.id)
-				})
-			default:
-				err, _ = r.refreshNewPlatformTarget(ctx, tk.platform, tk.id)
-			}
+			err := r.refreshSingleTarget(ctx, tk, force, kind != "import_refresh")
 			if err != nil {
 				failed.Add(1)
 				errMu.Lock()

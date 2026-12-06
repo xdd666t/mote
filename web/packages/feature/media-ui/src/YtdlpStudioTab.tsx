@@ -44,6 +44,7 @@ export const YtdlpStudioTab: React.FC<{
 
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<YTDLPProbe | null>(null);
+  const [thumbBroken, setThumbBroken] = useState(false);
   const [formatFilter, setFormatFilter] = useTraceState<"video" | "audio">(
     MediaTraceKeys.mediaYtdlpFormatFilter,
     normalizeFormatFilter,
@@ -54,8 +55,16 @@ export const YtdlpStudioTab: React.FC<{
   useEffect(() => {
     if (initialUrl && initialUrl !== url) {
       setUrl(initialUrl);
+      setSelectedFormatId("");
     }
   }, [initialUrl]);
+
+  const handleUrlChange = (nextUrl: string) => {
+    setUrl(nextUrl);
+    if (probe && nextUrl.trim() !== probe.url) {
+      setSelectedFormatId("");
+    }
+  };
 
   const handleProbe = async () => {
     if (!url.trim()) {
@@ -63,6 +72,7 @@ export const YtdlpStudioTab: React.FC<{
       return;
     }
     setProbing(true);
+    setThumbBroken(false);
     try {
       const res = (await env.backend.call("media.probeYTDLP", {
         url: url.trim(),
@@ -87,30 +97,43 @@ export const YtdlpStudioTab: React.FC<{
   }, [probe, formatFilter]);
 
   const handleDownload = async () => {
-    if (!url.trim()) {
+    const trimmed = url.trim();
+    if (!trimmed) {
       showMoteToast("请先输入视频页面链接");
       return;
     }
+    const matchesProbed = probe && probe.url === trimmed;
+    if (matchesProbed && probe.isPlaylist && probe.playlistEntries.length > 0 && selectedEntries.size === 0) {
+      showMoteToast("请至少勾选 1 个播放列表分集");
+      return;
+    }
+    const activeFormat = matchesProbed && selectedFormatId
+      ? probe.formats.find((f) => f.formatId === selectedFormatId)
+      : undefined;
+    const effectiveFormatId = activeFormat ? activeFormat.formatId : "";
+
     setSubmitting(true);
     try {
       const playlistItems =
-        probe?.isPlaylist && selectedEntries.size > 0
+        matchesProbed && probe.isPlaylist && selectedEntries.size > 0
           ? Array.from(selectedEntries)
               .sort((a, b) => a - b)
               .join(",")
           : "";
       await env.backend.call("media.downloadYTDLP", {
-        url: url.trim(),
+        url: trimmed,
         outputDir: outputDir.trim(),
-        mode: selectedFormatId ? "custom_format" : mode,
-        formatId: selectedFormatId,
+        mode: effectiveFormatId ? "custom_format" : mode,
+        formatId: effectiveFormatId,
+        formatHasVideo: activeFormat ? activeFormat.hasVideo : undefined,
+        formatHasAudio: activeFormat ? activeFormat.hasAudio : undefined,
         playlistItems,
         cookiesBrowser,
         proxyUrl: proxyUrl.trim(),
         subtitles,
         embedThumbnail: embedThumb,
       });
-      showMoteToast("已加入 yt-dlp 本地下载队列（自动配合 FFmpeg 合流）");
+      showMoteToast("已加入 yt-dlp 本地下载队列");
       nav.openJobDrawer();
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : String(err));
@@ -176,8 +199,12 @@ export const YtdlpStudioTab: React.FC<{
                   variant="secondary"
                   icon={<FolderOpen size={12} />}
                   onClick={async () => {
-                    const r = await env.backend.call("host.pickDirectory", { title: "选择下载保存目录" });
-                    if (r.path) setOutputDir(r.path);
+                    try {
+                      const r = await env.backend.call("host.pickDirectory", { title: "选择下载保存目录" });
+                      if (r.path) setOutputDir(r.path);
+                    } catch {
+                      showMoteToast("请直接输入保存目录路径");
+                    }
                   }}
                 />
               </div>
@@ -191,6 +218,20 @@ export const YtdlpStudioTab: React.FC<{
               <span>内嵌视频封面图</span>
               <MoteSwitch checked={embedThumb} onChange={setEmbedThumb} ariaLabel="内嵌封面" />
             </div>
+
+            {avail.ytdlpReady && !avail.ffmpegReady && (
+              <div className="flex flex-col gap-1.5 rounded-[9px] p-2.5 text-[11px]" style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}>
+                <span>未安装 FFmpeg：高码率音视频合流、MP3/FLAC 提取与内嵌封面功能受限。</span>
+                <button
+                  type="button"
+                  onClick={() => nav.navigate(MainRouteIds.engines, { highlightEngineId: "ffmpeg" })}
+                  className="self-start font-medium cursor-pointer"
+                  style={{ color: "var(--mote-accent)" }}
+                >
+                  前往引擎中心安装 FFmpeg
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="pt-2.5" style={{ borderTop: "1px solid var(--mote-border)" }}>
@@ -219,7 +260,13 @@ export const YtdlpStudioTab: React.FC<{
           <div className="min-w-[240px] flex-1">
             <MoteInput
               value={url}
-              onChange={(e) => setUrl(e.target.value)}
+              onChange={(e) => handleUrlChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !probing && avail.ytdlpReady) {
+                  e.preventDefault();
+                  void handleProbe();
+                }
+              }}
               placeholder="粘贴 YouTube / Bilibili / 播客 / 播放列表链接..."
               className="h-8 text-xs"
             />
@@ -233,10 +280,12 @@ export const YtdlpStudioTab: React.FC<{
           <>
             {/* 封面与视频元信息卡 */}
             <MoteCard className="flex flex-col gap-3 p-4 sm:flex-row">
-              {probe.thumbnail && (
+              {probe.thumbnail && !thumbBroken && (
                 <img
                   src={probe.thumbnail}
                   alt={probe.title}
+                  referrerPolicy="no-referrer"
+                  onError={() => setThumbBroken(true)}
                   className="h-[108px] w-[192px] shrink-0 rounded-[10px] object-cover"
                   style={{ backgroundColor: "var(--mote-surface-subtle)" }}
                 />

@@ -591,6 +591,17 @@ export interface AgyCLIInstallStatus {
   readonly errorDetail?: string;
 }
 
+export interface AIHubProgressTrack {
+  readonly key: "visible" | "hidden" | string;
+  readonly label: string;
+  readonly status: "pending" | "running" | "completed" | "skipped";
+  readonly completed: number;
+  readonly total: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly currentLabel?: string;
+}
+
 export interface AIHubProgressEvent {
   readonly taskId: string;
   readonly kind: "import_refresh" | "refresh_all" | "batch_checkin" | "switch_account" | "install_agy_cli";
@@ -599,8 +610,11 @@ export interface AIHubProgressEvent {
   readonly total: number;
   readonly succeeded: number;
   readonly failed: number;
+  readonly currentKey?: string;
   readonly currentLabel?: string;
   readonly message?: string;
+  readonly activeTrack?: "visible" | "hidden" | string;
+  readonly tracks?: readonly AIHubProgressTrack[];
 }
 
 export interface WorkBuddyCheckinAccountLog {

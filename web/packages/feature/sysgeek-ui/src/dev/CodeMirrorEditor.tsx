@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection, placeholder as cmPlaceholder } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { defaultHighlightStyle, syntaxHighlighting, bracketMatching, foldGutter } from "@codemirror/language";
+import { HighlightStyle, defaultHighlightStyle, syntaxHighlighting, bracketMatching, foldGutter } from "@codemirror/language";
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { json } from "@codemirror/lang-json";
 import { yaml } from "@codemirror/lang-yaml";
@@ -32,7 +32,33 @@ function langExtension(lang: CodeLang): Extension[] {
   }
 }
 
-const moteEditorTheme = EditorView.theme({
+const TOKEN_COLOR_MAP: Record<string, string> = {
+  "#404740": "var(--mote-text-tertiary)",
+  "#708": "var(--mote-purple)",
+  "#219": "var(--mote-accent)",
+  "#164": "var(--mote-success)",
+  "#a11": "var(--mote-danger)",
+  "#e40": "var(--mote-warning)",
+  "#00f": "var(--mote-accent)",
+  "#30a": "var(--mote-purple)",
+  "#085": "var(--mote-success)",
+  "#167": "var(--mote-success)",
+  "#256": "var(--mote-warning)",
+  "#00c": "var(--mote-accent)",
+  "#940": "var(--mote-text-tertiary)",
+  "#f00": "var(--mote-danger)",
+};
+
+export const moteHighlightStyle = HighlightStyle.define(
+  defaultHighlightStyle.specs.map((spec) => {
+    const mapped = typeof spec.color === "string" ? TOKEN_COLOR_MAP[spec.color] : undefined;
+    return mapped ? { ...spec, color: mapped } : spec;
+  }),
+);
+
+export const moteSyntaxHighlighting = syntaxHighlighting(moteHighlightStyle, { fallback: true });
+
+export const moteEditorTheme = EditorView.theme({
   "&": {
     height: "100%",
     fontSize: "12px",
@@ -52,8 +78,40 @@ const moteEditorTheme = EditorView.theme({
   ".cm-activeLine": {
     backgroundColor: "var(--mote-surface-subtle)",
   },
-  ".cm-cursor": {
+  ".cm-activeLineGutter": {
+    backgroundColor: "var(--mote-surface-hover)",
+    color: "var(--mote-text-primary)",
+  },
+  ".cm-cursor, .cm-dropCursor": {
     borderLeftColor: "var(--mote-accent)",
+  },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
+    backgroundColor: "var(--mote-accent-soft-strong)",
+  },
+  ".cm-panels": {
+    backgroundColor: "var(--mote-surface-subtle)",
+    color: "var(--mote-text-primary)",
+    borderColor: "var(--mote-border)",
+  },
+  ".cm-panels input, .cm-panels button": {
+    backgroundColor: "var(--mote-surface)",
+    color: "var(--mote-text-primary)",
+    borderColor: "var(--mote-border)",
+  },
+  ".cm-changedLine": {
+    backgroundColor: "var(--mote-accent-soft)",
+  },
+  ".cm-changedText": {
+    backgroundColor: "var(--mote-accent-soft-strong)",
+  },
+  ".cm-deletedChunk": {
+    backgroundColor: "var(--mote-danger-soft)",
+  },
+  ".cm-merge-b .cm-changedLine": {
+    backgroundColor: "var(--mote-success-soft)",
+  },
+  ".cm-merge-a .cm-changedLine": {
+    backgroundColor: "var(--mote-danger-soft)",
   },
 });
 
@@ -82,7 +140,7 @@ export const CodeMirrorEditor: React.FC<{
       bracketMatching(),
       highlightSelectionMatches(),
       history(),
-      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+      moteSyntaxHighlighting,
       keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
       moteEditorTheme,
       ...langExtension(language),

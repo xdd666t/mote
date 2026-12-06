@@ -34,11 +34,19 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
     normalizeCleanupMode,
   );
   const [rootDir, setRootDir] = useTraceString(SysGeekTraceKeys.sysgeekCleanupDir);
+  const [minBigFileMB, setMinBigFileMB] = useState("10");
   const [items, setItems] = useState<CleanupItem[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [scanMeta, setScanMeta] = useState<{ engine: string; reclaim: number; ms: number } | null>(null);
   const [confirmTrash, setConfirmTrash] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const handleModeChange = (nextMode: CleanupMode) => {
+    setMode(nextMode);
+    setItems([]);
+    setSelected(new Set());
+    setScanMeta(null);
+  };
 
   const handleScan = async () => {
     if (!rootDir.trim()) {
@@ -47,9 +55,15 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
     }
     setBusy(true);
     try {
+      const parsedMB = Number.parseFloat(minBigFileMB);
+      const minSizeBytes =
+        mode === "big_files" && Number.isFinite(parsedMB) && parsedMB > 0
+          ? Math.round(parsedMB * 1024 * 1024)
+          : undefined;
       const res = (await env.backend.call("sys.scanDiskCleanup", {
         rootDir: rootDir.trim(),
         mode,
+        minSizeBytes,
       })) as { items?: CleanupItem[]; engineUsed?: string; reclaimableBytes?: number; elapsedMs?: number };
       setItems(res.items ?? []);
       setSelected(new Set());
@@ -79,14 +93,37 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
     showMoteToast(`已智能勾选每组中除首份外的 ${next.size} 份冗余副本`);
   };
 
+  const computeReclaimable = (list: CleanupItem[], currentMode: CleanupMode): number => {
+    if (currentMode === "duplicates" || currentMode === "similar_images") {
+      const seen = new Set<string>();
+      let sum = 0;
+      for (const it of list) {
+        if (it.groupId) {
+          if (!seen.has(it.groupId)) {
+            seen.add(it.groupId);
+            continue;
+          }
+        }
+        sum += it.sizeBytes;
+      }
+      return sum;
+    }
+    return list.reduce((acc, it) => acc + it.sizeBytes, 0);
+  };
+
   const executeMoveToTrash = async () => {
     const paths = Array.from(selected);
+    const trashedSet = new Set(paths);
     setConfirmTrash(false);
     if (paths.length === 0) return;
     setBusy(true);
     try {
       const res = await env.backend.call("sys.trashCleanupFiles", { paths });
-      setItems((prev) => prev.filter((it) => !selected.has(it.path)));
+      setItems((prev) => {
+        const remaining = prev.filter((it) => !trashedSet.has(it.path));
+        setScanMeta((meta) => (meta ? { ...meta, reclaim: computeReclaimable(remaining, mode) } : meta));
+        return remaining;
+      });
       setSelected(new Set());
       showMoteToast(`已将 ${res.trashed} 项安全移入 Windows 回收站（随时可还原）`);
     } catch (err) {
@@ -116,7 +153,7 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
       <MoteSegmentedTabs
         variant="subtle"
         value={mode}
-        onChange={setMode}
+        onChange={handleModeChange}
         items={[
           { id: "duplicates", label: "重复文件 (SHA-256)" },
           { id: "big_files", label: "超大文件 Top 150" },
@@ -130,19 +167,45 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
           size="sm"
           variant="secondary"
           onClick={async () => {
-            const r = await env.backend.call("host.pickDirectory", { title: "选择待扫描清理的文件夹" });
-            if (r.path) setRootDir(r.path);
+            try {
+              const r = await env.backend.call("host.pickDirectory", { title: "选择待扫描清理的文件夹" });
+              if (r.path) setRootDir(r.path);
+            } catch (err) {
+              showMoteToast(err instanceof Error ? err.message : "打开目录选择器失败");
+            }
           }}
         >
           选择扫描目录
         </MoteButton>
         <MoteInput value={rootDir} onChange={(e) => setRootDir(e.target.value)} placeholder="本地文件夹绝对路径..." className="min-w-[200px] flex-1 text-xs" />
+        {mode === "big_files" && (
+          <div className="flex items-center gap-1 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
+            <span>最小</span>
+            <MoteInput
+              type="number"
+              min={1}
+              value={minBigFileMB}
+              onChange={(e) => setMinBigFileMB(e.target.value)}
+              className="w-16 text-xs font-mono"
+            />
+            <span>MB</span>
+          </div>
+        )}
         <MoteButton size="sm" variant="primary" disabled={busy} onClick={() => void handleScan()}>
           {busy ? "扫描中..." : "开始扫描"}
         </MoteButton>
-        {mode === "duplicates" && items.length > 0 && (
+        {(mode === "duplicates" || mode === "similar_images") && items.length > 0 && (
           <MoteButton size="sm" variant="soft" onClick={selectDuplicateExtras}>
             智能勾选冗余副本
+          </MoteButton>
+        )}
+        {items.length > 0 && (
+          <MoteButton
+            size="sm"
+            variant="ghost"
+            onClick={() => setSelected(selected.size === items.length ? new Set() : new Set(items.map((it) => it.path)))}
+          >
+            {selected.size === items.length ? "取消全选" : "全选"}
           </MoteButton>
         )}
         {selected.size > 0 && (
@@ -193,7 +256,7 @@ export const DiskCleanupStudio: React.FC<{ readonly czkawkaReady: boolean }> = (
                       icon={<FolderOpen size={12} />}
                       onClick={(e) => {
                         e.preventDefault();
-                        void env.backend.call("host.showInFolder", { path: it.path });
+                        void env.backend.call("host.showInFolder", { path: it.path }).catch(() => {});
                       }}
                     >
                       定位

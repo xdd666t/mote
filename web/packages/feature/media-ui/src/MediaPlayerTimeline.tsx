@@ -35,15 +35,21 @@ export const MediaPlayerTimeline: React.FC<MediaPlayerTimelineProps> = ({
   const [loopClip, setLoopClip] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
   const [mediaDur, setMediaDur] = useState(0);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [draggingHandle, setDraggingHandle] = useState<"start" | "end" | "playhead" | null>(null);
 
   const effectiveDur = Math.max(durationSec || 0, mediaDur || 0, 0.1);
   const safeStart = Math.max(0, Math.min(startSec, effectiveDur));
   const safeEnd = Math.max(safeStart, Math.min(endSec > 0 ? endSec : effectiveDur, effectiveDur));
 
+  const dragCtxRef = useRef({ effectiveDur, safeStart, safeEnd, onChangeRange });
+  dragCtxRef.current = { effectiveDur, safeStart, safeEnd, onChangeRange };
+
   useEffect(() => {
     setCurrentTime(0);
     setPlaying(false);
+    setMediaDur(0);
+    setPlaybackError(null);
   }, [streamUrl]);
 
   useEffect(() => {
@@ -79,28 +85,38 @@ export const MediaPlayerTimeline: React.FC<MediaPlayerTimelineProps> = ({
     const onMove = (e: PointerEvent) => {
       const rect = trackRef.current?.getBoundingClientRect();
       if (!rect || rect.width <= 0) return;
+      const { effectiveDur: dur, safeStart: curStart, safeEnd: curEnd, onChangeRange: emit } = dragCtxRef.current;
       const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-      const sec = Math.round(ratio * effectiveDur * 10) / 10;
+      const sec = Math.round(ratio * dur * 10) / 10;
+      const clampSeek = (t: number) => {
+        const clamped = Math.max(0, Math.min(t, dur));
+        if (mediaRef.current) {
+          mediaRef.current.currentTime = clamped;
+        }
+        setCurrentTime(clamped);
+      };
       if (draggingHandle === "start") {
-        const nextStart = Math.min(sec, Math.max(0, safeEnd - 0.2));
-        onChangeRange(nextStart, safeEnd);
-        seekTo(nextStart);
+        const nextStart = Math.min(sec, Math.max(0, curEnd - 0.2));
+        emit(nextStart, curEnd);
+        clampSeek(nextStart);
       } else if (draggingHandle === "end") {
-        const nextEnd = Math.max(sec, Math.min(effectiveDur, safeStart + 0.2));
-        onChangeRange(safeStart, nextEnd);
-        seekTo(nextEnd);
+        const nextEnd = Math.max(sec, Math.min(dur, curStart + 0.2));
+        emit(curStart, nextEnd);
+        clampSeek(nextEnd);
       } else {
-        seekTo(sec);
+        clampSeek(sec);
       }
     };
     const onUp = () => setDraggingHandle(null);
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
     };
-  }, [draggingHandle, effectiveDur, safeStart, safeEnd, onChangeRange]);
+  }, [draggingHandle]);
 
   const startPct = (safeStart / effectiveDur) * 100;
   const endPct = (safeEnd / effectiveDur) * 100;
@@ -141,20 +157,39 @@ export const MediaPlayerTimeline: React.FC<MediaPlayerTimelineProps> = ({
           className={isAudioOnly ? "h-0 w-0 opacity-0" : "max-h-full max-w-full object-contain"}
           onClick={togglePlay}
           onLoadedMetadata={(e) => {
+            setPlaybackError(null);
             const d = e.currentTarget.duration;
             if (Number.isFinite(d) && d > 0) setMediaDur(d);
+          }}
+          onError={() => {
+            setPlaying(false);
+            setPlaybackError("当前媒体格式不支持浏览器直接解码预览，仍可正常通过时间轴与 FFmpeg 执行剪辑或转码。");
+          }}
+          onEnded={(e) => {
+            if (loopClip && safeEnd > safeStart) {
+              e.currentTarget.currentTime = safeStart;
+              void e.currentTarget.play().catch(() => setPlaying(false));
+            } else {
+              setPlaying(false);
+            }
           }}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onTimeUpdate={(e) => {
             const t = e.currentTarget.currentTime;
             setCurrentTime(t);
-            if (loopClip && playing && safeEnd > safeStart && t >= safeEnd) {
+            if (loopClip && !e.currentTarget.paused && safeEnd > safeStart && t >= safeEnd) {
               e.currentTarget.currentTime = safeStart;
             }
           }}
         />
-        {isAudioOnly && (
+        {playbackError && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-[#0b0f17]/90 px-6 text-center">
+            <span className="font-mono text-xs font-semibold text-slate-200">{fileName}</span>
+            <span className="max-w-[380px] text-[11px] leading-5 text-slate-400">{playbackError}</span>
+          </div>
+        )}
+        {isAudioOnly && !playbackError && (
           <div className="flex flex-col items-center gap-1.5 text-center">
             <span className="font-mono text-xs font-semibold text-slate-200">{fileName}</span>
             <span className="font-mono text-[11px] text-slate-400">
@@ -294,7 +329,7 @@ export const MediaPlayerTimeline: React.FC<MediaPlayerTimelineProps> = ({
             setDraggingHandle("start");
           }}
           className="absolute inset-y-0 z-10 flex w-3.5 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-l-[5px]"
-          style={{ left: `${startPct}%`, backgroundColor: "var(--mote-accent)" }}
+          style={{ left: `clamp(7px, ${startPct}%, calc(100% - 7px))`, backgroundColor: "var(--mote-accent)" }}
         >
           <span className="h-5 w-[2px] rounded-full bg-white/90" />
         </div>
@@ -309,7 +344,7 @@ export const MediaPlayerTimeline: React.FC<MediaPlayerTimelineProps> = ({
             setDraggingHandle("end");
           }}
           className="absolute inset-y-0 z-10 flex w-3.5 -translate-x-1/2 cursor-ew-resize items-center justify-center rounded-r-[5px]"
-          style={{ left: `${endPct}%`, backgroundColor: "var(--mote-accent)" }}
+          style={{ left: `clamp(7px, ${endPct}%, calc(100% - 7px))`, backgroundColor: "var(--mote-accent)" }}
         >
           <span className="h-5 w-[2px] rounded-full bg-white/90" />
         </div>

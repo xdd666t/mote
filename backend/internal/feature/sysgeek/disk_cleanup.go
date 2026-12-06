@@ -51,8 +51,12 @@ func (r *Runtime) ScanDiskCleanup(ctx context.Context, req CleanupScanRequest) (
 	}
 
 	if bin, ok := r.lookupBinary("czkawka-cli"); ok {
-		if res, cErr := runCzkawkaScan(ctx, bin, root, mode, req.MinSizeBytes, t0); cErr == nil {
+		res, cErr := runCzkawkaScan(ctx, bin, root, mode, req.MinSizeBytes, t0)
+		if cErr == nil {
 			return res, nil
+		}
+		if mode == "similar_images" {
+			return CleanupScanResult{}, fmt.Errorf("czkawka-cli 相似图扫描失败: %w", cErr)
 		}
 	}
 
@@ -108,6 +112,9 @@ func runCzkawkaScan(ctx context.Context, bin, root, mode string, minSize int64, 
 	if subCmd == "dup" && minSize > 0 {
 		args = append(args, "-m", fmt.Sprintf("%d", minSize))
 	}
+	if subCmd == "big" {
+		args = append(args, "-n", "150")
+	}
 	c, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	_, _ = process.RunOneShot(c, process.StartOptions{
@@ -116,14 +123,36 @@ func runCzkawkaScan(ctx context.Context, bin, root, mode string, minSize int64, 
 		Args:       args,
 	})
 	raw, readErr := os.ReadFile(jsonPath)
-	if readErr != nil || len(raw) == 0 {
-		return CleanupScanResult{}, fmt.Errorf("czkawka 未输出 JSON")
+	if readErr != nil || len(strings.TrimSpace(string(raw))) == 0 {
+		return CleanupScanResult{}, fmt.Errorf("czkawka 未输出有效 JSON 结果")
 	}
 
 	items := parseCzkawkaGenericJSON(raw, mode)
+	if mode == "big_files" && minSize > 0 {
+		filtered := items[:0]
+		for _, it := range items {
+			if it.SizeBytes >= minSize {
+				filtered = append(filtered, it)
+			}
+		}
+		items = filtered
+	}
 	var reclaim int64
-	for _, it := range items {
-		reclaim += it.SizeBytes
+	if mode == "duplicates" || mode == "similar_images" {
+		seenGroup := make(map[string]bool)
+		for _, it := range items {
+			if it.GroupID != "" {
+				if !seenGroup[it.GroupID] {
+					seenGroup[it.GroupID] = true
+					continue
+				}
+			}
+			reclaim += it.SizeBytes
+		}
+	} else {
+		for _, it := range items {
+			reclaim += it.SizeBytes
+		}
 	}
 	return CleanupScanResult{
 		RootDir:          root,
@@ -174,7 +203,10 @@ func scanBigFilesBuiltin(ctx context.Context, root string, minSize int64, t0 tim
 	}
 	items := make([]CleanupFileItem, 0, 64)
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, wErr error) error {
-		if wErr != nil || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if wErr != nil {
 			return nil
 		}
 		if d.IsDir() {
@@ -210,7 +242,10 @@ func scanBigFilesBuiltin(ctx context.Context, root string, minSize int64, t0 tim
 func scanEmptyDirsBuiltin(ctx context.Context, root string, t0 time.Time) CleanupScanResult {
 	items := make([]CleanupFileItem, 0, 32)
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, wErr error) error {
-		if wErr != nil || ctx.Err() != nil || !d.IsDir() || p == root {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if wErr != nil || !d.IsDir() || p == root {
 			return nil
 		}
 		if d.Name() == ".git" || d.Name() == "node_modules" || d.Name() == "$RECYCLE.BIN" {
@@ -233,11 +268,28 @@ func scanEmptyDirsBuiltin(ctx context.Context, root string, t0 time.Time) Cleanu
 
 // TrashCleanupFiles 将选中冗余文件安全送入操作系统回收站（绝不执行不可逆永久删除）。
 func (r *Runtime) TrashCleanupFiles(paths []string) (int, error) {
-	if len(paths) == 0 {
+	safe := make([]string, 0, len(paths))
+	for _, raw := range paths {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		clean := filepath.Clean(trimmed)
+		abs, err := filepath.Abs(clean)
+		if err != nil {
+			return 0, fmt.Errorf("无效路径 %s: %w", raw, err)
+		}
+		// 严禁将磁盘根目录或当前盘符直接送入回收站
+		if abs == filepath.Dir(abs) {
+			return 0, fmt.Errorf("安全拦截：禁止将根目录 %s 移入回收站", abs)
+		}
+		safe = append(safe, abs)
+	}
+	if len(safe) == 0 {
 		return 0, fmt.Errorf("请先勾选需要送入回收站的文件或目录")
 	}
-	if err := platform.MoveToTrash(paths); err != nil {
+	if err := platform.MoveToTrash(safe); err != nil {
 		return 0, err
 	}
-	return len(paths), nil
+	return len(safe), nil
 }

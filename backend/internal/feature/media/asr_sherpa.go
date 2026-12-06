@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -58,10 +59,9 @@ func (r *Runtime) SubmitOfflineTranscribe(req TranscribeRequest) (jobs.JobRecord
 			modelDir = filepath.Join(filepath.Dir(shBin), "models")
 		}
 	}
-	modelFile := filepath.Join(modelDir, "model.int8.onnx")
-	tokensFile := filepath.Join(modelDir, "tokens.txt")
-	if _, err := os.Stat(modelFile); err != nil {
-		return jobs.JobRecord{}, fmt.Errorf("尚未下载 SenseVoice 离线语音模型（请点击上方「一键下载模型」或前往引擎中心模型库下载）")
+	modelFile, tokensFile, err := resolveSenseVoiceModelFiles(modelDir)
+	if err != nil {
+		return jobs.JobRecord{}, err
 	}
 
 	chunkSec := req.ChunkSec
@@ -75,7 +75,7 @@ func (r *Runtime) SubmitOfflineTranscribe(req TranscribeRequest) (jobs.JobRecord
 
 	return r.jobManager.Submit("media.transcribe", "离线转写 · "+filepath.Base(inPath), func(ctx context.Context, report jobs.Reporter) (string, error) {
 		ffBin, ffOK := r.lookup("ffmpeg")
-		workDir, err := os.MkdirTemp(r.tempDir, "mote-asr-*")
+		workDir, err := os.MkdirTemp(r.ensureTempDir(), "mote-asr-*")
 		if err != nil {
 			return "", err
 		}
@@ -86,10 +86,9 @@ func (r *Runtime) SubmitOfflineTranscribe(req TranscribeRequest) (jobs.JobRecord
 		var chunkEnds []float64
 
 		if ffOK {
-			probe, _ := r.ProbeMedia(ctx, inPath)
 			report(10, "提取 16kHz 单声道并自动分段", filepath.Base(inPath))
 			segPattern := filepath.Join(workDir, "seg_%04d.wav")
-			_, segErr := process.RunOneShot(ctx, process.StartOptions{
+			out, segErr := process.RunOneShot(ctx, process.StartOptions{
 				Name:       "ffmpeg-asr-seg",
 				Executable: ffBin,
 				Args: []string{
@@ -100,25 +99,28 @@ func (r *Runtime) SubmitOfflineTranscribe(req TranscribeRequest) (jobs.JobRecord
 				},
 			})
 			if segErr != nil {
-				return "", fmt.Errorf("提取分段 16kHz 音轨失败: %w", segErr)
+				return "", fmt.Errorf("提取分段 16kHz 音轨失败: %w (%s)", segErr, tailLine(out))
 			}
 			chunkFiles, _ = filepath.Glob(filepath.Join(workDir, "seg_*.wav"))
-			for i := range chunkFiles {
-				s := float64(i * chunkSec)
-				e := s + float64(chunkSec)
-				if probe.DurationSec > 0 && e > probe.DurationSec {
-					e = probe.DurationSec
-				}
-				chunkStarts = append(chunkStarts, s)
-				chunkEnds = append(chunkEnds, e)
+			sort.Strings(chunkFiles)
+			if len(chunkFiles) == 0 {
+				return "", fmt.Errorf("未能在源文件中提取到有效音频轨，请确认文件包含声音")
+			}
+			cursor := 0.0
+			for _, wavPath := range chunkFiles {
+				dur := pcm16kMonoWavDurationSec(wavPath, float64(chunkSec))
+				chunkStarts = append(chunkStarts, math.Round(cursor*1000)/1000)
+				cursor += dur
+				chunkEnds = append(chunkEnds, math.Round(cursor*1000)/1000)
 			}
 		} else {
 			if strings.ToLower(filepath.Ext(inPath)) != ".wav" {
 				return "", fmt.Errorf("转写非 WAV 音视频需要先安装 FFmpeg 提取 16kHz 音轨")
 			}
 			chunkFiles = []string{inPath}
+			dur := pcm16kMonoWavDurationSec(inPath, float64(chunkSec))
 			chunkStarts = []float64{0}
-			chunkEnds = []float64{float64(chunkSec)}
+			chunkEnds = []float64{dur}
 		}
 
 		segments := make([]TranscriptSegment, 0, len(chunkFiles))
@@ -134,13 +136,11 @@ func (r *Runtime) SubmitOfflineTranscribe(req TranscribeRequest) (jobs.JobRecord
 				"--tokens=" + tokensFile,
 				"--sense-voice-language=" + lang,
 				"--num-threads=4",
+				fmt.Sprintf("--sense-voice-use-itn=%t", req.UseITN),
+				wav,
 			}
-			if req.UseITN {
-				args = append(args, "--sense-voice-use-itn=true")
-			}
-			args = append(args, wav)
 
-			out, runErr := process.RunOneShot(ctx, process.StartOptions{
+			out, runErr := runCommandCollectLines(ctx, process.StartOptions{
 				Name:       "sherpa-onnx",
 				Executable: shBin,
 				Args:       args,
@@ -231,27 +231,79 @@ func ExportTranscript(outputPath, format string, segments []TranscriptSegment) (
 	return clean, nil
 }
 
+func resolveSenseVoiceModelFiles(modelDir string) (string, string, error) {
+	modelFile := filepath.Join(modelDir, "model.int8.onnx")
+	if info, err := os.Stat(modelFile); err != nil || info.IsDir() {
+		alt := filepath.Join(modelDir, "model.onnx")
+		if altInfo, altErr := os.Stat(alt); altErr == nil && !altInfo.IsDir() {
+			modelFile = alt
+		} else {
+			return "", "", fmt.Errorf("尚未下载 SenseVoice 离线语音模型（请点击上方「一键下载模型」或前往引擎中心模型库下载）")
+		}
+	}
+	tokensFile := filepath.Join(modelDir, "tokens.txt")
+	if info, err := os.Stat(tokensFile); err != nil || info.IsDir() {
+		return "", "", fmt.Errorf("SenseVoice 模型目录缺少词表文件 tokens.txt (%s)", modelDir)
+	}
+	return modelFile, tokensFile, nil
+}
+
+func pcm16kMonoWavDurationSec(wavPath string, fallbackSec float64) float64 {
+	info, err := os.Stat(wavPath)
+	if err != nil || info.Size() <= 44 {
+		return math.Max(0.2, fallbackSec)
+	}
+	// 16kHz * 16-bit(2B) * 1ch = 32000 bytes/sec
+	dur := float64(info.Size()-44) / 32000.0
+	if dur < 0.1 {
+		return 0.1
+	}
+	return math.Round(dur*1000) / 1000
+}
+
 func extractSherpaRecognizedText(raw string) string {
-	// Sherpa-ONNX 输出常在日志后带 JSON {"text": "..."} 或最后一行识别文本
+	// Sherpa-ONNX 输出标准 JSON 行 {"text": "...", ...}；若命中含 text 键的 JSON，以它为最终结果（空串即静音段，绝不跌落到日志行）。
 	for _, line := range strings.Split(raw, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "{") && strings.Contains(trimmed, `"text"`) {
-			var obj struct {
-				Text string `json:"text"`
-			}
-			if json.Unmarshal([]byte(trimmed), &obj) == nil && strings.TrimSpace(obj.Text) != "" {
-				return strings.TrimSpace(obj.Text)
+			var obj map[string]any
+			if json.Unmarshal([]byte(trimmed), &obj) == nil {
+				if val, exists := obj["text"]; exists {
+					if str, ok := val.(string); ok {
+						return strings.TrimSpace(str)
+					}
+				}
 			}
 		}
 	}
 	lines := strings.Split(strings.TrimSpace(raw), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		t := strings.TrimSpace(lines[i])
-		if t != "" && !strings.HasPrefix(t, "----") && !strings.HasPrefix(t, "Elapsed") && !strings.Contains(t, ".wav") {
-			return t
+		if t == "" || isSherpaDiagnosticLine(t) {
+			continue
 		}
+		return t
 	}
 	return ""
+}
+
+func isSherpaDiagnosticLine(line string) bool {
+	lower := strings.ToLower(line)
+	for _, prefix := range []string{
+		"----", "elapsed", "rtf", "real time factor", "wave duration",
+		"num threads", "number of threads", "decoding", "started", "done!",
+		"sherpa-onnx", "[info]", "[warn]", "[error]", "offline",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	for _, sub := range []string{".wav", ".onnx", "tokens.txt", "offline-recognizer"} {
+		if strings.Contains(lower, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 func FormatSRT(segments []TranscriptSegment) string {
@@ -271,18 +323,31 @@ func FormatVTT(segments []TranscriptSegment) string {
 	return b.String()
 }
 
-var srtTimeRe = regexp.MustCompile(`(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})`)
+var (
+	srtTimeRe = regexp.MustCompile(`(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})`)
+	vttTimeRe = regexp.MustCompile(`(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2})[,.](\d{3})`)
+)
 
 func ParseSRT(raw string) []TranscriptSegment {
-	blocks := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n\n")
+	clean := strings.TrimPrefix(raw, "\uFEFF")
+	clean = strings.ReplaceAll(clean, "\r\n", "\n")
+	blocks := regexp.MustCompile(`\n{2,}`).Split(strings.TrimSpace(clean), -1)
 	segs := make([]TranscriptSegment, 0, len(blocks))
 	for _, blk := range blocks {
 		lines := strings.Split(strings.TrimSpace(blk), "\n")
 		for idx, l := range lines {
-			m := srtTimeRe.FindStringSubmatch(l)
-			if len(m) == 9 {
-				start := hmsToSec(m[1], m[2], m[3], m[4])
-				end := hmsToSec(m[5], m[6], m[7], m[8])
+			var start, end float64
+			matched := false
+			if m := srtTimeRe.FindStringSubmatch(l); len(m) == 9 {
+				start = hmsToSec(m[1], m[2], m[3], m[4])
+				end = hmsToSec(m[5], m[6], m[7], m[8])
+				matched = true
+			} else if m := vttTimeRe.FindStringSubmatch(l); len(m) == 7 {
+				start = hmsToSec("0", m[1], m[2], m[3])
+				end = hmsToSec("0", m[4], m[5], m[6])
+				matched = true
+			}
+			if matched {
 				text := strings.TrimSpace(strings.Join(lines[idx+1:], "\n"))
 				if text != "" {
 					segs = append(segs, TranscriptSegment{Index: len(segs) + 1, StartSec: start, EndSec: end, Text: text})

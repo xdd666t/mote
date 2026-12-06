@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"mote/backend/internal/core/jobs"
@@ -63,6 +64,8 @@ type YTDLPDownloadRequest struct {
 	OutputDir      string `json:"outputDir"`
 	Mode           string `json:"mode"`     // "best_video" | "1080p" | "720p" | "audio_mp3" | "audio_flac" | "custom_format"
 	FormatID       string `json:"formatId"` // 当指定具体清晰度流时自动与最佳音频合流
+	FormatHasVideo *bool  `json:"formatHasVideo,omitempty"`
+	FormatHasAudio *bool  `json:"formatHasAudio,omitempty"`
 	PlaylistItems  string `json:"playlistItems"`
 	CookiesBrowser string `json:"cookiesBrowser"`
 	ProxyURL       string `json:"proxyUrl"`
@@ -81,16 +84,24 @@ func (r *Runtime) ProbeYTDLP(ctx context.Context, req YTDLPProbeRequest) (YTDLPP
 		return YTDLPProbeResult{}, fmt.Errorf("请输入合法的 http/https 视频链接")
 	}
 
-	args := []string{"--dump-single-json", "--flat-playlist", "--no-warnings"}
+	// 将 info.json 写入临时目录再读取，彻底规避子进程 16KB 环形缓冲与 256KB 单行扫描截断问题。
+	probeDir, mkErr := os.MkdirTemp(r.ensureTempDir(), "mote-ytprobe-*")
+	if mkErr != nil {
+		return YTDLPProbeResult{}, fmt.Errorf("创建 yt-dlp 探测临时目录失败: %w", mkErr)
+	}
+	defer func() { _ = os.RemoveAll(probeDir) }()
+
+	outTemplate := filepath.Join(probeDir, "probe")
+	args := []string{"--skip-download", "--write-info-json", "--flat-playlist", "--no-warnings", "-o", outTemplate}
 	if b := normalizeCookiesBrowser(req.CookiesBrowser); b != "" {
 		args = append(args, "--cookies-from-browser", b)
 	}
 	if p := strings.TrimSpace(req.ProxyURL); p != "" {
 		args = append(args, "--proxy", p)
 	}
-	args = append(args, trimmed)
+	args = append(args, "--", trimmed)
 
-	c, cancel := context.WithTimeout(ctx, 30*time.Second)
+	c, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	out, err := process.RunOneShot(c, process.StartOptions{
 		Name:       "yt-dlp-probe",
@@ -101,6 +112,29 @@ func (r *Runtime) ProbeYTDLP(ctx context.Context, req YTDLPProbeRequest) (YTDLPP
 		return YTDLPProbeResult{}, fmt.Errorf("解析视频链接失败: %w (%s)", err, tailLine(out))
 	}
 
+	rawJSON, readErr := readProbeInfoJSON(probeDir)
+	if readErr != nil {
+		return YTDLPProbeResult{}, fmt.Errorf("读取 yt-dlp 解析结果失败: %w", readErr)
+	}
+	return parseYTDLPProbeJSON(trimmed, rawJSON)
+}
+
+func readProbeInfoJSON(probeDir string) ([]byte, error) {
+	primary := filepath.Join(probeDir, "probe.info.json")
+	if raw, err := os.ReadFile(primary); err == nil && len(raw) > 0 {
+		return raw, nil
+	}
+	matches, _ := filepath.Glob(filepath.Join(probeDir, "*.info.json"))
+	sort.Strings(matches)
+	for _, fp := range matches {
+		if raw, err := os.ReadFile(fp); err == nil && len(raw) > 0 {
+			return raw, nil
+		}
+	}
+	return nil, fmt.Errorf("未生成有效的视频元数据文件")
+}
+
+func parseYTDLPProbeJSON(trimmed string, rawJSON []byte) (YTDLPProbeResult, error) {
 	var payload struct {
 		Type       string  `json:"_type"`
 		Title      string  `json:"title"`
@@ -130,7 +164,7 @@ func (r *Runtime) ProbeYTDLP(ctx context.Context, req YTDLPProbeRequest) (YTDLPP
 			URL      string  `json:"url"`
 		} `json:"entries"`
 	}
-	if unmarshalErr := json.Unmarshal([]byte(out), &payload); unmarshalErr != nil {
+	if unmarshalErr := json.Unmarshal(rawJSON, &payload); unmarshalErr != nil {
 		return YTDLPProbeResult{}, fmt.Errorf("解析 yt-dlp JSON 响应失败: %w", unmarshalErr)
 	}
 
@@ -210,7 +244,7 @@ func (r *Runtime) ProbeYTDLP(ctx context.Context, req YTDLPProbeRequest) (YTDLPP
 	}, nil
 }
 
-var ytdlpPctRe = regexp.MustCompile(`(\d{1,3}(?:\.\d+)?)%`)
+var ytdlpPctRe = regexp.MustCompile(`^\[download\]\s+(\d{1,3}(?:\.\d+)?)%`)
 
 // SubmitYTDLPDownload 提交后台视频/音频/播放列表/字幕下载，支持浏览器 Cookie 与代理，自动配合 FFmpeg 合流。
 func (r *Runtime) SubmitYTDLPDownload(req YTDLPDownloadRequest) (jobs.JobRecord, error) {
@@ -222,62 +256,33 @@ func (r *Runtime) SubmitYTDLPDownload(req YTDLPDownloadRequest) (jobs.JobRecord,
 	if !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "https://") {
 		return jobs.JobRecord{}, fmt.Errorf("请输入合法的 http/https 链接")
 	}
+	ffBin, ffOK := r.lookup("ffmpeg")
+	if !ffOK && (req.Mode == "audio_mp3" || req.Mode == "audio_flac") {
+		return jobs.JobRecord{}, fmt.Errorf("提取 MP3 / FLAC 音频需要同时安装 FFmpeg 引擎，请前往引擎中心拉取")
+	}
 	outDir := strings.TrimSpace(req.OutputDir)
 	if outDir == "" {
 		home, _ := os.UserHomeDir()
 		outDir = filepath.Join(home, "Downloads")
 	}
-	_ = os.MkdirAll(outDir, 0o755)
+	if mkErr := os.MkdirAll(outDir, 0o755); mkErr != nil {
+		return jobs.JobRecord{}, fmt.Errorf("无法创建下载目录 %s: %w", outDir, mkErr)
+	}
 
 	return r.jobManager.Submit("media.ytdlp", "yt-dlp 下载 · "+trimmed, func(ctx context.Context, report jobs.Reporter) (string, error) {
-		args := []string{"--newline", "-P", outDir}
-		if strings.TrimSpace(req.PlaylistItems) != "" {
-			args = append(args, "--playlist-items", strings.TrimSpace(req.PlaylistItems))
-		} else {
-			args = append(args, "--no-playlist")
-		}
-		if ffBin, ffOK := r.lookup("ffmpeg"); ffOK {
-			args = append(args, "--ffmpeg-location", filepath.Dir(ffBin))
-		}
-		if b := normalizeCookiesBrowser(req.CookiesBrowser); b != "" {
-			args = append(args, "--cookies-from-browser", b)
-		}
-		if p := strings.TrimSpace(req.ProxyURL); p != "" {
-			args = append(args, "--proxy", p)
-		}
-
-		if fid := strings.TrimSpace(req.FormatID); fid != "" && req.Mode == "custom_format" {
-			args = append(args, "-f", fid+"+bestaudio/"+fid, "--merge-output-format", "mp4")
-		} else {
-			switch req.Mode {
-			case "audio_mp3":
-				args = append(args, "-x", "--audio-format", "mp3", "--audio-quality", "0")
-			case "audio_flac":
-				args = append(args, "-x", "--audio-format", "flac")
-			case "720p":
-				args = append(args, "-f", "bestvideo[height<=720]+bestaudio/best[height<=720]", "--merge-output-format", "mp4")
-			case "1080p":
-				args = append(args, "-f", "bestvideo[height<=1080]+bestaudio/best[height<=1080]", "--merge-output-format", "mp4")
-			default:
-				args = append(args, "-f", "bestvideo+bestaudio/best", "--merge-output-format", "mp4")
-			}
-		}
-		if req.Subtitles {
-			args = append(args, "--write-subs", "--sub-langs", "zh.*,en.*")
-		}
-		if req.EmbedThumbnail {
-			args = append(args, "--embed-thumbnail")
-		}
-		args = append(args, trimmed)
-
+		args := buildYTDLPDownloadArgs(req, trimmed, outDir, ffBin, ffOK)
+		var lineMu sync.Mutex
 		out, err := process.RunOneShot(ctx, process.StartOptions{
 			Name:       "yt-dlp",
 			Executable: ytBin,
 			Args:       args,
 			OnLine: func(line string) {
-				if m := ytdlpPctRe.FindStringSubmatch(line); len(m) > 1 {
+				trimmedLine := strings.TrimSpace(line)
+				if m := ytdlpPctRe.FindStringSubmatch(trimmedLine); len(m) > 1 {
 					if pct, pErr := strconv.ParseFloat(m[1], 64); pErr == nil {
-						report(min(98, int(pct)), "流媒体下载中", strings.TrimSpace(line))
+						lineMu.Lock()
+						report(min(98, int(pct)), "流媒体下载中", trimmedLine)
+						lineMu.Unlock()
 					}
 				}
 			},
@@ -287,6 +292,70 @@ func (r *Runtime) SubmitYTDLPDownload(req YTDLPDownloadRequest) (jobs.JobRecord,
 		}
 		return outDir, nil
 	}), nil
+}
+
+func buildYTDLPDownloadArgs(req YTDLPDownloadRequest, trimmedURL, outDir, ffBin string, ffOK bool) []string {
+	args := []string{"--newline", "-P", outDir}
+	if strings.TrimSpace(req.PlaylistItems) != "" {
+		args = append(args, "--playlist-items", strings.TrimSpace(req.PlaylistItems))
+	} else {
+		args = append(args, "--no-playlist")
+	}
+	if ffOK && strings.TrimSpace(ffBin) != "" {
+		args = append(args, "--ffmpeg-location", filepath.Dir(ffBin))
+	}
+	if b := normalizeCookiesBrowser(req.CookiesBrowser); b != "" {
+		args = append(args, "--cookies-from-browser", b)
+	}
+	if p := strings.TrimSpace(req.ProxyURL); p != "" {
+		args = append(args, "--proxy", p)
+	}
+
+	if fid := strings.TrimSpace(req.FormatID); fid != "" && req.Mode == "custom_format" {
+		needMergeAudio := true
+		if req.FormatHasVideo != nil && !*req.FormatHasVideo {
+			needMergeAudio = false
+		} else if req.FormatHasAudio != nil && *req.FormatHasAudio {
+			needMergeAudio = false
+		}
+		if needMergeAudio && ffOK {
+			args = append(args, "-f", fid+"+bestaudio/"+fid, "--merge-output-format", "mp4")
+		} else {
+			args = append(args, "-f", fid)
+		}
+	} else {
+		switch req.Mode {
+		case "audio_mp3":
+			args = append(args, "-x", "--audio-format", "mp3", "--audio-quality", "0")
+		case "audio_flac":
+			args = append(args, "-x", "--audio-format", "flac")
+		case "720p":
+			if ffOK {
+				args = append(args, "-f", "bestvideo[height<=720]+bestaudio/best[height<=720]", "--merge-output-format", "mp4")
+			} else {
+				args = append(args, "-f", "best[height<=720]/best")
+			}
+		case "1080p":
+			if ffOK {
+				args = append(args, "-f", "bestvideo[height<=1080]+bestaudio/best[height<=1080]", "--merge-output-format", "mp4")
+			} else {
+				args = append(args, "-f", "best[height<=1080]/best")
+			}
+		default:
+			if ffOK {
+				args = append(args, "-f", "bestvideo+bestaudio/best", "--merge-output-format", "mp4")
+			} else {
+				args = append(args, "-f", "best")
+			}
+		}
+	}
+	if req.Subtitles {
+		args = append(args, "--write-subs", "--sub-langs", "zh.*,en.*")
+	}
+	if req.EmbedThumbnail && ffOK {
+		args = append(args, "--embed-thumbnail")
+	}
+	return append(args, "--", trimmedURL)
 }
 
 func normalizeCookiesBrowser(raw string) string {

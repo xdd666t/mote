@@ -172,6 +172,9 @@ func (r *Runtime) ExtractPages(ctx context.Context, inputPath, outputPath, pageR
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_extract.pdf"
 	}
+	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return PDFActionResult{}, err
+	}
 	if err = api.CollectFile(ctx, clean, out, pages, model.NewDefaultConfiguration()); err != nil {
 		return PDFActionResult{}, fmt.Errorf("抽取指定页失败: %w", err)
 	}
@@ -190,6 +193,9 @@ func (r *Runtime) RotatePDF(ctx context.Context, inputPath, outputPath string, r
 	out := strings.TrimSpace(outputPath)
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + fmt.Sprintf("_rot%d.pdf", rotation)
+	}
+	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return PDFActionResult{}, err
 	}
 	if err = api.RotateFile(ctx, clean, out, rotation, parsePageSelection(pageRanges), model.NewDefaultConfiguration()); err != nil {
 		return PDFActionResult{}, fmt.Errorf("旋转 PDF 失败: %w", err)
@@ -287,6 +293,9 @@ func (r *Runtime) WatermarkPDF(ctx context.Context, inputPath, outputPath, text 
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_watermark.pdf"
 	}
+	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return PDFActionResult{}, err
+	}
 	fontName := "Helvetica"
 	if containsNonASCII(trimmedText) {
 		if installed := ensureCJKFontInstalled(ctx); installed != "" {
@@ -339,6 +348,9 @@ func (r *Runtime) WatermarkPDFWithImage(ctx context.Context, inputPath, outputPa
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_stamped.pdf"
 	}
+	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return PDFActionResult{}, err
+	}
 	desc := fmt.Sprintf("scale:%.2f rel, rot:%d, op:%.2f", scale, rotation, opacity)
 	if err = api.AddImageWatermarksFile(ctx, clean, out, parsePageSelection(pageRanges), true, tmpImgPath, desc, model.NewDefaultConfiguration()); err != nil {
 		return PDFActionResult{}, fmt.Errorf("叠印图像水印/签章失败: %w", err)
@@ -362,6 +374,9 @@ func (r *Runtime) EncryptPDF(ctx context.Context, inputPath, outputPath, userPW,
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_encrypted.pdf"
 	}
+	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return PDFActionResult{}, err
+	}
 	conf := model.NewAESConfiguration(userPW, ownerPW, 256)
 	if err = api.EncryptFile(ctx, clean, out, conf); err != nil {
 		return PDFActionResult{}, fmt.Errorf("AES-256 加密 PDF 失败: %w", err)
@@ -379,6 +394,9 @@ func (r *Runtime) DecryptPDF(ctx context.Context, inputPath, outputPath, passwor
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_decrypted.pdf"
 	}
+	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return PDFActionResult{}, err
+	}
 	conf := model.NewAESConfiguration(password, password, 256)
 	if err = api.DecryptFile(ctx, clean, out, conf); err != nil {
 		return PDFActionResult{}, fmt.Errorf("解密 PDF 失败（请核对密码）: %w", err)
@@ -395,6 +413,9 @@ func (r *Runtime) OptimizePDF(ctx context.Context, inputPath, outputPath string)
 	out := strings.TrimSpace(outputPath)
 	if out == "" {
 		out = strings.TrimSuffix(clean, filepath.Ext(clean)) + "_optimized.pdf"
+	}
+	if err = os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return PDFActionResult{}, err
 	}
 	if err = api.OptimizeFile(ctx, clean, out, model.NewDefaultConfiguration(), nil); err != nil {
 		return PDFActionResult{}, fmt.Errorf("优化压缩 PDF 失败: %w", err)
@@ -420,6 +441,9 @@ func (r *Runtime) ImagesToPDF(ctx context.Context, imagePaths []string, outputPa
 	out := strings.TrimSpace(outputPath)
 	if out == "" {
 		out = filepath.Join(filepath.Dir(cleaned[0]), "images_mote.pdf")
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return PDFActionResult{}, err
 	}
 	if err := api.ImportImagesFile(ctx, cleaned, out, nil, model.NewDefaultConfiguration()); err != nil {
 		return PDFActionResult{}, fmt.Errorf("图片合成 PDF 失败: %w", err)

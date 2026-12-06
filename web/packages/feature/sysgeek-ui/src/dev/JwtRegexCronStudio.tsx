@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Clock, KeyRound, Regex as RegexIcon, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Clock, Copy, KeyRound, Regex as RegexIcon, ShieldAlert, ShieldCheck } from "lucide-react";
 import { SignJWT, decodeJwt, decodeProtectedHeader, jwtVerify } from "jose";
 import { isSafe as checkRedosSafe } from "redos-detector";
 import { Cron } from "croner";
@@ -30,10 +30,16 @@ const normalizeJwtSub = (raw: string): "jwt" | "regex" | "cron" =>
 const normalizeJwtAlg = (raw: string): "HS256" | "HS384" | "HS512" =>
   raw === "HS384" || raw === "HS512" ? raw : "HS256";
 
-export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex" | "cron"; readonly initialText?: string }> = ({
-  initialSub,
-  initialText,
-}) => {
+function formatLocalDateTimeInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+export const JwtRegexCronStudio: React.FC<{
+  readonly initialSub?: "jwt" | "regex" | "cron";
+  readonly initialText?: string;
+  readonly relaySeq?: number;
+}> = ({ initialSub, initialText, relaySeq }) => {
   const env = useAppEnvironment();
   const [sub, setSub] = useTraceState<"jwt" | "regex" | "cron">(
     SysGeekTraceKeys.sysgeekDevJwtSub,
@@ -47,7 +53,9 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
     SysGeekTraceKeys.sysgeekDevJwtAlg,
     normalizeJwtAlg,
   );
-  const [jwtPayloadDraft, setJwtPayloadDraft] = useState(`{\n  "sub": "user_1001",\n  "role": "admin",\n  "scope": ["read", "write"]\n}`);
+  const [jwtPayloadDraft, setJwtPayloadDraft] = useState(
+    `{\n  "sub": "user_1001",\n  "role": "admin",\n  "scope": ["read", "write"]\n}`,
+  );
   const [jwtVerifyStatus, setJwtVerifyStatus] = useState<{ ok: boolean; msg: string } | null>(null);
 
   // Regex
@@ -58,36 +66,57 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
   // Cron & Timestamp
   const [cronExpr, setCronExpr] = useTraceString(SysGeekTraceKeys.sysgeekDevCronExpr);
   const [tsInput, setTsInput] = useState(String(Math.floor(Date.now() / 1000)));
+  const [dateInput, setDateInput] = useState(() => formatLocalDateTimeInput(new Date()));
 
   useEffect(() => {
     if (initialSub) setSub(initialSub);
-    if (initialSub === "cron" && initialText) setCronExpr(initialText);
-    if (initialSub === "jwt" && initialText) setJwtToken(initialText);
-  }, [initialSub, initialText, setSub, setCronExpr]);
+    if (initialSub === "cron" && initialText) {
+      const trimmed = initialText.trim();
+      if (/^-?\d{9,13}$/.test(trimmed)) {
+        setTsInput(trimmed);
+      } else {
+        setCronExpr(trimmed);
+      }
+    }
+    if (initialSub === "jwt" && initialText) {
+      setJwtToken(initialText);
+      setJwtVerifyStatus(null);
+    }
+  }, [initialSub, initialText, relaySeq, setSub, setCronExpr]);
 
   const jwtDecoded = useMemo(() => {
     if (!jwtToken.trim()) return null;
     try {
       const header = decodeProtectedHeader(jwtToken.trim());
       const payload = decodeJwt(jwtToken.trim());
-      return { ok: true as const, header, payload };
+      const nowSec = Math.floor(Date.now() / 1000);
+      const expired = typeof payload.exp === "number" ? payload.exp < nowSec : null;
+      return { ok: true as const, header, payload, expired };
     } catch (err) {
       return { ok: false as const, error: err instanceof Error ? err.message : "无效 JWT" };
     }
   }, [jwtToken]);
 
   const handleSignJwt = async () => {
+    if (!jwtSecret.trim()) {
+      showMoteToast("请先输入非空的 HMAC 密钥");
+      return;
+    }
     try {
-      const payload = JSON.parse(jwtPayloadDraft) as Record<string, unknown>;
+      const parsed = JSON.parse(jwtPayloadDraft) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        showMoteToast("Payload 必须是 JSON 对象（如 {\"sub\": \"1001\"}）");
+        return;
+      }
       const secretBytes = new TextEncoder().encode(jwtSecret);
-      const token = await new SignJWT(payload)
+      const token = await new SignJWT(parsed as Record<string, unknown>)
         .setProtectedHeader({ alg: jwtAlg, typ: "JWT" })
         .setIssuedAt()
         .setExpirationTime("2h")
         .sign(secretBytes);
       setJwtToken(token);
       setJwtVerifyStatus({ ok: true, msg: `已使用 ${jwtAlg} 签发新 JWT（2 小时有效）` });
-      void env.backend.call("host.writeClipboard", { text: token });
+      void env.backend.call("host.writeClipboard", { text: token }).catch(() => {});
       showMoteToast("JWT 已签发并复制到剪贴板");
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "JWT 签发失败");
@@ -96,6 +125,10 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
 
   const handleVerifyJwt = async () => {
     if (!jwtToken.trim()) return;
+    if (!jwtSecret.trim()) {
+      setJwtVerifyStatus({ ok: false, msg: "请输入 HMAC 密钥后再验签" });
+      return;
+    }
     try {
       const secretBytes = new TextEncoder().encode(jwtSecret);
       await jwtVerify(jwtToken.trim(), secretBytes);
@@ -106,37 +139,63 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
   };
 
   const regexEval = useMemo(() => {
-    if (!regexPat) return { ok: true as const, matches: [] as RegExpExecArray[], redosSafe: true, redosDetail: "安全" };
+    if (!regexPat) {
+      return { ok: true as const, matches: [] as RegExpExecArray[], redosSafe: true, redosDetail: "安全", blocked: false };
+    }
+    let re: RegExp;
+    try {
+      const flags = regexFlags.includes("g") ? regexFlags : regexFlags + "g";
+      re = new RegExp(regexPat, flags);
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : "无效正则",
+        redosSafe: false,
+        redosDetail: "正则语法无效",
+        blocked: false,
+      };
+    }
+
     let redosSafe = true;
-    let redosDetail = "无灾难性回溯风险";
+    let redosDetail = "安全（线性时间）";
     try {
       const check = checkRedosSafe(new RegExp(regexPat, regexFlags));
       redosSafe = check.safe;
       redosDetail = check.safe ? "安全（线性时间）" : "警告：存在 ReDoS 指数回溯风险！";
     } catch {
-      // ignore syntax err handled below
+      redosDetail = "检测完成";
     }
-    try {
-      const flags = regexFlags.includes("g") ? regexFlags : regexFlags + "g";
-      const re = new RegExp(regexPat, flags);
-      const matches: RegExpExecArray[] = [];
-      let m: RegExpExecArray | null;
-      let guard = 0;
-      while ((m = re.exec(regexText)) !== null && guard < 100) {
-        matches.push(m);
-        if (m[0].length === 0) re.lastIndex++;
-        guard++;
-      }
-      return { ok: true as const, matches, redosSafe, redosDetail };
-    } catch (err) {
-      return { ok: false as const, error: err instanceof Error ? err.message : "无效正则", redosSafe: true, redosDetail: "" };
+
+    // 检测到高危 ReDoS 且测试文本较长时主动熔断执行，避免卡死桌面端主线程
+    if (!redosSafe && regexText.length > 25) {
+      return {
+        ok: true as const,
+        matches: [] as RegExpExecArray[],
+        redosSafe,
+        redosDetail,
+        blocked: true,
+      };
     }
+
+    const matches: RegExpExecArray[] = [];
+    let m: RegExpExecArray | null;
+    let guard = 0;
+    while ((m = re.exec(regexText)) !== null && guard < 100) {
+      matches.push(m);
+      if (m[0].length === 0) re.lastIndex++;
+      guard++;
+    }
+    return { ok: true as const, matches, redosSafe, redosDetail, blocked: false };
   }, [regexPat, regexFlags, regexText]);
 
   const cronEval = useMemo(() => {
+    const expr = cronExpr.trim();
+    if (!expr) {
+      return { ok: false as const, error: "请输入 5 段或 6 段 Cron 表达式", nextRuns: [] as string[] };
+    }
     try {
-      const desc = cronstrue.toString(cronExpr.trim(), { locale: "zh_CN", use24HourTimeFormat: true });
-      const job = new Cron(cronExpr.trim());
+      const desc = cronstrue.toString(expr, { locale: "zh_CN", use24HourTimeFormat: true });
+      const job = new Cron(expr);
       const nextRuns = job.nextRuns(10).map((d) => d.toLocaleString("zh-CN", { hour12: false }));
       return { ok: true as const, desc, nextRuns };
     } catch (err) {
@@ -145,9 +204,10 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
   }, [cronExpr]);
 
   const parsedTs = useMemo(() => {
-    const num = Number(tsInput.trim());
-    if (!Number.isFinite(num) || tsInput.trim() === "") return null;
-    const ms = tsInput.trim().length <= 10 ? num * 1000 : num;
+    const raw = tsInput.trim();
+    const num = Number(raw);
+    if (!Number.isFinite(num) || raw === "") return null;
+    const ms = Math.abs(num) < 1e11 ? Math.round(num * 1000) : Math.round(num);
     const d = new Date(ms);
     if (Number.isNaN(d.getTime())) return null;
     return {
@@ -157,6 +217,26 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
       ms,
     };
   }, [tsInput]);
+
+  const parsedDateToTs = useMemo(() => {
+    const raw = dateInput.trim();
+    if (!raw) return null;
+    const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(raw) ? raw.replace(" ", "T") : raw;
+    const d = new Date(normalized);
+    if (Number.isNaN(d.getTime())) return null;
+    return {
+      sec: Math.floor(d.getTime() / 1000),
+      ms: d.getTime(),
+      iso: d.toISOString(),
+    };
+  }, [dateInput]);
+
+  const copyVal = (text: string) => {
+    void env.backend
+      .call("host.writeClipboard", { text })
+      .then(() => showMoteToast("已复制到剪贴板"))
+      .catch(() => showMoteToast("复制失败"));
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto p-4">
@@ -174,14 +254,21 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
       {sub === "jwt" && (
         <div className="grid gap-3 lg:grid-cols-2">
           <div className="flex flex-col gap-2.5 rounded-[12px] p-3.5" style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}>
-            <span className="text-xs font-semibold">JWT Token（粘贴即可解码，或由右侧载荷签发）</span>
+            <span className="text-xs font-semibold">JWT Token（粘贴即可解码，或由下方载荷签发）</span>
             <textarea
               value={jwtToken}
-              onChange={(e) => setJwtToken(e.target.value)}
+              onChange={(e) => {
+                setJwtToken(e.target.value);
+                setJwtVerifyStatus(null);
+              }}
               rows={4}
               placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
               className="rounded-[9px] p-2.5 font-mono text-[11px] outline-none"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+              style={{
+                backgroundColor: "var(--mote-surface-subtle)",
+                border: "1px solid var(--mote-border)",
+                color: "var(--mote-text-primary)",
+              }}
             />
             <div className="flex flex-wrap items-center gap-2">
               <MoteSelect value={jwtAlg} onChange={(e) => setJwtAlg(e.target.value as typeof jwtAlg)}>
@@ -189,9 +276,21 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
                 <option value="HS384">HS384</option>
                 <option value="HS512">HS512</option>
               </MoteSelect>
-              <MoteInput value={jwtSecret} onChange={(e) => setJwtSecret(e.target.value)} placeholder="HMAC 密钥..." className="flex-1 font-mono text-xs" />
-              <MoteButton size="sm" variant="secondary" onClick={() => void handleVerifyJwt()}>验签</MoteButton>
-              <MoteButton size="sm" variant="primary" onClick={() => void handleSignJwt()}>签发</MoteButton>
+              <MoteInput
+                value={jwtSecret}
+                onChange={(e) => {
+                  setJwtSecret(e.target.value);
+                  setJwtVerifyStatus(null);
+                }}
+                placeholder="HMAC 密钥..."
+                className="flex-1 font-mono text-xs"
+              />
+              <MoteButton size="sm" variant="secondary" disabled={!jwtToken.trim()} onClick={() => void handleVerifyJwt()}>
+                验签
+              </MoteButton>
+              <MoteButton size="sm" variant="primary" onClick={() => void handleSignJwt()}>
+                签发
+              </MoteButton>
             </div>
             {jwtVerifyStatus && (
               <MoteBadge tone={jwtVerifyStatus.ok ? "success" : "danger"}>{jwtVerifyStatus.msg}</MoteBadge>
@@ -201,7 +300,15 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
           </div>
 
           <div className="flex flex-col gap-2.5 rounded-[12px] p-3.5" style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}>
-            <span className="text-xs font-semibold">实时解码 Header & Payload</span>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold">实时解码 Header & Payload</span>
+              {jwtDecoded?.ok && jwtDecoded.expired !== null && (
+                <MoteBadge tone={jwtDecoded.expired ? "danger" : "success"}>
+                  {jwtDecoded.expired ? "Token 已过期" : "有效期内"} · 过期于{" "}
+                  {new Date((jwtDecoded.payload.exp as number) * 1000).toLocaleString("zh-CN", { hour12: false })}
+                </MoteBadge>
+              )}
+            </div>
             {jwtDecoded?.ok ? (
               <>
                 <CodeMirrorEditor value={JSON.stringify(jwtDecoded.header, null, 2)} readOnly language="json" className="h-[110px]" />
@@ -223,7 +330,7 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
             <MoteInput value={regexFlags} onChange={(e) => setRegexFlags(e.target.value)} placeholder="flags (gi)" className="w-20 font-mono text-xs" />
             <MoteBadge tone={regexEval.redosSafe ? "success" : "danger"} dot>
               {regexEval.redosSafe ? <ShieldCheck size={11} className="mr-1 inline" /> : <ShieldAlert size={11} className="mr-1 inline" />}
-              {regexEval.redosDetail || "检测中"}
+              {regexEval.redosDetail}
             </MoteBadge>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -238,19 +345,33 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
             onChange={(e) => setRegexText(e.target.value)}
             rows={4}
             className="rounded-[10px] p-3 font-mono text-xs leading-6 outline-none"
-            style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+            style={{
+              backgroundColor: "var(--mote-surface-subtle)",
+              border: "1px solid var(--mote-border)",
+              color: "var(--mote-text-primary)",
+            }}
           />
           {regexEval.ok ? (
-            <div className="flex flex-col gap-1.5 text-xs">
-              <span className="font-semibold">命中结果 ({regexEval.matches.length} 处)</span>
-              <div className="flex flex-wrap gap-1.5">
-                {regexEval.matches.map((m, i) => (
-                  <MoteBadge key={i} tone="accent">
-                    #{i + 1} [{m.index}] {m[0]}
-                  </MoteBadge>
-                ))}
+            regexEval.blocked ? (
+              <MoteBadge tone="danger">
+                已拦截执行：当前正则存在 ReDoS 指数级回溯风险且待测文本超过 25 字符，已主动熔断以防页面卡死
+              </MoteBadge>
+            ) : (
+              <div className="flex flex-col gap-1.5 text-xs">
+                <span className="font-semibold">命中结果 ({regexEval.matches.length} 处)</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {regexEval.matches.map((m, i) => {
+                    const groups = m.slice(1).filter((g) => g !== undefined);
+                    return (
+                      <MoteBadge key={i} tone="accent">
+                        #{i + 1} [{m.index}] {m[0]}
+                        {groups.length > 0 ? ` (${groups.map((g, gi) => `$${gi + 1}=${g}`).join(", ")})` : ""}
+                      </MoteBadge>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )
           ) : (
             <MoteBadge tone="danger">{regexEval.error}</MoteBadge>
           )}
@@ -290,7 +411,7 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
           <div className="flex flex-col gap-3 rounded-[12px] p-4" style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}>
             <span className="text-xs font-semibold">Unix 时间戳双向转换</span>
             <div className="flex gap-2">
-              <MoteInput value={tsInput} onChange={(e) => setTsInput(e.target.value)} className="flex-1 font-mono text-xs" />
+              <MoteInput value={tsInput} onChange={(e) => setTsInput(e.target.value)} placeholder="输入秒/毫秒时间戳..." className="flex-1 font-mono text-xs" />
               <MoteButton size="sm" variant="secondary" onClick={() => setTsInput(String(Math.floor(Date.now() / 1000)))}>
                 当前秒
               </MoteButton>
@@ -298,13 +419,41 @@ export const JwtRegexCronStudio: React.FC<{ readonly initialSub?: "jwt" | "regex
                 当前毫秒
               </MoteButton>
             </div>
-            {parsedTs && (
-              <div className="flex flex-col gap-2 rounded-[10px] p-3 font-mono text-xs" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+            {parsedTs ? (
+              <div className="flex flex-col gap-1.5 rounded-[10px] p-3 font-mono text-xs" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
                 <div>本地时间：{parsedTs.local}</div>
                 <div>ISO 8601：{parsedTs.iso}</div>
                 <div>秒级时间戳：{parsedTs.sec}</div>
                 <div>毫秒时间戳：{parsedTs.ms}</div>
               </div>
+            ) : (
+              <MoteBadge tone="warning">请输入有效的 Unix 时间戳数字</MoteBadge>
+            )}
+
+            <div style={{ borderTop: "1px solid var(--mote-border)" }} />
+            <span className="text-[11px] font-semibold" style={{ color: "var(--mote-text-secondary)" }}>
+              日期时间 → Unix 时间戳
+            </span>
+            <div className="flex gap-2">
+              <MoteInput
+                value={dateInput}
+                onChange={(e) => setDateInput(e.target.value)}
+                placeholder="YYYY-MM-DD HH:mm:ss 或 ISO 8601"
+                className="flex-1 font-mono text-xs"
+              />
+              <MoteButton size="sm" variant="secondary" onClick={() => setDateInput(formatLocalDateTimeInput(new Date()))}>
+                当前时间
+              </MoteButton>
+            </div>
+            {parsedDateToTs ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-[10px] p-3 font-mono text-xs" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+                <span>秒：{parsedDateToTs.sec}</span>
+                <MoteButton size="sm" variant="ghost" icon={<Copy size={11} />} onClick={() => copyVal(String(parsedDateToTs.sec))} />
+                <span className="ml-2">毫秒：{parsedDateToTs.ms}</span>
+                <MoteButton size="sm" variant="ghost" icon={<Copy size={11} />} onClick={() => copyVal(String(parsedDateToTs.ms))} />
+              </div>
+            ) : (
+              <MoteBadge tone="warning">日期格式无法解析，示例：2026-12-06 08:30:00</MoteBadge>
             )}
           </div>
         </div>

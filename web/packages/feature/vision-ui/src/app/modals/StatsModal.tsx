@@ -25,7 +25,7 @@ export const StatsModal: React.FC = () => {
 
   const avgSavingPct =
     stats.totalOriginalBytes > 0
-      ? Math.max(0, Math.round((stats.totalSavedBytes / stats.totalOriginalBytes) * 100))
+      ? Math.max(0, Math.min(100, Math.round((stats.totalSavedBytes / stats.totalOriginalBytes) * 100)))
       : 0;
 
   const maxUsage = Math.max(1, ...TOOL_IDS.map((id) => stats.toolUsage[id] ?? 0));
@@ -96,10 +96,13 @@ export const StatsModal: React.FC = () => {
               <span className="ml-1 text-xs font-normal text-ink-muted">张</span>
             </div>
           </div>
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5">
+          <div
+            className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5"
+            title="仅累计体积缩减项的节省总量，不含无损放大或转无压缩格式（如 TIFF/BMP）的增体积记录"
+          >
             <div className="flex items-center gap-1 text-2xs text-emerald-700 dark:text-emerald-300">
               <Sparkles className="h-3 w-3" />
-              累计节省空间
+              累计瘦身节省
             </div>
             <div className="mt-1 font-mono text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
               {formatBytes(stats.totalSavedBytes)}
@@ -117,8 +120,11 @@ export const StatsModal: React.FC = () => {
           <div className="space-y-2 rounded-xl border border-line p-3.5">
             <div className="flex items-center justify-between text-xs font-semibold text-ink">
               <span>各工坊使用分布</span>
-              <span className="font-mono text-3xs font-normal text-ink-subtle">
-                {formatBytes(stats.totalOriginalBytes)} → {formatBytes(stats.totalProcessedBytes)}
+              <span
+                className="font-mono text-3xs font-normal text-ink-subtle"
+                title="所有处理记录的原始总大小与输出总大小（含格式转换增体积记录）"
+              >
+                总计 {formatBytes(stats.totalOriginalBytes)} → {formatBytes(stats.totalProcessedBytes)}
               </span>
             </div>
             <div className="space-y-1 pt-1">

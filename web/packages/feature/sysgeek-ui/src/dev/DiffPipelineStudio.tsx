@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, GitCompare, Plus, Trash2, Workflow } from "lucide-react";
+import { ArrowLeftRight, Copy, GitCompare, Plus, RotateCcw, Trash2, Workflow } from "lucide-react";
 import { MergeView } from "@codemirror/merge";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
 import { SysGeekTraceKeys } from "../generated/traceKeys";
 import { MoteButton, MoteSegmentedTabs, MoteSelect, showMoteToast } from "@mote/core-design-system";
+import { moteEditorTheme, moteSyntaxHighlighting } from "./CodeMirrorEditor";
 
-type PipeOp =
+export type PipeOp =
   | "base64_enc"
   | "base64_dec"
   | "url_enc"
@@ -20,7 +21,7 @@ type PipeOp =
 
 const PIPE_OPS: readonly { id: PipeOp; label: string }[] = [
   { id: "base64_enc", label: "Base64 编码 (UTF-8)" },
-  { id: "base64_dec", label: "Base64 解码" },
+  { id: "base64_dec", label: "Base64 解码 (兼容 URL-Safe)" },
   { id: "url_enc", label: "URL Encode" },
   { id: "url_dec", label: "URL Decode" },
   { id: "hex_enc", label: "Hex 编码" },
@@ -31,16 +32,19 @@ const PIPE_OPS: readonly { id: PipeOp; label: string }[] = [
   { id: "trim", label: "去除首尾空白" },
 ];
 
-function runPipeOp(val: string, op: PipeOp): string {
+export function runPipeOp(val: string, op: PipeOp): string {
   switch (op) {
     case "base64_enc": {
       const bytes = new TextEncoder().encode(val);
       let bin = "";
-      bytes.forEach((b) => (bin += String.fromCharCode(b)));
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
       return btoa(bin);
     }
     case "base64_dec": {
-      const bin = atob(val.trim());
+      const normalized = val.trim().replace(/-/g, "+").replace(/_/g, "/");
+      const padLen = (4 - (normalized.length % 4)) % 4;
+      const padded = normalized + "=".repeat(padLen);
+      const bin = atob(padded);
       const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
       return new TextDecoder().decode(bytes);
     }
@@ -54,7 +58,10 @@ function runPipeOp(val: string, op: PipeOp): string {
         .join("");
     case "hex_dec": {
       const clean = val.replace(/\s+/g, "");
-      const out = new Uint8Array(Math.floor(clean.length / 2));
+      if (clean.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(clean)) {
+        throw new Error("无效的十六进制字符串（须为偶数位 0-9 / a-f）");
+      }
+      const out = new Uint8Array(clean.length / 2);
       for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
       return new TextDecoder().decode(out);
     }
@@ -69,36 +76,70 @@ function runPipeOp(val: string, op: PipeOp): string {
   }
 }
 
+const DEFAULT_DIFF_A = `server {\n  listen 8080;\n  server_name mote.local;\n  gzip off;\n}\n`;
+const DEFAULT_DIFF_B = `server {\n  listen 19090;\n  server_name mote.local;\n  gzip on;\n  client_max_body_size 512M;\n}\n`;
+
 const normalizeDiffSub = (raw: string): "diff" | "pipeline" => (raw === "pipeline" ? "pipeline" : "diff");
 
-export const DiffPipelineStudio: React.FC = () => {
+export const DiffPipelineStudio: React.FC<{
+  readonly initialSub?: "diff" | "pipeline";
+  readonly initialText?: string;
+  readonly relaySeq?: number;
+}> = ({ initialSub, initialText, relaySeq }) => {
   const env = useAppEnvironment();
   const [sub, setSub] = useTraceState<"diff" | "pipeline">(
     SysGeekTraceKeys.sysgeekDevDiffSub,
     normalizeDiffSub,
   );
   const mergeHostRef = useRef<HTMLDivElement | null>(null);
+  const diffARef = useRef(DEFAULT_DIFF_A);
+  const diffBRef = useRef(DEFAULT_DIFF_B);
+  const [diffRenderKey, setDiffRenderKey] = useState(0);
 
   const [pipeInput, setPipeInput] = useState('{"token":"mote_2026","lang":"中文"}');
   const [pipeSteps, setPipeSteps] = useState<PipeOp[]>(["base64_enc", "url_enc"]);
   const [nextOp, setNextOp] = useState<PipeOp>("base64_dec");
 
   useEffect(() => {
+    if (initialSub) setSub(initialSub);
+    if (initialSub === "pipeline" && initialText) {
+      setPipeInput(initialText);
+      setPipeSteps(["base64_dec"]);
+    }
+  }, [initialSub, initialText, relaySeq, setSub]);
+
+  useEffect(() => {
     if (sub !== "diff" || !mergeHostRef.current) return;
     mergeHostRef.current.innerHTML = "";
     const view = new MergeView({
       a: {
-        doc: `server {\n  listen 8080;\n  server_name mote.local;\n  gzip off;\n}\n`,
-        extensions: [lineNumbers(), EditorView.lineWrapping],
+        doc: diffARef.current,
+        extensions: [
+          lineNumbers(),
+          EditorView.lineWrapping,
+          moteEditorTheme,
+          moteSyntaxHighlighting,
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged) diffARef.current = u.state.doc.toString();
+          }),
+        ],
       },
       b: {
-        doc: `server {\n  listen 19090;\n  server_name mote.local;\n  gzip on;\n  client_max_body_size 512M;\n}\n`,
-        extensions: [lineNumbers(), EditorView.lineWrapping],
+        doc: diffBRef.current,
+        extensions: [
+          lineNumbers(),
+          EditorView.lineWrapping,
+          moteEditorTheme,
+          moteSyntaxHighlighting,
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged) diffBRef.current = u.state.doc.toString();
+          }),
+        ],
       },
       parent: mergeHostRef.current,
     });
     return () => view.destroy();
-  }, [sub]);
+  }, [sub, diffRenderKey]);
 
   const pipeResult = useMemo(() => {
     let cur = pipeInput;
@@ -114,15 +155,58 @@ export const DiffPipelineStudio: React.FC = () => {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 p-4">
-      <MoteSegmentedTabs
-        variant="subtle"
-        value={sub}
-        onChange={setSub}
-        items={[
-          { id: "diff", label: "CodeMirror 6 双栏代码对比 (@codemirror/merge)", icon: <GitCompare size={12} /> },
-          { id: "pipeline", label: "链式编解码管道 (Chain Pipeline)", icon: <Workflow size={12} /> },
-        ]}
-      />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <MoteSegmentedTabs
+          variant="subtle"
+          value={sub}
+          onChange={setSub}
+          items={[
+            { id: "diff", label: "CodeMirror 6 双栏代码对比 (@codemirror/merge)", icon: <GitCompare size={12} /> },
+            { id: "pipeline", label: "链式编解码管道 (Chain Pipeline)", icon: <Workflow size={12} /> },
+          ]}
+        />
+        {sub === "diff" && (
+          <div className="flex items-center gap-1.5">
+            <MoteButton
+              size="sm"
+              variant="secondary"
+              icon={<ArrowLeftRight size={12} />}
+              onClick={() => {
+                const tmp = diffARef.current;
+                diffARef.current = diffBRef.current;
+                diffBRef.current = tmp;
+                setDiffRenderKey((k) => k + 1);
+              }}
+            >
+              交换左右
+            </MoteButton>
+            <MoteButton
+              size="sm"
+              variant="ghost"
+              icon={<RotateCcw size={12} />}
+              onClick={() => {
+                diffARef.current = DEFAULT_DIFF_A;
+                diffBRef.current = DEFAULT_DIFF_B;
+                setDiffRenderKey((k) => k + 1);
+              }}
+            >
+              还原示例
+            </MoteButton>
+            <MoteButton
+              size="sm"
+              variant="ghost"
+              icon={<Trash2 size={12} />}
+              onClick={() => {
+                diffARef.current = "";
+                diffBRef.current = "";
+                setDiffRenderKey((k) => k + 1);
+              }}
+            >
+              清空
+            </MoteButton>
+          </div>
+        )}
+      </div>
 
       {sub === "diff" ? (
         <div
@@ -141,6 +225,11 @@ export const DiffPipelineStudio: React.FC = () => {
             <MoteButton size="sm" variant="primary" icon={<Plus size={12} />} onClick={() => setPipeSteps((prev) => [...prev, nextOp])}>
               追加步骤
             </MoteButton>
+            {pipeSteps.length > 0 && (
+              <MoteButton size="sm" variant="ghost" onClick={() => setPipeSteps([])}>
+                清空步骤
+              </MoteButton>
+            )}
             <div className="flex flex-wrap items-center gap-1.5">
               {pipeSteps.map((st, idx) => (
                 <span
@@ -167,28 +256,50 @@ export const DiffPipelineStudio: React.FC = () => {
               value={pipeInput}
               onChange={(e) => setPipeInput(e.target.value)}
               className="rounded-[12px] p-3.5 font-mono text-xs leading-6 outline-none"
-              style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+              style={{
+                backgroundColor: "var(--mote-surface)",
+                border: "1px solid var(--mote-border)",
+                color: "var(--mote-text-primary)",
+              }}
             />
             <div className="relative flex flex-col">
               <textarea
                 readOnly
                 value={pipeResult.ok ? pipeResult.value : `错误：${pipeResult.error}`}
                 className="min-h-0 flex-1 rounded-[12px] p-3.5 font-mono text-xs leading-6 outline-none"
-                style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+                style={{
+                  backgroundColor: "var(--mote-surface)",
+                  border: "1px solid var(--mote-border)",
+                  color: pipeResult.ok ? "var(--mote-text-primary)" : "var(--mote-danger)",
+                }}
               />
               {pipeResult.ok && (
-                <MoteButton
-                  size="sm"
-                  variant="secondary"
-                  icon={<Copy size={12} />}
-                  className="absolute right-3 top-3"
-                  onClick={() => {
-                    void env.backend.call("host.writeClipboard", { text: pipeResult.value });
-                    showMoteToast("已复制管道输出");
-                  }}
-                >
-                  复制
-                </MoteButton>
+                <div className="absolute right-3 top-3 flex items-center gap-1.5">
+                  <MoteButton
+                    size="sm"
+                    variant="soft"
+                    icon={<ArrowLeftRight size={12} />}
+                    onClick={() => {
+                      setPipeInput(pipeResult.value);
+                      setPipeSteps([]);
+                    }}
+                  >
+                    回填
+                  </MoteButton>
+                  <MoteButton
+                    size="sm"
+                    variant="secondary"
+                    icon={<Copy size={12} />}
+                    onClick={() => {
+                      void env.backend
+                        .call("host.writeClipboard", { text: pipeResult.value })
+                        .then(() => showMoteToast("已复制管道输出"))
+                        .catch(() => showMoteToast("复制失败"));
+                    }}
+                  >
+                    复制
+                  </MoteButton>
+                </div>
               )}
             </div>
           </div>

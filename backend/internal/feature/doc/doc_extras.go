@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -91,6 +92,7 @@ func (r *Runtime) CompileTypstPreview(ctx context.Context, source string) (Typst
 	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
 		return TypstPreviewResult{}, err
 	}
+	pruneOldTypstPreviews(tmpDir, 8)
 	stamp := time.Now().UnixNano()
 	srcPath := filepath.Join(tmpDir, fmt.Sprintf("live_%d.typ", stamp))
 	pdfPath := filepath.Join(tmpDir, fmt.Sprintf("live_%d.pdf", stamp))
@@ -144,9 +146,52 @@ func (r *Runtime) RunOCRBatch(ctx context.Context, imagePaths []string) (BatchOC
 	}, nil
 }
 
+func pruneOldTypstPreviews(dir string, keep int) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		path    string
+		modTime time.Time
+	}
+	pdfs := make([]item, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if !strings.HasPrefix(name, "live_") || !strings.HasSuffix(name, ".pdf") {
+			continue
+		}
+		info, infoErr := e.Info()
+		if infoErr != nil {
+			continue
+		}
+		pdfs = append(pdfs, item{path: filepath.Join(dir, name), modTime: info.ModTime()})
+	}
+	if len(pdfs) <= keep {
+		return
+	}
+	sort.Slice(pdfs, func(i, j int) bool {
+		return pdfs[i].modTime.After(pdfs[j].modTime)
+	})
+	for _, old := range pdfs[keep:] {
+		_ = os.Remove(old.path)
+	}
+}
+
 func sanitizeDocName(name string) string {
 	base := filepath.Base(strings.TrimSpace(name))
-	base = strings.NewReplacer(":", "_", "*", "_", "?", "_", "\"", "_", "<", "_", ">", "_", "|", "_").Replace(base)
+	var b strings.Builder
+	for _, r := range base {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	base = strings.NewReplacer(":", "_", "*", "_", "?", "_", "\"", "_", "<", "_", ">", "_", "|", "_").Replace(b.String())
+	base = strings.TrimRight(base, ". ")
 	if base == "" || base == "." || base == ".." {
 		return "mote_document.pdf"
 	}

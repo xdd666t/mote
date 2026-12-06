@@ -39,11 +39,13 @@ export const TypstStudioTab: React.FC<{
   useEffect(() => () => revokeAll(), [revokeAll]);
 
   const handleCompile = async () => {
+    if (compiling) return;
     if (!ready) {
       onToast("请先前往引擎中心一键拉取 Typst 原生引擎 (~16 MB)", "warning");
       return;
     }
     setCompiling(true);
+    const rendered: string[] = [];
     try {
       const res = await env.backend.call("doc.compileTypstPreview", { source });
       setElapsedMs(res.elapsedMs);
@@ -51,7 +53,6 @@ export const TypstStudioTab: React.FC<{
       if (!refs[0]) throw new Error("未能加载编译生成的 PDF 产物");
       const bytes = await readLocalFileRefToBytes(env, refs[0]);
       const pdfDoc = await openPdfJsDocument(bytes);
-      const rendered: string[] = [];
       try {
         for (let i = 1; i <= pdfDoc.numPages; i += 1) {
           const page = await pdfDoc.getPage(i);
@@ -83,6 +84,7 @@ export const TypstStudioTab: React.FC<{
         status: "success",
       });
     } catch (err) {
+      for (const u of rendered) URL.revokeObjectURL(u);
       onToast(err instanceof Error ? err.message : "Typst 编译失败", "error");
     } finally {
       setCompiling(false);

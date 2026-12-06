@@ -203,11 +203,12 @@ func (r *Runtime) SubmitAIUpscaleBatch(req BatchUpscaleRequest) (jobs.JobRecord,
 	}
 	cleanInputs := make([]string, 0, len(req.InputPaths))
 	for _, raw := range req.InputPaths {
-		p := filepath.Clean(strings.TrimSpace(raw))
-		if p == "" {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
 			continue
 		}
-		if _, err := os.Stat(p); err != nil {
+		p := filepath.Clean(trimmed)
+		if info, err := os.Stat(p); err != nil || info.IsDir() {
 			return jobs.JobRecord{}, fmt.Errorf("输入图片不存在: %s", p)
 		}
 		cleanInputs = append(cleanInputs, p)
@@ -258,8 +259,13 @@ func (r *Runtime) SubmitAIUpscaleBatch(req BatchUpscaleRequest) (jobs.JobRecord,
 	}
 
 	jobRec := r.jobManager.Submit("vision.upscaleBatch", title, func(ctx context.Context, report jobs.Reporter) (string, error) {
+		type upscaleManifestItem struct {
+			InputPath  string `json:"inputPath"`
+			OutputPath string `json:"outputPath"`
+		}
 		total := len(cleanInputs)
 		outputs := make([]string, 0, total)
+		manifestItems := make([]upscaleManifestItem, 0, total)
 		for idx, inPath := range cleanInputs {
 			if ctx.Err() != nil {
 				return "", ctx.Err()
@@ -297,13 +303,21 @@ func (r *Runtime) SubmitAIUpscaleBatch(req BatchUpscaleRequest) (jobs.JobRecord,
 			}
 
 			if req.DoubleUpscale {
-				tmpPass1 := filepath.Join(os.TempDir(), fmt.Sprintf("mote_upscale_p1_%d_%s.png", idx, sanitizeFileName(base)))
-				defer func(p string) { _ = os.Remove(p) }(tmpPass1)
-				if err := runPass(inPath, tmpPass1, "png", basePct, itemSpan*0.5, "双重超分 1/2 遍"); err != nil {
-					return "", err
+				tmpFile, tmpErr := os.CreateTemp("", fmt.Sprintf("mote_upscale_p1_%d_*.png", idx))
+				if tmpErr != nil {
+					return "", fmt.Errorf("创建双重超分临时文件失败: %w", tmpErr)
 				}
-				if err := runPass(tmpPass1, outPath, outFmt, basePct+itemSpan*0.5, itemSpan*0.5, "双重超分 2/2 遍"); err != nil {
-					return "", err
+				tmpPass1 := tmpFile.Name()
+				_ = tmpFile.Close()
+				pass1Err := runPass(inPath, tmpPass1, "png", basePct, itemSpan*0.5, "双重超分 1/2 遍")
+				if pass1Err != nil {
+					_ = os.Remove(tmpPass1)
+					return "", pass1Err
+				}
+				pass2Err := runPass(tmpPass1, outPath, outFmt, basePct+itemSpan*0.5, itemSpan*0.5, "双重超分 2/2 遍")
+				_ = os.Remove(tmpPass1)
+				if pass2Err != nil {
+					return "", pass2Err
 				}
 			} else {
 				if err := runPass(inPath, outPath, outFmt, basePct, itemSpan, "GPU 逐块渲染"); err != nil {
@@ -311,13 +325,14 @@ func (r *Runtime) SubmitAIUpscaleBatch(req BatchUpscaleRequest) (jobs.JobRecord,
 				}
 			}
 			outputs = append(outputs, outPath)
-			manifest, _ := json.Marshal(map[string]any{"outputs": outputs, "completed": idx + 1, "total": total})
+			manifestItems = append(manifestItems, upscaleManifestItem{InputPath: inPath, OutputPath: outPath})
+			manifest, _ := json.Marshal(map[string]any{"outputs": outputs, "items": manifestItems, "completed": idx + 1, "total": total})
 			report(min(99, int(basePct+itemSpan)), fmt.Sprintf("已完成 %d/%d", idx+1, total), string(manifest))
 		}
 		if len(outputs) == 1 {
 			return outputs[0], nil
 		}
-		manifest, _ := json.Marshal(map[string]any{"outputs": outputs})
+		manifest, _ := json.Marshal(map[string]any{"outputs": outputs, "items": manifestItems})
 		report(100, fmt.Sprintf("全部 %d 张超分完成", len(outputs)), string(manifest))
 		return outputs[0], nil
 	})

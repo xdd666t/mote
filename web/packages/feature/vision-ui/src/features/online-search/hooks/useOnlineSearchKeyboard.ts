@@ -78,7 +78,7 @@ function handleArrowKey(e: KeyboardEvent, p: OnlineSearchKeyboardParams): boolea
 }
 
 function handleActionKey(e: KeyboardEvent, p: OnlineSearchKeyboardParams): boolean {
-  if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key >= '1' && e.key <= '7') {
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key >= '1' && e.key <= '8') {
     const order =
       p.orderedToolIds && p.orderedToolIds.length > 0 ? p.orderedToolIds : DEFAULT_TOOL_NAV_ORDER;
     const toolId = order[Number(e.key) - 1];

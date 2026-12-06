@@ -65,7 +65,7 @@ func (r *Runtime) RipgrepSearch(ctx context.Context, req RipgrepSearchRequest) (
 		if !req.CaseSensitive {
 			args = append(args, "--ignore-case")
 		}
-		if g := strings.TrimSpace(req.GlobFilter); g != "" {
+		for _, g := range splitGlobPatterns(req.GlobFilter) {
 			args = append(args, "--glob", g)
 		}
 		args = append(args, "--", pattern, root)
@@ -75,7 +75,7 @@ func (r *Runtime) RipgrepSearch(ctx context.Context, req RipgrepSearchRequest) (
 
 		matches := make([]RipgrepMatch, 0, 64)
 		truncated := false
-		_, _ = process.RunOneShot(c, process.StartOptions{
+		out, runErr := process.RunOneShot(c, process.StartOptions{
 			Name:       "ripgrep",
 			Executable: bin,
 			Args:       args,
@@ -90,6 +90,13 @@ func (r *Runtime) RipgrepSearch(ctx context.Context, req RipgrepSearchRequest) (
 				}
 			},
 		})
+		if runErr != nil && len(matches) == 0 {
+			trimmedOut := strings.TrimSpace(out)
+			// ripgrep 无命中时退出码为 1 且无错误输出；退出码 2（如非法正则）会输出诊断信息。
+			if trimmedOut != "" && !strings.HasPrefix(trimmedOut, "{") {
+				return RipgrepSearchResult{}, fmt.Errorf("ripgrep 检索出错: %s", truncateRunes(trimmedOut, 240))
+			}
+		}
 		return RipgrepSearchResult{
 			RootDir:    root,
 			EngineUsed: "ripgrep",
@@ -99,6 +106,7 @@ func (r *Runtime) RipgrepSearch(ctx context.Context, req RipgrepSearchRequest) (
 		}, nil
 	}
 
+	req.Pattern = pattern
 	return builtinGoSearch(ctx, root, req, limit, t0)
 }
 
@@ -127,10 +135,7 @@ func parseRipgrepJSONLine(line string) (RipgrepMatch, bool) {
 		col = env.Data.Submatches[0].Start + 1
 		matchText = env.Data.Submatches[0].Match.Text
 	}
-	text := strings.TrimRight(env.Data.Lines.Text, "\r\n")
-	if len(text) > 260 {
-		text = text[:260] + "…"
-	}
+	text := truncateRunes(strings.TrimRight(env.Data.Lines.Text, "\r\n"), 260)
 	return RipgrepMatch{
 		FilePath:   env.Data.Path.Text,
 		LineNumber: env.Data.LineNumber,
@@ -138,6 +143,107 @@ func parseRipgrepJSONLine(line string) (RipgrepMatch, bool) {
 		LineText:   text,
 		MatchText:  matchText,
 	}, true
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes]) + "…"
+}
+
+func splitGlobPatterns(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	parts := make([]string, 0, 4)
+	depth := 0
+	start := 0
+	for i, r := range raw {
+		switch r {
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+			}
+		case ',', ';':
+			if depth == 0 {
+				if p := strings.TrimSpace(raw[start:i]); p != "" {
+					parts = append(parts, p)
+				}
+				start = i + 1
+			}
+		}
+	}
+	if p := strings.TrimSpace(raw[start:]); p != "" {
+		parts = append(parts, p)
+	}
+	return parts
+}
+
+func expandBraceGlob(pat string) []string {
+	l := strings.IndexByte(pat, '{')
+	r := strings.IndexByte(pat, '}')
+	if l < 0 || r <= l {
+		return []string{pat}
+	}
+	prefix := pat[:l]
+	suffix := pat[r+1:]
+	alts := strings.Split(pat[l+1:r], ",")
+	out := make([]string, 0, len(alts))
+	for _, a := range alts {
+		out = append(out, prefix+strings.TrimSpace(a)+suffix)
+	}
+	return out
+}
+
+func matchSingleGlob(relSlash, baseName, pat string) bool {
+	pat = strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(pat)), "**/")
+	for _, expanded := range expandBraceGlob(pat) {
+		if strings.Contains(expanded, "/") {
+			if ok, _ := filepath.Match(expanded, relSlash); ok {
+				return true
+			}
+		} else {
+			if ok, _ := filepath.Match(expanded, baseName); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchGlobFilter(root, fullPath, baseName, globFilter string) bool {
+	pats := splitGlobPatterns(globFilter)
+	if len(pats) == 0 {
+		return true
+	}
+	rel, err := filepath.Rel(root, fullPath)
+	if err != nil {
+		rel = baseName
+	}
+	relSlash := filepath.ToSlash(rel)
+	hasInclude := false
+	matchedInclude := false
+	for _, p := range pats {
+		if strings.HasPrefix(p, "!") {
+			if matchSingleGlob(relSlash, baseName, strings.TrimPrefix(p, "!")) {
+				return false
+			}
+		} else {
+			hasInclude = true
+			if matchSingleGlob(relSlash, baseName, p) {
+				matchedInclude = true
+			}
+		}
+	}
+	if hasInclude {
+		return matchedInclude
+	}
+	return true
 }
 
 func builtinGoSearch(ctx context.Context, root string, req RipgrepSearchRequest, limit int, t0 time.Time) (RipgrepSearchResult, error) {
@@ -152,17 +258,19 @@ func builtinGoSearch(ctx context.Context, root string, req RipgrepSearchRequest,
 		if err != nil {
 			return RipgrepSearchResult{}, fmt.Errorf("正则表达式无效: %w", err)
 		}
-	}
-	needle := req.Pattern
-	if !req.CaseSensitive {
-		needle = strings.ToLower(needle)
+	} else if !req.CaseSensitive {
+		// 使用 QuoteMeta + (?i) 避免 Unicode 大小写折叠改变字节长度导致切片越界。
+		re = regexp.MustCompile("(?i)" + regexp.QuoteMeta(req.Pattern))
 	}
 	glob := strings.TrimSpace(req.GlobFilter)
 	matches := make([]RipgrepMatch, 0, 64)
 	truncated := false
 
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, wErr error) error {
-		if wErr != nil || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if wErr != nil {
 			return nil
 		}
 		if d.IsDir() {
@@ -176,11 +284,8 @@ func builtinGoSearch(ctx context.Context, root string, req RipgrepSearchRequest,
 			truncated = true
 			return fs.SkipAll
 		}
-		if glob != "" {
-			ok, _ := filepath.Match(glob, d.Name())
-			if !ok {
-				return nil
-			}
+		if glob != "" && !matchGlobFilter(root, p, d.Name(), glob) {
+			return nil
 		}
 		fi, statErr := d.Info()
 		if statErr != nil || fi.Size() > 4*1024*1024 || fi.Size() == 0 {
@@ -196,6 +301,9 @@ func builtinGoSearch(ctx context.Context, root string, req RipgrepSearchRequest,
 		sc.Buffer(make([]byte, 32*1024), 512*1024)
 		lineNo := 0
 		for sc.Scan() {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			lineNo++
 			line := sc.Text()
 			if strings.ContainsRune(line, 0) {
@@ -208,26 +316,16 @@ func builtinGoSearch(ctx context.Context, root string, req RipgrepSearchRequest,
 					col = loc[0] + 1
 					mText = line[loc[0]:loc[1]]
 				}
-			} else {
-				hay := line
-				if !req.CaseSensitive {
-					hay = strings.ToLower(line)
-				}
-				if idx := strings.Index(hay, needle); idx >= 0 {
-					col = idx + 1
-					mText = line[idx : idx+len(req.Pattern)]
-				}
+			} else if idx := strings.Index(line, req.Pattern); idx >= 0 {
+				col = idx + 1
+				mText = line[idx : idx+len(req.Pattern)]
 			}
 			if col > 0 {
-				display := line
-				if len(display) > 260 {
-					display = display[:260] + "…"
-				}
 				matches = append(matches, RipgrepMatch{
 					FilePath:   p,
 					LineNumber: lineNo,
 					Column:     col,
-					LineText:   display,
+					LineText:   truncateRunes(line, 260),
 					MatchText:  mText,
 				})
 				if len(matches) >= limit {

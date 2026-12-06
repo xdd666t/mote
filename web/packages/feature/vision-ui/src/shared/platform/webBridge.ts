@@ -153,6 +153,28 @@ async function convertBlobToFullResPng(sourceBlob: Blob): Promise<Blob> {
   }
 }
 
+function inferFormatFromMimeOrMagic(bytes: Uint8Array, mimeType?: string): string {
+  const lower = (mimeType || '').toLowerCase();
+  if (lower.includes('qoi')) return 'qoi';
+  if (lower.includes('tiff') || lower.includes('tif')) return 'tiff';
+  if (lower.includes('jxl')) return 'jxl';
+  if (lower.includes('heic') || lower.includes('heif')) return 'heic';
+  if (lower.includes('avif')) return 'avif';
+  if (bytes.byteLength >= 4 && bytes[0] === 0x71 && bytes[1] === 0x6f && bytes[2] === 0x69 && bytes[3] === 0x66) {
+    return 'qoi';
+  }
+  if (bytes.byteLength >= 4 && ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) || (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a))) {
+    return 'tiff';
+  }
+  if (bytes.byteLength >= 2 && bytes[0] === 0xff && bytes[1] === 0x0a) return 'jxl';
+  if (bytes.byteLength >= 12 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+    if (brand === 'avif' || brand === 'avis') return 'avif';
+    if (brand === 'heic' || brand === 'heix' || brand === 'mif1') return 'heic';
+  }
+  return 'png';
+}
+
 async function resolveClipboardPngBlob(payload: CopyImagePayload): Promise<Blob> {
   if (typeof payload === 'string') {
     const fetched = await (await fetch(payload)).blob();
@@ -164,7 +186,14 @@ async function resolveClipboardPngBlob(payload: CopyImagePayload): Promise<Blob>
     return new Blob([toBlobPart(rawBytes)], { type: 'image/png' });
   }
   const sourceMime = inferImageMimeFromMagic(rawBytes, hintMime);
-  return convertBlobToFullResPng(new Blob([toBlobPart(rawBytes)], { type: sourceMime }));
+  try {
+    return await convertBlobToFullResPng(new Blob([toBlobPart(rawBytes)], { type: sourceMime }));
+  } catch {
+    const fmt = inferFormatFromMimeOrMagic(rawBytes, hintMime);
+    const { decodeImageToImageData, imageDataToPreviewPngBlob } = await import('../wasm');
+    const decoded = await decodeImageToImageData(rawBytes, fmt, hintMime || sourceMime);
+    return imageDataToPreviewPngBlob(decoded.imageData);
+  }
 }
 
 async function copyImageInWeb(payload: CopyImagePayload): Promise<boolean> {

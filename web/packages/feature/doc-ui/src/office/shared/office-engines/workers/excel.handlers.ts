@@ -284,6 +284,8 @@ async function splitSheetByColumn(req: {
     const safeBase = trimmedBase ? sanitizeFileName(trimmedBase, '拆分结果') : '拆分结果';
     return [{ name: `${safeBase}_按列拆分多Sheet.xlsx`, bytes: await buildXlsxBytes({ sheets: sheetsToWrite }) }];
   }
+  const trimmedBase = req.sourceBaseName.trim();
+  const safeBase = trimmedBase ? sanitizeFileName(trimmedBase, '拆分结果') : '拆分结果';
   const usedNames = new Set<string>();
   const outputs: Array<{ name: string; bytes: Uint8Array }> = [];
   for (const [groupKey, rows] of buckets.entries()) {
@@ -296,7 +298,7 @@ async function splitSheetByColumn(req: {
     }
     usedNames.add(uniqueName.toLowerCase());
     const bytes = await buildXlsxBytes({ sheets: [{ name: uniqueName, headers: req.sheet.headers, rows }] });
-    outputs.push({ name: `${req.sourceBaseName}_${uniqueName}.xlsx`, bytes });
+    outputs.push({ name: `${safeBase}_${uniqueName}.xlsx`, bytes });
   }
   return outputs;
 }

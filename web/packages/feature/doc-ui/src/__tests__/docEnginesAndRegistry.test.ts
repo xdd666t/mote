@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PDFDocument } from "@cantoo/pdf-lib";
-import { unzipSync } from "fflate";
+import { strToU8, unzipSync } from "fflate";
 import {
   ALL_TOOL_IDS,
   createOfficeFileFromBytes,
@@ -14,6 +14,14 @@ import { computeDocumentDiff } from "../office/features/doc-diff/services/docDif
 import { parseInvoiceMetadataFromText, sumInvoiceAmounts } from "../office/features/pdf-imposition/services/invoiceParser";
 import { buildDocxFromMarkdown } from "../office/features/word-studio/services/markdownToDocx";
 import { auditDocumentPrivacy, scrubAndReAuditDocument } from "../office/features/privacy-scrub/services/privacyScrubEngine";
+import { auditOoxmlEntries, scrubOoxmlEntries } from "../office/shared/office-engines/workers/ooxmlPrivacy.helpers";
+import {
+  inspectPptxEntries,
+  inspectXlsxProtectionEntries,
+  unlockXlsxProtectionEntries,
+} from "../office/shared/office-engines/workers/ooxmlOffice.helpers";
+import { EXCEL_WORKER_HANDLERS } from "../office/shared/office-engines/workers/excel.handlers";
+import { createMotePlatformBridge } from "../office/shared/platform";
 
 describe("Mote Doc 15-workshop registry, routing, and offline engines", () => {
   it("registers all 15 production workshops including Mote native OCR and engine-convert", () => {
@@ -131,5 +139,104 @@ describe("Mote Doc 15-workshop registry, routing, and offline engines", () => {
     });
     expect(cleanedFile.bytes.byteLength).toBeGreaterThan(100);
     expect(postFindings.length).toBe(0);
+  });
+
+  it("audits and scrubs OOXML core/app/comments/revisions/notes down to zero findings", () => {
+    const entries: Record<string, Uint8Array> = {
+      "docProps/core.xml": strToU8(
+        `<?xml version="1.0"?><cp:coreProperties xmlns:cp="urn:cp" xmlns:dc="urn:dc"><dc:creator>保密作者</dc:creator><cp:lastModifiedBy>复核人</cp:lastModifiedBy></cp:coreProperties>`,
+      ),
+      "docProps/app.xml": strToU8(
+        `<?xml version="1.0"?><Properties><Company>内部公司</Company><TotalTime>42</TotalTime></Properties>`,
+      ),
+      "word/comments.xml": strToU8(`<w:comments><w:comment>敏感批注</w:comment></w:comments>`),
+      "word/document.xml": strToU8(
+        `<w:document><w:body><w:p><w:ins><w:r><w:t>新增</w:t></w:r></w:ins><w:del><w:r><w:t>删除</w:t></w:r></w:del></w:p></w:body></w:document>`,
+      ),
+      "ppt/notesSlides/notesSlide1.xml": strToU8(
+        `<p:notes><p:sp><p:txBody><a:p><a:r><a:t>内部讲稿</a:t></a:r></a:p></p:txBody></p:sp></p:notes>`,
+      ),
+    };
+    const before = auditOoxmlEntries(entries);
+    expect(before.length).toBeGreaterThanOrEqual(5);
+
+    const scrubbed = scrubOoxmlEntries(entries, {
+      clearCoreProps: true,
+      clearAppAndHistory: true,
+      clearCommentsAndRevisions: true,
+    });
+    const after = auditOoxmlEntries(scrubbed);
+    expect(after.length).toBe(0);
+    expect(scrubbed["word/comments.xml"]).toBeUndefined();
+  });
+
+  it("inspects and unlocks Excel sheet protection and inspects PPTX media/notes", () => {
+    const xlsxEntries: Record<string, Uint8Array> = {
+      "xl/workbook.xml": strToU8(
+        `<workbook xmlns:r="urn:r"><workbookProtection lockStructure="1"/><sheets><sheet name="财务台账" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      ),
+      "xl/_rels/workbook.xml.rels": strToU8(
+        `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+      ),
+      "xl/worksheets/sheet1.xml": strToU8(
+        `<worksheet><sheetData/><sheetProtection sheet="1" objects="1"/></worksheet>`,
+      ),
+    };
+    const report = inspectXlsxProtectionEntries(xlsxEntries);
+    expect(report.workbookProtected).toBe(true);
+    expect(report.protectedSheets).toEqual([{ sheetName: "财务台账", xmlPath: "xl/worksheets/sheet1.xml" }]);
+
+    const { nextEntries, removedCount } = unlockXlsxProtectionEntries(xlsxEntries);
+    expect(removedCount).toBe(2);
+    const after = inspectXlsxProtectionEntries(nextEntries);
+    expect(after.workbookProtected).toBe(false);
+    expect(after.protectedSheets.length).toBe(0);
+
+    const pptEntries: Record<string, Uint8Array> = {
+      "ppt/media/image1.png": new Uint8Array([137, 80, 78, 71]),
+      "ppt/slides/slide1.xml": strToU8(`<p:sld><a:t>标题</a:t></p:sld>`),
+      "ppt/notesSlides/notesSlide1.xml": strToU8(`<p:notes><a:t>演讲提示</a:t></p:notes>`),
+    };
+    const pptReport = inspectPptxEntries(pptEntries);
+    expect(pptReport.mediaEntries.length).toBe(1);
+    expect(pptReport.slides[0]?.slideText).toBe("标题");
+    expect(pptReport.slides[0]?.speakerNotes).toBe("演讲提示");
+  });
+
+  it("sanitizes unsafe sourceBaseName during Excel multi-file column split", async () => {
+    const outputs = await EXCEL_WORKER_HANDLERS.splitSheetByColumn({
+      sheet: {
+        name: "员工表",
+        headers: ["姓名", "部门"],
+        rows: [
+          ["张三", "研发/A组"],
+          ["李四", "市场:B组"],
+        ],
+      },
+      colIndex: 1,
+      sourceBaseName: "报表:2026*Q4?",
+      outputMode: "multi-file",
+    });
+    expect(outputs.length).toBe(2);
+    for (const out of outputs) {
+      expect(out.name).not.toMatch(/[:*?"<>|\\/]/);
+      expect(out.bytes.byteLength).toBeGreaterThan(500);
+    }
+  });
+
+  it("observes document data-theme changes in createMotePlatformBridge.onThemeChange", async () => {
+    const bridge = createMotePlatformBridge(null);
+    document.documentElement.dataset.theme = "light";
+    const observed: boolean[] = [];
+    const unsubscribe = bridge.onThemeChange((isDark) => observed.push(isDark));
+    try {
+      document.documentElement.dataset.theme = "dark";
+      await Promise.resolve();
+      document.documentElement.dataset.theme = "light";
+      await Promise.resolve();
+      expect(observed).toEqual([true, false]);
+    } finally {
+      unsubscribe();
+    }
   });
 });

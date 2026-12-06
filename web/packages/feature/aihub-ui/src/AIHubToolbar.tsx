@@ -215,7 +215,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
               {privacyMode ? <EyeOff size={14} /> : <Eye size={14} />}
             </MoteIconButton>
             <MoteIconButton
-              title="刷新当前可见账号配额"
+              title="手动刷新配额（先按序刷新当前可见账号，再刷新已筛选隐藏账号）"
               aria-label="刷新配额"
               data-testid="ai-refresh-all"
               disabled={refreshingAll}

@@ -42,6 +42,7 @@ export interface VisionJobUpdate {
   detail?: string;
   outputPath?: string;
   error?: string;
+  errorMessage?: string;
 }
 
 export interface MoteVisionRelayItem {

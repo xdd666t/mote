@@ -19,6 +19,24 @@ interface RgMatch {
   matchText: string;
 }
 
+function renderHighlightedLine(lineText: string, matchText: string): React.ReactNode {
+  if (!matchText) return lineText;
+  const idx = lineText.indexOf(matchText);
+  if (idx < 0) return lineText;
+  return (
+    <>
+      {lineText.slice(0, idx)}
+      <mark
+        className="rounded px-0.5"
+        style={{ backgroundColor: "var(--mote-accent-soft-strong)", color: "var(--mote-accent)" }}
+      >
+        {matchText}
+      </mark>
+      {lineText.slice(idx + matchText.length)}
+    </>
+  );
+}
+
 export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> = ({ ripgrepReady }) => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
@@ -82,14 +100,18 @@ export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> =
             size="sm"
             variant="secondary"
             onClick={async () => {
-              const r = await env.backend.call("host.pickDirectory", { title: "选择待检索目录" });
-              if (r.path) setRootDir(r.path);
+              try {
+                const r = await env.backend.call("host.pickDirectory", { title: "选择待检索目录" });
+                if (r.path) setRootDir(r.path);
+              } catch (err) {
+                showMoteToast(err instanceof Error ? err.message : "打开目录选择器失败");
+              }
             }}
           >
             选择目录
           </MoteButton>
           <MoteInput value={rootDir} onChange={(e) => setRootDir(e.target.value)} placeholder="本地代码仓 / 文档目录绝对路径..." className="min-w-[200px] flex-1 text-xs" />
-          <MoteInput value={globFilter} onChange={(e) => setGlobFilter(e.target.value)} placeholder="文件过滤 (如 *.ts / *.go)" className="w-40 text-xs font-mono" />
+          <MoteInput value={globFilter} onChange={(e) => setGlobFilter(e.target.value)} placeholder="过滤 (如 *.{ts,go}, !*.min.js)" className="w-48 text-xs font-mono" />
         </div>
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <MoteInput
@@ -136,10 +158,15 @@ export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> =
                     </span>
                   </div>
                   <div className="mt-0.5 truncate font-mono text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
-                    {m.lineText}
+                    {renderHighlightedLine(m.lineText, m.matchText)}
                   </div>
                 </div>
-                <MoteButton size="sm" variant="ghost" icon={<FolderOpen size={12} />} onClick={() => void env.backend.call("host.showInFolder", { path: m.filePath })}>
+                <MoteButton
+                  size="sm"
+                  variant="ghost"
+                  icon={<FolderOpen size={12} />}
+                  onClick={() => void env.backend.call("host.showInFolder", { path: m.filePath }).catch(() => {})}
+                >
                   定位
                 </MoteButton>
               </div>
@@ -147,7 +174,7 @@ export const RipgrepSearchStudio: React.FC<{ readonly ripgrepReady: boolean }> =
           </div>
         ) : (
           <div className="flex h-full min-h-[260px] items-center justify-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-            选择代码库或本地文档目录，输入关键字或正则实现毫秒级精准全文定位
+            {meta ? "未找到匹配内容，可尝试关闭「区分大小写」或放宽文件过滤条件" : "选择代码库或本地文档目录，输入关键字或正则实现毫秒级精准全文定位"}
           </div>
         )}
       </div>

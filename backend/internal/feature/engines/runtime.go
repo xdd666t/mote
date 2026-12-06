@@ -3,10 +3,7 @@ package engines
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,19 +35,23 @@ type EngineHubSnapshot struct {
 }
 
 type Runtime struct {
-	mu           sync.RWMutex
-	paths        foundation.AppPaths
-	store        *persistence.Store
-	httpClient   *netutil.Client
-	jobManager   *jobs.Manager
-	logger       *logging.Logger
-	mirrorFunc   func() string
-	onBroadcast  func(topic string, payload any)
-	customPaths  map[string]string
-	installing   map[string]string // engineID -> jobID
-	lastErrors   map[string]string
-	cachedSnaps  map[string]EngineStatusSnapshot
-	cachedModels []ModelStatusSnapshot
+	mu             sync.RWMutex
+	scanMu         sync.Mutex
+	paths          foundation.AppPaths
+	store          *persistence.Store
+	httpClient     *netutil.Client
+	jobManager     *jobs.Manager
+	logger         *logging.Logger
+	mirrorFunc     func() string
+	onBroadcast    func(topic string, payload any)
+	githubAPIBase  string
+	exiftoolVerURL string
+	exiftoolURLTpl string
+	customPaths    map[string]string
+	installing     map[string]string // engineID or "model:<id>" -> jobID
+	lastErrors     map[string]string
+	cachedSnaps    map[string]EngineStatusSnapshot
+	cachedModels   []ModelStatusSnapshot
 }
 
 func NewRuntime(
@@ -107,10 +108,56 @@ func (r *Runtime) saveCustomPaths(ctx context.Context) error {
 	return r.store.PutDocument(ctx, enginesNamespace, customPathsKey, string(raw), time.Now().UnixMilli())
 }
 
+// pruneFinishedInstalls 清理已终结（如排队时被取消）但未触发 runner 回调的僵尸安装标记。
+func (r *Runtime) pruneFinishedInstalls() {
+	if r.jobManager == nil {
+		return
+	}
+	r.mu.RLock()
+	if len(r.installing) == 0 {
+		r.mu.RUnlock()
+		return
+	}
+	snapshotKeys := make(map[string]string, len(r.installing))
+	for k, v := range r.installing {
+		snapshotKeys[k] = v
+	}
+	r.mu.RUnlock()
+
+	jobStatus := make(map[string]string)
+	for _, rec := range r.jobManager.Snapshot() {
+		jobStatus[rec.ID] = rec.Status
+	}
+
+	var stale []string
+	for key, jobID := range snapshotKeys {
+		if jobID == "" || jobID == installPendingMarker {
+			continue
+		}
+		st, exists := jobStatus[jobID]
+		if !exists || (st != jobs.StatusQueued && st != jobs.StatusRunning) {
+			stale = append(stale, key)
+		}
+	}
+	if len(stale) == 0 {
+		return
+	}
+	r.mu.Lock()
+	for _, key := range stale {
+		if r.installing[key] == snapshotKeys[key] {
+			delete(r.installing, key)
+		}
+	}
+	r.mu.Unlock()
+}
+
 // Rescan 重新探测所有受管目录、自定义绑定路径与系统 PATH 中的开源引擎。
 func (r *Runtime) Rescan() EngineHubSnapshot {
+	r.scanMu.Lock()
+	defer r.scanMu.Unlock()
+
+	r.pruneFinishedInstalls()
 	platKey := platform.PlatformKey()
-	next := make(map[string]EngineStatusSnapshot, len(BuiltinCatalog))
 
 	r.mu.RLock()
 	customCopy := make(map[string]string, len(r.customPaths))
@@ -127,13 +174,45 @@ func (r *Runtime) Rescan() EngineHubSnapshot {
 	}
 	r.mu.RUnlock()
 
-	for _, spec := range BuiltinCatalog {
-		snap := r.probeSingle(spec, platKey, customCopy[spec.ID], installCopy[spec.ID], errCopy[spec.ID])
-		next[spec.ID] = snap
+	results := make([]EngineStatusSnapshot, len(BuiltinCatalog))
+	sem := make(chan struct{}, maxConcurrentEngineScan)
+	var wg sync.WaitGroup
+	for i, spec := range BuiltinCatalog {
+		wg.Add(1)
+		go func(idx int, sp EngineSpec) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			results[idx] = r.probeSingle(sp, platKey, customCopy[sp.ID], installCopy[sp.ID], errCopy[sp.ID])
+		}(i, spec)
+	}
+	wg.Wait()
+
+	next := make(map[string]EngineStatusSnapshot, len(BuiltinCatalog))
+	for i, spec := range BuiltinCatalog {
+		next[spec.ID] = results[i]
 	}
 	models := r.probeModelsLocked(installCopy, errCopy)
 
 	r.mu.Lock()
+	// 合并扫描期间新发起的 installing 状态，避免并发覆盖
+	for id, jobID := range r.installing {
+		if strings.HasPrefix(id, "model:") {
+			modelID := strings.TrimPrefix(id, "model:")
+			for i := range models {
+				if models[i].Spec.ID == modelID && jobID != "" {
+					models[i].Status = "installing"
+					models[i].InstallJobID = jobID
+				}
+			}
+			continue
+		}
+		if snap, exists := next[id]; exists && jobID != "" {
+			snap.Status = "installing"
+			snap.InstallJobID = jobID
+			next[id] = snap
+		}
+	}
 	r.cachedSnaps = next
 	r.cachedModels = models
 	r.mu.Unlock()
@@ -224,13 +303,18 @@ func (r *Runtime) probeVersionQuick(binPath string, args []string) string {
 	for _, line := range strings.Split(out, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed != "" {
-			if len(trimmed) > 72 {
-				return trimmed[:72] + "…"
-			}
-			return trimmed
+			return truncateRunes(trimmed, 72)
 		}
 	}
 	return "已就绪"
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes]) + "…"
 }
 
 func (r *Runtime) Snapshot() EngineHubSnapshot {
@@ -271,7 +355,11 @@ func (r *Runtime) Snapshot() EngineHubSnapshot {
 func (r *Runtime) ResolveBinary(engineID string) (string, bool) {
 	r.mu.RLock()
 	snap, ok := r.cachedSnaps[engineID]
+	installing := r.installing[engineID] != ""
 	r.mu.RUnlock()
+	if installing {
+		return "", false
+	}
 	if ok && snap.Status == "ready" && snap.BinaryPath != "" {
 		return snap.BinaryPath, true
 	}
@@ -284,8 +372,14 @@ func (r *Runtime) BindCustomPath(ctx context.Context, engineID, binaryPath strin
 	if !found {
 		return r.Snapshot(), fmt.Errorf("未知引擎标识: %s", engineID)
 	}
+	if spec.Tier == "builtin" {
+		return r.Snapshot(), fmt.Errorf("%s 为内置引擎，不支持绑定外部路径", spec.Name)
+	}
 	trimmed := strings.TrimSpace(binaryPath)
 	if trimmed != "" {
+		if absPath, absErr := filepath.Abs(trimmed); absErr == nil {
+			trimmed = absPath
+		}
 		info, err := os.Stat(trimmed)
 		if err != nil || info.IsDir() {
 			return r.Snapshot(), fmt.Errorf("指定的引擎可执行文件不存在: %s", trimmed)
@@ -312,6 +406,16 @@ func (r *Runtime) Uninstall(engineID string) (EngineHubSnapshot, error) {
 	if !found {
 		return r.Snapshot(), fmt.Errorf("未知引擎标识: %s", engineID)
 	}
+	if spec.Tier == "builtin" {
+		return r.Snapshot(), fmt.Errorf("%s 为内置引擎，无法卸载", spec.Name)
+	}
+	r.pruneFinishedInstalls()
+	r.mu.RLock()
+	installing := r.installing[spec.ID] != ""
+	r.mu.RUnlock()
+	if installing {
+		return r.Snapshot(), fmt.Errorf("%s 正在安装中，请先取消安装任务后再卸载", spec.Name)
+	}
 	managedDir := filepath.Join(r.paths.EnginesDir, spec.ID)
 	if err := os.RemoveAll(managedDir); err != nil {
 		return r.Snapshot(), fmt.Errorf("清理受管引擎目录失败: %w", err)
@@ -323,142 +427,6 @@ func (r *Runtime) Uninstall(engineID string) (EngineHubSnapshot, error) {
 		r.logger.Info("engines", "已卸载受管引擎 %s", spec.Name)
 	}
 	return r.Rescan(), nil
-}
-
-// Install 异步提交受管引擎一键拉取、SHA-256 校验（如上游提供摘要）、防爆解压与健康探针任务。
-func (r *Runtime) Install(engineID string) (jobs.JobRecord, error) {
-	spec, found := findSpec(engineID)
-	if !found {
-		return jobs.JobRecord{}, fmt.Errorf("未知引擎标识: %s", engineID)
-	}
-	platKey := platform.PlatformKey()
-	pattern := strings.TrimSpace(spec.AssetPatterns[platKey])
-	directURL := strings.TrimSpace(spec.DirectURLs[platKey])
-	if (spec.GitHubRepo == "" || pattern == "") && directURL == "" {
-		return jobs.JobRecord{}, fmt.Errorf("%s 暂未配置 %s 平台自动拉取源，请绑定本机已安装路径", spec.Name, platKey)
-	}
-
-	r.mu.Lock()
-	if existingJob := r.installing[spec.ID]; existingJob != "" {
-		r.mu.Unlock()
-		return jobs.JobRecord{}, fmt.Errorf("%s 正在安装中", spec.Name)
-	}
-	r.mu.Unlock()
-
-	jobRec := r.jobManager.Submit("engine.install", "安装引擎 · "+spec.Name, func(ctx context.Context, report jobs.Reporter) (string, error) {
-		defer func() {
-			r.mu.Lock()
-			delete(r.installing, spec.ID)
-			r.mu.Unlock()
-			r.Rescan()
-		}()
-
-		var assetURL, assetName, expectedSHA string
-		var err error
-		if directURL != "" {
-			assetURL = directURL
-			assetName = filepath.Base(directURL)
-			report(12, "准备官方直链安装源", assetName)
-		} else {
-			report(8, "解析官方最新版本", spec.GitHubRepo)
-			assetURL, assetName, expectedSHA, err = r.resolveLatestGitHubAsset(ctx, spec.GitHubRepo, pattern)
-			if err != nil {
-				r.setLastError(spec.ID, err.Error())
-				return "", err
-			}
-		}
-
-		urls := buildCandidateURLs(assetURL, r.mirrorPrefix())
-		tmpArchive := filepath.Join(r.paths.TempDir, fmt.Sprintf("%s-%d-%s", spec.ID, time.Now().Unix(), assetName))
-		defer func() { _ = os.Remove(tmpArchive) }()
-
-		report(15, "下载安装包", assetName)
-		actualSHA, err := r.httpClient.DownloadFile(ctx, netutil.DownloadOptions{
-			URLs:           urls,
-			DestPath:       tmpArchive,
-			ExpectedSHA256: expectedSHA,
-			OnProgress: func(downloaded, total int64) {
-				if total > 0 {
-					pct := 15 + int(float64(downloaded)/float64(total)*65.0)
-					report(pct, "下载中", fmt.Sprintf("%.1f / %.1f MB", float64(downloaded)/(1024*1024), float64(total)/(1024*1024)))
-				}
-			},
-		})
-		if err != nil {
-			r.setLastError(spec.ID, err.Error())
-			return "", err
-		}
-		if r.logger != nil {
-			r.logger.Info("engines", "引擎 %s 下载完成 (SHA-256=%s)", spec.Name, actualSHA[:16]+"...")
-		}
-
-		report(84, "安全解压与落盘", "校验路径穿越与解压体积上限")
-		stageDir := filepath.Join(r.paths.EnginesDir, spec.ID+".staging")
-		_ = os.RemoveAll(stageDir)
-		if mkErr := os.MkdirAll(stageDir, 0o755); mkErr != nil {
-			r.setLastError(spec.ID, mkErr.Error())
-			return "", mkErr
-		}
-		defer func() { _ = os.RemoveAll(stageDir) }()
-
-		lowerName := strings.ToLower(assetName)
-		switch {
-		case strings.HasSuffix(lowerName, ".zip"):
-			if err = netutil.SafeExtractZip(tmpArchive, stageDir); err != nil {
-				r.setLastError(spec.ID, err.Error())
-				return "", err
-			}
-		case strings.HasSuffix(lowerName, ".tar.gz") || strings.HasSuffix(lowerName, ".tgz"):
-			if err = netutil.SafeExtractTarGz(tmpArchive, stageDir); err != nil {
-				r.setLastError(spec.ID, err.Error())
-				return "", err
-			}
-		case strings.HasSuffix(lowerName, ".tar.bz2") || strings.HasSuffix(lowerName, ".tbz2"):
-			if err = netutil.SafeExtractTarBz2(tmpArchive, stageDir); err != nil {
-				r.setLastError(spec.ID, err.Error())
-				return "", err
-			}
-		default:
-			rawBytes, readErr := os.ReadFile(tmpArchive)
-			if readErr != nil {
-				r.setLastError(spec.ID, readErr.Error())
-				return "", readErr
-			}
-			destBin := filepath.Join(stageDir, assetName)
-			if writeErr := persistence.AtomicWriteFile(destBin, rawBytes, 0o755); writeErr != nil {
-				r.setLastError(spec.ID, writeErr.Error())
-				return "", writeErr
-			}
-		}
-
-		binPath := findBinaryInDir(stageDir, spec.BinaryNames)
-		if binPath == "" {
-			err = fmt.Errorf("安装包中未找到预期可执行文件 (%v)", spec.BinaryNames)
-			r.setLastError(spec.ID, err.Error())
-			return "", err
-		}
-		if strings.EqualFold(filepath.Base(binPath), "exiftool(-k).exe") {
-			normalized := filepath.Join(filepath.Dir(binPath), "exiftool.exe")
-			_ = os.Rename(binPath, normalized)
-		}
-
-		report(94, "原子切换目录", spec.ID)
-		finalDir := filepath.Join(r.paths.EnginesDir, spec.ID)
-		_ = os.RemoveAll(finalDir)
-		if err = os.Rename(stageDir, finalDir); err != nil {
-			r.setLastError(spec.ID, err.Error())
-			return "", err
-		}
-		finalBin := findBinaryInDir(finalDir, spec.BinaryNames)
-		r.setLastError(spec.ID, "")
-		return finalBin, nil
-	})
-
-	r.mu.Lock()
-	r.installing[spec.ID] = jobRec.ID
-	r.mu.Unlock()
-	r.Rescan()
-	return jobRec, nil
 }
 
 func (r *Runtime) setLastError(engineID, msg string) {
@@ -485,54 +453,6 @@ func buildCandidateURLs(officialURL, mirrorPrefix string) []string {
 	return []string{officialURL}
 }
 
-type ghReleaseAsset struct {
-	Name               string `json:"name"`
-	BrowserDownloadURL string `json:"browser_download_url"`
-	Digest             string `json:"digest"`
-}
-
-type ghReleaseResp struct {
-	TagName string           `json:"tag_name"`
-	Assets  []ghReleaseAsset `json:"assets"`
-}
-
-func (r *Runtime) resolveLatestGitHubAsset(ctx context.Context, repo, pattern string) (downloadURL, assetName, sha256Hex string, err error) {
-	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-	if err != nil {
-		return "", "", "", err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "Mote-Desktop-EngineHub/0.1")
-
-	resp, err := r.httpClient.HTTPClient().Do(req)
-	if err != nil {
-		return "", "", "", fmt.Errorf("查询上游发布信息失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return "", "", "", fmt.Errorf("GitHub API 返回 HTTP %d (%s)", resp.StatusCode, repo)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
-	if err != nil {
-		return "", "", "", err
-	}
-	var release ghReleaseResp
-	if err = json.Unmarshal(body, &release); err != nil {
-		return "", "", "", err
-	}
-
-	needle := strings.ToLower(pattern)
-	for _, asset := range release.Assets {
-		if strings.Contains(strings.ToLower(asset.Name), needle) {
-			digest := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(asset.Digest)), "sha256:")
-			return asset.BrowserDownloadURL, asset.Name, digest, nil
-		}
-	}
-	return "", "", "", errors.New("未在官方最新版本中找到匹配当前平台的二进制包")
-}
-
 func findSpec(id string) (EngineSpec, bool) {
 	for _, s := range BuiltinCatalog {
 		if s.ID == id {
@@ -542,26 +462,37 @@ func findSpec(id string) (EngineSpec, bool) {
 	return EngineSpec{}, false
 }
 
+// findBinaryInDir 按 names 声明的优先级顺序在 root 下查找目标可执行文件。
 func findBinaryInDir(root string, names []string) string {
-	if _, err := os.Stat(root); err != nil {
+	if _, err := os.Stat(root); err != nil || len(names) == 0 {
 		return ""
 	}
-	lowerTargets := make(map[string]struct{}, len(names))
-	for _, n := range names {
-		lowerTargets[strings.ToLower(n)] = struct{}{}
+	priority := make(map[string]int, len(names))
+	for idx, n := range names {
+		lower := strings.ToLower(strings.TrimSpace(n))
+		if lower == "" {
+			continue
+		}
+		if _, exists := priority[lower]; !exists {
+			priority[lower] = idx
+		}
 	}
-	var found string
+	bestRank := len(names) + 1
+	bestPath := ""
 	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || found != "" {
+		if err != nil || d.IsDir() {
 			return nil
 		}
-		if _, match := lowerTargets[strings.ToLower(d.Name())]; match {
-			found = p
-			return filepath.SkipAll
+		if rank, ok := priority[strings.ToLower(d.Name())]; ok && rank < bestRank {
+			bestRank = rank
+			bestPath = p
+			if bestRank == 0 {
+				return filepath.SkipAll
+			}
 		}
 		return nil
 	})
-	return found
+	return bestPath
 }
 
 func dirSizeBytes(root string) int64 {

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { usePictureStore } from '../app/store/usePictureStore';
 import {
   buildOutputFileName,
   dedupeExportFileNames,
@@ -209,5 +210,58 @@ describe('createMotePlatformBridge', () => {
         subTab: 'doc-ocr',
       })
     );
+  });
+
+  it('preserves browser-renderable compatibility preview blobUrl when replacing source with non-native output (QOI)', () => {
+    const qoiBytes = new Uint8Array([0x71, 0x6f, 0x69, 0x66, 0, 0, 0, 4, 0, 0, 0, 4, 4, 0]);
+    const store = usePictureStore.getState();
+    usePictureStore.setState({
+      assets: [
+        {
+          id: 'asset-qoi-1',
+          name: 'demo.png',
+          format: 'png',
+          mimeType: 'image/png',
+          originalBytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+          originalSize: 4,
+          originalUrl: 'blob:orig-png',
+          thumbUrl: 'blob:orig-thumb',
+          width: 4,
+          height: 4,
+          hasAlpha: true,
+          addedAt: 1,
+          status: 'done',
+          output: {
+            bytes: qoiBytes,
+            blobUrl: 'blob:compat-png-preview-for-qoi',
+            thumbUrl: 'blob:qoi-compat-thumb',
+            format: 'qoi',
+            mimeType: 'image/qoi',
+            size: qoiBytes.byteLength,
+            width: 4,
+            height: 4,
+            toolId: 'format',
+            summary: '转换为 QOI',
+            durationMs: 10,
+            createdAt: 2,
+          },
+        },
+      ],
+      activeAssetId: 'asset-qoi-1',
+    });
+
+    store.replaceAssetSource('asset-qoi-1', {
+      bytes: qoiBytes,
+      format: 'qoi',
+      mimeType: 'image/qoi',
+      width: 4,
+      height: 4,
+    });
+
+    const updated = usePictureStore.getState().assets[0];
+    expect(updated?.format).toBe('qoi');
+    expect(updated?.originalUrl).toBe('blob:compat-png-preview-for-qoi');
+    expect(updated?.thumbUrl).toBe('blob:qoi-compat-thumb');
+    usePictureStore.setState({ assets: [], activeAssetId: null });
   });
 });

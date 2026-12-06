@@ -81,7 +81,7 @@ export const WebdavRestoreConfirmDialog: React.FC<WebdavRestoreConfirmDialogProp
           <MoteButton
             size="sm"
             variant={restoreMode === "replace" ? "danger" : "primary"}
-            disabled={applyBusy || (!preview.unlocked && !customDecryptPwd.trim())}
+            disabled={applyBusy || (!usingVaultAuto && !customDecryptPwd.trim())}
             onClick={onConfirm}
           >
             {applyBusy

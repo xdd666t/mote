@@ -385,8 +385,12 @@ func (r *Runtime) SubmitAIUpscale(req AIUpscaleRequest) (jobs.JobRecord, error) 
 	if !ok {
 		return jobs.JobRecord{}, fmt.Errorf("尚未安装 Real-ESRGAN / Upscayl NCNN 引擎，请先前往引擎中心一键拉取")
 	}
-	inPath := filepath.Clean(strings.TrimSpace(req.InputPath))
-	if _, err := os.Stat(inPath); err != nil {
+	rawIn := strings.TrimSpace(req.InputPath)
+	if rawIn == "" {
+		return jobs.JobRecord{}, fmt.Errorf("输入图片路径不能为空")
+	}
+	inPath := filepath.Clean(rawIn)
+	if info, err := os.Stat(inPath); err != nil || info.IsDir() {
 		return jobs.JobRecord{}, fmt.Errorf("输入图片不存在: %s", inPath)
 	}
 	scale := req.Scale
@@ -433,16 +437,21 @@ func (r *Runtime) SubmitAIUpscale(req AIUpscaleRequest) (jobs.JobRecord, error) 
 func (r *Runtime) ScrubExifWithEngine(ctx context.Context, paths []string) (BatchProcessResponse, error) {
 	if exBin, ok := r.lookup("exiftool"); ok {
 		items := make([]ProcessedImageItem, 0, len(paths))
+		var totalSaved int64
 		succeeded, failed := 0, 0
 		for _, p := range paths {
-			clean := filepath.Clean(strings.TrimSpace(p))
+			rawP := strings.TrimSpace(p)
+			if rawP == "" {
+				continue
+			}
+			clean := filepath.Clean(rawP)
 			info, err := os.Stat(clean)
-			if err != nil {
+			if err != nil || info.IsDir() {
 				items = append(items, ProcessedImageItem{InputPath: clean, Error: "文件不存在"})
 				failed++
 				continue
 			}
-			outPath := strings.TrimSuffix(clean, filepath.Ext(clean)) + "_clean" + filepath.Ext(clean)
+			outPath := deduplicatePath(strings.TrimSuffix(clean, filepath.Ext(clean)) + "_clean" + filepath.Ext(clean))
 			_, runErr := process.RunOneShot(ctx, process.StartOptions{
 				Name:       "exiftool",
 				Executable: exBin,
@@ -458,15 +467,24 @@ func (r *Runtime) ScrubExifWithEngine(ctx context.Context, paths []string) (Batc
 			if afterInfo != nil {
 				after = afterInfo.Size()
 			}
+			before := info.Size()
+			savedPct := 0
+			if before > 0 {
+				savedPct = int(float64(before-after) / float64(before) * 100.0)
+			}
+			if before > after {
+				totalSaved += before - after
+			}
 			items = append(items, ProcessedImageItem{
 				InputPath:   clean,
 				OutputPath:  outPath,
-				BeforeBytes: info.Size(),
+				BeforeBytes: before,
 				AfterBytes:  after,
+				SavedPct:    savedPct,
 			})
 			succeeded++
 		}
-		return BatchProcessResponse{Items: items, Succeeded: succeeded, Failed: failed}, nil
+		return BatchProcessResponse{Items: items, TotalSaved: totalSaved, Succeeded: succeeded, Failed: failed}, nil
 	}
 	return r.ProcessBatch(ctx, BatchProcessRequest{
 		InputPaths:    paths,

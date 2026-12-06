@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -159,27 +160,125 @@ func (r *Runtime) detectHWEncoders(ffPath string) []string {
 	}
 	r.hwMu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	raw, err := process.RunOneShot(ctx, process.StartOptions{
+	// 使用 OnLine 完整收集输出，避免 16KB 环形缓冲把靠前的视频编码器列表截断。
+	raw, err := runCommandCollectLines(ctx, process.StartOptions{
 		Name:       "ffmpeg-encoders",
 		Executable: ffPath,
 		Args:       []string{"-hide_banner", "-encoders"},
 	})
-	detected := []string{}
+	listed := []string{}
 	if err == nil && raw != "" {
 		candidates := []string{"h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf"}
 		for _, enc := range candidates {
 			if strings.Contains(raw, enc) {
-				detected = append(detected, enc)
+				listed = append(listed, enc)
 			}
 		}
 	}
+
+	// 对编译内置的硬件编码器逐项执行极速 1 帧可用性实测，剔除本机无对应 GPU/驱动的假阳性项。
+	detected := make([]string, 0, len(listed))
+	if len(listed) > 0 {
+		results := make([]bool, len(listed))
+		var wg sync.WaitGroup
+		for i, enc := range listed {
+			wg.Add(1)
+			go func(idx int, codec string) {
+				defer wg.Done()
+				results[idx] = probeHWEncoderUsable(ffPath, codec)
+			}(i, enc)
+		}
+		wg.Wait()
+		for i, ok := range results {
+			if ok {
+				detected = append(detected, listed[i])
+			}
+		}
+	}
+
 	r.hwMu.Lock()
 	r.hwProbedFor = ffPath
 	r.hwEncoders = detected
 	r.hwMu.Unlock()
 	return append([]string(nil), detected...)
+}
+
+func probeHWEncoderUsable(ffPath, codec string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
+	defer cancel()
+	_, err := process.RunOneShot(ctx, process.StartOptions{
+		Name:       "ffmpeg-hw-probe-" + codec,
+		Executable: ffPath,
+		Args: []string{
+			"-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.04",
+			"-frames:v", "1",
+			"-c:v", codec,
+			"-f", "null", "-",
+		},
+	})
+	return err == nil
+}
+
+// runCommandCollectLines 通过带锁 OnLine 完整捕获子进程全部输出，规避 16KB 环形缓冲截断与并发竞态。
+func runCommandCollectLines(ctx context.Context, opts process.StartOptions) (string, error) {
+	var mu sync.Mutex
+	var sb strings.Builder
+	userOnLine := opts.OnLine
+	opts.OnLine = func(line string) {
+		mu.Lock()
+		sb.WriteString(line)
+		sb.WriteByte('\n')
+		mu.Unlock()
+		if userOnLine != nil {
+			userOnLine(line)
+		}
+	}
+	recent, err := process.RunOneShot(ctx, opts)
+	mu.Lock()
+	collected := strings.TrimSpace(sb.String())
+	mu.Unlock()
+	if collected == "" {
+		return recent, err
+	}
+	return collected, err
+}
+
+func extractJSONObject(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}") {
+		return trimmed
+	}
+	start := strings.IndexByte(trimmed, '{')
+	end := strings.LastIndexByte(trimmed, '}')
+	if start >= 0 && end > start {
+		return trimmed[start : end+1]
+	}
+	return trimmed
+}
+
+func isSameFilePath(a, b string) bool {
+	absA, errA := filepath.Abs(strings.TrimSpace(a))
+	absB, errB := filepath.Abs(strings.TrimSpace(b))
+	if errA != nil || errB != nil {
+		absA = filepath.Clean(strings.TrimSpace(a))
+		absB = filepath.Clean(strings.TrimSpace(b))
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(absA, absB)
+	}
+	return absA == absB
+}
+
+func (r *Runtime) ensureTempDir() string {
+	dir := strings.TrimSpace(r.tempDir)
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	_ = os.MkdirAll(dir, 0o755)
+	return dir
 }
 
 // ProbeMedia 通过 ffprobe 解析真实视频/音频封装、编码、分辨率、帧率、多音轨/字幕轨与时长。
@@ -212,7 +311,7 @@ func (r *Runtime) ProbeMedia(ctx context.Context, mediaPath string) (MediaProbeR
 
 	c, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := process.RunOneShot(c, process.StartOptions{
+	out, err := runCommandCollectLines(c, process.StartOptions{
 		Name:       "ffprobe",
 		Executable: probeBin,
 		Args:       []string{"-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", clean},
@@ -244,12 +343,17 @@ func parseFFprobeJSON(clean string, sizeBytes int64, raw string) MediaProbeResul
 			Width        int               `json:"width"`
 			Height       int               `json:"height"`
 			AvgFrameRate string            `json:"avg_frame_rate"`
+			RFrameRate   string            `json:"r_frame_rate"`
+			Duration     string            `json:"duration"`
 			SampleRate   string            `json:"sample_rate"`
 			Channels     int               `json:"channels"`
 			Tags         map[string]string `json:"tags"`
+			Disposition  struct {
+				AttachedPic int `json:"attached_pic"`
+			} `json:"disposition"`
 		} `json:"streams"`
 	}
-	if json.Unmarshal([]byte(raw), &payload) != nil {
+	if json.Unmarshal([]byte(extractJSONObject(raw)), &payload) != nil {
 		return res
 	}
 	res.FormatName = payload.Format.FormatName
@@ -258,13 +362,26 @@ func parseFFprobeJSON(clean string, sizeBytes int64, raw string) MediaProbeResul
 		res.BitrateKbps = br / 1000
 	}
 	for _, st := range payload.Streams {
+		if res.DurationSec <= 0 && st.Duration != "" {
+			if sd, err := strconv.ParseFloat(st.Duration, 64); err == nil && sd > 0 {
+				res.DurationSec = sd
+			}
+		}
 		switch st.CodecType {
 		case "video":
+			// 跳过内嵌专辑封面图 (attached_pic)，避免把带封面的 MP3/FLAC 误判为视频文件。
+			if st.Disposition.AttachedPic == 1 {
+				continue
+			}
 			if res.VideoCodec == "" {
 				res.VideoCodec = st.CodecName
 				res.Width = st.Width
 				res.Height = st.Height
-				res.FPS = parseFFprobeFraction(st.AvgFrameRate)
+				fps := parseFFprobeFraction(st.AvgFrameRate)
+				if fps <= 0 {
+					fps = parseFFprobeFraction(st.RFrameRate)
+				}
+				res.FPS = fps
 			}
 		case "audio":
 			if res.AudioCodec == "" {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"mote/backend/internal/core/jobs"
 	"mote/backend/internal/core/process"
@@ -95,7 +96,10 @@ func (r *Runtime) SubmitTrimLossless(req TrimRequest) (jobs.JobRecord, error) {
 		if req.Accurate {
 			tag = "cut_acc"
 		}
-		outPath = strings.TrimSuffix(inPath, ext) + fmt.Sprintf("_%s_%d_%d%s", tag, int(req.StartSec), int(req.EndSec), ext)
+		outPath = strings.TrimSuffix(inPath, ext) + fmt.Sprintf("_%s_%s_%s%s", tag, formatSecTag(req.StartSec), formatSecTag(req.EndSec), ext)
+	}
+	if isSameFilePath(inPath, outPath) {
+		return jobs.JobRecord{}, fmt.Errorf("输出路径不能与源文件相同，避免覆盖原始媒体")
 	}
 
 	title := "无损快剪 · " + filepath.Base(inPath)
@@ -105,35 +109,65 @@ func (r *Runtime) SubmitTrimLossless(req TrimRequest) (jobs.JobRecord, error) {
 	hwList := r.detectHWEncoders(ffBin)
 
 	return r.jobManager.Submit("media.trim", title, func(ctx context.Context, report jobs.Reporter) (string, error) {
+		_ = os.MkdirAll(filepath.Dir(outPath), 0o755)
 		report(5, "准备截取音视频", fmt.Sprintf("%.2fs -> %.2fs", req.StartSec, req.EndSec))
-		args := []string{
-			"-y", "-hide_banner", "-progress", "pipe:1", "-nostats",
-			"-ss", fmt.Sprintf("%.3f", req.StartSec),
-			"-to", fmt.Sprintf("%.3f", req.EndSec),
-			"-i", inPath,
-		}
-		if req.Accurate {
-			vCodec := pickVideoEncoder("mp4_h264", req.Encoder, hwList)
-			args = append(args, "-c:v", vCodec)
-			if vCodec == "libx264" {
-				args = append(args, "-crf", "20", "-preset", "fast")
+		probe, _ := r.ProbeMedia(ctx, inPath)
+		isAudioOnly := isAudioOnlyInput(inPath, probe)
+
+		buildArgs := func(encoderOverride string) []string {
+			args := []string{
+				"-y", "-hide_banner", "-progress", "pipe:1", "-nostats",
+				"-ss", fmt.Sprintf("%.3f", req.StartSec),
+				"-i", inPath,
+				"-t", fmt.Sprintf("%.3f", clipDur),
 			}
-			args = append(args, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", outPath)
-		} else {
-			args = append(args, "-c", "copy", "-avoid_negative_ts", "make_zero", outPath)
+			if !req.Accurate {
+				return append(args, "-c", "copy", "-avoid_negative_ts", "make_zero", outPath)
+			}
+			if isAudioOnly {
+				args = append(args, "-vn")
+				args = append(args, audioCodecArgsForExt(filepath.Ext(outPath), 192)...)
+				return append(args, outPath)
+			}
+			vCodec := pickVideoEncoder("mp4_h264", encoderOverride, hwList)
+			args = append(args, "-c:v", vCodec)
+			args = append(args, videoQualityArgs(vCodec, 20, 0, "fast")...)
+			args = append(args, "-pix_fmt", "yuv420p")
+			if probe.AudioCodec != "" || probe.FormatName == "" {
+				args = append(args, "-c:a", "aac", "-b:a", "192k")
+			} else {
+				args = append(args, "-an")
+			}
+			if supportsFastStart(outPath) {
+				args = append(args, "-movflags", "+faststart")
+			}
+			return append(args, outPath)
 		}
 
-		speed := ""
-		out, err := process.RunOneShot(ctx, process.StartOptions{
-			Name:       "ffmpeg-trim",
-			Executable: ffBin,
-			Args:       args,
-			OnLine: func(line string) {
-				if pct, detail, hit := ParseFFmpegProgressLine(line, clipDur, &speed); hit {
-					report(pct, "FFmpeg 裁剪中", detail)
-				}
-			},
-		})
+		runTrim := func(args []string) (string, error) {
+			var lineMu sync.Mutex
+			speed := ""
+			return process.RunOneShot(ctx, process.StartOptions{
+				Name:       "ffmpeg-trim",
+				Executable: ffBin,
+				Args:       args,
+				OnLine: func(line string) {
+					lineMu.Lock()
+					pct, detail, hit := ParseFFmpegProgressLine(line, clipDur, &speed)
+					lineMu.Unlock()
+					if hit {
+						report(pct, "FFmpeg 裁剪中", detail)
+					}
+				},
+			})
+		}
+
+		args := buildArgs(req.Encoder)
+		out, err := runTrim(args)
+		if err != nil && req.Accurate && !isAudioOnly && isHardwareEncoderArgs(args) && ctx.Err() == nil {
+			report(12, "硬件编码不可用，自动回退 CPU 软编", filepath.Base(inPath))
+			out, err = runTrim(buildArgs("cpu"))
+		}
 		if err != nil {
 			return "", fmt.Errorf("FFmpeg 裁剪失败: %w (%s)", err, tailLine(out))
 		}
@@ -185,7 +219,12 @@ func (r *Runtime) SubmitTranscode(req TranscodeRequest) (jobs.JobRecord, error) 
 				return "", ctx.Err()
 			}
 			probe, _ := r.ProbeMedia(ctx, inPath)
-			ext, codecArgs := resolveTranscodeArgsPro(preset, req, crf, probe.DurationSec, hwList)
+			hasAudio := probe.FormatName == "" || probe.AudioCodec != ""
+			effReq := req
+			if !hasAudio && !isAudioOnlyPreset(preset) {
+				effReq.MuteAudio = true
+			}
+			ext, codecArgs := resolveTranscodeArgsPro(preset, effReq, crf, probe.DurationSec, hwList)
 			outPath := strings.TrimSpace(req.OutputPath)
 			if outPath == "" || len(cleaned) > 1 {
 				outDir := strings.TrimSpace(req.OutputDir)
@@ -194,6 +233,11 @@ func (r *Runtime) SubmitTranscode(req TranscodeRequest) (jobs.JobRecord, error) 
 				}
 				_ = os.MkdirAll(outDir, 0o755)
 				outPath = filepath.Join(outDir, strings.TrimSuffix(filepath.Base(inPath), filepath.Ext(inPath))+"_"+preset+ext)
+			} else {
+				_ = os.MkdirAll(filepath.Dir(outPath), 0o755)
+			}
+			if isSameFilePath(inPath, outPath) {
+				return "", fmt.Errorf("输出路径不能与源文件相同: %s", outPath)
 			}
 			lastOut = outPath
 
@@ -201,20 +245,40 @@ func (r *Runtime) SubmitTranscode(req TranscodeRequest) (jobs.JobRecord, error) 
 			spanPct := 100 / len(cleaned)
 			report(max(2, basePct), fmt.Sprintf("编码 %d/%d", idx+1, len(cleaned)), filepath.Base(inPath))
 
-			args := append([]string{"-y", "-hide_banner", "-progress", "pipe:1", "-nostats", "-i", inPath}, codecArgs...)
-			args = append(args, outPath)
-			speed := ""
-			out, err := process.RunOneShot(ctx, process.StartOptions{
-				Name:       "ffmpeg-transcode",
-				Executable: ffBin,
-				Args:       args,
-				OnLine: func(line string) {
-					if pct, detail, hit := ParseFFmpegProgressLine(line, probe.DurationSec, &speed); hit {
-						overall := min(98, basePct+(pct*spanPct)/100)
-						report(overall, fmt.Sprintf("编码 %d/%d", idx+1, len(cleaned)), detail)
-					}
-				},
-			})
+			effectiveDur := probe.DurationSec
+			if effReq.Speed >= 0.25 && effReq.Speed <= 4.0 && math.Abs(effReq.Speed-1.0) > 0.01 && effectiveDur > 0 {
+				effectiveDur = effectiveDur / effReq.Speed
+			}
+
+			runTranscode := func(cArgs []string) (string, error) {
+				args := append([]string{"-y", "-hide_banner", "-progress", "pipe:1", "-nostats", "-i", inPath}, cArgs...)
+				args = append(args, outPath)
+				var lineMu sync.Mutex
+				speed := ""
+				return process.RunOneShot(ctx, process.StartOptions{
+					Name:       "ffmpeg-transcode",
+					Executable: ffBin,
+					Args:       args,
+					OnLine: func(line string) {
+						lineMu.Lock()
+						pct, detail, hit := ParseFFmpegProgressLine(line, effectiveDur, &speed)
+						lineMu.Unlock()
+						if hit {
+							overall := min(98, basePct+(pct*spanPct)/100)
+							report(overall, fmt.Sprintf("编码 %d/%d", idx+1, len(cleaned)), detail)
+						}
+					},
+				})
+			}
+
+			out, err := runTranscode(codecArgs)
+			if err != nil && isHardwareEncoderArgs(codecArgs) && ctx.Err() == nil {
+				report(max(4, basePct), fmt.Sprintf("硬编失败，回退 CPU 软编 %d/%d", idx+1, len(cleaned)), filepath.Base(inPath))
+				cpuReq := effReq
+				cpuReq.Encoder = "cpu"
+				_, cpuArgs := resolveTranscodeArgsPro(preset, cpuReq, crf, probe.DurationSec, nil)
+				out, err = runTranscode(cpuArgs)
+			}
 			if err != nil {
 				return "", fmt.Errorf("FFmpeg 转码失败 (%s): %w (%s)", filepath.Base(inPath), err, tailLine(out))
 			}
@@ -258,15 +322,115 @@ func pickVideoEncoder(preset, requested string, hwList []string) string {
 	return "libx264"
 }
 
+func isAudioOnlyPreset(preset string) bool {
+	return preset == "mp3" || preset == "flac" || preset == "aac" || preset == "wav_16k"
+}
+
+func isAudioOnlyInput(inPath string, probe MediaProbeResult) bool {
+	if probe.VideoCodec != "" {
+		return false
+	}
+	if probe.AudioCodec != "" {
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(inPath)) {
+	case ".mp3", ".wav", ".flac", ".m4a", ".ogg", ".aac", ".opus", ".wma":
+		return true
+	default:
+		return false
+	}
+}
+
+func supportsFastStart(outPath string) bool {
+	switch strings.ToLower(filepath.Ext(outPath)) {
+	case ".mp4", ".mov", ".m4v", ".m4a":
+		return true
+	default:
+		return false
+	}
+}
+
+func audioCodecArgsForExt(ext string, audioKbps int) []string {
+	switch strings.ToLower(ext) {
+	case ".mp3":
+		return []string{"-c:a", "libmp3lame", "-b:a", fmt.Sprintf("%dk", audioKbps)}
+	case ".flac":
+		return []string{"-c:a", "flac"}
+	case ".wav":
+		return []string{"-c:a", "pcm_s16le"}
+	case ".ogg", ".opus":
+		return []string{"-c:a", "libopus", "-b:a", fmt.Sprintf("%dk", min(audioKbps, 192))}
+	default:
+		return []string{"-c:a", "aac", "-b:a", fmt.Sprintf("%dk", audioKbps)}
+	}
+}
+
+func isHardwareEncoderArgs(args []string) bool {
+	for i := 0; i < len(args)-1; i++ {
+		if args[i] == "-c:v" {
+			v := args[i+1]
+			return strings.HasSuffix(v, "_nvenc") || strings.HasSuffix(v, "_qsv") || strings.HasSuffix(v, "_amf")
+		}
+	}
+	return false
+}
+
+func videoQualityArgs(vEnc string, crf int, targetVideoKbps int, cpuPreset string) []string {
+	if targetVideoKbps > 0 {
+		return []string{
+			"-b:v", fmt.Sprintf("%dk", targetVideoKbps),
+			"-maxrate", fmt.Sprintf("%dk", int(float64(targetVideoKbps)*1.25)),
+			"-bufsize", fmt.Sprintf("%dk", targetVideoKbps*2),
+		}
+	}
+	if strings.HasSuffix(vEnc, "_nvenc") {
+		return []string{"-cq", strconv.Itoa(crf), "-preset", "p4"}
+	}
+	if strings.HasSuffix(vEnc, "_qsv") {
+		return []string{"-global_quality", strconv.Itoa(crf)}
+	}
+	if strings.HasSuffix(vEnc, "_amf") {
+		return []string{"-qp_i", strconv.Itoa(crf), "-qp_p", strconv.Itoa(crf)}
+	}
+	if cpuPreset == "" {
+		cpuPreset = "medium"
+	}
+	return []string{"-crf", strconv.Itoa(crf), "-preset", cpuPreset}
+}
+
+func buildAtempoFilters(speed float64) []string {
+	if speed < 0.25 || speed > 4.0 || math.Abs(speed-1.0) <= 0.01 {
+		return nil
+	}
+	var chain []string
+	rem := speed
+	for rem > 2.0+1e-6 {
+		chain = append(chain, "atempo=2.0")
+		rem /= 2.0
+	}
+	for rem < 0.5-1e-6 {
+		chain = append(chain, "atempo=0.5")
+		rem /= 0.5
+	}
+	chain = append(chain, fmt.Sprintf("atempo=%.4f", rem))
+	return chain
+}
+
+func formatSecTag(sec float64) string {
+	rounded := math.Round(sec*10) / 10
+	if math.Abs(rounded-math.Round(rounded)) < 0.01 {
+		return strconv.Itoa(int(math.Round(rounded)))
+	}
+	return strings.ReplaceAll(fmt.Sprintf("%.1f", rounded), ".", "p")
+}
+
 func resolveTranscodeArgsPro(preset string, req TranscodeRequest, crf int, durationSec float64, hwList []string) (string, []string) {
 	audioKbps := req.AudioBitrate
 	if audioKbps < 64 || audioKbps > 320 {
 		audioKbps = 192
 	}
 	var vfParts []string
-	if req.ScaleHeight > 0 {
-		vfParts = append(vfParts, fmt.Sprintf("scale=-2:%d", req.ScaleHeight))
-	}
+	// 先旋转再缩放，确保竖屏旋转 90/270° 后按目标输出高度正确等比缩放。
 	switch req.Rotate {
 	case 90:
 		vfParts = append(vfParts, "transpose=1")
@@ -275,19 +439,24 @@ func resolveTranscodeArgsPro(preset string, req TranscodeRequest, crf int, durat
 	case 270:
 		vfParts = append(vfParts, "transpose=2")
 	}
-	if req.Speed > 0.25 && req.Speed <= 4.0 && math.Abs(req.Speed-1.0) > 0.01 {
+	if req.ScaleHeight > 0 {
+		vfParts = append(vfParts, fmt.Sprintf("scale=-2:%d", req.ScaleHeight))
+	}
+	speedActive := req.Speed >= 0.25 && req.Speed <= 4.0 && math.Abs(req.Speed-1.0) > 0.01
+	if speedActive {
 		vfParts = append(vfParts, fmt.Sprintf("setpts=%.4f*PTS", 1.0/req.Speed))
 	}
 
 	var afParts []string
-	if req.Speed >= 0.5 && req.Speed <= 2.0 && math.Abs(req.Speed-1.0) > 0.01 {
-		afParts = append(afParts, fmt.Sprintf("atempo=%.2f", req.Speed))
+	if speedActive {
+		afParts = append(afParts, buildAtempoFilters(req.Speed)...)
 	}
 	if req.Loudnorm {
 		afParts = append(afParts, "loudnorm=I=-16:TP=-1.5:LRA=11")
 	}
 
-	audioOnly := preset == "mp3" || preset == "flac" || preset == "aac" || preset == "wav_16k"
+	audioOnly := isAudioOnlyPreset(preset)
+	muteAudio := !audioOnly && req.MuteAudio
 	args := []string{}
 	if !audioOnly && len(vfParts) > 0 {
 		args = append(args, "-vf", strings.Join(vfParts, ","))
@@ -295,15 +464,20 @@ func resolveTranscodeArgsPro(preset string, req TranscodeRequest, crf int, durat
 	if !audioOnly && req.FPS > 0 {
 		args = append(args, "-r", strconv.Itoa(req.FPS))
 	}
-	if !req.MuteAudio && len(afParts) > 0 {
+	if !muteAudio && len(afParts) > 0 {
 		args = append(args, "-af", strings.Join(afParts, ","))
 	}
 
+	effectiveDur := durationSec
+	if speedActive && effectiveDur > 0 {
+		effectiveDur = effectiveDur / req.Speed
+	}
+
 	targetVideoKbps := 0
-	if !audioOnly && req.TargetSizeMB > 0 && durationSec > 1 {
-		totalKbps := int((req.TargetSizeMB * 8192.0) / durationSec)
+	if !audioOnly && req.TargetSizeMB > 0 && effectiveDur > 1 {
+		totalKbps := int((req.TargetSizeMB * 8192.0) / effectiveDur)
 		aud := audioKbps
-		if req.MuteAudio {
+		if muteAudio {
 			aud = 0
 		}
 		targetVideoKbps = max(250, totalKbps-aud)
@@ -320,7 +494,7 @@ func resolveTranscodeArgsPro(preset string, req TranscodeRequest, crf int, durat
 		return ".wav", append(args, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le")
 	case "webm":
 		args = append(args, "-c:v", "libvpx-vp9", "-crf", strconv.Itoa(crf), "-b:v", "0")
-		if req.MuteAudio {
+		if muteAudio {
 			args = append(args, "-an")
 		} else {
 			args = append(args, "-c:a", "libopus", "-b:a", fmt.Sprintf("%dk", min(audioKbps, 192)))
@@ -329,18 +503,9 @@ func resolveTranscodeArgsPro(preset string, req TranscodeRequest, crf int, durat
 	default:
 		vEnc := pickVideoEncoder(preset, req.Encoder, hwList)
 		args = append(args, "-c:v", vEnc)
-		if targetVideoKbps > 0 {
-			args = append(args, "-b:v", fmt.Sprintf("%dk", targetVideoKbps), "-maxrate", fmt.Sprintf("%dk", int(float64(targetVideoKbps)*1.25)), "-bufsize", fmt.Sprintf("%dk", targetVideoKbps*2))
-		} else if strings.HasSuffix(vEnc, "_nvenc") {
-			args = append(args, "-cq", strconv.Itoa(crf), "-preset", "p4")
-		} else if strings.HasSuffix(vEnc, "_qsv") {
-			args = append(args, "-global_quality", strconv.Itoa(crf))
-		} else if strings.HasSuffix(vEnc, "_amf") {
-			args = append(args, "-qp_i", strconv.Itoa(crf), "-qp_p", strconv.Itoa(crf))
-		} else {
-			args = append(args, "-crf", strconv.Itoa(crf), "-preset", "medium")
-		}
-		if req.MuteAudio {
+		args = append(args, videoQualityArgs(vEnc, crf, targetVideoKbps, "medium")...)
+		args = append(args, "-pix_fmt", "yuv420p")
+		if muteAudio {
 			args = append(args, "-an")
 		} else {
 			args = append(args, "-c:a", "aac", "-b:a", fmt.Sprintf("%dk", audioKbps))
@@ -359,6 +524,9 @@ func (r *Runtime) SubmitMakeGIF(req GIFRequest) (jobs.JobRecord, error) {
 	if _, err := os.Stat(inPath); err != nil {
 		return jobs.JobRecord{}, fmt.Errorf("源视频不存在: %s", inPath)
 	}
+	if req.StartSec < 0 || (req.EndSec > 0 && req.EndSec <= req.StartSec) {
+		return jobs.JobRecord{}, fmt.Errorf("GIF 截取起止时间无效 (start=%.2f, end=%.2f)", req.StartSec, req.EndSec)
+	}
 	fps := req.FPS
 	if fps < 5 || fps > 30 {
 		fps = 12
@@ -371,29 +539,47 @@ func (r *Runtime) SubmitMakeGIF(req GIFRequest) (jobs.JobRecord, error) {
 	if outPath == "" {
 		outPath = strings.TrimSuffix(inPath, filepath.Ext(inPath)) + ".gif"
 	}
+	if isSameFilePath(inPath, outPath) {
+		return jobs.JobRecord{}, fmt.Errorf("输出路径不能与源文件相同")
+	}
 	clipDur := 0.0
 	if req.EndSec > req.StartSec {
 		clipDur = req.EndSec - req.StartSec
 	}
 
 	return r.jobManager.Submit("media.gif", "调色板 GIF · "+filepath.Base(inPath), func(ctx context.Context, report jobs.Reporter) (string, error) {
+		_ = os.MkdirAll(filepath.Dir(outPath), 0o755)
+		probe, _ := r.ProbeMedia(ctx, inPath)
+		if probe.FormatName != "" && probe.VideoCodec == "" {
+			return "", fmt.Errorf("纯音频文件不包含视频画面，无法导出 GIF")
+		}
+		totalDur := clipDur
+		if totalDur <= 0 && probe.DurationSec > req.StartSec {
+			totalDur = probe.DurationSec - req.StartSec
+		}
+
 		report(12, "生成最优调色板", fmt.Sprintf("%d fps · %dpx", fps, width))
 		filter := fmt.Sprintf("fps=%d,scale=%d:-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3", fps, width)
 		args := []string{"-y", "-hide_banner", "-progress", "pipe:1", "-nostats"}
 		if req.StartSec > 0 {
 			args = append(args, "-ss", fmt.Sprintf("%.3f", req.StartSec))
 		}
-		if req.EndSec > req.StartSec {
-			args = append(args, "-to", fmt.Sprintf("%.3f", req.EndSec))
+		args = append(args, "-i", inPath)
+		if clipDur > 0 {
+			args = append(args, "-t", fmt.Sprintf("%.3f", clipDur))
 		}
-		args = append(args, "-i", inPath, "-vf", filter, "-loop", "0", outPath)
+		args = append(args, "-vf", filter, "-loop", "0", outPath)
+		var lineMu sync.Mutex
 		speed := ""
 		out, err := process.RunOneShot(ctx, process.StartOptions{
 			Name:       "ffmpeg-gif",
 			Executable: ffBin,
 			Args:       args,
 			OnLine: func(line string) {
-				if pct, detail, hit := ParseFFmpegProgressLine(line, clipDur, &speed); hit {
+				lineMu.Lock()
+				pct, detail, hit := ParseFFmpegProgressLine(line, totalDur, &speed)
+				lineMu.Unlock()
+				if hit {
 					report(pct, "生成高画质 GIF", detail)
 				}
 			},

@@ -233,8 +233,8 @@ func readWebPDims(buf []byte) (int, int) {
 		return int(bits&0x3fff) + 1, int((bits>>14)&0x3fff) + 1
 	}
 	if chunk == "VP8X" {
-		w := 1 + int(buf[24]) | int(buf[25])<<8 | int(buf[26])<<16
-		h := 1 + int(buf[27]) | int(buf[28])<<8 | int(buf[29])<<16
+		w := 1 + (int(buf[24]) | int(buf[25])<<8 | int(buf[26])<<16)
+		h := 1 + (int(buf[27]) | int(buf[28])<<8 | int(buf[29])<<16)
 		return w, h
 	}
 	return 0, 0

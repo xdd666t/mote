@@ -23,7 +23,7 @@ func Contract() contract.FeatureContract {
 			{Method: "aihub.reorderAccounts", ReqTS: "{ platform: string; orderedIds: string[] }", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.updateAccountMeta", ReqTS: "{ platform: string; id: string; notes?: string; tags?: string[]; groupId?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.refreshAccount", ReqTS: "{ platform: string; id: string; force?: boolean }", RespTS: "Record<string, unknown>"},
-			{Method: "aihub.refreshAll", ReqTS: "{ scope?: string; force?: boolean }", RespTS: "Record<string, unknown>"},
+			{Method: "aihub.refreshAll", ReqTS: "{ scope?: string; force?: boolean; visibleKeys?: string[] }", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.switchAccount", ReqTS: "{ platform: string; id: string; restartClient?: boolean; target?: string; workDir?: string; instanceId?: string; trigger?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.reconcileLocal", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.restartClient", ReqTS: "{ platform: string; target?: string }", RespTS: "{ ok: boolean }"},

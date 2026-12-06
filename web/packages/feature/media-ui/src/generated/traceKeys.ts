@@ -9,6 +9,7 @@ export const MediaTraceDefaults = {
   "media.concat_reencode": "false",
   "media.concat_submode": "gif",
   "media.ffmpeg_accurate_trim": "false",
+  "media.ffmpeg_audio_bitrate": "192",
   "media.ffmpeg_crf": "23",
   "media.ffmpeg_encoder": "auto",
   "media.ffmpeg_fps": "0",
@@ -42,6 +43,7 @@ export const MediaTraceKeys = {
   mediaConcatReencode: "media.concat_reencode",
   mediaConcatSubmode: "media.concat_submode",
   mediaFfmpegAccurateTrim: "media.ffmpeg_accurate_trim",
+  mediaFfmpegAudioBitrate: "media.ffmpeg_audio_bitrate",
   mediaFfmpegCrf: "media.ffmpeg_crf",
   mediaFfmpegEncoder: "media.ffmpeg_encoder",
   mediaFfmpegFps: "media.ffmpeg_fps",
@@ -74,6 +76,7 @@ declare module "@mote/core-persistence" {
     "media.concat_reencode": string;
     "media.concat_submode": string;
     "media.ffmpeg_accurate_trim": string;
+    "media.ffmpeg_audio_bitrate": string;
     "media.ffmpeg_crf": string;
     "media.ffmpeg_encoder": string;
     "media.ffmpeg_fps": string;

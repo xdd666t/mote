@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Braces, Copy, Sparkles, Wand2 } from "lucide-react";
 import { jsonrepair } from "jsonrepair";
 import { jsonpath } from "json-p3";
@@ -8,7 +8,7 @@ import { SysGeekTraceKeys } from "../generated/traceKeys";
 import { MoteBadge, MoteButton, MoteInput, MoteSelect, showMoteToast } from "@mote/core-design-system";
 import { CodeMirrorEditor } from "./CodeMirrorEditor";
 
-function sortJsonDeep(v: unknown): unknown {
+export function sortJsonDeep(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sortJsonDeep);
   if (v && typeof v === "object") {
     return Object.fromEntries(
@@ -20,79 +20,152 @@ function sortJsonDeep(v: unknown): unknown {
   return v;
 }
 
-function generateTypeScript(obj: unknown, rootName = "RootObject"): string {
+function toPascalIdent(raw: string, fallback = "Item"): string {
+  const cleaned = raw
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean)
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .join("");
+  if (!cleaned) return fallback;
+  return /^[0-9]/.test(cleaned) ? `${fallback}${cleaned}` : cleaned;
+}
+
+export function generateTypeScript(obj: unknown, rootName = "RootObject"): string {
   const defs: string[] = [];
-  const infer = (val: unknown, name: string): string => {
+  const usedNames = new Set<string>();
+  const allocName = (hint: string): string => {
+    const base = toPascalIdent(hint, "Model");
+    if (!usedNames.has(base)) {
+      usedNames.add(base);
+      return base;
+    }
+    let idx = 2;
+    while (usedNames.has(`${base}${idx}`)) idx++;
+    const next = `${base}${idx}`;
+    usedNames.add(next);
+    return next;
+  };
+
+  const infer = (val: unknown, nameHint: string): string => {
     if (val === null) return "null";
     if (Array.isArray(val)) {
       if (val.length === 0) return "unknown[]";
-      return `${infer(val[0], name + "Item")}[]`;
+      const firstObj = val.find((item) => item !== null && typeof item === "object" && !Array.isArray(item));
+      if (firstObj) {
+        const hasNull = val.some((item) => item === null);
+        const itemType = infer(firstObj, `${nameHint}Item`);
+        return hasNull ? `(${itemType} | null)[]` : `${itemType}[]`;
+      }
+      const elemTypes = Array.from(new Set(val.map((item) => infer(item, `${nameHint}Item`))));
+      return elemTypes.length === 1 ? `${elemTypes[0]}[]` : `(${elemTypes.join(" | ")})[]`;
     }
     if (typeof val === "object") {
+      const ifaceName = allocName(nameHint);
       const fields = Object.entries(val as Record<string, unknown>).map(
-        ([k, v]) => `  ${/^[a-zA-Z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${infer(v, k.charAt(0).toUpperCase() + k.slice(1))};`,
+        ([k, v]) =>
+          `  ${/^[a-zA-Z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${infer(v, toPascalIdent(k, "Field"))};`,
       );
-      defs.push(`export interface ${name} {\n${fields.join("\n")}\n}`);
-      return name;
+      defs.push(`export interface ${ifaceName} {\n${fields.join("\n")}\n}`);
+      return ifaceName;
     }
     return typeof val;
   };
-  infer(obj, rootName);
-  return defs.reverse().join("\n\n") || `export type ${rootName} = ${typeof obj};`;
+
+  const rootType = infer(obj, rootName);
+  const ordered = defs.reverse();
+  if (rootType !== toPascalIdent(rootName)) {
+    ordered.unshift(`export type ${toPascalIdent(rootName)} = ${rootType};`);
+  }
+  return ordered.join("\n\n");
 }
 
-function generateGoStruct(obj: unknown, rootName = "RootObject"): string {
+export function generateGoStruct(obj: unknown, rootName = "RootObject"): string {
   const defs: string[] = [];
-  const toExported = (k: string) =>
-    k
-      .split(/[^a-zA-Z0-9]+/)
-      .filter(Boolean)
-      .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
-      .join("") || "Field";
+  const usedNames = new Set<string>();
+  const allocName = (hint: string): string => {
+    const base = toPascalIdent(hint, "Model");
+    if (!usedNames.has(base)) {
+      usedNames.add(base);
+      return base;
+    }
+    let idx = 2;
+    while (usedNames.has(`${base}${idx}`)) idx++;
+    const next = `${base}${idx}`;
+    usedNames.add(next);
+    return next;
+  };
 
-  const infer = (val: unknown, name: string): string => {
+  const infer = (val: unknown, nameHint: string): string => {
     if (val === null) return "any";
     if (Array.isArray(val)) {
       if (val.length === 0) return "[]any";
-      return "[]" + infer(val[0], name + "Item");
+      const firstNonNull = val.find((item) => item !== null && item !== undefined);
+      if (firstNonNull === undefined) return "[]any";
+      return "[]" + infer(firstNonNull, `${nameHint}Item`);
     }
     if (typeof val === "number") return Number.isInteger(val) ? "int64" : "float64";
     if (typeof val === "boolean") return "bool";
     if (typeof val === "string") return "string";
     if (typeof val === "object") {
-      const lines = Object.entries(val as Record<string, unknown>).map(
-        ([k, v]) => `\t${toExported(k)} ${infer(v, toExported(k))} \`json:"${k}"\``,
-      );
-      defs.push(`type ${name} struct {\n${lines.join("\n")}\n}`);
-      return name;
+      const structName = allocName(nameHint);
+      const lines = Object.entries(val as Record<string, unknown>).map(([k, v]) => {
+        const fieldName = toPascalIdent(k, "Field");
+        return `\t${fieldName} ${infer(v, fieldName)} \`json:"${k}"\``;
+      });
+      defs.push(`type ${structName} struct {\n${lines.join("\n")}\n}`);
+      return structName;
     }
     return "any";
   };
-  infer(obj, rootName);
-  return defs.reverse().join("\n\n") || `type ${rootName} any`;
+
+  const rootType = infer(obj, rootName);
+  const ordered = defs.reverse();
+  if (rootType !== toPascalIdent(rootName)) {
+    ordered.unshift(`type ${toPascalIdent(rootName)} ${rootType}`);
+  }
+  return ordered.join("\n\n");
 }
 
-const normalizeJsonQueryMode = (raw: string): "jsonpath" | "jmespath" | "ts" | "go" =>
-  raw === "jmespath" || raw === "ts" || raw === "go" ? raw : "jsonpath";
-
-export const JsonStudioPro: React.FC<{ readonly initialText?: string }> = ({ initialText }) => {
-  const env = useAppEnvironment();
-  const [source, setSource] = useState(
-    initialText ||
-      `{
+const DEFAULT_JSON_SAMPLE = `{
   "service": "mote-desktop",
   "version": "2.0.0",
   "engines": [
     { "id": "ffmpeg", "ready": true, "sizeMb": 42.5 },
     { "id": "ripgrep", "ready": true, "sizeMb": 2.4 }
   ]
-}`,
-  );
+}`;
+
+const DEFAULT_JSONPATH_EXPR = "$.engines[*].id";
+const DEFAULT_JMESPATH_EXPR = "engines[].id";
+
+const normalizeJsonQueryMode = (raw: string): "jsonpath" | "jmespath" | "ts" | "go" =>
+  raw === "jmespath" || raw === "ts" || raw === "go" ? raw : "jsonpath";
+
+export const JsonStudioPro: React.FC<{ readonly initialText?: string; readonly relaySeq?: number }> = ({
+  initialText,
+  relaySeq,
+}) => {
+  const env = useAppEnvironment();
+  const [source, setSource] = useState(initialText || DEFAULT_JSON_SAMPLE);
   const [queryMode, setQueryMode] = useTraceState<"jsonpath" | "jmespath" | "ts" | "go">(
     SysGeekTraceKeys.sysgeekDevJsonMode,
     normalizeJsonQueryMode,
   );
   const [queryExpr, setQueryExpr] = useTraceString(SysGeekTraceKeys.sysgeekDevJsonExpr);
+
+  useEffect(() => {
+    if (initialText) setSource(initialText);
+  }, [initialText, relaySeq]);
+
+  const handleModeChange = (nextMode: "jsonpath" | "jmespath" | "ts" | "go") => {
+    setQueryMode(nextMode);
+    const trimmed = queryExpr.trim();
+    if (nextMode === "jmespath" && (trimmed === "" || trimmed === DEFAULT_JSONPATH_EXPR || trimmed.startsWith("$"))) {
+      setQueryExpr(trimmed === DEFAULT_JSONPATH_EXPR || trimmed === "" ? DEFAULT_JMESPATH_EXPR : "@");
+    } else if (nextMode === "jsonpath" && (trimmed === "" || trimmed === DEFAULT_JMESPATH_EXPR || trimmed === "@")) {
+      setQueryExpr(DEFAULT_JSONPATH_EXPR);
+    }
+  };
 
   const parsed = useMemo(() => {
     try {
@@ -157,7 +230,7 @@ export const JsonStudioPro: React.FC<{ readonly initialText?: string }> = ({ ini
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <MoteSelect value={queryMode} onChange={(e) => setQueryMode(e.target.value as typeof queryMode)}>
+          <MoteSelect value={queryMode} onChange={(e) => handleModeChange(e.target.value as typeof queryMode)}>
             <option value="jsonpath">JSONPath 查询</option>
             <option value="jmespath">JMESPath 查询</option>
             <option value="ts">生成 TypeScript Interface</option>
@@ -167,7 +240,7 @@ export const JsonStudioPro: React.FC<{ readonly initialText?: string }> = ({ ini
             <MoteInput
               value={queryExpr}
               onChange={(e) => setQueryExpr(e.target.value)}
-              placeholder={queryMode === "jsonpath" ? "$.engines[*].id" : "engines[].id"}
+              placeholder={queryMode === "jsonpath" ? DEFAULT_JSONPATH_EXPR : DEFAULT_JMESPATH_EXPR}
               className="h-8 w-52 font-mono text-xs"
             />
           )}
@@ -176,8 +249,10 @@ export const JsonStudioPro: React.FC<{ readonly initialText?: string }> = ({ ini
             variant="soft"
             icon={<Copy size={12} />}
             onClick={() => {
-              void env.backend.call("host.writeClipboard", { text: rightOutput });
-              showMoteToast("已复制右侧输出结果");
+              void env.backend
+                .call("host.writeClipboard", { text: rightOutput })
+                .then(() => showMoteToast("已复制右侧输出结果"))
+                .catch(() => showMoteToast("复制失败"));
             }}
           >
             复制结果

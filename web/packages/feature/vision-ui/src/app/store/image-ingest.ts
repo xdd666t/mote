@@ -2,7 +2,7 @@ import { inferImageFormat, type ImageAsset } from '../../business';
 import type { ImportedImageFile } from '../../shared/platform';
 import { detectMagicImageFormat } from '../../shared/wasm/codecs/binaryContainers';
 import { sanitizeSvgMarkup } from './svgSanitizer';
-import { generateThumbnailBlobUrl } from './thumbnailGenerator';
+import { generateThumbnailBlobUrl, generateThumbnailFromDisplayUrl } from './thumbnailGenerator';
 
 export { sanitizeSvgMarkup } from './svgSanitizer';
 
@@ -203,7 +203,9 @@ export async function ingestImageAsset(file: ImportedImageFile): Promise<IngestA
 
   const resolved = await resolveDisplayUrlAndDims(normalizedBytes, checked.format, checked.mimeType);
   if ('error' in resolved) return { ok: false, reason: resolved.error };
-  const thumbUrl = await generateThumbnailBlobUrl(normalizedBytes, checked.mimeType);
+  const thumbUrl =
+    (await generateThumbnailBlobUrl(normalizedBytes, checked.mimeType)) ??
+    (checked.format !== 'svg' ? await generateThumbnailFromDisplayUrl(resolved.url) : undefined);
 
   return {
     ok: true,

@@ -64,7 +64,7 @@ var BuiltinCatalog = []EngineSpec{
 		BinaryNames:  []string{"exiftool.exe", "exiftool(-k).exe", "exiftool"},
 		HealthArgs:   []string{"-ver"},
 		DirectURLs: map[string]string{
-			"windows/amd64": "https://exiftool.org/exiftool-13.25_64.zip",
+			"windows/amd64": "https://sourceforge.net/projects/exiftool/files/exiftool-13.65_64.zip/download",
 		},
 	},
 	// 3. PDF & Office 文档引擎
@@ -91,7 +91,7 @@ var BuiltinCatalog = []EngineSpec{
 		HealthArgs:   []string{"--version"},
 		GitHubRepo:   "hiroi-sora/PaddleOCR-json",
 		AssetPatterns: map[string]string{
-			"windows/amd64": "Windows",
+			"windows/amd64": "windows_x64.7z",
 		},
 	},
 	{
@@ -191,7 +191,9 @@ var BuiltinCatalog = []EngineSpec{
 		HealthArgs:   []string{"--help"},
 		GitHubRepo:   "k2-fsa/sherpa-onnx",
 		AssetPatterns: map[string]string{
-			"windows/amd64": "win-x64-static",
+			"windows/amd64": "win-x64-static-mt-release-no-tts.tar.bz2",
+			"darwin/arm64":  "osx-arm64-static-no-tts.tar.bz2",
+			"linux/amd64":   "linux-x64-static-no-tts.tar.bz2",
 		},
 	},
 	// 5. 高权限系统、隐私安全与磁盘极客引擎

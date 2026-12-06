@@ -448,17 +448,32 @@ type ImportCommitResult struct {
 	Warnings         []string       `json:"warnings,omitempty"`
 }
 
-// ProgressEvent 经 SSE `aihub.progress` 推送批量导入/刷新/签到的实时进度。
-type ProgressEvent struct {
-	TaskID       string `json:"taskId"`
-	Kind         string `json:"kind"`   // "import_refresh" | "refresh_all" | "batch_checkin"
-	Status       string `json:"status"` // "running" | "completed" | "failed"
+// ProgressTrack 描述批量任务中单条子进度轨（如“当前筛选可见”与“已筛选隐藏”）的实时状态。
+type ProgressTrack struct {
+	Key          string `json:"key"`                    // "visible" | "hidden"
+	Label        string `json:"label"`                  // "当前筛选可见" | "已筛选隐藏"
+	Status       string `json:"status"`                 // "pending" | "running" | "completed" | "skipped"
 	Completed    int    `json:"completed"`
 	Total        int    `json:"total"`
 	Succeeded    int    `json:"succeeded"`
 	Failed       int    `json:"failed"`
 	CurrentLabel string `json:"currentLabel,omitempty"`
-	Message      string `json:"message,omitempty"`
+}
+
+// ProgressEvent 经 SSE `aihub.progress` 推送批量导入/刷新/签到的实时进度。
+type ProgressEvent struct {
+	TaskID       string          `json:"taskId"`
+	Kind         string          `json:"kind"`   // "import_refresh" | "refresh_all" | "batch_checkin"
+	Status       string          `json:"status"` // "running" | "completed" | "failed"
+	Completed    int             `json:"completed"`
+	Total        int             `json:"total"`
+	Succeeded    int             `json:"succeeded"`
+	Failed       int             `json:"failed"`
+	CurrentKey   string          `json:"currentKey,omitempty"`
+	CurrentLabel string          `json:"currentLabel,omitempty"`
+	Message      string          `json:"message,omitempty"`
+	ActiveTrack  string          `json:"activeTrack,omitempty"` // "visible" | "hidden"
+	Tracks       []ProgressTrack `json:"tracks,omitempty"`
 }
 
 // WorkBuddyCheckinAccountLog 记录单个 WorkBuddy 账号的签到执行结果。

@@ -32,7 +32,7 @@ import {
   stagePendingRemovedAsset,
   UNDO_REMOVE_TTL_MS,
 } from './undo-remove-slot';
-import { generateThumbnailBlobUrl } from './thumbnailGenerator';
+import { generateThumbnailBlobUrl, generateThumbnailFromDisplayUrl } from './thumbnailGenerator';
 
 type SetState = Parameters<StateCreator<PictureStoreState, [], [], QueueSlice>>[0];
 type GetState = Parameters<StateCreator<PictureStoreState, [], [], QueueSlice>>[1];
@@ -72,7 +72,9 @@ function scheduleOutputThumbnail(
 ): void {
   if (output.thumbUrl) return;
   const expectedBlobUrl = output.blobUrl;
-  void generateThumbnailBlobUrl(output.bytes, output.mimeType).then((thumbUrl) => {
+  void generateThumbnailBlobUrl(output.bytes, output.mimeType)
+    .then((thumb) => thumb ?? (output.format !== 'svg' ? generateThumbnailFromDisplayUrl(expectedBlobUrl) : undefined))
+    .then((thumbUrl) => {
     if (!thumbUrl) return;
     const latest = get().assets.find((a) => a.id === assetId);
     if (!latest?.output || latest.output.blobUrl !== expectedBlobUrl) {
@@ -225,15 +227,26 @@ function replaceSingleAssetSource(asset: ImageAsset, next: ReplaceAssetSourceInp
   if (asset.pristineOriginal && asset.thumbUrl && asset.thumbUrl !== asset.pristineOriginal.thumbUrl) {
     revokeSafeObjectUrl(asset.thumbUrl);
   }
+  const isSameOutputBytes = asset.output?.bytes === next.bytes;
+  const reuseBlobUrl =
+    isSameOutputBytes && asset.output?.blobUrl && asset.output.blobUrl !== asset.originalUrl
+      ? asset.output.blobUrl
+      : undefined;
   const reuseThumb =
-    asset.output?.bytes === next.bytes && asset.output?.thumbUrl
+    isSameOutputBytes && asset.output?.thumbUrl
       ? asset.output.thumbUrl
       : undefined;
-  if (!reuseThumb) revokeOutputUrlSafely(asset);
-  else if (asset.output?.blobUrl && asset.output.blobUrl !== asset.originalUrl) {
-    revokeSafeObjectUrl(asset.output.blobUrl);
+  if (!reuseBlobUrl && !reuseThumb) {
+    revokeOutputUrlSafely(asset);
+  } else {
+    if (!reuseBlobUrl && asset.output?.blobUrl && asset.output.blobUrl !== asset.originalUrl && asset.output.blobUrl !== asset.pristineOriginal?.objectUrl) {
+      revokeSafeObjectUrl(asset.output.blobUrl);
+    }
+    if (!reuseThumb && asset.output?.thumbUrl && asset.output.thumbUrl !== asset.thumbUrl && asset.output.thumbUrl !== asset.pristineOriginal?.thumbUrl) {
+      revokeSafeObjectUrl(asset.output.thumbUrl);
+    }
   }
-  const nextUrl = createSafeObjectUrl(next.bytes, next.mimeType);
+  const nextUrl = reuseBlobUrl ?? createSafeObjectUrl(next.bytes, next.mimeType);
   return {
     ...asset,
     name: next.fileName ?? syncFileNameExtension(asset.name, next.format),

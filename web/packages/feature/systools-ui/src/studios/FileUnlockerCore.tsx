@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -60,6 +59,8 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
 
   const moreRef = useRef<HTMLDivElement | null>(null);
   const scanSeqRef = useRef(0);
+  const lastScannedInputRef = useRef("");
+  const [scannedInput, setScannedInput] = useState("");
 
   useEffect(() => {
     setDraftPath(targetPath);
@@ -69,9 +70,12 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
     async (pathToScan: string) => {
       const clean = pathToScan.trim();
       if (!clean) {
+        lastScannedInputRef.current = "";
+        setScannedInput("");
         setScan(null);
         return;
       }
+      lastScannedInputRef.current = clean;
       const seq = ++scanSeqRef.current;
       setScanning(true);
       try {
@@ -80,6 +84,7 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
         })) as unknown as UnlockerScanResult;
         if (seq === scanSeqRef.current) {
           setScan(res);
+          setScannedInput(clean);
         }
       } catch (err) {
         if (seq === scanSeqRef.current) {
@@ -95,8 +100,9 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
   );
 
   useEffect(() => {
-    if (autoScanOnMount && targetPath.trim()) {
-      void runScan(targetPath);
+    const clean = targetPath.trim();
+    if (autoScanOnMount && clean && clean !== lastScannedInputRef.current) {
+      void runScan(clean);
     }
   }, [autoScanOnMount, targetPath, runScan]);
 
@@ -135,13 +141,21 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
   );
 
   const pickFile = async () => {
-    const res = await env.backend.call("host.pickFile", { title: "选择需要解除占用或删除的文件" });
-    if (res.path) applyTargetAndScan(res.path);
+    try {
+      const res = await env.backend.call("host.pickFile", { title: "选择需要解除占用或删除的文件" });
+      if (res.path) applyTargetAndScan(res.path);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "选择文件失败");
+    }
   };
 
   const pickFolder = async () => {
-    const res = await env.backend.call("host.pickDirectory", { title: "选择需要解除占用或删除的文件夹" });
-    if (res.path) applyTargetAndScan(res.path);
+    try {
+      const res = await env.backend.call("host.pickDirectory", { title: "选择需要解除占用或删除的文件夹" });
+      if (res.path) applyTargetAndScan(res.path);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "选择文件夹失败");
+    }
   };
 
   const runAction = async (
@@ -183,11 +197,15 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
   };
 
   const processes = scan?.processes ?? [];
-  const hasTarget = Boolean(draftPath.trim());
-  const canDelete = Boolean(scan?.exists);
-  const hasLocks = processes.length > 0;
+  const trimmedDraft = draftPath.trim();
+  const hasTarget = Boolean(trimmedDraft);
+  const isDraftSynced = Boolean(scan) && Boolean(scannedInput) && trimmedDraft === scannedInput;
+  const draftDirty = hasTarget && !scanning && !isDraftSynced;
+  const actionTargetPath = isDraftSynced && scan?.targetPath ? scan.targetPath : trimmedDraft;
+  const canDelete = isDraftSynced && Boolean(scan?.exists);
+  const hasLocks = isDraftSynced && processes.length > 0;
   const needElevatedPrompt =
-    !scan?.isElevated && (Boolean(scan?.hasProtectedLocks) || Boolean(lastActionResult?.needsAdminForResidual));
+    isDraftSynced && !scan?.isElevated && (Boolean(scan?.hasProtectedLocks) || Boolean(lastActionResult?.needsAdminForResidual));
 
   return (
     <div
@@ -197,7 +215,9 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
         if (!dragActive) setDragActive(true);
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDragActive(false);
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragActive(false);
+        }
       }}
       onDrop={handleDrop}
     >
@@ -254,7 +274,7 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
               disabled={!hasTarget || !hasLocks || busyAction !== null}
               onClick={() =>
                 void runAction("unlock", {
-                  targetPath: draftPath.trim(),
+                  targetPath: actionTargetPath,
                   action: "unlock",
                   terminateIfLocked: false,
                 })
@@ -271,7 +291,7 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
               disabled={!canDelete || busyAction !== null}
               onClick={() =>
                 void runAction("delete-trash", {
-                  targetPath: draftPath.trim(),
+                  targetPath: actionTargetPath,
                   action: "delete",
                   deleteMode: "trash",
                   terminateIfLocked: false,
@@ -332,7 +352,7 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
                     disabled={!canDelete}
                     onClick={() =>
                       void runAction("delete-reboot", {
-                        targetPath: draftPath.trim(),
+                        targetPath: actionTargetPath,
                         action: "delete",
                         deleteMode: "reboot",
                       })
@@ -360,7 +380,10 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
           </div>
 
           <div className="flex items-center gap-2 text-[11px]">
-            {scan && (
+            {draftDirty && (
+              <MoteBadge tone="warning">路径已变更 · 按 Enter 重新扫描</MoteBadge>
+            )}
+            {isDraftSynced && scan && (
               <>
                 <MoteBadge tone={scan.isElevated ? "success" : "neutral"}>
                   {scan.isElevated ? "管理员增强态" : "普通用户模式"}
@@ -517,14 +540,26 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
             </div>
           )}
 
-          {hasTarget && scanning && !scan && (
+          {draftDirty && (
+            <div className="flex h-full min-h-[160px] flex-col items-center justify-center gap-2 text-center">
+              <div className="text-xs font-semibold">路径已修改，尚未扫描</div>
+              <div className="text-[11.5px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                请按 Enter 或点击右侧刷新按钮重新扫描目标占用，确认后再执行解锁或删除操作。
+              </div>
+              <MoteButton size="sm" variant="primary" onClick={() => applyTargetAndScan(draftPath)}>
+                立即扫描当前路径
+              </MoteButton>
+            </div>
+          )}
+
+          {hasTarget && scanning && !isDraftSynced && (
             <div className="flex h-full min-h-[160px] items-center justify-center gap-2 text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
               <RefreshCw size={14} className="animate-spin" />
               <span>正在通过 Restart Manager 与 NT 句柄双引擎扫描占用进程...</span>
             </div>
           )}
 
-          {hasTarget && scan && !scan.exists && (
+          {isDraftSynced && scan && !scan.exists && (
             <div className="flex h-full min-h-[160px] flex-col items-center justify-center gap-2 text-center">
               <CheckCircle2 size={28} style={{ color: "var(--mote-success)" }} />
               <div className="text-xs font-semibold">目标文件或文件夹已不存在</div>
@@ -534,7 +569,7 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
             </div>
           )}
 
-          {hasTarget && scan && scan.exists && !hasLocks && (
+          {isDraftSynced && scan && scan.exists && !hasLocks && (
             <div className="flex h-full min-h-[160px] flex-col items-center justify-center gap-2.5 text-center">
               <div
                 className="flex h-12 w-12 items-center justify-center rounded-full"
@@ -550,7 +585,7 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
             </div>
           )}
 
-          {hasTarget && scan && hasLocks && (
+          {isDraftSynced && scan && hasLocks && (
             <div className="flex flex-col gap-2">
               {processes.map((proc) => (
                 <div
@@ -651,14 +686,14 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
                       style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-secondary)" }}
                     >
                       {proc.exePath && <div className="truncate">程序：{proc.exePath}</div>}
-                      {proc.handles.slice(0, 6).map((h) => (
+                      {(proc.handles ?? []).slice(0, 6).map((h) => (
                         <div key={`${proc.pid}-${h.handleValue}`} className="truncate">
                           句柄 0x{h.handleValue.toString(16).toUpperCase()} · {h.objectPath}
                         </div>
                       ))}
-                      {proc.handles.length > 6 && (
+                      {(proc.handles ?? []).length > 6 && (
                         <div style={{ color: "var(--mote-text-tertiary)" }}>
-                          ... 其余 {proc.handles.length - 6} 个占用句柄
+                          ... 其余 {(proc.handles ?? []).length - 6} 个占用句柄
                         </div>
                       )}
                     </div>
@@ -680,7 +715,7 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
         onConfirm={() => {
           setConfirmPermanent(false);
           void runAction("delete-permanent", {
-            targetPath: draftPath.trim(),
+            targetPath: actionTargetPath,
             action: "delete",
             deleteMode: "permanent",
             terminateIfLocked: false,
@@ -717,10 +752,6 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
         }}
       />
 
-      {/* 避免未使用 AlertTriangle 警告 */}
-      <span className="hidden" aria-hidden>
-        <AlertTriangle size={1} />
-      </span>
     </div>
   );
 };

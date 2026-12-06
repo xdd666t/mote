@@ -115,7 +115,7 @@ export function pickRecommendedAntigravity(
         claudeBuckets.length > 0 ? Math.min(...claudeBuckets.map((b) => b.effective.percentage)) : score;
       const summaryParts = eff.buckets
         .slice(0, 2)
-        .map((b) => `${b.bucket.label} ${b.effective.percentage}%`);
+        .map((b) => `${b.bucket.period || b.bucket.label.replace(/^Gemini\s*·\s*/i, "")} ${b.effective.percentage}%`);
       const reason =
         summaryParts.length > 0
           ? eff.anyExpired

@@ -137,7 +137,7 @@ export const ColdStartInspiration: React.FC<ColdStartInspirationProps> = ({
             { key: '↑↓←→', label: '网格选图' },
             { key: 'Space', label: '原图体检' },
             { key: 'Enter', label: '一键入队' },
-            { key: '1–7', label: '直送工坊' },
+            { key: '1–8', label: '直送工坊' },
           ].map((hint) => (
             <span key={hint.key} className="inline-flex items-center gap-1">
               <kbd className="rounded border border-line-strong/80 bg-surface px-1.5 py-0.5 font-mono text-[10px] font-medium text-ink shadow-soft">

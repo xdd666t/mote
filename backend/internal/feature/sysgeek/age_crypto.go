@@ -19,19 +19,40 @@ type AgeCryptoResult struct {
 
 // EncryptFileAge 使用权威开源库 filippo.io/age (Scrypt 口令流式加密) 加密任意本地文件。
 func EncryptFileAge(inputPath, outputPath, passphrase string) (AgeCryptoResult, error) {
-	cleanIn := filepath.Clean(strings.TrimSpace(inputPath))
+	trimmedIn := strings.TrimSpace(inputPath)
+	if trimmedIn == "" {
+		return AgeCryptoResult{}, fmt.Errorf("请先选择待加密的源文件")
+	}
+	cleanIn := filepath.Clean(trimmedIn)
 	if strings.TrimSpace(passphrase) == "" {
 		return AgeCryptoResult{}, fmt.Errorf("加密口令不能为空")
+	}
+	inInfo, err := os.Stat(cleanIn)
+	if err != nil {
+		return AgeCryptoResult{}, fmt.Errorf("无法打开源文件: %w", err)
+	}
+	if inInfo.IsDir() {
+		return AgeCryptoResult{}, fmt.Errorf("age 仅支持加密单个文件，请先打包目录后再加密")
 	}
 	inFile, err := os.Open(cleanIn)
 	if err != nil {
 		return AgeCryptoResult{}, fmt.Errorf("无法打开源文件: %w", err)
 	}
-	defer inFile.Close()
+	inClosed := false
+	defer func() {
+		if !inClosed {
+			_ = inFile.Close()
+		}
+	}()
 
 	outPath := strings.TrimSpace(outputPath)
 	if outPath == "" {
 		outPath = cleanIn + ".age"
+	} else {
+		outPath = filepath.Clean(outPath)
+	}
+	if err = os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return AgeCryptoResult{}, fmt.Errorf("创建输出目录失败: %w", err)
 	}
 	recipient, err := age.NewScryptRecipient(passphrase)
 	if err != nil {
@@ -71,6 +92,8 @@ func EncryptFileAge(inputPath, outputPath, passphrase string) (AgeCryptoResult, 
 	if err = tmpOut.Close(); err != nil {
 		return AgeCryptoResult{}, err
 	}
+	_ = inFile.Close()
+	inClosed = true
 	if err = os.Rename(tmpPath, outPath); err != nil {
 		return AgeCryptoResult{}, err
 	}
@@ -91,15 +114,31 @@ func EncryptFileAge(inputPath, outputPath, passphrase string) (AgeCryptoResult, 
 
 // DecryptFileAge 使用 filippo.io/age 流式解密 .age 密文文件。
 func DecryptFileAge(inputPath, outputPath, passphrase string) (AgeCryptoResult, error) {
-	cleanIn := filepath.Clean(strings.TrimSpace(inputPath))
+	trimmedIn := strings.TrimSpace(inputPath)
+	if trimmedIn == "" {
+		return AgeCryptoResult{}, fmt.Errorf("请先选择待解密的 .age 文件")
+	}
+	cleanIn := filepath.Clean(trimmedIn)
 	if strings.TrimSpace(passphrase) == "" {
 		return AgeCryptoResult{}, fmt.Errorf("解密口令不能为空")
+	}
+	inInfo, err := os.Stat(cleanIn)
+	if err != nil {
+		return AgeCryptoResult{}, fmt.Errorf("无法打开密文文件: %w", err)
+	}
+	if inInfo.IsDir() {
+		return AgeCryptoResult{}, fmt.Errorf("请选择 .age 密文文件而非目录")
 	}
 	inFile, err := os.Open(cleanIn)
 	if err != nil {
 		return AgeCryptoResult{}, fmt.Errorf("无法打开密文文件: %w", err)
 	}
-	defer inFile.Close()
+	inClosed := false
+	defer func() {
+		if !inClosed {
+			_ = inFile.Close()
+		}
+	}()
 
 	identity, err := age.NewScryptIdentity(passphrase)
 	if err != nil {
@@ -117,6 +156,11 @@ func DecryptFileAge(inputPath, outputPath, passphrase string) (AgeCryptoResult, 
 		} else {
 			outPath = cleanIn + ".decrypted"
 		}
+	} else {
+		outPath = filepath.Clean(outPath)
+	}
+	if err = os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return AgeCryptoResult{}, fmt.Errorf("创建输出目录失败: %w", err)
 	}
 
 	tmpOut, err := os.CreateTemp(filepath.Dir(outPath), ".mote-age-dec-*.tmp")
@@ -142,6 +186,8 @@ func DecryptFileAge(inputPath, outputPath, passphrase string) (AgeCryptoResult, 
 	if err = tmpOut.Close(); err != nil {
 		return AgeCryptoResult{}, err
 	}
+	_ = inFile.Close()
+	inClosed = true
 	if err = os.Rename(tmpPath, outPath); err != nil {
 		return AgeCryptoResult{}, err
 	}

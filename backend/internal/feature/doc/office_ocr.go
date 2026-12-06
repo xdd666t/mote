@@ -103,28 +103,31 @@ func ScrubOfficeMetadata(filePath string) (string, error) {
 
 	for _, f := range zr.File {
 		low := strings.ToLower(f.Name)
-		hdr := f.FileHeader
-		w, createErr := zw.CreateHeader(&hdr)
-		if createErr != nil {
-			_ = zw.Close()
-			return "", createErr
-		}
-		if low == "docprops/core.xml" {
-			_, _ = w.Write([]byte(cleanCoreXML))
+		if low == "docprops/core.xml" || low == "docprops/app.xml" {
+			hdr := &zip.FileHeader{
+				Name:     f.Name,
+				Method:   zip.Deflate,
+				Modified: time.Unix(0, 0).UTC(),
+			}
+			w, createErr := zw.CreateHeader(hdr)
+			if createErr != nil {
+				_ = zw.Close()
+				return "", createErr
+			}
+			if low == "docprops/core.xml" {
+				if _, wErr := w.Write([]byte(cleanCoreXML)); wErr != nil {
+					_ = zw.Close()
+					return "", wErr
+				}
+			} else {
+				if _, wErr := w.Write([]byte(cleanAppXML)); wErr != nil {
+					_ = zw.Close()
+					return "", wErr
+				}
+			}
 			continue
 		}
-		if low == "docprops/app.xml" {
-			_, _ = w.Write([]byte(cleanAppXML))
-			continue
-		}
-		rc, openErr := f.Open()
-		if openErr != nil {
-			_ = zw.Close()
-			return "", openErr
-		}
-		_, copyErr := io.Copy(w, rc)
-		_ = rc.Close()
-		if copyErr != nil {
+		if copyErr := zw.Copy(f); copyErr != nil {
 			_ = zw.Close()
 			return "", copyErr
 		}
@@ -183,11 +186,17 @@ func (r *Runtime) RunOfflineOCR(ctx context.Context, imagePath string) (OCRResul
 		Args:       []string{fmt.Sprintf("-image_path=%s", clean)},
 		WorkDir:    filepath.Dir(binPath),
 	})
-	if err != nil && strings.TrimSpace(out) == "" {
+	blocks, hasPayload, ocrErr := parsePaddleOCRJSONResult(out)
+	if ocrErr != nil {
+		return OCRResult{}, ocrErr
+	}
+	if err != nil && !hasPayload {
+		detail := strings.TrimSpace(out)
+		if detail != "" {
+			return OCRResult{}, fmt.Errorf("离线 OCR 执行失败: %w (%s)", err, detail)
+		}
 		return OCRResult{}, fmt.Errorf("离线 OCR 执行失败: %w", err)
 	}
-
-	blocks := parsePaddleOCRJSONOutput(out)
 	lines := make([]string, 0, len(blocks))
 	for _, b := range blocks {
 		lines = append(lines, b.Text)
@@ -204,30 +213,49 @@ func (r *Runtime) RunOfflineOCR(ctx context.Context, imagePath string) (OCRResul
 }
 
 func parsePaddleOCRJSONOutput(raw string) []OCRBlock {
+	blocks, _, _ := parsePaddleOCRJSONResult(raw)
+	return blocks
+}
+
+func parsePaddleOCRJSONResult(raw string) ([]OCRBlock, bool, error) {
 	blocks := make([]OCRBlock, 0)
 	for _, line := range strings.Split(raw, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if !strings.HasPrefix(trimmed, "{") {
 			continue
 		}
-		var payload struct {
-			Code int `json:"code"`
-			Data []struct {
-				Text  string        `json:"text"`
-				Score float64       `json:"score"`
-				Box   [4][2]float64 `json:"box"`
-			} `json:"data"`
+		var envelope struct {
+			Code int             `json:"code"`
+			Data json.RawMessage `json:"data"`
 		}
-		if json.Unmarshal([]byte(trimmed), &payload) == nil && len(payload.Data) > 0 {
-			for _, d := range payload.Data {
+		if json.Unmarshal([]byte(trimmed), &envelope) != nil || envelope.Code == 0 {
+			continue
+		}
+		if envelope.Code == 101 {
+			return blocks, true, nil
+		}
+		if envelope.Code != 100 {
+			var msg string
+			if json.Unmarshal(envelope.Data, &msg) != nil || strings.TrimSpace(msg) == "" {
+				msg = strings.TrimSpace(string(envelope.Data))
+			}
+			return nil, true, fmt.Errorf("PaddleOCR 返回错误码 %d: %s", envelope.Code, msg)
+		}
+		var data []struct {
+			Text  string        `json:"text"`
+			Score float64       `json:"score"`
+			Box   [4][2]float64 `json:"box"`
+		}
+		if json.Unmarshal(envelope.Data, &data) == nil {
+			for _, d := range data {
 				if t := strings.TrimSpace(d.Text); t != "" {
 					blocks = append(blocks, OCRBlock{Text: t, Score: d.Score, Box: d.Box})
 				}
 			}
-			break
+			return blocks, true, nil
 		}
 	}
-	return blocks
+	return blocks, false, nil
 }
 
 // ConvertDocument 根据目标格式自动路由至 Typst / 本机 LibreOffice / Pandoc 执行本地无损转换。
@@ -249,8 +277,12 @@ func (r *Runtime) ConvertDocument(ctx context.Context, req ConvertDocRequest) (C
 		outPath = strings.TrimSuffix(inPath, filepath.Ext(inPath)) + "_converted" + ext
 	}
 
-	inExt := strings.ToLower(filepath.Ext(inPath))
+	origExt := filepath.Ext(inPath)
+	inExt := strings.ToLower(origExt)
 	hint := strings.ToLower(strings.TrimSpace(req.EngineHint))
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return ConvertDocResult{}, fmt.Errorf("创建输出目录失败: %w", err)
+	}
 
 	// 1. Typst 编译 (.typ -> .pdf)
 	if hint == "typst" || (inExt == ".typ" && targetFmt == "pdf") {
@@ -272,6 +304,9 @@ func (r *Runtime) ConvertDocument(ctx context.Context, req ConvertDocRequest) (C
 	// 2. Office -> PDF 优先走本机 LibreOffice 100% 排版还原
 	isOfficeSrc := inExt == ".docx" || inExt == ".doc" || inExt == ".xlsx" || inExt == ".xls" || inExt == ".pptx" || inExt == ".ppt"
 	if hint == "libreoffice" || (isOfficeSrc && targetFmt == "pdf") {
+		if targetFmt == "markdown" || targetFmt == "md" {
+			return ConvertDocResult{}, fmt.Errorf("LibreOffice 不支持直接导出 Markdown，请切换引擎为「自动」或「Pandoc」")
+		}
 		if bin, ok := r.lookup("libreoffice"); ok {
 			outDir := filepath.Dir(outPath)
 			out, err := process.RunOneShot(ctx, process.StartOptions{
@@ -282,7 +317,14 @@ func (r *Runtime) ConvertDocument(ctx context.Context, req ConvertDocRequest) (C
 			if err != nil {
 				return ConvertDocResult{}, fmt.Errorf("LibreOffice 转换失败: %w (%s)", err, strings.TrimSpace(out))
 			}
-			generated := filepath.Join(outDir, strings.TrimSuffix(filepath.Base(inPath), inExt)+"."+targetFmt)
+			generated := filepath.Join(outDir, strings.TrimSuffix(filepath.Base(inPath), origExt)+"."+targetFmt)
+			if strings.TrimSpace(req.OutputPath) != "" && generated != outPath {
+				if _, statErr := os.Stat(generated); statErr == nil {
+					if renErr := os.Rename(generated, outPath); renErr == nil {
+						generated = outPath
+					}
+				}
+			}
 			return finalizeConvertResult(inPath, generated, "LibreOffice")
 		}
 		if hint == "libreoffice" {

@@ -5,12 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync/atomic"
 	"time"
 
 	netutil "mote/backend/internal/core/http"
 	"mote/backend/internal/core/jobs"
-	"mote/backend/internal/core/persistence"
 )
 
 // ModelSpec 描述受管离线 AI 权重模型（如 Sherpa-ONNX SenseVoice / Silero VAD）。
@@ -47,9 +46,9 @@ var BuiltinModelCatalog = []ModelSpec{
 		Category:      "media",
 		Summary:       "阿里通义开源多语种离线语音识别模型（量化 INT8），中英混说极速高精度且自带标点。",
 		License:       "Apache-2.0",
-		ApproxSizeMB:  228,
-		DownloadURL:   "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2",
-		ArchiveName:   "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2",
+		ApproxSizeMB:  158,
+		DownloadURL:   "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2",
+		ArchiveName:   "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2",
 		RequiredFiles: []string{"model.int8.onnx", "tokens.txt"},
 	},
 	{
@@ -104,6 +103,13 @@ func (r *Runtime) ResolveModelDir(modelID string) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	r.pruneFinishedInstalls()
+	r.mu.RLock()
+	installing := r.installing["model:"+spec.ID] != ""
+	r.mu.RUnlock()
+	if installing {
+		return "", false
+	}
 	dir := filepath.Join(r.modelsRootDir(), spec.ID)
 	resolved := findModelDirContaining(dir, spec.RequiredFiles)
 	return resolved, resolved != ""
@@ -116,15 +122,19 @@ func (r *Runtime) InstallModel(modelID string) (jobs.JobRecord, error) {
 		return jobs.JobRecord{}, fmt.Errorf("未知离线模型标识: %s", modelID)
 	}
 	lockKey := "model:" + spec.ID
+	r.pruneFinishedInstalls()
 	r.mu.Lock()
 	if existing := r.installing[lockKey]; existing != "" {
 		r.mu.Unlock()
 		return jobs.JobRecord{}, fmt.Errorf("%s 正在下载安装中", spec.Name)
 	}
+	r.installing[lockKey] = installPendingMarker
 	r.mu.Unlock()
 
+	var finished atomic.Bool
 	jobRec := r.jobManager.Submit("engine.installModel", "下载模型 · "+spec.Name, func(ctx context.Context, report jobs.Reporter) (string, error) {
 		defer func() {
+			finished.Store(true)
 			r.mu.Lock()
 			delete(r.installing, lockKey)
 			r.mu.Unlock()
@@ -132,7 +142,7 @@ func (r *Runtime) InstallModel(modelID string) (jobs.JobRecord, error) {
 		}()
 
 		urls := buildCandidateURLs(spec.DownloadURL, r.mirrorPrefix())
-		tmpFile := filepath.Join(r.paths.TempDir, fmt.Sprintf("model-%s-%d-%s", spec.ID, time.Now().Unix(), spec.ArchiveName))
+		tmpFile := filepath.Join(r.paths.TempDir, fmt.Sprintf("model-%s-%d-%s", spec.ID, time.Now().UnixNano(), sanitizeArchiveFileName(spec.ArchiveName)))
 		defer func() { _ = os.Remove(tmpFile) }()
 
 		report(10, "下载官方离线模型", spec.ArchiveName)
@@ -160,23 +170,7 @@ func (r *Runtime) InstallModel(modelID string) (jobs.JobRecord, error) {
 		}
 		defer func() { _ = os.RemoveAll(stageDir) }()
 
-		lower := strings.ToLower(spec.ArchiveName)
-		switch {
-		case strings.HasSuffix(lower, ".tar.bz2") || strings.HasSuffix(lower, ".tbz2"):
-			err = netutil.SafeExtractTarBz2(tmpFile, stageDir)
-		case strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz"):
-			err = netutil.SafeExtractTarGz(tmpFile, stageDir)
-		case strings.HasSuffix(lower, ".zip"):
-			err = netutil.SafeExtractZip(tmpFile, stageDir)
-		default:
-			rawBytes, readErr := os.ReadFile(tmpFile)
-			if readErr != nil {
-				err = readErr
-			} else {
-				err = persistence.AtomicWriteFile(filepath.Join(stageDir, spec.ArchiveName), rawBytes, 0o644)
-			}
-		}
-		if err != nil {
+		if err = r.extractOrStageFile(ctx, tmpFile, spec.ArchiveName, stageDir, 0o644); err != nil {
 			r.setLastError(lockKey, err.Error())
 			return "", err
 		}
@@ -188,8 +182,7 @@ func (r *Runtime) InstallModel(modelID string) (jobs.JobRecord, error) {
 		}
 
 		finalDir := filepath.Join(r.modelsRootDir(), spec.ID)
-		_ = os.RemoveAll(finalDir)
-		if err = os.Rename(stageDir, finalDir); err != nil {
+		if err = swapDirAtomically(stageDir, finalDir); err != nil {
 			r.setLastError(lockKey, err.Error())
 			return "", err
 		}
@@ -198,7 +191,9 @@ func (r *Runtime) InstallModel(modelID string) (jobs.JobRecord, error) {
 	})
 
 	r.mu.Lock()
-	r.installing[lockKey] = jobRec.ID
+	if !finished.Load() && r.installing[lockKey] == installPendingMarker {
+		r.installing[lockKey] = jobRec.ID
+	}
 	r.mu.Unlock()
 	r.Rescan()
 	return jobRec, nil
@@ -210,10 +205,18 @@ func (r *Runtime) UninstallModel(modelID string) (EngineHubSnapshot, error) {
 	if !ok {
 		return r.Snapshot(), fmt.Errorf("未知离线模型标识: %s", modelID)
 	}
+	lockKey := "model:" + spec.ID
+	r.pruneFinishedInstalls()
+	r.mu.RLock()
+	installing := r.installing[lockKey] != ""
+	r.mu.RUnlock()
+	if installing {
+		return r.Snapshot(), fmt.Errorf("%s 正在下载安装中，请先取消任务后再卸载", spec.Name)
+	}
 	if err := os.RemoveAll(filepath.Join(r.modelsRootDir(), spec.ID)); err != nil {
 		return r.Snapshot(), err
 	}
-	r.setLastError("model:"+spec.ID, "")
+	r.setLastError(lockKey, "")
 	return r.Rescan(), nil
 }
 

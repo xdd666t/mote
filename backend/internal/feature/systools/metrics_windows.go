@@ -178,14 +178,16 @@ func (c *metricsCollector) Sample(adapterName string) contract.SystemMetricsSamp
 	defer c.mu.Unlock()
 
 	var upBps, downBps, cpuPct float64
-	if c.hasPrev && c.prevAdapter == adapterName {
-		dt := now.Sub(c.prevTime).Seconds()
-		if dt >= 0.15 {
-			if inBytes >= c.prevIn {
-				downBps = float64(inBytes-c.prevIn) / dt
-			}
-			if outBytes >= c.prevOut {
-				upBps = float64(outBytes-c.prevOut) / dt
+	if c.hasPrev {
+		if c.prevAdapter == adapterName {
+			dt := now.Sub(c.prevTime).Seconds()
+			if dt >= 0.15 {
+				if inBytes >= c.prevIn {
+					downBps = float64(inBytes-c.prevIn) / dt
+				}
+				if outBytes >= c.prevOut {
+					upBps = float64(outBytes-c.prevOut) / dt
+				}
 			}
 		}
 		totalDelta := (kernel - c.prevKernel) + (user - c.prevUser)

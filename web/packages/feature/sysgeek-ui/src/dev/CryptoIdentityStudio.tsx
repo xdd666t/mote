@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Copy, Fingerprint, Key, Lock, RefreshCw, ShieldCheck } from "lucide-react";
+import { ArrowLeftRight, Copy, Fingerprint, Key, Lock, RefreshCw, ShieldCheck } from "lucide-react";
 import { sm2, sm3, sm4 } from "sm-crypto-v2";
 import { v4 as uuidv4, v7 as uuidv7 } from "uuid";
 import { ulid } from "ulid";
@@ -31,6 +31,7 @@ async function digestHex(algo: "SHA-256" | "SHA-512", input: string): Promise<st
 }
 
 async function hmacSha256Hex(secret: string, input: string): Promise<string> {
+  if (!secret) return "";
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(secret),
@@ -56,7 +57,7 @@ export const CryptoIdentityStudio: React.FC = () => {
     normalizeCryptoSub,
   );
 
-  // Hash & HMAC & AES
+  // Hash & HMAC
   const [plain, setPlain] = useState("hello mote zero-trust");
   const [hmacKey, setHmacKey] = useState("my-secret-key");
   const [hashes, setHashes] = useState({ sha256: "", sha512: "", hmac: "", sm3: "" });
@@ -66,7 +67,8 @@ export const CryptoIdentityStudio: React.FC = () => {
   const [sm4Key, setSm4Key] = useState("0123456789abcdeffedcba9876543210"); // 32 hex chars = 128-bit
   const [smInput, setSmInput] = useState("国密 SM4/SM2 本地离线加解密测试");
   const [smOutput, setSmOutput] = useState("");
-  const [sm2Keys, setSm2Keys] = useState<{ pub: string; priv: string } | null>(null);
+  const [sm2Pub, setSm2Pub] = useState("");
+  const [sm2Priv, setSm2Priv] = useState("");
 
   // Identity + TOTP + Password Strength
   const [ids, setIds] = useState<string[]>([]);
@@ -76,14 +78,27 @@ export const CryptoIdentityStudio: React.FC = () => {
   const [pwdTest, setPwdTest] = useState("Mote#2026!Studio");
 
   useEffect(() => {
+    let cancelled = false;
     void (async () => {
-      const [s256, s512, hm] = await Promise.all([
-        digestHex("SHA-256", plain),
-        digestHex("SHA-512", plain),
-        hmacSha256Hex(hmacKey || "key", plain),
-      ]);
-      setHashes({ sha256: s256, sha512: s512, hmac: hm, sm3: sm3(plain) });
+      try {
+        const sm3Val = sm3(plain);
+        if (typeof crypto === "undefined" || !crypto.subtle) {
+          if (!cancelled) setHashes({ sha256: "需安全上下文 (localhost/HTTPS)", sha512: "需安全上下文", hmac: "", sm3: sm3Val });
+          return;
+        }
+        const [s256, s512, hm] = await Promise.all([
+          digestHex("SHA-256", plain),
+          digestHex("SHA-512", plain),
+          hmacKey ? hmacSha256Hex(hmacKey, plain) : Promise.resolve(""),
+        ]);
+        if (!cancelled) setHashes({ sha256: s256, sha512: s512, hmac: hm, sm3: sm3Val });
+      } catch {
+        if (!cancelled) setHashes((prev) => ({ ...prev, sm3: sm3(plain) }));
+      }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [plain, hmacKey]);
 
   const regenerateIds = () => {
@@ -102,8 +117,13 @@ export const CryptoIdentityStudio: React.FC = () => {
   useEffect(() => {
     const tick = () => {
       try {
+        const cleaned = totpSecret.replace(/\s+/g, "").toUpperCase();
+        if (!cleaned) {
+          setTotpCode("INVALID");
+          return;
+        }
         const totp = new OTPAuth.TOTP({
-          secret: OTPAuth.Secret.fromBase32(totpSecret.replace(/\s+/g, "").toUpperCase()),
+          secret: OTPAuth.Secret.fromBase32(cleaned),
           digits: 6,
           period: 30,
         });
@@ -123,28 +143,56 @@ export const CryptoIdentityStudio: React.FC = () => {
   const toText = (v: string | Uint8Array): string =>
     typeof v === "string" ? v : new TextDecoder().decode(v);
 
+  const generateSm2Pair = () => {
+    const kp = sm2.generateKeyPairHex();
+    setSm2Pub(kp.publicKey);
+    setSm2Priv(kp.privateKey);
+    showMoteToast("已生成新 SM2 公私钥对");
+    return kp;
+  };
+
   const runSmCrypto = (action: "enc" | "dec") => {
+    if (!smInput.trim()) {
+      showMoteToast(action === "enc" ? "请输入待加密明文" : "请输入待解密密文");
+      return;
+    }
     try {
       if (smAlgo === "sm4") {
         const hexKey = sm4Key.trim();
-        if (hexKey.length !== 32) {
-          showMoteToast("SM4 密钥须为 32 位十六进制字符 (128-bit)");
+        if (!/^[0-9a-fA-F]{32}$/.test(hexKey)) {
+          showMoteToast("SM4 密钥须为 32 位有效十六进制字符 (0-9, a-f)");
           return;
         }
-        const raw = action === "enc" ? sm4.encrypt(smInput, hexKey) : sm4.decrypt(smInput, hexKey);
-        setSmOutput(toText(raw as string | Uint8Array));
-      } else {
-        let pair = sm2Keys;
-        if (!pair) {
-          const kp = sm2.generateKeyPairHex();
-          pair = { pub: kp.publicKey, priv: kp.privateKey };
-          setSm2Keys(pair);
+        const raw = action === "enc" ? sm4.encrypt(smInput, hexKey) : sm4.decrypt(smInput.trim(), hexKey);
+        const text = toText(raw as string | Uint8Array);
+        if (action === "dec" && !text) {
+          showMoteToast("SM4 解密失败：密文格式无效或密钥不匹配");
+          return;
         }
-        const raw =
-          action === "enc"
-            ? sm2.doEncrypt(smInput, pair.pub, 1)
-            : sm2.doDecrypt(smInput, pair.priv, 1);
-        setSmOutput(toText(raw as string | Uint8Array));
+        setSmOutput(text);
+      } else {
+        if (action === "enc") {
+          let pub = sm2Pub.trim();
+          if (!pub) {
+            const kp = generateSm2Pair();
+            pub = kp.publicKey;
+          }
+          const raw = sm2.doEncrypt(smInput, pub, 1);
+          setSmOutput(toText(raw as string | Uint8Array));
+        } else {
+          const priv = sm2Priv.trim();
+          if (!priv) {
+            showMoteToast("请先粘贴或生成 SM2 私钥后再解密");
+            return;
+          }
+          const raw = sm2.doDecrypt(smInput.trim(), priv, 1);
+          const text = toText(raw as string | Uint8Array);
+          if (!text) {
+            showMoteToast("SM2 解密失败：请检查密文（C1C3C2 十六进制）与私钥是否匹配");
+            return;
+          }
+          setSmOutput(text);
+        }
       }
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "国密运算失败");
@@ -152,8 +200,14 @@ export const CryptoIdentityStudio: React.FC = () => {
   };
 
   const copyText = (val: string) => {
-    void env.backend.call("host.writeClipboard", { text: val });
-    showMoteToast("已复制到剪贴板");
+    if (!val || val === "INVALID") {
+      showMoteToast("当前无可复制的有效内容");
+      return;
+    }
+    void env.backend
+      .call("host.writeClipboard", { text: val })
+      .then(() => showMoteToast("已复制到剪贴板"))
+      .catch(() => showMoteToast("复制失败"));
   };
 
   return (
@@ -177,20 +231,30 @@ export const CryptoIdentityStudio: React.FC = () => {
             rows={3}
             placeholder="输入待计算摘要文本..."
             className="rounded-[9px] p-3 font-mono text-xs outline-none"
-            style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+            style={{
+              backgroundColor: "var(--mote-surface-subtle)",
+              border: "1px solid var(--mote-border)",
+              color: "var(--mote-text-primary)",
+            }}
           />
-          <MoteInput value={hmacKey} onChange={(e) => setHmacKey(e.target.value)} placeholder="HMAC-SHA256 密钥..." className="font-mono text-xs" />
+          <MoteInput value={hmacKey} onChange={(e) => setHmacKey(e.target.value)} placeholder="HMAC-SHA256 密钥（留空则不计算 HMAC）..." className="font-mono text-xs" />
           <div className="flex flex-col gap-2 text-xs">
             {[
               { label: "SHA-256", val: hashes.sha256 },
               { label: "SHA-512", val: hashes.sha512 },
-              { label: "HMAC-SHA256", val: hashes.hmac },
+              { label: "HMAC-SHA256", val: hashes.hmac || "（请输入 HMAC 密钥）", copyable: Boolean(hashes.hmac) },
               { label: "国密 SM3", val: hashes.sm3 },
             ].map((row) => (
               <div key={row.label} className="flex items-center justify-between gap-2 rounded-[9px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
                 <span className="w-28 shrink-0 font-semibold">{row.label}</span>
                 <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{row.val}</span>
-                <MoteButton size="sm" variant="ghost" icon={<Copy size={11} />} onClick={() => copyText(row.val)} />
+                <MoteButton
+                  size="sm"
+                  variant="ghost"
+                  icon={<Copy size={11} />}
+                  disabled={row.copyable === false || !row.val}
+                  onClick={() => copyText(row.val)}
+                />
               </div>
             ))}
           </div>
@@ -207,31 +271,67 @@ export const CryptoIdentityStudio: React.FC = () => {
             {smAlgo === "sm4" ? (
               <MoteInput value={sm4Key} onChange={(e) => setSm4Key(e.target.value)} placeholder="32位 Hex 密钥" className="flex-1 font-mono text-xs" />
             ) : (
-              <MoteButton
-                size="sm"
-                variant="secondary"
-                icon={<Key size={12} />}
-                onClick={() => {
-                  const kp = sm2.generateKeyPairHex();
-                  setSm2Keys({ pub: kp.publicKey, priv: kp.privateKey });
-                  showMoteToast("已生成新 SM2 公私钥对");
-                }}
-              >
+              <MoteButton size="sm" variant="secondary" icon={<Key size={12} />} onClick={() => generateSm2Pair()}>
                 生成新 SM2 密钥对
               </MoteButton>
             )}
             <MoteButton size="sm" variant="primary" onClick={() => runSmCrypto("enc")}>加密</MoteButton>
             <MoteButton size="sm" variant="secondary" onClick={() => runSmCrypto("dec")}>解密</MoteButton>
+            {smOutput && (
+              <>
+                <MoteButton
+                  size="sm"
+                  variant="soft"
+                  icon={<ArrowLeftRight size={12} />}
+                  onClick={() => {
+                    setSmInput(smOutput);
+                    setSmOutput("");
+                  }}
+                >
+                  结果回填
+                </MoteButton>
+                <MoteButton size="sm" variant="ghost" icon={<Copy size={12} />} onClick={() => copyText(smOutput)}>
+                  复制
+                </MoteButton>
+              </>
+            )}
           </div>
-          {smAlgo === "sm2" && sm2Keys && (
-            <div className="rounded-[9px] p-2.5 font-mono text-[10px] break-all" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-              <div>Pub: {sm2Keys.pub}</div>
-              <div className="mt-1">Priv: {sm2Keys.priv}</div>
+          {smAlgo === "sm2" && (
+            <div className="grid gap-2 md:grid-cols-2">
+              <div className="flex items-center gap-1.5">
+                <MoteInput value={sm2Pub} onChange={(e) => setSm2Pub(e.target.value)} placeholder="SM2 公钥 (Hex，加密时留空自动生成)" className="flex-1 font-mono text-[11px]" />
+                <MoteButton size="sm" variant="ghost" icon={<Copy size={11} />} disabled={!sm2Pub} onClick={() => copyText(sm2Pub)} />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <MoteInput value={sm2Priv} onChange={(e) => setSm2Priv(e.target.value)} placeholder="SM2 私钥 (Hex，用于解密)" className="flex-1 font-mono text-[11px]" />
+                <MoteButton size="sm" variant="ghost" icon={<Copy size={11} />} disabled={!sm2Priv} onClick={() => copyText(sm2Priv)} />
+              </div>
             </div>
           )}
           <div className="grid gap-3 md:grid-cols-2">
-            <textarea value={smInput} onChange={(e) => setSmInput(e.target.value)} rows={5} className="rounded-[9px] p-2.5 font-mono text-xs" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }} />
-            <textarea readOnly value={smOutput} rows={5} placeholder="运算结果..." className="rounded-[9px] p-2.5 font-mono text-xs" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }} />
+            <textarea
+              value={smInput}
+              onChange={(e) => setSmInput(e.target.value)}
+              rows={5}
+              className="rounded-[9px] p-2.5 font-mono text-xs outline-none"
+              style={{
+                backgroundColor: "var(--mote-surface-subtle)",
+                border: "1px solid var(--mote-border)",
+                color: "var(--mote-text-primary)",
+              }}
+            />
+            <textarea
+              readOnly
+              value={smOutput}
+              rows={5}
+              placeholder="运算结果..."
+              className="rounded-[9px] p-2.5 font-mono text-xs outline-none"
+              style={{
+                backgroundColor: "var(--mote-surface-subtle)",
+                border: "1px solid var(--mote-border)",
+                color: "var(--mote-text-primary)",
+              }}
+            />
           </div>
         </div>
       )}
@@ -257,11 +357,15 @@ export const CryptoIdentityStudio: React.FC = () => {
               <MoteInput value={totpSecret} onChange={(e) => setTotpSecret(e.target.value)} placeholder="Base32 Secret..." className="flex-1 font-mono text-xs" />
               <button
                 type="button"
+                disabled={totpCode === "INVALID"}
                 onClick={() => copyText(totpCode)}
-                className="rounded-[9px] px-3 py-1.5 font-mono text-sm font-bold tabular-nums cursor-pointer"
-                style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+                className="rounded-[9px] px-3 py-1.5 font-mono text-sm font-bold tabular-nums cursor-pointer disabled:opacity-60"
+                style={{
+                  backgroundColor: totpCode === "INVALID" ? "var(--mote-danger-soft)" : "var(--mote-accent-soft)",
+                  color: totpCode === "INVALID" ? "var(--mote-danger)" : "var(--mote-accent)",
+                }}
               >
-                {totpCode} ({totpRemain}s)
+                {totpCode === "INVALID" ? "密钥无效" : `${totpCode} (${totpRemain}s)`}
               </button>
             </div>
             <div style={{ borderTop: "1px solid var(--mote-border)" }} />

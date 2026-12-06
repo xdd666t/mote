@@ -323,4 +323,72 @@ describe('AiUpscaleWorkspace', () => {
       expect(extras.cancelJob).toHaveBeenCalledWith('job-upscale-1');
     });
   });
+
+  it('hydrates all batch upscale outputs from backend { outputs } manifest and surfaces backend errorMessage', async () => {
+    const avail: VisionEngineAvailability = {
+      upscaylReady: true,
+      upscaylModels: ['realesrgan-x4plus'],
+      upscaylModelInfo: [
+        {
+          id: 'realesrgan-x4plus',
+          displayName: 'Real-ESRGAN 通用写真',
+          category: 'photo',
+          nativeScale: 4,
+          summary: '真实照片重建',
+          source: 'builtin',
+        },
+      ],
+      exifToolReady: false,
+    };
+    const { extras, emitJob } = makeExtras(avail);
+    const asset1 = makeAsset({ id: 'asset-1', name: 'a.png', sourcePath: 'C:\\images\\a.png' });
+    const asset2 = makeAsset({ id: 'asset-2', name: 'b.png', sourcePath: 'C:\\images\\b.png' });
+    const port = makePort({ assets: [asset1, asset2], activeAsset: asset1 });
+
+    render(
+      <PlatformProvider extras={extras}>
+        <AiUpscaleWorkspace port={port} />
+      </PlatformProvider>
+    );
+
+    await waitFor(() => {
+      expect((screen.getByTestId('upscale-run-batch-btn') as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    fireEvent.click(screen.getByTestId('upscale-run-batch-btn'));
+    await screen.findByTestId('upscale-cancel-btn');
+
+    act(() => {
+      emitJob({
+        id: 'job-upscale-1',
+        status: 'succeeded',
+        progress: 100,
+        outputPath: 'C:\\out\\a_upscale_4x.png',
+        detail: JSON.stringify({
+          outputs: ['C:\\out\\a_upscale_4x.png', 'C:\\out\\b_upscale_4x.png'],
+        }),
+      });
+    });
+
+    await waitFor(() => {
+      expect(port.onApplyOutput).toHaveBeenCalledTimes(2);
+    });
+    expect(port.onApplyOutput).toHaveBeenNthCalledWith(1, 'asset-1', expect.objectContaining({ toolId: 'upscale' }));
+    expect(port.onApplyOutput).toHaveBeenNthCalledWith(2, 'asset-2', expect.objectContaining({ toolId: 'upscale' }));
+
+    // Also verify backend errorMessage is surfaced on failure
+    fireEvent.click(screen.getByTestId('upscale-run-single-btn'));
+    await screen.findByTestId('upscale-cancel-btn');
+    act(() => {
+      emitJob({
+        id: 'job-upscale-1',
+        status: 'failed',
+        progress: 0,
+        errorMessage: 'Vulkan 显存不足 (OOM)',
+      });
+    });
+    await waitFor(() => {
+      expect(port.onPushToast).toHaveBeenCalledWith('Vulkan 显存不足 (OOM)', 'error');
+    });
+  });
 });

@@ -133,9 +133,12 @@ export function useDocWorkspaceController() {
   const loadedGlobalTokensRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    if (nav.activeRoute !== DOC_ROUTE_ID) return;
+    let cancelled = false;
     void env.backend
       .call("doc.availability", {})
       .then((res) => {
+        if (cancelled) return;
         const r = res as Partial<DocEngineAvailability>;
         setAvail({
           pdfcpuBuiltin: true,
@@ -146,7 +149,10 @@ export function useDocWorkspaceController() {
         });
       })
       .catch(() => {});
-  }, [env]);
+    return () => {
+      cancelled = true;
+    };
+  }, [env, nav.activeRoute]);
 
   useEffect(() => {
     const pendingRefs = nav.fileTray.filter((f) => !loadedGlobalTokensRef.current.has(f.token));

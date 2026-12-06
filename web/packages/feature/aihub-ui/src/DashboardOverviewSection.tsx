@@ -19,26 +19,9 @@ import {
   type PlatformClientStatus,
 } from "./types";
 import { MoteBadge, MoteButton, MoteIconButton } from "@mote/core-design-system";
-import {
-  filterAndSortAntigravity,
-  filterAndSortCodex,
-  filterAndSortCursor,
-  filterAndSortKiro,
-  filterAndSortQoder,
-  filterAndSortTrae,
-  filterAndSortWorkBuddy,
-} from "./accountFilters";
-import {
-  pickRecommendedAntigravity,
-  pickRecommendedCodex,
-  pickRecommendedCursor,
-  pickRecommendedKiro,
-  pickRecommendedQoder,
-  pickRecommendedTrae,
-  pickRecommendedWorkBuddy,
-} from "./accountRecommendations";
 import type { CheckinPlatformId } from "./AIHubCheckinActions";
 import type { AIHubTabFilterState } from "./AIHubState";
+import { resolvePlatformQuickView } from "./platformScopedSelection";
 import {
   ActiveAntigravitySummary,
   ActiveCodexSummary,
@@ -52,7 +35,6 @@ import {
   PlatformLogoIcon,
   PlatformMetaMap,
   formatCredits,
-  maskIdentity,
   planBadgeTone,
 } from "./platformMeta";
 
@@ -143,50 +125,28 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
   const activeKiro = kiroAccounts.find((a) => a.id === activeIds.kiro);
   const activeCursor = cursorAccounts.find((a) => a.id === activeIds.cursor);
 
-  const hasTabFilter = (f: AIHubTabFilterState | undefined): boolean =>
-    Boolean(
-      f &&
-        (f.searchQuery.trim() ||
-          f.groupFilters.length > 0 ||
-          f.tierFilters.length > 0 ||
-          f.healthFilters.length > 0 ||
-          f.tagFilters.length > 0),
-    );
+  const toPlatformView = (platform: AIPlatformId) =>
+    resolvePlatformQuickView(snapshot, platform, {
+      tabFilter: tabFilters?.[platform],
+      privacyMode,
+      nowMs,
+    });
+  const toCardRecommended = (platform: AIPlatformId, view: ReturnType<typeof toPlatformView>) =>
+    view.recommended
+      ? {
+          ...view.recommended,
+          switching: busySwitchKey === `${platform}:${view.recommended.id}`,
+          onSwitch: () => onSwitchAccount(platform, view.recommended!.id),
+        }
+      : null;
 
-  const codexFilter = tabFilters?.codex;
-  const agFilter = tabFilters?.antigravity;
-  const wbFilter = tabFilters?.workbuddy;
-  const traeFilter = tabFilters?.trae;
-  const qoderFilter = tabFilters?.qoder;
-  const kiroFilter = tabFilters?.kiro;
-  const cursorFilter = tabFilters?.cursor;
-
-  const toCriteria = (f: AIHubTabFilterState, activeId?: string) => ({
-    keyword: f.searchQuery,
-    groupFilters: f.groupFilters,
-    tierFilters: f.tierFilters,
-    healthFilters: f.healthFilters,
-    tagFilters: f.tagFilters,
-    sortBy: f.sortBy,
-    activeAccountId: activeId,
-    nowMs,
-  });
-
-  const codexRecPool = codexFilter && hasTabFilter(codexFilter) ? filterAndSortCodex(snapshot.codexAccounts, toCriteria(codexFilter, activeCodex?.id)) : snapshot.codexAccounts;
-  const agRecPool = agFilter && hasTabFilter(agFilter) ? filterAndSortAntigravity(snapshot.antigravityAccounts, toCriteria(agFilter, activeAG?.id)) : snapshot.antigravityAccounts;
-  const wbRecPool = wbFilter && hasTabFilter(wbFilter) ? filterAndSortWorkBuddy(snapshot.workBuddyAccounts, toCriteria(wbFilter, activeWB?.id)) : snapshot.workBuddyAccounts;
-  const traeRecPool = traeFilter && hasTabFilter(traeFilter) ? filterAndSortTrae(traeAccounts, toCriteria(traeFilter, activeTrae?.id)) : traeAccounts;
-  const qoderRecPool = qoderFilter && hasTabFilter(qoderFilter) ? filterAndSortQoder(qoderAccounts, toCriteria(qoderFilter, activeQoder?.id)) : qoderAccounts;
-  const kiroRecPool = kiroFilter && hasTabFilter(kiroFilter) ? filterAndSortKiro(kiroAccounts, toCriteria(kiroFilter, activeKiro?.id)) : kiroAccounts;
-  const cursorRecPool = cursorFilter && hasTabFilter(cursorFilter) ? filterAndSortCursor(cursorAccounts, toCriteria(cursorFilter, activeCursor?.id)) : cursorAccounts;
-
-  const recCodex = pickRecommendedCodex(codexRecPool, activeCodex?.id, nowMs);
-  const recAG = pickRecommendedAntigravity(agRecPool, activeAG?.id, nowMs);
-  const recWB = pickRecommendedWorkBuddy(wbRecPool, activeWB?.id);
-  const recTrae = pickRecommendedTrae(traeRecPool, activeTrae?.id);
-  const recQoder = pickRecommendedQoder(qoderRecPool, activeQoder?.id);
-  const recKiro = pickRecommendedKiro(kiroRecPool, activeKiro?.id);
-  const recCursor = pickRecommendedCursor(cursorRecPool, activeCursor?.id);
+  const codexView = toPlatformView("codex");
+  const agView = toPlatformView("antigravity");
+  const wbView = toPlatformView("workbuddy");
+  const traeView = toPlatformView("trae");
+  const qoderView = toPlatformView("qoder");
+  const kiroView = toPlatformView("kiro");
+  const cursorView = toPlatformView("cursor");
 
   const summary = snapshot.summary;
   const traeCNCount = traeAccounts.filter((a) => isTraeCNVariant(a.variant)).length;
@@ -249,8 +209,8 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
       >
         <PlatformSplitCard
           platform="codex"
-          totalCount={snapshot.codexAccounts.length}
-          filterScoped={hasTabFilter(codexFilter)}
+          totalCount={codexView.totalCount}
+          filterScoped={codexView.filterScoped}
           client={clientsByPlatform.get("codex")}
           refreshing={refreshingAll}
           importing={importingPlatform === "codex"}
@@ -264,24 +224,13 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
               <ActiveCodexSummary account={activeCodex} privacyMode={privacyMode} nowMs={nowMs} />
             ) : null
           }
-          recommended={
-            recCodex
-              ? {
-                  id: recCodex.account.id,
-                  label: maskIdentity(recCodex.account.displayName || recCodex.account.email, privacyMode),
-                  tier: (recCodex.account.planType || (recCodex.account.authMode === "apikey" ? "API KEY" : "CHATGPT")).toUpperCase(),
-                  reason: recCodex.reason,
-                  switching: busySwitchKey === `codex:${recCodex.account.id}`,
-                  onSwitch: () => onSwitchAccount("codex", recCodex.account.id),
-                }
-              : null
-          }
+          recommended={toCardRecommended("codex", codexView)}
         />
 
         <PlatformSplitCard
           platform="antigravity"
-          totalCount={snapshot.antigravityAccounts.length}
-          filterScoped={hasTabFilter(agFilter)}
+          totalCount={agView.totalCount}
+          filterScoped={agView.filterScoped}
           client={clientsByPlatform.get("antigravity")}
           refreshing={refreshingAll}
           importing={importingPlatform === "antigravity"}
@@ -295,24 +244,13 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
               <ActiveAntigravitySummary account={activeAG} privacyMode={privacyMode} nowMs={nowMs} />
             ) : null
           }
-          recommended={
-            recAG
-              ? {
-                  id: recAG.account.id,
-                  label: maskIdentity(recAG.account.email || recAG.account.displayName, privacyMode),
-                  tier: (recAG.account.quota?.subscriptionTier || "FREE").toUpperCase(),
-                  reason: recAG.reason,
-                  switching: busySwitchKey === `antigravity:${recAG.account.id}`,
-                  onSwitch: () => onSwitchAccount("antigravity", recAG.account.id),
-                }
-              : null
-          }
+          recommended={toCardRecommended("antigravity", agView)}
         />
 
         <PlatformSplitCard
           platform="workbuddy"
-          totalCount={snapshot.workBuddyAccounts.length}
-          filterScoped={hasTabFilter(wbFilter)}
+          totalCount={wbView.totalCount}
+          filterScoped={wbView.filterScoped}
           client={clientsByPlatform.get("workbuddy")}
           refreshing={refreshingAll}
           importing={importingPlatform === "workbuddy"}
@@ -326,24 +264,13 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
               <ActiveWorkBuddySummary account={activeWB} privacyMode={privacyMode} />
             ) : null
           }
-          recommended={
-            recWB
-              ? {
-                  id: recWB.account.id,
-                  label: maskIdentity(recWB.account.nickname || recWB.account.email || recWB.account.uid, privacyMode),
-                  tier: recWB.account.quota?.planLabel || "待刷新",
-                  reason: recWB.reason,
-                  switching: busySwitchKey === `workbuddy:${recWB.account.id}`,
-                  onSwitch: () => onSwitchAccount("workbuddy", recWB.account.id),
-                }
-              : null
-          }
+          recommended={toCardRecommended("workbuddy", wbView)}
         />
 
         <PlatformSplitCard
           platform="trae"
-          totalCount={traeAccounts.length}
-          filterScoped={hasTabFilter(traeFilter)}
+          totalCount={traeView.totalCount}
+          filterScoped={traeView.filterScoped}
           client={clientsByPlatform.get("trae")}
           refreshing={refreshingAll}
           importing={importingPlatform === "trae"}
@@ -353,24 +280,13 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
           onImportLocal={() => onImportLocal("trae")}
           onOpenImport={() => onOpenImport("trae")}
           currentBody={activeTrae ? <ActiveTraeSummary account={activeTrae} privacyMode={privacyMode} nowMs={nowMs} /> : null}
-          recommended={
-            recTrae
-              ? {
-                  id: recTrae.account.id,
-                  label: maskIdentity(recTrae.account.nickname || recTrae.account.email || recTrae.account.userId, privacyMode),
-                  tier: (recTrae.account.quota?.planLabel || recTrae.account.planType || "FREE").toUpperCase(),
-                  reason: recTrae.reason,
-                  switching: busySwitchKey === `trae:${recTrae.account.id}`,
-                  onSwitch: () => onSwitchAccount("trae", recTrae.account.id),
-                }
-              : null
-          }
+          recommended={toCardRecommended("trae", traeView)}
         />
 
         <PlatformSplitCard
           platform="qoder"
-          totalCount={qoderAccounts.length}
-          filterScoped={hasTabFilter(qoderFilter)}
+          totalCount={qoderView.totalCount}
+          filterScoped={qoderView.filterScoped}
           client={clientsByPlatform.get("qoder")}
           refreshing={refreshingAll}
           importing={importingPlatform === "qoder"}
@@ -380,24 +296,13 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
           onImportLocal={() => onImportLocal("qoder")}
           onOpenImport={() => onOpenImport("qoder")}
           currentBody={activeQoder ? <ActiveQoderSummary account={activeQoder} privacyMode={privacyMode} nowMs={nowMs} /> : null}
-          recommended={
-            recQoder
-              ? {
-                  id: recQoder.account.id,
-                  label: maskIdentity(recQoder.account.displayName || recQoder.account.email || recQoder.account.userId, privacyMode),
-                  tier: (recQoder.account.quota?.planTag || recQoder.account.planType || "FREE").toUpperCase(),
-                  reason: recQoder.reason,
-                  switching: busySwitchKey === `qoder:${recQoder.account.id}`,
-                  onSwitch: () => onSwitchAccount("qoder", recQoder.account.id),
-                }
-              : null
-          }
+          recommended={toCardRecommended("qoder", qoderView)}
         />
 
         <PlatformSplitCard
           platform="kiro"
-          totalCount={kiroAccounts.length}
-          filterScoped={hasTabFilter(kiroFilter)}
+          totalCount={kiroView.totalCount}
+          filterScoped={kiroView.filterScoped}
           client={clientsByPlatform.get("kiro")}
           refreshing={refreshingAll}
           importing={importingPlatform === "kiro"}
@@ -407,24 +312,13 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
           onImportLocal={() => onImportLocal("kiro")}
           onOpenImport={() => onOpenImport("kiro")}
           currentBody={activeKiro ? <ActiveKiroSummary account={activeKiro} privacyMode={privacyMode} nowMs={nowMs} /> : null}
-          recommended={
-            recKiro
-              ? {
-                  id: recKiro.account.id,
-                  label: maskIdentity(recKiro.account.email || recKiro.account.userId, privacyMode),
-                  tier: (recKiro.account.quota?.planName || recKiro.account.quota?.planTier || "FREE").toUpperCase(),
-                  reason: recKiro.reason,
-                  switching: busySwitchKey === `kiro:${recKiro.account.id}`,
-                  onSwitch: () => onSwitchAccount("kiro", recKiro.account.id),
-                }
-              : null
-          }
+          recommended={toCardRecommended("kiro", kiroView)}
         />
 
         <PlatformSplitCard
           platform="cursor"
-          totalCount={cursorAccounts.length}
-          filterScoped={hasTabFilter(cursorFilter)}
+          totalCount={cursorView.totalCount}
+          filterScoped={cursorView.filterScoped}
           client={clientsByPlatform.get("cursor")}
           refreshing={refreshingAll}
           importing={importingPlatform === "cursor"}
@@ -434,18 +328,7 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
           onImportLocal={() => onImportLocal("cursor")}
           onOpenImport={() => onOpenImport("cursor")}
           currentBody={activeCursor ? <ActiveCursorSummary account={activeCursor} privacyMode={privacyMode} nowMs={nowMs} /> : null}
-          recommended={
-            recCursor
-              ? {
-                  id: recCursor.account.id,
-                  label: maskIdentity(recCursor.account.email || recCursor.account.name || recCursor.account.authId, privacyMode),
-                  tier: (recCursor.account.quota?.planLabel || recCursor.account.quota?.planBadge || "FREE").toUpperCase(),
-                  reason: recCursor.reason,
-                  switching: busySwitchKey === `cursor:${recCursor.account.id}`,
-                  onSwitch: () => onSwitchAccount("cursor", recCursor.account.id),
-                }
-              : null
-          }
+          recommended={toCardRecommended("cursor", cursorView)}
         />
       </div>
     </div>

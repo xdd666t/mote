@@ -26,9 +26,9 @@ export const FileUnlockerWindowApp: React.FC = () => {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        void env.backend.call("systools.closeUnlockerWindow", {}).catch(() => {});
-      }
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      void env.backend.call("systools.closeUnlockerWindow", {}).catch(() => {});
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

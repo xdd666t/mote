@@ -388,16 +388,29 @@ func (s *OnlineSearchService) Suggest(ctx context.Context, rawQuery string) []st
 	wg.Wait()
 
 	merged := make([]string, 0, 20)
+	seen := make(map[string]struct{}, 20)
+	pushUnique := func(word string) {
+		trimmed := strings.TrimSpace(word)
+		if trimmed == "" || len(merged) >= 20 {
+			return
+		}
+		key := strings.ToLower(trimmed)
+		if _, exists := seen[key]; exists {
+			return
+		}
+		seen[key] = struct{}{}
+		merged = append(merged, trimmed)
+	}
 	maxLen := len(baiduList)
 	if len(huabanList) > maxLen {
 		maxLen = len(huabanList)
 	}
 	for i := 0; i < maxLen && len(merged) < 20; i++ {
 		if i < len(baiduList) {
-			merged = append(merged, baiduList[i])
+			pushUnique(baiduList[i])
 		}
-		if i < len(huabanList) && len(merged) < 20 {
-			merged = append(merged, huabanList[i])
+		if i < len(huabanList) {
+			pushUnique(huabanList[i])
 		}
 	}
 	return merged

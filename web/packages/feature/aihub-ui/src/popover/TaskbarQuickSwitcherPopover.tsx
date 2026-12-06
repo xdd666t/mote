@@ -13,23 +13,12 @@ import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
 import { MoteBadge, MoteButton } from "@mote/core-design-system";
 import type { AIPlatformId } from "../types";
 import { AIHubViewModel } from "../AIHubViewModel";
-import {
-  pickRecommendedAntigravity,
-  pickRecommendedCodex,
-  pickRecommendedCursor,
-  pickRecommendedKiro,
-  pickRecommendedQoder,
-  pickRecommendedTrae,
-  pickRecommendedWorkBuddy,
-} from "../accountRecommendations";
+import { resolvePlatformQuickView, useTraceSyncOnWindowActivate } from "../platformScopedSelection";
 import {
   PlatformLogoIcon,
   PlatformMetaMap,
-  formatCredits,
-  maskIdentity,
   planBadgeTone,
 } from "../platformMeta";
-import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "../quotaEffective";
 import {
   EmptyFloatingBody,
   FloatingAGBody,
@@ -40,15 +29,6 @@ import {
   FloatingTraeBody,
   FloatingWBBody,
 } from "../floating/FloatingCardBody";
-
-interface PopoverAccountRow {
-  readonly id: string;
-  readonly label: string;
-  readonly plan?: string;
-  readonly quotaSummary: string;
-  readonly pct: number | null;
-  readonly active: boolean;
-}
 
 const ALL_PLATFORMS: readonly { readonly id: AIPlatformId; readonly short: string }[] = [
   { id: "codex", short: "Codex" },
@@ -84,6 +64,8 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [userPickedPlatform, setUserPickedPlatform] = useState(false);
 
+  useTraceSyncOnWindowActivate(env.traceManager);
+
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 30_000);
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -97,6 +79,9 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
       if (p && ALL_PLATFORMS.some((item) => item.id === p)) {
         setUserPickedPlatform(true);
         setPlatform(p as AIPlatformId);
+      }
+      if (typeof env.traceManager.hydrateFromBackend === "function") {
+        void env.traceManager.hydrateFromBackend();
       }
     });
     return () => {
@@ -147,162 +132,19 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
   const activeKiro = (snap?.kiroAccounts ?? []).find((a) => a.id === activeIds.kiro);
   const activeCursor = (snap?.cursorAccounts ?? []).find((a) => a.id === activeIds.cursor);
 
-  const recInfo = useMemo(() => {
-    if (!snap) return null;
-    switch (platform) {
-      case "codex": {
-        const rec = pickRecommendedCodex(snap.codexAccounts, activeCodex?.id, nowMs);
-        return rec && { id: rec.account.id, label: maskIdentity(rec.account.displayName || rec.account.email, privacy), reason: rec.reason };
-      }
-      case "antigravity": {
-        const rec = pickRecommendedAntigravity(snap.antigravityAccounts, activeAG?.id, nowMs);
-        return rec && { id: rec.account.id, label: maskIdentity(rec.account.email || rec.account.displayName, privacy), reason: rec.reason };
-      }
-      case "workbuddy": {
-        const rec = pickRecommendedWorkBuddy(snap.workBuddyAccounts, activeWB?.id);
-        return rec && { id: rec.account.id, label: maskIdentity(rec.account.nickname || rec.account.email || rec.account.uid, privacy), reason: rec.reason };
-      }
-      case "trae": {
-        const rec = pickRecommendedTrae(snap.traeAccounts ?? [], activeTrae?.id);
-        return rec && { id: rec.account.id, label: maskIdentity(rec.account.nickname || rec.account.email || rec.account.userId, privacy), reason: rec.reason };
-      }
-      case "qoder": {
-        const rec = pickRecommendedQoder(snap.qoderAccounts ?? [], activeQoder?.id);
-        return rec && { id: rec.account.id, label: maskIdentity(rec.account.displayName || rec.account.email || rec.account.userId, privacy), reason: rec.reason };
-      }
-      case "kiro": {
-        const rec = pickRecommendedKiro(snap.kiroAccounts ?? [], activeKiro?.id);
-        return rec && { id: rec.account.id, label: maskIdentity(rec.account.email || rec.account.userId, privacy), reason: rec.reason };
-      }
-      case "cursor": {
-        const rec = pickRecommendedCursor(snap.cursorAccounts ?? [], activeCursor?.id);
-        return rec && { id: rec.account.id, label: maskIdentity(rec.account.email || rec.account.name || rec.account.authId, privacy), reason: rec.reason };
-      }
-    }
-  }, [snap, platform, activeCodex, activeAG, activeWB, activeTrae, activeQoder, activeKiro, activeCursor, nowMs, privacy]);
-
-  const accountRows = useMemo<PopoverAccountRow[]>(() => {
-    if (!snap) return [];
-    const curId = activeIds[platform] ?? "";
-    const rows: PopoverAccountRow[] = [];
-    switch (platform) {
-      case "codex":
-        for (const a of snap.codexAccounts) {
-          const eff = getEffectiveCodexQuota(a.quota, nowMs);
-          const summary =
-            a.authMode === "apikey"
-              ? "API Key"
-              : eff
-                ? [eff.hourly && `5h ${eff.hourly.percentage}%`, eff.weekly && `7d ${eff.weekly.percentage}%`]
-                    .filter(Boolean)
-                    .join(" · ")
-                : "待刷新";
-          rows.push({
-            id: a.id,
-            label: maskIdentity(a.displayName || a.email, privacy),
-            plan: (a.planType || (a.authMode === "apikey" ? "API" : "")).toUpperCase(),
-            quotaSummary: summary,
-            pct: eff?.hourly?.percentage ?? eff?.weekly?.percentage ?? null,
-            active: a.id === curId,
-          });
-        }
-        break;
-      case "antigravity":
-        for (const a of snap.antigravityAccounts) {
-          const eff = getEffectiveAntigravityQuota(a.quota?.buckets, nowMs);
-          let min5h: number | null = null;
-          let minWk: number | null = null;
-          for (const b of eff.buckets) {
-            const k = `${b.bucket.key} ${b.bucket.label}`.toLowerCase();
-            if (k.includes("5h")) {
-              min5h = min5h === null ? b.effective.percentage : Math.min(min5h, b.effective.percentage);
-            } else if (k.includes("weekly") || k.includes("7d")) {
-              minWk = minWk === null ? b.effective.percentage : Math.min(minWk, b.effective.percentage);
-            }
-          }
-          const minPct = eff.buckets.length > 0 ? Math.min(...eff.buckets.map((b) => b.effective.percentage)) : null;
-          const summary =
-            min5h !== null || minWk !== null
-              ? [min5h !== null && `5h ${min5h}%`, minWk !== null && `7d ${minWk}%`].filter(Boolean).join(" · ")
-              : minPct !== null
-                ? `余 ${minPct}%`
-                : "待刷新";
-          rows.push({
-            id: a.id,
-            label: maskIdentity(a.email || a.displayName, privacy),
-            plan: (a.quota?.subscriptionTier || "").toUpperCase(),
-            quotaSummary: summary,
-            pct: min5h ?? minPct,
-            active: a.id === curId,
-          });
-        }
-        break;
-      case "workbuddy":
-        for (const a of snap.workBuddyAccounts) {
-          const q = a.quota;
-          rows.push({
-            id: a.id,
-            label: maskIdentity(a.nickname || a.email || a.uid, privacy),
-            plan: q?.planLabel,
-            quotaSummary: q?.unlimited ? "无限" : q?.hasTotalLeft ? `${formatCredits(q.totalLeft)} 积分` : "待刷新",
-            pct: q?.unlimited ? 100 : q?.hasTotalLeft ? (q.totalLeft < 50 ? 15 : 85) : null,
-            active: a.id === curId,
-          });
-        }
-        break;
-      case "trae":
-        for (const a of snap.traeAccounts ?? []) {
-          const q = a.quota;
-          rows.push({
-            id: a.id,
-            label: maskIdentity(a.nickname || a.email || a.userId, privacy),
-            plan: (q?.planLabel || a.planType || "").toUpperCase(),
-            quotaSummary: q?.creditsUnlimited ? "无限" : q?.hasUsage ? `余 ${q.remainingPercent}%` : "待刷新",
-            pct: q?.creditsUnlimited ? 100 : q?.hasUsage ? q.remainingPercent : null,
-            active: a.id === curId,
-          });
-        }
-        break;
-      case "qoder":
-        for (const a of snap.qoderAccounts ?? []) {
-          const q = a.quota;
-          rows.push({
-            id: a.id,
-            label: maskIdentity(a.displayName || a.email || a.userId, privacy),
-            plan: (q?.planTag || a.planType || "").toUpperCase(),
-            quotaSummary: q?.hasUsage ? `余 ${q.remainingPercent}%` : "待刷新",
-            pct: q?.hasUsage ? q.remainingPercent : null,
-            active: a.id === curId,
-          });
-        }
-        break;
-      case "kiro":
-        for (const a of snap.kiroAccounts ?? []) {
-          const q = a.quota;
-          rows.push({
-            id: a.id,
-            label: maskIdentity(a.email || a.userId, privacy),
-            quotaSummary: q?.hasCredits ? `余 ${q.remainingPercent}%` : "待刷新",
-            pct: q?.hasCredits ? q.remainingPercent : null,
-            active: a.id === curId,
-          });
-        }
-        break;
-      case "cursor":
-        for (const a of snap.cursorAccounts ?? []) {
-          const q = a.quota;
-          rows.push({
-            id: a.id,
-            label: maskIdentity(a.email || a.name || a.authId, privacy),
-            quotaSummary: q?.isUnlimited ? "无限" : q?.hasUsage ? `余 ${q.remainingPercent}%` : "待刷新",
-            pct: q?.isUnlimited ? 100 : q?.hasUsage ? q.remainingPercent : null,
-            active: a.id === curId,
-          });
-        }
-        break;
-    }
-    return rows.sort((a, b) => Number(b.active) - Number(a.active) || (b.pct ?? -1) - (a.pct ?? -1));
-  }, [snap, platform, activeIds, nowMs, privacy]);
+  const platformTabFilter = state.getTabFilterState(platform);
+  const quickView = useMemo(
+    () =>
+      resolvePlatformQuickView(snap, platform, {
+        tabFilter: platformTabFilter,
+        currentFirst: state.currentFirst,
+        privacyMode: privacy,
+        nowMs,
+      }),
+    [snap, platform, platformTabFilter, state.currentFirst, privacy, nowMs],
+  );
+  const recInfo = quickView.recommended;
+  const accountRows = quickView.accountRows;
 
   const switchingRec = recInfo ? state.busySwitchKey === `${platform}:${recInfo.id}` : false;
   const refreshing = Boolean(state.refreshingAll);
@@ -325,14 +167,16 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
         <div className="flex items-center gap-2">
           <PlatformLogoIcon platform={platform} size={15} />
           <span className="text-[12.5px] font-semibold">{meta.label}</span>
-          <MoteBadge tone="neutral">{platformCounts[platform]} 账号</MoteBadge>
+          <MoteBadge tone="neutral">
+            {quickView.filterScoped ? `${quickView.scopedCount}/${quickView.totalCount}` : `${quickView.totalCount}`} 账号
+          </MoteBadge>
         </div>
         <div className="flex items-center gap-1">
           <button
             type="button"
-            title="刷新当前平台配额"
+            title="刷新当前平台配额（先按序刷新可见账号）"
             disabled={refreshing}
-            onClick={() => void vm.refreshAll(platform)}
+            onClick={() => void vm.refreshAll(platform, true, quickView.visibleKeys)}
             className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)] disabled:opacity-45"
             style={{ color: "var(--mote-text-secondary)" }}
           >
@@ -440,21 +284,33 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
             ))}
         </div>
 
-        {/* 一键推荐切号条 */}
-        {recInfo && (
+        {/* 一键推荐切号条（与主窗总览 & 悬浮小窗完全同源） */}
+        {recInfo ? (
           <div
+            data-testid="popover-recommended-card"
             className="flex items-center justify-between gap-2 rounded-[10px] px-2.5 py-2"
             style={{
               backgroundColor: "var(--mote-accent-soft)",
-              border: "1px solid var(--mote-accent)",
+              border: "1px solid var(--mote-accent-ring, var(--mote-accent))",
             }}
           >
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1 text-[10px] font-semibold" style={{ color: "var(--mote-accent)" }}>
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold" style={{ color: "var(--mote-accent)" }}>
                 <Sparkles size={10} />
-                <span>一键切换推荐账号</span>
+                <span>推荐切换</span>
+                {quickView.filterScoped && (
+                  <span
+                    className="rounded px-1 py-[1px] text-[9px] font-medium"
+                    style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-accent)" }}
+                  >
+                    按筛选范围
+                  </span>
+                )}
               </div>
-              <div className="truncate text-[11.5px] font-semibold">{recInfo.label}</div>
+              <div className="mt-0.5 flex items-center gap-1.5">
+                <span className="truncate text-[11.5px] font-semibold">{recInfo.label}</span>
+                {recInfo.tier && <MoteBadge tone={planBadgeTone(recInfo.tier)}>{recInfo.tier}</MoteBadge>}
+              </div>
               <div className="truncate font-mono text-[10px]" style={{ color: "var(--mote-text-secondary)" }}>
                 {recInfo.reason}
               </div>
@@ -462,6 +318,7 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
             <MoteButton
               size="sm"
               variant="primary"
+              data-testid="popover-switch-recommended"
               disabled={switchingRec}
               icon={switchingRec ? <Loader2 size={11} className="animate-spin" /> : <Play size={10} />}
               onClick={() => void vm.switchAccount(platform, recInfo.id, { trigger: "floating" })}
@@ -469,20 +326,44 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
               切号
             </MoteButton>
           </div>
-        )}
+        ) : quickView.totalCount > 0 ? (
+          <div
+            data-testid="popover-recommended-empty"
+            className="rounded-[10px] px-2.5 py-1.5 text-center text-[10.5px]"
+            style={{
+              backgroundColor: "var(--mote-surface-subtle)",
+              border: "1px dashed var(--mote-border)",
+              color: "var(--mote-text-tertiary)",
+            }}
+          >
+            {quickView.emptyRecommendationHint}
+          </div>
+        ) : null}
 
-        {/* 快捷账号列表（单击直切） */}
+        {/* 快捷账号列表（单击直切，严格遵循主窗筛选与排序） */}
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between px-0.5 text-[10.5px] font-medium" style={{ color: "var(--mote-text-tertiary)" }}>
-            <span>点击账号立即切换</span>
-            <span>{accountRows.length} 个</span>
+            <span className="inline-flex items-center gap-1">
+              <span>点击账号立即切换</span>
+              {quickView.filterScoped && (
+                <span
+                  className="rounded px-1 py-[0.5px] text-[9.5px]"
+                  style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+                >
+                  已筛选
+                </span>
+              )}
+            </span>
+            <span className="font-mono tabular-nums">
+              {quickView.filterScoped ? `${accountRows.length}/${quickView.totalCount} 个` : `${accountRows.length} 个`}
+            </span>
           </div>
           {accountRows.length === 0 ? (
             <div
               className="rounded-[9px] py-4 text-center text-[11px]"
               style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
             >
-              尚未添加该平台账号
+              {quickView.filterScoped ? "当前筛选范围内暂无匹配账号" : "尚未添加该平台账号"}
             </div>
           ) : (
             accountRows.map((row) => {

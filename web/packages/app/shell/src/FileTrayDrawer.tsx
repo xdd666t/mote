@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowRight,
@@ -37,11 +37,28 @@ export const FileTrayDrawer: React.FC<{
 }> = ({ open, files, onClose, onPickFiles, onRemove, onClear, onOpenPath, onRelay }) => {
   const [selectedTokens, setSelectedTokens] = useState<Set<string>>(() => new Set());
 
-  const activeBatch = useMemo(() => {
-    if (selectedTokens.size === 0) return files;
-    const picked = files.filter((f) => selectedTokens.has(f.token));
-    return picked.length > 0 ? picked : files;
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  const validSelectedCount = useMemo(() => {
+    if (selectedTokens.size === 0) return 0;
+    let count = 0;
+    for (const f of files) {
+      if (selectedTokens.has(f.token)) count += 1;
+    }
+    return count;
   }, [files, selectedTokens]);
+
+  const activeBatch = useMemo(() => {
+    if (validSelectedCount === 0) return files;
+    return files.filter((f) => selectedTokens.has(f.token));
+  }, [files, selectedTokens, validSelectedCount]);
 
   const targets = useMemo(() => getFileTrayTargets(activeBatch), [activeBatch]);
 
@@ -88,7 +105,15 @@ export const FileTrayDrawer: React.FC<{
               添加
             </MoteButton>
             {files.length > 0 && (
-              <MoteIconButton size="sm" variant="danger" title="清空暂存箱" onClick={onClear}>
+              <MoteIconButton
+                size="sm"
+                variant="danger"
+                title="清空暂存箱"
+                onClick={() => {
+                  setSelectedTokens(new Set());
+                  onClear();
+                }}
+              >
                 <Trash2 size={13} />
               </MoteIconButton>
             )}
@@ -141,7 +166,20 @@ export const FileTrayDrawer: React.FC<{
                       <MoteIconButton size="sm" variant="ghost" title="定位目录" onClick={() => onOpenPath(item.path)}>
                         <FolderOpen size={12} />
                       </MoteIconButton>
-                      <MoteIconButton size="sm" variant="ghost" title="移出暂存箱" onClick={() => onRemove(item.token)}>
+                      <MoteIconButton
+                        size="sm"
+                        variant="ghost"
+                        title="移出暂存箱"
+                        onClick={() => {
+                          setSelectedTokens((prev) => {
+                            if (!prev.has(item.token)) return prev;
+                            const next = new Set(prev);
+                            next.delete(item.token);
+                            return next;
+                          });
+                          onRemove(item.token);
+                        }}
+                      >
                         <X size={12} />
                       </MoteIconButton>
                     </div>
@@ -159,11 +197,11 @@ export const FileTrayDrawer: React.FC<{
           >
             <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
               <span>
-                {selectedTokens.size > 0
+                {validSelectedCount > 0
                   ? `将已勾选的 ${activeBatch.length} 项接力送往：`
                   : `将全部 ${activeBatch.length} 项接力送往：`}
               </span>
-              {selectedTokens.size > 0 && (
+              {validSelectedCount > 0 && (
                 <button
                   type="button"
                   onClick={() => setSelectedTokens(new Set())}

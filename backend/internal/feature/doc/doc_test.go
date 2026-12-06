@@ -98,6 +98,80 @@ func TestPDFCPUFullRoundtripAndOfficeScrub(t *testing.T) {
 	}
 }
 
+func TestDocHardeningEdgeCases(t *testing.T) {
+	dir := t.TempDir()
+	rt := NewRuntime(nil, nil)
+	ctx := context.Background()
+
+	// 1. OCR JSON 解析：正常 100 / 无字 101 / 报错 200
+	blocks, hasPayload, err := parsePaddleOCRJSONResult(`{"code":101,"data":"No text found"}`)
+	if err != nil || !hasPayload || len(blocks) != 0 {
+		t.Fatalf("expected empty clean result for code 101, got blocks=%+v hasPayload=%v err=%v", blocks, hasPayload, err)
+	}
+	if _, hasErrPayload, ocrErr := parsePaddleOCRJSONResult(`{"code":200,"data":"Image path invalid"}`); ocrErr == nil || !hasErrPayload {
+		t.Fatalf("expected error for code 200, got hasPayload=%v err=%v", hasErrPayload, ocrErr)
+	}
+
+	// 2. SaveBlob 支持 data URL、Windows 尾部点/空格与控制字符清洗及重名去重
+	saved1, err := rt.SaveBlob(SaveDocBlobRequest{
+		DataBase64: "data:application/pdf;base64,JVBERi0xLjQK",
+		FileName:   "report\x00.pdf .",
+		OutputDir:  dir,
+	})
+	if err != nil || saved1.FileName != "report.pdf" {
+		t.Fatalf("unexpected sanitized save1: %+v err=%v", saved1, err)
+	}
+	saved2, err := rt.SaveBlob(SaveDocBlobRequest{
+		DataBase64: "JVBERi0xLjQK",
+		FileName:   "report.pdf",
+		OutputDir:  dir,
+	})
+	if err != nil || saved2.FileName != "report_1.pdf" {
+		t.Fatalf("expected deduplicated filename report_1.pdf, got %+v err=%v", saved2, err)
+	}
+
+	// 3. pruneOldTypstPreviews 仅保留最新 N 个预览 PDF，防止临时目录无限增长
+	previewDir := filepath.Join(dir, "typst-previews")
+	if err := os.MkdirAll(previewDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 6; i++ {
+		p := filepath.Join(previewDir, "live_"+string(rune('a'+i))+".pdf")
+		if err := os.WriteFile(p, []byte("%PDF-1.4"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneOldTypstPreviews(previewDir, 3)
+	remaining, err := os.ReadDir(previewDir)
+	if err != nil || len(remaining) != 3 {
+		t.Fatalf("expected 3 remaining preview PDFs after prune, got %d err=%v", len(remaining), err)
+	}
+
+	// 4. LibreOffice 拒绝不支持的 markdown 导出
+	fakeSrc := filepath.Join(dir, "Report.DOCX")
+	createFakeDocx(t, fakeSrc)
+	if _, convErr := rt.ConvertDocument(ctx, ConvertDocRequest{
+		InputPath:    fakeSrc,
+		TargetFormat: "markdown",
+		EngineHint:   "libreoffice",
+	}); convErr == nil {
+		t.Fatalf("expected error when forcing libreoffice -> markdown")
+	}
+
+	// 5. PDF 输出至尚未创建的子目录可自动建目录
+	img := filepath.Join(dir, "nested.png")
+	writeSolidPNG(t, img, color.RGBA{R: 12, G: 120, B: 210, A: 255})
+	nestedOut := filepath.Join(dir, "sub", "deep", "out.pdf")
+	res, err := rt.ImagesToPDF(ctx, []string{img}, nestedOut)
+	if err != nil || res.PageCount != 1 {
+		t.Fatalf("expected nested ImagesToPDF success, got %+v err=%v", res, err)
+	}
+	nestedOpt := filepath.Join(dir, "sub2", "opt.pdf")
+	if _, err := rt.OptimizePDF(ctx, nestedOut, nestedOpt); err != nil {
+		t.Fatalf("expected nested OptimizePDF success, got %v", err)
+	}
+}
+
 func writeSolidPNG(t *testing.T, p string, c color.RGBA) {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 120, 120))
