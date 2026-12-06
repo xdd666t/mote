@@ -1,5 +1,8 @@
 # Changelog Archive (v0.1)
 
+## v0.1.31 (2026-12-06)
+- 视觉与交互微调：移除百宝箱无界工坊卡片底部多余水平进度条（保留文字与按钮百分比展示），并全面升级 AI 总览、系统工具（含任务栏/解除占用/端口/Hosts/环境变量子图标及任务栏预览胶囊）、百宝箱、无界工坊及 Go 桌面端任务栏悬浮窗矢量 SVG 图标渲染（新增纯 Go SVG 路径光栅化与单测）。改动文件：backend/internal/desktophost/{taskbar_overlay_glyphs.go,taskbar_overlay_svg.go,taskbar_overlay_glyphs_test.go}、web/packages/app/shell/src/NavIcons.tsx、web/packages/feature/ai-overview-ui/src/{AIOverviewIcon.tsx,manifest.tsx}、web/packages/feature/boundless-ui/src/{BoundlessIcon.tsx,BoundlessToolboxSection.tsx,__tests__/boundlessHost.test.tsx}、web/packages/feature/systools-ui/src/{SysToolsIcons.tsx,SysToolsPage.tsx,manifest.tsx,studios/TaskbarPlatformGlyph.tsx,studios/TaskbarPreviewStage.tsx}。
+
 ## v0.1.30 (2026-12-06)
 - 界面优化：升级 7 大 AI 平台图标为独立官方品牌矢量 SVG（platformIcons.tsx），并在左侧边栏主工坊区与底部工具区之间新增水平分割线，将「系统工具」固定锚定于「百宝箱」正上方且支持右键/百宝箱移除与临时选中。改动文件：web/packages/aihub/core/src/{platformIcons.tsx,platformMeta.tsx,__tests__/platformIcons.test.tsx}、web/packages/core/navigation/src/{FeatureManifest.ts,index.ts}、web/packages/feature/systools-ui/src/manifest.tsx、web/packages/app/shell/src/{ShellContracts.ts,ShellPage.tsx,ShellSpecs.ts,SideNav.tsx,SideNavItemButton.tsx,index.ts,shellStore.ts,__tests__/shellSidebar.test.ts,__tests__/SideNav.test.tsx}。
 
