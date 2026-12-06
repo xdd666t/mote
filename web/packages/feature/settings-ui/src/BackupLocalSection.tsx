@@ -94,7 +94,7 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
         path: importPreview.path,
         passphrase: importPass.trim() || undefined,
         restoreSettings: true,
-        restoreAIHub: true,
+        restoreAI: true,
       });
       setImportPreview(null);
       setImportPass("");

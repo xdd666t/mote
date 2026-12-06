@@ -40,7 +40,7 @@ func TestBuildUsageWindowOptions(t *testing.T) {
 		t.Fatalf("expected relative embedded URL, got %q", embedded.URL)
 	}
 	eq := embParsed.Query()
-	if eq.Get("view") != "platform-usage" || eq.Get("platform") != "antigravity" || eq.Get("tab") != "overview" {
+	if eq.Get("view") != "platform-usage" || eq.Get("platform") != "" || eq.Get("tab") != "overview" {
 		t.Fatalf("unexpected default embedded query: %v", eq)
 	}
 }
@@ -55,7 +55,7 @@ func TestUsageWindowManagerHeadlessAndSafety(t *testing.T) {
 	standalone, err := mgr.OpenUsageWindow("http://127.0.0.1:18180", contract.PlatformUsageWindowTarget{
 		Platform:   "  CODEX ",
 		AccountKey: "  dev@example.com ",
-		Tab:        "invalid",
+		Tab:        "",
 	})
 	if err != nil {
 		t.Fatalf("OpenUsageWindow failed: %v", err)

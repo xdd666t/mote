@@ -1,0 +1,34 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./.tsbuild",
+    "tsBuildInfoFile": "./.tsbuild/tsconfig.tsbuildinfo"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../sdk"
+    },
+    {
+      "path": "../usage"
+    },
+    {
+      "path": "../../app/desktop-ipc"
+    },
+    {
+      "path": "../../core/design-system"
+    },
+    {
+      "path": "../../core/foundation"
+    },
+    {
+      "path": "../../core/navigation"
+    },
+    {
+      "path": "../../core/persistence"
+    }
+  ]
+}

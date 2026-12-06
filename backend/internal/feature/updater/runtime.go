@@ -483,8 +483,12 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 	} else {
 		select {
 		case <-done:
-		case <-ctx.Done():
-			waitErr = ctx.Err()
+		default:
+			select {
+			case <-done:
+			case <-ctx.Done():
+				waitErr = ctx.Err()
+			}
 		}
 	}
 

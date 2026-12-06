@@ -12,9 +12,8 @@
     }
   },
   "dependencies": {
-    "@mote/aihub-core": "workspace:*",
-    "@mote/aihub-usage": "workspace:*",
-    "@mote/aihub-workbench": "workspace:*",
+    "@mote/ai-sdk": "workspace:*",
+    "@mote/ai-workbench": "workspace:*",
     "@mote/core-design-system": "workspace:*",
     "@mote/core-navigation": "workspace:*",
     "lucide-react": "^0.511.0"

@@ -10,9 +10,15 @@ import (
 )
 
 var autonomousWorkshopIDs = map[string]bool{
-	"aihub":     true,
-	"systools":  true,
-	"boundless": true,
+	"codex":       true,
+	"antigravity": true,
+	"workbuddy":   true,
+	"trae":        true,
+	"qoder":       true,
+	"kiro":        true,
+	"cursor":      true,
+	"systools":    true,
+	"boundless":   true,
 }
 
 // CheckScopeBoundaries 校验当前工作区（及可选 base 分支差集）的全部变更文件是否严格落在指定模块边界内。
@@ -50,30 +56,12 @@ func CheckScopeForPaths(scope string, changedPaths []string) []string {
 	return errs
 }
 
-var aiFeatureFrontendDirs = []string{
-	"ai-overview-ui",
-	"codex-ui",
-	"antigravity-ui",
-	"workbuddy-ui",
-	"trae-ui",
-	"qoder-ui",
-	"kiro-ui",
-	"cursor-ui",
-}
-
-func isAIFeatureFrontendPath(slashPath string) bool {
-	for _, dir := range aiFeatureFrontendDirs {
-		if strings.HasPrefix(slashPath, "web/packages/feature/"+dir+"/") {
-			return true
-		}
-	}
-	return false
-}
-
 func isPathAllowedForScope(scope, slashPath string) bool {
 	if scope == "platform" {
-		// platform 维护底座与壳层，禁止顺手改独立业务工坊内部实现
-		if strings.HasPrefix(slashPath, "web/packages/aihub/") || isAIFeatureFrontendPath(slashPath) {
+		// platform 维护底座与壳层，禁止顺手改独立业务工坊或 AI 微内核内部实现
+		if strings.HasPrefix(slashPath, "backend/internal/ai/") ||
+			strings.HasPrefix(slashPath, "web/packages/ai/") ||
+			strings.HasPrefix(slashPath, "web/packages/feature/ai-overview-ui/") {
 			return false
 		}
 		for id := range autonomousWorkshopIDs {
@@ -85,79 +73,18 @@ func isPathAllowedForScope(scope, slashPath string) bool {
 		return true
 	}
 
-	if scope == "aihub" {
-		return strings.HasPrefix(slashPath, "backend/internal/feature/aihub/") ||
-			strings.HasPrefix(slashPath, "web/packages/aihub/") ||
-			isAIFeatureFrontendPath(slashPath)
+	if scope == "ai-core" {
+		return strings.HasPrefix(slashPath, "backend/internal/ai/") ||
+			strings.HasPrefix(slashPath, "web/packages/ai/")
 	}
 
-	if strings.HasPrefix(scope, "aihub:") {
-		return isPathAllowedForAIHubSubScope(strings.TrimPrefix(scope, "aihub:"), slashPath)
+	if scope == "ai-overview" {
+		return strings.HasPrefix(slashPath, "web/packages/feature/ai-overview-ui/")
 	}
 
 	backendPrefix := "backend/internal/feature/" + scope + "/"
 	frontendPrefix := "web/packages/feature/" + scope + "-ui/"
 	return strings.HasPrefix(slashPath, backendPrefix) || strings.HasPrefix(slashPath, frontendPrefix)
-}
-
-func isPathAllowedForAIHubSubScope(sub, slashPath string) bool {
-	sub = strings.TrimSpace(sub)
-	switch {
-	case sub == "core":
-		for _, p := range []string{
-			"backend/internal/feature/aihub/model/",
-			"backend/internal/feature/aihub/hostenv/",
-			"backend/internal/feature/aihub/store/",
-			"backend/internal/feature/aihub/oauth/",
-			"web/packages/aihub/core/",
-		} {
-			if strings.HasPrefix(slashPath, p) {
-				return true
-			}
-		}
-		return false
-	case sub == "usage":
-		return strings.HasPrefix(slashPath, "backend/internal/feature/aihub/usage/") ||
-			strings.HasPrefix(slashPath, "web/packages/aihub/usage/")
-	case sub == "instances":
-		return strings.HasPrefix(slashPath, "backend/internal/feature/aihub/instances/") ||
-			strings.HasPrefix(slashPath, "web/packages/aihub/instances/")
-	case sub == "proxy":
-		return strings.HasPrefix(slashPath, "backend/internal/feature/aihub/proxy/") ||
-			strings.HasPrefix(slashPath, "backend/internal/feature/aihub/fingerprint/") ||
-			strings.HasPrefix(slashPath, "web/packages/aihub/instances/")
-	case sub == "automation":
-		return strings.HasPrefix(slashPath, "backend/internal/feature/aihub/automation/") ||
-			strings.HasPrefix(slashPath, "web/packages/aihub/automation/")
-	case sub == "transfer":
-		return strings.HasPrefix(slashPath, "backend/internal/feature/aihub/transfer/") ||
-			strings.HasPrefix(slashPath, "web/packages/aihub/transfer/")
-	case sub == "workbench":
-		return strings.HasPrefix(slashPath, "web/packages/aihub/workbench/")
-	case sub == "overview":
-		return strings.HasPrefix(slashPath, "web/packages/feature/ai-overview-ui/")
-	case sub == "tray":
-		return strings.HasPrefix(slashPath, "backend/internal/feature/aihub/tray/")
-	case sub == "facade":
-		if strings.HasPrefix(slashPath, "web/packages/aihub/workbench/") ||
-			strings.HasPrefix(slashPath, "web/packages/feature/ai-overview-ui/") {
-			return true
-		}
-		if strings.HasPrefix(slashPath, "backend/internal/feature/aihub/") {
-			rest := strings.TrimPrefix(slashPath, "backend/internal/feature/aihub/")
-			return !strings.Contains(rest, "/")
-		}
-		return false
-	case strings.HasPrefix(sub, "provider-"):
-		pid := strings.TrimSpace(strings.TrimPrefix(sub, "provider-"))
-		if pid == "" {
-			return false
-		}
-		return strings.HasPrefix(slashPath, "backend/internal/feature/aihub/providers/"+pid+"/") ||
-			strings.HasPrefix(slashPath, "web/packages/feature/"+pid+"-ui/")
-	default:
-		return false
-	}
 }
 
 func listGitChangedPaths(repoRoot, baseRef string) ([]string, error) {
@@ -208,16 +135,16 @@ func listGitChangedPaths(repoRoot, baseRef string) ([]string, error) {
 	return result, nil
 }
 
-// RunTestFeature 执行单个功能模块（或 aihub:<subscope> 子域）的快速隔离闭环校验（Go 单测 + 前端单包单测 + --scope 架构门禁）。
+// RunTestFeature 执行单个功能模块（含独立 AI 平台、ai-core、ai-overview）的快速隔离闭环校验。
 func RunTestFeature(repoRoot, featureID string) int {
 	featureID = strings.TrimSpace(featureID)
 	if featureID == "" {
-		fmt.Fprintln(os.Stderr, "[arch test-feature] 缺少模块 ID，示例: mote-cli arch test-feature vision 或 aihub:usage")
+		fmt.Fprintln(os.Stderr, "[arch test-feature] 缺少模块 ID，示例: mote-cli arch test-feature codex 或 ai-core")
 		return 2
 	}
 
-	if strings.HasPrefix(featureID, "aihub:") {
-		return runTestAIHubSubScope(repoRoot, strings.TrimPrefix(featureID, "aihub:"))
+	if featureID == "ai-core" {
+		return runTestAICoreScope(repoRoot)
 	}
 
 	backendDir := filepath.Join(repoRoot, "backend", "internal", "feature", featureID)
@@ -238,23 +165,9 @@ func RunTestFeature(repoRoot, featureID string) int {
 		}
 	}
 
-	var vitestTargets []string
-	if featureID == "aihub" {
-		if dirExists(filepath.Join(repoRoot, "web", "packages", "aihub")) {
-			vitestTargets = append(vitestTargets, "packages/aihub")
-		}
-		for _, dir := range aiFeatureFrontendDirs {
-			if dirExists(filepath.Join(repoRoot, "web", "packages", "feature", dir, "src", "__tests__")) {
-				vitestTargets = append(vitestTargets, "packages/feature/"+dir)
-			}
-		}
-	} else if dirExists(filepath.Join(frontendDir, "src", "__tests__")) {
-		vitestTargets = append(vitestTargets, "packages/feature/"+featureID+"-ui")
-	}
-	if len(vitestTargets) > 0 {
+	if dirExists(filepath.Join(frontendDir, "src", "__tests__")) {
 		fmt.Printf("[arch test-feature:%s] 2/3 运行前端模块 Vitest 单测...\n", featureID)
-		args := append([]string{"--dir", filepath.Join(repoRoot, "web"), "exec", "vitest", "run"}, vitestTargets...)
-		cmd := exec.Command("pnpm", args...)
+		cmd := exec.Command("pnpm", "--dir", filepath.Join(repoRoot, "web"), "exec", "vitest", "run", "packages/feature/"+featureID+"-ui")
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Run(); err != nil {
@@ -269,88 +182,25 @@ func RunTestFeature(repoRoot, featureID string) int {
 	return RunArchCheckWithOptions(repoRoot, ArchCheckOptions{Scope: featureID})
 }
 
-func runTestAIHubSubScope(repoRoot, sub string) int {
-	scope := "aihub:" + sub
-	var goPkgs []string
-	var vitestTargets []string
-	switch {
-	case sub == "core":
-		for _, p := range []string{"model", "hostenv", "store", "oauth"} {
-			if dirExists(filepath.Join(repoRoot, "backend", "internal", "feature", "aihub", p)) {
-				goPkgs = append(goPkgs, "./internal/feature/aihub/"+p+"/...")
-			}
-		}
-		if dirExists(filepath.Join(repoRoot, "web", "packages", "aihub", "core")) {
-			vitestTargets = append(vitestTargets, "packages/aihub/core")
-		}
-	case sub == "proxy":
-		for _, p := range []string{"proxy", "fingerprint"} {
-			if dirExists(filepath.Join(repoRoot, "backend", "internal", "feature", "aihub", p)) {
-				goPkgs = append(goPkgs, "./internal/feature/aihub/"+p+"/...")
-			}
-		}
-	case sub == "usage" || sub == "instances" || sub == "automation" || sub == "transfer":
-		if dirExists(filepath.Join(repoRoot, "backend", "internal", "feature", "aihub", sub)) {
-			goPkgs = append(goPkgs, "./internal/feature/aihub/"+sub+"/...")
-		}
-		if dirExists(filepath.Join(repoRoot, "web", "packages", "aihub", sub)) {
-			vitestTargets = append(vitestTargets, "packages/aihub/"+sub)
-		}
-	case sub == "workbench":
-		if dirExists(filepath.Join(repoRoot, "web", "packages", "aihub", "workbench")) {
-			vitestTargets = append(vitestTargets, "packages/aihub/workbench")
-		}
-	case sub == "overview":
-		if dirExists(filepath.Join(repoRoot, "web", "packages", "feature", "ai-overview-ui", "src", "__tests__")) {
-			vitestTargets = append(vitestTargets, "packages/feature/ai-overview-ui")
-		}
-	case sub == "tray":
-		if dirExists(filepath.Join(repoRoot, "backend", "internal", "feature", "aihub", "tray")) {
-			goPkgs = append(goPkgs, "./internal/feature/aihub/tray/...")
-		}
-	case sub == "facade":
-		goPkgs = append(goPkgs, "./internal/feature/aihub")
-		if dirExists(filepath.Join(repoRoot, "web", "packages", "aihub", "workbench")) {
-			vitestTargets = append(vitestTargets, "packages/aihub/workbench")
-		}
-		if dirExists(filepath.Join(repoRoot, "web", "packages", "feature", "ai-overview-ui", "src", "__tests__")) {
-			vitestTargets = append(vitestTargets, "packages/feature/ai-overview-ui")
-		}
-	case strings.HasPrefix(sub, "provider-"):
-		pid := strings.TrimSpace(strings.TrimPrefix(sub, "provider-"))
-		if pid != "" && dirExists(filepath.Join(repoRoot, "backend", "internal", "feature", "aihub", "providers", pid)) {
-			goPkgs = append(goPkgs, "./internal/feature/aihub/providers/"+pid+"/...")
-		}
-		if pid != "" && dirExists(filepath.Join(repoRoot, "web", "packages", "feature", pid+"-ui", "src", "__tests__")) {
-			vitestTargets = append(vitestTargets, "packages/feature/"+pid+"-ui")
-		}
-	default:
-		fmt.Fprintf(os.Stderr, "[arch test-feature] 未知的 aihub 子域 %q\n", sub)
-		return 2
+func runTestAICoreScope(repoRoot string) int {
+	fmt.Println("[arch test-feature:ai-core] 1/3 运行 Go AI 微内核竞态单测...")
+	goCmd := exec.Command("go", "-C", filepath.Join(repoRoot, "backend"), "test", "-race", "-count=1", "./internal/ai/...")
+	goCmd.Stdout = os.Stdout
+	goCmd.Stderr = os.Stderr
+	if err := goCmd.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "[arch test-feature:ai-core] Go 单测失败: %v\n", err)
+		return 1
 	}
 
-	if len(goPkgs) > 0 {
-		fmt.Printf("[arch test-feature:%s] 1/3 运行 Go 子包竞态单测 (%v)...\n", scope, goPkgs)
-		args := append([]string{"-C", filepath.Join(repoRoot, "backend"), "test", "-race", "-count=1"}, goPkgs...)
-		cmd := exec.Command("go", args...)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "[arch test-feature:%s] Go 单测失败: %v\n", scope, err)
-			return 1
-		}
+	fmt.Println("[arch test-feature:ai-core] 2/3 运行前端 AI 内核包 Vitest 单测...")
+	webCmd := exec.Command("pnpm", "--dir", filepath.Join(repoRoot, "web"), "exec", "vitest", "run", "packages/ai")
+	webCmd.Stdout = os.Stdout
+	webCmd.Stderr = os.Stderr
+	if err := webCmd.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "[arch test-feature:ai-core] 前端单测失败: %v\n", err)
+		return 1
 	}
-	if len(vitestTargets) > 0 {
-		fmt.Printf("[arch test-feature:%s] 2/3 运行前端子包 Vitest 单测 (%v)...\n", scope, vitestTargets)
-		args := append([]string{"--dir", filepath.Join(repoRoot, "web"), "exec", "vitest", "run"}, vitestTargets...)
-		cmd := exec.Command("pnpm", args...)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-		if err := cmd.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "[arch test-feature:%s] 前端单测失败: %v\n", scope, err)
-			return 1
-		}
-	}
-	fmt.Printf("[arch test-feature:%s] 3/3 执行架构边界与 --scope %s 越界门禁...\n", scope, scope)
-	return RunArchCheckWithOptions(repoRoot, ArchCheckOptions{Scope: scope})
+
+	fmt.Println("[arch test-feature:ai-core] 3/3 执行架构边界与 --scope ai-core 越界门禁...")
+	return RunArchCheckWithOptions(repoRoot, ArchCheckOptions{Scope: "ai-core"})
 }

@@ -315,9 +315,6 @@ func platformMicroCodeForQuota(q contract.TaskbarAIPlatformQuota) string {
 		}
 		return code
 	}
-	if known := platformMicroCode(q.Platform); known != "AI" {
-		return known
-	}
 	src := strings.TrimSpace(q.ShortName)
 	if src == "" {
 		src = strings.TrimSpace(q.Platform)
@@ -333,27 +330,6 @@ func platformMicroCodeForQuota(q contract.TaskbarAIPlatformQuota) string {
 		return strings.ToUpper(string(ascii))
 	}
 	return "AI"
-}
-
-func platformMicroCode(platform string) string {
-	switch platform {
-	case "codex":
-		return "CX"
-	case "antigravity":
-		return "AG"
-	case "workbuddy":
-		return "WB"
-	case "cursor":
-		return "CR"
-	case "trae":
-		return "TR"
-	case "qoder":
-		return "QD"
-	case "kiro":
-		return "KR"
-	default:
-		return "AI"
-	}
 }
 
 func sanitizeOverlayText(text string) string {

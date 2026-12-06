@@ -27,12 +27,12 @@ type BackupPreviewResult struct {
 
 // DecodedBackupBundle 保存已解密并校验的完整备份内容。
 type DecodedBackupBundle struct {
-	Format        string          `json:"format"`
-	Version       string          `json:"version"`
-	ExportedAt    string          `json:"exportedAt"`
-	Settings      *AppSettings    `json:"settings"`
-	AIHubAccounts json.RawMessage `json:"aihubAccounts"`
-	MCPServers    json.RawMessage `json:"mcpServers"`
+	Format     string          `json:"format"`
+	Version    string          `json:"version"`
+	ExportedAt string          `json:"exportedAt"`
+	Settings   *AppSettings    `json:"settings"`
+	AIBundle   json.RawMessage `json:"aiBundle"`
+	MCPServers json.RawMessage `json:"mcpServers"`
 }
 
 type encryptedBackupEnvelope struct {
@@ -110,9 +110,22 @@ func PreviewBackup(filePath, passphrase string) (BackupPreviewResult, *DecodedBa
 		res.ExportedAt = bundle.ExportedAt
 	}
 	res.HasSettings = bundle.Settings != nil
-	res.AccountCount = countJSONArrayItems(bundle.AIHubAccounts)
+	res.AccountCount = countBundleAccounts(bundle.AIBundle)
 	res.MCPCount = countJSONArrayItems(bundle.MCPServers)
 	return res, &bundle, nil
+}
+
+func countBundleAccounts(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var obj struct {
+		Accounts []json.RawMessage `json:"accounts"`
+	}
+	if json.Unmarshal(raw, &obj) == nil && len(obj.Accounts) > 0 {
+		return len(obj.Accounts)
+	}
+	return countJSONArrayItems(raw)
 }
 
 func countJSONArrayItems(raw json.RawMessage) int {

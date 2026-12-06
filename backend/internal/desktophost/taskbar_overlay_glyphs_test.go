@@ -1,45 +1,45 @@
 package desktophost
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"image"
 	"image/color"
 	"testing"
+
+	"mote/backend/internal/core/contract"
 )
 
-func TestDrawPlatformVectorGlyphOfficialBrands(t *testing.T) {
-	platforms := []string{"codex", "antigravity", "workbuddy", "trae", "qoder", "kiro", "cursor"}
-	hashes := make(map[string]string, len(platforms))
+func TestDrawPlatformVectorGlyphDynamicSVG(t *testing.T) {
 	ink := color.NRGBA{R: 37, G: 99, B: 235, A: 255}
+	q := contract.TaskbarAIPlatformQuota{
+		Platform:   "demo",
+		GlyphScale: 2.15,
+		GlyphLayers: []contract.GlyphLayerSpec{
+			{Path: "M12 2L22 20H2Z", Opacity: 1.0},
+		},
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	drawPlatformVectorGlyph(img, q, 16, 16, 7.5, 1.5, ink)
 
-	for _, p := range platforms {
-		brand, ok := getPlatformBrandSVG(p)
-		if !ok {
-			t.Fatalf("missing official brand SVG for platform %q", p)
+	nonZero := 0
+	for i := 3; i < len(img.Pix); i += 4 {
+		if img.Pix[i] > 0 {
+			nonZero++
 		}
-		if len(brand.layers) == 0 || len(brand.layers[0].edges) == 0 {
-			t.Fatalf("empty flattened SVG edges for platform %q", p)
-		}
+	}
+	if nonZero < 20 {
+		t.Fatalf("expected >=20 rasterized pixels for dynamic SVG glyph, got %d", nonZero)
+	}
 
-		img := image.NewRGBA(image.Rect(0, 0, 32, 32))
-		drawPlatformVectorGlyph(img, p, 16, 16, 7.5, 1.5, ink)
-
-		nonZero := 0
-		for i := 3; i < len(img.Pix); i += 4 {
-			if img.Pix[i] > 0 {
-				nonZero++
-			}
+	// Fallback dot when no SVG layers provided
+	imgDot := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	drawPlatformVectorGlyph(imgDot, contract.TaskbarAIPlatformQuota{Platform: "plain"}, 16, 16, 7.5, 1.5, ink)
+	dotPx := 0
+	for i := 3; i < len(imgDot.Pix); i += 4 {
+		if imgDot.Pix[i] > 0 {
+			dotPx++
 		}
-		if nonZero < 20 {
-			t.Fatalf("expected >=20 rasterized pixels for %q, got %d", p, nonZero)
-		}
-
-		sum := sha256.Sum256(img.Pix)
-		h := hex.EncodeToString(sum[:])
-		if prev, dup := hashes[h]; dup {
-			t.Fatalf("platform %q rendered identical pixels to %q", p, prev)
-		}
-		hashes[h] = p
+	}
+	if dotPx < 10 {
+		t.Fatalf("expected fallback dot pixels, got %d", dotPx)
 	}
 }

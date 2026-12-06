@@ -26,6 +26,8 @@ var (
 	twContentBlockRe  = regexp.MustCompile(`(?s)content\s*:\s*\[([^\]]*)\]`)
 	twStringLiteralRe = regexp.MustCompile(`["']([^"']+)["']`)
 	twBraceGroupRe    = regexp.MustCompile(`\{([^}]+)\}`)
+	tsQuotedLitRe     = regexp.MustCompile(`(?:"([^"\\]*)"|'([^'\\]*)'|` + "`([^`\\\\]*)`" + `)`)
+	tsUnambigPlatRe   = regexp.MustCompile(`(?i)\b[a-z0-9_]*(?:codex|antigravity|workbuddy|trae|qoder|kiro)[a-z0-9_]*\b`)
 )
 
 // aiSidebarFeaturePackages 定义归属 AI 平台体系的独立侧边栏 Tab 功能包。
@@ -41,17 +43,17 @@ var aiSidebarFeaturePackages = map[string]bool{
 }
 
 // autonomousWorkshopRPCPrefixMap 定义独立业务工坊允许调用的自身 RPC 前缀（除共享平台前缀外）。
-var autonomousWorkshopRPCPrefixMap = map[string]string{
-	"ai-overview-ui": "aihub",
-	"codex-ui":       "aihub",
-	"antigravity-ui": "aihub",
-	"workbuddy-ui":   "aihub",
-	"trae-ui":        "aihub",
-	"qoder-ui":       "aihub",
-	"kiro-ui":        "aihub",
-	"cursor-ui":      "aihub",
-	"systools-ui":    "systools",
-	"boundless-ui":   "boundless",
+var autonomousWorkshopRPCPrefixMap = map[string][]string{
+	"ai-overview-ui": {"ai"},
+	"codex-ui":       {"ai", "codex"},
+	"antigravity-ui": {"ai", "antigravity"},
+	"workbuddy-ui":   {"ai", "workbuddy"},
+	"trae-ui":        {"ai", "trae"},
+	"qoder-ui":       {"ai", "qoder"},
+	"kiro-ui":        {"ai", "kiro"},
+	"cursor-ui":      {"ai", "cursor"},
+	"systools-ui":    {"systools"},
+	"boundless-ui":   {"boundless"},
 }
 
 var sharedPlatformRPCPrefixes = map[string]bool{
@@ -107,7 +109,6 @@ func loadPackageDeclaredDeps(pkgRoot string, cache map[string]map[string]bool) (
 	for k := range manifest.PeerDependencies {
 		declared[k] = true
 	}
-	// 仅当该包已启用显式 exports 边界时强制执行声明依赖一致性（避免误伤极简单测夹具）
 	if manifest.Exports == nil {
 		return nil, false
 	}
@@ -136,7 +137,59 @@ func specifierToPackageName(spec string) string {
 	return clean
 }
 
-// checkWebBoundaries 执行前端全矩阵依赖隔离、公开出口、相对路径防越狱、跨工坊 RPC 禁调与 800 行棘轮检查。
+func isAllowedWorkshopRPCPrefix(allowed []string, prefix string) bool {
+	for _, p := range allowed {
+		if p == prefix {
+			return true
+		}
+	}
+	return false
+}
+
+func isWebZeroPlatformLeakZone(layer, pkgName string) bool {
+	return layer == "ai" ||
+		layer == "domain" ||
+		(layer == "feature" && pkgName == "ai-overview-ui")
+}
+
+// checkWebZeroPlatformLeak 静态门禁：阻断具体 AI 平台 ID 泄露进共享 @mote/ai-*、ai-overview-ui 或 domain。
+func checkWebZeroPlatformLeak(slashRel, stripped string) []string {
+	var errs []string
+	reported := make(map[string]bool)
+	record := func(kind, detail string) {
+		key := kind + ":" + detail
+		if reported[key] {
+			return
+		}
+		reported[key] = true
+		errs = append(errs, fmt.Sprintf("零平台泄露门禁拦截 [%s]: %s 禁止硬编码具体 AI 平台 (%s)", kind, slashRel, detail))
+	}
+
+	// 1. 字符串字面量检查（精确拦截平台 ID 及其 RPC/路由前缀，放行 Tailwind cursor-pointer 等 CSS 类）
+	for _, m := range tsQuotedLitRe.FindAllStringSubmatch(stripped, -1) {
+		lit := m[1]
+		if lit == "" {
+			lit = m[2]
+		}
+		if lit == "" {
+			lit = m[3]
+		}
+		if pid, hit := matchesPlatformStringLiteral(lit); hit {
+			record("literal", fmt.Sprintf("%s=%q", pid, lit))
+		}
+	}
+
+	// 2. 标识符与源码中的 6 个无歧义平台名检查
+	for _, tok := range tsUnambigPlatRe.FindAllString(stripped, -1) {
+		if pid, hit := matchesUnambiguousPlatformIdent(tok); hit {
+			record("ident", fmt.Sprintf("%s in %s", pid, tok))
+		}
+	}
+
+	return errs
+}
+
+// checkWebBoundaries 执行前端全矩阵依赖隔离、公开出口、相对路径防越狱、跨工坊 RPC 禁调、零平台泄露与 800 行棘轮检查。
 func checkWebBoundaries(repoRoot, packagesRoot string) []string {
 	if !fileExists(filepath.Join(packagesRoot, "desktop-app", "package.json")) {
 		return nil
@@ -218,23 +271,28 @@ func checkWebBoundaries(repoRoot, packagesRoot string) []string {
 			}
 		}
 
-		// 2. 独立业务工坊（含 aihub 内部子包）禁止私调其他业务工坊的 RPC / SSE 事件
+		// 2. 独立业务工坊（含共享 ai/* 内核包）禁止私调其他业务工坊的 RPC / SSE 事件
 		if layer == "feature" {
-			if selfPrefix, isWorkshop := autonomousWorkshopRPCPrefixMap[pkgName]; isWorkshop {
+			if allowedPrefixes, isWorkshop := autonomousWorkshopRPCPrefixMap[pkgName]; isWorkshop {
 				for _, m := range tsBackendCallRe.FindAllStringSubmatch(stripped, -1) {
 					callPrefix := m[1]
-					if callPrefix != selfPrefix && !sharedPlatformRPCPrefixes[callPrefix] {
+					if !isAllowedWorkshopRPCPrefix(allowedPrefixes, callPrefix) && !sharedPlatformRPCPrefixes[callPrefix] {
 						errs = append(errs, fmt.Sprintf("禁止工坊 %s 跨模块调用 %s.* RPC/事件 (%s)", pkgName, callPrefix, slashRel))
 					}
 				}
 			}
-		} else if layer == "aihub" {
+		} else if layer == "ai" {
 			for _, m := range tsBackendCallRe.FindAllStringSubmatch(stripped, -1) {
 				callPrefix := m[1]
-				if callPrefix != "aihub" && !sharedPlatformRPCPrefixes[callPrefix] {
-					errs = append(errs, fmt.Sprintf("禁止 aihub/%s 跨模块调用 %s.* RPC/事件 (%s)", pkgName, callPrefix, slashRel))
+				if callPrefix != "ai" && !sharedPlatformRPCPrefixes[callPrefix] {
+					errs = append(errs, fmt.Sprintf("禁止 ai/%s 跨模块调用 %s.* RPC/事件 (%s)", pkgName, callPrefix, slashRel))
 				}
 			}
+		}
+
+		// 3. 零平台泄露静态门禁
+		if isWebZeroPlatformLeakZone(layer, pkgName) && !strings.Contains(slashRel, "/src/generated/") {
+			errs = append(errs, checkWebZeroPlatformLeak(slashRel, stripped)...)
 		}
 
 		return nil
@@ -318,7 +376,7 @@ func matchesAnyTailwindPattern(patterns []*regexp.Regexp, relPath string) bool {
 
 func classifyWebPackage(packagesRoot, slashRel string) (pkgRoot, layer, pkgName string) {
 	parts := strings.Split(slashRel, "/")
-	if len(parts) >= 2 && (parts[0] == "core" || parts[0] == "app" || parts[0] == "feature" || parts[0] == "aihub") {
+	if len(parts) >= 2 && (parts[0] == "core" || parts[0] == "app" || parts[0] == "feature" || parts[0] == "ai") {
 		return filepath.Join(packagesRoot, parts[0], parts[1]), parts[0], parts[1]
 	}
 	if len(parts) >= 1 {
@@ -380,6 +438,12 @@ func validateWebSpecifier(filePath, pkgRoot, slashRel, layer, pkgName, spec stri
 		}
 	}
 
+	// B1. 全仓禁止回流已清退的 @mote/aihub-* 包
+	if strings.HasPrefix(spec, "@mote/aihub-") {
+		errs = append(errs, fmt.Sprintf("禁止引入已清退的 @mote/aihub-*，请使用 @mote/ai-{sdk,usage,workbench} (%s -> %s)", slashRel, spec))
+		return errs
+	}
+
 	// B2. 全仓禁止回流已清退的 fe-smart-dialog 依赖
 	if spec == "fe-smart-dialog" || strings.HasPrefix(spec, "fe-smart-dialog/") {
 		errs = append(errs, fmt.Sprintf("禁止引入已清退的 fe-smart-dialog，请统一使用 @mote/core-design-system (%s -> %s)", slashRel, spec))
@@ -394,9 +458,12 @@ func validateWebSpecifier(filePath, pkgRoot, slashRel, layer, pkgName, spec stri
 		}
 	}
 
-	// B4. 严禁非 AIHub 层（core/app/domain/desktop-app/非 AI 体系 feature）直接导入 @mote/aihub-* 内部子包
-	if strings.HasPrefix(spec, "@mote/aihub-") && layer != "aihub" && !(layer == "feature" && aiSidebarFeaturePackages[pkgName]) {
-		errs = append(errs, fmt.Sprintf("禁止越界导入 AIHub 内部子包 (%s -> %s)", slashRel, spec))
+	// B4. 严禁非 AI 体系层直接导入 @mote/ai-*（desktop-app 组合根仅允许导入 @mote/ai-sdk 完成插件注册）
+	if strings.HasPrefix(spec, "@mote/ai-") &&
+		layer != "ai" &&
+		!(layer == "feature" && aiSidebarFeaturePackages[pkgName]) &&
+		!(layer == "desktop-app" && spec == "@mote/ai-sdk") {
+		errs = append(errs, fmt.Sprintf("禁止越界导入 AI 共享内核包 (%s -> %s)", slashRel, spec))
 		return errs
 	}
 
@@ -439,23 +506,20 @@ func validateWebSpecifier(filePath, pkgRoot, slashRel, layer, pkgName, spec stri
 			errs = append(errs, fmt.Sprintf("domain 包禁止向上依赖 (%s -> %s)", slashRel, spec))
 		}
 
-	case "aihub":
+	case "ai":
 		if spec == "@mote/app-shell" || spec == "@mote/desktop-app" || strings.HasPrefix(spec, "@mote/feature-") {
-			errs = append(errs, fmt.Sprintf("aihub/* 禁止反向依赖壳层或 feature/* (%s -> %s)", slashRel, spec))
+			errs = append(errs, fmt.Sprintf("ai/* 禁止反向依赖壳层或 feature/* (%s -> %s)", slashRel, spec))
 		}
-		if strings.HasPrefix(spec, "@mote/aihub-") {
-			targetSub := strings.TrimPrefix(spec, "@mote/aihub-")
+		if strings.HasPrefix(spec, "@mote/ai-") {
+			targetSub := strings.TrimPrefix(spec, "@mote/ai-")
 			if targetSub != pkgName {
 				allowed := map[string]map[string]bool{
-					"core":       {},
-					"usage":      {"core": true},
-					"instances":  {"core": true},
-					"automation": {"core": true},
-					"transfer":   {"core": true},
-					"workbench":  {"core": true, "usage": true, "instances": true, "automation": true, "transfer": true},
+					"sdk":       {},
+					"usage":     {"sdk": true},
+					"workbench": {"sdk": true, "usage": true},
 				}
 				if allowSet, known := allowed[pkgName]; known && !allowSet[targetSub] {
-					errs = append(errs, fmt.Sprintf("违反前端 aihub/* 子包单向 DAG (%s -> %s)", slashRel, spec))
+					errs = append(errs, fmt.Sprintf("违反前端 ai/* 子包单向 DAG (%s -> %s)", slashRel, spec))
 				}
 			}
 		}

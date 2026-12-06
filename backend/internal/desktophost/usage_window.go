@@ -41,14 +41,9 @@ func (m *UsageWindowManager) SetTargetUpdatedCallback(fn func(target contract.Pl
 
 func normalizeUsageWindowTarget(target contract.PlatformUsageWindowTarget) contract.PlatformUsageWindowTarget {
 	platform := strings.ToLower(strings.TrimSpace(target.Platform))
-	if platform == "" {
-		platform = "antigravity"
-	}
 	accountKey := strings.TrimSpace(target.AccountKey)
 	tab := strings.ToLower(strings.TrimSpace(target.Tab))
-	switch tab {
-	case "overview", "requests", "errors", "quota":
-	default:
+	if tab == "" {
 		tab = "overview"
 	}
 	return contract.PlatformUsageWindowTarget{

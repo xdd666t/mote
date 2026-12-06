@@ -56,7 +56,7 @@ func ResolveVisibleAIPlatforms(
 		if !norm.EffectiveShowNet() && !norm.EffectiveShowCpuRam() {
 			return []contract.TaskbarAIPlatformQuota{
 				{
-					Platform:       "codex",
+					Platform:       "ai",
 					ShortName:      "AI",
 					PrimaryLabel:   "AI",
 					PrimaryPct:     -1,

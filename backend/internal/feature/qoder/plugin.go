@@ -1,0 +1,368 @@
+package qoder
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/contract"
+)
+
+type Plugin struct {
+	svc           spi.RuntimeServices
+	CNAPIBase     string
+	GlobalAPIBase string
+
+	oauthMu sync.Mutex
+	pending *pendingOAuth
+
+	scanner *qoderUsageScanner
+}
+
+var (
+	_ spi.PlatformPlugin   = (*Plugin)(nil)
+	_ spi.OAuthCapable     = (*Plugin)(nil)
+	_ spi.CheckinCapable   = (*Plugin)(nil)
+	_ spi.InstanceCapable  = (*Plugin)(nil)
+	_ spi.UsageCapable     = (*Plugin)(nil)
+	_ spi.TransferCapable  = (*Plugin)(nil)
+	_ spi.SettingsCapable  = (*Plugin)(nil)
+	_ spi.CustomRPCCapable = (*Plugin)(nil)
+)
+
+func New() *Plugin {
+	return &Plugin{
+		CNAPIBase:     qoderCNOpenAPI,
+		GlobalAPIBase: qoderGlobalOpenAPI,
+	}
+}
+
+func (p *Plugin) Init(svc spi.RuntimeServices) {
+	p.svc = svc
+	cacheDir := ""
+	if svc.Host != nil && svc.Host.Paths().DataDir != "" {
+		cacheDir = filepath.Join(svc.Host.Paths().DataDir, "ai_usage", PlatformID)
+	}
+	p.scanner = newQoderUsageScanner(cacheDir)
+}
+
+func (p *Plugin) Contract() contract.FeatureContract {
+	return contract.FeatureContract{
+		ID:          PlatformID,
+		RPCPrefixes: []string{"qoder."},
+		RPCSchemas: []contract.RPCSchemaEntry{
+			{Method: "qoder.importTokens", ReqTS: "{ text: string; channel?: string }", RespTS: "{ added: number; updated: number }"},
+		},
+		FrontendPkg:      "feature/qoder-ui",
+		TraceConstPrefix: "QODER",
+	}
+}
+
+func (p *Plugin) RegisterRPC(reg contract.RPCRegistrar) {
+	reg.Register("qoder.importTokens", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		in, err := contract.DecodeParams[struct {
+			Text    string `json:"text"`
+			Channel string `json:"channel"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		added, updated, err := p.ImportTokens(ctx, in.Text, in.Channel)
+		if err != nil {
+			return nil, err
+		}
+		p.svc.Events.NotifyPlatformChanged(PlatformID)
+		return map[string]int{"added": added, "updated": updated}, nil
+	})
+}
+
+func (p *Plugin) openAPIBase(ch string) string {
+	spec := specForChannel(ch)
+	if spec.IsCN && p.CNAPIBase != "" {
+		return strings.TrimRight(p.CNAPIBase, "/")
+	}
+	if !spec.IsCN && p.GlobalAPIBase != "" {
+		return strings.TrimRight(p.GlobalAPIBase, "/")
+	}
+	return spec.OpenAPIBase
+}
+
+func (p *Plugin) desktopDir(ch string) string {
+	spec := specForChannel(ch)
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(p.svc.Host.HomeDir(), "Library", "Application Support", spec.DesktopDir)
+	case "linux":
+		return filepath.Join(p.svc.Host.HomeDir(), ".config", spec.DesktopDir)
+	default:
+		return filepath.Join(p.svc.Host.AppDataDir(), spec.DesktopDir)
+	}
+}
+
+func (p *Plugin) cliDir(ch string) string {
+	spec := specForChannel(ch)
+	return filepath.Join(p.svc.Host.HomeDir(), spec.CLIDir, ".auth")
+}
+
+func (p *Plugin) ideDataRoot() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(p.svc.Host.HomeDir(), "Library", "Application Support", "Qoder")
+	case "linux":
+		return filepath.Join(p.svc.Host.HomeDir(), ".config", "Qoder")
+	default:
+		return filepath.Join(p.svc.Host.AppDataDir(), "Qoder")
+	}
+}
+
+func (p *Plugin) ideStateDBPath() string {
+	return filepath.Join(p.ideDataRoot(), "User", "globalStorage", "state.vscdb")
+}
+
+func (p *Plugin) openCredentials(acc spi.StoredAccount) Credentials {
+	m := hostenv.UnsealJSONMap(p.svc.Host, acc.CredentialsSealed)
+	if m == nil {
+		return Credentials{}
+	}
+	c := Credentials{
+		AccessToken:  hostenv.FirstString(m, "accessToken"),
+		RefreshToken: hostenv.FirstString(m, "refreshToken"),
+	}
+	if v, ok := m["userInfoRaw"].(map[string]any); ok {
+		c.UserInfoRaw = v
+	}
+	if v, ok := m["userPlanRaw"].(map[string]any); ok {
+		c.UserPlanRaw = v
+	}
+	if v, ok := m["creditUsageRaw"].(map[string]any); ok {
+		c.CreditUsageRaw = v
+	}
+	return c
+}
+
+func (p *Plugin) sealCredentials(c Credentials) string {
+	m := map[string]any{}
+	if c.AccessToken != "" {
+		m["accessToken"] = c.AccessToken
+	}
+	if c.RefreshToken != "" {
+		m["refreshToken"] = c.RefreshToken
+	}
+	if len(c.UserInfoRaw) > 0 {
+		m["userInfoRaw"] = c.UserInfoRaw
+	}
+	if len(c.UserPlanRaw) > 0 {
+		m["userPlanRaw"] = c.UserPlanRaw
+	}
+	if len(c.CreditUsageRaw) > 0 {
+		m["creditUsageRaw"] = c.CreditUsageRaw
+	}
+	return hostenv.SealJSONMap(p.svc.Host, m)
+}
+
+func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.ExecutableTarget {
+	for _, ch := range allQoderChannels {
+		if t := p.resolveChannelExecutable(ch, customPaths); t.ExePath != "" {
+			return t
+		}
+	}
+	return spi.ExecutableTarget{InstallKind: "none"}
+}
+
+func (p *Plugin) resolveChannelExecutable(ch string, customPaths map[string]string) spi.ExecutableTarget {
+	spec := specForChannel(ch)
+	if customPaths != nil {
+		if c := strings.TrimSpace(customPaths[spec.Channel]); c != "" && hostenv.FileExistsRegular(c) {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
+		}
+		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.FileExistsRegular(c) {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
+		}
+	}
+	if runtime.GOOS == "windows" && p.svc.Host != nil {
+		local := p.svc.Host.LocalAppDir()
+		var folderNames []string
+		if spec.IsCN {
+			folderNames = []string{"Qoder CN", "QoderCN", "com.qodercn.app.stable"}
+		} else {
+			folderNames = []string{"Qoder", "com.qoder.app.stable"}
+		}
+		var dirs []string
+		for _, fn := range folderNames {
+			dirs = append(dirs, filepath.Join(local, "Programs", fn), filepath.Join(local, fn))
+		}
+		if !p.svc.Host.IsolatedHost() {
+			if pf := os.Getenv("PROGRAMFILES"); pf != "" {
+				for _, fn := range folderNames {
+					dirs = append(dirs, filepath.Join(pf, fn))
+				}
+			}
+		}
+		for _, dir := range dirs {
+			for _, exe := range spec.WindowsExes {
+				if cand := filepath.Join(dir, exe); hostenv.FileExistsRegular(cand) {
+					return spi.ExecutableTarget{InstallKind: "exe", ExePath: cand}
+				}
+			}
+		}
+	}
+	return spi.ExecutableTarget{InstallKind: "none"}
+}
+
+func (p *Plugin) StopClient(ctx context.Context, target string) error {
+	var imgs []string
+	if strings.TrimSpace(target) != "" {
+		imgs = specForChannel(target).WindowsExes
+	} else {
+		for _, ch := range allQoderChannels {
+			imgs = append(imgs, specForChannel(ch).WindowsExes...)
+		}
+	}
+	return p.svc.Host.Launcher().StopProcessTree(ctx, imgs, nil, 6*time.Second)
+}
+
+func (p *Plugin) LaunchClient(ctx context.Context, target string) error {
+	gs := p.svc.Store.GetGlobalSettings(ctx)
+	var exe spi.ExecutableTarget
+	if strings.TrimSpace(target) != "" {
+		exe = p.resolveChannelExecutable(target, gs.CustomClientPaths)
+	} else {
+		exe = p.ResolveExecutable(gs.CustomClientPaths)
+	}
+	if exe.ExePath == "" {
+		return errors.New("未检测到本机 Qoder 客户端路径，请在设置中指定")
+	}
+	_, err := p.svc.Host.Launcher().LaunchDetachedWithEnv(exe.ExePath, nil, nil, "")
+	return err
+}
+
+func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, activeID string) (spi.ClientStatus, string) {
+	gs := p.svc.Store.GetGlobalSettings(ctx)
+	var targets []spi.ClientTargetStatus
+	anyDetected, anyRunning := false, false
+	primaryExe, primaryCred, matchedID := "", "", ""
+
+	for _, ch := range allQoderChannels {
+		spec := specForChannel(ch)
+		exe := p.resolveChannelExecutable(ch, gs.CustomClientPaths)
+		running := p.svc.Host.Launcher().IsAnyImageRunning(spec.WindowsExes)
+		credOK, credPath := p.detectLocalCredential(ch)
+		det := credOK || exe.ExePath != ""
+		if det {
+			anyDetected = true
+			if primaryExe == "" && exe.ExePath != "" {
+				primaryExe = exe.ExePath
+			}
+			if primaryCred == "" && credOK {
+				primaryCred = credPath
+			}
+		}
+		if running {
+			anyRunning = true
+		}
+		var tMatch, tLabel string
+		if credOK {
+			if local, err := p.readLocalForChannel(ch); err == nil {
+				for _, a := range accs {
+					pl := decodePayload(a)
+					if pl.Channel != ch {
+						continue
+					}
+					if (pl.UserID != "" && local.UserID != "" && strings.EqualFold(pl.UserID, local.UserID)) ||
+						(a.Identity != "" && !strings.EqualFold(a.Identity, "unknown@qoder.local") && strings.EqualFold(a.Identity, local.Email)) {
+						tMatch = a.ID
+						tLabel = spi.NonEmptyOr(pl.DisplayName, spi.NonEmptyOr(a.DisplayName, a.Identity))
+						if matchedID == "" || a.ID == activeID {
+							matchedID = a.ID
+						}
+						break
+					}
+				}
+			}
+		}
+		targets = append(targets, spi.ClientTargetStatus{
+			ID: ch, Label: spec.DisplayName, Detected: det, Running: running,
+			Path: exe.ExePath, ActiveAccountID: tMatch, ActiveLabel: tLabel, Synced: tMatch != "",
+		})
+	}
+	st := spi.ClientStatus{
+		Platform: PlatformID, DisplayName: "Qoder", Detected: anyDetected, Running: anyRunning,
+		CredentialPath: primaryCred, ClientExePath: primaryExe, ClientExeExists: primaryExe != "",
+		InstallKind: func() string {
+			if primaryExe != "" {
+				return "exe"
+			}
+			return "none"
+		}(),
+		ActiveAccountID: spi.NonEmptyOr(matchedID, activeID), DiskMatched: matchedID != "", Targets: targets,
+	}
+	for _, a := range accs {
+		if a.ID == st.ActiveAccountID {
+			pl := decodePayload(a)
+			st.ActiveLabel = spi.NonEmptyOr(pl.DisplayName, spi.NonEmptyOr(a.DisplayName, a.Identity))
+			break
+		}
+	}
+	return st, matchedID
+}
+
+func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAccountCmd, bool, error) {
+	hintLow := strings.ToLower(strings.TrimSpace(hint))
+	tok := hostenv.FirstString(raw, "access_token", "accessToken", "token", "security_oauth_token", "securityOauthToken")
+	if tok == "" {
+		return spi.UpsertAccountCmd{}, false, nil
+	}
+	loginSrc := strings.ToLower(strings.TrimSpace(hostenv.FirstString(raw, "login_source")))
+	isQoderHint := hintLow == PlatformID || strings.Contains(hintLow, "qoder") ||
+		loginSrc == "qoder_cn" || loginSrc == "qoder" || raw["qoderUsage"] != nil
+	if !isQoderHint {
+		return spi.UpsertAccountCmd{}, false, nil
+	}
+	userInfo, _ := raw["userInfo"].(map[string]any)
+	userPlan, _ := raw["userPlan"].(map[string]any)
+	creditUsage, _ := raw["creditUsage"].(map[string]any)
+	ch := detectChannelFromMaps(hint, userInfo, userPlan)
+	if userInfo == nil {
+		ch = detectChannelFromMaps(ch, raw, nil)
+	}
+	if err := validateChannelMarker(userInfo, userPlan, ch); err != nil {
+		return spi.UpsertAccountCmd{}, false, err
+	}
+	uid := spi.NonEmptyOr(hostenv.FirstString(userInfo, "id", "user_id"), hostenv.FirstString(raw, "user_id", "userId", "uid", "id"))
+	email := strings.ToLower(spi.NonEmptyOr(hostenv.FirstString(userInfo, "email"), spi.NonEmptyOr(hostenv.FirstString(raw, "email"), "unknown@qoder.local")))
+	name := spi.NonEmptyOr(hostenv.FirstString(userInfo, "name", "nickname"), hostenv.FirstString(raw, "displayName", "name", "nickname"))
+	exp := parseQoderMillis(raw["expiresAt"])
+	if exp == 0 {
+		exp = parseQoderMillis(raw["expires_at"])
+	}
+	in := upsertInput{
+		Email: email, UserID: uid, DisplayName: name, Channel: ch,
+		PlanType:       hostenv.FirstString(raw, "planType", "plan_type"),
+		ExpiresAt:      exp,
+		AccessToken:    tok,
+		RefreshToken:   hostenv.FirstString(raw, "refreshToken", "refresh_token"),
+		UserInfoRaw:    userInfo,
+		UserPlanRaw:    userPlan,
+		CreditUsageRaw: creditUsage,
+	}
+	cmd, err := p.buildUpsertCmd(in, "")
+	if err != nil {
+		return spi.UpsertAccountCmd{}, false, err
+	}
+	return cmd, true, nil
+}
+
+func (p *Plugin) SanitizeExportAccount(acc spi.PortableAccount, mode string) spi.PortableAccount {
+	if mode == "sanitized" {
+		acc.Credentials = nil
+	}
+	return acc
+}

@@ -1,0 +1,157 @@
+package runtime
+
+import (
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/contract"
+)
+
+// CoreContract 返回 AI 微内核平台无关的核心 RPC 契约、事件主题与 Trace 命名空间。
+func CoreContract() contract.FeatureContract {
+	return contract.FeatureContract{
+		ID:          "ai",
+		RPCPrefixes: []string{"ai."},
+		RPCSchemas: []contract.RPCSchemaEntry{
+			// 概览与分片快照
+			{Method: "ai.getOverview", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
+			{Method: "ai.getPlatformSnapshot", ReqTS: "{ platform: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.reconcileAll", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
+			{Method: "ai.reconcilePlatform", ReqTS: "{ platform: string }", RespTS: "Record<string, unknown>"},
+
+			// 账号核心操作（全部由 platform 路由至对应 spi.PlatformPlugin）
+			{Method: "ai.importLocal", ReqTS: "{ platform: string; target?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.switchAccount", ReqTS: "{ platform: string; id: string; target?: string; restartClient?: boolean; workDir?: string; instanceId?: string; trigger?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.refreshAccount", ReqTS: "{ platform: string; id: string; force?: boolean }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.refreshAll", ReqTS: "{ scope?: string }", RespTS: "{ taskId: string }"},
+			{Method: "ai.batchRefresh", ReqTS: "{ platform: string; ids: string[]; force?: boolean }", RespTS: "{ taskId: string }"},
+			{Method: "ai.deleteAccounts", ReqTS: "{ platform: string; ids: string[] }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.reorderAccounts", ReqTS: "{ platform: string; orderedIds: string[] }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.updateAccountMeta", ReqTS: "{ platform: string; id: string; groupId?: string; tags?: string[]; notes?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.batchUpdateTags", ReqTS: "{ platform: string; ids: string[]; tags: string[]; mode: 'add' | 'remove' | 'replace' }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.batchAssignGroup", ReqTS: "{ platform: string; ids: string[]; groupId: string }", RespTS: "Record<string, unknown>"},
+
+			// 本机客户端探测与启停
+			{Method: "ai.stopClient", ReqTS: "{ platform: string; target?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.launchClient", ReqTS: "{ platform: string; target?: string }", RespTS: "Record<string, unknown>"},
+
+			// OAuth 通用流程
+			{Method: "ai.startOAuth", ReqTS: "{ platform: string; mode?: string; reauthAccountId?: string; extra?: Record<string, unknown> }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.submitOAuthCallback", ReqTS: "{ platform: string; loginId: string; callbackUrl: string }", RespTS: "{ ok: boolean }"},
+			{Method: "ai.cancelOAuth", ReqTS: "{ loginId?: string }", RespTS: "{ ok: boolean }"},
+
+			// 每日签到（委托 spi.CheckinCapable）
+			{Method: "ai.getCheckinStatus", ReqTS: "{ platform: string; id: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.performCheckin", ReqTS: "{ platform: string; id: string }", RespTS: "{ state: Record<string, unknown>; snapshot: Record<string, unknown> }"},
+			{Method: "ai.performCheckinAll", ReqTS: "{ platform: string; trigger?: string }", RespTS: "{ log: Record<string, unknown>; snapshot: Record<string, unknown> }"},
+			{Method: "ai.listCheckinLogs", ReqTS: "{ platform: string }", RespTS: "unknown[]"},
+			{Method: "ai.clearCheckinLogs", ReqTS: "{ platform: string }", RespTS: "{ ok: boolean }"},
+
+			// 分组与标签
+			{Method: "ai.upsertGroup", ReqTS: "{ platform: string; id?: string; name: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.deleteGroup", ReqTS: "{ platform: string; id: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.upsertTag", ReqTS: "{ platform: string; id?: string; name: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.deleteTag", ReqTS: "{ platform: string; id: string }", RespTS: "Record<string, unknown>"},
+
+			// 回收站与切号历史回滚
+			{Method: "ai.listRecycled", ReqTS: "{ platform?: string }", RespTS: "unknown[]"},
+			{Method: "ai.restoreRecycled", ReqTS: "{ recycleId: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.purgeRecycled", ReqTS: "{ recycleIds: string[] }", RespTS: "unknown[]"},
+			{Method: "ai.emptyRecycleBin", ReqTS: "{ platform?: string }", RespTS: "{ ok: boolean }"},
+			{Method: "ai.exportRecycled", ReqTS: "{ recycleIds: string[]; passphrase: string }", RespTS: "{ content: string; encrypted: boolean }"},
+			{Method: "ai.listSwitchHistory", ReqTS: "{ platform?: string }", RespTS: "unknown[]"},
+			{Method: "ai.rollbackSwitch", ReqTS: "{ snapshotId: string }", RespTS: "Record<string, unknown>"},
+
+			// 全局与单平台设置
+			{Method: "ai.getGlobalSettings", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
+			{Method: "ai.updateGlobalSettings", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
+			{Method: "ai.getPlatformSettings", ReqTS: "{ platform: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.updatePlatformSettings", ReqTS: "{ platform: string; settings: Record<string, unknown> }", RespTS: "Record<string, unknown>"},
+
+			// 定时唤醒
+			{Method: "ai.upsertWakeupTask", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
+			{Method: "ai.deleteWakeupTask", ReqTS: "{ platform: string; id: string }", RespTS: "{ ok: boolean }"},
+			{Method: "ai.runWakeupTaskNow", ReqTS: "{ id: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.listWakeupHistory", ReqTS: "{ platform?: string }", RespTS: "unknown[]"},
+
+			// 代理池
+			{Method: "ai.listProxyProfiles", ReqTS: "Record<string, never>", RespTS: "unknown[]"},
+			{Method: "ai.upsertProxyProfile", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
+			{Method: "ai.deleteProxyProfile", ReqTS: "{ id: string }", RespTS: "{ ok: boolean }"},
+			{Method: "ai.setAccountProxy", ReqTS: "{ platform: string; accountId: string; binding: Record<string, unknown> }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.setPlatformProxy", ReqTS: "{ platform: string; binding: Record<string, unknown> }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.probeProxyProfile", ReqTS: "{ id: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.probeAllProxies", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
+			{Method: "ai.probeProxyBinding", ReqTS: "{ binding: Record<string, unknown>; platform?: string; bindAccountId?: string }", RespTS: "Record<string, unknown>"},
+
+			// 设备指纹库
+			{Method: "ai.listFingerprintProfiles", ReqTS: "Record<string, never>", RespTS: "unknown[]"},
+			{Method: "ai.generateFingerprint", ReqTS: "{ name?: string; platformHint?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.captureHostFingerprint", ReqTS: "{ platform: string; name?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.upsertFingerprint", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
+			{Method: "ai.deleteFingerprint", ReqTS: "{ id: string }", RespTS: "{ ok: boolean }"},
+			{Method: "ai.setAccountFingerprint", ReqTS: "{ platform: string; accountId: string; profileId: string }", RespTS: "Record<string, unknown>"},
+
+			// 独立多开实例
+			{Method: "ai.listInstances", ReqTS: "{ platform?: string }", RespTS: "unknown[]"},
+			{Method: "ai.upsertInstance", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
+			{Method: "ai.deleteInstance", ReqTS: "{ id: string }", RespTS: "{ ok: boolean }"},
+			{Method: "ai.cloneInstance", ReqTS: "{ id: string; name?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.resetInstanceProfile", ReqTS: "{ id: string; preserveEditorPrefs?: boolean }", RespTS: "{ ok: boolean }"},
+			{Method: "ai.preflightInstance", ReqTS: "{ id: string; probeNetwork?: boolean }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.startInstance", ReqTS: "{ id: string; unboundBootstrap?: boolean }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.stopInstance", ReqTS: "{ id: string; force?: boolean }", RespTS: "{ ok: boolean }"},
+			{Method: "ai.focusInstance", ReqTS: "{ id: string }", RespTS: "{ focused: boolean }"},
+
+			// 导出、导入与定时加密备份
+			{Method: "ai.exportData", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
+			{Method: "ai.previewImport", ReqTS: "{ filePaths?: string[]; rawText?: string; platformHint?: string; passphrase?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.commitImport", ReqTS: "{ previewId: string; platforms?: string[]; importGroups?: boolean; refreshAfter?: boolean }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.listBackups", ReqTS: "Record<string, never>", RespTS: "{ backupDir: string; items: unknown[] }"},
+			{Method: "ai.createBackup", ReqTS: "{ format?: string; passphrase?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.deleteBackup", ReqTS: "{ fileName: string }", RespTS: "{ ok: boolean }"},
+
+			// 全平台统一用量统计引擎与独立弹窗
+			{Method: "ai.getUsageSummaries", ReqTS: "{ platform: string; forceScan?: boolean }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.getUsageDashboard", ReqTS: "{ platform: string; preset?: string; accountKey?: string; modelFilter?: string; forceScan?: boolean }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.getUsageEvents", ReqTS: "{ platform: string; errorsOnly?: boolean; query?: string; accountKey?: string; model?: string; modelGroup?: string; status?: string; offset?: number; limit?: number; forceScan?: boolean }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.getUsagePricing", ReqTS: "{ platform: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.refreshUsagePricing", ReqTS: "{ platform: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.triggerUsageScan", ReqTS: "{ platform: string; forceReparse?: boolean }", RespTS: "{ ok: boolean }"},
+			{Method: "ai.openUsageWindow", ReqTS: "{ platform: string; accountKey?: string; tab?: string }", RespTS: "{ standalone: boolean }"},
+			{Method: "ai.closeUsageWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
+			{Method: "ai.minimizeUsageWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
+			{Method: "ai.maximizeUsageWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
+			{Method: "ai.setTaskbarPopoverPlatform", ReqTS: "{ platform: string }", RespTS: "{ ok: boolean }"},
+			{Method: "ai.focusMainWindow", ReqTS: "{ platform?: string }", RespTS: "{ ok: boolean }"},
+		},
+		EventTopics: []contract.EventTopicEntry{
+			{Topic: "ai.overview.updated", PayloadTS: "Record<string, unknown>"},
+			{Topic: "ai.platform.updated", PayloadTS: "Record<string, unknown>"},
+			{Topic: "ai.progress", PayloadTS: "Record<string, unknown>"},
+			{Topic: "ai.popoverPlatform", PayloadTS: "{ platform: string }"},
+			{Topic: "ai.usageWindowTarget", PayloadTS: "{ platform: string; accountKey: string; tab: string }"},
+			{Topic: "ai.usageUpdated", PayloadTS: "{ platform: string; updatedAtMs: number }"},
+		},
+		Trace: &contract.TraceNamespace{
+			Prefix: "ai",
+			Defaults: map[string]string{
+				"ai.overview_pinned_platforms": "",
+				"ai.overview_layout":           "cards",
+				"ai.view_mode":                 "grid",
+			},
+		},
+		CORSHeaders:      []string{"X-Mote-Import-Hint", "X-Mote-Import-Passphrase", "X-Mote-File-Name"},
+		FrontendPkg:      "ai/sdk",
+		TraceConstPrefix: "AI",
+	}
+}
+
+// AllContracts 返回核心 AI 契约 + 所有声明了 spi.CustomRPCCapable 的平台自治契约列表。
+func AllContracts(plugins []spi.PlatformPlugin) []contract.FeatureContract {
+	out := []contract.FeatureContract{CoreContract()}
+	for _, p := range plugins {
+		if cp, ok := p.(spi.CustomRPCCapable); ok {
+			out = append(out, cp.Contract())
+		}
+	}
+	return out
+}

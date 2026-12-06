@@ -1,10 +1,7 @@
-import "@mote/aihub-core";
-import "./AntigravityDetailBody";
+import "./generated/rpcContract";
 
-export { AntigravityAccountCard, type AntigravityAccountCardProps } from "./AntigravityAccountCard";
-export { AntigravityCliActionButton } from "./AntigravityCliActionButton";
-export { AntigravityCliFloatingCard } from "./AntigravityCliFloatingCard";
-export { useAgyCliController, type AgyCliController } from "./useAgyCliInstaller";
-export { AntigravityDetailBody } from "./AntigravityDetailBody";
+export * from "./types";
+export { AntigravityIcon } from "./AntigravityIcon";
 export { AntigravityPage } from "./AntigravityPage";
+export { antigravityAIPlugin } from "./plugin";
 export { ANTIGRAVITY_ROUTE_ID, antigravityFeatureManifest } from "./manifest";

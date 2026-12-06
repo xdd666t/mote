@@ -209,14 +209,22 @@ type SystemMetricsSample struct {
 	TimestampMs    int64   `json:"timestampMs"`
 }
 
+// GlyphLayerSpec 描述任务栏微矢量图标的单层 SVG 路径与不透明度（由各 AI 平台插件自声明，彻底解耦 desktophost）。
+type GlyphLayerSpec struct {
+	Path    string  `json:"path"`
+	Opacity float64 `json:"opacity"`
+}
+
 // TaskbarAIPlatformQuota 描述单个 AI 平台在任务栏微仪表上渲染所需的精炼配额摘要（纯数据契约）。
 type TaskbarAIPlatformQuota struct {
-	Platform        string `json:"platform"`
-	ShortName       string `json:"shortName"`
-	MicroCode       string `json:"microCode,omitempty"`
-	BrandColorLight string `json:"brandColorLight,omitempty"`
-	BrandColorDark  string `json:"brandColorDark,omitempty"`
-	GlyphKind       string `json:"glyphKind,omitempty"`
+	Platform        string           `json:"platform"`
+	ShortName       string           `json:"shortName"`
+	MicroCode       string           `json:"microCode,omitempty"`
+	BrandColorLight string           `json:"brandColorLight,omitempty"`
+	BrandColorDark  string           `json:"brandColorDark,omitempty"`
+	GlyphKind       string           `json:"glyphKind,omitempty"`
+	GlyphLayers     []GlyphLayerSpec `json:"glyphLayers,omitempty"`
+	GlyphScale      float64          `json:"glyphScale,omitempty"`
 	AccountID       string `json:"accountId"`
 	AccountLabel    string `json:"accountLabel"`   // 已按隐私模式脱敏的短名
 	PlanBadge       string `json:"planBadge"`      // "PRO" | "PLUS" | "API" ...
