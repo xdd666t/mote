@@ -47,3 +47,18 @@ type DesktopUpdateProvider interface {
 	Relaunch()
 	CleanupLeftovers()
 }
+
+// PlatformUsageWindowTarget 描述独立 AI 用量统计弹窗的初始与动态切换上下文。
+type PlatformUsageWindowTarget struct {
+	Platform   string `json:"platform"`
+	AccountKey string `json:"accountKey"`
+	Tab        string `json:"tab"`
+}
+
+// PlatformUsageWindowHost 由 desktophost 实现，用于独立拉起或复用 AI 用量统计原生弹窗（/?view=platform-usage）。
+type PlatformUsageWindowHost interface {
+	OpenUsageWindow(baseURL string, target PlatformUsageWindowTarget) (standalone bool, err error)
+	CloseUsageWindow()
+	MinimizeUsageWindow()
+	MaximizeUsageWindow()
+}
