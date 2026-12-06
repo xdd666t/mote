@@ -372,6 +372,117 @@ input[type="range"] {
   animation: moteTooltipInBottom 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+.mote-markdown {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--mote-text-primary);
+}
+.mote-markdown > :first-child {
+  margin-top: 0;
+}
+.mote-markdown > :last-child {
+  margin-bottom: 0;
+}
+.mote-markdown h1,
+.mote-markdown h2,
+.mote-markdown h3,
+.mote-markdown h4 {
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--mote-text-primary);
+  margin: 0.75em 0 0.35em;
+}
+.mote-markdown h1 { font-size: 15px; }
+.mote-markdown h2 { font-size: 14px; }
+.mote-markdown h3,
+.mote-markdown h4 { font-size: 13px; }
+.mote-markdown p {
+  margin: 0.45em 0;
+}
+.mote-markdown ul,
+.mote-markdown ol {
+  margin: 0.4em 0;
+  padding-left: 1.25rem;
+}
+.mote-markdown ul {
+  list-style-type: disc;
+}
+.mote-markdown ol {
+  list-style-type: decimal;
+}
+.mote-markdown li {
+  margin: 0.25em 0;
+}
+.mote-markdown li > ul,
+.mote-markdown li > ol {
+  margin: 0.2em 0;
+}
+.mote-markdown strong {
+  font-weight: 600;
+  color: var(--mote-text-primary);
+}
+.mote-markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85em;
+  padding: 0.08rem 0.35rem;
+  border-radius: 5px;
+  background-color: var(--mote-surface);
+  border: 1px solid var(--mote-border);
+  color: var(--mote-text-primary);
+  word-break: break-word;
+}
+.mote-markdown pre {
+  margin: 0.55em 0;
+  padding: 0.65rem 0.75rem;
+  border-radius: 8px;
+  background-color: var(--mote-surface);
+  border: 1px solid var(--mote-border);
+  overflow-x: auto;
+  line-height: 1.5;
+}
+.mote-markdown pre code {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  word-break: normal;
+}
+.mote-markdown blockquote {
+  margin: 0.5em 0;
+  padding: 0.15rem 0.75rem;
+  border-left: 3px solid var(--mote-accent);
+  color: var(--mote-text-secondary);
+}
+.mote-markdown a {
+  color: var(--mote-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.mote-markdown a:hover {
+  color: var(--mote-accent-hover);
+}
+.mote-markdown hr {
+  margin: 0.75em 0;
+  border: 0;
+  border-top: 1px solid var(--mote-border);
+}
+.mote-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.55em 0;
+  font-size: 12px;
+}
+.mote-markdown th,
+.mote-markdown td {
+  border: 1px solid var(--mote-border);
+  padding: 0.3rem 0.5rem;
+  text-align: left;
+}
+.mote-markdown th {
+  font-weight: 600;
+  background-color: var(--mote-surface);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mote-overlay-layer[data-state="open"],
   .mote-overlay-layer[data-state="closed"],

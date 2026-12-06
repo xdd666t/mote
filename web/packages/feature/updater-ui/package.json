@@ -15,7 +15,9 @@
     "@mote/core-design-system": "workspace:*",
     "@mote/core-foundation": "workspace:*",
     "@mote/domain": "workspace:*",
-    "lucide-react": "^0.511.0"
+    "dompurify": "^3.5.0",
+    "lucide-react": "^0.511.0",
+    "marked": "^18.3.0"
   },
   "peerDependencies": {
     "react": "^19.1.0"

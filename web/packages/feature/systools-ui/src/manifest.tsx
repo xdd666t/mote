@@ -5,6 +5,8 @@ import type {
   FileTrayTargetSuggestion,
 } from "@mote/core-navigation";
 import { FileUnlockerWindowApp } from "./floating/FileUnlockerWindowApp";
+import { TaskbarNetPopover } from "./popover/TaskbarNetPopover";
+import { TaskbarPerfPopover } from "./popover/TaskbarPerfPopover";
 import { SysToolsPage } from "./SysToolsPage";
 
 export const SYSTOOLS_ROUTE_ID = "systools";
@@ -43,6 +45,8 @@ export const systoolsFeatureManifest: FeatureManifest = {
   renderPage: () => <SysToolsPage />,
   extraViews: {
     "file-unlocker": () => <FileUnlockerWindowApp />,
+    "taskbar-net-popover": () => <TaskbarNetPopover />,
+    "taskbar-perf-popover": () => <TaskbarPerfPopover />,
   },
   commandEntries: [
     {

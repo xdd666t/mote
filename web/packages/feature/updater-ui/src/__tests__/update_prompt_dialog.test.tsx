@@ -23,7 +23,46 @@ describe("UpdatePromptModalContent", () => {
 
     expect(screen.getByTestId("updater-progress-bar")).toBeTruthy();
     expect((screen.getByTestId("updater-primary-btn") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("- 新增免 Token 更新")).toBeTruthy();
+    const notes = screen.getByTestId("updater-release-notes");
+    expect(notes.querySelector("ul li")?.textContent).toBe("新增免 Token 更新");
+  });
+
+  it("renders markdown release notes safely and strips unsafe scripts/links", () => {
+    render(
+      <UpdatePromptModalContent
+        info={{
+          currentVersion: "0.1.11",
+          latestVersion: "0.1.12",
+          phase: "Ready",
+          readyToInstall: true,
+          releaseNotes: [
+            "### 核心修复",
+            "- 修复 **图片工坊** `X-Mote-Token` 鉴权头缺失问题",
+            "- 查看 [发布说明](https://github.com/xdd666t/mote/releases) 与 [恶意链接](javascript:alert(1))",
+            "",
+            "<script>window.__xss = true</script>",
+          ].join("\n"),
+        }}
+        onInstall={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const notes = screen.getByTestId("updater-release-notes");
+    expect(notes.querySelector("h3")?.textContent).toBe("核心修复");
+    expect(notes.querySelector("strong")?.textContent).toBe("图片工坊");
+    expect(notes.querySelector("code")?.textContent).toBe("X-Mote-Token");
+    const items = notes.querySelectorAll("ul > li");
+    expect(items.length).toBe(2);
+
+    const links = notes.querySelectorAll("a");
+    expect(links.length).toBe(1);
+    expect(links[0]?.getAttribute("href")).toBe("https://github.com/xdd666t/mote/releases");
+    expect(links[0]?.getAttribute("target")).toBe("_blank");
+    expect(links[0]?.getAttribute("rel")).toBe("noopener noreferrer");
+
+    expect(notes.querySelector("script")).toBeNull();
+    expect(notes.innerHTML).not.toContain("javascript:");
   });
 
   it("triggers install on Ready and supports skip/later when not forced", () => {

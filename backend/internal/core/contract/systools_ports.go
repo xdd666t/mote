@@ -191,14 +191,19 @@ type TaskbarMonitorState struct {
 
 // SystemMetricsSample 描述单秒实时网速与 CPU/内存采样点。
 type SystemMetricsSample struct {
-	UploadBps   float64 `json:"uploadBps"`
-	DownloadBps float64 `json:"downloadBps"`
-	CPUPercent  float64 `json:"cpuPercent"`
-	MemPercent  float64 `json:"memPercent"`
-	MemUsedMB   uint64  `json:"memUsedMb"`
-	MemTotalMB  uint64  `json:"memTotalMb"`
-	AdapterName string  `json:"adapterName"`
-	TimestampMs int64   `json:"timestampMs"`
+	UploadBps      float64 `json:"uploadBps"`
+	DownloadBps    float64 `json:"downloadBps"`
+	CPUPercent     float64 `json:"cpuPercent"`
+	MemPercent     float64 `json:"memPercent"`
+	MemUsedMB      uint64  `json:"memUsedMb"`
+	MemTotalMB     uint64  `json:"memTotalMb"`
+	CommitUsedMB   uint64  `json:"commitUsedMb,omitempty"`
+	CommitTotalMB  uint64  `json:"commitTotalMb,omitempty"`
+	SessionRxBytes uint64  `json:"sessionRxBytes,omitempty"`
+	SessionTxBytes uint64  `json:"sessionTxBytes,omitempty"`
+	UptimeSec      uint64  `json:"uptimeSec,omitempty"`
+	AdapterName    string  `json:"adapterName"`
+	TimestampMs    int64   `json:"timestampMs"`
 }
 
 // TaskbarAIPlatformQuota 描述单个 AI 平台在任务栏微仪表上渲染所需的精炼配额摘要（纯数据契约）。
@@ -234,6 +239,39 @@ type TaskbarAnchorRect struct {
 	DPI    int `json:"dpi"`
 }
 
+// TaskbarPopoverTarget 描述点击任务栏监控条任意分区后要打开的浮窗目标。
+type TaskbarPopoverTarget struct {
+	Kind     string `json:"kind"`               // "ai" | "net" | "perf"
+	Platform string `json:"platform,omitempty"` // 仅 kind=="ai" 时有效
+}
+
+// NormalizeTaskbarPopoverTarget 规范化任务栏浮窗目标类型与平台标识。
+func NormalizeTaskbarPopoverTarget(in TaskbarPopoverTarget) TaskbarPopoverTarget {
+	kind := strings.ToLower(strings.TrimSpace(in.Kind))
+	switch kind {
+	case "net", "perf", "ai":
+	default:
+		kind = "ai"
+	}
+	platform := ""
+	if kind == "ai" {
+		platform = strings.ToLower(strings.TrimSpace(in.Platform))
+	}
+	return TaskbarPopoverTarget{Kind: kind, Platform: platform}
+}
+
+// ViewName 返回任务栏浮窗目标对应的前端 extraView 标识。
+func (t TaskbarPopoverTarget) ViewName() string {
+	switch NormalizeTaskbarPopoverTarget(t).Kind {
+	case "net":
+		return "taskbar-net-popover"
+	case "perf":
+		return "taskbar-perf-popover"
+	default:
+		return "taskbar-popover"
+	}
+}
+
 // TaskbarMonitorHost 由 desktophost 实现，使 systools 后端无需反向依赖 Win32/mygo。
 type TaskbarMonitorHost interface {
 	State() TaskbarMonitorState
@@ -246,13 +284,13 @@ type TaskbarMonitorHost interface {
 	SetOpenSettingsCallback(fn func())
 	SetQuotaMenuProvider(fn func() TrayContribution)
 	SetTrayActionHandler(fn func(actionID string))
-	SetOpenPopoverCallback(fn func(anchor TaskbarAnchorRect, platform string))
+	SetOpenPopoverCallback(fn func(anchor TaskbarAnchorRect, target TaskbarPopoverTarget))
 	Close()
 }
 
-// TaskbarPopoverHost 由 desktophost 实现，负责在任务栏正上方弹出无边框 Fluent 快捷切号浮层。
+// TaskbarPopoverHost 由 desktophost 实现，负责在任务栏正上方弹出无边框 Fluent 浮层（AI 切号 / 网络雷达 / 性能快控）。
 type TaskbarPopoverHost interface {
-	TogglePopover(baseURL string, anchor TaskbarAnchorRect, platform string) error
+	TogglePopover(baseURL string, anchor TaskbarAnchorRect, target TaskbarPopoverTarget) error
 	HidePopover()
 	ClosePopover()
 }

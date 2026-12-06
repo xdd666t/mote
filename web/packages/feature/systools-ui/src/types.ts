@@ -65,8 +65,134 @@ export interface SystemMetricsSample {
   memPercent: number;
   memUsedMb: number;
   memTotalMb: number;
+  commitUsedMb?: number;
+  commitTotalMb?: number;
+  sessionRxBytes?: number;
+  sessionTxBytes?: number;
+  uptimeSec?: number;
   adapterName: string;
   timestampMs: number;
+}
+
+export interface ActiveAdapterDetail {
+  name: string;
+  description: string;
+  ipv4: string;
+  gateway: string;
+  speedMbps: number;
+  physical: boolean;
+  isWireless: boolean;
+}
+
+export interface SystemProxyStatus {
+  enabled: boolean;
+  server: string;
+  bypass: string;
+  canToggle: boolean;
+  activeTunName: string;
+}
+
+export interface ProcessConnSummary {
+  processName: string;
+  count: number;
+  samplePid: number;
+  remoteHint: string;
+}
+
+export interface HostsProfileSummary {
+  id: string;
+  name: string;
+  enabled: boolean;
+  entryCount: number;
+}
+
+export interface RadarPortEntry {
+  protocol: string;
+  localAddr: string;
+  port: number;
+  state: string;
+  pid: number;
+  processName: string;
+  memoryKb?: number;
+}
+
+export interface NetworkRadarSnapshot {
+  latest: SystemMetricsSample;
+  history: SystemMetricsSample[];
+  unit: TaskbarSpeedUnit;
+  adapterName: string;
+  adapters: NetworkAdapterInfo[];
+  activeAdapter: ActiveAdapterDetail;
+  proxy: SystemProxyStatus;
+  sessionRxBytes: number;
+  sessionTxBytes: number;
+  peakUpBps: number;
+  peakDownBps: number;
+  activeConns: ProcessConnSummary[];
+  listeningPorts: RadarPortEntry[];
+  hostsProfiles: HostsProfileSummary[];
+  updatedAtMs: number;
+}
+
+export interface LatencyProbeItem {
+  id: string;
+  label: string;
+  target: string;
+  latencyMs: number;
+  ok: boolean;
+  error?: string;
+}
+
+export interface LatencyProbeReport {
+  items: LatencyProbeItem[];
+  checkedAt: number;
+}
+
+export interface ProcessPIDDetail {
+  pid: number;
+  cpuPercent: number;
+  memoryMb: number;
+}
+
+export interface ProcessGroupEntry {
+  name: string;
+  displayName: string;
+  count: number;
+  cpuPercent: number;
+  memoryMb: number;
+  exePath?: string;
+  protected: boolean;
+  primaryPid: number;
+  pids: ProcessPIDDetail[];
+}
+
+export interface DiskSpaceEntry {
+  drive: string;
+  label: string;
+  usedGb: number;
+  freeGb: number;
+  totalGb: number;
+  usedPercent: number;
+}
+
+export interface PerfRadarSnapshot {
+  latest: SystemMetricsSample;
+  history: SystemMetricsSample[];
+  logicalCores: number;
+  totalProcesses: number;
+  uptimeSec: number;
+  perCoreCpu: number[];
+  sortBy: "cpu" | "mem";
+  processGroups: ProcessGroupEntry[];
+  disks: DiskSpaceEntry[];
+  updatedAtMs: number;
+}
+
+export interface MemoryTrimResult {
+  trimmedCount: number;
+  freedMb: number;
+  beforeAvailMb: number;
+  afterAvailMb: number;
 }
 
 export interface NetworkAdapterInfo {

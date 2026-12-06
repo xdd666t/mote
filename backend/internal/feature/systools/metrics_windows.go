@@ -20,6 +20,7 @@ var (
 	procFreeMibTable       = stIphlpapi.NewProc("FreeMibTable")
 	procGetSystemTimes     = stKernel32.NewProc("GetSystemTimes")
 	procGlobalMemoryStatus = stKernel32.NewProc("GlobalMemoryStatusEx")
+	procGetTickCount64     = stKernel32.NewProc("GetTickCount64")
 )
 
 const (
@@ -107,16 +108,18 @@ type winMEMORYSTATUSEX struct {
 }
 
 type metricsCollector struct {
-	mu           sync.Mutex
-	hasPrev      bool
-	prevTime     time.Time
-	prevAdapter  string
-	prevIn       uint64
-	prevOut      uint64
-	prevIdle     uint64
-	prevKernel   uint64
-	prevUser     uint64
-	lastSample   contract.SystemMetricsSample
+	mu             sync.Mutex
+	hasPrev        bool
+	prevTime       time.Time
+	prevAdapter    string
+	prevIn         uint64
+	prevOut        uint64
+	sessionRxBytes uint64
+	sessionTxBytes uint64
+	prevIdle       uint64
+	prevKernel     uint64
+	prevUser       uint64
+	lastSample     contract.SystemMetricsSample
 }
 
 func newMetricsCollector() *metricsCollector {
@@ -172,7 +175,8 @@ func (c *metricsCollector) Sample(adapterName string) contract.SystemMetricsSamp
 	now := time.Now()
 	inBytes, outBytes, activeLabel := readNetworkTotals(adapterName)
 	idle, kernel, user := readCPUTimes()
-	memPct, memUsedMB, memTotalMB := readMemoryStats()
+	memPct, memUsedMB, memTotalMB, commitUsedMB, commitTotalMB := readMemoryStats()
+	uptimeSec := readSystemUptimeSec()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -183,10 +187,14 @@ func (c *metricsCollector) Sample(adapterName string) contract.SystemMetricsSamp
 			dt := now.Sub(c.prevTime).Seconds()
 			if dt >= 0.15 {
 				if inBytes >= c.prevIn {
-					downBps = float64(inBytes-c.prevIn) / dt
+					deltaIn := inBytes - c.prevIn
+					downBps = float64(deltaIn) / dt
+					c.sessionRxBytes += deltaIn
 				}
 				if outBytes >= c.prevOut {
-					upBps = float64(outBytes-c.prevOut) / dt
+					deltaOut := outBytes - c.prevOut
+					upBps = float64(deltaOut) / dt
+					c.sessionTxBytes += deltaOut
 				}
 			}
 		}
@@ -207,14 +215,19 @@ func (c *metricsCollector) Sample(adapterName string) contract.SystemMetricsSamp
 	c.prevUser = user
 
 	sample := contract.SystemMetricsSample{
-		UploadBps:   upBps,
-		DownloadBps: downBps,
-		CPUPercent:  cpuPct,
-		MemPercent:  memPct,
-		MemUsedMB:   memUsedMB,
-		MemTotalMB:  memTotalMB,
-		AdapterName: activeLabel,
-		TimestampMs: now.UnixMilli(),
+		UploadBps:      upBps,
+		DownloadBps:    downBps,
+		CPUPercent:     cpuPct,
+		MemPercent:     memPct,
+		MemUsedMB:      memUsedMB,
+		MemTotalMB:     memTotalMB,
+		CommitUsedMB:   commitUsedMB,
+		CommitTotalMB:  commitTotalMB,
+		SessionRxBytes: c.sessionRxBytes,
+		SessionTxBytes: c.sessionTxBytes,
+		UptimeSec:      uptimeSec,
+		AdapterName:    activeLabel,
+		TimestampMs:    now.UnixMilli(),
 	}
 	c.lastSample = sample
 	return sample
@@ -322,16 +335,25 @@ func readCPUTimes() (idle, kernel, user uint64) {
 	return ftIdle.uint64(), ftKernel.uint64(), ftUser.uint64()
 }
 
-func readMemoryStats() (pct float64, usedMB, totalMB uint64) {
+func readMemoryStats() (pct float64, usedMB, totalMB, commitUsedMB, commitTotalMB uint64) {
 	var ms winMEMORYSTATUSEX
 	ms.Length = uint32(unsafe.Sizeof(ms))
 	ok, _, _ := procGlobalMemoryStatus.Call(uintptr(unsafe.Pointer(&ms)))
 	if ok == 0 || ms.TotalPhys == 0 {
-		return 0, 0, 0
+		return 0, 0, 0, 0, 0
 	}
 	used := ms.TotalPhys - ms.AvailPhys
 	pct = float64(used) * 100.0 / float64(ms.TotalPhys)
-	return pct, used / (1024 * 1024), ms.TotalPhys / (1024 * 1024)
+	var cUsed uint64
+	if ms.TotalPageFile >= ms.AvailPageFile {
+		cUsed = ms.TotalPageFile - ms.AvailPageFile
+	}
+	return pct, used / (1024 * 1024), ms.TotalPhys / (1024 * 1024), cUsed / (1024 * 1024), ms.TotalPageFile / (1024 * 1024)
+}
+
+func readSystemUptimeSec() uint64 {
+	ms, _, _ := procGetTickCount64.Call()
+	return uint64(ms) / 1000
 }
 
 // 编译期验证 MIB_IF_ROW2 字节尺寸与 Windows SDK 精确一致。

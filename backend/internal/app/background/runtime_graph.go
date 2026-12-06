@@ -233,6 +233,11 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		FocusMainWindow: func() error {
 			return g.ReattachWebWindow()
 		},
+		HidePopover: func() {
+			if g.TaskbarPopoverHost != nil {
+				g.TaskbarPopoverHost.HidePopover()
+			}
+		},
 	})
 	if g.TaskbarMonitorHost != nil {
 		g.TaskbarMonitorHost.SetQuotaMenuProvider(func() contract.TrayContribution {
@@ -244,12 +249,21 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 				g.onNotify(notif.Title, notif.Body)
 			}
 		})
-		g.TaskbarMonitorHost.SetOpenPopoverCallback(func(anchor contract.TaskbarAnchorRect, platform string) {
-			if platform != "" {
-				g.RPCServer.Broadcast("aihub.popoverPlatform", map[string]string{"platform": platform})
+		g.TaskbarMonitorHost.SetOpenPopoverCallback(func(anchor contract.TaskbarAnchorRect, target contract.TaskbarPopoverTarget) {
+			norm := contract.NormalizeTaskbarPopoverTarget(target)
+			payload := map[string]string{
+				"view": norm.ViewName(),
+				"kind": norm.Kind,
+			}
+			if norm.Platform != "" {
+				payload["platform"] = norm.Platform
+			}
+			g.RPCServer.Broadcast("host.popoverRoute", payload)
+			if norm.Kind == "ai" && norm.Platform != "" {
+				g.RPCServer.Broadcast("aihub.popoverPlatform", map[string]string{"platform": norm.Platform})
 			}
 			if g.TaskbarPopoverHost != nil {
-				_ = g.TaskbarPopoverHost.TogglePopover(g.RPCServer.BaseURL(), anchor, platform)
+				_ = g.TaskbarPopoverHost.TogglePopover(g.RPCServer.BaseURL(), anchor, norm)
 			}
 		})
 	}

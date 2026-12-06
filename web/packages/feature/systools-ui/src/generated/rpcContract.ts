@@ -25,6 +25,15 @@ declare module "@mote/app-desktop-ipc" {
     "systools.saveUserPath": { req: { entries: string[] }; resp: { backupPath: string } };
     "systools.upsertUserEnv": { req: { key: string; value: string }; resp: { backupPath: string } };
     "systools.deleteUserEnv": { req: { key: string }; resp: { backupPath: string } };
+    "systools.netRadar": { req: Record<string, never>; resp: Record<string, unknown> };
+    "systools.setSystemProxy": { req: { enabled: boolean }; resp: Record<string, unknown> };
+    "systools.probeLatency": { req: Record<string, never>; resp: Record<string, unknown> };
+    "systools.toggleHostsProfile": { req: { id: string; enabled: boolean }; resp: { message: string; snapshot: Record<string, unknown> } };
+    "systools.perfRadar": { req: { sortBy?: string }; resp: Record<string, unknown> };
+    "systools.trimMemory": { req: Record<string, never>; resp: Record<string, unknown> };
+    "systools.openDrive": { req: { drive: string }; resp: { ok: boolean } };
+    "systools.openTaskManager": { req: Record<string, never>; resp: { ok: boolean } };
+    "systools.openMainTool": { req: { tool?: string }; resp: { ok: boolean } };
   }
 
   interface BackendEventTopicMap {

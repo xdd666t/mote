@@ -1,0 +1,430 @@
+//go:build windows
+
+package systools
+
+import (
+	"fmt"
+	"math"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+var (
+	stNtdll                       = syscall.NewLazyDLL("ntdll.dll")
+	procNtQuerySystemInfo         = stNtdll.NewProc("NtQuerySystemInformation")
+	procK32GetProcessMemoryInfo   = stKernel32.NewProc("K32GetProcessMemoryInfo")
+	procK32EmptyWorkingSet        = stKernel32.NewProc("K32EmptyWorkingSet")
+	procGetLogicalDriveStringsW   = stKernel32.NewProc("GetLogicalDriveStringsW")
+)
+
+const (
+	sysInfoClassProcessorPerf = 8
+	processSetQuota           = 0x0100
+)
+
+// systemProcessorPerformanceInfo 对应 Windows SDK winternl.h 中 SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION（48 字节）。
+type systemProcessorPerformanceInfo struct {
+	IdleTime       int64
+	KernelTime     int64
+	UserTime       int64
+	DpcTime        int64
+	InterruptTime  int64
+	InterruptCount uint32
+	_pad           uint32
+}
+
+type perfProcessMemoryCounters struct {
+	Cb                         uint32
+	PageFaultCount             uint32
+	PeakWorkingSetSize         uintptr
+	WorkingSetSize             uintptr
+	QuotaPeakPagedPoolUsage    uintptr
+	QuotaPagedPoolUsage        uintptr
+	QuotaPeakNonPagedPoolUsage uintptr
+	QuotaNonPagedPoolUsage     uintptr
+	PagefileUsage              uintptr
+	PeakPagefileUsage          uintptr
+}
+
+type procTimeSnap struct {
+	total100ns uint64
+	exePath    string
+}
+
+type perfCollector struct {
+	mu          sync.Mutex
+	hasPrev     bool
+	prevWall    time.Time
+	prevCores   []systemProcessorPerformanceInfo
+	prevProcs   map[uint32]procTimeSnap
+	cachedDisks []DiskSpaceEntry
+	disksAt     time.Time
+}
+
+func newPerfCollector() *perfCollector {
+	return &perfCollector{
+		prevProcs: make(map[uint32]procTimeSnap),
+	}
+}
+
+func (c *perfCollector) Sample(sortBy string) (perCore []float64, totalProcs int, groups []ProcessGroupEntry, disks []DiskSpaceEntry) {
+	c.mu.Lock()
+	cold := !c.hasPrev || time.Since(c.prevWall) > 30*time.Second
+	c.mu.Unlock()
+
+	if cold {
+		c.primeSnapshot()
+		time.Sleep(110 * time.Millisecond)
+	}
+
+	now := time.Now()
+	coresNow := readPerCoreTimes()
+	rawList, procTimesNow := readProcessSnapshot()
+
+	c.mu.Lock()
+	wallDelta100ns := float64(now.Sub(c.prevWall).Nanoseconds()) / 100.0
+	if wallDelta100ns < 1 {
+		wallDelta100ns = 1
+	}
+	numCPU := runtime.NumCPU()
+	if numCPU < 1 {
+		numCPU = 1
+	}
+
+	// 1. 分核心实时 CPU%
+	if len(coresNow) > 0 {
+		perCore = make([]float64, len(coresNow))
+		for i, cur := range coresNow {
+			if i < len(c.prevCores) {
+				prev := c.prevCores[i]
+				dIdle := cur.IdleTime - prev.IdleTime
+				dKernel := cur.KernelTime - prev.KernelTime
+				dUser := cur.UserTime - prev.UserTime
+				total := dKernel + dUser
+				if total > 0 && total >= dIdle {
+					pct := float64(total-dIdle) * 100.0 / float64(total)
+					perCore[i] = math.Round(clampPct100(pct)*10) / 10
+				}
+			}
+		}
+	}
+
+	// 2. 进程增量 CPU%
+	for i := range rawList {
+		pid := uint32(rawList[i].PID)
+		if curSnap, ok := procTimesNow[pid]; ok {
+			if prevSnap, had := c.prevProcs[pid]; had && curSnap.total100ns >= prevSnap.total100ns {
+				delta := float64(curSnap.total100ns - prevSnap.total100ns)
+				pct := delta * 100.0 / (wallDelta100ns * float64(numCPU))
+				rawList[i].CPUPercent = math.Round(clampPct100(pct)*10) / 10
+			}
+			if rawList[i].ExePath == "" && curSnap.exePath != "" {
+				rawList[i].ExePath = curSnap.exePath
+			}
+		}
+	}
+
+	c.hasPrev = true
+	c.prevWall = now
+	c.prevCores = coresNow
+	c.prevProcs = procTimesNow
+
+	// 3. 磁盘余量缓存 10 秒，避免高频 IO 查询
+	if time.Since(c.disksAt) > 10*time.Second || len(c.cachedDisks) == 0 {
+		c.cachedDisks = listFixedDisks()
+		c.disksAt = now
+	}
+	disks = append([]DiskSpaceEntry(nil), c.cachedDisks...)
+	c.mu.Unlock()
+
+	totalProcs = len(rawList)
+	groups = GroupAndSortProcesses(rawList, sortBy, 12)
+	return perCore, totalProcs, groups, disks
+}
+
+func (c *perfCollector) primeSnapshot() {
+	now := time.Now()
+	cores := readPerCoreTimes()
+	_, procs := readProcessSnapshot()
+	c.mu.Lock()
+	c.hasPrev = true
+	c.prevWall = now
+	c.prevCores = cores
+	c.prevProcs = procs
+	c.mu.Unlock()
+}
+
+func readPerCoreTimes() []systemProcessorPerformanceInfo {
+	n := runtime.NumCPU()
+	if n < 1 {
+		n = 1
+	}
+	buf := make([]systemProcessorPerformanceInfo, n)
+	bufBytes := uint32(len(buf) * int(unsafe.Sizeof(systemProcessorPerformanceInfo{})))
+	var retLen uint32
+	status, _, _ := procNtQuerySystemInfo.Call(
+		sysInfoClassProcessorPerf,
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(bufBytes),
+		uintptr(unsafe.Pointer(&retLen)),
+	)
+	if status != 0 {
+		return nil
+	}
+	count := int(retLen) / int(unsafe.Sizeof(systemProcessorPerformanceInfo{}))
+	if count <= 0 {
+		return nil
+	}
+	if count > len(buf) {
+		count = len(buf)
+	}
+	return buf[:count]
+}
+
+func readProcessSnapshot() ([]rawProcessSample, map[uint32]procTimeSnap) {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil, map[uint32]procTimeSnap{}
+	}
+	defer windows.CloseHandle(snap)
+
+	var pe windows.ProcessEntry32
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	if err := windows.Process32First(snap, &pe); err != nil {
+		return nil, map[uint32]procTimeSnap{}
+	}
+
+	samples := make([]rawProcessSample, 0, 128)
+	timesMap := make(map[uint32]procTimeSnap, 128)
+	var pathBuf [windows.MAX_PATH]uint16
+
+	for {
+		pid := pe.ProcessID
+		name := strings.TrimSpace(windows.UTF16ToString(pe.ExeFile[:]))
+		if pid > 0 && name != "" {
+			var memMB float64
+			var totalCPU uint64
+			var exePath string
+
+			h, openErr := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+			if openErr == nil {
+				var createT, exitT, kernelT, userT windows.Filetime
+				if windows.GetProcessTimes(h, &createT, &exitT, &kernelT, &userT) == nil {
+					totalCPU = filetimeU64(kernelT) + filetimeU64(userT)
+				}
+				var pmc perfProcessMemoryCounters
+				pmc.Cb = uint32(unsafe.Sizeof(pmc))
+				ok, _, _ := procK32GetProcessMemoryInfo.Call(
+					uintptr(h),
+					uintptr(unsafe.Pointer(&pmc)),
+					uintptr(pmc.Cb),
+				)
+				if ok != 0 {
+					memMB = math.Round(float64(pmc.WorkingSetSize)/(1024*1024)*10) / 10
+				}
+				n := uint32(len(pathBuf))
+				if windows.QueryFullProcessImageName(h, 0, &pathBuf[0], &n) == nil && n > 0 {
+					exePath = windows.UTF16ToString(pathBuf[:n])
+				}
+				_ = windows.CloseHandle(h)
+			}
+
+			timesMap[pid] = procTimeSnap{
+				total100ns: totalCPU,
+				exePath:    exePath,
+			}
+			samples = append(samples, rawProcessSample{
+				PID:      int(pid),
+				Name:     name,
+				MemoryMB: memMB,
+				ExePath:  exePath,
+			})
+		}
+		if err := windows.Process32Next(snap, &pe); err != nil {
+			break
+		}
+	}
+	return samples, timesMap
+}
+
+// TrimUserWorkingSets 温和整理普通用户态非系统进程的工作集，将闲置内存回收到系统待机缓存（免 UAC 安全操作）。
+func TrimUserWorkingSets() MemoryTrimResult {
+	beforeAvail := readAvailMemoryMB()
+	trimmed := 0
+
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err == nil {
+		defer windows.CloseHandle(snap)
+		var pe windows.ProcessEntry32
+		pe.Size = uint32(unsafe.Sizeof(pe))
+		if windows.Process32First(snap, &pe) == nil {
+			for {
+				pid := pe.ProcessID
+				name := strings.TrimSpace(windows.UTF16ToString(pe.ExeFile[:]))
+				if !IsProtectedSystemProcess(int(pid), name) {
+					h, openErr := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|processSetQuota, false, pid)
+					if openErr == nil {
+						ok, _, _ := procK32EmptyWorkingSet.Call(uintptr(h))
+						if ok != 0 {
+							trimmed++
+						}
+						_ = windows.CloseHandle(h)
+					}
+				}
+				if windows.Process32Next(snap, &pe) != nil {
+					break
+				}
+			}
+		}
+	}
+
+	time.Sleep(120 * time.Millisecond)
+	afterAvail := readAvailMemoryMB()
+	var freed uint64
+	if afterAvail > beforeAvail {
+		freed = afterAvail - beforeAvail
+	}
+	return MemoryTrimResult{
+		TrimmedCount:  trimmed,
+		FreedMB:       freed,
+		BeforeAvailMB: beforeAvail,
+		AfterAvailMB:  afterAvail,
+	}
+}
+
+func readAvailMemoryMB() uint64 {
+	var ms winMEMORYSTATUSEX
+	ms.Length = uint32(unsafe.Sizeof(ms))
+	ok, _, _ := procGlobalMemoryStatus.Call(uintptr(unsafe.Pointer(&ms)))
+	if ok == 0 {
+		return 0
+	}
+	return ms.AvailPhys / (1024 * 1024)
+}
+
+func listFixedDisks() []DiskSpaceEntry {
+	var buf [256]uint16
+	n, _, _ := procGetLogicalDriveStringsW.Call(uintptr(len(buf)-1), uintptr(unsafe.Pointer(&buf[0])))
+	if n == 0 || int(n) >= len(buf) {
+		return []DiskSpaceEntry{}
+	}
+
+	var drives []string
+	start := 0
+	for i := 0; i < int(n); i++ {
+		if buf[i] == 0 {
+			if i > start {
+				drives = append(drives, windows.UTF16ToString(buf[start:i]))
+			}
+			start = i + 1
+		}
+	}
+
+	out := make([]DiskSpaceEntry, 0, len(drives))
+	for _, root := range drives {
+		rootPtr, err := windows.UTF16PtrFromString(root)
+		if err != nil {
+			continue
+		}
+		if windows.GetDriveType(rootPtr) != windows.DRIVE_FIXED {
+			continue
+		}
+		var freeAvail, totalBytes, totalFree uint64
+		if err := windows.GetDiskFreeSpaceEx(rootPtr, &freeAvail, &totalBytes, &totalFree); err != nil || totalBytes == 0 {
+			continue
+		}
+		var volBuf [128]uint16
+		var fsBuf [64]uint16
+		var serial, maxComp, flags uint32
+		_ = windows.GetVolumeInformation(rootPtr, &volBuf[0], uint32(len(volBuf)), &serial, &maxComp, &flags, &fsBuf[0], uint32(len(fsBuf)))
+		label := strings.TrimSpace(windows.UTF16ToString(volBuf[:]))
+
+		usedBytes := totalBytes - freeAvail
+		totalGB := math.Round(float64(totalBytes)/(1024*1024*1024)*10) / 10
+		freeGB := math.Round(float64(freeAvail)/(1024*1024*1024)*10) / 10
+		usedGB := math.Round(float64(usedBytes)/(1024*1024*1024)*10) / 10
+		usedPct := math.Round(float64(usedBytes)*1000.0/float64(totalBytes)) / 10
+
+		out = append(out, DiskSpaceEntry{
+			Drive:       strings.TrimRight(root, `\`),
+			Label:       label,
+			UsedGB:      usedGB,
+			FreeGB:      freeGB,
+			TotalGB:     totalGB,
+			UsedPercent: usedPct,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Drive < out[j].Drive
+	})
+	return out
+}
+
+// OpenDriveInExplorer 在 Windows 资源管理器中打开指定本地盘符目录。
+func OpenDriveInExplorer(drive string) error {
+	clean := strings.TrimSpace(drive)
+	if len(clean) < 2 || clean[1] != ':' {
+		return fmt.Errorf("无效盘符: %q", drive)
+	}
+	target := strings.ToUpper(clean[:2]) + `\`
+	filePtr, err := syscall.UTF16PtrFromString("explorer.exe")
+	if err != nil {
+		return err
+	}
+	paramPtr, err := syscall.UTF16PtrFromString(target)
+	if err != nil {
+		return err
+	}
+	sei := shellExecuteInfoW{
+		CbSize:       uint32(unsafe.Sizeof(shellExecuteInfoW{})),
+		LpFile:       filePtr,
+		LpParameters: paramPtr,
+		NShow:        1,
+	}
+	ok, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&sei)))
+	if ok == 0 {
+		return fmt.Errorf("打开磁盘 %s 失败: %w", target, callErr)
+	}
+	return nil
+}
+
+// LaunchTaskManager 一键唤起 Windows 系统任务管理器。
+func LaunchTaskManager() error {
+	filePtr, err := syscall.UTF16PtrFromString("taskmgr.exe")
+	if err != nil {
+		return err
+	}
+	sei := shellExecuteInfoW{
+		CbSize: uint32(unsafe.Sizeof(shellExecuteInfoW{})),
+		LpFile: filePtr,
+		NShow:  1,
+	}
+	ok, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&sei)))
+	if ok == 0 {
+		return fmt.Errorf("启动任务管理器失败: %w", callErr)
+	}
+	return nil
+}
+
+func filetimeU64(ft windows.Filetime) uint64 {
+	return uint64(ft.HighDateTime)<<32 | uint64(ft.LowDateTime)
+}
+
+func clampPct100(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
+}
+
+var _ [48]byte = [unsafe.Sizeof(systemProcessorPerformanceInfo{})]byte{}

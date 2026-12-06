@@ -14,18 +14,44 @@ import (
 const (
 	popoverLogicalW     = 338
 	popoverLogicalH     = 440
+	popoverNetLogicalW  = 356
+	popoverNetLogicalH  = 486
+	popoverPerfLogicalW = 356
+	popoverPerfLogicalH = 496
 	popoverIdleCloseDur = 90 * time.Second
 )
 
-// TaskbarPopoverManager 管理点击任务栏 AI 额度区时在正上方弹出的无边框 Fluent 快捷切号浮层。
-// 首次点击懒加载 WebView2，失焦自动隐藏，静置 90 秒自动销毁释放渲染进程内存。
+func popoverDimensionsForKind(kind string) (int, int) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "net":
+		return popoverNetLogicalW, popoverNetLogicalH
+	case "perf":
+		return popoverPerfLogicalW, popoverPerfLogicalH
+	default:
+		return popoverLogicalW, popoverLogicalH
+	}
+}
+
+func popoverTitleForKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "net":
+		return "Mote 网络雷达"
+	case "perf":
+		return "Mote 性能与进程"
+	default:
+		return "Mote AI 快捷切号"
+	}
+}
+
+// TaskbarPopoverManager 管理点击任务栏网速 / CPU&RAM / AI 额度区时在正上方弹出的无边框 Fluent 浮层。
+// 三类浮窗复用单个轻量 WebView2：首次点击懒加载、跨区 0ms 瞬切并平滑移位、失焦自动隐藏、静置 90 秒销毁释放内存。
 type TaskbarPopoverManager struct {
 	mu                  sync.Mutex
 	win                 *mygo.Window
 	headlessSim         bool
 	useEmbeddedFrontend bool
 	visible             bool
-	activePlatform      string
+	activeTarget        contract.TaskbarPopoverTarget
 	lastAnchor          contract.TaskbarAnchorRect
 	lastShownAt         time.Time
 	idleTimer           *time.Timer
@@ -42,53 +68,65 @@ func (m *TaskbarPopoverManager) SetUseEmbeddedFrontend(enabled bool) {
 	m.mu.Unlock()
 }
 
-func (m *TaskbarPopoverManager) TogglePopover(baseURL string, anchor contract.TaskbarAnchorRect, platform string) error {
-	cleanPlatform := strings.ToLower(strings.TrimSpace(platform))
+func isSamePopoverTarget(a, b contract.TaskbarPopoverTarget) bool {
+	if a.Kind != b.Kind {
+		return false
+	}
+	if a.Kind == "ai" {
+		return b.Platform == "" || a.Platform == b.Platform
+	}
+	return true
+}
+
+func (m *TaskbarPopoverManager) TogglePopover(baseURL string, anchor contract.TaskbarAnchorRect, target contract.TaskbarPopoverTarget) error {
+	norm := contract.NormalizeTaskbarPopoverTarget(target)
 	m.mu.Lock()
 	if m.headlessSim {
-		if m.visible && (cleanPlatform == "" || cleanPlatform == m.activePlatform) {
+		if m.visible && isSamePopoverTarget(m.activeTarget, norm) {
 			m.visible = false
 		} else {
 			m.visible = true
-			m.activePlatform = cleanPlatform
+			m.activeTarget = norm
 			m.lastAnchor = anchor
 		}
 		m.mu.Unlock()
 		return nil
 	}
 
-	// 若当前正在展示同一平台，则单击视为收起（Toggle）
+	// 若当前正在展示同一分区/同一 AI 平台，则单击视为收起（Toggle）
 	isWinVisible := m.win != nil && !m.win.IsDestroyed() && m.visible && m.win.IsVisible()
-	if isWinVisible && (cleanPlatform == "" || cleanPlatform == m.activePlatform) {
+	if isWinVisible && isSamePopoverTarget(m.activeTarget, norm) {
 		m.mu.Unlock()
 		m.HidePopover()
 		return nil
 	}
 
 	m.cancelIdleTimerLocked()
-	m.activePlatform = cleanPlatform
+	m.activeTarget = norm
 	m.lastAnchor = anchor
 	m.lastShownAt = time.Now()
+	w, h := popoverDimensionsForKind(norm.Kind)
 
 	if m.win != nil && !m.win.IsDestroyed() {
 		win := m.win
 		m.visible = true
 		m.mu.Unlock()
-		m.presentPopoverWindow(win, anchor)
+		m.presentPopoverWindow(win, anchor, w, h)
 		m.startBlurWatcher(win)
 		return nil
 	}
 
-	opts := buildTaskbarPopoverWindowOptions(baseURL, cleanPlatform, m.useEmbeddedFrontend)
+	opts := buildTaskbarPopoverWindowOptions(baseURL, norm, m.useEmbeddedFrontend)
 	win := mygo.NewWindow(opts)
 	win.SetAlwaysOnTop(true)
 	win.OnReadyToShow(func() {
 		m.mu.Lock()
 		a := m.lastAnchor
+		curW, curH := popoverDimensionsForKind(m.activeTarget.Kind)
 		m.visible = true
 		m.lastShownAt = time.Now()
 		m.mu.Unlock()
-		m.presentPopoverWindow(win, a)
+		m.presentPopoverWindow(win, a, curW, curH)
 		m.startBlurWatcher(win)
 	})
 	win.OnClosed(func() {
@@ -170,7 +208,7 @@ func (m *TaskbarPopoverManager) stopBlurWatcherLocked() {
 	}
 }
 
-func (m *TaskbarPopoverManager) presentPopoverWindow(win *mygo.Window, anchor contract.TaskbarAnchorRect) {
+func (m *TaskbarPopoverManager) presentPopoverWindow(win *mygo.Window, anchor contract.TaskbarAnchorRect, logicalW, logicalH int) {
 	if win == nil || win.IsDestroyed() {
 		return
 	}
@@ -182,7 +220,7 @@ func (m *TaskbarPopoverManager) presentPopoverWindow(win *mygo.Window, anchor co
 			return
 		}
 		hwnd := win.NativeHandle()
-		positionTaskbarPopoverNative(hwnd, anchor, popoverLogicalW, popoverLogicalH)
+		positionTaskbarPopoverNative(hwnd, anchor, logicalW, logicalH)
 		bringWindowToFront(hwnd, true)
 	})
 }
@@ -218,24 +256,26 @@ func (m *TaskbarPopoverManager) startBlurWatcher(win *mygo.Window) {
 	}()
 }
 
-func buildTaskbarPopoverWindowOptions(baseURL string, platform string, useEmbeddedFrontend bool) mygo.WindowOptions {
-	query := "view=taskbar-popover"
-	if platform != "" {
-		query += "&platform=" + url.QueryEscape(platform)
+func buildTaskbarPopoverWindowOptions(baseURL string, target contract.TaskbarPopoverTarget, useEmbeddedFrontend bool) mygo.WindowOptions {
+	norm := contract.NormalizeTaskbarPopoverTarget(target)
+	query := "view=" + url.QueryEscape(norm.ViewName())
+	if norm.Kind == "ai" && norm.Platform != "" {
+		query += "&platform=" + url.QueryEscape(norm.Platform)
 	}
 	loadURL := strings.TrimRight(baseURL, "/") + "/?" + query
 	if useEmbeddedFrontend {
 		loadURL = "/?" + query
 	}
+	w, h := popoverDimensionsForKind(norm.Kind)
 	return mygo.WindowOptions{
-		Title:           "Mote AI 快捷切号",
+		Title:           popoverTitleForKind(norm.Kind),
 		URL:             loadURL,
-		Width:           popoverLogicalW,
-		Height:          popoverLogicalH,
+		Width:           w,
+		Height:          h,
 		MinWidth:        310,
 		MinHeight:       320,
 		MaxWidth:        420,
-		MaxHeight:       540,
+		MaxHeight:       560,
 		Frameless:       true,
 		Hidden:          true,
 		AlwaysOnTop:     true,

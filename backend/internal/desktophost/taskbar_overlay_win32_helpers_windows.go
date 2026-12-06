@@ -21,7 +21,7 @@ func buildOverlayRenderKey(
 	cfg contract.TaskbarMonitorConfig,
 	sample contract.SystemMetricsSample,
 	light, hovered bool,
-	hoverAISlot int,
+	hoverZone OverlayHitZone,
 ) overlayRenderKey {
 	upVal, upUnit := FormatCompactSpeedParts(sample.UploadBps, cfg.Unit)
 	downVal, downUnit := FormatCompactSpeedParts(sample.DownloadBps, cfg.Unit)
@@ -43,7 +43,8 @@ func buildOverlayRenderKey(
 		aiMode:      cfg.AiQuotaMode,
 		light:       light,
 		hovered:     hovered,
-		hoverAISlot: hoverAISlot,
+		hoverKind:   hoverZone.Kind,
+		hoverAISlot: hoverZone.AISlot,
 		clickThru:   cfg.ClickThrough,
 		upVal:       upVal,
 		upUnit:      upUnit,
@@ -344,9 +345,9 @@ func (m *TaskbarOverlayManager) ensureMouseLeaveTracked(hwnd uintptr) {
 
 func (m *TaskbarOverlayManager) handleMouseLeave(_ uintptr) {
 	m.trackingLeave = false
-	if m.hovered || m.hoverAISlot != -1 {
+	if m.hovered || m.hoverZone.Kind != "" {
 		m.hovered = false
-		m.hoverAISlot = -1
+		m.hoverZone = OverlayHitZone{AISlot: -1}
 		if !m.dragging {
 			m.syncWindowOnUIThread(false)
 		}
@@ -369,10 +370,10 @@ func (m *TaskbarOverlayManager) handleMouseMove(hwnd uintptr) {
 	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
 
 	localX := int(pt.X) - m.lastRect.Left
-	slotIdx := m.lastLayout.HitTestAISlot(localX)
-	if !m.hovered || m.hoverAISlot != slotIdx {
+	zone := m.lastLayout.HitTestZone(localX)
+	if !m.hovered || m.hoverZone.Kind != zone.Kind || m.hoverZone.AISlot != zone.AISlot {
 		m.hovered = true
-		m.hoverAISlot = slotIdx
+		m.hoverZone = zone
 		if !m.dragging {
 			m.syncWindowOnUIThread(false)
 		}
@@ -420,21 +421,24 @@ func (m *TaskbarOverlayManager) handleMouseUp(hwnd uintptr) {
 	_, _, _ = procReleaseCapture.Call()
 	m.dragging = false
 	if !m.dragMoved {
-		// 纯单击：命中 AI 额度区时弹出贴靠任务栏上方的 Fluent 快捷切号浮层
+		// 纯单击：三区各自命中（网速 / CPU&RAM / AI 额度槽）均在对应分区正上方弹出专属浮窗
 		var pt winPOINT
 		_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
 		localX := int(pt.X) - m.lastRect.Left
-		slotIdx := m.lastLayout.HitTestAISlot(localX)
-		if slotIdx >= 0 && slotIdx < len(m.lastLayout.AISlots) {
-			slot := m.lastLayout.AISlots[slotIdx]
+		zone := m.lastLayout.HitTestZone(localX)
+		if zone.Kind != "" {
 			anchor := contract.TaskbarAnchorRect{
-				Left:   m.lastRect.Left + slot.Left,
+				Left:   m.lastRect.Left + zone.Left,
 				Top:    m.lastRect.Top,
-				Right:  m.lastRect.Left + slot.Right,
+				Right:  m.lastRect.Left + zone.Right,
 				Bottom: m.lastRect.Bottom,
 				DPI:    m.lastDPI,
 			}
-			m.triggerOpenPopover(anchor, slot.Quota.Platform)
+			target := contract.TaskbarPopoverTarget{Kind: zone.Kind}
+			if zone.Kind == "ai" && zone.AISlot >= 0 && zone.AISlot < len(m.lastLayout.AISlots) {
+				target.Platform = m.lastLayout.AISlots[zone.AISlot].Quota.Platform
+			}
+			m.triggerOpenPopover(anchor, target)
 		}
 		return
 	}
@@ -474,7 +478,7 @@ func (m *TaskbarOverlayManager) handleDoubleClick(_ uintptr) {
 	var pt winPOINT
 	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
 	localX := int(pt.X) - m.lastRect.Left
-	if m.lastLayout.HitTestAISlot(localX) >= 0 {
+	if m.lastLayout.HitTestZone(localX).Kind != "" {
 		return
 	}
 	m.triggerOpenSettings()
@@ -522,11 +526,11 @@ func (m *TaskbarOverlayManager) triggerOpenSettings() {
 	}
 }
 
-func (m *TaskbarOverlayManager) triggerOpenPopover(anchor contract.TaskbarAnchorRect, platform string) {
+func (m *TaskbarOverlayManager) triggerOpenPopover(anchor contract.TaskbarAnchorRect, target contract.TaskbarPopoverTarget) {
 	m.mu.Lock()
 	cb := m.onOpenPopover
 	m.mu.Unlock()
 	if cb != nil {
-		go cb(anchor, platform)
+		go cb(anchor, target)
 	}
 }

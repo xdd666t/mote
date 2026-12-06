@@ -268,7 +268,7 @@ func RenderTaskbarOverlayRGBA(
 }
 
 // RenderTaskbarOverlayComposite 按动态多模块布局、悬停分区与实时 AI 额度渲染预乘 Alpha 位图。
-// hoverAISlot >= 0 表示鼠标正停留在第 hoverAISlot 个 AI 额度槽上（独立高亮 + 切号指示符）。
+// 兼容旧调用签名：hoverAISlot >= 0 时自动构造对应 AI 分区高亮。
 func RenderTaskbarOverlayComposite(
 	plan OverlayLayoutPlan,
 	dpi int,
@@ -277,6 +277,24 @@ func RenderTaskbarOverlayComposite(
 	systemLightTheme bool,
 	hovered bool,
 	hoverAISlot int,
+) *image.RGBA {
+	zone := OverlayHitZone{AISlot: -1}
+	if hovered && hoverAISlot >= 0 && hoverAISlot < len(plan.AISlots) {
+		slot := plan.AISlots[hoverAISlot]
+		zone = OverlayHitZone{Kind: "ai", AISlot: hoverAISlot, Left: slot.Left, Right: slot.Right}
+	}
+	return RenderTaskbarOverlayWithZone(plan, dpi, cfg, sample, systemLightTheme, hovered, zone)
+}
+
+// RenderTaskbarOverlayWithZone 按三区独立悬停态（网速 / CPU&RAM / AI 槽）渲染任务栏预乘 Alpha 位图。
+func RenderTaskbarOverlayWithZone(
+	plan OverlayLayoutPlan,
+	dpi int,
+	cfg contract.TaskbarMonitorConfig,
+	sample contract.SystemMetricsSample,
+	systemLightTheme bool,
+	hovered bool,
+	hoverZone OverlayHitZone,
 ) *image.RGBA {
 	w, h := plan.Width, plan.Height
 	if w < 16 {
@@ -300,6 +318,7 @@ func RenderTaskbarOverlayComposite(
 	}
 	pal := resolveOverlayPalette(isLight)
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	hasZoneHover := hovered && hoverZone.Kind != "" && hoverZone.Right > hoverZone.Left
 
 	// 1. 整体背景材质
 	surface := cfg.EffectiveSurface()
@@ -313,11 +332,11 @@ func RenderTaskbarOverlayComposite(
 	} else if surface == "glass" {
 		radius := clampRadius(px(6.0), h)
 		surf := pal.glassPlate
-		if hovered && hoverAISlot < 0 {
+		if hovered && !hasZoneHover {
 			surf = pal.hoverPlate
 		}
 		drawFluentPlate(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, surf)
-	} else if hovered && hoverAISlot < 0 {
+	} else if hovered && !hasZoneHover {
 		radius := clampRadius(px(5.0), h)
 		drawFluentPlate(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, pal.hoverPlate)
 	} else if !cfg.ClickThrough {
@@ -326,14 +345,15 @@ func RenderTaskbarOverlayComposite(
 		drawRoundedRectFill(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, color.NRGBA{0, 0, 0, 1})
 	}
 
-	// 若鼠标停留在某个 AI 额度槽上，绘制独立分区 Fluent 柔和底板，传达“单击可切号”
-	if hovered && hoverAISlot >= 0 && hoverAISlot < len(plan.AISlots) {
-		slot := plan.AISlots[hoverAISlot]
-		padX := px(3.0)
+	// 若鼠标停留在网速 / CPU&RAM / AI 任意独立分区上，仅在该分区绘制 Fluent 柔和底板，传达“单击可展开专属浮窗”
+	if hasZoneHover {
+		padX := px(3.5)
 		padY := px(2.0)
-		sx := math.Max(1.0, float64(slot.Left)-padX)
-		sr := math.Min(float64(w)-1.0, float64(slot.Right)+padX)
-		drawFluentPlate(img, sx, padY, sr-sx, float64(h)-padY*2, clampRadius(px(5.0), h), pal.slotHover)
+		sx := math.Max(1.0, float64(hoverZone.Left)-padX)
+		sr := math.Min(float64(w)-1.0, float64(hoverZone.Right)+padX)
+		if sr > sx+4 {
+			drawFluentPlate(img, sx, padY, sr-sx, float64(h)-padY*2, clampRadius(px(5.0), h), pal.slotHover)
+		}
 	}
 
 	speedValFace := sharedOverlayFonts.face(true, 8.4, dpi)
