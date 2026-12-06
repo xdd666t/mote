@@ -32,6 +32,10 @@ import { PopoverPureHeader, SysToolsPopoverSkeleton } from "./PopoverChrome";
 
 const MAX_HISTORY_POINTS = 60;
 
+// Stale-While-Revalidate 模块级快照缓存：在三浮窗间高频切换时首帧直出真实数据，零骨架屏闪烁
+let cachedNetSnap: NetworkRadarSnapshot | null = null;
+let cachedNetCfg: TaskbarMonitorConfig | null = null;
+
 function latencyToneColor(ok: boolean, ms: number): string {
   if (!ok || ms < 0) return "#DC2626";
   if (ms >= 180) return "#DC2626";
@@ -41,9 +45,9 @@ function latencyToneColor(ok: boolean, ms: number): string {
 
 export const TaskbarNetPopover: React.FC = () => {
   const env = useAppEnvironment();
-  const [snap, setSnap] = useState<NetworkRadarSnapshot | null>(null);
-  const [taskbarCfg, setTaskbarCfg] = useState<TaskbarMonitorConfig | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [snap, setSnap] = useState<NetworkRadarSnapshot | null>(() => cachedNetSnap);
+  const [taskbarCfg, setTaskbarCfg] = useState<TaskbarMonitorConfig | null>(() => cachedNetCfg);
+  const [loading, setLoading] = useState(() => cachedNetSnap === null);
   const [refreshing, setRefreshing] = useState(false);
   const [activeTab, setActiveTab] = useState<NetTabId>("conns");
   const [portQuery, setPortQuery] = useState("");
@@ -74,10 +78,12 @@ export const TaskbarNetPopover: React.FC = () => {
         ]);
         const nextRadar = radarRaw as unknown as NetworkRadarSnapshot;
         if (nextRadar && typeof nextRadar === "object") {
+          cachedNetSnap = nextRadar;
           setSnap(nextRadar);
         }
         const stObj = statusRaw as { state?: { config?: TaskbarMonitorConfig } } | null;
         if (stObj?.state?.config) {
+          cachedNetCfg = stObj.state.config;
           setTaskbarCfg(stObj.state.config);
         }
       } catch (err) {
@@ -93,7 +99,7 @@ export const TaskbarNetPopover: React.FC = () => {
   );
 
   useEffect(() => {
-    void loadSnapshot(false);
+    void loadSnapshot(cachedNetSnap !== null);
     const pollTimer = setInterval(() => void loadSnapshot(true), 4000);
     const unsubMetrics = env.backend.subscribe("systools.metrics", (raw) => {
       const sample = raw as unknown as SystemMetricsSample;
@@ -103,7 +109,7 @@ export const TaskbarNetPopover: React.FC = () => {
         const nextHist = [...prev.history, sample].slice(-MAX_HISTORY_POINTS);
         const peakUp = Math.max(prev.peakUpBps, sample.uploadBps);
         const peakDown = Math.max(prev.peakDownBps, sample.downloadBps);
-        return {
+        const updated: NetworkRadarSnapshot = {
           ...prev,
           latest: sample,
           history: nextHist,
@@ -112,6 +118,8 @@ export const TaskbarNetPopover: React.FC = () => {
           peakUpBps: peakUp,
           peakDownBps: peakDown,
         };
+        cachedNetSnap = updated;
+        return updated;
       });
     });
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -279,9 +287,11 @@ export const TaskbarNetPopover: React.FC = () => {
         badge={proxyBadge}
         refreshing={refreshing}
         onRefresh={() => void loadSnapshot(false)}
-        onOpenMainWindow={() =>
-          void env.backend.call("systools.openMainTool", { tool: "taskbar-monitor" }).catch(() => {})
-        }
+        onOpenMainWindow={() => {
+          const targetTool =
+            activeTab === "ports" ? "ports" : activeTab === "hosts" ? "hosts" : "taskbar-monitor";
+          void env.backend.call("systools.openMainTool", { tool: targetTool }).catch(() => {});
+        }}
         onClose={() => window.close()}
       />
 

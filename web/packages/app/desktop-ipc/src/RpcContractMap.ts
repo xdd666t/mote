@@ -55,6 +55,7 @@ export interface CoreBackendEventTopicMap {
   "host.windowState": Record<string, unknown>;
   "host.appForeground": { reason?: string };
   "host.popoverRoute": { view: string; kind: string; platform?: string };
+  "host.navigateRoute": { route: string; subTab?: string };
   "settings.updated": Record<string, unknown>;
   "webdav.updated": Record<string, unknown>;
   "updater.status": Record<string, unknown>;

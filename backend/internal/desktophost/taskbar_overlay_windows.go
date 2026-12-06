@@ -457,9 +457,8 @@ func (m *TaskbarOverlayManager) syncWindowOnUIThread(refreshGeometry bool) {
 	m.lastRect = rect
 	m.lastDPI = dpi
 
-	hoverVisual := (m.hovered || m.dragging) && !cfg.ClickThrough
 	hoverZone := OverlayHitZone{AISlot: -1}
-	if hoverVisual && !m.dragging && m.hoverZone.Kind != "" {
+	if m.hovered && !m.dragging && !cfg.ClickThrough && m.hoverZone.Kind != "" {
 		switch m.hoverZone.Kind {
 		case "net":
 			if plan.ShowNet {
@@ -476,6 +475,7 @@ func (m *TaskbarOverlayManager) syncWindowOnUIThread(refreshGeometry bool) {
 			}
 		}
 	}
+	hoverVisual := hoverZone.Kind != ""
 	renderKey := buildOverlayRenderKey(plan, dpi, cfg, sample, light, hoverVisual, hoverZone)
 
 	needRepaint := !m.hasPresented || renderKey != m.lastRenderKey

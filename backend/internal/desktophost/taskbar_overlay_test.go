@@ -126,6 +126,15 @@ func TestRenderTaskbarOverlayCompositeWithAIQuota(t *testing.T) {
 			}
 		}
 	}
+
+	// 回归校验：鼠标停在边角/间隙（hovered=true 但未命中具体分区）时，绝不绘制整条高亮底板
+	cfg := contract.DefaultTaskbarMonitorConfig()
+	plan := ComputeOverlayLayoutPlan(cfg, quota, 0, 144, 66)
+	edgeImg := RenderTaskbarOverlayWithZone(plan, 144, cfg, sample, true, true, OverlayHitZone{AISlot: -1})
+	off := edgeImg.PixOffset(plan.Width/2, 3)
+	if a := edgeImg.Pix[off+3]; a != 1 {
+		t.Fatalf("expected edge hover to keep seamless alpha=1 without full-bar highlight, got %d", a)
+	}
 }
 
 func TestTaskbarPopoverMultiModeToggleAndSwitch(t *testing.T) {
@@ -163,11 +172,15 @@ func TestTaskbarPopoverMultiModeToggleAndSwitch(t *testing.T) {
 	}
 
 	opts := buildTaskbarPopoverWindowOptions("http://127.0.0.1:18180", contract.TaskbarPopoverTarget{Kind: "net"}, true)
-	if opts.URL != "/?view=taskbar-net-popover" || opts.Width != popoverNetLogicalW || opts.Height != popoverNetLogicalH {
+	if opts.URL != "/?view=taskbar-net-popover" || opts.Width != popoverUnifiedW || opts.Height != popoverUnifiedH {
 		t.Fatalf("unexpected net popover window opts: %+v", opts)
 	}
 	optsPerf := buildTaskbarPopoverWindowOptions("http://127.0.0.1:18180", contract.TaskbarPopoverTarget{Kind: "perf"}, true)
-	if optsPerf.URL != "/?view=taskbar-perf-popover" || optsPerf.Width != popoverPerfLogicalW || optsPerf.Height != popoverPerfLogicalH {
+	if optsPerf.URL != "/?view=taskbar-perf-popover" || optsPerf.Width != popoverUnifiedW || optsPerf.Height != popoverUnifiedH {
 		t.Fatalf("unexpected perf popover window opts: %+v", optsPerf)
+	}
+	optsAI := buildTaskbarPopoverWindowOptions("http://127.0.0.1:18180", contract.TaskbarPopoverTarget{Kind: "ai", Platform: "antigravity"}, true)
+	if optsAI.Width != popoverUnifiedW || optsAI.Height != popoverUnifiedH {
+		t.Fatalf("expected all 3 taskbar popovers to share identical size %dx%d, got %+v", popoverUnifiedW, popoverUnifiedH, optsAI)
 	}
 }
