@@ -26,6 +26,7 @@ export interface RouteMeta {
   readonly sourceBadge?: string;
   readonly keywords: readonly string[];
   readonly pinEligible: boolean;
+  readonly pinPlacement?: "main" | "bottom";
   readonly fixedSelectable: boolean;
   readonly visibleInToolbox: boolean;
 }

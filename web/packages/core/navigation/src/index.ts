@@ -65,15 +65,20 @@ export function getRouteMetaById(id: string | null | undefined): RouteMeta | und
 }
 
 export function normalizePinnedRouteIds(rawIds: readonly string[]): MainRouteId[] {
-  const out: MainRouteId[] = [];
+  const main: MainRouteId[] = [];
+  const bottom: MainRouteId[] = [];
   for (const raw of rawIds) {
     const id = raw.trim();
     const meta = getRouteMetaById(id);
-    if (meta && meta.pinEligible && !out.includes(meta.id)) {
-      out.push(meta.id);
+    if (!meta || !meta.pinEligible) continue;
+    if (main.includes(meta.id) || bottom.includes(meta.id)) continue;
+    if (meta.pinPlacement === "bottom") {
+      bottom.push(meta.id);
+    } else {
+      main.push(meta.id);
     }
   }
-  return out;
+  return [...main, ...bottom];
 }
 
 export function parsePinnedRouteIds(raw: string | null | undefined): MainRouteId[] {

@@ -1,5 +1,5 @@
-import React from "react";
 import type { AIPlatformId } from "./types";
+export { PlatformLogoIcon } from "./platformIcons";
 
 export interface PlatformVisualMeta {
   readonly id: AIPlatformId;
@@ -78,73 +78,6 @@ export const PlatformList: readonly AIPlatformId[] = [
   "kiro",
   "cursor",
 ];
-
-/**
- * 锐利单线几何 SVG 平台图标（严格无 Emoji）。
- */
-export const PlatformLogoIcon: React.FC<{ readonly platform: AIPlatformId; readonly size?: number }> = ({
-  platform,
-  size = 16,
-}) => {
-  if (platform === "codex") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M12 2.8 19.6 7.2v9.6L12 21.2 4.4 16.8V7.2L12 2.8Z" />
-        <path d="m8.8 10.2 3.2 1.8 3.2-1.8" />
-        <path d="M12 12v4.2" />
-      </svg>
-    );
-  }
-  if (platform === "antigravity") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M12 3.5 19.5 19.5 12 15.8 4.5 19.5 12 3.5Z" />
-        <path d="M12 9.2v6.6" />
-      </svg>
-    );
-  }
-  if (platform === "trae") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
-        <path d="M7.5 9h9" />
-        <path d="M12 9v7" />
-      </svg>
-    );
-  }
-  if (platform === "qoder") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <circle cx="11.5" cy="11.5" r="6.8" />
-        <path d="m15.2 15.2 4.3 4.3" />
-        <circle cx="11.5" cy="11.5" r="2.2" />
-      </svg>
-    );
-  }
-  if (platform === "kiro") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M5.5 18.5V10.5a6.5 6.5 0 0 1 13 0v8l-2.6-2-2.6 2-1.3-1.2-1.3 1.2-2.6-2-2.6 2Z" />
-        <circle cx="9.8" cy="10.8" r="0.8" fill="currentColor" />
-        <circle cx="14.2" cy="10.8" r="0.8" fill="currentColor" />
-      </svg>
-    );
-  }
-  if (platform === "cursor") {
-    return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M5 4.2 19.2 11l-6.4 2.1L10.7 19.5 5 4.2Z" />
-        <path d="m12.8 13.1 4.5 4.5" />
-      </svg>
-    );
-  }
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3.5" y="4.5" width="17" height="15" rx="3.5" />
-      <path d="M7.5 10.2 9.7 14.5 12 10.8 14.3 14.5 16.5 10.2" />
-    </svg>
-  );
-};
 
 export function quotaTone(pct: number): "danger" | "warning" | "success" {
   if (pct <= 20) return "danger";

@@ -5,6 +5,7 @@ export {
   isSidebarHidden,
   isSidebarRail,
   selectSideNavItems,
+  selectSideNavSections,
   selectVisiblePinnedRouteIds,
   ShellStoreContext,
   type ShellStore,
@@ -26,11 +27,13 @@ export {
   getToolboxRouteMetas,
   FixedToolboxNavItem,
   buildSideNavItems,
+  buildSideNavSections,
   normalizeShellSidebarMode,
   nextShellSidebarMode,
   reorderVisiblePinnedRoutes,
   type MoteSideNavItem,
   type ShellSidebarMode,
   type SideNavItemStatusType,
+  type SideNavSections,
 } from "./ShellContracts";
 export { filterToolboxRoutes, ToolboxPage } from "./ToolboxPage";
