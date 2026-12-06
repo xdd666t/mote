@@ -31,8 +31,7 @@ export const CommandPaletteDialog: React.FC<{
   readonly onClose: () => void;
   readonly onNavigate: (route: MainRouteId) => void;
   readonly onRunCommandEntry?: (route: MainRouteId, subTab?: string) => void;
-  readonly onOpenJobs: () => void;
-}> = ({ open, onClose, onNavigate, onRunCommandEntry, onOpenJobs }) => {
+}> = ({ open, onClose, onNavigate, onRunCommandEntry }) => {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -75,22 +74,8 @@ export const CommandPaletteDialog: React.FC<{
       },
     }));
 
-    return [
-      ...routeItems,
-      ...featureCommandItems,
-      {
-        id: "action:open-jobs",
-        label: "打开后台任务队列",
-        description: "查看引擎拉取与本地批处理任务实时进度",
-        category: "快捷动作",
-        searchable: buildSearchableText("打开后台任务队列", "jobs tasks progress", ["job", "task", "rw"]),
-        run: () => {
-          onOpenJobs();
-          onClose();
-        },
-      },
-    ];
-  }, [open, onNavigate, onRunCommandEntry, onClose, onOpenJobs, registryRev]);
+    return [...routeItems, ...featureCommandItems];
+  }, [open, onNavigate, onRunCommandEntry, onClose, registryRev]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

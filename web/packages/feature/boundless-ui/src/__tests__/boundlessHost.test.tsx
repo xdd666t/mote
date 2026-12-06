@@ -6,7 +6,6 @@ import { clearSmartSniffRules, sniffSmartText } from "@mote/core-foundation";
 import {
   analyzeDroppedFiles,
   clearFeatureManifests,
-  getFileTrayTargets,
   getRegisteredCommandEntries,
   getRegisteredRoutes,
   NavigationProvider,
@@ -132,20 +131,6 @@ describe("Boundless Host Fusion Bridge", () => {
     const dropped = analyzeDroppedFiles(["photo.png"]);
     expect(dropped.suggestions.some((s) => s.targetRoute === "vision")).toBe(true);
 
-    const tray = getFileTrayTargets([
-      {
-        token: "t1",
-        path: "D:/a.docx",
-        name: "a.docx",
-        ext: "docx",
-        sizeBytes: 100,
-        mimeType: "application/octet-stream",
-        streamUrl: "",
-        addedAt: 1,
-      },
-    ]);
-    expect(tray.some((t) => t.route === "doc" && t.subTab === "word-studio")).toBe(true);
-
     const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJib3VuZGxlc3MifQ.sig";
     expect(sniffSmartText(jwt)[0]?.targetRoute).toBe("sysgeek");
 
@@ -185,13 +170,7 @@ describe("Boundless Host Fusion Bridge", () => {
       navigate: vi.fn(),
       highlightEngineId: null,
       clearHighlightEngine: vi.fn(),
-      openJobDrawer: vi.fn(),
       openCommandPalette: vi.fn(),
-      openFileTray: vi.fn(),
-      fileTray: [],
-      addToFileTray: vi.fn(),
-      removeFromFileTray: vi.fn(),
-      clearFileTray: vi.fn(),
       pendingRelay: null,
       relayToWorkshop: vi.fn(),
       consumeRelay: vi.fn(() => null),

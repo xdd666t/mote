@@ -2,7 +2,6 @@ import React from "react";
 import {
   classifyFileExt,
   type LocalFileKind,
-  type LocalFileRef,
   type SmartSniffRule,
 } from "@mote/core-foundation";
 import type {
@@ -10,7 +9,6 @@ import type {
   FeatureCommandEntry,
   FeatureManifest,
   FileKindCounts,
-  FileTrayTargetSuggestion,
 } from "@mote/core-navigation";
 
 export const BOUNDLESS_PROTOCOL_VERSION = "1.0" as const;
@@ -53,12 +51,6 @@ export interface BoundlessDropRule {
   readonly requiresNative?: boolean;
 }
 
-export interface BoundlessFileTrayRule {
-  readonly matchKinds: readonly string[];
-  readonly subTab?: string;
-  readonly label: string;
-}
-
 export interface BoundlessWorkshopManifest {
   readonly id: string;
   readonly label: string;
@@ -75,7 +67,6 @@ export interface BoundlessWorkshopManifest {
   readonly entryPath: string;
   readonly commandEntries?: readonly BoundlessCommandEntry[];
   readonly dropRules?: readonly BoundlessDropRule[];
-  readonly fileTrayRules?: readonly BoundlessFileTrayRule[];
   readonly smartSniffPresets?: readonly string[];
 }
 
@@ -628,25 +619,6 @@ export function buildBoundlessFeatureManifest(
           subTab: rule.subTab === "auto-doc" ? resolveDocAutoSubTab(fileNames) : rule.subTab,
           engineId: rule.engineId,
           badge: rule.badge,
-        });
-      }
-      return out;
-    },
-    matchFileTrayTargets: (
-      files: readonly LocalFileRef[],
-      kinds: ReadonlySet<LocalFileKind>,
-    ): FileTrayTargetSuggestion[] => {
-      if (ws.requiresNativeBackend && !opts.nativeBackend) return [];
-      if (!ws.fileTrayRules?.length) return [];
-      const names = files.map((f) => f.name);
-      const out: FileTrayTargetSuggestion[] = [];
-      for (const rule of ws.fileTrayRules) {
-        const matched = rule.matchKinds.some((mk) => mk === "any" || kinds.has(mk as LocalFileKind));
-        if (!matched) continue;
-        out.push({
-          route: ws.id,
-          subTab: rule.subTab === "auto-doc" ? resolveDocAutoSubTab(names) : rule.subTab,
-          label: rule.label,
         });
       }
       return out;

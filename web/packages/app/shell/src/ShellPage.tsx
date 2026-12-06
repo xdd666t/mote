@@ -1,7 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
-  Inbox,
   Moon,
   PanelLeftClose,
   PanelLeftDashed,
@@ -23,9 +21,7 @@ import {
 import { normalizeSettingsSnapshot } from "@mote/domain";
 import { useMoteTheme, WindowControls } from "@mote/core-design-system";
 import { CommandPaletteDialog } from "./CommandPaletteDialog";
-import { FileTrayDrawer } from "./FileTrayDrawer";
 import { GlobalDropOverlay } from "./GlobalDropOverlay";
-import { JobQueueDrawer } from "./JobQueueDrawer";
 import { buildSideNavSections, ShellSidebarModes, ShellTestTags } from "./ShellContracts";
 import { ShellFooter } from "./ShellFooter";
 import { ShellLayoutSpec } from "./ShellSpecs";
@@ -55,82 +51,6 @@ const ShellToolboxHost: React.FC = () => {
   );
 };
 
-const ShellFileTrayTrigger: React.FC = () => {
-  const store = ShellStoreContext.useStoreApi();
-  const { fileTrayOpen, fileTrayCount } = ShellStoreContext.useShallowSelector((s) => ({
-    fileTrayOpen: s.fileTrayOpen,
-    fileTrayCount: s.fileTray.length,
-  }));
-
-  return (
-    <button
-      type="button"
-      data-testid="topbar-filetray-trigger"
-      title="文件暂存箱"
-      aria-label="文件暂存箱"
-      aria-pressed={fileTrayOpen}
-      onClick={() => store.getState().setFileTrayOpen(true)}
-      className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-      style={{
-        backgroundColor: fileTrayOpen ? "var(--mote-accent-soft)" : "transparent",
-        color: fileTrayOpen ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-      }}
-    >
-      <Inbox size={14} strokeWidth={1.75} />
-      {fileTrayCount > 0 && (
-        <span
-          className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[10px] font-semibold tabular-nums"
-          style={{
-            backgroundColor: "var(--mote-accent-soft)",
-            color: "var(--mote-accent)",
-          }}
-        >
-          {fileTrayCount}
-        </span>
-      )}
-    </button>
-  );
-};
-
-const ShellJobsTrigger: React.FC = () => {
-  const store = ShellStoreContext.useStoreApi();
-  const { jobDrawerOpen, activeJobCount } = ShellStoreContext.useShallowSelector((s) => ({
-    jobDrawerOpen: s.jobDrawerOpen,
-    activeJobCount: s.activeJobCount,
-  }));
-
-  return (
-    <button
-      type="button"
-      data-testid="topbar-jobs-trigger"
-      title="后台任务队列"
-      aria-label="后台任务队列"
-      aria-pressed={jobDrawerOpen}
-      onClick={() => store.getState().setJobDrawerOpen(true)}
-      className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-      style={{
-        backgroundColor:
-          activeJobCount > 0 || jobDrawerOpen ? "var(--mote-accent-soft)" : "transparent",
-        color:
-          activeJobCount > 0 || jobDrawerOpen
-            ? "var(--mote-accent)"
-            : "var(--mote-text-secondary)",
-      }}
-    >
-      <Activity
-        size={14}
-        strokeWidth={1.75}
-        className={activeJobCount > 0 ? "animate-pulse" : ""}
-      />
-      {activeJobCount > 0 && (
-        <span className="font-mono text-[10px] font-semibold tabular-nums">
-          {activeJobCount}
-        </span>
-      )}
-    </button>
-  );
-};
-
 const ShellCommandPaletteHost: React.FC = () => {
   const store = ShellStoreContext.useStoreApi();
   const open = ShellStoreContext.useSelector((s) => s.commandPaletteOpen);
@@ -146,54 +66,6 @@ const ShellCommandPaletteHost: React.FC = () => {
           subTab,
           files: [],
           sourceLabel: "命令面板",
-        })
-      }
-      onOpenJobs={() => store.getState().setJobDrawerOpen(true)}
-    />
-  );
-};
-
-const ShellJobQueueDrawerHost: React.FC = () => {
-  const store = ShellStoreContext.useStoreApi();
-  const { open, jobs } = ShellStoreContext.useShallowSelector((s) => ({
-    open: s.jobDrawerOpen,
-    jobs: s.jobs,
-  }));
-
-  return (
-    <JobQueueDrawer
-      open={open}
-      jobs={jobs}
-      onClose={() => store.getState().setJobDrawerOpen(false)}
-      onCancel={(id) => void store.getState().cancelJob(id)}
-      onClearCompleted={() => void store.getState().clearCompletedJobs()}
-      onOpenPath={(p) => store.getState().openPath(p)}
-    />
-  );
-};
-
-const ShellFileTrayDrawerHost: React.FC = () => {
-  const store = ShellStoreContext.useStoreApi();
-  const { open, files } = ShellStoreContext.useShallowSelector((s) => ({
-    open: s.fileTrayOpen,
-    files: s.fileTray,
-  }));
-
-  return (
-    <FileTrayDrawer
-      open={open}
-      files={files}
-      onClose={() => store.getState().setFileTrayOpen(false)}
-      onPickFiles={() => void store.getState().pickNativeFiles(false)}
-      onRemove={(token) => store.getState().removeFromFileTray(token)}
-      onClear={() => store.getState().clearFileTray()}
-      onOpenPath={(p) => store.getState().openPath(p)}
-      onRelay={(targetRoute, relayedFiles, subTab) =>
-        store.getState().relayToWorkshop({
-          targetRoute,
-          subTab,
-          files: relayedFiles,
-          sourceLabel: "文件暂存箱",
         })
       }
     />
@@ -243,7 +115,6 @@ const ShellPageContent: React.FC<{
     pinnedRouteIds,
     quickRemoveRouteId,
     highlightEngineId,
-    fileTray,
     pendingRelay,
     appVersion,
   } = ShellStoreContext.useShallowSelector((s) => ({
@@ -254,7 +125,6 @@ const ShellPageContent: React.FC<{
     pinnedRouteIds: s.pinnedRouteIds,
     quickRemoveRouteId: s.quickRemoveRouteId,
     highlightEngineId: s.highlightEngineId,
-    fileTray: s.fileTray,
     pendingRelay: s.pendingRelay,
     appVersion: s.appVersion,
   }));
@@ -310,20 +180,13 @@ const ShellPageContent: React.FC<{
         store.getState().navigate(route, opts),
       highlightEngineId,
       clearHighlightEngine: () => store.getState().clearHighlightEngine(),
-      openJobDrawer: () => store.getState().setJobDrawerOpen(true),
       openCommandPalette: () => store.getState().setCommandPaletteOpen(true),
-      openFileTray: () => store.getState().setFileTrayOpen(true),
-      fileTray: [...fileTray],
-      addToFileTray: (files: readonly LocalFileRef[], sourceLabel?: string) =>
-        store.getState().addToFileTray(files, sourceLabel),
-      removeFromFileTray: (token: string) => store.getState().removeFromFileTray(token),
-      clearFileTray: () => store.getState().clearFileTray(),
       pendingRelay,
       relayToWorkshop: (payload: Omit<FileRelayPayload, "id">) =>
         store.getState().relayToWorkshop(payload),
       consumeRelay: (route: MainRouteId) => store.getState().consumeRelay(route),
     }),
-    [activeRoute, highlightEngineId, fileTray, pendingRelay, store],
+    [activeRoute, highlightEngineId, pendingRelay, store],
   );
 
   const toggleQuickTheme = () => {
@@ -558,9 +421,6 @@ const ShellPageContent: React.FC<{
                 <span className="hidden md:inline font-mono text-[10px]">Ctrl+K</span>
               </button>
 
-              <ShellFileTrayTrigger />
-              <ShellJobsTrigger />
-
               <button
                 type="button"
                 data-testid="topbar-theme-toggle"
@@ -605,8 +465,6 @@ const ShellPageContent: React.FC<{
         </div>
 
         <ShellCommandPaletteHost />
-        <ShellJobQueueDrawerHost />
-        <ShellFileTrayDrawerHost />
         <ShellGlobalDropOverlayHost />
       </div>
     </NavigationProvider>

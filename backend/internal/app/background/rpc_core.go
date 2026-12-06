@@ -260,22 +260,6 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		}, nil
 	})
 
-	reg("jobs.snapshot", func(_ context.Context, _ json.RawMessage) (any, error) {
-		return map[string]any{
-			"jobs":        g.JobManager.Snapshot(),
-			"activeCount": g.JobManager.ActiveCount(),
-		}, nil
-	})
-	reg("jobs.cancel", func(_ context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct{ JobID string `json:"jobId"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"cancelled": g.JobManager.Cancel(p.JobID)}, nil
-	})
-	reg("jobs.clearCompleted", func(_ context.Context, _ json.RawMessage) (any, error) {
-		return map[string]any{"removed": g.JobManager.ClearCompleted()}, nil
-	})
 	reg("diagnostics.queryLogs", func(_ context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			Level   string `json:"level"`

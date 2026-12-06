@@ -37,9 +37,6 @@ export interface CoreRpcMethodMap {
   "updater.check": { req: { manual?: boolean }; resp: Record<string, unknown> };
   "updater.install": { req: Record<string, never>; resp: Record<string, unknown> };
   "updater.skipVersion": { req: { version?: string }; resp: Record<string, unknown> };
-  "jobs.snapshot": { req: Record<string, never>; resp: { jobs: unknown[]; activeCount: number } };
-  "jobs.cancel": { req: { jobId: string }; resp: { cancelled: boolean } };
-  "jobs.clearCompleted": { req: Record<string, never>; resp: { removed: number } };
   "diagnostics.queryLogs": { req: { level?: string; scope?: string; keyword?: string; limit?: number }; resp: { entries: unknown[] } };
   "diagnostics.clearLogs": { req: Record<string, never>; resp: { ok: boolean } };
 }
@@ -54,6 +51,4 @@ export interface CoreBackendEventTopicMap {
   "webdav.updated": Record<string, unknown>;
   "updater.status": Record<string, unknown>;
   "updater.progress": Record<string, unknown>;
-  "jobs.updated": Record<string, unknown>;
-  "jobs.snapshot": Record<string, unknown>;
 }

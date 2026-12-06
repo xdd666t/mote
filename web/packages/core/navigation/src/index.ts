@@ -20,7 +20,6 @@ export {
   getDefaultHomeRouteId,
   getDefaultPinnedRouteIds,
   getFeatureRegistryRevision,
-  getFileTrayTargets,
   getRegisteredCommandEntries,
   getRegisteredExtraView,
   getRegisteredFeatureManifest,
@@ -39,7 +38,6 @@ export {
   type FeatureCommandEntry,
   type FeatureManifest,
   type FileKindCounts,
-  type FileTrayTargetSuggestion,
   type MainRouteId,
   type RouteMeta,
   type ToolboxExtensionSection,
@@ -129,13 +127,7 @@ export interface NavigationContextValue {
   readonly navigate: (route: MainRouteId, opts?: { highlightEngineId?: string }) => void;
   readonly highlightEngineId: string | null;
   readonly clearHighlightEngine: () => void;
-  readonly openJobDrawer: () => void;
   readonly openCommandPalette: () => void;
-  readonly openFileTray: () => void;
-  readonly fileTray: readonly LocalFileRef[];
-  readonly addToFileTray: (files: readonly LocalFileRef[], sourceLabel?: string) => void;
-  readonly removeFromFileTray: (token: string) => void;
-  readonly clearFileTray: () => void;
   readonly pendingRelay: FileRelayPayload | null;
   readonly relayToWorkshop: (payload: Omit<FileRelayPayload, "id">) => void;
   readonly consumeRelay: (route: MainRouteId) => FileRelayPayload | null;

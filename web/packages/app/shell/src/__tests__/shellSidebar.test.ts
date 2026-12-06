@@ -180,9 +180,6 @@ function createTestEnv(): {
       if (method === "host.windowStatus") {
         return { appVersion: "0.2.0", platformKey: "windows/amd64" };
       }
-      if (method === "jobs.snapshot") {
-        return { jobs: [], activeCount: 0 };
-      }
       return {};
     }),
     subscribe: vi.fn((topic: string, cb: (payload: unknown) => void) => {

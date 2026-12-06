@@ -203,7 +203,7 @@ export const BoundlessWorkshopHost: React.FC<BoundlessWorkshopHostProps> = ({
             hostCapabilities: {
               nativeDialogs: true,
               commandPalette: true,
-              fileTray: true,
+              fileTray: false,
               settingsRoute: true,
               hostToast: true,
             },
@@ -233,7 +233,6 @@ export const BoundlessWorkshopHost: React.FC<BoundlessWorkshopHostProps> = ({
           });
           break;
         case "boundless:add-to-file-tray":
-          cur.nav.addToFileTray(toMoteLocalFileRefs(msg.files), msg.sourceLabel);
           break;
         case "boundless:toast":
           showMoteToast(msg.message, { tone: msg.tone });
