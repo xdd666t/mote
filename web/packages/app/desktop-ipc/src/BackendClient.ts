@@ -48,14 +48,19 @@ function resolveMyGoRuntime(): MyGoRuntimeBridge | null {
 export class BackendClient {
   private readonly baseUrl: string;
   private httpBaseUrl = "";
+  private sessionToken = "";
+  private endpointHydratePromise: Promise<void> | null = null;
   private reqCounter = 0;
   private eventSource: EventSource | null = null;
   private mygoEventUnsub: (() => void) | null = null;
   private closed = false;
   private readonly topicListeners = new Map<string, Set<(payload: unknown) => void>>();
 
-  public constructor(opts?: { baseUrl?: string }) {
+  public constructor(opts?: { baseUrl?: string; sessionToken?: string }) {
     this.baseUrl = opts?.baseUrl ?? "";
+    if (opts?.sessionToken) {
+      this.setSessionToken(opts.sessionToken);
+    }
   }
 
   public setHttpBaseUrl(url: string): void {
@@ -67,6 +72,40 @@ export class BackendClient {
     if (this.httpBaseUrl) return this.httpBaseUrl;
     if (this.baseUrl) return this.baseUrl.replace(/\/+$/, "");
     return "";
+  }
+
+  public setSessionToken(token: string): void {
+    const clean = token.trim();
+    if (clean) this.sessionToken = clean;
+  }
+
+  public getSessionToken(): string {
+    return this.sessionToken;
+  }
+
+  private async ensureHttpEndpointReady(): Promise<void> {
+    if (!this.isUsingNativeIPC()) return;
+    if (this.httpBaseUrl && this.sessionToken) return;
+    if (!this.endpointHydratePromise) {
+      this.endpointHydratePromise = this.call("host.windowStatus", {})
+        .then((res) => {
+          if (res?.httpBaseUrl) this.setHttpBaseUrl(res.httpBaseUrl);
+          if (res?.sessionToken) this.setSessionToken(res.sessionToken);
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.endpointHydratePromise = null;
+        });
+    }
+    await this.endpointHydratePromise;
+  }
+
+  private buildAuthHeaders(extra?: HeadersInit): Headers {
+    const headers = new Headers(extra);
+    if (this.sessionToken && !headers.has("X-Mote-Token")) {
+      headers.set("X-Mote-Token", this.sessionToken);
+    }
+    return headers;
   }
 
   public resolveStreamUrl(refOrToken: string | LocalFileRef): string {
@@ -84,13 +123,14 @@ export class BackendClient {
    * 将前端拖入或剪贴板粘贴的 File 对象安全流式暂存至本地后端，返回带绝对路径与 Range 流 URL 的 LocalFileRef。
    */
   public async stageFile(file: File): Promise<LocalFileRef> {
+    await this.ensureHttpEndpointReady();
     const endpoint = `${this.getHttpBaseUrl()}/api/stage-file?name=${encodeURIComponent(file.name || "pasted.bin")}`;
     const resp = await fetch(endpoint, {
       method: "POST",
-      headers: {
+      headers: this.buildAuthHeaders({
         "Content-Type": file.type || "application/octet-stream",
         "X-File-Name": encodeURIComponent(file.name || "pasted.bin"),
-      },
+      }),
       body: file,
     });
     const parsed = (await resp.json().catch(() => null)) as { ok?: boolean; file?: LocalFileRef; error?: string } | null;
@@ -114,7 +154,12 @@ export class BackendClient {
     apiPath: string,
     init?: RequestInit,
   ): Promise<Response> {
-    return fetch(this.resolveApiUrl(apiPath), init);
+    await this.ensureHttpEndpointReady();
+    const headers = this.buildAuthHeaders(init?.headers);
+    return fetch(this.resolveApiUrl(apiPath), {
+      ...init,
+      headers,
+    });
   }
 
   public async stageFiles(files: FileList | readonly File[]): Promise<LocalFileRef[]> {
@@ -157,7 +202,7 @@ export class BackendClient {
     const requestId = `req-${Date.now()}-${this.reqCounter}`;
     const response = await fetch(`${this.baseUrl}/api/rpc`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: this.buildAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         requestId,
         method,

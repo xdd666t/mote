@@ -333,11 +333,12 @@ func (g *RuntimeGraph) WindowStatus() map[string]any {
 		attached = g.WindowHost.IsWindowAttached()
 	}
 	return map[string]any{
-		"attached":    attached,
-		"nativeReady": foundation.IsDesktopNativeReady(),
-		"appVersion":  foundation.AppVersion(),
-		"platformKey": platform.PlatformKey(),
-		"httpBaseUrl": g.RPCServer.BaseURL(),
+		"attached":     attached,
+		"nativeReady":  foundation.IsDesktopNativeReady(),
+		"appVersion":   foundation.AppVersion(),
+		"platformKey":  platform.PlatformKey(),
+		"httpBaseUrl":  g.RPCServer.BaseURL(),
+		"sessionToken": g.RPCServer.SessionToken(),
 	}
 }
 

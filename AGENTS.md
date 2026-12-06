@@ -9,11 +9,12 @@
   - `desktophost/` 为唯一 `mygo` 桌面壳入口，负责窗口卸载/唤醒、托盘与系统原生桥接，严禁直接导入 `feature/*`（托盘贡献与自动更新统一经 `core/contract` 倒置接口交互）。
 - Web 前端：`core/*` ← `app/desktop-ipc` ← `domain` ← (`app/shell`, `feature/*-ui`) ← `desktop-app`
   - `core/*` 严禁向上依赖 `app/*`、`domain`、`feature/*-ui`、`desktop-app`；
-  - `domain/` 严禁含 `.tsx`，严禁引入 `react` / `react-dom` / `fe-smart-dialog`，严禁向上依赖，且严禁堆放单工坊私有 DTO；
+  - `domain/` 严禁含 `.tsx`，严禁引入 `react` / `react-dom` / `fe-smart-dialog` / `sonner` / `@radix-ui/*` / `@tanstack/react-query`（允许无头 `zustand/vanilla`），严禁向上依赖，且严禁堆放单工坊私有 DTO；
+  - 浮层与提示原语统一由 `@mote/core-design-system` 封装暴露（基于 Radix Primitives + `sonner` + `cva` + `tailwind-merge`），严禁全仓引入 `fe-smart-dialog`，严禁在 `@mote/core-design-system` 之外直接导入 `@radix-ui/*` 或 `sonner`；
   - `app/shell` 严禁直接依赖 `feature/*-ui` 或 `desktop-app`，所有导航、图标、命令面板、拖拽投放与文件暂存箱路由均通过 `@mote/core-navigation` 的声明式 `FeatureManifest` 聚合；
   - `feature/*-ui` 仅经各自 `index.ts` 暴露，严禁跨 `feature/*-ui` 直接导入，严禁反向依赖 `@mote/app-shell` / `@mote/desktop-app`，严禁深层穿透 `@mote/<pkg>/...` 或相对路径 `../` 越狱跨包，严禁私调其他业务工坊的 RPC/事件；
   - Web 非测试单文件执行 **800 行硬上限 + `.arch-line-baseline.json` 存量只减不增（`delta <= 0`）真棘轮**；
-  - Page / Dialog / Section 禁止通过 props 透传 `vm` / `viewModel`，统一经 `useAppEnvironment()` 与 `useScopedViewModel` 闭环管理。
+  - 状态与数据获取遵循混合分层：Go 后端推送快照与客户端交互态统一由 `@mote/core-foundation` 的 Zustand Vanilla Store（`createStore` + `useScopedStore` + `createScopedStoreContext`）闭环管理（禁止全局可变单例与 props 透传 `vm`/`viewModel`）；按需拉取/轮询/远端网络读查询经 `@mote/app-desktop-ipc` 的 `useRpcQuery` / `useAvailabilityQuery`（TanStack Query v5）缓存并由后端事件驱动失效。
 
 ## 多 AI 并行开发铁律（详见 [multi-ai-parallel-workflow.md](./docs/architecture/multi-ai-parallel-workflow.md)）
 1. **一 AI 一工坊 + 独立 Git Worktree**：每个并行 AI 认领唯一工坊 ID（`aihub` / `vision` / `doc` / `media` / `sysgeek`），在独立分支/worktree 开发，只允许编辑 `backend/internal/feature/<id>/` 与 `web/packages/feature/<id>-ui/`。

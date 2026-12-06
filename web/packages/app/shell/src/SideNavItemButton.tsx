@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import * as Tooltip from "@radix-ui/react-tooltip";
+import { MoteTooltip } from "@mote/core-design-system";
 import { GripVertical, X } from "lucide-react";
 import { RouteGlyph } from "./NavIcons";
 import {
@@ -329,22 +329,8 @@ export const SideNavItemButton: React.FC<SideNavItemButtonProps> = ({
   }
 
   return (
-    <Tooltip.Root delayDuration={200}>
-      <Tooltip.Trigger asChild>{buttonNode}</Tooltip.Trigger>
-      <Tooltip.Portal>
-        <Tooltip.Content
-          side="right"
-          sideOffset={10}
-          className="mote-animate-fade z-[970] rounded-[8px] px-2.5 py-1.5 text-xs font-medium"
-          style={{
-            backgroundColor: "var(--mote-text-primary)",
-            color: "var(--mote-surface)",
-            boxShadow: "var(--mote-shadow-float)",
-          }}
-        >
-          {item.label}
-        </Tooltip.Content>
-      </Tooltip.Portal>
-    </Tooltip.Root>
+    <MoteTooltip content={item.label} side="right" delayMs={200}>
+      {buttonNode}
+    </MoteTooltip>
   );
 };

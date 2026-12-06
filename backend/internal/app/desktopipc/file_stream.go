@@ -158,7 +158,7 @@ func (s *Server) handleStageFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.checkAuth(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		writeStageJSONError(w, http.StatusUnauthorized, "本地会话鉴权失败，请重启应用")
 		return
 	}
 	stageDir := s.fileRegistry.stageDir

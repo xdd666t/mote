@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 /**
- * 全仓唯一顶层弹层层级阶梯（声明式 Radix + 命令式 fe-smart-dialog 连续咬合，互不遮挡）。
+ * 全仓唯一顶层弹层层级阶梯（声明式 Radix 与命令式 Zustand 队列同源经由 MoteOverlayPortal 渲染，互不遮挡）。
  */
 export const MOTE_OVERLAY_RANK = {
   popover: 2000,
@@ -16,6 +16,7 @@ export const MOTE_OVERLAY_RANK = {
   lightboxPopover: 5100,
   confirm: 5200,
   dismissShield: 5290,
+  imperative: 5300,
   imperativeBase: 5300,
   toast: 5340,
   tooltip: 5360,
@@ -38,7 +39,7 @@ export const MOTE_OVERLAY_Z = {
   tooltip: "z-[5360]",
 } as const;
 
-export type MoteOverlayTier = "drawer" | "modal" | "commandPalette" | "lightbox" | "confirm";
+export type MoteOverlayTier = "drawer" | "modal" | "commandPalette" | "lightbox" | "confirm" | "imperative";
 
 export const MOTE_BACKDROP_OPEN_GUARD_MS = 200;
 export const MOTE_BACKDROP_THROTTLE_MS = 200;
@@ -73,7 +74,7 @@ function syncGlobalEscapeListener(): void {
   }
 }
 
-// 抢先于 fe-smart-dialog 的 useLayoutEffect(SmartDialog.init) 注册捕获监听，确保全局 LIFO Escape 栈永远拥有最高优先级。
+// 在捕获阶段抢先注册全局 LIFO Escape 栈，确保所有顶层弹层与浮层严格按栈顶顺序逐层退出。
 syncGlobalEscapeListener();
 
 export function registerMoteEscapeLayer(handler: (event: KeyboardEvent) => void): () => void {

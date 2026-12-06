@@ -8,5 +8,7 @@ export type KnownBackendEventTopic = keyof BackendEventTopicMap;
 
 export * from "./BackendClient";
 export * from "./AppEnvironmentProvider";
+export * from "./queryClient";
+export * from "./useRpcQuery";
 export * from "./useTraceState";
 export * from "./RpcContractMap";

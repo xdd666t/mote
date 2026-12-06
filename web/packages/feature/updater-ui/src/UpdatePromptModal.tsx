@@ -1,9 +1,13 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo } from "react";
 import { AlertTriangle, CheckCircle2, Download, RefreshCw, Sparkles, X } from "lucide-react";
-import { useObserveState } from "@mote/core-foundation";
+import { useScopedStore, useStore } from "@mote/core-foundation";
 import { MoteBadge, MoteButton } from "@mote/core-design-system";
 import type { UpdatePromptCallbacks, UpdaterPromptInfo } from "@mote/domain";
-import { UpdatePromptViewModel, type UpdatePromptInput } from "./UpdatePromptState";
+import {
+  createUpdatePromptStore,
+  deriveUpdatePromptView,
+  type UpdatePromptInput,
+} from "./UpdatePromptStore";
 
 export type UpdatePromptLiveUpdate = UpdatePromptInput;
 
@@ -26,25 +30,28 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
   onClose,
   callbacks,
 }) => {
-  const [vm] = useState(
-    () =>
-      new UpdatePromptViewModel({
-        info,
-        primaryLabel,
-        onInstall,
-        onClose,
-        callbacks,
-      }),
+  const store = useScopedStore(() =>
+    createUpdatePromptStore({
+      info,
+      primaryLabel,
+      onInstall,
+      onClose,
+      callbacks,
+    }),
   );
 
   useEffect(() => {
-    vm.updatePrompt({ info, primaryLabel, onInstall, onClose, callbacks });
-  }, [vm, info, primaryLabel, onInstall, onClose, callbacks]);
+    store.getState().updatePrompt({ info, primaryLabel, onInstall, onClose, callbacks });
+  }, [store, info, primaryLabel, onInstall, onClose, callbacks]);
 
-  useObserveState(vm.state);
-  const current = vm.info;
-  const statusKind = vm.statusKind;
-  const noteLines = vm.noteLines;
+  const current = useStore(store, (s) => s.info);
+  const currentPrimaryLabel = useStore(store, (s) => s.primaryLabel);
+  const view = useMemo(
+    () => deriveUpdatePromptView(current, currentPrimaryLabel),
+    [current, currentPrimaryLabel],
+  );
+  const statusKind = view.statusKind;
+  const noteLines = view.noteLines;
 
   const bannerStyle: React.CSSProperties =
     statusKind === "failed"
@@ -92,7 +99,7 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
             >
               <Sparkles size={13} />
             </span>
-            <h2 className="text-[15px] font-semibold tracking-tight">{vm.titleText}</h2>
+            <h2 className="text-[15px] font-semibold tracking-tight">{view.titleText}</h2>
             {current.forceUpdate && <MoteBadge tone="danger">强制更新</MoteBadge>}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -109,7 +116,7 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
             type="button"
             aria-label="关闭弹窗"
             data-testid="updater-close-btn"
-            onClick={() => vm.closeFromHeader()}
+            onClick={() => store.getState().closeFromHeader()}
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
             style={{ color: "var(--mote-text-secondary)" }}
           >
@@ -126,7 +133,7 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
           style={bannerStyle}
         >
           {statusIcon}
-          <span className="break-words">{vm.statusBannerText}</span>
+          <span className="break-words">{view.statusBannerText}</span>
         </div>
 
         {statusKind === "downloading" && (
@@ -139,14 +146,14 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
                 data-testid="updater-progress-bar"
                 className="h-full rounded-full transition-[width] duration-200"
                 style={{
-                  width: `${vm.progressPercent}%`,
+                  width: `${view.progressPercent}%`,
                   backgroundColor: "var(--mote-accent)",
                 }}
               />
             </div>
             <div className="flex justify-between font-mono text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
               <span>Ed25519 签名安全校验已启用</span>
-              <span>{vm.progressPercent}%</span>
+              <span>{view.progressPercent}%</span>
             </div>
           </div>
         )}
@@ -187,12 +194,12 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
       >
         {!current.forceUpdate && (
           <>
-            {vm.showSkipButton && (
+            {view.showSkipButton && (
               <MoteButton
                 size="sm"
                 variant="ghost"
                 data-testid="updater-skip-btn"
-                onClick={() => vm.skipVersion()}
+                onClick={() => store.getState().skipVersion()}
               >
                 跳过此版本
               </MoteButton>
@@ -201,7 +208,7 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
               size="sm"
               variant="secondary"
               data-testid="updater-later-btn"
-              onClick={() => vm.snooze()}
+              onClick={() => store.getState().snooze()}
             >
               稍后更新
             </MoteButton>
@@ -209,12 +216,12 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
         )}
         <MoteButton
           size="sm"
-          variant={vm.canRetry ? "danger" : "primary"}
-          disabled={vm.isPrimaryDisabled}
+          variant={view.canRetry ? "danger" : "primary"}
+          disabled={view.isPrimaryDisabled}
           data-testid="updater-primary-btn"
-          onClick={() => vm.triggerPrimary()}
+          onClick={() => store.getState().triggerPrimary()}
         >
-          {vm.primaryButtonText}
+          {view.primaryButtonText}
         </MoteButton>
       </div>
     </div>

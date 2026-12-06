@@ -182,6 +182,10 @@ export const MoteThemeProvider: React.FC<{
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 };
 
+export function useOptionalMoteTheme(): MoteThemeState | null {
+  return useContext(ThemeContext);
+}
+
 export function useMoteTheme(): MoteThemeState {
   const ctx = useContext(ThemeContext);
   if (!ctx) {

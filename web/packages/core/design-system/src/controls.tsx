@@ -1,9 +1,34 @@
 import React from "react";
-import { clsx } from "clsx";
+import * as Switch from "@radix-ui/react-switch";
+import { cva } from "class-variance-authority";
 import { Minus, Square, X } from "lucide-react";
+import { cn } from "./cn";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "soft";
 export type ButtonSize = "sm" | "md";
+
+const moteButtonVariants = cva(
+  "mote-focus-ring inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-[10px] font-medium transition-all duration-150",
+  {
+    variants: {
+      size: {
+        sm: "h-8 gap-1.5 px-3 text-xs",
+        md: "h-9 gap-1.5 px-3.5 text-[13px]",
+      },
+      variant: {
+        primary: "",
+        secondary: "",
+        soft: "",
+        danger: "",
+        ghost: "",
+      },
+    },
+    defaultVariants: {
+      size: "md",
+      variant: "secondary",
+    },
+  },
+);
 
 export interface MoteButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   readonly variant?: ButtonVariant;
@@ -21,7 +46,6 @@ export const MoteButton: React.FC<MoteButtonProps> = ({
   disabled,
   ...rest
 }) => {
-  const heightCls = size === "sm" ? "h-8 px-3 text-xs gap-1.5" : "h-9 px-3.5 text-[13px] gap-1.5";
   const variantStyle: React.CSSProperties =
     variant === "primary"
       ? {
@@ -59,11 +83,10 @@ export const MoteButton: React.FC<MoteButtonProps> = ({
     <button
       type="button"
       disabled={disabled}
-      className={clsx(
-        "mote-focus-ring inline-flex items-center justify-center rounded-[10px] font-medium transition-all duration-150 select-none shrink-0 whitespace-nowrap",
-        heightCls,
+      className={cn(
+        moteButtonVariants({ size, variant }),
         disabled
-          ? "opacity-45 cursor-not-allowed"
+          ? "cursor-not-allowed opacity-45"
           : variant === "ghost"
             ? "cursor-pointer hover:bg-[var(--mote-surface-subtle)] hover:text-[var(--mote-text-primary)] active:scale-[0.985]"
             : "cursor-pointer hover:brightness-[0.97] active:scale-[0.985]",
@@ -121,7 +144,7 @@ export const MoteBadge: React.FC<{
   const colors = palette[tone];
   return (
     <span
-      className={clsx(
+      className={cn(
         "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold leading-4 whitespace-nowrap shrink-0",
         className,
       )}
@@ -146,7 +169,7 @@ export const MoteCard: React.FC<
 > = ({ className, active = false, interactive = false, style, children, ...rest }) => (
   <div
     {...rest}
-    className={clsx(
+    className={cn(
       "rounded-[16px] transition-all duration-150",
       interactive && "mote-card-interactive",
       className,
@@ -170,26 +193,24 @@ export const MoteSwitch: React.FC<{
   readonly disabled?: boolean;
   readonly ariaLabel: string;
 }> = ({ checked, onChange, disabled = false, ariaLabel }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    aria-label={ariaLabel}
+  <Switch.Root
+    checked={checked}
+    onCheckedChange={onChange}
     disabled={disabled}
-    onClick={() => onChange(!checked)}
-    className={clsx(
+    aria-label={ariaLabel}
+    className={cn(
       "mote-focus-ring relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200",
-      disabled ? "opacity-45 cursor-not-allowed" : "cursor-pointer",
+      disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer",
     )}
     style={{
       backgroundColor: checked ? "var(--mote-accent)" : "var(--mote-border-strong)",
     }}
   >
-    <span
+    <Switch.Thumb
       className="inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-200"
       style={{ transform: checked ? "translateX(18px)" : "translateX(3px)" }}
     />
-  </button>
+  </Switch.Root>
 );
 
 export const MoteInput: React.FC<React.InputHTMLAttributes<HTMLInputElement>> = ({
@@ -198,7 +219,7 @@ export const MoteInput: React.FC<React.InputHTMLAttributes<HTMLInputElement>> = 
   ...rest
 }) => (
   <input
-    className={clsx(
+    className={cn(
       "mote-focus-ring h-9 w-full rounded-[10px] px-3 text-[13px] transition-colors placeholder:text-[var(--mote-text-tertiary)]",
       className,
     )}
