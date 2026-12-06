@@ -1,4 +1,3 @@
-import { SlidersHorizontal } from "lucide-react";
 import type {
   DropActionSuggestion,
   FeatureManifest,
@@ -7,6 +6,7 @@ import type {
 import { FileUnlockerWindowApp } from "./floating/FileUnlockerWindowApp";
 import { TaskbarNetPopover } from "./popover/TaskbarNetPopover";
 import { TaskbarPerfPopover } from "./popover/TaskbarPerfPopover";
+import { SysToolsIcon } from "./SysToolsIcons";
 import { SysToolsPage } from "./SysToolsPage";
 
 export const SYSTOOLS_ROUTE_ID = "systools";
@@ -42,7 +42,7 @@ export const systoolsFeatureManifest: FeatureManifest = {
     fixedSelectable: false,
     visibleInToolbox: true,
   },
-  icon: SlidersHorizontal,
+  icon: SysToolsIcon,
   renderPage: () => <SysToolsPage />,
   extraViews: {
     "file-unlocker": () => <FileUnlockerWindowApp />,
