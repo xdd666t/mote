@@ -18,14 +18,10 @@ import (
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/core/platform"
 	"mote/backend/internal/feature/aihub"
-	"mote/backend/internal/feature/doc"
-	"mote/backend/internal/feature/engines"
-	"mote/backend/internal/feature/media"
+	"mote/backend/internal/feature/boundless"
 	"mote/backend/internal/feature/settings"
-	"mote/backend/internal/feature/sysgeek"
 	"mote/backend/internal/feature/systools"
 	"mote/backend/internal/feature/updater"
-	"mote/backend/internal/feature/vision"
 	"mote/backend/internal/feature/webdav"
 )
 
@@ -64,13 +60,9 @@ type RuntimeGraph struct {
 	JobManager         *jobs.Manager
 	SettingsRuntime    *settings.Runtime
 	UpdaterRuntime     *updater.Runtime
-	EngineRuntime      *engines.Runtime
 	AIHubRuntime       *aihub.Runtime
-	VisionRuntime      *vision.Runtime
-	DocRuntime         *doc.Runtime
-	MediaRuntime       *media.Runtime
 	SysToolsRuntime    *systools.Runtime
-	SysGeekRuntime     *sysgeek.Runtime
+	BoundlessRuntime   *boundless.Runtime
 	WebdavRuntime      *webdav.Runtime
 	RPCServer          *desktopipc.Server
 	WindowHost         WindowHost
@@ -156,24 +148,10 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	if cfg.DesktopUpdateProvider != nil {
 		g.UpdaterRuntime.SetDesktopUpdateProvider(cfg.DesktopUpdateProvider)
 	}
-	g.EngineRuntime = engines.NewRuntime(
-		paths,
-		store,
-		httpClient,
-		g.JobManager,
-		logger,
-		func() string { return g.SettingsRuntime.Snapshot().Settings.Behavior.DownloadMirrorPrefix },
-		broadcast,
-	)
 	g.AIHubRuntime = aihub.NewRuntime(paths, store, vault, logger, broadcast)
 	g.SysToolsRuntime = systools.NewRuntime(paths, store, logger, broadcast)
 	g.trayContributors = []contract.TrayContributor{g.AIHubRuntime, g.SysToolsRuntime}
-	g.VisionRuntime = vision.NewRuntime(g.EngineRuntime.ResolveBinary, g.JobManager, logger)
-	g.VisionRuntime.SetStore(store)
-	g.DocRuntime = doc.NewRuntime(g.EngineRuntime.ResolveBinary, logger)
-	g.MediaRuntime = media.NewRuntime(g.EngineRuntime.ResolveBinary, g.EngineRuntime.ResolveModelDir, g.JobManager, logger, paths.TempDir)
-	g.SysGeekRuntime = sysgeek.NewRuntime(paths, store, logger)
-	g.SysGeekRuntime.SetBinaryResolver(g.EngineRuntime.ResolveBinary)
+	g.BoundlessRuntime = boundless.NewRuntime(paths, store, httpClient, logger, broadcast)
 	g.WebdavRuntime = webdav.NewRuntime(paths, store, vault, logger, g.newWebdavDataPort(), broadcast)
 
 	// 1. 平台核心与同步更新 RPC
@@ -219,9 +197,6 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 			}
 		},
 	})
-	g.VisionRuntime.RegisterRPC(g.RPCServer)
-	g.DocRuntime.RegisterRPC(g.RPCServer)
-	g.MediaRuntime.RegisterRPC(g.RPCServer)
 	g.SysToolsRuntime.RegisterRPC(g.RPCServer, systools.RPCHostDeps{
 		TaskbarHost:  g.TaskbarMonitorHost,
 		UnlockerHost: g.FileUnlockerHost,
@@ -266,12 +241,13 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 			}
 		})
 	}
-	g.SysGeekRuntime.RegisterRPC(g.RPCServer)
+	g.BoundlessRuntime.RegisterRPC(g.RPCServer)
 
 	if err = g.RPCServer.Start(); err != nil {
 		_ = g.Shutdown(context.Background())
 		return nil, err
 	}
+	g.BoundlessRuntime.StartAsyncIfInstalled()
 
 	logger.Info("runtime", "Mote 本地全能运行时就绪 (v%s, %s)", foundation.AppVersion(), g.RPCServer.BaseURL())
 	return g, nil
@@ -430,20 +406,21 @@ func (g *RuntimeGraph) HasActiveBackgroundWork() bool {
 	if g.JobManager != nil && g.JobManager.ActiveCount() > 0 {
 		return true
 	}
-	if g.SysGeekRuntime != nil && g.SysGeekRuntime.LANShareStatus().Running {
+	if g.BoundlessRuntime != nil && g.BoundlessRuntime.HasActiveWork() {
 		return true
 	}
 	return false
 }
 
 func (g *RuntimeGraph) BuildSmokeSnapshot() map[string]any {
+	bSnap := g.BoundlessRuntime.Snapshot()
 	return map[string]any{
-		"version":        foundation.AppVersion(),
-		"platformKey":    platform.PlatformKey(),
-		"windowAttached": g.WindowHost != nil && g.WindowHost.IsWindowAttached(),
-		"registeredRPCs": len(g.RPCServer.RegisteredMethods()),
-		"enginesTotal":   g.EngineRuntime.Snapshot().TotalCount,
-		"enginesReady":   g.EngineRuntime.Snapshot().ReadyCount,
+		"version":            foundation.AppVersion(),
+		"platformKey":        platform.PlatformKey(),
+		"windowAttached":     g.WindowHost != nil && g.WindowHost.IsWindowAttached(),
+		"registeredRPCs":     len(g.RPCServer.RegisteredMethods()),
+		"boundlessInstalled": bSnap.Installed,
+		"boundlessRunning":   bSnap.Running,
 	}
 }
 
@@ -466,8 +443,8 @@ func (g *RuntimeGraph) Shutdown(ctx context.Context) error {
 		if g.SysToolsRuntime != nil {
 			_ = g.SysToolsRuntime.Shutdown(ctx)
 		}
-		if g.SysGeekRuntime != nil {
-			_ = g.SysGeekRuntime.Shutdown(ctx)
+		if g.BoundlessRuntime != nil {
+			_ = g.BoundlessRuntime.Shutdown(ctx)
 		}
 		if g.WebdavRuntime != nil {
 			_ = g.WebdavRuntime.Shutdown(ctx)

@@ -12,8 +12,10 @@ import {
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useScopedStore, type LocalFileRef } from "@mote/core-foundation";
 import {
+  getRegisteredRouteRenderers,
   MainRouteIds,
   NavigationProvider,
+  useFeatureRegistryRevision,
   type DropActionSuggestion,
   type FileRelayPayload,
   type MainRouteId,
@@ -280,13 +282,18 @@ const ShellPageContent: React.FC<{
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [store]);
 
+  const registryRev = useFeatureRegistryRevision();
+  const liveRouteRenderers = useMemo<RouteRendererMap>(
+    () => ({ ...getRegisteredRouteRenderers(), ...routeRenderers }),
+    [registryRev, routeRenderers],
+  );
   const sideNavItems = useMemo(
     () => buildSideNavItems(pinnedRouteIds, activeRoute),
-    [pinnedRouteIds, activeRoute],
+    [pinnedRouteIds, activeRoute, registryRev],
   );
   const shellLayout = ShellLayoutSpec.forWidth(viewportWidth, sidebarWidth, sidebarMode);
   const maxSidebarWidth = ShellLayoutSpec.maxSidebarWidthForViewport(viewportWidth);
-  const activeRouteMeta = getDefaultRouteMeta(activeRoute);
+  const activeRouteMeta = useMemo(() => getDefaultRouteMeta(activeRoute), [activeRoute, registryRev]);
   const isRailSidebar = sidebarMode === ShellSidebarModes.rail;
   const isHiddenSidebar = sidebarMode === ShellSidebarModes.hidden;
   const sidebarToggleMeta =
@@ -339,7 +346,7 @@ const ShellPageContent: React.FC<{
     if (routeId === MainRouteIds.toolbox) {
       return <ShellToolboxHost />;
     }
-    const customRenderer = routeRenderers[routeId];
+    const customRenderer = liveRouteRenderers[routeId];
     return customRenderer ? customRenderer() : null;
   };
 

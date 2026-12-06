@@ -2,6 +2,7 @@ import type React from "react";
 import {
   classifyFileExt,
   registerSmartSniffRules,
+  unregisterSmartSniffRules,
   type LocalFileKind,
   type LocalFileRef,
   type SmartSniffRule,
@@ -12,7 +13,6 @@ export type MainRouteId = string;
 export const MainRouteIds = {
   toolbox: "toolbox",
   settings: "settings",
-  engines: "engines",
 } as const;
 
 export interface RouteMeta {
@@ -22,6 +22,8 @@ export interface RouteMeta {
   readonly description: string;
   readonly phaseStatus: "live" | "roadmap";
   readonly engineCategory?: string;
+  readonly sourceModuleId?: string;
+  readonly sourceBadge?: string;
   readonly keywords: readonly string[];
   readonly pinEligible: boolean;
   readonly fixedSelectable: boolean;
@@ -95,15 +97,58 @@ export const BuiltInToolboxRouteMeta: RouteMeta = {
   visibleInToolbox: false,
 };
 
+export interface ToolboxExtensionSection {
+  readonly id: string;
+  readonly order?: number;
+  readonly render: () => React.ReactNode;
+}
+
 const manifestMap = new Map<MainRouteId, FeatureManifest>();
 let orderedManifests: FeatureManifest[] = [];
+const toolboxExtensionMap = new Map<string, ToolboxExtensionSection>();
+let orderedToolboxExtensions: ToolboxExtensionSection[] = [];
+let registryRevision = 0;
+const registryListeners = new Set<() => void>();
+const purgeListeners = new Set<(routeIds: readonly MainRouteId[]) => void>();
+
+function emitRegistryChange(): void {
+  registryRevision += 1;
+  for (const listener of registryListeners) {
+    listener();
+  }
+}
+
+export function subscribeFeatureManifests(listener: () => void): () => void {
+  registryListeners.add(listener);
+  return () => {
+    registryListeners.delete(listener);
+  };
+}
+
+export function subscribePurgedFeatureRoutes(
+  listener: (routeIds: readonly MainRouteId[]) => void,
+): () => void {
+  purgeListeners.add(listener);
+  return () => {
+    purgeListeners.delete(listener);
+  };
+}
+
+export function getFeatureRegistryRevision(): number {
+  return registryRevision;
+}
 
 /**
- * 在应用装配根（desktop-app）或单测中注册全部功能模块清单。
+ * 在应用装配根（desktop-app）、运行期扩展桥或单测中注册功能模块清单。
  * 重复注册同 ID 清单时原地替换，按 order 升序保持稳定展示顺序。
  */
 export function registerFeatureManifests(manifests: readonly FeatureManifest[]): void {
+  if (manifests.length === 0) return;
   for (const manifest of manifests) {
+    const prev = manifestMap.get(manifest.id);
+    if (prev?.smartSniffRules?.length) {
+      unregisterSmartSniffRules(prev.smartSniffRules.map((r) => r.id));
+    }
     manifestMap.set(manifest.id, manifest);
     if (manifest.smartSniffRules && manifest.smartSniffRules.length > 0) {
       registerSmartSniffRules(manifest.smartSniffRules);
@@ -112,11 +157,79 @@ export function registerFeatureManifests(manifests: readonly FeatureManifest[]):
   orderedManifests = Array.from(manifestMap.values()).sort(
     (a, b) => (a.order ?? 100) - (b.order ?? 100),
   );
+  emitRegistryChange();
+}
+
+/**
+ * 运行期卸载动态挂载的工坊节点（如卸载无界模块时即时移除其侧栏、百宝箱、命令面板与拖拽规则）。
+ */
+export function unregisterFeatureManifests(
+  ids: readonly MainRouteId[],
+  opts?: { readonly purgePinned?: boolean },
+): void {
+  if (ids.length === 0) return;
+  const removed: MainRouteId[] = [];
+  for (const id of ids) {
+    const existing = manifestMap.get(id);
+    if (!existing) continue;
+    manifestMap.delete(id);
+    removed.push(id);
+    if (existing.smartSniffRules?.length) {
+      unregisterSmartSniffRules(existing.smartSniffRules.map((r) => r.id));
+    }
+  }
+  if (removed.length > 0) {
+    orderedManifests = Array.from(manifestMap.values()).sort(
+      (a, b) => (a.order ?? 100) - (b.order ?? 100),
+    );
+    emitRegistryChange();
+  }
+  if (opts?.purgePinned && ids.length > 0) {
+    for (const fn of purgeListeners) {
+      fn(ids);
+    }
+  }
+}
+
+export function registerToolboxExtensions(sections: readonly ToolboxExtensionSection[]): void {
+  if (sections.length === 0) return;
+  for (const s of sections) {
+    toolboxExtensionMap.set(s.id, s);
+  }
+  orderedToolboxExtensions = Array.from(toolboxExtensionMap.values()).sort(
+    (a, b) => (a.order ?? 100) - (b.order ?? 100),
+  );
+  emitRegistryChange();
+}
+
+export function unregisterToolboxExtensions(ids: readonly string[]): void {
+  let changed = false;
+  for (const id of ids) {
+    if (toolboxExtensionMap.delete(id)) changed = true;
+  }
+  if (changed) {
+    orderedToolboxExtensions = Array.from(toolboxExtensionMap.values()).sort(
+      (a, b) => (a.order ?? 100) - (b.order ?? 100),
+    );
+    emitRegistryChange();
+  }
+}
+
+export function getRegisteredToolboxExtensions(): readonly ToolboxExtensionSection[] {
+  return orderedToolboxExtensions;
 }
 
 export function clearFeatureManifests(): void {
+  for (const m of manifestMap.values()) {
+    if (m.smartSniffRules?.length) {
+      unregisterSmartSniffRules(m.smartSniffRules.map((r) => r.id));
+    }
+  }
   manifestMap.clear();
   orderedManifests = [];
+  toolboxExtensionMap.clear();
+  orderedToolboxExtensions = [];
+  emitRegistryChange();
 }
 
 export function getRegisteredFeatureManifests(): readonly FeatureManifest[] {

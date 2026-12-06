@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
 - 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
 
+## v0.1.23 (2026-12-06)
+- 架构重构：彻底拆分非 AI 重型工坊（视觉、文档 Office、音视频、系统极客、引擎中心）至独立无界仓库（Boundless），并在 Mote 内新增无界融合宿主模块（boundless / feature-boundless-ui）。实现运行期热挂载本机无界包、导入 .zip 扩展包、连接远程/纯 Web 服务、动态注册侧栏与百宝箱节点（含主题实时同步、全局拖放与命令面板联动）及一键彻底卸载与进程清理；移除 367 个重型前端依赖与 5 个旧工坊前后端包。改动涉及 backend/internal/feature/boundless/、backend/internal/app/{background,desktopipc}/、backend/internal/core/persistence/、backend/internal/cli/、web/packages/feature/boundless-ui/、web/packages/{core/foundation,core/navigation,app/shell,app/desktop-ipc,domain,desktop-app}/、web/{package.json,vite.config.ts,tsconfig*.json}、AGENTS.md、README.md。
+
 ## v0.1.22 (2026-12-06)
 - 修复 v0.1.21 AIHub 前端拆包后 Tailwind 样式大面积丢失及用量统计界面细节缺陷：在 web/tailwind.config.ts 补齐 packages/aihub/*/src 扫描并在 arch check 新增 Tailwind 覆盖率硬门禁，防止拆包丢样式复发；将用量窗口筛选下拉统一迁移为 MoteSelect 消除原生箭头与文字重叠及深色白底，修正模型健康时间线存在错误时四舍五入误显 100% 的问题，并修复全仓残余无效 Tailwind v3 类名（改动：web/tailwind.config.ts、backend/internal/cli/arch_web_check.go、backend/internal/cli/arch_check_test.go、web/packages/aihub/usage/*、web/packages/aihub/automation/*、web/packages/aihub/platforms/*、web/packages/feature/doc-ui/*、web/packages/feature/vision-ui/*）
 - 移除用量摘要条悬停浮窗底部不可点击的「详情 >」/「诊断 >」假入口：MoteTooltip 为 pointer-events-none 纯信息浮窗，鼠标无法移入点击，清理 TooltipCardFooter 右侧强调 CTA 与箭头图标并补充单测断言（改动：web/packages/aihub/usage/src/PlatformUsageStrip.tsx、web/packages/feature/aihub-ui/src/__tests__/PlatformUsage.test.tsx）
@@ -36,6 +39,3 @@
 
 ## v0.1.13 (2026-12-06)
 - 更新弹窗支持 Markdown 富文本渲染：为 @mote/feature-updater-ui 接入 marked + DOMPurify 安全渲染器（支持 GFM 标题、列表、粗体、行内代码/代码块、表格、引用与安全外链），并在 web/src/index.css 补充适配浅深双主题的 .mote-markdown 排版样式，同步补齐安全渲染单测（改动：web/packages/feature/updater-ui/package.json、src/{releaseNotesMarkdown.ts,UpdatePromptStore.ts,UpdatePromptModal.tsx,__tests__/update_prompt_dialog.test.tsx}、web/src/index.css、web/vite.config.ts、web/pnpm-lock.yaml）
-
-## v0.1.12 (2026-12-06)
-- 修复 Windows 桌面端图片工坊在线原图拉取与加入队列报 Failed to fetch 的双根因：mygo 嵌入式 WebView2 页面源为 http://mygo.localhost 被本地回环 CORS 拦截，且生产桌面端 RequireToken=true 时二进制 HTTP 接口未携带 X-Mote-Token 鉴权头；补齐 *.mygo.localhost 合法回环源放行、host.windowStatus 下发会话令牌、BackendClient 单飞水合与自动鉴权头注入、Vision 桥接错误中文化及前后端回归测试（涉及 backend/internal/app/desktopipc/server.go、file_stream.go、rpc_catalog.go、file_stream_test.go、backend/internal/app/background/runtime_graph.go、backend/internal/feature/vision/rpc_module.go、web/packages/app/desktop-ipc/src/BackendClient.ts、RpcContractMap.ts、backendClient.test.ts、web/packages/app/shell/src/shellStore.ts、web/packages/feature/vision-ui/src/shared/platform/moteBridge.ts、visionCore.test.ts、web/packages/core/foundation/src/scopedStore.tsx）

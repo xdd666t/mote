@@ -96,6 +96,12 @@ export function registerSmartSniffRules(rules: readonly SmartSniffRule[]): void 
   }
 }
 
+export function unregisterSmartSniffRules(ruleIds: readonly string[]): void {
+  for (const id of ruleIds) {
+    registeredSniffRules.delete(id);
+  }
+}
+
 export function clearSmartSniffRules(): void {
   registeredSniffRules.clear();
 }

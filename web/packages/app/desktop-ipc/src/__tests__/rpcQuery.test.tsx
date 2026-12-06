@@ -1,5 +1,5 @@
 import React from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AppEnvironmentProvider,
@@ -70,18 +70,17 @@ describe("TanStack Query RPC bridge in @mote/app-desktop-ipc", () => {
     expect(callSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("auto-invalidates useAvailabilityQuery when engines.updated fires", async () => {
-    let version = 1;
-    const { env, callSpy, emit } = createMockEnv(async (method) => {
-      if (method === "engines.snapshot") {
-        return { version };
+  it("fetches availability queries via useAvailabilityQuery", async () => {
+    const { env, callSpy } = createMockEnv(async (method) => {
+      if (method === "host.windowStatus") {
+        return { attached: true, nativeReady: true, appVersion: "0.1.0", platformKey: "windows/amd64", httpBaseUrl: "" };
       }
       return {};
     });
 
     const AvailabilityProbe: React.FC = () => {
-      const q = useAvailabilityQuery("engines.snapshot");
-      return <div data-testid="ver">{String((q.data as { version?: number } | undefined)?.version ?? 0)}</div>;
+      const q = useAvailabilityQuery("host.windowStatus");
+      return <div data-testid="ver">{String((q.data as { appVersion?: string } | undefined)?.appVersion ?? "")}</div>;
     };
 
     render(
@@ -91,17 +90,8 @@ describe("TanStack Query RPC bridge in @mote/app-desktop-ipc", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("ver").textContent).toBe("1");
+      expect(screen.getByTestId("ver").textContent).toBe("0.1.0");
     });
-
-    version = 2;
-    act(() => {
-      emit("engines.updated", {});
-    });
-
-    await waitFor(() => {
-      expect(screen.getByTestId("ver").textContent).toBe("2");
-    });
-    expect(callSpy).toHaveBeenCalledTimes(2);
+    expect(callSpy).toHaveBeenCalledTimes(1);
   });
 });
