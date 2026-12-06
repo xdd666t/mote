@@ -22,7 +22,12 @@ import type {
 } from "../types";
 import { formatMemGb, formatMemMbCompact, formatUptime } from "../formatters";
 import { MiniSparkline } from "./MiniSparkline";
-import { PopoverPureHeader, SysToolsPopoverSkeleton } from "./PopoverChrome";
+import {
+  PopoverFloatingNotice,
+  PopoverPureHeader,
+  SysToolsPopoverSkeleton,
+  type PopoverNoticeState,
+} from "./PopoverChrome";
 
 const MAX_HISTORY_POINTS = 60;
 
@@ -51,7 +56,7 @@ export const TaskbarPerfPopover: React.FC = () => {
   const [confirmKillPid, setConfirmKillPid] = useState<number | null>(null);
   const [killingPid, setKillingPid] = useState<number | null>(null);
   const [trimBusy, setTrimBusy] = useState(false);
-  const [notice, setNotice] = useState<{ text: string; tone: "ok" | "err" } | null>(null);
+  const [notice, setNotice] = useState<PopoverNoticeState | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sortByRef = useRef<"mem" | "cpu">(sortBy);
   sortByRef.current = sortBy;
@@ -179,7 +184,7 @@ export const TaskbarPerfPopover: React.FC = () => {
   return (
     <div
       data-testid="taskbar-perf-popover"
-      className="flex h-screen w-screen flex-col overflow-hidden select-none"
+      className="relative flex h-screen w-screen flex-col overflow-hidden select-none"
       style={{
         backgroundColor: "var(--mote-app-bg)",
         color: "var(--mote-text-primary)",
@@ -226,27 +231,6 @@ export const TaskbarPerfPopover: React.FC = () => {
       ) : (
         <>
           <div className="mote-animate-fade flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5">
-            {notice && (
-              <div
-                data-testid="perf-popover-notice"
-                className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px] font-medium"
-                style={{
-                  backgroundColor:
-                    notice.tone === "err" ? "var(--mote-danger-soft)" : "var(--mote-success-soft)",
-                  color: notice.tone === "err" ? "var(--mote-danger)" : "var(--mote-success)",
-                }}
-              >
-                <span className="truncate">{notice.text}</span>
-                <button
-                  type="button"
-                  onClick={() => setNotice(null)}
-                  className="shrink-0 cursor-pointer opacity-75 hover:opacity-100"
-                >
-                  <X size={11} />
-                </button>
-              </div>
-            )}
-
             {/* 1. CPU & RAM 双轨走势 + 分核心负载微柱 */}
             <div
               className="flex flex-col gap-2 rounded-[12px] p-2.5"
@@ -680,6 +664,11 @@ export const TaskbarPerfPopover: React.FC = () => {
               <span>任务管理器</span>
             </button>
           </div>
+          <PopoverFloatingNotice
+            notice={notice}
+            onDismiss={() => setNotice(null)}
+            testId="perf-popover-notice"
+          />
         </>
       )}
     </div>

@@ -1,5 +1,5 @@
 import React from "react";
-import { ExternalLink, RefreshCw, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, ExternalLink, RefreshCw, X } from "lucide-react";
 
 export interface PopoverPureHeaderProps {
   readonly icon: React.ReactNode;
@@ -117,3 +117,54 @@ export const SysToolsPopoverSkeleton: React.FC = () => (
     </div>
   </div>
 );
+
+export interface PopoverNoticeState {
+  readonly text: string;
+  readonly tone: "ok" | "err";
+}
+
+/**
+ * 悬浮胶囊轻提示（absolute 脱离文档流，绝不挤压或抖动既有卡片布局）。
+ */
+export const PopoverFloatingNotice: React.FC<{
+  readonly notice: PopoverNoticeState | null;
+  readonly onDismiss: () => void;
+  readonly testId: string;
+}> = ({ notice, onDismiss, testId }) => {
+  if (!notice) return null;
+  const isErr = notice.tone === "err";
+  return (
+    <div className="pointer-events-none absolute inset-x-3 bottom-[52px] z-30 flex justify-center">
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid={testId}
+        className="mote-animate-fade pointer-events-auto inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-medium backdrop-blur-md"
+        style={{
+          backgroundColor: "color-mix(in srgb, var(--mote-surface) 92%, transparent)",
+          border: isErr
+            ? "1px solid color-mix(in srgb, var(--mote-danger) 35%, var(--mote-border))"
+            : "1px solid var(--mote-border-strong)",
+          color: isErr ? "var(--mote-danger)" : "var(--mote-text-primary)",
+          boxShadow: "var(--mote-shadow-float)",
+        }}
+      >
+        {isErr ? (
+          <AlertCircle size={12.5} className="shrink-0" style={{ color: "var(--mote-danger)" }} />
+        ) : (
+          <CheckCircle2 size={12.5} className="shrink-0" style={{ color: "var(--mote-success)" }} />
+        )}
+        <span className="truncate">{notice.text}</span>
+        <button
+          type="button"
+          aria-label="关闭提示"
+          onClick={onDismiss}
+          className="ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full opacity-55 transition-opacity hover:opacity-100 cursor-pointer"
+          style={{ color: "var(--mote-text-secondary)" }}
+        >
+          <X size={10.5} />
+        </button>
+      </div>
+    </div>
+  );
+};

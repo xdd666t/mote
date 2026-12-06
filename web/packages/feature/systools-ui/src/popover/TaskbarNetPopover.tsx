@@ -12,7 +12,6 @@ import {
   RefreshCw,
   ShieldCheck,
   Wifi,
-  X,
   Zap,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
@@ -28,7 +27,12 @@ import type {
 import { formatFileSize, formatSpeed } from "../formatters";
 import { MiniSparkline } from "./MiniSparkline";
 import { NetRadarTabsCard, type NetTabId } from "./NetRadarTabsCard";
-import { PopoverPureHeader, SysToolsPopoverSkeleton } from "./PopoverChrome";
+import {
+  PopoverFloatingNotice,
+  PopoverPureHeader,
+  SysToolsPopoverSkeleton,
+  type PopoverNoticeState,
+} from "./PopoverChrome";
 
 const MAX_HISTORY_POINTS = 60;
 
@@ -59,7 +63,7 @@ export const TaskbarNetPopover: React.FC = () => {
   const [probeBusy, setProbeBusy] = useState(false);
   const [probeReport, setProbeReport] = useState<LatencyProbeReport | null>(null);
   const [hostsBusyId, setHostsBusyId] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ text: string; tone: "ok" | "err" } | null>(null);
+  const [notice, setNotice] = useState<PopoverNoticeState | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showNotice = useCallback((text: string, tone: "ok" | "err" = "ok") => {
@@ -273,7 +277,7 @@ export const TaskbarNetPopover: React.FC = () => {
   return (
     <div
       data-testid="taskbar-net-popover"
-      className="flex h-screen w-screen flex-col overflow-hidden select-none"
+      className="relative flex h-screen w-screen flex-col overflow-hidden select-none"
       style={{
         backgroundColor: "var(--mote-app-bg)",
         color: "var(--mote-text-primary)",
@@ -318,27 +322,6 @@ export const TaskbarNetPopover: React.FC = () => {
       ) : (
         <>
           <div className="mote-animate-fade flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5">
-            {notice && (
-              <div
-                data-testid="net-popover-notice"
-                className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px] font-medium"
-                style={{
-                  backgroundColor:
-                    notice.tone === "err" ? "var(--mote-danger-soft)" : "var(--mote-success-soft)",
-                  color: notice.tone === "err" ? "var(--mote-danger)" : "var(--mote-success)",
-                }}
-              >
-                <span className="truncate">{notice.text}</span>
-                <button
-                  type="button"
-                  onClick={() => setNotice(null)}
-                  className="shrink-0 cursor-pointer opacity-75 hover:opacity-100"
-                >
-                  <X size={11} />
-                </button>
-              </div>
-            )}
-
             {/* 1. 双轨实时波形 + 网卡与单位快切 */}
             <div
               className="flex flex-col gap-2 rounded-[12px] p-2.5"
@@ -614,6 +597,11 @@ export const TaskbarNetPopover: React.FC = () => {
               <span>端口管理</span>
             </button>
           </div>
+          <PopoverFloatingNotice
+            notice={notice}
+            onDismiss={() => setNotice(null)}
+            testId="net-popover-notice"
+          />
         </>
       )}
     </div>
