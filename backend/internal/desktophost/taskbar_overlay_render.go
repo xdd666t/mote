@@ -224,53 +224,12 @@ func platformBrandDotColorForQuota(q contract.TaskbarAIPlatformQuota, light bool
 		if c, ok := parseHexColorNRGBA(q.BrandColorLight, 240); ok {
 			return c
 		}
-	} else {
-		if c, ok := parseHexColorNRGBA(q.BrandColorDark, 245); ok {
-			return c
-		}
+		return color.NRGBA{0, 103, 192, 235}
 	}
-	return platformBrandDotColor(q.Platform, light)
-}
-
-func platformBrandDotColor(platform string, light bool) color.NRGBA {
-	if light {
-		switch platform {
-		case "codex":
-			return color.NRGBA{16, 148, 112, 240}
-		case "antigravity":
-			return color.NRGBA{79, 98, 224, 240}
-		case "workbuddy":
-			return color.NRGBA{217, 119, 6, 240}
-		case "cursor":
-			return color.NRGBA{8, 145, 178, 240}
-		case "trae":
-			return color.NRGBA{219, 39, 119, 240}
-		case "qoder":
-			return color.NRGBA{124, 58, 237, 240}
-		case "kiro":
-			return color.NRGBA{147, 51, 234, 240}
-		default:
-			return color.NRGBA{0, 103, 192, 235}
-		}
+	if c, ok := parseHexColorNRGBA(q.BrandColorDark, 245); ok {
+		return c
 	}
-	switch platform {
-	case "codex":
-		return color.NRGBA{52, 211, 153, 245}
-	case "antigravity":
-		return color.NRGBA{129, 140, 248, 245}
-	case "workbuddy":
-		return color.NRGBA{251, 191, 36, 245}
-	case "cursor":
-		return color.NRGBA{56, 189, 248, 245}
-	case "trae":
-		return color.NRGBA{244, 114, 182, 245}
-	case "qoder":
-		return color.NRGBA{167, 139, 250, 245}
-	case "kiro":
-		return color.NRGBA{192, 132, 252, 245}
-	default:
-		return color.NRGBA{96, 205, 255, 240}
-	}
+	return color.NRGBA{96, 205, 255, 240}
 }
 
 // RenderTaskbarOverlayRGBA 兼容渲染入口（默认无 AI 快照、静息态）。
@@ -424,10 +383,6 @@ func RenderTaskbarOverlayWithZone(
 		q := slot.Quota
 		brandCol := platformBrandDotColorForQuota(q, isLight)
 		ringCol := resolveQuotaRingColor(q, pal)
-		glyphKey := q.GlyphKind
-		if glyphKey == "" {
-			glyphKey = q.Platform
-		}
 
 		textLeft := slot.Left
 		if !plan.CompactAI {
@@ -436,12 +391,12 @@ func RenderTaskbarOverlayWithZone(
 			ringR := px(8.8)
 			ringStroke := math.Max(1.6, px(1.85))
 			drawMiniQuotaRing(img, ringCx, ringCy, ringR, ringStroke, q.PrimaryPct, q.Unlimited, ringCol, pal.ringTrack)
-			drawPlatformVectorGlyph(img, glyphKey, ringCx, ringCy, px(4.3), scale, brandCol)
+			drawPlatformVectorGlyph(img, q, ringCx, ringCy, px(4.3), scale, brandCol)
 			textLeft = slot.Left + int(math.Round(px(23.5)))
 		} else {
 			// 紧凑模式上下对称栈叠：上行绘平台极简几何标识，下行正下方居中放 2 字母平台短码（与左侧 ↑/↓ 双行严丝合缝）
 			glyphCx := float64(slot.Left) + px(6.8)
-			drawPlatformVectorGlyph(img, glyphKey, glyphCx, row1Center, px(3.85), scale, brandCol)
+			drawPlatformVectorGlyph(img, q, glyphCx, row1Center, px(3.85), scale, brandCol)
 			tagCol := brandCol
 			tagCol.A = clampByte(float64(brandCol.A) * 0.85)
 			drawTextCentered(img, microTagFace, platformMicroCodeForQuota(q), glyphCx, botMicroTagBase, tagCol)

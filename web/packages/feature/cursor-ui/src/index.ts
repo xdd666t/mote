@@ -1,7 +1,7 @@
-import "@mote/aihub-core";
-import "./CursorDetailBody";
+import "./generated/rpcContract";
 
-export { CursorAccountCard, type CursorAccountCardProps } from "./CursorAccountCard";
-export { CursorDetailBody } from "./CursorDetailBody";
+export * from "./types";
+export { CursorIcon } from "./CursorIcon";
 export { CursorPage } from "./CursorPage";
+export { cursorAIPlugin } from "./plugin";
 export { CURSOR_ROUTE_ID, cursorFeatureManifest } from "./manifest";

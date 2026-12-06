@@ -34,7 +34,7 @@ export type RpcQueryOptions<TResp, TData = TResp> = Omit<
 
 /**
  * 面向「按需拉取 / 可轮询 / 远端网络读查询」的强类型 RPC Query Hook。
- * 高频后端推送快照（aihub.updated / jobs.updated / engines.updated 等）继续保留在 Zustand Vanilla Store 中。
+ * 高频后端推送快照（ai.platform.updated / jobs.updated / engines.updated 等）继续保留在 Zustand Vanilla Store 中。
  */
 export function useRpcQuery<
   M extends KnownRpcMethod,

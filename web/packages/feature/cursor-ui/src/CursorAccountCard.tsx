@@ -1,256 +1,127 @@
-import React from "react";
-import {
-  AlertTriangle,
-  Ban,
-  Clock,
-  Wallet,
-} from "lucide-react";
-import { formatCentsUSD, type CursorAccountRecord } from "@mote/aihub-core";
-import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
-import {
-  formatRemainingDuration,
-  maskIdentity,
-  planBadgeTone,
-  quotaTone,
-} from "@mote/aihub-core";
-import { AccountCardFooter } from "@mote/aihub-workbench";
-import { AccountCardHeader } from "@mote/aihub-workbench";
-import { SortableCardShell } from "@mote/aihub-workbench";
-import { PlatformUsageStrip } from "@mote/aihub-usage";
-import type { PlatformAccountUsageSummary } from "@mote/aihub-core";
+import React, { useState } from "react";
+import { Upload } from "lucide-react";
+import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { MoteBadge, MoteButton, MoteProgressBar, showMoteToast } from "@mote/core-design-system";
+import type {
+  PlatformCardRenderContext,
+  PlatformImportRenderContext,
+  PublicAccountEnvelope,
+} from "@mote/ai-sdk";
+import { AccountCardFrame } from "@mote/ai-workbench";
+import type { CursorPayload, CursorQuota } from "./types";
 
-export interface CursorAccountCardProps {
-  readonly account: CursorAccountRecord;
-  readonly groupName?: string;
-  readonly isActive: boolean;
-  readonly selected: boolean;
-  readonly isRefreshing: boolean;
-  readonly isSwitching: boolean;
-  readonly privacyMode: boolean;
-  readonly restartOnSwitch?: boolean;
-  readonly sortable: boolean;
-  readonly nowMs: number;
-  readonly usageSummary?: PlatformAccountUsageSummary;
-  readonly usageCurrency?: string;
-  readonly usageFxRate?: number;
-  readonly onOpenUsage?: () => void;
-  readonly onToggleSelect: () => void;
-  readonly onCopyIdentity: () => void;
-  readonly onOpenDetail: () => void;
-  readonly onSwitch: () => void;
-  readonly onOpenLaunchOptions?: () => void;
-  readonly onRefresh: () => void;
-  readonly onReauth: () => void;
-  readonly onExport?: () => void;
-  readonly onEdit: () => void;
-  readonly onDelete: () => void;
+function centsText(cents?: number): string {
+  if (typeof cents !== "number") return "-";
+  return `$${(cents / 100).toFixed(2)}`;
 }
 
-export const CursorAccountCard: React.FC<CursorAccountCardProps> = ({
-  account,
-  groupName,
-  isActive,
-  selected,
-  isRefreshing,
-  isSwitching,
-  privacyMode,
-  restartOnSwitch = true,
-  sortable,
-  nowMs,
-  usageSummary,
-  usageCurrency = "USD",
-  usageFxRate = 1,
-  onOpenUsage,
-  onToggleSelect,
-  onCopyIdentity,
-  onOpenDetail,
-  onSwitch,
-  onOpenLaunchOptions,
-  onRefresh,
-  onReauth,
-  onExport,
-  onEdit,
-  onDelete,
-}) => {
+export const CursorAccountCard: React.FC<{
+  readonly ctx: PlatformCardRenderContext<CursorPayload, CursorQuota>;
+}> = ({ ctx }) => {
+  const { account } = ctx;
   const q = account.quota;
-  const displayTitle = maskIdentity(account.email || account.name || account.authId || account.id, privacyMode);
-  const planBadge = (q?.planBadge || account.membershipType || "FREE").toUpperCase();
-  const planLabel = q?.planLabel || planBadge;
-  const periodLabel = q?.allowancePeriod === "weekly" ? "周窗口余量" : "月窗口余量";
-  const subtitle = [
-    q?.unifiedBilling ? "统一计费" : undefined,
-    account.isEnterprise ? "Enterprise" : account.isTeamMember ? "Team" : undefined,
-    account.notes,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-  const pct = q?.isUnlimited ? 100 : q?.hasUsage ? q.remainingPercent : 0;
-  const tone = account.isBanned ? "danger" : q?.isUnlimited ? "success" : quotaTone(pct);
-  const hasWallet = q?.credits?.balanceCents !== undefined;
-  const hasOnDemand = q?.onDemandUsedCents !== undefined || q?.teamOnDemandUsedCents !== undefined;
-  const hasAutoOrApi = q?.autoPercentUsed !== undefined || q?.apiPercentUsed !== undefined;
 
   return (
-    <SortableCardShell id={account.id} sortable={sortable} isActive={isActive} selected={selected} testId={`cursor-card-${account.id}`}>
-      <AccountCardHeader
-        platform="cursor"
-        title={displayTitle}
-        subtitle={subtitle || "Cursor"}
-        copyLabel="复制账号标识"
-        selected={selected}
-        groupName={groupName}
-        tags={account.tags}
-        onToggleSelect={onToggleSelect}
-        onCopyIdentity={onCopyIdentity}
-        badges={
-          <>
-            {account.isBanned && <MoteBadge tone="danger">受限</MoteBadge>}
-            <MoteBadge tone={planBadgeTone(planBadge)}>{planLabel}</MoteBadge>
-            {isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
-          </>
-        }
-      />
-
-      {account.isBanned && (
-        <div
-          className="flex items-center gap-1.5 rounded-[9px] px-2.5 py-1.5 text-[11px] font-medium"
-          style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
-        >
-          <Ban size={12} className="shrink-0" />
-          <span className="truncate">{account.statusReason || "账号当前不可用或已封禁"}</span>
-        </div>
-      )}
-
-      <div className="flex flex-col gap-2 rounded-[10px] px-3 py-2.5" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-        <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span style={{ color: "var(--mote-text-tertiary)" }}>{periodLabel}</span>
-          <div className="flex items-center gap-1.5 font-mono tabular-nums">
-            {q?.planLimitCents !== undefined && q.planLimitCents > 0 && (
-              <span style={{ color: "var(--mote-text-secondary)" }}>
-                {formatCentsUSD(q.planUsedCents)} / {formatCentsUSD(q.planLimitCents)}
-              </span>
-            )}
-            <span
-              className="font-bold"
-              style={{
-                color: !q?.hasUsage && !q?.isUnlimited
-                  ? "var(--mote-text-tertiary)"
-                  : tone === "danger"
-                    ? "var(--mote-danger)"
-                    : tone === "warning"
-                      ? "var(--mote-warning)"
-                      : "var(--mote-success)",
-              }}
-            >
-              {q?.isUnlimited ? "无限制" : q?.hasUsage ? `${pct}%` : "待刷新"}
+    <AccountCardFrame
+      ctx={ctx}
+      body={
+        <div className="flex flex-col gap-1.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <MoteBadge tone="neutral">{q?.unifiedBilling ? "Unified 计费" : q?.allowancePeriod || "订阅周期"}</MoteBadge>
+            <span className="font-mono font-semibold">
+              {q?.isUnlimited ? "无限" : q?.hasUsage ? `${q.remainingPercent}%` : "待刷新"}
             </span>
           </div>
-        </div>
-        {(q?.hasUsage || q?.isUnlimited) && <MoteProgressBar percent={pct} tone={tone} height={5} />}
-
-        {(hasAutoOrApi || hasWallet || hasOnDemand || q?.sandUsage) && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] font-mono tabular-nums">
-            {q?.autoPercentUsed !== undefined && (
-              <span className="rounded px-1.5 py-0.5" style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-secondary)" }}>
-                Auto {Math.round(q.autoPercentUsed)}%
-              </span>
-            )}
-            {q?.apiPercentUsed !== undefined && (
-              <span className="rounded px-1.5 py-0.5" style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-secondary)" }}>
-                API {Math.round(q.apiPercentUsed)}%
-              </span>
-            )}
-            {hasWallet && (
-              <span
-                data-testid={`cursor-wallet-${account.id}`}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold"
-                style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
-              >
-                <Wallet size={9} />
-                钱包 {formatCentsUSD(q?.credits?.balanceCents)}
-              </span>
-            )}
-            {hasOnDemand && (
-              <span className="rounded px-1.5 py-0.5" style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-secondary)" }}>
-                按量 {formatCentsUSD(q?.onDemandUsedCents ?? q?.teamOnDemandUsedCents)}
-                {(q?.onDemandLimitCents ?? q?.teamOnDemandLimitCents)
-                  ? ` / ${formatCentsUSD(q?.onDemandLimitCents ?? q?.teamOnDemandLimitCents)}`
-                  : ""}
-              </span>
-            )}
-            {q?.sandUsage && (
-              <span className="rounded px-1.5 py-0.5" style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-tertiary)" }}>
-                Sand {Math.round(q.sandUsage.percentUsed)}%{q.sandUsage.stale ? " (旧)" : ""}
-              </span>
-            )}
-          </div>
-        )}
-
-        {q?.allowanceResetAt && q.allowanceResetAt > nowMs ? (
-          <div className="flex items-center justify-end gap-1 font-mono text-[10px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
-            <Clock size={9} />
-            {formatRemainingDuration(q.allowanceResetAt, nowMs)}后重置
-          </div>
-        ) : null}
-      </div>
-
-      {!account.isBanned && (account.requiresReauth || account.quotaError) && (
-        <div
-          className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
-          style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
-        >
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <AlertTriangle size={12} className="shrink-0" />
-            <span className="truncate">{account.quotaError || account.reauthReason}</span>
-          </span>
-          {account.requiresReauth && (
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={onReauth}
-              className="shrink-0 font-semibold underline cursor-pointer"
-            >
-              重新授权
-            </button>
+          {q?.hasUsage && !q.isUnlimited && (
+            <MoteProgressBar
+              percent={q.remainingPercent}
+              tone={q.remainingPercent < 20 ? "danger" : q.remainingPercent < 45 ? "warning" : "success"}
+            />
+          )}
+          {q?.credits && typeof q.credits.balanceCents === "number" && (
+            <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+              <span>钱包余额</span>
+              <span className="font-mono font-medium">{centsText(q.credits.balanceCents)}</span>
+            </div>
           )}
         </div>
+      }
+    />
+  );
+};
+
+export const CursorDetailSections: React.FC<{
+  readonly account: PublicAccountEnvelope<CursorPayload, CursorQuota>;
+}> = ({ account }) => {
+  const q = account.quota;
+  if (!q) return null;
+  return (
+    <div
+      className="grid grid-cols-2 gap-2 rounded-[12px] p-3 text-xs sm:grid-cols-3"
+      style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+    >
+      {typeof q.autoPercentUsed === "number" && (
+        <div>
+          <div style={{ color: "var(--mote-text-tertiary)" }}>Auto 已用</div>
+          <div className="mt-0.5 font-mono font-medium">{q.autoPercentUsed.toFixed(1)}%</div>
+        </div>
       )}
+      {typeof q.apiPercentUsed === "number" && (
+        <div>
+          <div style={{ color: "var(--mote-text-tertiary)" }}>API 已用</div>
+          <div className="mt-0.5 font-mono font-medium">{q.apiPercentUsed.toFixed(1)}%</div>
+        </div>
+      )}
+      {typeof q.credits?.balanceCents === "number" && (
+        <div>
+          <div style={{ color: "var(--mote-text-tertiary)" }}>钱包余额</div>
+          <div className="mt-0.5 font-mono font-medium">{centsText(q.credits.balanceCents)}</div>
+        </div>
+      )}
+      {typeof q.onDemandUsedCents === "number" && (
+        <div>
+          <div style={{ color: "var(--mote-text-tertiary)" }}>按量已耗</div>
+          <div className="mt-0.5 font-mono font-medium">{centsText(q.onDemandUsedCents)}</div>
+        </div>
+      )}
+    </div>
+  );
+};
 
-      <PlatformUsageStrip
-        platform="cursor"
-        accountId={account.id}
-        tier={planBadge}
-        summary={usageSummary}
-        currency={usageCurrency}
-        fxRate={usageFxRate}
-        onOpenUsage={onOpenUsage}
-      />
+export const CursorTokenImportTab: React.FC<{ readonly ctx: PlatformImportRenderContext }> = ({ ctx }) => {
+  const env = useAppEnvironment();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
 
-      <AccountCardFooter
-        isActive={isActive}
-        isSwitching={isSwitching}
-        isRefreshing={isRefreshing}
-        switchTitle={
-          isActive
-            ? restartOnSwitch
-              ? "当前已是此账号，点击可再次切号并重启 Cursor"
-              : "当前已是此账号，点击可重新写入 state.vscdb"
-            : restartOnSwitch
-              ? "切到此账号并重启 Cursor"
-              : "切到此账号"
-        }
-        switchDisabled={isSwitching || account.isBanned}
-        onSwitch={onSwitch}
-        onOpenLaunchOptions={onOpenLaunchOptions}
-        exportTestId={`cursor-export-${account.id}`}
-        onExport={onExport}
-        onRefresh={onRefresh}
-        moreButtonTestId={`cursor-more-${account.id}`}
-        onOpenDetail={onOpenDetail}
-        onEdit={onEdit}
-        onDelete={onDelete}
+  const handleImport = async () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    try {
+      const res = await env.backend.call("cursor.importTokens", { text: text.trim() });
+      showMoteToast(`Cursor 凭据导入完成：新增 ${res.added}，更新 ${res.updated}`);
+      ctx.onDone();
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "导入失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3 text-xs" data-testid="cursor-token-import-tab">
+      <textarea
+        rows={5}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="粘贴 WorkosCursorSessionToken Cookie、JWT accessToken 或 JSON 对象/数组（自动拒绝 DPoP 绑定 session_rt_）..."
+        className="w-full rounded-[12px] p-3 font-mono text-xs outline-none"
+        style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
       />
-    </SortableCardShell>
+      <div className="flex justify-end">
+        <MoteButton size="sm" variant="primary" disabled={busy || !text.trim()} icon={<Upload size={12} />} onClick={() => void handleImport()}>
+          {busy ? "导入中..." : "导入 Cursor 凭据"}
+        </MoteButton>
+      </div>
+    </div>
   );
 };

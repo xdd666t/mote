@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"mote/backend/internal/feature/aihub"
+	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/feature/settings"
 	"mote/backend/internal/feature/systools"
 	"mote/backend/internal/feature/webdav"
@@ -45,22 +45,26 @@ func (g *RuntimeGraph) newWebdavDataPort() webdav.DataPort {
 
 func (p *backgroundWebdavPort) CollectPortableData() (webdav.PortableData, webdav.ManifestStats, error) {
 	curSettings := p.g.SettingsRuntime.Snapshot().Settings
-	aiSnap := p.g.AIHubRuntime.ExportSyncSnapshot()
+	aiBundle := p.g.AIRuntime.Transfer.ExportSyncBundle(context.Background())
 	hosts := p.g.SysToolsRuntime.ExportHostsProfiles()
 	trace := p.filterPortableTrace(p.g.Store.TraceSnapshot())
 
+	counts := make(map[string]int)
+	for _, a := range aiBundle.Accounts {
+		counts[a.Platform]++
+	}
 	stats := webdav.ManifestStats{
 		HasSettings:       true,
-		HasAIHubSettings:  aiSnap.Settings != nil,
-		GroupCount:        len(aiSnap.Groups),
-		WakeupTaskCount:   len(aiSnap.WakeupTasks),
+		HasAISettings:     aiBundle.GlobalSettings != nil || len(aiBundle.PlatformSettings) > 0,
+		GroupCount:        len(aiBundle.Groups),
+		WakeupTaskCount:   len(aiBundle.WakeupTasks),
 		HostsProfileCount: len(hosts),
 		TraceKeyCount:     len(trace),
 	}
-	stats.ApplyAIPlatformCounts(aiSnap.PlatformAccountCounts())
+	stats.ApplyAIPlatformCounts(counts)
 	return webdav.PortableData{
 		Settings:     curSettings,
-		AIHub:        aiSnap,
+		AI:           aiBundle,
 		HostsProfile: hosts,
 		Trace:        trace,
 	}, stats, nil
@@ -94,9 +98,9 @@ func (p *backgroundWebdavPort) DiffPortableData(incoming webdav.PortableData, mo
 		}
 	}
 
-	var inAI aihub.SyncSnapshot
-	if decodeInto(incoming.AIHub, &inAI) {
-		for _, m := range p.g.AIHubRuntime.DiffSyncModules(inAI, mode) {
+	var inAI spi.PortableBundleV2
+	if decodeInto(incoming.AI, &inAI) {
+		for _, m := range p.g.AIRuntime.Transfer.DiffSyncModules(context.Background(), inAI, mode) {
 			addMod(m.Label, m.Added, m.Updated, m.KeptLocal, m.Removed)
 		}
 	}
@@ -150,9 +154,9 @@ func (p *backgroundWebdavPort) ApplyPortableData(ctx context.Context, incoming w
 		}
 	}
 
-	var inAI aihub.SyncSnapshot
-	if decodeInto(incoming.AIHub, &inAI) {
-		if _, aErr := p.g.AIHubRuntime.ApplySyncSnapshot(ctx, inAI, mode); aErr != nil {
+	var inAI spi.PortableBundleV2
+	if decodeInto(incoming.AI, &inAI) {
+		if aErr := p.g.AIRuntime.Transfer.ApplySyncBundle(ctx, inAI, mode); aErr != nil {
 			return webdav.SyncDiffPreview{}, aErr
 		}
 	}

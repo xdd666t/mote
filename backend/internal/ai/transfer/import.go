@@ -1,0 +1,409 @@
+package transfer
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/spi"
+)
+
+// PreviewImport 解析一个或多个文件 (.zip / .json) 或原始粘贴文本，委托各平台插件认领条目，零硬编码。
+func (s *Service) PreviewImport(ctx context.Context, filePaths []string, rawText, platformHint, passphrase string) (spi.ImportPreviewResult, error) {
+	pv := newPendingPreview()
+	var labels []string
+
+	for _, rawPath := range filePaths {
+		clean := filepath.Clean(strings.TrimSpace(rawPath))
+		if clean == "" {
+			continue
+		}
+		info, err := os.Stat(clean)
+		if err != nil || info.IsDir() {
+			return spi.ImportPreviewResult{}, fmt.Errorf("无法读取导入文件: %s", clean)
+		}
+		if info.Size() > maxZipTotalBytes {
+			return spi.ImportPreviewResult{}, fmt.Errorf("导入文件超过安全上限 (64 MB): %s", filepath.Base(clean))
+		}
+		data, err := os.ReadFile(clean)
+		if err != nil {
+			return spi.ImportPreviewResult{}, err
+		}
+		labels = append(labels, filepath.Base(clean))
+		if needsPass, err := s.parseDataIntoPreview(data, filepath.Base(clean), platformHint, passphrase, pv); needsPass {
+			return spi.ImportPreviewResult{
+				DetectedFormat: EncryptedEnvelopeFormatV2, SourceLabel: filepath.Base(clean),
+				Encrypted: true, NeedsPassphrase: true,
+			}, nil
+		} else if err != nil {
+			return spi.ImportPreviewResult{}, err
+		}
+	}
+
+	if trimmed := strings.TrimSpace(rawText); trimmed != "" {
+		labels = append(labels, "粘贴文本")
+		if needsPass, err := s.parseDataIntoPreview([]byte(trimmed), "paste.json", platformHint, passphrase, pv); needsPass {
+			return spi.ImportPreviewResult{
+				DetectedFormat: EncryptedEnvelopeFormatV2, SourceLabel: "加密备份内容",
+				Encrypted: true, NeedsPassphrase: true,
+			}, nil
+		} else if err != nil {
+			return spi.ImportPreviewResult{}, err
+		}
+	}
+
+	if pv.totalCount() == 0 {
+		return spi.ImportPreviewResult{}, errors.New("未识别到有效的 AI 平台账号数据")
+	}
+	pv.SourceLabel = strings.Join(labels, ", ")
+	if pv.DetectedFormat == "" {
+		pv.DetectedFormat = "auto"
+	}
+	s.storePreview(pv)
+	return s.buildPreviewResult(ctx, pv), nil
+}
+
+func (s *Service) PreviewImportBytes(ctx context.Context, fileName string, data []byte, platformHint, passphrase string) (spi.ImportPreviewResult, error) {
+	if len(data) == 0 {
+		return spi.ImportPreviewResult{}, errors.New("上传文件内容为空")
+	}
+	if int64(len(data)) > maxZipTotalBytes {
+		return spi.ImportPreviewResult{}, errors.New("导入文件超过安全上限 (64 MB)")
+	}
+	pv := newPendingPreview()
+	cleanName := spi.NonEmptyOr(filepath.Base(strings.TrimSpace(fileName)), "upload.json")
+	if needsPass, err := s.parseDataIntoPreview(data, cleanName, platformHint, passphrase, pv); needsPass {
+		return spi.ImportPreviewResult{
+			DetectedFormat: EncryptedEnvelopeFormatV2, SourceLabel: cleanName,
+			Encrypted: true, NeedsPassphrase: true,
+		}, nil
+	} else if err != nil {
+		return spi.ImportPreviewResult{}, err
+	}
+	if pv.totalCount() == 0 {
+		return spi.ImportPreviewResult{}, errors.New("未识别到有效的 AI 平台账号数据")
+	}
+	pv.SourceLabel = cleanName
+	if pv.DetectedFormat == "" {
+		pv.DetectedFormat = "auto"
+	}
+	s.storePreview(pv)
+	return s.buildPreviewResult(ctx, pv), nil
+}
+
+func (s *Service) CommitImport(ctx context.Context, in spi.ImportCommitInput) (spi.ImportCommitResult, error) {
+	pv := s.takePreview(in.PreviewID)
+	if pv == nil {
+		return spi.ImportCommitResult{}, errors.New("导入预览已过期，请重新选择文件")
+	}
+	allowPlat := make(map[string]bool)
+	for _, p := range in.Platforms {
+		allowPlat[strings.ToLower(strings.TrimSpace(p))] = true
+	}
+
+	groupCount := 0
+	if in.ImportGroups {
+		for _, g := range pv.Groups {
+			if len(allowPlat) > 0 && !allowPlat[g.Platform] {
+				continue
+			}
+			if _, err := s.repo.UpsertGroup(ctx, g.Platform, g.ID, g.Name); err == nil {
+				groupCount++
+			}
+		}
+		for _, t := range pv.Tags {
+			if len(allowPlat) > 0 && !allowPlat[t.Platform] {
+				continue
+			}
+			_, _ = s.repo.UpsertTag(ctx, t.Platform, t.ID, t.Name)
+		}
+	}
+
+	imported, updated, skipped := 0, 0, 0
+	var touched []string
+	for plat, cmds := range pv.Commands {
+		if len(allowPlat) > 0 && !allowPlat[plat] {
+			skipped += len(cmds)
+			continue
+		}
+		touched = append(touched, plat)
+		for _, cmd := range cmds {
+			_, isNew, err := s.repo.UpsertAccount(ctx, cmd)
+			if err != nil {
+				skipped++
+				continue
+			}
+			if isNew {
+				imported++
+			} else {
+				updated++
+			}
+		}
+		s.host.NotifyPlatformChanged(plat)
+	}
+	if in.RefreshAfter {
+		scope := "all"
+		if len(touched) == 1 {
+			scope = touched[0]
+		}
+		s.host.TriggerRefreshAll(ctx, scope)
+	}
+	return spi.ImportCommitResult{
+		ImportedCount: imported,
+		UpdatedCount:  updated,
+		GroupCount:    groupCount,
+		SkippedCount:  skipped,
+		Platforms:     touched,
+		Overview:      s.host.BuildOverview(ctx),
+	}, nil
+}
+
+func (s *Service) parseDataIntoPreview(data []byte, fileName, platformHint, passphrase string, pv *pendingPreview) (needsPass bool, err error) {
+	if strings.HasSuffix(strings.ToLower(fileName), ".zip") || isZipMagic(data) {
+		entries, zErr := readZipJSONEntries(data)
+		if zErr != nil {
+			return false, zErr
+		}
+		pv.DetectedFormat = "zip_bundle"
+		for _, e := range entries {
+			hint := inferHintFromPath(e.Name, platformHint)
+			_, _ = s.parseJSONPayload(e.Raw, hint, passphrase, pv)
+		}
+		return false, nil
+	}
+	return s.parseJSONPayload(data, platformHint, passphrase, pv)
+}
+
+func (s *Service) parseJSONPayload(raw []byte, platformHint, passphrase string, pv *pendingPreview) (needsPass bool, err error) {
+	// 1. 加密信封 v2
+	if plain, isEnc, needP, decErr := TryOpenEncryptedEnvelope(raw, passphrase); isEnc {
+		if needP {
+			return true, nil
+		}
+		if decErr != nil {
+			return false, decErr
+		}
+		raw = plain
+		pv.DetectedFormat = EncryptedEnvelopeFormatV2
+	}
+
+	// 2. 托管 Vault 备份信封
+	var vaultWrap struct {
+		Format string `json:"format"`
+		Sealed string `json:"sealed"`
+	}
+	if json.Unmarshal(raw, &vaultWrap) == nil && vaultWrap.Format == "mote-ai-vault-v2" && vaultWrap.Sealed != "" {
+		plain := s.env.OpenSecret(vaultWrap.Sealed)
+		if plain == "" {
+			return false, errors.New("无法使用本机密钥解密该托管备份文件")
+		}
+		raw = []byte(plain)
+		pv.DetectedFormat = "mote-ai-vault-v2"
+	}
+
+	// 3. 标准 Mote Bundle V2
+	var bundle spi.PortableBundleV2
+	if json.Unmarshal(raw, &bundle) == nil && bundle.Schema == spi.BundleSchemaV2 {
+		pv.DetectedFormat = spi.BundleSchemaV2
+		pv.ExportedAt = bundle.ExportedAt
+		pv.Groups = append(pv.Groups, bundle.Groups...)
+		pv.Tags = append(pv.Tags, bundle.Tags...)
+		for _, pa := range bundle.Accounts {
+			var sealed string
+			if len(pa.Credentials) > 0 && string(pa.Credentials) != "null" {
+				sealed, _ = s.env.SealSecret(string(pa.Credentials))
+			}
+			cmd := spi.UpsertAccountCmd{
+				ID: pa.ID, Platform: pa.Platform, Identity: pa.Identity, DisplayName: pa.DisplayName,
+				PartitionKey: pa.PartitionKey, GroupID: pa.GroupID, Tags: pa.Tags, Notes: pa.Notes,
+				Status: pa.Status, RequiresReauth: pa.RequiresReauth,
+				CredentialsSealed: sealed, Payload: pa.Payload, Quota: pa.Quota,
+			}
+			pv.Commands[pa.Platform] = append(pv.Commands[pa.Platform], cmd)
+		}
+		return false, nil
+	}
+
+	// 4. 第三方 JSON 对象 / 数组 / 按行 Token —— 交给各已注册 TransferCapable 插件认领解析
+	items := extractRawCandidateMaps(raw)
+	for _, item := range items {
+		s.claimItemViaPlugins(item, platformHint, pv)
+	}
+	return false, nil
+}
+
+func (s *Service) claimItemViaPlugins(item map[string]any, hint string, pv *pendingPreview) {
+	// 优先让与 hint 匹配的平台尝试认领
+	cleanHint := strings.ToLower(strings.TrimSpace(hint))
+	plugins := s.host.AllPlugins()
+	if cleanHint != "" {
+		for _, p := range plugins {
+			if p.Descriptor().ID == cleanHint || strings.HasPrefix(cleanHint, p.Descriptor().ID+"_") {
+				if tc, ok := p.(spi.TransferCapable); ok {
+					if cmd, claimed, err := tc.ClaimImportItem(item, hint); claimed && err == nil {
+						cmd.Platform = p.Descriptor().ID
+						pv.Commands[cmd.Platform] = append(pv.Commands[cmd.Platform], cmd)
+						return
+					}
+				}
+			}
+		}
+	}
+	for _, p := range plugins {
+		if tc, ok := p.(spi.TransferCapable); ok {
+			if cmd, claimed, err := tc.ClaimImportItem(item, hint); claimed && err == nil {
+				cmd.Platform = p.Descriptor().ID
+				pv.Commands[cmd.Platform] = append(pv.Commands[cmd.Platform], cmd)
+				return
+			}
+		}
+	}
+}
+
+func extractRawCandidateMaps(raw []byte) []map[string]any {
+	trimmed := bytesTrimBOM(raw)
+	var arr []map[string]any
+	if json.Unmarshal(trimmed, &arr) == nil && len(arr) > 0 {
+		return arr
+	}
+	var single map[string]any
+	if json.Unmarshal(trimmed, &single) == nil && len(single) > 0 {
+		if sub, ok := single["accounts"].([]any); ok {
+			out := make([]map[string]any, 0, len(sub))
+			for _, v := range sub {
+				if m, ok := v.(map[string]any); ok {
+					out = append(out, m)
+				}
+			}
+			if len(out) > 0 {
+				return out
+			}
+		}
+		return []map[string]any{single}
+	}
+	// 按行原始文本 / token 逐行封装为 raw_line 交给插件认领
+	var out []map[string]any
+	for _, line := range strings.Split(strings.ReplaceAll(string(trimmed), "\r\n", "\n"), "\n") {
+		t := strings.TrimSpace(line)
+		if t == "" {
+			continue
+		}
+		var m map[string]any
+		if json.Unmarshal([]byte(t), &m) == nil && len(m) > 0 {
+			out = append(out, m)
+		} else {
+			out = append(out, map[string]any{"raw_token": t})
+		}
+	}
+	return out
+}
+
+func bytesTrimBOM(b []byte) []byte {
+	if len(b) >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
+		return b[3:]
+	}
+	return b
+}
+
+func inferHintFromPath(entryName, fallback string) string {
+	if strings.TrimSpace(fallback) != "" {
+		return fallback
+	}
+	parts := strings.Split(filepath.ToSlash(strings.ToLower(entryName)), "/")
+	if len(parts) > 1 {
+		return parts[0]
+	}
+	return ""
+}
+
+func newPendingPreview() *pendingPreview {
+	return &pendingPreview{
+		ID:        "imp_" + spi.RandomHex(8),
+		CreatedAt: time.Now(),
+		Commands:  make(map[string][]spi.UpsertAccountCmd),
+	}
+}
+
+func (p *pendingPreview) totalCount() int {
+	n := 0
+	for _, list := range p.Commands {
+		n += len(list)
+	}
+	return n
+}
+
+func (s *Service) storePreview(pv *pendingPreview) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for id, old := range s.previews {
+		if now.Sub(old.CreatedAt) > previewTTL {
+			delete(s.previews, id)
+		}
+	}
+	if len(s.previews) >= maxPreviewCache {
+		for id := range s.previews {
+			delete(s.previews, id)
+			break
+		}
+	}
+	s.previews[pv.ID] = pv
+}
+
+func (s *Service) takePreview(id string) *pendingPreview {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pv := s.previews[id]
+	delete(s.previews, id)
+	return pv
+}
+
+func (s *Service) buildPreviewResult(ctx context.Context, pv *pendingPreview) spi.ImportPreviewResult {
+	res := spi.ImportPreviewResult{
+		PreviewID:        pv.ID,
+		DetectedFormat:   pv.DetectedFormat,
+		SourceLabel:      pv.SourceLabel,
+		ExportedAt:       pv.ExportedAt,
+		TotalAccounts:    pv.totalCount(),
+		GroupCount:       len(pv.Groups),
+		SkippedPlatforms: pv.Skipped,
+		Warnings:         pv.Warnings,
+	}
+	for _, plug := range s.host.AllPlugins() {
+		d := plug.Descriptor()
+		cmds := pv.Commands[d.ID]
+		if len(cmds) == 0 {
+			continue
+		}
+		existing, _ := s.repo.ListAccounts(ctx, d.ID)
+		existMap := make(map[string]bool, len(existing))
+		for _, a := range existing {
+			existMap[a.ID] = true
+			if a.Identity != "" {
+				existMap[strings.ToLower(a.Identity)] = true
+			}
+		}
+		newCnt, mergeCnt := 0, 0
+		samples := make([]string, 0, 3)
+		for _, cmd := range cmds {
+			if existMap[cmd.ID] || (cmd.Identity != "" && existMap[strings.ToLower(cmd.Identity)]) {
+				mergeCnt++
+			} else {
+				newCnt++
+			}
+			if len(samples) < 3 {
+				samples = append(samples, spi.NonEmptyOr(cmd.DisplayName, spi.NonEmptyOr(cmd.Identity, cmd.ID)))
+			}
+		}
+		res.Platforms = append(res.Platforms, spi.ImportPlatformPreview{
+			Platform: d.ID, Label: d.DisplayName, Count: len(cmds),
+			NewCount: newCnt, MergeCount: mergeCnt, Samples: samples,
+		})
+	}
+	return res
+}

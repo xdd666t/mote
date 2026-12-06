@@ -83,25 +83,18 @@ type UploadResult struct {
 	Message             string   `json:"message"`
 }
 
-// ManifestStats 记录脱敏清单中的模块数量统计（零邮箱/Token/Key 明文）。
+// ManifestStats 记录脱敏清单中的模块数量统计（零邮箱/Token/Key 明文，动态按平台计数）。
 type ManifestStats struct {
 	HasSettings       bool           `json:"hasSettings"`
-	HasAIHubSettings  bool           `json:"hasAihubSettings"`
+	HasAISettings     bool           `json:"hasAiSettings"`
 	AIPlatformCounts  map[string]int `json:"aiPlatformCounts,omitempty"`
-	CodexCount        int            `json:"codexCount"`
-	AntigravityCount  int            `json:"antigravityCount"`
-	WorkBuddyCount    int            `json:"workbuddyCount"`
-	TraeCount         int            `json:"traeCount,omitempty"`
-	QoderCount        int            `json:"qoderCount,omitempty"`
-	KiroCount         int            `json:"kiroCount,omitempty"`
-	CursorCount       int            `json:"cursorCount,omitempty"`
 	GroupCount        int            `json:"groupCount"`
 	WakeupTaskCount   int            `json:"wakeupTaskCount"`
 	HostsProfileCount int            `json:"hostsProfileCount"`
 	TraceKeyCount     int            `json:"traceKeyCount"`
 }
 
-// ApplyAIPlatformCounts 写入动态 AI 平台账号计数，并同步填充历史兼容字段供旧版客户端读取。
+// ApplyAIPlatformCounts 写入动态 AI 平台账号计数（完全零平台硬编码）。
 func (s *ManifestStats) ApplyAIPlatformCounts(counts map[string]int) {
 	if s == nil {
 		return
@@ -112,13 +105,6 @@ func (s *ManifestStats) ApplyAIPlatformCounts(counts map[string]int) {
 			s.AIPlatformCounts[k] = v
 		}
 	}
-	s.CodexCount = counts["codex"]
-	s.AntigravityCount = counts["antigravity"]
-	s.WorkBuddyCount = counts["workbuddy"]
-	s.TraeCount = counts["trae"]
-	s.QoderCount = counts["qoder"]
-	s.KiroCount = counts["kiro"]
-	s.CursorCount = counts["cursor"]
 }
 
 // Manifest 存放于 .enc.zip 明文头 manifest.json，支持免密码查看基础概览。
@@ -151,7 +137,7 @@ type SyncBundle struct {
 // PortableData 聚合各特性模块的可移植业务数据（由 app/background 桥接提供）。
 type PortableData struct {
 	Settings     any               `json:"settings,omitempty"`
-	AIHub        any               `json:"aihub,omitempty"`
+	AI           any               `json:"ai,omitempty"`
 	HostsProfile any               `json:"hostsProfiles,omitempty"`
 	Trace        map[string]string `json:"trace,omitempty"`
 }

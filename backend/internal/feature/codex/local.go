@@ -1,0 +1,332 @@
+package codex
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/logging"
+	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/process"
+)
+
+type authFile struct {
+	AuthMode            string      `json:"auth_mode,omitempty"`
+	OpenAIAPIKey        any         `json:"OPENAI_API_KEY"`
+	BaseURL             string      `json:"base_url,omitempty"`
+	Tokens              *authTokens `json:"tokens,omitempty"`
+	PersonalAccessToken string      `json:"personal_access_token,omitempty"`
+	LastRefresh         any         `json:"last_refresh,omitempty"`
+}
+
+type authTokens struct {
+	IDToken      string `json:"id_token"`
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+	AccountID    string `json:"account_id,omitempty"`
+}
+
+func (p *Plugin) authJSONPath() string   { return filepath.Join(p.codexHomeDir(), "auth.json") }
+func (p *Plugin) configTOMLPath() string { return filepath.Join(p.codexHomeDir(), "config.toml") }
+
+func (p *Plugin) detectLocalCredential() (bool, string) {
+	home := p.codexHomeDir()
+	ap := p.authJSONPath()
+	if hostenv.FileExistsRegular(ap) {
+		return true, ap
+	}
+	agePath := filepath.Join(home, "secrets", "codex_auth.age")
+	if hostenv.FileExistsRegular(agePath) {
+		return true, agePath
+	}
+	if _, err := p.readWindowsDirectAuth(home); err == nil {
+		return true, "Windows 凭据管理器 (Codex Auth)"
+	}
+	return false, ap
+}
+
+func (p *Plugin) readLocalAuthRaw() ([]byte, error) {
+	home := p.codexHomeDir()
+	mode := parseCredStoreMode(home)
+	if mode == credModeKeyring || isDirectKeyringStore(home) {
+		if raw, err := p.readWindowsDirectAuth(home); err == nil && len(raw) > 0 {
+			return raw, nil
+		}
+		if raw, err := p.readWindowsAgeAuth(home, filepath.Join(home, "secrets", "codex_auth.age")); err == nil && len(raw) > 0 {
+			return raw, nil
+		}
+	}
+	if raw, err := os.ReadFile(p.authJSONPath()); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		return raw, nil
+	}
+	if raw, err := p.readWindowsAgeAuth(home, filepath.Join(home, "secrets", "codex_auth.age")); err == nil && len(raw) > 0 {
+		return raw, nil
+	}
+	if raw, err := p.readWindowsDirectAuth(home); err == nil && len(raw) > 0 {
+		return raw, nil
+	}
+	return nil, fmt.Errorf("未在本机找到 Codex 登录文件 (%s)", p.authJSONPath())
+}
+
+func (p *Plugin) ImportLocal(ctx context.Context, _ string) ([]spi.UpsertAccountCmd, error) {
+	raw, err := p.readLocalAuthRaw()
+	if err != nil {
+		return nil, err
+	}
+	var af authFile
+	if err = json.Unmarshal(raw, &af); err != nil {
+		return nil, fmt.Errorf("解析本机 Codex auth.json 失败: %w", err)
+	}
+	baseURL, apiModel := parseConfigTOML(p.configTOMLPath())
+	if strings.TrimSpace(af.BaseURL) != "" {
+		baseURL = strings.TrimSpace(af.BaseURL)
+	}
+	apiKey, _ := af.OpenAIAPIKey.(string)
+	apiKey = strings.TrimSpace(apiKey)
+
+	if (strings.EqualFold(af.AuthMode, "apikey") || af.Tokens == nil) && apiKey != "" {
+		masked := spi.MaskSecret(apiKey)
+		label := "API Key (" + masked + ")"
+		pl := Payload{AuthMode: "apikey", PlanType: "API_KEY", APIBaseURL: baseURL, APIModel: apiModel, APIKeyMasked: masked}
+		return []spi.UpsertAccountCmd{{
+			ID: spi.StableID("codex_key", apiKey), Platform: PlatformID, Identity: label, DisplayName: label,
+			CredentialsSealed: p.sealCredentials(Credentials{APIKey: apiKey}),
+			Payload:           hostenv.MustMarshalJSON(pl), MarkUsed: true, SetActive: true,
+		}}, nil
+	}
+	var bundle tokenBundle
+	accHint := ""
+	if af.Tokens != nil && strings.TrimSpace(af.Tokens.AccessToken) != "" {
+		bundle = tokenBundle{
+			IDToken: strings.TrimSpace(af.Tokens.IDToken), AccessToken: strings.TrimSpace(af.Tokens.AccessToken),
+			RefreshToken: strings.TrimSpace(af.Tokens.RefreshToken),
+		}
+		accHint = strings.TrimSpace(af.Tokens.AccountID)
+	} else if strings.TrimSpace(af.PersonalAccessToken) != "" {
+		bundle = tokenBundle{AccessToken: strings.TrimSpace(af.PersonalAccessToken)}
+	} else {
+		return nil, errors.New("本机 Codex auth.json 缺少有效 OAuth Token 或 API Key")
+	}
+	cmd := p.buildOAuthUpsertCmd(bundle, accHint, "")
+	cmd.SetActive = true
+	return []spi.UpsertAccountCmd{cmd}, nil
+}
+
+func (p *Plugin) buildOAuthUpsertCmd(tokens tokenBundle, accountIDHint, reauthID string) spi.UpsertAccountCmd {
+	ident := ExtractIdentity(tokens.IDToken, tokens.AccessToken)
+	if ident.AccountID == "" {
+		ident.AccountID = strings.TrimSpace(accountIDHint)
+	}
+	email := ident.Email
+	if email == "" {
+		if ident.AccountID != "" {
+			email = ident.AccountID
+		} else {
+			sum := sha256.Sum256([]byte(tokens.AccessToken))
+			email = "codex-" + hex.EncodeToString(sum[:4])
+		}
+	}
+	targetID := strings.TrimSpace(reauthID)
+	if targetID == "" {
+		targetID = spi.StableID("codex", email+"|"+ident.AccountID+"|"+ident.OrganizationID)
+	}
+	pl := Payload{
+		AuthMode: "oauth", UserID: ident.UserID, PlanType: ident.PlanType,
+		AccountID: ident.AccountID, OrganizationID: ident.OrganizationID,
+		TokenGeneration: 1, TokenUpdatedAt: time.Now().Unix(),
+	}
+	return spi.UpsertAccountCmd{
+		ID: targetID, Platform: PlatformID, Identity: email,
+		CredentialsSealed: p.sealCredentials(Credentials{
+			AccessToken: tokens.AccessToken, RefreshToken: tokens.RefreshToken, IDToken: tokens.IDToken,
+		}),
+		Payload: hostenv.MustMarshalJSON(pl), MarkUsed: true,
+	}
+}
+
+func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error) {
+	pl := decodePayload(acc)
+	if err := validateSwitchPreconditions(acc, pl); err != nil {
+		return spi.SwitchResult{}, err
+	}
+	p.syncActiveLocalBeforeSwitch(ctx)
+	if latest, found, _ := p.svc.Store.GetAccount(ctx, acc.ID); found {
+		acc = latest
+		pl = decodePayload(acc)
+	}
+
+	label := spi.NonEmptyOr(acc.DisplayName, acc.Identity)
+	taskID := "sw_" + spi.RandomHex(4)
+	if p.svc.SwitchSafety != nil {
+		p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "正在校验凭据与留存切前快照")
+	}
+
+	creds := p.openCredentials(acc)
+	if pl.AuthMode != "apikey" && isJWTExpired(creds.AccessToken) && creds.RefreshToken != "" {
+		refreshed, errCode, err := p.refreshToken(ctx, creds.RefreshToken, creds.IDToken)
+		if err != nil {
+			_, reauth, revoked, friendly := classifyAuthError(errCode, err.Error())
+			p.recordAuthError(ctx, acc, pl, logging.RedactSecrets(friendly), reauth, revoked)
+			return spi.SwitchResult{}, fmt.Errorf("切号前刷新过期 Codex Token 失败: %s", logging.RedactSecrets(friendly))
+		}
+		creds.AccessToken, creds.RefreshToken, creds.IDToken = refreshed.AccessToken, refreshed.RefreshToken, refreshed.IDToken
+		pl.TokenGeneration++
+		pl.TokenUpdatedAt = time.Now().Unix()
+		sealed := p.sealCredentials(creds)
+		_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+			CredentialsSealed: &sealed, Payload: hostenv.MustMarshalJSON(pl),
+			RequiresReauth: hostenv.BoolPtr(false), ReauthReason: hostenv.StrPtr(""),
+		})
+	}
+
+	gs := p.svc.Store.GetGlobalSettings(ctx)
+	cfg := p.loadSettings(ctx)
+	restartClient := gs.RestartOnSwitch
+	if opts.RestartClient != nil {
+		restartClient = *opts.RestartClient
+	}
+
+	home := p.codexHomeDir()
+	authPath := p.authJSONPath()
+	cfgPath := p.configTOMLPath()
+	agePath := filepath.Join(home, "secrets", "codex_auth.age")
+	snapFiles := []string{authPath, agePath, cfgPath}
+	var wslAuthPath string
+	if cfg.SyncWSL && cfg.WSLConfigDir != "" {
+		wslAuthPath = filepath.Join(cfg.WSLConfigDir, "auth.json")
+		snapFiles = append(snapFiles, wslAuthPath)
+	}
+	ageTarget, ageUser := keyringTargetNames(home, "codex", "secrets")
+	dirTarget, dirUser := keyringTargetNames(home, "Codex Auth", "cli")
+	snapID := ""
+	if p.svc.SwitchSafety != nil {
+		snapID = p.svc.SwitchSafety.CaptureSnapshot(PlatformID, snapFiles, [][2]string{{ageTarget, ageUser}, {dirTarget, dirUser}})
+	}
+
+	var warns []string
+	restarted := false
+	useSpec := (strings.EqualFold(opts.Target, "specified") || (opts.Target == "" && cfg.RestartAppOnSwitch)) && cfg.SpecifiedAppPath != ""
+	if restartClient {
+		if p.svc.SwitchSafety != nil {
+			p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在完整关闭 Codex 客户端进程树")
+		}
+		if useSpec && !process.IsWindowsAppsPath(cfg.SpecifiedAppPath) {
+			_ = p.svc.Host.Launcher().StopProcessTree(ctx, []string{filepath.Base(cfg.SpecifiedAppPath)}, nil, 6*time.Second)
+		} else {
+			_ = p.StopClient(ctx, "")
+		}
+	}
+
+	if p.svc.SwitchSafety != nil {
+		p.svc.SwitchSafety.EmitStage(taskID, 3, 4, label, "正在原子写入 Codex 登录凭据")
+	}
+	nextPayload, err := buildAuthPayload(pl, creds)
+	if err != nil {
+		return spi.SwitchResult{}, err
+	}
+	merged := mergeAuthJSON(authPath, nextPayload)
+	writtenTargets, err := p.writeCredStoreForSwitch(home, authPath, agePath, merged)
+	if err != nil {
+		return spi.SwitchResult{}, err
+	}
+	if pl.AuthMode == "apikey" && (pl.APIBaseURL != "" || pl.APIModel != "") {
+		_ = patchConfigTOML(cfgPath, pl.APIBaseURL, pl.APIModel)
+	}
+	if wslAuthPath != "" {
+		wslMerged := mergeAuthJSON(wslAuthPath, nextPayload)
+		if enc, mErr := json.MarshalIndent(wslMerged, "", "  "); mErr == nil {
+			if wErr := persistence.AtomicWriteFile(wslAuthPath, append(enc, '\n'), 0o600); wErr != nil {
+				warns = append(warns, "同步 WSL auth.json 失败: "+wErr.Error())
+			} else {
+				writtenTargets = append(writtenTargets, wslAuthPath)
+				if pl.AuthMode == "apikey" && (pl.APIBaseURL != "" || pl.APIModel != "") {
+					_ = patchConfigTOML(filepath.Join(cfg.WSLConfigDir, "config.toml"), pl.APIBaseURL, pl.APIModel)
+				}
+			}
+		}
+	}
+
+	if restartClient {
+		if p.svc.SwitchSafety != nil {
+			p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在重启 Codex 客户端")
+		}
+		if useSpec && !process.IsWindowsAppsPath(cfg.SpecifiedAppPath) {
+			if !hostenv.FileExistsRegular(cfg.SpecifiedAppPath) {
+				warns = append(warns, "指定重启应用路径不存在: "+cfg.SpecifiedAppPath)
+			} else if _, lErr := p.svc.Host.Launcher().LaunchDetachedWithEnv(cfg.SpecifiedAppPath, nil, nil, ""); lErr != nil {
+				warns = append(warns, "重启指定应用失败: "+lErr.Error())
+			} else {
+				restarted = true
+			}
+		} else if lErr := p.LaunchClient(ctx, ""); lErr != nil {
+			warns = append(warns, lErr.Error())
+		} else {
+			restarted = true
+		}
+	}
+
+	warnText := strings.Join(warns, "；")
+	writtenStr := strings.Join(writtenTargets, " | ")
+	if p.svc.SwitchSafety != nil {
+		p.svc.SwitchSafety.EmitDone(taskID, label, warnText)
+		p.svc.SwitchSafety.RecordHistory(ctx, spi.SwitchHistoryEntry{
+			Platform: PlatformID, AccountID: acc.ID, AccountLabel: label,
+			Trigger: spi.NonEmptyOr(opts.Trigger, "manual"), WrittenTarget: writtenStr,
+			SnapshotID: snapID, CreatedAt: time.Now().UnixMilli(),
+		})
+	}
+	return spi.SwitchResult{
+		Platform: PlatformID, AccountID: acc.ID, AccountLabel: label,
+		SnapshotID: snapID, WrittenTarget: writtenStr, Restarted: restarted, RestartWarn: warnText,
+	}, nil
+}
+
+func buildAuthPayload(pl Payload, creds Credentials) (map[string]any, error) {
+	if pl.AuthMode == "apikey" {
+		if creds.APIKey == "" {
+			return nil, errors.New("API Key 账号缺少有效密钥")
+		}
+		return map[string]any{"auth_mode": "apikey", "OPENAI_API_KEY": creds.APIKey}, nil
+	}
+	if creds.AccessToken == "" {
+		return nil, errors.New("Codex OAuth 账号缺少 access_token")
+	}
+	if creds.IDToken == "" && creds.RefreshToken == "" {
+		return map[string]any{"OPENAI_API_KEY": nil, "personal_access_token": creds.AccessToken}, nil
+	}
+	tokObj := map[string]any{"id_token": creds.IDToken, "access_token": creds.AccessToken, "refresh_token": creds.RefreshToken}
+	if pl.AccountID != "" {
+		tokObj["account_id"] = pl.AccountID
+	}
+	out := map[string]any{"auth_mode": "chatgpt", "OPENAI_API_KEY": nil, "tokens": tokObj}
+	if pl.TokenUpdatedAt > 0 {
+		out["last_refresh"] = time.Unix(pl.TokenUpdatedAt, 0).UTC().Format(time.RFC3339)
+	}
+	return out, nil
+}
+
+func validateSwitchPreconditions(acc spi.StoredAccount, pl Payload) error {
+	if pl.AuthMode == "apikey" {
+		return nil
+	}
+	if pl.DeviceRestricted {
+		return errors.New("该 Codex 账号已触发设备限制（Device limit reached），已拦截切号")
+	}
+	if pl.TokenRevoked {
+		return errors.New("该 Codex 账号授权已被撤销或失效，请重新登录后再切换")
+	}
+	if acc.RequiresReauth {
+		return errors.New("该 Codex 账号需要重新授权后再切换")
+	}
+	return nil
+}

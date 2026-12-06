@@ -1,0 +1,425 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/spi"
+)
+
+const (
+	maxSwitchHistoryRows = 60
+)
+
+// --- Managed Instances ---
+
+func (r *Repository) ListInstances(ctx context.Context, platform string) ([]spi.ManagedInstance, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	p := normPlatform(platform)
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if p == "" || p == "all" {
+		rows, err = r.db.QueryContext(ctx, `SELECT config_json FROM ai_instances ORDER BY platform ASC, created_at ASC`)
+	} else {
+		rows, err = r.db.QueryContext(ctx, `SELECT config_json FROM ai_instances WHERE platform = ? ORDER BY created_at ASC`, p)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]spi.ManagedInstance, 0)
+	for rows.Next() {
+		var raw string
+		if rows.Scan(&raw) == nil {
+			var inst spi.ManagedInstance
+			if json.Unmarshal([]byte(raw), &inst) == nil {
+				out = append(out, inst)
+			}
+		}
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) GetInstance(ctx context.Context, id string) (spi.ManagedInstance, bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var raw string
+	err := r.db.QueryRowContext(ctx, `SELECT config_json FROM ai_instances WHERE id = ?`, strings.TrimSpace(id)).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return spi.ManagedInstance{}, false, nil
+	}
+	if err != nil {
+		return spi.ManagedInstance{}, false, err
+	}
+	var inst spi.ManagedInstance
+	if err = json.Unmarshal([]byte(raw), &inst); err != nil {
+		return spi.ManagedInstance{}, false, err
+	}
+	return inst, true, nil
+}
+
+func (r *Repository) SaveInstance(ctx context.Context, inst spi.ManagedInstance) error {
+	inst.Platform = normPlatform(inst.Platform)
+	raw, err := json.Marshal(inst)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UnixMilli()
+	if inst.CreatedAt == 0 {
+		inst.CreatedAt = now
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err = r.db.ExecContext(ctx, `
+		INSERT INTO ai_instances(id, platform, name, bind_account_id, profile_dir, config_json, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			name=excluded.name,
+			bind_account_id=excluded.bind_account_id,
+			profile_dir=excluded.profile_dir,
+			config_json=excluded.config_json,
+			updated_at=excluded.updated_at
+	`, inst.ID, inst.Platform, inst.Name, inst.BindAccountID, inst.ProfileDir, string(raw), inst.CreatedAt, now)
+	if err == nil {
+		r.bumpRevisionLocked(inst.Platform)
+	}
+	return err
+}
+
+func (r *Repository) DeleteInstance(ctx context.Context, id string) (spi.ManagedInstance, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var raw string
+	err := r.db.QueryRowContext(ctx, `SELECT config_json FROM ai_instances WHERE id = ?`, strings.TrimSpace(id)).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return spi.ManagedInstance{}, fmt.Errorf("未找到多开实例: %s", id)
+	}
+	if err != nil {
+		return spi.ManagedInstance{}, err
+	}
+	var inst spi.ManagedInstance
+	_ = json.Unmarshal([]byte(raw), &inst)
+	if _, err = r.db.ExecContext(ctx, `DELETE FROM ai_instances WHERE id = ?`, strings.TrimSpace(id)); err != nil {
+		return spi.ManagedInstance{}, err
+	}
+	r.bumpRevisionLocked(inst.Platform)
+	return inst, nil
+}
+
+// --- Proxies & Bindings ---
+
+func (r *Repository) ListProxyProfiles(ctx context.Context) ([]spi.StoredProxyProfile, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	rows, err := r.db.QueryContext(ctx, `SELECT profile_json FROM ai_proxies ORDER BY updated_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]spi.StoredProxyProfile, 0)
+	for rows.Next() {
+		var raw string
+		if rows.Scan(&raw) == nil {
+			var p spi.StoredProxyProfile
+			if json.Unmarshal([]byte(raw), &p) == nil {
+				out = append(out, p)
+			}
+		}
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) GetProxyProfile(ctx context.Context, id string) (spi.StoredProxyProfile, bool, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var raw string
+	err := r.db.QueryRowContext(ctx, `SELECT profile_json FROM ai_proxies WHERE id = ?`, strings.TrimSpace(id)).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return spi.StoredProxyProfile{}, false, nil
+	}
+	if err != nil {
+		return spi.StoredProxyProfile{}, false, err
+	}
+	var p spi.StoredProxyProfile
+	return p, json.Unmarshal([]byte(raw), &p) == nil, nil
+}
+
+func (r *Repository) SaveProxyProfile(ctx context.Context, p spi.StoredProxyProfile) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err = r.db.ExecContext(ctx, `
+		INSERT INTO ai_proxies(id, name, profile_json, updated_at) VALUES(?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, profile_json=excluded.profile_json, updated_at=excluded.updated_at
+	`, p.ID, p.Name, string(raw), p.UpdatedAt)
+	if err == nil {
+		r.bumpRevisionLocked("")
+	}
+	return err
+}
+
+func (r *Repository) DeleteProxyProfile(ctx context.Context, id string) error {
+	pid := strings.TrimSpace(id)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	res, err := r.db.ExecContext(ctx, `DELETE FROM ai_proxies WHERE id = ?`, pid)
+	if err != nil {
+		return err
+	}
+	if aff, _ := res.RowsAffected(); aff == 0 {
+		return fmt.Errorf("未找到代理档案: %s", pid)
+	}
+	// 级联清理引用此档案的绑定
+	rows, qErr := r.db.QueryContext(ctx, `SELECT scope_key, config_json FROM ai_proxy_bindings`)
+	if qErr == nil {
+		var dropKeys []string
+		for rows.Next() {
+			var k, raw string
+			if rows.Scan(&k, &raw) == nil {
+				var cfg spi.ProxyBindingConfig
+				if json.Unmarshal([]byte(raw), &cfg) == nil && cfg.Mode == spi.ProxyModeProfile && cfg.ProfileID == pid {
+					dropKeys = append(dropKeys, k)
+				}
+			}
+		}
+		rows.Close()
+		for _, k := range dropKeys {
+			_, _ = r.db.ExecContext(ctx, `DELETE FROM ai_proxy_bindings WHERE scope_key = ?`, k)
+		}
+	}
+	r.bumpRevisionLocked("")
+	return nil
+}
+
+func (r *Repository) GetProxyBinding(ctx context.Context, scopeKey string) (spi.ProxyBindingConfig, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var raw string
+	if err := r.db.QueryRowContext(ctx, `SELECT config_json FROM ai_proxy_bindings WHERE scope_key = ?`, scopeKey).Scan(&raw); err != nil {
+		return spi.ProxyBindingConfig{}, false
+	}
+	var cfg spi.ProxyBindingConfig
+	if json.Unmarshal([]byte(raw), &cfg) != nil {
+		return spi.ProxyBindingConfig{}, false
+	}
+	return cfg, true
+}
+
+func (r *Repository) SetProxyBinding(ctx context.Context, scopeKey string, cfg *spi.ProxyBindingConfig) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var err error
+	if cfg == nil {
+		_, err = r.db.ExecContext(ctx, `DELETE FROM ai_proxy_bindings WHERE scope_key = ?`, scopeKey)
+	} else {
+		raw, mErr := json.Marshal(cfg)
+		if mErr != nil {
+			return mErr
+		}
+		_, err = r.db.ExecContext(ctx, `
+			INSERT INTO ai_proxy_bindings(scope_key, config_json, updated_at) VALUES(?, ?, ?)
+			ON CONFLICT(scope_key) DO UPDATE SET config_json=excluded.config_json, updated_at=excluded.updated_at
+		`, scopeKey, string(raw), time.Now().UnixMilli())
+	}
+	if err == nil {
+		r.bumpRevisionLocked("")
+	}
+	return err
+}
+
+func (r *Repository) ListProxyBindingsByPrefix(ctx context.Context, prefix string) map[string]spi.ProxyBindingConfig {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string]spi.ProxyBindingConfig)
+	rows, err := r.db.QueryContext(ctx, `SELECT scope_key, config_json FROM ai_proxy_bindings WHERE scope_key LIKE ?`, prefix+"%")
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, raw string
+		if rows.Scan(&k, &raw) == nil {
+			var cfg spi.ProxyBindingConfig
+			if json.Unmarshal([]byte(raw), &cfg) == nil {
+				out[strings.TrimPrefix(k, prefix)] = cfg
+			}
+		}
+	}
+	return out
+}
+
+// --- Fingerprints & Bindings ---
+
+func (r *Repository) ListFingerprintProfiles(ctx context.Context) ([]spi.DeviceFingerprintProfile, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	rows, err := r.db.QueryContext(ctx, `SELECT profile_json FROM ai_fingerprints ORDER BY updated_at ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]spi.DeviceFingerprintProfile, 0)
+	for rows.Next() {
+		var raw string
+		if rows.Scan(&raw) == nil {
+			var fp spi.DeviceFingerprintProfile
+			if json.Unmarshal([]byte(raw), &fp) == nil {
+				out = append(out, fp)
+			}
+		}
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) SaveFingerprintProfile(ctx context.Context, fp spi.DeviceFingerprintProfile) error {
+	raw, err := json.Marshal(fp)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err = r.db.ExecContext(ctx, `
+		INSERT INTO ai_fingerprints(id, name, profile_json, updated_at) VALUES(?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, profile_json=excluded.profile_json, updated_at=excluded.updated_at
+	`, fp.ID, fp.Name, string(raw), fp.UpdatedAt)
+	if err == nil {
+		r.bumpRevisionLocked("")
+	}
+	return err
+}
+
+func (r *Repository) DeleteFingerprintProfile(ctx context.Context, id string) error {
+	fid := strings.TrimSpace(id)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	res, err := r.db.ExecContext(ctx, `DELETE FROM ai_fingerprints WHERE id = ?`, fid)
+	if err != nil {
+		return err
+	}
+	if aff, _ := res.RowsAffected(); aff == 0 {
+		return fmt.Errorf("未找到设备指纹档案: %s", fid)
+	}
+	_, _ = r.db.ExecContext(ctx, `DELETE FROM ai_fingerprint_bindings WHERE fingerprint_id = ?`, fid)
+	r.bumpRevisionLocked("")
+	return nil
+}
+
+func (r *Repository) GetAccountFingerprintBinding(ctx context.Context, accountKey string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var fid string
+	_ = r.db.QueryRowContext(ctx, `SELECT fingerprint_id FROM ai_fingerprint_bindings WHERE account_key = ?`, accountKey).Scan(&fid)
+	return fid
+}
+
+func (r *Repository) SetAccountFingerprintBinding(ctx context.Context, accountKey, fpID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var err error
+	if strings.TrimSpace(fpID) == "" {
+		_, err = r.db.ExecContext(ctx, `DELETE FROM ai_fingerprint_bindings WHERE account_key = ?`, accountKey)
+	} else {
+		_, err = r.db.ExecContext(ctx, `
+			INSERT INTO ai_fingerprint_bindings(account_key, fingerprint_id, updated_at) VALUES(?, ?, ?)
+			ON CONFLICT(account_key) DO UPDATE SET fingerprint_id=excluded.fingerprint_id, updated_at=excluded.updated_at
+		`, accountKey, strings.TrimSpace(fpID), time.Now().UnixMilli())
+	}
+	if err == nil {
+		r.bumpRevisionLocked("")
+	}
+	return err
+}
+
+func (r *Repository) ListFingerprintBindingsByPlatform(ctx context.Context, platform string) map[string]string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	prefix := normPlatform(platform) + ":"
+	out := make(map[string]string)
+	rows, err := r.db.QueryContext(ctx, `SELECT account_key, fingerprint_id FROM ai_fingerprint_bindings WHERE account_key LIKE ?`, prefix+"%")
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, v string
+		if rows.Scan(&k, &v) == nil {
+			out[strings.TrimPrefix(k, prefix)] = v
+		}
+	}
+	return out
+}
+
+// --- Switch History & Rollback Snapshots ---
+
+func (r *Repository) AppendSwitchHistory(ctx context.Context, entry spi.SwitchHistoryEntry, snapshotSealed string) error {
+	entry.Platform = normPlatform(entry.Platform)
+	if entry.ID == "" {
+		entry.ID = "sw_" + spi.RandomHex(6)
+	}
+	if entry.CreatedAt == 0 {
+		entry.CreatedAt = time.Now().UnixMilli()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO ai_switch_history(id, platform, account_id, account_label, trigger_kind, written_target, snapshot_id, snapshot_sealed, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, entry.ID, entry.Platform, entry.AccountID, entry.AccountLabel, entry.Trigger, entry.WrittenTarget, entry.SnapshotID, snapshotSealed, entry.CreatedAt)
+	if err == nil {
+		_, _ = r.db.ExecContext(ctx, `DELETE FROM ai_switch_history WHERE id NOT IN (SELECT id FROM ai_switch_history ORDER BY created_at DESC LIMIT ?)`, maxSwitchHistoryRows)
+		r.bumpRevisionLocked(entry.Platform)
+	}
+	return err
+}
+
+func (r *Repository) ListSwitchHistory(ctx context.Context, platform string) ([]spi.SwitchHistoryEntry, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	p := normPlatform(platform)
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if p == "" || p == "all" {
+		rows, err = r.db.QueryContext(ctx, `SELECT id, platform, account_id, account_label, trigger_kind, written_target, snapshot_id, snapshot_sealed, created_at FROM ai_switch_history ORDER BY created_at DESC LIMIT ?`, maxSwitchHistoryRows)
+	} else {
+		rows, err = r.db.QueryContext(ctx, `SELECT id, platform, account_id, account_label, trigger_kind, written_target, snapshot_id, snapshot_sealed, created_at FROM ai_switch_history WHERE platform = ? ORDER BY created_at DESC LIMIT ?`, p, maxSwitchHistoryRows)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]spi.SwitchHistoryEntry, 0)
+	for rows.Next() {
+		var (
+			e      spi.SwitchHistoryEntry
+			sealed string
+		)
+		if sErr := rows.Scan(&e.ID, &e.Platform, &e.AccountID, &e.AccountLabel, &e.Trigger, &e.WrittenTarget, &e.SnapshotID, &sealed, &e.CreatedAt); sErr != nil {
+			return nil, sErr
+		}
+		e.CanRollback = strings.TrimSpace(e.SnapshotID) != "" && strings.TrimSpace(sealed) != ""
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) GetSwitchSnapshotSealed(ctx context.Context, snapshotID string) (platform string, sealed string, ok bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	err := r.db.QueryRowContext(ctx, `SELECT platform, snapshot_sealed FROM ai_switch_history WHERE snapshot_id = ? LIMIT 1`, strings.TrimSpace(snapshotID)).Scan(&platform, &sealed)
+	if err != nil || strings.TrimSpace(sealed) == "" {
+		return "", "", false
+	}
+	return platform, sealed, true
+}

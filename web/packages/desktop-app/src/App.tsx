@@ -14,7 +14,7 @@ import {
   normalizeSettingsSnapshot,
   registerUpdaterPromptPresenter,
 } from "@mote/domain";
-import { AIHubRuntimeProvider } from "@mote/feature-ai-overview-ui";
+import { AIRuntimeProvider } from "@mote/feature-ai-overview-ui";
 import { BoundlessLifecycleSync } from "@mote/feature-boundless-ui";
 import { registerDesktopUpdaterPresenter } from "@mote/feature-updater-ui";
 import { ensureDesktopFeaturesRegistered } from "./featureRegistry";
@@ -182,10 +182,10 @@ export const App: React.FC = () => {
                 extraViewRenderer()
               )
             ) : (
-              <AIHubRuntimeProvider>
+              <AIRuntimeProvider>
                 <BoundlessLifecycleSync />
                 <ShellPage routeRenderers={routeRenderers} />
-              </AIHubRuntimeProvider>
+              </AIRuntimeProvider>
             )}
           </MoteOverlayProvider>
         </ThemeSynchronizer>

@@ -1,25 +1,26 @@
 # Mote — 本地高权限全能硬核工具箱协作规范
 
 ## 架构分层（单向 DAG，由 `mote-cli arch check` 自动阻断）
-- Go 后端：`core/*` ← `feature/*` ← `app/{desktopipc, background}` ← `desktophost`
-  - `core/` 严禁反向依赖 `feature/`、`app/`、`desktophost/`、`mygo`，且 `core/persistence` 严禁硬编码业务工坊轨迹键；
-  - `feature/<id>/` 严禁引入 `github.com/egoist/mygo`、`desktophost`、`internal/app/*`，严禁横向互引，严禁绕过 `core/process` 直接调用 `os/exec`，单文件硬上限 `<= 600` 行；
-  - 各自治业务工坊（`aihub` / `systools` / `boundless`）在自身包内自声明 `Contract()`（RPC 契约、SSE 事件、OperationTrace 命名空间、自定义 CORS 头）与 `RegisterRPC()`；原非 AI 重型工坊（`vision` / `doc` / `media` / `sysgeek` / `engines`）已拆出至独立无界仓库（Boundless），由 `boundless` 宿主模块运行期动态挂载与卸载；
-  - `aihub` 内部进一步执行子包单向 DAG（详见 [backend/internal/feature/aihub/ARCHITECTURE.md](./backend/internal/feature/aihub/ARCHITECTURE.md) 与 [web/packages/aihub/ARCHITECTURE.md](./web/packages/aihub/ARCHITECTURE.md)）：后端 `model ← hostenv ← store ← {oauth, proxy, fingerprint, usage, providers} ← providers/<id> ← providers/registry ← {instances, transfer, automation, tray} ← aihub` 根门面，7 平台驱动严禁横向互引；前端 `web/packages/aihub/{core,usage,instances,automation,transfer} ← web/packages/aihub/workbench ← web/packages/feature/{ai-overview,codex,antigravity,workbuddy,trae,qoder,kiro,cursor}-ui`（一侧边栏 Tab 一独立 Feature 包，严禁横向互引，非 AI 体系模块严禁直连 `@mote/aihub-*`）；
-  - `app/desktopipc/` 严禁导入 `feature/*` 或 `desktophost`；`app/background/` 严禁导入 `desktophost` 或 `mygo`；
-  - `desktophost/` 为唯一 `mygo` 桌面壳入口，负责窗口卸载/唤醒、托盘与系统原生桥接，严禁直接导入 `feature/*`（托盘贡献与自动更新统一经 `core/contract` 倒置接口交互）。
-- Web 前端：`core/*` ← `app/desktop-ipc` ← `domain` ← (`app/shell`, `feature/*-ui`) ← `desktop-app`
-  - `core/*` 严禁向上依赖 `app/*`、`domain`、`feature/*-ui`、`desktop-app`；
-  - `domain/` 严禁含 `.tsx`，严禁引入 `react` / `react-dom` / `fe-smart-dialog` / `sonner` / `@radix-ui/*` / `@tanstack/react-query`（允许无头 `zustand/vanilla`），严禁向上依赖，且严禁堆放单工坊私有 DTO；
+- Go 后端：`core/*` ← `ai/*` ← `feature/*` ← `app/{desktopipc, background}` ← `desktophost`
+  - `core/` 严禁反向依赖 `ai/`、`feature/`、`app/`、`desktophost/`、`mygo`，且 `core/persistence` 严禁硬编码业务工坊轨迹键；
+  - `ai/` 为零平台硬编码的 AI 平台微内核（详见 [backend/internal/ai/ARCHITECTURE.md](./backend/internal/ai/ARCHITECTURE.md)），内部严格执行单向 DAG：`spi ← hostenv ← store ← {oauth, proxy, fingerprint, usage} ← {instances, transfer, tray, automation} ← runtime`；严禁导入 `feature/*`、`app/*`、`desktophost/`、`mygo` 或 `os/exec`；
+  - `feature/<id>/` 为完全自治的 1:1 垂直业务模块（含 7 大 AI 平台 `codex` / `antigravity` / `workbuddy` / `trae` / `qoder` / `kiro` / `cursor` 与 `systools` / `boundless` / `settings` / `webdav` / `updater`）：严禁引入 `github.com/egoist/mygo`、`desktophost`、`internal/app/*` 或受限的 `internal/ai/{store,runtime,instances,transfer,tray,automation}`（仅允许依赖 `internal/ai/{spi,hostenv,oauth,proxy,fingerprint,usage}`），严禁横向互引，严禁绕过 `core/process` 直接调用 `os/exec`，单文件硬上限 `<= 600` 行；
+  - **零平台泄露静态门禁**：`mote-cli arch check` 自动扫描 `backend/internal/ai/**`、`backend/internal/feature/webdav/**`、`backend/internal/desktophost/**` 及 `web/packages/ai/**`、`web/packages/feature/ai-overview-ui/**`、`web/packages/domain/**`，一旦硬编码具体 AI 平台名称或字面量即刻构建失败；新增第 8 个 AI 平台只需新增 1 个后端包 + 1 个前端包 + 前后端组合根各加 1 行注册，共享核心与总览页 0 行改动；
+  - `app/desktopipc/` 严禁导入 `ai/*`、`feature/*` 或 `desktophost`；`app/background/` 严禁导入 `desktophost` 或 `mygo`；
+  - `desktophost/` 为唯一 `mygo` 桌面壳入口，负责窗口卸载/唤醒、托盘与系统原生桥接，严禁直接导入 `feature/*` 或 `ai/*`（托盘贡献、用量窗口与自动更新统一经 `core/contract` 倒置接口交互）。
+- Web 前端：`core/*` ← `app/desktop-ipc` ← `domain` ← `ai/{sdk, usage, workbench}` ← (`app/shell`, `feature/*-ui`) ← `desktop-app`
+  - `core/*` 严禁向上依赖 `app/*`、`domain`、`ai/*`、`feature/*-ui`、`desktop-app`；
+  - `domain/` 严禁含 `.tsx`，严禁引入 `react` / `react-dom` / `fe-smart-dialog` / `sonner` / `@radix-ui/*` / `@tanstack/react-query`（允许无头 `zustand/vanilla`），严禁向上依赖，且严禁堆放单工坊或具体 AI 平台私有 DTO；
   - 浮层与提示原语统一由 `@mote/core-design-system` 封装暴露（基于 Radix Primitives + `sonner` + `cva` + `tailwind-merge`），严禁全仓引入 `fe-smart-dialog`，严禁在 `@mote/core-design-system` 之外直接导入 `@radix-ui/*` 或 `sonner`；
+  - `ai/{sdk, usage, workbench}` 为零平台硬编码的前端共享 AI 积木层（详见 [web/packages/ai/ARCHITECTURE.md](./web/packages/ai/ARCHITECTURE.md)），内部严格执行单向 DAG：`@mote/ai-sdk ← @mote/ai-usage ← @mote/ai-workbench`，严禁反向依赖 `feature/*-ui`、`app/shell`、`desktop-app`；非 AI 体系模块严禁导入 `@mote/ai-*`（`desktop-app` 组合根仅允许导入 `@mote/ai-sdk` 执行 `registerAIPlatformPlugins`）；
   - `app/shell` 严禁直接依赖 `feature/*-ui` 或 `desktop-app`，所有导航、图标、命令面板、拖拽投放与文件暂存箱路由均通过 `@mote/core-navigation` 的声明式 `FeatureManifest` 聚合；
-  - `feature/*-ui` 仅经各自 `index.ts` 暴露，严禁跨 `feature/*-ui` 直接导入，严禁反向依赖 `@mote/app-shell` / `@mote/desktop-app`，严禁深层穿透 `@mote/<pkg>/...` 或相对路径 `../` 越狱跨包，严禁私调其他业务工坊的 RPC/事件；
+  - `feature/*-ui`（含 `ai-overview-ui` 与 7 大自治平台包 `codex-ui` / `antigravity-ui` / `workbuddy-ui` / `trae-ui` / `qoder-ui` / `kiro-ui` / `cursor-ui`）仅经各自 `index.ts` 暴露，严禁跨 `feature/*-ui` 直接导入，严禁反向依赖 `@mote/app-shell` / `@mote/desktop-app`，严禁深层穿透 `@mote/<pkg>/...` 或相对路径 `../` 越狱跨包，严禁私调其他业务工坊的 RPC/事件；
   - Web 非测试单文件执行 **800 行硬上限 + `.arch-line-baseline.json` 存量只减不增（`delta <= 0`）真棘轮**；
   - 状态与数据获取遵循混合分层：Go 后端推送快照与客户端交互态统一由 `@mote/core-foundation` 的 Zustand Vanilla Store（`createStore` + `useScopedStore` + `createScopedStoreContext`）闭环管理（禁止全局可变单例与 props 透传 `vm`/`viewModel`）；按需拉取/轮询/远端网络读查询经 `@mote/app-desktop-ipc` 的 `useRpcQuery` / `useAvailabilityQuery`（TanStack Query v5）缓存并由后端事件驱动失效。
 
 ## 多 AI 并行开发铁律（详见 [multi-ai-parallel-workflow.md](./docs/architecture/multi-ai-parallel-workflow.md)）
-1. **一 AI 一工坊 + 独立 Git Worktree**：每个并行 AI 认领唯一工坊 ID（`aihub` / `systools` / `boundless`），在独立分支/worktree 开发，只允许编辑 `backend/internal/feature/<id>/` 与 `web/packages/feature/<id>-ui/`（`aihub` 支持细粒度子作用域 `--scope aihub:<subscope>`，覆盖 `core` / `usage` / `instances` / `proxy` / `automation` / `transfer` / `tray` / `facade` / `provider-<id>`）。
-2. **定向生成契约（零共享冲突）**：新增/修改本工坊 RPC、事件或 OperationTrace 键后，执行 `go -C backend run ./cmd/mote-cli arch gen-contracts --feature <id>`，仅更新本工坊 `src/generated/` 文件，绝不触碰共享文件。
+1. **一 AI 一模块 + 独立 Git Worktree**：每个并行 AI 认领唯一模块 ID（`codex` / `antigravity` / `workbuddy` / `trae` / `qoder` / `kiro` / `cursor` / `ai-overview` / `ai-core` / `systools` / `boundless`），在独立分支/worktree 开发，仅编辑所属前后端包目录。
+2. **定向生成契约（零共享冲突）**：新增/修改本模块 RPC、事件或 OperationTrace 键后，执行 `go -C backend run ./cmd/mote-cli arch gen-contracts --feature <id>`，仅更新本模块 `src/generated/` 文件，绝不触碰共享文件。
 3. **强制作用域越界门禁**：交付前必须运行 `go -C backend run ./cmd/mote-cli arch test-feature <id>`（自动执行本模块 Go 竞态单测 + 前端单包单测 + `arch check --scope <id>` 越界阻断）。
 4. **底座/壳层变更走独立 Platform 通道**：业务 AI 若发现确实需要修改 `core/*`、`app/*`、`desktophost/*` 或根配置，必须暂停当前任务并单独走 `--scope platform` 变更合入，严禁在业务分支夹带底座改动。
 

@@ -1,0 +1,567 @@
+package qoder
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/oauth"
+	"mote/backend/internal/ai/spi"
+)
+
+const (
+	qoderDevicePollPath      = "/api/v1/deviceToken/poll"
+	qoderDeviceRefreshPath   = "/api/v1/deviceToken/refresh"
+	qoderUserInfoPath        = "/api/v1/userinfo"
+	qoderUserStatusPath      = "/api/v3/user/status"
+	qoderDataPolicyPath      = "/api/v2/config/getDataPolicy"
+	qoderUserPlanPath        = "/api/v2/user/plan"
+	qoderCreditUsagePath     = "/sash/api/v2/me/usage"
+	qoderOAuthTimeout        = 10 * time.Minute
+	qoderRenewalWindowMs     = 3 * 24 * 60 * 60 * 1000
+	qoderSentinelExpiresAtMs = int64(253402214400000) // 9999-12-31T00:00:00Z
+)
+
+var errQoderUnauthorized = errors.New("QODER_OPENAPI_UNAUTHORIZED")
+
+type pendingOAuth struct {
+	LoginID         string
+	Channel         string
+	Nonce           string
+	Verifier        string
+	OpenAPIBase     string
+	ReauthAccountID string
+	ExpiresAt       int64
+}
+
+type pollTokenResp struct {
+	Token                 string `json:"token"`
+	RefreshToken          string `json:"refresh_token"`
+	RefreshTokenAlt       string `json:"refreshToken"`
+	UserID                string `json:"user_id"`
+	UserIDAlt             string `json:"userId"`
+	ExpiresAt             string `json:"expires_at"`
+	ExpiresAtAlt          string `json:"expiresAt"`
+	RefreshTokenExpiresAt string `json:"refresh_token_expires_at"`
+}
+
+func (p *Plugin) StartOAuth(_ context.Context, req spi.StartOAuthReq) (spi.OAuthSessionView, error) {
+	chHint := req.Mode
+	if len(req.Extra) > 0 {
+		var ex struct {
+			Channel string `json:"channel"`
+		}
+		if json.Unmarshal(req.Extra, &ex) == nil && strings.TrimSpace(ex.Channel) != "" {
+			chHint = ex.Channel
+		}
+	}
+	ch := NormalizeChannel(chHint)
+	loginID := "qd_oauth_" + spi.RandomHex(6)
+	nonce := spi.RandomUUIDv4()
+	verifier := oauth.RandomBase64URL(32)
+	challenge := oauth.PKCEChallenge(verifier)
+	authURL := buildSignInURL(ch, nonce, challenge)
+	openapiBase := p.openAPIBase(ch)
+	expiresAt := time.Now().Add(qoderOAuthTimeout).UnixMilli()
+
+	pending := &pendingOAuth{
+		LoginID: loginID, Channel: ch, Nonce: nonce, Verifier: verifier,
+		OpenAPIBase: openapiBase, ReauthAccountID: strings.TrimSpace(req.ReauthAccountID),
+		ExpiresAt: expiresAt,
+	}
+	view := spi.OAuthSessionView{
+		LoginID: loginID, Platform: PlatformID, Mode: ch, Status: "pending",
+		AuthURL: authURL, ExpiresAt: expiresAt,
+	}
+	oauthCtx := p.svc.OAuth.Begin(p.svc.Events.BackgroundContext(), view)
+	p.oauthMu.Lock()
+	p.pending = pending
+	p.oauthMu.Unlock()
+
+	p.svc.Events.BackgroundWG().Add(1)
+	go func() {
+		defer p.svc.Events.BackgroundWG().Done()
+		p.pollOAuthLoop(oauthCtx, pending)
+	}()
+	return view, nil
+}
+
+func (p *Plugin) SubmitOAuthCallback(_ context.Context, _, _ string) error {
+	return errors.New("Qoder 采用设备轮询 OAuth，无需手工提交回调链接")
+}
+
+func (p *Plugin) ClearPendingOAuth() {
+	p.oauthMu.Lock()
+	p.pending = nil
+	p.oauthMu.Unlock()
+}
+
+func (p *Plugin) pollOAuthLoop(ctx context.Context, pending *pendingOAuth) {
+	ticker := time.NewTicker(1500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if time.Now().UnixMilli() > pending.ExpiresAt {
+				p.svc.OAuth.Finish(pending.LoginID, "failed", "Qoder OAuth 授权超时，请重试")
+				return
+			}
+			tok, done, err := p.pollDeviceTokenOnce(ctx, pending)
+			if err != nil || !done {
+				continue
+			}
+			if cErr := p.finalizeOAuth(ctx, pending, tok); cErr != nil {
+				p.svc.OAuth.Finish(pending.LoginID, "failed", cErr.Error())
+				return
+			}
+			p.svc.OAuth.Finish(pending.LoginID, "completed", "")
+			return
+		}
+	}
+}
+
+func (p *Plugin) pollDeviceTokenOnce(ctx context.Context, pending *pendingOAuth) (pollTokenResp, bool, error) {
+	u, err := url.Parse(strings.TrimRight(pending.OpenAPIBase, "/") + qoderDevicePollPath)
+	if err != nil {
+		return pollTokenResp{}, false, err
+	}
+	q := u.Query()
+	q.Set("nonce", pending.Nonce)
+	q.Set("verifier", pending.Verifier)
+	q.Set("challenge_method", "S256")
+	u.RawQuery = q.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return pollTokenResp{}, false, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := p.svc.Host.HTTPClient().Do(req)
+	if err != nil {
+		return pollTokenResp{}, false, err
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return pollTokenResp{}, false, nil
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return pollTokenResp{}, false, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	var parsed pollTokenResp
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return pollTokenResp{}, false, err
+	}
+	if strings.TrimSpace(parsed.Token) == "" {
+		return pollTokenResp{}, false, nil
+	}
+	return parsed, true, nil
+}
+
+func (p *Plugin) finalizeOAuth(ctx context.Context, pending *pendingOAuth, tok pollTokenResp) error {
+	accessTok := strings.TrimSpace(tok.Token)
+	refreshTok := spi.NonEmptyOr(tok.RefreshToken, tok.RefreshTokenAlt)
+	expiresAt := parseQoderMillis(spi.NonEmptyOr(tok.ExpiresAt, tok.ExpiresAtAlt))
+
+	userInfo, _ := p.fetchJSON(ctx, pending.OpenAPIBase, qoderUserInfoPath, accessTok, true)
+	userStatus, statusErr := p.fetchJSON(ctx, pending.OpenAPIBase, qoderUserStatusPath, accessTok, true)
+	if statusErr != nil && userInfo == nil {
+		return statusErr
+	}
+	_, _ = p.fetchJSON(ctx, pending.OpenAPIBase, qoderDataPolicyPath+"?requestId="+spi.RandomUUIDv4(), accessTok, true)
+	userPlan, _ := p.fetchJSON(ctx, pending.OpenAPIBase, qoderUserPlanPath, accessTok, true)
+	creditUsage, _ := p.fetchJSON(ctx, pending.OpenAPIBase, qoderCreditUsagePath, accessTok, false)
+
+	merged := map[string]any{}
+	for k, v := range userInfo {
+		merged[k] = v
+	}
+	for k, v := range userStatus {
+		merged[k] = v
+	}
+	spec := specForChannel(pending.Channel)
+	merged["token"] = accessTok
+	if refreshTok != "" {
+		merged["refreshToken"] = refreshTok
+	}
+	if expiresAt > 0 {
+		merged["expireTime"] = fmt.Sprintf("%d", expiresAt)
+	}
+	merged["login_source"] = spec.Marker
+
+	uid := spi.NonEmptyOr(hostenv.FirstString(merged, "id", "user_id"), spi.NonEmptyOr(tok.UserID, tok.UserIDAlt))
+	email := spi.NonEmptyOr(hostenv.FirstString(merged, "email"), "unknown@qoder.local")
+	name := hostenv.FirstString(merged, "name", "nickname")
+
+	cmd, err := p.buildUpsertCmd(upsertInput{
+		Email: strings.ToLower(strings.TrimSpace(email)), UserID: uid, DisplayName: name,
+		Channel: pending.Channel, ExpiresAt: expiresAt, AccessToken: accessTok, RefreshToken: refreshTok,
+		UserInfoRaw: merged, UserPlanRaw: userPlan, CreditUsageRaw: creditUsage,
+	}, pending.ReauthAccountID)
+	if err != nil {
+		return err
+	}
+	cmd.SetActive = true
+	if _, _, err := p.svc.Store.UpsertAccount(ctx, cmd); err != nil {
+		return err
+	}
+	p.svc.Events.InvalidateReconcileCache()
+	p.svc.Events.NotifyPlatformChanged(PlatformID)
+	return nil
+}
+
+// --- Quota Refresh ---
+
+func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bool) (spi.AccountMutation, error) {
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
+	pl := decodePayload(acc)
+	ch := pl.Channel
+	spec := specForChannel(ch)
+	endpoint := p.openAPIBase(ch)
+	creds := p.openCredentials(acc)
+	accessTok := strings.TrimSpace(creds.AccessToken)
+	refreshTok := strings.TrimSpace(creds.RefreshToken)
+
+	if accessTok == "" {
+		reason := "Qoder 缺少 accessToken，请重新登录"
+		return spi.AccountMutation{
+			RequiresReauth: hostenv.BoolPtr(true), ReauthReason: &reason, QuotaError: &reason, TouchedRefreshed: true,
+		}, errors.New(reason)
+	}
+
+	credsChanged := false
+	// 到期或剩余不足 3 天时主动续期并立刻持久化轮换后的 token
+	if refreshTok != "" && (pl.ExpiresAt <= 0 || pl.ExpiresAt-time.Now().UnixMilli() <= qoderRenewalWindowMs) {
+		if newAT, newRT, newExp, err := p.renewDeviceToken(ctx, endpoint, accessTok, refreshTok); err == nil && newAT != "" {
+			accessTok = newAT
+			creds.AccessToken = accessTok
+			if newRT != "" {
+				refreshTok = newRT
+				creds.RefreshToken = refreshTok
+			}
+			if newExp > 0 {
+				pl.ExpiresAt = newExp
+			}
+			credsChanged = true
+			sealed := p.sealCredentials(creds)
+			_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+				CredentialsSealed: &sealed, Payload: hostenv.MustMarshalJSON(pl),
+			})
+		} else if err != nil && strings.Contains(err.Error(), "QODER_REAUTH_REQUIRED") {
+			reason := "Qoder RefreshToken 已失效，请重新登录"
+			return spi.AccountMutation{
+				RequiresReauth: hostenv.BoolPtr(true), ReauthReason: &reason, QuotaError: &reason, TouchedRefreshed: true,
+			}, errors.New(reason)
+		}
+	}
+
+	userStatus, err := p.fetchJSON(ctx, endpoint, qoderUserStatusPath, accessTok, true)
+	if errors.Is(err, errQoderUnauthorized) && refreshTok != "" {
+		newAT, newRT, newExp, rErr := p.renewDeviceToken(ctx, endpoint, accessTok, refreshTok)
+		if rErr != nil {
+			reason := "Qoder 授权已过期，请重新登录"
+			errStr := rErr.Error()
+			return spi.AccountMutation{
+				RequiresReauth: hostenv.BoolPtr(true), ReauthReason: &reason, QuotaError: &errStr, TouchedRefreshed: true,
+			}, rErr
+		}
+		accessTok = newAT
+		creds.AccessToken = accessTok
+		if newRT != "" {
+			refreshTok = newRT
+			creds.RefreshToken = refreshTok
+		}
+		if newExp > 0 {
+			pl.ExpiresAt = newExp
+		}
+		credsChanged = true
+		sealed := p.sealCredentials(creds)
+		_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+			CredentialsSealed: &sealed, Payload: hostenv.MustMarshalJSON(pl),
+		})
+		userStatus, err = p.fetchJSON(ctx, endpoint, qoderUserStatusPath, accessTok, true)
+	}
+	if err != nil {
+		errStr := err.Error()
+		return spi.AccountMutation{QuotaError: &errStr, TouchedRefreshed: true}, err
+	}
+
+	if stUID := hostenv.FirstString(userStatus, "id", "user_id"); stUID != "" && pl.UserID != "" && !strings.EqualFold(stUID, pl.UserID) {
+		return spi.AccountMutation{}, fmt.Errorf("Qoder 接口返回账号与目标不一致 (target=%s, actual=%s)", pl.UserID, stUID)
+	}
+	_, _ = p.fetchJSON(ctx, endpoint, qoderDataPolicyPath+"?requestId="+spi.RandomUUIDv4(), accessTok, true)
+	userPlan, _ := p.fetchJSON(ctx, endpoint, qoderUserPlanPath, accessTok, true)
+	creditUsage, usageErr := p.fetchJSON(ctx, endpoint, qoderCreditUsagePath, accessTok, false)
+
+	if err := validateChannelMarker(userStatus, userPlan, ch); err != nil {
+		return spi.AccountMutation{}, err
+	}
+
+	info := hostenv.DeepCloneJSONMap(creds.UserInfoRaw)
+	if info == nil {
+		info = map[string]any{}
+	}
+	for k, v := range userStatus {
+		info[k] = v
+	}
+	info["token"] = accessTok
+	if refreshTok != "" {
+		info["refreshToken"] = refreshTok
+	}
+	info["login_source"] = spec.Marker
+
+	var idPtr, dnPtr *string
+	if uid := hostenv.FirstString(info, "id", "user_id"); uid != "" {
+		pl.UserID = uid
+	}
+	if em := hostenv.FirstString(info, "email"); em != "" {
+		low := strings.ToLower(em)
+		idPtr = &low
+	}
+	if nm := hostenv.FirstString(info, "name", "nickname"); nm != "" {
+		pl.DisplayName = nm
+		dnPtr = &nm
+	}
+	creds.UserInfoRaw = info
+	if userPlan != nil {
+		creds.UserPlanRaw = userPlan
+	}
+	if creditUsage != nil {
+		creds.CreditUsageRaw = creditUsage
+	}
+	credsChanged = true
+
+	q := parseQoderQuota(info, userPlan, creditUsage, pl.PlanType)
+	if q != nil && q.PlanTag != "" && q.PlanTag != "UNKNOWN" {
+		pl.PlanType = q.PlanTag
+	}
+
+	qErr := ""
+	if usageErr != nil {
+		qErr = usageErr.Error()
+	}
+	mut := spi.AccountMutation{
+		Identity:         idPtr,
+		DisplayName:      dnPtr,
+		Payload:          hostenv.MustMarshalJSON(pl),
+		Quota:            hostenv.MustMarshalJSON(q),
+		QuotaError:       &qErr,
+		RequiresReauth:   hostenv.BoolPtr(false),
+		ReauthReason:     hostenv.StrPtr(""),
+		TouchedRefreshed: true,
+	}
+	if credsChanged {
+		sealed := p.sealCredentials(creds)
+		mut.CredentialsSealed = &sealed
+	}
+	return mut, usageErr
+}
+
+func (p *Plugin) renewDeviceToken(ctx context.Context, endpoint, accessTok, refreshTok string) (string, string, int64, error) {
+	body, _ := json.Marshal(map[string]string{"refresh_token": refreshTok})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+qoderDeviceRefreshPath, bytes.NewReader(body))
+	if err != nil {
+		return "", "", 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessTok)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := p.svc.Host.HTTPClient().Do(req)
+	if err != nil {
+		return "", "", 0, err
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return "", "", 0, errors.New("QODER_REAUTH_REQUIRED")
+	}
+	if resp.StatusCode == http.StatusBadRequest {
+		txt := string(raw)
+		if strings.Contains(txt, "invalid refresh_token") || strings.Contains(txt, "invalid_grant") {
+			return "", "", 0, errors.New("QODER_REAUTH_REQUIRED")
+		}
+		return "", "", 0, errors.New("QODER_RENEWAL_FAILED: HTTP 400")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", "", 0, fmt.Errorf("QODER_RENEWAL_FAILED: HTTP %d", resp.StatusCode)
+	}
+	var parsed struct {
+		DeviceToken  string `json:"device_token"`
+		RefreshToken string `json:"refresh_token"`
+		ExpiresAt    string `json:"expires_at"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil || strings.TrimSpace(parsed.DeviceToken) == "" {
+		return "", "", 0, errors.New("QODER_RENEWAL_FAILED")
+	}
+	return strings.TrimSpace(parsed.DeviceToken), strings.TrimSpace(parsed.RefreshToken), parseQoderMillis(parsed.ExpiresAt), nil
+}
+
+func (p *Plugin) fetchJSON(ctx context.Context, endpoint, path, accessTok string, includeClientType bool) (map[string]any, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessTok)
+	req.Header.Set("Accept", "application/json")
+	if includeClientType {
+		req.Header.Set("Cosy-ClientType", "0")
+	}
+	resp, err := p.svc.Host.HTTPClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, errQoderUnauthorized
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("Qoder OpenAPI (%s) HTTP %d", path, resp.StatusCode)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, err
+	}
+	return obj, nil
+}
+
+func parseQoderMillis(v any) int64 {
+	ms := hostenv.ParseTimestampMs(v)
+	if ms >= qoderSentinelExpiresAtMs {
+		return 0
+	}
+	return ms
+}
+
+func parseQoderPercentPoints(v any) (float64, bool) {
+	f, ok := hostenv.AnyFloat(v)
+	if !ok {
+		return 0, false
+	}
+	if f <= 1 {
+		f *= 100
+	}
+	return hostenv.ClampFloat(f, 0, 100), true
+}
+
+func parseQoderBucket(raw map[string]any) QuotaBucket {
+	if raw == nil {
+		return QuotaBucket{}
+	}
+	used, hasUsed := hostenv.AnyFloat(raw["used"])
+	if !hasUsed {
+		used, hasUsed = hostenv.AnyFloat(raw["usage"])
+	}
+	total, hasTotal := hostenv.AnyFloat(raw["total"])
+	if !hasTotal {
+		total, hasTotal = hostenv.AnyFloat(raw["quota"])
+	}
+	if !hasTotal {
+		total, hasTotal = hostenv.AnyFloat(raw["limit"])
+	}
+	rem, hasRem := hostenv.AnyFloat(raw["remaining"])
+	if !hasRem {
+		rem, hasRem = hostenv.AnyFloat(raw["available"])
+	}
+	if !hasRem && hasTotal && hasUsed {
+		rem = math.Max(total-used, 0)
+		hasRem = true
+	}
+	pct := 0
+	hasPct := false
+	if hasTotal && total > 0 && hasUsed {
+		pct = int(math.Round(hostenv.ClampFloat(used/total*100, 0, 100)))
+		hasPct = true
+	} else if p, ok := parseQoderPercentPoints(raw["percentage"]); ok {
+		pct = int(math.Round(p))
+		hasPct = true
+	} else if p, ok := parseQoderPercentPoints(raw["usagePercent"]); ok {
+		pct = int(math.Round(p))
+		hasPct = true
+	}
+	return QuotaBucket{Used: used, Total: total, Remaining: rem, Percentage: pct, Present: hasUsed || hasTotal || hasRem || hasPct}
+}
+
+// parseQoderQuota 兼容 Qoder 1.38 Usage Envelope（displayMode / qoderUsage / enterpriseUsage）与旧平铺响应。
+func parseQoderQuota(userInfo, userPlan, creditUsage map[string]any, fallbackPlan string) *Quota {
+	q := &Quota{PlanTag: spi.NonEmptyOr(fallbackPlan, "UNKNOWN"), UpdatedAt: time.Now().UnixMilli()}
+	if creditUsage != nil && hostenv.FirstString(creditUsage, "displayMode") == "enterprise" {
+		q.IsEnterpriseManaged = true
+	}
+	resolved := creditUsage
+	if creditUsage != nil {
+		if q.IsEnterpriseManaged {
+			resolved = nil
+		} else if inner, ok := creditUsage["qoderUsage"].(map[string]any); ok {
+			resolved = inner
+		}
+	}
+	planTag := hostenv.FirstString(userPlan, "plan_tier_name", "tier_name", "tierName", "planTierName", "plan")
+	if planTag == "" {
+		planTag = hostenv.FirstString(userInfo, "userTag", "user_tag")
+	}
+	if planTag == "" && resolved != nil {
+		planTag = hostenv.FirstString(resolved, "plan_tier_name", "tier_name", "tierName", "planTierName")
+	}
+	if planTag != "" {
+		q.PlanTag = planTag
+	}
+	q.UserType = spi.NonEmptyOr(hostenv.FirstString(resolved, "userType", "user_type"), spi.NonEmptyOr(hostenv.FirstString(userPlan, "userType", "user_type"), hostenv.FirstString(userInfo, "userType", "user_type")))
+	if b, ok := resolved["isPersonalVersion"].(bool); ok {
+		q.IsPersonalVersion = b
+	}
+	if resolved != nil {
+		if uq, ok := resolved["userQuota"].(map[string]any); ok {
+			q.UserQuota = parseQoderBucket(uq)
+		}
+		for _, k := range []string{"addOnQuota", "addonQuota", "add_on_quota"} {
+			if aq, ok := resolved[k].(map[string]any); ok {
+				q.AddOnQuota = parseQoderBucket(aq)
+				break
+			}
+		}
+		for _, k := range []string{"orgResourcePackage", "organizationResourcePackage", "sharedCreditPackage", "resourcePackage"} {
+			if sp, ok := resolved[k].(map[string]any); ok {
+				if v, ok := hostenv.AnyFloat(sp["used"]); ok {
+					q.SharedCreditPackageUsed = v
+				}
+				break
+			}
+		}
+		if p, ok := parseQoderPercentPoints(resolved["totalUsagePercentage"]); ok {
+			q.TotalUsagePercent, q.HasUsage = int(math.Round(p)), true
+		} else if p, ok := parseQoderPercentPoints(resolved["total_usage_percentage"]); ok {
+			q.TotalUsagePercent, q.HasUsage = int(math.Round(p)), true
+		}
+		if q.UserQuota.Present {
+			q.HasUsage = true
+			if q.UserQuota.Percentage > 0 || q.TotalUsagePercent == 0 {
+				q.TotalUsagePercent = q.UserQuota.Percentage
+			}
+		}
+		q.RemainingPercent = int(hostenv.ClampFloat(float64(100-q.TotalUsagePercent), 0, 100))
+		for _, k := range []string{"expiresAt", "expires_at", "resetAt", "reset_at"} {
+			if ms := parseQoderMillis(resolved[k]); ms > 0 {
+				q.ExpiresAt = ms
+				break
+			}
+		}
+		q.DetailURL = hostenv.FirstString(resolved, "creditBreakdownUrl", "usageDetailUrl", "detailUrl", "overviewUrl")
+		q.UpgradeURL = hostenv.FirstString(resolved, "upgradeUrl")
+		q.AddCreditsURL = hostenv.FirstString(resolved, "addCreditsUrl", "add_credits_url", "topUpUrl")
+	}
+	return q
+}

@@ -1,239 +1,255 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { QuotaRefreshModeBadges } from "@mote/aihub-automation";
+import React, { useMemo, useState } from "react";
 import {
-  AIHubStoreContext,
-  DefaultAIHubSettings,
-  isQoderCNChannel,
-  isTraeCNVariant,
-  resolveMetaEditTarget,
-  type AIPlatformId,
-} from "@mote/aihub-core";
-import {
-  AIHubEmptyState,
-  AIHubLoadingSkeleton,
-  AIHubStoreBoundary,
-  CompactAccountTable,
-  buildPlatformVisibleKeys,
-} from "@mote/aihub-workbench";
+  ArrowRightLeft,
+  CalendarCheck2,
+  RefreshCw,
+  Search,
+  Settings2,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { MoteBadge, MoteButton, MoteInput, showMoteToast } from "@mote/core-design-system";
 import { useOptionalMoteNavigation } from "@mote/core-navigation";
-import { AIOverviewToolbar } from "./AIOverviewToolbar";
+import {
+  PlatformBrandIcon,
+  healthLabel,
+  healthTone,
+  maskEmailOrIdentity,
+  useAIStore,
+  useOverviewSnapshot,
+} from "@mote/ai-sdk";
+import { openPlatformUsageWindow } from "@mote/ai-usage";
+import { ProgressBanner } from "@mote/ai-workbench";
 import { DashboardOverviewSection } from "./DashboardOverviewSection";
-import { buildOverviewSearchRows } from "./overviewSearchRows";
 
-const AIOverviewPageContent: React.FC = () => {
+export const AIOverviewPage: React.FC = () => {
+  const env = useAppEnvironment();
   const nav = useOptionalMoteNavigation();
-  const store = AIHubStoreContext.useStoreApi();
-  const {
-    snapshot: snap,
-    loading,
-    refreshingAll,
-    reconciling,
-    batchBusy,
-    currentFirst,
-    tabFilters,
-    regionFilters,
-    selectedKeys,
-    busySwitchKey,
-    busyCheckinId,
-    importingPlatform,
-    activeRefreshKey,
-  } = AIHubStoreContext.useShallowSelector((s) => ({
-    snapshot: s.snapshot,
-    loading: s.loading,
-    refreshingAll: s.refreshingAll,
-    reconciling: s.reconciling,
-    batchBusy: s.batchBusy,
-    currentFirst: s.currentFirst,
-    tabFilters: s.tabFilters,
-    regionFilters: s.regionFilters,
-    selectedKeys: s.selectedKeys,
-    busySwitchKey: s.busySwitchKey,
-    busyCheckinId: s.busyCheckinId,
-    importingPlatform: s.importingPlatform,
-    activeRefreshKey:
-      s.busyRefreshKey ??
-      (s.progress?.status === "running" && s.progress.currentKey ? s.progress.currentKey : null),
-  }));
+  const overview = useOverviewSnapshot();
+  const loading = useAIStore((s) => s.loadingOverview);
+  const [searchQuery, setSearchQuery] = useState("");
 
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
+  const busyAccountIds = useAIStore((s) => s.busyAccountIds);
+  const progress = useAIStore((s) => s.progress);
+  const clearProgress = useAIStore((s) => s.clearProgress);
+  const refreshAll = useAIStore((s) => s.refreshAll);
+  const switchAccount = useAIStore((s) => s.switchAccount);
+  const importLocal = useAIStore((s) => s.importLocal);
+  const performCheckinAll = useAIStore((s) => s.performCheckinAll);
+  const openDialog = useAIStore((s) => s.openDialog);
 
-  const settings = snap?.settings ?? DefaultAIHubSettings;
-  const privacy = settings.privacyMode;
-  const activeIds = snap?.activeAccountIds ?? {};
-  const groups = snap?.groups ?? [];
-  const groupNameById = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups]);
-  const searchQuery = tabFilters.all.searchQuery;
-  const isSearching = Boolean(searchQuery.trim());
-
-  const traeCNCount = useMemo(
-    () => (snap?.traeAccounts ?? []).filter((a) => isTraeCNVariant(a.variant)).length,
-    [snap?.traeAccounts],
-  );
-  const qoderCNCount = useMemo(
-    () => (snap?.qoderAccounts ?? []).filter((a) => isQoderCNChannel(a.channel)).length,
-    [snap?.qoderAccounts],
-  );
-
-  const searchRows = useMemo(() => {
-    if (!snap || !isSearching) return [];
-    return buildOverviewSearchRows(
-      snap,
-      searchQuery,
-      activeIds,
-      groupNameById,
-      privacy,
-      currentFirst,
-      nowMs,
+  const searchHits = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q || !overview) return [];
+    return overview.platforms.flatMap((p) =>
+      p.accounts
+        .filter((acc) => acc.searchHaystack.toLowerCase().includes(q) || acc.title.toLowerCase().includes(q))
+        .map((acc) => ({ descriptor: p.descriptor, account: acc, isActive: p.activeAccountId === acc.id })),
     );
-  }, [snap, isSearching, searchQuery, activeIds, groupNameById, privacy, currentFirst, nowMs]);
+  }, [overview, searchQuery]);
 
-  const navigateToPlatform = (platform: AIPlatformId) => {
-    nav?.navigate(platform);
+  if (!overview) {
+    return (
+      <div
+        data-testid="ai-overview-loading"
+        className="flex h-64 items-center justify-center text-xs"
+        style={{ color: "var(--mote-text-tertiary)" }}
+      >
+        {loading ? "正在加载 AI 平台总览..." : "暂无 AI 平台数据"}
+      </div>
+    );
+  }
+
+  const privacyMode = overview.globalSettings.privacyMode;
+  const checkinPlatforms = overview.platforms.filter((p) => p.descriptor.supportsCheckin && p.summary.total > 0);
+
+  const handleSelectPlatform = (platformId: string) => {
+    nav?.navigate(platformId);
   };
 
-  const openEditById = (platform: AIPlatformId, id: string) => {
-    const target = resolveMetaEditTarget(snap ?? null, platform, id);
-    if (target) store.getState().setMetaEditTarget(target);
+  const handleSwitch = async (platformId: string, accountId: string) => {
+    try {
+      const res = await switchAccount({
+        platform: platformId,
+        id: accountId,
+        restartClient: overview.globalSettings.restartOnSwitch,
+      });
+      showMoteToast(res.message || `已切换至 ${res.accountLabel}`);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "切号失败");
+    }
+  };
+
+  const handleImportLocal = async (platformId: string) => {
+    try {
+      await importLocal(platformId);
+      showMoteToast("已从本机客户端导入账号");
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "本机导入失败");
+    }
+  };
+
+  const handleCheckinPlatform = async (platformId: string) => {
+    try {
+      const log = await performCheckinAll(platformId, "manual");
+      showMoteToast(`签到完成：成功 ${log.successCount}，已签 ${log.alreadyCheckedCount}，失败 ${log.failedCount}`);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "签到失败");
+    }
+  };
+
+  const handleCheckinAllSupported = async () => {
+    for (const card of checkinPlatforms) {
+      await handleCheckinPlatform(card.descriptor.id);
+    }
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden" data-testid="ai-overview-page">
-      <div className="flex shrink-0 flex-col gap-2.5 px-4 pt-3.5 pb-2">
-        <AIOverviewToolbar
-          summary={snap?.summary}
-          traeCNCount={traeCNCount}
-          qoderCNCount={qoderCNCount}
-          privacyMode={privacy}
-          refreshingAll={refreshingAll}
-          reconciling={reconciling}
-          batchBusy={batchBusy}
-          searchQuery={searchQuery}
-          refreshStrategyBadge={
-            QuotaRefreshModeBadges[settings.quotaRefreshStrategy?.mode ?? "hybrid"] ?? "混合"
-          }
-          onSearchChange={(q) => store.getState().setSearchQuery("all", q)}
-          onTogglePrivacy={() => void store.getState().togglePrivacyMode()}
-          onRefreshAll={() => void store.getState().refreshAll("all", true)}
-          onOpenImport={() => store.getState().openImportDialog("codex", "file")}
-          onImportAllLocal={() => void store.getState().importAllDetectedLocal()}
-          onOpenBackupExport={() =>
-            store.getState().openBackupDialog({ initialTab: "export", platform: "all" })
-          }
-          onOpenRecycleBin={() => store.getState().setRecycleBinOpen(true)}
-          onOpenSwitchHistory={() => store.getState().setSwitchHistoryOpen(true)}
-          onReconcileLocal={() => void store.getState().reconcileLocal()}
-          onOpenGroupManager={() => store.getState().openGroupManager("codex")}
-          onOpenTagManager={() => store.getState().openTagManager("codex")}
-          onOpenRefreshStrategy={() => store.getState().openRefreshStrategy("all")}
-          onOpenSettings={() => store.getState().setSettingsDialogOpen(true)}
-          onCheckinAllWorkBuddy={() => void store.getState().performWorkBuddyCheckinAll()}
-          onCheckinAllPlatform={(p) => void store.getState().performPlatformCheckinAll(p)}
-        />
-      </div>
+    <div className="flex flex-col gap-4 pb-6" data-testid="ai-overview-page">
+      {/* 顶部全局控制栏 */}
+      <header
+        className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] px-4 py-3.5"
+        style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+      >
+        <div className="flex min-w-[220px] flex-1 items-center gap-2.5">
+          <div className="relative max-w-sm flex-1">
+            <Search
+              size={13}
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
+              style={{ color: "var(--mote-text-tertiary)" }}
+            />
+            <MoteInput
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="跨平台快速检索账号、套餐、邮箱或分区..."
+              className="pl-8"
+            />
+          </div>
+        </div>
 
-      <div className="flex flex-1 min-h-0 flex-col gap-3 overflow-y-auto px-4 pb-4 pt-1">
-        {loading && !snap ? (
-          <AIHubLoadingSkeleton />
-        ) : !snap ? null : !isSearching ? (
-          <DashboardOverviewSection
-            snapshot={snap}
-            privacyMode={privacy}
-            nowMs={nowMs}
-            refreshingAll={refreshingAll}
-            busySwitchKey={busySwitchKey}
-            importingPlatform={importingPlatform}
-            batchBusy={batchBusy}
-            hideSummaryBar
-            tabFilters={{
-              codex: tabFilters.codex,
-              antigravity: tabFilters.antigravity,
-              workbuddy: tabFilters.workbuddy,
-              trae: tabFilters.trae,
-              qoder: tabFilters.qoder,
-              kiro: tabFilters.kiro,
-              cursor: tabFilters.cursor,
-            }}
-            onSelectPlatform={navigateToPlatform}
-            onSwitchAccount={(p, id) => void store.getState().switchAccount(p, id)}
-            onRefreshPlatform={(p) =>
-              void store.getState().refreshAll(
-                p,
-                true,
-                buildPlatformVisibleKeys(
-                  snap,
-                  p,
-                  tabFilters[p],
-                  p === "trae" || p === "qoder" ? regionFilters[p] : "all",
-                  activeIds[p],
-                  currentFirst,
-                  nowMs,
-                ),
-              )
-            }
-            onRestartClient={(p) => void store.getState().restartClient(p)}
-            onImportLocal={(p) => void store.getState().importLocal(p)}
-            onOpenImport={(p) => store.getState().openImportDialog(p, "file")}
-            onCheckinAllWorkBuddy={() => void store.getState().performWorkBuddyCheckinAll()}
-            onCheckinAllPlatform={(p) => void store.getState().performPlatformCheckinAll(p)}
-          />
-        ) : searchRows.length === 0 ? (
-          <AIHubEmptyState
-            singlePlatform={null}
-            defaultPlatform="codex"
-            hasActiveFilter
-            onResetFilters={() => store.getState().resetFilters("all")}
-            onOpenImportFile={(p) => store.getState().openImportDialog(p, "file")}
-            onOpenImportOAuth={(p) => store.getState().openImportDialog(p, "oauth")}
-            onImportLocal={() => void store.getState().importAllDetectedLocal()}
-          />
-        ) : (
-          <CompactAccountTable
-            singlePlatform={null}
-            hideSelection
-            rows={searchRows}
-            selectedKeys={selectedKeys}
-            busyRefreshKey={activeRefreshKey}
-            busySwitchKey={busySwitchKey}
-            busyCheckinId={busyCheckinId}
-            restartOnSwitch={settings.restartOnSwitch}
-            onToggleSelect={(p, id) => store.getState().toggleSelect(p, id)}
-            onToggleSelectAll={() => {}}
-            onCopyIdentity={(id) => void store.getState().copyText(id, "账号标识")}
-            onOpenDetail={(p, id) => store.getState().setDetailTarget({ platform: p, id })}
-            onOpenPlatformTab={navigateToPlatform}
-            onSwitch={(p, id) => void store.getState().switchAccount(p, id)}
-            onOpenLaunchOptions={(p, id, label) =>
-              store.getState().setLaunchDialogTarget({ platform: p, accountId: id, accountLabel: label })
-            }
-            onExport={(platform, id, label) =>
-              store.getState().openBackupDialog({
-                initialTab: "export",
-                initialMode: "cockpit_json",
-                platform,
-                accountIds: [id],
-                singleAccountLabel: label,
-              })
-            }
-            onEdit={(p, id) => openEditById(p, id)}
-            onRefresh={(p, id) => void store.getState().refreshAccount(p, id, true)}
-            onCheckin={(id) => void store.getState().performWorkBuddyCheckin(id)}
-            onCheckinPlatform={(p, id) => void store.getState().performPlatformCheckin(p, id)}
-            onDelete={(platform, id, label) =>
-              store.getState().setDeleteTarget({ platform, ids: [id], label })
-            }
-          />
-        )}
-      </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <MoteButton
+            size="sm"
+            variant="primary"
+            disabled={progress?.status === "running"}
+            icon={<RefreshCw size={13} className={progress?.status === "running" ? "animate-spin" : ""} />}
+            onClick={() => void refreshAll()}
+          >
+            刷新全部平台
+          </MoteButton>
+          {checkinPlatforms.length > 0 && (
+            <MoteButton
+              size="sm"
+              variant="secondary"
+              icon={<CalendarCheck2 size={13} />}
+              onClick={() => void handleCheckinAllSupported()}
+            >
+              一键全签
+            </MoteButton>
+          )}
+          <MoteButton
+            size="sm"
+            variant="secondary"
+            icon={<SlidersHorizontal size={13} />}
+            onClick={() => openDialog({ kind: "refresh_strategy" })}
+          >
+            刷新策略
+          </MoteButton>
+          <MoteButton
+            size="sm"
+            variant="ghost"
+            icon={<Upload size={13} />}
+            onClick={() => openDialog({ kind: "export" })}
+          >
+            备份导出
+          </MoteButton>
+          <MoteButton
+            size="sm"
+            variant="ghost"
+            icon={<Trash2 size={13} />}
+            onClick={() => openDialog({ kind: "recycle" })}
+          >
+            回收站{overview.recycledCount > 0 ? ` (${overview.recycledCount})` : ""}
+          </MoteButton>
+          <MoteButton
+            size="sm"
+            variant="ghost"
+            icon={<Settings2 size={13} />}
+            onClick={() => openDialog({ kind: "settings" })}
+          >
+            设置
+          </MoteButton>
+        </div>
+      </header>
+
+      {progress && <ProgressBanner progress={progress} onDismiss={clearProgress} />}
+
+      {/* 跨平台即时检索结果 */}
+      {searchQuery.trim() && (
+        <section
+          data-testid="ai-overview-search-results"
+          className="flex flex-col gap-2 rounded-[14px] p-3.5 text-xs"
+          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+        >
+          <div className="font-semibold" style={{ color: "var(--mote-text-secondary)" }}>
+            跨平台检索命中 ({searchHits.length})
+          </div>
+          {searchHits.length === 0 ? (
+            <div className="py-4 text-center" style={{ color: "var(--mote-text-tertiary)" }}>
+              未找到匹配「{searchQuery}」的账号
+            </div>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              {searchHits.map(({ descriptor, account, isActive }) => (
+                <div
+                  key={`${descriptor.id}:${account.id}`}
+                  className="flex items-center justify-between gap-2 rounded-[10px] px-3 py-2"
+                  style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span style={{ color: descriptor.brandColorLight }}>
+                      <PlatformBrandIcon platformId={descriptor.id} descriptor={descriptor} size={14} />
+                    </span>
+                    <span className="font-medium truncate">{maskEmailOrIdentity(account.title, privacyMode)}</span>
+                    <MoteBadge tone="neutral">{descriptor.shortName}</MoteBadge>
+                    <MoteBadge tone="neutral">{account.planLabel}</MoteBadge>
+                    <MoteBadge tone={healthTone(account.health)}>{healthLabel(account.health)}</MoteBadge>
+                    {isActive && <MoteBadge tone="accent">当前</MoteBadge>}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
+                      {account.primaryMetric}
+                    </span>
+                    <MoteButton
+                      size="sm"
+                      variant="secondary"
+                      icon={<ArrowRightLeft size={12} />}
+                      onClick={() => void handleSwitch(descriptor.id, account.id)}
+                    >
+                      切换
+                    </MoteButton>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      <DashboardOverviewSection
+        overview={overview}
+        privacyMode={privacyMode}
+        busyAccountIds={busyAccountIds}
+        onSelectPlatform={handleSelectPlatform}
+        onSwitchAccount={(p, id) => void handleSwitch(p, id)}
+        onRefreshPlatform={(p) => void refreshAll(p)}
+        onImportLocal={(p) => void handleImportLocal(p)}
+        onOpenImport={(p) => openDialog({ kind: "import", platform: p })}
+        onCheckinPlatform={(p) => void handleCheckinPlatform(p)}
+        onOpenUsage={(p) => void openPlatformUsageWindow(env, p)}
+      />
     </div>
   );
 };
-
-export const AIOverviewPage: React.FC = () => (
-  <AIHubStoreBoundary fallbackScope="all">
-    <AIOverviewPageContent />
-  </AIHubStoreBoundary>
-);

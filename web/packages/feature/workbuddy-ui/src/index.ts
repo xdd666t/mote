@@ -1,7 +1,5 @@
-import "@mote/aihub-core";
-import "./WorkBuddyDetailBody";
-
-export { WorkBuddyAccountCard, type WorkBuddyAccountCardProps } from "./WorkBuddyAccountCard";
-export { WorkBuddyDetailBody } from "./WorkBuddyDetailBody";
+export * from "./types";
+export { WorkBuddyIcon } from "./WorkBuddyIcon";
 export { WorkBuddyPage } from "./WorkBuddyPage";
+export { workbuddyAIPlugin } from "./plugin";
 export { WORKBUDDY_ROUTE_ID, workbuddyFeatureManifest } from "./manifest";

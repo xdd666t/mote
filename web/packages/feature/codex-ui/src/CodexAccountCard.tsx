@@ -1,283 +1,280 @@
-import React from "react";
+import React, { useState } from "react";
+import { KeyRound } from "lucide-react";
+import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import {
-  AlertTriangle,
-  Clock,
-  KeyRound,
-} from "lucide-react";
-import type { CodexAccountRecord } from "@mote/aihub-core";
-import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
+  MoteBadge,
+  MoteButton,
+  MoteInput,
+  MoteProgressBar,
+  MoteSelect,
+  MoteSwitch,
+  showMoteToast,
+} from "@mote/core-design-system";
 import {
-  maskIdentity,
-  planBadgeTone,
-  quotaTone,
-} from "@mote/aihub-core";
-import { formatLiveQuotaTooltip, getEffectiveCodexQuota, type EffectiveWindowQuota } from "@mote/aihub-core";
-import { AccountCardFooter } from "@mote/aihub-workbench";
-import { AccountCardHeader } from "@mote/aihub-workbench";
-import { SortableCardShell } from "@mote/aihub-workbench";
-import { PlatformUsageStrip } from "@mote/aihub-usage";
-import type { PlatformAccountUsageSummary } from "@mote/aihub-core";
+  formatResetTimeHint,
+  type PlatformAutoGuardRenderContext,
+  type PlatformCardRenderContext,
+  type PlatformImportRenderContext,
+  type PlatformSettingsRenderContext,
+  type PublicAccountEnvelope,
+} from "@mote/ai-sdk";
+import { AccountCardFrame } from "@mote/ai-workbench";
+import type { CodexAutoSwitchConfig, CodexPayload, CodexQuota, CodexSettings } from "./types";
 
-const CodexWindowTile: React.FC<{
-  readonly label: string;
-  readonly window: EffectiveWindowQuota;
-  readonly currency?: string;
-  readonly fxRate?: number;
-}> = ({ label, window: win, currency, fxRate }) => {
-  const clamped = win.percentage;
-  const tone = quotaTone(clamped);
-  const danger = tone === "danger";
-  const liveTip = formatLiveQuotaTooltip(win.live, currency, fxRate);
-  const pctColor =
-    tone === "danger"
-      ? "var(--mote-danger)"
-      : tone === "warning"
-        ? "var(--mote-warning)"
-        : win.predictedRestored
-          ? "var(--mote-success)"
-          : "var(--mote-text-primary)";
+function pctTone(pct: number): "success" | "warning" | "danger" {
+  if (pct < 20) return "danger";
+  if (pct < 45) return "warning";
+  return "success";
+}
+
+export const CodexAccountCard: React.FC<{
+  readonly ctx: PlatformCardRenderContext<CodexPayload, CodexQuota>;
+}> = ({ ctx }) => {
+  const { account } = ctx;
+  const payload = account.payload;
+  const quota = account.quota;
+  const isApiKey = payload?.authMode === "apikey";
 
   return (
-    <div
-      title={liveTip}
-      className="flex flex-col gap-1.5 rounded-[10px] px-3 py-2"
-      style={{
-        backgroundColor: "var(--mote-surface-subtle)",
-        border: danger ? "1px solid var(--mote-danger)" : "1px solid transparent",
-      }}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-          {label}
-        </span>
-        <span className="font-mono text-[13px] font-bold leading-none tabular-nums" style={{ color: pctColor }}>
-          {clamped}%
-        </span>
+    <AccountCardFrame
+      ctx={ctx}
+      body={
+        isApiKey ? (
+          <div
+            className="flex flex-col gap-1 rounded-[10px] px-2.5 py-2 text-[11px]"
+            style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium">API Key 模式</span>
+              <MoteBadge tone="accent">{payload?.apiModel || "默认模型"}</MoteBadge>
+            </div>
+            <div className="truncate font-mono" style={{ color: "var(--mote-text-tertiary)" }}>
+              {payload?.apiBaseUrl || "https://api.openai.com/v1"}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {quota?.hourlyPresent && (
+              <div className="flex flex-col gap-0.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span style={{ color: "var(--mote-text-secondary)" }}>
+                    5h 窗口 {quota.hourlyLive?.projected ? "· 实时" : ""}
+                  </span>
+                  <span className="font-mono font-semibold">
+                    {quota.hourlyPercentage}%
+                    {quota.hourlyResetAt ? ` · ${formatResetTimeHint(quota.hourlyResetAt)}` : ""}
+                  </span>
+                </div>
+                <MoteProgressBar percent={quota.hourlyPercentage} tone={pctTone(quota.hourlyPercentage)} />
+              </div>
+            )}
+            {quota?.weeklyPresent && (
+              <div className="flex flex-col gap-0.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span style={{ color: "var(--mote-text-secondary)" }}>
+                    7d 周窗口 {quota.weeklyLive?.projected ? "· 实时" : ""}
+                  </span>
+                  <span className="font-mono font-semibold">
+                    {quota.weeklyPercentage}%
+                    {quota.weeklyResetAt ? ` · ${formatResetTimeHint(quota.weeklyResetAt)}` : ""}
+                  </span>
+                </div>
+                <MoteProgressBar percent={quota.weeklyPercentage} tone={pctTone(quota.weeklyPercentage)} />
+              </div>
+            )}
+            {quota?.codeReviewPresent && (
+              <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                <span>Code Review</span>
+                <span className="font-mono">{quota.codeReviewPercentage ?? 0}%</span>
+              </div>
+            )}
+          </div>
+        )
+      }
+    />
+  );
+};
+
+export const CodexApiKeyImportTab: React.FC<{ readonly ctx: PlatformImportRenderContext }> = ({ ctx }) => {
+  const env = useAppEnvironment();
+  const [name, setName] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [model, setModel] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const handleSubmit = async () => {
+    if (!apiKey.trim()) {
+      showMoteToast("请填写 API Key");
+      return;
+    }
+    setBusy(true);
+    try {
+      await env.backend.call("codex.upsertApiKey", {
+        name: name.trim() || undefined,
+        apiKey: apiKey.trim(),
+        baseUrl: baseUrl.trim() || undefined,
+        model: model.trim() || undefined,
+      });
+      showMoteToast("Codex API Key 账号已添加");
+      ctx.onDone();
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "添加 API Key 失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3 text-xs" data-testid="codex-apikey-import-tab">
+      <div className="flex flex-col gap-1">
+        <label className="font-medium">显示名称（可选）</label>
+        <MoteInput value={name} onChange={(e) => setName(e.target.value)} placeholder="如：公司中转 Key" />
       </div>
-      <MoteProgressBar percent={clamped} tone={tone} height={4} />
-      <div
-        className="flex items-center gap-1 truncate font-mono text-[10px] leading-[14px] tabular-nums"
-        style={{ color: win.expiredReset ? "var(--mote-success)" : "var(--mote-text-tertiary)" }}
-      >
-        <Clock size={10} className="shrink-0 opacity-75" />
-        <span className="truncate">{win.resetLabel}</span>
+      <div className="flex flex-col gap-1">
+        <label className="font-medium">API Key *</label>
+        <MoteInput type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-..." />
+      </div>
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className="flex flex-col gap-1">
+          <label className="font-medium">自定义 Base URL（可选）</label>
+          <MoteInput value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label className="font-medium">默认模型（可选）</label>
+          <MoteInput value={model} onChange={(e) => setModel(e.target.value)} placeholder="gpt-5-codex" />
+        </div>
+      </div>
+      <div className="flex justify-end">
+        <MoteButton size="sm" variant="primary" disabled={busy || !apiKey.trim()} icon={<KeyRound size={12} />} onClick={() => void handleSubmit()}>
+          {busy ? "保存中..." : "保存 API Key 账号"}
+        </MoteButton>
       </div>
     </div>
   );
 };
 
-export interface CodexAccountCardProps {
-  readonly account: CodexAccountRecord;
-  readonly groupName?: string;
-  readonly isActive: boolean;
-  readonly selected: boolean;
-  readonly isRefreshing: boolean;
-  readonly isSwitching: boolean;
-  readonly privacyMode: boolean;
-  readonly restartOnSwitch?: boolean;
-  readonly sortable: boolean;
-  readonly nowMs: number;
-  readonly usageSummary?: PlatformAccountUsageSummary;
-  readonly usageCurrency?: string;
-  readonly usageFxRate?: number;
-  readonly onOpenUsage?: () => void;
-  readonly onToggleSelect: () => void;
-  readonly onCopyIdentity: () => void;
-  readonly onOpenDetail: () => void;
-  readonly onSwitch: () => void;
-  readonly onOpenLaunchOptions?: () => void;
-  readonly onRefresh: () => void;
-  readonly onReauth: () => void;
-  readonly onExport?: () => void;
-  readonly onEdit: () => void;
-  readonly onDelete: () => void;
-}
-
-export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
-  account,
-  groupName,
-  isActive,
-  selected,
-  isRefreshing,
-  isSwitching,
-  privacyMode,
-  restartOnSwitch = true,
-  sortable,
-  nowMs,
-  usageSummary,
-  usageCurrency = "USD",
-  usageFxRate = 1,
-  onOpenUsage,
-  onToggleSelect,
-  onCopyIdentity,
-  onOpenDetail,
-  onSwitch,
-  onOpenLaunchOptions,
-  onRefresh,
-  onReauth,
-  onExport,
-  onEdit,
-  onDelete,
-}) => {
-  const isApiKey = account.authMode === "apikey";
-  const primaryTitle = maskIdentity(account.displayName || account.email, privacyMode);
-  const planLabel = (account.planType || (isApiKey ? "API KEY" : "CHATGPT")).toUpperCase();
-  const q = account.quota;
-  const eff = getEffectiveCodexQuota(q, nowMs);
-  const expiryShort = account.subscriptionActiveUntil ? account.subscriptionActiveUntil.slice(0, 10) : "";
-  const subtitle = [account.accountName || "Codex", isApiKey ? "API Key" : "", expiryShort ? `到期 ${expiryShort}` : "", account.notes]
-    .filter(Boolean)
-    .join(" · ");
-
+export const CodexDetailSections: React.FC<{
+  readonly account: PublicAccountEnvelope<CodexPayload, CodexQuota>;
+}> = ({ account }) => {
+  const p = account.payload;
+  if (!p) return null;
   return (
-    <SortableCardShell id={account.id} sortable={sortable} isActive={isActive} selected={selected} testId={`codex-card-${account.id}`}>
-      <AccountCardHeader
-        platform="codex"
-        title={primaryTitle}
-        subtitle={subtitle}
-        copyLabel="复制账号"
-        selected={selected}
-        groupName={groupName}
-        tags={account.tags}
-        onToggleSelect={onToggleSelect}
-        onCopyIdentity={onCopyIdentity}
-        badges={
-          <>
-            {account.tokenRevoked && <MoteBadge tone="danger">已撤销</MoteBadge>}
-            <MoteBadge tone={planBadgeTone(planLabel)}>{planLabel}</MoteBadge>
-            {isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
-          </>
-        }
-        subtitleRight={
-          !isApiKey && q && Boolean(q.resetCreditsAvailable) ? (
-            <span
-              className="rounded-md px-1.5 py-0.5 text-[10px] leading-3 font-mono tabular-nums"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
-            >
-              可重置次数 {q.resetCreditsAvailable}
-            </span>
-          ) : undefined
-        }
-      />
-
-      {/* 主体 */}
-      {isApiKey ? (
-        <div
-          className="flex flex-col gap-1.5 rounded-[10px] px-3 py-2.5 text-xs"
-          style={{ backgroundColor: "var(--mote-surface-subtle)" }}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5" style={{ color: "var(--mote-text-secondary)" }}>
-              <KeyRound size={12} />
-              密钥指纹
-            </span>
-            <span className="font-mono text-[11px]" style={{ color: "var(--mote-text-primary)" }}>
-              {account.apiKeyMasked || "sk-••••"}
-            </span>
-          </div>
-          {account.apiBaseUrl && (
-            <div className="flex items-center justify-between gap-2">
-              <span className="shrink-0" style={{ color: "var(--mote-text-tertiary)" }}>接口地址</span>
-              <span className="truncate font-mono text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
-                {account.apiBaseUrl}
-              </span>
-            </div>
-          )}
-          {account.apiModel && (
-            <div className="flex items-center justify-between gap-2">
-              <span className="shrink-0" style={{ color: "var(--mote-text-tertiary)" }}>默认模型</span>
-              <span className="truncate font-mono text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
-                {account.apiModel}
-              </span>
-            </div>
-          )}
-        </div>
-      ) : q && eff ? (
-        <div className="flex flex-col gap-1.5">
-          <div className="grid grid-cols-2 gap-2">
-            {eff.hourly && <CodexWindowTile label="5h 主窗口" window={eff.hourly} currency={usageCurrency} fxRate={usageFxRate} />}
-            {eff.weekly && <CodexWindowTile label="7d 周窗口" window={eff.weekly} currency={usageCurrency} fxRate={usageFxRate} />}
-          </div>
-          {q.codeReviewPresent && (
-            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono tabular-nums">
-              <span className="rounded px-1.5 py-0.5" style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}>
-                Code Review {q.codeReviewPercentage}%
-              </span>
-            </div>
-          )}
-        </div>
-      ) : (
-        <div
-          className="rounded-[10px] px-3 py-2.5 text-xs"
-          style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
-        >
-          尚未拉取真实配额窗口，点击右侧刷新获取 5h / 7d 剩余比例。
+    <div
+      className="grid grid-cols-2 gap-2 rounded-[12px] p-3 text-xs sm:grid-cols-3"
+      style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+    >
+      <div>
+        <div style={{ color: "var(--mote-text-tertiary)" }}>认证方式</div>
+        <div className="mt-0.5 font-medium">{p.authMode === "apikey" ? "API Key" : "ChatGPT OAuth"}</div>
+      </div>
+      {p.accountStructure && (
+        <div>
+          <div style={{ color: "var(--mote-text-tertiary)" }}>工作区结构</div>
+          <div className="mt-0.5 font-medium">{p.accountStructure}</div>
         </div>
       )}
-
-      {/* 异常 / 失效 / 设备受限提示 */}
-      {(account.requiresReauth || account.disabled || account.deviceRestricted || account.quotaError) && (
-        <div
-          className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
-          style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
-        >
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <AlertTriangle size={12} className="shrink-0" />
-            <span className="truncate">{account.deviceRestrictedReason || account.disabledReason || account.reauthReason || account.quotaError}</span>
-          </span>
-          {(account.requiresReauth || account.disabled) && !isApiKey && (
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={onReauth}
-              className="shrink-0 font-semibold underline cursor-pointer"
-            >
-              重新授权
-            </button>
-          )}
+      {p.subscriptionActiveUntil && (
+        <div>
+          <div style={{ color: "var(--mote-text-tertiary)" }}>订阅到期</div>
+          <div className="mt-0.5 font-mono">{p.subscriptionActiveUntil.slice(0, 10)}</div>
         </div>
       )}
-
-      <PlatformUsageStrip
-        platform="codex"
-        accountId={account.id}
-        tier={planLabel}
-        summary={usageSummary}
-        currency={usageCurrency}
-        fxRate={usageFxRate}
-        onOpenUsage={onOpenUsage}
-      />
-
-      {/* 底栏动作 */}
-      <AccountCardFooter
-        isActive={isActive}
-        isSwitching={isSwitching}
-        isRefreshing={isRefreshing}
-        switchTitle={
-          !isApiKey && (account.deviceRestricted || account.tokenRevoked || account.requiresReauth)
-            ? "账号受限或授权已失效，请先重新授权后再切号"
-            : isActive
-              ? restartOnSwitch
-                ? "当前已是此账号，点击可再次切号并重启客户端"
-                : "当前已是此账号，点击可重新写入凭据"
-              : restartOnSwitch
-                ? "切到此账号并重启客户端"
-                : "切到此账号"
-        }
-        switchDisabled={isSwitching || (!isApiKey && Boolean(account.deviceRestricted || account.tokenRevoked || account.requiresReauth))}
-        onSwitch={onSwitch}
-        launchOptionsTitle="切号与启动选项"
-        launchOptionsAriaLabel="切号与启动选项"
-        launchOptionsDisabled={isSwitching}
-        onOpenLaunchOptions={onOpenLaunchOptions}
-        exportTestId={`codex-export-${account.id}`}
-        onExport={onExport}
-        onRefresh={!isApiKey ? onRefresh : undefined}
-        moreButtonTestId={`codex-more-${account.id}`}
-        onOpenDetail={onOpenDetail}
-        onEdit={onEdit}
-        onDelete={onDelete}
-      />
-    </SortableCardShell>
+      {p.apiKeyMasked && (
+        <div>
+          <div style={{ color: "var(--mote-text-tertiary)" }}>密钥掩码</div>
+          <div className="mt-0.5 font-mono">{p.apiKeyMasked}</div>
+        </div>
+      )}
+    </div>
   );
 };
+
+export const CodexAutoGuardSection: React.FC<{
+  readonly ctx: PlatformAutoGuardRenderContext<CodexSettings>;
+}> = ({ ctx }) => {
+  const cur: CodexAutoSwitchConfig = ctx.settings?.autoSwitch ?? {
+    alertEnabled: false,
+    autoSwitchEnabled: false,
+    primaryThreshold: 15,
+    secondaryThreshold: 10,
+    scopeMode: "all",
+    restartOnAutoSwitch: true,
+  };
+  const [draft, setDraft] = useState<CodexAutoSwitchConfig>(cur);
+
+  return (
+    <section
+      className="flex flex-col gap-3 rounded-[14px] p-4 text-xs"
+      style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold">Codex 5h / 7d 双阈值自动切号守护</h3>
+          <p style={{ color: "var(--mote-text-tertiary)" }}>任一窗口跌破阈值时自动从健康候选池切至最优 Codex 账号。</p>
+        </div>
+        <MoteButton
+          size="sm"
+          variant="primary"
+          disabled={ctx.saving}
+          onClick={() => void ctx.onSave({ ...ctx.settings, autoSwitch: draft })}
+        >
+          {ctx.saving ? "保存中..." : "保存策略"}
+        </MoteButton>
+      </div>
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <label className="flex items-center justify-between rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+          <span>低额自动切号</span>
+          <MoteSwitch checked={draft.autoSwitchEnabled} onChange={(v) => setDraft({ ...draft, autoSwitchEnabled: v })} ariaLabel="低额自动切号" />
+        </label>
+        <label className="flex items-center justify-between rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+          <span>切号后重启 Codex 客户端</span>
+          <MoteSwitch checked={draft.restartOnAutoSwitch} onChange={(v) => setDraft({ ...draft, restartOnAutoSwitch: v })} ariaLabel="切号后重启 Codex 客户端" />
+        </label>
+        <div className="flex items-center justify-between rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+          <span>5h 主窗口阈值 (%)</span>
+          <div className="w-20">
+            <MoteInput type="number" min={1} max={90} value={draft.primaryThreshold} onChange={(e) => setDraft({ ...draft, primaryThreshold: Number(e.target.value) || 15 })} />
+          </div>
+        </div>
+        <div className="flex items-center justify-between rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+          <span>7d 周窗口阈值 (%)</span>
+          <div className="w-20">
+            <MoteInput type="number" min={1} max={90} value={draft.secondaryThreshold} onChange={(e) => setDraft({ ...draft, secondaryThreshold: Number(e.target.value) || 10 })} />
+          </div>
+        </div>
+        <div className="flex items-center justify-between rounded-[10px] px-3 py-2 sm:col-span-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+          <span>候选账号范围</span>
+          <div className="w-40">
+            <MoteSelect
+              value={draft.scopeMode}
+              options={[
+                { value: "all", label: "全部健康账号" },
+                { value: "group", label: "仅指定分组" },
+              ]}
+              onValueChange={(v) => setDraft({ ...draft, scopeMode: v as CodexAutoSwitchConfig["scopeMode"] })}
+            />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
+
+export const CodexSettingsSection: React.FC<{
+  readonly ctx: PlatformSettingsRenderContext<CodexSettings>;
+}> = ({ ctx }) => (
+  <div className="flex flex-col gap-2.5 text-xs">
+    <label className="flex items-center justify-between">
+      <span>切号时同步写入 WSL ~/.codex/auth.json</span>
+      <MoteSwitch checked={Boolean(ctx.settings.syncWsl)} onChange={(v) => ctx.onChange({ ...ctx.settings, syncWsl: v })} ariaLabel="同步写入 WSL" />
+    </label>
+    {ctx.settings.syncWsl && (
+      <MoteInput
+        value={ctx.settings.wslConfigDir ?? ""}
+        onChange={(e) => ctx.onChange({ ...ctx.settings, wslConfigDir: e.target.value })}
+        placeholder="WSL .codex 路径（留空自动探测默认发行版）"
+      />
+    )}
+  </div>
+);

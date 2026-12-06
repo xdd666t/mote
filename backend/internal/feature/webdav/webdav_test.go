@@ -235,10 +235,10 @@ func TestNutstoreRootFallbackAndPropfindXML(t *testing.T) {
 	port := &stubDataPort{
 		data: PortableData{
 			Settings: map[string]any{"themeMode": "dark"},
-			AIHub:    map[string]any{"codexAccounts": []any{map[string]any{"id": "c1", "quota": map[string]any{"hourlyPercentage": 99}}}},
+			AI:       map[string]any{"accounts": []any{map[string]any{"id": "c1", "platform": "alpha", "quota": map[string]any{"pct": 99}}}},
 			Trace:    map[string]string{"shell.active_route": "ai-overview"},
 		},
-		stats: ManifestStats{HasSettings: true, CodexCount: 1, TraceKeyCount: 1},
+		stats: ManifestStats{HasSettings: true, AIPlatformCounts: map[string]int{"alpha": 1}, TraceKeyCount: 1},
 	}
 	rt := newTestRuntime(t, srv, port)
 	defer func() { _ = rt.Shutdown(context.Background()) }()
@@ -273,7 +273,7 @@ func TestNutstoreRootFallbackAndPropfindXML(t *testing.T) {
 
 	// Volatile quota change must still yield identical fingerprint and skip non-forced upload.
 	port.mu.Lock()
-	port.data.AIHub = map[string]any{"codexAccounts": []any{map[string]any{"id": "c1", "quota": map[string]any{"hourlyPercentage": 12}}}}
+	port.data.AI = map[string]any{"accounts": []any{map[string]any{"id": "c1", "platform": "alpha", "quota": map[string]any{"pct": 12}}}}
 	port.mu.Unlock()
 
 	skipRes, err := rt.UploadNow(context.Background(), false)
@@ -362,14 +362,14 @@ func TestPackEncryptedArchiveCompressesBeforeEncrypt(t *testing.T) {
 		DeviceName:  "test-host",
 		Fingerprint: "abc123",
 		Payload: PortableData{
-			AIHub: map[string]any{"antigravityAccounts": accounts},
+			AI: map[string]any{"accounts": accounts},
 		},
 	}
 	rawJSON, err := json.Marshal(bundle)
 	if err != nil {
 		t.Fatalf("marshal bundle: %v", err)
 	}
-	zipBytes, err := PackEncryptedArchive(bundle, ManifestStats{AntigravityCount: len(accounts)}, "strong-sync-pass")
+	zipBytes, err := PackEncryptedArchive(bundle, ManifestStats{AIPlatformCounts: map[string]int{"beta": len(accounts)}}, "strong-sync-pass")
 	if err != nil {
 		t.Fatalf("pack archive: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestPackEncryptedArchiveCompressesBeforeEncrypt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect archive: %v", err)
 	}
-	if man.Compression != "gzip" || man.Stats.AntigravityCount != len(accounts) {
+	if man.Compression != "gzip" || man.Stats.AIPlatformCounts["beta"] != len(accounts) {
 		t.Fatalf("unexpected manifest: %+v", man)
 	}
 	restored, err := DecryptArchivePayload(payloadRaw, "strong-sync-pass")

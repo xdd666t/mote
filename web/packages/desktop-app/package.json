@@ -12,6 +12,7 @@
     }
   },
   "dependencies": {
+    "@mote/ai-sdk": "workspace:*",
     "@mote/app-desktop-ipc": "workspace:*",
     "@mote/app-shell": "workspace:*",
     "@mote/core-design-system": "workspace:*",

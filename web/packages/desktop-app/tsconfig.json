@@ -14,6 +14,7 @@
     { "path": "../app/desktop-ipc" },
     { "path": "../domain" },
     { "path": "../app/shell" },
+    { "path": "../ai/sdk" },
     { "path": "../feature/ai-overview-ui" },
     { "path": "../feature/codex-ui" },
     { "path": "../feature/antigravity-ui" },

@@ -1,0 +1,212 @@
+package spi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"sync"
+	"time"
+
+	"mote/backend/internal/core/contract"
+	"mote/backend/internal/core/foundation"
+	"mote/backend/internal/core/logging"
+	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/process"
+)
+
+// CredentialStore 抽象操作系统通用凭据库（生产用 OS 实现，单测用纯内存实现）。
+type CredentialStore interface {
+	Read(target string) ([]byte, bool, error)
+	Write(target, userName string, secret []byte) error
+	Delete(target string) error
+}
+
+// ClientLauncher 抽象宿主机进程探测、整树关停与 MSIX/可执行文件拉起（完全平台无关）。
+type ClientLauncher interface {
+	DetectStoreApp(packageFamilies, displayNames, exeNames []string) (process.StoreAppInfo, bool)
+	IsAnyImageRunning(imageNames []string) bool
+	IsPIDRunning(pid uint32) bool
+	FindPIDsByImageNames(imageNames []string) []uint32
+	FindPIDsByImageAndCmdline(imageNames []string, cmdlineSubstr string) []uint32
+	FocusWindowByPID(pid uint32) bool
+	StopProcessTree(ctx context.Context, imageNames []string, pathSubstrings []string, timeout time.Duration) error
+	StopPIDs(ctx context.Context, pids []uint32, force bool, timeout time.Duration) error
+	LaunchStoreApp(ctx context.Context, aumid string) error
+	LaunchDetachedWithEnv(exe string, args []string, extraEnv []string, workDir string) (int, error)
+	LaunchDetachedWithOptions(opts process.LaunchDetachedOptions) (int, error)
+	WaitForNewProcess(ctx context.Context, imageNames []string, excludePIDs map[uint32]struct{}, timeout time.Duration) (uint32, bool)
+	LaunchInTerminal(workDir string, command string, extraEnv []string) error
+	LaunchInTerminalWithRemoveEnv(workDir string, command string, extraEnv []string, removeEnv []string) error
+}
+
+// PlatformStore 为单个平台插件提供严格按 platform 隔离的持久化端口。
+type PlatformStore interface {
+	ListAccounts(ctx context.Context) ([]StoredAccount, error)
+	GetAccount(ctx context.Context, id string) (StoredAccount, bool, error)
+	UpsertAccount(ctx context.Context, cmd UpsertAccountCmd) (StoredAccount, bool, error)
+	ApplyAccountMutation(ctx context.Context, id string, m AccountMutation) (StoredAccount, error)
+	GetActiveAccountID(ctx context.Context) string
+	SetActiveAccountID(ctx context.Context, accountID string) error
+	GetPlatformSettings(ctx context.Context) json.RawMessage
+	SavePlatformSettings(ctx context.Context, raw json.RawMessage) error
+	GetGlobalSettings(ctx context.Context) GlobalAISettings
+	ListCheckinLogs(ctx context.Context) ([]CheckinLogRecord, error)
+	AppendCheckinLog(ctx context.Context, rec CheckinLogRecord) error
+	ClearCheckinLogs(ctx context.Context) error
+	GetCheckinSchedule(ctx context.Context) (json.RawMessage, error)
+	SaveCheckinSchedule(ctx context.Context, raw json.RawMessage) error
+	GetRawDocument(ctx context.Context, key string) (string, bool, error)
+	PutRawDocument(ctx context.Context, key, value string) error
+}
+
+// OAuthServices 提供平台无关的 OAuth 会话管理端口。
+type OAuthServices interface {
+	Begin(parentCtx context.Context, view OAuthSessionView) context.Context
+	Finish(loginID, status, errMsg string)
+	FinishWithNotice(loginID, status, errMsg, warning, validationURL, callbackHint string)
+	Update(loginID string, fn func(s *OAuthSessionView))
+	IsActive(loginID string) bool
+	SetPending(platform string, state any)
+	GetPending(platform string) any
+}
+
+// ProxyServices 提供按账号解析代理传输与上下文的端口。
+type ProxyServices interface {
+	WithAccountProxy(ctx context.Context, platformID, accountID string) context.Context
+	ResolveEffectiveForAccount(platformID, accountID string) ResolvedProxySpec
+}
+
+// SwitchSafetyServices 提供切号前快照保护、历史审计与进度反馈端口。
+type SwitchSafetyServices interface {
+	CaptureSnapshot(platformID string, filePaths []string, winCredTargets [][2]string) string
+	RecordHistory(ctx context.Context, entry SwitchHistoryEntry)
+	EmitStage(taskID string, step, total int, label, message string)
+	EmitDone(taskID, label, warn string)
+}
+
+// EventServices 提供数据刷新广播、时间线归因记录与后台协作端口。
+type EventServices interface {
+	NotifyPlatformChanged(platformID string)
+	InvalidateReconcileCache()
+	BroadcastProgress(ev ProgressEvent)
+	BroadcastUsageUpdated(platformID string)
+	RecordUsageTimeline(scope, accountKey string, tsMs int64, totalAccounts int)
+	LookupUsageTimeline(scope string, tsMs int64) string
+	TriggerRefreshAccount(ctx context.Context, platformID, accountID string, force bool) error
+	BackgroundContext() context.Context
+	BackgroundWG() *sync.WaitGroup
+}
+
+// HostServices 暴露受控的宿主机路径、密钥库、凭据库、进程控制、HTTP 客户端与风控单飞器。
+type HostServices interface {
+	Paths() foundation.AppPaths
+	HomeDir() string
+	AppDataDir() string
+	LocalAppDir() string
+	IsolatedHost() bool
+	Vault() *persistence.SecretVault
+	Logger() *logging.Logger
+	HTTPClient() *http.Client
+	Creds() CredentialStore
+	Launcher() ClientLauncher
+	SealSecret(plain string) (string, error)
+	OpenSecret(sealed string) string
+	LockForAccount(platformID, accountID string) *sync.Mutex
+	LockForPlatformSwitch(platformID string) *sync.Mutex
+	SleepWithJitter(ctx context.Context, minMs, maxMs int) bool
+	RecordRateLimit(platformID, accountID string, retryAfter time.Duration, reason string, platformWide bool) time.Duration
+	ClearAccountBackoff(platformID, accountID string)
+	DoSingleFlight(ctx context.Context, key string, fn func() error) error
+}
+
+// RuntimeServices 聚合微内核向每个平台插件注入的全部极简端口。
+type RuntimeServices struct {
+	Store        PlatformStore
+	Host         HostServices
+	OAuth        OAuthServices
+	Proxy        ProxyServices
+	SwitchSafety SwitchSafetyServices
+	Events       EventServices
+}
+
+// PlatformPlugin 是所有 AI 平台必须实现的最小核心契约。
+type PlatformPlugin interface {
+	Descriptor() PlatformDescriptor
+	Init(svc RuntimeServices)
+
+	ProjectAccount(acc StoredAccount, nowMs int64) AccountProjection
+	ProjectSummary(accs []StoredAccount, activeID string, nowMs int64) PlatformSummary
+
+	RefreshAccount(ctx context.Context, acc StoredAccount, force bool) (AccountMutation, error)
+	SwitchAccount(ctx context.Context, acc StoredAccount, opts SwitchOptions) (SwitchResult, error)
+	ImportLocal(ctx context.Context, target string) ([]UpsertAccountCmd, error)
+
+	ReconcileClient(ctx context.Context, accs []StoredAccount, activeID string) (ClientStatus, string)
+	ResolveExecutable(customPaths map[string]string) ExecutableTarget
+	StopClient(ctx context.Context, target string) error
+	LaunchClient(ctx context.Context, target string) error
+}
+
+// --- 9 个按需实现的可选能力接口（Interface Segregation）---
+
+type OAuthCapable interface {
+	StartOAuth(ctx context.Context, req StartOAuthReq) (OAuthSessionView, error)
+	SubmitOAuthCallback(ctx context.Context, loginID, callbackURL string) error
+	ClearPendingOAuth()
+}
+
+type CheckinCapable interface {
+	GetCheckinStatus(ctx context.Context, acc StoredAccount) (CheckinState, error)
+	PerformCheckin(ctx context.Context, acc StoredAccount) (CheckinState, error)
+	PerformCheckinAll(ctx context.Context, trigger string) (CheckinLogRecord, error)
+	RunDueAutoCheckins(ctx context.Context)
+}
+
+type InstanceCapable interface {
+	HostDataRoots() []string
+	HostExtensionsDirs() []string
+	PrepareInstanceLaunch(ctx context.Context, req InstanceLaunchPrepReq) (InstanceLaunchSpec, error)
+	PreflightInstance(ctx context.Context, inst ManagedInstance, acc *StoredAccount) []InstancePreflightCheck
+	ReconcileInstanceWriteback(ctx context.Context, profileDir string, acc StoredAccount) bool
+	IsInstanceLocalStateReady(profileDir string) bool
+}
+
+type UsageCapable interface {
+	UsageCapabilities() UsageCapabilities
+	PricingRates() []PricingRate
+	UsageAccountKey(acc StoredAccount) string
+	ScanOrFetchEvents(ctx context.Context, req UsageScanReq) (UsageScanResult, error)
+	BuildAccountUsageSummary(ctx context.Context, acc StoredAccount, events []UsageEvent, rates []PricingRate, pricingMode string, nowMs int64) AccountUsageSummary
+	OnQuotaUpdated(ctx context.Context, acc StoredAccount, prevQuota json.RawMessage, prevAnchorMs int64)
+	CreditsLedger(ctx context.Context, accountKey string) []CreditsDeltaEntry
+	SmartRefreshTelemetry() *SmartRefreshStatus
+}
+
+type LiveQuotaCapable interface {
+	ProjectLiveQuota(ctx context.Context, acc StoredAccount, nowMs int64) (updatedQuota json.RawMessage, changed bool)
+	EvaluateSmartRefresh(ctx context.Context, acc StoredAccount, nowMs int64) (shouldRefresh bool, reason string)
+}
+
+type AutoGuardCapable interface {
+	EvaluateAutoGuard(ctx context.Context, accs []StoredAccount, activeID string, nowMs int64) AutoSwitchDecision
+}
+
+type TransferCapable interface {
+	ClaimImportItem(raw map[string]any, hint string) (UpsertAccountCmd, bool, error)
+	SanitizeExportAccount(acc PortableAccount, mode string) PortableAccount
+}
+
+type SettingsCapable interface {
+	DefaultPlatformSettings() json.RawMessage
+	NormalizePlatformSettings(raw json.RawMessage) json.RawMessage
+}
+
+type CustomRPCCapable interface {
+	Contract() contract.FeatureContract
+	RegisterRPC(reg contract.RPCRegistrar)
+}
+
+// WakeupCapable 是支持激活窗口唤醒请求的平台可选扩展。
+type WakeupCapable interface {
+	WakeupAccount(ctx context.Context, acc StoredAccount, modelName string) error
+}

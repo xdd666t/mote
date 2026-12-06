@@ -37,7 +37,7 @@ func (m *TaskbarOverlayManager) showContextMenu(hwnd uintptr) {
 		_, _, _ = procAppendMenuW.Call(target, ovMF_SEPARATOR, 0, 0)
 	}
 
-	// 1. 顶部：AI 账号零延迟原生快捷切号菜单（复用 AIHub TrayContribution）
+	// 1. 顶部：AI 账号零延迟原生快捷切号菜单（复用 AI 微内核 TrayContribution）
 	if menuProvider != nil {
 		contrib := menuProvider()
 		addedAI := false

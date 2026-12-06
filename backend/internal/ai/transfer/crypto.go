@@ -1,0 +1,183 @@
+package transfer
+
+import (
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/pbkdf2"
+)
+
+const (
+	EncryptedEnvelopeFormatV2 = "mote-ai-encrypted-v2"
+	pbkdf2Iterations          = 200_000
+	maxZipTotalBytes          = 64 * 1024 * 1024
+	maxZipEntries             = 256
+	maxZipEntryBytes          = 32 * 1024 * 1024
+)
+
+type EncryptedEnvelopeV2 struct {
+	Format      string `json:"format"`
+	KDF         string `json:"kdf"`
+	Cipher      string `json:"cipher"`
+	Compression string `json:"compression,omitempty"`
+	Iterations  int    `json:"iterations"`
+	Salt        string `json:"salt"`
+	Nonce       string `json:"nonce"`
+	Ciphertext  string `json:"ciphertext"`
+	ExportedAt  string `json:"exportedAt"`
+}
+
+func SealWithPassphrase(plain []byte, passphrase string) ([]byte, error) {
+	pass := strings.TrimSpace(passphrase)
+	if len(pass) < 6 {
+		return nil, errors.New("主密码长度不能少于 6 位")
+	}
+	var gzBuf bytes.Buffer
+	gzw := gzip.NewWriter(&gzBuf)
+	if _, err := gzw.Write(plain); err != nil {
+		return nil, err
+	}
+	if err := gzw.Close(); err != nil {
+		return nil, err
+	}
+	salt := make([]byte, 16)
+	nonce := make([]byte, 12)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	key := pbkdf2.Key([]byte(pass), salt, pbkdf2Iterations, 32, sha256.New)
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	ct := aead.Seal(nil, nonce, gzBuf.Bytes(), nil)
+	env := EncryptedEnvelopeV2{
+		Format:      EncryptedEnvelopeFormatV2,
+		KDF:         "PBKDF2-SHA256",
+		Cipher:      "AES-256-GCM",
+		Compression: "gzip",
+		Iterations:  pbkdf2Iterations,
+		Salt:        base64.StdEncoding.EncodeToString(salt),
+		Nonce:       base64.StdEncoding.EncodeToString(nonce),
+		Ciphertext:  base64.StdEncoding.EncodeToString(ct),
+		ExportedAt:  time.Now().UTC().Format(time.RFC3339),
+	}
+	return json.MarshalIndent(env, "", "  ")
+}
+
+func TryOpenEncryptedEnvelope(raw []byte, passphrase string) (plain []byte, isEncrypted bool, needsPass bool, err error) {
+	var env EncryptedEnvelopeV2
+	if json.Unmarshal(raw, &env) != nil || env.Format != EncryptedEnvelopeFormatV2 || env.Ciphertext == "" {
+		return nil, false, false, nil
+	}
+	pass := strings.TrimSpace(passphrase)
+	if pass == "" {
+		return nil, true, true, nil
+	}
+	salt, err := base64.StdEncoding.DecodeString(env.Salt)
+	if err != nil {
+		return nil, true, false, fmt.Errorf("加密盐值损坏: %w", err)
+	}
+	nonce, err := base64.StdEncoding.DecodeString(env.Nonce)
+	if err != nil {
+		return nil, true, false, fmt.Errorf("加密随机数损坏: %w", err)
+	}
+	ct, err := base64.StdEncoding.DecodeString(env.Ciphertext)
+	if err != nil {
+		return nil, true, false, fmt.Errorf("密文载荷损坏: %w", err)
+	}
+	iters := env.Iterations
+	if iters <= 0 {
+		iters = pbkdf2Iterations
+	}
+	key := pbkdf2.Key([]byte(pass), salt, iters, 32, sha256.New)
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, true, false, err
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, true, false, err
+	}
+	dec, err := aead.Open(nil, nonce, ct, nil)
+	if err != nil {
+		return nil, true, false, errors.New("主密码错误或加密文件已损坏")
+	}
+	if strings.EqualFold(env.Compression, "gzip") {
+		gzr, gErr := gzip.NewReader(bytes.NewReader(dec))
+		if gErr != nil {
+			return nil, true, false, gErr
+		}
+		defer gzr.Close()
+		unpacked, rErr := io.ReadAll(io.LimitReader(gzr, maxZipTotalBytes))
+		if rErr != nil {
+			return nil, true, false, rErr
+		}
+		return unpacked, true, false, nil
+	}
+	return dec, true, false, nil
+}
+
+func isZipMagic(data []byte) bool {
+	return len(data) >= 4 && data[0] == 0x50 && data[1] == 0x4B && data[2] == 0x03 && data[3] == 0x04
+}
+
+func readZipJSONEntries(data []byte) ([]struct {
+	Name string
+	Raw  []byte
+}, error) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, fmt.Errorf("解析 ZIP 压缩包失败: %w", err)
+	}
+	if len(zr.File) > maxZipEntries {
+		return nil, fmt.Errorf("ZIP 条目过多 (%d > %d)", len(zr.File), maxZipEntries)
+	}
+	var total int64
+	out := make([]struct {
+		Name string
+		Raw  []byte
+	}, 0, len(zr.File))
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() || !strings.HasSuffix(strings.ToLower(f.Name), ".json") {
+			continue
+		}
+		rc, oErr := f.Open()
+		if oErr != nil {
+			continue
+		}
+		buf, rErr := io.ReadAll(io.LimitReader(rc, maxZipEntryBytes+1))
+		_ = rc.Close()
+		if rErr != nil || len(buf) > maxZipEntryBytes {
+			continue
+		}
+		total += int64(len(buf))
+		if total > maxZipTotalBytes {
+			return nil, errors.New("ZIP 解压总大小超过安全上限 (64 MB)")
+		}
+		out = append(out, struct {
+			Name string
+			Raw  []byte
+		}{Name: f.Name, Raw: buf})
+	}
+	return out, nil
+}

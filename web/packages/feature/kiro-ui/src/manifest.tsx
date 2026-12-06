@@ -1,13 +1,24 @@
-import { createPlatformFeatureManifest } from "@mote/aihub-workbench";
+import type { FeatureManifest } from "@mote/core-navigation";
+import { KiroIcon } from "./KiroIcon";
 import { KiroPage } from "./KiroPage";
 
 export const KIRO_ROUTE_ID = "kiro";
 
-export const kiroFeatureManifest = createPlatformFeatureManifest({
-  platform: "kiro",
+export const kiroFeatureManifest: FeatureManifest = {
+  id: KIRO_ROUTE_ID,
   order: 22,
   defaultPinned: false,
-  description: "AWS Social / IdC 登录、Prompt Credits 余额刷新与专属 Credits 扣减账本",
-  keywords: ["aws", "idc", "credits", "amazon"],
+  route: {
+    id: KIRO_ROUTE_ID,
+    label: "Kiro",
+    shortLabel: "Kiro",
+    description: "AWS Social / IdC 登录、Prompt Credits 余额刷新与专属 Credits 扣减账本",
+    phaseStatus: "live",
+    keywords: ["kiro", "aws", "idc", "credits", "amazon"],
+    pinEligible: true,
+    fixedSelectable: false,
+    visibleInToolbox: true,
+  },
+  icon: ({ size }) => <KiroIcon size={size} />,
   renderPage: () => <KiroPage />,
-});
+};
