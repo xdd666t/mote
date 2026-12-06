@@ -462,6 +462,7 @@ func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile, applyLiv
 	}
 	settings.CustomClientPaths = customPaths
 	settings.QuotaRefreshStrategy.PlatformAutoRefresh = normalizePlatformAutoRefreshMap(settings.QuotaRefreshStrategy.PlatformAutoRefresh)
+	settings.QuotaRefreshCustomProfile = cloneQuotaRefreshCustomProfile(settings.QuotaRefreshCustomProfile)
 
 	activeMap := make(map[string]string, len(r.state.ActiveAccountIDs))
 	for k, v := range r.state.ActiveAccountIDs {

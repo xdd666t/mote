@@ -556,6 +556,21 @@ export function createShellStore(env: AppEnvironment): ShellStore {
         activeJobCount: data.activeCount ?? 0,
       });
     }),
+    env.backend.subscribe("host.navigateRoute", (payload) => {
+      const targetRoute = typeof payload?.route === "string" ? payload.route.trim() : "";
+      if (!targetRoute) return;
+      const normalizedRoute = normalizeActiveRouteId(targetRoute);
+      const subTab = typeof payload?.subTab === "string" ? payload.subTab.trim() : "";
+      if (subTab) {
+        store.getState().relayToWorkshop({
+          targetRoute: normalizedRoute,
+          subTab,
+          files: [],
+        });
+      } else {
+        store.getState().navigate(normalizedRoute);
+      }
+    }),
   );
 
   void (async () => {

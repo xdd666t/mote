@@ -174,6 +174,16 @@ export interface QuotaRefreshStrategySettings {
   readonly codexMaxHourlyRefreshes: number;
 }
 
+export interface QuotaRefreshCustomProfile {
+  readonly activeRefreshMinutes: number;
+  readonly autoRefreshMinutes: number;
+  readonly codexRefreshPlanFilter?: readonly string[];
+  readonly antigravityStrictCliMode: boolean;
+  readonly antigravitySmartRefresh: AntigravitySmartRefreshSettings;
+  readonly liveQuotaProjectionEnabled: boolean;
+  readonly quotaRefreshStrategy: QuotaRefreshStrategySettings;
+}
+
 export const DefaultQuotaRefreshStrategySettings: QuotaRefreshStrategySettings = {
   mode: "hybrid",
   foregroundRefreshEnabled: true,
@@ -223,6 +233,7 @@ export interface AIHubSettings {
   readonly antigravitySmartRefresh?: AntigravitySmartRefreshSettings;
   readonly liveQuotaProjectionEnabled?: boolean;
   readonly quotaRefreshStrategy?: QuotaRefreshStrategySettings;
+  readonly quotaRefreshCustomProfile?: QuotaRefreshCustomProfile;
   readonly workbuddyAutoCheckin: WorkBuddyAutoCheckinSettings;
   readonly traeAutoCheckin?: TraeAutoCheckinSettings;
   readonly qoderAutoCheckin?: QoderAutoCheckinSettings;

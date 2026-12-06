@@ -78,7 +78,8 @@ export const GlobalRemoteSection: React.FC<{
   readonly strategy: QuotaRefreshStrategySettings;
   readonly activeInterval: number;
   readonly autoInterval: number;
-  readonly onPatchStrategy: (patch: Partial<QuotaRefreshStrategySettings>, markCustom?: boolean) => void;
+  readonly disabled?: boolean;
+  readonly onPatchStrategy: (patch: Partial<QuotaRefreshStrategySettings>) => void;
   readonly onTogglePlatformAuto: (platform: AIPlatformId, enabled: boolean) => void;
   readonly onInspectPlatform: (platform: AIPlatformId) => void;
   readonly onChangeActiveInterval: (v: number) => void;
@@ -87,6 +88,7 @@ export const GlobalRemoteSection: React.FC<{
   strategy,
   activeInterval,
   autoInterval,
+  disabled = false,
   onPatchStrategy,
   onTogglePlatformAuto,
   onInspectPlatform,
@@ -102,6 +104,7 @@ export const GlobalRemoteSection: React.FC<{
         title="切回前台自动刷新当前活跃号（全平台）"
         desc="窗口从后台切回前台可见时安全拉取一次已启用平台的当前激活号（走 60s 冷却 + 单飞去重）"
         checked={strategy.foregroundRefreshEnabled}
+        disabled={disabled}
         onChange={(v) => onPatchStrategy({ foregroundRefreshEnabled: v })}
         ariaLabel="切回前台自动刷新当前活跃号"
       />
@@ -116,6 +119,7 @@ export const GlobalRemoteSection: React.FC<{
           { val: 60, label: "60m" },
         ]}
         value={activeInterval}
+        disabled={disabled}
         testIdPrefix="qrs-active-interval"
         onChange={onChangeActiveInterval}
       />
@@ -130,6 +134,7 @@ export const GlobalRemoteSection: React.FC<{
           { val: 120, label: "120m" },
         ]}
         value={autoInterval}
+        disabled={disabled}
         testIdPrefix="qrs-auto-interval"
         onChange={onChangeAutoInterval}
       />
@@ -138,6 +143,7 @@ export const GlobalRemoteSection: React.FC<{
         title="窗口重置到期自动远端核验"
         desc="当 Antigravity / Codex 已消耗的 5h / 7d 窗口跨过 ResetAt 满 20s 后，自动向远端核验一次"
         checked={strategy.resetDueAutoVerify}
+        disabled={disabled}
         onChange={(v) => onPatchStrategy({ resetDueAutoVerify: v })}
         ariaLabel="窗口重置到期自动远端核验"
       />
@@ -146,7 +152,8 @@ export const GlobalRemoteSection: React.FC<{
           title="后台远端刷新静默时段（免打扰）"
           desc="静默期间暂停全平台一切后台自动远端请求（支持跨午夜如 23:30~07:00）；本地推算与手动刷新不受影响"
           checked={strategy.quietHoursEnabled}
-          onChange={(v) => onPatchStrategy({ quietHoursEnabled: v }, false)}
+          disabled={disabled}
+          onChange={(v) => onPatchStrategy({ quietHoursEnabled: v })}
           ariaLabel="启用后台远端刷新静默时段"
         />
         {strategy.quietHoursEnabled && (
@@ -155,18 +162,20 @@ export const GlobalRemoteSection: React.FC<{
             <div className="w-[104px]">
               <MoteInput
                 type="time"
+                disabled={disabled}
                 data-testid="qrs-quiet-start"
                 value={strategy.quietHoursStart}
-                onChange={(e) => onPatchStrategy({ quietHoursStart: e.target.value }, false)}
+                onChange={(e) => onPatchStrategy({ quietHoursStart: e.target.value })}
               />
             </div>
             <span style={{ color: "var(--mote-text-tertiary)" }}>至</span>
             <div className="w-[104px]">
               <MoteInput
                 type="time"
+                disabled={disabled}
                 data-testid="qrs-quiet-end"
                 value={strategy.quietHoursEnd}
-                onChange={(e) => onPatchStrategy({ quietHoursEnd: e.target.value }, false)}
+                onChange={(e) => onPatchStrategy({ quietHoursEnd: e.target.value })}
               />
             </div>
           </div>
@@ -227,6 +236,7 @@ export const GlobalRemoteSection: React.FC<{
               </div>
               <MoteSwitch
                 checked={enabled}
+                disabled={disabled}
                 onChange={(v) => onTogglePlatformAuto(p.id, v)}
                 ariaLabel={`启用 ${p.label} 自动刷新`}
               />
@@ -246,8 +256,9 @@ export const PlatformSpecificSection: React.FC<{
   readonly agSmart: AntigravitySmartRefreshSettings;
   readonly agStrictCli: boolean;
   readonly codexPlanFilter: readonly string[];
+  readonly disabled?: boolean;
   readonly onTogglePlatformAuto: (platform: AIPlatformId, enabled: boolean) => void;
-  readonly onPatchStrategy: (patch: Partial<QuotaRefreshStrategySettings>, markCustom?: boolean) => void;
+  readonly onPatchStrategy: (patch: Partial<QuotaRefreshStrategySettings>) => void;
   readonly onChangeAgSmart: (next: AntigravitySmartRefreshSettings) => void;
   readonly onChangeAgStrictCli: (v: boolean) => void;
   readonly onToggleCodexPlan: (plan: string) => void;
@@ -259,6 +270,7 @@ export const PlatformSpecificSection: React.FC<{
   agSmart,
   agStrictCli,
   codexPlanFilter,
+  disabled = false,
   onTogglePlatformAuto,
   onPatchStrategy,
   onChangeAgSmart,
@@ -307,6 +319,7 @@ export const PlatformSpecificSection: React.FC<{
           title={`${profile.label} 参与前台与后台自动刷新`}
           desc="关闭后仅暂停该平台的自动刷新与定时巡检，手动点击刷新仍随时可用"
           checked={autoEnabled}
+          disabled={disabled}
           onChange={(v) => onTogglePlatformAuto(selectedPlatform, v)}
           ariaLabel={`${profile.label} 参与自动刷新`}
         />
@@ -328,6 +341,7 @@ export const PlatformSpecificSection: React.FC<{
               title="Antigravity 仅使用官方 agy CLI 查额（严格模式）"
               desc="默认后台永不回退 HTTP；开启后连手动单刷也严格仅走 agy CLI"
               checked={agStrictCli}
+              disabled={disabled}
               onChange={onChangeAgStrictCli}
               ariaLabel="Antigravity 仅使用官方 agy CLI 查额"
             />
@@ -336,7 +350,7 @@ export const PlatformSpecificSection: React.FC<{
               title="Antigravity 本地消费实时推算余量"
               desc="结合本地会话数据库实时扣减 Gemini / Claude 5h 与周窗口余量（受「本地计算与日志」总开关控制）"
               checked={strategy.localProjectAntigravity}
-              disabled={!liveMaster}
+              disabled={disabled || !liveMaster}
               onChange={(v) => onPatchStrategy({ localProjectAntigravity: v })}
               ariaLabel="启用 Antigravity 本地实时推算"
             />
@@ -364,9 +378,10 @@ export const PlatformSpecificSection: React.FC<{
                     <button
                       key={plan}
                       type="button"
+                      disabled={disabled}
                       data-testid={`qrs-plan-${plan}`}
                       onClick={() => onToggleCodexPlan(plan)}
-                      className="h-6 rounded-full px-2 font-mono text-[10px] font-medium cursor-pointer"
+                      className={`h-6 rounded-full px-2 font-mono text-[10px] font-medium ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
                       style={{
                         backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
                         color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
@@ -384,7 +399,7 @@ export const PlatformSpecificSection: React.FC<{
               title="Codex 本地消费实时推算余量"
               desc="解析 .codex/sessions 增量实时扣减 5h / 7d 窗口余量（受「本地计算与日志」总开关控制）"
               checked={strategy.localProjectCodex}
-              disabled={!liveMaster}
+              disabled={disabled || !liveMaster}
               onChange={(v) => onPatchStrategy({ localProjectCodex: v })}
               ariaLabel="启用 Codex 本地实时推算"
             />
@@ -393,7 +408,7 @@ export const PlatformSpecificSection: React.FC<{
       </div>
 
       {selectedPlatform === "antigravity" && (
-        <SmartRefreshSettingsCard value={agSmart} onChange={onChangeAgSmart} />
+        <SmartRefreshSettingsCard value={agSmart} disabled={disabled} onChange={onChangeAgSmart} />
       )}
 
       {selectedPlatform === "codex" && (
@@ -416,6 +431,7 @@ export const PlatformSpecificSection: React.FC<{
             </div>
             <MoteSwitch
               checked={strategy.codexSmartRefreshEnabled}
+              disabled={disabled}
               onChange={(v) => onPatchStrategy({ codexSmartRefreshEnabled: v })}
               ariaLabel="启用 Codex 消费驱动主动刷新"
             />
@@ -432,6 +448,7 @@ export const PlatformSpecificSection: React.FC<{
                 min={2}
                 max={50}
                 step={1}
+                disabled={disabled}
                 testId="qrs-codex-drop-5h"
                 value={strategy.codexDrop5hPct}
                 onChange={(v) => onPatchStrategy({ codexDrop5hPct: Math.min(50, Math.max(2, v)) })}
@@ -442,6 +459,7 @@ export const PlatformSpecificSection: React.FC<{
                 min={1}
                 max={30}
                 step={0.5}
+                disabled={disabled}
                 testId="qrs-codex-drop-weekly"
                 value={strategy.codexDropWeeklyPct}
                 onChange={(v) => onPatchStrategy({ codexDropWeeklyPct: Math.min(30, Math.max(1, v)) })}
@@ -452,6 +470,7 @@ export const PlatformSpecificSection: React.FC<{
                 min={90}
                 max={3600}
                 step={15}
+                disabled={disabled}
                 testId="qrs-codex-cooldown"
                 value={strategy.codexMinCooldownSeconds}
                 onChange={(v) => onPatchStrategy({ codexMinCooldownSeconds: Math.min(3600, Math.max(90, Math.round(v))) })}
@@ -462,6 +481,7 @@ export const PlatformSpecificSection: React.FC<{
                 min={4}
                 max={30}
                 step={1}
+                disabled={disabled}
                 testId="qrs-codex-max-hourly"
                 value={strategy.codexMaxHourlyRefreshes}
                 onChange={(v) => onPatchStrategy({ codexMaxHourlyRefreshes: Math.min(30, Math.max(4, Math.round(v))) })}

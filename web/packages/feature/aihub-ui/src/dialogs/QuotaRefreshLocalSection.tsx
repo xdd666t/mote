@@ -1,5 +1,5 @@
 import React from "react";
-import { Copy, FileText, FolderOpen, RefreshCw } from "lucide-react";
+import { Copy, FileText, FolderOpen } from "lucide-react";
 import { MoteBadge, MoteButton, MoteSwitch } from "@mote/core-design-system";
 import type { BudgetSourceMode, QuotaRefreshStrategySettings } from "../types";
 
@@ -13,24 +13,22 @@ export const LocalCalcStrategySection: React.FC<{
   readonly strategy: QuotaRefreshStrategySettings;
   readonly liveMaster: boolean;
   readonly pricingMode: "standard" | "promo";
-  readonly recomputing: boolean;
+  readonly disabled?: boolean;
   readonly liveQuotaLogPath?: string;
   readonly onChangeLiveMaster: (v: boolean) => void;
   readonly onChangePricingMode: (v: "standard" | "promo") => void;
-  readonly onPatchStrategy: (patch: Partial<QuotaRefreshStrategySettings>, markCustom?: boolean) => void;
-  readonly onRecompute: () => void;
+  readonly onPatchStrategy: (patch: Partial<QuotaRefreshStrategySettings>) => void;
   readonly onOpenPath?: (path: string) => void;
   readonly onCopyText?: (text: string, label?: string) => void;
 }> = ({
   strategy,
   liveMaster,
   pricingMode,
-  recomputing,
+  disabled = false,
   liveQuotaLogPath,
   onChangeLiveMaster,
   onChangePricingMode,
   onPatchStrategy,
-  onRecompute,
   onOpenPath,
   onCopyText,
 }) => {
@@ -41,33 +39,14 @@ export const LocalCalcStrategySection: React.FC<{
         className="flex flex-col gap-3 rounded-[12px] p-3.5"
         style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-              启用本地消费实时推算余量（纯本地零请求）
-            </div>
-            <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              适用于支持本地消耗解析的平台（Antigravity / Codex），以远端刷新时刻为锚点实时扣减 5h / 周余量，下次刷新自动校验对齐
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <MoteButton
-              size="sm"
-              variant="secondary"
-              data-testid="qrs-recompute-now"
-              disabled={recomputing || !liveMaster}
-              icon={<RefreshCw size={12} className={recomputing ? "animate-spin" : ""} />}
-              onClick={onRecompute}
-            >
-              立即重算
-            </MoteButton>
-            <MoteSwitch
-              checked={liveMaster}
-              onChange={onChangeLiveMaster}
-              ariaLabel="启用本地消费实时推算余量"
-            />
-          </div>
-        </div>
+        <ToggleRow
+          title="启用本地消费实时推算余量（纯本地零请求）"
+          desc="适用于支持本地消耗解析的平台（Antigravity / Codex），以远端刷新时刻为锚点实时扣减 5h / 周余量，下次刷新自动校验对齐"
+          checked={liveMaster}
+          disabled={disabled}
+          onChange={onChangeLiveMaster}
+          ariaLabel="启用本地消费实时推算余量"
+        />
 
         <div
           className="grid grid-cols-2 gap-2 pt-2"
@@ -87,7 +66,7 @@ export const LocalCalcStrategySection: React.FC<{
             </div>
             <MoteSwitch
               checked={strategy.localProjectAntigravity}
-              disabled={!liveMaster}
+              disabled={disabled || !liveMaster}
               onChange={(v) => onPatchStrategy({ localProjectAntigravity: v })}
               ariaLabel="启用 Antigravity 本地实时推算"
             />
@@ -106,7 +85,7 @@ export const LocalCalcStrategySection: React.FC<{
             </div>
             <MoteSwitch
               checked={strategy.localProjectCodex}
-              disabled={!liveMaster}
+              disabled={disabled || !liveMaster}
               onChange={(v) => onPatchStrategy({ localProjectCodex: v })}
               ariaLabel="启用 Codex 本地实时推算"
             />
@@ -124,6 +103,7 @@ export const LocalCalcStrategySection: React.FC<{
             { val: 60, label: "60s" },
           ]}
           value={strategy.localPollSeconds}
+          disabled={disabled}
           testIdPrefix="qrs-poll"
           onChange={(v) => onPatchStrategy({ localPollSeconds: v })}
         />
@@ -138,6 +118,7 @@ export const LocalCalcStrategySection: React.FC<{
             { val: "prior_only", label: "仅套餐先验" },
           ]}
           value={strategy.budgetSourceMode}
+          disabled={disabled}
           testIdPrefix="qrs-budget"
           onChange={(v) => onPatchStrategy({ budgetSourceMode: v })}
         />
@@ -153,6 +134,7 @@ export const LocalCalcStrategySection: React.FC<{
             { val: 5, label: "5%" },
           ]}
           value={strategy.floorClampPct}
+          disabled={disabled}
           testIdPrefix="qrs-floor"
           onChange={(v) => onPatchStrategy({ floorClampPct: v })}
         />
@@ -166,6 +148,7 @@ export const LocalCalcStrategySection: React.FC<{
             { val: "promo", label: "促销口径" },
           ]}
           value={pricingMode}
+          disabled={disabled}
           testIdPrefix="qrs-pricing"
           onChange={onChangePricingMode}
         />
@@ -175,6 +158,7 @@ export const LocalCalcStrategySection: React.FC<{
           title="跨过重置时间后从 100% 虚拟满血续算"
           desc="当窗口跨过 ResetAt 但尚未拉取远端时，以 ResetAt 为新起点从 100% 开始扣除本机新消费"
           checked={strategy.crossResetVirtualAnchor}
+          disabled={disabled}
           onChange={(v) => onPatchStrategy({ crossResetVirtualAnchor: v })}
           ariaLabel="跨过重置时间后从 100% 虚拟满血续算"
         />
@@ -184,6 +168,7 @@ export const LocalCalcStrategySection: React.FC<{
           title="跨设备消耗断层防污染保护"
           desc="远端校验发现本机无消费或真实跌幅远超推算时标记为跨端断层，阻断污染 EWMA 容量记忆"
           checked={strategy.remoteGapAntiPollution}
+          disabled={disabled}
           onChange={(v) => onPatchStrategy({ remoteGapAntiPollution: v })}
           ariaLabel="跨设备消耗断层防污染保护"
         />
@@ -193,6 +178,7 @@ export const LocalCalcStrategySection: React.FC<{
           title="推算跌破自动切号/预警阈值时提前远端核验"
           desc="严禁凭本地估算直接切号；推算跌破 AutoGuard 阈值时先发一次受冷却保护的远端核验再决策"
           checked={strategy.lowQuotaPreGuardVerify}
+          disabled={disabled}
           onChange={(v) => onPatchStrategy({ lowQuotaPreGuardVerify: v })}
           ariaLabel="推算跌破守护阈值时提前远端核验"
         />
@@ -221,7 +207,8 @@ export const LocalCalcStrategySection: React.FC<{
           </div>
           <MoteSwitch
             checked={strategy.localCalcDebugLog}
-            onChange={(v) => onPatchStrategy({ localCalcDebugLog: v }, false)}
+            disabled={disabled}
+            onChange={(v) => onPatchStrategy({ localCalcDebugLog: v })}
             ariaLabel="开启本地计算调试日志"
           />
         </div>
@@ -300,6 +287,7 @@ export function PillRow<T extends string | number>({
   ariaLabel,
   options,
   value,
+  disabled = false,
   testIdPrefix,
   onChange,
 }: {
@@ -308,6 +296,7 @@ export function PillRow<T extends string | number>({
   readonly ariaLabel: string;
   readonly options: readonly { readonly val: T; readonly label: string }[];
   readonly value: T;
+  readonly disabled?: boolean;
   readonly testIdPrefix: string;
   readonly onChange: (val: T) => void;
 }) {
@@ -335,10 +324,11 @@ export function PillRow<T extends string | number>({
             key={String(opt.val)}
             type="button"
             role="radio"
+            disabled={disabled}
             aria-checked={value === opt.val}
             data-testid={`${testIdPrefix}-${String(opt.val)}`}
             onClick={() => onChange(opt.val)}
-            className="mote-focus-ring h-6 rounded-full px-2.5 font-mono text-[11px] font-medium cursor-pointer transition-colors"
+            className={`mote-focus-ring h-6 rounded-full px-2.5 font-mono text-[11px] font-medium transition-colors ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
             style={{
               backgroundColor: value === opt.val ? "var(--mote-accent-soft)" : "transparent",
               color: value === opt.val ? "var(--mote-accent)" : "var(--mote-text-secondary)",
@@ -358,10 +348,11 @@ export const NumberFieldCard: React.FC<{
   readonly min: number;
   readonly max: number;
   readonly step: number;
+  readonly disabled?: boolean;
   readonly testId: string;
   readonly value: number;
   readonly onChange: (v: number) => void;
-}> = ({ label, suffix, min, max, step, testId, value, onChange }) => (
+}> = ({ label, suffix, min, max, step, disabled = false, testId, value, onChange }) => (
   <div
     className="flex flex-col justify-between gap-1.5 rounded-[9px] px-2.5 py-2"
     style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
@@ -375,13 +366,14 @@ export const NumberFieldCard: React.FC<{
         min={min}
         max={max}
         step={step}
+        disabled={disabled}
         data-testid={testId}
         value={value}
         onChange={(e) => {
           const parsed = Number(e.target.value);
           if (Number.isFinite(parsed)) onChange(parsed);
         }}
-        className="h-6 w-20 rounded-[6px] px-2 outline-none"
+        className="h-6 w-20 rounded-[6px] px-2 outline-none disabled:cursor-not-allowed disabled:opacity-60"
         style={{
           backgroundColor: "var(--mote-surface-subtle)",
           color: "var(--mote-text-primary)",

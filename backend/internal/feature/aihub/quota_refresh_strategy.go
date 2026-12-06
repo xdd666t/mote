@@ -181,6 +181,84 @@ func normalizeQuotaRefreshStrategyState(s *persistedHubStateV4) {
 		return
 	}
 	normalizeQuotaRefreshStrategySettings(&s.Settings.QuotaRefreshStrategy)
+	if s.Settings.QuotaRefreshCustomProfile != nil {
+		normalizeQuotaRefreshCustomProfile(s.Settings.QuotaRefreshCustomProfile)
+	} else if s.Settings.QuotaRefreshStrategy.Mode == "custom" {
+		s.Settings.QuotaRefreshCustomProfile = customProfileFromSettings(s.Settings)
+	}
+}
+
+func normalizeRefreshIntervals(activeMinutes, autoMinutes *int) {
+	if activeMinutes != nil {
+		m := *activeMinutes
+		if m <= 0 {
+			m = 0
+		} else if m < 15 {
+			m = 15
+		} else if m > 60 {
+			m = 60
+		}
+		*activeMinutes = m
+	}
+	if autoMinutes != nil {
+		m := *autoMinutes
+		if m <= 0 {
+			m = 0
+		} else if m < 30 {
+			m = 30
+		} else if m > 120 {
+			m = 120
+		}
+		*autoMinutes = m
+	}
+}
+
+func normalizePlanFilterList(raw []string) []string {
+	cleaned := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if t := strings.ToUpper(strings.TrimSpace(item)); t != "" {
+			cleaned = append(cleaned, t)
+		}
+	}
+	return cleaned
+}
+
+func normalizeQuotaRefreshCustomProfile(p *QuotaRefreshCustomProfile) {
+	if p == nil {
+		return
+	}
+	normalizeRefreshIntervals(&p.ActiveRefreshMinutes, &p.AutoRefreshMinutes)
+	p.CodexRefreshPlanFilter = normalizePlanFilterList(p.CodexRefreshPlanFilter)
+	normalizeAntigravitySmartRefreshSettings(&p.AntigravitySmartRefresh)
+	normalizeQuotaRefreshStrategySettings(&p.QuotaRefreshStrategy)
+	p.QuotaRefreshStrategy.Mode = "custom"
+}
+
+func cloneQuotaRefreshCustomProfile(src *QuotaRefreshCustomProfile) *QuotaRefreshCustomProfile {
+	if src == nil {
+		return nil
+	}
+	cp := *src
+	if src.CodexRefreshPlanFilter != nil {
+		cp.CodexRefreshPlanFilter = append([]string(nil), src.CodexRefreshPlanFilter...)
+	}
+	cp.QuotaRefreshStrategy.PlatformAutoRefresh = normalizePlatformAutoRefreshMap(src.QuotaRefreshStrategy.PlatformAutoRefresh)
+	normalizeQuotaRefreshCustomProfile(&cp)
+	return &cp
+}
+
+func customProfileFromSettings(s AIHubSettings) *QuotaRefreshCustomProfile {
+	p := &QuotaRefreshCustomProfile{
+		ActiveRefreshMinutes:       s.ActiveRefreshMinutes,
+		AutoRefreshMinutes:         s.AutoRefreshMinutes,
+		CodexRefreshPlanFilter:     append([]string(nil), s.CodexRefreshPlanFilter...),
+		AntigravityStrictCLIMode:   s.AntigravityStrictCLIMode,
+		AntigravitySmartRefresh:    s.AntigravitySmartRefresh,
+		LiveQuotaProjectionEnabled: s.LiveQuotaProjectionEnabled,
+		QuotaRefreshStrategy:       s.QuotaRefreshStrategy,
+	}
+	normalizeQuotaRefreshCustomProfile(p)
+	return p
 }
 
 func parseHHMMMinutes(raw string) (int, bool) {

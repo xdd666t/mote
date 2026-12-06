@@ -5,6 +5,7 @@ import type { AntigravitySmartRefreshSettings, SmartRefreshProfile } from "../us
 
 export interface SmartRefreshSettingsCardProps {
   readonly value: AntigravitySmartRefreshSettings;
+  readonly disabled?: boolean;
   readonly onChange: (next: AntigravitySmartRefreshSettings) => void;
 }
 
@@ -52,8 +53,9 @@ const ProfilePresets: Readonly<
   },
 };
 
-export const SmartRefreshSettingsCard: React.FC<SmartRefreshSettingsCardProps> = ({ value, onChange }) => {
+export const SmartRefreshSettingsCard: React.FC<SmartRefreshSettingsCardProps> = ({ value, disabled = false, onChange }) => {
   const selectProfile = (profile: SmartRefreshProfile) => {
+    if (disabled) return;
     if (profile === "custom") {
       onChange({ ...value, profile: "custom" });
       return;
@@ -62,6 +64,7 @@ export const SmartRefreshSettingsCard: React.FC<SmartRefreshSettingsCardProps> =
   };
 
   const patchCustom = (patch: Partial<AntigravitySmartRefreshSettings>) => {
+    if (disabled) return;
     onChange({ ...value, ...patch, profile: "custom" });
   };
 
@@ -85,6 +88,7 @@ export const SmartRefreshSettingsCard: React.FC<SmartRefreshSettingsCardProps> =
         </div>
         <MoteSwitch
           checked={value.enabled}
+          disabled={disabled}
           onChange={(enabled) => onChange({ ...value, enabled })}
           ariaLabel="启用 Antigravity 消费驱动智能刷新"
         />
@@ -114,10 +118,11 @@ export const SmartRefreshSettingsCard: React.FC<SmartRefreshSettingsCardProps> =
                   key={opt.id}
                   type="button"
                   role="radio"
+                  disabled={disabled}
                   aria-checked={value.profile === opt.id}
                   data-testid={`smart-refresh-profile-${opt.id}`}
                   onClick={() => selectProfile(opt.id)}
-                  className="mote-focus-ring h-6 rounded-full px-2.5 text-[11px] font-medium cursor-pointer transition-colors"
+                  className={`mote-focus-ring h-6 rounded-full px-2.5 text-[11px] font-medium transition-colors ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
                   style={{
                     backgroundColor: value.profile === opt.id ? "var(--mote-accent-soft)" : "transparent",
                     color: value.profile === opt.id ? "var(--mote-accent)" : "var(--mote-text-secondary)",
@@ -135,6 +140,7 @@ export const SmartRefreshSettingsCard: React.FC<SmartRefreshSettingsCardProps> =
               label="5X ULTRA"
               fiveH={value.ultraLite5hDropPct}
               weekly={value.ultraLiteWeeklyDropPct}
+              disabled={disabled}
               onChangeFiveH={(v) => patchCustom({ ultraLite5hDropPct: v })}
               onChangeWeekly={(v) => patchCustom({ ultraLiteWeeklyDropPct: v })}
             />
@@ -142,6 +148,7 @@ export const SmartRefreshSettingsCard: React.FC<SmartRefreshSettingsCardProps> =
               label="PRO"
               fiveH={value.pro5hDropPct}
               weekly={value.proWeeklyDropPct}
+              disabled={disabled}
               onChangeFiveH={(v) => patchCustom({ pro5hDropPct: v })}
               onChangeWeekly={(v) => patchCustom({ proWeeklyDropPct: v })}
             />
@@ -149,6 +156,7 @@ export const SmartRefreshSettingsCard: React.FC<SmartRefreshSettingsCardProps> =
               label="20X ULTRA"
               fiveH={value.ultra5hDropPct}
               weekly={value.ultraWeeklyDropPct}
+              disabled={disabled}
               onChangeFiveH={(v) => patchCustom({ ultra5hDropPct: v })}
               onChangeWeekly={(v) => patchCustom({ ultraWeeklyDropPct: v })}
             />
@@ -165,9 +173,10 @@ export const SmartRefreshSettingsCard: React.FC<SmartRefreshSettingsCardProps> =
                   min={60}
                   max={3600}
                   step={15}
+                  disabled={disabled}
                   value={value.minCooldownSeconds}
                   onChange={(e) => patchCustom({ minCooldownSeconds: Math.max(60, Number(e.target.value) || 90) })}
-                  className="h-6 w-16 rounded-[6px] px-2 font-mono text-[11px] outline-none"
+                  className="h-6 w-16 rounded-[6px] px-2 font-mono text-[11px] outline-none disabled:cursor-not-allowed disabled:opacity-60"
                   style={{
                     backgroundColor: "var(--mote-surface-subtle)",
                     color: "var(--mote-text-primary)",
@@ -177,6 +186,7 @@ export const SmartRefreshSettingsCard: React.FC<SmartRefreshSettingsCardProps> =
                 <span style={{ color: "var(--mote-text-tertiary)" }}>秒 · 低额自动加速</span>
                 <MoteSwitch
                   checked={value.lowQuotaAccelerate}
+                  disabled={disabled}
                   onChange={(lowQuotaAccelerate) => onChange({ ...value, lowQuotaAccelerate })}
                   ariaLabel="低额自动加速触发"
                 />
@@ -193,9 +203,10 @@ const ThresholdPair: React.FC<{
   readonly label: string;
   readonly fiveH: number;
   readonly weekly: number;
+  readonly disabled?: boolean;
   readonly onChangeFiveH: (v: number) => void;
   readonly onChangeWeekly: (v: number) => void;
-}> = ({ label, fiveH, weekly, onChangeFiveH, onChangeWeekly }) => (
+}> = ({ label, fiveH, weekly, disabled = false, onChangeFiveH, onChangeWeekly }) => (
   <div
     className="flex flex-col gap-1.5 rounded-[9px] px-2.5 py-2"
     style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
@@ -211,9 +222,10 @@ const ThresholdPair: React.FC<{
           min={1}
           max={50}
           step={0.5}
+          disabled={disabled}
           value={fiveH}
           onChange={(e) => onChangeFiveH(Math.max(1, Number(e.target.value) || fiveH))}
-          className="h-6 w-12 rounded-[6px] px-1.5 text-center outline-none"
+          className="h-6 w-12 rounded-[6px] px-1.5 text-center outline-none disabled:cursor-not-allowed disabled:opacity-60"
           style={{
             backgroundColor: "var(--mote-surface-subtle)",
             color: "var(--mote-text-primary)",
@@ -229,9 +241,10 @@ const ThresholdPair: React.FC<{
           min={0.5}
           max={30}
           step={0.5}
+          disabled={disabled}
           value={weekly}
           onChange={(e) => onChangeWeekly(Math.max(0.5, Number(e.target.value) || weekly))}
-          className="h-6 w-12 rounded-[6px] px-1.5 text-center outline-none"
+          className="h-6 w-12 rounded-[6px] px-1.5 text-center outline-none disabled:cursor-not-allowed disabled:opacity-60"
           style={{
             backgroundColor: "var(--mote-surface-subtle)",
             color: "var(--mote-text-primary)",

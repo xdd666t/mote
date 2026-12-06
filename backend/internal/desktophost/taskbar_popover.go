@@ -12,24 +12,13 @@ import (
 )
 
 const (
-	popoverLogicalW     = 338
-	popoverLogicalH     = 440
-	popoverNetLogicalW  = 356
-	popoverNetLogicalH  = 486
-	popoverPerfLogicalW = 356
-	popoverPerfLogicalH = 496
+	popoverUnifiedW     = 356
+	popoverUnifiedH     = 480
 	popoverIdleCloseDur = 90 * time.Second
 )
 
-func popoverDimensionsForKind(kind string) (int, int) {
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "net":
-		return popoverNetLogicalW, popoverNetLogicalH
-	case "perf":
-		return popoverPerfLogicalW, popoverPerfLogicalH
-	default:
-		return popoverLogicalW, popoverLogicalH
-	}
+func popoverDimensionsForKind(_ string) (int, int) {
+	return popoverUnifiedW, popoverUnifiedH
 }
 
 func popoverTitleForKind(kind string) string {
@@ -102,6 +91,8 @@ func (m *TaskbarPopoverManager) TogglePopover(baseURL string, anchor contract.Ta
 	}
 
 	m.cancelIdleTimerLocked()
+	prevTarget := m.activeTarget
+	viewChanged := prevTarget.Kind != norm.Kind || (norm.Kind == "ai" && norm.Platform != "" && prevTarget.Platform != norm.Platform)
 	m.activeTarget = norm
 	m.lastAnchor = anchor
 	m.lastShownAt = time.Now()
@@ -111,7 +102,11 @@ func (m *TaskbarPopoverManager) TogglePopover(baseURL string, anchor contract.Ta
 		win := m.win
 		m.visible = true
 		m.mu.Unlock()
-		m.presentPopoverWindow(win, anchor, w, h)
+		// 隐藏态唤醒且切换了视图时，留 24ms 让前端先在隐藏态完成 React 切页再显窗，彻底零旧页闪现
+		if !isWinVisible && viewChanged {
+			time.Sleep(24 * time.Millisecond)
+		}
+		m.presentPopoverWindow(win, anchor, w, h, isWinVisible)
 		m.startBlurWatcher(win)
 		return nil
 	}
@@ -126,7 +121,7 @@ func (m *TaskbarPopoverManager) TogglePopover(baseURL string, anchor contract.Ta
 		m.visible = true
 		m.lastShownAt = time.Now()
 		m.mu.Unlock()
-		m.presentPopoverWindow(win, a, curW, curH)
+		m.presentPopoverWindow(win, a, curW, curH, false)
 		m.startBlurWatcher(win)
 	})
 	win.OnClosed(func() {
@@ -208,19 +203,22 @@ func (m *TaskbarPopoverManager) stopBlurWatcherLocked() {
 	}
 }
 
-func (m *TaskbarPopoverManager) presentPopoverWindow(win *mygo.Window, anchor contract.TaskbarAnchorRect, logicalW, logicalH int) {
+func (m *TaskbarPopoverManager) presentPopoverWindow(win *mygo.Window, anchor contract.TaskbarAnchorRect, logicalW, logicalH int, alreadyVisible bool) {
 	if win == nil || win.IsDestroyed() {
 		return
 	}
-	win.SetAlwaysOnTop(true)
-	win.Show()
-	win.Focus()
 	mygo.RunOnMain(func() {
 		if win.IsDestroyed() {
 			return
 		}
 		hwnd := win.NativeHandle()
+		// 原子落位与固定宽高后再显窗，彻底消除旧坐标首帧跳闪
 		positionTaskbarPopoverNative(hwnd, anchor, logicalW, logicalH)
+		if !alreadyVisible {
+			win.SetAlwaysOnTop(true)
+			win.Show()
+		}
+		win.Focus()
 		bringWindowToFront(hwnd, true)
 	})
 }
@@ -272,10 +270,10 @@ func buildTaskbarPopoverWindowOptions(baseURL string, target contract.TaskbarPop
 		URL:             loadURL,
 		Width:           w,
 		Height:          h,
-		MinWidth:        310,
-		MinHeight:       320,
-		MaxWidth:        420,
-		MaxHeight:       560,
+		MinWidth:        w,
+		MinHeight:       h,
+		MaxWidth:        w,
+		MaxHeight:       h,
 		Frameless:       true,
 		Hidden:          true,
 		AlwaysOnTop:     true,

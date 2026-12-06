@@ -270,7 +270,6 @@ describe("AIHub anti-ban hardening & agy CLI floating card", () => {
         settings={safeSettings}
         onClose={vi.fn()}
         onSave={onSave}
-        onRecomputeLiveQuota={vi.fn(async () => {})}
       />,
     );
 
@@ -284,6 +283,7 @@ describe("AIHub anti-ban hardening & agy CLI floating card", () => {
     expect(within(autoGroup).queryByText("15m")).toBeNull();
     expect(within(autoGroup).getByText("30m").getAttribute("aria-checked")).toBe("true");
 
+    fireEvent.click(screen.getByTestId("qrs-mode-custom"));
     fireEvent.click(within(activeGroup).getByText("15m"));
     fireEvent.click(screen.getByTestId("qrs-save-btn"));
     await waitFor(() => {

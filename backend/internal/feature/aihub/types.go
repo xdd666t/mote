@@ -27,6 +27,17 @@ type AutoBackupSettings struct {
 	LastBackupAt  int64  `json:"lastBackupAt,omitempty"`
 }
 
+// QuotaRefreshCustomProfile 独立持久化「自定义」模式下的完整刷新与推算配置，避免切换预设模式后丢失用户自定义参数。
+type QuotaRefreshCustomProfile struct {
+	ActiveRefreshMinutes       int                             `json:"activeRefreshMinutes"`
+	AutoRefreshMinutes         int                             `json:"autoRefreshMinutes"`
+	CodexRefreshPlanFilter     []string                        `json:"codexRefreshPlanFilter,omitempty"`
+	AntigravityStrictCLIMode   bool                            `json:"antigravityStrictCliMode"`
+	AntigravitySmartRefresh    AntigravitySmartRefreshSettings `json:"antigravitySmartRefresh"`
+	LiveQuotaProjectionEnabled bool                            `json:"liveQuotaProjectionEnabled"`
+	QuotaRefreshStrategy       QuotaRefreshStrategySettings    `json:"quotaRefreshStrategy"`
+}
+
 // AIHubSettings 持久化用户的刷新、三端联动、WSL、自动签到、守护与自动备份偏好。
 type AIHubSettings struct {
 	ActiveRefreshMinutes    int                          `json:"activeRefreshMinutes"` // 0 | 1 | 2 | 5，当前活跃账号高频刷新
@@ -45,6 +56,7 @@ type AIHubSettings struct {
 	AntigravitySmartRefresh    AntigravitySmartRefreshSettings `json:"antigravitySmartRefresh"`
 	LiveQuotaProjectionEnabled bool                            `json:"liveQuotaProjectionEnabled"`
 	QuotaRefreshStrategy       QuotaRefreshStrategySettings    `json:"quotaRefreshStrategy"`
+	QuotaRefreshCustomProfile  *QuotaRefreshCustomProfile      `json:"quotaRefreshCustomProfile,omitempty"`
 	WorkBuddyAutoCheckin     WorkBuddyAutoCheckinSettings    `json:"workbuddyAutoCheckin"`
 	TraeAutoCheckin          TraeAutoCheckinSettings      `json:"traeAutoCheckin"`
 	QoderAutoCheckin         QoderAutoCheckinSettings     `json:"qoderAutoCheckin"`
@@ -572,6 +584,7 @@ type SettingsPatchInput struct {
 	AntigravitySmartRefresh    *AntigravitySmartRefreshSettings `json:"antigravitySmartRefresh,omitempty"`
 	LiveQuotaProjectionEnabled *bool                            `json:"liveQuotaProjectionEnabled,omitempty"`
 	QuotaRefreshStrategy       *QuotaRefreshStrategySettings    `json:"quotaRefreshStrategy,omitempty"`
+	QuotaRefreshCustomProfile  *QuotaRefreshCustomProfile       `json:"quotaRefreshCustomProfile,omitempty"`
 	WorkBuddyAutoCheckin     *WorkBuddyAutoCheckinSettings    `json:"workbuddyAutoCheckin,omitempty"`
 	TraeAutoCheckin          *TraeAutoCheckinSettings      `json:"traeAutoCheckin,omitempty"`
 	QoderAutoCheckin         *QoderAutoCheckinSettings     `json:"qoderAutoCheckin,omitempty"`

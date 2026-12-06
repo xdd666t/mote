@@ -91,34 +91,16 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 	r.mu.Lock()
 	if in.ActiveRefreshMinutes != nil {
 		m := *in.ActiveRefreshMinutes
-		if m <= 0 {
-			m = 0
-		} else if m < 15 {
-			m = 15
-		} else if m > 60 {
-			m = 60
-		}
+		normalizeRefreshIntervals(&m, nil)
 		r.state.Settings.ActiveRefreshMinutes = m
 	}
 	if in.AutoRefreshMinutes != nil {
 		m := *in.AutoRefreshMinutes
-		if m <= 0 {
-			m = 0
-		} else if m < 30 {
-			m = 30
-		} else if m > 120 {
-			m = 120
-		}
+		normalizeRefreshIntervals(nil, &m)
 		r.state.Settings.AutoRefreshMinutes = m
 	}
 	if in.CodexRefreshPlanFilter != nil {
-		cleaned := make([]string, 0, len(*in.CodexRefreshPlanFilter))
-		for _, item := range *in.CodexRefreshPlanFilter {
-			if t := strings.ToUpper(strings.TrimSpace(item)); t != "" {
-				cleaned = append(cleaned, t)
-			}
-		}
-		r.state.Settings.CodexRefreshPlanFilter = cleaned
+		r.state.Settings.CodexRefreshPlanFilter = normalizePlanFilterList(*in.CodexRefreshPlanFilter)
 	}
 	if in.RestartOnSwitch != nil {
 		r.state.Settings.RestartOnSwitch = *in.RestartOnSwitch
@@ -184,6 +166,11 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 		normalizeQuotaRefreshStrategySettings(&qs)
 		r.state.Settings.QuotaRefreshStrategy = qs
 		liveQuotaUpdated = true
+	}
+	if in.QuotaRefreshCustomProfile != nil {
+		r.state.Settings.QuotaRefreshCustomProfile = cloneQuotaRefreshCustomProfile(in.QuotaRefreshCustomProfile)
+	} else if r.state.Settings.QuotaRefreshStrategy.Mode == "custom" {
+		r.state.Settings.QuotaRefreshCustomProfile = customProfileFromSettings(r.state.Settings)
 	}
 	if in.WorkBuddyAutoCheckin != nil {
 		cfg := *in.WorkBuddyAutoCheckin

@@ -95,14 +95,21 @@ export const App: React.FC = () => {
     return () => unsub();
   }, [env, isTaskbarPopoverHost]);
 
+  const isExtraViewWindow = extraViewRenderer !== null;
+
+  // 仅在窗口真正销毁卸载时关闭事件总线与缓存，严禁在任务栏三浮窗切页时误关 BackendClient
   useEffect(() => {
-    if (extraViewRenderer) {
+    return () => {
+      env.queryClient.clear();
+      env.traceManager.dispose?.();
+      env.backend.close();
+    };
+  }, [env]);
+
+  useEffect(() => {
+    if (isExtraViewWindow) {
       void env.traceManager.hydrateFromBackend().catch(() => {});
-      return () => {
-        env.queryClient.clear();
-        env.traceManager.dispose?.();
-        env.backend.close();
-      };
+      return;
     }
 
     registerDesktopUpdaterPresenter();
@@ -131,11 +138,8 @@ export const App: React.FC = () => {
       detachForeground();
       promptSession.dispose();
       registerUpdaterPromptPresenter(null);
-      env.queryClient.clear();
-      env.traceManager.dispose?.();
-      env.backend.close();
     };
-  }, [env, extraViewRenderer]);
+  }, [env, isExtraViewWindow]);
 
   const initialAppearance = useMemo(() => {
     const mode = env.traceManager.get(OperationTraceKeys.settingsThemeMode);
@@ -162,7 +166,22 @@ export const App: React.FC = () => {
       >
         <ThemeSynchronizer>
           <MoteOverlayProvider>
-            {extraViewRenderer ? extraViewRenderer() : <ShellPage routeRenderers={routeRenderers} />}
+            {extraViewRenderer ? (
+              isTaskbarPopoverHost ? (
+                <div
+                  className="h-screen w-screen overflow-hidden"
+                  style={{ backgroundColor: "var(--mote-app-bg)" }}
+                >
+                  <div key={extraViewKey} className="mote-popover-stage h-full w-full">
+                    {extraViewRenderer()}
+                  </div>
+                </div>
+              ) : (
+                extraViewRenderer()
+              )
+            ) : (
+              <ShellPage routeRenderers={routeRenderers} />
+            )}
           </MoteOverlayProvider>
         </ThemeSynchronizer>
       </MoteThemeProvider>

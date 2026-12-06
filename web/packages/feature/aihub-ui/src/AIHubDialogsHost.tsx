@@ -255,7 +255,6 @@ export const AIHubDialogsHost: React.FC<{
         liveQuotaLogPath={snap?.liveQuotaLogPath}
         onClose={() => store.getState().setRefreshStrategyDialogOpen(false)}
         onSave={(patch) => store.getState().updateSettings(patch)}
-        onRecomputeLiveQuota={() => store.getState().recomputeLiveQuota()}
         onOpenPath={(p) => void store.getState().openPath(p)}
         onCopyText={(t, lbl) => void store.getState().copyText(t, lbl)}
       />

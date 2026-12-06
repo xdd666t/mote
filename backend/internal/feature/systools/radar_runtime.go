@@ -17,11 +17,15 @@ func (r *Runtime) OpenMainTool(tool string) error {
 		clean = "taskbar-monitor"
 	}
 	r.mu.RLock()
+	navMain := r.navigateMainWin
 	focus := r.focusMainWin
 	hidePop := r.hidePopover
 	r.mu.RUnlock()
 	if hidePop != nil {
 		hidePop()
+	}
+	if navMain != nil {
+		return navMain("systools", clean)
 	}
 	if focus != nil {
 		if err := focus(); err != nil {

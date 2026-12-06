@@ -596,3 +596,71 @@ func TestQuotaRefreshStrategy_PlatformAutoRefreshAllSevenPlatforms(t *testing.T)
 		t.Fatalf("re-enabling PlatformAutoRefresh[codex]=true must allow refresh, fg=%d calls=%d", fgOn, codexCalls.Load())
 	}
 }
+
+func TestQuotaRefreshStrategy_CustomProfilePreservedAcrossPresetSwitch(t *testing.T) {
+	homeDir := t.TempDir()
+	dataDir := t.TempDir()
+	dbPath := filepath.Join(dataDir, "mote.db")
+	store, err := persistence.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("open store failed: %v", err)
+	}
+	rt := NewRuntimeWithHome(foundation.AppPaths{DataDir: dataDir, DBPath: dbPath}, homeDir, store, nil, nil, nil)
+
+	customStrat := defaultQuotaRefreshStrategySettings()
+	customStrat.Mode = "custom"
+	customStrat.LocalPollSeconds = 10
+	customStrat.FloorClampPct = 3
+	customStrat.PlatformAutoRefresh[PlatformKiro] = false
+	active15 := 15
+	auto60 := 60
+	planFilter := []string{"PRO"}
+	if _, err := rt.UpdateSettings(context.Background(), SettingsPatchInput{
+		ActiveRefreshMinutes:   &active15,
+		AutoRefreshMinutes:     &auto60,
+		CodexRefreshPlanFilter: &planFilter,
+		QuotaRefreshStrategy:   &customStrat,
+	}); err != nil {
+		t.Fatalf("save custom mode failed: %v", err)
+	}
+
+	// 切换回预设 hybrid 保存，已保存的 custom profile 必须独立保留
+	hybridStrat := defaultQuotaRefreshStrategySettings()
+	hybridStrat.Mode = "hybrid"
+	active0 := 0
+	auto30 := 30
+	emptyFilter := []string{}
+	if _, err := rt.UpdateSettings(context.Background(), SettingsPatchInput{
+		ActiveRefreshMinutes:   &active0,
+		AutoRefreshMinutes:     &auto30,
+		CodexRefreshPlanFilter: &emptyFilter,
+		QuotaRefreshStrategy:   &hybridStrat,
+	}); err != nil {
+		t.Fatalf("save hybrid preset failed: %v", err)
+	}
+	rt.Shutdown(t.Context())
+	_ = store.Close()
+
+	// 重新加载后校验当前生效为 hybrid，同时 QuotaRefreshCustomProfile 完整保留 custom 配置
+	store2, err := persistence.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("reopen store failed: %v", err)
+	}
+	defer func() { _ = store2.Close() }()
+	rt2 := NewRuntimeWithHome(foundation.AppPaths{DataDir: dataDir, DBPath: dbPath}, homeDir, store2, nil, nil, nil)
+	defer rt2.Shutdown(t.Context())
+	snap := rt2.Snapshot()
+	if snap.Settings.QuotaRefreshStrategy.Mode != "hybrid" {
+		t.Fatalf("expected active mode hybrid, got %s", snap.Settings.QuotaRefreshStrategy.Mode)
+	}
+	cp := snap.Settings.QuotaRefreshCustomProfile
+	if cp == nil {
+		t.Fatalf("expected QuotaRefreshCustomProfile to be preserved across preset switch and reload")
+	}
+	if cp.ActiveRefreshMinutes != 15 || cp.AutoRefreshMinutes != 60 || cp.QuotaRefreshStrategy.LocalPollSeconds != 10 || cp.QuotaRefreshStrategy.FloorClampPct != 3 {
+		t.Fatalf("unexpected custom profile values after reload: %+v", cp)
+	}
+	if cp.QuotaRefreshStrategy.PlatformAutoRefresh[PlatformKiro] {
+		t.Fatalf("expected Kiro=false preserved in custom profile")
+	}
+}

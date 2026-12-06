@@ -8,6 +8,7 @@ import type {
   CodexAccountRecord,
   ManagedInstanceForm,
   QoderAutoCheckinSettings,
+  QuotaRefreshCustomProfile,
   QuotaRefreshStrategySettings,
   TraeAutoCheckinSettings,
   WorkBuddyAutoCheckinSettings,
@@ -70,6 +71,7 @@ export interface SettingsUpdatePatch {
   readonly antigravitySmartRefresh?: AntigravitySmartRefreshSettings;
   readonly liveQuotaProjectionEnabled?: boolean;
   readonly quotaRefreshStrategy?: QuotaRefreshStrategySettings;
+  readonly quotaRefreshCustomProfile?: QuotaRefreshCustomProfile;
   readonly workbuddyAutoCheckin?: WorkBuddyAutoCheckinSettings;
   readonly traeAutoCheckin?: TraeAutoCheckinSettings;
   readonly qoderAutoCheckin?: QoderAutoCheckinSettings;

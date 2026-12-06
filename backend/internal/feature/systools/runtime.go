@@ -34,12 +34,13 @@ type TaskbarMonitorSnapshot struct {
 
 // RPCHostDeps 由 background 组合根注入，避免 systools 反向依赖 desktophost 或 mygo。
 type RPCHostDeps struct {
-	TaskbarHost     contract.TaskbarMonitorHost
-	UnlockerHost    contract.FileUnlockerWindowHost
-	AIQuotaProvider func() contract.TaskbarAIQuotaSnapshot
-	BaseURL         func() string
-	FocusMainWindow func() error
-	HidePopover     func()
+	TaskbarHost        contract.TaskbarMonitorHost
+	UnlockerHost       contract.FileUnlockerWindowHost
+	AIQuotaProvider    func() contract.TaskbarAIQuotaSnapshot
+	BaseURL            func() string
+	FocusMainWindow    func() error
+	NavigateMainWindow func(route string, subTab string) error
+	HidePopover        func()
 }
 
 type Runtime struct {
@@ -55,6 +56,7 @@ type Runtime struct {
 	aiQuotaProvider func() contract.TaskbarAIQuotaSnapshot
 	baseURL         func() string
 	focusMainWin    func() error
+	navigateMainWin func(route string, subTab string) error
 	hidePopover     func()
 	taskbarCfg      contract.TaskbarMonitorConfig
 	history         []contract.SystemMetricsSample
@@ -98,6 +100,7 @@ func (r *Runtime) BindHostDeps(deps RPCHostDeps) {
 	r.aiQuotaProvider = deps.AIQuotaProvider
 	r.baseURL = deps.BaseURL
 	r.focusMainWin = deps.FocusMainWindow
+	r.navigateMainWin = deps.NavigateMainWindow
 	r.hidePopover = deps.HidePopover
 	cfg := r.taskbarCfg
 	latest := r.latestSampleLocked()
@@ -176,13 +179,7 @@ func (r *Runtime) handleHostConfigChanged(next contract.TaskbarMonitorConfig) {
 }
 
 func (r *Runtime) handleOpenTaskbarSettings() {
-	r.mu.RLock()
-	focus := r.focusMainWin
-	r.mu.RUnlock()
-	if focus != nil {
-		_ = focus()
-	}
-	r.emit("systools.navigateTool", map[string]string{"tool": "taskbar-monitor"})
+	_ = r.OpenMainTool("taskbar-monitor")
 }
 
 func (r *Runtime) metricsLoop() {

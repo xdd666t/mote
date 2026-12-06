@@ -201,9 +201,9 @@ describe("LiveQuotaProjection frontend behavior", () => {
         settings={{ ...DefaultAIHubSettings, liveQuotaProjectionEnabled: true }}
         onClose={onClose}
         onSave={onSave}
-        onRecomputeLiveQuota={vi.fn().mockResolvedValue(undefined)}
       />,
     );
+    fireEvent.click(screen.getByTestId("qrs-mode-custom"));
     fireEvent.click(screen.getByRole("tab", { name: /本地计算与日志/ }));
     const toggle = screen.getByRole("switch", { name: "启用本地消费实时推算余量" });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
@@ -212,5 +212,6 @@ describe("LiveQuotaProjection frontend behavior", () => {
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ liveQuotaProjectionEnabled: false }));
     });
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
