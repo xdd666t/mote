@@ -44,7 +44,7 @@ type RPCRegistrar interface {
 	AllowCORSHeaders(headers ...string)
 }
 
-// FeatureContract 是业务工坊的静态自描述清单（RPC 契约、事件主题、Trace 命名空间与前端包映射）。
+// FeatureContract 是业务模块的静态自描述清单（RPC 契约、事件主题、Trace 命名空间与前端包映射）。
 type FeatureContract struct {
 	ID               string
 	RPCPrefixes      []string
@@ -56,7 +56,7 @@ type FeatureContract struct {
 	TraceConstPrefix string
 }
 
-// DecodeParams 是统一的 JSON-RPC 入参解码辅助函数，供核心与各业务工坊共享。
+// DecodeParams 是统一的 JSON-RPC 入参解码辅助函数，供核心与各业务模块共享。
 func DecodeParams[T any](raw json.RawMessage) (T, error) {
 	var out T
 	if len(raw) == 0 {

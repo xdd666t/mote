@@ -220,18 +220,44 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	return st, matchedID
 }
 
+func (p *Plugin) ImportAliases() []string {
+	return []string{PlatformID}
+}
+
+func (p *Plugin) CockpitGroupConfigKeys() []string {
+	return nil
+}
+
+func (p *Plugin) DedupeImportKey(cmd spi.UpsertAccountCmd) string {
+	return strings.ToLower(cmd.ID)
+}
+
 func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAccountCmd, bool, error) {
 	hintLow := strings.ToLower(strings.TrimSpace(hint))
+	isCursorHint := hintLow == PlatformID || strings.Contains(hintLow, "cursor")
+
 	tokRaw := hostenv.FirstString(raw, "accessToken", "access_token", "WorkosCursorSessionToken", "sessionToken", "token")
+	if tokRaw == "" {
+		rawTok := hostenv.FirstString(raw, "raw_token")
+		if rawTok != "" && (isCursorHint || strings.Contains(rawTok, "WorkosCursorSessionToken=") || strings.Contains(rawTok, "::")) {
+			tokRaw = rawTok
+		}
+	}
 	tok, uid := normalizeAccessToken(tokRaw)
 	if tok == "" {
 		return spi.UpsertAccountCmd{}, false, nil
 	}
-	isCursor := hintLow == PlatformID || raw["membershipType"] != nil || raw["WorkosCursorSessionToken"] != nil ||
-		strings.Contains(tokRaw, "WorkosCursorSessionToken=") || strings.Contains(tokRaw, "::") ||
-		raw["authId"] != nil
+	authRaw, _ := raw["cursor_auth_raw"].(map[string]any)
+	usageRaw, _ := raw["cursor_usage_raw"].(map[string]any)
+	isCursor := isCursorHint || authRaw != nil || usageRaw != nil ||
+		raw["membershipType"] != nil || raw["membership_type"] != nil || raw["sand_usage"] != nil ||
+		raw["WorkosCursorSessionToken"] != nil || strings.Contains(tokRaw, "WorkosCursorSessionToken=") ||
+		strings.Contains(tokRaw, "::") || raw["authId"] != nil || raw["auth_id"] != nil
 	if !isCursor {
 		return spi.UpsertAccountCmd{}, false, nil
+	}
+	if authRaw == nil {
+		authRaw = raw
 	}
 	authID := spi.NonEmptyOr(hostenv.FirstString(raw, "authId", "auth_id"), spi.NonEmptyOr(extractAuthIDFromJWT(tok), uid))
 	email := strings.ToLower(spi.NonEmptyOr(hostenv.FirstString(raw, "email"), "unknown@cursor.local"))
@@ -239,14 +265,27 @@ func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAcc
 		Email:              email,
 		AuthID:             authID,
 		Name:               hostenv.FirstString(raw, "name", "displayName"),
-		MembershipType:     hostenv.FirstString(raw, "membershipType", "membership_type"),
+		MembershipType:     hostenv.FirstString(raw, "membershipType", "membership_type", "plan_type"),
 		SubscriptionStatus: hostenv.FirstString(raw, "subscriptionStatus", "subscription_status"),
 		SignUpType:         hostenv.FirstString(raw, "signUpType", "sign_up_type"),
+		StatusReason:       hostenv.FirstString(raw, "statusReason", "status_reason"),
 		AccessToken:        tok,
 		RefreshToken:       hostenv.FirstString(raw, "refreshToken", "refresh_token"),
-		AuthRaw:            raw,
+		AuthRaw:            authRaw,
+		UsageRaw:           usageRaw,
 	}
-	return p.buildUpsertCmd(in, ""), true, nil
+	cmd := p.buildUpsertCmd(in, "")
+	if st := hostenv.FirstString(raw, "status"); st != "" {
+		cmd.Status = st
+	}
+	cmd.Tags = hostenv.ExtractStringSlice(raw, "tags")
+	cmd.Notes = hostenv.FirstString(raw, "notes", "account_note", "note")
+	for _, r := range []string{email, authID, hostenv.FirstString(raw, "id")} {
+		if r != "" && r != "unknown@cursor.local" {
+			cmd.ImportRefKeys = append(cmd.ImportRefKeys, strings.ToLower(r))
+		}
+	}
+	return cmd, true, nil
 }
 
 func (p *Plugin) SanitizeExportAccount(acc spi.PortableAccount, mode string) spi.PortableAccount {

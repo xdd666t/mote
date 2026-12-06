@@ -15,14 +15,13 @@ export interface CoreRpcMethodMap {
   "host.writeClipboard": { req: { text: string }; resp: { ok: boolean } };
   "host.readClipboard": { req: Record<string, never>; resp: { text: string } };
   "host.registerLocalFiles": { req: { paths: string[] }; resp: { files: unknown[] } };
-  "host.moveToTrash": { req: { paths: string[] }; resp: { trashed: number } };
   "trace.snapshot": { req: Record<string, never>; resp: Record<string, string> };
   "trace.writeBatch": { req: { updates: Record<string, string> }; resp: Record<string, string> };
   "settings.snapshot": { req: Record<string, never>; resp: Record<string, unknown> };
   "settings.update": { req: Record<string, unknown>; resp: Record<string, unknown> };
   "settings.exportBackup": { req: { passphrase?: string }; resp: { backupPath: string; decryptorHtmlPath?: string } };
   "settings.previewBackup": { req: { path: string; passphrase?: string }; resp: Record<string, unknown> };
-  "settings.importBackup": { req: { path: string; passphrase?: string; restoreSettings?: boolean; restoreAI?: boolean }; resp: { restoredSettings: boolean; restoredAccounts: number; restoredMcps: number } };
+  "settings.importBackup": { req: { path: string; passphrase?: string; restoreSettings?: boolean; restoreAI?: boolean }; resp: { restoredSettings: boolean; restoredAccounts: number } };
   "webdav.snapshot": { req: Record<string, never>; resp: Record<string, unknown> };
   "webdav.updateConfig": { req: Record<string, unknown>; resp: Record<string, unknown> };
   "webdav.testConnection": { req: Record<string, unknown>; resp: Record<string, unknown> };

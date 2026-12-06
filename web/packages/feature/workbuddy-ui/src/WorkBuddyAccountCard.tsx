@@ -1,150 +1,239 @@
-import React, { useState } from "react";
-import { MoteBadge, MoteButton, MoteInput, MoteProgressBar, MoteSwitch } from "@mote/core-design-system";
-import type {
-  PlatformAutoGuardRenderContext,
-  PlatformCardRenderContext,
-  PlatformSettingsRenderContext,
-  PublicAccountEnvelope,
+import React from "react";
+import { AlertTriangle, Clock, Coins } from "lucide-react";
+import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
+import {
+  formatCredits,
+  formatRemainingDuration,
+  maskIdentity,
+  planBadgeTone,
+  quotaTone,
+  type PlatformCardRenderContext,
 } from "@mote/ai-sdk";
-import { AccountCardFrame } from "@mote/ai-workbench";
-import type { WorkBuddyPayload, WorkBuddyQuota, WorkBuddySettings } from "./types";
+import { PlatformUsageStrip } from "@mote/ai-usage";
+import { AccountCardFooter, AccountCardHeader, SortableCardShell } from "@mote/ai-workbench";
+import type { WorkBuddyPayload, WorkBuddyQuota } from "./types";
 
 export const WorkBuddyAccountCard: React.FC<{
   readonly ctx: PlatformCardRenderContext<WorkBuddyPayload, WorkBuddyQuota>;
 }> = ({ ctx }) => {
   const { account } = ctx;
-  const quota = account.quota;
-  const checkin = account.payload?.checkin;
+  const p = account.payload ?? {};
+  const q = account.quota;
+  const chk = p.checkin;
+  const nowMs = ctx.nowMs ?? Date.now();
+  const rawIdentity = p.nickname || account.identity || p.uid || account.id;
+  const copyId = account.identity || p.uid || p.nickname || account.id;
+  const displayTitle = maskIdentity(rawIdentity, ctx.privacyMode);
+  const groups = q?.groups ?? [];
+  const hasExpiring24h = (q?.expiring24h ?? 0) > 0;
+  const subtitle = ["WorkBuddy 国内版", p.enterpriseName, account.notes]
+    .filter(Boolean)
+    .join(" · ");
+
+  const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
+  const isSwitching = Boolean(ctx.busySwitch);
+  const isCheckingIn = Boolean(ctx.busyCheckin);
+  const restartOnSwitch = ctx.restartOnSwitch !== false;
 
   return (
-    <AccountCardFrame
-      ctx={ctx}
-      body={
-        <div className="flex flex-col gap-1.5 text-xs">
-          <div className="flex items-center justify-between">
-            <span style={{ color: "var(--mote-text-secondary)" }}>可用积分</span>
-            <span className="font-mono text-sm font-semibold">
-              {quota?.unlimited ? "无限积分" : `${Math.round(quota?.totalLeft ?? 0).toLocaleString()} Cr`}
-            </span>
-          </div>
-          {(quota?.expiring24h ?? 0) > 0 && (
-            <MoteBadge tone="warning">24h 内即将过期 {Math.round(quota?.expiring24h ?? 0)} Cr</MoteBadge>
-          )}
-          {checkin && (
-            <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              <span>{checkin.checkedInToday ? `今日已签 · 连签 ${checkin.streakDays} 天` : "今日未签到"}</span>
-              {checkin.todayCredit ? <span>+{checkin.todayCredit} Cr</span> : null}
-            </div>
-          )}
-          {(quota?.groups ?? []).slice(0, 2).map((g) => (
-            <div key={g.kind} className="flex flex-col gap-0.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span style={{ color: "var(--mote-text-tertiary)" }}>{g.label}</span>
-                <span className="font-mono">{g.unlimited ? "无限" : `${Math.round(g.left)} / ${Math.round(g.total)}`}</span>
-              </div>
-              {!g.unlimited && <MoteProgressBar percent={g.remainPct} tone={g.expiring ? "warning" : "accent"} />}
-            </div>
-          ))}
-        </div>
-      }
-    />
-  );
-};
-
-export const WorkBuddyDetailSections: React.FC<{
-  readonly account: PublicAccountEnvelope<WorkBuddyPayload, WorkBuddyQuota>;
-}> = ({ account }) => {
-  const groups = account.quota?.groups ?? [];
-  if (groups.length === 0) return null;
-  return (
-    <div className="flex flex-col gap-2 text-xs">
-      <h4 className="font-semibold" style={{ color: "var(--mote-text-secondary)" }}>积分包明细</h4>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        {groups.map((g) => (
-          <div key={g.kind} className="rounded-[10px] p-2.5" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>
-            <div className="flex justify-between font-medium">
-              <span>{g.label}</span>
-              <span className="font-mono">{g.unlimited ? "无限" : `${Math.round(g.left)} Cr`}</span>
-            </div>
-            {!g.unlimited && <MoteProgressBar percent={g.remainPct} tone={g.expiring ? "warning" : "accent"} />}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-};
-
-export const WorkBuddyAutoGuardSection: React.FC<{
-  readonly ctx: PlatformAutoGuardRenderContext<WorkBuddySettings>;
-}> = ({ ctx }) => {
-  const [alert, setAlert] = useState(
-    ctx.settings?.alert ?? {
-      alertEnabled: true,
-      autoSwitchEnabled: false,
-      creditLeftThreshold: 50,
-      expiryWarningHours: 24,
-      scopeMode: "all" as const,
-      restartOnAutoSwitch: true,
-    },
-  );
-  const [checkin, setCheckin] = useState(
-    ctx.settings?.autoCheckin ?? { enabled: false, startTime: "08:30", endTime: "10:30" },
-  );
-
-  return (
-    <section
-      className="flex flex-col gap-3 rounded-[14px] p-4 text-xs"
-      style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+    <SortableCardShell
+      id={account.id}
+      sortable={Boolean(ctx.sortable)}
+      isActive={ctx.isActive}
+      selected={ctx.isSelected}
+      testId={`wb-card-${account.id}`}
     >
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-semibold">WorkBuddy 积分预警与错峰自动签到</h3>
-          <p style={{ color: "var(--mote-text-tertiary)" }}>配置低积分自动切号阈值与每日随机错峰签到窗口。</p>
-        </div>
-        <MoteButton size="sm" variant="primary" disabled={ctx.saving} onClick={() => void ctx.onSave({ alert, autoCheckin: checkin })}>
-          {ctx.saving ? "保存中..." : "保存策略"}
-        </MoteButton>
-      </div>
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        <label className="flex items-center justify-between rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-          <span>积分低额自动切号</span>
-          <MoteSwitch checked={alert.autoSwitchEnabled} onChange={(v) => setAlert({ ...alert, autoSwitchEnabled: v })} ariaLabel="积分低额自动切号" />
-        </label>
-        <div className="flex items-center justify-between rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-          <span>最低剩余积分阈值</span>
-          <div className="w-24">
-            <MoteInput type="number" min={0} value={alert.creditLeftThreshold} onChange={(e) => setAlert({ ...alert, creditLeftThreshold: Number(e.target.value) || 0 })} />
+      <AccountCardHeader
+        platform="workbuddy"
+        title={displayTitle}
+        subtitle={subtitle}
+        copyLabel="复制账号标识"
+        selected={ctx.isSelected}
+        groupName={ctx.groupName}
+        tags={account.tags}
+        onToggleSelect={ctx.onToggleSelect}
+        onCopyIdentity={() => ctx.onCopyIdentity?.(copyId)}
+        badges={
+          <>
+            <MoteBadge tone={planBadgeTone(q?.planBadge)}>{q?.planLabel || "待刷新"}</MoteBadge>
+            {ctx.isActive && (
+              <MoteBadge tone="success" dot>
+                当前
+              </MoteBadge>
+            )}
+          </>
+        }
+      />
+
+      {/* 总积分主视觉 + 24h 临期预警 */}
+      <div
+        className="flex items-center justify-between gap-2 rounded-[10px] px-3 py-2"
+        style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+      >
+        <div className="min-w-0">
+          <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            可用总积分
+          </div>
+          <div className="mt-0.5 flex items-baseline gap-2">
+            <span
+              className="font-mono text-[20px] font-bold leading-none tabular-nums"
+              style={{ color: "var(--mote-text-primary)" }}
+            >
+              {q?.unlimited ? "无限制" : q?.hasTotalLeft ? formatCredits(q.totalLeft) : "--"}
+            </span>
+            {q && !q.dosageNormal && q.dosageMessage && (
+              <span
+                className="truncate text-[11px] font-medium"
+                style={{ color: "var(--mote-warning)" }}
+              >
+                {q.dosageMessage}
+              </span>
+            )}
           </div>
         </div>
-        <label className="flex items-center justify-between rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-          <span>每日错峰自动签到</span>
-          <MoteSwitch checked={checkin.enabled} onChange={(v) => setCheckin({ ...checkin, enabled: v })} ariaLabel="每日错峰自动签到" />
-        </label>
-        <div className="flex items-center gap-2 rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-          <span>窗口</span>
-          <MoteInput value={checkin.startTime} onChange={(e) => setCheckin({ ...checkin, startTime: e.target.value })} />
-          <span>-</span>
-          <MoteInput value={checkin.endTime} onChange={(e) => setCheckin({ ...checkin, endTime: e.target.value })} />
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          {hasExpiring24h && (
+            <MoteBadge tone="warning">24h 到期 {formatCredits(q?.expiring24h)}</MoteBadge>
+          )}
+          {q?.packages && q.packages.length > 0 && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => ctx.onOpenDetail("all")}
+              className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline"
+              style={{ color: "var(--mote-accent)" }}
+            >
+              <Coins size={11} />
+              查看 {q.packages.length} 个积分包
+            </button>
+          )}
         </div>
       </div>
-    </section>
-  );
-};
 
-export const WorkBuddySettingsSection: React.FC<{
-  readonly ctx: PlatformSettingsRenderContext<WorkBuddySettings>;
-}> = ({ ctx }) => {
-  const checkin = ctx.settings.autoCheckin ?? { enabled: false, startTime: "08:30", endTime: "10:30" };
-  return (
-    <div className="flex flex-col gap-2 text-xs">
-      <label className="flex items-center justify-between">
-        <span>启用每日自动签到</span>
-        <MoteSwitch
-          checked={checkin.enabled}
-          onChange={(v) => ctx.onChange({ ...ctx.settings, autoCheckin: { ...checkin, enabled: v } })}
-          ariaLabel="启用每日自动签到"
-        />
-      </label>
-    </div>
+      {/* 四分组积分明细条 */}
+      {groups.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          {groups.map((g) => {
+            const tone = g.unlimited ? "success" : quotaTone(g.remainPct);
+            return (
+              <div key={g.kind} className="flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span
+                    className="flex min-w-0 items-center gap-1.5"
+                    style={{ color: "var(--mote-text-secondary)" }}
+                  >
+                    <span className="font-medium">{g.label}</span>
+                    {g.expiring && (
+                      <span
+                        className="rounded px-1 text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: "var(--mote-warning-soft)",
+                          color: "var(--mote-warning)",
+                        }}
+                      >
+                        临期
+                      </span>
+                    )}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
+                    <span style={{ color: "var(--mote-text-primary)" }}>
+                      {g.unlimited ? "无限" : `${formatCredits(g.left)} / ${formatCredits(g.total)}`}
+                    </span>
+                    {g.timeMs && g.timeMs > nowMs && (
+                      <span
+                        className="inline-flex items-center gap-0.5 text-[10px]"
+                        style={{
+                          color: g.expiring ? "var(--mote-warning)" : "var(--mote-text-tertiary)",
+                        }}
+                      >
+                        <Clock size={9} />
+                        {formatRemainingDuration(g.timeMs, nowMs)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <MoteProgressBar percent={g.unlimited ? 100 : g.remainPct} tone={tone} height={4} />
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 异常 / 重授权提示 */}
+      {(account.requiresReauth || account.quotaError) && (
+        <div
+          className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
+          style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
+        >
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            <AlertTriangle size={12} className="shrink-0" />
+            <span className="truncate">{account.quotaError || account.reauthReason}</span>
+          </span>
+          {account.requiresReauth && ctx.onReauth && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={ctx.onReauth}
+              className="shrink-0 font-semibold underline cursor-pointer"
+            >
+              重新登录
+            </button>
+          )}
+        </div>
+      )}
+
+      <PlatformUsageStrip
+        platform="workbuddy"
+        accountId={account.id}
+        tier={q?.planBadge || q?.planLabel || "FREE"}
+        summary={ctx.usageSummary}
+        currency={ctx.usageCurrency ?? "USD"}
+        fxRate={ctx.usageFxRate ?? 1}
+        onOpenUsage={
+          ctx.onOpenUsage
+            ? () => ctx.onOpenUsage?.(ctx.usageSummary?.accountKey || copyId)
+            : undefined
+        }
+      />
+
+      {/* 底栏动作 */}
+      <AccountCardFooter
+        isActive={ctx.isActive}
+        isSwitching={isSwitching}
+        isRefreshing={isRefreshing}
+        switchTitle={
+          ctx.isActive
+            ? restartOnSwitch
+              ? "当前已是此账号，点击可再次切号并重启客户端"
+              : "当前已是此账号，点击可重新写入凭据"
+            : restartOnSwitch
+              ? "切到此账号并重启客户端"
+              : "切到此账号"
+        }
+        switchDisabled={isSwitching}
+        onSwitch={ctx.onSwitch}
+        onOpenLaunchOptions={() => ctx.onOpenLaunch(rawIdentity)}
+        exportTestId={`wb-export-${account.id}`}
+        onExport={ctx.onExport ? () => ctx.onExport?.(rawIdentity) : undefined}
+        refreshTitle="刷新积分与签到状态"
+        refreshAriaLabel="刷新积分与签到状态"
+        onRefresh={ctx.onRefresh}
+        moreButtonTestId={`wb-more-${account.id}`}
+        checkin={
+          ctx.onCheckin
+            ? {
+                checkedInToday: Boolean(chk?.checkedInToday),
+                busy: isCheckingIn,
+                testId: `wb-checkin-${account.id}`,
+                onClick: ctx.onCheckin,
+              }
+            : undefined
+        }
+        detailLabel="查看详情"
+        onOpenDetail={() => ctx.onOpenDetail("all")}
+        onEdit={ctx.onOpenMeta}
+        onDelete={() => ctx.onDelete(rawIdentity)}
+      />
+    </SortableCardShell>
   );
 };

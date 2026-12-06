@@ -41,7 +41,7 @@ export const GlobalDropOverlay: React.FC<{
           </div>
           <div className="flex items-center gap-1.5 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
             <ShieldCheck size={14} />
-            100% 本机磁盘流式暂存并自动装入目标工坊队列，绝不上传云端
+            100% 本机磁盘流式暂存并直接送入目标功能，绝不上传云端
           </div>
         </div>
       </div>,
@@ -133,9 +133,9 @@ export const GlobalDropOverlay: React.FC<{
             color: "var(--mote-text-tertiary)",
           }}
         >
-          <span>文件已同步加入左侧「文件暂存箱」，随时可跨工坊接力</span>
+          <span>文件仅在本地流式处理，绝不上传云端</span>
           <MoteButton size="sm" variant="ghost" onClick={onClear}>
-            仅留在暂存箱
+            取消
           </MoteButton>
         </div>
       </div>

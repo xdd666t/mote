@@ -16,13 +16,13 @@ description: 统一 Mote 仓库改动的调查、实现、验证和交付闭环�
 
 1. 修复缺陷先补可复现的回归测试；结构调整先锁定外部行为与依赖边界。
 2. 只修改完成目标所需文件；单仓可控重构一次性迁净调用点并删除废弃转发壳与死代码。
-3. 改动任一工坊的 RPC、SSE 事件或 OperationTrace 键后，按范围执行 `go -C backend run ./cmd/mote-cli arch gen-contracts [--feature <id>]` 同步前端强类型契约。
+3. 改动任一模块的 RPC、SSE 事件或 OperationTrace 键后，按范围执行 `go -C backend run ./cmd/mote-cli arch gen-contracts [--feature <id>]` 同步前端强类型契约。
 
 ## 验证
 
 在最后一次编辑后按风险实跑验证：
 
-1. 单工坊隔离改动：`go -C backend run ./cmd/mote-cli arch test-feature <id>`
+1. 单模块隔离改动：`go -C backend run ./cmd/mote-cli arch test-feature <id>`
 2. 全仓 / Platform 改动：
    - `go -C backend run ./cmd/mote-cli arch check`
    - `go -C backend test -race -count=1 ./...`

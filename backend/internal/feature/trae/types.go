@@ -145,8 +145,9 @@ func NormalizeSettings(in Settings) Settings {
 
 func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 	return spi.PlatformDescriptor{
-		ID: PlatformID, DisplayName: "Trae", ShortName: "TR", MicroCode: "TR",
-		BrandColorLight: "#DB2777", BrandColorDark: "#F472B6",
+		ID: PlatformID, DisplayName: "Trae", ShortName: "Trae", MicroCode: "TR",
+		BrandColorLight: "#0EA5E9", BrandColorDark: "#38BDF8",
+		BrandSoftBg: "rgba(14, 165, 233, 0.12)",
 		GlyphKind:   "trae",
 		GlyphLayers: []contract.GlyphLayerSpec{{Path: traeBrandSVG, Opacity: 1.0}},
 		GlyphScale:  2.18,

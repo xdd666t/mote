@@ -505,7 +505,7 @@ export const SettingsPage: React.FC = () => {
             <div>
               <div className="text-[14px] font-semibold">关闭窗口退入托盘并卸载渲染进程</div>
               <div className="mt-0.5 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-                关闭主窗后自动释放 WebView2 百兆内存，后台任务队列与本机调度继续静默保活。
+                关闭主窗后自动释放 WebView2 百兆内存，后台守护与本机调度继续静默保活。
               </div>
             </div>
             <MoteSwitch
@@ -540,7 +540,7 @@ export const SettingsPage: React.FC = () => {
             className="flex flex-col gap-2 pt-4"
             style={{ borderTop: "1px solid var(--mote-border)" }}
           >
-            <div className="text-[14px] font-semibold">引擎下载加速镜像前缀（可选）</div>
+            <div className="text-[14px] font-semibold">GitHub 下载加速镜像前缀（可选）</div>
             <div className="text-xs" style={{ color: "var(--mote-text-secondary)" }}>
               默认直连 GitHub Release 并校验 SHA-256；受限网络可填加速前缀，失败自动回退官方源。
             </div>

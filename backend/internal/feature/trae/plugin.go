@@ -265,33 +265,93 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	return st, matchedID
 }
 
+func (p *Plugin) ImportAliases() []string {
+	return []string{PlatformID, VariantCN, VariantSolo, VariantSoloCN}
+}
+
+func (p *Plugin) CockpitGroupConfigKeys() []string {
+	return nil
+}
+
+func (p *Plugin) DedupeImportKey(cmd spi.UpsertAccountCmd) string {
+	return strings.ToLower(cmd.ID)
+}
+
 func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAccountCmd, bool, error) {
 	hintLow := strings.ToLower(strings.TrimSpace(hint))
+	isTraeHint := hintLow == PlatformID || strings.Contains(hintLow, "trae")
+
+	authRaw, _ := raw["trae_auth_raw"].(map[string]any)
+	if authRaw == nil {
+		if s := hostenv.FirstString(raw, "authRaw"); s != "" {
+			_ = json.Unmarshal([]byte(s), &authRaw)
+		}
+	}
+	profRaw, _ := raw["trae_profile_raw"].(map[string]any)
+	entRaw, _ := raw["trae_entitlement_raw"].(map[string]any)
+	usageRaw, _ := raw["trae_usage_raw"].(map[string]any)
+	srvRaw, _ := raw["trae_server_raw"].(map[string]any)
+
 	tok := hostenv.FirstString(raw, "access_token", "accessToken", "token")
-	if tok == "" {
+	if tok == "" && authRaw != nil {
+		tok = hostenv.FirstString(authRaw, "token", "accessToken", "access_token")
+	}
+	if tok == "" && isTraeHint {
+		tok = hostenv.FirstString(raw, "raw_token")
+	}
+	refreshTok := spi.NonEmptyOr(hostenv.FirstString(raw, "refresh_token", "refreshToken"), hostenv.FirstString(authRaw, "refreshToken", "refresh_token"))
+	if tok == "" && refreshTok == "" {
 		return spi.UpsertAccountCmd{}, false, nil
 	}
-	isTraeHint := hintLow == PlatformID || strings.Contains(hintLow, "trae") ||
-		raw["trae_auth_raw"] != nil || raw["entitlement_raw"] != nil || raw["platformId"] != nil
-	if !isTraeHint {
+	hasTraeShape := isTraeHint || authRaw != nil || entRaw != nil || usageRaw != nil || srvRaw != nil || raw["entitlement_raw"] != nil || raw["platformId"] != nil || raw["platform_id"] != nil
+	if !hasTraeShape {
 		return spi.UpsertAccountCmd{}, false, nil
 	}
-	variant := detectTraeVariantFromMaps(hint, raw)
+
+	variantHint := spi.NonEmptyOr(hostenv.FirstString(raw, "_mote_variant", "variant", "platform_id", "platformId"), hint)
+	variant := detectTraeVariantFromMaps(variantHint, raw, authRaw, profRaw, srvRaw, entRaw)
 	uid := hostenv.FirstString(raw, "user_id", "userId", "uid")
 	email := strings.ToLower(spi.NonEmptyOr(hostenv.FirstString(raw, "email"), "unknown"))
 	nick := hostenv.FirstString(raw, "nickname", "screen_name", "name")
+
+	var dk *DeviceKeyPair
+	if dkMap, ok := raw["device_key_pair"].(map[string]any); ok {
+		if priv := hostenv.FirstString(dkMap, "privateKeyPEM"); priv != "" {
+			dk = &DeviceKeyPair{PrivateKeyPEM: priv, PublicKeyPEM: hostenv.FirstString(dkMap, "publicKeyPEM")}
+		}
+	} else if s := hostenv.FirstString(raw, "deviceKeyPair"); s != "" {
+		var tmp DeviceKeyPair
+		if json.Unmarshal([]byte(s), &tmp) == nil && tmp.PrivateKeyPEM != "" {
+			dk = &tmp
+		}
+	}
+
 	in := upsertInput{
 		Email: email, UserID: uid, Nickname: nick, Variant: variant,
-		Region:       hostenv.FirstString(raw, "region", "storeRegion"),
-		PlanType:     hostenv.FirstString(raw, "plan_type", "planType"),
-		AccessToken:  tok,
-		RefreshToken: hostenv.FirstString(raw, "refresh_token", "refreshToken"),
-		ExpiresAt:    hostenv.ParseTimestampMs(raw["expires_at"]),
+		Region:         hostenv.FirstString(raw, "region", "storeRegion"),
+		PlanType:       hostenv.FirstString(raw, "plan_type", "planType"),
+		PlanResetAt:    hostenv.ParseTimestampMs(hostenv.FirstNonNil(raw["plan_reset_at"], raw["planResetAt"])),
+		TokenType:      hostenv.FirstString(raw, "token_type", "tokenType"),
+		ExpiresAt:      hostenv.ParseTimestampMs(hostenv.FirstNonNil(raw["expires_at"], raw["expiresAt"])),
+		AccessToken:    tok,
+		RefreshToken:   refreshTok,
+		AuthRaw:        authRaw,
+		ProfileRaw:     profRaw,
+		EntitlementRaw: entRaw,
+		UsageRaw:       usageRaw,
+		ServerRaw:      srvRaw,
+		UserTagRaw:     hostenv.FirstString(raw, "trae_usertag_raw", "userTagRaw"),
+		DeviceKeyPair:  dk,
 	}
-	if in.ExpiresAt == 0 {
-		in.ExpiresAt = hostenv.ParseTimestampMs(raw["expiresAt"])
+	cmd := p.buildUpsertCmd(in, "")
+	cmd.Tags = hostenv.ExtractStringSlice(raw, "tags")
+	cmd.Notes = hostenv.FirstString(raw, "notes", "account_note", "note")
+	for _, r := range []string{email, uid, hostenv.FirstString(raw, "id")} {
+		if r != "" && r != "unknown" {
+			cmd.ImportRefKeys = append(cmd.ImportRefKeys, strings.ToLower(r))
+		}
 	}
-	return p.buildUpsertCmd(in, ""), true, nil
+	return cmd, true, nil
 }
 
 func (p *Plugin) SanitizeExportAccount(acc spi.PortableAccount, mode string) spi.PortableAccount {

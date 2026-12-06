@@ -99,7 +99,7 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
       setImportPreview(null);
       setImportPass("");
       await onRestored?.();
-      showMoteToast(`恢复成功：已合并 ${res.restoredAccounts} 个 AI 账号与 ${res.restoredMcps} 个 MCP 配置`);
+      showMoteToast(`恢复成功：已合并 ${res.restoredAccounts} 个 AI 账号`);
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "恢复备份失败");
     } finally {
@@ -114,7 +114,7 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
         <div className="grid gap-2.5 text-xs sm:grid-cols-3">
           {[
             { label: "数据根目录", path: dataDir },
-            { label: "受管引擎目录", path: enginesDir },
+            { label: "扩展引擎目录", path: enginesDir },
             { label: "安全快照与备份", path: backupsDir },
           ].map((row) => (
             <div
@@ -285,7 +285,7 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
                 </span>
               </div>
               <div style={{ color: "var(--mote-text-secondary)" }}>
-                导出时间：{importPreview.exportedAt || "--"} · 包含设置：{importPreview.hasSettings ? "是" : "否"} · AI 账号：{importPreview.accountCount} 个 · MCP：{importPreview.mcpCount} 个
+                导出时间：{importPreview.exportedAt || "--"} · 包含设置：{importPreview.hasSettings ? "是" : "否"} · AI 账号：{importPreview.accountCount} 个
               </div>
             </div>
             <MoteButton variant="primary" size="sm" disabled={importBusy} onClick={() => void handleConfirmImport()}>

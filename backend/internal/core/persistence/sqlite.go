@@ -130,7 +130,7 @@ func (s *Store) loadTraceSnapshot() error {
 	return rows.Err()
 }
 
-// RegisterTraceNamespace 允许各业务工坊自注册专属 OperationTrace 命名空间、默认值、
+// RegisterTraceNamespace 允许各业务模块自注册专属 OperationTrace 命名空间、默认值、
 // 非便携键标记以及历史旧键迁移器，彻底解除 core/persistence 对业务模块的硬编码耦合。
 func (s *Store) RegisterTraceNamespace(ns contract.TraceNamespace) error {
 	prefix := strings.TrimSpace(ns.Prefix)
@@ -179,7 +179,7 @@ func (s *Store) IsNonPortableTraceKey(key string) bool {
 	return ok
 }
 
-// AllowedTraceDefaults 返回已注册的全部平台与工坊 OperationTrace 键默认值拷贝。
+// AllowedTraceDefaults 返回已注册的全部平台与模块 OperationTrace 键默认值拷贝。
 func (s *Store) AllowedTraceDefaults() map[string]string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

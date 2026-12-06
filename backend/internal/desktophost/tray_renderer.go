@@ -12,7 +12,7 @@ import (
 
 const trayCoalesceWindow = 150 * time.Millisecond
 
-// TrayController 负责 150ms 合并防抖刷新系统托盘菜单与悬停摘要（纯契约渲染，零业务工坊耦合）。
+// TrayController 负责 150ms 合并防抖刷新系统托盘菜单与悬停摘要（纯契约渲染，零业务模块耦合）。
 type TrayController struct {
 	mu      sync.Mutex
 	tray    *mygo.Tray
@@ -74,7 +74,7 @@ func (c *TrayController) Close() {
 	c.mu.Unlock()
 }
 
-// BuildTrayTooltip 将业务工坊贡献的悬停摘要片段拼接为系统托盘提示文案。
+// BuildTrayTooltip 将业务模块贡献的悬停摘要片段拼接为系统托盘提示文案。
 func BuildTrayTooltip(contrib *contract.TrayContribution) string {
 	if contrib == nil || len(contrib.TooltipFragments) == 0 {
 		return "Mote - 本地全能硬核工具箱"
@@ -91,7 +91,7 @@ func BuildTrayTooltip(contrib *contract.TrayContribution) string {
 	return "Mote · " + strings.Join(parts, " | ")
 }
 
-// BuildTrayMenuItems 将通用宿主入口与业务工坊贡献的菜单节点合成为 MyGo 原生托盘菜单。
+// BuildTrayMenuItems 将通用宿主入口与业务模块贡献的菜单节点合成为 MyGo 原生托盘菜单。
 func BuildTrayMenuItems(contrib *contract.TrayContribution, cb TrayCallbacks) []*mygo.MenuItem {
 	items := []*mygo.MenuItem{
 		{

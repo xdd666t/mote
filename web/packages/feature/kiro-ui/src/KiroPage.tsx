@@ -1,4 +1,8 @@
 import React from "react";
-import { StandardPlatformWorkbench } from "@mote/ai-workbench";
+import { AIStoreBoundary, StandardPlatformWorkbench } from "@mote/ai-workbench";
 
-export const KiroPage: React.FC = () => <StandardPlatformWorkbench platform="kiro" />;
+export const KiroPage: React.FC = () => (
+  <AIStoreBoundary>
+    <StandardPlatformWorkbench platform="kiro" />
+  </AIStoreBoundary>
+);

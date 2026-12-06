@@ -9,6 +9,18 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
 - 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
 
+## v0.1.57 (2026-12-07)
+- 1:1 还原 2f31a4b 精调 AI 全套界面样式与布局并恢复 cockpit-tools 数据导入：保留 v0.1.51 微内核 SPI 与 1:1 自治包零平台泄露架构，完整恢复单行 PlatformToolbar（账号/多开/守护三标签、筛选预设浮层、视图切换）、7 平台卡片/紧凑/列表与详情/守护/联动视图、AI 总览双栏卡片与任务栏浮窗（含固定同步）、独立用量窗口与 Kiro Credits 账本、全套弹窗（含 BackupExportDialog 双标签与 Mote v2 加密脱敏），后端新增 cockpit-tools ZIP/JSON 多平台无损导入与分组同步（cockpit.go、7 平台 SPI 声明及 cockpit_import_test.go），改动覆盖 backend/internal/ai/**、backend/internal/feature/{antigravity,codex,workbuddy,trae,qoder,kiro,cursor}/**、web/packages/ai/{sdk,usage,workbench}/** 及 web/packages/feature/{ai-overview-ui,antigravity-ui,codex-ui,workbuddy-ui,trae-ui,qoder-ui,kiro-ui,cursor-ui}/**。
+
+## v0.1.56 (2026-12-07)
+- 修复 Antigravity 账号经 agy CLI 查额后套餐等级全部显示 FREE 的问题：因微内核重构后 DailyURL 误指向 sandbox 且 agy CLI usage --json 不返回套餐字段、CLI 成功路径又未补调 loadCodeAssist，导致新入库或重导账号缺失 subscriptionTier 并连带误判预算与智能刷新阈值；现将 DailyURL 恢复为 daily-cloudcode-pa.googleapis.com，在非严格模式下缺套餐或手动强刷时复用新鲜令牌轻量调用 loadCodeAssist 补齐 SubscriptionTier/TierID/ProjectID（失败不阻断 CLI 查额），同步补全导入层顶层 tier_id 识别归一化与投影 5X/20X ULTRA 展示（改动：backend/internal/feature/antigravity/{plugin.go,quota.go,types.go,antigravity_test.go}）
+
+## v0.1.55 (2026-12-06)
+- 全局清理「工坊」命名并移除 README 未收录的遗留功能与死代码：将百宝箱、侧边栏、命令面板、全局投递及后端/文档中的通用「工坊」统一替换为「功能」或「模块」，将「无界工坊」统一更名为「无界扩展」，同步清理已退场的文件暂存箱残留文案与 OutputActionBar、未使用的文本智能嗅探（smartSniff）、MCP 导入导出空字段、useAvailabilityQuery 及 host.moveToTrash 死 RPC，并更新设置页过时描述（改动：web/packages/{app/shell,app/desktop-ipc,core/*,domain,desktop-app,feature/{boundless-ui,settings-ui,updater-ui}}/**、backend/internal/{app,cli,core,desktophost,feature/{boundless,settings,systools}}/**、README.md、AGENTS.md、docs/architecture/multi-ai-parallel-workflow.md、.agents/skills/mote-change-delivery/SKILL.md）
+
+## v0.1.53 (2026-12-06)
+- 恢复迁移后独立用量统计窗口的顶栏拖拽与默认窗宽撑满并移除标题栏数据源徽标：在迁移后的 @mote/ai-usage/PlatformUsageView.tsx 中移除 sourceLabel 徽标以消除标题截断，补回顶栏左右空白区 startWindowDrag 原生拖拽与双击最大化，并将正文容器恢复为 max-w-[1280px] 齐平默认弹窗宽度（改动：web/packages/ai/usage/src/PlatformUsageView.tsx、web/packages/ai/usage/src/__tests__/ai-usage.test.tsx）
+
 ## v0.1.52 (2026-12-06)
 - 优化 AI 托盘/任务栏快照热路径并并行化多平台客户端对账，修复 Windows CI 竞态单测超时：原 trace.writeBatch 刷新托盘时同步串行探测全部 7 平台客户端导致慢速 runner 超过 3s 超时，现新增零进程探测的 BuildOverviewFast 供托盘/任务栏热路径消费、并行化 BuildOverview 客户端对账，并加固 background 关停与单测超时（改动：backend/internal/ai/runtime/{snapshots.go,runtime.go}、backend/internal/ai/tray/service.go、backend/internal/app/background/tray_filter_sync_test.go）
 
@@ -26,15 +38,3 @@
 
 ## v0.1.37 (2026-12-06)
 - 优化任务栏性能与网络浮窗反馈提示：在 PopoverChrome 新增不占位的悬浮胶囊轻提示 PopoverFloatingNotice，替换 TaskbarPerfPopover 与 TaskbarNetPopover 的内联横幅，消除内存瘦身等操作引起的布局抖动
-
-## v0.1.36 (2026-12-06)
-- 精修独立用量统计窗口视觉与交互体验：全页去除生硬等宽字体改用无衬线 tabular-nums 排版与紧凑计数，统一低饱和单主色与 155° 微渐变 KPI 卡片，修复热力图 53/7 方形比例、迷你折线 non-scaling-stroke 线宽与纤细双环图，新增零延迟自定义悬浮 Tooltip、居中无割裂胶囊顶栏并修复时间筛选框文案截断（改动：UsageSurfaceTokens.tsx、UsageCharts.tsx、UsageOverviewTab.tsx、PlatformUsageView.tsx、UsageEventsTab.tsx、UsageQuotaPricingTab.tsx、KiroCreditsLedgerTab.tsx、aihub-usage.test.tsx）
-
-## v0.1.35 (2026-12-06)
-- 移除顶栏文件暂存箱与后台任务队列功能（删除 FileTrayDrawer、JobQueueDrawer、backend/internal/core/jobs 及相关 RPC/事件契约与测试，同步清理 navigation/shell/domain/boundless-ui/systools-ui 引用）
-
-## v0.1.33 (2026-12-06)
-- 界面调整：将「系统工具 → 任务栏监控」预览背景切换栏的「冷浅栏」调整至最左侧并设为浅色任务栏默认选中项（顺序：冷浅栏 / 暖米栏 / 深色栏）。改动文件：web/packages/feature/systools-ui/src/studios/TaskbarPreviewStage.tsx、web/packages/feature/systools-ui/src/studios/TaskbarMonitorStudio.tsx、web/packages/feature/systools-ui/src/__tests__/SysToolsStudio.test.tsx。
-
-## v0.1.32 (2026-12-06)
-- 交互统一：将「系统工具 → 任务栏监控」预览胶囊（TaskbarPreviewStage）的鼠标悬停效果与底部真实 Win11 任务栏原生叠加层对齐，移除外框整体高亮，改为网速、CPU/内存与各 AI 额度槽三类交互分区各自独立呈现一致的 Fluent 半透明渐变高亮底板（slotHover）。改动文件：web/packages/feature/systools-ui/src/studios/TaskbarPreviewStage.tsx、web/packages/feature/systools-ui/src/__tests__/SysToolsStudio.test.tsx。

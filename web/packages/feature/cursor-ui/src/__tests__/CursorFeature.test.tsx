@@ -6,6 +6,8 @@ describe("@mote/feature-cursor-ui", () => {
     expect(cursorFeatureManifest.id).toBe("cursor");
     expect(cursorAIPlugin.id).toBe("cursor");
     expect(typeof cursorAIPlugin.renderAccountCard).toBe("function");
-    expect(typeof cursorAIPlugin.renderImportTab).toBe("function");
+    expect(typeof cursorAIPlugin.renderDetailBody).toBe("function");
+    expect(typeof cursorAIPlugin.renderOverviewActiveBody).toBe("function");
+    expect(typeof cursorAIPlugin.renderTaskbarFloatingBody).toBe("function");
   });
 });

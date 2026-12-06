@@ -37,7 +37,7 @@ describe("UpdatePromptModalContent", () => {
           readyToInstall: true,
           releaseNotes: [
             "### 核心修复",
-            "- 修复 **图片工坊** `X-Mote-Token` 鉴权头缺失问题",
+            "- 修复 **图片处理** `X-Mote-Token` 鉴权头缺失问题",
             "- 查看 [发布说明](https://github.com/xdd666t/mote/releases) 与 [恶意链接](javascript:alert(1))",
             "",
             "<script>window.__xss = true</script>",
@@ -50,7 +50,7 @@ describe("UpdatePromptModalContent", () => {
 
     const notes = screen.getByTestId("updater-release-notes");
     expect(notes.querySelector("h3")?.textContent).toBe("核心修复");
-    expect(notes.querySelector("strong")?.textContent).toBe("图片工坊");
+    expect(notes.querySelector("strong")?.textContent).toBe("图片处理");
     expect(notes.querySelector("code")?.textContent).toBe("X-Mote-Token");
     const items = notes.querySelectorAll("ul > li");
     expect(items.length).toBe(2);

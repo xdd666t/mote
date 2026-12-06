@@ -1,144 +1,222 @@
-import React, { useState } from "react";
-import { Upload } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import React from "react";
+import { AlertTriangle, Clock } from "lucide-react";
+import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
 import {
-  MoteBadge,
-  MoteButton,
-  MoteInput,
-  MoteProgressBar,
-  MoteSelect,
-  MoteSwitch,
-  showMoteToast,
-} from "@mote/core-design-system";
-import type {
-  PlatformCardRenderContext,
-  PlatformImportRenderContext,
-  PlatformSettingsRenderContext,
+  formatCredits,
+  formatRemainingDuration,
+  maskIdentity,
+  planBadgeTone,
+  quotaTone,
+  type PlatformCardRenderContext,
 } from "@mote/ai-sdk";
-import { AccountCardFrame } from "@mote/ai-workbench";
-import type { TraePayload, TraeQuota, TraeSettings, TraeVariant } from "./types";
-
-const VARIANT_LABELS: Record<TraeVariant, string> = {
-  trae_cn: "国内版 (CN)",
-  trae: "国际版",
-  trae_solo_cn: "SOLO 国内",
-  trae_solo: "SOLO 国际",
-};
+import { PlatformUsageStrip } from "@mote/ai-usage";
+import { AccountCardFooter, AccountCardHeader, SortableCardShell } from "@mote/ai-workbench";
+import { formatTraeVariantLabel, formatUSD, isTraeCNVariant } from "./traeHelpers";
+import type { TraePayload, TraeQuota } from "./types";
 
 export const TraeAccountCard: React.FC<{
   readonly ctx: PlatformCardRenderContext<TraePayload, TraeQuota>;
 }> = ({ ctx }) => {
   const { account } = ctx;
+  const p = account.payload ?? { variant: "trae_cn" };
   const q = account.quota;
-  const variant = account.payload?.variant ?? "trae_cn";
-  const isCN = variant === "trae_cn" || variant === "trae_solo_cn";
+  const chk = p.checkin;
+  const nowMs = ctx.nowMs ?? Date.now();
+  const variant = p.variant || account.partitionKey || "trae_cn";
+  const isCN = isTraeCNVariant(variant);
+  const variantLabel = formatTraeVariantLabel(variant);
+  const rawTitle = p.nickname || account.identity || p.userId || account.id;
+  const copyId = account.identity || p.userId || p.nickname || account.id;
+  const displayTitle = maskIdentity(rawTitle, ctx.privacyMode);
+  const planLabel = (q?.planLabel || p.planType || "FREE").toUpperCase();
+  const subtitle = [`Trae ${variantLabel}`, p.region, account.notes].filter(Boolean).join(" · ");
+  const resetAt = q?.resetAt || q?.nextBillingAt || p.planResetAt;
+
+  const pct = q?.creditsUnlimited ? 100 : q?.hasUsage ? q.remainingPercent : 0;
+  const tone = q?.creditsUnlimited ? "success" : q?.usageExhausted ? "danger" : quotaTone(pct);
+
+  const primaryMetric = (() => {
+    if (!q) return { label: "配额状态", value: "待刷新", detail: "" };
+    if (q.creditsUnlimited) return { label: "积分额度", value: "无限制", detail: "CN 无限权益" };
+    if (q.usageModel === "credits") {
+      return {
+        label: "可用积分",
+        value: `${formatCredits(q.creditsRemaining)} / ${formatCredits(q.creditsLimit)}`,
+        detail: `已用 ${formatCredits(q.creditsUsed)}`,
+      };
+    }
+    if (q.usageModel === "fast_request") {
+      return {
+        label: "Fast 请求余量",
+        value: `${formatCredits(q.fastRequestAvailable ?? Math.max(0, (q.fastRequestLimit ?? 0) - (q.fastRequestUsed ?? 0)))} / ${formatCredits(q.fastRequestLimit)}`,
+        detail: `已用 ${formatCredits(q.fastRequestUsed)}`,
+      };
+    }
+    if (q.usageModel === "usd") {
+      return {
+        label: "USD 配额用量",
+        value: `${formatUSD(q.spentUsd)} / ${formatUSD(q.totalUsd)}`,
+        detail: q.payAsYouGoOpen ? `按量已开 · ${formatUSD(q.payAsYouGoUsd)}` : "",
+      };
+    }
+    return { label: "剩余配额", value: q.hasUsage ? `${pct}%` : "待刷新", detail: "" };
+  })();
+
+  const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
+  const isSwitching = Boolean(ctx.busySwitch);
+  const isCheckingIn = Boolean(ctx.busyCheckin);
+  const restartOnSwitch = ctx.restartOnSwitch !== false;
 
   return (
-    <AccountCardFrame
-      ctx={isCN ? ctx : { ...ctx, onCheckin: undefined }}
-      body={
-        <div className="flex flex-col gap-1.5 text-xs">
-          <div className="flex items-center justify-between">
-            <MoteBadge tone="neutral">{VARIANT_LABELS[variant] ?? variant}</MoteBadge>
-            {q?.hasUsage ? (
-              <span className="font-mono font-semibold">
-                {q.creditsUnlimited
-                  ? "无限"
-                  : q.usageModel === "usd" && q.totalUsd
-                    ? `$${(q.totalUsd - (q.spentUsd ?? 0)).toFixed(2)} 剩`
-                    : `${q.remainingPercent}%`}
+    <SortableCardShell
+      id={account.id}
+      sortable={Boolean(ctx.sortable)}
+      isActive={ctx.isActive}
+      selected={ctx.isSelected}
+      testId={`trae-card-${account.id}`}
+    >
+      <AccountCardHeader
+        platform="trae"
+        title={displayTitle}
+        subtitle={subtitle}
+        copyLabel="复制账号标识"
+        selected={ctx.isSelected}
+        groupName={ctx.groupName}
+        tags={account.tags}
+        onToggleSelect={ctx.onToggleSelect}
+        onCopyIdentity={() => ctx.onCopyIdentity?.(copyId)}
+        badges={
+          <>
+            <MoteBadge tone={isCN ? "warning" : "neutral"}>{variantLabel}</MoteBadge>
+            <MoteBadge tone={planBadgeTone(planLabel)}>{planLabel}</MoteBadge>
+            {ctx.isActive && (
+              <MoteBadge tone="success" dot>
+                当前
+              </MoteBadge>
+            )}
+          </>
+        }
+      />
+
+      <div
+        className="flex flex-col gap-2 rounded-[10px] px-3 py-2.5"
+        style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+      >
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span style={{ color: "var(--mote-text-tertiary)" }}>{primaryMetric.label}</span>
+          <div className="flex items-center gap-1.5 font-mono tabular-nums">
+            <span className="font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+              {primaryMetric.value}
+            </span>
+            {q?.hasUsage && !q.creditsUnlimited && (
+              <span
+                className="font-bold"
+                style={{
+                  color:
+                    tone === "danger"
+                      ? "var(--mote-danger)"
+                      : tone === "warning"
+                        ? "var(--mote-warning)"
+                        : "var(--mote-success)",
+                }}
+              >
+                {pct}%
               </span>
-            ) : (
-              <span style={{ color: "var(--mote-text-tertiary)" }}>待刷新</span>
             )}
           </div>
-          {q?.hasUsage && !q.creditsUnlimited && (
-            <MoteProgressBar
-              percent={q.remainingPercent}
-              tone={q.remainingPercent < 20 ? "danger" : q.remainingPercent < 45 ? "warning" : "success"}
-            />
-          )}
-          {isCN && account.payload?.checkin && (
-            <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              {account.payload.checkin.checkedInToday ? "CN 今日已签到" : "CN 今日待签到"}
-            </div>
-          )}
         </div>
-      }
-    />
-  );
-};
-
-export const TraeTokenImportTab: React.FC<{ readonly ctx: PlatformImportRenderContext }> = ({ ctx }) => {
-  const env = useAppEnvironment();
-  const [variant, setVariant] = useState<TraeVariant>("trae_cn");
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const handleImport = async () => {
-    if (!text.trim()) return;
-    setBusy(true);
-    try {
-      const res = await env.backend.call("trae.importTokens", { text: text.trim(), variant });
-      showMoteToast(`Trae 凭据导入完成：新增 ${res.added}，更新 ${res.updated}`);
-      ctx.onDone();
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "导入失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="flex flex-col gap-3 text-xs" data-testid="trae-token-import-tab">
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">目标变体</span>
-        <div className="w-40">
-          <MoteSelect
-            value={variant}
-            options={Object.entries(VARIANT_LABELS).map(([value, label]) => ({ value, label }))}
-            onValueChange={(v) => setVariant(v as TraeVariant)}
-          />
+        {(q?.hasUsage || q?.creditsUnlimited) && (
+          <MoteProgressBar percent={pct} tone={tone} height={5} />
+        )}
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono"
+          style={{ color: "var(--mote-text-tertiary)" }}
+        >
+          <span>
+            {primaryMetric.detail ||
+              (q?.isCanceled ? "订阅已取消" : q?.usageExhausted ? "额度已耗尽" : "正常")}
+          </span>
+          {resetAt && resetAt > nowMs ? (
+            <span className="inline-flex items-center gap-0.5 tabular-nums">
+              <Clock size={9} />
+              {formatRemainingDuration(resetAt, nowMs)}后重置
+            </span>
+          ) : null}
         </div>
       </div>
-      <textarea
-        rows={5}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder="粘贴 Trae storage.json 凭据、token / refresh_token 或 JSON 数组..."
-        className="w-full rounded-[12px] p-3 font-mono text-xs outline-none"
-        style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
-      />
-      <div className="flex justify-end">
-        <MoteButton size="sm" variant="primary" disabled={busy || !text.trim()} icon={<Upload size={12} />} onClick={() => void handleImport()}>
-          {busy ? "导入中..." : "导入 Trae 凭据"}
-        </MoteButton>
-      </div>
-    </div>
-  );
-};
 
-export const TraeSettingsSection: React.FC<{
-  readonly ctx: PlatformSettingsRenderContext<TraeSettings>;
-}> = ({ ctx }) => {
-  const checkin = ctx.settings.autoCheckin ?? { enabled: false, startTime: "08:30", endTime: "10:30" };
-  return (
-    <div className="flex flex-col gap-2 text-xs">
-      <label className="flex items-center justify-between">
-        <span>Trae CN 每日自动错峰签到</span>
-        <MoteSwitch
-          checked={checkin.enabled}
-          onChange={(v) => ctx.onChange({ ...ctx.settings, autoCheckin: { ...checkin, enabled: v } })}
-          ariaLabel="Trae CN 每日自动错峰签到"
-        />
-      </label>
-      {checkin.enabled && (
-        <div className="flex items-center gap-2">
-          <MoteInput value={checkin.startTime} onChange={(e) => ctx.onChange({ ...ctx.settings, autoCheckin: { ...checkin, startTime: e.target.value } })} />
-          <span>-</span>
-          <MoteInput value={checkin.endTime} onChange={(e) => ctx.onChange({ ...ctx.settings, autoCheckin: { ...checkin, endTime: e.target.value } })} />
+      {(account.requiresReauth || account.quotaError || p.statusReason) && (
+        <div
+          className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
+          style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
+        >
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            <AlertTriangle size={12} className="shrink-0" />
+            <span className="truncate">
+              {account.quotaError || account.reauthReason || p.statusReason}
+            </span>
+          </span>
+          {account.requiresReauth && ctx.onReauth && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={ctx.onReauth}
+              className="shrink-0 font-semibold underline cursor-pointer"
+            >
+              重新登录
+            </button>
+          )}
         </div>
       )}
-    </div>
+
+      <PlatformUsageStrip
+        platform="trae"
+        accountId={account.id}
+        tier={planLabel}
+        summary={ctx.usageSummary}
+        currency={ctx.usageCurrency ?? "USD"}
+        fxRate={ctx.usageFxRate ?? 1}
+        onOpenUsage={
+          ctx.onOpenUsage
+            ? () => ctx.onOpenUsage?.(ctx.usageSummary?.accountKey || copyId)
+            : undefined
+        }
+      />
+
+      <AccountCardFooter
+        isActive={ctx.isActive}
+        isSwitching={isSwitching}
+        isRefreshing={isRefreshing}
+        switchTitle={
+          ctx.isActive
+            ? restartOnSwitch
+              ? "当前已是此账号，点击可再次切号并重启 Trae"
+              : "当前已是此账号，点击可重新写入凭据"
+            : restartOnSwitch
+              ? "切到此账号并重启 Trae"
+              : "切到此账号"
+        }
+        switchDisabled={isSwitching}
+        onSwitch={ctx.onSwitch}
+        onOpenLaunchOptions={() => ctx.onOpenLaunch(rawTitle)}
+        exportTestId={`trae-export-${account.id}`}
+        onExport={ctx.onExport ? () => ctx.onExport?.(rawTitle) : undefined}
+        onRefresh={ctx.onRefresh}
+        moreButtonTestId={`trae-more-${account.id}`}
+        checkin={
+          isCN && ctx.onCheckin
+            ? {
+                checkedInToday: Boolean(chk?.checkedInToday),
+                busy: isCheckingIn,
+                testId: `trae-checkin-${account.id}`,
+                onClick: ctx.onCheckin,
+              }
+            : undefined
+        }
+        onOpenDetail={() => ctx.onOpenDetail("all")}
+        onEdit={ctx.onOpenMeta}
+        onDelete={() => ctx.onDelete(rawTitle)}
+      />
+    </SortableCardShell>
   );
 };

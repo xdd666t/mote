@@ -78,7 +78,7 @@ func New() *Plugin {
 	return &Plugin{
 		TokenURL: "https://oauth2.googleapis.com/token",
 		UserURL:  "https://www.googleapis.com/oauth2/v2/userinfo",
-		DailyURL: "https://daily-cloudcode-pa.sandbox.googleapis.com",
+		DailyURL: "https://daily-cloudcode-pa.googleapis.com",
 		ProdURL:  "https://cloudcode-pa.googleapis.com",
 		qCache:   make(map[string]cachedQuota),
 	}
@@ -273,44 +273,219 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	return st, matchedID
 }
 
-// ClaimImportItem 认领 Antigravity 外部导出（cockpit-tools / Google refresh_token 1//...）。
+func (p *Plugin) ImportAliases() []string {
+	return []string{PlatformID, "antigravity_ide"}
+}
+
+func (p *Plugin) CockpitGroupConfigKeys() []string {
+	return []string{"account_groups"}
+}
+
+func (p *Plugin) DedupeImportKey(cmd spi.UpsertAccountCmd) string {
+	return strings.ToLower(spi.NonEmptyOr(cmd.Identity, cmd.ID))
+}
+
+// ClaimImportItem 认领 Antigravity 外部导出（cockpit-tools ZIP/JSON / Google refresh_token 1//...）。
 func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAccountCmd, bool, error) {
 	hintLow := strings.ToLower(strings.TrimSpace(hint))
 	rt := hostenv.FirstString(raw, "refresh_token", "refreshToken")
-	if rt == "" {
-		if tok, ok := raw["token"].(map[string]any); ok {
-			rt = hostenv.FirstString(tok, "refresh_token", "refreshToken")
+	access := hostenv.FirstString(raw, "access_token", "accessToken")
+	idTok := hostenv.FirstString(raw, "id_token", "idToken")
+	projectID := validProjectID(hostenv.FirstString(raw, "project_id", "projectId"))
+	isGCPTos, _ := hostenv.ParseJSONBool(raw, "is_gcp_tos", "isGcpTos")
+	var expirySec int64
+	if tok, ok := raw["token"].(map[string]any); ok {
+		rt = spi.NonEmptyOr(rt, hostenv.FirstString(tok, "refresh_token", "refreshToken"))
+		access = spi.NonEmptyOr(access, hostenv.FirstString(tok, "access_token", "accessToken"))
+		idTok = spi.NonEmptyOr(idTok, hostenv.FirstString(tok, "id_token", "idToken"))
+		projectID = spi.NonEmptyOr(projectID, validProjectID(hostenv.FirstString(tok, "project_id", "projectId")))
+		if gcp, ok := hostenv.ParseJSONBool(tok, "is_gcp_tos", "isGcpTos"); ok && gcp {
+			isGCPTos = true
+		}
+		if v, ok := hostenv.JSONInt64Field(tok, "expiry_timestamp", "expiryTimestamp"); ok && v > 0 {
+			expirySec = v
 		}
 	}
 	if rt == "" {
-		return spi.UpsertAccountCmd{}, false, nil
+		if rawTok := hostenv.FirstString(raw, "raw_token"); rawTok != "" {
+			if strings.HasPrefix(rawTok, "1//") || hintLow == PlatformID || strings.Contains(hintLow, "antigravity") {
+				rt = rawTok
+			}
+		}
 	}
-	isGoogleRT := strings.HasPrefix(rt, "1//")
-	if !isGoogleRT && hintLow != PlatformID && !strings.Contains(hintLow, "antigravity") {
-		return spi.UpsertAccountCmd{}, false, nil
-	}
+	pendingOAuth, _ := hostenv.ParseJSONBool(raw, "pending_oauth", "pendingOAuth")
 	email := strings.ToLower(hostenv.FirstString(raw, "email"))
-	if email == "" {
-		email = spi.StableID("ag", rt) + "@pending.local"
+	if rt == "" && access == "" && (!pendingOAuth || email == "") {
+		return spi.UpsertAccountCmd{}, false, nil
 	}
-	access := hostenv.FirstString(raw, "access_token", "accessToken")
-	idTok := hostenv.FirstString(raw, "id_token", "idToken")
-	if tok, ok := raw["token"].(map[string]any); ok {
-		access = spi.NonEmptyOr(access, hostenv.FirstString(tok, "access_token", "accessToken"))
-		idTok = spi.NonEmptyOr(idTok, hostenv.FirstString(tok, "id_token", "idToken"))
+	isAGHint := hintLow == PlatformID || strings.Contains(hintLow, "antigravity")
+	isGoogleRT := strings.HasPrefix(rt, "1//")
+	if !isGoogleRT && !isAGHint && !pendingOAuth {
+		return spi.UpsertAccountCmd{}, false, nil
+	}
+	if email == "" {
+		email = spi.StableID("ag", spi.NonEmptyOr(rt, access)) + "@pending.local"
+	}
+	if expirySec == 0 {
+		if v, ok := hostenv.JSONInt64Field(raw, "tokenExpirySec", "token_expiry_sec"); ok && v > 0 {
+			expirySec = v
+		}
+	}
+	disabled, _ := hostenv.ParseJSONBool(raw, "disabled")
+	status := "active"
+	if disabled {
+		status = "disabled"
 	}
 	pl := Payload{
-		ProjectID: validProjectID(hostenv.FirstString(raw, "project_id", "projectId")),
+		ProjectID:      projectID,
+		IsGCPTos:       isGCPTos,
+		TokenExpirySec: expirySec,
+		PendingOAuth:   pendingOAuth && rt == "",
+		ValidationURL:  hostenv.FirstString(raw, "validation_url", "validationUrl"),
+		ErrorReason:    hostenv.FirstString(raw, "disabled_reason", "disabledReason"),
+	}
+	var quotaRaw json.RawMessage
+	if q := parseImportedAGQuota(raw["quota"], raw); q != nil {
+		quotaRaw = hostenv.MustMarshalJSON(q)
+	}
+	var refs []string
+	for _, r := range []string{email, hostenv.FirstString(raw, "id")} {
+		if r != "" {
+			refs = append(refs, strings.ToLower(r))
+		}
 	}
 	return spi.UpsertAccountCmd{
 		ID:                spi.StableID("ag", email),
 		Platform:          PlatformID,
 		Identity:          email,
 		DisplayName:       hostenv.FirstString(raw, "name", "displayName"),
-		Notes:             hostenv.FirstString(raw, "notes"),
+		Tags:              hostenv.ExtractStringSlice(raw, "tags"),
+		Notes:             hostenv.FirstString(raw, "notes", "note", "account_note", "remark"),
+		Status:            status,
 		CredentialsSealed: p.sealCredentials(Credentials{AccessToken: access, RefreshToken: rt, IDToken: idTok}),
 		Payload:           hostenv.MustMarshalJSON(pl),
+		Quota:             quotaRaw,
+		ImportRefKeys:     refs,
 	}, true, nil
+}
+
+func parseImportedAGQuota(raw any, parent map[string]any) *Quota {
+	var q Quota
+	m, hasQuotaMap := raw.(map[string]any)
+	if hasQuotaMap && len(m) > 0 {
+		if b, err := json.Marshal(m); err == nil {
+			_ = json.Unmarshal(b, &q)
+		}
+		if q.SubscriptionTier == "" {
+			q.SubscriptionTier = hostenv.FirstString(m, "subscription_tier", "subscriptionTier")
+		}
+		if q.TierID == "" {
+			q.TierID = hostenv.FirstString(m, "tier_id", "tierId")
+		}
+		if !q.IsForbidden {
+			if fb, ok := hostenv.ParseJSONBool(m, "is_forbidden", "isForbidden"); ok {
+				q.IsForbidden = fb
+			}
+		}
+	}
+	if parent != nil {
+		if q.SubscriptionTier == "" {
+			q.SubscriptionTier = hostenv.FirstString(parent, "subscription_tier", "subscriptionTier")
+		}
+		if q.TierID == "" {
+			q.TierID = hostenv.FirstString(parent, "tier_id", "tierId")
+		}
+	}
+	if norm := normalizeSubscriptionTier(spi.NonEmptyOr(q.SubscriptionTier, q.TierID)); norm != "" {
+		q.SubscriptionTier = norm
+	}
+	if hasQuotaMap && len(q.Models) == 0 {
+		if arr, ok := m["models"].([]any); ok {
+			for _, el := range arr {
+				mm, ok := el.(map[string]any)
+				if !ok {
+					continue
+				}
+				name := hostenv.FirstString(mm, "name", "model", "id")
+				if name == "" {
+					continue
+				}
+				pct, _ := hostenv.JSONInt64Field(mm, "percentage", "remainingPercentage")
+				resetRaw := hostenv.FirstString(mm, "reset_time", "resetTime", "resetRaw")
+				resetAt := hostenv.ParseTimestampMs(hostenv.FirstNonNil(mm["resetAt"], mm["reset_at"], resetRaw))
+				q.Models = append(q.Models, ModelQuota{
+					Name:        name,
+					DisplayName: spi.NonEmptyOr(hostenv.FirstString(mm, "display_name", "displayName"), name),
+					Percentage:  hostenv.ClampQuotaInt(int(pct)),
+					ResetAt:     resetAt,
+					ResetRaw:    resetRaw,
+				})
+			}
+		}
+	}
+	if len(q.Buckets) == 0 && len(q.Models) > 0 {
+		q.Buckets = buildAGBucketsFromModels(q.Models)
+	}
+	if q.SubscriptionTier == "" && len(q.Buckets) == 0 && len(q.Models) == 0 && !q.IsForbidden {
+		return nil
+	}
+	if q.UpdatedAt == 0 {
+		q.UpdatedAt = time.Now().UnixMilli()
+	}
+	return &q
+}
+
+func buildAGBucketsFromModels(models []ModelQuota) []QuotaBucket {
+	type agg struct {
+		minPct   int
+		resetAt  int64
+		resetRaw string
+		seen     bool
+	}
+	groups := map[string]*agg{
+		"gemini": {minPct: 101},
+		"claude": {minPct: 101},
+	}
+	for _, m := range models {
+		low := strings.ToLower(m.Name + " " + m.DisplayName)
+		key := ""
+		switch {
+		case strings.Contains(low, "claude") || strings.Contains(low, "gpt"):
+			key = "claude"
+		case strings.Contains(low, "gemini"):
+			key = "gemini"
+		}
+		if key == "" {
+			continue
+		}
+		g := groups[key]
+		if !g.seen || m.Percentage < g.minPct {
+			g.minPct = m.Percentage
+			g.resetAt = m.ResetAt
+			g.resetRaw = m.ResetRaw
+			g.seen = true
+		}
+	}
+	var out []QuotaBucket
+	for _, key := range []string{"gemini", "claude"} {
+		g := groups[key]
+		if !g.seen {
+			continue
+		}
+		frac := float64(g.minPct) / 100.0
+		out = append(out, QuotaBucket{
+			Key:               key + ":5h",
+			Group:             key,
+			Period:            "5h",
+			Label:             formatAGBucketLabel(key, "5h"),
+			Percentage:        g.minPct,
+			RemainingFraction: &frac,
+			ResetAt:           g.resetAt,
+			ResetRaw:          g.resetRaw,
+			Exhausted:         g.minPct == 0,
+		})
+	}
+	return out
 }
 
 func (p *Plugin) SanitizeExportAccount(acc spi.PortableAccount, mode string) spi.PortableAccount {

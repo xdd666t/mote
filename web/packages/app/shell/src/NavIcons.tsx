@@ -7,7 +7,7 @@ import {
 } from "@mote/core-navigation";
 
 /**
- * 「百宝箱」专属模块化扩展图标：3 枚圆角工坊基座 + 右上角旋转跃出模块。
+ * 「百宝箱」专属模块化扩展图标：3 枚圆角功能基座 + 右上角旋转跃出模块。
  */
 const ToolboxGlyph: React.FC<{ readonly size: number }> = ({ size }) => (
   <svg

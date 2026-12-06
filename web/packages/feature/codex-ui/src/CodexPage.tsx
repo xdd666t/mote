@@ -1,4 +1,8 @@
 import React from "react";
-import { StandardPlatformWorkbench } from "@mote/ai-workbench";
+import { AIStoreBoundary, StandardPlatformWorkbench } from "@mote/ai-workbench";
 
-export const CodexPage: React.FC = () => <StandardPlatformWorkbench platform="codex" />;
+export const CodexPage: React.FC = () => (
+  <AIStoreBoundary>
+    <StandardPlatformWorkbench platform="codex" />
+  </AIStoreBoundary>
+);

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { LiveQuotaWindowMeta } from "./usage";
 import type {
   DeviceFingerprintProfile,
@@ -25,6 +26,7 @@ export interface PlatformDescriptor {
   readonly microCode: string;
   readonly brandColorLight: string;
   readonly brandColorDark: string;
+  readonly brandSoftBg?: string;
   readonly glyphKind: string;
   readonly glyphLayers?: readonly GlyphLayerSpec[];
   readonly glyphScale?: number;
@@ -73,6 +75,9 @@ export interface AccountProjection {
   readonly resetHint?: string;
   readonly quotaChips?: readonly QuotaChip[];
   readonly statusWarning?: string;
+  readonly groupId?: string;
+  readonly tags?: readonly string[];
+  readonly notes?: string;
   readonly searchHaystack: string;
   readonly canRefresh: boolean;
   readonly canSwitch: boolean;
@@ -214,6 +219,7 @@ export interface OverviewPlatformCard {
   readonly descriptor: PlatformDescriptor;
   readonly revision: number;
   readonly activeAccountId?: string;
+  readonly activeEnvelope?: PublicAccountEnvelope;
   readonly summary: PlatformSummary;
   readonly client: ClientStatus;
   readonly accounts: readonly AccountProjection[];
@@ -304,12 +310,15 @@ export interface RecycledAccountView {
 }
 
 export interface ProgressTrack {
-  readonly platform: string;
-  readonly done: number;
+  readonly key?: string;
+  readonly platform?: string;
+  readonly done?: number;
+  readonly completed?: number;
   readonly total: number;
   readonly succeeded: number;
   readonly failed: number;
   readonly currentKey?: string;
+  readonly currentLabel?: string;
   readonly label?: string;
   readonly status: string;
 }
@@ -318,13 +327,74 @@ export interface ProgressEvent {
   readonly taskId: string;
   readonly kind: string;
   readonly platform?: string;
-  readonly done: number;
+  readonly done?: number;
+  readonly completed?: number;
   readonly total: number;
   readonly succeeded: number;
   readonly failed: number;
   readonly currentKey?: string;
+  readonly currentLabel?: string;
   readonly label?: string;
   readonly message?: string;
+  readonly activeTrack?: string;
   readonly status: "running" | "completed" | "failed";
   readonly tracks?: readonly ProgressTrack[];
+}
+
+export interface CompactQuotaChip {
+  readonly label: string;
+  readonly pct: number;
+  readonly hint?: string;
+  readonly tooltip?: string;
+}
+
+export interface CompactAccountItem {
+  readonly platform: string;
+  readonly id: string;
+  readonly title: string;
+  readonly rawIdentity: string;
+  readonly planLabel: string;
+  readonly isActive: boolean;
+  readonly chips: readonly CompactQuotaChip[];
+  readonly creditsText?: string;
+  readonly warning?: string;
+  readonly alertAction?: ReactNode;
+  readonly canRefresh: boolean;
+  readonly canCheckin?: boolean;
+  readonly checkedInToday?: boolean;
+  readonly extraAction?: {
+    readonly kind: "install_cli" | "refresh" | "reauth";
+    readonly label: string;
+    readonly tooltip?: string;
+    readonly disabled?: boolean;
+    readonly spinning?: boolean;
+    readonly onClick: () => void;
+  };
+}
+
+export interface UnifiedTableRow {
+  readonly platform: string;
+  readonly id: string;
+  readonly title: string;
+  readonly rawIdentity: string;
+  readonly planLabel: string;
+  readonly isActive: boolean;
+  readonly groupName?: string;
+  readonly tags?: readonly string[];
+  readonly notes?: string;
+  readonly quotaSummary?: string;
+  readonly quotaTooltip?: string;
+  readonly quotaPercent?: number;
+  readonly primaryMetric?: string;
+  readonly secondaryMetric?: string;
+  readonly resetHint?: string;
+  readonly statusWarn?: string;
+  readonly statusWarning?: string;
+  readonly alertAction?: ReactNode;
+  readonly chips?: readonly CompactQuotaChip[];
+  readonly canRefresh: boolean;
+  readonly canSwitch?: boolean;
+  readonly canCheckin?: boolean;
+  readonly checkedInToday?: boolean;
+  readonly extraAction?: CompactAccountItem["extraAction"];
 }

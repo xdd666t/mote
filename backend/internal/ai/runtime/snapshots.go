@@ -137,8 +137,39 @@ func (r *Runtime) buildOverviewInternal(ctx context.Context, reconcileClients bo
 			ov.DetectedClients++
 		}
 		projs := make([]spi.AccountProjection, len(it.accs))
+		var activeEnv *spi.PublicAccountEnvelope
 		for j, a := range it.accs {
-			projs[j] = plug.ProjectAccount(a, nowMs)
+			proj := plug.ProjectAccount(a, nowMs)
+			proj.GroupID = a.GroupID
+			proj.Tags = a.Tags
+			proj.Notes = a.Notes
+			projs[j] = proj
+			if it.activeID != "" && a.ID == it.activeID {
+				env := spi.PublicAccountEnvelope{
+					ID:              a.ID,
+					Platform:        a.Platform,
+					Identity:        a.Identity,
+					DisplayName:     a.DisplayName,
+					PartitionKey:    a.PartitionKey,
+					GroupID:         a.GroupID,
+					Tags:            a.Tags,
+					Notes:           a.Notes,
+					Priority:        a.Priority,
+					Status:          a.Status,
+					RequiresReauth:  a.RequiresReauth,
+					ReauthReason:    a.ReauthReason,
+					QuotaError:      a.QuotaError,
+					HasCredentials:  strings.TrimSpace(a.CredentialsSealed) != "",
+					Payload:         a.Payload,
+					Quota:           a.Quota,
+					Projection:      proj,
+					CreatedAt:       a.CreatedAt,
+					LastUsedAt:      a.LastUsedAt,
+					LastSwitchedAt:  a.LastSwitchedAt,
+					LastRefreshedAt: a.LastRefreshedAt,
+				}
+				activeEnv = &env
+			}
 		}
 		sum := plug.ProjectSummary(it.accs, it.activeID, nowMs)
 		ov.TotalAccounts += sum.Total
@@ -150,6 +181,7 @@ func (r *Runtime) buildOverviewInternal(ctx context.Context, reconcileClients bo
 			Descriptor:      it.desc,
 			Revision:        r.Repo.PlatformRevision(it.desc.ID),
 			ActiveAccountID: it.activeID,
+			ActiveEnvelope:  activeEnv,
 			Summary:         sum,
 			Client:          it.client,
 			Accounts:        projs,
@@ -176,6 +208,10 @@ func (r *Runtime) BuildPlatformSnapshot(ctx context.Context, platformID string) 
 
 	envelopes := make([]spi.PublicAccountEnvelope, len(accs))
 	for i, a := range accs {
+		proj := plug.ProjectAccount(a, nowMs)
+		proj.GroupID = a.GroupID
+		proj.Tags = a.Tags
+		proj.Notes = a.Notes
 		envelopes[i] = spi.PublicAccountEnvelope{
 			ID:              a.ID,
 			Platform:        a.Platform,
@@ -193,7 +229,7 @@ func (r *Runtime) BuildPlatformSnapshot(ctx context.Context, platformID string) 
 			HasCredentials:  strings.TrimSpace(a.CredentialsSealed) != "",
 			Payload:         a.Payload,
 			Quota:           a.Quota,
-			Projection:      plug.ProjectAccount(a, nowMs),
+			Projection:      proj,
 			CreatedAt:       a.CreatedAt,
 			LastUsedAt:      a.LastUsedAt,
 			LastSwitchedAt:  a.LastSwitchedAt,
@@ -408,4 +444,28 @@ func (r *Runtime) ImportLocal(ctx context.Context, platformID, target string) ([
 	r.InvalidateReconcileCache()
 	r.NotifyPlatformChanged(plat)
 	return out, nil
+}
+
+func (r *Runtime) ImportAllLocal(ctx context.Context) (spi.OverviewSnapshot, int) {
+	imported := 0
+	for _, plug := range r.AllPlugins() {
+		plat := plug.Descriptor().ID
+		cmds, err := plug.ImportLocal(ctx, "")
+		if err != nil || len(cmds) == 0 {
+			continue
+		}
+		for _, cmd := range cmds {
+			cmd.Platform = plat
+			if _, _, uErr := r.Repo.UpsertAccount(ctx, cmd); uErr == nil {
+				imported++
+			}
+		}
+	}
+	r.InvalidateReconcileCache()
+	ov := r.BuildOverview(ctx)
+	r.BroadcastOverviewWith(ov)
+	for _, plug := range r.AllPlugins() {
+		r.BroadcastPlatform(plug.Descriptor().ID)
+	}
+	return ov, imported
 }

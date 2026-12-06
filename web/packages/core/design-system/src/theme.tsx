@@ -135,7 +135,7 @@ export const MoteThemeProvider: React.FC<{
     root.style.setProperty("--mote-accent-ring", hexWithAlpha(accentColor, resolvedDark ? 0.44 : 0.28));
     root.style.setProperty("--mote-on-accent", onAccentHex);
     root.style.setProperty("--mote-font-size-base", `${fontSize}px`);
-    // 同步 RGB 通道语义变量，使文档与 Office 深度工坊 100% 跟随 Mote 单骨架与 360° 色轮
+    // 同步 RGB 通道语义变量，使外部无界扩展界面 100% 跟随 Mote 单骨架与 360° 色轮
     root.style.setProperty("--color-accent", rgbTriplet(accentColor));
     root.style.setProperty("--color-accent-hover", rgbTriplet(hoverHex));
     root.style.setProperty("--color-accent-contrast", rgbTriplet(onAccentHex));

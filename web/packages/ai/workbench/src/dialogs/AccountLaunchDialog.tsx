@@ -1,156 +1,346 @@
-import React, { useState } from "react";
-import { ArrowRightLeft, Play, Plus } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
-import { MoteBadge, MoteButton, MoteDialogFrame, MoteSwitch, showMoteToast } from "@mote/core-design-system";
+import React, { useEffect, useState } from "react";
 import {
-  useAIStore,
-  type PlatformSnapshot,
-  type PublicAccountEnvelope,
+  AlertTriangle,
+  Copy,
+  FolderOpen,
+  Laptop,
+  Loader2,
+  Play,
+  Terminal,
+  Wrench,
+} from "lucide-react";
+import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput } from "@mote/core-design-system";
+import {
+  PlatformBrandIcon,
+  getAIPlatformPlugin,
+  type ClientStatus,
+  type GlobalAISettings,
+  type SwitchOptions,
 } from "@mote/ai-sdk";
 
-export interface AccountLaunchDialogProps {
-  readonly open: boolean;
-  readonly snapshot?: PlatformSnapshot;
-  readonly account?: PublicAccountEnvelope;
-  readonly onCreateInstance: () => void;
-  readonly onClose: () => void;
+export interface LaunchDialogTarget {
+  readonly platform: string;
+  readonly accountId: string;
+  readonly accountLabel: string;
 }
 
+export interface AccountLaunchDialogProps {
+  readonly target: LaunchDialogTarget | null;
+  readonly client: ClientStatus | undefined;
+  readonly settings: GlobalAISettings;
+  readonly platformSettings?: Record<string, unknown>;
+  readonly busy: boolean;
+  readonly onClose: () => void;
+  readonly onExecuteSwitch: (opts: SwitchOptions) => Promise<boolean>;
+  readonly onPickClientExe: (label: string) => Promise<string | null>;
+  readonly onPickDirectory: (title: string) => Promise<string | null>;
+  readonly onSaveCustomPath: (pathKey: string, exePath: string) => Promise<void>;
+  readonly onCopyText: (text: string, label: string) => void;
+}
+
+type LaunchModeKey = "restart" | "write_only" | "ide" | "cli" | "specified";
+
 export const AccountLaunchDialog: React.FC<AccountLaunchDialogProps> = ({
-  open,
-  snapshot,
-  account,
-  onCreateInstance,
+  target,
+  client,
+  settings,
+  platformSettings,
+  busy,
   onClose,
+  onExecuteSwitch,
+  onPickClientExe,
+  onPickDirectory,
+  onSaveCustomPath,
+  onCopyText,
 }) => {
-  const env = useAppEnvironment();
-  const switchAccount = useAIStore((s) => s.switchAccount);
-  const loadPlatform = useAIStore((s) => s.loadPlatform);
-  const [restartClient, setRestartClient] = useState(snapshot?.globalSettings.restartOnSwitch ?? true);
-  const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<LaunchModeKey>("restart");
+  const [workDir, setWorkDir] = useState("");
+  const [savingPath, setSavingPath] = useState(false);
 
-  if (!account || !snapshot) return null;
+  useEffect(() => {
+    if (!target) return;
+    setMode("restart");
+    setWorkDir("");
+  }, [target]);
 
-  const boundInstances = snapshot.instances.filter((i) => i.bindAccountId === account.id);
+  if (!target) return null;
 
-  const handleSwitchTarget = async (target?: string) => {
-    setBusy(true);
+  const platform = target.platform;
+  const plugin = getAIPlatformPlugin(platform);
+  const label = plugin?.displayName ?? platform;
+  const softBg = plugin?.brandSoftBg ?? "var(--mote-accent-soft)";
+  const accent = plugin?.brandColorLight ?? "var(--mote-accent)";
+  const isMSIX = client?.installKind === "msix";
+  const exeReady = Boolean(client?.clientExeExists || isMSIX);
+  const ideTarget = client?.targets?.find((t) => t.id === "ide");
+  const cliTarget = client?.targets?.find((t) => t.id === "cli");
+  const specifiedPath =
+    typeof platformSettings?.specifiedAppPath === "string"
+      ? platformSettings.specifiedAppPath.trim()
+      : "";
+  const idePathKey = `${platform}_ide`;
+  const cliCommandBase = plugin?.launchCliCommand || platform;
+
+  const needsExePath =
+    (mode === "restart" && !exeReady) ||
+    (mode === "ide" && !ideTarget?.path && !settings.customClientPaths?.[idePathKey]);
+
+  const customPathKey = mode === "ide" ? idePathKey : platform;
+  const cliCommandPreview = workDir.trim()
+    ? `cd "${workDir.trim()}" && ${cliCommandBase}`
+    : cliCommandBase;
+
+  const handlePickAndSavePath = async () => {
+    setSavingPath(true);
     try {
-      const res = await switchAccount({
-        platform: account.platform,
-        id: account.id,
-        target,
-        restartClient,
-      });
-      showMoteToast(res.message || `已切换至 ${res.accountLabel}`);
-      onClose();
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "切号失败");
+      const picked = await onPickClientExe(mode === "ide" ? `${label} IDE` : label);
+      if (picked) {
+        await onSaveCustomPath(customPathKey, picked);
+      }
     } finally {
-      setBusy(false);
+      setSavingPath(false);
     }
   };
 
-  const handleStartInstance = async (instanceId: string) => {
-    setBusy(true);
-    try {
-      await env.backend.call("ai.startInstance", { id: instanceId });
-      await loadPlatform(account.platform);
-      showMoteToast("隔离多开实例已启动");
-      onClose();
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "启动实例失败");
-    } finally {
-      setBusy(false);
-    }
+  const handleConfirm = async () => {
+    const opts: SwitchOptions =
+      mode === "write_only"
+        ? { platform, id: target.accountId, restartClient: false, trigger: "manual" }
+        : mode === "ide"
+          ? { platform, id: target.accountId, restartClient: true, target: "ide", trigger: "manual" }
+          : mode === "cli"
+            ? {
+                platform,
+                id: target.accountId,
+                restartClient: true,
+                target: "cli",
+                workDir: workDir.trim(),
+                trigger: "manual",
+              }
+            : mode === "specified"
+              ? { platform, id: target.accountId, restartClient: true, target: "specified", trigger: "manual" }
+              : { platform, id: target.accountId, restartClient: true, target: "desktop", trigger: "manual" };
+
+    const ok = await onExecuteSwitch(opts);
+    if (ok) onClose();
   };
+
+  const restartDesc =
+    plugin?.launchRestartDesc ??
+    (isMSIX
+      ? `先完整结束 ${label} 进程树，原子写入本机凭据后通过 Store AppsFolder 重新拉起。`
+      : `原子写入 ${label} 本机凭据后优雅关闭并重新拉起桌面端。`);
 
   return (
     <MoteDialogFrame
-      open={open}
+      open={Boolean(target)}
       onClose={onClose}
-      title="切换或独立启动账号"
-      subtitle={`${snapshot.descriptor.displayName} · ${account.projection.title}`}
+      title={`切号与启动选项 · ${label}`}
+      subtitle={`目标账号：${target.accountLabel}`}
       size="md"
-      testId="ai-account-launch-dialog"
+      fixedHeight="490px"
+      footer={
+        <>
+          <MoteButton variant="secondary" onClick={onClose}>
+            取消
+          </MoteButton>
+          <MoteButton
+            variant="primary"
+            disabled={busy || savingPath}
+            data-testid="launch-dialog-confirm"
+            icon={busy ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+            onClick={() => void handleConfirm()}
+          >
+            {mode === "write_only" ? "仅写入凭据" : mode === "cli" ? "切号并在终端启动" : "执行切号并重启"}
+          </MoteButton>
+        </>
+      }
     >
-      <div className="flex flex-col gap-4 text-xs">
-        <section
-          className="flex flex-col gap-3 rounded-[14px] p-3.5"
+      <div className="flex flex-col gap-3">
+        <div
+          className="flex items-center justify-between gap-2 rounded-[11px] px-3 py-2 text-xs"
           style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
         >
-          <div className="flex items-center justify-between">
-            <span className="font-semibold">本机主客户端切号</span>
-            <label className="flex items-center gap-2">
-              <span style={{ color: "var(--mote-text-secondary)" }}>切号后自动重启客户端</span>
-              <MoteSwitch checked={restartClient} onChange={setRestartClient} ariaLabel="切号后自动重启客户端" />
-            </label>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <MoteButton
-              variant="primary"
-              disabled={busy}
-              icon={<ArrowRightLeft size={13} />}
-              onClick={() => void handleSwitchTarget()}
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px]"
+              style={{ backgroundColor: softBg, color: accent }}
             >
-              写入默认客户端
-            </MoteButton>
-            {(snapshot.client.targets ?? []).map((t) => (
-              <MoteButton
-                key={t.id}
-                variant="secondary"
-                disabled={busy}
-                onClick={() => void handleSwitchTarget(t.id)}
-              >
-                写入 {t.label}
-              </MoteButton>
-            ))}
+              <PlatformBrandIcon platformId={platform} size={13} />
+            </span>
+            <div className="min-w-0">
+              <div className="truncate font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                {isMSIX
+                  ? `Windows Store MSIX${client?.installedVersion ? ` v${client.installedVersion}` : ""}`
+                  : client?.clientExePath || "未自动探测到可执行文件"}
+              </div>
+              <div className="truncate font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                {client?.storeAppId || client?.credentialPath || "本机凭据路径"}
+              </div>
+            </div>
           </div>
-        </section>
+          <MoteBadge tone={client?.running ? "success" : exeReady ? "accent" : "warning"}>
+            {client?.running ? "运行中" : exeReady ? "已就绪" : "待指定路径"}
+          </MoteBadge>
+        </div>
 
-        {snapshot.descriptor.supportsMulti && (
-          <section
-            className="flex flex-col gap-2.5 rounded-[14px] p-3.5"
+        <div className="flex flex-col gap-2">
+          <ModeOptionCard
+            selected={mode === "restart"}
+            icon={<Laptop size={15} />}
+            title={`切号并重启 ${label} 桌面端（推荐）`}
+            description={restartDesc}
+            badge={isMSIX ? "MSIX 安全模式" : undefined}
+            onClick={() => setMode("restart")}
+          />
+
+          {ideTarget && (
+            <ModeOptionCard
+              selected={mode === "ide"}
+              icon={<Wrench size={15} />}
+              title={`切号并重启 ${ideTarget.label || `${label} IDE`}`}
+              description={`原子事务更新 ${ideTarget.label || "IDE"} 本地状态并重启。`}
+              badge={ideTarget.detected ? "已检出" : "需路径"}
+              onClick={() => setMode("ide")}
+            />
+          )}
+
+          {cliTarget && (
+            <ModeOptionCard
+              selected={mode === "cli"}
+              icon={<Terminal size={15} />}
+              title={`切号并打开终端启动 ${cliTarget.label || `${label} CLI`}`}
+              description={`同步写入 CLI 凭据，并在指定工作目录唤起终端执行 ${cliCommandBase}。`}
+              badge={cliTarget.detected ? "CLI 就绪" : "自动探测"}
+              onClick={() => setMode("cli")}
+            />
+          )}
+
+          {specifiedPath && (
+            <ModeOptionCard
+              selected={mode === "specified"}
+              icon={<Wrench size={15} />}
+              title="切号并重启自定义联动应用"
+              description={`当前配置：${specifiedPath}`}
+              onClick={() => setMode("specified")}
+            />
+          )}
+
+          <ModeOptionCard
+            selected={mode === "write_only"}
+            icon={<Copy size={15} />}
+            title="仅写入本机凭据（不重启客户端）"
+            description="仅原子替换本机凭据文件，不触碰当前运行中的进程。"
+            onClick={() => setMode("write_only")}
+          />
+        </div>
+
+        {cliTarget && mode === "cli" && (
+          <div
+            className="flex flex-col gap-2 rounded-[11px] p-3"
             style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
           >
-            <div className="flex items-center justify-between">
-              <span className="font-semibold">绑定的隔离多开实例 ({boundInstances.length})</span>
-              <MoteButton size="sm" variant="ghost" icon={<Plus size={12} />} onClick={onCreateInstance}>
-                新建实例
+            <div className="text-[11px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+              终端启动工作目录（可选）
+            </div>
+            <div className="flex items-center gap-1.5">
+              <MoteInput
+                value={workDir}
+                onChange={(e) => setWorkDir(e.target.value)}
+                placeholder="留空则使用默认用户目录"
+              />
+              <MoteButton
+                size="sm"
+                variant="secondary"
+                icon={<FolderOpen size={12} />}
+                onClick={() =>
+                  void onPickDirectory("选择 CLI 工作目录").then((dir) => {
+                    if (dir) setWorkDir(dir);
+                  })
+                }
+              >
+                目录
+              </MoteButton>
+              <MoteButton
+                size="sm"
+                variant="ghost"
+                icon={<Copy size={12} />}
+                onClick={() => onCopyText(cliCommandPreview, "CLI 启动命令")}
+              >
+                复制命令
               </MoteButton>
             </div>
-            {boundInstances.length === 0 ? (
-              <p style={{ color: "var(--mote-text-tertiary)" }}>
-                此账号暂未绑定独立隔离实例。
-              </p>
-            ) : (
-              boundInstances.map((inst) => (
-                <div
-                  key={inst.id}
-                  className="flex items-center justify-between rounded-[10px] px-3 py-2"
-                  style={{ backgroundColor: "var(--mote-surface)" }}
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium">{inst.name}</span>
-                    <MoteBadge tone={inst.running ? "success" : "neutral"}>
-                      {inst.running ? "运行中" : "已停止"}
-                    </MoteBadge>
-                  </div>
-                  <MoteButton
-                    size="sm"
-                    variant="secondary"
-                    disabled={busy}
-                    icon={<Play size={12} />}
-                    onClick={() => void handleStartInstance(inst.id)}
-                  >
-                    {inst.running ? "重新唤起" : "独立启动"}
-                  </MoteButton>
-                </div>
-              ))
-            )}
-          </section>
+          </div>
+        )}
+
+        {needsExePath && (
+          <div
+            data-testid="launch-dialog-missing-path"
+            className="flex items-center justify-between gap-3 rounded-[11px] px-3 py-2.5 text-xs"
+            style={{
+              backgroundColor: "var(--mote-warning-soft)",
+              border: "1px solid var(--mote-warning)",
+              color: "var(--mote-warning)",
+            }}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0" />
+              <span className="leading-4">
+                未检测到 {mode === "ide" ? `${label} IDE` : label} 可执行文件，可就地指定后立即切号并启动。
+              </span>
+            </div>
+            <MoteButton
+              size="sm"
+              variant="secondary"
+              disabled={savingPath}
+              icon={<FolderOpen size={12} />}
+              onClick={() => void handlePickAndSavePath()}
+            >
+              选择程序
+            </MoteButton>
+          </div>
         )}
       </div>
     </MoteDialogFrame>
   );
 };
+
+const ModeOptionCard: React.FC<{
+  readonly selected: boolean;
+  readonly icon: React.ReactNode;
+  readonly title: string;
+  readonly description: string;
+  readonly badge?: string;
+  readonly onClick: () => void;
+}> = ({ selected, icon, title, description, badge, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="mote-focus-ring flex items-start gap-2.5 rounded-[11px] p-3 text-left cursor-pointer transition-colors"
+    style={{
+      backgroundColor: selected ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+      border: selected ? "1.5px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+    }}
+  >
+    <span
+      className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]"
+      style={{
+        backgroundColor: "var(--mote-surface)",
+        color: selected ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+      }}
+    >
+      {icon}
+    </span>
+    <div className="min-w-0 flex-1">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+          {title}
+        </span>
+        {badge && <MoteBadge tone={selected ? "accent" : "neutral"}>{badge}</MoteBadge>}
+      </div>
+      <div className="mt-0.5 text-[11px] leading-4" style={{ color: "var(--mote-text-tertiary)" }}>
+        {description}
+      </div>
+    </div>
+  </button>
+);

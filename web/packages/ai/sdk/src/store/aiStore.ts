@@ -18,21 +18,34 @@ import type {
 } from "../types";
 import {
   DefaultAccountTabFilterState,
+  effectiveGroupFilters,
+  normalizeSortBy,
+  type AIConfigPreset,
   type AccountTabFilterState,
 } from "../filters";
 
+export type PlatformSubTab = "accounts" | "instances" | "automation";
+export type AIViewMode = "grid" | "compact" | "list";
+
 export type AIDialogRequest =
-  | { readonly kind: "import"; readonly platform: string; readonly initialTab?: string }
-  | { readonly kind: "export"; readonly platform?: string; readonly accountIds?: readonly string[] }
-  | { readonly kind: "detail"; readonly platform: string; readonly accountId: string }
+  | { readonly kind: "import"; readonly platform: string; readonly initialTab?: "file" | "local" | "oauth" | "token" }
+  | {
+      readonly kind: "export";
+      readonly initialTab?: "export" | "backups";
+      readonly platform?: string;
+      readonly accountIds?: readonly string[];
+      readonly singleAccountLabel?: string;
+    }
+  | { readonly kind: "detail"; readonly platform: string; readonly accountId: string; readonly section?: "all" | "models" }
   | { readonly kind: "meta"; readonly platform: string; readonly accountId: string }
-  | { readonly kind: "launch"; readonly platform: string; readonly accountId: string }
+  | { readonly kind: "launch"; readonly platform: string; readonly accountId: string; readonly accountLabel?: string }
+  | { readonly kind: "delete_confirm"; readonly platform: string; readonly ids: readonly string[]; readonly label: string }
   | { readonly kind: "groups"; readonly platform: string }
   | { readonly kind: "tags"; readonly platform: string }
   | { readonly kind: "recycle"; readonly platform?: string }
   | { readonly kind: "history"; readonly platform?: string }
   | { readonly kind: "settings"; readonly platform?: string }
-  | { readonly kind: "refresh_strategy" }
+  | { readonly kind: "refresh_strategy"; readonly scope?: string }
   | { readonly kind: "proxies" }
   | { readonly kind: "fingerprints" }
   | { readonly kind: "instance_editor"; readonly platform: string; readonly instanceId?: string };
@@ -42,9 +55,18 @@ export interface AIStoreState {
   readonly platforms: Readonly<Record<string, PlatformSnapshot>>;
   readonly loadingOverview: boolean;
   readonly loadingPlatforms: Readonly<Record<string, boolean>>;
+  readonly reconciling: boolean;
+  readonly refreshingAll: boolean;
+  readonly batchBusy: boolean;
+  readonly importingPlatform: string | null;
   readonly busyAccountIds: Readonly<Record<string, boolean>>;
+  readonly busySwitchKey: string | null;
+  readonly busyRefreshKey: string | null;
+  readonly busyCheckinId: string | null;
   readonly progress: ProgressEvent | null;
-  readonly viewMode: "grid" | "compact" | "table";
+  readonly viewMode: AIViewMode;
+  readonly currentFirst: boolean;
+  readonly platformSubTabs: Readonly<Record<string, PlatformSubTab>>;
   readonly tabFilters: Readonly<Record<string, AccountTabFilterState>>;
   readonly selectedIds: Readonly<Record<string, readonly string[]>>;
   readonly activeDialog: AIDialogRequest | null;
@@ -58,9 +80,15 @@ export interface AIStoreState {
 
   // Account operations
   readonly importLocal: (platform: string, target?: string) => Promise<PlatformSnapshot>;
+  readonly importAllLocal: () => Promise<{ readonly importedCount: number; readonly overview: OverviewSnapshot }>;
+  readonly importTokens: (
+    platform: string,
+    rawText: string,
+    opts?: { readonly partitionKey?: string; readonly refreshAfter?: boolean },
+  ) => Promise<Record<string, unknown>>;
   readonly switchAccount: (opts: SwitchOptions) => Promise<SwitchResult>;
   readonly refreshAccount: (platform: string, id: string, force?: boolean) => Promise<PlatformSnapshot>;
-  readonly refreshAll: (scope?: string) => Promise<{ taskId: string }>;
+  readonly refreshAll: (scope?: string, priorityKeys?: readonly string[]) => Promise<{ taskId: string }>;
   readonly batchRefresh: (platform: string, ids: readonly string[], force?: boolean) => Promise<{ taskId: string }>;
   readonly deleteAccounts: (platform: string, ids: readonly string[]) => Promise<PlatformSnapshot>;
   readonly reorderAccounts: (platform: string, orderedIds: readonly string[]) => Promise<PlatformSnapshot>;
@@ -82,6 +110,7 @@ export interface AIStoreState {
   ) => Promise<PlatformSnapshot>;
   readonly stopClient: (platform: string, target?: string) => Promise<PlatformSnapshot>;
   readonly launchClient: (platform: string, target?: string) => Promise<PlatformSnapshot>;
+  readonly restartClient: (platform: string, target?: string) => Promise<PlatformSnapshot>;
 
   // OAuth & Checkin
   readonly startOAuth: (
@@ -100,6 +129,7 @@ export interface AIStoreState {
   readonly upsertTag: (platform: string, name: string, id?: string) => Promise<PlatformSnapshot>;
   readonly deleteTag: (platform: string, id: string) => Promise<PlatformSnapshot>;
   readonly updateGlobalSettings: (next: GlobalAISettings) => Promise<GlobalAISettings>;
+  readonly togglePrivacyMode: () => Promise<boolean>;
   readonly updatePlatformSettings: (platform: string, settings: Record<string, unknown>) => Promise<PlatformSnapshot>;
   readonly setAccountProxy: (
     platform: string,
@@ -113,9 +143,15 @@ export interface AIStoreState {
   ) => Promise<PlatformSnapshot>;
 
   // Local UI state
-  readonly setViewMode: (mode: "grid" | "compact" | "table") => void;
+  readonly setViewMode: (mode: AIViewMode) => void;
+  readonly cycleViewMode: () => AIViewMode;
+  readonly setCurrentFirst: (enabled: boolean) => void;
+  readonly setPlatformSubTab: (platform: string, tab: PlatformSubTab) => void;
   readonly setTabFilter: (platform: string, filter: AccountTabFilterState) => void;
   readonly resetTabFilter: (platform: string) => void;
+  readonly selectConfigPreset: (platform: string, presetId: string) => AccountTabFilterState;
+  readonly saveConfigPreset: (platform: string, name: string, overwriteId?: string) => AccountTabFilterState;
+  readonly deleteConfigPreset: (platform: string, presetId: string) => AccountTabFilterState;
   readonly toggleSelectAccount: (platform: string, id: string) => void;
   readonly selectAllAccounts: (platform: string, ids: readonly string[]) => void;
   readonly clearSelection: (platform: string) => void;
@@ -161,9 +197,18 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
     platforms: {},
     loadingOverview: false,
     loadingPlatforms: {},
+    reconciling: false,
+    refreshingAll: false,
+    batchBusy: false,
+    importingPlatform: null,
     busyAccountIds: {},
+    busySwitchKey: null,
+    busyRefreshKey: null,
+    busyCheckinId: null,
     progress: null,
     viewMode: "grid",
+    currentFirst: true,
+    platformSubTabs: {},
     tabFilters: {},
     selectedIds: {},
     activeDialog: null,
@@ -201,55 +246,121 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
     },
 
     async reconcileAll() {
-      const res = (await backend.call("ai.reconcileAll", {})) as unknown as OverviewSnapshot;
-      set({ overview: res, lastError: null });
-      return res;
+      set({ reconciling: true });
+      try {
+        const res = (await backend.call("ai.reconcileAll", {})) as unknown as OverviewSnapshot;
+        set({ overview: res, lastError: null });
+        return res;
+      } finally {
+        set({ reconciling: false });
+      }
     },
 
     async reconcilePlatform(platform) {
       const key = platform.trim().toLowerCase();
-      const res = (await backend.call("ai.reconcilePlatform", {
-        platform: key,
-      })) as unknown as PlatformSnapshot;
-      return applyPlatformSnap(set, res);
+      set({ reconciling: true });
+      try {
+        const res = (await backend.call("ai.reconcilePlatform", {
+          platform: key,
+        })) as unknown as PlatformSnapshot;
+        return applyPlatformSnap(set, res);
+      } finally {
+        set({ reconciling: false });
+      }
     },
 
     async importLocal(platform, target) {
       const key = platform.trim().toLowerCase();
-      const res = (await backend.call("ai.importLocal", {
-        platform: key,
-        target,
-      })) as unknown as PlatformSnapshot;
-      return applyPlatformSnap(set, res);
+      set({ importingPlatform: key });
+      try {
+        const res = (await backend.call("ai.importLocal", {
+          platform: key,
+          target,
+        })) as unknown as PlatformSnapshot;
+        return applyPlatformSnap(set, res);
+      } finally {
+        set({ importingPlatform: null });
+      }
+    },
+
+    async importAllLocal() {
+      set({ importingPlatform: "all" });
+      try {
+        const res = (await backend.call("ai.importAllLocal", {})) as unknown as {
+          importedCount: number;
+          overview: OverviewSnapshot;
+        };
+        if (res.overview) {
+          set({ overview: res.overview, lastError: null });
+        }
+        return res;
+      } finally {
+        set({ importingPlatform: null });
+      }
+    },
+
+    async importTokens(platform, rawText, opts) {
+      const key = platform.trim().toLowerCase();
+      set({ importingPlatform: key });
+      try {
+        const res = (await backend.call("ai.importTokens", {
+          platform: key,
+          rawText,
+          partitionKey: opts?.partitionKey,
+          refreshAfter: opts?.refreshAfter,
+        })) as Record<string, unknown>;
+        void get().loadPlatform(key);
+        void get().loadOverview();
+        return res;
+      } finally {
+        set({ importingPlatform: null });
+      }
     },
 
     async switchAccount(opts) {
+      const key = `${opts.platform.trim().toLowerCase()}:${opts.id}`;
       setBusy(set, opts.id, true);
+      set({ busySwitchKey: key });
       try {
         const res = (await backend.call("ai.switchAccount", opts)) as unknown as SwitchResult;
         void get().loadPlatform(opts.platform);
+        void get().loadOverview();
         return res;
       } finally {
         setBusy(set, opts.id, false);
+        set((s) => (s.busySwitchKey === key ? { busySwitchKey: null } : {}));
       }
     },
 
     async refreshAccount(platform, id, force = true) {
+      const plat = platform.trim().toLowerCase();
+      const key = `${plat}:${id}`;
       setBusy(set, id, true);
+      set({ busyRefreshKey: key });
       try {
         const res = (await backend.call("ai.refreshAccount", {
-          platform: platform.trim().toLowerCase(),
+          platform: plat,
           id,
           force,
         })) as unknown as PlatformSnapshot;
         return applyPlatformSnap(set, res);
       } finally {
         setBusy(set, id, false);
+        set((s) => (s.busyRefreshKey === key ? { busyRefreshKey: null } : {}));
       }
     },
 
-    async refreshAll(scope) {
-      return (await backend.call("ai.refreshAll", { scope })) as unknown as { taskId: string };
+    async refreshAll(scope, priorityKeys) {
+      set({ refreshingAll: true });
+      try {
+        return (await backend.call("ai.refreshAll", {
+          scope,
+          priorityKeys: priorityKeys && priorityKeys.length > 0 ? [...priorityKeys] : undefined,
+        })) as unknown as { taskId: string };
+      } catch (err) {
+        set({ refreshingAll: false });
+        throw err;
+      }
     },
 
     async batchRefresh(platform, ids, force = true) {
@@ -324,6 +435,14 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
       return applyPlatformSnap(set, res);
     },
 
+    async restartClient(platform, target) {
+      const res = (await backend.call("ai.restartClient", {
+        platform: platform.trim().toLowerCase(),
+        target,
+      })) as unknown as PlatformSnapshot;
+      return applyPlatformSnap(set, res);
+    },
+
     async startOAuth(platform, opts) {
       return (await backend.call("ai.startOAuth", {
         platform: platform.trim().toLowerCase(),
@@ -353,26 +472,35 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
     },
 
     async performCheckin(platform, id) {
+      const plat = platform.trim().toLowerCase();
+      const key = `${plat}:${id}`;
       setBusy(set, id, true);
+      set({ busyCheckinId: key });
       try {
         const res = (await backend.call("ai.performCheckin", {
-          platform: platform.trim().toLowerCase(),
+          platform: plat,
           id,
         })) as unknown as { state: CheckinState; snapshot: PlatformSnapshot };
         if (res.snapshot) applyPlatformSnap(set, res.snapshot);
         return res.state;
       } finally {
         setBusy(set, id, false);
+        set((s) => (s.busyCheckinId === key ? { busyCheckinId: null } : {}));
       }
     },
 
     async performCheckinAll(platform, trigger = "manual") {
-      const res = (await backend.call("ai.performCheckinAll", {
-        platform: platform.trim().toLowerCase(),
-        trigger,
-      })) as unknown as { log: CheckinLogRecord; snapshot: PlatformSnapshot };
-      if (res.snapshot) applyPlatformSnap(set, res.snapshot);
-      return res.log;
+      set({ batchBusy: true });
+      try {
+        const res = (await backend.call("ai.performCheckinAll", {
+          platform: platform.trim().toLowerCase(),
+          trigger,
+        })) as unknown as { log: CheckinLogRecord; snapshot: PlatformSnapshot };
+        if (res.snapshot) applyPlatformSnap(set, res.snapshot);
+        return res.log;
+      } finally {
+        set({ batchBusy: false });
+      }
     },
 
     async upsertGroup(platform, name, id) {
@@ -414,8 +542,29 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
         "ai.updateGlobalSettings",
         next as unknown as Record<string, unknown>,
       )) as unknown as GlobalAISettings;
+      set((s) => {
+        const nextPlatforms: Record<string, PlatformSnapshot> = {};
+        for (const [k, snap] of Object.entries(s.platforms)) {
+          nextPlatforms[k] = { ...snap, globalSettings: saved };
+        }
+        return {
+          overview: s.overview ? { ...s.overview, globalSettings: saved } : s.overview,
+          platforms: nextPlatforms,
+        };
+      });
       void get().loadOverview();
       return saved;
+    },
+
+    async togglePrivacyMode() {
+      const st = get();
+      const current =
+        st.overview?.globalSettings ??
+        Object.values(st.platforms)[0]?.globalSettings;
+      if (!current) return false;
+      const nextVal = !current.privacyMode;
+      await st.updateGlobalSettings({ ...current, privacyMode: nextVal });
+      return nextVal;
     },
 
     async updatePlatformSettings(platform, settings) {
@@ -448,6 +597,22 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
       set({ viewMode: mode });
     },
 
+    cycleViewMode() {
+      const cur = get().viewMode;
+      const next: AIViewMode = cur === "grid" ? "compact" : cur === "compact" ? "list" : "grid";
+      set({ viewMode: next });
+      return next;
+    },
+
+    setCurrentFirst(enabled) {
+      set({ currentFirst: enabled });
+    },
+
+    setPlatformSubTab(platform, tab) {
+      const key = platform.trim().toLowerCase();
+      set((s) => ({ platformSubTabs: { ...s.platformSubTabs, [key]: tab } }));
+    },
+
     setTabFilter(platform, filter) {
       const key = platform.trim().toLowerCase();
       set((s) => ({ tabFilters: { ...s.tabFilters, [key]: filter } }));
@@ -455,9 +620,89 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
 
     resetTabFilter(platform) {
       const key = platform.trim().toLowerCase();
+      set((s) => {
+        const cur = s.tabFilters[key] ?? DefaultAccountTabFilterState;
+        return {
+          tabFilters: {
+            ...s.tabFilters,
+            [key]: { ...DefaultAccountTabFilterState, presets: cur.presets },
+          },
+        };
+      });
+    },
+
+    selectConfigPreset(platform, presetId) {
+      const key = platform.trim().toLowerCase();
+      const cur = get().tabFilters[key] ?? DefaultAccountTabFilterState;
+      if (!presetId) {
+        const next: AccountTabFilterState = {
+          ...DefaultAccountTabFilterState,
+          query: cur.query,
+          presets: cur.presets,
+          activePresetId: "",
+        };
+        set((s) => ({ tabFilters: { ...s.tabFilters, [key]: next } }));
+        return next;
+      }
+      const preset = cur.presets.find((p) => p.id === presetId);
+      if (!preset) return cur;
+      const next: AccountTabFilterState = {
+        ...cur,
+        groupId: "",
+        groupFilters: [...preset.groupFilters],
+        tierFilters: [...preset.tierFilters],
+        healthFilters: [...preset.healthFilters],
+        tagFilters: [...preset.tagFilters],
+        partitionKey: preset.partitionKey ?? "",
+        sortBy: normalizeSortBy(preset.sortBy),
+        activePresetId: preset.id,
+      };
       set((s) => ({
-        tabFilters: { ...s.tabFilters, [key]: DefaultAccountTabFilterState },
+        currentFirst: preset.currentFirst ?? s.currentFirst,
+        tabFilters: { ...s.tabFilters, [key]: next },
       }));
+      return next;
+    },
+
+    saveConfigPreset(platform, name, overwriteId) {
+      const key = platform.trim().toLowerCase();
+      const st = get();
+      const cur = st.tabFilters[key] ?? DefaultAccountTabFilterState;
+      const id = overwriteId || `preset_${Date.now().toString(36)}`;
+      const entry: AIConfigPreset = {
+        id,
+        name: name.trim() || "未命名方案",
+        groupFilters: [...effectiveGroupFilters(cur)],
+        tierFilters: [...cur.tierFilters],
+        healthFilters: [...cur.healthFilters],
+        tagFilters: [...cur.tagFilters],
+        partitionKey: cur.partitionKey,
+        sortBy: normalizeSortBy(cur.sortBy),
+        currentFirst: st.currentFirst,
+      };
+      const exists = cur.presets.some((p) => p.id === id);
+      const nextPresets = exists
+        ? cur.presets.map((p) => (p.id === id ? entry : p))
+        : [...cur.presets, entry];
+      const next: AccountTabFilterState = {
+        ...cur,
+        presets: nextPresets,
+        activePresetId: id,
+      };
+      set((s) => ({ tabFilters: { ...s.tabFilters, [key]: next } }));
+      return next;
+    },
+
+    deleteConfigPreset(platform, presetId) {
+      const key = platform.trim().toLowerCase();
+      const cur = get().tabFilters[key] ?? DefaultAccountTabFilterState;
+      const next: AccountTabFilterState = {
+        ...cur,
+        presets: cur.presets.filter((p) => p.id !== presetId),
+        activePresetId: cur.activePresetId === presetId ? "" : cur.activePresetId,
+      };
+      set((s) => ({ tabFilters: { ...s.tabFilters, [key]: next } }));
+      return next;
     },
 
     toggleSelectAccount(platform, id) {
@@ -515,7 +760,10 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
         clearTimeout(clearProgressTimer);
         clearProgressTimer = null;
       }
-      store.setState({ progress: ev });
+      store.setState({
+        progress: ev,
+        refreshingAll: ev.kind === "refresh_all" && ev.status === "running",
+      });
       if (ev.status === "completed" || ev.status === "failed") {
         clearProgressTimer = setTimeout(() => {
           const cur = store.getState().progress;

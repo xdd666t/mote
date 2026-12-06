@@ -45,7 +45,7 @@ export const CommandPaletteDialog: React.FC<{
       routeId: r.id,
       label: r.label,
       description: r.description,
-      category: "工坊",
+      category: "功能",
       searchable: buildSearchableText(r.label, r.description, r.keywords),
       run: () => {
         onNavigate(r.id);
@@ -141,7 +141,7 @@ export const CommandPaletteDialog: React.FC<{
             data-autofocus="true"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索工坊、开源引擎或快捷动作（支持拼音首字母，如 ed / pdf / yq）..."
+            placeholder="搜索功能、扩展或快捷动作（支持拼音）..."
             className="h-full flex-1 bg-transparent text-[14px] outline-none"
             style={{ color: "var(--mote-text-primary)" }}
           />
@@ -159,7 +159,7 @@ export const CommandPaletteDialog: React.FC<{
         <div ref={listRef} className="flex-1 overflow-y-auto p-2">
           {filtered.length === 0 ? (
             <div className="py-10 text-center text-[13px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              未匹配到相关命令或工坊
+              未匹配到相关命令或功能
             </div>
           ) : (
             filtered.map((item, idx) => {

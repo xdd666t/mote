@@ -33,7 +33,7 @@ func defaultAIPlugins() []spi.PlatformPlugin {
 	}
 }
 
-// WorkshopFeatureContracts 返回全部自治业务工坊与 AI 平台的静态契约清单。
+// WorkshopFeatureContracts 返回全部自治业务模块与 AI 平台的静态契约清单。
 func WorkshopFeatureContracts() []contract.FeatureContract {
 	out := make([]contract.FeatureContract, 0, 12)
 	out = append(out, airuntime.AllContracts(defaultAIPlugins())...)
@@ -41,7 +41,7 @@ func WorkshopFeatureContracts() []contract.FeatureContract {
 	return out
 }
 
-// AllRPCSchemas 汇聚平台核心与全部业务工坊的 JSON-RPC 契约（保序）。
+// AllRPCSchemas 汇聚平台核心与全部业务模块的 JSON-RPC 契约（保序）。
 func AllRPCSchemas() []contract.RPCSchemaEntry {
 	out := make([]contract.RPCSchemaEntry, 0, len(desktopipc.RPCSchemaCatalog)+160)
 	out = append(out, desktopipc.RPCSchemaCatalog...)
@@ -51,7 +51,7 @@ func AllRPCSchemas() []contract.RPCSchemaEntry {
 	return out
 }
 
-// AllEventTopics 汇聚平台核心与全部业务工坊的广播事件主题（保序）。
+// AllEventTopics 汇聚平台核心与全部业务模块的广播事件主题（保序）。
 func AllEventTopics() []contract.EventTopicEntry {
 	out := make([]contract.EventTopicEntry, 0, len(desktopipc.EventTopicCatalog)+16)
 	out = append(out, desktopipc.EventTopicCatalog...)
@@ -61,7 +61,7 @@ func AllEventTopics() []contract.EventTopicEntry {
 	return out
 }
 
-// AllTraceDefaults 汇聚平台核心与全部业务工坊的 OperationTrace 默认值表。
+// AllTraceDefaults 汇聚平台核心与全部业务模块的 OperationTrace 默认值表。
 func AllTraceDefaults() map[string]string {
 	out := make(map[string]string, len(persistence.DefaultOperationTraceValues)+100)
 	for k, v := range persistence.DefaultOperationTraceValues {
@@ -78,7 +78,7 @@ func AllTraceDefaults() map[string]string {
 	return out
 }
 
-// ValidateFeatureContracts 校验各业务工坊契约的命名空间前缀归属与全仓唯一性。
+// ValidateFeatureContracts 校验各业务模块契约的命名空间前缀归属与全仓唯一性。
 func ValidateFeatureContracts() []string {
 	var errs []string
 	seenMethods := make(map[string]string, len(desktopipc.RPCSchemaCatalog)+160)
@@ -104,7 +104,7 @@ func ValidateFeatureContracts() []string {
 	for _, fc := range WorkshopFeatureContracts() {
 		for _, entry := range fc.RPCSchemas {
 			if !hasAnyPrefix(entry.Method, fc.RPCPrefixes) {
-				errs = append(errs, fmt.Sprintf("工坊 %s 声明了越界 RPC 方法 %q（合法前缀: %v）", fc.ID, entry.Method, fc.RPCPrefixes))
+				errs = append(errs, fmt.Sprintf("模块 %s 声明了越界 RPC 方法 %q（合法前缀: %v）", fc.ID, entry.Method, fc.RPCPrefixes))
 			}
 			if prev, dup := seenMethods[entry.Method]; dup {
 				errs = append(errs, fmt.Sprintf("RPC 方法重复声明 (%s): %s 与 %s", entry.Method, prev, fc.ID))
@@ -113,7 +113,7 @@ func ValidateFeatureContracts() []string {
 		}
 		for _, ev := range fc.EventTopics {
 			if !hasAnyPrefix(ev.Topic, fc.RPCPrefixes) {
-				errs = append(errs, fmt.Sprintf("工坊 %s 声明了越界 Event 主题 %q（合法前缀: %v）", fc.ID, ev.Topic, fc.RPCPrefixes))
+				errs = append(errs, fmt.Sprintf("模块 %s 声明了越界 Event 主题 %q（合法前缀: %v）", fc.ID, ev.Topic, fc.RPCPrefixes))
 			}
 			if prev, dup := seenTopics[ev.Topic]; dup {
 				errs = append(errs, fmt.Sprintf("Event 主题重复声明 (%s): %s 与 %s", ev.Topic, prev, fc.ID))
@@ -124,7 +124,7 @@ func ValidateFeatureContracts() []string {
 			wantPrefix := fc.Trace.Prefix + "."
 			for k := range fc.Trace.Defaults {
 				if !strings.HasPrefix(k, wantPrefix) {
-					errs = append(errs, fmt.Sprintf("工坊 %s 声明了越界 OperationTrace 键 %q（合法前缀: %q）", fc.ID, k, wantPrefix))
+					errs = append(errs, fmt.Sprintf("模块 %s 声明了越界 OperationTrace 键 %q（合法前缀: %q）", fc.ID, k, wantPrefix))
 				}
 				if prev, dup := seenTraces[k]; dup {
 					errs = append(errs, fmt.Sprintf("OperationTrace 键重复声明 (%s): %s 与 %s", k, prev, fc.ID))

@@ -16,7 +16,7 @@ describe("FeatureManifest registry & analyzeDroppedFiles", () => {
         order: 1,
         route: {
           id: "demo-img",
-          label: "图片工坊",
+          label: "图片处理",
           shortLabel: "图片",
           description: "图片处理",
           phaseStatus: "live",
@@ -45,7 +45,7 @@ describe("FeatureManifest registry & analyzeDroppedFiles", () => {
         order: 2,
         route: {
           id: "demo-doc",
-          label: "文档工坊",
+          label: "文档处理",
           shortLabel: "文档",
           description: "PDF",
           phaseStatus: "live",

@@ -2,9 +2,11 @@ import React, { useSyncExternalStore } from "react";
 import type {
   AccountGroup,
   AccountUsageSummary,
+  CompactAccountItem,
   PlatformDescriptor,
   PlatformSnapshot,
   PublicAccountEnvelope,
+  UnifiedTableRow,
   UsageDashboardResult,
 } from "./types";
 
@@ -18,24 +20,67 @@ export interface PlatformCardRenderContext<
   TQuota = Record<string, unknown>,
 > {
   readonly account: PublicAccountEnvelope<TPayload, TQuota>;
+  readonly descriptor?: PlatformDescriptor;
   readonly isActive: boolean;
   readonly isRecommended: boolean;
   readonly isSelected: boolean;
   readonly isBusy: boolean;
+  readonly busyRefresh?: boolean;
+  readonly busySwitch?: boolean;
+  readonly busyCheckin?: boolean;
+  readonly sortable?: boolean;
+  readonly nowMs?: number;
   readonly privacyMode: boolean;
+  readonly restartOnSwitch?: boolean;
   readonly groupName?: string;
   readonly proxyLabel?: string;
   readonly fingerprintLabel?: string;
   readonly usageSummary?: AccountUsageSummary;
+  readonly usageCurrency?: string;
+  readonly usageFxRate?: number;
   readonly onToggleSelect: () => void;
+  readonly onCopyIdentity?: (identity: string) => void;
   readonly onSwitch: () => void;
   readonly onRefresh: () => void;
-  readonly onDelete: () => void;
-  readonly onOpenDetail: () => void;
+  readonly onReauth?: () => void;
+  readonly onDelete: (label?: string) => void;
+  readonly onOpenDetail: (section?: "all" | "models") => void;
   readonly onOpenMeta: () => void;
-  readonly onOpenLaunch: () => void;
-  readonly onOpenUsage?: () => void;
+  readonly onOpenLaunch: (label?: string) => void;
+  readonly onExport?: (label: string) => void;
+  readonly onOpenUsage?: (accountKey?: string) => void;
   readonly onCheckin?: () => void;
+  readonly onOpenExternal?: (url: string) => void;
+  readonly onCopyText?: (text: string, label?: string) => void;
+}
+
+export interface PlatformRowAdapterContext {
+  readonly isActive: boolean;
+  readonly privacyMode: boolean;
+  readonly nowMs: number;
+  readonly groupName?: string;
+  readonly refreshing: boolean;
+}
+
+export interface PlatformDetailRenderContext<
+  TPayload = Record<string, unknown>,
+  TQuota = Record<string, unknown>,
+> {
+  readonly account: PublicAccountEnvelope<TPayload, TQuota>;
+  readonly section: "all" | "models";
+  readonly privacyMode: boolean;
+  readonly nowMs: number;
+  readonly onCopyText?: (text: string, label?: string) => void;
+  readonly onOpenExternal?: (url: string) => void;
+}
+
+export interface PlatformOverviewBodyContext<
+  TPayload = Record<string, unknown>,
+  TQuota = Record<string, unknown>,
+> {
+  readonly account: PublicAccountEnvelope<TPayload, TQuota>;
+  readonly privacyMode: boolean;
+  readonly nowMs: number;
 }
 
 export interface PlatformImportRenderContext {
@@ -44,12 +89,26 @@ export interface PlatformImportRenderContext {
   readonly onClose: () => void;
 }
 
+export interface PlatformImportTabExtraContext {
+  readonly platform: string;
+  readonly partitionKey: string;
+  readonly onChangePartitionKey: (key: string) => void;
+  readonly oauthMode?: string;
+  readonly oauthExtra?: Readonly<Record<string, unknown>>;
+  readonly onChangeOAuthMode?: (mode: string) => void;
+  readonly onChangeOAuthExtra?: (patch: Record<string, unknown>) => void;
+  readonly onDone: () => void;
+}
+
 export interface PlatformToolbarRenderContext<
   TPayload = Record<string, unknown>,
   TQuota = Record<string, unknown>,
   TSettings = Record<string, unknown>,
 > {
   readonly snapshot: PlatformSnapshot<TPayload, TQuota, TSettings>;
+  readonly visibleAccounts?: readonly PublicAccountEnvelope<TPayload, TQuota>[];
+  readonly partitionKey?: string;
+  readonly onChangePartitionKey?: (key: string) => void;
   readonly refresh: () => Promise<void>;
 }
 
@@ -76,21 +135,38 @@ export interface PlatformUsageStripContext<
 export interface PlatformUsageExtraTab {
   readonly id: string;
   readonly label: string;
+  readonly replacesStandardViews?: boolean;
   readonly render: () => React.ReactNode;
 }
 
 export interface PlatformUsageExtraTabsContext {
   readonly platform: string;
   readonly dashboard: UsageDashboardResult | null;
+  readonly loading?: boolean;
+  readonly preset?: string;
   readonly accountKey: string;
+  readonly privacyMode?: boolean;
   readonly currency: string;
   readonly fxRate: number;
+  readonly onChangePreset?: (preset: string) => void;
+  readonly onChangeAccount?: (key: string) => void;
 }
 
 export interface PlatformSettingsRenderContext<TSettings = Record<string, unknown>> {
   readonly platform: string;
   readonly settings: TSettings;
   readonly onChange: (next: TSettings) => void;
+  readonly onPickClientExe?: (label: string) => Promise<string | null>;
+  readonly onPickDirectory?: (title: string) => Promise<string | null>;
+}
+
+export interface PlatformMetaEditorContext<
+  TPayload = Record<string, unknown>,
+  TQuota = Record<string, unknown>,
+> {
+  readonly account: PublicAccountEnvelope<TPayload, TQuota>;
+  readonly notes: string;
+  readonly registerSubmit: (fn: (() => Promise<boolean>) | null) => void;
 }
 
 /**
@@ -108,20 +184,87 @@ export interface AIPlatformClientPlugin<
   readonly route: string;
   readonly brandColorLight: string;
   readonly brandColorDark: string;
+  readonly brandSoftBg?: string;
+  readonly usageMenuLabel?: string;
+  readonly usagePeriodLabel?: string;
+  readonly usagePeriodPresetLabel?: string;
+  readonly usageQuotaSectionTitle?: string;
+  readonly usageSmartRefreshNote?: string;
+  readonly hideUsageSourceBadge?: boolean;
+  readonly usagePriorBudgetFallback?: (tier: string) => number;
+  readonly tierFilterOptions?: readonly { readonly value: string; readonly label: string }[];
+  readonly supportsExpiringFilter?: boolean;
+  readonly shortHint?: string;
+  readonly localImportDesc?: string;
+  readonly tokenImportPlaceholder?: string;
+  readonly oauthButtonLabel?: string;
+  readonly supportsDeviceOAuth?: boolean;
+  readonly supportsManualOAuthCallback?: boolean;
+  readonly oauthNote?: string;
+  readonly isolationHint?: string;
+  readonly instanceVariantOptions?: readonly { readonly value: string; readonly label: string }[];
+  readonly supportsCliInstance?: boolean;
+  readonly cliInstanceLabel?: string;
+  readonly supportsExtensionsIsolation?: boolean;
+  readonly supportsLocalStateBootstrap?: boolean;
+  readonly launchRestartDesc?: string;
+  readonly launchCliCommand?: string;
+  readonly refreshProfileTags?: readonly string[];
+  readonly refreshTransportDesc?: string;
+  readonly refreshSkipRuleDesc?: string;
+  readonly checkinTabLabel?: string;
+  readonly autoGuardSwitchDesc?: string;
+  readonly clientPathEntries?: readonly { readonly key: string; readonly label: string }[];
+  readonly getDetailTitle?: (section: "all" | "models") => string;
+  readonly getAccountMetaTitle?: (acc: PublicAccountEnvelope<TPayload, TQuota>) => string | undefined;
   readonly order: number;
   readonly defaultPinned?: boolean;
   readonly renderIcon: (props: PlatformIconProps) => React.ReactNode;
   readonly renderAccountCard: (ctx: PlatformCardRenderContext<TPayload, TQuota>) => React.ReactNode;
+  readonly toCompactItem?: (
+    acc: PublicAccountEnvelope<TPayload, TQuota>,
+    ctx: PlatformRowAdapterContext,
+  ) => CompactAccountItem;
+  readonly toTableRow?: (
+    acc: PublicAccountEnvelope<TPayload, TQuota>,
+    ctx: PlatformRowAdapterContext,
+  ) => UnifiedTableRow;
+  readonly renderDetailBody?: (ctx: PlatformDetailRenderContext<TPayload, TQuota>) => React.ReactNode;
   readonly renderDetailSections?: (acc: PublicAccountEnvelope<TPayload, TQuota>) => React.ReactNode;
+  readonly renderAccountMetaExtra?: (
+    ctx: PlatformMetaEditorContext<TPayload, TQuota>,
+  ) => React.ReactNode;
+  readonly renderOverviewActiveBody?: (
+    ctx: PlatformOverviewBodyContext<TPayload, TQuota>,
+  ) => React.ReactNode;
+  readonly renderTaskbarFloatingBody?: (
+    ctx: PlatformOverviewBodyContext<TPayload, TQuota>,
+  ) => React.ReactNode;
   readonly renderImportTab?: (ctx: PlatformImportRenderContext) => React.ReactNode;
   readonly renderImportWizardExtras?: (ctx: PlatformImportRenderContext) => React.ReactNode;
+  readonly renderImportLocalExtras?: (ctx: PlatformImportTabExtraContext) => React.ReactNode;
+  readonly renderImportAuthExtras?: (ctx: PlatformImportTabExtraContext) => React.ReactNode;
+  readonly renderImportTokenExtras?: (ctx: PlatformImportTabExtraContext) => React.ReactNode;
   readonly renderPlatformToolbarExtra?: (
+    ctx: PlatformToolbarRenderContext<TPayload, TQuota, TSettings>,
+  ) => React.ReactNode;
+  readonly renderToolbarAfterFilterExtra?: (
+    ctx: PlatformToolbarRenderContext<TPayload, TQuota, TSettings>,
+  ) => React.ReactNode;
+  readonly renderFloatingExtra?: (
     ctx: PlatformToolbarRenderContext<TPayload, TQuota, TSettings>,
   ) => React.ReactNode;
   readonly renderAutoGuardSection?: (ctx: PlatformAutoGuardRenderContext<TSettings>) => React.ReactNode;
   readonly renderUsageStrip?: (ctx: PlatformUsageStripContext<TPayload, TQuota>) => React.ReactNode;
   readonly renderUsageExtraTabs?: (ctx: PlatformUsageExtraTabsContext) => readonly PlatformUsageExtraTab[];
   readonly renderSettingsSection?: (ctx: PlatformSettingsRenderContext<TSettings>) => React.ReactNode;
+  readonly renderLinkageSettingsSection?: (ctx: PlatformSettingsRenderContext<TSettings>) => React.ReactNode;
+  readonly renderRefreshStrategyExtra?: (ctx: {
+    readonly platform: string;
+    readonly settings: TSettings;
+    readonly disabled: boolean;
+    readonly onChange: (next: TSettings) => void;
+  }) => React.ReactNode;
   readonly formatQuotaSummary?: (acc: PublicAccountEnvelope<TPayload, TQuota>) => string;
 }
 
