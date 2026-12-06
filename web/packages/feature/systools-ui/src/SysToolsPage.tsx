@@ -1,9 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { Gauge, Globe, Network, Terminal, Unlock } from "lucide-react";
 import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
 import { MoteBadge, SplitWorkbenchLayout } from "@mote/core-design-system";
 import { useMoteNavigation } from "@mote/core-navigation";
 import { SysToolsTraceKeys } from "./generated/traceKeys";
+import {
+  EnvPathIcon,
+  FileUnlockerIcon,
+  HostsRouteIcon,
+  PortsRadarIcon,
+  TaskbarMonitorIcon,
+} from "./SysToolsIcons";
 import { FileUnlockerStudio } from "./studios/FileUnlockerStudio";
 import { EnvVaultPanel, HostsPanel, PortsPanel } from "./studios/PortsHostsEnvPanels";
 import { TaskbarMonitorStudio } from "./studios/TaskbarMonitorStudio";
@@ -28,16 +34,16 @@ const TOOL_GROUPS: readonly {
   {
     title: "桌面增强",
     items: [
-      { id: "taskbar-monitor", label: "任务栏监控", icon: <Gauge size={13} /> },
-      { id: "file-unlocker", label: "文件解除占用", icon: <Unlock size={13} /> },
+      { id: "taskbar-monitor", label: "任务栏监控", icon: <TaskbarMonitorIcon size={15} /> },
+      { id: "file-unlocker", label: "文件解除占用", icon: <FileUnlockerIcon size={15} /> },
     ],
   },
   {
     title: "系统运维",
     items: [
-      { id: "ports", label: "端口与进程透视", icon: <Network size={13} /> },
-      { id: "hosts", label: "Hosts 组合方案", icon: <Globe size={13} /> },
-      { id: "env", label: "双轨 PATH 环境", icon: <Terminal size={13} /> },
+      { id: "ports", label: "端口与进程透视", icon: <PortsRadarIcon size={15} /> },
+      { id: "hosts", label: "Hosts 组合方案", icon: <HostsRouteIcon size={15} /> },
+      { id: "env", label: "双轨 PATH 环境", icon: <EnvPathIcon size={15} /> },
     ],
   },
 ];
