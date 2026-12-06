@@ -1,8 +1,8 @@
 import React from "react";
-import { AutomationPanel } from "./panels/AutomationPanel";
-import { InstancesPanel } from "./panels/InstancesPanel";
-import { AIHubStoreContext } from "./store";
-import { DefaultAIHubSettings, type AIPlatformId } from "./types";
+import { AutomationPanel } from "@mote/aihub-automation";
+import { InstancesPanel } from "@mote/aihub-instances";
+import { AIHubStoreContext } from "@mote/aihub-core";
+import { DefaultAIHubSettings, type AIPlatformId } from "@mote/aihub-core";
 
 export const AIHubInstancesHost: React.FC<{
   readonly platform: AIPlatformId;

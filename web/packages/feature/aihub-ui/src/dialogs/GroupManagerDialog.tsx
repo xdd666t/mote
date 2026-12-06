@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { Check, Edit3, Plus, Trash2 } from "lucide-react";
-import type { AIPlatformId, AccountGroup } from "../types";
+import type { AIPlatformId, AccountGroup } from "@mote/aihub-core";
 import { MoteButton, MoteDialogFrame, MoteIconButton, MoteInput } from "@mote/core-design-system";
-import { PlatformList, PlatformMetaMap } from "../platformMeta";
+import { PlatformList, PlatformMetaMap } from "@mote/aihub-core";
 
 export interface GroupManagerDialogProps {
   readonly open: boolean;

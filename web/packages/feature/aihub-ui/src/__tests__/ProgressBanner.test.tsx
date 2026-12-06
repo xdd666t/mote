@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ProgressBanner } from "../ProgressBanner";
+import { ProgressBanner } from "@mote/aihub-core";
 import { buildPlatformVisibleKeys } from "../aihubPageHelpers";
-import { createDefaultTabFilterState } from "../store";
-import type { AIHubProgressEvent, AIHubSnapshot } from "../types";
+import { createDefaultTabFilterState } from "@mote/aihub-core";
+import type { AIHubProgressEvent, AIHubSnapshot } from "@mote/aihub-core";
 
 afterEach(() => {
   cleanup();

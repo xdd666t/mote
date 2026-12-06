@@ -25,6 +25,21 @@ type TrayContributor interface {
 	HandleTrayAction(ctx context.Context, actionID string) (handled bool, err error)
 }
 
+// TraceAwareTrayContributor 供托盘贡献者声明会触发托盘与任务栏同步刷新的 OperationTrace 键前缀，
+// 使 app/background 无需硬编码具体工坊的 trace 键名。
+type TraceAwareTrayContributor interface {
+	TrayRefreshTracePrefixes() []string
+}
+
+// SyncModuleDiffEntry 描述单一可同步子模块恢复前的差异预测统计（供 WebDAV 与各工坊解耦）。
+type SyncModuleDiffEntry struct {
+	Label     string `json:"label"`
+	Added     int    `json:"added"`
+	Updated   int    `json:"updated"`
+	KeptLocal int    `json:"keptLocal"`
+	Removed   int    `json:"removed"`
+}
+
 // DesktopReleaseInfo 描述桌面宿主原生自更新器（MyGo）返回的远端版本信息与热更新安装动作。
 type DesktopReleaseInfo struct {
 	Version     string

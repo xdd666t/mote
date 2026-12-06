@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { Check, FolderKanban, Pin, SlidersHorizontal, Tags } from "lucide-react";
 import { MotePopover } from "@mote/core-design-system";
-import type { AIPlatformScope, AccountGroup } from "./types";
-import type { AIHubConfigPreset, AIHubHealthFilter, AIHubSortBy } from "./store";
+import type { AIPlatformScope, AccountGroup } from "@mote/aihub-core";
+import type { AIHubConfigPreset, AIHubHealthFilter, AIHubSortBy } from "@mote/aihub-core";
 import { ConfigPresetBar } from "./ConfigPresetBar";
 
 const SortOptions: readonly { readonly value: AIHubSortBy; readonly label: string }[] = [

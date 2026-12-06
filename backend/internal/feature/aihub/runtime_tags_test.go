@@ -38,19 +38,19 @@ func TestTagRegistryLifecycleAndCascade(t *testing.T) {
 	defer rt.Shutdown(ctx)
 
 	// 1. 预置带旧标签的账号（含不同平台同名标签），并校验自动登记
-	rt.mu.Lock()
-	rt.state.AntigravityAccounts = []storedAntigravityAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().AntigravityAccounts = []storedAntigravityAccount{
 		{ID: "ag_1", Email: "a1@example.com", Tags: []string{"付费", "暂不可用"}},
 		{ID: "ag_2", Email: "a2@example.com", Tags: []string{"暂不可用"}},
 	}
-	rt.state.CodexAccounts = []storedCodexAccount{
+	rt.repo.StateLocked().CodexAccounts = []storedCodexAccount{
 		{ID: "cx_1", Email: "c1@example.com", AuthMode: "oauth", Tags: []string{"暂不可用"}},
 	}
 	if err := rt.saveStateLocked(ctx); err != nil {
-		rt.mu.Unlock()
+		rt.repo.Unlock()
 		t.Fatalf("save initial state: %v", err)
 	}
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	snap := rt.Snapshot()
 	if len(snap.Tags) != 3 {

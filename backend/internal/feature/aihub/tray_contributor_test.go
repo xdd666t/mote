@@ -337,14 +337,14 @@ func TestRuntimeTrayContributionReadsPersistedTabFilters(t *testing.T) {
 	rt := NewRuntimeWithHome(paths, dir, store, nil, nil, nil)
 	defer rt.Shutdown(context.Background())
 
-	rt.mu.Lock()
-	rt.state.ActiveAccountIDs[PlatformAntigravity] = "ag-active"
-	rt.state.AntigravityAccounts = []storedAntigravityAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformAntigravity] = "ag-active"
+	rt.repo.StateLocked().AntigravityAccounts = []storedAntigravityAccount{
 		{ID: "ag-active", Email: "active@outlook.com", Quota: &AntigravityQuota{SubscriptionTier: "ULTRA LITE", Buckets: []AntigravityQuotaBucket{{Key: "gemini:5h", Group: "gemini", Label: "Gemini · 5h", Percentage: 20}}}},
 		{ID: "ag-untagged", Email: "skip@gmail.com", Quota: &AntigravityQuota{SubscriptionTier: "PRO", Buckets: []AntigravityQuotaBucket{{Key: "gemini:5h", Group: "gemini", Label: "Gemini · 5h", Percentage: 100}}}},
 		{ID: "ag-paid", Email: "keep@gmail.com", Tags: []string{"付费"}, Quota: &AntigravityQuota{SubscriptionTier: "PRO", Buckets: []AntigravityQuotaBucket{{Key: "gemini:5h", Group: "gemini", Label: "Gemini · 5h", Percentage: 95}}}},
 	}
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	contrib := rt.TrayContribution()
 	agGroup := findTrayGroup(contrib.Items, "tray_group_ag")

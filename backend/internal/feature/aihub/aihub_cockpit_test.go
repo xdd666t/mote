@@ -555,7 +555,7 @@ func TestRecycleBinAndSwitchRollbackAndWSLAndCheckinAll(t *testing.T) {
 		}
 	}))
 	defer wbSrv.Close()
-	rt.workbuddyAPIBase = wbSrv.URL
+	rt.providers.WorkBuddy.APIBase = wbSrv.URL
 	if _, err = rt.upsertWorkBuddyAccount(ctx, wbUpsertInput{UID: "wb_chk_1", Email: "chk1@example.com", AccessToken: "tok1"}); err != nil {
 		t.Fatalf("upsert wb: %v", err)
 	}

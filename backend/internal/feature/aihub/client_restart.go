@@ -37,59 +37,6 @@ func clientStatusDetail(detected bool, exePath string, storeAppID string) string
 	}
 }
 
-func (r *Runtime) resolveCodexInstall(customPaths map[string]string) codexInstallTarget {
-	custom := ""
-	if customPaths != nil {
-		custom = strings.TrimSpace(customPaths[PlatformCodex])
-	}
-	storeInfo, hasStore := r.launcher().DetectCodexStoreApp()
-
-	// 若用户手工填写了非 WindowsApps 路径且文件存在，优先采用该独立可执行文件；
-	// 若手工指向了受保护的 WindowsApps\...，自动改走 Store AppUserModelId 激活，彻底规避裸启崩溃。
-	if custom != "" && fileExistsRegular(custom) {
-		if process.IsWindowsAppsPath(custom) {
-			if hasStore && storeInfo.AppUserModelID != "" {
-				return codexInstallTarget{
-					InstallKind: "msix",
-					StoreAppID:  storeInfo.AppUserModelID,
-					ExePath:     custom,
-					Version:     storeInfo.Version,
-				}
-			}
-		} else {
-			return codexInstallTarget{
-				InstallKind: "exe",
-				ExePath:     custom,
-			}
-		}
-	}
-
-	if hasStore && storeInfo.AppUserModelID != "" {
-		return codexInstallTarget{
-			InstallKind: "msix",
-			StoreAppID:  storeInfo.AppUserModelID,
-			ExePath:     storeInfo.MainExePath,
-			Version:     storeInfo.Version,
-		}
-	}
-
-	if exe := r.resolveClientExecutable(PlatformCodex, customPaths); exe != "" {
-		if process.IsWindowsAppsPath(exe) && hasStore && storeInfo.AppUserModelID != "" {
-			return codexInstallTarget{
-				InstallKind: "msix",
-				StoreAppID:  storeInfo.AppUserModelID,
-				ExePath:     exe,
-				Version:     storeInfo.Version,
-			}
-		}
-		return codexInstallTarget{
-			InstallKind: "exe",
-			ExePath:     exe,
-		}
-	}
-	return codexInstallTarget{InstallKind: "none"}
-}
-
 func (r *Runtime) resolveClientExecutable(platformID string, customPaths map[string]string) string {
 	if customPaths != nil {
 		if custom := strings.TrimSpace(customPaths[platformID]); custom != "" && fileExistsRegular(custom) {
@@ -225,12 +172,12 @@ func (r *Runtime) stopPlatformClient(ctx context.Context, platformID string) err
 }
 
 func (r *Runtime) launchPlatformClient(ctx context.Context, platformID string) error {
-	r.mu.RLock()
-	custom := make(map[string]string, len(r.state.Settings.CustomClientPaths))
-	for k, v := range r.state.Settings.CustomClientPaths {
+	r.repo.RLock()
+	custom := make(map[string]string, len(r.repo.StateLocked().Settings.CustomClientPaths))
+	for k, v := range r.repo.StateLocked().Settings.CustomClientPaths {
 		custom[k] = v
 	}
-	r.mu.RUnlock()
+	r.repo.RUnlock()
 
 	if platformID == PlatformCodex {
 		inst := r.resolveCodexInstall(custom)
@@ -268,9 +215,9 @@ func (r *Runtime) RestartPlatformClient(ctx context.Context, platformID, target 
 	plat := strings.ToLower(strings.TrimSpace(platformID))
 	tgt := strings.ToLower(strings.TrimSpace(target))
 
-	r.mu.RLock()
-	settings := r.state.Settings
-	r.mu.RUnlock()
+	r.repo.RLock()
+	settings := r.repo.StateLocked().Settings
+	r.repo.RUnlock()
 
 	switch plat {
 	case PlatformCodex:

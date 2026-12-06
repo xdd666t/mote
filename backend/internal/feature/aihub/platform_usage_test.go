@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"mote/backend/internal/core/foundation"
+	"mote/backend/internal/feature/aihub/usage"
 	_ "modernc.org/sqlite"
 )
 
@@ -36,8 +37,8 @@ func TestPlatformUsage_CodexJSONLAndCalibration(t *testing.T) {
 	reset5h := nowMs + 3*3600*1000
 	reset7d := nowMs + 5*24*3600*1000
 
-	rt.mu.Lock()
-	rt.state.CodexAccounts = []storedCodexAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().CodexAccounts = []storedCodexAccount{
 		{
 			ID:       "cx-plus",
 			Email:    "dev@codex.test",
@@ -59,9 +60,9 @@ func TestPlatformUsage_CodexJSONLAndCalibration(t *testing.T) {
 			AuthMode:    "apikey",
 		},
 	}
-	rt.state.ActiveAccountIDs[PlatformCodex] = "cx-plus"
-	rt.mu.Unlock()
-	rt.platformUsage.timelines.Record(PlatformCodex, "dev@codex.test", nowMs-3600_000, 2)
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformCodex] = "cx-plus"
+	rt.repo.Unlock()
+	rt.usageEngine.RecordPlatformTimeline(PlatformCodex, "dev@codex.test", nowMs-3600_000, 2)
 
 	// 写入 Codex rollout JSONL：包含累计 token_count、重复快照（须跳过）、缺省 last_token_usage 的差分、以及 turn_aborted 错误
 	sessDir := filepath.Join(homeDir, ".codex", "sessions", "2026", "12", "06")
@@ -139,7 +140,7 @@ func TestPlatformUsage_TraeCloudSyncAndArchive(t *testing.T) {
 
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != traeUsageSessionPath {
+		if r.URL.Path != usage.TraeUsageSessionPath {
 			http.NotFound(w, r)
 			return
 		}
@@ -164,15 +165,15 @@ func TestPlatformUsage_TraeCloudSyncAndArchive(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rt.traeGlobalAPIBase = srv.URL
+	rt.providers.Trae.GlobalAPIBase = srv.URL
 	rt.httpClient = srv.Client()
 
 	sealedTok, err := rt.sealSecret("jwt-trae-token")
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt.mu.Lock()
-	rt.state.TraeAccounts = []storedTraeAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().TraeAccounts = []storedTraeAccount{
 		{
 			ID:                "trae-g1",
 			Variant:           TraeVariantGlobal,
@@ -190,7 +191,7 @@ func TestPlatformUsage_TraeCloudSyncAndArchive(t *testing.T) {
 			},
 		},
 	}
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	// 未强制同步时零网络请求（cloud_unfetched）
 	idle := rt.GetPlatformUsageSummaries(PlatformTrae, false)
@@ -222,8 +223,8 @@ func TestPlatformUsage_QoderSQLiteAndChannelIsolation(t *testing.T) {
 	rt, homeDir := newIsolatedUsageRuntime(t)
 	nowMs := time.Now().UnixMilli()
 
-	rt.mu.Lock()
-	rt.state.QoderAccounts = []storedQoderAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().QoderAccounts = []storedQoderAccount{
 		{
 			ID:      "qd-cn",
 			Channel: QoderChannelCN,
@@ -248,9 +249,9 @@ func TestPlatformUsage_QoderSQLiteAndChannelIsolation(t *testing.T) {
 			},
 		},
 	}
-	rt.mu.Unlock()
-	rt.platformUsage.timelines.Record(QoderChannelCN, "cn@qoder.test", nowMs-3600_000, 1)
-	rt.platformUsage.timelines.Record(QoderChannelGlobal, "global@qoder.test", nowMs-3600_000, 1)
+	rt.repo.Unlock()
+	rt.usageEngine.RecordPlatformTimeline(QoderChannelCN, "cn@qoder.test", nowMs-3600_000, 1)
+	rt.usageEngine.RecordPlatformTimeline(QoderChannelGlobal, "global@qoder.test", nowMs-3600_000, 1)
 
 	// 创建 QoderCN 只读 local.db（含 chat_message.token_info 与敏感正文，验证绝不修改 DB 且隔离渠道）
 	cnDBPath := filepath.Join(rt.appDataDir, "QoderCN", "SharedClientCache", "cache", "db", "local.db")
@@ -328,7 +329,7 @@ func TestPlatformUsage_CursorThreeWayFallbackAndDegrade(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rt.cursorWebBaseURL = srv.URL
+	rt.providers.Cursor.WebBaseURL = srv.URL
 	rt.httpClient = srv.Client()
 
 	// 构造满足 cursorSessionCookieHeader 格式的 JWT (sub=auth0|user_123)
@@ -339,8 +340,8 @@ func TestPlatformUsage_CursorThreeWayFallbackAndDegrade(t *testing.T) {
 	}
 	planUsed := int64(450)
 	planLimit := int64(2000)
-	rt.mu.Lock()
-	rt.state.CursorAccounts = []storedCursorAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().CursorAccounts = []storedCursorAccount{
 		{
 			ID:                "cur-pro",
 			Email:             "pro@cursor.test",
@@ -357,7 +358,7 @@ func TestPlatformUsage_CursorThreeWayFallbackAndDegrade(t *testing.T) {
 			},
 		},
 	}
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	// 路线 1/2 失败 -> 路线 3 CSV 回退成功
 	synced := rt.TriggerPlatformUsageScan(t.Context(), PlatformCursor, "")
@@ -372,11 +373,11 @@ func TestPlatformUsage_CursorThreeWayFallbackAndDegrade(t *testing.T) {
 	// 验证 Cloudflare HTML 拦截时的诚实降级（新建独立 runtime 验证无缓存降级）
 	rt2, _ := newIsolatedUsageRuntime(t)
 	mode = "cf_blocked"
-	rt2.cursorWebBaseURL = srv.URL
+	rt2.providers.Cursor.WebBaseURL = srv.URL
 	rt2.httpClient = srv.Client()
 	sealedTok2, _ := rt2.sealSecret(fakeJWT)
-	rt2.mu.Lock()
-	rt2.state.CursorAccounts = []storedCursorAccount{
+	rt2.repo.Lock()
+	rt2.repo.StateLocked().CursorAccounts = []storedCursorAccount{
 		{
 			ID:                "cur-cf",
 			Email:             "cf@cursor.test",
@@ -389,7 +390,7 @@ func TestPlatformUsage_CursorThreeWayFallbackAndDegrade(t *testing.T) {
 			},
 		},
 	}
-	rt2.mu.Unlock()
+	rt2.repo.Unlock()
 	degraded := rt2.TriggerPlatformUsageScan(t.Context(), PlatformCursor, "")
 	cfSum := degraded.Summaries["cur-cf"]
 	if cfSum.SyncStatus != "cloud_unavailable" || cfSum.OfficialLimitUsd == nil || math.Abs(*cfSum.OfficialLimitUsd-20.0) > 0.01 {
@@ -401,8 +402,8 @@ func TestPlatformUsage_WorkBuddyHonestDegradeAndJSONLPlus429(t *testing.T) {
 	rt, homeDir := newIsolatedUsageRuntime(t)
 	nowMs := time.Now().UnixMilli()
 
-	rt.mu.Lock()
-	rt.state.WorkBuddyAccounts = []storedWorkBuddyAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().WorkBuddyAccounts = []storedWorkBuddyAccount{
 		{
 			ID:    "wb-1",
 			Email: "user@wb.test",
@@ -417,9 +418,9 @@ func TestPlatformUsage_WorkBuddyHonestDegradeAndJSONLPlus429(t *testing.T) {
 			},
 		},
 	}
-	rt.state.ActiveAccountIDs[PlatformWorkBuddy] = "wb-1"
-	rt.mu.Unlock()
-	rt.platformUsage.timelines.Record(PlatformWorkBuddy, "user@wb.test", nowMs-3600_000, 1)
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformWorkBuddy] = "wb-1"
+	rt.repo.Unlock()
+	rt.usageEngine.RecordPlatformTimeline(PlatformWorkBuddy, "user@wb.test", nowMs-3600_000, 1)
 
 	// 场景 1：无本地 JSONL 日志时诚实降级为 no_local_logs，绝不伪造 Token
 	emptyRes := rt.GetPlatformUsageSummaries(PlatformWorkBuddy, true)
@@ -483,12 +484,12 @@ func TestPlatformUsage_KiroCreditsLedgerHonestyAndPricing(t *testing.T) {
 			UsageResetAt:     resetAt,
 		},
 	}
-	rt.mu.Lock()
-	rt.state.KiroAccounts = []storedKiroAccount{acc1}
-	rt.mu.Unlock()
+	rt.repo.Lock()
+	rt.repo.StateLocked().KiroAccounts = []storedKiroAccount{acc1}
+	rt.repo.Unlock()
 
 	// 写入两次快照：12.5 -> 30.5（增量 +18.0）
-	rt.platformUsage.kiroLedger.Observe(acc1.ID, acc1.Email, acc1.Quota, nowMs-24*3600*1000)
+	rt.usageEngine.KiroLedger.Observe(acc1.ID, acc1.Email, acc1.Quota, nowMs-24*3600*1000)
 	acc2 := acc1
 	acc2.Quota = &KiroQuota{
 		HasCredits:       true,
@@ -499,10 +500,10 @@ func TestPlatformUsage_KiroCreditsLedgerHonestyAndPricing(t *testing.T) {
 		RemainingPercent: 94,
 		UsageResetAt:     resetAt,
 	}
-	rt.mu.Lock()
-	rt.state.KiroAccounts = []storedKiroAccount{acc2}
-	rt.mu.Unlock()
-	rt.platformUsage.kiroLedger.Observe(acc2.ID, acc2.Email, acc2.Quota, nowMs)
+	rt.repo.Lock()
+	rt.repo.StateLocked().KiroAccounts = []storedKiroAccount{acc2}
+	rt.repo.Unlock()
+	rt.usageEngine.KiroLedger.Observe(acc2.ID, acc2.Email, acc2.Quota, nowMs)
 
 	res := rt.GetPlatformUsageSummaries(PlatformKiro, false)
 	if res.Capabilities.Mode != "credits_snapshot" || res.Capabilities.HasCacheMetrics || res.Capabilities.LimitationNotice == "" {

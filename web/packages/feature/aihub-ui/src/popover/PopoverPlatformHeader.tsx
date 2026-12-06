@@ -10,9 +10,9 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import type { AIPlatformId } from "../types";
-import { AIHubPlatformIds } from "../store";
-import { PlatformLogoIcon, PlatformMetaMap } from "../platformMeta";
+import type { AIPlatformId } from "@mote/aihub-core";
+import { AIHubPlatformIds } from "@mote/aihub-core";
+import { PlatformLogoIcon, PlatformMetaMap } from "@mote/aihub-core";
 
 export const POPOVER_PLATFORM_SHORT: Readonly<Record<AIPlatformId, string>> = {
   codex: "Codex",

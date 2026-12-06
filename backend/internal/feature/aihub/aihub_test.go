@@ -18,6 +18,7 @@ import (
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/logging"
 	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/feature/aihub/hostenv"
 )
 
 func newTestRuntime(t *testing.T) (*Runtime, string) {
@@ -42,9 +43,9 @@ func newTestRuntime(t *testing.T) (*Runtime, string) {
 	}
 	logger := logging.NewLogger(100)
 	rt := NewRuntimeWithHome(paths, home, store, vault, logger, nil)
-	rt.codexOAuthClientID = "test-codex-client-id"
-	rt.agOAuthClientID = "test-ag-client-id"
-	rt.agOAuthClientSecret = "test-ag-client-secret"
+	rt.providers.Codex.OAuthClientID = "test-codex-client-id"
+	rt.providers.Antigravity.OAuthClientID = "test-ag-client-id"
+	rt.providers.Antigravity.OAuthClientSecret = "test-ag-client-secret"
 	// 测试期间关闭定时自动刷新，避免后台并发访问已关闭的 httptest.Server
 	_, _ = rt.UpdateSettings(context.Background(), SettingsPatchInput{AutoRefreshMinutes: intPtr(0)})
 	t.Cleanup(func() {
@@ -214,8 +215,8 @@ func TestCodexImportRefreshSwitchAndAPIKey(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.codexAuthBaseURL = srv.URL
-	rt.codexUsageURL = srv.URL + "/wham/usage"
+	rt.providers.Codex.AuthBaseURL = srv.URL
+	rt.providers.Codex.UsageURL = srv.URL + "/wham/usage"
 
 	// 写入模拟本机 ~/.codex/auth.json（包含自定义保留键）
 	codexDir := filepath.Join(home, ".codex")
@@ -349,10 +350,10 @@ func TestAntigravityQuota403AndSwitchInjection(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.antigravityTokenURL = srv.URL + "/token"
-	rt.antigravityUserURL = srv.URL + "/userinfo"
-	rt.antigravityDailyURL = srv.URL
-	rt.antigravityProdURL = srv.URL
+	rt.providers.Antigravity.TokenURL = srv.URL + "/token"
+	rt.providers.Antigravity.UserURL = srv.URL + "/userinfo"
+	rt.providers.Antigravity.DailyURL = srv.URL
+	rt.providers.Antigravity.ProdURL = srv.URL
 
 	// 准备临时 state.vscdb 测试 SQLite Protobuf 注入
 	dbDir := filepath.Join(rt.appDataDir, "Antigravity IDE", "User", "globalStorage")
@@ -375,7 +376,7 @@ func TestAntigravityQuota403AndSwitchInjection(t *testing.T) {
 	}
 
 	// 预置内存凭据库中的旧登录态，验证切号仅写入隔离内存库（绝不碰真实 Windows 凭据管理器）、不写明文回退文件且快照全加密
-	memCreds, ok := rt.creds.(*memoryCredentialStore)
+	memCreds, ok := rt.creds.(*hostenv.MemoryCredentialStore)
 	if !ok {
 		t.Fatalf("expected isolated memoryCredentialStore in test runtime, got %T", rt.creds)
 	}
@@ -466,7 +467,7 @@ func TestHostIsolationAndNoHardcodedOAuthSecrets(t *testing.T) {
 	rt := NewRuntimeWithHome(paths, home, store, vault, logging.NewLogger(50), nil)
 	defer rt.Shutdown(context.Background())
 
-	if _, isMem := rt.creds.(*memoryCredentialStore); !isMem {
+	if _, isMem := rt.creds.(*hostenv.MemoryCredentialStore); !isMem {
 		t.Fatalf("NewRuntimeWithHome must use memoryCredentialStore, got %T", rt.creds)
 	}
 	if !strings.HasPrefix(rt.appDataDir, home) || !strings.HasPrefix(rt.localAppDir, home) || !strings.HasPrefix(rt.codexHomeDir(), home) {
@@ -500,7 +501,7 @@ func TestWorkBuddyEncryptedLocalImportCreditsCheckinAndSwitch(t *testing.T) {
 	for i := range rawKey {
 		rawKey[i] = byte(70 + i)
 	}
-	rt.wbKeyOverride = newWBOfficialKey(rawKey)
+	rt.providers.WorkBuddy.WBKeyOverride = newWBOfficialKey(rawKey)
 
 	checkedIn := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -614,7 +615,7 @@ func TestWorkBuddyEncryptedLocalImportCreditsCheckinAndSwitch(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.workbuddyAPIBase = srv.URL
+	rt.providers.WorkBuddy.APIBase = srv.URL
 
 	// 写入加密版 workbuddy-desktop.info
 	authFile := rt.workBuddyAuthFilePath()
@@ -630,7 +631,7 @@ func TestWorkBuddyEncryptedLocalImportCreditsCheckinAndSwitch(t *testing.T) {
 			map[string]any{"uid": "wb_u1", "nickname": "大橘", "lastLogin": true},
 		},
 	}
-	encSession, err := encodeWBSessionWithKey(plainSession, rt.wbKeyOverride)
+	encSession, err := encodeWBSessionWithKey(plainSession, rt.providers.WorkBuddy.WBKeyOverride)
 	if err != nil {
 		t.Fatalf("encode local wb: %v", err)
 	}
@@ -725,9 +726,9 @@ func TestOAuthExternalFileAndLocalClientDiscovery(t *testing.T) {
 
 	// 1. 验证从隔离目录中模拟的本机 Antigravity 客户端 (app.asar + language_server.exe) 自动发现并多密钥配对
 	rt, _ := newTestRuntime(t)
-	rt.agOAuthClientID = ""
-	rt.agOAuthClientSecret = ""
-	rt.codexOAuthClientID = ""
+	rt.providers.Antigravity.OAuthClientID = ""
+	rt.providers.Antigravity.OAuthClientSecret = ""
+	rt.providers.Codex.OAuthClientID = ""
 
 	agResDir := filepath.Join(rt.localAppDir, "Programs", "Antigravity", "resources")
 	agBinDir := filepath.Join(agResDir, "bin")
@@ -774,7 +775,7 @@ func TestOAuthExternalFileAndLocalClientDiscovery(t *testing.T) {
 		})
 	}))
 	defer srv.Close()
-	rt.antigravityTokenURL = srv.URL
+	rt.providers.Antigravity.TokenURL = srv.URL
 
 	tok, errCode, err := rt.refreshAntigravityToken(ctx, "1//test-refresh-discovered")
 	if err != nil || errCode != "" || tok.AccessToken != "ya29.discovered-access" {

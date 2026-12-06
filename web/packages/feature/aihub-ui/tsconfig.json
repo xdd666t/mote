@@ -5,12 +5,39 @@
     "outDir": "./.tsbuild",
     "tsBuildInfoFile": "./.tsbuild/tsconfig.tsbuildinfo"
   },
-  "include": ["src"],
+  "include": [
+    "src"
+  ],
   "references": [
-    { "path": "../../core/foundation" },
-    { "path": "../../core/persistence" },
-    { "path": "../../core/navigation" },
-    { "path": "../../core/design-system" },
-    { "path": "../../app/desktop-ipc" }
+    {
+      "path": "../../aihub/automation"
+    },
+    {
+      "path": "../../aihub/core"
+    },
+    {
+      "path": "../../aihub/instances"
+    },
+    {
+      "path": "../../aihub/platforms"
+    },
+    {
+      "path": "../../aihub/transfer"
+    },
+    {
+      "path": "../../aihub/usage"
+    },
+    {
+      "path": "../../app/desktop-ipc"
+    },
+    {
+      "path": "../../core/design-system"
+    },
+    {
+      "path": "../../core/foundation"
+    },
+    {
+      "path": "../../core/navigation"
+    }
   ]
 }

@@ -22,8 +22,8 @@ func seedCodexAccountForOrderTest(t *testing.T, rt *Runtime, id, email, token st
 	if err != nil {
 		t.Fatalf("seal refresh token: %v", err)
 	}
-	rt.mu.Lock()
-	rt.state.CodexAccounts = append(rt.state.CodexAccounts, storedCodexAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().CodexAccounts = append(rt.repo.StateLocked().CodexAccounts, storedCodexAccount{
 		ID:                 id,
 		Email:              email,
 		DisplayName:        email,
@@ -34,7 +34,7 @@ func seedCodexAccountForOrderTest(t *testing.T, rt *Runtime, id, email, token st
 		AccessTokenSealed:  accessSealed,
 		RefreshTokenSealed: refreshSealed,
 	})
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 }
 
 func TestRefreshAllWithOrder_VisibleFirstThenHiddenStrictlyInOrder(t *testing.T) {
@@ -78,7 +78,7 @@ func TestRefreshAllWithOrder_VisibleFirstThenHiddenStrictlyInOrder(t *testing.T)
 		})
 	}))
 	defer srv.Close()
-	rt.codexUsageURL = srv.URL + "/wham/usage"
+	rt.providers.Codex.UsageURL = srv.URL + "/wham/usage"
 
 	seedCodexAccountForOrderTest(t, rt, "c1", "one@example.com", "tok_c1", 0)
 	seedCodexAccountForOrderTest(t, rt, "c2", "two@example.com", "tok_c2", 1)
@@ -155,7 +155,7 @@ func TestRefreshAllWithOrder_EdgeCases(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"plan_type": "pro"})
 	}))
 	defer srv.Close()
-	rt.codexUsageURL = srv.URL + "/wham/usage"
+	rt.providers.Codex.UsageURL = srv.URL + "/wham/usage"
 
 	seedCodexAccountForOrderTest(t, rt, "a1", "a1@example.com", "tok_a1", 0)
 	seedCodexAccountForOrderTest(t, rt, "a2", "a2@example.com", "tok_a2", 1)

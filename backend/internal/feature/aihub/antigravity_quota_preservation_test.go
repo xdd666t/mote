@@ -100,10 +100,10 @@ func TestAntigravityQuotaValidationAndStale403Preservation(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.antigravityTokenURL = srv.URL + "/token"
-	rt.antigravityUserURL = srv.URL + "/userinfo"
-	rt.antigravityDailyURL = srv.URL
-	rt.antigravityProdURL = srv.URL
+	rt.providers.Antigravity.TokenURL = srv.URL + "/token"
+	rt.providers.Antigravity.UserURL = srv.URL + "/userinfo"
+	rt.providers.Antigravity.DailyURL = srv.URL
+	rt.providers.Antigravity.ProdURL = srv.URL
 
 	// 1. 首次健康刷新：写入 PRO + 2 个配额桶 + 积分
 	snap, cnt, err := rt.ImportTokens(ctx, PlatformAntigravity, "1//ag-refresh-preserve")
@@ -203,10 +203,10 @@ func TestAntigravityFreeAccountSummary403NotFalsePositive(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.antigravityTokenURL = srv.URL + "/token"
-	rt.antigravityUserURL = srv.URL + "/userinfo"
-	rt.antigravityDailyURL = srv.URL
-	rt.antigravityProdURL = srv.URL
+	rt.providers.Antigravity.TokenURL = srv.URL + "/token"
+	rt.providers.Antigravity.UserURL = srv.URL + "/userinfo"
+	rt.providers.Antigravity.DailyURL = srv.URL
+	rt.providers.Antigravity.ProdURL = srv.URL
 
 	snap, cnt, err := rt.ImportTokens(ctx, PlatformAntigravity, "1//free-rt")
 	if err != nil || cnt != 1 {
@@ -247,12 +247,12 @@ func TestAntigravityCLIValidationPreservedOnStaleHTTPFallback(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.antigravityTokenURL = srv.URL + "/token"
-	rt.antigravityUserURL = srv.URL + "/userinfo"
-	rt.antigravityDailyURL = srv.URL
-	rt.antigravityProdURL = srv.URL
-	rt.agyBinaryOverride = "fake-agy"
-	rt.agyRunner = func(ctx context.Context, binary string, args []string, workDir string, extraEnv []string, removeEnv []string) (process.CaptureResult, error) {
+	rt.providers.Antigravity.TokenURL = srv.URL + "/token"
+	rt.providers.Antigravity.UserURL = srv.URL + "/userinfo"
+	rt.providers.Antigravity.DailyURL = srv.URL
+	rt.providers.Antigravity.ProdURL = srv.URL
+	rt.providers.Antigravity.AgyBinaryOverride = "fake-agy"
+	rt.providers.Antigravity.AgyRunner = func(ctx context.Context, binary string, args []string, workDir string, extraEnv []string, removeEnv []string) (process.CaptureResult, error) {
 		if len(args) > 0 && args[0] == "--version" {
 			return process.CaptureResult{ExitCode: 0, Stdout: []byte("agy 1.5.25\n")}, nil
 		}
@@ -334,10 +334,10 @@ func TestAntigravityValidationUnsticksOnFreeDowngradeOrSubscriptionRequired(t *t
 				}
 			}))
 			defer srv.Close()
-			rt.antigravityTokenURL = srv.URL + "/token"
-			rt.antigravityUserURL = srv.URL + "/userinfo"
-			rt.antigravityDailyURL = srv.URL
-			rt.antigravityProdURL = srv.URL
+			rt.providers.Antigravity.TokenURL = srv.URL + "/token"
+			rt.providers.Antigravity.UserURL = srv.URL + "/userinfo"
+			rt.providers.Antigravity.DailyURL = srv.URL
+			rt.providers.Antigravity.ProdURL = srv.URL
 
 			snap, cnt, err := rt.ImportTokens(ctx, PlatformAntigravity, "1//unstick-rt")
 			if err != nil || cnt != 1 {
@@ -402,10 +402,10 @@ func TestAntigravityReOAuthClearsPriorValidationState(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.antigravityTokenURL = srv.URL + "/token"
-	rt.antigravityUserURL = srv.URL + "/userinfo"
-	rt.antigravityDailyURL = srv.URL
-	rt.antigravityProdURL = srv.URL
+	rt.providers.Antigravity.TokenURL = srv.URL + "/token"
+	rt.providers.Antigravity.UserURL = srv.URL + "/userinfo"
+	rt.providers.Antigravity.DailyURL = srv.URL
+	rt.providers.Antigravity.ProdURL = srv.URL
 
 	snap, cnt, err := rt.ImportTokens(ctx, PlatformAntigravity, "1//reoauth-rt")
 	if err != nil || cnt != 1 {
@@ -462,16 +462,16 @@ func TestAntigravityCLIValidationURLExtractionAndOAuthCompletionNotice(t *testin
 		}
 	}))
 	defer srv.Close()
-	rt.antigravityTokenURL = srv.URL + "/token"
-	rt.antigravityUserURL = srv.URL + "/userinfo"
-	rt.antigravityDailyURL = srv.URL
-	rt.antigravityProdURL = srv.URL
+	rt.providers.Antigravity.TokenURL = srv.URL + "/token"
+	rt.providers.Antigravity.UserURL = srv.URL + "/userinfo"
+	rt.providers.Antigravity.DailyURL = srv.URL
+	rt.providers.Antigravity.ProdURL = srv.URL
 
 	// 1. CLI 报错 VALIDATION_REQUIRED 且 validation_url 仅出现在 cli.log 中时，应提取并补齐 authuser/login_hint，
 	// 同时 OAuth 完成后在 OAuthSessionView 中如实返回 warning 与 validationUrl（而不是静默绿色成功）。
-	rt.agyBinaryOverride = "mock-agy"
+	rt.providers.Antigravity.AgyBinaryOverride = "mock-agy"
 	cliLogWithURL := true
-	rt.agyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
+	rt.providers.Antigravity.AgyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
 		if len(args) > 0 && args[0] == "--version" {
 			return process.CaptureResult{Stdout: []byte("agy 1.6.5\n"), ExitCode: 0}, nil
 		}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "../types";
+import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "@mote/aihub-core";
 import {
   collectAllTags,
   collectScopedCategoryCounts,
@@ -9,11 +9,11 @@ import {
   filterAndSortCodex,
   filterAndSortWorkBuddy,
   mergeVisibleReorder,
-} from "../accountFilters";
+} from "@mote/aihub-core";
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
-import { createAIHubStore, selectActiveTabFilter } from "../store";
+import { createAIHubStore, selectActiveTabFilter } from "@mote/aihub-core";
 import { buildUnifiedTableRows } from "../CompactAccountTable";
-import { formatCredits, formatRemainingDuration, maskIdentity, planBadgeTone, quotaTone } from "../platformMeta";
+import { formatCredits, formatRemainingDuration, maskIdentity, planBadgeTone, quotaTone } from "@mote/aihub-core";
 
 const sampleCodex: CodexAccountRecord[] = [
   {

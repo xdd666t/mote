@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"mote/backend/internal/core/process"
+	"mote/backend/internal/feature/aihub/hostenv"
 )
 
 func TestAntigravityConservativeHybridAndHardStop(t *testing.T) {
@@ -47,8 +48,8 @@ func TestAntigravityConservativeHybridAndHardStop(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.antigravityDailyURL = srv.URL
-	rt.antigravityTokenURL = srv.URL + "/token"
+	rt.providers.Antigravity.DailyURL = srv.URL
+	rt.providers.Antigravity.TokenURL = srv.URL + "/token"
 
 	acc, err := rt.upsertAntigravityAccount(ctx, "guard@gmail.com", "Guard User", agTokenResponse{
 		AccessToken:  "ag-access-1",
@@ -61,8 +62,8 @@ func TestAntigravityConservativeHybridAndHardStop(t *testing.T) {
 	}
 
 	// 1. agy 返回 VALIDATION_REQUIRED / ACCOUNT_DISABLED 时严禁回退 HTTP
-	rt.agyBinaryOverride = "mock-agy"
-	rt.agyRunner = func(_ context.Context, _ string, args []string, _ string, _ []string, _ []string) (process.CaptureResult, error) {
+	rt.providers.Antigravity.AgyBinaryOverride = "mock-agy"
+	rt.providers.Antigravity.AgyRunner = func(_ context.Context, _ string, args []string, _ string, _ []string, _ []string) (process.CaptureResult, error) {
 		if len(args) > 0 && args[0] == "--version" {
 			return process.CaptureResult{Stdout: []byte("agy 1.6.2\n"), ExitCode: 0}, nil
 		}
@@ -78,7 +79,7 @@ func TestAntigravityConservativeHybridAndHardStop(t *testing.T) {
 		t.Fatalf("expected 0 HTTP fallback hits on VALIDATION_REQUIRED, got %d", httpHits.Load())
 	}
 
-	rt.agyRunner = func(_ context.Context, _ string, args []string, _ string, _ []string, _ []string) (process.CaptureResult, error) {
+	rt.providers.Antigravity.AgyRunner = func(_ context.Context, _ string, args []string, _ string, _ []string, _ []string) (process.CaptureResult, error) {
 		if len(args) > 0 && args[0] == "--version" {
 			return process.CaptureResult{Stdout: []byte("agy 1.6.2\n"), ExitCode: 0}, nil
 		}
@@ -99,8 +100,8 @@ func TestAntigravityConservativeHybridAndHardStop(t *testing.T) {
 	}
 
 	// 2. agy 缺失时：后台自动刷新(isManual=false)严禁回退 HTTP；手动刷新(isManual=true)单次命中 loadCodeAssist 403 即熔断
-	rt.agyBinaryOverride = ""
-	rt.agyRunner = nil
+	rt.providers.Antigravity.AgyBinaryOverride = ""
+	rt.providers.Antigravity.AgyRunner = nil
 	if err = rt.refreshAntigravityAccountWithMode(ctx, acc.ID, false, false); err == nil {
 		t.Fatal("expected background refresh blocked when agy missing")
 	}
@@ -286,10 +287,10 @@ func TestCodexAntiReusedAuthoritySyncAndSwitchGuards(t *testing.T) {
 	if err = validateCodexSwitchPreconditions(storedCodexAccount{AuthMode: "oauth", DeviceRestricted: true}); err == nil {
 		t.Fatal("expected device-restricted Codex account blocked before switch")
 	}
-	if !isExplicitCodexDeviceLimitMessage([]byte(`{"error":{"message":"Device limit reached"}}`)) {
+	if !hostenv.IsExplicitCodexDeviceLimitMessage([]byte(`{"error":{"message":"Device limit reached"}}`)) {
 		t.Fatal("expected exact Device limit reached detected")
 	}
-	if isExplicitCodexDeviceLimitMessage([]byte(`{"error":{"message":"Device limit reached for workspace"}}`)) {
+	if hostenv.IsExplicitCodexDeviceLimitMessage([]byte(`{"error":{"message":"Device limit reached for workspace"}}`)) {
 		t.Fatal("expected non-exact fuzzy device message NOT to false-positive")
 	}
 
@@ -307,7 +308,7 @@ func TestCodexAntiReusedAuthoritySyncAndSwitchGuards(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"plan_type": "team", "active_until": "2027-01-15T00:00:00Z"})
 	}))
 	defer subSrv.Close()
-	rt.codexSubscriptionsURL = subSrv.URL
+	rt.providers.Codex.SubscriptionsURL = subSrv.URL
 	subMeta := rt.fetchCodexSubscriptionFallback(ctx, newerJWT, "acct_a")
 	if subMeta.PlanType != "team" || subMeta.SubscriptionActiveUntil != "2027-01-15T00:00:00Z" {
 		t.Fatalf("unexpected subscription fallback meta: %+v", subMeta)
@@ -356,7 +357,7 @@ func TestWorkBuddyV59ThreeEndpointAndReauthClassification(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.workbuddyAPIBase = srv.URL
+	rt.providers.WorkBuddy.APIBase = srv.URL
 
 	merged, err := rt.fetchWorkBuddyResourceV59(ctx, "wb-tok", "u1", "copilot.tencent.com")
 	if err != nil {
@@ -436,7 +437,7 @@ func TestWorkBuddyPersonalWhitespaceEnterpriseIDUsesNonV2ResourceRoutes(t *testi
 		}
 	}))
 	defer srv.Close()
-	rt.workbuddyAPIBase = srv.URL
+	rt.providers.WorkBuddy.APIBase = srv.URL
 
 	acc, err := rt.upsertWorkBuddyAccount(ctx, wbUpsertInput{
 		UID: "wb-personal-1", Email: "p@example.com", AccessToken: "tok-p1",
@@ -446,13 +447,13 @@ func TestWorkBuddyPersonalWhitespaceEnterpriseIDUsesNonV2ResourceRoutes(t *testi
 		t.Fatalf("upsert personal wb failed: %v", err)
 	}
 	// Simulate legacy stored whitespace-only enterpriseId
-	rt.mu.Lock()
-	for i := range rt.state.WorkBuddyAccounts {
-		if rt.state.WorkBuddyAccounts[i].ID == acc.ID {
-			rt.state.WorkBuddyAccounts[i].EnterpriseID = "   "
+	rt.repo.Lock()
+	for i := range rt.repo.StateLocked().WorkBuddyAccounts {
+		if rt.repo.StateLocked().WorkBuddyAccounts[i].ID == acc.ID {
+			rt.repo.StateLocked().WorkBuddyAccounts[i].EnterpriseID = "   "
 		}
 	}
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	if err = rt.refreshWorkBuddyAccount(ctx, acc.ID); err != nil {
 		t.Fatalf("refreshWorkBuddyAccount failed: %v", err)
@@ -544,7 +545,7 @@ func TestGlobalSingleflightAndForegroundActiveRefresh(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.workbuddyAPIBase = srv.URL
+	rt.providers.WorkBuddy.APIBase = srv.URL
 
 	wbAcc, err := rt.upsertWorkBuddyAccount(ctx, wbUpsertInput{
 		UID: "fg-u1", Email: "fg@qq.com", AccessToken: "wb-fg-tok", RefreshToken: "wb-fg-rt",
@@ -553,9 +554,9 @@ func TestGlobalSingleflightAndForegroundActiveRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upsert wb failed: %v", err)
 	}
-	rt.mu.Lock()
-	rt.state.ActiveAccountIDs[PlatformWorkBuddy] = wbAcc.ID
-	rt.mu.Unlock()
+	rt.repo.Lock()
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformWorkBuddy] = wbAcc.ID
+	rt.repo.Unlock()
 
 	// Scoped to codex should NOT touch workbuddy
 	if _, n := rt.RefreshActiveOnForeground(ctx, PlatformCodex); n != 0 || wbCalls.Load() != 0 {
@@ -660,9 +661,9 @@ func TestAgyCLIInstallerResumeVerifyExtractAndCancel(t *testing.T) {
 	defer srv.Close()
 	srvURL = srv.URL
 
-	rt.agyAllowLoopbackTest = true
-	rt.agyManifestBaseURL = srvURL + "/manifests"
-	rt.agyRunner = func(_ context.Context, binPath string, args []string, _ string, _ []string, _ []string) (process.CaptureResult, error) {
+	rt.providers.Antigravity.AgyAllowLoopbackTest = true
+	rt.providers.Antigravity.AgyManifestBaseURL = srvURL + "/manifests"
+	rt.providers.Antigravity.AgyRunner = func(_ context.Context, binPath string, args []string, _ string, _ []string, _ []string) (process.CaptureResult, error) {
 		if len(args) > 0 && args[0] == "--version" {
 			if _, err := os.Stat(binPath); err != nil {
 				return process.CaptureResult{ExitCode: 1}, err

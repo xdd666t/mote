@@ -2,21 +2,21 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
-import { AntigravityCliFloatingCard } from "../AntigravityCliFloatingCard";
-import { useAgyCliController } from "../useAgyCliInstaller";
-import { useForegroundActiveRefresh } from "../useForegroundActiveRefresh";
+import { AntigravityCliFloatingCard } from "@mote/aihub-platforms";
+import { useAgyCliController } from "@mote/aihub-platforms";
+import { useForegroundActiveRefresh } from "@mote/aihub-core";
 import { AIHubSettingsDialog } from "../dialogs/AIHubSettingsDialog";
-import { QuotaRefreshStrategyDialog } from "../dialogs/QuotaRefreshStrategyDialog";
-import { ImportWizardDialog } from "../dialogs/ImportWizardDialog";
-import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
-import { CodexAccountCard } from "../cards/CodexAccountCard";
+import { QuotaRefreshStrategyDialog } from "@mote/aihub-automation";
+import { ImportWizardDialog } from "@mote/aihub-transfer";
+import { AntigravityAccountCard } from "@mote/aihub-platforms";
+import { CodexAccountCard } from "@mote/aihub-platforms";
 import {
   DefaultAutoGuardSettings,
   type AIHubSettings,
   type AgyCLIInstallStatus,
   type AntigravityAccountRecord,
   type CodexAccountRecord,
-} from "../types";
+} from "@mote/aihub-core";
 
 afterEach(() => {
   cleanup();

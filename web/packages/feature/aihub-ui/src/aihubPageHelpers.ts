@@ -6,7 +6,7 @@ import {
   type AIPlatformScope,
   type AccountTag,
   type RegionFilterValue,
-} from "./types";
+} from "@mote/aihub-core";
 import {
   collectScopedCategoryCounts,
   filterAndSortAntigravity,
@@ -18,8 +18,8 @@ import {
   filterAndSortWorkBuddy,
   type AccountFilterCriteria,
   type ExtraPlatformLists,
-} from "./accountFilters";
-import type { AIHubTabFilterState, AccountDetailTarget } from "./store";
+} from "@mote/aihub-core";
+import type { AIHubTabFilterState, AccountDetailTarget } from "@mote/aihub-core";
 import type { ResolvedDetailAccount } from "./dialogs/AccountDetailDialog";
 
 export function extractExtraLists(snap: AIHubSnapshot | null): ExtraPlatformLists {

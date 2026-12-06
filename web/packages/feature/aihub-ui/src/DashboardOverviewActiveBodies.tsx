@@ -11,7 +11,7 @@ import {
   type QoderAccountRecord,
   type TraeAccountRecord,
   type WorkBuddyAccountRecord,
-} from "./types";
+} from "@mote/aihub-core";
 import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
 import {
   formatAntigravityTier,
@@ -20,8 +20,8 @@ import {
   maskIdentity,
   planBadgeTone,
   quotaTone,
-} from "./platformMeta";
-import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
+} from "@mote/aihub-core";
+import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "@mote/aihub-core";
 
 export const ActiveCodexSummary: React.FC<{
   readonly account: CodexAccountRecord;

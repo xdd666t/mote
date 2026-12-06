@@ -2,12 +2,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AIHubToolbar } from "../AIHubToolbar";
 import { AIHubSettingsDialog } from "../dialogs/AIHubSettingsDialog";
-import { QuotaRefreshStrategyDialog } from "../dialogs/QuotaRefreshStrategyDialog";
+import { QuotaRefreshStrategyDialog } from "@mote/aihub-automation";
 import {
   DefaultAIHubSettings,
   DefaultAntigravitySmartRefreshSettings,
   DefaultQuotaRefreshStrategySettings,
-} from "../types";
+} from "@mote/aihub-core";
 
 afterEach(cleanup);
 

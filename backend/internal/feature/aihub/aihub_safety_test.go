@@ -13,10 +13,11 @@ import (
 	"time"
 
 	"mote/backend/internal/core/process"
+	"mote/backend/internal/feature/aihub/hostenv"
 )
 
 type runningCodexMockLauncher struct {
-	noopClientLauncher
+	hostenv.NoopClientLauncher
 	codexRunning bool
 }
 
@@ -149,10 +150,10 @@ func TestCodexAntiBanHeadersRunningClientProtectionAndDeviceLimit(t *testing.T) 
 	}))
 	defer srv.Close()
 
-	rt.codexUsageURL = srv.URL + "/wham/usage"
-	rt.codexCheckURL = srv.URL + "/accounts/check"
-	rt.codexAuthBaseURL = srv.URL
-	rt.codexOAuthClientID = "test-cid"
+	rt.providers.Codex.UsageURL = srv.URL + "/wham/usage"
+	rt.providers.Codex.CheckURL = srv.URL + "/accounts/check"
+	rt.providers.Codex.AuthBaseURL = srv.URL
+	rt.providers.Codex.OAuthClientID = "test-cid"
 
 	validJWT := makeFakeJWT(map[string]any{
 		"email": "safe@example.com",
@@ -211,9 +212,9 @@ func TestCodexAntiBanHeadersRunningClientProtectionAndDeviceLimit(t *testing.T) 
 		},
 	})
 	_ = os.WriteFile(filepath.Join(authDir, "auth.json"), localAuthBytes, 0o600)
-	rt.mu.Lock()
-	rt.state.CodexAccounts[0].AccessTokenSealed, _ = rt.sealSecret(expiredJWT)
-	rt.mu.Unlock()
+	rt.repo.Lock()
+	rt.repo.StateLocked().CodexAccounts[0].AccessTokenSealed, _ = rt.sealSecret(expiredJWT)
+	rt.repo.Unlock()
 
 	_ = rt.refreshCodexAccountWithMode(ctx, acc.ID, false)
 	if refreshHits.Load() != 0 {
@@ -221,10 +222,10 @@ func TestCodexAntiBanHeadersRunningClientProtectionAndDeviceLimit(t *testing.T) 
 	}
 
 	// 4. 命中 "Device limit reached" 后标记 DeviceRestricted 且后台巡检跳过
-	rt.procLauncher = noopClientLauncher{}
-	rt.mu.Lock()
-	rt.state.CodexAccounts[0].AccessTokenSealed, _ = rt.sealSecret(validJWT)
-	rt.mu.Unlock()
+	rt.procLauncher = hostenv.NoopClientLauncher{}
+	rt.repo.Lock()
+	rt.repo.StateLocked().CodexAccounts[0].AccessTokenSealed, _ = rt.sealSecret(validJWT)
+	rt.repo.Unlock()
 	returnDeviceLimit.Store(true)
 	if err = rt.refreshCodexAccountWithMode(ctx, acc.ID, true); err == nil {
 		t.Fatalf("expected error on Device limit reached")
@@ -250,10 +251,10 @@ func TestAntigravityCLIFirstAndStrictModeAndInstanceIsolation(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	rt.antigravityDailyURL = srv.URL
-	rt.antigravityTokenURL = srv.URL + "/token"
-	rt.agOAuthClientID = "test-ag-id"
-	rt.agOAuthClientSecret = "test-ag-secret"
+	rt.providers.Antigravity.DailyURL = srv.URL
+	rt.providers.Antigravity.TokenURL = srv.URL + "/token"
+	rt.providers.Antigravity.OAuthClientID = "test-ag-id"
+	rt.providers.Antigravity.OAuthClientSecret = "test-ag-secret"
 
 	acc, err := rt.upsertAntigravityAccount(ctx, "cliuser@example.com", "CLI User", agTokenResponse{
 		AccessToken:  "ag-access-old",
@@ -265,8 +266,8 @@ func TestAntigravityCLIFirstAndStrictModeAndInstanceIsolation(t *testing.T) {
 	}
 
 	// 1. 存在官方 agy CLI 时优先走 CLI，绝不打私有 HTTP 接口
-	rt.agyBinaryOverride = "mock-agy"
-	rt.agyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
+	rt.providers.Antigravity.AgyBinaryOverride = "mock-agy"
+	rt.providers.Antigravity.AgyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
 		if len(args) > 0 && args[0] == "--version" {
 			return process.CaptureResult{Stdout: []byte("agy 1.6.2\n"), ExitCode: 0}, nil
 		}
@@ -309,8 +310,8 @@ func TestAntigravityCLIFirstAndStrictModeAndInstanceIsolation(t *testing.T) {
 	// 2. 开启严格 agy CLI 安全模式且无 agy 时，禁止回退直连 HTTP
 	strict := true
 	_, _ = rt.UpdateSettings(ctx, SettingsPatchInput{AntigravityStrictCLIMode: &strict})
-	rt.agyBinaryOverride = ""
-	rt.agyRunner = nil
+	rt.providers.Antigravity.AgyBinaryOverride = ""
+	rt.providers.Antigravity.AgyRunner = nil
 	if err = rt.refreshAntigravityAccount(ctx, acc.ID, true); err == nil {
 		t.Fatalf("expected error in strict agy mode when agy is missing")
 	}
@@ -322,7 +323,7 @@ func TestAntigravityCLIFirstAndStrictModeAndInstanceIsolation(t *testing.T) {
 	origGlobal := []byte(`{"token":{"refresh_token":"global-orig"}}`)
 	_ = rt.writeWinCred(agWinCredTarget, agWinCredUser, origGlobal)
 	instDir := filepath.Join(home, "inst-ag-2")
-	if err = rt.prepareAntigravityInstanceDir(ctx, ManagedInstance{
+	if err = rt.providers.Antigravity.PrepareInstanceDir(ctx, ManagedInstance{
 		ID:            "inst-2",
 		Platform:      PlatformAntigravity,
 		ProfileDir:    instDir,
@@ -369,7 +370,7 @@ func TestWorkBuddySkipsUnnecessaryTokenRefresh(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.workbuddyAPIBase = srv.URL
+	rt.providers.WorkBuddy.APIBase = srv.URL
 
 	acc, err := rt.upsertWorkBuddyAccount(ctx, wbUpsertInput{
 		UID:          "wb-uid-1",

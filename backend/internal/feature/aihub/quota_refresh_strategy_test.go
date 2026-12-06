@@ -55,17 +55,17 @@ func TestQuotaRefreshStrategy_QuietHoursAndForegroundGate(t *testing.T) {
 
 	rt := NewRuntimeWithHome(foundation.AppPaths{DataDir: dataDir}, homeDir, nil, nil, nil, nil)
 	defer rt.Shutdown(t.Context())
-	rt.codexUsageURL = srv.URL
-	rt.codexSubscriptionsURL = ""
+	rt.providers.Codex.UsageURL = srv.URL
+	rt.providers.Codex.SubscriptionsURL = ""
 
 	now := time.Now()
 	nowMs := now.UnixMilli()
 	anchorMs := nowMs - 10*60*1000
-	rt.mu.Lock()
-	rt.state.Settings.LiveQuotaProjectionEnabled = true
-	rt.state.Settings.QuotaRefreshStrategy = defaultQuotaRefreshStrategySettings()
-	rt.state.Settings.QuotaRefreshStrategy.ForegroundRefreshEnabled = false
-	rt.state.CodexAccounts = []storedCodexAccount{{
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.LiveQuotaProjectionEnabled = true
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy = defaultQuotaRefreshStrategySettings()
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.ForegroundRefreshEnabled = false
+	rt.repo.StateLocked().CodexAccounts = []storedCodexAccount{{
 		ID: "cdx-fg", Email: "fg@example.com", AuthMode: "oauth", PlanType: "PLUS",
 		AccessTokenSealed: "tok-fg", LastRefreshedAt: anchorMs,
 		Quota: &CodexQuota{
@@ -74,17 +74,17 @@ func TestQuotaRefreshStrategy_QuietHoursAndForegroundGate(t *testing.T) {
 			UpdatedAt: anchorMs,
 		},
 	}}
-	rt.state.ActiveAccountIDs[PlatformCodex] = "cdx-fg"
-	rt.mu.Unlock()
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformCodex] = "cdx-fg"
+	rt.repo.Unlock()
 
 	_, countOff := rt.RefreshActiveOnForeground(t.Context(), PlatformCodex)
 	if countOff != 0 || codexCalls.Load() != 0 {
 		t.Fatalf("ForegroundRefreshEnabled=false must block foreground refresh, got count=%d calls=%d", countOff, codexCalls.Load())
 	}
 
-	rt.mu.Lock()
-	rt.state.Settings.QuotaRefreshStrategy.ForegroundRefreshEnabled = true
-	rt.mu.Unlock()
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.ForegroundRefreshEnabled = true
+	rt.repo.Unlock()
 	_, countOn := rt.RefreshActiveOnForeground(t.Context(), PlatformCodex)
 	if countOn != 1 || codexCalls.Load() != 1 {
 		t.Fatalf("ForegroundRefreshEnabled=true must trigger foreground refresh, got count=%d calls=%d", countOn, codexCalls.Load())
@@ -93,18 +93,18 @@ func TestQuotaRefreshStrategy_QuietHoursAndForegroundGate(t *testing.T) {
 	// 构造涵盖当前分钟的静默时段，验证 refreshActiveAccountsOnly / refreshAllBackground / CodexSmartRefresh 均被静默阻断
 	startT := now.Add(-1 * time.Hour)
 	endT := now.Add(2 * time.Hour)
-	rt.mu.Lock()
-	rt.state.Settings.QuotaRefreshStrategy.QuietHoursEnabled = true
-	rt.state.Settings.QuotaRefreshStrategy.QuietHoursStart = fmt.Sprintf("%02d:%02d", startT.Hour(), startT.Minute())
-	rt.state.Settings.QuotaRefreshStrategy.QuietHoursEnd = fmt.Sprintf("%02d:%02d", endT.Hour(), endT.Minute())
-	rt.state.Settings.QuotaRefreshStrategy.CodexSmartRefreshEnabled = true
-	rt.state.Settings.QuotaRefreshStrategy.CodexDrop5hPct = 5
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.QuietHoursEnabled = true
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.QuietHoursStart = fmt.Sprintf("%02d:%02d", startT.Hour(), startT.Minute())
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.QuietHoursEnd = fmt.Sprintf("%02d:%02d", endT.Hour(), endT.Minute())
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.CodexSmartRefreshEnabled = true
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.CodexDrop5hPct = 5
 	// 重置锚点到 10 分钟前，写入 $3 消费（PLUS 5h=$30 -> -10% >= 5% 阈值）
-	rt.state.CodexAccounts[0].LastRefreshedAt = anchorMs
-	rt.state.CodexAccounts[0].Quota.UpdatedAt = anchorMs
-	rt.state.CodexAccounts[0].Quota.HourlyPercentage = 80
-	rt.mu.Unlock()
-	rt.platformUsage.timelines.Record(PlatformCodex, "fg@example.com", anchorMs-60_000, 2)
+	rt.repo.StateLocked().CodexAccounts[0].LastRefreshedAt = anchorMs
+	rt.repo.StateLocked().CodexAccounts[0].Quota.UpdatedAt = anchorMs
+	rt.repo.StateLocked().CodexAccounts[0].Quota.HourlyPercentage = 80
+	rt.repo.Unlock()
+	rt.usageEngine.RecordPlatformTimeline(PlatformCodex, "fg@example.com", anchorMs-60_000, 2)
 	writeMockCodexSessionJSONL(t, homeDir, "rollout-quiet-1", []struct {
 		tsMs      int64
 		model     string
@@ -164,30 +164,28 @@ func TestQuotaRefreshStrategy_PlatformTogglesFloorBudgetCrossResetAndAntiPolluti
 
 	anchorMs := nowMs - 10*60*1000
 	f5 := 0.80
-	rt.mu.Lock()
-	rt.state.Settings.LiveQuotaProjectionEnabled = true
-	rt.state.Settings.QuotaRefreshStrategy = defaultQuotaRefreshStrategySettings()
-	rt.state.AntigravityAccounts = []storedAntigravityAccount{{
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.LiveQuotaProjectionEnabled = true
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy = defaultQuotaRefreshStrategySettings()
+	rt.repo.StateLocked().AntigravityAccounts = []storedAntigravityAccount{{
 		ID: "ag-t", Email: "toggle@example.com", LastRefreshedAt: anchorMs,
 		Quota: &AntigravityQuota{
 			SubscriptionTier: "PRO", UpdatedAt: anchorMs, // PRO 5h 先验 $30
 			Buckets: []AntigravityQuotaBucket{{Key: "gemini:5h", Group: "gemini", Period: "5h", Label: "Gemini · 5h", Percentage: 80, RemainingFraction: &f5, ResetAt: nowMs + 3*3600*1000}},
 		},
 	}}
-	rt.state.CodexAccounts = []storedCodexAccount{{
+	rt.repo.StateLocked().CodexAccounts = []storedCodexAccount{{
 		ID: "cdx-t", Email: "toggle-cdx@example.com", AuthMode: "oauth", PlanType: "PLUS", LastRefreshedAt: anchorMs,
 		Quota: &CodexQuota{
 			HourlyPresent: true, HourlyPercentage: 80, HourlyResetAt: nowMs + 3*3600*1000, UpdatedAt: anchorMs,
 		},
 	}}
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	// 注入 $60 的 EWMA 记忆（是先验 $30 的 2 倍）
-	rt.agUsage.tracker.mu.Lock()
-	rt.agUsage.tracker.memories["toggle@example.com::gemini:5h"] = agCalibratedMemory{BudgetUsd: 60.0, UpdatedAt: nowMs - 3600_000, Confidence: "high"}
-	rt.agUsage.tracker.mu.Unlock()
-	rt.agUsage.timeline.RecordAccount("toggle@example.com", anchorMs-60_000, 1)
-	rt.platformUsage.timelines.Record(PlatformCodex, "toggle-cdx@example.com", anchorMs-60_000, 1)
+	rt.usageEngine.SetAGMemoryForTest("toggle@example.com", "gemini:5h", 60.0, nowMs-3600_000, "high")
+	rt.usageEngine.RecordAGTimelineAccount("toggle@example.com", anchorMs-60_000, 1)
+	rt.usageEngine.RecordPlatformTimeline(PlatformCodex, "toggle-cdx@example.com", anchorMs-60_000, 1)
 
 	writeMockConversationDB(t, filepath.Join(homeDir, ".gemini", "antigravity", "conversations", "conv-toggle.db"), []struct {
 		genIdx    int
@@ -222,18 +220,18 @@ func TestQuotaRefreshStrategy_PlatformTogglesFloorBudgetCrossResetAndAntiPolluti
 	}
 
 	// BudgetSourceMode="prior_only" 强制忽略 EWMA 使用 $30 先验 => $3 掉 10% (80% -> 70%)
-	rt.mu.Lock()
-	rt.state.Settings.QuotaRefreshStrategy.BudgetSourceMode = "prior_only"
-	rt.mu.Unlock()
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.BudgetSourceMode = "prior_only"
+	rt.repo.Unlock()
 	rt.RefreshLiveQuotaProjections(nowMs, true)
 	if got := rt.Snapshot().AntigravityAccounts[0].Quota.Buckets[0].Percentage; got != 70 {
 		t.Fatalf("prior_only budget mode should use $30 prior (80->70%%), got %d%%", got)
 	}
 
 	// 单独关闭 LocalProjectAntigravity => AG 恢复远端原值 80% 且无 Live，而 Codex 保持本地外推 70%
-	rt.mu.Lock()
-	rt.state.Settings.QuotaRefreshStrategy.LocalProjectAntigravity = false
-	rt.mu.Unlock()
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.LocalProjectAntigravity = false
+	rt.repo.Unlock()
 	snapAGOff := rt.Snapshot()
 	if snapAGOff.AntigravityAccounts[0].Quota.Buckets[0].Percentage != 80 || snapAGOff.AntigravityAccounts[0].Quota.Buckets[0].Live != nil {
 		t.Fatalf("LocalProjectAntigravity=false must hide AG live projection, got pct=%d live=%+v",
@@ -244,9 +242,9 @@ func TestQuotaRefreshStrategy_PlatformTogglesFloorBudgetCrossResetAndAntiPolluti
 	}
 
 	// 单独关闭 LocalProjectCodex => Codex 也恢复远端 80%
-	rt.mu.Lock()
-	rt.state.Settings.QuotaRefreshStrategy.LocalProjectCodex = false
-	rt.mu.Unlock()
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.LocalProjectCodex = false
+	rt.repo.Unlock()
 	snapBothOff := rt.Snapshot()
 	if snapBothOff.CodexAccounts[0].Quota.HourlyPercentage != 80 || snapBothOff.CodexAccounts[0].Quota.HourlyLive != nil {
 		t.Fatalf("LocalProjectCodex=false must hide Codex live projection, got pct=%d", snapBothOff.CodexAccounts[0].Quota.HourlyPercentage)
@@ -263,12 +261,12 @@ func TestQuotaRefreshStrategy_PlatformTogglesFloorBudgetCrossResetAndAntiPolluti
 	}
 	stratOn := defaultQuotaRefreshStrategySettings()
 	stratOn.RemoteGapAntiPollution = true
-	if supOn := rt.liveQuota.ReconcileAG(nextAcc, rt.state.AntigravityAccounts[0].Quota, anchorMs, nil, nil, "standard", rt.agUsage.tracker, nowMs, stratOn); !supOn["gemini:5h"] {
+	if supOn := rt.autoCoord.ReconcileAGLiveQuota(nextAcc, rt.repo.StateLocked().AntigravityAccounts[0].Quota, anchorMs, nil, nil, "standard", nowMs, stratOn); !supOn["gemini:5h"] {
 		t.Fatalf("RemoteGapAntiPollution=true must suppress EWMA write on remote_gap")
 	}
 	stratOff := defaultQuotaRefreshStrategySettings()
 	stratOff.RemoteGapAntiPollution = false
-	if supOff := rt.liveQuota.ReconcileAG(nextAcc, rt.state.AntigravityAccounts[0].Quota, anchorMs, nil, nil, "standard", rt.agUsage.tracker, nowMs, stratOff); supOff["gemini:5h"] {
+	if supOff := rt.autoCoord.ReconcileAGLiveQuota(nextAcc, rt.repo.StateLocked().AntigravityAccounts[0].Quota, anchorMs, nil, nil, "standard", nowMs, stratOff); supOff["gemini:5h"] {
 		t.Fatalf("RemoteGapAntiPollution=false must NOT suppress EWMA write")
 	}
 }
@@ -288,19 +286,19 @@ func TestQuotaRefreshStrategy_CodexSmartRefreshCooldownResetAndPreGuard(t *testi
 
 	rt := NewRuntimeWithHome(foundation.AppPaths{DataDir: dataDir}, homeDir, nil, nil, nil, nil)
 	defer rt.Shutdown(t.Context())
-	rt.codexUsageURL = srv.URL
-	rt.codexSubscriptionsURL = ""
+	rt.providers.Codex.UsageURL = srv.URL
+	rt.providers.Codex.SubscriptionsURL = ""
 
 	nowMs := time.Now().UnixMilli()
 	anchorMs := nowMs - 10*60*1000
-	rt.mu.Lock()
-	rt.state.Settings.LiveQuotaProjectionEnabled = true
-	rt.state.Settings.QuotaRefreshStrategy = defaultQuotaRefreshStrategySettings()
-	rt.state.Settings.QuotaRefreshStrategy.CodexSmartRefreshEnabled = true
-	rt.state.Settings.QuotaRefreshStrategy.CodexDrop5hPct = 8
-	rt.state.Settings.QuotaRefreshStrategy.CodexMinCooldownSeconds = 300
-	rt.state.Settings.QuotaRefreshStrategy.LowQuotaPreGuardVerify = false
-	rt.state.CodexAccounts = []storedCodexAccount{{
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.LiveQuotaProjectionEnabled = true
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy = defaultQuotaRefreshStrategySettings()
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.CodexSmartRefreshEnabled = true
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.CodexDrop5hPct = 8
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.CodexMinCooldownSeconds = 300
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.LowQuotaPreGuardVerify = false
+	rt.repo.StateLocked().CodexAccounts = []storedCodexAccount{{
 		ID: "cdx-s", Email: "smart@example.com", AuthMode: "oauth", PlanType: "PLUS",
 		AccessTokenSealed: "tok-s", LastRefreshedAt: anchorMs,
 		Quota: &CodexQuota{
@@ -309,9 +307,9 @@ func TestQuotaRefreshStrategy_CodexSmartRefreshCooldownResetAndPreGuard(t *testi
 			UpdatedAt: anchorMs,
 		},
 	}}
-	rt.state.ActiveAccountIDs[PlatformCodex] = "cdx-s"
-	rt.mu.Unlock()
-	rt.platformUsage.timelines.Record(PlatformCodex, "smart@example.com", anchorMs-60_000, 2)
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformCodex] = "cdx-s"
+	rt.repo.Unlock()
+	rt.usageEngine.RecordPlatformTimeline(PlatformCodex, "smart@example.com", anchorMs-60_000, 2)
 
 	// 1. 消费 $3.00 (PLUS 5h=$30 -> 10% >= 8%) 触发第一次 Codex 消费驱动刷新
 	writeMockCodexSessionJSONL(t, homeDir, "rollout-smart-1", []struct {
@@ -354,20 +352,20 @@ func TestQuotaRefreshStrategy_CodexSmartRefreshCooldownResetAndPreGuard(t *testi
 
 	// 4. 验证 ResetDueAutoVerify=false 阻断重置核验，true 触发重置核验
 	t4 := t3 + 400*1000
-	rt.mu.Lock()
-	rt.state.Settings.QuotaRefreshStrategy.CodexSmartRefreshEnabled = false
-	rt.state.Settings.QuotaRefreshStrategy.ResetDueAutoVerify = false
-	rt.state.CodexAccounts[0].Quota.HourlyPercentage = 60
-	rt.state.CodexAccounts[0].Quota.HourlyResetAt = t4 - 60*1000 // 已跨过 ResetAt 60s
-	rt.mu.Unlock()
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.CodexSmartRefreshEnabled = false
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.ResetDueAutoVerify = false
+	rt.repo.StateLocked().CodexAccounts[0].Quota.HourlyPercentage = 60
+	rt.repo.StateLocked().CodexAccounts[0].Quota.HourlyResetAt = t4 - 60*1000 // 已跨过 ResetAt 60s
+	rt.repo.Unlock()
 	ok4, _ := rt.evaluateCodexLiveMonitorOnce(t.Context(), t4, true)
 	if ok4 || calls.Load() != 2 {
 		t.Fatalf("ResetDueAutoVerify=false must NOT trigger reset verify, ok=%v calls=%d", ok4, calls.Load())
 	}
 
-	rt.mu.Lock()
-	rt.state.Settings.QuotaRefreshStrategy.ResetDueAutoVerify = true
-	rt.mu.Unlock()
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.ResetDueAutoVerify = true
+	rt.repo.Unlock()
 	remoteUsed.Store(0)
 	ok5, reason5 := rt.evaluateCodexLiveMonitorOnce(t.Context(), t4, true)
 	if !ok5 || calls.Load() != 3 || !strings.Contains(reason5, "重置窗口到期核验") {
@@ -376,14 +374,14 @@ func TestQuotaRefreshStrategy_CodexSmartRefreshCooldownResetAndPreGuard(t *testi
 
 	// 5. 验证 LowQuotaPreGuardVerify=false 不触发低额预检远端核验
 	t5 := t4 + 400*1000
-	rt.mu.Lock()
-	rt.state.Settings.QuotaRefreshStrategy.LowQuotaPreGuardVerify = false
-	rt.state.Settings.AutoGuard.Codex = CodexAutoSwitchConfig{AlertEnabled: true, PrimaryThreshold: 20}
-	rt.state.CodexAccounts[0].LastRefreshedAt = t5 - 120_000
-	rt.state.CodexAccounts[0].Quota.UpdatedAt = t5 - 120_000
-	rt.state.CodexAccounts[0].Quota.HourlyPercentage = 25
-	rt.state.CodexAccounts[0].Quota.HourlyResetAt = t5 + 3*3600*1000
-	rt.mu.Unlock()
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.LowQuotaPreGuardVerify = false
+	rt.repo.StateLocked().Settings.AutoGuard.Codex = CodexAutoSwitchConfig{AlertEnabled: true, PrimaryThreshold: 20}
+	rt.repo.StateLocked().CodexAccounts[0].LastRefreshedAt = t5 - 120_000
+	rt.repo.StateLocked().CodexAccounts[0].Quota.UpdatedAt = t5 - 120_000
+	rt.repo.StateLocked().CodexAccounts[0].Quota.HourlyPercentage = 25
+	rt.repo.StateLocked().CodexAccounts[0].Quota.HourlyResetAt = t5 + 3*3600*1000
+	rt.repo.Unlock()
 	writeMockCodexSessionJSONL(t, homeDir, "rollout-low-no-verify", []struct {
 		tsMs      int64
 		model     string
@@ -415,17 +413,17 @@ func TestQuotaRefreshStrategy_LocalCalcDebugLogDefaultOffAndJSONLOutput(t *testi
 	anchorMs := nowMs - 10*60*1000
 	f5 := 0.80
 
-	rt.mu.Lock()
-	rt.state.Settings.LiveQuotaProjectionEnabled = true
-	rt.state.AntigravityAccounts = []storedAntigravityAccount{{
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.LiveQuotaProjectionEnabled = true
+	rt.repo.StateLocked().AntigravityAccounts = []storedAntigravityAccount{{
 		ID: "ag-log", Email: "log@example.com", LastRefreshedAt: anchorMs,
 		Quota: &AntigravityQuota{
 			SubscriptionTier: "PRO", UpdatedAt: anchorMs,
 			Buckets: []AntigravityQuotaBucket{{Key: "gemini:5h", Group: "gemini", Period: "5h", Label: "Gemini · 5h", Percentage: 80, RemainingFraction: &f5, ResetAt: nowMs + 3*3600*1000}},
 		},
 	}}
-	rt.mu.Unlock()
-	rt.agUsage.timeline.RecordAccount("log@example.com", anchorMs-60_000, 1)
+	rt.repo.Unlock()
+	rt.usageEngine.RecordAGTimelineAccount("log@example.com", anchorMs-60_000, 1)
 	writeMockConversationDB(t, filepath.Join(homeDir, ".gemini", "antigravity", "conversations", "conv-log.db"), []struct {
 		genIdx    int
 		stepIdx   int
@@ -487,7 +485,7 @@ func TestQuotaRefreshStrategy_LocalCalcDebugLogDefaultOffAndJSONLOutput(t *testi
 		},
 	}
 	events, rates, _ := rt2.scanAttributedAGEvents(true, "standard")
-	rt2.liveQuota.ReconcileAG(nextAcc, rt2.state.AntigravityAccounts[0].Quota, anchorMs, events, rates, "standard", rt2.agUsage.tracker, nowMs, rt2.currentRefreshStrategy())
+	rt2.autoCoord.ReconcileAGLiveQuota(nextAcc, rt2.repo.StateLocked().AntigravityAccounts[0].Quota, anchorMs, events, rates, "standard", nowMs, rt2.currentRefreshStrategy())
 
 	f, err := os.Open(logPath)
 	if err != nil {
@@ -539,8 +537,8 @@ func TestQuotaRefreshStrategy_PlatformAutoRefreshAllSevenPlatforms(t *testing.T)
 
 	rt := NewRuntimeWithHome(foundation.AppPaths{DataDir: dataDir}, homeDir, nil, nil, nil, nil)
 	defer rt.Shutdown(t.Context())
-	rt.codexUsageURL = srv.URL
-	rt.codexSubscriptionsURL = ""
+	rt.providers.Codex.UsageURL = srv.URL
+	rt.providers.Codex.SubscriptionsURL = ""
 
 	// 验证默认七平台均开启自动刷新
 	defStrat := rt.currentRefreshStrategy()
@@ -551,27 +549,27 @@ func TestQuotaRefreshStrategy_PlatformAutoRefreshAllSevenPlatforms(t *testing.T)
 	}
 
 	nowMs := time.Now().UnixMilli()
-	rt.mu.Lock()
-	rt.state.CodexAccounts = []storedCodexAccount{{
+	rt.repo.Lock()
+	rt.repo.StateLocked().CodexAccounts = []storedCodexAccount{{
 		ID: "cdx-p", Email: "plat@example.com", AuthMode: "oauth", PlanType: "PLUS",
 		AccessTokenSealed: "tok-p", LastRefreshedAt: nowMs - 60_000,
 	}}
-	rt.state.TraeAccounts = []storedTraeAccount{{ID: "trae-1", Email: "t@example.com"}}
-	rt.state.QoderAccounts = []storedQoderAccount{{ID: "qoder-1", Email: "q@example.com"}}
-	rt.state.KiroAccounts = []storedKiroAccount{{ID: "kiro-1", Email: "k@example.com"}}
-	rt.state.CursorAccounts = []storedCursorAccount{{ID: "cursor-1", Email: "c@example.com"}}
-	rt.state.ActiveAccountIDs[PlatformCodex] = "cdx-p"
-	rt.state.Settings.QuotaRefreshStrategy = defaultQuotaRefreshStrategySettings()
-	rt.state.Settings.QuotaRefreshStrategy.PlatformAutoRefresh[PlatformCodex] = false
-	rt.state.Settings.QuotaRefreshStrategy.PlatformAutoRefresh[PlatformTrae] = false
-	rt.state.Settings.QuotaRefreshStrategy.PlatformAutoRefresh[PlatformKiro] = false
-	rt.mu.Unlock()
+	rt.repo.StateLocked().TraeAccounts = []storedTraeAccount{{ID: "trae-1", Email: "t@example.com"}}
+	rt.repo.StateLocked().QoderAccounts = []storedQoderAccount{{ID: "qoder-1", Email: "q@example.com"}}
+	rt.repo.StateLocked().KiroAccounts = []storedKiroAccount{{ID: "kiro-1", Email: "k@example.com"}}
+	rt.repo.StateLocked().CursorAccounts = []storedCursorAccount{{ID: "cursor-1", Email: "c@example.com"}}
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformCodex] = "cdx-p"
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy = defaultQuotaRefreshStrategySettings()
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.PlatformAutoRefresh[PlatformCodex] = false
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.PlatformAutoRefresh[PlatformTrae] = false
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.PlatformAutoRefresh[PlatformKiro] = false
+	rt.repo.Unlock()
 
 	// 1. 先检查新四平台后台巡检列表（bgOnly=true）严格排除被禁用的 Trae/Kiro，保留 Qoder/Cursor；而手动刷新（bgOnly=false）不受阻断
-	rt.mu.RLock()
+	rt.repo.RLock()
 	bgTargets := rt.appendNewPlatformRefreshTargetsLocked("all", nil, true)
 	manualTargets := rt.appendNewPlatformRefreshTargetsLocked("all", nil, false)
-	rt.mu.RUnlock()
+	rt.repo.RUnlock()
 	if len(bgTargets) != 2 {
 		t.Fatalf("expected only 2 enabled background targets (qoder+cursor), got %d: %+v", len(bgTargets), bgTargets)
 	}
@@ -588,9 +586,9 @@ func TestQuotaRefreshStrategy_PlatformAutoRefreshAllSevenPlatforms(t *testing.T)
 	}
 
 	// 3. 重新启用 Codex 分平台开关后，前台刷新立即恢复生效
-	rt.mu.Lock()
-	rt.state.Settings.QuotaRefreshStrategy.PlatformAutoRefresh[PlatformCodex] = true
-	rt.mu.Unlock()
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.QuotaRefreshStrategy.PlatformAutoRefresh[PlatformCodex] = true
+	rt.repo.Unlock()
 	_, fgOn := rt.RefreshActiveOnForeground(t.Context(), PlatformCodex)
 	if fgOn != 1 || codexCalls.Load() != 1 {
 		t.Fatalf("re-enabling PlatformAutoRefresh[codex]=true must allow refresh, fg=%d calls=%d", fgOn, codexCalls.Load())

@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { BellRing, CalendarCheck2, Layers, Search, Users, X } from "lucide-react";
 import { MoteIconButton, MotePopover } from "@mote/core-design-system";
-import type { PlatformSubTab } from "./store";
-import type { RegionFilterValue } from "./types";
+import type { PlatformSubTab } from "@mote/aihub-core";
+import type { RegionFilterValue } from "@mote/aihub-core";
 
 export interface PlatformSubTabContext {
   readonly activeSubTab: PlatformSubTab;

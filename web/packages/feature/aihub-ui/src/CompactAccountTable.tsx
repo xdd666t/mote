@@ -13,9 +13,9 @@ import {
   type AntigravityAccountRecord,
   type CodexAccountRecord,
   type WorkBuddyAccountRecord,
-} from "./types";
-import type { ExtraPlatformLists } from "./accountFilters";
-import type { CheckinPlatformId } from "./store";
+} from "@mote/aihub-core";
+import type { ExtraPlatformLists } from "@mote/aihub-core";
+import type { CheckinPlatformId } from "@mote/aihub-core";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   PlatformLogoIcon,
@@ -25,11 +25,11 @@ import {
   maskIdentity,
   planBadgeTone,
   quotaTone,
-} from "./platformMeta";
-import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
-import { AccountOverflowMenu } from "./cards/AccountCardFooter";
-import { AntigravityCliActionButton } from "./cards/AntigravityCliActionButton";
-import { resolveAntigravityAlertAction, type AntigravityAlertAction } from "./cards/antigravityErrorAction";
+} from "@mote/aihub-core";
+import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "@mote/aihub-core";
+import { AccountOverflowMenu } from "@mote/aihub-platforms";
+import { AntigravityCliActionButton } from "@mote/aihub-platforms";
+import { resolveAntigravityAlertAction, type AntigravityAlertAction } from "@mote/aihub-core";
 
 export interface UnifiedTableRow {
   readonly platform: AIPlatformId;

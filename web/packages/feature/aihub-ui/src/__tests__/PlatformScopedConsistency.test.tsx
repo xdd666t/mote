@@ -4,9 +4,9 @@ import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-i
 import { OperationTraceManager } from "@mote/core-persistence";
 import { DashboardOverviewSection } from "../DashboardOverviewSection";
 import { TaskbarQuickSwitcherPopover } from "../popover/TaskbarQuickSwitcherPopover";
-import { AIHubTraceKeys } from "../generated/traceKeys";
-import { resolvePlatformQuickView } from "../platformScopedSelection";
-import { DefaultAIHubSettings, type AIHubSnapshot } from "../types";
+import { AIHubTraceKeys } from "@mote/aihub-core";
+import { resolvePlatformQuickView } from "@mote/aihub-core";
+import { DefaultAIHubSettings, type AIHubSnapshot } from "@mote/aihub-core";
 
 afterEach(() => {
   cleanup();

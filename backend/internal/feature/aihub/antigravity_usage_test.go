@@ -122,8 +122,8 @@ func TestAGUsage_ParseAggregateAndPredictWeekly(t *testing.T) {
 	frac5h := 0.84
 	fracWeekly := 0.96
 
-	rt.mu.Lock()
-	rt.state.AntigravityAccounts = []storedAntigravityAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().AntigravityAccounts = []storedAntigravityAccount{
 		{
 			ID:    "ag-ultra",
 			Email: "ultra@example.com",
@@ -147,10 +147,10 @@ func TestAGUsage_ParseAggregateAndPredictWeekly(t *testing.T) {
 			},
 		},
 	}
-	rt.state.ActiveAccountIDs[PlatformAntigravity] = "ag-ultra"
-	rt.mu.Unlock()
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformAntigravity] = "ag-ultra"
+	rt.repo.Unlock()
 
-	rt.agUsage.timeline.RecordAccount("ultra@example.com", nowMs-3600_000, 2)
+	rt.usageEngine.RecordAGTimelineAccount("ultra@example.com", nowMs-3600_000, 2)
 
 	dbPath := filepath.Join(homeDir, ".gemini", "antigravity", "conversations", "conv-001.db")
 	// 写 10 次 Gemini 4 Neon 调用：每次 200K input ($0.60) + 1.8M cacheRead ($0.27) + 100K output ($1.50) = $2.37，总计 $23.70
@@ -266,3 +266,4 @@ func TestAGUsage_ParseAggregateAndPredictWeekly(t *testing.T) {
 		t.Fatalf("expected 1 cleared cache anomaly, got %s", string(b))
 	}
 }
+

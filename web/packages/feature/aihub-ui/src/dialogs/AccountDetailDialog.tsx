@@ -8,7 +8,7 @@ import type {
   QoderAccountRecord,
   TraeAccountRecord,
   WorkBuddyAccountRecord,
-} from "../types";
+} from "@mote/aihub-core";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteProgressBar } from "@mote/core-design-system";
 import {
   formatAntigravityTier,
@@ -18,15 +18,15 @@ import {
   maskIdentity,
   planBadgeTone,
   quotaTone,
-} from "../platformMeta";
-import { detectAntigravityCloudCodeRestriction, getAntigravityForbiddenHint } from "../cards/antigravityErrorAction";
-import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "../quotaEffective";
+} from "@mote/aihub-core";
+import { detectAntigravityCloudCodeRestriction, getAntigravityForbiddenHint } from "@mote/aihub-core";
+import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "@mote/aihub-core";
 import {
   CursorDetailBody,
   KiroDetailBody,
   QoderDetailBody,
   TraeDetailBody,
-} from "./PlatformDetailSections";
+} from "@mote/aihub-platforms";
 
 export type ResolvedDetailAccount =
   | { readonly platform: "codex"; readonly record: CodexAccountRecord }

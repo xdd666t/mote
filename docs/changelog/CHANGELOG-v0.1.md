@@ -1,5 +1,11 @@
 # Changelog Archive (v0.1)
 
+## v0.1.10 (2026-12-06)
+- 优化任务栏 AI 快捷切号弹窗首开空白页体验：在 web/index.html 注入 0ms 双主题自适应流光骨架屏（主窗口同步补充极简品牌启动态），新增 TaskbarPopoverSkeleton 在快照拉取期间替代空态闪现并补齐加载失败重试态，修复未定义画布背景变量并同步原生弹窗底色（改动：web/index.html、web/src/index.css、web/packages/feature/aihub-ui/src/popover/TaskbarPopoverSkeleton.tsx、PopoverPlatformHeader.tsx、TaskbarQuickSwitcherPopover.tsx、TaskbarQuickSwitcherPopover.test.tsx、backend/internal/desktophost/taskbar_popover.go）
+
+## v0.1.9 (2026-12-06)
+- 优化 AIHub 顶栏平台显隐弹窗关闭体验并统一升级全站悬浮提示样式：将任务栏快捷切号浮层 PopoverPlatformHeader 与主窗 PlatformScopeTabs 的外部点击判定收窄为仅豁免触发按钮与面板自身，点击顶部区域空白、平台胶囊或右侧工具按钮均可直接关闭显隐弹窗；在 @mote/core-design-system 新增 MoteTooltip 声明式悬浮提示（支持紧凑暗色胶囊与结构化卡片双形态、顶层 Portal 避让防遮挡、浅深双主题与动效）与挂载在 MoteOverlayProvider 的全局原生 [title] 视觉托管宿主，同时将各平台账号卡与任务栏浮层的 PlatformUsageStrip 多行原生 title 升级为结构化用量明细悬浮卡；改动 web/src/index.css、web/packages/core/design-system/src/overlay/{MoteTooltip.tsx,index.ts,overlayStack.ts,smartDialogFacade.tsx}、web/packages/feature/aihub-ui/src/{PlatformScopeTabs.tsx,popover/PopoverPlatformHeader.tsx,usage/PlatformUsageStrip.tsx} 及对应单测。
+
 ## v0.1.8 (2026-12-06)
 - 任务栏 AI 快捷切号浮层新增当前账号用量摘要条与一行式胶囊平台管理顶栏，并将全平台用量统计升级为独立原生弹窗：后端新增 PlatformUsageWindowHost 契约、UsageWindowManager 独立窗口宿主（/?view=platform-usage）及 aihub.openUsageWindow/closeUsageWindow/minimizeUsageWindow/maximizeUsageWindow RPC 与 aihub.usageWindowTarget 实时切换事件；前端将原内嵌用量弹窗重构为 PlatformUsageView + PlatformUsageWindowApp（主窗与任务栏浮层双端直开复用），删除旧内嵌弹窗壳，并新增 PopoverPlatformHeader 合并顶栏与 [⊞] 平台外露管理面板（与主窗同步）；改动 backend/internal/core/contract/desktop_ports.go、backend/internal/desktophost/usage_window*.go、taskbar_popover.go、backend/internal/feature/aihub/rpc_*.go、platform_usage_queries.go、backend/internal/app/background/runtime_graph.go、backend/cmd/mote-desktop/main.go 与 web/packages/feature/aihub-ui/src/popover/*、usage/*、AIHubPage.tsx、manifest.tsx 及相关单测。
 

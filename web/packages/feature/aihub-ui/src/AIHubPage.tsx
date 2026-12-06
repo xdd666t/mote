@@ -1,55 +1,24 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React from "react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useScopedStore } from "@mote/core-foundation";
-import { showMoteToast } from "@mote/core-design-system";
-import { DefaultAIHubSettings, type AIPlatformId } from "./types";
-import { openPlatformUsageWindow } from "./usage/openUsageWindow";
-import { usePlatformUsage } from "./usage/usePlatformUsage";
+import { AIHubStoreContext, createAIHubStore, type AIPlatformId } from "@mote/aihub-core";
+import { openPlatformUsageWindow } from "@mote/aihub-usage";
+import { QuotaRefreshModeBadges } from "@mote/aihub-automation";
+import { AntigravityCliFloatingCard } from "@mote/aihub-platforms";
 import { AIHubDialogsHost, AIHubProgressBannerHost } from "./AIHubDialogsHost";
-import { AIHubEmptyState } from "./AIHubEmptyState";
-import {
-  collectScopedCategoryCounts,
-  collectScopedTags,
-  mergeVisibleReorder,
-} from "./accountFilters";
-import {
-  buildFallbackTagsByPlatform,
-  buildPlatformVisibleKeys,
-  buildTagUsageCountsByPlatform,
-  collectVisibleUsagePlatforms,
-  computeFilteredPlatformAccounts,
-  countPlatformRegions,
-  extractExtraLists,
-  getScopedTotalCount,
-  getSortedAccountIds,
-  resolveActiveUsageKey,
-} from "./aihubPageHelpers";
-import { AccountGridSection } from "./AccountGridSection";
-import { AIHubLoadingSkeleton } from "./AIHubLoadingSkeleton";
-import { QuotaRefreshModeBadges } from "./dialogs/QuotaRefreshStrategyDialog";
 import { AIHubToolbar } from "./AIHubToolbar";
-import { AntigravityCliFloatingCard } from "./AntigravityCliFloatingCard";
+import { AIHubWorkbenchBody } from "./AIHubWorkbenchBody";
 import { BatchActionBar } from "./BatchActionBar";
-import { detectAntigravityCliIssue } from "./cards/antigravityErrorAction";
-import { CompactAccountGrid } from "./CompactAccountGrid";
-import { CompactAccountTable, buildUnifiedTableRows } from "./CompactAccountTable";
-import { DashboardOverviewSection } from "./DashboardOverviewSection";
-import { AIHubAutomationHost, AIHubInstancesHost } from "./AIHubPanelHosts";
-import {
-  AIHubStoreContext,
-  createAIHubStore,
-  resolveMetaEditTarget,
-  selectActiveTabFilter,
-} from "./store";
-import { useAgyCliController } from "./useAgyCliInstaller";
-import { useForegroundActiveRefresh } from "./useForegroundActiveRefresh";
+import { resolveActiveUsageKey } from "./aihubPageHelpers";
+import { useAIHubWorkbench } from "./useAIHubWorkbench";
 
 const AIHubPageContent: React.FC = () => {
-  const env = useAppEnvironment();
-  const store = AIHubStoreContext.useStoreApi();
+  const wb = useAIHubWorkbench();
   const {
-    snapshot: snap,
-    loading,
+    env,
+    store,
+    snap,
+    nowMs,
     refreshingAll,
     reconciling,
     batchBusy,
@@ -58,260 +27,40 @@ const AIHubPageContent: React.FC = () => {
     platformSubTab,
     viewMode,
     currentFirst,
-    tabFilters,
     regionFilters,
     selectedKeys,
-    busySwitchKey,
-    busyCheckinId,
-    importingPlatform,
-    activeRefreshKey,
-  } = AIHubStoreContext.useShallowSelector((s) => ({
-    snapshot: s.snapshot,
-    loading: s.loading,
-    refreshingAll: s.refreshingAll,
-    reconciling: s.reconciling,
-    batchBusy: s.batchBusy,
-    activePlatform: s.activePlatform,
-    hiddenPlatforms: s.hiddenPlatforms,
-    platformSubTab: s.platformSubTab,
-    viewMode: s.viewMode,
-    currentFirst: s.currentFirst,
-    tabFilters: s.tabFilters,
-    regionFilters: s.regionFilters,
-    selectedKeys: s.selectedKeys,
-    busySwitchKey: s.busySwitchKey,
-    busyCheckinId: s.busyCheckinId,
-    importingPlatform: s.importingPlatform,
-    activeRefreshKey:
-      s.busyRefreshKey ??
-      (s.progress?.status === "running" && s.progress.currentKey ? s.progress.currentKey : null),
-  }));
+    activeFilter,
+    configPresets,
+    activePresetId,
+    settings,
+    privacy,
+    activeIds,
+    groups,
+    agyCli,
+    scopedTags,
+    categoryCounts,
+    fallbackTagsByPlatform,
+    scopedTiers,
+    visibleCount,
+    scopedTotalCount,
+    singlePlatform,
+    regionFilterCounts,
+    hasActiveFilter,
+    visibleKeys,
+    selectedIdsForPlatform,
+  } = wb;
 
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-
-  useForegroundActiveRefresh(() => {
-    void store.getState().refreshActiveOnForeground(store.getState().activePlatform);
-  });
-
-  const activeFilter = selectActiveTabFilter({ tabFilters, activePlatform });
-  const searchQuery = activeFilter.searchQuery;
-  const groupFilters = activeFilter.groupFilters;
-  const tierFilters = activeFilter.tierFilters;
-  const healthFilters = activeFilter.healthFilters;
-  const tagFilters = activeFilter.tagFilters;
-  const sortBy = activeFilter.sortBy;
-  const configPresets = activeFilter.presets ?? [];
-  const activePresetId = activeFilter.activePresetId ?? "";
-
-  const settings = snap?.settings ?? DefaultAIHubSettings;
-  const privacy = settings.privacyMode;
-  const activeIds = snap?.activeAccountIds ?? {};
-  const groups = snap?.groups ?? [];
-  const registeredTags = snap?.tags ?? [];
-  const groupNameById = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups]);
-
-  const baseCriteria = useMemo(
-    () => ({
-      keyword: searchQuery,
-      groupFilters,
-      tierFilters,
-      healthFilters,
-      tagFilters,
-      sortBy,
-      currentFirst,
-      nowMs,
-    }),
-    [searchQuery, groupFilters, tierFilters, healthFilters, tagFilters, sortBy, currentFirst, nowMs],
-  );
-
-  const filtered = useMemo(
-    () =>
-      computeFilteredPlatformAccounts(snap, activePlatform, baseCriteria, activeIds, regionFilters),
-    [snap, activePlatform, baseCriteria, activeIds, regionFilters],
-  );
-  const {
-    codex: filteredCodex,
-    antigravity: filteredAG,
-    workbuddy: filteredWB,
-    trae: filteredTrae,
-    qoder: filteredQoder,
-    kiro: filteredKiro,
-    cursor: filteredCursor,
-  } = filtered;
-  const agyCli = useAgyCliController(env, {
-    enabled:
-      activePlatform === "antigravity" ||
-      filteredAG.some((a) => detectAntigravityCliIssue(a) !== null),
-  });
-  const visibleUsagePlatforms = useMemo(
-    () => collectVisibleUsagePlatforms(snap, activePlatform, filtered),
-    [snap, activePlatform, filtered],
-  );
-  const platformUsage = usePlatformUsage(env, visibleUsagePlatforms);
-  const handleInstallAgyCli = () => void agyCli.installOrReveal();
-  const extraLists = useMemo(() => extractExtraLists(snap), [snap]);
-
-  const scopedTags = useMemo(
-    () =>
-      collectScopedTags(
-        activePlatform,
-        snap?.codexAccounts ?? [],
-        snap?.antigravityAccounts ?? [],
-        snap?.workBuddyAccounts ?? [],
-        registeredTags,
-        extraLists,
-      ),
-    [
-      activePlatform,
-      snap?.codexAccounts,
-      snap?.antigravityAccounts,
-      snap?.workBuddyAccounts,
-      registeredTags,
-      extraLists,
-    ],
-  );
-  const categoryCounts = useMemo(
-    () =>
-      collectScopedCategoryCounts(
-        activePlatform,
-        snap?.codexAccounts ?? [],
-        snap?.antigravityAccounts ?? [],
-        snap?.workBuddyAccounts ?? [],
-        registeredTags,
-        extraLists,
-      ),
-    [
-      activePlatform,
-      snap?.codexAccounts,
-      snap?.antigravityAccounts,
-      snap?.workBuddyAccounts,
-      registeredTags,
-      extraLists,
-    ],
-  );
-  const tagUsageCountsByPlatform = useMemo(
-    () => buildTagUsageCountsByPlatform(snap, registeredTags),
-    [snap, registeredTags],
-  );
-  const fallbackTagsByPlatform = useMemo(
-    () => buildFallbackTagsByPlatform(tagUsageCountsByPlatform),
-    [tagUsageCountsByPlatform],
-  );
-  const scopedTiers = useMemo(
-    () => Object.keys(categoryCounts.tierCounts),
-    [categoryCounts.tierCounts],
-  );
-
-  const visibleCount =
-    filteredCodex.length +
-    filteredAG.length +
-    filteredWB.length +
-    filteredTrae.length +
-    filteredQoder.length +
-    filteredKiro.length +
-    filteredCursor.length;
-  const scopedTotalCount = getScopedTotalCount(snap, activePlatform);
-  const singlePlatform: AIPlatformId | null = activePlatform === "all" ? null : activePlatform;
-  const regionFilterCounts =
-    singlePlatform === "trae" || singlePlatform === "qoder"
-      ? countPlatformRegions(snap, singlePlatform)
-      : null;
-  const hasActiveFilter = Boolean(
-    searchQuery.trim() ||
-      groupFilters.length > 0 ||
-      tierFilters.length > 0 ||
-      healthFilters.length > 0 ||
-      tagFilters.length > 0 ||
-      (singlePlatform === "trae" && regionFilters.trae !== "all") ||
-      (singlePlatform === "qoder" && regionFilters.qoder !== "all"),
-  );
-  const showOverviewOnly = activePlatform === "all" && !searchQuery.trim();
-  const canDragSort =
-    singlePlatform !== null &&
-    platformSubTab === "accounts" &&
-    sortBy === "manual" &&
-    visibleCount > 1;
-
-  const handleReorder = (platform: AIPlatformId, reorderedVisibleIds: string[]) => {
-    if (!snap) return;
-    const allSortedIds = getSortedAccountIds(snap, platform);
-    const activeId = activeIds[platform];
-    if (
-      currentFirst &&
-      activeId &&
-      reorderedVisibleIds.includes(activeId) &&
-      reorderedVisibleIds[0] !== activeId
-    ) {
-      store.getState().setCurrentFirst(false);
-      showMoteToast("已取消当前号置顶以应用手动排序");
-    }
-    void store
-      .getState()
-      .reorderAccounts(platform, mergeVisibleReorder(allSortedIds, reorderedVisibleIds));
-  };
-
-  const unifiedRows = useMemo(
-    () =>
-      buildUnifiedTableRows(
-        filteredCodex,
-        filteredAG,
-        filteredWB,
-        activeIds,
-        privacy,
-        groupNameById,
-        nowMs,
-        { agyCliInstalling: agyCli.busy, agyCliReady: agyCli.ready, hasInstallHandler: true },
-        { trae: filteredTrae, qoder: filteredQoder, kiro: filteredKiro, cursor: filteredCursor },
-      ),
-    [
-      filteredCodex,
-      filteredAG,
-      filteredWB,
-      filteredTrae,
-      filteredQoder,
-      filteredKiro,
-      filteredCursor,
-      activeIds,
-      privacy,
-      groupNameById,
-      nowMs,
-      agyCli.busy,
-      agyCli.ready,
-    ],
-  );
-
-  const visibleKeys = useMemo(() => unifiedRows.map((r) => `${r.platform}:${r.id}`), [unifiedRows]);
-
-  const selectedIdsForPlatform = useMemo(() => {
-    if (!singlePlatform) return [];
-    const prefix = `${singlePlatform}:`;
-    return Array.from(selectedKeys)
-      .filter((k) => k.startsWith(prefix))
-      .map((k) => k.slice(prefix.length));
-  }, [singlePlatform, selectedKeys]);
-
+  const { searchQuery, groupFilters, tierFilters, healthFilters, tagFilters, sortBy } = activeFilter;
   const focusedClient = singlePlatform
     ? snap?.clients.find((c) => c.platform === singlePlatform)
     : undefined;
   const defaultPlatform: AIPlatformId = singlePlatform ?? "codex";
-
   const scopedInstancesCount = singlePlatform
     ? (snap?.instances ?? []).filter((i) => i.platform === singlePlatform).length
     : 0;
   const scopedWakeupCount = singlePlatform
     ? (snap?.wakeupTasks ?? []).filter((t) => t.platform === singlePlatform).length
     : 0;
-
-  const openEditById = (platform: AIPlatformId, id: string) => {
-    const target = resolveMetaEditTarget(snap ?? null, platform, id);
-    if (target) store.getState().setMetaEditTarget(target);
-  };
-
   const showFilterPopover =
     Boolean(snap) &&
     (singlePlatform !== null || (activePlatform === "all" && Boolean(searchQuery.trim()))) &&
@@ -320,7 +69,6 @@ const AIHubPageContent: React.FC = () => {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden" data-testid="aihub-page">
-      {/* 固定顶部区：单行融合顶栏 + 批量操作条 */}
       <div className="flex shrink-0 flex-col gap-2.5 px-4 pt-3.5 pb-2">
         <AIHubToolbar
           activePlatform={activePlatform}
@@ -494,239 +242,8 @@ const AIHubPageContent: React.FC = () => {
         )}
       </div>
 
-      {/* 独立滚动主内容区 */}
       <div className="flex flex-1 min-h-0 flex-col gap-3 overflow-y-auto px-4 pb-4 pt-1">
-        {loading && !snap ? (
-          <AIHubLoadingSkeleton />
-        ) : showOverviewOnly && snap ? (
-          <DashboardOverviewSection
-            snapshot={snap}
-            privacyMode={privacy}
-            nowMs={nowMs}
-            refreshingAll={refreshingAll}
-            busySwitchKey={busySwitchKey}
-            importingPlatform={importingPlatform}
-            batchBusy={batchBusy}
-            tabFilters={{
-              codex: tabFilters.codex,
-              antigravity: tabFilters.antigravity,
-              workbuddy: tabFilters.workbuddy,
-              trae: tabFilters.trae,
-              qoder: tabFilters.qoder,
-              kiro: tabFilters.kiro,
-              cursor: tabFilters.cursor,
-            }}
-            onSelectPlatform={(p) => store.getState().setActivePlatform(p)}
-            onSwitchAccount={(p, id) => void store.getState().switchAccount(p, id)}
-            onRefreshPlatform={(p) =>
-              void store.getState().refreshAll(
-                p,
-                true,
-                buildPlatformVisibleKeys(
-                  snap,
-                  p,
-                  tabFilters[p],
-                  p === "trae" || p === "qoder" ? regionFilters[p] : "all",
-                  activeIds[p],
-                  currentFirst,
-                  nowMs,
-                ),
-              )
-            }
-            onRestartClient={(p) => void store.getState().restartClient(p)}
-            onImportLocal={(p) => void store.getState().importLocal(p)}
-            onOpenImport={(p) => store.getState().openImportDialog(p, "file")}
-            onCheckinAllWorkBuddy={() => void store.getState().performWorkBuddyCheckinAll()}
-            onCheckinAllPlatform={(p) => void store.getState().performPlatformCheckinAll(p)}
-          />
-        ) : singlePlatform && platformSubTab === "instances" && snap ? (
-          <AIHubInstancesHost platform={singlePlatform} />
-        ) : singlePlatform && platformSubTab === "automation" && snap ? (
-          <AIHubAutomationHost platform={singlePlatform} />
-        ) : visibleCount === 0 ? (
-          <AIHubEmptyState
-            singlePlatform={singlePlatform}
-            defaultPlatform={defaultPlatform}
-            hasActiveFilter={hasActiveFilter}
-            onResetFilters={() => {
-              store.getState().resetFilters();
-              if (singlePlatform === "trae" || singlePlatform === "qoder") {
-                store.getState().setRegionFilter(singlePlatform, "all");
-              }
-            }}
-            onOpenImportFile={(p) => store.getState().openImportDialog(p, "file")}
-            onOpenImportOAuth={(p) => store.getState().openImportDialog(p, "oauth")}
-            onImportLocal={() =>
-              singlePlatform
-                ? void store.getState().importLocal(singlePlatform)
-                : void store.getState().importAllDetectedLocal()
-            }
-          />
-        ) : viewMode === "list" ? (
-          <CompactAccountTable
-            singlePlatform={singlePlatform}
-            canDragSort={canDragSort}
-            rows={unifiedRows}
-            selectedKeys={selectedKeys}
-            busyRefreshKey={activeRefreshKey}
-            busySwitchKey={busySwitchKey}
-            busyCheckinId={busyCheckinId}
-            restartOnSwitch={settings.restartOnSwitch}
-            onReorder={handleReorder}
-            onToggleSelect={(p, id) => store.getState().toggleSelect(p, id)}
-            onToggleSelectAll={() =>
-              selectedKeys.size === visibleKeys.length
-                ? store.getState().clearSelection()
-                : store.getState().selectMany(visibleKeys)
-            }
-            onCopyIdentity={(id) => void store.getState().copyText(id, "账号标识")}
-            onOpenDetail={(p, id) => store.getState().setDetailTarget({ platform: p, id })}
-            onSwitch={(p, id) => void store.getState().switchAccount(p, id)}
-            onOpenLaunchOptions={(p, id, label) =>
-              store.getState().setLaunchDialogTarget({
-                platform: p,
-                accountId: id,
-                accountLabel: label,
-              })
-            }
-            onExport={(platform, id, label) =>
-              store.getState().openBackupDialog({
-                initialTab: "export",
-                initialMode: "cockpit_json",
-                platform,
-                accountIds: [id],
-                singleAccountLabel: label,
-              })
-            }
-            onEdit={(p, id) => openEditById(p, id)}
-            onRefresh={(p, id) => void store.getState().refreshAccount(p, id, true)}
-            onCheckin={(id) => void store.getState().performWorkBuddyCheckin(id)}
-            onCheckinPlatform={(p, id) => void store.getState().performPlatformCheckin(p, id)}
-            onInstallAgyCli={handleInstallAgyCli}
-            onDelete={(platform, id, label) =>
-              store.getState().setDeleteTarget({ platform, ids: [id], label })
-            }
-          />
-        ) : viewMode === "compact" ? (
-          <CompactAccountGrid
-            singlePlatform={singlePlatform}
-            canDragSort={canDragSort}
-            codexAccounts={filteredCodex}
-            antigravityAccounts={filteredAG}
-            workBuddyAccounts={filteredWB}
-            traeAccounts={filteredTrae}
-            qoderAccounts={filteredQoder}
-            kiroAccounts={filteredKiro}
-            cursorAccounts={filteredCursor}
-            activeIds={activeIds}
-            selectedKeys={selectedKeys}
-            busyRefreshKey={activeRefreshKey}
-            busySwitchKey={busySwitchKey}
-            busyCheckinId={busyCheckinId}
-            privacyMode={privacy}
-            restartOnSwitch={settings.restartOnSwitch}
-            nowMs={nowMs}
-            agyCliInstalling={agyCli.busy}
-            agyCliReady={agyCli.ready}
-            onReorder={handleReorder}
-            onToggleSelect={(p, id) => store.getState().toggleSelect(p, id)}
-            onCopyIdentity={(id) => void store.getState().copyText(id, "账号标识")}
-            onOpenDetail={(p, id) => store.getState().setDetailTarget({ platform: p, id })}
-            onSwitch={(p, id) => void store.getState().switchAccount(p, id)}
-            onOpenLaunchOptions={(p, id, label) =>
-              store.getState().setLaunchDialogTarget({
-                platform: p,
-                accountId: id,
-                accountLabel: label,
-              })
-            }
-            onRefresh={(p, id) => void store.getState().refreshAccount(p, id, true)}
-            onCheckin={(id) => void store.getState().performWorkBuddyCheckin(id)}
-            onCheckinPlatform={(p, id) => void store.getState().performPlatformCheckin(p, id)}
-            onExport={(platform, id, label) =>
-              store.getState().openBackupDialog({
-                initialTab: "export",
-                initialMode: "cockpit_json",
-                platform,
-                accountIds: [id],
-                singleAccountLabel: label,
-              })
-            }
-            onInstallAgyCli={handleInstallAgyCli}
-          />
-        ) : (
-          <AccountGridSection
-            singlePlatform={singlePlatform}
-            canDragSort={canDragSort}
-            codexAccounts={filteredCodex}
-            antigravityAccounts={filteredAG}
-            workBuddyAccounts={filteredWB}
-            traeAccounts={filteredTrae}
-            qoderAccounts={filteredQoder}
-            kiroAccounts={filteredKiro}
-            cursorAccounts={filteredCursor}
-            activeIds={activeIds}
-            groupNameById={groupNameById}
-            selectedKeys={selectedKeys}
-            busyRefreshKey={activeRefreshKey}
-            busySwitchKey={busySwitchKey}
-            busyCheckinId={busyCheckinId}
-            privacyMode={privacy}
-            restartOnSwitch={settings.restartOnSwitch}
-            nowMs={nowMs}
-            agyCliInstalling={agyCli.busy}
-            agyCliReady={agyCli.ready}
-            usageByPlatform={platformUsage.summariesByPlatform}
-            usageCurrency={platformUsage.currency}
-            usageFxRate={platformUsage.fxRate}
-            onOpenPlatformUsage={(p, key) => void openPlatformUsageWindow(env, p, key, "overview")}
-            onReorder={handleReorder}
-            onToggleSelect={(p, id) => store.getState().toggleSelect(p, id)}
-            onCopyIdentity={(id) => void store.getState().copyText(id, "账号标识")}
-            onOpenDetail={(p, id) =>
-              store.getState().setDetailTarget({ platform: p, id, section: "all" })
-            }
-            onOpenModels={(p, id) =>
-              store.getState().setDetailTarget({ platform: p, id, section: "models" })
-            }
-            onSwitch={(p, id) => void store.getState().switchAccount(p, id)}
-            onOpenLaunchOptions={(p, id, label) =>
-              store.getState().setLaunchDialogTarget({
-                platform: p,
-                accountId: id,
-                accountLabel: label,
-              })
-            }
-            onRefresh={(p, id) => void store.getState().refreshAccount(p, id, true)}
-            onReauth={(p, id) => {
-              store.getState().openImportDialog(p, "oauth");
-              void store.getState().startOAuth(p, "browser", id);
-            }}
-            onInstallAgyCli={handleInstallAgyCli}
-            onCheckin={(id) => void store.getState().performWorkBuddyCheckin(id)}
-            onCheckinPlatform={(p, id) => void store.getState().performPlatformCheckin(p, id)}
-            onOpenValidation={(url) => void store.getState().openExternal(url)}
-            onCopyValidation={(url) =>
-              void store.getState().copyText(url, "验证链接（可粘贴到其他浏览器打开）")
-            }
-            onExport={(platform, id, label) =>
-              store.getState().openBackupDialog({
-                initialTab: "export",
-                initialMode: "cockpit_json",
-                platform,
-                accountIds: [id],
-                singleAccountLabel: label,
-              })
-            }
-            onEditCodex={(acc) => openEditById("codex", acc.id)}
-            onEditAG={(acc) => openEditById("antigravity", acc.id)}
-            onEditWB={(acc) => openEditById("workbuddy", acc.id)}
-            onEditAccount={(p, id) => openEditById(p, id)}
-            onDelete={(platform, id, label) =>
-              store.getState().setDeleteTarget({ platform, ids: [id], label })
-            }
-          />
-        )}
+        <AIHubWorkbenchBody wb={wb} />
       </div>
 
       <div className="pointer-events-none fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2">

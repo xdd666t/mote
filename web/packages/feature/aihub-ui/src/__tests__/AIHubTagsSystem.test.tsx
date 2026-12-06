@@ -2,11 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountFilterPopover } from "../AccountFilterPopover";
 import { BatchActionBar } from "../BatchActionBar";
-import { TagSelector } from "../TagSelector";
-import { collectScopedCategoryCounts, collectScopedTags } from "../accountFilters";
+import { TagSelector } from "@mote/aihub-core";
+import { collectScopedCategoryCounts, collectScopedTags } from "@mote/aihub-core";
 import { AccountMetaDialog } from "../dialogs/AccountMetaDialog";
 import { TagManagerDialog } from "../dialogs/TagManagerDialog";
-import type { AccountTag, AntigravityAccountRecord } from "../types";
+import type { AccountTag, AntigravityAccountRecord } from "@mote/aihub-core";
 
 afterEach(() => {
   cleanup();

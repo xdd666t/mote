@@ -9,16 +9,16 @@ import {
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useScopedStore, useShallow, useStore } from "@mote/core-foundation";
 import { MoteBadge, MoteButton } from "@mote/core-design-system";
-import type { AIPlatformId } from "../types";
-import { AIHubPlatformIds, createAIHubStore } from "../store";
-import { resolvePlatformQuickView, useTraceSyncOnWindowActivate } from "../platformScopedSelection";
+import type { AIPlatformId } from "@mote/aihub-core";
+import { AIHubPlatformIds, createAIHubStore } from "@mote/aihub-core";
+import { resolvePlatformQuickView, useTraceSyncOnWindowActivate } from "@mote/aihub-core";
 import {
   formatAntigravityTier,
   planBadgeTone,
-} from "../platformMeta";
-import { PlatformUsageStrip } from "../usage/PlatformUsageStrip";
-import { usePlatformUsage } from "../usage/usePlatformUsage";
-import { openPlatformUsageWindow } from "../usage/openUsageWindow";
+} from "@mote/aihub-core";
+import { PlatformUsageStrip } from "@mote/aihub-usage";
+import { usePlatformUsage } from "@mote/aihub-usage";
+import { openPlatformUsageWindow } from "@mote/aihub-usage";
 import {
   EmptyFloatingBody,
   FloatingAGBody,

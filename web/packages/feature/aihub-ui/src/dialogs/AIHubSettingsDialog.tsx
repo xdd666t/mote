@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CalendarCheck2, FolderOpen, Link2, RotateCcw, Settings2, SlidersHorizontal, Trash2 } from "lucide-react";
-import type { AIHubSettings, PlatformClientStatus, WorkBuddyCheckinLogRecord } from "../types";
+import type { AIHubSettings, PlatformClientStatus, WorkBuddyCheckinLogRecord } from "@mote/aihub-core";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput, MoteSegmentedTabs, MoteSwitch } from "@mote/core-design-system";
-import type { CheckinPlatformId, SettingsUpdatePatch } from "../store";
-import { PlatformMetaMap, formatShortDateTime } from "../platformMeta";
+import type { CheckinPlatformId, SettingsUpdatePatch } from "@mote/aihub-core";
+import { PlatformMetaMap, formatShortDateTime } from "@mote/aihub-core";
 
 export interface AIHubSettingsDialogProps {
   readonly open: boolean;

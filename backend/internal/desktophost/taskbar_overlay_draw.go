@@ -5,10 +5,13 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"strings"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/math/fixed"
 	"golang.org/x/image/vector"
+
+	"mote/backend/internal/core/contract"
 )
 
 func clampRadius(r float64, h int) float64 {
@@ -303,6 +306,33 @@ func drawTextCentered(img *image.RGBA, fc font.Face, text string, cx float64, ba
 	adv := float64(font.MeasureString(fc, text)) / 64.0
 	x := int(math.Round(cx - adv/2.0))
 	drawTextLeft(img, fc, text, x, baseline, col)
+}
+
+func platformMicroCodeForQuota(q contract.TaskbarAIPlatformQuota) string {
+	if code := strings.ToUpper(strings.TrimSpace(q.MicroCode)); code != "" {
+		if len(code) > 2 {
+			return code[:2]
+		}
+		return code
+	}
+	if known := platformMicroCode(q.Platform); known != "AI" {
+		return known
+	}
+	src := strings.TrimSpace(q.ShortName)
+	if src == "" {
+		src = strings.TrimSpace(q.Platform)
+	}
+	var ascii []byte
+	for i := 0; i < len(src) && len(ascii) < 2; i++ {
+		c := src[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			ascii = append(ascii, c)
+		}
+	}
+	if len(ascii) > 0 {
+		return strings.ToUpper(string(ascii))
+	}
+	return "AI"
 }
 
 func platformMicroCode(platform string) string {

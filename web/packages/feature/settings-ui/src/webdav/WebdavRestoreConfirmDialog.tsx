@@ -41,14 +41,15 @@ export const WebdavRestoreConfirmDialog: React.FC<WebdavRestoreConfirmDialogProp
 
   const { manifest } = preview;
   const st = manifest.stats;
-  const totalAccounts =
-    st.codexCount +
-    st.antigravityCount +
-    st.workbuddyCount +
-    (st.traeCount ?? 0) +
-    (st.qoderCount ?? 0) +
-    (st.kiroCount ?? 0) +
-    (st.cursorCount ?? 0);
+  const totalAccounts = st.aiPlatformCounts
+    ? Object.values(st.aiPlatformCounts).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0)
+    : st.codexCount +
+      st.antigravityCount +
+      st.workbuddyCount +
+      (st.traeCount ?? 0) +
+      (st.qoderCount ?? 0) +
+      (st.kiroCount ?? 0) +
+      (st.cursorCount ?? 0);
   const summaryText = `设置 ${st.hasSettings ? "✓" : "—"} · AI 账号 ${totalAccounts} 个 · 分组 ${st.groupCount} · Hosts ${st.hostsProfileCount}`;
   const activeDiff = restoreMode === "replace" ? preview.replaceDiff : preview.mergeDiff;
   const usingVaultAuto = preview.unlocked && preview.autoUnlockedVault && !useCustomDecryptPwd;

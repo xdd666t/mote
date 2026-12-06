@@ -106,7 +106,7 @@ func TestProxyPoolCRUD_SecretSealingAndPriorityResolution(t *testing.T) {
 func TestAccountProxyEgressAffinity_HTTPAndAgyCLI(t *testing.T) {
 	mock := newMockLauncher()
 	rt, home := newIsolatedTestRuntime(t, mock)
-	rt.proxyPool.allowLoopback = true
+	rt.proxyPool.AllowLoopback = true
 	ctx := context.Background()
 
 	// 上游 HTTP 代理，记录经过代理的请求次数并转发至目标
@@ -186,10 +186,10 @@ func TestAccountProxyEgressAffinity_HTTPAndAgyCLI(t *testing.T) {
 		Email:              "ag1@gmail.com",
 		RefreshTokenSealed: mustSeal(t, rt, "rt-1"),
 	}
-	rt.mu.Lock()
-	rt.state.AntigravityAccounts = append(rt.state.AntigravityAccounts, agAcc)
+	rt.repo.Lock()
+	rt.repo.StateLocked().AntigravityAccounts = append(rt.repo.StateLocked().AntigravityAccounts, agAcc)
 	_ = rt.saveStateLocked(ctx)
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	fakeAG := filepath.Join(home, "Antigravity.exe")
 	_ = os.WriteFile(fakeAG, []byte("fake"), 0o700)
@@ -221,9 +221,9 @@ func TestAccountProxyEgressAffinity_HTTPAndAgyCLI(t *testing.T) {
 	}
 
 	// 4. agy CLI 查额自动注入代理环境变量（带密码走本地回环桥，零明文凭据）与 direct 模式剥离代理键
-	rt.agyBinaryOverride = fakeAG
+	rt.providers.Antigravity.AgyBinaryOverride = fakeAG
 	var capturedEnv, capturedRemove []string
-	rt.agyRunner = func(_ context.Context, _ string, args []string, _ string, extraEnv []string, removeEnv []string) (process.CaptureResult, error) {
+	rt.providers.Antigravity.AgyRunner = func(_ context.Context, _ string, args []string, _ string, extraEnv []string, removeEnv []string) (process.CaptureResult, error) {
 		capturedEnv = append([]string(nil), extraEnv...)
 		capturedRemove = append([]string(nil), removeEnv...)
 		if len(args) > 0 && args[0] == "--version" {

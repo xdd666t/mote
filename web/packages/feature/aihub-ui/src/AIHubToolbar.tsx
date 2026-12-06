@@ -20,11 +20,11 @@ import {
   Tags,
   Trash2,
 } from "lucide-react";
-import type { AIPlatformId, AIPlatformScope, QuotaSummary } from "./types";
+import type { AIPlatformId, AIPlatformScope, QuotaSummary } from "@mote/aihub-core";
 import { MoteButton, MoteIconButton, MotePopover } from "@mote/core-design-system";
-import type { AIHubViewMode } from "./store";
+import type { AIHubViewMode } from "@mote/aihub-core";
 import { AccountFilterPopover, type AccountFilterPopoverProps } from "./AccountFilterPopover";
-import { PlatformMetaMap } from "./platformMeta";
+import { PlatformMetaMap } from "@mote/aihub-core";
 import { PlatformScopeTabs } from "./PlatformScopeTabs";
 import {
   PlatformSubTabs,

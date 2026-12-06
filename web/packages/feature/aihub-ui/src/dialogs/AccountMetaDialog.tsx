@@ -7,10 +7,10 @@ import type {
   DeviceFingerprintProfile,
   ProxyBindingConfig,
   ProxyProfileView,
-} from "../types";
+} from "@mote/aihub-core";
 import { MoteButton, MoteDialogFrame, MoteInput } from "@mote/core-design-system";
-import type { CodexAPIKeyForm, MetaEditTarget } from "../store";
-import { TagSelector } from "../TagSelector";
+import type { CodexAPIKeyForm, MetaEditTarget } from "@mote/aihub-core";
+import { TagSelector } from "@mote/aihub-core";
 
 export const AccountMetaDialog: React.FC<{
   readonly target: MetaEditTarget | null;

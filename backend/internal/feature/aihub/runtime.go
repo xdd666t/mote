@@ -2,7 +2,6 @@ package aihub
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +14,18 @@ import (
 	"mote/backend/internal/core/logging"
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/core/platform"
+	"mote/backend/internal/feature/aihub/automation"
+	"mote/backend/internal/feature/aihub/fingerprint"
+	"mote/backend/internal/feature/aihub/hostenv"
+	"mote/backend/internal/feature/aihub/instances"
+	"mote/backend/internal/feature/aihub/oauth"
+	"mote/backend/internal/feature/aihub/providers"
+	"mote/backend/internal/feature/aihub/providers/registry"
+	"mote/backend/internal/feature/aihub/proxy"
+	aihubstore "mote/backend/internal/feature/aihub/store"
+	"mote/backend/internal/feature/aihub/transfer"
+	"mote/backend/internal/feature/aihub/tray"
+	"mote/backend/internal/feature/aihub/usage"
 )
 
 const (
@@ -32,117 +43,45 @@ type cachedReconcile struct {
 
 // Runtime 是 Mote 三平台（Codex / Antigravity / WorkBuddy）真实额度与安全切号中心无头运行时。
 type Runtime struct {
-	mu           sync.RWMutex
-	paths        foundation.AppPaths
-	homeDir      string
-	appDataDir   string
-	localAppDir  string
-	isolatedHost bool
-	creds        genericCredentialStore
-	procLauncher clientLauncher
-	store        *persistence.Store
-	vault        *persistence.SecretVault
-	logger       *logging.Logger
-	onBroadcast  func(topic string, payload any)
-	httpClient   *http.Client
-	proxyPool    *proxyTransportPool
-	proxyBridges *instanceProxyBridgeManager
+	paths         foundation.AppPaths
+	homeDir       string
+	appDataDir    string
+	localAppDir   string
+	isolatedHost  bool
+	env           *hostenv.Env
+	repo          *aihubstore.Repository
+	locks         *providers.LockManager
+	oauthMgr      *oauth.SessionManager
+	providers     *registry.Registry
+	proxySvc      *proxy.Service
+	fpSvc         *fingerprint.Service
+	traySvc       *tray.Service
+	instSvc       *instances.Service
+	transferSvc   *transfer.Service
+	autoCoord     *automation.Coordinator
+	creds         hostenv.CredentialStore
+	procLauncher  hostenv.ClientLauncher
+	store         *persistence.Store
+	vault         *persistence.SecretVault
+	logger        *logging.Logger
+	onBroadcast   func(topic string, payload any)
+	httpClient    *http.Client
+	proxyPool     *proxy.TransportPool
+	proxyBridges  *proxy.BridgeManager
 	proxyProbeURL string
-	state               persistedHubStateV4
-	accountLocks        sync.Map // string(platform:id) -> *sync.Mutex
-	platformSwitchLocks sync.Map // string(switch:platform) -> *sync.Mutex
-	refreshFlight       *accountRefreshFlight
-
-	// 自动切号防抖状态
-	autoGuardMu          sync.Mutex
-	autoSwitchLast       map[string]int64
-	riskGuard            *riskGuardState
-	agyRunner            agyCLIRunner
-	agyBinaryOverride    string
-	agyManifestBaseURL   string
-	agyAllowLoopbackTest bool
-	agyInstallMu         sync.Mutex
-	agyInstallJob        *agyCLIInstallJob
-	agyProbeMu           sync.Mutex
-	agyProbeCache        *agyCLIProbeCache
-
-	// 可替换外部端点与测试 OAuth 凭据（生产 OAuth 客户端凭据仅由环境变量提供，严禁源码硬编码）
-	codexUsageURL         string
-	codexAuthBaseURL      string
-	codexCheckURL         string
-	codexSubscriptionsURL string
-	codexOAuthClientID    string
-	antigravityTokenURL string
-	antigravityUserURL  string
-	antigravityDailyURL string
-	antigravityProdURL  string
-	agOAuthClientID     string
-	agOAuthClientSecret string
-	workbuddyAPIBase    string
-	traeCNAPIBase       string
-	traeGlobalAPIBase   string
-	qoderCNAPIBase      string
-	qoderGlobalAPIBase  string
-	kiroAuthBaseURL     string
-	kiroMgmtBaseURL     string
-	kiroOIDCBaseURL     string
-	cursorAPIBaseURL    string
-	cursorWebBaseURL    string
-
-	// OAuth 客户端凭据外部发现与单次验证缓存（源码不内置密钥）
-	oauthDiscoveryMu     sync.Mutex
-	agDiscoveredID       string
-	agDiscoveredSecrets  []string
-	agDiscoveredVerified bool
-	agDiscoveredSrcPath  string
-	agDiscoveredSrcSize  int64
-	agDiscoveredSrcMod   int64
-	codexDiscoveredID    string
-
-	// OAuth 活动会话管理
-	oauthMu      sync.Mutex
-	oauthSession *OAuthSessionView
-	oauthCancel   context.CancelFunc
-	codexPending  *codexPendingOAuth
-	agPending     *agPendingOAuth
-	traePending   *traePendingOAuth
-	qoderPending  *qoderPendingOAuth
-	kiroPending   *kiroPendingOAuth
-	cursorPending *cursorPendingOAuth
-
-	// Antigravity 60s 内存配额缓存
-	agCacheMu sync.Mutex
-	agCache   map[string]agCachedQuota
-
-	// WorkBuddy 5.6+ 官方加密密钥缓存（60s TTL + 5s 失败冷却）
-	wbKeyMu       sync.Mutex
-	wbKeyCache    wbKeyState
-	wbKeyOverride *wbOfficialKey
+	refreshFlight *hostenv.AccountRefreshFlight
+	riskGuard     *hostenv.RiskGuardState
 
 	// 磁盘实时对账短缓存（避免高频 Snapshot 反复读文件）
 	reconcileMu    sync.Mutex
 	reconcileCache cachedReconcile
 
-	// 导入预览临时会话缓存（最多保留 8 份，15 分钟自动过期）
-	previewMu      sync.Mutex
-	importPreviews map[string]*pendingImportBundle
-
 	// 后台定时自动刷新 / 自动签到 / 自动备份 / 定时唤醒 / Antigravity 智能刷新 / 全平台用量统计 / 实时配额推算
-	agUsage          *agUsageService
-	platformUsage    *platformUsageService
-	liveQuota        *liveQuotaManager
-	codexPreGuard    *codexPreGuardController
-	bgCtx            context.Context
-	bgCancel         context.CancelFunc
-	bgWG             sync.WaitGroup
-	schedWake        chan struct{}
-	activeSchedWake  chan struct{}
-	checkinWake      chan struct{}
-	backupWake       chan struct{}
-	wakeupWake       chan struct{}
-	smartRefreshWake chan struct{}
-	liveMonitorWake  chan struct{}
-	closeOnce        sync.Once
+	usageEngine *usage.Engine
+	bgCtx       context.Context
+	bgCancel    context.CancelFunc
+	bgWG        sync.WaitGroup
+	closeOnce   sync.Once
 }
 
 func NewRuntime(
@@ -161,7 +100,7 @@ func NewRuntime(
 	if localApp == "" && homeDir != "" {
 		localApp = filepath.Join(homeDir, "AppData", "Local")
 	}
-	return newRuntimeInternal(paths, homeDir, appData, localApp, false, osCredentialStore{}, store, vault, logger, onBroadcast)
+	return newRuntimeInternal(paths, homeDir, appData, localApp, false, hostenv.OSCredentialStore{}, store, vault, logger, onBroadcast)
 }
 
 // NewRuntimeWithHome 构建宿主完全隔离的 Runtime（用于单测或沙盒）：
@@ -180,14 +119,14 @@ func NewRuntimeWithHome(
 		appData = filepath.Join(homeDir, "AppData", "Roaming")
 		localApp = filepath.Join(homeDir, "AppData", "Local")
 	}
-	return newRuntimeInternal(paths, homeDir, appData, localApp, true, newMemoryCredentialStore(), store, vault, logger, onBroadcast)
+	return newRuntimeInternal(paths, homeDir, appData, localApp, true, hostenv.NewMemoryCredentialStore(), store, vault, logger, onBroadcast)
 }
 
 func newRuntimeInternal(
 	paths foundation.AppPaths,
 	homeDir, appData, localApp string,
 	isolatedHost bool,
-	creds genericCredentialStore,
+	creds hostenv.CredentialStore,
 	store *persistence.Store,
 	vault *persistence.SecretVault,
 	logger *logging.Logger,
@@ -196,16 +135,17 @@ func newRuntimeInternal(
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	if creds == nil {
 		if isolatedHost {
-			creds = newMemoryCredentialStore()
+			creds = hostenv.NewMemoryCredentialStore()
 		} else {
-			creds = osCredentialStore{}
+			creds = hostenv.OSCredentialStore{}
 		}
 	}
-	var defaultLauncher clientLauncher = osClientLauncher{}
+	var defaultLauncher hostenv.ClientLauncher = hostenv.OSClientLauncher{}
 	if isolatedHost {
-		defaultLauncher = noopClientLauncher{}
+		defaultLauncher = hostenv.NoopClientLauncher{}
 	}
-	proxyPool := newProxyTransportPool()
+	proxyPool := proxy.NewTransportPool()
+	proxyBridges := proxy.NewBridgeManager()
 	baseTransport := &http.Transport{
 		Proxy:                 netutil.ResolveProxy,
 		MaxIdleConns:          16,
@@ -213,93 +153,93 @@ func newRuntimeInternal(
 		IdleConnTimeout:       60 * time.Second,
 		ResponseHeaderTimeout: 20 * time.Second,
 	}
+	httpClient := &http.Client{
+		Timeout: 25 * time.Second,
+		Transport: &proxy.AccountProxyRoundTripper{
+			Fallback: baseTransport,
+			Pool:     proxyPool,
+		},
+	}
+	riskGuard := hostenv.NewRiskGuardState()
+	refreshFlight := hostenv.NewAccountRefreshFlight()
+	env := &hostenv.Env{
+		Paths:         paths,
+		HomeDir:       homeDir,
+		AppDataDir:    appData,
+		LocalAppDir:   localApp,
+		IsolatedHost:  isolatedHost,
+		Creds:         creds,
+		Launcher:      defaultLauncher,
+		Vault:         vault,
+		Logger:        logger,
+		HTTPClient:    httpClient,
+		OnBroadcast:   onBroadcast,
+		RefreshFlight: refreshFlight,
+		RiskGuard:     riskGuard,
+	}
 	r := &Runtime{
 		paths:               paths,
 		homeDir:             homeDir,
 		appDataDir:          appData,
 		localAppDir:         localApp,
 		isolatedHost:        isolatedHost,
-		creds:               creds,
-		procLauncher:        defaultLauncher,
-		store:               store,
-		vault:               vault,
-		logger:              logger,
-		onBroadcast:         onBroadcast,
-		autoSwitchLast:      make(map[string]int64),
-		riskGuard:           newRiskGuardState(),
-		refreshFlight:       newAccountRefreshFlight(),
-		proxyPool:           proxyPool,
-		proxyBridges:        newInstanceProxyBridgeManager(),
-		httpClient: &http.Client{
-			Timeout: 25 * time.Second,
-			Transport: &accountProxyRoundTripper{
-				fallback: baseTransport,
-				pool:     proxyPool,
-			},
-		},
-		codexUsageURL:         "https://chatgpt.com/backend-api/wham/usage",
-		codexAuthBaseURL:      "https://auth.openai.com",
-		codexCheckURL:         "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27",
-		codexSubscriptionsURL: "https://chatgpt.com/backend-api/subscriptions",
-		antigravityTokenURL: "https://oauth2.googleapis.com/token",
-		antigravityUserURL:  "https://www.googleapis.com/oauth2/v2/userinfo",
-		antigravityDailyURL: "https://daily-cloudcode-pa.googleapis.com",
-		antigravityProdURL:  "https://cloudcode-pa.googleapis.com",
-		workbuddyAPIBase:    "https://copilot.tencent.com",
-		traeCNAPIBase:       "https://api.trae.cn",
-		traeGlobalAPIBase:   "https://grow-normal.trae.ai",
-		qoderCNAPIBase:      "https://openapi.qoder.com.cn",
-		qoderGlobalAPIBase:  "https://openapi.qoder.sh",
-		kiroAuthBaseURL:     "https://prod.us-east-1.auth.desktop.kiro.dev",
-		cursorAPIBaseURL:    "https://api2.cursor.sh",
-		cursorWebBaseURL:    "https://cursor.com",
-		agCache:             make(map[string]agCachedQuota),
-		importPreviews:      make(map[string]*pendingImportBundle),
-		agUsage:             newAGUsageService(paths.DataDir, homeDir, isolatedHost),
-		platformUsage:       newPlatformUsageService(paths.DataDir),
-		liveQuota:           newLiveQuotaManagerWithLog(resolveLiveQuotaLogPath(paths), logger),
-		codexPreGuard:       newCodexPreGuardController(),
-		bgCtx:               bgCtx,
-		bgCancel:            bgCancel,
-		schedWake:           make(chan struct{}, 1),
-		activeSchedWake:     make(chan struct{}, 1),
-		checkinWake:         make(chan struct{}, 1),
-		backupWake:          make(chan struct{}, 1),
-		wakeupWake:          make(chan struct{}, 1),
-		smartRefreshWake:    make(chan struct{}, 1),
-		liveMonitorWake:     make(chan struct{}, 1),
-		state:               defaultStateV4(),
+		env:                 env,
+		creds:         creds,
+		procLauncher:  defaultLauncher,
+		store:         store,
+		vault:         vault,
+		logger:        logger,
+		onBroadcast:   onBroadcast,
+		riskGuard:     riskGuard,
+		refreshFlight: refreshFlight,
+		proxyPool:     proxyPool,
+		proxyBridges:  proxyBridges,
+		httpClient:    httpClient,
+		locks:         providers.NewLockManager(),
+		bgCtx:         bgCtx,
+		bgCancel:      bgCancel,
 	}
+	r.oauthMgr = oauth.NewSessionManager(r.broadcastSnapshot)
+	r.repo = aihubstore.NewRepository(store, logger)
+	r.providers = registry.New(providers.Deps{
+		Repo:  r.repo,
+		Env:   r.env,
+		Locks: r.locks,
+		Host:  r,
+	})
+	r.proxySvc = proxy.NewService(r.repo, r.env, proxyPool, proxyBridges)
+	r.fpSvc = fingerprint.NewService(r.repo, r.hostPlatformDataRoots)
+	r.traySvc = tray.NewService(r.repo, r)
+	r.instSvc = instances.NewService(r.repo, r.env, r.proxySvc, r.fpSvc, r)
+	r.transferSvc = transfer.NewService(r.repo, r.env, r, r.bgCtx, &r.bgWG)
+	r.usageEngine = usage.NewEngine(r.env, r)
+	r.autoCoord = automation.NewCoordinator(r.repo, r.env, r.usageEngine, r, r.bgCtx, &r.bgWG)
 	r.loadOrMigrateState()
-	r.startScheduler()
-	r.startActiveAccountScheduler()
-	r.startWorkBuddyAutoCheckinLoop()
-	r.startAutoBackupLoop()
-	r.startWakeupLoop()
-	r.startAntigravitySmartRefreshLoop()
-	r.startCodexLiveMonitorLoop()
+	r.autoCoord.StartAll()
+	r.providers.StartAutoCheckinLoop(r.bgCtx, &r.bgWG, r.autoCoord.CheckinWakeChan())
+	r.transferSvc.StartAutoBackupLoop()
 	return r
 }
 
-func (r *Runtime) credStore() genericCredentialStore {
+func (r *Runtime) credStore() hostenv.CredentialStore {
 	if r.creds != nil {
 		return r.creds
 	}
 	if r.isolatedHost {
-		r.creds = newMemoryCredentialStore()
+		r.creds = hostenv.NewMemoryCredentialStore()
 		return r.creds
 	}
-	return osCredentialStore{}
+	return hostenv.OSCredentialStore{}
 }
 
-func (r *Runtime) launcher() clientLauncher {
+func (r *Runtime) launcher() hostenv.ClientLauncher {
 	if r.procLauncher != nil {
 		return r.procLauncher
 	}
 	if r.isolatedHost {
-		return noopClientLauncher{}
+		return hostenv.NoopClientLauncher{}
 	}
-	return osClientLauncher{}
+	return hostenv.OSClientLauncher{}
 }
 
 func (r *Runtime) readWinCred(target string) ([]byte, bool, error) {
@@ -324,7 +264,7 @@ func (r *Runtime) Shutdown(_ context.Context) {
 			r.proxyBridges.StopAll()
 		}
 		if r.proxyPool != nil {
-			r.proxyPool.closeAll()
+			r.proxyPool.CloseAll()
 		}
 		if r.httpClient != nil {
 			r.httpClient.CloseIdleConnections()
@@ -333,53 +273,16 @@ func (r *Runtime) Shutdown(_ context.Context) {
 }
 
 func (r *Runtime) loadOrMigrateState() {
-	if r.store == nil {
-		return
-	}
-	if raw, ok, err := r.store.GetDocument(context.Background(), aihubNamespace, aihubStateKeyV4); err == nil && ok && strings.TrimSpace(raw) != "" {
-		var loaded persistedHubStateV4
-		if json.Unmarshal([]byte(raw), &loaded) == nil {
-			needSave := !loaded.SwitchRestartMigrated || !loaded.SafetyDefaultsMigrated || !loaded.AntigravityGuardDefaultsMigrated || !loaded.SafeRefreshCadenceMigrated || !loaded.LiveQuotaDefaultMigrated || !loaded.QuotaRefreshStrategyMigrated
-			normalizeLoadedStateV4(&loaded)
-			if syncAccountTagsIntoRegistry(&loaded) {
-				needSave = true
-			}
-			r.state = loaded
-			if needSave {
-				_ = r.saveStateLocked(context.Background())
-			}
-			return
-		}
-	}
-	if v3Raw, ok, err := r.store.GetDocument(context.Background(), aihubNamespace, aihubStateKeyV3); err == nil && ok && strings.TrimSpace(v3Raw) != "" {
-		if migrated, good := migrateV3ToV4(v3Raw); good {
-			r.state = migrated
-			_ = r.saveStateLocked(context.Background())
-			return
-		}
-	}
-	if v2Raw, ok, err := r.store.GetDocument(context.Background(), aihubNamespace, aihubStateKeyV2); err == nil && ok && strings.TrimSpace(v2Raw) != "" {
-		migrated, count := migrateV2ToV4(v2Raw)
-		if count > 0 {
-			r.state = migrated
-			_ = r.saveStateLocked(context.Background())
-			if r.logger != nil {
-				r.logger.Info("aihub", "已从旧版 v2 配置平滑迁移 %d 个 Codex API Key 账号", count)
-			}
-		}
+	if r.repo != nil {
+		r.repo.LoadOrMigrate()
 	}
 }
 
 func (r *Runtime) saveStateLocked(ctx context.Context) error {
-	syncAccountTagsIntoRegistry(&r.state)
-	if r.store == nil {
-		return nil
+	if r.repo != nil {
+		return r.repo.SaveLocked(ctx)
 	}
-	raw, err := json.Marshal(r.state)
-	if err != nil {
-		return err
-	}
-	return r.store.PutDocument(ctx, aihubNamespace, aihubStateKeyV4, string(raw), time.Now().UnixMilli())
+	return nil
 }
 
 func (r *Runtime) sealSecret(plain string) (string, error) {
@@ -401,9 +304,7 @@ func (r *Runtime) openSecret(sealed string) string {
 }
 
 func (r *Runtime) lockForAccount(platformID, accountID string) *sync.Mutex {
-	key := platformID + ":" + accountID
-	v, _ := r.accountLocks.LoadOrStore(key, &sync.Mutex{})
-	return v.(*sync.Mutex)
+	return r.locks.ForAccount(platformID, accountID)
 }
 
 func (r *Runtime) invalidateReconcileCache() {
@@ -435,8 +336,9 @@ func (r *Runtime) ReconcileLocal() HubSnapshot {
 }
 
 func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile, applyLiveProjection bool) HubSnapshot {
-	r.mu.RLock()
-	settings := r.state.Settings
+	r.repo.RLock()
+	st := r.repo.StateLocked()
+	settings := st.Settings
 	customPaths := make(map[string]string, len(settings.CustomClientPaths))
 	for k, v := range settings.CustomClientPaths {
 		customPaths[k] = v
@@ -445,36 +347,36 @@ func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile, applyLiv
 	settings.QuotaRefreshStrategy.PlatformAutoRefresh = normalizePlatformAutoRefreshMap(settings.QuotaRefreshStrategy.PlatformAutoRefresh)
 	settings.QuotaRefreshCustomProfile = cloneQuotaRefreshCustomProfile(settings.QuotaRefreshCustomProfile)
 
-	activeMap := make(map[string]string, len(r.state.ActiveAccountIDs))
-	for k, v := range r.state.ActiveAccountIDs {
+	activeMap := make(map[string]string, len(st.ActiveAccountIDs))
+	for k, v := range st.ActiveAccountIDs {
 		activeMap[k] = v
 	}
-	groups := make([]AccountGroup, len(r.state.Groups))
-	copy(groups, r.state.Groups)
-	tags := make([]AccountTag, len(r.state.Tags))
-	copy(tags, r.state.Tags)
+	groups := make([]AccountGroup, len(st.Groups))
+	copy(groups, st.Groups)
+	tags := make([]AccountTag, len(st.Tags))
+	copy(tags, st.Tags)
 
-	codexStored := make([]storedCodexAccount, len(r.state.CodexAccounts))
-	copy(codexStored, r.state.CodexAccounts)
-	agStored := make([]storedAntigravityAccount, len(r.state.AntigravityAccounts))
-	copy(agStored, r.state.AntigravityAccounts)
-	wbStored := make([]storedWorkBuddyAccount, len(r.state.WorkBuddyAccounts))
-	copy(wbStored, r.state.WorkBuddyAccounts)
-	traeStored := make([]storedTraeAccount, len(r.state.TraeAccounts))
-	copy(traeStored, r.state.TraeAccounts)
-	qoderStored := make([]storedQoderAccount, len(r.state.QoderAccounts))
-	copy(qoderStored, r.state.QoderAccounts)
-	kiroStored := make([]storedKiroAccount, len(r.state.KiroAccounts))
-	copy(kiroStored, r.state.KiroAccounts)
-	cursorStored := make([]storedCursorAccount, len(r.state.CursorAccounts))
-	copy(cursorStored, r.state.CursorAccounts)
-	recycledCount := len(r.state.RecycledAccounts)
-	instances := make([]ManagedInstance, len(r.state.Instances))
-	copy(instances, r.state.Instances)
+	codexStored := make([]storedCodexAccount, len(st.CodexAccounts))
+	copy(codexStored, st.CodexAccounts)
+	agStored := make([]storedAntigravityAccount, len(st.AntigravityAccounts))
+	copy(agStored, st.AntigravityAccounts)
+	wbStored := make([]storedWorkBuddyAccount, len(st.WorkBuddyAccounts))
+	copy(wbStored, st.WorkBuddyAccounts)
+	traeStored := make([]storedTraeAccount, len(st.TraeAccounts))
+	copy(traeStored, st.TraeAccounts)
+	qoderStored := make([]storedQoderAccount, len(st.QoderAccounts))
+	copy(qoderStored, st.QoderAccounts)
+	kiroStored := make([]storedKiroAccount, len(st.KiroAccounts))
+	copy(kiroStored, st.KiroAccounts)
+	cursorStored := make([]storedCursorAccount, len(st.CursorAccounts))
+	copy(cursorStored, st.CursorAccounts)
+	recycledCount := len(st.RecycledAccounts)
+	instances := make([]ManagedInstance, len(st.Instances))
+	copy(instances, st.Instances)
 	proxyViews, fpViews, accProxies, accFPs, platProxies := r.projectIsolationViewsLocked()
-	wakeupTasks := make([]WakeupTask, len(r.state.WakeupTasks))
-	copy(wakeupTasks, r.state.WakeupTasks)
-	r.mu.RUnlock()
+	wakeupTasks := make([]WakeupTask, len(st.WakeupTasks))
+	copy(wakeupTasks, st.WakeupTasks)
+	r.repo.RUnlock()
 
 	for i := range instances {
 		instances[i] = r.annotateInstanceForView(instances[i])
@@ -482,46 +384,40 @@ func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile, applyLiv
 
 	codexPublic := make([]CodexAccountRecord, len(codexStored))
 	for i, s := range codexStored {
-		codexPublic[i] = s.toPublic()
+		codexPublic[i] = s.ToPublic()
 	}
 	agPublic := make([]AntigravityAccountRecord, len(agStored))
 	for i, s := range agStored {
-		agPublic[i] = s.toPublic()
+		agPublic[i] = s.ToPublic()
 	}
 	wbPublic := make([]WorkBuddyAccountRecord, len(wbStored))
 	for i, s := range wbStored {
-		wbPublic[i] = s.toPublic()
+		wbPublic[i] = s.ToPublic()
 	}
 	traePublic := make([]TraeAccountRecord, len(traeStored))
 	for i, s := range traeStored {
-		traePublic[i] = s.toPublic()
+		traePublic[i] = s.ToPublic()
 	}
 	qoderPublic := make([]QoderAccountRecord, len(qoderStored))
 	for i, s := range qoderStored {
-		qoderPublic[i] = s.toPublic()
+		qoderPublic[i] = s.ToPublic()
 	}
 	kiroPublic := make([]KiroAccountRecord, len(kiroStored))
 	for i, s := range kiroStored {
-		kiroPublic[i] = s.toPublic()
+		kiroPublic[i] = s.ToPublic()
 	}
 	cursorPublic := make([]CursorAccountRecord, len(cursorStored))
 	for i, s := range cursorStored {
-		cursorPublic[i] = s.toPublic()
+		cursorPublic[i] = s.ToPublic()
 	}
 
-	r.oauthMu.Lock()
-	var oauthCopy *OAuthSessionView
-	if r.oauthSession != nil {
-		cp := *r.oauthSession
-		oauthCopy = &cp
-	}
-	r.oauthMu.Unlock()
+	oauthCopy := r.oauthMgr.Snapshot()
 
-	if applyLiveProjection && r.liveQuota != nil {
-		r.liveQuota.applyLiveProjectionsToPublic(settings.LiveQuotaProjectionEnabled, settings.QuotaRefreshStrategy.LocalProjectAntigravity, settings.QuotaRefreshStrategy.LocalProjectCodex, agPublic, codexPublic)
+	if applyLiveProjection && r.autoCoord != nil {
+		r.autoCoord.ApplyLiveProjectionsToPublic(settings.LiveQuotaProjectionEnabled, settings.QuotaRefreshStrategy.LocalProjectAntigravity, settings.QuotaRefreshStrategy.LocalProjectCodex, agPublic, codexPublic)
 	}
 	clients, resolvedActive := r.reconcileClientsCached(forceReconcile, allowStaleReconcile, settings, activeMap, codexStored, agStored, wbStored, traeStored, qoderStored, kiroStored, cursorStored)
-	summary := computeSummary(codexPublic, agPublic, wbPublic, traePublic, qoderPublic, kiroPublic, cursorPublic, clients, recycledCount)
+	summary := aihubstore.ComputeSummary(codexPublic, agPublic, wbPublic, traePublic, qoderPublic, kiroPublic, cursorPublic, clients, recycledCount)
 
 	return HubSnapshot{
 		Summary:             summary,
@@ -545,7 +441,7 @@ func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile, applyLiv
 		PlatformDefaultProxies:     platProxies,
 		WakeupTasks:                wakeupTasks,
 		OAuthSession:               oauthCopy,
-		LiveQuotaLogPath:           r.liveQuota.LogPath(),
+		LiveQuotaLogPath:           r.autoCoord.LiveQuotaLogPath(),
 	}
 }
 

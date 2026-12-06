@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Check, Edit3, Plus, Trash2, X } from "lucide-react";
-import type { AIPlatformId, AccountTag } from "../types";
+import type { AIPlatformId, AccountTag } from "@mote/aihub-core";
 import { MoteButton, MoteDialogFrame, MoteIconButton, MoteInput } from "@mote/core-design-system";
-import { PlatformList, PlatformMetaMap } from "../platformMeta";
+import { PlatformList, PlatformMetaMap } from "@mote/aihub-core";
 
 export interface TagManagerDialogProps {
   readonly open: boolean;

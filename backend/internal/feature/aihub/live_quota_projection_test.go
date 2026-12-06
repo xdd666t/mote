@@ -93,10 +93,10 @@ func TestLiveQuotaProjection_AGAndCodexRealTimeAndNoDoubleDeductOnRestart(t *tes
 	f5 := 0.80
 	fW := 0.90
 	c5 := 1.0
-	rt.mu.Lock()
-	rt.state.Settings.LiveQuotaProjectionEnabled = true
-	rt.state.Settings.AntigravitySmartRefresh.Enabled = false // 关闭自动联网触发，验证纯本地实时推算独立运行
-	rt.state.AntigravityAccounts = []storedAntigravityAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.LiveQuotaProjectionEnabled = true
+	rt.repo.StateLocked().Settings.AntigravitySmartRefresh.Enabled = false // 关闭自动联网触发，验证纯本地实时推算独立运行
+	rt.repo.StateLocked().AntigravityAccounts = []storedAntigravityAccount{
 		{
 			ID:              "ag-live-1",
 			Email:           "pro@example.com",
@@ -112,7 +112,7 @@ func TestLiveQuotaProjection_AGAndCodexRealTimeAndNoDoubleDeductOnRestart(t *tes
 			},
 		},
 	}
-	rt.state.CodexAccounts = []storedCodexAccount{
+	rt.repo.StateLocked().CodexAccounts = []storedCodexAccount{
 		{
 			ID:              "cdx-live-1",
 			Email:           "plus@example.com",
@@ -130,12 +130,12 @@ func TestLiveQuotaProjection_AGAndCodexRealTimeAndNoDoubleDeductOnRestart(t *tes
 			},
 		},
 	}
-	rt.state.ActiveAccountIDs[PlatformAntigravity] = "ag-live-1"
-	rt.state.ActiveAccountIDs[PlatformCodex] = "cdx-live-1"
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformAntigravity] = "ag-live-1"
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformCodex] = "cdx-live-1"
 	_ = rt.saveStateLocked(context.Background())
-	rt.mu.Unlock()
-	rt.agUsage.timeline.RecordAccount("pro@example.com", anchorMs-60_000, 1)
-	rt.platformUsage.timelines.Record(PlatformCodex, "plus@example.com", anchorMs-60_000, 1)
+	rt.repo.Unlock()
+	rt.usageEngine.RecordAGTimelineAccount("pro@example.com", anchorMs-60_000, 1)
+	rt.usageEngine.RecordPlatformTimeline(PlatformCodex, "plus@example.com", anchorMs-60_000, 1)
 
 	// 写入 AG Gemini $3.00 消费（PRO 5h=$30 -> -10%, weekly=$120 -> -2.5%；Claude 池 0 消费保持 100%）
 	// Neon: 200K out * $15/M = $3.00
@@ -282,10 +282,7 @@ func TestLiveQuotaProjection_CrossDeviceRemoteGapAndAntiPollution(t *testing.T) 
 	resetMs := nowMs + 4*3600*1000
 
 	// 预置已稳定校准的 EWMA 记忆（$120）
-	histID := "cross@example.com::gemini:5h"
-	rt.agUsage.tracker.mu.Lock()
-	rt.agUsage.tracker.memories[histID] = agCalibratedMemory{BudgetUsd: 120.0, UpdatedAt: anchorMs, Confidence: "high"}
-	rt.agUsage.tracker.mu.Unlock()
+	rt.usageEngine.SetAGMemoryForTest("cross@example.com", "gemini:5h", 120.0, anchorMs, "high")
 
 	// 场景 A：纯跨设备掉额（本机 0 请求，远端从 90% 掉到 72%）
 	prevF := 0.90
@@ -304,13 +301,11 @@ func TestLiveQuotaProjection_CrossDeviceRemoteGapAndAntiPollution(t *testing.T) 
 		},
 	}
 	rt.onAntigravityQuotaApplied(nextAcc, prevQuota, anchorMs)
-	rec := rt.liveQuota.lastReconcile(liveWindowKey(PlatformAntigravity, "ag-cross", "gemini:5h"))
-	if rec == nil || rec.Kind != "remote_gap" || math.Abs(rec.CorrectionDeltaPct-(-18.0)) > 0.1 {
-		t.Fatalf("expected remote_gap -18%%, got %+v", rec)
+	recKind, recDelta, recOK := rt.autoCoord.LastLiveReconcileForTest(PlatformAntigravity, "ag-cross", "gemini:5h")
+	if !recOK || recKind != "remote_gap" || math.Abs(recDelta-(-18.0)) > 0.1 {
+		t.Fatalf("expected remote_gap -18%%, got ok=%v kind=%s delta=%.2f", recOK, recKind, recDelta)
 	}
-	rt.agUsage.tracker.mu.RLock()
-	memAfterPureGap := rt.agUsage.tracker.memories[histID].BudgetUsd
-	rt.agUsage.tracker.mu.RUnlock()
+	memAfterPureGap := rt.usageEngine.GetAGMemoryBudgetForTest("cross@example.com", "gemini:5h")
 	if memAfterPureGap != 120.0 {
 		t.Fatalf("pure remote gap polluted EWMA memory: want 120.0 got %.2f", memAfterPureGap)
 	}
@@ -337,7 +332,7 @@ func TestLiveQuotaProjection_CrossDeviceRemoteGapAndAntiPollution(t *testing.T) 
 		{genIdx: 1, stepIdx: 1, tsMs: anchor2 + 20_000, modelEnum: 1535, modelName: "Gemini 4 Neon (XHigh)", reqID: "c-2", outTok: 70_000},
 		{genIdx: 2, stepIdx: 2, tsMs: anchor2 + 30_000, modelEnum: 1535, modelName: "Gemini 4 Neon (XHigh)", reqID: "c-3", outTok: 60_000},
 	})
-	rt.agUsage.timeline.RecordAccount("cross@example.com", anchorMs-60_000, 1)
+	rt.usageEngine.RecordAGTimelineAccount("cross@example.com", anchorMs-60_000, 1)
 
 	nextF2 := 0.48 // 从 0.72 骤降至 0.48（真掉 24%，本机仅 $3 ≈ 2.5%）
 	nextAcc2 := storedAntigravityAccount{
@@ -349,18 +344,16 @@ func TestLiveQuotaProjection_CrossDeviceRemoteGapAndAntiPollution(t *testing.T) 
 		},
 	}
 	events, rates, _ := rt.scanAttributedAGEvents(true, "standard")
-	sup := rt.liveQuota.ReconcileAG(nextAcc2, nextAcc.Quota, anchor2, events, rates, "standard", rt.agUsage.tracker, now2, defaultQuotaRefreshStrategySettings())
+	sup := rt.autoCoord.ReconcileAGLiveQuota(nextAcc2, nextAcc.Quota, anchor2, events, rates, "standard", now2, defaultQuotaRefreshStrategySettings())
 	if !sup["gemini:5h"] {
 		t.Fatalf("expected suspected_remote_gap to suppress EWMA write")
 	}
-	rt.agUsage.tracker.ObserveWithGuard(nextAcc2, events, rates, "standard", now2, sup)
-	rec2 := rt.liveQuota.lastReconcile(liveWindowKey(PlatformAntigravity, "ag-cross", "gemini:5h"))
-	if rec2 == nil || rec2.Kind != "suspected_remote_gap" {
-		t.Fatalf("expected suspected_remote_gap reconcile kind, got %+v", rec2)
+	rt.usageEngine.AGTracker.ObserveWithGuard(nextAcc2, events, rates, "standard", now2, sup)
+	rec2Kind, _, rec2OK := rt.autoCoord.LastLiveReconcileForTest(PlatformAntigravity, "ag-cross", "gemini:5h")
+	if !rec2OK || rec2Kind != "suspected_remote_gap" {
+		t.Fatalf("expected suspected_remote_gap reconcile kind, got ok=%v kind=%s", rec2OK, rec2Kind)
 	}
-	rt.agUsage.tracker.mu.RLock()
-	memAfterSuspected := rt.agUsage.tracker.memories[histID].BudgetUsd
-	rt.agUsage.tracker.mu.RUnlock()
+	memAfterSuspected := rt.usageEngine.GetAGMemoryBudgetForTest("cross@example.com", "gemini:5h")
 	if memAfterSuspected != 120.0 {
 		t.Fatalf("suspected concurrent remote gap polluted EWMA memory: want 120.0 got %.2f", memAfterSuspected)
 	}
@@ -395,15 +388,15 @@ func TestLiveQuotaProjection_AutoGuardPreCheckVerifyNeverFalseSwitches(t *testin
 		})
 	}))
 	defer srv.Close()
-	rt.codexUsageURL = srv.URL
-	rt.codexCheckURL = ""
-	rt.codexSubscriptionsURL = ""
+	rt.providers.Codex.UsageURL = srv.URL
+	rt.providers.Codex.CheckURL = ""
+	rt.providers.Codex.SubscriptionsURL = ""
 
 	nowMs := time.Now().UnixMilli()
 	anchorMs := nowMs - 10*60*1000
-	rt.mu.Lock()
-	rt.state.Settings.LiveQuotaProjectionEnabled = true
-	rt.state.Settings.AutoGuard.Codex = CodexAutoSwitchConfig{
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.LiveQuotaProjectionEnabled = true
+	rt.repo.StateLocked().Settings.AutoGuard.Codex = CodexAutoSwitchConfig{
 		AlertEnabled:        true,
 		AutoSwitchEnabled:   true,
 		PrimaryThreshold:    15,
@@ -411,7 +404,7 @@ func TestLiveQuotaProjection_AutoGuardPreCheckVerifyNeverFalseSwitches(t *testin
 		ScopeMode:           "all",
 		RestartOnAutoSwitch: false,
 	}
-	rt.state.CodexAccounts = []storedCodexAccount{
+	rt.repo.StateLocked().CodexAccounts = []storedCodexAccount{
 		{
 			ID: "cdx-active", Email: "active@example.com", AuthMode: "oauth", PlanType: "PLUS",
 			AccessTokenSealed: "mock-at", LastRefreshedAt: anchorMs,
@@ -431,9 +424,9 @@ func TestLiveQuotaProjection_AutoGuardPreCheckVerifyNeverFalseSwitches(t *testin
 			},
 		},
 	}
-	rt.state.ActiveAccountIDs[PlatformCodex] = "cdx-active"
-	rt.mu.Unlock()
-	rt.platformUsage.timelines.Record(PlatformCodex, "active@example.com", anchorMs-60_000, 2)
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformCodex] = "cdx-active"
+	rt.repo.Unlock()
+	rt.usageEngine.RecordPlatformTimeline(PlatformCodex, "active@example.com", anchorMs-60_000, 2)
 
 	// 写入 $3.00 消费（PLUS 5h=$30 -> 推算掉 10%，22% -> 12% <= 15% 阈值）
 	writeMockCodexSessionJSONL(t, homeDir, "rollout-guard-1", []struct {
@@ -529,11 +522,11 @@ func TestLiveQuotaProjection_AGPreGuardVerifyWhenSmartRefreshOff(t *testing.T) {
 	bk5h := 0.92
 	bkW := 0.96
 
-	rt.mu.Lock()
-	rt.state.Settings.LiveQuotaProjectionEnabled = true
-	rt.state.Settings.AntigravitySmartRefresh = defaultAntigravitySmartRefreshSettings()
-	rt.state.Settings.AntigravitySmartRefresh.Enabled = false // 刻意关闭常规消费触发，验证仅靠实时推算 + A3 预检核验也能触发官方 agy CLI 核验
-	rt.state.Settings.AutoGuard.Antigravity = AntigravityAutoSwitchConfig{
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.LiveQuotaProjectionEnabled = true
+	rt.repo.StateLocked().Settings.AntigravitySmartRefresh = defaultAntigravitySmartRefreshSettings()
+	rt.repo.StateLocked().Settings.AntigravitySmartRefresh.Enabled = false // 刻意关闭常规消费触发，验证仅靠实时推算 + A3 预检核验也能触发官方 agy CLI 核验
+	rt.repo.StateLocked().Settings.AutoGuard.Antigravity = AntigravityAutoSwitchConfig{
 		AlertEnabled:        true,
 		AutoSwitchEnabled:   true,
 		GeminiEnabled:       true,
@@ -543,7 +536,7 @@ func TestLiveQuotaProjection_AGPreGuardVerifyWhenSmartRefreshOff(t *testing.T) {
 		ScopeMode:           "all",
 		RestartOnAutoSwitch: false,
 	}
-	rt.state.AntigravityAccounts = []storedAntigravityAccount{
+	rt.repo.StateLocked().AntigravityAccounts = []storedAntigravityAccount{
 		{
 			ID: "ag-active", Email: "ag-guard@example.com",
 			RefreshTokenSealed: "mock-rt", AccessTokenSealed: "mock-at", TokenExpirySec: time.Now().Unix() + 3600,
@@ -569,9 +562,9 @@ func TestLiveQuotaProjection_AGPreGuardVerifyWhenSmartRefreshOff(t *testing.T) {
 			},
 		},
 	}
-	rt.state.ActiveAccountIDs[PlatformAntigravity] = "ag-active"
-	rt.mu.Unlock()
-	rt.agUsage.timeline.RecordAccount("ag-guard@example.com", anchorMs-60_000, 2)
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformAntigravity] = "ag-active"
+	rt.repo.Unlock()
+	rt.usageEngine.RecordAGTimelineAccount("ag-guard@example.com", anchorMs-60_000, 2)
 
 	dbPath := filepath.Join(homeDir, ".gemini", "antigravity", "conversations", "conv-ag-guard.db")
 	writeMockConversationDB(t, dbPath, []struct {

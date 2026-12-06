@@ -1,12 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountMetaDialog } from "../dialogs/AccountMetaDialog";
-import { InstancesPanel } from "../panels/InstancesPanel";
+import { InstancesPanel } from "@mote/aihub-instances";
 import type {
   DeviceFingerprintProfile,
   ManagedInstance,
   ProxyProfileView,
-} from "../types";
+} from "@mote/aihub-core";
 
 afterEach(() => {
   cleanup();

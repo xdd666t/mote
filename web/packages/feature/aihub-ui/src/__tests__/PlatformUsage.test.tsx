@@ -10,21 +10,21 @@ import {
   type QoderAccountRecord,
   type TraeAccountRecord,
   type WorkBuddyAccountRecord,
-} from "../types";
-import { CodexAccountCard } from "../cards/CodexAccountCard";
-import { TraeAccountCard } from "../cards/TraeAccountCard";
-import { QoderAccountCard } from "../cards/QoderAccountCard";
-import { CursorAccountCard } from "../cards/CursorAccountCard";
-import { WorkBuddyAccountCard } from "../cards/WorkBuddyAccountCard";
-import { KiroAccountCard } from "../cards/KiroAccountCard";
+} from "@mote/aihub-core";
+import { CodexAccountCard } from "@mote/aihub-platforms";
+import { TraeAccountCard } from "@mote/aihub-platforms";
+import { QoderAccountCard } from "@mote/aihub-platforms";
+import { CursorAccountCard } from "@mote/aihub-platforms";
+import { WorkBuddyAccountCard } from "@mote/aihub-platforms";
+import { KiroAccountCard } from "@mote/aihub-platforms";
 import { AIHubToolbar } from "../AIHubToolbar";
-import { PlatformUsageView } from "../usage/PlatformUsageView";
-import { PlatformUsageWindowApp } from "../usage/PlatformUsageWindowApp";
+import { PlatformUsageView } from "@mote/aihub-usage";
+import { PlatformUsageWindowApp } from "@mote/aihub-usage";
 import { aihubFeatureManifest } from "../manifest";
 import type {
   PlatformAccountUsageSummary,
   PlatformUsageDashboardResult,
-} from "../usage/types";
+} from "@mote/aihub-core";
 
 afterEach(() => {
   cleanup();

@@ -1,57 +1,167 @@
+<div align="center">
+
+<img src="./docs/assets/readme/hero-banner.png" alt="Mote — 把主流 AI 编程平台额度钉在任务栏上，抬眼秒切" width="100%" />
+
+<br /><br />
+
 # Mote
 
-**Mote** 是一款 100% 本地优先、数据绝不上云、权限拉满的桌面端全能硬核工具箱。核心能力全部封装权威开源内核（纯 Go 零 CGO 内置 `pdfcpu` / `filippo.io/age` / `modernc.org/sqlite` + 引擎中心按需拉取并 SHA-256 校验外置引擎），外围打造冷浅灰 / 冷夜通透单骨架与桌面级丝滑交互体验。
+**面向 AI 编程重度用户的本地桌面工作台：主流 AI 平台额度常驻任务栏、抬眼秒切满血号、本地实时外推扣减、多开防关联隔离，数据全程本地加密。**
 
-## 技术架构
+<p>
+  <a href="https://github.com/xdd666t/mote/releases"><img src="https://img.shields.io/github/v/release/xdd666t/mote?style=flat-square&color=2563EB&label=Release" alt="Latest Release" /></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0EA5E9?style=flat-square" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/Core-Go%20Zero--CGO%20%2B%20MyGo-10A37F?style=flat-square" alt="Go Zero-CGO" />
+  <img src="https://img.shields.io/badge/Security-AES--256--GCM%20%2B%20PBKDF2-7C3AED?style=flat-square" alt="AES-256-GCM" />
+  <a href="./LICENSE"><img src="https://img.shields.io/github/license/xdd666t/mote?style=flat-square&color=475569&label=License" alt="MIT License" /></a>
+</p>
 
-- **Go 无头本地后端（零 CGO）**：`backend/internal/core/*`（跨平台进程树监督器、SQLite WAL、AES-256-GCM + PBKDF2 凭据库、SHA-256 与 Zip-Slip 防爆下载器、有界异步任务队列）+ `backend/internal/feature/*`（`engines`、`aihub`、`vision`、`doc`、`media`、`sysgeek`、`settings`）。
-- **原生桌面壳**：基于 `github.com/egoist/mygo`（Windows WebView2 无边框窗），关窗自动卸载渲染进程释放百兆内存、托盘常驻保活后台任务队列；核心包 `dist/windows/Mote.exe` 约 **23.8 MB**。
-- **前端 Workspace**：`web/packages/*`（React 19 + TypeScript + Tailwind CSS + `fe-smart-dialog` + `@dnd-kit` + `diff` + `qrcode` + `yaml` + `cronstrue` + `jsonrepair` + `pinyin-pro`）。
+<p>
+  <a href="#任务栏原生胶囊与秒弹切号">任务栏秒切</a> ·
+  <a href="#主流-ai-编程平台支持矩阵">主流 AI 平台</a> ·
+  <a href="#本地消费实时外推与远端硬矫正">实时外推引擎</a> ·
+  <a href="#独立用量统计与多开深度隔离">用量与多开隔离</a> ·
+  <a href="#自动守护反风控与无损迁入">自动守护与风控</a> ·
+  <a href="#零信任加密与轻量化原生架构">零信任架构</a> ·
+  <a href="#附带内置的本地工坊">内置本地工坊</a> ·
+  <a href="#安装与源码构建">安装与构建</a>
+</p>
 
-## 五大本地硬核工坊（全部上线）
+</div>
 
-1. **AI 额度与配置切换（零反代纯净版）**：
-   - 专注可视化额度遥测与本机配置文件秒切（彻底移除反代网关）：双环 SVG 径向仪表盘实时呈现 5 小时 / 周窗口剩余百分比与秒级倒计时，支持 OpenRouter / DeepSeek / Moonshot / SiliconFlow 余额直探与延迟测活；
-   - `@dnd-kit` 拖拽排序多账号卡片，一键原子写入 Claude Code / Codex CLI / Gemini CLI / OpenCode 本机配置、反向捕获磁盘已有配置、统一 MCP Servers 同步与写入前自动留存快照一键回滚。
-2. **视觉 AI 与图像处理工坊**：
-   - 纯 Go Catmull-Rom 批量缩放转码与 EXIF 隐私抹除、摄影级 `ExifTool` 元数据检视清洗、Vulkan GPU `Real-ESRGAN / Upscayl NCNN` 2×/4× 无损 AI 超分，搭配实时分屏卷帘画质对比画布。
-3. **文档与 PDF 硬核工坊**：
-   - 内置纯 Go `pdfcpu` 毫秒离线执行合并、拆分、抽页、旋转、文字水印、AES-256 加解密、结构优化压缩、图片合成 PDF 与原图提取；
-   - 纯 Go OOXML（`.docx/.xlsx/.pptx`）作者隐私清洗、双栏文本差异 Diff、`PaddleOCR-json` 离线高精度识别及 `Pandoc / Typst / LibreOffice` 格式互转。
-4. **音视频与离线转写工坊**：
-   - `ffprobe` 媒体探针、`FFmpeg` 毫秒无损快剪（`-c copy`）、智能压制与 EBU R128 响度标准化、双通道调色板高画质 GIF；
-   - `yt-dlp` 本地视频信息解析与离线下载队列、`Sherpa-ONNX` 100% 本地音频离线转文字。
-5. **系统与极客安全套件**：
-   - 实时本机 TCP/UDP 监听端口与进程透视（支持安全保护与二次确认终止进程）；
-   - Hosts 方案库管理（自动留存备份 + Windows 按需一次性 UAC 提权写入）；
-   - 本机 `PATH` 死链诊断与一键清洗备份、环境变量检索；
-   - `filippo.io/age` 现代流式加解密、批量正则重命名预览与一键撤销、两阶段 SHA-256 闪电查重、自动规避虚拟网卡的 6 位 PIN 局域网扫码快传；
-   - 纯本地零上传极客开发工具（`jsonrepair` 容错修复 & YAML 互转、JWT 离线解码、Cron 中文语义解析、正则实时匹配、离线二维码与 SHA-256）。
-6. **开源引擎中心（Engine Hub）与零信任设置**：
-   - 统一托管并自动探测本机 `PATH` 中的 14 款开源内核，支持 SHA-256 校验拉取、自定义路径绑定与安全卸载；
-   - 冷浅灰 / 冷夜主题、360° WCAG 对比度色轮、`rem` 全局缩放、PBKDF2 + AES-256-GCM 加密备份与零 CDN 单文件 `.html` 离线解密逃生舱。
+---
 
-## 开发、门禁与打包命令
+## 任务栏原生胶囊与秒弹切号
+
+写代码时频繁切出编辑器查余额、找备号、手动改配置，极易打断心流。Mote 直接将 AI 额度与系统状态嵌入 Windows 任务栏，把看额度与切号压进一次点击。
+
+<p align="center">
+  <img src="./docs/assets/readme/feature-taskbar-switcher.png" alt="Windows 任务栏原生三联胶囊与 AI 快捷切号浮窗" width="100%" />
+</p>
+
+- **任务栏三联常驻胶囊**：原生绘制在 Windows 任务栏上（防系统更新失效），抬头即可看到实时网速（↑↓）、CPU / 内存与当前 AI 平台的 `5h / 7d` 剩余额度，无需切回主窗口。
+- **0ms 零白屏秒弹切号浮窗**：单击任务栏 AI 额度区立即弹出快捷浮窗，首帧注入双主题自适应流光骨架，消除传统桌面端冷启白屏。
+- **一行快切与智能推荐接棒**：顶栏一行胶囊快切多平台（点 `[⊞]` 自由定制常驻外露项，与主窗实时同步）；中部直显当前号四维进度条、重置倒计时与本轮 / 周额估值条（点击直开独立用量窗口）；下方按筛选范围自动推荐满血最优备号，点一下即可完成本机原子切号。
+- **三类浮窗共用单个轻量 WebView2**：单击任务栏网速区弹出**网络雷达**（60s 双轨波形、Windows 系统代理快切 & TUN 识别、活跃连接与监听端口速杀、刷 DNS / 延迟测速与 Hosts 快切），单击 CPU/RAM 区弹出**性能与进程**（分核心实时微柱、按应用聚合 Top 进程榜、一键用户态内存瘦身与磁盘余量），三类浮窗复用同一渲染实例，低占用常驻。
+
+---
+
+## 主流 AI 编程平台支持矩阵
+
+Mote **不做第三方反代网关**，不截胡 API 流量，也不魔改官方通信协议；所有切号与额度管理均基于本机受保护凭据库与官方客户端存储事务化直连完成，并持续扩展适配更多平台。
+
+| 平台 | 接入与凭据方式 | 额度监控维度 | 用量统计数据源 | 深度专项能力 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Antigravity** | OAuth / 本机捕获 / `agy` CLI | Gemini & Claude `5h / Weekly` 多模型组、`5X / 20X ULTRA` 等级 | 本地会话存储（零额外网络请求） | 本地消费实时外推、`agy` CLI 一键安装与双模式刷新、IDE & Desktop 双目标 |
+| **Codex** | ChatGPT OAuth / API Key | `5h / 7d` 双窗口剩余与套餐识别 | 本地会话日志（自动兼容 WSL 目录） | 本地消费实时外推、消费驱动主动刷新、账号级独立代理绑定 |
+| **Cursor** | OAuth / 本机捕获 | 订阅周期窗口、Auto / API 配额与统一计费钱包 | 三路云端账单自动回退本地归档 | 统一费用口径透视、独立 Profile 多开隔离 |
+| **Kiro** | AWS Social / IdC 登录 | Prompt Credits 余额与刷新周期 | Credits 刷新快照账本 | 专属 Kiro Credits 账本标签页与消耗流水追踪 |
+| **WorkBuddy** | 本机捕获 / 凭据同步 | 国内版个人 / 企业资源包积分与到期时间 | 本地 JSONL 日志（429 诚实降级） | 保持 5.6+ 官方字段级加密回写校验、每日自动签到 |
+| **Trae** | OAuth / 本机捕获 | 套餐窗口与剩余配额 | 云端会话账单本地归档 | 完整区分 **国内 / 国际 / SOLO / SOLO CN** 四变体、CN 每日签到 |
+| **Qoder** | OAuth / 本机捕获 | 国内 / 国际双渠道配额 | 只读解析 `local.db` + 会话 JSONL | **国内 / 国际严格渠道隔离**、CN 活动签到、多开实例一键初始化 |
+
+---
+
+## 本地消费实时外推与远端硬矫正
+
+高频轮询官方配额接口容易触发限流，刷新间隔拉长又看不准实时剩余。Mote 为 **Antigravity 与 Codex** 构建了本地消费实时外推与远端矫正引擎，在低请求频次下保持秒级可观测。
+
+<p align="center">
+  <img src="./docs/assets/readme/feature-aihub-cockpit.png" alt="多平台统一配额驾驶舱与本地消费实时外推引擎" width="100%" />
+</p>
+
+1. **远端权威锚定**：锁定最新一次远端刷新的 `5h / 7d` 基准点与时间戳，屏蔽旧桶回退覆盖。
+2. **本地无感实时扣减**：两次远端刷新之间按可调周期（默认 20 秒，支持 10~120 秒）轻量扫描本机对话与日志，无状态实时外推扣减剩余百分比，并同步推送至主窗卡片、任务栏浮窗与任务栏胶囊。
+3. **跨重置点续算与安全封底**：窗口越过 `ResetAt` 后自动切至 `100%` 虚拟起点继续推算；远端非零时启用安全封底（默认 `1%`），避免估算偏差误报归零。
+4. **远端硬矫正与跨端防污染**：远端刷新到达即无条件硬矫正；利用物理不对称性识别其他设备消耗（`remote_gap`）与并发大跳水，自动阻断污染 EWMA 容量校准记忆。
+5. **全平台统一刷新策略面板**：内置**多档策略预设**（混合 / 本地优先 / 远端优先 / 仅手动 / 自定义）、各平台独立自动刷新开关、支持跨午夜的静默时段，以及默认关闭的轮转 JSONL 算法调试日志。
+
+---
+
+## 独立用量统计与多开深度隔离
+
+<p align="center">
+  <img src="./docs/assets/readme/feature-usage-and-isolation.png" alt="全平台独立用量统计窗口与多平台多开深度隔离工作台" width="100%" />
+</p>
+
+### 全平台独立原生用量与成本窗口
+- **双端直开**：可从主窗口工具栏或任务栏浮窗中的用量摘要条直接拉起独立原生窗口，覆盖已适配的各主流平台。
+- **多维核算**：提供周期成本与 Token 趋势图、多模型 / 多账号分组统计、缓存命中率、耗时与错误事件流水检索、多厂商实时定价表、外推误差校准透视，以及 Kiro Credits 独立账本。
+- **卡片内联摘要**：每个账号卡片底部直挂精简用量条，悬停弹出结构化用量明细卡，无需反复跳转。
+
+### 多平台多开深度隔离工作台
+- **同平台多账号并发运行**：每个实例拥有独立用户数据目录（Profile），支持启动前预检（含网络出口探测）、一键克隆、重置、窗口聚焦，以及停机时的权威 Token 自动回采。
+- **加密代理池 + 纯 Go 本地回环代理桥**：支持 `HTTP / HTTPS / SOCKS5 / SOCKS5H`（远端 DNS），凭据零明文注入子进程；各平台后台查额、刷新、签到、`agy` CLI 与多开实例统一走同源代理池，支持 **Fail-Closed 出口国家门禁**。
+- **粘性设备指纹与防泄露**：支持独立生成或捕获 `machineId / devDeviceId / sqmId` 等标识，**仅写入实例隔离目录，绝不篡改宿主系统注册表**；同步启用 Chromium WebRTC / DNS 防泄露与陈旧锁自动清理。
+
+---
+
+## 自动守护、反风控与无损迁入
+
+- **AutoGuard 自动切号守护**：严守远端权威快照零误切；当本地推算跌破阈值时，仅触发受冷却与风控保护的远端核验刷新，确认耗尽后按分组 / 标签范围自动切往最高余量备号。
+- **多层反风控工程护栏**：全链路内置 429 指数退避、随机请求抖动、单飞去重（`singleflight`）、设备限流识别、每小时刷新上限，以及按 `platform:accountID` 隔离的细粒度互斥锁。
+- **定时唤醒与每日签到**：支持按固定时间点或窗口重置后自动唤醒（提前激活 5h 额度周期）；支持 WorkBuddy、Trae CN、Qoder CN 每日自动签到与执行日志归档。
+- **切号回滚、回收站与平滑迁移**：每次切号前自动加密留存本机凭据与系统凭据库快照，支持一键无损回滚；误删账号进入回收站可随时恢复；内置隐私模式一键脱敏邮箱；原生支持 **`cockpit-tools` ZIP/JSON 备份无损迁入**与本机已有客户端反向捕获。
+
+---
+
+## 零信任加密与轻量化原生架构
+
+<p align="center">
+  <img src="./docs/assets/readme/feature-zero-trust-arch.png" alt="Mote 零信任本地加密与纯 Go 零 CGO 轻量化桌面架构" width="100%" />
+</p>
+
+- **全链路零明文落盘**：SQLite WAL 中的 Access / Refresh Token、API Key、原始会话 JSON、切号回滚快照与定时托管备份全部经 `SecretVault`（`AES-256-GCM`）密文落盘；公开前端快照结构体严禁携带任何凭据字段。
+- **加密备份、WebDAV 同步与离线逃生舱**：手动导出仅允许主密码加密格式（`PBKDF2-SHA256 + AES-256-GCM`）或零凭据脱敏清单，支持 **WebDAV 加密云同步**，并随附**零 CDN 单文件 `.html` 离线解密逃生舱**，脱离 Mote 也能在任意浏览器离线找回数据。
+- **源码零硬编码 OAuth 密钥**：运行期按环境变量、本地外部配置与本机已装官方客户端只读发现的顺序解析参数，并经 `SecretVault` 密文缓存。
+- **极致内存克制**：后端为纯 Go 零 CGO 单进程守护，桌面壳基于 `MyGo`（Windows 原生 WebView2 无边框窗）；**关闭主窗口即自动卸载渲染进程释放百兆内存**，后台队列、自动签到、定时唤醒与任务栏状态胶囊低占用持续运行。
+
+---
+
+## 附带内置的本地工坊
+
+除核心 AI 体系外，Mote 顺手内置了一组纯本地离线工具，默认收起在侧栏，按需开启、零云端上传：
+
+| 内置工坊 | 核心离线能力一览 |
+| :--- | :--- |
+| **系统工具** | 任务栏网络雷达 & 性能进程浮窗、零管理员右键文件解除占用与强制删除、本机 TCP/UDP 端口透视、Hosts 组合方案（自动备份 + 按需 UAC）、HKCU/HKLM 双轨 `PATH` 死链诊断 |
+| **视觉 AI 工坊** | 本地图像处理套件：WASM 压缩与体积二分、格式工厂、WebGL2 调色、Konva 标注套壳、Vulkan GPU `Real-ESRGAN / Upscayl` 2×/4× 无损超分与全网搜图 |
+| **文档与 Office 工坊** | 纯离线文档处理套件：PDF 页面编排 / 水印骑缝章 / QPDF 压缩加密 / 发票拼版、Word / Excel / PPT 专项工坊、合同差异比对、元数据隐私体检、`PaddleOCR` 离线识字与 `Typst` 实时排版 |
+| **音视频、极客与引擎中心** | `FFmpeg` 可视快剪与高画质 GIF、`yt-dlp` 本地下载、`Sherpa-ONNX` 离线语音转文字、`age` 流式加密、局域网 PIN 快传，以及 SHA-256 校验按需拉取的开源引擎中心 |
+
+---
+
+## 安装与源码构建
+
+### 直接使用（Windows 10 / 11）
+
+前往 [GitHub Releases](https://github.com/xdd666t/mote/releases) 下载最新 `Mote_setup_*.exe` 安装包即可使用，内置签名校验与增量热更新弹窗。
+
+### 本地开发与全仓门禁
+
+**技术栈**：纯 Go 零 CGO 本地后端 + `MyGo` WebView2 桌面壳 + React 19 / TypeScript / Tailwind CSS / Zustand Vanilla Store / Radix Primitives & Sonner / TanStack Query v5。
 
 ```powershell
-# 1. 从 Go RPC 契约同步生成前端强类型 RpcContractMap.ts
-go -C backend run ./cmd/mote-cli arch gen-rpc
+# 1. 从 Go 自治工坊契约同步生成前端强类型 RPC / Trace 定义
+go -C backend run ./cmd/mote-cli arch gen-contracts
 
-# 2. 全仓架构分层、行数预算、RPC 零漂移与 OperationTrace 1:1 门禁
+# 2. 全仓单向 DAG 分层、行数棘轮与契约零漂移门禁
 go -C backend run ./cmd/mote-cli arch check
 
-# 3. Go 后端全量单测（10 个测试包）
-go -C backend test -count=1 ./...
+# 3. Go 后端全量竞态单测
+go -C backend test -race -count=1 ./...
 
-# 4. 前端依赖、类型检查、单测与生产构建
+# 4. 前端依赖安装、类型检查、单测与生产构建
 pnpm --dir web install
 pnpm --dir web typecheck
 pnpm --dir web test
 pnpm --dir web build
 
-# 5. 一键打包零 CGO Windows 桌面端 EXE 并执行 --smoke-verify 自检
+# 5. 一键打包零 CGO Windows 桌面端 EXE 并执行隔离目录自检
 go -C backend run ./cmd/mote-cli windows build-exe
 ```
+
+---
 
 ## 开源协议
 

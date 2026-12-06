@@ -1,8 +1,9 @@
 import { Sparkles } from "lucide-react";
 import type { FeatureManifest } from "@mote/core-navigation";
+import { PlatformUsageWindowApp } from "@mote/aihub-usage";
 import { AIHubPage } from "./AIHubPage";
+import { AIHubSettingsDialog } from "./dialogs/AIHubSettingsDialog";
 import { TaskbarQuickSwitcherPopover } from "./popover/TaskbarQuickSwitcherPopover";
-import { PlatformUsageWindowApp } from "./usage/PlatformUsageWindowApp";
 
 export const AIHUB_ROUTE_ID = "aihub";
 
@@ -25,6 +26,24 @@ export const aihubFeatureManifest: FeatureManifest = {
   renderPage: () => <AIHubPage />,
   extraViews: {
     "taskbar-popover": () => <TaskbarQuickSwitcherPopover />,
-    "platform-usage": () => <PlatformUsageWindowApp />,
+    "platform-usage": () => (
+      <PlatformUsageWindowApp
+        renderSettingsDialog={({ open, settings, clients, store, onClose }) => (
+          <AIHubSettingsDialog
+            open={open}
+            settings={settings}
+            clients={clients}
+            onClose={onClose}
+            onSave={(patch) => store.getState().updateSettings(patch)}
+            onPickClientExe={(lbl) => store.getState().pickClientExecutable(lbl)}
+            onPickDirectory={(t) => store.getState().pickDirectory(t)}
+            onCheckinAllWorkBuddy={() => store.getState().performWorkBuddyCheckinAll()}
+            onCheckinAllPlatform={(p) => store.getState().performPlatformCheckinAll(p)}
+            onListCheckinLogs={(p) => store.getState().listCheckinLogs(p)}
+            onClearCheckinLogs={(p) => store.getState().clearCheckinLogs(p)}
+          />
+        )}
+      />
+    ),
   },
 };

@@ -141,7 +141,7 @@ func TestKiroQuotaParsingAnd403SuspendedBan(t *testing.T) {
 		}`))
 	}))
 	defer srv.Close()
-	rt.kiroMgmtBaseURL = srv.URL
+	rt.providers.Kiro.MgmtBaseURL = srv.URL
 
 	goodAcc, _ := rt.upsertKiroAccount(ctx, kiroUpsertInput{
 		Email: "good@kiro.dev", LoginProvider: "Google", AuthMethod: "social",

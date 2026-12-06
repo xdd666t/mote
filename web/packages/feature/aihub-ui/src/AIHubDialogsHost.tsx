@@ -6,20 +6,20 @@ import {
   resolveDetailAccount,
 } from "./aihubPageHelpers";
 import { AccountDetailDialog, type ResolvedDetailAccount } from "./dialogs/AccountDetailDialog";
-import { AccountLaunchDialog } from "./dialogs/AccountLaunchDialog";
+import { AccountLaunchDialog } from "@mote/aihub-instances";
 import { AccountMetaDialog } from "./dialogs/AccountMetaDialog";
 import { AIHubSettingsDialog } from "./dialogs/AIHubSettingsDialog";
-import { BackupExportDialog } from "./dialogs/BackupExportDialog";
+import { BackupExportDialog } from "@mote/aihub-transfer";
 import { GroupManagerDialog } from "./dialogs/GroupManagerDialog";
-import { ImportWizardDialog } from "./dialogs/ImportWizardDialog";
-import { QuotaRefreshStrategyDialog } from "./dialogs/QuotaRefreshStrategyDialog";
-import { RecycleBinDialog } from "./dialogs/RecycleBinDialog";
-import { SwitchHistoryDialog } from "./dialogs/SwitchHistoryDialog";
+import { ImportWizardDialog } from "@mote/aihub-transfer";
+import { QuotaRefreshStrategyDialog } from "@mote/aihub-automation";
+import { RecycleBinDialog } from "@mote/aihub-transfer";
+import { SwitchHistoryDialog } from "@mote/aihub-transfer";
 import { TagManagerDialog } from "./dialogs/TagManagerDialog";
-import { maskIdentity, PlatformMetaMap } from "./platformMeta";
-import { ProgressBanner } from "./ProgressBanner";
-import { AIHubStoreContext, resolveMetaEditTarget } from "./store";
-import { DefaultAIHubSettings, type AIPlatformId } from "./types";
+import { maskIdentity, PlatformMetaMap } from "@mote/aihub-core";
+import { ProgressBanner } from "@mote/aihub-core";
+import { AIHubStoreContext, resolveMetaEditTarget } from "@mote/aihub-core";
+import { DefaultAIHubSettings, type AIPlatformId } from "@mote/aihub-core";
 
 export const AIHubProgressBannerHost: React.FC = () => {
   const store = AIHubStoreContext.useStoreApi();

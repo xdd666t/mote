@@ -4,11 +4,11 @@ import {
   formatLiveQuotaTooltip,
   getEffectiveAntigravityQuota,
   getEffectiveCodexQuota,
-} from "../quotaEffective";
-import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
-import { CodexAccountCard } from "../cards/CodexAccountCard";
-import { QuotaRefreshStrategyDialog } from "../dialogs/QuotaRefreshStrategyDialog";
-import { DefaultAIHubSettings, type AntigravityAccountRecord, type CodexAccountRecord, type LiveQuotaWindowMeta } from "../types";
+} from "@mote/aihub-core";
+import { AntigravityAccountCard } from "@mote/aihub-platforms";
+import { CodexAccountCard } from "@mote/aihub-platforms";
+import { QuotaRefreshStrategyDialog } from "@mote/aihub-automation";
+import { DefaultAIHubSettings, type AntigravityAccountRecord, type CodexAccountRecord, type LiveQuotaWindowMeta } from "@mote/aihub-core";
 
 const sampleLive: LiveQuotaWindowMeta = {
   projected: true,

@@ -7,22 +7,22 @@ import {
   type AntigravityAccountRecord,
   type CodexAccountRecord,
   type WorkBuddyAccountRecord,
-} from "../types";
+} from "@mote/aihub-core";
 import {
   pickRecommendedAntigravity,
   pickRecommendedCodex,
   pickRecommendedWorkBuddy,
-} from "../accountRecommendations";
-import { filterAndSortCodex } from "../accountFilters";
+} from "@mote/aihub-core";
+import { filterAndSortCodex } from "@mote/aihub-core";
 import { CompactAccountGrid } from "../CompactAccountGrid";
 import { DashboardOverviewSection } from "../DashboardOverviewSection";
-import { AccountLaunchDialog } from "../dialogs/AccountLaunchDialog";
+import { AccountLaunchDialog } from "@mote/aihub-instances";
 import {
   collectResetExpiredTargets,
   getEffectiveAntigravityQuota,
   getEffectiveCodexQuota,
   resolveEffectiveWindow,
-} from "../quotaEffective";
+} from "@mote/aihub-core";
 
 const nowMs = 1_750_000_000_000;
 

@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import { OperationTraceManager, type TraceBackendTransport } from "@mote/core-persistence";
-import { AIHubTraceKeys } from "../generated/traceKeys";
-import "../traceMigration";
-import { createAIHubStore, selectActiveTabFilter } from "../store";
+import { AIHubTraceKeys } from "@mote/aihub-core";
+import "@mote/aihub-core";
+import { createAIHubStore, selectActiveTabFilter } from "@mote/aihub-core";
 
 function installMemoryLocalStorage() {
   const store = new Map<string, string>();

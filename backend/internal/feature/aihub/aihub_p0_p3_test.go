@@ -304,8 +304,8 @@ func TestAutoSwitchThresholdAndCooldown(t *testing.T) {
 	lowSealed, _ := rt.sealSecret("tok-low")
 	highSealed, _ := rt.sealSecret("tok-high")
 	now := time.Now().UnixMilli()
-	rt.mu.Lock()
-	rt.state.CodexAccounts = []storedCodexAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().CodexAccounts = []storedCodexAccount{
 		{
 			ID: "cx_low", Email: "low@example.com", AuthMode: "oauth", AccessTokenSealed: lowSealed,
 			Quota: &CodexQuota{HourlyPresent: true, HourlyPercentage: 8, WeeklyPresent: true, WeeklyPercentage: 60, UpdatedAt: now},
@@ -315,8 +315,8 @@ func TestAutoSwitchThresholdAndCooldown(t *testing.T) {
 			Quota: &CodexQuota{HourlyPresent: true, HourlyPercentage: 95, WeeklyPresent: true, WeeklyPercentage: 90, UpdatedAt: now},
 		},
 	}
-	rt.state.ActiveAccountIDs[PlatformCodex] = "cx_low"
-	rt.state.Settings.AutoGuard.Codex = CodexAutoSwitchConfig{
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformCodex] = "cx_low"
+	rt.repo.StateLocked().Settings.AutoGuard.Codex = CodexAutoSwitchConfig{
 		AlertEnabled:        true,
 		AutoSwitchEnabled:   true,
 		PrimaryThreshold:    15,
@@ -325,7 +325,7 @@ func TestAutoSwitchThresholdAndCooldown(t *testing.T) {
 		RestartOnAutoSwitch: false,
 	}
 	_ = rt.saveStateLocked(ctx)
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 	rt.invalidateReconcileCache()
 
 	rt.evaluateAutoGuard(ctx, PlatformCodex)
@@ -412,17 +412,17 @@ func TestWakeupTaskLifecycleAndManualRun(t *testing.T) {
 	defer srv.Close()
 
 	rt, _ := newIsolatedTestRuntime(t, newMockLauncher())
-	rt.codexUsageURL = srv.URL
-	rt.codexCheckURL = ""
+	rt.providers.Codex.UsageURL = srv.URL
+	rt.providers.Codex.CheckURL = ""
 	ctx := context.Background()
 
 	tokSealed, _ := rt.sealSecret("eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.")
-	rt.mu.Lock()
-	rt.state.CodexAccounts = []storedCodexAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().CodexAccounts = []storedCodexAccount{
 		{ID: "cx_wake", Email: "wake@example.com", AuthMode: "oauth", AccessTokenSealed: tokSealed},
 	}
 	_ = rt.saveStateLocked(ctx)
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	_, task, err := rt.UpsertWakeupTask(ctx, WakeupTaskInput{
 		Platform:   PlatformCodex,

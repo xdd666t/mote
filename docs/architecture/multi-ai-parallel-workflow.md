@@ -6,7 +6,7 @@
 
 | 角色 / Scope | 独占后端包 | 独占前端包 | RPC / Trace 前缀 |
 | --- | --- | --- | --- |
-| `aihub` | `backend/internal/feature/aihub/` | `web/packages/feature/aihub-ui/` | `aihub.*` / `aihub.*` |
+| `aihub` | `backend/internal/feature/aihub/` | `web/packages/aihub/*` + `web/packages/feature/aihub-ui/` | `aihub.*` / `aihub.*` |
 | `vision` | `backend/internal/feature/vision/` | `web/packages/feature/vision-ui/` | `vision.*` / `vision.*`（或 KV） |
 | `doc` | `backend/internal/feature/doc/` | `web/packages/feature/doc-ui/` | `doc.*` / `doc.*` |
 | `media` | `backend/internal/feature/media/` | `web/packages/feature/media-ui/` | `media.*` / `media.*` |
@@ -49,3 +49,25 @@ git worktree add ../mote-wt-doc    -b feat/doc-work
 1. 后端：创建 `backend/internal/feature/<new>/`（含 `Contract()` 与 `RegisterRPC()`），在 `backend/internal/app/background/feature_contracts.go` 与 `runtime_graph.go` 各追加 1 行注册。
 2. 前端：创建 `web/packages/feature/<new>-ui/`（含 `package.json`、`tsconfig.json`、`src/manifest.tsx`、`src/index.ts`），在 `web/packages/desktop-app/src/featureRegistry.ts`、`web/tsconfig.json`、`web/vite.config.ts` 追加注册。
 3. 运行 `go -C backend run ./cmd/mote-cli arch gen-contracts && go -C backend run ./cmd/mote-cli arch check` 确认零漂移。
+
+## 4. AIHub 内部多 AI 细粒度并行子作用域（`--scope aihub:<subscope>`）
+
+当多个 AI 需要同时协作迭代 `aihub` 内部不同子系统或不同平台驱动时，可使用子作用域物理隔离文件权限（详见 [backend/internal/feature/aihub/ARCHITECTURE.md](../../backend/internal/feature/aihub/ARCHITECTURE.md) 与 [web/packages/aihub/ARCHITECTURE.md](../../web/packages/aihub/ARCHITECTURE.md)）：
+
+| Subscope | 独占后端路径 | 独占前端路径 |
+| --- | --- | --- |
+| `aihub:core` | `aihub/{model,hostenv,store,oauth}/` | `web/packages/aihub/core/` |
+| `aihub:usage` | `aihub/usage/` | `web/packages/aihub/usage/` |
+| `aihub:instances` | `aihub/instances/` | `web/packages/aihub/instances/` |
+| `aihub:proxy` | `aihub/{proxy,fingerprint}/` | `web/packages/aihub/instances/` |
+| `aihub:automation` | `aihub/automation/` | `web/packages/aihub/automation/` |
+| `aihub:transfer` | `aihub/transfer/` | `web/packages/aihub/transfer/` |
+| `aihub:tray` | `aihub/tray/` | — |
+| `aihub:provider-<id>` | `aihub/providers/<id>/` | `web/packages/aihub/platforms/src/<id>/` |
+| `aihub:facade` | `aihub/*.go`（仅根目录） | `web/packages/feature/aihub-ui/` |
+
+验证命令示例：
+```powershell
+go -C backend run ./cmd/mote-cli arch check --scope aihub:provider-codex
+go -C backend run ./cmd/mote-cli arch check --scope aihub:usage
+```

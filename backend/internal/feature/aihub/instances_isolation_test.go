@@ -12,6 +12,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"mote/backend/internal/feature/aihub/providers/workbuddy"
 )
 
 func TestMultiInstanceTrueIsolationNeverPollutesGlobalCredentials(t *testing.T) {
@@ -51,11 +53,11 @@ func TestMultiInstanceTrueIsolationNeverPollutesGlobalCredentials(t *testing.T) 
 		AccessTokenSealed: mustSeal(t, rt, "cursor-isolated-token"),
 		MembershipType:    "pro",
 	}
-	rt.mu.Lock()
-	rt.state.CursorAccounts = append(rt.state.CursorAccounts, cursorAcc)
-	rt.state.ActiveAccountIDs[PlatformCursor] = "cur_global_orig"
+	rt.repo.Lock()
+	rt.repo.StateLocked().CursorAccounts = append(rt.repo.StateLocked().CursorAccounts, cursorAcc)
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformCursor] = "cur_global_orig"
 	_ = rt.saveStateLocked(ctx)
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	_, curInst, err := rt.UpsertInstance(ctx, ManagedInstanceInput{
 		Platform:      PlatformCursor,
@@ -107,10 +109,10 @@ func TestMultiInstanceTrueIsolationNeverPollutesGlobalCredentials(t *testing.T) 
 		UserID:            "uid_trae_iso",
 		AccessTokenSealed: mustSeal(t, rt, "trae-isolated-token"),
 	}
-	rt.mu.Lock()
-	rt.state.TraeAccounts = append(rt.state.TraeAccounts, traeAcc)
+	rt.repo.Lock()
+	rt.repo.StateLocked().TraeAccounts = append(rt.repo.StateLocked().TraeAccounts, traeAcc)
 	_ = rt.saveStateLocked(ctx)
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	_, traeInst, err := rt.UpsertInstance(ctx, ManagedInstanceInput{
 		Platform:      PlatformTrae,
@@ -145,10 +147,10 @@ func TestMultiInstanceTrueIsolationNeverPollutesGlobalCredentials(t *testing.T) 
 		AccessTokenSealed: mustSeal(t, rt, "kiro-isolated-token"),
 		ProfileRawSealed:  mustSeal(t, rt, `{"arn":"arn:aws:kiro::123:profile/iso"}`),
 	}
-	rt.mu.Lock()
-	rt.state.KiroAccounts = append(rt.state.KiroAccounts, kiroAcc)
+	rt.repo.Lock()
+	rt.repo.StateLocked().KiroAccounts = append(rt.repo.StateLocked().KiroAccounts, kiroAcc)
 	_ = rt.saveStateLocked(ctx)
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	_, kiroInst, err := rt.UpsertInstance(ctx, ManagedInstanceInput{
 		Platform:      PlatformKiro,
@@ -186,10 +188,10 @@ func TestMultiInstanceTrueIsolationNeverPollutesGlobalCredentials(t *testing.T) 
 		Nickname:          "WB隔离号",
 		AccessTokenSealed: mustSeal(t, rt, "wb-isolated-token"),
 	}
-	rt.mu.Lock()
-	rt.state.WorkBuddyAccounts = append(rt.state.WorkBuddyAccounts, wbAcc)
+	rt.repo.Lock()
+	rt.repo.StateLocked().WorkBuddyAccounts = append(rt.repo.StateLocked().WorkBuddyAccounts, wbAcc)
 	_ = rt.saveStateLocked(ctx)
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	_, wbInst, err := rt.UpsertInstance(ctx, ManagedInstanceInput{
 		Platform:      PlatformWorkBuddy,
@@ -205,7 +207,7 @@ func TestMultiInstanceTrueIsolationNeverPollutesGlobalCredentials(t *testing.T) 
 	if rawGlobal, _ := os.ReadFile(globalWBAuth); string(rawGlobal) != origWB {
 		t.Fatalf("global workbuddy auth polluted: %s", string(rawGlobal))
 	}
-	instWBAuth := workBuddyInstanceAuthFilePath(wbInst.ProfileDir)
+	instWBAuth := workbuddy.InstanceAuthFilePath(wbInst.ProfileDir)
 	rawInstWB, err := os.ReadFile(instWBAuth)
 	if err != nil || !strings.Contains(string(rawInstWB), "wb-isolated-token") {
 		t.Fatalf("expected isolated workbuddy auth written, err=%v raw=%s", err, string(rawInstWB))
@@ -227,10 +229,10 @@ func TestMultiInstanceTrueIsolationNeverPollutesGlobalCredentials(t *testing.T) 
 		UserID:            "qd_uid_1",
 		AccessTokenSealed: mustSeal(t, rt, "qoder-isolated-token"),
 	}
-	rt.mu.Lock()
-	rt.state.QoderAccounts = append(rt.state.QoderAccounts, qoderAcc)
+	rt.repo.Lock()
+	rt.repo.StateLocked().QoderAccounts = append(rt.repo.StateLocked().QoderAccounts, qoderAcc)
 	_ = rt.saveStateLocked(ctx)
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	_, qdBoundInst, err := rt.UpsertInstance(ctx, ManagedInstanceInput{
 		Platform:      PlatformQoder,
@@ -294,10 +296,10 @@ func TestMultiInstanceGuardsCodexAntigravityAndDirectoryOverlap(t *testing.T) {
 		AccessTokenSealed:  mustSeal(t, rt, jwt),
 		RefreshTokenSealed: mustSeal(t, rt, "rt-healthy"),
 	}
-	rt.mu.Lock()
-	rt.state.CodexAccounts = append(rt.state.CodexAccounts, accRestricted, accHealthy)
+	rt.repo.Lock()
+	rt.repo.StateLocked().CodexAccounts = append(rt.repo.StateLocked().CodexAccounts, accRestricted, accHealthy)
 	_ = rt.saveStateLocked(ctx)
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	_, instRestricted, _ := rt.UpsertInstance(ctx, ManagedInstanceInput{
 		Platform:      PlatformCodex,
@@ -354,10 +356,10 @@ func TestMultiInstanceGuardsCodexAntigravityAndDirectoryOverlap(t *testing.T) {
 		RefreshTokenSealed: mustSeal(t, rt, "ag-rt-1"),
 		Quota:              &AntigravityQuota{IsForbidden: true},
 	}
-	rt.mu.Lock()
-	rt.state.AntigravityAccounts = append(rt.state.AntigravityAccounts, agForbidden)
+	rt.repo.Lock()
+	rt.repo.StateLocked().AntigravityAccounts = append(rt.repo.StateLocked().AntigravityAccounts, agForbidden)
 	_ = rt.saveStateLocked(ctx)
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	_, agInst, _ := rt.UpsertInstance(ctx, ManagedInstanceInput{
 		Platform:      PlatformAntigravity,
@@ -503,10 +505,10 @@ func TestMultiInstanceHardening_ProxyFlagsLockCleanupCloneResetWriteback(t *test
 		AccessTokenSealed:  mustSeal(t, rt, oldJWT),
 		RefreshTokenSealed: mustSeal(t, rt, "rt-old-1"),
 	}
-	rt.mu.Lock()
-	rt.state.CodexAccounts = append(rt.state.CodexAccounts, cxAcc)
+	rt.repo.Lock()
+	rt.repo.StateLocked().CodexAccounts = append(rt.repo.StateLocked().CodexAccounts, cxAcc)
 	_ = rt.saveStateLocked(ctx)
-	rt.mu.Unlock()
+	rt.repo.Unlock()
 
 	_, cxInst, _ := rt.UpsertInstance(ctx, ManagedInstanceInput{
 		Platform:      PlatformCodex,

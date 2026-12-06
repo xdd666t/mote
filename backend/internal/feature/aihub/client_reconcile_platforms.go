@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"mote/backend/internal/feature/aihub/usage"
 )
 
 func (r *Runtime) reconcileTraeClient(settings AIHubSettings, fallbackID string, list []storedTraeAccount) (PlatformClientStatus, string) {
@@ -111,7 +112,7 @@ func (r *Runtime) reconcileQoderClient(settings AIHubSettings, fallbackID string
 		if det {
 			if in, err := r.readQoderLocalForChannel(ch); err == nil {
 				tID, tLabel = matchQoderAgainstList(in, list)
-				if r.platformUsage != nil && tID != "" {
+				if r.usageEngine != nil && tID != "" {
 					chCnt := 0
 					for _, qa := range list {
 						if normalizeQoderChannel(qa.Channel) == ch {
@@ -120,7 +121,7 @@ func (r *Runtime) reconcileQoderClient(settings AIHubSettings, fallbackID string
 					}
 					for _, qa := range list {
 						if qa.ID == tID {
-							r.platformUsage.timelines.Record(ch, qoderAccountUsageKey(qa), time.Now().UnixMilli(), chCnt)
+							r.usageEngine.RecordPlatformTimeline(ch, usage.QoderAccountUsageKey(qa), time.Now().UnixMilli(), chCnt)
 							break
 						}
 					}

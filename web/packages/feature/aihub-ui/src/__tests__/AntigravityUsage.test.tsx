@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
-import { DefaultAntigravitySmartRefreshSettings, type AntigravityAccountRecord } from "../types";
-import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
-import { PlatformUsageView } from "../usage/PlatformUsageView";
-import { SmartRefreshSettingsCard } from "../dialogs/SmartRefreshSettingsCard";
-import type { AGAccountUsageSummary, AGUsageDashboardResult, AGUsageEventsPage } from "../usage/types";
+import { DefaultAntigravitySmartRefreshSettings, type AntigravityAccountRecord } from "@mote/aihub-core";
+import { AntigravityAccountCard } from "@mote/aihub-platforms";
+import { PlatformUsageView } from "@mote/aihub-usage";
+import { SmartRefreshSettingsCard } from "@mote/aihub-automation";
+import type { AGAccountUsageSummary, AGUsageDashboardResult, AGUsageEventsPage } from "@mote/aihub-core";
 
 afterEach(() => {
   cleanup();

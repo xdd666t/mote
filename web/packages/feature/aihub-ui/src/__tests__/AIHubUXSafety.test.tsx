@@ -1,12 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DefaultAutoGuardSettings, type AIHubSettings, type AIHubSnapshot, type AntigravityAccountRecord } from "../types";
+import { DefaultAutoGuardSettings, type AIHubSettings, type AIHubSnapshot, type AntigravityAccountRecord } from "@mote/aihub-core";
 import { AccountFilterPopover } from "../AccountFilterPopover";
-import { createDefaultTabFilterState } from "../store";
+import { createDefaultTabFilterState } from "@mote/aihub-core";
 import { DashboardOverviewSection } from "../DashboardOverviewSection";
-import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
-import { AccountLaunchDialog } from "../dialogs/AccountLaunchDialog";
-import { AutomationPanel } from "../panels/AutomationPanel";
+import { AntigravityAccountCard } from "@mote/aihub-platforms";
+import { AccountLaunchDialog } from "@mote/aihub-instances";
+import { AutomationPanel } from "@mote/aihub-automation";
 
 afterEach(() => {
   cleanup();

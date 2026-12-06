@@ -153,7 +153,7 @@ func TestQoderCNCheckinIdempotent409And401AutoRenew(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.qoderCNAPIBase = srv.URL
+	rt.providers.Qoder.CNAPIBase = srv.URL
 
 	globalAcc, _ := rt.upsertQoderAccount(ctx, qoderUpsertInput{
 		Email: "intl@qoder.com", UserID: "q_intl", Channel: QoderChannelGlobal, AccessToken: "tok_intl",

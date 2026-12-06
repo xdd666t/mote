@@ -15,8 +15,8 @@ import (
 
 func setupMockAgyRunner(t *testing.T, rt *Runtime, email string, frac5hPtr, fracWeeklyPtr *float64, calls *atomic.Int32) {
 	t.Helper()
-	rt.agyBinaryOverride = "mock-agy"
-	rt.agyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
+	rt.providers.Antigravity.AgyBinaryOverride = "mock-agy"
+	rt.providers.Antigravity.AgyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
 		if len(args) > 0 && args[0] == "--version" {
 			return process.CaptureResult{ExitCode: 0, Stdout: []byte("agy 1.6.0\n")}, nil
 		}
@@ -71,9 +71,9 @@ func TestAGSmartRefresh_TierThresholdsCooldownAndDriftLock(t *testing.T) {
 	init5h := 0.95
 	initWeekly := 0.99
 
-	rt.mu.Lock()
-	rt.state.Settings.AntigravitySmartRefresh = defaultAntigravitySmartRefreshSettings()
-	rt.state.AntigravityAccounts = []storedAntigravityAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.AntigravitySmartRefresh = defaultAntigravitySmartRefreshSettings()
+	rt.repo.StateLocked().AntigravityAccounts = []storedAntigravityAccount{
 		{
 			ID:                 "ag-5x",
 			Email:              "ultra5x@example.com",
@@ -90,9 +90,9 @@ func TestAGSmartRefresh_TierThresholdsCooldownAndDriftLock(t *testing.T) {
 			},
 		},
 	}
-	rt.state.ActiveAccountIDs[PlatformAntigravity] = "ag-5x"
-	rt.mu.Unlock()
-	rt.agUsage.timeline.RecordAccount("ultra5x@example.com", anchorMs-60_000, 1)
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformAntigravity] = "ag-5x"
+	rt.repo.Unlock()
+	rt.usageEngine.RecordAGTimelineAccount("ultra5x@example.com", anchorMs-60_000, 1)
 
 	// 1. 无新增消费：零网络请求
 	triggered, reason := rt.evaluateAntigravitySmartRefreshOnce(t.Context(), nowMs, true)
@@ -174,7 +174,7 @@ func TestAGSmartRefresh_TierThresholdsCooldownAndDriftLock(t *testing.T) {
 	if !triggered || calls.Load() != 2 {
 		t.Fatalf("expected second refresh after cooldown, got triggered=%v calls=%d", triggered, calls.Load())
 	}
-	status := rt.agUsage.smart.Status(rt.state.Settings.AntigravitySmartRefresh, "ag-5x", "ultra5x@example.com", nowMs+96_000)
+	status := rt.autoCoord.GetAGSmartRefreshStatus(rt.repo.StateLocked().Settings.AntigravitySmartRefresh, "ag-5x", "ultra5x@example.com", nowMs+96_000)
 	if status.DriftMultiplier != 1.5 {
 		t.Fatalf("expected drift multiplier escalated to 1.5 when fraction unchanged, got %.2f", status.DriftMultiplier)
 	}
@@ -196,9 +196,9 @@ func TestAGSmartRefresh_ProThresholdAndRiskGuardBlock(t *testing.T) {
 	init5h := 1.0
 	initWeekly := 1.0
 
-	rt.mu.Lock()
-	rt.state.Settings.AntigravitySmartRefresh = defaultAntigravitySmartRefreshSettings()
-	rt.state.AntigravityAccounts = []storedAntigravityAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.AntigravitySmartRefresh = defaultAntigravitySmartRefreshSettings()
+	rt.repo.StateLocked().AntigravityAccounts = []storedAntigravityAccount{
 		{
 			ID:                 "ag-pro",
 			Email:              "prouser@example.com",
@@ -215,9 +215,9 @@ func TestAGSmartRefresh_ProThresholdAndRiskGuardBlock(t *testing.T) {
 			},
 		},
 	}
-	rt.state.ActiveAccountIDs[PlatformAntigravity] = "ag-pro"
-	rt.mu.Unlock()
-	rt.agUsage.timeline.RecordAccount("prouser@example.com", anchorMs-60_000, 1)
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformAntigravity] = "ag-pro"
+	rt.repo.Unlock()
+	rt.usageEngine.RecordAGTimelineAccount("prouser@example.com", anchorMs-60_000, 1)
 
 	// 写入 $3.30 消费（PRO 5h 先验 $30 => 11% >= 10%），但先设置 riskGuard 429 平台退避 => 必须阻断！
 	dbPath := filepath.Join(homeDir, ".gemini", "antigravity", "conversations", "conv-pro.db")
@@ -237,7 +237,7 @@ func TestAGSmartRefresh_ProThresholdAndRiskGuardBlock(t *testing.T) {
 	}{
 		{genIdx: 0, stepIdx: 0, tsMs: anchorMs + 20_000, modelEnum: 1535, modelName: "Gemini 4 Neon (XHigh)", reqID: "p-1", inTok: 100_000, outTok: 200_000}, // $0.30 + $3.00 = $3.30
 	})
-	rt.riskGuard.recordRateLimitOrRisk(PlatformAntigravity, "ag-pro", 5*time.Minute, "antigravity_429", true)
+	rt.riskGuard.RecordRateLimitOrRisk(PlatformAntigravity, "ag-pro", 5*time.Minute, "antigravity_429", true)
 
 	triggered, reason := rt.evaluateAntigravitySmartRefreshOnce(t.Context(), nowMs, true)
 	if triggered || calls.Load() != 0 || reason != "risk_guard:antigravity_429" {
@@ -245,7 +245,7 @@ func TestAGSmartRefresh_ProThresholdAndRiskGuardBlock(t *testing.T) {
 	}
 
 	// 解除风控退避后，PRO 5h 掉 11% 精准触发一次刷新
-	rt.riskGuard.clearAccountBackoff(PlatformAntigravity, "ag-pro")
+	rt.riskGuard.ClearAccountBackoff(PlatformAntigravity, "ag-pro")
 	triggered, reason = rt.evaluateAntigravitySmartRefreshOnce(t.Context(), nowMs+5_000, true)
 	if !triggered || calls.Load() != 1 {
 		t.Fatalf("expected PRO 5h>=10%% refresh trigger, got triggered=%v reason=%s calls=%d", triggered, reason, calls.Load())
@@ -259,9 +259,9 @@ func TestAntigravitySmartRefreshStartupFallbackAndCurrencyUpdate(t *testing.T) {
 	defer rt.Shutdown(t.Context())
 
 	nowMs := time.Now().UnixMilli()
-	rt.mu.Lock()
-	rt.state.Settings.AntigravitySmartRefresh = defaultAntigravitySmartRefreshSettings()
-	rt.state.AntigravityAccounts = []storedAntigravityAccount{
+	rt.repo.Lock()
+	rt.repo.StateLocked().Settings.AntigravitySmartRefresh = defaultAntigravitySmartRefreshSettings()
+	rt.repo.StateLocked().AntigravityAccounts = []storedAntigravityAccount{
 		{
 			ID:        "ag-5x",
 			Email:     "ultra5x@example.com",
@@ -272,8 +272,8 @@ func TestAntigravitySmartRefreshStartupFallbackAndCurrencyUpdate(t *testing.T) {
 			},
 		},
 	}
-	rt.state.ActiveAccountIDs[PlatformAntigravity] = "ag-5x"
-	rt.mu.Unlock()
+	rt.repo.StateLocked().ActiveAccountIDs[PlatformAntigravity] = "ag-5x"
+	rt.repo.Unlock()
 
 	// 启动首秒尚未执行 evaluateAntigravitySmartRefreshOnce 前，仍应显示 ULTRA LITE 基准预算与阈值
 	sum := rt.GetAntigravityUsageSummaries(false)

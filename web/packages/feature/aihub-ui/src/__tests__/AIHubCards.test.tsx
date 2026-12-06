@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "../types";
+import type { AntigravityAccountRecord, CodexAccountRecord, WorkBuddyAccountRecord } from "@mote/aihub-core";
 import { CompactAccountGrid } from "../CompactAccountGrid";
 import { CompactAccountTable, buildUnifiedTableRows } from "../CompactAccountTable";
 import { ActiveWorkBuddySummary } from "../DashboardOverviewActiveBodies";
-import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
-import { CodexAccountCard } from "../cards/CodexAccountCard";
-import { WorkBuddyAccountCard } from "../cards/WorkBuddyAccountCard";
+import { AntigravityAccountCard } from "@mote/aihub-platforms";
+import { CodexAccountCard } from "@mote/aihub-platforms";
+import { WorkBuddyAccountCard } from "@mote/aihub-platforms";
 import { AccountDetailDialog } from "../dialogs/AccountDetailDialog";
 
 afterEach(() => {

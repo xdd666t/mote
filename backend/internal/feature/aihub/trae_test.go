@@ -238,7 +238,7 @@ func TestTraeCNCheckinIdempotentAndDedup(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	rt.traeCNAPIBase = srv.URL
+	rt.providers.Trae.CNAPIBase = srv.URL
 
 	globalAcc, _ := rt.upsertTraeAccount(ctx, traeUpsertInput{
 		Email: "intl@trae.ai", UserID: "uid_intl", Variant: TraeVariantGlobal, AccessToken: "tok_intl",

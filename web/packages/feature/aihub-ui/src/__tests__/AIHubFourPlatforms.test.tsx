@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TraeAccountCard } from "../cards/TraeAccountCard";
-import { QoderAccountCard } from "../cards/QoderAccountCard";
-import { KiroAccountCard } from "../cards/KiroAccountCard";
-import { CursorAccountCard } from "../cards/CursorAccountCard";
+import { TraeAccountCard } from "@mote/aihub-platforms";
+import { QoderAccountCard } from "@mote/aihub-platforms";
+import { KiroAccountCard } from "@mote/aihub-platforms";
+import { CursorAccountCard } from "@mote/aihub-platforms";
 import { RegionFilterPill } from "../PlatformToolbarControls";
 import { AccountDetailDialog } from "../dialogs/AccountDetailDialog";
 import {
@@ -11,19 +11,19 @@ import {
   filterAndSortKiro,
   filterAndSortQoder,
   filterAndSortTrae,
-} from "../accountFilters";
+} from "@mote/aihub-core";
 import {
   pickRecommendedCursor,
   pickRecommendedKiro,
   pickRecommendedQoder,
   pickRecommendedTrae,
-} from "../accountRecommendations";
+} from "@mote/aihub-core";
 import type {
   CursorAccountRecord,
   KiroAccountRecord,
   QoderAccountRecord,
   TraeAccountRecord,
-} from "../types";
+} from "@mote/aihub-core";
 
 afterEach(() => {
   cleanup();

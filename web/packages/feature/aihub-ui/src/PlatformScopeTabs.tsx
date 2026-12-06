@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from "react";
 import { Check, Eye, EyeOff, LayoutGrid, Minus, Plus } from "lucide-react";
 import { MotePopover } from "@mote/core-design-system";
-import type { AIPlatformId, AIPlatformScope, QuotaSummary } from "./types";
-import { AIHubPlatformIds } from "./store";
-import { PlatformLogoIcon, PlatformMetaMap } from "./platformMeta";
+import type { AIPlatformId, AIPlatformScope, QuotaSummary } from "@mote/aihub-core";
+import { AIHubPlatformIds } from "@mote/aihub-core";
+import { PlatformLogoIcon, PlatformMetaMap } from "@mote/aihub-core";
 
 export interface PlatformScopeTabsProps {
   readonly activePlatform: AIPlatformScope;

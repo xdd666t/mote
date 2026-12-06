@@ -7,7 +7,7 @@ func Contract() contract.FeatureContract {
 	return contract.FeatureContract{
 		ID:               "aihub",
 		RPCPrefixes:      []string{"aihub."},
-		FrontendPkg:      "feature/aihub-ui",
+		FrontendPkg:      "aihub/core",
 		TraceConstPrefix: "AIHub",
 		Trace:            TraceNamespace(),
 		RPCSchemas: []contract.RPCSchemaEntry{

@@ -1,8 +1,8 @@
 import React, { useState } from "react";
 import { CheckSquare, Download, FolderKanban, RefreshCw, Tag, Trash2, X } from "lucide-react";
-import type { AIPlatformId, AccountGroup } from "./types";
+import type { AIPlatformId, AccountGroup } from "@mote/aihub-core";
 import { MoteButton } from "@mote/core-design-system";
-import { TagSelector } from "./TagSelector";
+import { TagSelector } from "@mote/aihub-core";
 
 export interface BatchActionBarProps {
   readonly selectedCount: number;

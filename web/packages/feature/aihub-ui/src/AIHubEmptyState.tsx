@@ -1,8 +1,8 @@
 import React from "react";
 import { FolderInput, Globe, Upload } from "lucide-react";
 import { MoteButton } from "@mote/core-design-system";
-import type { AIPlatformId } from "./types";
-import { PlatformMetaMap } from "./platformMeta";
+import type { AIPlatformId } from "@mote/aihub-core";
+import { PlatformMetaMap } from "@mote/aihub-core";
 
 export interface AIHubEmptyStateProps {
   readonly singlePlatform: AIPlatformId | null;

@@ -17,10 +17,10 @@ import {
   type AIHubSnapshot,
   type AIPlatformId,
   type PlatformClientStatus,
-} from "./types";
+} from "@mote/aihub-core";
 import { MoteBadge, MoteButton, MoteIconButton } from "@mote/core-design-system";
-import type { AIHubTabFilterState, CheckinPlatformId } from "./store";
-import { resolvePlatformQuickView } from "./platformScopedSelection";
+import type { AIHubTabFilterState, CheckinPlatformId } from "@mote/aihub-core";
+import { resolvePlatformQuickView } from "@mote/aihub-core";
 import {
   ActiveAntigravitySummary,
   ActiveCodexSummary,
@@ -35,7 +35,7 @@ import {
   PlatformMetaMap,
   formatCredits,
   planBadgeTone,
-} from "./platformMeta";
+} from "@mote/aihub-core";
 
 export interface DashboardOverviewSectionProps {
   readonly snapshot: AIHubSnapshot;
