@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArrowRight, Check, ChevronDown, Download, FolderOpen, Inbox, Shield } from 'lucide-react';
 import { loadZipEngine } from '../../shared/office-engines';
 import { usePlatform, type PlatformBridge } from '../../shared/platform';
-import { CategoryIconGlyph, FileSizeDiffBadge, RadixAnchoredSurface } from '../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
+import { CategoryIconGlyph, FileSizeDiffBadge } from '../../shared/ui';
 import { cn, formatFileSize } from '../../shared/utils';
 import { useWorkflowRuntime } from '../context/WorkflowContext';
 import type { OfficeFileItem, ToolDefinition, ToolId, WorkflowPreferences } from '../entities';
@@ -101,7 +102,7 @@ const OutputRelaySplitAction: React.FC<{
         </button>
       </div>
 
-      <RadixAnchoredSurface
+      <MoteAnchoredSurface
         open={relayOpen}
         anchor={relayBtnRef.current}
         ignoreOutsideRefs={[relayBtnRef]}
@@ -133,7 +134,7 @@ const OutputRelaySplitAction: React.FC<{
             )}
           </button>
         ))}
-      </RadixAnchoredSurface>
+      </MoteAnchoredSurface>
     </>
   );
 };

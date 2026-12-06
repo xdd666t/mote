@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Check, Eye, EyeOff, LayoutGrid, Minus, Plus } from "lucide-react";
+import { MotePopover } from "@mote/core-design-system";
 import type { AIPlatformId, AIPlatformScope, QuotaSummary } from "./types";
-import { AIHubPlatformIds } from "./AIHubState";
+import { AIHubPlatformIds } from "./store";
 import { PlatformLogoIcon, PlatformMetaMap } from "./platformMeta";
 
 export interface PlatformScopeTabsProps {
@@ -36,29 +37,6 @@ export const PlatformScopeTabs: React.FC<PlatformScopeTabsProps> = ({
   onShowAllPlatforms,
 }) => {
   const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDocDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (!target) return;
-      if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) {
-        return;
-      }
-      setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocDown, true);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocDown, true);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   const hiddenSet = useMemo(() => new Set<AIPlatformId>(hiddenPlatforms), [hiddenPlatforms]);
   const visiblePlatforms = useMemo(
@@ -123,52 +101,53 @@ export const PlatformScopeTabs: React.FC<PlatformScopeTabsProps> = ({
         })}
 
         {/* 末尾管理与折叠平台入口图标 */}
-        <button
-          ref={triggerRef}
-          type="button"
-          data-testid="ai-platform-overflow-trigger"
-          aria-expanded={open}
-          aria-haspopup="dialog"
-          title={
-            hiddenList.length > 0
-              ? `管理外露平台与切换已收纳平台（已收纳 ${hiddenList.length} 个）`
-              : "管理外露平台数量与折叠切换"
-          }
-          aria-label="管理平台显示与切换隐藏平台"
-          onClick={() => setOpen((v) => !v)}
-          className={`mote-focus-ring inline-flex h-[26px] shrink-0 items-center justify-center gap-1 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-            activeHiddenPlatform ? "px-2" : "w-[26px]"
-          }`}
-          style={{
-            backgroundColor: activeHiddenPlatform || open ? "var(--mote-surface)" : "transparent",
-            color:
-              activeHiddenPlatform || open
-                ? "var(--mote-accent)"
-                : "var(--mote-text-tertiary)",
-            boxShadow: activeHiddenPlatform || open ? "var(--mote-shadow-pill)" : "none",
-          }}
-        >
-          <LayoutGrid size={12} className="shrink-0" />
-          {activeHiddenPlatform && (
-            <span data-testid="ai-platform-overflow-active-label">
-              {PlatformMetaMap[activeHiddenPlatform].label}
-            </span>
-          )}
-        </button>
-      </div>
-
-      {open && (
-        <div
-          ref={panelRef}
+        <MotePopover
+          open={open}
+          onOpenChange={setOpen}
+          side="bottom"
+          align="start"
+          sideOffset={8}
           role="dialog"
-          aria-label="管理外露平台与切换"
-          data-testid="ai-platform-overflow-panel"
-          className="mote-animate-panel absolute left-0 top-10 z-50 flex w-[256px] max-w-[90vw] flex-col gap-2 rounded-[13px] p-2.5"
-          style={{
+          ariaLabel="管理外露平台与切换"
+          testId="ai-platform-overflow-panel"
+          contentClassName="flex w-[256px] max-w-[90vw] flex-col gap-2 rounded-[13px] p-2.5"
+          contentStyle={{
             backgroundColor: "var(--mote-surface)",
             border: "1px solid var(--mote-border)",
             boxShadow: "var(--mote-shadow-float)",
           }}
+          trigger={
+            <button
+              type="button"
+              data-testid="ai-platform-overflow-trigger"
+              aria-expanded={open}
+              aria-haspopup="dialog"
+              title={
+                hiddenList.length > 0
+                  ? `管理外露平台与切换已收纳平台（已收纳 ${hiddenList.length} 个）`
+                  : "管理外露平台数量与折叠切换"
+              }
+              aria-label="管理平台显示与切换隐藏平台"
+              className={`mote-focus-ring inline-flex h-[26px] shrink-0 items-center justify-center gap-1 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                activeHiddenPlatform ? "px-2" : "w-[26px]"
+              }`}
+              style={{
+                backgroundColor: activeHiddenPlatform || open ? "var(--mote-surface)" : "transparent",
+                color:
+                  activeHiddenPlatform || open
+                    ? "var(--mote-accent)"
+                    : "var(--mote-text-tertiary)",
+                boxShadow: activeHiddenPlatform || open ? "var(--mote-shadow-pill)" : "none",
+              }}
+            >
+              <LayoutGrid size={12} className="shrink-0" />
+              {activeHiddenPlatform && (
+                <span data-testid="ai-platform-overflow-active-label">
+                  {PlatformMetaMap[activeHiddenPlatform].label}
+                </span>
+              )}
+            </button>
+          }
         >
           {/* 顶栏：外露数量管理 */}
           <div className="flex items-center justify-between gap-2 px-1">
@@ -309,8 +288,8 @@ export const PlatformScopeTabs: React.FC<PlatformScopeTabsProps> = ({
               </button>
             )}
           </div>
-        </div>
-      )}
+        </MotePopover>
+      </div>
     </div>
   );
 };

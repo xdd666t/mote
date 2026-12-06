@@ -1,11 +1,12 @@
-import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
 import type { LocalFileRef } from "@mote/core-foundation";
 import { MediaTraceDefaults } from "../generated/traceKeys";
 
 const mockTraceStore = new Map<string, string>();
+const mockTraceListeners = new Set<() => void>();
 const mockBackendCall = vi.fn();
 const mockRegisterLocalFiles = vi.fn();
 const mockSubscribers = new Map<string, Set<(payload: unknown) => void>>();
@@ -15,60 +16,43 @@ const mockAddToFileTray = vi.fn();
 const mockConsumeRelay = vi.fn();
 const mockToast = vi.fn();
 
-vi.mock("@mote/app-desktop-ipc", () => ({
-  useAppEnvironment: () => ({
+function createMockEnv(): AppEnvironment {
+  return {
     backend: {
       call: mockBackendCall,
       registerLocalFiles: mockRegisterLocalFiles,
-      resolveStreamUrl: (ref: LocalFileRef) => ref.streamUrl || `http://127.0.0.1:18180/api/local-file/${ref.token}`,
+      resolveStreamUrl: (ref: LocalFileRef) =>
+        ref.streamUrl || `http://127.0.0.1:18180/api/local-file/${ref.token}`,
       subscribe: (topic: string, fn: (payload: unknown) => void) => {
         if (!mockSubscribers.has(topic)) mockSubscribers.set(topic, new Set());
         mockSubscribers.get(topic)!.add(fn);
         return () => mockSubscribers.get(topic)?.delete(fn);
       },
     },
-  }),
-  useTraceState: <T,>(key: string, normalize: (raw: string) => T) => {
-    const [val, setVal] = React.useState<T>(() =>
-      normalize(mockTraceStore.get(key) ?? (MediaTraceDefaults as Record<string, string>)[key] ?? ""),
-    );
-    const update = (next: T) => {
-      mockTraceStore.set(key, String(next));
-      setVal(next);
-    };
-    return [val, update] as const;
-  },
-  useTraceString: (key: string) => {
-    const [val, setVal] = React.useState<string>(() =>
-      mockTraceStore.get(key) ?? (MediaTraceDefaults as Record<string, string>)[key] ?? "",
-    );
-    const update = (next: string) => {
-      mockTraceStore.set(key, next);
-      setVal(next);
-    };
-    return [val, update] as const;
-  },
-  useTraceBool: (key: string) => {
-    const [val, setVal] = React.useState<boolean>(
-      () => (mockTraceStore.get(key) ?? (MediaTraceDefaults as Record<string, string>)[key]) === "true",
-    );
-    const update = (next: boolean) => {
-      mockTraceStore.set(key, String(next));
-      setVal(next);
-    };
-    return [val, update] as const;
-  },
-  useTraceNumber: (key: string, min?: number, max?: number) => {
-    const initRaw = Number(mockTraceStore.get(key) ?? (MediaTraceDefaults as Record<string, string>)[key] ?? "0");
-    const [val, setVal] = React.useState<number>(() => initRaw);
-    const update = (next: number) => {
-      const clamped = Math.min(max ?? Infinity, Math.max(min ?? -Infinity, next));
-      mockTraceStore.set(key, String(clamped));
-      setVal(clamped);
-    };
-    return [val, update] as const;
-  },
-}));
+    traceManager: {
+      get: (key: string) =>
+        mockTraceStore.get(key) ?? (MediaTraceDefaults as Record<string, string>)[key] ?? "",
+      set: (key: string, value: string) => {
+        mockTraceStore.set(key, value);
+        mockTraceListeners.forEach((fn) => fn());
+      },
+      subscribe: (fn: () => void) => {
+        mockTraceListeners.add(fn);
+        return () => {
+          mockTraceListeners.delete(fn);
+        };
+      },
+    },
+  } as unknown as AppEnvironment;
+}
+
+function renderMediaPage() {
+  return render(
+    <AppEnvironmentProvider value={createMockEnv()}>
+      <MediaPage />
+    </AppEnvironmentProvider>,
+  );
+}
 
 vi.mock("@mote/core-navigation", () => ({
   MainRouteIds: { engines: "engines", media: "media" },
@@ -113,6 +97,7 @@ function emitBackendEvent(topic: string, payload: unknown) {
 describe("MediaPage & 音视频工坊核心流程", () => {
   beforeEach(() => {
     mockTraceStore.clear();
+    mockTraceListeners.clear();
     mockBackendCall.mockReset();
     mockRegisterLocalFiles.mockReset();
     mockSubscribers.clear();
@@ -182,18 +167,21 @@ describe("MediaPage & 音视频工坊核心流程", () => {
     const clip = makeRef("clip.mp4");
     mockConsumeRelay.mockReturnValueOnce({ files: [clip], subTab: "ffmpeg" });
 
-    render(<MediaPage />);
+    renderMediaPage();
     await waitFor(() => expect(mockBackendCall).toHaveBeenCalledWith("media.probe", { path: clip.path }));
 
     fireEvent.click(screen.getByText("GPU 压制"));
-    const presetSelect = screen.getByLabelText("封装与编码预设") as HTMLSelectElement;
-    fireEvent.change(presetSelect, { target: { value: "mp3" } });
+    const presetSelect = screen.getByLabelText("封装与编码预设");
+    fireEvent.click(presetSelect);
+    fireEvent.click(screen.getByText("提取纯音频 MP3"));
 
     expect(screen.getByLabelText("音频码率")).toBeInTheDocument();
     expect(screen.queryByText("剥离音轨（静音输出）")).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("音频码率"), { target: { value: "320" } });
-    fireEvent.click(screen.getByRole("button", { name: /开始压制/ }));
+    fireEvent.click(screen.getByLabelText("音频码率"));
+    fireEvent.click(screen.getByText("320 kbps（极限音质）"));
+    const submitBtn = await waitFor(() => screen.getByRole("button", { name: /开始压制/ }));
+    fireEvent.click(submitBtn);
 
     await waitFor(() =>
       expect(mockBackendCall).toHaveBeenCalledWith(
@@ -240,7 +228,7 @@ describe("MediaPage & 音视频工坊核心流程", () => {
       return {};
     });
 
-    render(<MediaPage />);
+    renderMediaPage();
     const probeBtn = screen.getByRole("button", { name: /探测格式列表/ });
     await waitFor(() => expect(probeBtn).not.toBeDisabled());
     const input = screen.getByPlaceholderText(/粘贴 YouTube/);
@@ -294,7 +282,7 @@ describe("MediaPage & 音视频工坊核心流程", () => {
     });
     mockRegisterLocalFiles.mockResolvedValue([makeRef("clip.srt", "tok-srt", "D:\\videos\\clip.srt")]);
 
-    render(<MediaPage />);
+    renderMediaPage();
     act(() => {
       emitBackendEvent("jobs.updated", {
         job: { id: "job-1", kind: "media.transcribe", title: "离线转写", status: "succeeded", outputPath: "D:\\videos\\clip.srt", errorMessage: "" },
@@ -339,7 +327,7 @@ describe("MediaPage & 音视频工坊核心流程", () => {
     });
     mockRegisterLocalFiles.mockResolvedValue([dup, dup]);
 
-    render(<MediaPage />);
+    renderMediaPage();
     fireEvent.click(screen.getByRole("button", { name: "追加片段" }));
 
     await waitFor(() => expect(screen.getAllByText("intro.mp4")).toHaveLength(2));

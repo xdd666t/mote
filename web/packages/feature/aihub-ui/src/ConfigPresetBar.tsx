@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, Plus, Save, Settings2, Trash2 } from "lucide-react";
-import type { AIHubConfigPreset } from "./AIHubState";
+import type { AIHubConfigPreset } from "./store";
 
 export interface ConfigPresetBarProps {
   readonly presets: readonly AIHubConfigPreset[];

@@ -19,7 +19,7 @@ import {
   type AccountFilterCriteria,
   type ExtraPlatformLists,
 } from "./accountFilters";
-import type { AIHubTabFilterState, AccountDetailTarget } from "./AIHubState";
+import type { AIHubTabFilterState, AccountDetailTarget } from "./store";
 import type { ResolvedDetailAccount } from "./dialogs/AccountDetailDialog";
 
 export function extractExtraLists(snap: AIHubSnapshot | null): ExtraPlatformLists {

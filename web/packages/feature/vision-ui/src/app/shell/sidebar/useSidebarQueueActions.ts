@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { buildOutputFileName, type ImageAsset } from '../../../business';
 import { copyBytesWithToast, saveBytesWithToast } from '../../adapters/imageClipboardIo';
-import { usePictureStore } from '../../store/usePictureStore';
+import { usePictureStoreApi, type PictureStore } from '../../store/usePictureStore';
 import { usePlatform, useMoteVisionExtras, type MoteVisionRelayItem, type PlatformBridge } from '../../../shared/platform';
 import { formatBytes } from '../../../shared/utils';
 
@@ -21,8 +21,8 @@ function buildRelayItem(asset: ImageAsset): MoteVisionRelayItem {
   };
 }
 
-function copyAssetOriginalBytes(bridge: PlatformBridge, asset: ImageAsset): void {
-  const { pushToast } = usePictureStore.getState();
+function copyAssetOriginalBytes(pictureStore: PictureStore, bridge: PlatformBridge, asset: ImageAsset): void {
+  const { pushToast } = pictureStore.getState();
   const src = asset.pristineOriginal;
   const bytes = src ? src.bytes : asset.originalBytes;
   const mimeType = src ? src.mimeType : asset.mimeType;
@@ -33,8 +33,8 @@ function copyAssetOriginalBytes(bridge: PlatformBridge, asset: ImageAsset): void
   });
 }
 
-function saveAssetBytes(bridge: PlatformBridge, asset: ImageAsset): void {
-  const { pushToast } = usePictureStore.getState();
+function saveAssetBytes(pictureStore: PictureStore, bridge: PlatformBridge, asset: ImageAsset): void {
+  const { pushToast } = pictureStore.getState();
   const out = asset.output;
   const payload = out
     ? { bytes: out.bytes, fileName: buildOutputFileName(asset.name, out.format, '{name}', 1), ext: out.format }
@@ -42,9 +42,9 @@ function saveAssetBytes(bridge: PlatformBridge, asset: ImageAsset): void {
   void saveBytesWithToast(bridge, pushToast, payload);
 }
 
-function promoteAssetOutputSource(asset: ImageAsset): void {
+function promoteAssetOutputSource(pictureStore: PictureStore, asset: ImageAsset): void {
   if (!asset.output) return;
-  const { replaceAssetSource, pushToast } = usePictureStore.getState();
+  const { replaceAssetSource, pushToast } = pictureStore.getState();
   replaceAssetSource(asset.id, {
     bytes: asset.output.bytes,
     format: asset.output.format,
@@ -58,22 +58,23 @@ function promoteAssetOutputSource(asset: ImageAsset): void {
 export function useSidebarQueueActions() {
   const bridge = usePlatform();
   const extras = useMoteVisionExtras();
+  const pictureStore = usePictureStoreApi();
 
   return useMemo(
     () => ({
       onCopyAssetResult: (asset: ImageAsset) => {
         if (!asset.output) return;
-        const { pushToast } = usePictureStore.getState();
+        const { pushToast } = pictureStore.getState();
         void copyBytesWithToast(bridge, pushToast, {
           bytes: asset.output.bytes,
           mimeType: asset.output.mimeType,
           successToast: `已复制处理结果到剪贴板（${formatBytes(asset.output.size)}）`,
         });
       },
-      onCopyAssetOriginal: (asset: ImageAsset) => copyAssetOriginalBytes(bridge, asset),
-      onSaveAsset: (asset: ImageAsset) => saveAssetBytes(bridge, asset),
+      onCopyAssetOriginal: (asset: ImageAsset) => copyAssetOriginalBytes(pictureStore, bridge, asset),
+      onSaveAsset: (asset: ImageAsset) => saveAssetBytes(pictureStore, bridge, asset),
       onSearchSimilarAsset: (asset: ImageAsset) => {
-        usePictureStore.getState().openReverseImageSearch({
+        pictureStore.getState().openReverseImageSearch({
           bytes: asset.originalBytes,
           mimeType: asset.mimeType,
           name: asset.name,
@@ -81,14 +82,14 @@ export function useSidebarQueueActions() {
           height: asset.height,
         });
       },
-      onPromoteAssetOutput: (asset: ImageAsset) => promoteAssetOutputSource(asset),
+      onPromoteAssetOutput: (asset: ImageAsset) => promoteAssetOutputSource(pictureStore, asset),
       onClearAssetOutput: (id: string) => {
-        const { clearAssetOutput, pushToast } = usePictureStore.getState();
+        const { clearAssetOutput, pushToast } = pictureStore.getState();
         clearAssetOutput(id);
         pushToast('已还原为未处理原图', 'info');
       },
       onRestorePristineSource: (id: string) => {
-        const { assets, restorePristineSource, pushToast } = usePictureStore.getState();
+        const { assets, restorePristineSource, pushToast } = pictureStore.getState();
         const target = assets.find((a) => a.id === id);
         if (!target?.pristineOriginal) return;
         const origName = target.pristineOriginal.name;
@@ -97,7 +98,7 @@ export function useSidebarQueueActions() {
       },
       onPinToFileTray: extras
         ? (asset: ImageAsset) => {
-            const { pushToast } = usePictureStore.getState();
+            const { pushToast } = pictureStore.getState();
             void extras
               .pinToFileTray([buildRelayItem(asset)])
               .then((count) => {
@@ -110,7 +111,7 @@ export function useSidebarQueueActions() {
         : undefined,
       onRelayToDocPdf: extras
         ? (asset: ImageAsset) => {
-            const { pushToast } = usePictureStore.getState();
+            const { pushToast } = pictureStore.getState();
             void extras
               .relayToDocWorkshop([buildRelayItem(asset)], 'image-to-pdf')
               .catch((err) => {
@@ -120,7 +121,7 @@ export function useSidebarQueueActions() {
         : undefined,
       onRelayToDocOcr: extras
         ? (asset: ImageAsset) => {
-            const { pushToast } = usePictureStore.getState();
+            const { pushToast } = pictureStore.getState();
             void extras
               .relayToDocWorkshop([buildRelayItem(asset)], 'doc-ocr')
               .catch((err) => {
@@ -135,6 +136,6 @@ export function useSidebarQueueActions() {
           }
         : undefined,
     }),
-    [bridge, extras]
+    [bridge, extras, pictureStore]
   );
 }

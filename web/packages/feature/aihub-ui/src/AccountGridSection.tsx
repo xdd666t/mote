@@ -11,7 +11,7 @@ import type {
   TraeAccountRecord,
   WorkBuddyAccountRecord,
 } from "./types";
-import type { CheckinPlatformId } from "./AIHubCheckinActions";
+import type { CheckinPlatformId } from "./store";
 import { AntigravityAccountCard } from "./cards/AntigravityAccountCard";
 import type { AGAccountUsageSummary, PlatformAccountUsageSummary } from "./usage/types";
 import { CodexAccountCard } from "./cards/CodexAccountCard";

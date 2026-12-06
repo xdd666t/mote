@@ -15,7 +15,7 @@ import {
   type WorkBuddyAccountRecord,
 } from "./types";
 import type { ExtraPlatformLists } from "./accountFilters";
-import type { CheckinPlatformId } from "./AIHubCheckinActions";
+import type { CheckinPlatformId } from "./store";
 import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   PlatformLogoIcon,

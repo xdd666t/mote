@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, MoreHorizontal } from 'lucide-react';
 import { cn } from '../utils/cn';
-import { RadixAnchoredSurface } from './RadixFloating';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
 
 export interface AdaptiveTabItem<T extends string = string> {
   id: T;
@@ -221,7 +221,7 @@ export function AdaptiveTabBar<T extends string = string>({
         )}
       </div>
 
-      <RadixAnchoredSurface
+      <MoteAnchoredSurface
         open={menuOpen && overflowItems.length > 0}
         anchor={overflowBtnRef.current}
         ignoreOutsideRefs={[overflowBtnRef]}
@@ -261,7 +261,7 @@ export function AdaptiveTabBar<T extends string = string>({
             </button>
           );
         })}
-      </RadixAnchoredSurface>
+      </MoteAnchoredSurface>
     </div>
   );
 }

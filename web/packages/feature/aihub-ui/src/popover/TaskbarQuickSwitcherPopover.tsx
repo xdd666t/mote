@@ -7,11 +7,10 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
-import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
+import { useScopedStore, useShallow, useStore } from "@mote/core-foundation";
 import { MoteBadge, MoteButton } from "@mote/core-design-system";
 import type { AIPlatformId } from "../types";
-import { AIHubPlatformIds } from "../AIHubState";
-import { AIHubViewModel } from "../AIHubViewModel";
+import { AIHubPlatformIds, createAIHubStore } from "../store";
 import { resolvePlatformQuickView, useTraceSyncOnWindowActivate } from "../platformScopedSelection";
 import {
   formatAntigravityTier,
@@ -51,8 +50,27 @@ function quotaToneColor(pct: number | null): string {
 
 export const TaskbarQuickSwitcherPopover: React.FC = () => {
   const env = useAppEnvironment();
-  const vm = useScopedViewModel(() => new AIHubViewModel(env));
-  const state = useObserveState(vm.state);
+  const store = useScopedStore(() => createAIHubStore(env));
+  const {
+    snapshot: snap,
+    loading,
+    refreshingAll,
+    busySwitchKey,
+    hiddenPlatforms,
+    currentFirst,
+    tabFilters,
+  } = useStore(
+    store,
+    useShallow((s) => ({
+      snapshot: s.snapshot,
+      loading: s.loading,
+      refreshingAll: s.refreshingAll,
+      busySwitchKey: s.busySwitchKey,
+      hiddenPlatforms: s.hiddenPlatforms,
+      currentFirst: s.currentFirst,
+      tabFilters: s.tabFilters,
+    })),
+  );
   const [platform, setPlatform] = useState<AIPlatformId>(readInitialPlatform);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [userPickedPlatform, setUserPickedPlatform] = useState(false);
@@ -85,7 +103,6 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
     };
   }, [env]);
 
-  const snap = state.snapshot;
   const privacy = snap?.settings.privacyMode ?? false;
   const activeIds = snap?.activeAccountIds ?? {};
 
@@ -185,24 +202,24 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
     ? platformUsage.summariesByPlatform[platform]?.[activeUsageMeta.accountId]
     : undefined;
 
-  const platformTabFilter = state.getTabFilterState(platform);
+  const platformTabFilter = tabFilters[platform];
   const quickView = useMemo(
     () =>
       resolvePlatformQuickView(snap, platform, {
         tabFilter: platformTabFilter,
-        currentFirst: state.currentFirst,
+        currentFirst,
         privacyMode: privacy,
         nowMs,
       }),
-    [snap, platform, platformTabFilter, state.currentFirst, privacy, nowMs],
+    [snap, platform, platformTabFilter, currentFirst, privacy, nowMs],
   );
   const recInfo = quickView.recommended;
   const accountRows = quickView.accountRows;
 
-  const switchingRec = recInfo ? state.busySwitchKey === `${platform}:${recInfo.id}` : false;
-  const refreshing = Boolean(state.refreshingAll);
-  const initialLoading = !snap && state.loading;
-  const loadFailed = !snap && !state.loading;
+  const switchingRec = recInfo ? busySwitchKey === `${platform}:${recInfo.id}` : false;
+  const refreshing = Boolean(refreshingAll);
+  const initialLoading = !snap && loading;
+  const loadFailed = !snap && !loading;
 
   return (
     <div
@@ -217,7 +234,7 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
       {/* 一行式胶囊平台切换 + [⊞] 平台外露管理 + 工具图标组 */}
       <PopoverPlatformHeader
         activePlatform={platform}
-        hiddenPlatforms={state.hiddenPlatforms}
+        hiddenPlatforms={hiddenPlatforms}
         platformCounts={platformCounts}
         initialLoading={initialLoading}
         refreshing={refreshing}
@@ -226,11 +243,11 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
           setPlatform(pid);
           void env.backend.call("aihub.selectTaskbarPlatform", { platform: pid }).catch(() => {});
         }}
-        onTogglePlatformHidden={(pid) => vm.togglePlatformHidden(pid)}
-        onSetVisiblePlatformCount={(count) => vm.setVisiblePlatformCount(count)}
-        onShowAllPlatforms={() => vm.setHiddenPlatforms([])}
+        onTogglePlatformHidden={(pid) => store.getState().togglePlatformHidden(pid)}
+        onSetVisiblePlatformCount={(count) => store.getState().setVisiblePlatformCount(count)}
+        onShowAllPlatforms={() => store.getState().setHiddenPlatforms([])}
         onRefresh={() => {
-          void vm.refreshAll(platform, true, quickView.visibleKeys);
+          void store.getState().refreshAll(platform, true, quickView.visibleKeys);
           void platformUsage.refreshPlatform(platform, true);
         }}
         onOpenMainWindow={() => void env.backend.call("aihub.focusMainWindow", {}).catch(() => {})}
@@ -253,7 +270,7 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
             variant="secondary"
             data-testid="popover-retry-load"
             icon={<RefreshCw size={12} />}
-            onClick={() => void vm.load()}
+            onClick={() => void store.getState().load()}
           >
             重新加载
           </MoteButton>
@@ -368,7 +385,7 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
               data-testid="popover-switch-recommended"
               disabled={switchingRec}
               icon={switchingRec ? <Loader2 size={11} className="animate-spin" /> : <Play size={10} />}
-              onClick={() => void vm.switchAccount(platform, recInfo.id, { trigger: "floating" })}
+              onClick={() => void store.getState().switchAccount(platform, recInfo.id, { trigger: "floating" })}
             >
               切号
             </MoteButton>
@@ -412,14 +429,14 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
             </div>
           ) : (
             accountRows.map((row) => {
-              const busy = state.busySwitchKey === `${platform}:${row.id}`;
+              const busy = busySwitchKey === `${platform}:${row.id}`;
               return (
                 <button
                   key={row.id}
                   type="button"
                   data-testid={`popover-account-${row.id}`}
                   disabled={busy || row.active}
-                  onClick={() => void vm.switchAccount(platform, row.id, { trigger: "floating" })}
+                  onClick={() => void store.getState().switchAccount(platform, row.id, { trigger: "floating" })}
                   className="flex w-full items-center justify-between gap-2 rounded-[9px] px-2.5 py-2 text-left cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)] disabled:cursor-default"
                   style={{
                     backgroundColor: row.active ? "var(--mote-surface-subtle)" : "transparent",

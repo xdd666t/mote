@@ -28,9 +28,14 @@ import {
   MoteSegmentedTabs,
   MoteSwitch,
 } from "@mote/core-design-system";
-import type { BackupDialogOptions, ExportMode } from "../AIHubState";
-import type { CommitImportParams, ExportDataParams, PreviewImportParams } from "../AIHubTransferActions";
-import type { SettingsUpdatePatch } from "../AIHubViewModel";
+import type {
+  BackupDialogOptions,
+  CommitImportParams,
+  ExportDataParams,
+  ExportMode,
+  PreviewImportParams,
+  SettingsUpdatePatch,
+} from "../store";
 import { formatShortDateTime } from "../platformMeta";
 
 export interface BackupExportDialogProps {

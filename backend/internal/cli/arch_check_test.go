@@ -65,21 +65,28 @@ func TestWebBoundariesCatchAllEscapeAndIsolationViolations(t *testing.T) {
   }
 }`)
 
-	// 1. feature 反向导入 app-shell + 深层穿透 + 相对路径越狱 + 动态 import 跨包 + 跨工坊 RPC
+	// 1. feature 反向导入 app-shell + 深层穿透 + 相对路径越狱 + 动态 import 跨包 + 跨工坊 RPC + 已清退 fe-smart-dialog + 绕过 design-system 直连 radix/sonner
 	mustWriteFile(t, filepath.Join(pkgs, "feature", "vision-ui", "src", "bad.ts"), `
 import { ShellPage } from "@mote/app-shell";
 import { x } from "@mote/feature-doc-ui/src/secret";
 import { y } from "../../../doc-ui/src/leak";
+import { SmartDialog } from "fe-smart-dialog/react";
+import * as Popover from "@radix-ui/react-popover";
+import { toast } from "sonner";
 const z = () => import("@mote/feature-aihub-ui");
 export const callOther = (backend: any) => backend.call("aihub.snapshot", {});
-void ShellPage; void x; void y; void z;
+void ShellPage; void x; void y; void z; void SmartDialog; void Popover; void toast;
 `)
 
-	// 2. domain 单引号导入 react 与导入 feature
+	// 2. domain 单引号导入 react / sonner / radix / react-query 与导入 feature（允许 zustand/vanilla 无头状态）
 	mustWriteFile(t, filepath.Join(pkgs, "domain", "src", "bad_domain.ts"), `
 import React from 'react';
+import { toast } from 'sonner';
+import * as Dialog from '@radix-ui/react-dialog';
+import { useQuery } from '@tanstack/react-query';
+import { createStore } from 'zustand/vanilla';
 import { VisionPage } from '@mote/feature-vision-ui';
-void React; void VisionPage;
+void React; void toast; void Dialog; void useQuery; void createStore; void VisionPage;
 `)
 
 	// 3. core 向上依赖 domain
@@ -107,10 +114,16 @@ export const g = ghost;
 	for _, want := range []string{
 		"feature/* 禁止反向依赖壳层",
 		"禁止绕过 index.ts 深层穿透导入内部路径",
+		"禁止引入已清退的 fe-smart-dialog",
+		"禁止绕过 @mote/core-design-system 直连底层 UI 基元 (feature/vision-ui/src/bad.ts -> @radix-ui/react-popover)",
+		"禁止绕过 @mote/core-design-system 直连底层 UI 基元 (feature/vision-ui/src/bad.ts -> sonner)",
 		"禁止相对路径越狱跨包导入",
 		"禁止前端 feature 跨包直连",
 		"禁止工坊 vision-ui 跨模块调用 aihub.* RPC/事件",
-		"domain 包禁止导入 react 或 fe-smart-dialog",
+		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> react)",
+		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> sonner)",
+		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> @radix-ui/react-dialog)",
+		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> @tanstack/react-query)",
 		"domain 包禁止向上依赖",
 		"core/* 禁止向上依赖",
 		"Web 单文件超行数上限 (17 > 15)",

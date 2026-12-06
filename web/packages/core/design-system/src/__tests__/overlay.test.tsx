@@ -9,17 +9,20 @@ import {
   MoteDrawer,
   MoteLightbox,
   MoteOverlayProvider,
+  moteToast,
   showMoteConfirm,
   showMoteDialog,
+  showMoteToast,
   updateMoteDialog,
 } from "../dialog";
 
-describe("Unified Mote Overlay System (Radix + SmartDialog Facade)", () => {
+describe("Unified Mote Overlay & Toast System (Radix + Zustand Imperative + Sonner)", () => {
   beforeEach(() => {
     vi.useRealTimers();
   });
 
   afterEach(async () => {
+    moteToast.dismiss();
     await dismissMoteDialog({ force: true });
     vi.useRealTimers();
   });
@@ -253,5 +256,30 @@ describe("Unified Mote Overlay System (Radix + SmartDialog Facade)", () => {
 
     fireEvent.click(screen.getByText("立刻执行"));
     await expect(resultPromise).resolves.toBe(true);
+  });
+
+  it("renders Sonner toasts via moteToast and showMoteToast with action callbacks", async () => {
+    const onUndo = vi.fn();
+    render(
+      <MoteOverlayProvider>
+        <div>app</div>
+      </MoteOverlayProvider>,
+    );
+
+    act(() => {
+      showMoteToast("配置已保存");
+      moteToast.success("已移除图片", {
+        action: { label: "撤销", onClick: onUndo },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("配置已保存")).toBeTruthy();
+      expect(screen.getByText("已移除图片")).toBeTruthy();
+      expect(screen.getByText("撤销")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("撤销"));
+    expect(onUndo).toHaveBeenCalledTimes(1);
   });
 });

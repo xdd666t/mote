@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Check, FolderKanban, Pin, SlidersHorizontal, Tags } from "lucide-react";
+import { MotePopover } from "@mote/core-design-system";
 import type { AIPlatformScope, AccountGroup } from "./types";
-import type { AIHubConfigPreset, AIHubHealthFilter, AIHubSortBy } from "./AIHubState";
+import type { AIHubConfigPreset, AIHubHealthFilter, AIHubSortBy } from "./store";
 import { ConfigPresetBar } from "./ConfigPresetBar";
 
 const SortOptions: readonly { readonly value: AIHubSortBy; readonly label: string }[] = [
@@ -184,25 +185,6 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
   onOpenTagManager,
 }) => {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   const scopedGroups = useMemo(
     () => (activePlatform === "all" ? groups : groups.filter((g) => g.platform === activePlatform)),
@@ -264,38 +246,40 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
   };
 
   return (
-    <div className="relative flex shrink-0 items-center gap-1.5" ref={rootRef}>
-      {/* 聚合配置（筛选 + 排序）触发按钮 */}
-      <button
-        type="button"
-        data-testid="filter-popover-trigger"
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        onClick={() => setOpen((v) => !v)}
-        className="mote-focus-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
-        style={{
-          backgroundColor: open ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
-          color: open ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-          border: open ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+    <div className="relative flex shrink-0 items-center gap-1.5">
+      <MotePopover
+        open={open}
+        onOpenChange={setOpen}
+        side="bottom"
+        align="end"
+        sideOffset={8}
+        role="dialog"
+        ariaLabel="筛选与排序配置面板"
+        testId="filter-popover-panel"
+        contentClassName="flex w-[388px] max-w-[92vw] max-h-[calc(100vh-110px)] flex-col gap-3 overflow-y-auto rounded-[14px] p-3.5"
+        contentStyle={{
+          backgroundColor: "var(--mote-surface)",
+          border: "1px solid var(--mote-border)",
+          boxShadow: "var(--mote-shadow-float)",
         }}
+        trigger={
+          <button
+            type="button"
+            data-testid="filter-popover-trigger"
+            aria-expanded={open}
+            aria-haspopup="dialog"
+            className="mote-focus-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
+            style={{
+              backgroundColor: open ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+              color: open ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+              border: open ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+            }}
+          >
+            <SlidersHorizontal size={13} />
+            <span>配置</span>
+          </button>
+        }
       >
-        <SlidersHorizontal size={13} />
-        <span>配置</span>
-      </button>
-
-      {/* 筛选与排序配置 Popover 面板 */}
-      {open && (
-        <div
-          role="dialog"
-          aria-label="筛选与排序配置面板"
-          data-testid="filter-popover-panel"
-          className="mote-animate-panel absolute right-0 top-10 z-50 flex w-[388px] max-w-[92vw] max-h-[calc(100vh-110px)] flex-col gap-3 overflow-y-auto rounded-[14px] p-3.5"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            border: "1px solid var(--mote-border)",
-            boxShadow: "var(--mote-shadow-float)",
-          }}
-        >
           {/* 配置方案 Tabs（显式保存与切换） */}
           {onSelectPreset && onSavePreset && (
             <>
@@ -505,8 +489,7 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
               </button>
             )}
           </div>
-        </div>
-      )}
+      </MotePopover>
     </div>
   );
 };

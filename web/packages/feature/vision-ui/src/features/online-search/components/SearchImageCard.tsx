@@ -17,7 +17,7 @@ import {
   serializeOnlineImageDragPayload,
   type ToolId,
 } from '../../../business';
-import { RadixAnchoredSurface } from '../../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
 import { cn, formatBytes } from '../../../shared/utils';
 import { PROVIDER_LABEL_MAP, type OnlineImageItem } from '../types';
 
@@ -274,7 +274,7 @@ export const SearchImageCard: React.FC<SearchImageCardProps> = (p) => {
         </div>
       </div>
 
-      <RadixAnchoredSurface
+      <MoteAnchoredSurface
         open={zapMenuOpen}
         anchor={zapBtnRef.current}
         ignoreOutsideRefs={[zapBtnRef]}
@@ -302,7 +302,7 @@ export const SearchImageCard: React.FC<SearchImageCardProps> = (p) => {
             <span className="truncate">{w.label}</span>
           </button>
         ))}
-      </RadixAnchoredSurface>
+      </MoteAnchoredSurface>
     </div>
   );
 };

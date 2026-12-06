@@ -23,7 +23,7 @@ import {
   type OnlineImageDragPayload,
   type ToolId,
 } from '../../../business';
-import { RadixAnchoredSurface } from '../../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
 import { cn } from '../../../shared/utils';
 import { QUEUE_DND_MIME } from './SidebarImageQueue';
 import type { NavDropTarget } from './useSidebarNavDnd';
@@ -252,7 +252,7 @@ export const SidebarNavOverflowMenu: React.FC<SidebarNavOverflowMenuProps> = ({
   onOpenSubPage,
   onResetNavOrder,
 }) => (
-  <RadixAnchoredSurface
+  <MoteAnchoredSurface
     open={open}
     anchor={triggerRef.current}
     ignoreOutsideRefs={[triggerRef]}
@@ -308,5 +308,5 @@ export const SidebarNavOverflowMenu: React.FC<SidebarNavOverflowMenuProps> = ({
         </button>
       </>
     )}
-  </RadixAnchoredSurface>
+  </MoteAnchoredSurface>
 );

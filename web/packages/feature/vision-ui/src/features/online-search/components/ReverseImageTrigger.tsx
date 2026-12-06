@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ClipboardPaste, ImagePlus, ScanSearch } from 'lucide-react';
 import type { ImageAsset } from '../../../business';
-import { RadixAnchoredSurface } from '../../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
 import { cn } from '../../../shared/utils';
 
 export interface ReverseImageTriggerProps {
@@ -56,7 +56,7 @@ export const ReverseImageTrigger: React.FC<ReverseImageTriggerProps> = ({
         <ScanSearch className="h-3.5 w-3.5" />
       </button>
 
-      <RadixAnchoredSurface
+      <MoteAnchoredSurface
         open={open}
         anchor={btnRef.current}
         ignoreOutsideRefs={[btnRef]}
@@ -126,7 +126,7 @@ export const ReverseImageTrigger: React.FC<ReverseImageTriggerProps> = ({
         <div className="mt-1 border-t border-line/60 px-2 pt-1 text-[10px] leading-snug text-ink-subtle">
           搜索时将压缩图片并上传至 Bing 视觉搜索匹配原图与相似图
         </div>
-      </RadixAnchoredSurface>
+      </MoteAnchoredSurface>
     </>
   );
 };

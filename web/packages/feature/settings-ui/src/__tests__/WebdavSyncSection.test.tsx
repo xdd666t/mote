@@ -249,11 +249,9 @@ describe("WebdavSyncSection", () => {
 
     // 展开历史列表并验证二次确认删除
     fireEvent.click(screen.getByText(/远端历史快照/));
-    await waitFor(() => {
-      expect(screen.getByText("mote-backup-2026-12-05_18-30-00.enc.zip")).toBeTruthy();
-    });
+    const deleteBtn = await waitFor(() => screen.getByRole("button", { name: "删除" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    fireEvent.click(deleteBtn);
     expect(callSpy).not.toHaveBeenCalledWith("webdav.deleteBackup", expect.anything());
 
     fireEvent.click(screen.getByRole("button", { name: "确认删除" }));

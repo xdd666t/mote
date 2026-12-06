@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   Archive,
   BarChart3,
@@ -20,8 +20,8 @@ import {
   Trash2,
 } from "lucide-react";
 import type { AIPlatformId, AIPlatformScope, QuotaSummary } from "./types";
-import { MoteButton, MoteIconButton } from "@mote/core-design-system";
-import type { AIHubViewMode } from "./AIHubState";
+import { MoteButton, MoteIconButton, MotePopover } from "@mote/core-design-system";
+import type { AIHubViewMode } from "./store";
 import { AccountFilterPopover, type AccountFilterPopoverProps } from "./AccountFilterPopover";
 import { PlatformMetaMap } from "./platformMeta";
 import { PlatformScopeTabs } from "./PlatformScopeTabs";
@@ -119,18 +119,6 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
   onOpenSettings,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDocDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDocDown);
-    return () => document.removeEventListener("mousedown", onDocDown);
-  }, [menuOpen]);
 
   const recycledCount = summary?.recycledCount ?? 0;
   const showFilterPopover = Boolean(filterConfig && filterConfig.visible !== false);
@@ -200,24 +188,6 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
 
         {subTabContext && <PlatformSubTabs context={subTabContext} />}
 
-        {activePlatform !== "all" && (onOpenPlatformUsage || (activePlatform === "antigravity" && onOpenAntigravityUsage)) && (
-          <MoteIconButton
-            title={
-              activePlatform === "kiro"
-                ? "Kiro Credits 扣减账本与燃尽趋势"
-                : `${PlatformMetaMap[activePlatform].label} 用量统计、请求明细与额度校准`
-            }
-            aria-label={`打开 ${PlatformMetaMap[activePlatform].label} 用量统计`}
-            data-testid={activePlatform === "antigravity" ? "ai-open-ag-usage" : `ai-open-usage-${activePlatform}`}
-            onClick={() => {
-              if (onOpenPlatformUsage) onOpenPlatformUsage(activePlatform);
-              else if (activePlatform === "antigravity" && onOpenAntigravityUsage) onOpenAntigravityUsage();
-            }}
-          >
-            <BarChart3 size={14} />
-          </MoteIconButton>
-        )}
-
         <ToolbarSearchPopover value={searchQuery} onChange={onSearchChange} />
 
         <div className="flex shrink-0 items-center gap-1.5" data-testid="aihub-toolbar-actions">
@@ -244,7 +214,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
           </div>
 
           {/* 导入/添加主按钮 + ··· 更多菜单 */}
-          <div className="relative flex shrink-0 items-center gap-1.5" ref={menuRef}>
+          <div className="relative flex shrink-0 items-center gap-1.5">
             <MoteButton
               size="sm"
               variant="primary"
@@ -255,27 +225,32 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
               <span>导入</span>
               <span className="hidden xl:inline"> / 添加</span>
             </MoteButton>
-            <MoteIconButton
-              title="更多操作、视图、悬浮卡与设置"
-              aria-label="更多操作与设置"
-              data-testid="ai-more-menu"
-              active={menuOpen}
-              onClick={() => setMenuOpen((v) => !v)}
+            <MotePopover
+              open={menuOpen}
+              onOpenChange={setMenuOpen}
+              side="bottom"
+              align="end"
+              sideOffset={8}
+              role="menu"
+              ariaLabel="更多操作与设置"
+              testId="ai-more-dropdown"
+              contentClassName="flex w-[212px] flex-col gap-0.5 rounded-[12px] p-1.5"
+              contentStyle={{
+                backgroundColor: "var(--mote-surface)",
+                border: "1px solid var(--mote-border)",
+                boxShadow: "var(--mote-shadow-float)",
+              }}
+              trigger={
+                <MoteIconButton
+                  title="更多操作、视图、悬浮卡与设置"
+                  aria-label="更多操作与设置"
+                  data-testid="ai-more-menu"
+                  active={menuOpen}
+                >
+                  <MoreHorizontal size={15} />
+                </MoteIconButton>
+              }
             >
-              <MoreHorizontal size={15} />
-            </MoteIconButton>
-
-            {menuOpen && (
-              <div
-                role="menu"
-                data-testid="ai-more-dropdown"
-                className="mote-animate-panel absolute right-0 top-10 z-50 flex w-[212px] flex-col gap-0.5 rounded-[12px] p-1.5"
-                style={{
-                  backgroundColor: "var(--mote-surface)",
-                  border: "1px solid var(--mote-border)",
-                  boxShadow: "var(--mote-shadow-float)",
-                }}
-              >
                 <MenuItem
                   icon={
                     viewMode === "grid" ? (
@@ -294,6 +269,22 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
                     onToggleViewMode();
                   }}
                 />
+                {activePlatform !== "all" && (onOpenPlatformUsage || (activePlatform === "antigravity" && onOpenAntigravityUsage)) && (
+                  <MenuItem
+                    icon={<BarChart3 size={13} />}
+                    label={
+                      activePlatform === "kiro"
+                        ? "Kiro Credits 扣减账本"
+                        : `${PlatformMetaMap[activePlatform].label} 用量统计`
+                    }
+                    testId={activePlatform === "antigravity" ? "ai-open-ag-usage" : `ai-open-usage-${activePlatform}`}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      if (onOpenPlatformUsage) onOpenPlatformUsage(activePlatform);
+                      else if (activePlatform === "antigravity" && onOpenAntigravityUsage) onOpenAntigravityUsage();
+                    }}
+                  />
+                )}
                 <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
                 <MenuItem
                   icon={<FolderInput size={13} />}
@@ -383,8 +374,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
                     onOpenSettings();
                   }}
                 />
-              </div>
-            )}
+            </MotePopover>
           </div>
         </div>
       </div>

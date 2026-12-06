@@ -1,26 +1,11 @@
-import type { StateCreator } from 'zustand';
+import type { StateCreator } from '@mote/core-foundation';
+import { moteToast } from '@mote/core-design-system';
 import { pictureEventBus } from '../../business';
 import { NARROW_VIEWPORT_PX } from '../../shared/appearance';
 import type { PictureStoreState, WorkspaceSlice } from './store-types';
 
 type SetState = Parameters<StateCreator<PictureStoreState, [], [], WorkspaceSlice>>[0];
 type GetState = Parameters<StateCreator<PictureStoreState, [], [], WorkspaceSlice>>[1];
-
-let toastCounter = 0;
-const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
-function createToastId(): string {
-  toastCounter += 1;
-  return `toast_${Date.now()}_${toastCounter}`;
-}
-
-function clearToastTimer(id: string): void {
-  const existing = toastTimers.get(id);
-  if (existing !== undefined) {
-    clearTimeout(existing);
-    toastTimers.delete(id);
-  }
-}
 
 function isNarrowWindow(): boolean {
   return typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < NARROW_VIEWPORT_PX;
@@ -85,30 +70,19 @@ const INITIAL_WORKSPACE_STATE = {
   exportModalOpen: false,
   statsModalOpen: false,
   commandModalOpen: false,
-  toasts: [],
 };
 
-function createToastActions(
-  set: Parameters<StateCreator<PictureStoreState, [], [], WorkspaceSlice>>[0],
-  get: Parameters<StateCreator<PictureStoreState, [], [], WorkspaceSlice>>[1]
-): Pick<WorkspaceSlice, 'pushToast' | 'dismissToast'> {
+function createToastActions(): Pick<WorkspaceSlice, 'pushToast' | 'dismissToast'> {
   return {
     pushToast: (text, type = 'info', options) => {
-      const id = createToastId();
-      const durationMs = options?.durationMs ?? 3200;
-      set((s) => ({
-        toasts: [...s.toasts.slice(-4), { id, type, text, action: options?.action }],
-      }));
-      const timer = setTimeout(() => {
-        toastTimers.delete(id);
-        get().dismissToast(id);
-      }, durationMs);
-      toastTimers.set(id, timer);
-      return id;
+      const id = moteToast[type](text, {
+        duration: options?.durationMs ?? 3200,
+        action: options?.action,
+      });
+      return String(id);
     },
     dismissToast: (id) => {
-      clearToastTimer(id);
-      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+      moteToast.dismiss(id);
     },
   };
 }
@@ -189,5 +163,5 @@ export const createWorkspaceSlice: StateCreator<PictureStoreState, [], [], Works
   setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
   setStatsModalOpen: (statsModalOpen) => set({ statsModalOpen }),
   setCommandModalOpen: (commandModalOpen) => set({ commandModalOpen }),
-  ...createToastActions(set, get),
+  ...createToastActions(),
 });

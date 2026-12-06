@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { TOOL_META_MAP, type OnlineImageDragPayload, type ToolId } from '../../../business';
-import { usePictureStore } from '../../store/usePictureStore';
+import { usePictureStoreApi } from '../../store/usePictureStore';
 import { usePlatform } from '../../../shared/platform';
 
 function makeSafeDragFileName(payload: OnlineImageDragPayload, ext: string): string {
@@ -15,10 +15,11 @@ function makeSafeDragFileName(payload: OnlineImageDragPayload, ext: string): str
 
 export function useOnlineDropToTool(onDone?: () => void) {
   const bridge = usePlatform();
+  const pictureStore = usePictureStoreApi();
 
   return useCallback(
     async (payload: OnlineImageDragPayload, toolId: ToolId) => {
-      const store = usePictureStore.getState();
+      const store = pictureStore.getState();
       const toolLabel = TOOL_META_MAP[toolId].label;
       store.pushToast(`正在下载原图并送入「${toolLabel}」…`, 'info');
       try {
@@ -48,6 +49,6 @@ export function useOnlineDropToTool(onDone?: () => void) {
         );
       }
     },
-    [bridge, onDone]
+    [bridge, onDone, pictureStore]
   );
 }

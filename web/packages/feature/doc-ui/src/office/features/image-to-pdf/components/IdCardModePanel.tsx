@@ -15,7 +15,8 @@ import {
   type OfficeFileItem,
 } from '../../../business';
 import { usePlatform } from '../../../shared/platform';
-import { RadixAnchoredSurface, ToggleSwitch } from '../../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
+import { ToggleSwitch } from '../../../shared/ui';
 import { cn } from '../../../shared/utils';
 import { ACCEPTED_IMAGE_EXTS, isAcceptedImageFileName } from '../hooks/useImageToPdfHelpers';
 import type { IdCardOptions, IdCardWatermarkConfig, StagedImageItem } from '../types';
@@ -131,7 +132,7 @@ const IdSlotBox: React.FC<{
               >
                 <Inbox className="h-3.5 w-3.5" />
               </button>
-              <RadixAnchoredSurface
+              <MoteAnchoredSurface
                 open={trayOpen}
                 anchor={trayBtnRef.current}
                 ignoreOutsideRefs={[trayBtnRef]}
@@ -159,7 +160,7 @@ const IdSlotBox: React.FC<{
                     <span className="truncate">{f.name}</span>
                   </button>
                 ))}
-              </RadixAnchoredSurface>
+              </MoteAnchoredSurface>
             </>
           )}
           {item && (

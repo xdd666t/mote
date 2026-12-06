@@ -1,5 +1,4 @@
 import { useCallback, useMemo } from 'react';
-import { useShallow } from 'zustand/react/shallow';
 import {
   normalizeNavItemOrder,
   pictureEventBus,
@@ -17,7 +16,11 @@ import type { OnlineSearchHostPort } from '../../features/online-search';
 import type { PipelineBatchHostPort } from '../../features/pipeline-batch';
 import type { StudioMarkupHostPort } from '../../features/studio-markup';
 import { useNarrowViewport } from '../shell/sidebar/useSidebarOverlay';
-import { usePictureStore } from '../store/usePictureStore';
+import {
+  usePictureStoreApi,
+  usePictureStoreShallow,
+  type PictureStore,
+} from '../store/usePictureStore';
 import {
   usePlatform,
   type BatchExportFileItem,
@@ -46,12 +49,12 @@ function createQuickHistoryEntry(
   };
 }
 
-function makeTrackedReplace(toolId: ToolId) {
+function makeTrackedReplace(pictureStore: PictureStore, toolId: ToolId) {
   return (
     assetId: string,
     next: { bytes: Uint8Array; format: string; mimeType: string; width: number; height: number }
   ) => {
-    const s = usePictureStore.getState();
+    const s = pictureStore.getState();
     const prev = s.assets.find((a) => a.id === assetId);
     s.replaceAssetSource(assetId, next);
     if (prev) {
@@ -66,8 +69,8 @@ function makeTrackedReplace(toolId: ToolId) {
   };
 }
 
-function buildCoreActions() {
-  const get = usePictureStore.getState;
+function buildCoreActions(pictureStore: PictureStore) {
+  const get = pictureStore.getState;
   return {
     onApplyOutput: (...args: Parameters<ReturnType<typeof get>['setAssetOutput']>) => get().setAssetOutput(...args),
     onSetAssetStatus: (...args: Parameters<ReturnType<typeof get>['setAssetStatus']>) => get().setAssetStatus(...args),
@@ -96,17 +99,17 @@ function buildCoreActions() {
       get().setActiveTool(toolId);
       if (subTab) pictureEventBus.emit('tool:navigate-subtab', { toolId, subTab });
     },
-    replaceCompress: makeTrackedReplace('compress'),
-    replaceFormat: makeTrackedReplace('format'),
-    replaceCrop: makeTrackedReplace('crop'),
-    replaceColor: makeTrackedReplace('color'),
-    replaceMarkup: makeTrackedReplace('markup'),
-    replaceUpscale: makeTrackedReplace('upscale'),
+    replaceCompress: makeTrackedReplace(pictureStore, 'compress'),
+    replaceFormat: makeTrackedReplace(pictureStore, 'format'),
+    replaceCrop: makeTrackedReplace(pictureStore, 'crop'),
+    replaceColor: makeTrackedReplace(pictureStore, 'color'),
+    replaceMarkup: makeTrackedReplace(pictureStore, 'markup'),
+    replaceUpscale: makeTrackedReplace(pictureStore, 'upscale'),
   };
 }
 
-function buildRememberActions() {
-  const get = usePictureStore.getState;
+function buildRememberActions(pictureStore: PictureStore) {
+  const get = pictureStore.getState;
   return {
     onRememberCompressDefaults: (patch: NonNullable<CompressLabHostPort['initialCompressDefaults']>) =>
       void get().updatePreferences({
@@ -203,16 +206,19 @@ function buildRememberActions() {
   };
 }
 
-function useStableStoreActions() {
-  return useMemo(() => ({ ...buildCoreActions(), ...buildRememberActions() }), []);
+function useStableStoreActions(pictureStore: PictureStore) {
+  return useMemo(
+    () => ({ ...buildCoreActions(pictureStore), ...buildRememberActions(pictureStore) }),
+    [pictureStore]
+  );
 }
 
-function useBridgeIoCallbacks() {
+function useBridgeIoCallbacks(pictureStore: PictureStore) {
   const bridge = usePlatform();
 
   return useMemo(() => {
-    const pushToast = (...args: Parameters<ReturnType<typeof usePictureStore.getState>['pushToast']>) =>
-      usePictureStore.getState().pushToast(...args);
+    const pushToast = (...args: Parameters<ReturnType<PictureStore['getState']>['pushToast']>) =>
+      pictureStore.getState().pushToast(...args);
     return {
       bridge,
       pushToast,
@@ -224,7 +230,7 @@ function useBridgeIoCallbacks() {
       onLoadDemoSample: async () => {
         try {
           const sample = await generateDemoSampleImage();
-          const res = await usePictureStore.getState().importFiles([sample]);
+          const res = await pictureStore.getState().importFiles([sample]);
           if (res.added.length > 0) {
             pushToast('已载入体验样图 · 试试调参实时对比，或按 1–8 切换体验 8 大本地工坊', 'success');
           }
@@ -236,7 +242,7 @@ function useBridgeIoCallbacks() {
       onExportBatchToDirectory: (items: BatchExportFileItem[], title?: string) =>
         bridge.exportBatchToDirectory(items, title),
       onImportGeneratedBytes: async (bytes: Uint8Array, fileName: string, mimeType: string) => {
-        const s = usePictureStore.getState();
+        const s = pictureStore.getState();
         const added = (await s.importFiles([{ fileName, bytes, mimeType }])).added[0] ?? null;
         if (added) {
           void s.recordProcessHistory(
@@ -249,34 +255,32 @@ function useBridgeIoCallbacks() {
         return added;
       },
       onImportDownloadedFiles: async (files: ImportedImageFile[]) =>
-        (await usePictureStore.getState().importFiles(files)).added,
+        (await pictureStore.getState().importFiles(files)).added,
     };
-  }, [bridge]);
+  }, [bridge, pictureStore]);
 }
 
 function useWorkshopSlice() {
-  return usePictureStore(
-    useShallow((s) => ({
-      assets: s.assets,
-      activeAssetId: s.activeAssetId,
-      selectedAssetIds: s.selectedAssetIds,
-      activeView: s.activeView,
-      activeTool: s.activeTool,
-      narrowDrawerOpen: s.narrowDrawerOpen,
-      inspectorCollapsed: s.inspectorCollapsed,
-      sidebarCollapsedPref: s.preferences.sidebarCollapsed,
-      navItemOrder: s.preferences.navItemOrder,
-      lastToolDefaults: s.preferences.lastToolDefaults,
-      workshopSubTabs: s.preferences.workshopSubTabs,
-      workerConcurrency: s.preferences.workerConcurrency,
-      defaultRenamePattern: s.preferences.defaultRenamePattern,
-      recipes: s.recipes,
-      colorPresets: s.colorPresets,
-      pendingSearchQuery: s.pendingSearchQuery,
-      pendingReverseImageSeed: s.pendingReverseImageSeed,
-      searchFocusNonce: s.searchFocusNonce,
-    }))
-  );
+  return usePictureStoreShallow((s) => ({
+    assets: s.assets,
+    activeAssetId: s.activeAssetId,
+    selectedAssetIds: s.selectedAssetIds,
+    activeView: s.activeView,
+    activeTool: s.activeTool,
+    narrowDrawerOpen: s.narrowDrawerOpen,
+    inspectorCollapsed: s.inspectorCollapsed,
+    sidebarCollapsedPref: s.preferences.sidebarCollapsed,
+    navItemOrder: s.preferences.navItemOrder,
+    lastToolDefaults: s.preferences.lastToolDefaults,
+    workshopSubTabs: s.preferences.workshopSubTabs,
+    workerConcurrency: s.preferences.workerConcurrency,
+    defaultRenamePattern: s.preferences.defaultRenamePattern,
+    recipes: s.recipes,
+    colorPresets: s.colorPresets,
+    pendingSearchQuery: s.pendingSearchQuery,
+    pendingReverseImageSeed: s.pendingReverseImageSeed,
+    searchFocusNonce: s.searchFocusNonce,
+  }));
 }
 
 type WorkshopSlice = ReturnType<typeof useWorkshopSlice>;
@@ -493,8 +497,9 @@ function useSecondaryWorkshopPorts(
 }
 
 export function useWorkshopPorts(onImportFiles: () => void, onPasteClipboard: () => void) {
-  const io = useBridgeIoCallbacks();
-  const act = useStableStoreActions();
+  const pictureStore = usePictureStoreApi();
+  const io = useBridgeIoCallbacks(pictureStore);
+  const act = useStableStoreActions(pictureStore);
   const isNarrow = useNarrowViewport();
   const slice = useWorkshopSlice();
 
@@ -505,10 +510,10 @@ export function useWorkshopPorts(onImportFiles: () => void, onPasteClipboard: ()
   const orderedToolIds = useMemo(() => normalizeNavItemOrder(slice.navItemOrder), [slice.navItemOrder]);
   const sidebarCollapsed = isNarrow ? !slice.narrowDrawerOpen : slice.sidebarCollapsedPref;
   const onToggleSidebar = useCallback(() => {
-    const s = usePictureStore.getState();
+    const s = pictureStore.getState();
     if (isNarrow) s.toggleNarrowDrawer();
     else void s.updatePreferences({ sidebarCollapsed: !s.preferences.sidebarCollapsed });
-  }, [isNarrow]);
+  }, [isNarrow, pictureStore]);
 
   const shared = useMemo(
     () => ({

@@ -12,7 +12,7 @@ import type {
   TraeAccountRecord,
   WorkBuddyAccountRecord,
 } from "./types";
-import type { AIHubTabFilterState } from "./AIHubState";
+import type { AIHubTabFilterState } from "./store";
 import {
   filterAndSortAntigravity,
   filterAndSortCodex,

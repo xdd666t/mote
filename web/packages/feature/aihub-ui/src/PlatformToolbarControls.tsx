@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { BellRing, CalendarCheck2, Layers, Search, Users, X } from "lucide-react";
-import { MoteIconButton } from "@mote/core-design-system";
-import type { PlatformSubTab } from "./AIHubState";
+import { MoteIconButton, MotePopover } from "@mote/core-design-system";
+import type { PlatformSubTab } from "./store";
 import type { RegionFilterValue } from "./types";
 
 export interface PlatformSubTabContext {
@@ -121,55 +121,44 @@ export const ToolbarSearchPopover: React.FC<{
   readonly onChange: (value: string) => void;
 }> = ({ value, onChange }) => {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const hasQuery = value.trim().length > 0;
 
   useEffect(() => {
     if (!open) return;
-    inputRef.current?.focus();
-    const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
+    queueMicrotask(() => inputRef.current?.focus());
   }, [open]);
 
   return (
-    <div className="relative shrink-0" ref={rootRef}>
-      <MoteIconButton
-        data-testid="ai-search-trigger"
-        title={hasQuery ? `当前搜索：${value.trim()}（点击编辑）` : "搜索账号、套餐、标签或备注"}
-        aria-label="搜索 AI 账号"
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        active={open || hasQuery}
-        onClick={() => setOpen((v) => !v)}
+    <div className="relative shrink-0">
+      <MotePopover
+        open={open}
+        onOpenChange={setOpen}
+        side="bottom"
+        align="end"
+        sideOffset={8}
+        role="dialog"
+        ariaLabel="搜索 AI 账号"
+        testId="ai-search-popover"
+        contentClassName="flex w-[288px] max-w-[88vw] flex-col gap-2 rounded-[12px] p-2.5"
+        contentStyle={{
+          backgroundColor: "var(--mote-surface)",
+          border: "1px solid var(--mote-border)",
+          boxShadow: "var(--mote-shadow-float)",
+        }}
+        trigger={
+          <MoteIconButton
+            data-testid="ai-search-trigger"
+            title={hasQuery ? `当前搜索：${value.trim()}（点击编辑）` : "搜索账号、套餐、标签或备注"}
+            aria-label="搜索 AI 账号"
+            aria-expanded={open}
+            aria-haspopup="dialog"
+            active={open || hasQuery}
+          >
+            <Search size={14} />
+          </MoteIconButton>
+        }
       >
-        <Search size={14} />
-      </MoteIconButton>
-
-      {open && (
-        <div
-          role="dialog"
-          aria-label="搜索 AI 账号"
-          data-testid="ai-search-popover"
-          className="mote-animate-panel absolute right-0 top-10 z-50 flex w-[288px] max-w-[88vw] flex-col gap-2 rounded-[12px] p-2.5"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            border: "1px solid var(--mote-border)",
-            boxShadow: "var(--mote-shadow-float)",
-          }}
-        >
           <div
             className="relative flex h-8 items-center rounded-[9px] px-2.5 transition-colors focus-within:border-[var(--mote-accent)]"
             style={{
@@ -212,8 +201,7 @@ export const ToolbarSearchPopover: React.FC<{
             <span>支持邮箱、套餐、标签或备注</span>
             <span>Enter / Esc 关闭</span>
           </div>
-        </div>
-      )}
+      </MotePopover>
     </div>
   );
 };

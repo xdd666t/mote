@@ -2,6 +2,7 @@ import './vision.css';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus } from 'lucide-react';
 import { useAppEnvironment } from '@mote/app-desktop-ipc';
+import { useScopedStore } from '@mote/core-foundation';
 import { useMoteNavigation } from '@mote/core-navigation';
 import {
   normalizeNavItemOrder,
@@ -14,8 +15,13 @@ import { ImportCenterModal } from './app/modals/ImportCenterModal';
 import { Sidebar } from './app/shell/sidebar/Sidebar';
 import { StatsModal } from './app/modals/StatsModal';
 import { StudioWorkspaceShell } from './app/shell/StudioWorkspaceShell';
-import { ToastHost } from './app/shell/ToastHost';
-import { usePictureStore } from './app/store/usePictureStore';
+import {
+  createPictureStore,
+  PictureStoreProvider,
+  usePictureStore,
+  usePictureStoreApi,
+  type PictureStore,
+} from './app/store/usePictureStore';
 import {
   createMotePlatformBridge,
   PlatformProvider,
@@ -44,8 +50,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
-function hasModalOpen(): boolean {
-  const s = usePictureStore.getState();
+function hasModalOpen(pictureStore: PictureStore): boolean {
+  const s = pictureStore.getState();
   if (s.importModalOpen || s.exportModalOpen || s.statsModalOpen) return true;
   if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) {
     return true;
@@ -53,9 +59,10 @@ function hasModalOpen(): boolean {
   return false;
 }
 
-export const VisionWorkspaceRoot: React.FC = () => {
+const VisionWorkspaceContent: React.FC = () => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
+  const pictureStore = usePictureStoreApi();
 
   const { bridge, extras } = useMemo(() => {
     const pair = createMotePlatformBridge(env, nav);
@@ -71,10 +78,10 @@ export const VisionWorkspaceRoot: React.FC = () => {
 
   useEffect(() => {
     setActivePlatformBridge(bridge);
-    const store = usePictureStore.getState();
+    const store = pictureStore.getState();
     store.hydratePreferencesSync();
     void store.hydrateFromPlatform();
-  }, [bridge]);
+  }, [bridge, pictureStore]);
 
   useEffect(() => {
     sharedComputePool.setConcurrency(workerConcurrency);
@@ -84,8 +91,8 @@ export const VisionWorkspaceRoot: React.FC = () => {
     try {
       const files = await bridge.openImagesDialog();
       if (files.length === 0) return;
-      const res = await usePictureStore.getState().importFiles(files);
-      const { pushToast } = usePictureStore.getState();
+      const res = await pictureStore.getState().importFiles(files);
+      const { pushToast } = pictureStore.getState();
       if (res.added.length > 0 && res.rejected.length === 0) {
         pushToast(`已导入 ${res.added.length} 张图片`, 'success');
       } else if (res.added.length > 0 && res.rejected.length > 0) {
@@ -94,17 +101,17 @@ export const VisionWorkspaceRoot: React.FC = () => {
         pushToast(res.rejected[0]?.reason || '未识别到有效图片文件', 'warning');
       }
     } catch (err) {
-      usePictureStore
+      pictureStore
         .getState()
         .pushToast(err instanceof Error ? err.message : '导入本地图片失败', 'error');
     }
-  }, [bridge]);
+  }, [bridge, pictureStore]);
 
   const handlePasteClipboard = useCallback(async () => {
     try {
       const pasted = bridge.readClipboardImage ? await bridge.readClipboardImage() : null;
       if (!pasted) {
-        usePictureStore.getState().pushToast('剪贴板中未检测到图片', 'info');
+        pictureStore.getState().pushToast('剪贴板中未检测到图片', 'info');
         return;
       }
       const ext = pasted.mimeType.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
@@ -113,21 +120,21 @@ export const VisionWorkspaceRoot: React.FC = () => {
         mimeType: pasted.mimeType,
         bytes: pasted.bytes,
       };
-      const res = await usePictureStore.getState().importFiles([imported]);
+      const res = await pictureStore.getState().importFiles([imported]);
       if (res.added.length > 0) {
-        usePictureStore.getState().pushToast(`已从剪贴板导入「${res.added[0]!.name}」`, 'success');
+        pictureStore.getState().pushToast(`已从剪贴板导入「${res.added[0]!.name}」`, 'success');
       }
     } catch (err) {
-      usePictureStore
+      pictureStore
         .getState()
         .pushToast(err instanceof Error ? err.message : '读取剪贴板图片失败', 'error');
     }
-  }, [bridge]);
+  }, [bridge, pictureStore]);
 
   useEffect(() => {
     const relay = nav.consumeRelay('vision');
     if (!relay) return;
-    const store = usePictureStore.getState();
+    const store = pictureStore.getState();
 
     if (relay.subTab === 'search') {
       store.openOnlineSearch(relay.textPayload);
@@ -164,9 +171,9 @@ export const VisionWorkspaceRoot: React.FC = () => {
       ).then(async (items) => {
         const valid = items.filter((x): x is ImportedImageFile => Boolean(x));
         if (valid.length === 0) return;
-        const res = await usePictureStore.getState().importFiles(valid);
+        const res = await pictureStore.getState().importFiles(valid);
         if (res.added.length > 0) {
-          usePictureStore
+          pictureStore
             .getState()
             .pushToast(
               `已接收来自${relay.sourceLabel || '全局投递'}的 ${res.added.length} 张图片`,
@@ -175,7 +182,7 @@ export const VisionWorkspaceRoot: React.FC = () => {
         }
       });
     }
-  }, [nav, nav.pendingRelay, extras]);
+  }, [nav, nav.pendingRelay, extras, pictureStore]);
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -193,19 +200,19 @@ export const VisionWorkspaceRoot: React.FC = () => {
       }
       if (pastedFiles.length > 0) {
         e.preventDefault();
-        void usePictureStore
+        void pictureStore
           .getState()
           .importBrowserFiles(pastedFiles)
           .then((res) => {
             if (res.added.length > 0) {
-              usePictureStore.getState().pushToast(`已粘贴导入 ${res.added.length} 张图片`, 'success');
+              pictureStore.getState().pushToast(`已粘贴导入 ${res.added.length} 张图片`, 'success');
             }
           });
       }
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, []);
+  }, [pictureStore]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -215,47 +222,47 @@ export const VisionWorkspaceRoot: React.FC = () => {
       const keyLower = e.key.toLowerCase();
 
       if (mod && !e.shiftKey && !e.altKey && keyLower === 'b') {
-        if (hasModalOpen()) return;
+        if (hasModalOpen(pictureStore)) return;
         e.preventDefault();
-        const s = usePictureStore.getState();
+        const s = pictureStore.getState();
         void s.updatePreferences({ sidebarCollapsed: !s.preferences.sidebarCollapsed });
         return;
       }
 
       if (mod && !e.shiftKey && !e.altKey && keyLower === 'e') {
-        if (hasModalOpen()) return;
+        if (hasModalOpen(pictureStore)) return;
         e.preventDefault();
-        usePictureStore.getState().setExportModalOpen(true);
+        pictureStore.getState().setExportModalOpen(true);
         return;
       }
 
       if (mod && !e.shiftKey && !e.altKey && (e.key === '\\' || e.code === 'Backslash')) {
-        if (hasModalOpen()) return;
+        if (hasModalOpen(pictureStore)) return;
         e.preventDefault();
-        usePictureStore.getState().toggleFocusCanvasMode();
+        pictureStore.getState().toggleFocusCanvasMode();
         return;
       }
 
-      if (!mod && !e.altKey && !e.shiftKey && !isEditableTarget(e.target) && !hasModalOpen()) {
+      if (!mod && !e.altKey && !e.shiftKey && !isEditableTarget(e.target) && !hasModalOpen(pictureStore)) {
         if (e.key >= '1' && e.key <= '8') {
           const idx = Number(e.key) - 1;
-          const ordered = normalizeNavItemOrder(usePictureStore.getState().preferences.navItemOrder);
+          const ordered = normalizeNavItemOrder(pictureStore.getState().preferences.navItemOrder);
           const targetTool = ordered[idx];
           if (targetTool) {
             e.preventDefault();
-            usePictureStore.getState().setActiveTool(targetTool);
+            pictureStore.getState().setActiveTool(targetTool);
           }
           return;
         }
         if (e.key === '9') {
           e.preventDefault();
-          usePictureStore.getState().openOnlineSearch();
+          pictureStore.getState().openOnlineSearch();
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [pictureStore]);
 
   const handleDragEnter = (e: React.DragEvent<HTMLDivElement>) => {
     if (!e.dataTransfer?.types?.includes('Files')) return;
@@ -283,11 +290,11 @@ export const VisionWorkspaceRoot: React.FC = () => {
     dragDepthRef.current = 0;
     setDropActive(false);
     const dropped = Array.from(e.dataTransfer.files);
-    void usePictureStore
+    void pictureStore
       .getState()
       .importBrowserFiles(dropped)
       .then((res) => {
-        const { pushToast } = usePictureStore.getState();
+        const { pushToast } = pictureStore.getState();
         if (res.added.length > 0 && res.rejected.length === 0) {
           pushToast(`已拖入导入 ${res.added.length} 张图片`, 'success');
         } else if (res.added.length > 0) {
@@ -321,7 +328,6 @@ export const VisionWorkspaceRoot: React.FC = () => {
         />
         <ExportCenterModal />
         <StatsModal />
-        <ToastHost />
 
         {dropActive && (
           <div
@@ -341,5 +347,15 @@ export const VisionWorkspaceRoot: React.FC = () => {
         )}
       </div>
     </PlatformProvider>
+  );
+};
+
+export const VisionWorkspaceRoot: React.FC = () => {
+  const pictureStore = useScopedStore(() => createPictureStore());
+
+  return (
+    <PictureStoreProvider store={pictureStore}>
+      <VisionWorkspaceContent />
+    </PictureStoreProvider>
   );
 };

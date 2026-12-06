@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import React, { useState } from "react";
 import {
   CalendarCheck2,
   Check,
@@ -14,7 +13,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { MoteButton, MoteIconButton } from "@mote/core-design-system";
+import { MoteButton, MoteIconButton, MotePopover } from "@mote/core-design-system";
 
 export interface OverflowCheckinAction {
   readonly checkedInToday: boolean;
@@ -37,16 +36,6 @@ export interface AccountOverflowMenuProps {
   readonly onDelete?: () => void;
 }
 
-const MENU_WIDTH = 176;
-const VIEWPORT_MARGIN = 8;
-const MENU_OFFSET = 6;
-
-interface FloatingMenuPosition {
-  readonly left: number;
-  readonly top?: number;
-  readonly bottom?: number;
-}
-
 export const AccountOverflowMenu: React.FC<AccountOverflowMenuProps> = ({
   moreButtonTestId,
   menuTestId,
@@ -61,155 +50,82 @@ export const AccountOverflowMenu: React.FC<AccountOverflowMenuProps> = ({
   onDelete,
 }) => {
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<FloatingMenuPosition>({ left: VIEWPORT_MARGIN, top: VIEWPORT_MARGIN });
-  const triggerRef = useRef<HTMLDivElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  const itemCount =
-    (checkin ? 1 : 0) +
-    (onOpenModels ? 1 : 0) +
-    1 +
-    (onDelete ? 1 : 0);
-
-  const updatePosition = useCallback(() => {
-    const triggerEl = triggerRef.current;
-    if (!triggerEl) return;
-    const rect = triggerEl.getBoundingClientRect();
-    const viewportW = window.innerWidth || 1024;
-    const viewportH = window.innerHeight || 768;
-    const estimatedHeight = itemCount * 34 + (onDelete ? 18 : 12);
-
-    const rawLeft = rect.right - MENU_WIDTH;
-    const left = Math.max(VIEWPORT_MARGIN, Math.min(rawLeft, viewportW - MENU_WIDTH - VIEWPORT_MARGIN));
-    const spaceBelow = viewportH - rect.bottom;
-    const openUpward = spaceBelow < estimatedHeight + MENU_OFFSET && rect.top > spaceBelow;
-
-    if (openUpward) {
-      setPos({
-        left,
-        bottom: Math.max(VIEWPORT_MARGIN, viewportH - rect.top + MENU_OFFSET),
-      });
-    } else {
-      setPos({
-        left,
-        top: Math.max(VIEWPORT_MARGIN, rect.bottom + MENU_OFFSET),
-      });
-    }
-  }, [itemCount, onDelete]);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    updatePosition();
-  }, [open, updatePosition]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onMouseDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) {
-        return;
-      }
-      setOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    const onScrollOrResize = (e: Event) => {
-      const target = e.target as Node | null;
-      if (target && menuRef.current?.contains(target)) return;
-      setOpen(false);
-    };
-    document.addEventListener("mousedown", onMouseDown);
-    document.addEventListener("keydown", onKeyDown);
-    window.addEventListener("resize", onScrollOrResize);
-    window.addEventListener("scroll", onScrollOrResize, true);
-    return () => {
-      document.removeEventListener("mousedown", onMouseDown);
-      document.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("resize", onScrollOrResize);
-      window.removeEventListener("scroll", onScrollOrResize, true);
-    };
-  }, [open]);
 
   const runAction = (fn: () => void) => {
     setOpen(false);
     fn();
   };
 
-  const menuContent = open ? (
-    <div
-      ref={menuRef}
-      role="menu"
-      aria-label="更多操作"
-      data-testid={menuTestId}
-      onPointerDown={(e) => e.stopPropagation()}
-      className="mote-animate-panel fixed z-[90] flex flex-col gap-0.5 rounded-[12px] p-1.5"
-      style={{
-        width: `${MENU_WIDTH}px`,
-        left: `${pos.left}px`,
-        top: pos.top !== undefined ? `${pos.top}px` : undefined,
-        bottom: pos.bottom !== undefined ? `${pos.bottom}px` : undefined,
-        backgroundColor: "var(--mote-surface)",
-        border: "1px solid var(--mote-border)",
-        boxShadow: "var(--mote-shadow-float)",
-      }}
-    >
-      {checkin && (
-        <OverflowMenuItem
-          icon={checkin.busy ? <Loader2 size={13} className="animate-spin" /> : <CalendarCheck2 size={13} />}
-          label="每日签到"
-          badge={checkin.checkedInToday ? "已签" : undefined}
-          badgeTone="success"
-          disabled={checkin.busy}
-          testId={checkin.testId}
-          onClick={() => runAction(checkin.onClick)}
-        />
-      )}
-      {onOpenModels && (
-        <OverflowMenuItem
-          icon={<LayoutList size={13} />}
-          label="查看模型列表"
-          badge={modelsCount && modelsCount > 0 ? String(modelsCount) : undefined}
-          testId={modelsTestId}
-          onClick={() => runAction(onOpenModels)}
-        />
-      )}
-      <OverflowMenuItem
-        icon={<Info size={13} />}
-        label={detailLabel}
-        testId={detailTestId}
-        onClick={() => runAction(onOpenDetail)}
-      />
-      {onDelete && (
-        <>
-          <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
-          <OverflowMenuItem
-            icon={<Trash2 size={13} />}
-            label="移入回收站"
-            danger
-            testId={deleteTestId}
-            onClick={() => runAction(onDelete)}
-          />
-        </>
-      )}
-    </div>
-  ) : null;
-
   return (
-    <div ref={triggerRef} className="relative inline-flex shrink-0" onPointerDown={(e) => e.stopPropagation()}>
-      <MoteIconButton
-        size="sm"
-        title="更多操作"
-        aria-label="更多操作"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        active={open}
-        data-testid={moreButtonTestId}
-        onClick={() => setOpen((v) => !v)}
+    <div className="relative inline-flex shrink-0" onPointerDown={(e) => e.stopPropagation()}>
+      <MotePopover
+        open={open}
+        onOpenChange={setOpen}
+        side="bottom"
+        align="end"
+        sideOffset={6}
+        role="menu"
+        ariaLabel="更多操作"
+        testId={menuTestId}
+        contentClassName="flex w-[176px] flex-col gap-0.5 rounded-[12px] p-1.5"
+        contentStyle={{
+          backgroundColor: "var(--mote-surface)",
+          border: "1px solid var(--mote-border)",
+          boxShadow: "var(--mote-shadow-float)",
+        }}
+        trigger={
+          <MoteIconButton
+            size="sm"
+            title="更多操作"
+            aria-label="更多操作"
+            aria-haspopup="menu"
+            aria-expanded={open}
+            active={open}
+            data-testid={moreButtonTestId}
+          >
+            <MoreHorizontal size={14} />
+          </MoteIconButton>
+        }
       >
-        <MoreHorizontal size={14} />
-      </MoteIconButton>
-      {menuContent && typeof document !== "undefined" ? createPortal(menuContent, document.body) : menuContent}
+        {checkin && (
+          <OverflowMenuItem
+            icon={checkin.busy ? <Loader2 size={13} className="animate-spin" /> : <CalendarCheck2 size={13} />}
+            label="每日签到"
+            badge={checkin.checkedInToday ? "已签" : undefined}
+            badgeTone="success"
+            disabled={checkin.busy}
+            testId={checkin.testId}
+            onClick={() => runAction(checkin.onClick)}
+          />
+        )}
+        {onOpenModels && (
+          <OverflowMenuItem
+            icon={<LayoutList size={13} />}
+            label="查看模型列表"
+            badge={modelsCount && modelsCount > 0 ? String(modelsCount) : undefined}
+            testId={modelsTestId}
+            onClick={() => runAction(onOpenModels)}
+          />
+        )}
+        <OverflowMenuItem
+          icon={<Info size={13} />}
+          label={detailLabel}
+          testId={detailTestId}
+          onClick={() => runAction(onOpenDetail)}
+        />
+        {onDelete && (
+          <>
+            <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
+            <OverflowMenuItem
+              icon={<Trash2 size={13} />}
+              label="移入回收站"
+              danger
+              testId={deleteTestId}
+              onClick={() => runAction(onDelete)}
+            />
+          </>
+        )}
+      </MotePopover>
     </div>
   );
 };

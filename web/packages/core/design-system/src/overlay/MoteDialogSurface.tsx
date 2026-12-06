@@ -37,7 +37,7 @@ export interface MoteDialogSurfaceProps {
 }
 
 /**
- * 声明式（Radix）与命令式（fe-smart-dialog）100% 同源的弹窗视觉壳：
+ * 声明式与命令式 100% 同源的弹窗视觉壳（均经由 Radix MoteOverlayPortal 渲染）：
  * 冷浅灰/冷夜单骨架、统一圆角与阴影、稳定滚动槽、32×32 单线关闭钮与拒关微抖反馈。
  */
 export const MoteDialogSurface: React.FC<MoteDialogSurfaceProps> = ({

@@ -3,7 +3,7 @@ import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import { OperationTraceManager, type TraceBackendTransport } from "@mote/core-persistence";
 import { AIHubTraceKeys } from "../generated/traceKeys";
 import "../traceMigration";
-import { AIHubViewModel } from "../AIHubViewModel";
+import { createAIHubStore, selectActiveTabFilter } from "../store";
 
 function installMemoryLocalStorage() {
   const store = new Map<string, string>();
@@ -121,109 +121,109 @@ function createTestEnv(initialRemote: Record<string, string> = {}) {
   return { env, traceManager };
 }
 
-describe("AIHubViewModel trace persistence", () => {
+describe("createAIHubStore trace persistence", () => {
   beforeEach(() => {
     installMemoryLocalStorage();
   });
 
   it("keeps and persists independent sort, search, and filter state for each tab", async () => {
     const { env: env1, traceManager: tm1 } = createTestEnv();
-    const vm1 = new AIHubViewModel(env1);
-    await vm1.load();
+    const store1 = createAIHubStore(env1);
+    await store1.getState().load();
 
     // 总览 tab 设置独立条件
-    vm1.setSortBy("recent");
-    vm1.setSearchQuery("overview");
-    vm1.setHealthFilters(["low"]);
+    store1.getState().setSortBy("recent");
+    store1.getState().setSearchQuery("overview");
+    store1.getState().setHealthFilters(["low"]);
 
     // Codex tab 设置独立条件（含多选）
-    vm1.setActivePlatform("codex");
-    expect(vm1.state.sortBy).toBe("manual");
-    expect(vm1.state.searchQuery).toBe("");
-    expect(vm1.state.healthFilters).toEqual([]);
-    vm1.setSortBy("reset_asc");
-    vm1.setSearchQuery("cx");
-    vm1.setGroupFilters(["g_codex"]);
-    vm1.setTierFilters(["ENTERPRISE", "PRO"]);
-    vm1.setHealthFilters(["healthy"]);
-    vm1.setTagFilters(["主力"]);
+    store1.getState().setActivePlatform("codex");
+    expect(selectActiveTabFilter(store1.getState()).sortBy).toBe("manual");
+    expect(selectActiveTabFilter(store1.getState()).searchQuery).toBe("");
+    expect(selectActiveTabFilter(store1.getState()).healthFilters).toEqual([]);
+    store1.getState().setSortBy("reset_asc");
+    store1.getState().setSearchQuery("cx");
+    store1.getState().setGroupFilters(["g_codex"]);
+    store1.getState().setTierFilters(["ENTERPRISE", "PRO"]);
+    store1.getState().setHealthFilters(["healthy"]);
+    store1.getState().setTagFilters(["主力"]);
 
     // Antigravity tab 设置独立条件
-    vm1.setActivePlatform("antigravity");
-    expect(vm1.state.sortBy).toBe("manual");
-    expect(vm1.state.healthFilters).toEqual([]);
-    expect(vm1.state.tagFilters).toEqual([]);
-    vm1.setViewMode("list");
-    vm1.setSortBy("quota_desc");
-    vm1.setSearchQuery("xdd");
-    vm1.setGroupFilters(["g_personal"]);
-    vm1.setTierFilters(["ULTRA", "ULTRA_LITE"]);
-    vm1.setHealthFilters(["reauth"]);
-    vm1.setTagFilters(["付费"]);
+    store1.getState().setActivePlatform("antigravity");
+    expect(selectActiveTabFilter(store1.getState()).sortBy).toBe("manual");
+    expect(selectActiveTabFilter(store1.getState()).healthFilters).toEqual([]);
+    expect(selectActiveTabFilter(store1.getState()).tagFilters).toEqual([]);
+    store1.getState().setViewMode("list");
+    store1.getState().setSortBy("quota_desc");
+    store1.getState().setSearchQuery("xdd");
+    store1.getState().setGroupFilters(["g_personal"]);
+    store1.getState().setTierFilters(["ULTRA", "ULTRA_LITE"]);
+    store1.getState().setHealthFilters(["reauth"]);
+    store1.getState().setTagFilters(["付费"]);
 
     // WorkBuddy tab 设置独立条件（含临期）
-    vm1.setActivePlatform("workbuddy");
-    vm1.setSortBy("quota_asc");
-    vm1.setGroupFilters(["g_wb"]);
-    vm1.setHealthFilters(["expiring"]);
-    vm1.setTagFilters(["自动签到"]);
+    store1.getState().setActivePlatform("workbuddy");
+    store1.getState().setSortBy("quota_asc");
+    store1.getState().setGroupFilters(["g_wb"]);
+    store1.getState().setHealthFilters(["expiring"]);
+    store1.getState().setTagFilters(["自动签到"]);
 
     // 切回 Antigravity，保持原样不被 WorkBuddy 或 Codex 污染
-    vm1.setActivePlatform("antigravity");
+    store1.getState().setActivePlatform("antigravity");
     tm1.flush();
-    vm1.dispose();
+    store1.dispose?.();
     tm1.dispose();
 
-    // 重新构造新的 TraceManager + ViewModel 模拟应用重启恢复
+    // 重新构造新的 TraceManager + Store 模拟应用重启恢复
     const { env: env2, traceManager: tm2 } = createTestEnv();
-    const vm2 = new AIHubViewModel(env2);
-    await vm2.load();
+    const store2 = createAIHubStore(env2);
+    await store2.getState().load();
 
-    expect(vm2.state.activePlatform).toBe("antigravity");
-    expect(vm2.state.viewMode).toBe("list");
-    expect(vm2.state.sortBy).toBe("quota_desc");
-    expect(vm2.state.searchQuery).toBe("xdd");
-    expect(vm2.state.groupFilters).toEqual(["g_personal"]);
-    expect(vm2.state.tierFilters).toEqual(["ULTRA", "ULTRA_LITE"]);
-    expect(vm2.state.healthFilters).toEqual(["reauth"]);
-    expect(vm2.state.tagFilters).toEqual(["付费"]);
+    expect(store2.getState().activePlatform).toBe("antigravity");
+    expect(store2.getState().viewMode).toBe("list");
+    expect(selectActiveTabFilter(store2.getState()).sortBy).toBe("quota_desc");
+    expect(selectActiveTabFilter(store2.getState()).searchQuery).toBe("xdd");
+    expect(selectActiveTabFilter(store2.getState()).groupFilters).toEqual(["g_personal"]);
+    expect(selectActiveTabFilter(store2.getState()).tierFilters).toEqual(["ULTRA", "ULTRA_LITE"]);
+    expect(selectActiveTabFilter(store2.getState()).healthFilters).toEqual(["reauth"]);
+    expect(selectActiveTabFilter(store2.getState()).tagFilters).toEqual(["付费"]);
 
     // 切换到 Codex：完整保留 Codex 自己的筛选与排序
-    vm2.setActivePlatform("codex");
-    expect(vm2.state.sortBy).toBe("reset_asc");
-    expect(vm2.state.searchQuery).toBe("cx");
-    expect(vm2.state.groupFilters).toEqual(["g_codex"]);
-    expect(vm2.state.tierFilters).toEqual(["ENTERPRISE", "PRO"]);
-    expect(vm2.state.healthFilters).toEqual(["healthy"]);
-    expect(vm2.state.tagFilters).toEqual(["主力"]);
+    store2.getState().setActivePlatform("codex");
+    expect(selectActiveTabFilter(store2.getState()).sortBy).toBe("reset_asc");
+    expect(selectActiveTabFilter(store2.getState()).searchQuery).toBe("cx");
+    expect(selectActiveTabFilter(store2.getState()).groupFilters).toEqual(["g_codex"]);
+    expect(selectActiveTabFilter(store2.getState()).tierFilters).toEqual(["ENTERPRISE", "PRO"]);
+    expect(selectActiveTabFilter(store2.getState()).healthFilters).toEqual(["healthy"]);
+    expect(selectActiveTabFilter(store2.getState()).tagFilters).toEqual(["主力"]);
 
     // 切换到 WorkBuddy：完整保留 WorkBuddy 自己的筛选与排序
-    vm2.setActivePlatform("workbuddy");
-    expect(vm2.state.sortBy).toBe("quota_asc");
-    expect(vm2.state.groupFilters).toEqual(["g_wb"]);
-    expect(vm2.state.healthFilters).toEqual(["expiring"]);
-    expect(vm2.state.tagFilters).toEqual(["自动签到"]);
+    store2.getState().setActivePlatform("workbuddy");
+    expect(selectActiveTabFilter(store2.getState()).sortBy).toBe("quota_asc");
+    expect(selectActiveTabFilter(store2.getState()).groupFilters).toEqual(["g_wb"]);
+    expect(selectActiveTabFilter(store2.getState()).healthFilters).toEqual(["expiring"]);
+    expect(selectActiveTabFilter(store2.getState()).tagFilters).toEqual(["自动签到"]);
 
     // 切换到总览：完整保留总览自己的筛选与排序
-    vm2.setActivePlatform("all");
-    expect(vm2.state.sortBy).toBe("recent");
-    expect(vm2.state.searchQuery).toBe("overview");
-    expect(vm2.state.healthFilters).toEqual(["low"]);
+    store2.getState().setActivePlatform("all");
+    expect(selectActiveTabFilter(store2.getState()).sortBy).toBe("recent");
+    expect(selectActiveTabFilter(store2.getState()).searchQuery).toBe("overview");
+    expect(selectActiveTabFilter(store2.getState()).healthFilters).toEqual(["low"]);
 
     // 重置当前 tab（总览）筛选，仅清空总览，绝不影响其他 tab
-    vm2.resetFilters();
-    expect(vm2.state.searchQuery).toBe("");
-    expect(vm2.state.healthFilters).toEqual([]);
-    expect(vm2.state.sortBy).toBe("recent");
+    store2.getState().resetFilters();
+    expect(selectActiveTabFilter(store2.getState()).searchQuery).toBe("");
+    expect(selectActiveTabFilter(store2.getState()).healthFilters).toEqual([]);
+    expect(selectActiveTabFilter(store2.getState()).sortBy).toBe("recent");
 
-    vm2.setActivePlatform("codex");
-    expect(vm2.state.searchQuery).toBe("cx");
-    expect(vm2.state.groupFilters).toEqual(["g_codex"]);
-    expect(vm2.state.tierFilters).toEqual(["ENTERPRISE", "PRO"]);
-    expect(vm2.state.healthFilters).toEqual(["healthy"]);
-    expect(vm2.state.tagFilters).toEqual(["主力"]);
+    store2.getState().setActivePlatform("codex");
+    expect(selectActiveTabFilter(store2.getState()).searchQuery).toBe("cx");
+    expect(selectActiveTabFilter(store2.getState()).groupFilters).toEqual(["g_codex"]);
+    expect(selectActiveTabFilter(store2.getState()).tierFilters).toEqual(["ENTERPRISE", "PRO"]);
+    expect(selectActiveTabFilter(store2.getState()).healthFilters).toEqual(["healthy"]);
+    expect(selectActiveTabFilter(store2.getState()).tagFilters).toEqual(["主力"]);
 
-    vm2.dispose();
+    store2.dispose?.();
     tm2.dispose();
   });
 
@@ -248,28 +248,28 @@ describe("AIHubViewModel trace persistence", () => {
         tagFilter: "付费", // 不属于 codex 的标签，加载快照后应只清理 codex
       }),
     });
-    const vm = new AIHubViewModel(env);
+    const store = createAIHubStore(env);
     await traceManager.hydrateFromBackend();
-    await vm.load();
+    await store.getState().load();
 
     // Antigravity 的合法分组和标签保持不变
-    expect(vm.state.activePlatform).toBe("antigravity");
-    expect(vm.state.sortBy).toBe("quota_desc");
-    expect(vm.state.groupFilters).toEqual(["g_personal"]);
-    expect(vm.state.tierFilters).toEqual(["PRO"]);
-    expect(vm.state.healthFilters).toEqual(["healthy"]);
-    expect(vm.state.tagFilters).toEqual(["付费"]);
+    expect(store.getState().activePlatform).toBe("antigravity");
+    expect(selectActiveTabFilter(store.getState()).sortBy).toBe("quota_desc");
+    expect(selectActiveTabFilter(store.getState()).groupFilters).toEqual(["g_personal"]);
+    expect(selectActiveTabFilter(store.getState()).tierFilters).toEqual(["PRO"]);
+    expect(selectActiveTabFilter(store.getState()).healthFilters).toEqual(["healthy"]);
+    expect(selectActiveTabFilter(store.getState()).tagFilters).toEqual(["付费"]);
 
     // Codex 的跨平台无效分组与标签已被独立清理，但自身合法的 sort/search/tier/health 保持不变
-    vm.setActivePlatform("codex");
-    expect(vm.state.sortBy).toBe("recent");
-    expect(vm.state.searchQuery).toBe("cx");
-    expect(vm.state.tierFilters).toEqual(["ENTERPRISE"]);
-    expect(vm.state.healthFilters).toEqual(["low"]);
-    expect(vm.state.groupFilters).toEqual([]);
-    expect(vm.state.tagFilters).toEqual([]);
+    store.getState().setActivePlatform("codex");
+    expect(selectActiveTabFilter(store.getState()).sortBy).toBe("recent");
+    expect(selectActiveTabFilter(store.getState()).searchQuery).toBe("cx");
+    expect(selectActiveTabFilter(store.getState()).tierFilters).toEqual(["ENTERPRISE"]);
+    expect(selectActiveTabFilter(store.getState()).healthFilters).toEqual(["low"]);
+    expect(selectActiveTabFilter(store.getState()).groupFilters).toEqual([]);
+    expect(selectActiveTabFilter(store.getState()).tagFilters).toEqual([]);
 
-    vm.dispose();
+    store.dispose?.();
     traceManager.dispose();
   });
 
@@ -299,39 +299,60 @@ describe("AIHubViewModel trace persistence", () => {
       }),
     });
 
-    const vm = new AIHubViewModel(env);
+    const store = createAIHubStore(env);
     await traceManager.hydrateFromBackend();
-    await vm.load();
+    await store.getState().load();
 
     // 「暂不可用」标签与「g_deleted」分组在当前快照不存在，必须同时从当前筛选和已保存方案中清除
-    expect(vm.state.tagFilters).toEqual(["付费"]);
-    expect(vm.state.groupFilters).toEqual(["g_personal"]);
-    expect(vm.state.configPresets[0]?.tagFilters).toEqual(["付费"]);
-    expect(vm.state.configPresets[0]?.groupFilters).toEqual(["g_personal"]);
+    expect(selectActiveTabFilter(store.getState()).tagFilters).toEqual(["付费"]);
+    expect(selectActiveTabFilter(store.getState()).groupFilters).toEqual(["g_personal"]);
+    expect(selectActiveTabFilter(store.getState()).presets?.[0]?.tagFilters).toEqual(["付费"]);
+    expect(selectActiveTabFilter(store.getState()).presets?.[0]?.groupFilters).toEqual([
+      "g_personal",
+    ]);
 
     // 切到默认再切回「主力」方案，绝不复活已删除的「暂不可用」标签
-    vm.selectConfigPreset("");
-    expect(vm.state.tagFilters).toEqual([]);
-    vm.selectConfigPreset("p_main");
-    expect(vm.state.tagFilters).toEqual(["付费"]);
-    expect(vm.state.groupFilters).toEqual(["g_personal"]);
+    store.getState().selectConfigPreset("");
+    expect(selectActiveTabFilter(store.getState()).tagFilters).toEqual([]);
+    store.getState().selectConfigPreset("p_main");
+    expect(selectActiveTabFilter(store.getState()).tagFilters).toEqual(["付费"]);
+    expect(selectActiveTabFilter(store.getState()).groupFilters).toEqual(["g_personal"]);
 
     // 管理平台外露数量与单个平台收纳，并在重启后恢复
-    vm.setVisiblePlatformCount(1);
-    expect(vm.state.hiddenPlatforms).toEqual(["antigravity", "workbuddy", "trae", "qoder", "kiro", "cursor"]);
-    vm.togglePlatformHidden("antigravity");
-    expect(vm.state.hiddenPlatforms).toEqual(["workbuddy", "trae", "qoder", "kiro", "cursor"]);
+    store.getState().setVisiblePlatformCount(1);
+    expect(store.getState().hiddenPlatforms).toEqual([
+      "antigravity",
+      "workbuddy",
+      "trae",
+      "qoder",
+      "kiro",
+      "cursor",
+    ]);
+    store.getState().togglePlatformHidden("antigravity");
+    expect(store.getState().hiddenPlatforms).toEqual([
+      "workbuddy",
+      "trae",
+      "qoder",
+      "kiro",
+      "cursor",
+    ]);
 
     traceManager.flush();
-    vm.dispose();
+    store.dispose?.();
     traceManager.dispose();
 
     const { env: env2, traceManager: tm2 } = createTestEnv();
-    const vm2 = new AIHubViewModel(env2);
-    await vm2.load();
-    expect(vm2.state.hiddenPlatforms).toEqual(["workbuddy", "trae", "qoder", "kiro", "cursor"]);
+    const store2 = createAIHubStore(env2);
+    await store2.getState().load();
+    expect(store2.getState().hiddenPlatforms).toEqual([
+      "workbuddy",
+      "trae",
+      "qoder",
+      "kiro",
+      "cursor",
+    ]);
 
-    vm2.dispose();
+    store2.dispose?.();
     tm2.dispose();
   });
 

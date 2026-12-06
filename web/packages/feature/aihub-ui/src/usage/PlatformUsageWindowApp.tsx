@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
-import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
+import { useScopedStore, useStore } from "@mote/core-foundation";
 import {
   DefaultAIHubSettings,
   DefaultAntigravitySmartRefreshSettings,
   type AIPlatformId,
 } from "../types";
-import { AIHubViewModel } from "../AIHubViewModel";
+import { createAIHubStore } from "../store";
 import { PlatformMetaMap } from "../platformMeta";
 import { AIHubSettingsDialog } from "../dialogs/AIHubSettingsDialog";
 import type { AGUsageModalTab } from "./types";
@@ -60,8 +60,8 @@ function readInitialTargetFromURL(): UsageWindowTargetState {
 
 export const PlatformUsageWindowApp: React.FC = () => {
   const env = useAppEnvironment();
-  const vm = useScopedViewModel(() => new AIHubViewModel(env));
-  const state = useObserveState(vm.state);
+  const store = useScopedStore(() => createAIHubStore(env));
+  const snap = useStore(store, (s) => s.snapshot);
   const [target, setTarget] = useState<UsageWindowTargetState>(readInitialTargetFromURL);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -109,7 +109,6 @@ export const PlatformUsageWindowApp: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [closeWindow, settingsOpen]);
 
-  const snap = state.snapshot;
   const settings = snap?.settings ?? DefaultAIHubSettings;
 
   return (
@@ -127,7 +126,7 @@ export const PlatformUsageWindowApp: React.FC = () => {
         onMinimize={() => void env.backend.call("aihub.minimizeUsageWindow", {}).catch(() => {})}
         onMaximize={() => void env.backend.call("aihub.maximizeUsageWindow", {}).catch(() => {})}
         onUpdateSmartRefresh={async (next) => {
-          await vm.updateSettings({ antigravitySmartRefresh: next });
+          await store.getState().updateSettings({ antigravitySmartRefresh: next });
         }}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -137,13 +136,13 @@ export const PlatformUsageWindowApp: React.FC = () => {
         settings={settings}
         clients={snap?.clients ?? []}
         onClose={() => setSettingsOpen(false)}
-        onSave={(patch) => vm.updateSettings(patch)}
-        onPickClientExe={(lbl) => vm.pickClientExecutable(lbl)}
-        onPickDirectory={(t) => vm.transfer.pickDirectory(t)}
-        onCheckinAllWorkBuddy={() => vm.performWorkBuddyCheckinAll()}
-        onCheckinAllPlatform={(p) => vm.performPlatformCheckinAll(p)}
-        onListCheckinLogs={(p) => vm.transfer.listCheckinLogs(p)}
-        onClearCheckinLogs={(p) => vm.transfer.clearCheckinLogs(p)}
+        onSave={(patch) => store.getState().updateSettings(patch)}
+        onPickClientExe={(lbl) => store.getState().pickClientExecutable(lbl)}
+        onPickDirectory={(t) => store.getState().pickDirectory(t)}
+        onCheckinAllWorkBuddy={() => store.getState().performWorkBuddyCheckinAll()}
+        onCheckinAllPlatform={(p) => store.getState().performPlatformCheckinAll(p)}
+        onListCheckinLogs={(p) => store.getState().listCheckinLogs(p)}
+        onClearCheckinLogs={(p) => store.getState().clearCheckinLogs(p)}
       />
     </div>
   );

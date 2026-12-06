@@ -18,7 +18,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { RadixAnchoredSurface } from '../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
 import { cn, formatBytes, formatDimensions, formatPercentDelta } from '../../shared/utils';
 import {
   DEFAULT_TOOL_NAV_ORDER,
@@ -84,7 +84,7 @@ export const WorkspaceTitle: React.FC<WorkspaceTitleProps> = ({
             <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={2} />
           </button>
 
-          <RadixAnchoredSurface
+          <MoteAnchoredSurface
             open={open}
             anchor={triggerRef.current}
             ignoreOutsideRefs={[triggerRef]}
@@ -149,7 +149,7 @@ export const WorkspaceTitle: React.FC<WorkspaceTitleProps> = ({
                 </button>
               );
             })}
-          </RadixAnchoredSurface>
+          </MoteAnchoredSurface>
         </>
       ) : (
         <h1 className="shrink-0 whitespace-nowrap text-[14px] font-bold text-ink">{title}</h1>
@@ -340,7 +340,7 @@ export const WorkspaceAssetQuickSwitcher: React.FC<WorkspaceAssetQuickSwitcherPr
         <ChevronRight className="h-3.5 w-3.5" />
       </button>
 
-      <RadixAnchoredSurface
+      <MoteAnchoredSurface
         open={open}
         anchor={triggerRef.current}
         ignoreOutsideRefs={[triggerRef]}
@@ -382,7 +382,7 @@ export const WorkspaceAssetQuickSwitcher: React.FC<WorkspaceAssetQuickSwitcherPr
             />
           ))}
         </div>
-      </RadixAnchoredSurface>
+      </MoteAnchoredSurface>
     </div>
   );
 };

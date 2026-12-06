@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Download, RotateCcw, Trash2 } from "lucide-react";
 import type { AIPlatformScope, RecycledAccountView } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteIconButton } from "@mote/core-design-system";
-import { AIHubTabScopes } from "../AIHubState";
+import { AIHubTabScopes } from "../store";
 import { PlatformLogoIcon, PlatformMetaMap, formatShortDateTime, maskIdentity } from "../platformMeta";
 
 export interface RecycleBinDialogProps {

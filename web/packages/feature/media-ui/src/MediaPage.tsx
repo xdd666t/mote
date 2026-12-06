@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Cpu, Download, Film, Layers, Mic } from "lucide-react";
-import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useAvailabilityQuery, useTraceState } from "@mote/app-desktop-ipc";
 import { MediaTraceKeys } from "./generated/traceKeys";
 import type { LocalFileRef } from "@mote/core-foundation";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
@@ -37,7 +37,17 @@ export const MediaPage: React.FC = () => {
   const nav = useMoteNavigation();
 
   const [tab, setTab] = useTraceState<MediaTab>(MediaTraceKeys.mediaActiveTab, normalizeMediaTab);
-  const [avail, setAvail] = useState<MediaAvailability>(DEFAULT_AVAIL);
+  const availQuery = useAvailabilityQuery("media.availability", {
+    select: (res): MediaAvailability => {
+      const r = res as Partial<MediaAvailability>;
+      return {
+        ...DEFAULT_AVAIL,
+        ...r,
+        hwEncoders: r.hwEncoders ?? [],
+      };
+    },
+  });
+  const avail = availQuery.data ?? DEFAULT_AVAIL;
   const [files, setFiles] = useState<LocalFileRef[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [lastOutput, setLastOutput] = useState<LocalFileRef | null>(null);
@@ -55,21 +65,6 @@ export const MediaPage: React.FC = () => {
   };
 
   useEffect(() => {
-    const loadAvail = () => {
-      void env.backend
-        .call("media.availability", {})
-        .then((res) => {
-          const r = res as Partial<MediaAvailability>;
-          setAvail({
-            ...DEFAULT_AVAIL,
-            ...r,
-            hwEncoders: r.hwEncoders ?? [],
-          });
-        })
-        .catch(() => {});
-    };
-    loadAvail();
-    const unsubEng = env.backend.subscribe("engines.updated", loadAvail);
     const unsubJobs = env.backend.subscribe("jobs.updated", (payload) => {
       const data = payload as { job?: JobRecord };
       const j = data.job;
@@ -87,7 +82,6 @@ export const MediaPage: React.FC = () => {
       }
     });
     return () => {
-      unsubEng();
       unsubJobs();
     };
   }, [env]);

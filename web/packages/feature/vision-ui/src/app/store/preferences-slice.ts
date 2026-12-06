@@ -1,4 +1,4 @@
-import type { StateCreator } from 'zustand';
+import type { StateCreator } from '@mote/core-foundation';
 import {
   createInitialPreferences,
   createInitialUsageStats,

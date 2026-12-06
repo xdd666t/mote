@@ -5,7 +5,7 @@ import type {
   CodexAccountRecord,
   WorkBuddyAccountRecord,
 } from "./types";
-import type { AIHubHealthFilter, AIHubSortBy } from "./AIHubState";
+import type { AIHubHealthFilter, AIHubSortBy } from "./store";
 import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
 import type { ExtraPlatformLists } from "./accountFiltersPlatforms";
 

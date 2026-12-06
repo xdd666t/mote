@@ -15,10 +15,11 @@ import {
   type WorkflowPreferences,
   type WorkflowRuntimeContextValue,
 } from "../office/business";
-import { RadixAnchoredSurface } from "../office/shared/ui";
+import { MoteAnchoredSurface } from "@mote/core-design-system";
 import { cn } from "../office/shared/utils";
 import { DocSidebar } from "./sidebar/DocSidebar";
 import { hasVisibleDocFloatingOverlay, useDocNarrowViewport } from "./sidebar/useDocSidebarOverlay";
+import { DocWorkspaceStoreContext } from "./docWorkspaceStore";
 import { SmartRouteBar } from "./SmartRouteBar";
 import { ToolCatalogDrawer } from "./ToolCatalogDrawer";
 import { useDocWorkspaceController } from "./useDocWorkspaceController";
@@ -181,9 +182,10 @@ export const DocWorkspaceHost: React.FC = () => {
   };
 
   return (
-    <div
-      data-mote-local-drop-zone="true"
-      data-testid="doc-workspace-host"
+    <DocWorkspaceStoreContext.Provider store={ctrl.docStore}>
+      <div
+        data-mote-local-drop-zone="true"
+        data-testid="doc-workspace-host"
       onDragOver={(e) => {
         if (e.defaultPrevented || !isNativeFileDrag(e)) return;
         e.preventDefault();
@@ -282,7 +284,7 @@ export const DocWorkspaceHost: React.FC = () => {
               <MoreHorizontal className="h-4 w-4" />
             </button>
 
-            <RadixAnchoredSurface
+            <MoteAnchoredSurface
               open={moreOpen}
               anchor={moreBtnRef.current}
               ignoreOutsideRefs={[moreBtnRef]}
@@ -330,7 +332,7 @@ export const DocWorkspaceHost: React.FC = () => {
                 <Cpu className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
                 <span>管理外置引擎</span>
               </button>
-            </RadixAnchoredSurface>
+            </MoteAnchoredSurface>
           </div>
         </header>
 
@@ -417,6 +419,7 @@ export const DocWorkspaceHost: React.FC = () => {
         onTogglePin={ctrl.togglePinTool}
         onOpenEngines={(engineId) => ctrl.nav.navigate(MainRouteIds.engines, { highlightEngineId: engineId })}
       />
-    </div>
+      </div>
+    </DocWorkspaceStoreContext.Provider>
   );
 };

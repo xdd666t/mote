@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DefaultAutoGuardSettings, type AIHubSettings, type AIHubSnapshot, type AntigravityAccountRecord } from "../types";
 import { AccountFilterPopover } from "../AccountFilterPopover";
-import { createDefaultTabFilterState } from "../AIHubState";
+import { createDefaultTabFilterState } from "../store";
 import { DashboardOverviewSection } from "../DashboardOverviewSection";
 import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
 import { AccountLaunchDialog } from "../dialogs/AccountLaunchDialog";

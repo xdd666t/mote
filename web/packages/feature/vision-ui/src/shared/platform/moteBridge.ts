@@ -64,6 +64,16 @@ function mirrorRemove(id: string): void {
   }
 }
 
+function formatLocalFetchError(err: unknown, fallback: string): Error {
+  if (err instanceof Error) {
+    if (!err.message || err.message === 'Failed to fetch' || err.message.startsWith('NetworkError')) {
+      return new Error(`${fallback}：本地后端连接异常，请稍后重试`);
+    }
+    return err;
+  }
+  return new Error(fallback);
+}
+
 function toExactUint8Array(content: Uint8Array | string): Uint8Array<ArrayBuffer> {
   const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content;
   const copy = new Uint8Array(bytes.byteLength);
@@ -195,17 +205,22 @@ export function createMotePlatformBridge(
         });
         if (picked.paths && picked.paths.length > 0) {
           const out: ImportedImageFile[] = [];
+          let lastReadErr: unknown = null;
           for (const p of picked.paths) {
             try {
               out.push(await readLocalFileBytes(p));
-            } catch {
-              // skip unreadable file
+            } catch (err) {
+              lastReadErr = err;
             }
+          }
+          if (out.length === 0 && lastReadErr) {
+            throw formatLocalFetchError(lastReadErr, '读取本地图片失败');
           }
           return out;
         }
         if (isNative) return [];
-      } catch {
+      } catch (err) {
+        if (isNative) throw err;
         // 浏览器开发态无原生对话框时回退标准文件选择器
       }
       return webFallback.openImagesDialog(options);
@@ -317,7 +332,12 @@ export function createMotePlatformBridge(
         preferThumb: params.preferThumb ? '1' : '0',
         strictOriginal: params.strictOriginal ? '1' : '0',
       });
-      const resp = await env.backend.fetchBinaryResponse(`/api/vision/online-binary?${qs.toString()}`);
+      let resp: Response;
+      try {
+        resp = await env.backend.fetchBinaryResponse(`/api/vision/online-binary?${qs.toString()}`);
+      } catch (err) {
+        throw formatLocalFetchError(err, '下载在线图片失败');
+      }
       if (!resp.ok) {
         const errBody = (await resp.json().catch(() => null)) as { error?: string } | null;
         throw new Error(errBody?.error || `下载在线图片失败 (HTTP ${resp.status})`);
@@ -337,11 +357,16 @@ export function createMotePlatformBridge(
 
     async searchOnlineImagesByImage(params: ReverseImageSearchParams): Promise<ReverseImageSearchResult> {
       const bytes = toExactUint8Array(params.bytes);
-      const resp = await env.backend.fetchBinaryResponse('/api/vision/reverse-search', {
-        method: 'POST',
-        headers: { 'Content-Type': params.mimeType || 'image/jpeg' },
-        body: bytes.buffer,
-      });
+      let resp: Response;
+      try {
+        resp = await env.backend.fetchBinaryResponse('/api/vision/reverse-search', {
+          method: 'POST',
+          headers: { 'Content-Type': params.mimeType || 'image/jpeg' },
+          body: bytes.buffer,
+        });
+      } catch (err) {
+        throw formatLocalFetchError(err, '以图搜图失败');
+      }
       const parsed = (await resp.json().catch(() => null)) as
         | (ReverseImageSearchResult & { error?: string })
         | null;

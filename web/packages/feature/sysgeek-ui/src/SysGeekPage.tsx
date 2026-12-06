@@ -10,7 +10,7 @@ import {
   Search,
   ShieldCheck,
 } from "lucide-react";
-import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
+import { useAvailabilityQuery, useTraceState } from "@mote/app-desktop-ipc";
 import { SysGeekTraceKeys } from "./generated/traceKeys";
 import { MainRouteIds, useMoteNavigation } from "@mote/core-navigation";
 import { MoteBadge, SplitWorkbenchLayout } from "@mote/core-design-system";
@@ -88,12 +88,18 @@ const TOOL_GROUPS: readonly {
   },
 ];
 
+const DEFAULT_SYS_AVAIL = {
+  sevenZipReady: false,
+  ripgrepReady: false,
+  czkawkaReady: false,
+};
+
 export const SysGeekPage: React.FC = () => {
-  const env = useAppEnvironment();
   const nav = useMoteNavigation();
 
   const [tool, setTool] = useTraceState<SysToolId>(SysGeekTraceKeys.sysgeekActiveTool, normalizeSysTool);
-  const [avail, setAvail] = useState({ sevenZipReady: false, ripgrepReady: false, czkawkaReady: false });
+  const availQuery = useAvailabilityQuery("sys.availability");
+  const avail = availQuery.data ?? DEFAULT_SYS_AVAIL;
   const [relayedText, setRelayedText] = useState<string | undefined>(undefined);
   const [relayedArchivePath, setRelayedArchivePath] = useState<string | undefined>(undefined);
   const [relayedAgePath, setRelayedAgePath] = useState<string | undefined>(undefined);
@@ -101,13 +107,6 @@ export const SysGeekPage: React.FC = () => {
   const [jwtInitialSub, setJwtInitialSub] = useState<"jwt" | "regex" | "cron" | undefined>(undefined);
   const [diffInitialSub, setDiffInitialSub] = useState<"diff" | "pipeline" | undefined>(undefined);
   const [relaySeq, setRelaySeq] = useState(0);
-
-  useEffect(() => {
-    void env.backend
-      .call("sys.availability", {})
-      .then((res) => setAvail(res))
-      .catch(() => {});
-  }, [env]);
 
   useEffect(() => {
     const relay = nav.consumeRelay("sysgeek");

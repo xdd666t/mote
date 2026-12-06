@@ -1,7 +1,7 @@
 import React from 'react';
 import { Check, Clock, Globe, Layers, Ratio, Search, Sparkles, Trash2 } from 'lucide-react';
 import type { OnlineSearchAspectFilter } from '../../../shared/platform';
-import { RadixAnchoredSurface } from '../../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
 import { cn } from '../../../shared/utils';
 import {
   ASPECT_FILTER_OPTIONS,
@@ -30,7 +30,7 @@ export const SearchToolbarPopovers: React.FC<SearchToolbarPopoversProps> = (p) =
   const hasNonDefaultFilter = p.aspectFilter !== 'all' || p.sourceMode !== 'aggregate';
   return (
     <>
-      <RadixAnchoredSurface
+      <MoteAnchoredSurface
         open={p.showSuggestPopover}
         anchor={p.searchBoxRef.current}
         ignoreOutsideRefs={[p.searchBoxRef]}
@@ -92,9 +92,9 @@ export const SearchToolbarPopovers: React.FC<SearchToolbarPopoversProps> = (p) =
             ))}
           </div>
         )}
-      </RadixAnchoredSurface>
+      </MoteAnchoredSurface>
 
-      <RadixAnchoredSurface
+      <MoteAnchoredSurface
         open={p.filterMenuOpen}
         anchor={p.filterBtnRef.current}
         ignoreOutsideRefs={[p.filterBtnRef]}
@@ -194,7 +194,7 @@ export const SearchToolbarPopovers: React.FC<SearchToolbarPopoversProps> = (p) =
             </button>
           ))}
         </div>
-      </RadixAnchoredSurface>
+      </MoteAnchoredSurface>
     </>
   );
 };

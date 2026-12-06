@@ -198,7 +198,7 @@ func (r *Runtime) handleOnlineBinary(reg contract.RPCRegistrar, w http.ResponseW
 		return
 	}
 	if !reg.CheckAuth(req) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		writeVisionJSONError(w, http.StatusUnauthorized, "本地会话鉴权失败，请重启应用")
 		return
 	}
 	q := req.URL.Query()
@@ -233,7 +233,7 @@ func (r *Runtime) handleReverseSearch(reg contract.RPCRegistrar, w http.Response
 		return
 	}
 	if !reg.CheckAuth(req) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		writeVisionJSONError(w, http.StatusUnauthorized, "本地会话鉴权失败，请重启应用")
 		return
 	}
 	const maxBody = 8*1024*1024 + 1
@@ -257,7 +257,7 @@ func (r *Runtime) handleWriteFile(reg contract.RPCRegistrar, w http.ResponseWrit
 		return
 	}
 	if !reg.CheckAuth(req) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		writeVisionJSONError(w, http.StatusUnauthorized, "本地会话鉴权失败，请重启应用")
 		return
 	}
 	const maxBody = 200*1024*1024 + 1

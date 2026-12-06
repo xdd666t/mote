@@ -19,8 +19,7 @@ import {
   type PlatformClientStatus,
 } from "./types";
 import { MoteBadge, MoteButton, MoteIconButton } from "@mote/core-design-system";
-import type { CheckinPlatformId } from "./AIHubCheckinActions";
-import type { AIHubTabFilterState } from "./AIHubState";
+import type { AIHubTabFilterState, CheckinPlatformId } from "./store";
 import { resolvePlatformQuickView } from "./platformScopedSelection";
 import {
   ActiveAntigravitySummary,

@@ -9,7 +9,7 @@ import {
   parsePageRanges,
   searchTools,
 } from "../office/business";
-import { pushLruKeepAliveSlot, resolveRelayToolId } from "../host/useDocWorkspaceController";
+import { pushLruKeepAliveSlot, resolveRelayToolId } from "../host/docWorkspaceStore";
 import { computeDocumentDiff } from "../office/features/doc-diff/services/docDiffEngine";
 import { parseInvoiceMetadataFromText, sumInvoiceAmounts } from "../office/features/pdf-imposition/services/invoiceParser";
 import { buildDocxFromMarkdown } from "../office/features/word-studio/services/markdownToDocx";

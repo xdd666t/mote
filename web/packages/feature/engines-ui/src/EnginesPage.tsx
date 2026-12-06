@@ -12,7 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
-import { formatBytes, useObserveState, useScopedViewModel } from "@mote/core-foundation";
+import { formatBytes, useScopedStore, useStore } from "@mote/core-foundation";
 import { useMoteNavigation } from "@mote/core-navigation";
 import type { EngineCategory, EngineStatusSnapshot } from "@mote/domain";
 import {
@@ -27,7 +27,7 @@ import {
   MoteSearchInput,
   MoteToolbar,
 } from "@mote/core-design-system";
-import { EnginesViewModel } from "./EnginesViewModel";
+import { createEnginesStore, EnginesStoreContext } from "./enginesStore";
 
 const CategoryDefs: readonly { readonly id: EngineCategory; readonly label: string }[] = [
   { id: "all", label: "全部" },
@@ -39,24 +39,40 @@ const CategoryDefs: readonly { readonly id: EngineCategory; readonly label: stri
 
 export const EnginesPage: React.FC = () => {
   const env = useAppEnvironment();
+  const store = useScopedStore(() => createEnginesStore(env));
+  return (
+    <EnginesStoreContext.Provider store={store}>
+      <EnginesPageView />
+    </EnginesStoreContext.Provider>
+  );
+};
+
+const EnginesPageView: React.FC = () => {
   const nav = useMoteNavigation();
-  const vm = useScopedViewModel(() => new EnginesViewModel(env));
-  const state = useObserveState(vm.state);
+  const store = EnginesStoreContext.useStoreApi();
+  const snapshot = useStore(store, (s) => s.snapshot);
+  const loading = useStore(store, (s) => s.loading);
+  const loadError = useStore(store, (s) => s.loadError);
+  const activeCategory = useStore(store, (s) => s.activeCategory);
+  const searchKeyword = useStore(store, (s) => s.searchKeyword);
+  const rescanning = useStore(store, (s) => s.rescanning);
+  const busyEngineIds = useStore(store, (s) => s.busyEngineIds);
+  const busyModelIds = useStore(store, (s) => s.busyModelIds);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-  const allEngines = state.snapshot?.engines ?? [];
-  const allModels = state.snapshot?.models ?? [];
+  const allEngines = snapshot?.engines ?? [];
+  const allModels = snapshot?.models ?? [];
 
   // 外部工坊通过 highlightEngineId 跳转进来时，自动解除遮蔽它的筛选并滚动到可视区域
   useEffect(() => {
     const targetId = nav.highlightEngineId;
     if (!targetId || allEngines.length === 0) return;
-    vm.ensureEngineVisible(targetId);
+    store.getState().ensureEngineVisible(targetId);
     const el = cardRefs.current[targetId];
     if (el && typeof el.scrollIntoView === "function") {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
     }
-  }, [nav.highlightEngineId, allEngines.length, vm]);
+  }, [nav.highlightEngineId, allEngines.length, store]);
 
   const categoryItems = useMemo(() => {
     const counts = new Map<string, number>();
@@ -71,9 +87,9 @@ export const EnginesPage: React.FC = () => {
   }, [allEngines]);
 
   const filteredEngines = useMemo(() => {
-    const kw = state.searchKeyword.trim().toLowerCase();
+    const kw = searchKeyword.trim().toLowerCase();
     return allEngines.filter((item) => {
-      if (state.activeCategory !== "all" && item.spec.category !== state.activeCategory) {
+      if (activeCategory !== "all" && item.spec.category !== activeCategory) {
         return false;
       }
       if (!kw) return true;
@@ -83,12 +99,12 @@ export const EnginesPage: React.FC = () => {
         item.spec.id.toLowerCase().includes(kw)
       );
     });
-  }, [allEngines, state.activeCategory, state.searchKeyword]);
+  }, [allEngines, activeCategory, searchKeyword]);
 
   const filteredModels = useMemo(() => {
-    const kw = state.searchKeyword.trim().toLowerCase();
+    const kw = searchKeyword.trim().toLowerCase();
     return allModels.filter((m) => {
-      if (state.activeCategory !== "all" && m.spec.category !== state.activeCategory) {
+      if (activeCategory !== "all" && m.spec.category !== activeCategory) {
         return false;
       }
       if (!kw) return true;
@@ -99,13 +115,13 @@ export const EnginesPage: React.FC = () => {
         m.spec.engineId.toLowerCase().includes(kw)
       );
     });
-  }, [allModels, state.activeCategory, state.searchKeyword]);
+  }, [allModels, activeCategory, searchKeyword]);
 
-  const hasActiveFilter = state.activeCategory !== "all" || state.searchKeyword.trim().length > 0;
+  const hasActiveFilter = activeCategory !== "all" || searchKeyword.trim().length > 0;
   const isEmptyAfterFilter =
-    !state.loading &&
-    !state.loadError &&
-    state.snapshot !== null &&
+    !loading &&
+    !loadError &&
+    snapshot !== null &&
     filteredEngines.length === 0 &&
     filteredModels.length === 0;
 
@@ -138,14 +154,14 @@ export const EnginesPage: React.FC = () => {
       <MoteToolbar>
         <MoteFilterPills
           items={categoryItems}
-          value={state.activeCategory}
-          onChange={(id) => vm.selectCategory(id)}
+          value={activeCategory}
+          onChange={(id) => store.getState().selectCategory(id)}
         />
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <MoteSearchInput
-            value={state.searchKeyword}
-            onChange={(v) => vm.setSearchKeyword(v)}
+            value={searchKeyword}
+            onChange={(v) => store.getState().setSearchKeyword(v)}
             placeholder="搜索引擎或模型..."
             ariaLabel="筛选开源引擎与模型"
             className="w-[180px]"
@@ -157,34 +173,34 @@ export const EnginesPage: React.FC = () => {
           >
             <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "var(--mote-success)" }} />
             <span>
-              {state.snapshot?.readyCount ?? 0}/{state.snapshot?.totalCount ?? 0}
+              {snapshot?.readyCount ?? 0}/{snapshot?.totalCount ?? 0}
             </span>
             <span className="hidden sm:inline" style={{ color: "var(--mote-border-strong)" }}>
               ·
             </span>
-            <span className="hidden sm:inline">{formatBytes(state.snapshot?.totalDiskBytes ?? 0)}</span>
+            <span className="hidden sm:inline">{formatBytes(snapshot?.totalDiskBytes ?? 0)}</span>
           </div>
           <MoteIconButton
             title="打开受管引擎目录"
             aria-label="打开受管引擎目录"
-            disabled={!state.snapshot?.enginesDir}
-            onClick={() => vm.openEnginesDir()}
+            disabled={!snapshot?.enginesDir}
+            onClick={() => store.getState().openEnginesDir()}
           >
             <FolderOpen size={14} />
           </MoteIconButton>
           <MoteIconButton
             title="重新探测本机 PATH"
             aria-label="重新探测本机 PATH"
-            disabled={state.rescanning}
-            onClick={() => void vm.rescan()}
+            disabled={rescanning}
+            onClick={() => void store.getState().rescan()}
           >
-            <RefreshCw size={14} className={state.rescanning ? "animate-spin" : ""} />
+            <RefreshCw size={14} className={rescanning ? "animate-spin" : ""} />
           </MoteIconButton>
         </div>
       </MoteToolbar>
 
       {/* 初始加载状态 */}
-      {state.loading && !state.snapshot && (
+      {loading && !snapshot && (
         <div data-testid="engines-loading">
           <MoteCard className="flex items-center justify-center gap-2.5 py-14">
             <Loader2 size={16} className="animate-spin" style={{ color: "var(--mote-accent)" }} />
@@ -196,7 +212,7 @@ export const EnginesPage: React.FC = () => {
       )}
 
       {/* 加载失败重试态 */}
-      {!state.loading && state.loadError && !state.snapshot && (
+      {!loading && loadError && !snapshot && (
         <div data-testid="engines-load-error">
           <MoteCard className="flex flex-col items-center justify-center gap-3 py-12 text-center">
             <AlertCircle size={22} style={{ color: "var(--mote-danger)" }} />
@@ -205,14 +221,14 @@ export const EnginesPage: React.FC = () => {
                 无法加载引擎中心状态
               </span>
               <span className="text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-                {state.loadError}
+                {loadError}
               </span>
             </div>
             <MoteButton
               size="sm"
               variant="primary"
               icon={<RotateCcw size={12} />}
-              onClick={() => void vm.loadSnapshot()}
+              onClick={() => void store.getState().loadSnapshot()}
             >
               重新加载
             </MoteButton>
@@ -228,7 +244,7 @@ export const EnginesPage: React.FC = () => {
               未找到匹配当前筛选条件的引擎或模型
             </span>
             {hasActiveFilter && (
-              <MoteButton size="sm" variant="secondary" onClick={() => vm.resetFilters()}>
+              <MoteButton size="sm" variant="secondary" onClick={() => store.getState().resetFilters()}>
                 清空筛选条件
               </MoteButton>
             )}
@@ -246,7 +262,7 @@ export const EnginesPage: React.FC = () => {
             const st = statusMeta(item);
             const highlighted = nav.highlightEngineId === item.spec.id;
             const isReady = item.status === "ready" || item.status === "builtin";
-            const isSubmitting = state.busyEngineIds.has(item.spec.id);
+            const isSubmitting = busyEngineIds.has(item.spec.id);
 
             return (
               <div
@@ -301,7 +317,7 @@ export const EnginesPage: React.FC = () => {
                         variant="ghost"
                         title="打开官方开源仓库"
                         aria-label={`打开 ${item.spec.name} 官方仓库`}
-                        onClick={() => vm.openRepo(item.spec.repoUrl)}
+                        onClick={() => store.getState().openRepo(item.spec.repoUrl)}
                       >
                         <ExternalLink size={13} />
                       </MoteIconButton>
@@ -349,7 +365,7 @@ export const EnginesPage: React.FC = () => {
                           size="sm"
                           title="绑定本机自定义路径"
                           aria-label={`绑定 ${item.spec.name} 本机自定义路径`}
-                          onClick={() => vm.state.openBindModal(item)}
+                          onClick={() => store.getState().openBindModal(item)}
                         >
                           <Link2 size={13} />
                         </MoteIconButton>
@@ -362,7 +378,7 @@ export const EnginesPage: React.FC = () => {
                           title="卸载托管引擎"
                           aria-label={`卸载 ${item.spec.name}`}
                           onClick={() =>
-                            vm.state.setUninstallTarget({
+                            store.getState().setUninstallTarget({
                               kind: "engine",
                               id: item.spec.id,
                               name: item.spec.name,
@@ -394,7 +410,7 @@ export const EnginesPage: React.FC = () => {
                               <Download size={12} />
                             )
                           }
-                          onClick={() => void vm.installEngine(item.spec.id, () => nav.openJobDrawer())}
+                          onClick={() => void store.getState().installEngine(item.spec.id, () => nav.openJobDrawer())}
                         >
                           {item.status === "error" ? "重试安装" : "安装"}
                         </MoteButton>
@@ -432,7 +448,7 @@ export const EnginesPage: React.FC = () => {
             {filteredModels.map((m) => {
               const ready = m.status === "ready";
               const installing = m.status === "installing";
-              const busy = state.busyModelIds.has(m.spec.id);
+              const busy = busyModelIds.has(m.spec.id);
               return (
                 <div key={m.spec.id} data-testid={`model-card-${m.spec.id}`}>
                   <MoteCard className="flex h-full flex-col justify-between gap-2.5 p-4">
@@ -488,7 +504,7 @@ export const EnginesPage: React.FC = () => {
                           title="卸载模型"
                           aria-label={`卸载模型 ${m.spec.name}`}
                           onClick={() =>
-                            vm.state.setUninstallTarget({
+                            store.getState().setUninstallTarget({
                               kind: "model",
                               id: m.spec.id,
                               name: m.spec.name,
@@ -515,7 +531,7 @@ export const EnginesPage: React.FC = () => {
                           icon={
                             busy ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />
                           }
-                          onClick={() => void vm.installModel(m.spec.id, () => nav.openJobDrawer())}
+                          onClick={() => void store.getState().installModel(m.spec.id, () => nav.openJobDrawer())}
                         >
                           {m.status === "error" ? "重试下载" : "一键下载模型"}
                         </MoteButton>
@@ -538,20 +554,35 @@ export const EnginesPage: React.FC = () => {
         </div>
       )}
 
+      <EnginesDialogsHost />
+    </div>
+  );
+};
+
+const EnginesDialogsHost: React.FC = () => {
+  const store = EnginesStoreContext.useStoreApi();
+  const bindModal = EnginesStoreContext.useSelector((s) => s.bindModal);
+  const bindPathDraft = EnginesStoreContext.useSelector((s) => s.bindPathDraft);
+  const submittingBind = EnginesStoreContext.useSelector((s) => s.submittingBind);
+  const uninstallTarget = EnginesStoreContext.useSelector((s) => s.uninstallTarget);
+  const uninstalling = EnginesStoreContext.useSelector((s) => s.uninstalling);
+
+  return (
+    <>
       <MoteDialogFrame
-        open={state.bindModal !== null}
-        onClose={() => state.closeBindModal()}
-        title={state.bindModal ? `绑定 ${state.bindModal.engineName} 本机路径` : "绑定本机已安装引擎路径"}
+        open={bindModal !== null}
+        onClose={() => store.getState().closeBindModal()}
+        title={bindModal ? `绑定 ${bindModal.engineName} 本机路径` : "绑定本机已安装引擎路径"}
         subtitle="指向本机已部署的可执行文件，零重复下载直接复用。"
         size="sm"
         footer={
           <div className="flex w-full items-center justify-between gap-2">
             <div>
-              {state.bindModal?.source === "custom_path" && (
+              {bindModal?.source === "custom_path" && (
                 <MoteButton
                   variant="ghost"
-                  disabled={state.submittingBind}
-                  onClick={() => void vm.submitCustomPath("")}
+                  disabled={submittingBind}
+                  onClick={() => void store.getState().submitCustomPath("")}
                 >
                   清除绑定
                 </MoteButton>
@@ -560,42 +591,42 @@ export const EnginesPage: React.FC = () => {
             <div className="flex items-center gap-2">
               <MoteButton
                 variant="secondary"
-                disabled={state.submittingBind}
-                onClick={() => state.closeBindModal()}
+                disabled={submittingBind}
+                onClick={() => store.getState().closeBindModal()}
               >
                 取消
               </MoteButton>
               <MoteButton
                 variant="primary"
-                disabled={state.submittingBind}
-                onClick={() => void vm.submitCustomPath()}
+                disabled={submittingBind}
+                onClick={() => void store.getState().submitCustomPath()}
               >
-                {state.submittingBind ? "验证中..." : "保存验证"}
+                {submittingBind ? "验证中..." : "保存验证"}
               </MoteButton>
             </div>
           </div>
         }
       >
         <div className="flex flex-col gap-2.5">
-          {state.bindModal?.currentPath && state.bindModal.source !== "custom_path" && (
+          {bindModal?.currentPath && bindModal.source !== "custom_path" && (
             <div
               className="rounded-[8px] px-2.5 py-1.5 text-[11px]"
               style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
             >
               当前自动探测路径：
               <span className="ml-1 font-mono break-all" style={{ color: "var(--mote-text-primary)" }}>
-                {state.bindModal.currentPath}
+                {bindModal.currentPath}
               </span>
             </div>
           )}
           <div className="flex items-center gap-2">
             <MoteInput
-              value={state.bindPathDraft}
-              onChange={(e) => state.setBindPathDraft(e.target.value)}
+              value={bindPathDraft}
+              onChange={(e) => store.getState().setBindPathDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  void vm.submitCustomPath();
+                  void store.getState().submitCustomPath();
                 }
               }}
               placeholder="例如 C:\Tools\ffmpeg.exe（留空清除绑定）"
@@ -603,8 +634,8 @@ export const EnginesPage: React.FC = () => {
             />
             <MoteButton
               variant="secondary"
-              disabled={state.submittingBind}
-              onClick={() => void vm.pickBinaryAndFill()}
+              disabled={submittingBind}
+              onClick={() => void store.getState().pickBinaryAndFill()}
             >
               浏览
             </MoteButton>
@@ -613,24 +644,24 @@ export const EnginesPage: React.FC = () => {
       </MoteDialogFrame>
 
       <MoteConfirmDialog
-        open={state.uninstallTarget !== null}
+        open={uninstallTarget !== null}
         title={
-          state.uninstallTarget
-            ? state.uninstallTarget.kind === "model"
-              ? `卸载离线模型「${state.uninstallTarget.name}」`
-              : `卸载托管引擎「${state.uninstallTarget.name}」`
+          uninstallTarget
+            ? uninstallTarget.kind === "model"
+              ? `卸载离线模型「${uninstallTarget.name}」`
+              : `卸载托管引擎「${uninstallTarget.name}」`
             : "卸载确认"
         }
         description={
-          state.uninstallTarget?.kind === "model"
+          uninstallTarget?.kind === "model"
             ? "将删除 Mote 受管模型目录中的离线权重文件以释放磁盘空间，后续可随时重新下载。"
             : "仅删除 Mote 受管引擎目录文件，不影响系统 PATH 中的自有程序。"
         }
-        confirmLabel={state.uninstalling ? "卸载中..." : "确认卸载"}
+        confirmLabel={uninstalling ? "卸载中..." : "确认卸载"}
         danger
-        onCancel={() => state.setUninstallTarget(null)}
-        onConfirm={() => void vm.confirmUninstall()}
+        onCancel={() => store.getState().setUninstallTarget(null)}
+        onConfirm={() => void store.getState().confirmUninstall()}
       />
-    </div>
+    </>
   );
 };

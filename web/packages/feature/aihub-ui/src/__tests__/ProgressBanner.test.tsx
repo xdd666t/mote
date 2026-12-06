@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProgressBanner } from "../ProgressBanner";
 import { buildPlatformVisibleKeys } from "../aihubPageHelpers";
-import { createDefaultTabFilterState } from "../AIHubState";
+import { createDefaultTabFilterState } from "../store";
 import type { AIHubProgressEvent, AIHubSnapshot } from "../types";
 
 afterEach(() => {

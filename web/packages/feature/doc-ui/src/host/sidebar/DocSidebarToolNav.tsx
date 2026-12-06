@@ -9,7 +9,8 @@ import {
   Search,
 } from "lucide-react";
 import { getToolById, type ToolId } from "../../office/business";
-import { CategoryIconGlyph, RadixAnchoredSurface } from "../../office/shared/ui";
+import { MoteAnchoredSurface } from "@mote/core-design-system";
+import { CategoryIconGlyph } from "../../office/shared/ui";
 import { cn } from "../../office/shared/utils";
 import {
   DOC_SIDEBAR_SPACES,
@@ -280,7 +281,7 @@ export const DocSidebarNavOverflowMenu: React.FC<DocSidebarNavOverflowMenuProps>
   onOpenCommandPalette,
   onResetNavOrder,
 }) => (
-  <RadixAnchoredSurface
+  <MoteAnchoredSurface
     open={open}
     anchor={triggerRef.current}
     ignoreOutsideRefs={[triggerRef]}
@@ -338,5 +339,5 @@ export const DocSidebarNavOverflowMenu: React.FC<DocSidebarNavOverflowMenuProps>
         </button>
       </>
     )}
-  </RadixAnchoredSurface>
+  </MoteAnchoredSurface>
 );

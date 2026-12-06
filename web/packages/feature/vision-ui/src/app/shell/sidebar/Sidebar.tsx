@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useShallow } from 'zustand/react/shallow';
 import {
   DEFAULT_TOOL_NAV_ORDER,
   normalizeNavItemOrder,
@@ -7,7 +6,7 @@ import {
   TOOL_META_MAP,
   type ToolId,
 } from '../../../business';
-import { usePictureStore } from '../../store/usePictureStore';
+import { usePictureStoreApi, usePictureStoreShallow } from '../../store/usePictureStore';
 import { useBackdropDismiss } from '@mote/core-design-system';
 import { DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from '../../../shared/appearance';
 import { cn } from '../../../shared/utils';
@@ -104,18 +103,18 @@ const SidebarMainPane: React.FC<{
   onImportFiles: () => void;
   onQueueDragStateChange: (id: string | null) => void;
 }> = (p) => {
-  const { activeTool, assets, activeAssetId, selectedAssetIds, queueFilter } = usePictureStore(
-    useShallow((s) => ({
+  const pictureStore = usePictureStoreApi();
+  const { activeTool, assets, activeAssetId, selectedAssetIds, queueFilter } =
+    usePictureStoreShallow((s) => ({
       activeTool: s.activeTool,
       assets: s.assets,
       activeAssetId: s.activeAssetId,
       selectedAssetIds: s.selectedAssetIds,
       queueFilter: s.queueFilter,
-    }))
-  );
+    }));
   const queueActions = useSidebarQueueActions();
   const storeActions = useMemo(() => {
-    const get = usePictureStore.getState;
+    const get = pictureStore.getState;
     return {
       updateNavCollapsed: (collapsed: boolean) => void get().updatePreferences({ navCollapsed: collapsed }),
       setQueueFilter: (f: Parameters<ReturnType<typeof get>['setQueueFilter']>[0]) => get().setQueueFilter(f),
@@ -144,7 +143,7 @@ const SidebarMainPane: React.FC<{
       sortAssets: (by: Parameters<ReturnType<typeof get>['sortAssets']>[0]) => get().sortAssets(by),
       reorderAssets: (...args: Parameters<ReturnType<typeof get>['reorderAssets']>) => get().reorderAssets(...args),
     };
-  }, []);
+  }, [pictureStore]);
 
   return (
     <div
@@ -212,6 +211,7 @@ const SidebarMainPane: React.FC<{
 };
 
 export const Sidebar: React.FC<SidebarProps> = ({ onImportFiles }) => {
+  const pictureStore = usePictureStoreApi();
   const {
     activeView,
     sidebarSubPage,
@@ -223,21 +223,19 @@ export const Sidebar: React.FC<SidebarProps> = ({ onImportFiles }) => {
     history,
     recipes,
     colorPresets,
-  } = usePictureStore(
-    useShallow((s) => ({
-      activeView: s.activeView,
-      sidebarSubPage: s.sidebarSubPage,
-      narrowDrawerOpen: s.narrowDrawerOpen,
-      sidebarCollapsed: s.preferences.sidebarCollapsed,
-      sidebarWidth: s.preferences.sidebarWidth,
-      navCollapsed: s.preferences.navCollapsed,
-      navItemOrder: s.preferences.navItemOrder,
-      history: s.history,
-      recipes: s.recipes,
-      colorPresets: s.colorPresets,
-    }))
-  );
-  const store = usePictureStore.getState();
+  } = usePictureStoreShallow((s) => ({
+    activeView: s.activeView,
+    sidebarSubPage: s.sidebarSubPage,
+    narrowDrawerOpen: s.narrowDrawerOpen,
+    sidebarCollapsed: s.preferences.sidebarCollapsed,
+    sidebarWidth: s.preferences.sidebarWidth,
+    navCollapsed: s.preferences.navCollapsed,
+    navItemOrder: s.preferences.navItemOrder,
+    history: s.history,
+    recipes: s.recipes,
+    colorPresets: s.colorPresets,
+  }));
+  const store = pictureStore.getState();
 
   const navMoreBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevSubPageRef = useRef(sidebarSubPage);

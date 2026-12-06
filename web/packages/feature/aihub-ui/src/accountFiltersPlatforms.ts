@@ -9,7 +9,7 @@ import {
 } from "./types";
 import type { AccountFilterCriteria } from "./accountFilters";
 import { normalizeTier } from "./accountFilters";
-import type { AIHubSortBy } from "./AIHubState";
+import type { AIHubSortBy } from "./store";
 
 export interface ExtraPlatformLists {
   readonly trae?: readonly TraeAccountRecord[];

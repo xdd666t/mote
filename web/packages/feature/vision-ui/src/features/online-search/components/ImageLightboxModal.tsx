@@ -17,8 +17,8 @@ import {
 } from 'lucide-react';
 import { TOOL_IDS, TOOL_META_MAP, type ToolId } from '../../../business';
 import type { OnlineImageBinaryResult, PlatformBridge } from '../../../shared/platform';
-import { MoteLightbox, useRetainedValue } from '@mote/core-design-system';
-import { OVERLAY_Z, RadixAnchoredSurface } from '../../../shared/ui';
+import { MoteAnchoredSurface, MoteLightbox, useRetainedValue } from '@mote/core-design-system';
+import { OVERLAY_Z } from '../../../shared/ui';
 import { cn, formatBytes } from '../../../shared/utils';
 import { inspectImageBytesAlpha } from '../services/alphaInspector';
 import {
@@ -461,7 +461,7 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = (p) => {
         />
       </div>
 
-      <RadixAnchoredSurface
+      <MoteAnchoredSurface
         open={toolMenuOpen}
         anchor={toolBtnRef.current}
         ignoreOutsideRefs={[toolBtnRef]}
@@ -490,7 +490,7 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = (p) => {
             </button>
           )
         )}
-      </RadixAnchoredSurface>
+      </MoteAnchoredSurface>
     </MoteLightbox>
   );
 };

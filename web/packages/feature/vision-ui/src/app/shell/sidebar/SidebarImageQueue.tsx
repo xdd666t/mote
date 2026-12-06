@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type { ImageAsset, QueueFilter } from '../../../business';
 import type { QueueSortBy } from '../../store/usePictureStore';
-import { RadixAnchoredSurface } from '../../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
 import { cn } from '../../../shared/utils';
 import { QueueItemContextMenu, type QueueContextMenuState } from './QueueItemContextMenu';
 import { QueueItemRow } from './QueueItemRow';
@@ -112,7 +112,7 @@ const QueueOverflowMenu: React.FC<{
   };
 
   return (
-    <RadixAnchoredSurface
+    <MoteAnchoredSurface
       open={p.open}
       anchor={p.anchorRef.current}
       ignoreOutsideRefs={[p.anchorRef]}
@@ -204,7 +204,7 @@ const QueueOverflowMenu: React.FC<{
         <Trash2 className="h-3.5 w-3.5 shrink-0" />
         <span>{confirmClear ? '再次点击确认清空' : '清空队列'}</span>
       </button>
-    </RadixAnchoredSurface>
+    </MoteAnchoredSurface>
   );
 };
 

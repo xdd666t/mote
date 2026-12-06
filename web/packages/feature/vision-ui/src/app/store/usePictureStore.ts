@@ -1,14 +1,27 @@
-import { create } from 'zustand';
+import { createScopedStoreContext, createStore, type StoreApi } from '@mote/core-foundation';
 import { createPreferencesSlice } from './preferences-slice';
 import { createQueueSlice } from './queue-slice';
 import type { PictureStoreState } from './store-types';
 import { createWorkspaceSlice } from './workspace-slice';
 
-export const usePictureStore = create<PictureStoreState>()((...args) => ({
-  ...createQueueSlice(...args),
-  ...createWorkspaceSlice(...args),
-  ...createPreferencesSlice(...args),
-}));
+export type PictureStore = StoreApi<PictureStoreState>;
+
+export function createPictureStore(): PictureStore {
+  return createStore<PictureStoreState>()((...args) => ({
+    ...createQueueSlice(...args),
+    ...createWorkspaceSlice(...args),
+    ...createPreferencesSlice(...args),
+  }));
+}
+
+export const PictureStoreContext = createScopedStoreContext<PictureStoreState, PictureStore>(
+  'PictureStore',
+);
+
+export const PictureStoreProvider = PictureStoreContext.Provider;
+export const usePictureStoreApi = PictureStoreContext.useStoreApi;
+export const usePictureStore = PictureStoreContext.useSelector;
+export const usePictureStoreShallow = PictureStoreContext.useShallowSelector;
 
 export {
   flushPendingRemovedAsset,

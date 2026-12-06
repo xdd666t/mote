@@ -11,8 +11,7 @@ import {
 } from "lucide-react";
 import type { AIHubSettings, AIPlatformId, PlatformClientStatus } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput } from "@mote/core-design-system";
-import type { LaunchDialogTarget } from "../AIHubState";
-import type { SwitchAccountCallOptions } from "../AIHubViewModel";
+import type { LaunchDialogTarget, SwitchAccountCallOptions } from "../store";
 import { PlatformLogoIcon, PlatformMetaMap } from "../platformMeta";
 
 export interface AccountLaunchDialogProps {

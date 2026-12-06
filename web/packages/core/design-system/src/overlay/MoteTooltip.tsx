@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { MOTE_OVERLAY_RANK } from "./overlayStack";
 
 export type MoteTooltipVariant = "pill" | "card";
-export type MoteTooltipSide = "top" | "bottom";
+export type MoteTooltipSide = "top" | "bottom" | "left" | "right";
 
 interface TooltipPosition {
   readonly left: number;
@@ -41,6 +41,32 @@ function computeTooltipPosition(
 ): TooltipPosition {
   const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
   const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+
+  if (preferredSide === "left" || preferredSide === "right") {
+    const leftX = anchorRect.left - tipRect.width - ANCHOR_GAP;
+    const rightX = anchorRect.right + ANCHOR_GAP;
+    const fitsLeft = leftX >= VIEWPORT_MARGIN;
+    const fitsRight = rightX + tipRect.width <= vw - VIEWPORT_MARGIN;
+
+    let placement: MoteTooltipSide = preferredSide;
+    if (preferredSide === "right") {
+      if (!fitsRight && (fitsLeft || anchorRect.left > vw - anchorRect.right)) {
+        placement = "left";
+      }
+    } else if (!fitsLeft && (fitsRight || vw - anchorRect.right > anchorRect.left)) {
+      placement = "right";
+    }
+
+    const rawLeft = placement === "left" ? leftX : rightX;
+    const maxLeft = Math.max(VIEWPORT_MARGIN, vw - tipRect.width - VIEWPORT_MARGIN);
+    const left = Math.round(Math.max(VIEWPORT_MARGIN, Math.min(rawLeft, maxLeft)));
+
+    const rawTop = anchorRect.top + anchorRect.height / 2 - tipRect.height / 2;
+    const maxTop = Math.max(VIEWPORT_MARGIN, vh - tipRect.height - VIEWPORT_MARGIN);
+    const top = Math.round(Math.max(VIEWPORT_MARGIN, Math.min(rawTop, maxTop)));
+
+    return { left, top, placement };
+  }
 
   const aboveTop = anchorRect.top - tipRect.height - ANCHOR_GAP;
   const belowTop = anchorRect.bottom + ANCHOR_GAP;

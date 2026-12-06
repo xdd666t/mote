@@ -25,7 +25,6 @@
     "@mote/core-design-system": "workspace:*",
     "@mote/core-foundation": "workspace:*",
     "@mote/core-navigation": "workspace:*",
-    "@radix-ui/react-popover": "^1.1.14",
     "@zxing/browser": "^0.2.1",
     "clsx": "^2.1.1",
     "exifr": "^7.1.3",
@@ -42,9 +41,7 @@
     "react-konva": "^19.3.2",
     "ssim.js": "^3.5.0",
     "svgo": "^4.1.0",
-    "tailwind-merge": "^3.3.0",
-    "utif2": "^4.1.0",
-    "zustand": "^5.1.0"
+    "utif2": "^4.1.0"
   },
   "peerDependencies": {
     "react": "^19.1.0",

@@ -13,6 +13,7 @@ describe("AIHubToolbar", () => {
     const onRefreshAll = vi.fn();
     const onOpenImport = vi.fn();
     const onSearchChange = vi.fn();
+    const onOpenPlatformUsage = vi.fn();
 
     render(
       <AIHubToolbar
@@ -74,6 +75,7 @@ describe("AIHubToolbar", () => {
         onOpenRecycleBin={vi.fn()}
         onOpenSwitchHistory={vi.fn()}
         onReconcileLocal={vi.fn()}
+        onOpenPlatformUsage={onOpenPlatformUsage}
         onOpenSettings={vi.fn()}
       />,
     );
@@ -106,7 +108,8 @@ describe("AIHubToolbar", () => {
     const addBtn = within(actionsGroup).getByTestId("ai-add-account");
     const moreBtn = within(actionsGroup).getByTestId("ai-more-menu");
 
-    // 顶栏工具区仅保留隐私脱敏与刷新，视图切换收入更多菜单
+    // 顶栏工具区仅保留隐私脱敏与刷新，视图切换与用量统计收入更多菜单
+    expect(within(toolbar).queryByTestId("ai-open-ag-usage")).toBeNull();
     expect(within(utilityGroup).queryByTestId("ai-toggle-view")).toBeNull();
     expect(within(utilityGroup).getByTestId("ai-toggle-privacy")).toBeTruthy();
     expect(within(utilityGroup).getByTestId("ai-refresh-all")).toBeTruthy();
@@ -121,10 +124,14 @@ describe("AIHubToolbar", () => {
     expect(onRefreshAll).toHaveBeenCalledTimes(1);
     expect(onOpenImport).toHaveBeenCalledTimes(1);
 
-    // 展开更多菜单可操作视图切换
+    // 展开更多菜单可操作视图切换与用量统计
     fireEvent.click(moreBtn);
     const dropdown = screen.getByTestId("ai-more-dropdown");
-    fireEvent.click(within(dropdown).getByTestId("ai-toggle-view"));
+    fireEvent.click(within(dropdown).getByTestId("ai-open-ag-usage"));
+    expect(onOpenPlatformUsage).toHaveBeenCalledWith("antigravity");
+
+    fireEvent.click(moreBtn);
+    fireEvent.click(within(screen.getByTestId("ai-more-dropdown")).getByTestId("ai-toggle-view"));
     expect(onToggleViewMode).toHaveBeenCalledTimes(1);
   });
 

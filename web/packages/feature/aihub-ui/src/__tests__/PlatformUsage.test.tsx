@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
 import { OperationTraceManager } from "@mote/core-persistence";
 import {
@@ -510,7 +510,9 @@ describe("PlatformUsageView capability adaptation, standalone window, and toolba
       />,
     );
 
-    const btn = screen.getByTestId("ai-open-usage-codex");
+    expect(screen.queryByTestId("ai-open-usage-codex")).toBeNull();
+    fireEvent.click(screen.getByTestId("ai-more-menu"));
+    const btn = within(screen.getByTestId("ai-more-dropdown")).getByTestId("ai-open-usage-codex");
     fireEvent.click(btn);
     expect(onOpenPlatformUsage).toHaveBeenCalledWith("codex");
   });

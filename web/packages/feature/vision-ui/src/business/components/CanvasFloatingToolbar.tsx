@@ -10,7 +10,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { RadixAnchoredSurface } from '../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
 import { cn } from '../../shared/utils';
 import type { LoupeMode } from './useCanvasStageControls';
 
@@ -46,7 +46,7 @@ const OverflowToolsMenu: React.FC<{
   p: CanvasFloatingToolbarProps;
   onClose: () => void;
 }> = ({ open, anchor, anchorRef, p, onClose }) => (
-  <RadixAnchoredSurface
+  <MoteAnchoredSurface
     open={open}
     anchor={anchor}
     ignoreOutsideRefs={[anchorRef]}
@@ -96,7 +96,7 @@ const OverflowToolsMenu: React.FC<{
         <span className="font-mono text-3xs">{p.heatmapEnabled ? '开' : '关'}</span>
       </button>
     )}
-  </RadixAnchoredSurface>
+  </MoteAnchoredSurface>
 );
 
 export const CanvasFloatingToolbar: React.FC<CanvasFloatingToolbarProps> = React.memo((p) => {

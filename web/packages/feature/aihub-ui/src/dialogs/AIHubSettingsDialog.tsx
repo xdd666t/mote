@@ -2,8 +2,7 @@ import React, { useEffect, useState } from "react";
 import { CalendarCheck2, FolderOpen, Link2, RotateCcw, Settings2, Trash2 } from "lucide-react";
 import { DefaultAntigravitySmartRefreshSettings, type AIHubSettings, type AntigravitySmartRefreshSettings, type PlatformClientStatus, type WorkBuddyCheckinLogRecord } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput, MoteSegmentedTabs, MoteSwitch } from "@mote/core-design-system";
-import type { CheckinPlatformId } from "../AIHubCheckinActions";
-import type { SettingsUpdatePatch } from "../AIHubViewModel";
+import type { CheckinPlatformId, SettingsUpdatePatch } from "../store";
 import { PlatformMetaMap, formatShortDateTime } from "../platformMeta";
 import { SmartRefreshSettingsCard } from "./SmartRefreshSettingsCard";
 
@@ -66,9 +65,9 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   const [codexRestartApp, setCodexRestartApp] = useState(settings.codexRestartAppOnSwitch);
   const [codexAppPath, setCodexAppPath] = useState(settings.codexSpecifiedAppPath ?? "");
 
-  const [wbAutoEnabled, setWbAutoEnabled] = useState(settings.workbuddyAutoCheckin.enabled);
-  const [wbStart, setWbStart] = useState(settings.workbuddyAutoCheckin.startTime || "08:30");
-  const [wbEnd, setWbEnd] = useState(settings.workbuddyAutoCheckin.endTime || "10:30");
+  const [wbAutoEnabled, setWbAutoEnabled] = useState(settings.workbuddyAutoCheckin?.enabled ?? false);
+  const [wbStart, setWbStart] = useState(settings.workbuddyAutoCheckin?.startTime || "08:30");
+  const [wbEnd, setWbEnd] = useState(settings.workbuddyAutoCheckin?.endTime || "10:30");
   const [traeAutoEnabled, setTraeAutoEnabled] = useState(settings.traeAutoCheckin?.enabled ?? false);
   const [traeStart, setTraeStart] = useState(settings.traeAutoCheckin?.startTime || "08:30");
   const [traeEnd, setTraeEnd] = useState(settings.traeAutoCheckin?.endTime || "10:30");

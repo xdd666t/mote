@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { getDropIndicatorClass, useListDragReorder } from '../../../shared/hooks';
-import { RadixAnchoredSurface } from '../../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
 import { cn } from '../../../shared/utils';
 import {
   SOURCE_BADGE_STYLES,
@@ -85,7 +85,7 @@ const PageCardMoreMenu: React.FC<{
       >
         <MoreHorizontal className="h-3.5 w-3.5" />
       </button>
-      <RadixAnchoredSurface
+      <MoteAnchoredSurface
         open={open}
         anchor={triggerRef.current}
         ignoreOutsideRefs={[triggerRef]}
@@ -124,7 +124,7 @@ const PageCardMoreMenu: React.FC<{
           <FilePlus className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
           <span>后方插空白页</span>
         </button>
-      </RadixAnchoredSurface>
+      </MoteAnchoredSurface>
     </>
   );
 };

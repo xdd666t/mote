@@ -25,9 +25,12 @@ import type {
   TraeVariant,
 } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput, MoteSegmentedTabs } from "@mote/core-design-system";
-import type { ImportWizardTab } from "../AIHubState";
-import type { CommitImportParams, PreviewImportParams } from "../AIHubTransferActions";
-import type { CodexAPIKeyForm } from "../AIHubViewModel";
+import type {
+  CodexAPIKeyForm,
+  CommitImportParams,
+  ImportWizardTab,
+  PreviewImportParams,
+} from "../store";
 import { PlatformList, PlatformLogoIcon, PlatformMetaMap } from "../platformMeta";
 import {
   KiroOAuthConfig,

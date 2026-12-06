@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import type { AIPlatformId } from "../types";
-import { AIHubPlatformIds } from "../AIHubState";
+import { AIHubPlatformIds } from "../store";
 import { PlatformLogoIcon, PlatformMetaMap } from "../platformMeta";
 
 export const POPOVER_PLATFORM_SHORT: Readonly<Record<AIPlatformId, string>> = {

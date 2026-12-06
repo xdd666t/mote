@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, MoreHorizontal, Table2 } from 'lucide-react';
-import { RadixAnchoredSurface } from '../../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
 import { cn } from '../../../shared/utils';
 import type { ParsedTableSheet } from '../types';
 
@@ -154,7 +154,7 @@ export const ExcelSheetTabsBar: React.FC<ExcelSheetTabsBarProps> = ({
               )}
             </button>
 
-            <RadixAnchoredSurface
+            <MoteAnchoredSurface
               open={overflowOpen}
               anchor={overflowBtnRef.current}
               ignoreOutsideRefs={[overflowBtnRef]}
@@ -193,7 +193,7 @@ export const ExcelSheetTabsBar: React.FC<ExcelSheetTabsBarProps> = ({
                   );
                 })}
               </div>
-            </RadixAnchoredSurface>
+            </MoteAnchoredSurface>
           </>
         )}
       </div>

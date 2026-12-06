@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
 import type { AIPlatformScope, SwitchHistoryEntry } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame } from "@mote/core-design-system";
-import { AIHubTabScopes } from "../AIHubState";
+import { AIHubTabScopes } from "../store";
 import { PlatformLogoIcon, PlatformMetaMap, formatShortDateTime, maskIdentity } from "../platformMeta";
 
 export interface SwitchHistoryDialogProps {

@@ -9,8 +9,7 @@ import type {
   ProxyProfileView,
 } from "../types";
 import { MoteButton, MoteDialogFrame, MoteInput } from "@mote/core-design-system";
-import type { MetaEditTarget } from "../AIHubState";
-import type { CodexAPIKeyForm } from "../AIHubViewModel";
+import type { CodexAPIKeyForm, MetaEditTarget } from "../store";
 import { TagSelector } from "../TagSelector";
 
 export const AccountMetaDialog: React.FC<{

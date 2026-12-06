@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import {
+  MoteQueryKeys,
+  useAppEnvironment,
+  useQueryClient,
+  useRpcQuery,
+} from "@mote/app-desktop-ipc";
 import {
   DefaultWebdavStatusSnapshot,
   normalizeWebdavSnapshot,
@@ -16,8 +21,12 @@ export interface UseWebdavControllerOptions {
   readonly onRestored?: () => Promise<void> | void;
 }
 
+const EMPTY_WEBDAV_BACKUPS: readonly WebdavBackupItem[] = [];
+const WEBDAV_LIST_BACKUPS_KEY = MoteQueryKeys.rpc("webdav.listBackups", {});
+
 export function useWebdavController(options: UseWebdavControllerOptions = {}) {
   const env = useAppEnvironment();
+  const queryClient = useQueryClient();
   const [snapshot, setSnapshot] = useState<WebdavStatusSnapshot>(DefaultWebdavStatusSnapshot);
 
   // 本地输入草稿态（防 SSE 广播覆盖用户正在输入的文本）
@@ -31,9 +40,17 @@ export function useWebdavController(options: UseWebdavControllerOptions = {}) {
   const [retentionDays, setRetentionDays] = useState(30);
 
   const [showBackups, setShowBackups] = useState(false);
-  const [backups, setBackups] = useState<readonly WebdavBackupItem[]>([]);
-  const [listLoading, setListLoading] = useState(false);
+  const [previewLatestLoading, setPreviewLatestLoading] = useState(false);
   const [confirmDeleteFile, setConfirmDeleteFile] = useState<string | null>(null);
+
+  const backupsQuery = useRpcQuery("webdav.listBackups", {}, {
+    queryKey: WEBDAV_LIST_BACKUPS_KEY,
+    enabled: showBackups && Boolean(url.trim()),
+    staleTime: 5_000,
+    select: (res) => (res.items as WebdavBackupItem[]) ?? [],
+  });
+  const backups = backupsQuery.data ?? EMPTY_WEBDAV_BACKUPS;
+  const listLoading = backupsQuery.isFetching || previewLatestLoading;
 
   const [restorePreview, setRestorePreview] = useState<WebdavRestorePreviewResult | null>(null);
   const [restoreMode, setRestoreMode] = useState<"merge" | "replace">("merge");
@@ -140,22 +157,17 @@ export function useWebdavController(options: UseWebdavControllerOptions = {}) {
   };
 
   const handleRefreshList = useCallback(async () => {
-    setListLoading(true);
-    try {
-      const res = await env.backend.call("webdav.listBackups", {});
-      setBackups((res.items as WebdavBackupItem[]) ?? []);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "拉取远端快照列表失败");
-    } finally {
-      setListLoading(false);
+    const res = await backupsQuery.refetch();
+    if (res.error) {
+      showMoteToast(res.error instanceof Error ? res.error.message : "拉取远端快照列表失败");
     }
-  }, [env]);
+  }, [backupsQuery]);
 
   const handleToggleBackups = () => {
     const next = !showBackups;
     setShowBackups(next);
     if (next && url.trim() && !busy) {
-      void handleRefreshList();
+      void queryClient.invalidateQueries({ queryKey: WEBDAV_LIST_BACKUPS_KEY });
     }
   };
 
@@ -191,7 +203,7 @@ export function useWebdavController(options: UseWebdavControllerOptions = {}) {
       showMoteToast(res.message);
       if (!res.skipped) {
         setShowBackups(true);
-        void handleRefreshList();
+        void queryClient.invalidateQueries({ queryKey: WEBDAV_LIST_BACKUPS_KEY });
       }
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "云端加密上传失败");
@@ -223,12 +235,15 @@ export function useWebdavController(options: UseWebdavControllerOptions = {}) {
 
   const handlePreviewLatest = async () => {
     if (busy) return;
-    setListLoading(true);
+    setPreviewLatestLoading(true);
     try {
       await persistConfig({ enabled: true });
-      const res = await env.backend.call("webdav.listBackups", {});
+      const res = await queryClient.fetchQuery({
+        queryKey: WEBDAV_LIST_BACKUPS_KEY,
+        queryFn: () => env.backend.call("webdav.listBackups", {}),
+        staleTime: 0,
+      });
       const items = (res.items as WebdavBackupItem[]) ?? [];
-      setBackups(items);
       if (items.length === 0) {
         showMoteToast("远端目录中暂无可恢复的加密快照");
         return;
@@ -237,7 +252,7 @@ export function useWebdavController(options: UseWebdavControllerOptions = {}) {
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "获取最新快照失败");
     } finally {
-      setListLoading(false);
+      setPreviewLatestLoading(false);
     }
   };
 
@@ -280,7 +295,11 @@ export function useWebdavController(options: UseWebdavControllerOptions = {}) {
     setConfirmDeleteFile(null);
     try {
       await env.backend.call("webdav.deleteBackup", { fileName: item.fileName });
-      setBackups((prev) => prev.filter((x) => x.fileName !== item.fileName));
+      queryClient.setQueryData<{ items: unknown[] }>(WEBDAV_LIST_BACKUPS_KEY, (prev) => ({
+        items: ((prev?.items as WebdavBackupItem[]) ?? []).filter(
+          (x) => x.fileName !== item.fileName,
+        ),
+      }));
       showMoteToast(`已删除云端快照：${item.fileName}`);
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "删除远端快照失败");

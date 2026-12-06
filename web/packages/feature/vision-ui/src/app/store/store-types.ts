@@ -11,12 +11,12 @@ import type {
   ToolId,
   UsageStats,
 } from '../../business';
+import type { MoteToastAction, MoteToastTone } from '@mote/core-design-system';
 import type { ImportedImageFile } from '../../shared/platform';
-import type { ToastAction, ToastItem } from '../../shared/ui';
 
 export interface PushToastOptions {
   durationMs?: number;
-  action?: ToastAction;
+  action?: MoteToastAction;
 }
 
 export type SidebarSubPage = 'main' | 'history' | 'presets';
@@ -106,7 +106,6 @@ export interface WorkspaceSlice {
   exportModalOpen: boolean;
   statsModalOpen: boolean;
   commandModalOpen: boolean;
-  toasts: ToastItem[];
   setActiveTool: (tool: ToolId) => void;
   openOnlineSearch: (query?: string) => void;
   openReverseImageSearch: (seed: Omit<ReverseImageSeedPayload, 'timestamp'>) => void;
@@ -124,7 +123,7 @@ export interface WorkspaceSlice {
   setExportModalOpen: (open: boolean) => void;
   setStatsModalOpen: (open: boolean) => void;
   setCommandModalOpen: (open: boolean) => void;
-  pushToast: (text: string, type?: ToastItem['type'], options?: PushToastOptions) => string;
+  pushToast: (text: string, type?: MoteToastTone, options?: PushToastOptions) => string;
   dismissToast: (id: string) => void;
 }
 

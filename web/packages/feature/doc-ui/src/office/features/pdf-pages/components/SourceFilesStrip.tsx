@@ -15,7 +15,7 @@ import {
   useListDragReorder,
   useTwoStepConfirm,
 } from '../../../shared/hooks';
-import { RadixAnchoredSurface } from '../../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
 import { cn } from '../../../shared/utils';
 import { SOURCE_BADGE_STYLES, type LoadedPdfSource } from '../types';
 
@@ -66,7 +66,7 @@ const InterleaveDropdown: React.FC<{
         <ChevronDown className="h-3 w-3 opacity-70" />
       </button>
 
-      <RadixAnchoredSurface
+      <MoteAnchoredSurface
         open={open}
         anchor={triggerRef.current}
         ignoreOutsideRefs={[triggerRef]}
@@ -103,7 +103,7 @@ const InterleaveDropdown: React.FC<{
           <span className="text-xs font-semibold text-ink">F2 倒序穿插（翻面扫描）</span>
           <span className="text-3xs text-ink-muted">正1 - 反末 - 正2 - 反倒2 适配翻面进纸</span>
         </button>
-      </RadixAnchoredSurface>
+      </MoteAnchoredSurface>
     </>
   );
 };

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { usePictureStore } from '../app/store/usePictureStore';
+import { createPictureStore } from '../app/store/usePictureStore';
 import {
   buildOutputFileName,
   dedupeExportFileNames,
@@ -210,12 +210,19 @@ describe('createMotePlatformBridge', () => {
         subTab: 'doc-ocr',
       })
     );
+
+    (env.backend.fetchBinaryResponse as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new TypeError('Failed to fetch')
+    );
+    await expect(
+      bridge.fetchOnlineImageBinary({ assetToken: 'tok_demo' })
+    ).rejects.toThrow('本地后端连接异常');
   });
 
   it('preserves browser-renderable compatibility preview blobUrl when replacing source with non-native output (QOI)', () => {
     const qoiBytes = new Uint8Array([0x71, 0x6f, 0x69, 0x66, 0, 0, 0, 4, 0, 0, 0, 4, 4, 0]);
-    const store = usePictureStore.getState();
-    usePictureStore.setState({
+    const pictureStore = createPictureStore();
+    pictureStore.setState({
       assets: [
         {
           id: 'asset-qoi-1',
@@ -250,7 +257,7 @@ describe('createMotePlatformBridge', () => {
       activeAssetId: 'asset-qoi-1',
     });
 
-    store.replaceAssetSource('asset-qoi-1', {
+    pictureStore.getState().replaceAssetSource('asset-qoi-1', {
       bytes: qoiBytes,
       format: 'qoi',
       mimeType: 'image/qoi',
@@ -258,10 +265,9 @@ describe('createMotePlatformBridge', () => {
       height: 4,
     });
 
-    const updated = usePictureStore.getState().assets[0];
+    const updated = pictureStore.getState().assets[0];
     expect(updated?.format).toBe('qoi');
     expect(updated?.originalUrl).toBe('blob:compat-png-preview-for-qoi');
     expect(updated?.thumbUrl).toBe('blob:qoi-compat-thumb');
-    usePictureStore.setState({ assets: [], activeAssetId: null });
   });
 });

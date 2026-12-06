@@ -1,0 +1,107 @@
+import React, { useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cn } from "../cn";
+import { MoteSwitch } from "../controls";
+import { MoteSelect } from "../MoteSelect";
+import { MotePopover, MoteTooltip } from "../overlay";
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("Unified Radix/shadcn design-system primitives", () => {
+  it("merges conflicting Tailwind utility classes cleanly via cn()", () => {
+    expect(cn("px-2 py-1 text-xs", "px-4")).toBe("py-1 text-xs px-4");
+  });
+
+  it("toggles MoteSwitch built on @radix-ui/react-switch", () => {
+    const onChange = vi.fn();
+    render(<MoteSwitch checked={false} onChange={onChange} ariaLabel="自动同步" />);
+    const sw = screen.getByRole("switch", { name: "自动同步" });
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(sw);
+    expect(onChange).toHaveBeenCalledWith(true);
+  });
+
+  it("renders MoteSelect built on @radix-ui/react-select and supports empty string options", () => {
+    const onValueChange = vi.fn();
+    const onChange = vi.fn();
+    render(
+      <label>
+        <span>浏览器 Cookie</span>
+        <MoteSelect value="" onValueChange={onValueChange} onChange={onChange}>
+          <option value="">不使用 Cookie</option>
+          <option value="edge">Microsoft Edge</option>
+          <option value="chrome">Google Chrome</option>
+        </MoteSelect>
+      </label>,
+    );
+
+    const trigger = screen.getByLabelText("浏览器 Cookie");
+    expect(trigger.textContent).toContain("不使用 Cookie");
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByText("Microsoft Edge"));
+
+    expect(onValueChange).toHaveBeenCalledWith("edge");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0]?.[0]?.target?.value).toBe("edge");
+  });
+
+  it("opens MotePopover, closes on Escape and outside mousedown", () => {
+    const Harness: React.FC = () => {
+      const [open, setOpen] = useState(false);
+      return (
+        <div>
+          <button type="button" data-testid="outside-btn">
+            outside
+          </button>
+          <MotePopover
+            open={open}
+            onOpenChange={setOpen}
+            testId="demo-popover"
+            trigger={
+              <button type="button" data-testid="pop-trigger">
+                open
+              </button>
+            }
+          >
+            <div>popover body</div>
+          </MotePopover>
+        </div>
+      );
+    };
+
+    render(<Harness />);
+    fireEvent.click(screen.getByTestId("pop-trigger"));
+    expect(screen.getByTestId("demo-popover")).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("demo-popover")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("pop-trigger"));
+    expect(screen.getByTestId("demo-popover")).toBeTruthy();
+    fireEvent.mouseDown(screen.getByTestId("outside-btn"));
+    expect(screen.queryByTestId("demo-popover")).toBeNull();
+  });
+
+  it("supports side='right' placement on MoteTooltip for icon-only sidebar rail", () => {
+    vi.useFakeTimers();
+    render(
+      <MoteTooltip content="设置" side="right" delayMs={100} testId="rail-tip">
+        <button type="button" data-testid="rail-btn">
+          S
+        </button>
+      </MoteTooltip>,
+    );
+    fireEvent.mouseEnter(screen.getByTestId("rail-btn"));
+    act(() => {
+      vi.advanceTimersByTime(120);
+    });
+    const tip = screen.getByTestId("rail-tip");
+    expect(tip.getAttribute("data-placement")).toBe("right");
+    expect(tip.textContent).toBe("设置");
+  });
+});

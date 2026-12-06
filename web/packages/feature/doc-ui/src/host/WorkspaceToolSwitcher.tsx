@@ -10,7 +10,8 @@ import {
   type ToolId,
   type ToolSpace,
 } from "../office/business";
-import { CategoryIconGlyph, RadixAnchoredSurface } from "../office/shared/ui";
+import { MoteAnchoredSurface } from "@mote/core-design-system";
+import { CategoryIconGlyph } from "../office/shared/ui";
 import { cn } from "../office/shared/utils";
 
 const SPACE_PILL_LABELS: Record<string, string> = {
@@ -135,7 +136,7 @@ export const WorkspaceToolSwitcher: React.FC<WorkspaceToolSwitcherProps> = ({
         />
       </button>
 
-      <RadixAnchoredSurface
+      <MoteAnchoredSurface
         open={open}
         anchor={triggerRef.current}
         ignoreOutsideRefs={[triggerRef]}
@@ -225,7 +226,7 @@ export const WorkspaceToolSwitcher: React.FC<WorkspaceToolSwitcherProps> = ({
             </kbd>
           </button>
         </div>
-      </RadixAnchoredSurface>
+      </MoteAnchoredSurface>
     </div>
   );
 };

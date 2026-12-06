@@ -1,5 +1,10 @@
 import React, { useEffect, useMemo } from "react";
-import { AppEnvironmentProvider, BackendClient, useAppEnvironment } from "@mote/app-desktop-ipc";
+import {
+  AppEnvironmentProvider,
+  BackendClient,
+  createMoteQueryClient,
+  useAppEnvironment,
+} from "@mote/app-desktop-ipc";
 import { ShellPage } from "@mote/app-shell";
 import { MoteOverlayProvider, MoteThemeProvider, useMoteTheme } from "@mote/core-design-system";
 import { getRegisteredExtraView, getRegisteredRouteRenderers } from "@mote/core-navigation";
@@ -56,13 +61,15 @@ export const App: React.FC = () => {
   const env = useMemo(() => {
     const backend = new BackendClient();
     const traceManager = new OperationTraceManager({ backend });
-    return { backend, traceManager };
+    const queryClient = createMoteQueryClient();
+    return { backend, traceManager, queryClient };
   }, []);
 
   useEffect(() => {
     if (extraViewRenderer) {
       void env.traceManager.hydrateFromBackend().catch(() => {});
       return () => {
+        env.queryClient.clear();
         env.traceManager.dispose?.();
         env.backend.close();
       };
@@ -94,6 +101,7 @@ export const App: React.FC = () => {
       detachForeground();
       promptSession.dispose();
       registerUpdaterPromptPresenter(null);
+      env.queryClient.clear();
       env.traceManager.dispose?.();
       env.backend.close();
     };

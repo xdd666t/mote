@@ -10,7 +10,8 @@ import {
   filterAndSortWorkBuddy,
   mergeVisibleReorder,
 } from "../accountFilters";
-import { AIHubState } from "../AIHubState";
+import type { AppEnvironment } from "@mote/app-desktop-ipc";
+import { createAIHubStore, selectActiveTabFilter } from "../store";
 import { buildUnifiedTableRows } from "../CompactAccountTable";
 import { formatCredits, formatRemainingDuration, maskIdentity, planBadgeTone, quotaTone } from "../platformMeta";
 
@@ -282,38 +283,51 @@ describe("aihub-ui formatting & privacy helpers", () => {
     ).toEqual(["a_err"]);
   });
 
-  it("manages AIHubState modal, independent per-tab filters, and multi-select transitions cleanly", () => {
-    const st = new AIHubState();
-    st.setActivePlatform("workbuddy");
-    st.toggleSelect("workbuddy", "w1");
-    expect(st.selectedKeys.has("workbuddy:w1")).toBe(true);
+  it("manages AIHubStore modal, independent per-tab filters, and multi-select transitions cleanly", () => {
+    const mockEnv = {
+      backend: {
+        call: () => new Promise(() => {}),
+        subscribe: () => () => {},
+      },
+      traceManager: {
+        get: () => "",
+        set: () => {},
+        setBatch: () => {},
+      },
+    } as unknown as AppEnvironment;
+    const store = createAIHubStore(mockEnv);
+    store.getState().setActivePlatform("workbuddy");
+    store.getState().toggleSelect("workbuddy", "w1");
+    expect(store.getState().selectedKeys.has("workbuddy:w1")).toBe(true);
 
     // Switching platform clears selection, keeps each tab's filter/sort independent
-    st.setGroupFilters(["g1"]);
-    st.setHealthFilters(["expiring"]);
-    st.setSortBy("quota_desc");
-    st.setSearchQuery("wb-query");
+    store.getState().setGroupFilters(["g1"]);
+    store.getState().setHealthFilters(["expiring"]);
+    store.getState().setSortBy("quota_desc");
+    store.getState().setSearchQuery("wb-query");
 
-    st.setActivePlatform("codex");
-    expect(st.selectedKeys.size).toBe(0);
-    expect(st.groupFilters).toEqual([]);
-    expect(st.healthFilters).toEqual([]);
-    expect(st.sortBy).toBe("manual");
-    expect(st.searchQuery).toBe("");
+    store.getState().setActivePlatform("codex");
+    expect(store.getState().selectedKeys.size).toBe(0);
+    expect(selectActiveTabFilter(store.getState()).groupFilters).toEqual([]);
+    expect(selectActiveTabFilter(store.getState()).healthFilters).toEqual([]);
+    expect(selectActiveTabFilter(store.getState()).sortBy).toBe("manual");
+    expect(selectActiveTabFilter(store.getState()).searchQuery).toBe("");
 
-    st.setHealthFilters(["healthy", "low"]);
-    st.setSortBy("reset_asc");
-    st.setActivePlatform("workbuddy");
-    expect(st.groupFilters).toEqual(["g1"]);
-    expect(st.healthFilters).toEqual(["expiring"]);
-    expect(st.sortBy).toBe("quota_desc");
-    expect(st.searchQuery).toBe("wb-query");
+    store.getState().setHealthFilters(["healthy", "low"]);
+    store.getState().setSortBy("reset_asc");
+    store.getState().setActivePlatform("workbuddy");
+    expect(selectActiveTabFilter(store.getState()).groupFilters).toEqual(["g1"]);
+    expect(selectActiveTabFilter(store.getState()).healthFilters).toEqual(["expiring"]);
+    expect(selectActiveTabFilter(store.getState()).sortBy).toBe("quota_desc");
+    expect(selectActiveTabFilter(store.getState()).searchQuery).toBe("wb-query");
 
-    st.openImportDialog("workbuddy", "file");
-    expect(st.importDialogOpen).toBe(true);
-    expect(st.importDialogPlatform).toBe("workbuddy");
-    expect(st.importDialogTab).toBe("file");
-    st.closeImportDialog();
-    expect(st.importDialogOpen).toBe(false);
+    store.getState().openImportDialog("workbuddy", "file");
+    expect(store.getState().importDialogOpen).toBe(true);
+    expect(store.getState().importDialogPlatform).toBe("workbuddy");
+    expect(store.getState().importDialogTab).toBe("file");
+    store.getState().closeImportDialog();
+    expect(store.getState().importDialogOpen).toBe(false);
+
+    store.dispose?.();
   });
 });

@@ -30,7 +30,7 @@ import {
   MoteInput,
   MoteSwitch,
 } from "@mote/core-design-system";
-import type { SettingsUpdatePatch, WakeupTaskForm } from "../AIHubViewModel";
+import type { SettingsUpdatePatch, WakeupTaskForm } from "../store";
 import { PlatformMetaMap, formatShortDateTime, maskIdentity } from "../platformMeta";
 import { PlatformAutoGuardSection } from "./PlatformAutoGuardSection";
 

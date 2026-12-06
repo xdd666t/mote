@@ -104,7 +104,8 @@ describe("TaskbarQuickSwitcherPopover", () => {
     await waitFor(() => {
       expect(screen.getByTestId("taskbar-quick-switcher-popover")).toBeTruthy();
       expect(screen.getByTestId("popover-account-c2")).toBeTruthy();
-      expect(screen.getByTestId("popover-usage-strip-codex-c1")).toBeTruthy();
+      const strip = screen.getByTestId("popover-usage-strip-codex-c1");
+      expect(strip.textContent).toContain("$24.84");
     });
 
     const usageStrip = screen.getByTestId("popover-usage-strip-codex-c1");

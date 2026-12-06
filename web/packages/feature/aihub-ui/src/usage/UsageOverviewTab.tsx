@@ -76,7 +76,7 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
     );
   }
 
-  if (!dashboard) {
+  if (!dashboard || !Array.isArray(dashboard.models)) {
     return (
       <div className="py-12 text-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
         尚未加载到 {platformLabel} 用量记录

@@ -27,7 +27,7 @@ import {
   type TraeAccountRecord,
   type WorkBuddyAccountRecord,
 } from "./types";
-import type { CheckinPlatformId } from "./AIHubCheckinActions";
+import type { CheckinPlatformId } from "./store";
 import { MoteBadge, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   PlatformLogoIcon,

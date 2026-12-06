@@ -24,7 +24,8 @@ import {
 } from 'lucide-react';
 import { DEFAULT_TOOL_NAV_ORDER, TOOL_META_MAP, type ToolId } from '../../../business';
 import type { OnlineSearchProviderId } from '../../../shared/platform';
-import { OVERLAY_Z, RadixAnchoredSurface } from '../../../shared/ui';
+import { MoteAnchoredSurface } from '@mote/core-design-system';
+import { OVERLAY_Z } from '../../../shared/ui';
 import { cn } from '../../../shared/utils';
 import { PROVIDER_LABEL_MAP, type OnlineImageItem, type SearchSourceMode } from '../types';
 
@@ -202,7 +203,7 @@ export const SearchImageContextMenu: React.FC<SearchImageContextMenuProps> = (p)
   const providerLabel = PROVIDER_LABEL_MAP[item.provider] ?? item.provider;
 
   return (
-    <RadixAnchoredSurface
+    <MoteAnchoredSurface
       open={open}
       anchor={p.position}
       onClose={p.onClose}
@@ -296,6 +297,6 @@ export const SearchImageContextMenu: React.FC<SearchImageContextMenuProps> = (p)
           </button>
         )}
       </div>
-    </RadixAnchoredSurface>
+    </MoteAnchoredSurface>
   );
 };
