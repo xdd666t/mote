@@ -30,11 +30,9 @@ var (
 
 // autonomousWorkshopRPCPrefixMap 定义独立业务工坊允许调用的自身 RPC 前缀（除共享平台前缀外）。
 var autonomousWorkshopRPCPrefixMap = map[string]string{
-	"aihub-ui":   "aihub",
-	"vision-ui":  "vision",
-	"doc-ui":     "doc",
-	"media-ui":   "media",
-	"sysgeek-ui": "sys",
+	"aihub-ui":     "aihub",
+	"systools-ui":  "systools",
+	"boundless-ui": "boundless",
 }
 
 var sharedPlatformRPCPrefixes = map[string]bool{
@@ -42,7 +40,6 @@ var sharedPlatformRPCPrefixes = map[string]bool{
 	"trace":       true,
 	"jobs":        true,
 	"diagnostics": true,
-	"engines":     true,
 }
 
 func loadWebLineBaseline(repoRoot string) lineBaselineConfig {

@@ -93,13 +93,13 @@ const TEST_MANIFESTS: readonly FeatureManifest[] = [
     renderPage: () => null,
   },
   {
-    id: "sysgeek",
+    id: "systools",
     order: 50,
     route: {
-      id: "sysgeek",
-      label: "系统与极客",
-      shortLabel: "系统极客",
-      description: "端口 Hosts 与极客工具",
+      id: "systools",
+      label: "系统工具",
+      shortLabel: "系统工具",
+      description: "任务栏监控、Hosts 与端口",
       phaseStatus: "live",
       keywords: ["hosts", "port"],
       pinEligible: true,
@@ -110,10 +110,10 @@ const TEST_MANIFESTS: readonly FeatureManifest[] = [
     renderPage: () => null,
   },
   {
-    id: MainRouteIds.engines,
+    id: "engines",
     order: 60,
     route: {
-      id: MainRouteIds.engines,
+      id: "engines",
       label: "引擎中心",
       shortLabel: "引擎中心",
       description: "开源引擎管理",
@@ -257,10 +257,10 @@ describe("createShellStore sidebar & toolbox orchestration", () => {
 
     expect(isSidebarHidden(store.getState())).toBe(false);
     expect(store.getState().sidebarWidth).toBeNull();
-    expect(store.getState().pinnedRouteIds).toEqual(["aihub", "sysgeek"]);
+    expect(store.getState().pinnedRouteIds).toEqual(["aihub", "systools"]);
     expect(selectSideNavItems(store.getState()).map((i) => i.routeId)).toEqual([
       "aihub",
-      "sysgeek",
+      "systools",
     ]);
 
     store.dispose?.();
@@ -347,20 +347,20 @@ describe("createShellStore sidebar & toolbox orchestration", () => {
     store.getState().pinRoute("vision");
     store.getState().pinRoute("doc");
     store.getState().pinRoute("media");
-    store.getState().pinRoute(MainRouteIds.engines);
+    store.getState().pinRoute("engines");
 
-    // 将 index 0 (aihub) 拖到 index 2 (sysgeek) 之后 -> newIndex = 3
+    // 将 index 0 (aihub) 拖到 index 2 (vision) 之后 -> newIndex = 3
     store.getState().moveVisiblePinnedRoute(0, 3);
     expect(store.getState().pinnedRouteIds).toEqual([
-      "sysgeek",
+      "systools",
       "vision",
       "aihub",
       "doc",
       "media",
-      MainRouteIds.engines,
+      "engines",
     ]);
     expect(env.traceManager.get(OperationTraceKeys.shellPinnedRoutes)).toBe(
-      "sysgeek,vision,aihub,doc,media,engines",
+      "systools,vision,aihub,doc,media,engines",
     );
 
     store.dispose?.();
@@ -424,7 +424,7 @@ describe("createShellStore sidebar & toolbox orchestration", () => {
   it("filters toolbox routes by Chinese text, keywords, and pinyin initials", () => {
     expect(filterToolboxRoutes("").length).toBe(6);
     expect(filterToolboxRoutes("pdf").map((r) => r.id)).toEqual(["doc"]);
-    expect(filterToolboxRoutes("yqzx").map((r) => r.id)).toEqual([MainRouteIds.engines]);
+    expect(filterToolboxRoutes("yqzx").map((r) => r.id)).toEqual(["engines"]);
     expect(filterToolboxRoutes("音视频").map((r) => r.id)).toEqual(["media"]);
     expect(filterToolboxRoutes("不存在的工坊名")).toEqual([]);
   });

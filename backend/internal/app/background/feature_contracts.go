@@ -8,11 +8,8 @@ import (
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/feature/aihub"
-	"mote/backend/internal/feature/doc"
-	"mote/backend/internal/feature/media"
-	"mote/backend/internal/feature/sysgeek"
+	"mote/backend/internal/feature/boundless"
 	"mote/backend/internal/feature/systools"
-	"mote/backend/internal/feature/vision"
 )
 
 // WorkshopFeatureContracts 返回全部自治业务工坊的静态契约清单。
@@ -20,11 +17,8 @@ import (
 func WorkshopFeatureContracts() []contract.FeatureContract {
 	return []contract.FeatureContract{
 		aihub.Contract(),
-		vision.Contract(),
-		doc.Contract(),
-		media.Contract(),
 		systools.Contract(),
-		sysgeek.Contract(),
+		boundless.Contract(),
 	}
 }
 

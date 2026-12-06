@@ -15,7 +15,9 @@ import {
   normalizeActiveRouteId,
   normalizePinnedRouteIds,
   parsePinnedRouteIds,
-  serializePinnedRouteIds,
+  PINNED_ROUTES_EMPTY_SENTINEL,
+  subscribeFeatureManifests,
+  subscribePurgedFeatureRoutes,
   type FileRelayPayload,
   type MainRouteId,
 } from "@mote/core-navigation";
@@ -136,8 +138,36 @@ export function createShellStore(env: AppEnvironment): ShellStore {
   const unsubs: Array<() => void> = [];
   const defaultHome = getDefaultHomeRouteId();
 
+  const parseRawRouteIds = (raw: string | null | undefined): MainRouteId[] => {
+    const trimmed = (raw ?? "").trim();
+    if (!trimmed) return [...getDefaultPinnedRouteIds()];
+    if (trimmed === PINNED_ROUTES_EMPTY_SENTINEL) return [];
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return Array.from(new Set(parsed.map((v) => String(v).trim()).filter(Boolean)));
+        }
+      } catch {
+        return [...getDefaultPinnedRouteIds()];
+      }
+    }
+    return Array.from(new Set(trimmed.split(",").map((s) => s.trim()).filter(Boolean)));
+  };
+
+  // 保留原始持久化固定列表，避免无界等异步扩展模块在启动挂载前被误剪除
+  let rawPinnedRouteIds: MainRouteId[] = [...getDefaultPinnedRouteIds()];
+
+  const persistRawPinnedRoutes = (ids: readonly MainRouteId[]): void => {
+    const dedup = Array.from(new Set(ids.map((x) => x.trim()).filter(Boolean)));
+    rawPinnedRouteIds = dedup;
+    const serialized = dedup.length === 0 ? PINNED_ROUTES_EMPTY_SENTINEL : dedup.join(",");
+    env.traceManager.set(OperationTraceKeys.shellPinnedRoutes, serialized);
+  };
+
   const persistPinnedRoutes = (ids: readonly MainRouteId[]): void => {
-    env.traceManager.set(OperationTraceKeys.shellPinnedRoutes, serializePinnedRouteIds(ids));
+    const registeredHidden = rawPinnedRouteIds.filter((id) => !getRouteMetaById(id));
+    persistRawPinnedRoutes([...normalizePinnedRouteIds(ids), ...registeredHidden]);
   };
 
   const store = createStore<ShellStoreState>()((set, get) => {
@@ -498,6 +528,7 @@ export function createShellStore(env: AppEnvironment): ShellStore {
       env.traceManager.set(OperationTraceKeys.shellSidebarWidth, normalizedWidthStr);
     }
     const rawPinned = env.traceManager.get(OperationTraceKeys.shellPinnedRoutes);
+    rawPinnedRouteIds = parseRawRouteIds(rawPinned);
     const parsedPinned = normalizePinnedRouteIds(parsePinnedRouteIds(rawPinned));
     const savedToolboxQuery = env.traceManager.get(OperationTraceKeys.toolboxSearchQuery);
 
@@ -520,6 +551,43 @@ export function createShellStore(env: AppEnvironment): ShellStore {
   hydrateLocalTrace();
 
   unsubs.push(
+    subscribeFeatureManifests(() => {
+      const nextPinned = normalizePinnedRouteIds(rawPinnedRouteIds);
+      store.setState((prev) => {
+        const nextVisited = prev.visitedRoutes.filter(
+          (id) => id === MainRouteIds.toolbox || Boolean(getRouteMetaById(id)),
+        );
+        const activeValid =
+          prev.activeRoute === MainRouteIds.toolbox || Boolean(getRouteMetaById(prev.activeRoute));
+        const nextActive = activeValid ? prev.activeRoute : MainRouteIds.toolbox;
+        const visitedEnsured = nextVisited.includes(nextActive)
+          ? nextVisited
+          : [...nextVisited, nextActive];
+        return {
+          activeRoute: nextActive,
+          visitedRoutes: visitedEnsured,
+          pinnedRouteIds: nextPinned,
+          quickRemoveRouteId:
+            prev.quickRemoveRouteId && !nextPinned.includes(prev.quickRemoveRouteId)
+              ? null
+              : prev.quickRemoveRouteId,
+        };
+      });
+    }),
+    subscribePurgedFeatureRoutes((purgedIds) => {
+      if (purgedIds.length === 0) return;
+      const purgedSet = new Set(purgedIds);
+      const nextRaw = rawPinnedRouteIds.filter((id) => !purgedSet.has(id));
+      if (nextRaw.length !== rawPinnedRouteIds.length) {
+        persistRawPinnedRoutes(nextRaw);
+      }
+      const nextVisible = normalizePinnedRouteIds(nextRaw);
+      store.setState((prev) => ({
+        pinnedRouteIds: nextVisible,
+        visitedRoutes: prev.visitedRoutes.filter((id) => !purgedSet.has(id)),
+        activeRoute: purgedSet.has(prev.activeRoute) ? MainRouteIds.toolbox : prev.activeRoute,
+      }));
+    }),
     env.backend.subscribe("jobs.updated", (payload) => {
       const data = payload as { job?: JobRecord; activeCount?: number };
       if (!data.job) return;

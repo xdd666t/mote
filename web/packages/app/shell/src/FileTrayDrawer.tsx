@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { classifyFileExt, formatBytes, type LocalFileRef } from "@mote/core-foundation";
-import { getFileTrayTargets, type MainRouteId } from "@mote/core-navigation";
+import { getFileTrayTargets, useFeatureRegistryRevision, type MainRouteId } from "@mote/core-navigation";
 import { MoteBadge, MoteButton, MoteDrawer, MoteIconButton } from "@mote/core-design-system";
 
 function fileKindIcon(ext: string): React.ReactNode {
@@ -50,7 +50,8 @@ export const FileTrayDrawer: React.FC<{
     return files.filter((f) => selectedTokens.has(f.token));
   }, [files, selectedTokens, validSelectedCount]);
 
-  const targets = useMemo(() => getFileTrayTargets(activeBatch), [activeBatch]);
+  const registryRev = useFeatureRegistryRevision();
+  const targets = useMemo(() => getFileTrayTargets(activeBatch), [activeBatch, registryRev]);
 
   const toggleSelect = (token: string) => {
     setSelectedTokens((prev) => {

@@ -5,11 +5,12 @@ import {
   clearFeatureManifests,
   getDefaultPinnedRouteIds,
   getFileTrayTargets,
-  getRegisteredCommandEntries,
   getRegisteredExtraView,
   getRegisteredRoutes,
   registerFeatureManifests,
+  unregisterFeatureManifests,
 } from "@mote/core-navigation";
+import { buildBoundlessFeatureManifest } from "@mote/feature-boundless-ui";
 import { DESKTOP_FEATURE_MANIFESTS } from "../featureRegistry";
 
 describe("Desktop FeatureRegistry integration", () => {
@@ -19,39 +20,72 @@ describe("Desktop FeatureRegistry integration", () => {
     registerFeatureManifests(DESKTOP_FEATURE_MANIFESTS);
   });
 
-  it("registers all workshops, default pins, doc command entries, and file-unlocker view", () => {
-    expect(getDefaultPinnedRouteIds()).toEqual(["aihub", "systools", "sysgeek"]);
+  it("registers slim built-in core workshops (aihub, systools, settings) and file-unlocker view", () => {
+    expect(getDefaultPinnedRouteIds()).toEqual(["aihub", "systools"]);
     expect(getRegisteredRoutes().map((r) => r.id)).toEqual([
       "aihub",
-      "vision",
-      "doc",
-      "media",
       "systools",
-      "sysgeek",
-      "engines",
       "toolbox",
       "settings",
     ]);
-    expect(getRegisteredCommandEntries().length).toBe(20);
     expect(getRegisteredExtraView("file-unlocker")).not.toBeNull();
   });
 
-  it("aggregates drop suggestions and file tray targets across all registered workshops", () => {
-    const res = analyzeDroppedFiles([
-      "avatar.png",
-      "receipt.jpg",
-      "contract-scan.pdf",
-      "standup-meeting.m4a",
-    ]);
-    expect(res.total).toBe(4);
-    expect(res.summary).toContain("2 张图片");
-    expect(res.summary).toContain("1 份文档");
-    expect(res.summary).toContain("1 个音视频");
-    const routes = new Set(res.suggestions.map((s) => s.targetRoute));
-    expect(routes.has("vision")).toBe(true);
-    expect(routes.has("doc")).toBe(true);
-    expect(routes.has("media")).toBe(true);
-    expect(routes.has("sysgeek")).toBe(true);
+  it("dynamically mounts and cleanly unmounts Boundless workshops with drop/tray/sniff rules", () => {
+    const docManifest = buildBoundlessFeatureManifest(
+      {
+        id: "doc",
+        label: "文档与 Office 深度工坊",
+        shortLabel: "Office",
+        description: "PDF 与 Office 离线处理",
+        iconKey: "file-text",
+        order: 20,
+        defaultPinned: false,
+        requiresNativeBackend: false,
+        keywords: ["pdf", "docx"],
+        entryPath: "/?workshop=doc",
+        dropRules: [
+          {
+            id: "doc-drop",
+            matchKinds: ["doc"],
+            titleTemplate: "送往文档工坊处理 {count} 份文档",
+            subtitle: "Word / PDF / Excel",
+            subTab: "auto-doc",
+            badge: "文档",
+          },
+        ],
+        fileTrayRules: [
+          { matchKinds: ["pdf", "office"], subTab: "auto-doc", label: "文档与 Office 深度工坊" },
+        ],
+        smartSniffPresets: ["path-doc"],
+      },
+      { nativeBackend: true, renderPage: () => null },
+    );
+
+    const sysgeekManifest = buildBoundlessFeatureManifest(
+      {
+        id: "sysgeek",
+        label: "系统与极客",
+        shortLabel: "系统极客",
+        description: "开发编解码与极客工具",
+        iconKey: "terminal",
+        order: 40,
+        defaultPinned: false,
+        requiresNativeBackend: false,
+        keywords: ["jwt", "json"],
+        entryPath: "/?workshop=sysgeek",
+        smartSniffPresets: ["jwt", "json", "timestamp", "cron"],
+      },
+      { nativeBackend: true, renderPage: () => null },
+    );
+
+    registerFeatureManifests([docManifest, sysgeekManifest]);
+
+    expect(getRegisteredRoutes().map((r) => r.id)).toContain("doc");
+    expect(getRegisteredRoutes().map((r) => r.id)).toContain("sysgeek");
+
+    const dropped = analyzeDroppedFiles(["contract-scan.pdf"]);
+    expect(dropped.suggestions.some((s) => s.targetRoute === "doc")).toBe(true);
 
     const trayTargets = getFileTrayTargets([
       {
@@ -66,13 +100,6 @@ describe("Desktop FeatureRegistry integration", () => {
       },
     ]);
     expect(trayTargets.some((t) => t.route === "doc" && t.subTab === "word-studio")).toBe(true);
-    expect(trayTargets.some((t) => t.route === "sysgeek" && t.subTab === "files:age")).toBe(true);
-  });
-
-  it("evaluates smartSniff rules contributed by media, sysgeek, doc, and vision manifests", () => {
-    const mediaHits = sniffSmartText("https://www.bilibili.com/video/BV1xx411c7mD");
-    expect(mediaHits[0]?.kind).toBe("url_media");
-    expect(mediaHits[0]?.targetRoute).toBe("media");
 
     const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtb3RlIn0.sig";
     expect(sniffSmartText(jwt)[0]?.kind).toBe("jwt");
@@ -80,8 +107,14 @@ describe("Desktop FeatureRegistry integration", () => {
     expect(sniffSmartText("1770000000")[0]?.kind).toBe("timestamp");
     expect(sniffSmartText("0 9 * * 1-5")[0]?.kind).toBe("cron");
 
-    const pathHits = sniffSmartText(`D:\\Clips\\demo.mp4`);
-    expect(pathHits[0]?.kind).toBe("path");
-    expect(pathHits[0]?.targetRoute).toBe("media");
+    unregisterFeatureManifests(["doc", "sysgeek"], { purgePinned: true });
+
+    expect(getRegisteredRoutes().map((r) => r.id)).toEqual([
+      "aihub",
+      "systools",
+      "toolbox",
+      "settings",
+    ]);
+    expect(sniffSmartText(jwt)).toEqual([]);
   });
 });

@@ -29,20 +29,14 @@ export const MoteQueryKeys = {
 } as const;
 
 /**
- * 将 Go 后端核心平台事件桥接为 TanStack Query 缓存失效：
- * 当本地引擎安装/卸载/重扫完成推送 `engines.updated` 时，自动失效所有工坊的可用性查询。
+ * 将 Go 后端核心平台事件桥接为 TanStack Query 缓存失效。
  */
 export function bindCoreBackendQueryInvalidations(
   backend: Pick<BackendClient, "subscribe">,
-  queryClient: QueryClient,
+  _queryClient: QueryClient,
 ): () => void {
   if (typeof backend?.subscribe !== "function") {
     return () => {};
   }
-  const unsubEngines = backend.subscribe("engines.updated", () => {
-    void queryClient.invalidateQueries({ queryKey: MoteQueryKeys.availabilityPrefix });
-  });
-  return () => {
-    unsubEngines();
-  };
+  return () => {};
 }

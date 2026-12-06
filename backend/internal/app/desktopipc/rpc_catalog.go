@@ -57,15 +57,6 @@ var RPCSchemaCatalog = []RPCSchemaEntry{
 	{Method: "jobs.clearCompleted", ReqTS: "Record<string, never>", RespTS: "{ removed: number }"},
 	{Method: "diagnostics.queryLogs", ReqTS: "{ level?: string; scope?: string; keyword?: string; limit?: number }", RespTS: "{ entries: unknown[] }"},
 	{Method: "diagnostics.clearLogs", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
-
-	// 5. 开源引擎中心 (Engine Hub)
-	{Method: "engines.snapshot", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
-	{Method: "engines.rescan", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
-	{Method: "engines.install", ReqTS: "{ engineId: string }", RespTS: "Record<string, unknown>"},
-	{Method: "engines.uninstall", ReqTS: "{ engineId: string }", RespTS: "Record<string, unknown>"},
-	{Method: "engines.bindCustomPath", ReqTS: "{ engineId: string; binaryPath: string }", RespTS: "Record<string, unknown>"},
-	{Method: "engines.installModel", ReqTS: "{ modelId: string }", RespTS: "Record<string, unknown>"},
-	{Method: "engines.uninstallModel", ReqTS: "{ modelId: string }", RespTS: "Record<string, unknown>"},
 }
 
 // EventTopicCatalog 仅声明平台壳与核心底座广播事件主题。
@@ -80,5 +71,4 @@ var EventTopicCatalog = []EventTopicEntry{
 	{Topic: "updater.progress", PayloadTS: "Record<string, unknown>"},
 	{Topic: "jobs.updated", PayloadTS: "Record<string, unknown>"},
 	{Topic: "jobs.snapshot", PayloadTS: "Record<string, unknown>"},
-	{Topic: "engines.updated", PayloadTS: "Record<string, unknown>"},
 }

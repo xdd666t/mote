@@ -66,10 +66,10 @@ func TestWebBoundariesCatchAllEscapeAndIsolationViolations(t *testing.T) {
 }`)
 
 	// 1. feature 反向导入 app-shell + 深层穿透 + 相对路径越狱 + 动态 import 跨包 + 跨工坊 RPC + 已清退 fe-smart-dialog + 绕过 design-system 直连 radix/sonner
-	mustWriteFile(t, filepath.Join(pkgs, "feature", "vision-ui", "src", "bad.ts"), `
+	mustWriteFile(t, filepath.Join(pkgs, "feature", "boundless-ui", "src", "bad.ts"), `
 import { ShellPage } from "@mote/app-shell";
-import { x } from "@mote/feature-doc-ui/src/secret";
-import { y } from "../../../doc-ui/src/leak";
+import { x } from "@mote/feature-systools-ui/src/secret";
+import { y } from "../../../systools-ui/src/leak";
 import { SmartDialog } from "fe-smart-dialog/react";
 import * as Popover from "@radix-ui/react-popover";
 import { toast } from "sonner";
@@ -85,8 +85,8 @@ import { toast } from 'sonner';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { createStore } from 'zustand/vanilla';
-import { VisionPage } from '@mote/feature-vision-ui';
-void React; void toast; void Dialog; void useQuery; void createStore; void VisionPage;
+import { BoundlessToolboxSection } from '@mote/feature-boundless-ui';
+void React; void toast; void Dialog; void useQuery; void createStore; void BoundlessToolboxSection;
 `)
 
 	// 3. core 向上依赖 domain
@@ -99,12 +99,12 @@ export type Bad = JobRecord;
 	mustWriteFile(t, filepath.Join(pkgs, "feature", "aihub-ui", "src", "legacy.ts"), strings.Repeat("export const a = 1;\n", 17))
 
 	// 5. 启用 exports 边界的包导入未声明 npm 幽灵依赖 -> 阻断
-	mustWriteFile(t, filepath.Join(pkgs, "feature", "doc-ui", "package.json"), `{
-  "name": "@mote/feature-doc-ui",
+	mustWriteFile(t, filepath.Join(pkgs, "feature", "systools-ui", "package.json"), `{
+  "name": "@mote/feature-systools-ui",
   "exports": { ".": "./src/index.ts" },
   "dependencies": { "@mote/core-foundation": "workspace:*" }
 }`)
-	mustWriteFile(t, filepath.Join(pkgs, "feature", "doc-ui", "src", "ghost.ts"), `
+	mustWriteFile(t, filepath.Join(pkgs, "feature", "systools-ui", "src", "ghost.ts"), `
 import ghost from "ghost-undeclared-lib";
 export const g = ghost;
 `)
@@ -115,11 +115,11 @@ export const g = ghost;
 		"feature/* 禁止反向依赖壳层",
 		"禁止绕过 index.ts 深层穿透导入内部路径",
 		"禁止引入已清退的 fe-smart-dialog",
-		"禁止绕过 @mote/core-design-system 直连底层 UI 基元 (feature/vision-ui/src/bad.ts -> @radix-ui/react-popover)",
-		"禁止绕过 @mote/core-design-system 直连底层 UI 基元 (feature/vision-ui/src/bad.ts -> sonner)",
+		"禁止绕过 @mote/core-design-system 直连底层 UI 基元 (feature/boundless-ui/src/bad.ts -> @radix-ui/react-popover)",
+		"禁止绕过 @mote/core-design-system 直连底层 UI 基元 (feature/boundless-ui/src/bad.ts -> sonner)",
 		"禁止相对路径越狱跨包导入",
 		"禁止前端 feature 跨包直连",
-		"禁止工坊 vision-ui 跨模块调用 aihub.* RPC/事件",
+		"禁止工坊 boundless-ui 跨模块调用 aihub.* RPC/事件",
 		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> react)",
 		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> sonner)",
 		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> @radix-ui/react-dialog)",
@@ -127,7 +127,7 @@ export const g = ghost;
 		"domain 包禁止向上依赖",
 		"core/* 禁止向上依赖",
 		"Web 单文件超行数上限 (17 > 15)",
-		"禁止幽灵依赖：包 feature/doc-ui 的 package.json 未声明 ghost-undeclared-lib",
+		"禁止幽灵依赖：包 feature/systools-ui 的 package.json 未声明 ghost-undeclared-lib",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("expected Web violation containing %q, got:\n%s", want, joined)
@@ -137,19 +137,19 @@ export const g = ghost;
 
 func TestScopeBoundariesAndPerFeatureGenerationIsolation(t *testing.T) {
 	// 1. 合法范围放行
-	okErrs := CheckScopeForPaths("vision", []string{
-		"backend/internal/feature/vision/rpc_module.go",
-		"web/packages/feature/vision-ui/src/generated/rpcContract.ts",
-		"web/packages/feature/vision-ui/src/manifest.tsx",
+	okErrs := CheckScopeForPaths("boundless", []string{
+		"backend/internal/feature/boundless/rpc_module.go",
+		"web/packages/feature/boundless-ui/src/generated/rpcContract.ts",
+		"web/packages/feature/boundless-ui/src/index.ts",
 	})
 	if len(okErrs) != 0 {
-		t.Fatalf("expected valid vision scope to pass, got: %v", okErrs)
+		t.Fatalf("expected valid boundless scope to pass, got: %v", okErrs)
 	}
 
 	// 2. 越界修改其他工坊或共享底座必须阻断
-	badErrs := CheckScopeForPaths("vision", []string{
-		"backend/internal/feature/vision/runtime.go",
-		"backend/internal/feature/doc/pdf.go",
+	badErrs := CheckScopeForPaths("boundless", []string{
+		"backend/internal/feature/boundless/runtime.go",
+		"backend/internal/feature/systools/runtime.go",
 		"backend/internal/core/persistence/sqlite.go",
 		"web/packages/app/shell/src/ShellPage.tsx",
 		"web/package.json",
@@ -168,14 +168,14 @@ func TestScopeBoundariesAndPerFeatureGenerationIsolation(t *testing.T) {
 		t.Fatalf("expected 1 platform scope violation for aihub-ui, got: %v", platErrs)
 	}
 
-	// 4. --feature vision 定向生成契约：仅生成 vision-ui 文件，0 共享文件被触碰
+	// 4. --feature boundless 定向生成契约：仅生成 boundless-ui 文件，0 共享文件被触碰
 	tmpRepo := t.TempDir()
-	written, err := GenerateRPCContracts(tmpRepo, "vision")
+	written, err := GenerateRPCContracts(tmpRepo, "boundless")
 	if err != nil {
-		t.Fatalf("GenerateRPCContracts(--feature vision) failed: %v", err)
+		t.Fatalf("GenerateRPCContracts(--feature boundless) failed: %v", err)
 	}
-	if len(written) != 1 || !strings.HasSuffix(filepath.ToSlash(written[0]), "web/packages/feature/vision-ui/src/generated/rpcContract.ts") {
-		t.Fatalf("expected only vision rpcContract.ts to be generated, got: %v", written)
+	if len(written) != 1 || !strings.HasSuffix(filepath.ToSlash(written[0]), "web/packages/feature/boundless-ui/src/generated/rpcContract.ts") {
+		t.Fatalf("expected only boundless rpcContract.ts to be generated, got: %v", written)
 	}
 	if fileExists(coreRPCContractPath(tmpRepo)) {
 		t.Fatal("scoped --feature generation must not touch shared RpcContractMap.ts")

@@ -1,12 +1,14 @@
-import React, { createContext, useContext } from "react";
+import React, { createContext, useContext, useSyncExternalStore } from "react";
 import type { LocalFileRef } from "@mote/core-foundation";
 import {
   BuiltInToolboxRouteMeta,
   getDefaultHomeRouteId,
   getDefaultPinnedRouteIds,
+  getFeatureRegistryRevision,
   getRegisteredFeatureManifest,
   getRegisteredRoutes,
   MainRouteIds,
+  subscribeFeatureManifests,
   type MainRouteId,
   type RouteMeta,
 } from "./FeatureManifest";
@@ -17,6 +19,7 @@ export {
   clearFeatureManifests,
   getDefaultHomeRouteId,
   getDefaultPinnedRouteIds,
+  getFeatureRegistryRevision,
   getFileTrayTargets,
   getRegisteredCommandEntries,
   getRegisteredExtraView,
@@ -24,8 +27,14 @@ export {
   getRegisteredFeatureManifests,
   getRegisteredRouteRenderers,
   getRegisteredRoutes,
+  getRegisteredToolboxExtensions,
   MainRouteIds,
   registerFeatureManifests,
+  registerToolboxExtensions,
+  subscribeFeatureManifests,
+  subscribePurgedFeatureRoutes,
+  unregisterFeatureManifests,
+  unregisterToolboxExtensions,
   type DropActionSuggestion,
   type FeatureCommandEntry,
   type FeatureManifest,
@@ -33,7 +42,16 @@ export {
   type FileTrayTargetSuggestion,
   type MainRouteId,
   type RouteMeta,
+  type ToolboxExtensionSection,
 } from "./FeatureManifest";
+
+export function useFeatureRegistryRevision(): number {
+  return useSyncExternalStore(
+    subscribeFeatureManifests,
+    getFeatureRegistryRevision,
+    getFeatureRegistryRevision,
+  );
+}
 
 export const PINNED_ROUTES_EMPTY_SENTINEL = "__empty__";
 

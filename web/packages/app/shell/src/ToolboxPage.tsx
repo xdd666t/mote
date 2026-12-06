@@ -1,7 +1,12 @@
 import React, { useMemo, useState } from "react";
 import { pinyin } from "pinyin-pro";
 import { Pin, PinOff, Search, X } from "lucide-react";
-import type { MainRouteId, RouteMeta } from "@mote/core-navigation";
+import {
+  getRegisteredToolboxExtensions,
+  useFeatureRegistryRevision,
+  type MainRouteId,
+  type RouteMeta,
+} from "@mote/core-navigation";
 import { RouteGlyph } from "./NavIcons";
 import { getToolboxRouteMetas, ShellTestTags } from "./ShellContracts";
 
@@ -79,6 +84,17 @@ const ToolboxCard: React.FC<{
               >
                 {route.label}
               </span>
+              {route.sourceBadge && (
+                <span
+                  className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                  style={{
+                    backgroundColor: "var(--mote-accent-soft)",
+                    color: "var(--mote-accent)",
+                  }}
+                >
+                  {route.sourceBadge}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -148,10 +164,12 @@ export const ToolboxPage: React.FC<ToolboxPageProps> = ({
   onTogglePin,
   onOpenRoute,
 }) => {
+  const registryRev = useFeatureRegistryRevision();
   const visibleRoutes = useMemo(
     () => filterToolboxRoutes(searchQuery, getToolboxRouteMetas()),
-    [searchQuery],
+    [searchQuery, registryRev],
   );
+  const toolboxExtensions = useMemo(() => getRegisteredToolboxExtensions(), [registryRev]);
   const pinnedSet = useMemo(() => new Set<MainRouteId>(pinnedRouteIds), [pinnedRouteIds]);
 
   return (
@@ -205,6 +223,13 @@ export const ToolboxPage: React.FC<ToolboxPageProps> = ({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+        {toolboxExtensions.length > 0 && (
+          <div className="mb-4 flex flex-col gap-3">
+            {toolboxExtensions.map((ext) => (
+              <React.Fragment key={ext.id}>{ext.render()}</React.Fragment>
+            ))}
+          </div>
+        )}
         {visibleRoutes.length === 0 ? (
           <div
             data-testid="toolbox-empty-search"

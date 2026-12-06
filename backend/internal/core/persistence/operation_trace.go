@@ -8,7 +8,7 @@ var DefaultOperationTraceValues = map[string]string{
 	"shell.sidebar_mode":   "expanded",
 	"shell.sidebar_hidden": "false",
 	"shell.sidebar_width":  "",
-	"shell.pinned_routes":  "aihub,systools,sysgeek",
+	"shell.pinned_routes":  "aihub,systools",
 	"toolbox.search_query": "",
 
 	"settings.theme_mode":    "system",
@@ -17,9 +17,6 @@ var DefaultOperationTraceValues = map[string]string{
 	"settings.ui_scale":      "100",
 	"settings.close_to_tray": "true",
 	"settings.active_tab":    "appearance",
-
-	"engines.active_category": "all",
-	"engines.search_keyword":  "",
 
 	"updater.auto_check":      "true",
 	"updater.skipped_version": "",
