@@ -9,7 +9,7 @@ import (
 
 // RPCHostDeps 是宿主层向 AIHub 注入的可选窗口桥接端口。
 type RPCHostDeps struct {
-	FocusMainWindow         func() error
+	FocusMainWindow         func(platform string) error
 	OnSelectTaskbarPlatform func(platform string)
 	OpenUsageWindow         func(target contract.PlatformUsageWindowTarget) (bool, error)
 	CloseUsageWindow        func()

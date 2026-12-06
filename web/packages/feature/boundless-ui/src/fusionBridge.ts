@@ -93,6 +93,8 @@ export interface BoundlessStatusSnapshot {
   readonly installed: boolean;
   readonly running: boolean;
   readonly mode: string;
+  readonly installId?: string;
+  readonly needsInitialPinReset?: boolean;
   readonly sourcePath: string;
   readonly endpointUrl: string;
   readonly sessionToken?: string;
@@ -260,6 +262,8 @@ export function parseBoundlessStatusSnapshot(raw: unknown): BoundlessStatusSnaps
     installed: Boolean(obj.installed),
     running: Boolean(obj.running),
     mode: typeof obj.mode === "string" ? obj.mode : "uninstalled",
+    installId: typeof obj.installId === "string" ? obj.installId : undefined,
+    needsInitialPinReset: Boolean(obj.needsInitialPinReset),
     sourcePath: typeof obj.sourcePath === "string" ? obj.sourcePath : "",
     endpointUrl: typeof obj.endpointUrl === "string" ? obj.endpointUrl : "",
     sessionToken: typeof obj.sessionToken === "string" ? obj.sessionToken : undefined,

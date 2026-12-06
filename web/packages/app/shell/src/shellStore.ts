@@ -624,6 +624,23 @@ export function createShellStore(env: AppEnvironment): ShellStore {
         activeJobCount: data.activeCount ?? 0,
       });
     }),
+    env.backend.subscribe("trace.updated", (payload) => {
+      const updates = (payload as { updates?: Record<string, string> } | null)?.updates;
+      if (!updates || typeof updates !== "object") return;
+      if (typeof updates[OperationTraceKeys.shellPinnedRoutes] === "string") {
+        const nextRaw = updates[OperationTraceKeys.shellPinnedRoutes];
+        rawPinnedRouteIds = parseRawRouteIds(nextRaw);
+        const nextPinned = normalizePinnedRouteIds(parsePinnedRouteIds(nextRaw));
+        store.setState((prev) => ({
+          pinnedRouteIds: nextPinned,
+          quickRemoveRouteId:
+            prev.quickRemoveRouteId && !nextPinned.includes(prev.quickRemoveRouteId)
+              ? null
+              : prev.quickRemoveRouteId,
+        }));
+        void env.traceManager.hydrateFromBackend();
+      }
+    }),
     env.backend.subscribe("host.navigateRoute", (payload) => {
       const targetRoute = typeof payload?.route === "string" ? payload.route.trim() : "";
       if (!targetRoute) return;

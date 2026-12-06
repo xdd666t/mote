@@ -1,63 +1,46 @@
 package aihub
 
 import (
-	"encoding/json"
 	"path/filepath"
 	"testing"
 
 	"mote/backend/internal/core/persistence"
 )
 
-func TestStoreMigratesLegacyAIHubFiltersViaNamespace(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "legacy-aihub.db")
+func TestTraceNamespaceRegistersScopedFilterDefaultsOnly(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "aihub-trace.db")
 	store, err := persistence.OpenStore(dbPath)
 	if err != nil {
 		t.Fatalf("OpenStore failed: %v", err)
 	}
-	legacyRows := map[string]string{
-		"aihub.active_platform": "codex",
-		"aihub.sort_by":         "quota_desc",
-		"aihub.search_query":    "team",
-		"aihub.group_filter":    "g_codex",
-		"aihub.tier_filter":     "ENTERPRISE",
-		"aihub.health_filter":   "expiring",
-		"aihub.tag_filter":      "主力",
-	}
-	for k, v := range legacyRows {
-		if _, execErr := store.DB().Exec(`INSERT INTO operation_trace(key, value, updated_at) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, k, v, 1000); execErr != nil {
-			t.Fatalf("insert legacy row %s failed: %v", k, execErr)
-		}
-	}
-	if err = store.Close(); err != nil {
-		t.Fatalf("Close failed: %v", err)
-	}
+	defer store.Close()
 
-	reopened, err := persistence.OpenStore(dbPath)
-	if err != nil {
-		t.Fatalf("Reopen failed: %v", err)
-	}
-	defer reopened.Close()
-
-	if err = reopened.RegisterTraceNamespace(*TraceNamespace()); err != nil {
+	ns := TraceNamespace()
+	if err = store.RegisterTraceNamespace(*ns); err != nil {
 		t.Fatalf("RegisterTraceNamespace failed: %v", err)
 	}
 
-	if reopened.ReadTrace("aihub.tab_filter_antigravity") != "" || reopened.ReadTrace("aihub.tab_filter_all") != "" {
-		t.Fatalf("non-active tabs must remain empty after legacy migration")
+	if got := store.ReadTrace("aihub.view_mode"); got != "grid" {
+		t.Fatalf("expected default aihub.view_mode=grid, got %q", got)
 	}
-	raw := reopened.ReadTrace("aihub.tab_filter_codex")
-	if raw == "" {
-		t.Fatal("expected legacy filters to migrate into active codex tab")
+	if _, legacyActive := ns.Defaults["aihub.active_platform"]; legacyActive {
+		t.Fatal("aihub.active_platform must be removed after sidebar-tab split")
 	}
-	var parsed map[string]string
-	if err = json.Unmarshal([]byte(raw), &parsed); err != nil {
-		t.Fatalf("invalid migrated JSON %q: %v", raw, err)
+	if _, legacyHidden := ns.Defaults["aihub.hidden_platforms"]; legacyHidden {
+		t.Fatal("aihub.hidden_platforms must be removed after sidebar-tab split")
 	}
-	if parsed["sortBy"] != "quota_desc" || parsed["searchQuery"] != "team" || parsed["groupFilter"] != "g_codex" || parsed["tierFilter"] != "ENTERPRISE" || parsed["tagFilter"] != "主力" {
-		t.Fatalf("unexpected migrated fields: %#v", parsed)
-	}
-	// codex 不支持 expiring 健康筛选项，迁移时应自动规范化为 all
-	if parsed["healthFilter"] != "all" {
-		t.Fatalf("expected codex expiring healthFilter to normalize to all, got %q", parsed["healthFilter"])
+	for _, key := range []string{
+		"aihub.tab_filter_all",
+		"aihub.tab_filter_codex",
+		"aihub.tab_filter_antigravity",
+		"aihub.tab_filter_workbuddy",
+		"aihub.tab_filter_trae",
+		"aihub.tab_filter_qoder",
+		"aihub.tab_filter_kiro",
+		"aihub.tab_filter_cursor",
+	} {
+		if _, ok := ns.Defaults[key]; !ok {
+			t.Fatalf("expected trace default key %s", key)
+		}
 	}
 }

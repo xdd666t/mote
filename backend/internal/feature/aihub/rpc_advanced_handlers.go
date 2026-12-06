@@ -105,9 +105,15 @@ func (r *Runtime) registerAdvancedRPC(reg contract.RPCRegistrar, deps RPCHostDep
 		return map[string]any{"entries": r.ListWakeupHistory(p.Platform)}, nil
 	})
 
-	bind("aihub.focusMainWindow", func(_ context.Context, _ json.RawMessage) (any, error) {
+	bind("aihub.focusMainWindow", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
 		if deps.FocusMainWindow != nil {
-			if err := deps.FocusMainWindow(); err != nil {
+			if err := deps.FocusMainWindow(p.Platform); err != nil {
 				return map[string]any{"ok": false}, err
 			}
 		}

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AppEnvironmentProvider, createMoteQueryClient, type AppEnvironment } from "@mote/app-desktop-ipc";
-import { MoteOverlayProvider, MoteThemeProvider } from "@mote/core-design-system";
+import { MoteOverlayProvider, MoteThemeProvider, moteToast } from "@mote/core-design-system";
 import { clearSmartSniffRules, sniffSmartText } from "@mote/core-foundation";
 import {
   analyzeDroppedFiles,
@@ -14,6 +14,7 @@ import {
   type NavigationContextValue,
 } from "@mote/core-navigation";
 import {
+  BoundlessToolboxSection,
   BoundlessWorkshopHost,
   clearBoundlessRegisteredRoutes,
   parseBoundlessStatusSnapshot,
@@ -250,5 +251,93 @@ describe("Boundless Host Fusion Bridge", () => {
         "http://127.0.0.1:18280",
       );
     });
+  });
+
+  it("never renders lastError inline inside BoundlessToolboxSection and surfaces errors via toast only", async () => {
+    const errorToastSpy = vi.spyOn(moteToast, "error").mockImplementation(() => "t1");
+    const env = {
+      backend: {
+        call: vi.fn(async (method: string) => {
+          if (method === "boundless.status") {
+            return {
+              installed: false,
+              running: false,
+              mode: "uninstalled",
+              lastError: "旧的错误文本不应直接显示在卡片内",
+            };
+          }
+          if (method === "boundless.install") {
+            throw new Error("未找到远程安装包");
+          }
+          return {};
+        }),
+        subscribe: vi.fn(() => () => {}),
+        resolveStreamUrl: (f: { streamUrl: string }) => f.streamUrl,
+      },
+      traceManager: { get: () => "", set: () => {} },
+      queryClient: createMoteQueryClient(),
+    } as unknown as AppEnvironment;
+
+    render(
+      <AppEnvironmentProvider value={env}>
+        <MoteThemeProvider>
+          <MoteOverlayProvider>
+            <BoundlessToolboxSection />
+          </MoteOverlayProvider>
+        </MoteThemeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    const section = await screen.findByTestId("boundless-toolbox-section");
+    await waitFor(() => {
+      expect(env.backend.call).toHaveBeenCalledWith("boundless.status", {});
+    });
+    expect(section.textContent).not.toContain("旧的错误文本不应直接显示在卡片内");
+
+    fireEvent.click(screen.getByTestId("boundless-install-btn"));
+    await waitFor(() => {
+      expect(errorToastSpy).toHaveBeenCalledWith(
+        "操作失败：未找到远程安装包",
+        expect.objectContaining({ tone: "error" }),
+      );
+    });
+    expect(section.textContent).not.toContain("未找到远程安装包");
+    errorToastSpy.mockRestore();
+  });
+
+  it("purges legacy Boundless pinned routes on fresh install while preserving explicit later pins", () => {
+    const purgedBatches: Array<readonly string[]> = [];
+    const unsubPurge = subscribePurgedFeatureRoutes((ids) => {
+      purgedBatches.push(ids);
+    });
+    const ackSpy = vi.fn();
+
+    const firstInstallSnap = parseBoundlessStatusSnapshot({
+      ...SAMPLE_SNAPSHOT,
+      installId: "inst-001",
+      needsInitialPinReset: true,
+    });
+
+    syncBoundlessSnapshotToRegistry(firstInstallSnap, ackSpy);
+    expect(purgedBatches.length).toBe(1);
+    expect(purgedBatches[0]).toEqual(
+      expect.arrayContaining(["vision", "doc", "media", "sysgeek", "engines"]),
+    );
+    expect(ackSpy).toHaveBeenCalledTimes(1);
+    expect(ackSpy).toHaveBeenCalledWith("inst-001");
+    expect(getRegisteredRoutes().map((r) => r.id)).toContain("vision");
+
+    // 已完成初次重置确认后的重启加载：不再触发 purgePinned，保留用户后来手动固定的工坊
+    purgedBatches.length = 0;
+    const subsequentBootSnap = parseBoundlessStatusSnapshot({
+      ...SAMPLE_SNAPSHOT,
+      installId: "inst-001",
+      needsInitialPinReset: false,
+    });
+    syncBoundlessSnapshotToRegistry(subsequentBootSnap, ackSpy);
+    expect(purgedBatches).toEqual([]);
+    expect(ackSpy).toHaveBeenCalledTimes(1);
+
+    unsubPurge();
   });
 });

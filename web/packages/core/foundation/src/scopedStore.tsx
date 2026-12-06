@@ -37,6 +37,7 @@ export interface ScopedStoreContextBundle<TState, TStore extends StoreApi<TState
     readonly children: React.ReactNode;
   }>;
   readonly useStoreApi: () => TStore;
+  readonly useOptionalStoreApi: () => TStore | null;
   readonly useSelector: <U>(selector: (state: TState) => U) => U;
   readonly useShallowSelector: <U>(selector: (state: TState) => U) => U;
 }
@@ -59,6 +60,10 @@ export function createScopedStoreContext<
     <StoreContext.Provider value={store}>{children}</StoreContext.Provider>
   );
 
+  function useOptionalStoreApi(): TStore | null {
+    return useContext(StoreContext);
+  }
+
   function useStoreApi(): TStore {
     const store = useContext(StoreContext);
     if (!store) {
@@ -78,6 +83,7 @@ export function createScopedStoreContext<
   return {
     Provider,
     useStoreApi,
+    useOptionalStoreApi,
     useSelector,
     useShallowSelector,
   };

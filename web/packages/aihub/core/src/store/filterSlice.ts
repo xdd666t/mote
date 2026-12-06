@@ -4,15 +4,12 @@ import { collectScopedTags } from "../accountFilters";
 import { AIHubTraceKeys, type AIHubTraceKey } from "../generated/traceKeys";
 import type { AIHubSnapshot, AIPlatformId, AIPlatformScope, RegionFilterValue } from "../types";
 import {
-  AIHubPlatformIds,
   AIHubTabScopes,
   createDefaultTabFilterState,
-  parseHiddenPlatforms,
   parseTabFilterState,
   samePresets,
   sameStringArray,
   sanitizeTabFilterState,
-  serializeHiddenPlatforms,
   serializeTabFilterState,
   type AIHubConfigPreset,
   type AIHubHealthFilter,
@@ -34,9 +31,7 @@ const TabFilterTraceKeyMap: Record<AIPlatformScope, AIHubTraceKey> = {
 };
 
 export interface AIHubFilterSlice {
-  readonly activePlatform: AIPlatformScope;
-  readonly hiddenPlatforms: readonly AIPlatformId[];
-  readonly platformSubTab: PlatformSubTab;
+  readonly platformSubTabs: Readonly<Record<AIPlatformId, PlatformSubTab>>;
   readonly viewMode: AIHubViewMode;
   readonly currentFirst: boolean;
   readonly tabFilters: Readonly<Record<AIPlatformScope, AIHubTabFilterState>>;
@@ -44,44 +39,47 @@ export interface AIHubFilterSlice {
   readonly selectedKeys: ReadonlySet<string>;
 
   readonly getTabFilterState: (scope: AIPlatformScope) => AIHubTabFilterState;
-  readonly setActivePlatform: (scope: AIPlatformScope) => void;
-  readonly setHiddenPlatforms: (ids: readonly AIPlatformId[]) => void;
-  readonly togglePlatformHidden: (platform: AIPlatformId) => void;
-  readonly setVisiblePlatformCount: (count: number) => void;
-  readonly setPlatformSubTab: (tab: PlatformSubTab) => void;
+  readonly setPlatformSubTab: (platform: AIPlatformId, tab: PlatformSubTab) => void;
   readonly setRegionFilter: (platform: "trae" | "qoder", value: RegionFilterValue) => void;
   readonly setCurrentFirst: (enabled: boolean) => void;
   readonly setViewMode: (mode: AIHubViewMode) => void;
   readonly cycleViewMode: () => void;
 
-  readonly setSortBy: (sort: AIHubSortBy, scope?: AIPlatformScope) => void;
-  readonly setSearchQuery: (query: string, scope?: AIPlatformScope) => void;
-  readonly setGroupFilters: (groupIds: readonly string[], scope?: AIPlatformScope) => void;
-  readonly toggleGroupFilter: (groupId: string) => void;
-  readonly setTierFilters: (tiers: readonly string[], scope?: AIPlatformScope) => void;
-  readonly toggleTierFilter: (tier: string) => void;
-  readonly setHealthFilters: (healths: readonly AIHubHealthFilter[], scope?: AIPlatformScope) => void;
-  readonly toggleHealthFilter: (health: AIHubHealthFilter) => void;
-  readonly setTagFilters: (tags: readonly string[], scope?: AIPlatformScope) => void;
-  readonly toggleTagFilter: (tag: string) => void;
-  readonly resetFilters: (scope?: AIPlatformScope) => void;
-  readonly selectConfigPreset: (presetId: string) => void;
-  readonly saveConfigPreset: (name: string, overwriteId?: string) => void;
-  readonly deleteConfigPreset: (presetId: string) => void;
+  readonly setSortBy: (scope: AIPlatformScope, sort: AIHubSortBy) => void;
+  readonly setSearchQuery: (scope: AIPlatformScope, query: string) => void;
+  readonly setGroupFilters: (scope: AIPlatformScope, groupIds: readonly string[]) => void;
+  readonly toggleGroupFilter: (scope: AIPlatformScope, groupId: string) => void;
+  readonly setTierFilters: (scope: AIPlatformScope, tiers: readonly string[]) => void;
+  readonly toggleTierFilter: (scope: AIPlatformScope, tier: string) => void;
+  readonly setHealthFilters: (scope: AIPlatformScope, healths: readonly AIHubHealthFilter[]) => void;
+  readonly toggleHealthFilter: (scope: AIPlatformScope, health: AIHubHealthFilter) => void;
+  readonly setTagFilters: (scope: AIPlatformScope, tags: readonly string[]) => void;
+  readonly toggleTagFilter: (scope: AIPlatformScope, tag: string) => void;
+  readonly resetFilters: (scope: AIPlatformScope) => void;
+  readonly selectConfigPreset: (scope: AIPlatformScope, presetId: string) => void;
+  readonly saveConfigPreset: (scope: AIPlatformScope, name: string, overwriteId?: string) => void;
+  readonly deleteConfigPreset: (scope: AIPlatformScope, presetId: string) => void;
 
   readonly toggleSelect: (platform: AIPlatformId, id: string) => void;
   readonly selectMany: (keys: readonly string[]) => void;
   readonly clearSelection: () => void;
+  readonly clearSelectionForPlatform: (platform: AIPlatformId) => void;
 
   readonly renameTagInFilters: (platform: AIPlatformId, oldName: string, newName: string) => void;
   readonly hydrateFromTrace: () => void;
   readonly reconcileFiltersWithSnapshot: (snap: AIHubSnapshot) => void;
 }
 
-export function selectActiveTabFilter(
-  state: Pick<AIHubFilterSlice, "tabFilters" | "activePlatform">,
-): AIHubTabFilterState {
-  return state.tabFilters[state.activePlatform];
+export function createInitialPlatformSubTabs(): Record<AIPlatformId, PlatformSubTab> {
+  return {
+    codex: "accounts",
+    antigravity: "accounts",
+    workbuddy: "accounts",
+    trae: "accounts",
+    qoder: "accounts",
+    kiro: "accounts",
+    cursor: "accounts",
+  };
 }
 
 export function createInitialTabFilters(): Record<AIPlatformScope, AIHubTabFilterState> {
@@ -121,31 +119,6 @@ export function createAIHubFilterSlice(
   const persistTabFilter = (scope: AIPlatformScope): void => {
     const key = TabFilterTraceKeyMap[scope];
     env.traceManager.set(key, serializeTabFilterState(get().tabFilters[scope]));
-  };
-
-  const applyActivePlatformLocal = (scope: AIPlatformScope): boolean => {
-    if (get().activePlatform === scope) return false;
-    set((prev) => ({
-      activePlatform: scope,
-      platformSubTab: scope === "all" ? "accounts" : prev.platformSubTab,
-      selectedKeys: new Set(),
-    }));
-    return true;
-  };
-
-  const applyHiddenPlatformsLocal = (ids: readonly AIPlatformId[]): boolean => {
-    const allowed = new Set<string>(AIHubPlatformIds);
-    const seen = new Set<AIPlatformId>();
-    const next: AIPlatformId[] = [];
-    for (const id of ids) {
-      if (allowed.has(id) && !seen.has(id)) {
-        seen.add(id);
-        next.push(id);
-      }
-    }
-    if (sameStringArray(get().hiddenPlatforms, next)) return false;
-    set({ hiddenPlatforms: next });
-    return true;
   };
 
   const applyTabFilterLocal = (
@@ -255,14 +228,6 @@ export function createAIHubFilterSlice(
     }
   };
 
-  const setHiddenPlatforms = (ids: readonly AIPlatformId[]): void => {
-    if (!applyHiddenPlatformsLocal(ids)) return;
-    env.traceManager.set(
-      AIHubTraceKeys.aihubHiddenPlatforms,
-      serializeHiddenPlatforms(get().hiddenPlatforms),
-    );
-  };
-
   const setViewMode = (mode: AIHubViewMode): void => {
     if (get().viewMode !== mode) {
       set({ viewMode: mode });
@@ -270,37 +235,31 @@ export function createAIHubFilterSlice(
     env.traceManager.set(AIHubTraceKeys.aihubViewMode, mode);
   };
 
-  const setGroupFilters = (groupIds: readonly string[], scope?: AIPlatformScope): void => {
-    const targetScope = scope ?? get().activePlatform;
-    applyTabFilterLocal(targetScope, { groupFilters: groupIds });
-    persistTabFilter(targetScope);
+  const setGroupFilters = (scope: AIPlatformScope, groupIds: readonly string[]): void => {
+    applyTabFilterLocal(scope, { groupFilters: groupIds });
+    persistTabFilter(scope);
   };
 
-  const setTierFilters = (tiers: readonly string[], scope?: AIPlatformScope): void => {
-    const targetScope = scope ?? get().activePlatform;
-    applyTabFilterLocal(targetScope, { tierFilters: tiers });
-    persistTabFilter(targetScope);
+  const setTierFilters = (scope: AIPlatformScope, tiers: readonly string[]): void => {
+    applyTabFilterLocal(scope, { tierFilters: tiers });
+    persistTabFilter(scope);
   };
 
   const setHealthFilters = (
+    scope: AIPlatformScope,
     healths: readonly AIHubHealthFilter[],
-    scope?: AIPlatformScope,
   ): void => {
-    const targetScope = scope ?? get().activePlatform;
-    applyTabFilterLocal(targetScope, { healthFilters: healths });
-    persistTabFilter(targetScope);
+    applyTabFilterLocal(scope, { healthFilters: healths });
+    persistTabFilter(scope);
   };
 
-  const setTagFilters = (tags: readonly string[], scope?: AIPlatformScope): void => {
-    const targetScope = scope ?? get().activePlatform;
-    applyTabFilterLocal(targetScope, { tagFilters: tags });
-    persistTabFilter(targetScope);
+  const setTagFilters = (scope: AIPlatformScope, tags: readonly string[]): void => {
+    applyTabFilterLocal(scope, { tagFilters: tags });
+    persistTabFilter(scope);
   };
 
   return {
-    activePlatform: "all",
-    hiddenPlatforms: [],
-    platformSubTab: "accounts",
+    platformSubTabs: createInitialPlatformSubTabs(),
     viewMode: "grid",
     currentFirst: true,
     tabFilters: createInitialTabFilters(),
@@ -309,31 +268,11 @@ export function createAIHubFilterSlice(
 
     getTabFilterState: (scope) => get().tabFilters[scope],
 
-    setActivePlatform: (scope) => {
-      if (!applyActivePlatformLocal(scope)) return;
-      env.traceManager.set(AIHubTraceKeys.aihubActivePlatform, scope);
-    },
-
-    setHiddenPlatforms,
-
-    togglePlatformHidden: (platform) => {
-      const cur = get().hiddenPlatforms;
-      const next = cur.includes(platform) ? cur.filter((id) => id !== platform) : [...cur, platform];
-      setHiddenPlatforms(next);
-    },
-
-    setVisiblePlatformCount: (count) => {
-      const clamped = Math.max(0, Math.min(AIHubPlatformIds.length, Math.round(count)));
-      const curHidden = new Set(get().hiddenPlatforms);
-      const visibleOrder = [
-        ...AIHubPlatformIds.filter((id) => !curHidden.has(id)),
-        ...AIHubPlatformIds.filter((id) => curHidden.has(id)),
-      ];
-      setHiddenPlatforms(visibleOrder.slice(clamped));
-    },
-
-    setPlatformSubTab: (tab) => {
-      if (get().platformSubTab !== tab) set({ platformSubTab: tab });
+    setPlatformSubTab: (platform, tab) => {
+      if (get().platformSubTabs[platform] === tab) return;
+      set((prev) => ({
+        platformSubTabs: { ...prev.platformSubTabs, [platform]: tab },
+      }));
     },
 
     setRegionFilter: (platform, value) => {
@@ -353,64 +292,60 @@ export function createAIHubFilterSlice(
       setViewMode(order[(idx + 1) % order.length] ?? "grid");
     },
 
-    setSortBy: (sort, scope) => {
-      const targetScope = scope ?? get().activePlatform;
-      applyTabFilterLocal(targetScope, { sortBy: sort });
-      persistTabFilter(targetScope);
+    setSortBy: (scope, sort) => {
+      applyTabFilterLocal(scope, { sortBy: sort });
+      persistTabFilter(scope);
     },
 
-    setSearchQuery: (query, scope) => {
-      const targetScope = scope ?? get().activePlatform;
-      applyTabFilterLocal(targetScope, { searchQuery: query });
-      persistTabFilter(targetScope);
+    setSearchQuery: (scope, query) => {
+      applyTabFilterLocal(scope, { searchQuery: query });
+      persistTabFilter(scope);
     },
 
     setGroupFilters,
 
-    toggleGroupFilter: (groupId) => {
-      const cur = selectActiveTabFilter(get()).groupFilters;
+    toggleGroupFilter: (scope, groupId) => {
+      const cur = get().tabFilters[scope].groupFilters;
       const next = cur.includes(groupId) ? cur.filter((id) => id !== groupId) : [...cur, groupId];
-      setGroupFilters(next);
+      setGroupFilters(scope, next);
     },
 
     setTierFilters,
 
-    toggleTierFilter: (tier) => {
-      const cur = selectActiveTabFilter(get()).tierFilters;
+    toggleTierFilter: (scope, tier) => {
+      const cur = get().tabFilters[scope].tierFilters;
       const next = cur.includes(tier) ? cur.filter((t) => t !== tier) : [...cur, tier];
-      setTierFilters(next);
+      setTierFilters(scope, next);
     },
 
     setHealthFilters,
 
-    toggleHealthFilter: (health) => {
-      const cur = selectActiveTabFilter(get()).healthFilters;
+    toggleHealthFilter: (scope, health) => {
+      const cur = get().tabFilters[scope].healthFilters;
       const next = cur.includes(health) ? cur.filter((h) => h !== health) : [...cur, health];
-      setHealthFilters(next);
+      setHealthFilters(scope, next);
     },
 
     setTagFilters,
 
-    toggleTagFilter: (tag) => {
-      const cur = selectActiveTabFilter(get()).tagFilters;
+    toggleTagFilter: (scope, tag) => {
+      const cur = get().tabFilters[scope].tagFilters;
       const next = cur.includes(tag) ? cur.filter((t) => t !== tag) : [...cur, tag];
-      setTagFilters(next);
+      setTagFilters(scope, next);
     },
 
     resetFilters: (scope) => {
-      const targetScope = scope ?? get().activePlatform;
-      applyTabFilterLocal(targetScope, {
+      applyTabFilterLocal(scope, {
         searchQuery: "",
         groupFilters: [],
         tierFilters: [],
         healthFilters: [],
         tagFilters: [],
       });
-      persistTabFilter(targetScope);
+      persistTabFilter(scope);
     },
 
-    selectConfigPreset: (presetId) => {
-      const scope = get().activePlatform;
+    selectConfigPreset: (scope, presetId) => {
       const cur = get().tabFilters[scope];
       if (!presetId) {
         applyTabFilterLocal(scope, {
@@ -466,10 +401,9 @@ export function createAIHubFilterSlice(
       persistTabFilter(scope);
     },
 
-    saveConfigPreset: (name, overwriteId) => {
+    saveConfigPreset: (scope, name, overwriteId) => {
       const cleanName = name.trim();
       if (!cleanName) return;
-      const scope = get().activePlatform;
       const cur = get().tabFilters[scope];
       const existing = cur.presets ?? [];
       const snapshot = {
@@ -496,8 +430,7 @@ export function createAIHubFilterSlice(
       showMoteToast(`已保存新配置「${cleanName}」`);
     },
 
-    deleteConfigPreset: (presetId) => {
-      const scope = get().activePlatform;
+    deleteConfigPreset: (scope, presetId) => {
       const cur = get().tabFilters[scope];
       const existing = cur.presets ?? [];
       const removed = existing.find((p) => p.id === presetId);
@@ -520,12 +453,28 @@ export function createAIHubFilterSlice(
     },
 
     selectMany: (keys) => {
-      set({ selectedKeys: new Set(keys) });
+      set((prev) => {
+        const next = new Set(prev.selectedKeys);
+        for (const k of keys) next.add(k);
+        return { selectedKeys: next };
+      });
     },
 
     clearSelection: () => {
       if (get().selectedKeys.size === 0) return;
       set({ selectedKeys: new Set() });
+    },
+
+    clearSelectionForPlatform: (platform) => {
+      const prefix = `${platform}:`;
+      const cur = get().selectedKeys;
+      let changed = false;
+      const next = new Set<string>();
+      for (const k of cur) {
+        if (k.startsWith(prefix)) changed = true;
+        else next.add(k);
+      }
+      if (changed) set({ selectedKeys: next });
     },
 
     renameTagInFilters: (platform, oldName, newName) => {
@@ -568,12 +517,6 @@ export function createAIHubFilterSlice(
     },
 
     hydrateFromTrace: () => {
-      const savedScope = env.traceManager.get(AIHubTraceKeys.aihubActivePlatform);
-      if ((AIHubTabScopes as readonly string[]).includes(savedScope)) {
-        applyActivePlatformLocal(savedScope as AIPlatformScope);
-      }
-      const savedHidden = env.traceManager.get(AIHubTraceKeys.aihubHiddenPlatforms);
-      applyHiddenPlatformsLocal(parseHiddenPlatforms(savedHidden));
       const savedView = env.traceManager.get(AIHubTraceKeys.aihubViewMode);
       if (savedView === "grid" || savedView === "list" || savedView === "compact") {
         if (get().viewMode !== savedView) {

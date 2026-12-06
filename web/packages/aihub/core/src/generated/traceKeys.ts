@@ -3,8 +3,6 @@
 import { registerTraceNamespace } from "@mote/core-persistence";
 
 export const AIHubTraceDefaults = {
-  "aihub.active_platform": "all",
-  "aihub.hidden_platforms": "",
   "aihub.tab_filter_all": "",
   "aihub.tab_filter_antigravity": "",
   "aihub.tab_filter_codex": "",
@@ -19,8 +17,6 @@ export const AIHubTraceDefaults = {
 export type AIHubTraceKey = keyof typeof AIHubTraceDefaults;
 
 export const AIHubTraceKeys = {
-  aihubActivePlatform: "aihub.active_platform",
-  aihubHiddenPlatforms: "aihub.hidden_platforms",
   aihubTabFilterAll: "aihub.tab_filter_all",
   aihubTabFilterAntigravity: "aihub.tab_filter_antigravity",
   aihubTabFilterCodex: "aihub.tab_filter_codex",
@@ -34,8 +30,6 @@ export const AIHubTraceKeys = {
 
 declare module "@mote/core-persistence" {
   interface OperationTraceKeyMap {
-    "aihub.active_platform": string;
-    "aihub.hidden_platforms": string;
     "aihub.tab_filter_all": string;
     "aihub.tab_filter_antigravity": string;
     "aihub.tab_filter_codex": string;

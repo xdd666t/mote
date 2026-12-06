@@ -83,7 +83,6 @@ export interface AIHubAccountActionsSlice {
 }
 
 interface AccountActionsHostState extends AIHubAccountActionsSlice {
-  readonly activePlatform: AIPlatformScope;
   readonly selectedKeys: ReadonlySet<string>;
   readonly clearSelection: () => void;
   readonly setDeleteTarget: (target: null) => void;
@@ -241,8 +240,8 @@ export function createAIHubAccountActionsSlice(
       }
     },
 
-    refreshAll: async (scope, force = true, visibleKeys) => {
-      const targetScope = scope ?? get().activePlatform;
+    refreshAll: async (scope = "all", force = true, visibleKeys) => {
+      const targetScope = scope;
       set({ refreshingAll: true });
       try {
         const payload =

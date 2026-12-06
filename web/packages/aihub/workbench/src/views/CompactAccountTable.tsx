@@ -1,0 +1,415 @@
+import React from "react";
+import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  Copy,
+  Download,
+  Edit3,
+  GripVertical,
+  Loader2,
+  Play,
+  RefreshCw,
+} from "lucide-react";
+import {
+  PlatformLogoIcon,
+  PlatformMetaMap,
+  planBadgeTone,
+  quotaTone,
+  type AIPlatformId,
+  type CheckinPlatformId,
+} from "@mote/aihub-core";
+import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
+import { AccountOverflowMenu } from "../cards/AccountCardFooter";
+
+export interface UnifiedTableRow {
+  readonly platform: AIPlatformId;
+  readonly id: string;
+  readonly title: string;
+  readonly rawIdentity: string;
+  readonly groupName?: string;
+  readonly tags?: readonly string[];
+  readonly planLabel: string;
+  readonly quotaSummary: string;
+  readonly quotaTooltip?: string;
+  readonly quotaPercent?: number;
+  readonly resetHint?: string;
+  readonly statusWarn?: string;
+  readonly alertAction?: React.ReactNode;
+  readonly isActive: boolean;
+  readonly canRefresh: boolean;
+  readonly canCheckin?: boolean;
+  readonly checkedInToday?: boolean;
+}
+
+export interface CompactAccountTableProps {
+  readonly rows: readonly UnifiedTableRow[];
+  readonly singlePlatform: AIPlatformId | null;
+  readonly canDragSort?: boolean;
+  readonly selectedKeys: ReadonlySet<string>;
+  readonly busyRefreshKey: string | null;
+  readonly busySwitchKey: string | null;
+  readonly busyCheckinId: string | null;
+  readonly restartOnSwitch?: boolean;
+  readonly hideSelection?: boolean;
+  readonly onReorder?: (platform: AIPlatformId, orderedIds: string[]) => void;
+  readonly onToggleSelect: (platform: AIPlatformId, id: string) => void;
+  readonly onToggleSelectAll: () => void;
+  readonly onCopyIdentity: (identity: string) => void;
+  readonly onOpenDetail: (platform: AIPlatformId, id: string) => void;
+  readonly onOpenPlatformTab?: (platform: AIPlatformId) => void;
+  readonly onSwitch: (platform: AIPlatformId, id: string) => void;
+  readonly onOpenLaunchOptions?: (platform: AIPlatformId, id: string, label: string) => void;
+  readonly onExport?: (platform: AIPlatformId, id: string, label: string) => void;
+  readonly onEdit?: (platform: AIPlatformId, id: string) => void;
+  readonly onRefresh: (platform: AIPlatformId, id: string) => void;
+  readonly onCheckin: (id: string) => void;
+  readonly onCheckinPlatform?: (platform: CheckinPlatformId, id: string) => void;
+  readonly onDelete: (platform: AIPlatformId, id: string, label: string) => void;
+}
+
+export const CompactAccountTable: React.FC<CompactAccountTableProps> = ({
+  rows,
+  singlePlatform,
+  canDragSort = false,
+  selectedKeys,
+  busyRefreshKey,
+  busySwitchKey,
+  busyCheckinId,
+  restartOnSwitch = true,
+  hideSelection = false,
+  onReorder,
+  onToggleSelect,
+  onToggleSelectAll,
+  onCopyIdentity,
+  onOpenDetail,
+  onOpenPlatformTab,
+  onSwitch,
+  onOpenLaunchOptions,
+  onExport,
+  onEdit,
+  onRefresh,
+  onCheckin,
+  onCheckinPlatform,
+  onDelete,
+}) => {
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const sortableEnabled = Boolean(canDragSort && singlePlatform && onReorder && rows.length > 1);
+  const allSelected =
+    rows.length > 0 && rows.every((r) => selectedKeys.has(`${r.platform}:${r.id}`));
+
+  const tableBody = (
+    <div
+      data-testid="aihub-compact-table"
+      className="overflow-hidden rounded-[14px]"
+      style={{
+        backgroundColor: "var(--mote-surface)",
+        border: "1px solid var(--mote-border)",
+        boxShadow: "var(--mote-shadow-card)",
+      }}
+    >
+      <table className="w-full border-collapse text-left text-xs">
+        <thead>
+          <tr
+            style={{
+              backgroundColor: "var(--mote-surface-subtle)",
+              borderBottom: "1px solid var(--mote-border)",
+              color: "var(--mote-text-tertiary)",
+            }}
+          >
+            {!hideSelection && (
+              <th className="w-9 px-3 py-2.5">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  aria-label="全选当前列表"
+                  onChange={onToggleSelectAll}
+                  className="h-3.5 w-3.5 cursor-pointer accent-[var(--mote-accent)]"
+                />
+              </th>
+            )}
+            <th className="px-3 py-2.5 font-medium">平台 / 账号</th>
+            <th className="px-3 py-2.5 font-medium">套餐 / 分组</th>
+            <th className="px-3 py-2.5 font-medium">真实配额 / 积分</th>
+            <th className="px-4 py-2.5 text-right font-medium">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const meta = PlatformMetaMap[row.platform];
+            const key = `${row.platform}:${row.id}`;
+            const switching = busySwitchKey === key;
+            const refreshing = busyRefreshKey === key;
+            const checkingIn =
+              busyCheckinId === `${row.platform}:${row.id}` ||
+              (row.platform === "workbuddy" && busyCheckinId === row.id);
+            const checked = selectedKeys.has(key);
+
+            return (
+              <SortableTableRow key={key} id={row.id} sortable={sortableEnabled} checked={checked}>
+                {!hideSelection && (
+                  <td className="px-3 py-2.5">
+                    <div className="flex items-center gap-1.5">
+                      {sortableEnabled && (
+                        <GripVertical size={13} className="shrink-0 opacity-45" style={{ color: "var(--mote-text-tertiary)" }} />
+                      )}
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        aria-label={`选择 ${row.title}`}
+                        onChange={() => onToggleSelect(row.platform, row.id)}
+                        className="h-3.5 w-3.5 cursor-pointer accent-[var(--mote-accent)]"
+                      />
+                    </div>
+                  </td>
+                )}
+                <td className="px-3 py-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]"
+                      style={{ backgroundColor: meta.softBg, color: meta.accent }}
+                    >
+                      <PlatformLogoIcon platform={row.platform} size={14} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="max-w-[190px] truncate font-medium" style={{ color: "var(--mote-text-primary)" }}>
+                          {row.title}
+                        </span>
+                        <button
+                          type="button"
+                          title="复制账号"
+                          aria-label="复制账号"
+                          onClick={() => onCopyIdentity(row.rawIdentity)}
+                          className="rounded p-0.5 opacity-55 cursor-pointer hover:opacity-100"
+                          style={{ color: "var(--mote-text-tertiary)" }}
+                        >
+                          <Copy size={11} />
+                        </button>
+                        {row.isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                        <span>{meta.label}</span>
+                        {onOpenPlatformTab && (
+                          <button
+                            type="button"
+                            data-testid={`table-jump-${row.platform}-${row.id}`}
+                            onClick={() => onOpenPlatformTab(row.platform)}
+                            className="inline-flex items-center gap-0.5 font-medium cursor-pointer hover:underline"
+                            style={{ color: "var(--mote-accent)" }}
+                          >
+                            <span>进入平台</span>
+                            <ArrowUpRight size={10} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </td>
+                <td className="px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <MoteBadge tone={planBadgeTone(row.planLabel)}>{row.planLabel}</MoteBadge>
+                    {row.groupName && <MoteBadge tone="neutral">{row.groupName}</MoteBadge>}
+                    {(row.tags ?? []).slice(0, 2).map((t) => (
+                      <span
+                        key={t}
+                        className="rounded px-1.5 py-0.5 text-[10px]"
+                        style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
+                      >
+                        #{t}
+                      </span>
+                    ))}
+                  </div>
+                </td>
+                <td className="px-3 py-2.5 font-mono tabular-nums" title={row.quotaTooltip}>
+                  <div className="flex items-center gap-2">
+                    <span style={{ color: "var(--mote-text-primary)" }}>{row.quotaSummary}</span>
+                    {row.quotaPercent !== undefined && (
+                      <div className="hidden w-16 sm:block">
+                        <MoteProgressBar percent={row.quotaPercent} tone={quotaTone(row.quotaPercent)} height={4} />
+                      </div>
+                    )}
+                  </div>
+                  {row.resetHint && !row.statusWarn && (
+                    <div className="mt-0.5 text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                      {row.resetHint}
+                    </div>
+                  )}
+                  {row.statusWarn && (
+                    <div className="mt-0.5 flex max-w-[260px] items-center gap-1.5 text-[10px]" style={{ color: "var(--mote-danger)" }}>
+                      <span className="truncate" title={row.statusWarn}>{row.statusWarn}</span>
+                      {row.alertAction}
+                    </div>
+                  )}
+                </td>
+                <td className="px-4 py-2.5" onPointerDown={(e) => e.stopPropagation()}>
+                  <div className="flex items-center justify-end gap-1">
+                    <MoteButton
+                      size="sm"
+                      variant={row.isActive ? "soft" : "primary"}
+                      title={
+                        row.isActive
+                          ? restartOnSwitch
+                            ? "当前已是此账号，点击可再次切号并重启客户端"
+                            : "当前已是此账号，点击可重新写入凭据"
+                          : restartOnSwitch
+                            ? "切到此账号并重启客户端"
+                            : "切到此账号"
+                      }
+                      disabled={switching}
+                      icon={switching ? <Loader2 size={11} className="animate-spin" /> : row.isActive ? <Check size={11} /> : <Play size={11} />}
+                      onClick={() => onSwitch(row.platform, row.id)}
+                    >
+                      切号
+                    </MoteButton>
+                    {onOpenLaunchOptions && (
+                      <MoteIconButton
+                        size="sm"
+                        title="切号与启动选项"
+                        aria-label="切号与启动选项"
+                        disabled={switching}
+                        onClick={() => onOpenLaunchOptions(row.platform, row.id, row.title)}
+                      >
+                        <ChevronDown size={13} />
+                      </MoteIconButton>
+                    )}
+                    {onExport && (
+                      <MoteIconButton
+                        size="sm"
+                        title="导出此账号（cockpit-tools / Mote 格式）"
+                        aria-label="导出账号"
+                        onClick={() => onExport(row.platform, row.id, row.rawIdentity)}
+                      >
+                        <Download size={13} />
+                      </MoteIconButton>
+                    )}
+                    {row.canRefresh && (
+                      <MoteIconButton
+                        size="sm"
+                        title="刷新配额"
+                        aria-label="刷新配额"
+                        disabled={refreshing}
+                        onClick={() => onRefresh(row.platform, row.id)}
+                      >
+                        <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
+                      </MoteIconButton>
+                    )}
+                    {onEdit && (
+                      <MoteIconButton
+                        size="sm"
+                        title="编辑备注与标签"
+                        aria-label="编辑备注与标签"
+                        onClick={() => onEdit(row.platform, row.id)}
+                      >
+                        <Edit3 size={13} />
+                      </MoteIconButton>
+                    )}
+                    <AccountOverflowMenu
+                      moreButtonTestId={`table-more-${row.platform}-${row.id}`}
+                      checkin={
+                        row.canCheckin
+                          ? {
+                              checkedInToday: Boolean(row.checkedInToday),
+                              busy: checkingIn,
+                              onClick: () => {
+                                if (
+                                  onCheckinPlatform &&
+                                  (row.platform === "workbuddy" ||
+                                    row.platform === "trae" ||
+                                    row.platform === "qoder")
+                                ) {
+                                  onCheckinPlatform(row.platform, row.id);
+                                } else if (row.platform === "workbuddy") {
+                                  onCheckin(row.id);
+                                }
+                              },
+                            }
+                          : undefined
+                      }
+                      onOpenDetail={() => onOpenDetail(row.platform, row.id)}
+                      onDelete={() => onDelete(row.platform, row.id, row.title)}
+                    />
+                  </div>
+                </td>
+              </SortableTableRow>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+
+  if (!sortableEnabled || !singlePlatform || !onReorder) {
+    return tableBody;
+  }
+
+  const ids = rows.map((r) => r.id);
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIdx = ids.indexOf(String(active.id));
+    const newIdx = ids.indexOf(String(over.id));
+    if (oldIdx < 0 || newIdx < 0) return;
+    onReorder(singlePlatform, arrayMove([...ids], oldIdx, newIdx));
+  };
+
+  return (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+        {tableBody}
+      </SortableContext>
+    </DndContext>
+  );
+};
+
+const SortableTableRow: React.FC<{
+  readonly id: string;
+  readonly sortable: boolean;
+  readonly checked: boolean;
+  readonly children: React.ReactNode;
+}> = ({ id, sortable, checked, children }) => {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id,
+    disabled: !sortable,
+  });
+  return (
+    <tr
+      ref={setNodeRef}
+      className={`transition-colors hover:bg-[var(--mote-surface-subtle)] ${
+        sortable ? "cursor-grab active:cursor-grabbing" : ""
+      }`}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+        opacity: isDragging ? 0.65 : 1,
+        position: isDragging ? "relative" : undefined,
+        zIndex: isDragging ? 20 : undefined,
+        borderBottom: "1px solid var(--mote-border)",
+        backgroundColor: isDragging
+          ? "var(--mote-surface-subtle)"
+          : checked
+            ? "var(--mote-accent-soft)"
+            : undefined,
+      }}
+      {...(sortable ? attributes : {})}
+      {...(sortable ? listeners : {})}
+    >
+      {children}
+    </tr>
+  );
+};

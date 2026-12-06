@@ -5,7 +5,7 @@ export {
   type AIHubStore,
   type AIHubStoreState,
 } from "./createAIHubStore";
-export { selectActiveTabFilter, createInitialTabFilters } from "./filterSlice";
+export { createInitialPlatformSubTabs, createInitialTabFilters } from "./filterSlice";
 export type { AIHubFilterSlice } from "./filterSlice";
 export type { AIHubDialogSlice } from "./dialogSlice";
 export type { AIHubAccountActionsSlice } from "./accountActionsSlice";

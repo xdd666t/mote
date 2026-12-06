@@ -89,7 +89,7 @@ func Contract() contract.FeatureContract {
 			{Method: "aihub.deleteWakeupTask", ReqTS: "{ id: string }", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.runWakeupTaskNow", ReqTS: "{ id: string }", RespTS: "{ snapshot: Record<string, unknown>; entry: Record<string, unknown> }"},
 			{Method: "aihub.listWakeupHistory", ReqTS: "{ platform?: string }", RespTS: "{ entries: unknown[] }"},
-			{Method: "aihub.focusMainWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
+			{Method: "aihub.focusMainWindow", ReqTS: "{ platform?: string }", RespTS: "{ ok: boolean }"},
 			{Method: "aihub.selectTaskbarPlatform", ReqTS: "{ platform: string }", RespTS: "{ ok: boolean }"},
 			{Method: "aihub.openUsageWindow", ReqTS: "{ platform: string; accountKey?: string; tab?: string }", RespTS: "{ ok: boolean; standalone: boolean }"},
 			{Method: "aihub.closeUsageWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},

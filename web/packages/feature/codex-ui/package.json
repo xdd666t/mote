@@ -1,0 +1,26 @@
+{
+  "name": "@mote/feature-codex-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./.tsbuild/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./.tsbuild/index.d.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@mote/aihub-core": "workspace:*",
+    "@mote/aihub-usage": "workspace:*",
+    "@mote/aihub-workbench": "workspace:*",
+    "@mote/core-design-system": "workspace:*",
+    "@mote/core-navigation": "workspace:*",
+    "lucide-react": "^0.511.0"
+  },
+  "peerDependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  }
+}

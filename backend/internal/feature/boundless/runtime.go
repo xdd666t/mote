@@ -79,7 +79,16 @@ func (r *Runtime) loadConfig() {
 		if loaded.Mode == "" {
 			loaded.Mode = ModeUninstalled
 		}
+		needsSave := false
+		if loaded.Installed && strings.TrimSpace(loaded.InstallID) == "" {
+			// 旧版本升级迁入：赋予一次性安装 ID，确保曾内置固化的旧侧栏记录被重置为默认不固定。
+			loaded.InstallID = randomBoundlessToken()[:16]
+			needsSave = true
+		}
 		r.cfg = loaded
+		if needsSave {
+			_ = r.saveConfigLocked(context.Background())
+		}
 	}
 }
 
@@ -132,10 +141,12 @@ func (r *Runtime) snapshotLocked() StatusSnapshot {
 		manifestCopy = append(json.RawMessage(nil), r.manifestRaw...)
 	}
 	return StatusSnapshot{
-		Installed:        r.cfg.Installed,
-		Running:          running,
-		Mode:             r.cfg.Mode,
-		SourcePath:       r.cfg.SourcePath,
+		Installed:            r.cfg.Installed,
+		Running:              running,
+		Mode:                 r.cfg.Mode,
+		InstallID:            r.cfg.InstallID,
+		NeedsInitialPinReset: r.cfg.Installed && r.cfg.InstallID != "" && r.cfg.SyncedPinInstallID != r.cfg.InstallID,
+		SourcePath:           r.cfg.SourcePath,
 		EndpointURL:      r.endpointURL,
 		SessionToken:     r.sessionToken,
 		Version:          r.version,
@@ -163,7 +174,6 @@ func (r *Runtime) AutoInstall(ctx context.Context) (StatusSnapshot, error) {
 	}
 	asset, err := resolveLatestReleaseAsset(ctx, r.rawHTTPClient())
 	if err != nil {
-		r.setErrorAndBroadcast(err.Error())
 		return r.Snapshot(), err
 	}
 	return r.InstallArchive(ctx, asset.DownloadURL, asset.SHA256)
@@ -178,6 +188,8 @@ func (r *Runtime) MountLocal(ctx context.Context, localDir string) (StatusSnapsh
 	r.stopProcLocked()
 	r.cfg.Installed = true
 	r.cfg.Mode = ModeLocalDir
+	r.cfg.InstallID = randomBoundlessToken()[:16]
+	r.cfg.SyncedPinInstallID = ""
 	r.cfg.SourcePath = layout.RootDir
 	r.cfg.RemoteURL = ""
 	r.cfg.RemoteToken = ""
@@ -202,6 +214,8 @@ func (r *Runtime) MountRemote(ctx context.Context, rawURL, token string) (Status
 	r.stopProcLocked()
 	r.cfg.Installed = true
 	r.cfg.Mode = ModeRemoteURL
+	r.cfg.InstallID = randomBoundlessToken()[:16]
+	r.cfg.SyncedPinInstallID = ""
 	r.cfg.SourcePath = ""
 	r.cfg.RemoteURL = cleanURL
 	r.cfg.RemoteToken = strings.TrimSpace(token)
@@ -240,6 +254,8 @@ func (r *Runtime) InstallArchive(ctx context.Context, source, expectedSHA256 str
 	r.mu.Lock()
 	r.cfg.Installed = true
 	r.cfg.Mode = ModeManaged
+	r.cfg.InstallID = randomBoundlessToken()[:16]
+	r.cfg.SyncedPinInstallID = ""
 	r.cfg.SourcePath = layout.RootDir
 	r.cfg.RemoteURL = ""
 	r.cfg.RemoteToken = ""
@@ -428,6 +444,21 @@ func (r *Runtime) SetEnabledWorkshops(ctx context.Context, ids []string) (Status
 		return snap, err
 	}
 	r.emitSnapshot()
+	return snap, nil
+}
+
+// AckInitialPins 确认宿主前端已完成本次安装的默认侧栏不固定初始化。
+func (r *Runtime) AckInitialPins(ctx context.Context, installID string) (StatusSnapshot, error) {
+	r.mu.Lock()
+	cleanID := strings.TrimSpace(installID)
+	if r.cfg.Installed && r.cfg.InstallID != "" && (cleanID == "" || cleanID == r.cfg.InstallID) {
+		if r.cfg.SyncedPinInstallID != r.cfg.InstallID {
+			r.cfg.SyncedPinInstallID = r.cfg.InstallID
+			_ = r.saveConfigLocked(ctx)
+		}
+	}
+	snap := r.snapshotLocked()
+	r.mu.Unlock()
 	return snap, nil
 }
 

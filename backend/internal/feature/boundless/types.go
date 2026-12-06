@@ -16,21 +16,25 @@ const (
 
 // ConfigState 持久化用户对无界（Boundless）模块的挂载来源与启用工坊配置。
 type ConfigState struct {
-	Installed        bool     `json:"installed"`
-	Mode             string   `json:"mode"`
-	SourcePath       string   `json:"sourcePath,omitempty"`
-	RemoteURL        string   `json:"remoteUrl,omitempty"`
-	RemoteToken      string   `json:"remoteToken,omitempty"`
-	EnabledWorkshops []string `json:"enabledWorkshops,omitempty"`
-	AutoStart        bool     `json:"autoStart"`
+	Installed          bool     `json:"installed"`
+	Mode               string   `json:"mode"`
+	InstallID          string   `json:"installId,omitempty"`
+	SyncedPinInstallID string   `json:"syncedPinInstallId,omitempty"`
+	SourcePath         string   `json:"sourcePath,omitempty"`
+	RemoteURL          string   `json:"remoteUrl,omitempty"`
+	RemoteToken        string   `json:"remoteToken,omitempty"`
+	EnabledWorkshops   []string `json:"enabledWorkshops,omitempty"`
+	AutoStart          bool     `json:"autoStart"`
 }
 
 // StatusSnapshot 返回给前端的 Boundless 模块实时状态快照。
 type StatusSnapshot struct {
-	Installed        bool            `json:"installed"`
-	Running          bool            `json:"running"`
-	Mode             string          `json:"mode"`
-	SourcePath       string          `json:"sourcePath"`
+	Installed            bool            `json:"installed"`
+	Running              bool            `json:"running"`
+	Mode                 string          `json:"mode"`
+	InstallID            string          `json:"installId,omitempty"`
+	NeedsInitialPinReset bool            `json:"needsInitialPinReset,omitempty"`
+	SourcePath           string          `json:"sourcePath"`
 	EndpointURL      string          `json:"endpointUrl"`
 	SessionToken     string          `json:"sessionToken,omitempty"`
 	Version          string          `json:"version"`

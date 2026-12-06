@@ -4,11 +4,11 @@ package persistence
 // 各业务工坊（aihub / doc / media / sysgeek 等）的私有键在各自 internal/feature/<id>/ 中自声明，
 // 由 mote-cli arch gen-trace 同步至对应前端包并经 arch check 强制校验。
 var DefaultOperationTraceValues = map[string]string{
-	"shell.active_route":   "aihub",
+	"shell.active_route":   "ai-overview",
 	"shell.sidebar_mode":   "expanded",
 	"shell.sidebar_hidden": "false",
 	"shell.sidebar_width":  "",
-	"shell.pinned_routes":  "aihub,systools",
+	"shell.pinned_routes":  "ai-overview,codex,antigravity,workbuddy,systools",
 	"toolbox.search_query": "",
 
 	"settings.theme_mode":    "system",

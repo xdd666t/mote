@@ -28,11 +28,30 @@ var (
 	twBraceGroupRe    = regexp.MustCompile(`\{([^}]+)\}`)
 )
 
+// aiSidebarFeaturePackages 定义归属 AI 平台体系的独立侧边栏 Tab 功能包。
+var aiSidebarFeaturePackages = map[string]bool{
+	"ai-overview-ui": true,
+	"codex-ui":       true,
+	"antigravity-ui": true,
+	"workbuddy-ui":   true,
+	"trae-ui":        true,
+	"qoder-ui":       true,
+	"kiro-ui":        true,
+	"cursor-ui":      true,
+}
+
 // autonomousWorkshopRPCPrefixMap 定义独立业务工坊允许调用的自身 RPC 前缀（除共享平台前缀外）。
 var autonomousWorkshopRPCPrefixMap = map[string]string{
-	"aihub-ui":     "aihub",
-	"systools-ui":  "systools",
-	"boundless-ui": "boundless",
+	"ai-overview-ui": "aihub",
+	"codex-ui":       "aihub",
+	"antigravity-ui": "aihub",
+	"workbuddy-ui":   "aihub",
+	"trae-ui":        "aihub",
+	"qoder-ui":       "aihub",
+	"kiro-ui":        "aihub",
+	"cursor-ui":      "aihub",
+	"systools-ui":    "systools",
+	"boundless-ui":   "boundless",
 }
 
 var sharedPlatformRPCPrefixes = map[string]bool{
@@ -375,8 +394,8 @@ func validateWebSpecifier(filePath, pkgRoot, slashRel, layer, pkgName, spec stri
 		}
 	}
 
-	// B4. 严禁非 AIHub 层（core/app/domain/desktop-app/其他 feature）直接导入 @mote/aihub-* 内部子包
-	if strings.HasPrefix(spec, "@mote/aihub-") && layer != "aihub" && !(layer == "feature" && pkgName == "aihub-ui") {
+	// B4. 严禁非 AIHub 层（core/app/domain/desktop-app/非 AI 体系 feature）直接导入 @mote/aihub-* 内部子包
+	if strings.HasPrefix(spec, "@mote/aihub-") && layer != "aihub" && !(layer == "feature" && aiSidebarFeaturePackages[pkgName]) {
 		errs = append(errs, fmt.Sprintf("禁止越界导入 AIHub 内部子包 (%s -> %s)", slashRel, spec))
 		return errs
 	}
@@ -433,7 +452,7 @@ func validateWebSpecifier(filePath, pkgRoot, slashRel, layer, pkgName, spec stri
 					"instances":  {"core": true},
 					"automation": {"core": true},
 					"transfer":   {"core": true},
-					"platforms":  {"core": true, "usage": true},
+					"workbench":  {"core": true, "usage": true, "instances": true, "automation": true, "transfer": true},
 				}
 				if allowSet, known := allowed[pkgName]; known && !allowSet[targetSub] {
 					errs = append(errs, fmt.Sprintf("违反前端 aihub/* 子包单向 DAG (%s -> %s)", slashRel, spec))

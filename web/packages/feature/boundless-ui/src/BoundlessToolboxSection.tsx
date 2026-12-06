@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
   Download,
@@ -45,25 +45,42 @@ export const BoundlessToolboxSection: React.FC = () => {
   const [showRemoteForm, setShowRemoteForm] = useState(false);
   const [remoteUrl, setRemoteUrl] = useState("http://127.0.0.1:18280");
   const [confirmUninstallOpen, setConfirmUninstallOpen] = useState(false);
+  const suppressBroadcastErrRef = useRef(false);
+  const lastToastedErrRef = useRef("");
 
-  const applySnapshot = useCallback((raw: unknown) => {
+  const ackInitialPins = useCallback(
+    (installId: string) => {
+      void env.backend.call("boundless.ackInitialPins", { installId }).catch(() => {});
+    },
+    [env.backend],
+  );
+
+  const applySnapshot = useCallback((raw: unknown, toastAsyncError = false) => {
     const parsed = parseBoundlessStatusSnapshot(raw);
     setSnapshot(parsed);
-    syncBoundlessSnapshotToRegistry(parsed);
+    syncBoundlessSnapshotToRegistry(parsed, ackInitialPins);
+    if (toastAsyncError && !suppressBroadcastErrRef.current && parsed.lastError) {
+      if (parsed.lastError !== lastToastedErrRef.current) {
+        lastToastedErrRef.current = parsed.lastError;
+        showMoteToast(parsed.lastError, { tone: "error" });
+      }
+    } else if (!parsed.lastError) {
+      lastToastedErrRef.current = "";
+    }
     return parsed;
-  }, []);
+  }, [ackInitialPins]);
 
   useEffect(() => {
     let cancelled = false;
     void env.backend
       .call("boundless.status", {})
       .then((raw) => {
-        if (!cancelled) applySnapshot(raw);
+        if (!cancelled) applySnapshot(raw, false);
       })
       .catch(() => {});
 
     const unsub = env.backend.subscribe("boundless.updated", (payload) => {
-      applySnapshot(payload);
+      applySnapshot(payload, true);
     });
     return () => {
       cancelled = true;
@@ -77,16 +94,19 @@ export const BoundlessToolboxSection: React.FC = () => {
     successMsg?: string,
   ) => {
     setBusyAction(actionKey);
+    suppressBroadcastErrRef.current = true;
     try {
       const res = await task();
-      applySnapshot(res);
+      applySnapshot(res, false);
       if (successMsg) {
         showMoteToast(successMsg, { tone: "success" });
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      lastToastedErrRef.current = msg;
       showMoteToast(`操作失败：${msg}`, { tone: "error" });
     } finally {
+      suppressBroadcastErrRef.current = false;
       setBusyAction(null);
     }
   };
@@ -393,16 +413,6 @@ export const BoundlessToolboxSection: React.FC = () => {
           >
             <X size={12} />
           </button>
-        </div>
-      )}
-
-      {snapshot?.lastError && (
-        <div
-          className="mt-1.5 truncate text-[11px]"
-          title={snapshot.lastError}
-          style={{ color: "var(--mote-danger)" }}
-        >
-          {snapshot.lastError}
         </div>
       )}
 

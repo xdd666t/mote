@@ -168,7 +168,9 @@ function installMemoryLocalStorage() {
 function createTestEnv(): {
   env: AppEnvironment;
   traceSetSpy: ReturnType<typeof vi.spyOn>;
+  emit: (topic: string, payload: unknown) => void;
 } {
+  const listeners = new Map<string, Set<(payload: unknown) => void>>();
   const backend = {
     call: vi.fn(async (method: string) => {
       if (method === "trace.snapshot") return {};
@@ -180,7 +182,12 @@ function createTestEnv(): {
       }
       return {};
     }),
-    subscribe: vi.fn(() => () => {}),
+    subscribe: vi.fn((topic: string, cb: (payload: unknown) => void) => {
+      const set = listeners.get(topic) ?? new Set();
+      set.add(cb);
+      listeners.set(topic, set);
+      return () => set.delete(cb);
+    }),
     setHttpBaseUrl: vi.fn(),
     startWindowDrag: vi.fn(),
     stageFiles: vi.fn(async () => []),
@@ -189,6 +196,7 @@ function createTestEnv(): {
   const traceManager = new OperationTraceManager({
     backend: backend as unknown as TraceBackendTransport,
   });
+  traceManager.set(OperationTraceKeys.shellPinnedRoutes, "aihub,systools");
   const traceSetSpy = vi.spyOn(traceManager, "set");
   return {
     env: {
@@ -196,6 +204,9 @@ function createTestEnv(): {
       traceManager,
     } as unknown as AppEnvironment,
     traceSetSpy,
+    emit: (topic: string, payload: unknown) => {
+      listeners.get(topic)?.forEach((cb) => cb(payload));
+    },
   };
 }
 
@@ -418,6 +429,22 @@ describe("createShellStore sidebar & toolbox orchestration", () => {
 
     store.dispose?.();
     store2.dispose?.();
+    env.traceManager.dispose();
+  });
+
+  it("live-syncs pinnedRouteIds when receiving trace.updated SSE for shell.pinned_routes", () => {
+    const { env, emit } = createTestEnv();
+    const store = createShellStore(env);
+    expect(store.getState().pinnedRouteIds).toEqual(["aihub", "systools"]);
+
+    emit("trace.updated", {
+      updates: {
+        [OperationTraceKeys.shellPinnedRoutes]: "doc,aihub,systools",
+      },
+    });
+    expect(store.getState().pinnedRouteIds).toEqual(["doc", "aihub", "systools"]);
+
+    store.dispose?.();
     env.traceManager.dispose();
   });
 

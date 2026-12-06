@@ -11,6 +11,7 @@ declare module "@mote/app-desktop-ipc" {
     "boundless.setEnabledWorkshops": { req: { workshopIds: string[] }; resp: Record<string, unknown> };
     "boundless.start": { req: Record<string, never>; resp: Record<string, unknown> };
     "boundless.stop": { req: Record<string, never>; resp: Record<string, unknown> };
+    "boundless.ackInitialPins": { req: { installId?: string }; resp: Record<string, unknown> };
     "boundless.uninstall": { req: Record<string, never>; resp: Record<string, unknown> };
   }
 

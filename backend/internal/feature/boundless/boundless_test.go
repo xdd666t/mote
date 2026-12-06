@@ -51,6 +51,16 @@ func TestBoundlessRemoteMountToggleAndUninstall(t *testing.T) {
 	if !snap.Installed || !snap.Running || snap.Mode != ModeRemoteURL || snap.Version != "0.1.0" {
 		t.Fatalf("unexpected snap: %+v", snap)
 	}
+	if !snap.NeedsInitialPinReset || snap.InstallID == "" {
+		t.Fatalf("expected NeedsInitialPinReset=true on fresh install, got %+v", snap)
+	}
+	snap, err = rt.AckInitialPins(context.Background(), snap.InstallID)
+	if err != nil {
+		t.Fatalf("AckInitialPins failed: %v", err)
+	}
+	if snap.NeedsInitialPinReset {
+		t.Fatalf("expected NeedsInitialPinReset=false after ack, got %+v", snap)
+	}
 	if len(snap.EnabledWorkshops) != 2 {
 		t.Fatalf("expected 2 enabled workshops, got %v", snap.EnabledWorkshops)
 	}

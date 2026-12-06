@@ -1,10 +1,9 @@
 import "./generated/rpcContract";
 import "./generated/traceKeys";
-import "./traceMigration";
 
 export * from "./generated/traceKeys";
-export * from "./traceMigration";
 export * from "./types";
+export * from "./pinnedPlatforms";
 export * from "./usageFormatters";
 export * from "./platformMeta";
 export * from "./quotaEffective";

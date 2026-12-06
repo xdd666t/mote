@@ -1,5 +1,5 @@
 import "../generated/rpcContract";
-import "../traceMigration";
+import "../generated/traceKeys";
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import {
   createScopedStoreContext,
@@ -51,6 +51,17 @@ export function createAIHubStore(env: AppEnvironment): AIHubStore {
         })
       : () => {};
 
+  const unsubRemoteTrace = env.backend.subscribe("trace.updated", (payload) => {
+    if (disposed || !payload || typeof payload !== "object") return;
+    const updates = (payload as { updates?: Record<string, string> }).updates;
+    if (!updates) return;
+    if (Object.keys(updates).some((k) => k.startsWith("aihub."))) {
+      if (typeof env.traceManager.hydrateFromBackend === "function") {
+        void env.traceManager.hydrateFromBackend();
+      }
+    }
+  });
+
   const unsubUpdated = env.backend.subscribe("aihub.updated", (payload) => {
     if (!disposed && payload && typeof payload === "object") {
       store.getState().applySnapshot(payload as unknown as AIHubSnapshot);
@@ -81,6 +92,7 @@ export function createAIHubStore(env: AppEnvironment): AIHubStore {
       if (disposed) return;
       disposed = true;
       unsubTrace();
+      unsubRemoteTrace();
       unsubUpdated();
       unsubProgress();
       if (progressClearTimer) {

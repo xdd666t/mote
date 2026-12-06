@@ -26,6 +26,7 @@ func Contract() contract.FeatureContract {
 			{Method: "boundless.setEnabledWorkshops", ReqTS: "{ workshopIds: string[] }", RespTS: "Record<string, unknown>"},
 			{Method: "boundless.start", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "boundless.stop", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
+			{Method: "boundless.ackInitialPins", ReqTS: "{ installId?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "boundless.uninstall", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 		},
 	}
@@ -85,6 +86,15 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar) {
 	})
 	bind("boundless.stop", func(_ context.Context, _ json.RawMessage) (any, error) {
 		return r.Stop(), nil
+	})
+	bind("boundless.ackInitialPins", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			InstallID string `json:"installId"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.AckInitialPins(ctx, p.InstallID)
 	})
 	bind("boundless.uninstall", func(ctx context.Context, _ json.RawMessage) (any, error) {
 		return r.Uninstall(ctx)

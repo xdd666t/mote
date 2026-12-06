@@ -216,42 +216,6 @@ export function samePresets(
   return true;
 }
 
-export function parseHiddenPlatforms(raw: string | undefined): AIPlatformId[] {
-  if (!raw || !raw.trim()) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    const allowed = new Set<string>(AIHubPlatformIds);
-    const seen = new Set<AIPlatformId>();
-    const out: AIPlatformId[] = [];
-    for (const item of parsed) {
-      if (typeof item === "string" && allowed.has(item)) {
-        const pid = item as AIPlatformId;
-        if (!seen.has(pid)) {
-          seen.add(pid);
-          out.push(pid);
-        }
-      }
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-
-export function serializeHiddenPlatforms(hidden: readonly AIPlatformId[]): string {
-  const allowed = new Set<string>(AIHubPlatformIds);
-  const seen = new Set<AIPlatformId>();
-  const normalized: AIPlatformId[] = [];
-  for (const id of hidden) {
-    if (allowed.has(id) && !seen.has(id)) {
-      seen.add(id);
-      normalized.push(id);
-    }
-  }
-  return normalized.length === 0 ? "" : JSON.stringify(normalized);
-}
-
 export function createDefaultTabFilterState(): AIHubTabFilterState {
   return {
     sortBy: "manual",

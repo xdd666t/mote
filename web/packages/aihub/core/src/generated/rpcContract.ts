@@ -80,7 +80,7 @@ declare module "@mote/app-desktop-ipc" {
     "aihub.deleteWakeupTask": { req: { id: string }; resp: Record<string, unknown> };
     "aihub.runWakeupTaskNow": { req: { id: string }; resp: { snapshot: Record<string, unknown>; entry: Record<string, unknown> } };
     "aihub.listWakeupHistory": { req: { platform?: string }; resp: { entries: unknown[] } };
-    "aihub.focusMainWindow": { req: Record<string, never>; resp: { ok: boolean } };
+    "aihub.focusMainWindow": { req: { platform?: string }; resp: { ok: boolean } };
     "aihub.selectTaskbarPlatform": { req: { platform: string }; resp: { ok: boolean } };
     "aihub.openUsageWindow": { req: { platform: string; accountKey?: string; tab?: string }; resp: { ok: boolean; standalone: boolean } };
     "aihub.closeUsageWindow": { req: Record<string, never>; resp: { ok: boolean } };
