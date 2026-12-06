@@ -5,7 +5,6 @@ import type {
   AIPlatformId,
   AIPlatformScope,
   CodexAccountRecord,
-  FloatingCardState,
   RegionFilterValue,
 } from "./types";
 
@@ -313,12 +312,6 @@ export class AIHubState extends ObservableStateBase {
   public platformSubTab: PlatformSubTab = "accounts";
   public viewMode: AIHubViewMode = "grid";
   public currentFirst = true;
-  public floatingCardState: FloatingCardState = {
-    visible: false,
-    alwaysOnTop: true,
-    opacity: 1.0,
-    supported: false,
-  };
   private tabFilters: Record<AIPlatformScope, AIHubTabFilterState> = {
     all: createDefaultTabFilterState(),
     codex: createDefaultTabFilterState(),
@@ -485,11 +478,6 @@ export class AIHubState extends ObservableStateBase {
   public setCurrentFirst(enabled: boolean): void {
     if (this.currentFirst === enabled) return;
     this.currentFirst = enabled;
-    this.notify();
-  }
-
-  public setFloatingCardState(next: FloatingCardState): void {
-    this.floatingCardState = next;
     this.notify();
   }
 

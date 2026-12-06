@@ -15,6 +15,7 @@ import {
 } from "./typesPlatforms";
 
 export * from "./typesPlatforms";
+export * from "./typesInstances";
 export { DefaultAntigravitySmartRefreshSettings, type AntigravitySmartRefreshSettings };
 
 export type AIPlatformId = "codex" | "antigravity" | "workbuddy" | "trae" | "qoder" | "kiro" | "cursor";
@@ -109,21 +110,12 @@ export const DefaultAutoGuardSettings: AutoGuardSettings = {
   cursor: { ...DefaultPercentAutoSwitchConfig },
 };
 
-export interface ManagedInstance {
-  readonly id: string;
-  readonly platform: AIPlatformId;
-  readonly name: string;
-  readonly isDefault?: boolean;
-  readonly profileDir: string;
-  readonly bindAccountId?: string;
-  readonly launchMode: "app" | "cli";
-  readonly workDir?: string;
-  readonly extraArgs?: string;
-  readonly lastPid?: number;
-  readonly running: boolean;
-  readonly createdAt: number;
-  readonly lastLaunchedAt?: number;
-}
+import type {
+  DeviceFingerprintProfile,
+  ManagedInstance,
+  ProxyBindingConfig,
+  ProxyProfileView,
+} from "./typesInstances";
 
 export interface WakeupTask {
   readonly id: string;
@@ -152,13 +144,6 @@ export interface WakeupHistoryEntry {
   readonly summary: string;
   readonly durationMs: number;
   readonly executedAt: number;
-}
-
-export interface FloatingCardState {
-  readonly visible: boolean;
-  readonly alwaysOnTop: boolean;
-  readonly opacity: number;
-  readonly supported: boolean;
 }
 
 export interface AIHubSettings {
@@ -662,6 +647,11 @@ export interface AIHubSnapshot {
   readonly kiroAccounts?: readonly KiroAccountRecord[];
   readonly cursorAccounts?: readonly CursorAccountRecord[];
   readonly instances?: readonly ManagedInstance[];
+  readonly proxyProfiles?: readonly ProxyProfileView[];
+  readonly fingerprintProfiles?: readonly DeviceFingerprintProfile[];
+  readonly accountProxyBindings?: Readonly<Record<string, ProxyBindingConfig>>;
+  readonly platformDefaultProxies?: Readonly<Record<string, ProxyBindingConfig>>;
+  readonly accountFingerprints?: Readonly<Record<string, string>>;
   readonly wakeupTasks?: readonly WakeupTask[];
   readonly oauthSession?: OAuthSessionView;
 }

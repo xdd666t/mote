@@ -16,6 +16,8 @@ import {
 import { AccountCardFooter } from "./AccountCardFooter";
 import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
+import { PlatformUsageStrip } from "../usage/PlatformUsageStrip";
+import type { PlatformAccountUsageSummary } from "../usage/types";
 
 export interface WorkBuddyAccountCardProps {
   readonly account: WorkBuddyAccountRecord;
@@ -29,6 +31,10 @@ export interface WorkBuddyAccountCardProps {
   readonly restartOnSwitch?: boolean;
   readonly sortable: boolean;
   readonly nowMs: number;
+  readonly usageSummary?: PlatformAccountUsageSummary;
+  readonly usageCurrency?: string;
+  readonly usageFxRate?: number;
+  readonly onOpenUsage?: () => void;
   readonly onToggleSelect: () => void;
   readonly onCopyIdentity: () => void;
   readonly onOpenDetail: () => void;
@@ -54,6 +60,10 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
   restartOnSwitch = true,
   sortable,
   nowMs,
+  usageSummary,
+  usageCurrency = "USD",
+  usageFxRate = 1,
+  onOpenUsage,
   onToggleSelect,
   onCopyIdentity,
   onOpenDetail,
@@ -190,6 +200,16 @@ export const WorkBuddyAccountCard: React.FC<WorkBuddyAccountCardProps> = ({
           )}
         </div>
       )}
+
+      <PlatformUsageStrip
+        platform="workbuddy"
+        accountId={account.id}
+        tier={q?.planBadge || q?.planLabel || "FREE"}
+        summary={usageSummary}
+        currency={usageCurrency}
+        fxRate={usageFxRate}
+        onOpenUsage={onOpenUsage}
+      />
 
       {/* 底栏动作 */}
       <AccountCardFooter

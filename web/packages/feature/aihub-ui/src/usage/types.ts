@@ -280,3 +280,81 @@ export interface AGPricingState {
   readonly fxUpdatedAt?: number;
   readonly fxSource?: string;
 }
+
+export interface PlatformUsageCapabilities {
+  readonly platform: string;
+  readonly mode: "token_full" | "token_session" | "token_conditional" | "credits_snapshot" | string;
+  readonly sourceKind: "local" | "cloud" | "hybrid" | string;
+  readonly sourceLabel: string;
+  readonly hasCacheMetrics: boolean;
+  readonly hasLatencyMetrics: boolean;
+  readonly hasErrorEvents: boolean;
+  readonly hasBucketPrediction: boolean;
+  readonly hasPricingTable: boolean;
+  readonly hasSmartRefresh: boolean;
+  readonly canManualSync: boolean;
+  readonly dataSourceHint: string;
+  readonly limitationNotice?: string;
+}
+
+export interface KiroCreditsDeltaEntry {
+  readonly id: string;
+  readonly accountId: string;
+  readonly accountLabel: string;
+  readonly timestampMs: number;
+  readonly creditsUsed: number;
+  readonly deltaCredits: number;
+  readonly creditsTotal: number;
+  readonly bonusUsed?: number;
+  readonly remainingPercent: number;
+  readonly resetAtMs?: number;
+}
+
+export interface PlatformAccountUsageSummary extends AGAccountUsageSummary {
+  readonly accountKey?: string;
+  readonly metricMode?: "usd_budget" | "usd_spent_only" | "credits_ledger" | string;
+  readonly periodLabel?: string;
+  readonly officialCostUsd?: number | null;
+  readonly officialLimitUsd?: number | null;
+  readonly creditsUsed?: number | null;
+  readonly creditsTotal?: number | null;
+  readonly dailyBurnCredits?: number | null;
+  readonly estDaysLeft?: number | null;
+  readonly syncStatus?: "ready" | "no_local_logs" | "cloud_unfetched" | "cloud_unavailable" | string;
+  readonly syncHint?: string;
+}
+
+export interface PlatformUsageSummariesResponse {
+  readonly platform: string;
+  readonly updatedAtMs: number;
+  readonly currency: string;
+  readonly fxRate: number;
+  readonly pricingMode: "standard" | "promo" | string;
+  readonly capabilities: PlatformUsageCapabilities;
+  readonly summaries: Readonly<Record<string, PlatformAccountUsageSummary>>;
+  readonly smartRefresh?: AGSmartRefreshRuntimeStatus | null;
+}
+
+export interface PlatformUsageDashboardResult extends Omit<AGUsageDashboardResult, "smartRefresh"> {
+  readonly platform: string;
+  readonly capabilities: PlatformUsageCapabilities;
+  readonly smartRefresh?: AGSmartRefreshRuntimeStatus | null;
+  readonly syncStatus?: string;
+  readonly syncHint?: string;
+  readonly creditsUsed?: number | null;
+  readonly creditsTotal?: number | null;
+  readonly dailyBurnCredits?: number | null;
+  readonly estDaysLeft?: number | null;
+  readonly creditsLedger?: readonly KiroCreditsDeltaEntry[];
+}
+
+export interface PlatformUsageEventsPage extends AGUsageEventsPage {
+  readonly platform: string;
+  readonly capabilities: PlatformUsageCapabilities;
+  readonly syncStatus?: string;
+  readonly syncHint?: string;
+}
+
+export interface PlatformPricingState extends AGPricingState {
+  readonly platform: string;
+}

@@ -323,8 +323,13 @@ type persistedHubStateV4 struct {
 	TraeCheckinSchedules  map[string]wbCheckinSchedule `json:"traeCheckinSchedules,omitempty"`
 	QoderCheckinLogs      []PlatformCheckinLogRecord   `json:"qoderCheckinLogs,omitempty"`
 	QoderCheckinSchedules map[string]wbCheckinSchedule `json:"qoderCheckinSchedules,omitempty"`
-	Instances           []ManagedInstance            `json:"instances,omitempty"`
-	WakeupTasks            []WakeupTask         `json:"wakeupTasks,omitempty"`
+	Instances                  []ManagedInstance             `json:"instances,omitempty"`
+	ProxyProfiles              []storedProxyProfile          `json:"proxyProfiles,omitempty"`
+	FingerprintProfiles        []DeviceFingerprintProfile    `json:"fingerprintProfiles,omitempty"`
+	AccountProxyBindings       map[string]ProxyBindingConfig `json:"accountProxyBindings,omitempty"`
+	AccountFingerprintBindings map[string]string             `json:"accountFingerprintBindings,omitempty"`
+	PlatformDefaultProxies     map[string]ProxyBindingConfig `json:"platformDefaultProxies,omitempty"`
+	WakeupTasks                []WakeupTask                  `json:"wakeupTasks,omitempty"`
 	WakeupHistory          []WakeupHistoryEntry `json:"wakeupHistory,omitempty"`
 	SwitchRestartMigrated            bool                 `json:"switchRestartMigrated,omitempty"`
 	SafetyDefaultsMigrated           bool                 `json:"safetyDefaultsMigrated,omitempty"`
@@ -468,6 +473,7 @@ func normalizeLoadedStateV4(s *persistedHubStateV4) {
 		s.WakeupHistory = make([]WakeupHistoryEntry, 0)
 	}
 	normalizeNewPlatformsStateV4(s)
+	normalizeProxyAndFingerprintStateV4(s)
 	if s.Settings.AutoGuard.Codex.ScopeMode == "" {
 		s.Settings.AutoGuard = defaultAutoGuardSettings()
 	}

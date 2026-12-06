@@ -16,6 +16,8 @@ import {
 import { AccountCardFooter } from "./AccountCardFooter";
 import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
+import { PlatformUsageStrip } from "../usage/PlatformUsageStrip";
+import type { PlatformAccountUsageSummary } from "../usage/types";
 
 export interface KiroAccountCardProps {
   readonly account: KiroAccountRecord;
@@ -28,6 +30,10 @@ export interface KiroAccountCardProps {
   readonly restartOnSwitch?: boolean;
   readonly sortable: boolean;
   readonly nowMs: number;
+  readonly usageSummary?: PlatformAccountUsageSummary;
+  readonly usageCurrency?: string;
+  readonly usageFxRate?: number;
+  readonly onOpenUsage?: () => void;
   readonly onToggleSelect: () => void;
   readonly onCopyIdentity: () => void;
   readonly onOpenDetail: () => void;
@@ -51,6 +57,10 @@ export const KiroAccountCard: React.FC<KiroAccountCardProps> = ({
   restartOnSwitch = true,
   sortable,
   nowMs,
+  usageSummary,
+  usageCurrency = "USD",
+  usageFxRate = 1,
+  onOpenUsage,
   onToggleSelect,
   onCopyIdentity,
   onOpenDetail,
@@ -178,6 +188,16 @@ export const KiroAccountCard: React.FC<KiroAccountCardProps> = ({
           )}
         </div>
       )}
+
+      <PlatformUsageStrip
+        platform="kiro"
+        accountId={account.id}
+        tier={planLabel}
+        summary={usageSummary}
+        currency={usageCurrency}
+        fxRate={usageFxRate}
+        onOpenUsage={onOpenUsage}
+      />
 
       <AccountCardFooter
         isActive={isActive}

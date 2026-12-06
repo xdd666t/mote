@@ -22,6 +22,7 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 	if !ok {
 		return fmt.Errorf("未找到 WorkBuddy 账号: %s", accountID)
 	}
+	ctx = r.withAccountProxy(ctx, PlatformWorkBuddy, accountID)
 	origAccessSealed := acc.AccessTokenSealed
 	origRefreshSealed := acc.RefreshTokenSealed
 	access := strings.TrimSpace(r.openSecret(origAccessSealed))
@@ -156,6 +157,8 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 	}
 
 	r.mu.Lock()
+	var updatedWB storedWorkBuddyAccount
+	foundWB := false
 	for i := range r.state.WorkBuddyAccounts {
 		a := &r.state.WorkBuddyAccounts[i]
 		if a.ID == accountID {
@@ -197,11 +200,16 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 				a.ReauthReason = ""
 			}
 			a.LastRefreshedAt = nowMs
+			updatedWB = *a
+			foundWB = true
 			break
 		}
 	}
 	_ = r.saveStateLocked(ctx)
 	r.mu.Unlock()
+	if resErr == nil && foundWB {
+		r.onWorkBuddyQuotaUpdated(updatedWB)
+	}
 	return resErr
 }
 
@@ -211,6 +219,7 @@ func (r *Runtime) GetWorkBuddyCheckinStatus(ctx context.Context, accountID strin
 	if !ok {
 		return WorkBuddyCheckinState{}, fmt.Errorf("未找到 WorkBuddy 账号: %s", accountID)
 	}
+	ctx = r.withAccountProxy(ctx, PlatformWorkBuddy, accountID)
 	access := strings.TrimSpace(r.openSecret(acc.AccessTokenSealed))
 	state, err := r.fetchWorkBuddyCheckinStatus(ctx, access, acc.UID, acc.EnterpriseID, acc.Domain)
 	if err != nil {
@@ -236,6 +245,7 @@ func (r *Runtime) PerformWorkBuddyCheckin(ctx context.Context, accountID string)
 	if !ok {
 		return r.Snapshot(), WorkBuddyCheckinState{}, fmt.Errorf("未找到 WorkBuddy 账号: %s", accountID)
 	}
+	ctx = r.withAccountProxy(ctx, PlatformWorkBuddy, accountID)
 	access := strings.TrimSpace(r.openSecret(acc.AccessTokenSealed))
 	req, err := r.newWorkBuddyRequest(ctx, http.MethodPost, "/v2/billing/meter/daily-checkin", map[string]any{}, access, acc.UID, acc.EnterpriseID, acc.Domain, false)
 	if err != nil {

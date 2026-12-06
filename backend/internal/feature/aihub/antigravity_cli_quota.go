@@ -167,6 +167,25 @@ func (r *Runtime) fetchAntigravityQuotaViaCLI(ctx context.Context, acc storedAnt
 		"ANTIGRAVITY_APP_DATA_DIR",
 		"JETSKI_OAUTH_TOKEN",
 	}
+	proxySpec, hasCtxProxy := resolvedProxyFromContext(ctx)
+	if !hasCtxProxy {
+		proxySpec = r.resolveEffectiveProxyForAccount(PlatformAntigravity, acc.ID)
+	}
+	if proxySpec.FailClosed && proxySpec.Mode == ProxyModeProfile && proxySpec.Host == "" {
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_PROXY_MISSING", Message: "已开启 Fail-Closed 但绑定代理档案不存在", FallbackOK: false}
+	}
+	bridgeURL := ""
+	if proxySpec.needsLocalBridge() {
+		br, brErr := startLocalProxyBridge(proxySpec)
+		if brErr != nil {
+			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_PROXY_BRIDGE", Message: brErr.Error(), FallbackOK: false}
+		}
+		defer br.Close()
+		bridgeURL = br.ProxyURL()
+	}
+	_, proxyEnv, proxyRemoveEnv := buildProxyLaunchArtifacts(proxySpec, bridgeURL)
+	extraEnv = append(extraEnv, proxyEnv...)
+	removeEnv = append(removeEnv, proxyRemoveEnv...)
 
 	// 1. 校验 agy 版本 >= 1.5.22
 	verCtx, verCancel := context.WithTimeout(ctx, agCLIVersionTimeout)

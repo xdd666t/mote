@@ -31,6 +31,7 @@ func (r *Runtime) refreshTraeAccount(ctx context.Context, accountID string) erro
 	if !ok {
 		return fmt.Errorf("未找到 Trae 账号: %s", accountID)
 	}
+	ctx = r.withAccountProxy(ctx, PlatformTrae, accountID)
 	variant := normalizeTraeVariant(acc.Variant)
 	spec := traeSpecForVariant(variant)
 	accessTok := r.openSecret(acc.AccessTokenSealed)
@@ -194,6 +195,9 @@ func (r *Runtime) refreshTraeAccount(ctx context.Context, accountID string) erro
 	}
 	acc.LastRefreshedAt = now
 	r.persistTraeAccountUpdate(ctx, acc)
+	if usageRaw != nil {
+		r.onTraeQuotaUpdated(ctx, acc)
+	}
 	if usageRaw == nil && len(errs) > 0 {
 		return errors.New(acc.QuotaError)
 	}

@@ -3,29 +3,25 @@ import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
 import { DefaultAIHubSettings, DefaultAntigravitySmartRefreshSettings, type AIPlatformId } from "./types";
 import { MoteConfirmDialog, showMoteToast } from "@mote/core-design-system";
-import { AntigravityUsageModal } from "./usage/AntigravityUsageModal";
-import { useAntigravityUsage } from "./usage/useAntigravityUsage";
+import { PlatformUsageModal } from "./usage/PlatformUsageModal";
+import { usePlatformUsage } from "./usage/usePlatformUsage";
 import { AIHubEmptyState } from "./AIHubEmptyState";
 import {
   collectScopedCategoryCounts,
   collectScopedTags,
-  filterAndSortAntigravity,
-  filterAndSortCodex,
-  filterAndSortCursor,
-  filterAndSortKiro,
-  filterAndSortQoder,
-  filterAndSortTrae,
-  filterAndSortWorkBuddy,
   mergeVisibleReorder,
 } from "./accountFilters";
 import {
   buildFallbackTagsByPlatform,
   buildPlatformVisibleKeys,
   buildTagUsageCountsByPlatform,
+  collectVisibleUsagePlatforms,
+  computeFilteredPlatformAccounts,
   countPlatformRegions,
   extractExtraLists,
   getScopedTotalCount,
   getSortedAccountIds,
+  resolveActiveUsageKey,
   resolveDetailAccount,
 } from "./aihubPageHelpers";
 import { AccountGridSection } from "./AccountGridSection";
@@ -102,70 +98,30 @@ export const AIHubPage: React.FC = () => {
     ],
   );
 
-  const filteredCodex = useMemo(
+  const filtered = useMemo(
     () =>
-      state.activePlatform === "all" || state.activePlatform === "codex"
-        ? filterAndSortCodex(snap?.codexAccounts ?? [], { ...baseCriteria, activeAccountId: activeIds.codex })
-        : [],
-    [snap?.codexAccounts, state.activePlatform, baseCriteria, activeIds.codex],
+      computeFilteredPlatformAccounts(snap, state.activePlatform, baseCriteria, activeIds, state.regionFilters),
+    [snap, state.activePlatform, baseCriteria, activeIds, state.regionFilters],
   );
-  const filteredAG = useMemo(
-    () =>
-      state.activePlatform === "all" || state.activePlatform === "antigravity"
-        ? filterAndSortAntigravity(snap?.antigravityAccounts ?? [], { ...baseCriteria, activeAccountId: activeIds.antigravity })
-        : [],
-    [snap?.antigravityAccounts, state.activePlatform, baseCriteria, activeIds.antigravity],
-  );
+  const {
+    codex: filteredCodex,
+    antigravity: filteredAG,
+    workbuddy: filteredWB,
+    trae: filteredTrae,
+    qoder: filteredQoder,
+    kiro: filteredKiro,
+    cursor: filteredCursor,
+  } = filtered;
   const agyCli = useAgyCliController(env, {
     enabled: state.activePlatform === "antigravity" || filteredAG.some((a) => detectAntigravityCliIssue(a) !== null),
   });
-  const activeAGAccount = (snap?.antigravityAccounts ?? []).find((a) => a.id === activeIds.antigravity);
-  const agUsage = useAntigravityUsage(env, Boolean(snap) && (state.activePlatform === "antigravity" || filteredAG.length > 0), activeAGAccount?.email);
+  const visibleUsagePlatforms = useMemo(
+    () => collectVisibleUsagePlatforms(snap, state.activePlatform, filtered),
+    [snap, state.activePlatform, filtered],
+  );
+  const platformUsage = usePlatformUsage(env, visibleUsagePlatforms);
   const handleInstallAgyCli = () => void agyCli.installOrReveal();
   const extraLists = useMemo(() => extractExtraLists(snap), [snap]);
-  const filteredWB = useMemo(
-    () =>
-      state.activePlatform === "all" || state.activePlatform === "workbuddy"
-        ? filterAndSortWorkBuddy(snap?.workBuddyAccounts ?? [], { ...baseCriteria, activeAccountId: activeIds.workbuddy })
-        : [],
-    [snap?.workBuddyAccounts, state.activePlatform, baseCriteria, activeIds.workbuddy],
-  );
-  const filteredTrae = useMemo(
-    () =>
-      state.activePlatform === "all" || state.activePlatform === "trae"
-        ? filterAndSortTrae(snap?.traeAccounts ?? [], {
-            ...baseCriteria,
-            activeAccountId: activeIds.trae,
-            regionFilter: state.activePlatform === "trae" ? state.regionFilters.trae : "all",
-          })
-        : [],
-    [snap?.traeAccounts, state.activePlatform, baseCriteria, activeIds.trae, state.regionFilters.trae],
-  );
-  const filteredQoder = useMemo(
-    () =>
-      state.activePlatform === "all" || state.activePlatform === "qoder"
-        ? filterAndSortQoder(snap?.qoderAccounts ?? [], {
-            ...baseCriteria,
-            activeAccountId: activeIds.qoder,
-            regionFilter: state.activePlatform === "qoder" ? state.regionFilters.qoder : "all",
-          })
-        : [],
-    [snap?.qoderAccounts, state.activePlatform, baseCriteria, activeIds.qoder, state.regionFilters.qoder],
-  );
-  const filteredKiro = useMemo(
-    () =>
-      state.activePlatform === "all" || state.activePlatform === "kiro"
-        ? filterAndSortKiro(snap?.kiroAccounts ?? [], { ...baseCriteria, activeAccountId: activeIds.kiro })
-        : [],
-    [snap?.kiroAccounts, state.activePlatform, baseCriteria, activeIds.kiro],
-  );
-  const filteredCursor = useMemo(
-    () =>
-      state.activePlatform === "all" || state.activePlatform === "cursor"
-        ? filterAndSortCursor(snap?.cursorAccounts ?? [], { ...baseCriteria, activeAccountId: activeIds.cursor })
-        : [],
-    [snap?.cursorAccounts, state.activePlatform, baseCriteria, activeIds.cursor],
-  );
 
   const scopedTags = useMemo(
     () => collectScopedTags(state.activePlatform, snap?.codexAccounts ?? [], snap?.antigravityAccounts ?? [], snap?.workBuddyAccounts ?? [], registeredTags, extraLists),
@@ -280,7 +236,6 @@ export const AIHubPage: React.FC = () => {
           reconciling={state.reconciling}
           searchQuery={state.searchQuery}
           summary={snap?.summary}
-          floatingCardVisible={state.floatingCardState.visible}
           subTabContext={
             snap && singlePlatform
               ? {
@@ -355,7 +310,6 @@ export const AIHubPage: React.FC = () => {
           onToggleViewMode={() => vm.cycleViewMode()}
           onTogglePrivacy={() => void vm.togglePrivacyMode()}
           onRefreshAll={() => void vm.refreshAll(state.activePlatform, true, visibleKeys)}
-          onToggleFloatingCard={() => void vm.toggleFloatingCard()}
           onOpenImport={() => vm.state.openImportDialog(defaultPlatform, "file")}
           onImportAllLocal={() => void vm.importAllDetectedLocal()}
           onOpenBackupExport={() => vm.state.openBackupDialog({ initialTab: "export", platform: state.activePlatform })}
@@ -366,7 +320,9 @@ export const AIHubPage: React.FC = () => {
           onOpenTagManager={() => vm.state.setTagManagerOpen(true)}
           canRestartClient={Boolean(focusedClient && (focusedClient.clientExeExists || focusedClient.installKind === "msix"))}
           onRestartClient={singlePlatform ? () => void vm.restartClient(singlePlatform) : undefined}
-          onOpenAntigravityUsage={() => agUsage.openModal(activeAGAccount?.email || "all", "overview")}
+          onOpenPlatformUsage={(p) =>
+            platformUsage.openModal(p, resolveActiveUsageKey(snap, p, activeIds), "overview")
+          }
           onOpenSettings={() => vm.state.setSettingsDialogOpen(true)}
         />
 
@@ -447,6 +403,9 @@ export const AIHubPage: React.FC = () => {
           <InstancesPanel
             platform={singlePlatform}
             instances={snap.instances ?? []}
+            proxyProfiles={snap.proxyProfiles}
+            fingerprintProfiles={snap.fingerprintProfiles}
+            platformDefaultProxy={snap.platformDefaultProxies?.[singlePlatform]}
             codexAccounts={snap.codexAccounts}
             antigravityAccounts={snap.antigravityAccounts}
             workBuddyAccounts={snap.workBuddyAccounts}
@@ -457,13 +416,29 @@ export const AIHubPage: React.FC = () => {
             privacyMode={privacy}
             busyInstanceId={state.busyInstanceId}
             batchBusy={state.batchBusy}
-            onUpsertInstance={(form) => vm.upsertInstance(form)}
-            onDeleteInstance={(id) => vm.deleteInstance(id)}
-            onStartInstance={(id) => vm.startInstance(id)}
-            onStopInstance={(id, force) => vm.stopInstance(id, force)}
-            onStopAll={(p, force) => vm.stopAllInstances(p, force)}
+            onUpsertInstance={(form) => vm.instances.upsertInstance(form)}
+            onDeleteInstance={(id) => vm.instances.deleteInstance(id)}
+            onStartInstance={(id) => vm.instances.startInstance(id)}
+            onStopInstance={(id, force) => vm.instances.stopInstance(id, force)}
+            onStopAll={(p, force) => vm.instances.stopAllInstances(p, force)}
+            onPreflightInstance={(id, probe) => vm.instances.preflightInstance(id, probe)}
+            onCloneInstance={(id, n) => vm.instances.cloneInstance(id, n)}
+            onResetInstanceProfile={(id, keep) => vm.instances.resetInstanceProfile(id, keep)}
+            onFocusInstanceWindow={(id) => vm.instances.focusInstanceWindow(id)}
+            onBootstrapQoderInstance={(id) => vm.instances.bootstrapQoderInstance(id)}
+            onUpsertProxyProfile={(inP) => vm.instances.upsertProxyProfile(inP)}
+            onDeleteProxyProfile={(id) => vm.instances.deleteProxyProfile(id)}
+            onProbeProxyProfile={(id) => vm.instances.probeProxyProfile(id)}
+            onProbeAllProxies={() => vm.instances.probeAllProxies()}
+            onProbeProxyBinding={(p, acc, cfg) => vm.instances.probeProxyBinding(p, acc, cfg)}
+            onSetPlatformDefaultProxy={(p, cfg) => vm.instances.setPlatformDefaultProxy(p, cfg)}
+            onUpsertFingerprintProfile={(inF) => vm.instances.upsertFingerprintProfile(inF)}
+            onGenerateFingerprintProfile={(n, h) => vm.instances.generateFingerprintProfile(n, h)}
+            onCaptureHostFingerprint={(p, n) => vm.instances.captureHostFingerprint(p, n)}
+            onDeleteFingerprintProfile={(id) => vm.instances.deleteFingerprintProfile(id)}
             onOpenDir={(path) => void vm.openPath(path)}
             onPickDirectory={(t) => vm.transfer.pickDirectory(t)}
+            onCopyText={(t, lbl) => void vm.copyText(t, lbl)}
           />
         ) : singlePlatform && state.platformSubTab === "automation" && snap ? (
           <AutomationPanel
@@ -581,10 +556,10 @@ export const AIHubPage: React.FC = () => {
             nowMs={nowMs}
             agyCliInstalling={agyCli.busy}
             agyCliReady={agyCli.ready}
-            agUsageSummaries={agUsage.summariesByAccountId}
-            agUsageCurrency={agUsage.currency}
-            agUsageFxRate={agUsage.fxRate}
-            onOpenAGUsage={(email) => agUsage.openModal(email, "overview")}
+            usageByPlatform={platformUsage.summariesByPlatform}
+            usageCurrency={platformUsage.currency}
+            usageFxRate={platformUsage.fxRate}
+            onOpenPlatformUsage={(p, key) => platformUsage.openModal(p, key, "overview")}
             onReorder={handleReorder}
             onToggleSelect={(p, id) => vm.state.toggleSelect(p, id)}
             onCopyIdentity={(id) => void vm.copyText(id, "账号标识")}
@@ -729,20 +704,21 @@ export const AIHubPage: React.FC = () => {
 
       <GroupManagerDialog open={state.groupManagerOpen} initialPlatform={defaultPlatform} groups={groups} onClose={() => vm.state.setGroupManagerOpen(false)} onUpsertGroup={(p, name, id) => vm.upsertGroup(p, name, id)} onDeleteGroup={(id) => vm.deleteGroup(id)} />
       <TagManagerDialog open={state.tagManagerOpen} initialPlatform={defaultPlatform} tags={registeredTags} tagUsageCountsByPlatform={tagUsageCountsByPlatform} onClose={() => vm.state.setTagManagerOpen(false)} onUpsertTag={(p, name, id) => vm.transfer.upsertTag(p, name, id)} onDeleteTag={(id) => vm.transfer.deleteTag(id)} />
-      <AntigravityUsageModal
-        open={agUsage.modal.open}
+      <PlatformUsageModal
+        open={platformUsage.modal.open}
+        platform={platformUsage.modal.platform}
         env={env}
-        initialAccountEmail={agUsage.modal.accountEmail}
-        initialTab={agUsage.modal.initialTab}
+        initialAccountKey={platformUsage.modal.accountKey}
+        initialTab={platformUsage.modal.initialTab}
         smartRefreshSettings={settings.antigravitySmartRefresh ?? DefaultAntigravitySmartRefreshSettings}
         privacyMode={privacy}
-        onClose={agUsage.closeModal}
+        onClose={platformUsage.closeModal}
         onUpdateSmartRefresh={async (next) => {
           await vm.updateSettings({ antigravitySmartRefresh: next });
-          void agUsage.refreshSummaries(false);
+          void platformUsage.refreshPlatforms(undefined, false);
         }}
         onOpenSettings={() => vm.state.setSettingsDialogOpen(true)}
-        onAfterManualScan={() => void agUsage.refreshSummaries(false)}
+        onAfterManualScan={(p) => void platformUsage.refreshPlatform(p, false)}
       />
 
       <AIHubSettingsDialog
@@ -764,6 +740,18 @@ export const AIHubPage: React.FC = () => {
         groups={groups}
         tags={registeredTags}
         fallbackTagsByPlatform={fallbackTagsByPlatform}
+        proxyProfiles={snap?.proxyProfiles}
+        fingerprintProfiles={snap?.fingerprintProfiles}
+        accountProxy={
+          state.metaEditTarget
+            ? snap?.accountProxyBindings?.[`${state.metaEditTarget.platform}:${state.metaEditTarget.id}`]
+            : undefined
+        }
+        accountFingerprintId={
+          state.metaEditTarget
+            ? snap?.accountFingerprints?.[`${state.metaEditTarget.platform}:${state.metaEditTarget.id}`]
+            : undefined
+        }
         onClose={() => vm.state.setMetaEditTarget(null)}
         onSaveMeta={(notes, tags, groupId) =>
           state.metaEditTarget
@@ -771,6 +759,8 @@ export const AIHubPage: React.FC = () => {
             : Promise.resolve(false)
         }
         onSaveCodexApiKey={(form) => vm.upsertCodexApiKey(form)}
+        onSaveAccountProxy={(p, id, cfg) => vm.instances.setAccountProxy(p, id, cfg)}
+        onSaveAccountFingerprint={(p, id, fpId) => vm.instances.setAccountFingerprint(p, id, fpId)}
         onCreateTag={(p, name) => vm.transfer.upsertTag(p, name)}
         onOpenTagManager={() => vm.state.setTagManagerOpen(true)}
       />

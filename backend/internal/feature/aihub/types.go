@@ -515,8 +515,13 @@ type HubSnapshot struct {
 	QoderAccounts       []QoderAccountRecord       `json:"qoderAccounts"`
 	KiroAccounts        []KiroAccountRecord        `json:"kiroAccounts"`
 	CursorAccounts      []CursorAccountRecord      `json:"cursorAccounts"`
-	Instances           []ManagedInstance          `json:"instances,omitempty"`
-	WakeupTasks         []WakeupTask               `json:"wakeupTasks,omitempty"`
+	Instances                  []ManagedInstance             `json:"instances,omitempty"`
+	ProxyProfiles              []ProxyProfileView            `json:"proxyProfiles,omitempty"`
+	FingerprintProfiles        []DeviceFingerprintProfile    `json:"fingerprintProfiles,omitempty"`
+	AccountProxyBindings       map[string]ProxyBindingConfig `json:"accountProxyBindings,omitempty"`
+	AccountFingerprintBindings map[string]string             `json:"accountFingerprintBindings,omitempty"`
+	PlatformDefaultProxies     map[string]ProxyBindingConfig `json:"platformDefaultProxies,omitempty"`
+	WakeupTasks                []WakeupTask                  `json:"wakeupTasks,omitempty"`
 	OAuthSession        *OAuthSessionView          `json:"oauthSession,omitempty"`
 }
 

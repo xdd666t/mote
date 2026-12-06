@@ -46,6 +46,9 @@ type Runtime struct {
 	onBroadcast  func(topic string, payload any)
 	onNotify     func(DesktopNotification)
 	httpClient   *http.Client
+	proxyPool    *proxyTransportPool
+	proxyBridges *instanceProxyBridgeManager
+	proxyProbeURL string
 	state               persistedHubStateV4
 	accountLocks        sync.Map // string(platform:id) -> *sync.Mutex
 	platformSwitchLocks sync.Map // string(switch:platform) -> *sync.Mutex
@@ -126,8 +129,9 @@ type Runtime struct {
 	previewMu      sync.Mutex
 	importPreviews map[string]*pendingImportBundle
 
-	// 后台定时自动刷新 / 自动签到 / 自动备份 / 定时唤醒 / Antigravity 智能刷新生命周期
+	// 后台定时自动刷新 / 自动签到 / 自动备份 / 定时唤醒 / Antigravity 智能刷新 / 全平台用量统计
 	agUsage          *agUsageService
+	platformUsage    *platformUsageService
 	bgCtx            context.Context
 	bgCancel         context.CancelFunc
 	bgWG             sync.WaitGroup
@@ -200,6 +204,14 @@ func newRuntimeInternal(
 	if isolatedHost {
 		defaultLauncher = noopClientLauncher{}
 	}
+	proxyPool := newProxyTransportPool()
+	baseTransport := &http.Transport{
+		Proxy:                 netutil.ResolveProxy,
+		MaxIdleConns:          16,
+		MaxIdleConnsPerHost:   8,
+		IdleConnTimeout:       60 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+	}
 	r := &Runtime{
 		paths:               paths,
 		homeDir:             homeDir,
@@ -216,14 +228,13 @@ func newRuntimeInternal(
 		autoSwitchLast:      make(map[string]int64),
 		riskGuard:           newRiskGuardState(),
 		refreshFlight:       newAccountRefreshFlight(),
+		proxyPool:           proxyPool,
+		proxyBridges:        newInstanceProxyBridgeManager(),
 		httpClient: &http.Client{
 			Timeout: 25 * time.Second,
-			Transport: &http.Transport{
-				Proxy:                 netutil.ResolveProxy,
-				MaxIdleConns:          16,
-				MaxIdleConnsPerHost:   8,
-				IdleConnTimeout:       60 * time.Second,
-				ResponseHeaderTimeout: 20 * time.Second,
+			Transport: &accountProxyRoundTripper{
+				fallback: baseTransport,
+				pool:     proxyPool,
 			},
 		},
 		codexUsageURL:         "https://chatgpt.com/backend-api/wham/usage",
@@ -245,6 +256,7 @@ func newRuntimeInternal(
 		agCache:             make(map[string]agCachedQuota),
 		importPreviews:      make(map[string]*pendingImportBundle),
 		agUsage:             newAGUsageService(paths.DataDir, homeDir, isolatedHost),
+		platformUsage:       newPlatformUsageService(paths.DataDir),
 		bgCtx:               bgCtx,
 		bgCancel:            bgCancel,
 		schedWake:           make(chan struct{}, 1),
@@ -320,6 +332,12 @@ func (r *Runtime) Shutdown(_ context.Context) {
 		r.CancelOAuth("")
 		r.bgCancel()
 		r.bgWG.Wait()
+		if r.proxyBridges != nil {
+			r.proxyBridges.StopAll()
+		}
+		if r.proxyPool != nil {
+			r.proxyPool.closeAll()
+		}
 		if r.httpClient != nil {
 			r.httpClient.CloseIdleConnections()
 		}
@@ -458,14 +476,13 @@ func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile bool) Hub
 	recycledCount := len(r.state.RecycledAccounts)
 	instances := make([]ManagedInstance, len(r.state.Instances))
 	copy(instances, r.state.Instances)
+	proxyViews, fpViews, accProxies, accFPs, platProxies := r.projectIsolationViewsLocked()
 	wakeupTasks := make([]WakeupTask, len(r.state.WakeupTasks))
 	copy(wakeupTasks, r.state.WakeupTasks)
 	r.mu.RUnlock()
 
 	for i := range instances {
-		if instances[i].LastPID > 0 {
-			instances[i].Running = r.launcher().IsPIDRunning(instances[i].LastPID)
-		}
+		instances[i] = r.annotateInstanceForView(instances[i])
 	}
 
 	codexPublic := make([]CodexAccountRecord, len(codexStored))
@@ -522,8 +539,13 @@ func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile bool) Hub
 		QoderAccounts:       qoderPublic,
 		KiroAccounts:        kiroPublic,
 		CursorAccounts:      cursorPublic,
-		Instances:           instances,
-		WakeupTasks:         wakeupTasks,
+		Instances:                  instances,
+		ProxyProfiles:              proxyViews,
+		FingerprintProfiles:        fpViews,
+		AccountProxyBindings:       accProxies,
+		AccountFingerprintBindings: accFPs,
+		PlatformDefaultProxies:     platProxies,
+		WakeupTasks:                wakeupTasks,
 		OAuthSession:        oauthCopy,
 	}
 }

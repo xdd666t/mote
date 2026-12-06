@@ -152,17 +152,7 @@ func workBuddyInstanceAuthFilePath(profileDir string) string {
 }
 
 func workBuddyInstanceIsolatedEnv(profileDir string) []string {
-	env := []string{
-		"HOME=" + profileDir,
-		"USERPROFILE=" + profileDir,
-	}
-	switch runtime.GOOS {
-	case "linux":
-		env = append(env, "XDG_DATA_HOME="+filepath.Join(profileDir, ".local", "share"))
-	case "windows":
-		env = append(env, "LOCALAPPDATA="+filepath.Join(profileDir, "localappdata"))
-	}
-	return env
+	return buildIsolatedDesktopBaseEnv(profileDir)
 }
 
 func (r *Runtime) prepareWorkBuddyInstanceDir(ctx context.Context, inst ManagedInstance) ([]string, error) {
@@ -198,6 +188,9 @@ func (r *Runtime) prepareCursorInstanceDir(inst ManagedInstance) error {
 
 func (r *Runtime) prepareTraeInstanceDir(ctx context.Context, inst ManagedInstance) (string, error) {
 	exeKey := PlatformTrae
+	if strings.TrimSpace(inst.TargetVariant) != "" {
+		exeKey = normalizeTraeVariant(inst.TargetVariant)
+	}
 	if strings.TrimSpace(inst.BindAccountID) == "" {
 		return exeKey, nil
 	}
@@ -214,10 +207,7 @@ func (r *Runtime) prepareTraeInstanceDir(ctx context.Context, inst ManagedInstan
 }
 
 func (r *Runtime) prepareKiroInstanceDir(inst ManagedInstance) ([]string, error) {
-	env := []string{
-		"HOME=" + inst.ProfileDir,
-		"USERPROFILE=" + inst.ProfileDir,
-	}
+	env := buildIsolatedDesktopBaseEnv(inst.ProfileDir)
 	if strings.TrimSpace(inst.BindAccountID) == "" {
 		return env, nil
 	}
@@ -233,12 +223,12 @@ func (r *Runtime) prepareKiroInstanceDir(inst ManagedInstance) ([]string, error)
 	return env, nil
 }
 
-func (r *Runtime) prepareQoderInstanceDir(inst ManagedInstance) (string, []string, error) {
-	env := []string{
-		"HOME=" + inst.ProfileDir,
-		"USERPROFILE=" + inst.ProfileDir,
-	}
+func (r *Runtime) prepareQoderInstanceDir(inst ManagedInstance, fp *DeviceFingerprintProfile) (string, []string, error) {
+	env := buildIsolatedDesktopBaseEnv(inst.ProfileDir)
 	exeKey := PlatformQoder
+	if strings.TrimSpace(inst.TargetVariant) != "" {
+		exeKey = normalizeQoderChannel(inst.TargetVariant)
+	}
 	if strings.TrimSpace(inst.BindAccountID) == "" {
 		return exeKey, env, nil
 	}
@@ -263,8 +253,11 @@ func (r *Runtime) prepareQoderInstanceDir(inst ManagedInstance) (string, []strin
 		return "", nil, errors.New("Qoder 账号缺少 accessToken，请重新登录")
 	}
 
-	// 1. 写入实例独立 HOME 下的 CLI 凭据（始终安全且不触碰宿主全局）
+	// 1. 写入实例独立 HOME 下的 CLI 凭据（先绑定稳定 CLI machine_id 再加密，始终不触碰宿主全局）
 	cliDir := filepath.Join(inst.ProfileDir, spec.CLIDir, ".auth")
+	if fp != nil {
+		_ = applyQoderCLIMachineID(cliDir, *fp)
+	}
 	cliProfile := buildQoderClientProfile(acc, info, accessTok, refreshTok, false)
 	if rawCLI, err := json.Marshal(cliProfile); err == nil {
 		if encCLI, err := qoderEncryptCLIBytes(cliDir, rawCLI); err == nil {

@@ -31,6 +31,7 @@ type qoderCampaign struct {
 }
 
 func (r *Runtime) qoderSashRequest(ctx context.Context, acc storedQoderAccount, method, pathAndQuery string, body any) (int, []byte, storedQoderAccount, error) {
+	ctx = r.withAccountProxy(ctx, PlatformQoder, acc.ID)
 	ch := normalizeQoderChannel(acc.Channel)
 	endpoint := r.qoderOpenAPIBase(ch)
 	renewed := false

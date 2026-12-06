@@ -119,15 +119,6 @@ func BuildTrayMenuItems(contrib *contract.TrayContribution, cb TrayCallbacks) []
 				}
 			},
 		},
-		{
-			ID:    "mote_toggle_floating",
-			Label: "显示 / 隐藏悬浮额度卡",
-			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				if cb.OnToggleFloatingCard != nil {
-					go cb.OnToggleFloatingCard()
-				}
-			},
-		},
 	}
 
 	if contrib != nil && len(contrib.Items) > 0 {

@@ -1,7 +1,6 @@
 import { Sparkles } from "lucide-react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { AIHubPage } from "./AIHubPage";
-import { FloatingCardApp } from "./floating/FloatingCardApp";
 import { TaskbarQuickSwitcherPopover } from "./popover/TaskbarQuickSwitcherPopover";
 
 export const AIHUB_ROUTE_ID = "aihub";
@@ -24,7 +23,6 @@ export const aihubFeatureManifest: FeatureManifest = {
   icon: Sparkles,
   renderPage: () => <AIHubPage />,
   extraViews: {
-    "floating-card": () => <FloatingCardApp />,
     "taskbar-popover": () => <TaskbarQuickSwitcherPopover />,
   },
 };

@@ -34,11 +34,10 @@ func ShouldStartSilently(flagSilent, noWindow, openedAtLogin bool, args []string
 }
 
 type TrayCallbacks struct {
-	OnShowWindow         func()
-	OnToggleFloatingCard func()
-	OnFeatureAction      func(actionID string)
-	OnCheckUpdate        func()
-	OnExitApp            func()
+	OnShowWindow    func()
+	OnFeatureAction func(actionID string)
+	OnCheckUpdate   func()
+	OnExitApp       func()
 }
 
 func SetupSystemTray(cb TrayCallbacks) (*mygo.Tray, error) {

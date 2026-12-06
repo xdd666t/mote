@@ -53,6 +53,7 @@ func (r *Runtime) refreshKiroAccount(ctx context.Context, accountID string) erro
 	if !ok {
 		return fmt.Errorf("未找到 Kiro 账号: %s", accountID)
 	}
+	ctx = r.withAccountProxy(ctx, PlatformKiro, accountID)
 	accessTok := r.openSecret(acc.AccessTokenSealed)
 	refreshTok := r.openSecret(acc.RefreshTokenSealed)
 	clientSecret := r.openSecret(acc.ClientSecretSealed)
@@ -162,6 +163,7 @@ func (r *Runtime) refreshKiroAccount(ctx context.Context, accountID string) erro
 	acc.ReauthReason = ""
 	acc.LastRefreshedAt = time.Now().UnixMilli()
 	r.persistKiroAccountUpdate(ctx, acc)
+	r.onKiroQuotaUpdated(acc)
 	return nil
 }
 

@@ -19,25 +19,32 @@ func (r *Runtime) managedInstancesRoot() string {
 	return filepath.Join(base, "aihub_instances")
 }
 
-// ListInstances 返回全部或指定平台的受管多开实例（附实时 PID 存活态）。
+// ListInstances 返回全部或指定平台的受管多开实例（附实时 PID、代理与指纹可观测状态）。
 func (r *Runtime) ListInstances(platformID string) []ManagedInstance {
 	plat := strings.ToLower(strings.TrimSpace(platformID))
 	r.mu.RLock()
-	out := make([]ManagedInstance, 0, len(r.state.Instances))
+	raw := make([]ManagedInstance, 0, len(r.state.Instances))
 	for _, inst := range r.state.Instances {
 		if plat == "" || plat == "all" || inst.Platform == plat {
-			cp := inst
-			if cp.LastPID > 0 {
-				cp.Running = r.launcher().IsPIDRunning(cp.LastPID)
-			}
-			out = append(out, cp)
+			raw = append(raw, inst)
 		}
 	}
 	r.mu.RUnlock()
+	out := make([]ManagedInstance, 0, len(raw))
+	for _, inst := range raw {
+		out = append(out, r.annotateInstanceForView(inst))
+	}
 	return out
 }
 
-// UpsertInstance 新建或编辑一个受管多开实例（目录严格限定在受管根目录下）。
+func normalizeExtensionsMode(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), ExtensionsModeIsolated) {
+		return ExtensionsModeIsolated
+	}
+	return ExtensionsModeShared
+}
+
+// UpsertInstance 新建或编辑一个受管多开实例（目录严格限定在受管根目录下，自动锁定粘性设备指纹并加密自定义代理凭据）。
 func (r *Runtime) UpsertInstance(ctx context.Context, in ManagedInstanceInput) (HubSnapshot, ManagedInstance, error) {
 	plat := strings.ToLower(strings.TrimSpace(in.Platform))
 	if !isValidPlatform(plat) {
@@ -51,6 +58,9 @@ func (r *Runtime) UpsertInstance(ctx context.Context, in ManagedInstanceInput) (
 	if launchMode != "cli" {
 		launchMode = "app"
 	}
+	fpMode := normalizeFingerprintMode(in.FingerprintMode)
+	extMode := normalizeExtensionsMode(in.ExtensionsMode)
+	targetVariant := strings.ToLower(strings.TrimSpace(in.TargetVariant))
 
 	now := time.Now().UnixMilli()
 	var saved ManagedInstance
@@ -72,8 +82,40 @@ func (r *Runtime) UpsertInstance(ctx context.Context, in ManagedInstanceInput) (
 		cur.Name = name
 		cur.BindAccountID = strings.TrimSpace(in.BindAccountID)
 		cur.LaunchMode = launchMode
+		cur.TargetVariant = targetVariant
+		cur.ExtensionsMode = extMode
+		if in.SyncEditorPrefs != nil {
+			cur.SyncEditorPrefs = *in.SyncEditorPrefs
+		}
 		cur.WorkDir = strings.TrimSpace(in.WorkDir)
 		cur.ExtraArgs = strings.TrimSpace(in.ExtraArgs)
+		if strings.TrimSpace(in.FingerprintMode) != "" {
+			cur.FingerprintMode = fpMode
+		}
+		if cur.FingerprintMode == "" {
+			cur.FingerprintMode = FingerprintModeAutoIsolated
+		}
+		if cur.FingerprintMode == FingerprintModeBoundProfile {
+			cur.FingerprintID = strings.TrimSpace(in.FingerprintID)
+		} else {
+			cur.FingerprintID = ""
+		}
+		if cur.FingerprintMode == FingerprintModeAutoIsolated && cur.InlineFingerprint == nil {
+			fp := newGeneratedFingerprintProfile(name+" 独立指纹", plat)
+			cur.InlineFingerprint = &fp
+		}
+		if in.DisableTelemetry != nil {
+			cur.DisableTelemetry = *in.DisableTelemetry
+		}
+		if in.Proxy != nil {
+			prevProxy := cur.Proxy
+			cleanedProxy, pErr := r.sanitizeAndSealProxyBinding(*in.Proxy, &prevProxy, true)
+			if pErr != nil {
+				r.mu.Unlock()
+				return r.Snapshot(), ManagedInstance{}, pErr
+			}
+			cur.Proxy = cleanedProxy
+		}
 		saved = *cur
 	} else {
 		id := fmt.Sprintf("inst_%s_%s", plat[:2], randomHex(5))
@@ -82,16 +124,46 @@ func (r *Runtime) UpsertInstance(ctx context.Context, in ManagedInstanceInput) (
 			r.mu.Unlock()
 			return r.Snapshot(), ManagedInstance{}, fmt.Errorf("创建实例目录失败: %w", err)
 		}
+		proxyCfg := ProxyBindingConfig{Mode: ProxyModeAccount}
+		if in.Proxy != nil {
+			var pErr error
+			proxyCfg, pErr = r.sanitizeAndSealProxyBinding(*in.Proxy, nil, true)
+			if pErr != nil {
+				r.mu.Unlock()
+				return r.Snapshot(), ManagedInstance{}, pErr
+			}
+		}
+		disableTel := true
+		if in.DisableTelemetry != nil {
+			disableTel = *in.DisableTelemetry
+		}
+		syncPrefs := false
+		if in.SyncEditorPrefs != nil {
+			syncPrefs = *in.SyncEditorPrefs
+		}
+		var inlineFP *DeviceFingerprintProfile
+		if fpMode == FingerprintModeAutoIsolated {
+			fp := newGeneratedFingerprintProfile(name+" 独立指纹", plat)
+			inlineFP = &fp
+		}
 		saved = ManagedInstance{
-			ID:            id,
-			Platform:      plat,
-			Name:          name,
-			ProfileDir:    profileDir,
-			BindAccountID: strings.TrimSpace(in.BindAccountID),
-			LaunchMode:    launchMode,
-			WorkDir:       strings.TrimSpace(in.WorkDir),
-			ExtraArgs:     strings.TrimSpace(in.ExtraArgs),
-			CreatedAt:     now,
+			ID:                id,
+			Platform:          plat,
+			Name:              name,
+			ProfileDir:        profileDir,
+			BindAccountID:     strings.TrimSpace(in.BindAccountID),
+			LaunchMode:        launchMode,
+			TargetVariant:     targetVariant,
+			ExtensionsMode:    extMode,
+			SyncEditorPrefs:   syncPrefs,
+			WorkDir:           strings.TrimSpace(in.WorkDir),
+			ExtraArgs:         strings.TrimSpace(in.ExtraArgs),
+			FingerprintMode:   fpMode,
+			FingerprintID:     strings.TrimSpace(in.FingerprintID),
+			InlineFingerprint: inlineFP,
+			DisableTelemetry:  disableTel,
+			Proxy:             proxyCfg,
+			CreatedAt:         now,
 		}
 		r.state.Instances = append(r.state.Instances, saved)
 	}
@@ -102,7 +174,7 @@ func (r *Runtime) UpsertInstance(ctx context.Context, in ManagedInstanceInput) (
 	}
 	snap := r.Snapshot()
 	r.broadcastSnapshotWith(snap)
-	return snap, saved, nil
+	return snap, r.annotateInstanceForView(saved), nil
 }
 
 // DeleteInstance 停止并删除受管多开实例；仅允许清理位于 managedInstancesRoot 内的目录以防误删外部目录。
@@ -131,9 +203,13 @@ func (r *Runtime) DeleteInstance(ctx context.Context, instanceID string) (HubSna
 		return r.Snapshot(), err
 	}
 
-	if target.LastPID > 0 {
-		_ = r.launcher().StopPIDs(ctx, []uint32{target.LastPID}, true, 5*time.Second)
+	if pid := r.resolveInstanceLivePID(*target); pid > 0 {
+		_ = r.launcher().StopPIDs(ctx, []uint32{pid}, true, 5*time.Second)
 	}
+	if r.proxyBridges != nil {
+		r.proxyBridges.Stop(target.ID)
+	}
+	r.reconcileInstanceCredentialsToStore(ctx, *target)
 	if target.ProfileDir != "" && isPathInsideDir(target.ProfileDir, r.managedInstancesRoot()) {
 		_ = os.RemoveAll(target.ProfileDir)
 	}

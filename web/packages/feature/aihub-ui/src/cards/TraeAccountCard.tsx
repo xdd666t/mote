@@ -20,6 +20,8 @@ import {
 import { AccountCardFooter } from "./AccountCardFooter";
 import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
+import { PlatformUsageStrip } from "../usage/PlatformUsageStrip";
+import type { PlatformAccountUsageSummary } from "../usage/types";
 
 export interface TraeAccountCardProps {
   readonly account: TraeAccountRecord;
@@ -33,6 +35,10 @@ export interface TraeAccountCardProps {
   readonly restartOnSwitch?: boolean;
   readonly sortable: boolean;
   readonly nowMs: number;
+  readonly usageSummary?: PlatformAccountUsageSummary;
+  readonly usageCurrency?: string;
+  readonly usageFxRate?: number;
+  readonly onOpenUsage?: () => void;
   readonly onToggleSelect: () => void;
   readonly onCopyIdentity: () => void;
   readonly onOpenDetail: () => void;
@@ -58,6 +64,10 @@ export const TraeAccountCard: React.FC<TraeAccountCardProps> = ({
   restartOnSwitch = true,
   sortable,
   nowMs,
+  usageSummary,
+  usageCurrency = "USD",
+  usageFxRate = 1,
+  onOpenUsage,
   onToggleSelect,
   onCopyIdentity,
   onOpenDetail,
@@ -192,6 +202,16 @@ export const TraeAccountCard: React.FC<TraeAccountCardProps> = ({
           )}
         </div>
       )}
+
+      <PlatformUsageStrip
+        platform="trae"
+        accountId={account.id}
+        tier={planLabel}
+        summary={usageSummary}
+        currency={usageCurrency}
+        fxRate={usageFxRate}
+        onOpenUsage={onOpenUsage}
+      />
 
       <AccountCardFooter
         isActive={isActive}

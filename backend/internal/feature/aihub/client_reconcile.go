@@ -101,6 +101,14 @@ func (r *Runtime) reconcileCodexClient(settings AIHubSettings, fallbackID string
 	if raw, err := r.readCodexLocalAuthRaw(); err == nil {
 		diskID, diskLabel = r.matchCodexRawAgainstList(raw, list)
 	}
+	if r.platformUsage != nil && diskID != "" {
+		for _, a := range list {
+			if a.ID == diskID {
+				r.platformUsage.timelines.Record(PlatformCodex, codexAccountUsageKey(a), time.Now().UnixMilli(), len(list))
+				break
+			}
+		}
+	}
 	activeID := nonEmptyOr(diskID, fallbackID)
 	activeLabel := diskLabel
 	if activeLabel == "" {
@@ -366,6 +374,14 @@ func (r *Runtime) reconcileWorkBuddyClient(settings AIHubSettings, fallbackID st
 	}
 
 	activeID := nonEmptyOr(diskID, fallbackID)
+	if r.platformUsage != nil && diskID != "" {
+		for _, a := range list {
+			if a.ID == diskID {
+				r.platformUsage.timelines.Record(PlatformWorkBuddy, workBuddyAccountUsageKey(a), time.Now().UnixMilli(), len(list))
+				break
+			}
+		}
+	}
 	activeLabel := diskLabel
 	if activeLabel == "" {
 		activeLabel = findWBStoredLabel(list, activeID)

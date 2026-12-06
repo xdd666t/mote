@@ -383,6 +383,166 @@ func TestMultiInstanceGuardsCodexAntigravityAndDirectoryOverlap(t *testing.T) {
 	}
 }
 
+func TestMultiInstanceHardening_ProxyFlagsLockCleanupCloneResetWriteback(t *testing.T) {
+	mock := newMockLauncher()
+	rt, home := newIsolatedTestRuntime(t, mock)
+	ctx := context.Background()
+
+	makeExe := func(name string) string {
+		p := filepath.Join(home, "bin", name)
+		_ = os.MkdirAll(filepath.Dir(p), 0o700)
+		_ = os.WriteFile(p, []byte("fake"), 0o700)
+		return p
+	}
+	_, _ = rt.UpdateSettings(ctx, SettingsPatchInput{
+		CustomClientPaths: map[string]string{
+			PlatformCursor: makeExe("Cursor.exe"),
+			PlatformCodex:  makeExe("Codex.exe"),
+			PlatformQoder:  makeExe("Qoder.exe"),
+		},
+	})
+
+	// 1. 带密码 SOCKS5 代理 + WebRTC/DNS 防泄露 + 隔离扩展目录 + 陈旧 Chromium Lock 清理
+	_, proxyProf, err := rt.UpsertProxyProfile(ctx, ProxyProfileInput{
+		Name:     "SOCKS5 隔离节点",
+		Scheme:   "socks5h",
+		Host:     "127.0.0.1",
+		Port:     19999,
+		Username: "secret_u",
+		Password: "secret_p",
+	})
+	if err != nil {
+		t.Fatalf("UpsertProxyProfile: %v", err)
+	}
+	_, curInst, err := rt.UpsertInstance(ctx, ManagedInstanceInput{
+		Platform:       PlatformCursor,
+		Name:           "Cursor 防泄露实例",
+		ExtensionsMode: ExtensionsModeIsolated,
+		Proxy: &ProxyBindingConfig{
+			Mode:           ProxyModeProfile,
+			ProfileID:      proxyProf.ID,
+			StrictDNSGuard: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpsertInstance cursor: %v", err)
+	}
+	// 预先制造残留 SingletonLock 检验启动前自动清理
+	staleLock := filepath.Join(curInst.ProfileDir, "SingletonLock")
+	_ = os.MkdirAll(curInst.ProfileDir, 0o700)
+	_ = os.WriteFile(staleLock, []byte("stale"), 0o600)
+
+	_, startedCur, err := rt.StartInstance(ctx, curInst.ID)
+	if err != nil {
+		t.Fatalf("StartInstance cursor with proxy: %v", err)
+	}
+	if fileExistsRegular(staleLock) {
+		t.Fatalf("expected stale SingletonLock cleaned before launch")
+	}
+	argsJoined := strings.Join(mock.launchDetachedArgs[len(mock.launchDetachedArgs)-1], " ")
+	if !strings.Contains(argsJoined, "--proxy-server=http://127.0.0.1:") {
+		t.Fatalf("expected loopback proxy bridge in CLI args, got: %s", argsJoined)
+	}
+	if strings.Contains(argsJoined, "secret_u") || strings.Contains(argsJoined, "secret_p") {
+		t.Fatalf("CLI args leaked proxy credentials: %s", argsJoined)
+	}
+	if !strings.Contains(argsJoined, "--force-webrtc-ip-handling-policy=disable_non_proxied_udp") ||
+		!strings.Contains(argsJoined, "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost") ||
+		!strings.Contains(argsJoined, "--extensions-dir="+filepath.Join(curInst.ProfileDir, "extensions")) {
+		t.Fatalf("missing expected anti-leak / isolated extensions CLI flags: %s", argsJoined)
+	}
+
+	// 聚焦已运行实例窗口
+	focused, err := rt.FocusInstanceWindow(startedCur.ID)
+	if err != nil || !focused || len(mock.focusedPIDs) == 0 {
+		t.Fatalf("FocusInstanceWindow failed: focused=%v err=%v pids=%v", focused, err, mock.focusedPIDs)
+	}
+
+	// 2. CloneInstance 生成独立目录与全新指纹（绝不复用原指纹）
+	_, cloned, err := rt.CloneInstance(ctx, startedCur.ID, "Cursor 克隆副本")
+	if err != nil {
+		t.Fatalf("CloneInstance: %v", err)
+	}
+	origFP := ""
+	if startedCur.InlineFingerprint != nil {
+		origFP = startedCur.InlineFingerprint.MachineID
+	}
+	clonedFP := ""
+	if cloned.InlineFingerprint != nil {
+		clonedFP = cloned.InlineFingerprint.MachineID
+	}
+	if cloned.ProfileDir == startedCur.ProfileDir || clonedFP == "" || clonedFP == origFP {
+		t.Fatalf("cloned instance must have distinct dir and fresh sticky fingerprint: orig=%q cloned=%q", origFP, clonedFP)
+	}
+
+	// 停止后执行 ResetInstanceProfile（保留 settings.json 编辑器偏好，清理缓存/锁文件）
+	if _, err = rt.StopInstance(ctx, startedCur.ID, false); err != nil {
+		t.Fatalf("StopInstance: %v", err)
+	}
+	_ = os.WriteFile(filepath.Join(startedCur.ProfileDir, "cache_junk.tmp"), []byte("junk"), 0o600)
+	if _, err = rt.ResetInstanceProfile(ctx, startedCur.ID, true); err != nil {
+		t.Fatalf("ResetInstanceProfile: %v", err)
+	}
+	if fileExistsRegular(filepath.Join(startedCur.ProfileDir, "cache_junk.tmp")) {
+		t.Fatalf("expected cache_junk.tmp removed by ResetInstanceProfile")
+	}
+	if !fileExistsRegular(filepath.Join(startedCur.ProfileDir, "User", "settings.json")) {
+		t.Fatalf("expected User/settings.json preserved when preserveEditorPrefs=true")
+	}
+
+	// 3. Codex StopInstance 权威凭据回采：实例内 auth.json 轮换新 token 后，停机写回 Store 避免 refresh_token_reused
+	oldExp := time.Now().Unix() + 1200
+	newExp := time.Now().Unix() + 7200
+	oldJWT := makeFakeJWT(map[string]any{"email": "wb@openai.com", "exp": oldExp})
+	newJWT := makeFakeJWT(map[string]any{"email": "wb@openai.com", "exp": newExp})
+	cxAcc := storedCodexAccount{
+		ID:                 "cx_wb_1",
+		AccountID:          "acct_wb_1",
+		Email:              "wb@openai.com",
+		AuthMode:           "oauth",
+		AccessTokenSealed:  mustSeal(t, rt, oldJWT),
+		RefreshTokenSealed: mustSeal(t, rt, "rt-old-1"),
+	}
+	rt.mu.Lock()
+	rt.state.CodexAccounts = append(rt.state.CodexAccounts, cxAcc)
+	_ = rt.saveStateLocked(ctx)
+	rt.mu.Unlock()
+
+	_, cxInst, _ := rt.UpsertInstance(ctx, ManagedInstanceInput{
+		Platform:      PlatformCodex,
+		Name:          "Codex 回采实例",
+		BindAccountID: cxAcc.ID,
+	})
+	if _, _, err = rt.StartInstance(ctx, cxInst.ID); err != nil {
+		t.Fatalf("StartInstance codex: %v", err)
+	}
+	// 模拟运行期间 Codex 轮换了实例目录内的 auth.json
+	rotatedAuth, _ := json.Marshal(map[string]any{
+		"tokens": map[string]any{
+			"access_token":  newJWT,
+			"refresh_token": "rt-rotated-2",
+			"account_id":    "acct_wb_1",
+		},
+	})
+	_ = os.WriteFile(filepath.Join(cxInst.ProfileDir, "auth.json"), rotatedAuth, 0o600)
+	if _, err = rt.StopInstance(ctx, cxInst.ID, false); err != nil {
+		t.Fatalf("StopInstance codex: %v", err)
+	}
+	updatedAcc, ok := rt.findCodexAccount(cxAcc.ID)
+	if !ok || rt.openSecret(updatedAcc.RefreshTokenSealed) != "rt-rotated-2" {
+		t.Fatalf("expected rotated refresh_token written back to store on StopInstance, got %q", rt.openSecret(updatedAcc.RefreshTokenSealed))
+	}
+
+	// 4. Qoder 一键初始化（BootstrapQoderInstance）允许在无 Local State 时启动完成初始化
+	_, qdInst, _ := rt.UpsertInstance(ctx, ManagedInstanceInput{
+		Platform: PlatformQoder,
+		Name:     "Qoder 引导实例",
+	})
+	if _, startedQD, err := rt.BootstrapQoderInstance(ctx, qdInst.ID); err != nil || !startedQD.Running {
+		t.Fatalf("BootstrapQoderInstance failed: err=%v inst=%+v", err, startedQD)
+	}
+}
+
 func mustSeal(t *testing.T, rt *Runtime, plain string) string {
 	t.Helper()
 	sealed, err := rt.sealSecret(plain)

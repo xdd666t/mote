@@ -15,6 +15,8 @@ import { getEffectiveCodexQuota, type EffectiveWindowQuota } from "../quotaEffec
 import { AccountCardFooter } from "./AccountCardFooter";
 import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
+import { PlatformUsageStrip } from "../usage/PlatformUsageStrip";
+import type { PlatformAccountUsageSummary } from "../usage/types";
 
 const CodexWindowTile: React.FC<{
   readonly label: string;
@@ -71,6 +73,10 @@ export interface CodexAccountCardProps {
   readonly restartOnSwitch?: boolean;
   readonly sortable: boolean;
   readonly nowMs: number;
+  readonly usageSummary?: PlatformAccountUsageSummary;
+  readonly usageCurrency?: string;
+  readonly usageFxRate?: number;
+  readonly onOpenUsage?: () => void;
   readonly onToggleSelect: () => void;
   readonly onCopyIdentity: () => void;
   readonly onOpenDetail: () => void;
@@ -94,6 +100,10 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
   restartOnSwitch = true,
   sortable,
   nowMs,
+  usageSummary,
+  usageCurrency = "USD",
+  usageFxRate = 1,
+  onOpenUsage,
   onToggleSelect,
   onCopyIdentity,
   onOpenDetail,
@@ -223,6 +233,16 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
           )}
         </div>
       )}
+
+      <PlatformUsageStrip
+        platform="codex"
+        accountId={account.id}
+        tier={planLabel}
+        summary={usageSummary}
+        currency={usageCurrency}
+        fxRate={usageFxRate}
+        onOpenUsage={onOpenUsage}
+      />
 
       {/* 底栏动作 */}
       <AccountCardFooter

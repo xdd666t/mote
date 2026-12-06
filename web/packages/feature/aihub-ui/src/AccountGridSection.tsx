@@ -13,7 +13,7 @@ import type {
 } from "./types";
 import type { CheckinPlatformId } from "./AIHubCheckinActions";
 import { AntigravityAccountCard } from "./cards/AntigravityAccountCard";
-import type { AGAccountUsageSummary } from "./usage/types";
+import type { AGAccountUsageSummary, PlatformAccountUsageSummary } from "./usage/types";
 import { CodexAccountCard } from "./cards/CodexAccountCard";
 import { CursorAccountCard } from "./cards/CursorAccountCard";
 import { KiroAccountCard } from "./cards/KiroAccountCard";
@@ -46,6 +46,12 @@ export interface AccountGridSectionProps {
   readonly agUsageCurrency?: string;
   readonly agUsageFxRate?: number;
   readonly onOpenAGUsage?: (accountEmail: string) => void;
+  readonly usageByPlatform?: Readonly<
+    Partial<Record<AIPlatformId, Readonly<Record<string, PlatformAccountUsageSummary>>>>
+  >;
+  readonly usageCurrency?: string;
+  readonly usageFxRate?: number;
+  readonly onOpenPlatformUsage?: (platform: AIPlatformId, accountKey: string) => void;
   readonly onReorder: (platform: AIPlatformId, orderedIds: string[]) => void;
   readonly onToggleSelect: (platform: AIPlatformId, id: string) => void;
   readonly onCopyIdentity: (identity: string) => void;
@@ -93,6 +99,10 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
   agUsageCurrency = "USD",
   agUsageFxRate = 1,
   onOpenAGUsage,
+  usageByPlatform,
+  usageCurrency,
+  usageFxRate,
+  onOpenPlatformUsage,
   onReorder,
   onToggleSelect,
   onCopyIdentity,
@@ -122,6 +132,25 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
     else if (p === "workbuddy") onCheckin(id);
   };
 
+  const effectiveCurrency = usageCurrency ?? agUsageCurrency;
+  const effectiveFxRate = usageFxRate ?? agUsageFxRate;
+  const resolveSummary = (
+    platform: AIPlatformId,
+    accountId: string,
+  ): PlatformAccountUsageSummary | undefined => {
+    const fromUnified = usageByPlatform?.[platform]?.[accountId];
+    if (fromUnified) return fromUnified;
+    if (platform === "antigravity") return agUsageSummaries?.[accountId];
+    return undefined;
+  };
+  const openUsageHandler = (platform: AIPlatformId, accountId: string, fallbackKey: string) => {
+    const sum = resolveSummary(platform, accountId);
+    const key = sum?.accountKey || fallbackKey;
+    if (onOpenPlatformUsage) return () => onOpenPlatformUsage(platform, key);
+    if (platform === "antigravity" && onOpenAGUsage) return () => onOpenAGUsage(key);
+    return undefined;
+  };
+
   const renderCards = (sortable: boolean) => (
     <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(312px, 1fr))" }}>
       {codexAccounts.map((acc) => (
@@ -137,6 +166,10 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           restartOnSwitch={restartOnSwitch}
           sortable={sortable}
           nowMs={nowMs}
+          usageSummary={resolveSummary("codex", acc.id)}
+          usageCurrency={effectiveCurrency}
+          usageFxRate={effectiveFxRate}
+          onOpenUsage={openUsageHandler("codex", acc.id, acc.email || acc.displayName || acc.id)}
           onToggleSelect={() => onToggleSelect("codex", acc.id)}
           onCopyIdentity={() => onCopyIdentity(acc.email || acc.displayName || acc.id)}
           onOpenDetail={() => onOpenDetail("codex", acc.id)}
@@ -168,10 +201,10 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           nowMs={nowMs}
           agyCliInstalling={agyCliInstalling}
           agyCliReady={agyCliReady}
-          usageSummary={agUsageSummaries?.[acc.id]}
-          usageCurrency={agUsageCurrency}
-          usageFxRate={agUsageFxRate}
-          onOpenUsage={onOpenAGUsage ? () => onOpenAGUsage(acc.email || "") : undefined}
+          usageSummary={resolveSummary("antigravity", acc.id)}
+          usageCurrency={effectiveCurrency}
+          usageFxRate={effectiveFxRate}
+          onOpenUsage={openUsageHandler("antigravity", acc.id, acc.email || "")}
           onToggleSelect={() => onToggleSelect("antigravity", acc.id)}
           onCopyIdentity={() => onCopyIdentity(acc.email || acc.displayName || acc.id)}
           onOpenDetail={() => onOpenDetail("antigravity", acc.id)}
@@ -206,6 +239,10 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           restartOnSwitch={restartOnSwitch}
           sortable={sortable}
           nowMs={nowMs}
+          usageSummary={resolveSummary("workbuddy", acc.id)}
+          usageCurrency={effectiveCurrency}
+          usageFxRate={effectiveFxRate}
+          onOpenUsage={openUsageHandler("workbuddy", acc.id, acc.email || acc.uid || acc.nickname || acc.id)}
           onToggleSelect={() => onToggleSelect("workbuddy", acc.id)}
           onCopyIdentity={() => onCopyIdentity(acc.email || acc.uid || acc.nickname || acc.id)}
           onOpenDetail={() => onOpenDetail("workbuddy", acc.id)}
@@ -239,6 +276,10 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
             restartOnSwitch={restartOnSwitch}
             sortable={sortable}
             nowMs={nowMs}
+            usageSummary={resolveSummary("trae", acc.id)}
+            usageCurrency={effectiveCurrency}
+            usageFxRate={effectiveFxRate}
+            onOpenUsage={openUsageHandler("trae", acc.id, acc.email || acc.userId || acc.id)}
             onToggleSelect={() => onToggleSelect("trae", acc.id)}
             onCopyIdentity={() => onCopyIdentity(acc.email || acc.userId || label)}
             onOpenDetail={() => onOpenDetail("trae", acc.id)}
@@ -269,6 +310,10 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
             restartOnSwitch={restartOnSwitch}
             sortable={sortable}
             nowMs={nowMs}
+            usageSummary={resolveSummary("qoder", acc.id)}
+            usageCurrency={effectiveCurrency}
+            usageFxRate={effectiveFxRate}
+            onOpenUsage={openUsageHandler("qoder", acc.id, acc.email || acc.displayName || acc.userId || acc.id)}
             onToggleSelect={() => onToggleSelect("qoder", acc.id)}
             onCopyIdentity={() => onCopyIdentity(acc.email || acc.userId || label)}
             onOpenDetail={() => onOpenDetail("qoder", acc.id)}
@@ -298,6 +343,10 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
             restartOnSwitch={restartOnSwitch}
             sortable={sortable}
             nowMs={nowMs}
+            usageSummary={resolveSummary("kiro", acc.id)}
+            usageCurrency={effectiveCurrency}
+            usageFxRate={effectiveFxRate}
+            onOpenUsage={openUsageHandler("kiro", acc.id, acc.email || acc.userId || acc.id)}
             onToggleSelect={() => onToggleSelect("kiro", acc.id)}
             onCopyIdentity={() => onCopyIdentity(label)}
             onOpenDetail={() => onOpenDetail("kiro", acc.id)}
@@ -326,6 +375,10 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
             restartOnSwitch={restartOnSwitch}
             sortable={sortable}
             nowMs={nowMs}
+            usageSummary={resolveSummary("cursor", acc.id)}
+            usageCurrency={effectiveCurrency}
+            usageFxRate={effectiveFxRate}
+            onOpenUsage={openUsageHandler("cursor", acc.id, acc.email || acc.name || acc.authId || acc.id)}
             onToggleSelect={() => onToggleSelect("cursor", acc.id)}
             onCopyIdentity={() => onCopyIdentity(label)}
             onOpenDetail={() => onOpenDetail("cursor", acc.id)}

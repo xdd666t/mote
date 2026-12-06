@@ -52,6 +52,12 @@ func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, opts SwitchAccount
 
 	r.touchLastSwitched(ctx, PlatformWorkBuddy, acc.ID)
 	r.setActiveAccount(ctx, PlatformWorkBuddy, acc.ID)
+	if r.platformUsage != nil {
+		r.mu.RLock()
+		wbCnt := len(r.state.WorkBuddyAccounts)
+		r.mu.RUnlock()
+		r.platformUsage.timelines.Record(PlatformWorkBuddy, workBuddyAccountUsageKey(acc), time.Now().UnixMilli(), wbCnt)
+	}
 	var restartWarn string
 	restarted := false
 	if restartClient {

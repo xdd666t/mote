@@ -127,7 +127,14 @@ func checkWebBoundaries(repoRoot, packagesRoot string) []string {
 	var errs []string
 
 	_ = filepath.WalkDir(packagesRoot, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".tsbuild", "dist", "node_modules":
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if !strings.HasSuffix(p, ".ts") && !strings.HasSuffix(p, ".tsx") {

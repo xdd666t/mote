@@ -54,18 +54,32 @@ declare module "@mote/app-desktop-ipc" {
     "aihub.clearPlatformCheckinLogs": { req: { platform: string }; resp: { ok: boolean } };
     "aihub.exportAccounts": { req: { platform?: string }; resp: { content: string } };
     "aihub.listInstances": { req: { platform?: string }; resp: { entries: unknown[] } };
-    "aihub.upsertInstance": { req: { id?: string; platform: string; name: string; bindAccountId?: string; launchMode?: string; workDir?: string; extraArgs?: string }; resp: { snapshot: Record<string, unknown>; instance: Record<string, unknown> } };
+    "aihub.upsertInstance": { req: { id?: string; platform: string; name: string; bindAccountId?: string; launchMode?: string; targetVariant?: string; extensionsMode?: string; syncEditorPrefs?: boolean; workDir?: string; extraArgs?: string; fingerprintMode?: string; fingerprintId?: string; disableTelemetry?: boolean; proxy?: Record<string, unknown> }; resp: { snapshot: Record<string, unknown>; instance: Record<string, unknown> } };
     "aihub.deleteInstance": { req: { id: string }; resp: Record<string, unknown> };
     "aihub.startInstance": { req: { id: string }; resp: { snapshot: Record<string, unknown>; instance: Record<string, unknown> } };
     "aihub.stopInstance": { req: { id: string; force?: boolean }; resp: Record<string, unknown> };
     "aihub.stopAllInstances": { req: { platform?: string; force?: boolean }; resp: { snapshot: Record<string, unknown>; stopped: number } };
+    "aihub.preflightInstance": { req: { id: string; probeNetwork?: boolean }; resp: Record<string, unknown> };
+    "aihub.cloneInstance": { req: { id: string; newName?: string }; resp: { snapshot: Record<string, unknown>; instance: Record<string, unknown> } };
+    "aihub.resetInstanceProfile": { req: { id: string; preserveEditorPrefs?: boolean }; resp: Record<string, unknown> };
+    "aihub.focusInstanceWindow": { req: { id: string }; resp: { focused: boolean } };
+    "aihub.bootstrapQoderInstance": { req: { id: string }; resp: { snapshot: Record<string, unknown>; instance: Record<string, unknown> } };
+    "aihub.upsertProxyProfile": { req: { id?: string; name: string; rawUrl?: string; scheme?: string; host?: string; port?: number; username?: string; password?: string; clearPassword?: boolean; expectedCountry?: string; bypassList?: string; notes?: string }; resp: { snapshot: Record<string, unknown>; profile: Record<string, unknown> } };
+    "aihub.deleteProxyProfile": { req: { id: string }; resp: Record<string, unknown> };
+    "aihub.probeProxyProfile": { req: { id: string }; resp: { snapshot: Record<string, unknown>; result: Record<string, unknown> } };
+    "aihub.probeAllProxies": { req: Record<string, never>; resp: { snapshot: Record<string, unknown>; results: Record<string, unknown> } };
+    "aihub.probeProxyBinding": { req: { platform: string; bindAccountId?: string; proxy: Record<string, unknown> }; resp: Record<string, unknown> };
+    "aihub.setAccountProxy": { req: { platform: string; accountId: string; proxy: Record<string, unknown> }; resp: Record<string, unknown> };
+    "aihub.setPlatformDefaultProxy": { req: { platform: string; proxy: Record<string, unknown> }; resp: Record<string, unknown> };
+    "aihub.upsertFingerprintProfile": { req: { id?: string; name: string; platformHint?: string; machineId?: string; macMachineId?: string; devDeviceId?: string; sqmId?: string; serviceMachineId?: string; cliMachineId?: string; notes?: string }; resp: { snapshot: Record<string, unknown>; profile: Record<string, unknown> } };
+    "aihub.generateFingerprintProfile": { req: { name?: string; platformHint?: string }; resp: { snapshot: Record<string, unknown>; profile: Record<string, unknown> } };
+    "aihub.captureHostFingerprint": { req: { platform: string; name?: string }; resp: { snapshot: Record<string, unknown>; profile: Record<string, unknown> } };
+    "aihub.deleteFingerprintProfile": { req: { id: string }; resp: Record<string, unknown> };
+    "aihub.setAccountFingerprint": { req: { platform: string; accountId: string; fingerprintId: string }; resp: Record<string, unknown> };
     "aihub.upsertWakeupTask": { req: { id?: string; platform: string; name: string; enabled: boolean; mode: string; times?: string[]; accountIds?: string[]; model?: string }; resp: { snapshot: Record<string, unknown>; task: Record<string, unknown> } };
     "aihub.deleteWakeupTask": { req: { id: string }; resp: Record<string, unknown> };
     "aihub.runWakeupTaskNow": { req: { id: string }; resp: { snapshot: Record<string, unknown>; entry: Record<string, unknown> } };
     "aihub.listWakeupHistory": { req: { platform?: string }; resp: { entries: unknown[] } };
-    "aihub.floatingCardStatus": { req: Record<string, never>; resp: { visible: boolean; alwaysOnTop: boolean; opacity: number; supported: boolean } };
-    "aihub.toggleFloatingCard": { req: { visible?: boolean }; resp: { visible: boolean; alwaysOnTop: boolean; opacity: number; supported: boolean } };
-    "aihub.setFloatingCardOptions": { req: { alwaysOnTop?: boolean; opacity?: number; hoverOpaque?: boolean }; resp: { visible: boolean; alwaysOnTop: boolean; opacity: number; supported: boolean } };
     "aihub.focusMainWindow": { req: Record<string, never>; resp: { ok: boolean } };
     "aihub.selectTaskbarPlatform": { req: { platform: string }; resp: { ok: boolean } };
     "aihub.agyCliStatus": { req: { force?: boolean }; resp: Record<string, unknown> };
@@ -78,13 +92,19 @@ declare module "@mote/app-desktop-ipc" {
     "aihub.antigravityUsagePricing": { req: Record<string, never>; resp: Record<string, unknown> };
     "aihub.refreshAntigravityUsagePricing": { req: Record<string, never>; resp: Record<string, unknown> };
     "aihub.triggerAntigravityUsageScan": { req: Record<string, never>; resp: Record<string, unknown> };
+    "aihub.platformUsageSummaries": { req: { platform: string; forceScan?: boolean }; resp: Record<string, unknown> };
+    "aihub.platformUsageDashboard": { req: { platform: string; preset?: string; accountEmail?: string; accountKey?: string; modelFilter?: string; forceScan?: boolean }; resp: Record<string, unknown> };
+    "aihub.platformUsageEvents": { req: { platform: string; errorsOnly?: boolean; query?: string; accountEmail?: string; accountKey?: string; model?: string; modelGroup?: string; status?: string; offset?: number; limit?: number; forceScan?: boolean }; resp: Record<string, unknown> };
+    "aihub.platformUsagePricing": { req: { platform?: string }; resp: Record<string, unknown> };
+    "aihub.refreshPlatformUsagePricing": { req: { platform?: string }; resp: Record<string, unknown> };
+    "aihub.triggerPlatformUsageScan": { req: { platform: string; accountId?: string }; resp: Record<string, unknown> };
   }
 
   interface BackendEventTopicMap {
     "aihub.updated": Record<string, unknown>;
     "aihub.progress": Record<string, unknown>;
     "aihub.popoverPlatform": { platform: string };
-    "aihub.usageUpdated": { updatedAtMs: number };
+    "aihub.usageUpdated": { platform?: string; updatedAtMs: number };
   }
 }
 

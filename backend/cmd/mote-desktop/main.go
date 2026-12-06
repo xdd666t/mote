@@ -84,7 +84,6 @@ func main() {
 	desktophost.InstallDesktopNetworkHooks()
 
 	wvManager := desktophost.NewWebViewManager(paths.RuntimeDir, *noWindow || *smokeVerify)
-	floatingCardMgr := desktophost.NewFloatingCardManager(*noWindow || *smokeVerify)
 	taskbarMgr := desktophost.NewTaskbarOverlayManager(*noWindow || *smokeVerify)
 	taskbarPopoverMgr := desktophost.NewTaskbarPopoverManager(*noWindow || *smokeVerify)
 	unlockerWinMgr := desktophost.NewUnlockerWindowManager(*noWindow || *smokeVerify)
@@ -101,9 +100,8 @@ func main() {
 		ListenAddr:       *listenAddr,
 		SessionToken:     sessionToken,
 		RequireToken:     !*smokeVerify && !*devOpenIPC,
-		StaticFS:         staticFS,
+		StaticFS:           staticFS,
 		WindowHost:         wvManager,
-		FloatingCardHost:   floatingCardMgr,
 		TaskbarMonitorHost: taskbarMgr,
 		TaskbarPopoverHost: taskbarPopoverMgr,
 		FileUnlockerHost:   unlockerWinMgr,
@@ -141,7 +139,6 @@ func main() {
 	embeddedReady, unsubMyGo := desktophost.BindMyGoIPC(graph.RPCServer, staticFS)
 	defer unsubMyGo()
 	wvManager.SetUseEmbeddedFrontend(embeddedReady)
-	floatingCardMgr.SetUseEmbeddedFrontend(embeddedReady)
 	taskbarPopoverMgr.SetUseEmbeddedFrontend(embeddedReady)
 	unlockerWinMgr.SetUseEmbeddedFrontend(embeddedReady)
 	unlockerWinMgr.SetTargetUpdatedCallback(graph.SysToolsRuntime.NotifyUnlockerTarget)
@@ -190,9 +187,6 @@ func main() {
 		_ = app.Dock.SetIcon(foundation.BuildAppIconPNG(256))
 		trayCallbacks := desktophost.TrayCallbacks{
 			OnShowWindow: func() { _ = graph.ReattachWebWindow() },
-			OnToggleFloatingCard: func() {
-				_, _ = floatingCardMgr.ToggleFloatingCard(graph.RPCServer.BaseURL(), nil)
-			},
 			OnFeatureAction: func(actionID string) {
 				notif, _ := graph.HandleTrayAction(context.Background(), actionID)
 				if notif != nil && notif.Title != "" {
@@ -209,7 +203,6 @@ func main() {
 				taskbarPopoverMgr.ClosePopover()
 				taskbarMgr.Close()
 				unlockerWinMgr.CloseUnlocker()
-				floatingCardMgr.CloseFloatingCard()
 				_ = wvManager.UnloadWindowToBackground()
 				_ = graph.Shutdown(ctx)
 				app.Quit()
@@ -241,7 +234,6 @@ func main() {
 		taskbarPopoverMgr.ClosePopover()
 		taskbarMgr.Close()
 		unlockerWinMgr.CloseUnlocker()
-		floatingCardMgr.CloseFloatingCard()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = wvManager.UnloadWindowToBackground()

@@ -29,6 +29,7 @@ func (r *Runtime) refreshQoderAccount(ctx context.Context, accountID string) err
 	if !ok {
 		return fmt.Errorf("未找到 Qoder 账号: %s", accountID)
 	}
+	ctx = r.withAccountProxy(ctx, PlatformQoder, accountID)
 	ch := normalizeQoderChannel(acc.Channel)
 	spec := qoderSpecForChannel(ch)
 	endpoint := r.qoderOpenAPIBase(ch)
@@ -167,6 +168,9 @@ func (r *Runtime) refreshQoderAccount(ctx context.Context, accountID string) err
 	acc.ReauthReason = ""
 	acc.LastRefreshedAt = time.Now().UnixMilli()
 	r.persistQoderAccountUpdate(ctx, acc)
+	if usageErr == nil {
+		r.onQoderQuotaUpdated(acc)
+	}
 	return usageErr
 }
 

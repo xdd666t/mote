@@ -357,6 +357,7 @@ func (r *Runtime) fetchAntigravityUserInfo(ctx context.Context, accessToken stri
 }
 
 func (r *Runtime) ensureAntigravityFreshToken(ctx context.Context, acc storedAntigravityAccount) (string, string, string, int64, error) {
+	ctx = r.withAccountProxy(ctx, PlatformAntigravity, acc.ID)
 	access := strings.TrimSpace(r.openSecret(acc.AccessTokenSealed))
 	refresh := strings.TrimSpace(r.openSecret(acc.RefreshTokenSealed))
 	idTok := strings.TrimSpace(r.openSecret(acc.IDTokenSealed))

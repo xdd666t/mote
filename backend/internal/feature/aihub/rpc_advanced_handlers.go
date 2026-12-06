@@ -105,34 +105,6 @@ func (r *Runtime) registerAdvancedRPC(reg contract.RPCRegistrar, deps RPCHostDep
 		return map[string]any{"entries": r.ListWakeupHistory(p.Platform)}, nil
 	})
 
-	bind("aihub.floatingCardStatus", func(_ context.Context, _ json.RawMessage) (any, error) {
-		if deps.FloatingCardHost == nil {
-			return contract.FloatingCardState{AlwaysOnTop: true, Opacity: 1.0, Supported: false}, nil
-		}
-		return deps.FloatingCardHost.FloatingCardState(), nil
-	})
-	bind("aihub.toggleFloatingCard", func(_ context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct {
-			Visible *bool `json:"visible"`
-		}](raw)
-		if err != nil {
-			return nil, err
-		}
-		if deps.FloatingCardHost == nil {
-			return contract.FloatingCardState{AlwaysOnTop: true, Opacity: 1.0, Supported: false}, nil
-		}
-		return deps.FloatingCardHost.ToggleFloatingCard(reg.BaseURL(), p.Visible)
-	})
-	bind("aihub.setFloatingCardOptions", func(_ context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[contract.FloatingCardOptions](raw)
-		if err != nil {
-			return nil, err
-		}
-		if deps.FloatingCardHost == nil {
-			return contract.FloatingCardState{AlwaysOnTop: true, Opacity: 1.0, Supported: false}, nil
-		}
-		return deps.FloatingCardHost.SetFloatingCardOptions(p), nil
-	})
 	bind("aihub.focusMainWindow", func(_ context.Context, _ json.RawMessage) (any, error) {
 		if deps.FocusMainWindow != nil {
 			if err := deps.FocusMainWindow(); err != nil {
@@ -212,4 +184,57 @@ func (r *Runtime) registerAdvancedRPC(reg contract.RPCRegistrar, deps RPCHostDep
 		r.broadcastUsageUpdated()
 		return res, nil
 	})
+	bind("aihub.platformUsageSummaries", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform  string `json:"platform"`
+			ForceScan bool   `json:"forceScan"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.GetPlatformUsageSummaries(p.Platform, p.ForceScan), nil
+	})
+	bind("aihub.platformUsageDashboard", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[PlatformUsageDashboardQuery](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.GetPlatformUsageDashboard(p), nil
+	})
+	bind("aihub.platformUsageEvents", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[PlatformUsageEventsQuery](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.GetPlatformUsageEvents(p), nil
+	})
+	bind("aihub.platformUsagePricing", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.GetPlatformUsagePricing(p.Platform), nil
+	})
+	bind("aihub.refreshPlatformUsagePricing", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.RefreshPlatformUsagePricing(ctx, p.Platform)
+	})
+	bind("aihub.triggerPlatformUsageScan", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform  string `json:"platform"`
+			AccountID string `json:"accountId"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.TriggerPlatformUsageScan(ctx, p.Platform, p.AccountID), nil
+	})
+	r.registerInstanceIsolationRPC(reg)
 }

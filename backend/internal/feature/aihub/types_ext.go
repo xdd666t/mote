@@ -79,32 +79,55 @@ type AutoGuardSettings struct {
 	Cursor      PercentAutoSwitchConfig     `json:"cursor"`
 }
 
-// ManagedInstance 表示一个受管多开实例（独立目录、独立绑定账号与生命周期）。
+// ManagedInstance 表示一个受管多开实例（独立目录、粘性设备指纹、独立代理与生命周期）。
 type ManagedInstance struct {
-	ID             string `json:"id"`
-	Platform       string `json:"platform"` // "codex" | "antigravity" | "workbuddy"
-	Name           string `json:"name"`
-	IsDefault      bool   `json:"isDefault,omitempty"`
-	ProfileDir     string `json:"profileDir"`
-	BindAccountID  string `json:"bindAccountId,omitempty"`
-	LaunchMode     string `json:"launchMode"` // "app" | "cli"
-	WorkDir        string `json:"workDir,omitempty"`
-	ExtraArgs      string `json:"extraArgs,omitempty"`
-	LastPID        uint32 `json:"lastPid,omitempty"`
-	Running        bool   `json:"running"`
-	CreatedAt      int64  `json:"createdAt"`
-	LastLaunchedAt int64  `json:"lastLaunchedAt,omitempty"`
+	ID                  string                    `json:"id"`
+	Platform            string                    `json:"platform"`
+	Name                string                    `json:"name"`
+	IsDefault           bool                      `json:"isDefault,omitempty"`
+	ProfileDir          string                    `json:"profileDir"`
+	BindAccountID       string                    `json:"bindAccountId,omitempty"`
+	LaunchMode          string                    `json:"launchMode"`              // "app" | "cli"
+	TargetVariant       string                    `json:"targetVariant,omitempty"` // Antigravity: desktop|ide; Trae: trae_cn|trae|trae_solo_cn|trae_solo; Qoder: qoder_cn|qoder
+	ExtensionsMode      string                    `json:"extensionsMode,omitempty"` // "shared" | "isolated"
+	SyncEditorPrefs     bool                      `json:"syncEditorPrefs,omitempty"`
+	WorkDir             string                    `json:"workDir,omitempty"`
+	ExtraArgs           string                    `json:"extraArgs,omitempty"`
+	FingerprintMode     string                    `json:"fingerprintMode,omitempty"` // "auto_isolated" | "bound_profile" | "system_default"
+	FingerprintID       string                    `json:"fingerprintId,omitempty"`
+	InlineFingerprint   *DeviceFingerprintProfile `json:"inlineFingerprint,omitempty"`
+	DisableTelemetry    bool                      `json:"disableTelemetry,omitempty"`
+	Proxy               ProxyBindingConfig        `json:"proxy,omitempty"`
+	LastPID             uint32                    `json:"lastPid,omitempty"`
+	Running             bool                      `json:"running"`
+	CreatedAt           int64                     `json:"createdAt"`
+	LastLaunchedAt      int64                     `json:"lastLaunchedAt,omitempty"`
+	LastExitIP          string                    `json:"lastExitIp,omitempty"`
+	LastExitCountry     string                    `json:"lastExitCountry,omitempty"`
+	EffectiveProxyLabel string                    `json:"effectiveProxyLabel,omitempty"`
+	ActiveBridgeAddr    string                    `json:"activeBridgeAddr,omitempty"`
+	LocalStateReady     bool                      `json:"localStateReady,omitempty"`
+	FingerprintLabel    string                    `json:"fingerprintLabel,omitempty"`
+	FingerprintShort    string                    `json:"fingerprintShort,omitempty"`
+	IsolationWarnings   []string                  `json:"isolationWarnings,omitempty"`
 }
 
 // ManagedInstanceInput 是新建或编辑多开实例的入参。
 type ManagedInstanceInput struct {
-	ID            string `json:"id,omitempty"`
-	Platform      string `json:"platform"`
-	Name          string `json:"name"`
-	BindAccountID string `json:"bindAccountId,omitempty"`
-	LaunchMode    string `json:"launchMode,omitempty"` // "app" | "cli"
-	WorkDir       string `json:"workDir,omitempty"`
-	ExtraArgs     string `json:"extraArgs,omitempty"`
+	ID               string              `json:"id,omitempty"`
+	Platform         string              `json:"platform"`
+	Name             string              `json:"name"`
+	BindAccountID    string              `json:"bindAccountId,omitempty"`
+	LaunchMode       string              `json:"launchMode,omitempty"` // "app" | "cli"
+	TargetVariant    string              `json:"targetVariant,omitempty"`
+	ExtensionsMode   string              `json:"extensionsMode,omitempty"`
+	SyncEditorPrefs  *bool               `json:"syncEditorPrefs,omitempty"`
+	WorkDir          string              `json:"workDir,omitempty"`
+	ExtraArgs        string              `json:"extraArgs,omitempty"`
+	FingerprintMode  string              `json:"fingerprintMode,omitempty"`
+	FingerprintID    string              `json:"fingerprintId,omitempty"`
+	DisableTelemetry *bool               `json:"disableTelemetry,omitempty"`
+	Proxy            *ProxyBindingConfig `json:"proxy,omitempty"`
 }
 
 // WakeupTask 表示一条定时/重置后自动唤醒配额窗口的任务配置。

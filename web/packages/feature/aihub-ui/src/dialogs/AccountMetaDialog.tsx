@@ -1,6 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Tags } from "lucide-react";
-import type { AIPlatformId, AccountGroup, AccountTag } from "../types";
+import type {
+  AIPlatformId,
+  AccountGroup,
+  AccountTag,
+  DeviceFingerprintProfile,
+  ProxyBindingConfig,
+  ProxyProfileView,
+} from "../types";
 import { MoteButton, MoteDialogFrame, MoteInput } from "@mote/core-design-system";
 import type { MetaEditTarget } from "../AIHubState";
 import type { CodexAPIKeyForm } from "../AIHubViewModel";
@@ -11,9 +18,15 @@ export const AccountMetaDialog: React.FC<{
   readonly groups: readonly AccountGroup[];
   readonly tags?: readonly AccountTag[];
   readonly fallbackTagsByPlatform?: Readonly<Record<AIPlatformId, readonly string[]>>;
+  readonly proxyProfiles?: readonly ProxyProfileView[];
+  readonly fingerprintProfiles?: readonly DeviceFingerprintProfile[];
+  readonly accountProxy?: ProxyBindingConfig;
+  readonly accountFingerprintId?: string;
   readonly onClose: () => void;
   readonly onSaveMeta: (notes: string, tags: string[], groupId: string) => Promise<boolean>;
   readonly onSaveCodexApiKey: (form: CodexAPIKeyForm) => Promise<boolean>;
+  readonly onSaveAccountProxy?: (platform: AIPlatformId, accountId: string, proxy: ProxyBindingConfig) => Promise<boolean>;
+  readonly onSaveAccountFingerprint?: (platform: AIPlatformId, accountId: string, fingerprintId: string) => Promise<boolean>;
   readonly onCreateTag?: (platform: AIPlatformId, name: string) => Promise<string | null>;
   readonly onOpenTagManager?: () => void;
 }> = ({
@@ -21,15 +34,23 @@ export const AccountMetaDialog: React.FC<{
   groups,
   tags = [],
   fallbackTagsByPlatform,
+  proxyProfiles = [],
+  fingerprintProfiles = [],
+  accountProxy,
+  accountFingerprintId = "",
   onClose,
   onSaveMeta,
   onSaveCodexApiKey,
+  onSaveAccountProxy,
+  onSaveAccountFingerprint,
   onCreateTag,
   onOpenTagManager,
 }) => {
   const [notes, setNotes] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [groupId, setGroupId] = useState("");
+  const [proxySelect, setProxySelect] = useState("inherit");
+  const [fingerprintSelect, setFingerprintSelect] = useState("");
   const [name, setName] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
@@ -69,6 +90,14 @@ export const AccountMetaDialog: React.FC<{
     setNotes(target.notes);
     setSelectedTags([...target.tags]);
     setGroupId(target.groupId);
+    if (accountProxy?.mode === "direct") {
+      setProxySelect("direct");
+    } else if (accountProxy?.mode === "profile" && accountProxy.profileId) {
+      setProxySelect(`profile:${accountProxy.profileId}`);
+    } else {
+      setProxySelect("inherit");
+    }
+    setFingerprintSelect(accountFingerprintId || "");
     prevScopedTagsRef.current = scopedRegisteredTags;
     if (target.codexApiKeyRecord) {
       setName(target.codexApiKeyRecord.displayName || target.codexApiKeyRecord.email);
@@ -130,6 +159,18 @@ export const AccountMetaDialog: React.FC<{
       if (ok) {
         ok = await onSaveMeta(notes.trim(), selectedTags, groupId);
       }
+      if (ok && onSaveAccountProxy) {
+        const nextProxy: ProxyBindingConfig =
+          proxySelect === "direct"
+            ? { mode: "direct" }
+            : proxySelect.startsWith("profile:")
+              ? { mode: "profile", profileId: proxySelect.slice("profile:".length) }
+              : { mode: "inherit" };
+        ok = await onSaveAccountProxy(target.platform, target.id, nextProxy);
+      }
+      if (ok && onSaveAccountFingerprint) {
+        ok = await onSaveAccountFingerprint(target.platform, target.id, fingerprintSelect);
+      }
       if (ok) onClose();
     } finally {
       setSaving(false);
@@ -143,7 +184,7 @@ export const AccountMetaDialog: React.FC<{
       title={isCodexApiKey ? "编辑 Codex API Key" : "编辑账号备注、标签与分组"}
       subtitle={target?.label}
       size="sm"
-      fixedHeight={isCodexApiKey ? "540px" : "430px"}
+      fixedHeight={isCodexApiKey ? "590px" : onSaveAccountProxy ? "530px" : "430px"}
       footer={
         <>
           <MoteButton variant="secondary" onClick={onClose}>取消</MoteButton>
@@ -231,6 +272,55 @@ export const AccountMetaDialog: React.FC<{
             testIdPrefix="meta-tag-selector"
           />
         </div>
+        {(onSaveAccountProxy || onSaveAccountFingerprint) && (
+          <div
+            className="flex flex-col gap-2 rounded-[10px] p-2.5"
+            style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+          >
+            <div className="text-[11px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+              同源代理与粘性设备指纹（后台刷新 / 查额 / 多开默认）
+            </div>
+            {onSaveAccountProxy && (
+              <div>
+                <label className="mb-1 block text-[10px]" style={{ color: "var(--mote-text-secondary)" }}>账号绑定代理</label>
+                <select
+                  aria-label="账号绑定代理"
+                  value={proxySelect}
+                  onChange={(e) => setProxySelect(e.target.value)}
+                  className="mote-focus-ring h-7 w-full rounded-[7px] px-2 text-[11px] outline-none"
+                  style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-primary)", border: "1px solid var(--mote-border)" }}
+                >
+                  <option value="inherit">跟随平台默认 / 系统代理</option>
+                  <option value="direct">强制直连</option>
+                  {proxyProfiles.map((p) => (
+                    <option key={p.id} value={`profile:${p.id}`}>
+                      {p.name} ({p.displayEndpoint})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {onSaveAccountFingerprint && (
+              <div>
+                <label className="mb-1 block text-[10px]" style={{ color: "var(--mote-text-secondary)" }}>账号绑定设备指纹</label>
+                <select
+                  aria-label="账号绑定设备指纹"
+                  value={fingerprintSelect}
+                  onChange={(e) => setFingerprintSelect(e.target.value)}
+                  className="mote-focus-ring h-7 w-full rounded-[7px] px-2 text-[11px] outline-none"
+                  style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-primary)", border: "1px solid var(--mote-border)" }}
+                >
+                  <option value="">默认（按多开实例各自自动隔离）</option>
+                  {fingerprintProfiles.map((fp) => (
+                    <option key={fp.id} value={fp.id}>
+                      {fp.name} ({fp.machineId.slice(0, 8)}…)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </MoteDialogFrame>
   );

@@ -19,7 +19,7 @@ describe("Desktop FeatureRegistry integration", () => {
     registerFeatureManifests(DESKTOP_FEATURE_MANIFESTS);
   });
 
-  it("registers all workshops, default pins, doc command entries, and floating-card view", () => {
+  it("registers all workshops, default pins, doc command entries, and file-unlocker view", () => {
     expect(getDefaultPinnedRouteIds()).toEqual(["aihub", "systools", "sysgeek"]);
     expect(getRegisteredRoutes().map((r) => r.id)).toEqual([
       "aihub",
@@ -33,7 +33,6 @@ describe("Desktop FeatureRegistry integration", () => {
       "settings",
     ]);
     expect(getRegisteredCommandEntries().length).toBe(20);
-    expect(getRegisteredExtraView("floating-card")).not.toBeNull();
     expect(getRegisteredExtraView("file-unlocker")).not.toBeNull();
   });
 

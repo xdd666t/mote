@@ -16,6 +16,7 @@ import {
   filterAndSortQoder,
   filterAndSortTrae,
   filterAndSortWorkBuddy,
+  type AccountFilterCriteria,
   type ExtraPlatformLists,
 } from "./accountFilters";
 import type { AIHubTabFilterState, AccountDetailTarget } from "./AIHubState";
@@ -186,5 +187,114 @@ export function buildPlatformVisibleKeys(
       return filterAndSortKiro(snap.kiroAccounts ?? [], criteria).map((a) => `kiro:${a.id}`);
     case "cursor":
       return filterAndSortCursor(snap.cursorAccounts ?? [], criteria).map((a) => `cursor:${a.id}`);
+  }
+}
+
+export interface FilteredPlatformAccounts {
+  readonly codex: ReturnType<typeof filterAndSortCodex>;
+  readonly antigravity: ReturnType<typeof filterAndSortAntigravity>;
+  readonly workbuddy: ReturnType<typeof filterAndSortWorkBuddy>;
+  readonly trae: ReturnType<typeof filterAndSortTrae>;
+  readonly qoder: ReturnType<typeof filterAndSortQoder>;
+  readonly kiro: ReturnType<typeof filterAndSortKiro>;
+  readonly cursor: ReturnType<typeof filterAndSortCursor>;
+}
+
+export function computeFilteredPlatformAccounts(
+  snap: AIHubSnapshot | null,
+  activePlatform: AIPlatformScope,
+  baseCriteria: Omit<AccountFilterCriteria, "activeAccountId">,
+  activeIds: Readonly<Record<string, string>>,
+  regionFilters: Readonly<{ trae: RegionFilterValue; qoder: RegionFilterValue }>,
+): FilteredPlatformAccounts {
+  const show = (p: AIPlatformId) => activePlatform === "all" || activePlatform === p;
+  return {
+    codex: show("codex")
+      ? filterAndSortCodex(snap?.codexAccounts ?? [], { ...baseCriteria, activeAccountId: activeIds.codex })
+      : [],
+    antigravity: show("antigravity")
+      ? filterAndSortAntigravity(snap?.antigravityAccounts ?? [], { ...baseCriteria, activeAccountId: activeIds.antigravity })
+      : [],
+    workbuddy: show("workbuddy")
+      ? filterAndSortWorkBuddy(snap?.workBuddyAccounts ?? [], { ...baseCriteria, activeAccountId: activeIds.workbuddy })
+      : [],
+    trae: show("trae")
+      ? filterAndSortTrae(snap?.traeAccounts ?? [], {
+          ...baseCriteria,
+          activeAccountId: activeIds.trae,
+          regionFilter: activePlatform === "trae" ? regionFilters.trae : "all",
+        })
+      : [],
+    qoder: show("qoder")
+      ? filterAndSortQoder(snap?.qoderAccounts ?? [], {
+          ...baseCriteria,
+          activeAccountId: activeIds.qoder,
+          regionFilter: activePlatform === "qoder" ? regionFilters.qoder : "all",
+        })
+      : [],
+    kiro: show("kiro")
+      ? filterAndSortKiro(snap?.kiroAccounts ?? [], { ...baseCriteria, activeAccountId: activeIds.kiro })
+      : [],
+    cursor: show("cursor")
+      ? filterAndSortCursor(snap?.cursorAccounts ?? [], { ...baseCriteria, activeAccountId: activeIds.cursor })
+      : [],
+  };
+}
+
+export function collectVisibleUsagePlatforms(
+  snap: AIHubSnapshot | null,
+  activePlatform: AIPlatformScope,
+  filtered: FilteredPlatformAccounts,
+): AIPlatformId[] {
+  if (!snap) return [];
+  if (activePlatform !== "all") return [activePlatform];
+  const out: AIPlatformId[] = [];
+  if (filtered.codex.length > 0) out.push("codex");
+  if (filtered.antigravity.length > 0) out.push("antigravity");
+  if (filtered.workbuddy.length > 0) out.push("workbuddy");
+  if (filtered.trae.length > 0) out.push("trae");
+  if (filtered.qoder.length > 0) out.push("qoder");
+  if (filtered.kiro.length > 0) out.push("kiro");
+  if (filtered.cursor.length > 0) out.push("cursor");
+  return out;
+}
+
+export function resolveActiveUsageKey(
+  snap: AIHubSnapshot | null,
+  platform: AIPlatformId,
+  activeIds: Readonly<Record<string, string>>,
+): string {
+  if (!snap) return "all";
+  const activeId = activeIds[platform];
+  if (!activeId) return "all";
+  switch (platform) {
+    case "antigravity": {
+      const a = snap.antigravityAccounts.find((x) => x.id === activeId);
+      return (a?.email || "all").trim().toLowerCase();
+    }
+    case "codex": {
+      const a = snap.codexAccounts.find((x) => x.id === activeId);
+      return (a?.email || a?.displayName || a?.id || "all").trim().toLowerCase();
+    }
+    case "trae": {
+      const a = (snap.traeAccounts ?? []).find((x) => x.id === activeId);
+      return (a?.email || a?.userId || a?.id || "all").trim().toLowerCase();
+    }
+    case "qoder": {
+      const a = (snap.qoderAccounts ?? []).find((x) => x.id === activeId);
+      return (a?.email || a?.displayName || a?.userId || a?.id || "all").trim().toLowerCase();
+    }
+    case "cursor": {
+      const a = (snap.cursorAccounts ?? []).find((x) => x.id === activeId);
+      return (a?.email || a?.name || a?.authId || a?.id || "all").trim().toLowerCase();
+    }
+    case "workbuddy": {
+      const a = snap.workBuddyAccounts.find((x) => x.id === activeId);
+      return (a?.email || a?.uid || a?.nickname || a?.id || "all").trim().toLowerCase();
+    }
+    case "kiro": {
+      const a = (snap.kiroAccounts ?? []).find((x) => x.id === activeId);
+      return (a?.email || a?.userId || a?.id || "all").trim().toLowerCase();
+    }
   }
 }

@@ -28,10 +28,15 @@ type mockClientLauncher struct {
 	stopPathSubCalls   [][]string
 	stopPIDCalls       [][]uint32
 	launchStoreCalls   []string
-	launchDetachedExes []string
-	launchDetachedEnvs [][]string
-	launchTerminalCmds []string
-	nextPID            int
+	launchDetachedExes     []string
+	launchDetachedArgs     [][]string
+	launchDetachedEnvs     [][]string
+	launchDetachedRemEnvs  [][]string
+	launchTerminalCmds     []string
+	launchTerminalEnvs     [][]string
+	launchTerminalRemEnvs  [][]string
+	focusedPIDs            []uint32
+	nextPID                int
 }
 
 func newMockLauncher() *mockClientLauncher {
@@ -69,6 +74,17 @@ func (m *mockClientLauncher) FindPIDsByImageNames([]string) []uint32 {
 	return nil
 }
 
+func (m *mockClientLauncher) FindPIDsByImageAndCmdline([]string, string) []uint32 {
+	return nil
+}
+
+func (m *mockClientLauncher) FocusWindowByPID(pid uint32) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.focusedPIDs = append(m.focusedPIDs, pid)
+	return m.runningPIDs[pid]
+}
+
 func (m *mockClientLauncher) StopProcessTree(_ context.Context, names []string, pathSubs []string, _ time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -98,11 +114,22 @@ func (m *mockClientLauncher) LaunchStoreApp(_ context.Context, aumid string) err
 	return nil
 }
 
-func (m *mockClientLauncher) LaunchDetachedWithEnv(exe string, _ []string, extraEnv []string, _ string) (int, error) {
+func (m *mockClientLauncher) LaunchDetachedWithEnv(exe string, args []string, extraEnv []string, workDir string) (int, error) {
+	return m.LaunchDetachedWithOptions(process.LaunchDetachedOptions{
+		Executable: exe,
+		Args:       args,
+		ExtraEnv:   extraEnv,
+		WorkDir:    workDir,
+	})
+}
+
+func (m *mockClientLauncher) LaunchDetachedWithOptions(opts process.LaunchDetachedOptions) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.launchDetachedExes = append(m.launchDetachedExes, exe)
-	m.launchDetachedEnvs = append(m.launchDetachedEnvs, append([]string(nil), extraEnv...))
+	m.launchDetachedExes = append(m.launchDetachedExes, opts.Executable)
+	m.launchDetachedArgs = append(m.launchDetachedArgs, append([]string(nil), opts.Args...))
+	m.launchDetachedEnvs = append(m.launchDetachedEnvs, append([]string(nil), opts.ExtraEnv...))
+	m.launchDetachedRemEnvs = append(m.launchDetachedRemEnvs, append([]string(nil), opts.RemoveEnvKeys...))
 	m.nextPID++
 	pid := m.nextPID
 	m.runningPIDs[uint32(pid)] = true
@@ -113,10 +140,16 @@ func (m *mockClientLauncher) WaitForNewProcess(_ context.Context, _ []string, _ 
 	return 4201, true
 }
 
-func (m *mockClientLauncher) LaunchInTerminal(_ string, cmd string, _ []string) error {
+func (m *mockClientLauncher) LaunchInTerminal(workDir string, cmd string, extraEnv []string) error {
+	return m.LaunchInTerminalWithRemoveEnv(workDir, cmd, extraEnv, nil)
+}
+
+func (m *mockClientLauncher) LaunchInTerminalWithRemoveEnv(_ string, cmd string, extraEnv []string, removeEnv []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.launchTerminalCmds = append(m.launchTerminalCmds, cmd)
+	m.launchTerminalEnvs = append(m.launchTerminalEnvs, append([]string(nil), extraEnv...))
+	m.launchTerminalRemEnvs = append(m.launchTerminalRemEnvs, append([]string(nil), removeEnv...))
 	return nil
 }
 

@@ -16,6 +16,8 @@ import {
 import { AccountCardFooter } from "./AccountCardFooter";
 import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
+import { PlatformUsageStrip } from "../usage/PlatformUsageStrip";
+import type { PlatformAccountUsageSummary } from "../usage/types";
 
 export interface CursorAccountCardProps {
   readonly account: CursorAccountRecord;
@@ -28,6 +30,10 @@ export interface CursorAccountCardProps {
   readonly restartOnSwitch?: boolean;
   readonly sortable: boolean;
   readonly nowMs: number;
+  readonly usageSummary?: PlatformAccountUsageSummary;
+  readonly usageCurrency?: string;
+  readonly usageFxRate?: number;
+  readonly onOpenUsage?: () => void;
   readonly onToggleSelect: () => void;
   readonly onCopyIdentity: () => void;
   readonly onOpenDetail: () => void;
@@ -51,6 +57,10 @@ export const CursorAccountCard: React.FC<CursorAccountCardProps> = ({
   restartOnSwitch = true,
   sortable,
   nowMs,
+  usageSummary,
+  usageCurrency = "USD",
+  usageFxRate = 1,
+  onOpenUsage,
   onToggleSelect,
   onCopyIdentity,
   onOpenDetail,
@@ -206,6 +216,16 @@ export const CursorAccountCard: React.FC<CursorAccountCardProps> = ({
           )}
         </div>
       )}
+
+      <PlatformUsageStrip
+        platform="cursor"
+        accountId={account.id}
+        tier={planBadge}
+        summary={usageSummary}
+        currency={usageCurrency}
+        fxRate={usageFxRate}
+        onOpenUsage={onOpenUsage}
+      />
 
       <AccountCardFooter
         isActive={isActive}

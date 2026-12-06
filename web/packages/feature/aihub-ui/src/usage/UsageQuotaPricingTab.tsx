@@ -24,6 +24,8 @@ export interface UsageQuotaPricingTabProps {
   readonly fxRate: number;
   readonly pricingMode: "standard" | "promo" | string;
   readonly privacyMode: boolean;
+  readonly showPromoToggle?: boolean;
+  readonly sectionTitle?: string;
   readonly onRefreshPricing: () => void;
   readonly onChangePricingMode: (mode: "standard" | "promo") => void;
   readonly onOpenSettings: () => void;
@@ -45,6 +47,8 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
   fxRate,
   pricingMode,
   privacyMode,
+  showPromoToggle = true,
+  sectionTitle = "预测周额度与 5 小时窗口校准",
   onRefreshPricing,
   onChangePricingMode,
   onOpenSettings,
@@ -69,7 +73,7 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
           <div className="flex items-center gap-2">
             <Sparkles size={14} style={{ color: "var(--mote-accent)" }} />
             <span className="text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-              预测周额度与 5 小时窗口校准
+              {sectionTitle}
             </span>
           </div>
           <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
@@ -263,33 +267,35 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <div
-              className="inline-flex items-center gap-0.5 rounded-[8px] p-0.5"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-            >
-              {(
-                [
-                  { id: "standard", label: "标准价" },
-                  { id: "promo", label: "促销价" },
-                ] as const
-              ).map((opt) => {
-                const active = pricingMode === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onChangePricingMode(opt.id)}
-                    className="h-6 rounded-[6px] px-2 text-[11px] font-medium cursor-pointer"
-                    style={{
-                      backgroundColor: active ? "var(--mote-surface)" : "transparent",
-                      color: active ? "var(--mote-text-primary)" : "var(--mote-text-secondary)",
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+            {showPromoToggle && (
+              <div
+                className="inline-flex items-center gap-0.5 rounded-[8px] p-0.5"
+                style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+              >
+                {(
+                  [
+                    { id: "standard", label: "标准价" },
+                    { id: "promo", label: "促销价" },
+                  ] as const
+                ).map((opt) => {
+                  const active = pricingMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangePricingMode(opt.id)}
+                      className="h-6 rounded-[6px] px-2 text-[11px] font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: active ? "var(--mote-surface)" : "transparent",
+                        color: active ? "var(--mote-text-primary)" : "var(--mote-text-secondary)",
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <MoteButton
               size="sm"
               variant="secondary"

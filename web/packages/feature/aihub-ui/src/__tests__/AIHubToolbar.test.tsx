@@ -7,11 +7,10 @@ afterEach(() => {
 });
 
 describe("AIHubToolbar", () => {
-  it("keeps privacy, refresh, and import on the single-row bar and folds view & floating card into the more menu", () => {
+  it("keeps privacy, refresh, and import on the single-row bar and folds view mode into the more menu", () => {
     const onToggleViewMode = vi.fn();
     const onTogglePrivacy = vi.fn();
     const onRefreshAll = vi.fn();
-    const onToggleFloatingCard = vi.fn();
     const onOpenImport = vi.fn();
     const onSearchChange = vi.fn();
 
@@ -37,7 +36,6 @@ describe("AIHubToolbar", () => {
           workBuddyCheckedIn: 5,
           detectedClients: 3,
         }}
-        floatingCardVisible={false}
         workBuddyCheckin={{
           busy: false,
           onCheckinAll: vi.fn(),
@@ -70,7 +68,6 @@ describe("AIHubToolbar", () => {
         onToggleViewMode={onToggleViewMode}
         onTogglePrivacy={onTogglePrivacy}
         onRefreshAll={onRefreshAll}
-        onToggleFloatingCard={onToggleFloatingCard}
         onOpenImport={onOpenImport}
         onImportAllLocal={vi.fn()}
         onOpenBackupExport={vi.fn()}
@@ -109,9 +106,8 @@ describe("AIHubToolbar", () => {
     const addBtn = within(actionsGroup).getByTestId("ai-add-account");
     const moreBtn = within(actionsGroup).getByTestId("ai-more-menu");
 
-    // 顶栏工具区仅保留隐私脱敏与刷新，视图切换与悬浮卡收入更多菜单
+    // 顶栏工具区仅保留隐私脱敏与刷新，视图切换收入更多菜单
     expect(within(utilityGroup).queryByTestId("ai-toggle-view")).toBeNull();
-    expect(within(utilityGroup).queryByTestId("ai-toggle-floating")).toBeNull();
     expect(within(utilityGroup).getByTestId("ai-toggle-privacy")).toBeTruthy();
     expect(within(utilityGroup).getByTestId("ai-refresh-all")).toBeTruthy();
     expect(actionsGroup.contains(addBtn)).toBe(true);
@@ -125,15 +121,11 @@ describe("AIHubToolbar", () => {
     expect(onRefreshAll).toHaveBeenCalledTimes(1);
     expect(onOpenImport).toHaveBeenCalledTimes(1);
 
-    // 展开更多菜单可操作视图切换与置顶悬浮卡
+    // 展开更多菜单可操作视图切换
     fireEvent.click(moreBtn);
     const dropdown = screen.getByTestId("ai-more-dropdown");
     fireEvent.click(within(dropdown).getByTestId("ai-toggle-view"));
     expect(onToggleViewMode).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(moreBtn);
-    fireEvent.click(within(screen.getByTestId("ai-more-dropdown")).getByTestId("ai-toggle-floating"));
-    expect(onToggleFloatingCard).toHaveBeenCalledTimes(1);
   });
 
   it("manages visible platform tabs via the trailing icon and allows switching to hidden platforms", () => {

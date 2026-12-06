@@ -1,7 +1,7 @@
 import React from "react";
 import { ArrowUpRight, Coins, Layers, Repeat, X } from "lucide-react";
 import { maskIdentity } from "../platformMeta";
-import type { AGUsageDashboardResult, AGUsageDatePreset } from "./types";
+import type { AGUsageDashboardResult, AGUsageDatePreset, PlatformUsageDashboardResult } from "./types";
 import {
   cacheHitColor,
   formatCycleShort,
@@ -19,12 +19,15 @@ import {
 } from "./UsageCharts";
 
 export interface UsageOverviewTabProps {
-  readonly dashboard: AGUsageDashboardResult | null;
+  readonly dashboard: AGUsageDashboardResult | PlatformUsageDashboardResult | null;
   readonly loading: boolean;
   readonly preset: AGUsageDatePreset;
   readonly accountEmail: string;
   readonly modelFilter: string;
   readonly privacyMode: boolean;
+  readonly platformLabel?: string;
+  readonly periodPresetLabel?: string;
+  readonly hasErrorEvents?: boolean;
   readonly onChangePreset: (preset: AGUsageDatePreset) => void;
   readonly onChangeAccount: (email: string) => void;
   readonly onToggleModelFilter: (modelId: string) => void;
@@ -48,6 +51,9 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
   accountEmail,
   modelFilter,
   privacyMode,
+  platformLabel = "Antigravity",
+  periodPresetLabel = "本轮周限额内用量",
+  hasErrorEvents = true,
   onChangePreset,
   onChangeAccount,
   onToggleModelFilter,
@@ -73,7 +79,7 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
   if (!dashboard) {
     return (
       <div className="py-12 text-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-        尚未加载到本机 Antigravity 用量记录
+        尚未加载到 {platformLabel} 用量记录
       </div>
     );
   }
@@ -116,7 +122,7 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
         >
           {PresetOptions.map((opt) => (
             <option key={opt.id} value={opt.id}>
-              {opt.label}
+              {opt.id === "weeklyQuota" ? periodPresetLabel : opt.label}
             </option>
           ))}
         </select>
@@ -193,15 +199,22 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
               {dashboard.successCount} 成功
             </span>
             {dashboard.errorCount > 0 ? (
-              <button
-                type="button"
-                onClick={() => onDrillDown({ tab: "errors" })}
-                className="inline-flex items-center gap-1 underline-offset-2 hover:underline cursor-pointer"
-                style={{ color: "var(--mote-danger)" }}
-              >
-                <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "var(--mote-danger)" }} />
-                {dashboard.errorCount} 错误
-              </button>
+              hasErrorEvents ? (
+                <button
+                  type="button"
+                  onClick={() => onDrillDown({ tab: "errors" })}
+                  className="inline-flex items-center gap-1 underline-offset-2 hover:underline cursor-pointer"
+                  style={{ color: "var(--mote-danger)" }}
+                >
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "var(--mote-danger)" }} />
+                  {dashboard.errorCount} 错误
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1" style={{ color: "var(--mote-danger)" }}>
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "var(--mote-danger)" }} />
+                  {dashboard.errorCount} 错误
+                </span>
+              )
             ) : (
               <span className="inline-flex items-center gap-1" style={{ color: "var(--mote-text-tertiary)" }}>
                 0 错误

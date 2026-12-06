@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
 import { OperationTraceManager } from "@mote/core-persistence";
 import { DashboardOverviewSection } from "../DashboardOverviewSection";
-import { FloatingCardApp } from "../floating/FloatingCardApp";
 import { TaskbarQuickSwitcherPopover } from "../popover/TaskbarQuickSwitcherPopover";
 import { AIHubTraceKeys } from "../generated/traceKeys";
 import { resolvePlatformQuickView } from "../platformScopedSelection";
@@ -94,7 +93,6 @@ function buildThreeSurfaceSnapshot(nowMs: number): AIHubSnapshot {
 function createSharedEnv(snap: AIHubSnapshot, remoteTraces: Record<string, string>) {
   const callSpy = vi.fn(async (method: string) => {
     if (method === "aihub.snapshot") return snap;
-    if (method === "aihub.floatingCardStatus") return { visible: true, alwaysOnTop: true, opacity: 1, supported: true };
     if (method === "trace.snapshot") return { ...remoteTraces };
     if (method === "trace.writeBatch") return { ...remoteTraces };
     return {};
@@ -179,19 +177,6 @@ describe("Three-surface unified recommendation & filter consistency", () => {
     expect(screen.queryByTestId("popover-account-c2")).toBeNull();
     expect(screen.getByTestId("popover-account-c3")).toBeTruthy();
     unmountPopover();
-
-    // 3. 独立悬浮小窗
-    const { env: floatEnv } = createSharedEnv(snap, traces);
-    render(
-      <AppEnvironmentProvider value={floatEnv}>
-        <FloatingCardApp />
-      </AppEnvironmentProvider>,
-    );
-    await waitFor(() => {
-      expect(screen.getByTestId("floating-recommended-card").textContent).toContain("ProBackup82");
-    });
-    expect(screen.getByTestId("floating-recommended-card").textContent).toContain("按筛选范围");
-    expect(screen.getByTestId("floating-recommended-card").textContent).not.toContain("FreeFull100");
   });
 
   it("syncs updated filter from backend when taskbar popover regains focus", async () => {

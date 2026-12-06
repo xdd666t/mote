@@ -61,6 +61,7 @@ func (r *Runtime) refreshCodexAccountWithMode(ctx context.Context, accountID str
 	if !ok {
 		return fmt.Errorf("未找到 Codex 账号: %s", accountID)
 	}
+	ctx = r.withAccountProxy(ctx, PlatformCodex, accountID)
 	if acc.AuthMode == "apikey" {
 		return nil
 	}
@@ -203,6 +204,8 @@ func (r *Runtime) refreshCodexAccountWithMode(ctx context.Context, accountID str
 
 	r.riskGuard.clearAccountBackoff(PlatformCodex, accountID)
 	r.mu.Lock()
+	var updatedCodex storedCodexAccount
+	foundUpdated := false
 	for i := range r.state.CodexAccounts {
 		a := &r.state.CodexAccounts[i]
 		if a.ID == accountID {
@@ -231,11 +234,16 @@ func (r *Runtime) refreshCodexAccountWithMode(ctx context.Context, accountID str
 			a.DeviceRestricted = false
 			a.DeviceRestrictedReason = ""
 			a.LastRefreshedAt = now
+			updatedCodex = *a
+			foundUpdated = true
 			break
 		}
 	}
 	_ = r.saveStateLocked(ctx)
 	r.mu.Unlock()
+	if foundUpdated {
+		r.onCodexQuotaUpdated(updatedCodex)
+	}
 	return nil
 }
 

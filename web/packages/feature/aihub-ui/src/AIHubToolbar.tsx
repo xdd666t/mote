@@ -11,7 +11,6 @@ import {
   LayoutGrid,
   List,
   MoreHorizontal,
-  PictureInPicture2,
   Plus,
   RefreshCw,
   RotateCw,
@@ -57,7 +56,6 @@ export interface AIHubToolbarProps {
   readonly reconciling: boolean;
   readonly searchQuery: string;
   readonly summary?: QuotaSummary;
-  readonly floatingCardVisible?: boolean;
   readonly subTabContext?: PlatformSubTabContext;
   readonly regionFilter?: RegionFilterContext;
   readonly workBuddyCheckin?: WorkBuddyCheckinContext;
@@ -70,7 +68,6 @@ export interface AIHubToolbarProps {
   readonly onToggleViewMode: () => void;
   readonly onTogglePrivacy: () => void;
   readonly onRefreshAll: () => void;
-  readonly onToggleFloatingCard?: () => void;
   readonly onOpenImport: () => void;
   readonly onImportAllLocal: () => void;
   readonly onOpenBackupExport: () => void;
@@ -82,6 +79,7 @@ export interface AIHubToolbarProps {
   readonly canRestartClient?: boolean;
   readonly onRestartClient?: () => void;
   readonly onOpenAntigravityUsage?: () => void;
+  readonly onOpenPlatformUsage?: (platform: AIPlatformId) => void;
   readonly onOpenSettings: () => void;
 }
 
@@ -94,7 +92,6 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
   reconciling,
   searchQuery,
   summary,
-  floatingCardVisible,
   subTabContext,
   regionFilter,
   workBuddyCheckin,
@@ -107,7 +104,6 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
   onToggleViewMode,
   onTogglePrivacy,
   onRefreshAll,
-  onToggleFloatingCard,
   onOpenImport,
   onImportAllLocal,
   onOpenBackupExport,
@@ -119,6 +115,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
   canRestartClient,
   onRestartClient,
   onOpenAntigravityUsage,
+  onOpenPlatformUsage,
   onOpenSettings,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -203,12 +200,19 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
 
         {subTabContext && <PlatformSubTabs context={subTabContext} />}
 
-        {activePlatform === "antigravity" && onOpenAntigravityUsage && (
+        {activePlatform !== "all" && (onOpenPlatformUsage || (activePlatform === "antigravity" && onOpenAntigravityUsage)) && (
           <MoteIconButton
-            title="Antigravity 用量统计、请求事件与预测额度"
-            aria-label="打开 Antigravity 用量统计"
-            data-testid="ai-open-ag-usage"
-            onClick={onOpenAntigravityUsage}
+            title={
+              activePlatform === "kiro"
+                ? "Kiro Credits 扣减账本与燃尽趋势"
+                : `${PlatformMetaMap[activePlatform].label} 用量统计、请求明细与额度校准`
+            }
+            aria-label={`打开 ${PlatformMetaMap[activePlatform].label} 用量统计`}
+            data-testid={activePlatform === "antigravity" ? "ai-open-ag-usage" : `ai-open-usage-${activePlatform}`}
+            onClick={() => {
+              if (onOpenPlatformUsage) onOpenPlatformUsage(activePlatform);
+              else if (activePlatform === "antigravity" && onOpenAntigravityUsage) onOpenAntigravityUsage();
+            }}
           >
             <BarChart3 size={14} />
           </MoteIconButton>
@@ -290,17 +294,6 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
                     onToggleViewMode();
                   }}
                 />
-                {onToggleFloatingCard && (
-                  <MenuItem
-                    icon={<PictureInPicture2 size={13} />}
-                    label={floatingCardVisible ? "隐藏置顶悬浮额度卡" : "打开置顶悬浮额度卡"}
-                    testId="ai-toggle-floating"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onToggleFloatingCard();
-                    }}
-                  />
-                )}
                 <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
                 <MenuItem
                   icon={<FolderInput size={13} />}

@@ -53,9 +53,6 @@ describe("TaskbarQuickSwitcherPopover", () => {
           autoSwitchLogs: [],
         };
       }
-      if (method === "aihub.floatingCardState") {
-        return { visible: false, alwaysOnTop: true, opacity: 1, supported: true };
-      }
       if (method === "aihub.switchAccount") {
         return { ok: true, accountLabel: "BackupFull" };
       }

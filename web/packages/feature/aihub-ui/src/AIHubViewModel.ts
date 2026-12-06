@@ -8,9 +8,9 @@ import type {
   AIPlatformId,
   AIPlatformScope,
   AntigravitySmartRefreshSettings, AutoBackupSettings, AutoGuardSettings,
-  FloatingCardState,
   ImportTokensExtraOptions,
   ManagedInstance,
+  ManagedInstanceForm,
   OAuthSessionView,
   QoderAutoCheckinSettings,
   StartOAuthExtraOptions,
@@ -23,6 +23,7 @@ import type {
 import { showMoteToast } from "@mote/core-design-system";
 import { collectScopedTags } from "./accountFilters";
 import { AIHubCheckinActions, type CheckinPlatformId } from "./AIHubCheckinActions";
+import { AIHubInstanceActions } from "./AIHubInstanceActions";
 import {
   AIHubPlatformIds,
   AIHubState,
@@ -90,15 +91,7 @@ export interface SwitchAccountCallOptions {
   readonly trigger?: string;
 }
 
-export interface ManagedInstanceForm {
-  readonly id?: string;
-  readonly platform: AIPlatformId;
-  readonly name: string;
-  readonly bindAccountId?: string;
-  readonly launchMode?: "app" | "cli";
-  readonly workDir?: string;
-  readonly extraArgs?: string;
-}
+export type { ManagedInstanceForm };
 
 export interface WakeupTaskForm {
   readonly id?: string;
@@ -115,6 +108,7 @@ export class AIHubViewModel {
   public readonly state = new AIHubState();
   public readonly transfer: AIHubTransferActions;
   public readonly actions: AIHubCheckinActions;
+  public readonly instances: AIHubInstanceActions;
   private readonly env: AppEnvironment;
   private readonly unsubUpdated: () => void;
   private readonly unsubProgress: () => void;
@@ -125,6 +119,7 @@ export class AIHubViewModel {
     this.env = env;
     this.transfer = new AIHubTransferActions(env, this.state, (snap) => this.applySnapshot(snap), (scopes) => scopes.forEach((s) => this.persistTabFilter(s)));
     this.actions = new AIHubCheckinActions(env, this.state, (snap) => this.applySnapshot(snap));
+    this.instances = new AIHubInstanceActions(env, this.state, (snap) => this.applySnapshot(snap));
 
     this.hydrateFromTrace();
     this.unsubTrace =
@@ -471,7 +466,6 @@ export class AIHubViewModel {
     try {
       const snap = (await this.env.backend.call("aihub.snapshot", {})) as unknown as AIHubSnapshot;
       this.applySnapshot(snap);
-      void this.loadFloatingCardStatus();
     } catch (err) {
       this.state.setLoading(false);
       showMoteToast(err instanceof Error ? err.message : "加载 AI 额度数据失败");
@@ -853,123 +847,24 @@ export class AIHubViewModel {
     await this.env.backend.call("host.openPath", { path }).catch(() => {});
   }
 
-  public async loadFloatingCardStatus(): Promise<void> {
-    try {
-      const st = (await this.env.backend.call("aihub.floatingCardStatus", {})) as unknown as FloatingCardState;
-      if (st && typeof st.visible === "boolean") {
-        this.state.setFloatingCardState(st);
-      }
-    } catch {
-      // ignore in headless/test environments
-    }
+  public upsertInstance(form: ManagedInstanceForm): Promise<ManagedInstance | null> {
+    return this.instances.upsertInstance(form);
   }
 
-  public async toggleFloatingCard(visible?: boolean): Promise<void> {
-    try {
-      const st = (await this.env.backend.call("aihub.toggleFloatingCard", { visible })) as unknown as FloatingCardState;
-      if (st && typeof st.visible === "boolean") {
-        this.state.setFloatingCardState(st);
-        if (!st.supported) {
-          showMoteToast("当前非原生桌面环境，暂不支持独立置顶悬浮窗");
-        }
-      }
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "切换悬浮额度小窗失败");
-    }
+  public deleteInstance(id: string): Promise<boolean> {
+    return this.instances.deleteInstance(id);
   }
 
-  public async setFloatingCardOptions(opts: { alwaysOnTop?: boolean; opacity?: number; hoverOpaque?: boolean }): Promise<void> {
-    const hoverOnly = opts.alwaysOnTop === undefined && opts.opacity === undefined && opts.hoverOpaque !== undefined;
-    try {
-      const st = (await this.env.backend.call("aihub.setFloatingCardOptions", opts)) as unknown as FloatingCardState;
-      if (st && typeof st.visible === "boolean") this.state.setFloatingCardState(st);
-    } catch (err) {
-      if (!hoverOnly) showMoteToast(err instanceof Error ? err.message : "更新悬浮窗配置失败");
-    }
+  public startInstance(id: string): Promise<boolean> {
+    return this.instances.startInstance(id);
   }
 
-  public async upsertInstance(form: ManagedInstanceForm): Promise<ManagedInstance | null> {
-    try {
-      const res = await this.env.backend.call("aihub.upsertInstance", {
-        id: form.id,
-        platform: form.platform,
-        name: form.name,
-        bindAccountId: form.bindAccountId,
-        launchMode: form.launchMode ?? "app",
-        workDir: form.workDir,
-        extraArgs: form.extraArgs,
-      });
-      if (res.snapshot) {
-        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
-      }
-      showMoteToast(form.id ? `实例「${form.name}」已更新` : `已新建多开实例「${form.name}」`);
-      return (res.instance as unknown as ManagedInstance) ?? null;
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "保存多开实例失败");
-      return null;
-    }
+  public stopInstance(id: string, force = false): Promise<boolean> {
+    return this.instances.stopInstance(id, force);
   }
 
-  public async deleteInstance(id: string): Promise<boolean> {
-    this.state.setBusyInstanceId(id);
-    try {
-      const snap = (await this.env.backend.call("aihub.deleteInstance", { id })) as unknown as AIHubSnapshot;
-      this.applySnapshot(snap);
-      showMoteToast("已删除多开实例");
-      return true;
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "删除多开实例失败");
-      return false;
-    } finally {
-      this.state.setBusyInstanceId(null);
-    }
-  }
-
-  public async startInstance(id: string): Promise<boolean> {
-    this.state.setBusyInstanceId(id);
-    try {
-      const res = await this.env.backend.call("aihub.startInstance", { id });
-      if (res.snapshot) {
-        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
-      }
-      showMoteToast("已启动独立多开实例");
-      return true;
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "启动多开实例失败");
-      return false;
-    } finally {
-      this.state.setBusyInstanceId(null);
-    }
-  }
-
-  public async stopInstance(id: string, force = false): Promise<boolean> {
-    this.state.setBusyInstanceId(id);
-    try {
-      const snap = (await this.env.backend.call("aihub.stopInstance", { id, force })) as unknown as AIHubSnapshot;
-      this.applySnapshot(snap);
-      showMoteToast(force ? "已强制结束实例进程树" : "已优雅停止实例");
-      return true;
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "停止实例失败");
-      return false;
-    } finally {
-      this.state.setBusyInstanceId(null);
-    }
-  }
-
-  public async stopAllInstances(platform: AIPlatformId, force = false): Promise<void> {
-    this.state.setBatchBusy(true);
-    try {
-      const res = await this.env.backend.call("aihub.stopAllInstances", { platform, force });
-      if (res.snapshot) {
-        this.applySnapshot(res.snapshot as unknown as AIHubSnapshot);
-      }
-      showMoteToast(`已停止 ${res.stopped ?? 0} 个 ${PlatformMetaMap[platform].label} 实例`);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "全部停止实例失败");
-    } finally {
-      this.state.setBatchBusy(false);
-    }
+  public stopAllInstances(platform: AIPlatformId, force = false): Promise<void> {
+    return this.instances.stopAllInstances(platform, force);
   }
 
   public async upsertWakeupTask(form: WakeupTaskForm): Promise<WakeupTask | null> {

@@ -100,6 +100,7 @@ func (r *Runtime) GetTraeCheckinStatus(ctx context.Context, accountID string) (H
 	if !ok {
 		return r.Snapshot(), TraeCheckinState{}, fmt.Errorf("未找到 Trae 账号: %s", accountID)
 	}
+	ctx = r.withAccountProxy(ctx, PlatformTrae, accountID)
 	if !isTraeCNVariant(acc.Variant) {
 		return r.Snapshot(), TraeCheckinState{}, errors.New("仅国内版 Trae CN / TRAE SOLO CN 支持每日签到")
 	}
@@ -143,6 +144,7 @@ func (r *Runtime) PerformTraeCheckin(ctx context.Context, accountID string) (Hub
 	if !ok {
 		return r.Snapshot(), TraeCheckinState{}, fmt.Errorf("未找到 Trae 账号: %s", accountID)
 	}
+	ctx = r.withAccountProxy(ctx, PlatformTrae, accountID)
 	if !isTraeCNVariant(acc.Variant) {
 		return r.Snapshot(), TraeCheckinState{}, errors.New("仅国内版 Trae CN / TRAE SOLO CN 支持每日签到")
 	}

@@ -47,6 +47,7 @@ func (r *Runtime) refreshAntigravityAccountWithMode(ctx context.Context, account
 	if !ok {
 		return fmt.Errorf("未找到 Antigravity 账号: %s", accountID)
 	}
+	ctx = r.withAccountProxy(ctx, PlatformAntigravity, accountID)
 
 	if !force && !hasPriorAGDenialState(&acc) && acc.QuotaError == "" && (acc.Quota == nil || !acc.Quota.Stale) {
 		r.agCacheMu.Lock()

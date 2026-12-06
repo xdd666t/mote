@@ -27,6 +27,7 @@ func (r *Runtime) refreshCursorAccount(ctx context.Context, accountID string) er
 	if !ok {
 		return fmt.Errorf("未找到 Cursor 账号: %s", accountID)
 	}
+	ctx = r.withAccountProxy(ctx, PlatformCursor, accountID)
 	accessTok := r.openSecret(acc.AccessTokenSealed)
 	refreshTok := r.openSecret(acc.RefreshTokenSealed)
 	if strings.TrimSpace(accessTok) == "" {
@@ -163,6 +164,7 @@ func (r *Runtime) refreshCursorAccount(ctx context.Context, accountID string) er
 	acc.ReauthReason = ""
 	acc.LastRefreshedAt = time.Now().UnixMilli()
 	r.persistCursorAccountUpdate(ctx, acc)
+	r.onCursorQuotaUpdated(ctx, acc)
 	return nil
 }
 

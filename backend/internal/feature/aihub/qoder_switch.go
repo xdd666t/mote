@@ -101,8 +101,17 @@ func (r *Runtime) switchQoderAccount(ctx context.Context, accountID string) erro
 		}
 	}
 	r.state.ActiveAccountIDs[PlatformQoder] = acc.ID
+	qoderChCnt := 0
+	for _, qa := range r.state.QoderAccounts {
+		if normalizeQoderChannel(qa.Channel) == ch {
+			qoderChCnt++
+		}
+	}
 	_ = r.saveStateLocked(ctx)
 	r.mu.Unlock()
+	if r.platformUsage != nil {
+		r.platformUsage.timelines.Record(ch, qoderAccountUsageKey(acc), now, qoderChCnt)
+	}
 
 	r.recordSwitchHistory(ctx, SwitchHistoryEntry{
 		Platform:      PlatformQoder,

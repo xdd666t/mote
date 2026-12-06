@@ -439,6 +439,12 @@ func (r *Runtime) switchCodexAccount(ctx context.Context, opts SwitchAccountOpti
 
 	r.touchLastSwitched(ctx, PlatformCodex, acc.ID)
 	r.setActiveAccount(ctx, PlatformCodex, acc.ID)
+	if r.platformUsage != nil {
+		r.mu.RLock()
+		codexCnt := len(r.state.CodexAccounts)
+		r.mu.RUnlock()
+		r.platformUsage.timelines.Record(PlatformCodex, codexAccountUsageKey(acc), time.Now().UnixMilli(), codexCnt)
+	}
 
 	if restartClient {
 		r.emitSwitchStage(taskID, 4, 4, label, "正在重启 Codex 客户端并确认进程上线")

@@ -9,7 +9,6 @@ import (
 
 // RPCHostDeps 是宿主层向 AIHub 注入的可选窗口桥接端口。
 type RPCHostDeps struct {
-	FloatingCardHost        contract.FloatingCardHost
 	FocusMainWindow         func() error
 	OnSelectTaskbarPlatform func(platform string)
 }

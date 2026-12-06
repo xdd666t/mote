@@ -3,6 +3,7 @@ package aihub
 import (
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func (r *Runtime) reconcileTraeClient(settings AIHubSettings, fallbackID string, list []storedTraeAccount) (PlatformClientStatus, string) {
@@ -110,6 +111,20 @@ func (r *Runtime) reconcileQoderClient(settings AIHubSettings, fallbackID string
 		if det {
 			if in, err := r.readQoderLocalForChannel(ch); err == nil {
 				tID, tLabel = matchQoderAgainstList(in, list)
+				if r.platformUsage != nil && tID != "" {
+					chCnt := 0
+					for _, qa := range list {
+						if normalizeQoderChannel(qa.Channel) == ch {
+							chCnt++
+						}
+					}
+					for _, qa := range list {
+						if qa.ID == tID {
+							r.platformUsage.timelines.Record(ch, qoderAccountUsageKey(qa), time.Now().UnixMilli(), chCnt)
+							break
+						}
+					}
+				}
 				if diskID == "" && tID != "" {
 					diskID, diskLabel = tID, tLabel
 				}
