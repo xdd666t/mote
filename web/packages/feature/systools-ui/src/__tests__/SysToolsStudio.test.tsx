@@ -86,6 +86,37 @@ describe("systools-ui", () => {
       expect(screen.getAllByText("3.4 MB/s").length).toBeGreaterThanOrEqual(1);
     });
 
+    // 与真实任务栏一致：悬停外框不整体高亮，仅各自独立分区高亮
+    const outer = screen.getByTestId("taskbar-capsule-preview");
+    const netZone = screen.getByTestId("taskbar-preview-zone-net");
+    const perfZone = screen.getByTestId("taskbar-preview-zone-perf");
+    const aiZone = screen.getByTestId("taskbar-preview-zone-ai-0");
+
+    fireEvent.mouseEnter(outer);
+    expect(outer.style.background).toBe("transparent");
+    expect(netZone.style.background).toBe("transparent");
+    expect(perfZone.style.background).toBe("transparent");
+    expect(aiZone.style.background).toBe("transparent");
+
+    fireEvent.mouseEnter(netZone);
+    expect(outer.style.background).toBe("transparent");
+    expect(netZone.style.background).toContain("linear-gradient");
+    expect(perfZone.style.background).toBe("transparent");
+    expect(aiZone.style.background).toBe("transparent");
+
+    fireEvent.mouseLeave(netZone);
+    fireEvent.mouseEnter(perfZone);
+    expect(outer.style.background).toBe("transparent");
+    expect(netZone.style.background).toBe("transparent");
+    expect(perfZone.style.background).toContain("linear-gradient");
+    expect(aiZone.style.background).toBe("transparent");
+
+    fireEvent.mouseLeave(perfZone);
+    fireEvent.mouseEnter(aiZone);
+    expect(outer.style.background).toBe("transparent");
+    expect(perfZone.style.background).toBe("transparent");
+    expect(aiZone.style.background).toContain("linear-gradient");
+
     fireEvent.click(screen.getByTestId("taskbar-style-minimal"));
     await waitFor(() => {
       expect(callSpy).toHaveBeenCalledWith(

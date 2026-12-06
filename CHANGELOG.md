@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
 - 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
 
+## v0.1.32 (2026-12-06)
+- 交互统一：将「系统工具 → 任务栏监控」预览胶囊（TaskbarPreviewStage）的鼠标悬停效果与底部真实 Win11 任务栏原生叠加层对齐，移除外框整体高亮，改为网速、CPU/内存与各 AI 额度槽三类交互分区各自独立呈现一致的 Fluent 半透明渐变高亮底板（slotHover）。改动文件：web/packages/feature/systools-ui/src/studios/TaskbarPreviewStage.tsx、web/packages/feature/systools-ui/src/__tests__/SysToolsStudio.test.tsx。
+
 ## v0.1.31 (2026-12-06)
 - 视觉与交互微调：移除百宝箱无界工坊卡片底部多余水平进度条（保留文字与按钮百分比展示），并全面升级 AI 总览、系统工具（含任务栏/解除占用/端口/Hosts/环境变量子图标及任务栏预览胶囊）、百宝箱、无界工坊及 Go 桌面端任务栏悬浮窗矢量 SVG 图标渲染（新增纯 Go SVG 路径光栅化与单测）。改动文件：backend/internal/desktophost/{taskbar_overlay_glyphs.go,taskbar_overlay_svg.go,taskbar_overlay_glyphs_test.go}、web/packages/app/shell/src/NavIcons.tsx、web/packages/feature/ai-overview-ui/src/{AIOverviewIcon.tsx,manifest.tsx}、web/packages/feature/boundless-ui/src/{BoundlessIcon.tsx,BoundlessToolboxSection.tsx,__tests__/boundlessHost.test.tsx}、web/packages/feature/systools-ui/src/{SysToolsIcons.tsx,SysToolsPage.tsx,manifest.tsx,studios/TaskbarPlatformGlyph.tsx,studios/TaskbarPreviewStage.tsx}。
 
@@ -36,6 +39,3 @@
 ## v0.1.22 (2026-12-06)
 - 修复 v0.1.21 AIHub 前端拆包后 Tailwind 样式大面积丢失及用量统计界面细节缺陷：在 web/tailwind.config.ts 补齐 packages/aihub/*/src 扫描并在 arch check 新增 Tailwind 覆盖率硬门禁，防止拆包丢样式复发；将用量窗口筛选下拉统一迁移为 MoteSelect 消除原生箭头与文字重叠及深色白底，修正模型健康时间线存在错误时四舍五入误显 100% 的问题，并修复全仓残余无效 Tailwind v3 类名（改动：web/tailwind.config.ts、backend/internal/cli/arch_web_check.go、backend/internal/cli/arch_check_test.go、web/packages/aihub/usage/*、web/packages/aihub/automation/*、web/packages/aihub/platforms/*、web/packages/feature/doc-ui/*、web/packages/feature/vision-ui/*）
 - 移除用量摘要条悬停浮窗底部不可点击的「详情 >」/「诊断 >」假入口：MoteTooltip 为 pointer-events-none 纯信息浮窗，鼠标无法移入点击，清理 TooltipCardFooter 右侧强调 CTA 与箭头图标并补充单测断言（改动：web/packages/aihub/usage/src/PlatformUsageStrip.tsx、web/packages/feature/aihub-ui/src/__tests__/PlatformUsage.test.tsx）
-
-## v0.1.21 (2026-12-06)
-- 架构重构：将 AIHub 前后端深度模块化拆分为严格单向 DAG 子包与插件化驱动，显著降低 AI 维护上下文与耦合度（100% 保持单 Mote.exe、100 个 aihub.* RPC 与 SQLite hub_state_v4 数据兼容）。实现：升级 mote-cli arch check 增加 AIHub 内部 Go/Web 单向 DAG 与 --scope aihub:<subscope> 细粒度门禁并新增兼容金丝雀测试；解耦 webdav/systools_ports/desktophost/runtime_graph 中全部 7 平台硬编码；将 backend/internal/feature/aihub/ 由 140+ 平铺文件拆分为 20 个自治子包（model/hostenv/store/oauth/proxy/fingerprint/usage/instances/transfer/automation/tray/providers/{codex,antigravity,workbuddy,trae,qoder,kiro,cursor}/providers/registry）并使 store.Repository 成为唯一状态持有者、物理清零旧平铺文件与过渡转发壳；将 web/packages/feature/aihub-ui 拆分为 web/packages/aihub/{core,usage,instances,automation,transfer,platforms} 6 个 pnpm Workspace 子包 + 瘦身壳层，AIHubPage.tsx 瘦身至 283 行并清零 .arch-line-baseline.json 存量白名单，PlatformUsageWindowApp 改为 renderSettingsDialog 插槽解耦；补齐前后端 ARCHITECTURE.md 与 AGENTS.md 协作规范。改动范围：backend/internal/cli/arch_*.go、backend/internal/core/contract/*、backend/internal/app/background/*、backend/internal/desktophost/*、backend/internal/feature/webdav/*、backend/internal/feature/aihub/**、web/packages/aihub/**、web/packages/feature/aihub-ui/**、web/{pnpm-workspace.yaml,tsconfig*.json,vite.config.ts}、.arch-line-baseline.json、AGENTS.md、docs/architecture/multi-ai-parallel-workflow.md。
