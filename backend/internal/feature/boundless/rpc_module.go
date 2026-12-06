@@ -19,6 +19,7 @@ func Contract() contract.FeatureContract {
 		RPCSchemas: []contract.RPCSchemaEntry{
 			{Method: "boundless.status", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "boundless.detectLocal", ReqTS: "Record<string, never>", RespTS: "{ found: boolean; sourcePath: string; binaryPath: string; webDistDir: string; kind: string }"},
+			{Method: "boundless.install", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "boundless.mountLocal", ReqTS: "{ path: string }", RespTS: "Record<string, unknown>"},
 			{Method: "boundless.mountRemote", ReqTS: "{ url: string; token?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "boundless.installArchive", ReqTS: "{ source: string; expectedSha256?: string }", RespTS: "Record<string, unknown>"},
@@ -39,6 +40,9 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar) {
 	})
 	bind("boundless.detectLocal", func(_ context.Context, _ json.RawMessage) (any, error) {
 		return DetectLocalBoundless(), nil
+	})
+	bind("boundless.install", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		return r.AutoInstall(ctx)
 	})
 	bind("boundless.mountLocal", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct{ Path string `json:"path"` }](raw)

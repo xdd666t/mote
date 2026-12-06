@@ -153,6 +153,22 @@ func (r *Runtime) emitSnapshot() {
 	}
 }
 
+// AutoInstall 零表单一键安装无界模块：优先复用本机已构建包，否则自动拉取 GitHub 最新正式扩展包。
+func (r *Runtime) AutoInstall(ctx context.Context) (StatusSnapshot, error) {
+	if detected := DetectLocalBoundless(); detected.Found {
+		if detected.Kind == "zip" {
+			return r.InstallArchive(ctx, detected.SourcePath, "")
+		}
+		return r.MountLocal(ctx, detected.SourcePath)
+	}
+	asset, err := resolveLatestReleaseAsset(ctx, r.rawHTTPClient())
+	if err != nil {
+		r.setErrorAndBroadcast(err.Error())
+		return r.Snapshot(), err
+	}
+	return r.InstallArchive(ctx, asset.DownloadURL, asset.SHA256)
+}
+
 func (r *Runtime) MountLocal(ctx context.Context, localDir string) (StatusSnapshot, error) {
 	layout, err := resolvePackLayout(localDir)
 	if err != nil {

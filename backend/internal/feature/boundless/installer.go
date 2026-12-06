@@ -137,6 +137,13 @@ func DetectLocalBoundless() LocalDetectionResult {
 				Kind:       layout.Kind,
 			}
 		}
+		if zipPath := findLocalPackZip(abs); zipPath != "" {
+			return LocalDetectionResult{
+				Found:      true,
+				SourcePath: zipPath,
+				Kind:       "zip",
+			}
+		}
 	}
 	return LocalDetectionResult{Found: false, Kind: "none"}
 }
@@ -236,6 +243,115 @@ func installArchiveIntoDir(ctx context.Context, httpClient *netutil.Client, sour
 		return resolvedPackLayout{}, fmt.Errorf("落盘无界扩展包目录失败: %w", err)
 	}
 	return resolvePackLayout(destDir)
+}
+
+const defaultBoundlessReleaseAPI = "https://api.github.com/repos/xdd666t/boundless/releases/latest"
+
+type releaseAssetInfo struct {
+	DownloadURL string
+	SHA256      string
+	TagName     string
+}
+
+func resolveLatestReleaseAsset(ctx context.Context, client *http.Client) (releaseAssetInfo, error) {
+	apiURL := strings.TrimSpace(os.Getenv("BOUNDLESS_RELEASE_API"))
+	if apiURL == "" {
+		apiURL = defaultBoundlessReleaseAPI
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 12 * time.Second}
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return releaseAssetInfo{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "Mote-Boundless-Installer/1.0")
+	resp, err := client.Do(req)
+	if err != nil {
+		return releaseAssetInfo{}, fmt.Errorf("查询无界最新发行版失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return releaseAssetInfo{}, fmt.Errorf("未在本机发现无界包，且远程 GitHub Releases 尚未发布正式资产")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return releaseAssetInfo{}, fmt.Errorf("查询无界发行版失败 (HTTP %d)", resp.StatusCode)
+	}
+	var payload struct {
+		TagName string `json:"tag_name"`
+		Assets  []struct {
+			Name               string `json:"name"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+		} `json:"assets"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2*1024*1024)).Decode(&payload); err != nil {
+		return releaseAssetInfo{}, fmt.Errorf("解析无界发行版清单失败: %w", err)
+	}
+
+	targetSuffix := strings.ToLower(fmt.Sprintf("-%s-%s.zip", runtime.GOOS, runtime.GOARCH))
+	var zipName, zipURL, shaURL string
+	for _, asset := range payload.Assets {
+		lower := strings.ToLower(strings.TrimSpace(asset.Name))
+		if strings.HasPrefix(lower, "boundless-pack-") && strings.HasSuffix(lower, targetSuffix) {
+			zipName = asset.Name
+			zipURL = strings.TrimSpace(asset.BrowserDownloadURL)
+			break
+		}
+	}
+	if zipURL == "" {
+		return releaseAssetInfo{}, fmt.Errorf("无界发行版 %s 缺少当前平台 (%s/%s) 扩展包", payload.TagName, runtime.GOOS, runtime.GOARCH)
+	}
+	wantShaName := strings.ToLower(zipName + ".sha256")
+	for _, asset := range payload.Assets {
+		if strings.ToLower(strings.TrimSpace(asset.Name)) == wantShaName {
+			shaURL = strings.TrimSpace(asset.BrowserDownloadURL)
+			break
+		}
+	}
+	var expectedSHA string
+	if shaURL != "" {
+		if shaReq, reqErr := http.NewRequestWithContext(reqCtx, http.MethodGet, shaURL, nil); reqErr == nil {
+			shaReq.Header.Set("User-Agent", "Mote-Boundless-Installer/1.0")
+			if shaResp, doErr := client.Do(shaReq); doErr == nil {
+				if shaResp.StatusCode == http.StatusOK {
+					if body, readErr := io.ReadAll(io.LimitReader(shaResp.Body, 1024)); readErr == nil {
+						fields := strings.Fields(string(body))
+						if len(fields) > 0 && len(fields[0]) == 64 {
+							expectedSHA = strings.ToLower(fields[0])
+						}
+					}
+				}
+				_ = shaResp.Body.Close()
+			}
+		}
+	}
+	return releaseAssetInfo{
+		DownloadURL: zipURL,
+		SHA256:      expectedSHA,
+		TagName:     payload.TagName,
+	}, nil
+}
+
+func findLocalPackZip(dir string) string {
+	distDir := filepath.Join(dir, "dist")
+	entries, err := os.ReadDir(distDir)
+	if err != nil {
+		return ""
+	}
+	suffix := strings.ToLower(fmt.Sprintf("-%s-%s.zip", runtime.GOOS, runtime.GOARCH))
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		lower := strings.ToLower(e.Name())
+		if strings.HasPrefix(lower, "boundless-pack-") && strings.HasSuffix(lower, suffix) {
+			return filepath.Join(distDir, e.Name())
+		}
+	}
+	return ""
 }
 
 func isFile(p string) bool {

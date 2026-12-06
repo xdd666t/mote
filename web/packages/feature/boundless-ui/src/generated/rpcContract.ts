@@ -4,6 +4,7 @@ declare module "@mote/app-desktop-ipc" {
   interface RpcMethodMap {
     "boundless.status": { req: Record<string, never>; resp: Record<string, unknown> };
     "boundless.detectLocal": { req: Record<string, never>; resp: { found: boolean; sourcePath: string; binaryPath: string; webDistDir: string; kind: string } };
+    "boundless.install": { req: Record<string, never>; resp: Record<string, unknown> };
     "boundless.mountLocal": { req: { path: string }; resp: Record<string, unknown> };
     "boundless.mountRemote": { req: { url: string; token?: string }; resp: Record<string, unknown> };
     "boundless.installArchive": { req: { source: string; expectedSha256?: string }; resp: Record<string, unknown> };

@@ -90,3 +90,34 @@ func TestBoundlessInstallArchiveRejectsZipSlip(t *testing.T) {
 		t.Fatal("expected zip-slip archive to be rejected")
 	}
 }
+
+func TestResolveLatestReleaseAssetParsesZipAndSHA256(t *testing.T) {
+	const fakeSHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sha256" {
+			_, _ = w.Write([]byte(fakeSHA + "  boundless-pack-0.1.0-windows-amd64.zip\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"tag_name": "v0.1.0",
+			"assets": [
+				{"name": "boundless-pack-0.1.0-windows-amd64.zip", "browser_download_url": "` + srv.URL + `/pack.zip"},
+				{"name": "boundless-pack-0.1.0-windows-amd64.zip.sha256", "browser_download_url": "` + srv.URL + `/sha256"},
+				{"name": "boundless-pack-0.1.0-linux-amd64.zip", "browser_download_url": "` + srv.URL + `/pack-linux.zip"},
+				{"name": "boundless-pack-0.1.0-darwin-arm64.zip", "browser_download_url": "` + srv.URL + `/pack-darwin.zip"}
+			]
+		}`))
+	}))
+	defer srv.Close()
+
+	t.Setenv("BOUNDLESS_RELEASE_API", srv.URL+"/latest")
+	info, err := resolveLatestReleaseAsset(context.Background(), srv.Client())
+	if err != nil {
+		t.Fatalf("resolveLatestReleaseAsset failed: %v", err)
+	}
+	if info.TagName != "v0.1.0" || info.DownloadURL == "" {
+		t.Fatalf("unexpected release info: %+v", info)
+	}
+}
