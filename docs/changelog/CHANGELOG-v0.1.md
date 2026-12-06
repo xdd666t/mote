@@ -1,5 +1,8 @@
 # Changelog Archive (v0.1)
 
+## v0.1.13 (2026-12-06)
+- 更新弹窗支持 Markdown 富文本渲染：为 @mote/feature-updater-ui 接入 marked + DOMPurify 安全渲染器（支持 GFM 标题、列表、粗体、行内代码/代码块、表格、引用与安全外链），并在 web/src/index.css 补充适配浅深双主题的 .mote-markdown 排版样式，同步补齐安全渲染单测（改动：web/packages/feature/updater-ui/package.json、src/{releaseNotesMarkdown.ts,UpdatePromptStore.ts,UpdatePromptModal.tsx,__tests__/update_prompt_dialog.test.tsx}、web/src/index.css、web/vite.config.ts、web/pnpm-lock.yaml）
+
 ## v0.1.12 (2026-12-06)
 - 修复 Windows 桌面端图片工坊在线原图拉取与加入队列报 Failed to fetch 的双根因：mygo 嵌入式 WebView2 页面源为 http://mygo.localhost 被本地回环 CORS 拦截，且生产桌面端 RequireToken=true 时二进制 HTTP 接口未携带 X-Mote-Token 鉴权头；补齐 *.mygo.localhost 合法回环源放行、host.windowStatus 下发会话令牌、BackendClient 单飞水合与自动鉴权头注入、Vision 桥接错误中文化及前后端回归测试（涉及 backend/internal/app/desktopipc/server.go、file_stream.go、rpc_catalog.go、file_stream_test.go、backend/internal/app/background/runtime_graph.go、backend/internal/feature/vision/rpc_module.go、web/packages/app/desktop-ipc/src/BackendClient.ts、RpcContractMap.ts、backendClient.test.ts、web/packages/app/shell/src/shellStore.ts、web/packages/feature/vision-ui/src/shared/platform/moteBridge.ts、visionCore.test.ts、web/packages/core/foundation/src/scopedStore.tsx）
 

@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
 - 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
 
+## v0.1.25 (2026-12-06)
+- 体验优化：百宝箱无界工坊安装条精简为单行紧凑样式（45px 高度），移除表单输入并新增 boundless.install 零表单一键安装 RPC（优先复用本机包，否则自动拉取 GitHub Releases 对应平台扩展包及 SHA-256 校验）；右侧放置紧凑小尺寸安装/管理/卸载按钮并将高级选项与工坊开关收纳进更多菜单。改动涉及 backend/internal/feature/boundless/{installer.go,runtime.go,rpc_module.go,boundless_test.go}、web/packages/feature/boundless-ui/src/{BoundlessToolboxSection.tsx,generated/rpcContract.ts}、web/packages/app/shell/src/ToolboxPage.tsx。
+
 ## v0.1.23 (2026-12-06)
 - 架构重构：彻底拆分非 AI 重型工坊（视觉、文档 Office、音视频、系统极客、引擎中心）至独立无界仓库（Boundless），并在 Mote 内新增无界融合宿主模块（boundless / feature-boundless-ui）。实现运行期热挂载本机无界包、导入 .zip 扩展包、连接远程/纯 Web 服务、动态注册侧栏与百宝箱节点（含主题实时同步、全局拖放与命令面板联动）及一键彻底卸载与进程清理；移除 367 个重型前端依赖与 5 个旧工坊前后端包。改动涉及 backend/internal/feature/boundless/、backend/internal/app/{background,desktopipc}/、backend/internal/core/persistence/、backend/internal/cli/、web/packages/feature/boundless-ui/、web/packages/{core/foundation,core/navigation,app/shell,app/desktop-ipc,domain,desktop-app}/、web/{package.json,vite.config.ts,tsconfig*.json}、AGENTS.md、README.md。
 
@@ -36,6 +39,3 @@
 
 ## v0.1.15 (2026-12-06)
 - AI 额度中心新增 Antigravity 与 Codex 双平台「本地消费实时外推扣减 + 远端刷新校验矫正」引擎：在两次远端刷新之间基于最新远端权威锚点（修复旧桶回退覆写 UpdatedAt 隐患）与 20 秒轻量磁盘扫描（支持 ctx 取消中断），无状态实时扣减 5h 与周（7d）剩余百分比并同步推送主界面卡片、悬浮窗、任务栏快捷弹窗与 Windows 任务栏小组件（无感直显、远端非 0 时安全封底 1%、跨 ResetAt 自动切至虚拟 100% 起点续算）；远端刷新到达即无条件硬矫正，利用物理不对称性识别纯跨端消耗（remote_gap）与并发双端大跳水（suspected_remote_gap）并阻断污染 EWMA 校准记忆；AutoGuard 严守远端权威快照零误切，推算跌破阈值时仅触发受冷却与风控保护的远端核验刷新；前端同步补齐悬停明细、账号详情与「额度与价格」校准透视及设置开关（改动：backend/internal/feature/aihub/{live_quota_projection.go,live_quota_monitor.go,live_quota_projection_test.go,types.go,types_antigravity_usage.go,storage_types.go,runtime.go,runtime_store.go,antigravity_quota.go,antigravity_quota_parse.go,antigravity_smart_refresh.go,antigravity_usage_*.go,codex_quota.go,codex_usage_scanner.go,platform_usage_*.go,auto_switch.go,tray_filter.go}，web/packages/feature/aihub-ui/src/{types.ts,quotaEffective.ts,CompactAccountGrid.tsx,CompactAccountTable.tsx,DashboardOverviewActiveBodies.tsx,cards/*AccountCard.tsx,floating/FloatingCardBody.tsx,dialogs/{AIHubSettingsDialog,AccountDetailDialog}.tsx,store/types.ts,usage/{types,UsageQuotaPricingTab}.ts*,__tests__/LiveQuotaProjection.test.tsx}）
-
-## v0.1.13 (2026-12-06)
-- 更新弹窗支持 Markdown 富文本渲染：为 @mote/feature-updater-ui 接入 marked + DOMPurify 安全渲染器（支持 GFM 标题、列表、粗体、行内代码/代码块、表格、引用与安全外链），并在 web/src/index.css 补充适配浅深双主题的 .mote-markdown 排版样式，同步补齐安全渲染单测（改动：web/packages/feature/updater-ui/package.json、src/{releaseNotesMarkdown.ts,UpdatePromptStore.ts,UpdatePromptModal.tsx,__tests__/update_prompt_dialog.test.tsx}、web/src/index.css、web/vite.config.ts、web/pnpm-lock.yaml）

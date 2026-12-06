@@ -224,7 +224,7 @@ export const ToolboxPage: React.FC<ToolboxPageProps> = ({
 
       <div className="min-h-0 flex-1 overflow-y-auto pb-4">
         {toolboxExtensions.length > 0 && (
-          <div className="mb-4 flex flex-col gap-3">
+          <div className="mb-2.5 flex flex-col gap-2">
             {toolboxExtensions.map((ext) => (
               <React.Fragment key={ext.id}>{ext.render()}</React.Fragment>
             ))}
