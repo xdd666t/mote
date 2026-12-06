@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, BarChart3, FileImage, RotateCcw, Sparkles } from 'lucide-react';
 import { TOOL_IDS, TOOL_META_MAP, type ToolId } from '../../business';
+import { MoteDialogFrame } from '@mote/core-design-system';
 import { usePictureStore } from '../store/usePictureStore';
-import { ModalShell } from '../../shared/ui';
 import { formatBytes } from '../../shared/utils';
 
 export const StatsModal: React.FC = () => {
@@ -35,13 +35,14 @@ export const StatsModal: React.FC = () => {
   const maxFormatCount = Math.max(1, ...formatEntries.map(([, c]) => c));
 
   return (
-    <ModalShell
+    <MoteDialogFrame
       open={open}
       onClose={() => setOpen(false)}
       title="效率战绩统计"
       subtitle="纯本地离线统计摘要，记录累计瘦身成果、工坊使用与输出格式分布"
       icon={<BarChart3 className="h-4 w-4" />}
       size="lg"
+      fixedHeight="min(540px, 86vh)"
       footer={
         stats.totalProcessedCount > 0 ? (
           confirmClear ? (
@@ -192,6 +193,6 @@ export const StatsModal: React.FC = () => {
           </div>
         </div>
       </div>
-    </ModalShell>
+    </MoteDialogFrame>
   );
 };

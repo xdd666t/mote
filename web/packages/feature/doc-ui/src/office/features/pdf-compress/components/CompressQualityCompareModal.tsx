@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Eye, Loader2, Maximize2, ZoomIn } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist/types/src/display/api';
+import { MoteDialogFrame } from '@mote/core-design-system';
 import { loadPdfJsEngine } from '../../../shared/office-engines';
-import { FileSizeDiffBadge, ModalShell } from '../../../shared/ui';
+import { FileSizeDiffBadge } from '../../../shared/ui';
 import { cn, formatFileSize } from '../../../shared/utils';
 import type { CompressFileResult } from '../types';
 
@@ -143,33 +144,28 @@ export const CompressQualityCompareModal: React.FC<CompressQualityCompareModalPr
   };
 
   return (
-    <ModalShell
+    <MoteDialogFrame
       open={Boolean(item)}
       onClose={onClose}
       title={item ? `画质验货镜 · ${item.sourceName}` : '画质验货镜'}
       subtitle="左右并排检查公章、小号正文与表格线条清晰度（200% 细节模式下双侧同步滚动）"
       icon={<Eye className="h-4 w-4" />}
-      maxWidthClass="max-w-5xl"
-      heightClass="h-[min(86vh,760px)]"
+      maxWidth="min(1024px, 95vw)"
+      fixedHeight="min(86vh, 760px)"
       scrollable={false}
       bodyClassName="flex min-h-0 flex-1 flex-col gap-3 p-4"
       footer={
-        item && (
-          <div className="flex w-full flex-wrap items-center justify-between gap-2 text-2xs">
-            <div className="flex flex-wrap items-center gap-2 text-ink-muted">
-              <FileSizeDiffBadge beforeBytes={item.beforeBytes} afterBytes={item.afterBytes} />
-              {item.matchedStepLabel && (
-                <span className="rounded bg-accent-soft px-1.5 py-0.5 font-medium text-accent-ink">
-                  {item.matchedStepLabel}
-                </span>
-              )}
-              {item.note && <span className="truncate" title={item.note}>{item.note}</span>}
-            </div>
-            <button type="button" onClick={onClose} className="om-btn-secondary px-3 py-1.5 text-xs">
-              关闭对比
-            </button>
+        item ? (
+          <div className="flex w-full flex-wrap items-center gap-2 text-2xs text-ink-muted">
+            <FileSizeDiffBadge beforeBytes={item.beforeBytes} afterBytes={item.afterBytes} />
+            {item.matchedStepLabel && (
+              <span className="rounded bg-accent-soft px-1.5 py-0.5 font-medium text-accent-ink">
+                {item.matchedStepLabel}
+              </span>
+            )}
+            {item.note && <span className="truncate" title={item.note}>{item.note}</span>}
           </div>
-        )
+        ) : undefined
       }
     >
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-sidebar/55 px-3 py-2">
@@ -268,6 +264,6 @@ export const CompressQualityCompareModal: React.FC<CompressQualityCompareModalPr
           ))}
         </div>
       )}
-    </ModalShell>
+    </MoteDialogFrame>
   );
 };

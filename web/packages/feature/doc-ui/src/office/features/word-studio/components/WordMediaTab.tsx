@@ -8,7 +8,7 @@ import {
   type ToolId,
 } from '../../../business';
 import { usePlatform } from '../../../shared/platform';
-import { RadixLightboxDialog } from '../../../shared/ui';
+import { MoteLightbox } from '@mote/core-design-system';
 import { formatFileSize } from '../../../shared/utils';
 import type { WordMediaAsset } from '../types';
 
@@ -43,7 +43,7 @@ const WordMediaLightbox: React.FC<{
   }, [isWorkspaceActive, activeIndex, assets.length, onChangeIndex]);
 
   return (
-    <RadixLightboxDialog open={Boolean(item)} onClose={() => onChangeIndex(null)} ariaLabel={exportName || '原图预览'}>
+    <MoteLightbox open={Boolean(item)} onClose={() => onChangeIndex(null)} ariaLabel={exportName || '原图预览'}>
       {item && activeIndex !== null && (
         <div className="relative flex max-h-[90vh] w-full max-w-[92vw] flex-col items-center gap-3">
           <div className="flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/92 px-4 py-2 text-xs text-white">
@@ -90,7 +90,7 @@ const WordMediaLightbox: React.FC<{
           </div>
         </div>
       )}
-    </RadixLightboxDialog>
+    </MoteLightbox>
   );
 };
 

@@ -1,15 +1,7 @@
 import React, { useMemo, useRef } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
-import {
-  OVERLAY_THROTTLE_MS,
-  useOverlayCloseShield,
-  useThrottledCallback,
-} from '../hooks/useThrottledCallback';
+import { MOTE_OVERLAY_Z as OVERLAY_Z, useMoteEscapeLayer } from '@mote/core-design-system';
 import { cn } from '../utils/cn';
-import { useEscapeStackLayer } from './escapeStack';
-import { OverlayDismissShield } from './OverlayDismissShield';
-import { OVERLAY_RANK, OVERLAY_Z, trapFocusOnTabKeyDown, useRetainedValue } from './overlayLayers';
 
 export type FloatingAnchor =
   | DOMRect
@@ -39,7 +31,7 @@ export function createPointRect(x: number, y: number, width = 0, height = 0): DO
 }
 
 export function useWindowEscapeBridge(open: boolean, onClose: () => void, enabled = true): void {
-  useEscapeStackLayer(open && enabled, onClose);
+  useMoteEscapeLayer(open && enabled, () => onClose());
 }
 
 function getElementFloatingDepth(el: Element | null): number {
@@ -296,105 +288,5 @@ export const RadixAnchoredSurface: React.FC<RadixAnchoredSurfaceProps> = ({
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
-  );
-};
-
-export interface RadixLightboxDialogProps {
-  open: boolean;
-  onClose: () => void;
-  ariaLabel: string;
-  overlayClassName?: string;
-  backdropClassName?: string;
-  children: React.ReactNode;
-}
-
-export const RadixLightboxDialog: React.FC<RadixLightboxDialogProps> = ({
-  open,
-  onClose,
-  ariaLabel,
-  overlayClassName,
-  backdropClassName,
-  children,
-}) => {
-  const contentRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const startedInsideRef = useRef(false);
-  const retainedChildren = useRetainedValue(children, open);
-  const closeShield = useOverlayCloseShield(open, OVERLAY_THROTTLE_MS);
-  const handleBackdropClose = useThrottledCallback(() => {
-    closeShield.activate();
-    onClose();
-  }, OVERLAY_THROTTLE_MS);
-  useWindowEscapeBridge(open, onClose);
-
-  const isWithinLayer = (target: EventTarget | null): boolean => {
-    const content = contentRef.current;
-    return Boolean(content && target instanceof Node && content.contains(target));
-  };
-
-  const isBackdropTarget = (target: EventTarget | null): boolean =>
-    target === contentRef.current || target === stageRef.current;
-
-  return (
-    <>
-      <Dialog.Root modal={false} open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-        <Dialog.Portal>
-          <Dialog.Content
-            ref={contentRef}
-            data-overlay-layer="lightbox"
-            data-overlay-rank={String(OVERLAY_RANK.lightbox)}
-            aria-modal="true"
-            aria-label={ariaLabel}
-            aria-describedby={undefined}
-            onEscapeKeyDown={(e) => {
-              e.preventDefault();
-            }}
-            onPointerDownOutside={(e) => e.preventDefault()}
-            onFocusOutside={(e) => e.preventDefault()}
-            onInteractOutside={(e) => e.preventDefault()}
-            onMouseDown={(e) => {
-              if (!isWithinLayer(e.target)) return;
-              e.stopPropagation();
-              startedInsideRef.current = !isBackdropTarget(e.target);
-            }}
-            onClick={(e) => {
-              if (!isWithinLayer(e.target)) return;
-              e.stopPropagation();
-              const startedInside = startedInsideRef.current;
-              startedInsideRef.current = false;
-              if (!startedInside && isBackdropTarget(e.target)) handleBackdropClose();
-            }}
-            onKeyDown={(e) => {
-              if (!isWithinLayer(e.target)) return;
-              e.stopPropagation();
-              trapFocusOnTabKeyDown(e, contentRef.current);
-            }}
-            className={cn(
-              'om-overlay-layer fixed inset-0 flex flex-col items-center justify-center p-6 outline-none',
-              OVERLAY_Z.lightbox,
-              overlayClassName
-            )}
-          >
-            <div
-              aria-hidden="true"
-              data-modal-backdrop="true"
-              className={cn(
-                'om-overlay-backdrop pointer-events-none fixed inset-0 -z-[1] bg-black/80',
-                backdropClassName
-              )}
-            />
-            <Dialog.Title className="sr-only">{ariaLabel}</Dialog.Title>
-            <div
-              ref={stageRef}
-              data-lightbox-stage="true"
-              className="om-overlay-lightbox flex h-full w-full flex-col items-center justify-center"
-            >
-              {retainedChildren}
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-      {closeShield.active && <OverlayDismissShield />}
-    </>
   );
 };

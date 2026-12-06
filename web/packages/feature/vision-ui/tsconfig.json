@@ -7,6 +7,7 @@
   },
   "include": ["src"],
   "references": [
+    { "path": "../../core/design-system" },
     { "path": "../../core/foundation" },
     { "path": "../../core/navigation" },
     { "path": "../../app/desktop-ipc" }

@@ -205,20 +205,8 @@ html[data-theme="dark"] .advanced-cropper__foreground {
   to { opacity: 1; }
 }
 @keyframes nm-modal-in {
-  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.97); }
+  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.975); }
   to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-}
-@keyframes nm-modal-out {
-  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-  to { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.975); }
-}
-@keyframes nm-lightbox-in {
-  from { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.985); }
-  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-}
-@keyframes nm-lightbox-out {
-  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-  to { opacity: 0; transform: translate3d(0, 6px, 0) scale(0.985); }
 }
 @keyframes nm-slide-in-left {
   from { opacity: 0; transform: translate3d(-10px, 0, 0); }
@@ -240,22 +228,6 @@ html[data-theme="dark"] .advanced-cropper__foreground {
   from { opacity: 1; transform: scale(1); }
   to { opacity: 0; transform: scale(0.98); }
 }
-@keyframes nm-presence-in {
-  from { opacity: 0.999; }
-  to { opacity: 1; }
-}
-@keyframes nm-presence-out {
-  from { opacity: 1; }
-  to { opacity: 0.999; }
-}
-@keyframes nm-backdrop-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-@keyframes nm-backdrop-out {
-  from { opacity: 1; }
-  to { opacity: 0; }
-}
 
 .nm-animate-fade { animation: nm-fade-in 160ms ease backwards; }
 .nm-animate-modal { animation: nm-modal-in 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
@@ -264,18 +236,6 @@ html[data-theme="dark"] .advanced-cropper__foreground {
 .nm-animate-page-forward { animation: nm-page-forward 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .nm-animate-page-back { animation: nm-page-back 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 
-.nm-overlay-layer { isolation: isolate; }
-.nm-overlay-layer[data-state="open"] { animation: nm-presence-in 190ms linear; }
-.nm-overlay-layer[data-state="closed"] { pointer-events: none; animation: nm-presence-out 195ms linear forwards; }
-.nm-overlay-backdrop { will-change: opacity; backface-visibility: hidden; contain: strict; }
-.nm-overlay-layer[data-state="open"] > .nm-overlay-backdrop { animation: nm-backdrop-in 165ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
-.nm-overlay-layer[data-state="closed"] > .nm-overlay-backdrop { animation: nm-backdrop-out 175ms cubic-bezier(0.4, 0, 1, 1) forwards; }
-.nm-overlay-card { will-change: transform, opacity; backface-visibility: hidden; contain: layout style paint; }
-.nm-overlay-layer[data-state="open"] .nm-overlay-card { animation: nm-modal-in 185ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
-.nm-overlay-layer[data-state="closed"] .nm-overlay-card { animation: nm-modal-out 165ms cubic-bezier(0.4, 0, 1, 1) forwards; }
-.nm-overlay-lightbox { will-change: transform, opacity; backface-visibility: hidden; contain: layout style paint; }
-.nm-overlay-layer[data-state="open"] .nm-overlay-lightbox { animation: nm-lightbox-in 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
-.nm-overlay-layer[data-state="closed"] .nm-overlay-lightbox { animation: nm-lightbox-out 165ms cubic-bezier(0.4, 0, 1, 1) forwards; }
 .nm-popover-surface { will-change: transform, opacity; backface-visibility: hidden; contain: layout style paint; }
 .nm-popover-surface[data-state="open"] { animation: nm-menu-in 125ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .nm-popover-surface[data-state="closed"] { pointer-events: none; animation: nm-menu-out 105ms cubic-bezier(0.4, 0, 1, 1) forwards; }

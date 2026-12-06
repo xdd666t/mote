@@ -49,11 +49,6 @@ export const SwitchHistoryDialog: React.FC<SwitchHistoryDialogProps> = ({
       subtitle="每次切号覆盖本机凭据前都会自动留存滚动快照（最多 20 份），支持一键原子回滚"
       size="md"
       fixedHeight="490px"
-      footer={
-        <MoteButton variant="primary" onClick={onClose}>
-          关闭
-        </MoteButton>
-      }
     >
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-1.5">

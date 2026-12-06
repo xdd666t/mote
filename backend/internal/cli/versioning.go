@@ -407,7 +407,7 @@ func RecordChangelogEntry(repoRoot string, entryText string) int {
 	return 0
 }
 
-// ValidateChangelogConsistency 校验 version.properties 与根 CHANGELOG.md 顶部版本、条数上限是否一致。
+// ValidateChangelogConsistency 校验 version.properties、副版本文件与根 CHANGELOG.md 的结构与版本一致性。
 func ValidateChangelogConsistency(repoRoot string) int {
 	ver, err := ReadVersionName(repoRoot)
 	if err != nil {
@@ -433,13 +433,68 @@ func ValidateChangelogConsistency(repoRoot string) int {
 		fmt.Fprintf(os.Stderr, "[changelog] 根 CHANGELOG.md 版本章节数 (%d) 超过上限 %d\n", len(sections), rootChangelogMaxSections)
 		return 1
 	}
+
+	seen := make(map[string]struct{}, len(sections))
+	for i, sec := range sections {
+		secVer := sec.Version.String()
+		if strings.Contains(secVer, "4") {
+			fmt.Fprintf(os.Stderr, "[changelog] CHANGELOG.md 包含禁用数字 4 的版本章节: v%s\n", secVer)
+			return 1
+		}
+		if _, dup := seen[secVer]; dup {
+			fmt.Fprintf(os.Stderr, "[changelog] CHANGELOG.md 存在重复版本章节: v%s\n", secVer)
+			return 1
+		}
+		seen[secVer] = struct{}{}
+		if i > 0 && sections[i-1].Version.Compare(sec.Version) <= 0 {
+			fmt.Fprintf(os.Stderr, "[changelog] CHANGELOG.md 版本章节未按严格降序排列: v%s 位于 v%s 之前\n", sections[i-1].Version.String(), secVer)
+			return 1
+		}
+		lines := strings.Split(sec.RawText, "\n")
+		body := ""
+		if len(lines) > 1 {
+			body = strings.TrimSpace(strings.Join(lines[1:], "\n"))
+		}
+		if body == "" {
+			fmt.Fprintf(os.Stderr, "[changelog] CHANGELOG.md 版本章节 v%s 内容为空\n", secVer)
+			return 1
+		}
+	}
+
 	topVer := sections[0].Version.String()
 	if topVer != ver {
 		fmt.Fprintf(os.Stderr, "[changelog] 顶部版本不一致: CHANGELOG.md 为 v%s, version.properties 为 %s\n", topVer, ver)
 		return 1
 	}
+	if err := validateSecondaryVersionFiles(repoRoot, ver); err != nil {
+		fmt.Fprintf(os.Stderr, "[changelog] %v\n", err)
+		return 1
+	}
 	fmt.Printf("[changelog] 校验通过: 当前版本 v%s (根 CHANGELOG 共 %d 个版本章节)\n", ver, len(sections))
 	return 0
+}
+
+func validateSecondaryVersionFiles(repoRoot string, expected string) error {
+	mygoPath := filepath.Join(repoRoot, "mygo.config.ts")
+	if raw, err := os.ReadFile(mygoPath); err == nil {
+		if m := mygoVersionRegex.FindString(string(raw)); m != "" {
+			want := fmt.Sprintf(`version: "%s"`, expected)
+			if m != want {
+				return fmt.Errorf("mygo.config.ts 版本号不一致: 发现 %s, 期望 %s", m, want)
+			}
+		}
+	}
+	webPkgPath := filepath.Join(repoRoot, "web", "package.json")
+	if raw, err := os.ReadFile(webPkgPath); err == nil {
+		if loc := pkgJSONVersionRegex.FindIndex(raw); loc != nil {
+			got := string(raw[loc[0]:loc[1]])
+			want := fmt.Sprintf(`"version": "%s"`, expected)
+			if got != want {
+				return fmt.Errorf("web/package.json 顶层版本号不一致: 发现 %s, 期望 %s", got, want)
+			}
+		}
+	}
+	return nil
 }
 
 // NormalizeChangelogCommand 执行根 CHANGELOG.md 整理与归档。

@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { pinyin } from "pinyin-pro";
 import { ArrowRight, Layers, Search } from "lucide-react";
 import {
@@ -7,7 +6,7 @@ import {
   getRegisteredRoutes,
   type MainRouteId,
 } from "@mote/core-navigation";
-import { MoteBadge } from "@mote/core-design-system";
+import { MoteBadge, MoteOverlayPortal } from "@mote/core-design-system";
 import { RouteGlyph } from "./NavIcons";
 
 interface PaletteItem {
@@ -100,8 +99,6 @@ export const CommandPaletteDialog: React.FC<{
     if (!open) return;
     setQuery("");
     setSelectedIndex(0);
-    const t = setTimeout(() => inputRef.current?.focus(), 20);
-    return () => clearTimeout(t);
   }, [open]);
 
   useEffect(() => {
@@ -114,41 +111,36 @@ export const CommandPaletteDialog: React.FC<{
     activeEl?.scrollIntoView({ block: "nearest" });
   }, [open, selectedIndex, filtered.length]);
 
-  if (!open || typeof document === "undefined") return null;
-
-  return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="全局命令面板"
-      data-testid="command-palette-dialog"
-      className="mote-animate-fade fixed inset-0 z-[940] flex items-start justify-center pt-[12vh] px-4"
-      style={{ backgroundColor: "rgba(14, 18, 27, 0.48)" }}
-      onMouseDown={onClose}
+  return (
+    <MoteOverlayPortal
+      open={open}
+      onClose={onClose}
+      ariaLabel="全局命令面板"
+      tier="commandPalette"
+      motion="palette"
+      containerClassName="items-start justify-center pt-[12vh] px-4"
+      testId="command-palette-dialog"
+      onKeyDown={(e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          setSelectedIndex((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          setSelectedIndex((i) => (filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0));
+        } else if (e.key === "Enter" && filtered[selectedIndex]) {
+          e.preventDefault();
+          filtered[selectedIndex].run();
+        }
+      }}
     >
       <div
-        className="mote-animate-panel flex w-full max-w-[560px] flex-col overflow-hidden rounded-[16px]"
+        data-modal-surface="true"
+        className="mote-overlay-surface relative z-[1] flex w-full max-w-[560px] flex-col overflow-hidden rounded-[16px]"
         style={{
           backgroundColor: "var(--mote-surface)",
           border: "1px solid var(--mote-border)",
           boxShadow: "var(--mote-shadow-float)",
           maxHeight: "min(480px, 72vh)",
-        }}
-        onMouseDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            onClose();
-          } else if (e.key === "ArrowDown") {
-            e.preventDefault();
-            setSelectedIndex((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
-          } else if (e.key === "ArrowUp") {
-            e.preventDefault();
-            setSelectedIndex((i) => (filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0));
-          } else if (e.key === "Enter" && filtered[selectedIndex]) {
-            e.preventDefault();
-            filtered[selectedIndex].run();
-          }
         }}
       >
         <div
@@ -158,6 +150,7 @@ export const CommandPaletteDialog: React.FC<{
           <Search size={16} style={{ color: "var(--mote-text-tertiary)" }} />
           <input
             ref={inputRef}
+            data-autofocus="true"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索工坊、开源引擎或快捷动作（支持拼音首字母，如 ed / pdf / yq）..."
@@ -228,7 +221,6 @@ export const CommandPaletteDialog: React.FC<{
           )}
         </div>
       </div>
-    </div>,
-    document.body,
+    </MoteOverlayPortal>
   );
 };

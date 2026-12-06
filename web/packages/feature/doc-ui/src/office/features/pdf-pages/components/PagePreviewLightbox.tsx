@@ -1,6 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
-import { RadixLightboxDialog, useRetainedValue } from '../../../shared/ui';
+import { MoteLightbox, useRetainedValue } from '@mote/core-design-system';
 
 export interface PagePreviewState {
   url: string;
@@ -19,7 +19,7 @@ export const PagePreviewLightbox: React.FC<PagePreviewLightboxProps> = ({
   const open = Boolean(previewState);
   const retained = useRetainedValue(previewState, open);
   return (
-    <RadixLightboxDialog
+    <MoteLightbox
       open={open}
       onClose={onClose}
       ariaLabel={retained?.label ?? '页面预览'}
@@ -46,6 +46,6 @@ export const PagePreviewLightbox: React.FC<PagePreviewLightboxProps> = ({
           />
         </div>
       )}
-    </RadixLightboxDialog>
+    </MoteLightbox>
   );
 };

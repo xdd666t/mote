@@ -90,6 +90,53 @@ func TestChangelogRecordValidateAndArchive(t *testing.T) {
 	}
 }
 
+func TestValidateChangelogConsistencyRejectsBrokenStructureAndDrift(t *testing.T) {
+	setup := func(changelog string, mygoVer string, webVer string) string {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "version.properties"), []byte("version=0.1.2\nforceUpdate=false\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "mygo.config.ts"), []byte(fmt.Sprintf("export default defineConfig({\n  version: \"%s\",\n});\n", mygoVer)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(root, "web"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "web", "package.json"), []byte(fmt.Sprintf("{\n  \"name\": \"mote-web\",\n  \"version\": \"%s\"\n}\n", webVer)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "CHANGELOG.md"), []byte(changelog), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+
+	// 重复版本章节
+	if code := ValidateChangelogConsistency(setup("# CHANGELOG\n\n## v0.1.2 (2026-12-06)\n- a\n\n## v0.1.2 (2026-12-06)\n- b\n", "0.1.2", "0.1.2")); code == 0 {
+		t.Fatalf("expected duplicate version header to fail")
+	}
+	// 非降序排列
+	if code := ValidateChangelogConsistency(setup("# CHANGELOG\n\n## v0.1.2 (2026-12-06)\n- a\n\n## v0.1.0 (2026-12-05)\n- b\n\n## v0.1.1 (2026-12-06)\n- c\n", "0.1.2", "0.1.2")); code == 0 {
+		t.Fatalf("expected non-descending versions to fail")
+	}
+	// 空章节
+	if code := ValidateChangelogConsistency(setup("# CHANGELOG\n\n## v0.1.2 (2026-12-06)\n\n## v0.1.1 (2026-12-06)\n- ok\n", "0.1.2", "0.1.2")); code == 0 {
+		t.Fatalf("expected empty section body to fail")
+	}
+	// mygo.config.ts 版本漂移
+	if code := ValidateChangelogConsistency(setup("# CHANGELOG\n\n## v0.1.2 (2026-12-06)\n- ok\n", "0.1.1", "0.1.2")); code == 0 {
+		t.Fatalf("expected mygo.config.ts version drift to fail")
+	}
+	// web/package.json 版本漂移
+	if code := ValidateChangelogConsistency(setup("# CHANGELOG\n\n## v0.1.2 (2026-12-06)\n- ok\n", "0.1.2", "0.1.1")); code == 0 {
+		t.Fatalf("expected web/package.json version drift to fail")
+	}
+	// 全部合法
+	if code := ValidateChangelogConsistency(setup("# CHANGELOG\n\n## v0.1.2 (2026-12-06)\n- ok\n\n## v0.1.1 (2026-12-06)\n- prev\n", "0.1.2", "0.1.2")); code != 0 {
+		t.Fatalf("expected valid changelog to pass, got %d", code)
+	}
+}
+
 func TestKeygenAndMyGoUpdateBundleSignature(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "mygo.config.ts"), []byte("import { defineConfig } from \"mygo-cli\";\n\nexport default defineConfig({\n  name: \"Mote\",\n  version: \"0.1.0\",\n});\n"), 0o644); err != nil {

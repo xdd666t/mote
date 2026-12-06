@@ -18,7 +18,8 @@ import {
   type ToolId,
 } from '../../../business';
 import { usePlatform } from '../../../shared/platform';
-import { RadixLightboxDialog, ToggleSwitch } from '../../../shared/ui';
+import { MoteLightbox } from '@mote/core-design-system';
+import { ToggleSwitch } from '../../../shared/ui';
 import { cn, formatFileSize } from '../../../shared/utils';
 import type { ExtractedImageItem } from '../types';
 
@@ -57,7 +58,7 @@ const ExtractedImageLightbox: React.FC<{
   }, [isWorkspaceActive, activeIndex, images.length, onChangeIndex]);
 
   return (
-    <RadixLightboxDialog
+    <MoteLightbox
       open={Boolean(item)}
       onClose={() => onChangeIndex(null)}
       ariaLabel={exportName || '原图预览'}
@@ -128,7 +129,7 @@ const ExtractedImageLightbox: React.FC<{
           </div>
         </div>
       )}
-    </RadixLightboxDialog>
+    </MoteLightbox>
   );
 };
 

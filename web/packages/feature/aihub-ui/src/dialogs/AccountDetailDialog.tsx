@@ -99,11 +99,8 @@ export const AccountDetailDialog: React.FC<{
           <MoteButton variant="secondary" icon={<Copy size={13} />} onClick={() => onCopyText(identity, "账号标识")}>
             复制账号
           </MoteButton>
-          <MoteButton variant="secondary" icon={<Edit3 size={13} />} onClick={onOpenEdit}>
+          <MoteButton variant="primary" icon={<Edit3 size={13} />} onClick={onOpenEdit}>
             编辑资料
-          </MoteButton>
-          <MoteButton variant="primary" onClick={onClose}>
-            关闭
           </MoteButton>
         </>
       }

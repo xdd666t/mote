@@ -95,11 +95,6 @@ export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({
       subtitle="按平台维护标签库；新增即时可用，删除会从该平台所有账号一并移除标签（不删除账号）"
       size="sm"
       fixedHeight="460px"
-      footer={
-        <MoteButton variant="primary" onClick={onClose}>
-          完成
-        </MoteButton>
-      }
     >
       <div className="flex flex-col gap-3.5" data-testid="tag-manager-dialog">
         <div className="flex flex-wrap gap-1.5">

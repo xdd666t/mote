@@ -15,8 +15,8 @@ import {
   decodeDataUrlToImportedFile,
   revokeSafeObjectUrl,
 } from '../store/image-ingest';
+import { MoteDialogFrame } from '@mote/core-design-system';
 import { usePictureStore } from '../store/usePictureStore';
-import { ModalShell } from '../../shared/ui';
 import { formatBytes } from '../../shared/utils';
 
 export interface ImportCenterModalProps {
@@ -165,13 +165,14 @@ export const ImportCenterModal: React.FC<ImportCenterModalProps> = ({
   };
 
   return (
-    <ModalShell
+    <MoteDialogFrame
       open={open}
       onClose={() => setOpen(false)}
       title="导入中心"
       subtitle="支持本地批量选图、剪贴板粘贴、Base64 Data URL 与 SVG 代码直导"
       icon={<FolderOpen className="h-4 w-4" />}
       size="lg"
+      fixedHeight="min(540px, 86vh)"
     >
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -267,6 +268,6 @@ export const ImportCenterModal: React.FC<ImportCenterModalProps> = ({
           </div>
         </div>
       </div>
-    </ModalShell>
+    </MoteDialogFrame>
   );
 };

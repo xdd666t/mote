@@ -8,8 +8,8 @@ import {
   type ToolId,
 } from '../../../business';
 import { usePictureStore } from '../../store/usePictureStore';
+import { useBackdropDismiss } from '@mote/core-design-system';
 import { DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from '../../../shared/appearance';
-import { useThrottledBackdropClose } from '../../../shared/ui';
 import { cn } from '../../../shared/utils';
 import { SidebarBrandHeader } from './SidebarBrandHeader';
 import { SidebarFooterDock } from './SidebarFooterDock';
@@ -256,7 +256,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onImportFiles }) => {
   });
 
   useEscapeCloseDrawer(isNarrow && narrowDrawerOpen, () => store.setNarrowDrawerOpen(false));
-  const handleDrawerBackdropClick = useThrottledBackdropClose(
+  const drawerBackdrop = useBackdropDismiss(
     isNarrow && narrowDrawerOpen,
     () => store.setNarrowDrawerOpen(false)
   );
@@ -317,7 +317,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onImportFiles }) => {
         <div
           aria-hidden="true"
           data-testid="sidebar-drawer-backdrop"
-          onClick={handleDrawerBackdropClick}
+          onClick={(e) => drawerBackdrop.trigger(e)}
           className="nm-animate-fade absolute inset-0 z-30 bg-slate-950/30"
         />
       )}

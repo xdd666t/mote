@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Copy, Download, Eye, X } from 'lucide-react';
-import { RadixLightboxDialog, useRetainedValue } from '../../../shared/ui';
+import { MoteLightbox, useRetainedValue } from '@mote/core-design-system';
 import { cn, formatBytes, formatDimensions, formatPercentDelta } from '../../../shared/utils';
 import type { PipelineItemResult } from '../types';
 
@@ -66,7 +66,7 @@ export const PipelinePreviewLightbox: React.FC<PipelinePreviewLightboxProps> = (
   const shrank = item.outputSize < item.originalSize;
 
   return (
-    <RadixLightboxDialog open={open} onClose={onClose} ariaLabel="流水线结果全尺寸对比预览" overlayClassName="p-4">
+    <MoteLightbox open={open} onClose={onClose} ariaLabel="流水线结果全尺寸对比预览" overlayClassName="p-4">
       <div
         data-testid="pipeline-preview-lightbox"
         className="flex h-full max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/95 text-white shadow-modal"
@@ -208,6 +208,6 @@ export const PipelinePreviewLightbox: React.FC<PipelinePreviewLightboxProps> = (
           </div>
         </div>
       </div>
-    </RadixLightboxDialog>
+    </MoteLightbox>
   );
 };

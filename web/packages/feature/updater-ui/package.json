@@ -15,7 +15,6 @@
     "@mote/core-design-system": "workspace:*",
     "@mote/core-foundation": "workspace:*",
     "@mote/domain": "workspace:*",
-    "fe-smart-dialog": "^1.0.1",
     "lucide-react": "^0.511.0"
   },
   "peerDependencies": {

@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   AlertOctagon,
   BarChart3,
@@ -9,7 +8,7 @@ import {
   X,
 } from "lucide-react";
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
-import { MoteIconButton, showMoteToast } from "@mote/core-design-system";
+import { MoteDialogFrame, MoteIconButton, showMoteToast } from "@mote/core-design-system";
 import type {
   AGPricingState,
   AGUsageDashboardResult,
@@ -59,8 +58,6 @@ export const AntigravityUsageModal: React.FC<AntigravityUsageModalProps> = ({
   onOpenSettings,
   onAfterManualScan,
 }) => {
-  const layerRef = useRef<HTMLDivElement | null>(null);
-  const openedAtRef = useRef(0);
   const dashSeqRef = useRef(0);
   const evSeqRef = useRef(0);
 
@@ -99,7 +96,6 @@ export const AntigravityUsageModal: React.FC<AntigravityUsageModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    openedAtRef.current = Date.now();
     setTab(initialTab);
     setAccountEmail(initialAccountEmail || "all");
     setModelFilter("");
@@ -108,18 +104,6 @@ export const AntigravityUsageModal: React.FC<AntigravityUsageModalProps> = ({
     setEventStatus("all");
     setQuery("");
   }, [open, initialAccountEmail, initialTab]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
 
   const loadDashboard = useCallback(
     async (forceScan = false) => {
@@ -260,121 +244,107 @@ export const AntigravityUsageModal: React.FC<AntigravityUsageModalProps> = ({
     }
   };
 
-  if (!open || typeof document === "undefined") return null;
-
-  return createPortal(
+  const customHeader = (
     <div
-      ref={layerRef}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Antigravity 用量与请求统计"
-      data-testid="ag-usage-modal"
-      className="mote-animate-fade fixed inset-0 z-[900] flex items-center justify-center p-3 sm:p-5"
-      style={{ backgroundColor: "rgba(14, 18, 27, 0.54)" }}
-      onMouseDown={(e) => {
-        if (e.target !== layerRef.current) return;
-        if (Date.now() - openedAtRef.current < 200) return;
-        e.stopPropagation();
-        onClose();
-      }}
+      className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3"
+      style={{ backgroundColor: "var(--mote-surface)", borderBottom: "1px solid var(--mote-border)" }}
     >
-      <div
-        className="mote-animate-panel flex w-full flex-col overflow-hidden rounded-[16px]"
-        style={{
-          maxWidth: "min(1080px, 95vw)",
-          height: "min(740px, 88vh)",
-          backgroundColor: "var(--mote-app-bg)",
-          border: "1px solid var(--mote-border-strong)",
-          boxShadow: "var(--mote-shadow-float)",
-        }}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        {/* 顶栏：标题 + 4 Tab 分段胶囊 + 币种切换/重扫/关闭 */}
-        <div
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3"
-          style={{ backgroundColor: "var(--mote-surface)", borderBottom: "1px solid var(--mote-border)" }}
+      <div className="flex items-center gap-2">
+        <span
+          className="inline-flex h-7 w-7 items-center justify-center rounded-[8px]"
+          style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
         >
-          <div className="flex items-center gap-2">
-            <span
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px]"
-              style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
-            >
-              <BarChart3 size={15} />
-            </span>
-            <h2 className="text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-              Antigravity 用量统计
-            </h2>
-          </div>
+          <BarChart3 size={15} />
+        </span>
+        <h2 className="text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+          Antigravity 用量统计
+        </h2>
+      </div>
 
-          <div
-            role="tablist"
-            aria-label="统计视图切换"
-            className="inline-flex items-center gap-0.5 rounded-[10px] p-0.5"
-            style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-          >
-            {ModalTabs.map((t) => {
-              const active = tab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-testid={`ag-usage-tab-${t.id}`}
-                  onClick={() => setTab(t.id)}
-                  className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[8px] px-3 text-xs font-medium cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: active ? "var(--mote-surface)" : "transparent",
-                    color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                    boxShadow: active ? "var(--mote-shadow-pill)" : "none",
-                  }}
-                >
-                  {t.icon}
-                  <span>{t.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-1.5">
+      <div
+        role="tablist"
+        aria-label="统计视图切换"
+        className="inline-flex items-center gap-0.5 rounded-[10px] p-0.5"
+        style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+      >
+        {ModalTabs.map((t) => {
+          const active = tab === t.id;
+          return (
             <button
+              key={t.id}
               type="button"
-              data-testid="ag-usage-toggle-currency"
-              title="切换参考费用显示币种 (USD / CNY)"
-              onClick={() => void handleToggleCurrency()}
-              className="mote-focus-ring inline-flex h-8 items-center rounded-[8px] px-2.5 font-mono text-[11px] font-semibold cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+              role="tab"
+              aria-selected={active}
+              data-testid={`ag-usage-tab-${t.id}`}
+              onClick={() => setTab(t.id)}
+              className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[8px] px-3 text-xs font-medium cursor-pointer transition-colors"
               style={{
-                backgroundColor: "var(--mote-surface-subtle)",
-                color: "var(--mote-text-primary)",
-                border: "1px solid var(--mote-border)",
+                backgroundColor: active ? "var(--mote-surface)" : "transparent",
+                color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                boxShadow: active ? "var(--mote-shadow-pill)" : "none",
               }}
             >
-              {currency === "USD" ? "USD $" : "CNY ¥"}
+              {t.icon}
+              <span>{t.label}</span>
             </button>
-            <MoteIconButton
-              title="重新扫描本地会话库并刷新统计"
-              aria-label="刷新用量统计"
-              data-testid="ag-usage-rescan"
-              disabled={scanning}
-              onClick={() => void handleManualScan()}
-            >
-              <RefreshCw size={14} className={scanning ? "animate-spin" : ""} />
-            </MoteIconButton>
-            <button
-              type="button"
-              aria-label="关闭统计浮窗"
-              data-testid="ag-usage-close"
-              onClick={onClose}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-              style={{ color: "var(--mote-text-secondary)" }}
-            >
-              <X size={16} />
-            </button>
-          </div>
-        </div>
+          );
+        })}
+      </div>
 
-        {/* 内部独立滚动主内容 */}
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          data-testid="ag-usage-toggle-currency"
+          title="切换参考费用显示币种 (USD / CNY)"
+          onClick={() => void handleToggleCurrency()}
+          className="mote-focus-ring inline-flex h-8 items-center rounded-[8px] px-2.5 font-mono text-[11px] font-semibold cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+          style={{
+            backgroundColor: "var(--mote-surface-subtle)",
+            color: "var(--mote-text-primary)",
+            border: "1px solid var(--mote-border)",
+          }}
+        >
+          {currency === "USD" ? "USD $" : "CNY ¥"}
+        </button>
+        <MoteIconButton
+          title="重新扫描本地会话库并刷新统计"
+          aria-label="刷新用量统计"
+          data-testid="ag-usage-rescan"
+          disabled={scanning}
+          onClick={() => void handleManualScan()}
+        >
+          <RefreshCw size={14} className={scanning ? "animate-spin" : ""} />
+        </MoteIconButton>
+        <button
+          type="button"
+          aria-label="关闭统计浮窗"
+          data-testid="ag-usage-close"
+          onClick={onClose}
+          className="mote-focus-ring inline-flex h-8 w-8 items-center justify-center rounded-[8px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+          style={{ color: "var(--mote-text-secondary)" }}
+        >
+          <X size={16} />
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <MoteDialogFrame
+      open={open}
+      onClose={onClose}
+      title="Antigravity 用量与请求统计"
+      size="xl"
+      maxWidth="min(1080px, 95vw)"
+      fixedHeight="min(740px, 88vh)"
+      customHeader={customHeader}
+      scrollResetKey={tab}
+      testId="ag-usage-modal"
+      surfaceStyle={{
+        backgroundColor: "var(--mote-app-bg)",
+        border: "1px solid var(--mote-border-strong)",
+      }}
+    >
           {tab === "overview" && (
             <UsageOverviewTab
               dashboard={dashboard}
@@ -455,9 +425,6 @@ export const AntigravityUsageModal: React.FC<AntigravityUsageModalProps> = ({
               }}
             />
           )}
-        </div>
-      </div>
-    </div>,
-    document.body,
+    </MoteDialogFrame>
   );
 };

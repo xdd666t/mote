@@ -13,7 +13,7 @@ import {
   useListDragReorder,
   useTwoStepConfirm,
 } from '../../../shared/hooks';
-import { RadixLightboxDialog } from '../../../shared/ui';
+import { MoteLightbox } from '@mote/core-design-system';
 import { cn, formatFileSize } from '../../../shared/utils';
 import type {
   MarginPreset,
@@ -285,7 +285,7 @@ export const GeneralImageGrid: React.FC<GeneralImageGridProps> = (p) => {
         </section>
       )}
 
-      <RadixLightboxDialog
+      <MoteLightbox
         open={Boolean(lightboxItem)}
         onClose={() => setLightboxItem(null)}
         ariaLabel={lightboxItem?.file.name ?? '图片放大预览'}
@@ -318,7 +318,7 @@ export const GeneralImageGrid: React.FC<GeneralImageGridProps> = (p) => {
             </div>
           </div>
         )}
-      </RadixLightboxDialog>
+      </MoteLightbox>
     </div>
   );
 };

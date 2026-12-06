@@ -20,7 +20,7 @@ import {
   type ToolId,
 } from '../../../business';
 import { usePlatform } from '../../../shared/platform';
-import { RadixLightboxDialog } from '../../../shared/ui';
+import { MoteLightbox } from '@mote/core-design-system';
 import { cn, formatFileSize } from '../../../shared/utils';
 import type { RenderedImageResult } from '../types';
 
@@ -70,7 +70,7 @@ const ResultsLightbox: React.FC<{
   }, [isWorkspaceActive, activeIndex, results.length, onChangeIndex]);
 
   return (
-    <RadixLightboxDialog
+    <MoteLightbox
       open={Boolean(item)}
       onClose={() => onChangeIndex(null)}
       ariaLabel={item?.label ?? '图片大图预览'}
@@ -181,7 +181,7 @@ const ResultsLightbox: React.FC<{
           </div>
         </div>
       )}
-    </RadixLightboxDialog>
+    </MoteLightbox>
   );
 };
 

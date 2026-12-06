@@ -1,0 +1,42 @@
+---
+name: mote-change-delivery
+description: 统一 Mote 仓库改动的调查、实现、验证和交付闭环，覆盖当前分支、脏工作树保护、架构边界门禁、测试与 CHANGELOG 自动记录。用于创建、修改、删除、重构或修复仓库内任何代码、脚本、构建配置、资源或活动文档。
+---
+
+# Mote 变更交付闭环
+
+## 开工
+
+1. 读取仓根 `AGENTS.md` 与 `README.md`，明确单向 DAG 分层边界与多 AI 并行作用域规则。
+2. 保持当前分支，未经明确要求不创建或切换分支、worktree。
+3. 执行 `git status --short --branch` 检查脏工作树；将用户既有未提交改动视为资产，禁止覆盖、回退或顺手格式化无关文件。
+4. 先确认现有实现、测试、真实消费者与契约，再确定最小闭环改动范围。
+
+## 实现
+
+1. 修复缺陷先补可复现的回归测试；结构调整先锁定外部行为与依赖边界。
+2. 只修改完成目标所需文件；单仓可控重构一次性迁净调用点并删除废弃转发壳与死代码。
+3. 改动任一工坊的 RPC、SSE 事件或 OperationTrace 键后，按范围执行 `go -C backend run ./cmd/mote-cli arch gen-contracts [--feature <id>]` 同步前端强类型契约。
+
+## 验证
+
+在最后一次编辑后按风险实跑验证：
+
+1. 单工坊隔离改动：`go -C backend run ./cmd/mote-cli arch test-feature <id>`
+2. 全仓 / Platform 改动：
+   - `go -C backend run ./cmd/mote-cli arch check`
+   - `go -C backend test -race -count=1 ./...`
+   - `pnpm --dir web typecheck`
+   - `pnpm --dir web test`
+   - 涉及 UI / 打包时：`pnpm --dir web build` 及必要端到端自检
+3. 确认工作树无残留临时构建产物或无关改动。
+
+## CHANGELOG 与完成条件
+
+1. 常规单分支完成实质性功能、修复、重构或配置改动后，**必须**执行：
+   - `go -C backend run ./cmd/mote-cli changelog next-version`（获取目标版本，禁止手算）
+   - `go -C backend run ./cmd/mote-cli changelog add "<中文条目>"`（递增版本、同步 `version.properties` / `mygo.config.ts` / `web/package.json` 并写入 `CHANGELOG.md`，超 10 节自动归档至 `docs/changelog/`）
+   - `go -C backend run ./cmd/mote-cli changelog check`（校验一致性与结构）
+2. 多 AI 并行 `--scope <id>` 隔离 worktree 分支受作用域越界门禁保护，不触碰根 `CHANGELOG.md`，在合入 `main` 时统一补录。
+3. 更新日志条目须用中文，推荐写清「功能或现象 / 实现或根因 / 改动文件清单」。
+4. 仅当目标行为、测试、门禁与 `CHANGELOG` 校验全部真实通过后才宣布完成；如遇环境阻断，据实列明已验证项与未验证项。

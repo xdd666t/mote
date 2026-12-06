@@ -3,8 +3,8 @@ import { Archive, Copy, Download, FileText, FolderOutput, Inbox, Save, ScanText 
 import { buildOutputFileName, dedupeExportFileNames, type ImageAsset } from '../../business';
 import { bytesToDataUrl, formatMimeToShortLabel } from '../adapters/imageClipboardIo';
 import { usePictureStore } from '../store/usePictureStore';
+import { MoteDialogFrame } from '@mote/core-design-system';
 import { useMoteVisionExtras, usePlatform, type MoteVisionRelayItem } from '../../shared/platform';
-import { ModalShell } from '../../shared/ui';
 import { cn, formatBytes } from '../../shared/utils';
 import { packZipAsync } from '../../shared/wasm';
 import { ExportCenterPreviewList, type ExportPreviewItem } from './ExportCenterPreviewList';
@@ -285,13 +285,14 @@ export const ExportCenterModal: React.FC = () => {
   ];
 
   return (
-    <ModalShell
+    <MoteDialogFrame
       open={open}
       onClose={() => setOpen(false)}
       title="导出中心"
       subtitle={`已处理 ${processedCount} 张 · 未处理原图 ${unprocessedCount} 张 · 本次待导出 ${exportPlan.length} 张 (${formatBytes(totalBytes)})`}
       icon={<Download className="h-4 w-4" />}
       size="lg"
+      fixedHeight="min(540px, 86vh)"
     >
       {assets.length === 0 ? (
         <div className="py-12 text-center text-xs text-ink-subtle">
@@ -369,6 +370,6 @@ export const ExportCenterModal: React.FC = () => {
           )}
         </div>
       )}
-    </ModalShell>
+    </MoteDialogFrame>
   );
 };

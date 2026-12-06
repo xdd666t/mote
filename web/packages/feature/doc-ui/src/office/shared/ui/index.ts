@@ -1,7 +1,5 @@
-export * from "./ModalShell";
 export * from "./overlayLayers";
 export * from "./RadixFloating";
-export * from "./OverlayDismissShield";
 export * from "./space-icons";
 export * from "./CategoryIconGlyph";
 export * from "./ProgressBar";

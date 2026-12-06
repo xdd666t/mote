@@ -72,11 +72,6 @@ export const GroupManagerDialog: React.FC<GroupManagerDialogProps> = ({
       subtitle="按平台管理自定义分组；删除分组不会移除组内账号"
       size="sm"
       fixedHeight="460px"
-      footer={
-        <MoteButton variant="primary" onClick={onClose}>
-          完成
-        </MoteButton>
-      }
     >
       <div className="flex flex-col gap-3.5">
         <div className="flex flex-wrap gap-1.5">

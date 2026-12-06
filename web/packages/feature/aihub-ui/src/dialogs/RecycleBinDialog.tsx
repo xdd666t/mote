@@ -55,37 +55,30 @@ export const RecycleBinDialog: React.FC<RecycleBinDialogProps> = ({
       size="md"
       fixedHeight="490px"
       footer={
-        <div className="flex w-full items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            {entries.length > 0 && (
-              <>
-                <MoteButton size="sm" variant="secondary" icon={<Download size={12} />} onClick={() => void onExportRecycled()}>
-                  复制脱敏清单
-                </MoteButton>
-                {confirmEmpty ? (
-                  <MoteButton
-                    size="sm"
-                    variant="danger"
-                    onClick={async () => {
-                      await onEmpty(filter);
-                      setConfirmEmpty(false);
-                      await reload(filter);
-                    }}
-                  >
-                    确认永久清空 ({entries.length})
-                  </MoteButton>
-                ) : (
-                  <MoteButton size="sm" variant="ghost" onClick={() => setConfirmEmpty(true)}>
-                    清空回收站
-                  </MoteButton>
-                )}
-              </>
+        entries.length > 0 ? (
+          <div className="flex w-full items-center justify-between gap-2">
+            <MoteButton size="sm" variant="secondary" icon={<Download size={12} />} onClick={() => void onExportRecycled()}>
+              复制脱敏清单
+            </MoteButton>
+            {confirmEmpty ? (
+              <MoteButton
+                size="sm"
+                variant="danger"
+                onClick={async () => {
+                  await onEmpty(filter);
+                  setConfirmEmpty(false);
+                  await reload(filter);
+                }}
+              >
+                确认永久清空 ({entries.length})
+              </MoteButton>
+            ) : (
+              <MoteButton size="sm" variant="ghost" onClick={() => setConfirmEmpty(true)}>
+                清空回收站
+              </MoteButton>
             )}
           </div>
-          <MoteButton variant="primary" onClick={onClose}>
-            关闭
-          </MoteButton>
-        </div>
+        ) : undefined
       }
     >
       <div className="flex flex-col gap-3">

@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react';
 import { Check, ChevronLeft, ChevronRight, Copy, Download, X } from 'lucide-react';
 import { applyExportNamingRule, useWorkflowRuntime } from '../../../business';
-import { RadixLightboxDialog, useRetainedValue } from '../../../shared/ui';
+import { MoteLightbox, useRetainedValue } from '@mote/core-design-system';
 import type { PptMediaEntry } from '../types';
 
 export interface PptMediaLightboxProps {
@@ -50,7 +50,7 @@ export const PptMediaLightbox: React.FC<PptMediaLightboxProps> = ({
   }, [isWorkspaceActive, activeIndex, images.length, onChangeIndex]);
 
   return (
-    <RadixLightboxDialog open={open} onClose={() => onChangeIndex(null)} ariaLabel={exportName || '媒体原图预览'}>
+    <MoteLightbox open={open} onClose={() => onChangeIndex(null)} ariaLabel={exportName || '媒体原图预览'}>
       {displayItem && displayItem.previewUrl && (
         <div className="relative flex max-h-[90vh] w-full max-w-[92vw] flex-col items-center gap-3">
           <div className="flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/92 px-4 py-2 text-xs text-white">
@@ -98,6 +98,6 @@ export const PptMediaLightbox: React.FC<PptMediaLightboxProps> = ({
           </div>
         </div>
       )}
-    </RadixLightboxDialog>
+    </MoteLightbox>
   );
 };

@@ -21,6 +21,15 @@
 3. **强制作用域越界门禁**：交付前必须运行 `go -C backend run ./cmd/mote-cli arch test-feature <id>`（自动执行本模块 Go 竞态单测 + 前端单包单测 + `arch check --scope <id>` 越界阻断）。
 4. **底座/壳层变更走独立 Platform 通道**：业务 AI 若发现确实需要修改 `core/*`、`app/*`、`desktophost/*` 或根配置，必须暂停当前任务并单独走 `--scope platform` 变更合入，严禁在业务分支夹带底座改动。
 
+## 版本与 CHANGELOG 交付闭环
+1. **`version.properties` 为版本唯一真相源**：严禁手工修改 `version.properties` / `mygo.config.ts` / `web/package.json` 版本号，严禁手算下一版本或手工新建 `CHANGELOG.md` 版本章节。
+2. **日常改动必记闭环**：每次完成实质性功能新增、缺陷修复、重构或配置变更交付前（常规单分支开发），**必须**按序执行：
+   - `go -C backend run ./cmd/mote-cli changelog next-version`：获取目标版本号（自动跳过含数字 `4` 的版本）；
+   - `go -C backend run ./cmd/mote-cli changelog add "<中文条目>"`：自动递增版本、同步更新 `version.properties` / `mygo.config.ts` / `web/package.json`、写入 `CHANGELOG.md` 并在超过 10 个版本章节时归档旧版本至 `docs/changelog/`；条目须用中文书写，推荐包含「功能或现象 / 实现或根因 / 改动文件清单」；
+   - `go -C backend run ./cmd/mote-cli changelog check`：校验顶部版本一致、标题唯一、降序排列、章节非空、副版本文件同步及 10 节上限。
+3. **多 AI 并行例外**：处于独立工坊 worktree（`--scope <id>`）开发时，因根共享文件受越界门禁拦截，分支内不触碰 `CHANGELOG.md`，统一在合入 `main` 时补录。
+4. **完成条件**：仅当目标行为、回归测试、适用门禁与 `CHANGELOG` 校验全部真实通过后，才可宣布任务完成。
+
 ## 验证命令
 ```powershell
 # 单模块快速隔离闭环（推荐多 AI 并行日常使用）
@@ -30,6 +39,7 @@ go -C backend run ./cmd/mote-cli arch test-feature <id>
 # 全仓集成与发版验证
 go -C backend run ./cmd/mote-cli arch gen-contracts
 go -C backend run ./cmd/mote-cli arch check
+go -C backend run ./cmd/mote-cli changelog check
 go -C backend test -race -count=1 ./...
 pnpm --dir web typecheck
 pnpm --dir web test

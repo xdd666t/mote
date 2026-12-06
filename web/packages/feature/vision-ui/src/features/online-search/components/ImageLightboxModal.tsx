@@ -17,7 +17,8 @@ import {
 } from 'lucide-react';
 import { TOOL_IDS, TOOL_META_MAP, type ToolId } from '../../../business';
 import type { OnlineImageBinaryResult, PlatformBridge } from '../../../shared/platform';
-import { OVERLAY_Z, RadixAnchoredSurface, RadixLightboxDialog, useRetainedValue } from '../../../shared/ui';
+import { MoteLightbox, useRetainedValue } from '@mote/core-design-system';
+import { OVERLAY_Z, RadixAnchoredSurface } from '../../../shared/ui';
 import { cn, formatBytes } from '../../../shared/utils';
 import { inspectImageBytesAlpha } from '../services/alphaInspector';
 import {
@@ -331,7 +332,7 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = (p) => {
   const isEnqueued = Boolean(p.enqueuedMap[item.id]);
 
   return (
-    <RadixLightboxDialog open={open} onClose={p.onClose} ariaLabel="高清图片预览与透明体检" overlayClassName="p-4">
+    <MoteLightbox open={open} onClose={p.onClose} ariaLabel="高清图片预览与透明体检" overlayClassName="p-4">
       <div
         data-testid="online-lightbox-dialog"
         className="flex h-full max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-950/95 text-white shadow-modal"
@@ -490,6 +491,6 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = (p) => {
           )
         )}
       </RadixAnchoredSurface>
-    </RadixLightboxDialog>
+    </MoteLightbox>
   );
 };
