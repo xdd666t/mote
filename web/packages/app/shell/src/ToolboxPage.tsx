@@ -46,6 +46,7 @@ const ToolboxCard: React.FC<{
       onMouseLeave={() => setCardHovered(false)}
       onClick={onOpen}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onOpen();
@@ -113,6 +114,9 @@ const ToolboxCard: React.FC<{
           onClick={(e) => {
             e.stopPropagation();
             onTogglePin();
+          }}
+          onKeyDown={(e) => {
+            e.stopPropagation();
           }}
           className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] font-medium cursor-pointer transition-colors duration-150"
           style={

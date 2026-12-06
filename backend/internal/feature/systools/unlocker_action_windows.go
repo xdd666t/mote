@@ -18,7 +18,6 @@ import (
 
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/core/platform"
-	"mote/backend/internal/core/process"
 )
 
 var (
@@ -295,7 +294,7 @@ func executeDeleteTarget(ctx context.Context, target, deleteMode string, termina
 
 func executeRenameTarget(ctx context.Context, target, newName string, elevated bool) (UnlockerActionResult, error) {
 	cleanName := strings.TrimSpace(newName)
-	if cleanName == "" || strings.ContainsAny(cleanName, `\/:*?"<>|`) {
+	if cleanName == "" || cleanName == "." || cleanName == ".." || strings.ContainsAny(cleanName, `\/:*?"<>|`) {
 		return UnlockerActionResult{}, fmt.Errorf("新名称无效或包含非法字符")
 	}
 	unlockRes, _ := executeUnlockOnly(ctx, target, nil, false, elevated)
@@ -448,16 +447,34 @@ func ExecuteElevatedUnlockerJobFile(jobPath string) error {
 
 // RevealPathInExplorer 在 Windows 资源管理器中选中并定位目标文件或程序。
 func RevealPathInExplorer(ctx context.Context, targetPath string) error {
-	clean := filepath.Clean(strings.TrimSpace(targetPath))
-	if clean == "" {
+	trimmed := strings.TrimSpace(targetPath)
+	if trimmed == "" {
 		return fmt.Errorf("目标路径为空")
 	}
-	_, err := process.RunOneShot(ctx, process.StartOptions{
-		Name:       "explorer-select",
-		Executable: "explorer.exe",
-		Args:       []string{"/select," + clean},
-	})
-	return err
+	clean := filepath.Clean(trimmed)
+	if clean == "." {
+		return fmt.Errorf("目标路径无效")
+	}
+	filePtr, err := syscall.UTF16PtrFromString("explorer.exe")
+	if err != nil {
+		return err
+	}
+	paramPtr, err := syscall.UTF16PtrFromString(fmt.Sprintf(`/select,"%s"`, clean))
+	if err != nil {
+		return err
+	}
+	const swShowNormal = 1
+	sei := shellExecuteInfoW{
+		CbSize:       uint32(unsafe.Sizeof(shellExecuteInfoW{})),
+		LpFile:       filePtr,
+		LpParameters: paramPtr,
+		NShow:        swShowNormal,
+	}
+	ok, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&sei)))
+	if ok == 0 {
+		return fmt.Errorf("打开资源管理器失败: %w", callErr)
+	}
+	return nil
 }
 
 func containsInt(list []int, v int) bool {

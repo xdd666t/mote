@@ -171,5 +171,14 @@ describe("systools-ui", () => {
         }),
       );
     });
+
+    // 修改输入框但未重新扫描时，禁止误删或解锁旧扫描结果
+    const pathInput = screen.getByPlaceholderText(/拖入文件/) as HTMLInputElement;
+    fireEvent.change(pathInput, { target: { value: "D:\\demo\\other-unscanned.txt" } });
+    await waitFor(() => {
+      expect(screen.getByText("路径已修改，尚未扫描")).toBeTruthy();
+      expect((screen.getByText("移至回收站").closest("button") as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByText("解除占用").closest("button") as HTMLButtonElement).disabled).toBe(true);
+    });
   });
 });

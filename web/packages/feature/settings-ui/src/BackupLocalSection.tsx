@@ -27,13 +27,17 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
   const [importPath, setImportPath] = useState("");
   const [importPass, setImportPass] = useState("");
   const [importPreview, setImportPreview] = useState<BackupPreviewResult | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const [importBusy, setImportBusy] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
 
   const handleExportBackup = async (encrypted: boolean) => {
+    if (exportBusy) return;
     if (encrypted && !backupPassphrase.trim()) {
       showMoteToast("请先输入加密主密码");
       return;
     }
+    setExportBusy(true);
     try {
       const res = await env.backend.call("settings.exportBackup", {
         passphrase: encrypted ? backupPassphrase.trim() : "",
@@ -43,28 +47,40 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
       showMoteToast(encrypted ? "已导出加密快照及离线单 HTML 解密器" : "已导出明文 JSON 备份");
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "导出备份失败");
+    } finally {
+      setExportBusy(false);
     }
   };
 
-  const handlePreviewBackup = async (targetPath?: string) => {
+  const handlePreviewBackup = async (targetPath?: string, withPassword = false) => {
     const clean = (targetPath ?? importPath).trim();
     if (!clean) {
       showMoteToast("请先选择或输入备份文件路径");
       return;
     }
+    const effectivePass = withPassword ? importPass.trim() : "";
+    if (!withPassword) {
+      setImportPass("");
+    }
+    setImportError(null);
     setImportBusy(true);
     try {
       const prev = (await env.backend.call("settings.previewBackup", {
         path: clean,
-        passphrase: importPass.trim() || undefined,
+        passphrase: effectivePass || undefined,
       })) as unknown as BackupPreviewResult;
       setImportPreview(prev);
       if (prev.needsPassword) {
         showMoteToast("检测到加密备份，请输入主密码后点击「验证解密」");
       }
     } catch (err) {
-      setImportPreview(null);
-      showMoteToast(err instanceof Error ? err.message : "解析备份失败");
+      const msg = err instanceof Error ? err.message : "解析备份失败";
+      if (withPassword && importPreview?.needsPassword) {
+        setImportError(msg);
+      } else {
+        setImportPreview(null);
+      }
+      showMoteToast(msg);
     } finally {
       setImportBusy(false);
     }
@@ -113,9 +129,12 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
               <MoteButton
                 size="sm"
                 variant="secondary"
+                disabled={!row.path}
                 icon={<FolderOpen size={12} />}
                 onClick={() =>
-                  void env.backend.call("host.openPath", { path: row.path }).catch(() => {})
+                  void env.backend.call("host.openPath", { path: row.path }).catch((err) => {
+                    showMoteToast(err instanceof Error ? err.message : "打开目录失败");
+                  })
                 }
               >
                 打开目录
@@ -141,13 +160,19 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
               type="password"
               value={backupPassphrase}
               onChange={(e) => setBackupPassphrase(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && backupPassphrase.trim() && !exportBusy) {
+                  e.preventDefault();
+                  void handleExportBackup(true);
+                }
+              }}
               placeholder="设置加密主密码（留空可明文导出）"
             />
           </div>
-          <MoteButton variant="primary" icon={<Download size={14} />} onClick={() => void handleExportBackup(true)}>
-            加密导出 + 解密器
+          <MoteButton variant="primary" disabled={exportBusy} icon={<Download size={14} />} onClick={() => void handleExportBackup(true)}>
+            {exportBusy ? "导出中..." : "加密导出 + 解密器"}
           </MoteButton>
-          <MoteButton variant="secondary" onClick={() => void handleExportBackup(false)}>
+          <MoteButton variant="secondary" disabled={exportBusy} onClick={() => void handleExportBackup(false)}>
             明文 JSON
           </MoteButton>
         </div>
@@ -176,6 +201,14 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
               onChange={(e) => {
                 setImportPath(e.target.value);
                 setImportPreview(null);
+                setImportPass("");
+                setImportError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && importPath.trim() && !importBusy) {
+                  e.preventDefault();
+                  void handlePreviewBackup(undefined, false);
+                }
               }}
               placeholder="选择 .json 或 .mote.enc.json 备份文件路径..."
             />
@@ -184,33 +217,55 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
             variant="secondary"
             icon={<FolderOpen size={13} />}
             onClick={async () => {
-              const res = await env.backend.call("host.pickFile", { title: "选择 Mote 备份文件" });
-              if (res.path) {
-                setImportPath(res.path);
-                void handlePreviewBackup(res.path);
+              try {
+                const res = await env.backend.call("host.pickFile", { title: "选择 Mote 备份文件" });
+                if (res.path) {
+                  setImportPath(res.path);
+                  setImportPass("");
+                  setImportError(null);
+                  void handlePreviewBackup(res.path, false);
+                }
+              } catch (err) {
+                showMoteToast(err instanceof Error ? err.message : "选择备份文件失败");
               }
             }}
           >
             选择备份
           </MoteButton>
-          <MoteButton variant="secondary" disabled={importBusy || !importPath.trim()} onClick={() => void handlePreviewBackup()}>
+          <MoteButton variant="secondary" disabled={importBusy || !importPath.trim()} onClick={() => void handlePreviewBackup(undefined, false)}>
             校验预览
           </MoteButton>
         </div>
 
         {importPreview?.needsPassword && (
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="min-w-[220px] flex-1">
-              <MoteInput
-                type="password"
-                value={importPass}
-                onChange={(e) => setImportPass(e.target.value)}
-                placeholder="输入该加密备份的主密码进行解密预览..."
-              />
+          <div className="flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-[220px] flex-1">
+                <MoteInput
+                  type="password"
+                  value={importPass}
+                  onChange={(e) => {
+                    setImportPass(e.target.value);
+                    setImportError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && importPass.trim() && !importBusy) {
+                      e.preventDefault();
+                      void handlePreviewBackup(undefined, true);
+                    }
+                  }}
+                  placeholder="输入该加密备份的主密码进行解密预览..."
+                />
+              </div>
+              <MoteButton variant="primary" disabled={importBusy || !importPass.trim()} onClick={() => void handlePreviewBackup(undefined, true)}>
+                验证解密
+              </MoteButton>
             </div>
-            <MoteButton variant="primary" disabled={importBusy || !importPass.trim()} onClick={() => void handlePreviewBackup()}>
-              验证解密
-            </MoteButton>
+            {importError && (
+              <div className="text-xs font-medium" style={{ color: "var(--mote-danger)" }}>
+                {importError}
+              </div>
+            )}
           </div>
         )}
 

@@ -99,10 +99,17 @@ export const SideNav: React.FC<SideNavProps> = ({
       }
     };
 
+    const cancelPointerDrag = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      pointerDragRef.current = null;
+      setPointerDrag(null);
+    };
+
     window.addEventListener("pointermove", handlePointerMove);
     window.addEventListener("pointerup", finishPointerDrag);
     window.addEventListener("pointercancel", finishPointerDrag);
     window.addEventListener("blur", finishPointerDrag);
+    window.addEventListener("keydown", cancelPointerDrag);
     return () => {
       document.body.style.cursor = previousCursor;
       document.body.style.userSelect = previousUserSelect;
@@ -110,6 +117,7 @@ export const SideNav: React.FC<SideNavProps> = ({
       window.removeEventListener("pointerup", finishPointerDrag);
       window.removeEventListener("pointercancel", finishPointerDrag);
       window.removeEventListener("blur", finishPointerDrag);
+      window.removeEventListener("keydown", cancelPointerDrag);
     };
   }, [isPointerDragging, draggableItems.length, stepPx]);
 

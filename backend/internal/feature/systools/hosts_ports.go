@@ -86,9 +86,11 @@ func (r *Runtime) ApplyHostsContent(ctx context.Context, content string) (string
 	}
 	defer func() { _ = os.Remove(stagedPath) }()
 
+	escapedStaged := strings.ReplaceAll(stagedPath, "'", "''")
+	escapedHosts := strings.ReplaceAll(hostsPath, "'", "''")
 	psScript := fmt.Sprintf(
-		`Start-Process -FilePath "cmd.exe" -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '/c copy /Y "%s" "%s"'`,
-		stagedPath, hostsPath,
+		`$p = Start-Process -FilePath "cmd.exe" -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '/c copy /Y "%s" "%s"'; if ($p.ExitCode -ne 0) { exit $p.ExitCode }`,
+		escapedStaged, escapedHosts,
 	)
 	out, err := process.RunOneShot(ctx, process.StartOptions{
 		Name:       "uac-hosts-write",

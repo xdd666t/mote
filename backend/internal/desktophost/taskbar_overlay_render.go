@@ -360,8 +360,8 @@ func RenderTaskbarOverlayComposite(
 		downVal, downUnit := FormatCompactSpeedParts(sample.DownloadBps, cfg.Unit)
 		arrowX := math.Floor(float64(plan.NetLeft)+px(4.5)) + 0.5
 		valMinLeft := plan.NetLeft + int(math.Round(px(10.0)))
-		valRight := plan.NetLeft + int(math.Round(px(36.0)))
-		unitLeft := plan.NetLeft + int(math.Round(px(38.5)))
+		valRight := plan.NetLeft + int(math.Round(px(35.0)))
+		unitLeft := plan.NetLeft + int(math.Round(px(37.5)))
 		arrowH := px(6.8)
 
 		drawSlenderArrowUp(img, arrowX, row1Center, arrowH, scale, pal.upAccent)

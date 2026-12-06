@@ -243,9 +243,9 @@ export function useWebdavController(options: UseWebdavControllerOptions = {}) {
 
   const handleApplyRestore = async () => {
     if (!restorePreview || applyBusy) return;
-    const effectivePwd =
-      restorePreview.autoUnlockedVault && !useCustomDecryptPwd ? undefined : customDecryptPwd.trim();
-    if (!restorePreview.unlocked && !effectivePwd) {
+    const usingVault = restorePreview.unlocked && restorePreview.autoUnlockedVault && !useCustomDecryptPwd;
+    const effectivePwd = usingVault ? undefined : customDecryptPwd.trim();
+    if (!usingVault && !effectivePwd) {
       showMoteToast("请先输入该快照的同步加密主密码并解密预览");
       return;
     }
