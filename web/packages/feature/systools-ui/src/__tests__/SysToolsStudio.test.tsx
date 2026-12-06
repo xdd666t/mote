@@ -86,6 +86,20 @@ describe("systools-ui", () => {
       expect(screen.getAllByText("3.4 MB/s").length).toBeGreaterThanOrEqual(1);
     });
 
+    // 预览底色切换栏：冷浅栏排最左且默认选中
+    const coolBtn = screen.getByRole("button", { name: "冷浅栏" });
+    const warmBtn = screen.getByRole("button", { name: "暖米栏" });
+    const darkBtn = screen.getByRole("button", { name: "深色栏" });
+    const backdropGroup = coolBtn.parentElement!;
+    expect(Array.from(backdropGroup.querySelectorAll("button")).map((b) => b.textContent)).toEqual([
+      "冷浅栏",
+      "暖米栏",
+      "深色栏",
+    ]);
+    expect(coolBtn.style.backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(warmBtn.style.backgroundColor).toBe("transparent");
+    expect(darkBtn.style.backgroundColor).toBe("transparent");
+
     // 与真实任务栏一致：悬停外框不整体高亮，仅各自独立分区高亮
     const outer = screen.getByTestId("taskbar-capsule-preview");
     const netZone = screen.getByTestId("taskbar-preview-zone-net");

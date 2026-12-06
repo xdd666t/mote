@@ -112,7 +112,7 @@ export const TaskbarMonitorStudio: React.FC = () => {
   const [history, setHistory] = useState<SystemMetricsSample[]>([]);
   const [adapters, setAdapters] = useState<NetworkAdapterInfo[]>([]);
   const [aiQuota, setAiQuota] = useState<TaskbarAIQuotaSnapshot>(EMPTY_QUOTA);
-  const [backdrop, setBackdrop] = useState<PreviewBackdropTone>("warm");
+  const [backdrop, setBackdrop] = useState<PreviewBackdropTone>("cool");
   const [saving, setSaving] = useState(false);
   const configRef = useRef<TaskbarMonitorConfig>(DEFAULT_TASKBAR_CONFIG);
   const saveSeqRef = useRef(0);
@@ -128,7 +128,7 @@ export const TaskbarMonitorStudio: React.FC = () => {
         const snap = raw as unknown as TaskbarMonitorSnapshot;
         if (snap?.state) {
           setState(snap.state);
-          setBackdrop(snap.state.systemLightTheme ? "warm" : "dark");
+          setBackdrop(snap.state.systemLightTheme ? "cool" : "dark");
         }
         if (snap?.latest) setLatest(snap.latest);
         if (Array.isArray(snap?.history)) setHistory(snap.history);
