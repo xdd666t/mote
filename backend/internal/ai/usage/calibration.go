@@ -251,6 +251,11 @@ func clamp01(v float64) float64 {
 
 // ObserveAndEstimate 记录桶配额快照并估算本周期总美元预算，写回 EWMA 记忆。
 func (c *QuotaCalibrator) ObserveAndEstimate(in QuotaBucketInput, obsCost float64, obsTokens int64, obsReqs, unpriced int, nowMs int64) spi.BucketEstimate {
+	return c.ObserveAndEstimateWithOpts(in, obsCost, obsTokens, obsReqs, unpriced, nowMs, false)
+}
+
+// ObserveAndEstimateWithOpts 记录桶配额快照，支持在检测到跨端消费断层时阻断写入 EWMA 记忆。
+func (c *QuotaCalibrator) ObserveAndEstimateWithOpts(in QuotaBucketInput, obsCost float64, obsTokens int64, obsReqs, unpriced int, nowMs int64, suppressMemoryWrite bool) spi.BucketEstimate {
 	cycleStart := nowMs - in.WindowMs
 	if in.ResetTimeMs > 0 && in.WindowMs > 0 {
 		cycleStart = in.ResetTimeMs - in.WindowMs
@@ -280,8 +285,8 @@ func (c *QuotaCalibrator) ObserveAndEstimate(in QuotaBucketInput, obsCost float6
 		idx = len(c.samples) - 1
 	}
 	s := &c.samples[idx]
-	est, _, locked := computeBucketEstimate(in, s.CycleStartMs, nowMs, cp, s.Checkpoints, s.RemoteGapLocked, c.memories, true)
-	s.RemoteGapLocked = locked
+	est, hasGap, _ := computeBucketEstimate(in, s.CycleStartMs, nowMs, cp, s.Checkpoints, s.RemoteGapLocked, c.memories, !suppressMemoryWrite)
+	s.RemoteGapLocked = s.RemoteGapLocked || hasGap
 	if len(s.Checkpoints) == 0 || s.Checkpoints[len(s.Checkpoints)-1].Fraction != cp.Fraction || s.Checkpoints[len(s.Checkpoints)-1].ObservedRequests != cp.ObservedRequests {
 		s.Checkpoints = append(s.Checkpoints, cp)
 		if len(s.Checkpoints) > maxCheckpoints {
@@ -290,6 +295,38 @@ func (c *QuotaCalibrator) ObserveAndEstimate(in QuotaBucketInput, obsCost float6
 	}
 	c.saveLocked()
 	return est
+}
+
+// ResolveBudgetForMode 按用户选择的预算口径（auto | ewma_prior | prior_only）返回外推参考预算与置信度。
+func (c *QuotaCalibrator) ResolveBudgetForMode(in QuotaBucketInput, obsCost float64, obsTokens int64, obsReqs, unpriced int, nowMs int64, budgetSourceMode string) (budgetUsd float64, source, confidence string) {
+	prior := in.PriorBudgetUsd
+	if prior <= 0 {
+		prior = 50.0
+	}
+	mode := strings.ToLower(strings.TrimSpace(budgetSourceMode))
+	if mode == "prior_only" {
+		return round2(prior), "prior", "prior"
+	}
+	if mode == "ewma_prior" {
+		if c != nil {
+			c.mu.RLock()
+			mem, ok := c.memories[in.HistoryID]
+			c.mu.RUnlock()
+			if ok && mem.BudgetUsd > 0 {
+				clamped := math.Max(prior*0.3, math.Min(prior*3.0, mem.BudgetUsd))
+				return round2(clamped), "ewma", spi.NonEmptyOr(mem.Confidence, "medium")
+			}
+		}
+		return round2(prior), "prior", "prior"
+	}
+	if c == nil {
+		return round2(prior), "prior", "prior"
+	}
+	est := c.EstimateOnly(in, obsCost, obsTokens, obsReqs, unpriced, nowMs)
+	if est.PredictedTotalUsd > 0 {
+		return est.PredictedTotalUsd, spi.NonEmptyOr(est.Source, "prior"), spi.NonEmptyOr(est.Confidence, "prior")
+	}
+	return round2(prior), "prior", "prior"
 }
 
 // EstimateOnly 只读估算，不写盘、不修改检查点或记忆。

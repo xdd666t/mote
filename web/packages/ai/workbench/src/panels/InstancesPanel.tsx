@@ -142,13 +142,9 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({ platform, snapsh
   const handleStopAll = async () => {
     setBatchBusy(true);
     try {
-      for (const inst of scopedInstances) {
-        if (inst.running) {
-          await env.backend.call("ai.stopInstance", { id: inst.id, force: false }).catch(() => {});
-        }
-      }
+      const res = await env.backend.call("ai.stopAllInstances", { platform, force: false });
       await loadPlatform(platform);
-      showMoteToast("已停止全部运行中实例");
+      showMoteToast(`已停止 ${res?.stopped ?? 0} 个运行中实例`);
     } finally {
       setBatchBusy(false);
     }

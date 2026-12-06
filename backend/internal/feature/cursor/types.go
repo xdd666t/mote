@@ -219,3 +219,14 @@ func (p *Plugin) ProjectSummary(accs []spi.StoredAccount, activeID string, nowMs
 		return p.ProjectAccount(a, nowMs)
 	})
 }
+
+func (p *Plugin) ShouldAutoRefreshAccount(_ context.Context, acc spi.StoredAccount, force bool) bool {
+	if force {
+		return true
+	}
+	pl := decodePayload(acc)
+	if hostenv.IsAccountStatusBanned(acc.Status, pl.StatusReason) {
+		return false
+	}
+	return !acc.RequiresReauth && acc.Status != "disabled"
+}

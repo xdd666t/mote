@@ -22,7 +22,9 @@ func CoreContract() contract.FeatureContract {
 			{Method: "ai.importAllLocal", ReqTS: "Record<string, never>", RespTS: "{ importedCount: number; overview: Record<string, unknown> }"},
 			{Method: "ai.switchAccount", ReqTS: "{ platform: string; id: string; target?: string; restartClient?: boolean; workDir?: string; instanceId?: string; trigger?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.refreshAccount", ReqTS: "{ platform: string; id: string; force?: boolean }", RespTS: "Record<string, unknown>"},
-			{Method: "ai.refreshAll", ReqTS: "{ scope?: string; priorityKeys?: string[] }", RespTS: "{ taskId: string }"},
+			{Method: "ai.refreshAll", ReqTS: "{ scope?: string; force?: boolean; visibleKeys?: string[]; priorityKeys?: string[] }", RespTS: "{ taskId: string }"},
+			{Method: "ai.refreshActiveOnForeground", ReqTS: "{ scope?: string }", RespTS: "{ refreshed: number }"},
+			{Method: "ai.recomputeLiveQuota", ReqTS: "Record<string, never>", RespTS: "{ changedPlatforms: string[] }"},
 			{Method: "ai.batchRefresh", ReqTS: "{ platform: string; ids: string[]; force?: boolean }", RespTS: "{ taskId: string }"},
 			{Method: "ai.deleteAccounts", ReqTS: "{ platform: string; ids: string[] }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.reorderAccounts", ReqTS: "{ platform: string; orderedIds: string[] }", RespTS: "Record<string, unknown>"},
@@ -101,6 +103,7 @@ func CoreContract() contract.FeatureContract {
 			{Method: "ai.preflightInstance", ReqTS: "{ id: string; probeNetwork?: boolean }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.startInstance", ReqTS: "{ id: string; unboundBootstrap?: boolean }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.stopInstance", ReqTS: "{ id: string; force?: boolean }", RespTS: "{ ok: boolean }"},
+			{Method: "ai.stopAllInstances", ReqTS: "{ platform?: string; force?: boolean }", RespTS: "{ stopped: number }"},
 			{Method: "ai.focusInstance", ReqTS: "{ id: string }", RespTS: "{ focused: boolean }"},
 
 			// 导出、导入与定时加密备份
@@ -112,6 +115,7 @@ func CoreContract() contract.FeatureContract {
 			{Method: "ai.createBackup", ReqTS: "{ format?: string; passphrase?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.deleteBackup", ReqTS: "{ fileName: string }", RespTS: "{ ok: boolean }"},
 			{Method: "ai.cleanupBackups", ReqTS: "Record<string, never>", RespTS: "{ removed: number }"},
+			{Method: "ai.openBackupDir", ReqTS: "Record<string, never>", RespTS: "{ dir: string; ok: boolean }"},
 
 			// 全平台统一用量统计引擎与独立弹窗
 			{Method: "ai.getUsageSummaries", ReqTS: "{ platform: string; forceScan?: boolean }", RespTS: "Record<string, unknown>"},
@@ -141,6 +145,7 @@ func CoreContract() contract.FeatureContract {
 				"ai.overview_pinned_platforms": "",
 				"ai.overview_layout":           "cards",
 				"ai.view_mode":                 "grid",
+				"ai.current_first":             "true",
 			},
 		},
 		CORSHeaders:      []string{"X-Mote-Import-Hint", "X-Mote-Import-Passphrase", "X-Mote-File-Name"},

@@ -160,11 +160,32 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
     setErrorText("");
     setBusy(true);
     try {
+      let savePath: string | undefined;
+      if (toFile) {
+        const now = new Date();
+        const pad = (n: number) => String(n).padStart(2, "0");
+        const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+        const defName =
+          mode === "encrypted"
+            ? `mote_ai_encrypted_${stamp}.json`
+            : `mote_ai_sanitized_${stamp}.json`;
+        const picked = await env.backend.call("host.pickSavePath", {
+          title: "选择导出保存位置",
+          defaultName: defName,
+          extensions: ["json"],
+        });
+        if (!picked?.path) {
+          return;
+        }
+        savePath = picked.path;
+      }
+
       const res = (await env.backend.call("ai.exportData", {
         mode,
         platform: platform === "all" ? undefined : platform,
         accountIds: scopedIds ? [...scopedIds] : undefined,
         passphrase: mode === "encrypted" ? passphrase : undefined,
+        savePath,
         stripPersonalMeta: isSingleAccount,
       })) as unknown as ExportResult;
 
@@ -172,23 +193,8 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
         await env.backend.call("host.writeClipboard", { text: res.content }).catch(() => {});
         showMoteToast(`已复制 ${res.accountCount} 个账号导出内容到剪贴板`);
       } else if (toFile && res.savedPath) {
-        const stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 19);
-        const defName =
-          mode === "encrypted"
-            ? `mote_ai_encrypted_${stamp}.json`
-            : `mote_ai_sanitized_${stamp}.json`;
-        const saved = await env.backend
-          .call("host.saveFileAs", {
-            sourcePath: res.savedPath,
-            title: "选择导出保存位置",
-            defaultName: defName,
-          })
-          .catch(() => null);
-        if (saved?.savedPath) {
-          showMoteToast(`已导出 ${res.accountCount} 个账号至 ${saved.savedPath}`);
-        } else {
-          showMoteToast(`已导出 ${res.accountCount} 个账号（${res.savedPath}）`);
-        }
+        const decHint = res.decryptorPath ? "（已同目录生成离线解密器）" : "";
+        showMoteToast(`已导出 ${res.accountCount} 个账号至 ${res.savedPath}${decHint}`);
       } else {
         showMoteToast(`已导出 ${res.accountCount} 个账号`);
       }
@@ -477,16 +483,14 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
                   >
                     清理过期
                   </MoteButton>
-                  {backupDir && (
-                    <MoteButton
-                      size="sm"
-                      variant="ghost"
-                      icon={<FolderOpen size={12} />}
-                      onClick={() => void env.backend.call("host.openPath", { path: backupDir })}
-                    >
-                      打开目录
-                    </MoteButton>
-                  )}
+                  <MoteButton
+                    size="sm"
+                    variant="ghost"
+                    icon={<FolderOpen size={12} />}
+                    onClick={() => void env.backend.call("ai.openBackupDir", {})}
+                  >
+                    打开目录
+                  </MoteButton>
                 </div>
                 <MoteButton
                   size="sm"

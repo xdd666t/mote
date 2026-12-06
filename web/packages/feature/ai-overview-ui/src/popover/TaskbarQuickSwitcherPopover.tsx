@@ -5,11 +5,13 @@ import { useScopedStore, useShallow, useStore } from "@mote/core-foundation";
 import { MoteBadge, MoteButton, showMoteToast } from "@mote/core-design-system";
 import { OperationTraceKeys } from "@mote/core-persistence";
 import {
+  AI_CURRENT_FIRST_TRACE_KEY,
   createAIStore,
   derivePinnedAIPlatformsFromTrace,
   getAIPlatformPlugin,
   getAllAIPlatformPlugins,
   maskIdentity,
+  parseAICurrentFirst,
   parseAccountTabFilter,
   planBadgeTone,
   resolvePlatformQuickView,
@@ -115,14 +117,13 @@ const FallbackFloatingProjectionBody: React.FC<{
 export const TaskbarQuickSwitcherPopover: React.FC = () => {
   const env = useAppEnvironment();
   const store = useScopedStore(() => createAIStore(env.backend));
-  const { overview, loadingOverview, refreshingAll, busySwitchKey, currentFirst } = useStore(
+  const { overview, loadingOverview, refreshingAll, busySwitchKey } = useStore(
     store,
     useShallow((s) => ({
       overview: s.overview,
       loadingOverview: s.loadingOverview,
       refreshingAll: s.refreshingAll,
       busySwitchKey: s.busySwitchKey,
-      currentFirst: s.currentFirst,
     })),
   );
 
@@ -159,24 +160,42 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
   const [rawPinnedRoutes, setRawPinnedRoutes] = useState<string>(() =>
     env.traceManager.get(OperationTraceKeys.shellPinnedRoutes),
   );
+  const [currentFirst, setCurrentFirst] = useState<boolean>(() =>
+    parseAICurrentFirst(env.traceManager.get(AI_CURRENT_FIRST_TRACE_KEY as never)),
+  );
 
   useEffect(() => {
     void store.getState().loadOverview();
-  }, [store]);
+    if (typeof env.traceManager.hydrateFromBackend === "function") {
+      void env.traceManager.hydrateFromBackend().then(() => {
+        setRawPinnedRoutes(env.traceManager.get(OperationTraceKeys.shellPinnedRoutes));
+        setCurrentFirst(
+          parseAICurrentFirst(env.traceManager.get(AI_CURRENT_FIRST_TRACE_KEY as never)),
+        );
+        setTraceTick((n) => n + 1);
+      });
+    }
+  }, [env.traceManager, store]);
 
   useTraceSyncOnWindowActivate(env, () => {
     setRawPinnedRoutes(env.traceManager.get(OperationTraceKeys.shellPinnedRoutes));
+    setCurrentFirst(
+      parseAICurrentFirst(env.traceManager.get(AI_CURRENT_FIRST_TRACE_KEY as never)),
+    );
     setTraceTick((n) => n + 1);
   });
 
   useEffect(() => {
-    const syncPinnedFromTrace = () => {
+    const syncFromTrace = () => {
       setRawPinnedRoutes(env.traceManager.get(OperationTraceKeys.shellPinnedRoutes));
+      setCurrentFirst(
+        parseAICurrentFirst(env.traceManager.get(AI_CURRENT_FIRST_TRACE_KEY as never)),
+      );
       setTraceTick((n) => n + 1);
     };
     const unsubTrace =
       typeof env.traceManager.subscribe === "function"
-        ? env.traceManager.subscribe(syncPinnedFromTrace)
+        ? env.traceManager.subscribe(syncFromTrace)
         : () => {};
     const unsubRemoteTrace = env.backend.subscribe("trace.updated", (payload) => {
       const updates = (payload as { updates?: Record<string, string> } | null)?.updates;
@@ -186,6 +205,9 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
         if (typeof env.traceManager.hydrateFromBackend === "function") {
           void env.traceManager.hydrateFromBackend();
         }
+      }
+      if (typeof updates[AI_CURRENT_FIRST_TRACE_KEY] === "string") {
+        setCurrentFirst(parseAICurrentFirst(updates[AI_CURRENT_FIRST_TRACE_KEY]));
       }
       setTraceTick((n) => n + 1);
     });

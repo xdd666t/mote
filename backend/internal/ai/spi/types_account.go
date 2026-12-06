@@ -132,6 +132,7 @@ type AccountProjection struct {
 	EligibleForAuto bool        `json:"eligibleForAuto"`
 	Unlimited       bool        `json:"unlimited,omitempty"`
 	ExpiringSoon    bool        `json:"expiringSoon,omitempty"`
+	LastUsedAt      int64       `json:"lastUsedAt,omitempty"`
 }
 
 // PlatformSummary 汇总单平台的健康度、签到进度与推荐接棒候选账号。
@@ -181,6 +182,7 @@ type OverviewPlatformCard struct {
 	Summary         PlatformSummary        `json:"summary"`
 	Client          ClientStatus           `json:"client"`
 	Accounts        []AccountProjection    `json:"accounts"`
+	Groups          []AccountGroup         `json:"groups,omitempty"`
 }
 
 // OverviewSnapshot 是全平台轻量聚合视图（供 AI 总览、任务栏浮窗与全局搜索消费）。

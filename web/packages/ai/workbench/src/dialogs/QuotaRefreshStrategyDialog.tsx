@@ -124,6 +124,7 @@ function buildPresetStrategy(
 export interface QuotaRefreshStrategyDialogProps {
   readonly open: boolean;
   readonly initialPlatform?: string;
+  readonly initialTab?: "global" | "platforms" | "local";
   readonly catalog: readonly PlatformDescriptor[];
   readonly settings: GlobalAISettings;
   readonly platformSettingsByPlatform?: Readonly<Record<string, Record<string, unknown>>>;
@@ -131,6 +132,7 @@ export interface QuotaRefreshStrategyDialogProps {
   readonly onClose: () => void;
   readonly onSaveGlobal: (next: GlobalAISettings) => Promise<void>;
   readonly onSavePlatformSettings?: (platform: string, next: Record<string, unknown>) => Promise<void>;
+  readonly onAfterSaveRecompute?: () => void;
   readonly onOpenPath?: (path: string) => void;
   readonly onCopyText?: (text: string, label?: string) => void;
 }
@@ -138,6 +140,7 @@ export interface QuotaRefreshStrategyDialogProps {
 export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProps> = ({
   open,
   initialPlatform,
+  initialTab = "global",
   catalog,
   settings,
   platformSettingsByPlatform = {},
@@ -145,11 +148,12 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
   onClose,
   onSaveGlobal,
   onSavePlatformSettings,
+  onAfterSaveRecompute,
   onOpenPath,
   onCopyText,
 }) => {
   const firstPlatId = catalog[0]?.id ?? "";
-  const [tab, setTab] = useState<"global" | "platforms" | "local">("global");
+  const [tab, setTab] = useState<"global" | "platforms" | "local">(initialTab);
   const [selectedPlatform, setSelectedPlatform] = useState<string>(
     initialPlatform && initialPlatform !== "all" ? initialPlatform : firstPlatId,
   );
@@ -159,9 +163,14 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
   const [selectedMode, setSelectedMode] = useState<QuotaRefreshMode>(
     settings.refreshStrategy?.mode ?? "hybrid",
   );
-  const [customStrategy, setCustomStrategy] = useState<QuotaRefreshStrategySettings>(
-    () => settings.refreshStrategy ?? DefaultGlobalAISettings.refreshStrategy,
-  );
+  const [customStrategy, setCustomStrategy] = useState<QuotaRefreshStrategySettings>(() => {
+    const saved =
+      settings.quotaRefreshCustomProfile ??
+      (settings.refreshStrategy?.mode === "custom"
+        ? settings.refreshStrategy
+        : DefaultGlobalAISettings.refreshStrategy);
+    return { ...saved, mode: "custom" };
+  });
   const [pricingMode, setPricingMode] = useState<"standard" | "promo">(
     settings.pricingMode === "promo" ? "promo" : "standard",
   );
@@ -177,16 +186,27 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
     const justOpened = open && !wasOpenRef.current;
     wasOpenRef.current = open;
     if (!justOpened) return;
-    setTab("global");
+    setTab(initialTab);
     setSelectedPlatform(
       initialPlatform && initialPlatform !== "all" ? initialPlatform : firstPlatId,
     );
     setSelectedMode(settings.refreshStrategy?.mode ?? "hybrid");
-    setCustomStrategy(settings.refreshStrategy ?? DefaultGlobalAISettings.refreshStrategy);
+    const savedCustom =
+      settings.quotaRefreshCustomProfile ??
+      (settings.refreshStrategy?.mode === "custom"
+        ? settings.refreshStrategy
+        : DefaultGlobalAISettings.refreshStrategy);
+    setCustomStrategy({ ...savedCustom, mode: "custom" });
     setPricingMode(settings.pricingMode === "promo" ? "promo" : "standard");
     setDirtyPlatformSettings({});
     setJustSaved(false);
-  }, [open, initialPlatform, firstPlatId, settings]);
+  }, [open, initialPlatform, initialTab, firstPlatId, settings]);
+
+  useEffect(() => {
+    if (open && !selectedPlatform && firstPlatId) {
+      setSelectedPlatform(firstPlatId);
+    }
+  }, [open, selectedPlatform, firstPlatId]);
 
   const isPresetLocked = selectedMode !== "custom";
   const activeStrategy = useMemo(
@@ -238,6 +258,12 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
   const handleSave = async () => {
     setSaving(true);
     try {
+      const normalizedCustom: QuotaRefreshStrategySettings = {
+        ...customStrategy,
+        mode: "custom",
+        quietHoursStart: customStrategy.quietHoursStart.trim() || "00:00",
+        quietHoursEnd: customStrategy.quietHoursEnd.trim() || "07:00",
+      };
       await onSaveGlobal({
         ...settings,
         pricingMode,
@@ -247,12 +273,14 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
           quietHoursStart: activeStrategy.quietHoursStart.trim() || "00:00",
           quietHoursEnd: activeStrategy.quietHoursEnd.trim() || "07:00",
         },
+        quotaRefreshCustomProfile: normalizedCustom,
       });
       if (onSavePlatformSettings) {
         for (const [platId, nextPlatSettings] of Object.entries(dirtyPlatformSettings)) {
           await onSavePlatformSettings(platId, nextPlatSettings);
         }
       }
+      onAfterSaveRecompute?.();
       showMoteToast("已保存刷新与本地计算策略");
       setJustSaved(true);
       if (savedTimerRef.current !== null) clearTimeout(savedTimerRef.current);

@@ -143,6 +143,7 @@ func (r *Runtime) buildOverviewInternal(ctx context.Context, reconcileClients bo
 			proj.GroupID = a.GroupID
 			proj.Tags = a.Tags
 			proj.Notes = a.Notes
+			proj.LastUsedAt = a.LastUsedAt
 			projs[j] = proj
 			if it.activeID != "" && a.ID == it.activeID {
 				env := spi.PublicAccountEnvelope{
@@ -177,6 +178,7 @@ func (r *Runtime) buildOverviewInternal(ctx context.Context, reconcileClients bo
 		ov.LowQuotaAccounts += sum.LowQuota
 		ov.NeedsReauthAccounts += sum.NeedsReauth
 
+		groups, _ := r.Repo.ListGroups(ctx, it.desc.ID)
 		ov.Platforms = append(ov.Platforms, spi.OverviewPlatformCard{
 			Descriptor:      it.desc,
 			Revision:        r.Repo.PlatformRevision(it.desc.ID),
@@ -185,6 +187,7 @@ func (r *Runtime) buildOverviewInternal(ctx context.Context, reconcileClients bo
 			Summary:         sum,
 			Client:          it.client,
 			Accounts:        projs,
+			Groups:          groups,
 		})
 	}
 	return ov
@@ -212,6 +215,7 @@ func (r *Runtime) BuildPlatformSnapshot(ctx context.Context, platformID string) 
 		proj.GroupID = a.GroupID
 		proj.Tags = a.Tags
 		proj.Notes = a.Notes
+		proj.LastUsedAt = a.LastUsedAt
 		envelopes[i] = spi.PublicAccountEnvelope{
 			ID:              a.ID,
 			Platform:        a.Platform,
@@ -367,6 +371,7 @@ func (r *Runtime) RefreshAccount(ctx context.Context, platformID, accountID stri
 
 func (r *Runtime) TriggerRefreshAll(ctx context.Context, scope string) {
 	sc := strings.ToLower(strings.TrimSpace(scope))
+	nowMs := time.Now().UnixMilli()
 	var targets []automation.RefreshTarget
 	for _, plug := range r.AllPlugins() {
 		plat := plug.Descriptor().ID
@@ -374,8 +379,20 @@ func (r *Runtime) TriggerRefreshAll(ctx context.Context, scope string) {
 			continue
 		}
 		accs, _ := r.Repo.ListAccounts(ctx, plat)
+		rf, hasFilter := plug.(spi.RefreshFilterCapable)
 		for _, a := range accs {
-			targets = append(targets, automation.RefreshTarget{Platform: plat, AccountID: a.ID})
+			proj := plug.ProjectAccount(a, nowMs)
+			if !proj.CanRefresh {
+				continue
+			}
+			if hasFilter && !rf.ShouldAutoRefreshAccount(ctx, a, true) {
+				continue
+			}
+			targets = append(targets, automation.RefreshTarget{
+				Platform:  plat,
+				AccountID: a.ID,
+				Label:     spi.NonEmptyOr(proj.Title, spi.NonEmptyOr(a.DisplayName, a.Identity)),
+			})
 		}
 	}
 	r.Automation.LaunchAsyncRefreshTargets("refresh_all", targets, true)

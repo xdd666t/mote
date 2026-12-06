@@ -1,0 +1,459 @@
+package antigravity
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/ai/usage"
+)
+
+func (p *Plugin) ResolveEventModelGroup(model string) string {
+	return eventPoolKey(model)
+}
+
+func (p *Plugin) ShouldAutoRefreshAccount(_ context.Context, acc spi.StoredAccount, force bool) bool {
+	pl := decodePayload(acc)
+	if pl.PendingOAuth {
+		return false
+	}
+	if !force {
+		if acc.RequiresReauth || acc.Status == "disabled" || acc.Status == "banned" {
+			return false
+		}
+		if strings.EqualFold(pl.ErrorReason, "ACCOUNT_DISABLED") ||
+			strings.EqualFold(pl.ErrorReason, "INVALID_GRANT") ||
+			pl.QuotaErrorCode == 403 {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *Plugin) ResolveActiveQuotaCycle(_ context.Context, acc spi.StoredAccount, nowMs int64) (int64, int64, int64, bool) {
+	q := decodeQuota(acc)
+	if q == nil || len(q.Buckets) == 0 {
+		return 0, 0, 0, false
+	}
+	var bestReset int64
+	for _, b := range q.Buckets {
+		if normalizeBucketPeriod(b) != "weekly" || b.ResetAt <= 0 {
+			continue
+		}
+		if b.ResetAt > nowMs && (bestReset == 0 || b.ResetAt < bestReset) {
+			bestReset = b.ResetAt
+		}
+	}
+	if bestReset == 0 {
+		for _, b := range q.Buckets {
+			if normalizeBucketPeriod(b) == "weekly" && b.ResetAt > bestReset {
+				bestReset = b.ResetAt
+			}
+		}
+	}
+	if bestReset <= 0 {
+		return 0, 0, 0, false
+	}
+	startMs := bestReset - agSevenDaysMs
+	if startMs <= 0 || startMs >= nowMs {
+		startMs = nowMs - agSevenDaysMs
+	}
+	return startMs, nowMs, bestReset, true
+}
+
+func normalizeBucketPeriod(b QuotaBucket) string {
+	p := strings.ToLower(strings.TrimSpace(b.Period))
+	if p == "weekly" || p == "5h" {
+		return p
+	}
+	if strings.Contains(strings.ToLower(b.Key), "weekly") {
+		return "weekly"
+	}
+	return "5h"
+}
+
+func remoteBucketAnchor(b QuotaBucket) (int, float64) {
+	if b.RemotePercentage != nil {
+		pct := hostenv.ClampQuotaInt(*b.RemotePercentage)
+		frac := float64(pct) / 100.0
+		if b.RemoteFraction != nil {
+			frac = usage.ClampFloat(*b.RemoteFraction, 0, 1)
+		}
+		return pct, frac
+	}
+	if b.Live != nil && b.Live.Projected && !b.Live.AnchorFromReset {
+		return hostenv.ClampQuotaInt(b.Live.AnchorPercentage), usage.ClampFloat(b.Live.AnchorFraction, 0, 1)
+	}
+	return hostenv.ClampQuotaInt(b.Percentage), bucketFraction(b)
+}
+
+func (p *Plugin) lastReconcile(key string) *usage.LiveReconcileRecord {
+	p.reconcileMu.RLock()
+	rec, ok := p.reconciles[key]
+	p.reconcileMu.RUnlock()
+	if !ok {
+		return nil
+	}
+	cp := rec
+	return &cp
+}
+
+func (p *Plugin) setReconcile(key string, rec usage.LiveReconcileRecord) {
+	p.reconcileMu.Lock()
+	if p.reconciles == nil {
+		p.reconciles = make(map[string]usage.LiveReconcileRecord)
+	}
+	p.reconciles[key] = rec
+	p.reconcileMu.Unlock()
+}
+
+func (p *Plugin) globalStrategyAndPricing(ctx context.Context) (spi.QuotaRefreshStrategySettings, string) {
+	gs := spi.DefaultGlobalAISettings()
+	if p.svc.Store != nil {
+		gs = p.svc.Store.GetGlobalSettings(ctx)
+	}
+	return gs.RefreshStrategy, spi.NonEmptyOr(gs.PricingMode, "standard")
+}
+
+func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prevQuotaRaw json.RawMessage, prevAnchorMs int64) {
+	q := decodeQuota(acc)
+	if q == nil || p.calibrator == nil || p.scanner == nil {
+		return
+	}
+	nowMs := time.Now().UnixMilli()
+	strat, pricingMode := p.globalStrategyAndPricing(ctx)
+	res, _ := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{BypassThrottle: false, PricingMode: pricingMode})
+	key := p.UsageAccountKey(acc)
+	rates := p.PricingRates()
+
+	var prevQ *Quota
+	if len(prevQuotaRaw) > 0 {
+		if decoded, ok := hostenv.UnmarshalJSON[Quota](prevQuotaRaw); ok {
+			prevQ = &decoded
+		}
+	}
+	prevByKey := make(map[string]QuotaBucket)
+	if prevQ != nil {
+		for _, pb := range prevQ.Buckets {
+			prevByKey[pb.Key] = pb
+		}
+		if prevAnchorMs <= 0 {
+			prevAnchorMs = prevQ.UpdatedAt
+		}
+	}
+
+	var mine []spi.UsageEvent
+	for _, ev := range res.Events {
+		if strings.EqualFold(ev.AccountEmail, key) {
+			mine = append(mine, ev)
+		}
+	}
+
+	tier := spi.NonEmptyOr(q.SubscriptionTier, "FREE")
+	for _, b := range q.Buckets {
+		pool := bucketPoolKey(b.Group, b.Key)
+		if pool == "" {
+			continue
+		}
+		period := normalizeBucketPeriod(b)
+		winMs := int64(agFiveHoursMs)
+		if period == "weekly" {
+			winMs = agSevenDaysMs
+		}
+		cycStart := nowMs - winMs
+		if b.ResetAt > nowMs {
+			cycStart = b.ResetAt - winMs
+		}
+		obsCost, obsTok, obsReqs, unp := p.measurePoolWindow(mine, pool, cycStart, nowMs, rates, pricingMode)
+		nextPct, nextFrac := remoteBucketAnchor(b)
+		in := usage.QuotaBucketInput{
+			HistoryID: key + "::" + b.Key, BucketKey: b.Key, PoolKey: pool, Period: period, Label: b.Label,
+			RemainingFraction: nextFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs, PriorBudgetUsd: priorTierBudgetUsd(tier, period),
+		}
+
+		suppressed := false
+		if prevB, hadPrev := prevByKey[b.Key]; hadPrev && prevAnchorMs > 0 {
+			prevAnchorPct, prevAnchorFrac := remoteBucketAnchor(prevB)
+			prevProjFrac := bucketFraction(prevB)
+			effAnchorAt := prevAnchorMs
+			if strat.CrossResetVirtualAnchor && prevB.ResetAt > 0 && nowMs >= prevB.ResetAt && prevAnchorMs < prevB.ResetAt {
+				effAnchorAt = prevB.ResetAt
+			}
+			dCost, _, dReqs, dUnp := p.measurePoolWindow(mine, pool, effAnchorAt, nowMs, rates, pricingMode)
+			kind, corrPct, blockMem := usage.ClassifyReconcileOutcome(prevAnchorFrac, prevProjFrac, nextFrac, prevB.ResetAt, b.ResetAt, dReqs)
+			p.setReconcile(acc.ID+"::"+b.Key, usage.LiveReconcileRecord{
+				AtMs: nowMs, CorrectionDeltaPct: corrPct, Kind: kind,
+			})
+			suppressed = strat.RemoteGapAntiPollution && blockMem
+			budUsd, budSrc := in.PriorBudgetUsd, "prior"
+			if prevB.Live != nil && prevB.Live.BudgetUsd > 0 {
+				budUsd = prevB.Live.BudgetUsd
+				budSrc = prevB.Live.BudgetSource
+			}
+			p.liveLog.LogReconcile(strat.LocalCalcDebugLog, PlatformID, acc.ID, key, tier, b.Key, pricingMode, strat.BudgetSourceMode,
+				prevAnchorPct, prevAnchorFrac, prevAnchorMs, b.ResetAt, nowMs, prevProjFrac, nextFrac, nextPct,
+				dCost, dReqs, dUnp, budUsd, budSrc, kind, corrPct, suppressed)
+		}
+
+		p.calibrator.ObserveAndEstimateWithOpts(in, obsCost, obsTok, obsReqs, unp, nowMs, suppressed)
+	}
+}
+
+func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, nowMs int64) (json.RawMessage, bool) {
+	q := decodeQuota(acc)
+	if q == nil || len(q.Buckets) == 0 || q.IsForbidden || p.scanner == nil {
+		return nil, false
+	}
+	if nowMs <= 0 {
+		nowMs = time.Now().UnixMilli()
+	}
+	anchorAt := q.UpdatedAt
+	if anchorAt <= 0 {
+		anchorAt = acc.LastRefreshedAt
+	}
+	if anchorAt <= 0 {
+		return nil, false
+	}
+
+	strat, pricingMode := p.globalStrategyAndPricing(ctx)
+	res, _ := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{PricingMode: pricingMode})
+	key := p.UsageAccountKey(acc)
+	rates := p.PricingRates()
+
+	var mine []spi.UsageEvent
+	for _, ev := range res.Events {
+		if strings.EqualFold(ev.AccountEmail, key) {
+			mine = append(mine, ev)
+		}
+	}
+
+	tier := spi.NonEmptyOr(q.SubscriptionTier, "FREE")
+	changed := false
+	for i := range q.Buckets {
+		b := &q.Buckets[i]
+		pool := bucketPoolKey(b.Group, b.Key)
+		if pool == "" {
+			continue
+		}
+		period := normalizeBucketPeriod(*b)
+		winMs := int64(agFiveHoursMs)
+		if period == "weekly" {
+			winMs = agSevenDaysMs
+		}
+		rPct, rFrac := remoteBucketAnchor(*b)
+		if b.RemotePercentage == nil {
+			pctCopy, fracCopy := rPct, rFrac
+			b.RemotePercentage = &pctCopy
+			b.RemoteFraction = &fracCopy
+		}
+
+		cycStart := nowMs - winMs
+		if b.ResetAt > nowMs {
+			cycStart = b.ResetAt - winMs
+		}
+		cycCost, cycTok, cycReqs, cycUnp := p.measurePoolWindow(mine, pool, cycStart, nowMs, rates, pricingMode)
+		in := usage.QuotaBucketInput{
+			HistoryID: key + "::" + b.Key, BucketKey: b.Key, PoolKey: pool, Period: period, Label: b.Label,
+			RemainingFraction: rFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs, PriorBudgetUsd: priorTierBudgetUsd(tier, period),
+		}
+		budUsd, budSrc, budConf := p.calibrator.ResolveBudgetForMode(in, cycCost, cycTok, cycReqs, cycUnp, nowMs, strat.BudgetSourceMode)
+
+		effAnchorAt := anchorAt
+		if strat.CrossResetVirtualAnchor && b.ResetAt > 0 && nowMs >= b.ResetAt && anchorAt < b.ResetAt {
+			effAnchorAt = b.ResetAt
+		}
+		dCost, _, dReqs, dUnp := p.measurePoolWindow(mine, pool, effAnchorAt, nowMs, rates, pricingMode)
+		lastRec := p.lastReconcile(acc.ID + "::" + b.Key)
+
+		projPct, projFrac, meta := usage.ProjectWindowQuota(
+			rFrac, rPct, anchorAt, b.ResetAt, nowMs,
+			dCost, dReqs, dUnp, budUsd, budSrc, budConf, lastRec,
+			strat.FloorClampPct, strat.CrossResetVirtualAnchor,
+		)
+
+		prevLive := b.Live
+		meaningful := prevLive == nil && (meta.Projected || meta.AnchorFromReset)
+		if prevLive != nil {
+			meaningful = b.Percentage != projPct ||
+				prevLive.Projected != meta.Projected ||
+				prevLive.AnchorFromReset != meta.AnchorFromReset ||
+				prevLive.FloorClamped != meta.FloorClamped ||
+				prevLive.DeltaRequests != meta.DeltaRequests ||
+				math.Abs(prevLive.DeltaCostUsd-meta.DeltaCostUsd) >= 0.05 ||
+				prevLive.BudgetSource != meta.BudgetSource ||
+				math.Abs(prevLive.BudgetUsd-meta.BudgetUsd) >= 0.5
+		}
+		if !meaningful {
+			continue
+		}
+
+		b.Percentage = projPct
+		fCopy := projFrac
+		b.RemainingFraction = &fCopy
+		b.Exhausted = rPct <= 0 && !meta.AnchorFromReset
+		metaCopy := meta
+		b.Live = &metaCopy
+		changed = true
+
+		p.liveLog.LogProjection(strat.LocalCalcDebugLog, PlatformID, acc.ID, key, tier, b.Key, pricingMode, strat.BudgetSourceMode,
+			anchorAt, b.ResetAt, nowMs, cycCost, cycReqs, cycTok, projPct, projFrac, strat.FloorClampPct, meta)
+	}
+	if !changed {
+		return nil, false
+	}
+	return hostenv.MustMarshalJSON(q), true
+}
+
+func (p *Plugin) ClearLiveQuota(_ context.Context, acc spi.StoredAccount) (json.RawMessage, bool) {
+	q := decodeQuota(acc)
+	if q == nil || len(q.Buckets) == 0 {
+		return nil, false
+	}
+	changed := false
+	for i := range q.Buckets {
+		b := &q.Buckets[i]
+		if b.Live == nil && b.RemotePercentage == nil {
+			continue
+		}
+		rPct, rFrac := remoteBucketAnchor(*b)
+		b.Percentage = rPct
+		fCopy := rFrac
+		b.RemainingFraction = &fCopy
+		b.Exhausted = rPct <= 0
+		b.Live = nil
+		b.RemotePercentage = nil
+		b.RemoteFraction = nil
+		changed = true
+	}
+	if !changed {
+		return nil, false
+	}
+	return hostenv.MustMarshalJSON(q), true
+}
+
+func (p *Plugin) FindResetDueWindow(_ context.Context, acc spi.StoredAccount, nowMs int64, graceMs int64) (string, int64, bool) {
+	q := decodeQuota(acc)
+	if q == nil || q.IsForbidden || len(q.Buckets) == 0 {
+		return "", 0, false
+	}
+	for _, b := range q.Buckets {
+		rPct, _ := remoteBucketAnchor(b)
+		if rPct < 100 && b.ResetAt > 0 && nowMs >= b.ResetAt+graceMs {
+			return b.Key, b.ResetAt, true
+		}
+	}
+	return "", 0, false
+}
+
+func (p *Plugin) NeedsLowQuotaPreGuardVerify(ctx context.Context, acc spi.StoredAccount, _ int64) (string, bool) {
+	cfg := p.loadSettings(ctx).AutoSwitch
+	if !cfg.AutoSwitchEnabled && !cfg.AlertEnabled {
+		return "", false
+	}
+	q := decodeQuota(acc)
+	if q == nil || q.IsForbidden {
+		return "", false
+	}
+	for _, b := range q.Buckets {
+		if b.Live == nil || !b.Live.Projected {
+			continue
+		}
+		rPct, _ := remoteBucketAnchor(b)
+		gl := strings.ToLower(b.Group + " " + b.Key)
+		if strings.Contains(gl, "claude") && cfg.ClaudeThreshold > 0 && rPct >= cfg.ClaudeThreshold && b.Percentage < cfg.ClaudeThreshold {
+			return fmt.Sprintf("Claude 桶估算余量 %d%% 低于守护阈值 %d%%，触发远端核验", b.Percentage, cfg.ClaudeThreshold), true
+		}
+		if (strings.Contains(gl, "gemini") || strings.Contains(gl, "carbon")) && cfg.GeminiThreshold > 0 && rPct >= cfg.GeminiThreshold && b.Percentage < cfg.GeminiThreshold {
+			return fmt.Sprintf("Gemini 桶估算余量 %d%% 低于守护阈值 %d%%，触发远端核验", b.Percentage, cfg.GeminiThreshold), true
+		}
+	}
+	return "", false
+}
+
+func (p *Plugin) EvaluateSmartRefresh(ctx context.Context, acc spi.StoredAccount, nowMs int64) (bool, string) {
+	cfg := p.loadSettings(ctx).SmartRefresh
+	if !cfg.Enabled || p.scanner == nil {
+		return false, ""
+	}
+	q := decodeQuota(acc)
+	if q == nil || len(q.Buckets) == 0 {
+		return false, ""
+	}
+	p.scanner.smartMu.Lock()
+	defer p.scanner.smartMu.Unlock()
+	cutoff := nowMs - 3600*1000
+	kept := p.scanner.smartHistory[:0]
+	for _, ts := range p.scanner.smartHistory {
+		if ts > cutoff {
+			kept = append(kept, ts)
+		}
+	}
+	p.scanner.smartHistory = kept
+	base5h, baseWeekly := TierSmartRefreshThresholds(cfg, q.SubscriptionTier)
+	cooldownSec := max(MinSmartRefreshCooldownSec, cfg.MinCooldownSeconds)
+	st := &p.scanner.smartStatus
+	st.Enabled, st.Profile, st.ActiveAccountID, st.ActiveEmail, st.Tier = true, cfg.Profile, acc.ID, acc.Identity, q.SubscriptionTier
+	st.Threshold5hPct, st.ThresholdWeeklyPct = base5h, baseWeekly
+	st.HourlyRefreshesUsed, st.HourlyRefreshesMax, st.LastCheckAtMs = len(kept), cfg.MaxHourlyRefreshes, nowMs
+	if st.DriftMultiplier <= 0 {
+		st.DriftMultiplier = 1.0
+	}
+
+	for _, b := range q.Buckets {
+		if b.Live == nil {
+			continue
+		}
+		if normalizeBucketPeriod(b) == "5h" {
+			st.Budget5hUsd = b.Live.BudgetUsd
+			if b.Live.EstimatedDropPct > st.EstDrop5hPct {
+				st.EstDrop5hPct = b.Live.EstimatedDropPct
+				st.DeltaCostUsd = b.Live.DeltaCostUsd
+				st.DeltaRequests = b.Live.DeltaRequests
+				st.ActivePool = bucketPoolKey(b.Group, b.Key)
+			}
+		} else {
+			st.BudgetWeeklyUsd = b.Live.BudgetUsd
+			if b.Live.EstimatedDropPct > st.EstDropWeeklyPct {
+				st.EstDropWeeklyPct = b.Live.EstimatedDropPct
+			}
+		}
+	}
+
+	if len(kept) >= cfg.MaxHourlyRefreshes {
+		st.LastSkipReason = "hourly_cap"
+		return false, ""
+	}
+	if st.LastTriggeredAtMs > 0 && nowMs-st.LastTriggeredAtMs < int64(cooldownSec)*1000 {
+		st.CooldownRemainingS = int((int64(cooldownSec)*1000 - (nowMs - st.LastTriggeredAtMs)) / 1000)
+		st.LastSkipReason = "cooldown"
+		return false, ""
+	}
+	st.CooldownRemainingS = 0
+	for _, b := range q.Buckets {
+		if b.Live == nil || !b.Live.Projected {
+			continue
+		}
+		th5h, thW := base5h, baseWeekly
+		if cfg.LowQuotaAccelerate && bucketFraction(b) <= 0.20 {
+			th5h = math.Max(2.0, th5h*0.5)
+			thW = math.Max(1.0, thW*0.5)
+		}
+		period := normalizeBucketPeriod(b)
+		if period == "5h" && b.Live.EstimatedDropPct >= th5h {
+			st.Threshold5hPct, st.EstDrop5hPct, st.LastTriggeredAtMs, st.LastTriggerReason, st.LastSkipReason = th5h, b.Live.EstimatedDropPct, nowMs, "5h_drop_threshold", ""
+			p.scanner.smartHistory = append(p.scanner.smartHistory, nowMs)
+			return true, "5h_drop_threshold"
+		}
+		if period == "weekly" && b.Live.EstimatedDropPct >= thW {
+			st.ThresholdWeeklyPct, st.EstDropWeeklyPct, st.LastTriggeredAtMs, st.LastTriggerReason, st.LastSkipReason = thW, b.Live.EstimatedDropPct, nowMs, "weekly_drop_threshold", ""
+			p.scanner.smartHistory = append(p.scanner.smartHistory, nowMs)
+			return true, "weekly_drop_threshold"
+		}
+	}
+	return false, ""
+}

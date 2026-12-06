@@ -35,17 +35,29 @@ type Plugin struct {
 
 	scanner    *rolloutScanner
 	calibrator *usage.QuotaCalibrator
+	liveLog    *usage.LiveQuotaDebugLogger
+
+	reconcileMu sync.RWMutex
+	reconciles  map[string]usage.LiveReconcileRecord
+
+	smartMu      sync.Mutex
+	smartHistory []int64
+	smartStatus  spi.SmartRefreshStatus
 }
 
 var (
-	_ spi.PlatformPlugin   = (*Plugin)(nil)
-	_ spi.OAuthCapable     = (*Plugin)(nil)
-	_ spi.InstanceCapable  = (*Plugin)(nil)
-	_ spi.UsageCapable     = (*Plugin)(nil)
-	_ spi.AutoGuardCapable = (*Plugin)(nil)
-	_ spi.TransferCapable  = (*Plugin)(nil)
-	_ spi.SettingsCapable  = (*Plugin)(nil)
-	_ spi.CustomRPCCapable = (*Plugin)(nil)
+	_ spi.PlatformPlugin         = (*Plugin)(nil)
+	_ spi.OAuthCapable           = (*Plugin)(nil)
+	_ spi.InstanceCapable        = (*Plugin)(nil)
+	_ spi.UsageCapable           = (*Plugin)(nil)
+	_ spi.LiveQuotaCapable       = (*Plugin)(nil)
+	_ spi.LiveQuotaVerifyCapable = (*Plugin)(nil)
+	_ spi.RefreshFilterCapable   = (*Plugin)(nil)
+	_ spi.UsageCycleCapable      = (*Plugin)(nil)
+	_ spi.AutoGuardCapable       = (*Plugin)(nil)
+	_ spi.TransferCapable        = (*Plugin)(nil)
+	_ spi.SettingsCapable        = (*Plugin)(nil)
+	_ spi.CustomRPCCapable       = (*Plugin)(nil)
 )
 
 func New() *Plugin {
@@ -54,17 +66,24 @@ func New() *Plugin {
 		AuthBaseURL:      "https://auth.openai.com",
 		CheckURL:         "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27",
 		SubscriptionsURL: "https://chatgpt.com/backend-api/subscriptions",
+		reconciles:       make(map[string]usage.LiveReconcileRecord),
 	}
 }
 
 func (p *Plugin) Init(svc spi.RuntimeServices) {
 	p.svc = svc
 	cacheDir := ""
-	if svc.Host != nil && svc.Host.Paths().DataDir != "" {
-		cacheDir = filepath.Join(svc.Host.Paths().DataDir, "ai_usage", PlatformID)
+	if svc.Host != nil {
+		if svc.Host.Paths().DataDir != "" {
+			cacheDir = filepath.Join(svc.Host.Paths().DataDir, "ai_usage", PlatformID)
+		}
+		p.liveLog = usage.NewLiveQuotaDebugLogger(svc.Host.Paths(), svc.Host.Logger())
 	}
 	p.scanner = newRolloutScanner(cacheDir)
 	p.calibrator = usage.NewQuotaCalibrator(cacheDir)
+	if p.reconciles == nil {
+		p.reconciles = make(map[string]usage.LiveReconcileRecord)
+	}
 }
 
 // Contract 声明 Codex 专属自治 RPC（codex.*），由 mote-cli 生成至 web/packages/feature/codex-ui/src/generated/。

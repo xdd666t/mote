@@ -24,6 +24,21 @@ export const workbuddyAIPlugin: AIPlatformClientPlugin<
   brandColorDark: "#FBBF24",
   brandSoftBg: "rgba(217, 119, 6, 0.12)",
   usageMenuLabel: "WorkBuddy 用量分析",
+  usagePriorBudgetFallback: (tier) => {
+    const up = tier.trim().toUpperCase();
+    if (up.includes("ULTRA") || up.includes("旗舰")) return 120;
+    if (up.includes("PRO") || up.includes("专业") || up.includes("ENTERPRISE") || up.includes("企业")) {
+      return 45;
+    }
+    return 15;
+  },
+  tierFilterOptions: [
+    { value: "ULTRA", label: "旗舰版 / ULTRA" },
+    { value: "PRO", label: "专业版 / PRO" },
+    { value: "ENTERPRISE", label: "企业版" },
+    { value: "TRIAL", label: "试用版" },
+    { value: "FREE", label: "免费版" },
+  ],
   supportsExpiringFilter: true,
   shortHint: "国内版",
   localImportDesc:

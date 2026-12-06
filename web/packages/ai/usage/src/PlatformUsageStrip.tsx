@@ -93,7 +93,7 @@ export const PlatformUsageStrip: React.FC<PlatformUsageStripProps> = ({
   const cleanPlatform = platform.trim().toLowerCase();
   const plugin = getAIPlatformPlugin(cleanPlatform);
   const platformLabel = plugin?.displayName ?? platform;
-  const metricMode = summary?.metricMode || "usd_budget";
+  const metricMode = summary?.metricMode || plugin?.defaultUsageMetricMode || "usd_budget";
   const periodLabel = summary?.periodLabel || plugin?.usagePeriodLabel || "周期";
   const resolvedTestId = testId || `${cleanPlatform}-usage-strip-${accountId}`;
 

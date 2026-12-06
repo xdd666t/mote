@@ -51,6 +51,8 @@ type QuotaBucket struct {
 	Label             string                   `json:"label"`
 	Percentage        int                      `json:"percentage"`
 	RemainingFraction *float64                 `json:"remainingFraction,omitempty"`
+	RemotePercentage  *int                     `json:"remotePercentage,omitempty"`
+	RemoteFraction    *float64                 `json:"remoteFraction,omitempty"`
 	ResetAt           int64                    `json:"resetAt,omitempty"`
 	ResetRaw          string                   `json:"resetRaw,omitempty"`
 	Exhausted         bool                     `json:"exhausted,omitempty"`
@@ -316,7 +318,7 @@ func effectiveBuckets(buckets []QuotaBucket, nowMs int64) (min5h int, has5h bool
 	min5h, minWk, minAll = 100, 100, -1
 	for _, b := range buckets {
 		pct := hostenv.ClampQuotaInt(b.Percentage)
-		if b.ResetAt > 0 && nowMs >= b.ResetAt {
+		if b.ResetAt > 0 && nowMs >= b.ResetAt && (b.Live == nil || !b.Live.AnchorFromReset) {
 			pct = 100
 		}
 		if minAll < 0 || pct < minAll {
@@ -472,7 +474,7 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 	reason := ""
 	for _, b := range q.Buckets {
 		pct := hostenv.ClampQuotaInt(b.Percentage)
-		if b.ResetAt > 0 && nowMs >= b.ResetAt {
+		if b.ResetAt > 0 && nowMs >= b.ResetAt && (b.Live == nil || !b.Live.AnchorFromReset) {
 			pct = 100
 		}
 		gl := strings.ToLower(b.Group + " " + b.Key)

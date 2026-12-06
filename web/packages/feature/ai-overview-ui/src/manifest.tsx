@@ -1,18 +1,14 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo } from "react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { showMoteToast } from "@mote/core-design-system";
 import { useStore } from "@mote/core-foundation";
 import type { FeatureManifest } from "@mote/core-navigation";
-import {
-  AI_OVERVIEW_ROUTE_ID,
-  type CheckinLogRecord,
-  type ClientStatus,
-} from "@mote/ai-sdk";
+import { AI_OVERVIEW_ROUTE_ID } from "@mote/ai-sdk";
 import {
   PlatformUsageWindowApp,
   type PlatformUsageWindowSettingsSlotProps,
 } from "@mote/ai-usage";
-import { AIHubSettingsDialog } from "@mote/ai-workbench";
+import { QuotaRefreshStrategyDialog } from "@mote/ai-workbench";
 import { AIOverviewIcon } from "./AIOverviewIcon";
 import { AIOverviewPage } from "./AIOverviewPage";
 import { TaskbarQuickSwitcherPopover } from "./popover/TaskbarQuickSwitcherPopover";
@@ -21,6 +17,7 @@ export { AI_OVERVIEW_ROUTE_ID };
 
 const UsageWindowSettingsBridge: React.FC<PlatformUsageWindowSettingsSlotProps> = ({
   open,
+  platform,
   settings,
   store,
   onClose,
@@ -29,17 +26,20 @@ const UsageWindowSettingsBridge: React.FC<PlatformUsageWindowSettingsSlotProps> 
   const overview = useStore(store, (s) => s.overview);
   const platforms = useStore(store, (s) => s.platforms);
 
-  const clients = useMemo<ClientStatus[]>(() => {
-    const out: ClientStatus[] = [];
-    const seen = new Set<string>();
-    for (const card of overview?.platforms ?? []) {
-      if (card.client && !seen.has(card.descriptor.id)) {
-        seen.add(card.descriptor.id);
-        out.push(card.client);
+  useEffect(() => {
+    if (!open) return;
+    const st = store.getState();
+    const targetIds = new Set<string>();
+    if (platform) targetIds.add(platform);
+    for (const desc of overview?.catalog ?? []) {
+      targetIds.add(desc.id);
+    }
+    for (const pid of targetIds) {
+      if (!st.platforms[pid]) {
+        void st.loadPlatform(pid);
       }
     }
-    return out;
-  }, [overview?.platforms]);
+  }, [open, platform, overview?.catalog, store]);
 
   const platformSettingsByPlatform = useMemo(() => {
     const out: Record<string, Record<string, unknown>> = {};
@@ -50,43 +50,33 @@ const UsageWindowSettingsBridge: React.FC<PlatformUsageWindowSettingsSlotProps> 
   }, [platforms]);
 
   return (
-    <AIHubSettingsDialog
+    <QuotaRefreshStrategyDialog
       open={open}
-      settings={settings}
+      initialPlatform={platform || undefined}
+      initialTab={platform ? "platforms" : "global"}
       catalog={overview?.catalog ?? []}
-      clients={clients}
+      settings={settings}
       platformSettingsByPlatform={platformSettingsByPlatform}
+      liveQuotaLogPath={overview?.liveQuotaLogPath}
       onClose={onClose}
       onSaveGlobal={async (next) => {
         await store.getState().updateGlobalSettings(next);
-        showMoteToast("全局设置已保存");
+        showMoteToast("刷新与本地计算策略已保存");
       }}
       onSavePlatformSettings={async (plat, next) => {
         await store.getState().updatePlatformSettings(plat, next);
       }}
-      onPickClientExe={async (label) => {
-        const res = await env.backend
-          .call("host.pickFile", { title: `选择 ${label} 可执行文件` })
-          .catch(() => null);
-        return res?.path ?? null;
+      onAfterSaveRecompute={() => {
+        void store.getState().recomputeLiveQuota();
       }}
-      onPickDirectory={async (title) => {
-        const res = await env.backend.call("host.pickDirectory", { title }).catch(() => null);
-        return res?.path ?? null;
+      onOpenPath={(path) => {
+        void env.backend.call("host.openPath", { path }).catch(() => showMoteToast("打开路径失败"));
       }}
-      onCheckinAllPlatform={async (plat) => {
-        const log = await store.getState().performCheckinAll(plat, "manual");
-        showMoteToast(
-          `签到完成：新签 ${log.successCount} · 已签 ${log.alreadyCheckedCount} · 失败 ${log.failedCount}`,
-        );
-      }}
-      onListCheckinLogs={async (plat) => {
-        const list = await env.backend.call("ai.listCheckinLogs", { platform: plat });
-        return Array.isArray(list) ? (list as unknown as CheckinLogRecord[]) : [];
-      }}
-      onClearCheckinLogs={async (plat) => {
-        const res = await env.backend.call("ai.clearCheckinLogs", { platform: plat });
-        return Boolean(res?.ok);
+      onCopyText={(text, label = "内容") => {
+        void env.backend
+          .call("host.writeClipboard", { text })
+          .then(() => showMoteToast(`已复制${label}`))
+          .catch(() => showMoteToast("复制失败"));
       }}
     />
   );

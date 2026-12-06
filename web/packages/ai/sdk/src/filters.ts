@@ -206,8 +206,11 @@ function matchesProjection(
   if (filter.tierFilters.length > 0 && !filter.tierFilters.includes(proj.tierKey)) {
     return false;
   }
-  if (filter.healthFilters.length > 0 && !filter.healthFilters.includes(proj.health)) {
-    return false;
+  if (filter.healthFilters.length > 0) {
+    const matchedHealth =
+      filter.healthFilters.includes(proj.health) ||
+      (Boolean(proj.expiringSoon) && filter.healthFilters.includes("expiring"));
+    if (!matchedHealth) return false;
   }
   if (filter.checkinFilter === "checked" && !proj.checkedInToday) {
     return false;
@@ -253,6 +256,7 @@ export function filterAccountProjections(
       const bR = b.resetAtMs && b.resetAtMs > 0 ? b.resetAtMs : Number.MAX_SAFE_INTEGER;
       return aR - bR;
     }
+    if (sortKey === "recent") return (b.lastUsedAt || 0) - (a.lastUsedAt || 0);
     if (sortKey === "alpha") return a.title.localeCompare(b.title);
     return 0;
   });
@@ -298,4 +302,80 @@ export function filterAccountEnvelopes<TPayload, TQuota>(
         return a.priority - b.priority;
     }
   });
+}
+
+export function applyConfigPresetSelection(
+  cur: AccountTabFilterState,
+  presetId: string,
+  curCurrentFirst: boolean,
+): { readonly nextFilter: AccountTabFilterState; readonly nextCurrentFirst: boolean } {
+  if (!presetId) {
+    return {
+      nextFilter: {
+        ...DefaultAccountTabFilterState,
+        query: cur.query,
+        presets: cur.presets,
+        activePresetId: "",
+      },
+      nextCurrentFirst: curCurrentFirst,
+    };
+  }
+  const preset = cur.presets.find((p) => p.id === presetId);
+  if (!preset) {
+    return { nextFilter: cur, nextCurrentFirst: curCurrentFirst };
+  }
+  return {
+    nextFilter: {
+      ...cur,
+      groupId: "",
+      groupFilters: [...preset.groupFilters],
+      tierFilters: [...preset.tierFilters],
+      healthFilters: [...preset.healthFilters],
+      tagFilters: [...preset.tagFilters],
+      partitionKey: preset.partitionKey ?? "",
+      sortBy: normalizeSortBy(preset.sortBy),
+      activePresetId: preset.id,
+    },
+    nextCurrentFirst: preset.currentFirst ?? curCurrentFirst,
+  };
+}
+
+export function buildSavedConfigPreset(
+  cur: AccountTabFilterState,
+  currentFirst: boolean,
+  name: string,
+  overwriteId?: string,
+): AccountTabFilterState {
+  const id = overwriteId || `preset_${Date.now().toString(36)}`;
+  const entry: AIConfigPreset = {
+    id,
+    name: name.trim() || "未命名方案",
+    groupFilters: [...effectiveGroupFilters(cur)],
+    tierFilters: [...cur.tierFilters],
+    healthFilters: [...cur.healthFilters],
+    tagFilters: [...cur.tagFilters],
+    partitionKey: cur.partitionKey,
+    sortBy: normalizeSortBy(cur.sortBy),
+    currentFirst,
+  };
+  const exists = cur.presets.some((p) => p.id === id);
+  const nextPresets = exists
+    ? cur.presets.map((p) => (p.id === id ? entry : p))
+    : [...cur.presets, entry];
+  return {
+    ...cur,
+    presets: nextPresets,
+    activePresetId: id,
+  };
+}
+
+export function buildDeletedConfigPreset(
+  cur: AccountTabFilterState,
+  presetId: string,
+): AccountTabFilterState {
+  return {
+    ...cur,
+    presets: cur.presets.filter((p) => p.id !== presetId),
+    activePresetId: cur.activePresetId === presetId ? "" : cur.activePresetId,
+  };
 }

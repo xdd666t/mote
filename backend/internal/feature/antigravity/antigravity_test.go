@@ -338,3 +338,84 @@ func TestClaimImportItemExtractsAndNormalizesTier(t *testing.T) {
 		t.Fatalf("expected normalized ULTRA LITE from top-level tier_id, got %s", string(cmd.Quota))
 	}
 }
+
+func TestAntigravityLiveProjectionIdempotentAndClearAndRefreshFilter(t *testing.T) {
+	p, rt, _ := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+
+	// ShouldAutoRefreshAccount 自动跳过 PendingOAuth 与 Disabled
+	if p.ShouldAutoRefreshAccount(ctx, spi.StoredAccount{ID: "p1", Payload: hostenv.MustMarshalJSON(Payload{PendingOAuth: true})}, false) {
+		t.Fatalf("expected PendingOAuth skipped from auto refresh")
+	}
+	if p.ShouldAutoRefreshAccount(ctx, spi.StoredAccount{ID: "p2", Status: "disabled"}, false) {
+		t.Fatalf("expected disabled account skipped from auto refresh")
+	}
+	if !p.ShouldAutoRefreshAccount(ctx, spi.StoredAccount{ID: "p3", Identity: "ok@gmail.com"}, false) {
+		t.Fatalf("expected normal account allowed for auto refresh")
+	}
+
+	nowMs := time.Now().UnixMilli()
+	anchorAt := nowMs - 10*60*1000
+	resetAt := nowMs + 4*3600*1000
+	rem := 0.80
+	qInit := Quota{
+		SubscriptionTier: "PRO",
+		UpdatedAt:        anchorAt,
+		Buckets: []QuotaBucket{{
+			Key: "gemini:5h", Label: "Gemini · 5h", Group: "gemini", Period: "5h",
+			Percentage: 80, RemainingFraction: &rem, ResetAt: resetAt,
+		}},
+	}
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		Platform: PlatformID, Identity: "live@gmail.com", Quota: hostenv.MustMarshalJSON(qInit), SetActive: true,
+	})
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	// 注入锚点之后的本地消费事件并重复调用 ProjectLiveQuota 两次，确认幂等且不叠加扣减
+	cost := 6.0 // PRO 5h 先验 $30 -> 约扣减 20%，80% -> ~60%
+	ev := spi.UsageEvent{
+		ID: "ev1", AccountEmail: "live@gmail.com",
+		TimestampMs: nowMs - 60_000, Model: "gemini-2.5-pro",
+		InputTokens: 10000, OutputTokens: 2000, CostUsd: &cost, Status: "success",
+	}
+	p.scanner.mu.Lock()
+	p.scanner.loaded = true
+	p.scanner.lastScanAt = nowMs
+	p.scanner.cached = []spi.UsageEvent{ev}
+	p.scanner.archive = []spi.UsageEvent{ev}
+	p.scanner.mu.Unlock()
+
+	qBytes1, changed1 := p.ProjectLiveQuota(ctx, acc, nowMs)
+	if !changed1 {
+		t.Fatalf("first ProjectLiveQuota expected changed=true")
+	}
+	var q1 Quota
+	_ = json.Unmarshal(qBytes1, &q1)
+	if len(q1.Buckets) != 1 || q1.Buckets[0].Percentage >= 80 || q1.Buckets[0].RemotePercentage == nil || *q1.Buckets[0].RemotePercentage != 80 {
+		t.Fatalf("expected projected pct < 80 with preserved RemotePercentage=80, got %+v", q1.Buckets)
+	}
+
+	// 第二次使用首次输出再次推算：幂等不变（changed=false 或百分比严格一致，零叠加扣减 Bug）
+	acc.Quota = qBytes1
+	qBytes2, changed2 := p.ProjectLiveQuota(ctx, acc, nowMs+1000)
+	if changed2 {
+		var q2 Quota
+		_ = json.Unmarshal(qBytes2, &q2)
+		if len(q2.Buckets) != 1 || q2.Buckets[0].Percentage != q1.Buckets[0].Percentage {
+			t.Fatalf("non-idempotent double subtraction detected: first=%d second=%+v", q1.Buckets[0].Percentage, q2.Buckets)
+		}
+	}
+
+	// ClearLiveQuota 恢复原始远端基准 80%
+	clearedBytes, cleared := p.ClearLiveQuota(ctx, acc)
+	if !cleared {
+		t.Fatalf("expected ClearLiveQuota to clear projection")
+	}
+	var qCleared Quota
+	_ = json.Unmarshal(clearedBytes, &qCleared)
+	if qCleared.Buckets[0].Percentage != 80 || qCleared.Buckets[0].Live != nil {
+		t.Fatalf("expected restored pct=80 and nil Live, got %+v", qCleared.Buckets[0])
+	}
+}

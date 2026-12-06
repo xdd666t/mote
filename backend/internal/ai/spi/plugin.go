@@ -217,3 +217,25 @@ type CustomRPCCapable interface {
 type WakeupCapable interface {
 	WakeupAccount(ctx context.Context, acc StoredAccount, modelName string) error
 }
+
+// RefreshFilterCapable 允许平台按自身规则决定某账号是否参与后台巡检或全量刷新。
+type RefreshFilterCapable interface {
+	ShouldAutoRefreshAccount(ctx context.Context, acc StoredAccount, force bool) bool
+}
+
+// UsageCycleCapable 允许平台向用量仪表盘提供活跃账号当前的真实配额重置周期。
+type UsageCycleCapable interface {
+	ResolveActiveQuotaCycle(ctx context.Context, acc StoredAccount, nowMs int64) (startMs, endMs, resetMs int64, ok bool)
+}
+
+// UsageModelGroupCapable 允许平台将模型 ID 归类为模型池分组名，供明细页按模型池筛选。
+type UsageModelGroupCapable interface {
+	ResolveEventModelGroup(model string) string
+}
+
+// LiveQuotaVerifyCapable 允许实时外推平台向协调器提供重置到期核验、低额预检与投影回退能力。
+type LiveQuotaVerifyCapable interface {
+	FindResetDueWindow(ctx context.Context, acc StoredAccount, nowMs int64, graceMs int64) (windowKey string, resetAtMs int64, due bool)
+	NeedsLowQuotaPreGuardVerify(ctx context.Context, acc StoredAccount, nowMs int64) (reason string, needed bool)
+	ClearLiveQuota(ctx context.Context, acc StoredAccount) (updatedQuota json.RawMessage, changed bool)
+}

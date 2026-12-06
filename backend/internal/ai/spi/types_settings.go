@@ -124,14 +124,15 @@ type QuotaRefreshStrategySettings struct {
 
 // GlobalAISettings 仅保留真正跨平台的通用设置（零平台私货）。
 type GlobalAISettings struct {
-	RestartOnSwitch    bool                         `json:"restartOnSwitch"`
-	PrivacyMode        bool                         `json:"privacyMode"`
-	CustomClientPaths  map[string]string            `json:"customClientPaths,omitempty"`
-	DisplayCurrency    string                       `json:"displayCurrency"`
-	PricingMode        string                       `json:"pricingMode"` // standard | promo
-	RefreshStrategy    QuotaRefreshStrategySettings `json:"refreshStrategy"`
-	AutoBackup         AutoBackupSettings           `json:"autoBackup"`
-	WakeupRiskAccepted bool                         `json:"wakeupRiskAccepted"`
+	RestartOnSwitch           bool                          `json:"restartOnSwitch"`
+	PrivacyMode               bool                          `json:"privacyMode"`
+	CustomClientPaths         map[string]string             `json:"customClientPaths,omitempty"`
+	DisplayCurrency           string                        `json:"displayCurrency"`
+	PricingMode               string                        `json:"pricingMode"` // standard | promo
+	RefreshStrategy           QuotaRefreshStrategySettings  `json:"refreshStrategy"`
+	QuotaRefreshCustomProfile *QuotaRefreshStrategySettings `json:"quotaRefreshCustomProfile,omitempty"`
+	AutoBackup                AutoBackupSettings            `json:"autoBackup"`
+	WakeupRiskAccepted        bool                          `json:"wakeupRiskAccepted"`
 }
 
 func DefaultGlobalAISettings() GlobalAISettings {
@@ -185,7 +186,29 @@ func NormalizeGlobalAISettings(s *GlobalAISettings) {
 	if s.PricingMode != "promo" {
 		s.PricingMode = "standard"
 	}
-	rs := &s.RefreshStrategy
+	normalizeRefreshStrategy(&s.RefreshStrategy)
+	if s.QuotaRefreshCustomProfile != nil {
+		normalizeRefreshStrategy(s.QuotaRefreshCustomProfile)
+		s.QuotaRefreshCustomProfile.Mode = "custom"
+	}
+	if s.AutoBackup.IntervalHours <= 0 {
+		s.AutoBackup.IntervalHours = 24
+	}
+	if s.AutoBackup.RetentionDays <= 0 {
+		s.AutoBackup.RetentionDays = 15
+	}
+	if s.AutoBackup.MaxCount <= 0 {
+		s.AutoBackup.MaxCount = 20
+	}
+	if s.AutoBackup.Format != "vault" && s.AutoBackup.Format != "encrypted" {
+		s.AutoBackup.Format = "vault"
+	}
+}
+
+func normalizeRefreshStrategy(rs *QuotaRefreshStrategySettings) {
+	if rs == nil {
+		return
+	}
 	switch strings.ToLower(strings.TrimSpace(rs.Mode)) {
 	case "hybrid", "local_first", "remote_first", "manual_only", "custom":
 		rs.Mode = strings.ToLower(strings.TrimSpace(rs.Mode))
@@ -236,18 +259,6 @@ func NormalizeGlobalAISettings(s *GlobalAISettings) {
 	if rs.PlatformLiveProjection == nil {
 		rs.PlatformLiveProjection = map[string]bool{}
 	}
-	if s.AutoBackup.IntervalHours <= 0 {
-		s.AutoBackup.IntervalHours = 24
-	}
-	if s.AutoBackup.RetentionDays <= 0 {
-		s.AutoBackup.RetentionDays = 15
-	}
-	if s.AutoBackup.MaxCount <= 0 {
-		s.AutoBackup.MaxCount = 20
-	}
-	if s.AutoBackup.Format != "vault" && s.AutoBackup.Format != "encrypted" {
-		s.AutoBackup.Format = "vault"
-	}
 }
 
 func IsPlatformAutoRefreshEnabled(cfg QuotaRefreshStrategySettings, platformID string) bool {
@@ -274,29 +285,35 @@ func IsPlatformLiveProjectionEnabled(cfg QuotaRefreshStrategySettings, platformI
 
 // ProgressTrack 与 ProgressEvent 描述长耗时批量刷新/切号/导入进度。
 type ProgressTrack struct {
-	Platform   string `json:"platform"`
-	Done       int    `json:"done"`
-	Total      int    `json:"total"`
-	Succeeded  int    `json:"succeeded"`
-	Failed     int    `json:"failed"`
-	CurrentKey string `json:"currentKey,omitempty"`
-	Label      string `json:"label,omitempty"`
-	Status     string `json:"status"`
+	Key          string `json:"key,omitempty"`
+	Platform     string `json:"platform,omitempty"`
+	Done         int    `json:"done"`
+	Completed    int    `json:"completed"`
+	Total        int    `json:"total"`
+	Succeeded    int    `json:"succeeded"`
+	Failed       int    `json:"failed"`
+	CurrentKey   string `json:"currentKey,omitempty"`
+	CurrentLabel string `json:"currentLabel,omitempty"`
+	Label        string `json:"label,omitempty"`
+	Status       string `json:"status"`
 }
 
 type ProgressEvent struct {
-	TaskID     string          `json:"taskId"`
-	Kind       string          `json:"kind"` // refresh_all | batch_refresh | switch | import | checkin
-	Platform   string          `json:"platform,omitempty"`
-	Done       int             `json:"done"`
-	Total      int             `json:"total"`
-	Succeeded  int             `json:"succeeded"`
-	Failed     int             `json:"failed"`
-	CurrentKey string          `json:"currentKey,omitempty"`
-	Label      string          `json:"label,omitempty"`
-	Message    string          `json:"message,omitempty"`
-	Status     string          `json:"status"` // running | completed | failed
-	Tracks     []ProgressTrack `json:"tracks,omitempty"`
+	TaskID       string          `json:"taskId"`
+	Kind         string          `json:"kind"` // refresh_all | batch_refresh | switch_account | import | import_refresh | batch_checkin
+	Platform     string          `json:"platform,omitempty"`
+	Done         int             `json:"done"`
+	Completed    int             `json:"completed"`
+	Total        int             `json:"total"`
+	Succeeded    int             `json:"succeeded"`
+	Failed       int             `json:"failed"`
+	CurrentKey   string          `json:"currentKey,omitempty"`
+	CurrentLabel string          `json:"currentLabel,omitempty"`
+	ActiveTrack  string          `json:"activeTrack,omitempty"`
+	Label        string          `json:"label,omitempty"`
+	Message      string          `json:"message,omitempty"`
+	Status       string          `json:"status"` // running | completed | failed
+	Tracks       []ProgressTrack `json:"tracks,omitempty"`
 }
 
 // WakeupTask 与 WakeupHistoryEntry 描述定时/重置后唤醒任务。
@@ -413,22 +430,22 @@ func NormalizeTierKey(raw string) string {
 	if strings.Contains(u, "API") {
 		return "API_KEY"
 	}
-	if strings.Contains(u, "ULTRA") && strings.Contains(u, "LITE") {
+	if (strings.Contains(u, "ULTRA") && strings.Contains(u, "LITE")) || strings.Contains(u, "5X") {
 		return "ULTRA_LITE"
 	}
-	if strings.Contains(u, "ULTRA") || strings.Contains(u, "FLAGSHIP") {
+	if strings.Contains(u, "ULTRA") || strings.Contains(u, "FLAGSHIP") || strings.Contains(u, "旗舰") {
 		return "ULTRA"
 	}
-	if strings.Contains(u, "ENTERPRISE") || strings.Contains(u, "TEAM") {
+	if strings.Contains(u, "ENTERPRISE") || strings.Contains(u, "TEAM") || strings.Contains(u, "BUSINESS") || strings.Contains(u, "POWER") || strings.Contains(u, "企业") {
 		return "ENTERPRISE"
 	}
-	if strings.Contains(u, "PRO") || strings.Contains(u, "PLUS") {
+	if strings.Contains(u, "PRO") || strings.Contains(u, "PLUS") || strings.Contains(u, "专业") {
 		return "PRO"
 	}
-	if strings.Contains(u, "TRIAL") {
+	if strings.Contains(u, "TRIAL") || strings.Contains(u, "试用") {
 		return "TRIAL"
 	}
-	if strings.Contains(u, "FREE") {
+	if strings.Contains(u, "FREE") || strings.Contains(u, "免费") {
 		return "FREE"
 	}
 	return u

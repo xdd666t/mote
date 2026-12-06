@@ -3,6 +3,7 @@
 import { registerTraceNamespace } from "@mote/core-persistence";
 
 export const AITraceDefaults = {
+  "ai.current_first": "true",
   "ai.overview_layout": "cards",
   "ai.overview_pinned_platforms": "",
   "ai.view_mode": "grid",
@@ -11,6 +12,7 @@ export const AITraceDefaults = {
 export type AITraceKey = keyof typeof AITraceDefaults;
 
 export const AITraceKeys = {
+  aiCurrentFirst: "ai.current_first",
   aiOverviewLayout: "ai.overview_layout",
   aiOverviewPinnedPlatforms: "ai.overview_pinned_platforms",
   aiViewMode: "ai.view_mode",
@@ -18,6 +20,7 @@ export const AITraceKeys = {
 
 declare module "@mote/core-persistence" {
   interface OperationTraceKeyMap {
+    "ai.current_first": string;
     "ai.overview_layout": string;
     "ai.overview_pinned_platforms": string;
     "ai.view_mode": string;

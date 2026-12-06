@@ -178,6 +178,7 @@ func (p *Plugin) UsageCapabilities() spi.UsageCapabilities {
 		HasErrorEvents:      true,
 		HasBucketPrediction: true,
 		HasPricingTable:     true,
+		HasSmartRefresh:     true,
 		CanManualSync:       true,
 		DataSourceHint:      "自动解析本机及 WSL 的 Codex rollout-*.jsonl，并按切号时间线精确归因多账号。",
 	}
@@ -249,16 +250,29 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 	sum.CacheSavingsUsd = math.Round(usage.EstimateCacheSavings(accEvents, rates, pricingMode)*10000) / 10000
 	sum.CostUsd = math.Round(sum.CostUsd*10000) / 10000
 
-	if q != nil && p.calibrator != nil {
+	if q != nil && p.calibrator != nil && pl.AuthMode != "apikey" {
+		matchAcc := func(ev spi.UsageEvent) bool { return strings.EqualFold(ev.AccountEmail, key) }
 		if q.HourlyPresent {
 			winMs := int64(5 * 3600 * 1000)
 			if q.HourlyWindowMinutes > 0 {
 				winMs = q.HourlyWindowMinutes * 60 * 1000
 			}
+			cycStart := nowMs - winMs
+			if q.HourlyResetAt > nowMs {
+				cycStart = q.HourlyResetAt - winMs
+			}
+			cCost, cTok, cReqs, cUnp := usage.SumEventsWindow(events, matchAcc, nil, cycStart, nowMs, rates, pricingMode)
+			rPct := codexRemoteAnchorPct(q.HourlyPercentage, q.HourlyRemotePercentage, q.HourlyLive)
 			b := p.calibrator.EstimateOnly(usage.QuotaBucketInput{
 				HistoryID: "codex:5h:" + key, BucketKey: "5h", PoolKey: "codex", Period: "5h", Label: "5 小时窗口",
-				RemainingFraction: float64(q.HourlyPercentage) / 100.0, ResetTimeMs: q.HourlyResetAt, WindowMs: winMs, PriorBudgetUsd: 12.0,
-			}, sum.CostUsd, sum.TotalTokens, sum.RequestCount, 0, nowMs)
+				RemainingFraction: float64(rPct) / 100.0, ResetTimeMs: q.HourlyResetAt, WindowMs: winMs,
+				PriorBudgetUsd: codexPriorBudgetUsd(pl.PlanType, "5h"),
+			}, cCost, cTok, cReqs, cUnp, nowMs)
+			b.Live = q.HourlyLive
+			if q.HourlyLive != nil && q.HourlyLive.Projected {
+				b.RemainingFraction = float64(hostenv.ClampQuotaInt(q.HourlyPercentage)) / 100.0
+				b.RemainingUsd = math.Round(b.PredictedTotalUsd*b.RemainingFraction*100) / 100
+			}
 			sum.Buckets = append(sum.Buckets, b)
 			sum.Predicted5hUsd = b.PredictedTotalUsd
 		}
@@ -267,10 +281,22 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 			if q.WeeklyWindowMinutes > 0 {
 				winMs = q.WeeklyWindowMinutes * 60 * 1000
 			}
+			cycStart := nowMs - winMs
+			if q.WeeklyResetAt > nowMs {
+				cycStart = q.WeeklyResetAt - winMs
+			}
+			cCost, cTok, cReqs, cUnp := usage.SumEventsWindow(events, matchAcc, nil, cycStart, nowMs, rates, pricingMode)
+			rPct := codexRemoteAnchorPct(q.WeeklyPercentage, q.WeeklyRemotePercentage, q.WeeklyLive)
 			b := p.calibrator.EstimateOnly(usage.QuotaBucketInput{
 				HistoryID: "codex:7d:" + key, BucketKey: "7d", PoolKey: "codex", Period: "weekly", Label: "7 天窗口",
-				RemainingFraction: float64(q.WeeklyPercentage) / 100.0, ResetTimeMs: q.WeeklyResetAt, WindowMs: winMs, PriorBudgetUsd: 60.0,
-			}, sum.CostUsd, sum.TotalTokens, sum.RequestCount, 0, nowMs)
+				RemainingFraction: float64(rPct) / 100.0, ResetTimeMs: q.WeeklyResetAt, WindowMs: winMs,
+				PriorBudgetUsd: codexPriorBudgetUsd(pl.PlanType, "weekly"),
+			}, cCost, cTok, cReqs, cUnp, nowMs)
+			b.Live = q.WeeklyLive
+			if q.WeeklyLive != nil && q.WeeklyLive.Projected {
+				b.RemainingFraction = float64(hostenv.ClampQuotaInt(q.WeeklyPercentage)) / 100.0
+				b.RemainingUsd = math.Round(b.PredictedTotalUsd*b.RemainingFraction*100) / 100
+			}
 			sum.Buckets = append(sum.Buckets, b)
 			sum.PredictedWeeklyUsd = b.PredictedTotalUsd
 			sum.RemainingWeeklyUsd = b.RemainingUsd
@@ -281,52 +307,7 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 	return sum
 }
 
-func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, _ json.RawMessage, _ int64) {
-	q := decodeQuota(acc)
-	if q == nil || p.calibrator == nil {
-		return
-	}
-	nowMs := time.Now().UnixMilli()
-	res, err := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{})
-	if err != nil {
-		return
-	}
-	key := p.UsageAccountKey(acc)
-	rates := usage.MergePricingRates(p.PricingRates(), usage.DefaultStandardLLMRates())
-	observe := func(period, label string, pct int, resetMs, winMs int64, prior float64) {
-		startMs := nowMs - winMs
-		if resetMs > 0 {
-			startMs = resetMs - winMs
-		}
-		var cost float64
-		var toks int64
-		var reqs, unpriced int
-		for _, ev := range res.Events {
-			if strings.EqualFold(ev.AccountEmail, key) && ev.TimestampMs >= startMs && ev.TimestampMs <= nowMs {
-				reqs++
-				toks += ev.InputTokens + ev.CacheReadTokens + ev.OutputTokens
-				if c, ok := usage.EstimateEventCost(ev, rates, "standard"); ok {
-					cost += c
-				} else {
-					unpriced++
-				}
-			}
-		}
-		p.calibrator.ObserveAndEstimate(usage.QuotaBucketInput{
-			HistoryID: "codex:" + period + ":" + key, BucketKey: period, PoolKey: "codex", Period: period, Label: label,
-			RemainingFraction: float64(pct) / 100.0, ResetTimeMs: resetMs, WindowMs: winMs, PriorBudgetUsd: prior,
-		}, cost, toks, reqs, unpriced, nowMs)
-	}
-	if q.HourlyPresent {
-		observe("5h", "5 小时窗口", q.HourlyPercentage, q.HourlyResetAt, 5*3600*1000, 12.0)
-	}
-	if q.WeeklyPresent {
-		observe("7d", "7 天窗口", q.WeeklyPercentage, q.WeeklyResetAt, 7*24*3600*1000, 60.0)
-	}
-}
-
 func (p *Plugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEntry { return nil }
-func (p *Plugin) SmartRefreshTelemetry() *spi.SmartRefreshStatus                  { return nil }
 
 // --- 增量 Rollout JSONL 扫描器 ---
 
