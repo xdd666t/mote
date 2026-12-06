@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -21,18 +22,20 @@ const (
 	credMaxBlobSize         = 5 * 512
 	winErrNotFound          = 1168
 	winErrNotEnoughMemory   = 8
+	cryptProtectUIForbidden = 0x01
 )
 
 var (
-	advapi32DLL          = syscall.NewLazyDLL("advapi32.dll")
-	procCredReadW        = advapi32DLL.NewProc("CredReadW")
-	procCredWriteW       = advapi32DLL.NewProc("CredWriteW")
-	procCredDeleteW      = advapi32DLL.NewProc("CredDeleteW")
-	procCredFree         = advapi32DLL.NewProc("CredFree")
-	crypt32DLL           = syscall.NewLazyDLL("crypt32.dll")
-	procCryptUnprotect   = crypt32DLL.NewProc("CryptUnprotectData")
-	kernel32CredDLL      = syscall.NewLazyDLL("kernel32.dll")
-	procLocalFree        = kernel32CredDLL.NewProc("LocalFree")
+	advapi32DLL        = syscall.NewLazyDLL("advapi32.dll")
+	procCredReadW      = advapi32DLL.NewProc("CredReadW")
+	procCredWriteW     = advapi32DLL.NewProc("CredWriteW")
+	procCredDeleteW    = advapi32DLL.NewProc("CredDeleteW")
+	procCredFree       = advapi32DLL.NewProc("CredFree")
+	crypt32DLL         = syscall.NewLazyDLL("crypt32.dll")
+	procCryptProtect   = crypt32DLL.NewProc("CryptProtectData")
+	procCryptUnprotect = crypt32DLL.NewProc("CryptUnprotectData")
+	kernel32CredDLL    = syscall.NewLazyDLL("kernel32.dll")
+	procLocalFree      = kernel32CredDLL.NewProc("LocalFree")
 )
 
 type winCredentialW struct {
@@ -142,8 +145,83 @@ func DeleteGenericCredential(target string) error {
 	return nil
 }
 
+// SupportsDPAPI 报告当前运行平台是否支持 Windows DPAPI 当前用户上下文加密。
+func SupportsDPAPI() bool {
+	return true
+}
+
+// DPAPIProtect 使用当前 Windows 登录用户上下文（CurrentUser + UIForbidden）加密敏感数据块。
+func DPAPIProtect(plain []byte) ([]byte, error) {
+	return DPAPIProtectWithEntropy(plain, nil, "")
+}
+
+// DPAPIProtectWithEntropy 使用当前 Windows 登录用户上下文及可选附加熵加密敏感数据块。
+func DPAPIProtectWithEntropy(plain, entropy []byte, description string) ([]byte, error) {
+	if len(plain) == 0 {
+		return nil, errors.New("DPAPI 明文为空")
+	}
+	in := cryptoDataBlob{
+		cbData: uint32(len(plain)),
+		pbData: &plain[0],
+	}
+	var descPtr *uint16
+	var descArg uintptr
+	if description != "" {
+		var err error
+		descPtr, err = syscall.UTF16PtrFromString(description)
+		if err != nil {
+			return nil, fmt.Errorf("编码 DPAPI 描述信息失败: %w", err)
+		}
+		descArg = uintptr(unsafe.Pointer(descPtr))
+	}
+	var entropyBlob cryptoDataBlob
+	var entropyArg uintptr
+	if len(entropy) > 0 {
+		entropyBlob = cryptoDataBlob{
+			cbData: uint32(len(entropy)),
+			pbData: &entropy[0],
+		}
+		entropyArg = uintptr(unsafe.Pointer(&entropyBlob))
+	}
+	var out cryptoDataBlob
+	r1, _, callErr := procCryptProtect.Call(
+		uintptr(unsafe.Pointer(&in)),
+		descArg,
+		entropyArg,
+		0,
+		0,
+		cryptProtectUIForbidden,
+		uintptr(unsafe.Pointer(&out)),
+	)
+	runtime.KeepAlive(plain)
+	runtime.KeepAlive(entropy)
+	runtime.KeepAlive(descPtr)
+	runtime.KeepAlive(&in)
+	runtime.KeepAlive(&entropyBlob)
+	if r1 == 0 {
+		return nil, fmt.Errorf("Windows DPAPI 加密失败: %w", callErr)
+	}
+	if out.pbData == nil || out.cbData == 0 {
+		if out.pbData != nil {
+			_, _, _ = procLocalFree.Call(uintptr(unsafe.Pointer(out.pbData)))
+		}
+		return nil, errors.New("Windows DPAPI 加密返回空密文")
+	}
+	defer procLocalFree.Call(uintptr(unsafe.Pointer(out.pbData)))
+
+	src := unsafe.Slice(out.pbData, out.cbData)
+	res := make([]byte, len(src))
+	copy(res, src)
+	return res, nil
+}
+
 // DPAPIUnprotect 使用当前 Windows 登录用户上下文解密 DPAPI 数据块。
 func DPAPIUnprotect(blob []byte) ([]byte, error) {
+	return DPAPIUnprotectWithEntropy(blob, nil)
+}
+
+// DPAPIUnprotectWithEntropy 使用当前 Windows 登录用户上下文及可选附加熵解密 DPAPI 数据块。
+func DPAPIUnprotectWithEntropy(blob, entropy []byte) ([]byte, error) {
 	if len(blob) == 0 {
 		return nil, errors.New("DPAPI 密文为空")
 	}
@@ -151,23 +229,43 @@ func DPAPIUnprotect(blob []byte) ([]byte, error) {
 		cbData: uint32(len(blob)),
 		pbData: &blob[0],
 	}
+	var entropyBlob cryptoDataBlob
+	var entropyArg uintptr
+	if len(entropy) > 0 {
+		entropyBlob = cryptoDataBlob{
+			cbData: uint32(len(entropy)),
+			pbData: &entropy[0],
+		}
+		entropyArg = uintptr(unsafe.Pointer(&entropyBlob))
+	}
 	var out cryptoDataBlob
 	r1, _, callErr := procCryptUnprotect.Call(
 		uintptr(unsafe.Pointer(&in)),
-		0, 0, 0, 0, 0,
+		0,
+		entropyArg,
+		0,
+		0,
+		cryptProtectUIForbidden,
 		uintptr(unsafe.Pointer(&out)),
 	)
+	runtime.KeepAlive(blob)
+	runtime.KeepAlive(entropy)
+	runtime.KeepAlive(&in)
+	runtime.KeepAlive(&entropyBlob)
 	if r1 == 0 {
 		return nil, fmt.Errorf("Windows DPAPI 解密失败: %w", callErr)
 	}
-	defer procLocalFree.Call(uintptr(unsafe.Pointer(out.pbData)))
-
 	if out.pbData == nil || out.cbData == 0 {
+		if out.pbData != nil {
+			_, _, _ = procLocalFree.Call(uintptr(unsafe.Pointer(out.pbData)))
+		}
 		return []byte{}, nil
 	}
 	src := unsafe.Slice(out.pbData, out.cbData)
 	res := make([]byte, len(src))
 	copy(res, src)
+	clear(src)
+	_, _, _ = procLocalFree.Call(uintptr(unsafe.Pointer(out.pbData)))
 	return res, nil
 }
 

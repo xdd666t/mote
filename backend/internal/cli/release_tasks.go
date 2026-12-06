@@ -118,6 +118,54 @@ func extractChangelogNotesForVersion(repoRoot string, version string) string {
 }
 
 func buildReleaseBody(version string, notes string, assets []ReleaseAssetMeta, forceUpdate bool) (string, error) {
+	return buildReleaseBodyWithCI(version, notes, assets, forceUpdate, currentCIProvenance())
+}
+
+type ciProvenanceInfo struct {
+	Enabled    bool
+	ServerURL  string
+	Repository string
+	CommitSHA  string
+	RunID      string
+}
+
+func currentCIProvenance() ciProvenanceInfo {
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("GITHUB_ACTIONS")), "true") {
+		return ciProvenanceInfo{}
+	}
+	server := strings.TrimRight(strings.TrimSpace(os.Getenv("GITHUB_SERVER_URL")), "/")
+	if server == "" {
+		server = "https://github.com"
+	}
+	return ciProvenanceInfo{
+		Enabled:    true,
+		ServerURL:  server,
+		Repository: strings.TrimSpace(os.Getenv("GITHUB_REPOSITORY")),
+		CommitSHA:  strings.TrimSpace(os.Getenv("GITHUB_SHA")),
+		RunID:      strings.TrimSpace(os.Getenv("GITHUB_RUN_ID")),
+	}
+}
+
+func writeSHA256SumsFile(path string, assets []ReleaseAssetMeta) error {
+	var sb strings.Builder
+	for _, a := range assets {
+		name := strings.TrimSpace(a.Name)
+		h := strings.ToLower(strings.TrimSpace(a.SHA256))
+		if name == "" || h == "" || name == "SHA256SUMS.txt" {
+			continue
+		}
+		sb.WriteString(fmt.Sprintf("%s  %s\n", h, name))
+	}
+	if sb.Len() == 0 {
+		return fmt.Errorf("SHA256SUMS 内容为空")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(sb.String()), 0o644)
+}
+
+func buildReleaseBodyWithCI(version string, notes string, assets []ReleaseAssetMeta, forceUpdate bool, ci ciProvenanceInfo) (string, error) {
 	if len(assets) == 0 {
 		return "", fmt.Errorf("release assets 不能为空")
 	}
@@ -158,6 +206,21 @@ func buildReleaseBody(version string, notes string, assets []ReleaseAssetMeta, f
 	for _, a := range assets {
 		sb.WriteString(fmt.Sprintf("| `%s` | `%s` |\n", a.Name, strings.ToLower(a.SHA256)))
 	}
+	if ci.Enabled && ci.Repository != "" {
+		sb.WriteString("\n### 公开构建与溯源验证\n")
+		sb.WriteString("- 构建环境：GitHub Actions 托管 `windows-latest` 公开流水线（非本地私有编译）\n")
+		if ci.CommitSHA != "" {
+			shortSHA := ci.CommitSHA
+			if len(shortSHA) > 12 {
+				shortSHA = shortSHA[:12]
+			}
+			sb.WriteString(fmt.Sprintf("- 源码提交：[`%s`](%s/%s/commit/%s)\n", shortSHA, ci.ServerURL, ci.Repository, ci.CommitSHA))
+		}
+		if ci.RunID != "" {
+			sb.WriteString(fmt.Sprintf("- 构建日志：[%s/actions/runs/%s](%s/%s/actions/runs/%s)\n", ci.Repository, ci.RunID, ci.ServerURL, ci.Repository, ci.RunID))
+		}
+		sb.WriteString(fmt.Sprintf("- SLSA 构建来源验签：\n```powershell\ngh attestation verify %s --repo %s\n```\n", installerAsset, ci.Repository))
+	}
 	sb.WriteString("\n")
 	sb.WriteString(fmt.Sprintf("<!-- mote_release: %s -->\n", string(metaJSON)))
 	return sb.String(), nil
@@ -187,10 +250,23 @@ func BuildAndPackageRelease(repoRoot string, opts WindowsBuildOptions) int {
 		fmt.Fprintf(os.Stderr, "[release] 生成 MyGo 热更新归档失败: %v\n", bundleErr)
 		return 1
 	}
-	fmt.Printf("[release] 发布产物就绪:\n  - Windows 安装包: %s\n  - SHA-256: %s\n", installerPath, hash)
+	sumsMeta := []ReleaseAssetMeta{{Name: filepath.Base(installerPath), SHA256: hash}}
 	for _, uf := range updateFiles {
-		uh, _ := Sha256File(uf)
-		fmt.Printf("  - MyGo 更新资产: %s (SHA-256=%s)\n", uf, uh)
+		uh, uhErr := Sha256File(uf)
+		if uhErr != nil {
+			fmt.Fprintf(os.Stderr, "[release] 计算更新资产 %s SHA-256 失败: %v\n", filepath.Base(uf), uhErr)
+			return 1
+		}
+		sumsMeta = append(sumsMeta, ReleaseAssetMeta{Name: filepath.Base(uf), SHA256: uh})
+	}
+	sumsPath := filepath.Join(repoRoot, "dist", "installer", "SHA256SUMS.txt")
+	if err := writeSHA256SumsFile(sumsPath, sumsMeta); err != nil {
+		fmt.Fprintf(os.Stderr, "[release] 写入 SHA256SUMS.txt 失败: %v\n", err)
+		return 1
+	}
+	fmt.Printf("[release] 发布产物就绪:\n  - Windows 安装包: %s\n  - SHA-256: %s\n  - 校验清单: %s\n", installerPath, hash, sumsPath)
+	for _, m := range sumsMeta[1:] {
+		fmt.Printf("  - MyGo 更新资产: %s (SHA-256=%s)\n", m.Name, m.SHA256)
 	}
 	return 0
 }
@@ -281,9 +357,9 @@ func PublishGitHubRelease(repoRoot string, opts PublishReleaseOptions) int {
 		return 1
 	}
 
-	assetsToUpload := append([]string{installerPath}, updateFiles...)
-	assetsMeta := make([]ReleaseAssetMeta, 0, len(assetsToUpload))
-	for _, p := range assetsToUpload {
+	baseAssets := append([]string{installerPath}, updateFiles...)
+	assetsMeta := make([]ReleaseAssetMeta, 0, len(baseAssets))
+	for _, p := range baseAssets {
 		h, hErr := Sha256File(p)
 		if hErr != nil {
 			fmt.Fprintf(os.Stderr, "[publish-release] 计算资产 %s SHA-256 失败: %v\n", filepath.Base(p), hErr)
@@ -293,6 +369,22 @@ func PublishGitHubRelease(repoRoot string, opts PublishReleaseOptions) int {
 			Name:   filepath.Base(p),
 			SHA256: h,
 		})
+	}
+
+	sumsPath := filepath.Join(repoRoot, "dist", "installer", "SHA256SUMS.txt")
+	if err := writeSHA256SumsFile(sumsPath, assetsMeta); err != nil {
+		fmt.Fprintf(os.Stderr, "[publish-release] 写入 SHA256SUMS.txt 失败: %v\n", err)
+		return 1
+	}
+	// 严格保持 update-*.json 排在最后上传：Setup.exe -> .tar.gz -> SHA256SUMS.txt -> update-windows-amd64.json
+	assetsToUpload := make([]string, 0, len(baseAssets)+1)
+	if len(baseAssets) >= 2 {
+		assetsToUpload = append(assetsToUpload, baseAssets[:len(baseAssets)-1]...)
+		assetsToUpload = append(assetsToUpload, sumsPath)
+		assetsToUpload = append(assetsToUpload, baseAssets[len(baseAssets)-1])
+	} else {
+		assetsToUpload = append(assetsToUpload, baseAssets...)
+		assetsToUpload = append(assetsToUpload, sumsPath)
 	}
 
 	body, err := buildReleaseBody(version, notes, assetsMeta, effectiveForceUpdate)
@@ -324,10 +416,10 @@ func PublishGitHubRelease(repoRoot string, opts PublishReleaseOptions) int {
 		return 1
 	}
 
-	// 按安全顺序上传：先传 Setup.exe 与 .tar.gz，最后传 update-windows-amd64.json，确保客户端永远不会读到缺少归档的清单。
+	// 按安全顺序上传：先传 Setup.exe、.tar.gz 与 SHA256SUMS.txt，最后传 update-windows-amd64.json，确保客户端永远不会读到缺少归档的清单。
 	for _, assetPath := range assetsToUpload {
 		assetName := filepath.Base(assetPath)
-		overwrite := opts.OverwriteExisting || strings.HasPrefix(assetName, "update-") && strings.HasSuffix(assetName, ".json")
+		overwrite := opts.OverwriteExisting || assetName == "SHA256SUMS.txt" || (strings.HasPrefix(assetName, "update-") && strings.HasSuffix(assetName, ".json"))
 		fmt.Printf("[publish-release] 正在上传资产: %s ...\n", assetName)
 		if err := uploadGitHubReleaseAssetWithRetry(apiClient, uploadClient, owner, repo, relResp.ID, relResp.UploadURL, token, assetPath, overwrite); err != nil {
 			fmt.Fprintf(os.Stderr, "[publish-release] 上传资产 %s 失败: %v\n", assetName, err)

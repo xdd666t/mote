@@ -76,7 +76,7 @@ export const QoderPage: React.FC = () => (
     toTableRow={toQoderTableRow}
     hasExtraActiveFilter={(wb) => wb.regionFilters.qoder !== "all"}
     onResetExtraFilters={(wb) => wb.store.getState().setRegionFilter("qoder", "all")}
-    renderToolbarLeftExtra={(wb) => {
+    renderToolbarAfterFilterExtra={(wb) => {
       if (!wb.snap || wb.platformSubTab !== "accounts") return null;
       const counts = countPlatformRegions(wb.snap, "qoder");
       return (

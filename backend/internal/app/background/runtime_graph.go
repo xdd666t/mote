@@ -152,6 +152,12 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	g.SysToolsRuntime = systools.NewRuntime(paths, store, logger, broadcast)
 	g.trayContributors = []contract.TrayContributor{g.AIHubRuntime, g.SysToolsRuntime}
 	g.BoundlessRuntime = boundless.NewRuntime(paths, store, httpClient, logger, broadcast)
+	g.BoundlessRuntime.SetMirrorPrefixProvider(func() string {
+		if g.SettingsRuntime == nil {
+			return ""
+		}
+		return g.SettingsRuntime.Snapshot().Settings.Behavior.DownloadMirrorPrefix
+	})
 	g.WebdavRuntime = webdav.NewRuntime(paths, store, vault, logger, g.newWebdavDataPort(), broadcast)
 
 	// 1. 平台核心与同步更新 RPC
@@ -418,6 +424,7 @@ func (g *RuntimeGraph) BuildSmokeSnapshot() map[string]any {
 	return map[string]any{
 		"version":            foundation.AppVersion(),
 		"platformKey":        platform.PlatformKey(),
+		"vaultProtection":    g.Vault.ProtectionMode(),
 		"windowAttached":     g.WindowHost != nil && g.WindowHost.IsWindowAttached(),
 		"registeredRPCs":     len(g.RPCServer.RegisteredMethods()),
 		"boundlessInstalled": bSnap.Installed,
