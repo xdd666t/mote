@@ -1,25 +1,102 @@
 import type { AIPlatformClientPlugin } from "@mote/ai-sdk";
-import {
-  WorkBuddyAccountCard,
-  WorkBuddyAutoGuardSection,
-  WorkBuddyDetailSections,
-  WorkBuddySettingsSection,
-} from "./WorkBuddyAccountCard";
+import { formatCredits, maskIdentity } from "@mote/ai-sdk";
+import { WorkBuddyAccountCard } from "./WorkBuddyAccountCard";
+import { WorkBuddyDetailBody } from "./WorkBuddyDetailBody";
 import { WorkBuddyIcon } from "./WorkBuddyIcon";
+import {
+  ActiveWorkBuddySummary,
+  FloatingWorkBuddyBody,
+  WorkBuddyAutoGuardSection,
+  WorkBuddyToolbarExtra,
+} from "./WorkBuddyOverviewAndFloating";
 import type { WorkBuddyPayload, WorkBuddyQuota, WorkBuddySettings } from "./types";
 
-export const workbuddyAIPlugin: AIPlatformClientPlugin<WorkBuddyPayload, WorkBuddyQuota, WorkBuddySettings> = {
+export const workbuddyAIPlugin: AIPlatformClientPlugin<
+  WorkBuddyPayload,
+  WorkBuddyQuota,
+  WorkBuddySettings
+> = {
   id: "workbuddy",
   displayName: "WorkBuddy",
-  shortName: "WorkBuddy",
+  shortName: "WB",
   route: "workbuddy",
   brandColorLight: "#D97706",
   brandColorDark: "#FBBF24",
+  brandSoftBg: "rgba(217, 119, 6, 0.12)",
+  usageMenuLabel: "WorkBuddy 用量分析",
+  supportsExpiringFilter: true,
+  shortHint: "国内版",
+  localImportDesc:
+    "自动解密读取 workbuddy-desktop.info（支持 5.6+ 字段加密与旧版 state.vscdb 回退），导入后自动同步国内版积分与签到状态。",
+  tokenImportPlaceholder: "粘贴 WorkBuddy Access Token 或 workbuddy-desktop.info JSON 内容",
+  oauthButtonLabel: "WorkBuddy 扫码 / 网页登录",
+  isolationHint:
+    "支持独立用户目录多开隔离 + 代理绑定 + 粘性设备指纹；停机自动回采最新 Token。",
+  refreshProfileTags: ["国内版积分包", "24h 临期预警", "每日错峰签到"],
+  refreshTransportDesc:
+    "经加密 Token 拉取国内版总积分、四类积分包明细与每日签到状态，支持 24h 临期自动预警。",
+  refreshSkipRuleDesc: "自动跳过需重新登录的失效账号。",
+  checkinTabLabel: "WorkBuddy",
+  clientPathEntries: [{ key: "workbuddy", label: "WorkBuddy" }],
+  getDetailTitle: () => "WorkBuddy 积分包与签到详情",
   order: 30,
   defaultPinned: true,
   renderIcon: (props) => <WorkBuddyIcon {...props} />,
   renderAccountCard: (ctx) => <WorkBuddyAccountCard ctx={ctx} />,
-  renderDetailSections: (acc) => <WorkBuddyDetailSections account={acc} />,
+  toCompactItem: (acc, ctx) => {
+    const p = acc.payload ?? {};
+    const q = acc.quota;
+    const creditsText = q?.unlimited
+      ? "无限制"
+      : q?.hasTotalLeft
+        ? `${formatCredits(q.totalLeft)} 积分${(q.expiring24h ?? 0) > 0 ? ` · 临期 ${formatCredits(q.expiring24h)}` : ""}`
+        : "待刷新";
+    const rawIdentity = acc.identity || p.uid || p.nickname || acc.id;
+    return {
+      platform: "workbuddy",
+      id: acc.id,
+      title: maskIdentity(p.nickname || acc.identity || p.uid, ctx.privacyMode),
+      rawIdentity,
+      planLabel: q?.planLabel || "待刷新",
+      isActive: ctx.isActive,
+      chips: [],
+      creditsText,
+      warning: acc.requiresReauth ? acc.reauthReason || "需重登" : acc.quotaError,
+      canRefresh: true,
+      canCheckin: true,
+      checkedInToday: p.checkin?.checkedInToday,
+    };
+  },
+  toTableRow: (acc, ctx) => {
+    const p = acc.payload ?? {};
+    const q = acc.quota;
+    const baseText = q?.unlimited
+      ? "无限制"
+      : q?.hasTotalLeft
+        ? `剩余 ${formatCredits(q.totalLeft)} 积分`
+        : "待刷新";
+    const expText =
+      q && (q.expiring24h ?? 0) > 0 ? ` · 24h到期 ${formatCredits(q.expiring24h)}` : "";
+    const rawIdentity = acc.identity || p.uid || p.nickname || acc.id;
+    return {
+      platform: "workbuddy",
+      id: acc.id,
+      title: maskIdentity(p.nickname || acc.identity || p.uid, ctx.privacyMode),
+      rawIdentity,
+      groupName: ctx.groupName,
+      tags: acc.tags,
+      planLabel: q?.planLabel || "待刷新",
+      quotaSummary: baseText + expText,
+      statusWarn: acc.requiresReauth ? acc.reauthReason || "需重登" : acc.quotaError,
+      isActive: ctx.isActive,
+      canRefresh: true,
+      canCheckin: true,
+      checkedInToday: p.checkin?.checkedInToday,
+    };
+  },
+  renderDetailBody: (ctx) => <WorkBuddyDetailBody ctx={ctx} />,
+  renderOverviewActiveBody: (ctx) => <ActiveWorkBuddySummary ctx={ctx} />,
+  renderTaskbarFloatingBody: (ctx) => <FloatingWorkBuddyBody ctx={ctx} />,
+  renderPlatformToolbarExtra: (ctx) => <WorkBuddyToolbarExtra ctx={ctx} />,
   renderAutoGuardSection: (ctx) => <WorkBuddyAutoGuardSection ctx={ctx} />,
-  renderSettingsSection: (ctx) => <WorkBuddySettingsSection ctx={ctx} />,
 };

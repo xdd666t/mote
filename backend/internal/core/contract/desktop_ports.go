@@ -12,13 +12,13 @@ type TrayMenuItemSpec struct {
 	Submenu   []TrayMenuItemSpec
 }
 
-// TrayContribution 描述业务工坊向桌面系统托盘贡献的悬停摘要片段与菜单项。
+// TrayContribution 描述业务模块向桌面系统托盘贡献的悬停摘要片段与菜单项。
 type TrayContribution struct {
 	TooltipFragments []string
 	Items            []TrayMenuItemSpec
 }
 
-// TrayContributor 由需要扩展系统托盘的业务工坊实现（如 aihub），
+// TrayContributor 由需要扩展系统托盘的业务模块实现（如 ai），
 // 使 desktophost 仅按纯数据契约渲染托盘，彻底消除对 feature/* 的依赖。
 type TrayContributor interface {
 	TrayContribution() TrayContribution
@@ -26,12 +26,12 @@ type TrayContributor interface {
 }
 
 // TraceAwareTrayContributor 供托盘贡献者声明会触发托盘与任务栏同步刷新的 OperationTrace 键前缀，
-// 使 app/background 无需硬编码具体工坊的 trace 键名。
+// 使 app/background 无需硬编码具体模块的 trace 键名。
 type TraceAwareTrayContributor interface {
 	TrayRefreshTracePrefixes() []string
 }
 
-// SyncModuleDiffEntry 描述单一可同步子模块恢复前的差异预测统计（供 WebDAV 与各工坊解耦）。
+// SyncModuleDiffEntry 描述单一可同步子模块恢复前的差异预测统计（供 WebDAV 与各模块解耦）。
 type SyncModuleDiffEntry struct {
 	Label     string `json:"label"`
 	Added     int    `json:"added"`

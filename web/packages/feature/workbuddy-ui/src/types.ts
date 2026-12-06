@@ -17,6 +17,19 @@ export interface WorkBuddyPayload {
   readonly checkin?: WorkBuddyCheckinInfo;
 }
 
+export interface WorkBuddyCreditPackage {
+  readonly id: string;
+  readonly packageCode: string;
+  readonly groupKind: string;
+  readonly name: string;
+  readonly total: number;
+  readonly used: number;
+  readonly left: number;
+  readonly expireAt?: number;
+  readonly refreshAt?: number;
+  readonly unlimited?: boolean;
+}
+
 export interface WorkBuddyCreditGroup {
   readonly kind: string;
   readonly label: string;
@@ -24,6 +37,9 @@ export interface WorkBuddyCreditGroup {
   readonly used: number;
   readonly left: number;
   readonly remainPct: number;
+  readonly usedPct?: number;
+  readonly timeMs?: number;
+  readonly usesExpiry?: boolean;
   readonly expiring?: boolean;
   readonly unlimited?: boolean;
 }
@@ -39,6 +55,7 @@ export interface WorkBuddyQuota {
   readonly dosageNormal: boolean;
   readonly dosageMessage?: string;
   readonly groups?: readonly WorkBuddyCreditGroup[];
+  readonly packages?: readonly WorkBuddyCreditPackage[];
   readonly updatedAt: number;
 }
 

@@ -256,70 +256,165 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	return st, matchedID
 }
 
-// ClaimImportItem 认领外部导出（cockpit-tools / OpenAI auth.json / 裸 sk- API Key）。
+func (p *Plugin) ImportAliases() []string {
+	return []string{PlatformID, "openai"}
+}
+
+func (p *Plugin) CockpitGroupConfigKeys() []string {
+	return []string{"codex_account_groups"}
+}
+
+func (p *Plugin) DedupeImportKey(cmd spi.UpsertAccountCmd) string {
+	return strings.ToLower(cmd.ID)
+}
+
+// ClaimImportItem 认领外部导出（cockpit-tools ZIP/JSON / OpenAI auth.json / 裸 sk- API Key）。
 func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAccountCmd, bool, error) {
 	hintLow := strings.ToLower(strings.TrimSpace(hint))
-	if hintLow != "" && hintLow != PlatformID && !strings.Contains(hintLow, "codex") && !strings.Contains(hintLow, "openai") {
+	isCodexHint := hintLow == PlatformID || strings.Contains(hintLow, "codex") || strings.Contains(hintLow, "openai")
+	if rawTok := hostenv.FirstString(raw, "raw_token"); rawTok != "" {
+		if strings.HasPrefix(rawTok, "sk-") {
+			raw = map[string]any{"auth_mode": "apikey", "OPENAI_API_KEY": rawTok}
+		} else if hostenv.DecodeJWTPayload(rawTok) != nil {
+			raw = map[string]any{"access_token": rawTok}
+		} else if isCodexHint {
+			raw = map[string]any{"refresh_token": rawTok}
+		}
+	}
+	if hintLow != "" && !isCodexHint {
 		if _, hasOpenAI := raw["OPENAI_API_KEY"]; !hasOpenAI && hostenv.FirstString(raw, "chatgpt_account_id", "id_token") == "" {
 			return spi.UpsertAccountCmd{}, false, nil
 		}
 	}
-	if apiKey := hostenv.FirstString(raw, "OPENAI_API_KEY", "api_key", "apiKey"); strings.HasPrefix(apiKey, "sk-") {
-		name := hostenv.FirstString(raw, "name", "displayName", "label")
+	tags := hostenv.ExtractStringSlice(raw, "tags")
+	notes := hostenv.FirstString(raw, "account_note", "notes", "note")
+	authMode := strings.ToLower(hostenv.FirstString(raw, "auth_mode", "authMode"))
+	if apiKey := hostenv.FirstString(raw, "OPENAI_API_KEY", "openai_api_key", "api_key", "apiKey"); apiKey != "" && (strings.HasPrefix(apiKey, "sk-") || authMode == "apikey") {
+		name := hostenv.FirstString(raw, "account_name", "displayName", "name", "label", "email")
 		if name == "" {
 			name = "API Key (" + spi.MaskSecret(apiKey) + ")"
 		}
 		pl := Payload{
 			AuthMode: "apikey", PlanType: "API_KEY",
-			APIBaseURL:   hostenv.FirstString(raw, "base_url", "baseUrl", "apiBaseUrl"),
+			APIBaseURL:   hostenv.FirstString(raw, "api_base_url", "base_url", "baseUrl", "apiBaseUrl"),
 			APIModel:     hostenv.FirstString(raw, "model", "apiModel"),
 			APIKeyMasked: spi.MaskSecret(apiKey),
 		}
 		return spi.UpsertAccountCmd{
 			ID: spi.StableID("codex_key", apiKey), Platform: PlatformID, Identity: name, DisplayName: name,
+			Tags: tags, Notes: notes,
 			CredentialsSealed: hostenv.SealJSONMap(p.svc.Host, map[string]any{"apiKey": apiKey}),
 			Payload:           hostenv.MustMarshalJSON(pl),
+			ImportRefKeys:     []string{strings.ToLower(name)},
 		}, true, nil
 	}
 
 	tokMap, _ := raw["tokens"].(map[string]any)
-	if tokMap == nil {
-		tokMap = raw
+	access := hostenv.FirstString(raw, "access_token", "accessToken", "personal_access_token")
+	refresh := hostenv.FirstString(raw, "refresh_token", "refreshToken")
+	idTok := hostenv.FirstString(raw, "id_token", "idToken")
+	accHint := hostenv.FirstString(raw, "account_id", "accountId", "chatgpt_account_id")
+	if tokMap != nil {
+		access = spi.NonEmptyOr(access, hostenv.FirstString(tokMap, "access_token", "accessToken"))
+		refresh = spi.NonEmptyOr(refresh, hostenv.FirstString(tokMap, "refresh_token", "refreshToken"))
+		idTok = spi.NonEmptyOr(idTok, hostenv.FirstString(tokMap, "id_token", "idToken"))
+		accHint = spi.NonEmptyOr(accHint, hostenv.FirstString(tokMap, "account_id", "accountId", "chatgpt_account_id"))
 	}
-	access := hostenv.FirstString(tokMap, "access_token", "accessToken", "personal_access_token")
-	refresh := hostenv.FirstString(tokMap, "refresh_token", "refreshToken")
-	idTok := hostenv.FirstString(tokMap, "id_token", "idToken")
 	if access == "" && refresh == "" {
 		return spi.UpsertAccountCmd{}, false, nil
 	}
-	// 仅在包含明确 Codex/OpenAI 特征或显式 hint 时认领
 	ident := ExtractIdentity(idTok, access)
-	accID := spi.NonEmptyOr(hostenv.FirstString(tokMap, "account_id", "chatgpt_account_id"), ident.AccountID)
-	if hintLow != PlatformID && !strings.Contains(hintLow, "codex") && ident.AccountID == "" && idTok == "" && raw["auth_mode"] != "chatgpt" {
+	accID := spi.NonEmptyOr(accHint, ident.AccountID)
+	orgID := spi.NonEmptyOr(hostenv.FirstString(raw, "organization_id", "organizationId"), ident.OrganizationID)
+	userID := spi.NonEmptyOr(hostenv.FirstString(raw, "user_id", "userId"), ident.UserID)
+	if !isCodexHint && ident.AccountID == "" && idTok == "" && authMode != "chatgpt" && raw["tokens"] == nil && raw["plan_type"] == nil {
 		return spi.UpsertAccountCmd{}, false, nil
 	}
-	email := spi.NonEmptyOr(hostenv.FirstString(raw, "email"), ident.Email)
+	email := strings.ToLower(spi.NonEmptyOr(hostenv.FirstString(raw, "email"), ident.Email))
 	if email == "" {
-		email = spi.NonEmptyOr(accID, spi.StableID("codex", access))
+		email = spi.NonEmptyOr(accID, spi.StableID("codex", spi.NonEmptyOr(access, refresh)))
+	}
+	tokGen, _ := hostenv.JSONInt64Field(raw, "token_generation", "tokenGeneration")
+	tokUpdated, _ := hostenv.JSONInt64Field(raw, "token_updated_at", "tokenUpdatedAt")
+	if tokUpdated == 0 {
+		tokUpdated = time.Now().Unix()
 	}
 	pl := Payload{
-		AuthMode:       "oauth",
-		UserID:         ident.UserID,
-		PlanType:       spi.NonEmptyOr(hostenv.FirstString(raw, "plan_type", "planType"), ident.PlanType),
-		AccountID:      accID,
-		OrganizationID: ident.OrganizationID,
-		TokenUpdatedAt: time.Now().Unix(),
+		AuthMode:                "oauth",
+		UserID:                  userID,
+		PlanType:                spi.NonEmptyOr(hostenv.FirstString(raw, "plan_type", "planType"), ident.PlanType),
+		AccountID:               accID,
+		OrganizationID:          orgID,
+		AccountName:             hostenv.FirstString(raw, "account_name", "accountName"),
+		AccountStructure:        hostenv.FirstString(raw, "account_structure", "accountStructure"),
+		SubscriptionActiveUntil: hostenv.FirstString(raw, "subscription_active_until", "subscriptionActiveUntil"),
+		TokenGeneration:         tokGen,
+		TokenUpdatedAt:          tokUpdated,
+	}
+	var quotaRaw json.RawMessage
+	if q := parseImportedCodexQuota(raw["quota"]); q != nil {
+		quotaRaw = hostenv.MustMarshalJSON(q)
+	}
+	var refs []string
+	for _, r := range []string{email, accID, userID, hostenv.FirstString(raw, "id")} {
+		if r != "" {
+			refs = append(refs, strings.ToLower(r))
+		}
 	}
 	creds := map[string]any{"accessToken": access, "refreshToken": refresh, "idToken": idTok}
 	return spi.UpsertAccountCmd{
-		ID:                spi.StableID("codex", email+"|"+accID+"|"+ident.OrganizationID),
+		ID:                spi.StableID("codex", email+"|"+accID+"|"+orgID),
 		Platform:          PlatformID,
 		Identity:          email,
-		DisplayName:       hostenv.FirstString(raw, "displayName", "name"),
-		Notes:             hostenv.FirstString(raw, "notes"),
+		DisplayName:       hostenv.FirstString(raw, "account_name", "displayName", "name"),
+		Tags:              tags,
+		Notes:             notes,
 		CredentialsSealed: hostenv.SealJSONMap(p.svc.Host, creds),
 		Payload:           hostenv.MustMarshalJSON(pl),
+		Quota:             quotaRaw,
+		ImportRefKeys:     refs,
 	}, true, nil
+}
+
+func parseImportedCodexQuota(raw any) *Quota {
+	m, ok := raw.(map[string]any)
+	if !ok || len(m) == 0 {
+		return nil
+	}
+	q := &Quota{UpdatedAt: time.Now().UnixMilli()}
+	if v, ok := hostenv.JSONInt64Field(m, "hourly_percentage", "hourlyPercentage"); ok {
+		q.HourlyPercentage = hostenv.ClampQuotaInt(int(v))
+		q.HourlyPresent = true
+	}
+	if v, ok := hostenv.JSONInt64Field(m, "hourly_reset_time", "hourlyResetAt"); ok && v > 0 {
+		q.HourlyResetAt = hostenv.ParseTimestampMs(v)
+	}
+	if v, ok := hostenv.JSONInt64Field(m, "hourly_window_minutes", "hourlyWindowMinutes"); ok && v > 0 {
+		q.HourlyWindowMinutes = v
+	}
+	if b, ok := hostenv.ParseJSONBool(m, "hourly_window_present", "hourlyPresent"); ok {
+		q.HourlyPresent = b
+	}
+	if v, ok := hostenv.JSONInt64Field(m, "weekly_percentage", "weeklyPercentage"); ok {
+		q.WeeklyPercentage = hostenv.ClampQuotaInt(int(v))
+		q.WeeklyPresent = true
+	}
+	if v, ok := hostenv.JSONInt64Field(m, "weekly_reset_time", "weeklyResetAt"); ok && v > 0 {
+		q.WeeklyResetAt = hostenv.ParseTimestampMs(v)
+	}
+	if v, ok := hostenv.JSONInt64Field(m, "weekly_window_minutes", "weeklyWindowMinutes"); ok && v > 0 {
+		q.WeeklyWindowMinutes = v
+	}
+	if b, ok := hostenv.ParseJSONBool(m, "weekly_window_present", "weeklyPresent"); ok {
+		q.WeeklyPresent = b
+	}
+	if v, ok := hostenv.JSONInt64Field(m, "reset_credits_available", "resetCreditsAvailable"); ok && v > 0 {
+		q.ResetCreditsAvailable = int(v)
+	}
+	if !q.HourlyPresent && !q.WeeklyPresent {
+		return nil
+	}
+	return q
 }
 
 func (p *Plugin) SanitizeExportAccount(acc spi.PortableAccount, mode string) spi.PortableAccount {

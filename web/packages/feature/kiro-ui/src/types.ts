@@ -6,6 +6,7 @@ export interface KiroPayload {
   readonly authMethod?: string; // social | IdC
   readonly idcRegion?: string;
   readonly issuerUrl?: string;
+  readonly clientId?: string;
   readonly statusReason?: string;
 }
 

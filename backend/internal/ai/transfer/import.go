@@ -57,6 +57,7 @@ func (s *Service) PreviewImport(ctx context.Context, filePaths []string, rawText
 		}
 	}
 
+	s.dedupePreviewCommands(pv)
 	if pv.totalCount() == 0 {
 		return spi.ImportPreviewResult{}, errors.New("未识别到有效的 AI 平台账号数据")
 	}
@@ -85,6 +86,7 @@ func (s *Service) PreviewImportBytes(ctx context.Context, fileName string, data 
 	} else if err != nil {
 		return spi.ImportPreviewResult{}, err
 	}
+	s.dedupePreviewCommands(pv)
 	if pv.totalCount() == 0 {
 		return spi.ImportPreviewResult{}, errors.New("未识别到有效的 AI 平台账号数据")
 	}
@@ -107,13 +109,26 @@ func (s *Service) CommitImport(ctx context.Context, in spi.ImportCommitInput) (s
 	}
 
 	groupCount := 0
+	memberGroupByPlat := make(map[string]map[string]string)
 	if in.ImportGroups {
 		for _, g := range pv.Groups {
 			if len(allowPlat) > 0 && !allowPlat[g.Platform] {
 				continue
 			}
-			if _, err := s.repo.UpsertGroup(ctx, g.Platform, g.ID, g.Name); err == nil {
-				groupCount++
+			saved, err := s.repo.UpsertGroup(ctx, g.Platform, g.ID, g.Name)
+			if err != nil {
+				continue
+			}
+			groupCount++
+			if len(g.MemberKeys) > 0 {
+				if memberGroupByPlat[g.Platform] == nil {
+					memberGroupByPlat[g.Platform] = make(map[string]string)
+				}
+				for _, mk := range g.MemberKeys {
+					if cleanKey := strings.ToLower(strings.TrimSpace(mk)); cleanKey != "" {
+						memberGroupByPlat[g.Platform][cleanKey] = saved.ID
+					}
+				}
 			}
 		}
 		for _, t := range pv.Tags {
@@ -132,7 +147,11 @@ func (s *Service) CommitImport(ctx context.Context, in spi.ImportCommitInput) (s
 			continue
 		}
 		touched = append(touched, plat)
+		mMap := memberGroupByPlat[plat]
 		for _, cmd := range cmds {
+			if cmd.GroupID == "" && len(mMap) > 0 {
+				cmd.GroupID = matchCommandGroupID(cmd, mMap)
+			}
 			_, isNew, err := s.repo.UpsertAccount(ctx, cmd)
 			if err != nil {
 				skipped++
@@ -165,14 +184,8 @@ func (s *Service) CommitImport(ctx context.Context, in spi.ImportCommitInput) (s
 
 func (s *Service) parseDataIntoPreview(data []byte, fileName, platformHint, passphrase string, pv *pendingPreview) (needsPass bool, err error) {
 	if strings.HasSuffix(strings.ToLower(fileName), ".zip") || isZipMagic(data) {
-		entries, zErr := readZipJSONEntries(data)
-		if zErr != nil {
+		if zErr := s.parseCockpitZipIntoPreview(data, platformHint, passphrase, pv); zErr != nil {
 			return false, zErr
-		}
-		pv.DetectedFormat = "zip_bundle"
-		for _, e := range entries {
-			hint := inferHintFromPath(e.Name, platformHint)
-			_, _ = s.parseJSONPayload(e.Raw, hint, passphrase, pv)
 		}
 		return false, nil
 	}
@@ -180,6 +193,8 @@ func (s *Service) parseDataIntoPreview(data []byte, fileName, platformHint, pass
 }
 
 func (s *Service) parseJSONPayload(raw []byte, platformHint, passphrase string, pv *pendingPreview) (needsPass bool, err error) {
+	raw = bytesTrimBOM(raw)
+
 	// 1. 加密信封 v2
 	if plain, isEnc, needP, decErr := TryOpenEncryptedEnvelope(raw, passphrase); isEnc {
 		if needP {
@@ -211,7 +226,9 @@ func (s *Service) parseJSONPayload(raw []byte, platformHint, passphrase string, 
 	if json.Unmarshal(raw, &bundle) == nil && bundle.Schema == spi.BundleSchemaV2 {
 		pv.DetectedFormat = spi.BundleSchemaV2
 		pv.ExportedAt = bundle.ExportedAt
-		pv.Groups = append(pv.Groups, bundle.Groups...)
+		for _, g := range bundle.Groups {
+			pv.Groups = append(pv.Groups, pendingImportGroup{Platform: g.Platform, ID: g.ID, Name: g.Name})
+		}
 		pv.Tags = append(pv.Tags, bundle.Tags...)
 		for _, pa := range bundle.Accounts {
 			var sealed string
@@ -229,7 +246,15 @@ func (s *Service) parseJSONPayload(raw []byte, platformHint, passphrase string, 
 		return false, nil
 	}
 
-	// 4. 第三方 JSON 对象 / 数组 / 按行 Token —— 交给各已注册 TransferCapable 插件认领解析
+	// 4. cockpit-tools 结构化迁移包（data-transfer / account-transfer / 含 platforms 映射）
+	var root map[string]any
+	if json.Unmarshal(raw, &root) == nil && len(root) > 0 {
+		if s.parseCockpitStructuredRoot(root, pv) {
+			return false, nil
+		}
+	}
+
+	// 5. 第三方 JSON 对象 / 数组 / 按行 Token —— 交给各已注册 TransferCapable 插件认领解析
 	items := extractRawCandidateMaps(raw)
 	for _, item := range items {
 		s.claimItemViaPlugins(item, platformHint, pv)
@@ -237,32 +262,27 @@ func (s *Service) parseJSONPayload(raw []byte, platformHint, passphrase string, 
 	return false, nil
 }
 
-func (s *Service) claimItemViaPlugins(item map[string]any, hint string, pv *pendingPreview) {
-	// 优先让与 hint 匹配的平台尝试认领
-	cleanHint := strings.ToLower(strings.TrimSpace(hint))
-	plugins := s.host.AllPlugins()
-	if cleanHint != "" {
-		for _, p := range plugins {
-			if p.Descriptor().ID == cleanHint || strings.HasPrefix(cleanHint, p.Descriptor().ID+"_") {
-				if tc, ok := p.(spi.TransferCapable); ok {
-					if cmd, claimed, err := tc.ClaimImportItem(item, hint); claimed && err == nil {
-						cmd.Platform = p.Descriptor().ID
-						pv.Commands[cmd.Platform] = append(pv.Commands[cmd.Platform], cmd)
-						return
-					}
-				}
+func (s *Service) claimItemViaPlugins(item map[string]any, hint string, pv *pendingPreview) bool {
+	// 优先让与 hint 匹配的平台尝试认领（含平台别名）
+	if matched, ok := s.resolvePluginByHint(hint); ok {
+		if tc, ok := matched.(spi.TransferCapable); ok {
+			if cmd, claimed, err := tc.ClaimImportItem(item, hint); claimed && err == nil {
+				cmd.Platform = matched.Descriptor().ID
+				pv.Commands[cmd.Platform] = append(pv.Commands[cmd.Platform], cmd)
+				return true
 			}
 		}
 	}
-	for _, p := range plugins {
+	for _, p := range s.host.AllPlugins() {
 		if tc, ok := p.(spi.TransferCapable); ok {
 			if cmd, claimed, err := tc.ClaimImportItem(item, hint); claimed && err == nil {
 				cmd.Platform = p.Descriptor().ID
 				pv.Commands[cmd.Platform] = append(pv.Commands[cmd.Platform], cmd)
-				return
+				return true
 			}
 		}
 	}
+	return false
 }
 
 func extractRawCandidateMaps(raw []byte) []map[string]any {
@@ -311,11 +331,16 @@ func bytesTrimBOM(b []byte) []byte {
 }
 
 func inferHintFromPath(entryName, fallback string) string {
+	clean := filepath.ToSlash(strings.ToLower(strings.TrimSpace(entryName)))
+	base := strings.TrimSuffix(filepath.Base(clean), ".json")
+	if base != "" && base != "backup" && base != "accounts" && base != "export" && base != "data" {
+		return base
+	}
 	if strings.TrimSpace(fallback) != "" {
 		return fallback
 	}
-	parts := strings.Split(filepath.ToSlash(strings.ToLower(entryName)), "/")
-	if len(parts) > 1 {
+	parts := strings.Split(clean, "/")
+	if len(parts) > 1 && parts[0] != "accounts" {
 		return parts[0]
 	}
 	return ""

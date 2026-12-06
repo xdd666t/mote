@@ -12,7 +12,6 @@ import (
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/persistence"
-	"mote/backend/internal/core/platform"
 	"mote/backend/internal/feature/settings"
 )
 
@@ -153,16 +152,6 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		}
 		return map[string]any{"files": g.RPCServer.RegisterLocalFiles(p.Paths)}, nil
 	})
-	reg("host.moveToTrash", func(_ context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct{ Paths []string `json:"paths"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		if err = platform.MoveToTrash(p.Paths); err != nil {
-			return nil, err
-		}
-		return map[string]any{"trashed": len(p.Paths)}, nil
-	})
 
 	reg("trace.snapshot", func(_ context.Context, _ json.RawMessage) (any, error) {
 		return g.Store.TraceSnapshot(), nil
@@ -201,8 +190,7 @@ func (g *RuntimeGraph) registerCoreRPC() {
 			return nil, err
 		}
 		backupPath, htmlPath, expErr := g.SettingsRuntime.ExportBackup(p.Passphrase, map[string]any{
-			"aiBundle":   g.AIRuntime.Transfer.ExportSyncBundle(ctx),
-			"mcpServers": []any{},
+			"aiBundle": g.AIRuntime.Transfer.ExportSyncBundle(ctx),
 		})
 		if expErr != nil {
 			return nil, expErr
@@ -261,7 +249,6 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		return map[string]any{
 			"restoredSettings": restoredSettings,
 			"restoredAccounts": accCnt,
-			"restoredMcps":     0,
 		}, nil
 	})
 

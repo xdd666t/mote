@@ -43,7 +43,7 @@ export interface ScopedStoreContextBundle<TState, TStore extends StoreApi<TState
 }
 
 /**
- * 为自治业务工坊生成类型安全的 Store Context 与细粒度订阅 Hook：
+ * 为自治功能模块生成类型安全的 Store Context 与细粒度订阅 Hook：
  * Context 仅持有永不变更的 StoreApi 引用，绝不因状态变更触发整棵子树重渲染。
  */
 export function createScopedStoreContext<

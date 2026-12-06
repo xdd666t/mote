@@ -7,7 +7,7 @@ import (
 	"mote/backend/internal/core/contract"
 )
 
-// Contract 返回「系统工具」独立业务工坊的自治契约清单。
+// Contract 返回「系统工具」独立业务模块的自治契约清单。
 func Contract() contract.FeatureContract {
 	return contract.FeatureContract{
 		ID:               "systools",
@@ -87,7 +87,7 @@ func Contract() contract.FeatureContract {
 	}
 }
 
-// RegisterRPC 自治注册系统工具工坊全部 JSON-RPC 方法。
+// RegisterRPC 自治注册系统工具模块全部 JSON-RPC 方法。
 func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCHostDeps) {
 	r.BindHostDeps(deps)
 	bind := reg.Register

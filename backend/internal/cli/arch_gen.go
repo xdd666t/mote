@@ -13,8 +13,8 @@ import (
 	"mote/backend/internal/core/persistence"
 )
 
-// GenerateRPCContracts 从 Go 权威契约生成平台核心 RpcContractMap.ts 与各工坊专属 rpcContract.ts。
-// 传入非空 featureID 时仅更新该工坊自身的前端契约文件，零触碰共享文件与其他工坊。
+// GenerateRPCContracts 从 Go 权威契约生成平台核心 RpcContractMap.ts 与各模块专属 rpcContract.ts。
+// 传入非空 featureID 时仅更新该模块自身的前端契约文件，零触碰共享文件与其他模块。
 func GenerateRPCContracts(repoRoot, featureID string) ([]string, error) {
 	featureID = strings.TrimSpace(featureID)
 	var written []string
@@ -43,13 +43,13 @@ func GenerateRPCContracts(repoRoot, featureID string) ([]string, error) {
 		written = append(written, target)
 	}
 	if featureID != "" && !matched {
-		return nil, fmt.Errorf("未找到名为 %q 的业务工坊契约", featureID)
+		return nil, fmt.Errorf("未找到名为 %q 的业务模块契约", featureID)
 	}
 	return written, nil
 }
 
-// GenerateTraceContracts 从 Go 权威键表生成平台核心 OperationTraceKeys.ts 与各工坊专属 traceKeys.ts。
-// 传入非空 featureID 时仅更新该工坊自身的前端轨迹键文件，零触碰 core/persistence 与其他工坊。
+// GenerateTraceContracts 从 Go 权威键表生成平台核心 OperationTraceKeys.ts 与各模块专属 traceKeys.ts。
+// 传入非空 featureID 时仅更新该模块自身的前端轨迹键文件，零触碰 core/persistence 与其他模块。
 func GenerateTraceContracts(repoRoot, featureID string) ([]string, error) {
 	featureID = strings.TrimSpace(featureID)
 	var written []string
@@ -78,7 +78,7 @@ func GenerateTraceContracts(repoRoot, featureID string) ([]string, error) {
 		written = append(written, target)
 	}
 	if featureID != "" && !matched {
-		return nil, fmt.Errorf("未找到名为 %q 的业务工坊契约", featureID)
+		return nil, fmt.Errorf("未找到名为 %q 的业务模块契约", featureID)
 	}
 	return written, nil
 }
@@ -188,7 +188,7 @@ func checkRPCContractDrift(repoRoot string) []string {
 		errs = append(errs, checkGeneratedFileDrift(
 			target,
 			RenderFeatureRPCContractTS(fc),
-			fmt.Sprintf("工坊 %s 的前端 RPC 契约存在漂移，请运行 `mote-cli arch gen-rpc --feature %s`", fc.ID, fc.ID),
+			fmt.Sprintf("模块 %s 的前端 RPC 契约存在漂移，请运行 `mote-cli arch gen-rpc --feature %s`", fc.ID, fc.ID),
 		)...)
 	}
 	return errs
@@ -209,7 +209,7 @@ func checkOperationTraceAlignment(repoRoot string) []string {
 		errs = append(errs, checkGeneratedFileDrift(
 			target,
 			RenderFeatureTraceKeysTS(fc),
-			fmt.Sprintf("工坊 %s 的前端 OperationTrace 键表存在漂移，请运行 `mote-cli arch gen-trace --feature %s`", fc.ID, fc.ID),
+			fmt.Sprintf("模块 %s 的前端 OperationTrace 键表存在漂移，请运行 `mote-cli arch gen-trace --feature %s`", fc.ID, fc.ID),
 		)...)
 	}
 	return errs

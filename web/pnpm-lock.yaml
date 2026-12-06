@@ -837,6 +837,9 @@ importers:
       '@mote/ai-sdk':
         specifier: workspace:*
         version: file:packages/ai/sdk(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/ai-usage':
+        specifier: workspace:*
+        version: file:packages/ai/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/ai-workbench':
         specifier: workspace:*
         version: file:packages/ai/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3629,6 +3632,7 @@ snapshots:
   '@mote/feature-workbuddy-ui@file:packages/feature/workbuddy-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@mote/ai-sdk': file:packages/ai/sdk(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/ai-usage': file:packages/ai/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/ai-workbench': file:packages/ai/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)

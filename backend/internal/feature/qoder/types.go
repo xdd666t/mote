@@ -231,8 +231,9 @@ func NormalizeSettings(in Settings) Settings {
 
 func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 	return spi.PlatformDescriptor{
-		ID: PlatformID, DisplayName: "Qoder", ShortName: "QD", MicroCode: "QD",
-		BrandColorLight: "#7C3AED", BrandColorDark: "#A78BFA",
+		ID: PlatformID, DisplayName: "Qoder", ShortName: "Qoder", MicroCode: "QD",
+		BrandColorLight: "#EA580C", BrandColorDark: "#FB923C",
+		BrandSoftBg: "rgba(234, 88, 12, 0.12)",
 		GlyphKind: "qoder",
 		GlyphLayers: []contract.GlyphLayerSpec{
 			{Path: qoderBrandSVGLayer1, Opacity: 0.5},

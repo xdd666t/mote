@@ -1,75 +1,73 @@
 import React from "react";
-import { Download, Plus } from "lucide-react";
+import { FolderInput, Globe, Upload } from "lucide-react";
 import { MoteButton } from "@mote/core-design-system";
-import { PlatformBrandIcon, type PlatformDescriptor } from "@mote/ai-sdk";
+import { getAIPlatformPlugin, getAllAIPlatformPlugins } from "@mote/ai-sdk";
 
-export const AIEmptyState: React.FC<{
-  readonly descriptor: PlatformDescriptor;
-  readonly filtered?: boolean;
-  readonly onResetFilter?: () => void;
-  readonly onImportLocal?: () => void;
-  readonly onOpenImport?: () => void;
-}> = ({ descriptor, filtered, onResetFilter, onImportLocal, onOpenImport }) => (
-  <div
-    data-testid="ai-empty-state"
-    className="flex flex-col items-center justify-center gap-3 rounded-[16px] px-6 py-12 text-center"
-    style={{
-      backgroundColor: "var(--mote-surface)",
-      border: "1px dashed var(--mote-border-strong)",
-    }}
-  >
+export interface AIEmptyStateProps {
+  readonly singlePlatform: string | null;
+  readonly defaultPlatform: string;
+  readonly hasActiveFilter: boolean;
+  readonly onResetFilters: () => void;
+  readonly onOpenImportFile: (platform: string) => void;
+  readonly onOpenImportOAuth: (platform: string) => void;
+  readonly onImportLocal: () => void;
+}
+
+export const AIEmptyState: React.FC<AIEmptyStateProps> = ({
+  singlePlatform,
+  defaultPlatform,
+  hasActiveFilter,
+  onResetFilters,
+  onOpenImportFile,
+  onOpenImportOAuth,
+  onImportLocal,
+}) => {
+  const singleLabel = singlePlatform ? (getAIPlatformPlugin(singlePlatform)?.displayName ?? singlePlatform) : "";
+  const registeredNames = getAllAIPlatformPlugins()
+    .map((p) => p.displayName)
+    .filter(Boolean)
+    .join(" / ");
+  const platformSummary = registeredNames ? ` ${registeredNames} ` : "多 AI 编程平台";
+
+  return (
     <div
-      className="flex h-11 w-11 items-center justify-center rounded-[12px]"
-      style={{
-        backgroundColor: "var(--mote-surface-subtle)",
-        color: descriptor.brandColorLight,
-      }}
+      data-testid="aihub-empty"
+      className="flex flex-1 flex-col items-center justify-center gap-3 rounded-[16px] px-6 py-12 text-center"
+      style={{ backgroundColor: "var(--mote-surface)", border: "1px dashed var(--mote-border-strong)" }}
     >
-      <PlatformBrandIcon platformId={descriptor.id} descriptor={descriptor} size={22} />
-    </div>
-    <div className="flex flex-col gap-1">
-      <div className="text-sm font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-        {filtered ? "没有匹配当前筛选条件的账号" : `尚未添加 ${descriptor.displayName} 账号`}
+      <div className="text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+        {hasActiveFilter
+          ? "未找到符合筛选条件的账号"
+          : singlePlatform
+            ? `尚未添加 ${singleLabel} 账号`
+            : "尚未导入 AI 平台账号"}
       </div>
-      <div className="max-w-md text-xs leading-5" style={{ color: "var(--mote-text-tertiary)" }}>
-        {filtered
-          ? "尝试清空搜索关键字或放宽分组、套餐与健康度筛选条件。"
-          : descriptor.subtitle}
-      </div>
-    </div>
-    <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
-      {filtered ? (
-        onResetFilter && (
-          <MoteButton size="sm" variant="secondary" onClick={onResetFilter}>
-            重置筛选
+      <p className="max-w-[420px] text-xs leading-5" style={{ color: "var(--mote-text-tertiary)" }}>
+        {hasActiveFilter
+          ? "尝试清空搜索关键字或重置筛选条件。"
+          : `支持直接导入 cockpit-tools 全量 ZIP/JSON 备份、读取本机客户端登录态，或通过浏览器 OAuth 同步${platformSummary}真实配额。`}
+      </p>
+      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+        {hasActiveFilter ? (
+          <MoteButton variant="secondary" onClick={onResetFilters}>
+            重置筛选条件
           </MoteButton>
-        )
-      ) : (
-        <>
-          {onImportLocal && (
-            <MoteButton size="sm" variant="secondary" icon={<Download size={13} />} onClick={onImportLocal}>
-              从本机导入
+        ) : (
+          <>
+            <MoteButton variant="primary" icon={<Upload size={14} />} onClick={() => onOpenImportFile(defaultPlatform)}>
+              导入 cockpit-tools 备份 (.zip / .json)
             </MoteButton>
-          )}
-          {onOpenImport && (
-            <MoteButton size="sm" variant="primary" icon={<Plus size={13} />} onClick={onOpenImport}>
-              添加账号
+            <MoteButton variant="secondary" icon={<FolderInput size={14} />} onClick={onImportLocal}>
+              {singlePlatform ? `读取本机 ${singleLabel}` : "一键读取本机客户端"}
             </MoteButton>
-          )}
-        </>
-      )}
+            <MoteButton variant="ghost" icon={<Globe size={14} />} onClick={() => onOpenImportOAuth(defaultPlatform)}>
+              OAuth 登录
+            </MoteButton>
+          </>
+        )}
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
-export const AILoadingSkeleton: React.FC = () => (
-  <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="ai-loading-skeleton">
-    {[0, 1, 2].map((i) => (
-      <div
-        key={i}
-        className="h-44 animate-pulse rounded-[14px]"
-        style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
-      />
-    ))}
-  </div>
-);
+export const AIHubEmptyState = AIEmptyState;

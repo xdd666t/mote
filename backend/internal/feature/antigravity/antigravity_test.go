@@ -3,8 +3,11 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -191,5 +194,147 @@ func TestSmartRefreshConservativePresetsAndFloor(t *testing.T) {
 	}
 	if ok, _ := p.EvaluateSmartRefresh(context.Background(), acc, nowMs+300*1000); ok {
 		t.Fatalf("expected cooldown block at 300s < 600s")
+	}
+}
+
+func TestRefreshAccountViaMockCLIEnrichesTierFromLoadCodeAssist(t *testing.T) {
+	p, _, root := newTestAntigravityPlugin(t)
+	if p.DailyURL != "https://daily-cloudcode-pa.googleapis.com" {
+		t.Fatalf("expected DailyURL https://daily-cloudcode-pa.googleapis.com, got %q", p.DailyURL)
+	}
+
+	var tierResp atomic.Value
+	tierResp.Store("g1-ultra-lite-tier")
+	var failCodeAssist atomic.Bool
+	var codeAssistCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1internal:loadCodeAssist" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		codeAssistCalls.Add(1)
+		if failCodeAssist.Load() {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"cloudaicompanionProject": "proj-ultra-lite",
+			"paidTier": map[string]any{
+				"id": tierResp.Load().(string),
+			},
+		})
+	}))
+	defer srv.Close()
+	p.DailyURL = srv.URL
+	p.ProdURL = srv.URL
+
+	fakeBin := filepath.Join(root, "agy.exe")
+	_ = os.WriteFile(fakeBin, []byte("fake"), 0o755)
+	p.AgyBinaryOverride = fakeBin
+	p.AgyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
+		if len(args) > 0 && args[0] == "--version" {
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte("agy 1.5.25\n")}, nil
+		}
+		if len(args) > 0 && args[0] == "usage" {
+			logPath := filepath.Join(workDir, ".gemini", "antigravity-cli", "cli.log")
+			_ = os.WriteFile(logPath, []byte("composite_token_storage.go:12 Using file-based token storage\nserver_oauth.go:99 applyAuthResult: email=paid@outlook.com\n"), 0o600)
+			out := `{"status":"SUCCESS","command":{"name":"/usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.80,"reset_time":"2099-01-01T00:00:00Z"},{"id":"3p-weekly","window":"weekly","remaining_fraction":1.0,"reset_time":"2099-01-07T00:00:00Z"}]}]}}}`
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte(out)}, nil
+		}
+		return process.CaptureResult{ExitCode: 1}, nil
+	}
+
+	acc := spi.StoredAccount{
+		ID: "ag_paid", Platform: PlatformID, Identity: "paid@outlook.com",
+		CredentialsSealed: p.sealCredentials(Credentials{AccessToken: "ya29.valid", RefreshToken: "1//rt"}),
+		Payload:           hostenv.MustMarshalJSON(Payload{TokenExpirySec: time.Now().Unix() + 3600}),
+	}
+
+	// 1. 首次刷新（缺少 SubscriptionTier）：应调用 loadCodeAssist 补齐 ULTRA LITE，并投影为 5X ULTRA
+	mut, err := p.RefreshAccount(context.Background(), acc, false)
+	if err != nil {
+		t.Fatalf("first RefreshAccount failed: %v", err)
+	}
+	var q Quota
+	if err := json.Unmarshal(mut.Quota, &q); err != nil {
+		t.Fatalf("unmarshal quota: %v", err)
+	}
+	if q.SubscriptionTier != "ULTRA LITE" || q.TierID != "g1-ultra-lite-tier" || q.ProjectID != "proj-ultra-lite" {
+		t.Fatalf("expected ULTRA LITE enriched via loadCodeAssist, got %+v", q)
+	}
+	if codeAssistCalls.Load() != 1 {
+		t.Fatalf("expected 1 loadCodeAssist call, got %d", codeAssistCalls.Load())
+	}
+	acc.Quota = mut.Quota
+	acc.Payload = mut.Payload
+	proj := p.ProjectAccount(acc, time.Now().UnixMilli())
+	if proj.PlanLabel != "5X ULTRA" || proj.TierKey != "ULTRA_LITE" {
+		t.Fatalf("expected PlanLabel=5X ULTRA TierKey=ULTRA_LITE, got %+v", proj)
+	}
+
+	// 2. 已有 SubscriptionTier 时的非强制刷新：不应重复请求 loadCodeAssist
+	p.cacheMu.Lock()
+	delete(p.qCache, acc.Identity)
+	p.cacheMu.Unlock()
+	mut2, err := p.RefreshAccount(context.Background(), acc, false)
+	if err != nil {
+		t.Fatalf("second non-force RefreshAccount failed: %v", err)
+	}
+	var q2 Quota
+	_ = json.Unmarshal(mut2.Quota, &q2)
+	if q2.SubscriptionTier != "ULTRA LITE" || codeAssistCalls.Load() != 1 {
+		t.Fatalf("expected preserved ULTRA LITE with no extra loadCodeAssist call, calls=%d q=%+v", codeAssistCalls.Load(), q2)
+	}
+
+	// 3. 手动强刷（force=true）：应重新同步套餐变化（如变更到 PRO）
+	tierResp.Store("g1-pro-tier")
+	mut3, err := p.RefreshAccount(context.Background(), acc, true)
+	if err != nil {
+		t.Fatalf("force RefreshAccount failed: %v", err)
+	}
+	var q3 Quota
+	_ = json.Unmarshal(mut3.Quota, &q3)
+	if q3.SubscriptionTier != "PRO" || q3.TierID != "g1-pro-tier" || codeAssistCalls.Load() != 2 {
+		t.Fatalf("expected updated PRO on force refresh, calls=%d q=%+v", codeAssistCalls.Load(), q3)
+	}
+	acc.Quota = mut3.Quota
+
+	// 4. loadCodeAssist 429 失败时：不阻断 CLI 查额，并保留已有套餐 PRO
+	failCodeAssist.Store(true)
+	mut4, err := p.RefreshAccount(context.Background(), acc, true)
+	if err != nil {
+		t.Fatalf("CLI refresh should not fail when loadCodeAssist returns 429: %v", err)
+	}
+	var q4 Quota
+	_ = json.Unmarshal(mut4.Quota, &q4)
+	if q4.SubscriptionTier != "PRO" {
+		t.Fatalf("expected preserved PRO when loadCodeAssist fails, got %+v", q4)
+	}
+
+	// 5. 开启 StrictCLIMode 后：严格禁止任何 loadCodeAssist HTTP 请求
+	failCodeAssist.Store(false)
+	_ = p.svc.Store.SavePlatformSettings(context.Background(), hostenv.MustMarshalJSON(Settings{StrictCLIMode: true}))
+	callsBefore := codeAssistCalls.Load()
+	if _, err := p.RefreshAccount(context.Background(), acc, true); err != nil {
+		t.Fatalf("strict CLI RefreshAccount failed: %v", err)
+	}
+	if codeAssistCalls.Load() != callsBefore {
+		t.Fatalf("expected zero loadCodeAssist calls in StrictCLIMode, got delta=%d", codeAssistCalls.Load()-callsBefore)
+	}
+}
+
+func TestClaimImportItemExtractsAndNormalizesTier(t *testing.T) {
+	p, _, _ := newTestAntigravityPlugin(t)
+	cmd, ok, err := p.ClaimImportItem(map[string]any{
+		"email":         "tier-top@outlook.com",
+		"refresh_token": "1//0gTIERTOP",
+		"tier_id":       "g1-ultra-lite-tier",
+	}, "antigravity")
+	if err != nil || !ok {
+		t.Fatalf("ClaimImportItem failed: ok=%v err=%v", ok, err)
+	}
+	var q Quota
+	if err := json.Unmarshal(cmd.Quota, &q); err != nil || q.SubscriptionTier != "ULTRA LITE" || q.TierID != "g1-ultra-lite-tier" {
+		t.Fatalf("expected normalized ULTRA LITE from top-level tier_id, got %s", string(cmd.Quota))
 	}
 }

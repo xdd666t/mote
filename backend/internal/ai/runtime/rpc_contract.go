@@ -19,9 +19,10 @@ func CoreContract() contract.FeatureContract {
 
 			// 账号核心操作（全部由 platform 路由至对应 spi.PlatformPlugin）
 			{Method: "ai.importLocal", ReqTS: "{ platform: string; target?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.importAllLocal", ReqTS: "Record<string, never>", RespTS: "{ importedCount: number; overview: Record<string, unknown> }"},
 			{Method: "ai.switchAccount", ReqTS: "{ platform: string; id: string; target?: string; restartClient?: boolean; workDir?: string; instanceId?: string; trigger?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.refreshAccount", ReqTS: "{ platform: string; id: string; force?: boolean }", RespTS: "Record<string, unknown>"},
-			{Method: "ai.refreshAll", ReqTS: "{ scope?: string }", RespTS: "{ taskId: string }"},
+			{Method: "ai.refreshAll", ReqTS: "{ scope?: string; priorityKeys?: string[] }", RespTS: "{ taskId: string }"},
 			{Method: "ai.batchRefresh", ReqTS: "{ platform: string; ids: string[]; force?: boolean }", RespTS: "{ taskId: string }"},
 			{Method: "ai.deleteAccounts", ReqTS: "{ platform: string; ids: string[] }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.reorderAccounts", ReqTS: "{ platform: string; orderedIds: string[] }", RespTS: "Record<string, unknown>"},
@@ -32,6 +33,7 @@ func CoreContract() contract.FeatureContract {
 			// 本机客户端探测与启停
 			{Method: "ai.stopClient", ReqTS: "{ platform: string; target?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.launchClient", ReqTS: "{ platform: string; target?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.restartClient", ReqTS: "{ platform: string; target?: string }", RespTS: "Record<string, unknown>"},
 
 			// OAuth 通用流程
 			{Method: "ai.startOAuth", ReqTS: "{ platform: string; mode?: string; reauthAccountId?: string; extra?: Record<string, unknown> }", RespTS: "Record<string, unknown>"},
@@ -103,11 +105,13 @@ func CoreContract() contract.FeatureContract {
 
 			// 导出、导入与定时加密备份
 			{Method: "ai.exportData", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
-			{Method: "ai.previewImport", ReqTS: "{ filePaths?: string[]; rawText?: string; platformHint?: string; passphrase?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.previewImport", ReqTS: "{ filePaths?: string[]; fileName?: string; fileBytesBase64?: string; rawText?: string; platformHint?: string; passphrase?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.importTokens", ReqTS: "{ platform: string; rawText: string; partitionKey?: string; refreshAfter?: boolean }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.commitImport", ReqTS: "{ previewId: string; platforms?: string[]; importGroups?: boolean; refreshAfter?: boolean }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.listBackups", ReqTS: "Record<string, never>", RespTS: "{ backupDir: string; items: unknown[] }"},
 			{Method: "ai.createBackup", ReqTS: "{ format?: string; passphrase?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.deleteBackup", ReqTS: "{ fileName: string }", RespTS: "{ ok: boolean }"},
+			{Method: "ai.cleanupBackups", ReqTS: "Record<string, never>", RespTS: "{ removed: number }"},
 
 			// 全平台统一用量统计引擎与独立弹窗
 			{Method: "ai.getUsageSummaries", ReqTS: "{ platform: string; forceScan?: boolean }", RespTS: "Record<string, unknown>"},

@@ -185,7 +185,6 @@ describe("SettingsPage backup sub-tabs", () => {
             format: "mote-encrypted-backup-v1",
             hasSettings: false,
             accountCount: 0,
-            mcpCount: 0,
           };
         }
         if (params.passphrase === "wrong") {
@@ -200,7 +199,6 @@ describe("SettingsPage backup sub-tabs", () => {
           format: "mote-encrypted-backup-v1",
           hasSettings: true,
           accountCount: 2,
-          mcpCount: 0,
         };
       }
       return {};

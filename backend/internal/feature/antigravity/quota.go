@@ -39,26 +39,35 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 	prevQ := decodeQuota(acc)
 	creds := p.openCredentials(acc)
 
+	strictCLI := p.loadSettings(ctx).StrictCLIMode
+
 	if !force && !hasPriorDenialState(acc, pl, prevQ) && acc.QuotaError == "" && (prevQ == nil || !prevQ.Stale) {
 		p.cacheMu.Lock()
 		cached, hit := p.qCache[acc.Identity]
 		p.cacheMu.Unlock()
-		if hit && time.Since(cached.UpdatedAt) < agCacheTTL && cached.Quota != nil && !cached.Quota.IsForbidden && !cached.Quota.Stale && len(cached.Quota.Buckets) > 0 {
+		if hit && time.Since(cached.UpdatedAt) < agCacheTTL && cached.Quota != nil && !cached.Quota.IsForbidden && !cached.Quota.Stale && len(cached.Quota.Buckets) > 0 && (strictCLI || strings.TrimSpace(cached.Quota.SubscriptionTier) != "") {
 			return p.buildQuotaMutation(pl, prevQ, cached.Quota, "", 0, "", "", false, false, false), nil
 		}
 	}
 
-	strictCLI := p.loadSettings(ctx).StrictCLIMode
 	if cliOut, cliErr := p.fetchQuotaViaCLI(ctx, acc, pl, creds); cliErr == nil && cliOut != nil && cliOut.Quota != nil {
-		mut := p.buildQuotaMutation(pl, prevQ, cliOut.Quota, "", 0, "", "", false, len(cliOut.Quota.Buckets) == 0, len(cliOut.Quota.Buckets) == 0)
+		origAccess, origRefresh, origIDTok := creds.AccessToken, creds.RefreshToken, creds.IDToken
 		if cliOut.RenewedAccess != "" {
 			creds.AccessToken = cliOut.RenewedAccess
 			creds.RefreshToken = spi.NonEmptyOr(cliOut.RenewedRef, creds.RefreshToken)
 			creds.IDToken = spi.NonEmptyOr(cliOut.RenewedIDTok, creds.IDToken)
 			if cliOut.RenewedExpiry > 0 {
 				pl.TokenExpirySec = cliOut.RenewedExpiry
-				mut.Payload = hostenv.MustMarshalJSON(pl)
 			}
+		}
+		// agy CLI usage --json 不返回套餐等级；当非严格模式且本地缺少套餐等级或用户手动强刷时，
+		// 轻量调用官方 loadCodeAssist 补齐 SubscriptionTier/TierID/ProjectID，失败不阻断 CLI 查额。
+		if !strictCLI && strings.TrimSpace(cliOut.Quota.SubscriptionTier) == "" &&
+			(prevQ == nil || strings.TrimSpace(prevQ.SubscriptionTier) == "" || force) {
+			p.enrichCLIQuotaTier(ctx, acc, &pl, &creds, cliOut.Quota)
+		}
+		mut := p.buildQuotaMutation(pl, prevQ, cliOut.Quota, "", 0, "", "", false, len(cliOut.Quota.Buckets) == 0, len(cliOut.Quota.Buckets) == 0)
+		if cliOut.RenewedAccess != "" || creds.AccessToken != origAccess || creds.RefreshToken != origRefresh || creds.IDToken != origIDTok {
 			sealed := p.sealCredentials(creds)
 			mut.CredentialsSealed = &sealed
 		}
@@ -271,6 +280,49 @@ func validProjectID(pid string) string {
 	return t
 }
 
+func (p *Plugin) enrichCLIQuotaTier(ctx context.Context, acc spi.StoredAccount, pl *Payload, creds *Credentials, q *Quota) {
+	if q == nil || pl == nil || creds == nil {
+		return
+	}
+	baseURL := p.resolveBaseURL(pl.IsGCPTos, pl.ProjectID)
+	if p.svc.Host != nil && p.svc.Host.IsolatedHost() && strings.Contains(baseURL, "googleapis.com") {
+		return
+	}
+	access := strings.TrimSpace(creds.AccessToken)
+	if access == "" || (pl.TokenExpirySec > 0 && pl.TokenExpirySec <= time.Now().Unix()+60) {
+		fresh, ref, idTok, expSec, err := p.ensureFreshToken(ctx, acc, *pl, *creds)
+		if err != nil || strings.TrimSpace(fresh) == "" {
+			return
+		}
+		access = fresh
+		creds.AccessToken = fresh
+		creds.RefreshToken = spi.NonEmptyOr(ref, creds.RefreshToken)
+		creds.IDToken = spi.NonEmptyOr(idTok, creds.IDToken)
+		if expSec > 0 {
+			pl.TokenExpirySec = expSec
+		}
+	}
+	caCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	projectID, tierID, tierLabel, credits, caErr := p.loadCodeAssist(caCtx, baseURL, access, pl.ProjectID, acc.Identity)
+	if caErr != nil {
+		return
+	}
+	if projectID != "" {
+		q.ProjectID = projectID
+		pl.ProjectID = projectID
+	}
+	if tierID != "" {
+		q.TierID = tierID
+	}
+	if tierLabel != "" {
+		q.SubscriptionTier = tierLabel
+	}
+	if len(q.Credits) == 0 && len(credits) > 0 {
+		q.Credits = credits
+	}
+}
+
 func (p *Plugin) loadCodeAssist(ctx context.Context, baseURL, access, preferredProject, email string) (projectID, tierID, tierLabel string, credits []Credit, apiErr *googleAPIError) {
 	meta := map[string]any{
 		"ideName": "antigravity", "ideType": "ANTIGRAVITY", "ideVersion": p.detectInstalledIDEVersion(),
@@ -338,9 +390,11 @@ func (p *Plugin) loadCodeAssist(ctx context.Context, baseURL, access, preferredP
 }
 
 type tierRaw struct {
-	ID, Name, Description string
-	Tag                   string `json:"clientExperienceTag"`
-	AvailableCredits      []struct {
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Tag              string `json:"clientExperienceTag"`
+	Description      string `json:"description"`
+	AvailableCredits []struct {
 		CreditType      string `json:"creditType"`
 		CreditAmount    string `json:"creditAmount"`
 		MinCreditAmount string `json:"minimumCreditAmountForUsage"`

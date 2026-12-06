@@ -1,10 +1,5 @@
 import type React from "react";
-import {
-  classifyFileExt,
-  registerSmartSniffRules,
-  unregisterSmartSniffRules,
-  type SmartSniffRule,
-} from "@mote/core-foundation";
+import { classifyFileExt } from "@mote/core-foundation";
 
 export type MainRouteId = string;
 
@@ -71,16 +66,15 @@ export interface FeatureManifest {
     fileNames: readonly string[],
     counts: FileKindCounts,
   ) => readonly DropActionSuggestion[];
-  readonly smartSniffRules?: readonly SmartSniffRule[];
 }
 
 export const BuiltInToolboxRouteMeta: RouteMeta = {
   id: MainRouteIds.toolbox,
   label: "百宝箱",
   shortLabel: "百宝箱",
-  description: "浏览、搜索全部本地工坊并自定义固定到侧边栏",
+  description: "浏览、搜索全部功能并自定义固定到侧边栏",
   phaseStatus: "live",
-  keywords: ["toolbox", "all", "workshop", "pin", "百宝箱", "全部工坊", "侧边栏", "固定"],
+  keywords: ["toolbox", "all", "feature", "pin", "百宝箱", "全部功能", "侧边栏", "固定"],
   pinEligible: false,
   fixedSelectable: true,
   visibleInToolbox: false,
@@ -134,14 +128,7 @@ export function getFeatureRegistryRevision(): number {
 export function registerFeatureManifests(manifests: readonly FeatureManifest[]): void {
   if (manifests.length === 0) return;
   for (const manifest of manifests) {
-    const prev = manifestMap.get(manifest.id);
-    if (prev?.smartSniffRules?.length) {
-      unregisterSmartSniffRules(prev.smartSniffRules.map((r) => r.id));
-    }
     manifestMap.set(manifest.id, manifest);
-    if (manifest.smartSniffRules && manifest.smartSniffRules.length > 0) {
-      registerSmartSniffRules(manifest.smartSniffRules);
-    }
   }
   orderedManifests = Array.from(manifestMap.values()).sort(
     (a, b) => (a.order ?? 100) - (b.order ?? 100),
@@ -150,7 +137,7 @@ export function registerFeatureManifests(manifests: readonly FeatureManifest[]):
 }
 
 /**
- * 运行期卸载动态挂载的工坊节点（如卸载无界模块时即时移除其侧栏、百宝箱、命令面板与拖拽规则）。
+ * 运行期卸载动态挂载的功能节点（如卸载无界扩展时即时移除其侧栏、百宝箱、命令面板与拖拽规则）。
  */
 export function unregisterFeatureManifests(
   ids: readonly MainRouteId[],
@@ -163,9 +150,6 @@ export function unregisterFeatureManifests(
     if (!existing) continue;
     manifestMap.delete(id);
     removed.push(id);
-    if (existing.smartSniffRules?.length) {
-      unregisterSmartSniffRules(existing.smartSniffRules.map((r) => r.id));
-    }
   }
   if (removed.length > 0) {
     orderedManifests = Array.from(manifestMap.values()).sort(
@@ -209,11 +193,6 @@ export function getRegisteredToolboxExtensions(): readonly ToolboxExtensionSecti
 }
 
 export function clearFeatureManifests(): void {
-  for (const m of manifestMap.values()) {
-    if (m.smartSniffRules?.length) {
-      unregisterSmartSniffRules(m.smartSniffRules.map((r) => r.id));
-    }
-  }
   manifestMap.clear();
   orderedManifests = [];
   toolboxExtensionMap.clear();
@@ -285,7 +264,7 @@ export function getRegisteredExtraView(viewKey: string | null | undefined): (() 
 }
 
 /**
- * 汇总已注册工坊的拖拽投递规则，零硬编码分析拖入的任意文件组合。
+ * 汇总已注册功能的拖拽投递规则，零硬编码分析拖入的任意文件组合。
  */
 export function analyzeDroppedFiles(fileNames: readonly string[]): {
   readonly total: number;

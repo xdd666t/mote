@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@mote/ai-sdk": "workspace:*",
+    "@mote/ai-usage": "workspace:*",
     "@mote/ai-workbench": "workspace:*",
     "@mote/core-design-system": "workspace:*",
     "@mote/core-navigation": "workspace:*",

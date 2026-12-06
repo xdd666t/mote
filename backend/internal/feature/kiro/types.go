@@ -81,8 +81,9 @@ func NormalizeSettings(in Settings) Settings {
 
 func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 	return spi.PlatformDescriptor{
-		ID: PlatformID, DisplayName: "Kiro", ShortName: "KR", MicroCode: "KR",
-		BrandColorLight: "#9333EA", BrandColorDark: "#C084FC",
+		ID: PlatformID, DisplayName: "Kiro", ShortName: "Kiro", MicroCode: "KR",
+		BrandColorLight: "#7C3AED", BrandColorDark: "#A78BFA",
+		BrandSoftBg: "rgba(124, 58, 237, 0.12)",
 		GlyphKind:   "kiro",
 		GlyphLayers: []contract.GlyphLayerSpec{{Path: kiroBrandSVG, Opacity: 1.0}},
 		GlyphScale:  2.15,

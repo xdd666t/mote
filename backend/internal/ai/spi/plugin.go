@@ -196,6 +196,13 @@ type TransferCapable interface {
 	SanitizeExportAccount(acc PortableAccount, mode string) PortableAccount
 }
 
+// CockpitImportCapable 声明平台在外部数据迁移包中的别名、分组配置键与去重键（零核心硬编码）。
+type CockpitImportCapable interface {
+	ImportAliases() []string
+	CockpitGroupConfigKeys() []string
+	DedupeImportKey(cmd UpsertAccountCmd) string
+}
+
 type SettingsCapable interface {
 	DefaultPlatformSettings() json.RawMessage
 	NormalizePlatformSettings(raw json.RawMessage) json.RawMessage

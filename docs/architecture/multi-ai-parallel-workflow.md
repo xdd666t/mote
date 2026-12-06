@@ -2,7 +2,7 @@
 
 ## 1. 模块所有权矩阵
 
-每个独立业务工坊由**严格一一对应的前后端双包**构成，分配给不同 AI 并行开发时物理零重叠：
+每个独立业务模块由**严格一一对应的前后端双包**构成，分配给不同 AI 并行开发时物理零重叠：
 
 | 角色 / Scope | 独占后端包 | 独占前端包 | RPC / Trace 前缀 |
 | --- | --- | --- | --- |
@@ -34,7 +34,7 @@ git worktree add ../mote-wt-doc    -b feat/doc-work
    ```
    仅更新 `web/packages/feature/<id>-ui/src/generated/rpcContract.ts` 与 `traceKeys.ts`。
 3. **前端开发页面、子工具、命令面板项、拖拽规则、样式与单测**：
-   - 仅改 `web/packages/feature/<id>-ui/`（路由/图标/命令/拖拽/暂存箱/嗅探规则全在 `src/manifest.tsx`，样式在包内 `*.css`，DTO 在包内 `types.ts`）。
+   - 仅改 `web/packages/feature/<id>-ui/`（路由/图标/命令/拖拽规则全在 `src/manifest.tsx`，样式在包内 `*.css`，DTO 在包内 `types.ts`）。
 4. **交付前执行单模块隔离验收（含物理越界拦截）**：
    ```powershell
    go -C backend run ./cmd/mote-cli arch test-feature <id>
@@ -42,9 +42,9 @@ git worktree add ../mote-wt-doc    -b feat/doc-work
    go -C backend run ./cmd/mote-cli arch check --scope <id> --base main
    ```
 
-## 3. 新增全新业务工坊（Onboarding Checklist）
+## 3. 新增全新业务模块（Onboarding Checklist）
 
-仅在**首次引入一个全新的顶层工坊 `<new>`** 时，由 `platform` 角色完成 3 行一次性挂接，之后该工坊即可完全独立交付给专属 AI 自治迭代：
+仅在**首次引入一个全新的顶层模块 `<new>`** 时，由 `platform` 角色完成 3 行一次性挂接，之后该模块即可完全独立交付给专属 AI 自治迭代：
 
 1. 后端：创建 `backend/internal/feature/<new>/`（含 `Contract()` 与 `RegisterRPC()`），在 `backend/internal/app/background/feature_contracts.go` 与 `runtime_graph.go` 各追加 1 行注册。
 2. 前端：创建 `web/packages/feature/<new>-ui/`（含 `package.json`、`tsconfig.json`、`src/manifest.tsx`、`src/index.ts`），在 `web/packages/desktop-app/src/featureRegistry.ts`、`web/tsconfig.json`、`web/vite.config.ts` 追加注册。

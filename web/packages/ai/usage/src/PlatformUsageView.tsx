@@ -1,17 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Minus, RefreshCw, Settings2, Square, X } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BarChart3, Info, Minus, RefreshCw, Square, X } from "lucide-react";
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
-import { MoteButton, MoteSelect } from "@mote/core-design-system";
+import { MoteIconButton, showMoteToast } from "@mote/core-design-system";
 import {
-  PlatformBrandIcon,
-  maskEmailOrIdentity,
   useAIPlatformPlugin,
+  type PricingState,
+  type UsageCapabilities,
   type UsageDashboardResult,
+  type UsageEvent,
+  type UsageEventsPage,
 } from "@mote/ai-sdk";
-import { UsageOverviewTab } from "./UsageOverviewTab";
-import { UsageEventsTab } from "./UsageEventsTab";
-import { UsagePricingTab } from "./UsagePricingTab";
 import type { UsageModalTab } from "./openUsageWindow";
+import { UsageOverviewTab, type UsageDatePreset } from "./UsageOverviewTab";
+import { UsageEventsTab } from "./UsageEventsTab";
+import { UsageQuotaPricingTab } from "./UsageQuotaPricingTab";
+import { UsageThemeStyle } from "./UsageSurfaceTokens";
+
+const DragRegionStyle = { WebkitAppRegion: "drag" } as React.CSSProperties;
+const NoDragStyle = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
 
 export interface PlatformUsageViewProps {
   readonly platform: string;
@@ -19,20 +25,51 @@ export interface PlatformUsageViewProps {
   readonly initialAccountKey?: string;
   readonly initialTab?: UsageModalTab;
   readonly targetVersion?: number;
+  readonly displayCurrency?: string;
+  readonly pricingMode?: string;
   readonly privacyMode?: boolean;
   readonly standaloneWindow?: boolean;
-  readonly onClose?: () => void;
+  readonly onClose: () => void;
   readonly onMinimize?: () => void;
   readonly onMaximize?: () => void;
+  readonly onUpdateDisplayPrefs?: (patch: {
+    readonly displayCurrency?: string;
+    readonly pricingMode?: "standard" | "promo";
+  }) => Promise<void>;
   readonly onOpenSettings?: () => void;
+  readonly onAfterManualScan?: (platform: string) => void;
 }
 
-const PRESETS = [
-  { value: "24h", label: "近 24 小时" },
-  { value: "7d", label: "近 7 天" },
-  { value: "30d", label: "近 30 天" },
-  { value: "cycle", label: "当前周期" },
-] as const;
+const FALLBACK_CAPABILITIES: UsageCapabilities = {
+  platform: "",
+  mode: "token_full",
+  sourceKind: "local",
+  sourceLabel: "",
+  hasCacheMetrics: true,
+  hasLatencyMetrics: false,
+  hasErrorEvents: true,
+  hasBucketPrediction: true,
+  hasPricingTable: true,
+  hasSmartRefresh: false,
+  canManualSync: true,
+  dataSourceHint: "",
+};
+
+const ALL_TABS: readonly {
+  readonly id: "overview" | "requests" | "errors" | "quota";
+  readonly label: string;
+}[] = [
+  { id: "overview", label: "概览" },
+  { id: "requests", label: "请求事件" },
+  { id: "errors", label: "错误事件" },
+  { id: "quota", label: "额度与价格" },
+];
+
+function normalizeTab(raw: string | undefined): string {
+  const clean = (raw ?? "").trim().toLowerCase();
+  if (clean === "pricing") return "quota";
+  return clean || "overview";
+}
 
 export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
   platform,
@@ -40,218 +77,621 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
   initialAccountKey = "all",
   initialTab = "overview",
   targetVersion = 0,
+  displayCurrency: propCurrencyInput,
+  pricingMode: propPricingModeInput,
   privacyMode = false,
   standaloneWindow = false,
   onClose,
   onMinimize,
   onMaximize,
+  onUpdateDisplayPrefs,
   onOpenSettings,
+  onAfterManualScan,
 }) => {
   const cleanPlatform = platform.trim().toLowerCase();
   const plugin = useAIPlatformPlugin(cleanPlatform);
+  const platformLabel = plugin?.displayName ?? cleanPlatform;
+
+  const dashSeqRef = useRef(0);
+  const evSeqRef = useRef(0);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+
+  const [tab, setTab] = useState<string>(() => normalizeTab(initialTab));
+  const [preset, setPreset] = useState<UsageDatePreset>("weeklyQuota");
   const [accountKey, setAccountKey] = useState(initialAccountKey || "all");
-  const [preset, setPreset] = useState<string>("7d");
-  const [activeTab, setActiveTab] = useState<string>(initialTab || "overview");
+  const [modelFilter, setModelFilter] = useState("");
+  const [query, setQuery] = useState("");
+  const [eventModel, setEventModel] = useState("all");
+  const [eventModelGroup, setEventModelGroup] = useState("");
+  const [eventStatus, setEventStatus] = useState("all");
+
   const [dashboard, setDashboard] = useState<UsageDashboardResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [reloadTick, setReloadTick] = useState(0);
+  const [dashLoading, setDashLoading] = useState(false);
+  const [eventsPage, setEventsPage] = useState<UsageEventsPage | null>(null);
+  const [eventsItems, setEventsItems] = useState<readonly UsageEvent[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [pricing, setPricing] = useState<PricingState | null>(null);
+  const [refreshingPricing, setRefreshingPricing] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [optimisticCurrency, setOptimisticCurrency] = useState<string | null>(null);
+  const [optimisticPricingMode, setOptimisticPricingMode] = useState<"standard" | "promo" | null>(null);
+  const [isScrolled, setIsScrolled] = useState(false);
 
-  useEffect(() => {
-    setAccountKey(initialAccountKey || "all");
-    setActiveTab(initialTab || "overview");
-  }, [cleanPlatform, initialAccountKey, initialTab, targetVersion]);
-
-  const loadDashboard = useCallback(
-    async (forceScan = false) => {
-      setLoading(true);
-      try {
-        const res = (await env.backend.call("ai.getUsageDashboard", {
-          platform: cleanPlatform,
-          preset,
-          accountKey: accountKey === "all" ? "" : accountKey,
-          forceScan,
-        })) as unknown as UsageDashboardResult;
-        setDashboard(res);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [accountKey, cleanPlatform, env.backend, preset],
-  );
-
-  useEffect(() => {
-    void loadDashboard(false);
-  }, [loadDashboard, reloadTick]);
+  const capabilities = dashboard?.capabilities ?? FALLBACK_CAPABILITIES;
+  const propCurrency = propCurrencyInput || dashboard?.currency || "USD";
+  const propPricingMode = propPricingModeInput || dashboard?.pricingMode || "standard";
+  const currency = optimisticCurrency ?? propCurrency;
+  const pricingMode = optimisticPricingMode ?? propPricingMode;
+  const fxRate =
+    dashboard?.currency === currency
+      ? dashboard.fxRate
+      : (pricing?.fxRates?.[currency] ?? dashboard?.fxRate ?? 1);
 
   const extraTabs = useMemo(() => {
     if (!plugin?.renderUsageExtraTabs) return [];
     return plugin.renderUsageExtraTabs({
       platform: cleanPlatform,
       dashboard,
+      loading: dashLoading,
+      preset,
       accountKey,
-      currency: dashboard?.currency ?? "USD",
-      fxRate: dashboard?.fxRate ?? 1,
+      privacyMode,
+      currency,
+      fxRate,
+      onChangePreset: (next) => setPreset(next as UsageDatePreset),
+      onChangeAccount: setAccountKey,
     });
-  }, [accountKey, cleanPlatform, dashboard, plugin]);
+  }, [accountKey, cleanPlatform, currency, dashLoading, dashboard, fxRate, plugin, preset, privacyMode]);
 
-  const tabs = useMemo(() => {
-    const base: Array<{ readonly id: string; readonly label: string }> = [
-      { id: "overview", label: "用量总览" },
-      { id: "requests", label: "请求明细" },
-    ];
-    if (dashboard?.capabilities.hasErrorEvents) {
-      base.push({ id: "errors", label: "错误诊断" });
+  const primaryReplacementTab = useMemo(
+    () => extraTabs.find((t) => t.replacesStandardViews) ?? null,
+    [extraTabs],
+  );
+  const isSnapshotOnlyMode = capabilities.mode === "credits_snapshot" || Boolean(primaryReplacementTab);
+
+  const visibleTabs = useMemo(() => {
+    if (isSnapshotOnlyMode) {
+      return [];
     }
-    if (dashboard?.capabilities.hasPricingTable) {
-      base.push({ id: "pricing", label: "模型价目" });
-    }
+    const base: Array<{ readonly id: string; readonly label: string }> = ALL_TABS.filter((t) => {
+      if (t.id === "errors") return capabilities.hasErrorEvents;
+      if (t.id === "quota") return capabilities.hasBucketPrediction || capabilities.hasPricingTable;
+      return true;
+    });
     for (const ext of extraTabs) {
-      base.push({ id: ext.id, label: ext.label });
+      if (!ext.replacesStandardViews) {
+        base.push({ id: ext.id, label: ext.label });
+      }
     }
     return base;
-  }, [dashboard?.capabilities.hasErrorEvents, dashboard?.capabilities.hasPricingTable, extraTabs]);
+  }, [capabilities.hasBucketPrediction, capabilities.hasErrorEvents, capabilities.hasPricingTable, extraTabs, isSnapshotOnlyMode]);
 
-  const handleManualSync = async () => {
-    setLoading(true);
+  useEffect(() => {
+    if (visibleTabs.length > 0 && !visibleTabs.some((t) => t.id === tab)) {
+      setTab("overview");
+    }
+  }, [tab, visibleTabs]);
+
+  useEffect(() => {
+    setOptimisticCurrency(null);
+  }, [propCurrencyInput, targetVersion]);
+
+  useEffect(() => {
+    setOptimisticPricingMode(null);
+  }, [propPricingModeInput, targetVersion]);
+
+  useEffect(() => {
+    setTab(normalizeTab(initialTab));
+    setPreset("weeklyQuota");
+    setAccountKey(initialAccountKey || "all");
+    setModelFilter("");
+    setEventModel("all");
+    setEventModelGroup("");
+    setEventStatus("all");
+    setQuery("");
+    setDashboard(null);
+    setEventsPage(null);
+    setEventsItems([]);
+    setPricing(null);
+  }, [cleanPlatform, initialAccountKey, initialTab, targetVersion]);
+
+  useEffect(() => {
+    if (scrollBodyRef.current) {
+      scrollBodyRef.current.scrollTop = 0;
+    }
+    setIsScrolled(false);
+  }, [cleanPlatform, tab]);
+
+  const loadDashboard = useCallback(
+    async (forceScan = false) => {
+      const seq = ++dashSeqRef.current;
+      setDashLoading(true);
+      try {
+        const res = (await env.backend.call("ai.getUsageDashboard", {
+          platform: cleanPlatform,
+          preset,
+          accountKey: accountKey || "all",
+          modelFilter,
+          forceScan,
+        })) as unknown as UsageDashboardResult;
+        if (seq === dashSeqRef.current && res) {
+          setDashboard({
+            ...res,
+            platform: res.platform || cleanPlatform,
+            capabilities: res.capabilities ?? FALLBACK_CAPABILITIES,
+          });
+        }
+      } catch {
+        // ignore transient error
+      } finally {
+        if (seq === dashSeqRef.current) setDashLoading(false);
+      }
+    },
+    [accountKey, cleanPlatform, env, modelFilter, preset],
+  );
+
+  const loadEvents = useCallback(
+    async (opts: { errorsOnly: boolean; offset: number; append: boolean; forceScan?: boolean }) => {
+      if (isSnapshotOnlyMode) return;
+      const seq = ++evSeqRef.current;
+      setEventsLoading(true);
+      try {
+        const res = (await env.backend.call("ai.getUsageEvents", {
+          platform: cleanPlatform,
+          errorsOnly: opts.errorsOnly,
+          query,
+          accountKey: accountKey || "all",
+          model: eventModel,
+          modelGroup: eventModelGroup,
+          status: opts.errorsOnly ? "all" : eventStatus,
+          offset: opts.offset,
+          limit: 50,
+          forceScan: Boolean(opts.forceScan),
+        })) as unknown as UsageEventsPage;
+        if (seq === evSeqRef.current && res) {
+          setEventsPage(res);
+          setEventsItems((prev) => (opts.append ? [...prev, ...(res.items ?? [])] : (res.items ?? [])));
+        }
+      } catch {
+        // ignore
+      } finally {
+        if (seq === evSeqRef.current) setEventsLoading(false);
+      }
+    },
+    [accountKey, cleanPlatform, env, eventModel, eventModelGroup, eventStatus, isSnapshotOnlyMode, query],
+  );
+
+  const loadPricing = useCallback(async () => {
+    if (isSnapshotOnlyMode) return;
+    try {
+      const res = (await env.backend.call("ai.getUsagePricing", {
+        platform: cleanPlatform,
+      })) as unknown as PricingState;
+      if (res) setPricing(res);
+    } catch {
+      // ignore
+    }
+  }, [cleanPlatform, env, isSnapshotOnlyMode]);
+
+  useEffect(() => {
+    if (tab === "overview" || tab === "quota" || isSnapshotOnlyMode) {
+      void loadDashboard(false);
+    }
+    if (tab === "quota" && !isSnapshotOnlyMode) {
+      void loadPricing();
+    }
+  }, [isSnapshotOnlyMode, loadDashboard, loadPricing, propCurrencyInput, propPricingModeInput, tab, targetVersion]);
+
+  useEffect(() => {
+    if (isSnapshotOnlyMode || (tab !== "requests" && tab !== "errors")) return;
+    void loadEvents({ errorsOnly: tab === "errors", offset: 0, append: false });
+  }, [isSnapshotOnlyMode, loadEvents, propCurrencyInput, propPricingModeInput, tab, targetVersion]);
+
+  const handleManualScan = async () => {
+    setScanning(true);
     try {
       await env.backend.call("ai.triggerUsageScan", { platform: cleanPlatform, forceReparse: true });
-      setReloadTick((t) => t + 1);
+      if (tab === "overview" || tab === "quota" || isSnapshotOnlyMode) {
+        await loadDashboard(true);
+      } else {
+        await loadEvents({
+          errorsOnly: tab === "errors",
+          offset: 0,
+          append: false,
+          forceScan: true,
+        });
+      }
+      onAfterManualScan?.(cleanPlatform);
     } finally {
-      setLoading(false);
+      setScanning(false);
     }
   };
 
-  const title = plugin?.displayName ?? cleanPlatform.toUpperCase();
-  const accountOptions = useMemo(() => {
-    const opts = [{ value: "all", label: "全部账号" }];
-    for (const acc of dashboard?.availableAccounts ?? []) {
-      opts.push({ value: acc, label: maskEmailOrIdentity(acc, privacyMode) });
+  const handleToggleCurrency = async () => {
+    const nextCurrency = currency === "USD" ? "CNY" : "USD";
+    setOptimisticCurrency(nextCurrency);
+    try {
+      await onUpdateDisplayPrefs?.({ displayCurrency: nextCurrency });
+      if (tab === "overview" || tab === "quota") {
+        await loadDashboard(false);
+      } else {
+        await loadEvents({ errorsOnly: tab === "errors", offset: 0, append: false });
+      }
+      if (tab === "quota") {
+        await loadPricing();
+      }
+    } catch {
+      setOptimisticCurrency(null);
     }
-    return opts;
-  }, [dashboard?.availableAccounts, privacyMode]);
+  };
 
-  const activeExtraTab = extraTabs.find((t) => t.id === activeTab);
+  const handleChangePricingMode = async (mode: "standard" | "promo") => {
+    setOptimisticPricingMode(mode);
+    try {
+      await onUpdateDisplayPrefs?.({ pricingMode: mode });
+      if (tab === "overview" || tab === "quota") {
+        await loadDashboard(false);
+      } else {
+        await loadEvents({ errorsOnly: tab === "errors", offset: 0, append: false });
+      }
+      if (tab === "quota") {
+        await loadPricing();
+      }
+    } catch {
+      setOptimisticPricingMode(null);
+    }
+  };
+
+  const handleRefreshPricing = async () => {
+    setRefreshingPricing(true);
+    try {
+      const res = (await env.backend.call("ai.refreshUsagePricing", {
+        platform: cleanPlatform,
+      })) as unknown as PricingState;
+      if (res) setPricing(res);
+      showMoteToast("已同步最新模型参考价与汇率");
+    } catch (e) {
+      showMoteToast(`同步失败，已保持内置基准：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setRefreshingPricing(false);
+    }
+  };
+
+  const scanTitle =
+    capabilities.sourceKind === "cloud"
+      ? `拉取 ${platformLabel} 云端用量明细并刷新统计（带冷却保护）`
+      : `重新扫描本机 ${platformLabel} 会话日志并刷新统计`;
+
+  const showNoticeBanner =
+    !isSnapshotOnlyMode && !plugin?.hideUsageSourceBadge && Boolean(capabilities.limitationNotice || dashboard?.syncHint);
+  const showPromoToggle = Boolean(
+    capabilities.hasSmartRefresh || pricing?.rates?.some((r) => Boolean(r.until && r.nextInput)),
+  );
+  const periodPresetLabel =
+    plugin?.usagePeriodPresetLabel ??
+    (capabilities.hasSmartRefresh ? "本轮周限额内用量" : "当前配额周期用量");
+  const quotaSectionTitle =
+    plugin?.usageQuotaSectionTitle ??
+    (capabilities.hasSmartRefresh ? "预测周额度与 5 小时窗口校准" : "当前配额周期与额度校准");
+
+  const activeExtraTab = extraTabs.find((t) => t.id === tab);
 
   return (
     <div
+      data-testid="platform-usage-modal"
       className="flex h-full w-full flex-col overflow-hidden"
-      style={{ backgroundColor: "var(--mote-app-bg)", color: "var(--mote-text-primary)" }}
-      data-testid="platform-usage-view"
+      style={{
+        ...UsageThemeStyle,
+        backgroundColor: "var(--usage-canvas)",
+        color: "var(--mote-text-primary)",
+        border: standaloneWindow ? "1px solid var(--mote-border)" : undefined,
+      }}
     >
-      {/* 顶部标题栏与筛选控件 */}
       <header
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-3"
-        style={{ backgroundColor: "var(--mote-surface)", borderBottom: "1px solid var(--mote-border)" }}
+        data-testid="platform-usage-header"
+        onMouseDown={
+          standaloneWindow
+            ? (e) => {
+                if (e.button !== 0) return;
+                if ((e.target as HTMLElement).closest('button, input, a, [role="tab"], [data-no-drag="true"]')) return;
+                env.backend.startWindowDrag?.();
+              }
+            : undefined
+        }
+        onDoubleClick={
+          standaloneWindow && onMaximize
+            ? (e) => {
+                if (e.button !== 0) return;
+                if ((e.target as HTMLElement).closest('button, input, a, [role="tab"], [data-no-drag="true"]')) return;
+                onMaximize();
+              }
+            : undefined
+        }
+        className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 px-6 pt-3.5 pb-3 select-none transition-[border-color] duration-150"
+        style={{
+          ...(standaloneWindow ? DragRegionStyle : undefined),
+          backgroundColor: "var(--usage-canvas)",
+          borderBottom: isScrolled
+            ? "1px solid var(--usage-card-border)"
+            : "1px solid transparent",
+        }}
       >
-        <div className="flex items-center gap-2.5">
-          <span style={{ color: plugin?.brandColorLight ?? "var(--mote-accent)" }}>
-            <PlatformBrandIcon platformId={cleanPlatform} size={18} />
-          </span>
-          <div className="flex flex-col">
-            <span className="text-[14px] font-semibold leading-tight">{title} 用量统计</span>
-            {dashboard?.capabilities.sourceLabel && (
-              <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                {dashboard.capabilities.sourceLabel}
-              </span>
-            )}
-          </div>
+        <div className="flex min-w-0 items-center gap-2" data-testid="platform-usage-header-left-spacer">
+          <BarChart3 size={16} className="shrink-0" style={{ color: "var(--usage-primary)" }} />
+          <h2
+            className="truncate text-[15px] font-semibold tracking-[-0.02em]"
+            style={{ color: "var(--mote-text-primary)" }}
+          >
+            {platformLabel} 用量统计
+          </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-40">
-            <MoteSelect value={accountKey} options={accountOptions} onValueChange={setAccountKey} />
-          </div>
-          <div className="w-28">
-            <MoteSelect
-              value={preset}
-              options={PRESETS.map((p) => ({ value: p.value, label: p.label }))}
-              onValueChange={setPreset}
-            />
-          </div>
-          <MoteButton
-            size="sm"
-            variant="secondary"
-            disabled={loading}
-            icon={<RefreshCw size={12} className={loading ? "animate-spin" : ""} />}
-            onClick={() => void handleManualSync()}
-          >
-            重新扫描
-          </MoteButton>
-          {onOpenSettings && (
-            <MoteButton size="sm" variant="ghost" icon={<Settings2 size={13} />} onClick={onOpenSettings} />
+        <div className="flex justify-center">
+          {visibleTabs.length > 0 && (
+            <div
+              role="tablist"
+              aria-label="统计视图切换"
+              data-no-drag="true"
+              style={{
+                ...(standaloneWindow ? NoDragStyle : undefined),
+                backgroundColor: "var(--usage-pill-track)",
+                border: "1px solid var(--usage-card-border)",
+              }}
+              className="inline-flex items-center gap-0.5 rounded-full p-[3px]"
+            >
+              {visibleTabs.map((t) => {
+                const active = tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={`platform-usage-tab-${t.id}`}
+                    onClick={() => setTab(t.id)}
+                    className="mote-focus-ring inline-flex h-[28px] items-center justify-center rounded-full px-3.5 text-[13px] whitespace-nowrap cursor-pointer transition-colors"
+                    style={{
+                      fontWeight: active ? 500 : 400,
+                      backgroundColor: active ? "var(--usage-pill-active)" : "transparent",
+                      color: active ? "var(--mote-text-primary)" : "var(--mote-text-secondary)",
+                      boxShadow: active ? "var(--mote-shadow-pill)" : "none",
+                    }}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
           )}
-          {standaloneWindow && (
-            <div className="ml-1 flex items-center gap-1 pl-2" style={{ borderLeft: "1px solid var(--mote-border)" }}>
-              {onMinimize && (
-                <MoteButton size="sm" variant="ghost" icon={<Minus size={13} />} onClick={onMinimize} />
+        </div>
+
+        <div className="flex items-center justify-end" data-testid="platform-usage-header-right-spacer">
+          <div
+            className="inline-flex items-center gap-1.5"
+            data-no-drag="true"
+            style={standaloneWindow ? NoDragStyle : undefined}
+          >
+          {!isSnapshotOnlyMode && (
+            <button
+              type="button"
+              data-testid="platform-usage-toggle-currency"
+              title="切换参考费用显示币种 (USD / CNY)"
+              onClick={() => void handleToggleCurrency()}
+              className="mote-focus-ring inline-flex h-8 items-center rounded-full px-3 text-[12px] font-medium tabular-nums cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+              style={{
+                backgroundColor: "var(--usage-card-bg)",
+                color: "var(--mote-text-secondary)",
+                border: "1px solid var(--usage-card-border)",
+              }}
+            >
+              {currency === "USD" ? "USD $" : "CNY ¥"}
+            </button>
+          )}
+          <MoteIconButton
+            title={scanTitle}
+            aria-label="刷新用量统计"
+            data-testid="platform-usage-rescan"
+            disabled={scanning}
+            onClick={() => void handleManualScan()}
+            className="rounded-full"
+          >
+            <RefreshCw size={14} className={scanning ? "animate-spin" : ""} />
+          </MoteIconButton>
+
+          {standaloneWindow && (onMinimize || onMaximize) && (
+            <span
+              className="mx-0.5 h-4 w-px shrink-0"
+              style={{ backgroundColor: "var(--usage-card-border)" }}
+            />
+          )}
+
+          {standaloneWindow && onMinimize && (
+            <button
+              type="button"
+              aria-label="最小化统计窗口"
+              title="最小化"
+              data-testid="platform-usage-minimize"
+              onClick={onMinimize}
+              className="mote-focus-ring inline-flex h-8 w-8 items-center justify-center rounded-full cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+              style={{ color: "var(--mote-text-secondary)" }}
+            >
+              <Minus size={14} />
+            </button>
+          )}
+          {standaloneWindow && onMaximize && (
+            <button
+              type="button"
+              aria-label="最大化或还原统计窗口"
+              title="最大化 / 还原"
+              data-testid="platform-usage-maximize"
+              onClick={onMaximize}
+              className="mote-focus-ring inline-flex h-8 w-8 items-center justify-center rounded-full cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+              style={{ color: "var(--mote-text-secondary)" }}
+            >
+              <Square size={12} />
+            </button>
+          )}
+
+          <button
+            type="button"
+            aria-label="关闭统计窗口"
+            title="关闭窗口 (Esc)"
+            data-testid="platform-usage-close"
+            onClick={onClose}
+            className={`mote-focus-ring inline-flex h-8 w-8 items-center justify-center rounded-full cursor-pointer transition-colors ${
+              standaloneWindow
+                ? "hover:bg-[var(--mote-danger-soft)] hover:text-[var(--mote-danger)]"
+                : "hover:bg-[var(--mote-surface-subtle)]"
+            }`}
+            style={{ color: "var(--mote-text-secondary)" }}
+          >
+            <X size={16} />
+          </button>
+          </div>
+        </div>
+      </header>
+
+      <div
+        ref={scrollBodyRef}
+        onScroll={(e) => {
+          const next = e.currentTarget.scrollTop > 4;
+          setIsScrolled((prev) => (prev === next ? prev : next));
+        }}
+        className="min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-7"
+      >
+        <div data-testid="platform-usage-content-wrap" className="mx-auto w-full max-w-[1280px]">
+          {isSnapshotOnlyMode ? (
+            primaryReplacementTab ? (
+              primaryReplacementTab.render()
+            ) : (
+              <div
+                className="flex items-start gap-2 rounded-[12px] px-3.5 py-3 text-xs"
+                style={{
+                  backgroundColor: "var(--mote-surface-subtle)",
+                  border: "1px solid var(--usage-card-border)",
+                  color: "var(--mote-text-secondary)",
+                }}
+              >
+                <Info size={14} className="mt-0.5 shrink-0" style={{ color: "var(--usage-primary)" }} />
+                <span>{capabilities.limitationNotice || "当前平台采用积分快照模式，暂未提供 Token 明细。"}</span>
+              </div>
+            )
+          ) : activeExtraTab ? (
+            activeExtraTab.render()
+          ) : (
+            <div className="flex flex-col gap-4">
+              {showNoticeBanner && (
+                <div
+                  data-testid="platform-usage-notice"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3.5 py-2.5 text-xs"
+                  style={{
+                    backgroundColor: "var(--mote-surface-subtle)",
+                    border: "1px solid var(--usage-card-border)",
+                    color: "var(--mote-text-secondary)",
+                  }}
+                >
+                  <span className="flex min-w-0 items-start gap-2">
+                    <Info size={14} className="mt-0.5 shrink-0" style={{ color: "var(--usage-primary)" }} />
+                    <span>{dashboard?.syncHint || capabilities.limitationNotice}</span>
+                  </span>
+                  {capabilities.sourceKind === "cloud" && (
+                    <button
+                      type="button"
+                      disabled={scanning}
+                      onClick={() => void handleManualScan()}
+                      className="shrink-0 font-medium underline cursor-pointer disabled:opacity-50"
+                      style={{ color: "var(--usage-primary)" }}
+                    >
+                      {scanning ? "同步中..." : "立即同步云端明细"}
+                    </button>
+                  )}
+                </div>
               )}
-              {onMaximize && (
-                <MoteButton size="sm" variant="ghost" icon={<Square size={11} />} onClick={onMaximize} />
+
+              {tab === "overview" && (
+                <UsageOverviewTab
+                  dashboard={dashboard}
+                  loading={dashLoading}
+                  preset={preset}
+                  accountEmail={accountKey}
+                  modelFilter={modelFilter}
+                  privacyMode={privacyMode}
+                  platformLabel={platformLabel}
+                  periodPresetLabel={periodPresetLabel}
+                  hasErrorEvents={capabilities.hasErrorEvents}
+                  onChangePreset={setPreset}
+                  onChangeAccount={setAccountKey}
+                  onToggleModelFilter={(mid) => setModelFilter((prev) => (prev === mid ? "" : mid))}
+                  onDrillDown={({ tab: nextTab, modelGroup }) => {
+                    if (nextTab === "errors" && !capabilities.hasErrorEvents) return;
+                    if (modelGroup) {
+                      setEventModelGroup(modelGroup);
+                      setEventModel("all");
+                    }
+                    setTab(nextTab);
+                  }}
+                />
               )}
-              {onClose && (
-                <MoteButton size="sm" variant="ghost" icon={<X size={13} />} onClick={onClose} />
+
+              {(tab === "requests" || tab === "errors") && (
+                <UsageEventsTab
+                  errorsOnly={tab === "errors"}
+                  page={eventsPage}
+                  items={eventsItems}
+                  loading={eventsLoading}
+                  query={query}
+                  accountEmail={accountKey}
+                  model={eventModel}
+                  modelGroup={eventModelGroup}
+                  status={eventStatus}
+                  privacyMode={privacyMode}
+                  onChangeQuery={setQuery}
+                  onChangeAccount={setAccountKey}
+                  onChangeModel={(m) => {
+                    setEventModel(m);
+                    setEventModelGroup("");
+                  }}
+                  onClearModelGroup={() => setEventModelGroup("")}
+                  onChangeStatus={setEventStatus}
+                  onLoadMore={() =>
+                    void loadEvents({
+                      errorsOnly: tab === "errors",
+                      offset: eventsItems.length,
+                      append: true,
+                    })
+                  }
+                  onResetFilters={() => {
+                    setQuery("");
+                    setEventModel("all");
+                    setEventModelGroup("");
+                    setEventStatus("all");
+                    setAccountKey("all");
+                  }}
+                />
+              )}
+
+              {tab === "quota" && (
+                <UsageQuotaPricingTab
+                  buckets={dashboard?.bucketEstimates ?? []}
+                  smartRefresh={capabilities.hasSmartRefresh ? (dashboard?.smartRefresh ?? null) : null}
+                  pricing={pricing}
+                  refreshingPricing={refreshingPricing}
+                  currency={currency}
+                  fxRate={fxRate}
+                  pricingMode={pricingMode}
+                  privacyMode={privacyMode}
+                  showPromoToggle={showPromoToggle}
+                  sectionTitle={quotaSectionTitle}
+                  smartRefreshNote={plugin?.usageSmartRefreshNote}
+                  onRefreshPricing={() => void handleRefreshPricing()}
+                  onChangePricingMode={(m) => void handleChangePricingMode(m)}
+                  onOpenSettings={onOpenSettings}
+                />
               )}
             </div>
           )}
         </div>
-      </header>
-
-      {/* 标签导航 */}
-      <nav
-        className="flex shrink-0 items-center gap-1 px-4 py-2"
-        style={{ backgroundColor: "var(--mote-surface)", borderBottom: "1px solid var(--mote-border)" }}
-      >
-        {tabs.map((tab) => {
-          const active = tab.id === activeTab;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className="rounded-[8px] px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer"
-              style={{
-                backgroundColor: active ? "var(--mote-accent-soft)" : "transparent",
-                color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-              }}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </nav>
-
-      {/* 主内容区 */}
-      <main className="flex-1 overflow-y-auto p-4">
-        {activeExtraTab ? (
-          activeExtraTab.render()
-        ) : activeTab === "requests" ? (
-          <UsageEventsTab
-            env={env}
-            platform={cleanPlatform}
-            accountKey={accountKey}
-            errorsOnly={false}
-            privacyMode={privacyMode}
-            reloadTick={reloadTick}
-          />
-        ) : activeTab === "errors" ? (
-          <UsageEventsTab
-            env={env}
-            platform={cleanPlatform}
-            accountKey={accountKey}
-            errorsOnly
-            privacyMode={privacyMode}
-            reloadTick={reloadTick}
-          />
-        ) : activeTab === "pricing" ? (
-          <UsagePricingTab env={env} platform={cleanPlatform} />
-        ) : dashboard ? (
-          <UsageOverviewTab dashboard={dashboard} />
-        ) : (
-          <div className="py-16 text-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-            正在加载用量仪表盘...
-          </div>
-        )}
-      </main>
+      </div>
     </div>
   );
 };

@@ -7,5 +7,6 @@ export * from "./pluginRegistry";
 export * from "./filters";
 export * from "./pinnedPlatforms";
 export * from "./formatters";
+export * from "./quickView";
 export * from "./store/aiStore";
 export * from "./hooks";

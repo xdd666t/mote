@@ -14,7 +14,7 @@ import { workbuddyAIPlugin, workbuddyFeatureManifest } from "@mote/feature-workb
 /**
  * 桌面应用静态内置侧边栏 Tab 清单装配表：
  * - AI 平台体系彻底按侧边栏 Tab 拆分为 8 个平级自治模块（AI 总览 + 7 个平台，默认固定总览与常用 3 平台）
- * - 系统工具常驻内置；重型非 AI 工坊由 BoundlessLifecycleSync 运行期动态挂载与卸载
+ * - 系统工具常驻内置；重型非 AI 扩展功能由 BoundlessLifecycleSync 运行期动态挂载与卸载
  */
 export const DESKTOP_FEATURE_MANIFESTS: readonly FeatureManifest[] = [
   aiOverviewFeatureManifest,

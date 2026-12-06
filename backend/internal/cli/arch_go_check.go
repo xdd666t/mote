@@ -73,12 +73,12 @@ func checkGoBoundariesAndLineCaps(internalRoot string) []string {
 			if lines > maxGoLines {
 				errs = append(errs, fmt.Sprintf("Go 单文件超行数上限 (%d > %d): %s", lines, maxGoLines, slashRel))
 			}
-			// core/persistence 严禁硬编码独立业务工坊键或迁移私货
+			// core/persistence 严禁硬编码独立业务模块键或迁移私货
 			if strings.HasPrefix(slashRel, "core/persistence/") && slashRel != "core/persistence/operation_trace.go" {
 				text := string(raw)
 				for _, tok := range forbiddenCorePersistenceTokens {
 					if strings.Contains(text, tok) {
-						errs = append(errs, fmt.Sprintf("core/persistence 禁止硬编码业务工坊轨迹键 (%s 含 %s)", slashRel, tok))
+						errs = append(errs, fmt.Sprintf("core/persistence 禁止硬编码业务模块轨迹键 (%s 含 %s)", slashRel, tok))
 					}
 				}
 			}

@@ -1,0 +1,142 @@
+import React from "react";
+import { CalendarCheck2 } from "lucide-react";
+import { MoteBadge, MoteButton, showMoteToast } from "@mote/core-design-system";
+import {
+  formatCredits,
+  maskIdentity,
+  planBadgeTone,
+  useAIStore,
+  type PlatformAutoGuardRenderContext,
+  type PlatformOverviewBodyContext,
+  type PlatformToolbarRenderContext,
+} from "@mote/ai-sdk";
+import { AutoGuardSettingCard, PlatformCheckinAllButton } from "@mote/ai-workbench";
+import type { WorkBuddyPayload, WorkBuddyQuota, WorkBuddySettings } from "./types";
+
+export const ActiveWorkBuddySummary: React.FC<{
+  readonly ctx: PlatformOverviewBodyContext<WorkBuddyPayload, WorkBuddyQuota>;
+}> = ({ ctx }) => {
+  const { account, privacyMode } = ctx;
+  const p = account.payload ?? {};
+  const q = account.quota;
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span
+          className="truncate text-[13px] font-semibold"
+          style={{ color: "var(--mote-text-primary)" }}
+        >
+          {maskIdentity(p.nickname || account.identity || p.uid, privacyMode)}
+        </span>
+        <MoteBadge tone={planBadgeTone(q?.planBadge)}>{q?.planLabel || "待刷新"}</MoteBadge>
+      </div>
+      <div className="flex items-baseline justify-between gap-2">
+        <span
+          className="font-mono text-[18px] font-bold tabular-nums"
+          style={{ color: "var(--mote-text-primary)" }}
+        >
+          {q?.unlimited ? "无限制" : q?.hasTotalLeft ? formatCredits(q.totalLeft) : "--"}
+          {!q?.unlimited && q?.hasTotalLeft && (
+            <span
+              className="ml-1 text-[11px] font-normal"
+              style={{ color: "var(--mote-text-tertiary)" }}
+            >
+              积分
+            </span>
+          )}
+        </span>
+        <div className="flex items-center gap-1.5">
+          {q && (q.expiring24h ?? 0) > 0 && (
+            <MoteBadge tone="warning">24h到期 {formatCredits(q.expiring24h)}</MoteBadge>
+          )}
+          {p.checkin?.checkedInToday && <MoteBadge tone="success">今日已签</MoteBadge>}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const FloatingWorkBuddyBody: React.FC<{
+  readonly ctx: PlatformOverviewBodyContext<WorkBuddyPayload, WorkBuddyQuota>;
+}> = ({ ctx }) => {
+  const { account, privacyMode } = ctx;
+  const p = account.payload ?? {};
+  const q = account.quota;
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-xs font-semibold">
+          {maskIdentity(p.nickname || account.identity || p.uid, privacyMode)}
+        </span>
+        <MoteBadge tone={planBadgeTone(q?.planBadge)}>{q?.planLabel || "待刷新"}</MoteBadge>
+      </div>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-mono text-[16px] font-bold tabular-nums">
+          {q?.unlimited ? "无限制" : q?.hasTotalLeft ? `${formatCredits(q.totalLeft)} 积分` : "--"}
+        </span>
+        {q && (q.expiring24h ?? 0) > 0 && (
+          <MoteBadge tone="warning">24h到期 {formatCredits(q.expiring24h)}</MoteBadge>
+        )}
+      </div>
+    </>
+  );
+};
+
+export const WorkBuddyAutoGuardSection: React.FC<{
+  readonly ctx: PlatformAutoGuardRenderContext<WorkBuddySettings>;
+}> = ({ ctx }) => {
+  const openDialog = useAIStore((s) => s.openDialog);
+  const chk = ctx.settings.autoCheckin;
+  return (
+    <div className="grid gap-3 md:grid-cols-2">
+      <AutoGuardSettingCard>
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span
+            className="inline-flex items-center gap-1.5"
+            style={{ color: "var(--mote-text-secondary)" }}
+          >
+            <CalendarCheck2 size={13} />
+            错峰自动签到：
+            {chk?.enabled ? `${chk.startTime || "08:30"} - ${chk.endTime || "10:30"}` : "未开启"}
+          </span>
+          <MoteButton
+            size="sm"
+            variant="secondary"
+            onClick={() => openDialog({ kind: "settings", platform: "workbuddy" })}
+          >
+            配置签到窗口
+          </MoteButton>
+        </div>
+      </AutoGuardSettingCard>
+    </div>
+  );
+};
+
+export const WorkBuddyToolbarExtra: React.FC<{
+  readonly ctx: PlatformToolbarRenderContext<
+    WorkBuddyPayload,
+    WorkBuddyQuota,
+    WorkBuddySettings
+  >;
+}> = ({ ctx }) => {
+  const batchBusy = useAIStore((s) => s.batchBusy);
+  const performCheckinAll = useAIStore((s) => s.performCheckinAll);
+  if (ctx.snapshot.accounts.length === 0) return null;
+  return (
+    <PlatformCheckinAllButton
+      context={{
+        busy: batchBusy,
+        label: "一键签到",
+        testId: "wb-checkin-all-btn",
+        onCheckinAll: () =>
+          void performCheckinAll("workbuddy", "manual")
+            .then((log) =>
+              showMoteToast(
+                `WorkBuddy 批量签到完成：新签 ${log.successCount} · 已签 ${log.alreadyCheckedCount} · 失败 ${log.failedCount}`,
+              ),
+            )
+            .catch((e) => showMoteToast(e instanceof Error ? e.message : "批量签到失败")),
+      }}
+    />
+  );
+};

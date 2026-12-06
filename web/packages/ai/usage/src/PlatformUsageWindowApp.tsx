@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useScopedStore, useStore } from "@mote/core-foundation";
 import {
+  DefaultGlobalAISettings,
   createAIStore,
-  getAllAIPlatformPlugins,
   getAIPlatformPlugin,
+  getAllAIPlatformPlugins,
   type AIStoreApi,
   type GlobalAISettings,
 } from "@mote/ai-sdk";
@@ -23,6 +24,13 @@ function resolvePlatformId(raw: string | null | undefined): string {
   return getAllAIPlatformPlugins()[0]?.id ?? "";
 }
 
+function parseTab(raw: string | null | undefined): string {
+  const lower = (raw ?? "").trim().toLowerCase();
+  if (lower === "pricing") return "quota";
+  if (lower) return lower;
+  return "overview";
+}
+
 function readInitialTargetFromURL(): UsageTarget {
   if (typeof window === "undefined") {
     return { platform: resolvePlatformId(""), accountKey: "all", tab: "overview", version: 0 };
@@ -31,18 +39,20 @@ function readInitialTargetFromURL(): UsageTarget {
   return {
     platform: resolvePlatformId(params.get("platform")),
     accountKey: (params.get("account") ?? "").trim() || "all",
-    tab: (params.get("tab") ?? "").trim().toLowerCase() || "overview",
+    tab: parseTab(params.get("tab")),
     version: 0,
   };
 }
 
+export interface PlatformUsageWindowSettingsSlotProps {
+  readonly open: boolean;
+  readonly settings: GlobalAISettings;
+  readonly store: AIStoreApi;
+  readonly onClose: () => void;
+}
+
 export interface PlatformUsageWindowAppProps {
-  readonly renderSettingsDialog?: (props: {
-    readonly open: boolean;
-    readonly settings: GlobalAISettings | null;
-    readonly store: AIStoreApi;
-    readonly onClose: () => void;
-  }) => React.ReactNode;
+  readonly renderSettingsDialog?: (props: PlatformUsageWindowSettingsSlotProps) => React.ReactNode;
 }
 
 export const PlatformUsageWindowApp: React.FC<PlatformUsageWindowAppProps> = ({
@@ -59,6 +69,7 @@ export const PlatformUsageWindowApp: React.FC<PlatformUsageWindowAppProps> = ({
   }, [store]);
 
   const effectivePlatform = target.platform || overview?.catalog[0]?.id || "";
+  const settings = overview?.globalSettings ?? DefaultGlobalAISettings;
 
   const closeWindow = useCallback(() => {
     void env.backend
@@ -84,7 +95,7 @@ export const PlatformUsageWindowApp: React.FC<PlatformUsageWindowAppProps> = ({
       setTarget((prev) => ({
         platform: resolvePlatformId(payload.platform),
         accountKey: (payload.accountKey ?? "").trim() || "all",
-        tab: (payload.tab ?? "").trim().toLowerCase() || "overview",
+        tab: parseTab(payload.tab),
         version: prev.version + 1,
       }));
     });
@@ -110,11 +121,19 @@ export const PlatformUsageWindowApp: React.FC<PlatformUsageWindowAppProps> = ({
           initialAccountKey={target.accountKey}
           initialTab={target.tab}
           targetVersion={target.version}
-          privacyMode={overview?.globalSettings.privacyMode ?? false}
+          displayCurrency={settings.displayCurrency}
+          pricingMode={settings.pricingMode}
+          privacyMode={settings.privacyMode}
           standaloneWindow
           onClose={closeWindow}
           onMinimize={() => void env.backend.call("ai.minimizeUsageWindow", {}).catch(() => {})}
           onMaximize={() => void env.backend.call("ai.maximizeUsageWindow", {}).catch(() => {})}
+          onUpdateDisplayPrefs={async (patch) => {
+            await store.getState().updateGlobalSettings({
+              ...settings,
+              ...patch,
+            });
+          }}
           onOpenSettings={renderSettingsDialog ? () => setSettingsOpen(true) : undefined}
         />
       ) : (
@@ -125,7 +144,7 @@ export const PlatformUsageWindowApp: React.FC<PlatformUsageWindowAppProps> = ({
 
       {renderSettingsDialog?.({
         open: settingsOpen,
-        settings: overview?.globalSettings ?? null,
+        settings,
         store,
         onClose: () => setSettingsOpen(false),
       })}

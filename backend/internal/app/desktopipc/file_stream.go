@@ -20,7 +20,7 @@ const (
 	maxStageUploadBytes     = 512 * 1024 * 1024 // 512 MB per staged file
 )
 
-// LocalFileMeta 描述后端签发的受控本地文件句柄（供视频播放、PDF 渲染、图片画布与跨工坊 File Tray 共享）。
+// LocalFileMeta 描述后端签发的受控本地文件句柄（供跨功能流式读取与外部扩展接力共享）。
 type LocalFileMeta struct {
 	Token     string `json:"token"`
 	Path      string `json:"path"`

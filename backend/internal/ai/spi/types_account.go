@@ -22,6 +22,7 @@ type PlatformDescriptor struct {
 	MicroCode       string        `json:"microCode"`
 	BrandColorLight string                    `json:"brandColorLight"`
 	BrandColorDark  string                    `json:"brandColorDark"`
+	BrandSoftBg     string                    `json:"brandSoftBg,omitempty"`
 	GlyphKind       string                    `json:"glyphKind"`
 	GlyphLayers     []contract.GlyphLayerSpec `json:"glyphLayers,omitempty"`
 	GlyphScale      float64                   `json:"glyphScale,omitempty"`
@@ -119,6 +120,9 @@ type AccountProjection struct {
 	ResetHint       string      `json:"resetHint,omitempty"`
 	QuotaChips      []QuotaChip `json:"quotaChips,omitempty"`
 	StatusWarning   string      `json:"statusWarning,omitempty"`
+	GroupID         string      `json:"groupId,omitempty"`
+	Tags            []string    `json:"tags,omitempty"`
+	Notes           string      `json:"notes,omitempty"`
 	SearchHaystack  string      `json:"searchHaystack"`
 	CanRefresh      bool        `json:"canRefresh"`
 	CanSwitch       bool        `json:"canSwitch"`
@@ -170,12 +174,13 @@ type PlatformSnapshot struct {
 
 // OverviewPlatformCard 是 AI 总览与任务栏浮窗消费的轻量单平台视图。
 type OverviewPlatformCard struct {
-	Descriptor      PlatformDescriptor  `json:"descriptor"`
-	Revision        int64               `json:"revision"`
-	ActiveAccountID string              `json:"activeAccountId,omitempty"`
-	Summary         PlatformSummary     `json:"summary"`
-	Client          ClientStatus        `json:"client"`
-	Accounts        []AccountProjection `json:"accounts"`
+	Descriptor      PlatformDescriptor     `json:"descriptor"`
+	Revision        int64                  `json:"revision"`
+	ActiveAccountID string                 `json:"activeAccountId,omitempty"`
+	ActiveEnvelope  *PublicAccountEnvelope `json:"activeEnvelope,omitempty"`
+	Summary         PlatformSummary        `json:"summary"`
+	Client          ClientStatus           `json:"client"`
+	Accounts        []AccountProjection    `json:"accounts"`
 }
 
 // OverviewSnapshot 是全平台轻量聚合视图（供 AI 总览、任务栏浮窗与全局搜索消费）。
@@ -253,6 +258,7 @@ type UpsertAccountCmd struct {
 	CredentialsSealed string
 	Payload           json.RawMessage
 	Quota             json.RawMessage
+	ImportRefKeys     []string
 	MarkUsed          bool
 	MarkRefreshed     bool
 	SetActive         bool

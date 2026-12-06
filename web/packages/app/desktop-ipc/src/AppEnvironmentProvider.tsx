@@ -1,8 +1,8 @@
-import React, { createContext, useContext, useEffect, useMemo } from "react";
+import React, { createContext, useContext, useMemo } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { OperationTraceManager } from "@mote/core-persistence";
 import type { BackendClient } from "./BackendClient";
-import { bindCoreBackendQueryInvalidations, createMoteQueryClient } from "./queryClient";
+import { createMoteQueryClient } from "./queryClient";
 
 export interface AppEnvironment {
   readonly backend: BackendClient;
@@ -26,11 +26,6 @@ export const AppEnvironmentProvider: React.FC<{
         ? value
         : { ...value, queryClient: effectiveQueryClient },
     [value, effectiveQueryClient],
-  );
-
-  useEffect(
-    () => bindCoreBackendQueryInvalidations(value.backend, effectiveQueryClient),
-    [value.backend, effectiveQueryClient],
   );
 
   return (

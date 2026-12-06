@@ -49,7 +49,7 @@ import _ "mote/backend/internal/feature/codex"
 		"feature/ 禁止直接导入受限 ai/store 内核子包",
 		"app/desktopipc 禁止依赖 feature、ai 或 desktophost",
 		"app/background 禁止依赖 desktophost 或 mygo",
-		"core/persistence 禁止硬编码业务工坊轨迹键",
+		"core/persistence 禁止硬编码业务模块轨迹键",
 		"desktophost/ 禁止直接依赖 feature/* 或 ai/*",
 	} {
 		if !strings.Contains(joined, want) {
@@ -69,7 +69,7 @@ func TestWebBoundariesCatchAllEscapeAndIsolationViolations(t *testing.T) {
   }
 }`)
 
-	// 1. feature 反向导入 app-shell + 深层穿透 + 相对路径越狱 + 动态 import 跨包 + 跨工坊 RPC + 已清退 fe-smart-dialog + 绕过 design-system 直连 radix/sonner
+	// 1. feature 反向导入 app-shell + 深层穿透 + 相对路径越狱 + 动态 import 跨包 + 跨模块 RPC + 已清退 fe-smart-dialog + 绕过 design-system 直连 radix/sonner
 	mustWriteFile(t, filepath.Join(pkgs, "feature", "boundless-ui", "src", "bad.ts"), `
 import { ShellPage } from "@mote/app-shell";
 import { x } from "@mote/feature-systools-ui/src/secret";
@@ -123,7 +123,7 @@ export const g = ghost;
 		"禁止绕过 @mote/core-design-system 直连底层 UI 基元 (feature/boundless-ui/src/bad.ts -> sonner)",
 		"禁止相对路径越狱跨包导入",
 		"禁止前端 feature 跨包直连",
-		"禁止工坊 boundless-ui 跨模块调用 ai.* RPC/事件",
+		"禁止模块 boundless-ui 跨模块调用 ai.* RPC/事件",
 		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> react)",
 		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> sonner)",
 		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> @radix-ui/react-dialog)",
@@ -245,7 +245,7 @@ func TestScopeBoundariesAndPerFeatureGenerationIsolation(t *testing.T) {
 		t.Fatalf("expected valid ai-core scope to pass, got: %v", errs)
 	}
 
-	// 3. platform scope 禁止触碰 ai 内核与独立业务工坊
+	// 3. platform scope 禁止触碰 ai 内核与独立业务模块
 	platErrs := CheckScopeForPaths("platform", []string{
 		"backend/internal/core/contract/module.go",
 		"web/packages/app/shell/src/ShellPage.tsx",

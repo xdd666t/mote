@@ -95,8 +95,9 @@ func NormalizeSettings(in Settings) Settings {
 
 func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 	return spi.PlatformDescriptor{
-		ID: PlatformID, DisplayName: "Cursor", ShortName: "CR", MicroCode: "CR",
-		BrandColorLight: "#0891B2", BrandColorDark: "#38BDF8",
+		ID: PlatformID, DisplayName: "Cursor", ShortName: "Cursor", MicroCode: "CR",
+		BrandColorLight: "#4F46E5", BrandColorDark: "#818CF8",
+		BrandSoftBg: "rgba(79, 70, 229, 0.12)",
 		GlyphKind:   "cursor",
 		GlyphLayers: []contract.GlyphLayerSpec{{Path: cursorBrandSVG, Opacity: 1.0}},
 		GlyphScale:  2.15,

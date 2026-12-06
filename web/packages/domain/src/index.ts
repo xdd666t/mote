@@ -1,4 +1,4 @@
-// 纯无头共享领域契约与快照模型（严禁导入 react / react-dom / fe-smart-dialog，严禁堆放单工坊私有 DTO）。
+// 纯无头共享领域契约与快照模型（严禁导入 react / react-dom / fe-smart-dialog，严禁堆放单模块私有 DTO）。
 
 export type ThemeMode = "system" | "light" | "dark";
 
@@ -40,7 +40,6 @@ export interface BackupPreviewResult {
   readonly exportedAt: string;
   readonly hasSettings: boolean;
   readonly accountCount: number;
-  readonly mcpCount: number;
 }
 
 export interface LogEntry {

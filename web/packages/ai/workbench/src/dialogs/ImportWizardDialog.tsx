@@ -1,475 +1,596 @@
-import React, { useEffect, useState } from "react";
-import { Copy, Download, ExternalLink, FileUp, KeyRound, ShieldCheck, Upload, X } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileArchive,
+  FolderInput,
+  Globe,
+  KeyRound,
+  Loader2,
+  Lock,
+  Upload,
+} from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import {
   MoteBadge,
   MoteButton,
   MoteDialogFrame,
   MoteInput,
+  MoteSegmentedTabs,
   showMoteToast,
 } from "@mote/core-design-system";
 import {
-  useAIPlatformPlugin,
+  PlatformBrandIcon,
+  getAIPlatformPlugin,
+  getAllAIPlatformPlugins,
   useAIStore,
   type ImportCommitResult,
   type ImportPreviewResult,
   type OAuthSessionView,
   type PlatformSnapshot,
 } from "@mote/ai-sdk";
+import { ImportWizardOAuthTab, ImportWizardTokenTab } from "./ImportWizardAuthTabs";
+
+export type ImportWizardTab = "file" | "local" | "oauth" | "token";
 
 export interface ImportWizardDialogProps {
   readonly open: boolean;
   readonly platform: string;
-  readonly initialTab?: string;
+  readonly initialTab?: ImportWizardTab | string;
   readonly snapshot?: PlatformSnapshot;
   readonly onClose: () => void;
 }
 
-type ImportTabId = "local" | "oauth" | "custom" | "file";
+interface PreviewRequest {
+  readonly filePaths?: string[];
+  readonly fileName?: string;
+  readonly fileBytesBase64?: string;
+  readonly rawText?: string;
+  readonly passphrase?: string;
+}
+
+async function fileToBase64(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function normalizeImportTab(raw?: string): ImportWizardTab {
+  if (raw === "local" || raw === "oauth" || raw === "token" || raw === "file") return raw;
+  return "file";
+}
 
 export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
   open,
-  platform,
+  platform: initialPlatform,
   initialTab,
-  snapshot,
   onClose,
 }) => {
   const env = useAppEnvironment();
-  const plugin = useAIPlatformPlugin(platform);
+  const overview = useAIStore((s) => s.overview);
+  const platformsMap = useAIStore((s) => s.platforms);
+  const importingPlatform = useAIStore((s) => s.importingPlatform);
   const importLocal = useAIStore((s) => s.importLocal);
+  const importTokens = useAIStore((s) => s.importTokens);
   const startOAuth = useAIStore((s) => s.startOAuth);
   const submitOAuthCallback = useAIStore((s) => s.submitOAuthCallback);
   const cancelOAuth = useAIStore((s) => s.cancelOAuth);
+  const loadOverview = useAIStore((s) => s.loadOverview);
   const loadPlatform = useAIStore((s) => s.loadPlatform);
-  const liveOAuth = useAIStore((s) => s.platforms[platform]?.oauthSession ?? s.overview?.oauthSession);
 
-  const descriptor = snapshot?.descriptor;
-  const hasCustomTab = Boolean(plugin?.renderImportTab);
-  const supportsOAuth = descriptor?.supportsOAuth ?? true;
+  const plugins = getAllAIPlatformPlugins();
+  const catalogIds = useMemo(() => {
+    if (overview?.catalog && overview.catalog.length > 0) {
+      return overview.catalog.map((c) => c.id);
+    }
+    return plugins.map((p) => p.id);
+  }, [overview?.catalog, plugins]);
 
-  const resolveInitialTab = (): ImportTabId => {
-    if (initialTab === "oauth" && supportsOAuth) return "oauth";
-    if (initialTab === "custom" && hasCustomTab) return "custom";
-    if (initialTab === "file") return "file";
-    if (supportsOAuth) return "oauth";
-    if (hasCustomTab) return "custom";
-    return "local";
-  };
-
-  const [tab, setTab] = useState<ImportTabId>(resolveInitialTab);
-  const [busy, setBusy] = useState(false);
-  const [localSession, setLocalSession] = useState<OAuthSessionView | null>(null);
-  const [callbackInput, setCallbackInput] = useState("");
-
-  // File/JSON bundle import state
-  const [rawText, setRawText] = useState("");
-  const [pickedFiles, setPickedFiles] = useState<readonly string[]>([]);
-  const [passphrase, setPassphrase] = useState("");
+  const [platform, setPlatform] = useState<string>(initialPlatform || catalogIds[0] || "");
+  const [tab, setTab] = useState<ImportWizardTab>(() => normalizeImportTab(initialTab));
+  const [partitionKey, setPartitionKey] = useState("");
   const [preview, setPreview] = useState<ImportPreviewResult | null>(null);
+  const [pendingParams, setPendingParams] = useState<PreviewRequest | null>(null);
+  const [passphrase, setPassphrase] = useState("");
+  const [previewError, setPreviewError] = useState("");
+  const [selectedPlatforms, setSelectedPlatforms] = useState<Record<string, boolean>>({});
+  const [importGroups, setImportGroups] = useState(true);
+  const [refreshAfter, setRefreshAfter] = useState(true);
+  const [parsing, setParsing] = useState(false);
+  const [committing, setCommitting] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const [localSession, setLocalSession] = useState<OAuthSessionView | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setTab(resolveInitialTab());
-    setCallbackInput("");
+    setPlatform(initialPlatform || catalogIds[0] || "");
+    setTab(normalizeImportTab(initialTab));
+    setPartitionKey("");
     setPreview(null);
+    setPendingParams(null);
     setPassphrase("");
-    setRawText("");
-    setPickedFiles([]);
-  }, [open, platform, initialTab]);
+    setPreviewError("");
+    setSelectedPlatforms({});
+    setImportGroups(true);
+    setRefreshAfter(true);
+    setLocalSession(null);
+  }, [open, initialPlatform, initialTab, catalogIds]);
 
-  const activeSession =
+  const runPreview = async (params: PreviewRequest) => {
+    setParsing(true);
+    setPreviewError("");
+    try {
+      const res = (await env.backend.call("ai.previewImport", {
+        filePaths: params.filePaths,
+        fileName: params.fileName,
+        fileBytesBase64: params.fileBytesBase64,
+        rawText: params.rawText,
+        passphrase: params.passphrase,
+      })) as unknown as ImportPreviewResult;
+      setPendingParams(params);
+      setPreview(res);
+      const sel: Record<string, boolean> = {};
+      for (const p of res.platforms) {
+        if (p.count > 0) sel[p.platform] = true;
+      }
+      setSelectedPlatforms(sel);
+    } catch (err) {
+      setPreview(null);
+      setPreviewError(err instanceof Error ? err.message : "解析导入文件失败");
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const handleNativePick = async () => {
+    try {
+      const res = await env.backend.call("host.pickFiles", {
+        title: "选择 cockpit-tools 或 Mote 备份文件",
+        extensions: ["zip", "json", "txt", "mote"],
+      });
+      if (!res?.paths || res.paths.length === 0) return;
+      await runPreview({ filePaths: res.paths });
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : "选择文件失败");
+    }
+  };
+
+  const handleBrowserFile = async (file: File | undefined) => {
+    if (!file) return;
+    const b64 = await fileToBase64(file);
+    await runPreview({ fileName: file.name, fileBytesBase64: b64 });
+  };
+
+  const handleDecryptPreview = async () => {
+    if (!pendingParams || !passphrase.trim()) return;
+    await runPreview({ ...pendingParams, passphrase: passphrase.trim() });
+  };
+
+  const handleCommit = async () => {
+    if (!preview || !preview.previewId) return;
+    const chosen = preview.platforms
+      .filter((p) => p.count > 0 && selectedPlatforms[p.platform])
+      .map((p) => p.platform);
+    if (chosen.length === 0) return;
+    setCommitting(true);
+    try {
+      const res = (await env.backend.call("ai.commitImport", {
+        previewId: preview.previewId,
+        platforms: chosen,
+        importGroups,
+        refreshAfter,
+      })) as unknown as ImportCommitResult;
+      await Promise.all([loadOverview(), ...chosen.map((p) => loadPlatform(p))]);
+      showMoteToast(
+        `导入完成：新增 ${res.importedCount}，更新 ${res.updatedCount}${res.groupCount > 0 ? `，同步 ${res.groupCount} 个分组` : ""}`,
+      );
+      onClose();
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : "导入入库失败");
+    } finally {
+      setCommitting(false);
+    }
+  };
+
+  const currentPlugin = getAIPlatformPlugin(platform);
+  const currentLabel = currentPlugin?.displayName ?? platform;
+  const currentSnap = platformsMap[platform];
+  const overviewCard = overview?.platforms.find((p) => p.descriptor.id === platform);
+  const clientStatus = currentSnap?.client ?? overviewCard?.client;
+  const liveOAuth = currentSnap?.oauthSession ?? overview?.oauthSession;
+  const activeOAuth =
     liveOAuth && liveOAuth.platform === platform
       ? liveOAuth
       : localSession && localSession.platform === platform
         ? localSession
-        : null;
+        : undefined;
+  const isImportingLocal = importingPlatform === platform;
 
-  const handleImportLocal = async (target?: string) => {
-    setBusy(true);
-    try {
-      await importLocal(platform, target);
-      showMoteToast("已从本机客户端导入账号");
-      onClose();
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "本机导入失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleStartOAuth = async (mode?: string) => {
-    setBusy(true);
-    try {
-      const sess = await startOAuth(platform, mode ? { mode } : undefined);
-      setLocalSession(sess);
-      if (sess.authUrl) {
-        await env.backend.call("host.openExternal", { url: sess.authUrl }).catch(() => {});
-      }
-      showMoteToast("已发起授权登录，请在浏览器完成验证");
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "启动 OAuth 授权失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSubmitCallback = async () => {
-    if (!activeSession?.loginId || !callbackInput.trim()) return;
-    setBusy(true);
-    try {
-      await submitOAuthCallback(platform, activeSession.loginId, callbackInput.trim());
-      await loadPlatform(platform);
-      showMoteToast("授权回调提交成功");
-      onClose();
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "回调解析失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handlePickFiles = async () => {
-    try {
-      const res = await env.backend.call("host.pickFiles", {
-        title: "选择备份或导入文件",
-        extensions: ["json", "mote", "txt", "zip"],
-      });
-      if (res.paths && res.paths.length > 0) {
-        setPickedFiles(res.paths);
-      }
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "选择文件失败");
-    }
-  };
-
-  const handlePreviewBundle = async () => {
-    if (pickedFiles.length === 0 && !rawText.trim()) {
-      showMoteToast("请先选择导入文件或粘贴 JSON 文本");
-      return;
-    }
-    setBusy(true);
-    try {
-      const res = (await env.backend.call("ai.previewImport", {
-        filePaths: pickedFiles.length > 0 ? [...pickedFiles] : undefined,
-        rawText: rawText.trim() || undefined,
-        platformHint: platform,
-        passphrase: passphrase || undefined,
-      })) as unknown as ImportPreviewResult;
-      setPreview(res);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "解析导入包失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCommitBundle = async () => {
-    if (!preview?.previewId) return;
-    setBusy(true);
-    try {
-      const res = (await env.backend.call("ai.commitImport", {
-        previewId: preview.previewId,
-        importGroups: true,
-        refreshAfter: false,
-      })) as unknown as ImportCommitResult;
-      await loadPlatform(platform);
-      showMoteToast(`导入完成：新增 ${res.importedCount}，更新 ${res.updatedCount}`);
-      onClose();
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "提交导入失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const copyText = async (text: string, label: string) => {
-    await env.backend.call("host.writeClipboard", { text }).catch(() => {});
-    showMoteToast(`已复制${label}`);
-  };
-
-  const tabs: Array<{ id: ImportTabId; label: string }> = [];
-  if (supportsOAuth) tabs.push({ id: "oauth", label: "OAuth 授权" });
-  tabs.push({ id: "local", label: "本机导入" });
-  if (hasCustomTab) tabs.push({ id: "custom", label: "平台专属导入" });
-  tabs.push({ id: "file", label: "备份包 / JSON" });
+  const chosenCount = preview
+    ? preview.platforms.reduce((sum, p) => (selectedPlatforms[p.platform] ? sum + p.count : sum), 0)
+    : 0;
+  const registeredNames = plugins
+    .map((p) => p.displayName)
+    .filter(Boolean)
+    .join("、");
 
   return (
     <MoteDialogFrame
       open={open}
       onClose={onClose}
-      title={`添加 ${descriptor?.displayName ?? plugin?.displayName ?? platform} 账号`}
-      subtitle="支持浏览器 OAuth、本机客户端扫描、平台专属凭据与加密备份包导入"
-      size="lg"
+      title="导入备份与添加 AI 账号"
+      subtitle="兼容 cockpit-tools 全量 ZIP/JSON 备份、Mote 加密备份、本机读取、OAuth 与 API Key"
+      size="md"
+      fixedHeight="580px"
       testId="ai-import-wizard-dialog"
     >
-      <div className="flex flex-col gap-4">
-        <div
-          className="flex flex-wrap gap-1 rounded-[12px] p-1"
-          style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-        >
-          {tabs.map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className="rounded-[9px] px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: active ? "var(--mote-surface)" : "transparent",
-                  color: active ? "var(--mote-text-primary)" : "var(--mote-text-secondary)",
-                  boxShadow: active ? "0 1px 2px rgba(0,0,0,0.06)" : undefined,
-                }}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
+      <div className="flex flex-col gap-3.5">
+        <MoteSegmentedTabs
+          variant="subtle"
+          value={tab}
+          onChange={setTab}
+          items={[
+            { id: "file", label: "导入备份文件", icon: <FileArchive size={13} />, testId: "import-tab-file" },
+            { id: "local", label: "本机一键读取", icon: <FolderInput size={13} />, testId: "import-tab-local" },
+            { id: "oauth", label: "浏览器 OAuth", icon: <Globe size={13} />, testId: "import-tab-oauth" },
+            { id: "token", label: "Token / Key", icon: <KeyRound size={13} />, testId: "import-tab-token" },
+          ]}
+        />
 
-        {tab === "oauth" && (
-          <div className="flex flex-col gap-3 text-xs">
-            {plugin?.renderImportWizardExtras?.({
-              platform,
-              onDone: () => {
-                void loadPlatform(platform);
-                onClose();
-              },
-              onClose,
-            })}
+        {/* Tab 1: 文件导入向导（预览 -> 无损落库 -> 后台同步） */}
+        {tab === "file" && (
+          <div className="flex flex-col gap-3">
+            <div
+              data-testid="import-dropzone"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                void handleBrowserFile(e.dataTransfer.files[0]);
+              }}
+              className="flex flex-col items-center justify-center gap-2 rounded-[12px] px-4 py-5 text-center transition-colors"
+              style={{
+                backgroundColor: dragActive ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+                border: dragActive ? "1.5px dashed var(--mote-accent)" : "1.5px dashed var(--mote-border-strong)",
+              }}
+            >
+              <Upload size={20} style={{ color: "var(--mote-accent)" }} />
+              <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                拖拽 cockpit-tools 备份 (.zip / .json) 或 Mote 加密备份到此处
+              </div>
+              <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                全面兼容 {registeredNames || "全部已注册 AI 平台"} 全量备份并保留分组与标签
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <MoteButton size="sm" variant="primary" disabled={parsing} onClick={() => void handleNativePick()}>
+                  {parsing ? "解析中..." : "选择本机文件"}
+                </MoteButton>
+                <MoteButton size="sm" variant="secondary" disabled={parsing} onClick={() => fileInputRef.current?.click()}>
+                  浏览上传
+                </MoteButton>
+                <input
+                  ref={fileInputRef}
+                  data-testid="import-file-input"
+                  type="file"
+                  accept=".zip,.json,.txt"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    void handleBrowserFile(f);
+                  }}
+                />
+              </div>
+            </div>
 
-            {!activeSession || activeSession.status !== "pending" ? (
+            {previewError && (
               <div
-                className="flex flex-col gap-3 rounded-[14px] p-4"
+                data-testid="import-preview-error"
+                className="flex items-center gap-1.5 rounded-[9px] px-3 py-2 text-xs"
+                style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
+              >
+                <AlertTriangle size={13} className="shrink-0" />
+                <span>{previewError}</span>
+              </div>
+            )}
+
+            {preview?.needsPassphrase && (
+              <div
+                className="flex flex-col gap-2 rounded-[11px] p-3.5"
                 style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
               >
-                <p style={{ color: "var(--mote-text-secondary)" }}>
-                  点击下方按钮在系统默认浏览器中完成授权，授权回调将自动捕获并加密写入本地仓库。
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <MoteButton
-                    variant="primary"
-                    disabled={busy}
-                    icon={<ExternalLink size={13} />}
-                    onClick={() => void handleStartOAuth()}
-                  >
-                    {busy ? "启动中..." : "发起浏览器 OAuth 登录"}
+                <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                  <Lock size={13} style={{ color: "var(--mote-accent)" }} />
+                  检测到口令加密备份（{preview.sourceLabel}），请输入主密码解密预览
+                </div>
+                <div className="flex items-center gap-2">
+                  <MoteInput
+                    type="password"
+                    value={passphrase}
+                    onChange={(e) => setPassphrase(e.target.value)}
+                    placeholder="输入导出时设置的主密码"
+                  />
+                  <MoteButton variant="primary" disabled={parsing || !passphrase.trim()} onClick={() => void handleDecryptPreview()}>
+                    解密预览
                   </MoteButton>
-                </div>
-              </div>
-            ) : (
-              <div
-                className="flex flex-col gap-3 rounded-[14px] p-4"
-                style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-accent)" }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold">等待浏览器授权完成...</span>
-                  <MoteBadge tone="accent">{activeSession.mode || "oauth"}</MoteBadge>
-                </div>
-
-                {activeSession.userCode && (
-                  <div className="flex items-center justify-between rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface)" }}>
-                    <span>
-                      设备验证码：<strong className="font-mono text-sm">{activeSession.userCode}</strong>
-                    </span>
-                    <MoteButton
-                      size="sm"
-                      variant="ghost"
-                      icon={<Copy size={12} />}
-                      onClick={() => void copyText(activeSession.userCode ?? "", "验证码")}
-                    >
-                      复制
-                    </MoteButton>
-                  </div>
-                )}
-
-                {activeSession.authUrl && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <MoteButton
-                      size="sm"
-                      variant="secondary"
-                      icon={<ExternalLink size={12} />}
-                      onClick={() => void env.backend.call("host.openExternal", { url: activeSession.authUrl })}
-                    >
-                      重新打开授权页
-                    </MoteButton>
-                    <MoteButton
-                      size="sm"
-                      variant="ghost"
-                      icon={<Copy size={12} />}
-                      onClick={() => void copyText(activeSession.authUrl, "授权链接")}
-                    >
-                      复制链接
-                    </MoteButton>
-                    <MoteButton
-                      size="sm"
-                      variant="ghost"
-                      icon={<X size={12} />}
-                      onClick={() => {
-                        void cancelOAuth(activeSession.loginId);
-                        setLocalSession(null);
-                      }}
-                    >
-                      取消会话
-                    </MoteButton>
-                  </div>
-                )}
-
-                <div className="flex flex-col gap-1.5 pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
-                  <span style={{ color: "var(--mote-text-tertiary)" }}>
-                    {activeSession.callbackHint || "若浏览器未自动跳转回本地端口，可粘贴完整回调 URL 手动提交："}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1">
-                      <MoteInput
-                        value={callbackInput}
-                        onChange={(e) => setCallbackInput(e.target.value)}
-                        placeholder="粘贴 http://127.0.0.1:... 回调链接"
-                      />
-                    </div>
-                    <MoteButton
-                      size="sm"
-                      variant="primary"
-                      disabled={busy || !callbackInput.trim()}
-                      onClick={() => void handleSubmitCallback()}
-                    >
-                      提交回调
-                    </MoteButton>
-                  </div>
                 </div>
               </div>
             )}
-          </div>
-        )}
 
-        {tab === "local" && (
-          <div className="flex flex-col gap-3 text-xs">
-            <div
-              className="flex flex-col gap-2 rounded-[14px] p-4"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-            >
-              <div className="font-semibold">扫描当前本机已登录客户端</div>
-              <p style={{ color: "var(--mote-text-secondary)" }}>
-                自动读取当前操作系统上已安装的 {descriptor?.displayName ?? platform} 登录态并纳入 Mote 托管，不会破坏原有客户端状态。
-              </p>
-              <div className="mt-1 flex flex-wrap gap-2">
-                <MoteButton
-                  variant="primary"
-                  disabled={busy}
-                  icon={<Download size={13} />}
-                  onClick={() => void handleImportLocal()}
-                >
-                  {busy ? "读取中..." : "立即扫描本机登录态"}
-                </MoteButton>
-                {(snapshot?.client.targets ?? []).map((t) => (
-                  <MoteButton
-                    key={t.id}
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={() => void handleImportLocal(t.id)}
-                  >
-                    仅导入 {t.label}
-                  </MoteButton>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {tab === "custom" && plugin?.renderImportTab && (
-          <div>
-            {plugin.renderImportTab({
-              platform,
-              onDone: () => {
-                void loadPlatform(platform);
-                onClose();
-              },
-              onClose,
-            })}
-          </div>
-        )}
-
-        {tab === "file" && (
-          <div className="flex flex-col gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <MoteButton size="sm" variant="secondary" icon={<FileUp size={13} />} onClick={() => void handlePickFiles()}>
-                选择备份 / JSON 文件
-              </MoteButton>
-              {pickedFiles.length > 0 && (
-                <MoteBadge tone="accent">已选 {pickedFiles.length} 个文件</MoteBadge>
-              )}
-            </div>
-
-            <textarea
-              rows={5}
-              value={rawText}
-              onChange={(e) => setRawText(e.target.value)}
-              placeholder="或者直接粘贴 mote.ai.bundle.v2 JSON 内容..."
-              className="w-full rounded-[12px] p-3 font-mono text-xs outline-none"
-              style={{
-                backgroundColor: "var(--mote-surface-subtle)",
-                border: "1px solid var(--mote-border)",
-                color: "var(--mote-text-primary)",
-              }}
-            />
-
-            <div className="flex items-center gap-2">
-              <KeyRound size={14} style={{ color: "var(--mote-text-tertiary)" }} />
-              <div className="flex-1">
-                <MoteInput
-                  type="password"
-                  value={passphrase}
-                  onChange={(e) => setPassphrase(e.target.value)}
-                  placeholder="若导入加密备份包，请输入解密口令（可选）"
-                />
-              </div>
-              <MoteButton size="sm" variant="secondary" disabled={busy} onClick={() => void handlePreviewBundle()}>
-                预览解析
-              </MoteButton>
-            </div>
-
-            {preview && (
+            {preview && !preview.needsPassphrase && (
               <div
-                className="flex flex-col gap-2 rounded-[12px] p-3.5"
+                data-testid="import-preview-card"
+                className="flex flex-col gap-3 rounded-[12px] p-3.5"
                 style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold">
-                    解析结果：{preview.detectedFormat} · 共 {preview.totalAccounts} 个账号
-                  </span>
-                  {preview.encrypted && (
-                    <MoteBadge tone={preview.needsPassphrase ? "warning" : "success"}>
-                      <ShieldCheck size={11} className="mr-1 inline" />
-                      {preview.needsPassphrase ? "需要口令" : "已解密"}
-                    </MoteBadge>
-                  )}
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <span className="font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                      {preview.sourceLabel}
+                    </span>
+                    <span className="ml-2 font-mono text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                      {preview.detectedFormat}
+                    </span>
+                  </div>
+                  <MoteBadge tone="accent">共 {preview.totalAccounts} 账号</MoteBadge>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {preview.platforms.map((p) => (
-                    <MoteBadge key={p.platform} tone="neutral">
-                      {p.label}: +{p.newCount} 新 / {p.mergeCount} 合并
-                    </MoteBadge>
-                  ))}
+
+                <div className="grid grid-cols-3 gap-2">
+                  {preview.platforms.map((p) => {
+                    const pPlugin = getAIPlatformPlugin(p.platform);
+                    const checked = Boolean(selectedPlatforms[p.platform]);
+                    return (
+                      <label
+                        key={p.platform}
+                        title={p.samples && p.samples.length > 0 ? p.samples.join(", ") : undefined}
+                        className="flex cursor-pointer flex-col gap-1 rounded-[10px] p-2.5 text-xs"
+                        style={{
+                          backgroundColor: "var(--mote-surface)",
+                          border: checked && p.count > 0 ? "1.5px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+                          opacity: p.count === 0 ? 0.55 : 1,
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="flex items-center gap-1.5 font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                            <PlatformBrandIcon platformId={p.platform} size={13} />
+                            {pPlugin?.displayName ?? p.label ?? p.platform}
+                          </span>
+                          <input
+                            type="checkbox"
+                            disabled={p.count === 0}
+                            checked={checked && p.count > 0}
+                            onChange={(e) => setSelectedPlatforms((prev) => ({ ...prev, [p.platform]: e.target.checked }))}
+                            className="h-3.5 w-3.5 cursor-pointer accent-[var(--mote-accent)]"
+                          />
+                        </div>
+                        <div className="font-mono text-[11px] tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
+                          新增 {p.newCount} · 更新 {p.mergeCount}
+                        </div>
+                      </label>
+                    );
+                  })}
                 </div>
+
+                {preview.skippedPlatforms && preview.skippedPlatforms.length > 0 && (
+                  <div className="rounded-[8px] px-2.5 py-1.5 text-[11px]" style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-secondary)" }}>
+                    已按范围自动跳过非目标平台：
+                    {preview.skippedPlatforms.map((s) => `${s.platform} (${s.count})`).join("、")}
+                  </div>
+                )}
+
                 {preview.warnings && preview.warnings.length > 0 && (
-                  <div className="text-[11px]" style={{ color: "var(--mote-warning)" }}>
+                  <div className="rounded-[8px] px-2.5 py-1.5 text-[11px]" style={{ backgroundColor: "var(--mote-warning-soft)", color: "var(--mote-warning)" }}>
                     {preview.warnings.join("；")}
                   </div>
                 )}
-                <div className="flex justify-end">
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                  <div className="flex flex-wrap items-center gap-3" style={{ color: "var(--mote-text-secondary)" }}>
+                    {preview.groupCount > 0 && (
+                      <label className="inline-flex cursor-pointer items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={importGroups}
+                          onChange={(e) => setImportGroups(e.target.checked)}
+                          className="h-3.5 w-3.5 accent-[var(--mote-accent)]"
+                        />
+                        同步分组 ({preview.groupCount})
+                      </label>
+                    )}
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={refreshAfter}
+                        onChange={(e) => setRefreshAfter(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-[var(--mote-accent)]"
+                      />
+                      入库后后台并发刷新配额
+                    </label>
+                  </div>
                   <MoteButton
-                    size="sm"
                     variant="primary"
-                    disabled={busy || preview.needsPassphrase || preview.totalAccounts === 0}
-                    icon={<Upload size={12} />}
-                    onClick={() => void handleCommitBundle()}
+                    data-testid="import-commit-btn"
+                    disabled={committing || chosenCount === 0}
+                    icon={committing ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
+                    onClick={() => void handleCommit()}
                   >
-                    确认导入
+                    {committing ? "正在写入..." : `确认无损入库 (${chosenCount})`}
                   </MoteButton>
                 </div>
               </div>
             )}
           </div>
+        )}
+
+        {/* 平台选择条（仅本机/OAuth/Token 模式显示） */}
+        {tab !== "file" && (
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+            {catalogIds.map((pid) => {
+              const pPlugin = getAIPlatformPlugin(pid);
+              const selected = platform === pid;
+              const softBg = pPlugin?.brandSoftBg ?? "var(--mote-accent-soft)";
+              const accent = pPlugin?.brandColorLight ?? "var(--mote-accent)";
+              return (
+                <button
+                  key={pid}
+                  type="button"
+                  data-testid={`add-platform-${pid}`}
+                  onClick={() => {
+                    setPlatform(pid);
+                    setPartitionKey("");
+                  }}
+                  className="mote-focus-ring flex items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left transition-colors cursor-pointer"
+                  style={{
+                    backgroundColor: selected ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+                    border: selected ? "1.5px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+                    color: "var(--mote-text-primary)",
+                  }}
+                >
+                  <span
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px]"
+                    style={{ backgroundColor: softBg, color: accent }}
+                  >
+                    <PlatformBrandIcon platformId={pid} size={13} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-[11px] font-semibold">{pPlugin?.displayName ?? pid}</div>
+                    {pPlugin?.shortHint && (
+                      <div className="truncate text-[9px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                        {pPlugin.shortHint}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Tab 2: 本机一键读取 */}
+        {tab === "local" && (
+          <div
+            className="flex flex-col gap-3 rounded-[12px] p-4"
+            style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                本机 {currentLabel} 登录态检测
+              </span>
+              <MoteBadge tone={clientStatus?.detected ? "success" : "neutral"} dot>
+                {clientStatus?.detected ? "已检测到凭据" : "未检测到"}
+              </MoteBadge>
+            </div>
+            {currentPlugin?.renderImportLocalExtras?.({
+              platform,
+              partitionKey,
+              onChangePartitionKey: setPartitionKey,
+              onDone: onClose,
+            })}
+            <div
+              className="rounded-[9px] px-3 py-2 font-mono text-[11px] break-all"
+              style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-secondary)" }}
+            >
+              {clientStatus?.credentialPath || "自动探测默认客户端凭据位置"}
+            </div>
+            <p className="text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
+              {currentPlugin?.localImportDesc ??
+                `自动读取本机已安装的 ${currentLabel} 登录态并安全纳入 Mote 托管，不会影响原有客户端运行状态。`}
+            </p>
+            <div className="pt-1">
+              <MoteButton
+                variant="primary"
+                disabled={isImportingLocal}
+                icon={isImportingLocal ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}
+                onClick={async () => {
+                  try {
+                    await importLocal(platform, partitionKey || undefined);
+                    showMoteToast(`已导入本机 ${currentLabel} 账号`);
+                    onClose();
+                  } catch (err) {
+                    showMoteToast(err instanceof Error ? err.message : "读取本机登录态失败");
+                  }
+                }}
+              >
+                {isImportingLocal ? "正在读取本机登录态..." : `一键导入本机 ${currentLabel} 账号`}
+              </MoteButton>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 3: 浏览器 OAuth / 设备码 */}
+        {tab === "oauth" && (
+          <ImportWizardOAuthTab
+            open={open}
+            platform={platform}
+            partitionKey={partitionKey}
+            onChangePartitionKey={setPartitionKey}
+            activeOAuth={activeOAuth}
+            onStartOAuth={async (p, mode, extra) => {
+              try {
+                const sess = await startOAuth(p, { mode, extra });
+                setLocalSession(sess);
+                if (sess.authUrl) {
+                  await env.backend.call("host.openExternal", { url: sess.authUrl }).catch(() => {});
+                }
+                return sess;
+              } catch (err) {
+                showMoteToast(err instanceof Error ? err.message : "启动 OAuth 授权失败");
+                return null;
+              }
+            }}
+            onSubmitOAuthCallback={async (p, loginId, callbackUrl) => {
+              try {
+                await submitOAuthCallback(p, loginId, callbackUrl);
+                await loadPlatform(p);
+                showMoteToast("授权回调提交成功");
+                return true;
+              } catch (err) {
+                showMoteToast(err instanceof Error ? err.message : "回调解析失败");
+                return false;
+              }
+            }}
+            onCancelOAuth={async (loginId) => {
+              await cancelOAuth(loginId);
+              setLocalSession(null);
+            }}
+            onOpenExternal={(url) => void env.backend.call("host.openExternal", { url }).catch(() => {})}
+            onCopyText={(text, lbl) => {
+              void env.backend.call("host.writeClipboard", { text }).catch(() => {});
+              showMoteToast(`已复制${lbl || ""}`);
+            }}
+            onClose={onClose}
+          />
+        )}
+
+        {/* Tab 4: Token / Key */}
+        {tab === "token" && (
+          <ImportWizardTokenTab
+            open={open}
+            platform={platform}
+            partitionKey={partitionKey}
+            onChangePartitionKey={setPartitionKey}
+            onImportTokens={async (p, raw, pKey) => {
+              try {
+                await importTokens(p, raw, { partitionKey: pKey, refreshAfter: true });
+                showMoteToast("Token 导入成功");
+                return true;
+              } catch (err) {
+                showMoteToast(err instanceof Error ? err.message : "Token 解析导入失败");
+                return false;
+              }
+            }}
+            onClose={onClose}
+          />
         )}
       </div>
     </MoteDialogFrame>

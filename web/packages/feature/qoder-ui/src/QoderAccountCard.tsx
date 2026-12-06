@@ -1,134 +1,207 @@
-import React, { useState } from "react";
-import { Upload } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import React from "react";
+import { AlertTriangle, Clock } from "lucide-react";
+import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
 import {
-  MoteBadge,
-  MoteButton,
-  MoteInput,
-  MoteProgressBar,
-  MoteSelect,
-  MoteSwitch,
-  showMoteToast,
-} from "@mote/core-design-system";
-import type {
-  PlatformCardRenderContext,
-  PlatformImportRenderContext,
-  PlatformSettingsRenderContext,
+  formatCredits,
+  formatRemainingDuration,
+  maskIdentity,
+  planBadgeTone,
+  quotaTone,
+  type PlatformCardRenderContext,
 } from "@mote/ai-sdk";
-import { AccountCardFrame } from "@mote/ai-workbench";
-import type { QoderChannel, QoderPayload, QoderQuota, QoderSettings } from "./types";
+import { PlatformUsageStrip } from "@mote/ai-usage";
+import { AccountCardFooter, AccountCardHeader, SortableCardShell } from "@mote/ai-workbench";
+import { formatQoderChannelLabel, isQoderCNChannel } from "./qoderHelpers";
+import type { QoderPayload, QoderQuota } from "./types";
 
 export const QoderAccountCard: React.FC<{
   readonly ctx: PlatformCardRenderContext<QoderPayload, QoderQuota>;
 }> = ({ ctx }) => {
   const { account } = ctx;
+  const p = account.payload ?? { channel: "qoder_cn" };
   const q = account.quota;
-  const channel = account.payload?.channel ?? "qoder_cn";
-  const isCN = channel === "qoder_cn";
+  const chk = p.checkin;
+  const nowMs = ctx.nowMs ?? Date.now();
+  const channel = p.channel || account.partitionKey || "qoder_cn";
+  const isCN = isQoderCNChannel(channel);
+  const channelLabel = formatQoderChannelLabel(channel);
+  const rawTitle = p.displayName || account.identity || p.userId || account.id;
+  const copyId = account.identity || p.userId || p.displayName || account.id;
+  const displayTitle = maskIdentity(rawTitle, ctx.privacyMode);
+  const planTag = (q?.planTag || p.planType || "FREE").toUpperCase();
+  const subtitle = [`Qoder ${channelLabel}`, q?.isEnterpriseManaged ? "企业托管" : undefined, account.notes]
+    .filter(Boolean)
+    .join(" · ");
+  const pct = q?.hasUsage ? q.remainingPercent : 0;
+  const tone = quotaTone(pct);
+
+  const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
+  const isSwitching = Boolean(ctx.busySwitch);
+  const isCheckingIn = Boolean(ctx.busyCheckin);
+  const restartOnSwitch = ctx.restartOnSwitch !== false;
 
   return (
-    <AccountCardFrame
-      ctx={isCN ? ctx : { ...ctx, onCheckin: undefined }}
-      body={
-        <div className="flex flex-col gap-1.5 text-xs">
-          <div className="flex items-center justify-between">
-            <MoteBadge tone={isCN ? "accent" : "neutral"}>{isCN ? "国内版 (CN)" : "国际版 (Global)"}</MoteBadge>
-            <span className="font-mono font-semibold">{q?.hasUsage ? `${q.remainingPercent}%` : "待刷新"}</span>
-          </div>
-          {q?.userQuota?.present && (
-            <div className="flex flex-col gap-0.5">
-              <div className="flex justify-between text-[11px]">
-                <span style={{ color: "var(--mote-text-tertiary)" }}>基础配额</span>
-                <span className="font-mono">{Math.round(q.userQuota.remaining)} / {Math.round(q.userQuota.total)}</span>
-              </div>
-              <MoteProgressBar percent={100 - q.userQuota.percentage} tone="accent" />
-            </div>
-          )}
-          {q?.addOnQuota?.present && (
-            <div className="flex justify-between text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              <span>加油包剩余</span>
-              <span className="font-mono">{Math.round(q.addOnQuota.remaining)}</span>
-            </div>
-          )}
-        </div>
-      }
-    />
-  );
-};
-
-export const QoderTokenImportTab: React.FC<{ readonly ctx: PlatformImportRenderContext }> = ({ ctx }) => {
-  const env = useAppEnvironment();
-  const [channel, setChannel] = useState<QoderChannel>("qoder_cn");
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const handleImport = async () => {
-    if (!text.trim()) return;
-    setBusy(true);
-    try {
-      const res = await env.backend.call("qoder.importTokens", { text: text.trim(), channel });
-      showMoteToast(`Qoder (${channel}) 导入完成：新增 ${res.added}，更新 ${res.updated}`);
-      ctx.onDone();
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "导入失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="flex flex-col gap-3 text-xs" data-testid="qoder-token-import-tab">
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">严格隔离渠道</span>
-        <div className="w-44">
-          <MoteSelect
-            value={channel}
-            options={[
-              { value: "qoder_cn", label: "国内版 (qoder_cn)" },
-              { value: "qoder", label: "国际版 (qoder)" },
-            ]}
-            onValueChange={(v) => setChannel(v as QoderChannel)}
-          />
-        </div>
-      </div>
-      <textarea
-        rows={5}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder="粘贴 Qoder token / refresh_token 或 JSON 数组（将按严格渠道标记校验隔离）..."
-        className="w-full rounded-[12px] p-3 font-mono text-xs outline-none"
-        style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
+    <SortableCardShell
+      id={account.id}
+      sortable={Boolean(ctx.sortable)}
+      isActive={ctx.isActive}
+      selected={ctx.isSelected}
+      testId={`qoder-card-${account.id}`}
+    >
+      <AccountCardHeader
+        platform="qoder"
+        title={displayTitle}
+        subtitle={subtitle}
+        copyLabel="复制账号标识"
+        selected={ctx.isSelected}
+        groupName={ctx.groupName}
+        tags={account.tags}
+        onToggleSelect={ctx.onToggleSelect}
+        onCopyIdentity={() => ctx.onCopyIdentity?.(copyId)}
+        badges={
+          <>
+            <MoteBadge tone={isCN ? "warning" : "neutral"}>{channelLabel}</MoteBadge>
+            <MoteBadge tone={planBadgeTone(planTag)}>{planTag}</MoteBadge>
+            {ctx.isActive && (
+              <MoteBadge tone="success" dot>
+                当前
+              </MoteBadge>
+            )}
+          </>
+        }
       />
-      <div className="flex justify-end">
-        <MoteButton size="sm" variant="primary" disabled={busy || !text.trim()} icon={<Upload size={12} />} onClick={() => void handleImport()}>
-          {busy ? "导入中..." : "导入 Qoder 凭据"}
-        </MoteButton>
-      </div>
-    </div>
-  );
-};
 
-export const QoderSettingsSection: React.FC<{
-  readonly ctx: PlatformSettingsRenderContext<QoderSettings>;
-}> = ({ ctx }) => {
-  const checkin = ctx.settings.autoCheckin ?? { enabled: false, startTime: "08:30", endTime: "10:30" };
-  return (
-    <div className="flex flex-col gap-2 text-xs">
-      <label className="flex items-center justify-between">
-        <span>Qoder CN 每日自动错峰签到</span>
-        <MoteSwitch
-          checked={checkin.enabled}
-          onChange={(v) => ctx.onChange({ ...ctx.settings, autoCheckin: { ...checkin, enabled: v } })}
-          ariaLabel="Qoder CN 每日自动错峰签到"
-        />
-      </label>
-      {checkin.enabled && (
-        <div className="flex items-center gap-2">
-          <MoteInput value={checkin.startTime} onChange={(e) => ctx.onChange({ ...ctx.settings, autoCheckin: { ...checkin, startTime: e.target.value } })} />
-          <span>-</span>
-          <MoteInput value={checkin.endTime} onChange={(e) => ctx.onChange({ ...ctx.settings, autoCheckin: { ...checkin, endTime: e.target.value } })} />
+      <div
+        className="flex flex-col gap-2 rounded-[10px] px-3 py-2.5"
+        style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+      >
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span style={{ color: "var(--mote-text-tertiary)" }}>
+            {q?.isEnterpriseManaged ? "企业配额余量" : "综合配额余量"}
+          </span>
+          <span
+            className="font-mono font-bold tabular-nums"
+            style={{
+              color: !q?.hasUsage
+                ? "var(--mote-text-tertiary)"
+                : tone === "danger"
+                  ? "var(--mote-danger)"
+                  : tone === "warning"
+                    ? "var(--mote-warning)"
+                    : "var(--mote-text-primary)",
+            }}
+          >
+            {q?.hasUsage ? `${pct}%` : "待刷新"}
+          </span>
+        </div>
+        {q?.hasUsage && <MoteProgressBar percent={pct} tone={tone} height={5} />}
+
+        {q?.userQuota?.present && (
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+            <span style={{ color: "var(--mote-text-secondary)" }}>套餐额度</span>
+            <span style={{ color: "var(--mote-text-primary)" }}>
+              剩 {formatCredits(q.userQuota.remaining)} / {formatCredits(q.userQuota.total)}
+            </span>
+          </div>
+        )}
+        {q?.addOnQuota?.present && (
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+            <span style={{ color: "var(--mote-text-secondary)" }}>加量包</span>
+            <span style={{ color: "var(--mote-text-primary)" }}>
+              剩 {formatCredits(q.addOnQuota.remaining)} / {formatCredits(q.addOnQuota.total)}
+            </span>
+          </div>
+        )}
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono"
+          style={{ color: "var(--mote-text-tertiary)" }}
+        >
+          <span>
+            {q?.sharedCreditPackageUsed
+              ? `共享积分已用 ${formatCredits(q.sharedCreditPackageUsed)}`
+              : isCN
+                ? "渠道隔离：仅作用于国内端"
+                : "渠道隔离：仅作用于国际端"}
+          </span>
+          {q?.expiresAt && q.expiresAt > nowMs ? (
+            <span className="inline-flex items-center gap-0.5 tabular-nums">
+              <Clock size={9} />
+              {formatRemainingDuration(q.expiresAt, nowMs)}后到期
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      {(account.requiresReauth || account.quotaError) && (
+        <div
+          className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
+          style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
+        >
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            <AlertTriangle size={12} className="shrink-0" />
+            <span className="truncate">{account.quotaError || account.reauthReason}</span>
+          </span>
+          {account.requiresReauth && ctx.onReauth && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={ctx.onReauth}
+              className="shrink-0 font-semibold underline cursor-pointer"
+            >
+              重新登录
+            </button>
+          )}
         </div>
       )}
-    </div>
+
+      <PlatformUsageStrip
+        platform="qoder"
+        accountId={account.id}
+        tier={planTag}
+        summary={ctx.usageSummary}
+        currency={ctx.usageCurrency ?? "USD"}
+        fxRate={ctx.usageFxRate ?? 1}
+        onOpenUsage={
+          ctx.onOpenUsage
+            ? () => ctx.onOpenUsage?.(ctx.usageSummary?.accountKey || copyId)
+            : undefined
+        }
+      />
+
+      <AccountCardFooter
+        isActive={ctx.isActive}
+        isSwitching={isSwitching}
+        isRefreshing={isRefreshing}
+        switchTitle={
+          ctx.isActive
+            ? restartOnSwitch
+              ? `当前已是此账号，点击可再次切号并重启 Qoder ${channelLabel}`
+              : "当前已是此账号，点击可重新写入凭据"
+            : restartOnSwitch
+              ? `切到此账号并重启 Qoder ${channelLabel}`
+              : "切到此账号"
+        }
+        switchDisabled={isSwitching}
+        onSwitch={ctx.onSwitch}
+        onOpenLaunchOptions={() => ctx.onOpenLaunch(rawTitle)}
+        exportTestId={`qoder-export-${account.id}`}
+        onExport={ctx.onExport ? () => ctx.onExport?.(rawTitle) : undefined}
+        onRefresh={ctx.onRefresh}
+        moreButtonTestId={`qoder-more-${account.id}`}
+        checkin={
+          isCN && ctx.onCheckin
+            ? {
+                checkedInToday: Boolean(chk?.checkedInToday),
+                busy: isCheckingIn,
+                testId: `qoder-checkin-${account.id}`,
+                onClick: ctx.onCheckin,
+              }
+            : undefined
+        }
+        onOpenDetail={() => ctx.onOpenDetail("all")}
+        onEdit={ctx.onOpenMeta}
+        onDelete={() => ctx.onDelete(rawTitle)}
+      />
+    </SortableCardShell>
   );
 };
