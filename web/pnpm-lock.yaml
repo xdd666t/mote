@@ -180,6 +180,7 @@ lockfileVersion: '9.0'
 settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
+  injectWorkspacePackages: true
 
 importers:
 
@@ -187,7 +188,7 @@ importers:
     dependencies:
       '@mote/desktop-app':
         specifier: workspace:*
-        version: link:packages/desktop-app
+        version: file:packages/desktop-app(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@zxing/library@0.23.0)(html-entities@2.6.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react:
         specifier: ^19.1.0
         version: 19.3.1
@@ -248,10 +249,10 @@ importers:
     dependencies:
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../../core/foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-persistence':
         specifier: workspace:*
-        version: link:../../core/persistence
+        version: file:packages/core/persistence
       '@tanstack/react-query':
         specifier: ^5.76.0
         version: 5.108.4(@types/react@19.3.3)(react@19.3.1)
@@ -263,22 +264,22 @@ importers:
     dependencies:
       '@mote/app-desktop-ipc':
         specifier: workspace:*
-        version: link:../desktop-ipc
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system':
         specifier: workspace:*
-        version: link:../../core/design-system
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../../core/foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-navigation':
         specifier: workspace:*
-        version: link:../../core/navigation
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-persistence':
         specifier: workspace:*
-        version: link:../../core/persistence
+        version: file:packages/core/persistence
       '@mote/domain':
         specifier: workspace:*
-        version: link:../../domain
+        version: file:packages/domain(@types/react@19.3.3)(react@19.3.1)
       lucide-react:
         specifier: ^0.511.0
         version: 0.511.0(react@19.3.1)
@@ -296,7 +297,7 @@ importers:
     dependencies:
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@radix-ui/react-context-menu':
         specifier: ^2.2.15
         version: 2.4.2(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -356,7 +357,7 @@ importers:
     dependencies:
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       react:
         specifier: ^19.1.0
         version: 19.3.1
@@ -367,52 +368,52 @@ importers:
     dependencies:
       '@mote/app-desktop-ipc':
         specifier: workspace:*
-        version: link:../app/desktop-ipc
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/app-shell':
         specifier: workspace:*
-        version: link:../app/shell
+        version: file:packages/app/shell(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-design-system':
         specifier: workspace:*
-        version: link:../core/design-system
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../core/foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-navigation':
         specifier: workspace:*
-        version: link:../core/navigation
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-persistence':
         specifier: workspace:*
-        version: link:../core/persistence
+        version: file:packages/core/persistence
       '@mote/domain':
         specifier: workspace:*
-        version: link:../domain
+        version: file:packages/domain(@types/react@19.3.3)(react@19.3.1)
       '@mote/feature-aihub-ui':
         specifier: workspace:*
-        version: link:../feature/aihub-ui
+        version: file:packages/feature/aihub-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-doc-ui':
         specifier: workspace:*
-        version: link:../feature/doc-ui
+        version: file:packages/feature/doc-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(html-entities@2.6.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-engines-ui':
         specifier: workspace:*
-        version: link:../feature/engines-ui
+        version: file:packages/feature/engines-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-media-ui':
         specifier: workspace:*
-        version: link:../feature/media-ui
+        version: file:packages/feature/media-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-settings-ui':
         specifier: workspace:*
-        version: link:../feature/settings-ui
+        version: file:packages/feature/settings-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-sysgeek-ui':
         specifier: workspace:*
-        version: link:../feature/sysgeek-ui
+        version: file:packages/feature/sysgeek-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-systools-ui':
         specifier: workspace:*
-        version: link:../feature/systools-ui
+        version: file:packages/feature/systools-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-updater-ui':
         specifier: workspace:*
-        version: link:../feature/updater-ui
+        version: file:packages/feature/updater-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-vision-ui':
         specifier: workspace:*
-        version: link:../feature/vision-ui
+        version: file:packages/feature/vision-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@zxing/library@0.23.0)(html-entities@2.6.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react:
         specifier: ^19.1.0
         version: 19.3.1
@@ -424,7 +425,7 @@ importers:
     dependencies:
       '@mote/app-desktop-ipc':
         specifier: workspace:*
-        version: link:../app/desktop-ipc
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
 
   packages/feature/aihub-ui:
     dependencies:
@@ -439,19 +440,19 @@ importers:
         version: 3.2.2(react@19.3.1)
       '@mote/app-desktop-ipc':
         specifier: workspace:*
-        version: link:../../app/desktop-ipc
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system':
         specifier: workspace:*
-        version: link:../../core/design-system
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../../core/foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-navigation':
         specifier: workspace:*
-        version: link:../../core/navigation
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-persistence':
         specifier: workspace:*
-        version: link:../../core/persistence
+        version: file:packages/core/persistence
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -472,19 +473,19 @@ importers:
         version: 2.11.1(html-entities@2.6.0)
       '@mote/app-desktop-ipc':
         specifier: workspace:*
-        version: link:../../app/desktop-ipc
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system':
         specifier: workspace:*
-        version: link:../../core/design-system
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../../core/foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-navigation':
         specifier: workspace:*
-        version: link:../../core/navigation
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-persistence':
         specifier: workspace:*
-        version: link:../../core/persistence
+        version: file:packages/core/persistence
       '@neslinesli93/qpdf-wasm':
         specifier: ^0.3.1
         version: 0.3.1
@@ -544,22 +545,22 @@ importers:
     dependencies:
       '@mote/app-desktop-ipc':
         specifier: workspace:*
-        version: link:../../app/desktop-ipc
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system':
         specifier: workspace:*
-        version: link:../../core/design-system
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../../core/foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-navigation':
         specifier: workspace:*
-        version: link:../../core/navigation
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-persistence':
         specifier: workspace:*
-        version: link:../../core/persistence
+        version: file:packages/core/persistence
       '@mote/domain':
         specifier: workspace:*
-        version: link:../../domain
+        version: file:packages/domain(@types/react@19.3.3)(react@19.3.1)
       lucide-react:
         specifier: ^0.511.0
         version: 0.511.0(react@19.3.1)
@@ -580,22 +581,22 @@ importers:
         version: 3.2.2(react@19.3.1)
       '@mote/app-desktop-ipc':
         specifier: workspace:*
-        version: link:../../app/desktop-ipc
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system':
         specifier: workspace:*
-        version: link:../../core/design-system
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../../core/foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-navigation':
         specifier: workspace:*
-        version: link:../../core/navigation
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-persistence':
         specifier: workspace:*
-        version: link:../../core/persistence
+        version: file:packages/core/persistence
       '@mote/domain':
         specifier: workspace:*
-        version: link:../../domain
+        version: file:packages/domain(@types/react@19.3.3)(react@19.3.1)
       lucide-react:
         specifier: ^0.511.0
         version: 0.511.0(react@19.3.1)
@@ -607,22 +608,22 @@ importers:
     dependencies:
       '@mote/app-desktop-ipc':
         specifier: workspace:*
-        version: link:../../app/desktop-ipc
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system':
         specifier: workspace:*
-        version: link:../../core/design-system
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../../core/foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-navigation':
         specifier: workspace:*
-        version: link:../../core/navigation
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-persistence':
         specifier: workspace:*
-        version: link:../../core/persistence
+        version: file:packages/core/persistence
       '@mote/domain':
         specifier: workspace:*
-        version: link:../../domain
+        version: file:packages/domain(@types/react@19.3.3)(react@19.3.1)
       lucide-react:
         specifier: ^0.511.0
         version: 0.511.0(react@19.3.1)
@@ -673,19 +674,19 @@ importers:
         version: 6.44.2
       '@mote/app-desktop-ipc':
         specifier: workspace:*
-        version: link:../../app/desktop-ipc
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system':
         specifier: workspace:*
-        version: link:../../core/design-system
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../../core/foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-navigation':
         specifier: workspace:*
-        version: link:../../core/navigation
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-persistence':
         specifier: workspace:*
-        version: link:../../core/persistence
+        version: file:packages/core/persistence
       '@zxcvbn-ts/core':
         specifier: ^4.3.0
         version: 4.3.0
@@ -757,19 +758,19 @@ importers:
     dependencies:
       '@mote/app-desktop-ipc':
         specifier: workspace:*
-        version: link:../../app/desktop-ipc
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system':
         specifier: workspace:*
-        version: link:../../core/design-system
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../../core/foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-navigation':
         specifier: workspace:*
-        version: link:../../core/navigation
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-persistence':
         specifier: workspace:*
-        version: link:../../core/persistence
+        version: file:packages/core/persistence
       lucide-react:
         specifier: ^0.511.0
         version: 0.511.0(react@19.3.1)
@@ -781,13 +782,13 @@ importers:
     dependencies:
       '@mote/core-design-system':
         specifier: workspace:*
-        version: link:../../core/design-system
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../../core/foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@mote/domain':
         specifier: workspace:*
-        version: link:../../domain
+        version: file:packages/domain(@types/react@19.3.3)(react@19.3.1)
       dompurify:
         specifier: ^3.5.0
         version: 3.5.1
@@ -832,16 +833,16 @@ importers:
         version: 1.5.0
       '@mote/app-desktop-ipc':
         specifier: workspace:*
-        version: link:../../app/desktop-ipc
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system':
         specifier: workspace:*
-        version: link:../../core/design-system
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation':
         specifier: workspace:*
-        version: link:../../core/foundation
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-navigation':
         specifier: workspace:*
-        version: link:../../core/navigation
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       '@zxing/browser':
         specifier: ^0.2.1
         version: 0.2.1(@zxing/library@0.23.0)
@@ -1357,6 +1358,93 @@ packages:
 
   '@mixmark-io/domino@2.2.0':
     resolution: {integrity: sha512-Y28PR25bHXUg88kCV7nivXrP2Nj2RueZ3/l/jdx6J9f8J4nsEGcgX0Qe6lt7Pa+J79+kPiJU3LguR6O/6zrLOw==}
+
+  '@mote/app-desktop-ipc@file:packages/app/desktop-ipc':
+    resolution: {directory: packages/app/desktop-ipc, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+
+  '@mote/app-shell@file:packages/app/shell':
+    resolution: {directory: packages/app/shell, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
+  '@mote/core-design-system@file:packages/core/design-system':
+    resolution: {directory: packages/core/design-system, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
+  '@mote/core-foundation@file:packages/core/foundation':
+    resolution: {directory: packages/core/foundation, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+
+  '@mote/core-navigation@file:packages/core/navigation':
+    resolution: {directory: packages/core/navigation, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+
+  '@mote/core-persistence@file:packages/core/persistence':
+    resolution: {directory: packages/core/persistence, type: directory}
+
+  '@mote/desktop-app@file:packages/desktop-app':
+    resolution: {directory: packages/desktop-app, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
+  '@mote/domain@file:packages/domain':
+    resolution: {directory: packages/domain, type: directory}
+
+  '@mote/feature-aihub-ui@file:packages/feature/aihub-ui':
+    resolution: {directory: packages/feature/aihub-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
+  '@mote/feature-doc-ui@file:packages/feature/doc-ui':
+    resolution: {directory: packages/feature/doc-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
+  '@mote/feature-engines-ui@file:packages/feature/engines-ui':
+    resolution: {directory: packages/feature/engines-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+
+  '@mote/feature-media-ui@file:packages/feature/media-ui':
+    resolution: {directory: packages/feature/media-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+
+  '@mote/feature-settings-ui@file:packages/feature/settings-ui':
+    resolution: {directory: packages/feature/settings-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+
+  '@mote/feature-sysgeek-ui@file:packages/feature/sysgeek-ui':
+    resolution: {directory: packages/feature/sysgeek-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+
+  '@mote/feature-systools-ui@file:packages/feature/systools-ui':
+    resolution: {directory: packages/feature/systools-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+
+  '@mote/feature-updater-ui@file:packages/feature/updater-ui':
+    resolution: {directory: packages/feature/updater-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+
+  '@mote/feature-vision-ui@file:packages/feature/vision-ui':
+    resolution: {directory: packages/feature/vision-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
 
   '@napi-rs/canvas-android-arm64@0.1.100':
     resolution: {integrity: sha512-hjhCKhntPv9+t4ckHymdx0phYNcVW+GKQR6Lzw2zE+pOVjOplSmtx9nNNknTjbEDLcuLZqA1y8ufKg1XfgftzQ==}
@@ -4781,6 +4869,352 @@ snapshots:
   '@marijn/find-cluster-break@1.0.4': {}
 
   '@mixmark-io/domino@2.2.0': {}
+
+  '@mote/app-desktop-ipc@file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)':
+    dependencies:
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
+      '@tanstack/react-query': 5.108.4(@types/react@19.3.3)(react@19.3.1)
+      react: 19.3.1
+    transitivePeerDependencies:
+      - '@types/react'
+      - immer
+      - use-sync-external-store
+
+  '@mote/app-shell@file:packages/app/shell(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
+      '@mote/domain': file:packages/domain(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      pinyin-pro: 3.29.5
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - use-sync-external-store
+
+  '@mote/core-design-system@file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@radix-ui/react-context-menu': 2.4.2(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@radix-ui/react-dialog': 1.3.1(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@radix-ui/react-dropdown-menu': 2.2.2(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@radix-ui/react-popover': 1.3.1(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@radix-ui/react-select': 2.4.2(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@radix-ui/react-switch': 1.4.2(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@radix-ui/react-tabs': 1.2.2(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      class-variance-authority: 0.7.1
+      clsx: 2.1.1
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+      sonner: 2.0.8(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      tailwind-merge: 2.6.2
+      zustand: 5.1.0(@types/react@19.3.3)(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - use-sync-external-store
+
+  '@mote/core-foundation@file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)':
+    dependencies:
+      react: 19.3.1
+      zustand: 5.1.0(@types/react@19.3.3)(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - immer
+      - use-sync-external-store
+
+  '@mote/core-navigation@file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)':
+    dependencies:
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      react: 19.3.1
+    transitivePeerDependencies:
+      - '@types/react'
+      - immer
+      - use-sync-external-store
+
+  '@mote/core-persistence@file:packages/core/persistence': {}
+
+  '@mote/desktop-app@file:packages/desktop-app(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@zxing/library@0.23.0)(html-entities@2.6.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/app-shell': file:packages/app/shell(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
+      '@mote/domain': file:packages/domain(@types/react@19.3.3)(react@19.3.1)
+      '@mote/feature-aihub-ui': file:packages/feature/aihub-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-doc-ui': file:packages/feature/doc-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(html-entities@2.6.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-engines-ui': file:packages/feature/engines-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-media-ui': file:packages/feature/media-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-settings-ui': file:packages/feature/settings-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-sysgeek-ui': file:packages/feature/sysgeek-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-systools-ui': file:packages/feature/systools-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-updater-ui': file:packages/feature/updater-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-vision-ui': file:packages/feature/vision-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@zxing/library@0.23.0)(html-entities@2.6.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@napi-rs/canvas'
+      - '@types/react'
+      - '@types/react-dom'
+      - '@zxing/library'
+      - canvas
+      - html-entities
+      - immer
+      - skia-canvas
+      - use-sync-external-store
+
+  '@mote/domain@file:packages/domain(@types/react@19.3.3)(react@19.3.1)':
+    dependencies:
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - immer
+      - react
+      - use-sync-external-store
+
+  '@mote/feature-aihub-ui@file:packages/feature/aihub-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@dnd-kit/core': 6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@dnd-kit/sortable': 10.0.0(@dnd-kit/core@6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+      '@dnd-kit/utilities': 3.2.2(react@19.3.1)
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
+      clsx: 2.1.1
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - use-sync-external-store
+
+  '@mote/feature-doc-ui@file:packages/feature/doc-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(html-entities@2.6.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@cantoo/pdf-lib': 2.11.1(html-entities@2.6.0)
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
+      '@neslinesli93/qpdf-wasm': 0.3.1
+      clsx: 2.1.1
+      diff: 9.0.0
+      docx: 9.16.2
+      docx-preview: 0.4.1
+      dompurify: 3.5.1
+      exceljs: 4.4.0
+      fast-xml-parser: 5.12.1
+      fflate: 0.8.3
+      lucide-react: 0.511.0(react@19.3.1)
+      mammoth: 1.13.0
+      marked: 18.4.0
+      papaparse: 5.7.1
+      pdfjs-dist: 4.10.38
+      pptxgenjs: 4.0.1
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+      turndown: 7.2.5
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - html-entities
+      - immer
+      - use-sync-external-store
+
+  '@mote/feature-engines-ui@file:packages/feature/engines-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
+      '@mote/domain': file:packages/domain(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - react-dom
+      - use-sync-external-store
+
+  '@mote/feature-media-ui@file:packages/feature/media-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@dnd-kit/core': 6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@dnd-kit/sortable': 10.0.0(@dnd-kit/core@6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+      '@dnd-kit/utilities': 3.2.2(react@19.3.1)
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
+      '@mote/domain': file:packages/domain(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - react-dom
+      - use-sync-external-store
+
+  '@mote/feature-settings-ui@file:packages/feature/settings-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
+      '@mote/domain': file:packages/domain(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-colorful: 5.9.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - react-dom
+      - use-sync-external-store
+
+  '@mote/feature-sysgeek-ui@file:packages/feature/sysgeek-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@codemirror/commands': 6.11.2
+      '@codemirror/lang-javascript': 6.2.5
+      '@codemirror/lang-json': 6.0.2
+      '@codemirror/lang-markdown': 6.5.3
+      '@codemirror/lang-sql': 6.10.0
+      '@codemirror/lang-xml': 6.1.0
+      '@codemirror/lang-yaml': 6.1.3
+      '@codemirror/language': 6.13.1
+      '@codemirror/merge': 6.13.0
+      '@codemirror/search': 6.7.3
+      '@codemirror/state': 6.7.6
+      '@codemirror/view': 6.44.2
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
+      '@zxcvbn-ts/core': 4.3.0
+      '@zxcvbn-ts/language-common': 4.2.0
+      croner: 11.0.1
+      cronstrue: 3.54.0
+      fast-xml-parser: 5.12.1
+      jmespath: 0.16.0
+      jose: 6.2.19
+      json-p3: 3.0.3
+      jsonrepair: 3.15.0
+      lucide-react: 0.511.0(react@19.3.1)
+      nanoid: 6.0.2
+      otpauth: 9.6.0
+      papaparse: 5.7.1
+      qrcode: 1.5.4
+      react: 19.3.1
+      redos-detector: 6.1.4
+      sm-crypto-v2: 2.0.2
+      smol-toml: 1.9.1
+      sql-formatter: 15.10.0
+      ulid: 3.0.2
+      uuid: 14.0.3
+      yaml: 2.9.1
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - react-dom
+      - use-sync-external-store
+
+  '@mote/feature-systools-ui@file:packages/feature/systools-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - react-dom
+      - use-sync-external-store
+
+  '@mote/feature-updater-ui@file:packages/feature/updater-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/domain': file:packages/domain(@types/react@19.3.3)(react@19.3.1)
+      dompurify: 3.5.1
+      lucide-react: 0.511.0(react@19.3.1)
+      marked: 18.4.0
+      react: 19.3.1
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - react-dom
+      - use-sync-external-store
+
+  '@mote/feature-vision-ui@file:packages/feature/vision-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(@zxing/library@0.23.0)(html-entities@2.6.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@cantoo/pdf-lib': 2.11.1(html-entities@2.6.0)
+      '@jsquash/avif': 2.1.1
+      '@jsquash/jpeg': 1.6.0
+      '@jsquash/jxl': 1.3.0
+      '@jsquash/oxipng': 2.3.0
+      '@jsquash/png': 3.1.1
+      '@jsquash/qoi': 1.1.0
+      '@jsquash/resize': 2.1.1
+      '@jsquash/webp': 1.5.0
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@zxing/browser': 0.2.1(@zxing/library@0.23.0)
+      clsx: 2.1.1
+      exifr: 7.1.3
+      fflate: 0.8.3
+      gifenc: 1.0.3
+      gifuct-js: 2.1.2
+      konva: 10.12.0
+      libheif-js: 1.23.5
+      libimagequant-wasm: 0.5.0
+      lucide-react: 0.511.0(react@19.3.1)
+      pixelmatch: 8.0.0
+      qrcode: 1.5.4
+      react: 19.3.1
+      react-advanced-cropper: 0.20.1(react@19.3.1)
+      react-dom: 19.3.1(react@19.3.1)
+      react-konva: 19.3.2(@types/react@19.3.3)(konva@10.12.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      ssim.js: 3.5.0
+      svgo: 4.1.0
+      utif2: 4.1.0
+    transitivePeerDependencies:
+      - '@napi-rs/canvas'
+      - '@types/react'
+      - '@types/react-dom'
+      - '@zxing/library'
+      - canvas
+      - html-entities
+      - immer
+      - skia-canvas
+      - use-sync-external-store
 
   '@napi-rs/canvas-android-arm64@0.1.100':
     optional: true
