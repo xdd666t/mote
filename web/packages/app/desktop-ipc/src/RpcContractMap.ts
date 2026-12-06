@@ -22,7 +22,7 @@ export interface CoreRpcMethodMap {
   "settings.update": { req: Record<string, unknown>; resp: Record<string, unknown> };
   "settings.exportBackup": { req: { passphrase?: string }; resp: { backupPath: string; decryptorHtmlPath?: string } };
   "settings.previewBackup": { req: { path: string; passphrase?: string }; resp: Record<string, unknown> };
-  "settings.importBackup": { req: { path: string; passphrase?: string; restoreSettings?: boolean; restoreAIHub?: boolean }; resp: { restoredSettings: boolean; restoredAccounts: number; restoredMcps: number } };
+  "settings.importBackup": { req: { path: string; passphrase?: string; restoreSettings?: boolean; restoreAI?: boolean }; resp: { restoredSettings: boolean; restoredAccounts: number; restoredMcps: number } };
   "webdav.snapshot": { req: Record<string, never>; resp: Record<string, unknown> };
   "webdav.updateConfig": { req: Record<string, unknown>; resp: Record<string, unknown> };
   "webdav.testConnection": { req: Record<string, unknown>; resp: Record<string, unknown> };

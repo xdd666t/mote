@@ -12,10 +12,9 @@
     }
   },
   "dependencies": {
-    "@mote/aihub-automation": "workspace:*",
-    "@mote/aihub-core": "workspace:*",
-    "@mote/aihub-usage": "workspace:*",
-    "@mote/aihub-workbench": "workspace:*",
+    "@mote/ai-sdk": "workspace:*",
+    "@mote/ai-usage": "workspace:*",
+    "@mote/ai-workbench": "workspace:*",
     "@mote/app-desktop-ipc": "workspace:*",
     "@mote/core-design-system": "workspace:*",
     "@mote/core-foundation": "workspace:*",

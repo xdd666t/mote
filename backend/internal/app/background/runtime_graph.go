@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	airuntime "mote/backend/internal/ai/runtime"
 	"mote/backend/internal/app/desktopipc"
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
@@ -16,7 +17,6 @@ import (
 	"mote/backend/internal/core/logging"
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/core/platform"
-	"mote/backend/internal/feature/aihub"
 	"mote/backend/internal/feature/boundless"
 	"mote/backend/internal/feature/settings"
 	"mote/backend/internal/feature/systools"
@@ -58,7 +58,7 @@ type RuntimeGraph struct {
 	HTTPClient         *netutil.Client
 	SettingsRuntime    *settings.Runtime
 	UpdaterRuntime     *updater.Runtime
-	AIHubRuntime       *aihub.Runtime
+	AIRuntime          *airuntime.Runtime
 	SysToolsRuntime    *systools.Runtime
 	BoundlessRuntime   *boundless.Runtime
 	WebdavRuntime      *webdav.Runtime
@@ -132,10 +132,10 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 
 	broadcast := func(topic string, payload any) {
 		g.RPCServer.Broadcast(topic, payload)
-		if topic == "aihub.updated" && g.SysToolsRuntime != nil && g.AIHubRuntime != nil {
-			g.SysToolsRuntime.NotifyAIQuotaUpdated(g.AIHubRuntime.BuildTaskbarQuotaSnapshot())
+		if (topic == "ai.overview.updated" || topic == "ai.platform.updated") && g.SysToolsRuntime != nil && g.AIRuntime != nil {
+			g.SysToolsRuntime.NotifyAIQuotaUpdated(g.AIRuntime.BuildTaskbarQuotaSnapshot())
 		}
-		if (topic == "aihub.updated" || topic == "systools.taskbarState") && g.onTrayUpdated != nil {
+		if (topic == "ai.overview.updated" || topic == "ai.platform.updated" || topic == "systools.taskbarState") && g.onTrayUpdated != nil {
 			g.onTrayUpdated(g.TrayContribution())
 		}
 	}
@@ -145,9 +145,14 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	if cfg.DesktopUpdateProvider != nil {
 		g.UpdaterRuntime.SetDesktopUpdateProvider(cfg.DesktopUpdateProvider)
 	}
-	g.AIHubRuntime = aihub.NewRuntime(paths, store, vault, logger, broadcast)
+	aiRT, err := airuntime.NewRuntime(paths, store, vault, logger, broadcast, defaultAIPlugins()...)
+	if err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("初始化 AI 微内核运行时失败: %w", err)
+	}
+	g.AIRuntime = aiRT
 	g.SysToolsRuntime = systools.NewRuntime(paths, store, logger, broadcast)
-	g.trayContributors = []contract.TrayContributor{g.AIHubRuntime, g.SysToolsRuntime}
+	g.trayContributors = []contract.TrayContributor{g.AIRuntime, g.SysToolsRuntime}
 	g.BoundlessRuntime = boundless.NewRuntime(paths, store, httpClient, logger, broadcast)
 	g.BoundlessRuntime.SetMirrorPrefixProvider(func() string {
 		if g.SettingsRuntime == nil {
@@ -162,8 +167,11 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	g.registerUpdaterRPC()
 	g.registerWebdavRPC()
 
-	// 2. 五大自治业务工坊各自独立注册 RPC 与受控本地 HTTP 端点
-	g.AIHubRuntime.RegisterRPC(g.RPCServer, aihub.RPCHostDeps{
+	// 2. AI 微内核 + 自治业务工坊各自独立注册 RPC 与受控本地 HTTP 端点
+	g.AIRuntime.RegisterRPC(g.RPCServer, airuntime.RPCDeps{
+		UsageWindowHost: g.UsageWindowHost,
+		TaskbarHost:     g.TaskbarMonitorHost,
+		BaseURL:         g.RPCServer.BaseURL,
 		FocusMainWindow: func(platform string) error {
 			clean := strings.TrimSpace(strings.ToLower(platform))
 			if clean != "" {
@@ -171,33 +179,9 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 			}
 			return g.ReattachWebWindow()
 		},
-		OnSelectTaskbarPlatform: func(platform string) {
-			if g.TaskbarMonitorHost != nil {
-				g.TaskbarMonitorHost.SelectPlatform(platform)
-			}
-		},
-		OpenUsageWindow: func(target contract.PlatformUsageWindowTarget) (bool, error) {
+		HidePopover: func() {
 			if g.TaskbarPopoverHost != nil {
 				g.TaskbarPopoverHost.HidePopover()
-			}
-			if g.UsageWindowHost == nil {
-				return false, nil
-			}
-			return g.UsageWindowHost.OpenUsageWindow(g.RPCServer.BaseURL(), target)
-		},
-		CloseUsageWindow: func() {
-			if g.UsageWindowHost != nil {
-				g.UsageWindowHost.CloseUsageWindow()
-			}
-		},
-		MinimizeUsageWindow: func() {
-			if g.UsageWindowHost != nil {
-				g.UsageWindowHost.MinimizeUsageWindow()
-			}
-		},
-		MaximizeUsageWindow: func() {
-			if g.UsageWindowHost != nil {
-				g.UsageWindowHost.MaximizeUsageWindow()
 			}
 		},
 	})
@@ -205,7 +189,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		TaskbarHost:  g.TaskbarMonitorHost,
 		UnlockerHost: g.FileUnlockerHost,
 		AIQuotaProvider: func() contract.TaskbarAIQuotaSnapshot {
-			return g.AIHubRuntime.BuildTaskbarQuotaSnapshot()
+			return g.AIRuntime.BuildTaskbarQuotaSnapshot()
 		},
 		BaseURL: g.RPCServer.BaseURL,
 		FocusMainWindow: func() error {
@@ -222,7 +206,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	})
 	if g.TaskbarMonitorHost != nil {
 		g.TaskbarMonitorHost.SetQuotaMenuProvider(func() contract.TrayContribution {
-			return g.AIHubRuntime.TrayContribution()
+			return g.AIRuntime.TrayContribution()
 		})
 		g.TaskbarMonitorHost.SetTrayActionHandler(func(actionID string) {
 			_ = g.HandleTrayAction(context.Background(), actionID)
@@ -238,7 +222,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 			}
 			g.RPCServer.Broadcast("host.popoverRoute", payload)
 			if norm.Kind == "ai" && norm.Platform != "" {
-				g.RPCServer.Broadcast("aihub.popoverPlatform", map[string]string{"platform": norm.Platform})
+				g.AIRuntime.NotifyPopoverPlatform(norm.Platform)
 			}
 			if g.TaskbarPopoverHost != nil {
 				_ = g.TaskbarPopoverHost.TogglePopover(g.RPCServer.BaseURL(), anchor, norm)
@@ -251,6 +235,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		_ = g.Shutdown(context.Background())
 		return nil, err
 	}
+	g.AIRuntime.StartBackground()
 	g.BoundlessRuntime.StartAsyncIfInstalled()
 
 	logger.Info("runtime", "Mote 本地全能运行时就绪 (v%s, %s)", foundation.AppVersion(), g.RPCServer.BaseURL())
@@ -296,8 +281,8 @@ func (g *RuntimeGraph) refreshTrayIfTraceAffected(updates map[string]string) {
 				if g.onTrayUpdated != nil {
 					g.onTrayUpdated(g.TrayContribution())
 				}
-				if g.SysToolsRuntime != nil && g.AIHubRuntime != nil {
-					g.SysToolsRuntime.NotifyAIQuotaUpdated(g.AIHubRuntime.BuildTaskbarQuotaSnapshot())
+				if g.SysToolsRuntime != nil && g.AIRuntime != nil {
+					g.SysToolsRuntime.NotifyAIQuotaUpdated(g.AIRuntime.BuildTaskbarQuotaSnapshot())
 				}
 				return
 			}
@@ -434,8 +419,8 @@ func (g *RuntimeGraph) Shutdown(ctx context.Context) error {
 				firstErr = err
 			}
 		}
-		if g.AIHubRuntime != nil {
-			g.AIHubRuntime.Shutdown(ctx)
+		if g.AIRuntime != nil {
+			g.AIRuntime.Close()
 		}
 		if g.UpdaterRuntime != nil {
 			if err := g.UpdaterRuntime.Shutdown(ctx); err != nil && firstErr == nil {

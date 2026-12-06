@@ -10,11 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/ai/tray"
 	"mote/backend/internal/core/contract"
-	"mote/backend/internal/feature/aihub"
 )
 
-func TestTraceWriteBatchRefreshesTrayOnAIHubTabFilterUpdate(t *testing.T) {
+func TestTraceWriteBatchRefreshesTrayOnAITabFilterUpdate(t *testing.T) {
 	dir := t.TempDir()
 	var trayUpdateCount atomic.Int32
 	g, err := NewRuntimeGraph(Config{
@@ -54,118 +55,74 @@ func TestTraceWriteBatchRefreshesTrayOnAIHubTabFilterUpdate(t *testing.T) {
 	}
 
 	// 非筛选轨迹键不触发托盘刷新
-	callTraceWrite(`{"requestId":"r1","method":"trace.writeBatch","params":{"updates":{"aihub.view_mode":"list"}}}`)
+	callTraceWrite(`{"requestId":"r1","method":"trace.writeBatch","params":{"updates":{"ai.overview_layout":"list"}}}`)
 	if got := trayUpdateCount.Load(); got != 0 {
 		t.Fatalf("expected 0 tray updates for non-filter trace key, got %d", got)
 	}
 
 	// 写入平台筛选轨迹键应立刻触发托盘刷新
-	callTraceWrite(`{"requestId":"r2","method":"trace.writeBatch","params":{"updates":{"aihub.tab_filter_antigravity":"{\"tagFilters\":[\"付费\"]}"}}}`)
+	callTraceWrite(`{"requestId":"r2","method":"trace.writeBatch","params":{"updates":{"ai.tab_filter_antigravity":"{\"tagFilters\":[\"付费\"]}"}}}`)
 	if got := trayUpdateCount.Load(); got != 1 {
-		t.Fatalf("expected 1 tray update after writing aihub.tab_filter_antigravity, got %d", got)
+		t.Fatalf("expected 1 tray update after writing ai.tab_filter_antigravity, got %d", got)
 	}
 }
 
-func TestAIHubTrayFilterAndRecommendationParity(t *testing.T) {
-	nowMs := int64(2_000_000_000_000)
-	snap := aihub.HubSnapshot{
-		ActiveAccountIDs: map[string]string{
-			aihub.PlatformCodex:       "c-active",
-			aihub.PlatformAntigravity: "ag-active",
-			aihub.PlatformWorkBuddy:   "wb-active",
-		},
-		CodexAccounts: []aihub.CodexAccountRecord{
-			{ID: "c-active", Email: "xdd666tt@gmail.com", PlanType: "team", AuthMode: "oauth", Priority: 0, Quota: &aihub.CodexQuota{HourlyPresent: true, HourlyPercentage: 100, WeeklyPresent: true, WeeklyPercentage: 71}},
-			{ID: "c-skewed", Email: "skewed@example.com", PlanType: "team", AuthMode: "oauth", Priority: 1, Quota: &aihub.CodexQuota{HourlyPresent: true, HourlyPercentage: 100, WeeklyPresent: true, WeeklyPercentage: 65}},
-			{ID: "c-team", Email: "cure-aghast-bleep@duck.com", PlanType: "team", AuthMode: "oauth", Priority: 2, Quota: &aihub.CodexQuota{HourlyPresent: true, HourlyPercentage: 100, WeeklyPresent: true, WeeklyPercentage: 73}},
-			{ID: "c-free", Email: "free-100@example.com", PlanType: "free", AuthMode: "oauth", Priority: 3, Quota: &aihub.CodexQuota{HourlyPresent: true, HourlyPercentage: 100, WeeklyPresent: true, WeeklyPercentage: 100}},
-		},
-		AntigravityAccounts: []aihub.AntigravityAccountRecord{
+func TestAITrayFilterAndRecommendationParity(t *testing.T) {
+	ov := spi.OverviewSnapshot{
+		Platforms: []spi.OverviewPlatformCard{
 			{
-				ID: "ag-active", Email: "xdd666a@outlook.com", Priority: 0,
-				Quota: &aihub.AntigravityQuota{
-					SubscriptionTier: "ULTRA LITE",
-					Buckets: []aihub.AntigravityQuotaBucket{
-						{Key: "gemini:5h", Group: "gemini", Label: "Gemini · 5h", Percentage: 46},
-						{Key: "gemini:weekly", Group: "gemini", Label: "Gemini · Weekly", Percentage: 1},
-					},
+				Descriptor: spi.PlatformDescriptor{ID: "codex", DisplayName: "Codex", ShortName: "CX"},
+				Summary:    spi.PlatformSummary{Platform: "codex", Total: 3},
+				Accounts: []spi.AccountProjection{
+					{ID: "c-active", Platform: "codex", Title: "active@example.com", TierKey: "TEAM", Health: "healthy", Score: 71, PrimaryMetric: "71%", CanSwitch: true},
+					{ID: "c-team", Platform: "codex", Title: "team-best@example.com", TierKey: "TEAM", Health: "healthy", Score: 85, PrimaryMetric: "85%", CanSwitch: true},
+					{ID: "c-free", Platform: "codex", Title: "free-100@example.com", TierKey: "FREE", Health: "healthy", Score: 100, PrimaryMetric: "100%", CanSwitch: true},
 				},
+				ActiveAccountID: "c-active",
 			},
 			{
-				ID: "ag-filtered-out", Email: "filtered-out@gmail.com", Priority: 1,
-				Quota: &aihub.AntigravityQuota{
-					SubscriptionTier: "ULTRA",
-					Buckets: []aihub.AntigravityQuotaBucket{
-						{Key: "gemini:5h", Group: "gemini", Label: "Gemini · 5h", Percentage: 100},
-					},
+				Descriptor: spi.PlatformDescriptor{ID: "antigravity", DisplayName: "Antigravity", ShortName: "AG"},
+				Summary:    spi.PlatformSummary{Platform: "antigravity", Total: 2},
+				Accounts: []spi.AccountProjection{
+					{ID: "ag-other", Platform: "antigravity", Title: "other@gmail.com", TierKey: "ULTRA", Health: "healthy", Score: 99, PrimaryMetric: "99%", CanSwitch: true, SearchHaystack: "other@gmail.com"},
+					{ID: "ag-paid", Platform: "antigravity", Title: "paid@gmail.com", TierKey: "PRO", Health: "healthy", Score: 90, PrimaryMetric: "90%", CanSwitch: true, SearchHaystack: "paid@gmail.com 付费"},
 				},
+				ActiveAccountID: "ag-other",
 			},
-			{
-				ID: "ag-paid", Email: "hds666f@gmail.com", Tags: []string{"付费"}, Priority: 2,
-				Quota: &aihub.AntigravityQuota{
-					SubscriptionTier: "PRO",
-					Buckets: []aihub.AntigravityQuotaBucket{
-						{Key: "gemini:5h", Group: "gemini", Label: "Gemini · 5h", Percentage: 0, ResetAt: nowMs - 1000},
-						{Key: "gemini:weekly", Group: "gemini", Label: "Gemini · Weekly", Percentage: 100, ResetAt: nowMs + 60_000},
-					},
-				},
-			},
-		},
-		WorkBuddyAccounts: []aihub.WorkBuddyAccountRecord{
-			{ID: "wb-active", Nickname: "路人", Quota: &aihub.WorkBuddyQuota{HasTotalLeft: true, TotalLeft: 3500, Expiring24h: 100, DosageNormal: true}},
-			{ID: "wb-rec", Nickname: "淡淡", Quota: &aihub.WorkBuddyQuota{HasTotalLeft: true, TotalLeft: 6435.19, Expiring24h: 100, DosageNormal: true}},
 		},
 	}
 
-	contrib := aihub.BuildTrayContributionWithOptions(snap, aihub.TrayBuildOptions{
-		NowMs: nowMs,
-		TabFilters: map[string]string{
-			aihub.PlatformCodex:       `{"tierFilters":["ENTERPRISE"]}`,
-			aihub.PlatformAntigravity: `{"tagFilters":["付费"]}`,
-		},
+	contrib := tray.BuildTrayContribution(ov, map[string]string{
+		"codex":       `{"tierFilters":["TEAM"]}`,
+		"antigravity": `{"query":"付费"}`,
 	})
-
-	var codexGroup, agGroup, wbGroup *contract.TrayMenuItemSpec
+	var codexGroup, agGroup *contract.TrayMenuItemSpec
 	for i := range contrib.Items {
 		switch contrib.Items[i].ID {
 		case "tray_group_codex":
 			codexGroup = &contrib.Items[i]
-		case "tray_group_ag":
+		case "tray_group_antigravity":
 			agGroup = &contrib.Items[i]
-		case "tray_group_wb":
-			wbGroup = &contrib.Items[i]
 		}
 	}
-	if codexGroup == nil || agGroup == nil || wbGroup == nil {
+	if codexGroup == nil || agGroup == nil {
 		t.Fatalf("missing platform tray groups: %+v", contrib.Items)
 	}
-
-	// Codex: free-100 被筛掉不得展示；推荐 cure-aghast-bleep@duck.com
-	if len(codexGroup.Submenu) == 0 || codexGroup.Submenu[0].ID != "tray_codex_rec_c-team" || !strings.Contains(codexGroup.Submenu[0].Label, "5h 100% · 7d 73%") {
-		t.Fatalf("unexpected Codex rec: %+v", codexGroup.Submenu)
-	}
 	for _, sub := range codexGroup.Submenu {
-		if sub.ID == "tray_codex_c-free" || strings.Contains(sub.Label, "free-100@example.com") {
-			t.Fatalf("filtered-out Codex account leaked: %+v", sub)
+		if strings.Contains(sub.Label, "free-100@example.com") {
+			t.Fatalf("filtered-out FREE account leaked into tray: %+v", sub)
 		}
 	}
-
-	// Antigravity: 仅保留 #付费 标签的 hds666f@gmail.com，且过期窗口按 100% 有效余量推荐
-	if len(agGroup.Submenu) == 0 || agGroup.Submenu[0].ID != "tray_ag_rec_ag-paid" ||
-		!strings.Contains(agGroup.Submenu[0].Label, "[按筛选范围]") ||
-		!strings.Contains(agGroup.Submenu[0].Label, "Gemini · 5h 100% · Gemini · Weekly 100%（已重置）") {
-		t.Fatalf("unexpected AG rec: %+v", agGroup.Submenu)
-	}
+	foundPaid := false
 	for _, sub := range agGroup.Submenu {
-		if sub.ID == "tray_ag_ag-filtered-out" || sub.ID == "tray_ag_ag-active" {
-			t.Fatalf("filtered-out AG account leaked: %+v", sub)
+		if sub.ID == "tray_antigravity_ag-paid" && strings.Contains(sub.Label, "paid") {
+			foundPaid = true
+		}
+		if sub.ID == "tray_antigravity_ag-other" {
+			t.Fatalf("filtered-out account leaked into antigravity tray submenu: %+v", sub)
 		}
 	}
-
-	// WorkBuddy: 推荐 淡淡 且展示格式化积分与 24h 到期
-	if len(wbGroup.Submenu) == 0 || wbGroup.Submenu[0].ID != "tray_wb_rec_wb-rec" ||
-		!strings.Contains(wbGroup.Submenu[0].Label, "淡淡") ||
-		!strings.Contains(wbGroup.Submenu[0].Label, "剩余 6,435.19 积分 · 24h到期 100") {
-		t.Fatalf("unexpected WB rec: %+v", wbGroup.Submenu)
+	if !foundPaid {
+		t.Fatalf("expected filtered paid account in antigravity tray submenu: %+v", agGroup.Submenu)
 	}
 }

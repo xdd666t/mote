@@ -1,0 +1,340 @@
+export interface LiveQuotaWindowMeta {
+  readonly projected: boolean;
+  readonly anchorPercentage: number;
+  readonly anchorFraction: number;
+  readonly anchorAtMs: number;
+  readonly anchorFromReset?: boolean;
+  readonly estimatedDropPct: number;
+  readonly deltaCostUsd: number;
+  readonly deltaRequests: number;
+  readonly budgetUsd: number;
+  readonly budgetSource: string;
+  readonly budgetConfidence: string;
+  readonly floorClamped?: boolean;
+  readonly unpricedRequests?: number;
+  readonly lastReconciledAtMs?: number;
+  readonly lastCorrectionDeltaPct?: number;
+  readonly lastReconcileKind?: string;
+}
+
+export interface UsageCapabilities {
+  readonly platform: string;
+  readonly mode: string;
+  readonly sourceKind: string;
+  readonly sourceLabel: string;
+  readonly hasCacheMetrics: boolean;
+  readonly hasLatencyMetrics: boolean;
+  readonly hasErrorEvents: boolean;
+  readonly hasBucketPrediction: boolean;
+  readonly hasPricingTable: boolean;
+  readonly hasSmartRefresh: boolean;
+  readonly canManualSync: boolean;
+  readonly dataSourceHint: string;
+  readonly limitationNotice?: string;
+}
+
+export interface CacheAnomaly {
+  readonly kind: string;
+  readonly gapMs: number;
+  readonly prevHit: number;
+  readonly curHit: number;
+  readonly prevCache: number;
+  readonly curCache: number;
+  readonly prevTotalIn: number;
+}
+
+export interface UsageEvent {
+  readonly id: string;
+  readonly conversationId: string;
+  readonly stepIndex: number;
+  readonly projectName?: string;
+  readonly projectPath?: string;
+  readonly timestampMs: number;
+  readonly model: string;
+  readonly role?: string;
+  readonly kind?: string;
+  readonly accountEmail?: string;
+  readonly inputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly outputTokens: number;
+  readonly thinkingTokens?: number;
+  readonly responseTokens?: number;
+  readonly cacheHitPercent?: number;
+  readonly ttftMs?: number;
+  readonly streamingMs?: number;
+  readonly durationMs?: number;
+  readonly tpsDurationMs?: number;
+  readonly tps?: number;
+  readonly wholeTps?: number;
+  readonly tpsMode?: string;
+  readonly costUsd?: number;
+  readonly status: "success" | "error" | "recorded";
+  readonly error?: string;
+  readonly retries?: number;
+  readonly retryErrors?: readonly string[];
+  readonly cacheAnomaly?: CacheAnomaly;
+}
+
+export interface BucketEstimate {
+  readonly bucketKey: string;
+  readonly poolKey: string;
+  readonly period: string;
+  readonly label: string;
+  readonly remainingFraction: number;
+  readonly cycleStartMs: number;
+  readonly resetTimeMs?: number;
+  readonly predictedTotalUsd: number;
+  readonly remainingUsd: number;
+  readonly observedCostUsd: number;
+  readonly observedTokens: number;
+  readonly observedRequests: number;
+  readonly confidence: string;
+  readonly source: string;
+  readonly hasRemoteGap?: boolean;
+  readonly expectedPacePct?: number;
+  readonly live?: LiveQuotaWindowMeta;
+}
+
+export interface SmartRefreshStatus {
+  readonly enabled: boolean;
+  readonly profile: string;
+  readonly activeAccountId?: string;
+  readonly activeEmail?: string;
+  readonly tier?: string;
+  readonly activePool?: string;
+  readonly deltaCostUsd: number;
+  readonly deltaRequests: number;
+  readonly estDrop5hPct: number;
+  readonly threshold5hPct: number;
+  readonly estDropWeeklyPct: number;
+  readonly thresholdWeeklyPct: number;
+  readonly budget5hUsd: number;
+  readonly budgetWeeklyUsd: number;
+  readonly driftMultiplier: number;
+  readonly cooldownRemainingSec: number;
+  readonly hourlyRefreshesUsed: number;
+  readonly hourlyRefreshesMax: number;
+  readonly lastCheckAtMs?: number;
+  readonly lastTriggeredAtMs?: number;
+  readonly lastTriggerReason?: string;
+  readonly lastSkipReason?: string;
+}
+
+export interface CreditsDeltaEntry {
+  readonly id: string;
+  readonly accountId: string;
+  readonly accountLabel: string;
+  readonly timestampMs: number;
+  readonly creditsUsed: number;
+  readonly deltaCredits: number;
+  readonly creditsTotal: number;
+  readonly bonusUsed?: number;
+  readonly remainingPercent: number;
+  readonly resetAtMs?: number;
+}
+
+export interface AccountUsageSummary {
+  readonly accountId: string;
+  readonly accountKey: string;
+  readonly email: string;
+  readonly tier: string;
+  readonly windowStatus: string;
+  readonly windowStartMs: number;
+  readonly windowResetMs?: number;
+  readonly requestCount: number;
+  readonly successCount: number;
+  readonly errorCount: number;
+  readonly totalTokens: number;
+  readonly inputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly outputTokens: number;
+  readonly cacheHitPercent?: number;
+  readonly costUsd: number;
+  readonly cacheSavingsUsd: number;
+  readonly predictedWeeklyUsd: number;
+  readonly remainingWeeklyUsd: number;
+  readonly predicted5hUsd: number;
+  readonly predictionSource: string;
+  readonly predictionConfidence: string;
+  readonly buckets?: readonly BucketEstimate[];
+  readonly metricMode: string;
+  readonly periodLabel?: string;
+  readonly officialCostUsd?: number;
+  readonly officialLimitUsd?: number;
+  readonly creditsUsed?: number;
+  readonly creditsTotal?: number;
+  readonly dailyBurnCredits?: number;
+  readonly estDaysLeft?: number;
+  readonly syncStatus?: string;
+  readonly syncHint?: string;
+}
+
+export interface UsageSummariesResponse {
+  readonly platform: string;
+  readonly updatedAtMs: number;
+  readonly currency: string;
+  readonly fxRate: number;
+  readonly pricingMode: string;
+  readonly capabilities: UsageCapabilities;
+  readonly summaries: Readonly<Record<string, AccountUsageSummary>>;
+  readonly smartRefresh?: SmartRefreshStatus;
+}
+
+export interface HealthBucket {
+  readonly good: number;
+  readonly errors: number;
+  readonly recorded: number;
+  readonly retryErrorCount: number;
+}
+
+export interface SeriesPoint {
+  readonly requests: number;
+  readonly tokens: number;
+  readonly costUsd: number;
+}
+
+export interface HeatmapCell {
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly requests: number;
+  readonly tokens: number;
+  readonly costUsd: number;
+}
+
+export interface ModelStat {
+  readonly id: string;
+  readonly requests: number;
+  readonly success: number;
+  readonly errors: number;
+  readonly recorded: number;
+  readonly retryErrorCount: number;
+  readonly tokens: number;
+  readonly inputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly outputTokens: number;
+  readonly thinkingTokens: number;
+  readonly cacheHitPercent?: number;
+  readonly costUsd?: number;
+  readonly priced: number;
+  readonly avgTtftMs?: number;
+  readonly p50TtftMs?: number;
+  readonly p90TtftMs?: number;
+  readonly avgTps?: number;
+  readonly peakTps?: number;
+  readonly healthBuckets: readonly HealthBucket[];
+}
+
+export interface UsageDashboardQuery {
+  readonly platform: string;
+  readonly preset?: string;
+  readonly accountKey?: string;
+  readonly modelFilter?: string;
+  readonly forceScan?: boolean;
+}
+
+export interface UsageDashboardResult {
+  readonly platform: string;
+  readonly capabilities: UsageCapabilities;
+  readonly updatedAtMs: number;
+  readonly preset: string;
+  readonly rangeStartMs: number;
+  readonly rangeEndMs: number;
+  readonly rangeResetMs?: number;
+  readonly rangeStatus: string;
+  readonly activeAccountKey?: string;
+  readonly selectedAccount: string;
+  readonly availableAccounts: readonly string[];
+  readonly hasUnattributed: boolean;
+  readonly totalRequests: number;
+  readonly successCount: number;
+  readonly errorCount: number;
+  readonly recordedCount: number;
+  readonly retryErrorCount: number;
+  readonly totalTokens: number;
+  readonly inputTokens: number;
+  readonly cacheReadTokens: number;
+  readonly outputTokens: number;
+  readonly thinkingTokens: number;
+  readonly cacheHitPercent?: number;
+  readonly costUsd?: number;
+  readonly pricedCount: number;
+  readonly avgCostUsd?: number;
+  readonly cacheSavingsUsd: number;
+  readonly currency: string;
+  readonly fxRate: number;
+  readonly pricingMode: string;
+  readonly series: readonly SeriesPoint[];
+  readonly heatmap: readonly HeatmapCell[];
+  readonly models: readonly ModelStat[];
+  readonly bucketEstimates?: readonly BucketEstimate[];
+  readonly smartRefresh?: SmartRefreshStatus;
+  readonly syncStatus?: string;
+  readonly syncHint?: string;
+  readonly creditsUsed?: number;
+  readonly creditsTotal?: number;
+  readonly dailyBurnCredits?: number;
+  readonly estDaysLeft?: number;
+  readonly creditsLedger?: readonly CreditsDeltaEntry[];
+  readonly extra?: Record<string, unknown>;
+}
+
+export interface UsageEventsQuery {
+  readonly platform: string;
+  readonly errorsOnly?: boolean;
+  readonly query?: string;
+  readonly accountKey?: string;
+  readonly model?: string;
+  readonly modelGroup?: string;
+  readonly status?: string;
+  readonly offset?: number;
+  readonly limit?: number;
+  readonly forceScan?: boolean;
+}
+
+export interface UsageEventsPage {
+  readonly platform: string;
+  readonly capabilities: UsageCapabilities;
+  readonly updatedAtMs: number;
+  readonly total: number;
+  readonly offset: number;
+  readonly limit: number;
+  readonly hasMore: boolean;
+  readonly currency: string;
+  readonly fxRate: number;
+  readonly pricingMode: string;
+  readonly availableAccounts: readonly string[];
+  readonly availableModels: readonly string[];
+  readonly hasUnattributed: boolean;
+  readonly anomalyCount: number;
+  readonly syncStatus?: string;
+  readonly syncHint?: string;
+  readonly items: readonly UsageEvent[];
+}
+
+export interface PricingRate {
+  readonly model: string;
+  readonly input: number;
+  readonly cache: number;
+  readonly output: number;
+  readonly cacheWrite?: number;
+  readonly cacheWriteTtl?: string;
+  readonly until?: string;
+  readonly nextInput?: number;
+  readonly nextCache?: number;
+  readonly nextOutput?: number;
+  readonly source: string;
+  readonly verifiedAt: string;
+}
+
+export interface PricingState {
+  readonly platform: string;
+  readonly rates: readonly PricingRate[];
+  readonly checkedAt: string;
+  readonly source: string;
+  readonly status: string;
+  readonly currency: string;
+  readonly pricingMode: string;
+  readonly fxRates: Readonly<Record<string, number>>;
+  readonly fxUpdatedAt?: number;
+  readonly fxSource?: string;
+}

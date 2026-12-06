@@ -1,0 +1,373 @@
+package instances
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/fingerprint"
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/proxy"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/ai/store"
+)
+
+// PluginResolver 解析已注册平台插件与多开能力接口（避免 instances 反向依赖 runtime）。
+type PluginResolver interface {
+	Plugin(platformID string) (spi.PlatformPlugin, bool)
+	NotifyChanged(platformID string)
+}
+
+// Service 编排全平台受管多开实例生命周期、合规预检、隔离目录、代理桥与设备指纹（完全零平台分支）。
+type Service struct {
+	repo     *store.Repository
+	env      *hostenv.Env
+	proxy    *proxy.Service
+	fp       *fingerprint.Service
+	resolver PluginResolver
+}
+
+func NewService(repo *store.Repository, env *hostenv.Env, proxySvc *proxy.Service, fpSvc *fingerprint.Service, resolver PluginResolver) *Service {
+	return &Service{repo: repo, env: env, proxy: proxySvc, fp: fpSvc, resolver: resolver}
+}
+
+func (s *Service) launcher() spi.ClientLauncher {
+	if s.env != nil && s.env.ProcLauncher != nil {
+		return s.env.ProcLauncher
+	}
+	return hostenv.NoopClientLauncher{}
+}
+
+func (s *Service) ManagedRoot() string {
+	base := ""
+	home := ""
+	if s.env != nil {
+		base = strings.TrimSpace(s.env.AppPaths.DataDir)
+		home = s.env.Home
+	}
+	if base == "" {
+		base = filepath.Join(home, ".mote")
+	}
+	return filepath.Join(base, "ai_instances")
+}
+
+func (s *Service) instanceCapable(platformID string) (spi.PlatformPlugin, spi.InstanceCapable, error) {
+	if s.resolver == nil {
+		return nil, nil, errors.New("未初始化平台注册表")
+	}
+	plug, ok := s.resolver.Plugin(platformID)
+	if !ok {
+		return nil, nil, fmt.Errorf("不支持的多开平台: %s", platformID)
+	}
+	ic, ok := plug.(spi.InstanceCapable)
+	if !ok {
+		return plug, nil, fmt.Errorf("平台 %s 未启用多开隔离能力", plug.Descriptor().DisplayName)
+	}
+	return plug, ic, nil
+}
+
+func NormalizeExtensionsMode(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), spi.ExtensionsModeIsolated) {
+		return spi.ExtensionsModeIsolated
+	}
+	return spi.ExtensionsModeShared
+}
+
+func IsPathInsideDir(targetPath, rootDir string) bool {
+	absTarget, err1 := filepath.Abs(targetPath)
+	absRoot, err2 := filepath.Abs(rootDir)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func CanonicalizePathForOverlap(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	cleaned := filepath.Clean(abs)
+	if runtime.GOOS == "windows" {
+		cleaned = strings.ToLower(cleaned)
+	}
+	return cleaned, nil
+}
+
+func PathsOverlap(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	sep := string(filepath.Separator)
+	return strings.HasPrefix(a, b+sep) || strings.HasPrefix(b, a+sep)
+}
+
+func (s *Service) List(ctx context.Context, platformID string) []spi.ManagedInstance {
+	raw, _ := s.repo.ListInstances(ctx, platformID)
+	out := make([]spi.ManagedInstance, 0, len(raw))
+	for _, inst := range raw {
+		out = append(out, s.AnnotateForView(ctx, inst))
+	}
+	return out
+}
+
+func (s *Service) Upsert(ctx context.Context, in spi.ManagedInstanceInput) (spi.ManagedInstance, error) {
+	plat := strings.ToLower(strings.TrimSpace(in.Platform))
+	if _, _, err := s.instanceCapable(plat); err != nil {
+		return spi.ManagedInstance{}, err
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return spi.ManagedInstance{}, errors.New("实例名称不能为空")
+	}
+	launchMode := strings.ToLower(strings.TrimSpace(in.LaunchMode))
+	if launchMode != "cli" {
+		launchMode = "app"
+	}
+	fpMode := fingerprint.NormalizeMode(in.FingerprintMode)
+	extMode := NormalizeExtensionsMode(in.ExtensionsMode)
+	targetVariant := strings.ToLower(strings.TrimSpace(in.TargetVariant))
+	now := time.Now().UnixMilli()
+
+	var inst spi.ManagedInstance
+	if strings.TrimSpace(in.ID) != "" {
+		existing, ok, err := s.repo.GetInstance(ctx, in.ID)
+		if err != nil {
+			return spi.ManagedInstance{}, err
+		}
+		if !ok {
+			return spi.ManagedInstance{}, fmt.Errorf("未找到多开实例: %s", in.ID)
+		}
+		inst = existing
+		inst.Name = name
+		inst.BindAccountID = strings.TrimSpace(in.BindAccountID)
+		inst.LaunchMode = launchMode
+		inst.TargetVariant = targetVariant
+		inst.ExtensionsMode = extMode
+		if in.SyncEditorPrefs != nil {
+			inst.SyncEditorPrefs = *in.SyncEditorPrefs
+		}
+		inst.WorkDir = strings.TrimSpace(in.WorkDir)
+		inst.ExtraArgs = strings.TrimSpace(in.ExtraArgs)
+		if strings.TrimSpace(in.FingerprintMode) != "" {
+			inst.FingerprintMode = fpMode
+		}
+		if inst.FingerprintMode == "" {
+			inst.FingerprintMode = spi.FingerprintModeAutoIsolated
+		}
+		if inst.FingerprintMode == spi.FingerprintModeBoundProfile {
+			inst.FingerprintID = strings.TrimSpace(in.FingerprintID)
+		} else {
+			inst.FingerprintID = ""
+		}
+		if inst.FingerprintMode == spi.FingerprintModeAutoIsolated && inst.InlineFingerprint == nil {
+			fp := fingerprint.NewGeneratedProfile(name+" 独立指纹", plat)
+			inst.InlineFingerprint = &fp
+		}
+		if in.DisableTelemetry != nil {
+			inst.DisableTelemetry = *in.DisableTelemetry
+		}
+		if in.Proxy != nil {
+			prev := inst.Proxy
+			cleaned, pErr := s.proxy.SanitizeAndSealBinding(*in.Proxy, &prev, true)
+			if pErr != nil {
+				return spi.ManagedInstance{}, pErr
+			}
+			inst.Proxy = cleaned
+		}
+	} else {
+		id := fmt.Sprintf("inst_%s_%s", plat, spi.RandomHex(5))
+		profileDir := filepath.Join(s.ManagedRoot(), plat, id)
+		syncPrefs := true
+		if in.SyncEditorPrefs != nil {
+			syncPrefs = *in.SyncEditorPrefs
+		}
+		disableTel := true
+		if in.DisableTelemetry != nil {
+			disableTel = *in.DisableTelemetry
+		}
+		proxyCfg := spi.ProxyBindingConfig{Mode: spi.ProxyModeAccount}
+		if in.Proxy != nil {
+			cleaned, pErr := s.proxy.SanitizeAndSealBinding(*in.Proxy, nil, true)
+			if pErr != nil {
+				return spi.ManagedInstance{}, pErr
+			}
+			proxyCfg = cleaned
+		}
+		fp := fingerprint.NewGeneratedProfile(name+" 独立指纹", plat)
+		inst = spi.ManagedInstance{
+			ID:                id,
+			Platform:          plat,
+			Name:              name,
+			ProfileDir:        profileDir,
+			BindAccountID:     strings.TrimSpace(in.BindAccountID),
+			LaunchMode:        launchMode,
+			TargetVariant:     targetVariant,
+			ExtensionsMode:    extMode,
+			SyncEditorPrefs:   syncPrefs,
+			WorkDir:           strings.TrimSpace(in.WorkDir),
+			ExtraArgs:         strings.TrimSpace(in.ExtraArgs),
+			FingerprintMode:   fpMode,
+			FingerprintID:     strings.TrimSpace(in.FingerprintID),
+			InlineFingerprint: &fp,
+			DisableTelemetry:  disableTel,
+			Proxy:             proxyCfg,
+			CreatedAt:         now,
+		}
+		if inst.FingerprintMode != spi.FingerprintModeBoundProfile {
+			inst.FingerprintID = ""
+		}
+	}
+	if err := s.repo.SaveInstance(ctx, inst); err != nil {
+		return spi.ManagedInstance{}, err
+	}
+	if s.resolver != nil {
+		s.resolver.NotifyChanged(inst.Platform)
+	}
+	return s.AnnotateForView(ctx, inst), nil
+}
+
+func (s *Service) Delete(ctx context.Context, id string) error {
+	inst, ok, err := s.repo.GetInstance(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("未找到多开实例: %s", id)
+	}
+	_ = s.Stop(ctx, id, true)
+	if _, err = s.repo.DeleteInstance(ctx, id); err != nil {
+		return err
+	}
+	if IsPathInsideDir(inst.ProfileDir, s.ManagedRoot()) {
+		_ = os.RemoveAll(inst.ProfileDir)
+	}
+	if s.resolver != nil {
+		s.resolver.NotifyChanged(inst.Platform)
+	}
+	return nil
+}
+
+func (s *Service) Clone(ctx context.Context, sourceID, newName string) (spi.ManagedInstance, error) {
+	src, ok, err := s.repo.GetInstance(ctx, sourceID)
+	if err != nil {
+		return spi.ManagedInstance{}, err
+	}
+	if !ok {
+		return spi.ManagedInstance{}, fmt.Errorf("未找到源实例: %s", sourceID)
+	}
+	name := strings.TrimSpace(newName)
+	if name == "" {
+		name = src.Name + " (副本)"
+	}
+	proxyCopy := src.Proxy
+	return s.Upsert(ctx, spi.ManagedInstanceInput{
+		Platform:         src.Platform,
+		Name:             name,
+		BindAccountID:    "",
+		LaunchMode:       src.LaunchMode,
+		TargetVariant:    src.TargetVariant,
+		ExtensionsMode:   src.ExtensionsMode,
+		SyncEditorPrefs:  &src.SyncEditorPrefs,
+		WorkDir:          src.WorkDir,
+		ExtraArgs:        src.ExtraArgs,
+		FingerprintMode:  spi.FingerprintModeAutoIsolated,
+		DisableTelemetry: &src.DisableTelemetry,
+		Proxy:            &proxyCopy,
+	})
+}
+
+func (s *Service) ResetProfile(ctx context.Context, instanceID string, preserveEditorPrefs bool) error {
+	inst, ok, err := s.repo.GetInstance(ctx, instanceID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("未找到多开实例: %s", instanceID)
+	}
+	if s.ResolveLivePID(inst) != 0 {
+		return errors.New("请先停止运行中的多开实例再重置隔离目录")
+	}
+	if !IsPathInsideDir(inst.ProfileDir, s.ManagedRoot()) {
+		return errors.New("拒绝重置受管根目录以外的路径")
+	}
+	var savedSettings []byte
+	if preserveEditorPrefs {
+		savedSettings, _ = os.ReadFile(filepath.Join(inst.ProfileDir, "User", "settings.json"))
+	}
+	if err = os.RemoveAll(inst.ProfileDir); err != nil {
+		return err
+	}
+	if err = os.MkdirAll(inst.ProfileDir, 0o700); err != nil {
+		return err
+	}
+	if preserveEditorPrefs && len(savedSettings) > 0 {
+		userDir := filepath.Join(inst.ProfileDir, "User")
+		_ = os.MkdirAll(userDir, 0o700)
+		_ = os.WriteFile(filepath.Join(userDir, "settings.json"), savedSettings, 0o600)
+	}
+	if s.resolver != nil {
+		s.resolver.NotifyChanged(inst.Platform)
+	}
+	return nil
+}
+
+func (s *Service) AnnotateForView(ctx context.Context, inst spi.ManagedInstance) spi.ManagedInstance {
+	cp := inst
+	cp.Proxy = cp.Proxy.PublicCopy()
+	cp.Running = s.ResolveLivePID(inst) != 0
+	spec := s.proxy.ResolveEffectiveForInstance(ctx, inst)
+	cp.EffectiveProxyLabel = spec.Label
+	cp.ActiveBridgeAddr = s.proxy.ActiveBridgeAddr(inst.ID)
+	fp, fpLabel := s.fp.ResolveEffective(ctx, inst)
+	cp.FingerprintLabel = fpLabel
+	cp.FingerprintShort = fingerprint.ShortLabel(fp)
+	if _, ic, err := s.instanceCapable(inst.Platform); err == nil {
+		cp.LocalStateReady = ic.IsInstanceLocalStateReady(inst.ProfileDir)
+	}
+	return cp
+}
+
+func (s *Service) ResolveLivePID(inst spi.ManagedInstance) uint32 {
+	if inst.LastPID > 0 && s.launcher().IsPIDRunning(inst.LastPID) {
+		return inst.LastPID
+	}
+	return 0
+}
+
+func (s *Service) FocusWindow(ctx context.Context, instanceID string) (bool, error) {
+	inst, ok, err := s.repo.GetInstance(ctx, instanceID)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, fmt.Errorf("未找到多开实例: %s", instanceID)
+	}
+	pid := s.ResolveLivePID(inst)
+	if pid == 0 {
+		return false, errors.New("该多开实例当前未在运行")
+	}
+	if !s.launcher().FocusWindowByPID(pid) {
+		return false, errors.New("未找到该实例的可见桌面窗口")
+	}
+	return true, nil
+}

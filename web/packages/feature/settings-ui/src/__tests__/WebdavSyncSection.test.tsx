@@ -85,10 +85,8 @@ function createMockEnv(overrides: {
               fingerprint: "abc",
               stats: {
                 hasSettings: true,
-                hasAihubSettings: true,
-                codexCount: 3,
-                antigravityCount: 2,
-                workbuddyCount: 1,
+                hasAISettings: true,
+                aiPlatformCounts: { codex: 3, antigravity: 2, workbuddy: 1 },
                 groupCount: 2,
                 wakeupTaskCount: 1,
                 hostsProfileCount: 2,

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/persistence"
@@ -194,14 +195,14 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		}
 		return g.SettingsRuntime.Update(ctx, next)
 	})
-	reg("settings.exportBackup", func(_ context.Context, raw json.RawMessage) (any, error) {
+	reg("settings.exportBackup", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct{ Passphrase string `json:"passphrase"` }](raw)
 		if err != nil {
 			return nil, err
 		}
 		backupPath, htmlPath, expErr := g.SettingsRuntime.ExportBackup(p.Passphrase, map[string]any{
-			"aihubAccounts": g.AIHubRuntime.ExportBackupAccounts(),
-			"mcpServers":    []any{},
+			"aiBundle":   g.AIRuntime.Transfer.ExportSyncBundle(ctx),
+			"mcpServers": []any{},
 		})
 		if expErr != nil {
 			return nil, expErr
@@ -227,7 +228,7 @@ func (g *RuntimeGraph) registerCoreRPC() {
 			Path            string `json:"path"`
 			Passphrase      string `json:"passphrase"`
 			RestoreSettings bool   `json:"restoreSettings"`
-			RestoreAIHub    bool   `json:"restoreAIHub"`
+			RestoreAI       bool   `json:"restoreAI"`
 		}](raw)
 		if err != nil {
 			return nil, err
@@ -246,17 +247,21 @@ func (g *RuntimeGraph) registerCoreRPC() {
 			}
 			restoredSettings = true
 		}
-		accCnt, mcpCnt := 0, 0
-		if p.RestoreAIHub {
-			accCnt, mcpCnt, err = g.AIHubRuntime.ImportBackupData(ctx, bundle.AIHubAccounts, bundle.MCPServers)
-			if err != nil {
+		accCnt := 0
+		if p.RestoreAI && len(bundle.AIBundle) > 0 {
+			var aiBundle spi.PortableBundleV2
+			if err = json.Unmarshal(bundle.AIBundle, &aiBundle); err != nil {
 				return nil, err
 			}
+			if err = g.AIRuntime.Transfer.ApplySyncBundle(ctx, aiBundle, "merge"); err != nil {
+				return nil, err
+			}
+			accCnt = len(aiBundle.Accounts)
 		}
 		return map[string]any{
 			"restoredSettings": restoredSettings,
 			"restoredAccounts": accCnt,
-			"restoredMcps":     mcpCnt,
+			"restoredMcps":     0,
 		}, nil
 	})
 

@@ -1,0 +1,59 @@
+export interface WorkBuddyCheckinInfo {
+  readonly checkedInToday: boolean;
+  readonly active: boolean;
+  readonly streakDays: number;
+  readonly dailyCredit?: number;
+  readonly todayCredit?: number;
+  readonly lastCheckinAt?: number;
+  readonly lastMessage?: string;
+}
+
+export interface WorkBuddyPayload {
+  readonly uid?: string;
+  readonly nickname?: string;
+  readonly enterpriseName?: string;
+  readonly domain?: string;
+  readonly paymentType?: string;
+  readonly checkin?: WorkBuddyCheckinInfo;
+}
+
+export interface WorkBuddyCreditGroup {
+  readonly kind: string;
+  readonly label: string;
+  readonly total: number;
+  readonly used: number;
+  readonly left: number;
+  readonly remainPct: number;
+  readonly expiring?: boolean;
+  readonly unlimited?: boolean;
+}
+
+export interface WorkBuddyQuota {
+  readonly planBadge: string;
+  readonly planLabel: string;
+  readonly totalLeft: number;
+  readonly hasTotalLeft?: boolean;
+  readonly unlimited?: boolean;
+  readonly expiring24h?: number;
+  readonly nextExpiryAt?: number;
+  readonly dosageNormal: boolean;
+  readonly dosageMessage?: string;
+  readonly groups?: readonly WorkBuddyCreditGroup[];
+  readonly updatedAt: number;
+}
+
+export interface WorkBuddySettings {
+  readonly alert?: {
+    readonly alertEnabled: boolean;
+    readonly autoSwitchEnabled: boolean;
+    readonly creditLeftThreshold: number;
+    readonly expiryWarningHours: number;
+    readonly scopeMode: "all" | "group" | "selected";
+    readonly restartOnAutoSwitch: boolean;
+  };
+  readonly autoCheckin?: {
+    readonly enabled: boolean;
+    readonly startTime: string;
+    readonly endTime: string;
+  };
+}

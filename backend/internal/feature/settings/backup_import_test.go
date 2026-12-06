@@ -18,8 +18,8 @@ func TestEncryptedBackupExportPreviewAndDecrypt(t *testing.T) {
 	rt := NewRuntime(nil, paths, nil)
 
 	encPath, htmlPath, err := rt.ExportBackup("master-secret-2026", map[string]any{
-		"aihubAccounts": []map[string]any{{"id": "a1", "name": "Claude"}, {"id": "a2", "name": "Codex"}},
-		"mcpServers":    []map[string]any{{"id": "m1", "name": "fs"}},
+		"aiBundle":   map[string]any{"schema": "mote.ai.bundle.v2", "accounts": []map[string]any{{"id": "a1", "platform": "alpha"}, {"id": "a2", "platform": "beta"}}},
+		"mcpServers": []map[string]any{{"id": "m1", "name": "fs"}},
 	})
 	if err != nil || encPath == "" || htmlPath == "" {
 		t.Fatalf("ExportBackup failed: enc=%s html=%s err=%v", encPath, htmlPath, err)

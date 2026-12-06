@@ -12,9 +12,8 @@
     { "path": "../../core/navigation" },
     { "path": "../../core/design-system" },
     { "path": "../../app/desktop-ipc" },
-    { "path": "../../aihub/core" },
-    { "path": "../../aihub/usage" },
-    { "path": "../../aihub/automation" },
-    { "path": "../../aihub/workbench" }
+    { "path": "../../ai/sdk" },
+    { "path": "../../ai/usage" },
+    { "path": "../../ai/workbench" }
   ]
 }

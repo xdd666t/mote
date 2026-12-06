@@ -9,6 +9,18 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
 - 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
 
+## v0.1.51 (2026-12-06)
+- 重构 AI 平台全栈微内核 SPI 与 1:1 自治包架构：彻底清退遗留 feature/aihub 与 web/packages/aihub 兼容包袱，建立零平台硬编码 Go 微内核（backend/internal/ai/{spi,hostenv,store,oauth,proxy,fingerprint,instances,transfer,tray,automation,usage,runtime}）与 16 张规范化 ai_* SQLite 表及 mote.ai.bundle.v2 导出格式，将 7 大 AI 平台后端（codex/antigravity/workbuddy/trae/qoder/kiro/cursor）拆分为完全平级自治 feature 包；前端建立 @mote/ai-{sdk,usage,workbench} 可组合积木层，将 AI 总览与 7 大平台迁移为数据驱动自治 Tab 包，升级 mote-cli arch check 静态零平台泄露门禁并清除 desktophost 硬编码残留（改动：backend/internal/ai/**、backend/internal/feature/{codex,antigravity,workbuddy,trae,qoder,kiro,cursor,webdav,settings}/**、backend/internal/{app,cli,desktophost}/**、web/packages/ai/**、web/packages/feature/{ai-overview,codex,antigravity,workbuddy,trae,qoder,kiro,cursor,settings}-ui/**、web/packages/{desktop-app,domain}/**、web/{pnpm-workspace.yaml,tsconfig.json,vite.config.ts,tailwind.config.ts}、AGENTS.md）
+
+## v0.1.50 (2026-12-06)
+- 重设计 Antigravity 消费驱动智能主动刷新三档预设与安全硬冷却底线并移除旧版兼容字段：原灵敏/均衡/保守档阈值偏低且硬冷却下限仅 60s（保守 180s/12次h、5X 8%/2%），高强度编码下仍易高频触发 agy CLI 刷新；现以稳健克制方案直接重构前后端规范字段与预设矩阵（硬冷却底线提至 >=180s；灵敏 180s/10次h、5X 10%/3%·20X 6%/2%·PRO 15%/5%·FREE 20%/8%；均衡 300s/6次h、5X 15%/5%·20X 10%/3%·PRO 20%/8%·FREE 25%/10%；保守 600s/4次h、5X 25%/8%·20X 15%/5%·PRO 30%/12%·FREE 35%/15% 且默认关闭低额自动加速），移除旧版 CooldownSec/Threshold5hPct/ThresholdWeeklyPct/responsive 兼容字段并在 Antigravity 设置区接入完整分套餐阈值矩阵卡片与单测（改动：backend/internal/feature/antigravity/{types.go,usage.go,antigravity_test.go}、web/packages/feature/antigravity-ui/src/{types.ts,AntigravitySmartRefreshCard.tsx,AntigravityAccountCard.tsx,__tests__/AntigravityFeature.test.tsx}）
+
+## v0.1.39 (2026-12-06)
+- 修复任务栏监控条 AI 平台品牌图标退化为纯色圆点的问题：由于任务栏渲染器已解耦为消费 TaskbarAIPlatformQuota.GlyphLayers/GlyphScale 矢量字段而 aihub 平台描述符未下发对应 SVG 路径与缩放比，现已为内建 7 大平台补齐 GlyphLayers 与 GlyphScale 并在任务栏配额装饰链路透传（改动：backend/internal/feature/aihub/model/platform_glyphs.go、backend/internal/feature/aihub/model/platform_descriptor.go、backend/internal/feature/aihub/tray/taskbar_quota.go、backend/internal/feature/aihub/model/model_test.go、backend/internal/feature/aihub/tray/taskbar_quota_test.go）
+
+## v0.1.38 (2026-12-06)
+- 修复独立用量统计窗口顶部空白区域无法拖动及主体内容未撑满默认窗宽问题：放宽正文最大宽度至 1280px 使其在 1080px 默认弹窗下与顶栏左右精准对齐，在顶栏接入 startWindowDrag 原生拖拽与双击最大化并将 no-drag 严格收窄至导航胶囊与右侧按钮组（改动：PlatformUsageView.tsx、PlatformUsageWindow.test.tsx）
+
 ## v0.1.37 (2026-12-06)
 - 优化任务栏性能与网络浮窗反馈提示：在 PopoverChrome 新增不占位的悬浮胶囊轻提示 PopoverFloatingNotice，替换 TaskbarPerfPopover 与 TaskbarNetPopover 的内联横幅，消除内存瘦身等操作引起的布局抖动
 
@@ -26,15 +38,3 @@
 
 ## v0.1.31 (2026-12-06)
 - 视觉与交互微调：移除百宝箱无界工坊卡片底部多余水平进度条（保留文字与按钮百分比展示），并全面升级 AI 总览、系统工具（含任务栏/解除占用/端口/Hosts/环境变量子图标及任务栏预览胶囊）、百宝箱、无界工坊及 Go 桌面端任务栏悬浮窗矢量 SVG 图标渲染（新增纯 Go SVG 路径光栅化与单测）。改动文件：backend/internal/desktophost/{taskbar_overlay_glyphs.go,taskbar_overlay_svg.go,taskbar_overlay_glyphs_test.go}、web/packages/app/shell/src/NavIcons.tsx、web/packages/feature/ai-overview-ui/src/{AIOverviewIcon.tsx,manifest.tsx}、web/packages/feature/boundless-ui/src/{BoundlessIcon.tsx,BoundlessToolboxSection.tsx,__tests__/boundlessHost.test.tsx}、web/packages/feature/systools-ui/src/{SysToolsIcons.tsx,SysToolsPage.tsx,manifest.tsx,studios/TaskbarPlatformGlyph.tsx,studios/TaskbarPreviewStage.tsx}。
-
-## v0.1.30 (2026-12-06)
-- 界面优化：升级 7 大 AI 平台图标为独立官方品牌矢量 SVG（platformIcons.tsx），并在左侧边栏主工坊区与底部工具区之间新增水平分割线，将「系统工具」固定锚定于「百宝箱」正上方且支持右键/百宝箱移除与临时选中。改动文件：web/packages/aihub/core/src/{platformIcons.tsx,platformMeta.tsx,__tests__/platformIcons.test.tsx}、web/packages/core/navigation/src/{FeatureManifest.ts,index.ts}、web/packages/feature/systools-ui/src/manifest.tsx、web/packages/app/shell/src/{ShellContracts.ts,ShellPage.tsx,ShellSpecs.ts,SideNav.tsx,SideNavItemButton.tsx,index.ts,shellStore.ts,__tests__/shellSidebar.test.ts,__tests__/SideNav.test.tsx}。
-
-## v0.1.29 (2026-12-06)
-- 交互微调：将 Trae 与 Qoder 平台页顶栏的区域渠道筛选胶囊（全部 / 国内 / 国际）从「账号 / 多开 / 守护」子页签旁移至「配置」筛选按钮右侧（搜索按钮之前），保持左侧导航精简并聚焦右侧筛选控件组。改动文件：web/packages/aihub/workbench/src/{PlatformToolbar.tsx,PlatformWorkbenchPage.tsx,__tests__/PlatformToolbar.test.tsx}、web/packages/feature/trae-ui/src/TraePage.tsx、web/packages/feature/qoder-ui/src/QoderPage.tsx。
-
-## v0.1.28 (2026-12-06)
-- 完善无界（Boundless）融合模块的完整升级与生命周期能力。实现：后端新增语义化版本比对、GitHub Releases 发行说明解析（兼容下载镜像前缀与 API 限流重定向回退）、冷启延迟静默检更、跳过指定版本、活跃任务防中断守卫（支持强制确认）、零停机下载与实时进度广播、staging 安全解压与 --smoke-verify 切换前冒烟自检、受管目录 .backup 事务切换与启动失败自动回滚/崩溃自愈，并在升级时完整保留侧栏固定（InstallID）与用户工坊开关（同时自动纳入新增工坊），启动 boundlessd 时同步透传全局下载镜像前缀；新增 boundless.checkUpdate / boundless.upgrade / boundless.skipUpdate RPC 契约；前端百宝箱单行无界卡片新增更新角标按钮、更新详情弹窗（版本对比/体积/发行说明/跳过/切换托管模式）、实时下载进度条、更多菜单「检查更新 / 导入 .zip 升级」、活跃任务强制升级二次确认及同端点版本变更自动重载。改动文件：backend/internal/feature/boundless/{types.go,semver.go,release_feed.go,installer.go,mount.go,upgrade.go,runtime.go,rpc_module.go,boundless_test.go}、backend/internal/app/background/runtime_graph.go、web/packages/feature/boundless-ui/src/{fusionBridge.ts,registrySync.tsx,BoundlessWorkshopHost.tsx,BoundlessUpgradeDialog.tsx,BoundlessToolboxSection.tsx,index.ts,generated/rpcContract.ts,__tests__/boundlessHost.test.tsx}。
-
-## v0.1.27 (2026-12-06)
-- 安全与供应链加固：将 SecretVault 主密钥文件 vault.key 真正接入 Windows DPAPI 保护并补齐 GitHub Actions 公开透明构建与 SLSA 溯源验签。实现：在 core/platform 新增 DPAPIProtect/DPAPIProtectWithEntropy/DPAPIUnprotectWithEntropy（CurrentUser + CRYPTPROTECT_UI_FORBIDDEN + 应用独立熵 + 解密缓冲清零），core/persistence 将 Windows 下的 vault.key 升级为 dpapi:v1: 密封落盘、支持存量旧版明文 Base64 vault.key 启动时自动无损升级并对损坏或跨机器密钥严格 Fail-Closed 绝不静默覆盖；在 --smoke-verify 与 windows build-exe 增设 Windows DPAPI 实测硬门禁；在 mote-cli release 流水线补齐 SHA256SUMS.txt 校验清单与 GitHub Actions 公开构建溯源块；新增 .github/workflows/ci.yml 与 .github/workflows/release.yml（托管 windows-latest 公开编译、全量门禁单测、Inno Setup 打包、Ed25519 热更新签名与 actions/attest-build-provenance SLSA 证明）并同步修正 README 与发布文档中的安全边界说明。改动文件：backend/internal/core/platform/{wincred_windows.go,wincred_other.go,wincred_windows_test.go}、backend/internal/core/persistence/{crypto.go,persistence_test.go}、backend/internal/app/background/runtime_graph.go、backend/internal/cli/{windows_tasks.go,release_tasks.go,cli_release_test.go}、.github/workflows/{ci.yml,release.yml}、README.md、docs/architecture/{updater-release-pipeline.md,adr/ADR-001-unsigned-windows-desktop.md}。

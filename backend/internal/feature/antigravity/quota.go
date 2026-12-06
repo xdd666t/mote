@@ -1,0 +1,421 @@
+package antigravity
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"runtime"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/logging"
+)
+
+const (
+	agDefaultIDEVersion    = "2.25.0"
+	agDefaultCloudCodeCL   = "1003475615"
+	agDefaultNodeClientVer = "10.3.0"
+	agDefaultNodeVer       = "22.21.1"
+	agCacheTTL             = 60 * time.Second
+)
+
+type googleAPIError struct {
+	Code          int
+	Message       string
+	Reason        string
+	ValidationURL string
+}
+
+func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, force bool) (spi.AccountMutation, error) {
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
+	pl := decodePayload(acc)
+	prevQ := decodeQuota(acc)
+	creds := p.openCredentials(acc)
+
+	if !force && !hasPriorDenialState(acc, pl, prevQ) && acc.QuotaError == "" && (prevQ == nil || !prevQ.Stale) {
+		p.cacheMu.Lock()
+		cached, hit := p.qCache[acc.Identity]
+		p.cacheMu.Unlock()
+		if hit && time.Since(cached.UpdatedAt) < agCacheTTL && cached.Quota != nil && !cached.Quota.IsForbidden && !cached.Quota.Stale && len(cached.Quota.Buckets) > 0 {
+			return p.buildQuotaMutation(pl, prevQ, cached.Quota, "", 0, "", "", false, false, false), nil
+		}
+	}
+
+	strictCLI := p.loadSettings(ctx).StrictCLIMode
+	if cliOut, cliErr := p.fetchQuotaViaCLI(ctx, acc, pl, creds); cliErr == nil && cliOut != nil && cliOut.Quota != nil {
+		mut := p.buildQuotaMutation(pl, prevQ, cliOut.Quota, "", 0, "", "", false, len(cliOut.Quota.Buckets) == 0, len(cliOut.Quota.Buckets) == 0)
+		if cliOut.RenewedAccess != "" {
+			creds.AccessToken = cliOut.RenewedAccess
+			creds.RefreshToken = spi.NonEmptyOr(cliOut.RenewedRef, creds.RefreshToken)
+			creds.IDToken = spi.NonEmptyOr(cliOut.RenewedIDTok, creds.IDToken)
+			if cliOut.RenewedExpiry > 0 {
+				pl.TokenExpirySec = cliOut.RenewedExpiry
+				mut.Payload = hostenv.MustMarshalJSON(pl)
+			}
+			sealed := p.sealCredentials(creds)
+			mut.CredentialsSealed = &sealed
+		}
+		if len(cliOut.Quota.Buckets) > 0 && !cliOut.Quota.Stale {
+			p.cacheMu.Lock()
+			p.qCache[acc.Identity] = cachedQuota{UpdatedAt: time.Now(), Quota: cliOut.Quota}
+			p.cacheMu.Unlock()
+		}
+		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
+		return mut, nil
+	} else if cliErr != nil {
+		if !cliErr.FallbackOK {
+			isForbidden := cliErr.Code == "VALIDATION_REQUIRED" || cliErr.Code == "ACCOUNT_DISABLED" || cliErr.Code == "SUBSCRIPTION_REQUIRED"
+			reauth := isForbidden || cliErr.Code == "INVALID_GRANT" || cliErr.Code == "ANTIGRAVITY_QUOTA_AUTH_REQUIRED"
+			errCode := 0
+			if isForbidden || cliErr.Code == "INVALID_GRANT" {
+				errCode = http.StatusForbidden
+			}
+			if cliErr.Code == "VALIDATION_REQUIRED" || cliErr.Code == "ACCOUNT_DISABLED" {
+				p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, strings.ToLower(cliErr.Code), false)
+			}
+			return p.buildStaleErrorMutation(pl, prevQ, cliErr.Message, errCode, cliErr.Code, cliErr.ValidationURL, reauth), cliErr
+		}
+		if strictCLI || !force {
+			msg := "未检测到本机官方 agy CLI，已按安全策略禁止回退直连私有 HTTP 接口"
+			if strictCLI {
+				msg = "已开启仅官方 agy CLI 安全模式：" + cliErr.Message
+			}
+			return p.buildStaleErrorMutation(pl, prevQ, msg, 0, cliErr.Code, "", false), fmt.Errorf("%s", msg)
+		}
+	}
+
+	access, _, _, _, err := p.ensureFreshToken(ctx, acc, pl, creds)
+	if err != nil {
+		lowerErr := strings.ToLower(err.Error())
+		reauth := strings.Contains(lowerErr, "invalid_grant")
+		reason, code := "TOKEN_REFRESH_FAILED", 401
+		if reauth {
+			reason = "INVALID_GRANT"
+		} else if strings.Contains(err.Error(), "未自动发现") || strings.Contains(err.Error(), "未配置") {
+			reason, code = "MISSING_OAUTH_CONFIG", 0
+		}
+		return p.buildStaleErrorMutation(pl, prevQ, logging.RedactSecrets(err.Error()), code, reason, "", reauth), err
+	}
+
+	var identityPtr, displayNamePtr *string
+	email := acc.Identity
+	if strings.HasSuffix(email, "@pending.local") {
+		if ui, uErr := p.fetchUserInfo(ctx, access); uErr == nil && strings.TrimSpace(ui.Email) != "" {
+			email = strings.ToLower(strings.TrimSpace(ui.Email))
+			identityPtr = &email
+			if dn := ui.displayName(); dn != "" {
+				displayNamePtr = &dn
+			}
+		}
+	}
+
+	baseURL := p.resolveBaseURL(pl.IsGCPTos, pl.ProjectID)
+	projectID, tierID, tierLabel, credits, caErr := p.loadCodeAssist(ctx, baseURL, access, pl.ProjectID, email)
+	if caErr != nil {
+		if caErr.Code == http.StatusTooManyRequests {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "antigravity_429", true)
+			return p.buildStaleErrorMutation(pl, prevQ, caErr.Message, caErr.Code, "RATE_LIMITED", "", false), fmt.Errorf("%s", caErr.Message)
+		}
+		if isExplicitDenial(caErr) {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, strings.ToLower(caErr.Reason), false)
+			q := &Quota{ProjectID: validProjectID(pl.ProjectID), IsGCPTos: pl.IsGCPTos, IsForbidden: true, Stale: true, UpdatedAt: time.Now().UnixMilli()}
+			preservePreviousQuota(q, prevQ, true)
+			return p.buildQuotaMutation(pl, prevQ, q, caErr.Message, caErr.Code, caErr.Reason, caErr.ValidationURL, true, true, true), fmt.Errorf("%s", caErr.Message)
+		}
+	}
+	effProj := spi.NonEmptyOr(projectID, validProjectID(pl.ProjectID))
+
+	modelsPayload, modelsErr := p.postCloudCode(ctx, baseURL+"/v1internal:fetchAvailableModels", access, effProj, email)
+	if modelsErr != nil && modelsErr.Code == http.StatusTooManyRequests {
+		p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "antigravity_429", true)
+	}
+	if modelsErr != nil && isExplicitDenial(modelsErr) {
+		q := &Quota{SubscriptionTier: tierLabel, TierID: tierID, ProjectID: effProj, IsGCPTos: pl.IsGCPTos, IsForbidden: true, Stale: true, Credits: credits, UpdatedAt: time.Now().UnixMilli()}
+		preservePreviousQuota(q, prevQ, true)
+		return p.buildQuotaMutation(pl, prevQ, q, modelsErr.Message, modelsErr.Code, modelsErr.Reason, modelsErr.ValidationURL, true, true, true), fmt.Errorf("%s", modelsErr.Message)
+	}
+
+	summaryPayload, summaryErr := p.postCloudCode(ctx, baseURL+"/v1internal:retrieveUserQuotaSummary", access, effProj, email)
+	if summaryErr != nil && summaryErr.Code == http.StatusTooManyRequests {
+		p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "antigravity_429", true)
+	}
+	if modelsErr != nil && summaryErr != nil {
+		errObj := summaryErr
+		if !isExplicitDenial(errObj) && isExplicitDenial(modelsErr) {
+			errObj = modelsErr
+		}
+		if !isExplicitDenial(errObj) && isValidationDenial(caErr) {
+			errObj = caErr
+		}
+		reauth := isExplicitDenial(errObj) || errObj.Code == http.StatusUnauthorized
+		return p.buildStaleErrorMutation(pl, prevQ, errObj.Message, errObj.Code, errObj.Reason, errObj.ValidationURL, reauth), fmt.Errorf("%s", errObj.Message)
+	}
+
+	quota := buildQuota(modelsPayload, summaryPayload, tierLabel, tierID, effProj, pl.IsGCPTos, credits)
+	summaryStale := len(quota.Buckets) == 0
+	if summaryStale {
+		quota.Stale = true
+	}
+	preservePreviousQuota(quota, prevQ, summaryStale)
+
+	var warnMsg, warnReason, warnURL string
+	var warnCode int
+	var needsReauth bool
+	explicitSummaryDenial := summaryErr != nil && ((modelsErr != nil && isExplicitDenial(summaryErr)) ||
+		(modelsErr == nil && (isValidationDenial(summaryErr) || (isExplicitDenial(summaryErr) && !isSpuriousSubscriptionError(summaryErr, quota)))))
+	switch {
+	case explicitSummaryDenial:
+		quota.IsForbidden, quota.Stale = true, true
+		warnMsg, warnCode, warnReason, warnURL, needsReauth = summaryErr.Message, summaryErr.Code, summaryErr.Reason, summaryErr.ValidationURL, true
+	case summaryStale && isValidationDenial(caErr):
+		quota.IsForbidden, quota.Stale = true, true
+		warnMsg, warnCode, warnReason, warnURL, needsReauth = caErr.Message, caErr.Code, caErr.Reason, caErr.ValidationURL, true
+	default:
+		if !summaryStale {
+			p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
+			p.cacheMu.Lock()
+			p.qCache[email] = cachedQuota{UpdatedAt: time.Now(), Quota: quota}
+			p.cacheMu.Unlock()
+		}
+	}
+	explicitFree := modelsErr == nil && len(quota.Models) > 0 && (tierLabel == "FREE" || isSpuriousSubscriptionError(summaryErr, quota))
+	mut := p.buildQuotaMutation(pl, prevQ, quota, warnMsg, warnCode, warnReason, warnURL, needsReauth, summaryStale, summaryStale && !explicitFree)
+	mut.Identity, mut.DisplayName = identityPtr, displayNamePtr
+	return mut, nil
+}
+
+func (p *Plugin) buildQuotaMutation(pl Payload, prevQ, q *Quota, errMsg string, errCode int, reason, valURL string, reauth, summaryStale, preserveDenial bool) spi.AccountMutation {
+	preservePreviousQuota(q, prevQ, summaryStale)
+	if q.ProjectID != "" {
+		pl.ProjectID = q.ProjectID
+	}
+	keepPrior := preserveDenial && !reauth && errMsg == "" && (pl.ErrorReason == "VALIDATION_REQUIRED" || pl.ValidationURL != "" || (prevQ != nil && prevQ.IsForbidden))
+	if keepPrior {
+		q.IsForbidden, q.Stale = true, true
+		return spi.AccountMutation{Payload: hostenv.MustMarshalJSON(pl), Quota: hostenv.MustMarshalJSON(q), TouchedRefreshed: true}
+	}
+	pl.QuotaErrorCode, pl.ErrorReason = errCode, reason
+	if valURL != "" {
+		pl.ValidationURL = valURL
+	} else if !reauth || (reason != "" && reason != "VALIDATION_REQUIRED") {
+		pl.ValidationURL = ""
+	}
+	mut := spi.AccountMutation{
+		RequiresReauth: hostenv.BoolPtr(reauth),
+		QuotaError:     hostenv.StrPtr(errMsg),
+		Payload:        hostenv.MustMarshalJSON(pl),
+		Quota:          hostenv.MustMarshalJSON(q),
+		TouchedRefreshed: true,
+	}
+	if reauth {
+		mut.ReauthReason = hostenv.StrPtr(errMsg)
+	} else {
+		mut.ReauthReason = hostenv.StrPtr("")
+		mut.Status = hostenv.StrPtr("active")
+	}
+	return mut
+}
+
+func (p *Plugin) buildStaleErrorMutation(pl Payload, prevQ *Quota, errMsg string, errCode int, reason, valURL string, reauth bool) spi.AccountMutation {
+	q := prevQ
+	if q != nil {
+		cp := *q
+		cp.Stale = true
+		q = &cp
+	}
+	if reason == "VALIDATION_REQUIRED" || reason == "ACCOUNT_DISABLED" || reason == "SUBSCRIPTION_REQUIRED" || strings.TrimSpace(valURL) != "" {
+		if q == nil {
+			q = &Quota{UpdatedAt: time.Now().UnixMilli()}
+		}
+		q.IsForbidden, q.Stale = true, true
+	}
+	pl.QuotaErrorCode, pl.ErrorReason = errCode, reason
+	if strings.TrimSpace(valURL) != "" {
+		pl.ValidationURL = valURL
+	} else if reason != "" && reason != "VALIDATION_REQUIRED" && reauth {
+		pl.ValidationURL = ""
+	}
+	mut := spi.AccountMutation{QuotaError: hostenv.StrPtr(errMsg), Payload: hostenv.MustMarshalJSON(pl)}
+	if q != nil {
+		mut.Quota = hostenv.MustMarshalJSON(q)
+	}
+	if reauth {
+		mut.RequiresReauth = hostenv.BoolPtr(true)
+		mut.ReauthReason = hostenv.StrPtr(errMsg)
+		if reason == "INVALID_GRANT" || reason == "ACCOUNT_DISABLED" || strings.Contains(strings.ToLower(errMsg), "invalid_grant") {
+			mut.Status = hostenv.StrPtr("disabled")
+		}
+	}
+	return mut
+}
+
+func (p *Plugin) resolveBaseURL(isGCPTos bool, projectID string) string {
+	if isGCPTos && validProjectID(projectID) != "" {
+		return strings.TrimRight(p.ProdURL, "/")
+	}
+	return strings.TrimRight(p.DailyURL, "/")
+}
+
+func validProjectID(pid string) string {
+	t := strings.TrimSpace(pid)
+	if t == "" || t == "aicode-consumers" {
+		return ""
+	}
+	return t
+}
+
+func (p *Plugin) loadCodeAssist(ctx context.Context, baseURL, access, preferredProject, email string) (projectID, tierID, tierLabel string, credits []Credit, apiErr *googleAPIError) {
+	meta := map[string]any{
+		"ideName": "antigravity", "ideType": "ANTIGRAVITY", "ideVersion": p.detectInstalledIDEVersion(),
+		"pluginVersion": "1.0.0", "platform": agPlatformEnum(), "updateChannel": "stable", "pluginType": "GEMINI",
+	}
+	payload := map[string]any{"metadata": meta, "mode": "FULL_ELIGIBILITY_CHECK"}
+	if valid := validProjectID(preferredProject); valid != "" {
+		meta["duetProject"] = valid
+		payload["cloudaicompanionProject"] = valid
+	}
+	reqBytes, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/v1internal:loadCodeAssist", bytes.NewReader(reqBytes))
+	if err != nil {
+		return "", "", "", nil, nil
+	}
+	req.Header.Set("Authorization", "Bearer "+access)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", fmt.Sprintf("antigravity/%s %s/%s google-api-nodejs-client/%s", p.detectInstalledIDEVersion(), runtime.GOOS, runtime.GOARCH, p.detectInstalledGoogleAuthLibVersion()))
+	req.Header.Set("x-goog-api-client", "gl-node/"+agDefaultNodeVer)
+	resp, err := p.svc.Host.HTTPClient().Do(req)
+	if err != nil {
+		return "", "", "", nil, nil
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return "", "", "", nil, &googleAPIError{Code: http.StatusTooManyRequests, Message: "Google Cloud Code 限流 (HTTP 429)", Reason: "RATE_LIMITED"}
+		}
+		if resp.StatusCode == http.StatusForbidden {
+			if parsed := parseGoogleError(resp.StatusCode, body, email); isExplicitDenial(parsed) {
+				return "", "", "", nil, parsed
+			}
+		}
+		return "", "", "", nil, nil
+	}
+	var doc struct {
+		Project     any       `json:"cloudaicompanionProject"`
+		PaidTier    *tierRaw  `json:"paidTier"`
+		CurrentTier *tierRaw  `json:"currentTier"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return "", "", "", nil, nil
+	}
+	switch val := doc.Project.(type) {
+	case string:
+		projectID = validProjectID(val)
+	case map[string]any:
+		if id, ok := val["id"].(string); ok {
+			projectID = validProjectID(id)
+		}
+	}
+	if doc.PaidTier != nil {
+		tierID = doc.PaidTier.resolvedID()
+		for _, c := range doc.PaidTier.AvailableCredits {
+			if c.CreditType != "" && c.CreditAmount != "" {
+				credits = append(credits, Credit{CreditType: c.CreditType, Amount: c.CreditAmount, MinUsage: c.MinCreditAmount})
+			}
+		}
+	}
+	if tierID == "" && doc.CurrentTier != nil {
+		tierID = doc.CurrentTier.resolvedID()
+	}
+	return projectID, tierID, normalizeSubscriptionTier(tierID), credits, nil
+}
+
+type tierRaw struct {
+	ID, Name, Description string
+	Tag                   string `json:"clientExperienceTag"`
+	AvailableCredits      []struct {
+		CreditType      string `json:"creditType"`
+		CreditAmount    string `json:"creditAmount"`
+		MinCreditAmount string `json:"minimumCreditAmountForUsage"`
+	} `json:"availableCredits"`
+}
+
+func (t *tierRaw) resolvedID() string {
+	for _, s := range []string{t.ID, t.Tag, t.Name, t.Description} {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func (p *Plugin) postCloudCode(ctx context.Context, endpoint, access, projectID, email string) (map[string]any, *googleAPIError) {
+	bodyObj := map[string]any{}
+	if projectID != "" {
+		bodyObj["project"] = projectID
+	}
+	rawReq, _ := json.Marshal(bodyObj)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(rawReq))
+	if err != nil {
+		return nil, &googleAPIError{Message: err.Error()}
+	}
+	req.Header.Set("Authorization", "Bearer "+access)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", fmt.Sprintf("antigravity/%s (aidev_client; os_type=%s; arch=%s; cl=%s)", p.detectInstalledIDEVersion(), runtime.GOOS, runtime.GOARCH, agDefaultCloudCodeCL))
+	resp, err := p.svc.Host.HTTPClient().Do(req)
+	if err != nil {
+		return nil, &googleAPIError{Message: "请求 Antigravity Cloud Code 失败: " + err.Error()}
+	}
+	defer resp.Body.Close()
+	rawResp, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, parseGoogleError(resp.StatusCode, rawResp, email)
+	}
+	var out map[string]any
+	if err = json.Unmarshal(rawResp, &out); err != nil {
+		return nil, &googleAPIError{Code: resp.StatusCode, Message: "解析 Cloud Code 响应失败: " + err.Error()}
+	}
+	return out, nil
+}
+
+func agPlatformEnum() string {
+	switch runtime.GOOS + "/" + runtime.GOARCH {
+	case "windows/amd64":
+		return "WINDOWS_AMD64"
+	case "darwin/arm64":
+		return "DARWIN_ARM64"
+	case "darwin/amd64":
+		return "DARWIN_AMD64"
+	case "linux/amd64":
+		return "LINUX_AMD64"
+	case "linux/arm64":
+		return "LINUX_ARM64"
+	default:
+		return "PLATFORM_UNSPECIFIED"
+	}
+}
+
+func normalizeSubscriptionTier(raw string) string {
+	u := strings.ToUpper(strings.TrimSpace(raw))
+	switch {
+	case u == "":
+		return ""
+	case strings.Contains(u, "ULTRA") && strings.Contains(u, "LITE"):
+		return "ULTRA LITE"
+	case strings.Contains(u, "ULTRA"):
+		return "ULTRA"
+	case strings.Contains(u, "PRO"):
+		return "PRO"
+	case strings.Contains(u, "FREE") || strings.Contains(u, "LEGACY"):
+		return "FREE"
+	default:
+		return u
+	}
+}

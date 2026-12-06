@@ -1,0 +1,119 @@
+import { useCallback, useEffect, useRef } from "react";
+import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { AIStoreContext, type AIStoreState } from "./store/aiStore";
+import type { OverviewSnapshot, PlatformSnapshot } from "./types";
+import {
+  DefaultAccountTabFilterState,
+  parseAccountTabFilter,
+  serializeAccountTabFilter,
+  tabFilterTraceKey,
+  type AccountTabFilterState,
+} from "./filters";
+
+export const useAIStoreApi = AIStoreContext.useStoreApi;
+export const useOptionalAIStoreApi = AIStoreContext.useOptionalStoreApi;
+export const useAIStore = AIStoreContext.useSelector;
+export const useAIShallow = AIStoreContext.useShallowSelector;
+
+export function useOverviewSnapshot(): OverviewSnapshot | null {
+  return AIStoreContext.useSelector((s) => s.overview);
+}
+
+export function usePlatformSnapshot<
+  TPayload = Record<string, unknown>,
+  TQuota = Record<string, unknown>,
+  TSettings = Record<string, unknown>,
+>(platform: string): PlatformSnapshot<TPayload, TQuota, TSettings> | null {
+  const key = platform.trim().toLowerCase();
+  const snap = AIStoreContext.useSelector((s) => s.platforms[key] ?? null);
+  const storeApi = AIStoreContext.useStoreApi();
+
+  useEffect(() => {
+    if (!storeApi.getState().platforms[key] && !storeApi.getState().loadingPlatforms[key]) {
+      void storeApi.getState().loadPlatform(key);
+    }
+  }, [key, storeApi]);
+
+  return snap as PlatformSnapshot<TPayload, TQuota, TSettings> | null;
+}
+
+export function usePlatformTabFilter(platform: string): {
+  readonly filter: AccountTabFilterState;
+  readonly setFilter: (next: AccountTabFilterState) => void;
+  readonly patchFilter: (patch: Partial<AccountTabFilterState>) => void;
+  readonly resetFilter: () => void;
+} {
+  const key = platform.trim().toLowerCase();
+  const traceKey = tabFilterTraceKey(key);
+  const env = useAppEnvironment();
+  const filter = AIStoreContext.useSelector((s) => s.tabFilters[key] ?? DefaultAccountTabFilterState);
+  const storeApi = AIStoreContext.useStoreApi();
+  const hydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (hydratedRef.current) return;
+    hydratedRef.current = true;
+    const raw = env.traceManager.get(traceKey as never);
+    if (raw) {
+      storeApi.getState().setTabFilter(key, parseAccountTabFilter(raw));
+    }
+  }, [env.traceManager, key, storeApi, traceKey]);
+
+  const setFilter = useCallback(
+    (next: AccountTabFilterState) => {
+      storeApi.getState().setTabFilter(key, next);
+      env.traceManager.set(traceKey as never, serializeAccountTabFilter(next));
+    },
+    [env.traceManager, key, storeApi, traceKey],
+  );
+
+  const patchFilter = useCallback(
+    (patch: Partial<AccountTabFilterState>) => {
+      const cur = storeApi.getState().tabFilters[key] ?? DefaultAccountTabFilterState;
+      setFilter({ ...cur, ...patch });
+    },
+    [key, setFilter, storeApi],
+  );
+
+  const resetFilter = useCallback(() => {
+    setFilter(DefaultAccountTabFilterState);
+  }, [setFilter]);
+
+  return { filter, setFilter, patchFilter, resetFilter };
+}
+
+/**
+ * 页面切回前台或挂载时触发防抖激活态刷新（遵循 GlobalAISettings.refreshStrategy.foregroundRefreshEnabled）。
+ */
+export function useForegroundActiveRefresh(
+  platform: string,
+  enabled = true,
+  cooldownMs = 90_000,
+): void {
+  const key = platform.trim().toLowerCase();
+  const storeApi = AIStoreContext.useStoreApi();
+  const lastRunRef = useRef(0);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const maybeTrigger = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastRunRef.current < cooldownMs) return;
+      const st: AIStoreState = storeApi.getState();
+      const fgEnabled = st.overview?.globalSettings?.refreshStrategy?.foregroundRefreshEnabled ?? true;
+      if (!fgEnabled) return;
+      lastRunRef.current = now;
+      void st.reconcilePlatform(key);
+    };
+    const onVis = () => {
+      if (document.visibilityState === "visible") maybeTrigger();
+    };
+    window.addEventListener("focus", maybeTrigger);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("focus", maybeTrigger);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [cooldownMs, enabled, key, storeApi]);
+}

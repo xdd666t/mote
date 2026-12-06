@@ -2,7 +2,7 @@ packages:
   - "packages/core/*"
   - "packages/app/*"
   - "packages/domain"
-  - "packages/aihub/*"
+  - "packages/ai/*"
   - "packages/feature/*"
   - "packages/desktop-app"
 

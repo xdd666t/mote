@@ -9,8 +9,7 @@
   "references": [
     { "path": "../../core/navigation" },
     { "path": "../../core/design-system" },
-    { "path": "../../aihub/core" },
-    { "path": "../../aihub/usage" },
-    { "path": "../../aihub/workbench" }
+    { "path": "../../ai/sdk" },
+    { "path": "../../ai/workbench" }
   ]
 }

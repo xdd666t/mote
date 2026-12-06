@@ -1,320 +1,170 @@
-import React from "react";
+import React, { useState } from "react";
+import { MoteBadge, MoteButton, MoteInput, MoteProgressBar, MoteSwitch } from "@mote/core-design-system";
 import {
-  AlertTriangle,
-  Clock,
-  Copy,
-  ExternalLink,
-} from "lucide-react";
-import type { AntigravityAccountRecord } from "@mote/aihub-core";
-import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
+  formatResetTimeHint,
+  type PlatformAutoGuardRenderContext,
+  type PlatformCardRenderContext,
+  type PlatformSettingsRenderContext,
+  type PublicAccountEnvelope,
+} from "@mote/ai-sdk";
+import { AccountCardFrame } from "@mote/ai-workbench";
+import { AntigravitySmartRefreshCard } from "./AntigravitySmartRefreshCard";
 import {
-  formatAntigravityTier,
-  maskIdentity,
-  planBadgeTone,
-  quotaTone,
-} from "@mote/aihub-core";
-import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota } from "@mote/aihub-core";
-import { AccountCardFooter } from "@mote/aihub-workbench";
-import { AccountCardHeader } from "@mote/aihub-workbench";
-import { AntigravityCliActionButton } from "./AntigravityCliActionButton";
-import { getAntigravityForbiddenHint, resolveAntigravityAlertAction } from "@mote/aihub-core";
-import { SortableCardShell } from "@mote/aihub-workbench";
-import type { AGAccountUsageSummary } from "@mote/aihub-core";
-import { AntigravityUsageStrip } from "@mote/aihub-usage";
+  DefaultAntigravitySmartRefreshSettings,
+  type AntigravityPayload,
+  type AntigravityQuota,
+  type AntigravitySettings,
+} from "./types";
 
-export interface AntigravityAccountCardProps {
-  readonly account: AntigravityAccountRecord;
-  readonly groupName?: string;
-  readonly isActive: boolean;
-  readonly selected: boolean;
-  readonly isRefreshing: boolean;
-  readonly isSwitching: boolean;
-  readonly privacyMode: boolean;
-  readonly restartOnSwitch?: boolean;
-  readonly sortable: boolean;
-  readonly nowMs: number;
-  readonly agyCliInstalling?: boolean;
-  readonly agyCliReady?: boolean;
-  readonly usageSummary?: AGAccountUsageSummary;
-  readonly usageCurrency?: string;
-  readonly usageFxRate?: number;
-  readonly onOpenUsage?: () => void;
-  readonly onToggleSelect: () => void;
-  readonly onCopyIdentity: () => void;
-  readonly onOpenDetail: () => void;
-  readonly onOpenModels: () => void;
-  readonly onSwitch: () => void;
-  readonly onOpenLaunchOptions?: () => void;
-  readonly onRefresh: () => void;
-  readonly onReauth: () => void;
-  readonly onInstallAgyCli?: () => void;
-  readonly onOpenValidation: (url: string) => void;
-  readonly onCopyValidation?: (url: string) => void;
-  readonly onExport?: () => void;
-  readonly onEdit: () => void;
-  readonly onDelete: () => void;
+function bucketTone(pct: number): "success" | "warning" | "danger" {
+  if (pct < 20) return "danger";
+  if (pct < 45) return "warning";
+  return "success";
 }
 
-export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
-  account,
-  groupName,
-  isActive,
-  selected,
-  isRefreshing,
-  isSwitching,
-  privacyMode,
-  restartOnSwitch = true,
-  sortable,
-  nowMs,
-  agyCliInstalling = false,
-  agyCliReady = false,
-  usageSummary,
-  usageCurrency = "USD",
-  usageFxRate = 1,
-  onOpenUsage,
-  onToggleSelect,
-  onCopyIdentity,
-  onOpenDetail,
-  onOpenModels,
-  onSwitch,
-  onOpenLaunchOptions,
-  onRefresh,
-  onReauth,
-  onInstallAgyCli,
-  onOpenValidation,
-  onCopyValidation,
-  onExport,
-  onEdit,
-  onDelete,
-}) => {
-  const q = account.quota;
-  const tier = formatAntigravityTier(q?.subscriptionTier);
-  const eff = getEffectiveAntigravityQuota(q?.buckets, nowMs);
-  const models = q?.models ?? [];
-  const credits = q?.credits ?? [];
-  const title = maskIdentity(account.email || account.displayName, privacyMode);
-  const subtitle = [credits.length > 0 ? `AI Credits ${credits[0]?.amount}` : "", account.notes]
-    .filter(Boolean)
-    .join(" · ");
-  const alertAction = resolveAntigravityAlertAction(account, {
-    agyCliReady,
-    agyCliInstalling,
-    hasInstallHandler: Boolean(onInstallAgyCli),
-  });
+export const AntigravityAccountCard: React.FC<{
+  readonly ctx: PlatformCardRenderContext<AntigravityPayload, AntigravityQuota>;
+}> = ({ ctx }) => {
+  const { account } = ctx;
+  const buckets = account.quota?.buckets ?? [];
 
   return (
-    <SortableCardShell id={account.id} sortable={sortable} isActive={isActive} selected={selected} testId={`ag-card-${account.id}`}>
-      <AccountCardHeader
-        platform="antigravity"
-        title={title}
-        subtitle={subtitle}
-        copyLabel="复制邮箱"
-        selected={selected}
-        groupName={groupName}
-        tags={account.tags}
-        onToggleSelect={onToggleSelect}
-        onCopyIdentity={onCopyIdentity}
-        badges={
-          <>
-            {account.pendingOAuth && <MoteBadge tone="warning">待授权</MoteBadge>}
-            {account.disabled && <MoteBadge tone="danger">已失效</MoteBadge>}
-            <MoteBadge tone={planBadgeTone(tier)}>{tier}</MoteBadge>
-            {isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
-          </>
-        }
-      />
-
-      {/* 分组配额桶（Gemini / Claude · 5h / Weekly） */}
-      {eff.buckets.length > 0 ? (
-        <div className="grid grid-cols-2 gap-2">
-          {eff.buckets.map(({ bucket: b, effective }) => {
-            const pct = effective.percentage;
-            const tone = quotaTone(pct);
-            const danger = tone === "danger";
-            const liveTip = formatLiveQuotaTooltip(effective.live, usageCurrency, usageFxRate);
-            return (
-              <div
-                key={b.key}
-                title={liveTip}
-                className="flex flex-col gap-1.5 rounded-[10px] px-3 py-2"
-                style={{
-                  backgroundColor: "var(--mote-surface-subtle)",
-                  border: danger ? "1px solid var(--mote-danger)" : "1px solid transparent",
-                }}
-              >
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="truncate text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-                    {b.label}
+    <AccountCardFrame
+      ctx={ctx}
+      body={
+        <div className="flex flex-col gap-1.5">
+          {buckets.length > 0 ? (
+            buckets.slice(0, 4).map((b) => (
+              <div key={b.key} className="flex flex-col gap-0.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
+                    {b.label} {b.live?.projected ? "· 实时" : ""}
                   </span>
-                  <span
-                    className="font-mono text-[13px] font-bold leading-none tabular-nums"
-                    style={{
-                      color: danger
-                        ? "var(--mote-danger)"
-                        : tone === "warning"
-                          ? "var(--mote-warning)"
-                          : effective.predictedRestored
-                            ? "var(--mote-success)"
-                            : "var(--mote-text-primary)",
-                    }}
-                  >
-                    {pct}%
+                  <span className="shrink-0 font-mono font-semibold">
+                    {b.percentage}%
+                    {b.resetAt ? ` · ${formatResetTimeHint(b.resetAt)}` : ""}
                   </span>
                 </div>
-                <MoteProgressBar percent={pct} tone={tone} height={4} />
-                <div
-                  className="flex items-center gap-1 truncate font-mono text-[10px] leading-[14px] tabular-nums"
-                  style={{ color: effective.expiredReset ? "var(--mote-success)" : "var(--mote-text-tertiary)" }}
-                >
-                  <Clock size={10} className="shrink-0 opacity-75" />
-                  <span className="truncate">{effective.resetLabel}</span>
-                </div>
+                <MoteProgressBar percent={b.percentage} tone={bucketTone(b.percentage)} />
               </div>
-            );
-          })}
+            ))
+          ) : (
+            <div className="text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+              {account.quota?.isForbidden ? "账号无 Cloud Code 权限" : "待刷新多模型配额"}
+            </div>
+          )}
         </div>
-      ) : (
-        <div
-          className="rounded-[10px] px-3 py-2.5 text-xs"
-          style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
-        >
-          {account.pendingOAuth
-            ? "该账号为占位导入，尚未绑定 refresh_token，点击下方重新授权。"
-            : q?.isForbidden
-              ? getAntigravityForbiddenHint(account)
-              : "尚未拉取分组配额，点击刷新获取 Gemini / Claude 余量。"}
+      }
+    />
+  );
+};
+
+export const AntigravityDetailSections: React.FC<{
+  readonly account: PublicAccountEnvelope<AntigravityPayload, AntigravityQuota>;
+}> = ({ account }) => {
+  const models = account.quota?.models ?? [];
+  return (
+    <div className="flex flex-col gap-2 text-xs">
+      {account.payload?.projectId && (
+        <div className="flex items-center gap-2">
+          <span style={{ color: "var(--mote-text-tertiary)" }}>Cloud Project ID:</span>
+          <span className="font-mono">{account.payload.projectId}</span>
+          {account.payload.isGcpTos && <MoteBadge tone="neutral">GCP TOS</MoteBadge>}
         </div>
       )}
-
-      {/* 缺少 aicode Scope 预警条 */}
-      {account.scopeWarning && !(account.requiresReauth || account.disabled || q?.isForbidden || account.pendingOAuth || account.quotaError) && (
-        <div
-          data-testid={`ag-scope-warn-${account.id}`}
-          className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
-          style={{ backgroundColor: "var(--mote-warning-soft)", color: "var(--mote-warning)" }}
-        >
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <AlertTriangle size={12} className="shrink-0" />
-            <span className="truncate">{account.scopeWarning}</span>
-          </span>
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={onReauth}
-            className="shrink-0 font-semibold underline cursor-pointer"
-          >
-            重新授权
-          </button>
+      {models.length > 0 && (
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+          {models.map((m) => (
+            <div
+              key={m.name}
+              className="flex items-center justify-between rounded-[8px] px-2.5 py-1.5"
+              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+            >
+              <span className="truncate">{m.displayName || m.name}</span>
+              <span className="font-mono font-semibold">{m.percentage}%</span>
+            </div>
+          ))}
         </div>
       )}
+    </div>
+  );
+};
 
-      {/* 403 验证 / CLI 缺失 / 失效告警条 */}
-      {(account.requiresReauth || account.disabled || q?.isForbidden || account.pendingOAuth || account.quotaError) && (
-        <div
-          className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
-          style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
-        >
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <AlertTriangle size={12} className="shrink-0" />
-            <span className="truncate">
-              {account.disabledReason ||
-                account.quotaError ||
-                account.reauthReason ||
-                (account.pendingOAuth ? "该账号尚未绑定 OAuth 凭据" : "账号需重新验证或授权")}
-            </span>
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
-            {account.validationUrl && (
-              <>
-                {onCopyValidation && (
-                  <button
-                    type="button"
-                    data-testid={`ag-copy-validation-${account.id}`}
-                    title="复制验证链接，可粘贴到其他浏览器打开"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => onCopyValidation(account.validationUrl!)}
-                    className="inline-flex items-center gap-0.5 font-semibold underline cursor-pointer"
-                  >
-                    <Copy size={10} />
-                    复制链接
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() => onOpenValidation(account.validationUrl!)}
-                  className="inline-flex items-center gap-0.5 font-semibold underline cursor-pointer"
-                >
-                  去验证
-                  <ExternalLink size={10} />
-                </button>
-              </>
-            )}
-            {(alertAction?.kind === "install_cli" || alertAction?.kind === "refresh") && (
-              <AntigravityCliActionButton
-                action={alertAction}
-                testIdPrefix="ag"
-                accountId={account.id}
-                isRefreshing={isRefreshing}
-                onInstall={onInstallAgyCli}
-                onRefresh={onRefresh}
-              />
-            )}
-            {alertAction?.kind === "reauth" && (
-              <button
-                type="button"
-                data-testid={`ag-reauth-${account.id}`}
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={onReauth}
-                className="font-semibold underline cursor-pointer"
-              >
-                {alertAction.label}
-              </button>
-            )}
+export const AntigravityAutoGuardSection: React.FC<{
+  readonly ctx: PlatformAutoGuardRenderContext<AntigravitySettings>;
+}> = ({ ctx }) => {
+  const [guard, setGuard] = useState(
+    ctx.settings?.autoSwitch ?? {
+      alertEnabled: false,
+      autoSwitchEnabled: false,
+      geminiThreshold: 15,
+      claudeThreshold: 15,
+      scopeMode: "all" as const,
+      restartOnAutoSwitch: true,
+    },
+  );
+
+  return (
+    <section
+      className="flex flex-col gap-3 rounded-[14px] p-4 text-xs"
+      style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+    >
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="text-sm font-semibold">Antigravity 多模型池自动切号守护</h3>
+          <p style={{ color: "var(--mote-text-tertiary)" }}>分别守护 Gemini 与 Claude 配额池，触发后同步写入 Desktop / IDE / CLI。</p>
+        </div>
+        <MoteButton size="sm" variant="primary" disabled={ctx.saving} onClick={() => void ctx.onSave({ ...ctx.settings, autoSwitch: guard })}>
+          {ctx.saving ? "保存中..." : "保存策略"}
+        </MoteButton>
+      </div>
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <label className="flex items-center justify-between rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+          <span>低额自动切号</span>
+          <MoteSwitch checked={guard.autoSwitchEnabled} onChange={(v) => setGuard({ ...guard, autoSwitchEnabled: v })} ariaLabel="低额自动切号" />
+        </label>
+        <label className="flex items-center justify-between rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+          <span>切号后重启 Antigravity</span>
+          <MoteSwitch checked={guard.restartOnAutoSwitch} onChange={(v) => setGuard({ ...guard, restartOnAutoSwitch: v })} ariaLabel="切号后重启 Antigravity" />
+        </label>
+        <div className="flex items-center justify-between rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+          <span>Gemini 阈值 (%)</span>
+          <div className="w-20">
+            <MoteInput type="number" min={1} max={90} value={guard.geminiThreshold} onChange={(e) => setGuard({ ...guard, geminiThreshold: Number(e.target.value) || 15 })} />
           </div>
         </div>
-      )}
+        <div className="flex items-center justify-between rounded-[10px] px-3 py-2" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+          <span>Claude 阈值 (%)</span>
+          <div className="w-20">
+            <MoteInput type="number" min={1} max={90} value={guard.claudeThreshold} onChange={(e) => setGuard({ ...guard, claudeThreshold: Number(e.target.value) || 15 })} />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
 
-      {/* 本轮周用量与预测周额度摘要行（点击打开统计浮窗） */}
-      <AntigravityUsageStrip
-        accountId={account.id}
-        tier={tier}
-        summary={usageSummary}
-        currency={usageCurrency}
-        fxRate={usageFxRate}
-        onOpenUsage={onOpenUsage}
+export const AntigravitySettingsSection: React.FC<{
+  readonly ctx: PlatformSettingsRenderContext<AntigravitySettings>;
+}> = ({ ctx }) => {
+  const sr = {
+    ...DefaultAntigravitySmartRefreshSettings,
+    ...(ctx.settings.smartRefresh ?? {}),
+  };
+  return (
+    <div className="flex flex-col gap-2.5 text-xs">
+      <label className="flex items-center justify-between">
+        <span>切号同步写入 IDE (state.vscdb)</span>
+        <MoteSwitch checked={ctx.settings.syncIde ?? true} onChange={(v) => ctx.onChange({ ...ctx.settings, syncIde: v })} ariaLabel="同步写入 IDE" />
+      </label>
+      <label className="flex items-center justify-between">
+        <span>切号同步写入 agy CLI 会话</span>
+        <MoteSwitch checked={ctx.settings.syncCli ?? true} onChange={(v) => ctx.onChange({ ...ctx.settings, syncCli: v })} ariaLabel="同步写入 agy CLI 会话" />
+      </label>
+      <AntigravitySmartRefreshCard
+        value={sr}
+        onChange={(smartRefresh) => ctx.onChange({ ...ctx.settings, smartRefresh })}
       />
-
-      {/* 底栏动作 */}
-      <AccountCardFooter
-        isActive={isActive}
-        isSwitching={isSwitching}
-        isRefreshing={isRefreshing}
-        switchTitle={
-          isActive
-            ? restartOnSwitch
-              ? "当前已是此账号，点击可再次切号并重启客户端"
-              : "当前已是此账号，点击可重新写入凭据"
-            : restartOnSwitch
-              ? "切到此账号并重启客户端"
-              : "切到此账号"
-        }
-        switchDisabled={isSwitching || Boolean(account.pendingOAuth && !account.hasRefreshToken)}
-        onSwitch={onSwitch}
-        launchOptionsTitle="选择 Desktop / IDE / CLI 启动方式"
-        launchOptionsAriaLabel="切号与启动选项"
-        onOpenLaunchOptions={onOpenLaunchOptions}
-        exportTestId={`ag-export-${account.id}`}
-        onExport={onExport}
-        onRefresh={onRefresh}
-        moreButtonTestId={`ag-more-${account.id}`}
-        modelsCount={models.length}
-        modelsTestId={`ag-models-${account.id}`}
-        onOpenModels={onOpenModels}
-        onOpenDetail={onOpenDetail}
-        onEdit={onEdit}
-        onDelete={onDelete}
-      />
-    </SortableCardShell>
+    </div>
   );
 };

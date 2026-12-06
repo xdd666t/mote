@@ -1,7 +1,7 @@
-import "@mote/aihub-core";
-import "./QoderDetailBody";
+import "./generated/rpcContract";
 
-export { QoderAccountCard, type QoderAccountCardProps } from "./QoderAccountCard";
-export { QoderDetailBody } from "./QoderDetailBody";
+export * from "./types";
+export { QoderIcon } from "./QoderIcon";
 export { QoderPage } from "./QoderPage";
+export { qoderAIPlugin } from "./plugin";
 export { QODER_ROUTE_ID, qoderFeatureManifest } from "./manifest";

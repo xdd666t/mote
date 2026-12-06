@@ -1,0 +1,346 @@
+package runtime
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"mote/backend/internal/ai/automation"
+	"mote/backend/internal/ai/fingerprint"
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/instances"
+	"mote/backend/internal/ai/oauth"
+	"mote/backend/internal/ai/proxy"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/ai/store"
+	"mote/backend/internal/ai/transfer"
+	"mote/backend/internal/ai/tray"
+	"mote/backend/internal/ai/usage"
+	"mote/backend/internal/core/contract"
+	"mote/backend/internal/core/foundation"
+	"mote/backend/internal/core/logging"
+	"mote/backend/internal/core/persistence"
+)
+
+const reconcileCacheTTL = 8 * time.Second
+
+type cachedClientState struct {
+	status    spi.ClientStatus
+	matchedID string
+	at        time.Time
+}
+
+// Runtime 是 AI 平台微内核运行时：聚合全部平台无关基础设施与动态注册的 spi.PlatformPlugin，严格遵循零平台硬编码。
+type Runtime struct {
+	Repo        *store.Repository
+	Env         *hostenv.Env
+	OAuth       *oauth.SessionManager
+	Proxy       *proxy.Service
+	Fingerprint *fingerprint.Service
+	Instances   *instances.Service
+	Transfer    *transfer.Service
+	Automation  *automation.Coordinator
+	Usage       *usage.Engine
+	Tray        *tray.Service
+
+	mu             sync.RWMutex
+	plugins        []spi.PlatformPlugin
+	pluginByID     map[string]spi.PlatformPlugin
+	reconcileCache map[string]cachedClientState
+
+	taskbarMu       sync.RWMutex
+	taskbarObserver func(contract.TaskbarAIQuotaSnapshot)
+
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgWG     sync.WaitGroup
+}
+
+var (
+	_ contract.TrayContributor           = (*Runtime)(nil)
+	_ contract.TraceAwareTrayContributor = (*Runtime)(nil)
+)
+
+func NewRuntime(
+	paths foundation.AppPaths,
+	ps *persistence.Store,
+	vault *persistence.SecretVault,
+	logger *logging.Logger,
+	onBroadcast func(topic string, payload any),
+	plugins ...spi.PlatformPlugin,
+) (*Runtime, error) {
+	home, _ := os.UserHomeDir()
+	appData := os.Getenv("APPDATA")
+	localApp := os.Getenv("LOCALAPPDATA")
+	if appData == "" && home != "" {
+		appData = filepath.Join(home, "AppData", "Roaming")
+	}
+	if localApp == "" && home != "" {
+		localApp = filepath.Join(home, "AppData", "Local")
+	}
+	return newRuntimeInternal(paths, ps, vault, logger, onBroadcast, home, appData, localApp, false, hostenv.OSCredentialStore{}, hostenv.OSClientLauncher{}, plugins)
+}
+
+// NewRuntimeWithHome 构造严格宿主机隔离的运行时，专供单测与沙盒验证使用。
+func NewRuntimeWithHome(
+	home string,
+	paths foundation.AppPaths,
+	ps *persistence.Store,
+	vault *persistence.SecretVault,
+	logger *logging.Logger,
+	onBroadcast func(topic string, payload any),
+	plugins ...spi.PlatformPlugin,
+) (*Runtime, error) {
+	appData := filepath.Join(home, "AppData", "Roaming")
+	localApp := filepath.Join(home, "AppData", "Local")
+	return newRuntimeInternal(paths, ps, vault, logger, onBroadcast, home, appData, localApp, true, hostenv.NewMemoryCredentialStore(), hostenv.OSClientLauncher{}, plugins)
+}
+
+func newRuntimeInternal(
+	paths foundation.AppPaths,
+	ps *persistence.Store,
+	vault *persistence.SecretVault,
+	logger *logging.Logger,
+	onBroadcast func(topic string, payload any),
+	home, appData, localApp string,
+	isolated bool,
+	credStore spi.CredentialStore,
+	launcher spi.ClientLauncher,
+	plugins []spi.PlatformPlugin,
+) (*Runtime, error) {
+	repo, err := store.NewRepository(ps, logger)
+	if err != nil {
+		return nil, err
+	}
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+
+	rt := &Runtime{
+		Repo:           repo,
+		pluginByID:     make(map[string]spi.PlatformPlugin),
+		reconcileCache: make(map[string]cachedClientState),
+		bgCtx:          bgCtx,
+		bgCancel:       bgCancel,
+	}
+
+	env := &hostenv.Env{
+		AppPaths:      paths,
+		Home:          home,
+		AppData:       appData,
+		LocalApp:      localApp,
+		Isolated:      isolated,
+		CredStore:     credStore,
+		ProcLauncher:  launcher,
+		SecretVault:   vault,
+		Log:           logger,
+		OnBroadcast:   onBroadcast,
+		RefreshFlight: hostenv.NewAccountRefreshFlight(),
+		RiskGuard:     hostenv.NewRiskGuardState(),
+	}
+	pool := proxy.NewTransportPool()
+	rt.Proxy = proxy.NewService(repo, env, pool, proxy.NewBridgeManager())
+	env.Client = &http.Client{
+		Timeout:   25 * time.Second,
+		Transport: &proxy.AccountProxyRoundTripper{Fallback: http.DefaultTransport, Pool: pool},
+	}
+	rt.Env = env
+	rt.OAuth = oauth.NewSessionManager(func(platform string) {
+		if platform != "" {
+			rt.BroadcastPlatform(platform)
+		}
+		rt.BroadcastOverview()
+	})
+	rt.Fingerprint = fingerprint.NewService(repo, func(platformID string) []string {
+		if p, ok := rt.Plugin(platformID); ok {
+			if ic, ok := p.(spi.InstanceCapable); ok {
+				return ic.HostDataRoots()
+			}
+		}
+		return nil
+	})
+	rt.Instances = instances.NewService(repo, env, rt.Proxy, rt.Fingerprint, rt)
+	rt.Transfer = transfer.NewService(repo, env, rt, bgCtx, &rt.bgWG)
+	rt.Automation = automation.NewCoordinator(repo, env, rt, bgCtx, &rt.bgWG)
+	rt.Usage = usage.NewEngine(repo, env, rt)
+	rt.Tray = tray.NewService(repo, rt)
+
+	rt.RegisterPlugins(plugins...)
+	return rt, nil
+}
+
+// RegisterPlugins 按 Descriptor().Order 注册并初始化所有 AI 平台插件。
+func (r *Runtime) RegisterPlugins(plugins ...spi.PlatformPlugin) {
+	r.mu.Lock()
+	for _, p := range plugins {
+		if p == nil {
+			continue
+		}
+		id := strings.ToLower(strings.TrimSpace(p.Descriptor().ID))
+		if id == "" {
+			continue
+		}
+		if _, dup := r.pluginByID[id]; dup {
+			continue
+		}
+		r.pluginByID[id] = p
+		r.plugins = append(r.plugins, p)
+	}
+	sort.SliceStable(r.plugins, func(i, j int) bool {
+		oi, oj := r.plugins[i].Descriptor().Order, r.plugins[j].Descriptor().Order
+		if oi != oj {
+			return oi < oj
+		}
+		return r.plugins[i].Descriptor().ID < r.plugins[j].Descriptor().ID
+	})
+	registered := append([]spi.PlatformPlugin(nil), r.plugins...)
+	r.mu.Unlock()
+
+	for _, p := range registered {
+		id := strings.ToLower(strings.TrimSpace(p.Descriptor().ID))
+		p.Init(spi.RuntimeServices{
+			Store:        r.Repo.ForPlatform(id),
+			Host:         r.Env,
+			OAuth:        r.OAuth,
+			Proxy:        r.Proxy,
+			SwitchSafety: r.Automation.Safety,
+			Events:       r,
+		})
+	}
+}
+
+func (r *Runtime) StartBackground() {
+	if r == nil {
+		return
+	}
+	r.Automation.StartAll()
+	r.Transfer.StartAutoBackupLoop()
+}
+
+func (r *Runtime) Close() {
+	if r == nil {
+		return
+	}
+	if r.bgCancel != nil {
+		r.bgCancel()
+	}
+	r.bgWG.Wait()
+	if r.Proxy != nil {
+		r.Proxy.InvalidatePool()
+	}
+	if r.Repo != nil {
+		_ = r.Repo.Close()
+	}
+}
+
+func (r *Runtime) AllPlugins() []spi.PlatformPlugin {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return append([]spi.PlatformPlugin(nil), r.plugins...)
+}
+
+func (r *Runtime) Plugin(platformID string) (spi.PlatformPlugin, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	p, ok := r.pluginByID[strings.ToLower(strings.TrimSpace(platformID))]
+	return p, ok
+}
+
+// --- spi.EventServices / instances.PluginResolver 实现 ---
+
+func (r *Runtime) NotifyChanged(platformID string) {
+	r.NotifyPlatformChanged(platformID)
+}
+
+func (r *Runtime) NotifyPlatformChanged(platformID string) {
+	r.BroadcastPlatform(platformID)
+	r.BroadcastOverview()
+}
+
+func (r *Runtime) InvalidateReconcileCache() {
+	r.mu.Lock()
+	r.reconcileCache = make(map[string]cachedClientState)
+	r.mu.Unlock()
+}
+
+func (r *Runtime) BroadcastProgress(ev spi.ProgressEvent) {
+	if r.Env != nil {
+		r.Env.Broadcast("ai.progress", ev)
+	}
+}
+
+func (r *Runtime) BroadcastUsageUpdated(platformID string) {
+	if r.Env != nil {
+		r.Env.Broadcast("ai.usageUpdated", map[string]any{
+			"platform":    strings.ToLower(strings.TrimSpace(platformID)),
+			"updatedAtMs": time.Now().UnixMilli(),
+		})
+	}
+}
+
+func (r *Runtime) RecordUsageTimeline(scope, accountKey string, tsMs int64, totalAccounts int) {
+	if r.Usage != nil && r.Usage.Timeline != nil {
+		r.Usage.Timeline.Record(scope, accountKey, tsMs, totalAccounts)
+	}
+}
+
+func (r *Runtime) LookupUsageTimeline(scope string, tsMs int64) string {
+	if r.Usage != nil && r.Usage.Timeline != nil {
+		return r.Usage.Timeline.KeyAt(scope, tsMs)
+	}
+	return ""
+}
+
+func (r *Runtime) TriggerRefreshAccount(ctx context.Context, platformID, accountID string, force bool) error {
+	return r.RefreshAccount(ctx, platformID, accountID, force)
+}
+
+func (r *Runtime) BackgroundContext() context.Context { return r.bgCtx }
+func (r *Runtime) BackgroundWG() *sync.WaitGroup      { return &r.bgWG }
+
+// --- 托盘与任务栏桥接 ---
+
+func (r *Runtime) TrayContribution() contract.TrayContribution { return r.Tray.TrayContribution() }
+func (r *Runtime) HandleTrayAction(ctx context.Context, actionID string) (bool, error) {
+	return r.Tray.HandleTrayAction(ctx, actionID)
+}
+func (r *Runtime) TrayRefreshTracePrefixes() []string { return r.Tray.TrayRefreshTracePrefixes() }
+
+func (r *Runtime) SwitchAccountFromTray(ctx context.Context, platformID, accountID string) error {
+	_, err := r.SwitchAccount(ctx, platformID, accountID, spi.SwitchOptions{
+		Platform: platformID, AccountID: accountID, Trigger: "tray",
+	})
+	return err
+}
+
+func (r *Runtime) RefreshFromTray(ctx context.Context, scope string) error {
+	r.TriggerRefreshAll(ctx, scope)
+	return nil
+}
+
+func (r *Runtime) SetTaskbarQuotaObserver(fn func(contract.TaskbarAIQuotaSnapshot)) {
+	r.taskbarMu.Lock()
+	r.taskbarObserver = fn
+	r.taskbarMu.Unlock()
+}
+
+func (r *Runtime) BuildTaskbarQuotaSnapshot() contract.TaskbarAIQuotaSnapshot {
+	return tray.BuildTaskbarQuotaSnapshot(r.BuildOverview(context.Background()))
+}
+
+func (r *Runtime) NotifyPopoverPlatform(platformID string) {
+	if r.Env != nil {
+		r.Env.Broadcast("ai.popoverPlatform", map[string]any{
+			"platform": strings.ToLower(strings.TrimSpace(platformID)),
+		})
+	}
+}
+
+func (r *Runtime) NotifyUsageWindowTarget(target contract.PlatformUsageWindowTarget) {
+	if r.Env != nil {
+		r.Env.Broadcast("ai.usageWindowTarget", target)
+	}
+}

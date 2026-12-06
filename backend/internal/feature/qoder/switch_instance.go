@@ -1,0 +1,336 @@
+package qoder
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"mote/backend/internal/ai/fingerprint"
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/persistence"
+)
+
+// SwitchAccount 严格按渠道隔离切号（CN 只写 CN Desktop/CLI，国际只写 Global IDE/Desktop/CLI）。
+func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error) {
+	pl := decodePayload(acc)
+	ch := pl.Channel
+	spec := specForChannel(ch)
+	creds := p.openCredentials(acc)
+	if err := validateChannelMarker(creds.UserInfoRaw, creds.UserPlanRaw, ch); err != nil {
+		return spi.SwitchResult{}, fmt.Errorf("渠道隔离拦截 (%s): 禁止跨区切号", err.Error())
+	}
+	accessTok := strings.TrimSpace(creds.AccessToken)
+	refreshTok := strings.TrimSpace(creds.RefreshToken)
+	if accessTok == "" {
+		return spi.SwitchResult{}, errors.New("Qoder 账号缺少 accessToken，请重新登录")
+	}
+
+	label := spi.NonEmptyOr(pl.DisplayName, spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(acc.Identity, pl.UserID)))
+	deskDir := p.desktopDir(ch)
+	deskFile := filepath.Join(deskDir, qoderDesktopAuthFile)
+	cliDir := p.cliDir(ch)
+	cliFile := filepath.Join(cliDir, qoderCLIUserFile)
+
+	backupFiles := []string{deskFile, cliFile}
+	if spec.SupportsIDE {
+		backupFiles = append(backupFiles, p.ideStateDBPath())
+	}
+	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
+	if opts.RestartClient != nil {
+		restart = *opts.RestartClient
+	}
+	taskID := "sw_" + spi.RandomHex(4)
+	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 "+spec.DisplayName+" 快照")
+	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, backupFiles, nil)
+
+	if restart {
+		p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在关闭 "+spec.DisplayName)
+		_ = p.StopClient(ctx, ch)
+	}
+
+	p.svc.SwitchSafety.EmitStage(taskID, 3, 4, label, "正在注入 "+spec.DisplayName+" 凭据")
+	written := make([]string, 0, 3)
+
+	// 1. 写入对应渠道 CLI .auth/user
+	cliProfile := buildClientProfile(acc, pl, creds.UserInfoRaw, accessTok, refreshTok, false)
+	if rawCLI, err := json.Marshal(cliProfile); err == nil {
+		if encCLI, err := encryptCLIBytes(cliDir, rawCLI); err == nil {
+			if persistence.AtomicWriteFile(cliFile, encCLI, 0o600) == nil {
+				written = append(written, "CLI")
+			}
+		}
+	}
+
+	// 2. 写入对应渠道 Desktop auth.v1.dat（需存在 Local State）
+	if hostenv.FileExistsRegular(filepath.Join(deskDir, "Local State")) {
+		if key, kErr := loadElectronKey(deskDir); kErr == nil {
+			defer clear(key)
+			deskProfile := buildClientProfile(acc, pl, creds.UserInfoRaw, accessTok, refreshTok, true)
+			if rawDesk, mErr := json.Marshal(deskProfile); mErr == nil {
+				if encDesk, eErr := encryptV10WithKey(key, rawDesk); eErr == nil {
+					if persistence.AtomicWriteFile(deskFile, encDesk, 0o600) == nil {
+						for _, ov := range qoderDesktopOverlayFiles {
+							_ = os.Remove(filepath.Join(deskDir, ov))
+						}
+						written = append(written, "Desktop")
+					}
+				}
+			}
+		}
+	}
+
+	// 3. 仅国际版支持写入 Qoder IDE state.vscdb（单事务 BEGIN IMMEDIATE）
+	if spec.SupportsIDE && hostenv.FileExistsRegular(p.ideStateDBPath()) {
+		if err := p.injectIDEStateDBAt(p.ideDataRoot(), p.ideStateDBPath(), creds.UserInfoRaw, creds.UserPlanRaw, creds.CreditUsageRaw, accessTok, refreshTok); err == nil {
+			written = append(written, "IDE")
+		}
+	}
+
+	if len(written) == 0 {
+		return spi.SwitchResult{}, fmt.Errorf("未能写入任何 %s 客户端存储", spec.DisplayName)
+	}
+
+	if accs, err := p.svc.Store.ListAccounts(ctx); err == nil {
+		chCnt := 0
+		for _, a := range accs {
+			if decodePayload(a).Channel == ch {
+				chCnt++
+			}
+		}
+		key := strings.ToLower(strings.TrimSpace(spi.NonEmptyOr(acc.Identity, spi.NonEmptyOr(pl.DisplayName, pl.UserID))))
+		p.svc.Events.RecordUsageTimeline(ch, key, time.Now().UnixMilli(), chCnt)
+	}
+
+	var warn string
+	restarted := false
+	if restart {
+		p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在启动 "+spec.DisplayName)
+		if err := p.LaunchClient(ctx, ch); err != nil {
+			warn = err.Error()
+		} else {
+			restarted = true
+		}
+	}
+	p.svc.SwitchSafety.EmitDone(taskID, label, warn)
+	return spi.SwitchResult{
+		Platform: PlatformID, AccountID: acc.ID, AccountLabel: label, SnapshotID: snapID,
+		WrittenTarget: fmt.Sprintf("已写入 %s (%s)", spec.DisplayName, strings.Join(written, "+")),
+		Restarted:     restarted, RestartWarn: warn,
+	}, nil
+}
+
+func buildClientProfile(acc spi.StoredAccount, pl Payload, info map[string]any, accessTok, refreshTok string, desktop bool) map[string]any {
+	expiryMs := pl.ExpiresAt
+	if expiryMs <= 0 {
+		expiryMs = time.Now().Add(7 * 24 * time.Hour).UnixMilli()
+	}
+	user := map[string]any{
+		"id":    spi.NonEmptyOr(pl.UserID, hostenv.FirstString(info, "id", "uid")),
+		"name":  spi.NonEmptyOr(pl.DisplayName, hostenv.FirstString(info, "name")),
+		"email": acc.Identity,
+	}
+	if desktop {
+		return map[string]any{
+			"schemaVersion": 1, "token": accessTok, "refreshToken": refreshTok,
+			"expiresAt": time.UnixMilli(expiryMs).UTC().Format(time.RFC3339), "user": user,
+		}
+	}
+	return map[string]any{
+		"uid": user["id"], "security_oauth_token": accessTok, "access_token": accessTok,
+		"refresh_token": refreshTok, "expire_time": expiryMs / 1000, "name": user["name"],
+		"login_method": "browser", "login_timestamp": time.Now().Unix(),
+		"encrypt_user_info": "", "key": "",
+	}
+}
+
+func (p *Plugin) injectIDEStateDBAt(ideRoot, dbPath string, info, plan, usage map[string]any, accessTok, refreshTok string) error {
+	key, err := loadElectronKey(ideRoot)
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
+		return err
+	}
+	infoCopy := hostenv.DeepCloneJSONMap(info)
+	if infoCopy == nil {
+		infoCopy = map[string]any{}
+	}
+	infoCopy["token"] = accessTok
+	infoCopy["securityOauthToken"] = accessTok
+	if refreshTok != "" {
+		infoCopy["refreshToken"] = refreshTok
+	}
+	infoCopy["login_source"] = "qoder"
+
+	encodeBuffer := func(v map[string]any) (string, error) {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return "", err
+		}
+		enc, err := encryptV10WithKey(key, raw)
+		if err != nil {
+			return "", err
+		}
+		nums := make([]int, len(enc))
+		for i, b := range enc {
+			nums[i] = int(b)
+		}
+		buf, err := json.Marshal(map[string]any{"type": "Buffer", "data": nums})
+		return string(buf), err
+	}
+	valInfo, err := encodeBuffer(infoCopy)
+	if err != nil {
+		return err
+	}
+	db, err := sql.Open("sqlite", fmt.Sprintf("file:%s?_busy_timeout=3000", filepath.ToSlash(dbPath)))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value TEXT)`)
+	if _, err := db.Exec(`BEGIN IMMEDIATE`); err != nil {
+		return err
+	}
+	upsert := func(k, v string) error {
+		_, e := db.Exec(`INSERT OR REPLACE INTO ItemTable(key, value) VALUES (?, ?)`, k, v)
+		return e
+	}
+	if err := upsert(qoderIDEKeyUserInfo, valInfo); err != nil {
+		_, _ = db.Exec(`ROLLBACK`)
+		return err
+	}
+	if plan != nil {
+		if vp, e := encodeBuffer(plan); e == nil {
+			_ = upsert(qoderIDEKeyUserPlan, vp)
+		}
+	}
+	if usage != nil {
+		if vu, e := encodeBuffer(usage); e == nil {
+			_ = upsert(qoderIDEKeyCreditUsage, vu)
+		}
+	}
+	_, err = db.Exec(`COMMIT`)
+	return err
+}
+
+// --- InstanceCapable ---
+
+func (p *Plugin) HostDataRoots() []string {
+	if p.svc.Host == nil {
+		return nil
+	}
+	return []string{p.desktopDir(ChannelCN), p.desktopDir(ChannelGlobal), p.ideDataRoot()}
+}
+
+func (p *Plugin) HostExtensionsDirs() []string {
+	if p.svc.Host == nil {
+		return nil
+	}
+	return []string{filepath.Join(p.svc.Host.HomeDir(), ".qoder", "extensions")}
+}
+
+func (p *Plugin) IsInstanceLocalStateReady(profileDir string) bool {
+	return hostenv.FileExistsRegular(filepath.Join(profileDir, "Local State"))
+}
+
+func (p *Plugin) PreflightInstance(_ context.Context, inst spi.ManagedInstance, acc *spi.StoredAccount) []spi.InstancePreflightCheck {
+	var checks []spi.InstancePreflightCheck
+	if acc != nil {
+		if acc.RequiresReauth {
+			checks = append(checks, spi.InstancePreflightCheck{Key: "qoder_auth", Label: "Qoder 凭据", Status: "block", Message: "账号需要重新登录"})
+		}
+		if !p.IsInstanceLocalStateReady(inst.ProfileDir) {
+			checks = append(checks, spi.InstancePreflightCheck{
+				Key: "qoder_local_state", Label: "独立 Local State", Status: "block",
+				Message: "首次启动前尚未生成独立 Local State 加密密钥，请先以「不绑定账号」引导启动一次并关闭",
+			})
+		}
+	}
+	return checks
+}
+
+func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunchPrepReq) (spi.InstanceLaunchSpec, error) {
+	ch := ChannelCN
+	if strings.TrimSpace(req.Instance.TargetVariant) != "" {
+		ch = NormalizeChannel(req.Instance.TargetVariant)
+	}
+	baseEnv := hostenv.BuildIsolatedDesktopBaseEnv(req.Instance.ProfileDir)
+	if req.BoundAccount != nil && !req.UnboundBootstrap {
+		acc := *req.BoundAccount
+		pl := decodePayload(acc)
+		ch = pl.Channel
+		spec := specForChannel(ch)
+		creds := p.openCredentials(acc)
+		if err := validateChannelMarker(creds.UserInfoRaw, creds.UserPlanRaw, ch); err != nil {
+			return spi.InstanceLaunchSpec{}, fmt.Errorf("渠道隔离拦截 (%s): 禁止跨区注入多开实例", err.Error())
+		}
+		accessTok := strings.TrimSpace(creds.AccessToken)
+		refreshTok := strings.TrimSpace(creds.RefreshToken)
+		if accessTok == "" {
+			return spi.InstanceLaunchSpec{}, errors.New("Qoder 账号缺少 accessToken，请重新登录")
+		}
+		cliDir := filepath.Join(req.Instance.ProfileDir, spec.CLIDir, ".auth")
+		if req.Fingerprint != nil {
+			_ = fingerprint.ApplyCLIMachineID(cliDir, *req.Fingerprint)
+		}
+		cliProfile := buildClientProfile(acc, pl, creds.UserInfoRaw, accessTok, refreshTok, false)
+		if rawCLI, err := json.Marshal(cliProfile); err == nil {
+			if encCLI, err := encryptCLIBytes(cliDir, rawCLI); err == nil {
+				_ = persistence.AtomicWriteFile(filepath.Join(cliDir, qoderCLIUserFile), encCLI, 0o600)
+			}
+		}
+		if !p.IsInstanceLocalStateReady(req.Instance.ProfileDir) {
+			return spi.InstanceLaunchSpec{}, errors.New("Qoder 多开实例首次启动前尚未生成独立的 Local State 加密密钥，已阻止覆盖全局登录态；请先将绑定账号设为「不绑定」启动一次并关闭，之后即可绑定账号隔离启动")
+		}
+		key, err := loadElectronKey(req.Instance.ProfileDir)
+		if err != nil {
+			return spi.InstanceLaunchSpec{}, fmt.Errorf("读取实例 Qoder Local State 密钥失败: %w", err)
+		}
+		defer clear(key)
+		deskProfile := buildClientProfile(acc, pl, creds.UserInfoRaw, accessTok, refreshTok, true)
+		rawDesk, err := json.Marshal(deskProfile)
+		if err != nil {
+			return spi.InstanceLaunchSpec{}, err
+		}
+		encDesk, err := encryptV10WithKey(key, rawDesk)
+		if err != nil {
+			return spi.InstanceLaunchSpec{}, err
+		}
+		if err := persistence.AtomicWriteFile(filepath.Join(req.Instance.ProfileDir, qoderDesktopAuthFile), encDesk, 0o600); err != nil {
+			return spi.InstanceLaunchSpec{}, fmt.Errorf("写入实例 Qoder Desktop 凭据失败: %w", err)
+		}
+		for _, ov := range qoderDesktopOverlayFiles {
+			_ = os.Remove(filepath.Join(req.Instance.ProfileDir, ov))
+		}
+		if spec.SupportsIDE {
+			_ = p.injectIDEStateDBAt(req.Instance.ProfileDir, filepath.Join(req.Instance.ProfileDir, "User", "globalStorage", "state.vscdb"), creds.UserInfoRaw, creds.UserPlanRaw, creds.CreditUsageRaw, accessTok, refreshTok)
+		}
+	}
+	exe := p.resolveChannelExecutable(ch, req.CustomPaths)
+	if exe.ExePath == "" {
+		return spi.InstanceLaunchSpec{}, fmt.Errorf("未检测到 %s 客户端可执行程序", specForChannel(ch).DisplayName)
+	}
+	_ = fingerprint.ApplyVSCodeProxySettings(req.Instance.ProfileDir, req.EffectiveProxyURL, req.EffectiveProxy.Mode)
+	args := append([]string{"--user-data-dir=" + req.Instance.ProfileDir}, req.ProxyFlags...)
+	args = append(args, req.ExtraArgs...)
+	extraEnv := append(baseEnv, req.ProxyEnv...)
+	return spi.InstanceLaunchSpec{
+		ExePath: exe.ExePath, Args: args, WorkDir: req.Instance.WorkDir,
+		ExtraEnv: extraEnv, RemoveEnv: req.ProxyRemoveEnv,
+	}, nil
+}
+
+func (p *Plugin) ReconcileInstanceWriteback(_ context.Context, _ string, _ spi.StoredAccount) bool {
+	return false
+}

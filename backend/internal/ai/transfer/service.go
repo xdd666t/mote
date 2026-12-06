@@ -1,0 +1,487 @@
+package transfer
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/ai/store"
+	"mote/backend/internal/core/contract"
+	"mote/backend/internal/core/foundation"
+	"mote/backend/internal/core/persistence"
+)
+
+const (
+	maxPreviewCache = 8
+	previewTTL      = 15 * time.Minute
+)
+
+// PluginHost 抽象 transfer 对平台插件注册表、刷新触发和快照构建的只读访问（完全零平台硬编码）。
+type PluginHost interface {
+	AllPlugins() []spi.PlatformPlugin
+	Plugin(platformID string) (spi.PlatformPlugin, bool)
+	BuildOverview(ctx context.Context) spi.OverviewSnapshot
+	TriggerRefreshAll(ctx context.Context, scope string)
+	NotifyPlatformChanged(platformID string)
+}
+
+type pendingPreview struct {
+	ID             string
+	CreatedAt      time.Time
+	DetectedFormat string
+	SourceLabel    string
+	ExportedAt     string
+	Commands       map[string][]spi.UpsertAccountCmd
+	Groups         []spi.AccountGroup
+	Tags           []spi.AccountTag
+	PlatformCfg    map[string]json.RawMessage
+	Skipped        []spi.ImportSkippedPlatform
+	Warnings       []string
+}
+
+// Service 统一编排全新 mote.ai.bundle.v2 导出、插件认领式导入、定时加密备份与 WebDAV 跨机同步（零平台分支）。
+type Service struct {
+	repo     *store.Repository
+	env      *hostenv.Env
+	host     PluginHost
+	bgCtx    context.Context
+	bgWG     *sync.WaitGroup
+	mu       sync.Mutex
+	previews map[string]*pendingPreview
+}
+
+func NewService(repo *store.Repository, env *hostenv.Env, host PluginHost, bgCtx context.Context, bgWG *sync.WaitGroup) *Service {
+	return &Service{
+		repo:     repo,
+		env:      env,
+		host:     host,
+		bgCtx:    bgCtx,
+		bgWG:     bgWG,
+		previews: make(map[string]*pendingPreview),
+	}
+}
+
+func (s *Service) BackupDir() string {
+	base := ""
+	if s.env != nil {
+		base = spi.NonEmptyOr(s.env.AppPaths.BackupsDir, filepath.Join(s.env.AppPaths.DataDir, "backups"))
+	}
+	return filepath.Join(base, "ai_backups")
+}
+
+// BuildPortableBundle 构建全新 mote.ai.bundle.v2 统一导出包（0 个 switch platform）。
+func (s *Service) BuildPortableBundle(ctx context.Context, platformFilter string, idFilter []string, mode string, stripPersonalMeta bool) (spi.PortableBundleV2, error) {
+	plat := strings.ToLower(strings.TrimSpace(platformFilter))
+	idSet := make(map[string]struct{}, len(idFilter))
+	for _, id := range idFilter {
+		if t := strings.TrimSpace(id); t != "" {
+			idSet[t] = struct{}{}
+		}
+	}
+	var accounts []spi.StoredAccount
+	var err error
+	if plat == "" || plat == "all" {
+		accounts, err = s.repo.ListAllAccounts(ctx)
+	} else {
+		accounts, err = s.repo.ListAccounts(ctx, plat)
+	}
+	if err != nil {
+		return spi.PortableBundleV2{}, err
+	}
+
+	usedGroupIDs := make(map[string]struct{})
+	outAccounts := make([]spi.PortableAccount, 0, len(accounts))
+	for _, a := range accounts {
+		if len(idSet) > 0 {
+			if _, ok := idSet[a.ID]; !ok {
+				continue
+			}
+		}
+		pa := spi.PortableAccount{
+			ID:              a.ID,
+			Platform:        a.Platform,
+			Identity:        a.Identity,
+			DisplayName:     a.DisplayName,
+			PartitionKey:    a.PartitionKey,
+			GroupID:         a.GroupID,
+			Tags:            append([]string(nil), a.Tags...),
+			Notes:           a.Notes,
+			Priority:        a.Priority,
+			Status:          a.Status,
+			RequiresReauth:  a.RequiresReauth,
+			Payload:         a.Payload,
+			Quota:           a.Quota,
+			CreatedAt:       a.CreatedAt,
+			LastUsedAt:      a.LastUsedAt,
+			LastSwitchedAt:  a.LastSwitchedAt,
+			LastRefreshedAt: a.LastRefreshedAt,
+		}
+		if mode != "sanitized" && a.CredentialsSealed != "" {
+			if plain := s.env.OpenSecret(a.CredentialsSealed); plain != "" {
+				pa.Credentials = json.RawMessage(plain)
+			}
+		}
+		if stripPersonalMeta {
+			pa.GroupID, pa.Tags, pa.Notes = "", nil, ""
+			pa.Priority, pa.CreatedAt, pa.LastUsedAt, pa.LastSwitchedAt = 0, 0, 0, 0
+		} else if pa.GroupID != "" {
+			usedGroupIDs[pa.GroupID] = struct{}{}
+		}
+		if plug, ok := s.host.Plugin(a.Platform); ok {
+			if tc, ok := plug.(spi.TransferCapable); ok {
+				pa = tc.SanitizeExportAccount(pa, mode)
+			}
+		}
+		outAccounts = append(outAccounts, pa)
+	}
+
+	bundle := spi.PortableBundleV2{
+		Schema:     spi.BundleSchemaV2,
+		AppVersion: foundation.AppVersion(),
+		ExportedAt: time.Now().UTC().Format(time.RFC3339),
+		Platform:   spi.NonEmptyOr(plat, "all"),
+		Accounts:   outAccounts,
+	}
+	if !stripPersonalMeta {
+		allGroups, _ := s.repo.ListGroups(ctx, plat)
+		for _, g := range allGroups {
+			if len(idSet) == 0 {
+				bundle.Groups = append(bundle.Groups, g)
+			} else if _, used := usedGroupIDs[g.ID]; used {
+				bundle.Groups = append(bundle.Groups, g)
+			}
+		}
+		if len(idSet) == 0 {
+			bundle.Tags, _ = s.repo.ListTags(ctx, plat)
+		}
+	}
+	return bundle, nil
+}
+
+func (s *Service) ExportData(ctx context.Context, req spi.ExportRequest) (spi.ExportResult, error) {
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		mode = "encrypted"
+	}
+	if mode == "mote_json" && strings.TrimSpace(req.Passphrase) == "" {
+		return spi.ExportResult{}, errors.New("含凭据导出必须通过主密码加密，请使用 encrypted 模式并提供主密码，或改用 sanitized 零凭据清单")
+	}
+	bundle, err := s.BuildPortableBundle(ctx, req.Platform, req.AccountIDs, mode, req.StripPersonalMeta)
+	if err != nil {
+		return spi.ExportResult{}, err
+	}
+	plainBytes, err := json.MarshalIndent(bundle, "", "  ")
+	if err != nil {
+		return spi.ExportResult{}, err
+	}
+	var output []byte
+	encrypted := false
+	format := spi.BundleSchemaV2
+	if mode == "sanitized" {
+		output = plainBytes
+		format = "mote.ai.sanitized.v2"
+	} else {
+		output, err = SealWithPassphrase(plainBytes, req.Passphrase)
+		if err != nil {
+			return spi.ExportResult{}, err
+		}
+		encrypted = true
+		format = EncryptedEnvelopeFormatV2
+	}
+	res := spi.ExportResult{
+		Mode:         mode,
+		Format:       format,
+		AccountCount: len(bundle.Accounts),
+		Encrypted:    encrypted,
+	}
+	if savePath := strings.TrimSpace(req.SavePath); savePath != "" {
+		if err = persistence.AtomicWriteFile(savePath, output, 0o600); err != nil {
+			return spi.ExportResult{}, fmt.Errorf("写入导出文件失败: %w", err)
+		}
+		res.SavedPath = savePath
+		if encrypted {
+			decPath := filepath.Join(filepath.Dir(savePath), "mote-offline-decryptor.html")
+			html := persistence.BuildOfflineDecryptorHTML(string(output))
+			if persistence.AtomicWriteFile(decPath, []byte(html), 0o600) == nil {
+				res.DecryptorPath = decPath
+			}
+		}
+	} else {
+		res.Content = string(output)
+	}
+	return res, nil
+}
+
+// ExportRecycled 导出回收站中的选中账号（强制主密码加密）。
+func (s *Service) ExportRecycled(ctx context.Context, recycleIDs []string, passphrase string) (string, bool, error) {
+	entries, err := s.repo.ListRecycledEntries(ctx, recycleIDs)
+	if err != nil {
+		return "", false, err
+	}
+	if len(entries) == 0 {
+		return "", false, errors.New("回收站中无可导出账号")
+	}
+	accs := make([]spi.PortableAccount, 0, len(entries))
+	for _, e := range entries {
+		a := e.Account
+		pa := spi.PortableAccount{
+			ID: a.ID, Platform: a.Platform, Identity: a.Identity, DisplayName: a.DisplayName,
+			PartitionKey: a.PartitionKey, GroupID: a.GroupID, Tags: a.Tags, Notes: a.Notes,
+			Payload: a.Payload, Quota: a.Quota,
+		}
+		if a.CredentialsSealed != "" {
+			if plain := s.env.OpenSecret(a.CredentialsSealed); plain != "" {
+				pa.Credentials = json.RawMessage(plain)
+			}
+		}
+		accs = append(accs, pa)
+	}
+	bundle := spi.PortableBundleV2{
+		Schema: spi.BundleSchemaV2, AppVersion: foundation.AppVersion(),
+		ExportedAt: time.Now().UTC().Format(time.RFC3339), Platform: "recycled", Accounts: accs,
+	}
+	plain, _ := json.MarshalIndent(bundle, "", "  ")
+	sealed, err := SealWithPassphrase(plain, passphrase)
+	if err != nil {
+		return "", false, err
+	}
+	return string(sealed), true, nil
+}
+
+// --- WebDAV 零平台分支同步桥 ---
+
+func (s *Service) ExportSyncBundle(ctx context.Context) spi.PortableBundleV2 {
+	bundle, _ := s.BuildPortableBundle(ctx, "all", nil, "sync", false)
+	gs := s.repo.GetGlobalSettings(ctx)
+	bundle.GlobalSettings = &gs
+	bundle.PlatformSettings = s.repo.ListAllPlatformSettings(ctx)
+	bundle.WakeupTasks, _ = s.repo.ListWakeupTasks(ctx, "all")
+	return bundle
+}
+
+func (s *Service) DiffSyncModules(ctx context.Context, incoming spi.PortableBundleV2, mode string) []contract.SyncModuleDiffEntry {
+	localAll, _ := s.repo.ListAllAccounts(ctx)
+	localByPlat := make(map[string]map[string]spi.StoredAccount)
+	for _, a := range localAll {
+		if localByPlat[a.Platform] == nil {
+			localByPlat[a.Platform] = make(map[string]spi.StoredAccount)
+		}
+		localByPlat[a.Platform][strings.ToLower(spi.NonEmptyOr(a.Identity, a.ID))] = a
+	}
+	inByPlat := make(map[string][]spi.PortableAccount)
+	for _, a := range incoming.Accounts {
+		inByPlat[a.Platform] = append(inByPlat[a.Platform], a)
+	}
+
+	var modules []contract.SyncModuleDiffEntry
+	for _, plug := range s.host.AllPlugins() {
+		d := plug.Descriptor()
+		loc := localByPlat[d.ID]
+		inc := inByPlat[d.ID]
+		if len(loc) == 0 && len(inc) == 0 {
+			continue
+		}
+		added, updated, kept, removed := 0, 0, 0, 0
+		seen := make(map[string]bool)
+		for _, a := range inc {
+			k := strings.ToLower(spi.NonEmptyOr(a.Identity, a.ID))
+			seen[k] = true
+			if _, exists := loc[k]; exists {
+				updated++
+			} else {
+				added++
+			}
+		}
+		for k := range loc {
+			if !seen[k] {
+				if mode == "replace" {
+					removed++
+				} else {
+					kept++
+				}
+			}
+		}
+		modules = append(modules, contract.SyncModuleDiffEntry{
+			Label: d.DisplayName + " 账号", Added: added, Updated: updated, KeptLocal: kept, Removed: removed,
+		})
+	}
+	return modules
+}
+
+func (s *Service) ApplySyncBundle(ctx context.Context, incoming spi.PortableBundleV2, mode string) error {
+	if incoming.GlobalSettings != nil {
+		_ = s.repo.SaveGlobalSettings(ctx, *incoming.GlobalSettings)
+	}
+	for plat, raw := range incoming.PlatformSettings {
+		_ = s.repo.SavePlatformSettings(ctx, plat, raw)
+	}
+	for _, g := range incoming.Groups {
+		_, _ = s.repo.UpsertGroup(ctx, g.Platform, g.ID, g.Name)
+	}
+	for _, t := range incoming.Tags {
+		_, _ = s.repo.UpsertTag(ctx, t.Platform, t.ID, t.Name)
+	}
+	if mode == "replace" {
+		existing, _ := s.repo.ListAllAccounts(ctx)
+		byPlat := make(map[string][]string)
+		for _, a := range existing {
+			byPlat[a.Platform] = append(byPlat[a.Platform], a.ID)
+		}
+		for plat, ids := range byPlat {
+			_, _ = s.repo.DeleteAccountsToRecycle(ctx, plat, ids, nil)
+		}
+	}
+	touched := make(map[string]bool)
+	for _, pa := range incoming.Accounts {
+		var sealed string
+		if len(pa.Credentials) > 0 && string(pa.Credentials) != "null" {
+			sealed, _ = s.env.SealSecret(string(pa.Credentials))
+		}
+		_, _, _ = s.repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+			ID: pa.ID, Platform: pa.Platform, Identity: pa.Identity, DisplayName: pa.DisplayName,
+			PartitionKey: pa.PartitionKey, GroupID: pa.GroupID, Tags: pa.Tags, Notes: pa.Notes,
+			Status: pa.Status, RequiresReauth: pa.RequiresReauth,
+			CredentialsSealed: sealed, Payload: pa.Payload, Quota: pa.Quota,
+		})
+		touched[pa.Platform] = true
+	}
+	for _, wk := range incoming.WakeupTasks {
+		_ = s.repo.SaveWakeupTask(ctx, wk)
+	}
+	for p := range touched {
+		s.host.NotifyPlatformChanged(p)
+	}
+	return nil
+}
+
+// --- 定时本地托管备份 ---
+
+func (s *Service) ListBackups() (string, []spi.AutoBackupEntry) {
+	dir := s.BackupDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return dir, []spi.AutoBackupEntry{}
+	}
+	out := make([]spi.AutoBackupEntry, 0, len(entries))
+	for _, de := range entries {
+		if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".json") {
+			continue
+		}
+		info, iErr := de.Info()
+		if iErr != nil {
+			continue
+		}
+		out = append(out, spi.AutoBackupEntry{
+			FileName:  de.Name(),
+			FilePath:  filepath.Join(dir, de.Name()),
+			Format:    "vault",
+			SizeBytes: info.Size(),
+			CreatedAt: info.ModTime().UnixMilli(),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
+	return dir, out
+}
+
+func (s *Service) CreateBackup(ctx context.Context, trigger, format, passphrase string) (spi.AutoBackupEntry, error) {
+	dir := s.BackupDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return spi.AutoBackupEntry{}, err
+	}
+	bundle := s.ExportSyncBundle(ctx)
+	plain, err := json.Marshal(bundle)
+	if err != nil {
+		return spi.AutoBackupEntry{}, err
+	}
+	var data []byte
+	if format == "encrypted" && strings.TrimSpace(passphrase) != "" {
+		data, err = SealWithPassphrase(plain, passphrase)
+	} else {
+		sealed, sErr := s.env.SealSecret(string(plain))
+		if sErr != nil {
+			return spi.AutoBackupEntry{}, sErr
+		}
+		data, err = json.Marshal(map[string]any{
+			"format": "mote-ai-vault-v2", "trigger": trigger, "sealed": sealed, "exportedAt": bundle.ExportedAt,
+		})
+	}
+	if err != nil {
+		return spi.AutoBackupEntry{}, err
+	}
+	name := fmt.Sprintf("mote_ai_%s_%s.json", spi.NonEmptyOr(trigger, "manual"), time.Now().Format("20060102_150405"))
+	fullPath := filepath.Join(dir, name)
+	if err = persistence.AtomicWriteFile(fullPath, data, 0o600); err != nil {
+		return spi.AutoBackupEntry{}, err
+	}
+	gs := s.repo.GetGlobalSettings(ctx)
+	gs.AutoBackup.LastBackupAt = time.Now().UnixMilli()
+	_ = s.repo.SaveGlobalSettings(ctx, gs)
+	return spi.AutoBackupEntry{
+		FileName: name, FilePath: fullPath, Format: spi.NonEmptyOr(format, "vault"),
+		Trigger: trigger, SizeBytes: int64(len(data)), AccountCount: len(bundle.Accounts), CreatedAt: time.Now().UnixMilli(),
+	}, nil
+}
+
+func (s *Service) DeleteBackup(fileName string) error {
+	clean := filepath.Base(strings.TrimSpace(fileName))
+	if clean == "" || clean == "." || clean == ".." {
+		return errors.New("无效备份文件名")
+	}
+	return os.Remove(filepath.Join(s.BackupDir(), clean))
+}
+
+func (s *Service) CleanupBackups(ctx context.Context) int {
+	gs := s.repo.GetGlobalSettings(ctx)
+	_, list := s.ListBackups()
+	cutoff := time.Now().Add(-time.Duration(gs.AutoBackup.RetentionDays) * 24 * time.Hour).UnixMilli()
+	removed := 0
+	for i, e := range list {
+		if i >= gs.AutoBackup.MaxCount || (gs.AutoBackup.RetentionDays > 0 && e.CreatedAt < cutoff) {
+			if os.Remove(e.FilePath) == nil {
+				removed++
+			}
+		}
+	}
+	return removed
+}
+
+func (s *Service) StartAutoBackupLoop() {
+	if s.bgCtx == nil {
+		return
+	}
+	if s.bgWG != nil {
+		s.bgWG.Add(1)
+	}
+	go func() {
+		if s.bgWG != nil {
+			defer s.bgWG.Done()
+		}
+		ticker := time.NewTicker(15 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-s.bgCtx.Done():
+				return
+			case <-ticker.C:
+				gs := s.repo.GetGlobalSettings(s.bgCtx)
+				if !gs.AutoBackup.Enabled {
+					continue
+				}
+				intervalMs := int64(gs.AutoBackup.IntervalHours) * int64(time.Hour/time.Millisecond)
+				if time.Now().UnixMilli()-gs.AutoBackup.LastBackupAt >= intervalMs {
+					_, _ = s.CreateBackup(s.bgCtx, "auto", "vault", "")
+					s.CleanupBackups(s.bgCtx)
+				}
+			}
+		}
+	}()
+}

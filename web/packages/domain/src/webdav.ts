@@ -52,15 +52,8 @@ export interface WebdavBackupItem {
 
 export interface WebdavManifestStats {
   readonly hasSettings: boolean;
-  readonly hasAihubSettings: boolean;
+  readonly hasAISettings: boolean;
   readonly aiPlatformCounts?: Readonly<Record<string, number>>;
-  readonly codexCount: number;
-  readonly antigravityCount: number;
-  readonly workbuddyCount: number;
-  readonly traeCount?: number;
-  readonly qoderCount?: number;
-  readonly kiroCount?: number;
-  readonly cursorCount?: number;
   readonly groupCount: number;
   readonly wakeupTaskCount: number;
   readonly hostsProfileCount: number;

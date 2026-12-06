@@ -140,7 +140,7 @@ func main() {
 	unlockerWinMgr.SetUseEmbeddedFrontend(embeddedReady)
 	unlockerWinMgr.SetTargetUpdatedCallback(graph.SysToolsRuntime.NotifyUnlockerTarget)
 	usageWinMgr.SetUseEmbeddedFrontend(embeddedReady)
-	usageWinMgr.SetTargetUpdatedCallback(graph.AIHubRuntime.NotifyUsageWindowTarget)
+	usageWinMgr.SetTargetUpdatedCallback(graph.AIRuntime.NotifyUsageWindowTarget)
 
 	wvManager.SetCloseHandler(func() error {
 		closeToTray := graph.SettingsRuntime.Snapshot().Settings.Behavior.CloseToTray

@@ -4,22 +4,41 @@ import (
 	"fmt"
 	"strings"
 
+	airuntime "mote/backend/internal/ai/runtime"
+	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/app/desktopipc"
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/persistence"
-	"mote/backend/internal/feature/aihub"
+	"mote/backend/internal/feature/antigravity"
 	"mote/backend/internal/feature/boundless"
+	"mote/backend/internal/feature/codex"
+	"mote/backend/internal/feature/cursor"
+	"mote/backend/internal/feature/kiro"
+	"mote/backend/internal/feature/qoder"
 	"mote/backend/internal/feature/systools"
+	"mote/backend/internal/feature/trae"
+	"mote/backend/internal/feature/workbuddy"
 )
 
-// WorkshopFeatureContracts 返回全部自治业务工坊的静态契约清单。
-// 每个工坊仅占 1 行；日常在各工坊内新增/修改 RPC、Event 或 OperationTrace 均无需改动本文件。
-func WorkshopFeatureContracts() []contract.FeatureContract {
-	return []contract.FeatureContract{
-		aihub.Contract(),
-		systools.Contract(),
-		boundless.Contract(),
+// defaultAIPlugins 是全仓唯一的 AI 平台插件注册表：新增平台仅在此追加 1 行，核心与外围模块零改动。
+func defaultAIPlugins() []spi.PlatformPlugin {
+	return []spi.PlatformPlugin{
+		codex.New(),
+		antigravity.New(),
+		workbuddy.New(),
+		trae.New(),
+		qoder.New(),
+		kiro.New(),
+		cursor.New(),
 	}
+}
+
+// WorkshopFeatureContracts 返回全部自治业务工坊与 AI 平台的静态契约清单。
+func WorkshopFeatureContracts() []contract.FeatureContract {
+	out := make([]contract.FeatureContract, 0, 12)
+	out = append(out, airuntime.AllContracts(defaultAIPlugins())...)
+	out = append(out, systools.Contract(), boundless.Contract())
+	return out
 }
 
 // AllRPCSchemas 汇聚平台核心与全部业务工坊的 JSON-RPC 契约（保序）。

@@ -1,0 +1,50 @@
+import type { LiveQuotaWindowMeta } from "@mote/ai-sdk";
+
+export interface CodexPayload {
+  readonly authMode?: "oauth" | "apikey";
+  readonly userId?: string;
+  readonly planType?: string;
+  readonly accountId?: string;
+  readonly organizationId?: string;
+  readonly accountName?: string;
+  readonly accountStructure?: string;
+  readonly subscriptionActiveUntil?: string;
+  readonly apiBaseUrl?: string;
+  readonly apiModel?: string;
+  readonly apiKeyMasked?: string;
+  readonly tokenRevoked?: boolean;
+  readonly deviceRestricted?: boolean;
+  readonly deviceRestrictedReason?: string;
+}
+
+export interface CodexQuota {
+  readonly hourlyPercentage: number;
+  readonly hourlyPresent: boolean;
+  readonly hourlyResetAt?: number;
+  readonly weeklyPercentage: number;
+  readonly weeklyPresent: boolean;
+  readonly weeklyResetAt?: number;
+  readonly codeReviewPercentage?: number;
+  readonly codeReviewPresent?: boolean;
+  readonly hourlyLive?: LiveQuotaWindowMeta;
+  readonly weeklyLive?: LiveQuotaWindowMeta;
+  readonly updatedAt: number;
+}
+
+export interface CodexAutoSwitchConfig {
+  readonly alertEnabled: boolean;
+  readonly autoSwitchEnabled: boolean;
+  readonly primaryThreshold: number;
+  readonly secondaryThreshold: number;
+  readonly scopeMode: "all" | "group" | "selected";
+  readonly candidateGroupId?: string;
+  readonly restartOnAutoSwitch: boolean;
+}
+
+export interface CodexSettings {
+  readonly autoSwitch?: CodexAutoSwitchConfig;
+  readonly syncWsl?: boolean;
+  readonly wslConfigDir?: string;
+  readonly restartAppOnSwitch?: boolean;
+  readonly specifiedAppPath?: string;
+}

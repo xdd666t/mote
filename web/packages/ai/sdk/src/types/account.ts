@@ -1,0 +1,330 @@
+import type { LiveQuotaWindowMeta } from "./usage";
+import type {
+  DeviceFingerprintProfile,
+  GlobalAISettings,
+  ManagedInstance,
+  ProxyBindingConfig,
+  ProxyProfileView,
+  WakeupTask,
+} from "./infra";
+
+export interface GlyphLayerSpec {
+  readonly path: string;
+  readonly opacity: number;
+}
+
+export interface PathKeySpec {
+  readonly key: string;
+  readonly label: string;
+}
+
+export interface PlatformDescriptor {
+  readonly id: string;
+  readonly displayName: string;
+  readonly shortName: string;
+  readonly microCode: string;
+  readonly brandColorLight: string;
+  readonly brandColorDark: string;
+  readonly glyphKind: string;
+  readonly glyphLayers?: readonly GlyphLayerSpec[];
+  readonly glyphScale?: number;
+  readonly subtitle: string;
+  readonly order: number;
+  readonly defaultPinned: boolean;
+  readonly supportsOAuth: boolean;
+  readonly supportsCheckin: boolean;
+  readonly supportsUsage: boolean;
+  readonly supportsLive: boolean;
+  readonly supportsMulti: boolean;
+  readonly supportsWakeup: boolean;
+  readonly partitions?: readonly PathKeySpec[];
+  readonly pathKeys?: readonly PathKeySpec[];
+}
+
+export type AccountHealth = "healthy" | "low" | "abnormal" | "reauth" | "expiring";
+
+export interface QuotaChip {
+  readonly key?: string;
+  readonly label: string;
+  readonly percentage: number;
+  readonly valueText?: string;
+  readonly resetAtMs?: number;
+  readonly resetHint?: string;
+  readonly tooltip?: string;
+  readonly tone?: "success" | "warning" | "danger" | "neutral" | "accent";
+  readonly live?: LiveQuotaWindowMeta;
+}
+
+export interface AccountProjection {
+  readonly id: string;
+  readonly platform: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly planLabel: string;
+  readonly tierKey: string;
+  readonly partitionKey?: string;
+  readonly partitionLabel?: string;
+  readonly health: AccountHealth;
+  readonly score: number;
+  readonly remainingPct?: number;
+  readonly primaryMetric: string;
+  readonly secondaryMetric?: string;
+  readonly resetAtMs?: number;
+  readonly resetHint?: string;
+  readonly quotaChips?: readonly QuotaChip[];
+  readonly statusWarning?: string;
+  readonly searchHaystack: string;
+  readonly canRefresh: boolean;
+  readonly canSwitch: boolean;
+  readonly canCheckin: boolean;
+  readonly checkedInToday?: boolean;
+  readonly recommendReason?: string;
+  readonly eligibleForAuto: boolean;
+  readonly unlimited?: boolean;
+  readonly expiringSoon?: boolean;
+}
+
+export interface PublicAccountEnvelope<TPayload = Record<string, unknown>, TQuota = Record<string, unknown>> {
+  readonly id: string;
+  readonly platform: string;
+  readonly identity: string;
+  readonly displayName?: string;
+  readonly partitionKey?: string;
+  readonly groupId?: string;
+  readonly tags?: readonly string[];
+  readonly notes?: string;
+  readonly priority: number;
+  readonly status?: string;
+  readonly requiresReauth: boolean;
+  readonly reauthReason?: string;
+  readonly quotaError?: string;
+  readonly hasCredentials: boolean;
+  readonly payload?: TPayload;
+  readonly quota?: TQuota;
+  readonly projection: AccountProjection;
+  readonly createdAt: number;
+  readonly lastUsedAt: number;
+  readonly lastSwitchedAt?: number;
+  readonly lastRefreshedAt: number;
+}
+
+export interface PlatformSummary {
+  readonly platform: string;
+  readonly total: number;
+  readonly healthy: number;
+  readonly lowQuota: number;
+  readonly needsReauth: number;
+  readonly checkinCapable?: number;
+  readonly checkedIn?: number;
+  readonly extraBadge?: string;
+  readonly activeAccount?: AccountProjection;
+  readonly recommended?: AccountProjection;
+}
+
+export interface ClientTargetStatus {
+  readonly id: string;
+  readonly label: string;
+  readonly detected: boolean;
+  readonly running: boolean;
+  readonly path?: string;
+  readonly activeAccountId?: string;
+  readonly activeLabel?: string;
+  readonly synced: boolean;
+  readonly detail?: string;
+}
+
+export interface ClientStatus {
+  readonly platform: string;
+  readonly displayName: string;
+  readonly detected: boolean;
+  readonly running: boolean;
+  readonly credentialPath?: string;
+  readonly clientExePath?: string;
+  readonly clientExeExists: boolean;
+  readonly installKind?: string;
+  readonly storeAppId?: string;
+  readonly installedVersion?: string;
+  readonly activeAccountId?: string;
+  readonly activeLabel?: string;
+  readonly diskMatched: boolean;
+  readonly syncWarning?: string;
+  readonly detail?: string;
+  readonly targets?: readonly ClientTargetStatus[];
+}
+
+export interface AccountGroup {
+  readonly id: string;
+  readonly platform: string;
+  readonly name: string;
+  readonly order: number;
+  readonly createdAt: number;
+}
+
+export interface AccountTag {
+  readonly id: string;
+  readonly platform: string;
+  readonly name: string;
+  readonly order: number;
+  readonly createdAt: number;
+}
+
+export interface OAuthSessionView {
+  readonly platform: string;
+  readonly mode: string;
+  readonly loginId: string;
+  readonly authUrl: string;
+  readonly userCode?: string;
+  readonly callbackHint?: string;
+  readonly reauthAccountId?: string;
+  readonly status: "pending" | "completed" | "failed" | "cancelled";
+  readonly error?: string;
+  readonly warning?: string;
+  readonly validationUrl?: string;
+  readonly expiresAt: number;
+}
+
+export interface PlatformSnapshot<
+  TPayload = Record<string, unknown>,
+  TQuota = Record<string, unknown>,
+  TSettings = Record<string, unknown>,
+> {
+  readonly platform: string;
+  readonly revision: number;
+  readonly descriptor: PlatformDescriptor;
+  readonly activeAccountId?: string;
+  readonly accounts: readonly PublicAccountEnvelope<TPayload, TQuota>[];
+  readonly summary: PlatformSummary;
+  readonly client: ClientStatus;
+  readonly groups: readonly AccountGroup[];
+  readonly tags: readonly AccountTag[];
+  readonly instances: readonly ManagedInstance[];
+  readonly wakeupTasks: readonly WakeupTask[];
+  readonly platformSettings: TSettings;
+  readonly globalSettings: GlobalAISettings;
+  readonly proxyProfiles: readonly ProxyProfileView[];
+  readonly fingerprintProfiles: readonly DeviceFingerprintProfile[];
+  readonly accountProxies: Readonly<Record<string, ProxyBindingConfig>>;
+  readonly accountFingerprints: Readonly<Record<string, string>>;
+  readonly platformProxy?: ProxyBindingConfig;
+  readonly oauthSession?: OAuthSessionView;
+  readonly updatedAtMs: number;
+}
+
+export interface OverviewPlatformCard {
+  readonly descriptor: PlatformDescriptor;
+  readonly revision: number;
+  readonly activeAccountId?: string;
+  readonly summary: PlatformSummary;
+  readonly client: ClientStatus;
+  readonly accounts: readonly AccountProjection[];
+}
+
+export interface OverviewSnapshot {
+  readonly revision: number;
+  readonly catalog: readonly PlatformDescriptor[];
+  readonly globalSettings: GlobalAISettings;
+  readonly platforms: readonly OverviewPlatformCard[];
+  readonly totalAccounts: number;
+  readonly healthyAccounts: number;
+  readonly lowQuotaAccounts: number;
+  readonly needsReauthAccounts: number;
+  readonly recycledCount: number;
+  readonly detectedClients: number;
+  readonly oauthSession?: OAuthSessionView;
+  readonly liveQuotaLogPath?: string;
+  readonly updatedAtMs: number;
+}
+
+export interface CheckinState {
+  readonly checkedInToday: boolean;
+  readonly active: boolean;
+  readonly lastCheckinAt?: number;
+  readonly lastMessage?: string;
+  readonly extra?: Record<string, unknown>;
+}
+
+export interface CheckinAccountLog {
+  readonly accountId: string;
+  readonly label: string;
+  readonly status: "ok" | "already" | "skipped" | "failed";
+  readonly message?: string;
+}
+
+export interface CheckinLogRecord {
+  readonly id: string;
+  readonly platform: string;
+  readonly trigger: string;
+  readonly successCount: number;
+  readonly alreadyCheckedCount: number;
+  readonly failedCount: number;
+  readonly entries?: readonly CheckinAccountLog[];
+  readonly createdAt: number;
+}
+
+export interface SwitchOptions {
+  readonly platform: string;
+  readonly id: string;
+  readonly restartClient?: boolean;
+  readonly target?: string;
+  readonly workDir?: string;
+  readonly instanceId?: string;
+  readonly trigger?: string;
+}
+
+export interface SwitchResult {
+  readonly platform: string;
+  readonly accountId: string;
+  readonly accountLabel: string;
+  readonly snapshotId?: string;
+  readonly writtenTarget?: string;
+  readonly restarted: boolean;
+  readonly restartWarn?: string;
+  readonly message?: string;
+}
+
+export interface SwitchHistoryEntry {
+  readonly id: string;
+  readonly platform: string;
+  readonly accountId: string;
+  readonly accountLabel: string;
+  readonly trigger: string;
+  readonly writtenTarget?: string;
+  readonly snapshotId?: string;
+  readonly canRollback: boolean;
+  readonly createdAt: number;
+}
+
+export interface RecycledAccountView {
+  readonly recycleId: string;
+  readonly platform: string;
+  readonly accountId: string;
+  readonly label: string;
+  readonly planLabel?: string;
+  readonly deletedAt: number;
+}
+
+export interface ProgressTrack {
+  readonly platform: string;
+  readonly done: number;
+  readonly total: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly currentKey?: string;
+  readonly label?: string;
+  readonly status: string;
+}
+
+export interface ProgressEvent {
+  readonly taskId: string;
+  readonly kind: string;
+  readonly platform?: string;
+  readonly done: number;
+  readonly total: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly currentKey?: string;
+  readonly label?: string;
+  readonly message?: string;
+  readonly status: "running" | "completed" | "failed";
+  readonly tracks?: readonly ProgressTrack[];
+}

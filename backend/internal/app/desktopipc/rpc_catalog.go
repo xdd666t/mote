@@ -35,7 +35,7 @@ var RPCSchemaCatalog = []RPCSchemaEntry{
 	{Method: "settings.update", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
 	{Method: "settings.exportBackup", ReqTS: "{ passphrase?: string }", RespTS: "{ backupPath: string; decryptorHtmlPath?: string }"},
 	{Method: "settings.previewBackup", ReqTS: "{ path: string; passphrase?: string }", RespTS: "Record<string, unknown>"},
-	{Method: "settings.importBackup", ReqTS: "{ path: string; passphrase?: string; restoreSettings?: boolean; restoreAIHub?: boolean }", RespTS: "{ restoredSettings: boolean; restoredAccounts: number; restoredMcps: number }"},
+	{Method: "settings.importBackup", ReqTS: "{ path: string; passphrase?: string; restoreSettings?: boolean; restoreAI?: boolean }", RespTS: "{ restoredSettings: boolean; restoredAccounts: number; restoredMcps: number }"},
 	{Method: "webdav.snapshot", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 	{Method: "webdav.updateConfig", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
 	{Method: "webdav.testConnection", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},

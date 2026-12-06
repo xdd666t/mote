@@ -1,228 +1,151 @@
-import React from "react";
+import React, { useState } from "react";
+import { ExternalLink, Upload } from "lucide-react";
+import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { MoteBadge, MoteButton, MoteInput, MoteProgressBar, MoteSelect, showMoteToast } from "@mote/core-design-system";
 import {
-  AlertTriangle,
-  Ban,
-  Clock,
-} from "lucide-react";
-import type { KiroAccountRecord } from "@mote/aihub-core";
-import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
-import {
-  formatCredits,
-  formatRemainingDuration,
-  maskIdentity,
-  planBadgeTone,
-  quotaTone,
-} from "@mote/aihub-core";
-import { AccountCardFooter } from "@mote/aihub-workbench";
-import { AccountCardHeader } from "@mote/aihub-workbench";
-import { SortableCardShell } from "@mote/aihub-workbench";
-import { PlatformUsageStrip } from "@mote/aihub-usage";
-import type { PlatformAccountUsageSummary } from "@mote/aihub-core";
+  useAIStore,
+  type PlatformCardRenderContext,
+  type PlatformImportRenderContext,
+} from "@mote/ai-sdk";
+import { AccountCardFrame } from "@mote/ai-workbench";
+import type { KiroPayload, KiroQuota } from "./types";
 
-export interface KiroAccountCardProps {
-  readonly account: KiroAccountRecord;
-  readonly groupName?: string;
-  readonly isActive: boolean;
-  readonly selected: boolean;
-  readonly isRefreshing: boolean;
-  readonly isSwitching: boolean;
-  readonly privacyMode: boolean;
-  readonly restartOnSwitch?: boolean;
-  readonly sortable: boolean;
-  readonly nowMs: number;
-  readonly usageSummary?: PlatformAccountUsageSummary;
-  readonly usageCurrency?: string;
-  readonly usageFxRate?: number;
-  readonly onOpenUsage?: () => void;
-  readonly onToggleSelect: () => void;
-  readonly onCopyIdentity: () => void;
-  readonly onOpenDetail: () => void;
-  readonly onSwitch: () => void;
-  readonly onOpenLaunchOptions?: () => void;
-  readonly onRefresh: () => void;
-  readonly onReauth: () => void;
-  readonly onExport?: () => void;
-  readonly onEdit: () => void;
-  readonly onDelete: () => void;
-}
-
-export const KiroAccountCard: React.FC<KiroAccountCardProps> = ({
-  account,
-  groupName,
-  isActive,
-  selected,
-  isRefreshing,
-  isSwitching,
-  privacyMode,
-  restartOnSwitch = true,
-  sortable,
-  nowMs,
-  usageSummary,
-  usageCurrency = "USD",
-  usageFxRate = 1,
-  onOpenUsage,
-  onToggleSelect,
-  onCopyIdentity,
-  onOpenDetail,
-  onSwitch,
-  onOpenLaunchOptions,
-  onRefresh,
-  onReauth,
-  onExport,
-  onEdit,
-  onDelete,
-}) => {
+export const KiroAccountCard: React.FC<{
+  readonly ctx: PlatformCardRenderContext<KiroPayload, KiroQuota>;
+}> = ({ ctx }) => {
+  const { account } = ctx;
   const q = account.quota;
-  const displayTitle = maskIdentity(account.email || account.userId || account.id, privacyMode);
-  const providerLabel = account.loginProvider || (account.authMethod === "IdC" ? "AWS IdC" : "Social");
-  const planLabel = (q?.planName || q?.planTier || "FREE").toUpperCase();
-  const subtitle = [providerLabel, account.idcRegion, account.notes].filter(Boolean).join(" · ");
-  const pct = q?.hasCredits ? q.remainingPercent : 0;
-  const tone = account.isBanned ? "danger" : quotaTone(pct);
-  const bonusPct =
-    q?.hasBonus && q.bonusTotal && q.bonusTotal > 0
-      ? Math.max(0, Math.min(100, Math.round(((q.bonusRemaining ?? 0) / q.bonusTotal) * 100)))
-      : 0;
+  const p = account.payload;
 
   return (
-    <SortableCardShell id={account.id} sortable={sortable} isActive={isActive} selected={selected} testId={`kiro-card-${account.id}`}>
-      <AccountCardHeader
-        platform="kiro"
-        title={displayTitle}
-        subtitle={subtitle}
-        copyLabel="复制账号标识"
-        selected={selected}
-        groupName={groupName}
-        tags={account.tags}
-        onToggleSelect={onToggleSelect}
-        onCopyIdentity={onCopyIdentity}
-        badges={
-          <>
-            {account.isBanned && <MoteBadge tone="danger">已暂停</MoteBadge>}
-            <MoteBadge tone={planBadgeTone(planLabel)}>{planLabel}</MoteBadge>
-            {isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
-          </>
-        }
-      />
-
-      {account.isBanned && (
-        <div
-          data-testid={`kiro-banned-${account.id}`}
-          className="flex items-center gap-1.5 rounded-[9px] px-2.5 py-1.5 text-[11px] font-medium"
-          style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
-        >
-          <Ban size={12} className="shrink-0" />
-          <span className="truncate">{account.statusReason || "账号已被上游暂停 (TemporarilySuspended)"}</span>
-        </div>
-      )}
-
-      <div className="flex flex-col gap-2 rounded-[10px] px-3 py-2.5" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
-        <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span style={{ color: "var(--mote-text-tertiary)" }}>Prompt Credits</span>
-          <div className="flex items-center gap-1.5 font-mono tabular-nums">
-            <span className="font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-              {q?.hasCredits ? `${formatCredits(q.creditsRemaining)} / ${formatCredits(q.creditsTotal)}` : "待刷新"}
-            </span>
-            {q?.hasCredits && (
-              <span
-                className="font-bold"
-                style={{
-                  color:
-                    tone === "danger"
-                      ? "var(--mote-danger)"
-                      : tone === "warning"
-                        ? "var(--mote-warning)"
-                        : "var(--mote-success)",
-                }}
-              >
-                {pct}%
+    <AccountCardFrame
+      ctx={ctx}
+      body={
+        <div className="flex flex-col gap-1.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <MoteBadge tone="neutral">{p?.authMethod === "IdC" ? "AWS IdC" : p?.loginProvider || "Social"}</MoteBadge>
+            {q?.hasCredits ? (
+              <span className="font-mono font-semibold">
+                {q.creditsRemaining.toFixed(1)} / {q.creditsTotal.toFixed(0)} Cr
               </span>
+            ) : (
+              <span style={{ color: "var(--mote-text-tertiary)" }}>待刷新</span>
             )}
           </div>
-        </div>
-        {q?.hasCredits && <MoteProgressBar percent={pct} tone={tone} height={5} />}
-
-        {q?.hasBonus && (
-          <div className="flex flex-col gap-1 pt-1" style={{ borderTop: "1px dashed var(--mote-border)" }}>
-            <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums">
-              <span style={{ color: "var(--mote-text-secondary)" }}>
-                Bonus / Trial{q.bonusExpireDays ? ` (${q.bonusExpireDays}天)` : ""}
-              </span>
-              <span style={{ color: "var(--mote-text-primary)" }}>
-                {formatCredits(q.bonusRemaining)} / {formatCredits(q.bonusTotal)}
-              </span>
+          {q?.hasCredits && (
+            <MoteProgressBar
+              percent={q.remainingPercent}
+              tone={q.remainingPercent < 20 ? "danger" : q.remainingPercent < 45 ? "warning" : "success"}
+            />
+          )}
+          {q?.hasBonus && (q.bonusRemaining ?? 0) > 0 && (
+            <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+              赠送 Bonus 剩余 {q.bonusRemaining?.toFixed(1)} Cr
             </div>
-            <MoteProgressBar percent={bonusPct} tone={quotaTone(bonusPct)} height={3} />
-          </div>
-        )}
+          )}
+        </div>
+      }
+    />
+  );
+};
 
-        <div className="flex items-center justify-between gap-2 text-[10px] font-mono" style={{ color: "var(--mote-text-tertiary)" }}>
-          <span>{q?.hasCredits ? `已消耗 ${formatCredits(q.creditsUsed)}` : providerLabel}</span>
-          {q?.usageResetAt && q.usageResetAt > nowMs ? (
-            <span className="inline-flex items-center gap-0.5 tabular-nums">
-              <Clock size={9} />
-              {formatRemainingDuration(q.usageResetAt, nowMs)}后重置
-            </span>
-          ) : null}
+export const KiroOAuthWizardExtras: React.FC<{ readonly ctx: PlatformImportRenderContext }> = () => {
+  const env = useAppEnvironment();
+  const startOAuth = useAIStore((s) => s.startOAuth);
+  const [mode, setMode] = useState("google");
+  const [region, setRegion] = useState("us-east-1");
+  const [startUrl, setStartUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const handleLaunch = async () => {
+    setBusy(true);
+    try {
+      const sess = await startOAuth("kiro", {
+        mode,
+        extra: { region: region.trim() || "us-east-1", startUrl: startUrl.trim() || undefined },
+      });
+      if (sess.authUrl) {
+        await env.backend.call("host.openExternal", { url: sess.authUrl }).catch(() => {});
+      }
+      showMoteToast("已发起 Kiro 授权会话");
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "启动 Kiro 授权失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className="flex flex-col gap-2.5 rounded-[12px] p-3 text-xs"
+      style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-medium">Kiro 认证模式</span>
+        <div className="w-44">
+          <MoteSelect
+            value={mode}
+            options={[
+              { value: "google", label: "Google Social" },
+              { value: "github", label: "GitHub Social" },
+              { value: "builder_id", label: "AWS Builder ID (Device)" },
+              { value: "idc", label: "Enterprise IdC (SSO)" },
+            ]}
+            onValueChange={setMode}
+          />
         </div>
       </div>
-
-      {!account.isBanned && (account.requiresReauth || account.quotaError) && (
-        <div
-          className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
-          style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
-        >
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <AlertTriangle size={12} className="shrink-0" />
-            <span className="truncate">{account.quotaError || account.reauthReason}</span>
-          </span>
-          {account.requiresReauth && (
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={onReauth}
-              className="shrink-0 font-semibold underline cursor-pointer"
-            >
-              重新授权
-            </button>
+      {(mode === "builder_id" || mode === "idc") && (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <MoteInput value={region} onChange={(e) => setRegion(e.target.value)} placeholder="AWS Region (us-east-1)" />
+          {mode === "idc" && (
+            <MoteInput value={startUrl} onChange={(e) => setStartUrl(e.target.value)} placeholder="Enterprise Start URL" />
           )}
         </div>
       )}
+      <div className="flex justify-end">
+        <MoteButton size="sm" variant="secondary" disabled={busy} icon={<ExternalLink size={12} />} onClick={() => void handleLaunch()}>
+          按此方式发起 Kiro 登录
+        </MoteButton>
+      </div>
+    </div>
+  );
+};
 
-      <PlatformUsageStrip
-        platform="kiro"
-        accountId={account.id}
-        tier={planLabel}
-        summary={usageSummary}
-        currency={usageCurrency}
-        fxRate={usageFxRate}
-        onOpenUsage={onOpenUsage}
-      />
+export const KiroTokenImportTab: React.FC<{ readonly ctx: PlatformImportRenderContext }> = ({ ctx }) => {
+  const env = useAppEnvironment();
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
 
-      <AccountCardFooter
-        isActive={isActive}
-        isSwitching={isSwitching}
-        isRefreshing={isRefreshing}
-        switchTitle={
-          isActive
-            ? restartOnSwitch
-              ? "当前已是此账号，点击可再次切号并重启 Kiro"
-              : "当前已是此账号，点击可重新写入凭据"
-            : restartOnSwitch
-              ? "切到此账号并重启 Kiro"
-              : "切到此账号"
-        }
-        switchDisabled={isSwitching || account.isBanned}
-        onSwitch={onSwitch}
-        onOpenLaunchOptions={onOpenLaunchOptions}
-        exportTestId={`kiro-export-${account.id}`}
-        onExport={onExport}
-        onRefresh={onRefresh}
-        moreButtonTestId={`kiro-more-${account.id}`}
-        onOpenDetail={onOpenDetail}
-        onEdit={onEdit}
-        onDelete={onDelete}
+  const handleImport = async () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    try {
+      const res = await env.backend.call("kiro.importTokens", { text: text.trim() });
+      showMoteToast(`Kiro 凭据导入完成：新增 ${res.added}，更新 ${res.updated}`);
+      ctx.onDone();
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "导入失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3 text-xs" data-testid="kiro-token-import-tab">
+      <textarea
+        rows={5}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="粘贴 ~/.aws/sso/cache/kiro-auth-token.json、refreshToken 或 JSON 数组..."
+        className="w-full rounded-[12px] p-3 font-mono text-xs outline-none"
+        style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)", color: "var(--mote-text-primary)" }}
       />
-    </SortableCardShell>
+      <div className="flex justify-end">
+        <MoteButton size="sm" variant="primary" disabled={busy || !text.trim()} icon={<Upload size={12} />} onClick={() => void handleImport()}>
+          {busy ? "导入中..." : "导入 Kiro 凭据"}
+        </MoteButton>
+      </div>
+    </div>
   );
 };
