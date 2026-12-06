@@ -25,6 +25,7 @@ import { OperationTraceKeys } from "@mote/core-persistence";
 import type { JobRecord } from "@mote/domain";
 import {
   buildSideNavItems,
+  buildSideNavSections,
   nextShellSidebarMode,
   normalizeShellSidebarMode,
   reorderVisiblePinnedRoutes,
@@ -32,6 +33,7 @@ import {
   SideNavItemStatus,
   type MoteSideNavItem,
   type ShellSidebarMode,
+  type SideNavSections,
 } from "./ShellContracts";
 import { ShellLayoutSpec } from "./ShellSpecs";
 
@@ -107,6 +109,12 @@ export interface ShellStoreState {
 
 export type ShellStore = DisposableStoreApi<ShellStoreState>;
 
+export function selectSideNavSections(
+  state: Pick<ShellStoreState, "pinnedRouteIds" | "activeRoute">,
+): SideNavSections {
+  return buildSideNavSections(state.pinnedRouteIds, state.activeRoute);
+}
+
 export function selectSideNavItems(
   state: Pick<ShellStoreState, "pinnedRouteIds" | "activeRoute">,
 ): MoteSideNavItem[] {
@@ -116,7 +124,8 @@ export function selectSideNavItems(
 export function selectVisiblePinnedRouteIds(
   state: Pick<ShellStoreState, "pinnedRouteIds" | "activeRoute">,
 ): MainRouteId[] {
-  return selectSideNavItems(state)
+  return selectSideNavSections(state)
+    .mainItems
     .filter((item) => item.status === SideNavItemStatus.Pinned)
     .map((item) => item.routeId);
 }

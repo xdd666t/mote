@@ -1,5 +1,8 @@
 # Changelog Archive (v0.1)
 
+## v0.1.19 (2026-12-06)
+- 移除全仓 Windows 系统原生通知弹窗：删除 desktophost.ShowDesktopNotification、AIHub 自动守护/临期提醒（含 WorkBuddy 24h 积分临期提醒）及托盘操作后的系统 Toast 弹窗，并同步清理前端自动化面板中对应的无效通知开关（backend/cmd/mote-desktop/main.go, backend/internal/desktophost/tray_renderer.go, backend/internal/core/contract/desktop_ports.go, backend/internal/app/background/runtime_graph.go, backend/internal/feature/aihub/*, backend/internal/feature/systools/runtime.go, web/packages/feature/aihub-ui/src/panels/PlatformAutoGuardSection.tsx）。
+
 ## v0.1.18 (2026-12-06)
 - 修复 Windows 受限终端（RedirectionGuard）下前端打包、类型检查与 git push 报 Cannot find module .../typescript/bin/tsc 及 os error 448 的问题：根因为 pnpm 默认 isolated 布局与工作区去重链接在 web/node_modules 中生成大量 NTFS Junction，在启用重定向信任策略的子进程中无法遍历；在 web/pnpm-workspace.yaml 启用 nodeLinker=hoisted、injectWorkspacePackages=true 与 dedupeInjectedDeps=false 彻底消除所有目录联接点，并在 web/tsconfig.base.json 补齐 @mote/* paths 源码映射同步更新锁文件（改动文件：web/pnpm-workspace.yaml、web/tsconfig.base.json、web/pnpm-lock.yaml）
 

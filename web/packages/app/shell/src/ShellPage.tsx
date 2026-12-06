@@ -26,7 +26,7 @@ import { CommandPaletteDialog } from "./CommandPaletteDialog";
 import { FileTrayDrawer } from "./FileTrayDrawer";
 import { GlobalDropOverlay } from "./GlobalDropOverlay";
 import { JobQueueDrawer } from "./JobQueueDrawer";
-import { buildSideNavItems, ShellSidebarModes, ShellTestTags } from "./ShellContracts";
+import { buildSideNavSections, ShellSidebarModes, ShellTestTags } from "./ShellContracts";
 import { ShellFooter } from "./ShellFooter";
 import { ShellLayoutSpec } from "./ShellSpecs";
 import { createShellStore, getDefaultRouteMeta, ShellStoreContext } from "./shellStore";
@@ -287,8 +287,8 @@ const ShellPageContent: React.FC<{
     () => ({ ...getRegisteredRouteRenderers(), ...routeRenderers }),
     [registryRev, routeRenderers],
   );
-  const sideNavItems = useMemo(
-    () => buildSideNavItems(pinnedRouteIds, activeRoute),
+  const sideNavSections = useMemo(
+    () => buildSideNavSections(pinnedRouteIds, activeRoute),
     [pinnedRouteIds, activeRoute, registryRev],
   );
   const shellLayout = ShellLayoutSpec.forWidth(viewportWidth, sidebarWidth, sidebarMode);
@@ -413,7 +413,8 @@ const ShellPageContent: React.FC<{
               <div style={{ height: `${shellLayout.headerBottomSpacing}px`, flexShrink: 0 }} />
 
               <SideNav
-                items={sideNavItems}
+                items={sideNavSections.mainItems}
+                bottomItems={sideNavSections.bottomUtilityItems}
                 selectedRouteId={activeRoute}
                 compactSidebar={shellLayout.compactSidebar}
                 iconOnly={shellLayout.iconOnly}

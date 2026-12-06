@@ -1,13 +1,14 @@
-// 侧边栏主导航区：上方为可 Pointer 拖拽排序与右键快速移除的固定工坊列表，下方紧接固定「百宝箱」入口（无分割线）。
+// 侧边栏主导航区：上方为可 Pointer 拖拽排序与右键快速移除的主工坊列表，经水平分割线分隔后，下方为固定在百宝箱正上方的底部工具项（如系统工具，支持移除）及固定「百宝箱」入口。
 
 import React, { useEffect, useRef, useState } from "react";
 import type { MainRouteId } from "@mote/core-navigation";
-import { FixedToolboxNavItem, type MoteSideNavItem } from "./ShellContracts";
+import { FixedToolboxNavItem, ShellTestTags, type MoteSideNavItem } from "./ShellContracts";
 import { SideNavPixelSpec, sideNavItemTranslationY } from "./ShellSpecs";
 import { SideNavItemButton } from "./SideNavItemButton";
 
 export interface SideNavProps {
   readonly items: readonly MoteSideNavItem[];
+  readonly bottomItems?: readonly MoteSideNavItem[];
   readonly selectedRouteId: MainRouteId;
   readonly compactSidebar: boolean;
   readonly iconOnly?: boolean;
@@ -29,6 +30,7 @@ interface PointerDragState {
 
 export const SideNav: React.FC<SideNavProps> = ({
   items,
+  bottomItems = [],
   selectedRouteId,
   compactSidebar,
   iconOnly = false,
@@ -234,28 +236,72 @@ export const SideNav: React.FC<SideNavProps> = ({
         </div>
       )}
 
-      {/* 4px 间距（空列表 6px）后紧接固定「百宝箱」入口，无多余分割线 */}
+      {/* 分割线分隔上方工坊区与底部固定工具区（系统工具 + 百宝箱） */}
+      {items.length > 0 || !iconOnly ? (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          data-testid={ShellTestTags.bottomDivider}
+          style={{
+            height: "1px",
+            backgroundColor: "var(--mote-border)",
+            margin: `${SideNavPixelSpec.bottomDividerVerticalMargin}px ${
+              iconOnly
+                ? SideNavPixelSpec.railBottomDividerHorizontalInset
+                : SideNavPixelSpec.bottomDividerHorizontalInset
+            }px`,
+            flexShrink: 0,
+          }}
+        />
+      ) : (
+        <div
+          style={{
+            height: `${SideNavPixelSpec.emptyFixedTopSpacing}px`,
+            flexShrink: 0,
+          }}
+        />
+      )}
+
       <div
+        data-testid={ShellTestTags.bottomGroup}
         style={{
-          height: `${
-            items.length === 0
-              ? SideNavPixelSpec.emptyFixedTopSpacing
-              : SideNavPixelSpec.fixedTopSpacing
-          }px`,
+          display: "flex",
+          flexDirection: "column",
+          gap: `${SideNavPixelSpec.customItemSpacing}px`,
           flexShrink: 0,
         }}
-      />
+      >
+        {bottomItems.map((item) => (
+          <SideNavItemButton
+            key={item.routeId}
+            item={item}
+            selected={selectedRouteId === item.routeId}
+            iconOnly={iconOnly}
+            quickRemoveVisible={quickRemoveRouteId === item.routeId}
+            onSelect={() => {
+              onQuickRemoveDismissed();
+              onSelect(item.routeId);
+            }}
+            onRemove={() => {
+              onQuickRemoveDismissed();
+              onRemove(item.routeId);
+            }}
+            onQuickRemoveRequested={() => onQuickRemoveRequested(item.routeId)}
+            onQuickRemoveDismissed={() => onQuickRemoveDismissed(item.routeId)}
+          />
+        ))}
 
-      <SideNavItemButton
-        item={FixedToolboxNavItem}
-        selected={selectedRouteId === FixedToolboxNavItem.routeId}
-        iconOnly={iconOnly}
-        quickRemoveVisible={false}
-        onSelect={() => {
-          onQuickRemoveDismissed();
-          onSelect(FixedToolboxNavItem.routeId);
-        }}
-      />
+        <SideNavItemButton
+          item={FixedToolboxNavItem}
+          selected={selectedRouteId === FixedToolboxNavItem.routeId}
+          iconOnly={iconOnly}
+          quickRemoveVisible={false}
+          onSelect={() => {
+            onQuickRemoveDismissed();
+            onSelect(FixedToolboxNavItem.routeId);
+          }}
+        />
+      </div>
     </nav>
   );
 };
