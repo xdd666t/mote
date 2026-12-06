@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
 - 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
 
+## v0.1.31 (2026-12-06)
+- 视觉与交互微调：移除百宝箱无界工坊卡片底部多余水平进度条（保留文字与按钮百分比展示），并全面升级 AI 总览、系统工具（含任务栏/解除占用/端口/Hosts/环境变量子图标及任务栏预览胶囊）、百宝箱、无界工坊及 Go 桌面端任务栏悬浮窗矢量 SVG 图标渲染（新增纯 Go SVG 路径光栅化与单测）。改动文件：backend/internal/desktophost/{taskbar_overlay_glyphs.go,taskbar_overlay_svg.go,taskbar_overlay_glyphs_test.go}、web/packages/app/shell/src/NavIcons.tsx、web/packages/feature/ai-overview-ui/src/{AIOverviewIcon.tsx,manifest.tsx}、web/packages/feature/boundless-ui/src/{BoundlessIcon.tsx,BoundlessToolboxSection.tsx,__tests__/boundlessHost.test.tsx}、web/packages/feature/systools-ui/src/{SysToolsIcons.tsx,SysToolsPage.tsx,manifest.tsx,studios/TaskbarPlatformGlyph.tsx,studios/TaskbarPreviewStage.tsx}。
+
 ## v0.1.30 (2026-12-06)
 - 界面优化：升级 7 大 AI 平台图标为独立官方品牌矢量 SVG（platformIcons.tsx），并在左侧边栏主工坊区与底部工具区之间新增水平分割线，将「系统工具」固定锚定于「百宝箱」正上方且支持右键/百宝箱移除与临时选中。改动文件：web/packages/aihub/core/src/{platformIcons.tsx,platformMeta.tsx,__tests__/platformIcons.test.tsx}、web/packages/core/navigation/src/{FeatureManifest.ts,index.ts}、web/packages/feature/systools-ui/src/manifest.tsx、web/packages/app/shell/src/{ShellContracts.ts,ShellPage.tsx,ShellSpecs.ts,SideNav.tsx,SideNavItemButton.tsx,index.ts,shellStore.ts,__tests__/shellSidebar.test.ts,__tests__/SideNav.test.tsx}。
 
@@ -36,6 +39,3 @@
 
 ## v0.1.21 (2026-12-06)
 - 架构重构：将 AIHub 前后端深度模块化拆分为严格单向 DAG 子包与插件化驱动，显著降低 AI 维护上下文与耦合度（100% 保持单 Mote.exe、100 个 aihub.* RPC 与 SQLite hub_state_v4 数据兼容）。实现：升级 mote-cli arch check 增加 AIHub 内部 Go/Web 单向 DAG 与 --scope aihub:<subscope> 细粒度门禁并新增兼容金丝雀测试；解耦 webdav/systools_ports/desktophost/runtime_graph 中全部 7 平台硬编码；将 backend/internal/feature/aihub/ 由 140+ 平铺文件拆分为 20 个自治子包（model/hostenv/store/oauth/proxy/fingerprint/usage/instances/transfer/automation/tray/providers/{codex,antigravity,workbuddy,trae,qoder,kiro,cursor}/providers/registry）并使 store.Repository 成为唯一状态持有者、物理清零旧平铺文件与过渡转发壳；将 web/packages/feature/aihub-ui 拆分为 web/packages/aihub/{core,usage,instances,automation,transfer,platforms} 6 个 pnpm Workspace 子包 + 瘦身壳层，AIHubPage.tsx 瘦身至 283 行并清零 .arch-line-baseline.json 存量白名单，PlatformUsageWindowApp 改为 renderSettingsDialog 插槽解耦；补齐前后端 ARCHITECTURE.md 与 AGENTS.md 协作规范。改动范围：backend/internal/cli/arch_*.go、backend/internal/core/contract/*、backend/internal/app/background/*、backend/internal/desktophost/*、backend/internal/feature/webdav/*、backend/internal/feature/aihub/**、web/packages/aihub/**、web/packages/feature/aihub-ui/**、web/{pnpm-workspace.yaml,tsconfig*.json,vite.config.ts}、.arch-line-baseline.json、AGENTS.md、docs/architecture/multi-ai-parallel-workflow.md。
-
-## v0.1.20 (2026-12-06)
-- 全面升级中文 README 门面并新增 5 张 2x 高清功能视觉渲染图：围绕 Mote 的 AI 核心优势重构仓库首页，重点展示 Windows 任务栏原生三联胶囊与 0ms 秒弹 AI 快捷切号浮窗、主流 AI 编程平台支持矩阵、Antigravity/Codex 本地消费实时外推与远端硬矫正引擎、独立用量统计窗口与多平台多开深度隔离、零信任本地加密及纯 Go 零 CGO 轻量化架构，精炼收束其余内置工坊并同步更新为当前最新开发与门禁命令（改动文件：README.md、docs/assets/readme/{hero-banner,feature-taskbar-switcher,feature-aihub-cockpit,feature-usage-and-isolation,feature-zero-trust-arch}.png）

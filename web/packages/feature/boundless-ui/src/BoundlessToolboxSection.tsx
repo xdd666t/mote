@@ -5,7 +5,6 @@ import {
   Download,
   FolderOpen,
   Globe,
-  Layers,
   Loader2,
   MoreHorizontal,
   PackagePlus,
@@ -26,6 +25,7 @@ import {
   MoteDropdownMenuTrigger,
   showMoteToast,
 } from "@mote/core-design-system";
+import { BoundlessIcon } from "./BoundlessIcon";
 import { BoundlessUpgradeDialog } from "./BoundlessUpgradeDialog";
 import {
   parseBoundlessStatusSnapshot,
@@ -316,7 +316,7 @@ export const BoundlessToolboxSection: React.FC = () => {
   return (
     <section
       data-testid="boundless-toolbox-section"
-      className="relative overflow-hidden rounded-[10px] px-3 py-2"
+      className="rounded-[10px] px-3 py-2"
       style={{
         backgroundColor: "var(--mote-surface)",
         border: "1px solid var(--mote-border)",
@@ -329,7 +329,7 @@ export const BoundlessToolboxSection: React.FC = () => {
             className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px]"
             style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
           >
-            <Layers size={13} strokeWidth={2} />
+            <BoundlessIcon size={15} />
           </span>
           <span
             className="shrink-0 whitespace-nowrap text-[13px] font-semibold leading-none"
@@ -537,23 +537,6 @@ export const BoundlessToolboxSection: React.FC = () => {
           )}
         </div>
       </div>
-
-      {isUpgrading && update && (
-        <div
-          data-testid="boundless-progress-bar"
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] overflow-hidden"
-          style={{ backgroundColor: "var(--mote-border)" }}
-        >
-          <div
-            className="h-full transition-[width] duration-150"
-            style={{
-              backgroundColor: "var(--mote-accent)",
-              width: `${update.phase === "downloading" ? Math.max(6, update.progressPercent) : 100}%`,
-            }}
-          />
-        </div>
-      )}
 
       {!installed && showRemoteForm && (
         <div

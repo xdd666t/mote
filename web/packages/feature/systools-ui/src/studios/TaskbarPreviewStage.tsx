@@ -7,6 +7,7 @@ import type {
   TaskbarAIQuotaSnapshot,
   TaskbarMonitorConfig,
 } from "../types";
+import { TaskbarPlatformGlyphSVG } from "./TaskbarPlatformGlyph";
 
 export type PreviewBackdropTone = "warm" | "cool" | "dark";
 
@@ -78,51 +79,6 @@ function resolvePreviewPlatforms(
   return [all[0]];
 }
 
-const PlatformGlyphSVG: React.FC<{ readonly platform: string; readonly color: string }> = ({ platform, color }) => {
-  switch (platform) {
-    case "codex":
-      return (
-        <g stroke={color} fill="none" strokeWidth={1.2} strokeLinejoin="round">
-          <polygon points="10,5.6 13.8,7.8 13.8,12.2 10,14.4 6.2,12.2 6.2,7.8" />
-          <circle cx={10} cy={10} r={1.2} fill={color} stroke="none" />
-        </g>
-      );
-    case "antigravity":
-      return <polygon points="10,5.5 13.8,13.6 10,11.1 6.2,13.6" fill={color} />;
-    case "workbuddy":
-      return (
-        <polyline
-          points="6.2,7.6 8.1,12.8 10,9.1 11.9,12.8 13.8,7.6"
-          fill="none"
-          stroke={color}
-          strokeWidth={1.3}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      );
-    case "cursor":
-      return <polygon points="7.2,6.2 13.8,10.2 10.5,10.8 9.2,13.9" fill={color} />;
-    case "trae":
-      return <polygon points="10,5.4 11.2,8.8 14.6,10 11.2,11.2 10,14.6 8.8,11.2 5.4,10 8.8,8.8" fill={color} />;
-    case "qoder":
-      return (
-        <g stroke={color} fill="none" strokeWidth={1.25} strokeLinecap="round">
-          <circle cx={9.7} cy={9.7} r={2.8} />
-          <line x1={11.4} y1={11.4} x2={13.7} y2={13.7} />
-        </g>
-      );
-    case "kiro":
-      return (
-        <g stroke={color} fill="none" strokeWidth={1.2} strokeLinejoin="round">
-          <polygon points="10,5.6 14.2,10 10,14.4 5.8,10" />
-          <circle cx={10} cy={10} r={1.15} fill={color} stroke="none" />
-        </g>
-      );
-    default:
-      return <circle cx={10} cy={10} r={2.2} fill={color} />;
-  }
-};
-
 const MiniQuotaRingSVG: React.FC<{
   readonly quota: TaskbarAIPlatformQuota;
   readonly isLight: boolean;
@@ -170,7 +126,7 @@ const MiniQuotaRingSVG: React.FC<{
           transform="rotate(-90 10 10)"
         />
       )}
-      <PlatformGlyphSVG platform={quota.platform} color={brand} />
+      <TaskbarPlatformGlyphSVG platform={quota.platform} color={brand} />
     </svg>
   );
 };
@@ -333,7 +289,7 @@ const CapsulePreview: React.FC<{
               {compactAi ? (
                 <div className="flex w-[15px] shrink-0 flex-col items-center justify-center gap-[1px] leading-[12px]">
                   <svg width={11} height={11} viewBox="4.5 4.5 11 11" className="shrink-0">
-                    <PlatformGlyphSVG
+                    <TaskbarPlatformGlyphSVG
                       platform={slot.platform}
                       color={PLATFORM_BRAND_DOT[slot.platform]?.[isLightSurface ? "light" : "dark"] ?? "#0D946A"}
                     />

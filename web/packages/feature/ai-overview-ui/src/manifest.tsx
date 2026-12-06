@@ -1,8 +1,8 @@
-import { Sparkles } from "lucide-react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { AI_OVERVIEW_ROUTE_ID } from "@mote/aihub-core";
 import { PlatformUsageWindowApp } from "@mote/aihub-usage";
 import { AIHubSettingsDialog } from "@mote/aihub-workbench";
+import { AIOverviewIcon } from "./AIOverviewIcon";
 import { AIOverviewPage } from "./AIOverviewPage";
 import { TaskbarQuickSwitcherPopover } from "./popover/TaskbarQuickSwitcherPopover";
 
@@ -23,7 +23,7 @@ export const aiOverviewFeatureManifest: FeatureManifest = {
     fixedSelectable: false,
     visibleInToolbox: true,
   },
-  icon: Sparkles,
+  icon: AIOverviewIcon,
   renderPage: () => <AIOverviewPage />,
   extraViews: {
     "taskbar-popover": () => <TaskbarQuickSwitcherPopover />,

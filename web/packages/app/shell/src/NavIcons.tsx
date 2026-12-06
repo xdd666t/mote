@@ -1,10 +1,36 @@
 import React from "react";
-import { LayoutGrid, Layers, Settings } from "lucide-react";
+import { Layers, Settings } from "lucide-react";
 import {
   getRegisteredFeatureManifest,
   MainRouteIds,
   type MainRouteId,
 } from "@mote/core-navigation";
+
+/**
+ * 「百宝箱」专属模块化扩展图标：3 枚圆角工坊基座 + 右上角旋转跃出模块。
+ */
+const ToolboxGlyph: React.FC<{ readonly size: number }> = ({ size }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    aria-hidden="true"
+    data-mote-icon="toolbox"
+  >
+    <rect x="2.75" y="2.75" width="7.75" height="7.75" rx="2.3" opacity="0.38" />
+    <rect x="2.75" y="13.5" width="7.75" height="7.75" rx="2.3" opacity="0.88" />
+    <rect x="13.5" y="13.5" width="7.75" height="7.75" rx="2.3" opacity="0.38" />
+    <rect
+      x="13.75"
+      y="3.1"
+      width="7.1"
+      height="7.1"
+      rx="2"
+      transform="rotate(45 17.3 6.65)"
+    />
+  </svg>
+);
 
 export const RouteGlyph: React.FC<{
   readonly routeId: MainRouteId;
@@ -17,7 +43,7 @@ export const RouteGlyph: React.FC<{
     return <Icon size={size} strokeWidth={strokeWidth} />;
   }
   if (routeId === MainRouteIds.toolbox) {
-    return <LayoutGrid size={size} strokeWidth={strokeWidth} />;
+    return <ToolboxGlyph size={size} />;
   }
   if (routeId === MainRouteIds.settings) {
     return <Settings size={size} strokeWidth={strokeWidth} />;

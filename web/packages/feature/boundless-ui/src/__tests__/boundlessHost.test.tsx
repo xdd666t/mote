@@ -426,7 +426,7 @@ describe("Boundless Host Fusion Bridge", () => {
       );
     });
 
-    // 模拟广播下载进度：顶部条展示实时进度条且绝不内联渲染错误
+    // 模拟广播下载进度：顶部条展示实时文字与按钮百分比，不额外渲染底部进度线且绝不内联渲染错误
     for (const cb of listeners) {
       cb({
         ...SAMPLE_SNAPSHOT,
@@ -440,11 +440,10 @@ describe("Boundless Host Fusion Bridge", () => {
         },
       });
     }
-    const bar = await screen.findByTestId("boundless-progress-bar");
-    expect(bar).toBeTruthy();
-    expect(bar.className).toContain("absolute");
-    expect(bar.className).toContain("pointer-events-none");
-    expect(screen.getByTestId("boundless-toolbox-section").textContent).toContain("45%");
+    await waitFor(() => {
+      expect(screen.getByTestId("boundless-toolbox-section").textContent).toContain("45%");
+    });
+    expect(screen.queryByTestId("boundless-progress-bar")).toBeNull();
     expect(screen.getByTestId("boundless-toolbox-section").textContent).not.toContain("不应内联展示的错误");
   });
 });
