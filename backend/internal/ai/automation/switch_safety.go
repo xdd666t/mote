@@ -249,9 +249,10 @@ func (s *SwitchSafety) EmitStage(taskID string, step, total int, label, message 
 	if s == nil || s.env == nil {
 		return
 	}
+	curLabel := spi.NonEmptyOr(message, label)
 	s.env.Broadcast("ai.progress", spi.ProgressEvent{
-		TaskID: taskID, Kind: "switch", Label: label,
-		Done: step, Total: total, Message: message, Status: "running",
+		TaskID: taskID, Kind: "switch_account", Label: label, CurrentLabel: curLabel,
+		Done: step, Completed: step, Total: total, Message: message, Status: "running",
 	})
 }
 
@@ -265,7 +266,7 @@ func (s *SwitchSafety) EmitDone(taskID, label, warn string) {
 		msg = warn
 	}
 	s.env.Broadcast("ai.progress", spi.ProgressEvent{
-		TaskID: taskID, Kind: "switch", Label: label,
-		Done: 1, Total: 1, Succeeded: 1, Message: msg, Status: status,
+		TaskID: taskID, Kind: "switch_account", Label: label, CurrentLabel: msg,
+		Done: 1, Completed: 1, Total: 1, Succeeded: 1, Message: msg, Status: status,
 	})
 }

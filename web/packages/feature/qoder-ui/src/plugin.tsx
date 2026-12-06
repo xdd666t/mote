@@ -22,6 +22,19 @@ export const qoderAIPlugin: AIPlatformClientPlugin<QoderPayload, QoderQuota, Qod
   brandColorDark: "#FB923C",
   brandSoftBg: "rgba(234, 88, 12, 0.12)",
   usageMenuLabel: "Qoder 用量分析",
+  usagePriorBudgetFallback: (tier) => {
+    const up = tier.trim().toUpperCase();
+    if (up.includes("ULTRA")) return 150;
+    if (up.includes("PRO") || up.includes("ENTERPRISE") || up.includes("TEAM")) return 60;
+    return 15;
+  },
+  tierFilterOptions: [
+    { value: "ULTRA", label: "ULTRA" },
+    { value: "PRO", label: "PRO" },
+    { value: "ENTERPRISE", label: "企业版" },
+    { value: "TRIAL", label: "试用版" },
+    { value: "FREE", label: "FREE" },
+  ],
   shortHint: "双渠道隔离",
   localImportDesc:
     "按所选渠道（国内版 / 国际版）严格隔离解密本机 Qoder IDE / Desktop / CLI 凭据，绝不跨渠道混用或覆盖。",
@@ -30,6 +43,7 @@ export const qoderAIPlugin: AIPlatformClientPlugin<QoderPayload, QoderQuota, Qod
   isolationHint:
     "国内/国际双渠道严格隔离多开 + 独立 user-data-dir + 本地态引导；停机自动回采最新 Token，严禁跨渠道混写。",
   instanceVariantOptions: [
+    { value: "", label: "跟随绑定账号渠道（默认）" },
     { value: "qoder_cn", label: "Qoder CN（国内版）" },
     { value: "qoder", label: "Qoder（国际版）" },
   ],

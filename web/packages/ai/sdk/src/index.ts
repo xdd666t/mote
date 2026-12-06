@@ -9,4 +9,5 @@ export * from "./pinnedPlatforms";
 export * from "./formatters";
 export * from "./quickView";
 export * from "./store/aiStore";
+export * from "./store/traceSync";
 export * from "./hooks";

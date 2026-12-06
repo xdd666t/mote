@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/contract"
+	"mote/backend/internal/core/foundation"
 )
 
 func (r *Runtime) registerOpsRPC(reg contract.RPCRegistrar, deps RPCDeps) {
@@ -98,6 +100,14 @@ func (r *Runtime) registerOpsRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
+	})
+	reg.Register("ai.stopAllInstances", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, _ := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+			Force    bool   `json:"force"`
+		}](raw)
+		stopped := r.Instances.StopAll(ctx, p.Platform, p.Force)
+		return map[string]any{"stopped": stopped}, nil
 	})
 	reg.Register("ai.focusInstance", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -200,6 +210,16 @@ func (r *Runtime) registerOpsRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 	reg.Register("ai.cleanupBackups", func(ctx context.Context, _ json.RawMessage) (any, error) {
 		removed := r.Transfer.CleanupBackups(ctx)
 		return map[string]any{"removed": removed}, nil
+	})
+	reg.Register("ai.openBackupDir", func(_ context.Context, _ json.RawMessage) (any, error) {
+		dir := r.Transfer.BackupDir()
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+		if err := foundation.OpenPath(dir); err != nil {
+			return nil, err
+		}
+		return map[string]any{"dir": dir, "ok": true}, nil
 	})
 	reg.RegisterHTTPHandler("/api/ai/import/preview-upload", func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodPost {

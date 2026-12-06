@@ -3,6 +3,7 @@ import { formatLiveQuotaTooltip, maskIdentity } from "@mote/ai-sdk";
 import { CodexAccountCard } from "./CodexAccountCard";
 import { CodexDetailBody } from "./CodexDetailBody";
 import { CodexIcon } from "./CodexIcon";
+import { CodexRefreshStrategyExtra } from "./CodexRefreshStrategyExtra";
 import {
   ActiveCodexSummary,
   CodexApiKeyImportForm,
@@ -33,9 +34,8 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
   usageQuotaSectionTitle: "周额校准与套餐预算参考",
   usagePriorBudgetFallback: codexPriorBudgetFallback,
   tierFilterOptions: [
-    { value: "PRO", label: "PRO" },
-    { value: "PLUS", label: "PLUS" },
-    { value: "TEAM", label: "TEAM" },
+    { value: "PRO", label: "PRO / PLUS" },
+    { value: "ENTERPRISE", label: "Team / 企业版" },
     { value: "FREE", label: "FREE" },
     { value: "API_KEY", label: "API Key" },
   ],
@@ -53,8 +53,12 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
   supportsCliInstance: true,
   cliInstanceLabel: "Codex CLI",
   launchRestartDesc: "写入 auth.json（及 WSL 联动目录）并重启 Codex Desktop / MSIX 客户端",
+  launchWriteOnlyDesc: (platformSettings) =>
+    Boolean((platformSettings as CodexSettings | undefined)?.syncWsl)
+      ? "仅写入 auth.json 并同步至已配置的 WSL 目录，不重启客户端进程"
+      : "仅写入本机 auth.json 凭据，不重启客户端进程",
   launchCliCommand: "codex",
-  refreshProfileTags: ["Wham 5h / 7d 配额", "本地消费实时推算", "设备受限自动熔断"],
+  refreshProfileTags: ["Wham 5h / 7d 配额", "本地推算", "消费触发", "套餐过滤"],
   refreshTransportDesc:
     "经加密凭据调用 Codex 官方用量端点读取 5h / 7d 与 Code Review 余量，结合本地会话实现实时扣减推算。",
   refreshSkipRuleDesc: "自动跳过 API Key 账号、已撤销令牌及触发设备数量限制的账号。",
@@ -152,4 +156,7 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
   renderImportTab: (ctx) => <CodexApiKeyImportForm ctx={ctx} />,
   renderAutoGuardSection: (ctx) => <CodexAutoGuardSection ctx={ctx} />,
   renderLinkageSettingsSection: (ctx) => <CodexLinkageSection ctx={ctx} />,
+  renderRefreshStrategyExtra: ({ settings, disabled, onChange }) => (
+    <CodexRefreshStrategyExtra settings={settings} disabled={disabled} onChange={onChange} />
+  ),
 };

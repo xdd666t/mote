@@ -3,6 +3,9 @@ package usage
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,5 +123,102 @@ func TestUsageEngineAnalyticsAndAnomalyDetection(t *testing.T) {
 	}
 	if got := tl.KeyAt("nova", 2500); got != "b@x.com" {
 		t.Fatalf("timeline lookup failed: %s", got)
+	}
+}
+
+type mockCycleAndGroupPlugin struct {
+	*mockUsagePlugin
+	cycleStartMs int64
+	cycleEndMs   int64
+	cycleResetMs int64
+}
+
+func (m *mockCycleAndGroupPlugin) ResolveActiveQuotaCycle(_ context.Context, _ spi.StoredAccount, _ int64) (int64, int64, int64, bool) {
+	return m.cycleStartMs, m.cycleEndMs, m.cycleResetMs, true
+}
+
+func (m *mockCycleAndGroupPlugin) ResolveEventModelGroup(model string) string {
+	if strings.Contains(strings.ToLower(model), "alpha") {
+		return "alpha_grp"
+	}
+	return "beta_grp"
+}
+
+func TestProjectWindowQuotaReconcileDebugLogAndModelGroup(t *testing.T) {
+	nowMs := int64(1_800_000_000_000)
+
+	// 1. 远端锚点扣减 + 安全封底（正余量封底到 floorClampPct=2，0% 远端保持 0%）
+	pct, frac, meta := ProjectWindowQuota(0.50, 50, nowMs-60_000, nowMs+3600_000, nowMs, 60.0, 4, 0, 100.0, "prior", "medium", nil, 2, true)
+	if pct != 2 || !meta.Projected || !meta.FloorClamped || frac < 0.019 {
+		t.Fatalf("expected floor clamp to 2%%, got pct=%d frac=%.4f meta=%+v", pct, frac, meta)
+	}
+	zeroPct, _, zeroMeta := ProjectWindowQuota(0.0, 0, nowMs-60_000, nowMs+3600_000, nowMs, 10.0, 1, 0, 100.0, "prior", "medium", nil, 2, true)
+	if zeroPct != 0 || zeroMeta.FloorClamped {
+		t.Fatalf("expected 0%% anchor to stay 0%% without floor clamp, got pct=%d meta=%+v", zeroPct, zeroMeta)
+	}
+
+	// 2. 跨过 ResetAt 时虚拟 100% 起点生效
+	resetPct, _, resetMeta := ProjectWindowQuota(0.10, 10, nowMs-3600_000, nowMs-60_000, nowMs, 20.0, 2, 0, 100.0, "prior", "medium", nil, 1, true)
+	if resetPct != 80 || !resetMeta.AnchorFromReset || !resetMeta.Projected {
+		t.Fatalf("expected cross-reset virtual 100%% -> 80%%, got pct=%d meta=%+v", resetPct, resetMeta)
+	}
+
+	// 3. ClassifyReconcileOutcome 跨端断层识别
+	kind, _, suppress := ClassifyReconcileOutcome(0.80, 0.80, 0.50, nowMs+3600_000, nowMs+3600_000, 0)
+	if kind != "remote_gap" || !suppress {
+		t.Fatalf("expected remote_gap + suppress=true, got kind=%s suppress=%v", kind, suppress)
+	}
+	kind2, _, suppress2 := ClassifyReconcileOutcome(0.80, 0.78, 0.40, nowMs+3600_000, nowMs+3600_000, 1)
+	if kind2 != "suspected_remote_gap" || !suppress2 {
+		t.Fatalf("expected suspected_remote_gap + suppress=true, got kind=%s suppress=%v", kind2, suppress2)
+	}
+	kind3, _, suppress3 := ClassifyReconcileOutcome(0.40, 0.35, 0.95, nowMs-1000, nowMs+3600_000, 1)
+	if kind3 != "reset_aligned" || suppress3 {
+		t.Fatalf("expected reset_aligned + suppress=false, got kind=%s suppress=%v", kind3, suppress3)
+	}
+
+	// 4. LiveQuotaDebugLogger 关闭零落盘 / 开启写 JSONL
+	logPath := filepath.Join(t.TempDir(), LiveQuotaLogFileName)
+	dbg := NewLiveQuotaDebugLoggerWithPath(logPath, nil)
+	dbg.EmitDebugLog(false, LiveQuotaLogRecord{Event: "projection", Platform: "nova"}, "disabled")
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatalf("expected no log file when disabled, err=%v", err)
+	}
+	dbg.EmitDebugLog(true, LiveQuotaLogRecord{Event: "projection", Platform: "nova", Bucket: "5h"}, "enabled")
+	raw, err := os.ReadFile(logPath)
+	if err != nil || !strings.Contains(string(raw), `"event":"projection"`) {
+		t.Fatalf("expected JSONL line written, err=%v raw=%q", err, string(raw))
+	}
+
+	// 5. GetEvents ModelGroup 过滤与 GetDashboard UsageCycleCapable
+	repo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatalf("new repo: %v", err)
+	}
+	defer repo.Close()
+	ctx := context.Background()
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{Platform: "nova", Identity: "u@nova.dev", SetActive: true})
+	now := time.Now().UnixMilli()
+	plug := &mockCycleAndGroupPlugin{
+		mockUsagePlugin: &mockUsagePlugin{
+			id: "nova",
+			events: []spi.UsageEvent{
+				{ID: "e1", TimestampMs: now - 30_000, Model: "alpha-pro", AccountEmail: "u@nova.dev", InputTokens: 500, OutputTokens: 100, Status: "success"},
+				{ID: "e2", TimestampMs: now - 20_000, Model: "beta-mini", AccountEmail: "u@nova.dev", InputTokens: 500, OutputTokens: 100, Status: "success"},
+				{ID: "e3", TimestampMs: now - 48*3600*1000, Model: "alpha-pro", AccountEmail: "u@nova.dev", InputTokens: 500, OutputTokens: 100, Status: "success"},
+			},
+		},
+		cycleStartMs: now - 3600_000,
+		cycleEndMs:   now,
+		cycleResetMs: now + 6*24*3600_000,
+	}
+	eng := NewEngine(repo, nil, &mockUsageHost{plug: plug})
+	page, err := eng.GetEvents(ctx, spi.UsageEventsQuery{Platform: "nova", ModelGroup: "alpha_grp"})
+	if err != nil || len(page.Items) != 2 {
+		t.Fatalf("expected 2 alpha_grp events, got err=%v len=%d", err, len(page.Items))
+	}
+	dash, err := eng.GetDashboard(ctx, spi.UsageDashboardQuery{Platform: "nova", Preset: "weeklyQuota"})
+	if err != nil || dash.TotalRequests != 2 {
+		t.Fatalf("expected 2 events inside custom weeklyQuota cycle (excluding 48h old), got err=%v reqs=%d", err, dash.TotalRequests)
 	}
 }

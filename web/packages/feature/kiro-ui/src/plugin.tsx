@@ -16,6 +16,13 @@ export const kiroAIPlugin: AIPlatformClientPlugin<KiroPayload, KiroQuota, KiroSe
   brandColorDark: "#A78BFA",
   brandSoftBg: "rgba(124, 58, 237, 0.12)",
   usageMenuLabel: "Kiro Credits 扣减账本",
+  defaultUsageMetricMode: "credits_ledger",
+  tierFilterOptions: [
+    { value: "PRO", label: "PRO / PRO+" },
+    { value: "ENTERPRISE", label: "Enterprise / Power" },
+    { value: "TRIAL", label: "Free Trial" },
+    { value: "FREE", label: "FREE" },
+  ],
   shortHint: "Social / IdC",
   localImportDesc:
     "自动读取 ~/.aws/sso/cache/kiro-auth-token.json、IdC 设备凭据与 Kiro state.vscdb，导入后查询 Prompt Credits 与封禁状态。",

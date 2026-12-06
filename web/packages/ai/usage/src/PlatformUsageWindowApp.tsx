@@ -46,6 +46,7 @@ function readInitialTargetFromURL(): UsageTarget {
 
 export interface PlatformUsageWindowSettingsSlotProps {
   readonly open: boolean;
+  readonly platform: string;
   readonly settings: GlobalAISettings;
   readonly store: AIStoreApi;
   readonly onClose: () => void;
@@ -144,6 +145,7 @@ export const PlatformUsageWindowApp: React.FC<PlatformUsageWindowAppProps> = ({
 
       {renderSettingsDialog?.({
         open: settingsOpen,
+        platform: effectivePlatform,
         settings,
         store,
         onClose: () => setSettingsOpen(false),

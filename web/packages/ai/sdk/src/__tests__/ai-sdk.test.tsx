@@ -1,13 +1,20 @@
 import React from "react";
 import { describe, expect, it, beforeEach } from "vitest";
 import {
+  AI_CURRENT_FIRST_TRACE_KEY,
+  AI_VIEW_MODE_TRACE_KEY,
+  applyAITraceUpdates,
   clearAIPlatformPlugins,
+  createAIStore,
   filterAccountProjections,
   formatCompactTokens,
   formatCurrencyAmount,
   getAllAIPlatformPlugins,
   getAIPlatformPlugin,
+  hydrateAITraceState,
   parsePinnedPlatforms,
+  persistAICurrentFirst,
+  persistAIViewMode,
   registerAIPlatformPlugin,
   serializePinnedPlatforms,
   DefaultAccountTabFilterState,
@@ -151,5 +158,102 @@ describe("@mote/ai-sdk", () => {
   it("formats compact tokens and currency amounts", () => {
     expect(formatCompactTokens(1_520_000)).toBe("1.52M");
     expect(formatCurrencyAmount(10, "CNY", 7.2)).toBe("¥72.00");
+  });
+
+  it("matches expiringSoon health filter and sorts by recent lastUsedAt", () => {
+    const items: AccountProjection[] = [
+      {
+        id: "old-exp",
+        platform: "demo",
+        title: "Old",
+        planLabel: "PRO",
+        tierKey: "PRO",
+        health: "healthy",
+        expiringSoon: true,
+        score: 70,
+        lastUsedAt: 1000,
+        primaryMetric: "70%",
+        searchHaystack: "old",
+        canRefresh: true,
+        canSwitch: true,
+        canCheckin: false,
+        eligibleForAuto: true,
+      },
+      {
+        id: "new-exp",
+        platform: "demo",
+        title: "New",
+        planLabel: "PRO",
+        tierKey: "PRO",
+        health: "healthy",
+        expiringSoon: true,
+        score: 60,
+        lastUsedAt: 5000,
+        primaryMetric: "60%",
+        searchHaystack: "new",
+        canRefresh: true,
+        canSwitch: true,
+        canCheckin: false,
+        eligibleForAuto: true,
+      },
+      {
+        id: "normal",
+        platform: "demo",
+        title: "Normal",
+        planLabel: "FREE",
+        tierKey: "FREE",
+        health: "healthy",
+        expiringSoon: false,
+        score: 99,
+        lastUsedAt: 9000,
+        primaryMetric: "99%",
+        searchHaystack: "normal",
+        canRefresh: true,
+        canSwitch: true,
+        canCheckin: false,
+        eligibleForAuto: true,
+      },
+    ];
+    const filtered = filterAccountProjections(items, {
+      ...DefaultAccountTabFilterState,
+      healthFilters: ["expiring"],
+      sortBy: "recent",
+    });
+    expect(filtered.map((x) => x.id)).toEqual(["new-exp", "old-exp"]);
+  });
+
+  it("hydrates, persists, and live-syncs viewMode and currentFirst via OperationTrace", () => {
+    const store = createAIStore({
+      call: async () => ({}),
+      subscribe: () => () => {},
+      onStatusChange: () => () => {},
+      getStatus: () => "connected",
+    } as never);
+    const bag: Record<string, string> = {
+      [AI_VIEW_MODE_TRACE_KEY]: "list",
+      [AI_CURRENT_FIRST_TRACE_KEY]: "false",
+    };
+    const tm = {
+      get: (k: string) => bag[k] ?? "",
+      set: (k: string, v: string) => {
+        bag[k] = v;
+      },
+    } as never;
+
+    hydrateAITraceState(store, tm, ["demo"]);
+    expect(store.getState().viewMode).toBe("list");
+    expect(store.getState().currentFirst).toBe(false);
+
+    persistAIViewMode(tm, "compact");
+    persistAICurrentFirst(tm, true);
+    expect(bag[AI_VIEW_MODE_TRACE_KEY]).toBe("compact");
+    expect(bag[AI_CURRENT_FIRST_TRACE_KEY]).toBe("true");
+
+    applyAITraceUpdates(store, {
+      [AI_VIEW_MODE_TRACE_KEY]: "compact",
+      [AI_CURRENT_FIRST_TRACE_KEY]: "true",
+    });
+    expect(store.getState().viewMode).toBe("compact");
+    expect(store.getState().currentFirst).toBe(true);
   });
 });

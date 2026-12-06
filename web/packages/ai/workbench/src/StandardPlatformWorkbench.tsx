@@ -8,6 +8,8 @@ import {
   filterAccountEnvelopes,
   hasActiveAccountFilter,
   normalizeSortBy,
+  persistAICurrentFirst,
+  persistAIViewMode,
   useAIPlatformPlugin,
   useAIStore,
   useForegroundActiveRefresh,
@@ -256,6 +258,16 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
     });
   };
 
+  const handleToggleCurrentFirst = (next: boolean) => {
+    setCurrentFirst(next);
+    persistAICurrentFirst(env.traceManager, next);
+  };
+
+  const handleReauth = (accId: string) => {
+    openDialog({ kind: "import", platform: cleanPlatform, initialTab: "oauth" });
+    void startOAuth(cleanPlatform, { mode: "browser", reauthAccountId: accId }).catch(() => {});
+  };
+
   const handleSwitch = async (id: string) => {
     try {
       const res = await switchAccount({
@@ -328,7 +340,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
       reorderedVisibleIds.includes(activeAccountId) &&
       reorderedVisibleIds[0] !== activeAccountId
     ) {
-      setCurrentFirst(false);
+      handleToggleCurrentFirst(false);
       showMoteToast("已取消当前号置顶以应用手动排序");
     }
     void reorderAccounts(cleanPlatform, mergeVisibleReorder(allSortedIds, reorderedVisibleIds));
@@ -341,32 +353,30 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
     return candidate.trim().toLowerCase() || "all";
   }, [snapshot, activeAccountId]);
 
+  const buildRowCtx = (acc: (typeof visibleAccounts)[number]) => ({
+    isActive: activeAccountId === acc.id,
+    privacyMode: privacy,
+    nowMs,
+    groupName: acc.groupId ? groupNameMap.get(acc.groupId) : undefined,
+    refreshing: activeRefreshKey === `${cleanPlatform}:${acc.id}`,
+    onOpenExternal: openExternal,
+    onCopyText: copyText,
+    onReauth: handleReauth,
+    onRefresh: (id: string) => void refreshAccount(cleanPlatform, id, true),
+  });
+
   const compactItems = useMemo<CompactAccountItem[]>(() => {
     if (viewMode !== "compact") return [];
     return visibleAccounts.map((acc) => {
-      const ctx = {
-        isActive: activeAccountId === acc.id,
-        privacyMode: privacy,
-        nowMs,
-        groupName: acc.groupId ? groupNameMap.get(acc.groupId) : undefined,
-        refreshing: activeRefreshKey === `${cleanPlatform}:${acc.id}`,
-      };
-      return plugin?.toCompactItem
-        ? plugin.toCompactItem(acc, ctx)
-        : defaultToCompactItem(acc, ctx);
+      const ctx = buildRowCtx(acc);
+      return plugin?.toCompactItem ? plugin.toCompactItem(acc, ctx) : defaultToCompactItem(acc, ctx);
     });
   }, [viewMode, visibleAccounts, activeAccountId, privacy, nowMs, groupNameMap, activeRefreshKey, cleanPlatform, plugin]);
 
   const tableRows = useMemo<UnifiedTableRow[]>(() => {
     if (viewMode !== "list") return [];
     return visibleAccounts.map((acc) => {
-      const ctx = {
-        isActive: activeAccountId === acc.id,
-        privacyMode: privacy,
-        nowMs,
-        groupName: acc.groupId ? groupNameMap.get(acc.groupId) : undefined,
-        refreshing: activeRefreshKey === `${cleanPlatform}:${acc.id}`,
-      };
+      const ctx = buildRowCtx(acc);
       return plugin?.toTableRow ? plugin.toTableRow(acc, ctx) : defaultToTableRow(acc, ctx);
     });
   }, [viewMode, visibleAccounts, activeAccountId, privacy, nowMs, groupNameMap, activeRefreshKey, cleanPlatform, plugin]);
@@ -456,7 +466,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
             onClearHealth: () => patchFilter({ healthFilters: [] }),
             onClearTags: () => patchFilter({ tagFilters: [] }),
             onSortChange: (s) => patchFilter({ sortBy: s }),
-            onToggleCurrentFirst: () => setCurrentFirst(!currentFirst),
+            onToggleCurrentFirst: () => handleToggleCurrentFirst(!currentFirst),
             onSelectPreset: selectPreset,
             onSavePreset: savePreset,
             onDeletePreset: deletePreset,
@@ -465,7 +475,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
             onOpenTagManager: () => openDialog({ kind: "tags", platform: cleanPlatform }),
           }}
           onSearchChange={(q) => patchFilter({ query: q })}
-          onToggleViewMode={() => cycleViewMode()}
+          onToggleViewMode={() => persistAIViewMode(env.traceManager, cycleViewMode())}
           onTogglePrivacy={() => void togglePrivacyMode()}
           onRefreshAll={() => void refreshAll(cleanPlatform, visibleKeys)}
           onOpenImport={() =>
@@ -700,13 +710,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
                 onCopyIdentity: (identity: string) => copyText(identity, "账号标识"),
                 onSwitch: () => void handleSwitch(acc.id),
                 onRefresh: () => void handleRefreshOne(acc.id),
-                onReauth: () => {
-                  openDialog({ kind: "import", platform: cleanPlatform, initialTab: "oauth" });
-                  void startOAuth(cleanPlatform, {
-                    mode: "browser",
-                    reauthAccountId: acc.id,
-                  }).catch(() => {});
-                },
+                onReauth: () => handleReauth(acc.id),
                 onDelete: (label?: string) =>
                   openDialog({
                     kind: "delete_confirm",

@@ -168,6 +168,47 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   }, [open, settings, platformSettingsByPlatform, firstCheckinId]);
 
   useEffect(() => {
+    if (!open) return;
+    if (!checkinPlatform && firstCheckinId) {
+      setCheckinPlatform(firstCheckinId);
+      void reloadLogs(firstCheckinId);
+    }
+    setDraftPlatformSettings((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const [pid, ps] of Object.entries(platformSettingsByPlatform)) {
+        if (dirtyPlatforms[pid] || !ps) continue;
+        if (!prev[pid] || JSON.stringify(prev[pid]) !== JSON.stringify(ps)) {
+          next[pid] = { ...ps };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    setCheckinDrafts((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const cp of checkinPlatforms) {
+        if (dirtyPlatforms[cp.id]) continue;
+        const ps = platformSettingsByPlatform[cp.id];
+        if (!ps) continue;
+        const parsed = readAutoCheckinDraft(ps);
+        const cur = prev[cp.id];
+        if (
+          !cur ||
+          cur.enabled !== parsed.enabled ||
+          cur.startTime !== parsed.startTime ||
+          cur.endTime !== parsed.endTime
+        ) {
+          next[cp.id] = parsed;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [open, platformSettingsByPlatform, checkinPlatforms, dirtyPlatforms, checkinPlatform, firstCheckinId]);
+
+  useEffect(() => {
     if (!open || tab !== "checkin" || !checkinPlatform) return;
     void reloadLogs(checkinPlatform);
   }, [open, tab, checkinPlatform]);
@@ -572,7 +613,10 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
                     checkinLogs.map((log, idx) => {
                       const ts = log.createdAt || 0;
                       const dateStr = ts
-                        ? new Date(ts).toISOString().slice(0, 10)
+                        ? (() => {
+                            const d = new Date(ts);
+                            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+                          })()
                         : "—";
                       const totalCount =
                         log.entries?.length ??

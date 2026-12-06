@@ -54,6 +54,10 @@ type Plugin struct {
 
 	scanner    *convDBScanner
 	calibrator *usage.QuotaCalibrator
+	liveLog    *usage.LiveQuotaDebugLogger
+
+	reconcileMu sync.RWMutex
+	reconciles  map[string]usage.LiveReconcileRecord
 }
 
 type cachedQuota struct {
@@ -62,25 +66,30 @@ type cachedQuota struct {
 }
 
 var (
-	_ spi.PlatformPlugin   = (*Plugin)(nil)
-	_ spi.OAuthCapable     = (*Plugin)(nil)
-	_ spi.InstanceCapable  = (*Plugin)(nil)
-	_ spi.UsageCapable     = (*Plugin)(nil)
-	_ spi.LiveQuotaCapable = (*Plugin)(nil)
-	_ spi.AutoGuardCapable = (*Plugin)(nil)
-	_ spi.TransferCapable  = (*Plugin)(nil)
-	_ spi.SettingsCapable  = (*Plugin)(nil)
-	_ spi.CustomRPCCapable = (*Plugin)(nil)
-	_ spi.WakeupCapable    = (*Plugin)(nil)
+	_ spi.PlatformPlugin         = (*Plugin)(nil)
+	_ spi.OAuthCapable           = (*Plugin)(nil)
+	_ spi.InstanceCapable        = (*Plugin)(nil)
+	_ spi.UsageCapable           = (*Plugin)(nil)
+	_ spi.LiveQuotaCapable       = (*Plugin)(nil)
+	_ spi.LiveQuotaVerifyCapable = (*Plugin)(nil)
+	_ spi.RefreshFilterCapable   = (*Plugin)(nil)
+	_ spi.UsageCycleCapable      = (*Plugin)(nil)
+	_ spi.UsageModelGroupCapable = (*Plugin)(nil)
+	_ spi.AutoGuardCapable       = (*Plugin)(nil)
+	_ spi.TransferCapable        = (*Plugin)(nil)
+	_ spi.SettingsCapable        = (*Plugin)(nil)
+	_ spi.CustomRPCCapable       = (*Plugin)(nil)
+	_ spi.WakeupCapable          = (*Plugin)(nil)
 )
 
 func New() *Plugin {
 	return &Plugin{
-		TokenURL: "https://oauth2.googleapis.com/token",
-		UserURL:  "https://www.googleapis.com/oauth2/v2/userinfo",
-		DailyURL: "https://daily-cloudcode-pa.googleapis.com",
-		ProdURL:  "https://cloudcode-pa.googleapis.com",
-		qCache:   make(map[string]cachedQuota),
+		TokenURL:   "https://oauth2.googleapis.com/token",
+		UserURL:    "https://www.googleapis.com/oauth2/v2/userinfo",
+		DailyURL:   "https://daily-cloudcode-pa.googleapis.com",
+		ProdURL:    "https://cloudcode-pa.googleapis.com",
+		qCache:     make(map[string]cachedQuota),
+		reconciles: make(map[string]usage.LiveReconcileRecord),
 	}
 }
 
@@ -91,6 +100,7 @@ func (p *Plugin) Init(svc spi.RuntimeServices) {
 		home = svc.Host.HomeDir()
 		dataDir = svc.Host.Paths().DataDir
 		isolated = svc.Host.IsolatedHost()
+		p.liveLog = usage.NewLiveQuotaDebugLogger(svc.Host.Paths(), svc.Host.Logger())
 	}
 	cacheDir := ""
 	if dataDir != "" {
@@ -98,6 +108,9 @@ func (p *Plugin) Init(svc spi.RuntimeServices) {
 	}
 	p.scanner = newConvDBScanner(home, cacheDir, isolated)
 	p.calibrator = usage.NewQuotaCalibrator(cacheDir)
+	if p.reconciles == nil {
+		p.reconciles = make(map[string]usage.LiveReconcileRecord)
+	}
 }
 
 func (p *Plugin) Contract() contract.FeatureContract {

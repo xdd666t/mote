@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"mote/backend/internal/ai/automation"
 	"mote/backend/internal/ai/spi"
@@ -94,46 +95,68 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 	})
 	reg.Register("ai.refreshAll", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
-			Scope        string   `json:"scope"`
-			PriorityKeys []string `json:"priorityKeys"`
+			Scope        string    `json:"scope"`
+			Force        *bool     `json:"force"`
+			VisibleKeys  *[]string `json:"visibleKeys"`
+			PriorityKeys *[]string `json:"priorityKeys"`
 		}](raw)
 		if err != nil {
 			return nil, err
 		}
-		sc := strings.ToLower(strings.TrimSpace(p.Scope))
-		prioOrder := make(map[string]int, len(p.PriorityKeys))
-		for idx, k := range p.PriorityKeys {
-			if clean := strings.ToLower(strings.TrimSpace(k)); clean != "" {
-				prioOrder[clean] = idx
-			}
+		force := true
+		if p.Force != nil {
+			force = *p.Force
 		}
-		var prioTargets, restTargets []automation.RefreshTarget
-		prioBuckets := make([]automation.RefreshTarget, len(p.PriorityKeys))
-		prioSet := make([]bool, len(p.PriorityKeys))
+		sc := strings.ToLower(strings.TrimSpace(p.Scope))
+		nowMs := time.Now().UnixMilli()
+		var allTargets []automation.RefreshTarget
 		for _, plug := range r.AllPlugins() {
 			plat := plug.Descriptor().ID
 			if sc != "" && sc != "all" && sc != plat {
 				continue
 			}
 			accs, _ := r.Repo.ListAccounts(ctx, plat)
+			rf, hasFilter := plug.(spi.RefreshFilterCapable)
 			for _, a := range accs {
-				t := automation.RefreshTarget{Platform: plat, AccountID: a.ID}
-				if idx, ok := prioOrder[strings.ToLower(plat+":"+a.ID)]; ok {
-					prioBuckets[idx] = t
-					prioSet[idx] = true
-				} else {
-					restTargets = append(restTargets, t)
+				proj := plug.ProjectAccount(a, nowMs)
+				if !proj.CanRefresh {
+					continue
 				}
+				if hasFilter && !rf.ShouldAutoRefreshAccount(ctx, a, force) {
+					continue
+				}
+				allTargets = append(allTargets, automation.RefreshTarget{
+					Platform:  plat,
+					AccountID: a.ID,
+					Label:     spi.NonEmptyOr(proj.Title, spi.NonEmptyOr(a.DisplayName, a.Identity)),
+				})
 			}
 		}
-		for i, ok := range prioSet {
-			if ok {
-				prioTargets = append(prioTargets, prioBuckets[i])
-			}
+		visibleKeys := p.VisibleKeys
+		if visibleKeys == nil {
+			visibleKeys = p.PriorityKeys
 		}
-		targets := append(prioTargets, restTargets...)
-		taskID := r.Automation.LaunchAsyncRefreshTargets("refresh_all", targets, true)
+		if visibleKeys != nil {
+			vis, hid := automation.PartitionTargetsByVisibleOrder(allTargets, *visibleKeys)
+			taskID := r.Automation.LaunchPhasedRefresh("refresh_all", vis, hid, force)
+			return map[string]any{"taskId": taskID}, nil
+		}
+		taskID := r.Automation.LaunchAsyncRefreshTargets("refresh_all", allTargets, force)
 		return map[string]any{"taskId": taskID}, nil
+	})
+	reg.Register("ai.refreshActiveOnForeground", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, _ := contract.DecodeParams[struct {
+			Scope string `json:"scope"`
+		}](raw)
+		refreshed := r.Automation.RefreshActiveOnForeground(ctx, p.Scope)
+		return map[string]any{"refreshed": refreshed}, nil
+	})
+	reg.Register("ai.recomputeLiveQuota", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		changed := r.Automation.RecomputeLiveQuota(ctx)
+		if changed == nil {
+			changed = []string{}
+		}
+		return map[string]any{"changedPlatforms": changed}, nil
 	})
 	reg.Register("ai.batchRefresh", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -145,11 +168,25 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 			return nil, err
 		}
 		plat := strings.ToLower(strings.TrimSpace(p.Platform))
+		plug, hasPlug := r.Plugin(plat)
+		nowMs := time.Now().UnixMilli()
 		targets := make([]automation.RefreshTarget, 0, len(p.IDs))
 		for _, id := range p.IDs {
-			if strings.TrimSpace(id) != "" {
-				targets = append(targets, automation.RefreshTarget{Platform: plat, AccountID: strings.TrimSpace(id)})
+			cleanID := strings.TrimSpace(id)
+			if cleanID == "" {
+				continue
 			}
+			label := cleanID
+			if hasPlug {
+				if acc, found, gErr := r.Repo.GetAccount(ctx, plat, cleanID); gErr == nil && found {
+					proj := plug.ProjectAccount(acc, nowMs)
+					if !proj.CanRefresh {
+						continue
+					}
+					label = spi.NonEmptyOr(proj.Title, spi.NonEmptyOr(acc.DisplayName, acc.Identity))
+				}
+			}
+			targets = append(targets, automation.RefreshTarget{Platform: plat, AccountID: cleanID, Label: label})
 		}
 		taskID := r.Automation.LaunchAsyncRefreshTargets("batch_refresh", targets, p.Force)
 		return map[string]any{"taskId": taskID}, nil

@@ -60,6 +60,11 @@ export interface PlatformRowAdapterContext {
   readonly nowMs: number;
   readonly groupName?: string;
   readonly refreshing: boolean;
+  readonly onOpenExternal?: (url: string) => void;
+  readonly onCopyText?: (text: string, label?: string) => void;
+  readonly onReauth?: (accountId: string) => void;
+  readonly onRefresh?: (accountId: string) => void;
+  readonly onInstallCli?: () => void;
 }
 
 export interface PlatformDetailRenderContext<
@@ -192,6 +197,7 @@ export interface AIPlatformClientPlugin<
   readonly usageSmartRefreshNote?: string;
   readonly hideUsageSourceBadge?: boolean;
   readonly usagePriorBudgetFallback?: (tier: string) => number;
+  readonly defaultUsageMetricMode?: "usd_budget" | "credits_ledger" | "usd_spent_only";
   readonly tierFilterOptions?: readonly { readonly value: string; readonly label: string }[];
   readonly supportsExpiringFilter?: boolean;
   readonly shortHint?: string;
@@ -208,6 +214,7 @@ export interface AIPlatformClientPlugin<
   readonly supportsExtensionsIsolation?: boolean;
   readonly supportsLocalStateBootstrap?: boolean;
   readonly launchRestartDesc?: string;
+  readonly launchWriteOnlyDesc?: (platformSettings?: TSettings) => string;
   readonly launchCliCommand?: string;
   readonly refreshProfileTags?: readonly string[];
   readonly refreshTransportDesc?: string;

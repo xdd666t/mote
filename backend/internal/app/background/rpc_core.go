@@ -107,6 +107,25 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		}
 		return map[string]any{"path": dirs[0]}, nil
 	})
+	reg("host.pickSavePath", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Title       string   `json:"title"`
+			DefaultName string   `json:"defaultName"`
+			Extensions  []string `json:"extensions"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		var filters []foundation.FileFilter
+		if len(p.Extensions) > 0 {
+			filters = []foundation.FileFilter{{Name: "导出文件", Extensions: p.Extensions}}
+		}
+		dest, pickErr := foundation.SaveFileDialog(p.Title, p.DefaultName, filters)
+		if pickErr != nil || dest == "" {
+			return map[string]any{"path": nil}, nil
+		}
+		return map[string]any{"path": dest}, nil
+	})
 	reg("host.saveFileAs", func(_ context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			SourcePath  string `json:"sourcePath"`

@@ -18,6 +18,22 @@ export const cursorAIPlugin: AIPlatformClientPlugin<CursorPayload, CursorQuota, 
   usagePeriodLabel: "月额",
   usagePeriodPresetLabel: "本轮月额周期用量",
   usageQuotaSectionTitle: "月额校准与套餐预算参考",
+  usagePriorBudgetFallback: (tier) => {
+    const up = tier.trim().toUpperCase();
+    if (up.includes("ULTRA")) return 200;
+    if (up.includes("PRO") || up.includes("TEAM") || up.includes("ENTERPRISE") || up.includes("BUSINESS")) {
+      return 60;
+    }
+    if (up.includes("TRIAL")) return 20;
+    return 10;
+  },
+  tierFilterOptions: [
+    { value: "ULTRA", label: "ULTRA" },
+    { value: "PRO", label: "PRO / PRO+" },
+    { value: "ENTERPRISE", label: "Team / Enterprise" },
+    { value: "TRIAL", label: "Free Trial" },
+    { value: "FREE", label: "FREE" },
+  ],
   shortHint: "DeepControl",
   localImportDesc:
     "自动读取 Cursor state.vscdb 认证键值（7 键规范），导入后自动同步订阅窗口、Auto/API 用量与统一计费钱包余额。",

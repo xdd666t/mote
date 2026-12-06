@@ -81,4 +81,59 @@ describe("@mote/feature-antigravity-ui", () => {
 
     expect(screen.getByTestId("smart-refresh-settings-card").textContent).toContain("≥ 180 秒");
   });
+
+  it("wires inline validation and reauth alertAction buttons into compact and table rows", () => {
+    const onOpenExternal = vi.fn();
+    const onCopyText = vi.fn();
+    const onReauth = vi.fn();
+    const baseCtx = {
+      isActive: false,
+      privacyMode: false,
+      nowMs: Date.now(),
+      refreshing: false,
+      onOpenExternal,
+      onCopyText,
+      onReauth,
+    };
+
+    const verifyAcc = {
+      id: "ag-val",
+      platform: "antigravity",
+      identity: "verify@gmail.com",
+      priority: 1,
+      requiresReauth: false,
+      quotaError: "VALIDATION_REQUIRED",
+      hasCredentials: true,
+      payload: { validationUrl: "https://accounts.google.com/verify" },
+      quota: { isForbidden: true, buckets: [], models: [], credits: [], updatedAt: 1 },
+      projection: {} as never,
+      createdAt: 1,
+      lastUsedAt: 1,
+      lastRefreshedAt: 1,
+    };
+    const compact = antigravityAIPlugin.toCompactItem?.(verifyAcc as never, baseCtx);
+    expect(compact?.alertAction).toBeTruthy();
+    render(<div>{compact?.alertAction}</div>);
+    fireEvent.click(screen.getByTestId("compact-ag-copy-validation-ag-val"));
+    fireEvent.click(screen.getByTestId("compact-ag-verify-ag-val"));
+    expect(onCopyText).toHaveBeenCalledWith(
+      "https://accounts.google.com/verify",
+      expect.stringContaining("验证链接"),
+    );
+    expect(onOpenExternal).toHaveBeenCalledWith("https://accounts.google.com/verify");
+    cleanup();
+
+    const pendingAcc = {
+      ...verifyAcc,
+      id: "ag-pending",
+      quotaError: undefined,
+      payload: { pendingOAuth: true },
+      quota: { isForbidden: false, buckets: [], models: [], credits: [], updatedAt: 1 },
+    };
+    const row = antigravityAIPlugin.toTableRow?.(pendingAcc as never, baseCtx);
+    expect(row?.alertAction).toBeTruthy();
+    render(<div>{row?.alertAction}</div>);
+    fireEvent.click(screen.getByTestId("table-ag-reauth-ag-pending"));
+    expect(onReauth).toHaveBeenCalledWith("ag-pending");
+  });
 });

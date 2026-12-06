@@ -233,7 +233,9 @@ export const InstanceEditorDialog: React.FC<InstanceEditorDialogProps> = ({
   const selectedFP =
     fingerprintMode === "bound_profile"
       ? fingerprintProfiles.find((f) => f.id === fingerprintId)
-      : undefined;
+      : fingerprintMode === "auto_isolated"
+        ? editingInstance?.inlineFingerprint
+        : undefined;
 
   return (
     <MoteDialogFrame
@@ -477,7 +479,7 @@ export const InstanceEditorDialog: React.FC<InstanceEditorDialogProps> = ({
                 style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)", color: "var(--mote-text-tertiary)" }}
               >
                 <div className="font-sans text-[11px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-                  当前绑定设备指纹预览
+                  {fingerprintMode === "auto_isolated" ? "当前实例独立设备指纹预览" : "当前绑定设备指纹预览"}
                 </div>
                 <div className="truncate">machineId: {selectedFP.machineId}</div>
                 <div className="truncate">devDeviceId: {selectedFP.devDeviceId}</div>

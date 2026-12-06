@@ -230,7 +230,10 @@ export const AccountLaunchDialog: React.FC<AccountLaunchDialogProps> = ({
             selected={mode === "write_only"}
             icon={<Copy size={15} />}
             title="仅写入本机凭据（不重启客户端）"
-            description="仅原子替换本机凭据文件，不触碰当前运行中的进程。"
+            description={
+              plugin?.launchWriteOnlyDesc?.(platformSettings) ??
+              "仅原子替换本机凭据文件，不触碰当前运行中的进程。"
+            }
             onClick={() => setMode("write_only")}
           />
         </div>

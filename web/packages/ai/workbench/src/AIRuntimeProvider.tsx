@@ -4,9 +4,11 @@ import { MoteConfirmDialog, showMoteToast } from "@mote/core-design-system";
 import {
   AIStoreContext,
   DefaultGlobalAISettings,
+  applyAITraceUpdates,
   createAIStore,
   getAIPlatformPlugin,
   getAllAIPlatformPlugins,
+  hydrateAITraceState,
   maskIdentity,
   useAIStore,
   useOptionalAIStoreApi,
@@ -67,6 +69,7 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
   const updateAccountMeta = useAIStore((s) => s.updateAccountMeta);
   const updateGlobalSettings = useAIStore((s) => s.updateGlobalSettings);
   const updatePlatformSettings = useAIStore((s) => s.updatePlatformSettings);
+  const recomputeLiveQuota = useAIStore((s) => s.recomputeLiveQuota);
   const setAccountProxy = useAIStore((s) => s.setAccountProxy);
   const setAccountFingerprint = useAIStore((s) => s.setAccountFingerprint);
   const upsertGroup = useAIStore((s) => s.upsertGroup);
@@ -81,7 +84,8 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
-  // 打开设置或刷新策略弹窗时，自动补齐尚未加载的平台快照，确保联动/签到/单平台策略数据完整
+  // 打开弹窗时自动补齐尚未加载的平台快照，避免从 AI 总览直达设置/策略/详情/编辑/多开时出现空表单或空白页
+  const dialogPlatform = activeDialog && "platform" in activeDialog ? activeDialog.platform : undefined;
   useEffect(() => {
     if (!activeDialog) return;
     if (
@@ -96,8 +100,19 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
           void loadPlatform(pid);
         }
       }
+    } else if (
+      dialogPlatform &&
+      (activeDialog.kind === "detail" ||
+        activeDialog.kind === "meta" ||
+        activeDialog.kind === "launch" ||
+        activeDialog.kind === "instance_editor" ||
+        activeDialog.kind === "import")
+    ) {
+      if (!platforms[dialogPlatform]) {
+        void loadPlatform(dialogPlatform);
+      }
     }
-  }, [activeDialog?.kind, overview?.catalog]);
+  }, [activeDialog?.kind, dialogPlatform, overview?.catalog]);
 
   // 代理/指纹弹窗按需加载
   const [proxyProfiles, setProxyProfiles] = useState<readonly ProxyProfileView[]>([]);
@@ -529,6 +544,7 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
           onSavePlatformSettings={async (plat, next) => {
             await updatePlatformSettings(plat, next);
           }}
+          onAfterSaveRecompute={() => void recomputeLiveQuota().catch(() => {})}
           onOpenPath={openPath}
           onCopyText={copyText}
         />
@@ -694,11 +710,34 @@ export const AIRuntimeProvider: React.FC<{ readonly children: React.ReactNode }>
   const store = useMemo(() => createAIStore(env.backend), [env.backend]);
 
   useEffect(() => {
-    void store.getState().loadOverview();
+    hydrateAITraceState(store, env.traceManager);
+    const unsubLocalTrace =
+      typeof env.traceManager.subscribe === "function"
+        ? env.traceManager.subscribe(() => {
+            hydrateAITraceState(store, env.traceManager);
+          })
+        : () => {};
+    const unsubRemoteTrace = env.backend.subscribe("trace.updated", (payload) => {
+      const updates = (payload as { updates?: Record<string, string> } | null)?.updates;
+      if (updates) {
+        applyAITraceUpdates(store, updates);
+      }
+    });
+    void store.getState().loadOverview().then((ov) => {
+      if (ov?.catalog?.length) {
+        hydrateAITraceState(
+          store,
+          env.traceManager,
+          ov.catalog.map((c) => c.id),
+        );
+      }
+    });
     return () => {
+      unsubLocalTrace();
+      unsubRemoteTrace();
       store.dispose?.();
     };
-  }, [store]);
+  }, [env.backend, env.traceManager, store]);
 
   return (
     <AIStoreContext.Provider store={store}>

@@ -98,4 +98,17 @@ func TestWorkBuddyEncryptedSwitchAndCreditsAndScanner(t *testing.T) {
 	if err != nil || len(scanRes.Events) != 1 || scanRes.Events[0].InputTokens != 1200 {
 		t.Fatalf("unexpected scanRes: %+v err=%v", scanRes, err)
 	}
+
+	// Verify ProjectAccount sets ExpiringSoon when Expiring24h > 0 & NormalizeTierKey handles Chinese tiers
+	expAcc := spi.StoredAccount{
+		ID: "wb_exp", Platform: PlatformID, Identity: "exp@tencent.com",
+		Quota: hostenv.MustMarshalJSON(Quota{PlanLabel: "旗舰版", HasTotalLeft: true, TotalLeft: 640, Expiring24h: 40}),
+	}
+	proj := plug.ProjectAccount(expAcc, nowMs)
+	if !proj.ExpiringSoon || proj.TierKey != "ULTRA" {
+		t.Fatalf("expected ExpiringSoon=true and TierKey=ULTRA for 旗舰版, got %+v", proj)
+	}
+	if spi.NormalizeTierKey("专业版") != "PRO" || spi.NormalizeTierKey("企业版") != "ENTERPRISE" || spi.NormalizeTierKey("免费版") != "FREE" {
+		t.Fatalf("Chinese tier normalization mismatch")
+	}
 }

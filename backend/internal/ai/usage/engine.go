@@ -156,7 +156,7 @@ func (e *Engine) GetSummaries(ctx context.Context, platformID string, forceScan 
 // GetDashboard 构建单平台用量总览仪表盘（趋势、热力图、模型性能、缓存异常、配额桶与积分流水）。
 func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (spi.UsageDashboardResult, error) {
 	plat := strings.ToLower(strings.TrimSpace(q.Platform))
-	_, uc, err := e.resolvePlugin(plat)
+	plug, uc, err := e.resolvePlugin(plat)
 	if err != nil {
 		return spi.UsageDashboardResult{}, err
 	}
@@ -207,6 +207,28 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 		selectedAcc = "all"
 	}
 	win := ResolveDateRange(q.Preset, nowMs, oldestMs)
+	presetNorm := strings.TrimSpace(q.Preset)
+	if presetNorm == "" || presetNorm == "weeklyQuota" {
+		cycleKey := selectedAcc
+		if cycleKey == "all" {
+			cycleKey = activeKey
+		}
+		resolved := false
+		if cc, ok := plug.(spi.UsageCycleCapable); ok {
+			if targetAcc, exists := accByKey[cycleKey]; exists {
+				if sMs, eMs, rMs, okCycle := cc.ResolveActiveQuotaCycle(ctx, targetAcc, nowMs); okCycle && sMs > 0 && eMs > sMs {
+					win.StartMs = sMs
+					win.EndMs = eMs
+					win.ResetMs = rMs
+					win.Status = "active"
+					resolved = true
+				}
+			}
+		}
+		if !resolved && win.ResetMs == 0 {
+			win.Status = "fallback"
+		}
+	}
 	modelFilter := strings.ToLower(strings.TrimSpace(q.ModelFilter))
 
 	selected := make([]spi.UsageEvent, 0, len(scan.events))
@@ -296,7 +318,7 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 // GetEvents 分页查询带缓存异常标注的请求事件明细。
 func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.UsageEventsPage, error) {
 	plat := strings.ToLower(strings.TrimSpace(q.Platform))
-	_, uc, err := e.resolvePlugin(plat)
+	plug, uc, err := e.resolvePlugin(plat)
 	if err != nil {
 		return spi.UsageEventsPage{}, err
 	}
@@ -325,7 +347,9 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 	needle := strings.ToLower(strings.TrimSpace(q.Query))
 	accFilter := strings.ToLower(strings.TrimSpace(q.AccountKey))
 	modelFilter := strings.ToLower(strings.TrimSpace(q.Model))
+	modelGroupFilter := strings.ToLower(strings.TrimSpace(q.ModelGroup))
 	statusFilter := strings.ToLower(strings.TrimSpace(q.Status))
+	mgCapable, _ := plug.(spi.UsageModelGroupCapable)
 
 	filtered := make([]spi.UsageEvent, 0, len(scan.events))
 	for _, ev := range scan.events {
@@ -356,6 +380,18 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 		}
 		if modelFilter != "" && modelFilter != "all" && NormalizeModelID(ev.Model) != modelFilter {
 			continue
+		}
+		if modelGroupFilter != "" && modelGroupFilter != "all" {
+			matched := false
+			if mgCapable != nil {
+				matched = strings.EqualFold(strings.TrimSpace(mgCapable.ResolveEventModelGroup(ev.Model)), modelGroupFilter)
+			}
+			if !matched {
+				matched = strings.Contains(strings.ToLower(NormalizeModelID(ev.Model)), modelGroupFilter)
+			}
+			if !matched {
+				continue
+			}
 		}
 		if needle != "" {
 			hay := strings.ToLower(ev.Model + " " + ev.ProjectName + " " + ev.AccountEmail + " " + ev.Error + " " + ev.ConversationID)
