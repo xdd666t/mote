@@ -23,6 +23,9 @@ var (
 	tsBackendCallRe   = regexp.MustCompile(`backend\.(?:call|subscribe)\(\s*["']([a-z0-9_]+)\.[a-zA-Z0-9_]+["']`)
 	tsBlockCommentRe  = regexp.MustCompile(`(?s)/\*.*?\*/`)
 	tsLineCommentRe   = regexp.MustCompile(`(?m)//.*$`)
+	twContentBlockRe  = regexp.MustCompile(`(?s)content\s*:\s*\[([^\]]*)\]`)
+	twStringLiteralRe = regexp.MustCompile(`["']([^"']+)["']`)
+	twBraceGroupRe    = regexp.MustCompile(`\{([^}]+)\}`)
 )
 
 // autonomousWorkshopRPCPrefixMap 定义独立业务工坊允许调用的自身 RPC 前缀（除共享平台前缀外）。
@@ -124,6 +127,8 @@ func checkWebBoundaries(repoRoot, packagesRoot string) []string {
 	}
 	baseline := loadWebLineBaseline(repoRoot)
 	depCache := make(map[string]map[string]bool)
+	twPatterns := loadTailwindContentPatterns(repoRoot)
+	missingTailwindPkgs := make(map[string]bool)
 	var errs []string
 
 	_ = filepath.WalkDir(packagesRoot, func(p string, d os.DirEntry, err error) error {
@@ -171,6 +176,19 @@ func checkWebBoundaries(repoRoot, packagesRoot string) []string {
 		}
 
 		pkgRoot, layer, pkgName := classifyWebPackage(packagesRoot, slashRel)
+		if len(twPatterns) > 0 && strings.HasSuffix(slashRel, ".tsx") {
+			webRel := "./packages/" + slashRel
+			if !matchesAnyTailwindPattern(twPatterns, webRel) {
+				pkgKey := layer + "/" + pkgName
+				if layer == pkgName {
+					pkgKey = pkgName
+				}
+				if !missingTailwindPkgs[pkgKey] {
+					missingTailwindPkgs[pkgKey] = true
+					errs = append(errs, fmt.Sprintf("web/tailwind.config.ts 的 content 未覆盖组件包 %s（例如 %s），生产构建会丢失 Tailwind 样式", pkgKey, webRel))
+				}
+			}
+		}
 		stripped := stripTSComments(string(raw))
 		specifiers := extractTSSpecifiers(stripped)
 
@@ -206,6 +224,80 @@ func checkWebBoundaries(repoRoot, packagesRoot string) []string {
 		return nil
 	})
 	return errs
+}
+
+func loadTailwindContentPatterns(repoRoot string) []*regexp.Regexp {
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "web", "tailwind.config.ts"))
+	if err != nil {
+		return nil
+	}
+	block := twContentBlockRe.FindStringSubmatch(string(raw))
+	if len(block) < 2 {
+		return nil
+	}
+	var out []*regexp.Regexp
+	for _, m := range twStringLiteralRe.FindAllStringSubmatch(block[1], -1) {
+		for _, expanded := range expandTailwindBraces(strings.TrimSpace(m[1])) {
+			if re := compileTailwindGlob(expanded); re != nil {
+				out = append(out, re)
+			}
+		}
+	}
+	return out
+}
+
+func expandTailwindBraces(pattern string) []string {
+	loc := twBraceGroupRe.FindStringSubmatchIndex(pattern)
+	if loc == nil {
+		return []string{pattern}
+	}
+	prefix := pattern[:loc[0]]
+	suffix := pattern[loc[1]:]
+	alts := strings.Split(pattern[loc[2]:loc[3]], ",")
+	var out []string
+	for _, alt := range alts {
+		for _, rest := range expandTailwindBraces(prefix + strings.TrimSpace(alt) + suffix) {
+			out = append(out, rest)
+		}
+	}
+	return out
+}
+
+func compileTailwindGlob(glob string) *regexp.Regexp {
+	var b strings.Builder
+	b.WriteString("^")
+	for i := 0; i < len(glob); i++ {
+		if strings.HasPrefix(glob[i:], "**/") {
+			b.WriteString("(?:.*/)?")
+			i += 2
+			continue
+		}
+		if strings.HasPrefix(glob[i:], "**") {
+			b.WriteString(".*")
+			i++
+			continue
+		}
+		if glob[i] == '*' {
+			b.WriteString("[^/]*")
+			continue
+		}
+		b.WriteString(regexp.QuoteMeta(glob[i : i+1]))
+	}
+	b.WriteString("$")
+	re, err := regexp.Compile(b.String())
+	if err != nil {
+		return nil
+	}
+	return re
+}
+
+func matchesAnyTailwindPattern(patterns []*regexp.Regexp, relPath string) bool {
+	for _, re := range patterns {
+		if re.MatchString(relPath) {
+			return true
+		}
+	}
+	return false
 }
 
 func classifyWebPackage(packagesRoot, slashRel string) (pkgRoot, layer, pkgName string) {
