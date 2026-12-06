@@ -1,0 +1,174 @@
+import React, { useEffect, useState } from "react";
+import { RotateCcw } from "lucide-react";
+import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { MoteBadge, MoteButton, MoteDialogFrame, showMoteToast } from "@mote/core-design-system";
+import {
+  PlatformBrandIcon,
+  formatShortDateTime,
+  getAIPlatformPlugin,
+  getAllAIPlatformPlugins,
+  maskIdentity,
+  useAIStore,
+  type SwitchHistoryEntry,
+} from "@mote/ai-sdk";
+
+export interface SwitchHistoryDialogProps {
+  readonly open: boolean;
+  readonly initialPlatform?: string;
+  readonly privacyMode: boolean;
+  readonly onClose: () => void;
+}
+
+export const SwitchHistoryDialog: React.FC<SwitchHistoryDialogProps> = ({
+  open,
+  initialPlatform,
+  privacyMode,
+  onClose,
+}) => {
+  const env = useAppEnvironment();
+  const loadOverview = useAIStore((s) => s.loadOverview);
+  const loadPlatform = useAIStore((s) => s.loadPlatform);
+  const plugins = getAllAIPlatformPlugins();
+
+  const [filter, setFilter] = useState<string>(initialPlatform || "all");
+  const [entries, setEntries] = useState<readonly SwitchHistoryEntry[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const reload = async (plat: string = filter) => {
+    setLoading(true);
+    try {
+      const list = (await env.backend.call("ai.listSwitchHistory", {
+        platform: plat === "all" ? undefined : plat,
+      })) as unknown as SwitchHistoryEntry[];
+      setEntries(Array.isArray(list) ? list : []);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    setConfirmId(null);
+    void reload(filter);
+  }, [open, filter]);
+
+  return (
+    <MoteDialogFrame
+      open={open}
+      onClose={onClose}
+      title="切号审计历史与切前快照回滚"
+      subtitle="每次切号覆盖本机凭据前都会自动留存滚动快照（最多 20 份），支持一键原子回滚"
+      size="md"
+      fixedHeight="490px"
+    >
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {["all", ...plugins.map((p) => p.id)].map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => setFilter(p)}
+              className="h-6 rounded-full px-2.5 text-[11px] font-medium cursor-pointer transition-colors"
+              style={{
+                backgroundColor: filter === p ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+                color: filter === p ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+              }}
+            >
+              {p === "all" ? "全部平台" : (getAIPlatformPlugin(p)?.displayName ?? p)}
+            </button>
+          ))}
+        </div>
+
+        {loading ? (
+          <div className="py-10 text-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+            正在加载切号记录...
+          </div>
+        ) : entries.length === 0 ? (
+          <div className="py-12 text-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+            暂无切号记录
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {entries.map((h) => {
+              const plugin = getAIPlatformPlugin(h.platform);
+              const softBg = plugin?.brandSoftBg ?? "var(--mote-accent-soft)";
+              const accent = plugin?.brandColorLight ?? "var(--mote-accent)";
+              const isRolling = busyId === h.snapshotId;
+              return (
+                <div
+                  key={h.id}
+                  className="flex flex-col gap-1.5 rounded-[11px] px-3 py-2.5"
+                  style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px]"
+                        style={{ backgroundColor: softBg, color: accent }}
+                      >
+                        <PlatformBrandIcon platformId={h.platform} size={13} />
+                      </span>
+                      <span className="truncate text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                        {maskIdentity(h.accountLabel, privacyMode)}
+                      </span>
+                      {h.trigger === "auto" && <MoteBadge tone="purple">自动守护</MoteBadge>}
+                      {h.trigger === "tray" && <MoteBadge tone="accent">托盘切换</MoteBadge>}
+                      {h.trigger === "floating" && <MoteBadge tone="accent">悬浮卡</MoteBadge>}
+                    </div>
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+                      {formatShortDateTime(h.createdAt)}
+                    </span>
+                  </div>
+
+                  {h.writtenTarget && (
+                    <div className="truncate font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                      {h.writtenTarget}
+                    </div>
+                  )}
+
+                  {h.snapshotId && h.canRollback && (
+                    <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                      {confirmId === h.id ? (
+                        <>
+                          <MoteButton
+                            size="sm"
+                            variant="danger"
+                            disabled={isRolling}
+                            onClick={async () => {
+                              setBusyId(h.snapshotId!);
+                              try {
+                                await env.backend.call("ai.rollbackSwitch", { snapshotId: h.snapshotId! });
+                                setConfirmId(null);
+                                await Promise.all([reload(filter), loadOverview(), loadPlatform(h.platform)]);
+                                showMoteToast("已回滚至切前本机凭据");
+                              } catch (err) {
+                                showMoteToast(err instanceof Error ? err.message : "回滚失败");
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                          >
+                            确认回滚本机凭据
+                          </MoteButton>
+                          <MoteButton size="sm" variant="ghost" onClick={() => setConfirmId(null)}>
+                            取消
+                          </MoteButton>
+                        </>
+                      ) : (
+                        <MoteButton size="sm" variant="secondary" icon={<RotateCcw size={11} />} onClick={() => setConfirmId(h.id)}>
+                          回滚切前状态
+                        </MoteButton>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </MoteDialogFrame>
+  );
+};

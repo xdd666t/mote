@@ -31,6 +31,57 @@ func FirstString(m map[string]any, keys ...string) string {
 	return ""
 }
 
+func ExtractStringSlice(m map[string]any, keys ...string) []string {
+	if m == nil {
+		return nil
+	}
+	for _, k := range keys {
+		raw, ok := m[k]
+		if !ok || raw == nil {
+			continue
+		}
+		var out []string
+		seen := make(map[string]struct{})
+		appendClean := func(s string) {
+			t := strings.TrimSpace(s)
+			if t == "" {
+				return
+			}
+			low := strings.ToLower(t)
+			if _, dup := seen[low]; dup {
+				return
+			}
+			seen[low] = struct{}{}
+			out = append(out, t)
+		}
+		switch arr := raw.(type) {
+		case []any:
+			for _, el := range arr {
+				if s, ok := el.(string); ok {
+					appendClean(s)
+				}
+			}
+		case []string:
+			for _, s := range arr {
+				appendClean(s)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return nil
+}
+
+func FirstNonNil(vals ...any) any {
+	for _, v := range vals {
+		if v != nil {
+			return v
+		}
+	}
+	return nil
+}
+
 func AnyFloat(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:

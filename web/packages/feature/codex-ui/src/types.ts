@@ -12,7 +12,10 @@ export interface CodexPayload {
   readonly apiBaseUrl?: string;
   readonly apiModel?: string;
   readonly apiKeyMasked?: string;
+  readonly tokenGeneration?: number;
   readonly tokenRevoked?: boolean;
+  readonly disabled?: boolean;
+  readonly disabledReason?: string;
   readonly deviceRestricted?: boolean;
   readonly deviceRestrictedReason?: string;
 }
@@ -26,6 +29,7 @@ export interface CodexQuota {
   readonly weeklyResetAt?: number;
   readonly codeReviewPercentage?: number;
   readonly codeReviewPresent?: boolean;
+  readonly resetCreditsAvailable?: number;
   readonly hourlyLive?: LiveQuotaWindowMeta;
   readonly weeklyLive?: LiveQuotaWindowMeta;
   readonly updatedAt: number;

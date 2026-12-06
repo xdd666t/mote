@@ -38,7 +38,7 @@ const registeredMigrations = new Map<string, TraceMigrationFn>();
 const activeManagers = new Set<OperationTraceManager>();
 
 /**
- * 供各自治业务工坊注册专属 OperationTrace 命名空间默认值（与可选历史旧键迁移器）。
+ * 供各自治功能模块注册专属 OperationTrace 命名空间默认值（与可选历史旧键迁移器）。
  * 支持懒加载模块在主壳启动之后按需注册，已存活的 OperationTraceManager 会立即补齐默认值并执行迁移。
  */
 export function registerTraceNamespace(reg: TraceNamespaceRegistration): void {

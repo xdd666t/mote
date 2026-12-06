@@ -24,7 +24,7 @@
   <a href="#独立用量统计与多开深度隔离">用量与多开隔离</a> ·
   <a href="#自动守护反风控与无损迁入">自动守护与风控</a> ·
   <a href="#本地加密保护公开透明构建与原生架构">加密与透明构建</a> ·
-  <a href="#系统工具与无界工坊生态-boundless">系统与无界生态</a> ·
+  <a href="#系统工具与无界扩展生态-boundless">系统与无界生态</a> ·
   <a href="#安装与源码构建">安装与构建</a>
 </p>
 
@@ -120,14 +120,14 @@ Mote **不做第三方反代网关**，不截胡 API 流量，也不魔改官方
 
 ---
 
-## 系统工具与无界工坊生态 (Boundless)
+## 系统工具与无界扩展生态 (Boundless)
 
-除核心 AI 体系外，Mote 内置紧密耦合任务栏与系统底层的 **系统工具（SysTools）**，并将原先的重型非 AI 工坊（视觉、文档 Office、音视频、系统极客、开源引擎中心）彻底拆分至独立项目 **Boundless（无界）**，可通过「百宝箱 → 无界融合模块」按需热挂载到 Mote 侧边栏，或随时一键彻底卸载：
+除核心 AI 体系外，Mote 内置紧密耦合任务栏与系统底层的 **系统工具（SysTools）**，并将原先的重型非 AI 功能模块（视觉、文档 Office、音视频、系统极客、开源引擎中心）彻底拆分至独立项目 **Boundless（无界）**，可通过「百宝箱 → 无界扩展」按需热挂载到 Mote 侧边栏，或随时一键彻底卸载：
 
 | 模块 | 集成方式 | 核心能力一览 |
 | :--- | :--- | :--- |
 | **系统工具 (SysTools)** | Mote 静态内置 | 任务栏网络雷达 & 性能进程浮窗、零管理员右键文件解除占用与强制删除、本机 TCP/UDP 端口透视、Hosts 组合方案（自动备份 + 按需 UAC）、HKCU/HKLM 双轨 `PATH` 死链诊断 |
-| **无界融合模块 (Boundless)** | 运行期热挂载 / 可随时卸载 | 独立仓库 `boundless`（`boundlessd` 纯 Go 引擎 + 微前端融合协议 v1），按需挂载 **视觉工坊、文档与 Office 深度工坊、音视频转写、系统与极客、引擎中心**，完整支持侧栏固定、主题色联动、全局拖放接力与命令面板检索 |
+| **无界扩展 (Boundless)** | 运行期热挂载 / 可随时卸载 | 独立仓库 `boundless`（`boundlessd` 纯 Go 引擎 + 微前端融合协议 v1），按需挂载 **视觉处理、文档与 Office 处理、音视频转写、系统与极客、引擎中心**，完整支持侧栏固定、主题色联动、全局拖放接力与命令面板检索 |
 
 ---
 
@@ -152,7 +152,7 @@ gh attestation verify Mote-Setup-<version>.exe --repo xdd666t/mote
 **技术栈**：纯 Go 零 CGO 本地后端 + `MyGo` WebView2 桌面壳 + React 19 / TypeScript / Tailwind CSS / Zustand Vanilla Store / Radix Primitives & Sonner / TanStack Query v5。
 
 ```powershell
-# 1. 从 Go 自治工坊契约同步生成前端强类型 RPC / Trace 定义
+# 1. 从 Go 自治模块契约同步生成前端强类型 RPC / Trace 定义
 go -C backend run ./cmd/mote-cli arch gen-contracts
 
 # 2. 全仓单向 DAG 分层、行数棘轮与契约零漂移门禁

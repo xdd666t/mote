@@ -169,7 +169,7 @@ func (r *Runtime) CheckUpdate(ctx context.Context, manual bool) (StatusSnapshot,
 	default:
 		nextStatus.Phase = UpdatePhaseIdle
 		if currentVer != "" {
-			nextStatus.Message = fmt.Sprintf("无界工坊已是最新版本 (v%s)", currentVer)
+			nextStatus.Message = fmt.Sprintf("无界扩展已是最新版本 (v%s)", currentVer)
 		} else {
 			nextStatus.Message = fmt.Sprintf("最新发行版为 v%s", latestVer)
 		}
@@ -269,7 +269,7 @@ func (r *Runtime) Upgrade(ctx context.Context, opts UpgradeOptions) (StatusSnaps
 	// 分支 C：本地目录模式且未要求切为托管包 -> 热重载本地最新构建
 	if cfg.Mode == ModeLocalDir && !opts.SwitchToManaged {
 		if !opts.Force && r.HasActiveWork() {
-			return r.Snapshot(), fmt.Errorf("%s: 无界工坊当前有正在运行的后台任务，请等待任务完成或确认强制升级", ErrCodeActiveJobs)
+			return r.Snapshot(), fmt.Errorf("%s: 无界扩展当前有正在运行的后台任务，请等待任务完成或确认强制升级", ErrCodeActiveJobs)
 		}
 		r.setUpdateProgress(UpdatePhaseApplying, 0, 0, 0, "正在重载本地无界新版本...")
 		snap, err := r.Start(ctx)
@@ -303,7 +303,7 @@ func (r *Runtime) Upgrade(ctx context.Context, opts UpgradeOptions) (StatusSnaps
 		r.update.CurrentVersion = currentVer
 		r.update.LatestVersion = latestVer
 		r.update.Error = ""
-		r.update.Message = fmt.Sprintf("无界工坊已是最新版本 (v%s)", currentVer)
+		r.update.Message = fmt.Sprintf("无界扩展已是最新版本 (v%s)", currentVer)
 		snap := r.snapshotLocked()
 		r.mu.Unlock()
 		r.emitSnapshot()
@@ -332,7 +332,7 @@ func (r *Runtime) applyArchiveTransactionLocked(
 
 	preserveUserState := isUpgrade && wasInstalled
 	if preserveUserState && !force && r.HasActiveWork() {
-		return r.Snapshot(), fmt.Errorf("%s: 无界工坊当前有正在运行的后台任务，请等待任务完成或确认强制升级", ErrCodeActiveJobs)
+		return r.Snapshot(), fmt.Errorf("%s: 无界扩展当前有正在运行的后台任务，请等待任务完成或确认强制升级", ErrCodeActiveJobs)
 	}
 
 	stageDir := managedStagingDir(managedDir)
@@ -447,7 +447,7 @@ func (r *Runtime) applyArchiveTransactionLocked(
 		return r.Snapshot(), fmt.Errorf("%s: %w", msg, startErr)
 	}
 
-	// 5. 升级成功：清理旧备份、平滑合并新增工坊并广播最终态
+	// 5. 升级成功：清理旧备份、平滑合并新增扩展功能并广播最终态
 	if hadBackup {
 		_ = os.RemoveAll(managedBackupDir(managedDir))
 	}
@@ -487,7 +487,7 @@ func (r *Runtime) rollbackManagedUpgrade(ctx context.Context, prevCfg ConfigStat
 	}
 }
 
-// mergeWorkshopsAfterUpgrade 在升级后保留用户既有工坊开关；若升级前用户启用了全部旧工坊，则自动纳入新版本新增的工坊。
+// mergeWorkshopsAfterUpgrade 在升级后保留用户既有扩展功能开关；若升级前用户启用了全部旧功能，则自动纳入新版本新增的功能。
 func (r *Runtime) mergeWorkshopsAfterUpgrade(ctx context.Context, prevEnabled []string, prevManifestRaw []byte) {
 	if len(prevEnabled) == 0 || len(prevManifestRaw) == 0 {
 		return

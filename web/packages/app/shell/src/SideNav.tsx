@@ -1,4 +1,4 @@
-// 侧边栏主导航区：上方为可 Pointer 拖拽排序与右键快速移除的主工坊列表，经水平分割线分隔后，下方为固定在百宝箱正上方的底部工具项（如系统工具，支持移除）及固定「百宝箱」入口。
+// 侧边栏主导航区：上方为可 Pointer 拖拽排序与右键快速移除的主功能列表，经水平分割线分隔后，下方为固定在百宝箱正上方的底部工具项（如系统工具，支持移除）及固定「百宝箱」入口。
 
 import React, { useEffect, useRef, useState } from "react";
 import type { MainRouteId } from "@mote/core-navigation";
@@ -125,7 +125,7 @@ export const SideNav: React.FC<SideNavProps> = ({
 
   return (
     <nav
-      aria-label="主工坊导航"
+      aria-label="主功能导航"
       onClick={() => {
         if (quickRemoveRouteId !== null) {
           onQuickRemoveDismissed();
@@ -153,7 +153,7 @@ export const SideNav: React.FC<SideNavProps> = ({
               color: "var(--mote-text-tertiary)",
             }}
           >
-            未固定工坊
+            未固定功能
           </div>
         )
       ) : (
@@ -236,7 +236,7 @@ export const SideNav: React.FC<SideNavProps> = ({
         </div>
       )}
 
-      {/* 分割线分隔上方工坊区与底部固定工具区（系统工具 + 百宝箱） */}
+      {/* 分割线分隔上方功能区与底部固定工具区（系统工具 + 百宝箱） */}
       {items.length > 0 || !iconOnly ? (
         <div
           role="separator"

@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
-import { PlatformUsageStrip, buildPlatformUsageWindowURL } from "../index";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { AppEnvironment } from "@mote/app-desktop-ipc";
+import { PlatformUsageStrip, PlatformUsageView, buildPlatformUsageWindowURL } from "../index";
+
+afterEach(() => {
+  cleanup();
+});
 
 describe("@mote/ai-usage", () => {
   it("builds usage window URLs cleanly for arbitrary platforms", () => {
@@ -43,7 +48,8 @@ describe("@mote/ai-usage", () => {
         }}
       />,
     );
-    expect(screen.getByTestId("alpha-usage-strip-a1").textContent).toContain("120 / 500 Cr");
+    expect(screen.getByTestId("alpha-usage-strip-a1").textContent).toContain("120 Cr");
+    expect(screen.getByTestId("alpha-usage-strip-a1").textContent).toContain("/ 500");
 
     rerender(
       <PlatformUsageStrip
@@ -77,5 +83,90 @@ describe("@mote/ai-usage", () => {
     );
     expect(screen.getByTestId("beta-usage-strip-b1").textContent).toContain("$4.50");
     expect(screen.getByTestId("beta-usage-strip-b1").textContent).toContain("75.0%");
+  });
+
+  it("hides header source badge, expands body width, and supports dragging on empty header zones", async () => {
+    const startWindowDrag = vi.fn();
+    const onMaximize = vi.fn();
+    const call = vi.fn(async () => ({
+      platform: "alpha",
+      capabilities: {
+        platform: "alpha",
+        mode: "token_full",
+        sourceKind: "local",
+        sourceLabel: "Local DB (.db)",
+        hasCacheMetrics: true,
+        hasLatencyMetrics: true,
+        hasErrorEvents: true,
+        hasBucketPrediction: true,
+        hasPricingTable: true,
+        hasSmartRefresh: false,
+        canManualSync: true,
+        dataSourceHint: "",
+      },
+      updatedAtMs: 1796518500000,
+      preset: "weeklyQuota",
+      rangeStartMs: 1796000000000,
+      rangeEndMs: 1796518500000,
+      rangeStatus: "active",
+      selectedAccount: "all",
+      availableAccounts: [],
+      hasUnattributed: false,
+      totalRequests: 12,
+      successCount: 12,
+      errorCount: 0,
+      recordedCount: 0,
+      retryErrorCount: 0,
+      totalTokens: 1000,
+      inputTokens: 800,
+      cacheReadTokens: 0,
+      outputTokens: 200,
+      thinkingTokens: 0,
+      pricedCount: 12,
+      cacheSavingsUsd: 0,
+      currency: "USD",
+      fxRate: 1,
+      pricingMode: "standard",
+      series: [],
+      heatmap: [],
+      models: [],
+    }));
+    const env = {
+      backend: {
+        call,
+        subscribe: vi.fn(() => () => {}),
+        close: vi.fn(),
+        startWindowDrag,
+      },
+    } as unknown as AppEnvironment;
+
+    render(
+      <PlatformUsageView
+        platform="alpha"
+        env={env}
+        standaloneWindow
+        onClose={vi.fn()}
+        onMaximize={onMaximize}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(call).toHaveBeenCalled();
+    });
+
+    const header = screen.getByTestId("platform-usage-header");
+    expect(header.textContent).not.toContain("Local DB (.db)");
+    expect(screen.getByTestId("platform-usage-content-wrap").className).toContain("max-w-[1280px]");
+
+    fireEvent.mouseDown(screen.getByTestId("platform-usage-header-left-spacer"), { button: 0 });
+    fireEvent.mouseDown(screen.getByTestId("platform-usage-header-right-spacer"), { button: 0 });
+    expect(startWindowDrag).toHaveBeenCalledTimes(2);
+
+    fireEvent.mouseDown(screen.getByTestId("platform-usage-tab-overview"), { button: 0 });
+    fireEvent.mouseDown(screen.getByTestId("platform-usage-toggle-currency"), { button: 0 });
+    expect(startWindowDrag).toHaveBeenCalledTimes(2);
+
+    fireEvent.doubleClick(screen.getByTestId("platform-usage-header-right-spacer"), { button: 0 });
+    expect(onMaximize).toHaveBeenCalledTimes(1);
   });
 });

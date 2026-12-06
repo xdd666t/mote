@@ -255,8 +255,9 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		DisplayName:     "Antigravity",
 		ShortName:       "AG",
 		MicroCode:       "AG",
-		BrandColorLight: "#4F62E0",
-		BrandColorDark:  "#818CF8",
+		BrandColorLight: "#2563EB",
+		BrandColorDark:  "#60A5FA",
+		BrandSoftBg:     "rgba(37, 99, 235, 0.12)",
 		GlyphKind:       "antigravity",
 		GlyphLayers:     []contract.GlyphLayerSpec{{Path: agBrandSVGPath, Opacity: 1.0}},
 		GlyphScale:      2.15,
@@ -337,6 +338,19 @@ func effectiveBuckets(buckets []QuotaBucket, nowMs int64) (min5h int, has5h bool
 	return
 }
 
+func formatAntigravityDisplayTier(raw string) string {
+	switch normalizeSubscriptionTier(raw) {
+	case "ULTRA LITE":
+		return "5X ULTRA"
+	case "ULTRA":
+		return "20X ULTRA"
+	case "":
+		return "FREE"
+	default:
+		return normalizeSubscriptionTier(raw)
+	}
+}
+
 func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountProjection {
 	if nowMs <= 0 {
 		nowMs = time.Now().UnixMilli()
@@ -344,22 +358,25 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 	pl := decodePayload(acc)
 	q := decodeQuota(acc)
 	title := spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(acc.Identity, acc.ID))
-	tier := "FREE"
-	if q != nil && q.SubscriptionTier != "" {
-		tier = strings.ToUpper(strings.TrimSpace(q.SubscriptionTier))
+	rawTier := "FREE"
+	if q != nil {
+		if norm := normalizeSubscriptionTier(spi.NonEmptyOr(q.SubscriptionTier, q.TierID)); norm != "" {
+			rawTier = norm
+		}
 	}
+	planLabel := formatAntigravityDisplayTier(rawTier)
 
 	proj := spi.AccountProjection{
 		ID:              acc.ID,
 		Platform:        PlatformID,
 		Title:           title,
 		Subtitle:        acc.Identity,
-		PlanLabel:       tier,
-		TierKey:         spi.NormalizeTierKey(tier),
+		PlanLabel:       planLabel,
+		TierKey:         spi.NormalizeTierKey(rawTier),
 		Health:          "healthy",
 		Score:           50,
 		PrimaryMetric:   "--",
-		SearchHaystack:  strings.ToLower(strings.Join([]string{acc.Identity, acc.DisplayName, tier, pl.ProjectID, acc.Notes, strings.Join(acc.Tags, " ")}, " ")),
+		SearchHaystack:  strings.ToLower(strings.Join([]string{acc.Identity, acc.DisplayName, rawTier, planLabel, pl.ProjectID, acc.Notes, strings.Join(acc.Tags, " ")}, " ")),
 		CanRefresh:      !pl.PendingOAuth,
 		CanSwitch:       !pl.PendingOAuth && !strings.EqualFold(pl.ErrorReason, "INVALID_GRANT") && !strings.EqualFold(pl.ErrorReason, "ACCOUNT_DISABLED"),
 		EligibleForAuto: !pl.PendingOAuth && !acc.RequiresReauth && (q == nil || !q.IsForbidden) && acc.Status != "disabled" && acc.Status != "banned",

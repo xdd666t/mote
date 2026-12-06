@@ -42,7 +42,7 @@ var aiSidebarFeaturePackages = map[string]bool{
 	"cursor-ui":      true,
 }
 
-// autonomousWorkshopRPCPrefixMap 定义独立业务工坊允许调用的自身 RPC 前缀（除共享平台前缀外）。
+// autonomousWorkshopRPCPrefixMap 定义独立业务模块允许调用的自身 RPC 前缀（除共享平台前缀外）。
 var autonomousWorkshopRPCPrefixMap = map[string][]string{
 	"ai-overview-ui": {"ai"},
 	"codex-ui":       {"ai", "codex"},
@@ -59,7 +59,6 @@ var autonomousWorkshopRPCPrefixMap = map[string][]string{
 var sharedPlatformRPCPrefixes = map[string]bool{
 	"host":        true,
 	"trace":       true,
-	"jobs":        true,
 	"diagnostics": true,
 }
 
@@ -189,7 +188,7 @@ func checkWebZeroPlatformLeak(slashRel, stripped string) []string {
 	return errs
 }
 
-// checkWebBoundaries 执行前端全矩阵依赖隔离、公开出口、相对路径防越狱、跨工坊 RPC 禁调、零平台泄露与 800 行棘轮检查。
+// checkWebBoundaries 执行前端全矩阵依赖隔离、公开出口、相对路径防越狱、跨模块 RPC 禁调、零平台泄露与 800 行棘轮检查。
 func checkWebBoundaries(repoRoot, packagesRoot string) []string {
 	if !fileExists(filepath.Join(packagesRoot, "desktop-app", "package.json")) {
 		return nil
@@ -271,13 +270,13 @@ func checkWebBoundaries(repoRoot, packagesRoot string) []string {
 			}
 		}
 
-		// 2. 独立业务工坊（含共享 ai/* 内核包）禁止私调其他业务工坊的 RPC / SSE 事件
+		// 2. 独立业务模块（含共享 ai/* 内核包）禁止私调其他业务模块的 RPC / SSE 事件
 		if layer == "feature" {
 			if allowedPrefixes, isWorkshop := autonomousWorkshopRPCPrefixMap[pkgName]; isWorkshop {
 				for _, m := range tsBackendCallRe.FindAllStringSubmatch(stripped, -1) {
 					callPrefix := m[1]
 					if !isAllowedWorkshopRPCPrefix(allowedPrefixes, callPrefix) && !sharedPlatformRPCPrefixes[callPrefix] {
-						errs = append(errs, fmt.Sprintf("禁止工坊 %s 跨模块调用 %s.* RPC/事件 (%s)", pkgName, callPrefix, slashRel))
+						errs = append(errs, fmt.Sprintf("禁止模块 %s 跨模块调用 %s.* RPC/事件 (%s)", pkgName, callPrefix, slashRel))
 					}
 				}
 			}

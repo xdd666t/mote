@@ -14,7 +14,7 @@ const (
 	ModeRemoteURL   = "remote-url"
 )
 
-// ConfigState 持久化用户对无界（Boundless）模块的挂载来源与启用工坊配置。
+// ConfigState 持久化用户对无界（Boundless）扩展的挂载来源与启用功能配置。
 type ConfigState struct {
 	Installed          bool     `json:"installed"`
 	Mode               string   `json:"mode"`

@@ -314,41 +314,90 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	return st, matchedID
 }
 
+func (p *Plugin) ImportAliases() []string {
+	return []string{PlatformID, ChannelCN}
+}
+
+func (p *Plugin) CockpitGroupConfigKeys() []string {
+	return nil
+}
+
+func (p *Plugin) DedupeImportKey(cmd spi.UpsertAccountCmd) string {
+	return strings.ToLower(cmd.ID)
+}
+
 func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAccountCmd, bool, error) {
 	hintLow := strings.ToLower(strings.TrimSpace(hint))
-	tok := hostenv.FirstString(raw, "access_token", "accessToken", "token", "security_oauth_token", "securityOauthToken")
-	if tok == "" {
+	isQoderHint := hintLow == PlatformID || strings.Contains(hintLow, "qoder")
+
+	userInfo, _ := raw["auth_user_info_raw"].(map[string]any)
+	if userInfo == nil {
+		userInfo, _ = raw["user_info_raw"].(map[string]any)
+	}
+	if userInfo == nil {
+		userInfo, _ = raw["userInfo"].(map[string]any)
+	}
+	if userInfo == nil {
+		userInfo, _ = raw["user"].(map[string]any)
+	}
+	if userInfo == nil {
+		if s := hostenv.FirstString(raw, "userInfoRaw"); s != "" {
+			_ = json.Unmarshal([]byte(s), &userInfo)
+		}
+	}
+	userPlan, _ := raw["auth_user_plan_raw"].(map[string]any)
+	if userPlan == nil {
+		userPlan, _ = raw["userPlan"].(map[string]any)
+	}
+	creditUsage, _ := raw["auth_credit_usage_raw"].(map[string]any)
+	if creditUsage == nil {
+		creditUsage, _ = raw["creditUsage"].(map[string]any)
+	}
+
+	tok := spi.NonEmptyOr(
+		hostenv.FirstString(raw, "access_token", "accessToken", "token", "security_oauth_token", "securityOauthToken"),
+		hostenv.FirstString(userInfo, "token", "securityOauthToken", "accessToken", "access_token"),
+	)
+	if tok == "" && isQoderHint {
+		tok = hostenv.FirstString(raw, "raw_token")
+	}
+	refreshTok := spi.NonEmptyOr(hostenv.FirstString(raw, "refreshToken", "refresh_token"), hostenv.FirstString(userInfo, "refreshToken", "refresh_token"))
+	if tok == "" && refreshTok == "" {
 		return spi.UpsertAccountCmd{}, false, nil
 	}
 	loginSrc := strings.ToLower(strings.TrimSpace(hostenv.FirstString(raw, "login_source")))
-	isQoderHint := hintLow == PlatformID || strings.Contains(hintLow, "qoder") ||
-		loginSrc == "qoder_cn" || loginSrc == "qoder" || raw["qoderUsage"] != nil
-	if !isQoderHint {
+	hasQoderShape := isQoderHint || loginSrc == "qoder_cn" || loginSrc == "qoder" ||
+		raw["qoderUsage"] != nil || raw["auth_user_info_raw"] != nil || raw["auth_credit_usage_raw"] != nil || raw["auth_user_plan_raw"] != nil
+	if !hasQoderShape {
 		return spi.UpsertAccountCmd{}, false, nil
 	}
-	userInfo, _ := raw["userInfo"].(map[string]any)
-	userPlan, _ := raw["userPlan"].(map[string]any)
-	creditUsage, _ := raw["creditUsage"].(map[string]any)
-	ch := detectChannelFromMaps(hint, userInfo, userPlan)
+
+	chHint := spi.NonEmptyOr(hostenv.FirstString(raw, "_mote_channel", "channel"), hint)
+	if chHint != "" {
+		if err := validateChannelMarker(userInfo, userPlan, chHint); err != nil {
+			return spi.UpsertAccountCmd{}, false, err
+		}
+		if err := validateChannelMarker(raw, nil, chHint); err != nil {
+			return spi.UpsertAccountCmd{}, false, err
+		}
+	}
+	ch := detectChannelFromMaps(chHint, userInfo, userPlan)
 	if userInfo == nil {
 		ch = detectChannelFromMaps(ch, raw, nil)
 	}
 	if err := validateChannelMarker(userInfo, userPlan, ch); err != nil {
 		return spi.UpsertAccountCmd{}, false, err
 	}
-	uid := spi.NonEmptyOr(hostenv.FirstString(userInfo, "id", "user_id"), hostenv.FirstString(raw, "user_id", "userId", "uid", "id"))
-	email := strings.ToLower(spi.NonEmptyOr(hostenv.FirstString(userInfo, "email"), spi.NonEmptyOr(hostenv.FirstString(raw, "email"), "unknown@qoder.local")))
-	name := spi.NonEmptyOr(hostenv.FirstString(userInfo, "name", "nickname"), hostenv.FirstString(raw, "displayName", "name", "nickname"))
-	exp := parseQoderMillis(raw["expiresAt"])
-	if exp == 0 {
-		exp = parseQoderMillis(raw["expires_at"])
-	}
+	uid := spi.NonEmptyOr(hostenv.FirstString(raw, "user_id", "userId", "uid"), hostenv.FirstString(userInfo, "id", "user_id", "uid"))
+	email := strings.ToLower(spi.NonEmptyOr(hostenv.FirstString(raw, "email"), spi.NonEmptyOr(hostenv.FirstString(userInfo, "email"), "unknown@qoder.local")))
+	name := spi.NonEmptyOr(hostenv.FirstString(raw, "display_name", "displayName", "name", "nickname"), hostenv.FirstString(userInfo, "name", "nickname"))
+	exp := parseQoderMillis(hostenv.FirstNonNil(raw["expires_at"], raw["expiresAt"], userInfo["expireTime"]))
 	in := upsertInput{
 		Email: email, UserID: uid, DisplayName: name, Channel: ch,
-		PlanType:       hostenv.FirstString(raw, "planType", "plan_type"),
+		PlanType:       hostenv.FirstString(raw, "plan_type", "planType"),
 		ExpiresAt:      exp,
 		AccessToken:    tok,
-		RefreshToken:   hostenv.FirstString(raw, "refreshToken", "refresh_token"),
+		RefreshToken:   refreshTok,
 		UserInfoRaw:    userInfo,
 		UserPlanRaw:    userPlan,
 		CreditUsageRaw: creditUsage,
@@ -356,6 +405,13 @@ func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAcc
 	cmd, err := p.buildUpsertCmd(in, "")
 	if err != nil {
 		return spi.UpsertAccountCmd{}, false, err
+	}
+	cmd.Tags = hostenv.ExtractStringSlice(raw, "tags")
+	cmd.Notes = hostenv.FirstString(raw, "notes", "account_note", "note")
+	for _, r := range []string{email, uid, hostenv.FirstString(raw, "id")} {
+		if r != "" && r != "unknown@qoder.local" {
+			cmd.ImportRefKeys = append(cmd.ImportRefKeys, strings.ToLower(r))
+		}
 	}
 	return cmd, true, nil
 }

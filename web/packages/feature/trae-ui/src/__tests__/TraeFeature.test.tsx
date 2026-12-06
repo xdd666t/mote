@@ -6,6 +6,8 @@ describe("@mote/feature-trae-ui", () => {
     expect(traeFeatureManifest.id).toBe("trae");
     expect(traeAIPlugin.id).toBe("trae");
     expect(typeof traeAIPlugin.renderAccountCard).toBe("function");
-    expect(typeof traeAIPlugin.renderImportTab).toBe("function");
+    expect(typeof traeAIPlugin.renderImportLocalExtras).toBe("function");
+    expect(typeof traeAIPlugin.renderToolbarAfterFilterExtra).toBe("function");
+    expect(typeof traeAIPlugin.renderDetailBody).toBe("function");
   });
 });

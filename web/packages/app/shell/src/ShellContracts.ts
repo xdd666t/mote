@@ -90,7 +90,7 @@ export interface SideNavSections {
 }
 
 /**
- * 将侧边栏主导航拆分为上方主工坊区（可拖拽排序与移除 + 临时选中）与下方固定工具区（系统工具等底部锚定项，固定于百宝箱正上方且仍支持移除）。
+ * 将侧边栏主导航拆分为上方主功能区（可拖拽排序与移除 + 临时选中）与下方固定工具区（系统工具等底部锚定项，固定于百宝箱正上方且仍支持移除）。
  */
 export function buildSideNavSections(
   pinnedRouteIds: readonly MainRouteId[],
@@ -146,7 +146,7 @@ export function buildSideNavSections(
 }
 
 /**
- * 构建侧边栏主导航完整平铺列表（上方主工坊区 + 底部固定工具区）。
+ * 构建侧边栏主导航完整平铺列表（上方主功能区 + 底部固定工具区）。
  */
 export function buildSideNavItems(
   pinnedRouteIds: readonly MainRouteId[],

@@ -175,7 +175,7 @@ export const BoundlessToolboxSection: React.FC = () => {
       });
       const parsed = applySnapshot(res, false);
       showMoteToast(
-        parsed.version ? `无界工坊已更新至 v${parsed.version}` : "无界工坊已完成升级",
+        parsed.version ? `无界扩展已更新至 v${parsed.version}` : "无界扩展已完成升级",
         { tone: "success" },
       );
     } catch (err) {
@@ -196,7 +196,7 @@ export const BoundlessToolboxSection: React.FC = () => {
     await runAction(
       "install",
       () => env.backend.call("boundless.install", {}),
-      "无界工坊已安装并挂载至百宝箱",
+      "无界扩展已安装并挂载至百宝箱",
     );
   };
 
@@ -209,7 +209,7 @@ export const BoundlessToolboxSection: React.FC = () => {
       setUpgradeDialogOpen(true);
     } else {
       showMoteToast(
-        parsed.update.message || `无界工坊已是最新版本 (v${parsed.version || "0.1.0"})`,
+        parsed.update.message || `无界扩展已是最新版本 (v${parsed.version || "0.1.0"})`,
         { tone: "info" },
       );
     }
@@ -234,7 +234,7 @@ export const BoundlessToolboxSection: React.FC = () => {
     await runAction(
       "mount-local",
       () => env.backend.call("boundless.mountLocal", { path: picked.path! }),
-      "无界工坊已挂载至百宝箱",
+      "无界扩展已挂载至百宝箱",
     );
   };
 
@@ -274,7 +274,7 @@ export const BoundlessToolboxSection: React.FC = () => {
       snapshot.enabledWorkshops.length > 0 ? new Set(snapshot.enabledWorkshops) : new Set(allIds);
     if (currentEnabled.has(workshopId)) {
       if (currentEnabled.size <= 1) {
-        showMoteToast("至少保留 1 个工坊，或直接卸载无界模块", { tone: "warning" });
+        showMoteToast("至少保留 1 个扩展功能，或直接卸载无界扩展", { tone: "warning" });
         return;
       }
       currentEnabled.delete(workshopId);
@@ -335,7 +335,7 @@ export const BoundlessToolboxSection: React.FC = () => {
             className="shrink-0 whitespace-nowrap text-[13px] font-semibold leading-none"
             style={{ color: "var(--mote-text-primary)" }}
           >
-            无界工坊
+            无界扩展
           </span>
           <span className="shrink-0">
             {installed ? (
@@ -353,7 +353,7 @@ export const BoundlessToolboxSection: React.FC = () => {
             {liveProgressText
               ? liveProgressText
               : installed
-                ? `${enabledSet.size}/${workshops.length} 个工坊 · ${modeShortLabel(snapshot?.mode ?? "", Boolean(snapshot?.nativeBackend))}`
+                ? `${enabledSet.size}/${workshops.length} 个功能 · ${modeShortLabel(snapshot?.mode ?? "", Boolean(snapshot?.nativeBackend))}`
                 : "视觉 · Office · 音视频 · 极客 · 引擎中心，按需安装与卸载"}
           </span>
         </div>
@@ -458,8 +458,8 @@ export const BoundlessToolboxSection: React.FC = () => {
                   <button
                     type="button"
                     data-testid="boundless-manage-menu-btn"
-                    aria-label="管理无界工坊"
-                    title="管理启用的无界工坊、检查更新与服务"
+                    aria-label="管理无界扩展"
+                    title="管理启用的无界扩展功能、检查更新与服务"
                     disabled={isBusy}
                     className="mote-focus-ring inline-flex h-7 w-7 items-center justify-center rounded-[7px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)] disabled:opacity-45"
                     style={{ color: "var(--mote-text-secondary)" }}
@@ -592,8 +592,8 @@ export const BoundlessToolboxSection: React.FC = () => {
 
       <MoteConfirmDialog
         open={pendingForceUpgrade !== null}
-        title="无界工坊有运行中的后台任务"
-        description="检测到无界工坊正在执行任务（如音视频压制、OCR 或引擎下载）。强制升级将中断当前任务并重启无界引擎，确认继续吗？"
+        title="无界扩展有运行中的后台任务"
+        description="检测到无界扩展正在执行任务（如音视频压制、OCR 或引擎下载）。强制升级将中断当前任务并重启无界引擎，确认继续吗？"
         confirmLabel="强制升级"
         cancelLabel="暂不升级"
         danger
@@ -608,7 +608,7 @@ export const BoundlessToolboxSection: React.FC = () => {
 
       <MoteConfirmDialog
         open={confirmUninstallOpen}
-        title="确认卸载无界工坊？"
+        title="确认卸载无界扩展？"
         description={
           snapshot?.mode === "local-dir"
             ? "卸载后将停止无界引擎，并立即移除侧边栏、百宝箱与命令面板中的全部无界节点（不删除外部本地仓库与已下载的开源引擎）。"

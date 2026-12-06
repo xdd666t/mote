@@ -1,8 +1,10 @@
 import "./generated/rpcContract";
-
 export * from "./types";
 export { KiroIcon } from "./KiroIcon";
-export { KiroPage } from "./KiroPage";
+export { KiroAccountCard } from "./KiroAccountCard";
+export { KiroDetailBody } from "./KiroDetailBody";
 export { KiroCreditsLedgerTab } from "./KiroCreditsLedgerTab";
+export { ActiveKiroSummary, FloatingKiroBody } from "./KiroOverviewAndFloating";
+export { KiroPage } from "./KiroPage";
 export { kiroAIPlugin } from "./plugin";
 export { KIRO_ROUTE_ID, kiroFeatureManifest } from "./manifest";

@@ -227,44 +227,103 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	return st, matchedID
 }
 
+func (p *Plugin) ImportAliases() []string {
+	return []string{PlatformID}
+}
+
+func (p *Plugin) CockpitGroupConfigKeys() []string {
+	return nil
+}
+
+func (p *Plugin) DedupeImportKey(cmd spi.UpsertAccountCmd) string {
+	return strings.ToLower(cmd.ID)
+}
+
 func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAccountCmd, bool, error) {
 	hintLow := strings.ToLower(strings.TrimSpace(hint))
-	at := hostenv.FirstString(raw, "accessToken", "access_token", "token")
-	rt := hostenv.FirstString(raw, "refreshToken", "refresh_token")
+	isKiroHint := hintLow == PlatformID || strings.Contains(hintLow, "kiro")
+
+	authRaw, _ := raw["kiro_auth_token_raw"].(map[string]any)
+	if authRaw == nil {
+		if s := hostenv.FirstString(raw, "authRaw"); s != "" {
+			_ = json.Unmarshal([]byte(s), &authRaw)
+		}
+	}
+	profRaw, _ := raw["kiro_profile_raw"].(map[string]any)
+	usageRaw, _ := raw["kiro_usage_raw"].(map[string]any)
+
+	at := spi.NonEmptyOr(hostenv.FirstString(raw, "accessToken", "access_token", "token"), hostenv.FirstString(authRaw, "accessToken", "access_token"))
+	rt := spi.NonEmptyOr(hostenv.FirstString(raw, "refreshToken", "refresh_token"), hostenv.FirstString(authRaw, "refreshToken", "refresh_token"))
+	if rt == "" && at == "" && isKiroHint {
+		rt = hostenv.FirstString(raw, "raw_token")
+	}
 	if at == "" && rt == "" {
 		return spi.UpsertAccountCmd{}, false, nil
 	}
-	isKiro := hintLow == PlatformID || raw["clientIdHash"] != nil || raw["idcRegion"] != nil ||
-		strings.Contains(strings.ToLower(hostenv.FirstString(raw, "startUrl", "issuerUrl")), "awsapps.com") ||
-		strings.EqualFold(hostenv.FirstString(raw, "authMethod"), "IdC")
+	isKiro := isKiroHint || authRaw != nil || usageRaw != nil ||
+		raw["clientIdHash"] != nil || raw["client_id_hash"] != nil ||
+		raw["idcRegion"] != nil || raw["idc_region"] != nil ||
+		strings.Contains(strings.ToLower(hostenv.FirstString(raw, "startUrl", "start_url", "issuerUrl", "issuer_url")), "awsapps.com") ||
+		strings.EqualFold(hostenv.FirstString(raw, "authMethod", "auth_method"), "IdC")
 	if !isKiro {
 		return spi.UpsertAccountCmd{}, false, nil
 	}
-	authMethod := hostenv.FirstString(raw, "authMethod", "auth_method")
+	authMethod := spi.NonEmptyOr(hostenv.FirstString(raw, "auth_method", "authMethod"), hostenv.FirstString(authRaw, "authMethod", "auth_method"))
+	issuerURL := spi.NonEmptyOr(hostenv.FirstString(raw, "issuer_url", "issuerUrl", "start_url", "startUrl"), hostenv.FirstString(authRaw, "startUrl", "issuerUrl"))
+	clientID := spi.NonEmptyOr(hostenv.FirstString(raw, "client_id", "clientId"), hostenv.FirstString(authRaw, "clientId", "client_id"))
 	if authMethod == "" {
-		if hostenv.FirstString(raw, "clientIdHash", "startUrl", "issuerUrl") != "" {
+		if issuerURL != "" || clientID != "" || hostenv.FirstString(raw, "client_id_hash", "clientIdHash") != "" {
 			authMethod = "IdC"
 		} else {
 			authMethod = "social"
 		}
 	}
+	hash := strings.ToLower(spi.NonEmptyOr(hostenv.FirstString(raw, "client_id_hash", "clientIdHash"), hostenv.FirstString(authRaw, "clientIdHash", "client_id_hash")))
+	if hash == "" && issuerURL != "" {
+		hash = computeClientIDHash(issuerURL)
+	}
+	clientSecret := spi.NonEmptyOr(hostenv.FirstString(raw, "client_secret", "clientSecret"), hostenv.FirstString(authRaw, "clientSecret", "client_secret"))
+	if clientSecret == "" && authRaw != nil {
+		if reg, ok := authRaw["clientRegistration"].(map[string]any); ok {
+			clientSecret = hostenv.FirstString(reg, "clientSecret", "client_secret")
+		}
+	}
+	if authRaw == nil {
+		authRaw = raw
+	}
+	email := strings.ToLower(spi.NonEmptyOr(hostenv.FirstString(raw, "email", "userEmail"), "unknown@kiro.local"))
+	uid := hostenv.FirstString(raw, "user_id", "userId", "sub")
 	in := upsertInput{
-		Email:         strings.ToLower(spi.NonEmptyOr(hostenv.FirstString(raw, "email", "userEmail"), "unknown@kiro.local")),
-		UserID:        hostenv.FirstString(raw, "userId", "user_id", "sub"),
-		LoginProvider: hostenv.FirstString(raw, "loginProvider", "provider"),
+		Email:         email,
+		UserID:        uid,
+		LoginProvider: hostenv.FirstString(raw, "login_provider", "loginProvider", "provider"),
 		AuthMethod:    authMethod,
-		IDCRegion:     spi.NonEmptyOr(hostenv.FirstString(raw, "idcRegion", "region"), "us-east-1"),
-		IssuerURL:     hostenv.FirstString(raw, "issuerUrl", "startUrl", "issuer_url"),
-		ClientID:      hostenv.FirstString(raw, "clientId", "client_id"),
-		ClientIDHash:  strings.ToLower(hostenv.FirstString(raw, "clientIdHash", "client_id_hash")),
-		ClientSecret:  hostenv.FirstString(raw, "clientSecret", "client_secret"),
-		TokenType:     spi.NonEmptyOr(hostenv.FirstString(raw, "tokenType", "token_type"), "Bearer"),
-		ExpiresAt:     hostenv.ParseTimestampMs(raw["expiresAt"]),
+		IDCRegion:     spi.NonEmptyOr(hostenv.FirstString(raw, "idc_region", "idcRegion", "region"), "us-east-1"),
+		IssuerURL:     issuerURL,
+		ClientID:      clientID,
+		ClientIDHash:  hash,
+		Scopes:        hostenv.FirstString(raw, "scopes"),
+		LoginHint:     hostenv.FirstString(raw, "login_hint", "loginHint"),
+		TokenType:     spi.NonEmptyOr(hostenv.FirstString(raw, "token_type", "tokenType"), "Bearer"),
+		ExpiresAt:     hostenv.ParseTimestampMs(hostenv.FirstNonNil(raw["expires_at"], raw["expiresAt"])),
+		Status:        hostenv.FirstString(raw, "status"),
+		StatusReason:  hostenv.FirstString(raw, "status_reason", "statusReason"),
 		AccessToken:   at,
 		RefreshToken:  rt,
-		AuthRaw:       raw,
+		ClientSecret:  clientSecret,
+		AuthRaw:       authRaw,
+		ProfileRaw:    profRaw,
+		UsageRaw:      usageRaw,
 	}
-	return p.buildUpsertCmd(in, ""), true, nil
+	cmd := p.buildUpsertCmd(in, "")
+	cmd.Tags = hostenv.ExtractStringSlice(raw, "tags")
+	cmd.Notes = hostenv.FirstString(raw, "notes", "account_note", "note")
+	for _, r := range []string{email, uid, hostenv.FirstString(raw, "id")} {
+		if r != "" && r != "unknown@kiro.local" {
+			cmd.ImportRefKeys = append(cmd.ImportRefKeys, strings.ToLower(r))
+		}
+	}
+	return cmd, true, nil
 }
 
 func (p *Plugin) SanitizeExportAccount(acc spi.PortableAccount, mode string) spi.PortableAccount {

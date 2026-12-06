@@ -14,6 +14,8 @@ describe("@mote/feature-kiro-ui", () => {
       fxRate: 1,
     });
     expect(extraTabs?.length).toBe(1);
-    expect(extraTabs?.[0]?.id).toBe("credits-ledger");
+    expect(extraTabs?.[0]?.id).toBe("credits");
+    expect(extraTabs?.[0]?.replacesStandardViews).toBe(true);
+    expect(typeof kiroAIPlugin.renderImportAuthExtras).toBe("function");
   });
 });

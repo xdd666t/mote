@@ -22,8 +22,8 @@ export function registerBoundlessToolboxExtension(): void {
 
 /**
  * 挂载在应用根部（App.tsx）的无头同步器：
- * 1. 向百宝箱注册「无界融合模块」管理卡片；
- * 2. 等待 trace 与 boundless.status 就绪后动态装卸无界工坊节点，确保默认不自动占用侧边栏。
+ * 1. 向百宝箱注册「无界扩展」管理卡片；
+ * 2. 等待 trace 与 boundless.status 就绪后动态装卸无界扩展节点，确保默认不自动占用侧边栏。
  */
 export const BoundlessLifecycleSync: React.FC = () => {
   const env = useAppEnvironment();

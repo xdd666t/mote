@@ -58,7 +58,7 @@ func CheckScopeForPaths(scope string, changedPaths []string) []string {
 
 func isPathAllowedForScope(scope, slashPath string) bool {
 	if scope == "platform" {
-		// platform 维护底座与壳层，禁止顺手改独立业务工坊或 AI 微内核内部实现
+		// platform 维护底座与壳层，禁止顺手改独立业务模块或 AI 微内核内部实现
 		if strings.HasPrefix(slashPath, "backend/internal/ai/") ||
 			strings.HasPrefix(slashPath, "web/packages/ai/") ||
 			strings.HasPrefix(slashPath, "web/packages/feature/ai-overview-ui/") {

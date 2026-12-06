@@ -310,7 +310,7 @@ func TestBoundlessUpgradePreservesPinsMergesWorkshopsAndGuardsActiveJobs(t *test
 		t.Fatalf("expected v0.1.0 intact after blocked upgrade, got %s", cur.Version)
 	}
 
-	// 3. 确认 Force 升级到 v0.2.0：保留 InstallID（不清空侧栏固定）且自动纳入新工坊 media
+	// 3. 确认 Force 升级到 v0.2.0：保留 InstallID（不清空侧栏固定）且自动纳入新扩展功能 media
 	snap, err = rt.Upgrade(context.Background(), UpgradeOptions{Source: zipV2, ExpectedSHA256: shaV2, Force: true})
 	if err != nil {
 		t.Fatalf("force upgrade v2 failed: %v", err)

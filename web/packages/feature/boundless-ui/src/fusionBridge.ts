@@ -1,9 +1,4 @@
 import React from "react";
-import {
-  classifyFileExt,
-  type LocalFileKind,
-  type SmartSniffRule,
-} from "@mote/core-foundation";
 import type {
   DropActionSuggestion,
   FeatureCommandEntry,
@@ -67,7 +62,6 @@ export interface BoundlessWorkshopManifest {
   readonly entryPath: string;
   readonly commandEntries?: readonly BoundlessCommandEntry[];
   readonly dropRules?: readonly BoundlessDropRule[];
-  readonly smartSniffPresets?: readonly string[];
 }
 
 export interface BoundlessManifest {
@@ -409,155 +403,6 @@ function resolveDocAutoSubTab(fileNames: readonly string[]): string {
   return "image-to-pdf";
 }
 
-function buildSniffRulesForWorkshop(ws: BoundlessWorkshopManifest): SmartSniffRule[] {
-  const presets = new Set(ws.smartSniffPresets ?? []);
-  const rules: SmartSniffRule[] = [];
-
-  if (presets.has("url-media")) {
-    rules.push({
-      id: `boundless:${ws.id}:url-media`,
-      match: (text) =>
-        /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com|youtu\.be|bilibili\.com|b23\.tv|vimeo\.com|twitter\.com|x\.com|tiktok\.com|douyin\.com|twitch\.tv|soundcloud\.com)\//i.test(
-          text,
-        )
-          ? {
-              id: "sniff-media-url",
-              kind: "url_media",
-              label: "流媒体视频链接",
-              confidence: 98,
-              preview: `可直送 yt-dlp 解析真实格式并离线下载：${text.slice(0, 72)}`,
-              targetRoute: ws.id,
-              targetSubTab: "ytdlp",
-            }
-          : null,
-    });
-  }
-  if (presets.has("jwt")) {
-    rules.push({
-      id: `boundless:${ws.id}:jwt`,
-      match: (text) => {
-        if (!/^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*$/.test(text)) return null;
-        try {
-          const seg = text.split(".")[1]!;
-          const padded = seg.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((seg.length + 3) % 4);
-          const bytes = Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
-          const payload = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
-          const summary = JSON.stringify(payload);
-          return {
-            id: "sniff-jwt",
-            kind: "jwt",
-            label: "JWT 令牌",
-            confidence: 99,
-            preview: `${summary.slice(0, 88)}${summary.length > 88 ? "…" : ""}`,
-            copyValue: JSON.stringify(payload, null, 2),
-            targetRoute: ws.id,
-            targetSubTab: "devtools:jwt",
-          };
-        } catch {
-          return null;
-        }
-      },
-    });
-  }
-  if (presets.has("json")) {
-    rules.push({
-      id: `boundless:${ws.id}:json`,
-      match: (text) => {
-        if (!((text.startsWith("{") && text.endsWith("}")) || (text.startsWith("[") && text.endsWith("]")))) {
-          return null;
-        }
-        try {
-          const parsed = JSON.parse(text);
-          const keys = Array.isArray(parsed)
-            ? `数组 (${parsed.length} 项)`
-            : `对象 (${Object.keys(parsed as object).length} 字段)`;
-          return {
-            id: "sniff-json",
-            kind: "json",
-            label: "JSON 数据",
-            confidence: 96,
-            preview: `合法 ${keys}，可直达 JSON 工作台美化/查 JSONPath`,
-            copyValue: JSON.stringify(parsed, null, 2),
-            targetRoute: ws.id,
-            targetSubTab: "devtools:json",
-          };
-        } catch {
-          return null;
-        }
-      },
-    });
-  }
-  if (presets.has("timestamp")) {
-    rules.push({
-      id: `boundless:${ws.id}:timestamp`,
-      match: (text) => {
-        if (!/^\d{10}$/.test(text) && !/^\d{13}$/.test(text)) return null;
-        const ms = text.length === 10 ? Number(text) * 1000 : Number(text);
-        const dt = new Date(ms);
-        if (dt.getFullYear() < 1990 || dt.getFullYear() > 2100) return null;
-        const iso = dt.toLocaleString("zh-CN", { hour12: false });
-        return {
-          id: "sniff-timestamp",
-          kind: "timestamp",
-          label: text.length === 10 ? "Unix 秒级时间戳" : "Unix 毫秒时间戳",
-          confidence: 94,
-          preview: `${iso} (${dt.toISOString()})`,
-          copyValue: iso,
-          targetRoute: ws.id,
-          targetSubTab: "devtools:cron",
-        };
-      },
-    });
-  }
-  if (presets.has("cron")) {
-    rules.push({
-      id: `boundless:${ws.id}:cron`,
-      match: (text) =>
-        /^([*\d/,LW?-]+\s+){4,5}[*\d/,LW?-]+$/.test(text) && !text.includes("://")
-          ? {
-              id: "sniff-cron",
-              kind: "cron",
-              label: "Cron 定时表达式",
-              confidence: 88,
-              preview: `表达式「${text}」，可解析中文语义与触发时间`,
-              targetRoute: ws.id,
-              targetSubTab: "devtools:cron",
-            }
-          : null,
-    });
-  }
-  const pathMatchers: Array<{ preset: string; test: (k: LocalFileKind) => boolean; fallback?: boolean }> = [
-    { preset: "path-image", test: (k) => k === "image" },
-    { preset: "path-doc", test: (k) => k === "pdf" || k === "office" },
-    { preset: "path-media", test: (k) => k === "video" || k === "audio" },
-    {
-      preset: "path-other",
-      test: (k) => k !== "image" && k !== "pdf" && k !== "office" && k !== "video" && k !== "audio",
-      fallback: true,
-    },
-  ];
-  for (const pm of pathMatchers) {
-    if (!presets.has(pm.preset)) continue;
-    rules.push({
-      id: `boundless:${ws.id}:${pm.preset}`,
-      fallbackOnly: pm.fallback,
-      match: (text) => {
-        if (!/^[a-zA-Z]:\\[^\n<>|"?*]+$/.test(text)) return null;
-        if (!pm.test(classifyFileExt(text))) return null;
-        return {
-          id: `sniff-path-${ws.id}`,
-          kind: "path",
-          label: "本机文件路径",
-          confidence: 92,
-          preview: "已识别为本机文件路径",
-          targetRoute: ws.id,
-        };
-      },
-    });
-  }
-  return rules;
-}
-
 export function buildBoundlessFeatureManifest(
   ws: BoundlessWorkshopManifest,
   opts: {
@@ -623,6 +468,5 @@ export function buildBoundlessFeatureManifest(
       }
       return out;
     },
-    smartSniffRules: buildSniffRulesForWorkshop(ws),
   };
 }

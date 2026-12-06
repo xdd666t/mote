@@ -200,7 +200,7 @@ func fetchAndValidateManifest(ctx context.Context, client *http.Client, rawEndpo
 		return nil, manifestHeader{}, fmt.Errorf("无界清单 JSON 格式无效: %w", err)
 	}
 	if len(hdr.Workshops) == 0 {
-		return nil, manifestHeader{}, fmt.Errorf("无界清单未包含任何可挂载工坊节点")
+		return nil, manifestHeader{}, fmt.Errorf("无界清单未包含任何可挂载扩展节点")
 	}
 	if hdr.ProtocolVersion != "" && !strings.HasPrefix(hdr.ProtocolVersion, "1.") {
 		return nil, manifestHeader{}, fmt.Errorf("不兼容的无界协议版本: %s", hdr.ProtocolVersion)

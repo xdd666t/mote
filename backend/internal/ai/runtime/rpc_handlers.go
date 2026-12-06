@@ -67,6 +67,10 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		}
 		return r.BuildPlatformSnapshot(ctx, p.Platform)
 	})
+	reg.Register("ai.importAllLocal", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		ov, count := r.ImportAllLocal(ctx)
+		return map[string]any{"importedCount": count, "overview": ov}, nil
+	})
 	reg.Register("ai.switchAccount", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		opts, err := contract.DecodeParams[spi.SwitchOptions](raw)
 		if err != nil {
@@ -90,13 +94,22 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 	})
 	reg.Register("ai.refreshAll", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
-			Scope string `json:"scope"`
+			Scope        string   `json:"scope"`
+			PriorityKeys []string `json:"priorityKeys"`
 		}](raw)
 		if err != nil {
 			return nil, err
 		}
 		sc := strings.ToLower(strings.TrimSpace(p.Scope))
-		var targets []automation.RefreshTarget
+		prioOrder := make(map[string]int, len(p.PriorityKeys))
+		for idx, k := range p.PriorityKeys {
+			if clean := strings.ToLower(strings.TrimSpace(k)); clean != "" {
+				prioOrder[clean] = idx
+			}
+		}
+		var prioTargets, restTargets []automation.RefreshTarget
+		prioBuckets := make([]automation.RefreshTarget, len(p.PriorityKeys))
+		prioSet := make([]bool, len(p.PriorityKeys))
 		for _, plug := range r.AllPlugins() {
 			plat := plug.Descriptor().ID
 			if sc != "" && sc != "all" && sc != plat {
@@ -104,9 +117,21 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 			}
 			accs, _ := r.Repo.ListAccounts(ctx, plat)
 			for _, a := range accs {
-				targets = append(targets, automation.RefreshTarget{Platform: plat, AccountID: a.ID})
+				t := automation.RefreshTarget{Platform: plat, AccountID: a.ID}
+				if idx, ok := prioOrder[strings.ToLower(plat+":"+a.ID)]; ok {
+					prioBuckets[idx] = t
+					prioSet[idx] = true
+				} else {
+					restTargets = append(restTargets, t)
+				}
 			}
 		}
+		for i, ok := range prioSet {
+			if ok {
+				prioTargets = append(prioTargets, prioBuckets[i])
+			}
+		}
+		targets := append(prioTargets, restTargets...)
 		taskID := r.Automation.LaunchAsyncRefreshTargets("refresh_all", targets, true)
 		return map[string]any{"taskId": taskID}, nil
 	})
@@ -244,6 +269,25 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if !ok {
 			return nil, fmt.Errorf("未注册的 AI 平台: %s", p.Platform)
 		}
+		if err = plug.LaunchClient(ctx, p.Target); err != nil {
+			return nil, err
+		}
+		r.InvalidateReconcileCache()
+		return r.BuildPlatformSnapshot(ctx, p.Platform)
+	})
+	reg.Register("ai.restartClient", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+			Target   string `json:"target"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		plug, ok := r.Plugin(p.Platform)
+		if !ok {
+			return nil, fmt.Errorf("未注册的 AI 平台: %s", p.Platform)
+		}
+		_ = plug.StopClient(ctx, p.Target)
 		if err = plug.LaunchClient(ctx, p.Target); err != nil {
 			return nil, err
 		}

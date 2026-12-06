@@ -143,7 +143,7 @@ func (s *Server) RegisterHTTPHandler(pattern string, fn http.HandlerFunc) {
 	s.mu.Unlock()
 }
 
-// AllowCORSHeaders 允许业务工坊按需声明自定义本地请求头，避免 desktopipc 硬编码单模块私货。
+// AllowCORSHeaders 允许业务模块按需声明自定义本地请求头，避免 desktopipc 硬编码单模块私货。
 func (s *Server) AllowCORSHeaders(headers ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

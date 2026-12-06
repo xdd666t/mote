@@ -232,8 +232,6 @@ export const BoundlessWorkshopHost: React.FC<BoundlessWorkshopHostProps> = ({
             sourceLabel: msg.payload.sourceLabel,
           });
           break;
-        case "boundless:add-to-file-tray":
-          break;
         case "boundless:toast":
           showMoteToast(msg.message, { tone: msg.tone });
           break;
@@ -329,7 +327,7 @@ export const BoundlessWorkshopHost: React.FC<BoundlessWorkshopHostProps> = ({
         <AlertTriangle size={24} style={{ color: "var(--mote-warning)" }} />
         <div className="text-sm font-semibold">无界融合服务未运行</div>
         <p className="max-w-[360px] text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-          请前往「百宝箱 → 无界融合模块」重新启动或挂载无界服务。
+          请前往「百宝箱 → 无界扩展」重新启动或挂载无界服务。
         </p>
         <MoteButton size="sm" variant="primary" onClick={() => nav.navigate(MainRouteIds.toolbox)}>
           前往百宝箱
@@ -363,7 +361,7 @@ export const BoundlessWorkshopHost: React.FC<BoundlessWorkshopHostProps> = ({
             <>
               <AlertTriangle size={22} style={{ color: "var(--mote-warning)" }} />
               <div className="text-xs font-semibold">
-                加载无界工坊「{workshop.label}」超时
+                加载无界扩展「{workshop.label}」超时
               </div>
               <p className="max-w-[380px] text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
                 请检查无界服务（{endpointUrl}）是否正常响应，或点击重试。

@@ -1,28 +1,42 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Activity, Layers, Shield, Users } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { showMoteToast } from "@mote/core-design-system";
+import { useOptionalMoteNavigation } from "@mote/core-navigation";
 import {
+  DefaultGlobalAISettings,
+  effectiveGroupFilters,
   filterAccountEnvelopes,
+  hasActiveAccountFilter,
+  normalizeSortBy,
   useAIPlatformPlugin,
   useAIStore,
   useForegroundActiveRefresh,
   usePlatformSnapshot,
   usePlatformTabFilter,
-  type PublicAccountEnvelope,
+  type AccountHealth,
+  type CompactAccountItem,
+  type PlatformSubTab,
+  type UnifiedTableRow,
 } from "@mote/ai-sdk";
-import { PlatformUsageView, openPlatformUsageWindow, usePlatformUsage } from "@mote/ai-usage";
-import { AccountCardFrame } from "./components/AccountCardFrame";
-import { AccountFilterBar } from "./components/AccountFilterBar";
+import { openPlatformUsageWindow, usePlatformUsage } from "@mote/ai-usage";
 import { AIEmptyState } from "./components/AIEmptyState";
+import { AIHubLoadingSkeleton } from "./components/AIHubLoadingSkeleton";
 import { BatchActionBar } from "./components/BatchActionBar";
-import { PlatformHeaderBar } from "./components/PlatformHeaderBar";
-import { ProgressBanner } from "./components/ProgressBanner";
-import { CompactAccountTable, SortableAccountGrid } from "./components/SortableAccountGrid";
+import { PlatformToolbar } from "./components/PlatformToolbar";
+import { SortableAccountGrid } from "./components/SortableAccountGrid";
+import { QuotaRefreshModeBadges } from "./dialogs/QuotaRefreshStrategyDialog";
 import { AutomationPanel } from "./panels/AutomationPanel";
 import { InstancesPanel } from "./panels/InstancesPanel";
+import { CompactAccountGrid } from "./views/CompactAccountGrid";
+import { CompactAccountTable } from "./views/CompactAccountTable";
+import {
+  defaultToCompactItem,
+  defaultToTableRow,
+  mergeVisibleReorder,
+  toggleStringItem,
+} from "./workbenchHelpers";
 
-export type WorkbenchSubTab = "accounts" | "instances" | "automation" | "usage";
+export type WorkbenchSubTab = PlatformSubTab;
 
 const EMPTY_SELECTED_IDS: readonly string[] = [];
 
@@ -34,75 +48,117 @@ export interface StandardPlatformWorkbenchProps {
 }
 
 /**
- * 可选的“一站式标准平台工作台”组合件：
- * 串联平台顶栏、筛选栏、批量操作、可拖拽账号网格/表格、隔离多开、自动化守护与用量统计。
- * 任何独立平台包既可直接复用本组件，也可完全放弃它并自由拼装底层积木。
+ * 标准 AI 平台工作台布局（严格复刻 v0.1.37 单行紧凑工具栏、筛选浮层、三视图、隔离多开与自动守护）：
+ * 全部平台特有能力通过 `AIPlatformClientPlugin` 声明式元数据与插槽注入，零硬编码平台名。
  */
 export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps> = ({
   platform,
-  initialSubTab = "accounts",
+  initialSubTab,
   headerExtra,
   aboveGrid,
 }) => {
   const cleanPlatform = platform.trim().toLowerCase();
   const env = useAppEnvironment();
+  const nav = useOptionalMoteNavigation();
   const plugin = useAIPlatformPlugin(cleanPlatform);
   const snapshot = usePlatformSnapshot(cleanPlatform);
+  const overview = useAIStore((s) => s.overview);
   const loading = useAIStore((s) => Boolean(s.loadingPlatforms[cleanPlatform]));
   const loadPlatform = useAIStore((s) => s.loadPlatform);
-  const reload = async () => {
-    await loadPlatform(cleanPlatform);
-  };
-  const { filter, patchFilter, resetFilter } = usePlatformTabFilter(cleanPlatform);
-  const usageCtrl = usePlatformUsage(
-    env,
-    snapshot?.descriptor.supportsUsage ? [cleanPlatform] : [],
+  const {
+    filter,
+    patchFilter,
+    resetFilter,
+    selectPreset,
+    savePreset,
+    deletePreset,
+  } = usePlatformTabFilter(cleanPlatform);
+
+  const subTab = useAIStore(
+    (s) => s.platformSubTabs[cleanPlatform] ?? initialSubTab ?? "accounts",
   );
-  const usageSummaries = usageCtrl.summariesByPlatform[cleanPlatform] ?? {};
-
-  useForegroundActiveRefresh(cleanPlatform);
-
-  const [subTab, setSubTab] = useState<WorkbenchSubTab>(initialSubTab);
-  const [savingGuard, setSavingGuard] = useState(false);
-
-  useEffect(() => {
-    setSubTab(initialSubTab);
-  }, [initialSubTab, cleanPlatform]);
-
+  const setPlatformSubTab = useAIStore((s) => s.setPlatformSubTab);
   const viewMode = useAIStore((s) => s.viewMode);
-  const setViewMode = useAIStore((s) => s.setViewMode);
+  const cycleViewMode = useAIStore((s) => s.cycleViewMode);
+  const currentFirst = useAIStore((s) => s.currentFirst);
+  const setCurrentFirst = useAIStore((s) => s.setCurrentFirst);
+  const refreshingAll = useAIStore((s) => s.refreshingAll);
+  const reconciling = useAIStore((s) => s.reconciling);
+  const batchBusy = useAIStore((s) => s.batchBusy);
   const busyIds = useAIStore((s) => s.busyAccountIds);
-  const progress = useAIStore((s) => s.progress);
-  const clearProgress = useAIStore((s) => s.clearProgress);
+  const busySwitchKey = useAIStore((s) => s.busySwitchKey);
+  const busyCheckinId = useAIStore((s) => s.busyCheckinId);
+  const activeRefreshKey = useAIStore(
+    (s) =>
+      s.busyRefreshKey ??
+      (s.progress?.status === "running" && s.progress.currentKey ? s.progress.currentKey : null),
+  );
   const selectedIds = useAIStore((s) => s.selectedIds[cleanPlatform] ?? EMPTY_SELECTED_IDS);
   const toggleSelect = useAIStore((s) => s.toggleSelectAccount);
   const selectAll = useAIStore((s) => s.selectAllAccounts);
   const clearSelection = useAIStore((s) => s.clearSelection);
   const openDialog = useAIStore((s) => s.openDialog);
+  const togglePrivacyMode = useAIStore((s) => s.togglePrivacyMode);
   const importLocal = useAIStore((s) => s.importLocal);
+  const importAllLocal = useAIStore((s) => s.importAllLocal);
+  const reconcileAll = useAIStore((s) => s.reconcileAll);
   const switchAccount = useAIStore((s) => s.switchAccount);
   const refreshAccount = useAIStore((s) => s.refreshAccount);
   const refreshAll = useAIStore((s) => s.refreshAll);
   const batchRefresh = useAIStore((s) => s.batchRefresh);
-  const deleteAccounts = useAIStore((s) => s.deleteAccounts);
-  const reorderAccounts = useAIStore((s) => s.reorderAccounts);
+  const batchUpdateTags = useAIStore((s) => s.batchUpdateTags);
   const batchAssignGroup = useAIStore((s) => s.batchAssignGroup);
-  const launchClient = useAIStore((s) => s.launchClient);
-  const stopClient = useAIStore((s) => s.stopClient);
+  const reorderAccounts = useAIStore((s) => s.reorderAccounts);
+  const restartClient = useAIStore((s) => s.restartClient);
   const performCheckin = useAIStore((s) => s.performCheckin);
-  const performCheckinAll = useAIStore((s) => s.performCheckinAll);
-  const updatePlatformSettings = useAIStore((s) => s.updatePlatformSettings);
+  const upsertTag = useAIStore((s) => s.upsertTag);
+  const startOAuth = useAIStore((s) => s.startOAuth);
 
-  const visibleAccounts = useMemo(() => {
-    if (!snapshot) return [];
-    return filterAccountEnvelopes(snapshot.accounts, filter);
-  }, [snapshot, filter]);
+  useForegroundActiveRefresh(cleanPlatform);
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // 响应外部导航 relay（subTab: accounts / instances / automation）
+  const pendingRelayId =
+    nav?.pendingRelay?.targetRoute === cleanPlatform ? nav.pendingRelay.id : null;
+  useEffect(() => {
+    if (!pendingRelayId || !nav) return;
+    const relay = nav.consumeRelay(cleanPlatform);
+    const sub = relay?.subTab;
+    if (sub === "accounts" || sub === "instances" || sub === "automation") {
+      setPlatformSubTab(cleanPlatform, sub);
+    }
+  }, [pendingRelayId, nav, cleanPlatform, setPlatformSubTab]);
+
+  const usagePlatforms = useMemo<readonly string[]>(
+    () => (snapshot && snapshot.descriptor.supportsUsage && subTab === "accounts" ? [cleanPlatform] : []),
+    [snapshot, subTab, cleanPlatform],
+  );
+  const platformUsage = usePlatformUsage(env, usagePlatforms);
+  const usageSummaries = platformUsage.summariesByPlatform[cleanPlatform];
+
+  const reload = async () => {
+    await loadPlatform(cleanPlatform);
+  };
+
+  const accounts = snapshot?.accounts ?? [];
+  const groups = snapshot?.groups ?? [];
+  const registeredTags = snapshot?.tags ?? [];
+  const globalSettings =
+    snapshot?.globalSettings ?? overview?.globalSettings ?? DefaultGlobalAISettings;
+  const privacy = globalSettings.privacyMode;
+  const activeAccountId = snapshot?.activeAccountId ?? "";
+  const groupFilters = useMemo(() => effectiveGroupFilters(filter), [filter]);
 
   const groupNameMap = useMemo(() => {
     const m = new Map<string, string>();
-    for (const g of snapshot?.groups ?? []) m.set(g.id, g.name);
+    for (const g of groups) m.set(g.id, g.name);
     return m;
-  }, [snapshot?.groups]);
+  }, [groups]);
 
   const proxyNameMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -116,30 +172,96 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
     return m;
   }, [snapshot?.fingerprintProfiles]);
 
-  if (!snapshot) {
-    return (
-      <div
-        data-testid={`platform-workbench-loading-${cleanPlatform}`}
-        className="flex h-64 items-center justify-center text-xs"
-        style={{ color: "var(--mote-text-tertiary)" }}
-      >
-        {loading ? "正在加载平台数据..." : "平台尚未就绪"}
-      </div>
-    );
-  }
+  const categoryCounts = useMemo(() => {
+    const tierCounts: Record<string, number> = {};
+    const groupCounts: Record<string, number> = {};
+    const tagCounts: Record<string, number> = {};
+    for (const t of registeredTags) {
+      if (t.platform === cleanPlatform && !(t.name in tagCounts)) {
+        tagCounts[t.name] = 0;
+      }
+    }
+    for (const acc of accounts) {
+      const tk = acc.projection.tierKey;
+      if (tk) tierCounts[tk] = (tierCounts[tk] ?? 0) + 1;
+      const gk = acc.groupId ? acc.groupId : "__ungrouped__";
+      groupCounts[gk] = (groupCounts[gk] ?? 0) + 1;
+      for (const tg of acc.tags ?? []) {
+        if (tg) tagCounts[tg] = (tagCounts[tg] ?? 0) + 1;
+      }
+    }
+    return { tierCounts, groupCounts, tagCounts };
+  }, [accounts, registeredTags, cleanPlatform]);
 
-  const { descriptor } = snapshot;
-  const privacyMode = snapshot.globalSettings.privacyMode;
-  const recommendedId = snapshot.summary.recommended?.id;
-  const activeProgress =
-    progress && (!progress.platform || progress.platform === cleanPlatform) ? progress : null;
+  const scopedTags = useMemo(() => {
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    const reg = registeredTags
+      .filter((t) => t.platform === cleanPlatform)
+      .slice()
+      .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+    for (const t of reg) {
+      const lower = t.name.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      ordered.push(t.name);
+    }
+    for (const tg of Object.keys(categoryCounts.tagCounts)) {
+      const lower = tg.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      ordered.push(tg);
+    }
+    return ordered;
+  }, [registeredTags, cleanPlatform, categoryCounts.tagCounts]);
+
+  const scopedTiers = useMemo(() => Object.keys(categoryCounts.tierCounts), [categoryCounts.tierCounts]);
+
+  const visibleAccounts = useMemo(
+    () =>
+      filterAccountEnvelopes(accounts, filter, {
+        activeAccountId,
+        currentFirst,
+      }),
+    [accounts, filter, activeAccountId, currentFirst],
+  );
+
+  const visibleKeys = useMemo(
+    () => visibleAccounts.map((a) => `${cleanPlatform}:${a.id}`),
+    [visibleAccounts, cleanPlatform],
+  );
+
+  const selectedKeySet = useMemo(
+    () => new Set(selectedIds.map((id) => `${cleanPlatform}:${id}`)),
+    [selectedIds, cleanPlatform],
+  );
+
+  const hasActiveFilter = hasActiveAccountFilter(filter);
+  const sortNorm = normalizeSortBy(filter.sortBy);
+  const canDragSort =
+    subTab === "accounts" && sortNorm === "manual" && visibleAccounts.length > 1;
+  const showFilterPopover =
+    Boolean(snapshot) && subTab === "accounts" && (accounts.length > 0 || hasActiveFilter);
+
+  const copyText = (text: string, label = "内容") => {
+    void env.backend
+      .call("host.writeClipboard", { text })
+      .then(() => showMoteToast(`已复制${label}`))
+      .catch(() => showMoteToast("复制失败"));
+  };
+
+  const openExternal = (url: string) => {
+    void env.backend.call("host.openExternal", { url }).catch(() => {
+      showMoteToast("无法打开外部链接");
+    });
+  };
 
   const handleSwitch = async (id: string) => {
     try {
       const res = await switchAccount({
         platform: cleanPlatform,
         id,
-        restartClient: snapshot.globalSettings.restartOnSwitch,
+        restartClient: globalSettings.restartOnSwitch,
       });
       showMoteToast(res.message || `已切换至 ${res.accountLabel}`);
     } catch (err) {
@@ -147,7 +269,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
     }
   };
 
-  const handleRefresh = async (id: string) => {
+  const handleRefreshOne = async (id: string) => {
     try {
       await refreshAccount(cleanPlatform, id, true);
       showMoteToast("配额已刷新");
@@ -165,6 +287,26 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
     }
   };
 
+  const handleImportAllLocal = async () => {
+    try {
+      const res = await importAllLocal();
+      showMoteToast(res.importedCount > 0 ? `已一键导入 ${res.importedCount} 个本机账号` : "未检测到新的本机账号");
+      await loadPlatform(cleanPlatform);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "一键导入失败");
+    }
+  };
+
+  const handleReconcile = async () => {
+    try {
+      await reconcileAll();
+      await loadPlatform(cleanPlatform);
+      showMoteToast("已完成本机登录态校准");
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "校准失败");
+    }
+  };
+
   const handleCheckinOne = async (id: string) => {
     try {
       const res = await performCheckin(cleanPlatform, id);
@@ -174,249 +316,471 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
     }
   };
 
-  const handleCheckinAll = async () => {
-    try {
-      const log = await performCheckinAll(cleanPlatform, "manual");
-      showMoteToast(`批量签到完成：成功 ${log.successCount}，已签 ${log.alreadyCheckedCount}，失败 ${log.failedCount}`);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "批量签到失败");
+  const handleReorder = (reorderedVisibleIds: string[]) => {
+    if (!snapshot) return;
+    const allSortedIds = accounts
+      .slice()
+      .sort((a, b) => a.priority - b.priority)
+      .map((a) => a.id);
+    if (
+      currentFirst &&
+      activeAccountId &&
+      reorderedVisibleIds.includes(activeAccountId) &&
+      reorderedVisibleIds[0] !== activeAccountId
+    ) {
+      setCurrentFirst(false);
+      showMoteToast("已取消当前号置顶以应用手动排序");
     }
+    void reorderAccounts(cleanPlatform, mergeVisibleReorder(allSortedIds, reorderedVisibleIds));
   };
 
-  const handleOpenUsage = async (accountKey?: string) => {
-    const ok = await openPlatformUsageWindow(env, cleanPlatform, accountKey || "all");
-    if (!ok) {
-      setSubTab("usage");
-    }
-  };
+  const activeUsageKey = useMemo(() => {
+    if (!snapshot || !activeAccountId) return "all";
+    const active = snapshot.accounts.find((a) => a.id === activeAccountId);
+    const candidate = active?.identity || active?.projection.title || active?.id || "all";
+    return candidate.trim().toLowerCase() || "all";
+  }, [snapshot, activeAccountId]);
 
-  const renderCard = (acc: PublicAccountEnvelope) => {
-    const px = snapshot.accountProxies[acc.id];
-    const proxyLabel =
-      px?.mode === "profile" && px.profileId
-        ? proxyNameMap.get(px.profileId)
-        : px?.mode === "direct"
-          ? "直连"
-          : undefined;
-    const fpId = snapshot.accountFingerprints[acc.id];
-    const fingerprintLabel = fpId ? fpNameMap.get(fpId) : undefined;
-    const usageSummary = usageSummaries[acc.id] ?? usageSummaries[acc.identity];
+  const compactItems = useMemo<CompactAccountItem[]>(() => {
+    if (viewMode !== "compact") return [];
+    return visibleAccounts.map((acc) => {
+      const ctx = {
+        isActive: activeAccountId === acc.id,
+        privacyMode: privacy,
+        nowMs,
+        groupName: acc.groupId ? groupNameMap.get(acc.groupId) : undefined,
+        refreshing: activeRefreshKey === `${cleanPlatform}:${acc.id}`,
+      };
+      return plugin?.toCompactItem
+        ? plugin.toCompactItem(acc, ctx)
+        : defaultToCompactItem(acc, ctx);
+    });
+  }, [viewMode, visibleAccounts, activeAccountId, privacy, nowMs, groupNameMap, activeRefreshKey, cleanPlatform, plugin]);
 
-    const ctx = {
-      account: acc,
-      isActive: snapshot.activeAccountId === acc.id,
-      isRecommended: recommendedId === acc.id,
-      isSelected: selectedIds.includes(acc.id),
-      isBusy: Boolean(busyIds[acc.id]),
-      privacyMode,
-      groupName: acc.groupId ? groupNameMap.get(acc.groupId) : undefined,
-      proxyLabel,
-      fingerprintLabel,
-      usageSummary,
-      onToggleSelect: () => toggleSelect(cleanPlatform, acc.id),
-      onSwitch: () => void handleSwitch(acc.id),
-      onRefresh: () => void handleRefresh(acc.id),
-      onDelete: () => void deleteAccounts(cleanPlatform, [acc.id]),
-      onOpenDetail: () => openDialog({ kind: "detail", platform: cleanPlatform, accountId: acc.id }),
-      onOpenMeta: () => openDialog({ kind: "meta", platform: cleanPlatform, accountId: acc.id }),
-      onOpenLaunch: () => openDialog({ kind: "launch", platform: cleanPlatform, accountId: acc.id }),
-      onOpenUsage: descriptor.supportsUsage ? () => void handleOpenUsage(acc.identity) : undefined,
-      onCheckin: descriptor.supportsCheckin ? () => void handleCheckinOne(acc.id) : undefined,
-    };
+  const tableRows = useMemo<UnifiedTableRow[]>(() => {
+    if (viewMode !== "list") return [];
+    return visibleAccounts.map((acc) => {
+      const ctx = {
+        isActive: activeAccountId === acc.id,
+        privacyMode: privacy,
+        nowMs,
+        groupName: acc.groupId ? groupNameMap.get(acc.groupId) : undefined,
+        refreshing: activeRefreshKey === `${cleanPlatform}:${acc.id}`,
+      };
+      return plugin?.toTableRow ? plugin.toTableRow(acc, ctx) : defaultToTableRow(acc, ctx);
+    });
+  }, [viewMode, visibleAccounts, activeAccountId, privacy, nowMs, groupNameMap, activeRefreshKey, cleanPlatform, plugin]);
 
-    if (plugin?.renderAccountCard) {
-      return plugin.renderAccountCard(ctx);
-    }
+  const toolbarCtx = snapshot
+    ? {
+        snapshot,
+        visibleAccounts,
+        partitionKey: filter.partitionKey || "all",
+        onChangePartitionKey: (key: string) =>
+          patchFilter({ partitionKey: key === "all" ? "" : key }),
+        refresh: reload,
+      }
+    : null;
 
-    return <AccountCardFrame ctx={ctx} />;
-  };
+  const floatingExtraNode =
+    toolbarCtx && plugin?.renderFloatingExtra ? plugin.renderFloatingExtra(toolbarCtx) : null;
 
-  const tabs: Array<{ id: WorkbenchSubTab; label: string; icon: React.ReactNode; badge?: number }> = [
-    { id: "accounts", label: "账号池", icon: <Users size={13} />, badge: snapshot.accounts.length },
-  ];
-  if (descriptor.supportsMulti) {
-    tabs.push({ id: "instances", label: "隔离多开", icon: <Layers size={13} />, badge: snapshot.instances.length });
-  }
-  tabs.push({ id: "automation", label: "自动守护", icon: <Shield size={13} /> });
-  if (descriptor.supportsUsage) {
-    tabs.push({ id: "usage", label: "用量统计", icon: <Activity size={13} /> });
-  }
+  const client = snapshot?.client;
+  const canRestartClient = Boolean(client && (client.clientExeExists || client.installKind === "msix"));
+  const recommendedId = snapshot?.summary.recommended?.id;
+  const recycledCount = overview?.recycledCount ?? 0;
 
   return (
     <div
-      data-testid={`platform-workbench-${cleanPlatform}`}
-      className="flex flex-col gap-3.5 pb-6"
+      className="flex h-full min-h-0 flex-col overflow-hidden"
+      data-testid={`ai-platform-page-${cleanPlatform}`}
     >
-      <PlatformHeaderBar
-        snapshot={snapshot}
-        refreshing={activeProgress?.status === "running"}
-        toolbarExtra={
-          <>
-            {headerExtra}
-            {plugin?.renderPlatformToolbarExtra?.({
-              snapshot,
-              refresh: async () => {
-                await reload();
-              },
-            })}
-          </>
-        }
-        onImportLocal={() => void handleImportLocal()}
-        onOpenAdd={() => openDialog({ kind: "import", platform: cleanPlatform })}
-        onRefreshAll={() => void refreshAll(cleanPlatform)}
-        onCheckinAll={descriptor.supportsCheckin ? () => void handleCheckinAll() : undefined}
-        onOpenUsage={descriptor.supportsUsage ? () => void handleOpenUsage() : undefined}
-        onLaunchClient={() => void launchClient(cleanPlatform)}
-        onStopClient={() => void stopClient(cleanPlatform)}
-        onOpenExport={() => openDialog({ kind: "export", platform: cleanPlatform })}
-        onOpenGroups={() => openDialog({ kind: "groups", platform: cleanPlatform })}
-        onOpenTags={() => openDialog({ kind: "tags", platform: cleanPlatform })}
-        onOpenHistory={() => openDialog({ kind: "history", platform: cleanPlatform })}
-        onOpenRecycle={() => openDialog({ kind: "recycle", platform: cleanPlatform })}
-        onOpenSettings={() => openDialog({ kind: "settings", platform: cleanPlatform })}
-        onOpenProxies={() => openDialog({ kind: "proxies" })}
-        onOpenFingerprints={() => openDialog({ kind: "fingerprints" })}
-      />
+      <div className="flex shrink-0 flex-col gap-2.5 px-4 pt-3.5 pb-2">
+        <PlatformToolbar
+          platform={cleanPlatform}
+          viewMode={viewMode}
+          privacyMode={privacy}
+          refreshingAll={refreshingAll}
+          reconciling={reconciling}
+          searchQuery={filter.query}
+          recycledCount={recycledCount}
+          usageMenuLabel={plugin?.usageMenuLabel}
+          subTabContext={{
+            activeSubTab: subTab,
+            accountsCount: accounts.length,
+            instancesCount: snapshot?.instances.length ?? 0,
+            wakeupCount: snapshot?.wakeupTasks.length ?? 0,
+            onChangeSubTab: (t) => setPlatformSubTab(cleanPlatform, t),
+          }}
+          rightExtra={
+            <>
+              {headerExtra}
+              {toolbarCtx ? plugin?.renderPlatformToolbarExtra?.(toolbarCtx) : null}
+            </>
+          }
+          afterFilterExtra={
+            toolbarCtx ? plugin?.renderToolbarAfterFilterExtra?.(toolbarCtx) : null
+          }
+          filterConfig={{
+            visible: showFilterPopover,
+            groups,
+            allTags: scopedTags,
+            availableTiers: scopedTiers,
+            tierCounts: categoryCounts.tierCounts,
+            groupCounts: categoryCounts.groupCounts,
+            tagCounts: categoryCounts.tagCounts,
+            groupFilters,
+            tierFilters: filter.tierFilters,
+            healthFilters: filter.healthFilters,
+            tagFilters: filter.tagFilters,
+            sortBy: filter.sortBy,
+            currentFirst,
+            presets: filter.presets,
+            activePresetId: filter.activePresetId,
+            onToggleGroup: (gid) => {
+              const next = toggleStringItem(groupFilters, gid);
+              patchFilter({ groupFilters: next, groupId: next[0] ?? "" });
+            },
+            onToggleTier: (tier) =>
+              patchFilter({ tierFilters: toggleStringItem(filter.tierFilters, tier) }),
+            onToggleHealth: (h: AccountHealth) =>
+              patchFilter({
+                healthFilters: filter.healthFilters.includes(h)
+                  ? filter.healthFilters.filter((x) => x !== h)
+                  : [...filter.healthFilters, h],
+              }),
+            onToggleTag: (tag) =>
+              patchFilter({ tagFilters: toggleStringItem(filter.tagFilters, tag) }),
+            onClearGroups: () => patchFilter({ groupFilters: [], groupId: "" }),
+            onClearTiers: () => patchFilter({ tierFilters: [] }),
+            onClearHealth: () => patchFilter({ healthFilters: [] }),
+            onClearTags: () => patchFilter({ tagFilters: [] }),
+            onSortChange: (s) => patchFilter({ sortBy: s }),
+            onToggleCurrentFirst: () => setCurrentFirst(!currentFirst),
+            onSelectPreset: selectPreset,
+            onSavePreset: savePreset,
+            onDeletePreset: deletePreset,
+            onResetFilters: resetFilter,
+            onOpenGroupManager: () => openDialog({ kind: "groups", platform: cleanPlatform }),
+            onOpenTagManager: () => openDialog({ kind: "tags", platform: cleanPlatform }),
+          }}
+          onSearchChange={(q) => patchFilter({ query: q })}
+          onToggleViewMode={() => cycleViewMode()}
+          onTogglePrivacy={() => void togglePrivacyMode()}
+          onRefreshAll={() => void refreshAll(cleanPlatform, visibleKeys)}
+          onOpenImport={() =>
+            openDialog({ kind: "import", platform: cleanPlatform, initialTab: "file" })
+          }
+          onImportLocal={() => void handleImportLocal()}
+          onImportAllLocal={() => void handleImportAllLocal()}
+          onOpenBackupExport={() =>
+            openDialog({ kind: "export", initialTab: "export", platform: cleanPlatform })
+          }
+          onOpenRecycleBin={() => openDialog({ kind: "recycle", platform: cleanPlatform })}
+          onOpenSwitchHistory={() => openDialog({ kind: "history", platform: cleanPlatform })}
+          onReconcileLocal={() => void handleReconcile()}
+          onOpenGroupManager={() => openDialog({ kind: "groups", platform: cleanPlatform })}
+          onOpenTagManager={() => openDialog({ kind: "tags", platform: cleanPlatform })}
+          canRestartClient={canRestartClient}
+          onRestartClient={() =>
+            void restartClient(cleanPlatform)
+              .then(() => showMoteToast("已重启客户端"))
+              .catch((e) => showMoteToast(e instanceof Error ? e.message : "重启客户端失败"))
+          }
+          onOpenPlatformUsage={
+            snapshot?.descriptor.supportsUsage !== false
+              ? () => void openPlatformUsageWindow(env, cleanPlatform, activeUsageKey, "overview")
+              : undefined
+          }
+          refreshStrategyBadge={
+            QuotaRefreshModeBadges[globalSettings.refreshStrategy?.mode ?? "hybrid"] ?? "混合"
+          }
+          onOpenRefreshStrategy={() =>
+            openDialog({ kind: "refresh_strategy", scope: cleanPlatform })
+          }
+          onOpenSettings={() => openDialog({ kind: "settings", platform: cleanPlatform })}
+        />
 
-      {activeProgress && <ProgressBanner progress={activeProgress} onDismiss={clearProgress} />}
-
-      {/* 子视图切换条 */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {tabs.map((t) => {
-          const active = subTab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id)}
-              className="inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors"
-              style={{
-                backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
-                color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                border: `1px solid ${active ? "var(--mote-accent)" : "var(--mote-border)"}`,
-              }}
-            >
-              {t.icon}
-              <span>{t.label}</span>
-              {typeof t.badge === "number" && t.badge > 0 && (
-                <span className="rounded-full px-1.5 text-[10px] font-mono">{t.badge}</span>
-              )}
-            </button>
-          );
-        })}
+        {subTab === "accounts" && (
+          <BatchActionBar
+            selectedCount={selectedIds.length}
+            totalVisibleCount={visibleAccounts.length}
+            singlePlatform={cleanPlatform}
+            groups={groups}
+            availableTags={scopedTags}
+            busy={batchBusy}
+            onSelectAllVisible={() =>
+              selectAll(
+                cleanPlatform,
+                visibleAccounts.map((a) => a.id),
+              )
+            }
+            onClearSelection={() => clearSelection(cleanPlatform)}
+            onBatchRefresh={() => void batchRefresh(cleanPlatform, selectedIds, true)}
+            onBatchUpdateTags={(mode, tags) =>
+              void batchUpdateTags(cleanPlatform, selectedIds, tags, mode)
+            }
+            onCreateTag={async (name) => {
+              await upsertTag(cleanPlatform, name);
+              return name;
+            }}
+            onOpenTagManager={() => openDialog({ kind: "tags", platform: cleanPlatform })}
+            onBatchAssignGroup={(gid) => void batchAssignGroup(cleanPlatform, selectedIds, gid)}
+            onBatchExport={() =>
+              openDialog({
+                kind: "export",
+                initialTab: "export",
+                platform: cleanPlatform,
+                accountIds: selectedIds,
+              })
+            }
+            onBatchDelete={() => {
+              if (selectedIds.length === 0) return;
+              openDialog({
+                kind: "delete_confirm",
+                platform: cleanPlatform,
+                ids: selectedIds,
+                label: `${selectedIds.length} 个已勾选账号`,
+              });
+            }}
+          />
+        )}
       </div>
 
-      {subTab === "accounts" && (
-        <>
-          {aboveGrid}
-          <AccountFilterBar
-            descriptor={descriptor}
-            accounts={snapshot.accounts}
-            groups={snapshot.groups}
-            tags={snapshot.tags}
-            filter={filter}
-            viewMode={viewMode}
-            onPatchFilter={patchFilter}
-            onResetFilter={resetFilter}
-            onChangeViewMode={setViewMode}
-          />
-          <BatchActionBar
-            selectedIds={selectedIds}
-            totalVisible={visibleAccounts.length}
-            groups={snapshot.groups}
-            onSelectAll={() => selectAll(cleanPlatform, visibleAccounts.map((a) => a.id))}
-            onClear={() => clearSelection(cleanPlatform)}
-            onBatchRefresh={() => void batchRefresh(cleanPlatform, selectedIds, true)}
-            onBatchAssignGroup={(gid) => void batchAssignGroup(cleanPlatform, selectedIds, gid)}
-            onBatchExport={() => openDialog({ kind: "export", platform: cleanPlatform, accountIds: selectedIds })}
-            onBatchDelete={() => void deleteAccounts(cleanPlatform, selectedIds)}
-          />
-
-          {visibleAccounts.length === 0 ? (
-            <AIEmptyState
-              descriptor={descriptor}
-              filtered={snapshot.accounts.length > 0}
-              onImportLocal={() => void handleImportLocal()}
-              onOpenImport={() => openDialog({ kind: "import", platform: cleanPlatform })}
-              onResetFilter={resetFilter}
-            />
-          ) : viewMode === "table" ? (
-            <CompactAccountTable
-              accounts={visibleAccounts}
-              activeAccountId={snapshot.activeAccountId}
-              privacyMode={privacyMode}
-              busyIds={busyIds}
-              onSwitch={(id) => void handleSwitch(id)}
-              onRefresh={(id) => void handleRefresh(id)}
-              onOpenDetail={(id) => openDialog({ kind: "detail", platform: cleanPlatform, accountId: id })}
-            />
-          ) : (
-            <SortableAccountGrid
-              accounts={visibleAccounts}
-              dragEnabled={filter.sortBy === "priority"}
-              compact={viewMode === "compact"}
-              onReorder={(orderedIds) => void reorderAccounts(cleanPlatform, orderedIds)}
-              renderCard={renderCard}
-            />
-          )}
-        </>
-      )}
-
-      {subTab === "instances" && descriptor.supportsMulti && (
-        <InstancesPanel
-          snapshot={snapshot}
-          onCreateInstance={() => openDialog({ kind: "instance_editor", platform: cleanPlatform })}
-          onEditInstance={(instanceId) =>
-            openDialog({ kind: "instance_editor", platform: cleanPlatform, instanceId })
-          }
-          onReload={async () => {
-            await reload();
-          }}
-        />
-      )}
-
-      {subTab === "automation" && (
-        <AutomationPanel
-          snapshot={snapshot}
-          customAutoGuardSection={plugin?.renderAutoGuardSection?.({
-            platform: cleanPlatform,
-            settings: snapshot.platformSettings,
-            groups: snapshot.groups,
-            accounts: snapshot.accounts,
-            saving: savingGuard,
-            onSave: async (next) => {
-              setSavingGuard(true);
-              try {
-                await updatePlatformSettings(cleanPlatform, next as Record<string, unknown>);
-                showMoteToast("自动守护策略已保存");
-              } finally {
-                setSavingGuard(false);
-              }
-            },
-          })}
-          onSavePlatformSettings={async (next) => {
-            await updatePlatformSettings(cleanPlatform, next);
-          }}
-          onRunCheckinAll={descriptor.supportsCheckin ? handleCheckinAll : undefined}
-          onReload={async () => {
-            await reload();
-          }}
-        />
-      )}
-
-      {subTab === "usage" && descriptor.supportsUsage && (
-        <div
-          className="overflow-hidden rounded-[16px]"
-          style={{ border: "1px solid var(--mote-border)", minHeight: 520 }}
-        >
-          <PlatformUsageView
+      <div className="flex flex-1 min-h-0 flex-col gap-3 overflow-y-auto px-4 pb-4 pt-1">
+        {aboveGrid}
+        {(loading && !snapshot) || !snapshot ? (
+          <AIHubLoadingSkeleton />
+        ) : subTab === "instances" ? (
+          <InstancesPanel platform={cleanPlatform} snapshot={snapshot} />
+        ) : subTab === "automation" ? (
+          <AutomationPanel
             platform={cleanPlatform}
-            env={env}
-            privacyMode={privacyMode}
+            snapshot={snapshot}
             onOpenSettings={() => openDialog({ kind: "settings", platform: cleanPlatform })}
           />
+        ) : visibleAccounts.length === 0 ? (
+          <AIEmptyState
+            singlePlatform={cleanPlatform}
+            defaultPlatform={cleanPlatform}
+            hasActiveFilter={hasActiveFilter}
+            onResetFilters={resetFilter}
+            onOpenImportFile={(p) => openDialog({ kind: "import", platform: p, initialTab: "file" })}
+            onOpenImportOAuth={(p) =>
+              openDialog({ kind: "import", platform: p, initialTab: "oauth" })
+            }
+            onImportLocal={() => void handleImportLocal()}
+          />
+        ) : viewMode === "list" ? (
+          <CompactAccountTable
+            singlePlatform={cleanPlatform}
+            canDragSort={canDragSort}
+            rows={tableRows}
+            selectedKeys={selectedKeySet}
+            busyRefreshKey={activeRefreshKey}
+            busySwitchKey={busySwitchKey}
+            busyCheckinId={busyCheckinId}
+            restartOnSwitch={globalSettings.restartOnSwitch}
+            onReorder={(_p, orderedIds) => handleReorder(orderedIds)}
+            onToggleSelect={(p, id) => toggleSelect(p, id)}
+            onToggleSelectAll={() =>
+              selectedIds.length === visibleAccounts.length
+                ? clearSelection(cleanPlatform)
+                : selectAll(
+                    cleanPlatform,
+                    visibleAccounts.map((a) => a.id),
+                  )
+            }
+            onCopyIdentity={(id) => copyText(id, "账号标识")}
+            onOpenDetail={(p, id) =>
+              openDialog({ kind: "detail", platform: p, accountId: id, section: "all" })
+            }
+            onSwitch={(_p, id) => void handleSwitch(id)}
+            onOpenLaunchOptions={(p, id, label) =>
+              openDialog({ kind: "launch", platform: p, accountId: id, accountLabel: label })
+            }
+            onExport={(p, id, label) =>
+              openDialog({
+                kind: "export",
+                initialTab: "export",
+                platform: p,
+                accountIds: [id],
+                singleAccountLabel: label,
+              })
+            }
+            onEdit={(p, id) => openDialog({ kind: "meta", platform: p, accountId: id })}
+            onRefresh={(_p, id) => void handleRefreshOne(id)}
+            onCheckin={
+              snapshot.descriptor.supportsCheckin
+                ? (_p, id) => void handleCheckinOne(id)
+                : undefined
+            }
+            onDelete={(p, id, label) =>
+              openDialog({ kind: "delete_confirm", platform: p, ids: [id], label })
+            }
+          />
+        ) : viewMode === "compact" ? (
+          <CompactAccountGrid
+            singlePlatform={cleanPlatform}
+            canDragSort={canDragSort}
+            items={compactItems}
+            selectedKeys={selectedKeySet}
+            busyRefreshKey={activeRefreshKey}
+            busySwitchKey={busySwitchKey}
+            busyCheckinId={busyCheckinId}
+            restartOnSwitch={globalSettings.restartOnSwitch}
+            onReorder={(_p, orderedIds) => handleReorder(orderedIds)}
+            onToggleSelect={(p, id) => toggleSelect(p, id)}
+            onCopyIdentity={(id) => copyText(id, "账号标识")}
+            onOpenDetail={(p, id) =>
+              openDialog({ kind: "detail", platform: p, accountId: id, section: "all" })
+            }
+            onSwitch={(_p, id) => void handleSwitch(id)}
+            onOpenLaunchOptions={(p, id, label) =>
+              openDialog({ kind: "launch", platform: p, accountId: id, accountLabel: label })
+            }
+            onRefresh={(_p, id) => void handleRefreshOne(id)}
+            onCheckin={
+              snapshot.descriptor.supportsCheckin
+                ? (_p, id) => void handleCheckinOne(id)
+                : undefined
+            }
+            onExport={(p, id, label) =>
+              openDialog({
+                kind: "export",
+                initialTab: "export",
+                platform: p,
+                accountIds: [id],
+                singleAccountLabel: label,
+              })
+            }
+          />
+        ) : (
+          <SortableAccountGrid
+            items={visibleAccounts}
+            canDragSort={canDragSort}
+            onReorder={handleReorder}
+            renderCard={(acc, sortable) => {
+              const key = `${cleanPlatform}:${acc.id}`;
+              const px = snapshot.accountProxies[acc.id];
+              const proxyLabel =
+                px?.mode === "profile" && px.profileId
+                  ? proxyNameMap.get(px.profileId)
+                  : px?.mode === "direct"
+                    ? "直连"
+                    : undefined;
+              const fpId = snapshot.accountFingerprints[acc.id];
+              const fingerprintLabel = fpId ? fpNameMap.get(fpId) : undefined;
+              const usageSummary =
+                usageSummaries?.[acc.id] ??
+                usageSummaries?.[acc.identity] ??
+                usageSummaries?.[acc.identity.toLowerCase()];
+
+              const ctx = {
+                account: acc,
+                descriptor: snapshot.descriptor,
+                isActive: activeAccountId === acc.id,
+                isRecommended: recommendedId === acc.id,
+                isSelected: selectedKeySet.has(key),
+                isBusy: Boolean(busyIds[acc.id]),
+                busyRefresh: activeRefreshKey === key,
+                busySwitch: busySwitchKey === key,
+                busyCheckin: busyCheckinId === key || busyCheckinId === acc.id,
+                sortable,
+                nowMs,
+                privacyMode: privacy,
+                restartOnSwitch: globalSettings.restartOnSwitch,
+                groupName: acc.groupId ? groupNameMap.get(acc.groupId) : undefined,
+                proxyLabel,
+                fingerprintLabel,
+                usageSummary,
+                usageCurrency: platformUsage.currency,
+                usageFxRate: platformUsage.fxRate,
+                onToggleSelect: () => toggleSelect(cleanPlatform, acc.id),
+                onCopyIdentity: (identity: string) => copyText(identity, "账号标识"),
+                onSwitch: () => void handleSwitch(acc.id),
+                onRefresh: () => void handleRefreshOne(acc.id),
+                onReauth: () => {
+                  openDialog({ kind: "import", platform: cleanPlatform, initialTab: "oauth" });
+                  void startOAuth(cleanPlatform, {
+                    mode: "browser",
+                    reauthAccountId: acc.id,
+                  }).catch(() => {});
+                },
+                onDelete: (label?: string) =>
+                  openDialog({
+                    kind: "delete_confirm",
+                    platform: cleanPlatform,
+                    ids: [acc.id],
+                    label: label || acc.projection.title || acc.identity || acc.id,
+                  }),
+                onOpenDetail: (section: "all" | "models" = "all") =>
+                  openDialog({
+                    kind: "detail",
+                    platform: cleanPlatform,
+                    accountId: acc.id,
+                    section,
+                  }),
+                onOpenMeta: () =>
+                  openDialog({ kind: "meta", platform: cleanPlatform, accountId: acc.id }),
+                onOpenLaunch: (label?: string) =>
+                  openDialog({
+                    kind: "launch",
+                    platform: cleanPlatform,
+                    accountId: acc.id,
+                    accountLabel: label || acc.projection.title || acc.identity || acc.id,
+                  }),
+                onExport: (label: string) =>
+                  openDialog({
+                    kind: "export",
+                    initialTab: "export",
+                    platform: cleanPlatform,
+                    accountIds: [acc.id],
+                    singleAccountLabel: label,
+                  }),
+                onOpenUsage: snapshot.descriptor.supportsUsage
+                  ? (accountKey?: string) =>
+                      void openPlatformUsageWindow(
+                        env,
+                        cleanPlatform,
+                        accountKey || acc.identity || acc.id,
+                        "overview",
+                      )
+                  : undefined,
+                onCheckin: snapshot.descriptor.supportsCheckin
+                  ? () => void handleCheckinOne(acc.id)
+                  : undefined,
+                onOpenExternal: openExternal,
+                onCopyText: copyText,
+              };
+
+              if (plugin?.renderAccountCard) {
+                return plugin.renderAccountCard(ctx);
+              }
+              return (
+                <div
+                  key={acc.id}
+                  className="rounded-[14px] p-3 text-xs"
+                  style={{
+                    backgroundColor: "var(--mote-surface)",
+                    border: "1px solid var(--mote-border)",
+                  }}
+                >
+                  {acc.projection.title || acc.identity || acc.id}
+                </div>
+              );
+            }}
+          />
+        )}
+      </div>
+
+      {floatingExtraNode && (
+        <div className="pointer-events-none fixed bottom-16 right-4 z-40 flex flex-col items-end gap-2">
+          {floatingExtraNode}
         </div>
       )}
     </div>
   );
 };
+
+export { StandardPlatformWorkbench as PlatformWorkbenchPage };

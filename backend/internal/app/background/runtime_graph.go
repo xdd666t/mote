@@ -49,7 +49,7 @@ type Config struct {
 	OnRequestQuit         func()
 }
 
-// RuntimeGraph 是 Mote 后端唯一组合根，持有全部核心原语与五大工坊无头运行时。
+// RuntimeGraph 是 Mote 后端唯一组合根，持有全部核心原语与各业务模块无头运行时。
 type RuntimeGraph struct {
 	Paths              foundation.AppPaths
 	Store              *persistence.Store
@@ -117,12 +117,12 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		OnWakeAction: func(act contract.WakeAction) error { return g.HandleWakeAction(act) },
 	})
 
-	// 自动汇聚注册全部自治业务工坊的 OperationTrace 命名空间与自定义 CORS 头
+	// 自动汇聚注册全部自治业务模块的 OperationTrace 命名空间与自定义 CORS 头
 	for _, fc := range WorkshopFeatureContracts() {
 		if fc.Trace != nil {
 			if err = store.RegisterTraceNamespace(*fc.Trace); err != nil {
 				_ = store.Close()
-				return nil, fmt.Errorf("注册工坊 %s OperationTrace 命名空间失败: %w", fc.ID, err)
+				return nil, fmt.Errorf("注册模块 %s OperationTrace 命名空间失败: %w", fc.ID, err)
 			}
 		}
 		if len(fc.CORSHeaders) > 0 {
@@ -167,7 +167,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	g.registerUpdaterRPC()
 	g.registerWebdavRPC()
 
-	// 2. AI 微内核 + 自治业务工坊各自独立注册 RPC 与受控本地 HTTP 端点
+	// 2. AI 微内核 + 自治业务模块各自独立注册 RPC 与受控本地 HTTP 端点
 	g.AIRuntime.RegisterRPC(g.RPCServer, airuntime.RPCDeps{
 		UsageWindowHost: g.UsageWindowHost,
 		TaskbarHost:     g.TaskbarMonitorHost,
@@ -450,7 +450,7 @@ func (g *RuntimeGraph) Shutdown(ctx context.Context) error {
 
 func (g *RuntimeGraph) VerifyCatalogAlignment() error {
 	if contractErrs := ValidateFeatureContracts(); len(contractErrs) > 0 {
-		return fmt.Errorf("工坊契约校验失败: %s", strings.Join(contractErrs, "; "))
+		return fmt.Errorf("模块契约校验失败: %s", strings.Join(contractErrs, "; "))
 	}
 	registered := make(map[string]struct{})
 	for _, m := range g.RPCServer.RegisteredMethods() {

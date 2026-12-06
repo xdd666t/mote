@@ -1,5 +1,17 @@
 # Changelog Archive (v0.1)
 
+## v0.1.36 (2026-12-06)
+- 精修独立用量统计窗口视觉与交互体验：全页去除生硬等宽字体改用无衬线 tabular-nums 排版与紧凑计数，统一低饱和单主色与 155° 微渐变 KPI 卡片，修复热力图 53/7 方形比例、迷你折线 non-scaling-stroke 线宽与纤细双环图，新增零延迟自定义悬浮 Tooltip、居中无割裂胶囊顶栏并修复时间筛选框文案截断（改动：UsageSurfaceTokens.tsx、UsageCharts.tsx、UsageOverviewTab.tsx、PlatformUsageView.tsx、UsageEventsTab.tsx、UsageQuotaPricingTab.tsx、KiroCreditsLedgerTab.tsx、aihub-usage.test.tsx）
+
+## v0.1.35 (2026-12-06)
+- 移除顶栏文件暂存箱与后台任务队列功能（删除 FileTrayDrawer、JobQueueDrawer、backend/internal/core/jobs 及相关 RPC/事件契约与测试，同步清理 navigation/shell/domain/boundless-ui/systools-ui 引用）
+
+## v0.1.33 (2026-12-06)
+- 界面调整：将「系统工具 → 任务栏监控」预览背景切换栏的「冷浅栏」调整至最左侧并设为浅色任务栏默认选中项（顺序：冷浅栏 / 暖米栏 / 深色栏）。改动文件：web/packages/feature/systools-ui/src/studios/TaskbarPreviewStage.tsx、web/packages/feature/systools-ui/src/studios/TaskbarMonitorStudio.tsx、web/packages/feature/systools-ui/src/__tests__/SysToolsStudio.test.tsx。
+
+## v0.1.32 (2026-12-06)
+- 交互统一：将「系统工具 → 任务栏监控」预览胶囊（TaskbarPreviewStage）的鼠标悬停效果与底部真实 Win11 任务栏原生叠加层对齐，移除外框整体高亮，改为网速、CPU/内存与各 AI 额度槽三类交互分区各自独立呈现一致的 Fluent 半透明渐变高亮底板（slotHover）。改动文件：web/packages/feature/systools-ui/src/studios/TaskbarPreviewStage.tsx、web/packages/feature/systools-ui/src/__tests__/SysToolsStudio.test.tsx。
+
 ## v0.1.31 (2026-12-06)
 - 视觉与交互微调：移除百宝箱无界工坊卡片底部多余水平进度条（保留文字与按钮百分比展示），并全面升级 AI 总览、系统工具（含任务栏/解除占用/端口/Hosts/环境变量子图标及任务栏预览胶囊）、百宝箱、无界工坊及 Go 桌面端任务栏悬浮窗矢量 SVG 图标渲染（新增纯 Go SVG 路径光栅化与单测）。改动文件：backend/internal/desktophost/{taskbar_overlay_glyphs.go,taskbar_overlay_svg.go,taskbar_overlay_glyphs_test.go}、web/packages/app/shell/src/NavIcons.tsx、web/packages/feature/ai-overview-ui/src/{AIOverviewIcon.tsx,manifest.tsx}、web/packages/feature/boundless-ui/src/{BoundlessIcon.tsx,BoundlessToolboxSection.tsx,__tests__/boundlessHost.test.tsx}、web/packages/feature/systools-ui/src/{SysToolsIcons.tsx,SysToolsPage.tsx,manifest.tsx,studios/TaskbarPlatformGlyph.tsx,studios/TaskbarPreviewStage.tsx}。
 

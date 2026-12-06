@@ -1,26 +1,76 @@
 import type { AccountHealth, AccountProjection, PublicAccountEnvelope } from "./types";
 
+export type AISortBy =
+  | "manual"
+  | "priority"
+  | "quota_desc"
+  | "score_desc"
+  | "quota_asc"
+  | "score_asc"
+  | "reset_asc"
+  | "recent"
+  | "alpha"
+  | "title";
+
+export interface AIConfigPreset {
+  readonly id: string;
+  readonly name: string;
+  readonly groupFilters: readonly string[];
+  readonly tierFilters: readonly string[];
+  readonly healthFilters: readonly AccountHealth[];
+  readonly tagFilters: readonly string[];
+  readonly partitionKey?: string;
+  readonly sortBy: AISortBy;
+  readonly currentFirst?: boolean;
+}
+
 export interface AccountTabFilterState {
   readonly query: string;
-  readonly groupId: string; // "" = all, "__ungrouped__" = ungrouped, else group id
+  readonly groupId: string; // "" = all, "__ungrouped__" = ungrouped (legacy single-select compat)
+  readonly groupFilters: readonly string[]; // multi-select groups ("__ungrouped__" or group id)
   readonly partitionKey: string; // "" = all, else Descriptor.partitions[i].key
   readonly tierFilters: readonly string[];
   readonly healthFilters: readonly AccountHealth[];
   readonly tagFilters: readonly string[];
   readonly checkinFilter: "all" | "checked" | "unchecked";
-  readonly sortBy: "priority" | "score_desc" | "score_asc" | "recent" | "title";
+  readonly sortBy: AISortBy;
+  readonly presets: readonly AIConfigPreset[];
+  readonly activePresetId: string;
 }
 
 export const DefaultAccountTabFilterState: AccountTabFilterState = {
   query: "",
   groupId: "",
+  groupFilters: [],
   partitionKey: "",
   tierFilters: [],
   healthFilters: [],
   tagFilters: [],
   checkinFilter: "all",
-  sortBy: "priority",
+  sortBy: "manual",
+  presets: [],
+  activePresetId: "",
 };
+
+export function normalizeSortBy(raw: unknown): AISortBy {
+  switch (String(raw ?? "").trim()) {
+    case "score_desc":
+    case "quota_desc":
+      return "quota_desc";
+    case "score_asc":
+    case "quota_asc":
+      return "quota_asc";
+    case "reset_asc":
+      return "reset_asc";
+    case "recent":
+      return "recent";
+    case "title":
+    case "alpha":
+      return "alpha";
+    default:
+      return "manual";
+  }
+}
 
 export function tabFilterTraceKey(platform: string): string {
   return `ai.tab_filter_${platform.trim().toLowerCase()}`;
@@ -29,11 +79,33 @@ export function tabFilterTraceKey(platform: string): string {
 export function parseAccountTabFilter(raw: string | null | undefined): AccountTabFilterState {
   if (!raw || !raw.trim()) return DefaultAccountTabFilterState;
   try {
-    const obj = JSON.parse(raw) as Partial<AccountTabFilterState>;
+    const obj = JSON.parse(raw) as Partial<AccountTabFilterState & { searchQuery?: string }>;
     if (!obj || typeof obj !== "object") return DefaultAccountTabFilterState;
+    const legacyGroupId = typeof obj.groupId === "string" ? obj.groupId : "";
+    const parsedGroupFilters = Array.isArray(obj.groupFilters)
+      ? obj.groupFilters.map(String).filter(Boolean)
+      : legacyGroupId
+        ? [legacyGroupId]
+        : [];
+    const parsedPresets: AIConfigPreset[] = Array.isArray(obj.presets)
+      ? obj.presets
+          .filter((p): p is AIConfigPreset => Boolean(p && typeof p === "object" && typeof p.id === "string" && typeof p.name === "string"))
+          .map((p) => ({
+            id: p.id,
+            name: p.name,
+            groupFilters: Array.isArray(p.groupFilters) ? p.groupFilters.map(String) : [],
+            tierFilters: Array.isArray(p.tierFilters) ? p.tierFilters.map(String) : [],
+            healthFilters: Array.isArray(p.healthFilters) ? (p.healthFilters.map(String) as AccountHealth[]) : [],
+            tagFilters: Array.isArray(p.tagFilters) ? p.tagFilters.map(String) : [],
+            partitionKey: typeof p.partitionKey === "string" ? p.partitionKey : "",
+            sortBy: normalizeSortBy(p.sortBy),
+            currentFirst: typeof p.currentFirst === "boolean" ? p.currentFirst : undefined,
+          }))
+      : [];
     return {
-      query: typeof obj.query === "string" ? obj.query : "",
-      groupId: typeof obj.groupId === "string" ? obj.groupId : "",
+      query: typeof obj.query === "string" ? obj.query : typeof obj.searchQuery === "string" ? obj.searchQuery : "",
+      groupId: legacyGroupId,
+      groupFilters: parsedGroupFilters,
       partitionKey: typeof obj.partitionKey === "string" ? obj.partitionKey : "",
       tierFilters: Array.isArray(obj.tierFilters) ? obj.tierFilters.map(String) : [],
       healthFilters: Array.isArray(obj.healthFilters)
@@ -44,13 +116,9 @@ export function parseAccountTabFilter(raw: string | null | undefined): AccountTa
         obj.checkinFilter === "checked" || obj.checkinFilter === "unchecked"
           ? obj.checkinFilter
           : "all",
-      sortBy:
-        obj.sortBy === "score_desc" ||
-        obj.sortBy === "score_asc" ||
-        obj.sortBy === "recent" ||
-        obj.sortBy === "title"
-          ? obj.sortBy
-          : "priority",
+      sortBy: normalizeSortBy(obj.sortBy),
+      presets: parsedPresets,
+      activePresetId: typeof obj.activePresetId === "string" ? obj.activePresetId : "",
     };
   } catch {
     return DefaultAccountTabFilterState;
@@ -58,14 +126,22 @@ export function parseAccountTabFilter(raw: string | null | undefined): AccountTa
 }
 
 export function serializeAccountTabFilter(state: AccountTabFilterState): string {
-  if (!hasActiveAccountFilter(state) && state.sortBy === "priority") return "";
+  const isDefaultSort = state.sortBy === "manual" || state.sortBy === "priority";
+  if (!hasActiveAccountFilter(state) && isDefaultSort && state.presets.length === 0 && !state.activePresetId) {
+    return "";
+  }
   return JSON.stringify(state);
+}
+
+export function effectiveGroupFilters(state: AccountTabFilterState): readonly string[] {
+  if (state.groupFilters.length > 0) return state.groupFilters;
+  return state.groupId ? [state.groupId] : [];
 }
 
 export function hasActiveAccountFilter(state: AccountTabFilterState): boolean {
   return (
     state.query.trim() !== "" ||
-    state.groupId !== "" ||
+    effectiveGroupFilters(state).length > 0 ||
     state.partitionKey !== "" ||
     state.tierFilters.length > 0 ||
     state.healthFilters.length > 0 ||
@@ -76,7 +152,7 @@ export function hasActiveAccountFilter(state: AccountTabFilterState): boolean {
 
 export function countActiveAccountFilters(state: AccountTabFilterState): number {
   let n = 0;
-  if (state.groupId) n += 1;
+  n += effectiveGroupFilters(state).length;
   if (state.partitionKey) n += 1;
   n += state.tierFilters.length;
   n += state.healthFilters.length;
@@ -85,17 +161,47 @@ export function countActiveAccountFilters(state: AccountTabFilterState): number 
   return n;
 }
 
+export function isPresetDirty(
+  state: AccountTabFilterState,
+  currentFirst: boolean,
+): boolean {
+  if (!state.activePresetId) return false;
+  const preset = state.presets.find((p) => p.id === state.activePresetId);
+  if (!preset) return false;
+  const sameSet = (a: readonly string[], b: readonly string[]) => {
+    if (a.length !== b.length) return false;
+    const s = new Set(a);
+    return b.every((x) => s.has(x));
+  };
+  return (
+    !sameSet(effectiveGroupFilters(state), preset.groupFilters) ||
+    !sameSet(state.tierFilters, preset.tierFilters) ||
+    !sameSet(state.healthFilters, preset.healthFilters) ||
+    !sameSet(state.tagFilters, preset.tagFilters) ||
+    normalizeSortBy(state.sortBy) !== normalizeSortBy(preset.sortBy) ||
+    (preset.partitionKey ?? "") !== state.partitionKey ||
+    (preset.currentFirst !== undefined && preset.currentFirst !== currentFirst)
+  );
+}
+
 function matchesProjection(
   proj: AccountProjection,
   filter: AccountTabFilterState,
   meta?: { readonly groupId?: string; readonly tags?: readonly string[] },
 ): boolean {
   const q = filter.query.trim().toLowerCase();
-  if (q && !proj.searchHaystack.includes(q) && !proj.title.toLowerCase().includes(q)) {
+  if (q && !proj.searchHaystack.toLowerCase().includes(q) && !proj.title.toLowerCase().includes(q)) {
     return false;
   }
-  if (filter.partitionKey && proj.partitionKey !== filter.partitionKey) {
-    return false;
+  if (filter.partitionKey) {
+    const pk = (proj.partitionKey ?? "").toLowerCase();
+    if (filter.partitionKey === "cn") {
+      if (pk !== "cn" && !pk.endsWith("_cn")) return false;
+    } else if (filter.partitionKey === "global") {
+      if (pk === "cn" || pk.endsWith("_cn")) return false;
+    } else if (proj.partitionKey !== filter.partitionKey) {
+      return false;
+    }
   }
   if (filter.tierFilters.length > 0 && !filter.tierFilters.includes(proj.tierKey)) {
     return false;
@@ -109,17 +215,19 @@ function matchesProjection(
   if (filter.checkinFilter === "unchecked" && (!proj.canCheckin || proj.checkedInToday)) {
     return false;
   }
-  if (meta) {
-    if (filter.groupId === "__ungrouped__") {
-      if (meta.groupId) return false;
-    } else if (filter.groupId && meta.groupId !== filter.groupId) {
-      return false;
-    }
-    if (filter.tagFilters.length > 0) {
-      const tagSet = new Set(meta.tags ?? []);
-      for (const want of filter.tagFilters) {
-        if (!tagSet.has(want)) return false;
-      }
+  const grpId = meta ? meta.groupId : proj.groupId;
+  const tags = meta ? meta.tags : proj.tags;
+  const groupFilters = effectiveGroupFilters(filter);
+  if (groupFilters.length > 0) {
+    const matched = groupFilters.some((gf) =>
+      gf === "__ungrouped__" ? !grpId : grpId === gf,
+    );
+    if (!matched) return false;
+  }
+  if (filter.tagFilters.length > 0) {
+    const tagSet = new Set(tags ?? []);
+    for (const want of filter.tagFilters) {
+      if (!tagSet.has(want)) return false;
     }
   }
   return true;
@@ -128,31 +236,66 @@ function matchesProjection(
 export function filterAccountProjections(
   list: readonly AccountProjection[],
   filter: AccountTabFilterState,
+  opts?: { readonly activeAccountId?: string; readonly currentFirst?: boolean },
 ): AccountProjection[] {
   const out = list.filter((p) => matchesProjection(p, filter));
-  if (filter.sortBy === "score_desc") return [...out].sort((a, b) => b.score - a.score);
-  if (filter.sortBy === "score_asc") return [...out].sort((a, b) => a.score - b.score);
-  if (filter.sortBy === "title") return [...out].sort((a, b) => a.title.localeCompare(b.title));
-  return out;
+  const sortKey = normalizeSortBy(filter.sortBy);
+  const sorted = [...out].sort((a, b) => {
+    if (opts?.currentFirst && opts.activeAccountId) {
+      const aAct = a.id === opts.activeAccountId ? 1 : 0;
+      const bAct = b.id === opts.activeAccountId ? 1 : 0;
+      if (aAct !== bAct) return bAct - aAct;
+    }
+    if (sortKey === "quota_desc") return b.score - a.score;
+    if (sortKey === "quota_asc") return a.score - b.score;
+    if (sortKey === "reset_asc") {
+      const aR = a.resetAtMs && a.resetAtMs > 0 ? a.resetAtMs : Number.MAX_SAFE_INTEGER;
+      const bR = b.resetAtMs && b.resetAtMs > 0 ? b.resetAtMs : Number.MAX_SAFE_INTEGER;
+      return aR - bR;
+    }
+    if (sortKey === "alpha") return a.title.localeCompare(b.title);
+    return 0;
+  });
+  return sorted;
 }
 
 export function filterAccountEnvelopes<TPayload, TQuota>(
   list: readonly PublicAccountEnvelope<TPayload, TQuota>[],
   filter: AccountTabFilterState,
+  opts?: { readonly activeAccountId?: string; readonly currentFirst?: boolean },
 ): PublicAccountEnvelope<TPayload, TQuota>[] {
   const out = list.filter((acc) =>
     matchesProjection(acc.projection, filter, { groupId: acc.groupId, tags: acc.tags }),
   );
-  switch (filter.sortBy) {
-    case "score_desc":
-      return [...out].sort((a, b) => b.projection.score - a.projection.score);
-    case "score_asc":
-      return [...out].sort((a, b) => a.projection.score - b.projection.score);
-    case "recent":
-      return [...out].sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0));
-    case "title":
-      return [...out].sort((a, b) => a.projection.title.localeCompare(b.projection.title));
-    default:
-      return [...out].sort((a, b) => a.priority - b.priority);
-  }
+  const sortKey = normalizeSortBy(filter.sortBy);
+  return [...out].sort((a, b) => {
+    if (opts?.currentFirst && opts.activeAccountId) {
+      const aAct = a.id === opts.activeAccountId ? 1 : 0;
+      const bAct = b.id === opts.activeAccountId ? 1 : 0;
+      if (aAct !== bAct) return bAct - aAct;
+    }
+    switch (sortKey) {
+      case "quota_desc":
+        return b.projection.score - a.projection.score;
+      case "quota_asc":
+        return a.projection.score - b.projection.score;
+      case "reset_asc": {
+        const aR =
+          a.projection.resetAtMs && a.projection.resetAtMs > 0
+            ? a.projection.resetAtMs
+            : Number.MAX_SAFE_INTEGER;
+        const bR =
+          b.projection.resetAtMs && b.projection.resetAtMs > 0
+            ? b.projection.resetAtMs
+            : Number.MAX_SAFE_INTEGER;
+        return aR - bR;
+      }
+      case "recent":
+        return (b.lastUsedAt || 0) - (a.lastUsedAt || 0);
+      case "alpha":
+        return a.projection.title.localeCompare(b.projection.title);
+      default:
+        return a.priority - b.priority;
+    }
+  });
 }

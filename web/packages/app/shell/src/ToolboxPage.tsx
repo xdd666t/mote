@@ -186,7 +186,7 @@ export const ToolboxPage: React.FC<ToolboxPageProps> = ({
             百宝箱
           </h1>
           <p className="mt-0.5 text-[12px]" style={{ color: "var(--mote-text-secondary)" }}>
-            自定义侧边栏固定工坊与排序，点击任意卡片可立即进入
+            自定义侧边栏固定功能与排序，点击任意卡片可立即进入
           </p>
         </div>
 
@@ -203,8 +203,8 @@ export const ToolboxPage: React.FC<ToolboxPageProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
-            placeholder="搜索工坊（支持拼音）"
-            aria-label="搜索工坊"
+            placeholder="搜索功能（支持拼音）"
+            aria-label="搜索功能"
             className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
             style={{ color: "var(--mote-text-primary)" }}
           />
@@ -236,7 +236,7 @@ export const ToolboxPage: React.FC<ToolboxPageProps> = ({
             className="flex h-48 items-center justify-center text-[13px]"
             style={{ color: "var(--mote-text-tertiary)" }}
           >
-            未找到匹配工坊
+            未找到匹配功能
           </div>
         ) : (
           <div

@@ -1,6 +1,6 @@
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
 
-export type UsageModalTab = "overview" | "requests" | "errors" | "pricing" | string;
+export type UsageModalTab = "overview" | "requests" | "errors" | "quota" | string;
 
 export function buildPlatformUsageWindowURL(
   platform: string,

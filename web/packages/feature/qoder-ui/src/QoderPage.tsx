@@ -1,4 +1,8 @@
 import React from "react";
-import { StandardPlatformWorkbench } from "@mote/ai-workbench";
+import { AIStoreBoundary, StandardPlatformWorkbench } from "@mote/ai-workbench";
 
-export const QoderPage: React.FC = () => <StandardPlatformWorkbench platform="qoder" />;
+export const QoderPage: React.FC = () => (
+  <AIStoreBoundary>
+    <StandardPlatformWorkbench platform="qoder" />
+  </AIStoreBoundary>
+);

@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -121,15 +123,46 @@ func (r *Runtime) registerOpsRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 	})
 	reg.Register("ai.previewImport", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
-			FilePaths    []string `json:"filePaths"`
-			RawText      string   `json:"rawText"`
-			PlatformHint string   `json:"platformHint"`
-			Passphrase   string   `json:"passphrase"`
+			FilePaths       []string `json:"filePaths"`
+			FileName        string   `json:"fileName"`
+			FileBytesBase64 string   `json:"fileBytesBase64"`
+			RawText         string   `json:"rawText"`
+			PlatformHint    string   `json:"platformHint"`
+			Passphrase      string   `json:"passphrase"`
 		}](raw)
 		if err != nil {
 			return nil, err
 		}
+		if strings.TrimSpace(p.FileBytesBase64) != "" {
+			decoded, dErr := base64.StdEncoding.DecodeString(strings.TrimSpace(p.FileBytesBase64))
+			if dErr != nil {
+				return nil, fmt.Errorf("解码上传文件内容失败: %w", dErr)
+			}
+			return r.Transfer.PreviewImportBytes(ctx, p.FileName, decoded, p.PlatformHint, p.Passphrase)
+		}
 		return r.Transfer.PreviewImport(ctx, p.FilePaths, p.RawText, p.PlatformHint, p.Passphrase)
+	})
+	reg.Register("ai.importTokens", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform     string `json:"platform"`
+			RawText      string `json:"rawText"`
+			PartitionKey string `json:"partitionKey"`
+			RefreshAfter bool   `json:"refreshAfter"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		hint := spi.NonEmptyOr(p.PartitionKey, p.Platform)
+		prev, err := r.Transfer.PreviewImport(ctx, nil, p.RawText, hint, "")
+		if err != nil {
+			return nil, err
+		}
+		return r.Transfer.CommitImport(ctx, spi.ImportCommitInput{
+			PreviewID:    prev.PreviewID,
+			Platforms:    []string{strings.ToLower(strings.TrimSpace(p.Platform))},
+			ImportGroups: false,
+			RefreshAfter: p.RefreshAfter,
+		})
 	})
 	reg.Register("ai.commitImport", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		in, err := contract.DecodeParams[spi.ImportCommitInput](raw)
@@ -163,6 +196,10 @@ func (r *Runtime) registerOpsRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
+	})
+	reg.Register("ai.cleanupBackups", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		removed := r.Transfer.CleanupBackups(ctx)
+		return map[string]any{"removed": removed}, nil
 	})
 	reg.RegisterHTTPHandler("/api/ai/import/preview-upload", func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodPost {

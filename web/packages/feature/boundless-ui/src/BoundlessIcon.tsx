@@ -1,7 +1,7 @@
 import React from "react";
 
 /**
- * 「无界工坊」专属双层棱晶扩展图标：底部承载扩展层 + 顶部悬浮立体棱晶模块。
+ * 「无界扩展」专属双层棱晶扩展图标：底部承载扩展层 + 顶部悬浮立体棱晶模块。
  */
 export const BoundlessIcon: React.FC<{ readonly size?: number }> = ({ size = 14 }) => (
   <svg
@@ -17,7 +17,7 @@ export const BoundlessIcon: React.FC<{ readonly size?: number }> = ({ size = 14 
       opacity="0.34"
       d="M3.15 14.32a.9.9 0 0 1 .48-.8L12 17.85l8.37-4.33a.9.9 0 0 1 .48.8v1.18a1.4 1.4 0 0 1-.75 1.24l-7.45 3.86a1.4 1.4 0 0 1-1.3 0L3.9 16.74a1.4 1.4 0 0 1-.75-1.24v-1.18Z"
     />
-    {/* 上层核心棱晶工坊 */}
+    {/* 上层核心棱晶模块 */}
     <path
       fillRule="evenodd"
       clipRule="evenodd"

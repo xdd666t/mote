@@ -6,8 +6,8 @@ import "mote/backend/internal/core/contract"
 type RPCSchemaEntry = contract.RPCSchemaEntry
 type EventTopicEntry = contract.EventTopicEntry
 
-// RPCSchemaCatalog 仅声明平台壳与核心底座 JSON-RPC 契约（host / trace / settings / webdav / updater / jobs / diagnostics / engines）。
-// 各独立业务工坊（aihub / vision / doc / media / sysgeek 等）在各自 internal/feature/<id>/ 中自声明。
+// RPCSchemaCatalog 仅声明平台壳与核心底座 JSON-RPC 契约（host / trace / settings / webdav / updater / diagnostics）。
+// 各独立业务模块在各自 internal/feature/<id>/ 中自声明。
 var RPCSchemaCatalog = []RPCSchemaEntry{
 	// 1. 宿主窗口与原生文件系统动作
 	{Method: "host.windowStatus", ReqTS: "Record<string, never>", RespTS: "{ attached: boolean; nativeReady: boolean; appVersion: string; platformKey: string; httpBaseUrl: string; sessionToken?: string }"},
@@ -24,7 +24,6 @@ var RPCSchemaCatalog = []RPCSchemaEntry{
 	{Method: "host.writeClipboard", ReqTS: "{ text: string }", RespTS: "{ ok: boolean }"},
 	{Method: "host.readClipboard", ReqTS: "Record<string, never>", RespTS: "{ text: string }"},
 	{Method: "host.registerLocalFiles", ReqTS: "{ paths: string[] }", RespTS: "{ files: unknown[] }"},
-	{Method: "host.moveToTrash", ReqTS: "{ paths: string[] }", RespTS: "{ trashed: number }"},
 
 	// 2. 操作轨迹与现场记忆
 	{Method: "trace.snapshot", ReqTS: "Record<string, never>", RespTS: "Record<string, string>"},
@@ -35,7 +34,7 @@ var RPCSchemaCatalog = []RPCSchemaEntry{
 	{Method: "settings.update", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
 	{Method: "settings.exportBackup", ReqTS: "{ passphrase?: string }", RespTS: "{ backupPath: string; decryptorHtmlPath?: string }"},
 	{Method: "settings.previewBackup", ReqTS: "{ path: string; passphrase?: string }", RespTS: "Record<string, unknown>"},
-	{Method: "settings.importBackup", ReqTS: "{ path: string; passphrase?: string; restoreSettings?: boolean; restoreAI?: boolean }", RespTS: "{ restoredSettings: boolean; restoredAccounts: number; restoredMcps: number }"},
+	{Method: "settings.importBackup", ReqTS: "{ path: string; passphrase?: string; restoreSettings?: boolean; restoreAI?: boolean }", RespTS: "{ restoredSettings: boolean; restoredAccounts: number }"},
 	{Method: "webdav.snapshot", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 	{Method: "webdav.updateConfig", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
 	{Method: "webdav.testConnection", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},

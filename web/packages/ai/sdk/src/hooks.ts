@@ -42,6 +42,9 @@ export function usePlatformTabFilter(platform: string): {
   readonly setFilter: (next: AccountTabFilterState) => void;
   readonly patchFilter: (patch: Partial<AccountTabFilterState>) => void;
   readonly resetFilter: () => void;
+  readonly selectPreset: (presetId: string) => void;
+  readonly savePreset: (name: string, overwriteId?: string) => void;
+  readonly deletePreset: (presetId: string) => void;
 } {
   const key = platform.trim().toLowerCase();
   const traceKey = tabFilterTraceKey(key);
@@ -76,10 +79,35 @@ export function usePlatformTabFilter(platform: string): {
   );
 
   const resetFilter = useCallback(() => {
-    setFilter(DefaultAccountTabFilterState);
-  }, [setFilter]);
+    const cur = storeApi.getState().tabFilters[key] ?? DefaultAccountTabFilterState;
+    setFilter({ ...DefaultAccountTabFilterState, presets: cur.presets });
+  }, [key, setFilter, storeApi]);
 
-  return { filter, setFilter, patchFilter, resetFilter };
+  const selectPreset = useCallback(
+    (presetId: string) => {
+      const next = storeApi.getState().selectConfigPreset(key, presetId);
+      env.traceManager.set(traceKey as never, serializeAccountTabFilter(next));
+    },
+    [env.traceManager, key, storeApi, traceKey],
+  );
+
+  const savePreset = useCallback(
+    (name: string, overwriteId?: string) => {
+      const next = storeApi.getState().saveConfigPreset(key, name, overwriteId);
+      env.traceManager.set(traceKey as never, serializeAccountTabFilter(next));
+    },
+    [env.traceManager, key, storeApi, traceKey],
+  );
+
+  const deletePreset = useCallback(
+    (presetId: string) => {
+      const next = storeApi.getState().deleteConfigPreset(key, presetId);
+      env.traceManager.set(traceKey as never, serializeAccountTabFilter(next));
+    },
+    [env.traceManager, key, storeApi, traceKey],
+  );
+
+  return { filter, setFilter, patchFilter, resetFilter, selectPreset, savePreset, deletePreset };
 }
 
 /**

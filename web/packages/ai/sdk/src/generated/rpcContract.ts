@@ -7,9 +7,10 @@ declare module "@mote/app-desktop-ipc" {
     "ai.reconcileAll": { req: Record<string, never>; resp: Record<string, unknown> };
     "ai.reconcilePlatform": { req: { platform: string }; resp: Record<string, unknown> };
     "ai.importLocal": { req: { platform: string; target?: string }; resp: Record<string, unknown> };
+    "ai.importAllLocal": { req: Record<string, never>; resp: { importedCount: number; overview: Record<string, unknown> } };
     "ai.switchAccount": { req: { platform: string; id: string; target?: string; restartClient?: boolean; workDir?: string; instanceId?: string; trigger?: string }; resp: Record<string, unknown> };
     "ai.refreshAccount": { req: { platform: string; id: string; force?: boolean }; resp: Record<string, unknown> };
-    "ai.refreshAll": { req: { scope?: string }; resp: { taskId: string } };
+    "ai.refreshAll": { req: { scope?: string; priorityKeys?: string[] }; resp: { taskId: string } };
     "ai.batchRefresh": { req: { platform: string; ids: string[]; force?: boolean }; resp: { taskId: string } };
     "ai.deleteAccounts": { req: { platform: string; ids: string[] }; resp: Record<string, unknown> };
     "ai.reorderAccounts": { req: { platform: string; orderedIds: string[] }; resp: Record<string, unknown> };
@@ -18,6 +19,7 @@ declare module "@mote/app-desktop-ipc" {
     "ai.batchAssignGroup": { req: { platform: string; ids: string[]; groupId: string }; resp: Record<string, unknown> };
     "ai.stopClient": { req: { platform: string; target?: string }; resp: Record<string, unknown> };
     "ai.launchClient": { req: { platform: string; target?: string }; resp: Record<string, unknown> };
+    "ai.restartClient": { req: { platform: string; target?: string }; resp: Record<string, unknown> };
     "ai.startOAuth": { req: { platform: string; mode?: string; reauthAccountId?: string; extra?: Record<string, unknown> }; resp: Record<string, unknown> };
     "ai.submitOAuthCallback": { req: { platform: string; loginId: string; callbackUrl: string }; resp: { ok: boolean } };
     "ai.cancelOAuth": { req: { loginId?: string }; resp: { ok: boolean } };
@@ -69,11 +71,13 @@ declare module "@mote/app-desktop-ipc" {
     "ai.stopInstance": { req: { id: string; force?: boolean }; resp: { ok: boolean } };
     "ai.focusInstance": { req: { id: string }; resp: { focused: boolean } };
     "ai.exportData": { req: Record<string, unknown>; resp: Record<string, unknown> };
-    "ai.previewImport": { req: { filePaths?: string[]; rawText?: string; platformHint?: string; passphrase?: string }; resp: Record<string, unknown> };
+    "ai.previewImport": { req: { filePaths?: string[]; fileName?: string; fileBytesBase64?: string; rawText?: string; platformHint?: string; passphrase?: string }; resp: Record<string, unknown> };
+    "ai.importTokens": { req: { platform: string; rawText: string; partitionKey?: string; refreshAfter?: boolean }; resp: Record<string, unknown> };
     "ai.commitImport": { req: { previewId: string; platforms?: string[]; importGroups?: boolean; refreshAfter?: boolean }; resp: Record<string, unknown> };
     "ai.listBackups": { req: Record<string, never>; resp: { backupDir: string; items: unknown[] } };
     "ai.createBackup": { req: { format?: string; passphrase?: string }; resp: Record<string, unknown> };
     "ai.deleteBackup": { req: { fileName: string }; resp: { ok: boolean } };
+    "ai.cleanupBackups": { req: Record<string, never>; resp: { removed: number } };
     "ai.getUsageSummaries": { req: { platform: string; forceScan?: boolean }; resp: Record<string, unknown> };
     "ai.getUsageDashboard": { req: { platform: string; preset?: string; accountKey?: string; modelFilter?: string; forceScan?: boolean }; resp: Record<string, unknown> };
     "ai.getUsageEvents": { req: { platform: string; errorsOnly?: boolean; query?: string; accountKey?: string; model?: string; modelGroup?: string; status?: string; offset?: number; limit?: number; forceScan?: boolean }; resp: Record<string, unknown> };

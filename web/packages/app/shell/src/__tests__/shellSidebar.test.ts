@@ -48,7 +48,7 @@ const TEST_MANIFESTS: readonly FeatureManifest[] = [
     order: 20,
     route: {
       id: "vision",
-      label: "视觉 AI 工坊",
+      label: "视觉 AI",
       shortLabel: "视觉 AI",
       description: "图像处理",
       phaseStatus: "live",
@@ -65,7 +65,7 @@ const TEST_MANIFESTS: readonly FeatureManifest[] = [
     order: 30,
     route: {
       id: "doc",
-      label: "文档与 Office 深度工坊",
+      label: "文档与 Office 处理",
       shortLabel: "Office",
       description: "PDF 与办公文档",
       phaseStatus: "live",
@@ -407,7 +407,7 @@ describe("createShellStore sidebar & toolbox orchestration", () => {
     expect(store.getState().pinnedRouteIds).not.toContain("doc");
     expect(store.getState().activeRoute).toBe(MainRouteIds.toolbox);
 
-    // 从百宝箱或命令面板打开未固定工坊 -> 侧边栏临时呈现，但不污染已固定列表
+    // 从百宝箱或命令面板打开未固定功能 -> 侧边栏临时呈现，但不污染已固定列表
     store.getState().navigate("doc");
     expect(store.getState().activeRoute).toBe("doc");
     expect(store.getState().pinnedRouteIds).not.toContain("doc");
@@ -501,6 +501,6 @@ describe("createShellStore sidebar & toolbox orchestration", () => {
     expect(filterToolboxRoutes("pdf").map((r) => r.id)).toEqual(["doc"]);
     expect(filterToolboxRoutes("yqzx").map((r) => r.id)).toEqual(["engines"]);
     expect(filterToolboxRoutes("音视频").map((r) => r.id)).toEqual(["media"]);
-    expect(filterToolboxRoutes("不存在的工坊名")).toEqual([]);
+    expect(filterToolboxRoutes("不存在的功能名")).toEqual([]);
   });
 });

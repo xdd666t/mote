@@ -1,291 +1,597 @@
 import React from "react";
 import {
-  Activity,
+  AlertTriangle,
   ArrowRight,
-  ArrowRightLeft,
   CalendarCheck2,
-  Download,
+  FolderInput,
+  Loader2,
+  Play,
   Plus,
   RefreshCw,
+  RotateCw,
   Sparkles,
 } from "lucide-react";
-import { MoteBadge, MoteButton, MoteProgressBar } from "@mote/core-design-system";
 import {
   PlatformBrandIcon,
-  healthLabel,
-  healthTone,
-  maskEmailOrIdentity,
+  getAIPlatformPlugin,
+  maskIdentity,
+  planBadgeTone,
+  quotaColor,
+  resolvePlatformQuickView,
+  type AccountProjection,
+  type AccountTabFilterState,
+  type ClientStatus,
   type OverviewPlatformCard,
   type OverviewSnapshot,
 } from "@mote/ai-sdk";
+import { MoteBadge, MoteButton, MoteIconButton } from "@mote/core-design-system";
 
 export interface DashboardOverviewSectionProps {
   readonly overview: OverviewSnapshot;
   readonly privacyMode: boolean;
-  readonly busyAccountIds?: Readonly<Record<string, boolean>>;
+  readonly nowMs: number;
+  readonly refreshingAll: boolean;
+  readonly busySwitchKey: string | null;
+  readonly importingPlatform: string | null;
+  readonly batchBusy: boolean;
   readonly hideSummaryBar?: boolean;
-  readonly onSelectPlatform: (platformId: string) => void;
-  readonly onSwitchAccount: (platformId: string, accountId: string) => void;
-  readonly onRefreshPlatform: (platformId: string) => void;
-  readonly onImportLocal: (platformId: string) => void;
-  readonly onOpenImport: (platformId: string) => void;
-  readonly onCheckinPlatform?: (platformId: string) => void;
-  readonly onOpenUsage?: (platformId: string) => void;
+  readonly tabFilters?: Readonly<Record<string, AccountTabFilterState>>;
+  readonly onSelectPlatform: (platform: string) => void;
+  readonly onSwitchAccount: (platform: string, accountId: string) => void;
+  readonly onRefreshPlatform: (platform: string) => void;
+  readonly onRestartClient: (platform: string) => void;
+  readonly onImportLocal: (platform: string) => void;
+  readonly onOpenImport: (platform: string) => void;
+  readonly onCheckinAllPlatform?: (platform: string) => void;
 }
 
-function clientStatusBadge(card: OverviewPlatformCard): {
+function clientStatusBadge(client: ClientStatus | undefined): {
   readonly text: string;
   readonly tone: "success" | "warning" | "neutral";
+  readonly detail: string;
 } {
-  const c = card.client;
-  if (c.syncWarning) return { text: "需同步", tone: "warning" };
-  if (c.running) return { text: c.installKind === "msix" ? "MSIX 运行中" : "运行中", tone: "success" };
-  if (c.diskMatched || c.detected) return { text: "已就绪", tone: "success" };
-  return { text: "未检出", tone: "neutral" };
+  if (!client) {
+    return { text: "未检出", tone: "neutral", detail: "本机未检测到对应客户端" };
+  }
+  const versionSuffix =
+    client.installKind === "msix"
+      ? `Store MSIX${client.installedVersion ? ` v${client.installedVersion}` : ""}`
+      : client.clientExePath
+        ? client.clientExePath
+        : "";
+  if (client.syncWarning) {
+    return { text: "需同步", tone: "warning", detail: client.syncWarning };
+  }
+  if (client.running) {
+    return {
+      text: client.installKind === "msix" ? "MSIX 运行中" : "运行中",
+      tone: "success",
+      detail: versionSuffix || "客户端运行中",
+    };
+  }
+  if (client.diskMatched || client.detected) {
+    return {
+      text: client.installKind === "msix" ? "MSIX 就绪" : "已对账",
+      tone: "success",
+      detail: versionSuffix || "本机凭据已就绪",
+    };
+  }
+  return { text: "未登录", tone: "neutral", detail: versionSuffix || "未检测到本机登录态" };
 }
 
-/**
- * 100% 数据驱动的 AI 多平台总览矩阵：
- * 严禁硬编码任何平台 ID，直接遍历 OverviewSnapshot.platforms + AccountProjection + PlatformBrandIcon。
- */
-export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> = ({
-  overview,
-  privacyMode,
-  busyAccountIds = {},
-  hideSummaryBar = false,
-  onSelectPlatform,
-  onSwitchAccount,
-  onRefreshPlatform,
-  onImportLocal,
-  onOpenImport,
-  onCheckinPlatform,
-  onOpenUsage,
-}) => {
+const FallbackActiveProjectionBody: React.FC<{
+  readonly projection: AccountProjection;
+  readonly privacyMode: boolean;
+}> = ({ projection, privacyMode }) => {
+  const chips = projection.quotaChips ?? [];
   return (
-    <div className="flex flex-col gap-4" data-testid="ai-overview-dashboard">
-      {!hideSummaryBar && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {[
-            { label: "托管总账号", value: overview.totalAccounts, tone: "var(--mote-text-primary)" },
-            { label: "健康可用", value: overview.healthyAccounts, tone: "var(--mote-success)" },
-            { label: "低额预警", value: overview.lowQuotaAccounts, tone: "var(--mote-warning)" },
-            { label: "待重登 / 异常", value: overview.needsReauthAccounts, tone: "var(--mote-danger)" },
-          ].map((item) => (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span
+          className="truncate text-[13px] font-semibold"
+          style={{ color: "var(--mote-text-primary)" }}
+        >
+          {maskIdentity(projection.title, privacyMode)}
+        </span>
+        {projection.planLabel && (
+          <MoteBadge tone={planBadgeTone(projection.planLabel)}>{projection.planLabel}</MoteBadge>
+        )}
+      </div>
+      {chips.length > 0 ? (
+        <div className="grid grid-cols-2 gap-1.5">
+          {chips.slice(0, 4).map((chip, idx) => (
             <div
-              key={item.label}
-              className="flex flex-col gap-1 rounded-[14px] px-4 py-3"
-              style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
-            >
-              <span className="text-[11.5px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                {item.label}
-              </span>
-              <span className="text-2xl font-semibold tabular-nums" style={{ color: item.tone }}>
-                {item.value}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
-        {overview.platforms.map((card) => {
-          const { descriptor, summary } = card;
-          const active = summary.activeAccount;
-          const recommended = summary.recommended;
-          const badge = clientStatusBadge(card);
-          const recDifferent = Boolean(recommended && (!active || recommended.id !== active.id));
-
-          return (
-            <article
-              key={descriptor.id}
-              data-testid={`overview-platform-card-${descriptor.id}`}
-              className="flex flex-col justify-between gap-3 rounded-[16px] p-4 transition-shadow"
+              key={chip.key ?? `${chip.label}-${idx}`}
+              className="flex flex-col gap-1 rounded-[8px] px-2 py-1.5"
               style={{
                 backgroundColor: "var(--mote-surface)",
                 border: "1px solid var(--mote-border)",
-                boxShadow: "var(--mote-shadow-card)",
               }}
+              title={chip.tooltip}
             >
-              {/* 顶部：品牌图标 + 名称 + 状态 + 进入工作台 */}
-              <div className="flex items-start justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => onSelectPlatform(descriptor.id)}
-                  className="flex min-w-0 items-center gap-2.5 text-left cursor-pointer"
+              <div className="flex items-center justify-between gap-1 text-[10.5px]">
+                <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
+                  {chip.label}
+                </span>
+                <span
+                  className="font-mono font-semibold tabular-nums"
+                  style={{ color: quotaColor(chip.percentage) }}
                 >
-                  <div
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]"
-                    style={{
-                      backgroundColor: "var(--mote-surface-subtle)",
-                      color: descriptor.brandColorLight,
-                      border: "1px solid var(--mote-border)",
-                    }}
-                  >
-                    <PlatformBrandIcon platformId={descriptor.id} descriptor={descriptor} size={18} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-semibold">{descriptor.displayName}</span>
-                      <MoteBadge tone={badge.tone}>{badge.text}</MoteBadge>
-                    </div>
-                    <div className="mt-0.5 text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                      {summary.total} 账号 · {summary.healthy} 正常
-                      {summary.lowQuota > 0 ? ` · ${summary.lowQuota} 低额` : ""}
-                      {summary.needsReauth > 0 ? ` · ${summary.needsReauth} 需重登` : ""}
-                    </div>
-                  </div>
-                </button>
-
-                <MoteButton
-                  size="sm"
-                  variant="ghost"
-                  icon={<ArrowRight size={13} />}
-                  onClick={() => onSelectPlatform(descriptor.id)}
-                  title={`进入 ${descriptor.displayName}`}
+                  {chip.valueText || `${Math.round(chip.percentage)}%`}
+                </span>
+              </div>
+              <div
+                className="h-1 w-full overflow-hidden rounded-full"
+                style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+              >
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, chip.percentage))}%`,
+                    backgroundColor: quotaColor(chip.percentage),
+                  }}
                 />
               </div>
-
-              {/* 中部：当前生效账号投影 */}
-              {active ? (
+              {chip.resetHint && (
                 <div
-                  className="flex flex-col gap-2 rounded-[12px] p-3"
-                  style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+                  className="truncate font-mono text-[9.5px]"
+                  style={{ color: "var(--mote-text-tertiary)" }}
                 >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="truncate font-semibold">
-                      {maskEmailOrIdentity(active.title, privacyMode)}
-                    </span>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <MoteBadge tone="neutral">{active.planLabel}</MoteBadge>
-                      <MoteBadge tone={healthTone(active.health)}>{healthLabel(active.health)}</MoteBadge>
-                    </div>
-                  </div>
-
-                  {active.quotaChips && active.quotaChips.length > 0 ? (
-                    <div className="flex flex-col gap-1.5">
-                      {active.quotaChips.slice(0, 3).map((chip, idx) => (
-                        <div key={chip.key ?? `${chip.label}-${idx}`} className="flex flex-col gap-0.5">
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span style={{ color: "var(--mote-text-secondary)" }}>{chip.label}</span>
-                            <span className="font-mono font-medium">
-                              {chip.valueText ?? `${chip.percentage}%`}
-                            </span>
-                          </div>
-                          <MoteProgressBar
-                            percent={chip.percentage}
-                            tone={!chip.tone || chip.tone === "neutral" ? "accent" : chip.tone}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="text-xs font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-                      {active.primaryMetric}
-                      {active.secondaryMetric ? ` · ${active.secondaryMetric}` : ""}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div
-                  className="flex flex-col items-center justify-center gap-2 rounded-[12px] py-5 text-xs"
-                  style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
-                >
-                  <span>{summary.total > 0 ? "尚未激活账号" : "暂无托管账号"}</span>
-                  <div className="flex items-center gap-1.5">
-                    <MoteButton
-                      size="sm"
-                      variant="secondary"
-                      icon={<Download size={12} />}
-                      onClick={() => onImportLocal(descriptor.id)}
-                    >
-                      本机导入
-                    </MoteButton>
-                    <MoteButton
-                      size="sm"
-                      variant="ghost"
-                      icon={<Plus size={12} />}
-                      onClick={() => onOpenImport(descriptor.id)}
-                    >
-                      添加
-                    </MoteButton>
-                  </div>
+                  {chip.resetHint}
                 </div>
               )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div
+          className="font-mono text-xs font-semibold tabular-nums"
+          style={{ color: "var(--mote-text-secondary)" }}
+        >
+          {projection.primaryMetric || "待刷新"}
+        </div>
+      )}
+    </div>
+  );
+};
 
-              {/* 推荐接棒提示条 */}
-              {recDifferent && recommended && (
-                <div
-                  className="flex items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-[11px]"
-                  style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
-                >
-                  <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                    <Sparkles size={12} className="shrink-0" />
-                    <span className="truncate">
-                      推荐接棒：{maskEmailOrIdentity(recommended.title, privacyMode)} ({recommended.primaryMetric})
-                    </span>
-                  </span>
-                  <MoteButton
-                    size="sm"
-                    variant="ghost"
-                    disabled={Boolean(busyAccountIds[recommended.id])}
-                    icon={<ArrowRightLeft size={11} />}
-                    onClick={() => onSwitchAccount(descriptor.id, recommended.id)}
-                  >
-                    切换
-                  </MoteButton>
-                </div>
-              )}
+export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> = ({
+  overview,
+  privacyMode,
+  nowMs,
+  refreshingAll,
+  busySwitchKey,
+  importingPlatform,
+  batchBusy,
+  hideSummaryBar = false,
+  tabFilters,
+  onSelectPlatform,
+  onSwitchAccount,
+  onRefreshPlatform,
+  onRestartClient,
+  onImportLocal,
+  onOpenImport,
+  onCheckinAllPlatform,
+}) => {
+  const checkinButtons = overview.platforms
+    .filter(
+      (card) =>
+        card.descriptor.supportsCheckin &&
+        (card.summary.checkinCapable ?? card.summary.total) > 0,
+    )
+    .map((card) => {
+      const plugin = getAIPlatformPlugin(card.descriptor.id);
+      return {
+        platform: card.descriptor.id,
+        label: plugin?.checkinTabLabel ?? card.descriptor.shortName,
+        done: card.summary.checkedIn ?? 0,
+        total: card.summary.checkinCapable ?? card.summary.total,
+      };
+    });
 
-              {/* 底部快捷动作 */}
-              <div
-                className="flex flex-wrap items-center justify-between gap-1.5 pt-2"
-                style={{ borderTop: "1px solid var(--mote-border)" }}
-              >
-                <div className="flex items-center gap-1">
-                  <MoteButton
-                    size="sm"
-                    variant="ghost"
-                    icon={<RefreshCw size={12} />}
-                    onClick={() => onRefreshPlatform(descriptor.id)}
-                    title="刷新本平台全部配额"
-                  >
-                    刷新
-                  </MoteButton>
-                  {descriptor.supportsCheckin && onCheckinPlatform && (
-                    <MoteButton
-                      size="sm"
-                      variant="ghost"
-                      icon={<CalendarCheck2 size={12} />}
-                      onClick={() => onCheckinPlatform(descriptor.id)}
-                    >
-                      签到
-                    </MoteButton>
-                  )}
-                  {descriptor.supportsUsage && onOpenUsage && (
-                    <MoteButton
-                      size="sm"
-                      variant="ghost"
-                      icon={<Activity size={12} />}
-                      onClick={() => onOpenUsage(descriptor.id)}
-                    >
-                      用量
-                    </MoteButton>
-                  )}
-                </div>
+  return (
+    <div className="flex flex-col gap-3" data-testid="aihub-dashboard-overview">
+      {/* 顶部紧凑健康态势条 */}
+      {!hideSummaryBar && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3 py-2 text-xs"
+          style={{
+            backgroundColor: "var(--mote-surface)",
+            border: "1px solid var(--mote-border)",
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            <StatPill label="纳管账号" value={String(overview.totalAccounts)} />
+            <StatPill label="健康" value={String(overview.healthyAccounts)} tone="success" />
+            {overview.lowQuotaAccounts > 0 && (
+              <StatPill label="低额预警" value={String(overview.lowQuotaAccounts)} tone="warning" />
+            )}
+            {overview.needsReauthAccounts > 0 && (
+              <StatPill label="待处理" value={String(overview.needsReauthAccounts)} tone="danger" />
+            )}
+          </div>
 
+          {checkinButtons.length > 0 && onCheckinAllPlatform && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {checkinButtons.map((btn) => (
                 <MoteButton
+                  key={btn.platform}
                   size="sm"
                   variant="secondary"
-                  icon={<Plus size={12} />}
-                  onClick={() => onOpenImport(descriptor.id)}
+                  disabled={batchBusy}
+                  icon={<CalendarCheck2 size={12} />}
+                  onClick={() => onCheckinAllPlatform(btn.platform)}
                 >
-                  添加
+                  {btn.label} 全签 ({btn.done}/{btn.total})
                 </MoteButton>
-              </div>
-            </article>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 全平台双半区仪表盘卡片 */}
+      <div
+        className="grid gap-3"
+        style={{ gridTemplateColumns: "repeat(auto-fit, minmax(308px, 1fr))" }}
+      >
+        {overview.platforms.map((card) => {
+          const pid = card.descriptor.id;
+          const plugin = getAIPlatformPlugin(pid);
+          const view = resolvePlatformQuickView(card, {
+            tabFilter: tabFilters?.[pid],
+            privacyMode,
+          });
+          const recommended = view.recommended
+            ? {
+                ...view.recommended,
+                switching: busySwitchKey === `${pid}:${view.recommended.id}`,
+                onSwitch: () => onSwitchAccount(pid, view.recommended!.id),
+              }
+            : null;
+
+          const activeProj =
+            card.summary.activeAccount ??
+            card.accounts.find((a) => a.id === card.activeAccountId);
+
+          let currentBody: React.ReactNode | null = null;
+          if (card.activeEnvelope && plugin?.renderOverviewActiveBody) {
+            currentBody = plugin.renderOverviewActiveBody({
+              account: card.activeEnvelope,
+              privacyMode,
+              nowMs,
+            });
+          } else if (activeProj) {
+            currentBody = (
+              <FallbackActiveProjectionBody projection={activeProj} privacyMode={privacyMode} />
+            );
+          }
+
+          return (
+            <PlatformSplitCard
+              key={pid}
+              card={card}
+              totalCount={view.totalCount}
+              filterScoped={view.filterScoped}
+              refreshing={refreshingAll}
+              importing={importingPlatform === pid}
+              currentBody={currentBody}
+              recommended={recommended}
+              onOpenAll={() => onSelectPlatform(pid)}
+              onRefresh={() => onRefreshPlatform(pid)}
+              onRestart={() => onRestartClient(pid)}
+              onImportLocal={() => onImportLocal(pid)}
+              onOpenImport={() => onOpenImport(pid)}
+            />
           );
         })}
       </div>
     </div>
+  );
+};
+
+const StatPill: React.FC<{
+  readonly label: string;
+  readonly value: string;
+  readonly extra?: string;
+  readonly tone?: "neutral" | "success" | "warning" | "danger";
+}> = ({ label, value, extra, tone = "neutral" }) => {
+  const color =
+    tone === "success"
+      ? "var(--mote-success)"
+      : tone === "warning"
+        ? "var(--mote-warning)"
+        : tone === "danger"
+          ? "var(--mote-danger)"
+          : "var(--mote-text-primary)";
+  return (
+    <div className="inline-flex items-baseline gap-1.5">
+      <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+        {label}
+      </span>
+      <span className="font-mono text-[13px] font-bold tabular-nums" style={{ color }}>
+        {value}
+      </span>
+      {extra && (
+        <span
+          className="font-mono text-[10px] tabular-nums"
+          style={{ color: "var(--mote-warning)" }}
+        >
+          ({extra})
+        </span>
+      )}
+    </div>
+  );
+};
+
+interface RecommendedCardModel {
+  readonly id: string;
+  readonly label: string;
+  readonly tier: string;
+  readonly reason: string;
+  readonly switching: boolean;
+  readonly onSwitch: () => void;
+}
+
+const PlatformSplitCard: React.FC<{
+  readonly card: OverviewPlatformCard;
+  readonly totalCount: number;
+  readonly filterScoped?: boolean;
+  readonly refreshing: boolean;
+  readonly importing: boolean;
+  readonly currentBody: React.ReactNode | null;
+  readonly recommended: RecommendedCardModel | null;
+  readonly onOpenAll: () => void;
+  readonly onRefresh: () => void;
+  readonly onRestart: () => void;
+  readonly onImportLocal: () => void;
+  readonly onOpenImport: () => void;
+}> = ({
+  card,
+  totalCount,
+  filterScoped = false,
+  refreshing,
+  importing,
+  currentBody,
+  recommended,
+  onOpenAll,
+  onRefresh,
+  onRestart,
+  onImportLocal,
+  onOpenImport,
+}) => {
+  const pid = card.descriptor.id;
+  const plugin = getAIPlatformPlugin(pid);
+  const label = plugin?.displayName ?? card.descriptor.displayName;
+  const softBg = plugin?.brandSoftBg ?? card.descriptor.brandSoftBg ?? "var(--mote-accent-soft)";
+  const accent = plugin?.brandColorLight ?? card.descriptor.brandColorLight ?? "var(--mote-accent)";
+  const client = card.client;
+  const badge = clientStatusBadge(client);
+  const canRestart = Boolean(client && (client.clientExeExists || client.installKind === "msix"));
+
+  return (
+    <section
+      data-testid={`overview-card-${pid}`}
+      className="flex flex-col justify-between gap-3 rounded-[15px] p-4"
+      style={{
+        backgroundColor: "var(--mote-surface)",
+        border: "1px solid var(--mote-border)",
+        boxShadow: "var(--mote-shadow-card)",
+      }}
+    >
+      {/* 头部：品牌 + 状态胶囊 + 平台快捷动作 */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px]"
+            style={{ backgroundColor: softBg, color: accent }}
+          >
+            <PlatformBrandIcon platformId={pid} descriptor={card.descriptor} size={16} />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h3
+                className="truncate text-[14px] font-semibold"
+                style={{ color: "var(--mote-text-primary)" }}
+              >
+                {label}
+              </h3>
+            </div>
+            <div className="mt-0.5 flex items-center gap-1.5" title={badge.detail}>
+              <MoteBadge tone={badge.tone} dot>
+                {badge.text}
+              </MoteBadge>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {totalCount > 0 && (
+            <MoteIconButton
+              size="sm"
+              title={`刷新全部 ${label} 配额`}
+              aria-label={`刷新 ${label} 配额`}
+              disabled={refreshing}
+              onClick={onRefresh}
+            >
+              <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
+            </MoteIconButton>
+          )}
+          {canRestart && (
+            <MoteIconButton
+              size="sm"
+              title={`安全重启 ${label} 客户端`}
+              aria-label={`重启 ${label}`}
+              onClick={onRestart}
+            >
+              <RotateCw size={13} />
+            </MoteIconButton>
+          )}
+        </div>
+      </div>
+
+      {/* 上半区：当前生效账号 */}
+      <div
+        className="flex flex-1 flex-col gap-2 rounded-[12px] p-3"
+        style={{
+          backgroundColor: "var(--mote-surface-subtle)",
+          border: "1px solid var(--mote-border)",
+        }}
+      >
+        <div
+          className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wide"
+          style={{ color: "var(--mote-text-tertiary)" }}
+        >
+          <span>当前本机账号</span>
+          {client?.syncWarning && (
+            <span
+              className="inline-flex items-center gap-1 normal-case"
+              style={{ color: "var(--mote-warning)" }}
+            >
+              <AlertTriangle size={10} />
+              存在同步差异
+            </span>
+          )}
+        </div>
+        {currentBody ? (
+          currentBody
+        ) : (
+          <div className="flex flex-1 flex-col items-start justify-center gap-2 py-2">
+            <div className="text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+              {totalCount === 0
+                ? `尚未导入 ${label} 账号`
+                : "本机当前登录态尚未匹配已纳管账号"}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {client?.detected && (
+                <MoteButton
+                  size="sm"
+                  variant="secondary"
+                  disabled={importing}
+                  icon={
+                    importing ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <FolderInput size={12} />
+                    )
+                  }
+                  onClick={onImportLocal}
+                >
+                  读取本机登录态
+                </MoteButton>
+              )}
+              <MoteButton
+                size="sm"
+                variant="ghost"
+                icon={<Plus size={12} />}
+                onClick={onOpenImport}
+              >
+                导入 / 添加
+              </MoteButton>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 下半区：推荐切换最佳备用账号 */}
+      <div
+        className="flex flex-col gap-2 rounded-[12px] p-3"
+        style={{
+          backgroundColor: recommended ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+          border: recommended
+            ? "1px solid var(--mote-accent-ring, var(--mote-border))"
+            : "1px dashed var(--mote-border)",
+        }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide"
+            style={{ color: recommended ? "var(--mote-accent)" : "var(--mote-text-tertiary)" }}
+          >
+            <Sparkles size={11} />
+            推荐切换
+            {filterScoped && (
+              <span
+                className="rounded px-1 py-0.5 text-[9px] font-medium normal-case"
+                style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-accent)" }}
+              >
+                按筛选范围
+              </span>
+            )}
+          </span>
+          {recommended && recommended.tier && (
+            <MoteBadge tone={planBadgeTone(recommended.tier)}>{recommended.tier}</MoteBadge>
+          )}
+        </div>
+
+        {recommended ? (
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div
+                className="truncate text-xs font-semibold"
+                style={{ color: "var(--mote-text-primary)" }}
+              >
+                {recommended.label}
+              </div>
+              <div
+                className="mt-0.5 truncate font-mono text-[11px] tabular-nums"
+                style={{ color: "var(--mote-text-secondary)" }}
+              >
+                {recommended.reason}
+              </div>
+            </div>
+            <MoteButton
+              size="sm"
+              variant="primary"
+              disabled={recommended.switching}
+              data-testid={`overview-quick-switch-${pid}`}
+              icon={
+                recommended.switching ? (
+                  <Loader2 size={12} className="animate-spin" />
+                ) : (
+                  <Play size={11} />
+                )
+              }
+              onClick={recommended.onSwitch}
+            >
+              一键切换
+            </MoteButton>
+          </div>
+        ) : (
+          <div
+            className="flex items-center justify-between gap-2 text-[11px]"
+            style={{ color: "var(--mote-text-tertiary)" }}
+          >
+            <span>
+              {filterScoped
+                ? "当前筛选范围内暂无更优备用账号"
+                : totalCount <= 1
+                  ? "添加更多备用账号即可启用智能推荐"
+                  : "当前账号已是可用池内最优余量"}
+            </span>
+            <button
+              type="button"
+              onClick={onOpenImport}
+              className="shrink-0 font-medium cursor-pointer hover:underline"
+              style={{ color: "var(--mote-accent)" }}
+            >
+              + 添加
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 底栏：进入完整平台视图 */}
+      <button
+        type="button"
+        data-testid={`overview-enter-${pid}`}
+        onClick={onOpenAll}
+        className="mote-focus-ring flex items-center justify-between rounded-[9px] px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+        style={{ color: "var(--mote-text-secondary)" }}
+      >
+        <span>查看全部账号、多开与守护</span>
+        <ArrowRight size={13} style={{ color: "var(--mote-accent)" }} />
+      </button>
+    </section>
   );
 };

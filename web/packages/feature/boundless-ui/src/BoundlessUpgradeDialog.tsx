@@ -59,7 +59,7 @@ export const BoundlessUpgradeDialog: React.FC<BoundlessUpgradeDialogProps> = ({
       dismissible={!busy}
       size="sm"
       testId="boundless-upgrade-dialog"
-      title="无界工坊有新版本可用"
+      title="无界扩展有新版本可用"
       subtitle={isLocalRebuild ? "本地构建目录已产出更新版本" : "安全校验 · 失败自动回滚 · 保留侧栏固定与本地引擎"}
       icon={<ArrowUpCircle size={16} />}
       footer={

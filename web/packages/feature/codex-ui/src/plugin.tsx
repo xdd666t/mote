@@ -1,12 +1,22 @@
-import type { AIPlatformClientPlugin } from "@mote/ai-sdk";
-import {
-  CodexAccountCard,
-  CodexApiKeyImportTab,
-  CodexAutoGuardSection,
-  CodexDetailSections,
-  CodexSettingsSection,
-} from "./CodexAccountCard";
+import type { AIPlatformClientPlugin, CompactQuotaChip } from "@mote/ai-sdk";
+import { formatLiveQuotaTooltip, maskIdentity } from "@mote/ai-sdk";
+import { CodexAccountCard } from "./CodexAccountCard";
+import { CodexDetailBody } from "./CodexDetailBody";
 import { CodexIcon } from "./CodexIcon";
+import {
+  ActiveCodexSummary,
+  CodexApiKeyImportForm,
+  CodexApiKeyMetaExtra,
+  CodexAutoGuardSection,
+  CodexLinkageSection,
+  FloatingCodexBody,
+} from "./CodexOverviewAndFloating";
+import {
+  codexPlanLabel,
+  codexPriorBudgetFallback,
+  getEffectiveCodexQuota,
+  isCodexDisabled,
+} from "./codexHelpers";
 import type { CodexPayload, CodexQuota, CodexSettings } from "./types";
 
 export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, CodexSettings> = {
@@ -14,14 +24,132 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
   displayName: "Codex",
   shortName: "Codex",
   route: "codex",
-  brandColorLight: "#109470",
+  brandColorLight: "#10A37F",
   brandColorDark: "#34D399",
+  brandSoftBg: "rgba(16, 163, 127, 0.12)",
+  usageMenuLabel: "Codex 用量与成本分析",
+  usagePeriodLabel: "周额",
+  usagePeriodPresetLabel: "本轮周额度周期用量",
+  usageQuotaSectionTitle: "周额校准与套餐预算参考",
+  usagePriorBudgetFallback: codexPriorBudgetFallback,
+  tierFilterOptions: [
+    { value: "PRO", label: "PRO" },
+    { value: "PLUS", label: "PLUS" },
+    { value: "TEAM", label: "TEAM" },
+    { value: "FREE", label: "FREE" },
+    { value: "API_KEY", label: "API Key" },
+  ],
+  shortHint: "OAuth / Key",
+  localImportDesc:
+    "自动读取 ~/.codex/auth.json、codex_auth.age 或 Windows 凭据管理器直连凭据（Codex Auth），导入后立即查询 5h / 7d 真实配额。",
+  tokenImportPlaceholder:
+    "粘贴 Codex refresh_token / auth.json 内容 / sk- API Key，或 JSON 数组批量导入",
+  oauthButtonLabel: "ChatGPT OAuth 浏览器授权",
+  supportsDeviceOAuth: true,
+  supportsManualOAuthCallback: true,
+  oauthNote: "优先走本机 loopback 回调；如代理环境受阻，可切换设备码授权或粘贴回调 URL。",
+  isolationHint:
+    "支持 App / CLI 隔离多开 + 独立 CODEX_HOME + 代理回环桥 + WSL 目录联动；切号停机自动回采最新 Token。",
+  supportsCliInstance: true,
+  cliInstanceLabel: "Codex CLI",
+  launchRestartDesc: "写入 auth.json（及 WSL 联动目录）并重启 Codex Desktop / MSIX 客户端",
+  launchCliCommand: "codex",
+  refreshProfileTags: ["Wham 5h / 7d 配额", "本地消费实时推算", "设备受限自动熔断"],
+  refreshTransportDesc:
+    "经加密凭据调用 Codex 官方用量端点读取 5h / 7d 与 Code Review 余量，结合本地会话实现实时扣减推算。",
+  refreshSkipRuleDesc: "自动跳过 API Key 账号、已撤销令牌及触发设备数量限制的账号。",
+  clientPathEntries: [{ key: "codex", label: "Codex" }],
+  getDetailTitle: () => "Codex 账号详情",
+  getAccountMetaTitle: (acc) =>
+    acc.payload?.authMode === "apikey" ? "编辑 Codex API Key" : undefined,
   order: 10,
   defaultPinned: true,
   renderIcon: (props) => <CodexIcon {...props} />,
   renderAccountCard: (ctx) => <CodexAccountCard ctx={ctx} />,
-  renderDetailSections: (acc) => <CodexDetailSections account={acc} />,
-  renderImportTab: (ctx) => <CodexApiKeyImportTab ctx={ctx} />,
+  toCompactItem: (acc, ctx) => {
+    const p = acc.payload ?? {};
+    const isApiKey = p.authMode === "apikey";
+    const disabled = isCodexDisabled(acc);
+    const eff = getEffectiveCodexQuota(acc.quota, ctx.nowMs);
+    const chips: CompactQuotaChip[] = [];
+    if (eff?.hourly) {
+      chips.push({
+        label: "5h",
+        pct: eff.hourly.percentage,
+        hint: eff.hourly.resetLabel,
+        tooltip: formatLiveQuotaTooltip(eff.hourly.live),
+      });
+    }
+    if (eff?.weekly) {
+      chips.push({
+        label: "7d",
+        pct: eff.weekly.percentage,
+        hint: eff.weekly.resetLabel,
+        tooltip: formatLiveQuotaTooltip(eff.weekly.live),
+      });
+    }
+    const rawIdentity = acc.identity || acc.displayName || acc.id;
+    return {
+      platform: "codex",
+      id: acc.id,
+      title: maskIdentity(acc.displayName || acc.identity, ctx.privacyMode),
+      rawIdentity,
+      planLabel: codexPlanLabel(acc),
+      isActive: ctx.isActive,
+      chips,
+      creditsText: isApiKey ? `API Key ${p.apiKeyMasked || ""}` : undefined,
+      warning: disabled
+        ? p.disabledReason || "已失效"
+        : acc.requiresReauth
+          ? acc.reauthReason || "需授权"
+          : acc.quotaError,
+      canRefresh: !isApiKey,
+    };
+  },
+  toTableRow: (acc, ctx) => {
+    const p = acc.payload ?? {};
+    const q = acc.quota;
+    const isApiKey = p.authMode === "apikey";
+    const disabled = isCodexDisabled(acc);
+    const eff = getEffectiveCodexQuota(q, ctx.nowMs);
+    const summary = isApiKey
+      ? `API Key ${p.apiKeyMasked || ""}`
+      : eff
+        ? `5h ${eff.hourly?.percentage ?? q?.hourlyPercentage ?? 0}% · 7d ${eff.weekly?.percentage ?? q?.weeklyPercentage ?? 0}%`
+        : "待刷新";
+    const codexTips = [
+      eff?.hourly?.live ? `5h: ${formatLiveQuotaTooltip(eff.hourly.live) ?? ""}` : "",
+      eff?.weekly?.live ? `7d: ${formatLiveQuotaTooltip(eff.weekly.live) ?? ""}` : "",
+    ]
+      .filter((s) => s.length > 4)
+      .join("\n");
+    const rawIdentity = acc.identity || acc.displayName || acc.id;
+    return {
+      platform: "codex",
+      id: acc.id,
+      title: maskIdentity(acc.displayName || acc.identity, ctx.privacyMode),
+      rawIdentity,
+      groupName: ctx.groupName,
+      tags: acc.tags,
+      planLabel: codexPlanLabel(acc),
+      quotaSummary: summary,
+      quotaTooltip: codexTips || undefined,
+      quotaPercent: isApiKey ? undefined : eff && eff.minPercentage >= 0 ? eff.minPercentage : undefined,
+      resetHint: eff?.hourly?.resetLabel || eff?.weekly?.resetLabel,
+      statusWarn: disabled
+        ? p.disabledReason || "已失效"
+        : acc.requiresReauth
+          ? acc.reauthReason || "需重新授权"
+          : acc.quotaError,
+      isActive: ctx.isActive,
+      canRefresh: !isApiKey,
+    };
+  },
+  renderDetailBody: (ctx) => <CodexDetailBody ctx={ctx} />,
+  renderAccountMetaExtra: (ctx) => <CodexApiKeyMetaExtra ctx={ctx} />,
+  renderOverviewActiveBody: (ctx) => <ActiveCodexSummary ctx={ctx} />,
+  renderTaskbarFloatingBody: (ctx) => <FloatingCodexBody ctx={ctx} />,
+  renderImportTab: (ctx) => <CodexApiKeyImportForm ctx={ctx} />,
   renderAutoGuardSection: (ctx) => <CodexAutoGuardSection ctx={ctx} />,
-  renderSettingsSection: (ctx) => <CodexSettingsSection ctx={ctx} />,
+  renderLinkageSettingsSection: (ctx) => <CodexLinkageSection ctx={ctx} />,
 };

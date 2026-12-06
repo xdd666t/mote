@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -138,46 +139,52 @@ func TryOpenEncryptedEnvelope(raw []byte, passphrase string) (plain []byte, isEn
 }
 
 func isZipMagic(data []byte) bool {
-	return len(data) >= 4 && data[0] == 0x50 && data[1] == 0x4B && data[2] == 0x03 && data[3] == 0x04
+	return len(data) >= 4 && data[0] == 0x50 && data[1] == 0x4B && (data[2] == 0x03 || data[2] == 0x05 || data[2] == 0x07)
 }
 
-func readZipJSONEntries(data []byte) ([]struct {
+type zipJSONEntry struct {
 	Name string
 	Raw  []byte
-}, error) {
+}
+
+func readZipJSONEntries(data []byte) ([]zipJSONEntry, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return nil, fmt.Errorf("解析 ZIP 压缩包失败: %w", err)
+		return nil, fmt.Errorf("ZIP 压缩包无效或已损坏: %w", err)
 	}
 	if len(zr.File) > maxZipEntries {
-		return nil, fmt.Errorf("ZIP 条目过多 (%d > %d)", len(zr.File), maxZipEntries)
+		return nil, fmt.Errorf("ZIP 文件条目数量超出安全上限 (%d > %d)", len(zr.File), maxZipEntries)
 	}
 	var total int64
-	out := make([]struct {
-		Name string
-		Raw  []byte
-	}, 0, len(zr.File))
+	out := make([]zipJSONEntry, 0, len(zr.File))
 	for _, f := range zr.File {
-		if f.FileInfo().IsDir() || !strings.HasSuffix(strings.ToLower(f.Name), ".json") {
+		cleanName := filepath.ToSlash(filepath.Clean(f.Name))
+		if strings.HasPrefix(cleanName, "/") || strings.HasPrefix(cleanName, "..") || strings.Contains(cleanName, "../") {
+			return nil, fmt.Errorf("拦截到不安全的 ZIP 路径穿越条目: %s", f.Name)
+		}
+		if f.FileInfo().IsDir() || !strings.HasSuffix(strings.ToLower(cleanName), ".json") {
 			continue
+		}
+		if f.UncompressedSize64 > maxZipEntryBytes {
+			return nil, fmt.Errorf("ZIP 条目 %s 超过 32 MB 单文件上限", cleanName)
 		}
 		rc, oErr := f.Open()
 		if oErr != nil {
-			continue
+			return nil, fmt.Errorf("解压 ZIP 条目 %s 失败: %w", cleanName, oErr)
 		}
 		buf, rErr := io.ReadAll(io.LimitReader(rc, maxZipEntryBytes+1))
 		_ = rc.Close()
-		if rErr != nil || len(buf) > maxZipEntryBytes {
-			continue
+		if rErr != nil {
+			return nil, fmt.Errorf("读取 ZIP 条目 %s 失败: %w", cleanName, rErr)
+		}
+		if int64(len(buf)) > maxZipEntryBytes {
+			return nil, fmt.Errorf("ZIP 条目 %s 解压后超出 32 MB 上限", cleanName)
 		}
 		total += int64(len(buf))
 		if total > maxZipTotalBytes {
 			return nil, errors.New("ZIP 解压总大小超过安全上限 (64 MB)")
 		}
-		out = append(out, struct {
-			Name string
-			Raw  []byte
-		}{Name: f.Name, Raw: buf})
+		out = append(out, zipJSONEntry{Name: cleanName, Raw: buf})
 	}
 	return out, nil
 }

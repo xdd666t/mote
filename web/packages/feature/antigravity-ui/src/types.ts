@@ -5,7 +5,10 @@ export interface AntigravityPayload {
   readonly isGcpTos?: boolean;
   readonly tokenExpirySec?: number;
   readonly oauthScope?: string;
+  readonly scopeWarning?: string;
   readonly pendingOAuth?: boolean;
+  readonly disabled?: boolean;
+  readonly disabledReason?: string;
   readonly quotaErrorCode?: number;
   readonly errorReason?: string;
   readonly validationUrl?: string;
@@ -24,6 +27,20 @@ export interface AntigravityQuotaBucket {
   readonly live?: LiveQuotaWindowMeta;
 }
 
+export interface AntigravityModelQuota {
+  readonly name: string;
+  readonly displayName: string;
+  readonly percentage: number;
+  readonly resetAt?: number;
+  readonly resetRaw?: string;
+}
+
+export interface AntigravityCredit {
+  readonly creditType: string;
+  readonly amount: string;
+  readonly minUsage?: string;
+}
+
 export interface AntigravityQuota {
   readonly subscriptionTier?: string;
   readonly tierId?: string;
@@ -32,7 +49,8 @@ export interface AntigravityQuota {
   readonly isForbidden?: boolean;
   readonly stale?: boolean;
   readonly buckets?: readonly AntigravityQuotaBucket[];
-  readonly models?: readonly { readonly name: string; readonly displayName: string; readonly percentage: number }[];
+  readonly models?: readonly AntigravityModelQuota[];
+  readonly credits?: readonly AntigravityCredit[];
   readonly updatedAt: number;
 }
 
@@ -108,15 +126,23 @@ export const DefaultAntigravitySmartRefreshSettings: AntigravitySmartRefreshSett
   ...AntigravitySmartRefreshPresets.balanced,
 };
 
+export interface AntigravityAutoSwitchConfig {
+  readonly alertEnabled: boolean;
+  readonly autoSwitchEnabled: boolean;
+  readonly claudeEnabled?: boolean;
+  readonly geminiEnabled?: boolean;
+  readonly geminiThreshold: number;
+  readonly claudeThreshold: number;
+  readonly fiveHourThreshold?: number;
+  readonly weeklyThreshold?: number;
+  readonly scopeMode: "all" | "group" | "selected";
+  readonly candidateGroupId?: string;
+  readonly candidateAccountIds?: readonly string[];
+  readonly restartOnAutoSwitch: boolean;
+}
+
 export interface AntigravitySettings {
-  readonly autoSwitch?: {
-    readonly alertEnabled: boolean;
-    readonly autoSwitchEnabled: boolean;
-    readonly geminiThreshold: number;
-    readonly claudeThreshold: number;
-    readonly scopeMode: "all" | "group" | "selected";
-    readonly restartOnAutoSwitch: boolean;
-  };
+  readonly autoSwitch?: AntigravityAutoSwitchConfig;
   readonly smartRefresh?: AntigravitySmartRefreshSettings;
   readonly syncIde?: boolean;
   readonly syncCli?: boolean;
@@ -131,8 +157,10 @@ export interface AgyCLIInstallStatus {
   readonly resolvedPath?: string;
   readonly installedVersion?: string;
   readonly targetVersion?: string;
+  readonly installCommand?: string;
   readonly phase: string;
   readonly receivedBytes: number;
   readonly totalBytes?: number;
   readonly error?: string;
+  readonly errorDetail?: string;
 }

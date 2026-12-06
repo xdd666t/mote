@@ -154,6 +154,7 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 	return spi.PlatformDescriptor{
 		ID: PlatformID, DisplayName: "WorkBuddy", ShortName: "WB", MicroCode: "WB",
 		BrandColorLight: "#D97706", BrandColorDark: "#FBBF24",
+		BrandSoftBg: "rgba(217, 119, 6, 0.12)",
 		GlyphKind:   "workbuddy",
 		GlyphLayers: []contract.GlyphLayerSpec{{Path: wbBrandSVG, Opacity: 1.0}},
 		GlyphScale:  1.98,

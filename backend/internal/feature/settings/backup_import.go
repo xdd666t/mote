@@ -22,7 +22,6 @@ type BackupPreviewResult struct {
 	ExportedAt    string `json:"exportedAt"`
 	HasSettings   bool   `json:"hasSettings"`
 	AccountCount  int    `json:"accountCount"`
-	MCPCount      int    `json:"mcpCount"`
 }
 
 // DecodedBackupBundle 保存已解密并校验的完整备份内容。
@@ -32,7 +31,6 @@ type DecodedBackupBundle struct {
 	ExportedAt string          `json:"exportedAt"`
 	Settings   *AppSettings    `json:"settings"`
 	AIBundle   json.RawMessage `json:"aiBundle"`
-	MCPServers json.RawMessage `json:"mcpServers"`
 }
 
 type encryptedBackupEnvelope struct {
@@ -111,7 +109,6 @@ func PreviewBackup(filePath, passphrase string) (BackupPreviewResult, *DecodedBa
 	}
 	res.HasSettings = bundle.Settings != nil
 	res.AccountCount = countBundleAccounts(bundle.AIBundle)
-	res.MCPCount = countJSONArrayItems(bundle.MCPServers)
 	return res, &bundle, nil
 }
 

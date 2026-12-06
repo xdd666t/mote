@@ -6,6 +6,8 @@ describe("@mote/feature-qoder-ui", () => {
     expect(qoderFeatureManifest.id).toBe("qoder");
     expect(qoderAIPlugin.id).toBe("qoder");
     expect(typeof qoderAIPlugin.renderAccountCard).toBe("function");
-    expect(typeof qoderAIPlugin.renderImportTab).toBe("function");
+    expect(typeof qoderAIPlugin.renderImportLocalExtras).toBe("function");
+    expect(typeof qoderAIPlugin.renderToolbarAfterFilterExtra).toBe("function");
+    expect(typeof qoderAIPlugin.renderDetailBody).toBe("function");
   });
 });

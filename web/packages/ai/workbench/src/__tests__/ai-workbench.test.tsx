@@ -187,10 +187,11 @@ describe("@mote/ai-workbench", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("platform-workbench-demo")).toBeTruthy();
+      expect(screen.getByTestId("ai-platform-page-demo")).toBeTruthy();
+      expect(screen.getByTestId("aihub-toolbar")).toBeTruthy();
       expect(screen.getByTestId("custom-card-acc-1")).toBeTruthy();
     });
-    expect(screen.getByText("Demo AI")).toBeTruthy();
+    expect(screen.getByText("账号")).toBeTruthy();
     clearAIPlatformPlugins();
   });
 });

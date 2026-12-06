@@ -3,7 +3,6 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AppEnvironmentProvider,
-  useAvailabilityQuery,
   useRpcQuery,
   type AppEnvironment,
 } from "../index";
@@ -66,31 +65,6 @@ describe("TanStack Query RPC bridge in @mote/app-desktop-ipc", () => {
     await waitFor(() => {
       expect(screen.getByTestId("c1").textContent).toBe("1");
       expect(screen.getByTestId("c2").textContent).toBe("1");
-    });
-    expect(callSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it("fetches availability queries via useAvailabilityQuery", async () => {
-    const { env, callSpy } = createMockEnv(async (method) => {
-      if (method === "host.windowStatus") {
-        return { attached: true, nativeReady: true, appVersion: "0.1.0", platformKey: "windows/amd64", httpBaseUrl: "" };
-      }
-      return {};
-    });
-
-    const AvailabilityProbe: React.FC = () => {
-      const q = useAvailabilityQuery("host.windowStatus");
-      return <div data-testid="ver">{String((q.data as { appVersion?: string } | undefined)?.appVersion ?? "")}</div>;
-    };
-
-    render(
-      <AppEnvironmentProvider value={env}>
-        <AvailabilityProbe />
-      </AppEnvironmentProvider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId("ver").textContent).toBe("0.1.0");
     });
     expect(callSpy).toHaveBeenCalledTimes(1);
   });

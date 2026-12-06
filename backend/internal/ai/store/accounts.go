@@ -165,7 +165,7 @@ func (r *Repository) UpsertAccount(ctx context.Context, cmd spi.UpsertAccountCmd
 			next.GroupID = strings.TrimSpace(cmd.GroupID)
 		}
 		if len(cmd.Tags) > 0 {
-			next.Tags = NormalizeTags(cmd.Tags)
+			next.Tags = NormalizeTags(append(append([]string(nil), existing.Tags...), cmd.Tags...))
 		}
 		if strings.TrimSpace(cmd.Notes) != "" {
 			next.Notes = strings.TrimSpace(cmd.Notes)

@@ -1,0 +1,361 @@
+package background
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	airuntime "mote/backend/internal/ai/runtime"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/foundation"
+	"mote/backend/internal/core/logging"
+	"mote/backend/internal/core/persistence"
+)
+
+func buildTestCockpitZip(t *testing.T, files map[string]any) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, val := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("zip create %s: %v", name, err)
+		}
+		raw, err := json.Marshal(val)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", name, err)
+		}
+		if _, err := w.Write(raw); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip close: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func newTestFullAIRuntime(t *testing.T) *airuntime.Runtime {
+	t.Helper()
+	root := t.TempDir()
+	paths := foundation.AppPaths{
+		DataDir:    filepath.Join(root, "data"),
+		DBPath:     filepath.Join(root, "data", "mote.db"),
+		BackupsDir: filepath.Join(root, "backups"),
+		TempDir:    filepath.Join(root, "tmp"),
+	}
+	_ = os.MkdirAll(paths.DataDir, 0o755)
+	st, err := persistence.OpenStore(paths.DBPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	vault, err := persistence.OpenSecretVault(paths.DataDir)
+	if err != nil {
+		t.Fatalf("open vault: %v", err)
+	}
+	rt, err := airuntime.NewRuntimeWithHome(
+		filepath.Join(root, "home"),
+		paths,
+		st,
+		vault,
+		logging.NewLogger(50),
+		nil,
+		defaultAIPlugins()...,
+	)
+	if err != nil {
+		t.Fatalf("new ai runtime: %v", err)
+	}
+	t.Cleanup(func() { rt.Close() })
+	return rt
+}
+
+func TestCockpitToolsDataTransferFullImportWithGroups(t *testing.T) {
+	rt := newTestFullAIRuntime(t)
+	ctx := context.Background()
+
+	payload := map[string]any{
+		"schema":      "cockpit-tools.data-transfer",
+		"version":     1,
+		"exported_at": "2026-12-06T12:00:00Z",
+		"accounts": map[string]any{
+			"platforms": map[string]any{
+				"codex": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":      "codex-user@example.com",
+							"account_id": "acct_cx_1",
+							"plan_type":  "plus",
+							"tags":       []string{"主力"},
+							"notes":      "codex note",
+							"tokens": map[string]any{
+								"access_token":  "cx-access-1",
+								"refresh_token": "cx-refresh-1",
+								"id_token":      "cx-id-1",
+							},
+							"quota": map[string]any{
+								"hourly_percentage": 88,
+								"weekly_percentage": 72,
+							},
+						},
+					},
+				},
+				"antigravity": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email": "ag-user@gmail.com",
+							"name":  "AG One",
+							"tags":  []string{"高速"},
+							"token": map[string]any{
+								"refresh_token": "1//ag-refresh-token-1",
+								"access_token":  "ya29.ag-access-1",
+							},
+							"quota": map[string]any{
+								"subscription_tier": "ULTRA",
+								"models": []any{
+									map[string]any{"name": "gemini-2.5-pro", "percentage": 90},
+									map[string]any{"name": "claude-sonnet-4", "percentage": 65},
+								},
+							},
+						},
+					},
+				},
+				"antigravity_ide": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":         "ag-user@gmail.com",
+							"refresh_token": "1//ag-refresh-token-1",
+							"tags":          []string{"IDE同步"},
+						},
+					},
+				},
+				"workbuddy": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email": "wb-user@qq.com",
+							"uid":   "wb_uid_99",
+							"tags":  []string{"签到"},
+							"auth_raw": map[string]any{
+								"accessToken":  "wb-access-raw",
+								"refreshToken": "wb-refresh-raw",
+							},
+							"profile_raw": map[string]any{
+								"uid":      "wb_uid_99",
+								"nickname": "WB测试",
+							},
+						},
+					},
+				},
+				"trae_cn": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":   "trae-cn@example.com",
+							"user_id": "tr_1",
+							"tags":    []string{"国内"},
+							"trae_auth_raw": map[string]any{
+								"token": "tr-access-cn",
+							},
+						},
+					},
+				},
+				"qoder_cn": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email": "qoder-cn@example.com",
+							"tags":  []string{"QCN"},
+							"auth_user_info_raw": map[string]any{
+								"id":           "qd_1",
+								"email":        "qoder-cn@example.com",
+								"token":        "qd-access-cn",
+								"login_source": "qoder_cn",
+							},
+						},
+					},
+				},
+				"kiro": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":          "kiro-user@example.com",
+							"idc_region":     "us-east-1",
+							"client_id_hash": "0123456789abcdef0123456789abcdef01234567",
+							"tags":           []string{"AWS"},
+							"kiro_auth_token_raw": map[string]any{
+								"accessToken":  "kiro-at-1",
+								"refreshToken": "kiro-rt-1",
+							},
+						},
+					},
+				},
+				"cursor": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":           "cursor-user@example.com",
+							"membership_type": "pro",
+							"access_token":    "user_abc::cursor-jwt-token",
+							"tags":            []string{"PRO"},
+							"cursor_auth_raw": map[string]any{"email": "cursor-user@example.com"},
+						},
+					},
+				},
+				"unknown_tool": map[string]any{
+					"exported_data": []any{map[string]any{"email": "x@y.com"}},
+				},
+			},
+		},
+		"config": map[string]any{
+			"account_groups": []any{
+				map[string]any{
+					"name":        "AG核心组",
+					"accountRefs": []any{map[string]any{"email": "ag-user@gmail.com"}},
+				},
+			},
+			"codex_account_groups": []any{
+				map[string]any{
+					"name":        "Codex主力组",
+					"accountRefs": []any{map[string]any{"email": "codex-user@example.com"}},
+				},
+			},
+			"platform_account_groups": map[string]any{
+				"workbuddy": []any{
+					map[string]any{
+						"name":        "WB签到组",
+						"accountRefs": []any{map[string]any{"uid": "wb_uid_99"}},
+					},
+				},
+			},
+		},
+	}
+
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	prev, err := rt.Transfer.PreviewImportBytes(ctx, "cockpit-export.json", raw, "", "")
+	if err != nil {
+		t.Fatalf("preview import: %v", err)
+	}
+	if prev.DetectedFormat != "cockpit-tools.data-transfer" {
+		t.Fatalf("unexpected format: %s", prev.DetectedFormat)
+	}
+	// 7 platforms (antigravity + antigravity_ide deduped into 1)
+	if prev.TotalAccounts != 7 {
+		t.Fatalf("expected 7 deduped accounts across 7 platforms, got %d (platforms=%+v)", prev.TotalAccounts, prev.Platforms)
+	}
+	if prev.GroupCount != 3 {
+		t.Fatalf("expected 3 groups, got %d", prev.GroupCount)
+	}
+	if len(prev.SkippedPlatforms) != 1 || prev.SkippedPlatforms[0].Platform != "unknown_tool" {
+		t.Fatalf("expected 1 skipped platform unknown_tool, got %+v", prev.SkippedPlatforms)
+	}
+
+	commit, err := rt.Transfer.CommitImport(ctx, spi.ImportCommitInput{
+		PreviewID:    prev.PreviewID,
+		ImportGroups: true,
+		RefreshAfter: false,
+	})
+	if err != nil {
+		t.Fatalf("commit import: %v", err)
+	}
+	if commit.ImportedCount != 7 || commit.GroupCount != 3 {
+		t.Fatalf("unexpected commit result: %+v", commit)
+	}
+
+	// Verify Antigravity dedupe merged tags + bound group + parsed buckets
+	agSnap, err := rt.BuildPlatformSnapshot(ctx, "antigravity")
+	if err != nil || len(agSnap.Accounts) != 1 {
+		t.Fatalf("antigravity snapshot mismatch: len=%d err=%v", len(agSnap.Accounts), err)
+	}
+	agAcc := agSnap.Accounts[0]
+	if agAcc.GroupID == "" {
+		t.Fatalf("expected antigravity account bound to AG核心组")
+	}
+	if len(agAcc.Tags) != 2 {
+		t.Fatalf("expected merged tags [高速, IDE同步], got %+v", agAcc.Tags)
+	}
+	if len(agAcc.Quota) == 0 {
+		t.Fatalf("expected antigravity quota preserved")
+	}
+
+	// Verify Codex group + quota + notes
+	cxSnap, err := rt.BuildPlatformSnapshot(ctx, "codex")
+	if err != nil || len(cxSnap.Accounts) != 1 || cxSnap.Accounts[0].GroupID == "" || cxSnap.Accounts[0].Notes != "codex note" {
+		t.Fatalf("codex account mismatch: %+v", cxSnap.Accounts)
+	}
+
+	// Verify WorkBuddy nested auth_raw + group by uid
+	wbSnap, err := rt.BuildPlatformSnapshot(ctx, "workbuddy")
+	if err != nil || len(wbSnap.Accounts) != 1 || wbSnap.Accounts[0].GroupID == "" {
+		t.Fatalf("workbuddy account mismatch: %+v", wbSnap.Accounts)
+	}
+
+	// Verify Trae CN variant & Qoder CN channel
+	trSnap, _ := rt.BuildPlatformSnapshot(ctx, "trae")
+	if len(trSnap.Accounts) != 1 || trSnap.Accounts[0].PartitionKey != "trae_cn" {
+		t.Fatalf("trae_cn partition mismatch: %+v", trSnap.Accounts)
+	}
+	qdSnap, _ := rt.BuildPlatformSnapshot(ctx, "qoder")
+	if len(qdSnap.Accounts) != 1 || qdSnap.Accounts[0].PartitionKey != "qoder_cn" {
+		t.Fatalf("qoder_cn partition mismatch: %+v", qdSnap.Accounts)
+	}
+}
+
+func TestCockpitToolsZipAccountsFolderImport(t *testing.T) {
+	rt := newTestFullAIRuntime(t)
+	ctx := context.Background()
+
+	zipBytes := buildTestCockpitZip(t, map[string]any{
+		"accounts/codex.json": []any{
+			map[string]any{
+				"email":         "zip-codex@example.com",
+				"access_token":  "zip-cx-at",
+				"refresh_token": "zip-cx-rt",
+			},
+		},
+		"accounts/antigravity.json": []any{
+			map[string]any{
+				"email":         "zip-ag@gmail.com",
+				"refresh_token": "1//zip-ag-rt",
+			},
+		},
+		"accounts/trae_solo_cn.json": []any{
+			map[string]any{
+				"email":        "zip-solo@example.com",
+				"access_token": "zip-tr-at",
+			},
+		},
+		"accounts/other_vendor.json": []any{
+			map[string]any{"email": "other@example.com"},
+		},
+	})
+
+	// Even if a single platformHint is erroneously passed, accounts/<stem>.json must resolve each platform accurately
+	prev, err := rt.Transfer.PreviewImportBytes(ctx, "cockpit-backup.zip", zipBytes, "antigravity", "")
+	if err != nil {
+		t.Fatalf("preview zip: %v", err)
+	}
+	if prev.DetectedFormat != "cockpit-tools.auto-backup-archive" {
+		t.Fatalf("unexpected format: %s", prev.DetectedFormat)
+	}
+	if prev.TotalAccounts != 3 {
+		t.Fatalf("expected 3 accounts from zip, got %d (%+v)", prev.TotalAccounts, prev.Platforms)
+	}
+	if len(prev.SkippedPlatforms) != 1 || prev.SkippedPlatforms[0].Platform != "other_vendor" {
+		t.Fatalf("expected skipped other_vendor, got %+v", prev.SkippedPlatforms)
+	}
+
+	commit, err := rt.Transfer.CommitImport(ctx, spi.ImportCommitInput{
+		PreviewID:    prev.PreviewID,
+		ImportGroups: true,
+	})
+	if err != nil || commit.ImportedCount != 3 {
+		t.Fatalf("commit zip failed: res=%+v err=%v", commit, err)
+	}
+	trSnap, _ := rt.BuildPlatformSnapshot(ctx, "trae")
+	if len(trSnap.Accounts) != 1 || trSnap.Accounts[0].PartitionKey != "trae_solo_cn" {
+		t.Fatalf("expected trae_solo_cn partition, got %+v", trSnap.Accounts)
+	}
+}

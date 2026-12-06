@@ -184,50 +184,142 @@ func (p *Plugin) identifyDiskAccount(accs []spi.StoredAccount) string {
 	return ""
 }
 
-// ClaimImportItem 认领 cockpit-tools / JSON 导出的 WorkBuddy 账号。
+func (p *Plugin) ImportAliases() []string {
+	return []string{PlatformID}
+}
+
+func (p *Plugin) CockpitGroupConfigKeys() []string {
+	return nil
+}
+
+func (p *Plugin) DedupeImportKey(cmd spi.UpsertAccountCmd) string {
+	return strings.ToLower(cmd.ID)
+}
+
+// ClaimImportItem 认领 cockpit-tools / JSON 导出的 WorkBuddy 账号（保留 auth_raw / profile_raw / quota_raw / 签到与标签）。
 func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAccountCmd, bool, error) {
 	hintLow := strings.ToLower(strings.TrimSpace(hint))
+	isWBHint := hintLow == PlatformID || strings.Contains(hintLow, "workbuddy")
+
+	authRawObj, _ := raw["auth_raw"].(map[string]any)
+	if authRawObj == nil {
+		authRawObj, _ = raw["auth"].(map[string]any)
+	}
+	if authRawObj == nil {
+		if rawStr := hostenv.FirstString(raw, "authRaw"); rawStr != "" {
+			_ = json.Unmarshal([]byte(rawStr), &authRawObj)
+		}
+	}
+	profileRawObj, _ := raw["profile_raw"].(map[string]any)
+	if profileRawObj == nil {
+		profileRawObj, _ = raw["account"].(map[string]any)
+	}
+	if profileRawObj == nil {
+		if rawStr := hostenv.FirstString(raw, "profileRaw"); rawStr != "" {
+			_ = json.Unmarshal([]byte(rawStr), &profileRawObj)
+		}
+	}
+	quotaRawObj, _ := raw["quota_raw"].(map[string]any)
+
 	tok := hostenv.FirstString(raw, "access_token", "accessToken", "token")
+	if tok == "" && authRawObj != nil {
+		tok = hostenv.FirstString(authRawObj, "accessToken", "access_token")
+	}
+	if tok == "" && isWBHint {
+		tok = hostenv.FirstString(raw, "raw_token")
+	}
 	if tok == "" {
 		return spi.UpsertAccountCmd{}, false, nil
 	}
-	hasWBShape := hintLow == PlatformID || strings.Contains(hintLow, "workbuddy") ||
+	hasWBShape := isWBHint ||
 		hostenv.FirstString(raw, "enterprise_id", "enterpriseId", "domain") == wbDefaultDomain ||
-		raw["quota_raw"] != nil || raw["payment_type"] != nil
+		quotaRawObj != nil || profileRawObj != nil || authRawObj != nil ||
+		raw["payment_type"] != nil || raw["dosage_notify_code"] != nil || raw["checkin_streak"] != nil
 	if !hasWBShape {
 		return spi.UpsertAccountCmd{}, false, nil
 	}
-	uid, cleanTok := extractWBTokenParts(tok)
-	uid = spi.NonEmptyOr(hostenv.FirstString(raw, "uid"), uid)
-	nick := hostenv.FirstString(raw, "nickname", "name", "displayName")
-	email := spi.NonEmptyOr(hostenv.FirstString(raw, "email"), spi.NonEmptyOr(nick, spi.NonEmptyOr(uid, "unknown")))
-	entID := hostenv.FirstString(raw, "enterprise_id", "enterpriseId")
-	entName := hostenv.FirstString(raw, "enterprise_name", "enterpriseName")
-	domain := hostenv.FirstString(raw, "domain")
+
+	uidFromTok, cleanTok := extractWBTokenParts(tok)
+	uid := spi.NonEmptyOr(hostenv.FirstString(raw, "uid"), spi.NonEmptyOr(hostenv.FirstString(profileRawObj, "uid", "id"), uidFromTok))
+	nick := spi.NonEmptyOr(hostenv.FirstString(raw, "nickname", "name", "displayName"), hostenv.FirstString(profileRawObj, "nickname", "label"))
+	email := spi.NonEmptyOr(hostenv.FirstString(raw, "email"), spi.NonEmptyOr(hostenv.FirstString(profileRawObj, "email"), spi.NonEmptyOr(nick, spi.NonEmptyOr(uid, "unknown"))))
+	entID := spi.NonEmptyOr(hostenv.FirstString(raw, "enterprise_id", "enterpriseId"), hostenv.FirstString(profileRawObj, "enterpriseId", "enterprise_id"))
+	entName := spi.NonEmptyOr(hostenv.FirstString(raw, "enterprise_name", "enterpriseName"), hostenv.FirstString(profileRawObj, "enterpriseName", "enterprise_name"))
+	domain := spi.NonEmptyOr(hostenv.FirstString(raw, "domain"), hostenv.FirstString(authRawObj, "domain"))
 	payType := hostenv.FirstString(raw, "payment_type", "paymentType")
+	expAt := parseWBTokenExpiryMs(raw)
+	if expAt == 0 && authRawObj != nil {
+		expAt = parseWBTokenExpiryMs(authRawObj)
+	}
+
+	var checkin *CheckinInfo
+	if streak, hasStreak := hostenv.JSONInt64Field(raw, "checkin_streak", "checkinStreak"); hasStreak || raw["last_checkin_time"] != nil {
+		lastTs, _ := hostenv.JSONInt64Field(raw, "last_checkin_time", "lastCheckinTime")
+		lastMs := hostenv.ParseTimestampMs(lastTs)
+		checkedToday := lastMs > 0 && time.UnixMilli(lastMs).Format("2006-01-02") == time.Now().Format("2006-01-02")
+		var todayCredit int64
+		if rw, ok := raw["checkin_rewards"].(map[string]any); ok {
+			todayCredit, _ = hostenv.JSONInt64Field(rw, "credit", "todayCredit")
+		}
+		checkin = &CheckinInfo{
+			CheckedInToday: checkedToday,
+			Active:         true,
+			StreakDays:     int(streak),
+			TodayCredit:    todayCredit,
+			LastCheckinAt:  lastMs,
+		}
+	}
+
 	pl := Payload{
 		UID: uid, Nickname: nick, EnterpriseID: entID, EnterpriseName: entName,
-		Domain: domain, TokenType: spi.NonEmptyOr(hostenv.FirstString(raw, "token_type", "tokenType"), "Bearer"),
-		ExpiresAt: parseWBTokenExpiryMs(raw), PaymentType: payType,
+		Domain: domain, TokenType: spi.NonEmptyOr(hostenv.FirstString(raw, "token_type", "tokenType"), spi.NonEmptyOr(hostenv.FirstString(authRawObj, "tokenType", "token_type"), "Bearer")),
+		ExpiresAt: expAt, PaymentType: payType, Checkin: checkin,
 	}
 	creds := Credentials{
 		AccessToken:  cleanTok,
-		RefreshToken: hostenv.FirstString(raw, "refresh_token", "refreshToken"),
+		RefreshToken: spi.NonEmptyOr(hostenv.FirstString(raw, "refresh_token", "refreshToken"), hostenv.FirstString(authRawObj, "refreshToken", "refresh_token")),
+	}
+	if authRawObj != nil {
+		if b, err := json.Marshal(authRawObj); err == nil {
+			creds.AuthRaw = string(b)
+		}
+	}
+	if profileRawObj != nil {
+		if b, err := json.Marshal(profileRawObj); err == nil {
+			creds.ProfileRaw = string(b)
+		}
 	}
 	var quotaRaw json.RawMessage
-	if qr, ok := raw["quota_raw"].(map[string]any); ok {
-		if b, err := json.Marshal(qr); err == nil {
+	if quotaRawObj != nil {
+		if b, err := json.Marshal(quotaRawObj); err == nil {
 			creds.QuotaRaw = string(b)
 		}
-		if q := buildQuotaFromRaw(qr, nil, payType, time.Now().UnixMilli()); q != nil {
+		if q := buildQuotaFromRaw(quotaRawObj, profileRawObj, payType, time.Now().UnixMilli()); q != nil {
 			quotaRaw = hostenv.MustMarshalJSON(q)
+		}
+	} else if qm, ok := raw["quota"].(map[string]any); ok && len(qm) > 0 {
+		if b, err := json.Marshal(qm); err == nil {
+			var q Quota
+			if json.Unmarshal(b, &q) == nil {
+				quotaRaw = b
+			}
+		}
+	}
+	var refs []string
+	for _, r := range []string{email, uid, hostenv.FirstString(raw, "id")} {
+		if r != "" {
+			refs = append(refs, strings.ToLower(r))
 		}
 	}
 	seed := spi.NonEmptyOr(uid, spi.NonEmptyOr(email, cleanTok))
 	return spi.UpsertAccountCmd{
 		ID: spi.StableID("workbuddy", seed), Platform: PlatformID, Identity: email, DisplayName: nick,
-		Notes: hostenv.FirstString(raw, "notes"), CredentialsSealed: p.sealCredentials(creds),
-		Payload: hostenv.MustMarshalJSON(pl), Quota: quotaRaw,
+		Tags:  hostenv.ExtractStringSlice(raw, "tags"),
+		Notes: hostenv.FirstString(raw, "notes", "note", "account_note"),
+		CredentialsSealed: p.sealCredentials(creds),
+		Payload:           hostenv.MustMarshalJSON(pl),
+		Quota:             quotaRaw,
+		ImportRefKeys:     refs,
 	}, true, nil
 }
 

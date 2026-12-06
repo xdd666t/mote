@@ -18,8 +18,7 @@ func TestEncryptedBackupExportPreviewAndDecrypt(t *testing.T) {
 	rt := NewRuntime(nil, paths, nil)
 
 	encPath, htmlPath, err := rt.ExportBackup("master-secret-2026", map[string]any{
-		"aiBundle":   map[string]any{"schema": "mote.ai.bundle.v2", "accounts": []map[string]any{{"id": "a1", "platform": "alpha"}, {"id": "a2", "platform": "beta"}}},
-		"mcpServers": []map[string]any{{"id": "m1", "name": "fs"}},
+		"aiBundle": map[string]any{"schema": "mote.ai.bundle.v2", "accounts": []map[string]any{{"id": "a1", "platform": "alpha"}, {"id": "a2", "platform": "beta"}}},
 	})
 	if err != nil || encPath == "" || htmlPath == "" {
 		t.Fatalf("ExportBackup failed: enc=%s html=%s err=%v", encPath, htmlPath, err)
@@ -38,7 +37,7 @@ func TestEncryptedBackupExportPreviewAndDecrypt(t *testing.T) {
 
 	// 3. 正确密码应完整解密并统计条目数
 	prevOK, bundleOK, err := PreviewBackup(encPath, "master-secret-2026")
-	if err != nil || bundleOK == nil || prevOK.AccountCount != 2 || prevOK.MCPCount != 1 || !prevOK.HasSettings {
+	if err != nil || bundleOK == nil || prevOK.AccountCount != 2 || !prevOK.HasSettings {
 		t.Fatalf("unexpected decrypted preview: %+v err=%v", prevOK, err)
 	}
 	htmlBytes, err := os.ReadFile(htmlPath)

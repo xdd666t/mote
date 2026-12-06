@@ -165,7 +165,8 @@ describe("AIOverviewPage (data-driven zero platform hardcode)", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("overview-platform-card-alpha")).toBeTruthy();
+      expect(screen.getByTestId("ai-overview-toolbar")).toBeTruthy();
+      expect(screen.getByTestId("overview-card-alpha")).toBeTruthy();
     });
     expect(screen.getByText("Alpha AI")).toBeTruthy();
     expect(screen.getByText("alice@alpha.dev")).toBeTruthy();

@@ -34,6 +34,13 @@ type PluginHost interface {
 	NotifyPlatformChanged(platformID string)
 }
 
+type pendingImportGroup struct {
+	Platform   string
+	ID         string
+	Name       string
+	MemberKeys []string
+}
+
 type pendingPreview struct {
 	ID             string
 	CreatedAt      time.Time
@@ -41,7 +48,7 @@ type pendingPreview struct {
 	SourceLabel    string
 	ExportedAt     string
 	Commands       map[string][]spi.UpsertAccountCmd
-	Groups         []spi.AccountGroup
+	Groups         []pendingImportGroup
 	Tags           []spi.AccountTag
 	PlatformCfg    map[string]json.RawMessage
 	Skipped        []spi.ImportSkippedPlatform

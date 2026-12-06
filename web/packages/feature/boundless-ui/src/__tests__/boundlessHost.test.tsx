@@ -2,7 +2,6 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AppEnvironmentProvider, createMoteQueryClient, type AppEnvironment } from "@mote/app-desktop-ipc";
 import { MoteOverlayProvider, MoteThemeProvider, moteToast } from "@mote/core-design-system";
-import { clearSmartSniffRules, sniffSmartText } from "@mote/core-foundation";
 import {
   analyzeDroppedFiles,
   clearFeatureManifests,
@@ -35,14 +34,14 @@ const SAMPLE_SNAPSHOT: BoundlessStatusSnapshot = parseBoundlessStatusSnapshot({
   manifest: {
     protocolVersion: "1.0",
     moduleId: "boundless",
-    moduleName: "无界工坊 (Boundless)",
+    moduleName: "无界扩展 (Boundless)",
     version: "0.1.0",
     capabilities: { nativeBackend: true, fileStream: true, engineHub: true },
     runtimeEntryUrl: "/",
     workshops: [
       {
         id: "vision",
-        label: "视觉工坊",
+        label: "视觉处理",
         shortLabel: "视觉",
         description: "图片处理与 OCR",
         iconKey: "image",
@@ -55,16 +54,15 @@ const SAMPLE_SNAPSHOT: BoundlessStatusSnapshot = parseBoundlessStatusSnapshot({
           {
             id: "vision-img",
             matchKinds: ["image"],
-            titleTemplate: "送往视觉工坊处理 {count} 张图片",
+            titleTemplate: "送往视觉扩展处理 {count} 张图片",
             subtitle: "压缩转换去底",
             badge: "视觉",
           },
         ],
-        smartSniffPresets: ["path-image"],
       },
       {
         id: "doc",
-        label: "文档与 Office 工坊",
+        label: "文档与 Office 处理",
         shortLabel: "Office",
         description: "PDF 与 Office 深度处理",
         iconKey: "file-text",
@@ -76,18 +74,14 @@ const SAMPLE_SNAPSHOT: BoundlessStatusSnapshot = parseBoundlessStatusSnapshot({
         commandEntries: [
           {
             id: "doc-word",
-            label: "Word 深度工坊",
+            label: "Word 深度处理",
             description: "处理 docx",
-            category: "文档工坊",
+            category: "文档处理",
             keywords: ["word", "docx"],
             targetRoute: "doc",
             subTab: "word-studio",
           },
         ],
-        fileTrayRules: [
-          { matchKinds: ["pdf", "office"], subTab: "auto-doc", label: "文档与 Office 工坊" },
-        ],
-        smartSniffPresets: ["path-doc"],
       },
       {
         id: "sysgeek",
@@ -100,7 +94,6 @@ const SAMPLE_SNAPSHOT: BoundlessStatusSnapshot = parseBoundlessStatusSnapshot({
         requiresNativeBackend: false,
         keywords: ["jwt", "json"],
         entryPath: "/?workshop=sysgeek",
-        smartSniffPresets: ["jwt", "json", "timestamp", "cron"],
       },
     ],
   },
@@ -109,11 +102,10 @@ const SAMPLE_SNAPSHOT: BoundlessStatusSnapshot = parseBoundlessStatusSnapshot({
 describe("Boundless Host Fusion Bridge", () => {
   beforeEach(() => {
     clearBoundlessRegisteredRoutes(false);
-    clearSmartSniffRules();
     clearFeatureManifests();
   });
 
-  it("dynamically registers workshops, commands, drop/tray matchers, and purges cleanly on uninstall", () => {
+  it("dynamically registers extensions, commands, drop matchers, and purges cleanly on uninstall", () => {
     const purged: string[] = [];
     const unsubPurge = subscribePurgedFeatureRoutes((ids) => {
       purged.push(...ids);
@@ -131,9 +123,6 @@ describe("Boundless Host Fusion Bridge", () => {
     const dropped = analyzeDroppedFiles(["photo.png"]);
     expect(dropped.suggestions.some((s) => s.targetRoute === "vision")).toBe(true);
 
-    const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJib3VuZGxlc3MifQ.sig";
-    expect(sniffSmartText(jwt)[0]?.targetRoute).toBe("sysgeek");
-
     // 模拟用户彻底卸载无界模块
     syncBoundlessSnapshotToRegistry(
       parseBoundlessStatusSnapshot({
@@ -146,7 +135,6 @@ describe("Boundless Host Fusion Bridge", () => {
     expect(getRegisteredRoutes().map((r) => r.id)).not.toContain("vision");
     expect(getRegisteredRoutes().map((r) => r.id)).not.toContain("doc");
     expect(purged).toEqual(expect.arrayContaining(["vision", "doc", "sysgeek"]));
-    expect(sniffSmartText(jwt)).toEqual([]);
 
     unsubPurge();
   });
@@ -194,7 +182,7 @@ describe("Boundless Host Fusion Bridge", () => {
       </AppEnvironmentProvider>,
     );
 
-    const iframe = screen.getByTitle("视觉工坊") as HTMLIFrameElement;
+    const iframe = screen.getByTitle("视觉处理") as HTMLIFrameElement;
     expect(iframe.src).toContain("http://127.0.0.1:18280/");
     expect(iframe.src).toContain("workshop=vision");
     expect(iframe.src).toContain("embedded=1");
@@ -306,7 +294,7 @@ describe("Boundless Host Fusion Bridge", () => {
     expect(ackSpy).toHaveBeenCalledWith("inst-001");
     expect(getRegisteredRoutes().map((r) => r.id)).toContain("vision");
 
-    // 已完成初次重置确认后的重启加载：不再触发 purgePinned，保留用户后来手动固定的工坊
+    // 已完成初次重置确认后的重启加载：不再触发 purgePinned，保留用户后来手动固定的功能
     purgedBatches.length = 0;
     const subsequentBootSnap = parseBoundlessStatusSnapshot({
       ...SAMPLE_SNAPSHOT,
@@ -343,7 +331,7 @@ describe("Boundless Host Fusion Bridge", () => {
       if (method === "boundless.upgrade") {
         upgradeAttempt += 1;
         if (!params?.force) {
-          throw new Error("BOUNDLESS_ACTIVE_JOBS: 无界工坊当前有正在运行的后台任务");
+          throw new Error("BOUNDLESS_ACTIVE_JOBS: 无界扩展当前有正在运行的后台任务");
         }
         return {
           ...SAMPLE_SNAPSHOT,
