@@ -260,6 +260,9 @@ func (r *Runtime) reconcileAntigravityClient(settings AIHubSettings, fallbackID 
 	if activeLabel == "" {
 		activeLabel = findAGStoredLabel(list, activeID)
 	}
+	if r.agUsage != nil && diskID != "" && strings.Contains(activeLabel, "@") {
+		r.agUsage.timeline.RecordAccount(activeLabel, time.Now().UnixMilli(), len(list))
+	}
 
 	var syncWarn string
 	if desktopID != "" && ideID != "" && desktopID != ideID {

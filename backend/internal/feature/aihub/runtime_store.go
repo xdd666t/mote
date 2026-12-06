@@ -167,6 +167,13 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 	if in.AntigravityStrictCLIMode != nil {
 		r.state.Settings.AntigravityStrictCLIMode = *in.AntigravityStrictCLIMode
 	}
+	smartUpdated := false
+	if in.AntigravitySmartRefresh != nil {
+		cfg := *in.AntigravitySmartRefresh
+		normalizeAntigravitySmartRefreshSettings(&cfg)
+		r.state.Settings.AntigravitySmartRefresh = cfg
+		smartUpdated = true
+	}
 	if in.WorkBuddyAutoCheckin != nil {
 		cfg := *in.WorkBuddyAutoCheckin
 		if strings.TrimSpace(cfg.StartTime) == "" {
@@ -236,6 +243,10 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 	wakeSignal(r.checkinWake)
 	wakeSignal(r.backupWake)
 	wakeSignal(r.wakeupWake)
+	if smartUpdated {
+		wakeSignal(r.smartRefreshWake)
+		r.broadcastUsageUpdated()
+	}
 	snap := r.Snapshot()
 	r.broadcastSnapshotWith(snap)
 	return snap, nil

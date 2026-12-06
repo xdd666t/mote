@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -44,125 +45,9 @@ func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, opts SwitchAccount
 		r.emitSwitchStage(taskID, 2, 4, label, "正在完整关闭 WorkBuddy 客户端")
 		_ = r.stopPlatformClient(ctx, PlatformWorkBuddy)
 	}
-	markerPath := workBuddyLogoutMarkerPath(authFile)
-	var markerHashBefore [32]byte
-	hasMarkerBefore := false
-	if rawMarker, mErr := os.ReadFile(markerPath); mErr == nil {
-		markerHashBefore = sha256.Sum256(rawMarker)
-		hasMarkerBefore = true
-	}
-	var existingBytes []byte
-	var existingHash [32]byte
-	hasExisting := false
-	var existingJSON map[string]any
-	if raw, err := os.ReadFile(authFile); err == nil {
-		existingBytes = raw
-		existingHash = sha256.Sum256(raw)
-		hasExisting = true
-		if uErr := json.Unmarshal(raw, &existingJSON); uErr != nil {
-			return SwitchAccountResult{}, fmt.Errorf("现有 WorkBuddy 登录信息不是有效 JSON，已停止覆盖: %w", uErr)
-		}
-	}
-
-	var authRaw, profileRaw map[string]any
-	if s := r.openSecret(acc.AuthRawSealed); s != "" {
-		_ = json.Unmarshal([]byte(s), &authRaw)
-	}
-	if s := r.openSecret(acc.ProfileRawSealed); s != "" {
-		_ = json.Unmarshal([]byte(s), &profileRaw)
-	}
-
-	encrypt := containsWBEncryptedWrapper(existingJSON) || containsWBEncryptedWrapper(authRaw) || containsWBEncryptedWrapper(profileRaw)
-	var wbKey *wbOfficialKey
-	if encrypt {
-		var kErr error
-		wbKey, kErr = r.getWorkBuddyOfficialKey(ctx)
-		if kErr != nil {
-			return SwitchAccountResult{}, kErr
-		}
-		if existingJSON != nil {
-			if err := decodeWBSessionWithKey(existingJSON, wbKey); err != nil {
-				return SwitchAccountResult{}, err
-			}
-		}
-		if authRaw != nil {
-			if err := decodeWBSessionWithKey(authRaw, wbKey); err != nil {
-				return SwitchAccountResult{}, err
-			}
-		}
-		if profileRaw != nil {
-			wrap := map[string]any{"account": profileRaw}
-			if err := decodeWBSessionWithKey(wrap, wbKey); err != nil {
-				return SwitchAccountResult{}, err
-			}
-			profileRaw, _ = wrap["account"].(map[string]any)
-		}
-	}
-
-	session := buildWBClientSession(acc, accessToken, r.openSecret(acc.RefreshTokenSealed), authRaw, profileRaw, existingJSON)
-	toWrite := session
-	if encrypt {
-		var eErr error
-		toWrite, eErr = encodeWBSessionWithKey(session, wbKey)
-		if eErr != nil {
-			return SwitchAccountResult{}, eErr
-		}
-	}
-	encoded, err := json.MarshalIndent(toWrite, "", "  ")
-	if err != nil {
-		return SwitchAccountResult{}, err
-	}
-
-	if hasExisting {
-		curBytes, rErr := os.ReadFile(authFile)
-		if rErr == nil && !bytes.Equal(existingBytes, curBytes) {
-			curHash := sha256.Sum256(curBytes)
-			if curHash != existingHash {
-				return SwitchAccountResult{}, errors.New("WorkBuddy 登录信息在切号期间被官方客户端更新，已停止覆盖，请重试")
-			}
-		}
-	}
 	r.emitSwitchStage(taskID, 3, 4, label, "正在原子写入 WorkBuddy 登录态")
-	if err = persistence.AtomicWriteFile(authFile, append(encoded, '\n'), 0o600); err != nil {
-		return SwitchAccountResult{}, fmt.Errorf("写入 WorkBuddy 登录文件失败: %w", err)
-	}
-	if hasMarkerBefore {
-		if curMarker, mErr := os.ReadFile(markerPath); mErr == nil && sha256.Sum256(curMarker) == markerHashBefore {
-			_ = os.Remove(markerPath)
-		}
-	}
-
-	verifyBytes, err := os.ReadFile(authFile)
-	if err != nil {
-		return SwitchAccountResult{}, fmt.Errorf("回读校验 WorkBuddy 登录文件失败: %w", err)
-	}
-	var verified map[string]any
-	if err = json.Unmarshal(verifyBytes, &verified); err != nil {
-		return SwitchAccountResult{}, fmt.Errorf("回读校验 WorkBuddy JSON 失败: %w", err)
-	}
-	if encrypt {
-		if err = decodeWBSessionWithKey(verified, wbKey); err != nil {
-			return SwitchAccountResult{}, err
-		}
-	}
-	authObj, _ := verified["auth"].(map[string]any)
-	if firstString(authObj, "accessToken") != accessToken {
-		return SwitchAccountResult{}, errors.New("校验 WorkBuddy 登录信息失败，未写入目标账号")
-	}
-	for _, rootField := range []string{"accessToken", "access_token", "token"} {
-		if rawVal, exists := verified[rootField]; exists && rawVal != nil {
-			if s, ok := rawVal.(string); ok {
-				_, normalized := extractWBTokenParts(s)
-				if strings.TrimSpace(normalized) != accessToken {
-					return SwitchAccountResult{}, fmt.Errorf("校验 WorkBuddy 顶层字段 %s 失败，未与目标账号同步一致", rootField)
-				}
-			}
-		}
-	}
-	for _, reqKey := range []string{"account", "auth", "accounts", "allAccounts"} {
-		if _, exists := verified[reqKey]; !exists {
-			return SwitchAccountResult{}, fmt.Errorf("校验 WorkBuddy 登录信息失败，缺少官方字段 %s", reqKey)
-		}
+	if err := r.writeWorkBuddySessionToFile(ctx, authFile, acc, true); err != nil {
+		return SwitchAccountResult{}, err
 	}
 
 	r.touchLastSwitched(ctx, PlatformWorkBuddy, acc.ID)
@@ -201,6 +86,137 @@ func (r *Runtime) switchWorkBuddyAccount(ctx context.Context, opts SwitchAccount
 		RestartWarn:   restartWarn,
 		WrittenTarget: authFile,
 	}, nil
+}
+
+// writeWorkBuddySessionToFile 将 WorkBuddy 登录态原子写入指定 authFile 并回读校验（供全局切号与隔离多开共用）。
+func (r *Runtime) writeWorkBuddySessionToFile(ctx context.Context, authFile string, acc storedWorkBuddyAccount, checkConcurrentMod bool) error {
+	accessToken := strings.TrimSpace(r.openSecret(acc.AccessTokenSealed))
+	if accessToken == "" {
+		return errors.New("WorkBuddy 账号缺少有效 accessToken")
+	}
+	if err := os.MkdirAll(filepath.Dir(authFile), 0o700); err != nil {
+		return fmt.Errorf("准备 WorkBuddy 凭据目录失败: %w", err)
+	}
+	markerPath := workBuddyLogoutMarkerPath(authFile)
+	var markerHashBefore [32]byte
+	hasMarkerBefore := false
+	if rawMarker, mErr := os.ReadFile(markerPath); mErr == nil {
+		markerHashBefore = sha256.Sum256(rawMarker)
+		hasMarkerBefore = true
+	}
+	var existingBytes []byte
+	var existingHash [32]byte
+	hasExisting := false
+	var existingJSON map[string]any
+	if raw, err := os.ReadFile(authFile); err == nil {
+		existingBytes = raw
+		existingHash = sha256.Sum256(raw)
+		hasExisting = true
+		if uErr := json.Unmarshal(raw, &existingJSON); uErr != nil {
+			return fmt.Errorf("现有 WorkBuddy 登录信息不是有效 JSON，已停止覆盖: %w", uErr)
+		}
+	}
+
+	var authRaw, profileRaw map[string]any
+	if s := r.openSecret(acc.AuthRawSealed); s != "" {
+		_ = json.Unmarshal([]byte(s), &authRaw)
+	}
+	if s := r.openSecret(acc.ProfileRawSealed); s != "" {
+		_ = json.Unmarshal([]byte(s), &profileRaw)
+	}
+
+	encrypt := containsWBEncryptedWrapper(existingJSON) || containsWBEncryptedWrapper(authRaw) || containsWBEncryptedWrapper(profileRaw)
+	var wbKey *wbOfficialKey
+	if encrypt {
+		var kErr error
+		wbKey, kErr = r.getWorkBuddyOfficialKey(ctx)
+		if kErr != nil {
+			return kErr
+		}
+		if existingJSON != nil {
+			if err := decodeWBSessionWithKey(existingJSON, wbKey); err != nil {
+				return err
+			}
+		}
+		if authRaw != nil {
+			if err := decodeWBSessionWithKey(authRaw, wbKey); err != nil {
+				return err
+			}
+		}
+		if profileRaw != nil {
+			wrap := map[string]any{"account": profileRaw}
+			if err := decodeWBSessionWithKey(wrap, wbKey); err != nil {
+				return err
+			}
+			profileRaw, _ = wrap["account"].(map[string]any)
+		}
+	}
+
+	session := buildWBClientSession(acc, accessToken, r.openSecret(acc.RefreshTokenSealed), authRaw, profileRaw, existingJSON)
+	toWrite := session
+	if encrypt {
+		var eErr error
+		toWrite, eErr = encodeWBSessionWithKey(session, wbKey)
+		if eErr != nil {
+			return eErr
+		}
+	}
+	encoded, err := json.MarshalIndent(toWrite, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	if checkConcurrentMod && hasExisting {
+		curBytes, rErr := os.ReadFile(authFile)
+		if rErr == nil && !bytes.Equal(existingBytes, curBytes) {
+			curHash := sha256.Sum256(curBytes)
+			if curHash != existingHash {
+				return errors.New("WorkBuddy 登录信息在切号期间被官方客户端更新，已停止覆盖，请重试")
+			}
+		}
+	}
+	if err = persistence.AtomicWriteFile(authFile, append(encoded, '\n'), 0o600); err != nil {
+		return fmt.Errorf("写入 WorkBuddy 登录文件失败: %w", err)
+	}
+	if hasMarkerBefore {
+		if curMarker, mErr := os.ReadFile(markerPath); mErr == nil && sha256.Sum256(curMarker) == markerHashBefore {
+			_ = os.Remove(markerPath)
+		}
+	}
+
+	verifyBytes, err := os.ReadFile(authFile)
+	if err != nil {
+		return fmt.Errorf("回读校验 WorkBuddy 登录文件失败: %w", err)
+	}
+	var verified map[string]any
+	if err = json.Unmarshal(verifyBytes, &verified); err != nil {
+		return fmt.Errorf("回读校验 WorkBuddy JSON 失败: %w", err)
+	}
+	if encrypt {
+		if err = decodeWBSessionWithKey(verified, wbKey); err != nil {
+			return err
+		}
+	}
+	authObj, _ := verified["auth"].(map[string]any)
+	if firstString(authObj, "accessToken") != accessToken {
+		return errors.New("校验 WorkBuddy 登录信息失败，未写入目标账号")
+	}
+	for _, rootField := range []string{"accessToken", "access_token", "token"} {
+		if rawVal, exists := verified[rootField]; exists && rawVal != nil {
+			if s, ok := rawVal.(string); ok {
+				_, normalized := extractWBTokenParts(s)
+				if strings.TrimSpace(normalized) != accessToken {
+					return fmt.Errorf("校验 WorkBuddy 顶层字段 %s 失败，未与目标账号同步一致", rootField)
+				}
+			}
+		}
+	}
+	for _, reqKey := range []string{"account", "auth", "accounts", "allAccounts"} {
+		if _, exists := verified[reqKey]; !exists {
+			return fmt.Errorf("校验 WorkBuddy 登录信息失败，缺少官方字段 %s", reqKey)
+		}
+	}
+	return nil
 }
 
 func buildWBClientSession(

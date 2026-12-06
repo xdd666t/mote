@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
-import { DefaultAIHubSettings, type AIPlatformId } from "./types";
+import { DefaultAIHubSettings, DefaultAntigravitySmartRefreshSettings, type AIPlatformId } from "./types";
 import { MoteConfirmDialog, showMoteToast } from "@mote/core-design-system";
+import { AntigravityUsageModal } from "./usage/AntigravityUsageModal";
+import { useAntigravityUsage } from "./usage/useAntigravityUsage";
 import { AIHubEmptyState } from "./AIHubEmptyState";
 import {
   collectScopedCategoryCounts,
@@ -117,6 +119,8 @@ export const AIHubPage: React.FC = () => {
   const agyCli = useAgyCliController(env, {
     enabled: state.activePlatform === "antigravity" || filteredAG.some((a) => detectAntigravityCliIssue(a) !== null),
   });
+  const activeAGAccount = (snap?.antigravityAccounts ?? []).find((a) => a.id === activeIds.antigravity);
+  const agUsage = useAntigravityUsage(env, Boolean(snap) && (state.activePlatform === "antigravity" || filteredAG.length > 0), activeAGAccount?.email);
   const handleInstallAgyCli = () => void agyCli.installOrReveal();
   const extraLists = useMemo(() => extractExtraLists(snap), [snap]);
   const filteredWB = useMemo(
@@ -362,6 +366,7 @@ export const AIHubPage: React.FC = () => {
           onOpenTagManager={() => vm.state.setTagManagerOpen(true)}
           canRestartClient={Boolean(focusedClient && (focusedClient.clientExeExists || focusedClient.installKind === "msix"))}
           onRestartClient={singlePlatform ? () => void vm.restartClient(singlePlatform) : undefined}
+          onOpenAntigravityUsage={() => agUsage.openModal(activeAGAccount?.email || "all", "overview")}
           onOpenSettings={() => vm.state.setSettingsDialogOpen(true)}
         />
 
@@ -576,6 +581,10 @@ export const AIHubPage: React.FC = () => {
             nowMs={nowMs}
             agyCliInstalling={agyCli.busy}
             agyCliReady={agyCli.ready}
+            agUsageSummaries={agUsage.summariesByAccountId}
+            agUsageCurrency={agUsage.currency}
+            agUsageFxRate={agUsage.fxRate}
+            onOpenAGUsage={(email) => agUsage.openModal(email, "overview")}
             onReorder={handleReorder}
             onToggleSelect={(p, id) => vm.state.toggleSelect(p, id)}
             onCopyIdentity={(id) => void vm.copyText(id, "账号标识")}
@@ -718,13 +727,22 @@ export const AIHubPage: React.FC = () => {
         onRollback={(sid) => vm.transfer.rollbackSwitch(sid)}
       />
 
-      <GroupManagerDialog
-        open={state.groupManagerOpen}
-        initialPlatform={defaultPlatform}
-        groups={groups}
-        onClose={() => vm.state.setGroupManagerOpen(false)}
-        onUpsertGroup={(p, name, id) => vm.upsertGroup(p, name, id)}
-        onDeleteGroup={(id) => vm.deleteGroup(id)}
+      <GroupManagerDialog open={state.groupManagerOpen} initialPlatform={defaultPlatform} groups={groups} onClose={() => vm.state.setGroupManagerOpen(false)} onUpsertGroup={(p, name, id) => vm.upsertGroup(p, name, id)} onDeleteGroup={(id) => vm.deleteGroup(id)} />
+      <TagManagerDialog open={state.tagManagerOpen} initialPlatform={defaultPlatform} tags={registeredTags} tagUsageCountsByPlatform={tagUsageCountsByPlatform} onClose={() => vm.state.setTagManagerOpen(false)} onUpsertTag={(p, name, id) => vm.transfer.upsertTag(p, name, id)} onDeleteTag={(id) => vm.transfer.deleteTag(id)} />
+      <AntigravityUsageModal
+        open={agUsage.modal.open}
+        env={env}
+        initialAccountEmail={agUsage.modal.accountEmail}
+        initialTab={agUsage.modal.initialTab}
+        smartRefreshSettings={settings.antigravitySmartRefresh ?? DefaultAntigravitySmartRefreshSettings}
+        privacyMode={privacy}
+        onClose={agUsage.closeModal}
+        onUpdateSmartRefresh={async (next) => {
+          await vm.updateSettings({ antigravitySmartRefresh: next });
+          void agUsage.refreshSummaries(false);
+        }}
+        onOpenSettings={() => vm.state.setSettingsDialogOpen(true)}
+        onAfterManualScan={() => void agUsage.refreshSummaries(false)}
       />
 
       <AIHubSettingsDialog
@@ -755,16 +773,6 @@ export const AIHubPage: React.FC = () => {
         onSaveCodexApiKey={(form) => vm.upsertCodexApiKey(form)}
         onCreateTag={(p, name) => vm.transfer.upsertTag(p, name)}
         onOpenTagManager={() => vm.state.setTagManagerOpen(true)}
-      />
-
-      <TagManagerDialog
-        open={state.tagManagerOpen}
-        initialPlatform={defaultPlatform}
-        tags={registeredTags}
-        tagUsageCountsByPlatform={tagUsageCountsByPlatform}
-        onClose={() => vm.state.setTagManagerOpen(false)}
-        onUpsertTag={(p, name, id) => vm.transfer.upsertTag(p, name, id)}
-        onDeleteTag={(id) => vm.transfer.deleteTag(id)}
       />
 
       <MoteConfirmDialog

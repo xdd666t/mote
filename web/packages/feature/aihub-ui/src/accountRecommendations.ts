@@ -11,7 +11,7 @@ import {
   type WorkBuddyAccountRecord,
 } from "./types";
 import { normalizeTier } from "./accountFilters";
-import { formatCredits } from "./platformMeta";
+import { formatAntigravityTier, formatCredits } from "./platformMeta";
 import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
 
 export interface RecommendedCandidate<T> {
@@ -121,7 +121,7 @@ export function pickRecommendedAntigravity(
           ? eff.anyExpired
             ? `${summaryParts.join(" · ")}（已重置）`
             : summaryParts.join(" · ")
-          : `${(account.quota?.subscriptionTier || "FREE").toUpperCase()} 待刷新`;
+          : `${formatAntigravityTier(account.quota?.subscriptionTier)} 待刷新`;
       return {
         account,
         score,

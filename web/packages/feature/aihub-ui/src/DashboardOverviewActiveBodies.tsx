@@ -14,6 +14,7 @@ import {
 } from "./types";
 import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
 import {
+  formatAntigravityTier,
   formatCredits,
   formatRemainingDuration,
   maskIdentity,
@@ -62,7 +63,7 @@ export const ActiveAntigravitySummary: React.FC<{
   readonly privacyMode: boolean;
   readonly nowMs: number;
 }> = ({ account, privacyMode, nowMs }) => {
-  const tier = (account.quota?.subscriptionTier || "FREE").toUpperCase();
+  const tier = formatAntigravityTier(account.quota?.subscriptionTier);
   const eff = getEffectiveAntigravityQuota(account.quota?.buckets, nowMs);
 
   return (

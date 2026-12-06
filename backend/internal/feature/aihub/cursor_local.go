@@ -367,23 +367,16 @@ func (r *Runtime) upsertCursorAccount(ctx context.Context, in cursorUpsertInput)
 	return rec, nil
 }
 
-// switchCursorAccount 严格对齐 cursor_auth_write.rs：在单一 BEGIN IMMEDIATE 事务中先删 8 项旧键再写入新会话。
-func (r *Runtime) switchCursorAccount(ctx context.Context, accountID string) error {
-	acc, ok := r.findCursorAccount(accountID)
-	if !ok {
-		return fmt.Errorf("未找到 Cursor 账号: %s", accountID)
-	}
+// injectCursorStateDB 将目标 Cursor 账号凭据单事务写入指定 state.vscdb（供全局切号与隔离多开共用）。
+func (r *Runtime) injectCursorStateDB(dbPath string, acc storedCursorAccount) error {
 	accessTok := r.openSecret(acc.AccessTokenSealed)
 	if strings.TrimSpace(accessTok) == "" {
 		return errors.New("Cursor 账号缺少 accessToken，无法切号")
 	}
 	refreshTok := r.openSecret(acc.RefreshTokenSealed)
-
-	dbPath := r.cursorStateDBPath()
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		return err
 	}
-	snapID := r.captureSwitchSnapshot(PlatformCursor, []string{dbPath}, nil)
 
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -440,6 +433,20 @@ func (r *Runtime) switchCursorAccount(ctx context.Context, accountID string) err
 	}
 	if _, err := db.Exec(`COMMIT`); err != nil {
 		return rollback(err)
+	}
+	return nil
+}
+
+// switchCursorAccount 严格对齐 cursor_auth_write.rs：在单一 BEGIN IMMEDIATE 事务中先删 8 项旧键再写入新会话。
+func (r *Runtime) switchCursorAccount(ctx context.Context, accountID string) error {
+	acc, ok := r.findCursorAccount(accountID)
+	if !ok {
+		return fmt.Errorf("未找到 Cursor 账号: %s", accountID)
+	}
+	dbPath := r.cursorStateDBPath()
+	snapID := r.captureSwitchSnapshot(PlatformCursor, []string{dbPath}, nil)
+	if err := r.injectCursorStateDB(dbPath, acc); err != nil {
+		return err
 	}
 
 	now := time.Now().UnixMilli()

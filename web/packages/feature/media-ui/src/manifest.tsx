@@ -48,7 +48,7 @@ const mediaSniffRules: readonly SmartSniffRule[] = [
 export const mediaFeatureManifest: FeatureManifest = {
   id: MEDIA_ROUTE_ID,
   order: 40,
-  defaultPinned: true,
+  defaultPinned: false,
   route: {
     id: MEDIA_ROUTE_ID,
     label: "音视频转写",

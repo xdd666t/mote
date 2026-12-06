@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from "react";
 import { CalendarCheck2, FolderOpen, Link2, RotateCcw, Settings2, Trash2 } from "lucide-react";
-import type { AIHubSettings, PlatformClientStatus, WorkBuddyCheckinLogRecord } from "../types";
+import { DefaultAntigravitySmartRefreshSettings, type AIHubSettings, type AntigravitySmartRefreshSettings, type PlatformClientStatus, type WorkBuddyCheckinLogRecord } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput, MoteSegmentedTabs, MoteSwitch } from "@mote/core-design-system";
 import type { CheckinPlatformId } from "../AIHubCheckinActions";
 import type { SettingsUpdatePatch } from "../AIHubViewModel";
 import { PlatformMetaMap, formatShortDateTime } from "../platformMeta";
+import { SmartRefreshSettingsCard } from "./SmartRefreshSettingsCard";
 
 export interface AIHubSettingsDialogProps {
   readonly open: boolean;
@@ -57,6 +58,9 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   const [agSyncIde, setAgSyncIde] = useState(settings.antigravitySyncIde);
   const [agSyncCli, setAgSyncCli] = useState(settings.antigravitySyncCli);
   const [agStrictCli, setAgStrictCli] = useState(Boolean(settings.antigravityStrictCliMode));
+  const [agSmartRefresh, setAgSmartRefresh] = useState<AntigravitySmartRefreshSettings>(
+    settings.antigravitySmartRefresh ?? DefaultAntigravitySmartRefreshSettings,
+  );
   const [codexSyncWsl, setCodexSyncWsl] = useState(settings.codexSyncWsl);
   const [codexWslDir, setCodexWslDir] = useState(settings.codexWslConfigDir ?? "");
   const [codexRestartApp, setCodexRestartApp] = useState(settings.codexRestartAppOnSwitch);
@@ -94,6 +98,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
     setAgSyncIde(settings.antigravitySyncIde);
     setAgSyncCli(settings.antigravitySyncCli);
     setAgStrictCli(Boolean(settings.antigravityStrictCliMode));
+    setAgSmartRefresh(settings.antigravitySmartRefresh ?? DefaultAntigravitySmartRefreshSettings);
     setCodexSyncWsl(settings.codexSyncWsl);
     setCodexWslDir(settings.codexWslConfigDir ?? "");
     setCodexRestartApp(settings.codexRestartAppOnSwitch);
@@ -126,6 +131,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
       antigravitySyncIde: agSyncIde,
       antigravitySyncCli: agSyncCli,
       antigravityStrictCliMode: agStrictCli,
+      antigravitySmartRefresh: agSmartRefresh,
       codexSyncWsl,
       codexWslConfigDir: codexWslDir.trim(),
       codexRestartAppOnSwitch: codexRestartApp,
@@ -298,6 +304,8 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
                 <MoteSwitch checked={privacyMode} onChange={setPrivacyMode} ariaLabel="隐私脱敏模式" />
               </div>
             </div>
+
+            <SmartRefreshSettingsCard value={agSmartRefresh} onChange={setAgSmartRefresh} />
 
             <div className="flex flex-col gap-2">
               <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>客户端可执行文件路径（留空自动探测）</div>

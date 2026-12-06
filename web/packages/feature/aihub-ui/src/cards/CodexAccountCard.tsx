@@ -111,7 +111,7 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
   const q = account.quota;
   const eff = getEffectiveCodexQuota(q, nowMs);
   const expiryShort = account.subscriptionActiveUntil ? account.subscriptionActiveUntil.slice(0, 10) : "";
-  const subtitle = [account.accountName || "Codex", isApiKey ? "API Key" : "ChatGPT OAuth", expiryShort ? `到期 ${expiryShort}` : "", account.notes]
+  const subtitle = [account.accountName || "Codex", isApiKey ? "API Key" : "", expiryShort ? `到期 ${expiryShort}` : "", account.notes]
     .filter(Boolean)
     .join(" · ");
 
@@ -133,6 +133,16 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
             <MoteBadge tone={planBadgeTone(planLabel)}>{planLabel}</MoteBadge>
             {isActive && <MoteBadge tone="success" dot>当前</MoteBadge>}
           </>
+        }
+        subtitleRight={
+          !isApiKey && q && Boolean(q.resetCreditsAvailable) ? (
+            <span
+              className="rounded-md px-1.5 py-0.5 text-[10px] leading-3 font-mono tabular-nums"
+              style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
+            >
+              可重置次数 {q.resetCreditsAvailable}
+            </span>
+          ) : undefined
         }
       />
 
@@ -174,18 +184,11 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
             {eff.hourly && <CodexWindowTile label="5h 主窗口" window={eff.hourly} />}
             {eff.weekly && <CodexWindowTile label="7d 周窗口" window={eff.weekly} />}
           </div>
-          {(Boolean(q.resetCreditsAvailable) || q.codeReviewPresent) && (
+          {q.codeReviewPresent && (
             <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono tabular-nums">
-              {Boolean(q.resetCreditsAvailable) && (
-                <span className="rounded px-1.5 py-0.5" style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}>
-                  可重置次数 {q.resetCreditsAvailable}
-                </span>
-              )}
-              {q.codeReviewPresent && (
-                <span className="rounded px-1.5 py-0.5" style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}>
-                  Code Review {q.codeReviewPercentage}%
-                </span>
-              )}
+              <span className="rounded px-1.5 py-0.5" style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}>
+                Code Review {q.codeReviewPercentage}%
+              </span>
             </div>
           )}
         </div>

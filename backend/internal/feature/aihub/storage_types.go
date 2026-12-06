@@ -350,6 +350,7 @@ func defaultStateV4() persistedHubStateV4 {
 			AntigravitySyncIDE:       true,
 			AntigravitySyncCLI:       true,
 			AntigravityStrictCLIMode: false,
+			AntigravitySmartRefresh:  defaultAntigravitySmartRefreshSettings(),
 			WorkBuddyAutoCheckin: WorkBuddyAutoCheckinSettings{
 				Enabled:   false,
 				StartTime: "08:30",
@@ -470,6 +471,7 @@ func normalizeLoadedStateV4(s *persistedHubStateV4) {
 	if s.Settings.AutoGuard.Codex.ScopeMode == "" {
 		s.Settings.AutoGuard = defaultAutoGuardSettings()
 	}
+	normalizeAntigravitySmartRefreshSettings(&s.Settings.AntigravitySmartRefresh)
 	if !s.SwitchRestartMigrated {
 		s.Settings.RestartOnSwitch = true
 		s.Settings.AutoGuard.Codex.RestartOnAutoSwitch = true

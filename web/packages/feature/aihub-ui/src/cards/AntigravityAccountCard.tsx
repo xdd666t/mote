@@ -8,6 +8,7 @@ import {
 import type { AntigravityAccountRecord } from "../types";
 import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
 import {
+  formatAntigravityTier,
   maskIdentity,
   planBadgeTone,
   quotaTone,
@@ -18,6 +19,8 @@ import { AccountCardHeader } from "./AccountCardHeader";
 import { AntigravityCliActionButton } from "./AntigravityCliActionButton";
 import { getAntigravityForbiddenHint, resolveAntigravityAlertAction } from "./antigravityErrorAction";
 import { SortableCardShell } from "./SortableCardShell";
+import type { AGAccountUsageSummary } from "../usage/types";
+import { AntigravityUsageStrip } from "../usage/AntigravityUsageStrip";
 
 export interface AntigravityAccountCardProps {
   readonly account: AntigravityAccountRecord;
@@ -32,6 +35,10 @@ export interface AntigravityAccountCardProps {
   readonly nowMs: number;
   readonly agyCliInstalling?: boolean;
   readonly agyCliReady?: boolean;
+  readonly usageSummary?: AGAccountUsageSummary;
+  readonly usageCurrency?: string;
+  readonly usageFxRate?: number;
+  readonly onOpenUsage?: () => void;
   readonly onToggleSelect: () => void;
   readonly onCopyIdentity: () => void;
   readonly onOpenDetail: () => void;
@@ -61,6 +68,10 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
   nowMs,
   agyCliInstalling = false,
   agyCliReady = false,
+  usageSummary,
+  usageCurrency = "USD",
+  usageFxRate = 1,
+  onOpenUsage,
   onToggleSelect,
   onCopyIdentity,
   onOpenDetail,
@@ -77,12 +88,12 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
   onDelete,
 }) => {
   const q = account.quota;
-  const tier = (q?.subscriptionTier || "FREE").toUpperCase();
+  const tier = formatAntigravityTier(q?.subscriptionTier);
   const eff = getEffectiveAntigravityQuota(q?.buckets, nowMs);
   const models = q?.models ?? [];
   const credits = q?.credits ?? [];
   const title = maskIdentity(account.email || account.displayName, privacyMode);
-  const subtitle = ["Antigravity", credits.length > 0 ? `AI Credits ${credits[0]?.amount}` : "", account.notes]
+  const subtitle = [credits.length > 0 ? `AI Credits ${credits[0]?.amount}` : "", account.notes]
     .filter(Boolean)
     .join(" · ");
   const alertAction = resolveAntigravityAlertAction(account, {
@@ -261,6 +272,16 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
           </div>
         </div>
       )}
+
+      {/* 本轮周用量与预测周额度摘要行（点击打开统计浮窗） */}
+      <AntigravityUsageStrip
+        accountId={account.id}
+        tier={tier}
+        summary={usageSummary}
+        currency={usageCurrency}
+        fxRate={usageFxRate}
+        onOpenUsage={onOpenUsage}
+      />
 
       {/* 底栏动作 */}
       <AccountCardFooter

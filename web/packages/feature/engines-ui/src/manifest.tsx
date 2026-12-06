@@ -5,7 +5,7 @@ import { EnginesPage } from "./EnginesPage";
 export const enginesFeatureManifest: FeatureManifest = {
   id: MainRouteIds.engines,
   order: 60,
-  defaultPinned: true,
+  defaultPinned: false,
   route: {
     id: MainRouteIds.engines,
     label: "引擎中心",

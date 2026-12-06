@@ -481,11 +481,15 @@ func (r *Runtime) postAntigravityCloudCode(ctx context.Context, endpoint, access
 
 func (r *Runtime) applyAntigravityQuota(ctx context.Context, accountID string, quota *AntigravityQuota, errMsg string, errCode int, reason, validationURL string, reauth, summaryStale, preserveDenialOnStale bool) {
 	now := time.Now().UnixMilli()
+	var updatedCopy storedAntigravityAccount
+	var prevQuotaCopy *AntigravityQuota
+	matched := false
 	r.mu.Lock()
 	for i := range r.state.AntigravityAccounts {
 		a := &r.state.AntigravityAccounts[i]
 		if a.ID == accountID {
 			prevQuota := a.Quota
+			prevQuotaCopy = prevQuota
 			preservePreviousAGQuota(quota, prevQuota, summaryStale)
 			preservePriorDenial := preserveDenialOnStale && !reauth && errMsg == "" && hasPriorAGDenialState(a)
 			if preservePriorDenial {
@@ -517,11 +521,16 @@ func (r *Runtime) applyAntigravityQuota(ctx context.Context, accountID string, q
 				}
 			}
 			a.LastRefreshedAt = now
+			updatedCopy = *a
+			matched = true
 			break
 		}
 	}
 	_ = r.saveStateLocked(ctx)
 	r.mu.Unlock()
+	if matched && !summaryStale && errMsg == "" {
+		r.onAntigravityQuotaApplied(updatedCopy, prevQuotaCopy)
+	}
 }
 
 func (r *Runtime) markAntigravityStaleError(ctx context.Context, accountID, errMsg string, errCode int, reason, validationURL string, reauth bool) {

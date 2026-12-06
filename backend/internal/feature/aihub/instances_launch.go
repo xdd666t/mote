@@ -20,6 +20,12 @@ func (r *Runtime) StartInstance(ctx context.Context, instanceID string) (HubSnap
 	if !ok {
 		return r.Snapshot(), ManagedInstance{}, fmt.Errorf("未找到多开实例: %s", instanceID)
 	}
+	if err := r.validateManagedInstanceDir(inst.Platform, inst.ProfileDir); err != nil {
+		return r.Snapshot(), ManagedInstance{}, err
+	}
+	if err := r.checkInstanceAccountConcurrency(inst); err != nil {
+		return r.Snapshot(), ManagedInstance{}, err
+	}
 	if err := os.MkdirAll(inst.ProfileDir, 0o700); err != nil {
 		return r.Snapshot(), ManagedInstance{}, fmt.Errorf("准备实例目录失败: %w", err)
 	}
@@ -60,10 +66,7 @@ func (r *Runtime) StartInstance(ctx context.Context, instanceID string) (HubSnap
 		}
 
 	case PlatformAntigravity:
-		// 严格隔离：先校验目录不与默认目录重叠，再仅写入实例专属 GEMINI_HOME，绝不覆写全局 Windows 凭据管理器。
-		if err := r.validateAntigravityInstanceDir(inst.ProfileDir); err != nil {
-			return r.Snapshot(), ManagedInstance{}, err
-		}
+		// 严格隔离：仅写入实例专属 GEMINI_HOME，绝不覆写全局 Windows 凭据管理器。
 		if err := r.prepareAntigravityInstanceDir(ctx, inst); err != nil {
 			return r.Snapshot(), ManagedInstance{}, err
 		}
@@ -87,51 +90,69 @@ func (r *Runtime) StartInstance(ctx context.Context, instanceID string) (HubSnap
 		}
 
 	case PlatformWorkBuddy:
-		if inst.BindAccountID != "" {
-			noRestart := false
-			_, _ = r.SwitchAccountWithOptions(ctx, SwitchAccountOptions{
-				Platform:      PlatformWorkBuddy,
-				AccountID:     inst.BindAccountID,
-				RestartClient: &noRestart,
-				Trigger:       "manual",
-			})
+		wbEnv, err := r.prepareWorkBuddyInstanceDir(ctx, inst)
+		if err != nil {
+			return r.Snapshot(), ManagedInstance{}, err
 		}
 		exe := r.resolveClientExecutable(PlatformWorkBuddy, customPaths)
 		if exe == "" {
 			return r.Snapshot(), ManagedInstance{}, errors.New("未定位到 WorkBuddy 可执行文件，请在设置中指定路径")
 		}
 		args := append([]string{"--user-data-dir=" + inst.ProfileDir}, extraArgs...)
-		pid, launchErr = r.launcher().LaunchDetachedWithEnv(exe, args, nil, inst.WorkDir)
+		pid, launchErr = r.launcher().LaunchDetachedWithEnv(exe, args, wbEnv, inst.WorkDir)
 
-	case PlatformTrae, PlatformQoder, PlatformKiro, PlatformCursor:
-		if inst.BindAccountID != "" {
-			noRestart := false
-			_, _ = r.SwitchAccountWithOptions(ctx, SwitchAccountOptions{
-				Platform:      inst.Platform,
-				AccountID:     inst.BindAccountID,
-				RestartClient: &noRestart,
-				Trigger:       "manual",
-			})
+	case PlatformCursor:
+		if err := r.prepareCursorInstanceDir(inst); err != nil {
+			return r.Snapshot(), ManagedInstance{}, err
 		}
-		exeKey := inst.Platform
-		if inst.Platform == PlatformTrae && inst.BindAccountID != "" {
-			if acc, ok := r.findTraeAccount(inst.BindAccountID); ok {
-				exeKey = normalizeTraeVariant(acc.Variant)
-			}
-		} else if inst.Platform == PlatformQoder && inst.BindAccountID != "" {
-			if acc, ok := r.findQoderAccount(inst.BindAccountID); ok {
-				exeKey = normalizeQoderChannel(acc.Channel)
-			}
-		}
-		exe := r.resolveClientExecutable(exeKey, customPaths)
+		exe := r.resolveClientExecutable(PlatformCursor, customPaths)
 		if exe == "" {
-			exe = r.resolveClientExecutable(inst.Platform, customPaths)
-		}
-		if exe == "" {
-			return r.Snapshot(), ManagedInstance{}, fmt.Errorf("未定位到 %s 可执行文件，请在设置中指定路径", inst.Platform)
+			return r.Snapshot(), ManagedInstance{}, errors.New("未定位到 Cursor 可执行文件，请在设置中指定路径")
 		}
 		args := append([]string{"--user-data-dir=" + inst.ProfileDir}, extraArgs...)
 		pid, launchErr = r.launcher().LaunchDetachedWithEnv(exe, args, nil, inst.WorkDir)
+
+	case PlatformTrae:
+		exeKey, err := r.prepareTraeInstanceDir(ctx, inst)
+		if err != nil {
+			return r.Snapshot(), ManagedInstance{}, err
+		}
+		exe := r.resolveClientExecutable(exeKey, customPaths)
+		if exe == "" {
+			exe = r.resolveClientExecutable(PlatformTrae, customPaths)
+		}
+		if exe == "" {
+			return r.Snapshot(), ManagedInstance{}, errors.New("未定位到 Trae 可执行文件，请在设置中指定路径")
+		}
+		args := append([]string{"--user-data-dir=" + inst.ProfileDir}, extraArgs...)
+		pid, launchErr = r.launcher().LaunchDetachedWithEnv(exe, args, nil, inst.WorkDir)
+
+	case PlatformKiro:
+		kiroEnv, err := r.prepareKiroInstanceDir(inst)
+		if err != nil {
+			return r.Snapshot(), ManagedInstance{}, err
+		}
+		exe := r.resolveClientExecutable(PlatformKiro, customPaths)
+		if exe == "" {
+			return r.Snapshot(), ManagedInstance{}, errors.New("未定位到 Kiro 可执行文件，请在设置中指定路径")
+		}
+		args := append([]string{"--user-data-dir=" + inst.ProfileDir}, extraArgs...)
+		pid, launchErr = r.launcher().LaunchDetachedWithEnv(exe, args, kiroEnv, inst.WorkDir)
+
+	case PlatformQoder:
+		exeKey, qoderEnv, err := r.prepareQoderInstanceDir(inst)
+		if err != nil {
+			return r.Snapshot(), ManagedInstance{}, err
+		}
+		exe := r.resolveClientExecutable(exeKey, customPaths)
+		if exe == "" {
+			exe = r.resolveClientExecutable(PlatformQoder, customPaths)
+		}
+		if exe == "" {
+			return r.Snapshot(), ManagedInstance{}, errors.New("未定位到 Qoder 可执行文件，请在设置中指定路径")
+		}
+		args := append([]string{"--user-data-dir=" + inst.ProfileDir}, extraArgs...)
+		pid, launchErr = r.launcher().LaunchDetachedWithEnv(exe, args, qoderEnv, inst.WorkDir)
 
 	default:
 		return r.Snapshot(), ManagedInstance{}, fmt.Errorf("不支持的多开平台: %s", inst.Platform)
@@ -227,6 +248,9 @@ func (r *Runtime) prepareAntigravityInstanceDir(ctx context.Context, inst Manage
 	if !ok {
 		return fmt.Errorf("实例绑定的 Antigravity 账号不存在: %s", inst.BindAccountID)
 	}
+	if err := r.validateAntigravityInstanceAccount(acc); err != nil {
+		return err
+	}
 	access, refresh, idTok, expirySec, err := r.ensureAntigravityFreshToken(ctx, acc)
 	if err != nil {
 		return fmt.Errorf("准备实例 Antigravity Token 失败: %w", err)
@@ -260,6 +284,9 @@ func (r *Runtime) prepareCodexInstanceDir(inst ManagedInstance) error {
 	acc, ok := r.findCodexAccount(inst.BindAccountID)
 	if !ok {
 		return fmt.Errorf("实例绑定的 Codex 账号不存在: %s", inst.BindAccountID)
+	}
+	if err := validateCodexSwitchPreconditions(acc); err != nil {
+		return err
 	}
 	payload, err := r.buildCodexAuthPayload(acc)
 	if err != nil {

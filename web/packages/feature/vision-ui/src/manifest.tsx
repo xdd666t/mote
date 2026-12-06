@@ -26,7 +26,7 @@ const visionSniffRules: readonly SmartSniffRule[] = [
 export const visionFeatureManifest: FeatureManifest = {
   id: VISION_ROUTE_ID,
   order: 20,
-  defaultPinned: true,
+  defaultPinned: false,
   route: {
     id: VISION_ROUTE_ID,
     label: "视觉 AI 工坊",

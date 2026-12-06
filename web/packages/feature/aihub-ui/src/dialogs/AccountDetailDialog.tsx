@@ -11,6 +11,7 @@ import type {
 } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteProgressBar } from "@mote/core-design-system";
 import {
+  formatAntigravityTier,
   formatCredits,
   formatRemainingDuration,
   formatShortDateTime,
@@ -203,7 +204,7 @@ const AntigravityDetailBody: React.FC<{
     <div className="flex flex-col gap-3">
       {!modelsOnly && (
         <div className="flex flex-col gap-1.5 rounded-[11px] p-3" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>
-          <MetaRow label="订阅等级" value={(q?.subscriptionTier || "FREE").toUpperCase()} />
+          <MetaRow label="订阅等级" value={formatAntigravityTier(q?.subscriptionTier)} />
           <MetaRow label="GCP Project ID" value={rec.projectId || q?.projectId} />
           <MetaRow label="GCP Terms of Service" value={rec.isGcpTos ? "是" : "否"} />
           <MetaRow label="Refresh Token" value={rec.hasRefreshToken ? "已加密存储" : "缺失"} />

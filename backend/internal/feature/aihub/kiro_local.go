@@ -409,34 +409,22 @@ func (r *Runtime) upsertKiroAccount(ctx context.Context, in kiroUpsertInput) (st
 	return rec, nil
 }
 
-// switchKiroAccount 注入 Kiro 登录态到 ~/.aws/sso/cache/kiro-auth-token.json（IdC 同步写入 <clientIdHash>.json 并剥离主文件 secret）。
-func (r *Runtime) switchKiroAccount(ctx context.Context, accountID string) error {
-	acc, ok := r.findKiroAccount(accountID)
-	if !ok {
-		return fmt.Errorf("未找到 Kiro 账号: %s", accountID)
-	}
+// injectKiroAccountToPaths 将 Kiro 凭据写入指定的 SSO 缓存目录与 profile.json（供全局切号与隔离多开共用）。
+func (r *Runtime) injectKiroAccountToPaths(ssoCacheDir, profilePath string, acc storedKiroAccount) error {
 	accessTok := r.openSecret(acc.AccessTokenSealed)
 	refreshTok := r.openSecret(acc.RefreshTokenSealed)
 	clientSecret := r.openSecret(acc.ClientSecretSealed)
 	if strings.TrimSpace(accessTok) == "" && strings.TrimSpace(refreshTok) == "" {
 		return errors.New("Kiro 账号缺少可用凭据，无法切号")
 	}
-
-	authPath := r.kiroAuthTokenPath()
-	profilePath := r.kiroProfilePath()
-	backupPaths := []string{authPath, profilePath}
+	if err := os.MkdirAll(ssoCacheDir, 0o700); err != nil {
+		return err
+	}
 	hash := strings.ToLower(strings.TrimSpace(acc.ClientIDHash))
 	if hash == "" && acc.IssuerURL != "" {
 		hash = computeKiroClientIDHash(acc.IssuerURL)
 	}
-	if isValidKiroClientIDHash(hash) {
-		backupPaths = append(backupPaths, filepath.Join(r.kiroSSOCacheDir(), hash+".json"))
-	}
-	snapID := r.captureSwitchSnapshot(PlatformKiro, backupPaths, nil)
 
-	if err := os.MkdirAll(r.kiroSSOCacheDir(), 0o700); err != nil {
-		return err
-	}
 	authDoc := r.unsealJSONMap(acc.AuthRawSealed)
 	if authDoc == nil {
 		authDoc = map[string]any{}
@@ -471,7 +459,7 @@ func (r *Runtime) switchKiroAccount(ctx context.Context, accountID string) error
 			"expiresAt":    time.Now().Add(90 * 24 * time.Hour).UTC().Format(time.RFC3339),
 		}
 		if rawReg, err := json.MarshalIndent(reg, "", "  "); err == nil {
-			if err := persistence.AtomicWriteFile(filepath.Join(r.kiroSSOCacheDir(), hash+".json"), rawReg, 0o600); err != nil {
+			if err := persistence.AtomicWriteFile(filepath.Join(ssoCacheDir, hash+".json"), rawReg, 0o600); err != nil {
 				return err
 			}
 		}
@@ -481,16 +469,41 @@ func (r *Runtime) switchKiroAccount(ctx context.Context, accountID string) error
 	if err != nil {
 		return err
 	}
-	if err := persistence.AtomicWriteFile(authPath, rawAuth, 0o600); err != nil {
+	if err := persistence.AtomicWriteFile(filepath.Join(ssoCacheDir, kiroLocalAuthFileName), rawAuth, 0o600); err != nil {
 		return err
 	}
 
-	if prof := r.unsealJSONMap(acc.ProfileRawSealed); prof != nil {
+	if prof := r.unsealJSONMap(acc.ProfileRawSealed); prof != nil && strings.TrimSpace(profilePath) != "" {
 		if err := os.MkdirAll(filepath.Dir(profilePath), 0o700); err == nil {
 			if rawProf, err := json.MarshalIndent(prof, "", "  "); err == nil {
 				_ = persistence.AtomicWriteFile(profilePath, rawProf, 0o600)
 			}
 		}
+	}
+	return nil
+}
+
+// switchKiroAccount 注入 Kiro 登录态到 ~/.aws/sso/cache/kiro-auth-token.json（IdC 同步写入 <clientIdHash>.json 并剥离主文件 secret）。
+func (r *Runtime) switchKiroAccount(ctx context.Context, accountID string) error {
+	acc, ok := r.findKiroAccount(accountID)
+	if !ok {
+		return fmt.Errorf("未找到 Kiro 账号: %s", accountID)
+	}
+
+	authPath := r.kiroAuthTokenPath()
+	profilePath := r.kiroProfilePath()
+	backupPaths := []string{authPath, profilePath}
+	hash := strings.ToLower(strings.TrimSpace(acc.ClientIDHash))
+	if hash == "" && acc.IssuerURL != "" {
+		hash = computeKiroClientIDHash(acc.IssuerURL)
+	}
+	if isValidKiroClientIDHash(hash) {
+		backupPaths = append(backupPaths, filepath.Join(r.kiroSSOCacheDir(), hash+".json"))
+	}
+	snapID := r.captureSwitchSnapshot(PlatformKiro, backupPaths, nil)
+
+	if err := r.injectKiroAccountToPaths(r.kiroSSOCacheDir(), profilePath, acc); err != nil {
+		return err
 	}
 
 	now := time.Now().UnixMilli()

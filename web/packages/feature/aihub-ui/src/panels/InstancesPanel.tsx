@@ -155,12 +155,18 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({
 
   const isolationHint =
     platform === "codex"
-      ? "每个 Codex 实例拥有独立 CODEX_HOME 与用户数据目录，并自动共享主目录的 skills / rules / AGENTS.md 资产。"
+      ? "每个 Codex 实例拥有独立 CODEX_HOME 与用户数据目录并共享 skills / rules / AGENTS.md；已阻止同 OAuth 账号并发双开，多号仍共享本机 IP 与设备环境。"
       : platform === "antigravity"
-        ? "支持桌面端 --user-data-dir 独立窗口多开，或以独立账号配置直接唤起 agy CLI 终端。"
+        ? "使用独立 --user-data-dir 与文件凭据隔离（不触碰全局凭据），支持桌面端与 agy CLI；多号共享同一出口 IP，建议仅隔离合规主力账号。"
         : platform === "workbuddy"
-          ? "每个 WorkBuddy 实例使用独立用户数据目录并同步写入 5.12+ 认证凭据，多号并行互不串号。"
-          : `每个 ${meta.label} 实例分配独立 --user-data-dir 隔离目录并自动写入绑定账号凭据，多窗口并行互不串号。`;
+          ? "通过独立 LOCALAPPDATA / HOME 与 --user-data-dir 隔离写入 WorkBuddy 凭据，不覆盖本机主客户端。"
+          : platform === "kiro"
+            ? "通过独立 HOME（.aws/sso/cache）与 --user-data-dir 隔离写入 Kiro 凭据，不覆盖本机主客户端。"
+            : platform === "qoder"
+              ? "使用独立 --user-data-dir 与 HOME 隔离；首次使用需先以「不绑定」启动一次生成独立 Local State，之后即可绑定账号隔离启动。"
+              : platform === "cursor"
+                ? "使用独立 --user-data-dir 与 state.vscdb 隔离写入，不覆盖本机主客户端；未隔离机器码与代理，请勿用于多免费试用号以免触发风控。"
+                : `使用独立 --user-data-dir 与配置目录隔离写入 ${meta.label} 凭据，不覆盖本机主客户端；已禁止同号双开，多号仍共享本机网络出口。`;
 
   return (
     <div className="flex flex-col gap-3" data-testid={`instances-panel-${platform}`}>
@@ -230,7 +236,7 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({
             const busy = busyInstanceId === inst.id;
             const boundLabel = inst.bindAccountId
               ? accountLabelById.get(inst.bindAccountId) || inst.bindAccountId
-              : "沿用本机当前账号";
+              : "未绑定（实例内手动登录）";
             return (
               <div
                 key={inst.id}

@@ -152,6 +152,18 @@ export function quotaTone(pct: number): "danger" | "warning" | "success" {
   return "success";
 }
 
+export function formatAntigravityTier(raw: string | undefined, fallback = "FREE"): string {
+  const upper = (raw ?? "").trim().toUpperCase();
+  if (!upper) return fallback;
+  if (upper === "ULTRA_LITE" || upper === "ULTRA LITE" || (upper.includes("ULTRA") && upper.includes("LITE"))) {
+    return "5X ULTRA";
+  }
+  if (upper === "ULTRA") {
+    return "20X ULTRA";
+  }
+  return upper;
+}
+
 export function planBadgeTone(plan: string | undefined): "accent" | "purple" | "warning" | "success" | "neutral" {
   const upper = (plan ?? "").toUpperCase();
   if (upper.includes("ULTRA") || upper.includes("FLAGSHIP")) return "warning";

@@ -388,6 +388,13 @@ func (r *Runtime) switchAntigravityAccount(ctx context.Context, opts SwitchAccou
 
 	r.touchLastSwitched(ctx, PlatformAntigravity, acc.ID)
 	r.setActiveAccount(ctx, PlatformAntigravity, acc.ID)
+	if r.agUsage != nil {
+		r.mu.RLock()
+		agTotal := len(r.state.AntigravityAccounts)
+		r.mu.RUnlock()
+		r.agUsage.timeline.RecordAccount(acc.Email, time.Now().UnixMilli(), agTotal)
+		r.broadcastUsageUpdated()
+	}
 
 	restarted := false
 	if restartClient {

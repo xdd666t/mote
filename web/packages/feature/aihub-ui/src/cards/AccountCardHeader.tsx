@@ -10,6 +10,7 @@ export interface AccountCardHeaderProps {
   readonly copyLabel: string;
   readonly selected: boolean;
   readonly badges: React.ReactNode;
+  readonly subtitleRight?: React.ReactNode;
   readonly groupName?: string;
   readonly tags?: readonly string[];
   readonly onToggleSelect: () => void;
@@ -23,13 +24,14 @@ export const AccountCardHeader: React.FC<AccountCardHeaderProps> = ({
   copyLabel,
   selected,
   badges,
+  subtitleRight,
   groupName,
   tags,
   onToggleSelect,
   onCopyIdentity,
 }) => {
   const brand = PlatformMetaMap[platform];
-  const hasTags = Boolean(groupName || (tags && tags.length > 0));
+  const hasTags = Boolean(subtitleRight || groupName || (tags && tags.length > 0));
 
   return (
     <div className="flex items-start gap-2">
@@ -77,6 +79,7 @@ export const AccountCardHeader: React.FC<AccountCardHeaderProps> = ({
           </div>
           {hasTags && (
             <div className="flex min-w-0 flex-wrap items-center justify-end gap-1" data-testid="account-card-tags">
+              {subtitleRight}
               {groupName && (
                 <span
                   className="rounded-md px-1.5 py-0.5 text-[10px] leading-3 font-semibold"

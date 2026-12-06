@@ -72,12 +72,19 @@ declare module "@mote/app-desktop-ipc" {
     "aihub.installAgyCli": { req: Record<string, never>; resp: Record<string, unknown> };
     "aihub.cancelAgyCliInstall": { req: Record<string, never>; resp: Record<string, unknown> };
     "aihub.refreshActiveOnForeground": { req: { scope?: string }; resp: { snapshot: Record<string, unknown>; refreshed: number } };
+    "aihub.antigravityUsageSummaries": { req: { forceScan?: boolean }; resp: Record<string, unknown> };
+    "aihub.antigravityUsageDashboard": { req: { preset?: string; accountEmail?: string; modelFilter?: string; forceScan?: boolean }; resp: Record<string, unknown> };
+    "aihub.antigravityUsageEvents": { req: { errorsOnly?: boolean; query?: string; accountEmail?: string; model?: string; modelGroup?: string; status?: string; offset?: number; limit?: number; forceScan?: boolean }; resp: Record<string, unknown> };
+    "aihub.antigravityUsagePricing": { req: Record<string, never>; resp: Record<string, unknown> };
+    "aihub.refreshAntigravityUsagePricing": { req: Record<string, never>; resp: Record<string, unknown> };
+    "aihub.triggerAntigravityUsageScan": { req: Record<string, never>; resp: Record<string, unknown> };
   }
 
   interface BackendEventTopicMap {
     "aihub.updated": Record<string, unknown>;
     "aihub.progress": Record<string, unknown>;
     "aihub.popoverPlatform": { platform: string };
+    "aihub.usageUpdated": { updatedAtMs: number };
   }
 }
 

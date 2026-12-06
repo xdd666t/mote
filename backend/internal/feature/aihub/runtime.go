@@ -126,16 +126,18 @@ type Runtime struct {
 	previewMu      sync.Mutex
 	importPreviews map[string]*pendingImportBundle
 
-	// 后台定时自动刷新 / 自动签到 / 自动备份 / 定时唤醒生命周期
-	bgCtx           context.Context
-	bgCancel        context.CancelFunc
-	bgWG            sync.WaitGroup
-	schedWake       chan struct{}
-	activeSchedWake chan struct{}
-	checkinWake     chan struct{}
-	backupWake      chan struct{}
-	wakeupWake      chan struct{}
-	closeOnce       sync.Once
+	// 后台定时自动刷新 / 自动签到 / 自动备份 / 定时唤醒 / Antigravity 智能刷新生命周期
+	agUsage          *agUsageService
+	bgCtx            context.Context
+	bgCancel         context.CancelFunc
+	bgWG             sync.WaitGroup
+	schedWake        chan struct{}
+	activeSchedWake  chan struct{}
+	checkinWake      chan struct{}
+	backupWake       chan struct{}
+	wakeupWake       chan struct{}
+	smartRefreshWake chan struct{}
+	closeOnce        sync.Once
 }
 
 func NewRuntime(
@@ -242,6 +244,7 @@ func newRuntimeInternal(
 		cursorWebBaseURL:    "https://cursor.com",
 		agCache:             make(map[string]agCachedQuota),
 		importPreviews:      make(map[string]*pendingImportBundle),
+		agUsage:             newAGUsageService(paths.DataDir, homeDir, isolatedHost),
 		bgCtx:               bgCtx,
 		bgCancel:            bgCancel,
 		schedWake:           make(chan struct{}, 1),
@@ -249,6 +252,7 @@ func newRuntimeInternal(
 		checkinWake:         make(chan struct{}, 1),
 		backupWake:          make(chan struct{}, 1),
 		wakeupWake:          make(chan struct{}, 1),
+		smartRefreshWake:    make(chan struct{}, 1),
 		state:               defaultStateV4(),
 	}
 	r.loadOrMigrateState()
@@ -257,6 +261,7 @@ func newRuntimeInternal(
 	r.startWorkBuddyAutoCheckinLoop()
 	r.startAutoBackupLoop()
 	r.startWakeupLoop()
+	r.startAntigravitySmartRefreshLoop()
 	return r
 }
 

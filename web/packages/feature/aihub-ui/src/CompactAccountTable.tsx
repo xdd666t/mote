@@ -20,6 +20,7 @@ import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/co
 import {
   PlatformLogoIcon,
   PlatformMetaMap,
+  formatAntigravityTier,
   formatCredits,
   maskIdentity,
   planBadgeTone,
@@ -108,7 +109,7 @@ export function buildUnifiedTableRows(
       rawIdentity: a.email || a.displayName || a.id,
       groupName: a.groupId ? groupNameById?.get(a.groupId) : undefined,
       tags: a.tags,
-      planLabel: (q?.subscriptionTier || "FREE").toUpperCase(),
+      planLabel: formatAntigravityTier(q?.subscriptionTier),
       quotaSummary: summary,
       quotaPercent: eff.minPercentage >= 0 ? eff.minPercentage : undefined,
       resetHint: eff.buckets[0]?.effective.resetLabel,

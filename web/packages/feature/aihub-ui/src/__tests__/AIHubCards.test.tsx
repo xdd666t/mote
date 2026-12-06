@@ -111,7 +111,8 @@ describe("AIHub account cards & model list entry", () => {
     const tags = within(card).getByTestId("account-card-tags");
     expect(within(tags).getByText("个人")).toBeTruthy();
     expect(within(tags).getByText("#付费")).toBeTruthy();
-    expect(within(card).getByText("Antigravity").parentElement?.contains(tags)).toBe(true);
+    expect(within(card).getByText("5X ULTRA")).toBeTruthy();
+    expect(tags.parentElement?.previousElementSibling?.textContent).toContain("5X ULTRA");
 
     // 底栏外露：导出 -> 刷新 -> 编辑 -> 更多(···)；详情 / 模型列表 / 删除收进更多菜单
     const exportBtn = within(card).getByTestId("ag-export-ag-1");

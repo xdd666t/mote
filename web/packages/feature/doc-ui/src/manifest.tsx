@@ -49,7 +49,7 @@ const docSniffRules: readonly SmartSniffRule[] = [
 export const docFeatureManifest: FeatureManifest = {
   id: DOC_ROUTE_ID,
   order: 30,
-  defaultPinned: true,
+  defaultPinned: false,
   route: {
     id: DOC_ROUTE_ID,
     label: "文档与 Office 深度工坊",

@@ -7,8 +7,7 @@ import type {
   AIHubSnapshot,
   AIPlatformId,
   AIPlatformScope,
-  AutoBackupSettings,
-  AutoGuardSettings,
+  AntigravitySmartRefreshSettings, AutoBackupSettings, AutoGuardSettings,
   FloatingCardState,
   ImportTokensExtraOptions,
   ManagedInstance,
@@ -74,6 +73,7 @@ export interface SettingsUpdatePatch {
   readonly antigravitySyncIde?: boolean;
   readonly antigravitySyncCli?: boolean;
   readonly antigravityStrictCliMode?: boolean;
+  readonly antigravitySmartRefresh?: AntigravitySmartRefreshSettings;
   readonly workbuddyAutoCheckin?: WorkBuddyAutoCheckinSettings;
   readonly traeAutoCheckin?: TraeAutoCheckinSettings;
   readonly qoderAutoCheckin?: QoderAutoCheckinSettings;

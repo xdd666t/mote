@@ -150,23 +150,29 @@ func buildQoderClientProfile(acc storedQoderAccount, info map[string]any, access
 }
 
 func (r *Runtime) injectQoderGlobalIDEStateDB(info, plan, usage map[string]any, accessTok, refreshTok string) error {
-	ideRoot := r.qoderIDEDataRoot()
-	dbPath := r.qoderIDEStateDBPath()
+	return r.injectQoderIDEStateDBAt(r.qoderIDEDataRoot(), r.qoderIDEStateDBPath(), info, plan, usage, accessTok, refreshTok)
+}
+
+func (r *Runtime) injectQoderIDEStateDBAt(ideRoot, dbPath string, info, plan, usage map[string]any, accessTok, refreshTok string) error {
 	key, err := qoderLoadElectronKey(ideRoot)
 	if err != nil {
 		return err
 	}
 	defer clear(key)
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
+		return err
+	}
 
-	if info == nil {
-		info = map[string]any{}
+	infoCopy := deepCloneJSONMap(info)
+	if infoCopy == nil {
+		infoCopy = map[string]any{}
 	}
-	info["token"] = accessTok
-	info["securityOauthToken"] = accessTok
+	infoCopy["token"] = accessTok
+	infoCopy["securityOauthToken"] = accessTok
 	if refreshTok != "" {
-		info["refreshToken"] = refreshTok
+		infoCopy["refreshToken"] = refreshTok
 	}
-	info["login_source"] = "qoder"
+	infoCopy["login_source"] = "qoder"
 
 	encodeBuffer := func(v map[string]any) (string, error) {
 		raw, err := json.Marshal(v)
@@ -185,7 +191,7 @@ func (r *Runtime) injectQoderGlobalIDEStateDB(info, plan, usage map[string]any, 
 		return string(buf), err
 	}
 
-	valInfo, err := encodeBuffer(info)
+	valInfo, err := encodeBuffer(infoCopy)
 	if err != nil {
 		return err
 	}
@@ -195,6 +201,8 @@ func (r *Runtime) injectQoderGlobalIDEStateDB(info, plan, usage map[string]any, 
 	}
 	defer db.Close()
 
+	_, _ = db.Exec(`PRAGMA busy_timeout = 3000`)
+	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS ItemTable (key TEXT UNIQUE ON CONFLICT REPLACE, value TEXT)`)
 	if _, err := db.Exec(`BEGIN IMMEDIATE`); err != nil {
 		return err
 	}

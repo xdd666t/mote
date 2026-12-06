@@ -178,4 +178,38 @@ func (r *Runtime) registerAdvancedRPC(reg contract.RPCRegistrar, deps RPCHostDep
 		snap, refreshed := r.RefreshActiveOnForeground(ctx, p.Scope)
 		return map[string]any{"snapshot": snap, "refreshed": refreshed}, nil
 	})
+	bind("aihub.antigravityUsageSummaries", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			ForceScan bool `json:"forceScan"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.GetAntigravityUsageSummaries(p.ForceScan), nil
+	})
+	bind("aihub.antigravityUsageDashboard", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[AGUsageDashboardQuery](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.GetAntigravityUsageDashboard(p), nil
+	})
+	bind("aihub.antigravityUsageEvents", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[AGUsageEventsQuery](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.GetAntigravityUsageEvents(p), nil
+	})
+	bind("aihub.antigravityUsagePricing", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return r.GetAntigravityUsagePricing(), nil
+	})
+	bind("aihub.refreshAntigravityUsagePricing", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		return r.RefreshAntigravityUsagePricing(ctx)
+	})
+	bind("aihub.triggerAntigravityUsageScan", func(_ context.Context, _ json.RawMessage) (any, error) {
+		res := r.GetAntigravityUsageSummaries(true)
+		r.broadcastUsageUpdated()
+		return res, nil
+	})
 }

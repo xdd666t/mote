@@ -39,10 +39,11 @@ type AIHubSettings struct {
 	CodexWSLConfigDir       string                       `json:"codexWslConfigDir,omitempty"`
 	CodexRestartAppOnSwitch bool                         `json:"codexRestartAppOnSwitch"`
 	CodexSpecifiedAppPath   string                       `json:"codexSpecifiedAppPath,omitempty"`
-	AntigravitySyncIDE       bool                         `json:"antigravitySyncIde"`
-	AntigravitySyncCLI       bool                         `json:"antigravitySyncCli"`
-	AntigravityStrictCLIMode bool                         `json:"antigravityStrictCliMode"`
-	WorkBuddyAutoCheckin     WorkBuddyAutoCheckinSettings `json:"workbuddyAutoCheckin"`
+	AntigravitySyncIDE       bool                            `json:"antigravitySyncIde"`
+	AntigravitySyncCLI       bool                            `json:"antigravitySyncCli"`
+	AntigravityStrictCLIMode bool                            `json:"antigravityStrictCliMode"`
+	AntigravitySmartRefresh  AntigravitySmartRefreshSettings `json:"antigravitySmartRefresh"`
+	WorkBuddyAutoCheckin     WorkBuddyAutoCheckinSettings    `json:"workbuddyAutoCheckin"`
 	TraeAutoCheckin          TraeAutoCheckinSettings      `json:"traeAutoCheckin"`
 	QoderAutoCheckin         QoderAutoCheckinSettings     `json:"qoderAutoCheckin"`
 	AutoBackup              AutoBackupSettings           `json:"autoBackup"`
@@ -182,14 +183,15 @@ type AntigravityCredit struct {
 
 // AntigravityQuotaBucket 表示 Gemini / Claude 的 5h / Weekly 配额窗口。
 type AntigravityQuotaBucket struct {
-	Key        string `json:"key"`
-	Group      string `json:"group"`
-	Period     string `json:"period"`
-	Label      string `json:"label"`
-	Percentage int    `json:"percentage"`
-	ResetAt    int64  `json:"resetAt,omitempty"`
-	ResetRaw   string `json:"resetRaw,omitempty"`
-	Exhausted  bool   `json:"exhausted"`
+	Key               string   `json:"key"`
+	Group             string   `json:"group"`
+	Period            string   `json:"period"`
+	Label             string   `json:"label"`
+	Percentage        int      `json:"percentage"`
+	RemainingFraction *float64 `json:"remainingFraction,omitempty"`
+	ResetAt           int64    `json:"resetAt,omitempty"`
+	ResetRaw          string   `json:"resetRaw,omitempty"`
+	Exhausted         bool     `json:"exhausted"`
 }
 
 // AntigravityModelQuota 表示单个模型的独立配额余量与重置时间。
@@ -553,10 +555,11 @@ type SettingsPatchInput struct {
 	CodexWSLConfigDir       *string                       `json:"codexWslConfigDir,omitempty"`
 	CodexRestartAppOnSwitch *bool                         `json:"codexRestartAppOnSwitch,omitempty"`
 	CodexSpecifiedAppPath   *string                       `json:"codexSpecifiedAppPath,omitempty"`
-	AntigravitySyncIDE       *bool                         `json:"antigravitySyncIde,omitempty"`
-	AntigravitySyncCLI       *bool                         `json:"antigravitySyncCli,omitempty"`
-	AntigravityStrictCLIMode *bool                         `json:"antigravityStrictCliMode,omitempty"`
-	WorkBuddyAutoCheckin     *WorkBuddyAutoCheckinSettings `json:"workbuddyAutoCheckin,omitempty"`
+	AntigravitySyncIDE       *bool                            `json:"antigravitySyncIde,omitempty"`
+	AntigravitySyncCLI       *bool                            `json:"antigravitySyncCli,omitempty"`
+	AntigravityStrictCLIMode *bool                            `json:"antigravityStrictCliMode,omitempty"`
+	AntigravitySmartRefresh  *AntigravitySmartRefreshSettings `json:"antigravitySmartRefresh,omitempty"`
+	WorkBuddyAutoCheckin     *WorkBuddyAutoCheckinSettings    `json:"workbuddyAutoCheckin,omitempty"`
 	TraeAutoCheckin          *TraeAutoCheckinSettings      `json:"traeAutoCheckin,omitempty"`
 	QoderAutoCheckin         *QoderAutoCheckinSettings     `json:"qoderAutoCheckin,omitempty"`
 	AutoBackup              *AutoBackupSettings           `json:"autoBackup,omitempty"`

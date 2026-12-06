@@ -14,6 +14,7 @@ import {
 } from "../types";
 import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
 import {
+  formatAntigravityTier,
   formatCredits,
   formatRemainingDuration,
   maskIdentity,
@@ -61,7 +62,7 @@ export const FloatingAGBody: React.FC<{
   readonly nowMs: number;
 }> = ({ account, privacy, nowMs }) => {
   const eff = getEffectiveAntigravityQuota(account.quota?.buckets, nowMs);
-  const tier = (account.quota?.subscriptionTier || "FREE").toUpperCase();
+  const tier = formatAntigravityTier(account.quota?.subscriptionTier);
   return (
     <>
       <div className="flex items-center justify-between gap-2">

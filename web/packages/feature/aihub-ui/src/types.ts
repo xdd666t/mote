@@ -1,5 +1,9 @@
 // AI 额度看板与七平台切号中心 (Codex / Antigravity / WorkBuddy / Trae / Qoder / Kiro / Cursor) 私有领域契约与快照模型。
 import {
+  DefaultAntigravitySmartRefreshSettings,
+  type AntigravitySmartRefreshSettings,
+} from "./usage/types";
+import {
   DefaultPercentAutoSwitchConfig,
   type CursorAccountRecord,
   type KiroAccountRecord,
@@ -11,6 +15,7 @@ import {
 } from "./typesPlatforms";
 
 export * from "./typesPlatforms";
+export { DefaultAntigravitySmartRefreshSettings, type AntigravitySmartRefreshSettings };
 
 export type AIPlatformId = "codex" | "antigravity" | "workbuddy" | "trae" | "qoder" | "kiro" | "cursor";
 export type AIPlatformScope = "all" | AIPlatformId;
@@ -170,6 +175,7 @@ export interface AIHubSettings {
   readonly antigravitySyncIde: boolean;
   readonly antigravitySyncCli: boolean;
   readonly antigravityStrictCliMode?: boolean;
+  readonly antigravitySmartRefresh?: AntigravitySmartRefreshSettings;
   readonly workbuddyAutoCheckin: WorkBuddyAutoCheckinSettings;
   readonly traeAutoCheckin?: TraeAutoCheckinSettings;
   readonly qoderAutoCheckin?: QoderAutoCheckinSettings;
@@ -188,6 +194,7 @@ export const DefaultAIHubSettings: AIHubSettings = {
   antigravitySyncIde: true,
   antigravitySyncCli: true,
   antigravityStrictCliMode: false,
+  antigravitySmartRefresh: DefaultAntigravitySmartRefreshSettings,
   workbuddyAutoCheckin: { enabled: false, startTime: "08:30", endTime: "10:30" },
   traeAutoCheckin: { enabled: false, startTime: "08:30", endTime: "10:30" },
   qoderAutoCheckin: { enabled: false, startTime: "08:30", endTime: "10:30" },
@@ -324,6 +331,7 @@ export interface AntigravityQuotaBucket {
   readonly period: string;
   readonly label: string;
   readonly percentage: number;
+  readonly remainingFraction?: number;
   readonly resetAt?: number;
   readonly resetRaw?: string;
   readonly exhausted: boolean;

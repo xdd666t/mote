@@ -32,6 +32,7 @@ import { MoteBadge, MoteIconButton, MoteProgressBar } from "@mote/core-design-sy
 import {
   PlatformLogoIcon,
   PlatformMetaMap,
+  formatAntigravityTier,
   formatCredits,
   maskIdentity,
   planBadgeTone,
@@ -161,7 +162,7 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
       id: a.id,
       title: maskIdentity(a.email || a.displayName, privacyMode),
       rawIdentity: a.email || a.displayName || a.id,
-      planLabel: (a.quota?.subscriptionTier || "FREE").toUpperCase(),
+      planLabel: formatAntigravityTier(a.quota?.subscriptionTier),
       isActive: activeIds.antigravity === a.id,
       chips,
       warning: a.disabled

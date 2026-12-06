@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Archive,
+  BarChart3,
   Eye,
   EyeOff,
   FolderInput,
@@ -80,6 +81,7 @@ export interface AIHubToolbarProps {
   readonly onOpenTagManager?: () => void;
   readonly canRestartClient?: boolean;
   readonly onRestartClient?: () => void;
+  readonly onOpenAntigravityUsage?: () => void;
   readonly onOpenSettings: () => void;
 }
 
@@ -116,6 +118,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
   onOpenTagManager,
   canRestartClient,
   onRestartClient,
+  onOpenAntigravityUsage,
   onOpenSettings,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -199,6 +202,17 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
         {regionFilter && <RegionFilterPill context={regionFilter} />}
 
         {subTabContext && <PlatformSubTabs context={subTabContext} />}
+
+        {activePlatform === "antigravity" && onOpenAntigravityUsage && (
+          <MoteIconButton
+            title="Antigravity 用量统计、请求事件与预测额度"
+            aria-label="打开 Antigravity 用量统计"
+            data-testid="ai-open-ag-usage"
+            onClick={onOpenAntigravityUsage}
+          >
+            <BarChart3 size={14} />
+          </MoteIconButton>
+        )}
 
         <ToolbarSearchPopover value={searchQuery} onChange={onSearchChange} />
 

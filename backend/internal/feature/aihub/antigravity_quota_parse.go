@@ -265,15 +265,17 @@ func buildAntigravityQuota(
 					canonicalKey = groupKey + ":" + period
 				}
 				resetRaw := strings.TrimSpace(firstString(bMap, "resetTime"))
+				fracCopy := frac
 				q.Buckets = append(q.Buckets, AntigravityQuotaBucket{
-					Key:        canonicalKey,
-					Group:      groupKey,
-					Period:     period,
-					Label:      formatAGBucketLabel(groupKey, period),
-					Percentage: int(frac * 100),
-					ResetAt:    parseISO8601Ms(resetRaw),
-					ResetRaw:   resetRaw,
-					Exhausted:  frac == 0,
+					Key:               canonicalKey,
+					Group:             groupKey,
+					Period:            period,
+					Label:             formatAGBucketLabel(groupKey, period),
+					Percentage:        int(frac * 100),
+					RemainingFraction: &fracCopy,
+					ResetAt:           parseISO8601Ms(resetRaw),
+					ResetRaw:          resetRaw,
+					Exhausted:         frac == 0,
 				})
 			}
 		}

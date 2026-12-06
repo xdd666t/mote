@@ -13,6 +13,7 @@ import type {
 } from "./types";
 import type { CheckinPlatformId } from "./AIHubCheckinActions";
 import { AntigravityAccountCard } from "./cards/AntigravityAccountCard";
+import type { AGAccountUsageSummary } from "./usage/types";
 import { CodexAccountCard } from "./cards/CodexAccountCard";
 import { CursorAccountCard } from "./cards/CursorAccountCard";
 import { KiroAccountCard } from "./cards/KiroAccountCard";
@@ -41,6 +42,10 @@ export interface AccountGridSectionProps {
   readonly nowMs: number;
   readonly agyCliInstalling?: boolean;
   readonly agyCliReady?: boolean;
+  readonly agUsageSummaries?: Readonly<Record<string, AGAccountUsageSummary>>;
+  readonly agUsageCurrency?: string;
+  readonly agUsageFxRate?: number;
+  readonly onOpenAGUsage?: (accountEmail: string) => void;
   readonly onReorder: (platform: AIPlatformId, orderedIds: string[]) => void;
   readonly onToggleSelect: (platform: AIPlatformId, id: string) => void;
   readonly onCopyIdentity: (identity: string) => void;
@@ -84,6 +89,10 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
   nowMs,
   agyCliInstalling = false,
   agyCliReady = false,
+  agUsageSummaries,
+  agUsageCurrency = "USD",
+  agUsageFxRate = 1,
+  onOpenAGUsage,
   onReorder,
   onToggleSelect,
   onCopyIdentity,
@@ -159,6 +168,10 @@ export const AccountGridSection: React.FC<AccountGridSectionProps> = ({
           nowMs={nowMs}
           agyCliInstalling={agyCliInstalling}
           agyCliReady={agyCliReady}
+          usageSummary={agUsageSummaries?.[acc.id]}
+          usageCurrency={agUsageCurrency}
+          usageFxRate={agUsageFxRate}
+          onOpenUsage={onOpenAGUsage ? () => onOpenAGUsage(acc.email || "") : undefined}
           onToggleSelect={() => onToggleSelect("antigravity", acc.id)}
           onCopyIdentity={() => onCopyIdentity(acc.email || acc.displayName || acc.id)}
           onOpenDetail={() => onOpenDetail("antigravity", acc.id)}

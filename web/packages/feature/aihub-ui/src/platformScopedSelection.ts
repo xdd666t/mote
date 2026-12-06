@@ -32,7 +32,7 @@ import {
   pickRecommendedTrae,
   pickRecommendedWorkBuddy,
 } from "./accountRecommendations";
-import { formatCredits, maskIdentity } from "./platformMeta";
+import { formatAntigravityTier, formatCredits, maskIdentity } from "./platformMeta";
 import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
 
 export interface UnifiedRecommendedAccount {
@@ -165,7 +165,7 @@ function buildAGRows(
     return {
       id: a.id,
       label: maskIdentity(a.email || a.displayName, privacy),
-      plan: (a.quota?.subscriptionTier || "").toUpperCase() || undefined,
+      plan: a.quota?.subscriptionTier ? formatAntigravityTier(a.quota.subscriptionTier) : undefined,
       quotaSummary: summary,
       pct: min5h ?? minPct,
       active: a.id === activeId,
@@ -326,7 +326,7 @@ export function resolvePlatformQuickView(
           ? {
               id: rec.account.id,
               label: maskIdentity(rec.account.email || rec.account.displayName, privacy),
-              tier: (rec.account.quota?.subscriptionTier || "FREE").toUpperCase(),
+              tier: formatAntigravityTier(rec.account.quota?.subscriptionTier),
               reason: rec.reason,
             }
           : null,

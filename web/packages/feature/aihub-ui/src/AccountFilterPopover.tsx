@@ -35,8 +35,8 @@ function sumCounts(map: Readonly<Record<string, number>> | undefined): number | 
 
 const TierOptionsByScope: Record<AIPlatformScope, readonly { readonly value: string; readonly label: string }[]> = {
   all: [
-    { value: "ULTRA", label: "ULTRA" },
-    { value: "ULTRA_LITE", label: "ULTRA LITE" },
+    { value: "ULTRA", label: "20X ULTRA" },
+    { value: "ULTRA_LITE", label: "5X ULTRA" },
     { value: "PRO", label: "PRO / PLUS" },
     { value: "ENTERPRISE", label: "企业版 / Team" },
     { value: "FREE", label: "FREE" },
@@ -50,8 +50,8 @@ const TierOptionsByScope: Record<AIPlatformScope, readonly { readonly value: str
     { value: "API_KEY", label: "API Key" },
   ],
   antigravity: [
-    { value: "ULTRA", label: "ULTRA" },
-    { value: "ULTRA_LITE", label: "ULTRA LITE" },
+    { value: "ULTRA", label: "20X ULTRA" },
+    { value: "ULTRA_LITE", label: "5X ULTRA" },
     { value: "PRO", label: "PRO" },
     { value: "FREE", label: "FREE" },
   ],
@@ -91,8 +91,8 @@ const TierOptionsByScope: Record<AIPlatformScope, readonly { readonly value: str
 };
 
 const FallbackTierLabels: Readonly<Record<string, string>> = {
-  ULTRA: "ULTRA",
-  ULTRA_LITE: "ULTRA LITE",
+  ULTRA: "20X ULTRA",
+  ULTRA_LITE: "5X ULTRA",
   PRO: "PRO / PLUS",
   ENTERPRISE: "企业版 / Team",
   FREE: "FREE",

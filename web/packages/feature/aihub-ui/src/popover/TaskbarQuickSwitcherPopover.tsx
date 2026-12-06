@@ -168,7 +168,7 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
           <PlatformLogoIcon platform={platform} size={15} />
           <span className="text-[12.5px] font-semibold">{meta.label}</span>
           <MoteBadge tone="neutral">
-            {quickView.filterScoped ? `${quickView.scopedCount}/${quickView.totalCount}` : `${quickView.totalCount}`} 账号
+            {quickView.scopedCount} 账号
           </MoteBadge>
         </div>
         <div className="flex items-center gap-1">
@@ -354,9 +354,7 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
                 </span>
               )}
             </span>
-            <span className="font-mono tabular-nums">
-              {quickView.filterScoped ? `${accountRows.length}/${quickView.totalCount} 个` : `${accountRows.length} 个`}
-            </span>
+            <span className="font-mono tabular-nums">{accountRows.length} 个</span>
           </div>
           {accountRows.length === 0 ? (
             <div
