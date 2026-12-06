@@ -160,7 +160,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
       />
 
       {/* 右侧功能区：全签 + 配置（筛选/排序）+ 子页签 + 搜索图标弹窗 + 隐私/刷新 + 导入 + 更多 */}
-      <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+      <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
         {workBuddyCheckin && <WorkBuddyCheckinAllButton context={workBuddyCheckin} />}
 
         {showFilterPopover && filterConfig && (

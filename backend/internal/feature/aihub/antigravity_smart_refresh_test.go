@@ -251,3 +251,51 @@ func TestAGSmartRefresh_ProThresholdAndRiskGuardBlock(t *testing.T) {
 		t.Fatalf("expected PRO 5h>=10%% refresh trigger, got triggered=%v reason=%s calls=%d", triggered, reason, calls.Load())
 	}
 }
+
+func TestAntigravitySmartRefreshStartupFallbackAndCurrencyUpdate(t *testing.T) {
+	homeDir := t.TempDir()
+	dataDir := t.TempDir()
+	rt := NewRuntimeWithHome(foundation.AppPaths{DataDir: dataDir}, homeDir, nil, nil, nil, nil)
+	defer rt.Shutdown(t.Context())
+
+	nowMs := time.Now().UnixMilli()
+	rt.mu.Lock()
+	rt.state.Settings.AntigravitySmartRefresh = defaultAntigravitySmartRefreshSettings()
+	rt.state.AntigravityAccounts = []storedAntigravityAccount{
+		{
+			ID:        "ag-5x",
+			Email:     "ultra5x@example.com",
+			CreatedAt: nowMs - 86_400_000,
+			Quota: &AntigravityQuota{
+				SubscriptionTier: "ULTRA LITE",
+				UpdatedAt:        nowMs,
+			},
+		},
+	}
+	rt.state.ActiveAccountIDs[PlatformAntigravity] = "ag-5x"
+	rt.mu.Unlock()
+
+	// 启动首秒尚未执行 evaluateAntigravitySmartRefreshOnce 前，仍应显示 ULTRA LITE 基准预算与阈值
+	sum := rt.GetAntigravityUsageSummaries(false)
+	if sum.SmartRefresh.Budget5hUsd != 150 || sum.SmartRefresh.BudgetWeeklyUsd != 600 {
+		t.Fatalf("expected ULTRA LITE startup prior budgets 150/600, got %.2f/%.2f", sum.SmartRefresh.Budget5hUsd, sum.SmartRefresh.BudgetWeeklyUsd)
+	}
+	if sum.SmartRefresh.Threshold5hPct != 5 || sum.SmartRefresh.ThresholdWeeklyPct != 1 {
+		t.Fatalf("expected ULTRA LITE thresholds 5/1, got %.2f/%.2f", sum.SmartRefresh.Threshold5hPct, sum.SmartRefresh.ThresholdWeeklyPct)
+	}
+
+	// 切换币种到 CNY 后应立刻生效并返回 CNY 汇率
+	cfg := defaultAntigravitySmartRefreshSettings()
+	cfg.DisplayCurrency = "CNY"
+	snap, err := rt.UpdateSettings(t.Context(), SettingsPatchInput{AntigravitySmartRefresh: &cfg})
+	if err != nil {
+		t.Fatalf("UpdateSettings failed: %v", err)
+	}
+	if snap.Settings.AntigravitySmartRefresh.DisplayCurrency != "CNY" {
+		t.Fatalf("expected snapshot DisplayCurrency=CNY, got %q", snap.Settings.AntigravitySmartRefresh.DisplayCurrency)
+	}
+	sumCNY := rt.GetAntigravityUsageSummaries(false)
+	if sumCNY.Currency != "CNY" || sumCNY.FxRate <= 1 {
+		t.Fatalf("expected CNY summary with fxRate>1, got currency=%s fxRate=%.2f", sumCNY.Currency, sumCNY.FxRate)
+	}
+}

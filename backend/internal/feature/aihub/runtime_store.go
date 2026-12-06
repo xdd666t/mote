@@ -231,7 +231,16 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 	if err != nil {
 		return r.Snapshot(), err
 	}
-	r.invalidateReconcileCache()
+	clientConfigChanged := in.CustomClientPaths != nil ||
+		in.CodexSyncWSL != nil ||
+		in.CodexWSLConfigDir != nil ||
+		in.CodexSpecifiedAppPath != nil ||
+		in.AntigravitySyncIDE != nil ||
+		in.AntigravitySyncCLI != nil ||
+		in.AntigravityStrictCLIMode != nil
+	if clientConfigChanged {
+		r.invalidateReconcileCache()
+	}
 	if agyPathUpdated {
 		r.invalidateAgyProbeCache()
 		if r.inspectLocalAgyCLI(ctx, true).Ready {
@@ -243,12 +252,17 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 	wakeSignal(r.checkinWake)
 	wakeSignal(r.backupWake)
 	wakeSignal(r.wakeupWake)
+	var snap HubSnapshot
+	if clientConfigChanged {
+		snap = r.Snapshot()
+	} else {
+		snap = r.snapshotFast()
+	}
+	r.broadcastSnapshotWith(snap)
 	if smartUpdated {
 		wakeSignal(r.smartRefreshWake)
 		r.broadcastUsageUpdated()
 	}
-	snap := r.Snapshot()
-	r.broadcastSnapshotWith(snap)
 	return snap, nil
 }
 

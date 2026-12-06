@@ -11,6 +11,7 @@ import (
 // reconcileClientsCached 在 2 秒缓存期内复用磁盘对账结果，避免前端高频拉取 Snapshot 造成反复磁盘与凭据库 I/O。
 func (r *Runtime) reconcileClientsCached(
 	force bool,
+	allowStale bool,
 	settings AIHubSettings,
 	activeMap map[string]string,
 	codexList []storedCodexAccount,
@@ -23,7 +24,7 @@ func (r *Runtime) reconcileClientsCached(
 ) ([]PlatformClientStatus, map[string]string) {
 	if !force {
 		r.reconcileMu.Lock()
-		if !r.reconcileCache.at.IsZero() && time.Since(r.reconcileCache.at) < reconcileCacheTTL && len(r.reconcileCache.clients) == 7 {
+		if !r.reconcileCache.at.IsZero() && (allowStale || time.Since(r.reconcileCache.at) < reconcileCacheTTL) && len(r.reconcileCache.clients) == 7 {
 			clientsCopy := append([]PlatformClientStatus(nil), r.reconcileCache.clients...)
 			activeCopy := make(map[string]string, len(r.reconcileCache.active)+len(activeMap))
 			for k, v := range activeMap {

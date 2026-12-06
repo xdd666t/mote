@@ -245,11 +245,13 @@ func (r *Runtime) GetAntigravityUsageSummaries(forceScan bool) AGUsageSummariesR
 	}
 
 	smartStatus := r.agUsage.smart.Status(cfg, activeID, activeEmail, nowMs)
+	activeTier := ""
 	if activeID != "" {
 		if s, ok := summaries[activeID]; ok {
-			smartStatus.Tier = s.Tier
+			activeTier = s.Tier
 		}
 	}
+	hydrateSmartRefreshDefaults(&smartStatus, cfg, activeTier, r.agUsage.tracker)
 	return AGUsageSummariesResponse{
 		UpdatedAtMs:  nowMs,
 		Currency:     cfg.DisplayCurrency,
@@ -368,12 +370,14 @@ func (r *Runtime) GetAntigravityUsageDashboard(q AGUsageDashboardQuery) AGUsageD
 	}
 
 	smartStatus := r.agUsage.smart.Status(cfg, activeID, activeEmail, nowMs)
+	activeTier := ""
 	for _, a := range accounts {
 		if a.ID == activeID && a.Quota != nil && strings.TrimSpace(a.Quota.SubscriptionTier) != "" {
-			smartStatus.Tier = normalizeAGSubscriptionTier(a.Quota.SubscriptionTier)
+			activeTier = normalizeAGSubscriptionTier(a.Quota.SubscriptionTier)
 			break
 		}
 	}
+	hydrateSmartRefreshDefaults(&smartStatus, cfg, activeTier, r.agUsage.tracker)
 	return AGUsageDashboardResult{
 		UpdatedAtMs:        nowMs,
 		Preset:             preset,

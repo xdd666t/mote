@@ -263,11 +263,17 @@ describe("Antigravity card usage strip & usage analytics modal", () => {
       ],
     };
 
+    let activeCurrency = "USD";
     const rpcCall = vi.fn(async (method: string) => {
-      if (method === "aihub.antigravityUsageDashboard") return dashboardResp;
-      if (method === "aihub.antigravityUsageEvents") return eventsResp;
+      const fx = activeCurrency === "CNY" ? 6.7 : 1;
+      if (method === "aihub.antigravityUsageDashboard") {
+        return { ...dashboardResp, currency: activeCurrency, fxRate: fx };
+      }
+      if (method === "aihub.antigravityUsageEvents") {
+        return { ...eventsResp, currency: activeCurrency, fxRate: fx };
+      }
       if (method === "aihub.antigravityUsagePricing") {
-        return { rates: [{ model: "gemini-4-neon", input: 3, cache: 0.15, output: 15, source: "official", verifiedAt: "2026-11-19" }], checkedAt: "2026-11-19", source: "official", status: "snapshot", currency: "USD", pricingMode: "standard", fxRates: { USD: 1, CNY: 6.7 } };
+        return { rates: [{ model: "gemini-4-neon", input: 3, cache: 0.15, output: 15, source: "official", verifiedAt: "2026-11-19" }], checkedAt: "2026-11-19", source: "official", status: "snapshot", currency: activeCurrency, pricingMode: "standard", fxRates: { USD: 1, CNY: 6.7 } };
       }
       return {};
     });
@@ -275,6 +281,10 @@ describe("Antigravity card usage strip & usage analytics modal", () => {
     const mockEnv = {
       backend: { call: rpcCall, subscribe: vi.fn(() => () => {}) },
     } as unknown as AppEnvironment;
+
+    const onUpdateSmartRefresh = vi.fn(async (next: typeof DefaultAntigravitySmartRefreshSettings) => {
+      activeCurrency = next.displayCurrency;
+    });
 
     render(
       <AntigravityUsageModal
@@ -285,7 +295,7 @@ describe("Antigravity card usage strip & usage analytics modal", () => {
         smartRefreshSettings={DefaultAntigravitySmartRefreshSettings}
         privacyMode
         onClose={vi.fn()}
-        onUpdateSmartRefresh={vi.fn(async () => {})}
+        onUpdateSmartRefresh={onUpdateSmartRefresh}
         onOpenSettings={vi.fn()}
         onAfterManualScan={vi.fn()}
       />,
@@ -298,6 +308,20 @@ describe("Antigravity card usage strip & usage analytics modal", () => {
     expect(screen.getByTestId("ag-usage-heatmap")).toBeTruthy();
     // 隐私脱敏模式不应明文暴露完整邮箱
     expect(screen.getByTestId("ag-usage-account-select").textContent).not.toContain("xdd666a@outlook.com");
+
+    // 切换币种 USD -> CNY 并校验按钮文案与费用立即换算
+    fireEvent.click(screen.getByTestId("ag-usage-toggle-currency"));
+    await waitFor(() => {
+      expect(onUpdateSmartRefresh).toHaveBeenCalledWith(expect.objectContaining({ displayCurrency: "CNY" }));
+      expect(screen.getByTestId("ag-usage-toggle-currency").textContent).toContain("CNY ¥");
+      expect(screen.getByTestId("ag-usage-kpi-cost").textContent).toContain("¥155.44");
+    });
+    // 切回 USD
+    fireEvent.click(screen.getByTestId("ag-usage-toggle-currency"));
+    await waitFor(() => {
+      expect(screen.getByTestId("ag-usage-toggle-currency").textContent).toContain("USD $");
+      expect(screen.getByTestId("ag-usage-kpi-cost").textContent).toContain("$23.20");
+    });
 
     fireEvent.click(screen.getByTestId("ag-usage-tab-requests"));
     await waitFor(() => {

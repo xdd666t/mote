@@ -408,17 +408,22 @@ func (r *Runtime) invalidateReconcileCache() {
 
 // Snapshot 返回零凭据且完成本机磁盘对账的完整三平台快照。
 func (r *Runtime) Snapshot() HubSnapshot {
-	return r.snapshotInternal(false)
+	return r.snapshotInternal(false, false)
+}
+
+// snapshotFast 复用已有本机对账缓存生成快照，供轻量设置切换（币种/隐私/策略等）毫秒级返回。
+func (r *Runtime) snapshotFast() HubSnapshot {
+	return r.snapshotInternal(false, true)
 }
 
 // ReconcileLocal 强制穿透缓存重新对账本机三平台客户端与磁盘凭据状态。
 func (r *Runtime) ReconcileLocal() HubSnapshot {
-	snap := r.snapshotInternal(true)
+	snap := r.snapshotInternal(true, false)
 	r.broadcastSnapshotWith(snap)
 	return snap
 }
 
-func (r *Runtime) snapshotInternal(forceReconcile bool) HubSnapshot {
+func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile bool) HubSnapshot {
 	r.mu.RLock()
 	settings := r.state.Settings
 	customPaths := make(map[string]string, len(settings.CustomClientPaths))
@@ -500,7 +505,7 @@ func (r *Runtime) snapshotInternal(forceReconcile bool) HubSnapshot {
 	}
 	r.oauthMu.Unlock()
 
-	clients, resolvedActive := r.reconcileClientsCached(forceReconcile, settings, activeMap, codexStored, agStored, wbStored, traeStored, qoderStored, kiroStored, cursorStored)
+	clients, resolvedActive := r.reconcileClientsCached(forceReconcile, allowStaleReconcile, settings, activeMap, codexStored, agStored, wbStored, traeStored, qoderStored, kiroStored, cursorStored)
 	summary := computeSummary(codexPublic, agPublic, wbPublic, traePublic, qoderPublic, kiroPublic, cursorPublic, clients, recycledCount)
 
 	return HubSnapshot{

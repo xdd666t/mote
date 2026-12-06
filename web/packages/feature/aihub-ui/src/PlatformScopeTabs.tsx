@@ -71,11 +71,11 @@ export const PlatformScopeTabs: React.FC<PlatformScopeTabsProps> = ({
     activePlatform !== "all" && hiddenSet.has(activePlatform) ? activePlatform : null;
 
   return (
-    <div className="relative inline-flex shrink-0 items-center" ref={rootRef}>
+    <div className="relative inline-flex max-w-full shrink-0 items-center" ref={rootRef}>
       <div
         role="tablist"
         aria-label="AI 平台切换"
-        className="inline-flex h-8 shrink-0 flex-nowrap items-center gap-0.5 rounded-full p-0.5"
+        className="inline-flex h-8 max-w-full shrink-0 flex-nowrap items-center gap-0.5 overflow-x-auto rounded-full p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
       >
         {/* 总览常驻首位 */}

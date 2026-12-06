@@ -93,6 +93,34 @@ func (c *agSmartRefreshController) Status(cfg AntigravitySmartRefreshSettings, a
 	}
 }
 
+// hydrateSmartRefreshDefaults 在首轮 20 秒消费检测尚未落盘前，用当前活跃号套餐先验/EWMA 补齐阈值与基准预算。
+func hydrateSmartRefreshDefaults(st *AGSmartRefreshRuntimeStatus, cfg AntigravitySmartRefreshSettings, tier string, tracker *agQuotaTracker) {
+	if st == nil {
+		return
+	}
+	if strings.TrimSpace(tier) != "" {
+		st.Tier = normalizeAGSubscriptionTier(tier)
+	}
+	if st.Threshold5hPct <= 0 || st.ThresholdWeeklyPct <= 0 {
+		d5, dw := tierSmartRefreshThresholds(cfg, st.Tier)
+		if st.Threshold5hPct <= 0 {
+			st.Threshold5hPct = math.Round(d5*100) / 100
+		}
+		if st.ThresholdWeeklyPct <= 0 {
+			st.ThresholdWeeklyPct = math.Round(dw*100) / 100
+		}
+	}
+	if (st.Budget5hUsd <= 0 || st.BudgetWeeklyUsd <= 0) && tracker != nil {
+		b5, bw := tracker.BudgetForPool(st.ActiveEmail, st.Tier, nonEmptyOr(st.ActivePool, "gemini"))
+		if st.Budget5hUsd <= 0 {
+			st.Budget5hUsd = math.Round(b5*100) / 100
+		}
+		if st.BudgetWeeklyUsd <= 0 {
+			st.BudgetWeeklyUsd = math.Round(bw*100) / 100
+		}
+	}
+}
+
 func (c *agSmartRefreshController) pruneHourlyLocked(nowMs int64) {
 	cutoff := nowMs - 3600_000
 	kept := c.anchor.HourlyTriggers[:0]

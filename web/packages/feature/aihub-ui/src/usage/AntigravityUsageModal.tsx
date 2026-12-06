@@ -81,9 +81,21 @@ export const AntigravityUsageModal: React.FC<AntigravityUsageModalProps> = ({
   const [pricing, setPricing] = useState<AGPricingState | null>(null);
   const [refreshingPricing, setRefreshingPricing] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [optimisticCurrency, setOptimisticCurrency] = useState<string | null>(null);
+  const [optimisticPricingMode, setOptimisticPricingMode] = useState<"standard" | "promo" | null>(null);
 
-  const currency = smartRefreshSettings.displayCurrency || "USD";
-  const pricingMode = smartRefreshSettings.pricingMode || "standard";
+  const propCurrency = smartRefreshSettings.displayCurrency || "USD";
+  const propPricingMode = smartRefreshSettings.pricingMode || "standard";
+  const currency = optimisticCurrency ?? propCurrency;
+  const pricingMode = optimisticPricingMode ?? propPricingMode;
+
+  useEffect(() => {
+    setOptimisticCurrency(null);
+  }, [propCurrency, open]);
+
+  useEffect(() => {
+    setOptimisticPricingMode(null);
+  }, [propPricingMode, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -178,12 +190,12 @@ export const AntigravityUsageModal: React.FC<AntigravityUsageModalProps> = ({
     if (tab === "quota") {
       void loadPricing();
     }
-  }, [open, tab, loadDashboard, loadPricing, currency, pricingMode]);
+  }, [open, tab, loadDashboard, loadPricing, propCurrency, propPricingMode]);
 
   useEffect(() => {
     if (!open || (tab !== "requests" && tab !== "errors")) return;
     void loadEvents({ errorsOnly: tab === "errors", offset: 0, append: false });
-  }, [open, tab, loadEvents, currency, pricingMode]);
+  }, [open, tab, loadEvents, propCurrency, propPricingMode]);
 
   const handleManualScan = async () => {
     setScanning(true);
@@ -202,11 +214,37 @@ export const AntigravityUsageModal: React.FC<AntigravityUsageModalProps> = ({
 
   const handleToggleCurrency = async () => {
     const nextCurrency = currency === "USD" ? "CNY" : "USD";
-    await onUpdateSmartRefresh({ ...smartRefreshSettings, displayCurrency: nextCurrency });
+    setOptimisticCurrency(nextCurrency);
+    try {
+      await onUpdateSmartRefresh({ ...smartRefreshSettings, displayCurrency: nextCurrency });
+      if (tab === "overview" || tab === "quota") {
+        await loadDashboard(false);
+      } else {
+        await loadEvents({ errorsOnly: tab === "errors", offset: 0, append: false });
+      }
+      if (tab === "quota") {
+        await loadPricing();
+      }
+    } catch {
+      setOptimisticCurrency(null);
+    }
   };
 
   const handleChangePricingMode = async (mode: "standard" | "promo") => {
-    await onUpdateSmartRefresh({ ...smartRefreshSettings, pricingMode: mode });
+    setOptimisticPricingMode(mode);
+    try {
+      await onUpdateSmartRefresh({ ...smartRefreshSettings, pricingMode: mode });
+      if (tab === "overview" || tab === "quota") {
+        await loadDashboard(false);
+      } else {
+        await loadEvents({ errorsOnly: tab === "errors", offset: 0, append: false });
+      }
+      if (tab === "quota") {
+        await loadPricing();
+      }
+    } catch {
+      setOptimisticPricingMode(null);
+    }
   };
 
   const handleRefreshPricing = async () => {
@@ -402,7 +440,11 @@ export const AntigravityUsageModal: React.FC<AntigravityUsageModalProps> = ({
               pricing={pricing}
               refreshingPricing={refreshingPricing}
               currency={currency}
-              fxRate={dashboard?.fxRate ?? pricing?.fxRates?.[currency] ?? 1}
+              fxRate={
+                dashboard?.currency === currency
+                  ? dashboard.fxRate
+                  : (pricing?.fxRates?.[currency] ?? dashboard?.fxRate ?? 1)
+              }
               pricingMode={pricingMode}
               privacyMode={privacyMode}
               onRefreshPricing={() => void handleRefreshPricing()}
