@@ -13,6 +13,8 @@
   --mote-surface: #ffffff;
   --mote-surface-subtle: #f2f4f8;
   --mote-surface-hover: #eaedf3;
+  --mote-skeleton-base: #e7ebf2;
+  --mote-skeleton-highlight: #f5f7fb;
   --mote-border: #e6eaf0;
   --mote-border-strong: #d0d7e2;
   --mote-text-primary: #111827;
@@ -80,6 +82,8 @@
   --mote-surface: #181e2b;
   --mote-surface-subtle: #202838;
   --mote-surface-hover: #273145;
+  --mote-skeleton-base: #232c3f;
+  --mote-skeleton-highlight: #303d55;
   --mote-border: #253044;
   --mote-border-strong: #374661;
   --mote-text-primary: #f1f5f9;
@@ -266,6 +270,32 @@ input[type="range"] {
   animation: moteSlideRight 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* 精致斜向柔光骨架屏（双主题自适配） */
+@keyframes moteShimmerSweep {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+.mote-shimmer {
+  background: linear-gradient(
+    105deg,
+    var(--mote-skeleton-base) 25%,
+    var(--mote-skeleton-highlight) 48%,
+    var(--mote-skeleton-base) 72%
+  );
+  background-size: 240% 100%;
+  animation: moteShimmerSweep 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.mote-shimmer-accent {
+  background: linear-gradient(
+    105deg,
+    var(--mote-accent-soft-strong) 25%,
+    var(--mote-accent-ring) 48%,
+    var(--mote-accent-soft-strong) 72%
+  );
+  background-size: 240% 100%;
+  animation: moteShimmerSweep 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 /* 统一顶层弹层双程 Presence 动画（播完退场再卸载 DOM，零波及底页） */
 .mote-overlay-layer {
   isolation: isolate;
@@ -350,7 +380,10 @@ input[type="range"] {
   .mote-overlay-layer[data-state="open"] .mote-overlay-surface,
   .mote-overlay-layer[data-state="closed"] .mote-overlay-surface,
   .mote-tooltip-enter[data-placement="top"],
-  .mote-tooltip-enter[data-placement="bottom"] {
+  .mote-tooltip-enter[data-placement="bottom"],
+  .mote-shimmer,
+  .mote-shimmer-accent {
     animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

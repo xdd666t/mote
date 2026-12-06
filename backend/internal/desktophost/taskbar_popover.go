@@ -242,7 +242,7 @@ func buildTaskbarPopoverWindowOptions(baseURL string, platform string, useEmbedd
 		SkipTaskbar:     true,
 		DisableMaximize: true,
 		StateKey:        "mote_taskbar_ai_popover",
-		BackgroundColor: "light-dark(#f8f9fc, #121621)",
+		BackgroundColor: "light-dark(#f6f7f9, #0f131b)",
 		Page: mygo.PageOptions{
 			TrustedOrigins: trustedLocalOrigins(baseURL),
 		},
