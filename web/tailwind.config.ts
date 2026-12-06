@@ -5,7 +5,7 @@ export default {
   content: [
     "./index.html",
     "./src/**/*.{ts,tsx}",
-    "./packages/{core,app,feature}/*/src/**/*.{ts,tsx}",
+    "./packages/{core,app,aihub,feature}/*/src/**/*.{ts,tsx}",
     "./packages/{domain,desktop-app}/src/**/*.{ts,tsx}",
   ],
   theme: {
