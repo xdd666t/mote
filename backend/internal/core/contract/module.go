@@ -56,30 +56,6 @@ type FeatureContract struct {
 	TraceConstPrefix string
 }
 
-// FloatingCardState 描述独立悬浮额度小窗的实时可见性与外观状态。
-type FloatingCardState struct {
-	Visible     bool    `json:"visible"`
-	AlwaysOnTop bool    `json:"alwaysOnTop"`
-	Opacity     float64 `json:"opacity"`
-	Supported   bool    `json:"supported"`
-}
-
-// FloatingCardOptions 描述对悬浮额度小窗外观与交互状态的增量更新。
-// HoverOpaque 仅用于鼠标移入时临时恢复 100% 不透明，不覆盖用户配置的 Opacity。
-type FloatingCardOptions struct {
-	AlwaysOnTop *bool    `json:"alwaysOnTop,omitempty"`
-	Opacity     *float64 `json:"opacity,omitempty"`
-	HoverOpaque *bool    `json:"hoverOpaque,omitempty"`
-}
-
-// FloatingCardHost 由 desktophost 实现，避免 feature 或 app/background 反向依赖 mygo。
-type FloatingCardHost interface {
-	FloatingCardState() FloatingCardState
-	ToggleFloatingCard(baseURL string, visible *bool) (FloatingCardState, error)
-	SetFloatingCardOptions(opts FloatingCardOptions) FloatingCardState
-	CloseFloatingCard()
-}
-
 // DecodeParams 是统一的 JSON-RPC 入参解码辅助函数，供核心与各业务工坊共享。
 func DecodeParams[T any](raw json.RawMessage) (T, error) {
 	var out T
