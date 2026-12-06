@@ -12,6 +12,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -321,9 +322,11 @@ func (s *Server) withLocalCORS(next http.Handler) http.Handler {
 			}
 			s.mu.RUnlock()
 			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Headers", allowHeaders)
 			w.Header().Set("Access-Control-Expose-Headers", "X-Mote-Ext, X-Mote-Width, X-Mote-Height, X-Mote-Degraded-To-Thumb")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
+			w.Header().Set("Access-Control-Max-Age", "600")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -334,15 +337,27 @@ func (s *Server) withLocalCORS(next http.Handler) http.Handler {
 }
 
 func isTrustedLoopbackOrigin(origin string) bool {
-	if origin == "" {
+	trimmed := strings.TrimSpace(origin)
+	if trimmed == "" {
 		return false
 	}
-	lower := strings.ToLower(origin)
-	return strings.HasPrefix(lower, "http://127.0.0.1:") ||
-		strings.HasPrefix(lower, "http://localhost:") ||
-		lower == "http://127.0.0.1" ||
-		lower == "http://localhost" ||
-		strings.HasPrefix(lower, "mygo://")
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if scheme == "mygo" {
+		return host != ""
+	}
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	return host == "127.0.0.1" ||
+		host == "::1" ||
+		host == "localhost" ||
+		host == "mygo.localhost" ||
+		strings.HasSuffix(host, ".mygo.localhost")
 }
 
 func (s *Server) checkAuth(r *http.Request) bool {

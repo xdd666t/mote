@@ -10,10 +10,13 @@ import {
 import { OperationTraceKeys, OperationTraceManager, type TraceBackendTransport } from "@mote/core-persistence";
 import {
   buildSideNavItems,
+  createShellStore,
   filterToolboxRoutes,
+  isSidebarHidden,
+  isSidebarRail,
+  selectSideNavItems,
   ShellLayoutSpec,
   ShellSidebarModes,
-  ShellViewModel,
   SideNavItemStatus,
   sideNavItemTranslationY,
 } from "../index";
@@ -241,7 +244,7 @@ describe("ShellLayoutSpec & sideNavItemTranslationY", () => {
   });
 });
 
-describe("ShellViewModel sidebar & toolbox orchestration", () => {
+describe("createShellStore sidebar & toolbox orchestration", () => {
   beforeEach(() => {
     installMemoryLocalStorage();
     clearFeatureManifests();
@@ -250,100 +253,105 @@ describe("ShellViewModel sidebar & toolbox orchestration", () => {
 
   it("defaults to expanded sidebar with default pinned workshops", () => {
     const { env } = createTestEnv();
-    const vm = new ShellViewModel(env);
+    const store = createShellStore(env);
 
-    expect(vm.state.sidebarHidden).toBe(false);
-    expect(vm.state.sidebarWidth).toBeNull();
-    expect(vm.state.pinnedRouteIds).toEqual(["aihub", "sysgeek"]);
-    expect(vm.state.sideNavItems.map((i) => i.routeId)).toEqual(["aihub", "sysgeek"]);
+    expect(isSidebarHidden(store.getState())).toBe(false);
+    expect(store.getState().sidebarWidth).toBeNull();
+    expect(store.getState().pinnedRouteIds).toEqual(["aihub", "sysgeek"]);
+    expect(selectSideNavItems(store.getState()).map((i) => i.routeId)).toEqual([
+      "aihub",
+      "sysgeek",
+    ]);
 
-    vm.dispose();
+    store.dispose?.();
     env.traceManager.dispose();
   });
 
   it("previews sidebar width without persisting, commits on release, and resets on double click", () => {
     const { env, traceSetSpy } = createTestEnv();
-    const vm = new ShellViewModel(env);
+    const store = createShellStore(env);
     traceSetSpy.mockClear();
 
-    vm.previewSidebarWidth(264, 1280);
-    expect(vm.state.sidebarWidth).toBe(264);
+    store.getState().previewSidebarWidth(264, 1280);
+    expect(store.getState().sidebarWidth).toBe(264);
     expect(traceSetSpy).not.toHaveBeenCalled();
 
-    vm.commitSidebarWidth(280, 1280);
-    expect(vm.state.sidebarWidth).toBe(280);
+    store.getState().commitSidebarWidth(280, 1280);
+    expect(store.getState().sidebarWidth).toBe(280);
     expect(traceSetSpy).toHaveBeenCalledWith(OperationTraceKeys.shellSidebarWidth, "280");
 
-    vm.resetSidebarWidth();
-    expect(vm.state.sidebarWidth).toBeNull();
+    store.getState().resetSidebarWidth();
+    expect(store.getState().sidebarWidth).toBeNull();
     expect(traceSetSpy).toHaveBeenCalledWith(OperationTraceKeys.shellSidebarWidth, "");
 
-    vm.dispose();
+    store.dispose?.();
     env.traceManager.dispose();
   });
 
   it("toggles sidebar hidden state and persists to trace", () => {
     const { env, traceSetSpy } = createTestEnv();
-    const vm = new ShellViewModel(env);
+    const store = createShellStore(env);
     traceSetSpy.mockClear();
 
-    vm.toggleSidebarHidden();
-    expect(vm.state.sidebarHidden).toBe(true);
+    store.getState().toggleSidebarHidden();
+    expect(isSidebarHidden(store.getState())).toBe(true);
     expect(traceSetSpy).toHaveBeenCalledWith(OperationTraceKeys.shellSidebarHidden, "true");
 
-    vm.toggleSidebarHidden();
-    expect(vm.state.sidebarHidden).toBe(false);
+    store.getState().toggleSidebarHidden();
+    expect(isSidebarHidden(store.getState())).toBe(false);
     expect(traceSetSpy).toHaveBeenCalledWith(OperationTraceKeys.shellSidebarHidden, "false");
 
-    vm.dispose();
+    store.dispose?.();
     env.traceManager.dispose();
   });
 
   it("cycles sidebar mode expanded -> rail -> hidden -> expanded and persists to trace", () => {
     const { env, traceSetSpy } = createTestEnv();
-    const vm = new ShellViewModel(env);
-    expect(vm.state.sidebarMode).toBe(ShellSidebarModes.expanded);
+    const store = createShellStore(env);
+    expect(store.getState().sidebarMode).toBe(ShellSidebarModes.expanded);
     traceSetSpy.mockClear();
 
-    vm.cycleSidebarMode();
-    expect(vm.state.sidebarMode).toBe(ShellSidebarModes.rail);
-    expect(vm.state.sidebarRail).toBe(true);
-    expect(vm.state.sidebarHidden).toBe(false);
+    store.getState().cycleSidebarMode();
+    expect(store.getState().sidebarMode).toBe(ShellSidebarModes.rail);
+    expect(isSidebarRail(store.getState())).toBe(true);
+    expect(isSidebarHidden(store.getState())).toBe(false);
     expect(traceSetSpy).toHaveBeenCalledWith(OperationTraceKeys.shellSidebarMode, "rail");
 
-    vm.cycleSidebarMode();
-    expect(vm.state.sidebarMode).toBe(ShellSidebarModes.hidden);
-    expect(vm.state.sidebarHidden).toBe(true);
+    store.getState().cycleSidebarMode();
+    expect(store.getState().sidebarMode).toBe(ShellSidebarModes.hidden);
+    expect(isSidebarHidden(store.getState())).toBe(true);
     expect(traceSetSpy).toHaveBeenCalledWith(OperationTraceKeys.shellSidebarMode, "hidden");
     expect(traceSetSpy).toHaveBeenCalledWith(OperationTraceKeys.shellSidebarHidden, "true");
 
-    vm.cycleSidebarMode();
-    expect(vm.state.sidebarMode).toBe(ShellSidebarModes.expanded);
+    store.getState().cycleSidebarMode();
+    expect(store.getState().sidebarMode).toBe(ShellSidebarModes.expanded);
     expect(traceSetSpy).toHaveBeenCalledWith(OperationTraceKeys.shellSidebarMode, "expanded");
 
     // 持久化单图标模式后重载恢复仍保持 rail，且 doc 导航短名为 Office
-    vm.pinRoute("doc");
-    vm.setSidebarMode(ShellSidebarModes.rail);
-    const vmRestored = new ShellViewModel(env);
-    expect(vmRestored.state.sidebarMode).toBe(ShellSidebarModes.rail);
-    expect(vmRestored.state.sideNavItems.find((i) => i.routeId === "doc")?.label).toBe("Office");
+    store.getState().pinRoute("doc");
+    store.getState().setSidebarMode(ShellSidebarModes.rail);
+    const storeRestored = createShellStore(env);
+    expect(storeRestored.getState().sidebarMode).toBe(ShellSidebarModes.rail);
+    expect(selectSideNavItems(storeRestored.getState()).find((i) => i.routeId === "doc")?.label).toBe(
+      "Office",
+    );
 
-    vm.dispose();
-    vmRestored.dispose();
+    store.dispose?.();
+    storeRestored.dispose?.();
     env.traceManager.dispose();
   });
 
   it("reorders pinned workshops and persists the new sequence", () => {
     const { env } = createTestEnv();
-    const vm = new ShellViewModel(env);
-    vm.pinRoute("vision");
-    vm.pinRoute("doc");
-    vm.pinRoute("media");
-    vm.pinRoute(MainRouteIds.engines);
+    const store = createShellStore(env);
+    store.getState().pinRoute("vision");
+    store.getState().pinRoute("doc");
+    store.getState().pinRoute("media");
+    store.getState().pinRoute(MainRouteIds.engines);
 
     // 将 index 0 (aihub) 拖到 index 2 (sysgeek) 之后 -> newIndex = 3
-    vm.moveVisiblePinnedRoute(0, 3);
-    expect(vm.state.pinnedRouteIds).toEqual([
+    store.getState().moveVisiblePinnedRoute(0, 3);
+    expect(store.getState().pinnedRouteIds).toEqual([
       "sysgeek",
       "vision",
       "aihub",
@@ -355,58 +363,61 @@ describe("ShellViewModel sidebar & toolbox orchestration", () => {
       "sysgeek,vision,aihub,doc,media,engines",
     );
 
-    vm.dispose();
+    store.dispose?.();
     env.traceManager.dispose();
   });
 
   it("unpins active route with graceful fallback to toolbox and shows transient entry when reopened", () => {
     const { env } = createTestEnv();
-    const vm = new ShellViewModel(env);
+    const store = createShellStore(env);
 
-    vm.pinRoute("doc");
-    vm.navigate("doc");
-    expect(vm.state.activeRoute).toBe("doc");
+    store.getState().pinRoute("doc");
+    store.getState().navigate("doc");
+    expect(store.getState().activeRoute).toBe("doc");
 
-    vm.unpinRoute("doc");
-    expect(vm.state.pinnedRouteIds).not.toContain("doc");
-    expect(vm.state.activeRoute).toBe(MainRouteIds.toolbox);
+    store.getState().unpinRoute("doc");
+    expect(store.getState().pinnedRouteIds).not.toContain("doc");
+    expect(store.getState().activeRoute).toBe(MainRouteIds.toolbox);
 
     // 从百宝箱或命令面板打开未固定工坊 -> 侧边栏临时呈现，但不污染已固定列表
-    vm.navigate("doc");
-    expect(vm.state.activeRoute).toBe("doc");
-    expect(vm.state.pinnedRouteIds).not.toContain("doc");
-    const items = buildSideNavItems(vm.state.pinnedRouteIds, vm.state.activeRoute);
+    store.getState().navigate("doc");
+    expect(store.getState().activeRoute).toBe("doc");
+    expect(store.getState().pinnedRouteIds).not.toContain("doc");
+    const items = buildSideNavItems(
+      store.getState().pinnedRouteIds,
+      store.getState().activeRoute,
+    );
     const transient = items.find((i) => i.routeId === "doc");
     expect(transient?.status).toBe(SideNavItemStatus.TransientSelected);
     expect(transient?.removable).toBe(false);
     expect(transient?.showDragHandle).toBe(false);
 
     // 重新固定回侧边栏
-    vm.pinRoute("doc");
-    expect(vm.state.pinnedRouteIds).toContain("doc");
-    const pinnedItem = vm.state.sideNavItems.find((i) => i.routeId === "doc");
+    store.getState().pinRoute("doc");
+    expect(store.getState().pinnedRouteIds).toContain("doc");
+    const pinnedItem = selectSideNavItems(store.getState()).find((i) => i.routeId === "doc");
     expect(pinnedItem?.status).toBe(SideNavItemStatus.Pinned);
 
-    vm.dispose();
+    store.dispose?.();
     env.traceManager.dispose();
   });
 
   it("supports unpinning all workshops and restoring empty state accurately", () => {
     const { env } = createTestEnv();
-    const vm = new ShellViewModel(env);
+    const store = createShellStore(env);
 
     for (const id of [...getDefaultPinnedRouteIds()]) {
-      vm.unpinRoute(id);
+      store.getState().unpinRoute(id);
     }
-    expect(vm.state.pinnedRouteIds).toEqual([]);
+    expect(store.getState().pinnedRouteIds).toEqual([]);
     expect(env.traceManager.get(OperationTraceKeys.shellPinnedRoutes)).toBe("__empty__");
 
     // 模拟重载恢复仍为空固定列表（不退回默认全固定）
-    const vm2 = new ShellViewModel(env);
-    expect(vm2.state.pinnedRouteIds).toEqual([]);
+    const store2 = createShellStore(env);
+    expect(store2.getState().pinnedRouteIds).toEqual([]);
 
-    vm.dispose();
-    vm2.dispose();
+    store.dispose?.();
+    store2.dispose?.();
     env.traceManager.dispose();
   });
 

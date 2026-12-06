@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import * as Tooltip from "@radix-ui/react-tooltip";
+import { MoteTooltip } from "@mote/core-design-system";
 import { MainRouteIds } from "@mote/core-navigation";
 import { RouteGlyph } from "./NavIcons";
 import { ShellTestTags } from "./ShellContracts";
@@ -119,23 +119,9 @@ export const ShellFooter: React.FC<ShellFooterProps> = ({
       )}
 
       {iconOnly ? (
-        <Tooltip.Root delayDuration={200}>
-          <Tooltip.Trigger asChild>{settingsBtn}</Tooltip.Trigger>
-          <Tooltip.Portal>
-            <Tooltip.Content
-              side="right"
-              sideOffset={10}
-              className="mote-animate-fade z-[970] rounded-[8px] px-2.5 py-1.5 text-xs font-medium"
-              style={{
-                backgroundColor: "var(--mote-text-primary)",
-                color: "var(--mote-surface)",
-                boxShadow: "var(--mote-shadow-float)",
-              }}
-            >
-              {`设置 · ${versionText}`}
-            </Tooltip.Content>
-          </Tooltip.Portal>
-        </Tooltip.Root>
+        <MoteTooltip content={`设置 · ${versionText}`} side="right" delayMs={200}>
+          {settingsBtn}
+        </MoteTooltip>
       ) : (
         settingsBtn
       )}

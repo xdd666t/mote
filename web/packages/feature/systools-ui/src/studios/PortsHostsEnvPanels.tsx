@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Layers,
@@ -9,7 +9,13 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
-import { useAppEnvironment, useTraceBool, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
+import {
+  useAppEnvironment,
+  useRpcQuery,
+  useTraceBool,
+  useTraceState,
+  useTraceString,
+} from "@mote/app-desktop-ipc";
 import { SysToolsTraceKeys } from "../generated/traceKeys";
 import {
   MoteBadge,
@@ -61,10 +67,10 @@ interface EnvSnapshot {
 const normalizeProto = (raw: string): "ALL" | "TCP" | "UDP" =>
   raw === "TCP" || raw === "UDP" ? raw : "ALL";
 
+const EMPTY_PORTS: PortEntry[] = [];
+
 export const PortsPanel: React.FC = () => {
   const env = useAppEnvironment();
-  const [ports, setPorts] = useState<PortEntry[]>([]);
-  const [loading, setLoading] = useState(false);
   const [autoRefresh, setAutoRefresh] = useTraceBool(SysToolsTraceKeys.systoolsPortsAutoRefresh);
   const [query, setQuery] = useTraceString(SysToolsTraceKeys.systoolsPortsQuery);
   const [proto, setProto] = useTraceState<"ALL" | "TCP" | "UDP">(
@@ -72,36 +78,30 @@ export const PortsPanel: React.FC = () => {
     normalizeProto,
   );
   const [killTarget, setKillTarget] = useState<PortEntry | null>(null);
-  const reqSeqRef = useRef(0);
+
+  const portsQuery = useRpcQuery(
+    "systools.listPorts",
+    {},
+    {
+      refetchInterval: autoRefresh ? 3500 : false,
+      staleTime: 2_000,
+      select: (res) => (res.ports ?? []) as PortEntry[],
+    },
+  );
+  const ports = portsQuery.data ?? EMPTY_PORTS;
+  const loading = portsQuery.isFetching;
+
+  useEffect(() => {
+    if (portsQuery.error) {
+      showMoteToast(
+        portsQuery.error instanceof Error ? portsQuery.error.message : String(portsQuery.error),
+      );
+    }
+  }, [portsQuery.error, portsQuery.errorUpdatedAt]);
 
   const loadPorts = useCallback(async () => {
-    const seq = ++reqSeqRef.current;
-    setLoading(true);
-    try {
-      const res = await env.backend.call("systools.listPorts", {});
-      if (seq === reqSeqRef.current) {
-        setPorts((res.ports ?? []) as PortEntry[]);
-      }
-    } catch (err) {
-      if (seq === reqSeqRef.current) {
-        showMoteToast(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      if (seq === reqSeqRef.current) {
-        setLoading(false);
-      }
-    }
-  }, [env]);
-
-  useEffect(() => {
-    void loadPorts();
-  }, [loadPorts]);
-
-  useEffect(() => {
-    if (!autoRefresh) return;
-    const t = setInterval(() => void loadPorts(), 3500);
-    return () => clearInterval(t);
-  }, [autoRefresh, loadPorts]);
+    await portsQuery.refetch();
+  }, [portsQuery]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

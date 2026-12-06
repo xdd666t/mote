@@ -11,6 +11,9 @@
       "default": "./src/index.ts"
     }
   },
+  "dependencies": {
+    "zustand": "^5.1.0"
+  },
   "peerDependencies": {
     "react": "^19.1.0"
   }

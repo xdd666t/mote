@@ -15,7 +15,14 @@ import {
   Terminal,
   Trash2,
 } from "lucide-react";
-import { useAppEnvironment, useTraceBool, useTraceState } from "@mote/app-desktop-ipc";
+import {
+  MoteQueryKeys,
+  useAppEnvironment,
+  useQueryClient,
+  useRpcQuery,
+  useTraceBool,
+  useTraceState,
+} from "@mote/app-desktop-ipc";
 import { OperationTraceKeys } from "@mote/core-persistence";
 import {
   DefaultAppSettings,
@@ -50,8 +57,12 @@ type BackupSubTab = "webdav" | "local";
 const normalizeSettingsTab = (raw: string): SettingsTab =>
   raw === "behavior" || raw === "backup" || raw === "diagnostics" ? raw : "appearance";
 
+const EMPTY_LOGS: LogEntry[] = [];
+const DIAGNOSTICS_LOG_PARAMS = { limit: 200 } as const;
+
 export const SettingsPage: React.FC = () => {
   const env = useAppEnvironment();
+  const queryClient = useQueryClient();
   const theme = useMoteTheme();
   const [activeTab, setActiveTab] = useTraceState<SettingsTab>(
     OperationTraceKeys.settingsActiveTab,
@@ -62,7 +73,6 @@ export const SettingsPage: React.FC = () => {
   );
   const [mirrorDraft, setMirrorDraft] = useState("");
   const [backupSubTab, setBackupSubTab] = useState<BackupSubTab>("webdav");
-  const [logs, setLogs] = useState<LogEntry[]>([]);
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>(() => normalizeUpdaterStatus({}));
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [autoCheckUpdate, setAutoCheckUpdate] = useTraceBool(OperationTraceKeys.updaterAutoCheck);
@@ -70,6 +80,13 @@ export const SettingsPage: React.FC = () => {
   const saveSeqRef = useRef(0);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   settingsRef.current = snapshot.settings;
+
+  const logsQuery = useRpcQuery("diagnostics.queryLogs", DIAGNOSTICS_LOG_PARAMS, {
+    enabled: activeTab === "diagnostics",
+    staleTime: 0,
+    select: (res) => (res.entries as LogEntry[]) ?? [],
+  });
+  const logs = logsQuery.data ?? EMPTY_LOGS;
 
   const loadSettings = useCallback(async () => {
     try {
@@ -83,15 +100,6 @@ export const SettingsPage: React.FC = () => {
       // 忽略离线首帧异常
     }
   }, [env, theme]);
-
-  const loadLogs = async () => {
-    try {
-      const res = await env.backend.call("diagnostics.queryLogs", { limit: 200 });
-      setLogs((res.entries as LogEntry[]) ?? []);
-    } catch {
-      // 忽略异常
-    }
-  };
 
   useEffect(() => {
     void loadSettings();
@@ -166,12 +174,6 @@ export const SettingsPage: React.FC = () => {
       setCheckingUpdate(false);
     }
   };
-
-  useEffect(() => {
-    if (activeTab === "diagnostics") {
-      void loadLogs();
-    }
-  }, [activeTab]);
 
   const saveSettings = async (next: AppSettings, toastMsg?: string) => {
     if (debounceTimerRef.current) {
@@ -594,7 +596,7 @@ export const SettingsPage: React.FC = () => {
               <MoteBadge tone="neutral">{logs.length} 条</MoteBadge>
             </div>
             <div className="flex items-center gap-1.5">
-              <MoteIconButton title="刷新日志" onClick={() => void loadLogs()}>
+              <MoteIconButton title="刷新日志" onClick={() => void logsQuery.refetch()}>
                 <RefreshCw size={13} />
               </MoteIconButton>
               <MoteIconButton
@@ -603,7 +605,10 @@ export const SettingsPage: React.FC = () => {
                 onClick={async () => {
                   try {
                     await env.backend.call("diagnostics.clearLogs", {});
-                    setLogs([]);
+                    queryClient.setQueryData(
+                      MoteQueryKeys.rpc("diagnostics.queryLogs", DIAGNOSTICS_LOG_PARAMS),
+                      { entries: [] },
+                    );
                     showMoteToast("已清空运行日志");
                   } catch (err) {
                     showMoteToast(err instanceof Error ? err.message : "清空日志失败");

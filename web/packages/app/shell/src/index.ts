@@ -1,6 +1,15 @@
 export { ShellPage, type RouteRendererMap } from "./ShellPage";
-export { ShellState } from "./ShellState";
-export { ShellViewModel, getDefaultRouteMeta } from "./ShellViewModel";
+export {
+  createShellStore,
+  getDefaultRouteMeta,
+  isSidebarHidden,
+  isSidebarRail,
+  selectSideNavItems,
+  selectVisiblePinnedRouteIds,
+  ShellStoreContext,
+  type ShellStore,
+  type ShellStoreState,
+} from "./shellStore";
 export {
   ShellLayoutSpec,
   SidebarHeaderPixelSpec,

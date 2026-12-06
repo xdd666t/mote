@@ -1,6 +1,6 @@
 import React from "react";
-import { clsx } from "clsx";
-import { ChevronDown, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
+import { cn } from "./cn";
 
 /**
  * 极简圆角白底工具栏容器（对标顶级开源桌面软件，单行高信息密度，零视觉噪音）。
@@ -10,7 +10,7 @@ export const MoteToolbar: React.FC<{
   readonly children: React.ReactNode;
 }> = ({ className, children }) => (
   <div
-    className={clsx(
+    className={cn(
       "flex flex-wrap items-center justify-between gap-2.5 rounded-[14px] px-3 py-2",
       className,
     )}
@@ -51,7 +51,7 @@ export function MoteSegmentedTabs<T extends string>({
   return (
     <div
       role="tablist"
-      className={clsx(
+      className={cn(
         "inline-flex flex-wrap items-center gap-1 rounded-full p-1",
         className,
       )}
@@ -119,7 +119,7 @@ export function MoteFilterPills<T extends string>({
 }) {
   return (
     <div
-      className={clsx(
+      className={cn(
         "inline-flex flex-wrap items-center gap-1 rounded-full p-1",
         className,
       )}
@@ -215,7 +215,7 @@ export const MoteIconButton: React.FC<
     <button
       type="button"
       disabled={disabled}
-      className={clsx(
+      className={cn(
         "mote-focus-ring relative inline-flex shrink-0 items-center justify-center transition-all duration-150",
         sizeCls,
         disabled
@@ -257,7 +257,7 @@ export const MoteSearchInput: React.FC<{
   readonly className?: string;
 }> = ({ value, onChange, placeholder = "搜索...", ariaLabel, className }) => (
   <div
-    className={clsx(
+    className={cn(
       "relative flex h-8 items-center rounded-full px-3 transition-colors focus-within:border-[var(--mote-accent)]",
       className,
     )}
@@ -287,37 +287,5 @@ export const MoteSearchInput: React.FC<{
         <X size={10} />
       </button>
     )}
-  </div>
-);
-
-/**
- * 统一外观原生 Select 封装（自定义纤细箭头，与 MoteInput 严格等高）。
- */
-export const MoteSelect: React.FC<
-  React.SelectHTMLAttributes<HTMLSelectElement> & {
-    readonly compact?: boolean;
-  }
-> = ({ compact = false, className, style, children, ...rest }) => (
-  <div className={clsx("relative inline-flex items-center", className)}>
-    <select
-      className={clsx(
-        "mote-focus-ring w-full appearance-none rounded-[10px] pl-3 pr-8 text-xs font-medium cursor-pointer transition-colors",
-        compact ? "h-8" : "h-9 text-[13px]",
-      )}
-      style={{
-        backgroundColor: "var(--mote-surface-subtle)",
-        color: "var(--mote-text-primary)",
-        border: "1px solid var(--mote-border)",
-        ...style,
-      }}
-      {...rest}
-    >
-      {children}
-    </select>
-    <ChevronDown
-      size={13}
-      className="pointer-events-none absolute right-2.5"
-      style={{ color: "var(--mote-text-tertiary)" }}
-    />
   </div>
 );

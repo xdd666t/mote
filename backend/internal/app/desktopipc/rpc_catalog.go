@@ -10,7 +10,7 @@ type EventTopicEntry = contract.EventTopicEntry
 // 各独立业务工坊（aihub / vision / doc / media / sysgeek 等）在各自 internal/feature/<id>/ 中自声明。
 var RPCSchemaCatalog = []RPCSchemaEntry{
 	// 1. 宿主窗口与原生文件系统动作
-	{Method: "host.windowStatus", ReqTS: "Record<string, never>", RespTS: "{ attached: boolean; nativeReady: boolean; appVersion: string; platformKey: string; httpBaseUrl: string }"},
+	{Method: "host.windowStatus", ReqTS: "Record<string, never>", RespTS: "{ attached: boolean; nativeReady: boolean; appVersion: string; platformKey: string; httpBaseUrl: string; sessionToken?: string }"},
 	{Method: "host.minimizeWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
 	{Method: "host.maximizeWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
 	{Method: "host.closeWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},

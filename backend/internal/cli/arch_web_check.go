@@ -265,6 +265,20 @@ func validateWebSpecifier(filePath, pkgRoot, slashRel, layer, pkgName, spec stri
 		}
 	}
 
+	// B2. 全仓禁止回流已清退的 fe-smart-dialog 依赖
+	if spec == "fe-smart-dialog" || strings.HasPrefix(spec, "fe-smart-dialog/") {
+		errs = append(errs, fmt.Sprintf("禁止引入已清退的 fe-smart-dialog，请统一使用 @mote/core-design-system (%s -> %s)", slashRel, spec))
+		return errs
+	}
+
+	// B3. 仅 @mote/core-design-system 允许直连 @radix-ui/* 与 sonner，上层须经设计系统消费
+	if !(layer == "core" && pkgName == "design-system") && (strings.HasPrefix(spec, "@radix-ui/") || spec == "sonner" || strings.HasPrefix(spec, "sonner/")) {
+		if layer != "domain" {
+			errs = append(errs, fmt.Sprintf("禁止绕过 @mote/core-design-system 直连底层 UI 基元 (%s -> %s)", slashRel, spec))
+			return errs
+		}
+	}
+
 	// C. 分层单向 DAG 矩阵检查
 	switch layer {
 	case "core":
@@ -287,8 +301,18 @@ func validateWebSpecifier(filePath, pkgRoot, slashRel, layer, pkgName, spec stri
 		}
 
 	case "domain":
-		if spec == "react" || spec == "react-dom" || strings.HasPrefix(spec, "react/") || strings.HasPrefix(spec, "react-dom/") || spec == "fe-smart-dialog" || strings.HasPrefix(spec, "fe-smart-dialog/") {
-			errs = append(errs, fmt.Sprintf("domain 包禁止导入 react 或 fe-smart-dialog (%s -> %s)", slashRel, spec))
+		if spec == "react" ||
+			spec == "react-dom" ||
+			strings.HasPrefix(spec, "react/") ||
+			strings.HasPrefix(spec, "react-dom/") ||
+			spec == "fe-smart-dialog" ||
+			strings.HasPrefix(spec, "fe-smart-dialog/") ||
+			spec == "sonner" ||
+			strings.HasPrefix(spec, "sonner/") ||
+			strings.HasPrefix(spec, "@radix-ui/") ||
+			spec == "@tanstack/react-query" ||
+			strings.HasPrefix(spec, "@tanstack/react-query/") {
+			errs = append(errs, fmt.Sprintf("domain 包禁止导入 UI/React 框架依赖 (%s -> %s)", slashRel, spec))
 		}
 		if spec == "@mote/app-shell" || strings.HasPrefix(spec, "@mote/feature-") || spec == "@mote/desktop-app" {
 			errs = append(errs, fmt.Sprintf("domain 包禁止向上依赖 (%s -> %s)", slashRel, spec))

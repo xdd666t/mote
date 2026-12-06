@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@mote/core-foundation": "workspace:*",
-    "@mote/core-persistence": "workspace:*"
+    "@mote/core-persistence": "workspace:*",
+    "@tanstack/react-query": "^5.76.0"
   },
   "peerDependencies": {
     "react": "^19.1.0"

@@ -1,52 +1,3 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
-
-export type StateListener = () => void;
-
-/**
- * 极简响应式状态基类：配合 useObserveState / useObserveSelector 实现零冗余重渲染。
- */
-export class ObservableStateBase {
-  private readonly listeners = new Set<StateListener>();
-  private version = 0;
-
-  public subscribe = (listener: StateListener): (() => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
-
-  public getVersion = (): number => this.version;
-
-  protected notify(): void {
-    this.version += 1;
-    for (const listener of this.listeners) {
-      listener();
-    }
-  }
-}
-
-export function useObserveState<T extends ObservableStateBase>(state: T): T {
-  useSyncExternalStore(state.subscribe, state.getVersion, state.getVersion);
-  return state;
-}
-
-export function useScopedViewModel<T extends { dispose?: () => void }>(
-  factory: () => T,
-): T {
-  const ref = useRef<T | null>(null);
-  if (ref.current === null) {
-    ref.current = factory();
-  }
-  useEffect(() => {
-    const instance = ref.current;
-    return () => {
-      instance?.dispose?.();
-    };
-  }, []);
-  return ref.current;
-}
-
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB"];
@@ -179,3 +130,5 @@ export function sniffSmartText(rawInput: string, extraRules?: readonly SmartSnif
 
   return hits.sort((a, b) => b.confidence - a.confidence);
 }
+
+export * from "./scopedStore";

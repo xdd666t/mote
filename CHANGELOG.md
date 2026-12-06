@@ -9,6 +9,12 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
 - 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
 
+## v0.1.12 (2026-12-06)
+- 修复 Windows 桌面端图片工坊在线原图拉取与加入队列报 Failed to fetch 的双根因：mygo 嵌入式 WebView2 页面源为 http://mygo.localhost 被本地回环 CORS 拦截，且生产桌面端 RequireToken=true 时二进制 HTTP 接口未携带 X-Mote-Token 鉴权头；补齐 *.mygo.localhost 合法回环源放行、host.windowStatus 下发会话令牌、BackendClient 单飞水合与自动鉴权头注入、Vision 桥接错误中文化及前后端回归测试（涉及 backend/internal/app/desktopipc/server.go、file_stream.go、rpc_catalog.go、file_stream_test.go、backend/internal/app/background/runtime_graph.go、backend/internal/feature/vision/rpc_module.go、web/packages/app/desktop-ipc/src/BackendClient.ts、RpcContractMap.ts、backendClient.test.ts、web/packages/app/shell/src/shellStore.ts、web/packages/feature/vision-ui/src/shared/platform/moteBridge.ts、visionCore.test.ts、web/packages/core/foundation/src/scopedStore.tsx）
+
+## v0.1.11 (2026-12-06)
+- 完成前端架构全面升级至 Zustand Vanilla Store + 统一 Radix/Sonner 设计系统 + 按需 TanStack Query v5：彻底清退 fe-smart-dialog 与手写 ObservableStateBase/ViewModel 及重复浮层实现，在 @mote/core-foundation 提供 useScopedStore/createScopedStoreContext 作用域状态底座，在 @mote/core-design-system 统一封装 Sonner Toast、Radix Popover/Select/Switch/DropdownMenu/ContextMenu/Tooltip 与 cva+tailwind-merge 原语，将 updater-ui、engines-ui、app/shell、aihub-ui（6 切片拆分并消除 AIHubViewModel.ts 行数白名单）、doc-ui 与 vision-ui 全部规范化至作用域 Zustand Vanilla Store，在 @mote/app-desktop-ipc 落地 useRpcQuery/useAvailabilityQuery 及 engines.updated 自动缓存失效桥接并迁移各工坊可用性、日志、WebDAV 列表、端口轮询与多平台用量摘要读查询，同步在 arch check 固化全仓架构门禁（改动：.arch-line-baseline.json、AGENTS.md、backend/internal/cli/arch_web_check.go、arch_check_test.go、web/packages/core/foundation/src/{scopedStore.tsx,index.ts}、web/packages/core/design-system/src/{cn.ts,controls.tsx,MoteSelect.tsx,primitives.tsx,dialog.tsx,theme.tsx,overlay/*}、web/packages/app/desktop-ipc/src/{queryClient.ts,useRpcQuery.ts,AppEnvironmentProvider.tsx,index.ts}、web/packages/app/shell/src/{shellStore.ts,ShellPage.tsx,ShellFooter.tsx,SideNavItemButton.tsx}、web/packages/desktop-app/src/App.tsx 及 feature/{aihub,doc,engines,media,settings,sysgeek,systools,updater,vision}-ui 相关文件与回归测试）
+
 ## v0.1.10 (2026-12-06)
 - 优化任务栏 AI 快捷切号弹窗首开空白页体验：在 web/index.html 注入 0ms 双主题自适应流光骨架屏（主窗口同步补充极简品牌启动态），新增 TaskbarPopoverSkeleton 在快照拉取期间替代空态闪现并补齐加载失败重试态，修复未定义画布背景变量并同步原生弹窗底色（改动：web/index.html、web/src/index.css、web/packages/feature/aihub-ui/src/popover/TaskbarPopoverSkeleton.tsx、PopoverPlatformHeader.tsx、TaskbarQuickSwitcherPopover.tsx、TaskbarQuickSwitcherPopover.test.tsx、backend/internal/desktophost/taskbar_popover.go）
 
@@ -32,9 +38,3 @@
 
 ## v0.1.2 (2026-12-06)
 - 接入对齐 easy_kit 的更新日志交付闭环与推送门禁：在 AGENTS.md、CHANGELOG.md 与新建项目交付 Skill 中明确日常改动必走 mote-cli changelog next-version/add/check，增强 changelog check 校验标题唯一、严格降序、章节非空与副版本文件同步，并新增 .githooks/pre-push 推送前自动门禁；改动 AGENTS.md、CHANGELOG.md、.agents/skills/mote-change-delivery/SKILL.md、.githooks/pre-push、backend/internal/cli/versioning.go 与 cli_release_test.go
-
-## v0.1.1 (2026-12-06)
-- 新增任务栏 AI 额度快捷切号弹窗与 Antigravity 用量统计/智能刷新，优化多平台账号卡片与侧边栏默认展示
-
-## v0.1.0 (2026-12-05)
-- 初始桌面端版本发布，包含本地全能工坊、开源引擎中心与基于 MyGo 的 Windows 一键安装及自动更新闭环
