@@ -67,17 +67,20 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
     <div className="flex flex-col gap-4">
       {/* 1. 各桶预测周/5h额度与 7 天匀速参考 */}
       <div
-        className="flex flex-col gap-3 rounded-[12px] p-4"
-        style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+        className="flex flex-col gap-3 rounded-[14px] p-4"
+        style={{
+          backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+          border: "1px solid var(--usage-card-border, var(--mote-border))",
+        }}
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Sparkles size={14} style={{ color: "var(--mote-accent)" }} />
-            <span className="text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+            <Sparkles size={14} style={{ color: "var(--usage-primary, var(--mote-accent))" }} />
+            <span className="text-[14px] font-medium" style={{ color: "var(--mote-text-primary)" }}>
               {sectionTitle}
             </span>
           </div>
-          <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          <span className="text-[11.5px]" style={{ color: "var(--mote-text-tertiary)" }}>
             融合实测检查点分段校准与套餐先验兜底
           </span>
         </div>
@@ -102,17 +105,23 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
                 <div
                   key={b.bucketKey}
                   data-testid={`ag-estimate-bucket-${b.bucketKey}`}
-                  className="flex flex-col gap-2 rounded-[10px] p-3.5"
-                  style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+                  className="flex flex-col gap-2 rounded-[12px] p-3.5"
+                  style={{
+                    backgroundColor: "var(--mote-surface-subtle)",
+                    border: "1px solid var(--usage-card-border, var(--mote-border))",
+                  }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                      <span className="text-[13px] font-medium" style={{ color: "var(--mote-text-primary)" }}>
                         {b.label}
                       </span>
                       <MoteBadge tone={confTone}>{predictionSourceLabel(b.source, b.confidence)}</MoteBadge>
                     </div>
-                    <span className="font-mono text-sm font-bold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                    <span
+                      className="text-[15px] font-semibold tracking-[-0.02em] tabular-nums"
+                      style={{ color: "var(--mote-text-primary)" }}
+                    >
                       {remPct.toFixed(1)}%
                     </span>
                   </div>
@@ -133,41 +142,49 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
                     )}
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 pt-0.5 text-[11px]">
+                  <div className="grid grid-cols-3 gap-2 pt-0.5 text-[11.5px] tabular-nums">
                     <div>
                       <div style={{ color: "var(--mote-text-tertiary)" }}>预测总额</div>
-                      <div className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                      <div className="font-semibold" style={{ color: "var(--mote-text-primary)" }}>
                         {b.source === "calibrated" ? "≈" : "~"}
                         {formatUsageMoney(b.predictedTotalUsd, currency, fxRate, true)}
                       </div>
                     </div>
                     <div>
                       <div style={{ color: "var(--mote-text-tertiary)" }}>预估剩余</div>
-                      <div className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-success)" }}>
+                      <div
+                        className="font-semibold"
+                        style={{ color: "var(--usage-success-text, var(--mote-success))" }}
+                      >
                         {formatUsageMoney(b.remainingUsd, currency, fxRate, true)}
                       </div>
                     </div>
                     <div className="text-right">
                       <div style={{ color: "var(--mote-text-tertiary)" }}>本轮已观测</div>
-                      <div className="font-mono tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
+                      <div style={{ color: "var(--mote-text-secondary)" }}>
                         {formatUsageMoney(b.observedCostUsd, currency, fxRate)}
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                    <span className="font-mono tabular-nums">
+                  <div
+                    className="flex items-center justify-between text-[11px] tabular-nums"
+                    style={{ color: "var(--mote-text-tertiary)" }}
+                  >
+                    <span>
                       {b.observedRequests} 次 · {formatUsageTokens(b.observedTokens)} Token
                     </span>
-                    <span className="font-mono tabular-nums">
-                      {b.resetTimeMs ? `重置 ${formatCycleShort(b.resetTimeMs)}` : "未开始计时"}
-                    </span>
+                    <span>{b.resetTimeMs ? `重置 ${formatCycleShort(b.resetTimeMs)}` : "未开始计时"}</span>
                   </div>
                   {formatLiveQuotaTooltip(b.live, currency, fxRate) && (
                     <div
                       data-testid={`ag-estimate-live-${b.bucketKey}`}
-                      className="rounded-[7px] px-2 py-1 text-[10px] leading-4"
-                      style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-secondary)", border: "1px solid var(--mote-border)" }}
+                      className="rounded-[8px] px-2.5 py-1.5 text-[11px] leading-4"
+                      style={{
+                        backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+                        color: "var(--mote-text-secondary)",
+                        border: "1px solid var(--usage-card-border, var(--mote-border))",
+                      }}
                     >
                       {formatLiveQuotaTooltip(b.live, currency, fxRate)}
                     </div>
@@ -183,13 +200,16 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
       {smartRefresh && (
         <div
           data-testid="ag-smart-refresh-telemetry"
-          className="flex flex-col gap-3 rounded-[12px] p-4"
-          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+          className="flex flex-col gap-3 rounded-[14px] p-4"
+          style={{
+            backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+            border: "1px solid var(--usage-card-border, var(--mote-border))",
+          }}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Gauge size={14} style={{ color: "var(--mote-accent)" }} />
-              <span className="text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+              <Gauge size={14} style={{ color: "var(--usage-primary, var(--mote-accent))" }} />
+              <span className="text-[14px] font-medium" style={{ color: "var(--mote-text-primary)" }}>
                 消费驱动智能主动刷新
               </span>
               <MoteBadge tone={smartRefresh.enabled ? "success" : "neutral"}>
@@ -204,49 +224,66 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div
-              className="flex flex-col gap-1.5 rounded-[10px] p-3"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+              className="flex flex-col gap-1.5 rounded-[12px] p-3"
+              style={{
+                backgroundColor: "var(--mote-surface-subtle)",
+                border: "1px solid var(--usage-card-border, var(--mote-border))",
+              }}
             >
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between text-[12px]">
                 <span style={{ color: "var(--mote-text-secondary)" }}>5h 估算掉落 / 触发阈值</span>
-                <span className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                <span className="font-medium tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
                   {smartRefresh.estDrop5hPct.toFixed(2)}% / {smartRefresh.threshold5hPct.toFixed(1)}%
                 </span>
               </div>
               <MoteProgressBar percent={drop5hRatio} tone="accent" height={5} />
-              <div className="flex items-center justify-between font-mono text-[10px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
-                <span>自上次刷新新增：{formatUsageMoney(smartRefresh.deltaCostUsd, currency, fxRate)} ({smartRefresh.deltaRequests} 次)</span>
+              <div
+                className="flex items-center justify-between text-[11px] tabular-nums"
+                style={{ color: "var(--mote-text-tertiary)" }}
+              >
+                <span>
+                  自上次刷新新增：{formatUsageMoney(smartRefresh.deltaCostUsd, currency, fxRate)} (
+                  {smartRefresh.deltaRequests} 次)
+                </span>
                 <span>基准 {formatUsageMoney(smartRefresh.budget5hUsd, currency, fxRate, true)}</span>
               </div>
             </div>
 
             <div
-              className="flex flex-col gap-1.5 rounded-[10px] p-3"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+              className="flex flex-col gap-1.5 rounded-[12px] p-3"
+              style={{
+                backgroundColor: "var(--mote-surface-subtle)",
+                border: "1px solid var(--usage-card-border, var(--mote-border))",
+              }}
             >
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between text-[12px]">
                 <span style={{ color: "var(--mote-text-secondary)" }}>周额度估算掉落 / 触发阈值</span>
-                <span className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                <span className="font-medium tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
                   {smartRefresh.estDropWeeklyPct.toFixed(2)}% / {smartRefresh.thresholdWeeklyPct.toFixed(1)}%
                 </span>
               </div>
               <MoteProgressBar percent={dropWeeklyRatio} tone="accent" height={5} />
-              <div className="flex items-center justify-between font-mono text-[10px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
-                <span>活跃监测：{smartRefresh.activeEmail ? maskIdentity(smartRefresh.activeEmail, privacyMode) : "无活跃账号"}</span>
+              <div
+                className="flex items-center justify-between text-[11px] tabular-nums"
+                style={{ color: "var(--mote-text-tertiary)" }}
+              >
+                <span>
+                  活跃监测：{smartRefresh.activeEmail ? maskIdentity(smartRefresh.activeEmail, privacyMode) : "无活跃账号"}
+                </span>
                 <span>基准 {formatUsageMoney(smartRefresh.budgetWeeklyUsd, currency, fxRate, true)}</span>
               </div>
             </div>
           </div>
 
           <div
-            className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] px-3 py-2 text-[11px]"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-[11.5px]"
             style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-secondary)" }}
           >
             <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck size={13} style={{ color: "var(--mote-success)" }} />
+              <ShieldCheck size={13} style={{ color: "var(--usage-success-fill, var(--mote-success))" }} />
               <span>仅官方 agy CLI 隔离查额 · 无消费零请求</span>
             </span>
-            <span className="font-mono tabular-nums">
+            <span className="tabular-nums">
               本小时 {smartRefresh.hourlyRefreshesUsed}/{smartRefresh.hourlyRefreshesMax} 次
               {smartRefresh.cooldownRemainingSec > 0 ? ` · 冷却剩余 ${smartRefresh.cooldownRemainingSec}s` : ""}
               {smartRefresh.driftMultiplier > 1 ? ` · 防漂移倍率 ${smartRefresh.driftMultiplier.toFixed(1)}x` : ""}
@@ -258,19 +295,22 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
 
       {/* 3. 模型参考单价表 */}
       <div
-        className="overflow-hidden rounded-[12px]"
-        style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+        className="overflow-hidden rounded-[14px]"
+        style={{
+          backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+          border: "1px solid var(--usage-card-border, var(--mote-border))",
+        }}
       >
         <div
-          className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5"
-          style={{ borderBottom: "1px solid var(--mote-border)" }}
+          className="flex flex-wrap items-center justify-between gap-2 px-4 py-3"
+          style={{ borderBottom: "1px solid var(--usage-card-border, var(--mote-border))" }}
         >
           <div className="flex items-center gap-2">
-            <span className="text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+            <span className="text-[14px] font-medium" style={{ color: "var(--mote-text-primary)" }}>
               模型参考单价（每百万 Token / USD）
             </span>
             {pricing && (
-              <span className="font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+              <span className="text-[11px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
                 {pricing.status === "live" ? "实时同步" : "内置快照"} · {pricing.checkedAt.slice(0, 10)}
               </span>
             )}
@@ -279,8 +319,11 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
           <div className="flex items-center gap-2">
             {showPromoToggle && (
               <div
-                className="inline-flex items-center gap-0.5 rounded-[8px] p-0.5"
-                style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+                className="inline-flex items-center gap-0.5 rounded-full p-[2px]"
+                style={{
+                  backgroundColor: "var(--usage-pill-track, var(--mote-surface-subtle))",
+                  border: "1px solid var(--usage-card-border, var(--mote-border))",
+                }}
               >
                 {(
                   [
@@ -294,10 +337,12 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => onChangePricingMode(opt.id)}
-                      className="h-6 rounded-[6px] px-2 text-[11px] font-medium cursor-pointer"
+                      className="h-[24px] rounded-full px-2.5 text-[11.5px] cursor-pointer transition-colors"
                       style={{
-                        backgroundColor: active ? "var(--mote-surface)" : "transparent",
+                        fontWeight: active ? 500 : 400,
+                        backgroundColor: active ? "var(--usage-pill-active, var(--mote-surface))" : "transparent",
                         color: active ? "var(--mote-text-primary)" : "var(--mote-text-secondary)",
+                        boxShadow: active ? "var(--mote-shadow-pill)" : "none",
                       }}
                     >
                       {opt.label}
@@ -319,17 +364,20 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs">
+          <table className="w-full border-collapse text-left text-[13px] tabular-nums">
             <thead>
               <tr
-                className="h-9 text-[11px] font-medium"
-                style={{ color: "var(--mote-text-tertiary)", borderBottom: "1px solid var(--mote-border)" }}
+                className="h-9 text-[12px]"
+                style={{
+                  color: "var(--mote-text-tertiary)",
+                  borderBottom: "1px solid var(--usage-card-border, var(--mote-border))",
+                }}
               >
-                <th className="px-4 font-medium">模型标识</th>
-                <th className="px-3 text-right font-medium">未缓存输入</th>
-                <th className="px-3 text-right font-medium">缓存读取</th>
-                <th className="px-3 text-right font-medium">输出（含思考）</th>
-                <th className="px-4 text-right font-medium">备注</th>
+                <th className="px-4 font-normal">模型标识</th>
+                <th className="px-3 text-right font-normal">未缓存输入</th>
+                <th className="px-3 text-right font-normal">缓存读取</th>
+                <th className="px-3 text-right font-normal">输出（含思考）</th>
+                <th className="px-4 text-right font-normal">备注</th>
               </tr>
             </thead>
             <tbody>
@@ -341,22 +389,25 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
                 return (
                   <tr
                     key={r.model}
-                    className="h-10 transition-colors hover:bg-[var(--mote-surface-subtle)]"
-                    style={{ borderBottom: "1px solid var(--mote-border)" }}
+                    className="h-11 border-b transition-colors last:border-b-0 hover:bg-[var(--mote-surface-subtle)]"
+                    style={{ borderColor: "var(--usage-card-border, var(--mote-border))" }}
                   >
-                    <td className="px-4 font-mono font-medium" style={{ color: "var(--mote-text-primary)" }}>
+                    <td className="px-4 font-medium" style={{ color: "var(--mote-text-primary)" }}>
                       {r.model}
                     </td>
-                    <td className="px-3 text-right font-mono tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
+                    <td className="px-3 text-right" style={{ color: "var(--mote-text-secondary)" }}>
                       ${inp.toFixed(2)}
                     </td>
-                    <td className="px-3 text-right font-mono tabular-nums" style={{ color: "var(--mote-success)" }}>
+                    <td
+                      className="px-3 text-right"
+                      style={{ color: "var(--usage-success-text, var(--mote-success))" }}
+                    >
                       ${cache.toFixed(3)}
                     </td>
-                    <td className="px-3 text-right font-mono tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                    <td className="px-3 text-right" style={{ color: "var(--mote-text-primary)" }}>
                       ${out.toFixed(2)}
                     </td>
-                    <td className="px-4 text-right text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                    <td className="px-4 text-right text-[11.5px]" style={{ color: "var(--mote-text-tertiary)" }}>
                       {r.until ? `促销期至 ${r.until}` : r.cacheWrite ? `缓存写入 $${r.cacheWrite}` : "标准计费"}
                     </td>
                   </tr>

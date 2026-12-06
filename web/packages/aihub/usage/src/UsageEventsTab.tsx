@@ -82,21 +82,24 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-3">
-      {/* 顶部搜索与多维筛选条（对齐图三） */}
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-col gap-3.5">
+      {/* 顶部搜索与多维筛选条 */}
+      <div className="flex flex-wrap items-center gap-2.5">
         <div
-          className="flex h-8 min-w-[200px] flex-1 items-center rounded-[9px] px-2.5 transition-colors focus-within:border-[var(--mote-accent)]"
-          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+          className="flex h-[34px] min-w-[210px] flex-1 items-center rounded-full px-3.5 transition-colors focus-within:border-[var(--usage-primary,var(--mote-accent))]"
+          style={{
+            backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+            border: "1px solid var(--usage-card-border, var(--mote-border))",
+          }}
         >
-          <Search size={13} className="mr-2 shrink-0" style={{ color: "var(--mote-text-tertiary)" }} />
+          <Search size={14} className="mr-2 shrink-0" style={{ color: "var(--mote-text-tertiary)" }} />
           <input
             type="text"
             data-testid={errorsOnly ? "ag-errors-search" : "ag-requests-search"}
             value={query}
             onChange={(e) => onChangeQuery(e.target.value)}
             placeholder={errorsOnly ? "搜索错误消息、模型或账号..." : "搜索事件、模型、项目或请求 ID..."}
-            className="h-full min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--mote-text-tertiary)]"
+            className="h-full min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-[var(--mote-text-tertiary)]"
             style={{ color: "var(--mote-text-primary)" }}
           />
           {query && (
@@ -117,8 +120,11 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
           aria-label="账号筛选"
           value={accountEmail || "all"}
           onValueChange={onChangeAccount}
-          className="w-auto min-w-[112px] max-w-[210px] rounded-[9px]"
-          style={{ backgroundColor: "var(--mote-surface)" }}
+          className="h-[34px] w-auto min-w-[124px] max-w-[210px] rounded-full pl-3.5 pr-3 text-[13px] font-normal"
+          style={{
+            backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+            border: "1px solid var(--usage-card-border, var(--mote-border))",
+          }}
         >
           <option value="all">全部账号</option>
           {accounts.map((email) => (
@@ -134,8 +140,11 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
           aria-label="模型筛选"
           value={model || "all"}
           onValueChange={onChangeModel}
-          className="w-auto min-w-[112px] max-w-[200px] rounded-[9px]"
-          style={{ backgroundColor: "var(--mote-surface)" }}
+          className="h-[34px] w-auto min-w-[124px] max-w-[200px] rounded-full pl-3.5 pr-3 text-[13px] font-normal"
+          style={{
+            backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+            border: "1px solid var(--usage-card-border, var(--mote-border))",
+          }}
         >
           <option value="all">全部模型</option>
           {models.map((m) => (
@@ -152,8 +161,11 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
             data-testid="ag-requests-status-select"
             value={status || "all"}
             onValueChange={onChangeStatus}
-            className="w-auto min-w-[112px] rounded-[9px]"
-            style={{ backgroundColor: "var(--mote-surface)" }}
+            className="h-[34px] w-auto min-w-[116px] rounded-full pl-3.5 pr-3 text-[13px] font-normal"
+            style={{
+              backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+              border: "1px solid var(--usage-card-border, var(--mote-border))",
+            }}
           >
             <option value="all">全部结果</option>
             <option value="success">成功</option>
@@ -167,8 +179,12 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
 
         {modelGroup && (
           <span
-            className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium"
-            style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+            className="inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium"
+            style={{
+              backgroundColor: "var(--usage-primary-soft, var(--mote-accent-soft))",
+              color: "var(--mote-text-primary)",
+              border: "1px solid color-mix(in srgb, var(--usage-primary, var(--mote-accent)) 30%, var(--mote-border))",
+            }}
           >
             <span>模型族：{modelGroup}</span>
             <button type="button" onClick={onClearModelGroup} className="cursor-pointer" aria-label="清除模型族">
@@ -180,8 +196,11 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
 
       {/* 事件表格主体 */}
       <div
-        className="overflow-hidden rounded-[12px]"
-        style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+        className="overflow-hidden rounded-[14px]"
+        style={{
+          backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+          border: "1px solid var(--usage-card-border, var(--mote-border))",
+        }}
       >
         {loading && items.length === 0 ? (
           <div className="flex flex-col gap-2 p-4">
@@ -189,7 +208,7 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
               <div
                 key={i}
                 className="h-10 animate-pulse rounded-[8px]"
-                style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+                style={{ backgroundColor: "var(--usage-cell-empty, var(--mote-surface-subtle))" }}
               />
             ))}
           </div>
@@ -206,29 +225,32 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
           <div className="overflow-x-auto">
             <table
               data-testid={errorsOnly ? "ag-errors-table" : "ag-requests-table"}
-              className="w-full min-w-[780px] border-collapse text-left text-xs"
+              className="w-full min-w-[780px] border-collapse text-left text-[13px] tabular-nums"
             >
               <thead>
                 <tr
-                  className="h-9 text-[11px] font-medium"
-                  style={{ color: "var(--mote-text-tertiary)", borderBottom: "1px solid var(--mote-border)" }}
+                  className="h-9 text-[12px]"
+                  style={{
+                    color: "var(--mote-text-tertiary)",
+                    borderBottom: "1px solid var(--usage-card-border, var(--mote-border))",
+                  }}
                 >
-                  <th className="w-[152px] px-3.5 font-medium">时间</th>
-                  <th className="px-3 font-medium">模型</th>
+                  <th className="w-[158px] px-4 font-normal">时间</th>
+                  <th className="px-3 font-normal">模型</th>
                   {errorsOnly ? (
                     <>
-                      <th className="px-3 font-medium">错误详情</th>
-                      <th className="w-[56px] px-3 text-right font-medium">复制</th>
+                      <th className="px-3 font-normal">错误详情</th>
+                      <th className="w-[56px] px-3 text-right font-normal">复制</th>
                     </>
                   ) : (
                     <>
-                      <th className="w-[68px] px-2.5 font-medium">结果</th>
-                      <th className="w-[104px] px-2.5 text-right font-medium">速度 / 延迟</th>
-                      <th className="w-[74px] px-2.5 text-right font-medium">输入</th>
-                      <th className="w-[82px] px-2.5 text-right font-medium">缓存读取</th>
-                      <th className="w-[88px] px-2.5 text-right font-medium">缓存命中率</th>
-                      <th className="w-[72px] px-2.5 text-right font-medium">输出</th>
-                      <th className="w-[78px] px-3.5 text-right font-medium">费用</th>
+                      <th className="w-[72px] px-2.5 font-normal">结果</th>
+                      <th className="w-[108px] px-2.5 text-right font-normal">速度 / 延迟</th>
+                      <th className="w-[78px] px-2.5 text-right font-normal">输入</th>
+                      <th className="w-[86px] px-2.5 text-right font-normal">缓存读取</th>
+                      <th className="w-[92px] px-2.5 text-right font-normal">缓存命中率</th>
+                      <th className="w-[76px] px-2.5 text-right font-normal">输出</th>
+                      <th className="w-[84px] px-4 text-right font-normal">费用</th>
                     </>
                   )}
                 </tr>
@@ -239,44 +261,55 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
                   const anom = ev.cacheAnomaly;
                   const statusColor =
                     ev.status === "error"
-                      ? "var(--mote-danger)"
+                      ? "var(--usage-danger-text, var(--mote-danger))"
                       : ev.status === "success"
-                        ? "var(--mote-success)"
-                        : "var(--mote-accent)";
+                        ? "var(--usage-success-text, var(--mote-success))"
+                        : "var(--usage-primary, var(--mote-accent))";
+                  const statusDotColor =
+                    ev.status === "error"
+                      ? "var(--usage-danger-fill, var(--mote-danger))"
+                      : ev.status === "success"
+                        ? "var(--usage-success-fill, var(--mote-success))"
+                        : "var(--usage-primary, var(--mote-accent))";
                   const statusLabel = ev.status === "error" ? "错误" : ev.status === "success" ? "成功" : "已记录";
                   const highCost = ev.costUsd != null && ev.costUsd >= 1;
                   return (
                     <tr
                       key={`${ev.id}-${idx}`}
-                      className="h-12 transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                      className="h-12 border-b transition-colors last:border-b-0 hover:bg-[var(--mote-surface-subtle)]"
                       style={{
-                        borderBottom: "1px solid var(--mote-border)",
-                        backgroundColor: anom ? "color-mix(in srgb, var(--mote-danger) 5%, transparent)" : undefined,
+                        borderColor: "var(--usage-card-border, var(--mote-border))",
+                        backgroundColor: anom
+                          ? "color-mix(in srgb, var(--mote-danger) 6%, transparent)"
+                          : undefined,
                       }}
                     >
-                      <td className="px-3.5 font-mono text-[11px] tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
+                      <td className="px-4 text-[12px] tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
                         <div className="whitespace-nowrap">{formatUsageDateTime(ev.timestampMs, true)}</div>
                         {showAccountSubline && ev.accountEmail && (
-                          <div className="truncate text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                          <div className="truncate text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
                             {maskIdentity(ev.accountEmail, privacyMode)}
                           </div>
                         )}
                       </td>
 
-                      <td className="px-3" style={{ color: "var(--mote-text-primary)" }}>
+                      <td className="min-w-[148px] px-3" style={{ color: "var(--mote-text-primary)" }}>
                         <div className="flex items-center gap-1.5">
-                          <span className="font-medium">{ev.model || "未知模型"}</span>
+                          <span className="truncate whitespace-nowrap font-medium">{ev.model || "未知模型"}</span>
                           {isCompact && (
                             <span
                               className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
-                              style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+                              style={{
+                                backgroundColor: "var(--usage-primary-soft, var(--mote-accent-soft))",
+                                color: "var(--usage-primary, var(--mote-accent))",
+                              }}
                             >
                               压缩
                             </span>
                           )}
                         </div>
                         {ev.projectName && (
-                          <div className="truncate text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                          <div className="truncate text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
                             {ev.projectName}
                           </div>
                         )}
@@ -284,7 +317,10 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
 
                       {errorsOnly ? (
                         <>
-                          <td className="max-w-[420px] px-3 font-mono text-[11px]" style={{ color: "var(--mote-danger)" }}>
+                          <td
+                            className="max-w-[420px] px-3 text-[12px]"
+                            style={{ color: "var(--usage-danger-text, var(--mote-danger))" }}
+                          >
                             <div className="line-clamp-2 break-all" title={ev.error}>
                               {ev.error || "未知错误"}
                             </div>
@@ -294,8 +330,13 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
                               type="button"
                               onClick={() => void copyError(ev)}
                               title="复制错误信息"
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-[7px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-                              style={{ color: copiedId === ev.id ? "var(--mote-success)" : "var(--mote-text-secondary)" }}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-full cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                              style={{
+                                color:
+                                  copiedId === ev.id
+                                    ? "var(--usage-success-text, var(--mote-success))"
+                                    : "var(--mote-text-secondary)",
+                              }}
                             >
                               {copiedId === ev.id ? <Check size={13} /> : <Copy size={13} />}
                             </button>
@@ -304,38 +345,55 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
                       ) : (
                         <>
                           <td className="px-2.5">
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium" style={{ color: statusColor }}>
-                              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: statusColor }} />
+                            <span className="inline-flex items-center gap-1.5 text-[12px]" style={{ color: statusColor }}>
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: statusDotColor }}
+                              />
                               {statusLabel}
                             </span>
                           </td>
 
-                          <td className="px-2.5 text-right font-mono tabular-nums">
+                          <td className="px-2.5 text-right tabular-nums">
                             <div style={{ color: "var(--mote-text-primary)" }}>
                               {ev.tps != null ? `${ev.tps.toFixed(1)} tok/s` : "-"}
                             </div>
-                            <div className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                            <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
                               {formatTtftShort(ev.ttftMs ?? (isCompact ? ev.durationMs : null))}
                             </div>
                           </td>
 
-                          <td className="px-2.5 text-right font-mono tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                          <td className="px-2.5 text-right tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
                             {formatUsageTokens(ev.inputTokens)}
                           </td>
 
-                          <td className="px-2.5 text-right font-mono tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
+                          <td className="px-2.5 text-right tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
                             {formatUsageTokens(ev.cacheReadTokens)}
                           </td>
 
-                          <td className="px-2.5 text-right font-mono tabular-nums" title={anom ? anomalyTooltip(anom) : undefined}>
-                            <div className="font-semibold" style={{ color: cacheHitColor(ev.cacheHitPercent, Boolean(anom)) }}>
+                          <td
+                            className="px-2.5 text-right tabular-nums"
+                            title={anom ? anomalyTooltip(anom) : undefined}
+                          >
+                            <div
+                              className="font-medium"
+                              style={{
+                                color:
+                                  !anom && ev.cacheHitPercent != null && ev.cacheHitPercent >= 80
+                                    ? "var(--usage-success-text, var(--mote-success))"
+                                    : cacheHitColor(ev.cacheHitPercent, Boolean(anom)),
+                              }}
+                            >
                               {ev.cacheHitPercent != null ? `${ev.cacheHitPercent.toFixed(1)}%` : "-"}
                             </div>
                             {anom && (
                               <span
                                 data-testid="ag-cache-anomaly-badge"
-                                className="mt-0.5 inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px] font-semibold"
-                                style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
+                                className="mt-0.5 inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[9.5px] font-medium"
+                                style={{
+                                  backgroundColor: "var(--mote-danger-soft)",
+                                  color: "var(--usage-danger-text, var(--mote-danger))",
+                                }}
                               >
                                 <AlertTriangle size={9} />
                                 {anomalyBadgeText(anom)}
@@ -343,12 +401,12 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
                             )}
                           </td>
 
-                          <td className="px-2.5 text-right font-mono tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                          <td className="px-2.5 text-right tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
                             {formatUsageTokens(ev.outputTokens)}
                           </td>
 
                           <td
-                            className="px-3.5 text-right font-mono font-medium tabular-nums"
+                            className="px-4 text-right font-medium tabular-nums"
                             style={{ color: highCost ? "var(--mote-warning)" : "var(--mote-text-primary)" }}
                           >
                             {ev.costUsd != null ? formatUsageMoney(ev.costUsd, currency, fxRate) : "-"}
@@ -365,8 +423,8 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
       </div>
 
       {/* 底部计数与增量加载 */}
-      <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-        <span className="font-mono tabular-nums">
+      <div className="flex items-center justify-between text-[12px]" style={{ color: "var(--mote-text-tertiary)" }}>
+        <span className="tabular-nums">
           已显示 {items.length} / {page?.total ?? items.length} 条记录
         </span>
         {page?.hasMore && (

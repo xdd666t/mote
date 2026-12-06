@@ -1,10 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertOctagon,
   BarChart3,
-  Coins,
   Info,
-  ListTree,
   Minus,
   RefreshCw,
   Square,
@@ -29,6 +26,7 @@ import { UsageOverviewTab } from "./UsageOverviewTab";
 import { UsageEventsTab } from "./UsageEventsTab";
 import { UsageQuotaPricingTab } from "./UsageQuotaPricingTab";
 import { KiroCreditsLedgerTab } from "./KiroCreditsLedgerTab";
+import { UsageThemeStyle } from "./UsageSurfaceTokens";
 
 const DragRegionStyle = { WebkitAppRegion: "drag" } as React.CSSProperties;
 const NoDragStyle = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
@@ -156,12 +154,11 @@ const DEFAULT_CAPABILITIES: Readonly<Record<AIPlatformId, PlatformUsageCapabilit
 const ALL_TABS: readonly {
   readonly id: AGUsageModalTab;
   readonly label: string;
-  readonly icon: React.ReactNode;
 }[] = [
-  { id: "overview", label: "概览", icon: <BarChart3 size={13} /> },
-  { id: "requests", label: "请求事件", icon: <ListTree size={13} /> },
-  { id: "errors", label: "错误事件", icon: <AlertOctagon size={13} /> },
-  { id: "quota", label: "额度与价格", icon: <Coins size={13} /> },
+  { id: "overview", label: "概览" },
+  { id: "requests", label: "请求事件" },
+  { id: "errors", label: "错误事件" },
+  { id: "quota", label: "额度与价格" },
 ];
 
 function periodPresetLabelFor(platform: AIPlatformId): string {
@@ -221,6 +218,7 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
   const [scanning, setScanning] = useState(false);
   const [optimisticCurrency, setOptimisticCurrency] = useState<string | null>(null);
   const [optimisticPricingMode, setOptimisticPricingMode] = useState<"standard" | "promo" | null>(null);
+  const [isScrolled, setIsScrolled] = useState(false);
 
   const capabilities = dashboard?.capabilities ?? DEFAULT_CAPABILITIES[platform];
   const visibleTabs = useMemo(() => {
@@ -266,6 +264,7 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
     if (scrollBodyRef.current) {
       scrollBodyRef.current.scrollTop = 0;
     }
+    setIsScrolled(false);
   }, [platform, tab]);
 
   const loadDashboard = useCallback(
@@ -471,7 +470,8 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
       data-testid={isAG ? "ag-usage-modal" : "platform-usage-modal"}
       className="flex h-full w-full flex-col overflow-hidden"
       style={{
-        backgroundColor: "var(--mote-app-bg)",
+        ...UsageThemeStyle,
+        backgroundColor: "var(--usage-canvas)",
         color: "var(--mote-text-primary)",
         border: standaloneWindow ? "1px solid var(--mote-border)" : undefined,
       }}
@@ -486,21 +486,21 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
               }
             : undefined
         }
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3 select-none"
+        className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 px-6 pt-3.5 pb-3 select-none transition-[border-color] duration-150"
         style={{
           ...(standaloneWindow ? DragRegionStyle : undefined),
-          backgroundColor: "var(--mote-surface)",
-          borderBottom: "1px solid var(--mote-border)",
+          backgroundColor: "var(--usage-canvas)",
+          borderBottom: isScrolled
+            ? "1px solid var(--usage-card-border)"
+            : "1px solid transparent",
         }}
       >
-        <div className="flex items-center gap-2">
-          <span
-            className="inline-flex h-7 w-7 items-center justify-center rounded-[8px]"
-            style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+        <div className="flex min-w-0 items-center gap-2">
+          <BarChart3 size={16} className="shrink-0" style={{ color: "var(--usage-primary)" }} />
+          <h2
+            className="truncate text-[15px] font-semibold tracking-[-0.02em]"
+            style={{ color: "var(--mote-text-primary)" }}
           >
-            <BarChart3 size={15} />
-          </span>
-          <h2 className="text-[14px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
             {platformLabel} 用量统计
           </h2>
           {!isAG && (
@@ -510,54 +510,56 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
           )}
         </div>
 
-        {visibleTabs.length > 0 && (
-          <div
-            role="tablist"
-            aria-label="统计视图切换"
-            style={{
-              ...(standaloneWindow ? NoDragStyle : undefined),
-              backgroundColor: "var(--mote-surface-subtle)",
-              border: "1px solid var(--mote-border)",
-            }}
-            className="inline-flex items-center gap-0.5 rounded-[10px] p-0.5"
-          >
-            {visibleTabs.map((t) => {
-              const active = tab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-testid={`${prefix}-usage-tab-${t.id}`}
-                  onClick={() => setTab(t.id)}
-                  className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[8px] px-3 text-xs font-medium cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: active ? "var(--mote-surface)" : "transparent",
-                    color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                    boxShadow: active ? "var(--mote-shadow-pill)" : "none",
-                  }}
-                >
-                  {t.icon}
-                  <span>{t.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <div className="flex justify-center">
+          {visibleTabs.length > 0 && (
+            <div
+              role="tablist"
+              aria-label="统计视图切换"
+              style={{
+                ...(standaloneWindow ? NoDragStyle : undefined),
+                backgroundColor: "var(--usage-pill-track)",
+                border: "1px solid var(--usage-card-border)",
+              }}
+              className="inline-flex items-center gap-0.5 rounded-full p-[3px]"
+            >
+              {visibleTabs.map((t) => {
+                const active = tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={`${prefix}-usage-tab-${t.id}`}
+                    onClick={() => setTab(t.id)}
+                    className="mote-focus-ring inline-flex h-[28px] items-center justify-center rounded-full px-3.5 text-[13px] whitespace-nowrap cursor-pointer transition-colors"
+                    style={{
+                      fontWeight: active ? 500 : 400,
+                      backgroundColor: active ? "var(--usage-pill-active)" : "transparent",
+                      color: active ? "var(--mote-text-primary)" : "var(--mote-text-secondary)",
+                      boxShadow: active ? "var(--mote-shadow-pill)" : "none",
+                    }}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
-        <div className="flex items-center gap-1.5" style={standaloneWindow ? NoDragStyle : undefined}>
+        <div className="flex items-center justify-end gap-1.5" style={standaloneWindow ? NoDragStyle : undefined}>
           {!isKiro && (
             <button
               type="button"
               data-testid={`${prefix}-usage-toggle-currency`}
               title="切换参考费用显示币种 (USD / CNY)"
               onClick={() => void handleToggleCurrency()}
-              className="mote-focus-ring inline-flex h-8 items-center rounded-[8px] px-2.5 font-mono text-[11px] font-semibold cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+              className="mote-focus-ring inline-flex h-8 items-center rounded-full px-3 text-[12px] font-medium tabular-nums cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
               style={{
-                backgroundColor: "var(--mote-surface-subtle)",
-                color: "var(--mote-text-primary)",
-                border: "1px solid var(--mote-border)",
+                backgroundColor: "var(--usage-card-bg)",
+                color: "var(--mote-text-secondary)",
+                border: "1px solid var(--usage-card-border)",
               }}
             >
               {currency === "USD" ? "USD $" : "CNY ¥"}
@@ -569,6 +571,7 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
             data-testid={`${prefix}-usage-rescan`}
             disabled={scanning}
             onClick={() => void handleManualScan()}
+            className="rounded-full"
           >
             <RefreshCw size={14} className={scanning ? "animate-spin" : ""} />
           </MoteIconButton>
@@ -576,7 +579,7 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
           {standaloneWindow && (onMinimize || onMaximize) && (
             <span
               className="mx-0.5 h-4 w-px shrink-0"
-              style={{ backgroundColor: "var(--mote-border)" }}
+              style={{ backgroundColor: "var(--usage-card-border)" }}
             />
           )}
 
@@ -587,7 +590,7 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
               title="最小化"
               data-testid={`${prefix}-usage-minimize`}
               onClick={onMinimize}
-              className="mote-focus-ring inline-flex h-8 w-8 items-center justify-center rounded-[8px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+              className="mote-focus-ring inline-flex h-8 w-8 items-center justify-center rounded-full cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
               style={{ color: "var(--mote-text-secondary)" }}
             >
               <Minus size={14} />
@@ -600,7 +603,7 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
               title="最大化 / 还原"
               data-testid={`${prefix}-usage-maximize`}
               onClick={onMaximize}
-              className="mote-focus-ring inline-flex h-8 w-8 items-center justify-center rounded-[8px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+              className="mote-focus-ring inline-flex h-8 w-8 items-center justify-center rounded-full cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
               style={{ color: "var(--mote-text-secondary)" }}
             >
               <Square size={12} />
@@ -613,7 +616,7 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
             title="关闭窗口 (Esc)"
             data-testid={`${prefix}-usage-close`}
             onClick={onClose}
-            className={`mote-focus-ring inline-flex h-8 w-8 items-center justify-center rounded-[8px] cursor-pointer transition-colors ${
+            className={`mote-focus-ring inline-flex h-8 w-8 items-center justify-center rounded-full cursor-pointer transition-colors ${
               standaloneWindow
                 ? "hover:bg-[var(--mote-danger-soft)] hover:text-[var(--mote-danger)]"
                 : "hover:bg-[var(--mote-surface-subtle)]"
@@ -625,7 +628,20 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
         </div>
       </header>
 
-      <div ref={scrollBodyRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+      <div
+        ref={scrollBodyRef}
+        onScroll={(e) => {
+          const next = e.currentTarget.scrollTop > 4;
+          setIsScrolled((prev) => (prev === next ? prev : next));
+        }}
+        className="min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-7"
+      >
+        <div
+          className="mx-auto w-full"
+          style={{
+            maxWidth: tab === "requests" || tab === "errors" ? 1040 : 900,
+          }}
+        >
         {isKiro ? (
           <KiroCreditsLedgerTab
             dashboard={dashboard}
@@ -637,19 +653,19 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
             onChangeAccount={setAccountKey}
           />
         ) : (
-          <div className="flex flex-col gap-3.5">
+          <div className="flex flex-col gap-4">
             {showNoticeBanner && (
               <div
                 data-testid="platform-usage-notice"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3.5 py-2.5 text-xs"
                 style={{
                   backgroundColor: "var(--mote-surface-subtle)",
-                  border: "1px solid var(--mote-border)",
+                  border: "1px solid var(--usage-card-border)",
                   color: "var(--mote-text-secondary)",
                 }}
               >
                 <span className="flex min-w-0 items-start gap-2">
-                  <Info size={14} className="mt-0.5 shrink-0" style={{ color: "var(--mote-accent)" }} />
+                  <Info size={14} className="mt-0.5 shrink-0" style={{ color: "var(--usage-primary)" }} />
                   <span>{dashboard?.syncHint || capabilities.limitationNotice}</span>
                 </span>
                 {capabilities.sourceKind === "cloud" && (
@@ -657,8 +673,8 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
                     type="button"
                     disabled={scanning}
                     onClick={() => void handleManualScan()}
-                    className="shrink-0 font-semibold underline cursor-pointer disabled:opacity-50"
-                    style={{ color: "var(--mote-accent)" }}
+                    className="shrink-0 font-medium underline cursor-pointer disabled:opacity-50"
+                    style={{ color: "var(--usage-primary)" }}
                   >
                     {scanning ? "同步中..." : "立即同步云端明细"}
                   </button>
@@ -755,6 +771,7 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
             )}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

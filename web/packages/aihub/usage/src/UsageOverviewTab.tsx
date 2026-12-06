@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowUpRight, Coins, Layers, Repeat, X } from "lucide-react";
+import { ArrowUpRight, Layers, ReceiptText, Repeat, X } from "lucide-react";
 import { MoteSelect } from "@mote/core-design-system";
 import { maskIdentity } from "@mote/aihub-core";
 import type { AGUsageDashboardResult, AGUsageDatePreset, PlatformUsageDashboardResult } from "@mote/aihub-core";
@@ -18,6 +18,7 @@ import {
   UsageSparkline,
   modelChartColor,
 } from "./UsageCharts";
+import { formatCompactCount } from "./UsageSurfaceTokens";
 
 export interface UsageOverviewTabProps {
   readonly dashboard: AGUsageDashboardResult | PlatformUsageDashboardResult | null;
@@ -62,17 +63,20 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
 }) => {
   if (loading && !dashboard) {
     return (
-      <div className="flex flex-col gap-3">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
           {[0, 1, 2].map((i) => (
             <div
               key={i}
-              className="h-[138px] animate-pulse rounded-[12px]"
-              style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+              className="h-[156px] animate-pulse rounded-[14px]"
+              style={{ backgroundColor: "var(--usage-cell-empty, var(--mote-surface-subtle))" }}
             />
           ))}
         </div>
-        <div className="h-[154px] animate-pulse rounded-[12px]" style={{ backgroundColor: "var(--mote-surface-subtle)" }} />
+        <div
+          className="h-[176px] animate-pulse rounded-[14px]"
+          style={{ backgroundColor: "var(--usage-cell-empty, var(--mote-surface-subtle))" }}
+        />
       </div>
     );
   }
@@ -93,30 +97,41 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
   const rangeHint = (() => {
     if (preset === "weeklyQuota") {
       if (dashboard.rangeStatus === "active" && dashboard.rangeResetMs) {
-        return `${formatUsageDateTime(dashboard.rangeStartMs, false)} - 现在 (${formatCycleShort(dashboard.rangeResetMs)} 重置)`;
+        return `${formatUsageDateTime(dashboard.rangeStartMs, false).replace(/-/g, "/")} - 现在 (${formatCycleShort(dashboard.rangeResetMs)} 重置)`;
       }
       if (dashboard.rangeStatus === "unstarted") return "本轮周限额尚未开始消耗（剩余 100%）";
       if (dashboard.rangeStatus === "expired") return "本轮周限额已到重置时间，等待最新刷新";
       return "最近 7 天（未读取到周限额重置时间）";
     }
     if (preset === "all") return "全部历史记录";
-    return `${formatUsageDateTime(dashboard.rangeStartMs, false)} - ${formatUsageDateTime(dashboard.rangeEndMs, false)}`;
+    return `${formatUsageDateTime(dashboard.rangeStartMs, false).replace(/-/g, "/")} - ${formatUsageDateTime(dashboard.rangeEndMs, false).replace(/-/g, "/")}`;
   })();
 
   const activeModels = dashboard.models.filter((m) => m.requests > 0);
+  const metricCardStyle: React.CSSProperties = {
+    background: "var(--usage-metric-bg, var(--mote-surface))",
+    border: "1px solid var(--usage-card-border, var(--mote-border))",
+  };
+  const metricIconStyle: React.CSSProperties = {
+    backgroundColor: "var(--usage-primary-soft, var(--mote-accent-soft))",
+    color: "var(--usage-primary, var(--mote-accent))",
+  };
 
   return (
-    <div className="flex flex-col gap-3.5">
+    <div className="flex flex-col gap-4">
       {/* 顶部时间与账号筛选栏 */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2.5">
         <MoteSelect
           compact
           aria-label="时间范围"
           data-testid="ag-usage-preset-select"
           value={preset}
           onValueChange={(v) => onChangePreset(v as AGUsageDatePreset)}
-          className="w-auto min-w-[148px] rounded-[9px]"
-          style={{ backgroundColor: "var(--mote-surface)" }}
+          className="h-[34px] w-auto min-w-[168px] whitespace-nowrap rounded-full pl-3.5 pr-3 text-[13px] font-normal"
+          style={{
+            backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+            border: "1px solid var(--usage-card-border, var(--mote-border))",
+          }}
         >
           {PresetOptions.map((opt) => (
             <option key={opt.id} value={opt.id}>
@@ -131,8 +146,11 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
           data-testid="ag-usage-account-select"
           value={accountEmail || dashboard.selectedAccount || "all"}
           onValueChange={onChangeAccount}
-          className="w-auto min-w-[120px] max-w-[240px] rounded-[9px]"
-          style={{ backgroundColor: "var(--mote-surface)" }}
+          className="h-[34px] w-auto min-w-[136px] max-w-[240px] rounded-full pl-3.5 pr-3 text-[13px] font-normal"
+          style={{
+            backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+            border: "1px solid var(--usage-card-border, var(--mote-border))",
+          }}
         >
           <option value="all">全部账号</option>
           {accounts.map((email) => (
@@ -143,14 +161,18 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
           {dashboard.hasUnattributed && <option value="__unattributed__">历史未归属</option>}
         </MoteSelect>
 
-        <span className="font-mono text-[11px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+        <span className="text-[12px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
           {rangeHint}
         </span>
 
         {modelFilter && (
           <span
-            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-medium"
-            style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+            className="inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[11.5px] font-medium"
+            style={{
+              backgroundColor: "var(--usage-primary-soft, var(--mote-accent-soft))",
+              color: "var(--mote-text-primary)",
+              border: "1px solid color-mix(in srgb, var(--usage-primary, var(--mote-accent)) 30%, var(--mote-border))",
+            }}
           >
             <span>模型：{modelFilter}</span>
             <button
@@ -165,58 +187,72 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
         )}
       </div>
 
-      {/* 三大核心 KPI 卡片（图二风格精修） */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+      {/* 三大核心 KPI 卡片 */}
+      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
         <div
           data-testid="ag-usage-kpi-requests"
-          className="flex flex-col justify-between gap-2 rounded-[12px] p-4"
-          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+          className="flex flex-col gap-2 rounded-[14px] px-4 py-[15px]"
+          style={metricCardStyle}
         >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-                请求次数
-              </div>
-              <div className="mt-1 font-mono text-[26px] font-bold leading-none tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
-                {dashboard.totalRequests.toLocaleString("en-US")}
-              </div>
-            </div>
-            <span
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px]"
-              style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
-            >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12px] font-normal" style={{ color: "var(--mote-text-tertiary)" }}>
+              请求次数
+            </span>
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-[8px]" style={metricIconStyle}>
               <Repeat size={14} />
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2.5 text-[11px]">
-            <span className="inline-flex items-center gap-1" style={{ color: "var(--mote-success)" }}>
-              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "var(--mote-success)" }} />
-              {dashboard.successCount} 成功
-            </span>
-            {dashboard.errorCount > 0 ? (
-              hasErrorEvents ? (
-                <button
-                  type="button"
-                  onClick={() => onDrillDown({ tab: "errors" })}
-                  className="inline-flex items-center gap-1 underline-offset-2 hover:underline cursor-pointer"
-                  style={{ color: "var(--mote-danger)" }}
-                >
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "var(--mote-danger)" }} />
-                  {dashboard.errorCount} 错误
-                </button>
-              ) : (
-                <span className="inline-flex items-center gap-1" style={{ color: "var(--mote-danger)" }}>
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: "var(--mote-danger)" }} />
-                  {dashboard.errorCount} 错误
-                </span>
-              )
-            ) : (
-              <span className="inline-flex items-center gap-1" style={{ color: "var(--mote-text-tertiary)" }}>
-                0 错误
+          <div
+            className="text-[26px] font-semibold leading-[1.2] tracking-[-0.025em] tabular-nums"
+            style={{ color: "var(--mote-text-primary)" }}
+            title={`${dashboard.totalRequests.toLocaleString("en-US")} 次请求`}
+          >
+            {formatCompactCount(dashboard.totalRequests)}
+          </div>
+          <div className="flex flex-col gap-0.5 text-[12px] leading-[1.45] tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              <span
+                className="inline-flex items-center gap-1.5"
+                style={{ color: "var(--usage-success-text, var(--mote-success))" }}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: "var(--usage-success-fill, var(--mote-success))" }}
+                />
+                {dashboard.successCount} 成功
               </span>
-            )}
+              {dashboard.errorCount > 0 ? (
+                hasErrorEvents ? (
+                  <button
+                    type="button"
+                    onClick={() => onDrillDown({ tab: "errors" })}
+                    className="inline-flex items-center gap-1.5 underline-offset-2 hover:underline cursor-pointer"
+                    style={{ color: "var(--usage-danger-text, var(--mote-danger))" }}
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: "var(--usage-danger-fill, var(--mote-danger))" }}
+                    />
+                    {dashboard.errorCount} 错误
+                  </button>
+                ) : (
+                  <span
+                    className="inline-flex items-center gap-1.5"
+                    style={{ color: "var(--usage-danger-text, var(--mote-danger))" }}
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: "var(--usage-danger-fill, var(--mote-danger))" }}
+                    />
+                    {dashboard.errorCount} 错误
+                  </span>
+                )
+              ) : (
+                <span style={{ color: "var(--mote-text-tertiary)" }}>0 错误</span>
+              )}
+            </div>
             {dashboard.retryErrorCount > 0 && (
-              <span style={{ color: "var(--mote-warning)" }}>{dashboard.retryErrorCount} 重试错误</span>
+              <span style={{ color: "var(--mote-text-tertiary)" }}>{dashboard.retryErrorCount} 重试错误</span>
             )}
           </div>
           <UsageSparkline values={dashboard.series.map((p) => p.requests)} idSuffix="req" />
@@ -224,76 +260,87 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
 
         <div
           data-testid="ag-usage-kpi-tokens"
-          className="flex flex-col justify-between gap-2 rounded-[12px] p-4"
-          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+          className="flex flex-col gap-2 rounded-[14px] px-4 py-[15px]"
+          style={metricCardStyle}
         >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-                累计 Token
-              </div>
-              <div className="mt-1 font-mono text-[26px] font-bold leading-none tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
-                {formatUsageTokens(dashboard.totalTokens)}
-              </div>
-            </div>
-            <span
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px]"
-              style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
-            >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12px] font-normal" style={{ color: "var(--mote-text-tertiary)" }}>
+              累计 Token
+            </span>
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-[8px]" style={metricIconStyle}>
               <Layers size={14} />
             </span>
           </div>
-          <div className="flex flex-col gap-0.5 text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
-            <span className="font-mono tabular-nums">
+          <div
+            className="text-[26px] font-semibold leading-[1.2] tracking-[-0.025em] tabular-nums"
+            style={{ color: "var(--mote-text-primary)" }}
+            title={`${dashboard.totalTokens.toLocaleString("en-US")} Token`}
+          >
+            {formatUsageTokens(dashboard.totalTokens)}
+          </div>
+          <div
+            className="flex flex-col gap-0.5 text-[12px] leading-[1.45] tabular-nums"
+            style={{ color: "var(--mote-text-secondary)" }}
+          >
+            <span>
               {formatUsageTokens(totalIn)} 输入 / {formatUsageTokens(dashboard.outputTokens)} 输出
             </span>
             {dashboard.cacheHitPercent != null && (
               <span>
                 缓存命中{" "}
-                <strong className="font-mono tabular-nums" style={{ color: cacheHitColor(dashboard.cacheHitPercent) }}>
+                <strong
+                  className="font-medium tabular-nums"
+                  style={{
+                    color:
+                      dashboard.cacheHitPercent >= 80
+                        ? "var(--usage-success-text, var(--mote-success))"
+                        : cacheHitColor(dashboard.cacheHitPercent),
+                  }}
+                >
                   {dashboard.cacheHitPercent.toFixed(1)}%
                 </strong>{" "}
-                <span className="font-mono tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+                <span style={{ color: "var(--mote-text-tertiary)" }}>
                   ({formatUsageTokens(dashboard.cacheReadTokens)})
                 </span>
               </span>
             )}
           </div>
-          <UsageSparkline values={dashboard.series.map((p) => p.tokens)} strokeColor="#10B981" idSuffix="tok" />
+          <UsageSparkline values={dashboard.series.map((p) => p.tokens)} idSuffix="tok" />
         </div>
 
         <div
           data-testid="ag-usage-kpi-cost"
-          className="flex flex-col justify-between gap-2 rounded-[12px] p-4"
-          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+          className="flex flex-col gap-2 rounded-[14px] px-4 py-[15px]"
+          style={metricCardStyle}
         >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-                参考费用
-              </div>
-              <div className="mt-1 font-mono text-[26px] font-bold leading-none tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
-                {formatUsageMoney(dashboard.costUsd ?? 0, currency, fxRate)}
-              </div>
-            </div>
-            <span
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px]"
-              style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
-            >
-              <Coins size={14} />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[12px] font-normal" style={{ color: "var(--mote-text-tertiary)" }}>
+              参考费用
+            </span>
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-[8px]" style={metricIconStyle}>
+              <ReceiptText size={14} />
             </span>
           </div>
-          <div className="flex flex-col gap-0.5 text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
-            <span className="font-mono tabular-nums">
+          <div
+            className="text-[26px] font-semibold leading-[1.2] tracking-[-0.025em] tabular-nums"
+            style={{ color: "var(--mote-text-primary)" }}
+          >
+            {formatUsageMoney(dashboard.costUsd ?? 0, currency, fxRate)}
+          </div>
+          <div
+            className="flex flex-col gap-0.5 text-[12px] leading-[1.45] tabular-nums"
+            style={{ color: "var(--mote-text-secondary)" }}
+          >
+            <span>
               单次均价 {dashboard.avgCostUsd != null ? formatUsageMoney(dashboard.avgCostUsd, currency, fxRate) : "-"}
             </span>
             {dashboard.cacheSavingsUsd > 0 && (
-              <span className="font-mono tabular-nums" style={{ color: "var(--mote-success)" }}>
+              <span style={{ color: "var(--usage-success-text, var(--mote-success))" }}>
                 缓存约省 {formatUsageMoney(dashboard.cacheSavingsUsd, currency, fxRate)}
               </span>
             )}
           </div>
-          <UsageSparkline values={dashboard.series.map((p) => p.costUsd)} strokeColor="#8B5CF6" idSuffix="cost" />
+          <UsageSparkline values={dashboard.series.map((p) => p.costUsd)} idSuffix="cost" />
         </div>
       </div>
 
@@ -319,18 +366,21 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
       />
 
       {/* 模型明细统计表 */}
-      <div
-        className="overflow-hidden rounded-[12px]"
-        style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+      <section
+        className="overflow-hidden rounded-[14px]"
+        style={{
+          backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+          border: "1px solid var(--usage-card-border, var(--mote-border))",
+        }}
       >
         <div
-          className="flex items-center justify-between px-4 py-2.5"
-          style={{ borderBottom: "1px solid var(--mote-border)" }}
+          className="flex items-center justify-between px-4 py-3"
+          style={{ borderBottom: "1px solid var(--usage-card-border, var(--mote-border))" }}
         >
-          <span className="text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+          <h2 className="text-[14px] font-medium leading-[1.35]" style={{ color: "var(--mote-text-primary)" }}>
             模型数据明细
-          </span>
-          <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          </h2>
+          <span className="text-[11.5px]" style={{ color: "var(--mote-text-tertiary)" }}>
             点击任意行可下钻筛选请求事件
           </span>
         </div>
@@ -340,20 +390,23 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full border-collapse text-left text-[13px] tabular-nums">
               <thead>
                 <tr
-                  className="h-9 text-[11px] font-medium"
-                  style={{ color: "var(--mote-text-tertiary)", borderBottom: "1px solid var(--mote-border)" }}
+                  className="h-9 text-[12px]"
+                  style={{
+                    color: "var(--mote-text-tertiary)",
+                    borderBottom: "1px solid var(--usage-card-border, var(--mote-border))",
+                  }}
                 >
-                  <th className="px-4 font-medium">模型</th>
-                  <th className="px-3 text-right font-medium">请求</th>
-                  <th className="px-3 text-right font-medium">Token</th>
-                  <th className="px-3 text-right font-medium">缓存命中</th>
-                  <th className="px-3 text-right font-medium">费用</th>
-                  <th className="px-3 text-right font-medium">平均首字</th>
-                  <th className="px-3 text-right font-medium">平均速度</th>
-                  <th className="px-4 text-right font-medium">峰值速度</th>
+                  <th className="px-4 font-normal">模型</th>
+                  <th className="px-3 text-right font-normal">请求次数</th>
+                  <th className="px-3 text-right font-normal">Token</th>
+                  <th className="px-3 text-right font-normal">缓存命中</th>
+                  <th className="px-3 text-right font-normal">费用</th>
+                  <th className="px-3 text-right font-normal">平均首字</th>
+                  <th className="px-3 text-right font-normal">平均速度</th>
+                  <th className="px-4 text-right font-normal">峰值速度</th>
                 </tr>
               </thead>
               <tbody>
@@ -361,35 +414,48 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
                   <tr
                     key={m.id || idx}
                     onClick={() => onDrillDown({ tab: "requests", modelGroup: m.id })}
-                    className="h-10 cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-                    style={{ borderBottom: "1px solid var(--mote-border)" }}
+                    className="group h-11 cursor-pointer border-b transition-colors last:border-b-0 hover:bg-[var(--mote-surface-subtle)]"
+                    style={{ borderColor: "var(--usage-card-border, var(--mote-border))" }}
                   >
-                    <td className="px-4 font-mono font-medium" style={{ color: "var(--mote-text-primary)" }}>
+                    <td className="px-4 font-medium" style={{ color: "var(--mote-text-primary)" }}>
                       <span className="inline-flex items-center gap-2">
-                        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: modelChartColor(idx) }} />
+                        <span
+                          className="h-[7px] w-[7px] shrink-0 rounded-full"
+                          style={{
+                            backgroundColor: `color-mix(in oklab, ${modelChartColor(idx)} 82%, var(--mote-surface))`,
+                          }}
+                        />
                         <span>{m.id || "未知模型"}</span>
-                        <ArrowUpRight size={11} className="opacity-45" />
+                        <ArrowUpRight size={12} className="opacity-35 transition-opacity group-hover:opacity-80" />
                       </span>
                     </td>
-                    <td className="px-3 text-right font-mono tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
-                      {m.requests}
+                    <td className="px-3 text-right" style={{ color: "var(--mote-text-secondary)" }}>
+                      {formatCompactCount(m.requests)}
                     </td>
-                    <td className="px-3 text-right font-mono tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
+                    <td className="px-3 text-right" style={{ color: "var(--mote-text-secondary)" }}>
                       {formatUsageTokens(m.tokens)}
                     </td>
-                    <td className="px-3 text-right font-mono font-semibold tabular-nums" style={{ color: cacheHitColor(m.cacheHitPercent) }}>
+                    <td
+                      className="px-3 text-right font-medium"
+                      style={{
+                        color:
+                          m.cacheHitPercent != null && m.cacheHitPercent >= 80
+                            ? "var(--usage-success-text, var(--mote-success))"
+                            : cacheHitColor(m.cacheHitPercent),
+                      }}
+                    >
                       {m.cacheHitPercent != null ? `${m.cacheHitPercent.toFixed(1)}%` : "-"}
                     </td>
-                    <td className="px-3 text-right font-mono font-medium tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                    <td className="px-3 text-right font-medium" style={{ color: "var(--mote-text-primary)" }}>
                       {m.costUsd != null ? formatUsageMoney(m.costUsd, currency, fxRate) : "-"}
                     </td>
-                    <td className="px-3 text-right font-mono tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
+                    <td className="px-3 text-right" style={{ color: "var(--mote-text-secondary)" }}>
                       {formatTtftShort(m.avgTtftMs)}
                     </td>
-                    <td className="px-3 text-right font-mono tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
+                    <td className="px-3 text-right" style={{ color: "var(--mote-text-secondary)" }}>
                       {m.avgTps != null ? `${m.avgTps.toFixed(1)} tok/s` : "-"}
                     </td>
-                    <td className="px-4 text-right font-mono tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+                    <td className="px-4 text-right" style={{ color: "var(--mote-text-tertiary)" }}>
                       {m.peakTps != null ? `${m.peakTps.toFixed(1)} tok/s` : "-"}
                     </td>
                   </tr>
@@ -398,7 +464,7 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
             </table>
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 };

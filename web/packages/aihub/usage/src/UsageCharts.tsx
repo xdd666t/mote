@@ -1,28 +1,48 @@
 import React, { useMemo, useState } from "react";
 import type { AGHeatmapCell, AGModelStat } from "@mote/aihub-core";
-import { formatCycleShort, formatUsageMoney, formatUsageTokens } from "@mote/aihub-core";
+import { formatUsageMoney, formatUsageTokens } from "@mote/aihub-core";
+import { UsageHoverTooltip, useUsageHoverTip } from "./UsageSurfaceTokens";
 
 const ChartPalette = [
-  "var(--mote-accent)",
-  "#10B981",
-  "#F59E0B",
-  "#8B5CF6",
-  "#06B6D4",
-  "#64748B",
+  "var(--usage-primary, var(--mote-accent))",
+  "var(--usage-success-fill, #3b9b6f)",
+  "#d98a2b",
+  "#7c6ee6",
+  "#2f9cb0",
+  "var(--mote-text-tertiary)",
 ] as const;
 
 export function modelChartColor(index: number): string {
   return ChartPalette[index % ChartPalette.length];
 }
 
+function softChartColor(color: string): string {
+  return `color-mix(in oklab, ${color} 82%, var(--mote-surface))`;
+}
+
+function formatHeatRangeTip(startMs: number, endMs: number, shortTime: boolean): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const s = new Date(startMs);
+  const e = new Date(endMs);
+  const sDate = `${pad(s.getMonth() + 1)}/${pad(s.getDate())}`;
+  const sTime = `${pad(s.getHours())}:${pad(s.getMinutes())}`;
+  const eDate = `${pad(e.getMonth() + 1)}/${pad(e.getDate())}`;
+  const eTime = `${pad(e.getHours())}:${pad(e.getMinutes())}`;
+  if (shortTime) {
+    return `${sDate} ${sTime} - ${eTime}`;
+  }
+  return `${sDate} ${sTime} - ${eDate} ${eTime}`;
+}
+
 export const UsageSparkline: React.FC<{
   readonly values: readonly number[];
   readonly strokeColor?: string;
   readonly idSuffix: string;
-}> = ({ values, strokeColor = "var(--mote-accent)", idSuffix }) => {
-  const width = 240;
-  const height = 38;
-  const padY = 4;
+}> = ({ values, strokeColor = "var(--usage-primary, var(--mote-accent))", idSuffix }) => {
+  const width = 300;
+  const height = 36;
+  const padTop = 4;
+  const padBottom = 2;
 
   const { linePath, areaPath, hasData } = useMemo(() => {
     if (values.length === 0) {
@@ -30,18 +50,20 @@ export const UsageSparkline: React.FC<{
     }
     const maxVal = Math.max(...values, 0);
     if (maxVal <= 0) {
-      const y = height - padY;
+      const y = height - padBottom;
       return {
         linePath: `M 0 ${y} L ${width} ${y}`,
         areaPath: "",
         hasData: false,
       };
     }
-    const stepX = values.length > 1 ? width / (values.length - 1) : width;
-    const pts = values.map((v, idx) => {
+    const ptsInput = values.length > 1 ? values : [values[0], values[0]];
+    const stepX = width / (ptsInput.length - 1);
+    const usableH = height - padTop - padBottom;
+    const pts = ptsInput.map((v, idx) => {
       const x = Number((idx * stepX).toFixed(2));
       const ratio = Math.max(0, Math.min(1, v / maxVal));
-      const y = Number((height - padY - ratio * (height - padY * 2)).toFixed(2));
+      const y = Number((height - padBottom - ratio * usableH).toFixed(2));
       return { x, y };
     });
     const line = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
@@ -55,12 +77,12 @@ export const UsageSparkline: React.FC<{
     <svg
       viewBox={`0 0 ${width} ${height}`}
       preserveAspectRatio="none"
-      className="h-9 w-full overflow-visible"
+      className="mt-auto block h-[34px] w-full overflow-visible"
       aria-hidden="true"
     >
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={strokeColor} stopOpacity="0.22" />
+          <stop offset="0%" stopColor={strokeColor} stopOpacity="0.11" />
           <stop offset="100%" stopColor={strokeColor} stopOpacity="0.01" />
         </linearGradient>
       </defs>
@@ -69,10 +91,11 @@ export const UsageSparkline: React.FC<{
         d={linePath}
         fill="none"
         stroke={strokeColor}
-        strokeWidth={hasData ? 1.6 : 1}
-        strokeOpacity={hasData ? 0.92 : 0.25}
+        strokeWidth={hasData ? 1.5 : 1}
+        strokeOpacity={hasData ? 0.9 : 0.22}
         strokeLinecap="round"
         strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
       />
     </svg>
   );
@@ -80,33 +103,39 @@ export const UsageSparkline: React.FC<{
 
 export type HeatmapMetric = "tokens" | "requests" | "cost";
 
+const HEAT_OPACITY_LEVELS = [1, 0.28, 0.48, 0.72, 0.96] as const;
+
 export const UsageHeatmapCard: React.FC<{
   readonly cells: readonly AGHeatmapCell[];
   readonly currency: string;
   readonly fxRate: number;
 }> = ({ cells, currency, fxRate }) => {
   const [metric, setMetric] = useState<HeatmapMetric>("tokens");
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const { containerRef, tip, showTip, hideTip } = useUsageHoverTip();
 
-  const { maxVal, ticks } = useMemo(() => {
+  const { maxVal, ticks, shortTime } = useMemo(() => {
     let max = 0;
     for (const c of cells) {
       const v = metric === "tokens" ? c.tokens : metric === "cost" ? c.costUsd : c.requests;
       if (v > max) max = v;
     }
     const len = cells.length;
-    const tickIndices = len >= 5 ? [0, Math.floor(len * 0.25), Math.floor(len * 0.5), Math.floor(len * 0.75), len - 1] : [];
+    const tickIndices =
+      len >= 5 ? [0, Math.floor(len * 0.25), Math.floor(len * 0.5), Math.floor(len * 0.75), len - 1] : [];
     const spanMs = len > 0 ? Math.max(0, cells[len - 1].endMs - cells[0].startMs) : 0;
-    const shortTime = spanMs <= 48 * 3600 * 1000;
+    const isShort = spanMs <= 48 * 3600 * 1000;
     const pad = (n: number) => String(n).padStart(2, "0");
     const fmtTick = (ms: number) => {
       const d = new Date(ms);
-      return shortTime
+      return isShort
         ? `${pad(d.getHours())}:${pad(d.getMinutes())}`
         : `${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
     };
     return {
       maxVal: max > 0 ? max : 1e-9,
       ticks: tickIndices.map((idx) => fmtTick(cells[idx].startMs)),
+      shortTime: isShort,
     };
   }, [cells, metric]);
 
@@ -114,21 +143,34 @@ export const UsageHeatmapCard: React.FC<{
     metric === "cost"
       ? formatUsageMoney(v, currency, fxRate)
       : metric === "tokens"
-        ? `${formatUsageTokens(v)} Token`
-        : `${v} 次请求`;
+        ? formatUsageTokens(v)
+        : `${v} 次`;
 
   return (
-    <div
-      className="flex flex-col gap-3 rounded-[12px] p-4"
-      style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+    <section
+      ref={containerRef}
+      onMouseLeave={() => {
+        setHoveredIdx(null);
+        hideTip();
+      }}
+      className="relative flex flex-col gap-3 rounded-[14px] px-[18px] pt-4 pb-4"
+      style={{
+        backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+        border: "1px solid var(--usage-card-border, var(--mote-border))",
+      }}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+      <UsageHoverTooltip tip={tip} />
+
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-[14px] font-medium leading-[1.35]" style={{ color: "var(--mote-text-primary)" }}>
           用量热力图
-        </span>
+        </h2>
         <div
-          className="inline-flex items-center gap-0.5 rounded-[8px] p-0.5"
-          style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+          className="inline-flex items-center gap-0.5 rounded-full p-[2px]"
+          style={{
+            backgroundColor: "var(--usage-pill-track, var(--mote-surface-subtle))",
+            border: "1px solid var(--usage-card-border, var(--mote-border))",
+          }}
         >
           {(
             [
@@ -143,9 +185,10 @@ export const UsageHeatmapCard: React.FC<{
                 key={item.id}
                 type="button"
                 onClick={() => setMetric(item.id)}
-                className="h-6 rounded-[6px] px-2.5 text-[11px] font-medium cursor-pointer transition-colors"
+                className="h-[26px] rounded-full px-3 text-[12px] cursor-pointer transition-colors"
                 style={{
-                  backgroundColor: active ? "var(--mote-surface)" : "transparent",
+                  fontWeight: active ? 500 : 400,
+                  backgroundColor: active ? "var(--usage-pill-active, var(--mote-surface))" : "transparent",
                   color: active ? "var(--mote-text-primary)" : "var(--mote-text-secondary)",
                   boxShadow: active ? "var(--mote-shadow-pill)" : "none",
                 }}
@@ -157,41 +200,58 @@ export const UsageHeatmapCard: React.FC<{
         </div>
       </div>
 
-      <div
-        data-testid="ag-usage-heatmap"
-        className="grid gap-[3px]"
-        style={{ gridTemplateColumns: "repeat(53, minmax(0, 1fr))", gridAutoFlow: "column", gridTemplateRows: "repeat(7, 10px)" }}
-      >
-        {cells.map((c, idx) => {
-          const val = metric === "tokens" ? c.tokens : metric === "cost" ? c.costUsd : c.requests;
-          const level = val > 0 ? Math.max(1, Math.min(4, Math.ceil((val / maxVal) * 4))) : 0;
-          const opacity = level === 0 ? 1 : 0.22 + level * 0.195;
-          const tip = `${formatCycleShort(c.startMs)} - ${formatCycleShort(c.endMs)}：${fmtVal(val)}`;
-          return (
-            <span
-              key={idx}
-              title={tip}
-              className="block h-[10px] w-full rounded-[2px] transition-opacity"
-              style={{
-                backgroundColor: level > 0 ? "var(--mote-accent)" : "var(--mote-surface-subtle)",
-                opacity,
-              }}
-            />
-          );
-        })}
-      </div>
-
-      {ticks.length > 0 && (
+      <div className="flex flex-col gap-1.5 overflow-x-auto">
         <div
-          className="flex items-center justify-between font-mono text-[10px] tabular-nums"
-          style={{ color: "var(--mote-text-tertiary)" }}
+          data-testid="ag-usage-heatmap"
+          className="grid w-full min-w-[460px] gap-[4px]"
+          style={{
+            gridTemplateColumns: "repeat(53, minmax(0, 1fr))",
+            gridTemplateRows: "repeat(7, minmax(0, 1fr))",
+            gridAutoFlow: "column",
+            aspectRatio: "53 / 7",
+          }}
         >
-          {ticks.map((lbl, i) => (
-            <span key={i}>{lbl}</span>
-          ))}
+          {cells.map((c, idx) => {
+            const val = metric === "tokens" ? c.tokens : metric === "cost" ? c.costUsd : c.requests;
+            const level = val > 0 ? Math.max(1, Math.min(4, Math.ceil((val / maxVal) * 4))) : 0;
+            const label = `${formatHeatRangeTip(c.startMs, c.endMs, shortTime)}: ${fmtVal(val)}`;
+            const isHovered = hoveredIdx === idx;
+            return (
+              <span
+                key={idx}
+                role="img"
+                aria-label={label}
+                onMouseEnter={(e) => {
+                  setHoveredIdx(idx);
+                  showTip(e.currentTarget, label);
+                }}
+                className="block min-h-[7px] w-full rounded-[3px] transition-transform duration-100"
+                style={{
+                  backgroundColor:
+                    level > 0
+                      ? "var(--usage-primary, var(--mote-accent))"
+                      : "var(--usage-cell-empty, var(--mote-surface-subtle))",
+                  opacity: HEAT_OPACITY_LEVELS[level],
+                  transform: isHovered ? "scale(1.18)" : undefined,
+                  outline: isHovered ? "1px solid var(--usage-primary, var(--mote-accent))" : undefined,
+                }}
+              />
+            );
+          })}
         </div>
-      )}
-    </div>
+
+        {ticks.length > 0 && (
+          <div
+            className="flex min-w-[460px] items-center justify-between text-[10.5px] tabular-nums"
+            style={{ color: "var(--mote-text-tertiary)" }}
+          >
+            {ticks.map((lbl, i) => (
+              <span key={i}>{lbl}</span>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
   );
 };
 
@@ -216,17 +276,25 @@ export const ModelHealthTimelineCard: React.FC<{
   const activeModels = models.filter((m) => m.requests > 0).slice(0, 8);
   const completed = totalSuccess + totalErrors;
   const overallRate = completed > 0 ? `${formatHealthSuccessRate(totalSuccess, totalErrors)} 成功` : "-";
+  const { containerRef, tip, showTip, hideTip } = useUsageHoverTip();
 
   return (
-    <div
-      className="flex flex-col gap-3 rounded-[12px] p-4"
-      style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+    <section
+      ref={containerRef}
+      onMouseLeave={hideTip}
+      className="relative flex flex-col gap-3 rounded-[14px] px-[18px] pt-4 pb-[18px]"
+      style={{
+        backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+        border: "1px solid var(--usage-card-border, var(--mote-border))",
+      }}
     >
+      <UsageHoverTooltip tip={tip} />
+
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+        <h2 className="text-[14px] font-medium leading-[1.35]" style={{ color: "var(--mote-text-primary)" }}>
           模型健康时间线
-        </span>
-        <span className="font-mono text-[11px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+        </h2>
+        <span className="text-[12px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
           {overallRate}
         </span>
       </div>
@@ -236,44 +304,56 @@ export const ModelHealthTimelineCard: React.FC<{
           此时间范围内暂无模型请求记录
         </div>
       ) : (
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-2.5">
           {activeModels.map((m) => {
             const rate = formatHealthSuccessRate(m.success, m.errors);
             return (
               <div
                 key={m.id || "__unknown__"}
-                className="grid items-center gap-2.5 text-[11px]"
-                style={{ gridTemplateColumns: "150px minmax(0, 1fr) 48px" }}
+                className="grid items-center gap-2.5 text-[12px]"
+                style={{ gridTemplateColumns: "140px minmax(0, 1fr) 46px" }}
               >
-                <span className="truncate font-mono" style={{ color: "var(--mote-text-secondary)" }} title={m.id || "未知模型"}>
+                <span
+                  className="truncate"
+                  style={{ color: "var(--mote-text-primary)" }}
+                  title={m.id || "未知模型"}
+                >
                   {m.id || "未知模型"}
                 </span>
-                <div className="grid gap-[3px]" style={{ gridTemplateColumns: "repeat(32, minmax(0, 1fr))" }}>
+                <div className="grid gap-[3.5px]" style={{ gridTemplateColumns: "repeat(32, minmax(0, 1fr))" }}>
                   {Array.from({ length: 32 }, (_, idx) => {
                     const b = m.healthBuckets[idx];
+                    const hasData = Boolean(b && (b.good > 0 || b.errors > 0 || b.recorded > 0));
                     const bg =
                       b && b.errors > 0
-                        ? "var(--mote-danger)"
+                        ? "var(--usage-danger-fill, var(--mote-danger))"
                         : b && b.good > 0
-                          ? "var(--mote-success)"
+                          ? "var(--usage-success-fill, var(--mote-success))"
                           : b && b.recorded > 0
-                            ? "var(--mote-accent-soft)"
-                            : "var(--mote-surface-subtle)";
-                    const tip =
-                      b && (b.good > 0 || b.errors > 0 || b.recorded > 0)
-                        ? `${b.good} 成功 / ${b.errors} 错误${b.retryErrorCount > 0 ? ` / ${b.retryErrorCount} 重试错误` : ""}`
-                        : "无请求";
+                            ? "var(--usage-primary-soft, var(--mote-accent-soft))"
+                            : "var(--usage-cell-empty, var(--mote-surface-subtle))";
+                    const summaryText = hasData
+                      ? `${b.good}/${b.good + b.errors} 成功${b.errors > 0 ? ` · ${b.errors} 错误` : ""}${
+                          b.recorded > 0 ? ` · ${b.recorded} 已记录` : ""
+                        }`
+                      : "无请求";
+                    const subText =
+                      b && b.retryErrorCount > 0 ? `${b.retryErrorCount} 次重试错误` : undefined;
                     return (
                       <span
                         key={idx}
-                        title={tip}
-                        className="block h-3.5 rounded-[3px]"
-                        style={{ backgroundColor: bg, opacity: b && b.good > 0 && b.errors === 0 ? 0.82 : 1 }}
+                        aria-label={summaryText}
+                        onMouseEnter={(e) => showTip(e.currentTarget, summaryText, subText)}
+                        className="block h-[16px] rounded-[3.5px] transition-opacity duration-100 hover:opacity-100"
+                        style={{
+                          backgroundColor: bg,
+                          opacity: b && b.good > 0 && b.errors === 0 ? 0.78 : b && b.errors > 0 ? 0.92 : 1,
+                        }}
                       />
                     );
                   })}
                 </div>
-                <span className="text-right font-mono tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
+                <span className="text-right text-[12px] tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
                   {rate}
                 </span>
               </div>
@@ -281,7 +361,178 @@ export const ModelHealthTimelineCard: React.FC<{
           })}
         </div>
       )}
-    </div>
+    </section>
+  );
+};
+
+interface DonutCardProps {
+  readonly mode: "tokens" | "cost";
+  readonly title: string;
+  readonly total: number;
+  readonly items: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly tokens: number;
+    readonly costUsd: number;
+    readonly clickable: boolean;
+  }[];
+  readonly currency: string;
+  readonly fxRate: number;
+  readonly selectedModel: string;
+  readonly onSelectModel: (modelId: string) => void;
+}
+
+const DistributionDonutCard: React.FC<DonutCardProps> = ({
+  mode,
+  title,
+  total,
+  items,
+  currency,
+  fxRate,
+  selectedModel,
+  onSelectModel,
+}) => {
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const { containerRef, tip, showTip, hideTip } = useUsageHoverTip();
+  const r = 78;
+  const circ = 2 * Math.PI * r;
+  let offset = 0;
+
+  return (
+    <section
+      ref={containerRef}
+      onMouseLeave={() => {
+        setHoveredId(null);
+        hideTip();
+      }}
+      className="relative flex flex-col gap-3 rounded-[14px] px-4 pt-4 pb-4"
+      style={{
+        backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+        border: "1px solid var(--usage-card-border, var(--mote-border))",
+      }}
+    >
+      <UsageHoverTooltip tip={tip} />
+
+      <h2 className="text-[14px] font-medium leading-[1.35]" style={{ color: "var(--mote-text-primary)" }}>
+        {title}
+      </h2>
+
+      {items.length === 0 || total <= 0 ? (
+        <div className="py-6 text-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+          暂无分布数据
+        </div>
+      ) : (
+        <div className="grid grid-cols-[128px_minmax(0,1fr)] items-center gap-4">
+          <div className="relative h-[128px] w-[128px] shrink-0">
+            <svg viewBox="0 0 200 200" className="block h-full w-full">
+              <circle
+                cx="100"
+                cy="100"
+                r={r}
+                fill="none"
+                stroke="color-mix(in srgb, var(--mote-text-tertiary) 18%, transparent)"
+                strokeWidth="12"
+              />
+              {items.map((item, idx) => {
+                const v = mode === "cost" ? item.costUsd : item.tokens;
+                if (v <= 0) return null;
+                const share = v / total;
+                const segLen = share * circ;
+                const gap = items.length > 1 ? Math.min(3, segLen * 0.25) : 0;
+                const dash = Math.max(0, segLen - gap);
+                const start = offset + gap / 2;
+                offset += segLen;
+                const rawColor = modelChartColor(idx);
+                const isHovered = hoveredId === item.id;
+                const isDimmed = Boolean(selectedModel && selectedModel !== item.id);
+                const valText =
+                  mode === "cost" ? formatUsageMoney(v, currency, fxRate) : formatUsageTokens(v);
+                const tipText = `${item.label}: ${valText} (${(share * 100).toFixed(1)}%)`;
+                return (
+                  <circle
+                    key={item.id}
+                    cx="100"
+                    cy="100"
+                    r={r}
+                    fill="none"
+                    stroke={isHovered ? rawColor : softChartColor(rawColor)}
+                    strokeWidth="12"
+                    strokeDasharray={`${dash} ${Math.max(0, circ - dash)}`}
+                    strokeDashoffset={-start}
+                    transform="rotate(-90 100 100)"
+                    className={
+                      item.clickable
+                        ? "cursor-pointer transition-[stroke,opacity] duration-150"
+                        : "transition-[stroke,opacity] duration-150"
+                    }
+                    style={{ opacity: isDimmed ? 0.28 : 1 }}
+                    onMouseEnter={(e) => {
+                      setHoveredId(item.id);
+                      showTip(e.currentTarget, tipText);
+                    }}
+                    onMouseLeave={() => {
+                      setHoveredId(null);
+                      hideTip();
+                    }}
+                    onClick={() => item.clickable && onSelectModel(item.id)}
+                  />
+                );
+              })}
+            </svg>
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-0.5 text-center">
+              <span
+                className="max-w-[72%] truncate text-[16px] font-semibold leading-tight tracking-[-0.025em] tabular-nums"
+                style={{ color: "var(--mote-text-primary)" }}
+              >
+                {mode === "cost" ? formatUsageMoney(total, currency, fxRate) : formatUsageTokens(total)}
+              </span>
+              <span className="text-[10.5px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                {mode === "cost" ? `费用 (${currency})` : "Token"}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex min-w-0 flex-col gap-1.5">
+            {items.map((item, idx) => {
+              const v = mode === "cost" ? item.costUsd : item.tokens;
+              const sharePct = total > 0 ? ((v / total) * 100).toFixed(1) : "0.0";
+              const active = selectedModel === item.id;
+              const rawColor = modelChartColor(idx);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={!item.clickable}
+                  onMouseEnter={() => setHoveredId(item.id)}
+                  onMouseLeave={() => setHoveredId(null)}
+                  onClick={() => item.clickable && onSelectModel(item.id)}
+                  className="grid grid-cols-[minmax(0,1fr)_max-content_42px] items-center gap-x-2.5 rounded-[7px] px-2 py-1 text-left text-[12px] transition-colors cursor-pointer disabled:cursor-default hover:bg-[var(--mote-surface-subtle)]"
+                  style={{
+                    backgroundColor: active ? "var(--usage-primary-soft, var(--mote-accent-soft))" : undefined,
+                  }}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="h-[7px] w-[7px] shrink-0 rounded-full"
+                      style={{ backgroundColor: softChartColor(rawColor) }}
+                    />
+                    <span className="truncate" style={{ color: "var(--mote-text-primary)" }}>
+                      {item.label}
+                    </span>
+                  </span>
+                  <span className="text-right tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
+                    {mode === "cost" ? formatUsageMoney(v, currency, fxRate) : formatUsageTokens(v)}
+                  </span>
+                  <span className="text-right text-[11px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+                    {sharePct}%
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </section>
   );
 };
 
@@ -316,110 +567,28 @@ export const ModelDistributionPair: React.FC<{
     return head;
   }, [models]);
 
-  const renderDonut = (mode: "tokens" | "cost", title: string) => {
-    const total = mode === "cost" ? (totalCostUsd ?? 0) : totalTokens;
-    const r = 46;
-    const circ = 2 * Math.PI * r;
-    let offset = 0;
-
-    return (
-      <div
-        className="flex flex-col gap-3 rounded-[12px] p-4"
-        style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
-      >
-        <span className="text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-          {title}
-        </span>
-        {top.length === 0 || total <= 0 ? (
-          <div className="py-6 text-center text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
-            暂无分布数据
-          </div>
-        ) : (
-          <div className="flex items-center gap-4">
-            <div className="relative h-[116px] w-[116px] shrink-0">
-              <svg viewBox="0 0 120 120" className="h-full w-full">
-                <circle cx="60" cy="60" r={r} fill="none" stroke="var(--mote-surface-subtle)" strokeWidth="11" />
-                {top.map((item, idx) => {
-                  const v = mode === "cost" ? item.costUsd : item.tokens;
-                  if (v <= 0) return null;
-                  const share = v / total;
-                  const segLen = share * circ;
-                  const gap = top.length > 1 ? Math.min(2.5, segLen * 0.2) : 0;
-                  const dash = Math.max(0, segLen - gap);
-                  const start = offset + gap / 2;
-                  offset += segLen;
-                  return (
-                    <circle
-                      key={item.id}
-                      cx="60"
-                      cy="60"
-                      r={r}
-                      fill="none"
-                      stroke={modelChartColor(idx)}
-                      strokeWidth="11"
-                      strokeDasharray={`${dash} ${Math.max(0, circ - dash)}`}
-                      strokeDashoffset={-start}
-                      transform="rotate(-90 60 60)"
-                      className={item.clickable ? "cursor-pointer transition-opacity hover:opacity-80" : undefined}
-                      onClick={() => item.clickable && onSelectModel(item.id)}
-                    />
-                  );
-                })}
-              </svg>
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-                <span className="font-mono text-[13px] font-bold leading-tight tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
-                  {mode === "cost" ? formatUsageMoney(total, currency, fxRate) : formatUsageTokens(total)}
-                </span>
-                <span className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                  {mode === "cost" ? currency : "Token"}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-              {top.map((item, idx) => {
-                const v = mode === "cost" ? item.costUsd : item.tokens;
-                const sharePct = total > 0 ? ((v / total) * 100).toFixed(1) : "0.0";
-                const active = selectedModel === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    disabled={!item.clickable}
-                    onClick={() => item.clickable && onSelectModel(item.id)}
-                    className="flex items-center justify-between gap-2 rounded-[7px] px-2 py-1 text-left text-[11px] transition-colors cursor-pointer disabled:cursor-default"
-                    style={{
-                      backgroundColor: active ? "var(--mote-accent-soft)" : "transparent",
-                    }}
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: modelChartColor(idx) }} />
-                      <span className="truncate font-mono" style={{ color: "var(--mote-text-primary)" }}>
-                        {item.label}
-                      </span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
-                      <span style={{ color: "var(--mote-text-secondary)" }}>
-                        {mode === "cost" ? formatUsageMoney(v, currency, fxRate) : formatUsageTokens(v)}
-                      </span>
-                      <span className="w-10 text-right text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                        {sharePct}%
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  };
-
   return (
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-      {renderDonut("tokens", "各模型 Token 占比")}
-      {renderDonut("cost", "各模型参考费用占比")}
+    <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+      <DistributionDonutCard
+        mode="tokens"
+        title="Token 分布"
+        total={totalTokens}
+        items={top}
+        currency={currency}
+        fxRate={fxRate}
+        selectedModel={selectedModel}
+        onSelectModel={onSelectModel}
+      />
+      <DistributionDonutCard
+        mode="cost"
+        title="费用分布"
+        total={totalCostUsd ?? 0}
+        items={top}
+        currency={currency}
+        fxRate={fxRate}
+        selectedModel={selectedModel}
+        onSelectModel={onSelectModel}
+      />
     </div>
   );
 };

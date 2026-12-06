@@ -9,6 +9,12 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
 - 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
 
+## v0.1.37 (2026-12-06)
+- 优化任务栏性能与网络浮窗反馈提示：在 PopoverChrome 新增不占位的悬浮胶囊轻提示 PopoverFloatingNotice，替换 TaskbarPerfPopover 与 TaskbarNetPopover 的内联横幅，消除内存瘦身等操作引起的布局抖动
+
+## v0.1.36 (2026-12-06)
+- 精修独立用量统计窗口视觉与交互体验：全页去除生硬等宽字体改用无衬线 tabular-nums 排版与紧凑计数，统一低饱和单主色与 155° 微渐变 KPI 卡片，修复热力图 53/7 方形比例、迷你折线 non-scaling-stroke 线宽与纤细双环图，新增零延迟自定义悬浮 Tooltip、居中无割裂胶囊顶栏并修复时间筛选框文案截断（改动：UsageSurfaceTokens.tsx、UsageCharts.tsx、UsageOverviewTab.tsx、PlatformUsageView.tsx、UsageEventsTab.tsx、UsageQuotaPricingTab.tsx、KiroCreditsLedgerTab.tsx、aihub-usage.test.tsx）
+
 ## v0.1.35 (2026-12-06)
 - 移除顶栏文件暂存箱与后台任务队列功能（删除 FileTrayDrawer、JobQueueDrawer、backend/internal/core/jobs 及相关 RPC/事件契约与测试，同步清理 navigation/shell/domain/boundless-ui/systools-ui 引用）
 
@@ -32,9 +38,3 @@
 
 ## v0.1.27 (2026-12-06)
 - 安全与供应链加固：将 SecretVault 主密钥文件 vault.key 真正接入 Windows DPAPI 保护并补齐 GitHub Actions 公开透明构建与 SLSA 溯源验签。实现：在 core/platform 新增 DPAPIProtect/DPAPIProtectWithEntropy/DPAPIUnprotectWithEntropy（CurrentUser + CRYPTPROTECT_UI_FORBIDDEN + 应用独立熵 + 解密缓冲清零），core/persistence 将 Windows 下的 vault.key 升级为 dpapi:v1: 密封落盘、支持存量旧版明文 Base64 vault.key 启动时自动无损升级并对损坏或跨机器密钥严格 Fail-Closed 绝不静默覆盖；在 --smoke-verify 与 windows build-exe 增设 Windows DPAPI 实测硬门禁；在 mote-cli release 流水线补齐 SHA256SUMS.txt 校验清单与 GitHub Actions 公开构建溯源块；新增 .github/workflows/ci.yml 与 .github/workflows/release.yml（托管 windows-latest 公开编译、全量门禁单测、Inno Setup 打包、Ed25519 热更新签名与 actions/attest-build-provenance SLSA 证明）并同步修正 README 与发布文档中的安全边界说明。改动文件：backend/internal/core/platform/{wincred_windows.go,wincred_other.go,wincred_windows_test.go}、backend/internal/core/persistence/{crypto.go,persistence_test.go}、backend/internal/app/background/runtime_graph.go、backend/internal/cli/{windows_tasks.go,release_tasks.go,cli_release_test.go}、.github/workflows/{ci.yml,release.yml}、README.md、docs/architecture/{updater-release-pipeline.md,adr/ADR-001-unsigned-windows-desktop.md}。
-
-## v0.1.26 (2026-12-06)
-- 按侧边栏一级 Tab 彻底重构 AI 平台前端架构与顶栏交互：将 AI 总览与 Codex/Antigravity/WorkBuddy/Trae/Qoder/Kiro/Cursor 拆分为 8 个独立 Feature 包并接入共享工作台底座 @mote/aihub-workbench，物理移除旧单包 feature/aihub-ui 与 aihub/platforms；各平台页顶栏将「账号 / 多开 / 守护」子页签置于最左侧并实现按平台独立记忆；任务栏快捷切号浮窗与主窗侧边栏通过 shell.pinned_routes 与 trace.updated SSE 双向实时同步，支持点击打开主窗直达对应平台 Tab；同步升级 Go 后端 trace/RPC 契约与 mote-cli 架构门禁。改动涉及 backend/internal/{core/persistence,app/{desktopipc,background},feature/aihub,cli}、web/packages/{core/{foundation,navigation},app/shell,aihub/{core,workbench,usage},feature/{ai-overview,codex,antigravity,workbuddy,trae,qoder,kiro,cursor}-ui,desktop-app}、web/{tsconfig*.json,vite.config.ts} 及架构文档。
-
-## v0.1.25 (2026-12-06)
-- 体验优化：百宝箱无界工坊安装条精简为单行紧凑样式（45px 高度），移除表单输入并新增 boundless.install 零表单一键安装 RPC（优先复用本机包，否则自动拉取 GitHub Releases 对应平台扩展包及 SHA-256 校验）；右侧放置紧凑小尺寸安装/管理/卸载按钮并将高级选项与工坊开关收纳进更多菜单。改动涉及 backend/internal/feature/boundless/{installer.go,runtime.go,rpc_module.go,boundless_test.go}、web/packages/feature/boundless-ui/src/{BoundlessToolboxSection.tsx,generated/rpcContract.ts}、web/packages/app/shell/src/ToolboxPage.tsx。
