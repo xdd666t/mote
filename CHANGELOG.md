@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
 - 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
 
+## v0.1.18 (2026-12-06)
+- 修复 Windows 受限终端（RedirectionGuard）下前端打包、类型检查与 git push 报 Cannot find module .../typescript/bin/tsc 及 os error 448 的问题：根因为 pnpm 默认 isolated 布局与工作区去重链接在 web/node_modules 中生成大量 NTFS Junction，在启用重定向信任策略的子进程中无法遍历；在 web/pnpm-workspace.yaml 启用 nodeLinker=hoisted、injectWorkspacePackages=true 与 dedupeInjectedDeps=false 彻底消除所有目录联接点，并在 web/tsconfig.base.json 补齐 @mote/* paths 源码映射同步更新锁文件（改动文件：web/pnpm-workspace.yaml、web/tsconfig.base.json、web/pnpm-lock.yaml）
+
 ## v0.1.17 (2026-12-06)
 - 新增任务栏「网络雷达」与「性能与进程」双专属浮窗并升级三区独立悬停/单 WebView2 复用架构：点击任务栏网速区弹出 60s 双轨波形、会话流量与峰值、网卡/单位快切、局域网 IP 复制、Windows 系统代理开关与 TUN 识别、纯 Win32 活跃连接与监听端口速杀、一键刷 DNS/三点 TCP 延迟测速及 Hosts 方案快切；点击 CPU/RAM 区弹出双轨波形、分核心实时负载微柱、按应用聚合 Top 进程榜（支持展开单 PID、定位目录与安全结束）、一键用户态内存瘦身（K32EmptyWorkingSet）、本地磁盘余量条及解除占用/任务管理器直通；三类浮窗共用单个轻量 WebView2 并保持纯净独立顶栏（改动文件：backend/internal/core/contract/systools_ports.go、backend/internal/app/{desktopipc/rpc_catalog.go,background/runtime_graph.go}、backend/internal/desktophost/{taskbar_overlay_*,taskbar_popover.go}、backend/internal/feature/systools/{metrics_windows.go,network_radar_*,perf_radar_*,radar_runtime.go,radar_test.go,rpc_module.go,runtime.go}、web/packages/app/desktop-ipc/src/RpcContractMap.ts、web/packages/desktop-app/src/App.tsx、web/packages/feature/systools-ui/src/{types.ts,formatters.ts,manifest.tsx,generated/rpcContract.ts,popover/*,__tests__/TaskbarPopovers.test.tsx}）
 
@@ -35,6 +38,3 @@
 
 ## v0.1.8 (2026-12-06)
 - 任务栏 AI 快捷切号浮层新增当前账号用量摘要条与一行式胶囊平台管理顶栏，并将全平台用量统计升级为独立原生弹窗：后端新增 PlatformUsageWindowHost 契约、UsageWindowManager 独立窗口宿主（/?view=platform-usage）及 aihub.openUsageWindow/closeUsageWindow/minimizeUsageWindow/maximizeUsageWindow RPC 与 aihub.usageWindowTarget 实时切换事件；前端将原内嵌用量弹窗重构为 PlatformUsageView + PlatformUsageWindowApp（主窗与任务栏浮层双端直开复用），删除旧内嵌弹窗壳，并新增 PopoverPlatformHeader 合并顶栏与 [⊞] 平台外露管理面板（与主窗同步）；改动 backend/internal/core/contract/desktop_ports.go、backend/internal/desktophost/usage_window*.go、taskbar_popover.go、backend/internal/feature/aihub/rpc_*.go、platform_usage_queries.go、backend/internal/app/background/runtime_graph.go、backend/cmd/mote-desktop/main.go 与 web/packages/feature/aihub-ui/src/popover/*、usage/*、AIHubPage.tsx、manifest.tsx 及相关单测。
-
-## v0.1.7 (2026-12-06)
-- 修复 WorkBuddy 个人账号配额刷新报 BUDDY_RESOURCE_HTTP 404 错误：根因为对标 cockpit-tools 早期版本时将个人资源包三路接口误拼为 /v2/billing/meter/*（腾讯网关实际仅暴露 /billing/meter/get-user-resource-{summary,paid-packages,free-packages}，企业用量/用量通知/付费类型/签到接口继续保留 /v2），同步对齐 cockpit-tools PR #2988 将空字符串/纯空白 EnterpriseID 归一化为个人账号并持久化；改动文件：backend/internal/feature/aihub/workbuddy_resource_api.go、workbuddy_quota.go、workbuddy_local.go 及回归测试 aihub_antiban_hardening_test.go、aihub_safety_test.go、aihub_test.go。
