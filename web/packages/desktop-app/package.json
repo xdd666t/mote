@@ -27,8 +27,7 @@
     "@mote/feature-sysgeek-ui": "workspace:*",
     "@mote/feature-systools-ui": "workspace:*",
     "@mote/feature-updater-ui": "workspace:*",
-    "@mote/feature-vision-ui": "workspace:*",
-    "fe-smart-dialog": "^1.0.1"
+    "@mote/feature-vision-ui": "workspace:*"
   },
   "peerDependencies": {
     "react": "^19.1.0",

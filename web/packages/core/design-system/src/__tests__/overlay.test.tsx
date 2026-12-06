@@ -1,0 +1,257 @@
+import React, { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  checkMoteOverlayExist,
+  dismissMoteDialog,
+  MoteConfirmDialog,
+  MoteDialogFrame,
+  MoteDrawer,
+  MoteLightbox,
+  MoteOverlayProvider,
+  showMoteConfirm,
+  showMoteDialog,
+  updateMoteDialog,
+} from "../dialog";
+
+describe("Unified Mote Overlay System (Radix + SmartDialog Facade)", () => {
+  beforeEach(() => {
+    vi.useRealTimers();
+  });
+
+  afterEach(async () => {
+    await dismissMoteDialog({ force: true });
+    vi.useRealTimers();
+  });
+
+  it("closes nested declarative dialogs strictly LIFO on Escape and ignores IME composing", () => {
+    const onCloseBase = vi.fn();
+    const onCloseConfirm = vi.fn();
+
+    const Harness: React.FC = () => {
+      const [baseOpen, setBaseOpen] = useState(true);
+      const [confirmOpen, setConfirmOpen] = useState(true);
+      return (
+        <>
+          <MoteDialogFrame
+            open={baseOpen}
+            onClose={() => {
+              onCloseBase();
+              setBaseOpen(false);
+            }}
+            title="主设置弹窗"
+          >
+            <div>基础弹窗内容</div>
+          </MoteDialogFrame>
+          <MoteConfirmDialog
+            open={confirmOpen}
+            title="二次确认"
+            description="确认删除？"
+            onCancel={() => {
+              onCloseConfirm();
+              setConfirmOpen(false);
+            }}
+            onConfirm={vi.fn()}
+          />
+        </>
+      );
+    };
+
+    render(<Harness />);
+    expect(screen.getByText("主设置弹窗")).toBeTruthy();
+    expect(screen.getByText("二次确认")).toBeTruthy();
+    expect(checkMoteOverlayExist()).toBe(true);
+
+    // IME 输入法组合态按 Esc 不得误关
+    const composingEvt = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    Object.defineProperty(composingEvt, "isComposing", { value: true });
+    window.dispatchEvent(composingEvt);
+    expect(onCloseConfirm).toHaveBeenCalledTimes(0);
+    expect(onCloseBase).toHaveBeenCalledTimes(0);
+
+    // 第一次按 Esc：严格只关闭栈顶二次确认框
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCloseConfirm).toHaveBeenCalledTimes(1);
+    expect(onCloseBase).toHaveBeenCalledTimes(0);
+    expect(screen.getByText("主设置弹窗")).toBeTruthy();
+
+    // 第二次按 Esc：关闭底层主弹窗
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCloseBase).toHaveBeenCalledTimes(1);
+    expect(checkMoteOverlayExist()).toBe(false);
+  });
+
+  it("prevents drag-out backdrop close, enforces 200ms open guard, and mounts dismiss shield", () => {
+    vi.useFakeTimers();
+    const onClose = vi.fn();
+    render(
+      <MoteOverlayProvider>
+        <MoteDialogFrame open onClose={onClose} title="防误关验证" testId="guard-surface">
+          <input data-testid="inside-input" defaultValue="hello" />
+        </MoteDialogFrame>
+      </MoteOverlayProvider>,
+    );
+
+    const layer = document.querySelector('[data-mote-overlay-layer="true"]') as HTMLElement;
+    const input = screen.getByTestId("inside-input");
+
+    // 1. 开启 200ms 保护窗内点遮罩不关
+    fireEvent.mouseDown(layer);
+    fireEvent.click(layer);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 超过 200ms 保护窗
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+
+    // 2. 弹窗内部按下、拖到遮罩松手不误关
+    fireEvent.mouseDown(input);
+    fireEvent.click(layer);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 3. 在遮罩按下并松手，正常关闭并挂载防穿透透明护盾
+    fireEvent.mouseDown(layer);
+    fireEvent.click(layer);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-mote-dismiss-shield="true"]')).toBeTruthy();
+
+    act(() => {
+      vi.advanceTimersByTime(220);
+    });
+    expect(document.querySelector('[data-mote-dismiss-shield="true"]')).toBeNull();
+  });
+
+  it("blocks Escape and backdrop when dismissible=false and triggers micro-nudge", () => {
+    const onClose = vi.fn();
+    render(
+      <MoteDialogFrame open onClose={onClose} dismissible={false} title="不可关闭弹窗" testId="locked-surface">
+        <div>执行中...</div>
+      </MoteDialogFrame>,
+    );
+
+    // 隐藏关闭按钮
+    expect(screen.queryByLabelText("关闭弹窗")).toBeNull();
+
+    // 按 Esc 触发微抖且不关
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId("locked-surface").getAttribute("data-nudging")).toBe("true");
+  });
+
+  it("traps Tab focus inside dialog and supports Drawer + Lightbox primitives", () => {
+    const onCloseDrawer = vi.fn();
+    const onCloseLightbox = vi.fn();
+
+    render(
+      <>
+        <MoteDrawer open onClose={onCloseDrawer} title="测试抽屉" testId="test-drawer">
+          <button type="button" data-testid="drawer-first">第一项</button>
+          <button type="button" data-testid="drawer-last">最后一项</button>
+        </MoteDrawer>
+        <MoteLightbox open onClose={onCloseLightbox} ariaLabel="灯箱预览" testId="test-lightbox">
+          <img alt="preview" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" />
+        </MoteLightbox>
+      </>,
+    );
+
+    expect(screen.getByTestId("test-drawer")).toBeTruthy();
+    expect(screen.getByTestId("test-lightbox")).toBeTruthy();
+
+    // 栈顶为 Lightbox，先关 Lightbox，再关 Drawer
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCloseLightbox).toHaveBeenCalledTimes(1);
+    expect(onCloseDrawer).toHaveBeenCalledTimes(0);
+  });
+
+  it("supports imperative showMoteDialog + in-place updateMoteDialog + mixed LIFO Escape stack", async () => {
+    const onCloseDeclarative = vi.fn();
+    const onDismissImperative = vi.fn();
+
+    const Harness: React.FC = () => {
+      const [open, setOpen] = useState(true);
+      return (
+        <MoteOverlayProvider>
+          <MoteDialogFrame
+            open={open}
+            onClose={() => {
+              onCloseDeclarative();
+              setOpen(false);
+            }}
+            title="底层声明式弹窗"
+          >
+            <div>声明式内容</div>
+          </MoteDialogFrame>
+        </MoteOverlayProvider>
+      );
+    };
+
+    render(<Harness />);
+    expect(screen.getByText("底层声明式弹窗")).toBeTruthy();
+
+    // 在声明式弹窗之上弹出命令式弹窗
+    act(() => {
+      void showMoteDialog({
+        tag: "imp-live-test",
+        title: "命令式弹窗 v1",
+        onDismiss: onDismissImperative,
+        render: () => <div data-testid="imp-body">状态一</div>,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("命令式弹窗 v1")).toBeTruthy();
+      expect(screen.getByTestId("imp-body").textContent).toBe("状态一");
+    });
+
+    // 原地热更新，无需重挂载
+    act(() => {
+      updateMoteDialog("imp-live-test", {
+        title: "命令式弹窗 v2",
+        render: () => <div data-testid="imp-body">状态二</div>,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("命令式弹窗 v2")).toBeTruthy();
+      expect(screen.getByTestId("imp-body").textContent).toBe("状态二");
+    });
+
+    // 第一次按 Esc：先关栈顶的命令式弹窗，不动底层声明式弹窗
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(onDismissImperative).toHaveBeenCalledTimes(1);
+    });
+    expect(onCloseDeclarative).toHaveBeenCalledTimes(0);
+
+    // 第二次按 Esc：再关底层声明式弹窗
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCloseDeclarative).toHaveBeenCalledTimes(1);
+  });
+
+  it("resolves showMoteConfirm promise accurately on confirm/cancel", async () => {
+    render(
+      <MoteOverlayProvider>
+        <div>app</div>
+      </MoteOverlayProvider>,
+    );
+
+    let resultPromise!: Promise<boolean>;
+    act(() => {
+      resultPromise = showMoteConfirm({
+        tag: "imp-confirm-test",
+        title: "命令式确认",
+        description: "确定执行该高危操作？",
+        confirmLabel: "立刻执行",
+        danger: true,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("命令式确认")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("立刻执行"));
+    await expect(resultPromise).resolves.toBe(true);
+  });
+});

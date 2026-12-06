@@ -70,6 +70,7 @@ export const WebdavRestoreConfirmDialog: React.FC<WebdavRestoreConfirmDialogProp
     <MoteDialogFrame
       open
       onClose={handleClose}
+      dismissible={!applyBusy}
       title="确认从云端快照恢复"
       subtitle="已完成归档完整性校验 · 请核对来源设备、模块差异与恢复模式，本机自定义路径将自动保留"
       size="lg"

@@ -38,6 +38,14 @@ func findPIDsByImageNamesPlatform(_ []string) []uint32 {
 	return nil
 }
 
+func findPIDsByImageAndCmdlinePlatform(_ []string, _ string) []uint32 {
+	return nil
+}
+
+func focusWindowByPIDPlatform(_ uint32) bool {
+	return false
+}
+
 func detectStoreAppPlatform(_ []string, _ []string, _ []string) (StoreAppInfo, bool) {
 	return StoreAppInfo{}, false
 }
@@ -46,6 +54,6 @@ func launchStoreAppPlatform(_ context.Context, _ string) error {
 	return nil
 }
 
-func launchCommandInTerminalPlatform(_ string, _ string, _ []string) error {
+func launchCommandInTerminalPlatform(_ string, _ string, _ []string, _ []string) error {
 	return nil
 }

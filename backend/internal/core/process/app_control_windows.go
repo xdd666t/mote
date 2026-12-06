@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -15,8 +16,37 @@ import (
 )
 
 const (
-	winDetachedProcess     = 0x00000008
-	winCreateNewProcGroup  = 0x00000200
+	winDetachedProcess    = 0x00000008
+	winCreateNewProcGroup = 0x00000200
+
+	procCmdlineInfoClass = 60
+	statusInfoLenMismatch = 0xC0000004
+	statusBufferTooSmall  = 0xC0000023
+
+	swShow    = 5
+	swRestore = 9
+	gwOwner   = 4
+)
+
+var (
+	ntdllDLL                     = windows.NewLazySystemDLL("ntdll.dll")
+	procNtQueryInformationProcess = ntdllDLL.NewProc("NtQueryInformationProcess")
+
+	user32DLL                   = windows.NewLazySystemDLL("user32.dll")
+	procEnumWindows             = user32DLL.NewProc("EnumWindows")
+	procGetWindowThreadProcessID = user32DLL.NewProc("GetWindowThreadProcessId")
+	procIsWindowVisible         = user32DLL.NewProc("IsWindowVisible")
+	procGetWindow               = user32DLL.NewProc("GetWindow")
+	procIsIconic                = user32DLL.NewProc("IsIconic")
+	procShowWindow              = user32DLL.NewProc("ShowWindow")
+	procBringWindowToTop        = user32DLL.NewProc("BringWindowToTop")
+	procSetForegroundWindow     = user32DLL.NewProc("SetForegroundWindow")
+
+	focusWindowMu          sync.Mutex
+	focusWindowPIDs        map[uint32]struct{}
+	focusWindowPrimaryHWND uintptr
+	focusWindowFallbackHWND uintptr
+	focusEnumCallback      = syscall.NewCallback(focusEnumWindowsProc)
 )
 
 func configureDetachedCommand(cmd *exec.Cmd) {
@@ -278,4 +308,163 @@ func queryWindowsProcessPath(pid uint32) string {
 		return ""
 	}
 	return windows.UTF16ToString(buf[:size])
+}
+
+func queryWindowsProcessCmdline(pid uint32) string {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+
+	bufLen := uint32(2048)
+	for attempt := 0; attempt < 3; attempt++ {
+		buf := make([]byte, bufLen)
+		var retLen uint32
+		r1, _, _ := procNtQueryInformationProcess.Call(
+			uintptr(h),
+			uintptr(procCmdlineInfoClass),
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(len(buf)),
+			uintptr(unsafe.Pointer(&retLen)),
+		)
+		status := uint32(r1)
+		if status == statusInfoLenMismatch || status == statusBufferTooSmall {
+			if retLen > bufLen && retLen <= 64*1024 {
+				bufLen = retLen + 64
+				continue
+			}
+			return ""
+		}
+		if status != 0 {
+			return ""
+		}
+		if len(buf) < int(unsafe.Sizeof(windows.NTUnicodeString{})) {
+			return ""
+		}
+		us := (*windows.NTUnicodeString)(unsafe.Pointer(&buf[0]))
+		if us.Length == 0 || us.Buffer == nil {
+			return ""
+		}
+		charCount := int(us.Length / 2)
+		if charCount <= 0 || charCount > 32768 {
+			return ""
+		}
+		return windows.UTF16ToString(unsafe.Slice(us.Buffer, charCount))
+	}
+	return ""
+}
+
+func findPIDsByImageAndCmdlinePlatform(imageNames []string, cmdlineSubstr string) []uint32 {
+	needle := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(cmdlineSubstr), "/", `\`))
+	if needle == "" {
+		return nil
+	}
+	want := make(map[string]struct{}, len(imageNames))
+	for _, n := range imageNames {
+		if trimmed := strings.ToLower(strings.TrimSpace(n)); trimmed != "" {
+			want[trimmed] = struct{}{}
+		}
+	}
+	entries := snapshotWindowsProcesses()
+	matched := make(map[uint32]winProcEntry)
+	for _, e := range entries {
+		if len(want) > 0 {
+			if _, ok := want[e.name]; !ok {
+				continue
+			}
+		}
+		cmd := queryWindowsProcessCmdline(e.pid)
+		if cmd == "" {
+			continue
+		}
+		norm := strings.ToLower(strings.ReplaceAll(cmd, "/", `\`))
+		if strings.Contains(norm, needle) {
+			matched[e.pid] = e
+		}
+	}
+	if len(matched) == 0 {
+		return nil
+	}
+	// 根进程优先（父进程不在 matched 中者排前），确保优先返回 Electron 主进程而非渲染器/GPU 子进程
+	roots := make([]uint32, 0, len(matched))
+	children := make([]uint32, 0, len(matched))
+	for pid, e := range matched {
+		if _, parentMatched := matched[e.ppid]; !parentMatched {
+			roots = append(roots, pid)
+		} else {
+			children = append(children, pid)
+		}
+	}
+	return append(roots, children...)
+}
+
+func collectProcessTreePIDs(rootPID uint32) map[uint32]struct{} {
+	entries := snapshotWindowsProcesses()
+	childrenByPPID := make(map[uint32][]uint32, len(entries))
+	for _, e := range entries {
+		childrenByPPID[e.ppid] = append(childrenByPPID[e.ppid], e.pid)
+	}
+	tree := map[uint32]struct{}{rootPID: {}}
+	queue := []uint32{rootPID}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, ch := range childrenByPPID[cur] {
+			if _, seen := tree[ch]; !seen {
+				tree[ch] = struct{}{}
+				queue = append(queue, ch)
+			}
+		}
+	}
+	return tree
+}
+
+func focusEnumWindowsProc(hwnd uintptr, _ uintptr) uintptr {
+	var winPID uint32
+	_, _, _ = procGetWindowThreadProcessID.Call(hwnd, uintptr(unsafe.Pointer(&winPID)))
+	if _, ok := focusWindowPIDs[winPID]; !ok {
+		return 1
+	}
+	vis, _, _ := procIsWindowVisible.Call(hwnd)
+	if vis == 0 {
+		return 1
+	}
+	owner, _, _ := procGetWindow.Call(hwnd, uintptr(gwOwner))
+	if owner == 0 && focusWindowPrimaryHWND == 0 {
+		focusWindowPrimaryHWND = hwnd
+		return 0 // 找到顶层主窗立即终止枚举
+	}
+	if focusWindowFallbackHWND == 0 {
+		focusWindowFallbackHWND = hwnd
+	}
+	return 1
+}
+
+func focusWindowByPIDPlatform(pid uint32) bool {
+	tree := collectProcessTreePIDs(pid)
+	focusWindowMu.Lock()
+	focusWindowPIDs = tree
+	focusWindowPrimaryHWND = 0
+	focusWindowFallbackHWND = 0
+	_, _, _ = procEnumWindows.Call(focusEnumCallback, 0)
+	target := focusWindowPrimaryHWND
+	if target == 0 {
+		target = focusWindowFallbackHWND
+	}
+	focusWindowPIDs = nil
+	focusWindowMu.Unlock()
+
+	if target == 0 {
+		return false
+	}
+	iconic, _, _ := procIsIconic.Call(target)
+	if iconic != 0 {
+		_, _, _ = procShowWindow.Call(target, uintptr(swRestore))
+	} else {
+		_, _, _ = procShowWindow.Call(target, uintptr(swShow))
+	}
+	_, _, _ = procBringWindowToTop.Call(target)
+	_, _, _ = procSetForegroundWindow.Call(target)
+	return true
 }

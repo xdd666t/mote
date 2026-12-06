@@ -20,7 +20,7 @@ import {
   type MainRouteId,
 } from "@mote/core-navigation";
 import { normalizeSettingsSnapshot } from "@mote/domain";
-import { useMoteTheme, WindowControls } from "@mote/core-design-system";
+import { notifyMoteRouteChange, useMoteTheme, WindowControls } from "@mote/core-design-system";
 import { CommandPaletteDialog } from "./CommandPaletteDialog";
 import { FileTrayDrawer } from "./FileTrayDrawer";
 import { GlobalDropOverlay } from "./GlobalDropOverlay";
@@ -49,6 +49,12 @@ export const ShellPage: React.FC<{
   );
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const dragDepthRef = useRef(0);
+  const prevRouteRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    notifyMoteRouteChange(state.activeRoute, prevRouteRef.current);
+    prevRouteRef.current = state.activeRoute;
+  }, [state.activeRoute]);
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);
@@ -318,6 +324,18 @@ export const ShellPage: React.FC<{
               >
                 {activeRouteMeta.label}
               </span>
+              {state.activeRoute === MainRouteIds.settings && (
+                <span
+                  data-testid="topbar-settings-version"
+                  className="shrink-0 rounded-full px-2 py-0.5 font-mono text-[10.5px] font-medium"
+                  style={{
+                    backgroundColor: "var(--mote-surface-subtle)",
+                    color: "var(--mote-text-tertiary)",
+                  }}
+                >
+                  v{state.appVersion.trim().replace(/^[vV]/, "") || "0.1.0"}
+                </span>
+              )}
             </div>
 
             <div

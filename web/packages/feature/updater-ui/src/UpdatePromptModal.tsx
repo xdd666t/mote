@@ -11,20 +11,20 @@ export interface UpdatePromptModalContentProps {
   readonly info: UpdaterPromptInfo;
   readonly primaryLabel?: string;
   readonly width?: number | string;
+  readonly nudging?: boolean;
   readonly onInstall: () => void;
   readonly onClose: () => void;
   readonly callbacks?: UpdatePromptCallbacks;
-  readonly onRegisterLiveUpdater?: (updater: ((next: UpdatePromptLiveUpdate) => void) | null) => void;
 }
 
 export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> = ({
   info,
   primaryLabel = "",
   width,
+  nudging = false,
   onInstall,
   onClose,
   callbacks,
-  onRegisterLiveUpdater,
 }) => {
   const [vm] = useState(
     () =>
@@ -41,29 +41,10 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
     vm.updatePrompt({ info, primaryLabel, onInstall, onClose, callbacks });
   }, [vm, info, primaryLabel, onInstall, onClose, callbacks]);
 
-  useEffect(() => {
-    if (!onRegisterLiveUpdater) return;
-    onRegisterLiveUpdater((next) => vm.updatePrompt(next));
-    return () => onRegisterLiveUpdater(null);
-  }, [vm, onRegisterLiveUpdater]);
-
   useObserveState(vm.state);
   const current = vm.info;
   const statusKind = vm.statusKind;
   const noteLines = vm.noteLines;
-
-  // 强制更新状态下捕获并吞掉 Escape 按键，防止键盘误关弹窗。
-  useEffect(() => {
-    if (!current.forceUpdate || typeof window === "undefined") return;
-    const blockEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-      }
-    };
-    window.addEventListener("keydown", blockEscape, true);
-    return () => window.removeEventListener("keydown", blockEscape, true);
-  }, [current.forceUpdate]);
 
   const bannerStyle: React.CSSProperties =
     statusKind === "failed"
@@ -85,11 +66,10 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={vm.titleText}
+      data-modal-surface="true"
+      data-nudging={nudging ? "true" : undefined}
       data-testid="mote-updater-modal"
-      className="mote-animate-panel flex flex-col overflow-hidden rounded-[16px]"
+      className="mote-overlay-surface flex flex-col overflow-hidden rounded-[16px]"
       style={{
         width: width ?? "min(500px, 92vw)",
         maxHeight: "min(620px, 86vh)",
