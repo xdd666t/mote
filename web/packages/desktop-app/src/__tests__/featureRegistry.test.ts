@@ -20,7 +20,7 @@ describe("Desktop FeatureRegistry integration", () => {
   });
 
   it("registers all workshops, default pins, doc command entries, and floating-card view", () => {
-    expect(getDefaultPinnedRouteIds()).toEqual(["aihub", "vision", "doc", "media", "systools", "sysgeek", "engines"]);
+    expect(getDefaultPinnedRouteIds()).toEqual(["aihub", "systools", "sysgeek"]);
     expect(getRegisteredRoutes().map((r) => r.id)).toEqual([
       "aihub",
       "vision",

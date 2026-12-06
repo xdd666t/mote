@@ -278,7 +278,7 @@ export const TaskbarMonitorStudio: React.FC = () => {
           </div>
           <div className="flex flex-col gap-0.5">
             <div className="flex items-center gap-2">
-              <span className="text-[13.5px] font-semibold">任务栏融合控制台</span>
+              <span className="text-[13.5px] font-semibold">任务栏监控</span>
               {statusBadge()}
             </div>
             <span className="text-[11.5px]" style={{ color: "var(--mote-text-tertiary)" }}>
@@ -294,11 +294,11 @@ export const TaskbarMonitorStudio: React.FC = () => {
           <MoteSwitch
             checked={cfg.enabled}
             disabled={saving}
-            ariaLabel="开启任务栏融合控制台"
+            ariaLabel="开启任务栏监控"
             onChange={(checked) =>
               void applyPatch(
                 { enabled: checked },
-                checked ? "任务栏融合控制台已开启（单击 AI 额度可直切账号）" : "任务栏融合控制台已隐藏",
+                checked ? "任务栏监控已开启（单击 AI 额度可直切账号）" : "任务栏监控已隐藏",
               )
             }
           />
@@ -639,7 +639,7 @@ export const TaskbarMonitorStudio: React.FC = () => {
               {
                 icon: <Gauge size={13} />,
                 label: "随 Mote 启动自动显示",
-                sub: "桌面就绪后自动恢复任务栏融合控制台",
+                sub: "桌面就绪后自动恢复任务栏监控",
                 checked: cfg.autoStart,
                 onChange: (v: boolean) => void applyPatch({ autoStart: v }),
               },

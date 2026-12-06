@@ -28,7 +28,7 @@ const TOOL_GROUPS: readonly {
   {
     title: "桌面增强",
     items: [
-      { id: "taskbar-monitor", label: "任务栏网速监控", icon: <Gauge size={13} /> },
+      { id: "taskbar-monitor", label: "任务栏监控", icon: <Gauge size={13} /> },
       { id: "file-unlocker", label: "文件解除占用", icon: <Unlock size={13} /> },
     ],
   },

@@ -248,15 +248,14 @@ describe("ShellViewModel sidebar & toolbox orchestration", () => {
     registerFeatureManifests(TEST_MANIFESTS);
   });
 
-  it("defaults to expanded sidebar with all 6 workshops pinned", () => {
+  it("defaults to expanded sidebar with default pinned workshops", () => {
     const { env } = createTestEnv();
     const vm = new ShellViewModel(env);
-    const defaultPinned = getDefaultPinnedRouteIds();
 
     expect(vm.state.sidebarHidden).toBe(false);
     expect(vm.state.sidebarWidth).toBeNull();
-    expect(vm.state.pinnedRouteIds).toEqual(defaultPinned);
-    expect(vm.state.sideNavItems.map((i) => i.routeId)).toEqual(defaultPinned);
+    expect(vm.state.pinnedRouteIds).toEqual(["aihub", "sysgeek"]);
+    expect(vm.state.sideNavItems.map((i) => i.routeId)).toEqual(["aihub", "sysgeek"]);
 
     vm.dispose();
     env.traceManager.dispose();
@@ -323,6 +322,7 @@ describe("ShellViewModel sidebar & toolbox orchestration", () => {
     expect(traceSetSpy).toHaveBeenCalledWith(OperationTraceKeys.shellSidebarMode, "expanded");
 
     // 持久化单图标模式后重载恢复仍保持 rail，且 doc 导航短名为 Office
+    vm.pinRoute("doc");
     vm.setSidebarMode(ShellSidebarModes.rail);
     const vmRestored = new ShellViewModel(env);
     expect(vmRestored.state.sidebarMode).toBe(ShellSidebarModes.rail);
@@ -336,19 +336,23 @@ describe("ShellViewModel sidebar & toolbox orchestration", () => {
   it("reorders pinned workshops and persists the new sequence", () => {
     const { env } = createTestEnv();
     const vm = new ShellViewModel(env);
+    vm.pinRoute("vision");
+    vm.pinRoute("doc");
+    vm.pinRoute("media");
+    vm.pinRoute(MainRouteIds.engines);
 
-    // 将 index 0 (aihub) 拖到 index 2 (doc) 之后 -> newIndex = 3
+    // 将 index 0 (aihub) 拖到 index 2 (sysgeek) 之后 -> newIndex = 3
     vm.moveVisiblePinnedRoute(0, 3);
     expect(vm.state.pinnedRouteIds).toEqual([
-      "vision",
-      "doc",
-      "aihub",
-      "media",
       "sysgeek",
+      "vision",
+      "aihub",
+      "doc",
+      "media",
       MainRouteIds.engines,
     ]);
     expect(env.traceManager.get(OperationTraceKeys.shellPinnedRoutes)).toBe(
-      "vision,doc,aihub,media,sysgeek,engines",
+      "sysgeek,vision,aihub,doc,media,engines",
     );
 
     vm.dispose();
@@ -359,6 +363,7 @@ describe("ShellViewModel sidebar & toolbox orchestration", () => {
     const { env } = createTestEnv();
     const vm = new ShellViewModel(env);
 
+    vm.pinRoute("doc");
     vm.navigate("doc");
     expect(vm.state.activeRoute).toBe("doc");
 

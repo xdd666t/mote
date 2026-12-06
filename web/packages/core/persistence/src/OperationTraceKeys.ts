@@ -10,7 +10,7 @@ export const DefaultOperationTraceValues = {
   "settings.theme_mode": "system",
   "settings.ui_scale": "100",
   "shell.active_route": "aihub",
-  "shell.pinned_routes": "aihub,vision,doc,media,systools,sysgeek,engines",
+  "shell.pinned_routes": "aihub,systools,sysgeek",
   "shell.sidebar_hidden": "false",
   "shell.sidebar_mode": "expanded",
   "shell.sidebar_width": "",
