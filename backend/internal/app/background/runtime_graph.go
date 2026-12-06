@@ -45,7 +45,6 @@ type Config struct {
 	RequireToken          bool
 	StaticFS              fs.FS
 	WindowHost            WindowHost
-	FloatingCardHost      contract.FloatingCardHost
 	TaskbarMonitorHost    contract.TaskbarMonitorHost
 	TaskbarPopoverHost    contract.TaskbarPopoverHost
 	FileUnlockerHost      contract.FileUnlockerWindowHost
@@ -74,7 +73,6 @@ type RuntimeGraph struct {
 	WebdavRuntime      *webdav.Runtime
 	RPCServer          *desktopipc.Server
 	WindowHost         WindowHost
-	FloatingCardHost   contract.FloatingCardHost
 	TaskbarMonitorHost contract.TaskbarMonitorHost
 	TaskbarPopoverHost contract.TaskbarPopoverHost
 	FileUnlockerHost   contract.FileUnlockerWindowHost
@@ -108,9 +106,8 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		Store:            store,
 		Vault:            vault,
 		Logger:           logger,
-		HTTPClient:       httpClient,
+		HTTPClient:         httpClient,
 		WindowHost:         cfg.WindowHost,
-		FloatingCardHost:   cfg.FloatingCardHost,
 		TaskbarMonitorHost: cfg.TaskbarMonitorHost,
 		TaskbarPopoverHost: cfg.TaskbarPopoverHost,
 		FileUnlockerHost:   cfg.FileUnlockerHost,
@@ -184,7 +181,6 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 
 	// 2. 五大自治业务工坊各自独立注册 RPC 与受控本地 HTTP 端点
 	g.AIHubRuntime.RegisterRPC(g.RPCServer, aihub.RPCHostDeps{
-		FloatingCardHost: g.FloatingCardHost,
 		FocusMainWindow: func() error {
 			if g.WindowHost == nil {
 				return nil
