@@ -204,8 +204,15 @@ func launchStoreAppPlatform(ctx context.Context, aumid string) error {
 	return nil
 }
 
-func launchCommandInTerminalPlatform(workDir string, command string, extraEnv []string) error {
-	envLines := make([]string, 0, len(extraEnv)+2)
+func launchCommandInTerminalPlatform(workDir string, command string, extraEnv []string, removeEnv []string) error {
+	envLines := make([]string, 0, len(removeEnv)+len(extraEnv)+2)
+	for _, rk := range removeEnv {
+		cleanKey := strings.TrimSpace(rk)
+		if cleanKey == "" || strings.ContainsAny(cleanKey, " ;'\"`$\r\n") {
+			continue
+		}
+		envLines = append(envLines, fmt.Sprintf("Remove-Item Env:%s -ErrorAction SilentlyContinue", cleanKey))
+	}
 	for _, kv := range extraEnv {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok || strings.TrimSpace(k) == "" {

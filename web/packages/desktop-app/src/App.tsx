@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo } from "react";
-import { SmartDialogProvider } from "fe-smart-dialog/react";
 import { AppEnvironmentProvider, BackendClient, useAppEnvironment } from "@mote/app-desktop-ipc";
 import { ShellPage } from "@mote/app-shell";
-import { MoteThemeProvider, MoteToast, useMoteTheme } from "@mote/core-design-system";
+import { MoteOverlayProvider, MoteThemeProvider, useMoteTheme } from "@mote/core-design-system";
 import { getRegisteredExtraView, getRegisteredRouteRenderers } from "@mote/core-navigation";
 import { OperationTraceKeys, OperationTraceManager } from "@mote/core-persistence";
 import {
@@ -124,12 +123,9 @@ export const App: React.FC = () => {
         initialUIScale={initialAppearance.uiScale}
       >
         <ThemeSynchronizer>
-          <SmartDialogProvider
-            autoTrackHistory={false}
-            toastBuilder={(message) => <MoteToast message={message} />}
-          >
+          <MoteOverlayProvider>
             {extraViewRenderer ? extraViewRenderer() : <ShellPage routeRenderers={routeRenderers} />}
-          </SmartDialogProvider>
+          </MoteOverlayProvider>
         </ThemeSynchronizer>
       </MoteThemeProvider>
     </AppEnvironmentProvider>

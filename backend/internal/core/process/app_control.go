@@ -96,23 +96,45 @@ type StoreAppInfo struct {
 	MainExePath     string
 }
 
+// LaunchDetachedOptions 描述独立 GUI 进程启动选项，支持显式剥离宿主冲突环境变量。
+type LaunchDetachedOptions struct {
+	Executable    string
+	Args          []string
+	ExtraEnv      []string
+	RemoveEnvKeys []string
+	WorkDir       string
+}
+
 // LaunchDetached 启动独立桌面 GUI 应用，不纳入宿主 JobObject 强杀范围。
 func LaunchDetached(executable string, args []string) (int, error) {
-	return LaunchDetachedWithEnv(executable, args, nil, "")
+	return LaunchDetachedWithOptions(LaunchDetachedOptions{
+		Executable: executable,
+		Args:       args,
+	})
 }
 
 // LaunchDetachedWithEnv 以自定义环境变量与工作目录启动独立 GUI 应用（严禁附加 CREATE_NO_WINDOW）。
 func LaunchDetachedWithEnv(executable string, args []string, extraEnv []string, workDir string) (int, error) {
-	if strings.TrimSpace(executable) == "" {
+	return LaunchDetachedWithOptions(LaunchDetachedOptions{
+		Executable: executable,
+		Args:       args,
+		ExtraEnv:   extraEnv,
+		WorkDir:    workDir,
+	})
+}
+
+// LaunchDetachedWithOptions 以可剥离宿主环境变量的选项启动独立 GUI 应用（严禁附加 CREATE_NO_WINDOW）。
+func LaunchDetachedWithOptions(opts LaunchDetachedOptions) (int, error) {
+	if strings.TrimSpace(opts.Executable) == "" {
 		return 0, errors.New("目标应用可执行文件路径为空")
 	}
-	cmd := exec.Command(executable, args...)
+	cmd := exec.Command(opts.Executable, opts.Args...)
 	configureDetachedCommand(cmd)
-	if len(extraEnv) > 0 {
-		cmd.Env = filterAndAppendEnv(os.Environ(), nil, extraEnv)
+	if len(opts.ExtraEnv) > 0 || len(opts.RemoveEnvKeys) > 0 {
+		cmd.Env = filterAndAppendEnv(os.Environ(), opts.RemoveEnvKeys, opts.ExtraEnv)
 	}
-	if strings.TrimSpace(workDir) != "" {
-		cmd.Dir = strings.TrimSpace(workDir)
+	if strings.TrimSpace(opts.WorkDir) != "" {
+		cmd.Dir = strings.TrimSpace(opts.WorkDir)
 	}
 	cmd.Stdin = nil
 	cmd.Stdout = nil
@@ -146,10 +168,15 @@ func LaunchStoreApp(ctx context.Context, aumid string) error {
 
 // LaunchCommandInTerminal 在交互式终端中以指定工作目录与环境变量启动 CLI 命令。
 func LaunchCommandInTerminal(workDir string, command string, extraEnv []string) error {
+	return LaunchCommandInTerminalWithRemoveEnv(workDir, command, extraEnv, nil)
+}
+
+// LaunchCommandInTerminalWithRemoveEnv 在交互式终端中启动 CLI 命令，并可显式清除宿主继承的环境变量（如代理变量）。
+func LaunchCommandInTerminalWithRemoveEnv(workDir string, command string, extraEnv []string, removeEnv []string) error {
 	if strings.TrimSpace(command) == "" {
 		return errors.New("终端启动命令为空")
 	}
-	return launchCommandInTerminalPlatform(strings.TrimSpace(workDir), strings.TrimSpace(command), extraEnv)
+	return launchCommandInTerminalPlatform(strings.TrimSpace(workDir), strings.TrimSpace(command), extraEnv, removeEnv)
 }
 
 // GracefulStopByImageNames 按进程映像名优雅整树关闭桌面客户端并确认 0 残留。
@@ -203,6 +230,22 @@ func FindPIDsByImageNames(imageNames []string) []uint32 {
 	return findPIDsByImageNamesPlatform(imageNames)
 }
 
+// FindPIDsByImageAndCmdline 按映像名（可选）与命令行子串精准定位活跃进程 PID（根进程优先，用于识别 --user-data-dir 隔离实例）。
+func FindPIDsByImageAndCmdline(imageNames []string, cmdlineSubstr string) []uint32 {
+	if strings.TrimSpace(cmdlineSubstr) == "" {
+		return nil
+	}
+	return findPIDsByImageAndCmdlinePlatform(imageNames, strings.TrimSpace(cmdlineSubstr))
+}
+
+// FocusWindowByPID 将指定 PID（或其子进程树）的可见顶层桌面窗口置前聚焦。
+func FocusWindowByPID(pid uint32) bool {
+	if pid == 0 {
+		return false
+	}
+	return focusWindowByPIDPlatform(pid)
+}
+
 // WaitForNewProcessByImageNames 轮询等待目标应用的新进程 PID 上线。
 func WaitForNewProcessByImageNames(ctx context.Context, imageNames []string, excludePIDs map[uint32]struct{}, timeout time.Duration) (uint32, bool) {
 	if len(imageNames) == 0 {
@@ -248,14 +291,25 @@ func GracefulStopByExecutablePath(ctx context.Context, exePath string, timeout t
 }
 
 func filterAndAppendEnv(base, removeKeys, extra []string) []string {
-	removeSet := make(map[string]struct{}, len(removeKeys))
-	for _, k := range removeKeys {
-		key := strings.TrimSpace(k)
+	normalizeKey := func(k string) string {
+		k = strings.TrimSpace(k)
 		if runtime.GOOS == "windows" {
-			key = strings.ToUpper(key)
+			return strings.ToUpper(k)
 		}
-		if key != "" {
-			removeSet[key] = struct{}{}
+		return k
+	}
+	removeSet := make(map[string]struct{}, len(removeKeys)+len(extra))
+	for _, k := range removeKeys {
+		if nk := normalizeKey(k); nk != "" {
+			removeSet[nk] = struct{}{}
+		}
+	}
+	// extra 中显式指定的键同步从 base 去重，避免同名变量重复残留
+	for _, kv := range extra {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			if nk := normalizeKey(k); nk != "" {
+				removeSet[nk] = struct{}{}
+			}
 		}
 	}
 	out := make([]string, 0, len(base)+len(extra))
@@ -264,11 +318,7 @@ func filterAndAppendEnv(base, removeKeys, extra []string) []string {
 		if !ok {
 			continue
 		}
-		cmp := k
-		if runtime.GOOS == "windows" {
-			cmp = strings.ToUpper(cmp)
-		}
-		if _, drop := removeSet[cmp]; drop {
+		if _, drop := removeSet[normalizeKey(k)]; drop {
 			continue
 		}
 		out = append(out, kv)
