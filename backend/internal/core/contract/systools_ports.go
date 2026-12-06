@@ -89,14 +89,17 @@ func DefaultTaskbarMonitorConfig() TaskbarMonitorConfig {
 	}
 }
 
-var validTaskbarAIPlatforms = map[string]bool{
-	"codex":       true,
-	"antigravity": true,
-	"workbuddy":   true,
-	"trae":        true,
-	"qoder":       true,
-	"kiro":        true,
-	"cursor":      true,
+func isValidTaskbarAIPlatformSlug(p string) bool {
+	if len(p) == 0 || len(p) > 32 {
+		return false
+	}
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // NormalizeTaskbarMonitorConfig 规范化配置并平滑向后迁移旧 style 配置。
@@ -131,7 +134,7 @@ func NormalizeTaskbarMonitorConfig(in TaskbarMonitorConfig) TaskbarMonitorConfig
 		clean := make([]string, 0, 2)
 		for _, raw := range in.AiPlatforms {
 			p := strings.ToLower(strings.TrimSpace(raw))
-			if !validTaskbarAIPlatforms[p] || seen[p] {
+			if !isValidTaskbarAIPlatformSlug(p) || seen[p] {
 				continue
 			}
 			seen[p] = true
@@ -208,20 +211,24 @@ type SystemMetricsSample struct {
 
 // TaskbarAIPlatformQuota 描述单个 AI 平台在任务栏微仪表上渲染所需的精炼配额摘要（纯数据契约）。
 type TaskbarAIPlatformQuota struct {
-	Platform       string `json:"platform"`       // "codex" | "antigravity" | "workbuddy" | "trae" | "qoder" | "kiro" | "cursor"
-	ShortName      string `json:"shortName"`      // "Codex" | "AG" | "WB" | "Trae" | "Qoder" | "Kiro" | "Cursor"
-	AccountID      string `json:"accountId"`
-	AccountLabel   string `json:"accountLabel"`   // 已按隐私模式脱敏的短名
-	PlanBadge      string `json:"planBadge"`      // "PRO" | "PLUS" | "API" ...
-	PrimaryLabel   string `json:"primaryLabel"`   // 上行短标签："5h" | "余" | "额" | "API"
-	PrimaryPct     int    `json:"primaryPct"`     // 0..100，-1 表示无百分比
-	PrimaryText    string `json:"primaryText"`    // 上行短值："100%" | "50%" | "无限" | "1.2k" | "Key" | "--"
-	SecondaryLabel string `json:"secondaryLabel"` // 下行短标签："7d" | "24h" | "置" | "WB"
-	SecondaryPct   int    `json:"secondaryPct"`   // 0..100，-1 表示非百分比
-	SecondaryText  string `json:"secondaryText"`  // 下行短值："71%" | "87%" | "50" | "4h后" | "PRO"
-	Unlimited      bool   `json:"unlimited"`
-	AccountCount   int    `json:"accountCount"`
-	HasAlert       bool   `json:"hasAlert"` // 剩余额度过低 (<20%)
+	Platform        string `json:"platform"`
+	ShortName       string `json:"shortName"`
+	MicroCode       string `json:"microCode,omitempty"`
+	BrandColorLight string `json:"brandColorLight,omitempty"`
+	BrandColorDark  string `json:"brandColorDark,omitempty"`
+	GlyphKind       string `json:"glyphKind,omitempty"`
+	AccountID       string `json:"accountId"`
+	AccountLabel    string `json:"accountLabel"`   // 已按隐私模式脱敏的短名
+	PlanBadge       string `json:"planBadge"`      // "PRO" | "PLUS" | "API" ...
+	PrimaryLabel    string `json:"primaryLabel"`   // 上行短标签："5h" | "余" | "额" | "API"
+	PrimaryPct      int    `json:"primaryPct"`     // 0..100，-1 表示无百分比
+	PrimaryText     string `json:"primaryText"`    // 上行短值："100%" | "50%" | "无限" | "1.2k" | "Key" | "--"
+	SecondaryLabel  string `json:"secondaryLabel"` // 下行短标签："7d" | "24h" | "置" | "WB"
+	SecondaryPct    int    `json:"secondaryPct"`   // 0..100，-1 表示非百分比
+	SecondaryText   string `json:"secondaryText"`  // 下行短值："71%" | "87%" | "50" | "4h后" | "PRO"
+	Unlimited       bool   `json:"unlimited"`
+	AccountCount    int    `json:"accountCount"`
+	HasAlert        bool   `json:"hasAlert"` // 剩余额度过低 (<20%)
 }
 
 // TaskbarAIQuotaSnapshot 描述全平台实时 AI 额度汇总快照。

@@ -102,6 +102,8 @@ func validateGoImport(slashRel, impPath string, isTest bool) []string {
 			targetFeat := strings.Split(strings.TrimPrefix(impPath, "mote/backend/internal/feature/"), "/")[0]
 			if targetFeat != selfFeature {
 				errs = append(errs, fmt.Sprintf("禁止 feature 横向互引 (%s -> %s)", slashRel, impPath))
+			} else if selfFeature == "aihub" {
+				errs = append(errs, validateAIHubGoSubpackageImport(slashRel, impPath)...)
 			}
 		}
 
@@ -124,4 +126,99 @@ func validateGoImport(slashRel, impPath string, isTest bool) []string {
 	}
 
 	return errs
+}
+
+const aihubImportPrefix = "mote/backend/internal/feature/aihub"
+
+// aihubSubpackageGroup 将 feature/aihub/<sub...>/<file>.go 或导入路径归类为受控子包层级标识。
+func classifyAIHubSubpkg(relUnderAIHub string) (group string, providerID string) {
+	relUnderAIHub = strings.Trim(strings.TrimSpace(relUnderAIHub), "/")
+	if relUnderAIHub == "" {
+		return "facade", ""
+	}
+	parts := strings.Split(relUnderAIHub, "/")
+	top := parts[0]
+	if top == "providers" {
+		if len(parts) == 1 {
+			return "providers", ""
+		}
+		if parts[1] == "registry" {
+			return "providers/registry", ""
+		}
+		return "provider", parts[1]
+	}
+	return top, ""
+}
+
+// validateAIHubGoSubpackageImport 强制执行 AIHub 内部 Go 子包单向 DAG，防止上帝对象回流与平台间横向耦合。
+func validateAIHubGoSubpackageImport(slashRel, impPath string) []string {
+	relUnder := strings.TrimPrefix(slashRel, "feature/aihub/")
+	dirUnder := ""
+	if idx := strings.LastIndex(relUnder, "/"); idx >= 0 {
+		dirUnder = relUnder[:idx]
+	}
+	srcGroup, srcProv := classifyAIHubSubpkg(dirUnder)
+
+	impRel := strings.TrimPrefix(impPath, aihubImportPrefix)
+	impRel = strings.TrimPrefix(impRel, "/")
+	dstGroup, dstProv := classifyAIHubSubpkg(impRel)
+
+	// 根门面允许聚合全部内部子包
+	if srcGroup == "facade" {
+		return nil
+	}
+	// 任意子包严禁反向导入根门面 aihub
+	if dstGroup == "facade" {
+		return []string{fmt.Sprintf("aihub 子包禁止反向导入根门面 (%s -> %s)", slashRel, impPath)}
+	}
+	// 同组内部互引（除不同 provider 之间外）合法
+	if srcGroup == dstGroup {
+		if srcGroup == "provider" && srcProv != dstProv {
+			return []string{fmt.Sprintf("禁止 aihub 平台驱动横向互引 (%s -> %s)", slashRel, impPath)}
+		}
+		return nil
+	}
+
+	allowed := map[string]map[string]bool{
+		"model":       {},
+		"hostenv":     {"model": true},
+		"store":       {"model": true, "hostenv": true},
+		"oauth":       {"model": true, "hostenv": true, "store": true},
+		"proxy":       {"model": true, "hostenv": true, "store": true},
+		"fingerprint": {"model": true, "hostenv": true, "store": true},
+		"usage":       {"model": true, "hostenv": true},
+		"providers":   {"model": true, "hostenv": true, "store": true},
+		"provider": {
+			"model": true, "hostenv": true, "store": true,
+			"oauth": true, "proxy": true, "fingerprint": true, "providers": true,
+		},
+		"providers/registry": {
+			"model": true, "hostenv": true, "store": true,
+			"oauth": true, "proxy": true, "fingerprint": true,
+			"providers": true, "provider": true,
+		},
+		"instances": {
+			"model": true, "hostenv": true, "store": true,
+			"proxy": true, "fingerprint": true, "providers": true, "providers/registry": true,
+		},
+		"transfer": {
+			"model": true, "hostenv": true, "store": true,
+			"providers": true, "providers/registry": true,
+		},
+		"automation": {
+			"model": true, "hostenv": true, "store": true,
+			"providers": true, "providers/registry": true, "usage": true,
+		},
+		"tray": {
+			"model": true, "hostenv": true, "store": true,
+			"providers": true, "providers/registry": true,
+		},
+	}
+
+	if allowSet, known := allowed[srcGroup]; known {
+		if !allowSet[dstGroup] {
+			return []string{fmt.Sprintf("违反 aihub 内部子包分层 DAG (%s [%s] -> %s [%s])", slashRel, srcGroup, impPath, dstGroup)}
+		}
+	}
+	return nil
 }

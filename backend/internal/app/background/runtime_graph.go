@@ -301,15 +301,26 @@ func (g *RuntimeGraph) refreshTrayIfTraceAffected(updates map[string]string) {
 	if len(updates) == 0 {
 		return
 	}
+	var prefixes []string
+	for _, c := range g.trayContributors {
+		if aware, ok := c.(contract.TraceAwareTrayContributor); ok {
+			prefixes = append(prefixes, aware.TrayRefreshTracePrefixes()...)
+		}
+	}
+	if len(prefixes) == 0 {
+		return
+	}
 	for k := range updates {
-		if strings.HasPrefix(k, "aihub.tab_filter_") {
-			if g.onTrayUpdated != nil {
-				g.onTrayUpdated(g.TrayContribution())
+		for _, prefix := range prefixes {
+			if prefix != "" && strings.HasPrefix(k, prefix) {
+				if g.onTrayUpdated != nil {
+					g.onTrayUpdated(g.TrayContribution())
+				}
+				if g.SysToolsRuntime != nil && g.AIHubRuntime != nil {
+					g.SysToolsRuntime.NotifyAIQuotaUpdated(g.AIHubRuntime.BuildTaskbarQuotaSnapshot())
+				}
+				return
 			}
-			if g.SysToolsRuntime != nil && g.AIHubRuntime != nil {
-				g.SysToolsRuntime.NotifyAIQuotaUpdated(g.AIHubRuntime.BuildTaskbarQuotaSnapshot())
-			}
-			return
 		}
 	}
 }

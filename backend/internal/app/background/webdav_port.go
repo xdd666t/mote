@@ -52,18 +52,12 @@ func (p *backgroundWebdavPort) CollectPortableData() (webdav.PortableData, webda
 	stats := webdav.ManifestStats{
 		HasSettings:       true,
 		HasAIHubSettings:  aiSnap.Settings != nil,
-		CodexCount:        len(aiSnap.CodexAccounts),
-		AntigravityCount:  len(aiSnap.AntigravityAccounts),
-		WorkBuddyCount:    len(aiSnap.WorkBuddyAccounts),
-		TraeCount:         len(aiSnap.TraeAccounts),
-		QoderCount:        len(aiSnap.QoderAccounts),
-		KiroCount:         len(aiSnap.KiroAccounts),
-		CursorCount:       len(aiSnap.CursorAccounts),
 		GroupCount:        len(aiSnap.Groups),
 		WakeupTaskCount:   len(aiSnap.WakeupTasks),
 		HostsProfileCount: len(hosts),
 		TraceKeyCount:     len(trace),
 	}
+	stats.ApplyAIPlatformCounts(aiSnap.PlatformAccountCounts())
 	return webdav.PortableData{
 		Settings:     curSettings,
 		AIHub:        aiSnap,
@@ -102,16 +96,9 @@ func (p *backgroundWebdavPort) DiffPortableData(incoming webdav.PortableData, mo
 
 	var inAI aihub.SyncSnapshot
 	if decodeInto(incoming.AIHub, &inAI) {
-		aiDiff := p.g.AIHubRuntime.DiffSyncSnapshot(inAI, mode)
-		addMod("Codex 账号", aiDiff.Codex.Added, aiDiff.Codex.Updated, aiDiff.Codex.KeptLocal, aiDiff.Codex.Removed)
-		addMod("Antigravity 账号", aiDiff.Antigravity.Added, aiDiff.Antigravity.Updated, aiDiff.Antigravity.KeptLocal, aiDiff.Antigravity.Removed)
-		addMod("WorkBuddy 账号", aiDiff.WorkBuddy.Added, aiDiff.WorkBuddy.Updated, aiDiff.WorkBuddy.KeptLocal, aiDiff.WorkBuddy.Removed)
-		addMod("Trae 账号", aiDiff.Trae.Added, aiDiff.Trae.Updated, aiDiff.Trae.KeptLocal, aiDiff.Trae.Removed)
-		addMod("Qoder 账号", aiDiff.Qoder.Added, aiDiff.Qoder.Updated, aiDiff.Qoder.KeptLocal, aiDiff.Qoder.Removed)
-		addMod("Kiro 账号", aiDiff.Kiro.Added, aiDiff.Kiro.Updated, aiDiff.Kiro.KeptLocal, aiDiff.Kiro.Removed)
-		addMod("Cursor 账号", aiDiff.Cursor.Added, aiDiff.Cursor.Updated, aiDiff.Cursor.KeptLocal, aiDiff.Cursor.Removed)
-		addMod("账号分组", aiDiff.Groups.Added, aiDiff.Groups.Updated, aiDiff.Groups.KeptLocal, aiDiff.Groups.Removed)
-		addMod("定时唤醒任务", aiDiff.WakeupTasks.Added, aiDiff.WakeupTasks.Updated, aiDiff.WakeupTasks.KeptLocal, aiDiff.WakeupTasks.Removed)
+		for _, m := range p.g.AIHubRuntime.DiffSyncModules(inAI, mode) {
+			addMod(m.Label, m.Added, m.Updated, m.KeptLocal, m.Removed)
+		}
 	}
 
 	var inHosts []systools.HostsProfile
