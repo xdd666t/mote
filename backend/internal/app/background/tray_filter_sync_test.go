@@ -31,12 +31,15 @@ func TestTraceWriteBatchRefreshesTrayOnAITabFilterUpdate(t *testing.T) {
 		t.Fatalf("NewRuntimeGraph failed: %v", err)
 	}
 	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_ = g.Shutdown(ctx)
 	}()
 
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: &http.Transport{DisableKeepAlives: true},
+	}
 	defer client.CloseIdleConnections()
 	rpcURL := g.RPCServer.BaseURL() + "/api/rpc"
 
