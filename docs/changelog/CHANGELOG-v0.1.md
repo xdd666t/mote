@@ -1,5 +1,8 @@
 # Changelog Archive (v0.1)
 
+## v0.1.8 (2026-12-06)
+- 任务栏 AI 快捷切号浮层新增当前账号用量摘要条与一行式胶囊平台管理顶栏，并将全平台用量统计升级为独立原生弹窗：后端新增 PlatformUsageWindowHost 契约、UsageWindowManager 独立窗口宿主（/?view=platform-usage）及 aihub.openUsageWindow/closeUsageWindow/minimizeUsageWindow/maximizeUsageWindow RPC 与 aihub.usageWindowTarget 实时切换事件；前端将原内嵌用量弹窗重构为 PlatformUsageView + PlatformUsageWindowApp（主窗与任务栏浮层双端直开复用），删除旧内嵌弹窗壳，并新增 PopoverPlatformHeader 合并顶栏与 [⊞] 平台外露管理面板（与主窗同步）；改动 backend/internal/core/contract/desktop_ports.go、backend/internal/desktophost/usage_window*.go、taskbar_popover.go、backend/internal/feature/aihub/rpc_*.go、platform_usage_queries.go、backend/internal/app/background/runtime_graph.go、backend/cmd/mote-desktop/main.go 与 web/packages/feature/aihub-ui/src/popover/*、usage/*、AIHubPage.tsx、manifest.tsx 及相关单测。
+
 ## v0.1.7 (2026-12-06)
 - 修复 WorkBuddy 个人账号配额刷新报 BUDDY_RESOURCE_HTTP 404 错误：根因为对标 cockpit-tools 早期版本时将个人资源包三路接口误拼为 /v2/billing/meter/*（腾讯网关实际仅暴露 /billing/meter/get-user-resource-{summary,paid-packages,free-packages}，企业用量/用量通知/付费类型/签到接口继续保留 /v2），同步对齐 cockpit-tools PR #2988 将空字符串/纯空白 EnterpriseID 归一化为个人账号并持久化；改动文件：backend/internal/feature/aihub/workbuddy_resource_api.go、workbuddy_quota.go、workbuddy_local.go 及回归测试 aihub_antiban_hardening_test.go、aihub_safety_test.go、aihub_test.go。
 
