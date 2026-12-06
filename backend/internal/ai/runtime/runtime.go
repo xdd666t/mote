@@ -328,7 +328,7 @@ func (r *Runtime) SetTaskbarQuotaObserver(fn func(contract.TaskbarAIQuotaSnapsho
 }
 
 func (r *Runtime) BuildTaskbarQuotaSnapshot() contract.TaskbarAIQuotaSnapshot {
-	return tray.BuildTaskbarQuotaSnapshot(r.BuildOverview(context.Background()))
+	return tray.BuildTaskbarQuotaSnapshot(r.BuildOverviewFast(context.Background()))
 }
 
 func (r *Runtime) NotifyPopoverPlatform(platformID string) {

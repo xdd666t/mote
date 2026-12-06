@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"mote/backend/internal/ai/automation"
@@ -53,12 +54,70 @@ func (r *Runtime) ReconcileAll(ctx context.Context) spi.OverviewSnapshot {
 	return ov
 }
 
-// BuildOverview 构建轻量级全平台聚合快照（仅含 AccountProjection，绝不序列化重型 Payload/Quota）。
+// BuildOverview 构建轻量级全平台聚合快照（仅含 AccountProjection，并行刷新客户端对账缓存）。
 func (r *Runtime) BuildOverview(ctx context.Context) spi.OverviewSnapshot {
+	return r.buildOverviewInternal(ctx, true)
+}
+
+// BuildOverviewFast 构建零外部进程探测的轻量聚合快照（供托盘菜单、任务栏监控条等同步热路径使用）。
+func (r *Runtime) BuildOverviewFast(ctx context.Context) spi.OverviewSnapshot {
+	return r.buildOverviewInternal(ctx, false)
+}
+
+func (r *Runtime) buildOverviewInternal(ctx context.Context, reconcileClients bool) spi.OverviewSnapshot {
 	nowMs := time.Now().UnixMilli()
 	plugins := r.AllPlugins()
 	gs := r.Repo.GetGlobalSettings(ctx)
 	activeMap := r.Repo.ListActiveAccountIDs(ctx)
+
+	type platData struct {
+		desc     spi.PlatformDescriptor
+		accs     []spi.StoredAccount
+		activeID string
+		client   spi.ClientStatus
+	}
+	items := make([]platData, len(plugins))
+	for i, plug := range plugins {
+		d := plug.Descriptor()
+		accs, _ := r.Repo.ListAccounts(ctx, d.ID)
+		items[i] = platData{
+			desc:     d,
+			accs:     accs,
+			activeID: activeMap[d.ID],
+		}
+	}
+
+	if reconcileClients && len(plugins) > 0 {
+		var wg sync.WaitGroup
+		wg.Add(len(plugins))
+		for i, plug := range plugins {
+			go func(idx int, p spi.PlatformPlugin) {
+				defer wg.Done()
+				client, matchedID := r.resolveClientReconcile(ctx, p, items[idx].accs, items[idx].activeID, false)
+				items[idx].client = client
+				if matchedID != "" {
+					items[idx].activeID = matchedID
+				}
+			}(i, plug)
+		}
+		wg.Wait()
+	} else {
+		r.mu.RLock()
+		for i := range items {
+			if c, ok := r.reconcileCache[items[i].desc.ID]; ok {
+				items[i].client = c.status
+				if c.matchedID != "" {
+					items[i].activeID = c.matchedID
+				}
+			} else {
+				items[i].client = spi.ClientStatus{
+					Platform:    items[i].desc.ID,
+					DisplayName: items[i].desc.DisplayName,
+				}
+			}
+		}
+		r.mu.RUnlock()
+	}
 
 	ov := spi.OverviewSnapshot{
 		Revision:         r.Repo.OverviewRevision(),
@@ -71,34 +130,28 @@ func (r *Runtime) BuildOverview(ctx context.Context) spi.OverviewSnapshot {
 		UpdatedAtMs:      nowMs,
 	}
 
-	for _, plug := range plugins {
-		d := plug.Descriptor()
-		ov.Catalog = append(ov.Catalog, d)
-		accs, _ := r.Repo.ListAccounts(ctx, d.ID)
-		activeID := activeMap[d.ID]
-		client, matchedID := r.resolveClientReconcile(ctx, plug, accs, activeID, false)
-		if matchedID != "" {
-			activeID = matchedID
-		}
-		if client.Detected {
+	for i, plug := range plugins {
+		it := items[i]
+		ov.Catalog = append(ov.Catalog, it.desc)
+		if it.client.Detected {
 			ov.DetectedClients++
 		}
-		projs := make([]spi.AccountProjection, len(accs))
-		for i, a := range accs {
-			projs[i] = plug.ProjectAccount(a, nowMs)
+		projs := make([]spi.AccountProjection, len(it.accs))
+		for j, a := range it.accs {
+			projs[j] = plug.ProjectAccount(a, nowMs)
 		}
-		sum := plug.ProjectSummary(accs, activeID, nowMs)
+		sum := plug.ProjectSummary(it.accs, it.activeID, nowMs)
 		ov.TotalAccounts += sum.Total
 		ov.HealthyAccounts += sum.Healthy
 		ov.LowQuotaAccounts += sum.LowQuota
 		ov.NeedsReauthAccounts += sum.NeedsReauth
 
 		ov.Platforms = append(ov.Platforms, spi.OverviewPlatformCard{
-			Descriptor:      d,
-			Revision:        r.Repo.PlatformRevision(d.ID),
-			ActiveAccountID: activeID,
+			Descriptor:      it.desc,
+			Revision:        r.Repo.PlatformRevision(it.desc.ID),
+			ActiveAccountID: it.activeID,
 			Summary:         sum,
-			Client:          client,
+			Client:          it.client,
 			Accounts:        projs,
 		})
 	}

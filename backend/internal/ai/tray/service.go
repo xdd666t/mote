@@ -50,7 +50,14 @@ func (s *Service) TrayContribution() contract.TrayContribution {
 	if s == nil || s.handler == nil {
 		return contract.TrayContribution{}
 	}
-	ov := s.handler.BuildOverview(context.Background())
+	var ov spi.OverviewSnapshot
+	if fast, ok := s.handler.(interface {
+		BuildOverviewFast(ctx context.Context) spi.OverviewSnapshot
+	}); ok {
+		ov = fast.BuildOverviewFast(context.Background())
+	} else {
+		ov = s.handler.BuildOverview(context.Background())
+	}
 	filters := make(map[string]string, len(ov.Platforms))
 	if s.repo != nil {
 		for _, card := range ov.Platforms {
