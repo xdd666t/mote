@@ -178,6 +178,9 @@ func (g *RuntimeGraph) registerCoreRPC() {
 			return nil, writeErr
 		}
 		g.refreshTrayIfTraceAffected(p.Updates)
+		if len(p.Updates) > 0 {
+			g.RPCServer.Broadcast("trace.updated", map[string]any{"updates": p.Updates})
+		}
 		return snap, nil
 	})
 

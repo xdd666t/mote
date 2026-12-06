@@ -1,5 +1,8 @@
 # Changelog Archive (v0.1)
 
+## v0.1.15 (2026-12-06)
+- AI 额度中心新增 Antigravity 与 Codex 双平台「本地消费实时外推扣减 + 远端刷新校验矫正」引擎：在两次远端刷新之间基于最新远端权威锚点（修复旧桶回退覆写 UpdatedAt 隐患）与 20 秒轻量磁盘扫描（支持 ctx 取消中断），无状态实时扣减 5h 与周（7d）剩余百分比并同步推送主界面卡片、悬浮窗、任务栏快捷弹窗与 Windows 任务栏小组件（无感直显、远端非 0 时安全封底 1%、跨 ResetAt 自动切至虚拟 100% 起点续算）；远端刷新到达即无条件硬矫正，利用物理不对称性识别纯跨端消耗（remote_gap）与并发双端大跳水（suspected_remote_gap）并阻断污染 EWMA 校准记忆；AutoGuard 严守远端权威快照零误切，推算跌破阈值时仅触发受冷却与风控保护的远端核验刷新；前端同步补齐悬停明细、账号详情与「额度与价格」校准透视及设置开关（改动：backend/internal/feature/aihub/{live_quota_projection.go,live_quota_monitor.go,live_quota_projection_test.go,types.go,types_antigravity_usage.go,storage_types.go,runtime.go,runtime_store.go,antigravity_quota.go,antigravity_quota_parse.go,antigravity_smart_refresh.go,antigravity_usage_*.go,codex_quota.go,codex_usage_scanner.go,platform_usage_*.go,auto_switch.go,tray_filter.go}，web/packages/feature/aihub-ui/src/{types.ts,quotaEffective.ts,CompactAccountGrid.tsx,CompactAccountTable.tsx,DashboardOverviewActiveBodies.tsx,cards/*AccountCard.tsx,floating/FloatingCardBody.tsx,dialogs/{AIHubSettingsDialog,AccountDetailDialog}.tsx,store/types.ts,usage/{types,UsageQuotaPricingTab}.ts*,__tests__/LiveQuotaProjection.test.tsx}）
+
 ## v0.1.13 (2026-12-06)
 - 更新弹窗支持 Markdown 富文本渲染：为 @mote/feature-updater-ui 接入 marked + DOMPurify 安全渲染器（支持 GFM 标题、列表、粗体、行内代码/代码块、表格、引用与安全外链），并在 web/src/index.css 补充适配浅深双主题的 .mote-markdown 排版样式，同步补齐安全渲染单测（改动：web/packages/feature/updater-ui/package.json、src/{releaseNotesMarkdown.ts,UpdatePromptStore.ts,UpdatePromptModal.tsx,__tests__/update_prompt_dialog.test.tsx}、web/src/index.css、web/vite.config.ts、web/pnpm-lock.yaml）
 

@@ -161,11 +161,12 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 
 	// 2. 五大自治业务工坊各自独立注册 RPC 与受控本地 HTTP 端点
 	g.AIHubRuntime.RegisterRPC(g.RPCServer, aihub.RPCHostDeps{
-		FocusMainWindow: func() error {
-			if g.WindowHost == nil {
-				return nil
+		FocusMainWindow: func(platform string) error {
+			clean := strings.TrimSpace(strings.ToLower(platform))
+			if clean != "" {
+				return g.NavigateMainWindow(clean, "")
 			}
-			return g.WindowHost.OpenWindow(g.RPCServer.BaseURL())
+			return g.ReattachWebWindow()
 		},
 		OnSelectTaskbarPlatform: func(platform string) {
 			if g.TaskbarMonitorHost != nil {

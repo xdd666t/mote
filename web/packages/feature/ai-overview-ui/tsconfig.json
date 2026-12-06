@@ -1,0 +1,20 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./.tsbuild",
+    "tsBuildInfoFile": "./.tsbuild/tsconfig.tsbuildinfo"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../../core/foundation" },
+    { "path": "../../core/persistence" },
+    { "path": "../../core/navigation" },
+    { "path": "../../core/design-system" },
+    { "path": "../../app/desktop-ipc" },
+    { "path": "../../aihub/core" },
+    { "path": "../../aihub/usage" },
+    { "path": "../../aihub/automation" },
+    { "path": "../../aihub/workbench" }
+  ]
+}

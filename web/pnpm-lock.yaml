@@ -296,42 +296,6 @@ importers:
         specifier: ^19.1.0
         version: 19.3.1(react@19.3.1)
 
-  packages/aihub/platforms:
-    dependencies:
-      '@dnd-kit/core':
-        specifier: ^6.3.1
-        version: 6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@dnd-kit/sortable':
-        specifier: ^10.0.0
-        version: 10.0.0(@dnd-kit/core@6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
-      '@dnd-kit/utilities':
-        specifier: ^3.2.2
-        version: 3.2.2(react@19.3.1)
-      '@mote/aihub-core':
-        specifier: workspace:*
-        version: file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@mote/aihub-usage':
-        specifier: workspace:*
-        version: file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@mote/app-desktop-ipc':
-        specifier: workspace:*
-        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
-      '@mote/core-design-system':
-        specifier: workspace:*
-        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      clsx:
-        specifier: ^2.1.1
-        version: 2.1.1
-      lucide-react:
-        specifier: ^0.511.0
-        version: 0.511.0(react@19.3.1)
-      react:
-        specifier: ^19.1.0
-        version: 19.3.1
-      react-dom:
-        specifier: ^19.1.0
-        version: 19.3.1(react@19.3.1)
-
   packages/aihub/transfer:
     dependencies:
       '@mote/aihub-core':
@@ -364,6 +328,57 @@ importers:
       '@mote/core-foundation':
         specifier: workspace:*
         version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react:
+        specifier: ^0.511.0
+        version: 0.511.0(react@19.3.1)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.3.1(react@19.3.1)
+
+  packages/aihub/workbench:
+    dependencies:
+      '@dnd-kit/core':
+        specifier: ^6.3.1
+        version: 6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@dnd-kit/sortable':
+        specifier: ^10.0.0
+        version: 10.0.0(@dnd-kit/core@6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+      '@dnd-kit/utilities':
+        specifier: ^3.2.2
+        version: 3.2.2(react@19.3.1)
+      '@mote/aihub-automation':
+        specifier: workspace:*
+        version: file:packages/aihub/automation(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-core':
+        specifier: workspace:*
+        version: file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-instances':
+        specifier: workspace:*
+        version: file:packages/aihub/instances(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-transfer':
+        specifier: workspace:*
+        version: file:packages/aihub/transfer(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage':
+        specifier: workspace:*
+        version: file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/app-desktop-ipc':
+        specifier: workspace:*
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system':
+        specifier: workspace:*
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation':
+        specifier: workspace:*
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation':
+        specifier: workspace:*
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence':
+        specifier: workspace:*
+        version: file:packages/core/persistence
       lucide-react:
         specifier: ^0.511.0
         version: 0.511.0(react@19.3.1)
@@ -516,21 +531,42 @@ importers:
       '@mote/domain':
         specifier: workspace:*
         version: file:packages/domain(@types/react@19.3.3)(react@19.3.1)
-      '@mote/feature-aihub-ui':
+      '@mote/feature-ai-overview-ui':
         specifier: workspace:*
-        version: file:packages/feature/aihub-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: file:packages/feature/ai-overview-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-antigravity-ui':
+        specifier: workspace:*
+        version: file:packages/feature/antigravity-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-boundless-ui':
         specifier: workspace:*
         version: file:packages/feature/boundless-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-codex-ui':
+        specifier: workspace:*
+        version: file:packages/feature/codex-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-cursor-ui':
+        specifier: workspace:*
+        version: file:packages/feature/cursor-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-kiro-ui':
+        specifier: workspace:*
+        version: file:packages/feature/kiro-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-qoder-ui':
+        specifier: workspace:*
+        version: file:packages/feature/qoder-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-settings-ui':
         specifier: workspace:*
         version: file:packages/feature/settings-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-systools-ui':
         specifier: workspace:*
         version: file:packages/feature/systools-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-trae-ui':
+        specifier: workspace:*
+        version: file:packages/feature/trae-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-updater-ui':
         specifier: workspace:*
         version: file:packages/feature/updater-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-workbuddy-ui':
+        specifier: workspace:*
+        version: file:packages/feature/workbuddy-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react:
         specifier: ^19.1.0
         version: 19.3.1
@@ -544,35 +580,20 @@ importers:
         specifier: workspace:*
         version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
 
-  packages/feature/aihub-ui:
+  packages/feature/ai-overview-ui:
     dependencies:
-      '@dnd-kit/core':
-        specifier: ^6.3.1
-        version: 6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@dnd-kit/sortable':
-        specifier: ^10.0.0
-        version: 10.0.0(@dnd-kit/core@6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
-      '@dnd-kit/utilities':
-        specifier: ^3.2.2
-        version: 3.2.2(react@19.3.1)
       '@mote/aihub-automation':
         specifier: workspace:*
         version: file:packages/aihub/automation(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/aihub-core':
         specifier: workspace:*
         version: file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@mote/aihub-instances':
-        specifier: workspace:*
-        version: file:packages/aihub/instances(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@mote/aihub-platforms':
-        specifier: workspace:*
-        version: file:packages/aihub/platforms(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@mote/aihub-transfer':
-        specifier: workspace:*
-        version: file:packages/aihub/transfer(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/aihub-usage':
         specifier: workspace:*
         version: file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench':
+        specifier: workspace:*
+        version: file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/app-desktop-ipc':
         specifier: workspace:*
         version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
@@ -582,6 +603,39 @@ importers:
       '@mote/core-foundation':
         specifier: workspace:*
         version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation':
+        specifier: workspace:*
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence':
+        specifier: workspace:*
+        version: file:packages/core/persistence
+      lucide-react:
+        specifier: ^0.511.0
+        version: 0.511.0(react@19.3.1)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.3.1(react@19.3.1)
+
+  packages/feature/antigravity-ui:
+    dependencies:
+      '@mote/aihub-core':
+        specifier: workspace:*
+        version: file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage':
+        specifier: workspace:*
+        version: file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench':
+        specifier: workspace:*
+        version: file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/app-desktop-ipc':
+        specifier: workspace:*
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system':
+        specifier: workspace:*
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-navigation':
         specifier: workspace:*
         version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
@@ -606,6 +660,114 @@ importers:
       '@mote/core-foundation':
         specifier: workspace:*
         version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation':
+        specifier: workspace:*
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react:
+        specifier: ^0.511.0
+        version: 0.511.0(react@19.3.1)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.3.1(react@19.3.1)
+
+  packages/feature/codex-ui:
+    dependencies:
+      '@mote/aihub-core':
+        specifier: workspace:*
+        version: file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage':
+        specifier: workspace:*
+        version: file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench':
+        specifier: workspace:*
+        version: file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system':
+        specifier: workspace:*
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation':
+        specifier: workspace:*
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react:
+        specifier: ^0.511.0
+        version: 0.511.0(react@19.3.1)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.3.1(react@19.3.1)
+
+  packages/feature/cursor-ui:
+    dependencies:
+      '@mote/aihub-core':
+        specifier: workspace:*
+        version: file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage':
+        specifier: workspace:*
+        version: file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench':
+        specifier: workspace:*
+        version: file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system':
+        specifier: workspace:*
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation':
+        specifier: workspace:*
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react:
+        specifier: ^0.511.0
+        version: 0.511.0(react@19.3.1)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.3.1(react@19.3.1)
+
+  packages/feature/kiro-ui:
+    dependencies:
+      '@mote/aihub-core':
+        specifier: workspace:*
+        version: file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage':
+        specifier: workspace:*
+        version: file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench':
+        specifier: workspace:*
+        version: file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system':
+        specifier: workspace:*
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation':
+        specifier: workspace:*
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react:
+        specifier: ^0.511.0
+        version: 0.511.0(react@19.3.1)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.3.1(react@19.3.1)
+
+  packages/feature/qoder-ui:
+    dependencies:
+      '@mote/aihub-core':
+        specifier: workspace:*
+        version: file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage':
+        specifier: workspace:*
+        version: file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench':
+        specifier: workspace:*
+        version: file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system':
+        specifier: workspace:*
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-navigation':
         specifier: workspace:*
         version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
@@ -673,6 +835,33 @@ importers:
         specifier: ^19.1.0
         version: 19.3.1
 
+  packages/feature/trae-ui:
+    dependencies:
+      '@mote/aihub-core':
+        specifier: workspace:*
+        version: file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage':
+        specifier: workspace:*
+        version: file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench':
+        specifier: workspace:*
+        version: file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system':
+        specifier: workspace:*
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation':
+        specifier: workspace:*
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react:
+        specifier: ^0.511.0
+        version: 0.511.0(react@19.3.1)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.3.1(react@19.3.1)
+
   packages/feature/updater-ui:
     dependencies:
       '@mote/core-design-system':
@@ -696,6 +885,33 @@ importers:
       react:
         specifier: ^19.1.0
         version: 19.3.1
+
+  packages/feature/workbuddy-ui:
+    dependencies:
+      '@mote/aihub-core':
+        specifier: workspace:*
+        version: file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage':
+        specifier: workspace:*
+        version: file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench':
+        specifier: workspace:*
+        version: file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system':
+        specifier: workspace:*
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation':
+        specifier: workspace:*
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react:
+        specifier: ^0.511.0
+        version: 0.511.0(react@19.3.1)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.3.1(react@19.3.1)
 
 packages:
 
@@ -1051,12 +1267,6 @@ packages:
       react: ^19.1.0
       react-dom: ^19.1.0
 
-  '@mote/aihub-platforms@file:packages/aihub/platforms':
-    resolution: {directory: packages/aihub/platforms, type: directory}
-    peerDependencies:
-      react: ^19.1.0
-      react-dom: ^19.1.0
-
   '@mote/aihub-transfer@file:packages/aihub/transfer':
     resolution: {directory: packages/aihub/transfer, type: directory}
     peerDependencies:
@@ -1065,6 +1275,12 @@ packages:
 
   '@mote/aihub-usage@file:packages/aihub/usage':
     resolution: {directory: packages/aihub/usage, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
+  '@mote/aihub-workbench@file:packages/aihub/workbench':
+    resolution: {directory: packages/aihub/workbench, type: directory}
     peerDependencies:
       react: ^19.1.0
       react-dom: ^19.1.0
@@ -1108,14 +1324,44 @@ packages:
   '@mote/domain@file:packages/domain':
     resolution: {directory: packages/domain, type: directory}
 
-  '@mote/feature-aihub-ui@file:packages/feature/aihub-ui':
-    resolution: {directory: packages/feature/aihub-ui, type: directory}
+  '@mote/feature-ai-overview-ui@file:packages/feature/ai-overview-ui':
+    resolution: {directory: packages/feature/ai-overview-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
+  '@mote/feature-antigravity-ui@file:packages/feature/antigravity-ui':
+    resolution: {directory: packages/feature/antigravity-ui, type: directory}
     peerDependencies:
       react: ^19.1.0
       react-dom: ^19.1.0
 
   '@mote/feature-boundless-ui@file:packages/feature/boundless-ui':
     resolution: {directory: packages/feature/boundless-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
+  '@mote/feature-codex-ui@file:packages/feature/codex-ui':
+    resolution: {directory: packages/feature/codex-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
+  '@mote/feature-cursor-ui@file:packages/feature/cursor-ui':
+    resolution: {directory: packages/feature/cursor-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
+  '@mote/feature-kiro-ui@file:packages/feature/kiro-ui':
+    resolution: {directory: packages/feature/kiro-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
+  '@mote/feature-qoder-ui@file:packages/feature/qoder-ui':
+    resolution: {directory: packages/feature/qoder-ui, type: directory}
     peerDependencies:
       react: ^19.1.0
       react-dom: ^19.1.0
@@ -1130,10 +1376,22 @@ packages:
     peerDependencies:
       react: ^19.1.0
 
+  '@mote/feature-trae-ui@file:packages/feature/trae-ui':
+    resolution: {directory: packages/feature/trae-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
   '@mote/feature-updater-ui@file:packages/feature/updater-ui':
     resolution: {directory: packages/feature/updater-ui, type: directory}
     peerDependencies:
       react: ^19.1.0
+
+  '@mote/feature-workbuddy-ui@file:packages/feature/workbuddy-ui':
+    resolution: {directory: packages/feature/workbuddy-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
 
   '@nodelib/fs.scandir@2.1.5':
     resolution: {integrity: sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g==}
@@ -3138,25 +3396,6 @@ snapshots:
       - immer
       - use-sync-external-store
 
-  '@mote/aihub-platforms@file:packages/aihub/platforms(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      '@dnd-kit/core': 6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@dnd-kit/sortable': 10.0.0(@dnd-kit/core@6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
-      '@dnd-kit/utilities': 3.2.2(react@19.3.1)
-      '@mote/aihub-core': file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@mote/aihub-usage': file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
-      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      clsx: 2.1.1
-      lucide-react: 0.511.0(react@19.3.1)
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-    transitivePeerDependencies:
-      - '@types/react'
-      - '@types/react-dom'
-      - immer
-      - use-sync-external-store
-
   '@mote/aihub-transfer@file:packages/aihub/transfer(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@mote/aihub-core': file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3176,6 +3415,30 @@ snapshots:
       '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - use-sync-external-store
+
+  '@mote/aihub-workbench@file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@dnd-kit/core': 6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@dnd-kit/sortable': 10.0.0(@dnd-kit/core@6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
+      '@dnd-kit/utilities': 3.2.2(react@19.3.1)
+      '@mote/aihub-automation': file:packages/aihub/automation(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-core': file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-instances': file:packages/aihub/instances(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-transfer': file:packages/aihub/transfer(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage': file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
       lucide-react: 0.511.0(react@19.3.1)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -3267,11 +3530,18 @@ snapshots:
       '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-persistence': file:packages/core/persistence
       '@mote/domain': file:packages/domain(@types/react@19.3.3)(react@19.3.1)
-      '@mote/feature-aihub-ui': file:packages/feature/aihub-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-ai-overview-ui': file:packages/feature/ai-overview-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-antigravity-ui': file:packages/feature/antigravity-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-boundless-ui': file:packages/feature/boundless-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-codex-ui': file:packages/feature/codex-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-cursor-ui': file:packages/feature/cursor-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-kiro-ui': file:packages/feature/kiro-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-qoder-ui': file:packages/feature/qoder-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-settings-ui': file:packages/feature/settings-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-systools-ui': file:packages/feature/systools-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-trae-ui': file:packages/feature/trae-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-updater-ui': file:packages/feature/updater-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-workbuddy-ui': file:packages/feature/workbuddy-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
     transitivePeerDependencies:
@@ -3289,20 +3559,33 @@ snapshots:
       - react
       - use-sync-external-store
 
-  '@mote/feature-aihub-ui@file:packages/feature/aihub-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@mote/feature-ai-overview-ui@file:packages/feature/ai-overview-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
-      '@dnd-kit/core': 6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@dnd-kit/sortable': 10.0.0(@dnd-kit/core@6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
-      '@dnd-kit/utilities': 3.2.2(react@19.3.1)
       '@mote/aihub-automation': file:packages/aihub/automation(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/aihub-core': file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@mote/aihub-instances': file:packages/aihub/instances(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@mote/aihub-platforms': file:packages/aihub/platforms(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@mote/aihub-transfer': file:packages/aihub/transfer(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/aihub-usage': file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench': file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - use-sync-external-store
+
+  '@mote/feature-antigravity-ui@file:packages/feature/antigravity-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/aihub-core': file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage': file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench': file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       lucide-react: 0.511.0(react@19.3.1)
       react: 19.3.1
@@ -3318,6 +3601,70 @@ snapshots:
       '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - use-sync-external-store
+
+  '@mote/feature-codex-ui@file:packages/feature/codex-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/aihub-core': file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage': file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench': file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - use-sync-external-store
+
+  '@mote/feature-cursor-ui@file:packages/feature/cursor-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/aihub-core': file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage': file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench': file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - use-sync-external-store
+
+  '@mote/feature-kiro-ui@file:packages/feature/kiro-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/aihub-core': file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage': file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench': file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - use-sync-external-store
+
+  '@mote/feature-qoder-ui@file:packages/feature/qoder-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/aihub-core': file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage': file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench': file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
       lucide-react: 0.511.0(react@19.3.1)
       react: 19.3.1
@@ -3362,6 +3709,22 @@ snapshots:
       - react-dom
       - use-sync-external-store
 
+  '@mote/feature-trae-ui@file:packages/feature/trae-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/aihub-core': file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage': file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench': file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - use-sync-external-store
+
   '@mote/feature-updater-ui@file:packages/feature/updater-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3376,6 +3739,22 @@ snapshots:
       - '@types/react-dom'
       - immer
       - react-dom
+      - use-sync-external-store
+
+  '@mote/feature-workbuddy-ui@file:packages/feature/workbuddy-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/aihub-core': file:packages/aihub/core(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-usage': file:packages/aihub/usage(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/aihub-workbench': file:packages/aihub/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
       - use-sync-external-store
 
   '@nodelib/fs.scandir@2.1.5':

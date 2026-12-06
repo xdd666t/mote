@@ -20,14 +20,29 @@ describe("Desktop FeatureRegistry integration", () => {
     registerFeatureManifests(DESKTOP_FEATURE_MANIFESTS);
   });
 
-  it("registers slim built-in core workshops (aihub, systools, settings) and file-unlocker view", () => {
-    expect(getDefaultPinnedRouteIds()).toEqual(["aihub", "systools"]);
+  it("registers split AI sidebar tabs, systools, settings, and extra views (taskbar-popover, platform-usage, file-unlocker)", () => {
+    expect(getDefaultPinnedRouteIds()).toEqual([
+      "ai-overview",
+      "codex",
+      "antigravity",
+      "workbuddy",
+      "systools",
+    ]);
     expect(getRegisteredRoutes().map((r) => r.id)).toEqual([
-      "aihub",
+      "ai-overview",
+      "codex",
+      "antigravity",
+      "workbuddy",
+      "trae",
+      "qoder",
+      "kiro",
+      "cursor",
       "systools",
       "toolbox",
       "settings",
     ]);
+    expect(getRegisteredExtraView("taskbar-popover")).not.toBeNull();
+    expect(getRegisteredExtraView("platform-usage")).not.toBeNull();
     expect(getRegisteredExtraView("file-unlocker")).not.toBeNull();
   });
 
@@ -110,7 +125,14 @@ describe("Desktop FeatureRegistry integration", () => {
     unregisterFeatureManifests(["doc", "sysgeek"], { purgePinned: true });
 
     expect(getRegisteredRoutes().map((r) => r.id)).toEqual([
-      "aihub",
+      "ai-overview",
+      "codex",
+      "antigravity",
+      "workbuddy",
+      "trae",
+      "qoder",
+      "kiro",
+      "cursor",
       "systools",
       "toolbox",
       "settings",

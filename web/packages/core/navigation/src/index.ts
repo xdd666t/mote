@@ -144,6 +144,10 @@ export const NavigationProvider: React.FC<{
 }> = ({ value, children }) =>
   React.createElement(NavigationContext.Provider, { value }, children);
 
+export function useOptionalMoteNavigation(): NavigationContextValue | null {
+  return useContext(NavigationContext);
+}
+
 export function useMoteNavigation(): NavigationContextValue {
   const ctx = useContext(NavigationContext);
   if (!ctx) {

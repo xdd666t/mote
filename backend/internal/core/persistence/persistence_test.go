@@ -80,14 +80,14 @@ func TestStoreTraceBatchPersistence(t *testing.T) {
 		t.Fatalf("OpenStore failed: %v", err)
 	}
 	snap, err := store.WriteTraceBatch(context.Background(), map[string]string{
-		"shell.active_route":  "aihub",
+		"shell.active_route":  "codex",
 		"settings.theme_mode": "dark",
 		"unknown.ignored_key": "hack",
 	}, 1000)
 	if err != nil {
 		t.Fatalf("WriteTraceBatch failed: %v", err)
 	}
-	if snap["shell.active_route"] != "aihub" || snap["settings.theme_mode"] != "dark" {
+	if snap["shell.active_route"] != "codex" || snap["settings.theme_mode"] != "dark" {
 		t.Fatalf("unexpected snap: %#v", snap)
 	}
 	if _, exists := snap["unknown.ignored_key"]; exists {
@@ -102,7 +102,7 @@ func TestStoreTraceBatchPersistence(t *testing.T) {
 		t.Fatalf("Reopen failed: %v", err)
 	}
 	defer reopened.Close()
-	if reopened.ReadTrace("shell.active_route") != "aihub" {
+	if reopened.ReadTrace("shell.active_route") != "codex" {
 		t.Fatalf("persisted trace not restored: %q", reopened.ReadTrace("shell.active_route"))
 	}
 }
