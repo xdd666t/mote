@@ -89,6 +89,13 @@ export const SideNavItemButton: React.FC<SideNavItemButtonProps> = ({
     ? SideNavPixelSpec.railIconSize
     : SideNavPixelSpec.iconSize;
 
+  const expandedTitle =
+    item.removable && !item.showDragHandle
+      ? `${item.fullLabel}（右键可快速移除）`
+      : item.fullLabel;
+  const railTooltip =
+    item.removable && !item.showDragHandle ? `${item.label}（右键移除）` : item.label;
+
   const buttonNode = (
     <div
       data-testid={ShellTestTags.item(item.routeId)}
@@ -96,7 +103,7 @@ export const SideNavItemButton: React.FC<SideNavItemButtonProps> = ({
       tabIndex={0}
       aria-current={selected ? "page" : undefined}
       aria-label={item.fullLabel}
-      title={iconOnly ? undefined : item.fullLabel}
+      title={iconOnly ? undefined : expandedTitle}
       draggable={draggable}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
@@ -329,7 +336,7 @@ export const SideNavItemButton: React.FC<SideNavItemButtonProps> = ({
   }
 
   return (
-    <MoteTooltip content={item.label} side="right" delayMs={200}>
+    <MoteTooltip content={railTooltip} side="right" delayMs={200}>
       {buttonNode}
     </MoteTooltip>
   );

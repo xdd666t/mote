@@ -10,11 +10,13 @@ import {
 import { OperationTraceKeys, OperationTraceManager, type TraceBackendTransport } from "@mote/core-persistence";
 import {
   buildSideNavItems,
+  buildSideNavSections,
   createShellStore,
   filterToolboxRoutes,
   isSidebarHidden,
   isSidebarRail,
   selectSideNavItems,
+  selectSideNavSections,
   ShellLayoutSpec,
   ShellSidebarModes,
   SideNavItemStatus,
@@ -103,6 +105,7 @@ const TEST_MANIFESTS: readonly FeatureManifest[] = [
       phaseStatus: "live",
       keywords: ["hosts", "port"],
       pinEligible: true,
+      pinPlacement: "bottom",
       fixedSelectable: false,
       visibleInToolbox: true,
     },
@@ -360,19 +363,36 @@ describe("createShellStore sidebar & toolbox orchestration", () => {
     store.getState().pinRoute("media");
     store.getState().pinRoute("engines");
 
-    // 将 index 0 (aihub) 拖到 index 2 (vision) 之后 -> newIndex = 3
+    // 将 index 0 (aihub) 拖到 index 2 (vision) 之后 -> newIndex = 3；systools 固定在底部工具区不参与上方排序
     store.getState().moveVisiblePinnedRoute(0, 3);
     expect(store.getState().pinnedRouteIds).toEqual([
-      "systools",
       "vision",
-      "aihub",
       "doc",
+      "aihub",
+      "media",
+      "engines",
+      "systools",
+    ]);
+    expect(env.traceManager.get(OperationTraceKeys.shellPinnedRoutes)).toBe(
+      "vision,doc,aihub,media,engines,systools",
+    );
+
+    const sections = selectSideNavSections(store.getState());
+    expect(sections.mainItems.map((i) => i.routeId)).toEqual([
+      "vision",
+      "doc",
+      "aihub",
       "media",
       "engines",
     ]);
-    expect(env.traceManager.get(OperationTraceKeys.shellPinnedRoutes)).toBe(
-      "systools,vision,aihub,doc,media,engines",
-    );
+    expect(sections.bottomUtilityItems).toEqual([
+      expect.objectContaining({
+        routeId: "systools",
+        status: SideNavItemStatus.Pinned,
+        removable: true,
+        showDragHandle: false,
+      }),
+    ]);
 
     store.dispose?.();
     env.traceManager.dispose();
@@ -443,6 +463,37 @@ describe("createShellStore sidebar & toolbox orchestration", () => {
       },
     });
     expect(store.getState().pinnedRouteIds).toEqual(["doc", "aihub", "systools"]);
+
+    // 即使在持久化列表里 systools 排在最前，侧边栏分区仍将其锚定于底部工具区且排在临时选中项之后
+    emit("trace.updated", {
+      updates: {
+        [OperationTraceKeys.shellPinnedRoutes]: "systools,aihub",
+      },
+    });
+    expect(store.getState().pinnedRouteIds).toEqual(["aihub", "systools"]);
+    store.getState().navigate("doc");
+    const sectionsWithTransient = buildSideNavSections(
+      store.getState().pinnedRouteIds,
+      store.getState().activeRoute,
+    );
+    expect(sectionsWithTransient.mainItems.map((i) => i.routeId)).toEqual(["aihub", "doc"]);
+    expect(sectionsWithTransient.bottomUtilityItems.map((i) => i.routeId)).toEqual(["systools"]);
+
+    // 支持移除系统工具，移除后从底部工具区消失；未固定时从百宝箱打开则仅作为底部临时项出现
+    store.getState().unpinRoute("systools");
+    expect(store.getState().pinnedRouteIds).toEqual(["aihub"]);
+    expect(selectSideNavSections(store.getState()).bottomUtilityItems).toEqual([]);
+    store.getState().navigate("systools");
+    const transientSysTools = selectSideNavSections(store.getState());
+    expect(transientSysTools.mainItems.map((i) => i.routeId)).toEqual(["aihub"]);
+    expect(transientSysTools.bottomUtilityItems).toEqual([
+      expect.objectContaining({
+        routeId: "systools",
+        status: SideNavItemStatus.TransientSelected,
+        removable: false,
+        showDragHandle: false,
+      }),
+    ]);
 
     store.dispose?.();
     env.traceManager.dispose();

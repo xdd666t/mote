@@ -58,6 +58,8 @@ export const ShellTestTags = {
   sidebar: "mote-sidebar",
   sidebarResizeHandle: "mote-sidebar-resize-handle",
   sidebarToggle: "topbar-sidebar-toggle",
+  bottomDivider: "mote-sidebar-bottom-divider",
+  bottomGroup: "mote-sidebar-bottom-group",
   footer: "mote-sidebar-footer",
   settingsButton: "nav-settings",
   toolbox: "mote-toolbox-page",
@@ -82,28 +84,39 @@ export const FixedToolboxNavItem: MoteSideNavItem = {
   showDragHandle: false,
 };
 
+export interface SideNavSections {
+  readonly mainItems: readonly MoteSideNavItem[];
+  readonly bottomUtilityItems: readonly MoteSideNavItem[];
+}
+
 /**
- * 构建侧边栏主导航列表：所有已固定工坊（可拖拽排序、右键快速移除）+
- * 若当前激活的是一个未固定工坊，则在末尾附加临时选中项（不污染已固定列表）。
+ * 将侧边栏主导航拆分为上方主工坊区（可拖拽排序与移除 + 临时选中）与下方固定工具区（系统工具等底部锚定项，固定于百宝箱正上方且仍支持移除）。
  */
-export function buildSideNavItems(
+export function buildSideNavSections(
   pinnedRouteIds: readonly MainRouteId[],
   activeRoute: MainRouteId,
-): MoteSideNavItem[] {
+): SideNavSections {
   const normalizedPinned = normalizePinnedRouteIds(pinnedRouteIds);
-  const items: MoteSideNavItem[] = [];
+  const mainItems: MoteSideNavItem[] = [];
+  const bottomUtilityItems: MoteSideNavItem[] = [];
 
   for (const id of normalizedPinned) {
     const meta = getRouteMetaById(id);
     if (!meta) continue;
-    items.push({
+    const isBottom = meta.pinPlacement === "bottom";
+    const entry: MoteSideNavItem = {
       routeId: meta.id,
       label: meta.shortLabel,
       fullLabel: meta.label,
       status: SideNavItemStatus.Pinned,
       removable: true,
-      showDragHandle: true,
-    });
+      showDragHandle: !isBottom,
+    };
+    if (isBottom) {
+      bottomUtilityItems.push(entry);
+    } else {
+      mainItems.push(entry);
+    }
   }
 
   if (
@@ -113,18 +126,34 @@ export function buildSideNavItems(
   ) {
     const meta = getRouteMetaById(activeRoute);
     if (meta && meta.pinEligible) {
-      items.push({
+      const entry: MoteSideNavItem = {
         routeId: meta.id,
         label: meta.shortLabel,
         fullLabel: meta.label,
         status: SideNavItemStatus.TransientSelected,
         removable: false,
         showDragHandle: false,
-      });
+      };
+      if (meta.pinPlacement === "bottom") {
+        bottomUtilityItems.push(entry);
+      } else {
+        mainItems.push(entry);
+      }
     }
   }
 
-  return items;
+  return { mainItems, bottomUtilityItems };
+}
+
+/**
+ * 构建侧边栏主导航完整平铺列表（上方主工坊区 + 底部固定工具区）。
+ */
+export function buildSideNavItems(
+  pinnedRouteIds: readonly MainRouteId[],
+  activeRoute: MainRouteId,
+): MoteSideNavItem[] {
+  const { mainItems, bottomUtilityItems } = buildSideNavSections(pinnedRouteIds, activeRoute);
+  return [...mainItems, ...bottomUtilityItems];
 }
 
 /**

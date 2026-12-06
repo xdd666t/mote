@@ -38,6 +38,7 @@ export const systoolsFeatureManifest: FeatureManifest = {
       "系统工具",
     ],
     pinEligible: true,
+    pinPlacement: "bottom",
     fixedSelectable: false,
     visibleInToolbox: true,
   },
