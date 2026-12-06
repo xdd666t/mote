@@ -2,7 +2,7 @@ import React from "react";
 import { createPortal } from "react-dom";
 import { ArrowRight, FileUp, Loader2, ShieldCheck, X } from "lucide-react";
 import { formatBytes, type LocalFileRef } from "@mote/core-foundation";
-import { analyzeDroppedFiles, type DropActionSuggestion } from "@mote/core-navigation";
+import { analyzeDroppedFiles, useFeatureRegistryRevision, type DropActionSuggestion } from "@mote/core-navigation";
 import { MoteBadge, MoteButton } from "@mote/core-design-system";
 
 export const GlobalDropOverlay: React.FC<{
@@ -12,6 +12,7 @@ export const GlobalDropOverlay: React.FC<{
   readonly onClear: () => void;
   readonly onPickAction: (action: DropActionSuggestion, files: readonly LocalFileRef[]) => void;
 }> = ({ dragActive, staging, droppedFiles, onClear, onPickAction }) => {
+  useFeatureRegistryRevision();
   if (typeof document === "undefined") return null;
   if (!dragActive && !staging && droppedFiles.length === 0) return null;
 

@@ -289,49 +289,4 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		g.Logger.Clear()
 		return map[string]any{"ok": true}, nil
 	})
-
-	reg("engines.snapshot", func(_ context.Context, _ json.RawMessage) (any, error) {
-		return g.EngineRuntime.Snapshot(), nil
-	})
-	reg("engines.rescan", func(_ context.Context, _ json.RawMessage) (any, error) {
-		return g.EngineRuntime.Rescan(), nil
-	})
-	reg("engines.install", func(_ context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct{ EngineID string `json:"engineId"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.EngineRuntime.Install(p.EngineID)
-	})
-	reg("engines.uninstall", func(_ context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct{ EngineID string `json:"engineId"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.EngineRuntime.Uninstall(p.EngineID)
-	})
-	reg("engines.bindCustomPath", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct {
-			EngineID   string `json:"engineId"`
-			BinaryPath string `json:"binaryPath"`
-		}](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.EngineRuntime.BindCustomPath(ctx, p.EngineID, p.BinaryPath)
-	})
-	reg("engines.installModel", func(_ context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct{ ModelID string `json:"modelId"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.EngineRuntime.InstallModel(p.ModelID)
-	})
-	reg("engines.uninstallModel", func(_ context.Context, raw json.RawMessage) (any, error) {
-		p, err := contract.DecodeParams[struct{ ModelID string `json:"modelId"` }](raw)
-		if err != nil {
-			return nil, err
-		}
-		return g.EngineRuntime.UninstallModel(p.ModelID)
-	})
 }

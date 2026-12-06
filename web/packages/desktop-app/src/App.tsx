@@ -14,6 +14,7 @@ import {
   normalizeSettingsSnapshot,
   registerUpdaterPromptPresenter,
 } from "@mote/domain";
+import { BoundlessLifecycleSync } from "@mote/feature-boundless-ui";
 import { registerDesktopUpdaterPresenter } from "@mote/feature-updater-ui";
 import { ensureDesktopFeaturesRegistered } from "./featureRegistry";
 
@@ -180,7 +181,10 @@ export const App: React.FC = () => {
                 extraViewRenderer()
               )
             ) : (
-              <ShellPage routeRenderers={routeRenderers} />
+              <>
+                <BoundlessLifecycleSync />
+                <ShellPage routeRenderers={routeRenderers} />
+              </>
             )}
           </MoteOverlayProvider>
         </ThemeSynchronizer>

@@ -42,13 +42,6 @@ export interface CoreRpcMethodMap {
   "jobs.clearCompleted": { req: Record<string, never>; resp: { removed: number } };
   "diagnostics.queryLogs": { req: { level?: string; scope?: string; keyword?: string; limit?: number }; resp: { entries: unknown[] } };
   "diagnostics.clearLogs": { req: Record<string, never>; resp: { ok: boolean } };
-  "engines.snapshot": { req: Record<string, never>; resp: Record<string, unknown> };
-  "engines.rescan": { req: Record<string, never>; resp: Record<string, unknown> };
-  "engines.install": { req: { engineId: string }; resp: Record<string, unknown> };
-  "engines.uninstall": { req: { engineId: string }; resp: Record<string, unknown> };
-  "engines.bindCustomPath": { req: { engineId: string; binaryPath: string }; resp: Record<string, unknown> };
-  "engines.installModel": { req: { modelId: string }; resp: Record<string, unknown> };
-  "engines.uninstallModel": { req: { modelId: string }; resp: Record<string, unknown> };
 }
 
 export interface CoreBackendEventTopicMap {
@@ -62,5 +55,4 @@ export interface CoreBackendEventTopicMap {
   "updater.progress": Record<string, unknown>;
   "jobs.updated": Record<string, unknown>;
   "jobs.snapshot": Record<string, unknown>;
-  "engines.updated": Record<string, unknown>;
 }

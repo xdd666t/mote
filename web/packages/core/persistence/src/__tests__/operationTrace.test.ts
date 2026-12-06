@@ -43,16 +43,16 @@ describe("OperationTraceManager", () => {
 
     mgr.set(OperationTraceKeys.settingsActiveTab, "backup");
     mgr.setBatch({
-      [OperationTraceKeys.shellActiveRoute]: "engines",
-      [OperationTraceKeys.enginesActiveCategory]: "vision",
+      [OperationTraceKeys.shellActiveRoute]: "systools",
+      [OperationTraceKeys.settingsThemeMode]: "dark",
       [OperationTraceKeys.toolboxSearchQuery]: "pdf",
     });
 
     // 同步恢复（模拟新窗口/页面重建）
     const restored = new OperationTraceManager({ backend });
     expect(restored.get(OperationTraceKeys.settingsActiveTab)).toBe("backup");
-    expect(restored.get(OperationTraceKeys.shellActiveRoute)).toBe("engines");
-    expect(restored.get(OperationTraceKeys.enginesActiveCategory)).toBe("vision");
+    expect(restored.get(OperationTraceKeys.shellActiveRoute)).toBe("systools");
+    expect(restored.get(OperationTraceKeys.settingsThemeMode)).toBe("dark");
     expect(restored.get(OperationTraceKeys.toolboxSearchQuery)).toBe("pdf");
 
     // 立即 flush 应一次性写入 SQLite 批量 RPC
@@ -60,8 +60,8 @@ describe("OperationTraceManager", () => {
     expect(call).toHaveBeenCalledWith("trace.writeBatch", {
       updates: {
         [OperationTraceKeys.settingsActiveTab]: "backup",
-        [OperationTraceKeys.shellActiveRoute]: "engines",
-        [OperationTraceKeys.enginesActiveCategory]: "vision",
+        [OperationTraceKeys.shellActiveRoute]: "systools",
+        [OperationTraceKeys.settingsThemeMode]: "dark",
         [OperationTraceKeys.toolboxSearchQuery]: "pdf",
       },
     });
@@ -134,7 +134,7 @@ describe("OperationTraceManager", () => {
 
     expect(mgr.get(OperationTraceKeys.shellSidebarHidden)).toBe("false");
     expect(mgr.get(OperationTraceKeys.shellSidebarWidth)).toBe("");
-    expect(mgr.get(OperationTraceKeys.shellPinnedRoutes)).toBe("aihub,systools,sysgeek");
+    expect(mgr.get(OperationTraceKeys.shellPinnedRoutes)).toBe("aihub,systools");
 
     mgr.dispose();
   });

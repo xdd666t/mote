@@ -4,6 +4,7 @@ import { ArrowRight, Layers, Search } from "lucide-react";
 import {
   getRegisteredCommandEntries,
   getRegisteredRoutes,
+  useFeatureRegistryRevision,
   type MainRouteId,
 } from "@mote/core-navigation";
 import { MoteBadge, MoteOverlayPortal } from "@mote/core-design-system";
@@ -36,6 +37,8 @@ export const CommandPaletteDialog: React.FC<{
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+
+  const registryRev = useFeatureRegistryRevision();
 
   const allItems = useMemo<PaletteItem[]>(() => {
     const routeItems: PaletteItem[] = getRegisteredRoutes().map((r) => ({
@@ -87,7 +90,7 @@ export const CommandPaletteDialog: React.FC<{
         },
       },
     ];
-  }, [open, onNavigate, onRunCommandEntry, onClose, onOpenJobs]);
+  }, [open, onNavigate, onRunCommandEntry, onClose, onOpenJobs, registryRev]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

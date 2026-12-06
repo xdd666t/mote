@@ -20,14 +20,10 @@
     "@mote/core-persistence": "workspace:*",
     "@mote/domain": "workspace:*",
     "@mote/feature-aihub-ui": "workspace:*",
-    "@mote/feature-doc-ui": "workspace:*",
-    "@mote/feature-engines-ui": "workspace:*",
-    "@mote/feature-media-ui": "workspace:*",
+    "@mote/feature-boundless-ui": "workspace:*",
     "@mote/feature-settings-ui": "workspace:*",
-    "@mote/feature-sysgeek-ui": "workspace:*",
     "@mote/feature-systools-ui": "workspace:*",
-    "@mote/feature-updater-ui": "workspace:*",
-    "@mote/feature-vision-ui": "workspace:*"
+    "@mote/feature-updater-ui": "workspace:*"
   },
   "peerDependencies": {
     "react": "^19.1.0",
