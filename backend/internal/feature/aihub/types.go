@@ -41,8 +41,10 @@ type AIHubSettings struct {
 	CodexSpecifiedAppPath   string                       `json:"codexSpecifiedAppPath,omitempty"`
 	AntigravitySyncIDE       bool                            `json:"antigravitySyncIde"`
 	AntigravitySyncCLI       bool                            `json:"antigravitySyncCli"`
-	AntigravityStrictCLIMode bool                            `json:"antigravityStrictCliMode"`
-	AntigravitySmartRefresh  AntigravitySmartRefreshSettings `json:"antigravitySmartRefresh"`
+	AntigravityStrictCLIMode   bool                            `json:"antigravityStrictCliMode"`
+	AntigravitySmartRefresh    AntigravitySmartRefreshSettings `json:"antigravitySmartRefresh"`
+	LiveQuotaProjectionEnabled bool                            `json:"liveQuotaProjectionEnabled"`
+	QuotaRefreshStrategy       QuotaRefreshStrategySettings    `json:"quotaRefreshStrategy"`
 	WorkBuddyAutoCheckin     WorkBuddyAutoCheckinSettings    `json:"workbuddyAutoCheckin"`
 	TraeAutoCheckin          TraeAutoCheckinSettings      `json:"traeAutoCheckin"`
 	QoderAutoCheckin         QoderAutoCheckinSettings     `json:"qoderAutoCheckin"`
@@ -120,14 +122,16 @@ type OAuthSessionView struct {
 
 // CodexQuota 真实 Codex 5h 主窗口、7d 周窗口与重置次数。
 type CodexQuota struct {
-	HourlyPercentage      int   `json:"hourlyPercentage"`
-	HourlyResetAt         int64 `json:"hourlyResetAt,omitempty"`       // Unix ms
-	HourlyWindowMinutes   int64 `json:"hourlyWindowMinutes,omitempty"` // 默认 300
-	HourlyPresent         bool  `json:"hourlyPresent"`
-	WeeklyPercentage      int   `json:"weeklyPercentage"`
-	WeeklyResetAt         int64 `json:"weeklyResetAt,omitempty"`       // Unix ms
-	WeeklyWindowMinutes   int64 `json:"weeklyWindowMinutes,omitempty"` // 默认 10080
-	WeeklyPresent         bool  `json:"weeklyPresent"`
+	HourlyPercentage      int                  `json:"hourlyPercentage"`
+	HourlyResetAt         int64                `json:"hourlyResetAt,omitempty"`       // Unix ms
+	HourlyWindowMinutes   int64                `json:"hourlyWindowMinutes,omitempty"` // 默认 300
+	HourlyPresent         bool                 `json:"hourlyPresent"`
+	HourlyLive            *LiveQuotaWindowMeta `json:"hourlyLive,omitempty"`
+	WeeklyPercentage      int                  `json:"weeklyPercentage"`
+	WeeklyResetAt         int64                `json:"weeklyResetAt,omitempty"`       // Unix ms
+	WeeklyWindowMinutes   int64                `json:"weeklyWindowMinutes,omitempty"` // 默认 10080
+	WeeklyPresent         bool                 `json:"weeklyPresent"`
+	WeeklyLive            *LiveQuotaWindowMeta `json:"weeklyLive,omitempty"`
 	ResetCreditsAvailable int   `json:"resetCreditsAvailable,omitempty"`
 	CodeReviewPercentage  int   `json:"codeReviewPercentage,omitempty"`
 	CodeReviewPresent     bool  `json:"codeReviewPresent,omitempty"`
@@ -189,9 +193,10 @@ type AntigravityQuotaBucket struct {
 	Label             string   `json:"label"`
 	Percentage        int      `json:"percentage"`
 	RemainingFraction *float64 `json:"remainingFraction,omitempty"`
-	ResetAt           int64    `json:"resetAt,omitempty"`
-	ResetRaw          string   `json:"resetRaw,omitempty"`
-	Exhausted         bool     `json:"exhausted"`
+	ResetAt           int64                `json:"resetAt,omitempty"`
+	ResetRaw          string               `json:"resetRaw,omitempty"`
+	Exhausted         bool                 `json:"exhausted"`
+	Live              *LiveQuotaWindowMeta `json:"live,omitempty"`
 }
 
 // AntigravityModelQuota 表示单个模型的独立配额余量与重置时间。
@@ -522,7 +527,8 @@ type HubSnapshot struct {
 	AccountFingerprintBindings map[string]string             `json:"accountFingerprintBindings,omitempty"`
 	PlatformDefaultProxies     map[string]ProxyBindingConfig `json:"platformDefaultProxies,omitempty"`
 	WakeupTasks                []WakeupTask                  `json:"wakeupTasks,omitempty"`
-	OAuthSession        *OAuthSessionView          `json:"oauthSession,omitempty"`
+	OAuthSession               *OAuthSessionView             `json:"oauthSession,omitempty"`
+	LiveQuotaLogPath           string                        `json:"liveQuotaLogPath,omitempty"`
 }
 
 // SwitchAccountResult 描述一次安全切号操作的结构化回执。
@@ -562,8 +568,10 @@ type SettingsPatchInput struct {
 	CodexSpecifiedAppPath   *string                       `json:"codexSpecifiedAppPath,omitempty"`
 	AntigravitySyncIDE       *bool                            `json:"antigravitySyncIde,omitempty"`
 	AntigravitySyncCLI       *bool                            `json:"antigravitySyncCli,omitempty"`
-	AntigravityStrictCLIMode *bool                            `json:"antigravityStrictCliMode,omitempty"`
-	AntigravitySmartRefresh  *AntigravitySmartRefreshSettings `json:"antigravitySmartRefresh,omitempty"`
+	AntigravityStrictCLIMode   *bool                            `json:"antigravityStrictCliMode,omitempty"`
+	AntigravitySmartRefresh    *AntigravitySmartRefreshSettings `json:"antigravitySmartRefresh,omitempty"`
+	LiveQuotaProjectionEnabled *bool                            `json:"liveQuotaProjectionEnabled,omitempty"`
+	QuotaRefreshStrategy       *QuotaRefreshStrategySettings    `json:"quotaRefreshStrategy,omitempty"`
 	WorkBuddyAutoCheckin     *WorkBuddyAutoCheckinSettings    `json:"workbuddyAutoCheckin,omitempty"`
 	TraeAutoCheckin          *TraeAutoCheckinSettings      `json:"traeAutoCheckin,omitempty"`
 	QoderAutoCheckin         *QoderAutoCheckinSettings     `json:"qoderAutoCheckin,omitempty"`

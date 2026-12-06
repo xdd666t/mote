@@ -3,6 +3,7 @@ package aihub
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -86,7 +87,63 @@ func (s *codexUsageScanner) flushDiskLocked(nowMs int64, force bool) {
 	s.lastFlushAt = nowMs
 }
 
+// HasQuickChanges 仅做轻量的目录 stat 检查判断 Codex 会话 JSONL 是否有指纹变动，用于 20s 后台实时推算低开销巡检。
+func (s *codexUsageScanner) HasQuickChanges(roots []string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadDiskLocked()
+	if s.lastScanAt == 0 {
+		return true
+	}
+	seenDir := make(map[string]struct{})
+	for _, root := range roots {
+		r := strings.TrimSpace(root)
+		if r == "" {
+			continue
+		}
+		for _, sub := range []string{"sessions", "archived_sessions"} {
+			dir := filepath.Clean(filepath.Join(r, sub))
+			dk := strings.ToLower(dir)
+			if _, dup := seenDir[dk]; dup {
+				continue
+			}
+			seenDir[dk] = struct{}{}
+			if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+				continue
+			}
+			foundChange := false
+			_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+				if err != nil || d.IsDir() || foundChange {
+					return nil
+				}
+				if !strings.HasSuffix(strings.ToLower(d.Name()), ".jsonl") {
+					return nil
+				}
+				cacheKey := strings.ToLower(filepath.ToSlash(path))
+				stamp := agFileStamp(path)
+				if stamp == "" {
+					foundChange = true
+					return fs.SkipAll
+				}
+				if cached, ok := s.fileCache[cacheKey]; !ok || cached.Stamp != stamp {
+					foundChange = true
+					return fs.SkipAll
+				}
+				return nil
+			})
+			if foundChange {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *codexUsageScanner) Scan(roots []string, force bool) ([]AGUsageEvent, bool) {
+	return s.ScanCtx(context.Background(), roots, force)
+}
+
+func (s *codexUsageScanner) ScanCtx(ctx context.Context, roots []string, force bool) ([]AGUsageEvent, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loadDiskLocked()
@@ -124,8 +181,17 @@ func (s *codexUsageScanner) Scan(roots []string, force bool) ([]AGUsageEvent, bo
 		}
 	}
 
+	cancelled := false
 	for _, dir := range scanDirs {
+		if ctx != nil && ctx.Err() != nil {
+			cancelled = true
+			break
+		}
 		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if ctx != nil && ctx.Err() != nil {
+				cancelled = true
+				return fs.SkipAll
+			}
 			if err != nil || d.IsDir() {
 				return nil
 			}
@@ -163,6 +229,14 @@ func (s *codexUsageScanner) Scan(roots []string, force bool) ([]AGUsageEvent, bo
 			}
 			return nil
 		})
+		if cancelled {
+			break
+		}
+	}
+	if cancelled {
+		out := make([]AGUsageEvent, len(s.cachedEvents))
+		copy(out, s.cachedEvents)
+		return out, false
 	}
 
 	for k := range s.fileCache {

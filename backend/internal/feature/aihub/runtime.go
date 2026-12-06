@@ -129,9 +129,11 @@ type Runtime struct {
 	previewMu      sync.Mutex
 	importPreviews map[string]*pendingImportBundle
 
-	// 后台定时自动刷新 / 自动签到 / 自动备份 / 定时唤醒 / Antigravity 智能刷新 / 全平台用量统计
+	// 后台定时自动刷新 / 自动签到 / 自动备份 / 定时唤醒 / Antigravity 智能刷新 / 全平台用量统计 / 实时配额推算
 	agUsage          *agUsageService
 	platformUsage    *platformUsageService
+	liveQuota        *liveQuotaManager
+	codexPreGuard    *codexPreGuardController
 	bgCtx            context.Context
 	bgCancel         context.CancelFunc
 	bgWG             sync.WaitGroup
@@ -141,6 +143,7 @@ type Runtime struct {
 	backupWake       chan struct{}
 	wakeupWake       chan struct{}
 	smartRefreshWake chan struct{}
+	liveMonitorWake  chan struct{}
 	closeOnce        sync.Once
 }
 
@@ -257,6 +260,8 @@ func newRuntimeInternal(
 		importPreviews:      make(map[string]*pendingImportBundle),
 		agUsage:             newAGUsageService(paths.DataDir, homeDir, isolatedHost),
 		platformUsage:       newPlatformUsageService(paths.DataDir),
+		liveQuota:           newLiveQuotaManagerWithLog(resolveLiveQuotaLogPath(paths), logger),
+		codexPreGuard:       newCodexPreGuardController(),
 		bgCtx:               bgCtx,
 		bgCancel:            bgCancel,
 		schedWake:           make(chan struct{}, 1),
@@ -265,6 +270,7 @@ func newRuntimeInternal(
 		backupWake:          make(chan struct{}, 1),
 		wakeupWake:          make(chan struct{}, 1),
 		smartRefreshWake:    make(chan struct{}, 1),
+		liveMonitorWake:     make(chan struct{}, 1),
 		state:               defaultStateV4(),
 	}
 	r.loadOrMigrateState()
@@ -274,6 +280,7 @@ func newRuntimeInternal(
 	r.startAutoBackupLoop()
 	r.startWakeupLoop()
 	r.startAntigravitySmartRefreshLoop()
+	r.startCodexLiveMonitorLoop()
 	return r
 }
 
@@ -351,7 +358,7 @@ func (r *Runtime) loadOrMigrateState() {
 	if raw, ok, err := r.store.GetDocument(context.Background(), aihubNamespace, aihubStateKeyV4); err == nil && ok && strings.TrimSpace(raw) != "" {
 		var loaded persistedHubStateV4
 		if json.Unmarshal([]byte(raw), &loaded) == nil {
-			needSave := !loaded.SwitchRestartMigrated || !loaded.SafetyDefaultsMigrated || !loaded.AntigravityGuardDefaultsMigrated || !loaded.SafeRefreshCadenceMigrated
+			needSave := !loaded.SwitchRestartMigrated || !loaded.SafetyDefaultsMigrated || !loaded.AntigravityGuardDefaultsMigrated || !loaded.SafeRefreshCadenceMigrated || !loaded.LiveQuotaDefaultMigrated || !loaded.QuotaRefreshStrategyMigrated
 			normalizeLoadedStateV4(&loaded)
 			if syncAccountTagsIntoRegistry(&loaded) {
 				needSave = true
@@ -424,24 +431,29 @@ func (r *Runtime) invalidateReconcileCache() {
 	r.reconcileMu.Unlock()
 }
 
-// Snapshot 返回零凭据且完成本机磁盘对账的完整三平台快照。
+// Snapshot 返回零凭据且完成本机磁盘对账与实时消费投影的完整快照。
 func (r *Runtime) Snapshot() HubSnapshot {
-	return r.snapshotInternal(false, false)
+	return r.snapshotInternal(false, false, true)
 }
 
 // snapshotFast 复用已有本机对账缓存生成快照，供轻量设置切换（币种/隐私/策略等）毫秒级返回。
 func (r *Runtime) snapshotFast() HubSnapshot {
-	return r.snapshotInternal(false, true)
+	return r.snapshotInternal(false, true, true)
+}
+
+// snapshotAuthoritative 返回不叠加本地消费估算的纯远端权威快照，专供 AutoGuard 低额告警/自动切号使用。
+func (r *Runtime) snapshotAuthoritative() HubSnapshot {
+	return r.snapshotInternal(false, true, false)
 }
 
 // ReconcileLocal 强制穿透缓存重新对账本机三平台客户端与磁盘凭据状态。
 func (r *Runtime) ReconcileLocal() HubSnapshot {
-	snap := r.snapshotInternal(true, false)
+	snap := r.snapshotInternal(true, false, true)
 	r.broadcastSnapshotWith(snap)
 	return snap
 }
 
-func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile bool) HubSnapshot {
+func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile, applyLiveProjection bool) HubSnapshot {
 	r.mu.RLock()
 	settings := r.state.Settings
 	customPaths := make(map[string]string, len(settings.CustomClientPaths))
@@ -449,6 +461,7 @@ func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile bool) Hub
 		customPaths[k] = v
 	}
 	settings.CustomClientPaths = customPaths
+	settings.QuotaRefreshStrategy.PlatformAutoRefresh = normalizePlatformAutoRefreshMap(settings.QuotaRefreshStrategy.PlatformAutoRefresh)
 
 	activeMap := make(map[string]string, len(r.state.ActiveAccountIDs))
 	for k, v := range r.state.ActiveAccountIDs {
@@ -522,6 +535,9 @@ func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile bool) Hub
 	}
 	r.oauthMu.Unlock()
 
+	if applyLiveProjection && r.liveQuota != nil {
+		r.liveQuota.applyLiveProjectionsToPublic(settings.LiveQuotaProjectionEnabled, settings.QuotaRefreshStrategy.LocalProjectAntigravity, settings.QuotaRefreshStrategy.LocalProjectCodex, agPublic, codexPublic)
+	}
 	clients, resolvedActive := r.reconcileClientsCached(forceReconcile, allowStaleReconcile, settings, activeMap, codexStored, agStored, wbStored, traeStored, qoderStored, kiroStored, cursorStored)
 	summary := computeSummary(codexPublic, agPublic, wbPublic, traePublic, qoderPublic, kiroPublic, cursorPublic, clients, recycledCount)
 
@@ -546,7 +562,8 @@ func (r *Runtime) snapshotInternal(forceReconcile, allowStaleReconcile bool) Hub
 		AccountFingerprintBindings: accFPs,
 		PlatformDefaultProxies:     platProxies,
 		WakeupTasks:                wakeupTasks,
-		OAuthSession:        oauthCopy,
+		OAuthSession:               oauthCopy,
+		LiveQuotaLogPath:           r.liveQuota.LogPath(),
 	}
 }
 

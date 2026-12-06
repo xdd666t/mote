@@ -205,8 +205,9 @@ type AGBucketEstimate struct {
 	ObservedRequests   int      `json:"observedRequests"`
 	Confidence         string   `json:"confidence"` // "high" | "medium" | "low" | "prior"
 	Source             string   `json:"source"`     // "calibrated" | "ewma" | "prior"
-	HasRemoteGap       bool     `json:"hasRemoteGap,omitempty"`
-	ExpectedPacePct    *float64 `json:"expectedPacePct,omitempty"` // 周限额 7 天匀速参考剩余百分比
+	HasRemoteGap       bool                 `json:"hasRemoteGap,omitempty"`
+	ExpectedPacePct    *float64             `json:"expectedPacePct,omitempty"` // 周限额 7 天匀速参考剩余百分比
+	Live               *LiveQuotaWindowMeta `json:"live,omitempty"`
 }
 
 // AGSmartRefreshRuntimeStatus 描述消费驱动智能刷新引擎对当前活跃账号的实时遥测态。

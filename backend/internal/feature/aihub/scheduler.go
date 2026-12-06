@@ -92,6 +92,10 @@ func (r *Runtime) startActiveAccountScheduler() {
 
 // refreshActiveAccountsOnly 低频刷新三平台当前激活的 1~3 个账号并评估低额预警/自动切号；自动跳过异常/冷却中账号。
 func (r *Runtime) refreshActiveAccountsOnly(ctx context.Context) {
+	strat := r.currentRefreshStrategy()
+	if isTimeInQuietHours(strat, time.Now()) {
+		return
+	}
 	snap := r.Snapshot()
 	active := snap.ActiveAccountIDs
 	if len(active) == 0 {
@@ -99,41 +103,47 @@ func (r *Runtime) refreshActiveAccountsOnly(ctx context.Context) {
 	}
 	now := time.Now()
 	changed := false
-	if cid := strings.TrimSpace(active[PlatformCodex]); cid != "" {
-		if acc, ok := r.findCodexAccount(cid); ok && !shouldSkipCodexBackgroundRefresh(acc) {
-			if allowed, _ := r.riskGuard.canAutoRefreshAccount(PlatformCodex, cid, now); allowed {
-				r.riskGuard.markAutoRefreshAttempt(PlatformCodex, cid, now)
-				if err := r.refreshFlight.Do(ctx, PlatformCodex+":"+cid, func() error {
-					return r.refreshCodexAccountWithMode(ctx, cid, false)
-				}); err == nil {
-					changed = true
-					r.evaluateAutoGuard(ctx, PlatformCodex)
+	if isPlatformAutoRefreshEnabled(strat, PlatformCodex) {
+		if cid := strings.TrimSpace(active[PlatformCodex]); cid != "" {
+			if acc, ok := r.findCodexAccount(cid); ok && !shouldSkipCodexBackgroundRefresh(acc) {
+				if allowed, _ := r.riskGuard.canAutoRefreshAccount(PlatformCodex, cid, now); allowed {
+					r.riskGuard.markAutoRefreshAttempt(PlatformCodex, cid, now)
+					if err := r.refreshFlight.Do(ctx, PlatformCodex+":"+cid, func() error {
+						return r.refreshCodexAccountWithMode(ctx, cid, false)
+					}); err == nil {
+						changed = true
+						r.evaluateAutoGuard(ctx, PlatformCodex)
+					}
 				}
 			}
 		}
 	}
-	if aid := strings.TrimSpace(active[PlatformAntigravity]); aid != "" {
-		if acc, ok := r.findAntigravityAccount(aid); ok && !shouldSkipAntigravityBackgroundRefresh(acc) {
-			if allowed, _ := r.riskGuard.canAutoRefreshAccount(PlatformAntigravity, aid, now); allowed {
-				r.riskGuard.markAutoRefreshAttempt(PlatformAntigravity, aid, now)
-				if err := r.refreshFlight.Do(ctx, PlatformAntigravity+":"+aid, func() error {
-					return r.refreshAntigravityAccountWithMode(ctx, aid, false, false)
-				}); err == nil {
-					changed = true
-					r.evaluateAutoGuard(ctx, PlatformAntigravity)
+	if isPlatformAutoRefreshEnabled(strat, PlatformAntigravity) {
+		if aid := strings.TrimSpace(active[PlatformAntigravity]); aid != "" {
+			if acc, ok := r.findAntigravityAccount(aid); ok && !shouldSkipAntigravityBackgroundRefresh(acc) {
+				if allowed, _ := r.riskGuard.canAutoRefreshAccount(PlatformAntigravity, aid, now); allowed {
+					r.riskGuard.markAutoRefreshAttempt(PlatformAntigravity, aid, now)
+					if err := r.refreshFlight.Do(ctx, PlatformAntigravity+":"+aid, func() error {
+						return r.refreshAntigravityAccountWithMode(ctx, aid, false, false)
+					}); err == nil {
+						changed = true
+						r.evaluateAutoGuard(ctx, PlatformAntigravity)
+					}
 				}
 			}
 		}
 	}
-	if wid := strings.TrimSpace(active[PlatformWorkBuddy]); wid != "" {
-		if acc, ok := r.findWorkBuddyAccount(wid); ok && !shouldSkipWorkBuddyBackgroundRefresh(acc) {
-			if allowed, _ := r.riskGuard.canAutoRefreshAccount(PlatformWorkBuddy, wid, now); allowed {
-				r.riskGuard.markAutoRefreshAttempt(PlatformWorkBuddy, wid, now)
-				if err := r.refreshFlight.Do(ctx, PlatformWorkBuddy+":"+wid, func() error {
-					return r.refreshWorkBuddyAccount(ctx, wid)
-				}); err == nil {
-					changed = true
-					r.evaluateAutoGuard(ctx, PlatformWorkBuddy)
+	if isPlatformAutoRefreshEnabled(strat, PlatformWorkBuddy) {
+		if wid := strings.TrimSpace(active[PlatformWorkBuddy]); wid != "" {
+			if acc, ok := r.findWorkBuddyAccount(wid); ok && !shouldSkipWorkBuddyBackgroundRefresh(acc) {
+				if allowed, _ := r.riskGuard.canAutoRefreshAccount(PlatformWorkBuddy, wid, now); allowed {
+					r.riskGuard.markAutoRefreshAttempt(PlatformWorkBuddy, wid, now)
+					if err := r.refreshFlight.Do(ctx, PlatformWorkBuddy+":"+wid, func() error {
+						return r.refreshWorkBuddyAccount(ctx, wid)
+					}); err == nil {
+						changed = true
+						r.evaluateAutoGuard(ctx, PlatformWorkBuddy)
+					}
 				}
 			}
 		}
@@ -148,6 +158,10 @@ func (r *Runtime) refreshActiveAccountsOnly(ctx context.Context) {
 
 // refreshAllBackground 后台定时全量巡检：严格串行（并发=1）+ 账号间随机抖动 + 自动跳过禁用/风控/冷却中账号。
 func (r *Runtime) refreshAllBackground(ctx context.Context) {
+	strat := r.currentRefreshStrategy()
+	if isTimeInQuietHours(strat, time.Now()) {
+		return
+	}
 	r.mu.RLock()
 	planFilter := make(map[string]struct{}, len(r.state.Settings.CodexRefreshPlanFilter))
 	for _, p := range r.state.Settings.CodexRefreshPlanFilter {
@@ -156,29 +170,35 @@ func (r *Runtime) refreshAllBackground(ctx context.Context) {
 		}
 	}
 	var targets []refreshTarget
-	for _, a := range r.state.CodexAccounts {
-		if shouldSkipCodexBackgroundRefresh(a) {
-			continue
-		}
-		if len(planFilter) > 0 {
-			pt := strings.ToUpper(strings.TrimSpace(a.PlanType))
-			if _, ok := planFilter[pt]; !ok {
+	if isPlatformAutoRefreshEnabled(strat, PlatformCodex) {
+		for _, a := range r.state.CodexAccounts {
+			if shouldSkipCodexBackgroundRefresh(a) {
 				continue
 			}
+			if len(planFilter) > 0 {
+				pt := strings.ToUpper(strings.TrimSpace(a.PlanType))
+				if _, ok := planFilter[pt]; !ok {
+					continue
+				}
+			}
+			targets = append(targets, refreshTarget{PlatformCodex, a.ID, nonEmptyOr(a.DisplayName, a.Email)})
 		}
-		targets = append(targets, refreshTarget{PlatformCodex, a.ID, nonEmptyOr(a.DisplayName, a.Email)})
 	}
-	for _, a := range r.state.AntigravityAccounts {
-		if shouldSkipAntigravityBackgroundRefresh(a) {
-			continue
+	if isPlatformAutoRefreshEnabled(strat, PlatformAntigravity) {
+		for _, a := range r.state.AntigravityAccounts {
+			if shouldSkipAntigravityBackgroundRefresh(a) {
+				continue
+			}
+			targets = append(targets, refreshTarget{PlatformAntigravity, a.ID, nonEmptyOr(a.Email, a.DisplayName)})
 		}
-		targets = append(targets, refreshTarget{PlatformAntigravity, a.ID, nonEmptyOr(a.Email, a.DisplayName)})
 	}
-	for _, a := range r.state.WorkBuddyAccounts {
-		if shouldSkipWorkBuddyBackgroundRefresh(a) {
-			continue
+	if isPlatformAutoRefreshEnabled(strat, PlatformWorkBuddy) {
+		for _, a := range r.state.WorkBuddyAccounts {
+			if shouldSkipWorkBuddyBackgroundRefresh(a) {
+				continue
+			}
+			targets = append(targets, refreshTarget{PlatformWorkBuddy, a.ID, nonEmptyOr(a.Nickname, a.Email)})
 		}
-		targets = append(targets, refreshTarget{PlatformWorkBuddy, a.ID, nonEmptyOr(a.Nickname, a.Email)})
 	}
 	targets = r.appendNewPlatformRefreshTargetsLocked("all", targets, true)
 	r.mu.RUnlock()

@@ -335,6 +335,8 @@ type persistedHubStateV4 struct {
 	SafetyDefaultsMigrated           bool                 `json:"safetyDefaultsMigrated,omitempty"`
 	AntigravityGuardDefaultsMigrated bool                 `json:"antigravityGuardDefaultsMigrated,omitempty"`
 	SafeRefreshCadenceMigrated       bool                 `json:"safeRefreshCadenceMigrated,omitempty"`
+	LiveQuotaDefaultMigrated         bool                 `json:"liveQuotaDefaultMigrated,omitempty"`
+	QuotaRefreshStrategyMigrated     bool                 `json:"quotaRefreshStrategyMigrated,omitempty"`
 }
 
 type wbCheckinSchedule struct {
@@ -354,8 +356,10 @@ func defaultStateV4() persistedHubStateV4 {
 			CustomClientPaths:        map[string]string{},
 			AntigravitySyncIDE:       true,
 			AntigravitySyncCLI:       true,
-			AntigravityStrictCLIMode: false,
-			AntigravitySmartRefresh:  defaultAntigravitySmartRefreshSettings(),
+			AntigravityStrictCLIMode:   false,
+			AntigravitySmartRefresh:    defaultAntigravitySmartRefreshSettings(),
+			LiveQuotaProjectionEnabled: true,
+			QuotaRefreshStrategy:       defaultQuotaRefreshStrategySettings(),
 			WorkBuddyAutoCheckin: WorkBuddyAutoCheckinSettings{
 				Enabled:   false,
 				StartTime: "08:30",
@@ -405,6 +409,8 @@ func defaultStateV4() persistedHubStateV4 {
 		SafetyDefaultsMigrated:           true,
 		AntigravityGuardDefaultsMigrated: true,
 		SafeRefreshCadenceMigrated:       true,
+		LiveQuotaDefaultMigrated:         true,
+		QuotaRefreshStrategyMigrated:     true,
 	}
 }
 
@@ -508,6 +514,11 @@ func normalizeLoadedStateV4(s *persistedHubStateV4) {
 		}
 		s.SafeRefreshCadenceMigrated = true
 	}
+	if !s.LiveQuotaDefaultMigrated {
+		s.Settings.LiveQuotaProjectionEnabled = true
+		s.LiveQuotaDefaultMigrated = true
+	}
+	normalizeQuotaRefreshStrategyState(s)
 }
 
 // migrateV3ToV4 将旧版 hub_state_v3 无损迁入 v4 结构。

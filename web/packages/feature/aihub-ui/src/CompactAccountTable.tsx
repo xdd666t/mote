@@ -26,7 +26,7 @@ import {
   planBadgeTone,
   quotaTone,
 } from "./platformMeta";
-import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
+import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
 import { AccountOverflowMenu } from "./cards/AccountCardFooter";
 import { AntigravityCliActionButton } from "./cards/AntigravityCliActionButton";
 import { resolveAntigravityAlertAction, type AntigravityAlertAction } from "./cards/antigravityErrorAction";
@@ -40,6 +40,7 @@ export interface UnifiedTableRow {
   readonly tags?: readonly string[];
   readonly planLabel: string;
   readonly quotaSummary: string;
+  readonly quotaTooltip?: string;
   readonly quotaPercent?: number;
   readonly resetHint?: string;
   readonly statusWarn?: string;
@@ -71,6 +72,12 @@ export function buildUnifiedTableRows(
         : eff
           ? `5h ${eff.hourly?.percentage ?? q?.hourlyPercentage ?? 0}% · 7d ${eff.weekly?.percentage ?? q?.weeklyPercentage ?? 0}%`
           : "待刷新";
+    const codexTips = [
+      eff?.hourly?.live ? `5h: ${formatLiveQuotaTooltip(eff.hourly.live) ?? ""}` : "",
+      eff?.weekly?.live ? `7d: ${formatLiveQuotaTooltip(eff.weekly.live) ?? ""}` : "",
+    ]
+      .filter((s) => s.length > 4)
+      .join("\n");
     rows.push({
       platform: "codex",
       id: a.id,
@@ -80,6 +87,7 @@ export function buildUnifiedTableRows(
       tags: a.tags,
       planLabel: (a.planType || (a.authMode === "apikey" ? "API KEY" : "CHATGPT")).toUpperCase(),
       quotaSummary: summary,
+      quotaTooltip: codexTips || undefined,
       quotaPercent: a.authMode === "apikey" ? undefined : eff && eff.minPercentage >= 0 ? eff.minPercentage : undefined,
       resetHint: eff?.hourly?.resetLabel || eff?.weekly?.resetLabel,
       statusWarn: a.disabled ? a.disabledReason || "已失效" : a.requiresReauth ? a.reauthReason || "需重新授权" : a.quotaError,
@@ -102,6 +110,13 @@ export function buildUnifiedTableRows(
             ? "需账号验证"
             : "待刷新";
     const rawAction = resolveAntigravityAlertAction(a, agyCliOpts);
+    const agTips = eff.buckets
+      .map(({ bucket, effective }) => {
+        const tip = formatLiveQuotaTooltip(effective.live);
+        return tip ? `${bucket.label}: ${tip}` : "";
+      })
+      .filter(Boolean)
+      .join("\n");
     rows.push({
       platform: "antigravity",
       id: a.id,
@@ -111,6 +126,7 @@ export function buildUnifiedTableRows(
       tags: a.tags,
       planLabel: formatAntigravityTier(q?.subscriptionTier),
       quotaSummary: summary,
+      quotaTooltip: agTips || undefined,
       quotaPercent: eff.minPercentage >= 0 ? eff.minPercentage : undefined,
       resetHint: eff.buckets[0]?.effective.resetLabel,
       statusWarn: a.disabled ? a.disabledReason || "已失效" : a.requiresReauth || q?.isForbidden ? a.quotaError || "需验证" : a.quotaError,
@@ -380,7 +396,7 @@ export const CompactAccountTable: React.FC<{
                     ))}
                   </div>
                 </td>
-                <td className="px-3 py-2.5 font-mono tabular-nums">
+                <td className="px-3 py-2.5 font-mono tabular-nums" title={row.quotaTooltip}>
                   <div className="flex items-center gap-2">
                     <span style={{ color: "var(--mote-text-primary)" }}>{row.quotaSummary}</span>
                     {row.quotaPercent !== undefined && (

@@ -360,12 +360,35 @@ func ComputeTaskbarOverlayRect(
 	return ComputeTaskbarOverlayRectWithPlan(cfg, dpi, plan, taskbar, tray, monitor)
 }
 
-// HitTestAISlot 返回局部横坐标 localX 命中的 AI 槽位索引（未命中返回 -1）。
-func (p OverlayLayoutPlan) HitTestAISlot(localX int) int {
+// OverlayHitZone 描述任务栏叠加层中单个可悬停/点击交互分区的局部水平命中区。
+type OverlayHitZone struct {
+	Kind   string // "" | "net" | "perf" | "ai"
+	AISlot int    // Kind=="ai" 时为 0..len(AISlots)-1，否则为 -1
+	Left   int
+	Right  int
+}
+
+// HitTestZone 返回局部横坐标 localX 命中的交互分区（网速 / CPU&RAM / AI 额度槽）。
+func (p OverlayLayoutPlan) HitTestZone(localX int) OverlayHitZone {
 	for i, s := range p.AISlots {
 		if localX >= s.Left-4 && localX <= s.Right+4 {
-			return i
+			return OverlayHitZone{Kind: "ai", AISlot: i, Left: s.Left, Right: s.Right}
 		}
+	}
+	if p.ShowCpuRam && localX >= p.CpuLeft-4 && localX <= p.CpuRight+4 {
+		return OverlayHitZone{Kind: "perf", AISlot: -1, Left: p.CpuLeft, Right: p.CpuRight}
+	}
+	if p.ShowNet && localX >= p.NetLeft-4 && localX <= p.NetRight+4 {
+		return OverlayHitZone{Kind: "net", AISlot: -1, Left: p.NetLeft, Right: p.NetRight}
+	}
+	return OverlayHitZone{AISlot: -1}
+}
+
+// HitTestAISlot 返回局部横坐标 localX 命中的 AI 槽位索引（未命中返回 -1）。
+func (p OverlayLayoutPlan) HitTestAISlot(localX int) int {
+	z := p.HitTestZone(localX)
+	if z.Kind == "ai" {
+		return z.AISlot
 	}
 	return -1
 }

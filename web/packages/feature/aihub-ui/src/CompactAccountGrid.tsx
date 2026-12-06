@@ -38,7 +38,7 @@ import {
   planBadgeTone,
   quotaTone,
 } from "./platformMeta";
-import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
+import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
 import { AccountOverflowMenu } from "./cards/AccountCardFooter";
 import { AntigravityCliActionButton } from "./cards/AntigravityCliActionButton";
 import { resolveAntigravityAlertAction, type AntigravityAlertAction } from "./cards/antigravityErrorAction";
@@ -50,7 +50,7 @@ interface CompactItem {
   readonly rawIdentity: string;
   readonly planLabel: string;
   readonly isActive: boolean;
-  readonly chips: readonly { readonly label: string; readonly pct: number; readonly hint?: string }[];
+  readonly chips: readonly { readonly label: string; readonly pct: number; readonly hint?: string; readonly tooltip?: string }[];
   readonly creditsText?: string;
   readonly warning?: string;
   readonly cliAction?: Extract<AntigravityAlertAction, { readonly kind: "install_cli" | "refresh" }> | null;
@@ -128,9 +128,23 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
 
   for (const a of codexAccounts) {
     const eff = getEffectiveCodexQuota(a.quota, nowMs);
-    const chips: { label: string; pct: number; hint?: string }[] = [];
-    if (eff?.hourly) chips.push({ label: "5h", pct: eff.hourly.percentage, hint: eff.hourly.resetLabel });
-    if (eff?.weekly) chips.push({ label: "7d", pct: eff.weekly.percentage, hint: eff.weekly.resetLabel });
+    const chips: { label: string; pct: number; hint?: string; tooltip?: string }[] = [];
+    if (eff?.hourly) {
+      chips.push({
+        label: "5h",
+        pct: eff.hourly.percentage,
+        hint: eff.hourly.resetLabel,
+        tooltip: formatLiveQuotaTooltip(eff.hourly.live),
+      });
+    }
+    if (eff?.weekly) {
+      chips.push({
+        label: "7d",
+        pct: eff.weekly.percentage,
+        hint: eff.weekly.resetLabel,
+        tooltip: formatLiveQuotaTooltip(eff.weekly.live),
+      });
+    }
     items.push({
       platform: "codex",
       id: a.id,
@@ -151,6 +165,7 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
       label: bucket.label.replace(/\s*·\s*/g, " "),
       pct: effective.percentage,
       hint: effective.resetLabel,
+      tooltip: formatLiveQuotaTooltip(effective.live),
     }));
     const rawAction = resolveAntigravityAlertAction(a, {
       agyCliReady,
@@ -361,7 +376,13 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                   return (
                     <div
                       key={c.label}
-                      title={c.hint ? `${c.label}: ${c.pct}% (${c.hint})` : `${c.label}: ${c.pct}%`}
+                      title={
+                        c.tooltip
+                          ? `${c.label}: ${c.pct}% · ${c.tooltip}`
+                          : c.hint
+                            ? `${c.label}: ${c.pct}% (${c.hint})`
+                            : `${c.label}: ${c.pct}%`
+                      }
                       className="flex flex-col gap-1 rounded-[7px] px-2 py-1"
                       style={{ backgroundColor: "var(--mote-surface-subtle)" }}
                     >

@@ -48,6 +48,7 @@ export interface AIHubAccountActionsSlice {
     options?: boolean | SwitchAccountCallOptions,
   ) => Promise<boolean>;
   readonly refreshActiveOnForeground: (scope: AIPlatformScope) => Promise<void>;
+  readonly recomputeLiveQuota: () => Promise<void>;
   readonly reorderAccounts: (platform: AIPlatformId, orderedIds: string[]) => Promise<void>;
   readonly updateAccountMeta: (
     platform: AIPlatformId,
@@ -577,6 +578,21 @@ export function createAIHubAccountActionsSlice(
     openPath: async (path) => {
       if (!path) return;
       await env.backend.call("host.openPath", { path }).catch(() => {});
+    },
+
+    recomputeLiveQuota: async () => {
+      try {
+        const res = await env.backend.call("aihub.recomputeLiveQuota", {});
+        if (res.snapshot) {
+          applySnapshot(res.snapshot as unknown as AIHubSnapshot);
+        }
+        const changed = Boolean(res.agChanged || res.codexChanged);
+        showMoteToast(
+          changed ? "已重算本地消费推算余量并刷新界面" : "已完成本地重算（当前推算值已是最新）",
+        );
+      } catch (err) {
+        showMoteToast(err instanceof Error ? err.message : "重算本地推算失败");
+      }
     },
   };
 }

@@ -248,6 +248,7 @@ func (r *Runtime) buildCodexSummaries(accounts []storedCodexAccount, events []AG
 		win := resolveCodexCycleWindow(acc.Quota, nowMs)
 		st := aggregateEventsForAccount(PlatformCodex, events, key, win.startMs, nowMs, rates, pricingMode)
 		buckets := r.estimateCodexBuckets(acc, events, rates, pricingMode, nowMs, false)
+		r.injectLiveBucketEstimates(PlatformCodex, acc.ID, resolveCodexQuotaAnchorAtMs(acc), buckets)
 
 		predW := codexPriorBudgetUsd(tier, "weekly")
 		remW := predW
@@ -293,6 +294,10 @@ func (r *Runtime) buildCodexSummaries(accounts []storedCodexAccount, events []AG
 }
 
 func (r *Runtime) estimateCodexBuckets(acc storedCodexAccount, events []AGUsageEvent, rates []AGPricingRate, pricingMode string, nowMs int64, write bool) []AGBucketEstimate {
+	return r.estimateCodexBucketsWithGuard(acc, events, rates, pricingMode, nowMs, write, false, false)
+}
+
+func (r *Runtime) estimateCodexBucketsWithGuard(acc storedCodexAccount, events []AGUsageEvent, rates []AGPricingRate, pricingMode string, nowMs int64, write, suppress5h, suppressWeekly bool) []AGBucketEstimate {
 	if acc.AuthMode == "apikey" || r.platformUsage == nil {
 		return nil
 	}
@@ -307,7 +312,7 @@ func (r *Runtime) estimateCodexBuckets(acc storedCodexAccount, events []AGUsageE
 			{BucketKey: "codex:weekly", PoolKey: "codex", Period: "weekly", Label: "Codex · Weekly", RemainingFraction: 1, CycleStartMs: nowMs - agSevenDaysMs, PredictedTotalUsd: pW, RemainingUsd: pW, Confidence: "prior", Source: "prior"},
 		}
 	}
-	addBucket := func(bKey, period, label string, pct int, resetAt, winMins int64, defaultWinMs int64) {
+	addBucket := func(bKey, period, label string, pct int, resetAt, winMins int64, defaultWinMs int64, suppressMem bool) {
 		winMs := defaultWinMs
 		if winMins > 0 {
 			winMs = winMins * 60 * 1000
@@ -329,16 +334,16 @@ func (r *Runtime) estimateCodexBuckets(acc storedCodexAccount, events []AGUsageE
 			PriorBudgetUsd:    codexPriorBudgetUsd(tier, period),
 		}
 		if write {
-			out = append(out, r.platformUsage.calibrator.ObserveAndEstimate(in, st.costSum, st.totalTok, st.reqCount, st.unpricedCnt, nowMs))
+			out = append(out, r.platformUsage.calibrator.ObserveAndEstimateWithGuard(in, st.costSum, st.totalTok, st.reqCount, st.unpricedCnt, nowMs, suppressMem))
 		} else {
 			out = append(out, r.platformUsage.calibrator.EstimateOnly(in, st.costSum, st.totalTok, st.reqCount, st.unpricedCnt, nowMs))
 		}
 	}
 	if acc.Quota.HourlyPresent {
-		addBucket("codex:5h", "5h", "Codex · 5h 主窗口", acc.Quota.HourlyPercentage, acc.Quota.HourlyResetAt, acc.Quota.HourlyWindowMinutes, agFiveHoursMs)
+		addBucket("codex:5h", "5h", "Codex · 5h 主窗口", acc.Quota.HourlyPercentage, acc.Quota.HourlyResetAt, acc.Quota.HourlyWindowMinutes, agFiveHoursMs, suppress5h)
 	}
 	if acc.Quota.WeeklyPresent {
-		addBucket("codex:weekly", "weekly", "Codex · 7d 周窗口", acc.Quota.WeeklyPercentage, acc.Quota.WeeklyResetAt, acc.Quota.WeeklyWindowMinutes, agSevenDaysMs)
+		addBucket("codex:weekly", "weekly", "Codex · 7d 周窗口", acc.Quota.WeeklyPercentage, acc.Quota.WeeklyResetAt, acc.Quota.WeeklyWindowMinutes, agSevenDaysMs, suppressWeekly)
 	}
 	return out
 }

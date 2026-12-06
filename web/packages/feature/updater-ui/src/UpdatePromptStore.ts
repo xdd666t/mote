@@ -20,6 +20,7 @@ export interface UpdatePromptDerivedView {
   readonly progressPercent: number;
   readonly titleText: string;
   readonly statusBannerText: string;
+  readonly notesMarkdown: string;
   readonly noteLines: readonly string[];
   readonly canRetry: boolean;
   readonly isPrimaryDisabled: boolean;
@@ -111,6 +112,7 @@ export function deriveUpdatePromptView(
     progressPercent,
     titleText,
     statusBannerText,
+    notesMarkdown: rawNotes,
     noteLines,
     canRetry,
     isPrimaryDisabled,

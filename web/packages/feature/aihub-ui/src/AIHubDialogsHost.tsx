@@ -12,6 +12,7 @@ import { AIHubSettingsDialog } from "./dialogs/AIHubSettingsDialog";
 import { BackupExportDialog } from "./dialogs/BackupExportDialog";
 import { GroupManagerDialog } from "./dialogs/GroupManagerDialog";
 import { ImportWizardDialog } from "./dialogs/ImportWizardDialog";
+import { QuotaRefreshStrategyDialog } from "./dialogs/QuotaRefreshStrategyDialog";
 import { RecycleBinDialog } from "./dialogs/RecycleBinDialog";
 import { SwitchHistoryDialog } from "./dialogs/SwitchHistoryDialog";
 import { TagManagerDialog } from "./dialogs/TagManagerDialog";
@@ -57,6 +58,7 @@ export const AIHubDialogsHost: React.FC<{
     groupManagerOpen,
     tagManagerOpen,
     settingsDialogOpen,
+    refreshStrategyDialogOpen,
     metaEditTarget,
     deleteTarget,
   } = AIHubStoreContext.useShallowSelector((s) => ({
@@ -76,6 +78,7 @@ export const AIHubDialogsHost: React.FC<{
     groupManagerOpen: s.groupManagerOpen,
     tagManagerOpen: s.tagManagerOpen,
     settingsDialogOpen: s.settingsDialogOpen,
+    refreshStrategyDialogOpen: s.refreshStrategyDialogOpen,
     metaEditTarget: s.metaEditTarget,
     deleteTarget: s.deleteTarget,
   }));
@@ -233,12 +236,28 @@ export const AIHubDialogsHost: React.FC<{
         clients={snap?.clients ?? []}
         onClose={() => store.getState().setSettingsDialogOpen(false)}
         onSave={(patch) => store.getState().updateSettings(patch)}
+        onOpenRefreshStrategy={() => {
+          store.getState().setSettingsDialogOpen(false);
+          store.getState().setRefreshStrategyDialogOpen(true);
+        }}
         onPickClientExe={(lbl) => store.getState().pickClientExecutable(lbl)}
         onPickDirectory={(t) => store.getState().pickDirectory(t)}
         onCheckinAllWorkBuddy={() => store.getState().performWorkBuddyCheckinAll()}
         onCheckinAllPlatform={(p) => store.getState().performPlatformCheckinAll(p)}
         onListCheckinLogs={(p) => store.getState().listCheckinLogs(p)}
         onClearCheckinLogs={(p) => store.getState().clearCheckinLogs(p)}
+      />
+
+      <QuotaRefreshStrategyDialog
+        open={refreshStrategyDialogOpen}
+        initialPlatform={activePlatform}
+        settings={settings}
+        liveQuotaLogPath={snap?.liveQuotaLogPath}
+        onClose={() => store.getState().setRefreshStrategyDialogOpen(false)}
+        onSave={(patch) => store.getState().updateSettings(patch)}
+        onRecomputeLiveQuota={() => store.getState().recomputeLiveQuota()}
+        onOpenPath={(p) => void store.getState().openPath(p)}
+        onCopyText={(t, lbl) => void store.getState().copyText(t, lbl)}
       />
 
       <AccountMetaDialog

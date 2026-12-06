@@ -20,6 +20,7 @@ import {
   quotaTone,
 } from "../platformMeta";
 import { detectAntigravityCloudCodeRestriction, getAntigravityForbiddenHint } from "../cards/antigravityErrorAction";
+import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "../quotaEffective";
 import {
   CursorDetailBody,
   KiroDetailBody,
@@ -138,6 +139,7 @@ const MetaRow: React.FC<{ readonly label: string; readonly value?: string }> = (
 
 const CodexDetailBody: React.FC<{ readonly rec: CodexAccountRecord; readonly nowMs: number }> = ({ rec, nowMs }) => {
   const q = rec.quota;
+  const eff = getEffectiveCodexQuota(q, nowMs);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-1.5 rounded-[11px] p-3" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>
@@ -155,30 +157,40 @@ const CodexDetailBody: React.FC<{ readonly rec: CodexAccountRecord; readonly now
         <MetaRow label="最近切号" value={formatShortDateTime(rec.lastSwitchedAt)} />
       </div>
 
-      {q && (
+      {q && eff && (
         <div className="grid grid-cols-2 gap-2.5">
-          {q.hourlyPresent && (
+          {eff.hourly && (
             <div className="rounded-[10px] p-3" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
               <div className="flex justify-between text-xs font-semibold">
                 <span>5h 主窗口</span>
-                <span className="font-mono tabular-nums">{q.hourlyPercentage}%</span>
+                <span className="font-mono tabular-nums">{eff.hourly.percentage}%</span>
               </div>
-              <div className="my-1.5"><MoteProgressBar percent={q.hourlyPercentage} tone={quotaTone(q.hourlyPercentage)} height={5} /></div>
+              <div className="my-1.5"><MoteProgressBar percent={eff.hourly.percentage} tone={quotaTone(eff.hourly.percentage)} height={5} /></div>
               <div className="font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                重置：{formatRemainingDuration(q.hourlyResetAt, nowMs)}
+                {eff.hourly.resetLabel}
               </div>
+              {formatLiveQuotaTooltip(eff.hourly.live) && (
+                <div className="mt-1 text-[10px] leading-4" style={{ color: "var(--mote-text-secondary)" }}>
+                  {formatLiveQuotaTooltip(eff.hourly.live)}
+                </div>
+              )}
             </div>
           )}
-          {q.weeklyPresent && (
+          {eff.weekly && (
             <div className="rounded-[10px] p-3" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
               <div className="flex justify-between text-xs font-semibold">
                 <span>7d 周窗口</span>
-                <span className="font-mono tabular-nums">{q.weeklyPercentage}%</span>
+                <span className="font-mono tabular-nums">{eff.weekly.percentage}%</span>
               </div>
-              <div className="my-1.5"><MoteProgressBar percent={q.weeklyPercentage} tone={quotaTone(q.weeklyPercentage)} height={5} /></div>
+              <div className="my-1.5"><MoteProgressBar percent={eff.weekly.percentage} tone={quotaTone(eff.weekly.percentage)} height={5} /></div>
               <div className="font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                重置：{formatRemainingDuration(q.weeklyResetAt, nowMs)}
+                {eff.weekly.resetLabel}
               </div>
+              {formatLiveQuotaTooltip(eff.weekly.live) && (
+                <div className="mt-1 text-[10px] leading-4" style={{ color: "var(--mote-text-secondary)" }}>
+                  {formatLiveQuotaTooltip(eff.weekly.live)}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -195,6 +207,7 @@ const AntigravityDetailBody: React.FC<{
   readonly onCopyText: (text: string, label?: string) => void;
 }> = ({ rec, modelsOnly = false, nowMs, onOpenExternal, onCopyText }) => {
   const q = rec.quota;
+  const effBuckets = getEffectiveAntigravityQuota(q?.buckets, nowMs).buckets;
   const models = q?.models ?? [];
   const credits = q?.credits ?? [];
   return (
@@ -241,6 +254,33 @@ const AntigravityDetailBody: React.FC<{
               {c.creditType}: {c.amount}
             </MoteBadge>
           ))}
+        </div>
+      )}
+
+      {!modelsOnly && effBuckets.length > 0 && (
+        <div className="grid grid-cols-2 gap-2">
+          {effBuckets.map(({ bucket, effective }) => {
+            const liveLine = formatLiveQuotaTooltip(effective.live);
+            return (
+              <div key={bucket.key} className="rounded-[10px] p-2.5" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                  <span className="truncate">{bucket.label}</span>
+                  <span className="font-mono tabular-nums">{effective.percentage}%</span>
+                </div>
+                <div className="my-1.5">
+                  <MoteProgressBar percent={effective.percentage} tone={quotaTone(effective.percentage)} height={4} />
+                </div>
+                <div className="font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                  {effective.resetLabel}
+                </div>
+                {liveLine && (
+                  <div className="mt-1 text-[10px] leading-4" style={{ color: "var(--mote-text-secondary)" }}>
+                    {liveLine}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 

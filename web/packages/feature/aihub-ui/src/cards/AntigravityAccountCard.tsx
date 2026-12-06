@@ -13,7 +13,7 @@ import {
   planBadgeTone,
   quotaTone,
 } from "../platformMeta";
-import { getEffectiveAntigravityQuota } from "../quotaEffective";
+import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota } from "../quotaEffective";
 import { AccountCardFooter } from "./AccountCardFooter";
 import { AccountCardHeader } from "./AccountCardHeader";
 import { AntigravityCliActionButton } from "./AntigravityCliActionButton";
@@ -131,9 +131,11 @@ export const AntigravityAccountCard: React.FC<AntigravityAccountCardProps> = ({
             const pct = effective.percentage;
             const tone = quotaTone(pct);
             const danger = tone === "danger";
+            const liveTip = formatLiveQuotaTooltip(effective.live, usageCurrency, usageFxRate);
             return (
               <div
                 key={b.key}
+                title={liveTip}
                 className="flex flex-col gap-1.5 rounded-[10px] px-3 py-2"
                 style={{
                   backgroundColor: "var(--mote-surface-subtle)",

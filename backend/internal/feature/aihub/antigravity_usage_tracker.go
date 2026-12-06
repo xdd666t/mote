@@ -198,6 +198,18 @@ func (t *agQuotaTracker) Observe(
 	pricingMode string,
 	nowMs int64,
 ) []AGBucketEstimate {
+	return t.ObserveWithGuard(acc, events, rates, pricingMode, nowMs, nil)
+}
+
+// ObserveWithGuard 在 Observe 基础上支持对疑似并发跨端消耗桶阻断 EWMA 记忆写入，防止异常陡降拉崩本机预算基准。
+func (t *agQuotaTracker) ObserveWithGuard(
+	acc storedAntigravityAccount,
+	events []AGUsageEvent,
+	rates []AGPricingRate,
+	pricingMode string,
+	nowMs int64,
+	suppressMemoryBuckets map[string]bool,
+) []AGBucketEstimate {
 	if acc.Quota == nil || len(acc.Quota.Buckets) == 0 {
 		return nil
 	}
@@ -396,11 +408,16 @@ func (t *agQuotaTracker) Observe(
 			}
 		}
 
+		suppressed := suppressMemoryBuckets != nil && suppressMemoryBuckets[b.Key]
 		est, hasRemoteGap, nextLocked := t.computeBucketEstimateLocked(
 			historyID, acc.Quota.SubscriptionTier, b, poolKey, period,
 			frac, cycleStartMs, resetMs, nowMs,
-			currentCp, checkpoints, remoteGapLocked,
+			currentCp, checkpoints, remoteGapLocked || suppressed, !suppressed,
 		)
+		if suppressed {
+			hasRemoteGap = true
+			est.HasRemoteGap = true
+		}
 		estimates = append(estimates, est)
 
 		if resetMs > nowMs && frac < 1.0 {

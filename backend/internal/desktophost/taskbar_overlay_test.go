@@ -39,6 +39,15 @@ func TestComputeTaskbarOverlayRectAndFormat(t *testing.T) {
 	if hit := plan1.HitTestAISlot(plan1.NetLeft + 4); hit != -1 {
 		t.Fatalf("expected HitTestAISlot=-1 on net area, got %d", hit)
 	}
+	if z := plan1.HitTestZone((plan1.NetLeft + plan1.NetRight) / 2); z.Kind != "net" || z.AISlot != -1 {
+		t.Fatalf("expected net zone hit, got %+v", z)
+	}
+	if z := plan1.HitTestZone((plan1.CpuLeft + plan1.CpuRight) / 2); z.Kind != "perf" || z.AISlot != -1 {
+		t.Fatalf("expected perf zone hit, got %+v", z)
+	}
+	if z := plan1.HitTestZone((plan1.AISlots[0].Left + plan1.AISlots[0].Right) / 2); z.Kind != "ai" || z.AISlot != 0 {
+		t.Fatalf("expected ai zone hit, got %+v", z)
+	}
 
 	// 3. 固定 2 个 AI 平台并排显示
 	cfg.AiPlatforms = []string{"codex", "antigravity"}
@@ -116,5 +125,49 @@ func TestRenderTaskbarOverlayCompositeWithAIQuota(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestTaskbarPopoverMultiModeToggleAndSwitch(t *testing.T) {
+	mgr := NewTaskbarPopoverManager(true)
+	anchorNet := contract.TaskbarAnchorRect{Left: 10, Top: 1032, Right: 70, Bottom: 1070, DPI: 96}
+	anchorPerf := contract.TaskbarAnchorRect{Left: 80, Top: 1032, Right: 130, Bottom: 1070, DPI: 96}
+	anchorAI := contract.TaskbarAnchorRect{Left: 140, Top: 1032, Right: 210, Bottom: 1070, DPI: 96}
+
+	if err := mgr.TogglePopover("http://127.0.0.1:18180", anchorNet, contract.TaskbarPopoverTarget{Kind: "net"}); err != nil {
+		t.Fatalf("open net popover failed: %v", err)
+	}
+	if !mgr.visible || mgr.activeTarget.Kind != "net" {
+		t.Fatalf("expected visible net popover, got visible=%v target=%+v", mgr.visible, mgr.activeTarget)
+	}
+	// 跨区单击直接切换而不隐藏
+	if err := mgr.TogglePopover("http://127.0.0.1:18180", anchorPerf, contract.TaskbarPopoverTarget{Kind: "perf"}); err != nil {
+		t.Fatalf("switch to perf popover failed: %v", err)
+	}
+	if !mgr.visible || mgr.activeTarget.Kind != "perf" {
+		t.Fatalf("expected visible perf popover, got visible=%v target=%+v", mgr.visible, mgr.activeTarget)
+	}
+	// 再切换到 AI
+	if err := mgr.TogglePopover("http://127.0.0.1:18180", anchorAI, contract.TaskbarPopoverTarget{Kind: "ai", Platform: "antigravity"}); err != nil {
+		t.Fatalf("switch to ai popover failed: %v", err)
+	}
+	if !mgr.visible || mgr.activeTarget.Kind != "ai" || mgr.activeTarget.Platform != "antigravity" {
+		t.Fatalf("expected visible ai popover, got visible=%v target=%+v", mgr.visible, mgr.activeTarget)
+	}
+	// 再次单击同一 AI 平台应 Toggle 收起
+	if err := mgr.TogglePopover("http://127.0.0.1:18180", anchorAI, contract.TaskbarPopoverTarget{Kind: "ai", Platform: "antigravity"}); err != nil {
+		t.Fatalf("toggle hide ai popover failed: %v", err)
+	}
+	if mgr.visible {
+		t.Fatalf("expected popover hidden after same-target toggle")
+	}
+
+	opts := buildTaskbarPopoverWindowOptions("http://127.0.0.1:18180", contract.TaskbarPopoverTarget{Kind: "net"}, true)
+	if opts.URL != "/?view=taskbar-net-popover" || opts.Width != popoverNetLogicalW || opts.Height != popoverNetLogicalH {
+		t.Fatalf("unexpected net popover window opts: %+v", opts)
+	}
+	optsPerf := buildTaskbarPopoverWindowOptions("http://127.0.0.1:18180", contract.TaskbarPopoverTarget{Kind: "perf"}, true)
+	if optsPerf.URL != "/?view=taskbar-perf-popover" || optsPerf.Width != popoverPerfLogicalW || optsPerf.Height != popoverPerfLogicalH {
+		t.Fatalf("unexpected perf popover window opts: %+v", optsPerf)
 	}
 }

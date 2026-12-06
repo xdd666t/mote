@@ -16,6 +16,7 @@ func (t *agQuotaTracker) computeBucketEstimateLocked(
 	currentCp agQuotaCheckpoint,
 	checkpoints []agQuotaCheckpoint,
 	remoteGapLocked bool,
+	allowWriteMemory bool,
 ) (AGBucketEstimate, bool, bool) {
 	delta := 1.0 - frac
 	evicted := len(checkpoints) - agMaxCheckpoints
@@ -125,7 +126,7 @@ func (t *agQuotaTracker) computeBucketEstimateLocked(
 		default:
 			confidence = "low"
 		}
-		if confidence == "high" || confidence == "medium" {
+		if allowWriteMemory && (confidence == "high" || confidence == "medium") {
 			mem := t.memories[historyID]
 			nextBudget := clamped
 			if mem.BudgetUsd > 0 {
@@ -270,7 +271,7 @@ func (t *agQuotaTracker) EstimateBuckets(
 		est, _, _ := t.computeBucketEstimateLocked(
 			historyID, tier, b, poolKey, period,
 			frac, cycleStartMs, resetMs, nowMs,
-			currentCp, cps, remoteLocked,
+			currentCp, cps, remoteLocked, false,
 		)
 		out = append(out, est)
 	}
@@ -282,11 +283,16 @@ func (t *agQuotaTracker) EstimateBuckets(
 
 // BudgetForPool 返回某账号某池的 5h 与 Weekly 估算容量（优先校准/EWMA，兜底套餐先验）。
 func (t *agQuotaTracker) BudgetForPool(email, tier, poolKey string) (budget5h, budgetWeekly float64) {
+	return t.BudgetForPoolWithMode(email, tier, poolKey, "auto")
+}
+
+// BudgetForPoolWithMode 按指定预算来源口径（auto / ewma_prior / prior_only）返回某账号某池的 5h 与 Weekly 容量。
+func (t *agQuotaTracker) BudgetForPoolWithMode(email, tier, poolKey, budgetMode string) (budget5h, budgetWeekly float64) {
 	norm := normalizeAGEmail(email)
 	prior5h := agPriorTierBudgetUsd(tier, "5h")
 	priorW := agPriorTierBudgetUsd(tier, "weekly")
 	budget5h, budgetWeekly = prior5h, priorW
-	if norm == "" {
+	if norm == "" || strings.EqualFold(strings.TrimSpace(budgetMode), "prior_only") {
 		return
 	}
 	t.mu.RLock()
@@ -298,6 +304,71 @@ func (t *agQuotaTracker) BudgetForPool(email, tier, poolKey string) (budget5h, b
 		budgetWeekly = math.Max(priorW*0.4, math.Min(priorW*2.5, mem.BudgetUsd))
 	}
 	return
+}
+
+// ResolveBucketBudget 按「本周期实测校准（低置信度阻尼融合）→ 跨周期 EWMA → 套餐先验」或指定模式解析单桶 100% 容量预算。
+func (t *agQuotaTracker) ResolveBucketBudget(
+	email, tier string,
+	b AntigravityQuotaBucket,
+	poolKey, period string,
+	cycleStartMs, resetMs, nowMs int64,
+	obsCost float64,
+	obsTokens int64,
+	obsReqs, unpriced int,
+	pricingMode string,
+	budgetMode string,
+) (budgetUsd float64, source, confidence string) {
+	norm := normalizeAGEmail(email)
+	prior := agPriorTierBudgetUsd(tier, period)
+	mode := strings.ToLower(strings.TrimSpace(budgetMode))
+	if norm == "" || mode == "prior_only" {
+		return prior, "prior", "prior"
+	}
+	historyID := norm + "::" + b.Key
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	if mode != "ewma_prior" {
+		frac := agBucketFraction(b)
+		if resetMs > 0 && resetMs <= nowMs {
+			frac = 1.0
+		}
+		currentCp := agQuotaCheckpoint{
+			AtMs: nowMs, Fraction: frac, ObservedCost: obsCost,
+			ObservedTokens: obsTokens, ObservedRequests: obsReqs,
+			UnpricedRequests: unpriced, PricingMode: pricingMode,
+		}
+		var cps []agQuotaCheckpoint
+		remoteLocked := false
+		for i := range t.samples {
+			if t.samples[i].ID == historyID && resetMs > 0 && absInt64(t.samples[i].ResetTimeMs-resetMs) <= agResetTimeJitterMs {
+				cps = t.samples[i].Checkpoints
+				remoteLocked = t.samples[i].RemoteGapLocked
+				break
+			}
+		}
+		est, _, _ := t.computeBucketEstimateLocked(
+			historyID, tier, b, poolKey, period,
+			frac, cycleStartMs, resetMs, nowMs,
+			currentCp, cps, remoteLocked, false,
+		)
+		if est.Source == "calibrated" && est.PredictedTotalUsd > 0 {
+			if est.Confidence == "high" || est.Confidence == "medium" {
+				return est.PredictedTotalUsd, "calibrated", est.Confidence
+			}
+			// low 置信度小样本：与 EWMA 或先验按 50/50 阻尼融合，防初期抖动
+			baseline := prior
+			if mem, ok := t.memories[historyID]; ok && mem.BudgetUsd > 0 {
+				baseline = math.Max(prior*0.4, math.Min(prior*2.5, mem.BudgetUsd))
+			}
+			blended := math.Round(((0.5*est.PredictedTotalUsd)+(0.5*baseline))*100) / 100
+			return blended, "calibrated", "low"
+		}
+	}
+	if mem, ok := t.memories[historyID]; ok && mem.BudgetUsd > 0 {
+		clamped := math.Round(math.Max(prior*0.4, math.Min(prior*2.5, mem.BudgetUsd))*100) / 100
+		return clamped, "ewma", nonEmptyOr(mem.Confidence, "medium")
+	}
+	return prior, "prior", "prior"
 }
 
 func absInt64(v int64) int64 {

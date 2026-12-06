@@ -207,6 +207,9 @@ func preservePreviousAGQuota(quota, prev *AntigravityQuota, summaryStale bool) {
 		if len(quota.Buckets) == 0 && len(prev.Buckets) > 0 {
 			quota.Buckets = append([]AntigravityQuotaBucket(nil), prev.Buckets...)
 			quota.Stale = true
+			if prev.UpdatedAt > 0 {
+				quota.UpdatedAt = prev.UpdatedAt
+			}
 		}
 		if len(quota.Models) == 0 && len(prev.Models) > 0 {
 			quota.Models = append([]AntigravityModelQuota(nil), prev.Models...)

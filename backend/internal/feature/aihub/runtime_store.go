@@ -174,6 +174,17 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 		r.state.Settings.AntigravitySmartRefresh = cfg
 		smartUpdated = true
 	}
+	liveQuotaUpdated := false
+	if in.LiveQuotaProjectionEnabled != nil {
+		r.state.Settings.LiveQuotaProjectionEnabled = *in.LiveQuotaProjectionEnabled
+		liveQuotaUpdated = true
+	}
+	if in.QuotaRefreshStrategy != nil {
+		qs := *in.QuotaRefreshStrategy
+		normalizeQuotaRefreshStrategySettings(&qs)
+		r.state.Settings.QuotaRefreshStrategy = qs
+		liveQuotaUpdated = true
+	}
 	if in.WorkBuddyAutoCheckin != nil {
 		cfg := *in.WorkBuddyAutoCheckin
 		if strings.TrimSpace(cfg.StartTime) == "" {
@@ -252,6 +263,9 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 	wakeSignal(r.checkinWake)
 	wakeSignal(r.backupWake)
 	wakeSignal(r.wakeupWake)
+	if (liveQuotaUpdated || smartUpdated) && r.isLiveQuotaProjectionEnabled() {
+		r.RefreshLiveQuotaProjections(time.Now().UnixMilli(), false)
+	}
 	var snap HubSnapshot
 	if clientConfigChanged {
 		snap = r.Snapshot()
@@ -259,8 +273,9 @@ func (r *Runtime) UpdateSettings(ctx context.Context, in SettingsPatchInput) (Hu
 		snap = r.snapshotFast()
 	}
 	r.broadcastSnapshotWith(snap)
-	if smartUpdated {
+	if smartUpdated || liveQuotaUpdated {
 		wakeSignal(r.smartRefreshWake)
+		wakeSignal(r.liveMonitorWake)
 		r.broadcastUsageUpdated()
 	}
 	return snap, nil

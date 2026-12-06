@@ -12,9 +12,9 @@ const (
 	autoSwitchCooldownSec = 3 * 60
 )
 
-// evaluateAutoGuard 在活跃账号刷新后检查低额预警与自动切号策略（带冷却与防乒乓保护）。
+// evaluateAutoGuard 在活跃账号刷新后检查低额预警与自动切号策略（带冷却与防乒乓保护，严格只采信远端权威配额）。
 func (r *Runtime) evaluateAutoGuard(ctx context.Context, platformID string) {
-	snap := r.Snapshot()
+	snap := r.snapshotAuthoritative()
 	guard := snap.Settings.AutoGuard
 	activeID := strings.TrimSpace(snap.ActiveAccountIDs[platformID])
 	if activeID == "" {
@@ -48,10 +48,18 @@ func (r *Runtime) evalCodexGuard(ctx context.Context, cfg CodexAutoSwitchConfig,
 		return
 	}
 	reason := ""
-	if cur.Quota.HourlyPresent && cfg.PrimaryThreshold > 0 && cur.Quota.HourlyPercentage <= cfg.PrimaryThreshold {
-		reason = fmt.Sprintf("Codex 5h 余量 %d%% ≤ %d%%", cur.Quota.HourlyPercentage, cfg.PrimaryThreshold)
-	} else if cur.Quota.WeeklyPresent && cfg.SecondaryThreshold > 0 && cur.Quota.WeeklyPercentage <= cfg.SecondaryThreshold {
-		reason = fmt.Sprintf("Codex 7d 余量 %d%% ≤ %d%%", cur.Quota.WeeklyPercentage, cfg.SecondaryThreshold)
+	hourlyPct := cur.Quota.HourlyPercentage
+	if cur.Quota.HourlyLive != nil && cur.Quota.HourlyLive.Projected {
+		hourlyPct = cur.Quota.HourlyLive.AnchorPercentage
+	}
+	weeklyPct := cur.Quota.WeeklyPercentage
+	if cur.Quota.WeeklyLive != nil && cur.Quota.WeeklyLive.Projected {
+		weeklyPct = cur.Quota.WeeklyLive.AnchorPercentage
+	}
+	if cur.Quota.HourlyPresent && cfg.PrimaryThreshold > 0 && hourlyPct <= cfg.PrimaryThreshold {
+		reason = fmt.Sprintf("Codex 5h 余量 %d%% ≤ %d%%", hourlyPct, cfg.PrimaryThreshold)
+	} else if cur.Quota.WeeklyPresent && cfg.SecondaryThreshold > 0 && weeklyPct <= cfg.SecondaryThreshold {
+		reason = fmt.Sprintf("Codex 7d 余量 %d%% ≤ %d%%", weeklyPct, cfg.SecondaryThreshold)
 	}
 	if reason == "" {
 		return
@@ -208,8 +216,12 @@ func matchAGLowReason(q *AntigravityQuota, cfg AntigravityAutoSwitchConfig) stri
 		} else if isGemini && cfg.GeminiThreshold > 0 {
 			threshold = cfg.GeminiThreshold
 		}
-		if threshold > 0 && b.Percentage <= threshold {
-			return fmt.Sprintf("%s 余量 %d%% ≤ %d%%", b.Label, b.Percentage, threshold)
+		pct := b.Percentage
+		if b.Live != nil && b.Live.Projected {
+			pct = b.Live.AnchorPercentage
+		}
+		if threshold > 0 && pct <= threshold {
+			return fmt.Sprintf("%s 余量 %d%% ≤ %d%%", b.Label, pct, threshold)
 		}
 	}
 	return ""

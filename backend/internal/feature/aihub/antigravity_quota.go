@@ -484,6 +484,7 @@ func (r *Runtime) applyAntigravityQuota(ctx context.Context, accountID string, q
 	now := time.Now().UnixMilli()
 	var updatedCopy storedAntigravityAccount
 	var prevQuotaCopy *AntigravityQuota
+	var prevAnchorAt int64
 	matched := false
 	r.mu.Lock()
 	for i := range r.state.AntigravityAccounts {
@@ -491,6 +492,7 @@ func (r *Runtime) applyAntigravityQuota(ctx context.Context, accountID string, q
 		if a.ID == accountID {
 			prevQuota := a.Quota
 			prevQuotaCopy = prevQuota
+			prevAnchorAt = resolveAGQuotaAnchorAtMs(*a)
 			preservePreviousAGQuota(quota, prevQuota, summaryStale)
 			preservePriorDenial := preserveDenialOnStale && !reauth && errMsg == "" && hasPriorAGDenialState(a)
 			if preservePriorDenial {
@@ -530,7 +532,7 @@ func (r *Runtime) applyAntigravityQuota(ctx context.Context, accountID string, q
 	_ = r.saveStateLocked(ctx)
 	r.mu.Unlock()
 	if matched && !summaryStale && errMsg == "" {
-		r.onAntigravityQuotaApplied(updatedCopy, prevQuotaCopy)
+		r.onAntigravityQuotaApplied(updatedCopy, prevQuotaCopy, prevAnchorAt)
 	}
 }
 

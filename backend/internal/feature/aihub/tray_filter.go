@@ -265,6 +265,10 @@ func accountTierRank(raw string) int {
 }
 
 func resolveEffectiveWindow(rawPct int, resetAt, nowMs int64) (int, bool) {
+	return resolveEffectiveWindowWithLive(rawPct, resetAt, nowMs, nil)
+}
+
+func resolveEffectiveWindowWithLive(rawPct int, resetAt, nowMs int64, live *LiveQuotaWindowMeta) (int, bool) {
 	clamped := rawPct
 	if clamped < 0 {
 		clamped = 0
@@ -272,6 +276,10 @@ func resolveEffectiveWindow(rawPct int, resetAt, nowMs int64) (int, bool) {
 		clamped = 100
 	}
 	if resetAt > 0 && nowMs > 0 && resetAt <= nowMs {
+		// 若后端已基于重置点开启新周期虚拟满血锚点并产生本地实时扣减，保留扣减结果而非强行拽回 100%
+		if live != nil && live.AnchorFromReset && live.Projected {
+			return clamped, true
+		}
 		if clamped < 100 {
 			return 100, true
 		}
@@ -295,14 +303,14 @@ func getEffectiveCodexQuota(q *CodexQuota, nowMs int64) (effectiveCodexResult, b
 	}
 	res := effectiveCodexResult{MinPercentage: -1}
 	if q.HourlyPresent {
-		pct, exp := resolveEffectiveWindow(q.HourlyPercentage, q.HourlyResetAt, nowMs)
+		pct, exp := resolveEffectiveWindowWithLive(q.HourlyPercentage, q.HourlyResetAt, nowMs, q.HourlyLive)
 		res.HasHourly = true
 		res.HourlyPct = pct
 		res.AnyExpired = res.AnyExpired || exp
 		res.MinPercentage = pct
 	}
 	if q.WeeklyPresent {
-		pct, exp := resolveEffectiveWindow(q.WeeklyPercentage, q.WeeklyResetAt, nowMs)
+		pct, exp := resolveEffectiveWindowWithLive(q.WeeklyPercentage, q.WeeklyResetAt, nowMs, q.WeeklyLive)
 		res.HasWeekly = true
 		res.WeeklyPct = pct
 		res.AnyExpired = res.AnyExpired || exp
@@ -333,7 +341,7 @@ func getEffectiveAGQuota(buckets []AntigravityQuotaBucket, nowMs int64) effectiv
 	minPct := 100
 	anyExpired := false
 	for i, b := range buckets {
-		pct, exp := resolveEffectiveWindow(b.Percentage, b.ResetAt, nowMs)
+		pct, exp := resolveEffectiveWindowWithLive(b.Percentage, b.ResetAt, nowMs, b.Live)
 		out[i] = effectiveAGBucket{Bucket: b, Percentage: pct, Expired: exp}
 		if pct < minPct {
 			minPct = pct

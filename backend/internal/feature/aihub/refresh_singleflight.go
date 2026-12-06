@@ -64,6 +64,10 @@ func (r *Runtime) lockForPlatformSwitch(platformID string) *sync.Mutex {
 
 // RefreshActiveOnForeground 在桌面窗口从后台切换回前台可见时，安全刷新当前生效账号（严格走 60s 冷却 + riskGuard 退避 + 单飞去重 + 非侵入模式）。
 func (r *Runtime) RefreshActiveOnForeground(ctx context.Context, scope string) (HubSnapshot, int) {
+	strat := r.currentRefreshStrategy()
+	if !strat.ForegroundRefreshEnabled {
+		return r.Snapshot(), 0
+	}
 	normScope := strings.ToLower(strings.TrimSpace(scope))
 	if normScope == "" {
 		normScope = "all"
@@ -76,7 +80,7 @@ func (r *Runtime) RefreshActiveOnForeground(ctx context.Context, scope string) (
 	now := time.Now()
 	refreshed := 0
 
-	if (normScope == "all" || normScope == PlatformCodex) && strings.TrimSpace(active[PlatformCodex]) != "" {
+	if isPlatformAutoRefreshEnabled(strat, PlatformCodex) && (normScope == "all" || normScope == PlatformCodex) && strings.TrimSpace(active[PlatformCodex]) != "" {
 		cid := strings.TrimSpace(active[PlatformCodex])
 		if acc, ok := r.findCodexAccount(cid); ok && !shouldSkipCodexBackgroundRefresh(acc) {
 			if allowed, _ := r.riskGuard.canForegroundRefreshAccount(PlatformCodex, cid, now); allowed {
@@ -90,7 +94,7 @@ func (r *Runtime) RefreshActiveOnForeground(ctx context.Context, scope string) (
 			}
 		}
 	}
-	if (normScope == "all" || normScope == PlatformAntigravity) && strings.TrimSpace(active[PlatformAntigravity]) != "" {
+	if isPlatformAutoRefreshEnabled(strat, PlatformAntigravity) && (normScope == "all" || normScope == PlatformAntigravity) && strings.TrimSpace(active[PlatformAntigravity]) != "" {
 		aid := strings.TrimSpace(active[PlatformAntigravity])
 		if acc, ok := r.findAntigravityAccount(aid); ok && !shouldSkipAntigravityBackgroundRefresh(acc) {
 			if allowed, _ := r.riskGuard.canForegroundRefreshAccount(PlatformAntigravity, aid, now); allowed {
@@ -104,7 +108,7 @@ func (r *Runtime) RefreshActiveOnForeground(ctx context.Context, scope string) (
 			}
 		}
 	}
-	if (normScope == "all" || normScope == PlatformWorkBuddy) && strings.TrimSpace(active[PlatformWorkBuddy]) != "" {
+	if isPlatformAutoRefreshEnabled(strat, PlatformWorkBuddy) && (normScope == "all" || normScope == PlatformWorkBuddy) && strings.TrimSpace(active[PlatformWorkBuddy]) != "" {
 		wid := strings.TrimSpace(active[PlatformWorkBuddy])
 		if acc, ok := r.findWorkBuddyAccount(wid); ok && !shouldSkipWorkBuddyBackgroundRefresh(acc) {
 			if allowed, _ := r.riskGuard.canForegroundRefreshAccount(PlatformWorkBuddy, wid, now); allowed {

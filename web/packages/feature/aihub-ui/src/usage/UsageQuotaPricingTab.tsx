@@ -2,6 +2,7 @@ import React from "react";
 import { Gauge, RefreshCw, Settings2, ShieldCheck, Sparkles } from "lucide-react";
 import { MoteBadge, MoteButton, MoteProgressBar } from "@mote/core-design-system";
 import { maskIdentity, quotaTone } from "../platformMeta";
+import { formatLiveQuotaTooltip } from "../quotaEffective";
 import type {
   AGBucketEstimate,
   AGPricingState,
@@ -162,6 +163,15 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
                       {b.resetTimeMs ? `重置 ${formatCycleShort(b.resetTimeMs)}` : "未开始计时"}
                     </span>
                   </div>
+                  {formatLiveQuotaTooltip(b.live, currency, fxRate) && (
+                    <div
+                      data-testid={`ag-estimate-live-${b.bucketKey}`}
+                      className="rounded-[7px] px-2 py-1 text-[10px] leading-4"
+                      style={{ backgroundColor: "var(--mote-surface)", color: "var(--mote-text-secondary)", border: "1px solid var(--mote-border)" }}
+                    >
+                      {formatLiveQuotaTooltip(b.live, currency, fxRate)}
+                    </div>
+                  )}
                 </div>
               );
             })}

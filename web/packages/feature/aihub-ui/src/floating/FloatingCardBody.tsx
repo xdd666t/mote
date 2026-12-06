@@ -21,7 +21,7 @@ import {
   planBadgeTone,
   quotaTone,
 } from "../platformMeta";
-import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "../quotaEffective";
+import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "../quotaEffective";
 
 export const EmptyFloatingBody: React.FC<{ readonly label: string }> = ({ label }) => (
   <div className="py-3 text-center text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
@@ -44,8 +44,22 @@ export const FloatingCodexBody: React.FC<{
       </div>
       {eff ? (
         <div className="grid grid-cols-2 gap-1.5">
-          {eff.hourly && <FloatingMeter label="5h" pct={eff.hourly.percentage} hint={eff.hourly.resetLabel} />}
-          {eff.weekly && <FloatingMeter label="7d" pct={eff.weekly.percentage} hint={eff.weekly.resetLabel} />}
+          {eff.hourly && (
+            <FloatingMeter
+              label="5h"
+              pct={eff.hourly.percentage}
+              hint={eff.hourly.resetLabel}
+              tooltip={formatLiveQuotaTooltip(eff.hourly.live)}
+            />
+          )}
+          {eff.weekly && (
+            <FloatingMeter
+              label="7d"
+              pct={eff.weekly.percentage}
+              hint={eff.weekly.resetLabel}
+              tooltip={formatLiveQuotaTooltip(eff.weekly.live)}
+            />
+          )}
         </div>
       ) : (
         <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
@@ -72,7 +86,13 @@ export const FloatingAGBody: React.FC<{
       {eff.buckets.length > 0 ? (
         <div className="grid grid-cols-2 gap-1.5">
           {eff.buckets.slice(0, 4).map(({ bucket, effective }) => (
-            <FloatingMeter key={bucket.key} label={bucket.label} pct={effective.percentage} hint={effective.resetLabel} />
+            <FloatingMeter
+              key={bucket.key}
+              label={bucket.label}
+              pct={effective.percentage}
+              hint={effective.resetLabel}
+              tooltip={formatLiveQuotaTooltip(effective.live)}
+            />
           ))}
         </div>
       ) : (
@@ -233,10 +253,11 @@ const FloatingMeter: React.FC<{
   readonly label: string;
   readonly pct: number;
   readonly hint: string;
-}> = ({ label, pct, hint }) => {
+  readonly tooltip?: string;
+}> = ({ label, pct, hint, tooltip }) => {
   const tone = quotaTone(pct);
   return (
-    <div className="flex flex-col gap-1 rounded-[7px] px-2 py-1" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+    <div title={tooltip} className="flex flex-col gap-1 rounded-[7px] px-2 py-1" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
       <div className="flex items-center justify-between gap-1 text-[10px]">
         <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
           {label}

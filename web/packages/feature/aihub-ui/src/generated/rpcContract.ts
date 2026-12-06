@@ -90,6 +90,7 @@ declare module "@mote/app-desktop-ipc" {
     "aihub.installAgyCli": { req: Record<string, never>; resp: Record<string, unknown> };
     "aihub.cancelAgyCliInstall": { req: Record<string, never>; resp: Record<string, unknown> };
     "aihub.refreshActiveOnForeground": { req: { scope?: string }; resp: { snapshot: Record<string, unknown>; refreshed: number } };
+    "aihub.recomputeLiveQuota": { req: Record<string, never>; resp: { snapshot: Record<string, unknown>; agChanged: boolean; codexChanged: boolean } };
     "aihub.antigravityUsageSummaries": { req: { forceScan?: boolean }; resp: Record<string, unknown> };
     "aihub.antigravityUsageDashboard": { req: { preset?: string; accountEmail?: string; modelFilter?: string; forceScan?: boolean }; resp: Record<string, unknown> };
     "aihub.antigravityUsageEvents": { req: { errorsOnly?: boolean; query?: string; accountEmail?: string; model?: string; modelGroup?: string; status?: string; offset?: number; limit?: number; forceScan?: boolean }; resp: Record<string, unknown> };

@@ -65,11 +65,13 @@ export default defineConfig({
           if (id.includes("node_modules/@cantoo/pdf-lib")) return "vendor-pdf-lib";
           if (id.includes("node_modules/@neslinesli93/qpdf-wasm")) return "vendor-qpdf";
           if (id.includes("node_modules/exceljs") || id.includes("node_modules/papaparse")) return "vendor-excel";
+          if (id.includes("node_modules/marked") || id.includes("node_modules/dompurify")) {
+            return "vendor-markdown";
+          }
           if (
             id.includes("node_modules/docx-preview") ||
             id.includes("node_modules/docx/") ||
             id.includes("node_modules/mammoth") ||
-            id.includes("node_modules/marked") ||
             id.includes("node_modules/turndown")
           ) {
             return "vendor-word";

@@ -11,7 +11,7 @@ import {
   planBadgeTone,
   quotaTone,
 } from "../platformMeta";
-import { getEffectiveCodexQuota, type EffectiveWindowQuota } from "../quotaEffective";
+import { formatLiveQuotaTooltip, getEffectiveCodexQuota, type EffectiveWindowQuota } from "../quotaEffective";
 import { AccountCardFooter } from "./AccountCardFooter";
 import { AccountCardHeader } from "./AccountCardHeader";
 import { SortableCardShell } from "./SortableCardShell";
@@ -21,10 +21,13 @@ import type { PlatformAccountUsageSummary } from "../usage/types";
 const CodexWindowTile: React.FC<{
   readonly label: string;
   readonly window: EffectiveWindowQuota;
-}> = ({ label, window: win }) => {
+  readonly currency?: string;
+  readonly fxRate?: number;
+}> = ({ label, window: win, currency, fxRate }) => {
   const clamped = win.percentage;
   const tone = quotaTone(clamped);
   const danger = tone === "danger";
+  const liveTip = formatLiveQuotaTooltip(win.live, currency, fxRate);
   const pctColor =
     tone === "danger"
       ? "var(--mote-danger)"
@@ -36,6 +39,7 @@ const CodexWindowTile: React.FC<{
 
   return (
     <div
+      title={liveTip}
       className="flex flex-col gap-1.5 rounded-[10px] px-3 py-2"
       style={{
         backgroundColor: "var(--mote-surface-subtle)",
@@ -191,8 +195,8 @@ export const CodexAccountCard: React.FC<CodexAccountCardProps> = ({
       ) : q && eff ? (
         <div className="flex flex-col gap-1.5">
           <div className="grid grid-cols-2 gap-2">
-            {eff.hourly && <CodexWindowTile label="5h 主窗口" window={eff.hourly} />}
-            {eff.weekly && <CodexWindowTile label="7d 周窗口" window={eff.weekly} />}
+            {eff.hourly && <CodexWindowTile label="5h 主窗口" window={eff.hourly} currency={usageCurrency} fxRate={usageFxRate} />}
+            {eff.weekly && <CodexWindowTile label="7d 周窗口" window={eff.weekly} currency={usageCurrency} fxRate={usageFxRate} />}
           </div>
           {q.codeReviewPresent && (
             <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono tabular-nums">

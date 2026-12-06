@@ -16,6 +16,7 @@ import {
   RotateCw,
   ScanSearch,
   Settings2,
+  SlidersHorizontal,
   Tags,
   Trash2,
 } from "lucide-react";
@@ -80,6 +81,8 @@ export interface AIHubToolbarProps {
   readonly onRestartClient?: () => void;
   readonly onOpenAntigravityUsage?: () => void;
   readonly onOpenPlatformUsage?: (platform: AIPlatformId) => void;
+  readonly refreshStrategyBadge?: string;
+  readonly onOpenRefreshStrategy?: () => void;
   readonly onOpenSettings: () => void;
 }
 
@@ -116,6 +119,8 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
   onRestartClient,
   onOpenAntigravityUsage,
   onOpenPlatformUsage,
+  refreshStrategyBadge,
+  onOpenRefreshStrategy,
   onOpenSettings,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -234,7 +239,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
               role="menu"
               ariaLabel="更多操作与设置"
               testId="ai-more-dropdown"
-              contentClassName="flex w-[212px] flex-col gap-0.5 rounded-[12px] p-1.5"
+              contentClassName="flex w-[224px] flex-col gap-0.5 rounded-[12px] p-1.5"
               contentStyle={{
                 backgroundColor: "var(--mote-surface)",
                 border: "1px solid var(--mote-border)",
@@ -282,6 +287,18 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
                       setMenuOpen(false);
                       if (onOpenPlatformUsage) onOpenPlatformUsage(activePlatform);
                       else if (activePlatform === "antigravity" && onOpenAntigravityUsage) onOpenAntigravityUsage();
+                    }}
+                  />
+                )}
+                {onOpenRefreshStrategy && (
+                  <MenuItem
+                    icon={<SlidersHorizontal size={13} />}
+                    label="额度刷新与本地计算"
+                    badge={refreshStrategyBadge}
+                    testId="ai-open-refresh-strategy"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenRefreshStrategy();
                     }}
                   />
                 )}
@@ -367,7 +384,7 @@ export const AIHubToolbar: React.FC<AIHubToolbarProps> = ({
                 <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
                 <MenuItem
                   icon={<Settings2 size={13} />}
-                  label="刷新、联动与签到设置"
+                  label="联动、路径与签到设置"
                   testId="ai-open-settings"
                   onClick={() => {
                     setMenuOpen(false);

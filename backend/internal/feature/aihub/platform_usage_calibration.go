@@ -247,6 +247,18 @@ func (c *platformQuotaCalibrator) ObserveAndEstimate(
 	obsReqs, unpriced int,
 	nowMs int64,
 ) AGBucketEstimate {
+	return c.ObserveAndEstimateWithGuard(in, obsCost, obsTokens, obsReqs, unpriced, nowMs, false)
+}
+
+// ObserveAndEstimateWithGuard 在 ObserveAndEstimate 基础上支持对疑似并发跨端消耗阻断 EWMA 记忆写入。
+func (c *platformQuotaCalibrator) ObserveAndEstimateWithGuard(
+	in genericQuotaBucketInput,
+	obsCost float64,
+	obsTokens int64,
+	obsReqs, unpriced int,
+	nowMs int64,
+	suppressMemoryWrite bool,
+) AGBucketEstimate {
 	if nowMs <= 0 {
 		nowMs = time.Now().UnixMilli()
 	}
@@ -300,7 +312,11 @@ func (c *platformQuotaCalibrator) ObserveAndEstimate(
 		}
 	}
 
-	est, hasGap, nextLocked := computeGenericBucketEstimate(in, cycleStartMs, nowMs, currentCp, cps, remoteLocked, c.memories, true)
+	est, hasGap, nextLocked := computeGenericBucketEstimate(in, cycleStartMs, nowMs, currentCp, cps, remoteLocked || suppressMemoryWrite, c.memories, !suppressMemoryWrite)
+	if suppressMemoryWrite {
+		hasGap = true
+		est.HasRemoteGap = true
+	}
 	if in.ResetTimeMs > nowMs && frac < 1.0 {
 		if len(cps) > agMaxCheckpoints {
 			cps = cps[len(cps)-agMaxCheckpoints:]
@@ -372,6 +388,44 @@ func (c *platformQuotaCalibrator) EstimateOnly(
 	}
 	est, _, _ := computeGenericBucketEstimate(in, cycleStartMs, nowMs, currentCp, cps, remoteLocked, c.memories, false)
 	return est
+}
+
+// ResolveBucketBudget 按「本周期实测校准（低置信度阻尼融合）→ 跨周期 EWMA → 套餐先验」或指定口径解析单桶 100% 容量预算。
+func (c *platformQuotaCalibrator) ResolveBucketBudget(
+	in genericQuotaBucketInput,
+	obsCost float64,
+	obsTokens int64,
+	obsReqs, unpriced int,
+	nowMs int64,
+	budgetMode string,
+) (budgetUsd float64, source, confidence string) {
+	prior := in.PriorBudgetUsd
+	if prior <= 0 {
+		prior = 50.0
+	}
+	if budgetMode == "prior_only" {
+		return prior, "prior", "prior"
+	}
+	c.mu.RLock()
+	mem, hasMem := c.memories[in.HistoryID]
+	c.mu.RUnlock()
+	if budgetMode != "ewma_prior" {
+		est := c.EstimateOnly(in, obsCost, obsTokens, obsReqs, unpriced, nowMs)
+		if est.Source == "calibrated" && est.PredictedTotalUsd > 0 {
+			if est.Confidence == "high" || est.Confidence == "medium" {
+				return est.PredictedTotalUsd, "calibrated", est.Confidence
+			}
+			baseline := prior
+			if hasMem && mem.BudgetUsd > 0 {
+				baseline = math.Max(prior*0.3, math.Min(prior*3.0, mem.BudgetUsd))
+			}
+			return math.Round(((0.5*est.PredictedTotalUsd)+(0.5*baseline))*100) / 100, "calibrated", "low"
+		}
+	}
+	if hasMem && mem.BudgetUsd > 0 {
+		return math.Round(math.Max(prior*0.3, math.Min(prior*3.0, mem.BudgetUsd))*100) / 100, "ewma", nonEmptyOr(mem.Confidence, "medium")
+	}
+	return prior, "prior", "prior"
 }
 
 // kiroCreditsLedger 持久化记录 Kiro 每次刷新的 Prompt Credits 快照与消耗增量。

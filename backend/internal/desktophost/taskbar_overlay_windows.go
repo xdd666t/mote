@@ -61,7 +61,7 @@ type TaskbarOverlayManager struct {
 	onOpenSettings     func()
 	quotaMenuProvider  func() contract.TrayContribution
 	trayActionHandler  func(actionID string)
-	onOpenPopover      func(anchor contract.TaskbarAnchorRect, platform string)
+	onOpenPopover      func(anchor contract.TaskbarAnchorRect, target contract.TaskbarPopoverTarget)
 
 	// 以下字段仅在 Win32 UI 线程内访问，确保零竞态、零闪烁
 	hInst             uintptr
@@ -72,7 +72,7 @@ type TaskbarOverlayManager struct {
 	shellHookTbHwnd   uintptr
 	fullscreenStreak  int
 	hovered           bool
-	hoverAISlot       int
+	hoverZone         OverlayHitZone
 	trackingLeave     bool
 	dragging          bool
 	dragStartPt       winPOINT
@@ -97,7 +97,7 @@ func NewTaskbarOverlayManager(headlessSim bool) *TaskbarOverlayManager {
 		cfg:              contract.DefaultTaskbarMonitorConfig(),
 		systemLightTheme: readSystemTaskbarLightTheme(),
 		lastDPI:          96,
-		hoverAISlot:      -1,
+		hoverZone:        OverlayHitZone{AISlot: -1},
 	}
 }
 
@@ -125,7 +125,7 @@ func (m *TaskbarOverlayManager) SetTrayActionHandler(fn func(actionID string)) {
 	m.mu.Unlock()
 }
 
-func (m *TaskbarOverlayManager) SetOpenPopoverCallback(fn func(anchor contract.TaskbarAnchorRect, platform string)) {
+func (m *TaskbarOverlayManager) SetOpenPopoverCallback(fn func(anchor contract.TaskbarAnchorRect, target contract.TaskbarPopoverTarget)) {
 	m.mu.Lock()
 	m.onOpenPopover = fn
 	m.mu.Unlock()
@@ -384,7 +384,7 @@ func (m *TaskbarOverlayManager) syncWindowOnUIThread(refreshGeometry bool) {
 		}
 		m.fullscreenStreak = 0
 		m.hovered = false
-		m.hoverAISlot = -1
+		m.hoverZone = OverlayHitZone{AISlot: -1}
 		m.trackingLeave = false
 		m.mu.Lock()
 		m.visible = false
@@ -429,7 +429,7 @@ func (m *TaskbarOverlayManager) syncWindowOnUIThread(refreshGeometry bool) {
 			m.winVisible = false
 		}
 		m.hovered = false
-		m.hoverAISlot = -1
+		m.hoverZone = OverlayHitZone{AISlot: -1}
 		m.trackingLeave = false
 		m.mu.Lock()
 		m.visible = false
@@ -458,17 +458,31 @@ func (m *TaskbarOverlayManager) syncWindowOnUIThread(refreshGeometry bool) {
 	m.lastDPI = dpi
 
 	hoverVisual := (m.hovered || m.dragging) && !cfg.ClickThrough
-	hoverSlot := m.hoverAISlot
-	if !hoverVisual || hoverSlot >= len(plan.AISlots) {
-		hoverSlot = -1
+	hoverZone := OverlayHitZone{AISlot: -1}
+	if hoverVisual && !m.dragging && m.hoverZone.Kind != "" {
+		switch m.hoverZone.Kind {
+		case "net":
+			if plan.ShowNet {
+				hoverZone = OverlayHitZone{Kind: "net", AISlot: -1, Left: plan.NetLeft, Right: plan.NetRight}
+			}
+		case "perf":
+			if plan.ShowCpuRam {
+				hoverZone = OverlayHitZone{Kind: "perf", AISlot: -1, Left: plan.CpuLeft, Right: plan.CpuRight}
+			}
+		case "ai":
+			if m.hoverZone.AISlot >= 0 && m.hoverZone.AISlot < len(plan.AISlots) {
+				slot := plan.AISlots[m.hoverZone.AISlot]
+				hoverZone = OverlayHitZone{Kind: "ai", AISlot: m.hoverZone.AISlot, Left: slot.Left, Right: slot.Right}
+			}
+		}
 	}
-	renderKey := buildOverlayRenderKey(plan, dpi, cfg, sample, light, hoverVisual, hoverSlot)
+	renderKey := buildOverlayRenderKey(plan, dpi, cfg, sample, light, hoverVisual, hoverZone)
 
 	needRepaint := !m.hasPresented || renderKey != m.lastRenderKey
 	needMoveOnly := !needRepaint && rect != m.lastPresentedRect
 
 	if needRepaint {
-		img := RenderTaskbarOverlayComposite(plan, dpi, cfg, sample, light, hoverVisual, hoverSlot)
+		img := RenderTaskbarOverlayWithZone(plan, dpi, cfg, sample, light, hoverVisual, hoverZone)
 		m.presentLayeredBitmap(hwnd, rect, img)
 		m.lastRenderKey = renderKey
 		m.lastPresentedRect = rect

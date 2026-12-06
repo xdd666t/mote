@@ -108,7 +108,7 @@ func (m *TaskbarOverlayManager) showContextMenu(hwnd uintptr) {
 	_, _, _ = procPostMessageW.Call(hwnd, ovWM_NULL, 0, 0)
 
 	m.hovered = false
-	m.hoverAISlot = -1
+	m.hoverZone = OverlayHitZone{AISlot: -1}
 	m.trackingLeave = false
 
 	if cmd == 0 {

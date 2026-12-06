@@ -26,6 +26,7 @@ import {
 } from "./aihubPageHelpers";
 import { AccountGridSection } from "./AccountGridSection";
 import { AIHubLoadingSkeleton } from "./AIHubLoadingSkeleton";
+import { QuotaRefreshModeBadges } from "./dialogs/QuotaRefreshStrategyDialog";
 import { AIHubToolbar } from "./AIHubToolbar";
 import { AntigravityCliFloatingCard } from "./AntigravityCliFloatingCard";
 import { BatchActionBar } from "./BatchActionBar";
@@ -437,6 +438,10 @@ const AIHubPageContent: React.FC = () => {
           onOpenPlatformUsage={(p) =>
             void openPlatformUsageWindow(env, p, resolveActiveUsageKey(snap, p, activeIds), "overview")
           }
+          refreshStrategyBadge={
+            QuotaRefreshModeBadges[settings.quotaRefreshStrategy?.mode ?? "hybrid"] ?? "混合"
+          }
+          onOpenRefreshStrategy={() => store.getState().setRefreshStrategyDialogOpen(true)}
           onOpenSettings={() => store.getState().setSettingsDialogOpen(true)}
         />
 

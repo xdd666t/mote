@@ -99,6 +99,7 @@ func Contract() contract.FeatureContract {
 			{Method: "aihub.installAgyCli", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.cancelAgyCliInstall", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.refreshActiveOnForeground", ReqTS: "{ scope?: string }", RespTS: "{ snapshot: Record<string, unknown>; refreshed: number }"},
+			{Method: "aihub.recomputeLiveQuota", ReqTS: "Record<string, never>", RespTS: "{ snapshot: Record<string, unknown>; agChanged: boolean; codexChanged: boolean }"},
 			{Method: "aihub.antigravityUsageSummaries", ReqTS: "{ forceScan?: boolean }", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.antigravityUsageDashboard", ReqTS: "{ preset?: string; accountEmail?: string; modelFilter?: string; forceScan?: boolean }", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.antigravityUsageEvents", ReqTS: "{ errorsOnly?: boolean; query?: string; accountEmail?: string; model?: string; modelGroup?: string; status?: string; offset?: number; limit?: number; forceScan?: boolean }", RespTS: "Record<string, unknown>"},

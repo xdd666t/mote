@@ -244,14 +244,19 @@ func computePlatformDashboardMetrics(platformID string, selected []AGUsageEvent,
 	return computeAGDashboardMetrics(normalized, win, rates, pricingMode)
 }
 
-func (r *Runtime) onCodexQuotaUpdated(acc storedCodexAccount) {
+func (r *Runtime) onCodexQuotaUpdated(acc storedCodexAccount, prevQuota *CodexQuota, prevAnchorAtMs int64) {
 	if r.platformUsage == nil || acc.AuthMode == "apikey" || acc.Quota == nil {
 		return
 	}
 	nowMs := time.Now().UnixMilli()
 	cfg, _, _, _ := r.resolveCurrentAGUsageConfig()
 	events, rates, _ := r.scanAttributedPlatformEvents(PlatformCodex, false, cfg.PricingMode)
-	r.estimateCodexBuckets(acc, events, rates, cfg.PricingMode, nowMs, true)
+	strat := r.currentRefreshStrategy()
+	sup5h, supW := r.liveQuota.ReconcileCodex(acc, prevQuota, prevAnchorAtMs, events, rates, cfg.PricingMode, r.platformUsage.calibrator, nowMs, strat)
+	r.estimateCodexBucketsWithGuard(acc, events, rates, cfg.PricingMode, nowMs, true, sup5h, supW)
+	if r.isLiveQuotaProjectionEnabled() && strat.LocalProjectCodex {
+		r.recomputeCodexLiveProjections([]storedCodexAccount{acc}, events, rates, cfg.PricingMode, nowMs)
+	}
 }
 
 func (r *Runtime) onQoderQuotaUpdated(acc storedQoderAccount) {

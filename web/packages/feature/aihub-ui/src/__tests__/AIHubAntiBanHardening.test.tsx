@@ -6,6 +6,7 @@ import { AntigravityCliFloatingCard } from "../AntigravityCliFloatingCard";
 import { useAgyCliController } from "../useAgyCliInstaller";
 import { useForegroundActiveRefresh } from "../useForegroundActiveRefresh";
 import { AIHubSettingsDialog } from "../dialogs/AIHubSettingsDialog";
+import { QuotaRefreshStrategyDialog } from "../dialogs/QuotaRefreshStrategyDialog";
 import { ImportWizardDialog } from "../dialogs/ImportWizardDialog";
 import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
 import { CodexAccountCard } from "../cards/CodexAccountCard";
@@ -230,7 +231,7 @@ describe("AIHub anti-ban hardening & agy CLI floating card", () => {
     expect(onForeground).toHaveBeenCalledTimes(2);
   });
 
-  it("exposes conservative refresh cadence options and agy CLI path in AIHubSettingsDialog", async () => {
+  it("exposes conservative refresh cadence options in QuotaRefreshStrategyDialog and agy CLI path in AIHubSettingsDialog", async () => {
     const onSave = vi.fn(async () => {});
     const safeSettings: AIHubSettings = {
       activeRefreshMinutes: 0,
@@ -253,12 +254,23 @@ describe("AIHub anti-ban hardening & agy CLI floating card", () => {
         settings={safeSettings}
         clients={[]}
         onClose={vi.fn()}
-        onSave={onSave}
+        onSave={vi.fn(async () => {})}
         onPickClientExe={vi.fn(async () => null)}
         onPickDirectory={vi.fn(async () => null)}
         onCheckinAllWorkBuddy={vi.fn(async () => {})}
         onListCheckinLogs={vi.fn(async () => [])}
         onClearCheckinLogs={vi.fn(async () => true)}
+      />,
+    );
+    expect(screen.getByText("Antigravity CLI (agy)")).toBeTruthy();
+
+    render(
+      <QuotaRefreshStrategyDialog
+        open={true}
+        settings={safeSettings}
+        onClose={vi.fn()}
+        onSave={onSave}
+        onRecomputeLiveQuota={vi.fn(async () => {})}
       />,
     );
 
@@ -272,10 +284,8 @@ describe("AIHub anti-ban hardening & agy CLI floating card", () => {
     expect(within(autoGroup).queryByText("15m")).toBeNull();
     expect(within(autoGroup).getByText("30m").getAttribute("aria-checked")).toBe("true");
 
-    expect(screen.getByText("Antigravity CLI (agy)")).toBeTruthy();
-
     fireEvent.click(within(activeGroup).getByText("15m"));
-    fireEvent.click(screen.getByTestId("aihub-settings-save"));
+    fireEvent.click(screen.getByTestId("qrs-save-btn"));
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ activeRefreshMinutes: 15, autoRefreshMinutes: 30 }));
     });

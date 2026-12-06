@@ -182,6 +182,10 @@ func (r *Runtime) registerAdvancedRPC(reg contract.RPCRegistrar, deps RPCHostDep
 		snap, refreshed := r.RefreshActiveOnForeground(ctx, p.Scope)
 		return map[string]any{"snapshot": snap, "refreshed": refreshed}, nil
 	})
+	bind("aihub.recomputeLiveQuota", func(_ context.Context, _ json.RawMessage) (any, error) {
+		snap, agChanged, codexChanged := r.RecomputeLiveQuotaNow()
+		return map[string]any{"snapshot": snap, "agChanged": agChanged, "codexChanged": codexChanged}, nil
+	})
 	bind("aihub.antigravityUsageSummaries", func(_ context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			ForceScan bool `json:"forceScan"`

@@ -205,10 +205,17 @@ func (r *Runtime) refreshCodexAccountWithMode(ctx context.Context, accountID str
 	r.riskGuard.clearAccountBackoff(PlatformCodex, accountID)
 	r.mu.Lock()
 	var updatedCodex storedCodexAccount
+	var prevQuota *CodexQuota
+	var prevAnchorAt int64
 	foundUpdated := false
 	for i := range r.state.CodexAccounts {
 		a := &r.state.CodexAccounts[i]
 		if a.ID == accountID {
+			if a.Quota != nil {
+				cp := *a.Quota
+				prevQuota = &cp
+			}
+			prevAnchorAt = resolveCodexQuotaAnchorAtMs(*a)
 			a.Quota = quota
 			if p := nonEmptyOr(strings.TrimSpace(planType), checkMeta.PlanType); p != "" {
 				a.PlanType = p
@@ -242,7 +249,7 @@ func (r *Runtime) refreshCodexAccountWithMode(ctx context.Context, accountID str
 	_ = r.saveStateLocked(ctx)
 	r.mu.Unlock()
 	if foundUpdated {
-		r.onCodexQuotaUpdated(updatedCodex)
+		r.onCodexQuotaUpdated(updatedCodex, prevQuota, prevAnchorAt)
 	}
 	return nil
 }

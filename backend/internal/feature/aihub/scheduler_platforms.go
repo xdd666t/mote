@@ -35,7 +35,8 @@ func (r *Runtime) ImportLocalWithTarget(ctx context.Context, platformID, target 
 }
 
 func (r *Runtime) appendNewPlatformRefreshTargetsLocked(scope string, targets []refreshTarget, bgOnly bool) []refreshTarget {
-	if scope == "all" || scope == PlatformTrae {
+	strat := r.state.Settings.QuotaRefreshStrategy
+	if (scope == "all" || scope == PlatformTrae) && (!bgOnly || isPlatformAutoRefreshEnabled(strat, PlatformTrae)) {
 		for _, a := range r.state.TraeAccounts {
 			if bgOnly && a.RequiresReauth {
 				continue
@@ -43,7 +44,7 @@ func (r *Runtime) appendNewPlatformRefreshTargetsLocked(scope string, targets []
 			targets = append(targets, refreshTarget{PlatformTrae, a.ID, nonEmptyOr(a.Nickname, nonEmptyOr(a.Email, a.UserID))})
 		}
 	}
-	if scope == "all" || scope == PlatformQoder {
+	if (scope == "all" || scope == PlatformQoder) && (!bgOnly || isPlatformAutoRefreshEnabled(strat, PlatformQoder)) {
 		for _, a := range r.state.QoderAccounts {
 			if bgOnly && a.RequiresReauth {
 				continue
@@ -51,7 +52,7 @@ func (r *Runtime) appendNewPlatformRefreshTargetsLocked(scope string, targets []
 			targets = append(targets, refreshTarget{PlatformQoder, a.ID, nonEmptyOr(a.DisplayName, nonEmptyOr(a.Email, a.UserID))})
 		}
 	}
-	if scope == "all" || scope == PlatformKiro {
+	if (scope == "all" || scope == PlatformKiro) && (!bgOnly || isPlatformAutoRefreshEnabled(strat, PlatformKiro)) {
 		for _, a := range r.state.KiroAccounts {
 			// 封禁账号在批量与后台巡检中均跳过，避免无意义重试
 			if isKiroStatusBanned(a.Status, a.StatusReason) {
@@ -63,7 +64,7 @@ func (r *Runtime) appendNewPlatformRefreshTargetsLocked(scope string, targets []
 			targets = append(targets, refreshTarget{PlatformKiro, a.ID, nonEmptyOr(a.Email, a.UserID)})
 		}
 	}
-	if scope == "all" || scope == PlatformCursor {
+	if (scope == "all" || scope == PlatformCursor) && (!bgOnly || isPlatformAutoRefreshEnabled(strat, PlatformCursor)) {
 		for _, a := range r.state.CursorAccounts {
 			if bgOnly && a.RequiresReauth {
 				continue
@@ -125,9 +126,10 @@ func (r *Runtime) refreshNewPlatformTarget(ctx context.Context, plat, accountID 
 }
 
 func (r *Runtime) refreshActiveNewPlatforms(ctx context.Context, scope string, active map[string]string, now time.Time, foreground bool) int {
+	strat := r.currentRefreshStrategy()
 	refreshed := 0
 	checkAndRun := func(plat, id string, skip bool, fn func() error) {
-		if id == "" || skip {
+		if id == "" || skip || !isPlatformAutoRefreshEnabled(strat, plat) {
 			return
 		}
 		if scope != "all" && scope != plat {

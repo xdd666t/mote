@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { CalendarCheck2, FolderOpen, Link2, RotateCcw, Settings2, Trash2 } from "lucide-react";
-import { DefaultAntigravitySmartRefreshSettings, type AIHubSettings, type AntigravitySmartRefreshSettings, type PlatformClientStatus, type WorkBuddyCheckinLogRecord } from "../types";
+import { CalendarCheck2, FolderOpen, Link2, RotateCcw, Settings2, SlidersHorizontal, Trash2 } from "lucide-react";
+import type { AIHubSettings, PlatformClientStatus, WorkBuddyCheckinLogRecord } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput, MoteSegmentedTabs, MoteSwitch } from "@mote/core-design-system";
 import type { CheckinPlatformId, SettingsUpdatePatch } from "../store";
 import { PlatformMetaMap, formatShortDateTime } from "../platformMeta";
-import { SmartRefreshSettingsCard } from "./SmartRefreshSettingsCard";
 
 export interface AIHubSettingsDialogProps {
   readonly open: boolean;
@@ -12,6 +11,7 @@ export interface AIHubSettingsDialogProps {
   readonly clients: readonly PlatformClientStatus[];
   readonly onClose: () => void;
   readonly onSave: (patch: SettingsUpdatePatch) => Promise<void>;
+  readonly onOpenRefreshStrategy?: () => void;
   readonly onPickClientExe: (label: string) => Promise<string | null>;
   readonly onPickDirectory: (title: string) => Promise<string | null>;
   readonly onCheckinAllWorkBuddy: () => Promise<void>;
@@ -38,6 +38,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   clients,
   onClose,
   onSave,
+  onOpenRefreshStrategy,
   onPickClientExe,
   onPickDirectory,
   onCheckinAllWorkBuddy,
@@ -47,19 +48,12 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
 }) => {
   const [tab, setTab] = useState<"general" | "linkage" | "checkin">("general");
   const [checkinPlatform, setCheckinPlatform] = useState<CheckinPlatformId>("workbuddy");
-  const [activeInterval, setActiveIntervalVal] = useState(settings.activeRefreshMinutes ?? 0);
-  const [interval, setIntervalVal] = useState(settings.autoRefreshMinutes);
-  const [codexPlanFilter, setCodexPlanFilter] = useState<string[]>([...(settings.codexRefreshPlanFilter ?? [])]);
   const [restartOnSwitch, setRestartOnSwitch] = useState(settings.restartOnSwitch);
   const [privacyMode, setPrivacyMode] = useState(settings.privacyMode);
   const [paths, setPaths] = useState<Record<string, string>>({});
 
   const [agSyncIde, setAgSyncIde] = useState(settings.antigravitySyncIde);
   const [agSyncCli, setAgSyncCli] = useState(settings.antigravitySyncCli);
-  const [agStrictCli, setAgStrictCli] = useState(Boolean(settings.antigravityStrictCliMode));
-  const [agSmartRefresh, setAgSmartRefresh] = useState<AntigravitySmartRefreshSettings>(
-    settings.antigravitySmartRefresh ?? DefaultAntigravitySmartRefreshSettings,
-  );
   const [codexSyncWsl, setCodexSyncWsl] = useState(settings.codexSyncWsl);
   const [codexWslDir, setCodexWslDir] = useState(settings.codexWslConfigDir ?? "");
   const [codexRestartApp, setCodexRestartApp] = useState(settings.codexRestartAppOnSwitch);
@@ -88,16 +82,11 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
     if (!open) return;
     setTab("general");
     setCheckinPlatform("workbuddy");
-    setActiveIntervalVal(settings.activeRefreshMinutes ?? 0);
-    setIntervalVal(settings.autoRefreshMinutes);
-    setCodexPlanFilter([...(settings.codexRefreshPlanFilter ?? [])]);
     setRestartOnSwitch(settings.restartOnSwitch);
     setPrivacyMode(settings.privacyMode);
     setPaths({ ...(settings.customClientPaths ?? {}) });
     setAgSyncIde(settings.antigravitySyncIde);
     setAgSyncCli(settings.antigravitySyncCli);
-    setAgStrictCli(Boolean(settings.antigravityStrictCliMode));
-    setAgSmartRefresh(settings.antigravitySmartRefresh ?? DefaultAntigravitySmartRefreshSettings);
     setCodexSyncWsl(settings.codexSyncWsl);
     setCodexWslDir(settings.codexWslConfigDir ?? "");
     setCodexRestartApp(settings.codexRestartAppOnSwitch);
@@ -121,16 +110,11 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
 
   const handleSave = async () => {
     await onSave({
-      activeRefreshMinutes: activeInterval,
-      autoRefreshMinutes: interval,
-      codexRefreshPlanFilter: codexPlanFilter,
       restartOnSwitch,
       privacyMode,
       customClientPaths: paths,
       antigravitySyncIde: agSyncIde,
       antigravitySyncCli: agSyncCli,
-      antigravityStrictCliMode: agStrictCli,
-      antigravitySmartRefresh: agSmartRefresh,
       codexSyncWsl,
       codexWslConfigDir: codexWslDir.trim(),
       codexRestartAppOnSwitch: codexRestartApp,
@@ -159,7 +143,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
       open={open}
       onClose={onClose}
       title="AI 额度中心设置"
-      subtitle="配置后台刷新、三端联动、WSL 同步与 WorkBuddy / Trae CN / Qoder CN 错峰自动签到"
+      subtitle="配置切号行为、客户端路径、三端联动、WSL 同步与 WorkBuddy / Trae CN / Qoder CN 错峰自动签到"
       size="md"
       fixedHeight="580px"
       footer={
@@ -185,109 +169,35 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
 
         {tab === "general" && (
           <div className="flex flex-col gap-3.5">
+            {onOpenRefreshStrategy && (
+              <div
+                className="flex items-center justify-between gap-3 rounded-[12px] px-3.5 py-2.5"
+                style={{ backgroundColor: "var(--mote-accent-soft)", border: "1px solid var(--mote-border)" }}
+              >
+                <div className="flex items-start gap-2">
+                  <SlidersHorizontal size={14} className="mt-0.5 shrink-0" style={{ color: "var(--mote-accent)" }} />
+                  <div>
+                    <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+                      全平台额度刷新与本地计算策略已统一收纳
+                    </div>
+                    <div className="text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
+                      后台巡检、静默时段、七平台独立刷新开关、本地消费实时推算、调试日志与消费触发刷新均在专属策略弹窗内配置
+                    </div>
+                  </div>
+                </div>
+                <MoteButton
+                  size="sm"
+                  variant="secondary"
+                  data-testid="settings-open-refresh-strategy"
+                  onClick={onOpenRefreshStrategy}
+                >
+                  打开刷新策略
+                </MoteButton>
+              </div>
+            )}
+
             <div className="flex flex-col gap-3 rounded-[12px] p-3.5" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>
               <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>当前活跃账号自动刷新</div>
-                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>默认关闭以降低风控（切回前台会自动安全刷一次）；如需定时可设 ≥15m</div>
-                </div>
-                <div
-                  role="radiogroup"
-                  aria-label="活跃账号高频刷新间隔"
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5"
-                  style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
-                >
-                  {[
-                    { val: 0, label: "关闭" },
-                    { val: 15, label: "15m" },
-                    { val: 30, label: "30m" },
-                    { val: 60, label: "60m" },
-                  ].map((opt) => (
-                    <button
-                      key={opt.val}
-                      type="button"
-                      role="radio"
-                      aria-checked={activeInterval === opt.val}
-                      onClick={() => setActiveIntervalVal(opt.val)}
-                      className="mote-focus-ring h-6 rounded-full px-2.5 font-mono text-[11px] font-medium cursor-pointer transition-colors"
-                      style={{
-                        backgroundColor: activeInterval === opt.val ? "var(--mote-accent-soft)" : "transparent",
-                        color: activeInterval === opt.val ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
-                <div>
-                  <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>全量账号池串行巡检</div>
-                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>严格单线程串行 + 随机抖动并自动跳过异常账号，推荐 30m 或关闭</div>
-                </div>
-                <div
-                  role="radiogroup"
-                  aria-label="后台定时自动刷新间隔"
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5"
-                  style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
-                >
-                  {[
-                    { val: 0, label: "关闭" },
-                    { val: 30, label: "30m" },
-                    { val: 60, label: "60m" },
-                    { val: 120, label: "120m" },
-                  ].map((opt) => (
-                    <button
-                      key={opt.val}
-                      type="button"
-                      role="radio"
-                      aria-checked={interval === opt.val}
-                      onClick={() => setIntervalVal(opt.val)}
-                      className="mote-focus-ring h-6 rounded-full px-2.5 font-mono text-[11px] font-medium cursor-pointer transition-colors"
-                      style={{
-                        backgroundColor: interval === opt.val ? "var(--mote-accent-soft)" : "transparent",
-                        color: interval === opt.val ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                      }}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
-                <div>
-                  <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>Codex 后台巡检套餐范围</div>
-                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>不选则巡检全部套餐；可跳过 Free 节省请求</div>
-                </div>
-                <div className="flex items-center gap-1">
-                  {["PRO", "PLUS", "TEAM", "FREE"].map((plan) => {
-                    const active = codexPlanFilter.includes(plan);
-                    return (
-                      <button
-                        key={plan}
-                        type="button"
-                        onClick={() =>
-                          setCodexPlanFilter((prev) =>
-                            active ? prev.filter((p) => p !== plan) : [...prev, plan],
-                          )
-                        }
-                        className="h-6 rounded-full px-2 font-mono text-[10px] font-medium cursor-pointer"
-                        style={{
-                          backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
-                          color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                          border: active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
-                        }}
-                      >
-                        {plan}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
                 <div>
                   <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>切号时自动重启对应客户端</div>
                   <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>开启后将优雅关闭并重新拉起桌面端，防止旧登录态回刷</div>
@@ -303,8 +213,6 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
                 <MoteSwitch checked={privacyMode} onChange={setPrivacyMode} ariaLabel="隐私脱敏模式" />
               </div>
             </div>
-
-            <SmartRefreshSettingsCard value={agSmartRefresh} onChange={setAgSmartRefresh} />
 
             <div className="flex flex-col gap-2">
               <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>客户端可执行文件路径（留空自动探测）</div>
@@ -366,13 +274,6 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
                   <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>若已初始化 ~/.gemini/antigravity-cli，切号时同步刷新令牌</div>
                 </div>
                 <MoteSwitch checked={agSyncCli} onChange={setAgSyncCli} ariaLabel="同步写入 agy CLI" />
-              </div>
-              <div className="flex items-center justify-between gap-3 pt-2" style={{ borderTop: "1px solid var(--mote-border)" }}>
-                <div>
-                  <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>仅使用官方 agy CLI 查额（严格模式）</div>
-                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>默认采用保守混合策略：优先 agy CLI、后台永不回退 HTTP、遇 VALIDATION_REQUIRED 立即熔断；开启后连手动单刷也禁止回退 HTTP</div>
-                </div>
-                <MoteSwitch checked={agStrictCli} onChange={setAgStrictCli} ariaLabel="仅使用官方 agy CLI 查额" />
               </div>
             </div>
 

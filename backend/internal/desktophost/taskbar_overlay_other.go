@@ -59,5 +59,5 @@ func (m *TaskbarOverlayManager) SetConfigChangedCallback(_ func(contract.Taskbar
 func (m *TaskbarOverlayManager) SetOpenSettingsCallback(_ func())                                       {}
 func (m *TaskbarOverlayManager) SetQuotaMenuProvider(_ func() contract.TrayContribution)                {}
 func (m *TaskbarOverlayManager) SetTrayActionHandler(_ func(actionID string))                           {}
-func (m *TaskbarOverlayManager) SetOpenPopoverCallback(_ func(contract.TaskbarAnchorRect, string))      {}
+func (m *TaskbarOverlayManager) SetOpenPopoverCallback(_ func(contract.TaskbarAnchorRect, contract.TaskbarPopoverTarget)) {}
 func (m *TaskbarOverlayManager) Close()                                                                 {}

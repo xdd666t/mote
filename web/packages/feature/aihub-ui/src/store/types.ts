@@ -8,6 +8,7 @@ import type {
   CodexAccountRecord,
   ManagedInstanceForm,
   QoderAutoCheckinSettings,
+  QuotaRefreshStrategySettings,
   TraeAutoCheckinSettings,
   WorkBuddyAutoCheckinSettings,
 } from "../types";
@@ -67,6 +68,8 @@ export interface SettingsUpdatePatch {
   readonly antigravitySyncCli?: boolean;
   readonly antigravityStrictCliMode?: boolean;
   readonly antigravitySmartRefresh?: AntigravitySmartRefreshSettings;
+  readonly liveQuotaProjectionEnabled?: boolean;
+  readonly quotaRefreshStrategy?: QuotaRefreshStrategySettings;
   readonly workbuddyAutoCheckin?: WorkBuddyAutoCheckinSettings;
   readonly traeAutoCheckin?: TraeAutoCheckinSettings;
   readonly qoderAutoCheckin?: QoderAutoCheckinSettings;

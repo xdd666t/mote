@@ -1,6 +1,7 @@
 package aihub
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -169,6 +170,11 @@ func (s *agUsageDBScanner) HasQuickChanges() bool {
 
 // Scan 增量扫描本地所有 Antigravity 会话 SQLite 库，返回按时间降序排列的全部请求事件与是否有变更。
 func (s *agUsageDBScanner) Scan(force bool) ([]AGUsageEvent, bool) {
+	return s.ScanCtx(context.Background(), force)
+}
+
+// ScanCtx 支持外部 context 取消中断的增量扫描，确保退出/关机时毫秒级回收。
+func (s *agUsageDBScanner) ScanCtx(ctx context.Context, force bool) ([]AGUsageEvent, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loadDiskLocked()
@@ -187,12 +193,22 @@ func (s *agUsageDBScanner) Scan(force bool) ([]AGUsageEvent, bool) {
 	reparsedCount := 0
 
 	for _, dir := range s.dataDirs() {
+		if ctx != nil && ctx.Err() != nil {
+			out := make([]AGUsageEvent, len(s.cachedEvents))
+			copy(out, s.cachedEvents)
+			return out, false
+		}
 		convDir := filepath.Join(dir, "conversations")
 		entries, err := os.ReadDir(convDir)
 		if err != nil {
 			continue
 		}
 		for _, ent := range entries {
+			if ctx != nil && ctx.Err() != nil {
+				out := make([]AGUsageEvent, len(s.cachedEvents))
+				copy(out, s.cachedEvents)
+				return out, false
+			}
 			if ent.IsDir() || !reAGConvDBFile.MatchString(ent.Name()) {
 				continue
 			}

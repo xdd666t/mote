@@ -21,6 +21,7 @@ export interface AIHubDialogSlice {
   readonly groupManagerOpen: boolean;
   readonly tagManagerOpen: boolean;
   readonly settingsDialogOpen: boolean;
+  readonly refreshStrategyDialogOpen: boolean;
 
   readonly detailTarget: AccountDetailTarget | null;
   readonly metaEditTarget: MetaEditTarget | null;
@@ -36,6 +37,7 @@ export interface AIHubDialogSlice {
   readonly setGroupManagerOpen: (open: boolean) => void;
   readonly setTagManagerOpen: (open: boolean) => void;
   readonly setSettingsDialogOpen: (open: boolean) => void;
+  readonly setRefreshStrategyDialogOpen: (open: boolean) => void;
   readonly setDetailTarget: (target: AccountDetailTarget | null) => void;
   readonly setMetaEditTarget: (target: MetaEditTarget | null) => void;
   readonly setDeleteTarget: (target: DeleteConfirmTarget | null) => void;
@@ -58,6 +60,7 @@ export function createAIHubDialogSlice(
     groupManagerOpen: false,
     tagManagerOpen: false,
     settingsDialogOpen: false,
+    refreshStrategyDialogOpen: false,
 
     detailTarget: null,
     metaEditTarget: null,
@@ -84,6 +87,7 @@ export function createAIHubDialogSlice(
     setGroupManagerOpen: (open) => set({ groupManagerOpen: open }),
     setTagManagerOpen: (open) => set({ tagManagerOpen: open }),
     setSettingsDialogOpen: (open) => set({ settingsDialogOpen: open }),
+    setRefreshStrategyDialogOpen: (open) => set({ refreshStrategyDialogOpen: open }),
     setDetailTarget: (target) => set({ detailTarget: target }),
     setMetaEditTarget: (target) => set({ metaEditTarget: target }),
     setDeleteTarget: (target) => set({ deleteTarget: target }),

@@ -2,6 +2,7 @@
 import {
   DefaultAntigravitySmartRefreshSettings,
   type AntigravitySmartRefreshSettings,
+  type LiveQuotaWindowMeta,
 } from "./usage/types";
 import {
   DefaultPercentAutoSwitchConfig,
@@ -16,7 +17,7 @@ import {
 
 export * from "./typesPlatforms";
 export * from "./typesInstances";
-export { DefaultAntigravitySmartRefreshSettings, type AntigravitySmartRefreshSettings };
+export { DefaultAntigravitySmartRefreshSettings, type AntigravitySmartRefreshSettings, type LiveQuotaWindowMeta };
 
 export type AIPlatformId = "codex" | "antigravity" | "workbuddy" | "trae" | "qoder" | "kiro" | "cursor";
 export type AIPlatformScope = "all" | AIPlatformId;
@@ -146,6 +147,65 @@ export interface WakeupHistoryEntry {
   readonly executedAt: number;
 }
 
+export type QuotaRefreshMode = "hybrid" | "local_first" | "remote_first" | "manual_only" | "custom";
+export type BudgetSourceMode = "auto" | "ewma_prior" | "prior_only";
+
+export interface QuotaRefreshStrategySettings {
+  readonly mode: QuotaRefreshMode;
+  readonly foregroundRefreshEnabled: boolean;
+  readonly quietHoursEnabled: boolean;
+  readonly quietHoursStart: string;
+  readonly quietHoursEnd: string;
+  readonly resetDueAutoVerify: boolean;
+  readonly localProjectAntigravity: boolean;
+  readonly localProjectCodex: boolean;
+  readonly localPollSeconds: number;
+  readonly budgetSourceMode: BudgetSourceMode;
+  readonly floorClampPct: number;
+  readonly crossResetVirtualAnchor: boolean;
+  readonly remoteGapAntiPollution: boolean;
+  readonly lowQuotaPreGuardVerify: boolean;
+  readonly localCalcDebugLog: boolean;
+  readonly platformAutoRefresh?: Readonly<Partial<Record<AIPlatformId, boolean>>>;
+  readonly codexSmartRefreshEnabled: boolean;
+  readonly codexDrop5hPct: number;
+  readonly codexDropWeeklyPct: number;
+  readonly codexMinCooldownSeconds: number;
+  readonly codexMaxHourlyRefreshes: number;
+}
+
+export const DefaultQuotaRefreshStrategySettings: QuotaRefreshStrategySettings = {
+  mode: "hybrid",
+  foregroundRefreshEnabled: true,
+  quietHoursEnabled: false,
+  quietHoursStart: "00:00",
+  quietHoursEnd: "07:00",
+  resetDueAutoVerify: true,
+  localProjectAntigravity: true,
+  localProjectCodex: true,
+  localPollSeconds: 20,
+  budgetSourceMode: "auto",
+  floorClampPct: 1,
+  crossResetVirtualAnchor: true,
+  remoteGapAntiPollution: true,
+  lowQuotaPreGuardVerify: true,
+  localCalcDebugLog: false,
+  platformAutoRefresh: {
+    antigravity: true,
+    codex: true,
+    workbuddy: true,
+    trae: true,
+    qoder: true,
+    kiro: true,
+    cursor: true,
+  },
+  codexSmartRefreshEnabled: false,
+  codexDrop5hPct: 10,
+  codexDropWeeklyPct: 3,
+  codexMinCooldownSeconds: 120,
+  codexMaxHourlyRefreshes: 12,
+};
+
 export interface AIHubSettings {
   readonly activeRefreshMinutes?: number;
   readonly autoRefreshMinutes: number;
@@ -161,6 +221,8 @@ export interface AIHubSettings {
   readonly antigravitySyncCli: boolean;
   readonly antigravityStrictCliMode?: boolean;
   readonly antigravitySmartRefresh?: AntigravitySmartRefreshSettings;
+  readonly liveQuotaProjectionEnabled?: boolean;
+  readonly quotaRefreshStrategy?: QuotaRefreshStrategySettings;
   readonly workbuddyAutoCheckin: WorkBuddyAutoCheckinSettings;
   readonly traeAutoCheckin?: TraeAutoCheckinSettings;
   readonly qoderAutoCheckin?: QoderAutoCheckinSettings;
@@ -180,6 +242,8 @@ export const DefaultAIHubSettings: AIHubSettings = {
   antigravitySyncCli: true,
   antigravityStrictCliMode: false,
   antigravitySmartRefresh: DefaultAntigravitySmartRefreshSettings,
+  liveQuotaProjectionEnabled: true,
+  quotaRefreshStrategy: DefaultQuotaRefreshStrategySettings,
   workbuddyAutoCheckin: { enabled: false, startTime: "08:30", endTime: "10:30" },
   traeAutoCheckin: { enabled: false, startTime: "08:30", endTime: "10:30" },
   qoderAutoCheckin: { enabled: false, startTime: "08:30", endTime: "10:30" },
@@ -255,10 +319,12 @@ export interface CodexQuota {
   readonly hourlyResetAt?: number;
   readonly hourlyWindowMinutes?: number;
   readonly hourlyPresent: boolean;
+  readonly hourlyLive?: LiveQuotaWindowMeta;
   readonly weeklyPercentage: number;
   readonly weeklyResetAt?: number;
   readonly weeklyWindowMinutes?: number;
   readonly weeklyPresent: boolean;
+  readonly weeklyLive?: LiveQuotaWindowMeta;
   readonly resetCreditsAvailable?: number;
   readonly codeReviewPercentage?: number;
   readonly codeReviewPresent?: boolean;
@@ -320,6 +386,7 @@ export interface AntigravityQuotaBucket {
   readonly resetAt?: number;
   readonly resetRaw?: string;
   readonly exhausted: boolean;
+  readonly live?: LiveQuotaWindowMeta;
 }
 
 export interface AntigravityModelQuota {
@@ -654,6 +721,7 @@ export interface AIHubSnapshot {
   readonly accountFingerprints?: Readonly<Record<string, string>>;
   readonly wakeupTasks?: readonly WakeupTask[];
   readonly oauthSession?: OAuthSessionView;
+  readonly liveQuotaLogPath?: string;
 }
 
 export interface SwitchAccountResult {

@@ -8,6 +8,7 @@ import {
   deriveUpdatePromptView,
   type UpdatePromptInput,
 } from "./UpdatePromptStore";
+import { renderReleaseNotesMarkdown } from "./releaseNotesMarkdown";
 
 export type UpdatePromptLiveUpdate = UpdatePromptInput;
 
@@ -51,7 +52,10 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
     [current, currentPrimaryLabel],
   );
   const statusKind = view.statusKind;
-  const noteLines = view.noteLines;
+  const notesHtml = useMemo(
+    () => renderReleaseNotesMarkdown(view.notesMarkdown),
+    [view.notesMarkdown],
+  );
 
   const bannerStyle: React.CSSProperties =
     statusKind === "failed"
@@ -163,20 +167,18 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
             更新内容
           </div>
           <div
-            className="max-h-[220px] overflow-y-auto rounded-[11px] p-3.5 text-[13px] leading-6"
+            className="max-h-[240px] overflow-y-auto rounded-[11px] p-3.5 text-[13px] leading-6"
             style={{
               backgroundColor: "var(--mote-surface-subtle)",
               color: "var(--mote-text-primary)",
             }}
           >
-            {noteLines.length > 0 ? (
-              <div className="flex flex-col gap-1">
-                {noteLines.map((line, index) => (
-                  <div key={`${index}-${line.slice(0, 20)}`} className="break-words">
-                    {line}
-                  </div>
-                ))}
-              </div>
+            {notesHtml ? (
+              <div
+                data-testid="updater-release-notes"
+                className="mote-markdown break-words"
+                dangerouslySetInnerHTML={{ __html: notesHtml }}
+              />
             ) : (
               <div style={{ color: "var(--mote-text-tertiary)" }}>常规体验优化与问题修复</div>
             )}

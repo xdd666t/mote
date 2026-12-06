@@ -788,9 +788,15 @@ importers:
       '@mote/domain':
         specifier: workspace:*
         version: link:../../domain
+      dompurify:
+        specifier: ^3.5.0
+        version: 3.5.1
       lucide-react:
         specifier: ^0.511.0
         version: 0.511.0(react@19.3.1)
+      marked:
+        specifier: ^18.3.0
+        version: 18.4.0
       react:
         specifier: ^19.1.0
         version: 19.3.1

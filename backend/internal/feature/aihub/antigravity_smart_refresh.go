@@ -93,34 +93,6 @@ func (c *agSmartRefreshController) Status(cfg AntigravitySmartRefreshSettings, a
 	}
 }
 
-// hydrateSmartRefreshDefaults 在首轮 20 秒消费检测尚未落盘前，用当前活跃号套餐先验/EWMA 补齐阈值与基准预算。
-func hydrateSmartRefreshDefaults(st *AGSmartRefreshRuntimeStatus, cfg AntigravitySmartRefreshSettings, tier string, tracker *agQuotaTracker) {
-	if st == nil {
-		return
-	}
-	if strings.TrimSpace(tier) != "" {
-		st.Tier = normalizeAGSubscriptionTier(tier)
-	}
-	if st.Threshold5hPct <= 0 || st.ThresholdWeeklyPct <= 0 {
-		d5, dw := tierSmartRefreshThresholds(cfg, st.Tier)
-		if st.Threshold5hPct <= 0 {
-			st.Threshold5hPct = math.Round(d5*100) / 100
-		}
-		if st.ThresholdWeeklyPct <= 0 {
-			st.ThresholdWeeklyPct = math.Round(dw*100) / 100
-		}
-	}
-	if (st.Budget5hUsd <= 0 || st.BudgetWeeklyUsd <= 0) && tracker != nil {
-		b5, bw := tracker.BudgetForPool(st.ActiveEmail, st.Tier, nonEmptyOr(st.ActivePool, "gemini"))
-		if st.Budget5hUsd <= 0 {
-			st.Budget5hUsd = math.Round(b5*100) / 100
-		}
-		if st.BudgetWeeklyUsd <= 0 {
-			st.BudgetWeeklyUsd = math.Round(bw*100) / 100
-		}
-	}
-}
-
 func (c *agSmartRefreshController) pruneHourlyLocked(nowMs int64) {
 	cutoff := nowMs - 3600_000
 	kept := c.anchor.HourlyTriggers[:0]
@@ -144,17 +116,6 @@ func (c *agSmartRefreshController) resetForAccountLocked(accountID, email string
 	c.anchor.LastSkipReason = ""
 	c.anchor.LastKnownFractions = snapshotBucketFractions(quota)
 	c.anchor.ResetTriggeredAt = make(map[string]int64)
-}
-
-func snapshotBucketFractions(q *AntigravityQuota) map[string]float64 {
-	m := make(map[string]float64)
-	if q == nil {
-		return m
-	}
-	for _, b := range q.Buckets {
-		m[b.Key] = agBucketFraction(b)
-	}
-	return m
 }
 
 func (c *agSmartRefreshController) OnQuotaRefreshed(accountID, email string, prevQuota, nextQuota *AntigravityQuota, nowMs int64, fromSmartTrigger bool) {
@@ -206,38 +167,54 @@ func (c *agSmartRefreshController) OnQuotaRefreshed(accountID, email string, pre
 	}
 }
 
-func tierSmartRefreshThresholds(cfg AntigravitySmartRefreshSettings, tier string) (drop5hPct, dropWeeklyPct float64) {
-	switch normalizeAGSubscriptionTier(tier) {
-	case "ULTRA LITE":
-		return cfg.UltraLite5hDropPct, cfg.UltraLiteWeeklyDropPct
-	case "ULTRA":
-		return cfg.Ultra5hDropPct, cfg.UltraWeeklyDropPct
-	case "PRO":
-		return cfg.Pro5hDropPct, cfg.ProWeeklyDropPct
-	default:
-		return cfg.Free5hDropPct, cfg.FreeWeeklyDropPct
-	}
-}
-
-// startAntigravitySmartRefreshLoop 启动后台轻量消费监听循环（零网络轮询，仅消费达标时走官方 agy CLI 刷新当前活跃号）。
+// startAntigravitySmartRefreshLoop 启动后台轻量消费监听循环（零网络轮询；本地实时外推 + 消费达标/低额预检时走官方 agy CLI 刷新当前活跃号）。
 func (r *Runtime) startAntigravitySmartRefreshLoop() {
 	if r.agUsage == nil {
 		return
 	}
+	isolated := r.isolatedHost
 	r.bgWG.Add(1)
 	go func() {
 		defer r.bgWG.Done()
-		ticker := time.NewTicker(agSmartPollInterval)
+		var initTimer *time.Timer
+		var initCh <-chan time.Time
+		if !isolated {
+			initTimer = time.NewTimer(1500 * time.Millisecond)
+			initCh = initTimer.C
+			defer initTimer.Stop()
+		}
+		curPoll := time.Duration(r.currentRefreshStrategy().LocalPollSeconds) * time.Second
+		if curPoll < 10*time.Second {
+			curPoll = agSmartPollInterval
+		}
+		ticker := time.NewTicker(curPoll)
 		defer ticker.Stop()
+		syncTicker := func() {
+			nextPoll := time.Duration(r.currentRefreshStrategy().LocalPollSeconds) * time.Second
+			if nextPoll < 10*time.Second {
+				nextPoll = agSmartPollInterval
+			}
+			if nextPoll != curPoll {
+				ticker.Reset(nextPoll)
+				curPoll = nextPoll
+			}
+		}
 		for {
 			select {
 			case <-r.bgCtx.Done():
 				return
+			case <-initCh:
+				initCh = nil
+				ctx, cancel := context.WithTimeout(r.bgCtx, 25*time.Second)
+				r.evaluateAntigravitySmartRefreshOnce(ctx, time.Now().UnixMilli(), false)
+				cancel()
 			case <-r.smartRefreshWake:
+				syncTicker()
 				ctx, cancel := context.WithTimeout(r.bgCtx, 40*time.Second)
 				r.evaluateAntigravitySmartRefreshOnce(ctx, time.Now().UnixMilli(), false)
 				cancel()
 			case <-ticker.C:
+				syncTicker()
 				ctx, cancel := context.WithTimeout(r.bgCtx, 40*time.Second)
 				r.evaluateAntigravitySmartRefreshOnce(ctx, time.Now().UnixMilli(), false)
 				cancel()
@@ -246,16 +223,18 @@ func (r *Runtime) startAntigravitySmartRefreshLoop() {
 	}()
 }
 
-// evaluateAntigravitySmartRefreshOnce 执行单轮消费估算与安全门禁判定，返回是否发起并完成了主动刷新。
+// evaluateAntigravitySmartRefreshOnce 执行单轮本地实时投影、消费阈值评估与低额预检核验，返回是否发起并完成了主动刷新。
 func (r *Runtime) evaluateAntigravitySmartRefreshOnce(ctx context.Context, nowMs int64, forceScan bool) (bool, string) {
 	if r.agUsage == nil {
 		return false, "service_disabled"
 	}
 	cfg, accounts, activeID, activeEmail := r.resolveCurrentAGUsageConfig()
-	if !cfg.Enabled {
+	strat := r.currentRefreshStrategy()
+	liveEnabled := r.isLiveQuotaProjectionEnabled() && strat.LocalProjectAntigravity
+	if !cfg.Enabled && !liveEnabled && !strat.ResetDueAutoVerify {
 		return false, "disabled"
 	}
-	if activeID == "" || activeEmail == "" {
+	if len(accounts) == 0 {
 		return false, "no_active_account"
 	}
 	var acc *storedAntigravityAccount
@@ -265,14 +244,21 @@ func (r *Runtime) evaluateAntigravitySmartRefreshOnce(ctx context.Context, nowMs
 			break
 		}
 	}
-	if acc == nil || shouldSkipAntigravityBackgroundRefresh(*acc) {
-		r.recordSmartSkip(activeID, activeEmail, nowMs, "account_skipped")
-		return false, "account_skipped"
+	activeRunnable := activeID != "" && activeEmail != "" && acc != nil && !shouldSkipAntigravityBackgroundRefresh(*acc)
+	if !liveEnabled {
+		if activeID == "" || activeEmail == "" {
+			return false, "no_active_account"
+		}
+		if !activeRunnable {
+			r.recordSmartSkip(activeID, activeEmail, nowMs, "account_skipped")
+			return false, "account_skipped"
+		}
 	}
 
 	// 检查是否有已消耗桶刚跨过重置时间
 	resetDueKey := ""
-	if acc.Quota != nil {
+	anyResetExpired := false
+	if activeRunnable && acc.Quota != nil && strat.ResetDueAutoVerify {
 		for _, b := range acc.Quota.Buckets {
 			if agBucketFraction(b) < 0.999 && b.ResetAt > 0 && nowMs >= b.ResetAt+agResetTriggerGrace {
 				r.agUsage.smart.mu.Lock()
@@ -285,28 +271,70 @@ func (r *Runtime) evaluateAntigravitySmartRefreshOnce(ctx context.Context, nowMs
 			}
 		}
 	}
+	if !cfg.Enabled && !liveEnabled && resetDueKey == "" {
+		return false, "disabled"
+	}
+	if liveEnabled && strat.CrossResetVirtualAnchor {
+		for _, a := range accounts {
+			if a.Quota == nil || a.Quota.IsForbidden {
+				continue
+			}
+			anchorAt := resolveAGQuotaAnchorAtMs(a)
+			for _, b := range a.Quota.Buckets {
+				if b.ResetAt > 0 && nowMs >= b.ResetAt && anchorAt < b.ResetAt {
+					anyResetExpired = true
+					break
+				}
+			}
+			if anyResetExpired {
+				break
+			}
+		}
+	}
 
 	// 零消耗快速路径：既无新会话文件变动，也无重置到期，不触发解析、不发网络请求
-	if !forceScan && resetDueKey == "" && !r.agUsage.scanner.HasQuickChanges() {
+	hasDiskChanges := r.agUsage.scanner.HasQuickChanges()
+	if !forceScan && resetDueKey == "" && !anyResetExpired && !hasDiskChanges {
 		r.agUsage.smart.mu.Lock()
 		r.agUsage.smart.anchor.LastCheckAtMs = nowMs
 		r.agUsage.smart.mu.Unlock()
 		return false, "no_disk_changes"
 	}
 
-	events, _, changed := r.scanAttributedAGEvents(forceScan || changedHint(resetDueKey), cfg.PricingMode)
+	events, rates, changed := r.scanAttributedAGEventsCtx(ctx, forceScan || hasDiskChanges || changedHint(resetDueKey) || anyResetExpired, cfg.PricingMode)
+	if ctx.Err() != nil {
+		return false, "cancelled"
+	}
+
+	liveChanged := false
+	if liveEnabled {
+		liveChanged = r.recomputeAGLiveProjections(accounts, events, rates, cfg.PricingMode, nowMs)
+	}
+	if !activeRunnable {
+		if liveChanged {
+			r.broadcastSnapshot()
+		}
+		if changed || liveChanged {
+			r.broadcastUsageUpdated()
+		}
+		if activeID == "" || activeEmail == "" {
+			return false, "no_active_account"
+		}
+		r.recordSmartSkip(activeID, activeEmail, nowMs, "account_skipped")
+		return false, "account_skipped"
+	}
 
 	r.agUsage.smart.mu.Lock()
 	if r.agUsage.smart.anchor.AccountID != acc.ID {
-		anchorAt := acc.LastRefreshedAt
+		anchorAt := resolveAGQuotaAnchorAtMs(*acc)
 		if anchorAt <= 0 {
 			anchorAt = nowMs
 		}
 		r.agUsage.smart.resetForAccountLocked(acc.ID, activeEmail, anchorAt, acc.Quota)
 	}
 	anchorAt := r.agUsage.smart.anchor.AnchorAtMs
-	if acc.LastRefreshedAt > anchorAt {
-		anchorAt = acc.LastRefreshedAt
+	if accAnchor := resolveAGQuotaAnchorAtMs(*acc); accAnchor > anchorAt {
+		anchorAt = accAnchor
 		r.agUsage.smart.anchor.AnchorAtMs = anchorAt
 	}
 	driftMult := r.agUsage.smart.anchor.DriftMultiplier
@@ -352,7 +380,7 @@ func (r *Runtime) evaluateAntigravitySmartRefreshOnce(ctx context.Context, nowMs
 	for _, pk := range []string{"gemini", "claude"} {
 		cost := poolCost[pk]
 		reqs := poolReqs[pk]
-		b5h, bW := r.agUsage.tracker.BudgetForPool(activeEmail, tier, pk)
+		b5h, bW := r.agUsage.tracker.BudgetForPoolWithMode(activeEmail, tier, pk, strat.BudgetSourceMode)
 		drop5h := 0.0
 		if b5h > 0 {
 			drop5h = (cost / b5h) * 100.0
@@ -385,16 +413,27 @@ func (r *Runtime) evaluateAntigravitySmartRefreshOnce(ctx context.Context, nowMs
 			chosenDrop5h, chosenDropW = drop5h, dropW
 			chosenThresh5h, chosenThreshW = th5h, thW
 			chosenBud5h, chosenBudW = b5h, bW
-			if reqs > 0 && drop5h >= th5h {
-				triggerReason = fmt.Sprintf("%s 5h 估算消耗 %.1f%% (>= %.1f%%)", pk, drop5h, th5h)
-			} else if reqs > 0 && dropW >= thW {
-				triggerReason = fmt.Sprintf("%s 周额度估算消耗 %.1f%% (>= %.1f%%)", pk, dropW, thW)
+			if cfg.Enabled {
+				if reqs > 0 && drop5h >= th5h {
+					triggerReason = fmt.Sprintf("%s 5h 估算消耗 %.1f%% (>= %.1f%%)", pk, drop5h, th5h)
+				} else if reqs > 0 && dropW >= thW {
+					triggerReason = fmt.Sprintf("%s 周额度估算消耗 %.1f%% (>= %.1f%%)", pk, dropW, thW)
+				}
 			}
 		}
 	}
 
 	if triggerReason == "" && resetDueKey != "" {
 		triggerReason = fmt.Sprintf("%s 重置窗口到期核验", resetDueKey)
+	}
+	// A3 联动：当本地实时推算跌破 AutoGuard 预警/切号阈值且远端尚未确认低额时，发起受安全门禁保护的远端核验刷新
+	if triggerReason == "" && liveEnabled && strat.LowQuotaPreGuardVerify {
+		r.mu.RLock()
+		agGuard := r.state.Settings.AutoGuard.Antigravity
+		r.mu.RUnlock()
+		if lowReason := r.checkAGLowQuotaPreGuardNeeded(*acc, agGuard); lowReason != "" {
+			triggerReason = lowReason
+		}
 	}
 
 	r.agUsage.smart.mu.Lock()
@@ -411,32 +450,70 @@ func (r *Runtime) evaluateAntigravitySmartRefreshOnce(ctx context.Context, nowMs
 	r.agUsage.smart.anchor.DriftMultiplier = driftMult
 	r.agUsage.smart.mu.Unlock()
 
-	if changed {
+	if changed || liveChanged {
 		r.broadcastUsageUpdated()
 	}
 	if triggerReason == "" {
+		if liveChanged {
+			r.broadcastSnapshot()
+			if !cfg.Enabled {
+				return false, "live_projected"
+			}
+		}
+		if !cfg.Enabled {
+			return false, "disabled"
+		}
 		return false, "below_threshold"
 	}
 
-	// 安全门禁 1：硬冷却 + 每小时配额上限
+	// 安全门禁 0：分平台自动刷新关闭或静默时段仅阻断后台远端触发，保留本地推算结果推送
+	if !isPlatformAutoRefreshEnabled(strat, PlatformAntigravity) {
+		r.recordSmartSkip(acc.ID, activeEmail, nowMs, "platform_disabled")
+		if liveChanged {
+			r.broadcastSnapshot()
+		}
+		return false, "platform_disabled"
+	}
+	nowTime := time.UnixMilli(nowMs)
+	if isTimeInQuietHours(strat, nowTime) {
+		r.recordSmartSkip(acc.ID, activeEmail, nowMs, "quiet_hours")
+		r.liveQuota.logDecision(strat.LocalCalcDebugLog, "skip", PlatformAntigravity, acc.ID, activeEmail, "quiet_hours:"+triggerReason, chosenCost, chosenReqs, chosenDrop5h, nowMs)
+		if liveChanged {
+			r.broadcastSnapshot()
+		}
+		return false, "quiet_hours"
+	}
+
+	// 安全门禁 1：硬冷却 + 每小时配额上限（即使被冷却拦截，仍需先把本轮本地实时扣减推送至界面与任务栏）
 	r.agUsage.smart.mu.Lock()
 	r.agUsage.smart.pruneHourlyLocked(nowMs)
 	if r.agUsage.smart.anchor.LastTriggerAtMs > 0 && nowMs-r.agUsage.smart.anchor.LastTriggerAtMs < int64(cfg.MinCooldownSeconds)*1000 {
 		r.agUsage.smart.anchor.LastSkipReason = "cooldown"
 		r.agUsage.smart.mu.Unlock()
+		r.liveQuota.logDecision(strat.LocalCalcDebugLog, "skip", PlatformAntigravity, acc.ID, activeEmail, "cooldown:"+triggerReason, chosenCost, chosenReqs, chosenDrop5h, nowMs)
+		if liveChanged {
+			r.broadcastSnapshot()
+		}
 		return false, "cooldown"
 	}
 	if len(r.agUsage.smart.anchor.HourlyTriggers) >= cfg.MaxHourlyRefreshes {
 		r.agUsage.smart.anchor.LastSkipReason = "hourly_cap"
 		r.agUsage.smart.mu.Unlock()
+		r.liveQuota.logDecision(strat.LocalCalcDebugLog, "skip", PlatformAntigravity, acc.ID, activeEmail, "hourly_cap:"+triggerReason, chosenCost, chosenReqs, chosenDrop5h, nowMs)
+		if liveChanged {
+			r.broadcastSnapshot()
+		}
 		return false, "hourly_cap"
 	}
 	r.agUsage.smart.mu.Unlock()
 
 	// 安全门禁 2：尊重 riskGuard 账号与平台级 429/风控退避
-	nowTime := time.UnixMilli(nowMs)
 	if allowed, reason := r.riskGuard.canForegroundRefreshAccount(PlatformAntigravity, acc.ID, nowTime); !allowed && reason != "foreground_cooldown" {
 		r.recordSmartSkip(acc.ID, activeEmail, nowMs, "risk_guard:"+reason)
+		r.liveQuota.logDecision(strat.LocalCalcDebugLog, "skip", PlatformAntigravity, acc.ID, activeEmail, "risk_guard:"+reason, chosenCost, chosenReqs, chosenDrop5h, nowMs)
+		if liveChanged {
+			r.broadcastSnapshot()
+		}
 		return false, "risk_guard:" + reason
 	}
 
@@ -455,6 +532,7 @@ func (r *Runtime) evaluateAntigravitySmartRefreshOnce(ctx context.Context, nowMs
 		r.agUsage.smart.anchor.ResetTriggeredAt[resetDueKey] = nowMs
 	}
 	r.agUsage.smart.mu.Unlock()
+	r.liveQuota.logDecision(strat.LocalCalcDebugLog, "trigger", PlatformAntigravity, acc.ID, activeEmail, triggerReason, chosenCost, chosenReqs, chosenDrop5h, nowMs)
 
 	prevQuota := acc.Quota
 	err := r.refreshFlight.Do(ctx, PlatformAntigravity+":"+acc.ID, func() error {
@@ -486,23 +564,18 @@ func (r *Runtime) recordSmartSkip(accountID, email string, nowMs int64, reason s
 	r.agUsage.smart.mu.Unlock()
 }
 
-func (r *Runtime) onAntigravityQuotaApplied(acc storedAntigravityAccount, prevQuota *AntigravityQuota) {
+func (r *Runtime) onAntigravityQuotaApplied(acc storedAntigravityAccount, prevQuota *AntigravityQuota, prevAnchorAtMs int64) {
 	if r.agUsage == nil || acc.Quota == nil || len(acc.Quota.Buckets) == 0 || acc.Quota.Stale {
 		return
 	}
 	nowMs := time.Now().UnixMilli()
 	cfg, _, _, _ := r.resolveCurrentAGUsageConfig()
 	events, rates, _ := r.scanAttributedAGEvents(false, cfg.PricingMode)
-	r.agUsage.tracker.Observe(acc, events, rates, cfg.PricingMode, nowMs)
+	strat := r.currentRefreshStrategy()
+	suppress := r.liveQuota.ReconcileAG(acc, prevQuota, prevAnchorAtMs, events, rates, cfg.PricingMode, r.agUsage.tracker, nowMs, strat)
+	r.agUsage.tracker.ObserveWithGuard(acc, events, rates, cfg.PricingMode, nowMs, suppress)
 	r.agUsage.smart.OnQuotaRefreshed(acc.ID, acc.Email, prevQuota, acc.Quota, nowMs, false)
-}
-
-func (r *Runtime) broadcastUsageUpdated() {
-	if r.onBroadcast != nil {
-		r.onBroadcast("aihub.usageUpdated", map[string]any{"updatedAtMs": time.Now().UnixMilli()})
+	if r.isLiveQuotaProjectionEnabled() && strat.LocalProjectAntigravity {
+		r.recomputeAGLiveProjections([]storedAntigravityAccount{acc}, events, rates, cfg.PricingMode, nowMs)
 	}
-}
-
-func changedHint(resetDueKey string) bool {
-	return resetDueKey != ""
 }

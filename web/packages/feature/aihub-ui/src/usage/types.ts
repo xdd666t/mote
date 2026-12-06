@@ -77,6 +77,25 @@ export interface AGUsageEvent {
   readonly cacheAnomaly?: AGCacheAnomaly | null;
 }
 
+export interface LiveQuotaWindowMeta {
+  readonly projected: boolean;
+  readonly anchorPercentage: number;
+  readonly anchorFraction: number;
+  readonly anchorAtMs: number;
+  readonly anchorFromReset?: boolean;
+  readonly estimatedDropPct: number;
+  readonly deltaCostUsd: number;
+  readonly deltaRequests: number;
+  readonly budgetUsd: number;
+  readonly budgetSource: "calibrated" | "ewma" | "prior" | string;
+  readonly budgetConfidence: "high" | "medium" | "low" | "prior" | string;
+  readonly floorClamped?: boolean;
+  readonly unpricedRequests?: number;
+  readonly lastReconciledAtMs?: number;
+  readonly lastCorrectionDeltaPct?: number;
+  readonly lastReconcileKind?: "aligned" | "remote_gap" | "suspected_remote_gap" | "reset_aligned" | string;
+}
+
 export interface AGBucketEstimate {
   readonly bucketKey: string;
   readonly poolKey: string;
@@ -94,6 +113,7 @@ export interface AGBucketEstimate {
   readonly source: "calibrated" | "ewma" | "prior" | string;
   readonly hasRemoteGap?: boolean;
   readonly expectedPacePct?: number | null;
+  readonly live?: LiveQuotaWindowMeta;
 }
 
 export interface AGSmartRefreshRuntimeStatus {

@@ -1,6 +1,7 @@
 package aihub
 
 import (
+	"context"
 	"math"
 	"path/filepath"
 	"sort"
@@ -121,6 +122,10 @@ func (r *Runtime) ensurePlatformTimelineBootstrapped(platformID string) {
 }
 
 func (r *Runtime) scanAttributedPlatformEvents(platformID string, force bool, pricingMode string) (events []AGUsageEvent, rates []AGPricingRate, foundLocal bool) {
+	return r.scanAttributedPlatformEventsCtx(context.Background(), platformID, force, pricingMode)
+}
+
+func (r *Runtime) scanAttributedPlatformEventsCtx(ctx context.Context, platformID string, force bool, pricingMode string) (events []AGUsageEvent, rates []AGPricingRate, foundLocal bool) {
 	agRates := defaultAGPricingRates()
 	if r.agUsage != nil {
 		agRates = r.agUsage.pricing.ratesCopy()
@@ -142,7 +147,7 @@ func (r *Runtime) scanAttributedPlatformEvents(platformID string, force bool, pr
 		if wslEnabled && wslDir != "" {
 			roots = append(roots, wslDir)
 		}
-		raw, _ = r.platformUsage.codex.Scan(roots, force)
+		raw, _ = r.platformUsage.codex.ScanCtx(ctx, roots, force)
 		foundLocal = len(raw) > 0
 		for i := range raw {
 			if raw[i].AccountEmail == "" {

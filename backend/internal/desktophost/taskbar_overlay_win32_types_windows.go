@@ -253,6 +253,7 @@ type overlayRenderKey struct {
 	aiMode      string
 	light       bool
 	hovered     bool
+	hoverKind   string
 	hoverAISlot int
 	clickThru   bool
 	upVal       string

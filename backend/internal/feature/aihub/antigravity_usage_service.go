@@ -71,8 +71,12 @@ func (r *Runtime) resolveCurrentAGUsageConfig() (AntigravitySmartRefreshSettings
 }
 
 func (r *Runtime) scanAttributedAGEvents(force bool, pricingMode string) ([]AGUsageEvent, []AGPricingRate, bool) {
+	return r.scanAttributedAGEventsCtx(context.Background(), force, pricingMode)
+}
+
+func (r *Runtime) scanAttributedAGEventsCtx(ctx context.Context, force bool, pricingMode string) ([]AGUsageEvent, []AGPricingRate, bool) {
 	r.ensureAGUsageBootstrapped()
-	raw, changed := r.agUsage.scanner.Scan(force)
+	raw, changed := r.agUsage.scanner.ScanCtx(ctx, force)
 	rates := r.agUsage.pricing.ratesCopy()
 	out := make([]AGUsageEvent, len(raw))
 	for i, ev := range raw {
@@ -146,6 +150,7 @@ func (r *Runtime) GetAntigravityUsageSummaries(forceScan bool) AGUsageSummariesR
 		}
 		win := resolveAGWeeklyWindow(&acc, nowMs)
 		buckets := r.agUsage.tracker.EstimateBuckets(acc, events, rates, cfg.PricingMode, nowMs)
+		r.injectLiveBucketEstimates(PlatformAntigravity, acc.ID, resolveAGQuotaAnchorAtMs(acc), buckets)
 
 		var reqCount, okCount, errCount int
 		var totalTok, inTok, cacheTok, outTok int64
@@ -367,6 +372,7 @@ func (r *Runtime) GetAntigravityUsageDashboard(q AGUsageDashboardQuery) AGUsageD
 	var bucketEsts []AGBucketEstimate
 	if targetAcc != nil {
 		bucketEsts = r.agUsage.tracker.EstimateBuckets(*targetAcc, events, rates, cfg.PricingMode, nowMs)
+		r.injectLiveBucketEstimates(PlatformAntigravity, targetAcc.ID, resolveAGQuotaAnchorAtMs(*targetAcc), bucketEsts)
 	}
 
 	smartStatus := r.agUsage.smart.Status(cfg, activeID, activeEmail, nowMs)

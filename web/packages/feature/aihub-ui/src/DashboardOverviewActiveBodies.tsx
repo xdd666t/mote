@@ -21,7 +21,7 @@ import {
   planBadgeTone,
   quotaTone,
 } from "./platformMeta";
-import { getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
+import { formatLiveQuotaTooltip, getEffectiveAntigravityQuota, getEffectiveCodexQuota } from "./quotaEffective";
 
 export const ActiveCodexSummary: React.FC<{
   readonly account: CodexAccountRecord;
@@ -46,8 +46,22 @@ export const ActiveCodexSummary: React.FC<{
         </div>
       ) : eff ? (
         <div className="grid grid-cols-2 gap-2">
-          {eff.hourly && <MiniQuotaCell label="5h 主窗口" pct={eff.hourly.percentage} hint={eff.hourly.resetLabel} />}
-          {eff.weekly && <MiniQuotaCell label="7d 周窗口" pct={eff.weekly.percentage} hint={eff.weekly.resetLabel} />}
+          {eff.hourly && (
+            <MiniQuotaCell
+              label="5h 主窗口"
+              pct={eff.hourly.percentage}
+              hint={eff.hourly.resetLabel}
+              tooltip={formatLiveQuotaTooltip(eff.hourly.live)}
+            />
+          )}
+          {eff.weekly && (
+            <MiniQuotaCell
+              label="7d 周窗口"
+              pct={eff.weekly.percentage}
+              hint={eff.weekly.resetLabel}
+              tooltip={formatLiveQuotaTooltip(eff.weekly.live)}
+            />
+          )}
         </div>
       ) : (
         <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
@@ -77,7 +91,13 @@ export const ActiveAntigravitySummary: React.FC<{
       {eff.buckets.length > 0 ? (
         <div className="grid grid-cols-2 gap-2">
           {eff.buckets.slice(0, 4).map(({ bucket, effective }) => (
-            <MiniQuotaCell key={bucket.key} label={bucket.label} pct={effective.percentage} hint={effective.resetLabel} />
+            <MiniQuotaCell
+              key={bucket.key}
+              label={bucket.label}
+              pct={effective.percentage}
+              hint={effective.resetLabel}
+              tooltip={formatLiveQuotaTooltip(effective.live)}
+            />
           ))}
         </div>
       ) : (
@@ -258,7 +278,8 @@ const MiniQuotaCell: React.FC<{
   readonly label: string;
   readonly pct: number;
   readonly hint: string;
-}> = ({ label, pct, hint }) => {
+  readonly tooltip?: string;
+}> = ({ label, pct, hint, tooltip }) => {
   const tone = quotaTone(pct);
   const color =
     tone === "danger"
@@ -267,7 +288,7 @@ const MiniQuotaCell: React.FC<{
         ? "var(--mote-warning)"
         : "var(--mote-text-primary)";
   return (
-    <div className="flex flex-col gap-1 rounded-[8px] px-2.5 py-1.5" style={{ backgroundColor: "var(--mote-surface)" }}>
+    <div title={tooltip} className="flex flex-col gap-1 rounded-[8px] px-2.5 py-1.5" style={{ backgroundColor: "var(--mote-surface)" }}>
       <div className="flex items-center justify-between gap-1 text-[11px]">
         <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
           {label}
