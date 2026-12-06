@@ -184,7 +184,7 @@ func checkWebBoundaries(repoRoot, packagesRoot string) []string {
 			}
 		}
 
-		// 2. 独立业务工坊禁止私调其他业务工坊的 RPC / SSE 事件
+		// 2. 独立业务工坊（含 aihub 内部子包）禁止私调其他业务工坊的 RPC / SSE 事件
 		if layer == "feature" {
 			if selfPrefix, isWorkshop := autonomousWorkshopRPCPrefixMap[pkgName]; isWorkshop {
 				for _, m := range tsBackendCallRe.FindAllStringSubmatch(stripped, -1) {
@@ -192,6 +192,13 @@ func checkWebBoundaries(repoRoot, packagesRoot string) []string {
 					if callPrefix != selfPrefix && !sharedPlatformRPCPrefixes[callPrefix] {
 						errs = append(errs, fmt.Sprintf("禁止工坊 %s 跨模块调用 %s.* RPC/事件 (%s)", pkgName, callPrefix, slashRel))
 					}
+				}
+			}
+		} else if layer == "aihub" {
+			for _, m := range tsBackendCallRe.FindAllStringSubmatch(stripped, -1) {
+				callPrefix := m[1]
+				if callPrefix != "aihub" && !sharedPlatformRPCPrefixes[callPrefix] {
+					errs = append(errs, fmt.Sprintf("禁止 aihub/%s 跨模块调用 %s.* RPC/事件 (%s)", pkgName, callPrefix, slashRel))
 				}
 			}
 		}
@@ -203,7 +210,7 @@ func checkWebBoundaries(repoRoot, packagesRoot string) []string {
 
 func classifyWebPackage(packagesRoot, slashRel string) (pkgRoot, layer, pkgName string) {
 	parts := strings.Split(slashRel, "/")
-	if len(parts) >= 2 && (parts[0] == "core" || parts[0] == "app" || parts[0] == "feature") {
+	if len(parts) >= 2 && (parts[0] == "core" || parts[0] == "app" || parts[0] == "feature" || parts[0] == "aihub") {
 		return filepath.Join(packagesRoot, parts[0], parts[1]), parts[0], parts[1]
 	}
 	if len(parts) >= 1 {
@@ -279,6 +286,12 @@ func validateWebSpecifier(filePath, pkgRoot, slashRel, layer, pkgName, spec stri
 		}
 	}
 
+	// B4. 严禁非 AIHub 层（core/app/domain/desktop-app/其他 feature）直接导入 @mote/aihub-* 内部子包
+	if strings.HasPrefix(spec, "@mote/aihub-") && layer != "aihub" && !(layer == "feature" && pkgName == "aihub-ui") {
+		errs = append(errs, fmt.Sprintf("禁止越界导入 AIHub 内部子包 (%s -> %s)", slashRel, spec))
+		return errs
+	}
+
 	// C. 分层单向 DAG 矩阵检查
 	switch layer {
 	case "core":
@@ -316,6 +329,27 @@ func validateWebSpecifier(filePath, pkgRoot, slashRel, layer, pkgName, spec stri
 		}
 		if spec == "@mote/app-shell" || strings.HasPrefix(spec, "@mote/feature-") || spec == "@mote/desktop-app" {
 			errs = append(errs, fmt.Sprintf("domain 包禁止向上依赖 (%s -> %s)", slashRel, spec))
+		}
+
+	case "aihub":
+		if spec == "@mote/app-shell" || spec == "@mote/desktop-app" || strings.HasPrefix(spec, "@mote/feature-") {
+			errs = append(errs, fmt.Sprintf("aihub/* 禁止反向依赖壳层或 feature/* (%s -> %s)", slashRel, spec))
+		}
+		if strings.HasPrefix(spec, "@mote/aihub-") {
+			targetSub := strings.TrimPrefix(spec, "@mote/aihub-")
+			if targetSub != pkgName {
+				allowed := map[string]map[string]bool{
+					"core":       {},
+					"usage":      {"core": true},
+					"instances":  {"core": true},
+					"automation": {"core": true},
+					"transfer":   {"core": true},
+					"platforms":  {"core": true, "usage": true},
+				}
+				if allowSet, known := allowed[pkgName]; known && !allowSet[targetSub] {
+					errs = append(errs, fmt.Sprintf("违反前端 aihub/* 子包单向 DAG (%s -> %s)", slashRel, spec))
+				}
+			}
 		}
 
 	case "feature":

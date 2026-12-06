@@ -7,6 +7,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 
 	"golang.org/x/image/font"
@@ -200,6 +202,36 @@ func resolveOverlayPalette(light bool) overlayPalette {
 	}
 }
 
+func parseHexColorNRGBA(hex string, alpha uint8) (color.NRGBA, bool) {
+	s := strings.TrimPrefix(strings.TrimSpace(hex), "#")
+	if len(s) != 6 {
+		return color.NRGBA{}, false
+	}
+	v, err := strconv.ParseUint(s, 16, 32)
+	if err != nil {
+		return color.NRGBA{}, false
+	}
+	return color.NRGBA{
+		R: uint8((v >> 16) & 0xFF),
+		G: uint8((v >> 8) & 0xFF),
+		B: uint8(v & 0xFF),
+		A: alpha,
+	}, true
+}
+
+func platformBrandDotColorForQuota(q contract.TaskbarAIPlatformQuota, light bool) color.NRGBA {
+	if light {
+		if c, ok := parseHexColorNRGBA(q.BrandColorLight, 240); ok {
+			return c
+		}
+	} else {
+		if c, ok := parseHexColorNRGBA(q.BrandColorDark, 245); ok {
+			return c
+		}
+	}
+	return platformBrandDotColor(q.Platform, light)
+}
+
 func platformBrandDotColor(platform string, light bool) color.NRGBA {
 	if light {
 		switch platform {
@@ -390,8 +422,12 @@ func RenderTaskbarOverlayWithZone(
 			drawVerticalDivider(img, slot.DivX, h, scale, pal.divider)
 		}
 		q := slot.Quota
-		brandCol := platformBrandDotColor(q.Platform, isLight)
+		brandCol := platformBrandDotColorForQuota(q, isLight)
 		ringCol := resolveQuotaRingColor(q, pal)
+		glyphKey := q.GlyphKind
+		if glyphKey == "" {
+			glyphKey = q.Platform
+		}
 
 		textLeft := slot.Left
 		if !plan.CompactAI {
@@ -400,15 +436,15 @@ func RenderTaskbarOverlayWithZone(
 			ringR := px(8.8)
 			ringStroke := math.Max(1.6, px(1.85))
 			drawMiniQuotaRing(img, ringCx, ringCy, ringR, ringStroke, q.PrimaryPct, q.Unlimited, ringCol, pal.ringTrack)
-			drawPlatformVectorGlyph(img, q.Platform, ringCx, ringCy, px(4.3), scale, brandCol)
+			drawPlatformVectorGlyph(img, glyphKey, ringCx, ringCy, px(4.3), scale, brandCol)
 			textLeft = slot.Left + int(math.Round(px(23.5)))
 		} else {
 			// 紧凑模式上下对称栈叠：上行绘平台极简几何标识，下行正下方居中放 2 字母平台短码（与左侧 ↑/↓ 双行严丝合缝）
 			glyphCx := float64(slot.Left) + px(6.8)
-			drawPlatformVectorGlyph(img, q.Platform, glyphCx, row1Center, px(3.85), scale, brandCol)
+			drawPlatformVectorGlyph(img, glyphKey, glyphCx, row1Center, px(3.85), scale, brandCol)
 			tagCol := brandCol
 			tagCol.A = clampByte(float64(brandCol.A) * 0.85)
-			drawTextCentered(img, microTagFace, platformMicroCode(q.Platform), glyphCx, botMicroTagBase, tagCol)
+			drawTextCentered(img, microTagFace, platformMicroCodeForQuota(q), glyphCx, botMicroTagBase, tagCol)
 			textLeft = slot.Left + int(math.Round(px(17.5)))
 		}
 

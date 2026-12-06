@@ -1,6 +1,4 @@
 {
   "maxWebLines": 800,
-  "legacyAllowances": {
-    "web/packages/feature/aihub-ui/src/panels/AutomationPanel.tsx": 846
-  }
+  "legacyAllowances": {}
 }

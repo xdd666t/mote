@@ -181,3 +181,105 @@ func TestScopeBoundariesAndPerFeatureGenerationIsolation(t *testing.T) {
 		t.Fatal("scoped --feature generation must not touch shared RpcContractMap.ts")
 	}
 }
+
+func TestAIHubInternalSubpackageDAGAndSubScopes(t *testing.T) {
+	// 1. Go 内部子包 DAG 拦截：provider 横向互引、usage 依赖 store、model 反向依赖 hostenv、子包反向依赖根门面
+	goRoot := t.TempDir()
+	mustWriteFile(t, filepath.Join(goRoot, "feature", "aihub", "providers", "codex", "bad_peer.go"), `package codex
+import _ "mote/backend/internal/feature/aihub/providers/antigravity"
+`)
+	mustWriteFile(t, filepath.Join(goRoot, "feature", "aihub", "usage", "bad_store.go"), `package usage
+import _ "mote/backend/internal/feature/aihub/store"
+`)
+	mustWriteFile(t, filepath.Join(goRoot, "feature", "aihub", "model", "bad_up.go"), `package model
+import _ "mote/backend/internal/feature/aihub/hostenv"
+`)
+	mustWriteFile(t, filepath.Join(goRoot, "feature", "aihub", "tray", "bad_facade.go"), `package tray
+import _ "mote/backend/internal/feature/aihub"
+`)
+	// 合法边不应报错
+	mustWriteFile(t, filepath.Join(goRoot, "feature", "aihub", "providers", "codex", "ok.go"), `package codex
+import _ "mote/backend/internal/feature/aihub/model"
+import _ "mote/backend/internal/feature/aihub/oauth"
+`)
+	mustWriteFile(t, filepath.Join(goRoot, "feature", "aihub", "automation", "ok.go"), `package automation
+import _ "mote/backend/internal/feature/aihub/usage"
+import _ "mote/backend/internal/feature/aihub/providers/registry"
+`)
+
+	goErrs := checkGoBoundariesAndLineCaps(goRoot)
+	goJoined := strings.Join(goErrs, "\n")
+	for _, want := range []string{
+		"禁止 aihub 平台驱动横向互引",
+		"违反 aihub 内部子包分层 DAG (feature/aihub/usage/bad_store.go [usage] -> mote/backend/internal/feature/aihub/store [store])",
+		"违反 aihub 内部子包分层 DAG (feature/aihub/model/bad_up.go [model] -> mote/backend/internal/feature/aihub/hostenv [hostenv])",
+		"aihub 子包禁止反向导入根门面",
+	} {
+		if !strings.Contains(goJoined, want) {
+			t.Fatalf("expected AIHub Go DAG violation %q, got:\n%s", want, goJoined)
+		}
+	}
+	if len(goErrs) != 4 {
+		t.Fatalf("expected exactly 4 Go DAG violations, got %d:\n%s", len(goErrs), goJoined)
+	}
+
+	// 2. Web 前端 packages/aihub/* 子包 DAG 与外部越界拦截
+	webRepo := t.TempDir()
+	pkgs := filepath.Join(webRepo, "web", "packages")
+	mustWriteFile(t, filepath.Join(pkgs, "desktop-app", "package.json"), `{"name":"@mote/desktop-app"}`)
+	mustWriteFile(t, filepath.Join(pkgs, "aihub", "usage", "src", "bad.ts"), `
+import { x } from "@mote/aihub-instances";
+import { y } from "@mote/feature-aihub-ui";
+export const badCall = (backend: any) => backend.call("vision.upscale", {});
+void x; void y;
+`)
+	mustWriteFile(t, filepath.Join(pkgs, "feature", "vision-ui", "src", "leak_aihub.ts"), `
+import { z } from "@mote/aihub-core";
+void z;
+`)
+	mustWriteFile(t, filepath.Join(pkgs, "aihub", "platforms", "src", "ok.ts"), `
+import { a } from "@mote/aihub-core";
+import { b } from "@mote/aihub-usage";
+export const ok = (backend: any) => backend.call("aihub.snapshot", {});
+void a; void b;
+`)
+
+	webErrs := checkWebBoundaries(webRepo, pkgs)
+	webJoined := strings.Join(webErrs, "\n")
+	for _, want := range []string{
+		"违反前端 aihub/* 子包单向 DAG (aihub/usage/src/bad.ts -> @mote/aihub-instances)",
+		"aihub/* 禁止反向依赖壳层或 feature/* (aihub/usage/src/bad.ts -> @mote/feature-aihub-ui)",
+		"禁止 aihub/usage 跨模块调用 vision.* RPC/事件",
+		"禁止越界导入 AIHub 内部子包 (feature/vision-ui/src/leak_aihub.ts -> @mote/aihub-core)",
+	} {
+		if !strings.Contains(webJoined, want) {
+			t.Fatalf("expected AIHub Web DAG violation %q, got:\n%s", want, webJoined)
+		}
+	}
+
+	// 3. 子作用域 --scope aihub:<subscope> 与 platform 保护校验
+	if errs := CheckScopeForPaths("aihub:usage", []string{
+		"backend/internal/feature/aihub/usage/service.go",
+		"web/packages/aihub/usage/src/index.ts",
+	}); len(errs) != 0 {
+		t.Fatalf("expected valid aihub:usage scope to pass, got: %v", errs)
+	}
+	if errs := CheckScopeForPaths("aihub:usage", []string{
+		"backend/internal/feature/aihub/providers/codex/local.go",
+		"web/packages/aihub/instances/src/index.ts",
+	}); len(errs) != 2 {
+		t.Fatalf("expected 2 violations for aihub:usage escape, got: %v", errs)
+	}
+	if errs := CheckScopeForPaths("aihub:provider-codex", []string{
+		"backend/internal/feature/aihub/providers/codex/oauth.go",
+		"web/packages/aihub/platforms/src/codex/Card.tsx",
+		"backend/internal/feature/aihub/providers/cursor/oauth.go",
+	}); len(errs) != 1 || !strings.Contains(errs[0], "cursor") {
+		t.Fatalf("expected 1 violation for provider-codex escaping to cursor, got: %v", errs)
+	}
+	if errs := CheckScopeForPaths("platform", []string{
+		"web/packages/aihub/core/src/index.ts",
+	}); len(errs) != 1 {
+		t.Fatalf("expected platform scope to block web/packages/aihub/*, got: %v", errs)
+	}
+}
