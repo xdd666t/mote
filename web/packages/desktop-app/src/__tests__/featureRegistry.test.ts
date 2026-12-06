@@ -4,7 +4,6 @@ import {
   analyzeDroppedFiles,
   clearFeatureManifests,
   getDefaultPinnedRouteIds,
-  getFileTrayTargets,
   getRegisteredExtraView,
   getRegisteredRoutes,
   registerFeatureManifests,
@@ -69,9 +68,6 @@ describe("Desktop FeatureRegistry integration", () => {
             badge: "文档",
           },
         ],
-        fileTrayRules: [
-          { matchKinds: ["pdf", "office"], subTab: "auto-doc", label: "文档与 Office 深度工坊" },
-        ],
         smartSniffPresets: ["path-doc"],
       },
       { nativeBackend: true, renderPage: () => null },
@@ -101,20 +97,6 @@ describe("Desktop FeatureRegistry integration", () => {
 
     const dropped = analyzeDroppedFiles(["contract-scan.pdf"]);
     expect(dropped.suggestions.some((s) => s.targetRoute === "doc")).toBe(true);
-
-    const trayTargets = getFileTrayTargets([
-      {
-        token: "f1",
-        path: "D:/a.docx",
-        name: "a.docx",
-        ext: "docx",
-        sizeBytes: 1024,
-        mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        streamUrl: "",
-        addedAt: 1,
-      },
-    ]);
-    expect(trayTargets.some((t) => t.route === "doc" && t.subTab === "word-studio")).toBe(true);
 
     const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJtb3RlIn0.sig";
     expect(sniffSmartText(jwt)[0]?.kind).toBe("jwt");

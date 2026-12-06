@@ -51,10 +51,7 @@ var RPCSchemaCatalog = []RPCSchemaEntry{
 	{Method: "updater.install", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 	{Method: "updater.skipVersion", ReqTS: "{ version?: string }", RespTS: "Record<string, unknown>"},
 
-	// 4. 后台异步任务队列与诊断日志
-	{Method: "jobs.snapshot", ReqTS: "Record<string, never>", RespTS: "{ jobs: unknown[]; activeCount: number }"},
-	{Method: "jobs.cancel", ReqTS: "{ jobId: string }", RespTS: "{ cancelled: boolean }"},
-	{Method: "jobs.clearCompleted", ReqTS: "Record<string, never>", RespTS: "{ removed: number }"},
+	// 4. 诊断日志
 	{Method: "diagnostics.queryLogs", ReqTS: "{ level?: string; scope?: string; keyword?: string; limit?: number }", RespTS: "{ entries: unknown[] }"},
 	{Method: "diagnostics.clearLogs", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
 }
@@ -70,6 +67,4 @@ var EventTopicCatalog = []EventTopicEntry{
 	{Topic: "webdav.updated", PayloadTS: "Record<string, unknown>"},
 	{Topic: "updater.status", PayloadTS: "Record<string, unknown>"},
 	{Topic: "updater.progress", PayloadTS: "Record<string, unknown>"},
-	{Topic: "jobs.updated", PayloadTS: "Record<string, unknown>"},
-	{Topic: "jobs.snapshot", PayloadTS: "Record<string, unknown>"},
 }

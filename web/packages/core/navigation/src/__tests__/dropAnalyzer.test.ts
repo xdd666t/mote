@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   analyzeDroppedFiles,
   clearFeatureManifests,
-  getFileTrayTargets,
   registerFeatureManifests,
 } from "../index";
 
@@ -40,8 +39,6 @@ describe("FeatureManifest registry & analyzeDroppedFiles", () => {
                 },
               ]
             : [],
-        matchFileTrayTargets: (_files, kinds) =>
-          kinds.has("image") ? [{ route: "demo-img", label: "送往图片" }] : [],
       },
       {
         id: "demo-doc",
@@ -82,21 +79,5 @@ describe("FeatureManifest registry & analyzeDroppedFiles", () => {
     expect(res.summary).toContain("2 张图片");
     expect(res.summary).toContain("1 份文档");
     expect(res.suggestions.map((s) => s.targetRoute)).toEqual(["demo-img", "demo-doc"]);
-  });
-
-  it("aggregates file tray relay targets from registered manifests", () => {
-    const targets = getFileTrayTargets([
-      {
-        token: "t1",
-        path: "C:/a.png",
-        name: "a.png",
-        ext: "png",
-        sizeBytes: 100,
-        mimeType: "image/png",
-        streamUrl: "",
-        addedAt: 1,
-      },
-    ]);
-    expect(targets).toEqual([{ route: "demo-img", label: "送往图片" }]);
   });
 });
