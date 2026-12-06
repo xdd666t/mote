@@ -19,11 +19,18 @@
     "@mote/core-navigation": "workspace:*",
     "@mote/core-persistence": "workspace:*",
     "@mote/domain": "workspace:*",
-    "@mote/feature-aihub-ui": "workspace:*",
+    "@mote/feature-ai-overview-ui": "workspace:*",
+    "@mote/feature-antigravity-ui": "workspace:*",
     "@mote/feature-boundless-ui": "workspace:*",
+    "@mote/feature-codex-ui": "workspace:*",
+    "@mote/feature-cursor-ui": "workspace:*",
+    "@mote/feature-kiro-ui": "workspace:*",
+    "@mote/feature-qoder-ui": "workspace:*",
     "@mote/feature-settings-ui": "workspace:*",
     "@mote/feature-systools-ui": "workspace:*",
-    "@mote/feature-updater-ui": "workspace:*"
+    "@mote/feature-trae-ui": "workspace:*",
+    "@mote/feature-updater-ui": "workspace:*",
+    "@mote/feature-workbuddy-ui": "workspace:*"
   },
   "peerDependencies": {
     "react": "^19.1.0",

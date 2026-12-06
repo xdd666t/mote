@@ -236,7 +236,7 @@ func TestNutstoreRootFallbackAndPropfindXML(t *testing.T) {
 		data: PortableData{
 			Settings: map[string]any{"themeMode": "dark"},
 			AIHub:    map[string]any{"codexAccounts": []any{map[string]any{"id": "c1", "quota": map[string]any{"hourlyPercentage": 99}}}},
-			Trace:    map[string]string{"shell.active_route": "aihub"},
+			Trace:    map[string]string{"shell.active_route": "ai-overview"},
 		},
 		stats: ManifestStats{HasSettings: true, CodexCount: 1, TraceKeyCount: 1},
 	}

@@ -134,7 +134,7 @@ describe("OperationTraceManager", () => {
 
     expect(mgr.get(OperationTraceKeys.shellSidebarHidden)).toBe("false");
     expect(mgr.get(OperationTraceKeys.shellSidebarWidth)).toBe("");
-    expect(mgr.get(OperationTraceKeys.shellPinnedRoutes)).toBe("aihub,systools");
+    expect(mgr.get(OperationTraceKeys.shellPinnedRoutes)).toBe("ai-overview,codex,antigravity,workbuddy,systools");
 
     mgr.dispose();
   });

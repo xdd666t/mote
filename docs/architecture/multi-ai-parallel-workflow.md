@@ -6,7 +6,7 @@
 
 | 角色 / Scope | 独占后端包 | 独占前端包 | RPC / Trace 前缀 |
 | --- | --- | --- | --- |
-| `aihub` | `backend/internal/feature/aihub/` | `web/packages/aihub/*` + `web/packages/feature/aihub-ui/` | `aihub.*` / `aihub.*` |
+| `aihub` | `backend/internal/feature/aihub/` | `web/packages/aihub/*` + `web/packages/feature/{ai-overview,codex,antigravity,workbuddy,trae,qoder,kiro,cursor}-ui/` | `aihub.*` / `aihub.*` |
 | `vision` | `backend/internal/feature/vision/` | `web/packages/feature/vision-ui/` | `vision.*` / `vision.*`（或 KV） |
 | `doc` | `backend/internal/feature/doc/` | `web/packages/feature/doc-ui/` | `doc.*` / `doc.*` |
 | `media` | `backend/internal/feature/media/` | `web/packages/feature/media-ui/` | `media.*` / `media.*` |
@@ -63,8 +63,8 @@ git worktree add ../mote-wt-doc    -b feat/doc-work
 | `aihub:automation` | `aihub/automation/` | `web/packages/aihub/automation/` |
 | `aihub:transfer` | `aihub/transfer/` | `web/packages/aihub/transfer/` |
 | `aihub:tray` | `aihub/tray/` | — |
-| `aihub:provider-<id>` | `aihub/providers/<id>/` | `web/packages/aihub/platforms/src/<id>/` |
-| `aihub:facade` | `aihub/*.go`（仅根目录） | `web/packages/feature/aihub-ui/` |
+| `aihub:provider-<id>` | `aihub/providers/<id>/` | `web/packages/feature/<id>-ui/` |
+| `aihub:facade` | `aihub/*.go`（仅根目录） | `web/packages/aihub/workbench/` + `web/packages/feature/ai-overview-ui/` |
 
 验证命令示例：
 ```powershell
