@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
 - 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
 
+## v0.1.19 (2026-12-06)
+- 移除全仓 Windows 系统原生通知弹窗：删除 desktophost.ShowDesktopNotification、AIHub 自动守护/临期提醒（含 WorkBuddy 24h 积分临期提醒）及托盘操作后的系统 Toast 弹窗，并同步清理前端自动化面板中对应的无效通知开关（backend/cmd/mote-desktop/main.go, backend/internal/desktophost/tray_renderer.go, backend/internal/core/contract/desktop_ports.go, backend/internal/app/background/runtime_graph.go, backend/internal/feature/aihub/*, backend/internal/feature/systools/runtime.go, web/packages/feature/aihub-ui/src/panels/PlatformAutoGuardSection.tsx）。
+
 ## v0.1.18 (2026-12-06)
 - 修复 Windows 受限终端（RedirectionGuard）下前端打包、类型检查与 git push 报 Cannot find module .../typescript/bin/tsc 及 os error 448 的问题：根因为 pnpm 默认 isolated 布局与工作区去重链接在 web/node_modules 中生成大量 NTFS Junction，在启用重定向信任策略的子进程中无法遍历；在 web/pnpm-workspace.yaml 启用 nodeLinker=hoisted、injectWorkspacePackages=true 与 dedupeInjectedDeps=false 彻底消除所有目录联接点，并在 web/tsconfig.base.json 补齐 @mote/* paths 源码映射同步更新锁文件（改动文件：web/pnpm-workspace.yaml、web/tsconfig.base.json、web/pnpm-lock.yaml）
 
@@ -35,6 +38,3 @@
 
 ## v0.1.9 (2026-12-06)
 - 优化 AIHub 顶栏平台显隐弹窗关闭体验并统一升级全站悬浮提示样式：将任务栏快捷切号浮层 PopoverPlatformHeader 与主窗 PlatformScopeTabs 的外部点击判定收窄为仅豁免触发按钮与面板自身，点击顶部区域空白、平台胶囊或右侧工具按钮均可直接关闭显隐弹窗；在 @mote/core-design-system 新增 MoteTooltip 声明式悬浮提示（支持紧凑暗色胶囊与结构化卡片双形态、顶层 Portal 避让防遮挡、浅深双主题与动效）与挂载在 MoteOverlayProvider 的全局原生 [title] 视觉托管宿主，同时将各平台账号卡与任务栏浮层的 PlatformUsageStrip 多行原生 title 升级为结构化用量明细悬浮卡；改动 web/src/index.css、web/packages/core/design-system/src/overlay/{MoteTooltip.tsx,index.ts,overlayStack.ts,smartDialogFacade.tsx}、web/packages/feature/aihub-ui/src/{PlatformScopeTabs.tsx,popover/PopoverPlatformHeader.tsx,usage/PlatformUsageStrip.tsx} 及对应单测。
-
-## v0.1.8 (2026-12-06)
-- 任务栏 AI 快捷切号浮层新增当前账号用量摘要条与一行式胶囊平台管理顶栏，并将全平台用量统计升级为独立原生弹窗：后端新增 PlatformUsageWindowHost 契约、UsageWindowManager 独立窗口宿主（/?view=platform-usage）及 aihub.openUsageWindow/closeUsageWindow/minimizeUsageWindow/maximizeUsageWindow RPC 与 aihub.usageWindowTarget 实时切换事件；前端将原内嵌用量弹窗重构为 PlatformUsageView + PlatformUsageWindowApp（主窗与任务栏浮层双端直开复用），删除旧内嵌弹窗壳，并新增 PopoverPlatformHeader 合并顶栏与 [⊞] 平台外露管理面板（与主窗同步）；改动 backend/internal/core/contract/desktop_ports.go、backend/internal/desktophost/usage_window*.go、taskbar_popover.go、backend/internal/feature/aihub/rpc_*.go、platform_usage_queries.go、backend/internal/app/background/runtime_graph.go、backend/cmd/mote-desktop/main.go 与 web/packages/feature/aihub-ui/src/popover/*、usage/*、AIHubPage.tsx、manifest.tsx 及相关单测。

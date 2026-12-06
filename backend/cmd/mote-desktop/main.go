@@ -118,11 +118,6 @@ func main() {
 		fmt.Fprintf(os.Stderr, "启动 Mote 运行时失败: %v\n", err)
 		os.Exit(1)
 	}
-	graph.SetDesktopNotificationHandler(func(title, body string) {
-		desktophost.ShowDesktopNotification(title, body, func() {
-			_ = graph.ReattachWebWindow()
-		})
-	})
 	if !*smokeVerify {
 		graph.UpdaterRuntime.SetDesktopUpdateProvider(desktophost.NewMyGoUpdateProvider(func() string {
 			return graph.SettingsRuntime.Snapshot().Settings.Behavior.DownloadMirrorPrefix
@@ -192,10 +187,7 @@ func main() {
 		trayCallbacks := desktophost.TrayCallbacks{
 			OnShowWindow: func() { _ = graph.ReattachWebWindow() },
 			OnFeatureAction: func(actionID string) {
-				notif, _ := graph.HandleTrayAction(context.Background(), actionID)
-				if notif != nil && notif.Title != "" {
-					desktophost.ShowDesktopNotification(notif.Title, notif.Body, nil)
-				}
+				_ = graph.HandleTrayAction(context.Background(), actionID)
 			},
 			OnCheckUpdate: func() {
 				_ = graph.ReattachWebWindow()

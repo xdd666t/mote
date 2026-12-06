@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo"
 
 	"mote/backend/internal/core/contract"
-	"mote/backend/internal/core/foundation"
 )
 
 const trayCoalesceWindow = 150 * time.Millisecond
@@ -73,21 +72,6 @@ func (c *TrayController) Close() {
 		c.timer = nil
 	}
 	c.mu.Unlock()
-}
-
-// ShowDesktopNotification 弹出系统原生桌面通知（仅在原生桌面壳就绪时触发）。
-func ShowDesktopNotification(title, body string, onClick func()) {
-	if !foundation.IsDesktopNativeReady() || strings.TrimSpace(title) == "" {
-		return
-	}
-	n := mygo.NewNotification(mygo.NotificationOptions{
-		Title: title,
-		Body:  body,
-	})
-	if onClick != nil {
-		n.OnClick(func() { go onClick() })
-	}
-	_ = n.Show()
 }
 
 // BuildTrayTooltip 将业务工坊贡献的悬停摘要片段拼接为系统托盘提示文案。
