@@ -10,9 +10,10 @@
 
 <p>
   <a href="https://github.com/xdd666t/mote/releases"><img src="https://img.shields.io/github/v/release/xdd666t/mote?style=flat-square&color=2563EB&label=Release" alt="Latest Release" /></a>
+  <a href="https://github.com/xdd666t/mote/actions/workflows/ci.yml"><img src="https://github.com/xdd666t/mote/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0EA5E9?style=flat-square" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Core-Go%20Zero--CGO%20%2B%20MyGo-10A37F?style=flat-square" alt="Go Zero-CGO" />
-  <img src="https://img.shields.io/badge/Security-AES--256--GCM%20%2B%20PBKDF2-7C3AED?style=flat-square" alt="AES-256-GCM" />
+  <img src="https://img.shields.io/badge/Security-Windows%20DPAPI%20%2B%20AES--256--GCM-7C3AED?style=flat-square" alt="Windows DPAPI + AES-256-GCM" />
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/xdd666t/mote?style=flat-square&color=475569&label=License" alt="MIT License" /></a>
 </p>
 
@@ -22,8 +23,8 @@
   <a href="#本地消费实时外推与远端硬矫正">实时外推引擎</a> ·
   <a href="#独立用量统计与多开深度隔离">用量与多开隔离</a> ·
   <a href="#自动守护反风控与无损迁入">自动守护与风控</a> ·
-  <a href="#零信任加密与轻量化原生架构">零信任架构</a> ·
-  <a href="#附带内置的本地工坊">内置本地工坊</a> ·
+  <a href="#本地加密保护公开透明构建与原生架构">加密与透明构建</a> ·
+  <a href="#系统工具与无界工坊生态-boundless">系统与无界生态</a> ·
   <a href="#安装与源码构建">安装与构建</a>
 </p>
 
@@ -105,13 +106,14 @@ Mote **不做第三方反代网关**，不截胡 API 流量，也不魔改官方
 
 ---
 
-## 零信任加密与轻量化原生架构
+## 本地加密保护、公开透明构建与原生架构
 
 <p align="center">
-  <img src="./docs/assets/readme/feature-zero-trust-arch.png" alt="Mote 零信任本地加密与纯 Go 零 CGO 轻量化桌面架构" width="100%" />
+  <img src="./docs/assets/readme/feature-zero-trust-arch.png" alt="Mote Windows DPAPI 主密钥加密与纯 Go 零 CGO 轻量化桌面架构" width="100%" />
 </p>
 
-- **全链路零明文落盘**：SQLite WAL 中的 Access / Refresh Token、API Key、原始会话 JSON、切号回滚快照与定时托管备份全部经 `SecretVault`（`AES-256-GCM`）密文落盘；公开前端快照结构体严禁携带任何凭据字段。
+- **Windows DPAPI 主密钥封装 + AES-256-GCM 密文落盘**：SQLite WAL 中的 Access / Refresh Token、API Key、原始会话 JSON、切号回滚快照与定时托管备份全部经 `SecretVault`（`AES-256-GCM`）密文落盘；256-bit 随机主密钥 `vault.key` 在 Windows 下由原生 **Windows DPAPI（`CryptProtectData` CurrentUser + 独立应用熵，`dpapi:v1:`）** 密封保护（存量旧版明文 `vault.key` 启动时自动无损升级，跨用户/跨机器无法解密且严禁静默覆盖），公开前端快照结构体严禁携带任何凭据字段。*安全边界说明：DPAPI 防范离线拷盘、网盘误同步与跨账户窃取；与所有本机桌面软件一致，同 Windows 登录会话下的恶意高权限进程仍与当前用户同权。*
+- **GitHub Actions 公开透明构建与 SLSA 溯源验签**：正式版本由公开流水线 [`.github/workflows/release.yml`](./.github/workflows/release.yml) 在 GitHub 托管 `windows-latest` Runner 直接从公开源码编译，通过全量架构门禁、Go 竞态单测、前端测试及 DPAPI 冒烟自检，同步发布 `SHA256SUMS.txt`、Ed25519 热更新签名与 **SLSA Build Provenance（Sigstore OIDC）** 证明，安装前可一键验明源码出处，无需盲信本地私有编译包。
 - **加密备份、WebDAV 同步与离线逃生舱**：手动导出仅允许主密码加密格式（`PBKDF2-SHA256 + AES-256-GCM`）或零凭据脱敏清单，支持 **WebDAV 加密云同步**，并随附**零 CDN 单文件 `.html` 离线解密逃生舱**，脱离 Mote 也能在任意浏览器离线找回数据。
 - **源码零硬编码 OAuth 密钥**：运行期按环境变量、本地外部配置与本机已装官方客户端只读发现的顺序解析参数，并经 `SecretVault` 密文缓存。
 - **极致内存克制**：后端为纯 Go 零 CGO 单进程守护，桌面壳基于 `MyGo`（Windows 原生 WebView2 无边框窗）；**关闭主窗口即自动卸载渲染进程释放百兆内存**，后台队列、自动签到、定时唤醒与任务栏状态胶囊低占用持续运行。
@@ -131,9 +133,19 @@ Mote **不做第三方反代网关**，不截胡 API 流量，也不魔改官方
 
 ## 安装与源码构建
 
-### 直接使用（Windows 10 / 11）
+### 直接使用与安装前验签（Windows 10 / 11）
 
-前往 [GitHub Releases](https://github.com/xdd666t/mote/releases) 下载最新 `Mote_setup_*.exe` 安装包即可使用，内置签名校验与增量热更新弹窗。
+前往 [GitHub Releases](https://github.com/xdd666t/mote/releases) 下载最新 `Mote-Setup-*.exe` 安装包即可使用，内置 Ed25519 验签与增量热更新弹窗。
+
+正式发布包均由 GitHub Actions 公开构建并附带 SLSA 构建来源证明与 `SHA256SUMS.txt`，安装前可任选以下方式核验：
+
+```powershell
+# 1. 验证安装包确实由 GitHub Actions 从本公开仓库源码构建（推荐，需 GitHub CLI）
+gh attestation verify Mote-Setup-<version>.exe --repo xdd666t/mote
+
+# 2. 核对本地文件 SHA-256 与 Release 中的 SHA256SUMS.txt 一致
+(Get-FileHash .\Mote-Setup-<version>.exe -Algorithm SHA256).Hash.ToLower()
+```
 
 ### 本地开发与全仓门禁
 

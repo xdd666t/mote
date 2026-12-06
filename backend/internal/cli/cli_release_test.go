@@ -224,6 +224,46 @@ func TestBuildReleaseBodyContainsMetadataAndTable(t *testing.T) {
 			t.Fatalf("release body missing %q:\n%s", want, body)
 		}
 	}
+
+	ciBody, err := buildReleaseBodyWithCI("0.1.27", "- 接入 DPAPI 与公开 CI", []ReleaseAssetMeta{
+		{Name: "Mote-Setup-0.1.27.exe", SHA256: strings.Repeat("c", 64)},
+		{Name: "Mote-0.1.27-windows-amd64.tar.gz", SHA256: strings.Repeat("d", 64)},
+	}, false, ciProvenanceInfo{
+		Enabled:    true,
+		ServerURL:  "https://github.com",
+		Repository: "xdd666t/mote",
+		CommitSHA:  "0123456789abcdef0123456789abcdef01234567",
+		RunID:      "987654321",
+	})
+	if err != nil {
+		t.Fatalf("buildReleaseBodyWithCI failed: %v", err)
+	}
+	for _, want := range []string{
+		"### 公开构建与溯源验证",
+		"https://github.com/xdd666t/mote/commit/0123456789abcdef0123456789abcdef01234567",
+		"https://github.com/xdd666t/mote/actions/runs/987654321",
+		"gh attestation verify Mote-Setup-0.1.27.exe --repo xdd666t/mote",
+	} {
+		if !strings.Contains(ciBody, want) {
+			t.Fatalf("CI release body missing %q:\n%s", want, ciBody)
+		}
+	}
+
+	sumsPath := filepath.Join(t.TempDir(), "SHA256SUMS.txt")
+	if err := writeSHA256SumsFile(sumsPath, []ReleaseAssetMeta{
+		{Name: "Mote-Setup-0.1.27.exe", SHA256: strings.Repeat("A", 64)},
+		{Name: "SHA256SUMS.txt", SHA256: strings.Repeat("f", 64)},
+	}); err != nil {
+		t.Fatalf("writeSHA256SumsFile failed: %v", err)
+	}
+	sumsRaw, err := os.ReadFile(sumsPath)
+	if err != nil {
+		t.Fatalf("read SHA256SUMS.txt failed: %v", err)
+	}
+	wantLine := strings.Repeat("a", 64) + "  Mote-Setup-0.1.27.exe\n"
+	if string(sumsRaw) != wantLine {
+		t.Fatalf("unexpected SHA256SUMS.txt:\ngot:  %q\nwant: %q", string(sumsRaw), wantLine)
+	}
 }
 
 func TestBuildStopProcessesInRootScriptScopesToTargetDir(t *testing.T) {

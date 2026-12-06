@@ -16,7 +16,23 @@ func DeleteGenericCredential(_ string) error {
 	return nil
 }
 
+func SupportsDPAPI() bool {
+	return false
+}
+
+func DPAPIProtect(_ []byte) ([]byte, error) {
+	return nil, errors.New("当前平台不支持 Windows DPAPI")
+}
+
+func DPAPIProtectWithEntropy(_, _ []byte, _ string) ([]byte, error) {
+	return nil, errors.New("当前平台不支持 Windows DPAPI")
+}
+
 func DPAPIUnprotect(_ []byte) ([]byte, error) {
+	return nil, errors.New("当前平台不支持 Windows DPAPI")
+}
+
+func DPAPIUnprotectWithEntropy(_, _ []byte) ([]byte, error) {
 	return nil, errors.New("当前平台不支持 Windows DPAPI")
 }
 

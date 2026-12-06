@@ -80,7 +80,7 @@ export const TraePage: React.FC = () => (
     toTableRow={toTraeTableRow}
     hasExtraActiveFilter={(wb) => wb.regionFilters.trae !== "all"}
     onResetExtraFilters={(wb) => wb.store.getState().setRegionFilter("trae", "all")}
-    renderToolbarLeftExtra={(wb) => {
+    renderToolbarAfterFilterExtra={(wb) => {
       if (!wb.snap || wb.platformSubTab !== "accounts") return null;
       const counts = countPlatformRegions(wb.snap, "trae");
       return (

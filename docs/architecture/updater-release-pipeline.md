@@ -17,7 +17,33 @@ go -C backend run ./cmd/mote-cli release keygen
 - 公钥自动回写至仓根 `mygo.config.ts`（随代码提交）。
 - 私钥保存在 `config/update-keys/mygo-update.key`（已被 `.gitignore` 忽略，**严禁提交到公开仓库**，请立即离线备份至密码管理器；也可通过环境变量 `MYGO_UPDATER_PRIVATE_KEY` 提供）。
 
-## 3. 日常一键操作
+## 3. GitHub Actions 公开透明构建与发布（推荐默认通道）
+
+仓库已内置两条公开流水线，让用户在安装会接触 OAuth Token 的桌面端前能够独立验证二进制来源：
+
+- **持续集成（`.github/workflows/ci.yml`）**：每次向 `main` 推送或提交 PR 自动在 `windows-latest` 执行 `arch check`、`changelog check`、Go `-race` 全量单测（含 Windows DPAPI 实测）、前端 `typecheck` / `test`、零 CGO `Mote.exe` 编译、`--smoke-verify`（硬校验 `vault.key` 为 `dpapi:v1:`）与 Inno Setup 安装包验证，并上传 `SHA256SUMS.txt` 供审计。
+- **透明发版（`.github/workflows/release.yml`）**：推送 `v<version>` Tag（或在 GitHub Actions 手动运行 `Release`）后自动执行全量门禁、构建 `Mote-Setup-<version>.exe`、使用 Repository Secret `MYGO_UPDATER_PRIVATE_KEY` 签发 Ed25519 热更新归档、生成 `SHA256SUMS.txt`、签发 **GitHub Artifact Attestations（SLSA Build Provenance）** 并自动发布 GitHub Release。
+
+### 首次在仓库启用 CI 发版（只需一次）
+
+1. 在 GitHub 仓库进入 **Settings → Secrets and variables → Actions → New repository secret**。
+2. 新建名为 `MYGO_UPDATER_PRIVATE_KEY` 的 Secret，值填本机 `config/update-keys/mygo-update.key` 中的单行 Base64 Ed25519 私钥。
+3. 发版流程：
+   ```powershell
+   # 1. 使用统一 CLI 递增版本并登记 CHANGELOG（自动同步 version.properties / mygo.config.ts / web/package.json）
+   go -C backend run ./cmd/mote-cli changelog add "本次更新说明"
+
+   # 2. 提交并推送对应版本 Tag，触发 GitHub Actions 公开透明构建与 SLSA 签发
+   git commit -am "release: v<version>"
+   git tag v<version>
+   git push origin main v<version>
+   ```
+4. 用户侧验签命令：
+   ```powershell
+   gh attestation verify Mote-Setup-<version>.exe --repo xdd666t/mote
+   ```
+
+## 4. 本地构建与应急发布通道
 
 ### 一键打本地测试安装包
 双击 `docs/installer/a_build_desktop.bat`，或命令行执行：
@@ -28,7 +54,7 @@ go -C backend run ./cmd/mote-cli windows build-installer
 - `dist/installer/Mote-Setup-<version>.exe`
 - `docs/installer/Mote_setup_<version>.exe`（已被 `.gitignore` 忽略，方便直接双击安装测试，不会污染公开 Git 仓库）
 
-### 一键递增版本并发布升级到 GitHub Releases
+### 本机应急发布（仅在无法使用 GitHub Actions 时回退）
 双击 `docs/installer/a_publish_release.bat`，或命令行执行：
 ```powershell
 # 预演（不修改版本号与线上 Release）
@@ -41,6 +67,6 @@ go -C backend run ./cmd/mote-cli release publish-release --bump-version --notes 
 go -C backend run ./cmd/mote-cli release publish-release --no-bump
 ```
 
-发布上传顺序严格为：`Mote-Setup-<version>.exe` → `Mote-<version>-windows-amd64.tar.gz` → `update-windows-amd64.json`（清单最后上传，避免运行中的客户端拉取到尚未传完的归档）。
+发布上传顺序严格为：`Mote-Setup-<version>.exe` → `Mote-<version>-windows-amd64.tar.gz` → `SHA256SUMS.txt` → `update-windows-amd64.json`（清单最后上传，避免运行中的客户端拉取到尚未传完的归档）。
 
 > 发布者本机上传 GitHub Release 所需的写权限凭据按以下顺序自动解析：`--token` → `GITHUB_TOKEN` / `GH_TOKEN` / `MOTE_GITHUB_TOKEN` → `local.properties`（已 gitignore）→ `gh auth token` → `git credential fill`。该凭据仅在开发机发布时使用，绝不进入客户端产物。
