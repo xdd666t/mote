@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { CalendarCheck2, FolderOpen, Link2, RotateCcw, Settings2, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { AIHubSettings, PlatformClientStatus, WorkBuddyCheckinLogRecord } from "../types";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput, MoteSegmentedTabs, MoteSwitch } from "@mote/core-design-system";
@@ -78,8 +78,11 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
     }
   };
 
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!justOpened) return;
     setTab("general");
     setCheckinPlatform("workbuddy");
     setRestartOnSwitch(settings.restartOnSwitch);

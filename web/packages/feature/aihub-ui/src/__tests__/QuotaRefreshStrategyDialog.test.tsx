@@ -176,4 +176,43 @@ describe("QuotaRefreshStrategyDialog 七平台统一刷新、本地计算与调�
     fireEvent.click(screen.getByTestId("settings-open-refresh-strategy"));
     expect(onOpenRefreshStrategy).toHaveBeenCalledTimes(1);
   });
+
+  it("弹窗打开期间后台 SSE 推送新 settings 引用时不会跳回首个 Tab 或清空未保存修改", () => {
+    const baseSettings = {
+      ...DefaultAIHubSettings,
+      quotaRefreshStrategy: { ...DefaultQuotaRefreshStrategySettings },
+    };
+    const { rerender } = render(
+      <QuotaRefreshStrategyDialog
+        open
+        settings={baseSettings}
+        onClose={vi.fn()}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+        onRecomputeLiveQuota={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: /本地计算与日志/ }));
+    expect(screen.getByTestId("qrs-tab-local")).toBeTruthy();
+    const debugSwitch = screen.getByRole("switch", { name: "开启本地计算调试日志" });
+    fireEvent.click(debugSwitch);
+    expect(debugSwitch.getAttribute("aria-checked")).toBe("true");
+
+    // 模拟后台 SSE aihub.updated 或点击立即重算导致父组件传入新的 settings 对象引用
+    rerender(
+      <QuotaRefreshStrategyDialog
+        open
+        settings={{
+          ...baseSettings,
+          quotaRefreshStrategy: { ...DefaultQuotaRefreshStrategySettings },
+        }}
+        onClose={vi.fn()}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+        onRecomputeLiveQuota={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    expect(screen.getByTestId("qrs-tab-local")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "开启本地计算调试日志" }).getAttribute("aria-checked")).toBe("true");
+  });
 });

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Calculator, Cloud, Layers } from "lucide-react";
 import {
   MoteBadge,
@@ -113,8 +113,11 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
     settings.antigravitySmartRefresh ?? DefaultAntigravitySmartRefreshSettings,
   );
 
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!justOpened) return;
     setTab("global");
     setSelectedPlatform(initialPlatform === "all" ? "antigravity" : initialPlatform);
     setStrategy({
