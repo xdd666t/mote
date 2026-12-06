@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AppEnvironmentProvider,
   BackendClient,
@@ -47,11 +47,18 @@ const ThemeSynchronizer: React.FC<{ readonly children: React.ReactNode }> = ({ c
   return <>{children}</>;
 };
 
+const TASKBAR_POPOVER_VIEWS = new Set([
+  "taskbar-popover",
+  "taskbar-net-popover",
+  "taskbar-perf-popover",
+]);
+
 export const App: React.FC = () => {
-  const extraViewKey = useMemo(() => {
+  const [extraViewKey, setExtraViewKey] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
     return new URLSearchParams(window.location.search).get("view");
-  }, []);
+  });
+  const isTaskbarPopoverHost = extraViewKey !== null && TASKBAR_POPOVER_VIEWS.has(extraViewKey);
 
   const extraViewRenderer = useMemo(
     () => getRegisteredExtraView(extraViewKey),
@@ -64,6 +71,29 @@ export const App: React.FC = () => {
     const queryClient = createMoteQueryClient();
     return { backend, traceManager, queryClient };
   }, []);
+
+  useEffect(() => {
+    if (!isTaskbarPopoverHost) return;
+    const unsub = env.backend.subscribe("host.popoverRoute", (payload) => {
+      const nextView = typeof payload?.view === "string" ? payload.view.trim() : "";
+      if (!nextView || !TASKBAR_POPOVER_VIEWS.has(nextView)) return;
+      const nextPlatform = typeof payload?.platform === "string" ? payload.platform.trim() : "";
+      if (typeof window !== "undefined" && typeof window.history?.replaceState === "function") {
+        const params = new URLSearchParams();
+        params.set("view", nextView);
+        if (nextPlatform) {
+          params.set("platform", nextPlatform);
+        }
+        try {
+          window.history.replaceState(null, "", `/?${params.toString()}`);
+        } catch {
+          // 忽略测试环境非同源 history 限制
+        }
+      }
+      setExtraViewKey(nextView);
+    });
+    return () => unsub();
+  }, [env, isTaskbarPopoverHost]);
 
   useEffect(() => {
     if (extraViewRenderer) {

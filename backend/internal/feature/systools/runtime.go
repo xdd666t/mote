@@ -39,6 +39,7 @@ type RPCHostDeps struct {
 	AIQuotaProvider func() contract.TaskbarAIQuotaSnapshot
 	BaseURL         func() string
 	FocusMainWindow func() error
+	HidePopover     func()
 }
 
 type Runtime struct {
@@ -48,11 +49,13 @@ type Runtime struct {
 	logger          *logging.Logger
 	broadcast       func(topic string, payload any)
 	collector       *metricsCollector
+	perfCollector   *perfCollector
 	taskbarHost     contract.TaskbarMonitorHost
 	unlockerHost    contract.FileUnlockerWindowHost
 	aiQuotaProvider func() contract.TaskbarAIQuotaSnapshot
 	baseURL         func() string
 	focusMainWin    func() error
+	hidePopover     func()
 	taskbarCfg      contract.TaskbarMonitorConfig
 	history         []contract.SystemMetricsSample
 	hostsProfiles   []HostsProfile
@@ -72,6 +75,7 @@ func NewRuntime(
 		logger:        logger,
 		broadcast:     broadcast,
 		collector:     newMetricsCollector(),
+		perfCollector: newPerfCollector(),
 		taskbarCfg:    contract.DefaultTaskbarMonitorConfig(),
 		history:       make([]contract.SystemMetricsSample, 0, maxMetricsHistory),
 		hostsProfiles: make([]HostsProfile, 0),
@@ -94,6 +98,7 @@ func (r *Runtime) BindHostDeps(deps RPCHostDeps) {
 	r.aiQuotaProvider = deps.AIQuotaProvider
 	r.baseURL = deps.BaseURL
 	r.focusMainWin = deps.FocusMainWindow
+	r.hidePopover = deps.HidePopover
 	cfg := r.taskbarCfg
 	latest := r.latestSampleLocked()
 	r.mu.Unlock()
@@ -292,7 +297,11 @@ func (r *Runtime) OpenUnlockerWindow(targetPath string) error {
 	r.mu.RLock()
 	host := r.unlockerHost
 	baseURLFn := r.baseURL
+	hidePop := r.hidePopover
 	r.mu.RUnlock()
+	if hidePop != nil {
+		hidePop()
+	}
 	if host == nil {
 		if clean != "" {
 			r.emit("systools.unlockerTarget", map[string]string{"targetPath": clean})

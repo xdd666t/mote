@@ -74,6 +74,15 @@ func Contract() contract.FeatureContract {
 			{Method: "systools.saveUserPath", ReqTS: "{ entries: string[] }", RespTS: "{ backupPath: string }"},
 			{Method: "systools.upsertUserEnv", ReqTS: "{ key: string; value: string }", RespTS: "{ backupPath: string }"},
 			{Method: "systools.deleteUserEnv", ReqTS: "{ key: string }", RespTS: "{ backupPath: string }"},
+			{Method: "systools.netRadar", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
+			{Method: "systools.setSystemProxy", ReqTS: "{ enabled: boolean }", RespTS: "Record<string, unknown>"},
+			{Method: "systools.probeLatency", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
+			{Method: "systools.toggleHostsProfile", ReqTS: "{ id: string; enabled: boolean }", RespTS: "{ message: string; snapshot: Record<string, unknown> }"},
+			{Method: "systools.perfRadar", ReqTS: "{ sortBy?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "systools.trimMemory", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
+			{Method: "systools.openDrive", ReqTS: "{ drive: string }", RespTS: "{ ok: boolean }"},
+			{Method: "systools.openTaskManager", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
+			{Method: "systools.openMainTool", ReqTS: "{ tool?: string }", RespTS: "{ ok: boolean }"},
 		},
 	}
 }
@@ -220,5 +229,56 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCHostDeps) {
 		}
 		bak, err := r.DeleteUserEnvVar(ctx, p.Key)
 		return map[string]any{"backupPath": bak}, err
+	})
+	bind("systools.netRadar", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return r.NetworkRadarSnapshot(), nil
+	})
+	bind("systools.setSystemProxy", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct{ Enabled bool `json:"enabled"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		return SetSystemProxyEnabled(p.Enabled, r.collector.ListAdapters())
+	})
+	bind("systools.probeLatency", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		r.mu.RLock()
+		adapter := r.taskbarCfg.AdapterName
+		r.mu.RUnlock()
+		active := readActiveAdapterDetail(adapter, r.collector.ListAdapters())
+		return ProbeNetworkLatency(ctx, active.Gateway), nil
+	})
+	bind("systools.toggleHostsProfile", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			ID      string `json:"id"`
+			Enabled bool   `json:"enabled"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		msg, snap, err := r.ToggleHostsProfileAndApply(ctx, p.ID, p.Enabled)
+		return map[string]any{"message": msg, "snapshot": snap}, err
+	})
+	bind("systools.perfRadar", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, _ := contract.DecodeParams[struct{ SortBy string `json:"sortBy"` }](raw)
+		return r.PerfRadarSnapshot(p.SortBy), nil
+	})
+	bind("systools.trimMemory", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return TrimUserWorkingSets(), nil
+	})
+	bind("systools.openDrive", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct{ Drive string `json:"drive"` }](raw)
+		if err != nil {
+			return nil, err
+		}
+		r.HideTaskbarPopover()
+		return map[string]any{"ok": true}, OpenDriveInExplorer(p.Drive)
+	})
+	bind("systools.openTaskManager", func(_ context.Context, _ json.RawMessage) (any, error) {
+		r.HideTaskbarPopover()
+		return map[string]any{"ok": true}, LaunchTaskManager()
+	})
+	bind("systools.openMainTool", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, _ := contract.DecodeParams[struct{ Tool string `json:"tool"` }](raw)
+		return map[string]any{"ok": true}, r.OpenMainTool(p.Tool)
 	})
 }

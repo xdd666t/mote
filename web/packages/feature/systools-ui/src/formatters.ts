@@ -41,6 +41,23 @@ export function formatMemGb(mb: number): string {
   return `${(mb / 1024).toFixed(1)} GB`;
 }
 
+export function formatMemMbCompact(mb: number): string {
+  if (!Number.isFinite(mb) || mb <= 0) return "0 MB";
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+  return `${Math.round(mb)} MB`;
+}
+
+export function formatUptime(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return "--";
+  const totalMin = Math.floor(sec / 60);
+  const days = Math.floor(totalMin / (60 * 24));
+  const hours = Math.floor((totalMin % (60 * 24)) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return `${days}天 ${hours}时`;
+  if (hours > 0) return `${hours}时 ${mins}分`;
+  return `${Math.max(1, mins)}分`;
+}
+
 export function extractBaseName(fullPath: string): string {
   const trimmed = fullPath.trim().replace(/[\\/]+$/, "");
   if (!trimmed) return "";
