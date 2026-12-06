@@ -137,8 +137,7 @@ const CapsulePreview: React.FC<{
   readonly aiQuota: TaskbarAIQuotaSnapshot;
   readonly isLightSurface: boolean;
 }> = ({ config, sample, aiQuota, isLightSurface }) => {
-  const [hoveredBody, setHoveredBody] = React.useState(false);
-  const [hoveredSlot, setHoveredSlot] = React.useState<number>(-1);
+  const [hoveredZone, setHoveredZone] = React.useState<string | null>(null);
   const [upVal, upUnit] = splitSpeedText(formatSpeed(sample.uploadBps, config.unit));
   const [downVal, downUnit] = splitSpeedText(formatSpeed(sample.downloadBps, config.unit));
   const cpu = Math.min(100, Math.max(0, Math.round(sample.cpuPercent)));
@@ -161,8 +160,8 @@ const CapsulePreview: React.FC<{
   const mutedCol = isLightSurface ? "rgba(18, 20, 24, 0.58)" : "rgba(255, 255, 255, 0.61)";
   const divCol = isLightSurface ? "rgba(0, 0, 0, 0.11)" : "rgba(255, 255, 255, 0.13)";
 
+  // 与真实任务栏 RenderTaskbarOverlayWithZone 保持一致：外框永不整体高亮，仅各独立分区呈现 Fluent slotHover 底板
   const outerStyle = (): React.CSSProperties => {
-    const hoverWhole = hoveredBody && hoveredSlot < 0;
     if (isFloating) {
       return {
         borderRadius: 8,
@@ -180,12 +179,8 @@ const CapsulePreview: React.FC<{
       return {
         borderRadius: 6,
         background: isLightSurface
-          ? hoverWhole
-            ? "linear-gradient(180deg, rgba(255,255,255,0.46) 0%, rgba(255,255,255,0.36) 100%)"
-            : "linear-gradient(180deg, rgba(255,255,255,0.35) 0%, rgba(255,255,255,0.24) 100%)"
-          : hoverWhole
-            ? "linear-gradient(180deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0.06) 100%)"
-            : "linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.05) 100%)",
+          ? "linear-gradient(180deg, rgba(255,255,255,0.35) 0%, rgba(255,255,255,0.24) 100%)"
+          : "linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.05) 100%)",
         border: isLightSurface ? "1px solid rgba(0,0,0,0.07)" : "1px solid rgba(255,255,255,0.10)",
         boxShadow: isLightSurface ? "inset 0 1px 0 rgba(255,255,255,0.58)" : "inset 0 1px 0 rgba(255,255,255,0.14)",
         color: textCol,
@@ -193,18 +188,31 @@ const CapsulePreview: React.FC<{
     }
     return {
       borderRadius: 5,
-      background: hoverWhole
-        ? isLightSurface
-          ? "linear-gradient(180deg, rgba(255,255,255,0.46) 0%, rgba(255,255,255,0.36) 100%)"
-          : "linear-gradient(180deg, rgba(255,255,255,0.09) 0%, rgba(255,255,255,0.06) 100%)"
-        : "transparent",
-      border: hoverWhole
-        ? isLightSurface
-          ? "1px solid rgba(0,0,0,0.06)"
-          : "1px solid rgba(255,255,255,0.09)"
-        : "1px solid transparent",
+      background: "transparent",
+      border: "1px solid transparent",
       color: textCol,
     };
+  };
+
+  const zoneHoverStyle = (zoneId: string): React.CSSProperties => {
+    if (hoveredZone !== zoneId) {
+      return {
+        background: "transparent",
+        border: "1px solid transparent",
+        boxShadow: "none",
+      };
+    }
+    return isLightSurface
+      ? {
+          background: "linear-gradient(180deg, rgba(255,255,255,0.54) 0%, rgba(255,255,255,0.42) 100%)",
+          border: "1px solid rgba(0,0,0,0.08)",
+          boxShadow: "inset 0 1px 0 rgba(255,255,255,0.73)",
+        }
+      : {
+          background: "linear-gradient(180deg, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0.09) 100%)",
+          border: "1px solid rgba(255,255,255,0.13)",
+          boxShadow: "inset 0 1px 0 rgba(255,255,255,0.23)",
+        };
   };
 
   let hasPrev = false;
@@ -212,18 +220,21 @@ const CapsulePreview: React.FC<{
   return (
     <div
       data-testid="taskbar-capsule-preview"
-      onMouseEnter={() => setHoveredBody(true)}
-      onMouseLeave={() => {
-        setHoveredBody(false);
-        setHoveredSlot(-1);
-      }}
-      className="inline-flex h-[38px] items-center px-2 transition-all duration-150 select-none"
+      onMouseLeave={() => setHoveredZone(null)}
+      className="inline-flex h-[38px] items-center px-[4px] transition-all duration-150 select-none"
       style={outerStyle()}
     >
       {showNet && (() => {
         hasPrev = true;
         return (
-          <div className="flex flex-col justify-center gap-[1px] leading-[14px] tabular-nums">
+          <div
+            data-testid="taskbar-preview-zone-net"
+            onMouseEnter={() => setHoveredZone("net")}
+            onMouseLeave={() => setHoveredZone((cur) => (cur === "net" ? null : cur))}
+            title="真实任务栏上：单击此处弹出网络雷达浮窗"
+            className="flex h-[34px] flex-col justify-center gap-[1px] rounded-[5px] px-[4px] leading-[14px] tabular-nums cursor-pointer transition-all duration-150"
+            style={zoneHoverStyle("net")}
+          >
             <div className="flex items-center gap-1">
               <ArrowUp size={9.5} strokeWidth={2.4} style={{ color: isLightSurface ? "#4F62D8" : "#8E9AFF" }} />
               <span className="w-[29px] text-right text-[11px] font-semibold">{upVal}</span>
@@ -247,8 +258,15 @@ const CapsulePreview: React.FC<{
         hasPrev = true;
         return (
           <>
-            {needDiv && <div className="mx-2 h-[18px] w-px shrink-0" style={{ backgroundColor: divCol }} />}
-            <div className="flex flex-col justify-center gap-[1px] leading-[14px] tabular-nums">
+            {needDiv && <div className="mx-[3px] h-[20px] w-px shrink-0" style={{ backgroundColor: divCol }} />}
+            <div
+              data-testid="taskbar-preview-zone-perf"
+              onMouseEnter={() => setHoveredZone("perf")}
+              onMouseLeave={() => setHoveredZone((cur) => (cur === "perf" ? null : cur))}
+              title="真实任务栏上：单击此处弹出性能与进程浮窗"
+              className="flex h-[34px] flex-col justify-center gap-[1px] rounded-[5px] px-[4px] leading-[14px] tabular-nums cursor-pointer transition-all duration-150"
+              style={zoneHoverStyle("perf")}
+            >
               <div className="flex items-center justify-between gap-1.5">
                 <span className="text-[9.5px]" style={{ color: mutedCol }}>CPU</span>
                 <span className="w-[25px] text-right text-[10.5px] font-semibold" style={{ color: heatInk(cpu) }}>
@@ -269,22 +287,17 @@ const CapsulePreview: React.FC<{
       {aiSlots.map((slot, idx) => {
         const needDiv = hasPrev || idx > 0;
         hasPrev = true;
-        const activeHover = hoveredSlot === idx;
+        const zoneId = `ai-${idx}`;
         return (
           <React.Fragment key={`${slot.platform}-${idx}`}>
-            {needDiv && <div className="mx-2 h-[18px] w-px shrink-0" style={{ backgroundColor: divCol }} />}
+            {needDiv && <div className="mx-[3px] h-[20px] w-px shrink-0" style={{ backgroundColor: divCol }} />}
             <div
-              onMouseEnter={() => setHoveredSlot(idx)}
-              onMouseLeave={() => setHoveredSlot(-1)}
+              data-testid={`taskbar-preview-zone-ai-${idx}`}
+              onMouseEnter={() => setHoveredZone(zoneId)}
+              onMouseLeave={() => setHoveredZone((cur) => (cur === zoneId ? null : cur))}
               title="真实任务栏上：单击此处弹出快捷切号浮层，滚轮切换平台"
-              className="flex h-[32px] items-center gap-1.5 rounded-[5px] px-1.5 cursor-pointer transition-all duration-150"
-              style={{
-                backgroundColor: activeHover
-                  ? isLightSurface
-                    ? "rgba(255,255,255,0.52)"
-                    : "rgba(255,255,255,0.12)"
-                  : "transparent",
-              }}
+              className="flex h-[34px] items-center gap-1.5 rounded-[5px] px-[4px] cursor-pointer transition-all duration-150"
+              style={zoneHoverStyle(zoneId)}
             >
               {compactAi ? (
                 <div className="flex w-[15px] shrink-0 flex-col items-center justify-center gap-[1px] leading-[12px]">
@@ -404,7 +417,7 @@ export const TaskbarPreviewStage: React.FC<TaskbarPreviewStageProps> = ({
             Windows 11 任务栏实时融合预览
           </span>
           <span className="text-[10.5px]" style={{ color: previewLight ? "#6B645E" : "#94A3B8" }}>
-            Win32 Owner 零闪烁锚定 · 悬停 AI 额度区体验分区高亮，真实任务栏单击即弹切号浮层
+            Win32 Owner 零闪烁锚定 · 悬停网速 / CPU / AI 额度区体验独立分区高亮，真实任务栏单击即弹对应浮窗
           </span>
         </div>
 
