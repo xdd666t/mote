@@ -1,5 +1,11 @@
 # Changelog Archive (v0.1)
 
+## v0.1.26 (2026-12-06)
+- 按侧边栏一级 Tab 彻底重构 AI 平台前端架构与顶栏交互：将 AI 总览与 Codex/Antigravity/WorkBuddy/Trae/Qoder/Kiro/Cursor 拆分为 8 个独立 Feature 包并接入共享工作台底座 @mote/aihub-workbench，物理移除旧单包 feature/aihub-ui 与 aihub/platforms；各平台页顶栏将「账号 / 多开 / 守护」子页签置于最左侧并实现按平台独立记忆；任务栏快捷切号浮窗与主窗侧边栏通过 shell.pinned_routes 与 trace.updated SSE 双向实时同步，支持点击打开主窗直达对应平台 Tab；同步升级 Go 后端 trace/RPC 契约与 mote-cli 架构门禁。改动涉及 backend/internal/{core/persistence,app/{desktopipc,background},feature/aihub,cli}、web/packages/{core/{foundation,navigation},app/shell,aihub/{core,workbench,usage},feature/{ai-overview,codex,antigravity,workbuddy,trae,qoder,kiro,cursor}-ui,desktop-app}、web/{tsconfig*.json,vite.config.ts} 及架构文档。
+
+## v0.1.25 (2026-12-06)
+- 体验优化：百宝箱无界工坊安装条精简为单行紧凑样式（45px 高度），移除表单输入并新增 boundless.install 零表单一键安装 RPC（优先复用本机包，否则自动拉取 GitHub Releases 对应平台扩展包及 SHA-256 校验）；右侧放置紧凑小尺寸安装/管理/卸载按钮并将高级选项与工坊开关收纳进更多菜单。改动涉及 backend/internal/feature/boundless/{installer.go,runtime.go,rpc_module.go,boundless_test.go}、web/packages/feature/boundless-ui/src/{BoundlessToolboxSection.tsx,generated/rpcContract.ts}、web/packages/app/shell/src/ToolboxPage.tsx。
+
 ## v0.1.23 (2026-12-06)
 - 架构重构：彻底拆分非 AI 重型工坊（视觉、文档 Office、音视频、系统极客、引擎中心）至独立无界仓库（Boundless），并在 Mote 内新增无界融合宿主模块（boundless / feature-boundless-ui）。实现运行期热挂载本机无界包、导入 .zip 扩展包、连接远程/纯 Web 服务、动态注册侧栏与百宝箱节点（含主题实时同步、全局拖放与命令面板联动）及一键彻底卸载与进程清理；移除 367 个重型前端依赖与 5 个旧工坊前后端包。改动涉及 backend/internal/feature/boundless/、backend/internal/app/{background,desktopipc}/、backend/internal/core/persistence/、backend/internal/cli/、web/packages/feature/boundless-ui/、web/packages/{core/foundation,core/navigation,app/shell,app/desktop-ipc,domain,desktop-app}/、web/{package.json,vite.config.ts,tsconfig*.json}、AGENTS.md、README.md。
 

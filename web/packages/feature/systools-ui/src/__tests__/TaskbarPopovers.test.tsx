@@ -198,9 +198,11 @@ describe("taskbar net & perf popovers", () => {
     );
 
     fireEvent.click(screen.getByTestId("perf-action-trim-memory"));
-    await waitFor(() =>
-      expect(screen.getByTestId("perf-popover-notice").textContent).toContain("38"),
-    );
+    await waitFor(() => {
+      const noticeEl = screen.getByTestId("perf-popover-notice");
+      expect(noticeEl.textContent).toContain("38");
+      expect(noticeEl.parentElement?.className).toContain("absolute");
+    });
 
     fireEvent.click(screen.getByTestId("perf-disk-C"));
     expect(callSpy).toHaveBeenCalledWith("systools.openDrive", { drive: "C:" });
