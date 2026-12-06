@@ -22,16 +22,6 @@ func clampRadius(r float64, h int) float64 {
 	return r
 }
 
-func boostSurfaceHover(s surfaceColors, light bool) surfaceColors {
-	delta := 14
-	if !light {
-		delta = 10
-	}
-	s.top.A = clampByte(float64(s.top.A) + float64(delta))
-	s.bottom.A = clampByte(float64(s.bottom.A) + float64(delta))
-	return s
-}
-
 func baselineForCenter(fc font.Face, centerY float64) int {
 	ascent := float64(fc.Metrics().Ascent) / 64.0
 	if ascent <= 0 {

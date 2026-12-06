@@ -26,6 +26,9 @@ import { PopoverPureHeader, SysToolsPopoverSkeleton } from "./PopoverChrome";
 
 const MAX_HISTORY_POINTS = 60;
 
+// Stale-While-Revalidate 模块级快照缓存：切回性能浮窗首帧直出真实数据，零骨架屏闪烁
+let cachedPerfSnap: PerfRadarSnapshot | null = null;
+
 function heatToneColor(pct: number): string {
   if (pct >= 88) return "#DC2626";
   if (pct >= 70) return "#D97706";
@@ -40,9 +43,9 @@ function barHeatColor(pct: number, defaultColor: string): string {
 
 export const TaskbarPerfPopover: React.FC = () => {
   const env = useAppEnvironment();
-  const [snap, setSnap] = useState<PerfRadarSnapshot | null>(null);
-  const [sortBy, setSortBy] = useState<"mem" | "cpu">("mem");
-  const [loading, setLoading] = useState(true);
+  const [snap, setSnap] = useState<PerfRadarSnapshot | null>(() => cachedPerfSnap);
+  const [sortBy, setSortBy] = useState<"mem" | "cpu">(() => cachedPerfSnap?.sortBy ?? "mem");
+  const [loading, setLoading] = useState(() => cachedPerfSnap === null);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
   const [confirmKillPid, setConfirmKillPid] = useState<number | null>(null);
@@ -67,6 +70,7 @@ export const TaskbarPerfPopover: React.FC = () => {
         const raw = await env.backend.call("systools.perfRadar", { sortBy: targetSort });
         const parsed = raw as unknown as PerfRadarSnapshot;
         if (parsed && typeof parsed === "object") {
+          cachedPerfSnap = parsed;
           setSnap(parsed);
         }
       } catch (err) {
@@ -82,19 +86,21 @@ export const TaskbarPerfPopover: React.FC = () => {
   );
 
   useEffect(() => {
-    void loadSnapshot(sortByRef.current, false);
+    void loadSnapshot(sortByRef.current, cachedPerfSnap !== null);
     const pollTimer = setInterval(() => void loadSnapshot(sortByRef.current, true), 2200);
     const unsubMetrics = env.backend.subscribe("systools.metrics", (raw) => {
       const sample = raw as unknown as SystemMetricsSample;
       if (!sample || typeof sample.cpuPercent !== "number") return;
       setSnap((prev) => {
         if (!prev) return prev;
-        return {
+        const updated: PerfRadarSnapshot = {
           ...prev,
           latest: sample,
           uptimeSec: sample.uptimeSec ?? prev.uptimeSec,
           history: [...prev.history, sample].slice(-MAX_HISTORY_POINTS),
         };
+        cachedPerfSnap = updated;
+        return updated;
       });
     });
     const onKeyDown = (ev: KeyboardEvent) => {

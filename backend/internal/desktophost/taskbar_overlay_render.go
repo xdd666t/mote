@@ -109,7 +109,6 @@ type surfaceColors struct {
 }
 
 type overlayPalette struct {
-	hoverPlate    surfaceColors
 	slotHover     surfaceColors
 	glassPlate    surfaceColors
 	floatingPlate surfaceColors
@@ -133,12 +132,6 @@ type overlayPalette struct {
 func resolveOverlayPalette(light bool) overlayPalette {
 	if light {
 		return overlayPalette{
-			hoverPlate: surfaceColors{
-				top:      color.NRGBA{255, 255, 255, 118},
-				bottom:   color.NRGBA{255, 255, 255, 92},
-				border:   color.NRGBA{0, 0, 0, 16},
-				topSheen: color.NRGBA{255, 255, 255, 160},
-			},
 			slotHover: surfaceColors{
 				top:      color.NRGBA{255, 255, 255, 138},
 				bottom:   color.NRGBA{255, 255, 255, 108},
@@ -173,12 +166,6 @@ func resolveOverlayPalette(light bool) overlayPalette {
 		}
 	}
 	return overlayPalette{
-		hoverPlate: surfaceColors{
-			top:      color.NRGBA{255, 255, 255, 24},
-			bottom:   color.NRGBA{255, 255, 255, 16},
-			border:   color.NRGBA{255, 255, 255, 24},
-			topSheen: color.NRGBA{255, 255, 255, 42},
-		},
 		slotHover: surfaceColors{
 			top:      color.NRGBA{255, 255, 255, 34},
 			bottom:   color.NRGBA{255, 255, 255, 22},
@@ -320,25 +307,14 @@ func RenderTaskbarOverlayWithZone(
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	hasZoneHover := hovered && hoverZone.Kind != "" && hoverZone.Right > hoverZone.Left
 
-	// 1. 整体背景材质
+	// 1. 整体背景材质（移到边角/间隙不触发整条高亮，仅各交互分区独立高亮）
 	surface := cfg.EffectiveSurface()
 	if cfg.Dock == "floating" {
 		radius := clampRadius(px(8.0), h)
-		surf := pal.floatingPlate
-		if hovered {
-			surf = boostSurfaceHover(surf, isLight)
-		}
-		drawFluentPlate(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, surf)
+		drawFluentPlate(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, pal.floatingPlate)
 	} else if surface == "glass" {
 		radius := clampRadius(px(6.0), h)
-		surf := pal.glassPlate
-		if hovered && !hasZoneHover {
-			surf = pal.hoverPlate
-		}
-		drawFluentPlate(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, surf)
-	} else if hovered && !hasZoneHover {
-		radius := clampRadius(px(5.0), h)
-		drawFluentPlate(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, pal.hoverPlate)
+		drawFluentPlate(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, pal.glassPlate)
 	} else if !cfg.ClickThrough {
 		// 视觉不可见的 1/255 命中底板，保证透明融合态下整条稳定响应悬停/点击/滚轮
 		radius := clampRadius(px(5.0), h)

@@ -233,6 +233,9 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		FocusMainWindow: func() error {
 			return g.ReattachWebWindow()
 		},
+		NavigateMainWindow: func(route string, subTab string) error {
+			return g.NavigateMainWindow(route, subTab)
+		},
 		HidePopover: func() {
 			if g.TaskbarPopoverHost != nil {
 				g.TaskbarPopoverHost.HidePopover()
@@ -368,6 +371,39 @@ func (g *RuntimeGraph) ReattachWebWindow() error {
 	return nil
 }
 
+// NavigateMainWindow 原子持久化目标主路由/子页轨迹、唤起主窗口并广播实时跳转事件（冷启动与热切换均直达）。
+func (g *RuntimeGraph) NavigateMainWindow(route string, subTab string) error {
+	cleanRoute := strings.TrimSpace(route)
+	if cleanRoute == "" {
+		cleanRoute = "systools"
+	}
+	cleanSub := strings.TrimSpace(subTab)
+
+	if g.Store != nil {
+		updates := map[string]string{
+			"shell.active_route": cleanRoute,
+		}
+		if cleanRoute == "systools" && cleanSub != "" {
+			updates["systools.active_tool"] = cleanSub
+		}
+		_, _ = g.Store.WriteTraceBatch(context.Background(), updates, time.Now().UnixMilli())
+	}
+
+	if err := g.ReattachWebWindow(); err != nil {
+		return err
+	}
+
+	payload := map[string]string{"route": cleanRoute}
+	if cleanSub != "" {
+		payload["subTab"] = cleanSub
+	}
+	g.RPCServer.Broadcast("host.navigateRoute", payload)
+	if cleanRoute == "systools" && cleanSub != "" {
+		g.RPCServer.Broadcast("systools.navigateTool", map[string]string{"tool": cleanSub})
+	}
+	return nil
+}
+
 // HandleWakeAction 处理单实例本地 IPC 传入的定向动作（如右键解除占用、直达系统工具子模块）。
 func (g *RuntimeGraph) HandleWakeAction(act contract.WakeAction) error {
 	switch strings.TrimSpace(act.Action) {
@@ -376,13 +412,7 @@ func (g *RuntimeGraph) HandleWakeAction(act contract.WakeAction) error {
 			return g.SysToolsRuntime.OpenUnlockerWindow(act.TargetPath)
 		}
 	case "open-systools":
-		if err := g.ReattachWebWindow(); err != nil {
-			return err
-		}
-		if strings.TrimSpace(act.SubTool) != "" {
-			g.RPCServer.Broadcast("systools.navigateTool", map[string]string{"tool": act.SubTool})
-		}
-		return nil
+		return g.NavigateMainWindow("systools", act.SubTool)
 	}
 	return g.ReattachWebWindow()
 }
