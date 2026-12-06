@@ -87,6 +87,7 @@ func main() {
 	taskbarMgr := desktophost.NewTaskbarOverlayManager(*noWindow || *smokeVerify)
 	taskbarPopoverMgr := desktophost.NewTaskbarPopoverManager(*noWindow || *smokeVerify)
 	unlockerWinMgr := desktophost.NewUnlockerWindowManager(*noWindow || *smokeVerify)
+	usageWinMgr := desktophost.NewUsageWindowManager(*noWindow || *smokeVerify)
 	var trayCtrl *desktophost.TrayController
 	staticFS, staticErr := resolveStaticFS(*staticDir)
 	if staticErr != nil && !(*noWindow || *smokeVerify) {
@@ -105,6 +106,7 @@ func main() {
 		TaskbarMonitorHost: taskbarMgr,
 		TaskbarPopoverHost: taskbarPopoverMgr,
 		FileUnlockerHost:   unlockerWinMgr,
+		UsageWindowHost:    usageWinMgr,
 		OnTrayUpdated: func(contrib contract.TrayContribution) {
 			if trayCtrl != nil {
 				trayCtrl.ScheduleUpdate(contrib)
@@ -142,6 +144,8 @@ func main() {
 	taskbarPopoverMgr.SetUseEmbeddedFrontend(embeddedReady)
 	unlockerWinMgr.SetUseEmbeddedFrontend(embeddedReady)
 	unlockerWinMgr.SetTargetUpdatedCallback(graph.SysToolsRuntime.NotifyUnlockerTarget)
+	usageWinMgr.SetUseEmbeddedFrontend(embeddedReady)
+	usageWinMgr.SetTargetUpdatedCallback(graph.AIHubRuntime.NotifyUsageWindowTarget)
 
 	wvManager.SetCloseHandler(func() error {
 		closeToTray := graph.SettingsRuntime.Snapshot().Settings.Behavior.CloseToTray
@@ -203,6 +207,7 @@ func main() {
 				taskbarPopoverMgr.ClosePopover()
 				taskbarMgr.Close()
 				unlockerWinMgr.CloseUnlocker()
+				usageWinMgr.CloseUsageWindow()
 				_ = wvManager.UnloadWindowToBackground()
 				_ = graph.Shutdown(ctx)
 				app.Quit()
@@ -234,6 +239,7 @@ func main() {
 		taskbarPopoverMgr.ClosePopover()
 		taskbarMgr.Close()
 		unlockerWinMgr.CloseUnlocker()
+		usageWinMgr.CloseUsageWindow()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = wvManager.UnloadWindowToBackground()

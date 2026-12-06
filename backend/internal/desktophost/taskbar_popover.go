@@ -13,7 +13,7 @@ import (
 
 const (
 	popoverLogicalW     = 338
-	popoverLogicalH     = 416
+	popoverLogicalH     = 440
 	popoverIdleCloseDur = 90 * time.Second
 )
 
@@ -111,14 +111,15 @@ func (m *TaskbarPopoverManager) HidePopover() {
 	m.mu.Lock()
 	m.stopBlurWatcherLocked()
 	win := m.win
+	wasVisible := m.visible
 	m.visible = false
 	headless := m.headlessSim
-	if !headless && win != nil && !win.IsDestroyed() {
+	if !headless && win != nil && !win.IsDestroyed() && wasVisible {
 		m.scheduleIdleCloseLocked(win)
 	}
 	m.mu.Unlock()
 
-	if !headless && win != nil && !win.IsDestroyed() {
+	if !headless && win != nil && !win.IsDestroyed() && wasVisible {
 		win.Hide()
 	}
 }

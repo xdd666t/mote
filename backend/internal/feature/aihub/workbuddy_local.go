@@ -248,6 +248,7 @@ func (r *Runtime) upsertWorkBuddyAccount(ctx context.Context, in wbUpsertInput) 
 		}
 	}
 
+	in.EnterpriseID = strings.TrimSpace(in.EnterpriseID)
 	seed := nonEmptyOr(in.UID, nonEmptyOr(in.Email, in.AccessToken))
 	targetID := strings.TrimSpace(in.ReauthTargetID)
 	if targetID == "" {
@@ -271,7 +272,7 @@ func (r *Runtime) upsertWorkBuddyAccount(ctx context.Context, in wbUpsertInput) 
 		existing.Email = nonEmptyOr(in.Email, existing.Email)
 		existing.UID = nonEmptyOr(in.UID, existing.UID)
 		existing.Nickname = nonEmptyOr(in.Nickname, existing.Nickname)
-		existing.EnterpriseID = nonEmptyOr(in.EnterpriseID, existing.EnterpriseID)
+		existing.EnterpriseID = nonEmptyOr(in.EnterpriseID, strings.TrimSpace(existing.EnterpriseID))
 		existing.EnterpriseName = nonEmptyOr(in.EnterpriseName, existing.EnterpriseName)
 		existing.Domain = nonEmptyOr(in.Domain, existing.Domain)
 		existing.TokenType = nonEmptyOr(in.TokenType, existing.TokenType)

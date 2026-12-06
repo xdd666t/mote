@@ -49,7 +49,8 @@ var (
 	}
 )
 
-// fetchWorkBuddyResourceV59 对齐 cockpit-tools/buddy_resource_api.rs（WorkBuddy 5.9+ 实测协议）：
+// fetchWorkBuddyResourceV59 对齐 cockpit-tools/buddy_resource_api.rs（PR #2988 / WorkBuddy 5.9+ 实测协议）：
+// 个人资源包三路接口路径为 /billing/meter/*（不含 /v2，带 /v2 会返回 HTTP 404）；
 // 30s 总超时内并发拉取 summary + paid-packages + free-packages，有界分页（10×200）并按 ResourceId 去重；
 // 任一子请求失败立即中止，绝不返回残缺余额污染历史配额。
 func (r *Runtime) fetchWorkBuddyResourceV59(ctx context.Context, access, uid, domain string) (map[string]any, error) {
@@ -127,7 +128,7 @@ func (r *Runtime) fetchWorkBuddyResourceV59(ctx context.Context, access, uid, do
 }
 
 func (r *Runtime) postWBMeterRoute(ctx context.Context, route string, body map[string]any, access, uid, domain string) (map[string]any, int, error) {
-	req, err := r.newWorkBuddyRequest(ctx, http.MethodPost, "/v2/billing/meter/"+route, body, access, uid, "", domain, false)
+	req, err := r.newWorkBuddyRequest(ctx, http.MethodPost, "/billing/meter/"+route, body, access, uid, "", domain, false)
 	if err != nil {
 		return nil, 0, err
 	}

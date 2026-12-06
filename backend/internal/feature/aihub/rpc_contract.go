@@ -91,6 +91,10 @@ func Contract() contract.FeatureContract {
 			{Method: "aihub.listWakeupHistory", ReqTS: "{ platform?: string }", RespTS: "{ entries: unknown[] }"},
 			{Method: "aihub.focusMainWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
 			{Method: "aihub.selectTaskbarPlatform", ReqTS: "{ platform: string }", RespTS: "{ ok: boolean }"},
+			{Method: "aihub.openUsageWindow", ReqTS: "{ platform: string; accountKey?: string; tab?: string }", RespTS: "{ ok: boolean; standalone: boolean }"},
+			{Method: "aihub.closeUsageWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
+			{Method: "aihub.minimizeUsageWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
+			{Method: "aihub.maximizeUsageWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
 			{Method: "aihub.agyCliStatus", ReqTS: "{ force?: boolean }", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.installAgyCli", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "aihub.cancelAgyCliInstall", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
@@ -112,6 +116,7 @@ func Contract() contract.FeatureContract {
 			{Topic: "aihub.updated", PayloadTS: "Record<string, unknown>"},
 			{Topic: "aihub.progress", PayloadTS: "Record<string, unknown>"},
 			{Topic: "aihub.popoverPlatform", PayloadTS: "{ platform: string }"},
+			{Topic: "aihub.usageWindowTarget", PayloadTS: "{ platform: string; accountKey: string; tab: string }"},
 			{Topic: "aihub.usageUpdated", PayloadTS: "{ platform?: string; updatedAtMs: number }"},
 		},
 	}

@@ -11,6 +11,10 @@ import (
 type RPCHostDeps struct {
 	FocusMainWindow         func() error
 	OnSelectTaskbarPlatform func(platform string)
+	OpenUsageWindow         func(target contract.PlatformUsageWindowTarget) (bool, error)
+	CloseUsageWindow        func()
+	MinimizeUsageWindow     func()
+	MaximizeUsageWindow     func()
 }
 
 // RegisterRPC 将 AIHub 工坊全部 RPC 处理器自治挂载到统一 IPC 路由器。

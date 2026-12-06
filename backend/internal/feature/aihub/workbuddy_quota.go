@@ -98,13 +98,14 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 		}
 	}
 
+	entID := strings.TrimSpace(acc.EnterpriseID)
 	queryWBBilling := func() (map[string]any, map[string]any, map[string]any, error) {
-		dosage, _ := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-dosage-notify", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
-		payment, _ := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-payment-type", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
+		dosage, _ := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-dosage-notify", map[string]any{}, access, acc.UID, entID, domain)
+		payment, _ := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-payment-type", map[string]any{}, access, acc.UID, entID, domain)
 		var res map[string]any
 		var err error
-		if acc.EnterpriseID != "" {
-			entDoc, eErr := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-enterprise-user-usage", map[string]any{}, access, acc.UID, acc.EnterpriseID, domain)
+		if entID != "" {
+			entDoc, eErr := r.postWorkBuddyBilling(ctx, "/v2/billing/meter/get-enterprise-user-usage", map[string]any{}, access, acc.UID, entID, domain)
 			if eErr != nil {
 				err = eErr
 			} else {
@@ -126,7 +127,7 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 		r.riskGuard.clearAccountBackoff(PlatformWorkBuddy, accountID)
 	}
 
-	checkinState, checkinErr := r.fetchWorkBuddyCheckinStatus(ctx, access, acc.UID, acc.EnterpriseID, domain)
+	checkinState, checkinErr := r.fetchWorkBuddyCheckinStatus(ctx, access, acc.UID, entID, domain)
 
 	nowMs := time.Now().UnixMilli()
 	var profileMap map[string]any
@@ -170,6 +171,7 @@ func (r *Runtime) refreshWorkBuddyAccount(ctx context.Context, accountID string)
 				a.ExpiresAt = acc.ExpiresAt
 			}
 			a.Nickname = nonEmptyOr(acc.Nickname, a.Nickname)
+			a.EnterpriseID = entID
 			a.EnterpriseName = nonEmptyOr(acc.EnterpriseName, a.EnterpriseName)
 			if acc.Email != "" {
 				a.Email = acc.Email
@@ -221,7 +223,7 @@ func (r *Runtime) GetWorkBuddyCheckinStatus(ctx context.Context, accountID strin
 	}
 	ctx = r.withAccountProxy(ctx, PlatformWorkBuddy, accountID)
 	access := strings.TrimSpace(r.openSecret(acc.AccessTokenSealed))
-	state, err := r.fetchWorkBuddyCheckinStatus(ctx, access, acc.UID, acc.EnterpriseID, acc.Domain)
+	state, err := r.fetchWorkBuddyCheckinStatus(ctx, access, acc.UID, strings.TrimSpace(acc.EnterpriseID), acc.Domain)
 	if err != nil {
 		return WorkBuddyCheckinState{}, err
 	}
@@ -247,7 +249,7 @@ func (r *Runtime) PerformWorkBuddyCheckin(ctx context.Context, accountID string)
 	}
 	ctx = r.withAccountProxy(ctx, PlatformWorkBuddy, accountID)
 	access := strings.TrimSpace(r.openSecret(acc.AccessTokenSealed))
-	req, err := r.newWorkBuddyRequest(ctx, http.MethodPost, "/v2/billing/meter/daily-checkin", map[string]any{}, access, acc.UID, acc.EnterpriseID, acc.Domain, false)
+	req, err := r.newWorkBuddyRequest(ctx, http.MethodPost, "/v2/billing/meter/daily-checkin", map[string]any{}, access, acc.UID, strings.TrimSpace(acc.EnterpriseID), acc.Domain, false)
 	if err != nil {
 		return r.Snapshot(), WorkBuddyCheckinState{}, err
 	}

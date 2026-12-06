@@ -3,18 +3,10 @@ import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import type { AIPlatformId } from "../types";
 import type {
   AGSmartRefreshRuntimeStatus,
-  AGUsageModalTab,
   PlatformAccountUsageSummary,
   PlatformUsageCapabilities,
   PlatformUsageSummariesResponse,
 } from "./types";
-
-export interface PlatformUsageModalState {
-  readonly open: boolean;
-  readonly platform: AIPlatformId;
-  readonly accountKey: string;
-  readonly initialTab: AGUsageModalTab;
-}
 
 export interface PlatformUsageController {
   readonly summariesByPlatform: Readonly<
@@ -25,15 +17,8 @@ export interface PlatformUsageController {
   readonly fxRate: number;
   readonly pricingMode: string;
   readonly smartRefresh: AGSmartRefreshRuntimeStatus | null;
-  readonly modal: PlatformUsageModalState;
   readonly refreshPlatform: (platform: AIPlatformId, forceScan?: boolean) => Promise<void>;
   readonly refreshPlatforms: (platforms?: readonly AIPlatformId[], forceScan?: boolean) => Promise<void>;
-  readonly openModal: (
-    platform: AIPlatformId,
-    accountKey?: string,
-    initialTab?: AGUsageModalTab,
-  ) => void;
-  readonly closeModal: () => void;
 }
 
 const ALL_USAGE_PLATFORMS: readonly AIPlatformId[] = [
@@ -70,12 +55,6 @@ export function usePlatformUsage(
     fxRate: 1,
     pricingMode: "standard",
     smartRefresh: null,
-  });
-  const [modal, setModal] = useState<PlatformUsageModalState>({
-    open: false,
-    platform: "antigravity",
-    accountKey: "",
-    initialTab: "overview",
   });
 
   const seqByPlatformRef = useRef<Partial<Record<AIPlatformId, number>>>({});
@@ -157,22 +136,6 @@ export function usePlatformUsage(
     };
   }, [env, enabledKey, refreshPlatform]);
 
-  const openModal = useCallback(
-    (platform: AIPlatformId, accountKey?: string, initialTab: AGUsageModalTab = "overview") => {
-      setModal({
-        open: true,
-        platform,
-        accountKey: (accountKey ?? "").trim(),
-        initialTab,
-      });
-    },
-    [],
-  );
-
-  const closeModal = useCallback(() => {
-    setModal((prev) => ({ ...prev, open: false }));
-  }, []);
-
   return {
     summariesByPlatform,
     capabilitiesByPlatform,
@@ -180,10 +143,7 @@ export function usePlatformUsage(
     fxRate: meta.fxRate,
     pricingMode: meta.pricingMode,
     smartRefresh: meta.smartRefresh,
-    modal,
     refreshPlatform,
     refreshPlatforms,
-    openModal,
-    closeModal,
   };
 }

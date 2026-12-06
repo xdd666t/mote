@@ -2,6 +2,7 @@ import { Sparkles } from "lucide-react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { AIHubPage } from "./AIHubPage";
 import { TaskbarQuickSwitcherPopover } from "./popover/TaskbarQuickSwitcherPopover";
+import { PlatformUsageWindowApp } from "./usage/PlatformUsageWindowApp";
 
 export const AIHUB_ROUTE_ID = "aihub";
 
@@ -24,5 +25,6 @@ export const aihubFeatureManifest: FeatureManifest = {
   renderPage: () => <AIHubPage />,
   extraViews: {
     "taskbar-popover": () => <TaskbarQuickSwitcherPopover />,
+    "platform-usage": () => <PlatformUsageWindowApp />,
   },
 };

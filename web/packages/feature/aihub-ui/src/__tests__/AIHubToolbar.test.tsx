@@ -184,5 +184,14 @@ describe("AIHubToolbar", () => {
 
     fireEvent.click(within(panel).getByTestId("ai-platform-menu-switch-workbuddy"));
     expect(onSelectPlatform).toHaveBeenCalledWith("workbuddy");
+    expect(screen.queryByTestId("ai-platform-overflow-panel")).toBeNull();
+
+    // 再次打开后，点击顶部外露平台标签同样自动关闭面板
+    fireEvent.click(within(toolbar).getByTestId("ai-platform-overflow-trigger"));
+    expect(screen.getByTestId("ai-platform-overflow-panel")).toBeTruthy();
+    fireEvent.mouseDown(within(toolbar).getByTestId("ai-tab-codex"));
+    fireEvent.click(within(toolbar).getByTestId("ai-tab-codex"));
+    expect(screen.queryByTestId("ai-platform-overflow-panel")).toBeNull();
+    expect(onSelectPlatform).toHaveBeenCalledWith("codex");
   });
 });

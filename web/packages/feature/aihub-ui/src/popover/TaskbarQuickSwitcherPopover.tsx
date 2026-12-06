@@ -1,24 +1,24 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Check,
-  ExternalLink,
   Loader2,
   Play,
-  RefreshCw,
   Sparkles,
-  X,
 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
 import { MoteBadge, MoteButton } from "@mote/core-design-system";
 import type { AIPlatformId } from "../types";
+import { AIHubPlatformIds } from "../AIHubState";
 import { AIHubViewModel } from "../AIHubViewModel";
 import { resolvePlatformQuickView, useTraceSyncOnWindowActivate } from "../platformScopedSelection";
 import {
-  PlatformLogoIcon,
-  PlatformMetaMap,
+  formatAntigravityTier,
   planBadgeTone,
 } from "../platformMeta";
+import { PlatformUsageStrip } from "../usage/PlatformUsageStrip";
+import { usePlatformUsage } from "../usage/usePlatformUsage";
+import { openPlatformUsageWindow } from "../usage/openUsageWindow";
 import {
   EmptyFloatingBody,
   FloatingAGBody,
@@ -29,21 +29,12 @@ import {
   FloatingTraeBody,
   FloatingWBBody,
 } from "../floating/FloatingCardBody";
-
-const ALL_PLATFORMS: readonly { readonly id: AIPlatformId; readonly short: string }[] = [
-  { id: "codex", short: "Codex" },
-  { id: "antigravity", short: "AG" },
-  { id: "workbuddy", short: "WB" },
-  { id: "trae", short: "Trae" },
-  { id: "qoder", short: "Qoder" },
-  { id: "kiro", short: "Kiro" },
-  { id: "cursor", short: "Cursor" },
-];
+import { PopoverPlatformHeader } from "./PopoverPlatformHeader";
 
 function readInitialPlatform(): AIPlatformId {
   if (typeof window === "undefined") return "codex";
   const raw = new URLSearchParams(window.location.search).get("platform")?.toLowerCase();
-  if (raw && ALL_PLATFORMS.some((p) => p.id === raw)) {
+  if (raw && (AIHubPlatformIds as readonly string[]).includes(raw)) {
     return raw as AIPlatformId;
   }
   return "codex";
@@ -69,14 +60,15 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 30_000);
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") {
+      if (ev.key === "Escape" && !ev.defaultPrevented) {
+        if (document.querySelector('[data-testid="popover-platform-overflow-panel"]')) return;
         window.close();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     const unsubPlatform = env.backend.subscribe("aihub.popoverPlatform", (raw) => {
       const p = (raw as { platform?: string } | null)?.platform?.toLowerCase();
-      if (p && ALL_PLATFORMS.some((item) => item.id === p)) {
+      if (p && (AIHubPlatformIds as readonly string[]).includes(p)) {
         setUserPickedPlatform(true);
         setPlatform(p as AIPlatformId);
       }
@@ -112,18 +104,12 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
   useEffect(() => {
     if (!snap || userPickedPlatform) return;
     if (platformCounts[platform] > 0) return;
-    const firstNonEmpty = ALL_PLATFORMS.find((p) => platformCounts[p.id] > 0);
+    const firstNonEmpty = AIHubPlatformIds.find((id) => platformCounts[id] > 0);
     if (firstNonEmpty) {
-      setPlatform(firstNonEmpty.id);
+      setPlatform(firstNonEmpty);
     }
   }, [snap, platform, platformCounts, userPickedPlatform]);
 
-  const visibleTabs = useMemo(() => {
-    const populated = ALL_PLATFORMS.filter((p) => platformCounts[p.id] > 0);
-    return populated.length > 0 ? populated : ALL_PLATFORMS.slice(0, 4);
-  }, [platformCounts]);
-
-  const meta = PlatformMetaMap[platform];
   const activeCodex = snap?.codexAccounts.find((a) => a.id === activeIds.codex);
   const activeAG = snap?.antigravityAccounts.find((a) => a.id === activeIds.antigravity);
   const activeWB = snap?.workBuddyAccounts.find((a) => a.id === activeIds.workbuddy);
@@ -131,6 +117,71 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
   const activeQoder = (snap?.qoderAccounts ?? []).find((a) => a.id === activeIds.qoder);
   const activeKiro = (snap?.kiroAccounts ?? []).find((a) => a.id === activeIds.kiro);
   const activeCursor = (snap?.cursorAccounts ?? []).find((a) => a.id === activeIds.cursor);
+
+  const usagePlatforms = useMemo<readonly AIPlatformId[]>(() => [platform], [platform]);
+  const platformUsage = usePlatformUsage(env, usagePlatforms);
+
+  const activeUsageMeta = useMemo<{
+    readonly accountId: string;
+    readonly tier: string;
+    readonly fallbackKey: string;
+  } | null>(() => {
+    switch (platform) {
+      case "antigravity":
+        if (!activeAG) return null;
+        return {
+          accountId: activeAG.id,
+          tier: formatAntigravityTier(activeAG.quota?.subscriptionTier),
+          fallbackKey: activeAG.email || activeAG.id,
+        };
+      case "codex":
+        if (!activeCodex) return null;
+        return {
+          accountId: activeCodex.id,
+          tier: (activeCodex.planType || (activeCodex.authMode === "apikey" ? "API KEY" : "FREE")).toUpperCase(),
+          fallbackKey: activeCodex.email || activeCodex.displayName || activeCodex.id,
+        };
+      case "workbuddy":
+        if (!activeWB) return null;
+        return {
+          accountId: activeWB.id,
+          tier: activeWB.quota?.planLabel || "FREE",
+          fallbackKey: activeWB.email || activeWB.uid || activeWB.nickname || activeWB.id,
+        };
+      case "trae":
+        if (!activeTrae) return null;
+        return {
+          accountId: activeTrae.id,
+          tier: activeTrae.quota?.planLabel || activeTrae.planType || "FREE",
+          fallbackKey: activeTrae.email || activeTrae.userId || activeTrae.id,
+        };
+      case "qoder":
+        if (!activeQoder) return null;
+        return {
+          accountId: activeQoder.id,
+          tier: activeQoder.quota?.planTag || activeQoder.planType || "FREE",
+          fallbackKey: activeQoder.email || activeQoder.displayName || activeQoder.userId || activeQoder.id,
+        };
+      case "kiro":
+        if (!activeKiro) return null;
+        return {
+          accountId: activeKiro.id,
+          tier: activeKiro.quota?.planName || activeKiro.quota?.planTier || "FREE",
+          fallbackKey: activeKiro.email || activeKiro.userId || activeKiro.id,
+        };
+      case "cursor":
+        if (!activeCursor) return null;
+        return {
+          accountId: activeCursor.id,
+          tier: activeCursor.quota?.planLabel || activeCursor.quota?.planBadge || activeCursor.membershipType || "FREE",
+          fallbackKey: activeCursor.email || activeCursor.name || activeCursor.authId || activeCursor.id,
+        };
+    }
+  }, [platform, activeAG, activeCodex, activeWB, activeTrae, activeQoder, activeKiro, activeCursor]);
+
+  const activeUsageSummary = activeUsageMeta
+    ? platformUsage.summariesByPlatform[platform]?.[activeUsageMeta.accountId]
+    : undefined;
 
   const platformTabFilter = state.getTabFilterState(platform);
   const quickView = useMemo(
@@ -159,86 +210,37 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
         border: "1px solid var(--mote-border)",
       }}
     >
-      {/* 顶栏：品牌标识 + 刷新 / 打开主窗 / 关闭 */}
-      <div
-        className="flex shrink-0 items-center justify-between px-3 py-2"
-        style={{ borderBottom: "1px solid var(--mote-border)" }}
-      >
-        <div className="flex items-center gap-2">
-          <PlatformLogoIcon platform={platform} size={15} />
-          <span className="text-[12.5px] font-semibold">{meta.label}</span>
-          <MoteBadge tone="neutral">
-            {quickView.scopedCount} 账号
-          </MoteBadge>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            title="刷新当前平台配额（先按序刷新可见账号）"
-            disabled={refreshing}
-            onClick={() => void vm.refreshAll(platform, true, quickView.visibleKeys)}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)] disabled:opacity-45"
-            style={{ color: "var(--mote-text-secondary)" }}
-          >
-            <RefreshCw size={12} className={refreshing ? "animate-spin" : ""} />
-          </button>
-          <button
-            type="button"
-            title="打开 AIHub 主界面"
-            onClick={() => void env.backend.call("aihub.focusMainWindow", {}).catch(() => {})}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-            style={{ color: "var(--mote-text-secondary)" }}
-          >
-            <ExternalLink size={12} />
-          </button>
-          <button
-            type="button"
-            title="收起 (Esc)"
-            onClick={() => window.close()}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-            style={{ color: "var(--mote-text-secondary)" }}
-          >
-            <X size={12} />
-          </button>
-        </div>
-      </div>
-
-      {/* 平台胶囊切换条 */}
-      <div
-        className="flex shrink-0 items-center gap-1 overflow-x-auto px-2.5 py-2"
-        style={{ borderBottom: "1px solid var(--mote-border)" }}
-      >
-        {visibleTabs.map((tab) => {
-          const active = tab.id === platform;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              data-testid={`popover-tab-${tab.id}`}
-              onClick={() => {
-                setUserPickedPlatform(true);
-                setPlatform(tab.id);
-                void env.backend.call("aihub.selectTaskbarPlatform", { platform: tab.id }).catch(() => {});
-              }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-[7px] px-2 py-1 text-[11px] font-medium cursor-pointer transition-all"
-              style={{
-                backgroundColor: active ? "var(--mote-accent-soft)" : "transparent",
-                color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                border: active ? "1px solid var(--mote-accent)" : "1px solid transparent",
-              }}
-            >
-              <PlatformLogoIcon platform={tab.id} size={11} />
-              <span>{tab.short}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* 一行式胶囊平台切换 + [⊞] 平台外露管理 + 工具图标组 */}
+      <PopoverPlatformHeader
+        activePlatform={platform}
+        hiddenPlatforms={state.hiddenPlatforms}
+        platformCounts={platformCounts}
+        refreshing={refreshing}
+        onSelectPlatform={(pid) => {
+          setUserPickedPlatform(true);
+          setPlatform(pid);
+          void env.backend.call("aihub.selectTaskbarPlatform", { platform: pid }).catch(() => {});
+        }}
+        onTogglePlatformHidden={(pid) => vm.togglePlatformHidden(pid)}
+        onSetVisiblePlatformCount={(count) => vm.setVisiblePlatformCount(count)}
+        onShowAllPlatforms={() => vm.setHiddenPlatforms([])}
+        onRefresh={() => {
+          void vm.refreshAll(platform, true, quickView.visibleKeys);
+          void platformUsage.refreshPlatform(platform, true);
+        }}
+        onOpenMainWindow={() => void env.backend.call("aihub.focusMainWindow", {}).catch(() => {})}
+        onClose={() => window.close()}
+      />
 
       {/* 主体：当前活跃配额大卡 + 一键推荐切号 + 全账号单击切换列表 */}
       <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3">
         <div
-          className="flex flex-col gap-2 rounded-[11px] p-2.5"
-          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+          className="flex flex-col gap-2 rounded-[12px] p-2.5"
+          style={{
+            backgroundColor: "var(--mote-surface)",
+            border: "1px solid var(--mote-border)",
+            boxShadow: "var(--mote-shadow-card)",
+          }}
         >
           {platform === "codex" &&
             (activeCodex ? (
@@ -282,6 +284,25 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
             ) : (
               <EmptyFloatingBody label="暂无激活的 Cursor 账号" />
             ))}
+          {activeUsageMeta && (
+            <PlatformUsageStrip
+              platform={platform}
+              accountId={activeUsageMeta.accountId}
+              tier={activeUsageMeta.tier}
+              summary={activeUsageSummary}
+              currency={platformUsage.currency}
+              fxRate={platformUsage.fxRate}
+              testId={`popover-usage-strip-${platform}-${activeUsageMeta.accountId}`}
+              onOpenUsage={() =>
+                void openPlatformUsageWindow(
+                  env,
+                  platform,
+                  activeUsageSummary?.accountKey || activeUsageMeta.fallbackKey,
+                  "overview",
+                )
+              }
+            />
+          )}
         </div>
 
         {/* 一键推荐切号条（与主窗总览 & 悬浮小窗完全同源） */}

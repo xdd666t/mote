@@ -82,6 +82,10 @@ declare module "@mote/app-desktop-ipc" {
     "aihub.listWakeupHistory": { req: { platform?: string }; resp: { entries: unknown[] } };
     "aihub.focusMainWindow": { req: Record<string, never>; resp: { ok: boolean } };
     "aihub.selectTaskbarPlatform": { req: { platform: string }; resp: { ok: boolean } };
+    "aihub.openUsageWindow": { req: { platform: string; accountKey?: string; tab?: string }; resp: { ok: boolean; standalone: boolean } };
+    "aihub.closeUsageWindow": { req: Record<string, never>; resp: { ok: boolean } };
+    "aihub.minimizeUsageWindow": { req: Record<string, never>; resp: { ok: boolean } };
+    "aihub.maximizeUsageWindow": { req: Record<string, never>; resp: { ok: boolean } };
     "aihub.agyCliStatus": { req: { force?: boolean }; resp: Record<string, unknown> };
     "aihub.installAgyCli": { req: Record<string, never>; resp: Record<string, unknown> };
     "aihub.cancelAgyCliInstall": { req: Record<string, never>; resp: Record<string, unknown> };
@@ -104,6 +108,7 @@ declare module "@mote/app-desktop-ipc" {
     "aihub.updated": Record<string, unknown>;
     "aihub.progress": Record<string, unknown>;
     "aihub.popoverPlatform": { platform: string };
+    "aihub.usageWindowTarget": { platform: string; accountKey: string; tab: string };
     "aihub.usageUpdated": { platform?: string; updatedAtMs: number };
   }
 }

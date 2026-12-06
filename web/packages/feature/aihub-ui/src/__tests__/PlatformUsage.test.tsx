@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { AppEnvironment } from "@mote/app-desktop-ipc";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
+import { OperationTraceManager } from "@mote/core-persistence";
 import {
   DefaultAntigravitySmartRefreshSettings,
   type CodexAccountRecord,
@@ -17,7 +18,9 @@ import { CursorAccountCard } from "../cards/CursorAccountCard";
 import { WorkBuddyAccountCard } from "../cards/WorkBuddyAccountCard";
 import { KiroAccountCard } from "../cards/KiroAccountCard";
 import { AIHubToolbar } from "../AIHubToolbar";
-import { PlatformUsageModal } from "../usage/PlatformUsageModal";
+import { PlatformUsageView } from "../usage/PlatformUsageView";
+import { PlatformUsageWindowApp } from "../usage/PlatformUsageWindowApp";
+import { aihubFeatureManifest } from "../manifest";
 import type {
   PlatformAccountUsageSummary,
   PlatformUsageDashboardResult,
@@ -150,10 +153,28 @@ describe("Multi-platform Figure-1 usage strips on all 6 new account cards", () =
     );
 
     const oauthStrip = screen.getByTestId("codex-usage-strip-cx-1");
+    expect(oauthStrip.getAttribute("title")).toBeNull();
     expect(oauthStrip.textContent).toContain("$0.81");
     expect(oauthStrip.textContent).toContain("≈$120");
     expect(oauthStrip.textContent).toContain("82.6%");
     expect(oauthStrip.textContent).toContain("1.15M");
+
+    // 悬停后展示结构化 Mote 卡片浮窗，而非丑陋原生 title 文本
+    vi.useFakeTimers();
+    fireEvent.mouseEnter(oauthStrip);
+    act(() => {
+      vi.advanceTimersByTime(360);
+    });
+    const richTip = screen.getByTestId("codex-usage-strip-cx-1-tooltip");
+    expect(richTip.getAttribute("data-variant")).toBe("card");
+    expect(richTip.textContent).toContain("本轮费用");
+    expect(richTip.textContent).toContain("$0.81");
+    expect(richTip.textContent).toContain("82.6%");
+    expect(richTip.textContent).toContain("预测周额");
+    fireEvent.pointerDown(oauthStrip);
+    expect(screen.queryByTestId("codex-usage-strip-cx-1-tooltip")).toBeNull();
+    vi.useRealTimers();
+
     fireEvent.click(oauthStrip);
     expect(onOpenOAuth).toHaveBeenCalledTimes(1);
 
@@ -366,7 +387,11 @@ describe("Multi-platform Figure-1 usage strips on all 6 new account cards", () =
   });
 });
 
-describe("PlatformUsageModal capability adaptation and toolbar entry", () => {
+describe("PlatformUsageView capability adaptation, standalone window, and toolbar entry", () => {
+  it("registers platform-usage standalone extra view in manifest", () => {
+    expect(aihubFeatureManifest.extraViews?.["platform-usage"]).toBeDefined();
+  });
+
   it("renders Kiro Credits ledger view without currency toggle or fabricated tabs", async () => {
     const kiroDash: PlatformUsageDashboardResult = {
       platform: "kiro",
@@ -437,14 +462,14 @@ describe("PlatformUsageModal capability adaptation and toolbar entry", () => {
     } as unknown as AppEnvironment;
 
     render(
-      <PlatformUsageModal
-        open
+      <PlatformUsageView
         platform="kiro"
         env={mockEnv}
         initialAccountKey="all"
         initialTab="overview"
         smartRefreshSettings={DefaultAntigravitySmartRefreshSettings}
         privacyMode={false}
+        standaloneWindow
         onClose={vi.fn()}
         onUpdateSmartRefresh={vi.fn(async () => {})}
         onOpenSettings={vi.fn()}
@@ -488,5 +513,79 @@ describe("PlatformUsageModal capability adaptation and toolbar entry", () => {
     const btn = screen.getByTestId("ai-open-usage-codex");
     fireEvent.click(btn);
     expect(onOpenPlatformUsage).toHaveBeenCalledWith("codex");
+  });
+
+  it("PlatformUsageWindowApp switches target via SSE and triggers native window controls", async () => {
+    const subscribers = new Map<string, (payload: unknown) => void>();
+    const callSpy = vi.fn(async (method: string) => {
+      if (method === "aihub.snapshot") {
+        return {
+          settings: { privacyMode: false },
+          activeAccountIds: {},
+          codexAccounts: [],
+          antigravityAccounts: [],
+          workBuddyAccounts: [],
+          traeAccounts: [],
+          qoderAccounts: [],
+          kiroAccounts: [],
+          cursorAccounts: [],
+          groups: [],
+          tags: [],
+          instances: [],
+          autoSwitchLogs: [],
+        };
+      }
+      return {};
+    });
+
+    const backend = {
+      call: callSpy,
+      subscribe: vi.fn((topic: string, cb: (payload: unknown) => void) => {
+        subscribers.set(topic, cb);
+        return () => subscribers.delete(topic);
+      }),
+      close: vi.fn(),
+    } as unknown as AppEnvironment["backend"];
+    const env: AppEnvironment = {
+      backend,
+      traceManager: new OperationTraceManager({ backend }),
+    };
+
+    window.history.replaceState({}, "", "/?view=platform-usage&platform=antigravity&account=a@example.com&tab=overview");
+    render(
+      <AppEnvironmentProvider value={env}>
+        <PlatformUsageWindowApp />
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("platform-usage-window")).toBeTruthy();
+      expect(callSpy).toHaveBeenCalledWith(
+        "aihub.antigravityUsageDashboard",
+        expect.objectContaining({ accountEmail: "a@example.com" }),
+      );
+    });
+
+    fireEvent.click(screen.getByTestId("ag-usage-minimize"));
+    fireEvent.click(screen.getByTestId("ag-usage-maximize"));
+    fireEvent.click(screen.getByTestId("ag-usage-close"));
+    expect(callSpy).toHaveBeenCalledWith("aihub.minimizeUsageWindow", {});
+    expect(callSpy).toHaveBeenCalledWith("aihub.maximizeUsageWindow", {});
+    expect(callSpy).toHaveBeenCalledWith("aihub.closeUsageWindow", {});
+
+    act(() => {
+      subscribers.get("aihub.usageWindowTarget")?.({
+        platform: "codex",
+        accountKey: "dev@codex.test",
+        tab: "requests",
+      });
+    });
+
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith(
+        "aihub.platformUsageEvents",
+        expect.objectContaining({ platform: "codex", accountKey: "dev@codex.test" }),
+      );
+    });
   });
 });

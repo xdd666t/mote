@@ -48,6 +48,7 @@ type Config struct {
 	TaskbarMonitorHost    contract.TaskbarMonitorHost
 	TaskbarPopoverHost    contract.TaskbarPopoverHost
 	FileUnlockerHost      contract.FileUnlockerWindowHost
+	UsageWindowHost       contract.PlatformUsageWindowHost
 	DesktopUpdateProvider contract.DesktopUpdateProvider
 	OnTrayUpdated         func(contract.TrayContribution)
 	OnRequestQuit         func()
@@ -76,6 +77,7 @@ type RuntimeGraph struct {
 	TaskbarMonitorHost contract.TaskbarMonitorHost
 	TaskbarPopoverHost contract.TaskbarPopoverHost
 	FileUnlockerHost   contract.FileUnlockerWindowHost
+	UsageWindowHost    contract.PlatformUsageWindowHost
 	trayContributors   []contract.TrayContributor
 	onTrayUpdated      func(contract.TrayContribution)
 	onNotify           func(title, body string)
@@ -111,6 +113,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		TaskbarMonitorHost: cfg.TaskbarMonitorHost,
 		TaskbarPopoverHost: cfg.TaskbarPopoverHost,
 		FileUnlockerHost:   cfg.FileUnlockerHost,
+		UsageWindowHost:    cfg.UsageWindowHost,
 		onTrayUpdated:      cfg.OnTrayUpdated,
 	}
 
@@ -190,6 +193,30 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		OnSelectTaskbarPlatform: func(platform string) {
 			if g.TaskbarMonitorHost != nil {
 				g.TaskbarMonitorHost.SelectPlatform(platform)
+			}
+		},
+		OpenUsageWindow: func(target contract.PlatformUsageWindowTarget) (bool, error) {
+			if g.TaskbarPopoverHost != nil {
+				g.TaskbarPopoverHost.HidePopover()
+			}
+			if g.UsageWindowHost == nil {
+				return false, nil
+			}
+			return g.UsageWindowHost.OpenUsageWindow(g.RPCServer.BaseURL(), target)
+		},
+		CloseUsageWindow: func() {
+			if g.UsageWindowHost != nil {
+				g.UsageWindowHost.CloseUsageWindow()
+			}
+		},
+		MinimizeUsageWindow: func() {
+			if g.UsageWindowHost != nil {
+				g.UsageWindowHost.MinimizeUsageWindow()
+			}
+		},
+		MaximizeUsageWindow: func() {
+			if g.UsageWindowHost != nil {
+				g.UsageWindowHost.MaximizeUsageWindow()
 			}
 		},
 	})

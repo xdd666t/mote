@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { useObserveState, useScopedViewModel } from "@mote/core-foundation";
-import { DefaultAIHubSettings, DefaultAntigravitySmartRefreshSettings, type AIPlatformId } from "./types";
+import { DefaultAIHubSettings, type AIPlatformId } from "./types";
 import { MoteConfirmDialog, showMoteToast } from "@mote/core-design-system";
-import { PlatformUsageModal } from "./usage/PlatformUsageModal";
+import { openPlatformUsageWindow } from "./usage/openUsageWindow";
 import { usePlatformUsage } from "./usage/usePlatformUsage";
 import { AIHubEmptyState } from "./AIHubEmptyState";
 import {
@@ -321,7 +321,7 @@ export const AIHubPage: React.FC = () => {
           canRestartClient={Boolean(focusedClient && (focusedClient.clientExeExists || focusedClient.installKind === "msix"))}
           onRestartClient={singlePlatform ? () => void vm.restartClient(singlePlatform) : undefined}
           onOpenPlatformUsage={(p) =>
-            platformUsage.openModal(p, resolveActiveUsageKey(snap, p, activeIds), "overview")
+            void openPlatformUsageWindow(env, p, resolveActiveUsageKey(snap, p, activeIds), "overview")
           }
           onOpenSettings={() => vm.state.setSettingsDialogOpen(true)}
         />
@@ -559,7 +559,7 @@ export const AIHubPage: React.FC = () => {
             usageByPlatform={platformUsage.summariesByPlatform}
             usageCurrency={platformUsage.currency}
             usageFxRate={platformUsage.fxRate}
-            onOpenPlatformUsage={(p, key) => platformUsage.openModal(p, key, "overview")}
+            onOpenPlatformUsage={(p, key) => void openPlatformUsageWindow(env, p, key, "overview")}
             onReorder={handleReorder}
             onToggleSelect={(p, id) => vm.state.toggleSelect(p, id)}
             onCopyIdentity={(id) => void vm.copyText(id, "账号标识")}
@@ -704,22 +704,6 @@ export const AIHubPage: React.FC = () => {
 
       <GroupManagerDialog open={state.groupManagerOpen} initialPlatform={defaultPlatform} groups={groups} onClose={() => vm.state.setGroupManagerOpen(false)} onUpsertGroup={(p, name, id) => vm.upsertGroup(p, name, id)} onDeleteGroup={(id) => vm.deleteGroup(id)} />
       <TagManagerDialog open={state.tagManagerOpen} initialPlatform={defaultPlatform} tags={registeredTags} tagUsageCountsByPlatform={tagUsageCountsByPlatform} onClose={() => vm.state.setTagManagerOpen(false)} onUpsertTag={(p, name, id) => vm.transfer.upsertTag(p, name, id)} onDeleteTag={(id) => vm.transfer.deleteTag(id)} />
-      <PlatformUsageModal
-        open={platformUsage.modal.open}
-        platform={platformUsage.modal.platform}
-        env={env}
-        initialAccountKey={platformUsage.modal.accountKey}
-        initialTab={platformUsage.modal.initialTab}
-        smartRefreshSettings={settings.antigravitySmartRefresh ?? DefaultAntigravitySmartRefreshSettings}
-        privacyMode={privacy}
-        onClose={platformUsage.closeModal}
-        onUpdateSmartRefresh={async (next) => {
-          await vm.updateSettings({ antigravitySmartRefresh: next });
-          void platformUsage.refreshPlatforms(undefined, false);
-        }}
-        onOpenSettings={() => vm.state.setSettingsDialogOpen(true)}
-        onAfterManualScan={(p) => void platformUsage.refreshPlatform(p, false)}
-      />
 
       <AIHubSettingsDialog
         open={state.settingsDialogOpen}

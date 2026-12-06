@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import { DefaultAntigravitySmartRefreshSettings, type AntigravityAccountRecord } from "../types";
 import { AntigravityAccountCard } from "../cards/AntigravityAccountCard";
-import { AntigravityUsageModal } from "../usage/AntigravityUsageModal";
+import { PlatformUsageView } from "../usage/PlatformUsageView";
 import { SmartRefreshSettingsCard } from "../dialogs/SmartRefreshSettingsCard";
 import type { AGAccountUsageSummary, AGUsageDashboardResult, AGUsageEventsPage } from "../usage/types";
 
@@ -287,13 +287,14 @@ describe("Antigravity card usage strip & usage analytics modal", () => {
     });
 
     render(
-      <AntigravityUsageModal
-        open
+      <PlatformUsageView
+        platform="antigravity"
         env={mockEnv}
-        initialAccountEmail="xdd666a@outlook.com"
+        initialAccountKey="xdd666a@outlook.com"
         initialTab="overview"
         smartRefreshSettings={DefaultAntigravitySmartRefreshSettings}
         privacyMode
+        standaloneWindow
         onClose={vi.fn()}
         onUpdateSmartRefresh={onUpdateSmartRefresh}
         onOpenSettings={vi.fn()}

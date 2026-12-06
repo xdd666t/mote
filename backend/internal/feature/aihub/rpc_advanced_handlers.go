@@ -125,6 +125,38 @@ func (r *Runtime) registerAdvancedRPC(reg contract.RPCRegistrar, deps RPCHostDep
 		}
 		return map[string]any{"ok": true}, nil
 	})
+	bind("aihub.openUsageWindow", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[contract.PlatformUsageWindowTarget](raw)
+		if err != nil {
+			return nil, err
+		}
+		if deps.OpenUsageWindow == nil {
+			return map[string]any{"ok": true, "standalone": false}, nil
+		}
+		standalone, err := deps.OpenUsageWindow(p)
+		if err != nil {
+			return map[string]any{"ok": false, "standalone": false}, err
+		}
+		return map[string]any{"ok": true, "standalone": standalone}, nil
+	})
+	bind("aihub.closeUsageWindow", func(_ context.Context, _ json.RawMessage) (any, error) {
+		if deps.CloseUsageWindow != nil {
+			deps.CloseUsageWindow()
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	bind("aihub.minimizeUsageWindow", func(_ context.Context, _ json.RawMessage) (any, error) {
+		if deps.MinimizeUsageWindow != nil {
+			deps.MinimizeUsageWindow()
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	bind("aihub.maximizeUsageWindow", func(_ context.Context, _ json.RawMessage) (any, error) {
+		if deps.MaximizeUsageWindow != nil {
+			deps.MaximizeUsageWindow()
+		}
+		return map[string]any{"ok": true}, nil
+	})
 	bind("aihub.agyCliStatus", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			Force bool `json:"force"`

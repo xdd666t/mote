@@ -36,22 +36,26 @@ export const PlatformScopeTabs: React.FC<PlatformScopeTabsProps> = ({
   onShowAllPlatforms,
 }) => {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
     const onDocDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) {
+        return;
       }
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
-    document.addEventListener("mousedown", onDocDown);
+    document.addEventListener("mousedown", onDocDown, true);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDocDown);
+      document.removeEventListener("mousedown", onDocDown, true);
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
@@ -71,7 +75,7 @@ export const PlatformScopeTabs: React.FC<PlatformScopeTabsProps> = ({
     activePlatform !== "all" && hiddenSet.has(activePlatform) ? activePlatform : null;
 
   return (
-    <div className="relative inline-flex max-w-full shrink-0 items-center" ref={rootRef}>
+    <div className="relative inline-flex max-w-full shrink-0 items-center">
       <div
         role="tablist"
         aria-label="AI 平台切换"
@@ -120,6 +124,7 @@ export const PlatformScopeTabs: React.FC<PlatformScopeTabsProps> = ({
 
         {/* 末尾管理与折叠平台入口图标 */}
         <button
+          ref={triggerRef}
           type="button"
           data-testid="ai-platform-overflow-trigger"
           aria-expanded={open}
@@ -154,6 +159,7 @@ export const PlatformScopeTabs: React.FC<PlatformScopeTabsProps> = ({
 
       {open && (
         <div
+          ref={panelRef}
           role="dialog"
           aria-label="管理外露平台与切换"
           data-testid="ai-platform-overflow-panel"

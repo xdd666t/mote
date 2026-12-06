@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"mote/backend/internal/core/contract"
 )
 
 // GetPlatformUsageEvents 返回多平台「请求事件 / 错误事件」多维过滤分页结果。
@@ -210,6 +212,13 @@ func (r *Runtime) broadcastUsageUpdatedFor(platformID string) {
 			"platform":    platformID,
 			"updatedAtMs": time.Now().UnixMilli(),
 		})
+	}
+}
+
+// NotifyUsageWindowTarget 向已打开的独立用量统计窗口广播最新切换的目标平台、账号与标签页。
+func (r *Runtime) NotifyUsageWindowTarget(target contract.PlatformUsageWindowTarget) {
+	if r.onBroadcast != nil {
+		r.onBroadcast("aihub.usageWindowTarget", target)
 	}
 }
 

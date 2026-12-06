@@ -17,6 +17,7 @@ import {
   type MoteOverlayMotion,
 } from "./motionTokens";
 import { MoteDialogSurface, type MoteDialogSize } from "./MoteDialogSurface";
+import { MoteGlobalTooltipHost } from "./MoteTooltip";
 import {
   focusInitialElement,
   getActiveDeclarativeOverlayCount,
@@ -95,6 +96,7 @@ export const MoteOverlayProvider: React.FC<{ readonly children: React.ReactNode 
   >
     {children}
     <MoteDismissShieldHost />
+    <MoteGlobalTooltipHost />
   </SmartDialogProvider>
 );
 

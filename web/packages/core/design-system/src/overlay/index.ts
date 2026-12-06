@@ -5,4 +5,5 @@ export * from "./MoteOverlayPortal";
 export * from "./MoteDialogFrame";
 export * from "./MoteDrawer";
 export * from "./MoteLightbox";
+export * from "./MoteTooltip";
 export * from "./smartDialogFacade";

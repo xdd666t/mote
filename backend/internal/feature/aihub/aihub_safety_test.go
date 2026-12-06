@@ -352,18 +352,20 @@ func TestWorkBuddySkipsUnnecessaryTokenRefresh(t *testing.T) {
 				"code": 0,
 				"data": map[string]any{"accessToken": "wb-new", "refreshToken": "wb-rt-new", "expiresIn": 7200},
 			})
-		case "/v2/billing/meter/get-user-resource-summary":
+		case "/billing/meter/get-user-resource-summary":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
 				"data": map[string]any{"Packages": []any{}},
 			})
-		case "/v2/billing/meter/get-user-resource-paid-packages", "/v2/billing/meter/get-user-resource-free-packages":
+		case "/billing/meter/get-user-resource-paid-packages", "/billing/meter/get-user-resource-free-packages":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
 				"data": map[string]any{"Accounts": []any{}, "TotalCount": 0},
 			})
-		default:
+		case "/v2/billing/meter/get-dosage-notify", "/v2/billing/meter/get-payment-type", "/v2/billing/meter/checkin-activity-status", "/v2/plugin/accounts":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer srv.Close()

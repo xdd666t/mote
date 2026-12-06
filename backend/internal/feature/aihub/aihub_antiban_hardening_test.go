@@ -321,12 +321,12 @@ func TestWorkBuddyV59ThreeEndpointAndReauthClassification(t *testing.T) {
 	var failFree atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/v2/billing/meter/get-user-resource-summary":
+		case "/billing/meter/get-user-resource-summary":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
 				"data": map[string]any{"Packages": []map[string]any{{"PackageCode": wbPkgProMon, "CycleRemainCapacity": 500}}},
 			})
-		case "/v2/billing/meter/get-user-resource-paid-packages":
+		case "/billing/meter/get-user-resource-paid-packages":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
 				"data": map[string]any{
@@ -337,7 +337,7 @@ func TestWorkBuddyV59ThreeEndpointAndReauthClassification(t *testing.T) {
 					},
 				},
 			})
-		case "/v2/billing/meter/get-user-resource-free-packages":
+		case "/billing/meter/get-user-resource-free-packages":
 			if failFree.Load() {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
@@ -352,7 +352,7 @@ func TestWorkBuddyV59ThreeEndpointAndReauthClassification(t *testing.T) {
 				},
 			})
 		default:
-			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{}})
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer srv.Close()
@@ -386,6 +386,108 @@ func TestWorkBuddyV59ThreeEndpointAndReauthClassification(t *testing.T) {
 	}
 	if reauth, _ := classifyWorkBuddyQuotaRefreshError(nil, errors.New("BUDDY_RESOURCE_HTTP: get-user-resource-summary 401"), false); !reauth {
 		t.Fatal("expected 401 without refresh token to mark RequiresReauth")
+	}
+}
+
+func TestWorkBuddyPersonalWhitespaceEnterpriseIDUsesNonV2ResourceRoutes(t *testing.T) {
+	rt, _ := newTestRuntime(t)
+	ctx := context.Background()
+
+	var enterpriseHits atomic.Int32
+	var personalSummaryHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/billing/meter/get-dosage-notify":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"dosageNotifyCode": "0"}})
+		case "/v2/billing/meter/get-payment-type":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": "free"})
+		case "/v2/billing/meter/get-enterprise-user-usage":
+			enterpriseHits.Add(1)
+			if r.Header.Get("X-Enterprise-Id") == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 10001, "message": "uid or enterpriseID is empty"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"limit_num": 1000, "used_num": 200}})
+		case "/billing/meter/get-user-resource-summary":
+			personalSummaryHits.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{"Packages": []map[string]any{{"PackageCode": wbPkgFreeMon, "CycleRemainCapacity": 500}}},
+			})
+		case "/billing/meter/get-user-resource-paid-packages":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"TotalCount": 0, "Accounts": []any{}}})
+		case "/billing/meter/get-user-resource-free-packages":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"TotalCount": 1,
+					"Accounts": []map[string]any{
+						{"ResourceId": "free_mon_1", "PackageCode": wbPkgFreeMon, "Status": 0, "CycleCapacitySizePrecise": "500", "CycleCapacityRemainPrecise": "500"},
+					},
+				},
+			})
+		case "/v2/billing/meter/checkin-activity-status":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"today_checked_in": false, "active": true}})
+		case "/v2/plugin/accounts":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"accounts": []any{}}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	rt.workbuddyAPIBase = srv.URL
+
+	acc, err := rt.upsertWorkBuddyAccount(ctx, wbUpsertInput{
+		UID: "wb-personal-1", Email: "p@example.com", AccessToken: "tok-p1",
+		ExpiresAt: time.Now().Add(2 * time.Hour).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatalf("upsert personal wb failed: %v", err)
+	}
+	// Simulate legacy stored whitespace-only enterpriseId
+	rt.mu.Lock()
+	for i := range rt.state.WorkBuddyAccounts {
+		if rt.state.WorkBuddyAccounts[i].ID == acc.ID {
+			rt.state.WorkBuddyAccounts[i].EnterpriseID = "   "
+		}
+	}
+	rt.mu.Unlock()
+
+	if err = rt.refreshWorkBuddyAccount(ctx, acc.ID); err != nil {
+		t.Fatalf("refreshWorkBuddyAccount failed: %v", err)
+	}
+	if personalSummaryHits.Load() != 1 || enterpriseHits.Load() != 0 {
+		t.Fatalf("expected personal /billing/meter route (1) and 0 enterprise hits, got personal=%d enterprise=%d", personalSummaryHits.Load(), enterpriseHits.Load())
+	}
+	updated, ok := rt.findWorkBuddyAccount(acc.ID)
+	if !ok {
+		t.Fatal("account missing after refresh")
+	}
+	if updated.EnterpriseID != "" {
+		t.Fatalf("expected whitespace enterpriseId normalized to empty, got %q", updated.EnterpriseID)
+	}
+	if updated.QuotaError != "" || updated.Quota == nil || updated.Quota.TotalLeft != 500 {
+		t.Fatalf("expected clean quota 500 without error, got err=%q quota=%+v", updated.QuotaError, updated.Quota)
+	}
+
+	// Enterprise account must continue using /v2/billing/meter/get-enterprise-user-usage
+	entAcc, err := rt.upsertWorkBuddyAccount(ctx, wbUpsertInput{
+		UID: "wb-ent-1", Email: "e@example.com", EnterpriseID: " ent-42 ", AccessToken: "tok-e1",
+		ExpiresAt: time.Now().Add(2 * time.Hour).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatalf("upsert enterprise wb failed: %v", err)
+	}
+	if err = rt.refreshWorkBuddyAccount(ctx, entAcc.ID); err != nil {
+		t.Fatalf("refreshWorkBuddyAccount enterprise failed: %v", err)
+	}
+	if enterpriseHits.Load() != 1 {
+		t.Fatalf("expected 1 enterprise /v2 hit, got %d", enterpriseHits.Load())
+	}
+	updatedEnt, _ := rt.findWorkBuddyAccount(entAcc.ID)
+	if updatedEnt.EnterpriseID != "ent-42" || updatedEnt.Quota == nil || updatedEnt.Quota.TotalLeft != 800 {
+		t.Fatalf("expected normalized enterpriseId 'ent-42' with left=800, got id=%q quota=%+v", updatedEnt.EnterpriseID, updatedEnt.Quota)
 	}
 }
 
@@ -432,10 +534,10 @@ func TestGlobalSingleflightAndForegroundActiveRefresh(t *testing.T) {
 	var wbCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/v2/billing/meter/get-user-resource-summary":
+		case "/billing/meter/get-user-resource-summary":
 			wbCalls.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"Packages": []any{}}})
-		case "/v2/billing/meter/get-user-resource-paid-packages", "/v2/billing/meter/get-user-resource-free-packages":
+		case "/billing/meter/get-user-resource-paid-packages", "/billing/meter/get-user-resource-free-packages":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"Accounts": []any{}, "TotalCount": 0}})
 		default:
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{}})

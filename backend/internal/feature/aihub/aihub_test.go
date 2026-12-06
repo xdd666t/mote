@@ -534,7 +534,7 @@ func TestWorkBuddyEncryptedLocalImportCreditsCheckinAndSwitch(t *testing.T) {
 			})
 		case "/v2/billing/meter/get-payment-type":
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": "pro"})
-		case "/v2/billing/meter/get-user-resource-summary":
+		case "/billing/meter/get-user-resource-summary":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
 				"data": map[string]any{
@@ -545,7 +545,7 @@ func TestWorkBuddyEncryptedLocalImportCreditsCheckinAndSwitch(t *testing.T) {
 					},
 				},
 			})
-		case "/v2/billing/meter/get-user-resource-paid-packages":
+		case "/billing/meter/get-user-resource-paid-packages":
 			laterExp := time.Now().Add(48 * time.Hour).UnixMilli()
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
@@ -572,7 +572,7 @@ func TestWorkBuddyEncryptedLocalImportCreditsCheckinAndSwitch(t *testing.T) {
 					},
 				},
 			})
-		case "/v2/billing/meter/get-user-resource-free-packages":
+		case "/billing/meter/get-user-resource-free-packages":
 			soonExp := time.Now().Add(12 * time.Hour).UnixMilli()
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"code": 0,
