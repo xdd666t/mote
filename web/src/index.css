@@ -36,6 +36,13 @@
   --mote-shadow-card-hover: 0 2px 6px rgba(15, 23, 42, 0.05), 0 10px 24px -8px rgba(15, 23, 42, 0.08);
   --mote-shadow-pill: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 1px rgba(15, 23, 42, 0.03);
   --mote-shadow-float: 0 18px 42px -12px rgba(15, 23, 42, 0.18), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+  --mote-tooltip-bg: rgba(20, 26, 38, 0.96);
+  --mote-tooltip-border: rgba(255, 255, 255, 0.1);
+  --mote-tooltip-text: #f8fafc;
+  --mote-tooltip-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.24), 0 4px 10px -2px rgba(15, 23, 42, 0.12);
+  --mote-tooltip-card-bg: rgba(255, 255, 255, 0.985);
+  --mote-tooltip-card-border: #dce2ec;
+  --mote-tooltip-card-shadow: 0 16px 38px -10px rgba(15, 23, 42, 0.18), 0 4px 12px -3px rgba(15, 23, 42, 0.08);
   --mote-backdrop: rgba(14, 18, 27, 0.46);
   --mote-backdrop-lightbox: rgba(8, 11, 18, 0.82);
   --mote-radius-ctrl: 0.625rem;
@@ -93,6 +100,13 @@
   --mote-shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.38), 0 12px 28px -8px rgba(0, 0, 0, 0.45);
   --mote-shadow-pill: 0 1px 3px rgba(0, 0, 0, 0.32);
   --mote-shadow-float: 0 22px 48px -12px rgba(0, 0, 0, 0.62), 0 6px 16px -4px rgba(0, 0, 0, 0.35);
+  --mote-tooltip-bg: rgba(31, 40, 58, 0.97);
+  --mote-tooltip-border: #384764;
+  --mote-tooltip-text: #f1f5f9;
+  --mote-tooltip-shadow: 0 14px 34px -8px rgba(0, 0, 0, 0.56), 0 4px 10px -2px rgba(0, 0, 0, 0.34);
+  --mote-tooltip-card-bg: rgba(27, 34, 49, 0.985);
+  --mote-tooltip-card-border: #35445e;
+  --mote-tooltip-card-shadow: 0 20px 44px -10px rgba(0, 0, 0, 0.64), 0 6px 16px -4px rgba(0, 0, 0, 0.4);
   --mote-backdrop: rgba(6, 10, 18, 0.64);
   --mote-backdrop-lightbox: rgba(4, 6, 12, 0.86);
   --color-sidebar: 19 24 34;
@@ -313,13 +327,30 @@ input[type="range"] {
   animation: moteOverlayNudge 220ms cubic-bezier(0.36, 0.07, 0.19, 0.97) !important;
 }
 
+@keyframes moteTooltipInTop {
+  from { opacity: 0; transform: translate3d(0, 4px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes moteTooltipInBottom {
+  from { opacity: 0; transform: translate3d(0, -4px, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+.mote-tooltip-enter[data-placement="top"] {
+  animation: moteTooltipInTop 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.mote-tooltip-enter[data-placement="bottom"] {
+  animation: moteTooltipInBottom 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mote-overlay-layer[data-state="open"],
   .mote-overlay-layer[data-state="closed"],
   .mote-overlay-layer[data-state="open"] > .mote-overlay-backdrop,
   .mote-overlay-layer[data-state="closed"] > .mote-overlay-backdrop,
   .mote-overlay-layer[data-state="open"] .mote-overlay-surface,
-  .mote-overlay-layer[data-state="closed"] .mote-overlay-surface {
+  .mote-overlay-layer[data-state="closed"] .mote-overlay-surface,
+  .mote-tooltip-enter[data-placement="top"],
+  .mote-tooltip-enter[data-placement="bottom"] {
     animation-duration: 1ms !important;
   }
 }

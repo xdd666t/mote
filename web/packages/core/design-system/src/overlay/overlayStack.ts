@@ -18,6 +18,7 @@ export const MOTE_OVERLAY_RANK = {
   dismissShield: 5290,
   imperativeBase: 5300,
   toast: 5340,
+  tooltip: 5360,
 } as const;
 
 export const MOTE_OVERLAY_Z = {
@@ -34,6 +35,7 @@ export const MOTE_OVERLAY_Z = {
   shield: "z-[5290]",
   imperative: "z-[5300]",
   toast: "z-[5340]",
+  tooltip: "z-[5360]",
 } as const;
 
 export type MoteOverlayTier = "drawer" | "modal" | "commandPalette" | "lightbox" | "confirm";
