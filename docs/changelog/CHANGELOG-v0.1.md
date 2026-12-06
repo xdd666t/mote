@@ -1,5 +1,8 @@
 # Changelog Archive (v0.1)
 
+## v0.1.11 (2026-12-06)
+- 完成前端架构全面升级至 Zustand Vanilla Store + 统一 Radix/Sonner 设计系统 + 按需 TanStack Query v5：彻底清退 fe-smart-dialog 与手写 ObservableStateBase/ViewModel 及重复浮层实现，在 @mote/core-foundation 提供 useScopedStore/createScopedStoreContext 作用域状态底座，在 @mote/core-design-system 统一封装 Sonner Toast、Radix Popover/Select/Switch/DropdownMenu/ContextMenu/Tooltip 与 cva+tailwind-merge 原语，将 updater-ui、engines-ui、app/shell、aihub-ui（6 切片拆分并消除 AIHubViewModel.ts 行数白名单）、doc-ui 与 vision-ui 全部规范化至作用域 Zustand Vanilla Store，在 @mote/app-desktop-ipc 落地 useRpcQuery/useAvailabilityQuery 及 engines.updated 自动缓存失效桥接并迁移各工坊可用性、日志、WebDAV 列表、端口轮询与多平台用量摘要读查询，同步在 arch check 固化全仓架构门禁（改动：.arch-line-baseline.json、AGENTS.md、backend/internal/cli/arch_web_check.go、arch_check_test.go、web/packages/core/foundation/src/{scopedStore.tsx,index.ts}、web/packages/core/design-system/src/{cn.ts,controls.tsx,MoteSelect.tsx,primitives.tsx,dialog.tsx,theme.tsx,overlay/*}、web/packages/app/desktop-ipc/src/{queryClient.ts,useRpcQuery.ts,AppEnvironmentProvider.tsx,index.ts}、web/packages/app/shell/src/{shellStore.ts,ShellPage.tsx,ShellFooter.tsx,SideNavItemButton.tsx}、web/packages/desktop-app/src/App.tsx 及 feature/{aihub,doc,engines,media,settings,sysgeek,systools,updater,vision}-ui 相关文件与回归测试）
+
 ## v0.1.10 (2026-12-06)
 - 优化任务栏 AI 快捷切号弹窗首开空白页体验：在 web/index.html 注入 0ms 双主题自适应流光骨架屏（主窗口同步补充极简品牌启动态），新增 TaskbarPopoverSkeleton 在快照拉取期间替代空态闪现并补齐加载失败重试态，修复未定义画布背景变量并同步原生弹窗底色（改动：web/index.html、web/src/index.css、web/packages/feature/aihub-ui/src/popover/TaskbarPopoverSkeleton.tsx、PopoverPlatformHeader.tsx、TaskbarQuickSwitcherPopover.tsx、TaskbarQuickSwitcherPopover.test.tsx、backend/internal/desktophost/taskbar_popover.go）
 

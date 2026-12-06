@@ -283,3 +283,33 @@ void a; void b;
 		t.Fatalf("expected platform scope to block web/packages/aihub/*, got: %v", errs)
 	}
 }
+
+func TestTailwindContentCoverageGuard(t *testing.T) {
+	repo := t.TempDir()
+	pkgs := filepath.Join(repo, "web", "packages")
+	mustWriteFile(t, filepath.Join(pkgs, "desktop-app", "package.json"), `{"name":"@mote/desktop-app"}`)
+	mustWriteFile(t, filepath.Join(repo, "web", "tailwind.config.ts"), `export default {
+  content: [
+    "./packages/{core,app,feature}/*/src/**/*.{ts,tsx}",
+    "./packages/{domain,desktop-app}/src/**/*.{ts,tsx}",
+  ],
+};`)
+	mustWriteFile(t, filepath.Join(pkgs, "aihub", "usage", "src", "Widget.tsx"), `export const Widget = () => <div className="gap-[3px]" />;`)
+	mustWriteFile(t, filepath.Join(pkgs, "feature", "aihub-ui", "src", "Ok.tsx"), `export const Ok = () => <div />;`)
+
+	errs := checkWebBoundaries(repo, pkgs)
+	joined := strings.Join(errs, "\n")
+	if !strings.Contains(joined, "web/tailwind.config.ts 的 content 未覆盖组件包 aihub/usage") {
+		t.Fatalf("expected missing tailwind coverage error for aihub/usage, got:\n%s", joined)
+	}
+
+	mustWriteFile(t, filepath.Join(repo, "web", "tailwind.config.ts"), `export default {
+  content: [
+    "./packages/{core,app,aihub,feature}/*/src/**/*.{ts,tsx}",
+    "./packages/{domain,desktop-app}/src/**/*.{ts,tsx}",
+  ],
+};`)
+	if errs = checkWebBoundaries(repo, pkgs); len(errs) != 0 {
+		t.Fatalf("expected zero errors after adding aihub to tailwind content, got:\n%s", strings.Join(errs, "\n"))
+	}
+}

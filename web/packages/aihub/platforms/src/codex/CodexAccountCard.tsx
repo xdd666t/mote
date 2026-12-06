@@ -56,7 +56,7 @@ const CodexWindowTile: React.FC<{
       </div>
       <MoteProgressBar percent={clamped} tone={tone} height={4} />
       <div
-        className="flex items-center gap-1 truncate font-mono text-[10px] leading-3.5 tabular-nums"
+        className="flex items-center gap-1 truncate font-mono text-[10px] leading-[14px] tabular-nums"
         style={{ color: win.expiredReset ? "var(--mote-success)" : "var(--mote-text-tertiary)" }}
       >
         <Clock size={10} className="shrink-0 opacity-75" />

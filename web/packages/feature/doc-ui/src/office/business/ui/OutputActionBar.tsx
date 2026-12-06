@@ -67,7 +67,7 @@ const OutputRelaySplitAction: React.FC<{
         type="button"
         onClick={() => onRelayToTool(primary.id, [...outputs])}
         title={`一键接力送到「${primary.name}」`}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-accent-ink/35 bg-accent-soft px-2.5 py-1.5 text-xs font-semibold text-accent-ink transition-[background-color,border-color,color,transform] duration-150 hover:border-accent-ink/55 hover:bg-accent-ink/12 active:scale-[0.98]"
+        className="inline-flex items-center gap-1.5 rounded-lg border border-accent-ink/35 bg-accent-soft px-2.5 py-1.5 text-xs font-semibold text-accent-ink transition-[background-color,border-color,color,transform] duration-150 hover:border-accent-ink/55 hover:bg-accent-ink/[0.12] active:scale-[0.98]"
       >
         <ArrowRight className="h-3.5 w-3.5 shrink-0" />
         <span className="whitespace-nowrap">{primary.shortName}</span>
@@ -82,7 +82,7 @@ const OutputRelaySplitAction: React.FC<{
           type="button"
           onClick={() => onRelayToTool(primary.id, [...outputs])}
           title={`一键接力送到推荐工坊「${primary.name}」`}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-accent-ink transition-[background-color,color,transform] duration-150 hover:bg-accent-ink/12 active:scale-[0.98]"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-accent-ink transition-[background-color,color,transform] duration-150 hover:bg-accent-ink/[0.12] active:scale-[0.98]"
         >
           <ArrowRight className="h-3.5 w-3.5 shrink-0" />
           <span className="whitespace-nowrap">{primary.shortName}</span>
@@ -96,7 +96,7 @@ const OutputRelaySplitAction: React.FC<{
           aria-expanded={relayOpen}
           aria-haspopup="menu"
           title="选择其他兼容工坊"
-          className="inline-flex w-[26px] items-center justify-center text-accent-ink transition-[background-color,color,transform] duration-150 hover:bg-accent-ink/12 active:scale-[0.98]"
+          className="inline-flex w-[26px] items-center justify-center text-accent-ink transition-[background-color,color,transform] duration-150 hover:bg-accent-ink/[0.12] active:scale-[0.98]"
         >
           <ChevronDown className={cn('h-3.5 w-3.5 transition-transform duration-150', relayOpen && 'rotate-180')} />
         </button>

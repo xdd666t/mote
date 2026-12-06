@@ -46,7 +46,7 @@ const WordMediaLightbox: React.FC<{
     <MoteLightbox open={Boolean(item)} onClose={() => onChangeIndex(null)} ariaLabel={exportName || '原图预览'}>
       {item && activeIndex !== null && (
         <div className="relative flex max-h-[90vh] w-full max-w-[92vw] flex-col items-center gap-3">
-          <div className="flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/92 px-4 py-2 text-xs text-white">
+          <div className="flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-900/[0.92] px-4 py-2 text-xs text-white">
             <div className="flex min-w-0 items-center gap-2">
               <span className="shrink-0 rounded bg-white/15 px-1.5 py-0.5 font-mono text-2xs tabular-nums">
                 {activeIndex + 1} / {assets.length}

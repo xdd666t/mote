@@ -144,7 +144,7 @@ export const ColorPreviewStage: React.FC<ColorPreviewStageProps> = ({
       {/* Floating bottom toolbar: Hold Original + Split + Zoom Controls */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 flex-nowrap items-center gap-1 whitespace-nowrap rounded-full border border-line/90 bg-surface/96 px-2 py-1 shadow-popover"
+        className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 flex-nowrap items-center gap-1 whitespace-nowrap rounded-full border border-line/90 bg-surface/[0.96] px-2 py-1 shadow-popover"
       >
         <button
           type="button"

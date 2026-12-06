@@ -171,6 +171,8 @@ describe("Multi-platform Figure-1 usage strips on all 6 new account cards", () =
     expect(richTip.textContent).toContain("$0.81");
     expect(richTip.textContent).toContain("82.6%");
     expect(richTip.textContent).toContain("预测周额");
+    expect(richTip.textContent).toContain("概览、请求明细、缓存分析与价格校准");
+    expect(richTip.textContent).not.toContain("详情");
     fireEvent.pointerDown(oauthStrip);
     expect(screen.queryByTestId("codex-usage-strip-cx-1-tooltip")).toBeNull();
     vi.useRealTimers();

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { AlertTriangle, Check, Copy, Search, X } from "lucide-react";
-import { MoteButton } from "@mote/core-design-system";
+import { MoteButton, MoteSelect } from "@mote/core-design-system";
 import { maskIdentity } from "@mote/aihub-core";
 import type { AGCacheAnomaly, AGUsageEvent, AGUsageEventsPage } from "@mote/aihub-core";
 import {
@@ -112,16 +112,13 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
           )}
         </div>
 
-        <select
+        <MoteSelect
+          compact
           aria-label="账号筛选"
           value={accountEmail || "all"}
-          onChange={(e) => onChangeAccount(e.target.value)}
-          className="mote-focus-ring h-8 max-w-[210px] rounded-[9px] px-2.5 text-xs font-medium cursor-pointer"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            color: "var(--mote-text-primary)",
-            border: "1px solid var(--mote-border)",
-          }}
+          onValueChange={onChangeAccount}
+          className="w-auto min-w-[112px] max-w-[210px] rounded-[9px]"
+          style={{ backgroundColor: "var(--mote-surface)" }}
         >
           <option value="all">全部账号</option>
           {accounts.map((email) => (
@@ -130,18 +127,15 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
             </option>
           ))}
           {page?.hasUnattributed && <option value="__unattributed__">历史未归属</option>}
-        </select>
+        </MoteSelect>
 
-        <select
+        <MoteSelect
+          compact
           aria-label="模型筛选"
           value={model || "all"}
-          onChange={(e) => onChangeModel(e.target.value)}
-          className="mote-focus-ring h-8 max-w-[200px] rounded-[9px] px-2.5 text-xs font-medium cursor-pointer"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            color: "var(--mote-text-primary)",
-            border: "1px solid var(--mote-border)",
-          }}
+          onValueChange={onChangeModel}
+          className="w-auto min-w-[112px] max-w-[200px] rounded-[9px]"
+          style={{ backgroundColor: "var(--mote-surface)" }}
         >
           <option value="all">全部模型</option>
           {models.map((m) => (
@@ -149,20 +143,17 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
               {m}
             </option>
           ))}
-        </select>
+        </MoteSelect>
 
         {!errorsOnly && (
-          <select
+          <MoteSelect
+            compact
             aria-label="结果筛选"
             data-testid="ag-requests-status-select"
             value={status || "all"}
-            onChange={(e) => onChangeStatus(e.target.value)}
-            className="mote-focus-ring h-8 rounded-[9px] px-2.5 text-xs font-medium cursor-pointer"
-            style={{
-              backgroundColor: "var(--mote-surface)",
-              color: "var(--mote-text-primary)",
-              border: "1px solid var(--mote-border)",
-            }}
+            onValueChange={onChangeStatus}
+            className="w-auto min-w-[112px] rounded-[9px]"
+            style={{ backgroundColor: "var(--mote-surface)" }}
           >
             <option value="all">全部结果</option>
             <option value="success">成功</option>
@@ -171,7 +162,7 @@ export const UsageEventsTab: React.FC<UsageEventsTabProps> = ({
             <option value="cache-drop">
               缓存异常{page && page.anomalyCount > 0 ? ` (${page.anomalyCount})` : ""}
             </option>
-          </select>
+          </MoteSelect>
         )}
 
         {modelGroup && (

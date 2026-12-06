@@ -26,7 +26,7 @@ export const PagePreviewLightbox: React.FC<PagePreviewLightboxProps> = ({
     >
       {retained && (
         <div className="flex max-h-[90vh] max-w-[90vw] flex-col items-center gap-2">
-          <div className="flex w-full items-center justify-between gap-4 rounded-xl bg-slate-900/92 px-4 py-2 text-xs text-white">
+          <div className="flex w-full items-center justify-between gap-4 rounded-xl bg-slate-900/[0.92] px-4 py-2 text-xs text-white">
             <span className="truncate font-semibold" title={retained.label}>
               {retained.label}
             </span>

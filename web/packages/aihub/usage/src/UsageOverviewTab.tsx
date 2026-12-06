@@ -1,5 +1,6 @@
 import React from "react";
 import { ArrowUpRight, Coins, Layers, Repeat, X } from "lucide-react";
+import { MoteSelect } from "@mote/core-design-system";
 import { maskIdentity } from "@mote/aihub-core";
 import type { AGUsageDashboardResult, AGUsageDatePreset, PlatformUsageDashboardResult } from "@mote/aihub-core";
 import {
@@ -108,36 +109,30 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
     <div className="flex flex-col gap-3.5">
       {/* 顶部时间与账号筛选栏 */}
       <div className="flex flex-wrap items-center gap-2">
-        <select
+        <MoteSelect
+          compact
           aria-label="时间范围"
           data-testid="ag-usage-preset-select"
           value={preset}
-          onChange={(e) => onChangePreset(e.target.value as AGUsageDatePreset)}
-          className="mote-focus-ring h-8 rounded-[9px] px-2.5 text-xs font-medium cursor-pointer"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            color: "var(--mote-text-primary)",
-            border: "1px solid var(--mote-border)",
-          }}
+          onValueChange={(v) => onChangePreset(v as AGUsageDatePreset)}
+          className="w-auto min-w-[148px] rounded-[9px]"
+          style={{ backgroundColor: "var(--mote-surface)" }}
         >
           {PresetOptions.map((opt) => (
             <option key={opt.id} value={opt.id}>
               {opt.id === "weeklyQuota" ? periodPresetLabel : opt.label}
             </option>
           ))}
-        </select>
+        </MoteSelect>
 
-        <select
+        <MoteSelect
+          compact
           aria-label="筛选账号"
           data-testid="ag-usage-account-select"
           value={accountEmail || dashboard.selectedAccount || "all"}
-          onChange={(e) => onChangeAccount(e.target.value)}
-          className="mote-focus-ring h-8 max-w-[240px] rounded-[9px] px-2.5 text-xs font-medium cursor-pointer"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            color: "var(--mote-text-primary)",
-            border: "1px solid var(--mote-border)",
-          }}
+          onValueChange={onChangeAccount}
+          className="w-auto min-w-[120px] max-w-[240px] rounded-[9px]"
+          style={{ backgroundColor: "var(--mote-surface)" }}
         >
           <option value="all">全部账号</option>
           {accounts.map((email) => (
@@ -146,7 +141,7 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
             </option>
           ))}
           {dashboard.hasUnattributed && <option value="__unattributed__">历史未归属</option>}
-        </select>
+        </MoteSelect>
 
         <span className="font-mono text-[11px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
           {rangeHint}

@@ -107,28 +107,13 @@ function TooltipMetricRow({
   );
 }
 
-function TooltipCardFooter({
-  hint,
-  cta = "详情",
-}: {
-  readonly hint: string;
-  readonly cta?: string;
-}) {
+function TooltipCardFooter({ hint }: { readonly hint: string }) {
   return (
     <div
-      className="mt-0.5 flex items-center justify-between gap-2 pt-1.5 text-[10px]"
-      style={{ borderTop: "1px solid var(--mote-border)" }}
+      className="mt-0.5 pt-1.5 text-[10px]"
+      style={{ borderTop: "1px solid var(--mote-border)", color: "var(--mote-text-tertiary)" }}
     >
-      <span className="truncate" style={{ color: "var(--mote-text-tertiary)" }}>
-        {hint}
-      </span>
-      <span
-        className="inline-flex shrink-0 items-center gap-0.5 font-medium"
-        style={{ color: "var(--mote-accent)" }}
-      >
-        <span>{cta}</span>
-        <ChevronRight size={10} />
-      </span>
+      {hint}
     </div>
   );
 }
@@ -300,7 +285,7 @@ export const PlatformUsageStrip: React.FC<PlatformUsageStripProps> = ({
         <div className="text-[10.5px] leading-[1.45]" style={{ color: "var(--mote-text-secondary)" }}>
           {summary?.syncHint || "未在本机检测到含 usage 的本地 JSONL 会话日志"}
         </div>
-        <TooltipCardFooter hint="打开用量统计与 429 日志诊断" cta="诊断" />
+        <TooltipCardFooter hint="打开用量统计与 429 日志诊断" />
       </div>
     );
     return (

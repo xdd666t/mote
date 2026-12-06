@@ -4,6 +4,7 @@ import { afterEach } from "vitest";
 import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
 import { OperationTraceManager } from "@mote/core-persistence";
 import { PlatformUsageWindowApp } from "../index";
+import { formatHealthSuccessRate } from "../UsageCharts";
 
 afterEach(() => cleanup());
 
@@ -62,5 +63,16 @@ describe("@mote/aihub-usage standalone window slot injection", () => {
     expect(slotArgs).toHaveProperty("store");
     expect(typeof slotArgs.onClose).toBe("function");
     expect(fireEvent).toBeDefined();
+  });
+});
+
+describe("formatHealthSuccessRate", () => {
+  it("never rounds up to 100% when error count is non-zero", () => {
+    expect(formatHealthSuccessRate(0, 0)).toBe("-");
+    expect(formatHealthSuccessRate(100, 0)).toBe("100%");
+    expect(formatHealthSuccessRate(0, 3)).toBe("0%");
+    expect(formatHealthSuccessRate(1265, 4)).toBe("99.7%");
+    expect(formatHealthSuccessRate(9999, 1)).toBe("99.9%");
+    expect(formatHealthSuccessRate(99, 1)).toBe("99%");
   });
 });

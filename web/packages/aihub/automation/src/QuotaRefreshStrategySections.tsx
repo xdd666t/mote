@@ -226,7 +226,7 @@ export const GlobalRemoteSection: React.FC<{
                   {p.tags.map((tag) => (
                     <span
                       key={tag}
-                      className="rounded px-1 py-0.2 text-[9px]"
+                      className="rounded px-1 py-[1px] text-[9px]"
                       style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
                     >
                       {tag}

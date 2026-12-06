@@ -8,7 +8,7 @@ import type { CompressRunResult, SsimRatingTone } from '../types';
 const RATING_TONE_CLASS: Record<SsimRatingTone, string> = {
   emerald: 'border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
   sky: 'border-sky-500/30 bg-sky-500/12 text-sky-700 dark:text-sky-300',
-  amber: 'border-amber-500/30 bg-amber-500/12 text-amber-700 dark:text-amber-300',
+  amber: 'border-amber-500/30 bg-amber-500/[0.12] text-amber-700 dark:text-amber-300',
   rose: 'border-rose-500/30 bg-rose-500/12 text-rose-700 dark:text-rose-300',
 };
 
@@ -71,7 +71,7 @@ export const CompressFooterBar: React.FC<CompressFooterBarProps> = React.memo(({
               type="button"
               disabled={isProcessing}
               onClick={onRunArena}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-amber-500/40 bg-amber-500/12 px-2 py-0.5 font-sans text-3xs font-semibold text-amber-700 transition hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-amber-500/40 bg-amber-500/[0.12] px-2 py-0.5 font-sans text-3xs font-semibold text-amber-700 transition hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-300"
             >
               <Award className="h-3 w-3 shrink-0" />
               试试 6 格式竞技
@@ -110,7 +110,7 @@ export const CompressFooterBar: React.FC<CompressFooterBarProps> = React.memo(({
             {isCrossFormatPngBloat && (
               <span
                 title="PNG 为无损/调色板编码，将照片类 JPG/WebP/AVIF 转为 PNG 体积通常会显著增大；建议改用智能保持、JPG、WebP 或 AVIF"
-                className="hidden shrink-0 rounded-full border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 font-sans text-[10.5px] font-medium leading-none text-amber-700 dark:text-amber-300 md:inline-flex"
+                className="hidden shrink-0 rounded-full border border-amber-500/35 bg-amber-500/[0.12] px-2 py-0.5 font-sans text-[10.5px] font-medium leading-none text-amber-700 dark:text-amber-300 md:inline-flex"
               >
                 转 PNG 易膨胀
               </span>

@@ -107,7 +107,7 @@ export const TypstStudioTab: React.FC<{
             </button>
           ))}
           {elapsedMs !== null && (
-            <span className="rounded-md bg-emerald-500/12 px-2 py-0.5 font-mono text-3xs font-semibold text-emerald-700 dark:text-emerald-300">
+            <span className="rounded-md bg-emerald-500/[0.12] px-2 py-0.5 font-mono text-3xs font-semibold text-emerald-700 dark:text-emerald-300">
               {elapsedMs} ms
             </span>
           )}

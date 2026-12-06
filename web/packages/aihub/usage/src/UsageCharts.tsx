@@ -195,6 +195,19 @@ export const UsageHeatmapCard: React.FC<{
   );
 };
 
+export function formatHealthSuccessRate(success: number, errors: number): string {
+  const completed = success + errors;
+  if (completed <= 0) return "-";
+  if (errors <= 0) return "100%";
+  if (success <= 0) return "0%";
+  const pct = (success / completed) * 100;
+  if (pct >= 99.5) {
+    const capped = Math.min(99.9, Math.round(pct * 10) / 10);
+    return `${capped.toFixed(1)}%`;
+  }
+  return `${Math.round(pct)}%`;
+}
+
 export const ModelHealthTimelineCard: React.FC<{
   readonly models: readonly AGModelStat[];
   readonly totalSuccess: number;
@@ -202,7 +215,7 @@ export const ModelHealthTimelineCard: React.FC<{
 }> = ({ models, totalSuccess, totalErrors }) => {
   const activeModels = models.filter((m) => m.requests > 0).slice(0, 8);
   const completed = totalSuccess + totalErrors;
-  const overallRate = completed > 0 ? `${Math.round((totalSuccess / completed) * 100)}% 成功` : "-";
+  const overallRate = completed > 0 ? `${formatHealthSuccessRate(totalSuccess, totalErrors)} 成功` : "-";
 
   return (
     <div
@@ -225,13 +238,12 @@ export const ModelHealthTimelineCard: React.FC<{
       ) : (
         <div className="flex flex-col gap-2">
           {activeModels.map((m) => {
-            const done = m.success + m.errors;
-            const rate = done > 0 ? `${Math.round((m.success / done) * 100)}%` : "-";
+            const rate = formatHealthSuccessRate(m.success, m.errors);
             return (
               <div
                 key={m.id || "__unknown__"}
                 className="grid items-center gap-2.5 text-[11px]"
-                style={{ gridTemplateColumns: "150px minmax(0, 1fr) 42px" }}
+                style={{ gridTemplateColumns: "150px minmax(0, 1fr) 48px" }}
               >
                 <span className="truncate font-mono" style={{ color: "var(--mote-text-secondary)" }} title={m.id || "未知模型"}>
                   {m.id || "未知模型"}

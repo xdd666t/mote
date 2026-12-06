@@ -126,7 +126,7 @@ const MarkupSelectionBar: React.FC<{
 }> = ({ editableText, onDuplicate, onDelete }) => (
   <div
     data-testid="markup-selection-bar"
-    className="absolute left-1/2 top-2.5 z-20 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-line/90 bg-surface/96 px-2 py-1 text-2xs shadow-popover"
+    className="absolute left-1/2 top-2.5 z-20 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-line/90 bg-surface/[0.96] px-2 py-1 text-2xs shadow-popover"
   >
     {editableText && <span className="px-1.5 text-3xs text-ink-subtle">双击可就地改字</span>}
     <button
@@ -157,7 +157,7 @@ const MarkupZoomBar: React.FC<{
 }> = ({ scalePercent, onZoomOut, onZoomIn, onFit }) => (
   <div
     data-testid="markup-zoom-bar"
-    className="absolute bottom-2.5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-line/90 bg-surface/96 px-2 py-1 shadow-popover"
+    className="absolute bottom-2.5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-line/90 bg-surface/[0.96] px-2 py-1 shadow-popover"
   >
     <button type="button" aria-label="缩小画布" onClick={onZoomOut} className="upm-icon-btn h-6 w-6 rounded-full">
       <ZoomOut className="h-3.5 w-3.5" />

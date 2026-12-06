@@ -1,5 +1,6 @@
 import React from "react";
 import { CalendarClock, Coins, Flame, Info } from "lucide-react";
+import { MoteSelect } from "@mote/core-design-system";
 import { maskIdentity } from "@mote/aihub-core";
 import type { AGUsageDatePreset, PlatformUsageDashboardResult } from "@mote/aihub-core";
 import { formatCycleShort, formatUsageDateTime } from "@mote/aihub-core";
@@ -75,34 +76,28 @@ export const KiroCreditsLedgerTab: React.FC<KiroCreditsLedgerTabProps> = ({
 
       {/* 筛选栏 */}
       <div className="flex flex-wrap items-center gap-2">
-        <select
+        <MoteSelect
+          compact
           aria-label="时间范围"
           value={normalizedPreset}
-          onChange={(e) => onChangePreset(e.target.value as AGUsageDatePreset)}
-          className="mote-focus-ring h-8 rounded-[9px] px-2.5 text-xs font-medium cursor-pointer"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            color: "var(--mote-text-primary)",
-            border: "1px solid var(--mote-border)",
-          }}
+          onValueChange={(v) => onChangePreset(v as AGUsageDatePreset)}
+          className="w-auto min-w-[128px] rounded-[9px]"
+          style={{ backgroundColor: "var(--mote-surface)" }}
         >
           {KiroPresets.map((opt) => (
             <option key={opt.id} value={opt.id}>
               {opt.label}
             </option>
           ))}
-        </select>
+        </MoteSelect>
 
-        <select
+        <MoteSelect
+          compact
           aria-label="筛选账号"
           value={accountKey || dashboard?.selectedAccount || "all"}
-          onChange={(e) => onChangeAccount(e.target.value)}
-          className="mote-focus-ring h-8 max-w-[240px] rounded-[9px] px-2.5 text-xs font-medium cursor-pointer"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            color: "var(--mote-text-primary)",
-            border: "1px solid var(--mote-border)",
-          }}
+          onValueChange={onChangeAccount}
+          className="w-auto min-w-[136px] max-w-[240px] rounded-[9px]"
+          style={{ backgroundColor: "var(--mote-surface)" }}
         >
           <option value="all">全部 Kiro 账号</option>
           {accounts.map((a) => (
@@ -110,7 +105,7 @@ export const KiroCreditsLedgerTab: React.FC<KiroCreditsLedgerTabProps> = ({
               {maskIdentity(a, privacyMode)}
             </option>
           ))}
-        </select>
+        </MoteSelect>
 
         {dashboard?.rangeResetMs ? (
           <span className="font-mono text-[11px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>

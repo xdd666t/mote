@@ -86,7 +86,7 @@ export const HistogramOverlay: React.FC<HistogramOverlayProps> = ({
           aria-expanded={false}
           data-testid="histogram-toggle"
           title="展开 RGB 实时直方图（蓝点：暗部偏黑 · 红点：高光过曝）"
-          className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line/85 bg-surface/96 px-2.5 py-1 text-2xs font-medium text-ink shadow-soft transition-colors hover:border-accent/60 hover:bg-surface"
+          className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line/85 bg-surface/[0.96] px-2.5 py-1 text-2xs font-medium text-ink shadow-soft transition-colors hover:border-accent/60 hover:bg-surface"
         >
           <BarChart3 className="h-3.5 w-3.5 text-accent-ink" />
           <span>直方图</span>
@@ -98,7 +98,7 @@ export const HistogramOverlay: React.FC<HistogramOverlayProps> = ({
   }
 
   return (
-    <div className="pointer-events-auto absolute right-3 top-3 z-20 w-[208px] overflow-hidden rounded-xl border border-line/85 bg-surface/96 shadow-popover">
+    <div className="pointer-events-auto absolute right-3 top-3 z-20 w-[208px] overflow-hidden rounded-xl border border-line/85 bg-surface/[0.96] shadow-popover">
       <button
         type="button"
         onClick={onToggleCollapse}

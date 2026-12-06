@@ -99,7 +99,7 @@ const ExifCleanedBanner: React.FC<{
     className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-3 text-xs"
   >
     <div className="flex min-w-0 items-center gap-2 text-emerald-700 dark:text-emerald-300">
-      <CheckCircle2 className="h-4.5 w-4.5 shrink-0" />
+      <CheckCircle2 className="h-[18px] w-[18px] shrink-0" />
       <div className="min-w-0">
         <div className="font-semibold">
           ✓ 隐私已洗净：{cleaned.clearedTags > 0 ? `已清除 ${cleaned.clearedTags} 项元数据` : '已重新封装为纯净像素图像'}
