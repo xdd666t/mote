@@ -9,7 +9,7 @@
 ```text
 spi
  └─► hostenv
-      └─► store  (16 张规范化 ai_* SQLite 表，凭据 AES-256-GCM 封装，零旧表兼容包袱)
+      └─► store  (19 张规范化 ai_* SQLite 表，凭据 AES-256-GCM 封装，零旧表兼容包袱)
            ├─► oauth
            ├─► proxy
            ├─► fingerprint
@@ -23,19 +23,35 @@ spi
 
 ## 可选能力 SPI（`internal/ai/spi`）
 
-每个独立 AI 平台包位于 `backend/internal/feature/<id>/`，必须实现核心 `spi.PlatformPlugin`，并按需实现以下可选接口：
+每个独立 AI 平台包位于 `backend/internal/feature/<id>/`（当前已内置 16 个自治 AI 平台包），必须实现核心 `spi.PlatformPlugin`（经 `spi.RuntimeServices` 注入 `Store` / `Host` / `OAuth` / `Proxy` / `SwitchSafety` / `Events` / 零耦合跨平台只读 `Peers` 目录），并按需实现以下可选能力接口：
 
-- `spi.OAuthCapable`：浏览器 OAuth / Device Flow 登录
-- `spi.CheckinCapable`：每日签到与状态查询
-- `spi.MultiInstanceCapable`：隔离 UserDataDir 多开实例启动
-- `spi.UsageCapable`：本地/云端用量扫描与明细统计
-- `spi.WakeupCapable`：定时保活唤醒
-- `spi.AutoGuardCapable`：低额告警与自动接棒策略评估
-- `spi.LiveProjectionCapable`：基于本地用量的实时配额估算
-- `spi.ExtraRPCCapable`：挂载 `<platform>.*` 专属 RPC 与独立前端类型契约生成
+- **认证与签到**：
+  - `spi.OAuthCapable`：浏览器 OAuth / Device Flow 登录与回调处理
+  - `spi.CheckinCapable`：每日签到、批量签到与定时自动签到
+- **多开实例与进程探测**：
+  - `spi.InstanceCapable`：独立 Profile 目录初始化、启动预检、启动参数构造与写回校验
+  - `spi.InstanceProcessCapable`：声明客户端进程镜像名，供微内核执行多开实例存活探测
+- **用量、计费与实时外推**：
+  - `spi.UsageCapable`：本地/云端用量事件扫描、价目表、汇总统计、积分账本与智能刷新遥测
+  - `spi.UsageCycleCapable`：提供活跃账号当前的真实配额重置周期
+  - `spi.UsageModelGroupCapable`：将模型 ID 归类为模型池分组，供明细筛选
+  - `spi.UsageRecoveryCapable`：冷启动本地用量探针、历史归属重建与预算校准重建
+  - `spi.UsageCalibrationCapable`：跨机加密备份/同步纯数值预算校准记忆
+  - `spi.PricingRefreshCapable` / `spi.PricingModelResolver`：在线刷新模型价目表与专属模型计费键映射
+  - `spi.LiveQuotaCapable` / `spi.LiveQuotaVerifyCapable`：本地实时配额外推、智能刷新判定、重置到期核验与低额预检
+- **自动化、刷新过滤与任务栏**：
+  - `spi.AutoGuardCapable`：低额告警与自动接棒策略评估
+  - `spi.WakeupCapable`：定时保活唤醒请求
+  - `spi.RefreshFilterCapable`：控制账号是否参与后台巡检或全量刷新
+  - `spi.TaskbarQuotaCapable`：定制任务栏悬浮配额胶囊的主/次指标与告警状态
+- **配置、跨机迁移与专属 RPC**：
+  - `spi.SettingsCapable` / `spi.SettingsSyncSanitizer`：平台配置默认值、归一化与跨机同步剥离本机路径
+  - `spi.TransferCapable`：通用加密包（`mote.ai.bundle.v2`）导入认领与脱敏导出
+  - `spi.CockpitImportCapable` / `spi.CockpitExportCapable`：兼容第三方 Cockpit 导入别名/分组键与导出条目
+  - `spi.CustomRPCCapable`：声明 `<platform>.*` 专属 RPC / OperationTrace 契约与注册处理函数
 
-## 如何新增第 8 个 AI 平台（0 改动共享核心）
+## 如何新增 AI 平台（0 改动共享核心）
 
-1. 新建 `backend/internal/feature/<id>/` 实现 `spi.PlatformPlugin` 及所需可选能力接口。
-2. 在唯一组合根 `backend/internal/app/background/feature_contracts.go` 的 `defaultAIPlugins()` 中追加 1 行实例化。
-3. 运行 `go -C backend run ./cmd/mote-cli arch gen-contracts --feature <id>` 与 `arch test-feature <id>`。
+1. 新建 `backend/internal/feature/<id>/` 实现 `spi.PlatformPlugin` 及所需可选能力接口（附带真实断言的 `*_test.go` 单测）。
+2. 在唯一后端组合根 `backend/internal/app/background/feature_contracts.go` 的 `defaultAIPlugins()` 中追加 1 行实例化，并在 `backend/internal/cli/arch_*.go` 的平台 ID / 作用域白名单中登记 `<id>`。
+3. 运行 `go -C backend run ./cmd/mote-cli arch gen-contracts --feature <id>` 与 `go -C backend run ./cmd/mote-cli arch test-feature <id>`。

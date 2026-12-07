@@ -157,7 +157,7 @@ func (p *Plugin) ListProviderWorkspace(ctx context.Context, t3InstanceID string)
 	nowMs := time.Now().UnixMilli()
 
 	// Collect bindable Codex & Antigravity accounts via zero-coupling PeerAccountCatalog
-	var bindable []BindableAccountView
+	bindable := make([]BindableAccountView, 0)
 	peerLookup := make(map[string]BindableAccountView)
 	if p.svc.Peers != nil {
 		for _, driver := range []string{driverCodex, driverAntigravity} {
@@ -195,7 +195,7 @@ func (p *Plugin) ListProviderWorkspace(ctx context.Context, t3InstanceID string)
 
 	rawInstances, _ := settings["providerInstances"].(map[string]any)
 	seen := make(map[string]bool)
-	var providers []ProviderInstanceView
+	providers := make([]ProviderInstanceView, 0)
 
 	addProvider := func(instID string, entry map[string]any) {
 		if seen[instID] {

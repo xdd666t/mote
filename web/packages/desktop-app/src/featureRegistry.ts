@@ -26,7 +26,7 @@ import { zedAIPlugin, zedFeatureManifest } from "@mote/feature-zed-ui";
 
 /**
  * 桌面应用静态内置侧边栏 Tab 清单装配表：
- * - AI 平台体系彻底按侧边栏 Tab 拆分为平级自治模块（AI 总览 + 14 个平台，默认固定总览与常用 3 平台，其余收录于工具箱按需固定）
+ * - AI 平台体系彻底按侧边栏 Tab 拆分为平级自治模块（AI 总览 + 16 个平台，默认固定总览与常用 3 平台，其余收录于工具箱按需固定）
  * - 系统工具与羊毛雷达常驻内置
  */
 export const DESKTOP_FEATURE_MANIFESTS: readonly FeatureManifest[] = [
@@ -53,7 +53,7 @@ export const DESKTOP_FEATURE_MANIFESTS: readonly FeatureManifest[] = [
 ];
 
 /**
- * 14 大独立 AI 平台客户端插件注册表（唯一组合根）：
+ * 16 大独立 AI 平台客户端插件注册表（唯一组合根）：
  * 新增 AI 平台时只需在此处追加 1 行，共享核心与总览页 0 行改动。
  */
 export const DESKTOP_AI_PLUGINS: readonly AIPlatformClientPlugin<any, any, any>[] = [
