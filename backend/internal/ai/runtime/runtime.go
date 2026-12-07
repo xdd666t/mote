@@ -211,6 +211,64 @@ func (r *Runtime) RegisterPlugins(plugins ...spi.PlatformPlugin) {
 			SwitchSafety: r.Automation.Safety,
 			Events:       r,
 		})
+		r.bootstrapUsageTimelineForPlugin(p)
+	}
+}
+
+func (r *Runtime) bootstrapUsageTimelineForPlugin(p spi.PlatformPlugin) {
+	if r == nil || r.Usage == nil || r.Usage.Timeline == nil || r.Repo == nil {
+		return
+	}
+	uc, ok := p.(spi.UsageCapable)
+	if !ok {
+		return
+	}
+	ctx := context.Background()
+	plat := strings.ToLower(strings.TrimSpace(p.Descriptor().ID))
+	accs, err := r.Repo.ListAccounts(ctx, plat)
+	if err != nil {
+		return
+	}
+	accByID := make(map[string]spi.StoredAccount, len(accs))
+	scopeCounts := make(map[string]int)
+	scopeActive := make(map[string]string)
+	activeID := r.Repo.GetActiveAccountID(ctx, plat)
+	for _, a := range accs {
+		accByID[a.ID] = a
+		sc := plat
+		if a.PartitionKey != "" {
+			sc = a.PartitionKey
+		}
+		scopeCounts[sc]++
+		if a.ID == activeID {
+			scopeActive[sc] = uc.UsageAccountKey(a)
+		}
+	}
+	history, _ := r.Repo.ListSwitchHistory(ctx, plat)
+	byScope := make(map[string][]usage.TimelineEntry)
+	for _, h := range history {
+		if h.CreatedAt <= 0 {
+			continue
+		}
+		sc := plat
+		key := ""
+		if a, exists := accByID[h.AccountID]; exists {
+			if a.PartitionKey != "" {
+				sc = a.PartitionKey
+			}
+			key = uc.UsageAccountKey(a)
+		} else {
+			key = strings.ToLower(strings.TrimSpace(h.AccountLabel))
+		}
+		if key != "" {
+			byScope[sc] = append(byScope[sc], usage.TimelineEntry{AccountKey: key, SinceMs: h.CreatedAt})
+		}
+	}
+	if len(scopeCounts) == 0 {
+		scopeCounts[plat] = 0
+	}
+	for sc, cnt := range scopeCounts {
+		r.Usage.Timeline.BootstrapScope(sc, byScope[sc], scopeActive[sc], cnt)
 	}
 }
 
@@ -351,8 +409,23 @@ func (r *Runtime) SetTaskbarQuotaObserver(fn func(contract.TaskbarAIQuotaSnapsho
 	r.taskbarMu.Unlock()
 }
 
+func (r *Runtime) buildTaskbarQuotaForOverview(ctx context.Context, ov spi.OverviewSnapshot) contract.TaskbarAIQuotaSnapshot {
+	return tray.BuildTaskbarQuotaSnapshotWith(ov, func(platformID, accountID string) (spi.PlatformPlugin, spi.StoredAccount, bool) {
+		plug, ok := r.Plugin(platformID)
+		if !ok || r.Repo == nil || accountID == "" {
+			return nil, spi.StoredAccount{}, false
+		}
+		acc, found, err := r.Repo.GetAccount(ctx, platformID, accountID)
+		if err != nil || !found {
+			return nil, spi.StoredAccount{}, false
+		}
+		return plug, acc, true
+	})
+}
+
 func (r *Runtime) BuildTaskbarQuotaSnapshot() contract.TaskbarAIQuotaSnapshot {
-	return tray.BuildTaskbarQuotaSnapshot(r.BuildOverviewFast(context.Background()))
+	ctx := context.Background()
+	return r.buildTaskbarQuotaForOverview(ctx, r.BuildOverviewFast(ctx))
 }
 
 func (r *Runtime) NotifyPopoverPlatform(platformID string) {

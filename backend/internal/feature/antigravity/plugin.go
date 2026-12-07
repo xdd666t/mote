@@ -54,6 +54,7 @@ type Plugin struct {
 
 	scanner    *convDBScanner
 	calibrator *usage.QuotaCalibrator
+	pricing    *agPricingStore
 	liveLog    *usage.LiveQuotaDebugLogger
 
 	reconcileMu sync.RWMutex
@@ -70,6 +71,8 @@ var (
 	_ spi.OAuthCapable           = (*Plugin)(nil)
 	_ spi.InstanceCapable        = (*Plugin)(nil)
 	_ spi.UsageCapable           = (*Plugin)(nil)
+	_ spi.PricingRefreshCapable  = (*Plugin)(nil)
+	_ spi.PricingModelResolver   = (*Plugin)(nil)
 	_ spi.LiveQuotaCapable       = (*Plugin)(nil)
 	_ spi.LiveQuotaVerifyCapable = (*Plugin)(nil)
 	_ spi.RefreshFilterCapable   = (*Plugin)(nil)
@@ -108,6 +111,7 @@ func (p *Plugin) Init(svc spi.RuntimeServices) {
 	}
 	p.scanner = newConvDBScanner(home, cacheDir, isolated)
 	p.calibrator = usage.NewQuotaCalibrator(cacheDir)
+	p.pricing = newAGPricingStore(cacheDir)
 	if p.reconciles == nil {
 		p.reconciles = make(map[string]usage.LiveReconcileRecord)
 	}
@@ -243,47 +247,7 @@ func (p *Plugin) launchCLI(workDir string) error {
 }
 
 func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, activeID string) (spi.ClientStatus, string) {
-	gs := p.svc.Store.GetGlobalSettings(ctx)
-	deskExe := p.resolveTargetExecutable("desktop", gs.CustomClientPaths)
-	ideExe := p.resolveTargetExecutable("ide", gs.CustomClientPaths)
-	cliExe := p.resolveTargetExecutable("cli", gs.CustomClientPaths)
-	hasCred, credPath := p.detectLocalCredential()
-	deskRun := p.svc.Host.Launcher().IsAnyImageRunning([]string{"Antigravity.exe"})
-	ideRun := p.svc.Host.Launcher().IsAnyImageRunning([]string{"Antigravity IDE.exe"})
-
-	matchedID := ""
-	if localRT, err := p.extractLocalRefreshToken(); err == nil && localRT != "" {
-		for _, a := range accs {
-			if p.openCredentials(a).RefreshToken == localRT {
-				matchedID = a.ID
-				break
-			}
-		}
-	}
-	st := spi.ClientStatus{
-		Platform:        PlatformID,
-		DisplayName:     "Antigravity",
-		Detected:        hasCred || deskExe.ExePath != "" || ideExe.ExePath != "" || cliExe.ExePath != "",
-		Running:         deskRun || ideRun,
-		CredentialPath:  credPath,
-		ClientExePath:   spi.NonEmptyOr(deskExe.ExePath, ideExe.ExePath),
-		ClientExeExists: deskExe.ExePath != "" || ideExe.ExePath != "",
-		InstallKind:     spi.NonEmptyOr(deskExe.InstallKind, ideExe.InstallKind),
-		ActiveAccountID: spi.NonEmptyOr(matchedID, activeID),
-		DiskMatched:     matchedID != "",
-		Targets: []spi.ClientTargetStatus{
-			{ID: "desktop", Label: "Desktop", Detected: deskExe.ExePath != "", Running: deskRun, Path: deskExe.ExePath, ActiveAccountID: matchedID, Synced: matchedID != ""},
-			{ID: "ide", Label: "IDE", Detected: ideExe.ExePath != "" || len(p.stateDBPaths()) > 0, Running: ideRun, Path: ideExe.ExePath},
-			{ID: "cli", Label: "agy CLI", Detected: cliExe.ExePath != "", Path: cliExe.ExePath},
-		},
-	}
-	for _, a := range accs {
-		if a.ID == st.ActiveAccountID {
-			st.ActiveLabel = spi.NonEmptyOr(a.DisplayName, a.Identity)
-			break
-		}
-	}
-	return st, matchedID
+	return p.reconcileClientTargets(ctx, accs, activeID)
 }
 
 func (p *Plugin) ImportAliases() []string {

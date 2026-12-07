@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -179,6 +177,9 @@ func (s *Service) ExportData(ctx context.Context, req spi.ExportRequest) (spi.Ex
 	if mode == "" {
 		mode = "encrypted"
 	}
+	if mode == "cockpit_json" {
+		return s.exportCockpitJSON(ctx, req)
+	}
 	if mode == "mote_json" && strings.TrimSpace(req.Passphrase) == "" {
 		return spi.ExportResult{}, errors.New("含凭据导出必须通过主密码加密，请使用 encrypted 模式并提供主密码，或改用 sanitized 零凭据清单")
 	}
@@ -284,6 +285,18 @@ func (s *Service) ExportSyncBundle(ctx context.Context) spi.PortableBundleV2 {
 	return bundle
 }
 
+func accountSyncMatchKey(partKey, identity, id string) string {
+	base := strings.ToLower(strings.TrimSpace(spi.NonEmptyOr(identity, id)))
+	if p := strings.ToLower(strings.TrimSpace(partKey)); p != "" {
+		return p + "|" + base
+	}
+	return base
+}
+
+func accountFreshnessMs(createdAt, lastUsed, lastSwitched, lastRefreshed int64) int64 {
+	return max(createdAt, max(lastUsed, max(lastSwitched, lastRefreshed)))
+}
+
 func (s *Service) DiffSyncModules(ctx context.Context, incoming spi.PortableBundleV2, mode string) []contract.SyncModuleDiffEntry {
 	localAll, _ := s.repo.ListAllAccounts(ctx)
 	localByPlat := make(map[string]map[string]spi.StoredAccount)
@@ -291,7 +304,7 @@ func (s *Service) DiffSyncModules(ctx context.Context, incoming spi.PortableBund
 		if localByPlat[a.Platform] == nil {
 			localByPlat[a.Platform] = make(map[string]spi.StoredAccount)
 		}
-		localByPlat[a.Platform][strings.ToLower(spi.NonEmptyOr(a.Identity, a.ID))] = a
+		localByPlat[a.Platform][accountSyncMatchKey(a.PartitionKey, a.Identity, a.ID)] = a
 	}
 	inByPlat := make(map[string][]spi.PortableAccount)
 	for _, a := range incoming.Accounts {
@@ -309,9 +322,17 @@ func (s *Service) DiffSyncModules(ctx context.Context, incoming spi.PortableBund
 		added, updated, kept, removed := 0, 0, 0, 0
 		seen := make(map[string]bool)
 		for _, a := range inc {
-			k := strings.ToLower(spi.NonEmptyOr(a.Identity, a.ID))
+			k := accountSyncMatchKey(a.PartitionKey, a.Identity, a.ID)
 			seen[k] = true
-			if _, exists := loc[k]; exists {
+			if prev, exists := loc[k]; exists {
+				if mode != "replace" {
+					locTs := accountFreshnessMs(prev.CreatedAt, prev.LastUsedAt, prev.LastSwitchedAt, prev.LastRefreshedAt)
+					inTs := accountFreshnessMs(a.CreatedAt, a.LastUsedAt, a.LastSwitchedAt, a.LastRefreshedAt)
+					if locTs > 0 && inTs > 0 && locTs > inTs {
+						kept++
+						continue
+					}
+				}
 				updated++
 			} else {
 				added++
@@ -330,178 +351,162 @@ func (s *Service) DiffSyncModules(ctx context.Context, incoming spi.PortableBund
 			Label: d.DisplayName + " 账号", Added: added, Updated: updated, KeptLocal: kept, Removed: removed,
 		})
 	}
+
+	diffIDs := func(label string, localIDs, inIDs map[string]bool) {
+		if len(localIDs) == 0 && len(inIDs) == 0 {
+			return
+		}
+		added, updated, kept, removed := 0, 0, 0, 0
+		for id := range inIDs {
+			if localIDs[id] {
+				updated++
+			} else {
+				added++
+			}
+		}
+		for id := range localIDs {
+			if !inIDs[id] {
+				if mode == "replace" {
+					removed++
+				} else {
+					kept++
+				}
+			}
+		}
+		modules = append(modules, contract.SyncModuleDiffEntry{
+			Label: label, Added: added, Updated: updated, KeptLocal: kept, Removed: removed,
+		})
+	}
+
+	locGroups, _ := s.repo.ListGroups(ctx, "all")
+	locGSet, inGSet := make(map[string]bool, len(locGroups)), make(map[string]bool, len(incoming.Groups))
+	for _, g := range locGroups {
+		locGSet[g.Platform+"|"+g.ID] = true
+	}
+	for _, g := range incoming.Groups {
+		inGSet[g.Platform+"|"+g.ID] = true
+	}
+	diffIDs("账号分组", locGSet, inGSet)
+
+	locTags, _ := s.repo.ListTags(ctx, "all")
+	locTSet, inTSet := make(map[string]bool, len(locTags)), make(map[string]bool, len(incoming.Tags))
+	for _, t := range locTags {
+		locTSet[t.Platform+"|"+t.ID] = true
+	}
+	for _, t := range incoming.Tags {
+		inTSet[t.Platform+"|"+t.ID] = true
+	}
+	diffIDs("账号标签", locTSet, inTSet)
+
+	locWks, _ := s.repo.ListWakeupTasks(ctx, "all")
+	locWSet, inWSet := make(map[string]bool, len(locWks)), make(map[string]bool, len(incoming.WakeupTasks))
+	for _, w := range locWks {
+		locWSet[w.ID] = true
+	}
+	for _, w := range incoming.WakeupTasks {
+		inWSet[w.ID] = true
+	}
+	diffIDs("定时唤醒任务", locWSet, inWSet)
+
 	return modules
 }
 
 func (s *Service) ApplySyncBundle(ctx context.Context, incoming spi.PortableBundleV2, mode string) error {
 	if incoming.GlobalSettings != nil {
-		_ = s.repo.SaveGlobalSettings(ctx, *incoming.GlobalSettings)
+		localGS := s.repo.GetGlobalSettings(ctx)
+		nextGS := *incoming.GlobalSettings
+		nextGS.CustomClientPaths = localGS.CustomClientPaths
+		nextGS.AutoBackup.LastBackupAt = localGS.AutoBackup.LastBackupAt
+		_ = s.repo.SaveGlobalSettings(ctx, nextGS)
 	}
 	for plat, raw := range incoming.PlatformSettings {
-		_ = s.repo.SavePlatformSettings(ctx, plat, raw)
+		finalRaw := raw
+		if plug, ok := s.host.Plugin(plat); ok {
+			if san, ok := plug.(spi.SettingsSyncSanitizer); ok {
+				finalRaw = san.SanitizeSyncedSettings(raw, s.repo.GetPlatformSettings(ctx, plat))
+			}
+		}
+		_ = s.repo.SavePlatformSettings(ctx, plat, finalRaw)
 	}
+
+	if mode == "replace" {
+		inGroupIDs := make(map[string]bool, len(incoming.Groups))
+		for _, g := range incoming.Groups {
+			inGroupIDs[g.ID] = true
+		}
+		if curGroups, err := s.repo.ListGroups(ctx, "all"); err == nil {
+			for _, g := range curGroups {
+				if !inGroupIDs[g.ID] {
+					_ = s.repo.DeleteGroup(ctx, g.ID)
+				}
+			}
+		}
+		inTagIDs := make(map[string]bool, len(incoming.Tags))
+		for _, t := range incoming.Tags {
+			inTagIDs[t.ID] = true
+		}
+		if curTags, err := s.repo.ListTags(ctx, "all"); err == nil {
+			for _, t := range curTags {
+				if !inTagIDs[t.ID] {
+					_ = s.repo.DeleteTag(ctx, t.ID)
+				}
+			}
+		}
+		inWkIDs := make(map[string]bool, len(incoming.WakeupTasks))
+		for _, w := range incoming.WakeupTasks {
+			inWkIDs[w.ID] = true
+		}
+		if curWks, err := s.repo.ListWakeupTasks(ctx, "all"); err == nil {
+			for _, w := range curWks {
+				if !inWkIDs[w.ID] {
+					_ = s.repo.DeleteWakeupTask(ctx, w.ID)
+				}
+			}
+		}
+	}
+
 	for _, g := range incoming.Groups {
 		_, _ = s.repo.UpsertGroup(ctx, g.Platform, g.ID, g.Name)
 	}
 	for _, t := range incoming.Tags {
 		_, _ = s.repo.UpsertTag(ctx, t.Platform, t.ID, t.Name)
 	}
+	touched := make(map[string]bool)
 	if mode == "replace" {
 		existing, _ := s.repo.ListAllAccounts(ctx)
 		byPlat := make(map[string][]string)
 		for _, a := range existing {
 			byPlat[a.Platform] = append(byPlat[a.Platform], a.ID)
+			touched[a.Platform] = true
 		}
 		for plat, ids := range byPlat {
 			_, _ = s.repo.DeleteAccountsToRecycle(ctx, plat, ids, nil)
 		}
 	}
-	touched := make(map[string]bool)
 	for _, pa := range incoming.Accounts {
 		var sealed string
 		if len(pa.Credentials) > 0 && string(pa.Credentials) != "null" {
 			sealed, _ = s.env.SealSecret(string(pa.Credentials))
 		}
+		prio := pa.Priority
 		_, _, _ = s.repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
 			ID: pa.ID, Platform: pa.Platform, Identity: pa.Identity, DisplayName: pa.DisplayName,
 			PartitionKey: pa.PartitionKey, GroupID: pa.GroupID, Tags: pa.Tags, Notes: pa.Notes,
-			Status: pa.Status, RequiresReauth: pa.RequiresReauth,
+			Priority: &prio, Status: pa.Status, RequiresReauth: pa.RequiresReauth,
 			CredentialsSealed: sealed, Payload: pa.Payload, Quota: pa.Quota,
+			CreatedAt: pa.CreatedAt, LastUsedAt: pa.LastUsedAt,
+			LastSwitchedAt: pa.LastSwitchedAt, LastRefreshedAt: pa.LastRefreshedAt,
 		})
 		touched[pa.Platform] = true
 	}
 	for _, wk := range incoming.WakeupTasks {
 		_ = s.repo.SaveWakeupTask(ctx, wk)
+		if wk.Platform != "" {
+			touched[wk.Platform] = true
+		}
 	}
 	for p := range touched {
 		s.host.NotifyPlatformChanged(p)
 	}
 	return nil
-}
-
-// --- 定时本地托管备份 ---
-
-func (s *Service) ListBackups() (string, []spi.AutoBackupEntry) {
-	dir := s.BackupDir()
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return dir, []spi.AutoBackupEntry{}
-	}
-	out := make([]spi.AutoBackupEntry, 0, len(entries))
-	for _, de := range entries {
-		if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".json") {
-			continue
-		}
-		info, iErr := de.Info()
-		if iErr != nil {
-			continue
-		}
-		out = append(out, spi.AutoBackupEntry{
-			FileName:  de.Name(),
-			FilePath:  filepath.Join(dir, de.Name()),
-			Format:    "vault",
-			SizeBytes: info.Size(),
-			CreatedAt: info.ModTime().UnixMilli(),
-		})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
-	return dir, out
-}
-
-func (s *Service) CreateBackup(ctx context.Context, trigger, format, passphrase string) (spi.AutoBackupEntry, error) {
-	dir := s.BackupDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return spi.AutoBackupEntry{}, err
-	}
-	bundle := s.ExportSyncBundle(ctx)
-	plain, err := json.Marshal(bundle)
-	if err != nil {
-		return spi.AutoBackupEntry{}, err
-	}
-	var data []byte
-	if format == "encrypted" && strings.TrimSpace(passphrase) != "" {
-		data, err = SealWithPassphrase(plain, passphrase)
-	} else {
-		compressed, cErr := persistence.GzipCompress(plain)
-		if cErr != nil {
-			return spi.AutoBackupEntry{}, cErr
-		}
-		sealed, sErr := s.env.SealSecret(string(compressed))
-		if sErr != nil {
-			return spi.AutoBackupEntry{}, sErr
-		}
-		data, err = json.Marshal(map[string]any{
-			"format": "mote-ai-vault-v2", "compression": "gzip", "trigger": trigger, "sealed": sealed, "exportedAt": bundle.ExportedAt,
-		})
-	}
-	if err != nil {
-		return spi.AutoBackupEntry{}, err
-	}
-	name := fmt.Sprintf("mote_ai_%s_%s.json", spi.NonEmptyOr(trigger, "manual"), time.Now().Format("20060102_150405"))
-	fullPath := filepath.Join(dir, name)
-	if err = persistence.AtomicWriteFile(fullPath, data, 0o600); err != nil {
-		return spi.AutoBackupEntry{}, err
-	}
-	gs := s.repo.GetGlobalSettings(ctx)
-	gs.AutoBackup.LastBackupAt = time.Now().UnixMilli()
-	_ = s.repo.SaveGlobalSettings(ctx, gs)
-	return spi.AutoBackupEntry{
-		FileName: name, FilePath: fullPath, Format: spi.NonEmptyOr(format, "vault"),
-		Trigger: trigger, SizeBytes: int64(len(data)), AccountCount: len(bundle.Accounts), CreatedAt: time.Now().UnixMilli(),
-	}, nil
-}
-
-func (s *Service) DeleteBackup(fileName string) error {
-	clean := filepath.Base(strings.TrimSpace(fileName))
-	if clean == "" || clean == "." || clean == ".." {
-		return errors.New("无效备份文件名")
-	}
-	return os.Remove(filepath.Join(s.BackupDir(), clean))
-}
-
-func (s *Service) CleanupBackups(ctx context.Context) int {
-	gs := s.repo.GetGlobalSettings(ctx)
-	_, list := s.ListBackups()
-	cutoff := time.Now().Add(-time.Duration(gs.AutoBackup.RetentionDays) * 24 * time.Hour).UnixMilli()
-	removed := 0
-	for i, e := range list {
-		if i >= gs.AutoBackup.MaxCount || (gs.AutoBackup.RetentionDays > 0 && e.CreatedAt < cutoff) {
-			if os.Remove(e.FilePath) == nil {
-				removed++
-			}
-		}
-	}
-	return removed
-}
-
-func (s *Service) StartAutoBackupLoop() {
-	if s.bgCtx == nil {
-		return
-	}
-	if s.bgWG != nil {
-		s.bgWG.Add(1)
-	}
-	go func() {
-		if s.bgWG != nil {
-			defer s.bgWG.Done()
-		}
-		ticker := time.NewTicker(15 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-s.bgCtx.Done():
-				return
-			case <-ticker.C:
-				gs := s.repo.GetGlobalSettings(s.bgCtx)
-				if !gs.AutoBackup.Enabled {
-					continue
-				}
-				intervalMs := int64(gs.AutoBackup.IntervalHours) * int64(time.Hour/time.Millisecond)
-				if time.Now().UnixMilli()-gs.AutoBackup.LastBackupAt >= intervalMs {
-					_, _ = s.CreateBackup(s.bgCtx, "auto", "vault", "")
-					s.CleanupBackups(s.bgCtx)
-				}
-			}
-		}
-	}()
 }

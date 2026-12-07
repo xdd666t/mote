@@ -44,9 +44,13 @@ export type AIDialogRequest =
   | { readonly kind: "tags"; readonly platform: string }
   | { readonly kind: "recycle"; readonly platform?: string }
   | { readonly kind: "history"; readonly platform?: string }
-  | { readonly kind: "settings"; readonly platform?: string }
+  | {
+      readonly kind: "settings";
+      readonly platform?: string;
+      readonly initialTab?: "general" | "linkage" | "checkin";
+    }
   | { readonly kind: "refresh_strategy"; readonly scope?: string }
-  | { readonly kind: "proxies" }
+  | { readonly kind: "proxies"; readonly platform?: string }
   | { readonly kind: "fingerprints" }
   | { readonly kind: "instance_editor"; readonly platform: string; readonly instanceId?: string };
 

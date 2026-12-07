@@ -222,3 +222,57 @@ func TestProjectWindowQuotaReconcileDebugLogAndModelGroup(t *testing.T) {
 		t.Fatalf("expected 2 events inside custom weeklyQuota cycle (excluding 48h old), got err=%v reqs=%d", err, dash.TotalRequests)
 	}
 }
+
+func TestUsageUnattributedCacheDropErrorsOnlyAndPromoExpiry(t *testing.T) {
+	// 1. Promo rate past Until must automatically switch to NextInput/NextOutput even in promo mode.
+	rates := []spi.PricingRate{
+		{Model: "demo-expired", Input: 1, Cache: 0.1, Output: 2, Until: "2020-01-01", NextInput: 10, NextCache: 1, NextOutput: 20},
+	}
+	rr, ok := ResolveRate(spi.UsageEvent{Model: "demo-expired"}, rates, "promo")
+	if !ok || rr.Input != 10 || rr.Output != 20 {
+		t.Fatalf("expected expired promo rate to switch to NextInput/NextOutput (10/20), got ok=%v rate=%+v", ok, rr)
+	}
+
+	repo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatalf("new repo: %v", err)
+	}
+	defer repo.Close()
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+	plug := &mockUsagePlugin{
+		id: "nova",
+		events: []spi.UsageEvent{
+			{ID: "e1", ConversationID: "c1", TimestampMs: now - 50_000, Model: "claude-sonnet-4-5", AccountEmail: "u@nova.dev", InputTokens: 2000, CacheReadTokens: 18000, OutputTokens: 300, Status: "success"},
+			{ID: "e2", ConversationID: "c1", TimestampMs: now - 40_000, Model: "claude-sonnet-4-5", AccountEmail: "u@nova.dev", InputTokens: 20000, CacheReadTokens: 0, OutputTokens: 300, Status: "success"},
+			{
+				ID: "e3", ConversationID: "c2", TimestampMs: now - 30_000, Model: "claude-sonnet-4-5", AccountEmail: "", InputTokens: 1000, OutputTokens: 100, Status: "success",
+				RetryErrors: []string{"429 rate limit"},
+			},
+			{ID: "e4", ConversationID: "c3", TimestampMs: now - 20_000, Model: "claude-sonnet-4-5", AccountEmail: "", Status: "error", Error: "timeout"},
+		},
+	}
+	eng := NewEngine(repo, nil, &mockUsageHost{plug: plug})
+
+	// 2. __unattributed__ sentinel matches empty AccountEmail events in Dashboard & Events.
+	unDash, err := eng.GetDashboard(ctx, spi.UsageDashboardQuery{Platform: "nova", Preset: "24h", AccountKey: "__unattributed__"})
+	if err != nil || unDash.TotalRequests != 2 {
+		t.Fatalf("expected 2 unattributed events in dashboard, got err=%v reqs=%d", err, unDash.TotalRequests)
+	}
+	unPage, err := eng.GetEvents(ctx, spi.UsageEventsQuery{Platform: "nova", AccountKey: "__unattributed__"})
+	if err != nil || unPage.Total != 2 {
+		t.Fatalf("expected 2 unattributed events in page, got err=%v total=%d", err, unPage.Total)
+	}
+
+	// 3. status="cache-drop" matches only events with CacheAnomaly.
+	dropPage, err := eng.GetEvents(ctx, spi.UsageEventsQuery{Platform: "nova", Status: "cache-drop"})
+	if err != nil || dropPage.Total != 1 || dropPage.Items[0].ID != "e2" {
+		t.Fatalf("expected 1 cache-drop event (e2), got err=%v total=%d items=%+v", err, dropPage.Total, dropPage.Items)
+	}
+
+	// 4. ErrorsOnly returns error events + expanded RetryErrors without cache anomaly pollution.
+	errPage, err := eng.GetEvents(ctx, spi.UsageEventsQuery{Platform: "nova", ErrorsOnly: true})
+	if err != nil || errPage.Total != 2 || errPage.AnomalyCount != 0 {
+		t.Fatalf("expected 2 error/retry entries and 0 cache anomalies, got err=%v total=%d anom=%d", err, errPage.Total, errPage.AnomalyCount)
+	}
+}

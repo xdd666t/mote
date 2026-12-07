@@ -1,0 +1,126 @@
+package usage
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"mote/backend/internal/ai/spi"
+)
+
+const DefaultMonthSpanMs int64 = 30 * 24 * 60 * 60 * 1000
+
+// WindowAggregateStats 汇总单个账号在指定计费窗口内的请求、Token、费用与缓存节约指标。
+type WindowAggregateStats struct {
+	RequestCount    int
+	SuccessCount    int
+	ErrorCount      int
+	TotalTokens     int64
+	InputTokens     int64
+	CacheReadTokens int64
+	OutputTokens    int64
+	CostUsd         float64
+	UnpricedCount   int
+	CacheHitPercent *float64
+	CacheSavingsUsd float64
+}
+
+// ResolveResetWindow 按官方重置时间戳与周期跨度解析 active / expired / unstarted / fallback 计费窗口。
+func ResolveResetWindow(resetAt, spanMs, nowMs int64, isFull bool, updatedAt int64) DateWindow {
+	if spanMs <= 0 {
+		spanMs = DefaultMonthSpanMs
+	}
+	res := DateWindow{
+		StartMs: nowMs - spanMs,
+		EndMs:   nowMs,
+		Status:  "fallback",
+	}
+	if resetAt > nowMs {
+		res.Status = "active"
+		res.StartMs = resetAt - spanMs
+		res.ResetMs = resetAt
+		return res
+	}
+	if resetAt > 0 && resetAt <= nowMs {
+		res.Status = "expired"
+		res.StartMs = max(resetAt, nowMs-spanMs)
+		return res
+	}
+	if isFull && updatedAt > 0 && updatedAt <= nowMs {
+		res.Status = "unstarted"
+		res.StartMs = updatedAt
+	}
+	return res
+}
+
+// AggregateEventsForAccount 按账号键与起止时间窗聚合请求数、Token、费用与缓存节约。
+func AggregateEventsForAccount(
+	events []spi.UsageEvent,
+	acctKey string,
+	startMs, endMs int64,
+	rates []spi.PricingRate,
+	pricingMode string,
+	keyResolver func(spi.UsageEvent) string,
+) WindowAggregateStats {
+	var st WindowAggregateStats
+	normKey := strings.ToLower(strings.TrimSpace(acctKey))
+	if normKey == "" {
+		return st
+	}
+	var matched []spi.UsageEvent
+	for _, ev := range events {
+		if strings.ToLower(strings.TrimSpace(ev.AccountEmail)) != normKey {
+			continue
+		}
+		if ev.TimestampMs <= 0 || ev.TimestampMs < startMs || ev.TimestampMs > endMs {
+			continue
+		}
+		matched = append(matched, ev)
+		st.RequestCount++
+		switch ev.Status {
+		case "success":
+			st.SuccessCount++
+		case "error":
+			st.ErrorCount++
+		}
+		st.InputTokens += ev.InputTokens
+		st.CacheReadTokens += ev.CacheReadTokens
+		st.OutputTokens += ev.OutputTokens
+		st.TotalTokens += ev.InputTokens + ev.CacheReadTokens + ev.OutputTokens
+		override := ""
+		if keyResolver != nil {
+			override = keyResolver(ev)
+		}
+		if c, ok := EstimateEventCostWithKey(ev, override, rates, pricingMode); ok {
+			st.CostUsd += c
+		} else if ev.Status != "error" {
+			st.UnpricedCount++
+		}
+	}
+	if totalIn := st.InputTokens + st.CacheReadTokens; totalIn > 0 {
+		v := math.Round((float64(st.CacheReadTokens)/float64(totalIn)*100.0)*10) / 10
+		st.CacheHitPercent = &v
+	}
+	st.CacheSavingsUsd = math.Round(EstimateCacheSavingsWithKey(matched, rates, pricingMode, keyResolver)*10000) / 10000
+	st.CostUsd = math.Round(st.CostUsd*10000) / 10000
+	return st
+}
+
+// ExpandRetryErrorEvents 将单条事件中附带的重试失败信息展开为独立错误明细行（去重于主错误）。
+func ExpandRetryErrorEvents(ev spi.UsageEvent) []spi.UsageEvent {
+	errs := retryErrorList(ev)
+	if len(errs) == 0 {
+		return nil
+	}
+	out := make([]spi.UsageEvent, 0, len(errs))
+	for i, msg := range errs {
+		cp := ev
+		cp.ID = fmt.Sprintf("%s#retry:%d", ev.ID, i+1)
+		cp.Status = "error"
+		cp.Error = msg
+		cp.RetryErrors = nil
+		cp.CacheAnomaly = nil
+		out = append(out, cp)
+	}
+	return out
+}

@@ -207,7 +207,7 @@ func (c *Coordinator) runCheckinLoop() {
 				cc.RunDueAutoCheckins(c.bgCtx)
 			}
 		}
-		timer.Reset(5 * time.Minute)
+		timer.Reset(1 * time.Minute)
 	}
 }
 
@@ -561,9 +561,14 @@ func (c *Coordinator) executeWakeupTask(ctx context.Context, task spi.WakeupTask
 	task.LastStatus = "ok"
 	if entry.Failed > 0 && entry.Succeeded == 0 {
 		task.LastStatus = "failed"
+	} else if entry.Failed > 0 {
+		task.LastStatus = "partial"
 	}
 	task.LastSummary = entry.Summary
 	_ = c.repo.SaveWakeupTask(ctx, task)
 	_ = c.repo.AppendWakeupHistory(ctx, entry)
+	if c.host != nil {
+		c.host.NotifyPlatformChanged(task.Platform)
+	}
 	return entry
 }

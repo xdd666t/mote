@@ -89,6 +89,10 @@ type Quota struct {
 type AutoSwitchConfig struct {
 	AlertEnabled        bool     `json:"alertEnabled"`
 	AutoSwitchEnabled   bool     `json:"autoSwitchEnabled"`
+	ClaudeEnabled       bool     `json:"claudeEnabled"`
+	GeminiEnabled       bool     `json:"geminiEnabled"`
+	FiveHourThreshold   int      `json:"fiveHourThreshold"`
+	WeeklyThreshold     int      `json:"weeklyThreshold"`
 	GeminiThreshold     int      `json:"geminiThreshold"`
 	ClaudeThreshold     int      `json:"claudeThreshold"`
 	ScopeMode           string   `json:"scopeMode"`
@@ -187,6 +191,8 @@ type AgyCLIInstallStatus struct {
 func DefaultSettings() Settings {
 	return Settings{
 		AutoSwitch: AutoSwitchConfig{
+			ClaudeEnabled: true, GeminiEnabled: true,
+			FiveHourThreshold: 15, WeeklyThreshold: 15,
 			GeminiThreshold: 15, ClaudeThreshold: 15, ScopeMode: "all", RestartOnAutoSwitch: true,
 		},
 		SmartRefresh: PresetSmartRefreshSettings("balanced"),
@@ -196,6 +202,12 @@ func DefaultSettings() Settings {
 }
 
 func NormalizeSettings(in Settings) Settings {
+	if in.AutoSwitch.FiveHourThreshold < 0 || in.AutoSwitch.FiveHourThreshold > 100 {
+		in.AutoSwitch.FiveHourThreshold = 15
+	}
+	if in.AutoSwitch.WeeklyThreshold < 0 || in.AutoSwitch.WeeklyThreshold > 100 {
+		in.AutoSwitch.WeeklyThreshold = 15
+	}
 	if in.AutoSwitch.GeminiThreshold <= 0 || in.AutoSwitch.GeminiThreshold > 100 {
 		in.AutoSwitch.GeminiThreshold = 15
 	}
@@ -425,15 +437,27 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 			if has5h && hasWk {
 				proj.PrimaryMetric = fmt.Sprintf("%d%%/%d%%", min5h, minWk)
 				proj.Score = float64(min5h)*0.6 + float64(minWk)*0.4
+				proj.RecommendReason = fmt.Sprintf("5h %d%% · 7d %d%%", min5h, minWk)
 			} else {
 				proj.PrimaryMetric = fmt.Sprintf("%d%%", minAll)
 				proj.Score = float64(minAll)
+				proj.RecommendReason = fmt.Sprintf("剩余 %d%%", minAll)
 			}
+			claudeMin, hasClaude := minAll, false
+			for _, b := range q.Buckets {
+				if strings.Contains(strings.ToLower(b.Group+" "+b.Key), "claude") {
+					pct := hostenv.ClampQuotaInt(b.Percentage)
+					if b.ResetAt > 0 && nowMs >= b.ResetAt && (b.Live == nil || !b.Live.AnchorFromReset) {
+						pct = 100
+					}
+					if !hasClaude || pct < claudeMin {
+						claudeMin, hasClaude = pct, true
+					}
+				}
+			}
+			proj.SecondaryScore = float64(claudeMin)
 			if proj.Health == "healthy" && minAll < 20 {
 				proj.Health = "low"
-			}
-			if minAll >= 80 {
-				proj.RecommendReason = fmt.Sprintf("余量充沛 (%s)", proj.PrimaryMetric)
 			}
 		}
 		for _, b := range q.Buckets {
@@ -452,6 +476,48 @@ func (p *Plugin) ProjectSummary(accs []spi.StoredAccount, activeID string, nowMs
 	})
 }
 
+func resolveAGBucketGuardThreshold(b QuotaBucket, cfg AutoSwitchConfig) (threshold int, active bool) {
+	gl := strings.ToLower(b.Group + " " + b.Key)
+	isClaude := strings.Contains(gl, "claude") || strings.Contains(gl, "3p")
+	isGemini := strings.Contains(gl, "gemini") || strings.Contains(gl, "carbon")
+	if isClaude && !cfg.ClaudeEnabled {
+		return 0, false
+	}
+	if isGemini && !cfg.GeminiEnabled {
+		return 0, false
+	}
+	threshold = cfg.FiveHourThreshold
+	if strings.EqualFold(b.Period, "weekly") && cfg.WeeklyThreshold > 0 {
+		threshold = cfg.WeeklyThreshold
+	}
+	if isClaude && cfg.ClaudeThreshold > 0 {
+		threshold = cfg.ClaudeThreshold
+	} else if isGemini && cfg.GeminiThreshold > 0 {
+		threshold = cfg.GeminiThreshold
+	}
+	return threshold, threshold > 0
+}
+
+func matchAGAuthoritativeLowReason(q *Quota, cfg AutoSwitchConfig, nowMs int64) string {
+	if q == nil || len(q.Buckets) == 0 {
+		return ""
+	}
+	for _, b := range q.Buckets {
+		th, ok := resolveAGBucketGuardThreshold(b, cfg)
+		if !ok {
+			continue
+		}
+		pct, _ := remoteBucketAnchor(b)
+		if b.ResetAt > 0 && nowMs >= b.ResetAt && (b.Live == nil || !b.Live.AnchorFromReset) {
+			pct = 100
+		}
+		if pct <= th {
+			return fmt.Sprintf("%s 余量 %d%% ≤ %d%%", spi.NonEmptyOr(b.Label, b.Key), pct, th)
+		}
+	}
+	return ""
+}
+
 func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount, activeID string, nowMs int64) spi.AutoSwitchDecision {
 	cfg := p.loadSettings(ctx).AutoSwitch
 	if !cfg.AutoSwitchEnabled || len(accs) < 2 {
@@ -467,31 +533,13 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 	if cur == nil {
 		return spi.AutoSwitchDecision{}
 	}
-	q := decodeQuota(*cur)
-	if q == nil || len(q.Buckets) == 0 {
-		return spi.AutoSwitchDecision{}
-	}
-	reason := ""
-	for _, b := range q.Buckets {
-		pct := hostenv.ClampQuotaInt(b.Percentage)
-		if b.ResetAt > 0 && nowMs >= b.ResetAt && (b.Live == nil || !b.Live.AnchorFromReset) {
-			pct = 100
-		}
-		gl := strings.ToLower(b.Group + " " + b.Key)
-		if strings.Contains(gl, "claude") && pct < cfg.ClaudeThreshold {
-			reason = fmt.Sprintf("Claude 桶 %d%% 低于阈值 %d%%", pct, cfg.ClaudeThreshold)
-			break
-		}
-		if (strings.Contains(gl, "gemini") || strings.Contains(gl, "carbon")) && pct < cfg.GeminiThreshold {
-			reason = fmt.Sprintf("Gemini 桶 %d%% 低于阈值 %d%%", pct, cfg.GeminiThreshold)
-			break
-		}
-	}
+	reason := matchAGAuthoritativeLowReason(decodeQuota(*cur), cfg, nowMs)
 	if reason == "" {
 		return spi.AutoSwitchDecision{}
 	}
+	curScore := p.ProjectAccount(*cur, nowMs).Score
 	bestID := ""
-	bestScore := -1.0
+	bestScore := curScore
 	for _, a := range accs {
 		if a.ID == activeID {
 			continue
@@ -514,6 +562,9 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 			if !ok {
 				continue
 			}
+		}
+		if matchAGAuthoritativeLowReason(decodeQuota(a), cfg, nowMs) != "" {
+			continue
 		}
 		if proj.Score > bestScore {
 			bestScore = proj.Score

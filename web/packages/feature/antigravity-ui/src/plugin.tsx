@@ -20,6 +20,7 @@ import {
   isAntigravityDisabled,
 } from "./antigravityHelpers";
 import {
+  AntigravitySmartRefreshPresets,
   DefaultAntigravitySmartRefreshSettings,
   type AntigravityPayload,
   type AntigravityQuota,
@@ -199,4 +200,36 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
       />
     </div>
   ),
+  resolveRefreshPresetPatch: (mode, current) => {
+    const baseSmart = current.smartRefresh ?? DefaultAntigravitySmartRefreshSettings;
+    if (mode === "hybrid") {
+      return {
+        ...current,
+        strictCliMode: false,
+        smartRefresh: {
+          ...DefaultAntigravitySmartRefreshSettings,
+          ...AntigravitySmartRefreshPresets.balanced,
+          enabled: true,
+          profile: "balanced",
+        },
+      };
+    }
+    if (mode === "remote_first") {
+      return {
+        ...current,
+        strictCliMode: false,
+        smartRefresh: {
+          ...DefaultAntigravitySmartRefreshSettings,
+          ...AntigravitySmartRefreshPresets.sensitive,
+          enabled: true,
+          profile: "sensitive",
+        },
+      };
+    }
+    return {
+      ...current,
+      strictCliMode: false,
+      smartRefresh: { ...baseSmart, enabled: false },
+    };
+  },
 };

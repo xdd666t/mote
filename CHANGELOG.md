@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
 - 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
 
+## v0.1.65 (2026-12-07)
+- 大重构后全量功能与 UI 细节深度还原（保持微内核 SPI 零平台泄露与 1:1 自治分包架构不变）：补齐用量引擎未归因哨兵/cache-drop/ErrorsOnly+重试展开/促销价到期自动切回与 Frankfurter 备用汇率、7 平台用量校准与 AG 在线 Markdown 价目刷新；恢复全平台切号历史落盘、AutoGuard 权威锚点与 <= 阈值/180s 冷却、Codex/Trae 账号级代理隔离与防降级托管备份及 Cockpit 通用迁移明文导出（带强制风险确认门禁）；还原多开实例命令行存活探测、扩展目录隔离、全量合规预检、ResetProfile 保留快捷键并清理旧出口元数据及启动异常回环桥防泄漏；恢复 1 分钟自动签到巡检、Codex 定时唤醒、智能刷新漂移退避、Antigravity 三端对账/CLI 自动建目录、Codex 指定重启路径/Rollout 磁盘缓存与 WorkBuddy 冷启动解密对账；通过 TaskbarQuotaCapable SPI 还原 7 平台对称双行任务栏配额胶囊与托盘推荐二级排序，并完成刷新策略预设分平台联动与 12 项前端 UI/交互还原（OAuth 重授权直跳外部浏览器、AutoGuard 输入防抖、弹窗重开草稿刷新、代理默认绑定透传、WorkBuddy 临期预警与签到直达、过期窗口前端即时恢复、独立窗口 Store 释放等）。改动目录：backend/internal/ai/{spi,store,usage,runtime,automation,instances,transfer,tray}、backend/internal/feature/{antigravity,codex,workbuddy,trae,qoder,kiro,cursor}、web/packages/ai/{sdk,usage,workbench}、web/packages/feature/{ai-overview-ui,antigravity-ui,codex-ui,workbuddy-ui}。
+
 ## v0.1.63 (2026-12-07)
 - 将 GitHub Actions Release 工作流调整为仅 `workflow_dispatch` 手动触发，移除 `push tags: v*` 自动触发，避免本机执行 `mote-cli release publish-release` 创建发布标签后误触发云端校验失败（tag 版本错配 / 未配置 `MYGO_UPDATER_PRIVATE_KEY`），并同步提交 `v0.1.63` 版本清单；改动文件：`.github/workflows/release.yml`、`version.properties`、`mygo.config.ts`、`web/package.json`、`CHANGELOG.md`、`docs/changelog/CHANGELOG-v0.1.md`
 
@@ -35,6 +38,3 @@
 
 ## v0.1.55 (2026-12-06)
 - 全局清理「工坊」命名并移除 README 未收录的遗留功能与死代码：将百宝箱、侧边栏、命令面板、全局投递及后端/文档中的通用「工坊」统一替换为「功能」或「模块」，将「无界工坊」统一更名为「无界扩展」，同步清理已退场的文件暂存箱残留文案与 OutputActionBar、未使用的文本智能嗅探（smartSniff）、MCP 导入导出空字段、useAvailabilityQuery 及 host.moveToTrash 死 RPC，并更新设置页过时描述（改动：web/packages/{app/shell,app/desktop-ipc,core/*,domain,desktop-app,feature/{boundless-ui,settings-ui,updater-ui}}/**、backend/internal/{app,cli,core,desktophost,feature/{boundless,settings,systools}}/**、README.md、AGENTS.md、docs/architecture/multi-ai-parallel-workflow.md、.agents/skills/mote-change-delivery/SKILL.md）
-
-## v0.1.53 (2026-12-06)
-- 恢复迁移后独立用量统计窗口的顶栏拖拽与默认窗宽撑满并移除标题栏数据源徽标：在迁移后的 @mote/ai-usage/PlatformUsageView.tsx 中移除 sourceLabel 徽标以消除标题截断，补回顶栏左右空白区 startWindowDrag 原生拖拽与双击最大化，并将正文容器恢复为 max-w-[1280px] 齐平默认弹窗宽度（改动：web/packages/ai/usage/src/PlatformUsageView.tsx、web/packages/ai/usage/src/__tests__/ai-usage.test.tsx）

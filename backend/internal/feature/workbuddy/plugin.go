@@ -13,6 +13,7 @@ import (
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/ai/usage"
 )
 
 type Plugin struct {
@@ -22,6 +23,7 @@ type Plugin struct {
 	wbKeyCache    wbKeyState
 	WBKeyOverride *wbOfficialKey
 	scanner       *wbUsageScanner
+	calibrator    *usage.QuotaCalibrator
 }
 
 var (
@@ -46,6 +48,7 @@ func (p *Plugin) Init(svc spi.RuntimeServices) {
 		cacheDir = filepath.Join(svc.Host.Paths().DataDir, "ai_usage", PlatformID)
 	}
 	p.scanner = newWBUsageScanner(cacheDir)
+	p.calibrator = usage.NewQuotaCalibrator(cacheDir)
 }
 
 func (p *Plugin) openCredentials(acc spi.StoredAccount) Credentials {
@@ -127,7 +130,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	exe := p.ResolveExecutable(gs.CustomClientPaths)
 	hasCred, credPath := p.detectLocalCredential()
 	running := p.svc.Host.Launcher().IsAnyImageRunning([]string{"WorkBuddy.exe", "WorkBuddy-app.exe"})
-	matchedID := p.identifyDiskAccount(accs)
+	matchedID := p.identifyDiskAccount(ctx, accs)
 
 	st := spi.ClientStatus{
 		Platform: PlatformID, DisplayName: "WorkBuddy",
@@ -146,7 +149,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	return st, matchedID
 }
 
-func (p *Plugin) identifyDiskAccount(accs []spi.StoredAccount) string {
+func (p *Plugin) identifyDiskAccount(ctx context.Context, accs []spi.StoredAccount) string {
 	authFile := p.authFilePath()
 	if !hostenv.FileExistsRegular(authFile) || hostenv.FileExistsRegular(logoutMarkerPath(authFile)) {
 		return ""
@@ -163,6 +166,13 @@ func (p *Plugin) identifyDiskAccount(accs []spi.StoredAccount) string {
 		p.wbKeyMu.Lock()
 		cached := p.wbKeyCache.key
 		p.wbKeyMu.Unlock()
+		if cached == nil && p.svc.Host != nil && !p.svc.Host.IsolatedHost() {
+			fetchCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			if key, kErr := p.getOfficialKey(fetchCtx); kErr == nil {
+				cached = key
+			}
+			cancel()
+		}
 		if cached != nil {
 			_ = decodeWBSessionWithKey(doc, cached)
 		}

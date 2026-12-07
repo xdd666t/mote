@@ -76,7 +76,7 @@ func (f *traeUsageFetcher) saveLocked() {
 func (p *Plugin) UsageCapabilities() spi.UsageCapabilities {
 	return spi.UsageCapabilities{
 		Platform: PlatformID, Mode: "token_session", SourceKind: "cloud", SourceLabel: "Trae 云端会话账单",
-		HasCacheMetrics: true, HasPricingTable: true, CanManualSync: true,
+		HasCacheMetrics: true, HasBucketPrediction: true, HasPricingTable: true, CanManualSync: true,
 		DataSourceHint: "按需分页同步 Trae 官方 query_user_usage_group_by_session 并本地归档 90 天",
 	}
 }
@@ -118,6 +118,9 @@ func (p *Plugin) syncAccountUsage(ctx context.Context, acc spi.StoredAccount, fo
 	p.fetcher.mu.RUnlock()
 	if !force && prev.LastSyncAt > 0 && nowMs-prev.LastSyncAt < traeUsageSyncCooldownMs {
 		return nil
+	}
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
 	}
 	creds := p.openCredentials(acc)
 	accessTok := strings.TrimSpace(creds.AccessToken)
@@ -286,36 +289,97 @@ func parseSessionUsageItem(item map[string]any, acc spi.StoredAccount, pl Payloa
 	}, true
 }
 
+func (f *traeUsageFetcher) accountStatus(accID string) (string, string) {
+	if f == nil {
+		return "cloud_unfetched", ""
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if c, ok := f.accounts[accID]; ok && c.SyncStatus != "" {
+		return c.SyncStatus, c.SyncHint
+	}
+	return "cloud_unfetched", ""
+}
+
+func traePriorBudgetUsd(planLabel string) float64 {
+	p := strings.ToUpper(strings.TrimSpace(planLabel))
+	switch {
+	case strings.Contains(p, "ULTRA"):
+		return 120.0
+	case strings.Contains(p, "PRO") || strings.Contains(p, "SOLO"):
+		return 40.0
+	case strings.Contains(p, "LITE"):
+		return 20.0
+	default:
+		return 10.0
+	}
+}
+
 func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccount, events []spi.UsageEvent, rates []spi.PricingRate, pricingMode string, nowMs int64) spi.AccountUsageSummary {
 	key := p.UsageAccountKey(acc)
+	pl := decodePayload(acc)
 	q := decodeQuota(acc)
-	sum := spi.AccountUsageSummary{
-		AccountID: acc.ID, AccountKey: key, Email: acc.Identity, WindowStatus: "active",
-		WindowStartMs: nowMs - 30*24*60*60*1000, MetricMode: "usd_spent_only", SyncStatus: "ready",
-	}
+	tier := spi.NonEmptyOr(pl.PlanType, "FREE")
+	var resetAt int64
 	if q != nil {
-		sum.Tier = q.PlanLabel
-		if q.TotalUSD > 0 {
-			s, l := q.SpentUSD, q.TotalUSD
-			sum.OfficialCostUsd, sum.OfficialLimitUsd = &s, &l
+		tier = spi.NonEmptyOr(q.PlanLabel, tier)
+		resetAt = q.ResetAt
+		if resetAt == 0 {
+			resetAt = q.NextBillingAt
 		}
+	}
+	if resetAt == 0 {
+		resetAt = pl.PlanResetAt
+	}
+	win := usage.ResolveResetWindow(resetAt, usage.DefaultMonthSpanMs, nowMs, q != nil && q.RemainingPercent >= 100, acc.LastRefreshedAt)
+	st := usage.AggregateEventsForAccount(events, key, win.StartMs, nowMs, rates, pricingMode, nil)
+	syncStatus, syncHint := p.fetcher.accountStatus(acc.ID)
+	sum := spi.AccountUsageSummary{
+		AccountID: acc.ID, AccountKey: key, Email: spi.NonEmptyOr(acc.Identity, pl.Nickname),
+		Tier: strings.ToUpper(tier), WindowStatus: win.Status, WindowStartMs: win.StartMs, WindowResetMs: win.ResetMs,
+		RequestCount: st.RequestCount, SuccessCount: st.SuccessCount, ErrorCount: st.ErrorCount,
+		TotalTokens: st.TotalTokens, InputTokens: st.InputTokens, CacheReadTokens: st.CacheReadTokens, OutputTokens: st.OutputTokens,
+		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, CacheSavingsUsd: st.CacheSavingsUsd,
+		MetricMode: "usd_budget", PeriodLabel: "周期", SyncStatus: syncStatus, SyncHint: syncHint,
+		PredictionSource: "prior", PredictionConfidence: "prior",
+	}
+	if q != nil && q.UsageModel == "usd" && q.TotalUSD > 0 {
+		spent, limit := q.SpentUSD, q.TotalUSD
+		sum.OfficialCostUsd, sum.OfficialLimitUsd = &spent, &limit
+		if sum.CostUsd == 0 && spent > 0 {
+			sum.CostUsd = spent
+		}
+		rem := math.Max(0, limit-spent)
+		sum.PredictedWeeklyUsd, sum.RemainingWeeklyUsd = limit, rem
+		sum.PredictionSource, sum.PredictionConfidence = "official", "official"
+		sum.PeriodLabel = "月额"
+		remFrac := math.Max(0, math.Min(1, float64(q.RemainingPercent)/100.0))
+		sum.Buckets = []spi.BucketEstimate{{
+			BucketKey: "trae:usd", PoolKey: "trae", Period: "monthly", Label: "Trae · 月度 USD 配额",
+			RemainingFraction: remFrac, CycleStartMs: win.StartMs, ResetTimeMs: win.ResetMs,
+			PredictedTotalUsd: limit, RemainingUsd: rem,
+			ObservedCostUsd: sum.CostUsd, ObservedTokens: st.TotalTokens, ObservedRequests: st.RequestCount,
+			Confidence: "official", Source: "official",
+		}}
+		return sum
+	}
+	remFrac := 1.0
+	if q != nil && q.HasUsage {
+		remFrac = math.Max(0, math.Min(1, float64(q.RemainingPercent)/100.0))
 		if q.CreditsLimit > 0 {
 			u, t := q.CreditsUsed, q.CreditsLimit
 			sum.CreditsUsed, sum.CreditsTotal = &u, &t
 		}
 	}
-	for _, ev := range events {
-		if strings.EqualFold(ev.AccountEmail, key) && ev.TimestampMs >= sum.WindowStartMs {
-			sum.RequestCount++
-			sum.SuccessCount++
-			sum.InputTokens += ev.InputTokens
-			sum.CacheReadTokens += ev.CacheReadTokens
-			sum.OutputTokens += ev.OutputTokens
-			sum.TotalTokens += ev.InputTokens + ev.CacheReadTokens + ev.OutputTokens
-			if c, ok := usage.EstimateEventCost(ev, rates, pricingMode); ok {
-				sum.CostUsd += c
-			}
-		}
+	if p.calibrator != nil {
+		est := p.calibrator.EstimateOnly(usage.QuotaBucketInput{
+			HistoryID: "trae::" + key + "::cycle", BucketKey: "trae:cycle", PoolKey: "trae", Period: "monthly",
+			Label: "Trae · 周期配额折算", RemainingFraction: remFrac, ResetTimeMs: resetAt,
+			WindowMs: usage.DefaultMonthSpanMs, PriorBudgetUsd: traePriorBudgetUsd(tier),
+		}, st.CostUsd, st.TotalTokens, st.RequestCount, st.UnpricedCount, nowMs)
+		sum.PredictedWeeklyUsd, sum.RemainingWeeklyUsd = est.PredictedTotalUsd, est.RemainingUsd
+		sum.PredictionSource, sum.PredictionConfidence = est.Source, est.Confidence
+		sum.Buckets = []spi.BucketEstimate{est}
 	}
 	return sum
 }
@@ -324,6 +388,36 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, _ js
 	if p.fetcher != nil && !p.svc.Host.IsolatedHost() {
 		_ = p.syncAccountUsage(ctx, acc, false)
 	}
+	if p.calibrator == nil {
+		return
+	}
+	q := decodeQuota(acc)
+	if q == nil || !q.HasUsage || (q.UsageModel == "usd" && q.TotalUSD > 0) {
+		return
+	}
+	nowMs := time.Now().UnixMilli()
+	pl := decodePayload(acc)
+	resetAt := q.ResetAt
+	if resetAt == 0 {
+		resetAt = q.NextBillingAt
+	}
+	if resetAt == 0 {
+		resetAt = pl.PlanResetAt
+	}
+	res, _ := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{})
+	key := p.UsageAccountKey(acc)
+	win := usage.ResolveResetWindow(resetAt, usage.DefaultMonthSpanMs, nowMs, q.RemainingPercent >= 100, acc.LastRefreshedAt)
+	pricingMode := "standard"
+	if p.svc.Store != nil {
+		pricingMode = spi.NonEmptyOr(p.svc.Store.GetGlobalSettings(ctx).PricingMode, "standard")
+	}
+	st := usage.AggregateEventsForAccount(res.Events, key, win.StartMs, nowMs, p.PricingRates(), pricingMode, nil)
+	tier := spi.NonEmptyOr(q.PlanLabel, spi.NonEmptyOr(pl.PlanType, "FREE"))
+	p.calibrator.ObserveAndEstimate(usage.QuotaBucketInput{
+		HistoryID: "trae::" + key + "::cycle", BucketKey: "trae:cycle", PoolKey: "trae", Period: "monthly",
+		Label: "Trae · 周期配额折算", RemainingFraction: math.Max(0, math.Min(1, float64(q.RemainingPercent)/100.0)),
+		ResetTimeMs: resetAt, WindowMs: usage.DefaultMonthSpanMs, PriorBudgetUsd: traePriorBudgetUsd(tier),
+	}, st.CostUsd, st.TotalTokens, st.RequestCount, st.UnpricedCount, nowMs)
 }
 
 func (p *Plugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEntry { return nil }

@@ -180,7 +180,22 @@ const AIOverviewPageContent: React.FC = () => {
           }
           onSearchChange={setSearchQuery}
           onTogglePrivacy={() => void togglePrivacyMode()}
-          onRefreshAll={() => void refreshAll("all")}
+          onRefreshAll={() => {
+            if (!overview) {
+              void refreshAll("all");
+              return;
+            }
+            const views = overview.platforms.map((card) =>
+              resolvePlatformQuickView(card, {
+                tabFilter: tabFilters[card.descriptor.id],
+                currentFirst,
+                privacyMode: privacy,
+              }),
+            );
+            const anyScoped = views.some((v) => v.filterScoped);
+            const aggregatedKeys = anyScoped ? views.flatMap((v) => v.visibleKeys) : undefined;
+            void refreshAll("all", aggregatedKeys);
+          }}
           onOpenImport={() =>
             openDialog({ kind: "import", platform: defaultPlatform, initialTab: "file" })
           }

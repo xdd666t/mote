@@ -43,6 +43,8 @@ function readAutoCheckinDraft(settings?: Record<string, unknown>): AutoCheckinDr
 
 export interface AIHubSettingsDialogProps {
   readonly open: boolean;
+  readonly initialTab?: "general" | "linkage" | "checkin";
+  readonly initialCheckinPlatform?: string;
   readonly settings: GlobalAISettings;
   readonly catalog: readonly PlatformDescriptor[];
   readonly clients: readonly ClientStatus[];
@@ -63,6 +65,8 @@ export interface AIHubSettingsDialogProps {
 
 export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   open,
+  initialTab,
+  initialCheckinPlatform,
   settings,
   catalog,
   clients,
@@ -146,8 +150,12 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
     const justOpened = open && !wasOpenRef.current;
     wasOpenRef.current = open;
     if (!justOpened) return;
-    setTab("general");
-    setCheckinPlatform(firstCheckinId);
+    setTab(initialTab ?? "general");
+    const targetCheckin =
+      initialCheckinPlatform && checkinPlatforms.some((p) => p.id === initialCheckinPlatform)
+        ? initialCheckinPlatform
+        : firstCheckinId;
+    setCheckinPlatform(targetCheckin);
     setRestartOnSwitch(settings.restartOnSwitch);
     setPrivacyMode(settings.privacyMode);
     setPaths({ ...(settings.customClientPaths ?? {}) });
@@ -162,10 +170,10 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
       nextCheckins[cp.id] = readAutoCheckinDraft(platformSettingsByPlatform[cp.id]);
     }
     setCheckinDrafts(nextCheckins);
-    if (firstCheckinId) {
-      void reloadLogs(firstCheckinId);
+    if (targetCheckin) {
+      void reloadLogs(targetCheckin);
     }
-  }, [open, settings, platformSettingsByPlatform, firstCheckinId]);
+  }, [open, initialTab, initialCheckinPlatform, settings, platformSettingsByPlatform, firstCheckinId]);
 
   useEffect(() => {
     if (!open) return;

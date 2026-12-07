@@ -50,7 +50,8 @@ func newWBUsageScanner(cacheDir string) *wbUsageScanner {
 func (p *Plugin) UsageCapabilities() spi.UsageCapabilities {
 	return spi.UsageCapabilities{
 		Platform: PlatformID, Mode: "token_full", SourceKind: "local", SourceLabel: "WorkBuddy 本地 JSONL 与日志",
-		HasCacheMetrics: true, HasLatencyMetrics: true, HasErrorEvents: true, HasPricingTable: true, CanManualSync: true,
+		HasCacheMetrics: true, HasLatencyMetrics: true, HasErrorEvents: true, HasBucketPrediction: true,
+		HasPricingTable: true, CanManualSync: true,
 		DataSourceHint: "增量解析 ~/.workbuddy/projects/**/*.jsonl 与本地 429 限频日志",
 	}
 }
@@ -78,12 +79,10 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 		filepath.Join(appData, "WorkBuddy", "logs"),
 	}
 	events, found := p.scanner.scan(jsonlDirs, logDirs, req.ForceReparseAll || req.BypassThrottle)
-	activeKey := ""
+	singleFallback := ""
 	if p.svc.Store != nil {
-		if aid := p.svc.Store.GetActiveAccountID(ctx); aid != "" {
-			if a, ok, _ := p.svc.Store.GetAccount(ctx, aid); ok {
-				activeKey = p.UsageAccountKey(a)
-			}
+		if accs, err := p.svc.Store.ListAccounts(ctx); err == nil && len(accs) == 1 {
+			singleFallback = p.UsageAccountKey(accs[0])
 		}
 	}
 	for i := range events {
@@ -91,8 +90,8 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 			if p.svc.Events != nil {
 				events[i].AccountEmail = p.svc.Events.LookupUsageTimeline(PlatformID, events[i].TimestampMs)
 			}
-			if events[i].AccountEmail == "" {
-				events[i].AccountEmail = activeKey
+			if events[i].AccountEmail == "" && singleFallback != "" {
+				events[i].AccountEmail = singleFallback
 			}
 		}
 	}
@@ -296,47 +295,112 @@ func parseWBRateLimitLog(path string) []spi.UsageEvent {
 	return out
 }
 
+func workBuddyPriorBudgetUsd(planBadge string) float64 {
+	p := strings.ToUpper(strings.TrimSpace(planBadge))
+	switch {
+	case strings.Contains(p, "ENTERPRISE") || strings.Contains(p, "FLAGSHIP"):
+		return 120.0
+	case strings.Contains(p, "PRO"):
+		return 45.0
+	default:
+		return 15.0
+	}
+}
+
 func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccount, events []spi.UsageEvent, rates []spi.PricingRate, pricingMode string, nowMs int64) spi.AccountUsageSummary {
 	key := p.UsageAccountKey(acc)
+	pl := decodePayload(acc)
 	q := decodeQuota(acc)
-	sum := spi.AccountUsageSummary{
-		AccountID: acc.ID, AccountKey: key, Email: acc.Identity, WindowStatus: "active",
-		WindowStartMs: nowMs - 30*24*60*60*1000, MetricMode: "usd_spent_only", SyncStatus: "ok",
-	}
+	tier := "FREE"
+	var usedCr, totCr float64
+	var resetAt int64
 	if q != nil {
-		sum.Tier = q.PlanBadge
-		var used, total float64
+		tier = spi.NonEmptyOr(q.PlanBadge, tier)
+		resetAt = q.NextExpiryAt
 		for _, g := range q.Groups {
-			used += g.Used
-			total += g.Total
-		}
-		if total > 0 {
-			sum.CreditsUsed, sum.CreditsTotal = &used, &total
-		}
-	}
-	var mine []spi.UsageEvent
-	for _, ev := range events {
-		if strings.EqualFold(ev.AccountEmail, key) && ev.TimestampMs >= sum.WindowStartMs {
-			mine = append(mine, ev)
-			sum.RequestCount++
-			if ev.Status == "error" {
-				sum.ErrorCount++
-			} else {
-				sum.SuccessCount++
-			}
-			sum.InputTokens += ev.InputTokens
-			sum.CacheReadTokens += ev.CacheReadTokens
-			sum.OutputTokens += ev.OutputTokens
-			sum.TotalTokens += ev.InputTokens + ev.CacheReadTokens + ev.OutputTokens
-			if c, ok := usage.EstimateEventCost(ev, rates, pricingMode); ok {
-				sum.CostUsd += c
+			if !g.Unlimited {
+				usedCr += g.Used
+				totCr += g.Total
 			}
 		}
 	}
-	sum.CacheSavingsUsd = usage.EstimateCacheSavings(mine, rates, pricingMode)
+	remFrac := 1.0
+	if totCr > 0 {
+		remFrac = math.Max(0, math.Min(1, (totCr-usedCr)/totCr))
+	}
+	win := usage.ResolveResetWindow(resetAt, usage.DefaultMonthSpanMs, nowMs, remFrac >= 0.999, acc.LastRefreshedAt)
+	st := usage.AggregateEventsForAccount(events, key, win.StartMs, nowMs, rates, pricingMode, nil)
+	foundJSONL := false
+	if p.scanner != nil {
+		p.scanner.mu.Lock()
+		foundJSONL = p.scanner.found
+		p.scanner.mu.Unlock()
+	}
+	syncStatus, syncHint := "ready", ""
+	if !foundJSONL && st.TotalTokens == 0 {
+		syncStatus = "no_local_logs"
+		syncHint = "未在本机检测到含 usage 的 WorkBuddy JSONL 会话日志，当前展示积分包已耗汇总"
+	}
+	sum := spi.AccountUsageSummary{
+		AccountID: acc.ID, AccountKey: key, Email: spi.NonEmptyOr(pl.Nickname, spi.NonEmptyOr(acc.Identity, pl.UID)),
+		Tier: strings.ToUpper(tier), WindowStatus: win.Status, WindowStartMs: win.StartMs, WindowResetMs: win.ResetMs,
+		RequestCount: st.RequestCount, SuccessCount: st.SuccessCount, ErrorCount: st.ErrorCount,
+		TotalTokens: st.TotalTokens, InputTokens: st.InputTokens, CacheReadTokens: st.CacheReadTokens, OutputTokens: st.OutputTokens,
+		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, CacheSavingsUsd: st.CacheSavingsUsd,
+		MetricMode: "usd_budget", PeriodLabel: "周期", SyncStatus: syncStatus, SyncHint: syncHint,
+		PredictionSource: "prior", PredictionConfidence: "prior",
+	}
+	if p.calibrator != nil {
+		in := usage.QuotaBucketInput{
+			HistoryID: "workbuddy::" + key + "::cycle", BucketKey: "workbuddy:cycle", PoolKey: "workbuddy",
+			Period: "monthly", Label: "WorkBuddy · 积分包折算", RemainingFraction: remFrac,
+			ResetTimeMs: resetAt, WindowMs: usage.DefaultMonthSpanMs, PriorBudgetUsd: workBuddyPriorBudgetUsd(tier),
+		}
+		est := p.calibrator.EstimateOnly(in, st.CostUsd, st.TotalTokens, st.RequestCount, st.UnpricedCount, nowMs)
+		sum.PredictedWeeklyUsd, sum.RemainingWeeklyUsd = est.PredictedTotalUsd, est.RemainingUsd
+		sum.PredictionSource, sum.PredictionConfidence = est.Source, est.Confidence
+		sum.Buckets = []spi.BucketEstimate{est}
+	}
+	if totCr > 0 {
+		u, tot := math.Round(usedCr*100)/100, math.Round(totCr*100)/100
+		sum.CreditsUsed, sum.CreditsTotal = &u, &tot
+	}
 	return sum
 }
 
-func (p *Plugin) OnQuotaUpdated(_ context.Context, _ spi.StoredAccount, _ json.RawMessage, _ int64) {}
-func (p *Plugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEntry                 { return nil }
-func (p *Plugin) SmartRefreshTelemetry() *spi.SmartRefreshStatus                                    { return nil }
+func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, _ json.RawMessage, _ int64) {
+	if p.calibrator == nil || p.scanner == nil || p.svc.Host == nil {
+		return
+	}
+	q := decodeQuota(acc)
+	if q == nil {
+		return
+	}
+	var usedCr, totCr float64
+	for _, g := range q.Groups {
+		if !g.Unlimited {
+			usedCr += g.Used
+			totCr += g.Total
+		}
+	}
+	if totCr <= 0 {
+		return
+	}
+	nowMs := time.Now().UnixMilli()
+	res, _ := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{})
+	key := p.UsageAccountKey(acc)
+	remFrac := math.Max(0, math.Min(1, (totCr-usedCr)/totCr))
+	win := usage.ResolveResetWindow(q.NextExpiryAt, usage.DefaultMonthSpanMs, nowMs, remFrac >= 0.999, acc.LastRefreshedAt)
+	pricingMode := "standard"
+	if p.svc.Store != nil {
+		pricingMode = spi.NonEmptyOr(p.svc.Store.GetGlobalSettings(ctx).PricingMode, "standard")
+	}
+	st := usage.AggregateEventsForAccount(res.Events, key, win.StartMs, nowMs, p.PricingRates(), pricingMode, nil)
+	p.calibrator.ObserveAndEstimate(usage.QuotaBucketInput{
+		HistoryID: "workbuddy::" + key + "::cycle", BucketKey: "workbuddy:cycle", PoolKey: "workbuddy",
+		Period: "monthly", Label: "WorkBuddy · 积分包折算", RemainingFraction: remFrac,
+		ResetTimeMs: q.NextExpiryAt, WindowMs: usage.DefaultMonthSpanMs, PriorBudgetUsd: workBuddyPriorBudgetUsd(q.PlanBadge),
+	}, st.CostUsd, st.TotalTokens, st.RequestCount, st.UnpricedCount, nowMs)
+}
+func (p *Plugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEntry { return nil }
+func (p *Plugin) SmartRefreshTelemetry() *spi.SmartRefreshStatus                    { return nil }

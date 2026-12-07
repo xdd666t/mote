@@ -106,6 +106,7 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
         activeDialog.kind === "meta" ||
         activeDialog.kind === "launch" ||
         activeDialog.kind === "instance_editor" ||
+        activeDialog.kind === "proxies" ||
         activeDialog.kind === "import")
     ) {
       if (!platforms[dialogPlatform]) {
@@ -495,6 +496,8 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
       return (
         <AIHubSettingsDialog
           open
+          initialTab={activeDialog.initialTab}
+          initialCheckinPlatform={activeDialog.platform}
           settings={globalSettings}
           catalog={catalog}
           clients={allClients}
@@ -550,12 +553,13 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
         />
       );
     case "proxies": {
-      const defaultPlat = catalog[0]?.id ?? getAllAIPlatformPlugins()[0]?.id ?? "";
+      const targetPlat = activeDialog.platform || catalog[0]?.id || getAllAIPlatformPlugins()[0]?.id || "";
       return (
         <ProxyPoolDialog
           open
-          platform={defaultPlat}
+          platform={targetPlat}
           proxyProfiles={proxyProfiles}
+          platformDefaultProxy={platforms[targetPlat]?.platformProxy}
           onClose={closeDialog}
           onUpsertProxy={async (input: ProxyProfileInput) => {
             const res = (await env.backend.call(
@@ -662,12 +666,13 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
         id: a.id,
         label: maskIdentity(a.projection.title || a.identity || a.id, privacy),
       }));
+      const platLabel = getAIPlatformPlugin(activeDialog.platform)?.displayName ?? activeDialog.platform;
       return (
         <InstanceEditorDialog
           open
           platform={activeDialog.platform}
           editingInstance={editingInst}
-          defaultName={`实例 ${(snapshot?.instances.length ?? 0) + 1}`}
+          defaultName={`${platLabel} 实例 ${(snapshot?.instances.length ?? 0) + 1}`}
           accountOptions={accountOptions}
           proxyProfiles={snapshot?.proxyProfiles ?? []}
           fingerprintProfiles={snapshot?.fingerprintProfiles ?? []}
@@ -689,7 +694,7 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
               binding: proxy as unknown as Record<string, unknown>,
             })) as unknown as ProxyProbeResult
           }
-          onOpenProxyPool={() => openDialog({ kind: "proxies" })}
+          onOpenProxyPool={() => openDialog({ kind: "proxies", platform: activeDialog.platform })}
           onOpenFingerprintVault={() => openDialog({ kind: "fingerprints" })}
         />
       );
