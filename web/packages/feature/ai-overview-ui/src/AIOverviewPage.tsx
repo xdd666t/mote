@@ -198,7 +198,6 @@ const AIOverviewPageContent: React.FC = () => {
             void refreshAll("all", aggregatedKeys);
           }}
           onOpenImport={() => openDialog({ kind: "import", platform: defaultPlatform })}
-          onImportAllLocal={() => void handleImportAllLocal()}
           onOpenBackupExport={() => openDialog({ kind: "export", platform: "all" })}
           onOpenRecycleBin={() => openDialog({ kind: "recycle" })}
           onOpenSwitchHistory={() => openDialog({ kind: "history" })}
@@ -207,8 +206,9 @@ const AIOverviewPageContent: React.FC = () => {
               .then(() => showMoteToast("已完成本机登录态校准"))
               .catch((e) => showMoteToast(e instanceof Error ? e.message : "校准失败"))
           }
-          onOpenGroupManager={() => openDialog({ kind: "groups", platform: defaultPlatform })}
-          onOpenTagManager={() => openDialog({ kind: "tags", platform: defaultPlatform })}
+          onOpenGroupTagManager={() =>
+            openDialog({ kind: "group_tags", platform: defaultPlatform })
+          }
           onOpenUsageRecovery={() => openDialog({ kind: "usage_recovery", scope: "all" })}
           onOpenRefreshStrategy={() => openDialog({ kind: "refresh_strategy", scope: "all" })}
           onOpenSettings={() => openDialog({ kind: "settings" })}

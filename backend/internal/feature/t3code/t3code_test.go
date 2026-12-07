@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -280,5 +281,68 @@ func TestT3CodeRefreshTouchedAndInstanceWriteback(t *testing.T) {
 	updated, ok, err := rt.Repo.GetAccount(ctx, PlatformID, acc.ID)
 	if err != nil || !ok || p.openCredentials(updated).ClerkJWT != jwtNew {
 		t.Fatalf("expected rotated ClerkJWT persisted to store, got ok=%v err=%v", ok, err)
+	}
+}
+
+func TestT3CodeConcurrentProviderBindAndDefaultUnbindClearsHomePath(t *testing.T) {
+	peers := &fakePeers{accounts: map[string][]spi.StoredAccount{}}
+	p, env := newTestPlugin(t, peers)
+	ctx := context.Background()
+
+	peers.accounts[driverCodex] = []spi.StoredAccount{
+		{
+			ID: "cx_1", Platform: driverCodex, Identity: "c1@openai.test",
+			CredentialsSealed: hostenv.SealJSONMap(env, map[string]any{"accessToken": "cx-a1"}),
+		},
+		{
+			ID: "cx_2", Platform: driverCodex, Identity: "c2@openai.test",
+			CredentialsSealed: hostenv.SealJSONMap(env, map[string]any{"accessToken": "cx-a2"}),
+		},
+	}
+
+	// Concurrent binds to same stateDir must stay race-free and produce valid JSON
+	var wg sync.WaitGroup
+	errs := make(chan error, 6)
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		idx := i
+		go func() {
+			defer wg.Done()
+			slot := driverCodex
+			accID := "cx_1"
+			if idx%2 == 1 {
+				slot = "codex_alt"
+				accID = "cx_2"
+			}
+			_, err := p.BindProviderAccount(ctx, BindProviderReq{
+				ProviderInstanceID: slot, Driver: driverCodex, AccountID: accID,
+			})
+			if err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent BindProviderAccount failed: %v", err)
+	}
+
+	// Unbinding default codex slot must clear BOTH shadowHomePath AND homePath
+	if _, err := p.RemoveProviderBinding(ctx, RemoveProviderReq{ProviderInstanceID: driverCodex}); err != nil {
+		t.Fatalf("RemoveProviderBinding default codex: %v", err)
+	}
+	settings, err := readT3SettingsMap(p.defaultStateDir())
+	if err != nil {
+		t.Fatalf("readT3SettingsMap: %v", err)
+	}
+	insts, _ := settings["providerInstances"].(map[string]any)
+	entry, _ := insts[driverCodex].(map[string]any)
+	cfg, _ := entry["config"].(map[string]any)
+	if _, hasShadow := cfg["shadowHomePath"]; hasShadow {
+		t.Fatalf("expected shadowHomePath deleted on unbind, got %+v", cfg)
+	}
+	if _, hasHome := cfg["homePath"]; hasHome {
+		t.Fatalf("expected homePath deleted on unbind, got %+v", cfg)
 	}
 }

@@ -254,10 +254,23 @@ export const InstanceEditorDialog: React.FC<InstanceEditorDialogProps> = ({
     <MoteDialogFrame
       open={open}
       onClose={onClose}
-      title={editingInstance ? `编辑 ${label} 多开实例` : `新建 ${label} 多开实例`}
-      subtitle="完整配置隔离目录、粘性设备指纹、独立出口代理与防泄露守卫"
+      title={`${label} 多开实例`}
       size="md"
       fixedHeight="580px"
+      scrollResetKey={tab}
+      headerExtra={
+        <MoteSegmentedTabs<EditorTab>
+          variant="subtle"
+          size="sm"
+          value={tab}
+          onChange={setTab}
+          items={[
+            { id: "basic", label: "基础与隔离", icon: <Sliders size={12} />, testId: "inst-tab-basic" },
+            { id: "fingerprint", label: "设备指纹", icon: <Fingerprint size={12} />, testId: "inst-tab-fp" },
+            { id: "proxy", label: "代理防泄露", icon: <Globe size={12} />, testId: "inst-tab-proxy" },
+          ]}
+        />
+      }
       footer={
         <>
           <MoteButton variant="secondary" onClick={onClose}>取消</MoteButton>
@@ -273,16 +286,6 @@ export const InstanceEditorDialog: React.FC<InstanceEditorDialogProps> = ({
       }
     >
       <div className="flex flex-col gap-3">
-        <MoteSegmentedTabs<EditorTab>
-          variant="subtle"
-          value={tab}
-          onChange={setTab}
-          items={[
-            { id: "basic", label: "基础与隔离", icon: <Sliders size={12} />, testId: "inst-tab-basic" },
-            { id: "fingerprint", label: "设备指纹", icon: <Fingerprint size={12} />, testId: "inst-tab-fp" },
-            { id: "proxy", label: "代理与防泄露", icon: <Globe size={12} />, testId: "inst-tab-proxy" },
-          ]}
-        />
 
         {tab === "basic" && (
           <div className="flex flex-col gap-3">

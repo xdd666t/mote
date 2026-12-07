@@ -31,6 +31,7 @@ func RunArchCheckWithOptions(repoRoot string, opts ArchCheckOptions) int {
 	violations = append(violations, checkNonPortablePathTraceKeys()...)
 	violations = append(violations, checkOperationTraceUsageAndCoverage(repoRoot)...)
 	violations = append(violations, checkWebBoundaries(repoRoot, filepath.Join(repoRoot, "web", "packages"))...)
+	violations = append(violations, checkTestQualityGuardrails(repoRoot)...)
 	if opts.Scope != "" {
 		violations = append(violations, CheckScopeBoundaries(repoRoot, opts.Scope, opts.Base)...)
 	}

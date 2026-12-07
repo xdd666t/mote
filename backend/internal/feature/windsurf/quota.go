@@ -11,12 +11,25 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
 )
+
+func windsurfMetadata(apiKey string) map[string]any {
+	return map[string]any{
+		"apiKey":           apiKey,
+		"ideName":          "Windsurf",
+		"ideVersion":       "1.10.0",
+		"extensionName":    "codeium.windsurf",
+		"extensionVersion": "1.10.0",
+		"locale":           "en",
+		"os":               runtime.GOOS,
+	}
+}
 
 func (p *Plugin) connectJSONPost(ctx context.Context, endpoint string, payload map[string]any, bearerOrAuth string) (map[string]any, error) {
 	bodyBytes, _ := json.Marshal(payload)
@@ -97,34 +110,63 @@ func extractWindsurfQuota(resp map[string]any, nowMs int64) (Quota, string, stri
 		return avail, used
 	}
 
+	// Windsurf API: availablePromptCredits == monthlyPromptCredits (total quota, NOT remaining).
+	// Prefer planInfo.monthlyPromptCredits when present, fallback to planStatus.availablePromptCredits.
+	monthlyPrompt, hasMonthlyPrompt := pickNum(planInfo, "monthlyPromptCredits", "monthly_prompt_credits")
 	availPrompt, hasAvailPrompt := pickNum(planStatus, "availablePromptCredits", "available_prompt_credits")
 	usedPrompt, hasUsedPrompt := pickNum(planStatus, "usedPromptCredits", "used_prompt_credits")
-	if !hasAvailPrompt {
-		availPrompt, hasAvailPrompt = pickNum(planInfo, "monthlyPromptCredits", "monthly_prompt_credits")
+	rawPromptTotal, hasPromptTotal := monthlyPrompt, hasMonthlyPrompt
+	if !hasPromptTotal || rawPromptTotal <= 0 {
+		if hasAvailPrompt {
+			rawPromptTotal, hasPromptTotal = availPrompt, true
+		}
 	}
-	if hasAvailPrompt && availPrompt > 0 {
+	if hasPromptTotal && (rawPromptTotal > 0 || (hasUsedPrompt && usedPrompt > 0)) {
 		rawUsed := 0.0
 		if hasUsedPrompt {
 			rawUsed = usedPrompt
 		}
-		tot, used := normalizeCreditPair(availPrompt, rawUsed)
+		tot, used := normalizeCreditPair(rawPromptTotal, rawUsed)
 		rem := math.Max(0, tot-used)
-		pct := hostenv.ClampQuotaInt(int(math.Round(rem / tot * 100)))
+		pct := 0
+		if tot > 0 {
+			pct = hostenv.ClampQuotaInt(int(math.Round(rem / tot * 100)))
+		}
 		q.PromptCredits = CreditBucket{Used: used, Total: tot, Remaining: rem, Percentage: pct, Present: true}
 		q.RemainingPercent = pct
 		q.HasUsage = true
 	}
 
-	availFlex, hasAvailFlex := pickNum(planStatus, "availableFlexCredits", "available_flex_credits", "availableFlowCredits", "available_flow_credits")
-	usedFlex, hasUsedFlex := pickNum(planStatus, "usedFlexCredits", "used_flex_credits", "usedFlowCredits", "used_flow_credits")
-	if hasAvailFlex && availFlex > 0 {
+	monthlyFlex, hasMonthlyFlex := pickNum(planInfo, "monthlyFlexCredits", "monthly_flex_credits")
+	availFlex, hasAvailFlex := pickNum(planStatus,
+		"availableFlexCredits", "available_flex_credits",
+		"flexCreditsAvailable", "flex_credits_available",
+		"availableFlowCredits", "available_flow_credits",
+		"availableAddOnCredits", "available_add_on_credits",
+		"availableTopUpCredits", "available_top_up_credits",
+	)
+	usedFlex, hasUsedFlex := pickNum(planStatus,
+		"usedFlexCredits", "used_flex_credits",
+		"usedFlowCredits", "used_flow_credits",
+		"usedAddOnCredits", "used_add_on_credits",
+	)
+	rawFlexTotal, hasFlexTotal := monthlyFlex, hasMonthlyFlex
+	if !hasFlexTotal || rawFlexTotal <= 0 {
+		if hasAvailFlex {
+			rawFlexTotal, hasFlexTotal = availFlex, true
+		}
+	}
+	if hasFlexTotal && (rawFlexTotal > 0 || (hasUsedFlex && usedFlex > 0)) {
 		rawUsed := 0.0
 		if hasUsedFlex {
 			rawUsed = usedFlex
 		}
-		tot, used := normalizeCreditPair(availFlex, rawUsed)
+		tot, used := normalizeCreditPair(rawFlexTotal, rawUsed)
 		rem := math.Max(0, tot-used)
-		pct := hostenv.ClampQuotaInt(int(math.Round(rem / tot * 100)))
+		pct := 0
+		if tot > 0 {
+			pct = hostenv.ClampQuotaInt(int(math.Round(rem / tot * 100)))
+		}
 		q.AddOnCredits = CreditBucket{Used: used, Total: tot, Remaining: rem, Percentage: pct, Present: true}
 		if !q.HasUsage {
 			q.RemainingPercent = pct
@@ -162,7 +204,7 @@ func (p *Plugin) buildUpsertFromAuth1(ctx context.Context, emailHint, auth1 stri
 	}
 	nowMs := time.Now().UnixMilli()
 	statusResp, qErr := p.connectJSONPost(ctx, p.selfServeBase()+"/exa.seat_management_pb.SeatManagementService/GetUserStatus", map[string]any{
-		"metadata": map[string]any{"apiKey": ref.IDEToken, "ideName": "windsurf"},
+		"metadata": windsurfMetadata(ref.IDEToken),
 	}, ref.IDEToken)
 	q, email, name := extractWindsurfQuota(statusResp, nowMs)
 	email = spi.NonEmptyOr(email, emailHint)
@@ -204,7 +246,7 @@ func (p *Plugin) buildUpsertFromAuth1(ctx context.Context, emailHint, auth1 stri
 func (p *Plugin) buildUpsertFromSessionToken(ctx context.Context, nameHint, sessTok, acctID, orgID string) (spi.UpsertAccountCmd, error) {
 	nowMs := time.Now().UnixMilli()
 	statusResp, qErr := p.connectJSONPost(ctx, p.selfServeBase()+"/exa.seat_management_pb.SeatManagementService/GetUserStatus", map[string]any{
-		"metadata": map[string]any{"apiKey": sessTok, "ideName": "windsurf"},
+		"metadata": windsurfMetadata(sessTok),
 	}, sessTok)
 	q, email, name := extractWindsurfQuota(statusResp, nowMs)
 	name = spi.NonEmptyOr(name, nameHint)
@@ -242,7 +284,7 @@ func (p *Plugin) buildUpsertFromFirebaseKey(ctx context.Context, emailHint, apiK
 	nowMs := time.Now().UnixMilli()
 	base := p.legacyServerBase(apiServerHint)
 	resp, qErr := p.connectJSONPost(ctx, base+"/exa.seat_management_pb.SeatManagementService/GetPlanStatus", map[string]any{
-		"metadata": map[string]any{"apiKey": apiKey, "ideName": "windsurf"},
+		"metadata": windsurfMetadata(apiKey),
 	}, "")
 	q, email, name := extractWindsurfQuota(resp, nowMs)
 	email = spi.NonEmptyOr(email, emailHint)
@@ -306,17 +348,17 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		pl.DevinOrgID = spi.NonEmptyOr(ref.OrgID, pl.DevinOrgID)
 		pl.TokenType = "devin-session"
 		statusResp, err = p.connectJSONPost(ctx, p.selfServeBase()+"/exa.seat_management_pb.SeatManagementService/GetUserStatus", map[string]any{
-			"metadata": map[string]any{"apiKey": ref.IDEToken, "ideName": "windsurf"},
+			"metadata": windsurfMetadata(ref.IDEToken),
 		}, ref.IDEToken)
 	} else if tok := spi.NonEmptyOr(creds.APIKey, creds.DevinSessionToken); tok != "" {
 		if strings.HasPrefix(tok, "devin-session-token$") || pl.TokenType == "devin-session" {
 			statusResp, err = p.connectJSONPost(ctx, p.selfServeBase()+"/exa.seat_management_pb.SeatManagementService/GetUserStatus", map[string]any{
-				"metadata": map[string]any{"apiKey": tok, "ideName": "windsurf"},
+				"metadata": windsurfMetadata(tok),
 			}, tok)
 		} else {
 			base := p.legacyServerBase(pl.APIServerURL)
 			statusResp, err = p.connectJSONPost(ctx, base+"/exa.seat_management_pb.SeatManagementService/GetPlanStatus", map[string]any{
-				"metadata": map[string]any{"apiKey": tok, "ideName": "windsurf"},
+				"metadata": windsurfMetadata(tok),
 			}, "")
 		}
 	} else {

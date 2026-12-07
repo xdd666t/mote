@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -566,5 +567,37 @@ func TestAntigravityMultiPoolSummaryDoesNotLetUnusedClaudeOverrideGemini(t *test
 	if sumBoth.PredictedWeeklyUsd < 200 || sumBoth.BudgetScopeLabel != "Gemini + Claude 周额" {
 		t.Fatalf("expected combined dual-pool weekly budget (~$214) and dual scope, got pred=$%.2f scope=%q",
 			sumBoth.PredictedWeeklyUsd, sumBoth.BudgetScopeLabel)
+	}
+}
+
+func TestAntigravityCLIAuthMarkersRedactionAndLoadCodeAssist401(t *testing.T) {
+	// 1. New auth-required stderr markers ("not authenticated" / "you are not logged into antigravity")
+	for _, stderr := range []string{"Error: Not authenticated with Antigravity", "You are not logged into Antigravity. Run agy login."} {
+		_, qErr := parseAgyCLIUsageOutput(nil, []byte(stderr), false)
+		if qErr == nil || qErr.Code != "ANTIGRAVITY_QUOTA_AUTH_REQUIRED" {
+			t.Fatalf("expected ANTIGRAVITY_QUOTA_AUTH_REQUIRED for %q, got %+v", stderr, qErr)
+		}
+	}
+
+	// 2. Redaction scrubs raw JWT, ya29, 1//, proxy creds, and extra runtime secrets
+	sample := "failed with eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig12345 via http://alice:s3cr3t@10.0.0.1:8080 and custom_secret_token_99"
+	clean := sanitizeAgyDiagnosticText(sample, "custom_secret_token_99")
+	for _, leaked := range []string{"eyJhbGciOi", "alice:s3cr3t", "custom_secret_token_99"} {
+		if strings.Contains(clean, leaked) {
+			t.Fatalf("sanitizeAgyDiagnosticText leaked %q in %q", leaked, clean)
+		}
+	}
+
+	// 3. loadCodeAssist HTTP 401 propagates UNAUTHENTICATED instead of swallowing as nil
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"code":401,"message":"Invalid Credentials"}}`))
+	}))
+	defer srv.Close()
+
+	p, _, _ := newTestAntigravityPlugin(t)
+	_, _, _, _, apiErr := p.loadCodeAssist(context.Background(), srv.URL, "ya29.expired", "", "u@gmail.com")
+	if apiErr == nil || apiErr.Code != http.StatusUnauthorized || apiErr.Reason != "UNAUTHENTICATED" {
+		t.Fatalf("expected 401 UNAUTHENTICATED from loadCodeAssist, got %+v", apiErr)
 	}
 }

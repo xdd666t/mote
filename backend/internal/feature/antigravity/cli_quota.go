@@ -34,7 +34,7 @@ const (
 var (
 	agCLISemaphore  = make(chan struct{}, agCLIMaxConcurrent)
 	agSemverRe      = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
-	agTokenRedactRe = regexp.MustCompile(`(?i)(Bearer\s+[A-Za-z0-9._~+/=-]{8,}|ya29\.[A-Za-z0-9._-]{8,}|1//[A-Za-z0-9._-]{8,})`)
+	agTokenRedactRe = regexp.MustCompile(`(?i)(Bearer\s+[A-Za-z0-9._~+/=-]{8,}|ya29\.[A-Za-z0-9._-]{8,}|1//[A-Za-z0-9._-]{8,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})`)
 	agProxyRedactRe = regexp.MustCompile(`(?i)((?:https?|socks5h?)://)([^:@/\s]+:[^@/\s]+@)`)
 )
 
@@ -117,6 +117,12 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 	}
 
 	tmpHome, err := os.MkdirTemp("", "mote-agy-*")
+	if err != nil && p.svc.Host != nil && p.svc.Host.Paths().DataDir != "" {
+		fallbackBase := filepath.Join(p.svc.Host.Paths().DataDir, "tmp")
+		if mkErr := os.MkdirAll(fallbackBase, 0o700); mkErr == nil {
+			tmpHome, err = os.MkdirTemp(fallbackBase, "mote-agy-*")
+		}
+	}
 	if err != nil {
 		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: "创建隔离目录失败: " + err.Error(), FallbackOK: false}
 	}
@@ -260,7 +266,7 @@ func parseAgyCLIUsageOutput(stdout, stderr []byte, success bool) (*Quota, *agyCL
 		switch {
 		case strings.Contains(combined, "invalid_grant"):
 			return nil, &agyCLIQuotaError{Code: "INVALID_GRANT", Message: "Google 授权已失效 (invalid_grant)，请重新授权"}
-		case strings.Contains(combined, "auth required") || strings.Contains(combined, "authentication required") || strings.Contains(combined, "re-authenticate") || strings.Contains(combined, "unauthenticated"):
+		case strings.Contains(combined, "auth required") || strings.Contains(combined, "authentication required") || strings.Contains(combined, "re-authenticate") || strings.Contains(combined, "unauthenticated") || strings.Contains(combined, "not authenticated") || strings.Contains(combined, "you are not logged into antigravity"):
 			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_AUTH_REQUIRED", Message: "agy CLI 提示需要重新认证，请重新授权"}
 		case strings.Contains(combined, "account_disabled") || strings.Contains(combined, "account has been disabled"):
 			return nil, &agyCLIQuotaError{Code: "ACCOUNT_DISABLED", Message: "账号已被停用或受限 (ACCOUNT_DISABLED)，已熔断停刷"}
@@ -336,8 +342,14 @@ func parseAgyCLICreditsOutput(stdout []byte) (uint64, bool) {
 	return doc.Command.Data.RemainingCredits, true
 }
 
-func sanitizeAgyDiagnosticText(raw string) string {
-	s := agTokenRedactRe.ReplaceAllString(raw, "[REDACTED]")
+func sanitizeAgyDiagnosticText(raw string, extraSecrets ...string) string {
+	s := raw
+	for _, sec := range extraSecrets {
+		if trimmed := strings.TrimSpace(sec); len(trimmed) >= 8 {
+			s = strings.ReplaceAll(s, trimmed, "[REDACTED]")
+		}
+	}
+	s = agTokenRedactRe.ReplaceAllString(s, "[REDACTED]")
 	s = agProxyRedactRe.ReplaceAllString(s, "${1}***:***@")
 	s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
 	if len(s) > 240 {

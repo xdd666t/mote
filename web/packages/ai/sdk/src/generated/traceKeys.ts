@@ -7,7 +7,8 @@ export const AITraceDefaults = {
   "ai.backup_dialog_active_tab": "export",
   "ai.backup_export_mode": "encrypted",
   "ai.current_first": "true",
-  "ai.group_manager_platform": "",
+  "ai.group_tag_manager_platform": "",
+  "ai.group_tag_manager_tab": "groups",
   "ai.import_dialog_active_tab": "file",
   "ai.instance_editor_active_tab": "basic",
   "ai.launch_dialog_mode": "restart",
@@ -19,7 +20,6 @@ export const AITraceDefaults = {
   "ai.settings_active_tab": "general",
   "ai.settings_checkin_platform": "",
   "ai.switch_history_platform": "all",
-  "ai.tag_manager_platform": "",
   "ai.taskbar_active_platform": "",
   "ai.view_mode": "grid",
 } as const;
@@ -31,7 +31,8 @@ export const AITraceKeys = {
   aiBackupDialogActiveTab: "ai.backup_dialog_active_tab",
   aiBackupExportMode: "ai.backup_export_mode",
   aiCurrentFirst: "ai.current_first",
-  aiGroupManagerPlatform: "ai.group_manager_platform",
+  aiGroupTagManagerPlatform: "ai.group_tag_manager_platform",
+  aiGroupTagManagerTab: "ai.group_tag_manager_tab",
   aiImportDialogActiveTab: "ai.import_dialog_active_tab",
   aiInstanceEditorActiveTab: "ai.instance_editor_active_tab",
   aiLaunchDialogMode: "ai.launch_dialog_mode",
@@ -43,7 +44,6 @@ export const AITraceKeys = {
   aiSettingsActiveTab: "ai.settings_active_tab",
   aiSettingsCheckinPlatform: "ai.settings_checkin_platform",
   aiSwitchHistoryPlatform: "ai.switch_history_platform",
-  aiTagManagerPlatform: "ai.tag_manager_platform",
   aiTaskbarActivePlatform: "ai.taskbar_active_platform",
   aiViewMode: "ai.view_mode",
 } as const satisfies Record<string, AITraceKey>;
@@ -54,7 +54,8 @@ declare module "@mote/core-persistence" {
     "ai.backup_dialog_active_tab": string;
     "ai.backup_export_mode": string;
     "ai.current_first": string;
-    "ai.group_manager_platform": string;
+    "ai.group_tag_manager_platform": string;
+    "ai.group_tag_manager_tab": string;
     "ai.import_dialog_active_tab": string;
     "ai.instance_editor_active_tab": string;
     "ai.launch_dialog_mode": string;
@@ -66,7 +67,6 @@ declare module "@mote/core-persistence" {
     "ai.settings_active_tab": string;
     "ai.settings_checkin_platform": string;
     "ai.switch_history_platform": string;
-    "ai.tag_manager_platform": string;
     "ai.taskbar_active_platform": string;
     "ai.view_mode": string;
   }

@@ -186,6 +186,45 @@ func buildClientProfile(acc spi.StoredAccount, pl Payload, info map[string]any, 
 	}
 }
 
+func buildIDESecretPayloads(ch string, info, plan, usage map[string]any, accessTok, refreshTok string) (infoDoc, planDoc map[string]any, personalUsage any, enterpriseUsage any) {
+	spec := specForChannel(ch)
+	infoDoc = hostenv.DeepCloneJSONMap(info)
+	if infoDoc == nil {
+		infoDoc = map[string]any{}
+	}
+	infoDoc["token"] = accessTok
+	infoDoc["securityOauthToken"] = accessTok
+	if refreshTok != "" {
+		infoDoc["refreshToken"] = refreshTok
+	}
+	infoDoc["login_source"] = spec.IDELoginSource
+
+	planDoc = hostenv.DeepCloneJSONMap(plan)
+	if spec.IsCN {
+		if planDoc == nil {
+			planDoc = map[string]any{}
+		}
+		planDoc["login_source"] = spec.IDELoginSource
+		planDoc["login_version"] = "2.0"
+	}
+
+	if usage != nil {
+		if ent, ok := usage["enterpriseUsage"].(map[string]any); ok {
+			enterpriseUsage = hostenv.DeepCloneJSONMap(ent)
+		} else if ent, ok := usage["enterprise_usage"].(map[string]any); ok {
+			enterpriseUsage = hostenv.DeepCloneJSONMap(ent)
+		}
+		if pers, ok := usage["qoderUsage"].(map[string]any); ok {
+			personalUsage = hostenv.DeepCloneJSONMap(pers)
+		} else if strings.EqualFold(hostenv.FirstString(usage, "displayMode"), "enterprise") {
+			personalUsage = nil
+		} else {
+			personalUsage = hostenv.DeepCloneJSONMap(usage)
+		}
+	}
+	return infoDoc, planDoc, personalUsage, enterpriseUsage
+}
+
 func (p *Plugin) injectIDEStateDBAt(ch, ideRoot, dbPath string, info, plan, usage map[string]any, accessTok, refreshTok string) error {
 	if !hostenv.IsElectronSafeStorageReady(ideRoot) {
 		return errors.New("Qoder IDE 安全存储目录尚未初始化")
@@ -193,18 +232,9 @@ func (p *Plugin) injectIDEStateDBAt(ch, ideRoot, dbPath string, info, plan, usag
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		return err
 	}
-	infoCopy := hostenv.DeepCloneJSONMap(info)
-	if infoCopy == nil {
-		infoCopy = map[string]any{}
-	}
-	infoCopy["token"] = accessTok
-	infoCopy["securityOauthToken"] = accessTok
-	if refreshTok != "" {
-		infoCopy["refreshToken"] = refreshTok
-	}
-	infoCopy["login_source"] = specForChannel(ch).Marker
+	infoCopy, planCopy, personalUsage, enterpriseUsage := buildIDESecretPayloads(ch, info, plan, usage, accessTok, refreshTok)
 
-	encodeBuffer := func(v map[string]any) (string, error) {
+	encodeBuffer := func(v any) (string, error) {
 		raw, err := json.Marshal(v)
 		if err != nil {
 			return "", err
@@ -242,18 +272,29 @@ func (p *Plugin) injectIDEStateDBAt(ch, ideRoot, dbPath string, info, plan, usag
 		_, _ = db.Exec(`ROLLBACK`)
 		return err
 	}
-	if plan != nil {
-		if vp, e := encodeBuffer(plan); e == nil {
+	if planCopy != nil {
+		if vp, e := encodeBuffer(planCopy); e == nil {
 			_ = upsert(qoderIDEKeyUserPlan, vp)
 		}
 	}
-	if usage != nil {
-		if vu, e := encodeBuffer(usage); e == nil {
+	if personalUsage != nil {
+		if vu, e := encodeBuffer(personalUsage); e == nil {
 			_ = upsert(qoderIDEKeyCreditUsage, vu)
 		}
 	}
-	_, err = db.Exec(`COMMIT`)
-	return err
+	// 第 4 键：始终同步写入 enterpriseUsage（无企业配额时写入加密 null，防止残留上一个企业账号配额）
+	if ve, e := encodeBuffer(enterpriseUsage); e == nil {
+		_ = upsert(qoderIDEKeyEnterpriseUsage, ve)
+	}
+	if _, err = db.Exec(`COMMIT`); err != nil {
+		return err
+	}
+	// 写后回读校验，确保 userInfo 已落库
+	var checkVal string
+	if err := db.QueryRow(`SELECT value FROM ItemTable WHERE key = ?`, qoderIDEKeyUserInfo).Scan(&checkVal); err != nil || checkVal == "" {
+		return errors.New("Qoder IDE state.vscdb 写后回读校验失败")
+	}
+	return nil
 }
 
 // --- InstanceCapable ---

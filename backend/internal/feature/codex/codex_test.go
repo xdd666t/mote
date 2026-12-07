@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -701,5 +702,34 @@ func TestCodexCLIOneClickInstallWithSHA512AndProbe(t *testing.T) {
 	}
 	if probed := plug.DetectCodexCLI(ctx); !probed.Available || probed.Version != "0.174.0" {
 		t.Fatalf("expected DetectCodexCLI to discover managed binary, got %+v", probed)
+	}
+}
+
+func TestCodexRemainingPctValidationAndOfficialUsing401Error(t *testing.T) {
+	// 1. Missing / NaN / negative used_percent must NOT fabricate HourlyPresent=true with 100%
+	nan := math.NaN()
+	neg := -5.0
+	valid := 24.4
+	over := 115.0
+	qBad := normalizeQuota(&usageResponse{
+		RateLimit: &rateLimitInfo{
+			PrimaryWindow:   &windowInfo{UsedPercent: nil},
+			SecondaryWindow: &windowInfo{UsedPercent: &nan},
+		},
+		CodeReviewRateLimit: &rateLimitInfo{
+			PrimaryWindow: &windowInfo{UsedPercent: &neg},
+		},
+	})
+	if qBad.HourlyPresent || qBad.WeeklyPresent || qBad.CodeReviewPresent {
+		t.Fatalf("expected invalid/missing used_percent to stay non-present, got %+v", qBad)
+	}
+	qGood := normalizeQuota(&usageResponse{
+		RateLimit: &rateLimitInfo{
+			PrimaryWindow:   &windowInfo{UsedPercent: &valid},
+			SecondaryWindow: &windowInfo{UsedPercent: &over},
+		},
+	})
+	if !qGood.HourlyPresent || qGood.HourlyPercentage != 76 || !qGood.WeeklyPresent || qGood.WeeklyPercentage != 0 {
+		t.Fatalf("unexpected valid quota calculation: %+v", qGood)
 	}
 }

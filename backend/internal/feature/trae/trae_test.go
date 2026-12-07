@@ -3,6 +3,9 @@ package trae
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -134,5 +137,111 @@ func TestTraeCreditsSkipsHiddenAndSetsResetTimestamps(t *testing.T) {
 	}
 	if q.ResetAt != endSec*1000 || q.NextBillingAt != nextBillSec*1000 {
 		t.Fatalf("expected ResetAt=%d NextBillingAt=%d, got %d/%d", endSec*1000, nextBillSec*1000, q.ResetAt, q.NextBillingAt)
+	}
+}
+
+func TestTraeRegionNormalizeCookieRefreshAndScopeNormalize(t *testing.T) {
+	if normalizeTraeRegion("china-north") != "cn" || normalizeTraeRegion("singapore-central") != "sg" || normalizeTraeRegion("us-east-1") != "us" {
+		t.Fatalf("unexpected normalizeTraeRegion results")
+	}
+	plugOrigin := New()
+	if got := plugOrigin.apiOrigin(specForVariant(VariantGlobal), "", "singapore-central"); got != traeAPIOriginSG {
+		t.Fatalf("expected SG origin for singapore-central, got %q", got)
+	}
+	if got := plugOrigin.apiOrigin(specForVariant(VariantGlobal), "", "us-east-1"); got != traeAPIOriginSG {
+		t.Fatalf("expected SG origin for us-east-1, got %q", got)
+	}
+
+	var sawCookie string
+	var invalidLogin bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case traeCheckLoginPath:
+			if invalidLogin {
+				_ = json.NewEncoder(w).Encode(map[string]any{"ResponseMetadata": map[string]any{"Error": map[string]any{"Code": "20324"}}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"Result": map[string]any{"Status": "ok"}})
+		case traeGetUserInfoPath:
+			_ = json.NewEncoder(w).Encode(map[string]any{"Result": map[string]any{"UserID": "u_r1", "Email": "r@trae.cn", "ScreenName": "RegDev", "StoreRegion": "china-north"}})
+		case traePayStatusV2Path:
+			sawCookie = r.Header.Get("Cookie")
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"user_pay_identity_str": "Pro"}})
+		case traeEntUsageV2Path:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"is_credits_billing": true,
+				"user_entitlement_pack_list": []any{map[string]any{
+					"display_desc":          "Pro CN",
+					"entitlement_base_info": map[string]any{"product_type": float64(1), "quota": map[string]any{"credits_limit": float64(500)}},
+					"usage":                 map[string]any{"credits_amount": float64(100)},
+				}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	vault, _ := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	plug := New()
+	plug.CNAPIBase = srv.URL
+	rt, err := runtime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+
+	ctx := context.Background()
+	cmd := plug.buildUpsertCmd(upsertInput{
+		Email: "r@trae.cn", UserID: "u_r1", Variant: VariantCN,
+		AccessToken: "at_live", ExpiresAt: time.Now().Add(48 * time.Hour).UnixMilli(),
+		AuthRaw: map[string]any{"cookie": "sid_tt=abc123", "account": map[string]any{"scope": "trae", "extraKeep": "yes"}},
+	}, "")
+	acc, _, err := rt.Repo.UpsertAccount(ctx, cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mut, err := plug.RefreshAccount(ctx, acc, true)
+	if err != nil {
+		t.Fatalf("RefreshAccount failed: %v", err)
+	}
+	if sawCookie != "sid_tt=abc123" {
+		t.Fatalf("expected Cookie header forwarded, got %q", sawCookie)
+	}
+	var q Quota
+	_ = json.Unmarshal(mut.Quota, &q)
+	if q.RemainingPercent != 80 {
+		t.Fatalf("expected 80%% remaining, got %+v", q)
+	}
+
+	// Switch preserves unknown storage.json keys and normalizes scope "trae" -> "marscode"
+	storagePath := plug.storagePathForVariant(VariantCN)
+	_ = os.MkdirAll(filepath.Dir(storagePath), 0o700)
+	_ = os.WriteFile(storagePath, []byte(`{"unrelatedSetting":"keepMe"}`), 0o600)
+	restart := false
+	if _, err := plug.SwitchAccount(ctx, acc, spi.SwitchOptions{RestartClient: &restart}); err != nil {
+		t.Fatalf("SwitchAccount failed: %v", err)
+	}
+	rawStorage, _ := os.ReadFile(storagePath)
+	var storageDoc map[string]any
+	_ = json.Unmarshal(rawStorage, &storageDoc)
+	if storageDoc["unrelatedSetting"] != "keepMe" {
+		t.Fatalf("lost unrelated storage.json key")
+	}
+	local, err := readTraeLocalAuth(storagePath, VariantCN)
+	if err != nil {
+		t.Fatalf("readTraeLocalAuth: %v", err)
+	}
+	if accMap, _ := local.AuthRaw["account"].(map[string]any); accMap["scope"] != "marscode" {
+		t.Fatalf("expected scope normalized from trae -> marscode, got %+v", accMap)
+	}
+
+	// CheckLogin error code 20324 marks RequiresReauth=true
+	invalidLogin = true
+	mutReauth, err := plug.RefreshAccount(ctx, acc, true)
+	if err == nil || mutReauth.RequiresReauth == nil || !*mutReauth.RequiresReauth {
+		t.Fatalf("expected RequiresReauth on code 20324, mut=%+v err=%v", mutReauth, err)
 	}
 }

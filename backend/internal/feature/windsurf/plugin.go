@@ -22,6 +22,7 @@ type Plugin struct {
 	RegisterBaseURL  string
 	SelfServeBaseURL string
 	LegacyAPIServer  string
+	RetryDelay       time.Duration
 
 	oauthMu sync.Mutex
 	pending *pendingOAuth

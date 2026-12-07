@@ -338,21 +338,38 @@ func (p *Plugin) exchangeLegacyRefresh(ctx context.Context, spec variantSpec, lo
 	})
 }
 
+func normalizeTraeRegion(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "cn", "china", "china-north", "cn-north":
+		return "cn"
+	case "sg", "singapore", "singapore-central", "ap-southeast-1":
+		return "sg"
+	case "us", "us-east", "us-east-1", "us-west", "us-west-2":
+		return "us"
+	case "usttp":
+		return "usttp"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
 func (p *Plugin) apiOrigin(spec variantSpec, host, region string) string {
-	if spec.IsCN && p.CNAPIBase != "" {
+	if spec.IsCN && p.CNAPIBase != "" && p.CNAPIBase != traeAPIOriginCN {
 		return strings.TrimRight(p.CNAPIBase, "/")
 	}
-	if !spec.IsCN && p.GlobalAPIBase != "" {
+	if !spec.IsCN && p.GlobalAPIBase != "" && p.GlobalAPIBase != traeAPIOriginNormal {
 		return strings.TrimRight(p.GlobalAPIBase, "/")
 	}
 	if spec.IsCN {
 		return traeAPIOriginCN
 	}
-	switch strings.ToUpper(strings.TrimSpace(region)) {
-	case "SG", "US":
+	switch normalizeTraeRegion(region) {
+	case "sg", "us":
 		return traeAPIOriginSG
-	case "USTTP":
+	case "usttp":
 		return traeAPIOriginUSTTP
+	case "cn":
+		return traeAPIOriginCN
 	}
 	if h := strings.TrimSpace(host); strings.HasPrefix(h, "http://") || strings.HasPrefix(h, "https://") {
 		if u, err := url.Parse(h); err == nil && u.Host != "" {
@@ -367,6 +384,10 @@ func (p *Plugin) apiOrigin(spec variantSpec, host, region string) string {
 }
 
 func (p *Plugin) postJSON(ctx context.Context, endpoint, accessTok, authScheme string, payload any) (map[string]any, error) {
+	return p.postJSONWithCookie(ctx, endpoint, accessTok, authScheme, "", payload)
+}
+
+func (p *Plugin) postJSONWithCookie(ctx context.Context, endpoint, accessTok, authScheme, cookie string, payload any) (map[string]any, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -379,6 +400,9 @@ func (p *Plugin) postJSON(ctx context.Context, endpoint, accessTok, authScheme s
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "Trae/1.0.0 mote-ai")
+		if strings.TrimSpace(cookie) != "" {
+			req.Header.Set("Cookie", strings.TrimSpace(cookie))
+		}
 		if accessTok != "" {
 			if authScheme == "Cloud-IDE-JWT" {
 				req.Header.Set("Authorization", "Cloud-IDE-JWT "+accessTok)

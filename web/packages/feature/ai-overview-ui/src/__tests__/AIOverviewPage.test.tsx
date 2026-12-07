@@ -1,10 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AppEnvironmentProvider, type BackendClient } from "@mote/app-desktop-ipc";
 import type { OperationTraceManager } from "@mote/core-persistence";
 import type { OverviewSnapshot } from "@mote/ai-sdk";
 import { AIRuntimeProvider } from "@mote/ai-workbench";
 import { AIOverviewPage } from "../AIOverviewPage";
+
+afterEach(cleanup);
 
 const MOCK_OVERVIEW: OverviewSnapshot = {
   revision: 1,
@@ -136,28 +138,170 @@ const MOCK_OVERVIEW: OverviewSnapshot = {
   updatedAtMs: 1700000000000,
 };
 
-function createBackend(): BackendClient {
+function createBackend(overview: OverviewSnapshot = MOCK_OVERVIEW): {
+  readonly backend: BackendClient;
+  readonly callMock: ReturnType<typeof vi.fn>;
+} {
+  const callMock = vi.fn(async (method: string) => {
+    if (method === "ai.getOverview") return overview;
+    if (method === "ai.performCheckinAll") {
+      return { successCount: 1, alreadyCheckedCount: 0, failedCount: 0 };
+    }
+    return {};
+  });
   return {
-    call: vi.fn(async (method: string) => {
-      if (method === "ai.getOverview") return MOCK_OVERVIEW;
-      return {};
-    }),
-    subscribe: vi.fn(() => () => {}),
-    onStatusChange: vi.fn(() => () => {}),
-    getStatus: () => "connected",
-  } as unknown as BackendClient;
+    callMock,
+    backend: {
+      call: callMock,
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient,
+  };
 }
 
-const traceManager = {
-  get: () => "",
-  set: () => {},
-  subscribe: () => () => {},
-} as unknown as OperationTraceManager;
+function createStatefulTraceManager(): OperationTraceManager {
+  const state = new Map<string, string>();
+  const listeners = new Set<() => void>();
+  return {
+    get: (key: string) => state.get(key) ?? "",
+    set: (key: string, value: string) => {
+      state.set(key, value);
+      for (const fn of listeners) fn();
+    },
+    subscribe: (fn: () => void) => {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+  } as unknown as OperationTraceManager;
+}
+
+const MULTI_PLATFORM_OVERVIEW: OverviewSnapshot = {
+  ...MOCK_OVERVIEW,
+  catalog: [
+    ...MOCK_OVERVIEW.catalog,
+    {
+      id: "beta",
+      displayName: "Beta Code",
+      shortName: "Beta",
+      microCode: "BT",
+      brandColorLight: "#7C3AED",
+      brandColorDark: "#A78BFA",
+      glyphKind: "beta",
+      subtitle: "测试平台 Beta",
+      order: 2,
+      defaultPinned: false,
+      supportsOAuth: true,
+      supportsCheckin: false,
+      supportsUsage: true,
+      supportsLive: false,
+      supportsMulti: false,
+      supportsWakeup: false,
+    },
+  ],
+  platforms: [
+    ...MOCK_OVERVIEW.platforms,
+    {
+      descriptor: {
+        id: "beta",
+        displayName: "Beta Code",
+        shortName: "Beta",
+        microCode: "BT",
+        brandColorLight: "#7C3AED",
+        brandColorDark: "#A78BFA",
+        glyphKind: "beta",
+        subtitle: "测试平台 Beta",
+        order: 2,
+        defaultPinned: false,
+        supportsOAuth: true,
+        supportsCheckin: false,
+        supportsUsage: true,
+        supportsLive: false,
+        supportsMulti: false,
+        supportsWakeup: false,
+      },
+      revision: 1,
+      activeAccountId: "b-1",
+      summary: {
+        platform: "beta",
+        total: 2,
+        healthy: 0,
+        lowQuota: 1,
+        needsReauth: 1,
+        activeAccount: {
+          id: "b-1",
+          platform: "beta",
+          title: "beta-low@beta.dev",
+          planLabel: "Free",
+          tierKey: "free",
+          health: "low",
+          score: 8,
+          remainingPct: 8,
+          primaryMetric: "8%",
+          searchHaystack: "beta-low@beta.dev free low",
+          canRefresh: true,
+          canSwitch: true,
+          canCheckin: false,
+          eligibleForAuto: false,
+        },
+      },
+      client: {
+        platform: "beta",
+        displayName: "Beta Code",
+        detected: false,
+        running: false,
+        clientExeExists: false,
+        diskMatched: false,
+      },
+      accounts: [
+        {
+          id: "b-1",
+          platform: "beta",
+          title: "beta-low@beta.dev",
+          planLabel: "Free",
+          tierKey: "free",
+          health: "low",
+          score: 8,
+          remainingPct: 8,
+          primaryMetric: "8%",
+          searchHaystack: "beta-low@beta.dev free low",
+          canRefresh: true,
+          canSwitch: true,
+          canCheckin: false,
+          eligibleForAuto: false,
+        },
+        {
+          id: "b-2",
+          platform: "beta",
+          title: "beta-expired@beta.dev",
+          planLabel: "Team",
+          tierKey: "team",
+          health: "reauth",
+          score: 0,
+          remainingPct: 50,
+          primaryMetric: "50%",
+          searchHaystack: "beta-expired@beta.dev team",
+          canRefresh: true,
+          canSwitch: true,
+          canCheckin: false,
+          eligibleForAuto: false,
+        },
+      ],
+    },
+  ],
+  totalAccounts: 3,
+  healthyAccounts: 1,
+  lowQuotaAccounts: 1,
+  needsReauthAccounts: 1,
+};
 
 describe("AIOverviewPage (data-driven zero platform hardcode)", () => {
   it("renders dynamic platform card from OverviewSnapshot", async () => {
+    const { backend } = createBackend();
     render(
-      <AppEnvironmentProvider value={{ backend: createBackend(), traceManager }}>
+      <AppEnvironmentProvider value={{ backend, traceManager: createStatefulTraceManager() }}>
         <AIRuntimeProvider>
           <AIOverviewPage />
         </AIRuntimeProvider>
@@ -170,5 +314,92 @@ describe("AIOverviewPage (data-driven zero platform hardcode)", () => {
     });
     expect(screen.getByText("Alpha AI")).toBeTruthy();
     expect(screen.getByText("alice@alpha.dev")).toBeTruthy();
+  });
+
+  it("renders multi-platform health summary and triggers refresh-all and checkin-all RPCs", async () => {
+    const { backend, callMock } = createBackend(MULTI_PLATFORM_OVERVIEW);
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: createStatefulTraceManager() }}>
+        <AIRuntimeProvider>
+          <AIOverviewPage />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("overview-card-alpha")).toBeTruthy();
+      expect(screen.getByTestId("overview-card-beta")).toBeTruthy();
+    });
+
+    const pills = screen.getByTestId("ai-overview-summary-pills").textContent ?? "";
+    expect(pills).toContain("纳管账号");
+    expect(pills).toContain("3");
+    expect(pills).toContain("低额预警");
+    expect(pills).toContain("待处理");
+
+    fireEvent.click(screen.getByTestId("ai-refresh-all"));
+    await waitFor(() => {
+      expect(callMock.mock.calls.some(([m]) => m === "ai.refreshAll")).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Alpha 全签/ }));
+    await waitFor(() => {
+      expect(callMock.mock.calls.some(([m]) => m === "ai.performCheckinAll")).toBe(true);
+    });
+  });
+
+  it("filters cross-platform accounts via search popover and shows empty-state reset on miss", async () => {
+    const { backend } = createBackend(MULTI_PLATFORM_OVERVIEW);
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: createStatefulTraceManager() }}>
+        <AIRuntimeProvider>
+          <AIOverviewPage />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("overview-card-beta")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("ai-search-trigger"));
+    const input = await screen.findByTestId("ai-search-input");
+
+    fireEvent.change(input, { target: { value: "beta-low" } });
+    await waitFor(() => {
+      expect(screen.queryByTestId("overview-card-alpha")).toBeNull();
+      expect(screen.getByText("beta-low@beta.dev")).toBeTruthy();
+    });
+
+    fireEvent.change(input, { target: { value: "does-not-exist-xyz" } });
+    await waitFor(() => {
+      expect(screen.queryByText("beta-low@beta.dev")).toBeNull();
+      expect(screen.getByRole("button", { name: "重置筛选条件" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "重置筛选条件" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("overview-card-alpha")).toBeTruthy();
+    });
+  });
+
+  it("masks raw account identities when global privacyMode is enabled", async () => {
+    const privateOverview: OverviewSnapshot = {
+      ...MOCK_OVERVIEW,
+      globalSettings: { ...MOCK_OVERVIEW.globalSettings, privacyMode: true },
+    };
+    const { backend } = createBackend(privateOverview);
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: createStatefulTraceManager() }}>
+        <AIRuntimeProvider>
+          <AIOverviewPage />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("overview-card-alpha")).toBeTruthy();
+    });
+    expect(screen.getByTestId("overview-card-alpha").textContent).not.toContain("alice@alpha.dev");
   });
 });

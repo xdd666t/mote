@@ -128,7 +128,8 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 				quota, planType, statusCode, retryAfter, err = p.fetchUsage(ctx, pl, creds.AccessToken, accountHeader)
 			}
 		} else if err != nil && statusCode == http.StatusUnauthorized && officialUsing {
-			return spi.AccountMutation{}, nil
+			msg := "官方 Codex 客户端正在使用该账号且令牌暂未续期 (HTTP 401)，请等待官方客户端自动刷新后再试"
+			return spi.AccountMutation{QuotaError: &msg, TouchedRefreshed: true}, errors.New(msg)
 		}
 	}
 
@@ -275,38 +276,44 @@ func normalizeQuota(ur *usageResponse) *Quota {
 		q.ResetCreditsAvailable = ur.RateLimitResetCredits.AvailableCount
 	}
 	if ur.CodeReviewRateLimit != nil && ur.CodeReviewRateLimit.PrimaryWindow != nil {
-		q.CodeReviewPresent = true
-		q.CodeReviewPercentage = remainingPct(ur.CodeReviewRateLimit.PrimaryWindow)
+		if pct, ok := remainingPct(ur.CodeReviewRateLimit.PrimaryWindow); ok {
+			q.CodeReviewPresent = true
+			q.CodeReviewPercentage = pct
+		}
 	}
 	if ur.RateLimit == nil {
 		return q
 	}
 	if w := ur.RateLimit.PrimaryWindow; w != nil {
-		q.HourlyPresent = true
-		q.HourlyPercentage = remainingPct(w)
-		q.HourlyResetAt = resetAtMs(w)
-		q.HourlyWindowMinutes = windowMins(w)
+		if pct, ok := remainingPct(w); ok {
+			q.HourlyPresent = true
+			q.HourlyPercentage = pct
+			q.HourlyResetAt = resetAtMs(w)
+			q.HourlyWindowMinutes = windowMins(w)
+		}
 	}
 	if w := ur.RateLimit.SecondaryWindow; w != nil {
-		q.WeeklyPresent = true
-		q.WeeklyPercentage = remainingPct(w)
-		q.WeeklyResetAt = resetAtMs(w)
-		q.WeeklyWindowMinutes = windowMins(w)
+		if pct, ok := remainingPct(w); ok {
+			q.WeeklyPresent = true
+			q.WeeklyPercentage = pct
+			q.WeeklyResetAt = resetAtMs(w)
+			q.WeeklyWindowMinutes = windowMins(w)
+		}
 	}
 	return q
 }
 
-func remainingPct(w *windowInfo) int {
-	if w == nil || w.UsedPercent == nil || math.IsNaN(*w.UsedPercent) || math.IsInf(*w.UsedPercent, 0) {
-		return 100
+func remainingPct(w *windowInfo) (int, bool) {
+	if w == nil || w.UsedPercent == nil || math.IsNaN(*w.UsedPercent) || math.IsInf(*w.UsedPercent, 0) || *w.UsedPercent < 0 {
+		return 0, false
 	}
-	if *w.UsedPercent <= 0 {
-		return 100
+	if *w.UsedPercent == 0 {
+		return 100, true
 	}
 	if *w.UsedPercent >= 100 {
-		return 0
+		return 0, true
 	}
-	return hostenv.ClampQuotaInt(int(math.Ceil(100.0 - *w.UsedPercent)))
+	return hostenv.ClampQuotaInt(int(math.Ceil(100.0 - *w.UsedPercent))), true
 }
 
 func windowMins(w *windowInfo) int64 {

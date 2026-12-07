@@ -407,3 +407,54 @@ func TestZCodeBuiltinOAuthWebViewAutoInterceptAndCancel(t *testing.T) {
 		t.Fatalf("expected builtin window not opened when useBuiltinWindow=false")
 	}
 }
+
+func TestZCodeCryptoV2EnvAndRefreshErrorPaths(t *testing.T) {
+	home := t.TempDir()
+	credsPath := filepath.Join(home, ".zcode", "v2", "credentials.json")
+	secretText := "env-master-key-material-32-bytes-long-secret"
+	envKey := sha256.Sum256([]byte(secretText))
+	t.Setenv("ZCODE_CREDENTIAL_SECRET", secretText)
+	fp := sha256.Sum256(envKey[:])
+	payload, err := encryptPayloadGCM("v2-env-secret", envKey)
+	if err != nil {
+		t.Fatalf("encryptPayloadGCM: %v", err)
+	}
+	cipherText := credentialV2Prefix + "env:" + hex.EncodeToString(fp[:])[:24] + ":" + payload
+	plain, err := decryptCredentialValue(cipherText, credsPath, home, nil, map[string][32]byte{})
+	if err != nil || plain != "v2-env-secret" {
+		t.Fatalf("decrypt enc:v2:env failed: got %q err=%v", plain, err)
+	}
+
+	// HTTP 401 -> RequiresReauth=true, HTTP 429 -> non-reauth rate-limit
+	var status int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	rt, plug, _ := setupZCodeTest(t)
+	plug.ZCodeBaseURL = srv.URL
+	plug.ZaiAPIBaseURL = srv.URL
+	plug.BigModelBaseURL = srv.URL
+	plug.BigModelOpenURL = srv.URL
+
+	ctx := context.Background()
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "zc_err_1", Platform: PlatformID, PartitionKey: PartitionZai, Identity: "err@zai.test",
+		CredentialsSealed: plug.sealCredentials(Credentials{AccessToken: "at", ZCodeJWTToken: "jwt"}),
+		Payload:           hostenv.MustMarshalJSON(Payload{Provider: PartitionZai, AuthMode: AuthModeOAuth}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	status = http.StatusUnauthorized
+	mut401, err := plug.RefreshAccount(ctx, acc, true)
+	if err == nil || mut401.RequiresReauth == nil || !*mut401.RequiresReauth {
+		t.Fatalf("expected 401 RequiresReauth=true, mut=%+v err=%v", mut401, err)
+	}
+	status = http.StatusTooManyRequests
+	mut429, err := plug.RefreshAccount(ctx, acc, true)
+	if err == nil || (mut429.RequiresReauth != nil && *mut429.RequiresReauth) {
+		t.Fatalf("expected 429 non-reauth error, mut=%+v err=%v", mut429, err)
+	}
+}

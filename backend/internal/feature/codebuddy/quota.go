@@ -295,6 +295,9 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	if credsChanged {
 		sealed := p.sealCredentials(creds)
 		mut.CredentialsSealed = &sealed
+		if p.pointerPointsTo(pl.Partition, acc.ID) {
+			_ = p.writeCLIAuthFileWithRetry(acc, pl, creds)
+		}
 	}
 	return mut, nil
 }

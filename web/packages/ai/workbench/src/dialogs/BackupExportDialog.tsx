@@ -300,28 +300,27 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
     <MoteDialogFrame
       open={open}
       onClose={onClose}
-      title={isSingleAccount ? "导出账号" : "备份管理与账号导出"}
-      subtitle={
-        isSingleAccount
-          ? "单账号分享导出：已自动剥离个人分组、标签、备注与排序，方便安全分享"
-          : "支持 Mote v2 加密压缩备份、零凭据脱敏清单与本机密钥库托管备份"
-      }
+      title={isSingleAccount ? "导出账号" : "备份与导出"}
       size="lg"
       fixedHeight={isSingleAccount ? undefined : "590px"}
+      scrollResetKey={tab}
       testId="ai-backup-export-dialog"
-    >
-      <div className="flex flex-col gap-3.5">
-        {!isSingleAccount && (
+      headerExtra={
+        !isSingleAccount ? (
           <MoteSegmentedTabs
             variant="subtle"
+            size="sm"
             value={tab}
             onChange={setTab}
             items={[
-              { id: "export", label: "账号导出", icon: <ShieldCheck size={13} />, testId: "backup-tab-export" },
-              { id: "backups", label: `加密托管备份 (${backups.length})`, icon: <Archive size={13} />, testId: "backup-tab-list" },
+              { id: "export", label: "账号导出", icon: <ShieldCheck size={12} />, testId: "backup-tab-export" },
+              { id: "backups", label: `托管备份 (${backups.length})`, icon: <Archive size={12} />, testId: "backup-tab-list" },
             ]}
           />
-        )}
+        ) : undefined
+      }
+    >
+      <div className="flex flex-col gap-3.5">
 
         {errorText && (
           <div

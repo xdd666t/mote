@@ -285,19 +285,28 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
     }
   };
 
-  const checkinNames = checkinPlatforms.map((p) => p.label).join(" / ");
-  const subtitleText = checkinNames
-    ? `配置切号行为、客户端路径、三端联动、WSL 同步与 ${checkinNames} 错峰自动签到`
-    : "配置切号行为、客户端路径、多端联动与错峰自动签到";
-
   return (
     <MoteDialogFrame
       open={open}
       onClose={onClose}
-      title="AI 额度中心设置"
-      subtitle={subtitleText}
+      title="AI 中心设置"
       size="md"
       fixedHeight="580px"
+      scrollResetKey={tab}
+      testId="aihub-settings-dialog"
+      headerExtra={
+        <MoteSegmentedTabs
+          variant="subtle"
+          size="sm"
+          value={tab}
+          onChange={setTab}
+          items={[
+            { id: "general", label: "常规与路径", icon: <Settings2 size={12} /> },
+            { id: "linkage", label: "多端联动", icon: <Link2 size={12} /> },
+            { id: "checkin", label: "自动签到", icon: <CalendarCheck2 size={12} /> },
+          ]}
+        />
+      }
       footer={
         <>
           <MoteButton variant="secondary" onClick={onClose}>
@@ -315,16 +324,6 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
       }
     >
       <div className="flex flex-col gap-3.5">
-        <MoteSegmentedTabs
-          variant="subtle"
-          value={tab}
-          onChange={setTab}
-          items={[
-            { id: "general", label: "常规与路径", icon: <Settings2 size={13} /> },
-            { id: "linkage", label: "三端与 WSL 联动", icon: <Link2 size={13} /> },
-            { id: "checkin", label: "自动签到与日志", icon: <CalendarCheck2 size={13} /> },
-          ]}
-        />
 
         {tab === "general" && (
           <div className="flex flex-col gap-3.5">

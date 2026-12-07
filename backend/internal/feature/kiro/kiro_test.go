@@ -41,6 +41,25 @@ func TestKiroHashQuotaSwitchWritebackAndLedger(t *testing.T) {
 		t.Fatalf("unexpected parsed quota: %+v", q)
 	}
 
+	// Heterogeneous usageBreakdownList: must pick CREDIT as primary (not sum with non-credit buckets) while preserving all items in Breakdowns
+	qMulti := parseKiroQuota(map[string]any{
+		"subscriptionInfo": map[string]any{"subscriptionTitle": "Kiro Power", "type": "POWER"},
+		"usageBreakdownList": []any{
+			map[string]any{"resourceType": "INLINE_COMPLETIONS", "displayName": "Completions", "usageLimitWithPrecision": 9000.0, "currentUsageWithPrecision": 0.0},
+			map[string]any{"type": "CREDIT", "resourceType": "CREDIT", "displayName": "Credits", "usageLimitWithPrecision": 1000.0, "currentUsageWithPrecision": 250.0},
+		},
+	})
+	if !qMulti.HasCredits || qMulti.CreditsTotal != 1000 || qMulti.CreditsUsed != 250 || qMulti.RemainingPercent != 75 || len(qMulti.Breakdowns) != 2 {
+		t.Fatalf("expected primary CREDIT bucket only (not summed with 9000 completions), got %+v", qMulti)
+	}
+
+	// profileArn region must override idcRegion in mgmtURL
+	plugRegion := New()
+	gotURL := plugRegion.mgmtURL("us-east-1", "arn:aws:codewhisperer:eu-west-1:123456789012:profile/abc")
+	if gotURL == "" || gotURL[:36] != "https://management.eu-west-1.kiro.de" {
+		t.Fatalf("expected eu-west-1 from profileArn, got %q", gotURL)
+	}
+
 	dir := t.TempDir()
 	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
 	if err != nil {
@@ -193,6 +212,51 @@ func TestKiroRefresh401RetryTransientNonReauthAndActiveStatus(t *testing.T) {
 	if mut503.RequiresReauth != nil && *mut503.RequiresReauth {
 		t.Fatalf("expected transient 503 NOT to set RequiresReauth")
 	}
+
+	// 1b. IdC 账号缺少 clientSecret 时绝不能回落到 Social /refreshToken
+	idcBroken, _, _ := rt.Repo.UpsertAccount(ctx, plug.buildUpsertCmd(upsertInput{
+		Email: "idc@kiro.dev", AuthMethod: "IdC", ClientID: "cid_only", ClientIDHash: computeClientIDHash("https://view.awsapps.com/start"),
+		AccessToken: "at_old", RefreshToken: "rt_idc", ExpiresAt: time.Now().Add(-time.Minute).UnixMilli(),
+	}, ""))
+	mutIDC, err := plug.RefreshAccount(ctx, idcBroken, true)
+	if err == nil || mutIDC.RequiresReauth == nil || !*mutIDC.RequiresReauth {
+		t.Fatalf("expected IdC missing clientSecret to fail permanently with RequiresReauth, mut=%+v err=%v", mutIDC, err)
+	}
+
+	// 1c. Enterprise Start URL 必须校验 https://*.awsapps.com
+	prodPlug := New()
+	if _, err := prodPlug.startIDCOAuth(ctx, "enterprise", "https://evil.example.com/start", "us-east-1", ""); err == nil {
+		t.Fatalf("expected non-awsapps.com enterprise start URL to be rejected")
+	}
+
+	// 1d. external_idp 刷新路径 & 403 TEMPORARILY_SUSPENDED 封禁识别
+	var extRefreshed bool
+	extSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth2/v2.0/token":
+			extRefreshed = true
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ext_at_new", "refresh_token": "ext_rt_new", "expires_in": 3600})
+		case "/Get-Usage-Limits":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"reason":"TEMPORARILY_SUSPENDED"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer extSrv.Close()
+	plug.AuthBaseURL = extSrv.URL
+	plug.MgmtBaseURL = extSrv.URL
+	extAcc, _, _ := rt.Repo.UpsertAccount(ctx, plug.buildUpsertCmd(upsertInput{
+		Email: "ext@corp.dev", AuthMethod: "external_idp", ClientID: "entra-cid",
+		AccessToken: "ext_at_old", RefreshToken: "ext_rt_old", ExpiresAt: time.Now().Add(-time.Minute).UnixMilli(),
+		AuthRaw: map[string]any{"tokenEndpoint": extSrv.URL + "/oauth2/v2.0/token"},
+	}, ""))
+	mutBan, err := plug.RefreshAccount(ctx, extAcc, true)
+	if err == nil || !extRefreshed || mutBan.Status == nil || *mutBan.Status != "banned" {
+		t.Fatalf("expected external_idp refresh + 403 TEMPORARILY_SUSPENDED -> banned, extRefreshed=%v mut=%+v err=%v", extRefreshed, mutBan, err)
+	}
+	plug.AuthBaseURL = srv.URL
+	plug.MgmtBaseURL = srv.URL
 
 	// 2. Get-Usage-Limits 首次 401 -> 自动刷新 token + 重试一次 -> 成功且 Status="active"
 	tokenStatus = http.StatusOK

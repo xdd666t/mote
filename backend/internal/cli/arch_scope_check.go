@@ -183,8 +183,9 @@ func RunTestFeature(repoRoot, featureID string) int {
 			fmt.Fprintf(os.Stderr, "[arch test-feature:%s] 前端单测失败: %v\n", featureID, err)
 			return 1
 		}
-	} else {
-		fmt.Printf("[arch test-feature:%s] 2/3 前端模块暂无 __tests__，跳过 Vitest\n", featureID)
+	} else if dirExists(filepath.Join(frontendDir, "src")) {
+		fmt.Fprintf(os.Stderr, "[arch test-feature:%s] 前端模块 %s 缺少 src/__tests__ 测试目录，禁止静默跳过 Vitest\n", featureID, frontendDir)
+		return 1
 	}
 
 	fmt.Printf("[arch test-feature:%s] 3/3 执行架构边界与 --scope %s 越界门禁...\n", featureID, featureID)

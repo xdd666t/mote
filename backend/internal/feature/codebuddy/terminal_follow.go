@@ -156,8 +156,8 @@ func (p *Plugin) InstallTerminalFollow(ctx context.Context) (TerminalFollowStatu
 			return TerminalFollowStatus{}, fmt.Errorf("写入 Profile 失败 (%s): %w", prof, err)
 		}
 	}
-	// 如当前已有激活 CodeBuddy 账号且指针不存在，则同步写入指针（零明文凭据）
-	if p.svc.Store != nil {
+	// 如当前已有激活 CodeBuddy 账号且指针不存在，则同步写入指针（保留既有合法指针不覆盖）
+	if p.svc.Store != nil && !p.GetTerminalFollowStatus().PointerExists {
 		if activeID := p.svc.Store.GetActiveAccountID(ctx); activeID != "" {
 			if acc, ok, _ := p.svc.Store.GetAccount(ctx, activeID); ok {
 				p.syncTerminalFollowPointerBestEffort(decodePayload(acc).Partition, acc.ID)
@@ -165,6 +165,34 @@ func (p *Plugin) InstallTerminalFollow(ctx context.Context) (TerminalFollowStatu
 		}
 	}
 	return p.GetTerminalFollowStatus(), nil
+}
+
+// ClearTerminalPointerIfMatching 仅当终端跟随指针当前指向目标 (partition, accountID) 时清除指针，避免误删其他活跃账号指针。
+func ClearTerminalPointerIfMatching(dataDir, partition, accountID string) error {
+	if strings.TrimSpace(dataDir) == "" || strings.TrimSpace(accountID) == "" {
+		return nil
+	}
+	ptrPath := filepath.Join(dataDir, terminalPointerFileName)
+	raw, err := os.ReadFile(ptrPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var ptr terminalFollowPointer
+	if json.Unmarshal(raw, &ptr) != nil {
+		return nil
+	}
+	if NormalizePartition(ptr.Partition) == NormalizePartition(partition) && strings.TrimSpace(ptr.AccountID) == strings.TrimSpace(accountID) {
+		return PublishTerminalPointer(dataDir, partition, "", "")
+	}
+	return nil
+}
+
+func (p *Plugin) pointerPointsTo(partition, accountID string) bool {
+	st := p.GetTerminalFollowStatus()
+	return st.PointerExists && NormalizePartition(st.ActivePartition) == NormalizePartition(partition) && strings.TrimSpace(st.ActiveAccountID) == strings.TrimSpace(accountID)
 }
 
 func (p *Plugin) UninstallTerminalFollow() (TerminalFollowStatus, error) {
@@ -196,19 +224,11 @@ func buildTerminalProfileBlock(pointerPath, goos string) string {
 	if goos == "windows" {
 		esc := strings.ReplaceAll(pointerPath, `'`, `''`)
 		return fmt.Sprintf(`%s
-# Managed by Mote: bare 'codebuddy' command follows the active Mote CodeBuddy account (secret-free pointer).
+# Managed by Mote: bare 'codebuddy' command checks Mote secret-free follow pointer before launching the real binary.
 function global:codebuddy {
-    if ($args.Count -eq 0) {
-        $pointer = '%s'
-        if (Test-Path -LiteralPath $pointer) {
-            try {
-                $p = Get-Content -LiteralPath $pointer -Raw | ConvertFrom-Json
-                if ($p.version -eq 1 -and $p.accountId) {
-                    $env:MOTE_CODEBUDDY_ACCOUNT_ID = $p.accountId
-                    $env:MOTE_CODEBUDDY_PARTITION = $p.partition
-                }
-            } catch {}
-        }
+    $pointer = '%s'
+    if ($args.Count -eq 0 -and (Test-Path -LiteralPath $pointer)) {
+        try { $null = Get-Content -LiteralPath $pointer -Raw | ConvertFrom-Json } catch {}
     }
     $real = Get-Command codebuddy -CommandType Application -All | Select-Object -First 1
     if ($real) { & $real.Source @args } else { Write-Error 'codebuddy command not found' }
@@ -218,15 +238,15 @@ function global:codebuddy {
 	}
 	esc := strings.ReplaceAll(pointerPath, `'`, `'\''`)
 	return fmt.Sprintf(`%s
-# Managed by Mote: bare 'codebuddy' command follows the active Mote CodeBuddy account (secret-free pointer).
+# Managed by Mote: bare 'codebuddy' command checks Mote secret-free follow pointer before launching the real binary.
 codebuddy() {
   if [ "$#" -eq 0 ] && [ -f '%s' ]; then
-    export MOTE_CODEBUDDY_POINTER='%s'
+    :
   fi
   command codebuddy "$@"
 }
 %s
-`, profileBlockStart, esc, esc, profileBlockEnd)
+`, profileBlockStart, esc, profileBlockEnd)
 }
 
 func removeManagedProfileBlock(content string) (string, bool) {

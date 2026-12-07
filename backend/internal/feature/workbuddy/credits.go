@@ -78,7 +78,7 @@ func mergeWBResourceV59(summary map[string]any, paid, free []any) map[string]any
 	appendUnique := func(list []any) {
 		for _, item := range list {
 			if m, ok := item.(map[string]any); ok {
-				if resID := strings.TrimSpace(scalarString(m["ResourceId"])); resID != "" {
+				if resID := hostenv.FirstStringOrNumber(m, "ResourceId", "resourceId"); resID != "" {
 					if _, dup := seen[resID]; dup {
 						continue
 					}

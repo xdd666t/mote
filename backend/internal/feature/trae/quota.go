@@ -50,7 +50,19 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 			pl.ExpiresAt = local.ExpiresAt
 		}
 	}
-	origin := p.apiOrigin(spec, hostenv.FirstString(authRaw, "host", "loginHost"), pl.Region)
+	profileRaw, serverRaw := parseJSONStr(creds.ProfileRaw), parseJSONStr(creds.ServerRaw)
+	regionHint := spi.NonEmptyOr(
+		pl.Region,
+		spi.NonEmptyOr(
+			hostenv.FirstString(authRaw, "storeRegion", "aiRegion", "loginRegion", "region"),
+			spi.NonEmptyOr(
+				hostenv.ExtractNestedString(profileRaw, []string{"Result", "StoreRegion"}, []string{"Result", "AIRegion"}, []string{"storeRegion"}),
+				hostenv.FirstString(serverRaw, "storeRegion", "aiRegion", "loginRegion", "region"),
+			),
+		),
+	)
+	cookieHdr := hostenv.FirstString(authRaw, "cookie", "Cookie")
+	origin := p.apiOrigin(spec, hostenv.FirstString(authRaw, "host", "loginHost"), regionHint)
 	if !protectedLive && refreshTok != "" && (pl.ExpiresAt <= 0 || pl.ExpiresAt-time.Now().UnixMilli() <= traeRefreshWindowMs) {
 		if newAT, newRT, newExp, refErr := p.tryRefreshToken(ctx, spec, origin, accessTok, refreshTok, authRaw, dkRaw); refErr == nil && newAT != "" {
 			accessTok, creds.AccessToken, credsChanged = newAT, newAT, true
@@ -128,7 +140,7 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	var entRaw, usageRaw map[string]any
 	var errs []string
 	for _, path := range payPaths {
-		resp, err := p.postJSON(ctx, strings.TrimRight(origin, "/")+path, accessTok, "Cloud-IDE-JWT", map[string]any{})
+		resp, err := p.postJSONWithCookie(ctx, strings.TrimRight(origin, "/")+path, accessTok, "Cloud-IDE-JWT", cookieHdr, map[string]any{})
 		if err != nil {
 			errs = append(errs, path+": "+err.Error())
 			continue
@@ -146,7 +158,7 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		break
 	}
 	for _, path := range usagePaths {
-		resp, err := p.postJSON(ctx, strings.TrimRight(origin, "/")+path, accessTok, "Cloud-IDE-JWT", usageBody)
+		resp, err := p.postJSONWithCookie(ctx, strings.TrimRight(origin, "/")+path, accessTok, "Cloud-IDE-JWT", cookieHdr, usageBody)
 		if err != nil {
 			errs = append(errs, path+": "+err.Error())
 			continue
@@ -155,7 +167,7 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		break
 	}
 	if spec.IsCN && !isTraeCreditsBilling(usageRaw) {
-		if listResp, err := p.postJSON(ctx, strings.TrimRight(origin, "/")+traeCNEntitlementListPath, accessTok, "Cloud-IDE-JWT", usageBody); err == nil {
+		if listResp, err := p.postJSONWithCookie(ctx, strings.TrimRight(origin, "/")+traeCNEntitlementListPath, accessTok, "Cloud-IDE-JWT", cookieHdr, usageBody); err == nil {
 			listResp["_source"] = "user_current_entitlement_list"
 			usageRaw = listResp
 		}

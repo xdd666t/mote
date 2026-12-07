@@ -110,21 +110,72 @@ func readProtoField(data []byte, wantField, wantWire uint64) ([]byte, bool) {
 }
 
 func isUnifiedUsage(raw map[string]any, membership string) bool {
+	tier := strings.ToLower(strings.TrimSpace(membership))
+	tierUnified := tier == "super" || strings.HasPrefix(tier, "unified_")
 	if raw == nil {
-		return strings.HasPrefix(strings.ToLower(membership), "unified_")
+		return tierUnified
 	}
 	if b, ok := raw["isMerged"].(bool); ok && b {
 		return true
 	}
 	pi, _ := raw["planInfo"].(map[string]any)
-	per := strings.ToLower(spi.NonEmptyOr(hostenv.FirstString(pi, "includedUsagePeriod", "included_usage_period"), hostenv.FirstString(raw, "includedUsagePeriod")))
-	if per == "weekly" || per == "included_usage_period_weekly" || per == "2" {
+	if pi == nil {
+		pi, _ = raw["plan_info"].(map[string]any)
+	}
+	perVal := hostenv.FirstNonNil(
+		func() any {
+			if pi != nil {
+				return hostenv.FirstNonNil(pi["includedUsagePeriod"], pi["included_usage_period"])
+			}
+			return nil
+		}(),
+		raw["includedUsagePeriod"],
+		raw["included_usage_period"],
+	)
+	if perVal != nil {
+		switch v := perVal.(type) {
+		case float64:
+			if int(v) == 2 {
+				return true
+			}
+			if int(v) == 1 {
+				return false
+			}
+		case int:
+			if v == 2 {
+				return true
+			}
+			if v == 1 {
+				return false
+			}
+		case string:
+			per := strings.ToLower(strings.TrimSpace(v))
+			if per == "weekly" || per == "included_usage_period_weekly" || per == "2" {
+				return true
+			}
+			if per == "monthly" || per == "included_usage_period_monthly" || per == "1" {
+				return false
+			}
+		}
+	}
+	if tierUnified {
 		return true
 	}
-	if per == "monthly" || per == "included_usage_period_monthly" || per == "1" {
-		return false
+	if b, ok := raw["unifiedIncludedUsage"].(bool); ok && b {
+		return true
 	}
-	return strings.HasPrefix(strings.ToLower(membership), "unified_")
+	if b, ok := raw["unified_included_usage"].(bool); ok && b {
+		return true
+	}
+	for _, key := range []string{"includedUsageResetsAt", "included_usage_resets_at"} {
+		if pi != nil && pi[key] != nil {
+			return true
+		}
+		if raw[key] != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func parseCursorQuota(membership string, isEnterprise bool, raw map[string]any, sand *SandUsage) *Quota {
