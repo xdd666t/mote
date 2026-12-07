@@ -124,6 +124,9 @@ type BucketEstimate struct {
 	ObservedRequests      int                  `json:"observedRequests"`
 	CleanDeltaFraction    float64              `json:"cleanDeltaFraction,omitempty"`
 	CleanSegmentCount     int                  `json:"cleanSegmentCount,omitempty"`
+	CleanObservedCostUsd  float64              `json:"cleanObservedCostUsd,omitempty"`
+	CleanRequests         int                  `json:"cleanRequests,omitempty"`
+	RatioHintSource       string               `json:"ratioHintSource,omitempty"`
 	Confidence            string               `json:"confidence"`
 	Source                string               `json:"source"`
 	TierPoolSource        bool                 `json:"tierPoolSource,omitempty"`
@@ -202,6 +205,8 @@ type AccountUsageSummary struct {
 	Predicted5hUsd        float64          `json:"predicted5hUsd"`
 	PredictionSource      string           `json:"predictionSource"`
 	PredictionConfidence  string           `json:"predictionConfidence"`
+	BudgetScopeLabel      string           `json:"budgetScopeLabel,omitempty"`
+	CalibrationNote       string           `json:"calibrationNote,omitempty"`
 	Buckets               []BucketEstimate `json:"buckets,omitempty"`
 	MetricMode            string           `json:"metricMode"` // usd_budget | usd_spent_only | credits_ledger
 	PeriodLabel           string           `json:"periodLabel,omitempty"`

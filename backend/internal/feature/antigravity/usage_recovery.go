@@ -263,6 +263,10 @@ func (p *Plugin) RebuildUsageCalibration(_ context.Context, accs []spi.StoredAcc
 		key := p.UsageAccountKey(acc)
 		mine := byAcc[key]
 		tier := spi.NonEmptyOr(q.SubscriptionTier, "FREE")
+		obsAtMs := q.UpdatedAt
+		if obsAtMs <= 0 || obsAtMs > nowMs {
+			obsAtMs = nowMs
+		}
 		accCalibrated := false
 		for _, b := range q.Buckets {
 			pool := bucketPoolKey(b.Group, b.Key)
@@ -274,6 +278,14 @@ func (p *Plugin) RebuildUsageCalibration(_ context.Context, accs []spi.StoredAcc
 			if period == "weekly" {
 				winMs = agSevenDaysMs
 			}
+			cycStart := obsAtMs - winMs
+			if b.ResetAt > obsAtMs {
+				cycStart = b.ResetAt - winMs
+			}
+			poolCopy := pool
+			histTrunc := usage.HasUnattributedEventsWindow(events, func(ev spi.UsageEvent) bool {
+				return eventPoolKey(ev.Model) == poolCopy
+			}, cycStart, obsAtMs)
 			_, rFrac := remoteBucketAnchor(b)
 			in := usage.QuotaBucketInput{
 				HistoryID:         key + "::" + b.Key,
@@ -286,11 +298,11 @@ func (p *Plugin) RebuildUsageCalibration(_ context.Context, accs []spi.StoredAcc
 				ResetTimeMs:       b.ResetAt,
 				WindowMs:          winMs,
 				PriorBudgetUsd:    priorTierBudgetUsd(tier, period),
+				HistoryTruncated:  histTrunc,
 			}
-			poolCopy := pool
 			est := p.calibrator.ReevaluateCycleCheckpoints(in, func(sMs, eMs int64) (float64, int64, int, int) {
 				return p.measurePoolWindow(mine, poolCopy, sMs, eMs, rates, pricingMode)
-			}, nowMs)
+			}, obsAtMs)
 			if est.Source == "calibrated" || est.Source == "ewma" || est.Source == "tier_pool" {
 				accCalibrated = true
 			}

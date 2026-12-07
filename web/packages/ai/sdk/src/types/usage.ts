@@ -93,9 +93,12 @@ export interface BucketEstimate {
   readonly confidence: string;
   readonly source: string;
   readonly hasRemoteGap?: boolean;
-  readonly cleanSegments?: number;
-  readonly cleanDeltaFrac?: number;
-  readonly tierPoolUsed?: boolean;
+  readonly cleanSegmentCount?: number;
+  readonly cleanDeltaFraction?: number;
+  readonly cleanObservedCostUsd?: number;
+  readonly cleanRequests?: number;
+  readonly ratioHintSource?: string;
+  readonly tierPoolSource?: boolean;
   readonly expectedPacePct?: number;
   readonly live?: LiveQuotaWindowMeta;
 }
@@ -170,6 +173,8 @@ export interface AccountUsageSummary {
   readonly predicted5hUsd: number;
   readonly predictionSource: string;
   readonly predictionConfidence: string;
+  readonly budgetScopeLabel?: string;
+  readonly calibrationNote?: string;
   readonly buckets?: readonly BucketEstimate[];
   readonly metricMode: string;
   readonly periodLabel?: string;

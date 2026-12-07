@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   LayoutGrid,
   Pin,
@@ -44,8 +46,15 @@ export const PopoverPlatformHeader: React.FC<PopoverPlatformHeaderProps> = ({
   onClose,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [scrollOverflow, setScrollOverflow] = useState<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  });
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const tablistRef = useRef<HTMLDivElement | null>(null);
+  const tabBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const hasCenteredRef = useRef(false);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -90,6 +99,106 @@ export const PopoverPlatformHeader: React.FC<PopoverPlatformHeaderProps> = ({
 
   const activeInOverflow = Boolean(activePlatform && !visibleTabs.includes(activePlatform));
   const unpinnedCount = Math.max(0, allPlatformIds.length - pinnedSet.size);
+  const visibleTabsKey = visibleTabs.join("|");
+
+  const updateScrollOverflow = useCallback(() => {
+    const el = tablistRef.current;
+    if (!el) {
+      setScrollOverflow((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
+      return;
+    }
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    const left = el.scrollLeft > 2;
+    const right = maxScroll > 2 && el.scrollLeft < maxScroll - 2;
+    setScrollOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  // 选中平台变化或可见平台列表挂载后，自动将选中胶囊居中显示在可视轨道内
+  useEffect(() => {
+    if (initialLoading) return;
+    const listEl = tablistRef.current;
+    if (!listEl) return;
+
+    const centerActiveTab = () => {
+      const activeBtn = tabBtnRefs.current.get(activePlatform);
+      if (activeBtn) {
+        const maxScroll = Math.max(0, listEl.scrollWidth - listEl.clientWidth);
+        if (maxScroll > 0) {
+          const listRect = listEl.getBoundingClientRect();
+          const tabRect = activeBtn.getBoundingClientRect();
+          let targetLeft: number;
+          if (listRect.width > 0 && tabRect.width > 0) {
+            const delta = tabRect.left + tabRect.width / 2 - (listRect.left + listRect.width / 2);
+            targetLeft = listEl.scrollLeft + delta;
+          } else {
+            targetLeft = activeBtn.offsetLeft + activeBtn.offsetWidth / 2 - listEl.clientWidth / 2;
+          }
+          const clampedLeft = Math.max(0, Math.min(maxScroll, Math.round(targetLeft)));
+          const behavior: ScrollBehavior = hasCenteredRef.current ? "smooth" : "auto";
+          if (typeof listEl.scrollTo === "function") {
+            listEl.scrollTo({ left: clampedLeft, behavior });
+          } else {
+            listEl.scrollLeft = clampedLeft;
+          }
+          hasCenteredRef.current = true;
+        } else {
+          hasCenteredRef.current = true;
+        }
+      }
+      updateScrollOverflow();
+    };
+
+    centerActiveTab();
+    const rafId =
+      typeof requestAnimationFrame === "function" ? requestAnimationFrame(centerActiveTab) : 0;
+    return () => {
+      if (rafId && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [activePlatform, visibleTabsKey, initialLoading, updateScrollOverflow]);
+
+  // 支持鼠标滚轮直接横向滚动隐藏 Tab，并在容器尺寸变化时刷新左右溢出提示箭头
+  useEffect(() => {
+    if (initialLoading) return;
+    const listEl = tablistRef.current;
+    if (!listEl) return;
+
+    const onWheel = (e: WheelEvent) => {
+      if (listEl.scrollWidth <= listEl.clientWidth) return;
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (delta === 0) return;
+      e.preventDefault();
+      listEl.scrollLeft += delta;
+      updateScrollOverflow();
+    };
+
+    listEl.addEventListener("wheel", onWheel, { passive: false });
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => updateScrollOverflow())
+        : null;
+    ro?.observe(listEl);
+
+    return () => {
+      listEl.removeEventListener("wheel", onWheel);
+      ro?.disconnect();
+    };
+  }, [initialLoading, visibleTabsKey, updateScrollOverflow]);
+
+  const scrollTabsBy = (direction: -1 | 1) => {
+    const listEl = tablistRef.current;
+    if (!listEl) return;
+    const step = Math.max(88, Math.round(listEl.clientWidth * 0.65));
+    const maxScroll = Math.max(0, listEl.scrollWidth - listEl.clientWidth);
+    const nextLeft = Math.max(0, Math.min(maxScroll, listEl.scrollLeft + direction * step));
+    if (typeof listEl.scrollTo === "function") {
+      listEl.scrollTo({ left: nextLeft, behavior: "smooth" });
+    } else {
+      listEl.scrollLeft = nextLeft;
+    }
+    updateScrollOverflow();
+  };
 
   const resolveLabel = (pid: string) =>
     getAIPlatformPlugin(pid)?.displayName ?? descById.get(pid)?.displayName ?? pid;
@@ -138,37 +247,82 @@ export const PopoverPlatformHeader: React.FC<PopoverPlatformHeaderProps> = ({
             border: "1px solid var(--mote-border)",
           }}
         >
-          <div
-            role="tablist"
-            aria-label="快捷切号平台切换"
-            className="flex min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            {visibleTabs.map((pid) => {
-              const active = pid === activePlatform;
-              const count = platformCounts[pid] ?? 0;
-              const desc = descById.get(pid);
-              return (
-                <button
-                  key={pid}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-testid={`popover-tab-${pid}`}
-                  title={`${resolveLabel(pid)} · ${count} 账号`}
-                  onClick={() => onSelectPlatform(pid)}
-                  className="mote-focus-ring inline-flex h-[24px] shrink-0 items-center gap-1 rounded-full px-2 text-[11px] whitespace-nowrap cursor-pointer transition-all"
-                  style={{
-                    backgroundColor: active ? "var(--mote-surface)" : "transparent",
-                    color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                    fontWeight: active ? 600 : 500,
-                    boxShadow: active ? "var(--mote-shadow-pill)" : "none",
-                  }}
-                >
-                  <PlatformBrandIcon platformId={pid} descriptor={desc} size={11.5} />
-                  <span>{resolveShort(pid)}</span>
-                </button>
-              );
-            })}
+          <div className="relative flex min-w-0 flex-1 items-center overflow-hidden rounded-full">
+            {scrollOverflow.left && (
+              <button
+                type="button"
+                data-testid="popover-tabs-scroll-left"
+                aria-label="向左滚动平台标签"
+                title="向左查看更多平台"
+                onClick={() => scrollTabsBy(-1)}
+                className="mote-focus-ring absolute left-0 top-0 bottom-0 z-10 inline-flex w-[22px] items-center justify-start rounded-l-full pl-0.5 cursor-pointer transition-opacity"
+                style={{
+                  background:
+                    "linear-gradient(90deg, var(--mote-surface-subtle) 62%, transparent 100%)",
+                  color: "var(--mote-text-secondary)",
+                }}
+              >
+                <ChevronLeft size={12} className="shrink-0" />
+              </button>
+            )}
+            <div
+              ref={tablistRef}
+              role="tablist"
+              aria-label="快捷切号平台切换"
+              onScroll={updateScrollOverflow}
+              className="flex w-full min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {visibleTabs.map((pid) => {
+                const active = pid === activePlatform;
+                const count = platformCounts[pid] ?? 0;
+                const desc = descById.get(pid);
+                return (
+                  <button
+                    key={pid}
+                    ref={(node) => {
+                      if (node) {
+                        tabBtnRefs.current.set(pid, node);
+                      } else {
+                        tabBtnRefs.current.delete(pid);
+                      }
+                    }}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    data-testid={`popover-tab-${pid}`}
+                    title={`${resolveLabel(pid)} · ${count} 账号`}
+                    onClick={() => onSelectPlatform(pid)}
+                    className="mote-focus-ring inline-flex h-[24px] shrink-0 items-center gap-1 rounded-full px-2 text-[11px] whitespace-nowrap cursor-pointer transition-all"
+                    style={{
+                      backgroundColor: active ? "var(--mote-surface)" : "transparent",
+                      color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                      fontWeight: active ? 600 : 500,
+                      boxShadow: active ? "var(--mote-shadow-pill)" : "none",
+                    }}
+                  >
+                    <PlatformBrandIcon platformId={pid} descriptor={desc} size={11.5} />
+                    <span>{resolveShort(pid)}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {scrollOverflow.right && (
+              <button
+                type="button"
+                data-testid="popover-tabs-scroll-right"
+                aria-label="向右滚动平台标签"
+                title="向右查看更多平台"
+                onClick={() => scrollTabsBy(1)}
+                className="mote-focus-ring absolute right-0 top-0 bottom-0 z-10 inline-flex w-[22px] items-center justify-end rounded-r-full pr-0.5 cursor-pointer transition-opacity"
+                style={{
+                  background:
+                    "linear-gradient(270deg, var(--mote-surface-subtle) 62%, transparent 100%)",
+                  color: "var(--mote-text-secondary)",
+                }}
+              >
+                <ChevronRight size={12} className="shrink-0" />
+              </button>
+            )}
           </div>
 
           <button
@@ -210,6 +364,7 @@ export const PopoverPlatformHeader: React.FC<PopoverPlatformHeaderProps> = ({
       <div className="flex shrink-0 items-center gap-0.5">
         <button
           type="button"
+          data-testid="popover-refresh-btn"
           title={`刷新 ${activeLabel} 配额与用量`}
           aria-label="刷新当前平台配额"
           disabled={refreshing || initialLoading}

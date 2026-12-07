@@ -42,7 +42,6 @@ export interface ShellStoreState {
   readonly sidebarMode: ShellSidebarMode;
   readonly sidebarWidth: number | null;
   readonly pinnedRouteIds: readonly MainRouteId[];
-  readonly quickRemoveRouteId: MainRouteId | null;
   readonly toolboxSearchQuery: string;
 
   readonly commandPaletteOpen: boolean;
@@ -83,8 +82,6 @@ export interface ShellStoreState {
   readonly unpinRoute: (routeId: MainRouteId) => void;
   readonly togglePinRoute: (routeId: MainRouteId) => void;
   readonly moveVisiblePinnedRoute: (oldIndex: number, newIndex: number) => void;
-  readonly requestQuickRemove: (routeId: MainRouteId) => void;
-  readonly dismissQuickRemove: (routeId?: MainRouteId) => void;
   readonly setToolboxSearchQuery: (query: string) => void;
 
   readonly openPath: (path: string) => void;
@@ -189,10 +186,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
       if (same) return;
       set({
         pinnedRouteIds: normalized,
-        quickRemoveRouteId:
-          prev.quickRemoveRouteId && !normalized.includes(prev.quickRemoveRouteId)
-            ? null
-            : prev.quickRemoveRouteId,
       });
     };
 
@@ -209,9 +202,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
 
     const navigate = (route: MainRouteId, opts?: { highlightEngineId?: string }) => {
       const normalized = normalizeActiveRouteId(route);
-      if (get().quickRemoveRouteId !== null) {
-        set({ quickRemoveRouteId: null });
-      }
       applyRoute(normalized, opts?.highlightEngineId);
       env.traceManager.set(OperationTraceKeys.shellActiveRoute, normalized);
     };
@@ -244,7 +234,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
       sidebarMode: ShellSidebarModes.expanded,
       sidebarWidth: null,
       pinnedRouteIds: [...getDefaultPinnedRouteIds()],
-      quickRemoveRouteId: null,
       toolboxSearchQuery: "",
 
       commandPaletteOpen: false,
@@ -406,20 +395,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
         persistPinnedRoutes(reordered);
       },
 
-      requestQuickRemove: (routeId) => {
-        if (get().quickRemoveRouteId !== routeId) {
-          set({ quickRemoveRouteId: routeId });
-        }
-      },
-
-      dismissQuickRemove: (routeId) => {
-        if (!routeId || get().quickRemoveRouteId === routeId) {
-          if (get().quickRemoveRouteId !== null) {
-            set({ quickRemoveRouteId: null });
-          }
-        }
-      },
-
       setToolboxSearchQuery: (query) => {
         if (get().toolboxSearchQuery !== query) {
           set({ toolboxSearchQuery: query });
@@ -478,10 +453,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
       sidebarMode: savedMode,
       sidebarWidth: parsedWidth,
       pinnedRouteIds: parsedPinned,
-      quickRemoveRouteId:
-        prev.quickRemoveRouteId && !parsedPinned.includes(prev.quickRemoveRouteId)
-          ? null
-          : prev.quickRemoveRouteId,
       toolboxSearchQuery: savedToolboxQuery,
     }));
   };
@@ -505,10 +476,6 @@ export function createShellStore(env: AppEnvironment): ShellStore {
           activeRoute: nextActive,
           visitedRoutes: visitedEnsured,
           pinnedRouteIds: nextPinned,
-          quickRemoveRouteId:
-            prev.quickRemoveRouteId && !nextPinned.includes(prev.quickRemoveRouteId)
-              ? null
-              : prev.quickRemoveRouteId,
         };
       });
     }),

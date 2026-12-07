@@ -95,24 +95,8 @@ func resolveGitCredentialToken(repoRoot string) string {
 }
 
 func extractChangelogNotesForVersion(repoRoot string, version string) string {
-	target, err := ParseSemVer(version)
-	if err != nil {
-		return "- 常规体验优化与问题修复"
-	}
-	rawBytes, err := os.ReadFile(filepath.Join(repoRoot, "CHANGELOG.md"))
-	if err == nil {
-		_, sections := SplitChangelogSections(string(rawBytes))
-		for _, sec := range sections {
-			if sec.Version.Compare(target) == 0 {
-				lines := strings.Split(sec.RawText, "\n")
-				if len(lines) > 1 {
-					body := strings.TrimSpace(strings.Join(lines[1:], "\n"))
-					if body != "" {
-						return body
-					}
-				}
-			}
-		}
+	if body, ok := findChangelogSectionBody(repoRoot, version); ok {
+		return body
 	}
 	return "- 常规体验优化与问题修复"
 }
@@ -271,14 +255,10 @@ func BuildAndPackageRelease(repoRoot string, opts WindowsBuildOptions) int {
 	return 0
 }
 
-// PublishGitHubRelease 一键递增版本/构建安装包与 MyGo 签名更新包并发布到公开 GitHub Releases。
+// PublishGitHubRelease 一键封版递增版本/构建安装包与 MyGo 签名更新包并发布到公开 GitHub Releases。
 func PublishGitHubRelease(repoRoot string, opts PublishReleaseOptions) int {
 	if opts.BumpVersion && !opts.DryRun {
-		notes := strings.TrimSpace(opts.Notes)
-		if notes == "" {
-			notes = "- 常规体验优化与问题修复"
-		}
-		if code := RecordChangelogEntry(repoRoot, notes); code != 0 {
+		if _, code := BumpReleaseVersion(repoRoot, opts.Notes); code != 0 {
 			return code
 		}
 	}
@@ -346,9 +326,14 @@ func PublishGitHubRelease(repoRoot string, opts PublishReleaseOptions) int {
 	}
 
 	effectiveForceUpdate := opts.ForceUpdate || ReadForceUpdateFlag(repoRoot)
-	notes := strings.TrimSpace(opts.Notes)
-	if notes == "" {
+	var notes string
+	if opts.BumpVersion && !opts.DryRun {
 		notes = extractChangelogNotesForVersion(repoRoot, version)
+	} else {
+		notes = strings.TrimSpace(opts.Notes)
+		if notes == "" {
+			notes = extractChangelogNotesForVersion(repoRoot, version)
+		}
 	}
 
 	updateFiles, bundleErr := buildMygoUpdateBundle(repoRoot, version, notes, effectiveForceUpdate)

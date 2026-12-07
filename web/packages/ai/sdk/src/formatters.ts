@@ -1,4 +1,4 @@
-import type { AccountHealth, LiveQuotaWindowMeta } from "./types";
+import type { AccountHealth, BucketEstimate, LiveQuotaWindowMeta } from "./types";
 
 export interface CurrencySymbolMeta {
   readonly symbol: string;
@@ -258,8 +258,32 @@ export function predictionSourceLabel(source: string, confidence: string): strin
     return "实测初校准";
   }
   if (source === "ewma") return "历史周期记忆";
+  if (source === "cross_window") return "双窗比例推导";
   if (source === "tier_pool") return "同套餐实测基准";
   return "套餐先验参考";
+}
+
+export function formatBucketCalibrationEvidence(
+  bucket: BucketEstimate,
+  currency: string,
+  fxRate: number,
+): string {
+  if (bucket.source === "official") return "官方账单接口直接返回";
+  if (bucket.source === "calibrated") {
+    if (
+      (bucket.cleanSegmentCount ?? 0) > 0 &&
+      (bucket.cleanDeltaFraction ?? 0) > 0 &&
+      (bucket.cleanObservedCostUsd ?? 0) > 0
+    ) {
+      const reqPart = (bucket.cleanRequests ?? 0) > 0 ? ` · ${bucket.cleanRequests} 次` : "";
+      return `实测反推 · ${bucket.cleanSegmentCount} 段干净采样 · Δ${formatUsageMoney(bucket.cleanObservedCostUsd ?? 0, currency, fxRate)} / Δ${((bucket.cleanDeltaFraction ?? 0) * 100).toFixed(1)}%${reqPart}`;
+    }
+    return "本周期实测反推校准";
+  }
+  if (bucket.source === "cross_window") return "经 5h↔周额同步跌幅比例推导";
+  if (bucket.source === "ewma") return "沿用本账号过往周期实测记忆";
+  if (bucket.source === "tier_pool") return "参考本机同套餐活跃账号实测基准";
+  return "套餐先验兜底（累计 ≥1% 真实掉额后自动切为实测反推）";
 }
 
 export function formatUsagePresetShortLabel(preset?: string): string {

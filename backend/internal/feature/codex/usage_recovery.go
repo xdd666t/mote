@@ -205,6 +205,10 @@ func (p *Plugin) RebuildUsageCalibration(_ context.Context, accs []spi.StoredAcc
 		key := p.UsageAccountKey(acc)
 		matchAcc := func(ev spi.UsageEvent) bool { return strings.EqualFold(ev.AccountEmail, key) }
 		tier := spi.NonEmptyOr(pl.PlanType, "FREE")
+		obsAtMs := q.UpdatedAt
+		if obsAtMs <= 0 || obsAtMs > nowMs {
+			obsAtMs = nowMs
+		}
 		accCal := false
 
 		reeval := func(bucketKey, period, label string, pct int, remotePtr *int, live *spi.LiveQuotaWindowMeta, resetAt, winMins, defWinMs int64) {
@@ -212,6 +216,11 @@ func (p *Plugin) RebuildUsageCalibration(_ context.Context, accs []spi.StoredAcc
 			if winMins > 0 {
 				winMs = winMins * 60 * 1000
 			}
+			cycStart := obsAtMs - winMs
+			if resetAt > obsAtMs {
+				cycStart = resetAt - winMs
+			}
+			histTrunc := usage.HasUnattributedEventsWindow(events, nil, cycStart, obsAtMs)
 			rPct := codexRemoteAnchorPct(pct, remotePtr, live)
 			in := usage.QuotaBucketInput{
 				HistoryID:         "codex:" + bucketKey + ":" + key,
@@ -224,10 +233,11 @@ func (p *Plugin) RebuildUsageCalibration(_ context.Context, accs []spi.StoredAcc
 				ResetTimeMs:       resetAt,
 				WindowMs:          winMs,
 				PriorBudgetUsd:    codexPriorBudgetUsd(tier, period),
+				HistoryTruncated:  histTrunc,
 			}
 			est := p.calibrator.ReevaluateCycleCheckpoints(in, func(sMs, eMs int64) (float64, int64, int, int) {
 				return usage.SumEventsWindow(events, matchAcc, nil, sMs, eMs, rates, pricingMode)
-			}, nowMs)
+			}, obsAtMs)
 			if est.Source == "calibrated" || est.Source == "ewma" || est.Source == "tier_pool" {
 				accCal = true
 			}

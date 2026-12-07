@@ -132,8 +132,17 @@ begin
   Result := True;
 end;
 
+procedure CleanupAutoStartRegistry();
+begin
+  RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'io.github.xdd666t.mote');
+  RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', 'io.github.xdd666t.mote');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
+  begin
+    CleanupAutoStartRegistry();
     CleanupMyGoUpdateTempDirs();
+  end;
 end;

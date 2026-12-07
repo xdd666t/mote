@@ -11,6 +11,9 @@ declare module "@mote/app-desktop-ipc" {
     "freebies.upsertCustomOffer": { req: Record<string, unknown>; resp: Record<string, unknown> };
     "freebies.deleteCustomOffer": { req: { id: string }; resp: { ok: boolean } };
     "freebies.parseCurl": { req: { raw: string }; resp: Record<string, unknown> };
+    "freebies.smartSetupSite": { req: { input?: string; offerId?: string; accountLabel?: string }; resp: Record<string, unknown> };
+    "freebies.pollLoginCapture": { req: { accountId: string; forceConfirm?: boolean }; resp: Record<string, unknown> };
+    "freebies.quickAddAccount": { req: { taskId: string; label?: string }; resp: Record<string, unknown> };
     "freebies.upsertTask": { req: Record<string, unknown>; resp: Record<string, unknown> };
     "freebies.deleteTask": { req: { id: string }; resp: { ok: boolean } };
     "freebies.upsertAccount": { req: Record<string, unknown>; resp: Record<string, unknown> };
@@ -26,6 +29,8 @@ declare module "@mote/app-desktop-ipc" {
     "freebies.closeSessionWindow": { req: { accountId: string }; resp: { ok: boolean } };
     "freebies.clearAccountSessionData": { req: { accountId: string }; resp: { ok: boolean } };
     "freebies.upsertVaultKey": { req: Record<string, unknown>; resp: Record<string, unknown> };
+    "freebies.smartImportVaultKey": { req: Record<string, unknown>; resp: Record<string, unknown> };
+    "freebies.syncVaultKeysFromTasks": { req: Record<string, never>; resp: Record<string, unknown> };
     "freebies.deleteVaultKey": { req: { id: string }; resp: { ok: boolean } };
     "freebies.probeVaultKey": { req: { id: string }; resp: Record<string, unknown> };
     "freebies.probeAllVaultKeys": { req: Record<string, never>; resp: { total: number; healthy: number } };

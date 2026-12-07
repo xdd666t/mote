@@ -326,7 +326,7 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		}
 		restoredSettings := false
 		if p.RestoreSettings && bundle.Settings != nil {
-			if _, err = g.SettingsRuntime.Update(ctx, *bundle.Settings); err != nil {
+			if _, err = g.SettingsRuntime.UpdateFromBackup(ctx, *bundle.Settings); err != nil {
 				return nil, err
 			}
 			restoredSettings = true

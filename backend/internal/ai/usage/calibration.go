@@ -21,16 +21,19 @@ const (
 // --- 平台无关 EWMA 预算校准器 ---
 
 type QuotaBucketInput struct {
-	HistoryID         string
-	TierPoolKey       string
-	BucketKey         string
-	PoolKey           string
-	Period            string
-	Label             string
-	RemainingFraction float64
-	ResetTimeMs       int64
-	WindowMs          int64
-	PriorBudgetUsd    float64
+	HistoryID           string
+	TierPoolKey         string
+	BucketKey           string
+	PoolKey             string
+	Period              string
+	Label               string
+	RemainingFraction   float64
+	ResetTimeMs         int64
+	WindowMs            int64
+	PriorBudgetUsd      float64
+	HistoryTruncated    bool
+	CrossCheckBudgetUsd float64
+	CrossCheckSource    string
 }
 
 type quotaCheckpoint struct {
@@ -58,11 +61,18 @@ type calibratedMemory struct {
 	SampleWeight float64 `json:"sampleWeight,omitempty"`
 }
 
+type calibratedRatio struct {
+	Ratio        float64 `json:"ratio"`
+	UpdatedAt    int64   `json:"updatedAt"`
+	SampleWeight float64 `json:"sampleWeight,omitempty"`
+}
+
 type calibratorDisk struct {
 	Version      int                         `json:"version,omitempty"`
 	Samples      []quotaSample               `json:"samples"`
 	Memories     map[string]calibratedMemory `json:"memories"`
 	TierMemories map[string]calibratedMemory `json:"tierMemories,omitempty"`
+	PairRatios   map[string]calibratedRatio  `json:"pairRatios,omitempty"`
 }
 
 // QuotaCalibrator 提供跨平台可复用的分段防 RemoteGap 配额校准、同套餐群体共享与 EWMA 预算记忆。
@@ -72,6 +82,7 @@ type QuotaCalibrator struct {
 	samples      []quotaSample
 	memories     map[string]calibratedMemory
 	tierMemories map[string]calibratedMemory
+	pairRatios   map[string]calibratedRatio
 }
 
 func NewQuotaCalibrator(cacheDir string) *QuotaCalibrator {
@@ -83,6 +94,7 @@ func NewQuotaCalibrator(cacheDir string) *QuotaCalibrator {
 		path:         p,
 		memories:     make(map[string]calibratedMemory),
 		tierMemories: make(map[string]calibratedMemory),
+		pairRatios:   make(map[string]calibratedRatio),
 	}
 	c.load()
 	return c
@@ -105,6 +117,10 @@ func (c *QuotaCalibrator) load() {
 		if d.TierMemories != nil {
 			c.tierMemories = d.TierMemories
 		}
+		if d.PairRatios != nil {
+			c.pairRatios = d.PairRatios
+		}
+		c.compactSamplesLocked(0)
 	}
 }
 
@@ -114,10 +130,11 @@ func (c *QuotaCalibrator) saveLocked() {
 	}
 	_ = os.MkdirAll(filepath.Dir(c.path), 0o700)
 	if b, err := json.Marshal(calibratorDisk{
-		Version:      2,
+		Version:      3,
 		Samples:      c.samples,
 		Memories:     c.memories,
 		TierMemories: c.tierMemories,
+		PairRatios:   c.pairRatios,
 	}); err == nil {
 		_ = persistence.AtomicWriteFile(c.path, b, 0o600)
 	}
@@ -159,13 +176,23 @@ func (c *QuotaCalibrator) ObserveAndEstimateWithOpts(in QuotaBucketInput, obsCos
 			break
 		}
 	}
+	if idx < 0 && isIdleCheckpoint(cp) {
+		for i := range c.samples {
+			if c.samples[i].HistoryID == in.HistoryID && isIdleSample(c.samples[i]) {
+				idx = i
+				c.samples[i].CycleStartMs = cycleStart
+				c.samples[i].ResetTimeMs = in.ResetTimeMs
+				break
+			}
+		}
+	}
 	if idx < 0 {
+		if len(c.samples) >= maxQuotaSamples {
+			c.trimSamplesLocked(maxQuotaSamples-1, nowMs)
+		}
 		c.samples = append(c.samples, quotaSample{
 			HistoryID: in.HistoryID, CycleStartMs: cycleStart, ResetTimeMs: in.ResetTimeMs,
 		})
-		if len(c.samples) > maxQuotaSamples {
-			c.samples = c.samples[len(c.samples)-maxQuotaSamples:]
-		}
 		idx = len(c.samples) - 1
 	}
 	s := &c.samples[idx]
@@ -174,7 +201,11 @@ func (c *QuotaCalibrator) ObserveAndEstimateWithOpts(in QuotaBucketInput, obsCos
 	if len(gapSegs) > 0 {
 		s.GapSegments = gapSegs
 	}
-	if len(s.Checkpoints) == 0 || s.Checkpoints[len(s.Checkpoints)-1].Fraction != cp.Fraction || s.Checkpoints[len(s.Checkpoints)-1].ObservedRequests != cp.ObservedRequests {
+	if isIdleSample(*s) && isIdleCheckpoint(cp) {
+		s.CycleStartMs = cycleStart
+		s.ResetTimeMs = in.ResetTimeMs
+		s.Checkpoints = []quotaCheckpoint{cp}
+	} else if len(s.Checkpoints) == 0 || s.Checkpoints[len(s.Checkpoints)-1].Fraction != cp.Fraction || s.Checkpoints[len(s.Checkpoints)-1].ObservedRequests != cp.ObservedRequests {
 		s.Checkpoints = append(s.Checkpoints, cp)
 		if len(s.Checkpoints) > maxCheckpoints {
 			s.Checkpoints = s.Checkpoints[len(s.Checkpoints)-maxCheckpoints:]
@@ -211,13 +242,23 @@ func (c *QuotaCalibrator) ReevaluateCycleCheckpoints(
 			break
 		}
 	}
+	if idx < 0 && isIdleCheckpoint(curCP) {
+		for i := range c.samples {
+			if c.samples[i].HistoryID == in.HistoryID && isIdleSample(c.samples[i]) {
+				idx = i
+				c.samples[i].CycleStartMs = cycleStart
+				c.samples[i].ResetTimeMs = in.ResetTimeMs
+				break
+			}
+		}
+	}
 	if idx < 0 {
+		if len(c.samples) >= maxQuotaSamples {
+			c.trimSamplesLocked(maxQuotaSamples-1, nowMs)
+		}
 		c.samples = append(c.samples, quotaSample{
 			HistoryID: in.HistoryID, CycleStartMs: cycleStart, ResetTimeMs: in.ResetTimeMs,
 		})
-		if len(c.samples) > maxQuotaSamples {
-			c.samples = c.samples[len(c.samples)-maxQuotaSamples:]
-		}
 		idx = len(c.samples) - 1
 	}
 	s := &c.samples[idx]
@@ -270,11 +311,15 @@ func (c *QuotaCalibrator) ResolveBudgetForMode(in QuotaBucketInput, obsCost floa
 			}
 			c.mu.RUnlock()
 			if ok && mem.BudgetUsd > 0 {
-				clamped := math.Max(prior*0.3, math.Min(prior*3.0, mem.BudgetUsd))
+				clamped := math.Max(prior*sanityMinFactor, math.Min(prior*sanityMaxFactor, mem.BudgetUsd))
 				return round2(clamped), "ewma", spi.NonEmptyOr(mem.Confidence, "medium")
 			}
+			if in.CrossCheckBudgetUsd > 0 {
+				clamped := math.Max(prior*sanityMinFactor, math.Min(prior*sanityMaxFactor, in.CrossCheckBudgetUsd))
+				return round2(clamped), "cross_window", "medium"
+			}
 			if tok && tmem.BudgetUsd > 0 {
-				clamped := math.Max(prior*0.3, math.Min(prior*3.0, tmem.BudgetUsd))
+				clamped := math.Max(prior*sanityMinFactor, math.Min(prior*sanityMaxFactor, tmem.BudgetUsd))
 				return round2(clamped), "tier_pool", "medium"
 			}
 		}

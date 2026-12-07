@@ -175,6 +175,19 @@ const MOCK_SNAPSHOT: FreebiesSnapshot = {
   ],
   proxies: [],
   templates: [],
+  recommendedSites: [
+    {
+      id: "preset_modelscope",
+      name: "魔搭社区",
+      provider: "魔搭社区",
+      siteUrl: "https://modelscope.cn",
+      category: "daily",
+      valueText: "每日登录领 200 魔粒",
+      resetHour: 0,
+      mode: "webview",
+      configured: false,
+    },
+  ],
   updatedAtMs: Date.now(),
 };
 
@@ -189,10 +202,10 @@ function createMockEnv(callSpy: ReturnType<typeof vi.fn>): AppEnvironment {
 }
 
 describe("freebies-ui", () => {
-  it("registers standalone freebies manifest pinned in bottom system tools group", () => {
+  it("registers standalone freebies manifest pinned in sortable sidebar list", () => {
     expect(freebiesFeatureManifest.id).toBe("freebies");
     expect(freebiesFeatureManifest.route.label).toBe("羊毛雷达");
-    expect(freebiesFeatureManifest.route.pinPlacement).toBe("bottom");
+    expect(freebiesFeatureManifest.route.pinPlacement).toBeUndefined();
     expect(freebiesFeatureManifest.defaultPinned).toBe(true);
     expect(freebiesFeatureManifest.commandEntries?.length).toBe(5);
   });
@@ -261,6 +274,92 @@ describe("freebies-ui", () => {
     await waitFor(() => {
       expect(screen.getByTestId("freebies-policy-studio")).toBeTruthy();
       expect(screen.getByText("全局反风控与错峰调度护栏")).toBeTruthy();
+    });
+  });
+
+  it("supports zero-form smart site setup and inline vault key provider picking", async () => {
+    const callSpy = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "freebies.snapshot") return MOCK_SNAPSHOT;
+      if (method === "freebies.smartSetupSite") {
+        return {
+          status: "needs_login",
+          detectedProtocol: "newapi",
+          siteName: "极光公益站",
+          task: MOCK_SNAPSHOT.tasks[0],
+          account: MOCK_SNAPSHOT.accounts[0],
+          guideText: "请在弹出的安全窗口中登录「极光公益站」",
+          message: "等待登录",
+        };
+      }
+      if (method === "freebies.smartImportVaultKey") {
+        if (!params?.overrideBaseUrl) {
+          return {
+            status: "needs_base_url",
+            detectedKeyMask: "sk-ge••••ef",
+            message: "请点选所属平台",
+            suggestedProviders: [
+              { id: "siliconflow", name: "硅基流动", baseUrl: "https://api.siliconflow.cn/v1", apiStyle: "openai" },
+            ],
+          };
+        }
+        return {
+          status: "saved",
+          key: MOCK_SNAPSHOT.vaultKeys[0],
+          message: "已收纳硅基流动",
+        };
+      }
+      return { ok: true };
+    });
+
+    const env = createMockEnv(callSpy);
+    const navVal: NavigationContextValue = {
+      activeRoute: "freebies",
+      navigate: vi.fn(),
+      highlightEngineId: null,
+      clearHighlightEngine: vi.fn(),
+      openCommandPalette: vi.fn(),
+      pendingRelay: null,
+      relayToWorkshop: vi.fn(),
+      consumeRelay: vi.fn(() => null),
+    };
+    render(
+      <AppEnvironmentProvider value={env}>
+        <NavigationProvider value={navVal}>
+          <MoteOverlayProvider>
+            <FreebiesPage />
+          </MoteOverlayProvider>
+        </NavigationProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("freebies-overview-studio")).toBeTruthy());
+
+    // 1. 自动签到工坊：零表单贴网址直接触发智能托管并出现一步登录引导条
+    fireEvent.click(screen.getByTestId("freebies-item-tasks"));
+    await waitFor(() => expect(screen.getByTestId("freebies-quick-setup-input")).toBeTruthy());
+    fireEvent.change(screen.getByTestId("freebies-quick-setup-input"), {
+      target: { value: "https://relay.example.com" },
+    });
+    fireEvent.click(screen.getByTestId("freebies-quick-setup-submit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("freebies-login-assist-banner")).toBeTruthy();
+      expect(screen.getByText(/只需一步：登录「极光公益站」/)).toBeTruthy();
+    });
+
+    // 2. 免费 Key 保险箱：贴通用 sk- 不弹 12 字段大表单，就地展开一步平台选择条
+    fireEvent.click(screen.getByTestId("freebies-item-vault"));
+    await waitFor(() => expect(screen.getByTestId("freebies-smart-key-input")).toBeTruthy());
+    fireEvent.change(screen.getByTestId("freebies-smart-key-input"), {
+      target: { value: "sk-generic1234567890abcdef" },
+    });
+    fireEvent.click(screen.getByTestId("freebies-smart-key-submit"));
+    await waitFor(() => {
+      expect(screen.getByTestId("freebies-provider-pick-strip")).toBeTruthy();
+      expect(screen.getByText("硅基流动")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByText("硅基流动"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("freebies-provider-pick-strip")).toBeNull();
     });
   });
 });

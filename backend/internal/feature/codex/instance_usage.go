@@ -266,24 +266,45 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 	}
 
 	if q != nil && p.calibrator != nil {
+		anchorAt := q.UpdatedAt
+		if anchorAt <= 0 || anchorAt > nowMs {
+			anchorAt = acc.LastRefreshedAt
+		}
+		if anchorAt <= 0 || anchorAt > nowMs {
+			anchorAt = nowMs
+		}
 		matchAcc := func(ev spi.UsageEvent) bool { return strings.EqualFold(ev.AccountEmail, key) }
 		if q.HourlyPresent {
 			winMs := int64(5 * 3600 * 1000)
 			if q.HourlyWindowMinutes > 0 {
 				winMs = q.HourlyWindowMinutes * 60 * 1000
 			}
-			cycStart := nowMs - winMs
-			if q.HourlyResetAt > nowMs {
+			cycStart := anchorAt - winMs
+			if q.HourlyResetAt > anchorAt {
 				cycStart = q.HourlyResetAt - winMs
 			}
-			cCost, cTok, cReqs, cUnp := usage.SumEventsWindow(events, matchAcc, nil, cycStart, nowMs, rates, pricingMode)
+			cCost, cTok, cReqs, cUnp := usage.SumEventsWindow(events, matchAcc, nil, cycStart, anchorAt, rates, pricingMode)
+			histTrunc := usage.HasUnattributedEventsWindow(events, nil, cycStart, anchorAt)
 			rPct := codexRemoteAnchorPct(q.HourlyPercentage, q.HourlyRemotePercentage, q.HourlyLive)
+			crossBud5h, crossSrc5h := resolveCodexCrossWindow(p.calibrator, key, pl.PlanType, "5h")
 			b := p.calibrator.EstimateOnly(usage.QuotaBucketInput{
 				HistoryID: "codex:5h:" + key, TierPoolKey: codexTierPoolKey(pl.PlanType, "5h"),
 				BucketKey: "5h", PoolKey: "codex", Period: "5h", Label: "5 小时窗口",
 				RemainingFraction: float64(rPct) / 100.0, ResetTimeMs: q.HourlyResetAt, WindowMs: winMs,
-				PriorBudgetUsd: codexPriorBudgetUsd(pl.PlanType, "5h"),
-			}, cCost, cTok, cReqs, cUnp, nowMs)
+				PriorBudgetUsd: codexPriorBudgetUsd(pl.PlanType, "5h"), HistoryTruncated: histTrunc,
+				CrossCheckBudgetUsd: crossBud5h, CrossCheckSource: crossSrc5h,
+			}, cCost, cTok, cReqs, cUnp, anchorAt)
+			if anchorAt < nowMs {
+				nowStart := nowMs - winMs
+				if q.HourlyResetAt > nowMs {
+					nowStart = q.HourlyResetAt - winMs
+				}
+				nCost, nTok, nReqs, _ := usage.SumEventsWindow(events, matchAcc, nil, nowStart, nowMs, rates, pricingMode)
+				b.ObservedCostUsd = math.Round(nCost*10000) / 10000
+				b.ObservedTokens = nTok
+				b.ObservedRequests = nReqs
+				b.EstimatedTotalCostUsd = math.Round((nCost+b.EstimatedGapCostUsd)*100) / 100
+			}
 			b.Live = q.HourlyLive
 			if q.HourlyLive != nil && q.HourlyLive.Projected {
 				b.RemainingFraction = float64(hostenv.ClampQuotaInt(q.HourlyPercentage)) / 100.0
@@ -297,18 +318,32 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 			if q.WeeklyWindowMinutes > 0 {
 				winMs = q.WeeklyWindowMinutes * 60 * 1000
 			}
-			cycStart := nowMs - winMs
-			if q.WeeklyResetAt > nowMs {
+			cycStart := anchorAt - winMs
+			if q.WeeklyResetAt > anchorAt {
 				cycStart = q.WeeklyResetAt - winMs
 			}
-			cCost, cTok, cReqs, cUnp := usage.SumEventsWindow(events, matchAcc, nil, cycStart, nowMs, rates, pricingMode)
+			cCost, cTok, cReqs, cUnp := usage.SumEventsWindow(events, matchAcc, nil, cycStart, anchorAt, rates, pricingMode)
+			histTrunc := usage.HasUnattributedEventsWindow(events, nil, cycStart, anchorAt)
 			rPct := codexRemoteAnchorPct(q.WeeklyPercentage, q.WeeklyRemotePercentage, q.WeeklyLive)
+			crossBud7d, crossSrc7d := resolveCodexCrossWindow(p.calibrator, key, pl.PlanType, "weekly")
 			b := p.calibrator.EstimateOnly(usage.QuotaBucketInput{
 				HistoryID: "codex:7d:" + key, TierPoolKey: codexTierPoolKey(pl.PlanType, "weekly"),
 				BucketKey: "7d", PoolKey: "codex", Period: "weekly", Label: "7 天窗口",
 				RemainingFraction: float64(rPct) / 100.0, ResetTimeMs: q.WeeklyResetAt, WindowMs: winMs,
-				PriorBudgetUsd: codexPriorBudgetUsd(pl.PlanType, "weekly"),
-			}, cCost, cTok, cReqs, cUnp, nowMs)
+				PriorBudgetUsd: codexPriorBudgetUsd(pl.PlanType, "weekly"), HistoryTruncated: histTrunc,
+				CrossCheckBudgetUsd: crossBud7d, CrossCheckSource: crossSrc7d,
+			}, cCost, cTok, cReqs, cUnp, anchorAt)
+			if anchorAt < nowMs {
+				nowStart := nowMs - winMs
+				if q.WeeklyResetAt > nowMs {
+					nowStart = q.WeeklyResetAt - winMs
+				}
+				nCost, nTok, nReqs, _ := usage.SumEventsWindow(events, matchAcc, nil, nowStart, nowMs, rates, pricingMode)
+				b.ObservedCostUsd = math.Round(nCost*10000) / 10000
+				b.ObservedTokens = nTok
+				b.ObservedRequests = nReqs
+				b.EstimatedTotalCostUsd = math.Round((nCost+b.EstimatedGapCostUsd)*100) / 100
+			}
 			b.Live = q.WeeklyLive
 			if q.WeeklyLive != nil && q.WeeklyLive.Projected {
 				b.RemainingFraction = float64(hostenv.ClampQuotaInt(q.WeeklyPercentage)) / 100.0
@@ -319,6 +354,8 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 			sum.RemainingWeeklyUsd = b.RemainingUsd
 			sum.PredictionSource = b.Source
 			sum.PredictionConfidence = b.Confidence
+			sum.BudgetScopeLabel = "7 天周额"
+			sum.CalibrationNote = usage.FormatBucketCalibrationNote(b)
 			if b.EstimatedGapCostUsd > 0 {
 				sum.EstimatedGapCostUsd = b.EstimatedGapCostUsd
 				sum.EstimatedTotalCostUsd = math.Round((st.CostUsd+b.EstimatedGapCostUsd)*100) / 100

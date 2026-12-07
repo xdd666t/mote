@@ -98,6 +98,10 @@ func (b *mygoDesktopBridge) OpenAtLogin() bool {
 	return mygo.App.OpenAtLogin()
 }
 
+func (b *mygoDesktopBridge) InspectOpenAtLogin() foundation.StartupStatus {
+	return inspectOpenAtLoginNative()
+}
+
 func (b *mygoDesktopBridge) SetOpenAtLogin(enabled bool) error {
 	return mygo.App.SetOpenAtLogin(enabled)
 }

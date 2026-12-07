@@ -25,13 +25,15 @@
 4. **底座/壳层变更走独立 Platform 通道**：业务 AI 若发现确实需要修改 `core/*`、`app/*`、`desktophost/*` 或根配置，必须暂停当前任务并单独走 `--scope platform` 变更合入，严禁在业务分支夹带底座改动。
 
 ## 版本与 CHANGELOG 交付闭环
-1. **`version.properties` 为版本唯一真相源**：严禁手工修改 `version.properties` / `mygo.config.ts` / `web/package.json` 版本号，严禁手算下一版本或手工新建 `CHANGELOG.md` 版本章节。
-2. **日常改动必记闭环**：每次完成实质性功能新增、缺陷修复、重构或配置变更交付前（常规单分支开发），**必须**按序执行：
-   - `go -C backend run ./cmd/mote-cli changelog next-version`：获取目标版本号（自动跳过含数字 `4` 的版本）；
-   - `go -C backend run ./cmd/mote-cli changelog add "<中文条目>"`：自动递增版本、同步更新 `version.properties` / `mygo.config.ts` / `web/package.json`、写入 `CHANGELOG.md` 并在超过 10 个版本章节时归档旧版本至 `docs/changelog/`；条目须用中文书写，推荐包含「功能或现象 / 实现或根因 / 改动文件清单」；
-   - `go -C backend run ./cmd/mote-cli changelog check`：校验顶部版本一致、标题唯一、降序排列、章节非空、副版本文件同步及 10 节上限。
-3. **多 AI 并行例外**：处于独立模块 worktree（`--scope <id>`）开发时，因根共享文件受越界门禁拦截，分支内不触碰 `CHANGELOG.md`，统一在合入 `main` 时补录。
-4. **完成条件**：仅当目标行为、回归测试、适用门禁与 `CHANGELOG` 校验全部真实通过后，才可宣布任务完成。
+1. **`version.properties` 为已发版本唯一真相源**：严禁手工修改 `version.properties` / `mygo.config.ts` / `web/package.json` 版本号，严禁手算下一版本或手工新建 `CHANGELOG.md` 版本章节。
+2. **日常改动必记闭环（待发版本累积，不提前跳号）**：每次完成实质性功能新增、缺陷修复、重构或配置变更交付前（常规单分支开发），**必须**按序执行：
+   - `go -C backend run ./cmd/mote-cli changelog next-version`：查看下一个待发版本号（自动跳过含数字 `4` 的版本）；
+   - `go -C backend run ./cmd/mote-cli changelog add "<条目1>" "<条目2>" ...`：向「下一个待发版本」章节追加一条或多条更新说明（支持重复调用累积或一次传多条，**不递增 `version.properties`**，超 10 节自动归档旧版本至 `docs/changelog/`）；
+   - `go -C backend run ./cmd/mote-cli changelog check`：校验 `CHANGELOG.md` 顶部版本（允许为当前版本或下一个待发版本）、标题唯一、严格降序、章节非空、副版本文件同步及 10 节上限。
+3. **面向用户的写法规范**：`CHANGELOG.md` 会直接展示在应用内更新弹窗与 GitHub Release 中——必须使用中文并按变化点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话、聚焦用户可感知的能力与体验变化）；**严禁**把多处功能挤成一整段长文，**严禁**写入源码文件路径、内部类名或长篇根因分析（技术细节留给 commit message 或设计文档）。
+4. **正式发版封版**：双击 `docs/installer/a_publish_release.bat`（或执行 `mote-cli release publish-release --bump-version`）发版时，自动将待发章节内累积的全部条目随目标版本一并封版发布并同步更新版本号；若通过 GitHub Actions 手动发版（`--no-bump`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版推进。
+5. **多 AI 并行例外**：处于独立模块 worktree（`--scope <id>`）开发时，因根共享文件受越界门禁拦截，分支内不触碰 `CHANGELOG.md`，统一在合入 `main` 时补录。
+6. **完成条件**：仅当目标行为、回归测试、适用门禁与 `CHANGELOG` 校验全部真实通过后，才可宣布任务完成。
 
 ## 验证命令
 ```powershell

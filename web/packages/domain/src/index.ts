@@ -12,7 +12,23 @@ export interface AppearanceSettings {
 export interface BehaviorSettings {
   readonly closeToTray: boolean;
   readonly openAtLogin: boolean;
+  readonly startMinimizedToTray: boolean;
   readonly downloadMirrorPrefix: string;
+}
+
+export type StartupStatusState =
+  | "enabled"
+  | "disabled"
+  | "blocked_by_system"
+  | "stale_path"
+  | "unsupported";
+
+export interface StartupStatus {
+  readonly state: StartupStatusState;
+  readonly enabled: boolean;
+  readonly registeredPath?: string;
+  readonly currentExePath?: string;
+  readonly detail?: string;
 }
 
 export interface AppSettings {
@@ -22,6 +38,7 @@ export interface AppSettings {
 
 export interface SettingsSnapshot {
   readonly settings: AppSettings;
+  readonly startup: StartupStatus;
   readonly dataDir: string;
   readonly enginesDir: string;
   readonly backupsDir: string;
@@ -65,15 +82,51 @@ export const DefaultAppSettings: AppSettings = {
   behavior: {
     closeToTray: true,
     openAtLogin: false,
+    startMinimizedToTray: true,
     downloadMirrorPrefix: "",
   },
 };
+
+function normalizeStartupStatus(
+  raw: unknown,
+  nativeReady: boolean,
+  openAtLogin: boolean,
+): StartupStatus {
+  if (raw && typeof raw === "object") {
+    const st = raw as Partial<StartupStatus>;
+    const validState =
+      st.state === "enabled" ||
+      st.state === "disabled" ||
+      st.state === "blocked_by_system" ||
+      st.state === "stale_path" ||
+      st.state === "unsupported"
+        ? st.state
+        : nativeReady
+          ? openAtLogin
+            ? "enabled"
+            : "disabled"
+          : "unsupported";
+    return {
+      state: validState,
+      enabled: typeof st.enabled === "boolean" ? st.enabled : validState === "enabled",
+      registeredPath: typeof st.registeredPath === "string" && st.registeredPath ? st.registeredPath : undefined,
+      currentExePath: typeof st.currentExePath === "string" && st.currentExePath ? st.currentExePath : undefined,
+      detail: typeof st.detail === "string" && st.detail ? st.detail : undefined,
+    };
+  }
+  return {
+    state: nativeReady ? (openAtLogin ? "enabled" : "disabled") : "unsupported",
+    enabled: nativeReady ? openAtLogin : false,
+  };
+}
 
 export function normalizeSettingsSnapshot(raw: unknown): SettingsSnapshot {
   const obj = (raw && typeof raw === "object" ? raw : {}) as Partial<SettingsSnapshot>;
   const s = (obj.settings && typeof obj.settings === "object" ? obj.settings : {}) as Partial<AppSettings>;
   const app = s.appearance ?? DefaultAppSettings.appearance;
   const beh = s.behavior ?? DefaultAppSettings.behavior;
+  const nativeReady = Boolean(obj.nativeReady);
+  const openAtLogin = typeof beh.openAtLogin === "boolean" ? beh.openAtLogin : false;
   return {
     settings: {
       appearance: {
@@ -84,15 +137,17 @@ export function normalizeSettingsSnapshot(raw: unknown): SettingsSnapshot {
       },
       behavior: {
         closeToTray: typeof beh.closeToTray === "boolean" ? beh.closeToTray : true,
-        openAtLogin: typeof beh.openAtLogin === "boolean" ? beh.openAtLogin : false,
+        openAtLogin,
+        startMinimizedToTray: typeof beh.startMinimizedToTray === "boolean" ? beh.startMinimizedToTray : true,
         downloadMirrorPrefix: typeof beh.downloadMirrorPrefix === "string" ? beh.downloadMirrorPrefix : "",
       },
     },
+    startup: normalizeStartupStatus(obj.startup, nativeReady, openAtLogin),
     dataDir: typeof obj.dataDir === "string" ? obj.dataDir : "",
     enginesDir: typeof obj.enginesDir === "string" ? obj.enginesDir : "",
     backupsDir: typeof obj.backupsDir === "string" ? obj.backupsDir : "",
     appVersion: typeof obj.appVersion === "string" ? obj.appVersion : "0.1.0",
-    nativeReady: Boolean(obj.nativeReady),
+    nativeReady,
   };
 }
 

@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"strings"
 
 	"mote/backend/internal/cli"
 )
@@ -93,8 +92,10 @@ func execute(args []string) int {
 	case "changelog:next-version":
 		return cli.PrintNextVersion(repoRoot)
 	case "changelog:add":
-		text := strings.TrimSpace(strings.Join(flags.Positionals, " "))
-		return cli.RecordChangelogEntry(repoRoot, text)
+		return cli.RecordChangelogEntries(repoRoot, flags.Positionals)
+	case "changelog:bump":
+		_, code := cli.BumpReleaseVersion(repoRoot, flags.Strings["notes"])
+		return code
 	case "changelog:check":
 		return cli.ValidateChangelogConsistency(repoRoot)
 	case "changelog:normalize":
@@ -162,7 +163,7 @@ func printUsage() {
 
 支持的领域与命令:
   arch        gen-rpc [--feature <id>] | gen-trace [--feature <id>] | gen-contracts [--feature <id>] | check [--scope <id>] [--base <ref>] | test-feature <id>
-  changelog   next-version | add <text> | check | normalize
+  changelog   next-version | add <entry>... | bump [--notes <text>] | check | normalize
   windows     generate-icon | stop-processes [--root <dir>] | build-exe [--skip-tests] [--force-web] | build-installer [--skip-tests] [--force-web] [--compression fast|normal|max]
   release     keygen [--force] | build-and-package [--skip-tests] [--force-web] [--compression fast|normal|max] | publish-release [--bump-version] [--no-bump] [--rebuild] [--force-web] [--compression fast|normal|max] [--force-update] [--draft] [--prerelease] [--overwrite-existing] [--dry-run] [--notes <text>] [--version <x.y.z>]`)
 }

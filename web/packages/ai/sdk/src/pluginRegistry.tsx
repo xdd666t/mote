@@ -86,6 +86,7 @@ export interface PlatformOverviewBodyContext<
   readonly account: PublicAccountEnvelope<TPayload, TQuota>;
   readonly privacyMode: boolean;
   readonly nowMs: number;
+  readonly refreshing?: boolean;
 }
 
 export interface PlatformImportRenderContext {

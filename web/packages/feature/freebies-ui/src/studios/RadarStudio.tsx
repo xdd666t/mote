@@ -404,7 +404,7 @@ export const RadarStudio: React.FC<RadarStudioProps> = ({
                       icon={<Bot size={12} />}
                       onClick={() => onCreateTaskFromOffer(offer)}
                     >
-                      自动任务
+                      一键托管
                     </MoteButton>
                     <MoteButton
                       size="sm"
@@ -413,7 +413,7 @@ export const RadarStudio: React.FC<RadarStudioProps> = ({
                       icon={<KeyRound size={12} />}
                       onClick={() => onCreateVaultKeyFromOffer(offer)}
                     >
-                      存 Key
+                      领并存 Key
                     </MoteButton>
                     {offer.claimUrl && (
                       <MoteButton

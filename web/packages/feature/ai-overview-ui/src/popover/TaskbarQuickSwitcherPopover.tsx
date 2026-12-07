@@ -31,6 +31,19 @@ function readQueryPlatform(): string {
   return (new URLSearchParams(window.location.search).get("platform") ?? "").trim().toLowerCase();
 }
 
+function normalizeAccountKey(key: string | null | undefined): string | null {
+  if (!key) return null;
+  const idx = key.indexOf(":");
+  if (idx <= 0) return null;
+  const plat = key.slice(0, idx).trim().toLowerCase();
+  const id = key.slice(idx + 1).trim();
+  return plat && id ? `${plat}:${id}` : null;
+}
+
+function isAccountRefreshProgressKind(kind: string | undefined): boolean {
+  return !kind || kind === "refresh_all" || kind === "batch_refresh" || kind === "import_refresh";
+}
+
 function quotaToneColor(pct: number | null): string {
   if (pct === null) return "var(--mote-text-secondary)";
   if (pct < 20) return "#DC2626";
@@ -47,14 +60,28 @@ const EmptyFloatingBody: React.FC<{ readonly label: string }> = ({ label }) => (
 const FallbackFloatingProjectionBody: React.FC<{
   readonly projection: AccountProjection;
   readonly privacy: boolean;
-}> = ({ projection, privacy }) => {
+  readonly refreshing?: boolean;
+}> = ({ projection, privacy, refreshing = false }) => {
   const chips = projection.quotaChips ?? [];
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-[12.5px] font-semibold">
-          {maskIdentity(projection.title, privacy)}
-        </span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[12.5px] font-semibold">
+            {maskIdentity(projection.title, privacy)}
+          </span>
+          {refreshing && (
+            <span
+              role="status"
+              title="正在刷新配额"
+              aria-label="正在刷新配额"
+              data-testid="popover-active-refresh-spinner"
+              className="inline-flex shrink-0 items-center"
+            >
+              <Loader2 size={12} className="animate-spin" style={{ color: "var(--mote-accent)" }} />
+            </span>
+          )}
+        </div>
         {projection.planLabel && (
           <MoteBadge tone={planBadgeTone(projection.planLabel)}>{projection.planLabel}</MoteBadge>
         )}
@@ -117,15 +144,18 @@ const FallbackFloatingProjectionBody: React.FC<{
 export const TaskbarQuickSwitcherPopover: React.FC = () => {
   const env = useAppEnvironment();
   const store = useScopedStore(() => createAIStore(env.backend));
-  const { overview, loadingOverview, refreshingAll, busySwitchKey } = useStore(
-    store,
-    useShallow((s) => ({
-      overview: s.overview,
-      loadingOverview: s.loadingOverview,
-      refreshingAll: s.refreshingAll,
-      busySwitchKey: s.busySwitchKey,
-    })),
-  );
+  const { overview, loadingOverview, refreshingAll, busySwitchKey, busyRefreshKey, progress } =
+    useStore(
+      store,
+      useShallow((s) => ({
+        overview: s.overview,
+        loadingOverview: s.loadingOverview,
+        refreshingAll: s.refreshingAll,
+        busySwitchKey: s.busySwitchKey,
+        busyRefreshKey: s.busyRefreshKey,
+        progress: s.progress,
+      })),
+    );
 
   const plugins = getAllAIPlatformPlugins();
   const catalog = useMemo<readonly PlatformDescriptor[]>(() => {
@@ -344,7 +374,26 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
   const recInfo = quickView.recommended;
   const accountRows = quickView.accountRows;
   const switchingRec = recInfo ? busySwitchKey === `${effectivePlatform}:${recInfo.id}` : false;
-  const refreshing = Boolean(refreshingAll);
+  const activeRefreshKey = useMemo(() => {
+    if (busyRefreshKey) return normalizeAccountKey(busyRefreshKey);
+    if (
+      progress?.status === "running" &&
+      isAccountRefreshProgressKind(progress.kind) &&
+      progress.currentKey
+    ) {
+      return normalizeAccountKey(progress.currentKey);
+    }
+    return null;
+  }, [busyRefreshKey, progress]);
+  const activeAccountId = activeEnvelope?.id ?? activeProjection?.id ?? "";
+  const activeCardRefreshing = Boolean(
+    activeAccountId &&
+      activeRefreshKey === normalizeAccountKey(`${effectivePlatform}:${activeAccountId}`),
+  );
+  const refreshing = Boolean(
+    refreshingAll ||
+      (progress?.status === "running" && isAccountRefreshProgressKind(progress.kind)),
+  );
   const initialLoading = !overview && loadingOverview;
   const loadFailed = !overview && !loadingOverview;
 
@@ -402,7 +451,12 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
         onTogglePlatformPinned={handleTogglePin}
         onPinAllPlatforms={handlePinAll}
         onRefresh={() => {
-          void store.getState().refreshAll(effectivePlatform, quickView.visibleKeys);
+          void store
+            .getState()
+            .refreshAll(effectivePlatform, quickView.visibleKeys)
+            .catch((err) => {
+              showMoteToast(err instanceof Error ? err.message : "刷新失败");
+            });
           void platformUsage.refreshPlatform(effectivePlatform, true);
         }}
         onOpenMainWindow={() =>
@@ -448,9 +502,14 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
                 account: activeEnvelope,
                 privacyMode: privacy,
                 nowMs,
+                refreshing: activeCardRefreshing,
               })
             ) : activeProjection ? (
-              <FallbackFloatingProjectionBody projection={activeProjection} privacy={privacy} />
+              <FallbackFloatingProjectionBody
+                projection={activeProjection}
+                privacy={privacy}
+                refreshing={activeCardRefreshing}
+              />
             ) : (
               <EmptyFloatingBody label={`暂无激活的 ${activePlatformLabel} 账号`} />
             )}
@@ -573,12 +632,15 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
               </div>
             ) : (
               accountRows.map((row) => {
+                const rowKey = normalizeAccountKey(`${effectivePlatform}:${row.id}`);
                 const busy = busySwitchKey === `${effectivePlatform}:${row.id}`;
+                const rowRefreshing = Boolean(rowKey && activeRefreshKey === rowKey);
                 return (
                   <button
                     key={row.id}
                     type="button"
                     data-testid={`popover-account-${row.id}`}
+                    aria-busy={rowRefreshing || busy || undefined}
                     disabled={busy || row.active}
                     onClick={() => void handleSwitch(row.id)}
                     className="flex w-full items-center justify-between gap-2 rounded-[9px] px-2.5 py-2 text-left cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)] disabled:cursor-default"
@@ -587,7 +649,7 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
                       border: row.active ? "1px solid var(--mote-border)" : "1px solid transparent",
                     }}
                   >
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
                       <span
                         className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
                         style={{
@@ -605,11 +667,26 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
                           <Play size={8} />
                         )}
                       </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate text-[11.5px] font-medium">{row.label}</span>
                           {row.plan && (
                             <MoteBadge tone={planBadgeTone(row.plan)}>{row.plan}</MoteBadge>
+                          )}
+                          {rowRefreshing && (
+                            <span
+                              role="status"
+                              title="正在刷新配额"
+                              aria-label="正在刷新配额"
+                              data-testid={`popover-account-refreshing-${row.id}`}
+                              className="inline-flex shrink-0 items-center"
+                            >
+                              <Loader2
+                                size={11}
+                                className="animate-spin"
+                                style={{ color: "var(--mote-accent)" }}
+                              />
+                            </span>
                           )}
                         </div>
                       </div>
