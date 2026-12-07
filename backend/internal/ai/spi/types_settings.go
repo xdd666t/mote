@@ -106,6 +106,7 @@ type QuotaRefreshStrategySettings struct {
 	Mode                     string          `json:"mode"` // hybrid | local_first | remote_first | manual_only | custom
 	ActiveRefreshMinutes     int             `json:"activeRefreshMinutes"`
 	AutoRefreshMinutes       int             `json:"autoRefreshMinutes"`
+	AutoRefreshSeconds       int             `json:"autoRefreshSeconds,omitempty"`
 	ForegroundRefreshEnabled bool            `json:"foregroundRefreshEnabled"`
 	QuietHoursEnabled        bool            `json:"quietHoursEnabled"`
 	QuietHoursStart          string          `json:"quietHoursStart"`
@@ -222,12 +223,24 @@ func normalizeRefreshStrategy(rs *QuotaRefreshStrategySettings) {
 	} else if rs.ActiveRefreshMinutes > 60 {
 		rs.ActiveRefreshMinutes = 60
 	}
-	if rs.AutoRefreshMinutes < 0 {
+	if rs.AutoRefreshSeconds < 0 {
+		rs.AutoRefreshSeconds = 0
+	} else if rs.AutoRefreshSeconds > 0 {
+		if rs.AutoRefreshSeconds < 10 {
+			rs.AutoRefreshSeconds = 10
+		} else if rs.AutoRefreshSeconds > 120*60 {
+			rs.AutoRefreshSeconds = 120 * 60
+		}
 		rs.AutoRefreshMinutes = 0
-	} else if rs.AutoRefreshMinutes > 0 && rs.AutoRefreshMinutes < 30 {
-		rs.AutoRefreshMinutes = 30
-	} else if rs.AutoRefreshMinutes > 120 {
-		rs.AutoRefreshMinutes = 120
+	}
+	if rs.AutoRefreshSeconds == 0 {
+		if rs.AutoRefreshMinutes < 0 {
+			rs.AutoRefreshMinutes = 0
+		} else if rs.AutoRefreshMinutes > 0 && rs.AutoRefreshMinutes < 30 {
+			rs.AutoRefreshMinutes = 30
+		} else if rs.AutoRefreshMinutes > 120 {
+			rs.AutoRefreshMinutes = 120
+		}
 	}
 	if _, ok := ParseHHMMMinutes(rs.QuietHoursStart); !ok {
 		rs.QuietHoursStart = "00:00"
@@ -259,6 +272,18 @@ func normalizeRefreshStrategy(rs *QuotaRefreshStrategySettings) {
 	if rs.PlatformLiveProjection == nil {
 		rs.PlatformLiveProjection = map[string]bool{}
 	}
+}
+
+// AutoRefreshInterval 返回全量账号池后台串行巡检的有效间隔；0 表示关闭。
+// 优先使用秒级配置（如 10s 档位），未设置时回退兼容既有分钟配置。
+func (rs QuotaRefreshStrategySettings) AutoRefreshInterval() time.Duration {
+	if rs.AutoRefreshSeconds > 0 {
+		return time.Duration(rs.AutoRefreshSeconds) * time.Second
+	}
+	if rs.AutoRefreshMinutes > 0 {
+		return time.Duration(rs.AutoRefreshMinutes) * time.Minute
+	}
+	return 0
 }
 
 func IsPlatformAutoRefreshEnabled(cfg QuotaRefreshStrategySettings, platformID string) bool {

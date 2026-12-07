@@ -419,3 +419,23 @@ func TestAntigravityLiveProjectionIdempotentAndClearAndRefreshFilter(t *testing.
 		t.Fatalf("expected restored pct=80 and nil Live, got %+v", qCleared.Buckets[0])
 	}
 }
+
+func TestAntigravityEffectiveQuotaCacheTTLTracksTenSecondPatrol(t *testing.T) {
+	p, rt, _ := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+
+	if got := p.effectiveQuotaCacheTTL(ctx); got != agCacheTTL {
+		t.Fatalf("expected default cache TTL %v, got %v", agCacheTTL, got)
+	}
+
+	gs := spi.DefaultGlobalAISettings()
+	gs.RefreshStrategy.Mode = "custom"
+	gs.RefreshStrategy.AutoRefreshSeconds = 10
+	gs.RefreshStrategy.AutoRefreshMinutes = 0
+	if err := rt.Repo.SaveGlobalSettings(ctx, gs); err != nil {
+		t.Fatalf("save global settings: %v", err)
+	}
+	if got := p.effectiveQuotaCacheTTL(ctx); got != 9*time.Second {
+		t.Fatalf("expected 9s cache TTL under 10s patrol, got %v", got)
+	}
+}

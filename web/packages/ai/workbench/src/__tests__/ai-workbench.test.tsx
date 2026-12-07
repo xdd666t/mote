@@ -345,4 +345,65 @@ describe("@mote/ai-workbench", () => {
       expect(onAfterSaveRecompute).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("supports selecting the 10s full-pool background patrol tier in custom mode", async () => {
+    const onSaveGlobal = vi.fn(async () => {});
+    const customSettings = {
+      ...MOCK_SNAP.globalSettings,
+      refreshStrategy: {
+        ...MOCK_SNAP.globalSettings.refreshStrategy,
+        mode: "custom" as const,
+      },
+      quotaRefreshCustomProfile: {
+        ...MOCK_SNAP.globalSettings.refreshStrategy,
+        mode: "custom" as const,
+      },
+    };
+
+    render(
+      <QuotaRefreshStrategyDialog
+        open
+        catalog={[MOCK_DESC]}
+        settings={customSettings}
+        onClose={() => {}}
+        onSaveGlobal={onSaveGlobal}
+      />,
+    );
+
+    const tenSecBtn = screen.getByTestId("qrs-auto-interval-10s");
+    fireEvent.click(tenSecBtn);
+    expect(tenSecBtn.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByTestId("qrs-save-btn"));
+
+    await waitFor(() => {
+      expect(onSaveGlobal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          refreshStrategy: expect.objectContaining({
+            mode: "custom",
+            autoRefreshSeconds: 10,
+            autoRefreshMinutes: 0,
+          }),
+          quotaRefreshCustomProfile: expect.objectContaining({
+            autoRefreshSeconds: 10,
+            autoRefreshMinutes: 0,
+          }),
+        }),
+      );
+    });
+
+    // 切回 30m 档位应清空 autoRefreshSeconds 并恢复 30m
+    fireEvent.click(screen.getByTestId("qrs-auto-interval-30m"));
+    fireEvent.click(screen.getByTestId("qrs-save-btn"));
+    await waitFor(() => {
+      expect(onSaveGlobal).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          refreshStrategy: expect.objectContaining({
+            mode: "custom",
+            autoRefreshSeconds: 0,
+            autoRefreshMinutes: 30,
+          }),
+        }),
+      );
+    });
+  });
 });

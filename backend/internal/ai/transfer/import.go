@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/persistence"
 )
 
 // PreviewImport 解析一个或多个文件 (.zip / .json) 或原始粘贴文本，委托各平台插件认领条目，零硬编码。
@@ -209,15 +210,24 @@ func (s *Service) parseJSONPayload(raw []byte, platformHint, passphrase string, 
 
 	// 2. 托管 Vault 备份信封
 	var vaultWrap struct {
-		Format string `json:"format"`
-		Sealed string `json:"sealed"`
+		Format      string `json:"format"`
+		Compression string `json:"compression"`
+		Sealed      string `json:"sealed"`
 	}
 	if json.Unmarshal(raw, &vaultWrap) == nil && vaultWrap.Format == "mote-ai-vault-v2" && vaultWrap.Sealed != "" {
 		plain := s.env.OpenSecret(vaultWrap.Sealed)
 		if plain == "" {
 			return false, errors.New("无法使用本机密钥解密该托管备份文件")
 		}
-		raw = []byte(plain)
+		if strings.EqualFold(vaultWrap.Compression, "gzip") {
+			unpacked, gErr := persistence.GzipDecompress([]byte(plain), maxZipTotalBytes)
+			if gErr != nil {
+				return false, fmt.Errorf("解压托管备份失败: %w", gErr)
+			}
+			raw = unpacked
+		} else {
+			raw = []byte(plain)
+		}
 		pv.DetectedFormat = "mote-ai-vault-v2"
 	}
 

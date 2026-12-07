@@ -154,4 +154,20 @@ func TestQoderSwitchReconcileAndUsageScanner(t *testing.T) {
 	if desc.ID != PlatformID || len(desc.GlyphLayers) != 2 || len(desc.Partitions) != 2 {
 		t.Fatalf("unexpected descriptor: %+v", desc)
 	}
+
+	san := plug.SanitizeExportAccount(spi.PortableAccount{
+		Credentials: json.RawMessage(`{"accessToken":"at","refreshToken":"rt","userInfoRaw":{"id":"u1"},"userPlanRaw":{"plan":"pro"},"creditUsageRaw":{"used":10}}`),
+	}, "encrypted")
+	var got map[string]any
+	if err := json.Unmarshal(san.Credentials, &got); err != nil {
+		t.Fatalf("unmarshal sanitized creds: %v", err)
+	}
+	for _, stripped := range []string{"userPlanRaw", "creditUsageRaw"} {
+		if _, leaked := got[stripped]; leaked {
+			t.Fatalf("expected %s stripped on Qoder export", stripped)
+		}
+	}
+	if got["accessToken"] != "at" || got["userInfoRaw"] == nil {
+		t.Fatalf("expected essential Qoder creds preserved, got %+v", got)
+	}
 }

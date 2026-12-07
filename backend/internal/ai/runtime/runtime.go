@@ -56,6 +56,8 @@ type Runtime struct {
 	taskbarMu       sync.RWMutex
 	taskbarObserver func(contract.TaskbarAIQuotaSnapshot)
 
+	bgMu     sync.Mutex
+	bgClosed bool
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bgWG     sync.WaitGroup
@@ -224,8 +226,12 @@ func (r *Runtime) Close() {
 	if r == nil {
 		return
 	}
-	if r.bgCancel != nil {
-		r.bgCancel()
+	r.bgMu.Lock()
+	r.bgClosed = true
+	cancel := r.bgCancel
+	r.bgMu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 	r.bgWG.Wait()
 	if r.Proxy != nil {
@@ -234,6 +240,24 @@ func (r *Runtime) Close() {
 	if r.Repo != nil {
 		_ = r.Repo.Close()
 	}
+}
+
+func (r *Runtime) spawnBg(fn func(ctx context.Context)) {
+	if r == nil || fn == nil {
+		return
+	}
+	r.bgMu.Lock()
+	if r.bgClosed || r.bgCtx == nil {
+		r.bgMu.Unlock()
+		return
+	}
+	ctx := r.bgCtx
+	r.bgWG.Add(1)
+	r.bgMu.Unlock()
+	go func() {
+		defer r.bgWG.Done()
+		fn(ctx)
+	}()
 }
 
 func (r *Runtime) AllPlugins() []spi.PlatformPlugin {
