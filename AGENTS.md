@@ -18,6 +18,14 @@
   - Web 非测试单文件执行 **800 行硬上限 + `.arch-line-baseline.json` 存量只减不增（`delta <= 0`）真棘轮**；
   - 状态与数据获取遵循混合分层：Go 后端推送快照与客户端交互态统一由 `@mote/core-foundation` 的 Zustand Vanilla Store（`createStore` + `useScopedStore` + `createScopedStoreContext`）闭环管理（禁止全局可变单例与 props 透传 `vm`/`viewModel`）；按需拉取/轮询/远端网络读查询经 `@mote/app-desktop-ipc` 的 `useRpcQuery`（TanStack Query v5）缓存并由后端事件驱动失效。
 
+## 用户操作痕迹持久化、复现与跨机备份还原铁律（由 `mote-cli arch check` 自动阻断）
+1. **凡用户操作痕迹必持久化（零纯内存交互态）**：所有用户可切换/配置的 Tab、子页、平台选中态、视图模式、筛选条件、搜索词、排序方式、展开/折叠态与偏好开关，**必须**通过 `OperationTrace`（Go 权威声明 + `arch gen-contracts` + `useTraceState`/`useTraceString`/`useTraceBool`）或领域 SQLite 表持久化落盘，**严禁**仅存 React `useState`、Go 内存字段或直接调用 `localStorage`/`sessionStorage`（仅 `core/persistence/src/index.ts` 与 `ai/usage/src/usagePrefs.ts` 写穿缓存豁免）；纯瞬态状态或安全敏感输入（密码、危险操作二次确认勾选）严禁持久化，命中巡检命名时必须显式标注 `// @ephemeral-state: <原因>`。
+2. **本机私有项与跨机便携态严格分离**：凡涉及本机磁盘路径（`_dir`/`_path`/`_paths`/`_workdir`）、本机硬件网卡名（`AdapterName`）、本机屏幕坐标（`FloatX`/`FloatY`）的状态，**仅本机 SQLite 持久化与重启复现，严禁跨机同步**——`OperationTrace` 路径类键必须列入 `CoreNonPortableTraceKeys` 或模块 `NonPortableKeys`（由 `arch check` 强制校验），领域同步桥（AI / SysTools / Boundless）导出时必须剥离、导入时必须保留目标机本机值。
+3. **三闭环交付标准（持久化 + 复现 + 备份还原）**：
+   - 后端原生宿主态（如任务栏 AI 胶囊选中平台）变更必须双写 `OperationTrace`，在冷启动时自动回放，并在 `trace.writeBatch` / WebDAV 还原 / 本地备份还原后经 `applyTraceSideEffects` 即时联动生效；
+   - WebDAV 还原必须同时保证 `merge`（增量合入）与 `replace`（覆盖重置便携键 + 广播 `replace: true` 清理前端幽灵动态键 + 保留本机私有键）两条路径完整闭环；
+   - 废弃 `OperationTrace` 键随代码同步物理删除，不留历史兼容死壳（由 `arch check` 零僵尸键门禁强制拦截）。
+
 ## 多 AI 并行开发铁律（详见 [multi-ai-parallel-workflow.md](./docs/architecture/multi-ai-parallel-workflow.md)）
 1. **一 AI 一模块 + 独立 Git Worktree**：每个并行 AI 认领唯一模块 ID（`codex` / `antigravity` / `workbuddy` / `trae` / `qoder` / `kiro` / `cursor` / `ai-overview` / `ai-core` / `systools` / `boundless`），在独立分支/worktree 开发，仅编辑所属前后端包目录。
 2. **定向生成契约（零共享冲突）**：新增/修改本模块 RPC、事件或 OperationTrace 键后，执行 `go -C backend run ./cmd/mote-cli arch gen-contracts --feature <id>`，仅更新本模块 `src/generated/` 文件，绝不触碰共享文件。

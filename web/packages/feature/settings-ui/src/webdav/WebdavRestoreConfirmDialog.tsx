@@ -53,9 +53,7 @@ export const WebdavRestoreConfirmDialog: React.FC<WebdavRestoreConfirmDialogProp
     st.instanceCount ? `多开 ${st.instanceCount}` : "",
     `分组 ${st.groupCount}`,
     `Hosts ${st.hostsProfileCount}`,
-    st.freebiesTaskCount || st.freebiesKeyCount
-      ? `羊毛 ${st.freebiesTaskCount ?? 0} 任务/${st.freebiesKeyCount ?? 0} Key`
-      : "",
+    st.freebiesKeyCount ? `羊毛 Key ${st.freebiesKeyCount}` : "",
     st.traceKeyCount ? `现场记忆 ${st.traceKeyCount}` : "",
   ].filter(Boolean);
   const summaryText = summaryParts.join(" · ");

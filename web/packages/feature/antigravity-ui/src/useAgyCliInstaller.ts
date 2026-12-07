@@ -2,9 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { useAppEnvironment, type AppEnvironment } from "@mote/app-desktop-ipc";
 import { showMoteToast } from "@mote/core-design-system";
 import type { ProgressEvent } from "@mote/ai-sdk";
+import { ANTIGRAVITYTraceKeys } from "./generated/traceKeys";
 import type { AgyCLIInstallStatus } from "./types";
-
-const DISMISS_SESSION_KEY = "mote.aihub.agyCliFloatingDismissed.v1";
 
 export function isAgyCliBusyPhase(phase?: string): boolean {
   return (
@@ -13,27 +12,6 @@ export function isAgyCliBusyPhase(phase?: string): boolean {
     phase === "verifying" ||
     phase === "installing"
   );
-}
-
-function readSessionDismissed(): boolean {
-  try {
-    return (
-      typeof sessionStorage !== "undefined" &&
-      sessionStorage.getItem(DISMISS_SESSION_KEY) === "1"
-    );
-  } catch {
-    return false;
-  }
-}
-
-function writeSessionDismissed(dismissed: boolean): void {
-  try {
-    if (typeof sessionStorage === "undefined") return;
-    if (dismissed) sessionStorage.setItem(DISMISS_SESSION_KEY, "1");
-    else sessionStorage.removeItem(DISMISS_SESSION_KEY);
-  } catch {
-    // ignore
-  }
 }
 
 export interface AgyCliController {
@@ -69,7 +47,27 @@ export function useAgyCliController(
 ): AgyCliController {
   const { enabled } = options;
   const [status, setStatus] = useState<AgyCLIInstallStatus | null>(null);
-  const [dismissed, setDismissed] = useState<boolean>(() => readSessionDismissed());
+  const [dismissed, setDismissedState] = useState<boolean>(
+    () => env.traceManager?.get(ANTIGRAVITYTraceKeys.antigravityCliFloatingDismissed) === "true",
+  );
+  const setDismissed = useCallback(
+    (next: boolean) => {
+      setDismissedState(next);
+      env.traceManager?.set(
+        ANTIGRAVITYTraceKeys.antigravityCliFloatingDismissed,
+        next ? "true" : "false",
+      );
+    },
+    [env.traceManager],
+  );
+  useEffect(() => {
+    if (typeof env.traceManager?.subscribe !== "function") return;
+    return env.traceManager.subscribe(() => {
+      setDismissedState(
+        env.traceManager.get(ANTIGRAVITYTraceKeys.antigravityCliFloatingDismissed) === "true",
+      );
+    });
+  }, [env.traceManager]);
   const [starting, setStarting] = useState(false);
   const [justInstalled, setJustInstalled] = useState(false);
   const [forceVisible, setForceVisible] = useState(false);
@@ -85,7 +83,6 @@ export function useAgyCliController(
         if (next && typeof next === "object") {
           setStatus(next);
           if (next.ready) {
-            writeSessionDismissed(false);
             setDismissed(false);
             if (wasBusyRef.current) {
               wasBusyRef.current = false;
@@ -168,7 +165,6 @@ export function useAgyCliController(
   }, [busy, env.backend, fetchStatus]);
 
   const installOrReveal = useCallback(async () => {
-    writeSessionDismissed(false);
     setDismissed(false);
     setForceVisible(true);
     const cur = status ?? (await fetchStatus(false));
@@ -179,7 +175,7 @@ export function useAgyCliController(
       return;
     }
     await startInstall();
-  }, [status, fetchStatus, starting, startInstall]);
+  }, [status, fetchStatus, starting, startInstall, setDismissed]);
 
   const cancelInstall = useCallback(async () => {
     try {
@@ -200,11 +196,10 @@ export function useAgyCliController(
     if (justInstalled) {
       setJustInstalled(false);
     } else {
-      writeSessionDismissed(true);
       setDismissed(true);
     }
     setForceVisible(false);
-  }, [justInstalled]);
+  }, [justInstalled, setDismissed]);
 
   const clearJustInstalled = useCallback(() => {
     setJustInstalled(false);

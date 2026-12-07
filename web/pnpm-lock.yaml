@@ -573,6 +573,9 @@ importers:
       '@mote/core-navigation':
         specifier: workspace:*
         version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence':
+        specifier: workspace:*
+        version: file:packages/core/persistence
       lucide-react:
         specifier: ^0.511.0
         version: 0.511.0(react@19.3.1)
@@ -711,6 +714,9 @@ importers:
       '@mote/core-navigation':
         specifier: workspace:*
         version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence':
+        specifier: workspace:*
+        version: file:packages/core/persistence
       lucide-react:
         specifier: ^0.511.0
         version: 0.511.0(react@19.3.1)
@@ -3503,6 +3509,7 @@ snapshots:
       '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
       lucide-react: 0.511.0(react@19.3.1)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -3585,6 +3592,7 @@ snapshots:
       '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
       '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
       lucide-react: 0.511.0(react@19.3.1)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)

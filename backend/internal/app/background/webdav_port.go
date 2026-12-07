@@ -53,15 +53,13 @@ func (p *backgroundWebdavPort) CollectPortableData() (webdav.PortableData, webda
 	hosts := p.g.SysToolsRuntime.ExportHostsProfiles()
 	boundlessCfg := p.g.BoundlessRuntime.ExportPortableConfig()
 	var freebiesBundle *freebies.PortableBundle
-	var freebiesTasks, freebiesAccs, freebiesKeys int
+	var freebiesKeys int
 	if p.g.FreebiesRuntime != nil {
 		fb := p.g.FreebiesRuntime.ExportPortableBundle(context.Background())
 		freebiesBundle = &fb
-		freebiesTasks = len(fb.Tasks)
-		freebiesAccs = len(fb.Accounts)
 		freebiesKeys = len(fb.VaultKeys)
 	}
-	trace := p.filterPortableTrace(p.g.Store.TraceSnapshot())
+	trace := p.g.Store.PortableTraceSnapshot()
 
 	counts := make(map[string]int)
 	for _, a := range aiBundle.Accounts {
@@ -77,11 +75,9 @@ func (p *backgroundWebdavPort) CollectPortableData() (webdav.PortableData, webda
 		ProxyCount:         len(aiBundle.Proxies),
 		FingerprintCount:   len(aiBundle.Fingerprints),
 		InstanceCount:      len(aiBundle.Instances),
-		HostsProfileCount:    len(hosts),
-		FreebiesTaskCount:    freebiesTasks,
-		FreebiesAccountCount: freebiesAccs,
-		FreebiesKeyCount:     freebiesKeys,
-		TraceKeyCount:        len(trace),
+		HostsProfileCount: len(hosts),
+		FreebiesKeyCount:  freebiesKeys,
+		TraceKeyCount:     len(trace),
 	}
 	stats.ApplyAIPlatformCounts(counts)
 	return webdav.PortableData{
@@ -154,10 +150,10 @@ func (p *backgroundWebdavPort) DiffPortableData(incoming webdav.PortableData, mo
 		addMod("羊毛雷达", a, u, k, r)
 	}
 
-	if len(incoming.Trace) > 0 {
-		localTrace := p.filterPortableTrace(p.g.Store.TraceSnapshot())
+	if len(incoming.Trace) > 0 || mode == "replace" {
+		localTrace := p.g.Store.PortableTraceSnapshot()
 		inTrace := p.filterPortableTrace(incoming.Trace)
-		added, updated, kept := 0, 0, 0
+		added, updated, kept, removed := 0, 0, 0, 0
 		for k, v := range inTrace {
 			lv, exists := localTrace[k]
 			if !exists {
@@ -168,7 +164,22 @@ func (p *backgroundWebdavPort) DiffPortableData(incoming webdav.PortableData, mo
 				kept++
 			}
 		}
-		addMod("操作现场记忆", added, updated, kept, 0)
+		if mode == "replace" {
+			defaults := p.g.Store.AllowedTraceDefaults()
+			for k, lv := range localTrace {
+				if _, inIncoming := inTrace[k]; inIncoming {
+					continue
+				}
+				if defVal, isStatic := defaults[k]; isStatic {
+					if lv != defVal {
+						removed++
+					}
+				} else {
+					removed++
+				}
+			}
+		}
+		addMod("操作现场记忆", added, updated, kept, removed)
 	}
 
 	out := webdav.SyncDiffPreview{Mode: mode, Modules: modules}
@@ -232,7 +243,7 @@ func (p *backgroundWebdavPort) ApplyPortableData(ctx context.Context, incoming w
 		}
 	}
 
-	if len(incoming.Trace) > 0 {
+	if len(incoming.Trace) > 0 || mode == "replace" {
 		inTrace := p.filterPortableTrace(incoming.Trace)
 		cleanUpdates := make(map[string]string, len(inTrace))
 		for k, v := range inTrace {
@@ -240,11 +251,20 @@ func (p *backgroundWebdavPort) ApplyPortableData(ctx context.Context, incoming w
 				cleanUpdates[k] = v
 			}
 		}
-		if len(cleanUpdates) > 0 {
+		if mode == "replace" {
+			fullSnap, tErr := p.g.Store.ReplacePortableTrace(ctx, cleanUpdates, time.Now().UnixMilli())
+			if tErr != nil {
+				return webdav.SyncDiffPreview{}, tErr
+			}
+			p.g.applyTraceSideEffects(fullSnap)
+			if p.g.RPCServer != nil {
+				p.g.RPCServer.Broadcast("trace.updated", map[string]any{"updates": fullSnap, "replace": true})
+			}
+		} else if len(cleanUpdates) > 0 {
 			if _, tErr := p.g.Store.WriteTraceBatch(ctx, cleanUpdates, time.Now().UnixMilli()); tErr != nil {
 				return webdav.SyncDiffPreview{}, tErr
 			}
-			p.g.refreshTrayIfTraceAffected(cleanUpdates)
+			p.g.applyTraceSideEffects(cleanUpdates)
 			if p.g.RPCServer != nil {
 				p.g.RPCServer.Broadcast("trace.updated", map[string]any{"updates": cleanUpdates})
 			}

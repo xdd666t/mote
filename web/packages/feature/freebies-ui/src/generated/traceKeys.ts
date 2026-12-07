@@ -5,10 +5,9 @@ import { registerTraceNamespace } from "@mote/core-persistence";
 export const FreebiesTraceDefaults = {
   "freebies.active_tool": "overview",
   "freebies.radar_category": "all",
+  "freebies.radar_hide_ignored": "true",
   "freebies.radar_only_diff": "false",
   "freebies.radar_query": "",
-  "freebies.tasks_query": "",
-  "freebies.vault_query": "",
 } as const;
 
 export type FreebiesTraceKey = keyof typeof FreebiesTraceDefaults;
@@ -16,20 +15,18 @@ export type FreebiesTraceKey = keyof typeof FreebiesTraceDefaults;
 export const FreebiesTraceKeys = {
   freebiesActiveTool: "freebies.active_tool",
   freebiesRadarCategory: "freebies.radar_category",
+  freebiesRadarHideIgnored: "freebies.radar_hide_ignored",
   freebiesRadarOnlyDiff: "freebies.radar_only_diff",
   freebiesRadarQuery: "freebies.radar_query",
-  freebiesTasksQuery: "freebies.tasks_query",
-  freebiesVaultQuery: "freebies.vault_query",
 } as const satisfies Record<string, FreebiesTraceKey>;
 
 declare module "@mote/core-persistence" {
   interface OperationTraceKeyMap {
     "freebies.active_tool": string;
     "freebies.radar_category": string;
+    "freebies.radar_hide_ignored": string;
     "freebies.radar_only_diff": string;
     "freebies.radar_query": string;
-    "freebies.tasks_query": string;
-    "freebies.vault_query": string;
   }
 }
 

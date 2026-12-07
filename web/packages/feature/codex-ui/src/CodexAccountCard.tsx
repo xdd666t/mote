@@ -11,7 +11,14 @@ import {
 } from "@mote/ai-sdk";
 import { PlatformUsageStrip } from "@mote/ai-usage";
 import { AccountCardFooter, AccountCardHeader, SortableCardShell } from "@mote/ai-workbench";
-import { codexPlanLabel, getEffectiveCodexQuota, isCodexDisabled } from "./codexHelpers";
+import {
+  codexPlanLabel,
+  getCodexSubscriptionInfo,
+  getEffectiveCodexQuota,
+  isCodexDisabled,
+  isCodexPaidPlan,
+} from "./codexHelpers";
+import { CodexSubscriptionStrip } from "./CodexSubscriptionStrip";
 import type { CodexPayload, CodexQuota } from "./types";
 
 const CodexWindowTile: React.FC<{
@@ -83,11 +90,11 @@ export const CodexAccountCard: React.FC<{
   const primaryTitle = maskIdentity(rawIdentity, ctx.privacyMode);
   const planLabel = codexPlanLabel(account);
   const eff = getEffectiveCodexQuota(q, nowMs);
-  const expiryShort = p.subscriptionActiveUntil ? p.subscriptionActiveUntil.slice(0, 10) : "";
+  const subInfo = !isApiKey ? getCodexSubscriptionInfo(p.subscriptionActiveUntil, nowMs) : null;
+  const showMissingSub = !isApiKey && !subInfo && isCodexPaidPlan(p.planType);
   const subtitle = [
     p.accountName || "Codex",
     isApiKey ? "API Key" : "",
-    expiryShort ? `到期 ${expiryShort}` : "",
     account.notes,
   ]
     .filter(Boolean)
@@ -263,22 +270,33 @@ export const CodexAccountCard: React.FC<{
         </div>
       )}
 
-      <PlatformUsageStrip
-        platform="codex"
-        accountId={account.id}
-        tier={planLabel}
-        summary={ctx.usageSummary}
-        currency={ctx.usageCurrency ?? "USD"}
-        fxRate={ctx.usageFxRate ?? 1}
-        onOpenUsage={
-          ctx.onOpenUsage
-            ? () =>
-                ctx.onOpenUsage?.(
-                  ctx.usageSummary?.accountKey || account.identity || account.displayName || account.id,
-                )
-            : undefined
-        }
-      />
+      <div className="flex flex-col gap-1.5">
+        {!isApiKey && (subInfo || showMissingSub) && (
+          <CodexSubscriptionStrip
+            accountId={account.id}
+            info={subInfo}
+            showMissingHint={showMissingSub}
+            isRefreshing={isRefreshing}
+            onRefresh={ctx.onRefresh}
+          />
+        )}
+        <PlatformUsageStrip
+          platform="codex"
+          accountId={account.id}
+          tier={planLabel}
+          summary={ctx.usageSummary}
+          currency={ctx.usageCurrency ?? "USD"}
+          fxRate={ctx.usageFxRate ?? 1}
+          onOpenUsage={
+            ctx.onOpenUsage
+              ? () =>
+                  ctx.onOpenUsage?.(
+                    ctx.usageSummary?.accountKey || account.identity || account.displayName || account.id,
+                  )
+              : undefined
+          }
+        />
+      </div>
 
       {/* 底栏动作 */}
       <AccountCardFooter

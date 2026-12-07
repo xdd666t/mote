@@ -7,7 +7,7 @@ import {
   type PlatformDetailRenderContext,
 } from "@mote/ai-sdk";
 import { DetailMetaRow } from "@mote/ai-workbench";
-import { getEffectiveCodexQuota } from "./codexHelpers";
+import { getCodexSubscriptionInfo, getEffectiveCodexQuota } from "./codexHelpers";
 import type { CodexPayload, CodexQuota } from "./types";
 
 export const CodexDetailBody: React.FC<{
@@ -17,6 +17,10 @@ export const CodexDetailBody: React.FC<{
   const p = account.payload ?? {};
   const q = account.quota;
   const eff = getEffectiveCodexQuota(q, nowMs);
+  const subInfo = getCodexSubscriptionInfo(p.subscriptionActiveUntil, nowMs);
+  const subDetailValue = subInfo
+    ? `${subInfo.dateText}（${subInfo.tone === "expired" ? "已到期" : `剩余 ${subInfo.shortLabel}`}）`
+    : p.subscriptionActiveUntil?.slice(0, 19);
 
   return (
     <div className="flex flex-col gap-3">
@@ -34,7 +38,7 @@ export const CodexDetailBody: React.FC<{
         <DetailMetaRow label="套餐类型" value={(p.planType || "--").toUpperCase()} />
         <DetailMetaRow label="工作区名称" value={p.accountName} />
         <DetailMetaRow label="账号结构" value={p.accountStructure} />
-        <DetailMetaRow label="订阅到期" value={p.subscriptionActiveUntil?.slice(0, 19)} />
+        <DetailMetaRow label="订阅有效期" value={subDetailValue} />
         <DetailMetaRow label="Account ID" value={p.accountId} />
         <DetailMetaRow label="Organization ID" value={p.organizationId} />
         <DetailMetaRow label="API Base URL" value={p.apiBaseUrl} />

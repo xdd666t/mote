@@ -2,7 +2,6 @@ package freebies
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -22,6 +21,9 @@ func (r *repository) upsertCustomOffer(ctx context.Context, it OfferItem) (Offer
 	it.LastSeenAt = now
 	if it.Fingerprint == "" {
 		it.Fingerprint = offerFingerprint(it)
+	}
+	if it.Thresholds == nil {
+		it.Thresholds = []string{}
 	}
 	thBytes, _ := json.Marshal(it.Thresholds)
 	_, err := r.db.ExecContext(ctx, `
@@ -44,295 +46,6 @@ func (r *repository) upsertCustomOffer(ctx context.Context, it OfferItem) (Offer
 
 func (r *repository) deleteCustomOffer(ctx context.Context, id string) error {
 	_, err := r.db.ExecContext(ctx, `DELETE FROM freebies_offers WHERE id = ? AND feed_id = 'manual'`, id)
-	return err
-}
-
-func (r *repository) listTasks(ctx context.Context) ([]CheckinTask, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, name, site_url, category, mode, template_id, linked_offer_id, enabled, reset_hour,
-		       schedule_window_start, schedule_window_end, http_config_json, webview_config_json, created_at, updated_at
-		FROM freebies_tasks
-		ORDER BY created_at ASC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]CheckinTask, 0)
-	for rows.Next() {
-		var t CheckinTask
-		var en int
-		var httpJSON, wvJSON string
-		if err = rows.Scan(
-			&t.ID, &t.Name, &t.SiteURL, &t.Category, &t.Mode, &t.TemplateID, &t.LinkedOfferID, &en, &t.ResetHour,
-			&t.ScheduleWindowStart, &t.ScheduleWindowEnd, &httpJSON, &wvJSON, &t.CreatedAt, &t.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		t.Enabled = en != 0
-		if strings.TrimSpace(httpJSON) != "" {
-			var hc HTTPCheckinConfig
-			if json.Unmarshal([]byte(httpJSON), &hc) == nil {
-				t.HTTPConfig = &hc
-			}
-		}
-		if strings.TrimSpace(wvJSON) != "" {
-			var wc WebViewCheckinConfig
-			if json.Unmarshal([]byte(wvJSON), &wc) == nil {
-				t.WebViewConfig = &wc
-			}
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
-func (r *repository) getTask(ctx context.Context, id string) (CheckinTask, bool, error) {
-	list, err := r.listTasks(ctx)
-	if err != nil {
-		return CheckinTask{}, false, err
-	}
-	for _, t := range list {
-		if t.ID == id {
-			return t, true, nil
-		}
-	}
-	return CheckinTask{}, false, nil
-}
-
-func (r *repository) upsertTask(ctx context.Context, t CheckinTask) (CheckinTask, error) {
-	now := time.Now().UnixMilli()
-	if strings.TrimSpace(t.ID) == "" {
-		t.ID = randomID("task")
-	}
-	if t.CreatedAt == 0 {
-		t.CreatedAt = now
-	}
-	t.UpdatedAt = now
-	if t.Mode != TaskModeWebView {
-		t.Mode = TaskModeHTTP
-	}
-	t.Category = normalizeCategory(t.Category)
-	if t.Category == OfferCatOther {
-		t.Category = OfferCatDaily
-	}
-	if t.ResetHour < 0 || t.ResetHour > 23 {
-		t.ResetHour = 0
-	}
-	var httpJSON, wvJSON string
-	if t.HTTPConfig != nil {
-		b, _ := json.Marshal(t.HTTPConfig)
-		httpJSON = string(b)
-	}
-	if t.WebViewConfig != nil {
-		b, _ := json.Marshal(t.WebViewConfig)
-		wvJSON = string(b)
-	}
-	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO freebies_tasks
-			(id, name, site_url, category, mode, template_id, linked_offer_id, enabled, reset_hour,
-			 schedule_window_start, schedule_window_end, http_config_json, webview_config_json, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-			name=excluded.name, site_url=excluded.site_url, category=excluded.category, mode=excluded.mode,
-			template_id=excluded.template_id, linked_offer_id=excluded.linked_offer_id, enabled=excluded.enabled,
-			reset_hour=excluded.reset_hour, schedule_window_start=excluded.schedule_window_start,
-			schedule_window_end=excluded.schedule_window_end, http_config_json=excluded.http_config_json,
-			webview_config_json=excluded.webview_config_json, updated_at=excluded.updated_at`,
-		t.ID, strings.TrimSpace(t.Name), strings.TrimSpace(t.SiteURL), t.Category, t.Mode, t.TemplateID, t.LinkedOfferID,
-		boolToInt(t.Enabled), t.ResetHour, t.ScheduleWindowStart, t.ScheduleWindowEnd, httpJSON, wvJSON, t.CreatedAt, t.UpdatedAt,
-	)
-	return t, err
-}
-
-func (r *repository) deleteTask(ctx context.Context, id string) ([]string, error) {
-	accs, err := r.listAccounts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var sessions []string
-	for _, a := range accs {
-		if a.TaskID == id && a.SessionName != "" {
-			sessions = append(sessions, a.SessionName)
-		}
-	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.ExecContext(ctx, `DELETE FROM freebies_accounts WHERE task_id = ?`, id); err != nil {
-		return nil, err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM freebies_tasks WHERE id = ?`, id); err != nil {
-		return nil, err
-	}
-	return sessions, tx.Commit()
-}
-
-func (r *repository) listAccounts(ctx context.Context) ([]AccountRecord, error) {
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, task_id, label, identity, enabled, proxy_id, session_name, cred_sealed, cred_summary,
-		       status, consecutive_auth_failures, circuit_open, circuit_reason, streak_days, last_checkin_date,
-		       last_checkin_at, last_reward_text, last_balance_text, last_message, next_run_at, created_at, updated_at
-		FROM freebies_accounts
-		ORDER BY created_at ASC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]AccountRecord, 0)
-	for rows.Next() {
-		var a AccountRecord
-		var en, circ int
-		if err = rows.Scan(
-			&a.ID, &a.TaskID, &a.Label, &a.Identity, &en, &a.ProxyID, &a.SessionName, &a.CredSealed, &a.CredSummary,
-			&a.Status, &a.ConsecutiveAuthFailures, &circ, &a.CircuitReason, &a.StreakDays, &a.LastCheckinDate,
-			&a.LastCheckinAt, &a.LastRewardText, &a.LastBalanceText, &a.LastMessage, &a.NextRunAt, &a.CreatedAt, &a.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		a.Enabled = en != 0
-		a.CircuitOpen = circ != 0
-		out = append(out, a)
-	}
-	return out, rows.Err()
-}
-
-func (r *repository) getAccount(ctx context.Context, id string) (AccountRecord, bool, error) {
-	var a AccountRecord
-	var en, circ int
-	err := r.db.QueryRowContext(ctx, `
-		SELECT id, task_id, label, identity, enabled, proxy_id, session_name, cred_sealed, cred_summary,
-		       status, consecutive_auth_failures, circuit_open, circuit_reason, streak_days, last_checkin_date,
-		       last_checkin_at, last_reward_text, last_balance_text, last_message, next_run_at, created_at, updated_at
-		FROM freebies_accounts WHERE id = ?`, id).Scan(
-		&a.ID, &a.TaskID, &a.Label, &a.Identity, &en, &a.ProxyID, &a.SessionName, &a.CredSealed, &a.CredSummary,
-		&a.Status, &a.ConsecutiveAuthFailures, &circ, &a.CircuitReason, &a.StreakDays, &a.LastCheckinDate,
-		&a.LastCheckinAt, &a.LastRewardText, &a.LastBalanceText, &a.LastMessage, &a.NextRunAt, &a.CreatedAt, &a.UpdatedAt,
-	)
-	if err == sql.ErrNoRows {
-		return a, false, nil
-	}
-	if err != nil {
-		return a, false, err
-	}
-	a.Enabled = en != 0
-	a.CircuitOpen = circ != 0
-	return a, true, nil
-}
-
-func (r *repository) saveAccount(ctx context.Context, a AccountRecord) (AccountRecord, error) {
-	now := time.Now().UnixMilli()
-	if strings.TrimSpace(a.ID) == "" {
-		a.ID = randomID("acc")
-	}
-	if strings.TrimSpace(a.SessionName) == "" {
-		a.SessionName = "freebies_" + a.ID
-	}
-	if a.CreatedAt == 0 {
-		a.CreatedAt = now
-	}
-	if strings.TrimSpace(a.Status) == "" {
-		a.Status = StatusIdle
-	}
-	a.UpdatedAt = now
-	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO freebies_accounts
-			(id, task_id, label, identity, enabled, proxy_id, session_name, cred_sealed, cred_summary,
-			 status, consecutive_auth_failures, circuit_open, circuit_reason, streak_days, last_checkin_date,
-			 last_checkin_at, last_reward_text, last_balance_text, last_message, next_run_at, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-			task_id=excluded.task_id, label=excluded.label, identity=excluded.identity, enabled=excluded.enabled,
-			proxy_id=excluded.proxy_id, session_name=excluded.session_name, cred_sealed=excluded.cred_sealed,
-			cred_summary=excluded.cred_summary, status=excluded.status,
-			consecutive_auth_failures=excluded.consecutive_auth_failures, circuit_open=excluded.circuit_open,
-			circuit_reason=excluded.circuit_reason, streak_days=excluded.streak_days,
-			last_checkin_date=excluded.last_checkin_date, last_checkin_at=excluded.last_checkin_at,
-			last_reward_text=excluded.last_reward_text, last_balance_text=excluded.last_balance_text,
-			last_message=excluded.last_message, next_run_at=excluded.next_run_at, updated_at=excluded.updated_at`,
-		a.ID, a.TaskID, strings.TrimSpace(a.Label), strings.TrimSpace(a.Identity), boolToInt(a.Enabled), a.ProxyID,
-		a.SessionName, a.CredSealed, a.CredSummary, a.Status, a.ConsecutiveAuthFailures, boolToInt(a.CircuitOpen),
-		a.CircuitReason, a.StreakDays, a.LastCheckinDate, a.LastCheckinAt, a.LastRewardText, a.LastBalanceText,
-		a.LastMessage, a.NextRunAt, a.CreatedAt, a.UpdatedAt,
-	)
-	return a, err
-}
-
-func (r *repository) deleteAccount(ctx context.Context, id string) (string, error) {
-	acc, ok, err := r.getAccount(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", nil
-	}
-	_, err = r.db.ExecContext(ctx, `DELETE FROM freebies_accounts WHERE id = ?`, id)
-	return acc.SessionName, err
-}
-
-func (r *repository) appendLog(ctx context.Context, entry CheckinLogEntry, retention int) error {
-	if strings.TrimSpace(entry.ID) == "" {
-		entry.ID = randomID("log")
-	}
-	if entry.CreatedAt == 0 {
-		entry.CreatedAt = time.Now().UnixMilli()
-	}
-	if retention < 50 {
-		retention = 500
-	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	_, err = tx.ExecContext(ctx, `
-		INSERT INTO freebies_checkin_logs
-			(id, task_id, account_id, task_name, account_label, mode, trigger, status, reward_text, balance_text, http_status, message, duration_ms, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		entry.ID, entry.TaskID, entry.AccountID, entry.TaskName, entry.AccountLabel, entry.Mode, entry.Trigger,
-		entry.Status, entry.RewardText, entry.BalanceText, entry.HTTPStatus, scrubLogMessage(entry.Message), entry.DurationMs, entry.CreatedAt,
-	)
-	if err != nil {
-		return err
-	}
-	_, _ = tx.ExecContext(ctx, `
-		DELETE FROM freebies_checkin_logs WHERE id NOT IN (
-			SELECT id FROM freebies_checkin_logs ORDER BY created_at DESC LIMIT ?
-		)`, retention)
-	return tx.Commit()
-}
-
-func (r *repository) listLogs(ctx context.Context, limit int) ([]CheckinLogEntry, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 200
-	}
-	rows, err := r.db.QueryContext(ctx, `
-		SELECT id, task_id, account_id, task_name, account_label, mode, trigger, status,
-		       reward_text, balance_text, http_status, message, duration_ms, created_at
-		FROM freebies_checkin_logs
-		ORDER BY created_at DESC
-		LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]CheckinLogEntry, 0)
-	for rows.Next() {
-		var e CheckinLogEntry
-		if err = rows.Scan(
-			&e.ID, &e.TaskID, &e.AccountID, &e.TaskName, &e.AccountLabel, &e.Mode, &e.Trigger, &e.Status,
-			&e.RewardText, &e.BalanceText, &e.HTTPStatus, &e.Message, &e.DurationMs, &e.CreatedAt,
-		); err != nil {
-			return nil, err
-		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
-}
-
-func (r *repository) clearLogs(ctx context.Context) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM freebies_checkin_logs`)
 	return err
 }
 
@@ -393,6 +106,9 @@ func (r *repository) saveVaultKey(ctx context.Context, k VaultKeyRecord) (VaultK
 	}
 	if strings.TrimSpace(k.Status) == "" {
 		k.Status = "unknown"
+	}
+	if k.FreeModels == nil {
+		k.FreeModels = []string{}
 	}
 	k.UpdatedAt = now
 	modelsBytes, _ := json.Marshal(k.FreeModels)
@@ -500,7 +216,6 @@ func (r *repository) deleteProxy(ctx context.Context, id string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	_, _ = tx.ExecContext(ctx, `UPDATE freebies_accounts SET proxy_id = '' WHERE proxy_id = ?`, id)
 	_, _ = tx.ExecContext(ctx, `UPDATE freebies_vault_keys SET proxy_id = '' WHERE proxy_id = ?`, id)
 	if _, err = tx.ExecContext(ctx, `DELETE FROM freebies_proxies WHERE id = ?`, id); err != nil {
 		return err

@@ -319,3 +319,88 @@ func TestRuntimeCloseWithContextRespectsDeadline(t *testing.T) {
 		t.Fatalf("CloseWithContext blocked past deadline: %v", elapsed)
 	}
 }
+
+type fakeRecoveryPlugin struct {
+	*fakePlugin
+	rebuildCh chan struct{}
+}
+
+func (f *fakeRecoveryPlugin) ProbeLocalUsageSources(_ context.Context) spi.UsageSourceProbe {
+	return spi.UsageSourceProbe{HasLocalData: true, CandidateFiles: 1, TotalBytes: 512, SourceLabel: "Fake Local"}
+}
+
+func (f *fakeRecoveryPlugin) ReconstructHistoricalAttribution(_ context.Context, _ []spi.StoredAccount, _ string, _ []spi.UsageEvent) spi.UsageAttributionReport {
+	return spi.UsageAttributionReport{}
+}
+
+func (f *fakeRecoveryPlugin) RebuildUsageCalibration(_ context.Context, accs []spi.StoredAccount, _ []spi.UsageEvent, _ []spi.PricingRate, _ string, _ int64) int {
+	select {
+	case f.rebuildCh <- struct{}{}:
+	default:
+	}
+	return len(accs)
+}
+
+func TestRuntimeSilentUsageRecoveryRunsInBackgroundWithoutProgressPopup(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(dir)
+	if err != nil {
+		t.Fatalf("OpenSecretVault: %v", err)
+	}
+	var mu sync.Mutex
+	progressTopics := 0
+	usageUpdated := 0
+	plug := &fakeRecoveryPlugin{
+		fakePlugin: &fakePlugin{id: "alpha", order: 1},
+		rebuildCh:  make(chan struct{}, 1),
+	}
+	rt, err := NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir, BackupsDir: filepath.Join(dir, "backups")}, nil, vault, nil, func(topic string, _ any) {
+		mu.Lock()
+		defer mu.Unlock()
+		if topic == "ai.progress" {
+			progressTopics++
+		}
+		if topic == "ai.usageUpdated" {
+			usageUpdated++
+		}
+	}, plug)
+	if err != nil {
+		t.Fatalf("NewRuntimeWithHome: %v", err)
+	}
+	defer rt.Close()
+
+	rt.bgMu.Lock()
+	rt.bgStarted = true
+	rt.bgMu.Unlock()
+
+	if _, err := rt.ImportLocal(context.Background(), "alpha", ""); err != nil {
+		t.Fatalf("ImportLocal: %v", err)
+	}
+	rt.ScheduleSilentUsageRecovery("alpha", 20*time.Millisecond)
+
+	select {
+	case <-plug.rebuildCh:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for silent background usage recovery")
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if rt.Usage.IsPlatformBootstrapped("alpha") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !rt.Usage.IsPlatformBootstrapped("alpha") {
+		t.Fatalf("expected alpha platform to be marked bootstrapped")
+	}
+	mu.Lock()
+	gotProgress, gotUsage := progressTopics, usageUpdated
+	mu.Unlock()
+	if gotProgress != 0 {
+		t.Fatalf("expected 0 ai.progress broadcasts during silent recovery, got %d", gotProgress)
+	}
+	if gotUsage == 0 {
+		t.Fatalf("expected ai.usageUpdated broadcast after silent recovery")
+	}
+}

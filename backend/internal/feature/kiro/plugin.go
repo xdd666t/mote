@@ -60,6 +60,12 @@ func (p *Plugin) Contract() contract.FeatureContract {
 		},
 		FrontendPkg:      "feature/kiro-ui",
 		TraceConstPrefix: "KIRO",
+		Trace: &contract.TraceNamespace{
+			Prefix: "kiro",
+			Defaults: map[string]string{
+				"kiro.oauth_mode": "google",
+			},
+		},
 	}
 }
 

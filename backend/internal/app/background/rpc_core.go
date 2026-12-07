@@ -249,7 +249,7 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		if writeErr != nil {
 			return nil, writeErr
 		}
-		g.refreshTrayIfTraceAffected(p.Updates)
+		g.applyTraceSideEffects(p.Updates)
 		if len(p.Updates) > 0 {
 			g.RPCServer.Broadcast("trace.updated", map[string]any{"updates": p.Updates})
 		}
@@ -285,7 +285,7 @@ func (g *RuntimeGraph) registerCoreRPC() {
 			extra["freebies"] = g.FreebiesRuntime.ExportPortableBundle(ctx)
 		}
 		if g.Store != nil {
-			extra["trace"] = g.Store.TraceSnapshot()
+			extra["trace"] = g.Store.PortableTraceSnapshot()
 		}
 		backupPath, htmlPath, expErr := g.SettingsRuntime.ExportBackup(p.Passphrase, extra)
 		if expErr != nil {
@@ -365,18 +365,24 @@ func (g *RuntimeGraph) registerCoreRPC() {
 				}
 			}
 		}
-		if p.RestoreSettings && g.Store != nil && len(bundle.Trace) > 0 {
+		if (p.RestoreSettings || p.RestoreAI) && g.Store != nil && len(bundle.Trace) > 0 {
 			cleanTrace := make(map[string]string, len(bundle.Trace))
 			for k, v := range bundle.Trace {
-				if strings.TrimSpace(k) != "" && !g.Store.IsNonPortableTraceKey(k) {
-					cleanTrace[k] = v
+				cleanKey := strings.TrimSpace(k)
+				if cleanKey == "" || g.Store.IsNonPortableTraceKey(cleanKey) {
+					continue
 				}
+				isAIKey := isAITraceNamespaceKey(cleanKey)
+				if (isAIKey && !p.RestoreAI) || (!isAIKey && !p.RestoreSettings) {
+					continue
+				}
+				cleanTrace[cleanKey] = v
 			}
 			if len(cleanTrace) > 0 {
 				if _, err = g.Store.WriteTraceBatch(ctx, cleanTrace, time.Now().UnixMilli()); err != nil {
 					return nil, err
 				}
-				g.refreshTrayIfTraceAffected(cleanTrace)
+				g.applyTraceSideEffects(cleanTrace)
 				if g.RPCServer != nil {
 					g.RPCServer.Broadcast("trace.updated", map[string]any{"updates": cleanTrace})
 				}
@@ -415,4 +421,17 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		g.Logger.Clear()
 		return map[string]any{"ok": true}, nil
 	})
+}
+
+func isAITraceNamespaceKey(key string) bool {
+	if strings.HasPrefix(key, "ai.") {
+		return true
+	}
+	for _, plug := range defaultAIPlugins() {
+		id := strings.ToLower(strings.TrimSpace(plug.Descriptor().ID))
+		if id != "" && strings.HasPrefix(key, id+".") {
+			return true
+		}
+	}
+	return false
 }

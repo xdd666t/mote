@@ -5,11 +5,15 @@ import { registerTraceNamespace } from "@mote/core-persistence";
 export const SysToolsTraceDefaults = {
   "systools.active_tool": "taskbar-monitor",
   "systools.env_query": "",
+  "systools.net_active_tab": "conns",
+  "systools.net_port_query": "",
+  "systools.perf_expanded_group": "",
   "systools.perf_sort_by": "mem",
   "systools.ports_auto_refresh": "false",
   "systools.ports_proto": "ALL",
   "systools.ports_query": "",
   "systools.unlocker_last_path": "",
+  "systools.unlocker_show_details": "false",
 } as const;
 
 export type SysToolsTraceKey = keyof typeof SysToolsTraceDefaults;
@@ -17,22 +21,30 @@ export type SysToolsTraceKey = keyof typeof SysToolsTraceDefaults;
 export const SysToolsTraceKeys = {
   systoolsActiveTool: "systools.active_tool",
   systoolsEnvQuery: "systools.env_query",
+  systoolsNetActiveTab: "systools.net_active_tab",
+  systoolsNetPortQuery: "systools.net_port_query",
+  systoolsPerfExpandedGroup: "systools.perf_expanded_group",
   systoolsPerfSortBy: "systools.perf_sort_by",
   systoolsPortsAutoRefresh: "systools.ports_auto_refresh",
   systoolsPortsProto: "systools.ports_proto",
   systoolsPortsQuery: "systools.ports_query",
   systoolsUnlockerLastPath: "systools.unlocker_last_path",
+  systoolsUnlockerShowDetails: "systools.unlocker_show_details",
 } as const satisfies Record<string, SysToolsTraceKey>;
 
 declare module "@mote/core-persistence" {
   interface OperationTraceKeyMap {
     "systools.active_tool": string;
     "systools.env_query": string;
+    "systools.net_active_tab": string;
+    "systools.net_port_query": string;
+    "systools.perf_expanded_group": string;
     "systools.perf_sort_by": string;
     "systools.ports_auto_refresh": string;
     "systools.ports_proto": string;
     "systools.ports_query": string;
     "systools.unlocker_last_path": string;
+    "systools.unlocker_show_details": string;
   }
 }
 

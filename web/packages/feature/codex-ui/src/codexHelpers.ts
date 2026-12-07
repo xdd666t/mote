@@ -1,9 +1,96 @@
 import {
+  formatRemainingDuration,
+  formatShortDateTime,
   resolveEffectiveWindow,
   type EffectiveWindowQuota,
   type PublicAccountEnvelope,
 } from "@mote/ai-sdk";
 import type { CodexPayload, CodexQuota } from "./types";
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+export type CodexSubscriptionTone = "active" | "warning" | "expired";
+
+export interface CodexSubscriptionInfo {
+  readonly tone: CodexSubscriptionTone;
+  readonly daysLeft: number;
+  readonly shortLabel: string;
+  readonly badgeLabel: string;
+  readonly dateText: string;
+  readonly exactRemaining: string;
+  readonly timestampMs: number;
+}
+
+export function parseCodexSubscriptionMs(raw: string | undefined | null): number | null {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    let n = Number(trimmed);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    if (n < 1_000_000_000_000) n *= 1000;
+    return Number.isNaN(new Date(n).getTime()) ? null : n;
+  }
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function isCodexPaidPlan(planType: string | undefined): boolean {
+  const up = (planType ?? "").trim().toUpperCase();
+  if (!up || up === "FREE" || up === "CHATGPT" || up.includes("API")) return false;
+  return (
+    up.includes("PLUS") ||
+    up.includes("PRO") ||
+    up.includes("TEAM") ||
+    up.includes("ENTERPRISE") ||
+    up.includes("BUSINESS") ||
+    up.includes("EDU")
+  );
+}
+
+export function getCodexSubscriptionInfo(
+  subscriptionActiveUntil: string | undefined | null,
+  nowMs = Date.now(),
+): CodexSubscriptionInfo | null {
+  const ts = parseCodexSubscriptionMs(subscriptionActiveUntil);
+  if (ts == null) return null;
+  const diffMs = ts - nowMs;
+  const dateText = formatShortDateTime(ts);
+  if (diffMs <= 0) {
+    return {
+      tone: "expired",
+      daysLeft: 0,
+      shortLabel: "已到期",
+      badgeLabel: "已到期",
+      dateText,
+      exactRemaining: "已到期",
+      timestampMs: ts,
+    };
+  }
+  if (diffMs < DAY_MS) {
+    const hours = Math.max(1, Math.ceil(diffMs / HOUR_MS));
+    return {
+      tone: "warning",
+      daysLeft: 0,
+      shortLabel: `${hours}小时`,
+      badgeLabel: `${hours}h`,
+      dateText,
+      exactRemaining: formatRemainingDuration(ts, nowMs),
+      timestampMs: ts,
+    };
+  }
+  const days = Math.ceil(diffMs / DAY_MS);
+  const label = days > 99 ? "99+天" : `${days}天`;
+  return {
+    tone: days <= 7 ? "warning" : "active",
+    daysLeft: days,
+    shortLabel: label,
+    badgeLabel: label,
+    dateText,
+    exactRemaining: formatRemainingDuration(ts, nowMs),
+    timestampMs: ts,
+  };
+}
 
 export type CodexEnvelope = PublicAccountEnvelope<CodexPayload, CodexQuota>;
 

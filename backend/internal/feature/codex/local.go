@@ -143,6 +143,7 @@ func (p *Plugin) buildOAuthUpsertCmd(tokens tokenBundle, accountIDHint, reauthID
 	pl := Payload{
 		AuthMode: "oauth", UserID: ident.UserID, PlanType: ident.PlanType,
 		AccountID: ident.AccountID, OrganizationID: ident.OrganizationID,
+		SubscriptionActiveUntil: ident.SubscriptionActiveUntil,
 		TokenGeneration: 1, TokenUpdatedAt: time.Now().Unix(),
 	}
 	return spi.UpsertAccountCmd{

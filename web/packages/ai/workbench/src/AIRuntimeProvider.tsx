@@ -11,7 +11,6 @@ import {
   hydrateAITraceState,
   maskIdentity,
   useAIStore,
-  useAIStoreApi,
   useOptionalAIStoreApi,
   type CheckinLogRecord,
   type ClientStatus,
@@ -43,7 +42,6 @@ import { QuotaRefreshStrategyDialog } from "./dialogs/QuotaRefreshStrategyDialog
 import { RecycleBinDialog } from "./dialogs/RecycleBinDialog";
 import { SwitchHistoryDialog } from "./dialogs/SwitchHistoryDialog";
 import { TagManagerDialog } from "./dialogs/TagManagerDialog";
-import { useUsageRecoveryPrompt } from "./useUsageRecoveryPrompt";
 
 const AIProgressBannerHost: React.FC = () => {
   const progress = useAIStore((s) => s.progress);
@@ -59,12 +57,10 @@ const AIProgressBannerHost: React.FC = () => {
 
 export const AIWorkbenchDialogsHost: React.FC = () => {
   const env = useAppEnvironment();
-  const storeApi = useAIStoreApi();
   const activeDialog = useAIStore((s) => s.activeDialog);
   const closeDialog = useAIStore((s) => s.closeDialog);
   const openDialog = useAIStore((s) => s.openDialog);
   const overview = useAIStore((s) => s.overview);
-  useUsageRecoveryPrompt(env, storeApi, overview?.totalAccounts ?? 0);
   const platforms = useAIStore((s) => s.platforms);
   const busySwitchKey = useAIStore((s) => s.busySwitchKey);
   const loadPlatform = useAIStore((s) => s.loadPlatform);
@@ -376,6 +372,7 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
               account?.identity ||
               activeDialog.accountId,
           }}
+          traceManager={env.traceManager}
           client={snapshot?.client}
           settings={globalSettings}
           platformSettings={snapshot?.platformSettings}
@@ -431,6 +428,7 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
         <GroupManagerDialog
           open
           initialPlatform={activeDialog.platform}
+          traceManager={env.traceManager}
           groups={allGroups}
           onClose={closeDialog}
           onUpsertGroup={async (plat, name, id) => {
@@ -457,6 +455,7 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
         <TagManagerDialog
           open
           initialPlatform={activeDialog.platform}
+          traceManager={env.traceManager}
           tags={allTags}
           tagUsageCountsByPlatform={tagUsageCountsByPlatform}
           onClose={closeDialog}
@@ -669,8 +668,6 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
         <LocalUsageScanDialog
           open
           scope={activeDialog.scope ?? "all"}
-          autoPrompt={activeDialog.autoPrompt}
-          fingerprint={activeDialog.fingerprint}
           privacyMode={privacy}
           onClose={closeDialog}
           onCompleted={() => {

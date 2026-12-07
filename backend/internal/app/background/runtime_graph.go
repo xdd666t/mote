@@ -45,7 +45,6 @@ type Config struct {
 	TaskbarPopoverHost    contract.TaskbarPopoverHost
 	FileUnlockerHost      contract.FileUnlockerWindowHost
 	UsageWindowHost       contract.PlatformUsageWindowHost
-	FreebiesSessionHost   contract.FreebiesSessionHost
 	DesktopUpdateProvider contract.DesktopUpdateProvider
 	OnTrayUpdated         func(contract.TrayContribution)
 	OnRequestQuit         func()
@@ -161,13 +160,12 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	g.AIRuntime = aiRT
 	g.SysToolsRuntime = systools.NewRuntime(paths, store, logger, broadcast)
 	freebiesRT, err := freebies.NewRuntime(freebies.RuntimeDeps{
-		Paths:       paths,
-		Store:       store,
-		Vault:       vault,
-		Logger:      logger,
-		SessionHost: cfg.FreebiesSessionHost,
-		AICheckins:  g.AIRuntime,
-		Broadcast:   broadcast,
+		Paths:      paths,
+		Store:      store,
+		Vault:      vault,
+		Logger:     logger,
+		AICheckins: g.AIRuntime,
+		Broadcast:  broadcast,
 		NavigateMain: func(route string, subTab string) error {
 			return g.NavigateMainWindow(route, subTab)
 		},
@@ -194,9 +192,10 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 
 	// 2. AI 微内核 + 自治业务模块各自独立注册 RPC 与受控本地 HTTP 端点
 	g.AIRuntime.RegisterRPC(g.RPCServer, airuntime.RPCDeps{
-		UsageWindowHost: g.UsageWindowHost,
-		TaskbarHost:     g.TaskbarMonitorHost,
-		BaseURL:         g.RPCServer.BaseURL,
+		UsageWindowHost:        g.UsageWindowHost,
+		TaskbarHost:            g.TaskbarMonitorHost,
+		PersistTaskbarPlatform: g.persistTaskbarActivePlatform,
+		BaseURL:                g.RPCServer.BaseURL,
 		FocusMainWindow: func(platform string) error {
 			clean := strings.TrimSpace(strings.ToLower(platform))
 			if clean != "" {
@@ -230,6 +229,12 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		},
 	})
 	if g.TaskbarMonitorHost != nil {
+		g.TaskbarMonitorHost.SetPlatformSelectedCallback(func(platform string) {
+			g.persistTaskbarActivePlatform(context.Background(), platform)
+			if g.AIRuntime != nil {
+				g.AIRuntime.NotifyPopoverPlatform(platform)
+			}
+		})
 		g.TaskbarMonitorHost.SetQuotaMenuProvider(func() contract.TrayContribution {
 			return g.AIRuntime.TrayContribution()
 		})
@@ -238,6 +243,9 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		})
 		g.TaskbarMonitorHost.SetOpenPopoverCallback(func(anchor contract.TaskbarAnchorRect, target contract.TaskbarPopoverTarget) {
 			norm := contract.NormalizeTaskbarPopoverTarget(target)
+			if norm.Kind == "ai" && norm.Platform == "" && g.Store != nil {
+				norm.Platform = strings.ToLower(strings.TrimSpace(g.Store.ReadTrace("ai.taskbar_active_platform")))
+			}
 			payload := map[string]string{
 				"view": norm.ViewName(),
 				"kind": norm.Kind,
@@ -253,6 +261,8 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 				_ = g.TaskbarPopoverHost.TogglePopover(g.RPCServer.BaseURL(), anchor, norm)
 			}
 		})
+		// 冷启动回放持久化的任务栏 AI 选中平台，防止重启后默认退回首项
+		g.syncTaskbarActivePlatformFromTrace()
 	}
 	g.FreebiesRuntime.RegisterRPC(g.RPCServer)
 	g.BoundlessRuntime.RegisterRPC(g.RPCServer)
@@ -271,8 +281,46 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 
 // NotifyDesktopNativeReady 在桌面宿主（mygo）完成原生与 DPI 初始化后触发，补启任务栏监控条并同步首批 AI 额度。
 func (g *RuntimeGraph) NotifyDesktopNativeReady() {
+	g.syncTaskbarActivePlatformFromTrace()
 	if g.SysToolsRuntime != nil {
 		g.SysToolsRuntime.OnDesktopNativeReady()
+	}
+}
+
+func (g *RuntimeGraph) persistTaskbarActivePlatform(ctx context.Context, platform string) {
+	if g == nil || g.Store == nil {
+		return
+	}
+	clean := strings.ToLower(strings.TrimSpace(platform))
+	if clean == "" {
+		return
+	}
+	updates := map[string]string{"ai.taskbar_active_platform": clean}
+	if _, err := g.Store.WriteTraceBatch(ctx, updates, time.Now().UnixMilli()); err == nil && g.RPCServer != nil {
+		g.RPCServer.Broadcast("trace.updated", map[string]any{"updates": updates})
+	}
+}
+
+func (g *RuntimeGraph) syncTaskbarActivePlatformFromTrace() {
+	if g == nil || g.Store == nil {
+		return
+	}
+	saved := strings.ToLower(strings.TrimSpace(g.Store.ReadTrace("ai.taskbar_active_platform")))
+	if g.TaskbarMonitorHost != nil {
+		g.TaskbarMonitorHost.SelectPlatform(saved)
+	}
+	if saved != "" && g.AIRuntime != nil {
+		g.AIRuntime.NotifyPopoverPlatform(saved)
+	}
+}
+
+func (g *RuntimeGraph) applyTraceSideEffects(updates map[string]string) {
+	if g == nil || len(updates) == 0 {
+		return
+	}
+	g.refreshTrayIfTraceAffected(updates)
+	if _, touched := updates["ai.taskbar_active_platform"]; touched {
+		g.syncTaskbarActivePlatformFromTrace()
 	}
 }
 

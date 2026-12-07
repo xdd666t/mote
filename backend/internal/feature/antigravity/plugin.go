@@ -130,6 +130,12 @@ func (p *Plugin) Contract() contract.FeatureContract {
 		},
 		FrontendPkg:      "feature/antigravity-ui",
 		TraceConstPrefix: "ANTIGRAVITY",
+		Trace: &contract.TraceNamespace{
+			Prefix: "antigravity",
+			Defaults: map[string]string{
+				"antigravity.cli_floating_dismissed": "false",
+			},
+		},
 	}
 }
 

@@ -295,6 +295,7 @@ type TaskbarMonitorHost interface {
 	PushSample(sample SystemMetricsSample)
 	PushAIQuota(snap TaskbarAIQuotaSnapshot)
 	SelectPlatform(platform string)
+	SetPlatformSelectedCallback(fn func(platform string))
 	SetConfigChangedCallback(fn func(TaskbarMonitorConfig))
 	SetOpenSettingsCallback(fn func())
 	SetQuotaMenuProvider(fn func() TrayContribution)

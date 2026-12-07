@@ -10,7 +10,7 @@ import {
   Save,
   Trash2,
 } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceBool } from "@mote/app-desktop-ipc";
 import {
   MoteBadge,
   MoteButton,
@@ -22,6 +22,7 @@ import {
   showMoteToast,
 } from "@mote/core-design-system";
 import {
+  AITraceKeys,
   formatShortDateTime,
   maskIdentity,
   useAIPlatformPlugin,
@@ -85,7 +86,7 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
   const latestRef = useRef<Record<string, unknown>>(initialSettings);
 
   const [history, setHistory] = useState<readonly WakeupHistoryEntry[]>([]);
-  const [showHistory, setShowHistory] = useState(false);
+  const [showHistory, setShowHistory] = useTraceBool(AITraceKeys.aiAutomationShowHistory);
   const [busyWakeupId, setBusyWakeupId] = useState<string | null>(null);
 
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);

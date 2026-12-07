@@ -13,11 +13,13 @@ export function useTraceState<T extends string>(
   normalize: (raw: string) => T,
 ): [T, (next: T | ((prev: T) => T)) => void] {
   const { traceManager } = useAppEnvironment();
-  const hasSubscribe = typeof traceManager.subscribe === "function";
+  const hasTraceManager = Boolean(traceManager && typeof traceManager.get === "function");
+  const hasSubscribe = Boolean(traceManager && typeof traceManager.subscribe === "function");
 
   const normalizeRef = useRef(normalize);
   normalizeRef.current = normalize;
 
+  const fallbackValRef = useRef<T | null>(null);
   const [fallbackTick, setFallbackTick] = useState(0);
   void fallbackTick;
 
@@ -28,9 +30,15 @@ export function useTraceState<T extends string>(
   );
 
   const getSnapshot = useCallback(() => {
+    if (!hasTraceManager) {
+      if (fallbackValRef.current === null) {
+        fallbackValRef.current = normalizeRef.current(getTraceDefaultValue(key));
+      }
+      return fallbackValRef.current;
+    }
     const raw = traceManager.get(key);
     return normalizeRef.current(raw || getTraceDefaultValue(key));
-  }, [traceManager, key]);
+  }, [hasTraceManager, traceManager, key]);
 
   const value = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
@@ -38,12 +46,16 @@ export function useTraceState<T extends string>(
     (next: T | ((prev: T) => T)) => {
       const current = getSnapshot();
       const resolved = typeof next === "function" ? next(current) : next;
-      traceManager.set(key, resolved);
+      if (hasTraceManager) {
+        traceManager.set(key, resolved);
+      } else {
+        fallbackValRef.current = resolved;
+      }
       if (!hasSubscribe) {
         setFallbackTick((n) => n + 1);
       }
     },
-    [getSnapshot, hasSubscribe, key, traceManager],
+    [getSnapshot, hasSubscribe, hasTraceManager, key, traceManager],
   );
 
   return [value, setValue];

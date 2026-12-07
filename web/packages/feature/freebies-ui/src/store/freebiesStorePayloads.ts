@@ -1,41 +1,20 @@
 import type {
-  AccountCredentialsInput,
-  BatchProgressState,
-  CheckinTask,
   FeedSource,
   FreebiesSnapshot,
-  HumanActionNotice,
-  LoginAssistSession,
   OfferItem,
   PolicyConfig,
-  PollLoginCaptureResult,
-  SmartSetupSiteResult,
   SmartVaultImportResult,
-  SyncTaskKeysResult,
   TrackStatus,
 } from "../types";
 
 export type {
-  BatchProgressState,
-  CheckinTask,
   FeedSource,
   FreebiesSnapshot,
-  HumanActionNotice,
-  LoginAssistSession,
   OfferItem,
   PolicyConfig,
-  PollLoginCaptureResult,
-  SmartSetupSiteResult,
   SmartVaultImportResult,
-  SyncTaskKeysResult,
   TrackStatus,
 };
-
-export interface SmartSetupSitePayload {
-  readonly input?: string;
-  readonly offerId?: string;
-  readonly accountLabel?: string;
-}
 
 export interface SmartVaultImportPayload {
   readonly raw: string;
@@ -47,17 +26,6 @@ export interface SmartVaultImportPayload {
   readonly dailyLimitText?: string;
   readonly expiresAt?: number;
   readonly notes?: string;
-}
-
-export interface AccountUpsertPayload {
-  readonly id?: string;
-  readonly taskId: string;
-  readonly label: string;
-  readonly identity?: string;
-  readonly enabled: boolean;
-  readonly proxyId?: string;
-  readonly clearCredentials?: boolean;
-  readonly credentials?: AccountCredentialsInput;
 }
 
 export interface VaultKeyUpsertPayload {

@@ -7,7 +7,6 @@ import {
   MoteDialogFrame,
   MoteInput,
   MoteSelect,
-  MoteSwitch,
 } from "@mote/core-design-system";
 import { FreebiesStoreContext } from "../store/freebiesStore";
 import { formatShortTime, type PolicyConfig, type ProxyView } from "../types";
@@ -63,133 +62,20 @@ export const PolicyProxyStudio: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-3.5 p-4" data-testid="freebies-policy-studio">
-      {/* 风控与错峰调度策略 */}
+      {/* 情报源自动同步策略 */}
       {policy && (
         <MoteCard className="p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-[14px] font-semibold">全局反风控与错峰调度护栏</h3>
+              <h3 className="text-[14px] font-semibold">全网羊毛情报自动同步</h3>
               <p className="mt-0.5 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-                按每日时间窗为每个账号生成独立随机分钟，叠加账号间延迟抖动与连续鉴权失败熔断，关窗后在 Go 后台低占用常驻运行
+                后台遵守 gzip 与 ETag 304 增量校验低占用拉取最新免费大模型额度，不会重复消耗流量
               </p>
             </div>
-            <MoteButton
-              size="sm"
-              variant="primary"
-              icon={<Save size={13} />}
-              onClick={() => void updatePolicy(policy)}
-            >
-              保存策略
-            </MoteButton>
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs">
-            <div
-              className="flex items-center justify-between rounded-[11px] px-3 py-2.5"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-            >
-              <div>
-                <div className="font-medium">开启后台定时自动签到</div>
-                <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                  关闭主窗口后依旧低占用定时执行
-                </div>
-              </div>
-              <MoteSwitch
-                checked={policy.autoCheckinEnabled}
-                ariaLabel="开启后台定时自动签到"
-                onChange={(v) => setPolicy({ ...policy, autoCheckinEnabled: v })}
-              />
-            </div>
-
-            <div
-              className="flex items-center justify-between rounded-[11px] px-3 py-2.5"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-            >
-              <div>
-                <div className="font-medium">巡检时默认显示隔离窗</div>
-                <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                  遇人机挑战无论此项均强制弹窗交人工
-                </div>
-              </div>
-              <MoteSwitch
-                checked={policy.showWebViewOnRun}
-                ariaLabel="巡检时默认显示隔离窗"
-                onChange={(v) => setPolicy({ ...policy, showWebViewOnRun: v })}
-              />
-            </div>
-
-            <div
-              className="flex items-center justify-between gap-2 rounded-[11px] px-3 py-2.5"
-              style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-            >
-              <div>
-                <div className="font-medium">连续鉴权失败熔断阈值</div>
-                <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                  达到次数立即暂停防风控封号
-                </div>
-              </div>
-              <MoteInput
-                type="number"
-                min={1}
-                max={10}
-                value={policy.circuitThreshold}
-                onChange={(e) =>
-                  setPolicy({ ...policy, circuitThreshold: Number(e.target.value) || 3 })
-                }
-                className="h-8 w-16 text-center font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
-                每日错峰时间窗（起止 CST）
-              </label>
-              <div className="flex items-center gap-2">
-                <MoteInput
-                  type="time"
-                  value={policy.windowStart}
-                  onChange={(e) => setPolicy({ ...policy, windowStart: e.target.value })}
-                />
-                <span style={{ color: "var(--mote-text-tertiary)" }}>至</span>
-                <MoteInput
-                  type="time"
-                  value={policy.windowEnd}
-                  onChange={(e) => setPolicy({ ...policy, windowEnd: e.target.value })}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
-                多账号间随机抖动延迟（秒）
-              </label>
-              <div className="flex items-center gap-2">
-                <MoteInput
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={policy.minJitterSec}
-                  onChange={(e) =>
-                    setPolicy({ ...policy, minJitterSec: Number(e.target.value) || 3 })
-                  }
-                />
-                <span style={{ color: "var(--mote-text-tertiary)" }}>~</span>
-                <MoteInput
-                  type="number"
-                  min={2}
-                  max={180}
-                  value={policy.maxJitterSec}
-                  onChange={(e) =>
-                    setPolicy({ ...policy, maxJitterSec: Number(e.target.value) || 10 })
-                  }
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
-                情报源自动同步周期（小时）
-              </label>
+            <div className="flex items-center gap-2">
+              <span className="text-xs" style={{ color: "var(--mote-text-secondary)" }}>
+                同步周期（小时）
+              </span>
               <MoteInput
                 type="number"
                 min={1}
@@ -198,19 +84,28 @@ export const PolicyProxyStudio: React.FC = () => {
                 onChange={(e) =>
                   setPolicy({ ...policy, autoRefreshFeedHours: Number(e.target.value) || 6 })
                 }
+                className="h-8 w-20 text-center font-mono"
               />
+              <MoteButton
+                size="sm"
+                variant="primary"
+                icon={<Save size={13} />}
+                onClick={() => void updatePolicy(policy)}
+              >
+                保存
+              </MoteButton>
             </div>
           </div>
         </MoteCard>
       )}
 
-      {/* 账号级独立代理池 */}
+      {/* 独立代理池（用于免费 Key 探活与情报源拉取） */}
       <MoteCard className="p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-[14px] font-semibold">独立代理池（支持账号与 Key 独立绑定）</h3>
+            <h3 className="text-[14px] font-semibold">独立代理池（支持免费 API Key 探活独立绑定）</h3>
             <p className="mt-0.5 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-              支持 HTTP / HTTPS / SOCKS5 / SOCKS5H（远端 DNS），代理认证密码同样走 Windows DPAPI 加密落盘
+              支持 HTTP / HTTPS / SOCKS5 / SOCKS5H（远端 DNS），代理认证密码经 Windows DPAPI 加密落盘
             </p>
           </div>
           <MoteButton size="sm" variant="primary" icon={<Plus size={13} />} onClick={openCreateProxy}>
@@ -223,7 +118,7 @@ export const PolicyProxyStudio: React.FC = () => {
             className="mt-3 rounded-[10px] py-6 text-center text-xs"
             style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
           >
-            尚未配置独立代理节点，当前所有账号默认跟随系统代理或直连
+            尚未配置独立代理节点，当前所有免费 Key 探活默认跟随系统代理或直连
           </div>
         ) : (
           <div className="mt-3 flex flex-col gap-2">

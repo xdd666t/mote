@@ -20,8 +20,6 @@ import {
 export interface LocalUsageScanDialogProps {
   readonly open: boolean;
   readonly scope?: string;
-  readonly autoPrompt?: boolean;
-  readonly fingerprint?: string;
   readonly privacyMode?: boolean;
   readonly onClose: () => void;
   readonly onCompleted?: (result: UsageRecoveryRunResult) => void;
@@ -38,8 +36,6 @@ function formatBytesShort(bytes: number): string {
 export const LocalUsageScanDialog: React.FC<LocalUsageScanDialogProps> = ({
   open,
   scope = "all",
-  autoPrompt = false,
-  fingerprint = "",
   privacyMode = false,
   onClose,
   onCompleted,
@@ -97,21 +93,6 @@ export const LocalUsageScanDialog: React.FC<LocalUsageScanDialogProps> = ({
       }
     });
   }, [env, open, running]);
-
-  const effectiveFingerprint = fingerprint || status?.promptFingerprint || "";
-
-  const handleDismiss = async () => {
-    if (autoPrompt && effectiveFingerprint) {
-      try {
-        await env.backend.call("ai.dismissUsageRecoveryPrompt", {
-          fingerprint: effectiveFingerprint,
-        });
-      } catch {
-        // ignore
-      }
-    }
-    onClose();
-  };
 
   const handleStartScan = async () => {
     setRunning(true);
@@ -180,11 +161,7 @@ export const LocalUsageScanDialog: React.FC<LocalUsageScanDialogProps> = ({
     return Math.max(8, Math.min(100, Math.round(((progress.completed ?? 0) / progress.total) * 100)));
   }, [progress, running]);
 
-  const title = result
-    ? "本地记录扫描与额度校准完成"
-    : autoPrompt
-      ? "检测到本机历史用量记录，是否立即扫描？"
-      : "扫描本地记录与校准周额度";
+  const title = result ? "本地记录扫描与额度校准完成" : "扫描本地记录与校准周额度";
 
   const description = result
     ? "后续新产生的会话记录将自动增量更新，跨设备或重装造成的额度断层已纳入稳健估算。"
@@ -194,7 +171,7 @@ export const LocalUsageScanDialog: React.FC<LocalUsageScanDialogProps> = ({
     <MoteDialogFrame
       open={open}
       onClose={() => {
-        if (!running) void handleDismiss();
+        if (!running) onClose();
       }}
       title={title}
       subtitle={description}
@@ -232,9 +209,9 @@ export const LocalUsageScanDialog: React.FC<LocalUsageScanDialogProps> = ({
               variant="secondary"
               data-testid="usage-recovery-dismiss-btn"
               disabled={running}
-              onClick={() => void handleDismiss()}
+              onClick={onClose}
             >
-              {autoPrompt ? "暂不扫描" : "取消"}
+              取消
             </MoteButton>
             <MoteButton
               size="sm"
@@ -414,6 +391,7 @@ export const LocalUsageScanDialog: React.FC<LocalUsageScanDialogProps> = ({
                       <span className="text-[11px] tabular-nums" style={{ color: "var(--mote-text-secondary)" }}>
                         发现 {p.candidateFiles} 个本地记录文件（{formatBytesShort(p.totalBytes)}）
                         {p.instanceDirs > 0 ? ` · 含 ${p.instanceDirs} 个隔离多开目录` : ""}
+                        {(p.lastScanAt ?? 0) > 0 ? ` · 已索引 ${p.totalParsedEvents} 条记录` : ""}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">

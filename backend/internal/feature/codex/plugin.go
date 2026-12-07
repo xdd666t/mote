@@ -373,7 +373,7 @@ func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAcc
 		OrganizationID:          orgID,
 		AccountName:             hostenv.FirstString(raw, "account_name", "accountName"),
 		AccountStructure:        hostenv.FirstString(raw, "account_structure", "accountStructure"),
-		SubscriptionActiveUntil: hostenv.FirstString(raw, "subscription_active_until", "subscriptionActiveUntil"),
+		SubscriptionActiveUntil: spi.NonEmptyOr(hostenv.FirstString(raw, "subscription_active_until", "subscriptionActiveUntil"), ident.SubscriptionActiveUntil),
 		TokenGeneration:         tokGen,
 		TokenUpdatedAt:          tokUpdated,
 	}

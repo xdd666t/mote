@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceString } from "@mote/app-desktop-ipc";
 import { showMoteToast } from "@mote/core-design-system";
 import { useOptionalMoteNavigation } from "@mote/core-navigation";
 import {
+  AITraceKeys,
   DefaultGlobalAISettings,
   getAllAIPlatformPlugins,
   resolvePlatformQuickView,
@@ -55,7 +56,7 @@ const AIOverviewPageContent: React.FC = () => {
   const performCheckinAll = useAIStore((s) => s.performCheckinAll);
   const openDialog = useAIStore((s) => s.openDialog);
 
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useTraceString(AITraceKeys.aiOverviewSearchQuery);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {

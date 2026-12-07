@@ -155,13 +155,13 @@ func (s *Service) exportInfraIntoBundle(ctx context.Context, bundle *spi.Portabl
 				Platform:          inst.Platform,
 				Name:              inst.Name,
 				IsDefault:         inst.IsDefault,
-				ProfileDir:        inst.ProfileDir,
+				ProfileDir:        "",
 				BindAccountID:     inst.BindAccountID,
 				LaunchMode:        inst.LaunchMode,
 				TargetVariant:     inst.TargetVariant,
 				ExtensionsMode:    inst.ExtensionsMode,
 				SyncEditorPrefs:   inst.SyncEditorPrefs,
-				WorkDir:           inst.WorkDir,
+				WorkDir:           "",
 				ExtraArgs:         inst.ExtraArgs,
 				FingerprintMode:   inst.FingerprintMode,
 				FingerprintID:     inst.FingerprintID,
@@ -269,20 +269,81 @@ func (s *Service) diffInfraSyncModules(
 	_ = mode
 }
 
-func mergeCustomClientPaths(localPaths, incomingPaths map[string]string) map[string]string {
-	merged := make(map[string]string, len(localPaths)+len(incomingPaths))
-	for k, v := range incomingPaths {
+func cloneStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
 		if t := strings.TrimSpace(v); t != "" {
-			merged[k] = t
+			out[k] = t
 		}
 	}
-	// 本机已显式配置的路径优先保留，未配置项自动承接远端同步路径。
-	for k, v := range localPaths {
-		if t := strings.TrimSpace(v); t != "" {
-			merged[k] = t
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func isMachineLocalSettingPathKey(key string) bool {
+	lower := strings.ToLower(strings.TrimSpace(key))
+	if lower == "" {
+		return false
+	}
+	return strings.HasSuffix(lower, "path") ||
+		strings.HasSuffix(lower, "paths") ||
+		strings.HasSuffix(lower, "dir") ||
+		strings.HasSuffix(lower, "workdir")
+}
+
+func stripMachineLocalPlatformSettingPaths(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil || len(m) == 0 {
+		return raw
+	}
+	changed := false
+	for k := range m {
+		if isMachineLocalSettingPathKey(k) {
+			delete(m, k)
+			changed = true
 		}
 	}
-	return merged
+	if !changed {
+		return raw
+	}
+	if out, err := json.Marshal(m); err == nil {
+		return out
+	}
+	return raw
+}
+
+func preserveLocalPlatformSettingPaths(incoming, local json.RawMessage) json.RawMessage {
+	var inMap map[string]json.RawMessage
+	if err := json.Unmarshal(incoming, &inMap); err != nil || inMap == nil {
+		return incoming
+	}
+	for k := range inMap {
+		if isMachineLocalSettingPathKey(k) {
+			delete(inMap, k)
+		}
+	}
+	if len(local) > 0 {
+		var locMap map[string]json.RawMessage
+		if err := json.Unmarshal(local, &locMap); err == nil {
+			for k, v := range locMap {
+				if isMachineLocalSettingPathKey(k) {
+					inMap[k] = v
+				}
+			}
+		}
+	}
+	if out, err := json.Marshal(inMap); err == nil {
+		return out
+	}
+	return incoming
 }
 
 func (s *Service) applyInfraSyncBundle(ctx context.Context, incoming spi.PortableBundleV2, mode string, touched map[string]bool) {
@@ -388,6 +449,14 @@ func (s *Service) applyInfraSyncBundle(ctx context.Context, incoming spi.Portabl
 	}
 
 	managedRoot := s.managedInstancesRoot()
+	localWorkDirs := make(map[string]string)
+	if existingInsts, err := s.repo.ListInstances(ctx, "all"); err == nil {
+		for _, ei := range existingInsts {
+			if wd := strings.TrimSpace(ei.WorkDir); wd != "" {
+				localWorkDirs[ei.ID] = wd
+			}
+		}
+	}
 	for _, pin := range incoming.Instances {
 		if strings.TrimSpace(pin.ID) == "" || strings.TrimSpace(pin.Platform) == "" {
 			continue
@@ -407,7 +476,7 @@ func (s *Service) applyInfraSyncBundle(ctx context.Context, incoming spi.Portabl
 			TargetVariant:     pin.TargetVariant,
 			ExtensionsMode:    pin.ExtensionsMode,
 			SyncEditorPrefs:   pin.SyncEditorPrefs,
-			WorkDir:           pin.WorkDir,
+			WorkDir:           localWorkDirs[pin.ID],
 			ExtraArgs:         pin.ExtraArgs,
 			FingerprintMode:   pin.FingerprintMode,
 			FingerprintID:     pin.FingerprintID,
@@ -435,6 +504,9 @@ func (s *Service) applyInfraSyncBundle(ctx context.Context, incoming spi.Portabl
 				if pl := strings.ToLower(strings.TrimSpace(p.Platform)); pl != "" {
 					touched[pl] = true
 				}
+			}
+			if s.env != nil {
+				s.env.Broadcast("ai.usagePrefsReset", map[string]any{"mode": mode})
 			}
 		}
 	}

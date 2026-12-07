@@ -15,11 +15,12 @@ import (
 
 // RPCDeps 聚合 AI 微内核注册 RPC 时可选的桌面窗口宿主端口。
 type RPCDeps struct {
-	UsageWindowHost contract.PlatformUsageWindowHost
-	TaskbarHost     contract.TaskbarMonitorHost
-	FocusMainWindow func(platform string) error
-	HidePopover     func()
-	BaseURL         func() string
+	UsageWindowHost       contract.PlatformUsageWindowHost
+	TaskbarHost           contract.TaskbarMonitorHost
+	PersistTaskbarPlatform func(ctx context.Context, platform string)
+	FocusMainWindow       func(platform string) error
+	HidePopover           func()
+	BaseURL               func() string
 }
 
 // RegisterRPC 向统一 JSON-RPC 服务器注册全部平台无关的 ai.* 路由，并挂载所有 spi.CustomRPCCapable 平台特有路由。

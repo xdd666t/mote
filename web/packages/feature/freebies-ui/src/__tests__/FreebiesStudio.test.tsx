@@ -11,11 +11,6 @@ import type { FreebiesSnapshot } from "../types";
 const MOCK_SNAPSHOT: FreebiesSnapshot = {
   overview: {
     date: "2026-12-07",
-    freebiesTotalAccounts: 2,
-    freebiesDoneToday: 1,
-    freebiesPendingToday: 1,
-    freebiesNeedsHuman: 0,
-    freebiesCircuitOpen: 0,
     aiPlatforms: [
       {
         platformId: "plat-a",
@@ -27,9 +22,9 @@ const MOCK_SNAPSHOT: FreebiesSnapshot = {
         lastMessage: "成功 1 · 已签 0 · 失败 0",
       },
     ],
-    totalAllAccounts: 4,
-    doneAllToday: 2,
-    pendingAllToday: 2,
+    totalAllAccounts: 2,
+    doneAllToday: 1,
+    pendingAllToday: 1,
     activeOffersCount: 2,
     newOffersCount: 1,
     expiringOffersCount: 0,
@@ -37,18 +32,9 @@ const MOCK_SNAPSHOT: FreebiesSnapshot = {
     vaultKeysCount: 1,
     vaultHealthyCount: 1,
     vaultExpiringCount: 0,
-    trend14d: [{ date: "2026-12-07", success: 1, already: 0, failed: 0 }],
   },
   policy: {
-    autoCheckinEnabled: true,
-    windowStart: "08:30",
-    windowEnd: "10:30",
-    minJitterSec: 3,
-    maxJitterSec: 10,
-    circuitThreshold: 3,
     autoRefreshFeedHours: 6,
-    logRetentionCount: 500,
-    showWebViewOnRun: false,
   },
   feeds: [
     {
@@ -73,7 +59,7 @@ const MOCK_SNAPSHOT: FreebiesSnapshot = {
       provider: "TestProvider",
       valueText: "≈¥0.5",
       cnyValue: 0.5,
-      howToClaim: "每日自动签到即可",
+      howToClaim: "每日手动前往官网领取",
       usableModels: "DeepSeek V4",
       thresholds: ["限产品内使用"],
       validityText: "长期有效",
@@ -106,55 +92,6 @@ const MOCK_SNAPSHOT: FreebiesSnapshot = {
       starred: false,
     },
   ],
-  tasks: [
-    {
-      id: "task_1",
-      name: "公益站一号",
-      siteUrl: "https://relay.example.com",
-      category: "daily",
-      mode: "http",
-      enabled: true,
-      resetHour: 0,
-      httpConfig: { method: "POST", url: "https://relay.example.com/api/user/checkin" },
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    },
-  ],
-  accounts: [
-    {
-      id: "acc_1",
-      taskId: "task_1",
-      label: "主账号",
-      enabled: true,
-      sessionName: "freebies_acc_1",
-      hasCredentials: true,
-      credentialSummary: "Cookie (2项) · UserID",
-      status: "ok",
-      consecutiveAuthFailures: 0,
-      circuitOpen: false,
-      streakDays: 3,
-      lastBalanceText: "$12.50",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    },
-  ],
-  logs: [
-    {
-      id: "log_1",
-      taskId: "task_1",
-      accountId: "acc_1",
-      taskName: "公益站一号",
-      accountLabel: "主账号",
-      mode: "http",
-      trigger: "manual",
-      status: "ok",
-      rewardText: "+$0.50",
-      balanceText: "$12.50",
-      message: "签到成功",
-      durationMs: 120,
-      createdAt: Date.now(),
-    },
-  ],
   vaultKeys: [
     {
       id: "vkey_1",
@@ -174,20 +111,6 @@ const MOCK_SNAPSHOT: FreebiesSnapshot = {
     },
   ],
   proxies: [],
-  templates: [],
-  recommendedSites: [
-    {
-      id: "preset_modelscope",
-      name: "魔搭社区",
-      provider: "魔搭社区",
-      siteUrl: "https://modelscope.cn",
-      category: "daily",
-      valueText: "每日登录领 200 魔粒",
-      resetHour: 0,
-      mode: "webview",
-      configured: false,
-    },
-  ],
   updatedAtMs: Date.now(),
 };
 
@@ -201,39 +124,45 @@ function createMockEnv(callSpy: ReturnType<typeof vi.fn>): AppEnvironment {
   return { backend, traceManager };
 }
 
+function createMockNav(): NavigationContextValue {
+  return {
+    activeRoute: "freebies",
+    navigate: vi.fn(),
+    highlightEngineId: null,
+    clearHighlightEngine: vi.fn(),
+    openCommandPalette: vi.fn(),
+    pendingRelay: null,
+    relayToWorkshop: vi.fn(),
+    consumeRelay: vi.fn(() => null),
+  };
+}
+
 describe("freebies-ui", () => {
   it("registers standalone freebies manifest pinned in bottom system tools group", () => {
     expect(freebiesFeatureManifest.id).toBe("freebies");
     expect(freebiesFeatureManifest.route.label).toBe("羊毛雷达");
     expect(freebiesFeatureManifest.route.pinPlacement).toBe("bottom");
     expect(freebiesFeatureManifest.defaultPinned).toBe(true);
-    expect(freebiesFeatureManifest.commandEntries?.length).toBe(5);
+    expect(freebiesFeatureManifest.commandEntries?.length).toBe(4);
   });
 
-  it("renders all 5 studios cleanly and supports switching tabs and triggering actions", async () => {
+  it("renders all 4 studios cleanly and supports switching tabs and triggering AI platform checkins", async () => {
     const callSpy = vi.fn(async (method: string) => {
       if (method === "freebies.snapshot") return MOCK_SNAPSHOT;
       if (method === "freebies.runAllDueCheckins") {
-        return { total: 1, succeeded: 1, already: 0, needsHuman: 0, failed: 0, skipped: 0 };
+        return { triggeredPlatforms: 1, totalAccounts: 2, doneToday: 2, pendingToday: 0 };
+      }
+      if (method === "freebies.triggerAICheckinAll") {
+        return MOCK_SNAPSHOT.overview.aiPlatforms[0];
       }
       if (method === "freebies.probeVaultKey") return MOCK_SNAPSHOT.vaultKeys[0];
       return { ok: true };
     });
 
     const env = createMockEnv(callSpy);
-    const navVal: NavigationContextValue = {
-      activeRoute: "freebies",
-      navigate: vi.fn(),
-      highlightEngineId: null,
-      clearHighlightEngine: vi.fn(),
-      openCommandPalette: vi.fn(),
-      pendingRelay: null,
-      relayToWorkshop: vi.fn(),
-      consumeRelay: vi.fn(() => null),
-    };
     render(
       <AppEnvironmentProvider value={env}>
-        <NavigationProvider value={navVal}>
+        <NavigationProvider value={createMockNav()}>
           <MoteOverlayProvider>
             <FreebiesPage />
           </MoteOverlayProvider>
@@ -253,14 +182,6 @@ describe("freebies-ui", () => {
       expect(screen.getByText("测试公益每日签到领 100 积分")).toBeTruthy();
     });
 
-    // 切换到自动签到工坊
-    fireEvent.click(screen.getByTestId("freebies-item-tasks"));
-    await waitFor(() => {
-      expect(screen.getByTestId("freebies-tasks-studio")).toBeTruthy();
-      expect(screen.getByText("公益站一号")).toBeTruthy();
-      expect(screen.getByText("主账号")).toBeTruthy();
-    });
-
     // 切换到免费 Key 保险箱
     fireEvent.click(screen.getByTestId("freebies-item-vault"));
     await waitFor(() => {
@@ -269,28 +190,17 @@ describe("freebies-ui", () => {
       expect(screen.getByText("sk-or-••••abcd")).toBeTruthy();
     });
 
-    // 切换到风控与代理策略
+    // 切换到同步与代理池
     fireEvent.click(screen.getByTestId("freebies-item-policy"));
     await waitFor(() => {
       expect(screen.getByTestId("freebies-policy-studio")).toBeTruthy();
-      expect(screen.getByText("全局反风控与错峰调度护栏")).toBeTruthy();
+      expect(screen.getByText("全网羊毛情报自动同步")).toBeTruthy();
     });
   });
 
-  it("supports zero-form smart site setup and inline vault key provider picking", async () => {
+  it("supports inline vault key provider picking and offer-to-vault handoff", async () => {
     const callSpy = vi.fn(async (method: string, params?: Record<string, unknown>) => {
       if (method === "freebies.snapshot") return MOCK_SNAPSHOT;
-      if (method === "freebies.smartSetupSite") {
-        return {
-          status: "needs_login",
-          detectedProtocol: "newapi",
-          siteName: "极光公益站",
-          task: MOCK_SNAPSHOT.tasks[0],
-          account: MOCK_SNAPSHOT.accounts[0],
-          guideText: "请在弹出的安全窗口中登录「极光公益站」",
-          message: "等待登录",
-        };
-      }
       if (method === "freebies.smartImportVaultKey") {
         if (!params?.overrideBaseUrl) {
           return {
@@ -312,19 +222,9 @@ describe("freebies-ui", () => {
     });
 
     const env = createMockEnv(callSpy);
-    const navVal: NavigationContextValue = {
-      activeRoute: "freebies",
-      navigate: vi.fn(),
-      highlightEngineId: null,
-      clearHighlightEngine: vi.fn(),
-      openCommandPalette: vi.fn(),
-      pendingRelay: null,
-      relayToWorkshop: vi.fn(),
-      consumeRelay: vi.fn(() => null),
-    };
     render(
       <AppEnvironmentProvider value={env}>
-        <NavigationProvider value={navVal}>
+        <NavigationProvider value={createMockNav()}>
           <MoteOverlayProvider>
             <FreebiesPage />
           </MoteOverlayProvider>
@@ -334,19 +234,7 @@ describe("freebies-ui", () => {
 
     await waitFor(() => expect(screen.getByTestId("freebies-overview-studio")).toBeTruthy());
 
-    // 1. 自动签到工坊：零表单贴网址直接触发智能托管并出现一步登录引导条
-    fireEvent.click(screen.getByTestId("freebies-item-tasks"));
-    await waitFor(() => expect(screen.getByTestId("freebies-quick-setup-input")).toBeTruthy());
-    fireEvent.change(screen.getByTestId("freebies-quick-setup-input"), {
-      target: { value: "https://relay.example.com" },
-    });
-    fireEvent.click(screen.getByTestId("freebies-quick-setup-submit"));
-    await waitFor(() => {
-      expect(screen.getByTestId("freebies-login-assist-banner")).toBeTruthy();
-      expect(screen.getByText(/只需一步：登录「极光公益站」/)).toBeTruthy();
-    });
-
-    // 2. 免费 Key 保险箱：贴通用 sk- 不弹 12 字段大表单，就地展开一步平台选择条
+    // 免费 Key 保险箱：贴通用 sk- 不弹大表单，就地展开一步平台选择条
     fireEvent.click(screen.getByTestId("freebies-item-vault"));
     await waitFor(() => expect(screen.getByTestId("freebies-smart-key-input")).toBeTruthy());
     fireEvent.change(screen.getByTestId("freebies-smart-key-input"), {
@@ -363,8 +251,7 @@ describe("freebies-ui", () => {
     });
   });
 
-  it("renders tasks tab and all 5 studios cleanly on cold start while snapshot is still null", async () => {
-    // 复现真实冷启白屏场景：持久化了 freebies.active_tool=tasks，而 freebies.snapshot 尚未返回（snapshot===null）
+  it("gracefully falls back from legacy persisted tasks tab and renders cleanly while snapshot is null", async () => {
     const pendingSnapshot = new Promise<FreebiesSnapshot>(() => {});
     const callSpy = vi.fn(async (method: string) => {
       if (method === "freebies.snapshot") return pendingSnapshot;
@@ -373,20 +260,10 @@ describe("freebies-ui", () => {
 
     const env = createMockEnv(callSpy);
     env.traceManager.set("freebies.active_tool", "tasks");
-    const navVal: NavigationContextValue = {
-      activeRoute: "freebies",
-      navigate: vi.fn(),
-      highlightEngineId: null,
-      clearHighlightEngine: vi.fn(),
-      openCommandPalette: vi.fn(),
-      pendingRelay: null,
-      relayToWorkshop: vi.fn(),
-      consumeRelay: vi.fn(() => null),
-    };
 
     render(
       <AppEnvironmentProvider value={env}>
-        <NavigationProvider value={navVal}>
+        <NavigationProvider value={createMockNav()}>
           <MoteOverlayProvider>
             <FreebiesPage />
           </MoteOverlayProvider>
@@ -394,10 +271,8 @@ describe("freebies-ui", () => {
       </AppEnvironmentProvider>,
     );
 
-    expect(screen.getByTestId("freebies-tasks-studio")).toBeTruthy();
+    // 历史遗留 freebies.active_tool=tasks 平滑回落至 overview，不白屏、不触发 ErrorBoundary
     expect(screen.queryByTestId("mote-error-boundary-fallback")).toBeNull();
-
-    // 在 snapshot 仍为 null 时连续切遍其余全部子页，不得触发任何渲染异常
     fireEvent.click(screen.getByTestId("freebies-item-radar"));
     expect(screen.getByTestId("freebies-radar-studio")).toBeTruthy();
     fireEvent.click(screen.getByTestId("freebies-item-vault"));
@@ -412,9 +287,7 @@ describe("freebies-ui", () => {
     const sparseSnapshot = {
       ...MOCK_SNAPSHOT,
       feeds: null,
-      logs: null,
       proxies: null,
-      templates: null,
       offers: [
         {
           ...MOCK_SNAPSHOT.offers[0],
@@ -437,20 +310,9 @@ describe("freebies-ui", () => {
     });
 
     const env = createMockEnv(callSpy);
-    const navVal: NavigationContextValue = {
-      activeRoute: "freebies",
-      navigate: vi.fn(),
-      highlightEngineId: null,
-      clearHighlightEngine: vi.fn(),
-      openCommandPalette: vi.fn(),
-      pendingRelay: null,
-      relayToWorkshop: vi.fn(),
-      consumeRelay: vi.fn(() => null),
-    };
-
     render(
       <AppEnvironmentProvider value={env}>
-        <NavigationProvider value={navVal}>
+        <NavigationProvider value={createMockNav()}>
           <MoteOverlayProvider>
             <FreebiesPage />
           </MoteOverlayProvider>
@@ -461,8 +323,6 @@ describe("freebies-ui", () => {
     await waitFor(() => expect(screen.getByTestId("freebies-overview-studio")).toBeTruthy());
     fireEvent.click(screen.getByTestId("freebies-item-radar"));
     await waitFor(() => expect(screen.getByTestId("freebies-radar-studio")).toBeTruthy());
-    fireEvent.click(screen.getByTestId("freebies-item-tasks"));
-    await waitFor(() => expect(screen.getByTestId("freebies-tasks-studio")).toBeTruthy());
     fireEvent.click(screen.getByTestId("freebies-item-vault"));
     await waitFor(() => expect(screen.getByTestId("freebies-vault-studio")).toBeTruthy());
     fireEvent.click(screen.getByTestId("freebies-item-policy"));

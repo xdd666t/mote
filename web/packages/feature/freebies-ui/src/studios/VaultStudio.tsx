@@ -60,11 +60,9 @@ export const VaultStudio: React.FC<VaultStudioProps> = ({
   const snapshot = FreebiesStoreContext.useSelector((s) => s.snapshot);
   const runningBatch = FreebiesStoreContext.useSelector((s) => s.runningBatch);
   const importingKey = FreebiesStoreContext.useSelector((s) => s.importingKey);
-  const syncingTaskKeys = FreebiesStoreContext.useSelector((s) => s.syncingTaskKeys);
   const busyKeyIds = FreebiesStoreContext.useSelector((s) => s.busyKeyIds);
   const upsertVaultKey = FreebiesStoreContext.useSelector((s) => s.upsertVaultKey);
   const smartImportVaultKey = FreebiesStoreContext.useSelector((s) => s.smartImportVaultKey);
-  const syncVaultKeysFromTasks = FreebiesStoreContext.useSelector((s) => s.syncVaultKeysFromTasks);
   const deleteVaultKey = FreebiesStoreContext.useSelector((s) => s.deleteVaultKey);
   const probeVaultKey = FreebiesStoreContext.useSelector((s) => s.probeVaultKey);
   const probeAllVaultKeys = FreebiesStoreContext.useSelector((s) => s.probeAllVaultKeys);
@@ -104,28 +102,6 @@ export const VaultStudio: React.FC<VaultStudioProps> = ({
     setOfferKeyInput("");
     onConsumeInitialOffer();
   }, [initialOffer, onConsumeInitialOffer]);
-
-  // 统计「自动签到工坊」里已登录的 NewAPI/OneAPI 公益站数量，用于条件显隐一键同步横条
-  const syncableRelayTaskCount = useMemo(() => {
-    const relayTaskIds = new Set<string>();
-    for (const t of snapshot?.tasks ?? []) {
-      const urlLow = (t.httpConfig?.url ?? "").toLowerCase();
-      if (
-        t.templateId === "tpl_newapi_standard" ||
-        urlLow.includes("/api/user/checkin") ||
-        urlLow.includes("/api/user/sign")
-      ) {
-        relayTaskIds.add(t.id);
-      }
-    }
-    const readyTasks = new Set<string>();
-    for (const a of snapshot?.accounts ?? []) {
-      if (relayTaskIds.has(a.taskId) && a.hasCredentials) {
-        readyTasks.add(a.taskId);
-      }
-    }
-    return readyTasks.size;
-  }, [snapshot?.tasks, snapshot?.accounts]);
 
   const keys = snapshot?.vaultKeys ?? [];
 
@@ -336,12 +312,6 @@ export const VaultStudio: React.FC<VaultStudioProps> = ({
               </MoteButton>
             </MoteDropdownMenuTrigger>
             <MoteDropdownMenuContent align="end">
-              <MoteDropdownMenuItem onSelect={() => void syncVaultKeysFromTasks()}>
-                <span className="inline-flex items-center gap-1.5">
-                  <RefreshCw size={12} /> 从已登录公益站一键同步 Key
-                </span>
-              </MoteDropdownMenuItem>
-              <MoteDropdownMenuSeparator />
               <MoteDropdownMenuItem onSelect={openManualCreate}>
                 <span className="inline-flex items-center gap-1.5">
                   <SlidersHorizontal size={12} /> 高级手动填写表单
@@ -351,27 +321,6 @@ export const VaultStudio: React.FC<VaultStudioProps> = ({
           </MoteDropdownMenu>
         </div>
       </MoteToolbar>
-
-      {/* 条件显隐：已登录公益站自动拉取 API Key 提示条（无公益站时 0px 隐藏） */}
-      {syncableRelayTaskCount > 0 && (
-        <MoteCard
-          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5"
-          style={{ backgroundColor: "var(--mote-surface-subtle)" }}
-        >
-          <span className="text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-            检测到 <strong style={{ color: "var(--mote-text-primary)" }}>{syncableRelayTaskCount}</strong> 个已登录的公益站，可直接自动拉取里面的 API Key 进保险箱
-          </span>
-          <MoteButton
-            size="sm"
-            variant="soft"
-            disabled={syncingTaskKeys}
-            icon={<RefreshCw size={12} className={syncingTaskKeys ? "animate-spin" : ""} />}
-            onClick={() => void syncVaultKeysFromTasks()}
-          >
-            {syncingTaskKeys ? "正在同步..." : "一键同步 Key"}
-          </MoteButton>
-        </MoteCard>
-      )}
 
       {/* 条件显隐：来自「全网羊毛雷达」的一步领 Key 引导条 */}
       {offerAssist && (

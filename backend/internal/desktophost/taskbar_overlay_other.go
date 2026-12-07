@@ -53,7 +53,8 @@ func (m *TaskbarOverlayManager) PushAIQuota(snap contract.TaskbarAIQuotaSnapshot
 	m.mu.Unlock()
 }
 
-func (m *TaskbarOverlayManager) SelectPlatform(_ string) {}
+func (m *TaskbarOverlayManager) SelectPlatform(_ string)                                  {}
+func (m *TaskbarOverlayManager) SetPlatformSelectedCallback(_ func(platform string))       {}
 
 func (m *TaskbarOverlayManager) SetConfigChangedCallback(_ func(contract.TaskbarMonitorConfig))         {}
 func (m *TaskbarOverlayManager) SetOpenSettingsCallback(_ func())                                       {}

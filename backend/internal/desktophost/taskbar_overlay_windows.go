@@ -43,6 +43,7 @@ func initOverlayCallbacks() {
 type TaskbarOverlayManager struct {
 	mu                 sync.Mutex
 	headlessSim        bool
+	cfgInitialized     bool
 	cfg                contract.TaskbarMonitorConfig
 	sample             contract.SystemMetricsSample
 	quota              contract.TaskbarAIQuotaSnapshot
@@ -57,6 +58,7 @@ type TaskbarOverlayManager struct {
 	hiddenByFullscreen bool
 	lastRect           OverlayRect
 	lastDPI            int
+	onPlatformSelected func(platform string)
 	onConfigChanged    func(contract.TaskbarMonitorConfig)
 	onOpenSettings     func()
 	quotaMenuProvider  func() contract.TrayContribution
@@ -99,6 +101,12 @@ func NewTaskbarOverlayManager(headlessSim bool) *TaskbarOverlayManager {
 		lastDPI:          96,
 		hoverZone:        OverlayHitZone{AISlot: -1},
 	}
+}
+
+func (m *TaskbarOverlayManager) SetPlatformSelectedCallback(fn func(platform string)) {
+	m.mu.Lock()
+	m.onPlatformSelected = fn
+	m.mu.Unlock()
 }
 
 func (m *TaskbarOverlayManager) SetConfigChangedCallback(fn func(contract.TaskbarMonitorConfig)) {
@@ -164,9 +172,23 @@ func (m *TaskbarOverlayManager) NotifyNativeReady() {
 func (m *TaskbarOverlayManager) ApplyConfig(cfg contract.TaskbarMonitorConfig) (contract.TaskbarMonitorState, error) {
 	norm := contract.NormalizeTaskbarMonitorConfig(cfg)
 	m.mu.Lock()
-	if strings.Join(m.cfg.AiPlatforms, ",") != strings.Join(norm.AiPlatforms, ",") {
-		m.preferredPlatform = ""
+	// 仅在已完成首帧配置初始化且用户显式修改了固定 AI 平台列表、且原记忆平台不在新列表内时才重置记忆平台；
+	// 冷启动首次 ApplyConfig 严禁冲掉已从 OperationTrace 恢复的 preferredPlatform。
+	if m.cfgInitialized && strings.Join(m.cfg.AiPlatforms, ",") != strings.Join(norm.AiPlatforms, ",") {
+		if len(norm.AiPlatforms) > 0 && m.preferredPlatform != "" {
+			keep := false
+			for _, pid := range norm.AiPlatforms {
+				if pid == m.preferredPlatform {
+					keep = true
+					break
+				}
+			}
+			if !keep {
+				m.preferredPlatform = ""
+			}
+		}
 	}
+	m.cfgInitialized = true
 	m.cfg = norm
 	m.systemLightTheme = readSystemTaskbarLightTheme()
 	if m.headlessSim {

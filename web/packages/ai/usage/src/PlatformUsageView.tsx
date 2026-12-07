@@ -15,7 +15,7 @@ import { UsageOverviewTab, type UsageDatePreset } from "./UsageOverviewTab";
 import { UsageEventsTab } from "./UsageEventsTab";
 import { UsageQuotaPricingTab } from "./UsageQuotaPricingTab";
 import { UsageThemeStyle } from "./UsageSurfaceTokens";
-import { useAccountUsagePrefController } from "./usagePrefs";
+import { useAccountUsagePrefController, usageEventQueryTraceKey } from "./usagePrefs";
 
 const DragRegionStyle = { WebkitAppRegion: "drag" } as React.CSSProperties;
 const NoDragStyle = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
@@ -95,7 +95,22 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
   const skipPropReloadRef = useRef(false);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
 
-  const [query, setQuery] = useState("");
+  const queryTraceKey = usageEventQueryTraceKey(cleanPlatform);
+  const [query, setQueryState] = useState<string>(() => env.traceManager?.get(queryTraceKey) ?? "");
+  const setQuery = useCallback(
+    (next: string) => {
+      setQueryState(next);
+      env.traceManager?.set(queryTraceKey, next);
+    },
+    [env.traceManager, queryTraceKey],
+  );
+  useEffect(() => {
+    setQueryState(env.traceManager?.get(queryTraceKey) ?? "");
+    if (typeof env.traceManager?.subscribe !== "function") return;
+    return env.traceManager.subscribe(() => {
+      setQueryState(env.traceManager.get(queryTraceKey) ?? "");
+    });
+  }, [env.traceManager, queryTraceKey]);
   const [recoveryScanning, setRecoveryScanning] = useState(false);
   const [dashboard, setDashboard] = useState<UsageDashboardResult | null>(null);
   const [dashLoading, setDashLoading] = useState(false);
@@ -137,7 +152,6 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
     onResetTarget: () => {
       const switchedPlatform = prevPlatformRef.current !== cleanPlatform;
       prevPlatformRef.current = cleanPlatform;
-      setQuery("");
       setEventsPage(null);
       setEventsItems([]);
       if (switchedPlatform) {

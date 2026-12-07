@@ -270,6 +270,20 @@ func (s *Store) TraceSnapshot() map[string]string {
 	return out
 }
 
+// PortableTraceSnapshot 返回过滤掉所有本机私有键（NonPortableKeys）后的可跨机同步轨迹快照。
+func (s *Store) PortableTraceSnapshot() map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]string, len(s.trace))
+	for k, v := range s.trace {
+		if _, nonPortable := s.nonPortable[k]; nonPortable {
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
 // ReadTrace 读取单项操作轨迹。
 func (s *Store) ReadTrace(key string) string {
 	s.mu.RLock()
@@ -316,6 +330,96 @@ func (s *Store) WriteTraceBatch(ctx context.Context, updates map[string]string, 
 		s.trace[k] = v
 		s.rawTrace[k] = v
 	}
+	out := make(map[string]string, len(s.trace))
+	for k, v := range s.trace {
+		out[k] = v
+	}
+	return out, nil
+}
+
+// ReplacePortableTrace 在单个 SQLite 事务中以覆盖语义还原全部可便携轨迹：
+// 保留本机私有键（NonPortableKeys）不动，将其他静态键复位为默认值、清除多余动态键，再原子写入 incoming 中的合法便携键。
+func (s *Store) ReplacePortableTrace(ctx context.Context, incoming map[string]string, nowUnixMs int64) (map[string]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, fmt.Errorf("数据库已关闭")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	preservedNonPortable := make(map[string]string, len(s.nonPortable))
+	for k := range s.nonPortable {
+		if v, ok := s.trace[k]; ok {
+			preservedNonPortable[k] = v
+		}
+	}
+
+	if len(s.nonPortable) == 0 {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM operation_trace`); err != nil {
+			return nil, err
+		}
+	} else {
+		placeholders := make([]string, 0, len(s.nonPortable))
+		args := make([]any, 0, len(s.nonPortable))
+		for k := range s.nonPortable {
+			placeholders = append(placeholders, "?")
+			args = append(args, k)
+		}
+		query := fmt.Sprintf(`DELETE FROM operation_trace WHERE key NOT IN (%s)`, strings.Join(placeholders, ","))
+		if _, err = tx.ExecContext(ctx, query, args...); err != nil {
+			return nil, err
+		}
+	}
+
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO operation_trace(key, value, updated_at) VALUES(?, ?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer stmt.Close()
+
+	validIncoming := make(map[string]string, len(incoming))
+	for k, v := range incoming {
+		if _, nonPortable := s.nonPortable[k]; nonPortable {
+			continue
+		}
+		if !s.isAllowedTraceKeyLocked(k) {
+			continue
+		}
+		if _, execErr := stmt.ExecContext(ctx, k, v, nowUnixMs); execErr != nil {
+			return nil, execErr
+		}
+		validIncoming[k] = v
+	}
+
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	nextTrace := make(map[string]string, len(s.allowed)+len(validIncoming))
+	for k, defVal := range s.allowed {
+		nextTrace[k] = defVal
+	}
+	for k, v := range preservedNonPortable {
+		nextTrace[k] = v
+	}
+	for k, v := range validIncoming {
+		nextTrace[k] = v
+	}
+	s.trace = nextTrace
+
+	nextRaw := make(map[string]string, len(preservedNonPortable)+len(validIncoming))
+	for k, v := range preservedNonPortable {
+		nextRaw[k] = v
+	}
+	for k, v := range validIncoming {
+		nextRaw[k] = v
+	}
+	s.rawTrace = nextRaw
+
 	out := make(map[string]string, len(s.trace))
 	for k, v := range s.trace {
 		out[k] = v

@@ -184,7 +184,7 @@ export const ProgressBanner: React.FC<{
   readonly privacyMode?: boolean;
   readonly onDismiss: () => void;
 }> = ({ progress, privacyMode = false, onDismiss }) => {
-  if (!progress || progress.kind.startsWith("install_")) return null;
+  if (!progress || progress.kind.startsWith("install_") || progress.kind === "usage_recovery") return null;
 
   const done = progress.status === "completed" || progress.status === "failed";
   const completed = progress.completed ?? progress.done ?? 0;

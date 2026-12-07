@@ -6,6 +6,7 @@ import { MoteBadge, MoteButton, showMoteToast } from "@mote/core-design-system";
 import { OperationTraceKeys } from "@mote/core-persistence";
 import {
   AI_CURRENT_FIRST_TRACE_KEY,
+  AITraceKeys,
   createAIStore,
   derivePinnedAIPlatformsFromTrace,
   getAIPlatformPlugin,
@@ -181,11 +182,17 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
     }));
   }, [overview?.catalog, plugins]);
 
+  const readPersistedPlatform = () =>
+    (env.traceManager.get(AITraceKeys.aiTaskbarActivePlatform) ?? "").trim().toLowerCase();
+
+  // @ephemeral-state: synced bidirectionally with OperationTrace(ai.taskbar_active_platform) and URL query
   const [platform, setPlatform] = useState<string>(
-    () => readQueryPlatform() || plugins[0]?.id || "",
+    () => readQueryPlatform() || readPersistedPlatform() || plugins[0]?.id || "",
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [userPickedPlatform, setUserPickedPlatform] = useState(false);
+  const [userPickedPlatform, setUserPickedPlatform] = useState<boolean>(() =>
+    Boolean(readQueryPlatform() || readPersistedPlatform()),
+  );
   const [traceTick, setTraceTick] = useState(0);
   const [rawPinnedRoutes, setRawPinnedRoutes] = useState<string>(() =>
     env.traceManager.get(OperationTraceKeys.shellPinnedRoutes),
@@ -202,6 +209,11 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
         setCurrentFirst(
           parseAICurrentFirst(env.traceManager.get(AI_CURRENT_FIRST_TRACE_KEY as never)),
         );
+        const savedPlat = readPersistedPlatform();
+        if (savedPlat && !readQueryPlatform()) {
+          setUserPickedPlatform(true);
+          setPlatform(savedPlat);
+        }
         setTraceTick((n) => n + 1);
       });
     }
@@ -215,6 +227,11 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
     setCurrentFirst(
       parseAICurrentFirst(env.traceManager.get(AI_CURRENT_FIRST_TRACE_KEY as never)),
     );
+    const savedPlat = readPersistedPlatform();
+    if (savedPlat) {
+      setUserPickedPlatform(true);
+      setPlatform(savedPlat);
+    }
     setTraceTick((n) => n + 1);
   });
 
@@ -224,6 +241,11 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
       setCurrentFirst(
         parseAICurrentFirst(env.traceManager.get(AI_CURRENT_FIRST_TRACE_KEY as never)),
       );
+      const savedPlat = readPersistedPlatform();
+      if (savedPlat) {
+        setUserPickedPlatform(true);
+        setPlatform(savedPlat);
+      }
       setTraceTick((n) => n + 1);
     };
     const unsubTrace =
@@ -241,6 +263,13 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
       }
       if (typeof updates[AI_CURRENT_FIRST_TRACE_KEY] === "string") {
         setCurrentFirst(parseAICurrentFirst(updates[AI_CURRENT_FIRST_TRACE_KEY]));
+      }
+      if (typeof updates[AITraceKeys.aiTaskbarActivePlatform] === "string") {
+        const nextPlat = updates[AITraceKeys.aiTaskbarActivePlatform].trim().toLowerCase();
+        if (nextPlat) {
+          setUserPickedPlatform(true);
+          setPlatform(nextPlat);
+        }
       }
       setTraceTick((n) => n + 1);
     });
@@ -446,6 +475,8 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
         onSelectPlatform={(pid) => {
           setUserPickedPlatform(true);
           setPlatform(pid);
+          env.traceManager.set(AITraceKeys.aiTaskbarActivePlatform, pid);
+          env.traceManager.flush?.({ keepalive: true });
           void env.backend.call("ai.setTaskbarPopoverPlatform", { platform: pid }).catch(() => {});
         }}
         onTogglePlatformPinned={handleTogglePin}

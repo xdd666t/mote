@@ -87,65 +87,6 @@ func (r *repository) initSchema() error {
 			note TEXT NOT NULL DEFAULT '',
 			updated_at INTEGER NOT NULL DEFAULT 0
 		);`,
-		`CREATE TABLE IF NOT EXISTS freebies_tasks (
-			id TEXT PRIMARY KEY,
-			name TEXT NOT NULL,
-			site_url TEXT NOT NULL DEFAULT '',
-			category TEXT NOT NULL DEFAULT 'daily',
-			mode TEXT NOT NULL DEFAULT 'http',
-			template_id TEXT NOT NULL DEFAULT '',
-			linked_offer_id TEXT NOT NULL DEFAULT '',
-			enabled INTEGER NOT NULL DEFAULT 1,
-			reset_hour INTEGER NOT NULL DEFAULT 0,
-			schedule_window_start TEXT NOT NULL DEFAULT '',
-			schedule_window_end TEXT NOT NULL DEFAULT '',
-			http_config_json TEXT NOT NULL DEFAULT '',
-			webview_config_json TEXT NOT NULL DEFAULT '',
-			created_at INTEGER NOT NULL DEFAULT 0,
-			updated_at INTEGER NOT NULL DEFAULT 0
-		);`,
-		`CREATE TABLE IF NOT EXISTS freebies_accounts (
-			id TEXT PRIMARY KEY,
-			task_id TEXT NOT NULL,
-			label TEXT NOT NULL,
-			identity TEXT NOT NULL DEFAULT '',
-			enabled INTEGER NOT NULL DEFAULT 1,
-			proxy_id TEXT NOT NULL DEFAULT '',
-			session_name TEXT NOT NULL DEFAULT '',
-			cred_sealed TEXT NOT NULL DEFAULT '',
-			cred_summary TEXT NOT NULL DEFAULT '',
-			status TEXT NOT NULL DEFAULT 'idle',
-			consecutive_auth_failures INTEGER NOT NULL DEFAULT 0,
-			circuit_open INTEGER NOT NULL DEFAULT 0,
-			circuit_reason TEXT NOT NULL DEFAULT '',
-			streak_days INTEGER NOT NULL DEFAULT 0,
-			last_checkin_date TEXT NOT NULL DEFAULT '',
-			last_checkin_at INTEGER NOT NULL DEFAULT 0,
-			last_reward_text TEXT NOT NULL DEFAULT '',
-			last_balance_text TEXT NOT NULL DEFAULT '',
-			last_message TEXT NOT NULL DEFAULT '',
-			next_run_at INTEGER NOT NULL DEFAULT 0,
-			created_at INTEGER NOT NULL DEFAULT 0,
-			updated_at INTEGER NOT NULL DEFAULT 0
-		);`,
-		`CREATE INDEX IF NOT EXISTS idx_freebies_accounts_task ON freebies_accounts(task_id);`,
-		`CREATE TABLE IF NOT EXISTS freebies_checkin_logs (
-			id TEXT PRIMARY KEY,
-			task_id TEXT NOT NULL,
-			account_id TEXT NOT NULL,
-			task_name TEXT NOT NULL,
-			account_label TEXT NOT NULL,
-			mode TEXT NOT NULL,
-			trigger TEXT NOT NULL,
-			status TEXT NOT NULL,
-			reward_text TEXT NOT NULL DEFAULT '',
-			balance_text TEXT NOT NULL DEFAULT '',
-			http_status INTEGER NOT NULL DEFAULT 0,
-			message TEXT NOT NULL DEFAULT '',
-			duration_ms INTEGER NOT NULL DEFAULT 0,
-			created_at INTEGER NOT NULL DEFAULT 0
-		);`,
-		`CREATE INDEX IF NOT EXISTS idx_freebies_logs_created ON freebies_checkin_logs(created_at DESC);`,
 		`CREATE TABLE IF NOT EXISTS freebies_vault_keys (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
@@ -337,7 +278,7 @@ func (r *repository) listOffers(ctx context.Context) ([]OfferItem, error) {
 		SELECT o.id, o.feed_id, o.fingerprint, o.category, o.title, o.provider, o.value_text, o.cny_value,
 		       o.how_to_claim, o.usable_models, o.thresholds_json, o.validity_text, o.deadline_at, o.deadline_text,
 		       o.verified_at_text, o.claim_url, o.diff_status, o.first_seen_at, o.last_seen_at, o.removed_at,
-		       COALESCE(s.track_status, 'none'), COALESCE(s.starred, 0), COALESCE(s.linked_task_id, ''),
+		       COALESCE(s.track_status, 'none'), COALESCE(s.starred, 0),
 		       COALESCE(s.linked_key_id, ''), COALESCE(s.note, '')
 		FROM freebies_offers o
 		LEFT JOIN freebies_offer_states s ON o.id = s.offer_id
@@ -357,7 +298,7 @@ func (r *repository) listOffers(ctx context.Context) ([]OfferItem, error) {
 			&it.ID, &it.FeedID, &it.Fingerprint, &it.Category, &it.Title, &it.Provider, &it.ValueText, &it.CNYValue,
 			&it.HowToClaim, &it.UsableModels, &thJSON, &it.ValidityText, &it.DeadlineAt, &it.DeadlineText,
 			&it.VerifiedAtText, &it.ClaimURL, &it.DiffStatus, &it.FirstSeenAt, &it.LastSeenAt, &it.RemovedAt,
-			&it.TrackStatus, &star, &it.LinkedTaskID, &it.LinkedKeyID, &it.Note,
+			&it.TrackStatus, &star, &it.LinkedKeyID, &it.Note,
 		); err != nil {
 			return nil, err
 		}
@@ -477,18 +418,18 @@ func (r *repository) upsertOfferState(ctx context.Context, st OfferState) error 
 		st.TrackStatus = TrackNone
 	}
 	_, err := r.db.ExecContext(ctx, `
-		INSERT INTO freebies_offer_states(offer_id, track_status, starred, linked_task_id, linked_key_id, note, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO freebies_offer_states(offer_id, track_status, starred, linked_key_id, note, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(offer_id) DO UPDATE SET
-			track_status=excluded.track_status, starred=excluded.starred, linked_task_id=excluded.linked_task_id,
+			track_status=excluded.track_status, starred=excluded.starred,
 			linked_key_id=excluded.linked_key_id, note=excluded.note, updated_at=excluded.updated_at`,
-		st.OfferID, st.TrackStatus, boolToInt(st.Starred), st.LinkedTaskID, st.LinkedKeyID, st.Note, st.UpdatedAt,
+		st.OfferID, st.TrackStatus, boolToInt(st.Starred), st.LinkedKeyID, st.Note, st.UpdatedAt,
 	)
 	return err
 }
 
 func (r *repository) listOfferStates(ctx context.Context) ([]OfferState, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT offer_id, track_status, starred, linked_task_id, linked_key_id, note, updated_at FROM freebies_offer_states`)
+	rows, err := r.db.QueryContext(ctx, `SELECT offer_id, track_status, starred, linked_key_id, note, updated_at FROM freebies_offer_states`)
 	if err != nil {
 		return nil, err
 	}
@@ -497,7 +438,7 @@ func (r *repository) listOfferStates(ctx context.Context) ([]OfferState, error) 
 	for rows.Next() {
 		var st OfferState
 		var star int
-		if err = rows.Scan(&st.OfferID, &st.TrackStatus, &star, &st.LinkedTaskID, &st.LinkedKeyID, &st.Note, &st.UpdatedAt); err != nil {
+		if err = rows.Scan(&st.OfferID, &st.TrackStatus, &star, &st.LinkedKeyID, &st.Note, &st.UpdatedAt); err != nil {
 			return nil, err
 		}
 		st.Starred = star != 0

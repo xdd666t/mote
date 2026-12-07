@@ -6,14 +6,12 @@ import (
 	"strings"
 )
 
-// ExportPortableBundle 导出羊毛雷达可跨机移植数据（凭据在加密备份/WebDAV 传输信封内明文封装，恢复时自动用目标机 DPAPI 重封；不含本机 WebView2 缓存）。
+// ExportPortableBundle 导出羊毛雷达可跨机移植数据（凭据在加密备份/WebDAV 传输信封内明文封装，恢复时自动用目标机 DPAPI 重封）。
 func (rt *Runtime) ExportPortableBundle(ctx context.Context) PortableBundle {
 	policy := rt.repo.getPolicy(ctx)
 	feeds, _ := rt.repo.listFeeds(ctx)
 	offers, _ := rt.repo.listOffers(ctx)
 	states, _ := rt.repo.listOfferStates(ctx)
-	tasks, _ := rt.repo.listTasks(ctx)
-	accs, _ := rt.repo.listAccounts(ctx)
 	keys, _ := rt.repo.listVaultKeys(ctx)
 	proxies, _ := rt.repo.listProxies(ctx)
 
@@ -32,26 +30,6 @@ func (rt *Runtime) ExportPortableBundle(ctx context.Context) PortableBundle {
 		if o.FeedID == "manual" && o.RemovedAt == 0 {
 			customOffers = append(customOffers, o)
 		}
-	}
-
-	pAccs := make([]PortableAccount, 0, len(accs))
-	for _, a := range accs {
-		pa := PortableAccount{
-			ID:          a.ID,
-			TaskID:      a.TaskID,
-			Label:       a.Label,
-			Identity:    a.Identity,
-			Enabled:     a.Enabled,
-			ProxyID:     a.ProxyID,
-			SessionName: a.SessionName,
-			StreakDays:  a.StreakDays,
-			UpdatedAt:   a.UpdatedAt,
-		}
-		if creds, err := openCredentials(rt.vault, a.CredSealed); err == nil && !isEmptyCredentials(creds) {
-			cp := creds
-			pa.Credentials = &cp
-		}
-		pAccs = append(pAccs, pa)
 	}
 
 	pKeys := make([]PortableVaultKey, 0, len(keys))
@@ -91,8 +69,6 @@ func (rt *Runtime) ExportPortableBundle(ctx context.Context) PortableBundle {
 		})
 	}
 
-	sort.Slice(tasks, func(i, j int) bool { return tasks[i].ID < tasks[j].ID })
-	sort.Slice(pAccs, func(i, j int) bool { return pAccs[i].ID < pAccs[j].ID })
 	sort.Slice(pKeys, func(i, j int) bool { return pKeys[i].ID < pKeys[j].ID })
 	sort.Slice(pProxies, func(i, j int) bool { return pProxies[i].ID < pProxies[j].ID })
 
@@ -101,8 +77,6 @@ func (rt *Runtime) ExportPortableBundle(ctx context.Context) PortableBundle {
 		CustomFeeds:  customFeeds,
 		CustomOffers: customOffers,
 		OfferStates:  states,
-		Tasks:        tasks,
-		Accounts:     pAccs,
 		VaultKeys:    pKeys,
 		Proxies:      pProxies,
 	}
@@ -135,24 +109,6 @@ func (rt *Runtime) DiffPortableBundle(ctx context.Context, incoming PortableBund
 		}
 	}
 
-	lt, it := make(map[string]int64), make(map[string]int64)
-	for _, x := range local.Tasks {
-		lt[x.ID] = x.UpdatedAt
-	}
-	for _, x := range incoming.Tasks {
-		it[x.ID] = x.UpdatedAt
-	}
-	diffIDs(lt, it)
-
-	la, ia := make(map[string]int64), make(map[string]int64)
-	for _, x := range local.Accounts {
-		la[x.ID] = x.UpdatedAt
-	}
-	for _, x := range incoming.Accounts {
-		ia[x.ID] = x.UpdatedAt
-	}
-	diffIDs(la, ia)
-
 	lk, ik := make(map[string]int64), make(map[string]int64)
 	for _, x := range local.VaultKeys {
 		lk[x.ID] = x.UpdatedAt
@@ -183,11 +139,6 @@ func (rt *Runtime) ApplyPortableBundle(ctx context.Context, incoming PortableBun
 	}
 
 	if isReplace {
-		if existingTasks, err := rt.repo.listTasks(ctx); err == nil {
-			for _, t := range existingTasks {
-				_, _ = rt.repo.deleteTask(ctx, t.ID)
-			}
-		}
 		if existingKeys, err := rt.repo.listVaultKeys(ctx); err == nil {
 			for _, k := range existingKeys {
 				_ = rt.repo.deleteVaultKey(ctx, k.ID)
@@ -228,35 +179,6 @@ func (rt *Runtime) ApplyPortableBundle(ctx context.Context, incoming PortableBun
 			}
 		}
 		_, _ = rt.repo.saveProxy(ctx, rec)
-	}
-
-	for _, t := range incoming.Tasks {
-		if !isReplace {
-			if cur, ok, _ := rt.repo.getTask(ctx, t.ID); ok && cur.UpdatedAt > t.UpdatedAt {
-				continue
-			}
-		}
-		_, _ = rt.repo.upsertTask(ctx, t)
-	}
-
-	for _, a := range incoming.Accounts {
-		if !isReplace {
-			if cur, ok, _ := rt.repo.getAccount(ctx, a.ID); ok && cur.UpdatedAt > a.UpdatedAt {
-				continue
-			}
-		}
-		rec := AccountRecord{
-			ID: a.ID, TaskID: a.TaskID, Label: a.Label, Identity: a.Identity,
-			Enabled: a.Enabled, ProxyID: a.ProxyID, SessionName: a.SessionName,
-			StreakDays: a.StreakDays, Status: StatusIdle, UpdatedAt: a.UpdatedAt,
-		}
-		if a.Credentials != nil {
-			if sealed, sum, err := sealCredentials(rt.vault, a.Credentials); err == nil {
-				rec.CredSealed = sealed
-				rec.CredSummary = sum
-			}
-		}
-		_, _ = rt.repo.saveAccount(ctx, rec)
 	}
 
 	for _, k := range incoming.VaultKeys {
