@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
 import { MoteOverlayProvider } from "@mote/core-design-system";
 import { NavigationProvider, type NavigationContextValue } from "@mote/core-navigation";
@@ -137,7 +137,29 @@ function createMockNav(): NavigationContextValue {
   };
 }
 
+function installMemoryLocalStorage() {
+  const store = new Map<string, string>();
+  const mockStorage: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (key: string) => store.get(key) ?? null,
+    key: (index: number) => Array.from(store.keys())[index] ?? null,
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      store.set(key, String(value));
+    },
+  };
+  Object.defineProperty(window, "localStorage", { value: mockStorage, configurable: true });
+}
+
 describe("freebies-ui", () => {
+  beforeEach(() => {
+    installMemoryLocalStorage();
+  });
   it("registers standalone freebies manifest pinned in bottom system tools group", () => {
     expect(freebiesFeatureManifest.id).toBe("freebies");
     expect(freebiesFeatureManifest.route.label).toBe("羊毛雷达");

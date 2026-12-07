@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
 import { OperationTraceManager } from "@mote/core-persistence";
 import { systoolsFeatureManifest } from "../manifest";
@@ -16,7 +16,29 @@ function createMockEnv(callSpy: ReturnType<typeof vi.fn>): AppEnvironment {
   return { backend, traceManager };
 }
 
+function installMemoryLocalStorage() {
+  const store = new Map<string, string>();
+  const mockStorage: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (key: string) => store.get(key) ?? null,
+    key: (index: number) => Array.from(store.keys())[index] ?? null,
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      store.set(key, String(value));
+    },
+  };
+  Object.defineProperty(window, "localStorage", { value: mockStorage, configurable: true });
+}
+
 describe("taskbar net & perf popovers", () => {
+  beforeEach(() => {
+    installMemoryLocalStorage();
+  });
   it("registers both taskbar-net-popover and taskbar-perf-popover extraViews", () => {
     expect(systoolsFeatureManifest.extraViews?.["taskbar-net-popover"]).toBeDefined();
     expect(systoolsFeatureManifest.extraViews?.["taskbar-perf-popover"]).toBeDefined();
