@@ -101,7 +101,7 @@ export const ActiveCodexSummary: React.FC<{
           className="truncate text-[13px] font-semibold"
           style={{ color: "var(--mote-text-primary)" }}
         >
-          {maskIdentity(account.displayName || account.identity, privacyMode)}
+          {maskIdentity(account.identity || account.displayName, privacyMode)}
         </span>
         <div className="flex shrink-0 items-center gap-1">
           {subInfo && (
@@ -165,7 +165,7 @@ export const FloatingCodexBody: React.FC<{
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-xs font-semibold">
-            {maskIdentity(account.displayName || account.identity, privacyMode)}
+            {maskIdentity(account.identity || account.displayName, privacyMode)}
           </span>
           {refreshing && (
             <span

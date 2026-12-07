@@ -158,7 +158,7 @@ export function createShellStore(env: AppEnvironment): ShellStore {
     return Array.from(new Set(trimmed.split(",").map((s) => s.trim()).filter(Boolean)));
   };
 
-  // 保留原始持久化固定列表，避免无界等异步扩展模块在启动挂载前被误剪除
+  // 保留原始持久化固定列表，避免动态注册的扩展模块在启动挂载前被误剪除
   let rawPinnedRouteIds: MainRouteId[] = [...getDefaultPinnedRouteIds()];
 
   const persistRawPinnedRoutes = (ids: readonly MainRouteId[]): void => {

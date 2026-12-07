@@ -37,7 +37,6 @@ type DecodedBackupBundle struct {
 	Settings        *AppSettings      `json:"settings"`
 	AIBundle        json.RawMessage   `json:"aiBundle"`
 	TaskbarConfig   json.RawMessage   `json:"taskbarConfig,omitempty"`
-	BoundlessConfig json.RawMessage   `json:"boundlessConfig,omitempty"`
 	HostsProfiles   json.RawMessage   `json:"hostsProfiles,omitempty"`
 	Freebies        json.RawMessage   `json:"freebies,omitempty"`
 	Trace           map[string]string `json:"trace,omitempty"`

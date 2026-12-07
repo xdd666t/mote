@@ -22,7 +22,6 @@
     "@mote/domain": "workspace:*",
     "@mote/feature-ai-overview-ui": "workspace:*",
     "@mote/feature-antigravity-ui": "workspace:*",
-    "@mote/feature-boundless-ui": "workspace:*",
     "@mote/feature-codex-ui": "workspace:*",
     "@mote/feature-cursor-ui": "workspace:*",
     "@mote/feature-freebies-ui": "workspace:*",

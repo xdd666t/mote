@@ -17,7 +17,6 @@ import (
 	"mote/backend/internal/core/logging"
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/core/platform"
-	"mote/backend/internal/feature/boundless"
 	"mote/backend/internal/feature/freebies"
 	"mote/backend/internal/feature/settings"
 	"mote/backend/internal/feature/systools"
@@ -62,7 +61,6 @@ type RuntimeGraph struct {
 	AIRuntime          *airuntime.Runtime
 	SysToolsRuntime    *systools.Runtime
 	FreebiesRuntime    *freebies.Runtime
-	BoundlessRuntime   *boundless.Runtime
 	WebdavRuntime      *webdav.Runtime
 	RPCServer          *desktopipc.Server
 	WindowHost         WindowHost
@@ -176,13 +174,6 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	}
 	g.FreebiesRuntime = freebiesRT
 	g.trayContributors = []contract.TrayContributor{g.AIRuntime, g.SysToolsRuntime, g.FreebiesRuntime}
-	g.BoundlessRuntime = boundless.NewRuntime(paths, store, httpClient, logger, broadcast)
-	g.BoundlessRuntime.SetMirrorPrefixProvider(func() string {
-		if g.SettingsRuntime == nil {
-			return ""
-		}
-		return g.SettingsRuntime.Snapshot().Settings.Behavior.DownloadMirrorPrefix
-	})
 	g.WebdavRuntime = webdav.NewRuntime(paths, store, vault, logger, g.newWebdavDataPort(), broadcast)
 
 	// 1. 平台核心与同步更新 RPC
@@ -265,7 +256,6 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		g.syncTaskbarActivePlatformFromTrace()
 	}
 	g.FreebiesRuntime.RegisterRPC(g.RPCServer)
-	g.BoundlessRuntime.RegisterRPC(g.RPCServer)
 
 	if err = g.RPCServer.Start(); err != nil {
 		_ = g.Shutdown(context.Background())
@@ -273,7 +263,6 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	}
 	g.AIRuntime.StartBackground()
 	g.FreebiesRuntime.StartBackground()
-	g.BoundlessRuntime.StartAsyncIfInstalled()
 
 	logger.Info("runtime", "Mote 本地全能运行时就绪 (v%s, %s)", foundation.AppVersion(), g.RPCServer.BaseURL())
 	return g, nil
@@ -473,22 +462,16 @@ func (g *RuntimeGraph) UnloadWebToBackground() error {
 }
 
 func (g *RuntimeGraph) HasActiveBackgroundWork() bool {
-	if g.BoundlessRuntime != nil && g.BoundlessRuntime.HasActiveWork() {
-		return true
-	}
 	return false
 }
 
 func (g *RuntimeGraph) BuildSmokeSnapshot() map[string]any {
-	bSnap := g.BoundlessRuntime.Snapshot()
 	return map[string]any{
-		"version":            foundation.AppVersion(),
-		"platformKey":        platform.PlatformKey(),
-		"vaultProtection":    g.Vault.ProtectionMode(),
-		"windowAttached":     g.WindowHost != nil && g.WindowHost.IsWindowAttached(),
-		"registeredRPCs":     len(g.RPCServer.RegisteredMethods()),
-		"boundlessInstalled": bSnap.Installed,
-		"boundlessRunning":   bSnap.Running,
+		"version":         foundation.AppVersion(),
+		"platformKey":     platform.PlatformKey(),
+		"vaultProtection": g.Vault.ProtectionMode(),
+		"windowAttached":  g.WindowHost != nil && g.WindowHost.IsWindowAttached(),
+		"registeredRPCs":  len(g.RPCServer.RegisteredMethods()),
 	}
 }
 

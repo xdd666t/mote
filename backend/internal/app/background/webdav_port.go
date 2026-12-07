@@ -9,7 +9,6 @@ import (
 
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/contract"
-	"mote/backend/internal/feature/boundless"
 	"mote/backend/internal/feature/freebies"
 	"mote/backend/internal/feature/settings"
 	"mote/backend/internal/feature/systools"
@@ -51,7 +50,6 @@ func (p *backgroundWebdavPort) CollectPortableData() (webdav.PortableData, webda
 	aiBundle := p.g.AIRuntime.Transfer.ExportSyncBundle(context.Background())
 	taskbarCfg := p.g.SysToolsRuntime.ExportTaskbarConfig()
 	hosts := p.g.SysToolsRuntime.ExportHostsProfiles()
-	boundlessCfg := p.g.BoundlessRuntime.ExportPortableConfig()
 	var freebiesBundle *freebies.PortableBundle
 	var freebiesKeys int
 	if p.g.FreebiesRuntime != nil {
@@ -69,7 +67,6 @@ func (p *backgroundWebdavPort) CollectPortableData() (webdav.PortableData, webda
 		HasSettings:        true,
 		HasAISettings:      aiBundle.GlobalSettings != nil || len(aiBundle.PlatformSettings) > 0,
 		HasTaskbarConfig:   true,
-		HasBoundlessConfig: true,
 		GroupCount:         len(aiBundle.Groups),
 		WakeupTaskCount:    len(aiBundle.WakeupTasks),
 		ProxyCount:         len(aiBundle.Proxies),
@@ -84,7 +81,6 @@ func (p *backgroundWebdavPort) CollectPortableData() (webdav.PortableData, webda
 		Settings:        curSettings,
 		AI:              aiBundle,
 		TaskbarConfig:   taskbarCfg,
-		BoundlessConfig: boundlessCfg,
 		HostsProfile:    hosts,
 		Freebies:        freebiesBundle,
 		Trace:           trace,
@@ -130,12 +126,6 @@ func (p *backgroundWebdavPort) DiffPortableData(incoming webdav.PortableData, mo
 	if decodeInto(incoming.TaskbarConfig, &inTaskbar) {
 		u, k := p.g.SysToolsRuntime.DiffTaskbarConfig(inTaskbar)
 		addMod("任务栏监控配置", 0, u, k, 0)
-	}
-
-	var inBoundless boundless.PortableConfig
-	if decodeInto(incoming.BoundlessConfig, &inBoundless) {
-		u, k := p.g.BoundlessRuntime.DiffPortableConfig(inBoundless)
-		addMod("无界扩展配置", 0, u, k, 0)
 	}
 
 	var inHosts []systools.HostsProfile
@@ -219,13 +209,6 @@ func (p *backgroundWebdavPort) ApplyPortableData(ctx context.Context, incoming w
 	if decodeInto(incoming.TaskbarConfig, &inTaskbar) {
 		if tbErr := p.g.SysToolsRuntime.ApplyTaskbarConfig(ctx, inTaskbar, mode); tbErr != nil {
 			return webdav.SyncDiffPreview{}, tbErr
-		}
-	}
-
-	var inBoundless boundless.PortableConfig
-	if decodeInto(incoming.BoundlessConfig, &inBoundless) {
-		if bErr := p.g.BoundlessRuntime.ApplyPortableConfig(ctx, inBoundless, mode); bErr != nil {
-			return webdav.SyncDiffPreview{}, bErr
 		}
 	}
 

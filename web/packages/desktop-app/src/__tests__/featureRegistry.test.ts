@@ -7,8 +7,8 @@ import {
   getRegisteredRoutes,
   registerFeatureManifests,
   unregisterFeatureManifests,
+  type FeatureManifest,
 } from "@mote/core-navigation";
-import { buildBoundlessFeatureManifest } from "@mote/feature-boundless-ui";
 import { DESKTOP_FEATURE_MANIFESTS } from "../featureRegistry";
 
 describe("Desktop FeatureRegistry integration", () => {
@@ -45,58 +45,46 @@ describe("Desktop FeatureRegistry integration", () => {
     expect(getRegisteredExtraView("file-unlocker")).not.toBeNull();
   });
 
-  it("dynamically mounts and cleanly unmounts Boundless extensions with drop rules", () => {
-    const docManifest = buildBoundlessFeatureManifest(
-      {
+  it("dynamically mounts and cleanly unmounts extension manifests with drop rules", () => {
+    const docManifest: FeatureManifest = {
+      id: "doc",
+      order: 40,
+      defaultPinned: false,
+      route: {
         id: "doc",
-        label: "文档与 Office 处理",
-        shortLabel: "Office",
-        description: "PDF 与 Office 离线处理",
-        iconKey: "file-text",
-        order: 20,
-        defaultPinned: false,
-        requiresNativeBackend: false,
+        label: "文档处理扩展",
+        shortLabel: "文档",
+        description: "PDF 与文档离线处理",
+        phaseStatus: "live",
         keywords: ["pdf", "docx"],
-        entryPath: "/?workshop=doc",
-        dropRules: [
-          {
-            id: "doc-drop",
-            matchKinds: ["doc"],
-            titleTemplate: "送往文档处理处理 {count} 份文档",
-            subtitle: "Word / PDF / Excel",
-            subTab: "auto-doc",
-            badge: "文档",
-          },
-        ],
+        pinEligible: true,
+        fixedSelectable: false,
+        visibleInToolbox: true,
       },
-      { nativeBackend: true, renderPage: () => null },
-    );
+      icon: () => null,
+      renderPage: () => null,
+      matchDroppedFiles: (_names, counts) =>
+        counts.doc > 0
+          ? [
+              {
+                id: "doc-drop",
+                title: `处理 ${counts.doc} 份文档`,
+                subtitle: "PDF / Office",
+                targetRoute: "doc",
+                badge: "文档",
+              },
+            ]
+          : [],
+    };
 
-    const sysgeekManifest = buildBoundlessFeatureManifest(
-      {
-        id: "sysgeek",
-        label: "系统与极客",
-        shortLabel: "系统极客",
-        description: "开发编解码与极客工具",
-        iconKey: "terminal",
-        order: 40,
-        defaultPinned: false,
-        requiresNativeBackend: false,
-        keywords: ["jwt", "json"],
-        entryPath: "/?workshop=sysgeek",
-      },
-      { nativeBackend: true, renderPage: () => null },
-    );
-
-    registerFeatureManifests([docManifest, sysgeekManifest]);
+    registerFeatureManifests([docManifest]);
 
     expect(getRegisteredRoutes().map((r) => r.id)).toContain("doc");
-    expect(getRegisteredRoutes().map((r) => r.id)).toContain("sysgeek");
 
     const dropped = analyzeDroppedFiles(["contract-scan.pdf"]);
     expect(dropped.suggestions.some((s) => s.targetRoute === "doc")).toBe(true);
 
-    unregisterFeatureManifests(["doc", "sysgeek"], { purgePinned: true });
+    unregisterFeatureManifests(["doc"], { purgePinned: true });
 
     expect(getRegisteredRoutes().map((r) => r.id)).toEqual([
       "ai-overview",

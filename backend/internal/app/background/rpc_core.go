@@ -13,7 +13,6 @@ import (
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/persistence"
-	"mote/backend/internal/feature/boundless"
 	"mote/backend/internal/feature/freebies"
 	"mote/backend/internal/feature/settings"
 	"mote/backend/internal/feature/systools"
@@ -278,9 +277,6 @@ func (g *RuntimeGraph) registerCoreRPC() {
 			extra["taskbarConfig"] = g.SysToolsRuntime.ExportTaskbarConfig()
 			extra["hostsProfiles"] = g.SysToolsRuntime.ExportHostsProfiles()
 		}
-		if g.BoundlessRuntime != nil {
-			extra["boundlessConfig"] = g.BoundlessRuntime.ExportPortableConfig()
-		}
 		if g.FreebiesRuntime != nil {
 			extra["freebies"] = g.FreebiesRuntime.ExportPortableBundle(ctx)
 		}
@@ -346,14 +342,6 @@ func (g *RuntimeGraph) registerCoreRPC() {
 					if _, _, _, _, err = g.SysToolsRuntime.ApplyHostsProfiles(ctx, hosts, "merge"); err != nil {
 						return nil, err
 					}
-				}
-			}
-		}
-		if p.RestoreSettings && g.BoundlessRuntime != nil && len(bundle.BoundlessConfig) > 0 && string(bundle.BoundlessConfig) != "null" {
-			var bCfg boundless.PortableConfig
-			if json.Unmarshal(bundle.BoundlessConfig, &bCfg) == nil {
-				if err = g.BoundlessRuntime.ApplyPortableConfig(ctx, bCfg, "merge"); err != nil {
-					return nil, err
 				}
 			}
 		}

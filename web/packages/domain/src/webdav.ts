@@ -54,7 +54,6 @@ export interface WebdavManifestStats {
   readonly hasSettings: boolean;
   readonly hasAISettings: boolean;
   readonly hasTaskbarConfig?: boolean;
-  readonly hasBoundlessConfig?: boolean;
   readonly aiPlatformCounts?: Readonly<Record<string, number>>;
   readonly groupCount: number;
   readonly wakeupTaskCount: number;

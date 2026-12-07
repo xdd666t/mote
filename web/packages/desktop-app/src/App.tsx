@@ -21,7 +21,6 @@ import {
   registerUpdaterSnoozeStorage,
 } from "@mote/domain";
 import { AIRuntimeProvider } from "@mote/feature-ai-overview-ui";
-import { BoundlessLifecycleSync } from "@mote/feature-boundless-ui";
 import { registerDesktopUpdaterPresenter } from "@mote/feature-updater-ui";
 import { ensureDesktopFeaturesRegistered } from "./featureRegistry";
 
@@ -218,7 +217,6 @@ export const App: React.FC = () => {
                 )
               ) : (
                 <AIRuntimeProvider>
-                  <BoundlessLifecycleSync />
                   <ShellPage routeRenderers={routeRenderers} />
                 </AIRuntimeProvider>
               )}

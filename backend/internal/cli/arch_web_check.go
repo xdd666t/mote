@@ -54,7 +54,6 @@ var autonomousWorkshopRPCPrefixMap = map[string][]string{
 	"cursor-ui":      {"ai", "cursor"},
 	"systools-ui":    {"systools"},
 	"freebies-ui":    {"freebies"},
-	"boundless-ui":   {"boundless"},
 }
 
 var sharedPlatformRPCPrefixes = map[string]bool{

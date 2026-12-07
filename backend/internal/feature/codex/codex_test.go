@@ -380,3 +380,130 @@ func TestCodexSubscriptionResolutionAndJWTExtraction(t *testing.T) {
 		t.Fatalf("expected stale SubscriptionActiveUntil cleared on confirmed free downgrade, got %q", plFree.SubscriptionActiveUntil)
 	}
 }
+
+func TestCodexProjectAccountEmailFirstAndWorkspaceSubtitle(t *testing.T) {
+	plug := New()
+	proj := plug.ProjectAccount(spi.StoredAccount{
+		ID:          "acc_team_1",
+		Platform:    PlatformID,
+		Identity:    "alice@example.com",
+		DisplayName: "dsa的工作空间",
+		Payload:     hostenv.MustMarshalJSON(Payload{AuthMode: "oauth", PlanType: "team", AccountName: "dsa的工作空间"}),
+	}, time.Now().UnixMilli())
+	if proj.Title != "alice@example.com" {
+		t.Fatalf("expected email as Title, got %q", proj.Title)
+	}
+	if proj.Subtitle != "dsa的工作空间" {
+		t.Fatalf("expected workspace name as Subtitle, got %q", proj.Subtitle)
+	}
+}
+
+func TestCodexWakeupAccountsDirectAPIAndSSE(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatalf("vault: %v", err)
+	}
+
+	jwtPayload := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"email":"wake@example.com","exp":%d,"https://api.openai.com/auth":{"chatgpt_account_id":"ws-wake-1","chatgpt_plan_type":"team"}}`, time.Now().Add(2*time.Hour).Unix())))
+	jwtTok := "eyJhbGciOiJub25lIn0." + jwtPayload + ".sig"
+
+	var gotAuth, gotAccountHdr, gotOriginator, gotModel, gotEffort, gotPrompt string
+	var usageHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/responses":
+			gotAuth = r.Header.Get("Authorization")
+			gotAccountHdr = r.Header.Get("ChatGPT-Account-Id")
+			gotOriginator = r.Header.Get("Originator")
+			var reqBody struct {
+				Model     string `json:"model"`
+				Reasoning struct {
+					Effort string `json:"effort"`
+				} `json:"reasoning"`
+				Input []struct {
+					Content []struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"input"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&reqBody)
+			gotModel = reqBody.Model
+			gotEffort = reqBody.Reasoning.Effort
+			if len(reqBody.Input) > 0 && len(reqBody.Input[0].Content) > 0 {
+				gotPrompt = reqBody.Input[0].Content[0].Text
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello\"}\n\n" +
+				"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"!\"}\n\n" +
+				"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"))
+		case "/usage":
+			usageHits++
+			_, _ = w.Write([]byte(`{"plan_type":"team","rate_limit":{"primary_window":{"used_percent":1,"limit_window_seconds":18000,"reset_after_seconds":17990},"secondary_window":{"used_percent":5,"limit_window_seconds":604800}}}`))
+		case "/check":
+			_, _ = w.Write([]byte(`{"accounts":{"ws-wake-1":{"account":{"account_id":"ws-wake-1","plan_type":"team","name":"工作空间"}}}}`))
+		case "/subscriptions":
+			_, _ = w.Write([]byte(`{"plan_type":"team","active_until":"2027-01-02T12:29:00Z"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	plug := New()
+	plug.UsageURL = srv.URL + "/usage"
+	plug.CheckURL = srv.URL + "/check"
+	plug.SubscriptionsURL = srv.URL + "/subscriptions"
+	plug.ResponsesURL = srv.URL + "/responses"
+	rt, err := runtime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatalf("runtime: %v", err)
+	}
+	defer rt.Close()
+
+	ctx := context.Background()
+	oauthAcc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		Platform: PlatformID, Identity: "wake@example.com", DisplayName: "工作空间",
+		Payload:           hostenv.MustMarshalJSON(Payload{AuthMode: "oauth", AccountID: "ws-wake-1", AccountName: "工作空间", PlanType: "team"}),
+		CredentialsSealed: hostenv.SealJSONMap(plug.svc.Host, map[string]any{"accessToken": jwtTok, "idToken": jwtTok}),
+	})
+	if err != nil {
+		t.Fatalf("upsert oauth: %v", err)
+	}
+	apiKeyAcc, err := plug.UpsertAPIKey(ctx, APIKeyInput{Name: "Key Only", APIKey: "sk-test-wakeup-key"})
+	if err != nil {
+		t.Fatalf("upsert apikey: %v", err)
+	}
+
+	res, err := plug.WakeupAccounts(ctx, WakeupAccountsInput{
+		AccountIDs:      []string{oauthAcc.ID, apiKeyAcc.ID},
+		Model:           "gpt-5.6-sol",
+		ReasoningEffort: "low",
+		Prompt:          "ping",
+	})
+	if err != nil {
+		t.Fatalf("WakeupAccounts: %v", err)
+	}
+	if res.Total != 2 || res.SuccessCount != 1 || res.FailureCount != 1 {
+		t.Fatalf("unexpected batch counts: %+v", res)
+	}
+	if !res.Records[0].Success || res.Records[0].Reply != "Hello!" || res.Records[0].Email != "wake@example.com" {
+		t.Fatalf("unexpected oauth wakeup record: %+v", res.Records[0])
+	}
+	if res.Records[1].Success {
+		t.Fatalf("expected apikey account to fail wakeup, got %+v", res.Records[1])
+	}
+	if gotAuth != "Bearer "+jwtTok || gotAccountHdr != "ws-wake-1" || gotOriginator != codexWakeupOriginator {
+		t.Fatalf("unexpected wakeup headers: auth=%q account=%q originator=%q", gotAuth, gotAccountHdr, gotOriginator)
+	}
+	if gotModel != "gpt-5.6-sol" || gotEffort != "low" || gotPrompt != "ping" {
+		t.Fatalf("unexpected wakeup body: model=%q effort=%q prompt=%q", gotModel, gotEffort, gotPrompt)
+	}
+	if usageHits == 0 {
+		t.Fatalf("expected quota refresh triggered after successful wakeup")
+	}
+
+	if err := plug.WakeupAccount(ctx, oauthAcc, ""); err != nil {
+		t.Fatalf("WakeupAccount SPI: %v", err)
+	}
+}

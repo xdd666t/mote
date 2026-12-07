@@ -57,7 +57,7 @@ export const WebdavSyncSection: React.FC<WebdavSyncSectionProps> = ({ onRestored
       {/* 未启用时 0px 收起表单，仅留 1 行精炼说明 */}
       {!ctrl.enabled ? (
         <p className="text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
-          开启后可接入坚果云、Nextcloud、自建局域网 NAS 等 WebDAV 服务（自动复用系统代理），全量同步外观与行为设置、任务栏监控配置、AI 全平台账号/策略/代理池/设备指纹/多开实例/签到计划、Hosts 方案、无界偏好与全部操作路径现场记忆（全程 PBKDF2 + AES-256-GCM 密文上云，支持 24h 指纹去重自动备份与差异预览恢复）。
+          开启后可接入坚果云、Nextcloud、自建局域网 NAS 等 WebDAV 服务（自动复用系统代理），全量同步外观与行为设置、任务栏监控配置、AI 全平台账号/策略/代理池/设备指纹/多开实例/签到计划、Hosts 方案与全部操作路径现场记忆（全程 PBKDF2 + AES-256-GCM 密文上云，支持 24h 指纹去重自动备份与差异预览恢复）。
         </p>
       ) : (
         <div className="flex flex-col gap-3">
