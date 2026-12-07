@@ -118,6 +118,16 @@ type ResourcePackage struct {
 	ExpireAt  int64   `json:"expireAt,omitempty"`
 }
 
+type CreditGroup struct {
+	Key        string  `json:"key"`
+	Label      string  `json:"label"`
+	Total      float64 `json:"total"`
+	Used       float64 `json:"used"`
+	Remaining  float64 `json:"remaining"`
+	Percentage int     `json:"percentage"`
+	ExpireAt   int64   `json:"expireAt,omitempty"`
+}
+
 type Quota struct {
 	Plan             string            `json:"plan"`
 	IsEnterprise     bool              `json:"isEnterprise,omitempty"`
@@ -129,6 +139,11 @@ type Quota struct {
 	HasUsage         bool              `json:"hasUsage"`
 	ResetAtMs        int64             `json:"resetAtMs,omitempty"`
 	Packages         []ResourcePackage `json:"packages,omitempty"`
+	Groups           []CreditGroup     `json:"groups,omitempty"`
+	PaymentType      string            `json:"paymentType,omitempty"`
+	DosageNormal     bool              `json:"dosageNormal,omitempty"`
+	DosageMessage    string            `json:"dosageMessage,omitempty"`
+	Expiring24h      float64           `json:"expiring24h,omitempty"`
 	UpdatedAt        int64             `json:"updatedAt"`
 }
 
@@ -348,6 +363,12 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 			Key: "credits", Label: "积分", Percentage: rem, ValueText: fmt.Sprintf("%d%%", rem),
 			ResetAtMs: q.ResetAtMs, ResetHint: resetHint, Tone: tone,
 		})
+		if q.Expiring24h > 0 {
+			proj.ExpiringSoon = true
+		}
+	}
+	if !q.DosageNormal && q.DosageMessage != "" && proj.StatusWarning == "" {
+		proj.StatusWarning = q.DosageMessage
 	}
 	return proj
 }

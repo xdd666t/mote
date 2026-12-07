@@ -106,3 +106,23 @@ func TestWindsurfDevinLoginRefreshSwitchAndImportLocal(t *testing.T) {
 		t.Fatalf("ClaimImportItem failed: ok=%v err=%v", okClaim, err)
 	}
 }
+
+func TestWindsurfCentiCreditPairNormalization(t *testing.T) {
+	// avail=50000 (centi-credits = 500), used=1500 (centi-credits = 15) -> 97% remaining, NOT 0%
+	q, _, _ := extractWindsurfQuota(map[string]any{
+		"userStatus": map[string]any{
+			"planStatus": map[string]any{
+				"availablePromptCredits": 50000.0,
+				"usedPromptCredits":      1500.0,
+				"availableFlexCredits":   20000.0,
+				"usedFlexCredits":        2000.0,
+			},
+		},
+	}, time.Now().UnixMilli())
+	if !q.HasUsage || q.PromptCredits.Total != 500 || q.PromptCredits.Used != 15 || q.PromptCredits.Remaining != 485 || q.RemainingPercent != 97 {
+		t.Fatalf("centi-credit pair scaling broken: %+v", q)
+	}
+	if !q.AddOnCredits.Present || q.AddOnCredits.Total != 200 || q.AddOnCredits.Used != 20 || q.AddOnCredits.Percentage != 90 {
+		t.Fatalf("centi-credit flex scaling broken: %+v", q.AddOnCredits)
+	}
+}

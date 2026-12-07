@@ -266,6 +266,12 @@ func isUnauthorizedErr(err error) bool {
 }
 
 func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bool) (spi.AccountMutation, error) {
+	unlock := p.lockAccount(acc.ID)
+	defer unlock()
+
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
 	pl := decodePayload(acc)
 	creds := p.openCredentials(acc)
 	if creds.AccessToken == "" {
@@ -275,15 +281,11 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	}
 
 	credsChanged := false
+	if p.syncAccountFromDiskAuth(&pl, &creds) {
+		credsChanged = true
+	}
 	if creds.RefreshToken != "" && pl.ExpiresAt > 0 && time.Now().UnixMilli() >= pl.ExpiresAt-60_000 {
-		if at, rt, exp, err := p.refreshAccessToken(ctx, creds.RefreshToken, pl.Region); err == nil {
-			creds.AccessToken = at
-			if rt != "" {
-				creds.RefreshToken = rt
-			}
-			if exp > 0 {
-				pl.ExpiresAt = exp
-			}
+		if changed, err := p.refreshOrSyncCredential(ctx, acc.ID, &pl, &creds, false); err == nil && changed {
 			credsChanged = true
 		}
 	}
@@ -301,15 +303,8 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	}
 
 	q, err := p.fetchQuota(ctx, creds.AccessToken, pl.Region)
-	if err != nil && isUnauthorizedErr(err) && !credsChanged && creds.RefreshToken != "" {
-		if at, rt, exp, rErr := p.refreshAccessToken(ctx, creds.RefreshToken, pl.Region); rErr == nil {
-			creds.AccessToken = at
-			if rt != "" {
-				creds.RefreshToken = rt
-			}
-			if exp > 0 {
-				pl.ExpiresAt = exp
-			}
+	if err != nil && isUnauthorizedErr(err) && creds.RefreshToken != "" {
+		if changed, rErr := p.refreshOrSyncCredential(ctx, acc.ID, &pl, &creds, true); rErr == nil && changed {
 			credsChanged = true
 			q, err = p.fetchQuota(ctx, creds.AccessToken, pl.Region)
 		}
@@ -322,6 +317,9 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	}
 	if err != nil {
 		errMsg := err.Error()
+		if strings.Contains(errMsg, "HTTP 429") && p.svc.Host != nil {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "minimax_429", true)
+		}
 		mut.QuotaError = &errMsg
 		if isUnauthorizedErr(err) {
 			reauth := true
@@ -330,6 +328,9 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		}
 		mut.Payload = hostenv.MustMarshalJSON(pl)
 		return mut, err
+	}
+	if p.svc.Host != nil {
+		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 	}
 	if q.Plan != "" {
 		pl.PlanType = q.Plan

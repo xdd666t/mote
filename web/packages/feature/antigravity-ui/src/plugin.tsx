@@ -48,8 +48,8 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
   hideUsageSourceBadge: true,
   usagePriorBudgetFallback: antigravityPriorBudgetFallback,
   tierFilterOptions: [
-    { value: "ULTRA", label: "20X ULTRA" },
-    { value: "ULTRA_LITE", label: "5X ULTRA" },
+    { value: "ULTRA", label: "ULTRA 20X" },
+    { value: "ULTRA_LITE", label: "ULTRA 5X" },
     { value: "PRO", label: "PRO" },
     { value: "FREE", label: "FREE" },
   ],
@@ -90,7 +90,7 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
     const p = acc.payload ?? {};
     const q = acc.quota;
     const disabled = isAntigravityDisabled(acc);
-    const eff = getEffectiveAntigravityQuota(q?.buckets, ctx.nowMs);
+    const eff = getEffectiveAntigravityQuota(q?.buckets, ctx.nowMs, { isForbidden: q?.isForbidden });
     const rawIdentity = acc.identity || acc.displayName || acc.id;
     const warning = disabled
       ? p.disabledReason || "已失效"
@@ -121,7 +121,7 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
     const p = acc.payload ?? {};
     const q = acc.quota;
     const disabled = isAntigravityDisabled(acc);
-    const eff = getEffectiveAntigravityQuota(q?.buckets, ctx.nowMs);
+    const eff = getEffectiveAntigravityQuota(q?.buckets, ctx.nowMs, { isForbidden: q?.isForbidden });
     const rawIdentity = acc.identity || acc.displayName || acc.id;
     const summary =
       eff.buckets.length > 0

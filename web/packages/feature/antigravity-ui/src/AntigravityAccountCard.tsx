@@ -35,7 +35,7 @@ export const AntigravityAccountCard: React.FC<{
   const disabled = isAntigravityDisabled(account);
   const nowMs = ctx.nowMs ?? Date.now();
   const tier = formatAntigravityTier(q?.subscriptionTier);
-  const eff = getEffectiveAntigravityQuota(q?.buckets, nowMs);
+  const eff = getEffectiveAntigravityQuota(q?.buckets, nowMs, { isForbidden: q?.isForbidden });
   const models = q?.models ?? [];
   const credits = q?.credits ?? [];
   const rawIdentity = account.identity || account.displayName || account.id;

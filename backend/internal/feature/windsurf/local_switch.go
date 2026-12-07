@@ -73,6 +73,13 @@ func (p *Plugin) injectIntoDataRoot(ctx context.Context, dataRoot string, acc sp
 			}
 			pl.DevinAcctID = spi.NonEmptyOr(ref.AccountID, pl.DevinAcctID)
 			pl.DevinOrgID = spi.NonEmptyOr(ref.OrgID, pl.DevinOrgID)
+			if p.svc.Store != nil && acc.ID != "" {
+				sealed := p.sealCredentials(creds)
+				_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+					CredentialsSealed: &sealed,
+					Payload:           hostenv.MustMarshalJSON(pl),
+				})
+			}
 		}
 	}
 	if apiKey == "" {

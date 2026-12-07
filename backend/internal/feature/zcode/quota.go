@@ -12,6 +12,8 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -19,6 +21,7 @@ import (
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/persistence"
 )
 
 func zcodeAccountID(provider, userID, email string) string {
@@ -111,15 +114,96 @@ func zcodeOSCategory() string {
 	}
 }
 
-func applyZCodeSourceHeaders(req *http.Request) {
-	req.Header.Set("User-Agent", "ZCode/"+defaultAppVersion)
+type zcodeHTTPErr struct {
+	status int
+	msg    string
+}
+
+func (e *zcodeHTTPErr) Error() string { return e.msg }
+
+func zcodeLocalTimezone() string {
+	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" {
+		return tz
+	}
+	if loc := time.Local.String(); strings.Contains(loc, "/") {
+		return loc
+	}
+	_, offset := time.Now().Zone()
+	switch offset {
+	case 8 * 3600:
+		return "Asia/Shanghai"
+	case 9 * 3600:
+		return "Asia/Tokyo"
+	case 0:
+		return "UTC"
+	case -5 * 3600:
+		return "America/New_York"
+	case -8 * 3600:
+		return "America/Los_Angeles"
+	default:
+		return "UTC"
+	}
+}
+
+func (p *Plugin) resolveDeviceMid() string {
+	if p.svc.Host != nil {
+		telemetryPath := filepath.Join(p.defaultV2Dir(), "telemetry-state.json")
+		if raw, err := readJSONMapFile(telemetryPath); err == nil {
+			if mid := strings.TrimSpace(hostenv.FirstString(raw, "deviceMid", "device_mid")); mid != "" {
+				return mid
+			}
+		}
+		if dataDir := strings.TrimSpace(p.svc.Host.Paths().DataDir); dataDir != "" {
+			fallbackPath := filepath.Join(dataDir, "zcode_device_mid")
+			if b, err := os.ReadFile(fallbackPath); err == nil {
+				if mid := strings.TrimSpace(string(b)); mid != "" {
+					return mid
+				}
+			}
+			h := spi.RandomHex(16)
+			if len(h) == 32 {
+				uuid := fmt.Sprintf("%s-%s-%s-%s-%s", h[0:8], h[8:12], h[12:16], h[16:20], h[20:32])
+				_ = persistence.AtomicWriteFile(fallbackPath, []byte(uuid), 0o600)
+				return uuid
+			}
+		}
+	}
+	return ""
+}
+
+func (p *Plugin) detectAppVersion() string {
+	var custom map[string]string
+	if p.svc.Store != nil {
+		custom = p.svc.Store.GetGlobalSettings(context.Background()).CustomClientPaths
+	}
+	exe := p.ResolveExecutable(custom)
+	if exe.ExePath != "" {
+		pkgPath := filepath.Join(filepath.Dir(exe.ExePath), "resources", "app", "package.json")
+		if raw, err := readJSONMapFile(pkgPath); err == nil {
+			if v := strings.TrimSpace(hostenv.FirstString(raw, "version")); v != "" {
+				return v
+			}
+		}
+	}
+	return defaultAppVersion
+}
+
+func applyZCodeSourceHeaders(req *http.Request, appVer, deviceMid string) {
+	if strings.TrimSpace(appVer) == "" {
+		appVer = defaultAppVersion
+	}
+	req.Header.Set("User-Agent", "ZCode/"+appVer)
 	req.Header.Set("HTTP-Referer", "https://zcode.z.ai")
-	req.Header.Set("X-Zcode-App-Version", defaultAppVersion)
+	req.Header.Set("X-Zcode-App-Version", appVer)
 	req.Header.Set("X-Title", "Z Code@electron")
 	req.Header.Set("X-Platform", zcodePlatformName()+"-"+zcodeArchName())
 	req.Header.Set("X-Release-Channel", "production")
 	req.Header.Set("X-Client-Language", "zh-CN")
+	req.Header.Set("X-Client-Timezone", zcodeLocalTimezone())
 	req.Header.Set("X-OS-Category", zcodeOSCategory())
+	if strings.TrimSpace(deviceMid) != "" {
+		req.Header.Set("X-Device-Mid", strings.TrimSpace(deviceMid))
+	}
 	req.Header.Set("X-Request-Id", spi.RandomHex(16))
 }
 
@@ -148,13 +232,14 @@ func (p *Plugin) fetchQuota(ctx context.Context, pl Payload, creds Credentials) 
 			req.Header.Set("X-Bigmodel-Authorization", "Bearer "+creds.AccessToken)
 		}
 	} else {
+		appVer := p.detectAppVersion()
 		q := url.Values{}
-		q.Set("app_version", defaultAppVersion)
+		q.Set("app_version", appVer)
 		req, err = http.NewRequestWithContext(ctx, http.MethodGet, p.zcodeBase()+"/api/v1/zcode-plan/billing/balance?"+q.Encode(), nil)
 		if err != nil {
 			return nil, err
 		}
-		applyZCodeSourceHeaders(req)
+		applyZCodeSourceHeaders(req, appVer, p.resolveDeviceMid())
 	}
 	req.Header.Set("Authorization", "Bearer "+creds.ZCodeJWTToken)
 
@@ -164,11 +249,14 @@ func (p *Plugin) fetchQuota(ctx context.Context, pl Payload, creds Credentials) 
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("HTTP %d: ZCode 登录态已失效，请重新授权", resp.StatusCode)
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, &zcodeHTTPErr{status: resp.StatusCode, msg: "HTTP 401: ZCode 登录态已失效，请重新授权"}
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		return nil, &zcodeHTTPErr{status: resp.StatusCode, msg: "HTTP 403: ZCode 拒绝访问当前账号配额，请确认账号权限或套餐状态"}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("请求 ZCode 配额失败: HTTP %d", resp.StatusCode)
+		return nil, &zcodeHTTPErr{status: resp.StatusCode, msg: fmt.Sprintf("请求 ZCode 配额失败: HTTP %d", resp.StatusCode)}
 	}
 
 	var root map[string]any
@@ -314,6 +402,9 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		}, nil
 	}
 
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
 	q, err := p.fetchQuota(ctx, pl, creds)
 	if err != nil {
 		errMsg := err.Error()
@@ -321,12 +412,25 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 			QuotaError:       &errMsg,
 			TouchedRefreshed: true,
 		}
-		if strings.Contains(errMsg, "HTTP 401") || strings.Contains(errMsg, "HTTP 403") {
+		var httpErr *zcodeHTTPErr
+		if errors.As(err, &httpErr) {
+			if httpErr.status == http.StatusTooManyRequests && p.svc.Host != nil {
+				p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "zcode_429", false)
+			}
+			if httpErr.status == http.StatusUnauthorized {
+				reauth := true
+				mut.RequiresReauth = &reauth
+				mut.ReauthReason = &errMsg
+			}
+		} else if strings.Contains(errMsg, "HTTP 401") {
 			reauth := true
 			mut.RequiresReauth = &reauth
 			mut.ReauthReason = &errMsg
 		}
 		return mut, err
+	}
+	if p.svc.Host != nil {
+		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 	}
 	if q.Plan != "" {
 		pl.PlanType = q.Plan

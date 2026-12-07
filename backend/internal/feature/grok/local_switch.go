@@ -212,6 +212,11 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, _ spi
 			RestartWarn:   warn,
 		}, nil
 	}
+	var refreshErr error
+	pl, creds, refreshErr = p.ensureFreshOAuthForSwitch(ctx, acc, pl, creds)
+	if refreshErr != nil {
+		return spi.SwitchResult{}, refreshErr
+	}
 	if creds.AccessToken == "" {
 		return spi.SwitchResult{}, errors.New("该 Grok 账号缺少 Access Token，请先重新登录")
 	}
@@ -290,7 +295,7 @@ func (p *Plugin) PreflightInstance(_ context.Context, _ spi.ManagedInstance, acc
 	return nil
 }
 
-func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunchPrepReq) (spi.InstanceLaunchSpec, error) {
+func (p *Plugin) PrepareInstanceLaunch(ctx context.Context, req spi.InstanceLaunchPrepReq) (spi.InstanceLaunchSpec, error) {
 	if err := os.MkdirAll(req.Instance.ProfileDir, 0o700); err != nil {
 		return spi.InstanceLaunchSpec{}, err
 	}
@@ -312,6 +317,11 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 			}
 			env = append(env, "XAI_API_KEY="+creds.APIKey)
 		} else {
+			var refreshErr error
+			pl, creds, refreshErr = p.ensureFreshOAuthForSwitch(ctx, *req.BoundAccount, pl, creds)
+			if refreshErr != nil {
+				return spi.InstanceLaunchSpec{}, refreshErr
+			}
 			if creds.AccessToken == "" {
 				return spi.InstanceLaunchSpec{}, errors.New("绑定的 Grok OAuth 账号缺少 Access Token")
 			}
@@ -480,6 +490,7 @@ func (p *Plugin) ImportTokens(ctx context.Context, text string) (int, int, error
 		return 0, 0, errors.New("请粘贴 Grok auth.json、Cockpit 导出 JSON 或 xAI API Key")
 	}
 	var cmds []spi.UpsertAccountCmd
+	var apiKeyAdded int
 	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 		var anyVal any
 		if err := json.Unmarshal([]byte(trimmed), &anyVal); err == nil {
@@ -516,19 +527,20 @@ func (p *Plugin) ImportTokens(ctx context.Context, text string) (int, int, error
 			}
 			if strings.HasPrefix(tok, "xai-") {
 				if _, err := p.AddAPIKeyAccount(ctx, tok, "", "", ""); err != nil {
-					return 0, 0, err
+					return apiKeyAdded, 0, err
 				}
-				return 1, 0, nil
+				apiKeyAdded++
+				continue
 			}
 			if cmd, ok, err := p.ClaimImportItem(map[string]any{"access_token": tok}, PlatformID); err == nil && ok {
 				cmds = append(cmds, cmd)
 			}
 		}
 	}
-	if len(cmds) == 0 {
+	if len(cmds) == 0 && apiKeyAdded == 0 {
 		return 0, 0, errors.New("未识别到有效的 Grok 凭据（支持官方 auth.json、Cockpit 导出 JSON 或 xai- 开头的 API Key）")
 	}
-	var added, updated int
+	added, updated := apiKeyAdded, 0
 	for _, cmd := range cmds {
 		_, isNew, err := p.svc.Store.UpsertAccount(ctx, cmd)
 		if err != nil {

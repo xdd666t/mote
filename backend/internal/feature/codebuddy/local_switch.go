@@ -23,31 +23,8 @@ func splitUIDAndToken(raw string) (uid, token string) {
 }
 
 func (p *Plugin) readLocalTokenFromRoot(dataRoot, partition string) (token, uid string, err error) {
-	spec := specForPartition(partition)
-	raw, ok, err := hostenv.ReadVSCodeSecretStorage(dataRoot, codebuddySecretExtID, spec.SecretKey)
-	if err != nil {
-		return "", "", err
-	}
-	if !ok || strings.TrimSpace(raw) == "" {
-		return "", "", nil
-	}
-	var obj map[string]any
-	if json.Unmarshal([]byte(raw), &obj) == nil && obj != nil {
-		rawTok := hostenv.FirstString(obj, "token", "accessToken")
-		if authObj, aOk := obj["auth"].(map[string]any); aOk && rawTok == "" {
-			rawTok = hostenv.FirstString(authObj, "accessToken")
-		}
-		if accObj, acOk := obj["account"].(map[string]any); acOk {
-			uid = hostenv.FirstString(accObj, "uid", "id")
-		}
-		tokUID, cleanTok := splitUIDAndToken(rawTok)
-		if uid == "" {
-			uid = tokUID
-		}
-		return cleanTok, uid, nil
-	}
-	tokUID, cleanTok := splitUIDAndToken(raw)
-	return cleanTok, tokUID, nil
+	sess, err := p.readLocalSessionFromRoot(dataRoot, partition)
+	return sess.AccessToken, sess.UID, err
 }
 
 func buildClientSessionJSON(acc spi.StoredAccount, pl Payload, creds Credentials) string {
@@ -81,7 +58,7 @@ func buildClientSessionJSON(acc spi.StoredAccount, pl Payload, creds Credentials
 			"tokenType":        spi.NonEmptyOr(pl.TokenType, "Bearer"),
 			"domain":           pl.Domain,
 			"expiresAt":        pl.ExpiresAt,
-			"expiresIn":        pl.ExpiresAt,
+			"expiresIn":        remainingSecs(pl.ExpiresAt, nowMs),
 			"refreshExpiresIn": 0,
 			"refreshExpiresAt": 0,
 			"lastRefreshTime":  nowMs,
@@ -251,18 +228,20 @@ func (p *Plugin) ImportLocal(ctx context.Context, target string) ([]spi.UpsertAc
 	var out []spi.UpsertAccountCmd
 	for _, part := range partitions {
 		root := p.dataRootForPartition(part)
-		tok, uid, err := p.readLocalTokenFromRoot(root, part)
-		if err != nil || tok == "" {
+		sess, err := p.readLocalSessionFromRoot(root, part)
+		if err != nil || sess.AccessToken == "" {
 			continue
 		}
-		pl, _ := p.fetchAccountsByToken(ctx, part, tok)
+		pl, _ := p.fetchAccountsByToken(ctx, part, sess.AccessToken)
 		pl.Partition = part
-		if pl.UID == "" {
-			pl.UID = uid
+		pl.UID = spi.NonEmptyOr(pl.UID, sess.UID)
+		pl.Domain = spi.NonEmptyOr(pl.Domain, sess.Domain)
+		if pl.ExpiresAt <= 0 && sess.ExpiresAt > 0 {
+			pl.ExpiresAt = sess.ExpiresAt
 		}
-		creds := Credentials{AccessToken: tok}
+		creds := Credentials{AccessToken: sess.AccessToken, RefreshToken: sess.RefreshToken}
 		var quotaRaw json.RawMessage
-		if q, qErr := p.fetchQuota(ctx, pl, tok); qErr == nil {
+		if q, qErr := p.fetchQuota(ctx, pl, sess.AccessToken); qErr == nil {
 			pl.PlanType = spi.NonEmptyOr(q.Plan, pl.PlanType)
 			quotaRaw = hostenv.MustMarshalJSON(q)
 		}
@@ -407,17 +386,29 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 
 func (p *Plugin) ReconcileInstanceWriteback(ctx context.Context, profileDir string, acc spi.StoredAccount) bool {
 	pl := decodePayload(acc)
-	tok, _, err := p.readLocalTokenFromRoot(profileDir, pl.Partition)
-	if err != nil || tok == "" {
+	sess, err := p.readLocalSessionFromRoot(profileDir, pl.Partition)
+	if err != nil || sess.AccessToken == "" {
 		return false
 	}
 	creds := p.openCredentials(acc)
-	if tok == creds.AccessToken {
+	if sess.AccessToken == creds.AccessToken && (sess.RefreshToken == "" || sess.RefreshToken == creds.RefreshToken) {
 		return false
 	}
-	creds.AccessToken = tok
+	creds.AccessToken = sess.AccessToken
+	if sess.RefreshToken != "" {
+		creds.RefreshToken = sess.RefreshToken
+	}
+	if sess.ExpiresAt > 0 {
+		pl.ExpiresAt = sess.ExpiresAt
+	}
+	if sess.Domain != "" {
+		pl.Domain = sess.Domain
+	}
 	sealed := p.sealCredentials(creds)
-	_, err = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{CredentialsSealed: &sealed})
+	_, err = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+		CredentialsSealed: &sealed,
+		Payload:           hostenv.MustMarshalJSON(pl),
+	})
 	return err == nil
 }
 

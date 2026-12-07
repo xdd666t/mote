@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -307,6 +308,33 @@ func (p *Plugin) injectStateDB(dbPath string, acc spi.StoredAccount) error {
 
 func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error) {
 	pl := decodePayload(acc)
+	creds := p.openCredentials(acc)
+	var warnParts []string
+	if strings.TrimSpace(creds.RefreshToken) != "" && isJWTExpiringSoon(creds.AccessToken, 5*time.Minute) {
+		newAT, newRT, shouldLogout, rErr := p.refreshOAuthToken(ctx, strings.TrimSpace(creds.RefreshToken))
+		if shouldLogout {
+			reason := "Cursor 会话已登出，请重新登录"
+			if p.svc.Store != nil {
+				_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+					RequiresReauth: hostenv.BoolPtr(true), ReauthReason: &reason,
+				})
+			}
+			return spi.SwitchResult{}, errors.New(reason)
+		}
+		if rErr == nil && newAT != "" {
+			creds.AccessToken = newAT
+			if newRT != "" {
+				creds.RefreshToken = newRT
+			}
+			sealed := p.sealCredentials(creds)
+			acc.CredentialsSealed = sealed
+			if p.svc.Store != nil {
+				_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{CredentialsSealed: &sealed})
+			}
+		} else if rErr != nil {
+			warnParts = append(warnParts, "切号前刷新 Cursor 临期令牌失败，已沿用本地令牌继续切号")
+		}
+	}
 	label := spi.NonEmptyOr(acc.Identity, spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(pl.Name, pl.AuthID)))
 	dbPath := p.stateDBPath()
 	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
@@ -324,16 +352,16 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	if err := p.injectStateDB(dbPath, acc); err != nil {
 		return spi.SwitchResult{}, err
 	}
-	var warn string
 	restarted := false
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在启动 Cursor")
 		if err := p.LaunchClient(ctx, ""); err != nil {
-			warn = err.Error()
+			warnParts = append(warnParts, err.Error())
 		} else {
 			restarted = true
 		}
 	}
+	warn := strings.Join(warnParts, "；")
 	p.svc.SwitchSafety.EmitDone(taskID, label, warn)
 	return spi.SwitchResult{
 		Platform: PlatformID, AccountID: acc.ID, AccountLabel: label, SnapshotID: snapID,

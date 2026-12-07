@@ -105,6 +105,12 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	dosageDoc, paymentDoc, resDoc, resErr := queryBilling()
 	if resErr != nil && isWBQuotaUnauthorizedError(resErr.Error()) && tryRefresh() {
 		dosageDoc, paymentDoc, resDoc, resErr = queryBilling()
+	} else if resErr != nil && isWBTransientBillingError(resErr) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+			dosageDoc, paymentDoc, resDoc, resErr = queryBilling()
+		}
 	}
 	if resErr != nil && isWBQuotaRateLimitedError(resErr.Error()) {
 		p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "workbuddy_429", true)
@@ -148,14 +154,20 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	}
 	mut := spi.AccountMutation{
 		Identity: idPtr, DisplayName: dnPtr,
-		QuotaError: hostenv.StrPtr(errMsg), RequiresReauth: hostenv.BoolPtr(reauth),
-		ReauthReason: hostenv.StrPtr(""), Payload: hostenv.MustMarshalJSON(pl), TouchedRefreshed: true,
+		QuotaError: hostenv.StrPtr(errMsg), Payload: hostenv.MustMarshalJSON(pl), TouchedRefreshed: true,
 	}
-	if reauth {
-		mut.ReauthReason = hostenv.StrPtr(errMsg)
-	}
-	if resErr == nil || len(acc.Quota) == 0 {
+	if resErr == nil {
+		mut.RequiresReauth = hostenv.BoolPtr(false)
+		mut.ReauthReason = hostenv.StrPtr("")
 		mut.Quota = hostenv.MustMarshalJSON(quota)
+	} else {
+		if reauth {
+			mut.RequiresReauth = hostenv.BoolPtr(true)
+			mut.ReauthReason = hostenv.StrPtr(errMsg)
+		}
+		if len(acc.Quota) == 0 {
+			mut.Quota = hostenv.MustMarshalJSON(quota)
+		}
 	}
 	if credsChanged {
 		sealed := p.sealCredentials(creds)
@@ -366,4 +378,25 @@ func isWBQuotaUnauthorizedError(errText string) bool {
 func isWBQuotaRateLimitedError(errText string) bool {
 	return (strings.HasPrefix(errText, "BUDDY_RESOURCE_HTTP: ") && strings.HasSuffix(strings.TrimSpace(errText), " 429")) ||
 		strings.Contains(strings.ToLower(errText), "http=429")
+}
+
+func isWBTransientBillingError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if isWBQuotaUnauthorizedError(msg) {
+		return false
+	}
+	low := strings.ToLower(msg)
+	for _, kw := range []string{
+		"buddy_resource_network", "buddy_resource_timeout", " 408", " 429", " 500", " 502", " 503", " 504",
+		"http=408", "http=429", "http=500", "http=502", "http=503", "http=504",
+		"timeout", "connection reset", "eof", "temporarily unavailable",
+	} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
 }

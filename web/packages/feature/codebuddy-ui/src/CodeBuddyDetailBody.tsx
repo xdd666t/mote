@@ -55,6 +55,26 @@ export const CodeBuddyDetailBody: React.FC<{
             tone={q.isUnlimited ? "success" : quotaTone(q.remainingPercent)}
             height={6}
           />
+          {q.groups && q.groups.length > 0 ? (
+            <div className="mt-1 flex flex-col gap-1.5 border-t pt-2" style={{ borderColor: "var(--mote-border)" }}>
+              <div className="text-[11px] font-semibold" style={{ color: "var(--mote-text-secondary)" }}>
+                积分分组明细
+              </div>
+              {q.groups.map((grp, idx) => (
+                <div key={`${grp.key}-${idx}`} className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
+                      {grp.label || grp.key}
+                    </span>
+                    <span className="font-mono tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+                      {Math.round(grp.remaining)} / {Math.round(grp.total)} ({grp.percentage}%)
+                    </span>
+                  </div>
+                  <MoteProgressBar percent={grp.percentage} tone={quotaTone(grp.percentage)} height={4} />
+                </div>
+              ))}
+            </div>
+          ) : null}
           {q.packages && q.packages.length > 0 ? (
             <div className="mt-1 flex flex-col gap-1 border-t pt-2" style={{ borderColor: "var(--mote-border)" }}>
               {q.packages.map((pkg, idx) => (
@@ -72,11 +92,26 @@ export const CodeBuddyDetailBody: React.FC<{
         </div>
       ) : null}
 
+      {q && q.dosageNormal === false && (q.dosageMessage || p.dosageNotifyZh) ? (
+        <div
+          className="rounded-[9px] px-3 py-2 text-[11px]"
+          style={{ backgroundColor: "var(--mote-warning-soft)", color: "var(--mote-warning)" }}
+        >
+          额度状态提醒：{q.dosageMessage || p.dosageNotifyZh}
+        </div>
+      ) : null}
+
       <div className="grid grid-cols-2 gap-2 text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
         <div>UID：{p.uid || "--"}</div>
         <div>企业：{p.enterpriseName || p.enterpriseId || "个人版"}</div>
         <div>周期重置：{q?.resetAtMs ? formatShortDateTime(q.resetAtMs) : "--"}</div>
         <div>域名：{p.domain || (part === "codebuddy_cn" ? "www.codebuddy.cn" : "www.codebuddy.ai")}</div>
+        {q?.paymentType || p.paymentType ? (
+          <div>计费方式：{q?.paymentType || p.paymentType}</div>
+        ) : null}
+        {q?.expiring24h && q.expiring24h > 0 ? (
+          <div>24h 内临期：{Math.round(q.expiring24h)}</div>
+        ) : null}
       </div>
     </div>
   );

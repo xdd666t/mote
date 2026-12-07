@@ -177,7 +177,11 @@ func (s *Service) StartWithOptions(ctx context.Context, instanceID string, unbou
 	proxyFlags, proxyEnv, proxyRemoveEnv := proxy.BuildLaunchArtifacts(effProxy, bridgeURL)
 	globalSettings := s.repo.GetGlobalSettings(ctx)
 
-	spec, err := ic.PrepareInstanceLaunch(ctx, spi.InstanceLaunchPrepReq{
+	prepCtx := ctx
+	if boundAcc != nil && s.proxy != nil {
+		prepCtx = s.proxy.WithAccountProxy(ctx, launchInst.Platform, boundAcc.ID)
+	}
+	spec, err := ic.PrepareInstanceLaunch(prepCtx, spi.InstanceLaunchPrepReq{
 		Instance:          launchInst,
 		BoundAccount:      boundAcc,
 		Fingerprint:       fp,

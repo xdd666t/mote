@@ -354,8 +354,14 @@ func (p *Plugin) exchangeOAuthCode(ctx context.Context, provider, code, state st
 	}
 
 	provMap, _ := data[provider].(map[string]any)
-	accessTok := hostenv.FirstString(provMap, "access_token", "accessToken")
-	refreshTok := hostenv.FirstString(provMap, "refresh_token", "refreshToken")
+	accessTok := spi.NonEmptyOr(
+		hostenv.FirstString(provMap, "access_token", "accessToken"),
+		hostenv.FirstString(data, "access_token", "accessToken"),
+	)
+	refreshTok := spi.NonEmptyOr(
+		hostenv.FirstString(provMap, "refresh_token", "refreshToken"),
+		hostenv.FirstString(data, "refresh_token", "refreshToken"),
+	)
 	if accessTok == "" {
 		return Credentials{}, Payload{}, fmt.Errorf("ZCode OAuth 响应缺少 %s access_token", providerDisplayName(provider))
 	}
@@ -365,9 +371,17 @@ func (p *Plugin) exchangeOAuthCode(ctx context.Context, provider, code, state st
 		AuthMode: AuthModeOAuth,
 	}
 	if provider == PartitionZai {
-		if bizTok, err := p.exchangeZaiBusinessToken(ctx, accessTok); err == nil && bizTok != "" {
-			accessTok = bizTok
+		if inlineUser, ok := data["user"].(map[string]any); ok {
+			applyUserInfoMap(&pl, inlineUser)
 		}
+		bizTok, bizErr := p.exchangeZaiBusinessToken(ctx, accessTok)
+		if bizErr != nil || strings.TrimSpace(bizTok) == "" {
+			if bizErr != nil {
+				return Credentials{}, Payload{}, fmt.Errorf("Z.ai 业务 Token 交换失败: %w", bizErr)
+			}
+			return Credentials{}, Payload{}, errors.New("Z.ai 业务 Token 响应缺少 access_token")
+		}
+		accessTok = bizTok
 		if info, err := p.fetchZaiUserInfo(ctx, accessTok); err == nil && info != nil {
 			applyUserInfoMap(&pl, info)
 		}
@@ -405,10 +419,21 @@ func (p *Plugin) exchangeZaiBusinessToken(ctx context.Context, oauthAccess strin
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 512<<10)).Decode(&root); err != nil {
 		return "", err
 	}
-	if data, ok := root["data"].(map[string]any); ok {
-		return hostenv.FirstString(data, "access_token", "accessToken", "token"), nil
+	if codeVal, hasCode := hostenv.JSONInt64Field(root, "code"); hasCode && codeVal != 0 && codeVal != 200 {
+		return "", errors.New(spi.NonEmptyOr(hostenv.FirstString(root, "msg", "message"), "Z.ai 业务 Token 交换失败"))
 	}
-	return hostenv.FirstString(root, "access_token", "accessToken"), nil
+	if successVal, hasSuccess := root["success"].(bool); hasSuccess && !successVal {
+		return "", errors.New(spi.NonEmptyOr(hostenv.FirstString(root, "msg", "message"), "Z.ai 业务 Token 交换失败"))
+	}
+	if data, ok := root["data"].(map[string]any); ok {
+		if tok := hostenv.FirstString(data, "access_token", "accessToken", "token"); tok != "" {
+			return tok, nil
+		}
+	}
+	if tok := hostenv.FirstString(root, "access_token", "accessToken"); tok != "" {
+		return tok, nil
+	}
+	return "", errors.New("Z.ai 业务 Token 响应缺少 access_token")
 }
 
 func (p *Plugin) fetchZaiUserInfo(ctx context.Context, accessTok string) (map[string]any, error) {

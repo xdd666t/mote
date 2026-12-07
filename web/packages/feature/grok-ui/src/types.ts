@@ -13,6 +13,14 @@ export interface GrokPayload {
   readonly hasGrokCodeAccess?: boolean;
 }
 
+export interface GrokProductUsage {
+  readonly product: string;
+  readonly usagePercent?: number;
+  readonly used?: number;
+  readonly total?: number;
+  readonly remaining?: number;
+}
+
 export interface GrokQuota {
   readonly plan: string;
   readonly subscriptionStatus?: string;
@@ -32,6 +40,7 @@ export interface GrokQuota {
   readonly frequentLimit?: number;
   readonly occasionalUsage?: number;
   readonly occasionalLimit?: number;
+  readonly products?: readonly GrokProductUsage[];
   readonly hasUsage: boolean;
   readonly updatedAt: number;
 }

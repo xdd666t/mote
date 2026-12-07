@@ -24,7 +24,7 @@ export const AntigravityDetailBody: React.FC<{
   const modelsOnly = section === "models";
   const p = account.payload ?? {};
   const q = account.quota;
-  const effBuckets = getEffectiveAntigravityQuota(q?.buckets, nowMs).buckets;
+  const effBuckets = getEffectiveAntigravityQuota(q?.buckets, nowMs, { isForbidden: q?.isForbidden }).buckets;
   const models = q?.models ?? [];
   const credits = q?.credits ?? [];
 
@@ -44,6 +44,7 @@ export const AntigravityDetailBody: React.FC<{
           <DetailMetaRow label="Refresh Token" value={account.hasCredentials ? "已加密存储" : "缺失"} />
           <DetailMetaRow label="最近刷新" value={formatShortDateTime(account.lastRefreshedAt)} />
           <DetailMetaRow label="最近切号" value={formatShortDateTime(account.lastSwitchedAt)} />
+          {p.agyError ? <DetailMetaRow label="agy CLI 诊断" value={p.agyError} /> : null}
         </div>
       )}
 

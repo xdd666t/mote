@@ -60,10 +60,11 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 				pl.TokenExpirySec = cliOut.RenewedExpiry
 			}
 		}
-		// agy CLI usage --json 不返回套餐等级；当非严格模式且本地缺少套餐等级或用户手动强刷时，
+		pl.AgyError = ""
+		// agy CLI usage --json 不返回套餐等级；当非严格模式且本地缺少套餐等级（含 unknown）或用户手动强刷时，
 		// 轻量调用官方 loadCodeAssist 补齐 SubscriptionTier/TierID/ProjectID，失败不阻断 CLI 查额。
-		if !strictCLI && strings.TrimSpace(cliOut.Quota.SubscriptionTier) == "" &&
-			(prevQ == nil || strings.TrimSpace(prevQ.SubscriptionTier) == "" || force) {
+		if !strictCLI && isMissingAGTier(cliOut.Quota.SubscriptionTier) &&
+			(prevQ == nil || isMissingAGTier(prevQ.SubscriptionTier) || force) {
 			p.enrichCLIQuotaTier(ctx, acc, &pl, &creds, cliOut.Quota)
 		}
 		mut := p.buildQuotaMutation(pl, prevQ, cliOut.Quota, "", 0, "", "", false, len(cliOut.Quota.Buckets) == 0, len(cliOut.Quota.Buckets) == 0)
@@ -79,6 +80,7 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 		return mut, nil
 	} else if cliErr != nil {
+		pl.AgyError = sanitizeAgyDiagnosticText(cliErr.Code + ": " + cliErr.Message)
 		if !cliErr.FallbackOK {
 			isForbidden := cliErr.Code == "VALIDATION_REQUIRED" || cliErr.Code == "ACCOUNT_DISABLED" || cliErr.Code == "SUBSCRIPTION_REQUIRED"
 			reauth := isForbidden || cliErr.Code == "INVALID_GRANT" || cliErr.Code == "ANTIGRAVITY_QUOTA_AUTH_REQUIRED"
@@ -91,11 +93,8 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 			}
 			return p.buildStaleErrorMutation(pl, prevQ, cliErr.Message, errCode, cliErr.Code, cliErr.ValidationURL, reauth), cliErr
 		}
-		if strictCLI || !force {
-			msg := "未检测到本机官方 agy CLI，已按安全策略禁止回退直连私有 HTTP 接口"
-			if strictCLI {
-				msg = "已开启仅官方 agy CLI 安全模式：" + cliErr.Message
-			}
+		if strictCLI {
+			msg := "已开启仅官方 agy CLI 安全模式：" + cliErr.Message
 			return p.buildStaleErrorMutation(pl, prevQ, msg, 0, cliErr.Code, "", false), fmt.Errorf("%s", msg)
 		}
 	}
@@ -376,15 +375,19 @@ func (p *Plugin) loadCodeAssist(ctx context.Context, baseURL, access, preferredP
 		}
 	}
 	if doc.PaidTier != nil {
-		tierID = doc.PaidTier.resolvedID()
+		if cand := doc.PaidTier.resolvedID(); !isMissingAGTier(cand) {
+			tierID = cand
+		}
 		for _, c := range doc.PaidTier.AvailableCredits {
 			if c.CreditType != "" && c.CreditAmount != "" {
 				credits = append(credits, Credit{CreditType: c.CreditType, Amount: c.CreditAmount, MinUsage: c.MinCreditAmount})
 			}
 		}
 	}
-	if tierID == "" && doc.CurrentTier != nil {
-		tierID = doc.CurrentTier.resolvedID()
+	if isMissingAGTier(tierID) && doc.CurrentTier != nil {
+		if cand := doc.CurrentTier.resolvedID(); !isMissingAGTier(cand) {
+			tierID = cand
+		}
 	}
 	return projectID, tierID, normalizeSubscriptionTier(tierID), credits, nil
 }
@@ -456,12 +459,17 @@ func agPlatformEnum() string {
 	}
 }
 
+func isMissingAGTier(raw string) bool {
+	u := strings.ToUpper(strings.TrimSpace(raw))
+	return u == "" || u == "UNKNOWN"
+}
+
 func normalizeSubscriptionTier(raw string) string {
 	u := strings.ToUpper(strings.TrimSpace(raw))
 	switch {
-	case u == "":
+	case u == "" || u == "UNKNOWN":
 		return ""
-	case strings.Contains(u, "ULTRA") && strings.Contains(u, "LITE"):
+	case strings.Contains(u, "ULTRA") && (strings.Contains(u, "LITE") || strings.Contains(u, "5X")):
 		return "ULTRA LITE"
 	case strings.Contains(u, "ULTRA"):
 		return "ULTRA"

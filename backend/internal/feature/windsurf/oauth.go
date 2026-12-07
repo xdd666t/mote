@@ -18,8 +18,10 @@ import (
 )
 
 const (
-	devinBrowserUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
-	devinConnectUA = "connect-go/1.18.1 (go1.26.1)"
+	devinBrowserUA      = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
+	devinSecChUA        = `"Google Chrome";v="147", "Not.A/Brand";v="8", "Chromium";v="147"`
+	devinConnectUA      = "connect-go/1.18.1 (go1.26.1)"
+	devinAuthCodeWebURL = "https://app.devin.ai/auth/windsurf/show-auth-code"
 )
 
 type pendingOAuth struct {
@@ -47,7 +49,15 @@ func (p *Plugin) httpClient() *http.Client {
 func (p *Plugin) StartOAuth(_ context.Context, req spi.StartOAuthReq) (spi.OAuthSessionView, error) {
 	loginID := "ws_oauth_" + spi.RandomHex(6)
 	expiresAt := time.Now().Add(10 * time.Minute).UnixMilli()
-	authURL := p.webBase() + "/account/login"
+	u, _ := url.Parse(devinAuthCodeWebURL)
+	q := u.Query()
+	q.Set("prompt", "select_account")
+	q.Set("state", spi.RandomUUIDv4())
+	q.Set("intent", "windsurf")
+	q.Set("workflow", "")
+	q.Set("from", "redirect")
+	u.RawQuery = q.Encode()
+	authURL := u.String()
 	view := spi.OAuthSessionView{
 		Platform:        PlatformID,
 		Mode:            "browser",
@@ -136,9 +146,16 @@ func (p *Plugin) LoginDevinPassword(ctx context.Context, email, password string)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
 	req.Header.Set("Origin", p.webBase())
 	req.Header.Set("Referer", p.webBase()+"/account/login")
 	req.Header.Set("User-Agent", devinBrowserUA)
+	req.Header.Set("Sec-Fetch-Dest", "empty")
+	req.Header.Set("Sec-Fetch-Mode", "cors")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("sec-ch-ua", devinSecChUA)
+	req.Header.Set("sec-ch-ua-mobile", "?0")
+	req.Header.Set("sec-ch-ua-platform", `"Windows"`)
 
 	resp, err := p.httpClient().Do(req)
 	if err != nil {

@@ -81,7 +81,9 @@ export const ActiveAntigravitySummary: React.FC<{
 }> = ({ ctx }) => {
   const { account, privacyMode, nowMs } = ctx;
   const tier = formatAntigravityTier(account.quota?.subscriptionTier);
-  const eff = getEffectiveAntigravityQuota(account.quota?.buckets, nowMs);
+  const eff = getEffectiveAntigravityQuota(account.quota?.buckets, nowMs, {
+    isForbidden: account.quota?.isForbidden,
+  });
 
   return (
     <div className="flex flex-col gap-2">
@@ -119,7 +121,9 @@ export const FloatingAntigravityBody: React.FC<{
   readonly ctx: PlatformOverviewBodyContext<AntigravityPayload, AntigravityQuota>;
 }> = ({ ctx }) => {
   const { account, privacyMode, nowMs, refreshing } = ctx;
-  const eff = getEffectiveAntigravityQuota(account.quota?.buckets, nowMs);
+  const eff = getEffectiveAntigravityQuota(account.quota?.buckets, nowMs, {
+    isForbidden: account.quota?.isForbidden,
+  });
   const tier = formatAntigravityTier(account.quota?.subscriptionTier);
 
   return (

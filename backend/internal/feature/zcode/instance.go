@@ -76,7 +76,7 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 		WorkDir:            req.Instance.WorkDir,
 		ExtraEnv:           env,
 		RemoveEnv:          req.ProxyRemoveEnv,
-		ImageNames:         []string{"ZCode.exe"},
+		ImageNames:         zcodeProcessNames(),
 		SkipEditorPrefSync: true,
 	}, nil
 }

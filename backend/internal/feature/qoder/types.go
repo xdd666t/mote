@@ -25,6 +25,7 @@ const (
 	qoderGlobalOpenAPI       = "https://openapi.qoder.sh"
 	qoderCNClientID          = "732aef47-9cf2-46a2-95fe-4cebb5d0d1fa"
 	qoderIDERedirectURI      = "qoder-ide://aicoding.aicoding-agent/login-success"
+	qoderDesktopRedirectURI  = "qoder://aicoding.aicoding-agent/login-success"
 	qoderPlatformMismatchErr = "QODER_PLATFORM_MISMATCH"
 
 	qoderBrandSVGLayer1 = "M23.376 14.458v-4.056c0-2.304-1.003-4.154-2.748-5.075L11.612.574l-.046.086-.045.086c1.68.886 2.644 2.673 2.644 4.902v4.056a7.928 7.928 0 01-.014.454l-.005.061c-.005.081-.01.164-.018.245a4.897 4.897 0 01-.011.1l-.01.076c-.008.068-.015.135-.025.203l-.018.113-.01.058a9.99 9.99 0 01-.098.513l-.007.03a7.209 7.209 0 01-.074.294l-.024.086c-.027.099-.056.197-.087.296l-.027.085a9.592 9.592 0 01-.111.323l-.033.085-.018.046c-.032.082-.064.166-.098.248-.019.048-.04.096-.061.145l-.007.017a6 6 0 01-.084.187c-.024.056-.05.11-.077.165-.03.061-.058.122-.089.182a9.423 9.423 0 01-.176.332c-.03.056-.062.111-.094.167-.031.053-.062.108-.095.16-.033.055-.066.11-.101.164-.033.053-.065.104-.1.155-.034.055-.07.107-.111.169l-.099.144a15.193 15.193 0 01-.34.457c-.04.05-.08.102-.121.151l-.107.128-.007.008a6.987 6.987 0 01-.262.298l-.149.16-.116.12a9.562 9.562 0 01-.204.198l-.03.03-.072.069a9.05 9.05 0 01-.263.235l-.025.022-.029.026-.042.035a11.7 11.7 0 01-.22.18l-.07.055-.018.013a8.904 8.904 0 01-.194.146c-.029.02-.057.042-.086.063a7.7 7.7 0 01-.22.152l-.057.04a8.865 8.865 0 01-.293.185l-.062.037a10.424 10.424 0 01-.307.173l-.037.02-.196.103-.108.052-.012.006a6.196 6.196 0 01-.315.143c-.065.028-.13.054-.196.08l-.035.014-.086.034c-.07.026-.143.05-.215.075l-.039.014-.064.023a8.056 8.056 0 01-.323.097l-.63.173a7.285 7.285 0 01-.33.08l-.07.015c-.053.012-.104.023-.157.032l-.065.011-.085.015a2.332 2.332 0 01-.194.027l-.085.01a4.715 4.715 0 01-.16.018l-.034.003a4.861 4.861 0 01-.246.016h-.033a2.714 2.714 0 01-.155.005h-.106a3.384 3.384 0 01-.225-.007H4.86l-.15-.012-.066-.006a5.586 5.586 0 01-.187-.02l-.04-.005a5.14 5.14 0 01-.219-.035l-.054-.01a6.943 6.943 0 01-.347-.082l-.03-.008-.038-.01a5.034 5.034 0 01-.269-.086l-.063-.023a4.216 4.216 0 01-.188-.073l-.071-.031-.016-.007a4.959 4.959 0 01-.16-.074l-.026-.013a.164.164 0 00-.014-.007l-.671-.351.486.486h.016l8.995 4.742.093.048.03.014.02.01c.056.026.111.052.169.076l.016.008.073.032.195.076.022.008a.718.718 0 01.03.012l.014.004a4.693 4.693 0 00.323.1l.027.007c.073.02.147.038.22.055l.018.004.027.006.066.013.088.016c.075.014.15.026.226.038l.042.004c.064.009.128.016.193.022l.126.012.06.003.05.002.098.005c.046.002.094.002.14.003h.12c.05 0 .1-.002.161-.005h.033l.07-.004a6.17 6.17 0 00.184-.014l.033-.003a.753.753 0 00.058-.005l.108-.012.081-.01.08-.01.129-.021.082-.014.071-.012c.054-.01.107-.021.16-.033l.066-.013.059-.013c.096-.022.192-.046.287-.073l.63-.172a7.354 7.354 0 00.397-.122l.04-.015c.075-.025.149-.051.222-.078.032-.011.062-.024.093-.037l.03-.012c.067-.027.135-.054.2-.082l.128-.056.195-.09.021-.01.102-.05c.068-.034.135-.069.202-.105l.037-.02.073-.038c.08-.044.16-.092.24-.139l.026-.015a8.086 8.086 0 00.322-.2l.065-.045 1.98.902a1.748 1.748 0 002.472-1.59v-7.33l.004.004z"
@@ -182,7 +183,35 @@ type Payload struct {
 	PlanType            string       `json:"planType,omitempty"`
 	VerifiedOpenAPIHost string       `json:"verifiedOpenApiHost,omitempty"`
 	ExpiresAt           int64        `json:"expiresAt,omitempty"`
+	StatusReason        string       `json:"statusReason,omitempty"`
 	Checkin             *CheckinInfo `json:"checkin,omitempty"`
+}
+
+func classifyQoderUserStatus(userStatus map[string]any) (banned bool, reason string) {
+	if userStatus == nil {
+		return false, ""
+	}
+	if authSt, ok := hostenv.JSONInt64Field(userStatus, "authStatus", "auth_status"); ok {
+		switch authSt {
+		case 3:
+			return true, "Qoder 账号已被封禁或停用 (authStatus=3)"
+		case 6:
+			return true, "Qoder 账号处于风控受限状态 (authStatus=6)"
+		case 7:
+			return true, "Qoder 账号已被注销或冻结 (authStatus=7)"
+		}
+	}
+	if wlSt, ok := hostenv.JSONInt64Field(userStatus, "whitelistStatus", "whitelist_status"); ok {
+		switch wlSt {
+		case 5:
+			return true, "Qoder 账号未在白名单或权限被撤销 (whitelistStatus=5)"
+		case 6:
+			return true, "Qoder 账号白名单权限受限 (whitelistStatus=6)"
+		case 7:
+			return true, "Qoder 账号白名单已失效 (whitelistStatus=7)"
+		}
+	}
+	return false, ""
 }
 
 type Credentials struct {
@@ -308,25 +337,29 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		plan = q.PlanTag
 	}
 	canCheckin := spec.IsCN
+	isBanned := hostenv.IsAccountStatusBanned(acc.Status, pl.StatusReason)
 	proj := spi.AccountProjection{
 		ID: acc.ID, Platform: PlatformID, Title: title, Subtitle: acc.Identity,
 		PlanLabel: plan, TierKey: spi.NormalizeTierKey(plan),
 		PartitionKey: pl.Channel, PartitionLabel: spec.DisplayName,
 		Health: "healthy", Score: 50, PrimaryMetric: "--",
-		CanRefresh: true, CanSwitch: !acc.RequiresReauth, CanCheckin: canCheckin,
-		EligibleForAuto: !acc.RequiresReauth && acc.Status != "disabled" && acc.Status != "banned",
+		CanRefresh: true, CanSwitch: !acc.RequiresReauth && !isBanned, CanCheckin: canCheckin,
+		EligibleForAuto: !acc.RequiresReauth && !isBanned && acc.Status != "disabled",
 		SearchHaystack:  strings.ToLower(strings.Join([]string{acc.Identity, pl.DisplayName, pl.UserID, spec.DisplayName, plan, acc.Notes, strings.Join(acc.Tags, " ")}, " ")),
 	}
 	if canCheckin && pl.Checkin != nil {
 		proj.CheckedInToday = pl.Checkin.CheckedInToday
 	}
-	if acc.RequiresReauth {
+	if isBanned {
+		proj.Health, proj.Score = "abnormal", -100
+		proj.StatusWarning = spi.NonEmptyOr(pl.StatusReason, "Qoder 账号状态受限")
+	} else if acc.RequiresReauth {
 		proj.Health, proj.Score = "reauth", -80
 		proj.StatusWarning = spi.NonEmptyOr(acc.ReauthReason, "登录态失效，请重新登录")
 	} else if acc.QuotaError != "" {
 		proj.StatusWarning = acc.QuotaError
 	}
-	if q != nil && q.IsEnterpriseManaged {
+	if q != nil && q.IsEnterpriseManaged && !q.HasUsage {
 		proj.PrimaryMetric = "企业托管"
 		proj.QuotaChips = append(proj.QuotaChips, spi.QuotaChip{Key: "ent", Label: "配额", Percentage: 100, ValueText: "企业托管", Tone: "accent"})
 		return proj

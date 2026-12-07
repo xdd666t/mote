@@ -61,17 +61,19 @@ func parseDeviceAuthResponse(body map[string]any, nowMs int64) (pollField, pollV
 	if verifyURI == "" {
 		return "", "", "", "", 0, 0, errors.New("MiniMax Code 设备授权响应缺少验证链接")
 	}
+	usesUserCode := false
 	if deviceCode != "" {
 		pollField, pollVal = "device_code", deviceCode
 	} else if userCode != "" {
 		pollField, pollVal = "user_code", userCode
+		usesUserCode = true
 	} else {
 		return "", "", "", "", 0, 0, errors.New("MiniMax Code 设备授权响应缺少 device_code / user_code")
 	}
 
 	interval = 5 * time.Second
 	if rawInt, ok := hostenv.JSONInt64Field(body, "interval"); ok && rawInt > 0 {
-		if rawInt >= 100 {
+		if (usesUserCode && rawInt >= 500) || rawInt >= 1000 {
 			interval = time.Duration(rawInt) * time.Millisecond
 		} else {
 			interval = time.Duration(rawInt) * time.Second
@@ -205,6 +207,9 @@ func classifyPollResponse(statusCode int, body map[string]any) (state string, er
 	if statusField == "expired" || errField == "expired_token" {
 		return "error", "MiniMax Code 设备授权码已过期"
 	}
+	if statusField == "failed" || statusField == "error" || statusField == "cancelled" || statusField == "canceled" {
+		return "error", "MiniMax Code 设备授权已终止 (" + statusField + ")"
+	}
 	if errField != "" {
 		return "error", "MiniMax Code 授权失败: " + errField
 	}
@@ -257,7 +262,7 @@ func (p *Plugin) pollDeviceToken(ctx context.Context, pend *pendingOAuth) {
 		state, errMsg := classifyPollResponse(resp.StatusCode, body)
 		switch state {
 		case "slow_down":
-			interval += 2 * time.Second
+			interval += 5 * time.Second
 		case "error":
 			p.ClearPendingOAuth()
 			p.svc.OAuth.Finish(pend.LoginID, "failed", errMsg)
@@ -386,8 +391,16 @@ func (p *Plugin) refreshAccessToken(ctx context.Context, refreshToken, region st
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
 	var body map[string]any
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return "", "", 0, fmt.Errorf("解析 MiniMax Code 刷新响应失败: %w", err)
+	parseErr := json.Unmarshal(raw, &body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		detail := hostenv.FirstString(body, "error_description", "error", "message")
+		if detail == "" {
+			detail = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		}
+		return "", "", 0, fmt.Errorf("刷新 MiniMax Code 令牌失败 (HTTP %d: %s)", resp.StatusCode, detail)
+	}
+	if parseErr != nil {
+		return "", "", 0, fmt.Errorf("解析 MiniMax Code 刷新响应失败: %w", parseErr)
 	}
 	if errCode := hostenv.FirstString(body, "error"); errCode != "" {
 		return "", "", 0, fmt.Errorf("刷新 MiniMax Code 令牌失败 (%s)", errCode)

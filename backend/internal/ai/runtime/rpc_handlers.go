@@ -405,7 +405,11 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if err != nil || !found {
 			return nil, errors.New("账号不存在")
 		}
-		return cc.GetCheckinStatus(ctx, acc)
+		chkCtx := ctx
+		if r.Proxy != nil {
+			chkCtx = r.Proxy.WithAccountProxy(ctx, p.Platform, acc.ID)
+		}
+		return cc.GetCheckinStatus(chkCtx, acc)
 	})
 	reg.Register("ai.performCheckin", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -427,7 +431,11 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if err != nil || !found {
 			return nil, errors.New("账号不存在")
 		}
-		st, err := cc.PerformCheckin(ctx, acc)
+		chkCtx := ctx
+		if r.Proxy != nil {
+			chkCtx = r.Proxy.WithAccountProxy(ctx, p.Platform, acc.ID)
+		}
+		st, err := cc.PerformCheckin(chkCtx, acc)
 		if err != nil {
 			return nil, err
 		}

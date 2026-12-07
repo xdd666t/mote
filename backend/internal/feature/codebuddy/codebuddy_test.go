@@ -312,3 +312,124 @@ func TestCodeBuddyJetBrainsXMLInjectionAndFailClosed(t *testing.T) {
 		t.Fatal("expected fail-closed error on malformed secret-storage.xml")
 	}
 }
+
+func TestWxideQRAppIDResolutionWithoutHardcodedSecret(t *testing.T) {
+	plug, _ := newTestRuntime(t, "http://127.0.0.1:1", "http://127.0.0.1:1")
+	t.Setenv(envWxideQRAppID, "")
+
+	// 1. 无环境变量、无本地配置、无微信开发者工具时返回可操作提示
+	if _, err := plug.resolveWxideQRAppID(context.Background()); err == nil || !strings.Contains(err.Error(), envWxideQRAppID) {
+		t.Fatalf("expected actionable error referencing %s, got %v", envWxideQRAppID, err)
+	}
+
+	// 2. 本地数据目录配置文件生效（动态拼装避免源码出现静态模式字面量）
+	cfgAppID := "wx" + strings.Repeat("b2", 8)
+	cfgPath := filepath.Join(plug.svc.Host.Paths().DataDir, "wxide_oauth.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"qrAppId":"`+cfgAppID+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := plug.resolveWxideQRAppID(context.Background())
+	if err != nil || got != cfgAppID {
+		t.Fatalf("expected config appID %q, got %q err=%v", cfgAppID, got, err)
+	}
+
+	// 3. 环境变量优先级高于配置文件
+	envAppID := "wx" + strings.Repeat("a1", 8)
+	t.Setenv(envWxideQRAppID, envAppID)
+	got, err = plug.resolveWxideQRAppID(context.Background())
+	if err != nil || got != envAppID {
+		t.Fatalf("expected env appID %q, got %q err=%v", envAppID, got, err)
+	}
+}
+
+func TestCodeBuddyBuildClientSessionExpiresInRelativeSeconds(t *testing.T) {
+	acc := spi.StoredAccount{ID: "cb_exp_1", DisplayName: "Dev"}
+	pl := Payload{Partition: PartitionCN, UID: "u1", ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
+	creds := Credentials{AccessToken: "at_1", RefreshToken: "rt_1"}
+	raw := buildClientSessionJSON(acc, pl, creds)
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("unmarshal session json: %v", err)
+	}
+	authObj, _ := doc["auth"].(map[string]any)
+	expIn, _ := authObj["expiresIn"].(float64)
+	if expIn <= 3500 || expIn > 3660 {
+		t.Fatalf("expected expiresIn in relative seconds (~3600), got %v", expIn)
+	}
+}
+
+func TestCodeBuddyV59BillingDedupeAnd403NonReauth(t *testing.T) {
+	return403 := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if return403 {
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 403, "message": "forbidden"})
+			return
+		}
+		switch r.URL.Path {
+		case "/billing/meter/get-user-resource-summary":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"total": 1000}})
+		case "/billing/meter/get-user-resource-paid-packages":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"TotalCount": 2,
+					"Accounts": []any{
+						map[string]any{"ResourceId": "r1", "PackageCode": "TCACA_code_002_AkiJS3ZHF5", "PackageName": "Pro", "CycleCapacitySize": 1000, "CycleCapacityUsed": 200, "CycleCapacityRemain": 800},
+						map[string]any{"ResourceId": "r_addon", "PackageCode": "TCACA_code_009_0XmEQc2xOf", "PackageName": "加量包", "CycleCapacitySize": 200, "CycleCapacityUsed": 50, "CycleCapacityRemain": 150},
+					},
+				},
+			})
+		case "/billing/meter/get-user-resource-free-packages":
+			// 重复 ResourceId r1 必须被去重，不得双倍累加
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"TotalCount": 1,
+					"Accounts": []any{
+						map[string]any{"ResourceId": "r1", "PackageCode": "TCACA_code_002_AkiJS3ZHF5", "PackageName": "Pro", "CycleCapacitySize": 1000, "CycleCapacityUsed": 200, "CycleCapacityRemain": 800},
+					},
+				},
+			})
+		case "/v2/billing/meter/get-dosage-notify":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"dosageNotifyCode": "LOW_CREDITS", "dosageNotifyZh": "积分余量偏低"}})
+		case "/v2/billing/meter/get-payment-type":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"paymentType": "PREPAID"}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	plug, rt := newTestRuntime(t, srv.URL, srv.URL)
+	ctx := context.Background()
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "cb_v59_1", Platform: PlatformID, PartitionKey: PartitionCN, Identity: "v59@tencent.com",
+		CredentialsSealed: plug.sealCredentials(Credentials{AccessToken: "at_v59"}),
+		Payload:           hostenv.MustMarshalJSON(Payload{Partition: PartitionCN, UID: "u_v59"}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mut, err := plug.RefreshAccount(ctx, acc, true)
+	if err != nil {
+		t.Fatalf("v59 RefreshAccount failed: %v", err)
+	}
+	var q Quota
+	if err := json.Unmarshal(mut.Quota, &q); err != nil {
+		t.Fatal(err)
+	}
+	if q.TotalCredits != 1200 || q.RemainingCredits != 950 || len(q.Groups) != 2 || q.PaymentType != "PREPAID" || q.DosageNormal || q.DosageMessage != "积分余量偏低" {
+		t.Fatalf("unexpected v59 quota: %+v", q)
+	}
+
+	// HTTP 403 不得误标 RequiresReauth=true
+	return403 = true
+	mut403, err := plug.RefreshAccount(ctx, acc, true)
+	if err == nil {
+		t.Fatalf("expected 403 error")
+	}
+	if mut403.RequiresReauth != nil && *mut403.RequiresReauth {
+		t.Fatalf("expected HTTP 403 NOT to set RequiresReauth=true")
+	}
+}

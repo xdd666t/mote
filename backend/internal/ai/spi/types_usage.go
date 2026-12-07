@@ -375,10 +375,11 @@ type PricingRate struct {
 	CacheWrite    float64 `json:"cacheWrite,omitempty"`
 	CacheWriteTTL string  `json:"cacheWriteTtl,omitempty"`
 	Until         string  `json:"until,omitempty"`
-	NextInput     float64 `json:"nextInput,omitempty"`
-	NextCache     float64 `json:"nextCache,omitempty"`
-	NextOutput    float64 `json:"nextOutput,omitempty"`
-	Source        string  `json:"source"`
+	NextInput      float64 `json:"nextInput,omitempty"`
+	NextCache      float64 `json:"nextCache,omitempty"`
+	NextOutput     float64 `json:"nextOutput,omitempty"`
+	NextCacheWrite float64 `json:"nextCacheWrite,omitempty"`
+	Source         string  `json:"source"`
 	VerifiedAt    string  `json:"verifiedAt"`
 }
 

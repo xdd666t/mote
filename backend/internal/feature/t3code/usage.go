@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,7 +51,7 @@ func normalizeRangeDays(days int) int {
 }
 
 func usageCacheKey(instanceID string, rangeDays int) string {
-	return instanceID + ":" + string(rune('0'+rangeDays/10)) + string(rune('0'+rangeDays%10))
+	return instanceID + ":" + strconv.Itoa(normalizeRangeDays(rangeDays))
 }
 
 func (p *Plugin) usageCachePath() string {

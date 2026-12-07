@@ -152,6 +152,12 @@ func (p *Plugin) fetchQuota(ctx context.Context, pl Payload, accessToken string)
 		}, nil
 	}
 
+	if qV59, fallback, vErr := p.fetchQuotaV59(ctx, pl, accessToken); vErr != nil {
+		return Quota{}, vErr
+	} else if !fallback {
+		return qV59, nil
+	}
+
 	now := time.Now()
 	reqPayload := map[string]any{
 		"PageNumber":               1,
@@ -166,73 +172,7 @@ func (p *Plugin) fetchQuota(ctx context.Context, pl Payload, accessToken string)
 		return Quota{}, &statusErr{status: status, msg: "查询 CodeBuddy 资源包额度失败: " + err.Error()}
 	}
 	items := extractResourceAccounts(body)
-	var pkgs []ResourcePackage
-	var totalSum, usedSum, remSum float64
-	var earliestReset int64
-	var detectedPlan string
-	unlimited := false
-
-	for _, it := range items {
-		code := hostenv.FirstString(it, "PackageCode", "packageCode")
-		name := spi.NonEmptyOr(hostenv.FirstString(it, "PackageName", "packageName"), code)
-		tot, hasTot := firstFloat(it, "CycleCapacitySizePrecise", "CycleCapacitySize", "CapacitySize")
-		rem, hasRem := firstFloat(it, "CycleCapacityRemainPrecise", "CycleCapacityRemain", "CapacityRemain")
-		used, hasUsed := firstFloat(it, "CycleCapacityUsedPrecise", "CycleCapacityUsed", "CapacityUsed")
-		if isUnlim, _ := it["Unlimited"].(bool); isUnlim || (hasTot && tot < 0) {
-			unlimited = true
-		}
-		if hasTot && tot > 0 {
-			if !hasRem && hasUsed {
-				rem = math.Max(0, tot-used)
-			} else if !hasUsed && hasRem {
-				used = math.Max(0, tot-rem)
-			}
-			totalSum += tot
-			usedSum += used
-			remSum += math.Max(0, rem)
-		}
-		expMs := parseDateTimeMs(hostenv.FirstString(it, "CycleEndTime", "CycleResetTime", "PackageEndTime"))
-		if expMs > nowMs && (earliestReset == 0 || expMs < earliestReset) {
-			earliestReset = expMs
-		}
-		if detectedPlan == "" && name != "" {
-			low := strings.ToLower(name)
-			switch {
-			case strings.Contains(low, "enterprise") || strings.Contains(low, "企业"):
-				detectedPlan = "ENTERPRISE"
-			case strings.Contains(low, "pro"):
-				detectedPlan = "PRO"
-			case strings.Contains(low, "team"):
-				detectedPlan = "TEAM"
-			}
-		}
-		pkgs = append(pkgs, ResourcePackage{
-			Code:      code,
-			Name:      name,
-			Total:     math.Max(0, tot),
-			Used:      math.Max(0, used),
-			Remaining: math.Max(0, rem),
-			ExpireAt:  expMs,
-		})
-	}
-
-	q := Quota{
-		Plan:             formatPlanLabel(spi.NonEmptyOr(detectedPlan, pl.PlanType), false),
-		TotalCredits:     totalSum,
-		UsedCredits:      usedSum,
-		RemainingCredits: remSum,
-		IsUnlimited:      unlimited,
-		HasUsage:         totalSum > 0 || unlimited,
-		ResetAtMs:        earliestReset,
-		Packages:         pkgs,
-		UpdatedAt:        nowMs,
-	}
-	if unlimited {
-		q.RemainingPercent = 100
-	} else if totalSum > 0 {
-		q.RemainingPercent = hostenv.ClampQuotaInt(int(math.Round(remSum / totalSum * 100.0)))
-	}
-	return q, nil
+	return buildCodeBuddyQuotaFromItems(items, pl.PlanType, nil, nil, nowMs), nil
 }
 
 func firstFloat(m map[string]any, keys ...string) (float64, bool) {
@@ -254,12 +194,15 @@ type statusErr struct {
 func (e *statusErr) Error() string { return e.msg }
 
 func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bool) (spi.AccountMutation, error) {
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
 	pl := decodePayload(acc)
 	creds := p.openCredentials(acc)
 	if creds.AccessToken == "" {
 		reauth := true
 		reason := "缺少 CodeBuddy Access Token，请重新授权"
-		return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason}, nil
+		return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason, TouchedRefreshed: true}, nil
 	}
 
 	credsChanged := false
@@ -281,7 +224,7 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 
 	q, err := p.fetchQuota(ctx, pl, creds.AccessToken)
 	if err != nil {
-		if se, ok := err.(*statusErr); ok && (se.status == http.StatusUnauthorized || se.status == http.StatusForbidden) {
+		if se, ok := err.(*statusErr); ok && se.status == http.StatusUnauthorized {
 			if !credsChanged && creds.RefreshToken != "" {
 				if newAT, newRT, newExp, newDom, rErr := p.refreshAccessToken(ctx, pl.Partition, creds.AccessToken, creds.RefreshToken, pl.Domain); rErr == nil {
 					creds.AccessToken = newAT
@@ -298,16 +241,36 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 					q, err = p.fetchQuota(ctx, pl, creds.AccessToken)
 				}
 			}
+		} else if isCBTransientError(err) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+				q, err = p.fetchQuota(ctx, pl, creds.AccessToken)
+			}
 		}
 	}
 	if err != nil {
-		if se, ok := err.(*statusErr); ok && (se.status == http.StatusUnauthorized || se.status == http.StatusForbidden) {
-			reauth := true
-			reason := "CodeBuddy 登录态已过期，请重新授权"
-			return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason, QuotaError: &reason}, nil
+		if se, ok := err.(*statusErr); ok && se.status == http.StatusTooManyRequests && p.svc.Host != nil {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "codebuddy_429", true)
 		}
 		errMsg := err.Error()
-		return spi.AccountMutation{QuotaError: &errMsg}, err
+		mut := spi.AccountMutation{QuotaError: &errMsg, Payload: hostenv.MustMarshalJSON(pl), TouchedRefreshed: true}
+		if credsChanged {
+			sealed := p.sealCredentials(creds)
+			mut.CredentialsSealed = &sealed
+		}
+		if se, ok := err.(*statusErr); ok && se.status == http.StatusUnauthorized {
+			reauth := true
+			reason := "CodeBuddy 登录态已过期，请重新授权"
+			mut.RequiresReauth = &reauth
+			mut.ReauthReason = &reason
+			mut.QuotaError = &reason
+			return mut, err
+		}
+		return mut, err
+	}
+	if p.svc.Host != nil {
+		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 	}
 
 	if specForPartition(pl.Partition).IsCN {
@@ -316,6 +279,9 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		}
 	}
 	pl.PlanType = spi.NonEmptyOr(q.Plan, pl.PlanType)
+	if q.PaymentType != "" {
+		pl.PaymentType = q.PaymentType
+	}
 	reauthFalse := false
 	empty := ""
 	mut := spi.AccountMutation{

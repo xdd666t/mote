@@ -23,6 +23,17 @@ func (p *Plugin) httpClient() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second}
 }
 
+func zedSanitizedBodyPreview(body []byte) string {
+	s := strings.Join(strings.Fields(strings.TrimSpace(string(body))), " ")
+	if s == "" {
+		return ""
+	}
+	if len(s) > 240 {
+		s = s[:240] + "..."
+	}
+	return ": " + s
+}
+
 func (p *Plugin) fetchUserMe(ctx context.Context, userID, accessToken string) (map[string]any, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.cloudBase()+"/client/users/me", nil)
 	if err != nil {
@@ -38,11 +49,14 @@ func (p *Plugin) fetchUserMe(ctx context.Context, userID, accessToken string) (m
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, resp.StatusCode, fmt.Errorf("Zed 凭据已失效 (HTTP %d)", resp.StatusCode)
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, resp.StatusCode, fmt.Errorf("Zed 凭据已失效 (HTTP 401)%s", zedSanitizedBodyPreview(body))
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		return nil, resp.StatusCode, fmt.Errorf("Zed 拒绝访问当前账号或缺少权限 (HTTP 403)%s", zedSanitizedBodyPreview(body))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, fmt.Errorf("Zed /client/users/me 返回 HTTP %d", resp.StatusCode)
+		return nil, resp.StatusCode, fmt.Errorf("Zed /client/users/me 返回 HTTP %d%s", resp.StatusCode, zedSanitizedBodyPreview(body))
 	}
 	var obj map[string]any
 	if err = json.Unmarshal(body, &obj); err != nil {
@@ -312,19 +326,29 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 			ReauthReason:   &reason,
 		}, nil
 	}
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
 	raw, status, err := p.fetchUserMe(ctx, userID, creds.AccessToken)
 	if err != nil {
-		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		if status == http.StatusTooManyRequests && p.svc.Host != nil {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "zed_429", false)
+		}
+		if status == http.StatusUnauthorized {
 			reauth := true
 			reason := "Zed 登录态已过期，请重新授权"
 			return spi.AccountMutation{
-				RequiresReauth: &reauth,
-				ReauthReason:   &reason,
-				QuotaError:     &reason,
+				RequiresReauth:   &reauth,
+				ReauthReason:     &reason,
+				QuotaError:       &reason,
+				TouchedRefreshed: true,
 			}, nil
 		}
 		errMsg := err.Error()
-		return spi.AccountMutation{QuotaError: &errMsg}, err
+		return spi.AccountMutation{QuotaError: &errMsg, TouchedRefreshed: true}, err
+	}
+	if p.svc.Host != nil {
+		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 	}
 	nextPl, q := parseUserMePayloadAndQuota(userID, raw)
 	if nextPl.DisplayName == "" {

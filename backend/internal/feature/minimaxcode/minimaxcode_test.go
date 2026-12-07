@@ -216,3 +216,21 @@ func TestMiniMaxCodeDeviceFlowQuotaCheckinSwitchAndInstance(t *testing.T) {
 		t.Fatalf("ClaimImportItem got (%+v, %v, %v)", claimedCmd, okClaim, err)
 	}
 }
+
+func TestMiniMaxBuildEnvPreservationAndLocalTimezone(t *testing.T) {
+	dir := t.TempDir()
+	pl := Payload{Region: PartitionEN, BuildEnv: "staging", ExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
+	creds := Credentials{AccessToken: "at_stg", RefreshToken: "rt_stg"}
+	written, err := writeAuthToDataDir(dir, pl, creds)
+	if err != nil {
+		t.Fatalf("writeAuthToDataDir: %v", err)
+	}
+	rec, ok := readAuthFileRecord(written)
+	if !ok || rec.BuildEnv != "staging" || rec.Region != PartitionEN || rec.AccessToken != "at_stg" {
+		t.Fatalf("expected staging/en preserved, got ok=%v rec=%+v", ok, rec)
+	}
+	tz := localIANATimezone()
+	if tz == "" {
+		t.Fatalf("expected non-empty IANA timezone")
+	}
+}

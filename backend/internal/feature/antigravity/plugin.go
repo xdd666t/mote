@@ -246,6 +246,10 @@ func (p *Plugin) StopClient(ctx context.Context, target string) error {
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, target string) error {
+	return p.launchClientWithArgs(ctx, target, nil)
+}
+
+func (p *Plugin) launchClientWithArgs(ctx context.Context, target string, extraArgs []string) error {
 	gs := p.svc.Store.GetGlobalSettings(ctx)
 	t := strings.ToLower(strings.TrimSpace(target))
 	if t == "cli" {
@@ -255,7 +259,7 @@ func (p *Plugin) LaunchClient(ctx context.Context, target string) error {
 	if exe.ExePath == "" {
 		return errors.New("未检测到 Antigravity 客户端路径，请在设置中配置")
 	}
-	_, err := p.svc.Host.Launcher().LaunchDetachedWithEnv(exe.ExePath, nil, nil, "")
+	_, err := p.svc.Host.Launcher().LaunchDetachedWithEnv(exe.ExePath, extraArgs, nil, "")
 	return err
 }
 
