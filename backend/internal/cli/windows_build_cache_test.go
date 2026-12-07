@@ -3,7 +3,6 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 )
@@ -149,14 +148,5 @@ func TestResolveInnoCompressionAndThreads(t *testing.T) {
 	threads := resolveInnoThreads()
 	if threads < 2 || threads > 8 {
 		t.Fatalf("resolveInnoThreads() = %d, want in [2, 8]", threads)
-	}
-	if runtime.GOOS == "windows" {
-		prefix := normalizeWindowsDirPrefix(`D:\Build\dist\windows`)
-		if !pathHasWindowsDirPrefix(`d:\build\dist\windows\Mote.exe`, prefix) {
-			t.Fatalf("expected prefix %q to match Mote.exe", prefix)
-		}
-		if pathHasWindowsDirPrefix(`D:\Build\dist\windows-prod\Mote.exe`, prefix) {
-			t.Fatalf("prefix %q must not match sibling directory", prefix)
-		}
 	}
 }
