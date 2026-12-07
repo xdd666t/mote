@@ -1,0 +1,57 @@
+import React, { useMemo, useState } from "react";
+import { Zap } from "lucide-react";
+import { showMoteToast } from "@mote/core-design-system";
+import { useAIStore, type PlatformToolbarRenderContext } from "@mote/ai-sdk";
+import { CodexWakeupDialog, isCodexWakeupEligible } from "./CodexWakeupDialog";
+import type { CodexPayload, CodexQuota, CodexSettings } from "./types";
+
+export const CodexWakeupToolbarExtra: React.FC<{
+  readonly ctx: PlatformToolbarRenderContext<CodexPayload, CodexQuota, CodexSettings>;
+}> = ({ ctx }) => {
+  const subTab = useAIStore((s) => s.platformSubTabs.codex ?? "accounts");
+  const [dialogOpen, setDialogOpen] = useState(false);
+
+  const eligibleCount = useMemo(
+    () => ctx.snapshot.accounts.filter(isCodexWakeupEligible).length,
+    [ctx.snapshot.accounts],
+  );
+
+  if (subTab !== "accounts") return null;
+
+  const handleOpen = () => {
+    if (eligibleCount <= 0) {
+      showMoteToast("当前列表没有可唤醒的 Codex OAuth 账号");
+      return;
+    }
+    setDialogOpen(true);
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        data-testid="codex-wakeup-toolbar-btn"
+        title="一键唤醒 Codex 账号（API 直连发送轻量对话，提前激活 5h 额度周期；默认按 5h 额度从高到低排序）"
+        onClick={handleOpen}
+        className="mote-focus-ring inline-flex h-8 shrink-0 items-center gap-1 rounded-[9px] px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+        style={{
+          backgroundColor: "var(--mote-surface-subtle)",
+          color: "var(--mote-text-secondary)",
+          border: "1px solid var(--mote-border)",
+        }}
+      >
+        <Zap size={13} />
+        <span>一键唤醒</span>
+      </button>
+
+      <CodexWakeupDialog
+        open={dialogOpen}
+        onClose={() => setDialogOpen(false)}
+        accounts={ctx.snapshot.accounts}
+        visibleAccounts={ctx.visibleAccounts ?? ctx.snapshot.accounts}
+        privacyMode={ctx.snapshot.globalSettings.privacyMode}
+        onCompleted={ctx.refresh}
+      />
+    </>
+  );
+};

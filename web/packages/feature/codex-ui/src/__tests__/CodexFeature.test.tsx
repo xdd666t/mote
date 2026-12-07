@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { PlatformCardRenderContext } from "@mote/ai-sdk";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AppEnvironmentProvider, type BackendClient } from "@mote/app-desktop-ipc";
+import type { OperationTraceManager } from "@mote/core-persistence";
+import type { PlatformCardRenderContext, PlatformSnapshot } from "@mote/ai-sdk";
+import { AIStoreBoundary } from "@mote/ai-workbench";
 import { codexAIPlugin, codexFeatureManifest } from "../index";
 import { CodexAccountCard } from "../CodexAccountCard";
 import { CodexRefreshStrategyExtra } from "../CodexRefreshStrategyExtra";
+import { CodexWakeupToolbarExtra } from "../CodexWakeupToolbarExtra";
 import { getCodexSubscriptionInfo } from "../codexHelpers";
-import type { CodexPayload, CodexQuota } from "../types";
+import type { CodexPayload, CodexQuota, CodexSettings } from "../types";
 
 afterEach(() => {
   cleanup();
@@ -151,6 +155,11 @@ describe("@mote/feature-codex-ui", () => {
     expect(activeStrip.getAttribute("data-subscription-tone")).toBe("active");
     expect(activeStrip.textContent).toContain("订阅有效期");
     expect(activeStrip.textContent).toContain("26天");
+    // 顶部主标题展示邮箱，副标题展示工作空间名称，不再重复渲染空间名
+    const cardText = screen.getByTestId("codex-card-team-ok").textContent ?? "";
+    expect(cardText).toContain("team-ok@example.com");
+    expect(cardText).toContain("工作空间");
+    expect(cardText.match(/工作空间/g)?.length).toBe(1);
 
     rerender(
       <CodexAccountCard
@@ -200,5 +209,187 @@ describe("@mote/feature-codex-ui", () => {
       />,
     );
     expect(screen.queryByTestId("codex-sub-strip-apikey-acc")).toBeNull();
+  });
+
+  it("renders toolbar one-click wakeup button, opens dialog sorted by 5h quota, and invokes codex.wakeupAccounts", async () => {
+    const nowMs = Date.now();
+    const callMock = vi.fn(async (method: string) => {
+      if (method === "ai.getOverview") {
+        return {
+          revision: 1,
+          catalog: [],
+          platforms: [],
+          globalSettings: { privacyMode: false, restartOnSwitch: true },
+          recycledCount: 0,
+        };
+      }
+      if (method === "codex.wakeupAccounts") {
+        return {
+          total: 1,
+          successCount: 1,
+          failureCount: 0,
+          model: "gpt-5.6-luna",
+          prompt: "hi",
+          durationMs: 850,
+          records: [
+            {
+              accountId: "acc-full",
+              email: "full@example.com",
+              workspaceName: "workspace",
+              success: true,
+              httpStatus: 200,
+              model: "gpt-5.6-luna",
+              reasoningEffort: "medium",
+              reply: "Hi there!",
+              durationMs: 850,
+            },
+          ],
+        };
+      }
+      return {};
+    });
+    const backend = {
+      call: callMock,
+      subscribe: () => () => {},
+      getState: () => ({ connected: true }),
+    } as unknown as BackendClient;
+    const traceState = new Map<string, string>();
+    const traceManager = {
+      get: (k: string) => traceState.get(k) ?? "",
+      set: (k: string, v: string) => {
+        traceState.set(k, v);
+      },
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+    const refreshMock = vi.fn(async () => {});
+
+    const makeAcc = (id: string, email: string, hPct: number, authMode: "oauth" | "apikey" = "oauth") => ({
+      id,
+      platform: "codex",
+      identity: email,
+      displayName: "workspace",
+      status: "active",
+      priority: 0,
+      requiresReauth: false,
+      hasCredentials: true,
+      projection: {
+        id,
+        platform: "codex",
+        title: email,
+        subtitle: "workspace",
+        planLabel: authMode === "apikey" ? "API_KEY" : "TEAM",
+        tierKey: authMode === "apikey" ? "API_KEY" : "ENTERPRISE",
+        health: "healthy" as const,
+        score: hPct,
+        primaryMetric: `5h ${hPct}%`,
+        searchHaystack: email,
+        canRefresh: authMode !== "apikey",
+        canSwitch: true,
+        canCheckin: false,
+        eligibleForAuto: authMode !== "apikey",
+      },
+      payload: { authMode, planType: authMode === "apikey" ? "API_KEY" : "team", accountName: "workspace" },
+      quota: {
+        hourlyPercentage: hPct,
+        hourlyPresent: true,
+        hourlyResetAt: nowMs + 3_600_000,
+        weeklyPercentage: 80,
+        weeklyPresent: true,
+        weeklyResetAt: nowMs + 3 * 86_400_000,
+        updatedAt: nowMs,
+      },
+      createdAt: nowMs,
+      lastUsedAt: nowMs,
+      lastRefreshedAt: nowMs,
+    });
+
+    const accounts = [
+      makeAcc("acc-half", "half@example.com", 54),
+      makeAcc("acc-full", "full@example.com", 100),
+      makeAcc("acc-key", "sk-key", 100, "apikey"),
+    ];
+    const snapshot = {
+      platform: "codex",
+      descriptor: {
+        id: "codex",
+        displayName: "Codex",
+        shortName: "Codex",
+        microCode: "CX",
+        brandColorLight: "#10A37F",
+        brandColorDark: "#34D399",
+        brandSoftBg: "rgba(16,163,127,0.12)",
+        glyphKind: "codex",
+        subtitle: "Codex",
+        order: 10,
+        defaultPinned: true,
+        supportsOAuth: true,
+        supportsCheckin: false,
+        supportsUsage: true,
+        supportsLive: true,
+        supportsWakeup: true,
+        supportsMulti: true,
+      },
+      accounts,
+      groups: [],
+      tags: [],
+      instances: [],
+      wakeupTasks: [],
+      proxyProfiles: [],
+      fingerprintProfiles: [],
+      platformSettings: {},
+      globalSettings: {
+        privacyMode: false,
+        autoRefreshEnabled: true,
+        autoRefreshIntervalMin: 5,
+        restartOnSwitch: true,
+        wakeupRiskAccepted: false,
+        customClientPaths: {},
+      },
+      summary: { total: accounts.length, healthy: accounts.length, lowQuota: 0, abnormal: 0 },
+      client: { platform: "codex", displayName: "Codex", detected: true, running: false, clientExeExists: true, diskMatched: false },
+    } as unknown as PlatformSnapshot<CodexPayload, CodexQuota, CodexSettings>;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager }}>
+        <AIStoreBoundary>
+          <CodexWakeupToolbarExtra
+            ctx={{
+              snapshot,
+              visibleAccounts: accounts,
+              partitionKey: "all",
+              refresh: refreshMock,
+            }}
+          />
+        </AIStoreBoundary>
+      </AppEnvironmentProvider>,
+    );
+
+    const trigger = screen.getByTestId("codex-wakeup-toolbar-btn");
+    expect(trigger.textContent).toContain("一键唤醒");
+    fireEvent.click(trigger);
+
+    expect(screen.getByTestId("codex-wakeup-dialog")).toBeTruthy();
+    // API Key 账号不应出现在可唤醒列表中，且默认勾选满额(5h=100%)账号
+    expect(screen.queryByTestId("codex-wakeup-row-acc-key")).toBeNull();
+    expect(screen.getByTestId("codex-wakeup-row-acc-full")).toBeTruthy();
+    expect(screen.getByTestId("codex-wakeup-row-acc-half")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("codex-wakeup-start-btn"));
+
+    await waitFor(() => {
+      expect(callMock).toHaveBeenCalledWith(
+        "codex.wakeupAccounts",
+        expect.objectContaining({
+          accountIds: ["acc-full"],
+          model: "gpt-5.6-luna",
+          reasoningEffort: "medium",
+          refreshAfter: true,
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId("codex-wakeup-result-acc-full").textContent).toContain("Hi there!");
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
   });
 });

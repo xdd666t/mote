@@ -88,7 +88,6 @@ type ManifestStats struct {
 	HasSettings        bool           `json:"hasSettings"`
 	HasAISettings      bool           `json:"hasAiSettings"`
 	HasTaskbarConfig   bool           `json:"hasTaskbarConfig,omitempty"`
-	HasBoundlessConfig bool           `json:"hasBoundlessConfig,omitempty"`
 	AIPlatformCounts   map[string]int `json:"aiPlatformCounts,omitempty"`
 	GroupCount         int            `json:"groupCount"`
 	WakeupTaskCount    int            `json:"wakeupTaskCount"`
@@ -147,7 +146,6 @@ type PortableData struct {
 	Settings        any               `json:"settings,omitempty"`
 	AI              any               `json:"ai,omitempty"`
 	TaskbarConfig   any               `json:"taskbarConfig,omitempty"`
-	BoundlessConfig any               `json:"boundlessConfig,omitempty"`
 	HostsProfile    any               `json:"hostsProfiles,omitempty"`
 	Freebies        any               `json:"freebies,omitempty"`
 	Trace           map[string]string `json:"trace,omitempty"`

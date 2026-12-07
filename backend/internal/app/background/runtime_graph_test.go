@@ -40,7 +40,7 @@ func TestRuntimeGraphCatalogAlignmentAndIPCAuth(t *testing.T) {
 	rpcURL := g.RPCServer.BaseURL() + "/api/rpc"
 
 	// 1. 缺令牌必须 401
-	unauthResp, err := client.Post(rpcURL, "application/json", bytes.NewBufferString(`{"method":"boundless.status"}`))
+	unauthResp, err := client.Post(rpcURL, "application/json", bytes.NewBufferString(`{"method":"host.windowStatus"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestRuntimeGraphCatalogAlignmentAndIPCAuth(t *testing.T) {
 	}
 
 	// 3. 合法令牌 + 方法调用必须 200
-	okReq, _ := http.NewRequest(http.MethodPost, rpcURL, bytes.NewBufferString(`{"requestId":"r1","method":"boundless.status","params":{}}`))
+	okReq, _ := http.NewRequest(http.MethodPost, rpcURL, bytes.NewBufferString(`{"requestId":"r1","method":"host.windowStatus","params":{}}`))
 	okReq.Header.Set("X-Mote-Token", "secret-test-session-token")
 	okResp, err := client.Do(okReq)
 	if err != nil {

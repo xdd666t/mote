@@ -137,7 +137,7 @@ export function registerFeatureManifests(manifests: readonly FeatureManifest[]):
 }
 
 /**
- * 运行期卸载动态挂载的功能节点（如卸载无界扩展时即时移除其侧栏、百宝箱、命令面板与拖拽规则）。
+ * 运行期卸载动态挂载的功能节点（卸载时即时移除其侧栏、百宝箱、命令面板与拖拽规则）。
  */
 export function unregisterFeatureManifests(
   ids: readonly MainRouteId[],

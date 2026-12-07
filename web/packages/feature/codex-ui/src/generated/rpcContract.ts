@@ -3,6 +3,8 @@
 declare module "@mote/app-desktop-ipc" {
   interface RpcMethodMap {
     "codex.upsertApiKey": { req: { id?: string; name?: string; apiKey?: string; baseUrl?: string; model?: string; notes?: string }; resp: { accountId: string } };
+    "codex.wakeupAccounts": { req: { accountIds: string[]; prompt?: string; model?: string; reasoningEffort?: string; refreshAfter?: boolean }; resp: { total: number; successCount: number; failureCount: number; cancelled?: boolean; model: string; prompt: string; durationMs: number; records: Array<{ accountId: string; email: string; workspaceName?: string; success: boolean; httpStatus?: number; model: string; reasoningEffort: string; reply?: string; error?: string; quotaRefreshError?: string; durationMs: number }> } };
+    "codex.cancelWakeup": { req: Record<string, never>; resp: { cancelled: boolean } };
   }
 }
 

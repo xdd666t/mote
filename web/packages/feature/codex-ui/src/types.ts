@@ -72,3 +72,28 @@ export interface CodexSettings {
   readonly restartAppOnSwitch?: boolean;
   readonly specifiedAppPath?: string;
 }
+
+export interface CodexWakeupRecord {
+  readonly accountId: string;
+  readonly email: string;
+  readonly workspaceName?: string;
+  readonly success: boolean;
+  readonly httpStatus?: number;
+  readonly model: string;
+  readonly reasoningEffort: string;
+  readonly reply?: string;
+  readonly error?: string;
+  readonly quotaRefreshError?: string;
+  readonly durationMs: number;
+}
+
+export interface CodexWakeupBatchResult {
+  readonly total: number;
+  readonly successCount: number;
+  readonly failureCount: number;
+  readonly cancelled?: boolean;
+  readonly model: string;
+  readonly prompt: string;
+  readonly durationMs: number;
+  readonly records: readonly CodexWakeupRecord[];
+}

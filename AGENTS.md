@@ -4,7 +4,7 @@
 - Go 后端：`core/*` ← `ai/*` ← `feature/*` ← `app/{desktopipc, background}` ← `desktophost`
   - `core/` 严禁反向依赖 `ai/`、`feature/`、`app/`、`desktophost/`、`mygo`，且 `core/persistence` 严禁硬编码业务模块轨迹键；
   - `ai/` 为零平台硬编码的 AI 平台微内核（详见 [backend/internal/ai/ARCHITECTURE.md](./backend/internal/ai/ARCHITECTURE.md)），内部严格执行单向 DAG：`spi ← hostenv ← store ← {oauth, proxy, fingerprint, usage} ← {instances, transfer, tray, automation} ← runtime`；严禁导入 `feature/*`、`app/*`、`desktophost/`、`mygo` 或 `os/exec`；
-  - `feature/<id>/` 为完全自治的 1:1 垂直业务模块（含 7 大 AI 平台 `codex` / `antigravity` / `workbuddy` / `trae` / `qoder` / `kiro` / `cursor` 与 `systools` / `boundless` / `settings` / `webdav` / `updater`）：严禁引入 `github.com/egoist/mygo`、`desktophost`、`internal/app/*` 或受限的 `internal/ai/{store,runtime,instances,transfer,tray,automation}`（仅允许依赖 `internal/ai/{spi,hostenv,oauth,proxy,fingerprint,usage}`），严禁横向互引，严禁绕过 `core/process` 直接调用 `os/exec`，单文件硬上限 `<= 600` 行；
+  - `feature/<id>/` 为完全自治的 1:1 垂直业务模块（含 7 大 AI 平台 `codex` / `antigravity` / `workbuddy` / `trae` / `qoder` / `kiro` / `cursor` 与 `systools` / `freebies` / `settings` / `webdav` / `updater`）：严禁引入 `github.com/egoist/mygo`、`desktophost`、`internal/app/*` 或受限的 `internal/ai/{store,runtime,instances,transfer,tray,automation}`（仅允许依赖 `internal/ai/{spi,hostenv,oauth,proxy,fingerprint,usage}`），严禁横向互引，严禁绕过 `core/process` 直接调用 `os/exec`，单文件硬上限 `<= 600` 行；
   - **零平台泄露静态门禁**：`mote-cli arch check` 自动扫描 `backend/internal/ai/**`、`backend/internal/feature/webdav/**`、`backend/internal/desktophost/**` 及 `web/packages/ai/**`、`web/packages/feature/ai-overview-ui/**`、`web/packages/domain/**`，一旦硬编码具体 AI 平台名称或字面量即刻构建失败；新增第 8 个 AI 平台只需新增 1 个后端包 + 1 个前端包 + 前后端组合根各加 1 行注册，共享核心与总览页 0 行改动；
   - `app/desktopipc/` 严禁导入 `ai/*`、`feature/*` 或 `desktophost`；`app/background/` 严禁导入 `desktophost` 或 `mygo`；
   - `desktophost/` 为唯一 `mygo` 桌面壳入口，负责窗口卸载/唤醒、托盘与系统原生桥接，严禁直接导入 `feature/*` 或 `ai/*`（托盘贡献、用量窗口与自动更新统一经 `core/contract` 倒置接口交互）。
@@ -20,14 +20,14 @@
 
 ## 用户操作痕迹持久化、复现与跨机备份还原铁律（由 `mote-cli arch check` 自动阻断）
 1. **凡用户操作痕迹必持久化（零纯内存交互态）**：所有用户可切换/配置的 Tab、子页、平台选中态、视图模式、筛选条件、搜索词、排序方式、展开/折叠态与偏好开关，**必须**通过 `OperationTrace`（Go 权威声明 + `arch gen-contracts` + `useTraceState`/`useTraceString`/`useTraceBool`）或领域 SQLite 表持久化落盘，**严禁**仅存 React `useState`、Go 内存字段或直接调用 `localStorage`/`sessionStorage`（仅 `core/persistence/src/index.ts` 与 `ai/usage/src/usagePrefs.ts` 写穿缓存豁免）；纯瞬态状态或安全敏感输入（密码、危险操作二次确认勾选）严禁持久化，命中巡检命名时必须显式标注 `// @ephemeral-state: <原因>`。
-2. **本机私有项与跨机便携态严格分离**：凡涉及本机磁盘路径（`_dir`/`_path`/`_paths`/`_workdir`）、本机硬件网卡名（`AdapterName`）、本机屏幕坐标（`FloatX`/`FloatY`）的状态，**仅本机 SQLite 持久化与重启复现，严禁跨机同步**——`OperationTrace` 路径类键必须列入 `CoreNonPortableTraceKeys` 或模块 `NonPortableKeys`（由 `arch check` 强制校验），领域同步桥（AI / SysTools / Boundless）导出时必须剥离、导入时必须保留目标机本机值。
+2. **本机私有项与跨机便携态严格分离**：凡涉及本机磁盘路径（`_dir`/`_path`/`_paths`/`_workdir`）、本机硬件网卡名（`AdapterName`）、本机屏幕坐标（`FloatX`/`FloatY`）的状态，**仅本机 SQLite 持久化与重启复现，严禁跨机同步**——`OperationTrace` 路径类键必须列入 `CoreNonPortableTraceKeys` 或模块 `NonPortableKeys`（由 `arch check` 强制校验），领域同步桥（AI / SysTools / Freebies）导出时必须剥离、导入时必须保留目标机本机值。
 3. **三闭环交付标准（持久化 + 复现 + 备份还原）**：
    - 后端原生宿主态（如任务栏 AI 胶囊选中平台）变更必须双写 `OperationTrace`，在冷启动时自动回放，并在 `trace.writeBatch` / WebDAV 还原 / 本地备份还原后经 `applyTraceSideEffects` 即时联动生效；
    - WebDAV 还原必须同时保证 `merge`（增量合入）与 `replace`（覆盖重置便携键 + 广播 `replace: true` 清理前端幽灵动态键 + 保留本机私有键）两条路径完整闭环；
    - 废弃 `OperationTrace` 键随代码同步物理删除，不留历史兼容死壳（由 `arch check` 零僵尸键门禁强制拦截）。
 
 ## 多 AI 并行开发铁律（详见 [multi-ai-parallel-workflow.md](./docs/architecture/multi-ai-parallel-workflow.md)）
-1. **一 AI 一模块 + 独立 Git Worktree**：每个并行 AI 认领唯一模块 ID（`codex` / `antigravity` / `workbuddy` / `trae` / `qoder` / `kiro` / `cursor` / `ai-overview` / `ai-core` / `systools` / `boundless`），在独立分支/worktree 开发，仅编辑所属前后端包目录。
+1. **一 AI 一模块 + 独立 Git Worktree**：每个并行 AI 认领唯一模块 ID（`codex` / `antigravity` / `workbuddy` / `trae` / `qoder` / `kiro` / `cursor` / `ai-overview` / `ai-core` / `systools` / `freebies`），在独立分支/worktree 开发，仅编辑所属前后端包目录。
 2. **定向生成契约（零共享冲突）**：新增/修改本模块 RPC、事件或 OperationTrace 键后，执行 `go -C backend run ./cmd/mote-cli arch gen-contracts --feature <id>`，仅更新本模块 `src/generated/` 文件，绝不触碰共享文件。
 3. **强制作用域越界门禁**：交付前必须运行 `go -C backend run ./cmd/mote-cli arch test-feature <id>`（自动执行本模块 Go 竞态单测 + 前端单包单测 + `arch check --scope <id>` 越界阻断）。
 4. **底座/壳层变更走独立 Platform 通道**：业务 AI 若发现确实需要修改 `core/*`、`app/*`、`desktophost/*` 或根配置，必须暂停当前任务并单独走 `--scope platform` 变更合入，严禁在业务分支夹带底座改动。

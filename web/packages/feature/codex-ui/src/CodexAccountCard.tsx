@@ -86,14 +86,17 @@ export const CodexAccountCard: React.FC<{
   const isApiKey = p.authMode === "apikey";
   const disabled = isCodexDisabled(account);
   const nowMs = ctx.nowMs ?? Date.now();
-  const rawIdentity = account.displayName || account.identity || account.id;
+  const rawIdentity = account.identity || account.displayName || account.id;
   const primaryTitle = maskIdentity(rawIdentity, ctx.privacyMode);
   const planLabel = codexPlanLabel(account);
   const eff = getEffectiveCodexQuota(q, nowMs);
   const subInfo = !isApiKey ? getCodexSubscriptionInfo(p.subscriptionActiveUntil, nowMs) : null;
   const showMissingSub = !isApiKey && !subInfo && isCodexPaidPlan(p.planType);
+  const workspaceName =
+    p.accountName ||
+    (account.displayName && account.displayName !== rawIdentity ? account.displayName : "");
   const subtitle = [
-    p.accountName || "Codex",
+    workspaceName || "Codex",
     isApiKey ? "API Key" : "",
     account.notes,
   ]
@@ -124,14 +127,14 @@ export const CodexAccountCard: React.FC<{
         platform="codex"
         title={primaryTitle}
         subtitle={subtitle}
-        copyLabel="复制账号"
+        copyLabel={isApiKey ? "复制账号" : "复制邮箱"}
         selected={ctx.isSelected}
         errorReason={alertMessage && !hasReauthAction ? alertMessage : undefined}
         errorTestId={`codex-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
         onToggleSelect={ctx.onToggleSelect}
-        onCopyIdentity={() => ctx.onCopyIdentity?.(account.identity || rawIdentity)}
+        onCopyIdentity={() => ctx.onCopyIdentity?.(rawIdentity)}
         badges={
           <>
             {p.tokenRevoked && <MoteBadge tone="danger">已撤销</MoteBadge>}

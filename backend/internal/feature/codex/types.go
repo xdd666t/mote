@@ -293,7 +293,11 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 	}
 	pl := decodePayload(acc)
 	q := decodeQuota(acc)
-	title := spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(acc.Identity, acc.ID))
+	title := spi.NonEmptyOr(acc.Identity, spi.NonEmptyOr(acc.DisplayName, acc.ID))
+	subtitle := strings.TrimSpace(pl.AccountName)
+	if subtitle == "" && acc.DisplayName != "" && !strings.EqualFold(acc.DisplayName, title) {
+		subtitle = acc.DisplayName
+	}
 	plan := strings.ToUpper(spi.NonEmptyOr(pl.PlanType, "FREE"))
 	if pl.AuthMode == "apikey" {
 		plan = "API_KEY"
@@ -303,7 +307,7 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		ID:              acc.ID,
 		Platform:        PlatformID,
 		Title:           title,
-		Subtitle:        spi.NonEmptyOr(pl.AccountName, acc.Identity),
+		Subtitle:        subtitle,
 		PlanLabel:       plan,
 		TierKey:         spi.NormalizeTierKey(plan),
 		Health:          "healthy",
