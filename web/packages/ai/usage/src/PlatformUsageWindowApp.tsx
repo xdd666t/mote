@@ -67,6 +67,9 @@ export const PlatformUsageWindowApp: React.FC<PlatformUsageWindowAppProps> = ({
 
   useEffect(() => {
     void store.getState().loadOverview();
+    return () => {
+      store.dispose?.();
+    };
   }, [store]);
 
   const effectivePlatform = target.platform || overview?.catalog[0]?.id || "";

@@ -9,6 +9,7 @@ import {
 } from "@mote/core-design-system";
 import {
   DefaultGlobalAISettings,
+  getAIPlatformPlugin,
   type GlobalAISettings,
   type PlatformDescriptor,
   type QuotaRefreshStrategySettings,
@@ -216,6 +217,20 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
         : buildPresetStrategy(selectedMode, catalog),
     [catalog, customStrategy, selectedMode],
   );
+  const resolvedPresetPlatformSettings = useMemo<Record<string, Record<string, unknown>>>(() => {
+    if (selectedMode === "custom") return {};
+    const out: Record<string, Record<string, unknown>> = {};
+    for (const desc of catalog) {
+      const plugin = getAIPlatformPlugin(desc.id);
+      if (!plugin?.resolveRefreshPresetPatch) continue;
+      const cur = platformSettingsByPlatform[desc.id] ?? {};
+      const patched = plugin.resolveRefreshPresetPatch(selectedMode, cur);
+      if (patched) {
+        out[desc.id] = patched;
+      }
+    }
+    return out;
+  }, [catalog, platformSettingsByPlatform, selectedMode]);
   const livePlatforms = useMemo(() => catalog.filter((d) => d.supportsLive), [catalog]);
 
   const patchCustomStrategy = (patch: Partial<QuotaRefreshStrategySettings>) => {
@@ -252,6 +267,9 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
   const clonePresetToCustom = () => {
     if (selectedMode === "custom") return;
     setCustomStrategy({ ...activeStrategy, mode: "custom" });
+    if (Object.keys(resolvedPresetPlatformSettings).length > 0) {
+      setDirtyPlatformSettings((prev) => ({ ...prev, ...resolvedPresetPlatformSettings }));
+    }
     setSelectedMode("custom");
   };
 
@@ -276,7 +294,9 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
         quotaRefreshCustomProfile: normalizedCustom,
       });
       if (onSavePlatformSettings) {
-        for (const [platId, nextPlatSettings] of Object.entries(dirtyPlatformSettings)) {
+        const toSave =
+          selectedMode === "custom" ? dirtyPlatformSettings : resolvedPresetPlatformSettings;
+        for (const [platId, nextPlatSettings] of Object.entries(toSave)) {
           await onSavePlatformSettings(platId, nextPlatSettings);
         }
       }
@@ -296,7 +316,9 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
   const activeModeInfo = ModeMeta.find((m) => m.id === selectedMode) ?? ModeMeta[0]!;
   const enabledPlatCount = catalog.filter((p) => isPlatformAutoEnabled(activeStrategy, p.id)).length;
   const currentPlatSettings =
-    dirtyPlatformSettings[selectedPlatform] ?? platformSettingsByPlatform[selectedPlatform] ?? {};
+    selectedMode === "custom"
+      ? (dirtyPlatformSettings[selectedPlatform] ?? platformSettingsByPlatform[selectedPlatform] ?? {})
+      : (resolvedPresetPlatformSettings[selectedPlatform] ?? platformSettingsByPlatform[selectedPlatform] ?? {});
 
   return (
     <MoteDialogFrame

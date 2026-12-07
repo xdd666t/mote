@@ -279,11 +279,6 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	writtenStr := strings.Join(writtenTargets, " | ")
 	if p.svc.SwitchSafety != nil {
 		p.svc.SwitchSafety.EmitDone(taskID, label, warnText)
-		p.svc.SwitchSafety.RecordHistory(ctx, spi.SwitchHistoryEntry{
-			Platform: PlatformID, AccountID: acc.ID, AccountLabel: label,
-			Trigger: spi.NonEmptyOr(opts.Trigger, "manual"), WrittenTarget: writtenStr,
-			SnapshotID: snapID, CreatedAt: time.Now().UnixMilli(),
-		})
 	}
 	return spi.SwitchResult{
 		Platform: PlatformID, AccountID: acc.ID, AccountLabel: label,

@@ -17,6 +17,7 @@ import {
   QuotaRefreshStrategyDialog,
   StandardPlatformWorkbench,
 } from "../index";
+import { AccountMetaDialog } from "../dialogs/AccountMetaDialog";
 
 afterEach(() => {
   cleanup();
@@ -344,5 +345,129 @@ describe("@mote/ai-workbench", () => {
       );
       expect(onAfterSaveRecompute).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("guards cockpit_json plaintext export behind explicit risk confirmation checkbox", async () => {
+    const backendCall = vi.fn(async (method: string) => {
+      if (method === "ai.getOverview") return MOCK_OVERVIEW;
+      if (method === "ai.getPlatformSnapshot") return MOCK_SNAP;
+      if (method === "host.pickSavePath") return { path: "D:\\exports\\cockpit_demo.json" };
+      if (method === "ai.exportData") {
+        return { content: "[]", savedPath: "D:\\exports\\cockpit_demo.json", accountCount: 1 };
+      }
+      return {};
+    });
+    const backend = {
+      call: backendCall,
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: fakeTraceManager }}>
+        <AIRuntimeProvider>
+          <BackupExportDialog open initialTab="export" platform="demo" onClose={() => {}} />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("export-mode-cockpit_json"));
+    const saveBtn = screen.getByTestId("export-save-file-btn") as HTMLButtonElement;
+    const copyBtn = screen.getByTestId("export-copy-btn") as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+    expect(copyBtn.disabled).toBe(true);
+
+    fireEvent.click(screen.getByTestId("export-cockpit-ack"));
+    expect(saveBtn.disabled).toBe(false);
+    expect(copyBtn.disabled).toBe(false);
+
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(backendCall).toHaveBeenCalledWith(
+        "host.pickSavePath",
+        expect.objectContaining({ defaultName: expect.stringMatching(/^cockpit_demo_.*\.json$/) }),
+      );
+      expect(backendCall).toHaveBeenCalledWith(
+        "ai.exportData",
+        expect.objectContaining({ mode: "cockpit_json", platform: "demo" }),
+      );
+    });
+  });
+
+  it("syncs plugin resolveRefreshPresetPatch when saving a preset mode", async () => {
+    clearAIPlatformPlugins();
+    registerAIPlatformPlugin({
+      id: "demo",
+      displayName: "Demo AI",
+      shortName: "Demo",
+      route: "/ai/demo",
+      brandColorLight: "#2563EB",
+      brandColorDark: "#60A5FA",
+      order: 1,
+      renderIcon: () => <span>D</span>,
+      renderAccountCard: () => null,
+      resolveRefreshPresetPatch: (mode, current) => ({
+        ...current,
+        presetSyncedMode: mode,
+      }),
+    });
+    const onSaveGlobal = vi.fn(async () => {});
+    const onSavePlatformSettings = vi.fn(async () => {});
+
+    render(
+      <QuotaRefreshStrategyDialog
+        open
+        catalog={[MOCK_DESC]}
+        settings={MOCK_SNAP.globalSettings}
+        platformSettingsByPlatform={{ demo: { existing: true } }}
+        onClose={() => {}}
+        onSaveGlobal={onSaveGlobal}
+        onSavePlatformSettings={onSavePlatformSettings}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("qrs-mode-remote_first"));
+    fireEvent.click(screen.getByTestId("qrs-save-btn"));
+
+    await waitFor(() => {
+      expect(onSavePlatformSettings).toHaveBeenCalledWith(
+        "demo",
+        expect.objectContaining({ existing: true, presetSyncedMode: "remote_first" }),
+      );
+    });
+    clearAIPlatformPlugins();
+  });
+
+  it("refreshes AccountMetaDialog draft state when reopened for the same account after props update", () => {
+    const baseProps = {
+      account: { ...MOCK_ACC, notes: "initial-note" },
+      groups: [],
+      tags: [],
+      fallbackTags: [],
+      proxyProfiles: [],
+      fingerprintProfiles: [],
+      accountProxy: { mode: "inherit" as const },
+      accountFingerprintId: "",
+      onClose: () => {},
+      onSaveMeta: async () => true,
+      onSaveAccountProxy: async () => true,
+    };
+    const { rerender } = render(<AccountMetaDialog {...baseProps} open />);
+    expect((screen.getByDisplayValue("initial-note") as HTMLInputElement).value).toBe("initial-note");
+    expect((screen.getByLabelText("账号绑定代理") as HTMLSelectElement).value).toBe("inherit");
+
+    // Close and update proxy/notes externally, then reopen for the SAME account id
+    rerender(<AccountMetaDialog {...baseProps} open={false} />);
+    rerender(
+      <AccountMetaDialog
+        {...baseProps}
+        open
+        account={{ ...MOCK_ACC, notes: "updated-note" }}
+        accountProxy={{ mode: "direct" }}
+      />,
+    );
+    expect((screen.getByDisplayValue("updated-note") as HTMLInputElement).value).toBe("updated-note");
+    expect((screen.getByLabelText("账号绑定代理") as HTMLSelectElement).value).toBe("direct");
   });
 });

@@ -310,9 +310,17 @@ func (s *Service) ResetProfile(ctx context.Context, instanceID string, preserveE
 	if !IsPathInsideDir(inst.ProfileDir, s.ManagedRoot()) {
 		return errors.New("拒绝重置受管根目录以外的路径")
 	}
-	var savedSettings []byte
+	if strings.TrimSpace(inst.BindAccountID) != "" {
+		if _, ic, iErr := s.instanceCapable(inst.Platform); iErr == nil {
+			if acc, found, _ := s.repo.GetAccount(ctx, inst.Platform, inst.BindAccountID); found {
+				ic.ReconcileInstanceWriteback(ctx, inst.ProfileDir, acc)
+			}
+		}
+	}
+	var savedSettings, savedKeybindings []byte
 	if preserveEditorPrefs {
 		savedSettings, _ = os.ReadFile(filepath.Join(inst.ProfileDir, "User", "settings.json"))
+		savedKeybindings, _ = os.ReadFile(filepath.Join(inst.ProfileDir, "User", "keybindings.json"))
 	}
 	if err = os.RemoveAll(inst.ProfileDir); err != nil {
 		return err
@@ -320,11 +328,20 @@ func (s *Service) ResetProfile(ctx context.Context, instanceID string, preserveE
 	if err = os.MkdirAll(inst.ProfileDir, 0o700); err != nil {
 		return err
 	}
-	if preserveEditorPrefs && len(savedSettings) > 0 {
+	if preserveEditorPrefs && (len(savedSettings) > 0 || len(savedKeybindings) > 0) {
 		userDir := filepath.Join(inst.ProfileDir, "User")
 		_ = os.MkdirAll(userDir, 0o700)
-		_ = os.WriteFile(filepath.Join(userDir, "settings.json"), savedSettings, 0o600)
+		if len(savedSettings) > 0 {
+			_ = os.WriteFile(filepath.Join(userDir, "settings.json"), savedSettings, 0o600)
+		}
+		if len(savedKeybindings) > 0 {
+			_ = os.WriteFile(filepath.Join(userDir, "keybindings.json"), savedKeybindings, 0o600)
+		}
 	}
+	inst.LastPID = 0
+	inst.LastExitIP = ""
+	inst.LastExitCountry = ""
+	_ = s.repo.SaveInstance(ctx, inst)
 	if s.resolver != nil {
 		s.resolver.NotifyChanged(inst.Platform)
 	}
@@ -334,20 +351,97 @@ func (s *Service) ResetProfile(ctx context.Context, instanceID string, preserveE
 func (s *Service) AnnotateForView(ctx context.Context, inst spi.ManagedInstance) spi.ManagedInstance {
 	cp := inst
 	cp.Proxy = cp.Proxy.PublicCopy()
-	cp.Running = s.ResolveLivePID(inst) != 0
+	if cp.Proxy.Mode == "" {
+		cp.Proxy.Mode = spi.ProxyModeAccount
+	}
+	if cp.FingerprintMode == "" {
+		cp.FingerprintMode = spi.FingerprintModeAutoIsolated
+	}
+	if cp.ExtensionsMode == "" {
+		cp.ExtensionsMode = spi.ExtensionsModeShared
+	}
+	livePID := s.ResolveLivePID(inst)
+	if livePID > 0 {
+		cp.LastPID = livePID
+		cp.Running = true
+	} else {
+		cp.Running = false
+	}
 	spec := s.proxy.ResolveEffectiveForInstance(ctx, inst)
 	cp.EffectiveProxyLabel = spec.Label
+	if spec.ProfileID != "" && cp.LastExitIP == "" {
+		if prof, ok, _ := s.repo.GetProxyProfile(ctx, spec.ProfileID); ok && prof.LastProbe != nil && prof.LastProbe.Reachable {
+			cp.LastExitIP = prof.LastProbe.ExitIP
+			cp.LastExitCountry = prof.LastProbe.CountryCode
+		}
+	}
 	cp.ActiveBridgeAddr = s.proxy.ActiveBridgeAddr(inst.ID)
 	fp, fpLabel := s.fp.ResolveEffective(ctx, inst)
 	cp.FingerprintLabel = fpLabel
 	cp.FingerprintShort = fingerprint.ShortLabel(fp)
-	if _, ic, err := s.instanceCapable(inst.Platform); err == nil {
+
+	var ic spi.InstanceCapable
+	if _, capPlug, err := s.instanceCapable(inst.Platform); err == nil {
+		ic = capPlug
 		cp.LocalStateReady = ic.IsInstanceLocalStateReady(inst.ProfileDir)
 	}
+
+	warns := s.detectFingerprintCollisions(ctx, inst, fp)
+	if cp.Running && strings.TrimSpace(cp.BindAccountID) != "" {
+		if others, err := s.repo.ListInstances(ctx, inst.Platform); err == nil {
+			for _, other := range others {
+				if other.ID == inst.ID || strings.TrimSpace(other.BindAccountID) == "" || other.BindAccountID == inst.BindAccountID {
+					continue
+				}
+				if s.ResolveLivePID(other) == 0 {
+					continue
+				}
+				otherSpec := s.proxy.ResolveEffectiveForInstance(ctx, other)
+				if spec.Mode == otherSpec.Mode && spec.RedactedEndpoint() == otherSpec.RedactedEndpoint() {
+					warns = append(warns, fmt.Sprintf("与运行中实例「%s」共享同一网络出口", other.Name))
+					break
+				}
+			}
+		}
+	}
+	if ic != nil && !cp.LocalStateReady && strings.TrimSpace(inst.BindAccountID) != "" {
+		var boundAcc *spi.StoredAccount
+		if acc, ok, _ := s.repo.GetAccount(ctx, inst.Platform, inst.BindAccountID); ok {
+			boundAcc = &acc
+		}
+		for _, chk := range ic.PreflightInstance(ctx, inst, boundAcc) {
+			if chk.Status == "block" && strings.Contains(strings.ToLower(chk.Key), "local_state") {
+				warns = append(warns, "缺少独立 Local State，请先一键初始化")
+				break
+			}
+		}
+	}
+	cp.IsolationWarnings = warns
 	return cp
 }
 
+func (s *Service) processImageNames(platformID, targetVariant string) []string {
+	if s.resolver == nil {
+		return nil
+	}
+	plug, ok := s.resolver.Plugin(platformID)
+	if !ok {
+		return nil
+	}
+	if ipc, ok := plug.(spi.InstanceProcessCapable); ok {
+		return ipc.ProcessImageNames(targetVariant)
+	}
+	return nil
+}
+
 func (s *Service) ResolveLivePID(inst spi.ManagedInstance) uint32 {
+	if inst.LaunchMode != "cli" && strings.TrimSpace(inst.ProfileDir) != "" {
+		if images := s.processImageNames(inst.Platform, inst.TargetVariant); len(images) > 0 {
+			if pids := s.launcher().FindPIDsByImageAndCmdline(images, inst.ProfileDir); len(pids) > 0 {
+				return pids[0]
+			}
+		}
+	}
 	if inst.LastPID > 0 && s.launcher().IsPIDRunning(inst.LastPID) {
 		return inst.LastPID
 	}

@@ -113,6 +113,8 @@ type AccountProjection struct {
 	PartitionLabel  string      `json:"partitionLabel,omitempty"`
 	Health          string      `json:"health"` // healthy | low | abnormal | reauth | expiring
 	Score           float64     `json:"score"`
+	SecondaryScore  float64     `json:"secondaryScore,omitempty"`
+	Priority        int         `json:"priority,omitempty"`
 	RemainingPct    *int        `json:"remainingPct,omitempty"`
 	PrimaryMetric   string      `json:"primaryMetric"`
 	SecondaryMetric string      `json:"secondaryMetric,omitempty"`
@@ -145,6 +147,8 @@ type PlatformSummary struct {
 	CheckinCapable int                `json:"checkinCapable,omitempty"`
 	CheckedIn      int                `json:"checkedIn,omitempty"`
 	ExtraBadge     string             `json:"extraBadge,omitempty"`
+	ExtraBadgeHint string             `json:"extraBadgeHint,omitempty"`
+	ExtraBadgeTone string             `json:"extraBadgeTone,omitempty"`
 	ActiveAccount  *AccountProjection `json:"activeAccount,omitempty"`
 	Recommended    *AccountProjection `json:"recommended,omitempty"`
 }
@@ -261,6 +265,11 @@ type UpsertAccountCmd struct {
 	Payload           json.RawMessage
 	Quota             json.RawMessage
 	ImportRefKeys     []string
+	Priority          *int
+	CreatedAt         int64
+	LastUsedAt        int64
+	LastSwitchedAt    int64
+	LastRefreshedAt   int64
 	MarkUsed          bool
 	MarkRefreshed     bool
 	SetActive         bool

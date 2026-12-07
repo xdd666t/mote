@@ -11,7 +11,6 @@ import (
 
 	"mote/backend/internal/ai/automation"
 	"mote/backend/internal/ai/spi"
-	"mote/backend/internal/ai/tray"
 )
 
 func (r *Runtime) resolveClientReconcile(ctx context.Context, plug spi.PlatformPlugin, accs []spi.StoredAccount, activeID string, force bool) (spi.ClientStatus, string) {
@@ -30,6 +29,27 @@ func (r *Runtime) resolveClientReconcile(ctx context.Context, plug spi.PlatformP
 	r.mu.Unlock()
 	if matchedID != "" && matchedID != activeID {
 		_ = r.Repo.SetActiveAccountID(ctx, plat, matchedID)
+	}
+	if matchedID != "" {
+		if uc, ok := plug.(spi.UsageCapable); ok {
+			for _, a := range accs {
+				if a.ID == matchedID {
+					scope := plat
+					scopeCount := len(accs)
+					if a.PartitionKey != "" {
+						scope = a.PartitionKey
+						scopeCount = 0
+						for _, other := range accs {
+							if other.PartitionKey == a.PartitionKey {
+								scopeCount++
+							}
+						}
+					}
+					r.RecordUsageTimeline(scope, uc.UsageAccountKey(a), time.Now().UnixMilli(), scopeCount)
+					break
+				}
+			}
+		}
 	}
 	return status, matchedID
 }
@@ -143,6 +163,7 @@ func (r *Runtime) buildOverviewInternal(ctx context.Context, reconcileClients bo
 			proj.GroupID = a.GroupID
 			proj.Tags = a.Tags
 			proj.Notes = a.Notes
+			proj.Priority = a.Priority
 			proj.LastUsedAt = a.LastUsedAt
 			projs[j] = proj
 			if it.activeID != "" && a.ID == it.activeID {
@@ -215,6 +236,7 @@ func (r *Runtime) BuildPlatformSnapshot(ctx context.Context, platformID string) 
 		proj.GroupID = a.GroupID
 		proj.Tags = a.Tags
 		proj.Notes = a.Notes
+		proj.Priority = a.Priority
 		proj.LastUsedAt = a.LastUsedAt
 		envelopes[i] = spi.PublicAccountEnvelope{
 			ID:              a.ID,
@@ -323,7 +345,7 @@ func (r *Runtime) BroadcastOverviewWith(ov spi.OverviewSnapshot) {
 	obs := r.taskbarObserver
 	r.taskbarMu.RUnlock()
 	if obs != nil {
-		obs(tray.BuildTaskbarQuotaSnapshot(ov))
+		obs(r.buildTaskbarQuotaForOverview(context.Background(), ov))
 	}
 }
 
@@ -481,6 +503,18 @@ func (r *Runtime) SwitchAccount(ctx context.Context, platformID, accountID strin
 	}
 	_ = r.Repo.SetActiveAccountID(ctx, plat, acc.ID)
 	_ = r.Repo.TouchLastSwitched(ctx, plat, acc.ID)
+	if r.Automation != nil && r.Automation.Safety != nil {
+		label := spi.NonEmptyOr(res.AccountLabel, spi.NonEmptyOr(acc.DisplayName, acc.Identity))
+		r.Automation.Safety.RecordHistory(ctx, spi.SwitchHistoryEntry{
+			Platform:      plat,
+			AccountID:     acc.ID,
+			AccountLabel:  label,
+			Trigger:       spi.NonEmptyOr(opts.Trigger, "manual"),
+			WrittenTarget: res.WrittenTarget,
+			SnapshotID:    res.SnapshotID,
+			CreatedAt:     time.Now().UnixMilli(),
+		})
+	}
 	if uc, ok := plug.(spi.UsageCapable); ok {
 		accs, _ := r.Repo.ListAccounts(ctx, plat)
 		scope := plat

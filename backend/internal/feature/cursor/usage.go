@@ -500,7 +500,7 @@ func parseUsageCSVBytes(raw []byte, accID, acctKey string) ([]spi.UsageEvent, bo
 func (p *Plugin) UsageCapabilities() spi.UsageCapabilities {
 	return spi.UsageCapabilities{
 		Platform: PlatformID, Mode: "token_conditional", SourceKind: "cloud", SourceLabel: "Cursor 云端账单（三路回退）",
-		HasCacheMetrics: true, HasPricingTable: true, CanManualSync: true,
+		HasCacheMetrics: true, HasBucketPrediction: true, HasPricingTable: true, CanManualSync: true,
 		DataSourceHint: "按需同步 Cursor V2 Billing / Filtered Events / CSV 并本地归档 90 天，受风控拦截时自动兜底展示官方周期账单",
 	}
 }
@@ -527,52 +527,3 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 	}
 	return spi.UsageScanResult{Events: p.fetcher.cachedEvents(), SyncStatus: "ok"}, nil
 }
-
-func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccount, events []spi.UsageEvent, rates []spi.PricingRate, pricingMode string, nowMs int64) spi.AccountUsageSummary {
-	key := p.UsageAccountKey(acc)
-	q := decodeQuota(acc)
-	status, hint := "cloud_unfetched", ""
-	if p.fetcher != nil {
-		status, hint = p.fetcher.accountStatus(acc.ID)
-	}
-	sum := spi.AccountUsageSummary{
-		AccountID: acc.ID, AccountKey: key, Email: acc.Identity, WindowStatus: "active",
-		WindowStartMs: nowMs - 30*24*60*60*1000, MetricMode: "usd_spent_only",
-		SyncStatus: status, SyncHint: hint,
-	}
-	if q != nil {
-		sum.Tier = q.PlanLabel
-		sum.WindowResetMs = q.AllowanceResetAt
-		if q.PlanUsedCents != nil {
-			u := float64(*q.PlanUsedCents) / 100.0
-			sum.OfficialCostUsd = &u
-		}
-		if q.PlanLimitCents != nil && *q.PlanLimitCents > 0 {
-			l := float64(*q.PlanLimitCents) / 100.0
-			sum.OfficialLimitUsd = &l
-		}
-	}
-	for _, ev := range events {
-		if strings.EqualFold(ev.AccountEmail, key) && ev.TimestampMs >= sum.WindowStartMs {
-			sum.RequestCount++
-			sum.SuccessCount++
-			sum.InputTokens += ev.InputTokens
-			sum.CacheReadTokens += ev.CacheReadTokens
-			sum.OutputTokens += ev.OutputTokens
-			sum.TotalTokens += ev.InputTokens + ev.CacheReadTokens + ev.OutputTokens
-			if c, ok := usage.EstimateEventCost(ev, rates, pricingMode); ok {
-				sum.CostUsd += c
-			}
-		}
-	}
-	return sum
-}
-
-func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, _ json.RawMessage, _ int64) {
-	if p.fetcher != nil && !p.svc.Host.IsolatedHost() {
-		_ = p.syncAccountUsage(ctx, acc, false)
-	}
-}
-
-func (p *Plugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEntry { return nil }
-func (p *Plugin) SmartRefreshTelemetry() *spi.SmartRefreshStatus                   { return nil }

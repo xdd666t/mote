@@ -175,6 +175,9 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
         setTraceTick((n) => n + 1);
       });
     }
+    return () => {
+      store.dispose?.();
+    };
   }, [env.traceManager, store]);
 
   useTraceSyncOnWindowActivate(env, () => {

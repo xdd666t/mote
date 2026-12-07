@@ -238,7 +238,7 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 		}
 		if selectedAcc != "all" {
 			ek := strings.ToLower(strings.TrimSpace(ev.AccountEmail))
-			if selectedAcc == "unattributed" {
+			if isUnattributedSentinel(selectedAcc) {
 				if ek != "" {
 					continue
 				}
@@ -252,7 +252,11 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 		selected = append(selected, ev)
 	}
 
-	metrics := ComputeDashboardMetrics(selected, win, rates, gs.PricingMode)
+	var keyResolver func(spi.UsageEvent) string
+	if mr, ok := plug.(spi.PricingModelResolver); ok {
+		keyResolver = mr.ResolvePricingModelKey
+	}
+	metrics := ComputeDashboardMetricsWith(selected, win, rates, gs.PricingMode, keyResolver)
 	res := spi.UsageDashboardResult{
 		Platform:          plat,
 		Capabilities:      uc.UsageCapabilities(),
@@ -277,7 +281,7 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 		OutputTokens:      metrics.OutputTokens,
 		ThinkingTokens:    metrics.ThinkingTokens,
 		PricedCount:       metrics.PricedCount,
-		CacheSavingsUsd:   math.Round(EstimateCacheSavings(selected, rates, gs.PricingMode)*10000) / 10000,
+		CacheSavingsUsd:   math.Round(EstimateCacheSavingsWithKey(selected, rates, gs.PricingMode, keyResolver)*10000) / 10000,
 		Currency:          gs.DisplayCurrency,
 		FxRate:            e.FX.RateFor(gs.DisplayCurrency),
 		PricingMode:       gs.PricingMode,
@@ -328,7 +332,10 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 	if err != nil {
 		return spi.UsageEventsPage{}, err
 	}
-	anomalies := AnnotateCacheAnomalies(scan.events)
+	var anomalies map[string]spi.CacheAnomaly
+	if !q.ErrorsOnly {
+		anomalies = AnnotateCacheAnomalies(scan.events)
+	}
 
 	accSet := make(map[string]struct{})
 	modelSet := make(map[string]struct{})
@@ -350,36 +357,24 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 	modelGroupFilter := strings.ToLower(strings.TrimSpace(q.ModelGroup))
 	statusFilter := strings.ToLower(strings.TrimSpace(q.Status))
 	mgCapable, _ := plug.(spi.UsageModelGroupCapable)
+	var keyResolver func(spi.UsageEvent) string
+	if mr, ok := plug.(spi.PricingModelResolver); ok {
+		keyResolver = mr.ResolvePricingModelKey
+	}
 
-	filtered := make([]spi.UsageEvent, 0, len(scan.events))
-	for _, ev := range scan.events {
-		if an, ok := anomalies[ev.ID]; ok {
-			anCopy := an
-			ev.CacheAnomaly = &anCopy
-		}
-		if ev.CostUsd == nil {
-			if c, ok := EstimateEventCost(ev, rates, gs.PricingMode); ok {
-				ev.CostUsd = &c
-			}
-		}
-		if q.ErrorsOnly && ev.Status != "error" && ev.Retries == 0 && len(ev.RetryErrors) == 0 && ev.CacheAnomaly == nil {
-			continue
-		}
-		if statusFilter != "" && statusFilter != "all" && strings.ToLower(ev.Status) != statusFilter {
-			continue
-		}
+	matchCommonFilters := func(ev spi.UsageEvent) bool {
 		if accFilter != "" && accFilter != "all" {
 			ek := strings.ToLower(strings.TrimSpace(ev.AccountEmail))
-			if accFilter == "unattributed" {
+			if isUnattributedSentinel(accFilter) {
 				if ek != "" {
-					continue
+					return false
 				}
 			} else if ek != accFilter {
-				continue
+				return false
 			}
 		}
 		if modelFilter != "" && modelFilter != "all" && NormalizeModelID(ev.Model) != modelFilter {
-			continue
+			return false
 		}
 		if modelGroupFilter != "" && modelGroupFilter != "all" {
 			matched := false
@@ -390,14 +385,59 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 				matched = strings.Contains(strings.ToLower(NormalizeModelID(ev.Model)), modelGroupFilter)
 			}
 			if !matched {
-				continue
+				return false
 			}
 		}
 		if needle != "" {
 			hay := strings.ToLower(ev.Model + " " + ev.ProjectName + " " + ev.AccountEmail + " " + ev.Error + " " + ev.ConversationID)
 			if !strings.Contains(hay, needle) {
+				return false
+			}
+		}
+		return true
+	}
+
+	filtered := make([]spi.UsageEvent, 0, len(scan.events))
+	for _, ev := range scan.events {
+		if !q.ErrorsOnly {
+			if an, ok := anomalies[ev.ID]; ok {
+				anCopy := an
+				ev.CacheAnomaly = &anCopy
+			}
+		}
+		if ev.CostUsd == nil {
+			override := ""
+			if keyResolver != nil {
+				override = keyResolver(ev)
+			}
+			if c, ok := EstimateEventCostWithKey(ev, override, rates, gs.PricingMode); ok {
+				ev.CostUsd = &c
+			}
+		}
+		if q.ErrorsOnly {
+			if ev.Status == "error" || strings.TrimSpace(ev.Error) != "" {
+				if matchCommonFilters(ev) {
+					filtered = append(filtered, ev)
+				}
+			}
+			for _, reEv := range ExpandRetryErrorEvents(ev) {
+				if matchCommonFilters(reEv) {
+					filtered = append(filtered, reEv)
+				}
+			}
+			continue
+		}
+		if statusFilter != "" && statusFilter != "all" {
+			if statusFilter == "cache-drop" {
+				if ev.CacheAnomaly == nil {
+					continue
+				}
+			} else if strings.ToLower(ev.Status) != statusFilter {
 				continue
 			}
+		}
+		if !matchCommonFilters(ev) {
+			continue
 		}
 		filtered = append(filtered, ev)
 	}
@@ -452,18 +492,25 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 
 func (e *Engine) GetPricing(ctx context.Context, platformID string) (spi.PricingState, error) {
 	plat := strings.ToLower(strings.TrimSpace(platformID))
-	_, uc, err := e.resolvePlugin(plat)
+	plug, uc, err := e.resolvePlugin(plat)
 	if err != nil {
 		return spi.PricingState{}, err
 	}
 	gs := e.repo.GetGlobalSettings(ctx)
 	fxRates, fxUpd, fxSrc := e.FX.Snapshot()
+	checkedAt, source, status := standardPricingDate, "plugin+standard", "ok"
+	if pr, ok := plug.(spi.PricingRefreshCapable); ok {
+		ca, src, st := pr.PricingMeta()
+		checkedAt = spi.NonEmptyOr(ca, checkedAt)
+		source = spi.NonEmptyOr(src, source)
+		status = spi.NonEmptyOr(st, status)
+	}
 	return spi.PricingState{
 		Platform:    plat,
 		Rates:       e.effectiveRates(uc),
-		CheckedAt:   standardPricingDate,
-		Source:      "plugin+standard",
-		Status:      "ok",
+		CheckedAt:   checkedAt,
+		Source:      source,
+		Status:      status,
 		Currency:    gs.DisplayCurrency,
 		PricingMode: gs.PricingMode,
 		FxRates:     fxRates,
@@ -477,8 +524,19 @@ func (e *Engine) RefreshPricing(ctx context.Context, platformID string) (spi.Pri
 	if e.env != nil {
 		httpClient = e.env.Client
 	}
-	_ = e.FX.Refresh(ctx, httpClient)
+	if plug, _, err := e.resolvePlugin(platformID); err == nil {
+		if pr, ok := plug.(spi.PricingRefreshCapable); ok && (e.env == nil || !e.env.Isolated) {
+			_, _ = pr.RefreshPricing(ctx, httpClient)
+		}
+	}
+	if e.env == nil || !e.env.Isolated {
+		_ = e.FX.Refresh(ctx, httpClient)
+	}
 	return e.GetPricing(ctx, platformID)
+}
+
+func isUnattributedSentinel(raw string) bool {
+	return raw == "unattributed" || raw == "__unattributed__"
 }
 
 func (e *Engine) TriggerScan(ctx context.Context, platformID string, forceReparse bool) error {

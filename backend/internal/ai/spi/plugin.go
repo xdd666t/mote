@@ -239,3 +239,34 @@ type LiveQuotaVerifyCapable interface {
 	NeedsLowQuotaPreGuardVerify(ctx context.Context, acc StoredAccount, nowMs int64) (reason string, needed bool)
 	ClearLiveQuota(ctx context.Context, acc StoredAccount) (updatedQuota json.RawMessage, changed bool)
 }
+
+// PricingRefreshCapable 允许平台按需在线刷新官方模型价目表并回传元数据。
+type PricingRefreshCapable interface {
+	RefreshPricing(ctx context.Context, client *http.Client) ([]PricingRate, error)
+	PricingMeta() (checkedAt, source, status string)
+}
+
+// PricingModelResolver 允许平台将专属模型展示名（如编排器别名）映射为标准计费模型键。
+type PricingModelResolver interface {
+	ResolvePricingModelKey(ev UsageEvent) string
+}
+
+// SettingsSyncSanitizer 允许平台在跨机同步覆盖配置时保留本机强绑定路径等不可移植字段。
+type SettingsSyncSanitizer interface {
+	SanitizeSyncedSettings(incoming, local json.RawMessage) json.RawMessage
+}
+
+// CockpitExportCapable 允许平台将账号导出为第三方 Cockpit 兼容的明文 JSON 条目。
+type CockpitExportCapable interface {
+	ExportCockpitItem(acc StoredAccount, rawCreds json.RawMessage) (map[string]any, bool)
+}
+
+// InstanceProcessCapable 允许平台声明多开实例进程镜像名，供微内核执行命令行存活探测。
+type InstanceProcessCapable interface {
+	ProcessImageNames(targetVariant string) []string
+}
+
+// TaskbarQuotaCapable 允许平台定制任务栏悬浮配额胶囊的主/次指标文本与告警状态。
+type TaskbarQuotaCapable interface {
+	FormatTaskbarQuota(base contract.TaskbarAIPlatformQuota, active StoredAccount, proj AccountProjection, nowMs int64) contract.TaskbarAIPlatformQuota
+}

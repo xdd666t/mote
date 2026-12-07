@@ -147,6 +147,21 @@ func (r *Repository) UpsertAccount(ctx context.Context, cmd spi.UpsertAccountCmd
 			CreatedAt:         now,
 			LastUsedAt:        now,
 		}
+		if cmd.Priority != nil {
+			next.Priority = *cmd.Priority
+		}
+		if cmd.CreatedAt > 0 {
+			next.CreatedAt = cmd.CreatedAt
+		}
+		if cmd.LastUsedAt > 0 {
+			next.LastUsedAt = cmd.LastUsedAt
+		}
+		if cmd.LastSwitchedAt > 0 {
+			next.LastSwitchedAt = cmd.LastSwitchedAt
+		}
+		if cmd.LastRefreshedAt > 0 {
+			next.LastRefreshedAt = cmd.LastRefreshedAt
+		}
 		if cmd.MarkRefreshed {
 			next.LastRefreshedAt = now
 		}
@@ -172,6 +187,21 @@ func (r *Repository) UpsertAccount(ctx context.Context, cmd spi.UpsertAccountCmd
 		}
 		if strings.TrimSpace(cmd.Status) != "" {
 			next.Status = strings.TrimSpace(cmd.Status)
+		}
+		if cmd.Priority != nil {
+			next.Priority = *cmd.Priority
+		}
+		if cmd.CreatedAt > 0 && (next.CreatedAt == 0 || cmd.CreatedAt < next.CreatedAt) {
+			next.CreatedAt = cmd.CreatedAt
+		}
+		if cmd.LastUsedAt > next.LastUsedAt {
+			next.LastUsedAt = cmd.LastUsedAt
+		}
+		if cmd.LastSwitchedAt > next.LastSwitchedAt {
+			next.LastSwitchedAt = cmd.LastSwitchedAt
+		}
+		if cmd.LastRefreshedAt > next.LastRefreshedAt {
+			next.LastRefreshedAt = cmd.LastRefreshedAt
 		}
 		next.RequiresReauth = cmd.RequiresReauth
 		next.ReauthReason = strings.TrimSpace(cmd.ReauthReason)

@@ -218,6 +218,26 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 		}
 		observe("7d", "weekly", "7 天窗口", q.WeeklyPercentage, q.WeeklyResetAt, q.WeeklyWindowMinutes, codexSevenDaysMs, prevPres, pp, pr, plive, pres)
 	}
+	if prevQ != nil && (prevQ.HourlyPresent || prevQ.WeeklyPresent) {
+		prevH := codexRemoteAnchorPct(prevQ.HourlyPercentage, prevQ.HourlyRemotePercentage, prevQ.HourlyLive)
+		prevW := codexRemoteAnchorPct(prevQ.WeeklyPercentage, prevQ.WeeklyRemotePercentage, prevQ.WeeklyLive)
+		changedRemote := (q.HourlyPresent && prevQ.HourlyPresent && prevH != q.HourlyPercentage) ||
+			(q.WeeklyPresent && prevQ.WeeklyPresent && prevW != q.WeeklyPercentage)
+		p.smartMu.Lock()
+		if changedRemote {
+			p.smartStatus.DriftMultiplier = 1.0
+		} else {
+			switch {
+			case p.smartStatus.DriftMultiplier < 1.4:
+				p.smartStatus.DriftMultiplier = 1.5
+			case p.smartStatus.DriftMultiplier < 1.9:
+				p.smartStatus.DriftMultiplier = 2.0
+			default:
+				p.smartStatus.DriftMultiplier = 3.0
+			}
+		}
+		p.smartMu.Unlock()
+	}
 }
 
 func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, nowMs int64) (json.RawMessage, bool) {
@@ -424,6 +444,12 @@ func (p *Plugin) EvaluateSmartRefresh(ctx context.Context, acc spi.StoredAccount
 	if st.DriftMultiplier <= 0 {
 		st.DriftMultiplier = 1.0
 	}
+	st.EstDrop5hPct = 0
+	st.EstDropWeeklyPct = 0
+	st.Budget5hUsd = 0
+	st.BudgetWeeklyUsd = 0
+	st.DeltaCostUsd = 0
+	st.DeltaRequests = 0
 	if q.HourlyLive != nil {
 		st.EstDrop5hPct = q.HourlyLive.EstimatedDropPct
 		st.Budget5hUsd = q.HourlyLive.BudgetUsd
@@ -439,8 +465,12 @@ func (p *Plugin) EvaluateSmartRefresh(ctx context.Context, acc spi.StoredAccount
 		st.LastSkipReason = "hourly_cap"
 		return false, ""
 	}
-	if st.LastTriggeredAtMs > 0 && nowMs-st.LastTriggeredAtMs < int64(cooldownSec)*1000 {
-		st.CooldownRemainingS = int((int64(cooldownSec)*1000 - (nowMs - st.LastTriggeredAtMs)) / 1000)
+	effectiveCooldownSec := int(float64(cooldownSec) * st.DriftMultiplier)
+	if effectiveCooldownSec < cooldownSec {
+		effectiveCooldownSec = cooldownSec
+	}
+	if st.LastTriggeredAtMs > 0 && nowMs-st.LastTriggeredAtMs < int64(effectiveCooldownSec)*1000 {
+		st.CooldownRemainingS = int((int64(effectiveCooldownSec)*1000 - (nowMs - st.LastTriggeredAtMs)) / 1000)
 		st.LastSkipReason = "cooldown"
 		return false, ""
 	}

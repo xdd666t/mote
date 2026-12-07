@@ -217,6 +217,11 @@ func (p *Plugin) StopClient(ctx context.Context, _ string) error {
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
+	cfg := p.loadSettings(ctx)
+	if spec := strings.TrimSpace(cfg.SpecifiedAppPath); spec != "" && !process.IsWindowsAppsPath(spec) && hostenv.FileExistsRegular(spec) {
+		_, err := p.svc.Host.Launcher().LaunchDetachedWithEnv(spec, nil, nil, "")
+		return err
+	}
 	gs := p.svc.Store.GetGlobalSettings(ctx)
 	target := p.ResolveExecutable(gs.CustomClientPaths)
 	switch target.InstallKind {

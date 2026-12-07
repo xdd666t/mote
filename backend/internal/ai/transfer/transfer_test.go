@@ -296,3 +296,108 @@ func TestExportCompactStripRawAndVaultGzipRoundTrip(t *testing.T) {
 		t.Fatalf("expected recycled export compact and stripped of quotaRaw")
 	}
 }
+
+type mockCockpitAndSanitizeSettingsPlugin struct {
+	mockTransferPlugin
+}
+
+func (m *mockCockpitAndSanitizeSettingsPlugin) ExportCockpitItem(acc spi.StoredAccount, rawCreds json.RawMessage) (map[string]any, bool) {
+	var cm map[string]any
+	_ = json.Unmarshal(rawCreds, &cm)
+	return map[string]any{"email": acc.Identity, "token": cm["accessToken"]}, true
+}
+
+func (m *mockCockpitAndSanitizeSettingsPlugin) SanitizeSyncedSettings(incoming, local json.RawMessage) json.RawMessage {
+	var inM, locM map[string]any
+	_ = json.Unmarshal(incoming, &inM)
+	_ = json.Unmarshal(local, &locM)
+	if inM == nil {
+		inM = map[string]any{}
+	}
+	if v, ok := locM["localOnlyPath"]; ok {
+		inM["localOnlyPath"] = v
+	}
+	b, _ := json.Marshal(inM)
+	return b
+}
+
+func TestCockpitExportSyncPathPreservationAndBackupSecurity(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatalf("open vault: %v", err)
+	}
+	repo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatalf("new repo: %v", err)
+	}
+	defer repo.Close()
+	env := &hostenv.Env{
+		AppPaths:    foundation.AppPaths{DataDir: dir, BackupsDir: filepath.Join(dir, "backups")},
+		Home:        dir,
+		Isolated:    true,
+		SecretVault: vault,
+	}
+	plug := &mockCockpitAndSanitizeSettingsPlugin{mockTransferPlugin: mockTransferPlugin{id: "alpha"}}
+	svc := NewService(repo, env, &mockTransferHost{plugins: []spi.PlatformPlugin{plug}}, context.Background(), nil)
+	ctx := context.Background()
+
+	sealed, _ := env.SealSecret(`{"accessToken":"plain-tok-42"}`)
+	_, _, err = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		Platform: "alpha", Identity: "mig@example.com", CredentialsSealed: sealed,
+	})
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	// 1. cockpit_json export outputs plaintext JSON array via CockpitExportCapable.
+	exp, err := svc.ExportData(ctx, spi.ExportRequest{Mode: "cockpit_json", Platform: "alpha"})
+	if err != nil || exp.Encrypted || exp.AccountCount != 1 || !strings.Contains(exp.Content, "plain-tok-42") {
+		t.Fatalf("unexpected cockpit export: exp=%+v err=%v", exp, err)
+	}
+
+	// 2. CreateBackup refuses encrypted->vault downgrade when passphrase is empty.
+	if _, err := svc.CreateBackup(ctx, "manual", "encrypted", ""); err == nil {
+		t.Fatalf("expected error when creating encrypted backup with empty passphrase")
+	}
+
+	// 3. ListBackups returns real metadata (trigger, format, accountCount).
+	if _, err := svc.CreateBackup(ctx, "auto", "vault", ""); err != nil {
+		t.Fatalf("create auto vault backup: %v", err)
+	}
+	_, list := svc.ListBackups()
+	if len(list) != 1 || list[0].Trigger != "auto" || list[0].Format != "vault" || list[0].AccountCount != 1 {
+		t.Fatalf("unexpected backup list metadata: %+v", list)
+	}
+
+	// 4. ApplySyncBundle preserves local CustomClientPaths, LastBackupAt, and platform localOnlyPath via SettingsSyncSanitizer.
+	gs := repo.GetGlobalSettings(ctx)
+	gs.CustomClientPaths = map[string]string{"alpha": `C:\Local\alpha.exe`}
+	gs.AutoBackup.LastBackupAt = 1711111111000
+	_ = repo.SaveGlobalSettings(ctx, gs)
+	_ = repo.SavePlatformSettings(ctx, "alpha", json.RawMessage(`{"localOnlyPath":"D:\\local-wsl","flag":false}`))
+
+	remoteGs := gs
+	remoteGs.CustomClientPaths = map[string]string{"alpha": `/remote/other`}
+	remoteGs.AutoBackup.LastBackupAt = 0
+	remoteBundle := spi.PortableBundleV2{
+		Schema:         "mote.ai.bundle.v2",
+		GlobalSettings: &remoteGs,
+		PlatformSettings: map[string]json.RawMessage{
+			"alpha": json.RawMessage(`{"localOnlyPath":"/remote/wsl","flag":true}`),
+		},
+	}
+	if err := svc.ApplySyncBundle(ctx, remoteBundle, "replace"); err != nil {
+		t.Fatalf("ApplySyncBundle: %v", err)
+	}
+	afterGs := repo.GetGlobalSettings(ctx)
+	if afterGs.CustomClientPaths["alpha"] != `C:\Local\alpha.exe` || afterGs.AutoBackup.LastBackupAt != 1711111111000 {
+		t.Fatalf("local global settings not preserved: %+v", afterGs)
+	}
+	rawPlat := repo.GetPlatformSettings(ctx, "alpha")
+	var afterPlat map[string]any
+	_ = json.Unmarshal(rawPlat, &afterPlat)
+	if afterPlat["localOnlyPath"] != `D:\local-wsl` || afterPlat["flag"] != true {
+		t.Fatalf("SettingsSyncSanitizer did not preserve localOnlyPath: %+v", afterPlat)
+	}
+}

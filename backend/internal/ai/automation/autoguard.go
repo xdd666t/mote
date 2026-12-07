@@ -10,7 +10,7 @@ import (
 	"mote/backend/internal/ai/spi"
 )
 
-const autoSwitchCooldownMs = 90_000
+const autoSwitchCooldownMs = 180_000
 
 // EvaluateAutoGuard 评估指定平台的自动切号守卫（支持平台自定义 AutoGuardCapable，否则走通用百分比+严格分区隔离评估器）。
 func (c *Coordinator) EvaluateAutoGuard(ctx context.Context, platformID string) {
@@ -104,7 +104,7 @@ func EvaluatePercentGuard(cfg spi.PercentAutoSwitchConfig, accs []spi.StoredAcco
 	if cur.Unlimited || cur.RemainingPct == nil {
 		return spi.AutoSwitchDecision{}
 	}
-	if *cur.RemainingPct >= threshold {
+	if *cur.RemainingPct > threshold {
 		return spi.AutoSwitchDecision{}
 	}
 
@@ -124,8 +124,10 @@ func EvaluatePercentGuard(cfg spi.PercentAutoSwitchConfig, accs []spi.StoredAcco
 		if !MatchPercentScope(accs[i], cfg) {
 			continue
 		}
-		if !p.Unlimited && p.RemainingPct != nil && *p.RemainingPct <= *cur.RemainingPct {
-			continue
+		if !p.Unlimited {
+			if p.RemainingPct == nil || *p.RemainingPct <= threshold || *p.RemainingPct <= *cur.RemainingPct {
+				continue
+			}
 		}
 		if bestIdx < 0 || p.Score > projs[bestIdx].Score {
 			bestIdx = i
@@ -137,7 +139,7 @@ func EvaluatePercentGuard(cfg spi.PercentAutoSwitchConfig, accs []spi.StoredAcco
 	return spi.AutoSwitchDecision{
 		ShouldSwitch: true,
 		CandidateID:  accs[bestIdx].ID,
-		Reason:       fmt.Sprintf("剩余额度 %d%% 低于阈值 %d%%", *cur.RemainingPct, threshold),
+		Reason:       fmt.Sprintf("剩余额度 %d%% ≤ 阈值 %d%%", *cur.RemainingPct, threshold),
 		Restart:      cfg.RestartOnAutoSwitch,
 	}
 }

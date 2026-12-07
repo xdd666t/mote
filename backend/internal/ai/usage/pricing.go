@@ -19,6 +19,7 @@ import (
 const (
 	standardPricingDate = "2026-12-01"
 	fxRefreshURL        = "https://open.er-api.com/v6/latest/USD"
+	fxFallbackURL       = "https://api.frankfurter.app/latest?from=USD&to=CNY,HKD,EUR,GBP,JPY,KRW,SGD"
 )
 
 var (
@@ -162,7 +163,15 @@ func isDigits(s string) bool {
 }
 
 func ResolveRate(ev spi.UsageEvent, rates []spi.PricingRate, pricingMode string) (ResolvedRate, bool) {
-	key := NormalizeModelID(ev.Model)
+	return ResolveRateWithKey(ev, "", rates, pricingMode)
+}
+
+func ResolveRateWithKey(ev spi.UsageEvent, modelKeyOverride string, rates []spi.PricingRate, pricingMode string) (ResolvedRate, bool) {
+	rawModel := ev.Model
+	if strings.TrimSpace(modelKeyOverride) != "" {
+		rawModel = modelKeyOverride
+	}
+	key := NormalizeModelID(rawModel)
 	if key == "" || len(rates) == 0 {
 		return ResolvedRate{}, false
 	}
@@ -218,17 +227,31 @@ func ResolveRate(ev spi.UsageEvent, rates []spi.PricingRate, pricingMode string)
 	if matched == nil {
 		return ResolvedRate{}, false
 	}
-	if pricingMode == "standard" && matched.NextInput > 0 && matched.Until != "" {
+	hasScheduled := matched.Until != "" && (matched.NextInput > 0 || matched.NextOutput > 0)
+	if pricingMode == "standard" && hasScheduled {
 		return ResolvedRate{Input: matched.NextInput, Cache: matched.NextCache, Output: matched.NextOutput}, true
+	}
+	if hasScheduled {
+		day := time.Now().UTC().Format("2006-01-02")
+		if ev.TimestampMs > 0 {
+			day = time.UnixMilli(ev.TimestampMs).UTC().Format("2006-01-02")
+		}
+		if day >= matched.Until {
+			return ResolvedRate{Input: matched.NextInput, Cache: matched.NextCache, Output: matched.NextOutput}, true
+		}
 	}
 	return ResolvedRate{Input: matched.Input, Cache: matched.Cache, Output: matched.Output}, true
 }
 
 func EstimateEventCost(ev spi.UsageEvent, rates []spi.PricingRate, pricingMode string) (float64, bool) {
+	return EstimateEventCostWithKey(ev, "", rates, pricingMode)
+}
+
+func EstimateEventCostWithKey(ev spi.UsageEvent, modelKeyOverride string, rates []spi.PricingRate, pricingMode string) (float64, bool) {
 	if ev.CostUsd != nil && !math.IsNaN(*ev.CostUsd) && !math.IsInf(*ev.CostUsd, 0) && *ev.CostUsd > 0 {
 		return *ev.CostUsd, true
 	}
-	rate, ok := ResolveRate(ev, rates, pricingMode)
+	rate, ok := ResolveRateWithKey(ev, modelKeyOverride, rates, pricingMode)
 	if !ok {
 		return 0, false
 	}
@@ -240,12 +263,20 @@ func EstimateEventCost(ev spi.UsageEvent, rates []spi.PricingRate, pricingMode s
 }
 
 func EstimateCacheSavings(events []spi.UsageEvent, rates []spi.PricingRate, pricingMode string) float64 {
+	return EstimateCacheSavingsWithKey(events, rates, pricingMode, nil)
+}
+
+func EstimateCacheSavingsWithKey(events []spi.UsageEvent, rates []spi.PricingRate, pricingMode string, keyResolver func(spi.UsageEvent) string) float64 {
 	var total float64
 	for _, ev := range events {
 		if ev.CacheReadTokens <= 0 {
 			continue
 		}
-		rate, ok := ResolveRate(ev, rates, pricingMode)
+		override := ""
+		if keyResolver != nil {
+			override = keyResolver(ev)
+		}
+		rate, ok := ResolveRateWithKey(ev, override, rates, pricingMode)
 		if !ok {
 			continue
 		}
@@ -341,39 +372,71 @@ func (s *FXStore) Refresh(ctx context.Context, client *http.Client) error {
 	if client == nil {
 		client = &http.Client{Timeout: 8 * time.Second}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fxRefreshURL, nil)
-	if err != nil {
-		return err
+	sources := []struct {
+		url   string
+		label string
+	}{
+		{url: fxRefreshURL, label: "open.er-api.com"},
+		{url: fxFallbackURL, label: "api.frankfurter.app"},
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	var payload struct {
-		Rates map[string]float64 `json:"rates"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for code, meta := range spi.CurrencyCatalog {
-		if code == "USD" {
-			s.rates[code] = 1.0
+	var lastErr error
+	for _, src := range sources {
+		reqCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, src.url, nil)
+		if err != nil {
+			cancel()
+			lastErr = err
 			continue
 		}
-		if v, ok := payload.Rates[code]; ok && v >= meta.Min && v <= meta.Max {
-			s.rates[code] = math.Round(v*10000) / 10000
+		req.Header.Set("Accept", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			lastErr = err
+			continue
+		}
+		var payload struct {
+			Result string             `json:"result"`
+			Rates  map[string]float64 `json:"rates"`
+		}
+		decErr := json.NewDecoder(resp.Body).Decode(&payload)
+		_ = resp.Body.Close()
+		cancel()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 || decErr != nil || len(payload.Rates) == 0 {
+			if decErr != nil {
+				lastErr = decErr
+			}
+			continue
+		}
+		if payload.Result != "" && payload.Result != "success" {
+			continue
+		}
+		updated := false
+		s.mu.Lock()
+		for code, meta := range spi.CurrencyCatalog {
+			if code == "USD" {
+				s.rates[code] = 1.0
+				continue
+			}
+			if v, ok := payload.Rates[code]; ok && v >= meta.Min && v <= meta.Max {
+				s.rates[code] = math.Round(v*10000) / 10000
+				updated = true
+			}
+		}
+		if updated {
+			s.updatedAt = time.Now().UnixMilli()
+			s.source = src.label
+			if s.path != "" {
+				_ = os.MkdirAll(filepath.Dir(s.path), 0o700)
+				if b, mErr := json.Marshal(fxDiskRecord{Rates: s.rates, UpdatedAt: s.updatedAt, Source: s.source}); mErr == nil {
+					_ = persistence.AtomicWriteFile(s.path, b, 0o600)
+				}
+			}
+		}
+		s.mu.Unlock()
+		if updated {
+			return nil
 		}
 	}
-	s.updatedAt = time.Now().UnixMilli()
-	s.source = "open.er-api.com"
-	if s.path != "" {
-		_ = os.MkdirAll(filepath.Dir(s.path), 0o700)
-		if b, mErr := json.Marshal(fxDiskRecord{Rates: s.rates, UpdatedAt: s.updatedAt, Source: s.source}); mErr == nil {
-			_ = persistence.AtomicWriteFile(s.path, b, 0o600)
-		}
-	}
-	return nil
+	return lastErr
 }

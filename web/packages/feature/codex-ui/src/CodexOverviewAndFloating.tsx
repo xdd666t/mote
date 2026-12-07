@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Clock, FolderOpen, KeyRound } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import {
@@ -189,11 +189,47 @@ export const CodexAutoGuardSection: React.FC<{
     ...(ctx.settings.autoSwitch ?? {}),
   };
 
-  const patch = (next: Partial<CodexAutoSwitchConfig>) => {
-    void ctx.onSave({
-      ...ctx.settings,
-      autoSwitch: { ...autoSwitch, ...next },
-    });
+  const [draft, setDraft] = useState<CodexAutoSwitchConfig>(autoSwitch);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestSettingsRef = useRef(ctx.settings);
+  latestSettingsRef.current = ctx.settings;
+
+  useEffect(() => {
+    setDraft(autoSwitch);
+  }, [
+    autoSwitch.autoSwitchEnabled,
+    autoSwitch.primaryThreshold,
+    autoSwitch.secondaryThreshold,
+    autoSwitch.scopeMode,
+    autoSwitch.candidateGroupId,
+    autoSwitch.restartOnAutoSwitch,
+  ]);
+
+  useEffect(
+    () => () => {
+      if (debounceRef.current !== null) clearTimeout(debounceRef.current);
+    },
+    [],
+  );
+
+  const patchImmediate = (next: Partial<CodexAutoSwitchConfig>) => {
+    if (debounceRef.current !== null) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    const merged = { ...draft, ...next };
+    setDraft(merged);
+    void ctx.onSave({ ...latestSettingsRef.current, autoSwitch: merged });
+  };
+
+  const patchDebounced = (next: Partial<CodexAutoSwitchConfig>) => {
+    const merged = { ...draft, ...next };
+    setDraft(merged);
+    if (debounceRef.current !== null) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null;
+      void ctx.onSave({ ...latestSettingsRef.current, autoSwitch: merged });
+    }, 450);
   };
 
   return (
@@ -202,37 +238,37 @@ export const CodexAutoGuardSection: React.FC<{
         <AutoGuardToggleRow
           title="低额时自动切换最优备用号"
           desc="默认关闭；开启后自动从候选池挑选余量最高且健康的 Codex 账号接管"
-          checked={autoSwitch.autoSwitchEnabled}
-          onChange={(v) => patch({ autoSwitchEnabled: v })}
+          checked={draft.autoSwitchEnabled}
+          onChange={(v) => patchImmediate({ autoSwitchEnabled: v })}
         />
         <AutoGuardToggleRow
           title="自动切号时安全重启 Codex"
           desc="先结束进程树再经 MSIX/EXE 重新拉起，防止旧会话异常"
-          checked={autoSwitch.restartOnAutoSwitch}
-          onChange={(v) => patch({ restartOnAutoSwitch: v })}
+          checked={draft.restartOnAutoSwitch}
+          onChange={(v) => patchImmediate({ restartOnAutoSwitch: v })}
         />
       </AutoGuardSettingCard>
 
       <AutoGuardSettingCard>
         <AutoGuardNumberField
           label="5h 主窗口触发阈值 (%)"
-          value={autoSwitch.primaryThreshold}
+          value={draft.primaryThreshold}
           min={1}
           max={90}
-          onChange={(v) => patch({ primaryThreshold: v })}
+          onChange={(v) => patchDebounced({ primaryThreshold: v })}
         />
         <AutoGuardNumberField
           label="7d 周窗口触发阈值 (%)"
-          value={autoSwitch.secondaryThreshold}
+          value={draft.secondaryThreshold}
           min={1}
           max={90}
-          onChange={(v) => patch({ secondaryThreshold: v })}
+          onChange={(v) => patchDebounced({ secondaryThreshold: v })}
         />
         <AutoGuardScopeSelector
-          scopeMode={autoSwitch.scopeMode}
-          groupId={autoSwitch.candidateGroupId ?? ""}
+          scopeMode={draft.scopeMode}
+          groupId={draft.candidateGroupId ?? ""}
           groups={ctx.groups}
-          onChange={(scopeMode, candidateGroupId) => patch({ scopeMode, candidateGroupId })}
+          onChange={(scopeMode, candidateGroupId) => patchImmediate({ scopeMode, candidateGroupId })}
         />
       </AutoGuardSettingCard>
     </div>

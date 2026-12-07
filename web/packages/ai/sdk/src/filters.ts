@@ -236,12 +236,68 @@ function matchesProjection(
   return true;
 }
 
+function resolveEffectiveProjection(
+  proj: AccountProjection,
+  nowMs: number,
+): AccountProjection {
+  if (proj.health === "reauth" || proj.health === "abnormal" || nowMs <= 0) {
+    return proj;
+  }
+  const chips = proj.quotaChips;
+  if (chips && chips.length > 0) {
+    let anyExpired = false;
+    let minPct = 100;
+    let hasNumeric = false;
+    let nextReset = 0;
+    for (const c of chips) {
+      if (c.percentage < 0) continue;
+      hasNumeric = true;
+      const expired =
+        Boolean(c.resetAtMs && c.resetAtMs > 0 && nowMs >= c.resetAtMs) &&
+        !c.live?.anchorFromReset;
+      const pct = expired ? 100 : c.percentage;
+      if (expired) anyExpired = true;
+      if (pct < minPct) minPct = pct;
+      if (c.resetAtMs && c.resetAtMs > nowMs && (nextReset === 0 || c.resetAtMs < nextReset)) {
+        nextReset = c.resetAtMs;
+      }
+    }
+    if (!anyExpired || !hasNumeric) return proj;
+    return {
+      ...proj,
+      health: proj.health === "low" && minPct >= 20 ? "healthy" : proj.health,
+      score: Math.max(proj.score, minPct),
+      remainingPct: minPct,
+      resetAtMs: nextReset,
+    };
+  }
+  if (proj.resetAtMs && proj.resetAtMs > 0 && nowMs >= proj.resetAtMs) {
+    return {
+      ...proj,
+      health: proj.health === "low" ? "healthy" : proj.health,
+      score: Math.max(proj.score, 100),
+      remainingPct: 100,
+      resetAtMs: 0,
+    };
+  }
+  return proj;
+}
+
 export function filterAccountProjections(
   list: readonly AccountProjection[],
   filter: AccountTabFilterState,
-  opts?: { readonly activeAccountId?: string; readonly currentFirst?: boolean },
+  opts?: {
+    readonly activeAccountId?: string;
+    readonly currentFirst?: boolean;
+    readonly nowMs?: number;
+  },
 ): AccountProjection[] {
-  const out = list.filter((p) => matchesProjection(p, filter));
+  const nowMs = opts?.nowMs ?? Date.now();
+  const effective = new Map<string, AccountProjection>();
+  for (const p of list) {
+    effective.set(p.id, resolveEffectiveProjection(p, nowMs));
+  }
+  const out = list.filter((p) => matchesProjection(effective.get(p.id) ?? p, filter));
   const sortKey = normalizeSortBy(filter.sortBy);
   const sorted = [...out].sort((a, b) => {
     if (opts?.currentFirst && opts.activeAccountId) {
@@ -249,11 +305,13 @@ export function filterAccountProjections(
       const bAct = b.id === opts.activeAccountId ? 1 : 0;
       if (aAct !== bAct) return bAct - aAct;
     }
-    if (sortKey === "quota_desc") return b.score - a.score;
-    if (sortKey === "quota_asc") return a.score - b.score;
+    const ea = effective.get(a.id) ?? a;
+    const eb = effective.get(b.id) ?? b;
+    if (sortKey === "quota_desc") return eb.score - ea.score;
+    if (sortKey === "quota_asc") return ea.score - eb.score;
     if (sortKey === "reset_asc") {
-      const aR = a.resetAtMs && a.resetAtMs > 0 ? a.resetAtMs : Number.MAX_SAFE_INTEGER;
-      const bR = b.resetAtMs && b.resetAtMs > 0 ? b.resetAtMs : Number.MAX_SAFE_INTEGER;
+      const aR = ea.resetAtMs && ea.resetAtMs > 0 ? ea.resetAtMs : Number.MAX_SAFE_INTEGER;
+      const bR = eb.resetAtMs && eb.resetAtMs > 0 ? eb.resetAtMs : Number.MAX_SAFE_INTEGER;
       return aR - bR;
     }
     if (sortKey === "recent") return (b.lastUsedAt || 0) - (a.lastUsedAt || 0);
@@ -266,10 +324,22 @@ export function filterAccountProjections(
 export function filterAccountEnvelopes<TPayload, TQuota>(
   list: readonly PublicAccountEnvelope<TPayload, TQuota>[],
   filter: AccountTabFilterState,
-  opts?: { readonly activeAccountId?: string; readonly currentFirst?: boolean },
+  opts?: {
+    readonly activeAccountId?: string;
+    readonly currentFirst?: boolean;
+    readonly nowMs?: number;
+  },
 ): PublicAccountEnvelope<TPayload, TQuota>[] {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const effective = new Map<string, AccountProjection>();
+  for (const acc of list) {
+    effective.set(acc.id, resolveEffectiveProjection(acc.projection, nowMs));
+  }
   const out = list.filter((acc) =>
-    matchesProjection(acc.projection, filter, { groupId: acc.groupId, tags: acc.tags }),
+    matchesProjection(effective.get(acc.id) ?? acc.projection, filter, {
+      groupId: acc.groupId,
+      tags: acc.tags,
+    }),
   );
   const sortKey = normalizeSortBy(filter.sortBy);
   return [...out].sort((a, b) => {
@@ -278,20 +348,16 @@ export function filterAccountEnvelopes<TPayload, TQuota>(
       const bAct = b.id === opts.activeAccountId ? 1 : 0;
       if (aAct !== bAct) return bAct - aAct;
     }
+    const ea = effective.get(a.id) ?? a.projection;
+    const eb = effective.get(b.id) ?? b.projection;
     switch (sortKey) {
       case "quota_desc":
-        return b.projection.score - a.projection.score;
+        return eb.score - ea.score;
       case "quota_asc":
-        return a.projection.score - b.projection.score;
+        return ea.score - eb.score;
       case "reset_asc": {
-        const aR =
-          a.projection.resetAtMs && a.projection.resetAtMs > 0
-            ? a.projection.resetAtMs
-            : Number.MAX_SAFE_INTEGER;
-        const bR =
-          b.projection.resetAtMs && b.projection.resetAtMs > 0
-            ? b.projection.resetAtMs
-            : Number.MAX_SAFE_INTEGER;
+        const aR = ea.resetAtMs && ea.resetAtMs > 0 ? ea.resetAtMs : Number.MAX_SAFE_INTEGER;
+        const bR = eb.resetAtMs && eb.resetAtMs > 0 ? eb.resetAtMs : Number.MAX_SAFE_INTEGER;
         return aR - bR;
       }
       case "recent":

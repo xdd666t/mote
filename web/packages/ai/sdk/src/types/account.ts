@@ -123,6 +123,8 @@ export interface PlatformSummary {
   readonly checkinCapable?: number;
   readonly checkedIn?: number;
   readonly extraBadge?: string;
+  readonly extraBadgeHint?: string;
+  readonly extraBadgeTone?: "neutral" | "success" | "warning" | "danger";
   readonly activeAccount?: AccountProjection;
   readonly recommended?: AccountProjection;
 }

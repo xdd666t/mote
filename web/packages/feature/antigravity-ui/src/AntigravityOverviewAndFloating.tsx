@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Clock } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { MoteBadge, MoteProgressBar, MoteSwitch, showMoteToast } from "@mote/core-design-system";
@@ -169,11 +169,51 @@ export const AntigravityAutoGuardSection: React.FC<{
     ...(ctx.settings.autoSwitch ?? {}),
   };
 
-  const patch = (next: Partial<AntigravityAutoSwitchConfig>) => {
-    void ctx.onSave({
-      ...ctx.settings,
-      autoSwitch: { ...autoSwitch, ...next },
-    });
+  const [draft, setDraft] = useState<AntigravityAutoSwitchConfig>(autoSwitch);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestSettingsRef = useRef(ctx.settings);
+  latestSettingsRef.current = ctx.settings;
+
+  useEffect(() => {
+    setDraft(autoSwitch);
+  }, [
+    autoSwitch.autoSwitchEnabled,
+    autoSwitch.claudeEnabled,
+    autoSwitch.geminiEnabled,
+    autoSwitch.claudeThreshold,
+    autoSwitch.geminiThreshold,
+    autoSwitch.fiveHourThreshold,
+    autoSwitch.weeklyThreshold,
+    autoSwitch.scopeMode,
+    autoSwitch.candidateGroupId,
+    autoSwitch.restartOnAutoSwitch,
+  ]);
+
+  useEffect(
+    () => () => {
+      if (debounceRef.current !== null) clearTimeout(debounceRef.current);
+    },
+    [],
+  );
+
+  const patchImmediate = (next: Partial<AntigravityAutoSwitchConfig>) => {
+    if (debounceRef.current !== null) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    const merged = { ...draft, ...next };
+    setDraft(merged);
+    void ctx.onSave({ ...latestSettingsRef.current, autoSwitch: merged });
+  };
+
+  const patchDebounced = (next: Partial<AntigravityAutoSwitchConfig>) => {
+    const merged = { ...draft, ...next };
+    setDraft(merged);
+    if (debounceRef.current !== null) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null;
+      void ctx.onSave({ ...latestSettingsRef.current, autoSwitch: merged });
+    }, 450);
   };
 
   return (
@@ -182,26 +222,26 @@ export const AntigravityAutoGuardSection: React.FC<{
         <AutoGuardToggleRow
           title="低额时自动切换最优备用号"
           desc="默认关闭；开启后自动写入 Desktop / IDE / CLI 三端并记录切前快照"
-          checked={autoSwitch.autoSwitchEnabled}
-          onChange={(v) => patch({ autoSwitchEnabled: v })}
+          checked={draft.autoSwitchEnabled}
+          onChange={(v) => patchImmediate({ autoSwitchEnabled: v })}
         />
         <AutoGuardToggleRow
           title="监测 Claude 模型族"
           desc="默认关闭；低于下方阈值时触发预警或自动切换"
-          checked={Boolean(autoSwitch.claudeEnabled)}
-          onChange={(v) => patch({ claudeEnabled: v })}
+          checked={Boolean(draft.claudeEnabled)}
+          onChange={(v) => patchImmediate({ claudeEnabled: v })}
         />
         <AutoGuardToggleRow
           title="监测 Gemini 模型族"
           desc="默认关闭；低于下方阈值时触发预警或自动切换"
-          checked={Boolean(autoSwitch.geminiEnabled)}
-          onChange={(v) => patch({ geminiEnabled: v })}
+          checked={Boolean(draft.geminiEnabled)}
+          onChange={(v) => patchImmediate({ geminiEnabled: v })}
         />
         <AutoGuardToggleRow
           title="自动切号时重启 Antigravity"
           desc="关闭旧客户端进程并重新拉起以立即生效"
-          checked={autoSwitch.restartOnAutoSwitch}
-          onChange={(v) => patch({ restartOnAutoSwitch: v })}
+          checked={draft.restartOnAutoSwitch}
+          onChange={(v) => patchImmediate({ restartOnAutoSwitch: v })}
         />
       </AutoGuardSettingCard>
 
@@ -209,38 +249,38 @@ export const AntigravityAutoGuardSection: React.FC<{
         <div className="grid grid-cols-2 gap-2.5">
           <AutoGuardNumberField
             label="Claude 阈值 (%)"
-            value={autoSwitch.claudeThreshold}
+            value={draft.claudeThreshold}
             min={1}
             max={90}
-            onChange={(v) => patch({ claudeThreshold: v })}
+            onChange={(v) => patchDebounced({ claudeThreshold: v })}
           />
           <AutoGuardNumberField
             label="Gemini 阈值 (%)"
-            value={autoSwitch.geminiThreshold}
+            value={draft.geminiThreshold}
             min={1}
             max={90}
-            onChange={(v) => patch({ geminiThreshold: v })}
+            onChange={(v) => patchDebounced({ geminiThreshold: v })}
           />
           <AutoGuardNumberField
             label="5h 窗口阈值 (%)"
-            value={autoSwitch.fiveHourThreshold ?? 15}
+            value={draft.fiveHourThreshold ?? 15}
             min={1}
             max={90}
-            onChange={(v) => patch({ fiveHourThreshold: v })}
+            onChange={(v) => patchDebounced({ fiveHourThreshold: v })}
           />
           <AutoGuardNumberField
             label="Weekly 阈值 (%)"
-            value={autoSwitch.weeklyThreshold ?? 15}
+            value={draft.weeklyThreshold ?? 15}
             min={1}
             max={90}
-            onChange={(v) => patch({ weeklyThreshold: v })}
+            onChange={(v) => patchDebounced({ weeklyThreshold: v })}
           />
         </div>
         <AutoGuardScopeSelector
-          scopeMode={autoSwitch.scopeMode}
-          groupId={autoSwitch.candidateGroupId ?? ""}
+          scopeMode={draft.scopeMode}
+          groupId={draft.candidateGroupId ?? ""}
           groups={ctx.groups}
-          onChange={(scopeMode, candidateGroupId) => patch({ scopeMode, candidateGroupId })}
+          onChange={(scopeMode, candidateGroupId) => patchImmediate({ scopeMode, candidateGroupId })}
         />
       </AutoGuardSettingCard>
     </div>

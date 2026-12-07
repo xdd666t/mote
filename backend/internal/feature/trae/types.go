@@ -277,9 +277,17 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 }
 
 func (p *Plugin) ProjectSummary(accs []spi.StoredAccount, activeID string, nowMs int64) spi.PlatformSummary {
-	return hostenv.BuildStandardSummary(PlatformID, accs, activeID, func(a spi.StoredAccount) spi.AccountProjection {
+	sum := hostenv.BuildStandardSummary(PlatformID, accs, activeID, func(a spi.StoredAccount) spi.AccountProjection {
 		return p.ProjectAccount(a, nowMs)
 	})
+	today := time.UnixMilli(nowMs).Format("2006-01-02")
+	for _, a := range accs {
+		pl := decodePayload(a)
+		if pl.Checkin != nil && (pl.Checkin.CheckedInToday || (pl.Checkin.LastCheckinAt > 0 && time.UnixMilli(pl.Checkin.LastCheckinAt).Format("2006-01-02") == today)) {
+			sum.CheckedIn++
+		}
+	}
+	return sum
 }
 
 func (p *Plugin) ShouldAutoRefreshAccount(_ context.Context, acc spi.StoredAccount, force bool) bool {

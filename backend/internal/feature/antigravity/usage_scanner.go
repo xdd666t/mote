@@ -364,20 +364,119 @@ func readConversationDBEvents(dbPath, conversationID string) ([]spi.UsageEvent, 
 		_ = rows.Close()
 	}
 
-	type stepTiming struct{ created, viewable, finished, completed, started *float64 }
-	timings := map[int]stepTiming{}
-	if rows, sErr := db.Query("SELECT idx, metadata FROM steps ORDER BY idx"); sErr == nil {
+	coveredSteps := make(map[int]struct{})
+	coveredReqIDs := make(map[string]struct{})
+	type stepModelHint struct {
+		step, genIdx int
+		modelEnum    int64
+		modelName    string
+	}
+	var modelHints []stepModelHint
+	var knownExecEnum int64
+	for _, g := range gens {
+		if knownExecEnum == 0 && g.execEnum > 0 {
+			knownExecEnum = g.execEnum
+		}
+		maxStep := -1
+		for _, si := range g.steps {
+			coveredSteps[si] = struct{}{}
+			if si > maxStep {
+				maxStep = si
+			}
+		}
+		if g.req != "" {
+			coveredReqIDs[g.req] = struct{}{}
+		}
+		name := spi.NonEmptyOr(g.model, knownModelEnums[g.modelEnum])
+		if name != "" {
+			modelHints = append(modelHints, stepModelHint{step: maxStep, genIdx: g.idx, modelEnum: g.modelEnum, modelName: name})
+		}
+	}
+	resolvePrecedingModel := func(stepIdx int, mEnum int64) string {
+		var best, matching *stepModelHint
+		later := func(a, b *stepModelHint) bool {
+			return b == nil || a.step > b.step || (a.step == b.step && a.genIdx > b.genIdx)
+		}
+		for i := range modelHints {
+			h := &modelHints[i]
+			if h.step < 0 || h.step >= stepIdx {
+				continue
+			}
+			if later(h, best) {
+				best = h
+			}
+			if mEnum > 0 && h.modelEnum == mEnum && later(h, matching) {
+				matching = h
+			}
+		}
+		if matching != nil {
+			return matching.modelName
+		}
+		if mEnum > 0 && knownModelEnums[mEnum] != "" {
+			return knownModelEnums[mEnum]
+		}
+		if best != nil {
+			return best.modelName
+		}
+		return ""
+	}
+
+	hasStepType, hasStatus, hasPayload := false, false, false
+	if cols, cErr := db.Query("PRAGMA table_info(steps)"); cErr == nil {
+		for cols.Next() {
+			var cid, notnull, pk int
+			var name, ctype string
+			var dflt sql.NullString
+			if cols.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk) == nil {
+				switch name {
+				case "step_type":
+					hasStepType = true
+				case "status":
+					hasStatus = true
+				case "step_payload":
+					hasPayload = true
+				}
+			}
+		}
+		_ = cols.Close()
+	}
+
+	timings := map[int]agStepTiming{}
+	var cpRows []agCheckpointRow
+	stepSQL := "SELECT idx, metadata FROM steps ORDER BY idx"
+	if hasStepType && hasStatus {
+		stepSQL = "SELECT idx, step_type, status, metadata FROM steps ORDER BY idx"
+	} else if hasStepType {
+		stepSQL = "SELECT idx, step_type, metadata FROM steps ORDER BY idx"
+	}
+	if rows, sErr := db.Query(stepSQL); sErr == nil {
 		for rows.Next() {
-			var idx int
+			var idx, stepType, status int
 			var meta []byte
-			if rows.Scan(&idx, &meta) != nil {
+			var scanErr error
+			if hasStepType && hasStatus {
+				var stN, statN sql.NullInt64
+				scanErr = rows.Scan(&idx, &stN, &statN, &meta)
+				stepType, status = int(stN.Int64), int(statN.Int64)
+			} else if hasStepType {
+				var stN sql.NullInt64
+				scanErr = rows.Scan(&idx, &stN, &meta)
+				stepType = int(stN.Int64)
+			} else {
+				scanErr = rows.Scan(&idx, &meta)
+			}
+			if scanErr != nil {
 				continue
 			}
 			m := decodePBMessage(meta)
-			timings[idx] = stepTiming{
+			t := agStepTiming{
 				created: pbTimestampMs(m.firstBytes(1)), viewable: pbTimestampMs(m.firstBytes(6)),
 				finished: pbTimestampMs(m.firstBytes(7)), completed: pbTimestampMs(m.firstBytes(8)),
 				started: pbTimestampMs(m.firstBytes(32)),
+			}
+			timings[idx] = t
+			if hasStepType && stepType == 23 {
+				cpRows = append(cpRows, agCheckpointRow{idx: idx, status: status, meta: m, timing: t})
 			}
 		}
 		_ = rows.Close()
@@ -397,7 +496,7 @@ func readConversationDBEvents(dbPath, conversationID string) ([]spi.UsageEvent, 
 		}
 	}
 
-	events := make([]spi.UsageEvent, 0, len(gens))
+	events := make([]spi.UsageEvent, 0, len(gens)+len(cpRows))
 	for _, g := range gens {
 		if g.model == "" && g.errStr == "" && g.outTok == 0 && g.inTok == 0 && g.cacheTok == 0 {
 			continue
@@ -414,15 +513,35 @@ func readConversationDBEvents(dbPath, conversationID string) ([]spi.UsageEvent, 
 				}
 			}
 		}
-		var durMs, tps *float64
-		if g.ttftMs != nil && g.streamMs != nil {
-			v := *g.ttftMs + *g.streamMs
-			durMs = &v
+		role := g.role
+		if role == "" && knownExecEnum > 0 && g.modelEnum > 0 {
+			if g.modelEnum == knownExecEnum {
+				role = "execution"
+			} else {
+				role = "planner"
+			}
 		}
-		if g.outTok > 0 && g.streamMs != nil && *g.streamMs >= 500 {
-			v := math.Round((float64(g.outTok)*1000.0 / *g.streamMs)*10) / 10
-			tps = &v
+		ttftMs, streamMs := g.ttftMs, g.streamMs
+		var stepDurMs *float64
+		if len(g.steps) == 1 && (ttftMs == nil || streamMs == nil) {
+			if t, ok := timings[g.steps[0]]; ok {
+				start, end := t.created, t.finished
+				if start == nil {
+					start = t.started
+				}
+				if end == nil {
+					end = t.completed
+				}
+				if ttftMs == nil {
+					ttftMs = positiveElapsedMs(start, t.viewable)
+				}
+				if streamMs == nil {
+					streamMs = positiveElapsedMs(t.viewable, end)
+				}
+				stepDurMs = positiveElapsedMs(start, end)
+			}
 		}
+		spd := resolveAGRequestSpeed(g.outTok, ttftMs, streamMs, stepDurMs)
 		var hitPct *float64
 		if tot := g.inTok + g.cacheTok; tot > 0 {
 			v := math.Round((float64(g.cacheTok)/float64(tot)*100.0)*10) / 10
@@ -437,11 +556,13 @@ func readConversationDBEvents(dbPath, conversationID string) ([]spi.UsageEvent, 
 		evID := spi.NonEmptyOr(g.req, fmt.Sprintf("%s:%s:%d:%d:%s", conversationID, g.execID, g.idx, tsMs, g.model))
 		events = append(events, spi.UsageEvent{
 			ID: evID, ConversationID: conversationID, StepIndex: minStep, ProjectName: projName, ProjectPath: projPath,
-			TimestampMs: tsMs, Model: g.model, Role: g.role, InputTokens: g.inTok, CacheReadTokens: g.cacheTok,
+			TimestampMs: tsMs, Model: g.model, Role: role, InputTokens: g.inTok, CacheReadTokens: g.cacheTok,
 			OutputTokens: g.outTok, ThinkingTokens: g.thinkTok, ResponseTokens: g.respTok, CacheHitPercent: hitPct,
-			TTFTMs: g.ttftMs, StreamingMs: g.streamMs, DurationMs: durMs, TPS: tps,
+			TTFTMs: ttftMs, StreamingMs: streamMs, DurationMs: spd.DurationMs, TPSDurationMs: spd.TPSDurationMs,
+			TPS: spd.TPS, WholeTPS: spd.WholeTPS, TPSMode: spd.TPSMode,
 			Status: status, Error: g.errStr, Retries: g.retries, RetryErrors: g.retryErrs,
 		})
 	}
+	events = append(events, extractAGCheckpointEvents(db, cpRows, coveredSteps, coveredReqIDs, resolvePrecedingModel, conversationID, projName, projPath, hasStatus, hasPayload)...)
 	return events, true
 }

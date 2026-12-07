@@ -13,6 +13,7 @@ import (
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/ai/usage"
 	"mote/backend/internal/core/contract"
 )
 
@@ -24,7 +25,8 @@ type Plugin struct {
 	oauthMu sync.Mutex
 	pending *pendingOAuth
 
-	fetcher *traeUsageFetcher
+	fetcher    *traeUsageFetcher
+	calibrator *usage.QuotaCalibrator
 }
 
 var (
@@ -52,6 +54,7 @@ func (p *Plugin) Init(svc spi.RuntimeServices) {
 		cacheDir = filepath.Join(svc.Host.Paths().DataDir, "ai_usage", PlatformID)
 	}
 	p.fetcher = newTraeUsageFetcher(cacheDir)
+	p.calibrator = usage.NewQuotaCalibrator(cacheDir)
 }
 
 func (p *Plugin) Contract() contract.FeatureContract {

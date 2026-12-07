@@ -42,7 +42,7 @@ export interface BackupExportDialogProps {
   readonly onClose: () => void;
 }
 
-type ExportMode = "encrypted" | "sanitized";
+type ExportMode = "encrypted" | "sanitized" | "cockpit_json";
 
 interface ExportTrackMeta {
   readonly id: ExportMode;
@@ -50,7 +50,7 @@ interface ExportTrackMeta {
   readonly desc: string;
   readonly singleDesc: string;
   readonly badge: string;
-  readonly tone: "accent" | "success" | "neutral";
+  readonly tone: "accent" | "success" | "neutral" | "warning";
 }
 
 const ExportTracks: readonly ExportTrackMeta[] = [
@@ -69,6 +69,14 @@ const ExportTracks: readonly ExportTrackMeta[] = [
     singleDesc: "仅导出邮箱、套餐与配额统计（不含凭据、分组、标签与备注），适合对账或状态核对。",
     badge: "无凭据",
     tone: "neutral",
+  },
+  {
+    id: "cockpit_json",
+    title: "Cockpit 通用迁移",
+    desc: "导出兼容第三方 Cockpit 工具链的标准明文 JSON（含 Token 凭据），仅建议用于跨工具迁移。",
+    singleDesc: "导出兼容第三方 Cockpit 工具链的单账号明文 JSON（含 Token 凭据），迁移后请妥善清理。",
+    badge: "明文 JSON",
+    tone: "warning",
   },
 ];
 
@@ -99,6 +107,7 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
   const [platform, setPlatform] = useState<string>(initialPlatform || "all");
   const [passphrase, setPassphrase] = useState("");
   const [passConfirm, setPassConfirm] = useState("");
+  const [cockpitRiskAck, setCockpitRiskAck] = useState(false);
   const [backupPassphrase, setBackupPassphrase] = useState("");
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState("");
@@ -129,6 +138,7 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
     setPlatform(initialPlatform || "all");
     setPassphrase("");
     setPassConfirm("");
+    setCockpitRiskAck(false);
     setBackupPassphrase("");
     setErrorText("");
     setRestoreConfirm(null);
@@ -147,6 +157,9 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
     if (mode === "encrypted") {
       if (passphrase.trim().length < 4) return "请设置至少 4 位主密码用于 AES-256-GCM 加密";
       if (passphrase !== passConfirm) return "两次输入的主密码不一致";
+    }
+    if (mode === "cockpit_json" && !cockpitRiskAck) {
+      return "请先勾选确认明文凭据导出风险";
     }
     return null;
   };
@@ -168,7 +181,9 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
         const defName =
           mode === "encrypted"
             ? `mote_ai_encrypted_${stamp}.json`
-            : `mote_ai_sanitized_${stamp}.json`;
+            : mode === "cockpit_json"
+              ? `cockpit_${platform === "all" ? "all" : platform}_${stamp}.json`
+              : `mote_ai_sanitized_${stamp}.json`;
         const picked = await env.backend.call("host.pickSavePath", {
           title: "选择导出保存位置",
           defaultName: defName,
@@ -328,7 +343,7 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               {ExportTracks.map((tr) => {
                 const selected = mode === tr.id;
                 return (
@@ -338,6 +353,7 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
                     data-testid={`export-mode-${tr.id}`}
                     onClick={() => {
                       setMode(tr.id);
+                      setCockpitRiskAck(false);
                       setErrorText("");
                     }}
                     className="mote-focus-ring flex flex-col gap-1 rounded-[11px] p-3 text-left cursor-pointer transition-colors"
@@ -379,11 +395,44 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
               </div>
             )}
 
+            {mode === "cockpit_json" && (
+              <div
+                data-testid="export-cockpit-warning"
+                className="flex flex-col gap-2 rounded-[11px] p-3 text-xs"
+                style={{
+                  backgroundColor: "var(--mote-warning-soft, rgba(217, 119, 6, 0.1))",
+                  border: "1px solid var(--mote-warning)",
+                }}
+              >
+                <div className="flex items-start gap-2" style={{ color: "var(--mote-warning)" }}>
+                  <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                  <span className="leading-4">
+                    高风险提示：Cockpit 通用迁移导出为未加密明文 JSON，包含账号 Access Token / Refresh Token 等敏感凭据。请仅在可信本机迁移时使用，并在完成后立即删除明文文件。
+                  </span>
+                </div>
+                <label
+                  className="flex cursor-pointer items-center gap-2 text-[11px] font-medium"
+                  style={{ color: "var(--mote-text-primary)" }}
+                >
+                  <input
+                    type="checkbox"
+                    data-testid="export-cockpit-ack"
+                    checked={cockpitRiskAck}
+                    onChange={(e) => {
+                      setCockpitRiskAck(e.target.checked);
+                      if (e.target.checked) setErrorText("");
+                    }}
+                  />
+                  <span>我已知晓此文件包含明文凭据，将自行妥善保管并在迁移完成后及时销毁</span>
+                </label>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <MoteButton
                 variant="primary"
                 data-testid="export-save-file-btn"
-                disabled={busy}
+                disabled={busy || (mode === "cockpit_json" && !cockpitRiskAck)}
                 icon={<Download size={13} />}
                 onClick={() => void handleExport(true)}
               >
@@ -392,7 +441,7 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
               <MoteButton
                 variant="secondary"
                 data-testid="export-copy-btn"
-                disabled={busy}
+                disabled={busy || (mode === "cockpit_json" && !cockpitRiskAck)}
                 icon={<Copy size={13} />}
                 onClick={() => void handleExport(false)}
               >

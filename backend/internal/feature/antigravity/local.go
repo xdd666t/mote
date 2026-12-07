@@ -218,7 +218,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	writtenTargets = append(writtenTargets, fbPath)
 
 	if cfg.SyncCLI {
-		if st, sErr := os.Stat(cliDir); sErr == nil && st.IsDir() {
+		if os.MkdirAll(cliDir, 0o700) == nil {
 			if persistence.AtomicWriteFile(cliPath, payloadBytes, 0o600) == nil {
 				writtenTargets = append(writtenTargets, cliPath)
 			}
@@ -255,11 +255,6 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	writtenStr := strings.Join(writtenTargets, " | ")
 	if p.svc.SwitchSafety != nil {
 		p.svc.SwitchSafety.EmitDone(taskID, acc.Identity, warnText)
-		p.svc.SwitchSafety.RecordHistory(ctx, spi.SwitchHistoryEntry{
-			Platform: PlatformID, AccountID: acc.ID, AccountLabel: acc.Identity,
-			Trigger: spi.NonEmptyOr(opts.Trigger, "manual"), WrittenTarget: writtenStr,
-			SnapshotID: snapID, CreatedAt: time.Now().UnixMilli(),
-		})
 	}
 	return spi.SwitchResult{
 		Platform: PlatformID, AccountID: acc.ID, AccountLabel: acc.Identity,
@@ -400,19 +395,21 @@ func (p *Plugin) PrepareInstanceLaunch(ctx context.Context, req spi.InstanceLaun
 	if req.BoundAccount != nil && !req.UnboundBootstrap {
 		pl := decodePayload(*req.BoundAccount)
 		creds := p.openCredentials(*req.BoundAccount)
-		if access, refresh, idTok, expSec, err := p.ensureFreshToken(ctx, *req.BoundAccount, pl, creds); err == nil {
-			var credPl systemCredentialPayload
-			credPl.Token.AccessToken, credPl.Token.TokenType, credPl.Token.RefreshToken = access, "Bearer", refresh
-			credPl.Token.Expiry = time.Unix(expSec, 0).UTC().Format("2006-01-02T15:04:05.000000Z")
-			credPl.AuthMethod, credPl.IDToken = "consumer", idTok
-			if raw, mErr := json.Marshal(credPl); mErr == nil {
-				_ = persistence.AtomicWriteFile(filepath.Join(prof, ".gemini", agFallbackFileName), raw, 0o600)
-				_ = persistence.AtomicWriteFile(filepath.Join(prof, ".gemini", "antigravity-cli", agCLISessionFileName), raw, 0o600)
-			}
-			dbPath := filepath.Join(prof, "User", "globalStorage", "state.vscdb")
-			_ = os.MkdirAll(filepath.Dir(dbPath), 0o700)
-			_ = injectStateDB(ctx, dbPath, req.BoundAccount.Identity, pl, access, refresh, idTok, expSec)
+		access, refresh, idTok, expSec, err := p.ensureFreshToken(ctx, *req.BoundAccount, pl, creds)
+		if err != nil {
+			return spi.InstanceLaunchSpec{}, fmt.Errorf("刷新 Antigravity 绑定账号凭据失败: %w", err)
 		}
+		var credPl systemCredentialPayload
+		credPl.Token.AccessToken, credPl.Token.TokenType, credPl.Token.RefreshToken = access, "Bearer", refresh
+		credPl.Token.Expiry = time.Unix(expSec, 0).UTC().Format("2006-01-02T15:04:05.000000Z")
+		credPl.AuthMethod, credPl.IDToken = "consumer", idTok
+		if raw, mErr := json.Marshal(credPl); mErr == nil {
+			_ = persistence.AtomicWriteFile(filepath.Join(prof, ".gemini", agFallbackFileName), raw, 0o600)
+			_ = persistence.AtomicWriteFile(filepath.Join(prof, ".gemini", "antigravity-cli", agCLISessionFileName), raw, 0o600)
+		}
+		dbPath := filepath.Join(prof, "User", "globalStorage", "state.vscdb")
+		_ = os.MkdirAll(filepath.Dir(dbPath), 0o700)
+		_ = injectStateDB(ctx, dbPath, req.BoundAccount.Identity, pl, access, refresh, idTok, expSec)
 	}
 
 	if req.Instance.LaunchMode == "cli" {

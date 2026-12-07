@@ -101,7 +101,7 @@ export const AccountMetaDialog: React.FC<AccountMetaDialogProps> = ({
   }, [account, scopedRegisteredTags, fallbackTags]);
 
   useEffect(() => {
-    if (!account) return;
+    if (!open || !account) return;
     setNotes(account.notes ?? "");
     setSelectedTags([...(account.tags ?? [])]);
     setGroupId(account.groupId ?? "");
@@ -115,7 +115,7 @@ export const AccountMetaDialog: React.FC<AccountMetaDialogProps> = ({
     setFingerprintSelect(accountFingerprintId || "");
     prevScopedTagsRef.current = scopedRegisteredTags;
     extraSubmitRef.current = null;
-  }, [account?.id, account?.platform]);
+  }, [open, account?.id, account?.platform, accountProxy, accountFingerprintId]);
 
   useEffect(() => {
     if (!account) return;

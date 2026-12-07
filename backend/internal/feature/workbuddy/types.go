@@ -304,7 +304,8 @@ func (p *Plugin) ProjectSummary(accs []spi.StoredAccount, activeID string, nowMs
 	if totalLeft > 0 {
 		sum.ExtraBadge = fmt.Sprintf("总余 %s", hostenv.FormatCompactCredits(totalLeft))
 		if expiring > 0 {
-			sum.ExtraBadge += fmt.Sprintf(" · 临期 %s", hostenv.FormatCompactCredits(expiring))
+			sum.ExtraBadgeHint = fmt.Sprintf("24h临期 %s", hostenv.FormatCompactCredits(expiring))
+			sum.ExtraBadgeTone = "warning"
 		}
 	}
 	return sum

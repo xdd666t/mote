@@ -183,3 +183,67 @@ func TestTrayFilterMatchesFrontendAccountTabFilterSchema(t *testing.T) {
 		t.Fatalf("expected team-recent first when sortBy=recent & currentFirst=false, got %v", accountLabels)
 	}
 }
+
+type mockTaskbarPlugin struct{}
+
+func (mockTaskbarPlugin) Descriptor() spi.PlatformDescriptor { return spi.PlatformDescriptor{ID: "nova"} }
+func (mockTaskbarPlugin) Init(_ spi.RuntimeServices)         {}
+func (mockTaskbarPlugin) ProjectAccount(acc spi.StoredAccount, _ int64) spi.AccountProjection {
+	return spi.AccountProjection{ID: acc.ID, Platform: "nova"}
+}
+func (mockTaskbarPlugin) ProjectSummary(_ []spi.StoredAccount, _ string, _ int64) spi.PlatformSummary {
+	return spi.PlatformSummary{Platform: "nova"}
+}
+func (mockTaskbarPlugin) RefreshAccount(_ context.Context, _ spi.StoredAccount, _ bool) (spi.AccountMutation, error) {
+	return spi.AccountMutation{}, nil
+}
+func (mockTaskbarPlugin) SwitchAccount(_ context.Context, _ spi.StoredAccount, _ spi.SwitchOptions) (spi.SwitchResult, error) {
+	return spi.SwitchResult{}, nil
+}
+func (mockTaskbarPlugin) ImportLocal(_ context.Context, _ string) ([]spi.UpsertAccountCmd, error) {
+	return nil, nil
+}
+func (mockTaskbarPlugin) ReconcileClient(_ context.Context, _ []spi.StoredAccount, _ string) (spi.ClientStatus, string) {
+	return spi.ClientStatus{}, ""
+}
+func (mockTaskbarPlugin) ResolveExecutable(_ map[string]string) spi.ExecutableTarget {
+	return spi.ExecutableTarget{}
+}
+func (mockTaskbarPlugin) StopClient(_ context.Context, _ string) error   { return nil }
+func (mockTaskbarPlugin) LaunchClient(_ context.Context, _ string) error { return nil }
+func (mockTaskbarPlugin) FormatTaskbarQuota(base contract.TaskbarAIPlatformQuota, _ spi.StoredAccount, _ spi.AccountProjection, _ int64) contract.TaskbarAIPlatformQuota {
+	base.PrimaryLabel = "CUSTOM"
+	base.PrimaryText = "99%"
+	return base
+}
+
+func TestTrayTaskbarDelegationAndRecommendationTieBreakers(t *testing.T) {
+	p1 := spi.AccountProjection{ID: "a1", Platform: "nova", Title: "active@nova.dev", PlanLabel: "PRO", TierKey: "PRO", Score: 50, CanSwitch: true, Health: "healthy"}
+	p2 := spi.AccountProjection{ID: "a2", Platform: "nova", Title: "tie-low-sec@nova.dev", PlanLabel: "PRO", TierKey: "PRO", Score: 80, SecondaryScore: 40, Priority: 1, CanSwitch: true, Health: "healthy"}
+	p3 := spi.AccountProjection{ID: "a3", Platform: "nova", Title: "tie-high-sec@nova.dev", PlanLabel: "PRO", TierKey: "PRO", Score: 80, SecondaryScore: 95, Priority: 5, CanSwitch: true, Health: "healthy", RecommendReason: "高次级余量"}
+	ov := spi.OverviewSnapshot{
+		UpdatedAtMs: 1700000000000,
+		Platforms: []spi.OverviewPlatformCard{{
+			Descriptor:      spi.PlatformDescriptor{ID: "nova", DisplayName: "Nova", ShortName: "NV", MicroCode: "NV"},
+			ActiveAccountID: "a1",
+			Summary:         spi.PlatformSummary{Platform: "nova", Total: 3, ActiveAccount: &p1},
+			Accounts:        []spi.AccountProjection{p1, p2, p3},
+		}},
+	}
+
+	tb := BuildTaskbarQuotaSnapshotWith(ov, func(_, accID string) (spi.PlatformPlugin, spi.StoredAccount, bool) {
+		return mockTaskbarPlugin{}, spi.StoredAccount{ID: accID, Platform: "nova"}, true
+	})
+	if len(tb.Platforms) != 1 || tb.Platforms[0].PrimaryLabel != "CUSTOM" || tb.Platforms[0].PrimaryText != "99%" {
+		t.Fatalf("expected FormatTaskbarQuota delegation, got %+v", tb.Platforms)
+	}
+
+	contrib := BuildTrayContributionWithOptions(ov, map[string]string{"nova": `{"tierFilters":["PRO"]}`}, true)
+	if len(contrib.Items) != 1 || len(contrib.Items[0].Submenu) == 0 {
+		t.Fatalf("unexpected tray items: %+v", contrib.Items)
+	}
+	recLabel := contrib.Items[0].Submenu[0].Label
+	if !strings.Contains(recLabel, "[按筛选范围]") || !strings.Contains(recLabel, "tie-high-sec") {
+		t.Fatalf("expected scoped recommendation picking tie-high-sec, got %q", recLabel)
+	}
+}

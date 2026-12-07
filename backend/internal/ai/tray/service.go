@@ -100,6 +100,14 @@ func (s *Service) HandleTrayAction(ctx context.Context, actionID string) (bool, 
 
 // BuildTaskbarQuotaSnapshot 纯函数式消费 OverviewSnapshot + AccountProjection 构建任务栏微仪表数据，零平台分支。
 func BuildTaskbarQuotaSnapshot(ov spi.OverviewSnapshot) contract.TaskbarAIQuotaSnapshot {
+	return BuildTaskbarQuotaSnapshotWith(ov, nil)
+}
+
+// BuildTaskbarQuotaSnapshotWith 支持通过可选解析器向实现 spi.TaskbarQuotaCapable 的平台插件委派定制胶囊排版。
+func BuildTaskbarQuotaSnapshotWith(
+	ov spi.OverviewSnapshot,
+	resolveActive func(platformID, accountID string) (spi.PlatformPlugin, spi.StoredAccount, bool),
+) contract.TaskbarAIQuotaSnapshot {
 	nowMs := ov.UpdatedAtMs
 	if nowMs <= 0 {
 		nowMs = time.Now().UnixMilli()
@@ -124,7 +132,7 @@ func BuildTaskbarQuotaSnapshot(ov spi.OverviewSnapshot) contract.TaskbarAIQuotaS
 			active = &card.Accounts[0]
 		}
 		d := card.Descriptor
-		lbl := compactShortName(spi.NonEmptyOr(active.Title, active.Subtitle), privacy)
+		lbl := compactTaskbarShortName(spi.NonEmptyOr(active.Title, active.Subtitle), privacy)
 		plan := strings.ToUpper(strings.TrimSpace(active.PlanLabel))
 		item := contract.TaskbarAIPlatformQuota{
 			Platform:        d.ID,
@@ -175,6 +183,13 @@ func BuildTaskbarQuotaSnapshot(ov spi.OverviewSnapshot) contract.TaskbarAIQuotaS
 				item.SecondaryText = c0.ResetHint
 			}
 		}
+		if resolveActive != nil {
+			if plug, storedAcc, ok := resolveActive(d.ID, active.ID); ok {
+				if customizer, okC := plug.(spi.TaskbarQuotaCapable); okC {
+					item = customizer.FormatTaskbarQuota(item, storedAcc, *active, nowMs)
+				}
+			}
+		}
 		out = append(out, item)
 	}
 	return contract.TaskbarAIQuotaSnapshot{
@@ -221,15 +236,17 @@ func BuildTrayContributionWithOptions(ov spi.OverviewSnapshot, tabFilters map[st
 		var sub []contract.TrayMenuItemSpec
 		if rec := pickRecommendedProjection(visible, card.ActiveAccountID); rec != nil {
 			recLbl := compactShortName(spi.NonEmptyOr(rec.Title, rec.Subtitle), privacy)
-			prefix := "推荐切换"
+			prefix := "一键切到推荐号"
 			if scoped {
-				prefix = "推荐切换(筛选)"
+				prefix += " [按筛选范围]"
+			}
+			reason := strings.TrimSpace(rec.RecommendReason)
+			if reason == "" {
+				reason = strings.TrimSpace(rec.PrimaryMetric)
 			}
 			label := fmt.Sprintf("★ %s: %s", prefix, recLbl)
-			if rec.RecommendReason != "" {
-				label += " · " + rec.RecommendReason
-			} else if rec.PrimaryMetric != "" {
-				label += " · " + rec.PrimaryMetric
+			if reason != "" {
+				label = fmt.Sprintf("★ %s: %s (%s)", prefix, recLbl, reason)
 			}
 			sub = append(sub, contract.TrayMenuItemSpec{
 				ID:       "tray_rec_" + d.ID + "_" + rec.ID,
@@ -286,11 +303,65 @@ func pickRecommendedProjection(visible []spi.AccountProjection, activeID string)
 		if a.Health == "reauth" || a.Health == "abnormal" {
 			continue
 		}
-		if best == nil || a.Score > best.Score {
+		if best == nil || isBetterRecommendation(a, best) {
 			best = a
 		}
 	}
 	return best
+}
+
+func isBetterRecommendation(a, b *spi.AccountProjection) bool {
+	if a.Score != b.Score {
+		return a.Score > b.Score
+	}
+	if a.SecondaryScore != b.SecondaryScore {
+		return a.SecondaryScore > b.SecondaryScore
+	}
+	ta := genericTierRank(a.TierKey, a.PlanLabel)
+	tb := genericTierRank(b.TierKey, b.PlanLabel)
+	if ta != tb {
+		return ta > tb
+	}
+	return a.Priority < b.Priority
+}
+
+func genericTierRank(tierKey, planLabel string) int {
+	raw := strings.ToLower(strings.TrimSpace(tierKey + " " + planLabel))
+	switch {
+	case strings.Contains(raw, "ultra"), strings.Contains(raw, "max"), strings.Contains(raw, "enterprise"), strings.Contains(raw, "flagship"):
+		return 5
+	case strings.Contains(raw, "team"), strings.Contains(raw, "business"), strings.Contains(raw, "pro_plus"), strings.Contains(raw, "pro+"):
+		return 4
+	case strings.Contains(raw, "pro"), strings.Contains(raw, "plus"):
+		return 3
+	case strings.Contains(raw, "api"):
+		return 2
+	case strings.Contains(raw, "free"):
+		return 1
+	default:
+		return 0
+	}
+}
+
+func compactTaskbarShortName(raw string, privacy bool) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "--"
+	}
+	if idx := strings.IndexByte(s, '@'); idx > 0 {
+		s = s[:idx]
+	}
+	r := []rune(s)
+	if privacy {
+		if len(r) <= 2 {
+			return "***"
+		}
+		return string(r[:2]) + "***"
+	}
+	if len(r) > 7 {
+		return string(r[:6]) + "…"
+	}
+	return s
 }
 
 func formatHeaderCount(name string, vis, total int, scoped bool) string {
