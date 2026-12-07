@@ -1,5 +1,8 @@
 # Changelog Archive (v0.1)
 
+## v0.1.61 (2026-12-07)
+- 为全量账号池后台串行巡检（全平台）新增 10s 高频巡检档位，并消除手动刷新指定账号的额外延迟；实现：在 QuotaRefreshStrategySettings 新增向后兼容的 autoRefreshSeconds 字段与 AutoRefreshInterval 解析，在 RiskGuard 与 Antigravity 缓存 TTL 中按配置动态适配 10s 巡检节拍（429 风控退避仍严格生效），同时取消手动批量指定账号刷新（batch_refresh）的抖动等待、隔离强制刷新单飞键防止被后台非强制刷新吞并，并将手动单账号刷新后的次级用量同步与全平台总览广播异步化且单次构建返回平台快照；改动文件：backend/internal/ai/spi/types_settings.go、backend/internal/ai/hostenv/risk_guard.go、backend/internal/ai/automation/{coordinator,phased_refresh_test}.go、backend/internal/ai/runtime/{runtime,snapshots,rpc_handlers,runtime_test}.go、backend/internal/feature/antigravity/{quota,antigravity_test}.go、web/packages/ai/sdk/src/{types/infra,quickView}.ts、web/packages/ai/workbench/src/dialogs/{QuotaRefreshStrategyDialog,QuotaRefreshStrategySections}.tsx 及 web/packages/ai/workbench/src/__tests__/ai-workbench.test.tsx
+
 ## v0.1.60 (2026-12-07)
 - 精简 AI 账号导出与本地托管备份体积，修复新架构导出文件较旧版明显膨胀问题；原因系重构后各平台凭据块内冗余原始计费/配额响应报文未在导出时剥离且加密前使用带缩进 JSON 与默认 6 级 gzip，现新增 hostenv.StripJSONKeys 并在 WorkBuddy/Trae/Qoder/Kiro/Cursor 插件 SanitizeExportAccount 中剥离 quotaRaw、usageRaw 等缓存字段，加密导出与回收站导出改用紧凑 JSON、gzip.BestCompression（9 级）与紧凑信封，同时为本机托管备份新增向后兼容的 gzip 压缩；涉及 hostenv/env.go、spi/types_infra.go、transfer/{crypto,service,import,transfer_test}.go 及 5 平台 plugin.go 与单测
 

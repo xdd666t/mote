@@ -246,9 +246,13 @@ export const VaultStudio: React.FC<VaultStudioProps> = ({
     setApiStyle(k.apiStyle);
     setBaseUrl(k.baseUrl);
     setApiKey("");
-    setModelsText(k.freeModels.join(", "));
+    setModelsText((k.freeModels ?? []).join(", "));
     setDailyLimitText(k.dailyLimitText || "");
-    setExpiresDate(k.expiresAt ? new Date(k.expiresAt).toISOString().slice(0, 10) : "");
+    setExpiresDate(
+      k.expiresAt && Number.isFinite(k.expiresAt)
+        ? new Date(k.expiresAt).toISOString().slice(0, 10)
+        : "",
+    );
     setProxyId(k.proxyId || "");
     setProbeUrl(k.probeUrl || "");
     setNotes(k.notes || "");
@@ -514,7 +518,7 @@ export const VaultStudio: React.FC<VaultStudioProps> = ({
           }}
         >
           {keys.map((k) => {
-            const sb = STATUS_BADGE[k.status];
+            const sb = STATUS_BADGE[k.status] ?? STATUS_BADGE.unknown;
             const busy = Boolean(busyKeyIds[k.id]);
             const expText = formatDeadlineCountdown(k.expiresAt);
             return (
@@ -545,9 +549,9 @@ export const VaultStudio: React.FC<VaultStudioProps> = ({
                     {k.dailyLimitText && <span>{k.dailyLimitText}</span>}
                   </div>
 
-                  {k.freeModels.length > 0 && (
+                  {(k.freeModels ?? []).length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1">
-                      {k.freeModels.slice(0, 5).map((m) => (
+                      {(k.freeModels ?? []).slice(0, 5).map((m) => (
                         <span
                           key={m}
                           className="rounded px-1.5 py-0.5 font-mono text-[10px]"

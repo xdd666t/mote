@@ -19,7 +19,7 @@ import {
   type MainRouteId,
 } from "@mote/core-navigation";
 import { normalizeSettingsSnapshot } from "@mote/domain";
-import { useMoteTheme, WindowControls } from "@mote/core-design-system";
+import { MoteErrorBoundary, useMoteTheme, WindowControls } from "@mote/core-design-system";
 import { CommandPaletteDialog } from "./CommandPaletteDialog";
 import { GlobalDropOverlay } from "./GlobalDropOverlay";
 import { buildSideNavSections, ShellSidebarModes, ShellTestTags } from "./ShellContracts";
@@ -448,13 +448,27 @@ const ShellPageContent: React.FC<{
           <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden select-text">
             {visitedRoutes.map((routeId) => {
               const visible = routeId === activeRoute;
+              const routeMeta = getDefaultRouteMeta(routeId);
               return (
                 <div
                   key={routeId}
                   style={{ display: visible ? "block" : "none" }}
                   className="h-full w-full overflow-y-auto"
                 >
-                  {renderRouteBody(routeId)}
+                  <MoteErrorBoundary
+                    title={`「${routeMeta.label}」页面渲染异常`}
+                    description="该模块遇到意外渲染错误，其余模块仍可正常使用。"
+                    fallbackActionLabel={
+                      routeId !== MainRouteIds.toolbox ? "返回工具箱" : undefined
+                    }
+                    onFallbackAction={
+                      routeId !== MainRouteIds.toolbox
+                        ? () => store.getState().navigate(MainRouteIds.toolbox)
+                        : undefined
+                    }
+                  >
+                    {renderRouteBody(routeId)}
+                  </MoteErrorBoundary>
                 </div>
               );
             })}

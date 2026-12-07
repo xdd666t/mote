@@ -268,10 +268,10 @@ export const OverviewStudio: React.FC<OverviewStudioProps> = ({ onJumpTool }) =>
           </div>
           <div className="mt-1.5 flex items-baseline justify-between">
             <span className="font-mono text-base font-bold tabular-nums">
-              {snapshot?.policy.windowStart ?? "08:30"}–{snapshot?.policy.windowEnd ?? "10:30"}
+              {snapshot?.policy?.windowStart ?? "08:30"}–{snapshot?.policy?.windowEnd ?? "10:30"}
             </span>
-            <MoteBadge tone={snapshot?.policy.autoCheckinEnabled ? "success" : "neutral"}>
-              {snapshot?.policy.autoCheckinEnabled ? "守护中" : "仅手动"}
+            <MoteBadge tone={snapshot?.policy?.autoCheckinEnabled ? "success" : "neutral"}>
+              {snapshot?.policy?.autoCheckinEnabled ? "守护中" : "仅手动"}
             </MoteBadge>
           </div>
         </MoteCard>
@@ -292,7 +292,7 @@ export const OverviewStudio: React.FC<OverviewStudioProps> = ({ onJumpTool }) =>
             </div>
           ) : (
             <div className="mt-3 flex flex-col gap-2">
-              {ov?.aiPlatforms.map((plat) => (
+              {(ov?.aiPlatforms ?? []).map((plat) => (
                 <div
                   key={plat.platformId}
                   className="flex items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-xs"
@@ -376,7 +376,7 @@ export const OverviewStudio: React.FC<OverviewStudioProps> = ({ onJumpTool }) =>
                     )}
                   </div>
                   <span className="font-mono text-[9px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                    {pt.date.slice(8)}
+                    {(pt.date || "").slice(8)}
                   </span>
                 </div>
               );
@@ -394,13 +394,13 @@ export const OverviewStudio: React.FC<OverviewStudioProps> = ({ onJumpTool }) =>
               value={logFilter}
               onChange={setLogFilter}
               items={[
-                { id: "all", label: "全部", count: snapshot?.logs.length ?? 0 },
+                { id: "all", label: "全部", count: snapshot?.logs?.length ?? 0 },
                 { id: "ok", label: "成功" },
                 { id: "issue", label: "异常/人工" },
               ]}
             />
           </div>
-          {(snapshot?.logs.length ?? 0) > 0 && (
+          {(snapshot?.logs?.length ?? 0) > 0 && (
             <MoteButton
               size="sm"
               variant="ghost"

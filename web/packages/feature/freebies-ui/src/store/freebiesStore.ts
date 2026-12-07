@@ -269,7 +269,7 @@ export function createFreebiesStore(env: AppEnvironment): FreebiesStore {
             payload as unknown as Record<string, unknown>,
           )) as unknown as SmartSetupSiteResult;
           await loadSnapshot(true);
-          if (res.status === "needs_login") {
+          if (res?.status === "needs_login" && res.account && res.task) {
             set({
               activeLoginAssist: {
                 accountId: res.account.id,
@@ -304,7 +304,7 @@ export function createFreebiesStore(env: AppEnvironment): FreebiesStore {
             label,
           })) as unknown as SmartSetupSiteResult;
           await loadSnapshot(true);
-          if (res.status === "needs_login") {
+          if (res?.status === "needs_login" && res.account && res.task) {
             set({
               activeLoginAssist: {
                 accountId: res.account.id,
