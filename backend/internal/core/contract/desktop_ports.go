@@ -71,3 +71,22 @@ type PlatformUsageWindowHost interface {
 	MinimizeUsageWindow()
 	MaximizeUsageWindow()
 }
+
+// OAuthWebViewRequest 描述内置隔离 OAuth 授权拦截窗口的打开参数。
+type OAuthWebViewRequest struct {
+	LoginID             string
+	Title               string
+	AuthURL             string
+	CallbackSchemes     []string // 需要拦截的自定义协议 scheme（小写）
+	Width               int
+	Height              int
+	Incognito           bool // true 时使用临时隔离 Session，不残留 Cookie 与缓存
+	OnCallbackIntercept func(callbackURL string)
+	OnClosed            func()
+}
+
+// OAuthWebViewHost 由 desktophost 实现，为依赖自定义协议回调的 OAuth 流程提供内置隔离授权窗口。
+type OAuthWebViewHost interface {
+	OpenOAuthWindow(req OAuthWebViewRequest) error
+	CloseOAuthWindow(loginID string)
+}

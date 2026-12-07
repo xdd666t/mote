@@ -175,6 +175,22 @@ func TestSecretVaultDPAPIProtectionMigrationAndFailClosed(t *testing.T) {
 		t.Fatalf("corrupted vault.key must not be overwritten; got %q", string(afterCorrupt))
 	}
 
+	// 4. 跨平台 keychain:v1 / libsecret:v1 在非对应系统上也必须 Fail-Closed 拒绝覆盖
+	for _, foreign := range []string{"keychain:v1:deadbeef0011223344556677\n", "libsecret:v1:deadbeef0011223344556677\n"} {
+		fDir := t.TempDir()
+		fPath := filepath.Join(fDir, "vault.key")
+		if err = os.WriteFile(fPath, []byte(foreign), 0o600); err != nil {
+			t.Fatalf("write foreign vault.key failed: %v", err)
+		}
+		if _, err = OpenSecretVault(fDir); err == nil {
+			t.Fatalf("expected foreign keyring vault.key %q to fail closed", foreign)
+		}
+		afterForeign, _ := os.ReadFile(fPath)
+		if string(afterForeign) != foreign {
+			t.Fatalf("foreign vault.key must not be overwritten; got %q", string(afterForeign))
+		}
+	}
+
 	garbageDir := t.TempDir()
 	garbagePath := filepath.Join(garbageDir, "vault.key")
 	garbagePayload := []byte("not-valid-base64-at-all!!!\n")

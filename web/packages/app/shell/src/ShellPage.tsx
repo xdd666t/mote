@@ -116,6 +116,7 @@ const ShellPageContent: React.FC<{
     highlightEngineId,
     pendingRelay,
     appVersion,
+    platformKey,
   } = ShellStoreContext.useShallowSelector((s) => ({
     activeRoute: s.activeRoute,
     visitedRoutes: s.visitedRoutes,
@@ -125,7 +126,10 @@ const ShellPageContent: React.FC<{
     highlightEngineId: s.highlightEngineId,
     pendingRelay: s.pendingRelay,
     appVersion: s.appVersion,
+    platformKey: s.platformKey,
   }));
+  const isMacOS = platformKey.toLowerCase().startsWith("darwin/");
+  const cmdShortcutLabel = isMacOS ? "⌘K" : "Ctrl+K";
 
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 1280,
@@ -259,6 +263,7 @@ const ShellPageContent: React.FC<{
               className="flex h-full shrink-0 flex-col overflow-hidden"
               style={{
                 width: `${shellLayout.sidebarWidth}px`,
+                paddingTop: isMacOS ? "32px" : undefined,
                 backgroundColor: "var(--mote-rail-bg)",
                 borderRight: `${shellLayout.borderWidth}px solid var(--mote-border)`,
                 transition: resizingSidebar ? "none" : "width 140ms ease",
@@ -317,6 +322,7 @@ const ShellPageContent: React.FC<{
             className="flex h-[36px] shrink-0 items-center justify-between gap-2 px-2.5"
             style={
               {
+                paddingLeft: isMacOS && isHiddenSidebar ? "76px" : undefined,
                 backgroundColor: "var(--mote-surface)",
                 borderBottom: "1px solid var(--mote-border)",
                 WebkitAppRegion: "drag",
@@ -408,14 +414,14 @@ const ShellPageContent: React.FC<{
               <button
                 type="button"
                 data-testid="topbar-command-trigger"
-                title="快速搜索 (Ctrl+K)"
+                title={`快速搜索 (${cmdShortcutLabel})`}
                 aria-label="全局命令搜索"
                 onClick={() => store.getState().setCommandPaletteOpen(true)}
                 className="mote-focus-ring inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
                 style={{ color: "var(--mote-text-tertiary)" }}
               >
                 <Search size={13} strokeWidth={1.8} />
-                <span className="hidden md:inline font-mono text-[10px]">Ctrl+K</span>
+                <span className="hidden md:inline font-mono text-[10px]">{cmdShortcutLabel}</span>
               </button>
 
               <button
@@ -434,13 +440,17 @@ const ShellPageContent: React.FC<{
                 )}
               </button>
 
-              <div className="mx-0.5 h-3.5 w-px" style={{ backgroundColor: "var(--mote-border)" }} />
+              {!isMacOS && (
+                <>
+                  <div className="mx-0.5 h-3.5 w-px" style={{ backgroundColor: "var(--mote-border)" }} />
 
-              <WindowControls
-                onMinimize={() => store.getState().minimizeWindow()}
-                onMaximize={() => store.getState().maximizeWindow()}
-                onClose={() => store.getState().closeWindow()}
-              />
+                  <WindowControls
+                    onMinimize={() => store.getState().minimizeWindow()}
+                    onMaximize={() => store.getState().maximizeWindow()}
+                    onClose={() => store.getState().closeWindow()}
+                  />
+                </>
+              )}
             </div>
           </header>
 

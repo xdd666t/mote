@@ -1,5 +1,3 @@
-//go:build windows
-
 package desktophost
 
 import (
@@ -12,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -24,9 +24,9 @@ import (
 )
 
 const (
-	defaultPublicFeedURL = "https://github.com/xdd666t/mote/releases/latest/download/update-windows-amd64.json"
-	updateFeedEnvKey     = "MOTE_UPDATE_FEED_URL"
-	maxManifestReadBytes = 1 << 20
+	publicFeedURLTemplate = "https://github.com/xdd666t/mote/releases/latest/download/update-%s-%s.json"
+	updateFeedEnvKey      = "MOTE_UPDATE_FEED_URL"
+	maxManifestReadBytes  = 1 << 20
 )
 
 type mygoUpdateProvider struct {
@@ -50,10 +50,33 @@ func NewMyGoUpdateProvider(mirrorPrefixGetter func() string) contract.DesktopUpd
 	}
 }
 
+func isSelfUpdateBlockedByInstallPath(exePath string) bool {
+	norm := filepath.ToSlash(strings.TrimSpace(exePath))
+	if norm == "" {
+		return false
+	}
+	if runtime.GOOS == "darwin" && strings.Contains(norm, "/AppTranslocation/") {
+		// macOS Gatekeeper App Translocation 只读卷内禁止原地热更新
+		return true
+	}
+	if runtime.GOOS == "linux" {
+		for _, sysPrefix := range []string{"/usr/bin/", "/usr/lib/", "/snap/", "/app/"} {
+			if strings.HasPrefix(norm, sysPrefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (p *mygoUpdateProvider) Enabled() bool {
 	// mygo.Updater.Enabled 每次调用都会在安装目录父级创建并删除 .mygo-update-* 探针目录；
 	// 同一进程运行期安装目录不变，按单次探测缓存结果即可避免反复创建/删除目录。
 	p.enabledOnce.Do(func() {
+		if exe, err := os.Executable(); err == nil && isSelfUpdateBlockedByInstallPath(exe) {
+			p.enabled = false
+			return
+		}
 		p.enabled = mygo.Updater.Enabled()
 	})
 	return p.enabled
@@ -63,7 +86,7 @@ func (p *mygoUpdateProvider) resolveFeedURL() string {
 	if override := strings.TrimSpace(os.Getenv(updateFeedEnvKey)); override != "" {
 		return override
 	}
-	return defaultPublicFeedURL
+	return fmt.Sprintf(publicFeedURLTemplate, runtime.GOOS, runtime.GOARCH)
 }
 
 func (p *mygoUpdateProvider) resolveMirrorPrefix() string {

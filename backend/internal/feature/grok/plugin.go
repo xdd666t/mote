@@ -275,11 +275,22 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 			return spi.ExecutableTarget{InstallKind: "cli", ExePath: found}
 		}
 	}
-	if runtime.GOOS == "windows" && p.svc.Host != nil {
-		cands := []string{
-			filepath.Join(p.svc.Host.AppDataDir(), "npm", "grok.cmd"),
-			filepath.Join(p.svc.Host.HomeDir(), ".cargo", "bin", "grok.exe"),
-			filepath.Join(p.svc.Host.LocalAppDir(), "Programs", "grok", "grok.exe"),
+	if p.svc.Host != nil {
+		var cands []string
+		if runtime.GOOS == "windows" {
+			cands = []string{
+				filepath.Join(p.svc.Host.AppDataDir(), "npm", "grok.cmd"),
+				filepath.Join(p.svc.Host.HomeDir(), ".cargo", "bin", "grok.exe"),
+				filepath.Join(p.svc.Host.LocalAppDir(), "Programs", "grok", "grok.exe"),
+			}
+		} else {
+			cands = []string{
+				filepath.Join(p.svc.Host.HomeDir(), ".cargo", "bin", "grok"),
+				filepath.Join(p.svc.Host.HomeDir(), ".local", "bin", "grok"),
+			}
+			if !p.svc.Host.IsolatedHost() {
+				cands = append(cands, "/opt/homebrew/bin/grok", "/usr/local/bin/grok", "/usr/bin/grok")
+			}
 		}
 		for _, c := range cands {
 			if hostenv.FileExistsRegular(c) {

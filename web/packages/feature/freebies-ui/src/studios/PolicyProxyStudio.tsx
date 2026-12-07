@@ -105,7 +105,7 @@ export const PolicyProxyStudio: React.FC = () => {
           <div>
             <h3 className="text-[14px] font-semibold">独立代理池（支持免费 API Key 探活独立绑定）</h3>
             <p className="mt-0.5 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-              支持 HTTP / HTTPS / SOCKS5 / SOCKS5H（远端 DNS），代理认证密码经 Windows DPAPI 加密落盘
+              支持 HTTP / HTTPS / SOCKS5 / SOCKS5H（远端 DNS），代理认证密码经系统密钥库加密落盘
             </p>
           </div>
           <MoteButton size="sm" variant="primary" icon={<Plus size={13} />} onClick={openCreateProxy}>

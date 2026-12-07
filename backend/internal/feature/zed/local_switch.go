@@ -25,8 +25,9 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		restart = *opts.RestartClient
 	}
 	taskID := "sw_" + spi.RandomHex(4)
+	credTarget := zedCredTarget()
 	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存本机 Zed 系统凭据快照")
-	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, nil, [][2]string{{winCredTarget, "Zed Credential"}})
+	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, nil, [][2]string{{credTarget, "Zed Credential"}})
 
 	var custom map[string]string
 	if p.svc.Store != nil {
@@ -38,8 +39,8 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		_ = p.StopClient(ctx, "")
 	}
 
-	p.svc.SwitchSafety.EmitStage(taskID, 3, 4, label, "正在写入 Windows 凭据管理器")
-	if err := p.svc.Host.Creds().Write(winCredTarget, userID, []byte(creds.AccessToken)); err != nil {
+	p.svc.SwitchSafety.EmitStage(taskID, 3, 4, label, "正在写入"+hostenv.OSCredentialStoreLabel())
+	if err := p.svc.Host.Creds().Write(credTarget, userID, []byte(creds.AccessToken)); err != nil {
 		return spi.SwitchResult{}, fmt.Errorf("写入 Zed 系统凭据失败: %w", err)
 	}
 
@@ -60,7 +61,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		AccountID:     acc.ID,
 		AccountLabel:  label,
 		SnapshotID:    snapID,
-		WrittenTarget: "已写入系统凭据库 (zed:url=https://zed.dev)",
+		WrittenTarget: fmt.Sprintf("已写入 %s (%s)", hostenv.OSCredentialStoreLabel(), credTarget),
 		Restarted:     restarted,
 		RestartWarn:   warn,
 	}, nil
@@ -70,17 +71,18 @@ func (p *Plugin) ImportLocal(ctx context.Context, _ string) ([]spi.UpsertAccount
 	if p.svc.Host == nil || p.svc.Host.Creds() == nil {
 		return nil, errors.New("系统凭据服务不可用")
 	}
-	userID, accessTokenBytes, found, err := p.svc.Host.Creds().ReadWithUser(winCredTarget)
+	credTarget := zedCredTarget()
+	userID, accessTokenBytes, found, err := p.svc.Host.Creds().ReadWithUser(credTarget)
 	if err != nil {
 		return nil, fmt.Errorf("读取本机 Zed 系统凭据失败: %w", err)
 	}
 	if !found {
-		return nil, errors.New("未在本机系统凭据库（zed:url=https://zed.dev）中找到 Zed 登录态")
+		return nil, fmt.Errorf("未在本机系统凭据库（%s）中找到 Zed 登录态", credTarget)
 	}
 	userID = strings.TrimSpace(userID)
 	accessToken := strings.TrimSpace(string(accessTokenBytes))
 	if userID == "" || accessToken == "" {
-		return nil, errors.New("未在本机系统凭据库（zed:url=https://zed.dev）中找到 Zed 登录态")
+		return nil, fmt.Errorf("未在本机系统凭据库（%s）中找到 Zed 登录态", credTarget)
 	}
 	cmd, err := p.buildUpsertFromCredentials(ctx, userID, accessToken, "")
 	if err != nil {

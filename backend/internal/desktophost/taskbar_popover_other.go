@@ -2,8 +2,26 @@
 
 package desktophost
 
-import "mote/backend/internal/core/contract"
+import (
+	"runtime"
 
-func positionTaskbarPopoverNative(_ uintptr, _ contract.TaskbarAnchorRect, _, _ int) {}
+	"github.com/egoist/mygo"
 
-func isPopoverWindowFocused(_ uintptr) bool { return true }
+	"mote/backend/internal/core/contract"
+)
+
+func positionTaskbarPopoverNative(win *mygo.Window, anchor contract.TaskbarAnchorRect, logicalW, logicalH int) {
+	if win == nil || win.IsDestroyed() {
+		return
+	}
+	work := mygo.Screen.PrimaryDisplay().WorkArea
+	x, y := computeUnixPopoverPosition(work.X, work.Y, work.Width, work.Height, anchor, logicalW, logicalH, runtime.GOOS == "darwin")
+	win.SetPosition(x, y)
+}
+
+func isPopoverWindowFocused(win *mygo.Window) bool {
+	if win == nil || win.IsDestroyed() {
+		return false
+	}
+	return win.IsFocused()
+}

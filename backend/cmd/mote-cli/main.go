@@ -16,6 +16,17 @@ func execute(args []string) int {
 		printUsage()
 		return 0
 	}
+
+	// 用户态自动化与本机 MCP 命令（无需位于源码仓库内）
+	switch args[0] {
+	case "doctor":
+		return cli.RunDoctorCommand(args[1:], os.Stdout, os.Stderr)
+	case "account":
+		return cli.RunAccountCommand(args[1:], os.Stdout, os.Stderr)
+	case "mcp":
+		return cli.RunMCPCommand(args[1:], os.Stdin, os.Stdout, os.Stderr)
+	}
+
 	if len(args) < 2 {
 		fmt.Fprintf(os.Stderr, "[mote-cli] 缺少子命令，当前参数: %v\n", args)
 		printUsage()
@@ -38,6 +49,7 @@ func execute(args []string) int {
 		"installer-path": true,
 		"notes":          true,
 		"compression":    true,
+		"arch":           true,
 	}
 	flags := cli.ParseArgsFlexible(args[2:], valFlags)
 
@@ -118,6 +130,38 @@ func execute(args []string) int {
 			Compression: flags.Strings["compression"],
 		})
 
+	case "macos:build-app":
+		return cli.BuildMacOSApp(repoRoot, cli.UnixBuildOptions{
+			Arch:     flags.Strings["arch"],
+			SkipWeb:  flags.Bools["skip-web"],
+			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
+		})
+	case "macos:build-dmg":
+		return cli.BuildMacOSDMG(repoRoot, cli.UnixBuildOptions{
+			Arch:     flags.Strings["arch"],
+			SkipWeb:  flags.Bools["skip-web"],
+			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
+		})
+
+	case "linux:build-bin":
+		return cli.BuildLinuxBin(repoRoot, cli.UnixBuildOptions{
+			Arch:     flags.Strings["arch"],
+			SkipWeb:  flags.Bools["skip-web"],
+			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
+		})
+	case "linux:build-deb":
+		return cli.BuildLinuxDeb(repoRoot, cli.UnixBuildOptions{
+			Arch:     flags.Strings["arch"],
+			SkipWeb:  flags.Bools["skip-web"],
+			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
+		})
+	case "linux:build-appimage":
+		return cli.BuildLinuxAppImage(repoRoot, cli.UnixBuildOptions{
+			Arch:     flags.Strings["arch"],
+			SkipWeb:  flags.Bools["skip-web"],
+			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
+		})
+
 	case "release:keygen":
 		return cli.GenerateMygoUpdateKeypair(repoRoot, flags.Bools["force"])
 	case "release:build-and-package":
@@ -162,8 +206,13 @@ func printUsage() {
   go -C backend run ./cmd/mote-cli <group> <command> [options]
 
 支持的领域与命令:
+  doctor      [--data-dir <dir>] [--json]                                         检查本机 Mote 后台连通性与账号概览
+  account     platforms | list <platform> | quota <platform> <id> [--refresh] | switch <platform> <id> [--launch|--no-launch] [--target <v>]
+  mcp         serve [--data-dir <dir>]                                            启动本机 stdio MCP Server（零外部依赖）
   arch        gen-rpc [--feature <id>] | gen-trace [--feature <id>] | gen-contracts [--feature <id>] | check [--scope <id>] [--base <ref>] | test-feature <id>
   changelog   next-version | add <entry>... | bump [--notes <text>] | check | normalize
   windows     generate-icon | stop-processes [--root <dir>] | build-exe [--skip-tests] [--force-web] | build-installer [--skip-tests] [--force-web] [--compression fast|normal|max]
+  macos       build-app [--arch arm64|amd64] [--skip-web] | build-dmg [--arch arm64|amd64] [--skip-web]
+  linux       build-bin [--arch amd64|arm64] [--skip-web] | build-deb [--arch amd64|arm64] [--skip-web] | build-appimage [--arch amd64|arm64] [--skip-web]
   release     keygen [--force] | build-and-package [--skip-tests] [--force-web] [--compression fast|normal|max] | publish-release [--bump-version] [--no-bump] [--rebuild] [--force-web] [--compression fast|normal|max] [--force-update] [--draft] [--prerelease] [--overwrite-existing] [--dry-run] [--notes <text>] [--version <x.y.z>]`)
 }

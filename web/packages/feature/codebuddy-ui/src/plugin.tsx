@@ -3,6 +3,7 @@ import { maskIdentity } from "@mote/ai-sdk";
 import { CodeBuddyAccountCard } from "./CodeBuddyAccountCard";
 import { CodeBuddyDetailBody } from "./CodeBuddyDetailBody";
 import { CodeBuddyIcon } from "./CodeBuddyIcon";
+import { CodeBuddyLinkageSection } from "./CodeBuddyLinkageSection";
 import {
   ActiveCodeBuddySummary,
   CodeBuddyCheckinToolbarExtra,
@@ -47,6 +48,9 @@ export const codebuddyAIPlugin: AIPlatformClientPlugin<CodeBuddyPayload, CodeBud
   ],
   supportsExtensionsIsolation: true,
   supportsLocalStateBootstrap: true,
+  supportsCliInstance: true,
+  cliInstanceLabel: "CodeBuddy CLI",
+  launchCliCommand: "codebuddy",
   refreshProfileTags: ["CN / Global 严格隔离", "个人资源包 & 企业用量", "CN 每日签到"],
   refreshTransportDesc:
     "严格按分区域名（codebuddy.cn / codebuddy.ai）刷新令牌、查询资源包或企业用量；国内版额外同步每日签到状态。",
@@ -56,6 +60,7 @@ export const codebuddyAIPlugin: AIPlatformClientPlugin<CodeBuddyPayload, CodeBud
   clientPathEntries: [
     { key: "codebuddy_cn", label: "CodeBuddy CN" },
     { key: "codebuddy", label: "CodeBuddy 国际版" },
+    { key: "codebuddy_cli", label: "CodeBuddy Code CLI (cbc)" },
   ],
   getDetailTitle: () => "CodeBuddy 分区与积分详情",
   order: 100,
@@ -120,4 +125,5 @@ export const codebuddyAIPlugin: AIPlatformClientPlugin<CodeBuddyPayload, CodeBud
   renderImportLocalExtras: (ctx) => <CodeBuddyPartitionPickerExtra ctx={ctx} />,
   renderImportAuthExtras: (ctx) => <CodeBuddyPartitionPickerExtra ctx={ctx} />,
   renderImportTokenExtras: (ctx) => <CodeBuddyPartitionPickerExtra ctx={ctx} />,
+  renderLinkageSettingsSection: (ctx) => <CodeBuddyLinkageSection ctx={ctx} />,
 };

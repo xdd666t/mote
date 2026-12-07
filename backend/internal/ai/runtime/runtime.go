@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -94,14 +93,7 @@ func NewRuntime(
 	plugins ...spi.PlatformPlugin,
 ) (*Runtime, error) {
 	home, _ := os.UserHomeDir()
-	appData := os.Getenv("APPDATA")
-	localApp := os.Getenv("LOCALAPPDATA")
-	if appData == "" && home != "" {
-		appData = filepath.Join(home, "AppData", "Roaming")
-	}
-	if localApp == "" && home != "" {
-		localApp = filepath.Join(home, "AppData", "Local")
-	}
+	appData, localApp := hostenv.ResolveOSUserDataDirs(home, false)
 	return newRuntimeInternal(paths, ps, vault, logger, onBroadcast, home, appData, localApp, false, hostenv.OSCredentialStore{}, hostenv.OSClientLauncher{}, plugins)
 }
 
@@ -115,8 +107,7 @@ func NewRuntimeWithHome(
 	onBroadcast func(topic string, payload any),
 	plugins ...spi.PlatformPlugin,
 ) (*Runtime, error) {
-	appData := filepath.Join(home, "AppData", "Roaming")
-	localApp := filepath.Join(home, "AppData", "Local")
+	appData, localApp := hostenv.ResolveOSUserDataDirs(home, true)
 	return newRuntimeInternal(paths, ps, vault, logger, onBroadcast, home, appData, localApp, true, hostenv.NewMemoryCredentialStore(), hostenv.OSClientLauncher{}, plugins)
 }
 
@@ -190,6 +181,13 @@ func newRuntimeInternal(
 
 	rt.RegisterPlugins(plugins...)
 	return rt, nil
+}
+
+// SetOAuthWebViewHost 注入内置隔离 OAuth 拦截窗口宿主端口（由桌面壳在启动时装配，可为空）。
+func (r *Runtime) SetOAuthWebViewHost(host contract.OAuthWebViewHost) {
+	if r != nil && r.Env != nil {
+		r.Env.SetOAuthWebViewHost(host)
+	}
 }
 
 // RegisterPlugins 按 Descriptor().Order 注册并初始化所有 AI 平台插件。

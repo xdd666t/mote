@@ -122,7 +122,9 @@ export const ImportWizardOAuthTab: React.FC<ImportWizardOAuthTabProps> = ({
               {activeOAuth.status === "completed" && activeOAuth.warning && <AlertTriangle size={13} style={{ color: "var(--mote-warning)" }} />}
               {activeOAuth.status === "failed" && <XCircle size={13} style={{ color: "var(--mote-danger)" }} />}
               {activeOAuth.status === "pending"
-                ? "等待浏览器完成授权..."
+                ? activeOAuth.builtinWindow
+                  ? "等待内置授权窗口完成登录..."
+                  : "等待浏览器完成授权..."
                 : activeOAuth.status === "completed"
                   ? activeOAuth.warning
                     ? "授权已同步，但账号当前受限"
@@ -132,7 +134,7 @@ export const ImportWizardOAuthTab: React.FC<ImportWizardOAuthTabProps> = ({
             {activeOAuth.status !== "completed" && activeOAuth.authUrl && (
               <div className="flex items-center gap-1.5">
                 <MoteButton size="sm" variant="ghost" icon={<ExternalLink size={12} />} onClick={() => onOpenExternal(activeOAuth.authUrl)}>
-                  重开链接
+                  {activeOAuth.builtinWindow ? "外部浏览器打开" : "重开链接"}
                 </MoteButton>
                 <MoteButton size="sm" variant="ghost" icon={<Copy size={12} />} onClick={() => onCopyText(activeOAuth.authUrl, "授权链接")}>
                   复制
@@ -191,13 +193,13 @@ export const ImportWizardOAuthTab: React.FC<ImportWizardOAuthTabProps> = ({
             </p>
           )}
           {activeOAuth.status === "pending" &&
-            activeOAuth.mode === "browser" &&
+            (activeOAuth.mode === "browser" || activeOAuth.mode === "callback" || activeOAuth.mode === "webview") &&
             plugin?.supportsManualOAuthCallback !== false && (
               <div className="flex items-center gap-2 pt-1">
                 <MoteInput
                   value={callbackUrl}
                   onChange={(e) => setCallbackUrl(e.target.value)}
-                  placeholder="若未自动回调，粘贴浏览器地址栏 http://localhost:... 链接"
+                  placeholder="若未自动回调，粘贴浏览器或客户端回调链接"
                 />
                 <MoteButton
                   variant="secondary"

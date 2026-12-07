@@ -185,14 +185,31 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 func (p *Plugin) resolveChannelExecutable(ch string, customPaths map[string]string) spi.ExecutableTarget {
 	spec := specForChannel(ch)
 	if customPaths != nil {
-		if c := strings.TrimSpace(customPaths[spec.Channel]); c != "" && hostenv.FileExistsRegular(c) {
+		if c := strings.TrimSpace(customPaths[spec.Channel]); c != "" && hostenv.AppTargetExists(c) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
 		}
-		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.FileExistsRegular(c) {
+		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.AppTargetExists(c) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
 		}
 	}
-	if runtime.GOOS == "windows" && p.svc.Host != nil {
+	if p.svc.Host == nil {
+		return spi.ExecutableTarget{InstallKind: "none"}
+	}
+	if runtime.GOOS != "windows" {
+		macApps := []string{"Qoder.app"}
+		linuxBins := []string{"qoder"}
+		linuxPaths := []string{"/usr/bin/qoder", "/opt/Qoder/qoder"}
+		if spec.IsCN {
+			macApps = []string{"Qoder CN.app", "QoderCN.app"}
+			linuxBins = []string{"qoder-cn", "qodercn"}
+			linuxPaths = []string{"/usr/bin/qoder-cn", "/opt/Qoder CN/qoder-cn"}
+		}
+		if found := hostenv.FindDesktopApp(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), macApps, linuxBins, linuxPaths); found != "" {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
+		}
+		return spi.ExecutableTarget{InstallKind: "none"}
+	}
+	if runtime.GOOS == "windows" {
 		local := p.svc.Host.LocalAppDir()
 		var folderNames []string
 		if spec.IsCN {

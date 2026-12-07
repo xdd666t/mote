@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -42,7 +43,7 @@ func (p *Plugin) fallbackPath() string {
 
 func (p *Plugin) detectLocalCredential() (bool, string) {
 	if raw, found, err := p.svc.Host.Creds().Read(agWinCredTarget); err == nil && found && len(raw) > 0 {
-		return true, "Windows 凭据管理器 (" + agWinCredTarget + ")"
+		return true, hostenv.OSCredentialStoreLabel() + " (" + agWinCredTarget + ")"
 	}
 	fb := p.fallbackPath()
 	if hostenv.FileExistsRegular(fb) {
@@ -204,14 +205,23 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	if err != nil {
 		return spi.SwitchResult{}, err
 	}
-	if len(payloadBytes) > agWinCredMaxPayloadBytes {
+	if runtime.GOOS == "windows" && len(payloadBytes) > agWinCredMaxPayloadBytes {
 		return spi.SwitchResult{}, errors.New("Antigravity 凭据超过 Windows 凭据管理器 2560B 上限，已中止写入")
 	}
-	writtenTargets := make([]string, 0, 5)
-	if err = p.svc.Host.Creds().Write(agWinCredTarget, agWinCredUser, payloadBytes); err != nil {
-		return spi.SwitchResult{}, fmt.Errorf("写入 Antigravity 系统凭据失败: %w", err)
+	credPayload := payloadBytes
+	if runtime.GOOS == "darwin" {
+		// macOS Keychain 中 Antigravity / go-keyring 读取 go-keyring-base64: 封装的 JSON
+		credPayload = []byte("go-keyring-base64:" + base64.StdEncoding.EncodeToString(payloadBytes))
 	}
-	writtenTargets = append(writtenTargets, "CredManager:"+agWinCredTarget)
+	writtenTargets := make([]string, 0, 5)
+	if err = p.svc.Host.Creds().Write(agWinCredTarget, agWinCredUser, credPayload); err != nil {
+		if runtime.GOOS == "windows" {
+			return spi.SwitchResult{}, fmt.Errorf("写入 Antigravity 系统凭据失败: %w", err)
+		}
+		warns = append(warns, fmt.Sprintf("写入 %s 失败（已回退磁盘凭据文件）: %v", hostenv.OSCredentialStoreLabel(), err))
+	} else {
+		writtenTargets = append(writtenTargets, "Keyring:"+agWinCredTarget)
+	}
 	if err = persistence.AtomicWriteFile(fbPath, payloadBytes, 0o600); err != nil {
 		return spi.SwitchResult{}, fmt.Errorf("写入 Antigravity 桌面回退凭据失败: %w", err)
 	}
@@ -457,6 +467,13 @@ func verifyDesktopIsolationSupport(exePath string) error {
 		filepath.Join(installDir, "resources", "app", "extensions", "antigravity", "bin"),
 		filepath.Join(installDir, "resources", "app", "bin"),
 		filepath.Join(installDir, "resources", "bin"),
+	}
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(exePath)), ".app") {
+		dirs = append(dirs,
+			filepath.Join(exePath, "Contents", "Resources", "app", "extensions", "antigravity", "bin"),
+			filepath.Join(exePath, "Contents", "Resources", "app", "bin"),
+			filepath.Join(exePath, "Contents", "Resources", "bin"),
+		)
 	}
 	var cands []string
 	for _, d := range dirs {

@@ -176,6 +176,10 @@ func SupportsDPAPI() bool {
 	return true
 }
 
+func SupportsOSKeyring() bool { return false }
+
+func OSKeyringMode() string { return "windows-dpapi" }
+
 // DPAPIProtect 使用当前 Windows 登录用户上下文（CurrentUser + UIForbidden）加密敏感数据块。
 func DPAPIProtect(plain []byte) ([]byte, error) {
 	return DPAPIProtectWithEntropy(plain, nil, "")

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
+import React, { useEffect, useMemo, useState } from "react";
+import { useAppEnvironment, useRpcQuery, useTraceState } from "@mote/app-desktop-ipc";
 import { MoteBadge, SplitWorkbenchLayout } from "@mote/core-design-system";
 import { useMoteNavigation } from "@mote/core-navigation";
 import { SysToolsTraceKeys } from "./generated/traceKeys";
@@ -48,11 +48,39 @@ const TOOL_GROUPS: readonly {
   },
 ];
 
+const EMPTY_HOST_PARAMS = {} as const;
+
 export const SysToolsPage: React.FC = () => {
   const env = useAppEnvironment();
   const nav = useMoteNavigation();
   const [tool, setTool] = useTraceState<SysToolsItemId>(SysToolsTraceKeys.systoolsActiveTool, normalizeTool);
+  // @ephemeral-state: 拖拽投递到文件解除占用的瞬态路径参数
   const [relayedUnlockPath, setRelayedUnlockPath] = useState<string | undefined>(undefined);
+  const hostStatusQuery = useRpcQuery("host.windowStatus", EMPTY_HOST_PARAMS, {
+    staleTime: 60_000,
+  });
+  const hostStatus = hostStatusQuery.data;
+  const hostOS = (hostStatus?.os || hostStatus?.platformKey?.split("/")[0] || "windows").toLowerCase();
+  const supportsFileUnlocker = hostStatus?.capabilities
+    ? Boolean(hostStatus.capabilities.fileUnlocker)
+    : hostOS === "windows";
+
+  const visibleGroups = useMemo(() => {
+    const monitorLabel =
+      hostOS === "darwin" ? "菜单栏监控" : hostOS === "linux" ? "悬浮监控与托盘" : "任务栏监控";
+    return TOOL_GROUPS.map((group) => ({
+      ...group,
+      items: group.items
+        .filter((item) => supportsFileUnlocker || item.id !== "file-unlocker")
+        .map((item) => (item.id === "taskbar-monitor" ? { ...item, label: monitorLabel } : item)),
+    })).filter((group) => group.items.length > 0);
+  }, [hostOS, supportsFileUnlocker]);
+
+  useEffect(() => {
+    if (!supportsFileUnlocker && tool === "file-unlocker") {
+      setTool("taskbar-monitor");
+    }
+  }, [supportsFileUnlocker, tool, setTool]);
 
   useEffect(() => {
     const unsub = env.backend.subscribe("systools.navigateTool", (payload) => {
@@ -88,13 +116,17 @@ export const SysToolsPage: React.FC = () => {
             <MoteBadge tone="accent">原生桌面增强 · 零管理员优先</MoteBadge>
           </div>
           <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-            任务栏三联胶囊 · 右键解除占用 · 端口 / Hosts / PATH
+            {supportsFileUnlocker
+              ? "任务栏三联胶囊 · 右键解除占用 · 端口 / Hosts / PATH"
+              : hostOS === "darwin"
+                ? "顶部菜单栏实时监控 · 端口 / Hosts / PATH"
+                : "托盘悬浮监控卡片 · 端口 / Hosts / PATH"}
           </span>
         </>
       }
       sidebar={
         <div className="flex flex-col gap-3.5 p-2.5">
-          {TOOL_GROUPS.map((group) => (
+          {visibleGroups.map((group) => (
             <div key={group.title} className="flex flex-col gap-0.5">
               <span
                 className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider"
@@ -127,7 +159,7 @@ export const SysToolsPage: React.FC = () => {
       }
     >
       {tool === "taskbar-monitor" && <TaskbarMonitorStudio />}
-      {tool === "file-unlocker" && <FileUnlockerStudio initialPath={relayedUnlockPath} />}
+      {tool === "file-unlocker" && supportsFileUnlocker && <FileUnlockerStudio initialPath={relayedUnlockPath} />}
       {tool === "ports" && <PortsPanel />}
       {tool === "hosts" && <HostsPanel />}
       {tool === "env" && <EnvVaultPanel />}

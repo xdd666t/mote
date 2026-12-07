@@ -71,6 +71,8 @@ export interface CodexSettings {
   readonly wslConfigDir?: string;
   readonly restartAppOnSwitch?: boolean;
   readonly specifiedAppPath?: string;
+  readonly syncOpenCodeOnSwitch?: boolean;
+  readonly syncOpenClawOnSwitch?: boolean;
 }
 
 export type CodexWakeupEngine = "cli" | "api";

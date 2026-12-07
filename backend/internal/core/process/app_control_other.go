@@ -1,10 +1,11 @@
-//go:build !windows
+//go:build !windows && !darwin && !linux
 
 package process
 
 import (
 	"context"
 	"os/exec"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -16,6 +17,10 @@ func configureDetachedCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Setsid: true,
 	}
+}
+
+func resolveLaunchCommandPlatform(opts LaunchDetachedOptions) (string, []string) {
+	return strings.TrimSpace(opts.Executable), opts.Args
 }
 
 func stopProcessTreePlatform(_ context.Context, _ []string, _ []string, _ time.Duration) error {

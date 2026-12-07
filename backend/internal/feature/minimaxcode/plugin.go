@@ -138,20 +138,27 @@ func (p *Plugin) defaultDataDir() string {
 
 func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.ExecutableTarget {
 	if customPaths != nil {
-		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.FileExistsRegular(c) {
+		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.AppTargetExists(c) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
 		}
 	}
 	if p.svc.Host == nil {
 		return spi.ExecutableTarget{InstallKind: "none"}
 	}
+	if runtime.GOOS != "windows" {
+		if found := hostenv.FindDesktopApp(
+			p.svc.Host.HomeDir(),
+			p.svc.Host.IsolatedHost(),
+			[]string{"MiniMax Code.app"},
+			[]string{"minimax-code"},
+			[]string{"/usr/bin/minimax-code", "/usr/local/bin/minimax-code", "/opt/MiniMax Code/minimax-code"},
+		); found != "" {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
+		}
+		return spi.ExecutableTarget{InstallKind: "none"}
+	}
 	var cands []string
-	switch runtime.GOOS {
-	case "darwin":
-		cands = append(cands, "/Applications/MiniMax Code.app/Contents/MacOS/MiniMax Code")
-	case "linux":
-		cands = append(cands, "/usr/bin/minimax-code", "/usr/local/bin/minimax-code")
-	default:
+	{
 		local := p.svc.Host.LocalAppDir()
 		cands = append(cands,
 			filepath.Join(local, "Programs", "MiniMax Code", "MiniMax Code.exe"),

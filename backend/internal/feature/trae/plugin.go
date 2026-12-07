@@ -146,8 +146,18 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 func (p *Plugin) resolveVariantExecutable(variant string, customPaths map[string]string) spi.ExecutableTarget {
 	spec := specForVariant(variant)
 	if customPaths != nil {
-		if c := strings.TrimSpace(customPaths[spec.Variant]); c != "" && hostenv.FileExistsRegular(c) {
+		if c := strings.TrimSpace(customPaths[spec.Variant]); c != "" && hostenv.AppTargetExists(c) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
+		}
+	}
+	if p.svc.Host != nil && runtime.GOOS != "windows" {
+		macApps := []string{spec.DataDirName + ".app"}
+		linuxBins := []string{strings.ToLower(strings.ReplaceAll(spec.DataDirName, " ", "-"))}
+		if spec.Variant == VariantCN {
+			macApps = append(macApps, "TraeWork.app")
+		}
+		if found := hostenv.FindDesktopApp(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), macApps, linuxBins, []string{"/usr/bin/" + linuxBins[0], "/opt/" + spec.DataDirName + "/" + linuxBins[0]}); found != "" {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
 		}
 	}
 	if runtime.GOOS == "windows" && p.svc.Host != nil {

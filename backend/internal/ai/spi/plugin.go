@@ -115,6 +115,7 @@ type HostServices interface {
 	HTTPClient() *http.Client
 	Creds() CredentialStore
 	Launcher() ClientLauncher
+	OAuthWebView() contract.OAuthWebViewHost
 	SealSecret(plain string) (string, error)
 	OpenSecret(sealed string) string
 	LockForAccount(platformID, accountID string) *sync.Mutex

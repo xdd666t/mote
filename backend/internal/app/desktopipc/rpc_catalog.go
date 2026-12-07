@@ -10,7 +10,7 @@ type EventTopicEntry = contract.EventTopicEntry
 // 各独立业务模块在各自 internal/feature/<id>/ 中自声明。
 var RPCSchemaCatalog = []RPCSchemaEntry{
 	// 1. 宿主窗口与原生文件系统动作
-	{Method: "host.windowStatus", ReqTS: "Record<string, never>", RespTS: "{ attached: boolean; nativeReady: boolean; appVersion: string; platformKey: string; httpBaseUrl: string; sessionToken?: string }"},
+	{Method: "host.windowStatus", ReqTS: "Record<string, never>", RespTS: "{ attached: boolean; nativeReady: boolean; appVersion: string; platformKey: string; os?: string; arch?: string; vaultProtectionMode?: string; capabilities?: { fileUnlocker: boolean; contextMenu: boolean; registryEnvWrite: boolean; taskbarMonitor: boolean; nativeTrafficLights: boolean }; httpBaseUrl: string; sessionToken?: string }"},
 	{Method: "host.minimizeWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
 	{Method: "host.maximizeWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
 	{Method: "host.closeWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
@@ -25,6 +25,7 @@ var RPCSchemaCatalog = []RPCSchemaEntry{
 	{Method: "host.writeClipboard", ReqTS: "{ text: string }", RespTS: "{ ok: boolean }"},
 	{Method: "host.readClipboard", ReqTS: "Record<string, never>", RespTS: "{ text: string }"},
 	{Method: "host.registerLocalFiles", ReqTS: "{ paths: string[] }", RespTS: "{ files: unknown[] }"},
+	{Method: "host.automationInfo", ReqTS: "Record<string, never>", RespTS: "{ cliPath: string; cliDetected: boolean; dataDir: string; mcpConfigJson: string; doctorCommand: string }"},
 
 	// 2. 操作轨迹与现场记忆
 	{Method: "trace.snapshot", ReqTS: "Record<string, never>", RespTS: "Record<string, string>"},

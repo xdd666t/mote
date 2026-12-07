@@ -139,8 +139,11 @@ type AutoCheckinConfig struct {
 }
 
 type Settings struct {
-	AutoSwitch  spi.PercentAutoSwitchConfig `json:"autoSwitch"`
-	AutoCheckin AutoCheckinConfig           `json:"autoCheckin"`
+	AutoSwitch            spi.PercentAutoSwitchConfig `json:"autoSwitch"`
+	AutoCheckin           AutoCheckinConfig           `json:"autoCheckin"`
+	SyncCLIOnSwitch       bool                        `json:"syncCliOnSwitch"`
+	SyncVSCodeExtOnSwitch bool                        `json:"syncVscodeExtOnSwitch"`
+	SyncJetBrainsOnSwitch bool                        `json:"syncJetbrainsOnSwitch"`
 }
 
 func DefaultSettings() Settings {
@@ -194,6 +197,7 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		PathKeys: []spi.PathKeySpec{
 			{Key: PartitionCN, Label: "CodeBuddy CN 客户端路径"},
 			{Key: PartitionGlobal, Label: "CodeBuddy 国际版路径"},
+			{Key: "codebuddy_cli", Label: "CodeBuddy Code CLI (cbc)"},
 		},
 	}
 }

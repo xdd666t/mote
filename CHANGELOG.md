@@ -9,6 +9,16 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release --bump-version`（或双击 `docs/installer/a_publish_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`，并完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`--no-bump`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.1.77 (2026-12-07)
+- 新增：CodeBuddy 切号支持联动同步至 CodeBuddy Code CLI、VS Code 扩展与 JetBrains IDE 插件，并支持从本机 CLI 读取登录态与一键唤起
+- 新增：Codex、GitHub Copilot 与 Grok CLI 切号支持自动同步凭据至 OpenCode 与 OpenClaw，统一多工具登录态
+- 优化：ZCode OAuth 授权升级为内置无痕窗口自动拦截回调并同步账号，保留外部浏览器手动粘贴兜底
+- 新增：用户态 mote-cli 命令行（doctor / account）与零依赖本机 stdio MCP 服务，支持在常规设置页一键复制 MCP 配置接入各类 AI 工具
+- 新增：支持 macOS 与 Linux 跨平台运行，内置系统密钥环保护、Electron SafeStorage 凭据加解密与跨平台进程树/终端控制
+- 新增：全部 14 个 AI 平台补齐 macOS 与 Linux 客户端路径、凭据读写与多开目录适配
+- 新增：macOS 顶部菜单栏实时额度监控与原生红绿灯窗口体验，Linux 托盘实时摘要与悬浮快捷切号卡，并按系统能力自动收敛专属工具页签
+- 新增：macOS（.app / .dmg / Homebrew Cask）与 Linux（tar.gz / .deb / AppImage）零 CGO 打包命令及三端 CI 发布矩阵
+
 ## v0.1.76 (2026-12-07)
 - 新增：适配 GitHub Copilot、Windsurf（含 Devin Auth 2026-04+）、Zed、Grok CLI（含 API Key 与终端多开）、CodeBuddy（国内/国际双区与 CN 签到）、ZCode（BigModel/Z.ai 双区与 AES-256-GCM 凭据加密）和 MiniMax Code（CN/EN 双区与每日签到）七大独立 AI 平台，默认收录于工具箱按需固定。
 - 优化：WorkBuddy 新增国际版（WorkBuddy AI）独立分区支持，保持国内/国际数据目录、加密切号、自动守护与 CN 签到严格隔离。
@@ -66,6 +76,3 @@
 
 ## v0.1.67 (2026-12-07)
 - 新增独立自治业务模块「羊毛雷达（freebies）」，划归侧边栏底部「系统工具」分组（系统工具下方、百宝箱上方），打通全网免费额度情报发现、纯 Go + 隔离 WebView2 双引擎安全自动签到、免费 API Key 加密保险箱与全站签到/托盘/WebDAV 同步闭环。实现要点：1）核心与宿主层新增 core/contract/freebies_ports.go 倒置契约、desktophost/freebies_session_{window,probe}.go（基于 mygo.NewSession 实现单站点多账号物理隔离 WebView2 会话与 Untrusted 强沙盒，支持捕获含 HttpOnly 在内的 Cookie 与 localStorage，遇 Turnstile/CAPTCHA 或登录失效立即暂停交人工绝不绕过）及 ai/runtime/checkin_summary.go 零平台硬编码签到聚合；2）后端新增 feature/freebies（SQLite 专属 8 表、DPAPI+AES-256-GCM 密文存储、aihot.news/free-tokens.md 与自定义订阅源 gzip+ETag 304 解析与 Diff、Chrome/Edge cURL bash/cmd 一键导入、NewAPI/OneAPI/WebView2 预设模板、独立代理池 HTTP/SOCKS5H、后台随机错峰时间窗与连续鉴权失败熔断、免费 API Key 轻量探活与接入片段复制、系统托盘进度贡献及本地加密备份/WebDAV 跨机重封同步）；3）前端新增 @mote/feature-freebies-ui（SplitWorkbenchLayout 5 大工作台与弹窗、Scoped Zustand Store + SSE 实时同步、OperationTrace 现场记忆与 Ctrl+K 快捷命令），并完成 desktop-app、settings-ui、domain 与 mote-cli 架构门禁注册。涉及文件：backend/internal/core/{contract/freebies_ports.go,persistence/operation_trace.go}、backend/internal/desktophost/freebies_session_*.go、backend/internal/ai/runtime/checkin_summary.go、backend/internal/feature/freebies/**、backend/internal/app/background/{feature_contracts.go,runtime_graph.go,webdav_port.go,rpc_core.go}、backend/internal/feature/{webdav/types.go,settings/backup_import.go}、backend/cmd/mote-desktop/main.go、backend/internal/cli/{arch_web_check.go,arch_scope_check.go}、web/packages/feature/freebies-ui/**、web/packages/{core/persistence,domain,desktop-app,feature/settings-ui}/** 及 tsconfig/package 配置。
-
-## v0.1.66 (2026-12-07)
-- 功能与交互升级：全面补齐软件内全部配置与操作路径的持久化及 WebDAV/本地加密同步闭环，并将任务栏 AI 额度默认样式改为「超紧凑微点」且置左显示。实现要点：1）核心 OperationTrace 引擎支持按命名空间声明动态前缀（DynamicPrefixes），修复 ai.tab_filter_* 写入 SQLite 被静默丢弃的问题，新增各平台子标签（ai.sub_tab_*）、用量窗口周期与标签、设置备份子页、性能浮窗排序及全局文件/保存对话框默认目录（shell.last_file_dir/shell.last_save_dir）持久化；2）WebDAV 云同步与本地加密备份统一覆盖任务栏监控配置、AI 代理池与绑定、设备指纹库与绑定、多开实例配置、每日签到计划、无界偏好与全量操作路径现场记忆，恢复时保留本机显式自定义路径并自动承接缺失路径，且通过 trace.updated 广播实现前端零重启实时刷新；3）将任务栏 AI 额度样式默认改为「超紧凑微点（compact）」并在设置页与原生右键菜单置左/置前。涉及文件：backend/internal/core/{contract,persistence}、backend/internal/ai/{spi,store,transfer,runtime}、backend/internal/feature/{systools,boundless,settings,webdav,codex}、backend/internal/app/background/{webdav_port.go,rpc_core.go}、backend/internal/desktophost/taskbar_overlay_menu_windows.go、web/packages/{core/persistence,domain,ai/sdk,ai/usage,ai/workbench,app/shell,desktop-app,feature/systools-ui,feature/settings-ui}。

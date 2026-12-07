@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"mote/backend/internal/ai/hostenv"
 	airuntime "mote/backend/internal/ai/runtime"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/foundation"
@@ -144,5 +145,45 @@ func TestGrokOAuthQuotaSwitchAPIKeyAndMultiInstance(t *testing.T) {
 	}
 	if !hasEnvKey {
 		t.Fatalf("expected XAI_API_KEY in ExtraEnv, got %+v", spec.ExtraEnv)
+	}
+
+	// 验证开启 SyncOpenCodeOnSwitch 时：第三方自定义 BaseURL 跳过，官方 API Key 正常同步写入 xai 条目
+	settingsRaw, _ := json.Marshal(Settings{
+		AutoSwitch:           spi.DefaultPercentAutoSwitchConfig(),
+		SyncOpenCodeOnSwitch: true,
+	})
+	if err := rt.Repo.SavePlatformSettings(ctx, PlatformID, settingsRaw); err != nil {
+		t.Fatal(err)
+	}
+	resCustom, err := plug.SwitchAccount(ctx, apiAcc, spi.SwitchOptions{})
+	if err != nil {
+		t.Fatalf("SwitchAccount third-party API key: %v", err)
+	}
+	if !strings.Contains(resCustom.RestartWarn, "第三方") {
+		t.Fatalf("expected third-party skip warning, got: %q", resCustom.RestartWarn)
+	}
+
+	officialID, err := plug.AddAPIKeyAccount(ctx, "xai-official-key-123", "", "", "Official xAI")
+	if err != nil {
+		t.Fatal(err)
+	}
+	officialAcc, ok, _ := rt.Repo.GetAccount(ctx, PlatformID, officialID)
+	if !ok {
+		t.Fatal("official api account missing")
+	}
+	resOfficial, err := plug.SwitchAccount(ctx, officialAcc, spi.SwitchOptions{})
+	if err != nil {
+		t.Fatalf("SwitchAccount official API key: %v", err)
+	}
+	if !strings.Contains(resOfficial.WrittenTarget, "OpenCode") {
+		t.Fatalf("expected OpenCode sync writtenTarget, got: %q", resOfficial.WrittenTarget)
+	}
+	ocPath := hostenv.ResolveOpenCodeAuthPath(plug.svc.Host.HomeDir(), plug.svc.Host.AppDataDir(), true)
+	rawOC, err := os.ReadFile(ocPath)
+	if err != nil {
+		t.Fatalf("read synced opencode auth.json: %v", err)
+	}
+	if !strings.Contains(string(rawOC), `"xai-official-key-123"`) {
+		t.Fatalf("expected official xAI key in opencode auth.json, got: %s", string(rawOC))
 	}
 }
