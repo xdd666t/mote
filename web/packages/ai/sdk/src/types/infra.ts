@@ -21,7 +21,6 @@ export interface QuotaRefreshStrategySettings {
   readonly mode: "hybrid" | "local_first" | "remote_first" | "manual_only" | "custom";
   readonly activeRefreshMinutes: number;
   readonly autoRefreshMinutes: number;
-  readonly autoRefreshSeconds?: number;
   readonly foregroundRefreshEnabled: boolean;
   readonly quietHoursEnabled: boolean;
   readonly quietHoursStart: string;

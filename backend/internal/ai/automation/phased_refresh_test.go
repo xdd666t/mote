@@ -211,53 +211,6 @@ func TestRefreshActiveOnForegroundCooldownAndModeFlags(t *testing.T) {
 	}
 }
 
-func TestAutoRefreshTenSecondsNormalizationAndRiskGuard(t *testing.T) {
-	// 1. 兼容旧版 30m 配置
-	legacy := spi.DefaultGlobalAISettings()
-	legacy.RefreshStrategy.AutoRefreshMinutes = 30
-	legacy.RefreshStrategy.AutoRefreshSeconds = 0
-	spi.NormalizeGlobalAISettings(&legacy)
-	if got := legacy.RefreshStrategy.AutoRefreshInterval(); got != 30*time.Minute {
-		t.Fatalf("expected 30m legacy interval, got %v", got)
-	}
-
-	// 2. 10s 档位规范化并清零分钟字段避免歧义
-	tenSec := spi.DefaultGlobalAISettings()
-	tenSec.RefreshStrategy.Mode = "custom"
-	tenSec.RefreshStrategy.AutoRefreshSeconds = 10
-	tenSec.RefreshStrategy.AutoRefreshMinutes = 30
-	spi.NormalizeGlobalAISettings(&tenSec)
-	if tenSec.RefreshStrategy.AutoRefreshSeconds != 10 || tenSec.RefreshStrategy.AutoRefreshMinutes != 0 {
-		t.Fatalf("expected normalized 10s / 0m, got %ds / %dm", tenSec.RefreshStrategy.AutoRefreshSeconds, tenSec.RefreshStrategy.AutoRefreshMinutes)
-	}
-	if got := tenSec.RefreshStrategy.AutoRefreshInterval(); got != 10*time.Second {
-		t.Fatalf("expected 10s interval, got %v", got)
-	}
-
-	// 3. 小于 10s 的正秒数自动钳制至 10s
-	tooSmall := spi.DefaultGlobalAISettings()
-	tooSmall.RefreshStrategy.AutoRefreshSeconds = 3
-	spi.NormalizeGlobalAISettings(&tooSmall)
-	if tooSmall.RefreshStrategy.AutoRefreshSeconds != 10 {
-		t.Fatalf("expected clamped 10s, got %d", tooSmall.RefreshStrategy.AutoRefreshSeconds)
-	}
-
-	// 4. RiskGuard 在 10s 巡检下放行 10s 节拍，但 429 风控退避仍然生效
-	rg := hostenv.NewRiskGuardState()
-	t0 := time.Now()
-	rg.MarkAutoRefreshAttempt("nova", "a1", t0)
-	if ok, reason := rg.CanAutoRefreshAccountWithMinInterval("nova", "a1", t0.Add(5*time.Second), 9*time.Second); ok || reason != "min_interval" {
-		t.Fatalf("expected blocked at 5s inside 9s floor, got ok=%v reason=%q", ok, reason)
-	}
-	if ok, reason := rg.CanAutoRefreshAccountWithMinInterval("nova", "a1", t0.Add(10*time.Second), 9*time.Second); !ok {
-		t.Fatalf("expected allowed at 10s with 9s floor, got reason=%q", reason)
-	}
-	rg.RecordRateLimitOrRisk("nova", "a1", 2*time.Minute, "nova_429", false)
-	if ok, reason := rg.CanAutoRefreshAccountWithMinInterval("nova", "a1", time.Now().Add(10*time.Second), 9*time.Second); ok || reason != "nova_429" {
-		t.Fatalf("expected 429 backoff to still block 10s patrol, got ok=%v reason=%q", ok, reason)
-	}
-}
-
 func TestBatchRefreshExecutesImmediatelyWithoutJitterDelay(t *testing.T) {
 	repo, err := store.NewRepository(nil, nil)
 	if err != nil {
