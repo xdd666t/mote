@@ -1,5 +1,5 @@
 import React from "react";
-import { Clock } from "lucide-react";
+import { Clock, Loader2 } from "lucide-react";
 import { MoteBadge, MoteProgressBar, showMoteToast } from "@mote/core-design-system";
 import {
   formatRemainingDuration,
@@ -115,7 +115,7 @@ export const ActiveTraeSummary: React.FC<{
 export const FloatingTraeBody: React.FC<{
   readonly ctx: PlatformOverviewBodyContext<TraePayload, TraeQuota>;
 }> = ({ ctx }) => {
-  const { account, privacyMode, nowMs } = ctx;
+  const { account, privacyMode, nowMs, refreshing } = ctx;
   const p = account.payload ?? { variant: "trae_cn" };
   const q = account.quota;
   const variant = p.variant || account.partitionKey || "trae_cn";
@@ -126,9 +126,22 @@ export const FloatingTraeBody: React.FC<{
   return (
     <>
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-semibold">
-          {maskIdentity(p.nickname || account.identity || p.userId, privacyMode)}
-        </span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-semibold">
+            {maskIdentity(p.nickname || account.identity || p.userId, privacyMode)}
+          </span>
+          {refreshing && (
+            <span
+              role="status"
+              title="正在刷新配额"
+              aria-label="正在刷新配额"
+              data-testid="popover-active-refresh-spinner"
+              className="inline-flex shrink-0 items-center"
+            >
+              <Loader2 size={12} className="animate-spin" style={{ color: "var(--mote-accent)" }} />
+            </span>
+          )}
+        </div>
         <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
       </div>
       {q?.hasUsage || q?.creditsUnlimited ? (

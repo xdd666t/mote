@@ -96,6 +96,7 @@ export interface WebViewCheckinConfig {
   readonly visible: boolean;
   readonly waitMs: number;
   readonly clickSelector?: string;
+  readonly autoClickTexts?: readonly string[];
   readonly successKeywords?: readonly string[];
   readonly alreadyKeywords?: readonly string[];
   readonly loginUrlKeywords?: readonly string[];
@@ -278,6 +279,73 @@ export interface OverviewStats {
   readonly trend14d: readonly DailyTrendPoint[];
 }
 
+export interface RecommendedSite {
+  readonly id: string;
+  readonly name: string;
+  readonly provider: string;
+  readonly siteUrl: string;
+  readonly category: OfferCategory;
+  readonly valueText?: string;
+  readonly resetHour: number;
+  readonly offerId?: string;
+  readonly mode: TaskMode;
+  readonly configured: boolean;
+}
+
+export interface SmartSetupSiteResult {
+  readonly status: "ready" | "needs_login" | "needs_human" | "failed";
+  readonly detectedProtocol: string;
+  readonly siteName: string;
+  readonly task: CheckinTask;
+  readonly account: AccountView;
+  readonly guideText?: string;
+  readonly message: string;
+  readonly canSyncKeys?: boolean;
+}
+
+export interface PollLoginCaptureResult {
+  readonly status: "waiting" | "ready" | "needs_human" | "window_closed" | "failed";
+  readonly account: AccountView;
+  readonly message: string;
+  readonly guideText?: string;
+  readonly cookieCount?: number;
+  readonly canSyncKeys?: boolean;
+}
+
+export interface VaultProviderHint {
+  readonly id: string;
+  readonly name: string;
+  readonly baseUrl: string;
+  readonly apiStyle: "openai" | "anthropic" | "gemini" | "custom";
+}
+
+export interface SmartVaultImportResult {
+  readonly status: "saved" | "needs_base_url";
+  readonly key?: VaultKeyView;
+  readonly detectedKeyMask?: string;
+  readonly detectedStyle?: string;
+  readonly message: string;
+  readonly suggestedProviders?: readonly VaultProviderHint[];
+}
+
+export interface SyncTaskKeysResult {
+  readonly scannedTasks: number;
+  readonly imported: number;
+  readonly updated: number;
+  readonly skipped: number;
+  readonly message: string;
+  readonly hints?: readonly string[];
+}
+
+export interface LoginAssistSession {
+  readonly accountId: string;
+  readonly taskId: string;
+  readonly siteName: string;
+  readonly accountLabel: string;
+  readonly guideText: string;
+  readonly canSyncKeys?: boolean;
+}
+
 export interface FreebiesSnapshot {
   readonly overview: OverviewStats;
   readonly policy: PolicyConfig;
@@ -289,6 +357,7 @@ export interface FreebiesSnapshot {
   readonly vaultKeys: readonly VaultKeyView[];
   readonly proxies: readonly ProxyView[];
   readonly templates: readonly ProtocolTemplate[];
+  readonly recommendedSites?: readonly RecommendedSite[];
   readonly updatedAtMs: number;
 }
 

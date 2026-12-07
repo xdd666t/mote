@@ -18,7 +18,7 @@ var DefaultOperationTraceValues = map[string]string{
 	"settings.font_size":      "14",
 	"settings.ui_scale":       "100",
 	"settings.close_to_tray":  "true",
-	"settings.active_tab":     "appearance",
+	"settings.active_tab":     "general",
 	"settings.backup_sub_tab": "webdav",
 
 	"updater.auto_check":      "true",

@@ -1,5 +1,5 @@
 import React from "react";
-import { Clock } from "lucide-react";
+import { Clock, Loader2 } from "lucide-react";
 import { MoteBadge, MoteProgressBar, showMoteToast } from "@mote/core-design-system";
 import {
   formatRemainingDuration,
@@ -113,7 +113,7 @@ export const ActiveQoderSummary: React.FC<{
 export const FloatingQoderBody: React.FC<{
   readonly ctx: PlatformOverviewBodyContext<QoderPayload, QoderQuota>;
 }> = ({ ctx }) => {
-  const { account, privacyMode, nowMs } = ctx;
+  const { account, privacyMode, nowMs, refreshing } = ctx;
   const p = account.payload ?? { channel: "qoder_cn" };
   const q = account.quota;
   const channel = p.channel || account.partitionKey || "qoder_cn";
@@ -122,9 +122,22 @@ export const FloatingQoderBody: React.FC<{
   return (
     <>
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-semibold">
-          {maskIdentity(p.displayName || account.identity || p.userId, privacyMode)}
-        </span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-semibold">
+            {maskIdentity(p.displayName || account.identity || p.userId, privacyMode)}
+          </span>
+          {refreshing && (
+            <span
+              role="status"
+              title="正在刷新配额"
+              aria-label="正在刷新配额"
+              data-testid="popover-active-refresh-spinner"
+              className="inline-flex shrink-0 items-center"
+            >
+              <Loader2 size={12} className="animate-spin" style={{ color: "var(--mote-accent)" }} />
+            </span>
+          )}
+        </div>
         <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
       </div>
       {q?.hasUsage ? (

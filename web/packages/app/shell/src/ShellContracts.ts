@@ -66,7 +66,6 @@ export const ShellTestTags = {
   toolboxSearch: "toolbox-search-input",
   item: (routeId: string) => `nav-${routeId}`,
   dragHandle: (routeId: string) => `side-nav-drag-handle-${routeId}`,
-  quickRemove: (routeId: string) => `side-nav-quick-remove-${routeId}`,
   toolboxCard: (routeId: string) => `toolbox-card-${routeId}`,
   toolboxPinAction: (routeId: string) => `toolbox-pin-action-${routeId}`,
 } as const;

@@ -30,7 +30,7 @@ func (m *FreebiesSessionManager) evaluateVisitWindow(ctx context.Context, win *m
 		win.Close()
 		return contract.FreebiesPageVisitResult{Status: "failed", Message: "WebView 页面句柄不可用"}, nil
 	}
-	rep, err := probeVisitDOM(ctx, page, "")
+	rep, err := probeVisitDOM(ctx, page, "", nil)
 	if err != nil {
 		win.Close()
 		return contract.FreebiesPageVisitResult{Status: "failed", Message: "页面状态探测失败: " + err.Error()}, err
@@ -62,13 +62,13 @@ func (m *FreebiesSessionManager) evaluateVisitWindow(ctx context.Context, win *m
 		}, nil
 	}
 
-	if sel := strings.TrimSpace(req.ClickSelector); sel != "" {
-		if clickedRep, cErr := probeVisitDOM(ctx, page, sel); cErr == nil && clickedRep.Clicked {
+	if sel := strings.TrimSpace(req.ClickSelector); sel != "" || len(req.AutoClickTexts) > 0 {
+		if clickedRep, cErr := probeVisitDOM(ctx, page, sel, req.AutoClickTexts); cErr == nil && clickedRep.Clicked {
 			select {
 			case <-time.After(2200 * time.Millisecond):
 			case <-ctx.Done():
 			}
-			if afterRep, aErr := probeVisitDOM(ctx, page, ""); aErr == nil {
+			if afterRep, aErr := probeVisitDOM(ctx, page, "", nil); aErr == nil {
 				rep = afterRep
 			}
 		}
@@ -92,9 +92,10 @@ func (m *FreebiesSessionManager) evaluateVisitWindow(ctx context.Context, win *m
 	return res, nil
 }
 
-func probeVisitDOM(ctx context.Context, page *mygo.Page, clickSelector string) (domProbeReport, error) {
+func probeVisitDOM(ctx context.Context, page *mygo.Page, clickSelector string, autoClickTexts []string) (domProbeReport, error) {
 	var rep domProbeReport
 	selJSON, _ := json.Marshal(clickSelector)
+	textsJSON, _ := json.Marshal(autoClickTexts)
 	script := fmt.Sprintf(`(() => {
 		const href = String(location.href || "");
 		const title = String(document.title || "");
@@ -111,11 +112,43 @@ func probeVisitDOM(ctx context.Context, page *mygo.Page, clickSelector string) (
 		const hasLoginForm = Boolean(document.querySelector('input[type="password"]'));
 		let clicked = false;
 		const sel = %s;
+		const autoTexts = %s;
 		if (sel && !humanDetected) {
 			try {
 				const el = document.querySelector(sel);
 				if (el && typeof el.click === "function") {
 					el.click();
+					clicked = true;
+				}
+			} catch (_) {}
+		} else if (Array.isArray(autoTexts) && autoTexts.length > 0 && !humanDetected) {
+			try {
+				const candidates = Array.from(document.querySelectorAll('button, [role="button"], a'));
+				const norm = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
+				const wanted = autoTexts.map(norm).filter(Boolean);
+				const isVisible = (el) => {
+					const st = window.getComputedStyle(el);
+					if (!st || st.display === "none" || st.visibility === "hidden" || st.opacity === "0") return false;
+					if (el.disabled || el.getAttribute("aria-disabled") === "true") return false;
+					const r = el.getBoundingClientRect();
+					return r.width > 12 && r.height > 12;
+				};
+				let best = null;
+				for (const kw of wanted) {
+					for (const el of candidates) {
+						if (!isVisible(el)) continue;
+						const t = norm(el.innerText || el.textContent);
+						if (!t || t.length > 24) continue;
+						if (t.includes("已签到") || t.includes("已领取") || t.includes("明天")) continue;
+						if (t === kw || t.includes(kw)) {
+							best = el;
+							break;
+						}
+					}
+					if (best) break;
+				}
+				if (best && typeof best.click === "function") {
+					best.click();
 					clicked = true;
 				}
 			} catch (_) {}
@@ -129,7 +162,7 @@ func probeVisitDOM(ctx context.Context, page *mygo.Page, clickSelector string) (
 			hasLoginForm,
 			clicked
 		});
-	})()`, string(selJSON))
+	})()`, string(selJSON), string(textsJSON))
 
 	evalCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()

@@ -11,6 +11,23 @@ type FileFilter struct {
 	Extensions []string `json:"extensions"`
 }
 
+const (
+	StartupStateEnabled         = "enabled"
+	StartupStateDisabled        = "disabled"
+	StartupStateBlockedBySystem = "blocked_by_system"
+	StartupStateStalePath       = "stale_path"
+	StartupStateUnsupported     = "unsupported"
+)
+
+// StartupStatus 描述本机操作系统开机自启项的实时诊断状态。
+type StartupStatus struct {
+	State          string `json:"state"`
+	Enabled        bool   `json:"enabled"`
+	RegisteredPath string `json:"registeredPath,omitempty"`
+	CurrentExePath string `json:"currentExePath,omitempty"`
+	Detail         string `json:"detail,omitempty"`
+}
+
 // NativeDesktopBridge 抽象桌面宿主（如 egoist/mygo）的系统对话框、外壳与开机自启能力。
 // core 与 feature 层只依赖该接口，严禁直接导入 GUI 宿主包。
 type NativeDesktopBridge interface {
@@ -25,6 +42,7 @@ type NativeDesktopBridge interface {
 	ReadClipboardText() string
 	OpenAtLogin() bool
 	SetOpenAtLogin(enabled bool) error
+	InspectOpenAtLogin() StartupStatus
 }
 
 var (
@@ -123,6 +141,18 @@ func OpenAtLogin() bool {
 		return false
 	}
 	return b.OpenAtLogin()
+}
+
+func InspectOpenAtLogin() StartupStatus {
+	b := currentBridge()
+	if b == nil || !b.IsReady() {
+		return StartupStatus{
+			State:   StartupStateUnsupported,
+			Enabled: false,
+			Detail:  "当前为开发或无头模式，仅桌面安装版支持开机自启",
+		}
+	}
+	return b.InspectOpenAtLogin()
 }
 
 func SetOpenAtLogin(enabled bool) error {

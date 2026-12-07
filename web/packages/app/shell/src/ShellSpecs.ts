@@ -171,12 +171,6 @@ export const SideNavPixelSpec = {
   emptyHorizontalPadding: 6,
 } as const;
 
-export const SideNavQuickRemovePixelSpec = {
-  buttonSize: 24,
-  buttonRadius: 7,
-  iconSize: 14,
-} as const;
-
 export const ShellFooterPixelSpec = {
   paddingStart: 14,
   compactPaddingStart: 10,

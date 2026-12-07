@@ -2,6 +2,7 @@ package desktophost
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -20,15 +21,22 @@ func DecideWindowCloseAction(closeToTray bool, hasActiveBackgroundWork bool) str
 	return CloseActionExitAll
 }
 
-func ShouldStartSilently(flagSilent, noWindow, openedAtLogin bool, args []string) bool {
-	if flagSilent || noWindow || openedAtLogin {
-		return true
-	}
+func HasSilentLaunchArg(args []string) bool {
 	for _, a := range args {
 		low := strings.ToLower(strings.TrimSpace(a))
 		if low == "--silent" || low == "--startup" || low == "--minimized" || low == "--background" {
 			return true
 		}
+	}
+	return false
+}
+
+func ShouldStartSilently(flagSilent, noWindow, openedAtLogin, startMinimizedToTray bool, args []string) bool {
+	if flagSilent || noWindow || HasSilentLaunchArg(args) {
+		return true
+	}
+	if openedAtLogin {
+		return startMinimizedToTray
 	}
 	return false
 }
@@ -62,4 +70,30 @@ func SetupSystemTray(cb TrayCallbacks) (*mygo.Tray, error) {
 		}
 	})
 	return tray, nil
+}
+
+// StartSystemTrayWithRetry 同步挂载托盘；若处于 Windows 登录早期通知区尚未就绪或首次挂载失败，则在后台有界重试补挂。
+func StartSystemTrayWithRetry(ctrl *TrayController, cb TrayCallbacks, earlyBoot bool) {
+	if ctrl == nil || !foundation.IsDesktopNativeReady() {
+		return
+	}
+	if !earlyBoot || IsShellTrayReady() {
+		if tray, err := SetupSystemTray(cb); err == nil && tray != nil {
+			ctrl.AttachTray(tray)
+			return
+		}
+	}
+	ctrl.StartAttachRetry(func() (*mygo.Tray, error) {
+		if !IsShellTrayReady() {
+			return nil, nil
+		}
+		return SetupSystemTray(cb)
+	}, []time.Duration{
+		250 * time.Millisecond,
+		500 * time.Millisecond,
+		1 * time.Second,
+		2 * time.Second,
+		4 * time.Second,
+		5 * time.Second,
+	})
 }

@@ -15,7 +15,6 @@ export {
   ShellLayoutSpec,
   SidebarHeaderPixelSpec,
   SideNavPixelSpec,
-  SideNavQuickRemovePixelSpec,
   ShellFooterPixelSpec,
   formatShellVersion,
   sideNavItemTranslationY,

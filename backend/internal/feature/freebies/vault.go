@@ -154,10 +154,13 @@ func (rt *Runtime) ProbeVaultKey(ctx context.Context, id string) (VaultKeyView, 
 
 	var doc any
 	if json.Unmarshal(raw, &doc) == nil {
-		// 提取 OpenAI /v1/models 列表数量或 OpenRouter /auth/key 限额摘要
+		// 提取 OpenAI /v1/models 列表数量与代表模型名，或 OpenRouter /auth/key 限额摘要
 		if dataVal, okD := extractJSONPathValue(doc, "data"); okD {
 			if arr, okArr := dataVal.([]any); okArr {
 				rec.LastModelsCount = len(arr)
+				if len(rec.FreeModels) == 0 {
+					rec.FreeModels = pickRepresentativeModels(arr, "id", 12)
+				}
 			} else if obj, okObj := dataVal.(map[string]any); okObj {
 				if lim, okL := asFloat64(obj["limit_remaining"]); okL {
 					rec.LastBalanceText = fmt.Sprintf("剩余 $%.2f", lim)
@@ -168,6 +171,9 @@ func (rt *Runtime) ProbeVaultKey(ctx context.Context, id string) (VaultKeyView, 
 		} else if modelsVal, okM := extractJSONPathValue(doc, "models"); okM {
 			if arr, okArr := modelsVal.([]any); okArr {
 				rec.LastModelsCount = len(arr)
+				if len(rec.FreeModels) == 0 {
+					rec.FreeModels = pickRepresentativeModels(arr, "name", 12)
+				}
 			}
 		}
 	}
@@ -315,6 +321,39 @@ func cleanStringSlice(in []string) []string {
 		}
 		seen[c] = struct{}{}
 		out = append(out, c)
+	}
+	return out
+}
+
+func pickRepresentativeModels(arr []any, field string, limit int) []string {
+	freeList := make([]string, 0, limit)
+	others := make([]string, 0, limit)
+	seen := make(map[string]struct{}, len(arr))
+	for _, item := range arr {
+		obj, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, _ := obj[field].(string)
+		id = strings.TrimSpace(strings.TrimPrefix(id, "models/"))
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		if strings.Contains(strings.ToLower(id), "free") {
+			if len(freeList) < limit {
+				freeList = append(freeList, id)
+			}
+		} else if len(others) < limit {
+			others = append(others, id)
+		}
+	}
+	out := append(freeList, others...)
+	if len(out) > limit {
+		out = out[:limit]
 	}
 	return out
 }

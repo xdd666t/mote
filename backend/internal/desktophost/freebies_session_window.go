@@ -198,6 +198,11 @@ func (m *FreebiesSessionManager) OpenLoginWindow(req contract.FreebiesLoginSessi
 	return nil
 }
 
+func (m *FreebiesSessionManager) InspectLoginSession(ctx context.Context, req contract.FreebiesCaptureReq) (contract.FreebiesCapturedSession, error) {
+	req.CloseAfter = false
+	return m.CaptureSession(ctx, req)
+}
+
 func (m *FreebiesSessionManager) CaptureSession(ctx context.Context, req contract.FreebiesCaptureReq) (contract.FreebiesCapturedSession, error) {
 	sessName := sanitizeFreebiesSessionName(req.SessionName)
 	targetURL := strings.TrimSpace(req.TargetURL)
@@ -208,6 +213,7 @@ func (m *FreebiesSessionManager) CaptureSession(ctx context.Context, req contrac
 		return contract.FreebiesCapturedSession{
 			CurrentURL: targetURL,
 			PageTitle:  "Headless Session",
+			WindowOpen: true,
 		}, nil
 	}
 	sess := m.getOrCreateSessionLocked(sessName)
@@ -216,6 +222,7 @@ func (m *FreebiesSessionManager) CaptureSession(ctx context.Context, req contrac
 
 	out := contract.FreebiesCapturedSession{
 		CurrentURL: targetURL,
+		WindowOpen: win != nil && !win.IsDestroyed(),
 	}
 
 	if win != nil && !win.IsDestroyed() {
@@ -230,6 +237,7 @@ func (m *FreebiesSessionManager) CaptureSession(ctx context.Context, req contrac
 				if snap.URL != "" {
 					out.CurrentURL = snap.URL
 				}
+				out.HasLoginForm = snap.HasLoginForm
 				out.LocalStorage = snap.LocalStorage
 				out.SessionStore = snap.SessionStorage
 			}
@@ -249,6 +257,7 @@ func (m *FreebiesSessionManager) CaptureSession(ctx context.Context, req contrac
 
 	if req.CloseAfter && win != nil && !win.IsDestroyed() {
 		win.Close()
+		out.WindowOpen = false
 	}
 	return out, nil
 }
@@ -302,6 +311,7 @@ func rootMatchDomain(host string) string {
 type pageStorageSnapshot struct {
 	URL            string            `json:"url"`
 	Title          string            `json:"title"`
+	HasLoginForm   bool              `json:"hasLoginForm"`
 	LocalStorage   map[string]string `json:"localStorage"`
 	SessionStorage map[string]string `json:"sessionStorage"`
 }
@@ -328,6 +338,7 @@ func readPageStorageSnapshot(ctx context.Context, page *mygo.Page, lsKeys, ssKey
 		return JSON.stringify({
 			url: String(location.href || ""),
 			title: String(document.title || ""),
+			hasLoginForm: Boolean(document.querySelector('input[type="password"]')),
 			localStorage: pick(window.localStorage, %s),
 			sessionStorage: pick(window.sessionStorage, %s)
 		});

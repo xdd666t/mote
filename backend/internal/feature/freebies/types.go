@@ -181,6 +181,7 @@ type WebViewCheckinConfig struct {
 	Visible          bool     `json:"visible"`
 	WaitMs           int      `json:"waitMs"`
 	ClickSelector    string   `json:"clickSelector,omitempty"`
+	AutoClickTexts   []string `json:"autoClickTexts,omitempty"`
 	SuccessKeywords  []string `json:"successKeywords,omitempty"`
 	AlreadyKeywords  []string `json:"alreadyKeywords,omitempty"`
 	LoginURLKeywords []string `json:"loginUrlKeywords,omitempty"`
@@ -477,17 +478,18 @@ type OverviewStats struct {
 
 // Snapshot 是前端拉取的全量只读聚合快照（绝对零明文凭据）。
 type Snapshot struct {
-	Overview    OverviewStats      `json:"overview"`
-	Policy      PolicyConfig       `json:"policy"`
-	Feeds       []FeedSource       `json:"feeds"`
-	Offers      []OfferItem        `json:"offers"`
-	Tasks       []CheckinTask      `json:"tasks"`
-	Accounts    []AccountView      `json:"accounts"`
-	Logs        []CheckinLogEntry  `json:"logs"`
-	VaultKeys   []VaultKeyView     `json:"vaultKeys"`
-	Proxies     []ProxyView        `json:"proxies"`
-	Templates   []ProtocolTemplate `json:"templates"`
-	UpdatedAtMs int64              `json:"updatedAtMs"`
+	Overview         OverviewStats      `json:"overview"`
+	Policy           PolicyConfig       `json:"policy"`
+	Feeds            []FeedSource       `json:"feeds"`
+	Offers           []OfferItem        `json:"offers"`
+	Tasks            []CheckinTask      `json:"tasks"`
+	Accounts         []AccountView      `json:"accounts"`
+	Logs             []CheckinLogEntry  `json:"logs"`
+	VaultKeys        []VaultKeyView     `json:"vaultKeys"`
+	Proxies          []ProxyView        `json:"proxies"`
+	Templates        []ProtocolTemplate `json:"templates"`
+	RecommendedSites []RecommendedSite  `json:"recommendedSites"`
+	UpdatedAtMs      int64              `json:"updatedAtMs"`
 }
 
 // PortableBundle 用于 Mote 本地加密备份与 WebDAV 跨机加密同步（不含本机 WebView2 缓存）。

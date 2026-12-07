@@ -32,7 +32,7 @@ func TestIncrementReleaseVersionSkipsFourAndCarries(t *testing.T) {
 	}
 }
 
-func TestChangelogRecordValidateAndArchive(t *testing.T) {
+func TestChangelogRecordAccumulatesPendingAndBumpArchives(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "version.properties"), []byte("version=0.1.0\nforceUpdate=false\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -50,10 +50,61 @@ func TestChangelogRecordValidateAndArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 连续记录 11 个版本，触发跳过 4 与超 10 节自动归档至 docs/changelog/CHANGELOG-v0.1.md
-	for i := 0; i < 11; i++ {
+	// 1. 同一待发版本内连续多次追加（含单次多条、多行与重复去重），版本号保持 0.1.0 不提前递增
+	if code := RecordChangelogEntries(root, []string{
+		"新增：本地额度自动回溯与一键校准",
+		"- 优化：按账号独立记住统计窗口筛选",
+	}); code != 0 {
+		t.Fatalf("RecordChangelogEntries batch 1 failed with code %d", code)
+	}
+	if code := RecordChangelogEntry(root, "修复：重装后历史时间线丢失\n- 优化：按账号独立记住统计窗口筛选"); code != 0 {
+		t.Fatalf("RecordChangelogEntry batch 2 failed with code %d", code)
+	}
+	if ver, err := ReadVersionName(root); err != nil || ver != "0.1.0" {
+		t.Fatalf("RecordChangelogEntries must not bump version.properties, got %q (err=%v)", ver, err)
+	}
+	if code := ValidateChangelogConsistency(root); code != 0 {
+		t.Fatalf("ValidateChangelogConsistency should pass when pending section v0.1.1 exists")
+	}
+
+	pendingNotes := extractChangelogNotesForVersion(root, "0.1.1")
+	wantLines := []string{
+		"- 新增：本地额度自动回溯与一键校准",
+		"- 优化：按账号独立记住统计窗口筛选",
+		"- 修复：重装后历史时间线丢失",
+	}
+	if pendingNotes != strings.Join(wantLines, "\n") {
+		t.Fatalf("unexpected pending notes:\ngot:\n%s\nwant:\n%s", pendingNotes, strings.Join(wantLines, "\n"))
+	}
+
+	// 2. 封版推进至 0.1.1：保留已有待发多条说明，并在显式提供 extraNotes 时一并追加
+	bumpedVer, code := BumpReleaseVersion(root, "优化：补齐热更新说明排版")
+	if code != 0 || bumpedVer != "0.1.1" {
+		t.Fatalf("BumpReleaseVersion failed: ver=%q code=%d", bumpedVer, code)
+	}
+	wantAfterBump := append(append([]string(nil), wantLines...), "- 优化：补齐热更新说明排版")
+	if got := extractChangelogNotesForVersion(root, "0.1.1"); got != strings.Join(wantAfterBump, "\n") {
+		t.Fatalf("BumpReleaseVersion altered accumulated notes:\ngot:\n%s\nwant:\n%s", got, strings.Join(wantAfterBump, "\n"))
+	}
+	if code := ValidateChangelogConsistency(root); code != 0 {
+		t.Fatalf("ValidateChangelogConsistency failed after bump")
+	}
+
+	// 3. 无待发章节直接封版时，自动回退默认文案；再连续推进 10 个版本触发跳过 4 与超 10 节自动归档
+	noPendingVer, code := BumpReleaseVersion(root, "")
+	if code != 0 || noPendingVer != "0.1.2" {
+		t.Fatalf("BumpReleaseVersion without pending failed: ver=%q code=%d", noPendingVer, code)
+	}
+	if got := extractChangelogNotesForVersion(root, "0.1.2"); got != "- 常规体验优化与问题修复" {
+		t.Fatalf("expected fallback note for v0.1.2, got %q", got)
+	}
+
+	for i := 0; i < 10; i++ {
 		if code := RecordChangelogEntry(root, fmt.Sprintf("迭代变更 #%d", i+1)); code != 0 {
 			t.Fatalf("RecordChangelogEntry #%d failed with code %d", i+1, code)
+		}
+		if _, code := BumpReleaseVersion(root, ""); code != 0 {
+			t.Fatalf("BumpReleaseVersion #%d failed with code %d", i+1, code)
 		}
 	}
 	if code := ValidateChangelogConsistency(root); code != 0 {
@@ -131,7 +182,15 @@ func TestValidateChangelogConsistencyRejectsBrokenStructureAndDrift(t *testing.T
 	if code := ValidateChangelogConsistency(setup("# CHANGELOG\n\n## v0.1.2 (2026-12-06)\n- ok\n", "0.1.2", "0.1.1")); code == 0 {
 		t.Fatalf("expected web/package.json version drift to fail")
 	}
-	// 全部合法
+	// 跳过超过一个版本的顶部章节（当前 0.1.2，下一版本应为 0.1.3，出现 0.1.5 必须拒绝）
+	if code := ValidateChangelogConsistency(setup("# CHANGELOG\n\n## v0.1.5 (2026-12-06)\n- jumped\n\n## v0.1.2 (2026-12-06)\n- prev\n", "0.1.2", "0.1.2")); code == 0 {
+		t.Fatalf("expected jumped top version v0.1.5 to fail")
+	}
+	// 待发版本累积态合法（当前 0.1.2，顶部为待发 v0.1.3）
+	if code := ValidateChangelogConsistency(setup("# CHANGELOG\n\n## v0.1.3 (2026-12-06)\n- 新增：待发特性\n\n## v0.1.2 (2026-12-06)\n- prev\n", "0.1.2", "0.1.2")); code != 0 {
+		t.Fatalf("expected valid pending changelog to pass, got %d", code)
+	}
+	// 已发版本干净态合法
 	if code := ValidateChangelogConsistency(setup("# CHANGELOG\n\n## v0.1.2 (2026-12-06)\n- ok\n\n## v0.1.1 (2026-12-06)\n- prev\n", "0.1.2", "0.1.2")); code != 0 {
 		t.Fatalf("expected valid changelog to pass, got %d", code)
 	}

@@ -126,6 +126,23 @@ func (p *Plugin) ResolveActiveQuotaCycle(_ context.Context, acc spi.StoredAccoun
 	return startMs, nowMs, q.WeeklyResetAt, true
 }
 
+func resolveCodexCrossWindow(cal *usage.QuotaCalibrator, key, tier, period string) (float64, string) {
+	if cal == nil {
+		return 0, ""
+	}
+	pairKey := codexTierPoolKey(tier, "pair")
+	if strings.EqualFold(period, "5h") {
+		if bud, src, ok := cal.ResolveCrossWindowBudget("codex:7d:"+key, codexTierPoolKey(tier, "weekly"), pairKey, true); ok {
+			return bud, src
+		}
+		return 0, ""
+	}
+	if bud, src, ok := cal.ResolveCrossWindowBudget("codex:5h:"+key, codexTierPoolKey(tier, "5h"), pairKey, false); ok {
+		return bud, src
+	}
+	return 0, ""
+}
+
 func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prevQuotaRaw json.RawMessage, prevAnchorMs int64) {
 	pl := decodePayload(acc)
 	q := decodeQuota(acc)
@@ -133,6 +150,10 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 		return
 	}
 	nowMs := time.Now().UnixMilli()
+	obsAtMs := q.UpdatedAt
+	if obsAtMs <= 0 || obsAtMs > nowMs {
+		obsAtMs = nowMs
+	}
 	strat, pricingMode := p.globalStrategyAndPricing(ctx)
 	res, err := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{PricingMode: pricingMode})
 	if err != nil {
@@ -153,30 +174,35 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 	}
 	tier := spi.NonEmptyOr(pl.PlanType, "FREE")
 
-	observe := func(bucketKey, period, label string, nextPct int, nextReset, winMins, defWinMs int64, prevPresent bool, prevPct int, prevRemote *int, prevLive *spi.LiveQuotaWindowMeta, prevReset int64) {
+	observe := func(bucketKey, period, label string, nextPct int, nextReset, winMins, defWinMs int64, prevPresent bool, prevPct int, prevRemote *int, prevLive *spi.LiveQuotaWindowMeta, prevReset int64) (float64, bool) {
 		winMs := defWinMs
 		if winMins > 0 {
 			winMs = winMins * 60 * 1000
 		}
-		startMs := nowMs - winMs
-		if nextReset > nowMs {
-			startMs = nextReset - winMs
+		cycStart := obsAtMs - winMs
+		if nextReset > obsAtMs {
+			cycStart = nextReset - winMs
 		}
-		cost, toks, reqs, unp := usage.SumEventsWindow(res.Events, matchAcc, nil, startMs, nowMs, rates, pricingMode)
+		cost, toks, reqs, unp := usage.SumEventsWindow(res.Events, matchAcc, nil, cycStart, obsAtMs, rates, pricingMode)
+		histTrunc := usage.HasUnattributedEventsWindow(res.Events, nil, cycStart, obsAtMs)
 		prior := codexPriorBudgetUsd(tier, period)
 		nextFrac := usage.ClampFloat(float64(nextPct)/100.0, 0, 1)
 
 		suppressed := false
+		realDrop := 0.0
+		isReset := false
 		if prevPresent && prevAnchorMs > 0 {
 			prevAnchorPct := codexRemoteAnchorPct(prevPct, prevRemote, prevLive)
 			prevAnchorFrac := float64(prevAnchorPct) / 100.0
 			prevProjFrac := usage.ClampFloat(float64(prevPct)/100.0, 0, 1)
 			effAnchor := prevAnchorMs
-			if strat.CrossResetVirtualAnchor && prevReset > 0 && nowMs >= prevReset && prevAnchorMs < prevReset {
+			if strat.CrossResetVirtualAnchor && prevReset > 0 && obsAtMs >= prevReset && prevAnchorMs < prevReset {
 				effAnchor = prevReset
 			}
-			dCost, _, dReqs, dUnp := usage.SumEventsWindow(res.Events, matchAcc, nil, effAnchor, nowMs, rates, pricingMode)
+			dCost, _, dReqs, dUnp := usage.SumEventsWindow(res.Events, matchAcc, nil, effAnchor, obsAtMs, rates, pricingMode)
 			kind, corrPct, blockMem := usage.ClassifyReconcileOutcome(prevAnchorFrac, prevProjFrac, nextFrac, prevReset, nextReset, dReqs)
+			realDrop = prevAnchorFrac - nextFrac
+			isReset = kind == "reset_aligned"
 			p.setReconcile(acc.ID+"::"+bucketKey, usage.LiveReconcileRecord{
 				AtMs: nowMs, CorrectionDeltaPct: corrPct, Kind: kind,
 			})
@@ -190,13 +216,19 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 				dCost, dReqs, dUnp, budUsd, budSrc, kind, corrPct, suppressed)
 		}
 
+		crossBud, crossSrc := resolveCodexCrossWindow(p.calibrator, key, tier, period)
 		p.calibrator.ObserveAndEstimateWithOpts(usage.QuotaBucketInput{
 			HistoryID: "codex:" + bucketKey + ":" + key, TierPoolKey: codexTierPoolKey(tier, period),
 			BucketKey: bucketKey, PoolKey: "codex", Period: period, Label: label,
-			RemainingFraction: nextFrac, ResetTimeMs: nextReset, WindowMs: winMs, PriorBudgetUsd: prior,
-		}, cost, toks, reqs, unp, nowMs, suppressed)
+			RemainingFraction: nextFrac, ResetTimeMs: nextReset, WindowMs: winMs,
+			PriorBudgetUsd: prior, HistoryTruncated: histTrunc,
+			CrossCheckBudgetUsd: crossBud, CrossCheckSource: crossSrc,
+		}, cost, toks, reqs, unp, obsAtMs, suppressed)
+		return realDrop, isReset
 	}
 
+	var drop5h, drop7d float64
+	var reset5h, reset7d bool
 	if q.HourlyPresent {
 		var pp int
 		var pr *int
@@ -206,7 +238,7 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 		if prevPres {
 			pp, pr, plive, pres = prevQ.HourlyPercentage, prevQ.HourlyRemotePercentage, prevQ.HourlyLive, prevQ.HourlyResetAt
 		}
-		observe("5h", "5h", "5 小时窗口", q.HourlyPercentage, q.HourlyResetAt, q.HourlyWindowMinutes, codexFiveHoursMs, prevPres, pp, pr, plive, pres)
+		drop5h, reset5h = observe("5h", "5h", "5 小时窗口", q.HourlyPercentage, q.HourlyResetAt, q.HourlyWindowMinutes, codexFiveHoursMs, prevPres, pp, pr, plive, pres)
 	}
 	if q.WeeklyPresent {
 		var pp int
@@ -217,7 +249,10 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 		if prevPres {
 			pp, pr, plive, pres = prevQ.WeeklyPercentage, prevQ.WeeklyRemotePercentage, prevQ.WeeklyLive, prevQ.WeeklyResetAt
 		}
-		observe("7d", "weekly", "7 天窗口", q.WeeklyPercentage, q.WeeklyResetAt, q.WeeklyWindowMinutes, codexSevenDaysMs, prevPres, pp, pr, plive, pres)
+		drop7d, reset7d = observe("7d", "weekly", "7 天窗口", q.WeeklyPercentage, q.WeeklyResetAt, q.WeeklyWindowMinutes, codexSevenDaysMs, prevPres, pp, pr, plive, pres)
+	}
+	if q.HourlyPresent && q.WeeklyPresent && !reset5h && !reset7d && drop5h >= 0.01 && drop7d >= 0.002 {
+		p.calibrator.RecordWindowPairRatio(codexTierPoolKey(tier, "pair"), drop5h, drop7d, obsAtMs)
 	}
 	if prevQ != nil && (prevQ.HourlyPresent || prevQ.WeeklyPresent) {
 		prevH := codexRemoteAnchorPct(prevQ.HourlyPercentage, prevQ.HourlyRemotePercentage, prevQ.HourlyLive)
@@ -280,20 +315,38 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 			*remotePtr = &cp
 		}
 		rFrac := float64(rPct) / 100.0
-		cycStart := nowMs - winMs
-		if resetAt > nowMs {
+		anchorFromReset := strat.CrossResetVirtualAnchor && resetAt > 0 && nowMs >= resetAt && anchorAt < resetAt
+		cycStart := anchorAt - winMs
+		if resetAt > anchorAt {
 			cycStart = resetAt - winMs
 		}
-		cycCost, cycTok, cycReqs, cycUnp := usage.SumEventsWindow(res.Events, matchAcc, nil, cycStart, nowMs, rates, pricingMode)
+		var cycCost float64
+		var cycTok int64
+		var cycReqs, cycUnp int
+		var histTrunc bool
+		budgetMode := strat.BudgetSourceMode
+		if anchorFromReset {
+			if strings.EqualFold(strings.TrimSpace(budgetMode), "auto") || strings.TrimSpace(budgetMode) == "" {
+				budgetMode = "ewma_prior"
+			}
+			cycStart = resetAt
+		} else {
+			// 周期实测必须严格截止到 anchorAt，与远端锚点 rFrac 时间对齐，禁止把锚点后增量消费混入预算反推。
+			cycCost, cycTok, cycReqs, cycUnp = usage.SumEventsWindow(res.Events, matchAcc, nil, cycStart, anchorAt, rates, pricingMode)
+			histTrunc = usage.HasUnattributedEventsWindow(res.Events, nil, cycStart, anchorAt)
+		}
+		crossBud, crossSrc := resolveCodexCrossWindow(p.calibrator, key, tier, period)
 		in := usage.QuotaBucketInput{
 			HistoryID: "codex:" + bucketKey + ":" + key, TierPoolKey: codexTierPoolKey(tier, period),
 			BucketKey: bucketKey, PoolKey: "codex", Period: period, Label: label,
-			RemainingFraction: rFrac, ResetTimeMs: resetAt, WindowMs: winMs, PriorBudgetUsd: codexPriorBudgetUsd(tier, period),
+			RemainingFraction: rFrac, ResetTimeMs: resetAt, WindowMs: winMs,
+			PriorBudgetUsd: codexPriorBudgetUsd(tier, period), HistoryTruncated: histTrunc,
+			CrossCheckBudgetUsd: crossBud, CrossCheckSource: crossSrc,
 		}
-		budUsd, budSrc, budConf := p.calibrator.ResolveBudgetForMode(in, cycCost, cycTok, cycReqs, cycUnp, nowMs, strat.BudgetSourceMode)
+		budUsd, budSrc, budConf := p.calibrator.ResolveBudgetForMode(in, cycCost, cycTok, cycReqs, cycUnp, anchorAt, budgetMode)
 
 		effAnchor := anchorAt
-		if strat.CrossResetVirtualAnchor && resetAt > 0 && nowMs >= resetAt && anchorAt < resetAt {
+		if anchorFromReset {
 			effAnchor = resetAt
 		}
 		dCost, _, dReqs, dUnp := usage.SumEventsWindow(res.Events, matchAcc, nil, effAnchor, nowMs, rates, pricingMode)

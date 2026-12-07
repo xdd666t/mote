@@ -34,6 +34,8 @@ type FreebiesCaptureReq struct {
 type FreebiesCapturedSession struct {
 	CurrentURL   string            `json:"currentUrl"`
 	PageTitle    string            `json:"pageTitle"`
+	WindowOpen   bool              `json:"windowOpen,omitempty"`
+	HasLoginForm bool              `json:"hasLoginForm,omitempty"`
 	Cookies      []FreebiesCookie  `json:"cookies"`
 	CookieHeader string            `json:"cookieHeader"`
 	LocalStorage map[string]string `json:"localStorage,omitempty"`
@@ -48,6 +50,7 @@ type FreebiesPageVisitReq struct {
 	Visible          bool     `json:"visible"`
 	WaitMs           int      `json:"waitMs"`
 	ClickSelector    string   `json:"clickSelector,omitempty"`
+	AutoClickTexts   []string `json:"autoClickTexts,omitempty"`
 	SuccessKeywords  []string `json:"successKeywords,omitempty"`
 	AlreadyKeywords  []string `json:"alreadyKeywords,omitempty"`
 	LoginURLKeywords []string `json:"loginUrlKeywords,omitempty"`
@@ -71,6 +74,7 @@ type FreebiesPageVisitResult struct {
 // 通过 core/contract 倒置接口解耦业务模块与桌面 GUI 框架。
 type FreebiesSessionHost interface {
 	OpenLoginWindow(req FreebiesLoginSessionReq) error
+	InspectLoginSession(ctx context.Context, req FreebiesCaptureReq) (FreebiesCapturedSession, error)
 	CaptureSession(ctx context.Context, req FreebiesCaptureReq) (FreebiesCapturedSession, error)
 	RunPageVisitCheckin(ctx context.Context, req FreebiesPageVisitReq) (FreebiesPageVisitResult, error)
 	ConfirmHumanAction(ctx context.Context, sessionName string, req FreebiesPageVisitReq) (FreebiesPageVisitResult, error)

@@ -148,11 +148,11 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
         <div className="flex items-center gap-2">
           <Shield size={16} style={{ color: "var(--mote-accent)" }} />
           <span className="text-[14px] font-semibold">
-            加密备份与单文件离线 HTML 解密器
+            加密备份与离线解密器
           </span>
         </div>
         <p className="text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
-          使用 PBKDF2-SHA256 + AES-256-GCM 加密导出，并同目录生成零 CDN 单文件 `.html` 解密逃生舱，换机脱机即可还原。
+          使用主密码本地加密导出全部配置与凭据，并同目录生成单文件离线 .html 解密页，换机断网也能完整还原。
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <div className="min-w-[240px] flex-1">

@@ -266,6 +266,10 @@ func buildPageVisitReq(task CheckinTask, acc AccountRecord, policy PolicyConfig)
 	}
 	target := firstNonEmpty(wc.CheckinURL, wc.LoginURL, task.SiteURL)
 	visible := wc.Visible || policy.ShowWebViewOnRun
+	autoClicks := wc.AutoClickTexts
+	if strings.TrimSpace(wc.ClickSelector) == "" && len(autoClicks) == 0 && task.TemplateID == "tpl_webview_auto" {
+		autoClicks = defaultAutoClickKws
+	}
 	return contract.FreebiesPageVisitReq{
 		SessionName:      acc.SessionName,
 		Title:            fmt.Sprintf("受控巡检 · %s (%s)", task.Name, acc.Label),
@@ -273,6 +277,7 @@ func buildPageVisitReq(task CheckinTask, acc AccountRecord, policy PolicyConfig)
 		Visible:          visible,
 		WaitMs:           wc.WaitMs,
 		ClickSelector:    wc.ClickSelector,
+		AutoClickTexts:   autoClicks,
 		SuccessKeywords:  wc.SuccessKeywords,
 		AlreadyKeywords:  wc.AlreadyKeywords,
 		LoginURLKeywords: wc.LoginURLKeywords,

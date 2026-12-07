@@ -31,6 +31,12 @@ func (m *mockSessionHost) OpenLoginWindow(_ contract.FreebiesLoginSessionReq) er
 	return nil
 }
 
+func (m *mockSessionHost) InspectLoginSession(_ context.Context, _ contract.FreebiesCaptureReq) (contract.FreebiesCapturedSession, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.captured, nil
+}
+
 func (m *mockSessionHost) CaptureSession(_ context.Context, _ contract.FreebiesCaptureReq) (contract.FreebiesCapturedSession, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

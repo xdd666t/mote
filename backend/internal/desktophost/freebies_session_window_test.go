@@ -50,8 +50,15 @@ func TestFreebiesSessionManagerHeadless(t *testing.T) {
 		SessionName: "acc_1",
 		TargetURL:   "https://example.com/login",
 	})
-	if err != nil || capRes.CurrentURL != "https://example.com/login" {
+	if err != nil || capRes.CurrentURL != "https://example.com/login" || !capRes.WindowOpen {
 		t.Fatalf("unexpected capture result: %+v err=%v", capRes, err)
+	}
+	inspRes, err := mgr.InspectLoginSession(context.Background(), contract.FreebiesCaptureReq{
+		SessionName: "acc_1",
+		TargetURL:   "https://example.com/login",
+	})
+	if err != nil || !inspRes.WindowOpen {
+		t.Fatalf("unexpected inspect result: %+v err=%v", inspRes, err)
 	}
 	visRes, err := mgr.RunPageVisitCheckin(context.Background(), contract.FreebiesPageVisitReq{
 		SessionName: "acc_1",

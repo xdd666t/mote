@@ -5,8 +5,13 @@ import type {
   FeedSource,
   FreebiesSnapshot,
   HumanActionNotice,
+  LoginAssistSession,
   OfferItem,
   PolicyConfig,
+  PollLoginCaptureResult,
+  SmartSetupSiteResult,
+  SmartVaultImportResult,
+  SyncTaskKeysResult,
   TrackStatus,
 } from "../types";
 
@@ -16,10 +21,33 @@ export type {
   FeedSource,
   FreebiesSnapshot,
   HumanActionNotice,
+  LoginAssistSession,
   OfferItem,
   PolicyConfig,
+  PollLoginCaptureResult,
+  SmartSetupSiteResult,
+  SmartVaultImportResult,
+  SyncTaskKeysResult,
   TrackStatus,
 };
+
+export interface SmartSetupSitePayload {
+  readonly input?: string;
+  readonly offerId?: string;
+  readonly accountLabel?: string;
+}
+
+export interface SmartVaultImportPayload {
+  readonly raw: string;
+  readonly overrideBaseUrl?: string;
+  readonly overrideName?: string;
+  readonly overrideProvider?: string;
+  readonly overrideApiStyle?: "openai" | "anthropic" | "gemini" | "custom";
+  readonly linkedOfferId?: string;
+  readonly dailyLimitText?: string;
+  readonly expiresAt?: number;
+  readonly notes?: string;
+}
 
 export interface AccountUpsertPayload {
   readonly id?: string;

@@ -2,30 +2,80 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
 import { MoteThemeProvider } from "@mote/core-design-system";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import { SettingsPage } from "../SettingsPage";
 
 afterEach(() => {
   cleanup();
 });
 
-function createSettingsMockEnv() {
-  const traceMap = new Map<string, string>();
+interface MockSettingsOptions {
+  initialTrace?: Record<string, string>;
+  nativeReady?: boolean;
+  openAtLogin?: boolean;
+  startMinimizedToTray?: boolean;
+  startup?: Record<string, unknown>;
+}
+
+function createSettingsMockEnv(opts: MockSettingsOptions = {}) {
+  const traceMap = new Map<string, string>(Object.entries(opts.initialTrace ?? {}));
   const listeners = new Set<() => void>();
-  const callSpy = vi.fn(async (method: string) => {
+  const nativeReady = opts.nativeReady ?? true;
+  const openAtLogin = opts.openAtLogin ?? false;
+  const startMinimizedToTray = opts.startMinimizedToTray ?? true;
+
+  const buildSnapshot = (override?: Record<string, unknown>) => ({
+    appVersion: "0.2.0",
+    nativeReady,
+    dataDir: "C:\\Users\\test\\AppData\\Local\\Mote",
+    enginesDir: "C:\\Users\\test\\AppData\\Local\\Mote\\engines",
+    backupsDir: "C:\\Users\\test\\AppData\\Local\\Mote\\backups",
+    startup: opts.startup ?? {
+      state: nativeReady ? (openAtLogin ? "enabled" : "disabled") : "unsupported",
+      enabled: nativeReady ? openAtLogin : false,
+      currentExePath: "D:\\MySoftware\\Tool\\Mote\\Mote.exe",
+    },
+    settings: {
+      appearance: { themeMode: "light", accentColor: "#2563EB", fontSize: 14, uiScale: 100 },
+      behavior: {
+        closeToTray: true,
+        openAtLogin,
+        startMinimizedToTray,
+        downloadMirrorPrefix: "",
+      },
+    },
+    ...override,
+  });
+
+  let currentSnap = buildSnapshot();
+
+  const callSpy = vi.fn(async (method: string, params?: Record<string, unknown>) => {
     switch (method) {
       case "settings.snapshot":
-        return {
-          appVersion: "0.2.0",
-          dataDir: "C:\\Users\\test\\AppData\\Local\\Mote",
-          enginesDir: "C:\\Users\\test\\AppData\\Local\\Mote\\engines",
-          backupsDir: "C:\\Users\\test\\AppData\\Local\\Mote\\backups",
-          settings: {
-            appearance: { themeMode: "light", accentColor: "#2563EB", fontSize: 14, uiScale: 100 },
-            behavior: { closeToTray: true, openAtLogin: false, downloadMirrorPrefix: "" },
+        return currentSnap;
+      case "settings.update": {
+        const nextBehavior = ((params?.behavior as Record<string, unknown>) ?? {});
+        const nextOpen = Boolean(nextBehavior.openAtLogin);
+        currentSnap = buildSnapshot({
+          startup: {
+            state: nextOpen ? "enabled" : "disabled",
+            enabled: nextOpen,
+            registeredPath: nextOpen ? "D:\\MySoftware\\Tool\\Mote\\Mote.exe" : undefined,
+            currentExePath: "D:\\MySoftware\\Tool\\Mote\\Mote.exe",
           },
-        };
+          settings: params as typeof currentSnap.settings,
+        });
+        return currentSnap;
+      }
       case "updater.status":
         return { currentVersion: "0.2.0", phase: "Idle", updateEnabled: false };
+      case "diagnostics.queryLogs":
+        return {
+          entries: [
+            { id: 1, timestamp: 1700000000000, level: "INFO", scope: "runtime", message: "Mote 启动完成" },
+            { id: 2, timestamp: 1700000001000, level: "ERROR", scope: "updater", message: "拉取更新超时" },
+          ],
+        };
       case "webdav.snapshot":
         return {
           config: {
@@ -78,10 +128,128 @@ function createSettingsMockEnv() {
     topicListeners.get(topic)?.forEach((fn) => fn(payload));
   };
 
-  return { env, callSpy, emitTopic };
+  return { env, callSpy, emitTopic, buildSnapshot };
 }
 
-describe("SettingsPage backup sub-tabs", () => {
+describe("SettingsPage redesigned tabs and startup controls", () => {
+  it("defaults to General as the first tab and migrates legacy behavior tab trace", async () => {
+    const { env } = createSettingsMockEnv({
+      initialTrace: { [OperationTraceKeys.settingsActiveTab]: "behavior" },
+    });
+
+    render(
+      <MoteThemeProvider>
+        <AppEnvironmentProvider value={env}>
+          <SettingsPage />
+        </AppEnvironmentProvider>
+      </MoteThemeProvider>,
+    );
+
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((el) => el.textContent?.trim())).toEqual(["常规", "外观", "数据与备份", "诊断"]);
+    expect(screen.getByTestId("settings-tab-general").getAttribute("aria-selected")).toBe("true");
+    expect(await screen.findByTestId("settings-general-section")).toBeTruthy();
+  });
+
+  it("conditionally reveals start-minimized switch when openAtLogin is enabled", async () => {
+    const { env, callSpy } = createSettingsMockEnv({ openAtLogin: false });
+
+    render(
+      <MoteThemeProvider>
+        <AppEnvironmentProvider value={env}>
+          <SettingsPage />
+        </AppEnvironmentProvider>
+      </MoteThemeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("startup-status-badge").textContent).toContain("未开启");
+    });
+    expect(screen.queryByTestId("startup-silent-row")).toBeNull();
+
+    fireEvent.click(screen.getByRole("switch", { name: "开机自启" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("startup-status-badge").textContent).toContain("已生效");
+      expect(screen.getByTestId("startup-silent-row")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("switch", { name: "启动后静默驻留托盘" }));
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith(
+        "settings.update",
+        expect.objectContaining({
+          behavior: expect.objectContaining({
+            openAtLogin: true,
+            startMinimizedToTray: false,
+          }),
+        }),
+      );
+    });
+  });
+
+  it("shows stale path banner and repairs startup path on click", async () => {
+    const { env, callSpy } = createSettingsMockEnv({
+      openAtLogin: false,
+      startup: {
+        state: "stale_path",
+        enabled: false,
+        registeredPath: "C:\\OldDir\\Mote.exe",
+        currentExePath: "D:\\MySoftware\\Tool\\Mote\\Mote.exe",
+      },
+    });
+
+    render(
+      <MoteThemeProvider>
+        <AppEnvironmentProvider value={env}>
+          <SettingsPage />
+        </AppEnvironmentProvider>
+      </MoteThemeProvider>,
+    );
+
+    expect(await screen.findByTestId("startup-stale-banner")).toBeTruthy();
+    expect(screen.getByTestId("startup-status-badge").textContent).toContain("路径已变更");
+
+    fireEvent.click(screen.getByTestId("startup-repair-btn"));
+
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith(
+        "settings.update",
+        expect.objectContaining({
+          behavior: expect.objectContaining({ openAtLogin: true }),
+        }),
+      );
+      expect(screen.getByTestId("startup-status-badge").textContent).toContain("已生效");
+    });
+  });
+
+  it("shows system-blocked banner and opens Windows startup settings", async () => {
+    const { env, callSpy } = createSettingsMockEnv({
+      openAtLogin: false,
+      startup: {
+        state: "blocked_by_system",
+        enabled: false,
+        registeredPath: "D:\\MySoftware\\Tool\\Mote\\Mote.exe",
+        currentExePath: "D:\\MySoftware\\Tool\\Mote\\Mote.exe",
+      },
+    });
+
+    render(
+      <MoteThemeProvider>
+        <AppEnvironmentProvider value={env}>
+          <SettingsPage />
+        </AppEnvironmentProvider>
+      </MoteThemeProvider>,
+    );
+
+    expect(await screen.findByTestId("startup-blocked-banner")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("startup-open-system-btn"));
+
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith("host.openExternal", { url: "ms-settings:startupapps" });
+    });
+  });
+
   it("places WebDAV alone on the left tab and local backup sections on the right tab", async () => {
     const { env } = createSettingsMockEnv();
 
@@ -98,7 +266,6 @@ describe("SettingsPage backup sub-tabs", () => {
     const webdavTab = await screen.findByTestId("backup-subtab-webdav");
     const localTab = screen.getByTestId("backup-subtab-local");
 
-    // 左边 WebDAV 默认激活，单独展示 WebDAV 内容
     expect(webdavTab.getAttribute("aria-selected")).toBe("true");
     expect(localTab.getAttribute("aria-selected")).toBe("false");
     expect(await screen.findByText("WebDAV 云端加密同步")).toBeTruthy();
@@ -106,7 +273,6 @@ describe("SettingsPage backup sub-tabs", () => {
     expect(screen.queryByTestId("settings-local-backup-section")).toBeNull();
     expect(screen.queryByText("本地数据目录")).toBeNull();
 
-    // 切到右边 Tab 展示本地数据目录、加密导出与导入恢复
     fireEvent.click(localTab);
 
     await waitFor(() => {
@@ -114,11 +280,10 @@ describe("SettingsPage backup sub-tabs", () => {
       expect(screen.queryByText("WebDAV 云端加密同步")).toBeNull();
       expect(screen.getByTestId("settings-local-backup-section")).toBeTruthy();
       expect(screen.getByText("本地数据目录")).toBeTruthy();
-      expect(screen.getByText("加密备份与单文件离线 HTML 解密器")).toBeTruthy();
+      expect(screen.getByText("加密备份与离线解密器")).toBeTruthy();
       expect(screen.getByText("导入与恢复备份（恢复前强制校验预览）")).toBeTruthy();
     });
 
-    // 切回左边 WebDAV Tab
     fireEvent.click(webdavTab);
     await waitFor(() => {
       expect(screen.getByText("WebDAV 云端加密同步")).toBeTruthy();
@@ -137,18 +302,21 @@ describe("SettingsPage backup sub-tabs", () => {
       </MoteThemeProvider>,
     );
 
+    fireEvent.click(screen.getByTestId("settings-tab-appearance"));
+
     await waitFor(() => {
       expect(screen.getByTestId("theme-mode-light").style.border).toContain("var(--mote-accent-ring)");
     });
 
     emitTopic("settings.updated", {
       appVersion: "0.2.0",
+      nativeReady: true,
       dataDir: "C:\\Users\\test\\AppData\\Local\\Mote",
       enginesDir: "C:\\Users\\test\\AppData\\Local\\Mote\\engines",
       backupsDir: "C:\\Users\\test\\AppData\\Local\\Mote\\backups",
       settings: {
         appearance: { themeMode: "dark", accentColor: "#2563EB", fontSize: 14, uiScale: 100 },
-        behavior: { closeToTray: true, openAtLogin: false, downloadMirrorPrefix: "" },
+        behavior: { closeToTray: true, openAtLogin: false, startMinimizedToTray: true, downloadMirrorPrefix: "" },
       },
     });
 
@@ -158,20 +326,37 @@ describe("SettingsPage backup sub-tabs", () => {
     });
   });
 
+  it("filters diagnostic logs by level", async () => {
+    const { env } = createSettingsMockEnv();
+
+    render(
+      <MoteThemeProvider>
+        <AppEnvironmentProvider value={env}>
+          <SettingsPage />
+        </AppEnvironmentProvider>
+      </MoteThemeProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("settings-tab-diagnostics"));
+    expect(await screen.findByText("Mote 启动完成")).toBeTruthy();
+    expect(screen.getByText("拉取更新超时")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("diagnostics-level-error"));
+    await waitFor(() => {
+      expect(screen.queryByText("Mote 启动完成")).toBeNull();
+      expect(screen.getByText("拉取更新超时")).toBeTruthy();
+    });
+  });
+
   it("keeps encrypted backup password input open for retry when wrong password is entered", async () => {
-    const { env, callSpy } = createSettingsMockEnv();
+    const { env, callSpy, buildSnapshot } = createSettingsMockEnv();
     callSpy.mockImplementation(async (method: string, params?: Record<string, unknown>) => {
       if (method === "settings.snapshot") {
-        return {
-          appVersion: "0.2.0",
+        return buildSnapshot({
           dataDir: "C:\\Mote",
           enginesDir: "C:\\Mote\\engines",
           backupsDir: "C:\\Mote\\backups",
-          settings: {
-            appearance: { themeMode: "light", accentColor: "#2563EB", fontSize: 14, uiScale: 100 },
-            behavior: { closeToTray: true, openAtLogin: false, downloadMirrorPrefix: "" },
-          },
-        };
+        });
       }
       if (method === "updater.status") return { currentVersion: "0.2.0", phase: "Idle", updateEnabled: false };
       if (method === "settings.previewBackup") {

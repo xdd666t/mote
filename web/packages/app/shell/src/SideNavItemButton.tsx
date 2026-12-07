@@ -1,13 +1,13 @@
 import React, { useState } from "react";
 import { MoteTooltip } from "@mote/core-design-system";
-import { GripVertical, X } from "lucide-react";
+import { GripVertical } from "lucide-react";
 import { RouteGlyph } from "./NavIcons";
 import {
   ShellTestTags,
   SideNavItemStatus,
   type MoteSideNavItem,
 } from "./ShellContracts";
-import { SideNavPixelSpec, SideNavQuickRemovePixelSpec } from "./ShellSpecs";
+import { SideNavPixelSpec } from "./ShellSpecs";
 
 export interface SideNavItemButtonProps {
   readonly item: MoteSideNavItem;
@@ -15,11 +15,7 @@ export interface SideNavItemButtonProps {
   readonly iconOnly?: boolean;
   readonly dragging?: boolean;
   readonly translationY?: number;
-  readonly quickRemoveVisible?: boolean;
   readonly onSelect: () => void;
-  readonly onRemove?: () => void;
-  readonly onQuickRemoveRequested?: () => void;
-  readonly onQuickRemoveDismissed?: () => void;
   readonly onDragHandlePointerDown?: (e: React.PointerEvent<HTMLSpanElement>) => void;
   readonly draggable?: boolean;
   readonly onDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
@@ -34,11 +30,7 @@ export const SideNavItemButton: React.FC<SideNavItemButtonProps> = ({
   iconOnly = false,
   dragging = false,
   translationY = 0,
-  quickRemoveVisible = false,
   onSelect,
-  onRemove,
-  onQuickRemoveRequested,
-  onQuickRemoveDismissed,
   onDragHandlePointerDown,
   draggable,
   onDragStart,
@@ -48,7 +40,6 @@ export const SideNavItemButton: React.FC<SideNavItemButtonProps> = ({
 }) => {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [quickRemoveHovered, setQuickRemoveHovered] = useState(false);
   const [dragHandleHovered, setDragHandleHovered] = useState(false);
 
   const active = hovered || focused;
@@ -89,12 +80,8 @@ export const SideNavItemButton: React.FC<SideNavItemButtonProps> = ({
     ? SideNavPixelSpec.railIconSize
     : SideNavPixelSpec.iconSize;
 
-  const expandedTitle =
-    item.removable && !item.showDragHandle
-      ? `${item.fullLabel}（右键可快速移除）`
-      : item.fullLabel;
-  const railTooltip =
-    item.removable && !item.showDragHandle ? `${item.label}（右键移除）` : item.label;
+  const expandedTitle = item.fullLabel;
+  const railTooltip = item.label;
 
   const buttonNode = (
     <div
@@ -110,29 +97,16 @@ export const SideNavItemButton: React.FC<SideNavItemButtonProps> = ({
       onDrop={onDrop}
       onDragEnd={onDragEnd}
       onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => {
-        setHovered(false);
-        onQuickRemoveDismissed?.();
-      }}
+      onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
-      onContextMenu={(e) => {
-        if (item.removable) {
-          e.preventDefault();
-          onQuickRemoveRequested?.();
-        }
-      }}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onQuickRemoveDismissed?.();
           onSelect();
         }
       }}
-      onClick={() => {
-        onQuickRemoveDismissed?.();
-        onSelect();
-      }}
+      onClick={onSelect}
       className="mote-focus-ring"
       style={{
         position: "relative",
@@ -174,49 +148,18 @@ export const SideNavItemButton: React.FC<SideNavItemButtonProps> = ({
       />
 
       {iconOnly ? (
-        quickRemoveVisible && item.removable ? (
-          <button
-            type="button"
-            data-testid={ShellTestTags.quickRemove(item.routeId)}
-            aria-label={`从侧边栏移除 ${item.label}`}
-            title="从侧边栏移除"
-            onMouseEnter={() => setQuickRemoveHovered(true)}
-            onMouseLeave={() => setQuickRemoveHovered(false)}
-            onClick={(e) => {
-              e.stopPropagation();
-              onRemove?.();
-            }}
-            style={{
-              width: "26px",
-              height: "26px",
-              borderRadius: `${SideNavQuickRemovePixelSpec.buttonRadius}px`,
-              border: "none",
-              backgroundColor: quickRemoveHovered ? "var(--mote-danger-soft)" : "transparent",
-              color: "var(--mote-danger)",
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              padding: 0,
-              cursor: "pointer",
-              transition: "background-color 120ms ease, color 120ms ease",
-            }}
-          >
-            <X size={SideNavQuickRemovePixelSpec.iconSize} strokeWidth={2} />
-          </button>
-        ) : (
-          <span
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: labelColor,
-              flexShrink: 0,
-              transition: "color 120ms ease",
-            }}
-          >
-            <RouteGlyph routeId={item.routeId} size={iconSize} strokeWidth={1.75} />
-          </span>
-        )
+        <span
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: labelColor,
+            flexShrink: 0,
+            transition: "color 120ms ease",
+          }}
+        >
+          <RouteGlyph routeId={item.routeId} size={iconSize} strokeWidth={1.75} />
+        </span>
       ) : (
         <>
           <span
@@ -251,42 +194,12 @@ export const SideNavItemButton: React.FC<SideNavItemButtonProps> = ({
             {item.label}
           </span>
 
-          {quickRemoveVisible && item.removable ? (
-            <button
-              type="button"
-              data-testid={ShellTestTags.quickRemove(item.routeId)}
-              aria-label={`从侧边栏移除 ${item.label}`}
-              title="从侧边栏移除"
-              onMouseEnter={() => setQuickRemoveHovered(true)}
-              onMouseLeave={() => setQuickRemoveHovered(false)}
-              onClick={(e) => {
-                e.stopPropagation();
-                onRemove?.();
-              }}
-              style={{
-                width: `${SideNavQuickRemovePixelSpec.buttonSize}px`,
-                height: `${SideNavQuickRemovePixelSpec.buttonSize}px`,
-                borderRadius: `${SideNavQuickRemovePixelSpec.buttonRadius}px`,
-                border: "none",
-                backgroundColor: quickRemoveHovered ? "var(--mote-danger-soft)" : "transparent",
-                color: quickRemoveHovered ? "var(--mote-danger)" : "var(--mote-text-secondary)",
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                padding: 0,
-                cursor: "pointer",
-                flexShrink: 0,
-                transition: "background-color 120ms ease, color 120ms ease",
-              }}
-            >
-              <X size={SideNavQuickRemovePixelSpec.iconSize} strokeWidth={2} />
-            </button>
-          ) : item.showDragHandle ? (
+          {item.showDragHandle ? (
             <span
               data-testid={ShellTestTags.dragHandle(item.routeId)}
               role="button"
               aria-label={`拖动排序 ${item.label}`}
-              title={`拖动排序 ${item.label}（右键可快速移除）`}
+              title={`拖动排序 ${item.label}`}
               onMouseEnter={() => setDragHandleHovered(true)}
               onMouseLeave={() => setDragHandleHovered(false)}
               onPointerDown={onDragHandlePointerDown}
@@ -331,7 +244,7 @@ export const SideNavItemButton: React.FC<SideNavItemButtonProps> = ({
     </div>
   );
 
-  if (!iconOnly || dragging || quickRemoveVisible) {
+  if (!iconOnly || dragging) {
     return buttonNode;
   }
 

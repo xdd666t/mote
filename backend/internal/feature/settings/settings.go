@@ -31,7 +31,36 @@ type AppearanceSettings struct {
 type BehaviorSettings struct {
 	CloseToTray          bool   `json:"closeToTray"`
 	OpenAtLogin          bool   `json:"openAtLogin"`
+	StartMinimizedToTray bool   `json:"startMinimizedToTray"`
 	DownloadMirrorPrefix string `json:"downloadMirrorPrefix"`
+}
+
+// UnmarshalJSON 确保旧版本配置或备份快照缺省新增布尔字段时平滑继承安全默认值。
+func (b *BehaviorSettings) UnmarshalJSON(data []byte) error {
+	type rawBehavior struct {
+		CloseToTray          *bool  `json:"closeToTray"`
+		OpenAtLogin          *bool  `json:"openAtLogin"`
+		StartMinimizedToTray *bool  `json:"startMinimizedToTray"`
+		DownloadMirrorPrefix string `json:"downloadMirrorPrefix"`
+	}
+	var raw rawBehavior
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	b.CloseToTray = true
+	if raw.CloseToTray != nil {
+		b.CloseToTray = *raw.CloseToTray
+	}
+	b.OpenAtLogin = false
+	if raw.OpenAtLogin != nil {
+		b.OpenAtLogin = *raw.OpenAtLogin
+	}
+	b.StartMinimizedToTray = true
+	if raw.StartMinimizedToTray != nil {
+		b.StartMinimizedToTray = *raw.StartMinimizedToTray
+	}
+	b.DownloadMirrorPrefix = raw.DownloadMirrorPrefix
+	return nil
 }
 
 // AppSettings 是 Mote 全局设置根结构。
@@ -42,12 +71,13 @@ type AppSettings struct {
 
 // Snapshot 返回给前端的设置与运行路径状态。
 type Snapshot struct {
-	Settings    AppSettings `json:"settings"`
-	DataDir     string      `json:"dataDir"`
-	EnginesDir  string      `json:"enginesDir"`
-	BackupsDir  string      `json:"backupsDir"`
-	AppVersion  string      `json:"appVersion"`
-	NativeReady bool        `json:"nativeReady"`
+	Settings    AppSettings              `json:"settings"`
+	Startup     foundation.StartupStatus `json:"startup"`
+	DataDir     string                   `json:"dataDir"`
+	EnginesDir  string                   `json:"enginesDir"`
+	BackupsDir  string                   `json:"backupsDir"`
+	AppVersion  string                   `json:"appVersion"`
+	NativeReady bool                     `json:"nativeReady"`
 }
 
 func DefaultSettings() AppSettings {
@@ -61,6 +91,7 @@ func DefaultSettings() AppSettings {
 		Behavior: BehaviorSettings{
 			CloseToTray:          true,
 			OpenAtLogin:          false,
+			StartMinimizedToTray: true,
 			DownloadMirrorPrefix: "",
 		},
 	}
@@ -121,56 +152,133 @@ func normalizeSettings(s AppSettings) AppSettings {
 }
 
 func (r *Runtime) Snapshot() Snapshot {
-	r.mu.RLock()
+	nativeReady := foundation.IsDesktopNativeReady()
+	startup := foundation.InspectOpenAtLogin()
+
+	r.mu.Lock()
+	if nativeReady {
+		r.current.Behavior.OpenAtLogin = startup.Enabled
+	}
 	cur := r.current
-	r.mu.RUnlock()
+	r.mu.Unlock()
+
 	return Snapshot{
 		Settings:    cur,
+		Startup:     startup,
 		DataDir:     r.paths.DataDir,
 		EnginesDir:  r.paths.EnginesDir,
 		BackupsDir:  r.paths.BackupsDir,
 		AppVersion:  foundation.AppVersion(),
-		NativeReady: foundation.IsDesktopNativeReady(),
+		NativeReady: nativeReady,
 	}
 }
 
-func (r *Runtime) RefreshStartupStatus() Snapshot {
-	if foundation.IsDesktopNativeReady() {
-		enabled := foundation.OpenAtLogin()
-		r.mu.Lock()
-		r.current.Behavior.OpenAtLogin = enabled
-		r.mu.Unlock()
+// ReconcileStartupOnLaunch 在桌面宿主就绪后核验系统开机自启状态；
+// 若历史持久化配置已开启自启但注册表指向旧路径（如换目录安装），自动自愈更新为当前程序路径。
+func (r *Runtime) ReconcileStartupOnLaunch(ctx context.Context) Snapshot {
+	if !foundation.IsDesktopNativeReady() {
+		return r.Snapshot()
+	}
+	r.mu.RLock()
+	persistedOpenAtLogin := r.current.Behavior.OpenAtLogin
+	r.mu.RUnlock()
+
+	status := foundation.InspectOpenAtLogin()
+	if persistedOpenAtLogin && status.State == foundation.StartupStateStalePath {
+		if err := foundation.SetOpenAtLogin(true); err == nil {
+			status = foundation.InspectOpenAtLogin()
+		}
+	}
+
+	r.mu.Lock()
+	changed := r.current.Behavior.OpenAtLogin != status.Enabled
+	r.current.Behavior.OpenAtLogin = status.Enabled
+	cur := r.current
+	r.mu.Unlock()
+
+	if changed && status.State != foundation.StartupStateBlockedBySystem {
+		_ = r.persistDocument(ctx, cur)
 	}
 	return r.Snapshot()
 }
 
+func (r *Runtime) persistDocument(ctx context.Context, s AppSettings) error {
+	if r.store == nil {
+		return nil
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UnixMilli()
+	if err = r.store.PutDocument(ctx, settingsNamespace, settingsDocKey, string(raw), now); err != nil {
+		return err
+	}
+	_, _ = r.store.WriteTraceBatch(ctx, map[string]string{
+		"settings.theme_mode":    s.Appearance.ThemeMode,
+		"settings.accent_color":  s.Appearance.AccentColor,
+		"settings.font_size":     fmt.Sprintf("%d", s.Appearance.FontSize),
+		"settings.ui_scale":      fmt.Sprintf("%d", s.Appearance.UIScale),
+		"settings.close_to_tray": fmt.Sprintf("%t", s.Behavior.CloseToTray),
+	}, now)
+	return nil
+}
+
 func (r *Runtime) Update(ctx context.Context, next AppSettings) (Snapshot, error) {
+	return r.applySettings(ctx, next, false)
+}
+
+// UpdateFromBackup 供本地备份恢复与 WebDAV 云端同步使用：恢复全部偏好并在桌面原生态下尽力同步开机自启，不因跨机环境阻断恢复。
+func (r *Runtime) UpdateFromBackup(ctx context.Context, next AppSettings) (Snapshot, error) {
+	return r.applySettings(ctx, next, true)
+}
+
+func (r *Runtime) applySettings(ctx context.Context, next AppSettings, tolerantStartup bool) (Snapshot, error) {
 	normalized := normalizeSettings(next)
 	r.mu.RLock()
 	prevOpenAtLogin := r.current.Behavior.OpenAtLogin
 	r.mu.RUnlock()
 
-	if prevOpenAtLogin != normalized.Behavior.OpenAtLogin && foundation.IsDesktopNativeReady() {
-		if err := foundation.SetOpenAtLogin(normalized.Behavior.OpenAtLogin); err != nil {
-			return r.Snapshot(), fmt.Errorf("同步系统开机自启状态失败: %w", err)
+	nativeReady := foundation.IsDesktopNativeReady()
+	if !nativeReady {
+		if normalized.Behavior.OpenAtLogin != prevOpenAtLogin {
+			if tolerantStartup {
+				normalized.Behavior.OpenAtLogin = prevOpenAtLogin
+			} else {
+				return r.Snapshot(), fmt.Errorf("当前为开发或无头模式，无法同步系统开机自启，请使用安装版运行")
+			}
+		}
+	} else {
+		live := foundation.InspectOpenAtLogin()
+		needSync := normalized.Behavior.OpenAtLogin != prevOpenAtLogin ||
+			(normalized.Behavior.OpenAtLogin && live.State != foundation.StartupStateEnabled) ||
+			(!normalized.Behavior.OpenAtLogin && live.State == foundation.StartupStateEnabled)
+		if needSync {
+			if err := foundation.SetOpenAtLogin(normalized.Behavior.OpenAtLogin); err != nil {
+				if tolerantStartup {
+					normalized.Behavior.OpenAtLogin = live.Enabled
+				} else {
+					return r.Snapshot(), fmt.Errorf("同步系统开机自启状态失败: %w", err)
+				}
+			} else {
+				verified := foundation.InspectOpenAtLogin()
+				if verified.Enabled != normalized.Behavior.OpenAtLogin {
+					if tolerantStartup {
+						normalized.Behavior.OpenAtLogin = verified.Enabled
+					} else {
+						reason := verified.Detail
+						if strings.TrimSpace(reason) == "" {
+							reason = "请检查系统启动应用权限或安全软件拦截"
+						}
+						return r.Snapshot(), fmt.Errorf("开机自启写入后校验未生效：%s", reason)
+					}
+				}
+			}
 		}
 	}
 
-	raw, err := json.Marshal(normalized)
-	if err != nil {
+	if err := r.persistDocument(ctx, normalized); err != nil {
 		return r.Snapshot(), err
-	}
-	if r.store != nil {
-		if err = r.store.PutDocument(ctx, settingsNamespace, settingsDocKey, string(raw), time.Now().UnixMilli()); err != nil {
-			return r.Snapshot(), err
-		}
-		_, _ = r.store.WriteTraceBatch(ctx, map[string]string{
-			"settings.theme_mode":    normalized.Appearance.ThemeMode,
-			"settings.accent_color":  normalized.Appearance.AccentColor,
-			"settings.font_size":     fmt.Sprintf("%d", normalized.Appearance.FontSize),
-			"settings.ui_scale":      fmt.Sprintf("%d", normalized.Appearance.UIScale),
-			"settings.close_to_tray": fmt.Sprintf("%t", normalized.Behavior.CloseToTray),
-		}, time.Now().UnixMilli())
 	}
 
 	r.mu.Lock()
