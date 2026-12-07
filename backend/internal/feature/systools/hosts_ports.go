@@ -115,6 +115,13 @@ func (r *Runtime) ListListeningPorts(ctx context.Context) ([]PortEntry, error) {
 }
 
 func listWindowsPorts(ctx context.Context) ([]PortEntry, error) {
+	if entries, ok := listWindowsPortsNative(); ok {
+		return entries, nil
+	}
+	return listWindowsPortsLegacy(ctx)
+}
+
+func listWindowsPortsLegacy(ctx context.Context) ([]PortEntry, error) {
 	netOut, err := process.RunOneShot(ctx, process.StartOptions{
 		Name:       "netstat",
 		Executable: "netstat.exe",

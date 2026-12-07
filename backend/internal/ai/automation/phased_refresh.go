@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"mote/backend/internal/ai/spi"
 )
@@ -103,11 +104,11 @@ func (c *Coordinator) runPhasedOrderedRefreshSync(
 		hiddenTrack.Status = "skipped"
 	}
 
+	var mu sync.Mutex
 	completed, succeeded, failed := 0, 0, 0
-	dispatched := 0
 	touched := make(map[string]bool)
 
-	emit := func(status, activeTrack, currentKey, currentLabel string) {
+	emitLocked := func(status, activeTrack, currentKey, currentLabel string) {
 		c.host.BroadcastProgress(spi.ProgressEvent{
 			TaskID:       taskID,
 			Kind:         kind,
@@ -130,61 +131,114 @@ func (c *Coordinator) runPhasedOrderedRefreshSync(
 			return true
 		}
 		firstLabel := spi.NonEmptyOr(phaseTargets[0].Label, phaseTargets[0].AccountID)
+		mu.Lock()
 		track.Status = "running"
 		track.CurrentKey = phaseTargets[0].Key()
 		track.CurrentLabel = firstLabel
-		emit("running", track.Key, phaseTargets[0].Key(), firstLabel)
+		emitLocked("running", track.Key, phaseTargets[0].Key(), firstLabel)
+		mu.Unlock()
 
-		for idx, tk := range phaseTargets {
-			if ctx.Err() != nil {
-				return false
+		// 按平台分组：不同平台并发刷新，同平台内保持严格顺序与防风控抖动间隔。
+		platOrder := make([]string, 0, 4)
+		byPlat := make(map[string][]RefreshTarget, 4)
+		for _, tk := range phaseTargets {
+			p := strings.ToLower(strings.TrimSpace(tk.Platform))
+			if _, exists := byPlat[p]; !exists {
+				platOrder = append(platOrder, p)
 			}
-			if dispatched > 0 && c.env != nil && !c.env.SleepWithJitter(ctx, 250, 600) {
-				return false
-			}
-			dispatched++
+			byPlat[p] = append(byPlat[p], tk)
+		}
 
-			if err := c.host.RefreshAccount(ctx, tk.Platform, tk.AccountID, force); err != nil {
-				failed++
-				track.Failed++
-			} else {
-				succeeded++
-				track.Succeeded++
-				touched[tk.Platform] = true
+		aborted := false
+		runPlat := func(list []RefreshTarget) {
+			for idx, tk := range list {
+				if ctx.Err() != nil {
+					mu.Lock()
+					aborted = true
+					mu.Unlock()
+					return
+				}
+				if idx > 0 && c.env != nil && !c.env.SleepWithJitter(ctx, 250, 600) {
+					mu.Lock()
+					aborted = true
+					mu.Unlock()
+					return
+				}
+				err := c.host.RefreshAccount(ctx, tk.Platform, tk.AccountID, force)
+				mu.Lock()
+				if err != nil {
+					failed++
+					track.Failed++
+				} else {
+					succeeded++
+					track.Succeeded++
+					touched[tk.Platform] = true
+				}
+				completed++
+				track.Completed++
+				track.Done = track.Completed
+				if idx+1 < len(list) {
+					next := list[idx+1]
+					nextLabel := spi.NonEmptyOr(next.Label, next.AccountID)
+					track.CurrentKey = next.Key()
+					track.CurrentLabel = nextLabel
+					emitLocked("running", track.Key, next.Key(), nextLabel)
+				} else if track.Completed < track.Total {
+					curLabel := spi.NonEmptyOr(tk.Label, tk.AccountID)
+					emitLocked("running", track.Key, tk.Key(), curLabel)
+				} else {
+					track.CurrentKey = ""
+					track.CurrentLabel = ""
+				}
+				mu.Unlock()
 			}
-			completed++
-			track.Completed++
-			track.Done = track.Completed
+		}
 
-			if idx+1 < len(phaseTargets) {
-				next := phaseTargets[idx+1]
-				nextLabel := spi.NonEmptyOr(next.Label, next.AccountID)
-				track.CurrentKey = next.Key()
-				track.CurrentLabel = nextLabel
-				emit("running", track.Key, next.Key(), nextLabel)
-			} else {
-				track.CurrentKey = ""
-				track.CurrentLabel = ""
+		if len(platOrder) <= 1 {
+			runPlat(phaseTargets)
+		} else {
+			var wg sync.WaitGroup
+			wg.Add(len(platOrder))
+			for _, p := range platOrder {
+				list := byPlat[p]
+				go func(items []RefreshTarget) {
+					defer wg.Done()
+					runPlat(items)
+				}(list)
 			}
+			wg.Wait()
+		}
+
+		mu.Lock()
+		if aborted {
+			mu.Unlock()
+			return false
 		}
 		track.Status = "completed"
 		track.CurrentKey = ""
 		track.CurrentLabel = ""
+		mu.Unlock()
 		return true
 	}
 
 	if !runPhase(&visibleTrack, visibleTargets) {
-		emit("failed", "", "", "")
+		mu.Lock()
+		emitLocked("failed", "", "", "")
+		mu.Unlock()
 		return
 	}
 	if len(hiddenTargets) > 0 {
 		if !runPhase(&hiddenTrack, hiddenTargets) {
-			emit("failed", "", "", "")
+			mu.Lock()
+			emitLocked("failed", "", "", "")
+			mu.Unlock()
 			return
 		}
 	}
 	for p := range touched {
 		c.EvaluateAutoGuard(ctx, p)
 	}
-	emit("completed", "", "", fmt.Sprintf("已完成 %d 个账号配额刷新", total))
+	mu.Lock()
+	emitLocked("completed", "", "", fmt.Sprintf("已完成 %d 个账号配额刷新", total))
+	mu.Unlock()
 }

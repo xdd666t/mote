@@ -94,7 +94,9 @@ type EventServices interface {
 	RecordUsageTimeline(scope, accountKey string, tsMs int64, totalAccounts int)
 	RecordUsageTimelineHints(scope string, hints []UsageTimelineHint)
 	LookupUsageTimeline(scope string, tsMs int64) string
+	LookupUsageTimelineBatch(scope string) func(tsMs int64) string
 	LookupManualAttribution(platformID, conversationID string) string
+	ListManualAttributions(platformID string) map[string]string
 	TriggerRefreshAccount(ctx context.Context, platformID, accountID string, force bool) error
 	BackgroundContext() context.Context
 	BackgroundWG() *sync.WaitGroup

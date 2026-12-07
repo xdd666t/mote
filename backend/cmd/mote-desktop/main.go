@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -90,7 +91,9 @@ func main() {
 	unlockerWinMgr := desktophost.NewUnlockerWindowManager(*noWindow || *smokeVerify)
 	usageWinMgr := desktophost.NewUsageWindowManager(*noWindow || *smokeVerify)
 	freebiesWinMgr := desktophost.NewFreebiesSessionManager(*noWindow || *smokeVerify)
-	var trayCtrl *desktophost.TrayController
+	var trayCtrl atomic.Pointer[desktophost.TrayController]
+	var exitCoord atomic.Pointer[desktophost.ExitCoordinator]
+	const gracefulExitTimeout = 2 * time.Second
 	staticFS, staticErr := resolveStaticFS(*staticDir)
 	if staticErr != nil && !(*noWindow || *smokeVerify) {
 		fmt.Fprintf(os.Stderr, "未找到前端构建产物: %v\n", staticErr)
@@ -99,23 +102,29 @@ func main() {
 
 	sessionToken := desktopipc.GenerateSessionToken()
 	graph, err := background.NewRuntimeGraph(background.Config{
-		CustomDataRoot:   *dataRoot,
-		ListenAddr:       *listenAddr,
-		SessionToken:     sessionToken,
-		RequireToken:     !*smokeVerify && !*devOpenIPC,
-		StaticFS:           staticFS,
-		WindowHost:         wvManager,
-		TaskbarMonitorHost: taskbarMgr,
-		TaskbarPopoverHost: taskbarPopoverMgr,
+		CustomDataRoot:      *dataRoot,
+		ListenAddr:          *listenAddr,
+		SessionToken:        sessionToken,
+		RequireToken:        !*smokeVerify && !*devOpenIPC,
+		StaticFS:            staticFS,
+		WindowHost:          wvManager,
+		TaskbarMonitorHost:  taskbarMgr,
+		TaskbarPopoverHost:  taskbarPopoverMgr,
 		FileUnlockerHost:    unlockerWinMgr,
 		UsageWindowHost:     usageWinMgr,
 		FreebiesSessionHost: freebiesWinMgr,
 		OnTrayUpdated: func(contrib contract.TrayContribution) {
-			if trayCtrl != nil {
-				trayCtrl.ScheduleUpdate(contrib)
+			if tc := trayCtrl.Load(); tc != nil {
+				tc.ScheduleUpdate(contrib)
 			}
 		},
-		OnRequestQuit: app.Quit,
+		OnRequestQuit: func() {
+			if ec := exitCoord.Load(); ec != nil {
+				go ec.BeginExit(gracefulExitTimeout)
+				return
+			}
+			app.Quit()
+		},
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "启动 Mote 运行时失败: %v\n", err)
@@ -138,6 +147,27 @@ func main() {
 
 	embeddedReady, unsubMyGo := desktophost.BindMyGoIPC(graph.RPCServer, staticFS)
 	defer unsubMyGo()
+	coordinator := desktophost.NewExitCoordinator(desktophost.ExitHooks{
+		CloseTray: func() {
+			if tc := trayCtrl.Load(); tc != nil {
+				tc.Close()
+			}
+		},
+		CloseTaskbar: taskbarMgr.Close,
+		CloseWindows: func() {
+			_ = wvManager.UnloadWindowToBackground()
+			taskbarPopoverMgr.ClosePopover()
+			unlockerWinMgr.CloseUnlocker()
+			usageWinMgr.CloseUsageWindow()
+			freebiesWinMgr.CloseAll()
+		},
+		UnsubscribeIPC: unsubMyGo,
+		ShutdownBackend: func(ctx context.Context) {
+			_ = graph.Shutdown(ctx)
+		},
+		QuitLoop: app.Quit,
+	})
+	exitCoord.Store(coordinator)
 	wvManager.SetUseEmbeddedFrontend(embeddedReady)
 	taskbarPopoverMgr.SetUseEmbeddedFrontend(embeddedReady)
 	unlockerWinMgr.SetUseEmbeddedFrontend(embeddedReady)
@@ -149,13 +179,7 @@ func main() {
 		closeToTray := graph.SettingsRuntime.Snapshot().Settings.Behavior.CloseToTray
 		action := desktophost.DecideWindowCloseAction(closeToTray, graph.HasActiveBackgroundWork())
 		if action == desktophost.CloseActionExitAll {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				_ = wvManager.UnloadWindowToBackground()
-				_ = graph.Shutdown(ctx)
-				app.Quit()
-			}()
+			go coordinator.BeginExit(gracefulExitTimeout)
 			return nil
 		}
 		return graph.UnloadWebToBackground()
@@ -196,21 +220,13 @@ func main() {
 				_, _ = graph.UpdaterRuntime.CheckAndPrepareUpdate(context.Background(), true)
 			},
 			OnExitApp: func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				taskbarPopoverMgr.ClosePopover()
-				taskbarMgr.Close()
-				unlockerWinMgr.CloseUnlocker()
-				usageWinMgr.CloseUsageWindow()
-				freebiesWinMgr.CloseAll()
-				_ = wvManager.UnloadWindowToBackground()
-				_ = graph.Shutdown(ctx)
-				app.Quit()
+				coordinator.BeginExit(gracefulExitTimeout)
 			},
 		}
-		trayCtrl = desktophost.NewTrayController(nil, trayCallbacks)
-		trayCtrl.ScheduleUpdate(graph.TrayContribution())
-		desktophost.StartSystemTrayWithRetry(trayCtrl, trayCallbacks, wasOpenedAtLogin || explicitSilent)
+		tc := desktophost.NewTrayController(nil, trayCallbacks)
+		trayCtrl.Store(tc)
+		tc.ScheduleUpdate(graph.TrayContribution())
+		desktophost.StartSystemTrayWithRetry(tc, trayCallbacks, wasOpenedAtLogin || explicitSilent)
 		graph.NotifyDesktopNativeReady()
 		settingsSnap := graph.SettingsRuntime.ReconcileStartupOnLaunch(context.Background())
 		silentStart := desktophost.ShouldStartSilently(
@@ -232,18 +248,7 @@ func main() {
 	})
 
 	app.OnWillQuit(func(_ *mygo.QuitEvent) {
-		if trayCtrl != nil {
-			trayCtrl.Close()
-		}
-		taskbarPopoverMgr.ClosePopover()
-		taskbarMgr.Close()
-		unlockerWinMgr.CloseUnlocker()
-		usageWinMgr.CloseUsageWindow()
-		freebiesWinMgr.CloseAll()
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = wvManager.UnloadWindowToBackground()
-		_ = graph.Shutdown(ctx)
+		coordinator.OnWillQuit(gracefulExitTimeout)
 	})
 
 	if err = app.Run(); err != nil {

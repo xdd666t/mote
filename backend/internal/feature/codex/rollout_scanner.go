@@ -10,9 +10,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
@@ -43,9 +45,13 @@ type cachedRolloutFile struct {
 }
 
 type rolloutScanner struct {
-	mu        sync.Mutex
-	cachePath string
-	files     map[string]cachedRolloutFile
+	mu           sync.Mutex
+	ioMu         sync.Mutex
+	cachePath    string
+	files        map[string]cachedRolloutFile
+	lastScanAt   int64
+	lastScopeKey string
+	cachedEvents []spi.UsageEvent
 }
 
 func newRolloutScanner(cacheDir string) *rolloutScanner {
@@ -62,12 +68,14 @@ func newRolloutScanner(cacheDir string) *rolloutScanner {
 	return s
 }
 
-func (s *rolloutScanner) saveCacheLocked() {
+func (s *rolloutScanner) saveCacheSnapshot(snap map[string]cachedRolloutFile) {
 	if s.cachePath == "" {
 		return
 	}
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
 	_ = os.MkdirAll(filepath.Dir(s.cachePath), 0o700)
-	if raw, err := json.Marshal(s.files); err == nil {
+	if raw, err := json.Marshal(snap); err == nil {
 		_ = persistence.AtomicWriteFile(s.cachePath, raw, 0o600)
 	}
 }
@@ -76,21 +84,26 @@ func (s *rolloutScanner) Scan(ctx context.Context, roots []string, force bool) [
 	return s.ScanWithBoundRoots(ctx, roots, nil, force)
 }
 
-func (s *rolloutScanner) ScanWithBoundRoots(ctx context.Context, roots []string, boundRoots []boundRolloutRoot, force bool) []spi.UsageEvent {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	unique := make(map[string]spi.UsageEvent)
-	seenKeys := make(map[string]struct{})
-	dirty := false
+type rolloutParseJob struct {
+	path       string
+	key        string
+	stamp      string
+	size       int64
+	accountKey string
+	prev       *cachedRolloutFile
+}
 
+func (s *rolloutScanner) ScanWithBoundRoots(ctx context.Context, roots []string, boundRoots []boundRolloutRoot, force bool) []spi.UsageEvent {
 	sources := make([]boundRolloutRoot, 0, len(roots)+len(boundRoots))
 	seenDirs := map[string]bool{}
+	var scopeParts []string
 	for _, b := range boundRoots {
 		cl := filepath.Clean(b.Dir)
 		lk := strings.ToLower(cl)
 		if cl != "" && !seenDirs[lk] {
 			seenDirs[lk] = true
 			sources = append(sources, boundRolloutRoot{Dir: cl, AccountKey: b.AccountKey})
+			scopeParts = append(scopeParts, lk+"="+b.AccountKey)
 		}
 	}
 	for _, r := range roots {
@@ -102,9 +115,22 @@ func (s *rolloutScanner) ScanWithBoundRoots(ctx context.Context, roots []string,
 		if !seenDirs[lk] {
 			seenDirs[lk] = true
 			sources = append(sources, boundRolloutRoot{Dir: cl})
+			scopeParts = append(scopeParts, lk)
 		}
 	}
+	scopeKey := strings.Join(scopeParts, "|")
+	nowMs := time.Now().UnixMilli()
 
+	// 1. 锁外枚举所有 .jsonl 文件元信息。
+	type candFile struct {
+		path       string
+		key        string
+		stamp      string
+		size       int64
+		accountKey string
+	}
+	cands := make([]candFile, 0, 32)
+	seenKeys := make(map[string]struct{}, 32)
 	for _, src := range sources {
 		for _, sub := range []string{"sessions", "archived_sessions"} {
 			dir := filepath.Join(src.Dir, sub)
@@ -122,30 +148,84 @@ func (s *rolloutScanner) ScanWithBoundRoots(ctx context.Context, roots []string,
 				stamp := fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
 				key := strings.ToLower(filepath.ToSlash(path))
 				seenKeys[key] = struct{}{}
-				c, ok := s.files[key]
-				var evs []spi.UsageEvent
-				if ok && !force && c.Stamp == stamp {
-					evs = c.Events
-				} else if ok && !force && c.LastOffset > 0 && c.LastSize > 0 && info.Size() >= c.LastSize && info.Size() > c.LastOffset {
-					next := parseRolloutIncremental(path, stamp, info.Size(), &c)
-					s.files[key] = next
-					evs = next.Events
-					dirty = true
-				} else {
-					next := parseRolloutIncremental(path, stamp, info.Size(), nil)
-					s.files[key] = next
-					evs = next.Events
-					dirty = true
-				}
-				for _, ev := range evs {
-					if src.AccountKey != "" {
-						ev.AccountEmail = src.AccountKey
-					}
-					unique[ev.ID] = ev
-				}
+				cands = append(cands, candFile{
+					path: path, key: key, stamp: stamp, size: info.Size(), accountKey: src.AccountKey,
+				})
 				return nil
 			})
 		}
+	}
+
+	// 2. 短锁比对缓存，挑选需要增量/全量解析的作业。
+	s.mu.Lock()
+	jobs := make([]rolloutParseJob, 0, 8)
+	cachedHits := make(map[string][]spi.UsageEvent, len(cands))
+	for _, cf := range cands {
+		c, ok := s.files[cf.key]
+		if ok && !force && c.Stamp == cf.stamp {
+			cachedHits[cf.key] = c.Events
+			continue
+		}
+		var prev *cachedRolloutFile
+		if ok && !force && c.LastOffset > 0 && c.LastSize > 0 && cf.size >= c.LastSize && cf.size > c.LastOffset {
+			cp := c
+			prev = &cp
+		}
+		jobs = append(jobs, rolloutParseJob{
+			path: cf.path, key: cf.key, stamp: cf.stamp, size: cf.size, accountKey: cf.accountKey, prev: prev,
+		})
+	}
+	// 无任何文件变更且范围未变时直接命中内存结果，零重新排序与写盘。
+	if !force && len(jobs) == 0 && len(seenKeys) == len(s.files) && s.lastScopeKey == scopeKey && s.cachedEvents != nil {
+		out := append([]spi.UsageEvent(nil), s.cachedEvents...)
+		s.lastScanAt = nowMs
+		s.mu.Unlock()
+		return out
+	}
+	s.mu.Unlock()
+
+	// 3. 锁外多核 Worker Pool 并发增量解析 .jsonl 文件。
+	parsed := make([]cachedRolloutFile, len(jobs))
+	if len(jobs) == 1 {
+		parsed[0] = parseRolloutIncremental(jobs[0].path, jobs[0].stamp, jobs[0].size, jobs[0].prev)
+	} else if len(jobs) > 1 {
+		workers := runtime.NumCPU()
+		if workers < 2 {
+			workers = 2
+		} else if workers > 6 {
+			workers = 6
+		}
+		if workers > len(jobs) {
+			workers = len(jobs)
+		}
+		ch := make(chan int, len(jobs))
+		for i := range jobs {
+			ch <- i
+		}
+		close(ch)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for i := range ch {
+					if ctx != nil && ctx.Err() != nil {
+						return
+					}
+					j := jobs[i]
+					parsed[i] = parseRolloutIncremental(j.path, j.stamp, j.size, j.prev)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	// 4. 短锁合并解析结果并构建待持久化快照。
+	s.mu.Lock()
+	dirty := len(jobs) > 0
+	for i, j := range jobs {
+		s.files[j.key] = parsed[i]
+		cachedHits[j.key] = parsed[i].Events
 	}
 	for k := range s.files {
 		if _, ok := seenKeys[k]; !ok {
@@ -153,15 +233,37 @@ func (s *rolloutScanner) ScanWithBoundRoots(ctx context.Context, roots []string,
 			dirty = true
 		}
 	}
-	if dirty {
-		s.saveCacheLocked()
+	unique := make(map[string]spi.UsageEvent, len(cands)*8)
+	for _, cf := range cands {
+		for _, ev := range cachedHits[cf.key] {
+			if cf.accountKey != "" {
+				ev.AccountEmail = cf.accountKey
+			}
+			unique[ev.ID] = ev
+		}
 	}
 	out := make([]spi.UsageEvent, 0, len(unique))
 	for _, ev := range unique {
 		out = append(out, ev)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TimestampMs > out[j].TimestampMs })
-	return out
+	s.cachedEvents = out
+	s.lastScanAt = nowMs
+	s.lastScopeKey = scopeKey
+
+	var persistSnap map[string]cachedRolloutFile
+	if dirty && s.cachePath != "" {
+		persistSnap = make(map[string]cachedRolloutFile, len(s.files))
+		for k, v := range s.files {
+			persistSnap[k] = v
+		}
+	}
+	s.mu.Unlock()
+
+	if persistSnap != nil {
+		s.saveCacheSnapshot(persistSnap)
+	}
+	return append([]spi.UsageEvent(nil), out...)
 }
 
 func extractTokTuple(raw map[string]any) (tokTuple, bool) {

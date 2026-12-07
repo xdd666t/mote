@@ -63,9 +63,13 @@ func (r *Repository) GetAccountUsagePref(ctx context.Context, platform, accountK
 		return def, false
 	}
 	r.mu.RLock()
-	defer r.mu.RUnlock()
+	rdb := r.reader()
+	r.mu.RUnlock()
+	if rdb == nil {
+		return def, false
+	}
 	var raw string
-	err := r.db.QueryRowContext(
+	err := rdb.QueryRowContext(
 		ctx,
 		`SELECT pref_json FROM ai_account_usage_prefs WHERE platform = ? AND account_key = ?`,
 		p, k,
@@ -90,8 +94,12 @@ func (r *Repository) ListAccountUsagePrefs(ctx context.Context, platform string)
 	}
 	p := normPlatform(platform)
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	rows, err := r.db.QueryContext(
+	rdb := r.reader()
+	r.mu.RUnlock()
+	if rdb == nil {
+		return out
+	}
+	rows, err := rdb.QueryContext(
 		ctx,
 		`SELECT account_key, pref_json FROM ai_account_usage_prefs WHERE platform = ?`,
 		p,
@@ -239,9 +247,13 @@ func (r *Repository) GetUsageRecoveryState(ctx context.Context, platform string)
 		return spi.UsageRecoveryState{Platform: p}, false
 	}
 	r.mu.RLock()
-	defer r.mu.RUnlock()
+	rdb := r.reader()
+	r.mu.RUnlock()
+	if rdb == nil {
+		return spi.UsageRecoveryState{Platform: p}, false
+	}
 	var raw string
-	err := r.db.QueryRowContext(ctx, `SELECT state_json FROM ai_usage_recovery_state WHERE platform = ?`, p).Scan(&raw)
+	err := rdb.QueryRowContext(ctx, `SELECT state_json FROM ai_usage_recovery_state WHERE platform = ?`, p).Scan(&raw)
 	if err == sql.ErrNoRows || err != nil {
 		return spi.UsageRecoveryState{Platform: p}, false
 	}
@@ -278,7 +290,45 @@ func (r *Repository) SaveUsageRecoveryState(ctx context.Context, st spi.UsageRec
 	return err
 }
 
-// --- 未归属历史会话手动归并表 ---
+// --- 未归属历史会话手动归并表（内置按平台读缓存，彻底消除逐条事件 N+1 SQLite 查询）---
+
+func (r *Repository) ensureManualAttributionsCached(ctx context.Context, plat string) map[string]string {
+	r.cacheMu.RLock()
+	if cached, ok := r.manualAttrCache[plat]; ok {
+		r.cacheMu.RUnlock()
+		return cached
+	}
+	r.cacheMu.RUnlock()
+
+	loaded := make(map[string]string)
+	r.mu.RLock()
+	rdb := r.reader()
+	r.mu.RUnlock()
+	if rdb != nil {
+		rows, err := rdb.QueryContext(
+			ctx,
+			`SELECT conversation_id, account_key FROM ai_usage_manual_attributions WHERE platform = ?`,
+			plat,
+		)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var cid, accKey string
+				if rows.Scan(&cid, &accKey) == nil && cid != "" && accKey != "" {
+					loaded[cid] = strings.ToLower(strings.TrimSpace(accKey))
+				}
+			}
+		}
+	}
+	r.cacheMu.Lock()
+	if existing, ok := r.manualAttrCache[plat]; ok {
+		r.cacheMu.Unlock()
+		return existing
+	}
+	r.manualAttrCache[plat] = loaded
+	r.cacheMu.Unlock()
+	return loaded
+}
 
 func (r *Repository) LookupManualAttribution(ctx context.Context, platform, conversationID string) string {
 	p := normPlatform(platform)
@@ -286,17 +336,11 @@ func (r *Repository) LookupManualAttribution(ctx context.Context, platform, conv
 	if r == nil || p == "" || cid == "" {
 		return ""
 	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	var accKey string
-	if err := r.db.QueryRowContext(
-		ctx,
-		`SELECT account_key FROM ai_usage_manual_attributions WHERE platform = ? AND conversation_id = ?`,
-		p, cid,
-	).Scan(&accKey); err != nil {
-		return ""
-	}
-	return strings.ToLower(strings.TrimSpace(accKey))
+	cached := r.ensureManualAttributionsCached(ctx, p)
+	r.cacheMu.RLock()
+	val := cached[cid]
+	r.cacheMu.RUnlock()
+	return val
 }
 
 func (r *Repository) ListManualAttributions(ctx context.Context, platform string) map[string]string {
@@ -305,23 +349,16 @@ func (r *Repository) ListManualAttributions(ctx context.Context, platform string
 		return out
 	}
 	p := normPlatform(platform)
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	rows, err := r.db.QueryContext(
-		ctx,
-		`SELECT conversation_id, account_key FROM ai_usage_manual_attributions WHERE platform = ?`,
-		p,
-	)
-	if err != nil {
+	if p == "" {
 		return out
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var cid, accKey string
-		if rows.Scan(&cid, &accKey) == nil && cid != "" && accKey != "" {
-			out[cid] = strings.ToLower(strings.TrimSpace(accKey))
-		}
+	cached := r.ensureManualAttributionsCached(ctx, p)
+	r.cacheMu.RLock()
+	out = make(map[string]string, len(cached))
+	for k, v := range cached {
+		out[k] = v
 	}
+	r.cacheMu.RUnlock()
 	return out
 }
 
@@ -333,9 +370,9 @@ func (r *Repository) UpsertManualAttributions(ctx context.Context, platform stri
 	}
 	now := time.Now().UnixMilli()
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
+		r.mu.Unlock()
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
@@ -346,6 +383,7 @@ func (r *Repository) UpsertManualAttributions(ctx context.Context, platform stri
 		 ON CONFLICT(platform, conversation_id) DO UPDATE SET account_key=excluded.account_key, updated_at=excluded.updated_at`,
 	)
 	if err != nil {
+		r.mu.Unlock()
 		return 0, err
 	}
 	defer stmt.Close()
@@ -361,12 +399,23 @@ func (r *Repository) UpsertManualAttributions(ctx context.Context, platform stri
 		}
 		seen[cid] = struct{}{}
 		if _, execErr := stmt.ExecContext(ctx, p, cid, k, now); execErr != nil {
+			r.mu.Unlock()
 			return 0, execErr
 		}
 		count++
 	}
 	if err = tx.Commit(); err != nil {
+		r.mu.Unlock()
 		return 0, err
 	}
+	r.mu.Unlock()
+
+	r.cacheMu.Lock()
+	if cur, ok := r.manualAttrCache[p]; ok {
+		for cid := range seen {
+			cur[cid] = k
+		}
+	}
+	r.cacheMu.Unlock()
 	return count, nil
 }

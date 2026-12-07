@@ -177,20 +177,51 @@ func (t *TimelineStore) BootstrapScope(scope string, history []TimelineEntry, ac
 	}
 }
 
+func lookupTimelineEntries(entries []TimelineEntry, tsMs int64) string {
+	if tsMs <= 0 || len(entries) == 0 {
+		return ""
+	}
+	// entries 按 SinceMs 严格升序排列：寻找最后一个 SinceMs <= tsMs 的条目。
+	idx := sort.Search(len(entries), func(i int) bool {
+		return entries[i].SinceMs > tsMs
+	}) - 1
+	if idx < 0 {
+		return ""
+	}
+	return entries[idx].AccountKey
+}
+
 func (t *TimelineStore) KeyAt(scope string, tsMs int64) string {
 	if tsMs <= 0 {
 		return ""
 	}
 	normScope := strings.ToLower(strings.TrimSpace(scope))
 	t.mu.RLock()
-	defer t.mu.RUnlock()
 	entries := t.scopes[normScope]
-	for i := len(entries) - 1; i >= 0; i-- {
-		if tsMs >= entries[i].SinceMs {
-			return entries[i].AccountKey
-		}
+	res := lookupTimelineEntries(entries, tsMs)
+	t.mu.RUnlock()
+	return res
+}
+
+// LookupFunc 返回指定作用域的时间线零锁快照二分查找器，供批量事件归因避免万次重复加锁。
+func (t *TimelineStore) LookupFunc(scope string) func(tsMs int64) string {
+	if t == nil {
+		return func(int64) string { return "" }
 	}
-	return ""
+	normScope := strings.ToLower(strings.TrimSpace(scope))
+	t.mu.RLock()
+	src := t.scopes[normScope]
+	var snap []TimelineEntry
+	if len(src) > 0 {
+		snap = append([]TimelineEntry(nil), src...)
+	}
+	t.mu.RUnlock()
+	if len(snap) == 0 {
+		return func(int64) string { return "" }
+	}
+	return func(tsMs int64) string {
+		return lookupTimelineEntries(snap, tsMs)
+	}
 }
 
 // MergeHints 将客户端认证日志、窗口起点指纹或凭据 mtime 推导出的历史时间线锚点幂等合入，

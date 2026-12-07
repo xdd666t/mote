@@ -26,21 +26,7 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 	}
 	var anomalies map[string]spi.CacheAnomaly
 	if !q.ErrorsOnly {
-		anomalies = AnnotateCacheAnomalies(scan.events)
-	}
-
-	accSet := make(map[string]struct{})
-	modelSet := make(map[string]struct{})
-	hasUnattr := false
-	for _, ev := range scan.events {
-		if k := strings.ToLower(strings.TrimSpace(ev.AccountEmail)); k == "" {
-			hasUnattr = true
-		} else {
-			accSet[k] = struct{}{}
-		}
-		if m := NormalizeModelID(ev.Model); m != "" {
-			modelSet[m] = struct{}{}
-		}
+		anomalies = scan.getAnomalies()
 	}
 
 	needle := strings.ToLower(strings.TrimSpace(q.Query))
@@ -54,17 +40,16 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 		keyResolver = mr.ResolvePricingModelKey
 	}
 
-	matchCommonFilters := func(ev spi.UsageEvent) bool {
-		if accFilter != "" && accFilter != "all" {
-			ek := strings.ToLower(strings.TrimSpace(ev.AccountEmail))
-			if isUnattributedSentinel(accFilter) {
-				if ek != "" {
-					return false
-				}
-			} else if ek != accFilter {
-				return false
-			}
+	sourceEvents := scan.events
+	if accFilter != "" && accFilter != "all" {
+		if isUnattributedSentinel(accFilter) {
+			sourceEvents = scan.unattributed
+		} else {
+			sourceEvents = scan.byAccount[accFilter]
 		}
+	}
+
+	matchCommonFilters := func(ev spi.UsageEvent) bool {
 		if modelFilter != "" && modelFilter != "all" && NormalizeModelID(ev.Model) != modelFilter {
 			return false
 		}
@@ -89,21 +74,12 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 		return true
 	}
 
-	filtered := make([]spi.UsageEvent, 0, len(scan.events))
-	for _, ev := range scan.events {
+	filtered := make([]spi.UsageEvent, 0, min(len(sourceEvents), 256))
+	for _, ev := range sourceEvents {
 		if !q.ErrorsOnly {
 			if an, ok := anomalies[ev.ID]; ok {
 				anCopy := an
 				ev.CacheAnomaly = &anCopy
-			}
-		}
-		if ev.CostUsd == nil {
-			override := ""
-			if keyResolver != nil {
-				override = keyResolver(ev)
-			}
-			if c, ok := EstimateEventCostWithKey(ev, override, rates, gs.PricingMode); ok {
-				ev.CostUsd = &c
 			}
 		}
 		if q.ErrorsOnly {
@@ -158,8 +134,24 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 		end = len(filtered)
 	}
 
-	availAccs := mapKeysSorted(accSet)
-	availModels := mapKeysSorted(modelSet)
+	// 仅对当前分页可见条目（最多 50~200 条）补算 CostUsd，避免为全量数万条不可见事件空跑计价。
+	pageItems := append([]spi.UsageEvent(nil), filtered[offset:end]...)
+	matcher := NewRateMatcher(rates)
+	for i := range pageItems {
+		if pageItems[i].CostUsd != nil {
+			continue
+		}
+		override := ""
+		if keyResolver != nil {
+			override = keyResolver(pageItems[i])
+		}
+		if rate, ok := matcher.Resolve(pageItems[i], override, gs.PricingMode); ok {
+			c := (float64(pageItems[i].InputTokens)*rate.Input + float64(pageItems[i].CacheReadTokens)*rate.Cache + float64(pageItems[i].OutputTokens)*rate.Output) / 1e6
+			if c >= 0 {
+				pageItems[i].CostUsd = &c
+			}
+		}
+	}
 
 	return spi.UsageEventsPage{
 		Platform:          plat,
@@ -172,13 +164,13 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 		Currency:          gs.DisplayCurrency,
 		FxRate:            e.FX.RateFor(gs.DisplayCurrency),
 		PricingMode:       gs.PricingMode,
-		AvailableAccounts: availAccs,
-		AvailableModels:   availModels,
-		HasUnattributed:   hasUnattr,
+		AvailableAccounts: scan.availAccounts,
+		AvailableModels:   scan.availModels,
+		HasUnattributed:   scan.unattributedCount > 0,
 		AnomalyCount:      len(anomalies),
 		SyncStatus:        scan.syncStatus,
 		SyncHint:          scan.syncHint,
-		Items:             filtered[offset:end],
+		Items:             pageItems,
 	}, nil
 }
 

@@ -384,9 +384,6 @@ func (r *Runtime) registerOpsRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if err != nil {
 			return nil, err
 		}
-		if standalone {
-			r.NotifyUsageWindowTarget(p)
-		}
 		return map[string]any{"standalone": standalone}, nil
 	})
 	reg.Register("ai.closeUsageWindow", func(_ context.Context, _ json.RawMessage) (any, error) {

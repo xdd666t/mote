@@ -30,6 +30,7 @@ type DashboardMetrics struct {
 	OutputTokens    int64
 	ThinkingTokens  int64
 	CostSum         float64
+	CacheSavingsUsd float64
 	PricedCount     int
 	SuccessCount    int
 	ErrorCount      int
@@ -212,6 +213,7 @@ func ComputeDashboardMetricsWith(selected []spi.UsageEvent, win DateWindow, rate
 		tpsList   []float64
 	}
 	byModel := make(map[string]*modelAccum)
+	matcher := NewRateMatcher(rates)
 
 	for _, ev := range selected {
 		mid := spi.NonEmptyOr(NormalizeModelID(ev.Model), "unknown")
@@ -273,12 +275,27 @@ func ComputeDashboardMetricsWith(selected []spi.UsageEvent, win DateWindow, rate
 		if keyResolver != nil {
 			override = keyResolver(ev)
 		}
-		if c, ok := EstimateEventCostWithKey(ev, override, rates, pricingMode); ok {
-			evCost = c
+		rate, hasRate := matcher.Resolve(ev, override, pricingMode)
+		if ev.CostUsd != nil && !math.IsNaN(*ev.CostUsd) && !math.IsInf(*ev.CostUsd, 0) && *ev.CostUsd > 0 {
+			evCost = *ev.CostUsd
 			m.CostSum += evCost
 			m.PricedCount++
 			acc.costSum += evCost
 			acc.stat.Priced++
+		} else if hasRate {
+			c := (float64(ev.InputTokens)*rate.Input + float64(ev.CacheReadTokens)*rate.Cache + float64(ev.OutputTokens)*rate.Output) / 1e6
+			if !math.IsNaN(c) && !math.IsInf(c, 0) && c >= 0 {
+				evCost = c
+				m.CostSum += evCost
+				m.PricedCount++
+				acc.costSum += evCost
+				acc.stat.Priced++
+			}
+		}
+		if hasRate && ev.CacheReadTokens > 0 {
+			if delta := rate.Input - rate.Cache; delta > 0 {
+				m.CacheSavingsUsd += float64(ev.CacheReadTokens) * delta / 1e6
+			}
 		}
 
 		m.Series[sIdx].Requests++

@@ -53,6 +53,19 @@ export const AntigravityAccountCard: React.FC<{
   const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
   const isSwitching = Boolean(ctx.busySwitch);
   const restartOnSwitch = ctx.restartOnSwitch !== false;
+  const hasValidationActions = Boolean(p.validationUrl && (ctx.onCopyText || ctx.onOpenExternal));
+  const hasCliAction = Boolean(
+    alertAction?.kind === "install_cli" || alertAction?.kind === "refresh",
+  );
+  const hasReauthAction = Boolean(alertAction?.kind === "reauth" && ctx.onReauth);
+  const hasInlineAlertActions = hasValidationActions || hasCliAction || hasReauthAction;
+  const alertMessage =
+    account.requiresReauth || disabled || q?.isForbidden || p.pendingOAuth || account.quotaError
+      ? p.disabledReason ||
+        account.quotaError ||
+        account.reauthReason ||
+        (p.pendingOAuth ? "该账号尚未绑定 OAuth 凭据" : "账号需重新验证或授权")
+      : undefined;
 
   return (
     <SortableCardShell
@@ -68,6 +81,8 @@ export const AntigravityAccountCard: React.FC<{
         subtitle={subtitle}
         copyLabel="复制邮箱"
         selected={ctx.isSelected}
+        errorReason={alertMessage && !hasInlineAlertActions ? alertMessage : undefined}
+        errorTestId={`ag-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
         onToggleSelect={ctx.onToggleSelect}
@@ -187,24 +202,15 @@ export const AntigravityAccountCard: React.FC<{
           </div>
         )}
 
-      {/* 403 验证 / CLI 缺失 / 失效告警条 */}
-      {(account.requiresReauth ||
-        disabled ||
-        q?.isForbidden ||
-        p.pendingOAuth ||
-        account.quotaError) && (
+      {/* 403 验证 / CLI 缺失 / 失效告警条（仅含可点击恢复操作时展示；纯异常改在顶栏红感叹号悬停展示） */}
+      {alertMessage && hasInlineAlertActions && (
         <div
           className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
           style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
         >
           <span className="flex min-w-0 items-center gap-1.5 truncate">
             <AlertTriangle size={12} className="shrink-0" />
-            <span className="truncate">
-              {p.disabledReason ||
-                account.quotaError ||
-                account.reauthReason ||
-                (p.pendingOAuth ? "该账号尚未绑定 OAuth 凭据" : "账号需重新验证或授权")}
-            </span>
+            <span className="truncate">{alertMessage}</span>
           </span>
           <div className="flex shrink-0 items-center gap-2">
             {p.validationUrl && (

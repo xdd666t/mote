@@ -1,4 +1,4 @@
-// 侧边栏主导航区：上方为可 Pointer 拖拽排序的主功能列表，经水平分割线分隔后，下方为固定在百宝箱正上方的底部工具项（如系统工具）及固定「百宝箱」入口；侧边栏项固定/移除统一在百宝箱工作台管理。
+// 侧边栏主导航区：上方为可 Pointer 拖拽排序的主功能列表，经水平分割线分隔后，下方为底部工具区（如系统工具与羊毛雷达，支持组内独立拖拽排序）及固定「百宝箱」入口；侧边栏项固定/移除统一在百宝箱工作台管理。
 
 import React, { useEffect, useRef, useState } from "react";
 import type { MainRouteId } from "@mote/core-navigation";
@@ -14,6 +14,7 @@ export interface SideNavProps {
   readonly iconOnly?: boolean;
   readonly onSelect: (routeId: MainRouteId) => void;
   readonly onMoveItem: (oldIndex: number, newIndex: number) => void;
+  readonly onMoveBottomItem?: (oldIndex: number, newIndex: number) => void;
 }
 
 interface PointerDragState {
@@ -24,12 +25,20 @@ interface PointerDragState {
   readonly targetIndex: number;
 }
 
-export const SideNav: React.FC<SideNavProps> = ({
+interface SortableNavGroupProps {
+  readonly items: readonly MoteSideNavItem[];
+  readonly selectedRouteId: MainRouteId;
+  readonly iconOnly: boolean;
+  readonly stepPx: number;
+  readonly onSelect: (routeId: MainRouteId) => void;
+  readonly onMoveItem?: (oldIndex: number, newIndex: number) => void;
+}
+
+const SortableNavGroup: React.FC<SortableNavGroupProps> = ({
   items,
-  bottomItems = [],
   selectedRouteId,
-  compactSidebar,
-  iconOnly = false,
+  iconOnly,
+  stepPx,
   onSelect,
   onMoveItem,
 }) => {
@@ -41,15 +50,6 @@ export const SideNav: React.FC<SideNavProps> = ({
   onMoveItemRef.current = onMoveItem;
 
   const draggableItems = items.filter((item) => item.showDragHandle);
-  const stepPx =
-    (iconOnly ? SideNavPixelSpec.railItemHeight : SideNavPixelSpec.itemHeight) +
-    SideNavPixelSpec.customItemSpacing;
-  const horizontalPadding = iconOnly
-    ? SideNavPixelSpec.railContainerHorizontalPadding
-    : compactSidebar
-      ? SideNavPixelSpec.compactContainerHorizontalPadding
-      : SideNavPixelSpec.containerHorizontalPadding;
-
   const isPointerDragging = pointerDrag !== null;
 
   useEffect(() => {
@@ -89,7 +89,7 @@ export const SideNav: React.FC<SideNavProps> = ({
           current.targetIndex > current.startIndex
             ? current.targetIndex + 1
             : current.targetIndex;
-        onMoveItemRef.current(current.startIndex, newIndex);
+        onMoveItemRef.current?.(current.startIndex, newIndex);
       }
     };
 
@@ -114,6 +114,88 @@ export const SideNav: React.FC<SideNavProps> = ({
       window.removeEventListener("keydown", cancelPointerDrag);
     };
   }, [isPointerDragging, draggableItems.length, stepPx]);
+
+  return (
+    <>
+      {items.map((item, idx) => {
+        const isDragging = pointerDrag?.routeId === item.routeId;
+        const translationY = pointerDrag
+          ? sideNavItemTranslationY(
+              item.routeId,
+              pointerDrag.routeId,
+              pointerDrag.startIndex,
+              pointerDrag.targetIndex,
+              pointerDrag.currentOffsetPx,
+              stepPx,
+              idx,
+            )
+          : 0;
+
+        return (
+          <SideNavItemButton
+            key={item.routeId}
+            item={item}
+            selected={selectedRouteId === item.routeId}
+            iconOnly={iconOnly}
+            dragging={isDragging}
+            translationY={translationY}
+            onSelect={() => onSelect(item.routeId)}
+            onDragHandlePointerDown={
+              item.showDragHandle
+                ? (e) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setPointerDrag({
+                      routeId: item.routeId,
+                      startIndex: idx,
+                      startClientY: e.clientY,
+                      currentOffsetPx: 0,
+                      targetIndex: idx,
+                    });
+                  }
+                : undefined
+            }
+            draggable={item.showDragHandle}
+            onDragStart={() => setHtmlDragIndex(idx)}
+            onDragOver={(e) => {
+              if (item.showDragHandle) {
+                e.preventDefault();
+              }
+            }}
+            onDrop={() => {
+              if (htmlDragIndex !== null && htmlDragIndex !== idx && item.showDragHandle) {
+                const targetNewIndex = idx > htmlDragIndex ? idx + 1 : idx;
+                onMoveItem?.(htmlDragIndex, targetNewIndex);
+              }
+              setHtmlDragIndex(null);
+            }}
+            onDragEnd={() => setHtmlDragIndex(null)}
+          />
+        );
+      })}
+    </>
+  );
+};
+
+export const SideNav: React.FC<SideNavProps> = ({
+  items,
+  bottomItems = [],
+  selectedRouteId,
+  compactSidebar,
+  iconOnly = false,
+  onSelect,
+  onMoveItem,
+  onMoveBottomItem,
+}) => {
+  const stepPx =
+    (iconOnly ? SideNavPixelSpec.railItemHeight : SideNavPixelSpec.itemHeight) +
+    SideNavPixelSpec.customItemSpacing;
+  const horizontalPadding = iconOnly
+    ? SideNavPixelSpec.railContainerHorizontalPadding
+    : compactSidebar
+      ? SideNavPixelSpec.compactContainerHorizontalPadding
+      : SideNavPixelSpec.containerHorizontalPadding;
 
   return (
     <nav
@@ -152,67 +234,18 @@ export const SideNav: React.FC<SideNavProps> = ({
             flexShrink: 0,
           }}
         >
-          {items.map((item, idx) => {
-            const isDragging = pointerDrag?.routeId === item.routeId;
-            const translationY = pointerDrag
-              ? sideNavItemTranslationY(
-                  item.routeId,
-                  pointerDrag.routeId,
-                  pointerDrag.startIndex,
-                  pointerDrag.targetIndex,
-                  pointerDrag.currentOffsetPx,
-                  stepPx,
-                  idx,
-                )
-              : 0;
-
-            return (
-              <SideNavItemButton
-                key={item.routeId}
-                item={item}
-                selected={selectedRouteId === item.routeId}
-                iconOnly={iconOnly}
-                dragging={isDragging}
-                translationY={translationY}
-                onSelect={() => onSelect(item.routeId)}
-                onDragHandlePointerDown={
-                  item.showDragHandle
-                    ? (e) => {
-                        if (e.button !== 0) return;
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setPointerDrag({
-                          routeId: item.routeId,
-                          startIndex: idx,
-                          startClientY: e.clientY,
-                          currentOffsetPx: 0,
-                          targetIndex: idx,
-                        });
-                      }
-                    : undefined
-                }
-                draggable={item.showDragHandle}
-                onDragStart={() => setHtmlDragIndex(idx)}
-                onDragOver={(e) => {
-                  if (item.showDragHandle) {
-                    e.preventDefault();
-                  }
-                }}
-                onDrop={() => {
-                  if (htmlDragIndex !== null && htmlDragIndex !== idx && item.showDragHandle) {
-                    const targetNewIndex = idx > htmlDragIndex ? idx + 1 : idx;
-                    onMoveItem(htmlDragIndex, targetNewIndex);
-                  }
-                  setHtmlDragIndex(null);
-                }}
-                onDragEnd={() => setHtmlDragIndex(null)}
-              />
-            );
-          })}
+          <SortableNavGroup
+            items={items}
+            selectedRouteId={selectedRouteId}
+            iconOnly={iconOnly}
+            stepPx={stepPx}
+            onSelect={onSelect}
+            onMoveItem={onMoveItem}
+          />
         </div>
       )}
 
-      {/* 分割线分隔上方功能区与底部固定工具区（系统工具 + 百宝箱） */}
+      {/* 分割线分隔上方功能区与底部固定工具区（底部工具项独立排序 + 固定百宝箱） */}
       {items.length > 0 || !iconOnly ? (
         <div
           role="separator"
@@ -247,15 +280,14 @@ export const SideNav: React.FC<SideNavProps> = ({
           flexShrink: 0,
         }}
       >
-        {bottomItems.map((item) => (
-          <SideNavItemButton
-            key={item.routeId}
-            item={item}
-            selected={selectedRouteId === item.routeId}
-            iconOnly={iconOnly}
-            onSelect={() => onSelect(item.routeId)}
-          />
-        ))}
+        <SortableNavGroup
+          items={bottomItems}
+          selectedRouteId={selectedRouteId}
+          iconOnly={iconOnly}
+          stepPx={stepPx}
+          onSelect={onSelect}
+          onMoveItem={onMoveBottomItem}
+        />
 
         <SideNavItemButton
           item={FixedToolboxNavItem}

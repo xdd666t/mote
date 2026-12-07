@@ -20,7 +20,7 @@ describe("systools-ui", () => {
   it("registers standalone systools route and file-unlocker extra view", () => {
     expect(systoolsFeatureManifest.id).toBe("systools");
     expect(systoolsFeatureManifest.route.label).toBe("系统工具");
-    expect(systoolsFeatureManifest.route.pinPlacement).toBeUndefined();
+    expect(systoolsFeatureManifest.route.pinPlacement).toBe("bottom");
     expect(systoolsFeatureManifest.extraViews?.["file-unlocker"]).toBeDefined();
   });
 

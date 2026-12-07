@@ -14,16 +14,17 @@ import (
 
 func (r *Repository) ListGroups(ctx context.Context, platform string) ([]spi.AccountGroup, error) {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
+	rdb := r.reader()
+	r.mu.RUnlock()
 	p := normPlatform(platform)
 	var (
 		rows *sql.Rows
 		err  error
 	)
 	if p == "" || p == "all" {
-		rows, err = r.db.QueryContext(ctx, `SELECT id, platform, name, sort_order, created_at FROM ai_groups ORDER BY platform ASC, sort_order ASC, created_at ASC`)
+		rows, err = rdb.QueryContext(ctx, `SELECT id, platform, name, sort_order, created_at FROM ai_groups ORDER BY platform ASC, sort_order ASC, created_at ASC`)
 	} else {
-		rows, err = r.db.QueryContext(ctx, `SELECT id, platform, name, sort_order, created_at FROM ai_groups WHERE platform = ? ORDER BY sort_order ASC, created_at ASC`, p)
+		rows, err = rdb.QueryContext(ctx, `SELECT id, platform, name, sort_order, created_at FROM ai_groups WHERE platform = ? ORDER BY sort_order ASC, created_at ASC`, p)
 	}
 	if err != nil {
 		return nil, err
@@ -117,16 +118,17 @@ func (r *Repository) DeleteGroup(ctx context.Context, id string) error {
 
 func (r *Repository) ListTags(ctx context.Context, platform string) ([]spi.AccountTag, error) {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
+	rdb := r.reader()
+	r.mu.RUnlock()
 	p := normPlatform(platform)
 	var (
 		rows *sql.Rows
 		err  error
 	)
 	if p == "" || p == "all" {
-		rows, err = r.db.QueryContext(ctx, `SELECT id, platform, name, sort_order, created_at FROM ai_tags ORDER BY platform ASC, sort_order ASC, created_at ASC`)
+		rows, err = rdb.QueryContext(ctx, `SELECT id, platform, name, sort_order, created_at FROM ai_tags ORDER BY platform ASC, sort_order ASC, created_at ASC`)
 	} else {
-		rows, err = r.db.QueryContext(ctx, `SELECT id, platform, name, sort_order, created_at FROM ai_tags WHERE platform = ? ORDER BY sort_order ASC, created_at ASC`, p)
+		rows, err = rdb.QueryContext(ctx, `SELECT id, platform, name, sort_order, created_at FROM ai_tags WHERE platform = ? ORDER BY sort_order ASC, created_at ASC`, p)
 	}
 	if err != nil {
 		return nil, err

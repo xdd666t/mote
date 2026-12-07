@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"mote/backend/internal/ai/spi"
@@ -28,7 +29,12 @@ var (
 	reTrailingEffort = regexp.MustCompile(`-(?:high|medium|low|minimal|xhigh)$`)
 	reDateSuffix     = regexp.MustCompile(`-(?:20\d{2}[-]?\d{2}[-]?\d{2}|\d{8})$`)
 	reClaudeVerDot   = regexp.MustCompile(`(\d+)\.(\d+)`)
+
+	normModelCache      sync.Map
+	normModelCacheCount atomic.Int32
 )
+
+const maxNormModelCacheEntries = 4096
 
 // ResolvedRate 表示经模型归一化与促销期解析后的单次计费费率（USD / 1M tokens）。
 type ResolvedRate struct {
@@ -112,12 +118,16 @@ func MergePricingRates(primary, fallback []spi.PricingRate) []spi.PricingRate {
 	return out
 }
 
-// NormalizeModelID 将不同渠道或命名规范的模型名称归一化为标准聚合键。
+// NormalizeModelID 将不同渠道或命名规范的模型名称归一化为标准聚合键（内置有界并发缓存，避免热路径反复跑正则）。
 func NormalizeModelID(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return ""
 	}
+	if cached, ok := normModelCache.Load(s); ok {
+		return cached.(string)
+	}
+	orig := s
 	if idx := strings.IndexByte(s, '/'); idx > 0 && idx < len(s)-1 {
 		s = s[idx+1:]
 	}
@@ -134,7 +144,128 @@ func NormalizeModelID(raw string) string {
 		s = reClaudeVerDot.ReplaceAllString(s, "$1-$2")
 		s = normalizeClaudeAltOrder(s)
 	}
+	if normModelCacheCount.Load() < maxNormModelCacheEntries {
+		if _, loaded := normModelCache.LoadOrStore(orig, s); !loaded {
+			normModelCacheCount.Add(1)
+		}
+	}
 	return s
+}
+
+// RateMatcher 预构建费率表哈希与前缀索引，避免聚合数万条事件时逐条线性扫描费率切片。
+type RateMatcher struct {
+	exact    map[string]*spi.PricingRate
+	prefixes []ratePrefixEntry
+	autoRate *spi.PricingRate
+	resolved sync.Map // map[string]*spi.PricingRate (nil stored as (*spi.PricingRate)(nil))
+}
+
+type ratePrefixEntry struct {
+	lower string
+	rate  *spi.PricingRate
+}
+
+func NewRateMatcher(rates []spi.PricingRate) *RateMatcher {
+	rm := &RateMatcher{
+		exact:    make(map[string]*spi.PricingRate, len(rates)),
+		prefixes: make([]ratePrefixEntry, 0, len(rates)),
+	}
+	cp := append([]spi.PricingRate(nil), rates...)
+	for i := range cp {
+		low := strings.ToLower(cp[i].Model)
+		if low == "" {
+			continue
+		}
+		if _, dup := rm.exact[low]; !dup {
+			rm.exact[low] = &cp[i]
+		}
+		if low == "auto" {
+			if rm.autoRate == nil {
+				rm.autoRate = &cp[i]
+			}
+			continue
+		}
+		rm.prefixes = append(rm.prefixes, ratePrefixEntry{lower: low, rate: &cp[i]})
+	}
+	return rm
+}
+
+func (m *RateMatcher) matchModel(rawModel string) *spi.PricingRate {
+	if m == nil {
+		return nil
+	}
+	key := NormalizeModelID(rawModel)
+	if key == "" {
+		return nil
+	}
+	if cached, ok := m.resolved.Load(key); ok {
+		return cached.(*spi.PricingRate)
+	}
+	candidates := []string{key}
+	if strings.Contains(key, ".") {
+		candidates = append(candidates, strings.ReplaceAll(key, ".", "-"))
+	} else if !strings.HasPrefix(key, "claude-") {
+		parts := strings.Split(key, "-")
+		if len(parts) >= 3 && isDigits(parts[1]) && isDigits(parts[2]) {
+			dot := parts[0] + "-" + parts[1] + "." + parts[2]
+			if len(parts) > 3 {
+				dot += "-" + strings.Join(parts[3:], "-")
+			}
+			candidates = append(candidates, dot)
+		}
+	}
+	var matched *spi.PricingRate
+	for _, cand := range candidates {
+		if r, ok := m.exact[cand]; ok {
+			matched = r
+			break
+		}
+	}
+	if matched == nil {
+		for _, cand := range candidates {
+			for _, p := range m.prefixes {
+				if strings.HasPrefix(cand, p.lower+"-") || (strings.HasPrefix(cand, p.lower) && len(p.lower) >= 5) {
+					if matched == nil || len(p.lower) > len(matched.Model) {
+						matched = p.rate
+					}
+				}
+			}
+		}
+	}
+	if matched == nil && (key == "auto" || strings.HasPrefix(key, "auto-") || key == "default" || key == "composer") {
+		matched = m.autoRate
+	}
+	m.resolved.Store(key, matched)
+	return matched
+}
+
+func (m *RateMatcher) Resolve(ev spi.UsageEvent, modelKeyOverride, pricingMode string) (ResolvedRate, bool) {
+	rawModel := ev.Model
+	if strings.TrimSpace(modelKeyOverride) != "" {
+		rawModel = modelKeyOverride
+	}
+	matched := m.matchModel(rawModel)
+	if matched == nil {
+		return ResolvedRate{}, false
+	}
+	return applyPricingSchedule(matched, ev.TimestampMs, pricingMode), true
+}
+
+func applyPricingSchedule(matched *spi.PricingRate, tsMs int64, pricingMode string) ResolvedRate {
+	hasScheduled := matched.Until != "" && (matched.NextInput > 0 || matched.NextOutput > 0)
+	if pricingMode == "standard" && hasScheduled {
+		return ResolvedRate{Input: matched.NextInput, Cache: matched.NextCache, Output: matched.NextOutput}
+	}
+	if hasScheduled {
+		day := time.Now().UTC().Format("2006-01-02")
+		if tsMs > 0 {
+			day = time.UnixMilli(tsMs).UTC().Format("2006-01-02")
+		}
+		if day >= matched.Until {
+			return ResolvedRate{Input: matched.NextInput, Cache: matched.NextCache, Output: matched.NextOutput}
+		}
+	}
+	return ResolvedRate{Input: matched.Input, Cache: matched.Cache, Output: matched.Output}
 }
 
 func normalizeClaudeAltOrder(s string) string {

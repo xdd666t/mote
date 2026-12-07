@@ -156,7 +156,7 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 		obsAtMs = nowMs
 	}
 	strat, pricingMode := p.globalStrategyAndPricing(ctx)
-	res, _ := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{BypassThrottle: true, PricingMode: pricingMode})
+	res, _ := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{BypassThrottle: false, PricingMode: pricingMode})
 	key := p.UsageAccountKey(acc)
 	rates := p.PricingRates()
 

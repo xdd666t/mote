@@ -228,12 +228,15 @@ describe("WebdavSyncSection", () => {
       expect(screen.getByText("预计新增 +2")).toBeTruthy();
     });
 
-    // 切换为完整覆盖时出现高危提示并更新确认按钮文案，随后切回智能合并
+    // 切换为完整覆盖时在底栏左侧展示警示（不撑高弹窗正文）并更新确认按钮文案，随后切回智能合并
     fireEvent.click(screen.getByLabelText(/完整覆盖/));
-    expect(screen.getByText(/当前已选「完整覆盖」/)).toBeTruthy();
+    const replaceWarn = screen.getByTestId("webdav-replace-warning");
+    expect(replaceWarn.textContent).toContain("当前已选「完整覆盖」");
+    expect(screen.getByTestId("webdav-restore-confirm-dialog").contains(replaceWarn)).toBe(false);
     expect(screen.getByRole("button", { name: "确认完整覆盖恢复" })).toBeTruthy();
 
     fireEvent.click(screen.getByLabelText(/智能合并/));
+    expect(screen.queryByTestId("webdav-replace-warning")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "确认智能合并恢复" }));
     await waitFor(() => {
       expect(callSpy).toHaveBeenCalledWith("webdav.applyRestore", {

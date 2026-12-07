@@ -181,6 +181,8 @@ export type AIStoreApi = DisposableStoreApi<AIStoreState>;
 export function createAIStore(backend: BackendClient): AIStoreApi {
   const unsubs: Array<() => void> = [];
   let clearProgressTimer: ReturnType<typeof setTimeout> | null = null;
+  let overviewInFlight: Promise<OverviewSnapshot | null> | null = null;
+  const platformInFlight = new Map<string, Promise<PlatformSnapshot | null>>();
 
   const setBusy = (
     set: (fn: (s: AIStoreState) => Partial<AIStoreState>) => void,
@@ -231,34 +233,46 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
     lastError: null,
 
     async loadOverview() {
+      if (overviewInFlight) return overviewInFlight;
       set({ loadingOverview: true });
-      try {
-        const res = (await backend.call("ai.getOverview", {})) as unknown as OverviewSnapshot;
-        set({ overview: res, loadingOverview: false, lastError: null });
-        return res;
-      } catch (err) {
-        set({ loadingOverview: false, lastError: err instanceof Error ? err.message : String(err) });
-        return null;
-      }
+      overviewInFlight = (async () => {
+        try {
+          const res = (await backend.call("ai.getOverview", {})) as unknown as OverviewSnapshot;
+          set({ overview: res, loadingOverview: false, lastError: null });
+          return res;
+        } catch (err) {
+          set({ loadingOverview: false, lastError: err instanceof Error ? err.message : String(err) });
+          return null;
+        } finally {
+          overviewInFlight = null;
+        }
+      })();
+      return overviewInFlight;
     },
 
     async loadPlatform(platform) {
       const key = platform.trim().toLowerCase();
+      const existing = platformInFlight.get(key);
+      if (existing) return existing;
       set((s) => ({ loadingPlatforms: { ...s.loadingPlatforms, [key]: true } }));
-      try {
-        const res = (await backend.call("ai.getPlatformSnapshot", {
-          platform: key,
-        })) as unknown as PlatformSnapshot;
-        applyPlatformSnap(set, res);
-        set((s) => ({ loadingPlatforms: { ...s.loadingPlatforms, [key]: false } }));
-        return res;
-      } catch (err) {
-        set((s) => ({
-          loadingPlatforms: { ...s.loadingPlatforms, [key]: false },
-          lastError: err instanceof Error ? err.message : String(err),
-        }));
-        return null;
-      }
+      const req = (async () => {
+        try {
+          const res = (await backend.call("ai.getPlatformSnapshot", { platform: key })) as unknown as PlatformSnapshot;
+          applyPlatformSnap(set, res);
+          set((s) => ({ loadingPlatforms: { ...s.loadingPlatforms, [key]: false } }));
+          return res;
+        } catch (err) {
+          set((s) => ({
+            loadingPlatforms: { ...s.loadingPlatforms, [key]: false },
+            lastError: err instanceof Error ? err.message : String(err),
+          }));
+          return null;
+        } finally {
+          platformInFlight.delete(key);
+        }
+      })();
+      platformInFlight.set(key, req);
+      return req;
     },
 
     async reconcileAll() {

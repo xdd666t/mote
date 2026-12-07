@@ -202,10 +202,10 @@ function createMockEnv(callSpy: ReturnType<typeof vi.fn>): AppEnvironment {
 }
 
 describe("freebies-ui", () => {
-  it("registers standalone freebies manifest pinned in sortable sidebar list", () => {
+  it("registers standalone freebies manifest pinned in bottom system tools group", () => {
     expect(freebiesFeatureManifest.id).toBe("freebies");
     expect(freebiesFeatureManifest.route.label).toBe("羊毛雷达");
-    expect(freebiesFeatureManifest.route.pinPlacement).toBeUndefined();
+    expect(freebiesFeatureManifest.route.pinPlacement).toBe("bottom");
     expect(freebiesFeatureManifest.defaultPinned).toBe(true);
     expect(freebiesFeatureManifest.commandEntries?.length).toBe(5);
   });

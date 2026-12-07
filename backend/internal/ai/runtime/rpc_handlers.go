@@ -214,8 +214,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		}); err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 	reg.Register("ai.reorderAccounts", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -228,8 +227,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if err = r.Repo.ReorderAccounts(ctx, p.Platform, p.OrderedIDs); err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 	reg.Register("ai.updateAccountMeta", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -245,8 +243,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if err = r.Repo.UpdateAccountMeta(ctx, p.Platform, p.ID, p.Notes, p.Tags, p.GroupID); err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 	reg.Register("ai.batchUpdateTags", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -261,8 +258,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if err = r.Repo.BatchUpdateTags(ctx, p.Platform, p.IDs, p.Mode, p.Tags); err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 	reg.Register("ai.batchAssignGroup", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -276,8 +272,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if err = r.Repo.BatchAssignGroup(ctx, p.Platform, p.IDs, p.GroupID); err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 
 	// 客户端控制
@@ -435,8 +430,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		snap, _ := r.BuildPlatformSnapshot(ctx, p.Platform)
+		snap, _ := r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 		return map[string]any{"state": st, "snapshot": snap}, nil
 	})
 	reg.Register("ai.performCheckinAll", func(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -459,8 +453,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		snap, _ := r.BuildPlatformSnapshot(ctx, p.Platform)
+		snap, _ := r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 		return map[string]any{"log": logRec, "snapshot": snap}, nil
 	})
 	reg.Register("ai.listCheckinLogs", func(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -498,8 +491,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if _, err = r.Repo.UpsertGroup(ctx, p.Platform, p.ID, p.Name); err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 	reg.Register("ai.deleteGroup", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -512,8 +504,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if err = r.Repo.DeleteGroup(ctx, p.ID); err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 	reg.Register("ai.upsertTag", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -527,8 +518,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if _, err = r.Repo.UpsertTag(ctx, p.Platform, p.ID, p.Name); err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 	reg.Register("ai.deleteTag", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -541,8 +531,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		if err = r.Repo.DeleteTag(ctx, p.ID); err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 
 	// 回收站、历史回滚、设置、唤醒、代理、指纹、多开、传输与用量
