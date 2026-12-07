@@ -80,13 +80,7 @@ function buildPresetStrategy(
   }
   const base = DefaultGlobalAISettings.refreshStrategy;
   if (mode === "hybrid") {
-    return {
-      ...base,
-      mode: "hybrid",
-      autoRefreshSeconds: 0,
-      platformAutoRefresh: allOn,
-      platformLiveProjection: allOn,
-    };
+    return { ...base, mode: "hybrid", platformAutoRefresh: allOn, platformLiveProjection: allOn };
   }
   if (mode === "local_first") {
     return {
@@ -94,7 +88,6 @@ function buildPresetStrategy(
       mode: "local_first",
       activeRefreshMinutes: 0,
       autoRefreshMinutes: 0,
-      autoRefreshSeconds: 0,
       foregroundRefreshEnabled: false,
       resetDueAutoVerify: true,
       localPollSeconds: 10,
@@ -108,7 +101,6 @@ function buildPresetStrategy(
       mode: "remote_first",
       activeRefreshMinutes: 15,
       autoRefreshMinutes: 30,
-      autoRefreshSeconds: 0,
       foregroundRefreshEnabled: true,
       resetDueAutoVerify: true,
       localPollSeconds: 20,
@@ -121,7 +113,6 @@ function buildPresetStrategy(
     mode: "manual_only",
     activeRefreshMinutes: 0,
     autoRefreshMinutes: 0,
-    autoRefreshSeconds: 0,
     foregroundRefreshEnabled: false,
     resetDueAutoVerify: false,
     lowQuotaPreGuardVerify: false,

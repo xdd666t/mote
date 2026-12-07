@@ -42,11 +42,10 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 	strictCLI := p.loadSettings(ctx).StrictCLIMode
 
 	if !force && !hasPriorDenialState(acc, pl, prevQ) && acc.QuotaError == "" && (prevQ == nil || !prevQ.Stale) {
-		cacheTTL := p.effectiveQuotaCacheTTL(ctx)
 		p.cacheMu.Lock()
 		cached, hit := p.qCache[acc.Identity]
 		p.cacheMu.Unlock()
-		if hit && time.Since(cached.UpdatedAt) < cacheTTL && cached.Quota != nil && !cached.Quota.IsForbidden && !cached.Quota.Stale && len(cached.Quota.Buckets) > 0 && (strictCLI || strings.TrimSpace(cached.Quota.SubscriptionTier) != "") {
+		if hit && time.Since(cached.UpdatedAt) < agCacheTTL && cached.Quota != nil && !cached.Quota.IsForbidden && !cached.Quota.Stale && len(cached.Quota.Buckets) > 0 && (strictCLI || strings.TrimSpace(cached.Quota.SubscriptionTier) != "") {
 			return p.buildQuotaMutation(pl, prevQ, cached.Quota, "", 0, "", "", false, false, false), nil
 		}
 	}
@@ -199,20 +198,6 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 	mut := p.buildQuotaMutation(pl, prevQ, quota, warnMsg, warnCode, warnReason, warnURL, needsReauth, summaryStale, summaryStale && !explicitFree)
 	mut.Identity, mut.DisplayName = identityPtr, displayNamePtr
 	return mut, nil
-}
-
-func (p *Plugin) effectiveQuotaCacheTTL(ctx context.Context) time.Duration {
-	ttl := agCacheTTL
-	if p.svc.Store != nil {
-		if autoInterval := p.svc.Store.GetGlobalSettings(ctx).RefreshStrategy.AutoRefreshInterval(); autoInterval > 0 && autoInterval < ttl {
-			if autoInterval > time.Second {
-				ttl = autoInterval - time.Second
-			} else {
-				ttl = autoInterval
-			}
-		}
-	}
-	return ttl
 }
 
 func (p *Plugin) buildQuotaMutation(pl Payload, prevQ, q *Quota, errMsg string, errCode int, reason, valURL string, reauth, summaryStale, preserveDenial bool) spi.AccountMutation {
