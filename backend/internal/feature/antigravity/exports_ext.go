@@ -1,0 +1,282 @@
+package antigravity
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/contract"
+)
+
+var (
+	_ spi.CockpitExportCapable   = (*Plugin)(nil)
+	_ spi.InstanceProcessCapable = (*Plugin)(nil)
+	_ spi.TaskbarQuotaCapable    = (*Plugin)(nil)
+)
+
+func (p *Plugin) ProcessImageNames(targetVariant string) []string {
+	if strings.EqualFold(strings.TrimSpace(targetVariant), "ide") {
+		return []string{"Antigravity IDE.exe", "Antigravity.exe"}
+	}
+	return []string{"Antigravity.exe", "Antigravity IDE.exe"}
+}
+
+func (p *Plugin) ExportCockpitItem(acc spi.StoredAccount, rawCreds json.RawMessage) (map[string]any, bool) {
+	pl := decodePayload(acc)
+	var cm map[string]any
+	_ = json.Unmarshal(rawCreds, &cm)
+	rt := strings.TrimSpace(hostenv.FirstString(cm, "refreshToken", "refresh_token"))
+	at := strings.TrimSpace(hostenv.FirstString(cm, "accessToken", "access_token"))
+	item := map[string]any{
+		"email": acc.Identity,
+	}
+	if rt != "" && !pl.PendingOAuth {
+		item["refresh_token"] = rt
+	}
+	if at != "" && !pl.PendingOAuth {
+		tokObj := map[string]any{"access_token": at}
+		if rt != "" {
+			tokObj["refresh_token"] = rt
+		}
+		if pl.TokenExpirySec > 0 {
+			tokObj["expiry_timestamp"] = pl.TokenExpirySec
+		}
+		if pl.ProjectID != "" {
+			tokObj["project_id"] = pl.ProjectID
+		}
+		if pl.IsGCPTos {
+			tokObj["is_gcp_tos"] = true
+		}
+		item["token"] = tokObj
+	}
+	if pl.PendingOAuth {
+		item["pending_oauth"] = true
+	}
+	if len(acc.Tags) > 0 {
+		item["tags"] = acc.Tags
+	}
+	if acc.Notes != "" {
+		item["notes"] = acc.Notes
+	}
+	if pl.ProjectID != "" {
+		item["project_id"] = pl.ProjectID
+	}
+	if pl.IsGCPTos {
+		item["is_gcp_tos"] = true
+	}
+	return item, true
+}
+
+func (p *Plugin) readDesktopRefreshToken() string {
+	if raw, found, err := p.svc.Host.Creds().Read(agWinCredTarget); err == nil && found {
+		if rt := parseSystemRefreshToken(raw); rt != "" {
+			return rt
+		}
+	}
+	if raw, err := os.ReadFile(p.fallbackPath()); err == nil {
+		if rt := parseSystemRefreshToken(raw); rt != "" {
+			return rt
+		}
+	}
+	return ""
+}
+
+func (p *Plugin) readCLIRefreshToken() string {
+	cliPath := filepath.Join(p.svc.Host.HomeDir(), ".gemini", "antigravity-cli", agCLISessionFileName)
+	raw, err := os.ReadFile(cliPath)
+	if err != nil {
+		return ""
+	}
+	return parseSystemRefreshToken(raw)
+}
+
+func (p *Plugin) matchAccountByRefreshToken(accs []spi.StoredAccount, rt string) (string, string) {
+	if strings.TrimSpace(rt) == "" {
+		return "", ""
+	}
+	for _, a := range accs {
+		if p.openCredentials(a).RefreshToken == rt {
+			return a.ID, spi.NonEmptyOr(a.DisplayName, a.Identity)
+		}
+	}
+	return "", ""
+}
+
+func (p *Plugin) reconcileClientTargets(ctx context.Context, accs []spi.StoredAccount, activeID string) (spi.ClientStatus, string) {
+	gs := p.svc.Store.GetGlobalSettings(ctx)
+	deskExe := p.resolveTargetExecutable("desktop", gs.CustomClientPaths)
+	ideExe := p.resolveTargetExecutable("ide", gs.CustomClientPaths)
+	cliExe := p.resolveTargetExecutable("cli", gs.CustomClientPaths)
+	stateDBs := p.stateDBPaths()
+	hasCred, credPath := p.detectLocalCredential()
+	deskRun := p.svc.Host.Launcher().IsAnyImageRunning([]string{"Antigravity.exe"})
+	ideRun := p.svc.Host.Launcher().IsAnyImageRunning([]string{"Antigravity IDE.exe"})
+
+	deskRT := p.readDesktopRefreshToken()
+	deskID, deskLabel := p.matchAccountByRefreshToken(accs, deskRT)
+
+	ideRT := ""
+	if len(stateDBs) > 0 {
+		if rt, err := readRefreshTokenFromStateDB(stateDBs[0]); err == nil {
+			ideRT = rt
+		}
+	}
+	ideID, ideLabel := p.matchAccountByRefreshToken(accs, ideRT)
+
+	cliRT := p.readCLIRefreshToken()
+	cliID, cliLabel := p.matchAccountByRefreshToken(accs, cliRT)
+
+	matchedID := spi.NonEmptyOr(deskID, spi.NonEmptyOr(ideID, cliID))
+	effectiveActive := spi.NonEmptyOr(matchedID, activeID)
+
+	var warnings []string
+	if deskID != "" && ideID != "" && deskID != ideID {
+		msg := "Desktop 与 IDE 本机凭据账号不一致"
+		if ideRun {
+			msg += "（IDE 正在运行，切换后需重启 IDE 生效）"
+		}
+		warnings = append(warnings, msg)
+	} else if ideRun && ideID != "" && effectiveActive != "" && ideID != effectiveActive {
+		warnings = append(warnings, "IDE 正在运行且登录账号与当前激活账号不一致")
+	}
+	if cliID != "" && effectiveActive != "" && cliID != effectiveActive {
+		warnings = append(warnings, "agy CLI 本机凭据与当前激活账号不一致")
+	}
+
+	st := spi.ClientStatus{
+		Platform:        PlatformID,
+		DisplayName:     "Antigravity",
+		Detected:        hasCred || deskExe.ExePath != "" || ideExe.ExePath != "" || cliExe.ExePath != "",
+		Running:         deskRun || ideRun,
+		CredentialPath:  credPath,
+		ClientExePath:   spi.NonEmptyOr(deskExe.ExePath, ideExe.ExePath),
+		ClientExeExists: deskExe.ExePath != "" || ideExe.ExePath != "",
+		InstallKind:     spi.NonEmptyOr(deskExe.InstallKind, ideExe.InstallKind),
+		ActiveAccountID: effectiveActive,
+		DiskMatched:     matchedID != "",
+		SyncWarning:     strings.Join(warnings, "；"),
+		Targets: []spi.ClientTargetStatus{
+			{
+				ID: "desktop", Label: "Desktop",
+				Detected: deskExe.ExePath != "" || deskRT != "", Running: deskRun, Path: deskExe.ExePath,
+				ActiveAccountID: deskID, ActiveLabel: deskLabel,
+				Synced: deskID != "" && deskID == effectiveActive,
+			},
+			{
+				ID: "ide", Label: "IDE",
+				Detected: ideExe.ExePath != "" || len(stateDBs) > 0, Running: ideRun, Path: ideExe.ExePath,
+				ActiveAccountID: ideID, ActiveLabel: ideLabel,
+				Synced: ideID != "" && ideID == effectiveActive,
+			},
+			{
+				ID: "cli", Label: "agy CLI",
+				Detected: cliExe.ExePath != "" || cliRT != "", Path: cliExe.ExePath,
+				ActiveAccountID: cliID, ActiveLabel: cliLabel,
+				Synced: cliID != "" && cliID == effectiveActive,
+			},
+		},
+	}
+	for _, a := range accs {
+		if a.ID == st.ActiveAccountID {
+			st.ActiveLabel = spi.NonEmptyOr(a.DisplayName, a.Identity)
+			break
+		}
+	}
+	return st, matchedID
+}
+
+func shortAGBucketTag(b QuotaBucket) string {
+	raw := strings.ToLower(strings.TrimSpace(b.Label + " " + b.Key + " " + b.Group))
+	switch {
+	case strings.Contains(raw, "gemini"):
+		return "G"
+	case strings.Contains(raw, "claude"):
+		return "C"
+	default:
+		r := []rune(strings.TrimSpace(spi.NonEmptyOr(b.Label, b.Key)))
+		if len(r) == 0 {
+			return "AI"
+		}
+		return strings.ToUpper(string(r[:1]))
+	}
+}
+
+func (p *Plugin) FormatTaskbarQuota(base contract.TaskbarAIPlatformQuota, active spi.StoredAccount, _ spi.AccountProjection, nowMs int64) contract.TaskbarAIPlatformQuota {
+	q := decodeQuota(active)
+	item := base
+	item.ShortName = "AG"
+	item.PrimaryLabel = "5h"
+	item.PrimaryPct = -1
+	item.PrimaryText = "--"
+	item.SecondaryLabel = "7d"
+	item.SecondaryPct = -1
+	item.SecondaryText = "--"
+	item.HasAlert = false
+	if q == nil {
+		return item
+	}
+	if tier := strings.ToUpper(strings.TrimSpace(q.SubscriptionTier)); tier != "" {
+		item.PlanBadge = tier
+	}
+	if len(q.Buckets) == 0 {
+		return item
+	}
+	min5h, has5h, minWk, hasWk, minAll := effectiveBuckets(q.Buckets, nowMs)
+	if has5h || hasWk {
+		if has5h {
+			item.PrimaryLabel = "5h"
+			item.PrimaryPct = min5h
+			item.PrimaryText = fmt.Sprintf("%d%%", min5h)
+			if min5h < 20 {
+				item.HasAlert = true
+			}
+		}
+		if hasWk {
+			item.SecondaryLabel = "7d"
+			item.SecondaryPct = minWk
+			item.SecondaryText = fmt.Sprintf("%d%%", minWk)
+			if minWk < 20 {
+				item.HasAlert = true
+			}
+		}
+		if !has5h && hasWk {
+			item.PrimaryLabel = "7d"
+			item.PrimaryPct = minWk
+			item.PrimaryText = fmt.Sprintf("%d%%", minWk)
+			item.SecondaryLabel = ""
+			item.SecondaryPct = -1
+			item.SecondaryText = spi.NonEmptyOr(item.PlanBadge, item.AccountLabel)
+		}
+		return item
+	}
+	if minAll >= 0 {
+		effPct := func(b QuotaBucket) int {
+			pct := hostenv.ClampQuotaInt(b.Percentage)
+			if b.ResetAt > 0 && nowMs >= b.ResetAt && (b.Live == nil || !b.Live.AnchorFromReset) {
+				pct = 100
+			}
+			return pct
+		}
+		p0 := effPct(q.Buckets[0])
+		item.PrimaryLabel = shortAGBucketTag(q.Buckets[0])
+		item.PrimaryPct = p0
+		item.PrimaryText = fmt.Sprintf("%d%%", p0)
+		if len(q.Buckets) >= 2 {
+			p1 := effPct(q.Buckets[1])
+			item.SecondaryLabel = shortAGBucketTag(q.Buckets[1])
+			item.SecondaryPct = p1
+			item.SecondaryText = fmt.Sprintf("%d%%", p1)
+		} else {
+			item.SecondaryLabel = ""
+			item.SecondaryPct = -1
+			item.SecondaryText = spi.NonEmptyOr(item.PlanBadge, item.AccountLabel)
+		}
+		item.HasAlert = minAll < 20
+	}
+	return item
+}

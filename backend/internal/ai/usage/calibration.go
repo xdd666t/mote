@@ -34,9 +34,10 @@ type timelineDisk struct {
 
 // TimelineStore 按任意作用域维护多账号切换时间线，用于为本地日志回溯归因账号。
 type TimelineStore struct {
-	mu     sync.RWMutex
-	path   string
-	scopes map[string][]TimelineEntry
+	mu           sync.RWMutex
+	path         string
+	scopes       map[string][]TimelineEntry
+	bootstrapped map[string]bool
 }
 
 func NewTimelineStore(cacheDir string) *TimelineStore {
@@ -44,7 +45,7 @@ func NewTimelineStore(cacheDir string) *TimelineStore {
 	if strings.TrimSpace(cacheDir) != "" {
 		p = filepath.Join(cacheDir, "ai_usage_timelines_v1.json")
 	}
-	t := &TimelineStore{path: p, scopes: make(map[string][]TimelineEntry)}
+	t := &TimelineStore{path: p, scopes: make(map[string][]TimelineEntry), bootstrapped: make(map[string]bool)}
 	t.load()
 	return t
 }
@@ -134,6 +135,51 @@ func (t *TimelineStore) Record(scope, accountKey string, tsMs int64, totalAccoun
 	}
 	t.scopes[normScope] = entries
 	t.saveLocked()
+}
+
+// BootstrapScope 冷启动时按作用域从历史切号记录幂等回填时间线。
+func (t *TimelineStore) BootstrapScope(scope string, history []TimelineEntry, activeKey string, knownCount int) {
+	normScope := strings.ToLower(strings.TrimSpace(scope))
+	if normScope == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.bootstrapped[normScope] {
+		return
+	}
+	t.bootstrapped[normScope] = true
+	merged := make([]TimelineEntry, 0, len(t.scopes[normScope])+len(history))
+	merged = append(merged, t.scopes[normScope]...)
+	for _, h := range history {
+		if h.SinceMs > 0 && strings.TrimSpace(h.AccountKey) != "" {
+			merged = append(merged, h)
+		}
+	}
+	next := collapseTimeline(merged)
+	if len(next) == 0 {
+		if act := strings.ToLower(strings.TrimSpace(activeKey)); act != "" {
+			since := int64(0)
+			if knownCount > 1 {
+				since = time.Now().UnixMilli()
+			}
+			next = []TimelineEntry{{AccountKey: act, SinceMs: since}}
+		}
+	}
+	prev := t.scopes[normScope]
+	changed := len(next) != len(prev)
+	if !changed {
+		for i := range next {
+			if next[i] != prev[i] {
+				changed = true
+				break
+			}
+		}
+	}
+	if changed {
+		t.scopes[normScope] = next
+		t.saveLocked()
+	}
 }
 
 func (t *TimelineStore) KeyAt(scope string, tsMs int64) string {

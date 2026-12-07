@@ -182,6 +182,11 @@ func ResolveDateRange(preset string, nowMs, oldestMs int64) DateWindow {
 
 // ComputeDashboardMetrics 计算 32 柱趋势、371 格热力图、TTFT/TPS 百分位与分模型健康度聚合。
 func ComputeDashboardMetrics(selected []spi.UsageEvent, win DateWindow, rates []spi.PricingRate, pricingMode string) DashboardMetrics {
+	return ComputeDashboardMetricsWith(selected, win, rates, pricingMode, nil)
+}
+
+// ComputeDashboardMetricsWith 支持注入平台专属模型计费键映射函数（如编排器别名计费）。
+func ComputeDashboardMetricsWith(selected []spi.UsageEvent, win DateWindow, rates []spi.PricingRate, pricingMode string, keyResolver func(spi.UsageEvent) string) DashboardMetrics {
 	m := DashboardMetrics{
 		Series:  make([]spi.SeriesPoint, seriesBuckets),
 		Heatmap: make([]spi.HeatmapCell, heatmapBuckets),
@@ -264,7 +269,11 @@ func ComputeDashboardMetrics(selected []spi.UsageEvent, win DateWindow, rates []
 		hb.RetryErrorCount += reCnt
 
 		var evCost float64
-		if c, ok := EstimateEventCost(ev, rates, pricingMode); ok {
+		override := ""
+		if keyResolver != nil {
+			override = keyResolver(ev)
+		}
+		if c, ok := EstimateEventCostWithKey(ev, override, rates, pricingMode); ok {
 			evCost = c
 			m.CostSum += evCost
 			m.PricedCount++

@@ -503,7 +503,7 @@ func extractUsageMap(doc map[string]any) map[string]any {
 func (p *Plugin) UsageCapabilities() spi.UsageCapabilities {
 	return spi.UsageCapabilities{
 		Platform: PlatformID, Mode: "token_session", SourceKind: "local_db", SourceLabel: "Qoder 本地会话数据库 + CLI JSONL",
-		HasCacheMetrics: true, HasPricingTable: true, CanManualSync: true,
+		HasCacheMetrics: true, HasBucketPrediction: true, HasPricingTable: true, CanManualSync: true,
 		DataSourceHint: "只读增量解析 Qoder/QoderCN local.db token_info 元数据（不读取正文）与 CLI projects JSONL",
 	}
 }
@@ -521,54 +521,20 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 	}
 	rawEvents := p.scanner.Scan(p.usageSources(), req.ForceReparseAll || req.BypassThrottle)
 	accs, _ := p.svc.Store.ListAccounts(ctx)
-	channelFallback := map[string]string{}
+	channelCount := map[string]int{}
+	channelSingle := map[string]string{}
 	for _, a := range accs {
 		ch := decodePayload(a).Channel
-		if _, exists := channelFallback[ch]; !exists {
-			channelFallback[ch] = p.UsageAccountKey(a)
-		}
+		channelCount[ch]++
+		channelSingle[ch] = p.UsageAccountKey(a)
 	}
 	for i := range rawEvents {
 		ch := spi.NonEmptyOr(rawEvents[i].Kind, ChannelGlobal)
 		if attr := p.svc.Events.LookupUsageTimeline(ch, rawEvents[i].TimestampMs); attr != "" {
 			rawEvents[i].AccountEmail = attr
-		} else if fb := channelFallback[ch]; fb != "" {
-			rawEvents[i].AccountEmail = fb
+		} else if channelCount[ch] == 1 {
+			rawEvents[i].AccountEmail = channelSingle[ch]
 		}
 	}
 	return spi.UsageScanResult{Events: rawEvents, SyncStatus: "ok"}, nil
 }
-
-func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccount, events []spi.UsageEvent, rates []spi.PricingRate, pricingMode string, nowMs int64) spi.AccountUsageSummary {
-	key := p.UsageAccountKey(acc)
-	q := decodeQuota(acc)
-	sum := spi.AccountUsageSummary{
-		AccountID: acc.ID, AccountKey: key, Email: acc.Identity, WindowStatus: "active",
-		WindowStartMs: nowMs - 30*24*60*60*1000, MetricMode: "credits", SyncStatus: "ready",
-	}
-	if q != nil {
-		sum.Tier = q.PlanTag
-		if q.UserQuota.Present && q.UserQuota.Total > 0 {
-			u, t := q.UserQuota.Used, q.UserQuota.Total
-			sum.CreditsUsed, sum.CreditsTotal = &u, &t
-		}
-	}
-	for _, ev := range events {
-		if strings.EqualFold(ev.AccountEmail, key) && ev.TimestampMs >= sum.WindowStartMs {
-			sum.RequestCount++
-			sum.SuccessCount++
-			sum.InputTokens += ev.InputTokens
-			sum.CacheReadTokens += ev.CacheReadTokens
-			sum.OutputTokens += ev.OutputTokens
-			sum.TotalTokens += ev.InputTokens + ev.CacheReadTokens + ev.OutputTokens
-			if c, ok := usage.EstimateEventCost(ev, rates, pricingMode); ok {
-				sum.CostUsd += c
-			}
-		}
-	}
-	return sum
-}
-
-func (p *Plugin) OnQuotaUpdated(_ context.Context, _ spi.StoredAccount, _ json.RawMessage, _ int64) {}
-func (p *Plugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEntry                { return nil }
-func (p *Plugin) SmartRefreshTelemetry() *spi.SmartRefreshStatus                                   { return nil }

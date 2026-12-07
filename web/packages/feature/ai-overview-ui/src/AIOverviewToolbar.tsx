@@ -79,6 +79,8 @@ export const AIOverviewToolbar: React.FC<AIOverviewToolbarProps> = ({
       id: card.descriptor.id,
       label: card.descriptor.shortName,
       text: card.summary.extraBadge!,
+      hint: card.summary.extraBadgeHint,
+      tone: card.summary.extraBadgeTone,
     }));
 
   const checkinButtons = (overview?.platforms ?? [])
@@ -132,7 +134,13 @@ export const AIOverviewToolbar: React.FC<AIOverviewToolbarProps> = ({
           />
         )}
         {extraBadges.map((item) => (
-          <SummaryStat key={item.id} label={item.label} value={item.text} />
+          <SummaryStat
+            key={item.id}
+            label={item.label}
+            value={item.text}
+            extra={item.hint}
+            tone={item.tone}
+          />
         ))}
       </div>
 

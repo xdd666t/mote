@@ -26,8 +26,10 @@ export const workbuddyAIPlugin: AIPlatformClientPlugin<
   usageMenuLabel: "WorkBuddy 用量分析",
   usagePriorBudgetFallback: (tier) => {
     const up = tier.trim().toUpperCase();
-    if (up.includes("ULTRA") || up.includes("旗舰")) return 120;
-    if (up.includes("PRO") || up.includes("专业") || up.includes("ENTERPRISE") || up.includes("企业")) {
+    if (up.includes("ULTRA") || up.includes("旗舰") || up.includes("ENTERPRISE") || up.includes("企业")) {
+      return 120;
+    }
+    if (up.includes("PRO") || up.includes("专业")) {
       return 45;
     }
     return 15;

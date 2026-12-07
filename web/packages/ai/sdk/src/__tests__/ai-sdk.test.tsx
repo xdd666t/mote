@@ -256,4 +256,61 @@ describe("@mote/ai-sdk", () => {
     expect(store.getState().viewMode).toBe("compact");
     expect(store.getState().currentFirst).toBe(true);
   });
+
+  it("re-evaluates expired resetAtMs so expired low-quota accounts recover to healthy in filters and sorting", () => {
+    const nowMs = 1_800_000_000_000;
+    const items: AccountProjection[] = [
+      {
+        id: "expired-low",
+        platform: "demo",
+        title: "Expired",
+        planLabel: "PRO",
+        tierKey: "PRO",
+        health: "low",
+        score: 5,
+        remainingPct: 5,
+        resetAtMs: nowMs - 60_000,
+        primaryMetric: "5%",
+        quotaChips: [{ key: "5h", label: "5h", percentage: 5, resetAtMs: nowMs - 60_000 }],
+        searchHaystack: "expired",
+        canRefresh: true,
+        canSwitch: true,
+        canCheckin: false,
+        eligibleForAuto: true,
+      },
+      {
+        id: "still-mid",
+        platform: "demo",
+        title: "Mid",
+        planLabel: "PRO",
+        tierKey: "PRO",
+        health: "healthy",
+        score: 60,
+        remainingPct: 60,
+        resetAtMs: nowMs + 60_000,
+        primaryMetric: "60%",
+        quotaChips: [{ key: "5h", label: "5h", percentage: 60, resetAtMs: nowMs + 60_000 }],
+        searchHaystack: "mid",
+        canRefresh: true,
+        canSwitch: true,
+        canCheckin: false,
+        eligibleForAuto: true,
+      },
+    ];
+
+    expect(
+      filterAccountProjections(
+        items,
+        { ...DefaultAccountTabFilterState, healthFilters: ["low"] },
+        { nowMs },
+      ),
+    ).toEqual([]);
+
+    const sorted = filterAccountProjections(
+      items,
+      { ...DefaultAccountTabFilterState, healthFilters: ["healthy"], sortBy: "quota_desc" },
+      { nowMs },
+    );
+    expect(sorted.map((x) => x.id)).toEqual(["expired-low", "still-mid"]);
+  });
 });

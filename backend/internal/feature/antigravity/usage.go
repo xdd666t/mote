@@ -3,6 +3,7 @@ package antigravity
 import (
 	"context"
 	"math"
+	"net/http"
 	"strings"
 
 	"mote/backend/internal/ai/hostenv"
@@ -25,14 +26,23 @@ func (p *Plugin) UsageCapabilities() spi.UsageCapabilities {
 }
 
 func (p *Plugin) PricingRates() []spi.PricingRate {
-	custom := []spi.PricingRate{
-		{Model: "gemini-4-carbon", Input: 2.0, Cache: 0.1, Output: 10.0, Until: "2026-12-01", NextInput: 4.0, NextCache: 0.2, NextOutput: 20.0, Source: "google-official", VerifiedAt: "2026-11-19"},
-		{Model: "gemini-4-neon", Input: 3.0, Cache: 0.15, Output: 15.0, Source: "google-official", VerifiedAt: "2026-11-19"},
-		{Model: "gemini-4-hydrogen", Input: 1.5, Cache: 0.075, Output: 7.5, Source: "google-official", VerifiedAt: "2026-11-19"},
-		{Model: "claude-opus-5-5", Input: 4.0, Cache: 0.2, Output: 20.0, CacheWrite: 5.0, CacheWriteTTL: "5m", Source: "google-partner", VerifiedAt: "2026-11-19"},
-		{Model: "claude-sonnet-5-5", Input: 2.0, Cache: 0.1, Output: 10.0, CacheWrite: 2.5, CacheWriteTTL: "5m", Source: "google-partner", VerifiedAt: "2026-11-19"},
+	return usage.MergePricingRates(p.pricing.Rates(), usage.DefaultStandardLLMRates())
+}
+
+func (p *Plugin) RefreshPricing(ctx context.Context, client *http.Client) ([]spi.PricingRate, error) {
+	if p.pricing == nil {
+		return p.PricingRates(), nil
 	}
-	return usage.MergePricingRates(custom, usage.DefaultStandardLLMRates())
+	rates, err := p.pricing.Refresh(ctx, client)
+	return usage.MergePricingRates(rates, usage.DefaultStandardLLMRates()), err
+}
+
+func (p *Plugin) PricingMeta() (checkedAt, source, status string) {
+	return p.pricing.Meta()
+}
+
+func (p *Plugin) ResolvePricingModelKey(ev spi.UsageEvent) string {
+	return resolveAGPricingKey(ev)
 }
 
 func (p *Plugin) UsageAccountKey(acc spi.StoredAccount) string {
@@ -44,12 +54,10 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 		return spi.UsageScanResult{SyncStatus: "ok"}, nil
 	}
 	events, found := p.scanner.Scan(ctx, req.BypassThrottle, req.ForceReparseAll)
-	activeKey := ""
+	singleFallback := ""
 	if p.svc.Store != nil {
-		if activeID := p.svc.Store.GetActiveAccountID(ctx); activeID != "" {
-			if a, ok, _ := p.svc.Store.GetAccount(ctx, activeID); ok {
-				activeKey = p.UsageAccountKey(a)
-			}
+		if accs, err := p.svc.Store.ListAccounts(ctx); err == nil && len(accs) == 1 {
+			singleFallback = p.UsageAccountKey(accs[0])
 		}
 	}
 	for i := range events {
@@ -57,8 +65,8 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 			if p.svc.Events != nil {
 				events[i].AccountEmail = p.svc.Events.LookupUsageTimeline(PlatformID, events[i].TimestampMs)
 			}
-			if events[i].AccountEmail == "" {
-				events[i].AccountEmail = activeKey
+			if events[i].AccountEmail == "" && singleFallback != "" {
+				events[i].AccountEmail = singleFallback
 			}
 		}
 	}
@@ -125,36 +133,39 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 	key := p.UsageAccountKey(acc)
 	q := decodeQuota(acc)
 	tier := "FREE"
-	if q != nil && q.SubscriptionTier != "" {
-		tier = q.SubscriptionTier
-	}
-	sum := spi.AccountUsageSummary{
-		AccountID: acc.ID, AccountKey: key, Email: acc.Identity, Tier: tier,
-		WindowStatus: "active", WindowStartMs: nowMs - agSevenDaysMs, MetricMode: "usd_budget", SyncStatus: "ok",
-	}
-	var filtered []spi.UsageEvent
-	for _, ev := range events {
-		if strings.EqualFold(ev.AccountEmail, key) && ev.TimestampMs >= sum.WindowStartMs {
-			filtered = append(filtered, ev)
-			sum.RequestCount++
-			if ev.Status == "error" {
-				sum.ErrorCount++
-			} else {
-				sum.SuccessCount++
-			}
-			sum.InputTokens += ev.InputTokens
-			sum.CacheReadTokens += ev.CacheReadTokens
-			sum.OutputTokens += ev.OutputTokens
-			sum.TotalTokens += ev.InputTokens + ev.CacheReadTokens + ev.OutputTokens
-			if c, ok := usage.EstimateEventCost(ev, rates, pricingMode); ok {
-				sum.CostUsd += c
+	var weeklyResetAt int64
+	isFull := false
+	if q != nil {
+		if q.SubscriptionTier != "" {
+			tier = q.SubscriptionTier
+		}
+		isFull = true
+		for _, b := range q.Buckets {
+			if strings.EqualFold(b.Period, "weekly") || strings.Contains(strings.ToLower(b.Key), "weekly") {
+				if b.ResetAt > 0 && (weeklyResetAt == 0 || b.ResetAt < weeklyResetAt) {
+					weeklyResetAt = b.ResetAt
+				}
+				if bucketFraction(b) < 1.0 {
+					isFull = false
+				}
 			}
 		}
 	}
-	sum.CacheSavingsUsd = usage.EstimateCacheSavings(filtered, rates, pricingMode)
-	if totIn := sum.InputTokens + sum.CacheReadTokens; totIn > 0 {
-		v := math.Round((float64(sum.CacheReadTokens)/float64(totIn)*100.0)*10) / 10
-		sum.CacheHitPercent = &v
+	win := usage.ResolveResetWindow(weeklyResetAt, agSevenDaysMs, nowMs, isFull, acc.LastRefreshedAt)
+	st := usage.AggregateEventsForAccount(events, key, win.StartMs, nowMs, rates, pricingMode, resolveAGPricingKey)
+	sum := spi.AccountUsageSummary{
+		AccountID: acc.ID, AccountKey: key, Email: acc.Identity, Tier: tier,
+		WindowStatus: win.Status, WindowStartMs: win.StartMs, WindowResetMs: win.ResetMs,
+		RequestCount: st.RequestCount, SuccessCount: st.SuccessCount, ErrorCount: st.ErrorCount,
+		TotalTokens: st.TotalTokens, InputTokens: st.InputTokens, CacheReadTokens: st.CacheReadTokens, OutputTokens: st.OutputTokens,
+		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, CacheSavingsUsd: st.CacheSavingsUsd,
+		MetricMode: "usd_budget", PeriodLabel: "周额", SyncStatus: "ready",
+	}
+	var filtered []spi.UsageEvent
+	for _, ev := range events {
+		if strings.EqualFold(ev.AccountEmail, key) && ev.TimestampMs >= win.StartMs {
+			filtered = append(filtered, ev)
+		}
 	}
 
 	if q != nil && p.calibrator != nil {
@@ -199,7 +210,7 @@ func (p *Plugin) measurePoolWindow(events []spi.UsageEvent, pool string, startMs
 		if ev.TimestampMs <= startMs || ev.TimestampMs > endMs || eventPoolKey(ev.Model) != pool {
 			continue
 		}
-		if c, ok := usage.EstimateEventCost(ev, rates, mode); ok {
+		if c, ok := usage.EstimateEventCostWithKey(ev, resolveAGPricingKey(ev), rates, mode); ok {
 			cost += c
 		} else {
 			unp++

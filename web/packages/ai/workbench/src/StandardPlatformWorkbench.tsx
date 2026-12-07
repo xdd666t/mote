@@ -265,7 +265,9 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
 
   const handleReauth = (accId: string) => {
     openDialog({ kind: "import", platform: cleanPlatform, initialTab: "oauth" });
-    void startOAuth(cleanPlatform, { mode: "browser", reauthAccountId: accId }).catch(() => {});
+    void startOAuth(cleanPlatform, { mode: "browser", reauthAccountId: accId })
+      .then((sess) => { if (sess?.authUrl) openExternal(sess.authUrl); })
+      .catch(() => {});
   };
 
   const handleSwitch = async (id: string) => {

@@ -18,7 +18,12 @@ import {
   getEffectiveCodexQuota,
   isCodexDisabled,
 } from "./codexHelpers";
-import type { CodexPayload, CodexQuota, CodexSettings } from "./types";
+import {
+  DefaultCodexSmartRefreshSettings,
+  type CodexPayload,
+  type CodexQuota,
+  type CodexSettings,
+} from "./types";
 
 export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, CodexSettings> = {
   id: "codex",
@@ -52,6 +57,7 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
     "支持 App / CLI 隔离多开 + 独立 CODEX_HOME + 代理回环桥 + WSL 目录联动；切号停机自动回采最新 Token。",
   supportsCliInstance: true,
   cliInstanceLabel: "Codex CLI",
+  supportsExtensionsIsolation: false,
   launchRestartDesc: "写入 auth.json（及 WSL 联动目录）并重启 Codex Desktop / MSIX 客户端",
   launchWriteOnlyDesc: (platformSettings) =>
     Boolean((platformSettings as CodexSettings | undefined)?.syncWsl)
@@ -159,4 +165,32 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
   renderRefreshStrategyExtra: ({ settings, disabled, onChange }) => (
     <CodexRefreshStrategyExtra settings={settings} disabled={disabled} onChange={onChange} />
   ),
+  resolveRefreshPresetPatch: (mode, current) => {
+    const baseSmart = current.smartRefresh ?? DefaultCodexSmartRefreshSettings;
+    if (mode === "hybrid") {
+      return {
+        ...current,
+        refreshPlanFilter: [],
+        smartRefresh: { ...DefaultCodexSmartRefreshSettings, enabled: true },
+      };
+    }
+    if (mode === "remote_first") {
+      return {
+        ...current,
+        refreshPlanFilter: [],
+        smartRefresh: {
+          enabled: true,
+          drop5hPct: 8,
+          dropWeeklyPct: 2,
+          minCooldownSeconds: 90,
+          maxHourlyRefreshes: 20,
+        },
+      };
+    }
+    return {
+      ...current,
+      refreshPlanFilter: [],
+      smartRefresh: { ...baseSmart, enabled: false },
+    };
+  },
 };

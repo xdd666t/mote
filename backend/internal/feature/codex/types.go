@@ -219,6 +219,7 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		SupportsOAuth:   true,
 		SupportsUsage:   true,
 		SupportsLive:    true,
+		SupportsWakeup:  true,
 		SupportsMulti:   true,
 		PathKeys: []spi.PathKeySpec{
 			{Key: "codex", Label: "Codex Desktop / CLI 路径"},
@@ -316,7 +317,9 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 	if pl.AuthMode == "apikey" {
 		proj.PrimaryMetric = "API Key"
 		proj.SecondaryMetric = spi.NonEmptyOr(pl.APIModel, pl.APIKeyMasked)
-		proj.Score = 40
+		proj.Score = 75
+		proj.SecondaryScore = 75
+		proj.RecommendReason = "API Key 备用直连"
 		proj.QuotaChips = []spi.QuotaChip{{Key: "api", Label: "API", Percentage: -1, ValueText: "Key", Tone: "neutral"}}
 		return proj
 	}
@@ -371,20 +374,21 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		case hasH && hasW:
 			proj.PrimaryMetric = fmt.Sprintf("%d%%/%d%%", hPct, wPct)
 			proj.Score = float64(hPct)*0.65 + float64(wPct)*0.35
+			proj.SecondaryScore = float64(wPct)
+			proj.RecommendReason = fmt.Sprintf("5h %d%% · 7d %d%%", hPct, wPct)
 		case hasH:
 			proj.PrimaryMetric = fmt.Sprintf("5h %d%%", hPct)
 			proj.Score = float64(hPct)
+			proj.SecondaryScore = float64(hPct)
+			proj.RecommendReason = fmt.Sprintf("5h %d%%", hPct)
 		case hasW:
 			proj.PrimaryMetric = fmt.Sprintf("7d %d%%", wPct)
 			proj.Score = float64(wPct)
+			proj.SecondaryScore = float64(wPct)
+			proj.RecommendReason = fmt.Sprintf("7d %d%%", wPct)
 		}
 		if proj.Health == "healthy" && minPct < 20 {
 			proj.Health = "low"
-		}
-		if minPct >= 80 {
-			proj.RecommendReason = fmt.Sprintf("余量充沛 (%s)", proj.PrimaryMetric)
-		} else if minPct >= 40 {
-			proj.RecommendReason = fmt.Sprintf("可用 (%s)", proj.PrimaryMetric)
 		}
 	}
 	return proj
@@ -414,19 +418,30 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 	if decodePayload(*cur).AuthMode == "apikey" {
 		return spi.AutoSwitchDecision{}
 	}
-	hasH, hPct, hasW, wPct := effectiveQuota(decodeQuota(*cur), nowMs)
+	qCur := decodeQuota(*cur)
+	if qCur == nil {
+		return spi.AutoSwitchDecision{}
+	}
+	hPct := codexRemoteAnchorPct(qCur.HourlyPercentage, qCur.HourlyRemotePercentage, qCur.HourlyLive)
+	if qCur.HourlyResetAt > 0 && nowMs >= qCur.HourlyResetAt && (qCur.HourlyLive == nil || !qCur.HourlyLive.AnchorFromReset) {
+		hPct = 100
+	}
+	wPct := codexRemoteAnchorPct(qCur.WeeklyPercentage, qCur.WeeklyRemotePercentage, qCur.WeeklyLive)
+	if qCur.WeeklyResetAt > 0 && nowMs >= qCur.WeeklyResetAt && (qCur.WeeklyLive == nil || !qCur.WeeklyLive.AnchorFromReset) {
+		wPct = 100
+	}
 	reason := ""
-	if hasH && hPct < cfg.PrimaryThreshold {
-		reason = fmt.Sprintf("5h 额度 %d%% 低于阈值 %d%%", hPct, cfg.PrimaryThreshold)
-	} else if hasW && wPct < cfg.SecondaryThreshold {
-		reason = fmt.Sprintf("7d 额度 %d%% 低于阈值 %d%%", wPct, cfg.SecondaryThreshold)
+	if qCur.HourlyPresent && cfg.PrimaryThreshold > 0 && hPct <= cfg.PrimaryThreshold {
+		reason = fmt.Sprintf("Codex 5h 余量 %d%% ≤ %d%%", hPct, cfg.PrimaryThreshold)
+	} else if qCur.WeeklyPresent && cfg.SecondaryThreshold > 0 && wPct <= cfg.SecondaryThreshold {
+		reason = fmt.Sprintf("Codex 7d 余量 %d%% ≤ %d%%", wPct, cfg.SecondaryThreshold)
 	}
 	if reason == "" {
 		return spi.AutoSwitchDecision{}
 	}
 
 	bestID := ""
-	bestScore := -1.0
+	bestScore := p.ProjectAccount(*cur, nowMs).Score
 	for _, a := range accs {
 		if a.ID == activeID {
 			continue
@@ -438,8 +453,14 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 		if !matchCodexScope(a, cfg) {
 			continue
 		}
-		ch, chP, cw, cwP := effectiveQuota(decodeQuota(a), nowMs)
-		if (ch && chP < cfg.PrimaryThreshold) || (cw && cwP < cfg.SecondaryThreshold) {
+		qa := decodeQuota(a)
+		if qa == nil {
+			continue
+		}
+		chP := codexRemoteAnchorPct(qa.HourlyPercentage, qa.HourlyRemotePercentage, qa.HourlyLive)
+		cwP := codexRemoteAnchorPct(qa.WeeklyPercentage, qa.WeeklyRemotePercentage, qa.WeeklyLive)
+		if (qa.HourlyPresent && cfg.PrimaryThreshold > 0 && chP <= cfg.PrimaryThreshold) ||
+			(qa.WeeklyPresent && cfg.SecondaryThreshold > 0 && cwP <= cfg.SecondaryThreshold) {
 			continue
 		}
 		if proj.Score > bestScore {

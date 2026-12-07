@@ -112,6 +112,9 @@ func (c *Coordinator) tickLiveQuotaPlugins(ctx context.Context) {
 
 		if platChanged {
 			c.host.NotifyPlatformChanged(plat)
+			if ub, okU := c.host.(interface{ BroadcastUsageUpdated(string) }); okU {
+				ub.BroadcastUsageUpdated(plat)
+			}
 		}
 
 		if activeAcc == nil || activeAcc.RequiresReauth || activeAcc.Status == "banned" || activeAcc.Status == "disabled" {
@@ -127,9 +130,11 @@ func (c *Coordinator) tickLiveQuotaPlugins(ctx context.Context) {
 		resetDueKey := ""
 		resetDueAt := int64(0)
 
-		if okSmart, reason := lq.EvaluateSmartRefresh(ctx, *activeAcc, nowMs); okSmart {
-			shouldRefresh = true
-			triggerReason = spi.NonEmptyOr(reason, "smart_refresh")
+		if strat.Mode != "local_first" {
+			if okSmart, reason := lq.EvaluateSmartRefresh(ctx, *activeAcc, nowMs); okSmart {
+				shouldRefresh = true
+				triggerReason = spi.NonEmptyOr(reason, "smart_refresh")
+			}
 		}
 		if !shouldRefresh && strat.ResetDueAutoVerify {
 			if vc, okV := plug.(spi.LiveQuotaVerifyCapable); okV {
@@ -229,6 +234,9 @@ func (c *Coordinator) RecomputeLiveQuota(ctx context.Context) []string {
 		}
 		if platChanged {
 			c.host.NotifyPlatformChanged(plat)
+			if ub, okU := c.host.(interface{ BroadcastUsageUpdated(string) }); okU {
+				ub.BroadcastUsageUpdated(plat)
+			}
 			changedPlatforms = append(changedPlatforms, plat)
 			c.liveLog.LogDecision(strat.LocalCalcDebugLog, "recompute", plat, "", "", "manual_recompute", 0, 0, 0, nowMs)
 		}

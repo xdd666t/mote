@@ -220,37 +220,43 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 	key := p.UsageAccountKey(acc)
 	pl := decodePayload(acc)
 	q := decodeQuota(acc)
-	sum := spi.AccountUsageSummary{
-		AccountID: acc.ID, AccountKey: key, Email: acc.Identity, Tier: pl.PlanType,
-		MetricMode: "usd_budget", WindowStatus: "active", WindowStartMs: nowMs - 7*24*3600*1000,
-	}
-	var accEvents []spi.UsageEvent
-	for _, ev := range events {
-		if strings.EqualFold(ev.AccountEmail, key) && ev.TimestampMs >= sum.WindowStartMs {
-			accEvents = append(accEvents, ev)
-			sum.RequestCount++
-			if ev.Status == "error" {
-				sum.ErrorCount++
-			} else {
-				sum.SuccessCount++
-			}
-			sum.InputTokens += ev.InputTokens
-			sum.CacheReadTokens += ev.CacheReadTokens
-			sum.OutputTokens += ev.OutputTokens
-			sum.TotalTokens += ev.InputTokens + ev.CacheReadTokens + ev.OutputTokens
-			if c, ok := usage.EstimateEventCost(ev, rates, pricingMode); ok {
-				sum.CostUsd += c
-			}
+	tier := strings.ToUpper(strings.TrimSpace(spi.NonEmptyOr(pl.PlanType, "FREE")))
+	if pl.AuthMode == "apikey" {
+		winStart := nowMs - 7*24*3600*1000
+		st := usage.AggregateEventsForAccount(events, key, winStart, nowMs, rates, pricingMode, nil)
+		return spi.AccountUsageSummary{
+			AccountID: acc.ID, AccountKey: key, Email: acc.Identity, Tier: "API_KEY",
+			WindowStatus: "fallback", WindowStartMs: winStart,
+			RequestCount: st.RequestCount, SuccessCount: st.SuccessCount, ErrorCount: st.ErrorCount,
+			TotalTokens: st.TotalTokens, InputTokens: st.InputTokens, CacheReadTokens: st.CacheReadTokens, OutputTokens: st.OutputTokens,
+			CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, CacheSavingsUsd: st.CacheSavingsUsd,
+			MetricMode: "usd_spent_only", PeriodLabel: "近7天", PredictionSource: "prior", PredictionConfidence: "prior", SyncStatus: "ready",
 		}
 	}
-	if inTot := sum.InputTokens + sum.CacheReadTokens; inTot > 0 {
-		v := round1(float64(sum.CacheReadTokens) / float64(inTot) * 100.0)
-		sum.CacheHitPercent = &v
+	winSpan := int64(7 * 24 * 3600 * 1000)
+	var resetAt int64
+	isFull := false
+	if q != nil {
+		if q.WeeklyWindowMinutes > 0 {
+			winSpan = q.WeeklyWindowMinutes * 60 * 1000
+		}
+		if q.WeeklyPresent {
+			resetAt = q.WeeklyResetAt
+			isFull = q.WeeklyPercentage >= 100
+		}
 	}
-	sum.CacheSavingsUsd = math.Round(usage.EstimateCacheSavings(accEvents, rates, pricingMode)*10000) / 10000
-	sum.CostUsd = math.Round(sum.CostUsd*10000) / 10000
+	win := usage.ResolveResetWindow(resetAt, winSpan, nowMs, isFull, acc.LastRefreshedAt)
+	st := usage.AggregateEventsForAccount(events, key, win.StartMs, nowMs, rates, pricingMode, nil)
+	sum := spi.AccountUsageSummary{
+		AccountID: acc.ID, AccountKey: key, Email: acc.Identity, Tier: tier,
+		WindowStatus: win.Status, WindowStartMs: win.StartMs, WindowResetMs: win.ResetMs,
+		RequestCount: st.RequestCount, SuccessCount: st.SuccessCount, ErrorCount: st.ErrorCount,
+		TotalTokens: st.TotalTokens, InputTokens: st.InputTokens, CacheReadTokens: st.CacheReadTokens, OutputTokens: st.OutputTokens,
+		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, CacheSavingsUsd: st.CacheSavingsUsd,
+		MetricMode: "usd_budget", PeriodLabel: "周额", SyncStatus: "ready",
+	}
 
-	if q != nil && p.calibrator != nil && pl.AuthMode != "apikey" {
+	if q != nil && p.calibrator != nil {
 		matchAcc := func(ev spi.UsageEvent) bool { return strings.EqualFold(ev.AccountEmail, key) }
 		if q.HourlyPresent {
 			winMs := int64(5 * 3600 * 1000)
@@ -312,23 +318,45 @@ func (p *Plugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEn
 // --- 增量 Rollout JSONL 扫描器 ---
 
 type cachedRolloutFile struct {
-	Stamp  string
-	Events []spi.UsageEvent
+	Stamp  string           `json:"stamp"`
+	Events []spi.UsageEvent `json:"events"`
 }
 
 type rolloutScanner struct {
-	mu    sync.Mutex
-	files map[string]cachedRolloutFile
+	mu        sync.Mutex
+	cachePath string
+	files     map[string]cachedRolloutFile
 }
 
-func newRolloutScanner(_ string) *rolloutScanner {
-	return &rolloutScanner{files: make(map[string]cachedRolloutFile)}
+func newRolloutScanner(cacheDir string) *rolloutScanner {
+	s := &rolloutScanner{files: make(map[string]cachedRolloutFile)}
+	if strings.TrimSpace(cacheDir) != "" {
+		s.cachePath = filepath.Join(cacheDir, "codex_rollout_cache_v1.json")
+		if raw, err := os.ReadFile(s.cachePath); err == nil && len(raw) > 0 {
+			var loaded map[string]cachedRolloutFile
+			if json.Unmarshal(raw, &loaded) == nil && loaded != nil {
+				s.files = loaded
+			}
+		}
+	}
+	return s
+}
+
+func (s *rolloutScanner) saveCacheLocked() {
+	if s.cachePath == "" {
+		return
+	}
+	if raw, err := json.Marshal(s.files); err == nil {
+		_ = persistence.AtomicWriteFile(s.cachePath, raw, 0o600)
+	}
 }
 
 func (s *rolloutScanner) Scan(ctx context.Context, roots []string, force bool) []spi.UsageEvent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	unique := make(map[string]spi.UsageEvent)
+	seenKeys := make(map[string]struct{})
+	dirty := false
 	for _, root := range roots {
 		if strings.TrimSpace(root) == "" {
 			continue
@@ -348,12 +376,14 @@ func (s *rolloutScanner) Scan(ctx context.Context, roots []string, force bool) [
 				}
 				stamp := fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
 				key := strings.ToLower(filepath.ToSlash(path))
+				seenKeys[key] = struct{}{}
 				var evs []spi.UsageEvent
 				if c, ok := s.files[key]; ok && !force && c.Stamp == stamp {
 					evs = c.Events
 				} else {
 					evs = parseRolloutJSONL(path)
 					s.files[key] = cachedRolloutFile{Stamp: stamp, Events: evs}
+					dirty = true
 				}
 				for _, ev := range evs {
 					unique[ev.ID] = ev
@@ -361,6 +391,15 @@ func (s *rolloutScanner) Scan(ctx context.Context, roots []string, force bool) [
 				return nil
 			})
 		}
+	}
+	for k := range s.files {
+		if _, ok := seenKeys[k]; !ok {
+			delete(s.files, k)
+			dirty = true
+		}
+	}
+	if dirty {
+		s.saveCacheLocked()
 	}
 	out := make([]spi.UsageEvent, 0, len(unique))
 	for _, ev := range unique {

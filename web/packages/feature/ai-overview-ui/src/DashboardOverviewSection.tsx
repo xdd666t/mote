@@ -173,6 +173,16 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
   onOpenImport,
   onCheckinAllPlatform,
 }) => {
+  const extraBadges = overview.platforms
+    .filter((card) => Boolean(card.summary.extraBadge && card.summary.total > 0))
+    .map((card) => ({
+      id: card.descriptor.id,
+      label: card.descriptor.shortName,
+      text: card.summary.extraBadge!,
+      hint: card.summary.extraBadgeHint,
+      tone: card.summary.extraBadgeTone,
+    }));
+
   const checkinButtons = overview.platforms
     .filter(
       (card) =>
@@ -209,6 +219,15 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
             {overview.needsReauthAccounts > 0 && (
               <StatPill label="待处理" value={String(overview.needsReauthAccounts)} tone="danger" />
             )}
+            {extraBadges.map((item) => (
+              <StatPill
+                key={item.id}
+                label={item.label}
+                value={item.text}
+                extra={item.hint}
+                tone={item.tone}
+              />
+            ))}
           </div>
 
           {checkinButtons.length > 0 && onCheckinAllPlatform && (

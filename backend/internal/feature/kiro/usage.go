@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/ai/usage"
 	"mote/backend/internal/core/persistence"
 )
 
@@ -198,19 +199,32 @@ func (p *Plugin) ScanOrFetchEvents(_ context.Context, _ spi.UsageScanReq) (spi.U
 func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccount, _ []spi.UsageEvent, _ []spi.PricingRate, _ string, nowMs int64) spi.AccountUsageSummary {
 	key := p.UsageAccountKey(acc)
 	q := decodeQuota(acc)
-	sum := spi.AccountUsageSummary{
-		AccountID: acc.ID, AccountKey: key, Email: acc.Identity, WindowStatus: "active",
-		WindowStartMs: nowMs - 30*24*60*60*1000, MetricMode: "credits_ledger", SyncStatus: "ready",
-	}
+	tier := "FREE"
+	var resetAt int64
+	isFull := false
 	if q != nil {
-		sum.Tier = q.PlanName
-		sum.WindowResetMs = q.UsageResetAt
-		if q.HasCredits {
-			u, t := q.CreditsUsed, q.CreditsTotal
-			sum.CreditsUsed, sum.CreditsTotal = &u, &t
-			if p.ledger != nil {
-				if burn, days, ok := p.ledger.BurnStats(acc.ID, q, nowMs); ok {
-					sum.DailyBurnCredits, sum.EstDaysLeft = &burn, &days
+		tier = spi.NonEmptyOr(q.PlanName, spi.NonEmptyOr(q.PlanTier, tier))
+		resetAt = q.UsageResetAt
+		isFull = q.RemainingPercent >= 100
+	}
+	win := usage.ResolveResetWindow(resetAt, usage.DefaultMonthSpanMs, nowMs, isFull, acc.LastRefreshedAt)
+	sum := spi.AccountUsageSummary{
+		AccountID: acc.ID, AccountKey: key, Email: spi.NonEmptyOr(acc.Identity, decodePayload(acc).UserID),
+		Tier: strings.ToUpper(tier), WindowStatus: win.Status, WindowStartMs: win.StartMs, WindowResetMs: win.ResetMs,
+		MetricMode: "credits_ledger", PeriodLabel: "积分", SyncStatus: "ready",
+		SyncHint: "Kiro 官方未暴露单次 Token 与缓存明细，基于刷新快照追踪 Credits 燃尽趋势",
+	}
+	if p.ledger != nil {
+		sum.RequestCount = len(p.ledger.Query(acc.ID, win.StartMs, nowMs))
+	}
+	if q != nil && q.HasCredits {
+		u, t := math.Round(q.CreditsUsed*100)/100, math.Round(q.CreditsTotal*100)/100
+		sum.CreditsUsed, sum.CreditsTotal = &u, &t
+		if p.ledger != nil {
+			if burn, days, ok := p.ledger.BurnStats(acc.ID, q, nowMs); ok {
+				sum.DailyBurnCredits = &burn
+				if days > 0 {
+					sum.EstDaysLeft = &days
 				}
 			}
 		}
@@ -227,11 +241,22 @@ func (p *Plugin) OnQuotaUpdated(_ context.Context, acc spi.StoredAccount, _ json
 	}
 }
 
-func (p *Plugin) CreditsLedger(_ context.Context, accountKey string) []spi.CreditsDeltaEntry {
+func (p *Plugin) CreditsLedger(ctx context.Context, accountKey string) []spi.CreditsDeltaEntry {
 	if p.ledger == nil {
 		return nil
 	}
-	return p.ledger.Query(accountKey, 0, 0)
+	target := strings.TrimSpace(accountKey)
+	if target != "" && !strings.EqualFold(target, "all") && p.svc.Store != nil {
+		if accs, err := p.svc.Store.ListAccounts(ctx); err == nil {
+			for _, a := range accs {
+				if strings.EqualFold(a.ID, target) || strings.EqualFold(p.UsageAccountKey(a), target) || strings.EqualFold(a.Identity, target) {
+					target = a.ID
+					break
+				}
+			}
+		}
+	}
+	return p.ledger.Query(target, 0, 0)
 }
 
 func (p *Plugin) SmartRefreshTelemetry() *spi.SmartRefreshStatus { return nil }

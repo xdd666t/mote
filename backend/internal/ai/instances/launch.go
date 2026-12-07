@@ -99,95 +99,6 @@ func (s *Service) CheckAccountConcurrency(ctx context.Context, inst spi.ManagedI
 	return nil
 }
 
-func (s *Service) Preflight(ctx context.Context, instanceID string, probeNetwork bool) (spi.InstancePreflightReport, error) {
-	inst, ok, err := s.repo.GetInstance(ctx, instanceID)
-	if err != nil {
-		return spi.InstancePreflightReport{}, err
-	}
-	if !ok {
-		return spi.InstancePreflightReport{}, fmt.Errorf("未找到多开实例: %s", instanceID)
-	}
-	return s.RunPreflight(ctx, inst, probeNetwork), nil
-}
-
-func (s *Service) RunPreflight(ctx context.Context, inst spi.ManagedInstance, probeNetwork bool) spi.InstancePreflightReport {
-	report := spi.InstancePreflightReport{
-		InstanceID: inst.ID,
-		CanStart:   true,
-		Checks:     make([]spi.InstancePreflightCheck, 0, 6),
-		CheckedAt:  time.Now().UnixMilli(),
-	}
-	addCheck := func(c spi.InstancePreflightCheck) {
-		report.Checks = append(report.Checks, c)
-		if c.Status == "block" {
-			report.CanStart = false
-			if report.BlockingError == "" {
-				report.BlockingError = c.Message
-			}
-		}
-	}
-
-	// 1. 隔离目录校验
-	if err := s.ValidateManagedDir(inst.Platform, inst.ProfileDir); err != nil {
-		addCheck(spi.InstancePreflightCheck{Key: "directory", Label: "隔离目录安全", Status: "block", Message: err.Error()})
-	} else {
-		addCheck(spi.InstancePreflightCheck{Key: "directory", Label: "隔离目录安全", Status: "pass", Message: "已与宿主默认目录物理隔离"})
-	}
-
-	// 2. 绑定账号健康度与并发防重
-	var boundAcc *spi.StoredAccount
-	if strings.TrimSpace(inst.BindAccountID) != "" {
-		if acc, ok, _ := s.repo.GetAccount(ctx, inst.Platform, inst.BindAccountID); !ok {
-			addCheck(spi.InstancePreflightCheck{Key: "account", Label: "绑定账号状态", Status: "block", Message: "绑定的账号不存在或已移入回收站"})
-		} else {
-			boundAcc = &acc
-			if acc.RequiresReauth {
-				addCheck(spi.InstancePreflightCheck{Key: "account", Label: "绑定账号状态", Status: "block", Message: "绑定账号需要重新授权后方可启动"})
-			} else {
-				addCheck(spi.InstancePreflightCheck{Key: "account", Label: "绑定账号状态", Status: "pass", Message: "账号凭据状态正常"})
-			}
-		}
-	}
-	if err := s.CheckAccountConcurrency(ctx, inst); err != nil {
-		addCheck(spi.InstancePreflightCheck{Key: "concurrency", Label: "同号防并发冲突", Status: "block", Message: err.Error()})
-	} else {
-		addCheck(spi.InstancePreflightCheck{Key: "concurrency", Label: "同号防并发冲突", Status: "pass", Message: "无同账号并发冲突"})
-	}
-
-	// 3. 代理策略与可选 Fail-Closed 出口探测
-	effProxy := s.proxy.ResolveEffectiveForInstance(ctx, inst)
-	report.EffectiveProxyLabel = effProxy.Label
-	if probeNetwork && effProxy.Mode != spi.ProxyModeInherit {
-		probe := s.proxy.ProbeResolved(ctx, effProxy)
-		report.ProxyProbe = &probe
-		if !probe.Reachable {
-			st := "warn"
-			if effProxy.FailClosed {
-				st = "block"
-			}
-			addCheck(spi.InstancePreflightCheck{Key: "proxy", Label: "代理连通与国家门禁", Status: st, Message: spi.NonEmptyOr(probe.Error, "代理节点不可达")})
-		} else if !probe.CountryMatched {
-			st := "warn"
-			if effProxy.FailClosed {
-				st = "block"
-			}
-			addCheck(spi.InstancePreflightCheck{Key: "proxy", Label: "代理连通与国家门禁", Status: st, Message: fmt.Sprintf("实际出口国家 %s 与预期 %s 不符", probe.CountryCode, effProxy.ExpectedCountry)})
-		} else {
-			addCheck(spi.InstancePreflightCheck{Key: "proxy", Label: "代理连通与国家门禁", Status: "pass", Message: fmt.Sprintf("出口 %s (%s) · %dms", probe.ExitIP, probe.CountryCode, probe.LatencyMs)})
-		}
-	} else {
-		addCheck(spi.InstancePreflightCheck{Key: "proxy", Label: "代理路由", Status: "pass", Message: effProxy.Label})
-	}
-
-	// 4. 平台专属预检（委托给 InstanceCapable，零硬编码）
-	if _, ic, err := s.instanceCapable(inst.Platform); err == nil {
-		for _, c := range ic.PreflightInstance(ctx, inst, boundAcc) {
-			addCheck(c)
-		}
-	}
-	return report
-}
-
 func (s *Service) Start(ctx context.Context, instanceID string) (spi.ManagedInstance, error) {
 	return s.StartWithOptions(ctx, instanceID, false)
 }
@@ -242,14 +153,23 @@ func (s *Service) StartWithOptions(ctx context.Context, instanceID string, unbou
 
 	fp, _ := s.fp.ResolveEffective(ctx, launchInst)
 	var bridgeURL string
+	startedBridge := false
 	if effProxy.NeedsLocalBridge() {
 		bridgeURL, err = s.proxy.EnsureBridge(launchInst.ID, effProxy)
 		if err != nil {
 			return spi.ManagedInstance{}, fmt.Errorf("启动实例本地代理桥失败: %w", err)
 		}
+		startedBridge = true
 	} else {
 		s.proxy.StopBridge(launchInst.ID)
 	}
+	launchSucceeded := false
+	defer func() {
+		if startedBridge && !launchSucceeded {
+			s.proxy.StopBridge(launchInst.ID)
+		}
+	}()
+
 	effectiveProxyURL := bridgeURL
 	if effectiveProxyURL == "" && effProxy.Mode == spi.ProxyModeCustom {
 		effectiveProxyURL = effProxy.RawURL()
@@ -272,6 +192,21 @@ func (s *Service) StartWithOptions(ctx context.Context, instanceID string, unbou
 	})
 	if err != nil {
 		return spi.ManagedInstance{}, err
+	}
+	if spec.FingerprintTargetDir != "" && spec.FingerprintTargetDir != launchInst.ProfileDir && s.ResolveLivePID(launchInst) == 0 {
+		CleanupStaleChromiumLockfiles(spec.FingerprintTargetDir)
+	}
+	// 统一按 ExtensionsMode 与 HostExtensionsDirs 注入 --extensions-dir（零平台硬编码）
+	if launchInst.LaunchMode != "cli" && !spec.UseTerminal && !hasArgPrefix(spec.Args, "--extensions-dir") {
+		if hostExts := ic.HostExtensionsDirs(); len(hostExts) > 0 {
+			if NormalizeExtensionsMode(launchInst.ExtensionsMode) == spi.ExtensionsModeIsolated {
+				extDir := filepath.Join(launchInst.ProfileDir, "extensions")
+				_ = os.MkdirAll(extDir, 0o700)
+				spec.Args = append(spec.Args, "--extensions-dir="+extDir)
+			} else if hostExt := pickHostExtensionsDir(hostExts); hostExt != "" {
+				spec.Args = append(spec.Args, "--extensions-dir="+hostExt)
+			}
+		}
 	}
 	if !spec.SkipEditorPrefSync && launchInst.SyncEditorPrefs && launchInst.LaunchMode != "cli" {
 		s.fp.SyncSafeUserEditorAssets(s.env.Isolated, launchInst.Platform, launchInst.ProfileDir)
@@ -298,6 +233,7 @@ func (s *Service) StartWithOptions(ctx context.Context, instanceID string, unbou
 	if err != nil {
 		return spi.ManagedInstance{}, fmt.Errorf("启动多开实例失败: %w", err)
 	}
+	launchSucceeded = true
 	inst.LastPID = uint32(pid)
 	inst.LastLaunchedAt = time.Now().UnixMilli()
 	if preflight.ProxyProbe != nil && preflight.ProxyProbe.Reachable {
@@ -352,4 +288,29 @@ func (s *Service) StopAll(ctx context.Context, platformID string, force bool) in
 		}
 	}
 	return stopped
+}
+
+func hasArgPrefix(args []string, prefix string) bool {
+	low := strings.ToLower(prefix)
+	for _, a := range args {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(a)), low) {
+			return true
+		}
+	}
+	return false
+}
+
+func pickHostExtensionsDir(candidates []string) string {
+	for _, d := range candidates {
+		if strings.TrimSpace(d) == "" {
+			continue
+		}
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			return d
+		}
+	}
+	if len(candidates) > 0 {
+		return strings.TrimSpace(candidates[0])
+	}
+	return ""
 }

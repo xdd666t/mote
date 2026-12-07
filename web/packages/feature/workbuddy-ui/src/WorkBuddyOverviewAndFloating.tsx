@@ -102,7 +102,9 @@ export const WorkBuddyAutoGuardSection: React.FC<{
           <MoteButton
             size="sm"
             variant="secondary"
-            onClick={() => openDialog({ kind: "settings", platform: "workbuddy" })}
+            onClick={() =>
+              openDialog({ kind: "settings", platform: "workbuddy", initialTab: "checkin" })
+            }
           >
             配置签到窗口
           </MoteButton>

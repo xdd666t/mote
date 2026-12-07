@@ -55,6 +55,9 @@ func isDeviceLimitMessage(body []byte) bool {
 }
 
 func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, force bool) (spi.AccountMutation, error) {
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
 	pl := decodePayload(acc)
 	if pl.AuthMode == "apikey" {
 		return spi.AccountMutation{}, nil

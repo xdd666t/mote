@@ -155,6 +155,7 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 	}
 
 	tier := spi.NonEmptyOr(q.SubscriptionTier, "FREE")
+	anyAnchorChanged := prevQ == nil
 	for _, b := range q.Buckets {
 		pool := bucketPoolKey(b.Group, b.Key)
 		if pool == "" {
@@ -171,6 +172,14 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 		}
 		obsCost, obsTok, obsReqs, unp := p.measurePoolWindow(mine, pool, cycStart, nowMs, rates, pricingMode)
 		nextPct, nextFrac := remoteBucketAnchor(b)
+		if prevB, hadPrev := prevByKey[b.Key]; hadPrev {
+			prevPct, _ := remoteBucketAnchor(prevB)
+			if prevPct != nextPct {
+				anyAnchorChanged = true
+			}
+		} else {
+			anyAnchorChanged = true
+		}
 		in := usage.QuotaBucketInput{
 			HistoryID: key + "::" + b.Key, BucketKey: b.Key, PoolKey: pool, Period: period, Label: b.Label,
 			RemainingFraction: nextFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs, PriorBudgetUsd: priorTierBudgetUsd(tier, period),
@@ -202,6 +211,21 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 
 		p.calibrator.ObserveAndEstimateWithOpts(in, obsCost, obsTok, obsReqs, unp, nowMs, suppressed)
 	}
+	p.scanner.smartMu.Lock()
+	if anyAnchorChanged {
+		p.scanner.smartStatus.DriftMultiplier = 1.0
+	} else {
+		cur := p.scanner.smartStatus.DriftMultiplier
+		switch {
+		case cur < 1.5:
+			p.scanner.smartStatus.DriftMultiplier = 1.5
+		case cur < 2.0:
+			p.scanner.smartStatus.DriftMultiplier = 2.0
+		default:
+			p.scanner.smartStatus.DriftMultiplier = 3.0
+		}
+	}
+	p.scanner.smartMu.Unlock()
 }
 
 func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, nowMs int64) (json.RawMessage, bool) {
@@ -350,7 +374,7 @@ func (p *Plugin) FindResetDueWindow(_ context.Context, acc spi.StoredAccount, no
 	return "", 0, false
 }
 
-func (p *Plugin) NeedsLowQuotaPreGuardVerify(ctx context.Context, acc spi.StoredAccount, _ int64) (string, bool) {
+func (p *Plugin) NeedsLowQuotaPreGuardVerify(ctx context.Context, acc spi.StoredAccount, nowMs int64) (string, bool) {
 	cfg := p.loadSettings(ctx).AutoSwitch
 	if !cfg.AutoSwitchEnabled && !cfg.AlertEnabled {
 		return "", false
@@ -359,17 +383,19 @@ func (p *Plugin) NeedsLowQuotaPreGuardVerify(ctx context.Context, acc spi.Stored
 	if q == nil || q.IsForbidden {
 		return "", false
 	}
+	if matchAGAuthoritativeLowReason(q, cfg, nowMs) != "" {
+		return "", false
+	}
 	for _, b := range q.Buckets {
 		if b.Live == nil || !b.Live.Projected {
 			continue
 		}
-		rPct, _ := remoteBucketAnchor(b)
-		gl := strings.ToLower(b.Group + " " + b.Key)
-		if strings.Contains(gl, "claude") && cfg.ClaudeThreshold > 0 && rPct >= cfg.ClaudeThreshold && b.Percentage < cfg.ClaudeThreshold {
-			return fmt.Sprintf("Claude 桶估算余量 %d%% 低于守护阈值 %d%%，触发远端核验", b.Percentage, cfg.ClaudeThreshold), true
+		th, ok := resolveAGBucketGuardThreshold(b, cfg)
+		if !ok {
+			continue
 		}
-		if (strings.Contains(gl, "gemini") || strings.Contains(gl, "carbon")) && cfg.GeminiThreshold > 0 && rPct >= cfg.GeminiThreshold && b.Percentage < cfg.GeminiThreshold {
-			return fmt.Sprintf("Gemini 桶估算余量 %d%% 低于守护阈值 %d%%，触发远端核验", b.Percentage, cfg.GeminiThreshold), true
+		if b.Percentage <= th {
+			return fmt.Sprintf("%s 实时推算余量 %d%% ≤ 预警阈值 %d%%（远端核验）", spi.NonEmptyOr(b.Label, b.Key), b.Percentage, th), true
 		}
 	}
 	return "", false
@@ -403,6 +429,10 @@ func (p *Plugin) EvaluateSmartRefresh(ctx context.Context, acc spi.StoredAccount
 	if st.DriftMultiplier <= 0 {
 		st.DriftMultiplier = 1.0
 	}
+	st.EstDrop5hPct = 0
+	st.EstDropWeeklyPct = 0
+	st.DeltaCostUsd = 0
+	st.DeltaRequests = 0
 
 	for _, b := range q.Buckets {
 		if b.Live == nil {
@@ -428,8 +458,9 @@ func (p *Plugin) EvaluateSmartRefresh(ctx context.Context, acc spi.StoredAccount
 		st.LastSkipReason = "hourly_cap"
 		return false, ""
 	}
-	if st.LastTriggeredAtMs > 0 && nowMs-st.LastTriggeredAtMs < int64(cooldownSec)*1000 {
-		st.CooldownRemainingS = int((int64(cooldownSec)*1000 - (nowMs - st.LastTriggeredAtMs)) / 1000)
+	effCoolMs := int64(float64(cooldownSec*1000) * st.DriftMultiplier)
+	if st.LastTriggeredAtMs > 0 && nowMs-st.LastTriggeredAtMs < effCoolMs {
+		st.CooldownRemainingS = int((effCoolMs - (nowMs - st.LastTriggeredAtMs)) / 1000)
 		st.LastSkipReason = "cooldown"
 		return false, ""
 	}
