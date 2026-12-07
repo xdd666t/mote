@@ -166,6 +166,28 @@ func (s *Service) CommitImport(ctx context.Context, in spi.ImportCommitInput) (s
 		}
 		s.host.NotifyPlatformChanged(plat)
 	}
+	if len(pv.UsagePrefs) > 0 {
+		var filteredPrefs []spi.AccountUsagePref
+		for _, pref := range pv.UsagePrefs {
+			if len(allowPlat) == 0 || allowPlat[strings.ToLower(strings.TrimSpace(pref.Platform))] {
+				filteredPrefs = append(filteredPrefs, pref)
+			}
+		}
+		if len(filteredPrefs) > 0 {
+			_ = s.repo.MergeAccountUsagePrefs(ctx, filteredPrefs, "merge")
+		}
+	}
+	if len(pv.CalibrationMemories) > 0 {
+		var filteredMems []spi.PortableCalibrationMemory
+		for _, mem := range pv.CalibrationMemories {
+			if len(allowPlat) == 0 || allowPlat[strings.ToLower(strings.TrimSpace(mem.Platform))] {
+				filteredMems = append(filteredMems, mem)
+			}
+		}
+		if len(filteredMems) > 0 {
+			s.importUsageCalibrationMemories(filteredMems, "merge", nil)
+		}
+	}
 	if in.RefreshAfter {
 		scope := "all"
 		if len(touched) == 1 {
@@ -240,6 +262,8 @@ func (s *Service) parseJSONPayload(raw []byte, platformHint, passphrase string, 
 			pv.Groups = append(pv.Groups, pendingImportGroup{Platform: g.Platform, ID: g.ID, Name: g.Name})
 		}
 		pv.Tags = append(pv.Tags, bundle.Tags...)
+		pv.UsagePrefs = append(pv.UsagePrefs, bundle.AccountUsagePrefs...)
+		pv.CalibrationMemories = append(pv.CalibrationMemories, bundle.UsageCalibrationMemories...)
 		for _, pa := range bundle.Accounts {
 			var sealed string
 			if len(pa.Credentials) > 0 && string(pa.Credentials) != "null" {

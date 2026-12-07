@@ -130,6 +130,10 @@ func (s *convDBScanner) flushDiskLocked() {
 }
 
 func (s *convDBScanner) Scan(ctx context.Context, bypassThrottle, forceAll bool) ([]spi.UsageEvent, bool) {
+	return s.ScanWithBoundDirs(ctx, bypassThrottle, forceAll, nil)
+}
+
+func (s *convDBScanner) ScanWithBoundDirs(ctx context.Context, bypassThrottle, forceAll bool, boundDirs []boundConvDir) ([]spi.UsageEvent, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loadDiskLocked()
@@ -144,11 +148,30 @@ func (s *convDBScanner) Scan(ctx context.Context, bypassThrottle, forceAll bool)
 	unique := map[string]spi.UsageEvent{}
 	changed, foundLocal := false, false
 
-	for _, dir := range s.dataDirs() {
+	sources := make([]boundConvDir, 0, len(s.dataDirs())+len(boundDirs))
+	seenDirs := map[string]bool{}
+	for _, b := range boundDirs {
+		cl := filepath.Clean(b.Dir)
+		lk := strings.ToLower(cl)
+		if cl != "" && !seenDirs[lk] {
+			seenDirs[lk] = true
+			sources = append(sources, boundConvDir{Dir: cl, AccountKey: b.AccountKey})
+		}
+	}
+	for _, d := range s.dataDirs() {
+		cl := filepath.Clean(d)
+		lk := strings.ToLower(cl)
+		if cl != "" && !seenDirs[lk] {
+			seenDirs[lk] = true
+			sources = append(sources, boundConvDir{Dir: cl})
+		}
+	}
+
+	for _, src := range sources {
 		if ctx != nil && ctx.Err() != nil {
 			break
 		}
-		convDir := filepath.Join(dir, "conversations")
+		convDir := filepath.Join(src.Dir, "conversations")
 		entries, err := os.ReadDir(convDir)
 		if err != nil {
 			continue
@@ -178,6 +201,9 @@ func (s *convDBScanner) Scan(ctx context.Context, bypassThrottle, forceAll bool)
 			}
 			parsedConvs[convID] = true
 			for _, ev := range evs {
+				if src.AccountKey != "" {
+					ev.AccountEmail = src.AccountKey
+				}
 				if _, dup := unique[ev.ID]; !dup {
 					unique[ev.ID] = ev
 				}

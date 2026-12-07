@@ -85,8 +85,22 @@ func TestKiroHashQuotaSwitchWritebackAndLedger(t *testing.T) {
 	}
 
 	st, matched := plug.ReconcileClient(ctx, []spi.StoredAccount{acc}, acc.ID)
-	if !st.Detected || matched != acc.ID {
+	if !st.Detected || matched != acc.ID || st.ActiveLabel != "builder@kiro.dev" {
 		t.Fatalf("ReconcileClient mismatch: st=%+v matched=%s", st, matched)
+	}
+	namedAcc := acc
+	namedAcc.DisplayName = "Builder Nick"
+	proj := plug.ProjectAccount(namedAcc, time.Now().UnixMilli())
+	if proj.Title != "builder@kiro.dev" {
+		t.Fatalf("expected email-first Title=builder@kiro.dev, got %q", proj.Title)
+	}
+	namedRes, err := plug.SwitchAccount(ctx, namedAcc, spi.SwitchOptions{RestartClient: &restart})
+	if err != nil || namedRes.AccountLabel != "builder@kiro.dev" {
+		t.Fatalf("expected email-first AccountLabel=builder@kiro.dev, got res=%+v err=%v", namedRes, err)
+	}
+	stNamed, _ := plug.ReconcileClient(ctx, []spi.StoredAccount{namedAcc}, namedAcc.ID)
+	if stNamed.ActiveLabel != "builder@kiro.dev" {
+		t.Fatalf("expected email-first ActiveLabel=builder@kiro.dev, got %q", stNamed.ActiveLabel)
 	}
 
 	// Verify credits ledger delta tracking

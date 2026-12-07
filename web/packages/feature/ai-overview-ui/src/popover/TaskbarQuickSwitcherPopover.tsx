@@ -469,7 +469,6 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
                     env,
                     effectivePlatform,
                     activeUsageSummary?.accountKey || activeUsageMeta.fallbackKey,
-                    "overview",
                   )
                 }
               />

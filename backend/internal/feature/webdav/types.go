@@ -85,13 +85,21 @@ type UploadResult struct {
 
 // ManifestStats 记录脱敏清单中的模块数量统计（零邮箱/Token/Key 明文，动态按平台计数）。
 type ManifestStats struct {
-	HasSettings       bool           `json:"hasSettings"`
-	HasAISettings     bool           `json:"hasAiSettings"`
-	AIPlatformCounts  map[string]int `json:"aiPlatformCounts,omitempty"`
-	GroupCount        int            `json:"groupCount"`
-	WakeupTaskCount   int            `json:"wakeupTaskCount"`
-	HostsProfileCount int            `json:"hostsProfileCount"`
-	TraceKeyCount     int            `json:"traceKeyCount"`
+	HasSettings        bool           `json:"hasSettings"`
+	HasAISettings      bool           `json:"hasAiSettings"`
+	HasTaskbarConfig   bool           `json:"hasTaskbarConfig,omitempty"`
+	HasBoundlessConfig bool           `json:"hasBoundlessConfig,omitempty"`
+	AIPlatformCounts   map[string]int `json:"aiPlatformCounts,omitempty"`
+	GroupCount         int            `json:"groupCount"`
+	WakeupTaskCount    int            `json:"wakeupTaskCount"`
+	ProxyCount         int            `json:"proxyCount,omitempty"`
+	FingerprintCount   int            `json:"fingerprintCount,omitempty"`
+	InstanceCount      int            `json:"instanceCount,omitempty"`
+	HostsProfileCount    int            `json:"hostsProfileCount"`
+	FreebiesTaskCount    int            `json:"freebiesTaskCount,omitempty"`
+	FreebiesAccountCount int            `json:"freebiesAccountCount,omitempty"`
+	FreebiesKeyCount     int            `json:"freebiesKeyCount,omitempty"`
+	TraceKeyCount        int            `json:"traceKeyCount"`
 }
 
 // ApplyAIPlatformCounts 写入动态 AI 平台账号计数（完全零平台硬编码）。
@@ -136,10 +144,13 @@ type SyncBundle struct {
 
 // PortableData 聚合各特性模块的可移植业务数据（由 app/background 桥接提供）。
 type PortableData struct {
-	Settings     any               `json:"settings,omitempty"`
-	AI           any               `json:"ai,omitempty"`
-	HostsProfile any               `json:"hostsProfiles,omitempty"`
-	Trace        map[string]string `json:"trace,omitempty"`
+	Settings        any               `json:"settings,omitempty"`
+	AI              any               `json:"ai,omitempty"`
+	TaskbarConfig   any               `json:"taskbarConfig,omitempty"`
+	BoundlessConfig any               `json:"boundlessConfig,omitempty"`
+	HostsProfile    any               `json:"hostsProfiles,omitempty"`
+	Freebies        any               `json:"freebies,omitempty"`
+	Trace           map[string]string `json:"trace,omitempty"`
 }
 
 // ModuleDiff 描述单模块预计新增/更新/保留/移除计数。

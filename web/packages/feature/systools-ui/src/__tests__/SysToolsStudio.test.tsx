@@ -100,6 +100,17 @@ describe("systools-ui", () => {
     expect(warmBtn.style.backgroundColor).toBe("transparent");
     expect(darkBtn.style.backgroundColor).toBe("transparent");
 
+    // AI 额度仪表样式：超紧凑微点排在左侧且默认选中
+    const compactBtn = screen.getByRole("button", { name: "超紧凑微点" });
+    const ringBtn = screen.getByRole("button", { name: "微圆环仪表" });
+    const modeGroup = compactBtn.parentElement!;
+    expect(Array.from(modeGroup.querySelectorAll("button")).map((b) => b.textContent)).toEqual([
+      "超紧凑微点",
+      "微圆环仪表",
+    ]);
+    expect(compactBtn.style.backgroundColor).toBe("var(--mote-surface)");
+    expect(ringBtn.style.backgroundColor).toBe("transparent");
+
     // 与真实任务栏一致：悬停外框不整体高亮，仅各自独立分区高亮
     const outer = screen.getByTestId("taskbar-capsule-preview");
     const netZone = screen.getByTestId("taskbar-preview-zone-net");

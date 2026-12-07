@@ -43,9 +43,6 @@ func normalizeUsageWindowTarget(target contract.PlatformUsageWindowTarget) contr
 	platform := strings.ToLower(strings.TrimSpace(target.Platform))
 	accountKey := strings.TrimSpace(target.AccountKey)
 	tab := strings.ToLower(strings.TrimSpace(target.Tab))
-	if tab == "" {
-		tab = "overview"
-	}
 	return contract.PlatformUsageWindowTarget{
 		Platform:   platform,
 		AccountKey: accountKey,

@@ -15,6 +15,7 @@ import { UsageOverviewTab, type UsageDatePreset } from "./UsageOverviewTab";
 import { UsageEventsTab } from "./UsageEventsTab";
 import { UsageQuotaPricingTab } from "./UsageQuotaPricingTab";
 import { UsageThemeStyle } from "./UsageSurfaceTokens";
+import { useAccountUsagePrefController } from "./usagePrefs";
 
 const DragRegionStyle = { WebkitAppRegion: "drag" } as React.CSSProperties;
 const NoDragStyle = { WebkitAppRegion: "no-drag" } as React.CSSProperties;
@@ -65,17 +66,11 @@ const ALL_TABS: readonly {
   { id: "quota", label: "额度与价格" },
 ];
 
-function normalizeTab(raw: string | undefined): string {
-  const clean = (raw ?? "").trim().toLowerCase();
-  if (clean === "pricing") return "quota";
-  return clean || "overview";
-}
-
 export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
   platform,
   env,
-  initialAccountKey = "all",
-  initialTab = "overview",
+  initialAccountKey = "",
+  initialTab = "",
   targetVersion = 0,
   displayCurrency: propCurrencyInput,
   pricingMode: propPricingModeInput,
@@ -96,15 +91,8 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
   const evSeqRef = useRef(0);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
 
-  const [tab, setTab] = useState<string>(() => normalizeTab(initialTab));
-  const [preset, setPreset] = useState<UsageDatePreset>("weeklyQuota");
-  const [accountKey, setAccountKey] = useState(initialAccountKey || "all");
-  const [modelFilter, setModelFilter] = useState("");
   const [query, setQuery] = useState("");
-  const [eventModel, setEventModel] = useState("all");
-  const [eventModelGroup, setEventModelGroup] = useState("");
-  const [eventStatus, setEventStatus] = useState("all");
-
+  const [recoveryScanning, setRecoveryScanning] = useState(false);
   const [dashboard, setDashboard] = useState<UsageDashboardResult | null>(null);
   const [dashLoading, setDashLoading] = useState(false);
   const [eventsPage, setEventsPage] = useState<UsageEventsPage | null>(null);
@@ -116,6 +104,40 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
   const [optimisticCurrency, setOptimisticCurrency] = useState<string | null>(null);
   const [optimisticPricingMode, setOptimisticPricingMode] = useState<"standard" | "promo" | null>(null);
   const [isScrolled, setIsScrolled] = useState(false);
+
+  const {
+    accountKey,
+    tab,
+    preset,
+    heatmapMetric,
+    modelFilter,
+    eventModel,
+    eventModelGroup,
+    eventStatus,
+    setTab,
+    setPreset,
+    setHeatmapMetric,
+    setModelFilter,
+    setEventModel,
+    setEventModelGroup,
+    setEventStatus,
+    drillDownToModelGroup,
+    handleChangeAccountInWindow,
+    resetEventFilters,
+  } = useAccountUsagePrefController({
+    env,
+    cleanPlatform,
+    initialAccountKey,
+    initialTab,
+    targetVersion,
+    onResetTarget: () => {
+      setQuery("");
+      setDashboard(null);
+      setEventsPage(null);
+      setEventsItems([]);
+      setPricing(null);
+    },
+  });
 
   const capabilities = dashboard?.capabilities ?? FALLBACK_CAPABILITIES;
   const propCurrency = propCurrencyInput || dashboard?.currency || "USD";
@@ -139,9 +161,9 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
       currency,
       fxRate,
       onChangePreset: (next) => setPreset(next as UsageDatePreset),
-      onChangeAccount: setAccountKey,
+      onChangeAccount: handleChangeAccountInWindow,
     });
-  }, [accountKey, cleanPlatform, currency, dashLoading, dashboard, fxRate, plugin, preset, privacyMode]);
+  }, [accountKey, cleanPlatform, currency, dashLoading, dashboard, fxRate, handleChangeAccountInWindow, plugin, preset, privacyMode, setPreset]);
 
   const primaryReplacementTab = useMemo(
     () => extraTabs.find((t) => t.replacesStandardViews) ?? null,
@@ -179,21 +201,6 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
   useEffect(() => {
     setOptimisticPricingMode(null);
   }, [propPricingModeInput, targetVersion]);
-
-  useEffect(() => {
-    setTab(normalizeTab(initialTab));
-    setPreset("weeklyQuota");
-    setAccountKey(initialAccountKey || "all");
-    setModelFilter("");
-    setEventModel("all");
-    setEventModelGroup("");
-    setEventStatus("all");
-    setQuery("");
-    setDashboard(null);
-    setEventsPage(null);
-    setEventsItems([]);
-    setPricing(null);
-  }, [cleanPlatform, initialAccountKey, initialTab, targetVersion]);
 
   useEffect(() => {
     if (scrollBodyRef.current) {
@@ -304,6 +311,20 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
       onAfterManualScan?.(cleanPlatform);
     } finally {
       setScanning(false);
+    }
+  };
+
+  const handleTriggerRecoveryScan = async () => {
+    setRecoveryScanning(true);
+    try {
+      await env.backend.call("ai.runUsageRecoveryScan", { scope: cleanPlatform, forceReparse: true });
+      await loadDashboard(true);
+      onAfterManualScan?.(cleanPlatform);
+      showMoteToast("已完成本地记录归属重建与周额校准");
+    } catch (e) {
+      showMoteToast(`重建失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setRecoveryScanning(false);
     }
   };
 
@@ -615,20 +636,20 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
                   preset={preset}
                   accountEmail={accountKey}
                   modelFilter={modelFilter}
+                  heatmapMetric={heatmapMetric}
                   privacyMode={privacyMode}
                   platformLabel={platformLabel}
                   periodPresetLabel={periodPresetLabel}
                   hasErrorEvents={capabilities.hasErrorEvents}
+                  recoveryScanning={recoveryScanning}
                   onChangePreset={setPreset}
-                  onChangeAccount={setAccountKey}
+                  onChangeAccount={handleChangeAccountInWindow}
+                  onChangeHeatmapMetric={setHeatmapMetric}
                   onToggleModelFilter={(mid) => setModelFilter((prev) => (prev === mid ? "" : mid))}
+                  onTriggerRecoveryScan={() => void handleTriggerRecoveryScan()}
                   onDrillDown={({ tab: nextTab, modelGroup }) => {
                     if (nextTab === "errors" && !capabilities.hasErrorEvents) return;
-                    if (modelGroup) {
-                      setEventModelGroup(modelGroup);
-                      setEventModel("all");
-                    }
-                    setTab(nextTab);
+                    drillDownToModelGroup(nextTab, modelGroup);
                   }}
                 />
               )}
@@ -646,11 +667,8 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
                   status={eventStatus}
                   privacyMode={privacyMode}
                   onChangeQuery={setQuery}
-                  onChangeAccount={setAccountKey}
-                  onChangeModel={(m) => {
-                    setEventModel(m);
-                    setEventModelGroup("");
-                  }}
+                  onChangeAccount={handleChangeAccountInWindow}
+                  onChangeModel={setEventModel}
                   onClearModelGroup={() => setEventModelGroup("")}
                   onChangeStatus={setEventStatus}
                   onLoadMore={() =>
@@ -662,10 +680,7 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
                   }
                   onResetFilters={() => {
                     setQuery("");
-                    setEventModel("all");
-                    setEventModelGroup("");
-                    setEventStatus("all");
-                    setAccountKey("all");
+                    resetEventFilters();
                   }}
                 />
               )}

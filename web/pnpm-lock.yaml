@@ -480,6 +480,9 @@ importers:
       '@mote/feature-cursor-ui':
         specifier: workspace:*
         version: file:packages/feature/cursor-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-freebies-ui':
+        specifier: workspace:*
+        version: file:packages/feature/freebies-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-kiro-ui':
         specifier: workspace:*
         version: file:packages/feature/kiro-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -663,6 +666,30 @@ importers:
       react-dom:
         specifier: ^19.1.0
         version: 19.3.1(react@19.3.1)
+
+  packages/feature/freebies-ui:
+    dependencies:
+      '@mote/app-desktop-ipc':
+        specifier: workspace:*
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system':
+        specifier: workspace:*
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation':
+        specifier: workspace:*
+        version: file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation':
+        specifier: workspace:*
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence':
+        specifier: workspace:*
+        version: file:packages/core/persistence
+      lucide-react:
+        specifier: ^0.511.0
+        version: 0.511.0(react@19.3.1)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
 
   packages/feature/kiro-ui:
     dependencies:
@@ -1281,6 +1308,11 @@ packages:
     peerDependencies:
       react: ^19.1.0
       react-dom: ^19.1.0
+
+  '@mote/feature-freebies-ui@file:packages/feature/freebies-ui':
+    resolution: {directory: packages/feature/freebies-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
 
   '@mote/feature-kiro-ui@file:packages/feature/kiro-ui':
     resolution: {directory: packages/feature/kiro-ui, type: directory}
@@ -3419,6 +3451,7 @@ snapshots:
       '@mote/feature-boundless-ui': file:packages/feature/boundless-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-codex-ui': file:packages/feature/codex-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-cursor-ui': file:packages/feature/cursor-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-freebies-ui': file:packages/feature/freebies-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-kiro-ui': file:packages/feature/kiro-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-qoder-ui': file:packages/feature/qoder-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-settings-ui': file:packages/feature/settings-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3526,6 +3559,22 @@ snapshots:
       - '@types/react'
       - '@types/react-dom'
       - immer
+      - use-sync-external-store
+
+  '@mote/feature-freebies-ui@file:packages/feature/freebies-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-foundation': file:packages/core/foundation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-persistence': file:packages/core/persistence
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - react-dom
       - use-sync-external-store
 
   '@mote/feature-kiro-ui@file:packages/feature/kiro-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':

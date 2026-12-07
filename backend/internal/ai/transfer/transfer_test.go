@@ -401,3 +401,123 @@ func TestCockpitExportSyncPathPreservationAndBackupSecurity(t *testing.T) {
 		t.Fatalf("SettingsSyncSanitizer did not preserve localOnlyPath: %+v", afterPlat)
 	}
 }
+
+func TestSyncBundleRoundTripInfraAndCustomPathsMerge(t *testing.T) {
+	ctx := context.Background()
+	srcDir := t.TempDir()
+	srcVault, err := persistence.OpenSecretVault(filepath.Join(srcDir, "src.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcRepo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srcRepo.Close()
+	srcEnv := &hostenv.Env{
+		AppPaths:    foundation.AppPaths{DataDir: srcDir, BackupsDir: filepath.Join(srcDir, "backups")},
+		Home:        srcDir,
+		Isolated:    true,
+		SecretVault: srcVault,
+	}
+	plug := &mockCockpitAndSanitizeSettingsPlugin{mockTransferPlugin: mockTransferPlugin{id: "alpha"}}
+	srcSvc := NewService(srcRepo, srcEnv, &mockTransferHost{plugins: []spi.PlatformPlugin{plug}}, ctx, nil)
+
+	// 写入代理池、代理绑定、设备指纹、指纹绑定、多开实例、签到计划和自定义路径
+	gs := srcRepo.GetGlobalSettings(ctx)
+	gs.CustomClientPaths = map[string]string{"alpha": `D:\Src\alpha.exe`, "beta": `D:\Src\beta.exe`}
+	_ = srcRepo.SaveGlobalSettings(ctx, gs)
+
+	sealedPwd, _ := srcEnv.SealSecret("proxy-secret-99")
+	_ = srcRepo.SaveProxyProfile(ctx, spi.StoredProxyProfile{
+		ID: "px_1", Name: "Tokyo", Scheme: "socks5h", Host: "127.0.0.1", Port: 10808,
+		Username: "u1", PasswordSealed: sealedPwd, ExpectedCountry: "JP",
+	})
+	sealedCustom, _ := srcEnv.SealSecret("http://u:p@1.2.3.4:8080")
+	_ = srcRepo.SetProxyBinding(ctx, "platform:alpha", &spi.ProxyBindingConfig{
+		Mode: spi.ProxyModeCustom, CustomURLRedacted: "http://u:***@1.2.3.4:8080", CustomAuthSealed: sealedCustom, FailClosed: true,
+	})
+	_ = srcRepo.SaveFingerprintProfile(ctx, spi.DeviceFingerprintProfile{
+		ID: "fp_1", Name: "WorkFP", Source: "generated", MachineID: "m-1", DevDeviceID: "d-1",
+	})
+	_ = srcRepo.SetAccountFingerprintBinding(ctx, "alpha:acc1", "fp_1")
+	_ = srcRepo.SaveInstance(ctx, spi.ManagedInstance{
+		ID: "inst_alpha_1", Platform: "alpha", Name: "Work", ProfileDir: filepath.Join(srcDir, "ai_instances", "alpha", "inst_alpha_1"),
+		BindAccountID: "acc1", LaunchMode: "ide", WorkDir: `D:\Workspace\proj`, ExtraArgs: "--reuse-window",
+		FingerprintMode: spi.FingerprintModeBoundProfile, FingerprintID: "fp_1",
+		Proxy: spi.ProxyBindingConfig{Mode: spi.ProxyModeProfile, ProfileID: "px_1"},
+	})
+	_ = srcRepo.SaveCheckinSchedule(ctx, "alpha", json.RawMessage(`{"enabled":true,"hour":9,"minute":30}`))
+	_, _ = srcRepo.SaveAccountUsagePref(ctx, spi.AccountUsagePref{
+		Platform: "alpha", AccountKey: "user@alpha.test", Preset: "24h", ActiveTab: "requests", HeatmapMetric: "cost", UpdatedAt: 1712345678000,
+	})
+
+	bundle := srcSvc.ExportSyncBundle(ctx)
+	if len(bundle.Proxies) != 1 || bundle.Proxies[0].Password != "proxy-secret-99" {
+		t.Fatalf("expected decrypted proxy password in sync bundle: %+v", bundle.Proxies)
+	}
+	if len(bundle.Instances) != 1 || bundle.Instances[0].WorkDir != `D:\Workspace\proj` {
+		t.Fatalf("expected managed instance in sync bundle: %+v", bundle.Instances)
+	}
+	if len(bundle.CheckinSchedules) != 1 {
+		t.Fatalf("expected checkin schedule in sync bundle")
+	}
+
+	// 目标机器使用完全不同的 Vault 密钥与本地目录，且仅预设了 alpha 路径（beta 留空）
+	dstDir := t.TempDir()
+	dstVault, err := persistence.OpenSecretVault(filepath.Join(dstDir, "dst.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstRepo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dstRepo.Close()
+	dstEnv := &hostenv.Env{
+		AppPaths:    foundation.AppPaths{DataDir: dstDir, BackupsDir: filepath.Join(dstDir, "backups")},
+		Home:        dstDir,
+		Isolated:    true,
+		SecretVault: dstVault,
+	}
+	dstSvc := NewService(dstRepo, dstEnv, &mockTransferHost{plugins: []spi.PlatformPlugin{plug}}, ctx, nil)
+	dstGS := dstRepo.GetGlobalSettings(ctx)
+	dstGS.CustomClientPaths = map[string]string{"alpha": `C:\Local\alpha.exe`}
+	_ = dstRepo.SaveGlobalSettings(ctx, dstGS)
+
+	diffs := dstSvc.DiffSyncModules(ctx, bundle, "merge")
+	if len(diffs) < 6 {
+		t.Fatalf("expected infra diff modules, got %+v", diffs)
+	}
+	if err = dstSvc.ApplySyncBundle(ctx, bundle, "merge"); err != nil {
+		t.Fatalf("ApplySyncBundle failed: %v", err)
+	}
+
+	afterGS := dstRepo.GetGlobalSettings(ctx)
+	if afterGS.CustomClientPaths["alpha"] != `C:\Local\alpha.exe` || afterGS.CustomClientPaths["beta"] != `D:\Src\beta.exe` {
+		t.Fatalf("expected local alpha preserved and missing beta inherited, got %+v", afterGS.CustomClientPaths)
+	}
+	dstProxies, _ := dstRepo.ListProxyProfiles(ctx)
+	if len(dstProxies) != 1 || dstEnv.OpenSecret(dstProxies[0].PasswordSealed) != "proxy-secret-99" {
+		t.Fatalf("proxy password not re-sealed with target vault: %+v", dstProxies)
+	}
+	dstBind, ok := dstRepo.GetProxyBinding(ctx, "platform:alpha")
+	if !ok || dstEnv.OpenSecret(dstBind.CustomAuthSealed) != "http://u:p@1.2.3.4:8080" {
+		t.Fatalf("proxy binding custom auth not re-sealed: %+v ok=%v", dstBind, ok)
+	}
+	dstInsts, _ := dstRepo.ListInstances(ctx, "alpha")
+	wantRoot := filepath.Join(dstDir, "ai_instances")
+	if len(dstInsts) != 1 || dstInsts[0].WorkDir != `D:\Workspace\proj` || !isInsideDir(dstInsts[0].ProfileDir, wantRoot) {
+		t.Fatalf("instance not restored with local managed profile dir: %+v", dstInsts)
+	}
+	if dstRepo.GetAccountFingerprintBinding(ctx, "alpha:acc1") != "fp_1" {
+		t.Fatalf("fingerprint binding not restored")
+	}
+	if rawCk, _ := dstRepo.GetCheckinSchedule(ctx, "alpha"); len(rawCk) == 0 {
+		t.Fatalf("checkin schedule not restored")
+	}
+	dstPref, hasPref := dstRepo.GetAccountUsagePref(ctx, "alpha", "user@alpha.test")
+	if !hasPref || dstPref.Preset != "24h" || dstPref.ActiveTab != "requests" || dstPref.HeatmapMetric != "cost" {
+		t.Fatalf("account usage pref not restored via sync bundle: ok=%v pref=%+v", hasPref, dstPref)
+	}
+}

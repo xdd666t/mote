@@ -1,0 +1,410 @@
+package usage
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/ai/store"
+)
+
+// GetAccountUsagePref 读取单个账号独立的用量展示配置。
+func (e *Engine) GetAccountUsagePref(ctx context.Context, platformID, accountKey string) spi.AccountUsagePref {
+	if e == nil || e.repo == nil {
+		return store.DefaultAccountUsagePref(platformID, accountKey)
+	}
+	pref, _ := e.repo.GetAccountUsagePref(ctx, platformID, accountKey)
+	return pref
+}
+
+// ListAccountUsagePrefs 返回单平台所有账号的独立用量配置。
+func (e *Engine) ListAccountUsagePrefs(ctx context.Context, platformID string) map[string]spi.AccountUsagePref {
+	if e == nil || e.repo == nil {
+		return map[string]spi.AccountUsagePref{}
+	}
+	return e.repo.ListAccountUsagePrefs(ctx, platformID)
+}
+
+// SetAccountUsagePref 持久化更新单个账号独立用量配置，并跨窗口广播联动刷新卡片。
+func (e *Engine) SetAccountUsagePref(ctx context.Context, patch spi.AccountUsagePrefPatch) (spi.AccountUsagePref, error) {
+	if e == nil || e.repo == nil {
+		return spi.AccountUsagePref{}, errors.New("用量引擎尚未初始化")
+	}
+	plat := strings.ToLower(strings.TrimSpace(patch.Platform))
+	if plat == "" {
+		return spi.AccountUsagePref{}, errors.New("平台标识不能为空")
+	}
+	patch.Platform = plat
+	saved, err := e.repo.PatchAccountUsagePref(ctx, patch)
+	if err != nil {
+		return spi.AccountUsagePref{}, err
+	}
+	if e.host != nil {
+		e.host.BroadcastUsagePrefsUpdated(saved)
+		if patch.Preset != nil {
+			e.host.BroadcastUsageUpdated(plat)
+		}
+	}
+	return saved, nil
+}
+
+// GetRecoveryStatus 执行零重 I/O 的本机历史数据源探针，判定重装或新机后是否应弹出扫描确认弹窗。
+func (e *Engine) GetRecoveryStatus(ctx context.Context, scope string) (spi.UsageRecoveryStatus, error) {
+	if e == nil || e.host == nil || e.repo == nil {
+		return spi.UsageRecoveryStatus{}, errors.New("用量引擎尚未初始化")
+	}
+	sc := strings.ToLower(strings.TrimSpace(scope))
+	nowMs := time.Now().UnixMilli()
+	gs := e.repo.GetGlobalSettings(ctx)
+
+	var summaries []spi.PlatformRecoverySummary
+	var fpParts []string
+	totalFiles, totalGapAccs, totalUnattr := 0, 0, 0
+	anyNeedsBootstrap := false
+	anyGapPrompt := false
+
+	for _, plug := range e.host.AllPlugins() {
+		uc, okU := plug.(spi.UsageCapable)
+		if !okU {
+			continue
+		}
+		d := plug.Descriptor()
+		plat := strings.ToLower(strings.TrimSpace(d.ID))
+		if sc != "" && sc != "all" && sc != plat {
+			continue
+		}
+		caps := uc.UsageCapabilities()
+		rc, hasRec := plug.(spi.UsageRecoveryCapable)
+		supportsLocal := hasRec || (caps.SourceKind != "cloud" && caps.Mode != "credits_snapshot")
+		if !supportsLocal {
+			continue
+		}
+
+		var probe spi.UsageSourceProbe
+		if hasRec {
+			probe = rc.ProbeLocalUsageSources(ctx)
+		}
+		accs, _ := e.repo.ListAccounts(ctx, plat)
+		recState, _ := e.repo.GetUsageRecoveryState(ctx, plat)
+		rates := e.effectiveRates(uc)
+
+		// 只读命中内存缓存（若未扫描过，不强制重扫描磁盘，保持探针瞬时返回）。
+		e.cacheMu.Lock()
+		cached := e.caches[plat]
+		e.cacheMu.Unlock()
+		var cachedEvents []spi.UsageEvent
+		if cached != nil {
+			cachedEvents = cached.events
+		}
+
+		unattrCount := 0
+		for _, ev := range cachedEvents {
+			if strings.TrimSpace(ev.AccountEmail) == "" {
+				unattrCount++
+			}
+		}
+
+		gapAccCount := 0
+		availKeys := make([]string, 0, len(accs))
+		for _, a := range accs {
+			k := strings.ToLower(strings.TrimSpace(uc.UsageAccountKey(a)))
+			if k != "" {
+				availKeys = append(availKeys, k)
+			}
+			sum := uc.BuildAccountUsageSummary(ctx, a, cachedEvents, rates, gs.PricingMode, nowMs)
+			if sum.HasRemoteGap || sum.EstimatedGapCostUsd > 0 || hasConsumedBucketWithoutLocal(sum) {
+				gapAccCount++
+			}
+		}
+		sort.Strings(availKeys)
+
+		needsBootstrap := recState.BootstrappedAt == 0 && (probe.CandidateFiles > 0 || probe.HasLocalData) && len(accs) > 0
+		if needsBootstrap {
+			anyNeedsBootstrap = true
+		}
+		if recState.BootstrappedAt == 0 && gapAccCount > 0 && (probe.CandidateFiles > 0 || probe.HasLocalData) {
+			anyGapPrompt = true
+		}
+
+		summaries = append(summaries, spi.PlatformRecoverySummary{
+			Platform:             plat,
+			DisplayName:          spi.NonEmptyOr(d.DisplayName, plat),
+			SourceLabel:          spi.NonEmptyOr(probe.SourceLabel, caps.SourceLabel),
+			SupportsLocalScan:    supportsLocal,
+			CandidateFiles:       probe.CandidateFiles,
+			InstanceDirs:         probe.InstanceDirs,
+			TotalBytes:           probe.TotalBytes,
+			NewestFileMs:         probe.NewestFileMs,
+			BootstrappedAt:       recState.BootstrappedAt,
+			LastScanAt:           recState.LastScanAt,
+			AccountCount:         len(accs),
+			GapAccountCount:      gapAccCount,
+			UnattributedCount:    unattrCount,
+			TotalParsedEvents:    len(cachedEvents),
+			AvailableAccountKeys: availKeys,
+			NeedsBootstrap:       needsBootstrap,
+		})
+		totalFiles += probe.CandidateFiles
+		totalGapAccs += gapAccCount
+		totalUnattr += unattrCount
+		if needsBootstrap {
+			fpParts = append(fpParts, fmt.Sprintf("%s:f=%d:a=%d:g=%d", plat, probe.CandidateFiles, len(accs), gapAccCount))
+		}
+	}
+
+	sort.Strings(fpParts)
+	fpHash := ""
+	if len(fpParts) > 0 {
+		sum := sha256.Sum256([]byte(strings.Join(fpParts, "|")))
+		fpHash = hex.EncodeToString(sum[:8])
+	}
+
+	globalState, _ := e.repo.GetUsageRecoveryState(ctx, "_global")
+	shouldPrompt := anyNeedsBootstrap && fpHash != "" && globalState.DismissedHash != fpHash
+	reason := ""
+	if shouldPrompt {
+		if anyGapPrompt {
+			reason = "reinstall_or_gap_detected"
+		} else {
+			reason = "fresh_local_history"
+		}
+	}
+	return spi.UsageRecoveryStatus{
+		ShouldPrompt:      shouldPrompt,
+		PromptReason:      reason,
+		PromptFingerprint: fpHash,
+		TotalFiles:        totalFiles,
+		TotalGapAccounts:  totalGapAccs,
+		TotalUnattributed: totalUnattr,
+		Platforms:         summaries,
+	}, nil
+}
+
+func hasConsumedBucketWithoutLocal(sum spi.AccountUsageSummary) bool {
+	if sum.RequestCount > 0 {
+		return false
+	}
+	for _, b := range sum.Buckets {
+		if b.RemainingFraction < 0.99 {
+			return true
+		}
+	}
+	return false
+}
+
+// DismissRecoveryPrompt 持久化记住用户对当前探针指纹的「暂不扫描」选择，避免重启后反复弹窗。
+func (e *Engine) DismissRecoveryPrompt(ctx context.Context, fingerprint string) error {
+	if e == nil || e.repo == nil {
+		return nil
+	}
+	st, _ := e.repo.GetUsageRecoveryState(ctx, "_global")
+	st.Platform = "_global"
+	st.DismissedHash = strings.TrimSpace(fingerprint)
+	return e.repo.SaveUsageRecoveryState(ctx, st)
+}
+
+// RunRecoveryScan 执行用户确认后的历史记录扫描、四级归属回溯与周额校准重建，完成后自动切入增量模式。
+func (e *Engine) RunRecoveryScan(ctx context.Context, req spi.UsageRecoveryRunReq) (spi.UsageRecoveryRunResult, error) {
+	if e == nil || e.host == nil || e.repo == nil {
+		return spi.UsageRecoveryRunResult{}, errors.New("用量引擎尚未初始化")
+	}
+	sc := strings.ToLower(strings.TrimSpace(req.Scope))
+	if sc == "" {
+		sc = "all"
+	}
+	gs := e.repo.GetGlobalSettings(ctx)
+	nowMs := time.Now().UnixMilli()
+	taskID := "usage_rec_" + spi.RandomHex(4)
+
+	var targets []spi.PlatformPlugin
+	for _, plug := range e.host.AllPlugins() {
+		uc, ok := plug.(spi.UsageCapable)
+		if !ok {
+			continue
+		}
+		plat := strings.ToLower(strings.TrimSpace(plug.Descriptor().ID))
+		if sc != "all" && sc != plat {
+			continue
+		}
+		if sc == "all" {
+			caps := uc.UsageCapabilities()
+			_, hasRec := plug.(spi.UsageRecoveryCapable)
+			if !hasRec && (caps.SourceKind == "cloud" || caps.Mode == "credits_snapshot") {
+				continue
+			}
+		}
+		targets = append(targets, plug)
+	}
+
+	out := spi.UsageRecoveryRunResult{
+		Scope:         sc,
+		ForceReparse:  req.ForceReparse,
+		CompletedAtMs: nowMs,
+		Platforms:     make([]spi.PlatformRecoveryRunResult, 0, len(targets)),
+	}
+
+	for idx, plug := range targets {
+		if ctx != nil && ctx.Err() != nil {
+			break
+		}
+		d := plug.Descriptor()
+		plat := strings.ToLower(strings.TrimSpace(d.ID))
+		uc := plug.(spi.UsageCapable)
+		label := spi.NonEmptyOr(d.DisplayName, plat)
+
+		e.host.BroadcastProgress(spi.ProgressEvent{
+			TaskID: taskID, Kind: "usage_recovery", Platform: plat,
+			CurrentLabel: label, Label: label,
+			Done: idx, Completed: idx, Total: len(targets),
+			Status: "running", Message: fmt.Sprintf("正在扫描并校准 %s 本地记录 (%d/%d)", label, idx+1, len(targets)),
+		})
+
+		resItem := e.runPlatformRecovery(ctx, plug, uc, gs.PricingMode, req.ForceReparse, nowMs)
+		out.Platforms = append(out.Platforms, resItem)
+		out.TotalEvents += resItem.ParsedEvents
+		out.TotalAttributed += resItem.AttributedEvents
+		out.TotalUnattributed += resItem.UnattributedEvents
+		out.TotalCalibrated += resItem.CalibratedAccounts
+	}
+
+	out.CompletedAtMs = time.Now().UnixMilli()
+	e.host.BroadcastProgress(spi.ProgressEvent{
+		TaskID: taskID, Kind: "usage_recovery", Label: "本地记录扫描与额度校准完成",
+		Done: len(targets), Completed: len(targets), Total: len(targets),
+		Succeeded: len(targets), Status: "completed",
+		Message: fmt.Sprintf("已扫描 %d 条记录，自动归属 %d 条，完成 %d 个账号周额校准", out.TotalEvents, out.TotalAttributed, out.TotalCalibrated),
+	})
+	return out, nil
+}
+
+func (e *Engine) runPlatformRecovery(
+	ctx context.Context,
+	plug spi.PlatformPlugin,
+	uc spi.UsageCapable,
+	pricingMode string,
+	forceReparse bool,
+	nowMs int64,
+) spi.PlatformRecoveryRunResult {
+	d := plug.Descriptor()
+	plat := strings.ToLower(strings.TrimSpace(d.ID))
+	item := spi.PlatformRecoveryRunResult{
+		Platform:    plat,
+		DisplayName: spi.NonEmptyOr(d.DisplayName, plat),
+	}
+
+	accs, _ := e.repo.ListAccounts(ctx, plat)
+	activeID := e.repo.GetActiveAccountID(ctx, plat)
+	rates := e.effectiveRates(uc)
+	for _, a := range accs {
+		if k := strings.ToLower(strings.TrimSpace(uc.UsageAccountKey(a))); k != "" {
+			item.AvailableAccountKeys = append(item.AvailableAccountKeys, k)
+		}
+	}
+	sort.Strings(item.AvailableAccountKeys)
+
+	rc, hasRec := plug.(spi.UsageRecoveryCapable)
+	if hasRec {
+		probe := rc.ProbeLocalUsageSources(ctx)
+		item.ScannedFiles = probe.CandidateFiles
+	}
+
+	// 第一遍扫描获取本地原始事件（首次扫描或强制重建时 forceReparse=true，之后自动走 stamp 增量缓存）
+	scan, err := e.scanEvents(ctx, plat, uc, true, forceReparse, pricingMode)
+	if err != nil {
+		item.Error = err.Error()
+		return item
+	}
+
+	// 若支持多证据历史归属恢复（客户端日志 / 5h&7d 窗口起点指纹 / 凭据 mtime），注入历史时间线并重新归属
+	if hasRec {
+		item.Attribution = rc.ReconstructHistoricalAttribution(ctx, accs, activeID, scan.events)
+		if item.Attribution.LogAnchors > 0 || item.Attribution.WindowAnchors > 0 || item.Attribution.CredMtimeAnchors > 0 {
+			// 时间线更新后只需重新走内存/缓存归属，无需再次强制重解析 SQLite 文件
+			if rescan, rErr := e.scanEvents(ctx, plat, uc, true, false, pricingMode); rErr == nil {
+				scan = rescan
+			}
+		}
+		item.CalibratedAccounts = rc.RebuildUsageCalibration(ctx, accs, scan.events, rates, pricingMode, nowMs)
+	}
+
+	for _, ev := range scan.events {
+		item.ParsedEvents++
+		if strings.TrimSpace(ev.AccountEmail) != "" {
+			item.AttributedEvents++
+		} else {
+			item.UnattributedEvents++
+		}
+	}
+	for _, a := range accs {
+		sum := uc.BuildAccountUsageSummary(ctx, a, scan.events, rates, pricingMode, nowMs)
+		if sum.HasRemoteGap || sum.EstimatedGapCostUsd > 0 {
+			item.GapAccounts++
+		}
+	}
+
+	recState, _ := e.repo.GetUsageRecoveryState(ctx, plat)
+	if recState.BootstrappedAt == 0 {
+		recState.BootstrappedAt = nowMs
+	}
+	recState.LastScanAt = nowMs
+	recState.LastParsedEvents = item.ParsedEvents
+	recState.LastAttributedCount = item.AttributedEvents
+	_ = e.repo.SaveUsageRecoveryState(ctx, recState)
+
+	if e.host != nil {
+		e.host.BroadcastUsageUpdated(plat)
+	}
+	return item
+}
+
+// AssignUnattributedEvents 将指定平台当前全部未归属历史会话一键归并至用户指定账号并立即重算周额校准。
+func (e *Engine) AssignUnattributedEvents(ctx context.Context, platformID, targetAccountKey string) (spi.UsageRecoveryRunResult, error) {
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	target := strings.ToLower(strings.TrimSpace(targetAccountKey))
+	if plat == "" || target == "" {
+		return spi.UsageRecoveryRunResult{}, errors.New("平台与目标账号不能为空")
+	}
+	plug, uc, err := e.resolvePlugin(plat)
+	if err != nil {
+		return spi.UsageRecoveryRunResult{}, err
+	}
+	gs := e.repo.GetGlobalSettings(ctx)
+	scan, err := e.scanEvents(ctx, plat, uc, false, false, gs.PricingMode)
+	if err != nil {
+		return spi.UsageRecoveryRunResult{}, err
+	}
+	var convIDs []string
+	for _, ev := range scan.events {
+		if strings.TrimSpace(ev.AccountEmail) == "" {
+			cid := strings.TrimSpace(ev.ConversationID)
+			if cid == "" {
+				cid = strings.TrimSpace(ev.ID)
+			}
+			if cid != "" {
+				convIDs = append(convIDs, cid)
+			}
+		}
+	}
+	if len(convIDs) > 0 {
+		if _, err = e.repo.UpsertManualAttributions(ctx, plat, convIDs, target); err != nil {
+			return spi.UsageRecoveryRunResult{}, err
+		}
+	}
+	nowMs := time.Now().UnixMilli()
+	resItem := e.runPlatformRecovery(ctx, plug, uc, gs.PricingMode, false, nowMs)
+	return spi.UsageRecoveryRunResult{
+		Scope:             plat,
+		CompletedAtMs:     nowMs,
+		TotalEvents:       resItem.ParsedEvents,
+		TotalAttributed:   resItem.AttributedEvents,
+		TotalUnattributed: resItem.UnattributedEvents,
+		TotalCalibrated:   resItem.CalibratedAccounts,
+		Platforms:         []spi.PlatformRecoveryRunResult{resItem},
+	}, nil
+}

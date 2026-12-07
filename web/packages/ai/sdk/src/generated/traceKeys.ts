@@ -3,26 +3,50 @@
 import { registerTraceNamespace } from "@mote/core-persistence";
 
 export const AITraceDefaults = {
+  "ai.backup_dialog_active_tab": "export",
   "ai.current_first": "true",
+  "ai.import_dialog_active_tab": "file",
+  "ai.instance_editor_active_tab": "basic",
   "ai.overview_layout": "cards",
   "ai.overview_pinned_platforms": "",
+  "ai.refresh_strategy_active_tab": "global",
+  "ai.settings_active_tab": "general",
+  "ai.settings_checkin_platform": "",
+  "ai.usage_active_tab": "overview",
+  "ai.usage_date_preset": "weeklyQuota",
   "ai.view_mode": "grid",
 } as const;
 
 export type AITraceKey = keyof typeof AITraceDefaults;
 
 export const AITraceKeys = {
+  aiBackupDialogActiveTab: "ai.backup_dialog_active_tab",
   aiCurrentFirst: "ai.current_first",
+  aiImportDialogActiveTab: "ai.import_dialog_active_tab",
+  aiInstanceEditorActiveTab: "ai.instance_editor_active_tab",
   aiOverviewLayout: "ai.overview_layout",
   aiOverviewPinnedPlatforms: "ai.overview_pinned_platforms",
+  aiRefreshStrategyActiveTab: "ai.refresh_strategy_active_tab",
+  aiSettingsActiveTab: "ai.settings_active_tab",
+  aiSettingsCheckinPlatform: "ai.settings_checkin_platform",
+  aiUsageActiveTab: "ai.usage_active_tab",
+  aiUsageDatePreset: "ai.usage_date_preset",
   aiViewMode: "ai.view_mode",
 } as const satisfies Record<string, AITraceKey>;
 
 declare module "@mote/core-persistence" {
   interface OperationTraceKeyMap {
+    "ai.backup_dialog_active_tab": string;
     "ai.current_first": string;
+    "ai.import_dialog_active_tab": string;
+    "ai.instance_editor_active_tab": string;
     "ai.overview_layout": string;
     "ai.overview_pinned_platforms": string;
+    "ai.refresh_strategy_active_tab": string;
+    "ai.settings_active_tab": string;
+    "ai.settings_checkin_platform": string;
+    "ai.usage_active_tab": string;
+    "ai.usage_date_preset": string;
     "ai.view_mode": string;
   }
 }

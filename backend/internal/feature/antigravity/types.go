@@ -371,7 +371,11 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 	}
 	pl := decodePayload(acc)
 	q := decodeQuota(acc)
-	title := spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(acc.Identity, acc.ID))
+	title := spi.NonEmptyOr(acc.Identity, spi.NonEmptyOr(acc.DisplayName, acc.ID))
+	subtitle := ""
+	if acc.DisplayName != "" && !strings.EqualFold(acc.DisplayName, title) {
+		subtitle = acc.DisplayName
+	}
 	rawTier := "FREE"
 	if q != nil {
 		if norm := normalizeSubscriptionTier(spi.NonEmptyOr(q.SubscriptionTier, q.TierID)); norm != "" {
@@ -384,7 +388,7 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		ID:              acc.ID,
 		Platform:        PlatformID,
 		Title:           title,
-		Subtitle:        acc.Identity,
+		Subtitle:        subtitle,
 		PlanLabel:       planLabel,
 		TierKey:         spi.NormalizeTierKey(rawTier),
 		Health:          "healthy",

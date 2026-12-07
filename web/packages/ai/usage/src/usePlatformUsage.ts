@@ -107,9 +107,19 @@ export function usePlatformUsage(
         void queryClient.invalidateQueries({ queryKey: platformUsageSummaryQueryKey(evtPlat) });
       }
     });
+    const offPrefs = env.backend.subscribe("ai.usagePrefsUpdated", (payload) => {
+      const evtPlat =
+        payload && typeof payload === "object" && typeof (payload as { platform?: unknown }).platform === "string"
+          ? String((payload as { platform?: unknown }).platform).trim().toLowerCase()
+          : "";
+      if (evtPlat && targetsRef.current.includes(evtPlat)) {
+        void queryClient.invalidateQueries({ queryKey: platformUsageSummaryQueryKey(evtPlat) });
+      }
+    });
     return () => {
       offUsage();
       offPlat();
+      offPrefs();
     };
   }, [env, normalizedKey, queryClient]);
 

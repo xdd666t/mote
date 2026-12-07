@@ -347,17 +347,74 @@ type PortableAccount struct {
 	LastRefreshedAt int64           `json:"lastRefreshedAt,omitempty"`
 }
 
+type PortableProxyProfile struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Scheme          string `json:"scheme"`
+	Host            string `json:"host"`
+	Port            int    `json:"port"`
+	Username        string `json:"username,omitempty"`
+	Password        string `json:"password,omitempty"`
+	ExpectedCountry string `json:"expectedCountry,omitempty"`
+	BypassList      string `json:"bypassList,omitempty"`
+	Notes           string `json:"notes,omitempty"`
+	CreatedAt       int64  `json:"createdAt,omitempty"`
+	UpdatedAt       int64  `json:"updatedAt,omitempty"`
+}
+
+type PortableProxyBinding struct {
+	Mode              string `json:"mode,omitempty"`
+	ProfileID         string `json:"profileId,omitempty"`
+	CustomURL         string `json:"customUrl,omitempty"`
+	CustomAuthPlain   string `json:"customAuthPlain,omitempty"`
+	CustomURLRedacted string `json:"customUrlRedacted,omitempty"`
+	ExpectedCountry   string `json:"expectedCountry,omitempty"`
+	BypassList        string `json:"bypassList,omitempty"`
+	FailClosed        bool   `json:"failClosed,omitempty"`
+	StrictDNSGuard    bool   `json:"strictDnsGuard,omitempty"`
+	WebRTCLeakGuard   *bool  `json:"webrtcLeakGuard,omitempty"`
+}
+
+type PortableManagedInstance struct {
+	ID                string                    `json:"id"`
+	Platform          string                    `json:"platform"`
+	Name              string                    `json:"name"`
+	IsDefault         bool                      `json:"isDefault,omitempty"`
+	ProfileDir        string                    `json:"profileDir,omitempty"`
+	BindAccountID     string                    `json:"bindAccountId,omitempty"`
+	LaunchMode        string                    `json:"launchMode"`
+	TargetVariant     string                    `json:"targetVariant,omitempty"`
+	ExtensionsMode    string                    `json:"extensionsMode,omitempty"`
+	SyncEditorPrefs   bool                      `json:"syncEditorPrefs,omitempty"`
+	WorkDir           string                    `json:"workDir,omitempty"`
+	ExtraArgs         string                    `json:"extraArgs,omitempty"`
+	FingerprintMode   string                    `json:"fingerprintMode,omitempty"`
+	FingerprintID     string                    `json:"fingerprintId,omitempty"`
+	InlineFingerprint *DeviceFingerprintProfile `json:"inlineFingerprint,omitempty"`
+	DisableTelemetry  bool                      `json:"disableTelemetry,omitempty"`
+	Proxy             PortableProxyBinding      `json:"proxy,omitempty"`
+	CreatedAt         int64                     `json:"createdAt,omitempty"`
+}
+
 type PortableBundleV2 struct {
-	Schema           string                     `json:"schema"`
-	AppVersion       string                     `json:"appVersion"`
-	ExportedAt       string                     `json:"exportedAt"`
-	Platform         string                     `json:"platform"`
-	GlobalSettings   *GlobalAISettings          `json:"globalSettings,omitempty"`
-	PlatformSettings map[string]json.RawMessage `json:"platformSettings,omitempty"`
-	Groups           []AccountGroup             `json:"groups,omitempty"`
-	Tags             []AccountTag               `json:"tags,omitempty"`
-	WakeupTasks      []WakeupTask               `json:"wakeupTasks,omitempty"`
-	Accounts         []PortableAccount          `json:"accounts"`
+	Schema              string                          `json:"schema"`
+	AppVersion          string                          `json:"appVersion"`
+	ExportedAt          string                          `json:"exportedAt"`
+	Platform            string                          `json:"platform"`
+	GlobalSettings      *GlobalAISettings               `json:"globalSettings,omitempty"`
+	PlatformSettings    map[string]json.RawMessage      `json:"platformSettings,omitempty"`
+	Groups              []AccountGroup                  `json:"groups,omitempty"`
+	Tags                []AccountTag                    `json:"tags,omitempty"`
+	WakeupTasks         []WakeupTask                    `json:"wakeupTasks,omitempty"`
+	CheckinSchedules    map[string]json.RawMessage      `json:"checkinSchedules,omitempty"`
+	Proxies             []PortableProxyProfile          `json:"proxies,omitempty"`
+	ProxyBindings       map[string]PortableProxyBinding `json:"proxyBindings,omitempty"`
+	Fingerprints        []DeviceFingerprintProfile      `json:"fingerprints,omitempty"`
+	FingerprintBindings map[string]string               `json:"fingerprintBindings,omitempty"`
+	Instances                []PortableManagedInstance       `json:"instances,omitempty"`
+	AccountUsagePrefs        []AccountUsagePref              `json:"accountUsagePrefs,omitempty"`
+	UsageCalibrationMemories []PortableCalibrationMemory     `json:"usageCalibrationMemories,omitempty"`
+	Accounts                 []PortableAccount               `json:"accounts"`
 }
 
 func (b PortableBundleV2) PlatformAccountCounts() map[string]int {

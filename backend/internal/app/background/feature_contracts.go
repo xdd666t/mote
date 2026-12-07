@@ -13,6 +13,7 @@ import (
 	"mote/backend/internal/feature/boundless"
 	"mote/backend/internal/feature/codex"
 	"mote/backend/internal/feature/cursor"
+	"mote/backend/internal/feature/freebies"
 	"mote/backend/internal/feature/kiro"
 	"mote/backend/internal/feature/qoder"
 	"mote/backend/internal/feature/systools"
@@ -37,7 +38,7 @@ func defaultAIPlugins() []spi.PlatformPlugin {
 func WorkshopFeatureContracts() []contract.FeatureContract {
 	out := make([]contract.FeatureContract, 0, 12)
 	out = append(out, airuntime.AllContracts(defaultAIPlugins())...)
-	out = append(out, systools.Contract(), boundless.Contract())
+	out = append(out, systools.Contract(), freebies.Contract(), boundless.Contract())
 	return out
 }
 

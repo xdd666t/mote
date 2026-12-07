@@ -11,6 +11,7 @@ import {
   hydrateAITraceState,
   maskIdentity,
   useAIStore,
+  useAIStoreApi,
   useOptionalAIStoreApi,
   type CheckinLogRecord,
   type ClientStatus,
@@ -36,11 +37,13 @@ import {
   InstanceEditorDialog,
   type ManagedInstanceForm,
 } from "./dialogs/InstanceEditorDialog";
+import { LocalUsageScanDialog } from "./dialogs/LocalUsageScanDialog";
 import { ProxyPoolDialog, type ProxyProfileInput } from "./dialogs/ProxyPoolDialog";
 import { QuotaRefreshStrategyDialog } from "./dialogs/QuotaRefreshStrategyDialog";
 import { RecycleBinDialog } from "./dialogs/RecycleBinDialog";
 import { SwitchHistoryDialog } from "./dialogs/SwitchHistoryDialog";
 import { TagManagerDialog } from "./dialogs/TagManagerDialog";
+import { useUsageRecoveryPrompt } from "./useUsageRecoveryPrompt";
 
 const AIProgressBannerHost: React.FC = () => {
   const progress = useAIStore((s) => s.progress);
@@ -56,10 +59,12 @@ const AIProgressBannerHost: React.FC = () => {
 
 export const AIWorkbenchDialogsHost: React.FC = () => {
   const env = useAppEnvironment();
+  const storeApi = useAIStoreApi();
   const activeDialog = useAIStore((s) => s.activeDialog);
   const closeDialog = useAIStore((s) => s.closeDialog);
   const openDialog = useAIStore((s) => s.openDialog);
   const overview = useAIStore((s) => s.overview);
+  useUsageRecoveryPrompt(env, storeApi, overview?.totalAccounts ?? 0);
   const platforms = useAIStore((s) => s.platforms);
   const busySwitchKey = useAIStore((s) => s.busySwitchKey);
   const loadPlatform = useAIStore((s) => s.loadPlatform);
@@ -498,6 +503,7 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
           open
           initialTab={activeDialog.initialTab}
           initialCheckinPlatform={activeDialog.platform}
+          traceManager={env.traceManager}
           settings={globalSettings}
           catalog={catalog}
           clients={allClients}
@@ -536,6 +542,7 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
         <QuotaRefreshStrategyDialog
           open
           initialPlatform={activeDialog.scope}
+          traceManager={env.traceManager}
           catalog={catalog}
           settings={globalSettings}
           platformSettingsByPlatform={platformSettingsByPlatform}
@@ -657,6 +664,20 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
         />
       );
     }
+    case "usage_recovery":
+      return (
+        <LocalUsageScanDialog
+          open
+          scope={activeDialog.scope ?? "all"}
+          autoPrompt={activeDialog.autoPrompt}
+          fingerprint={activeDialog.fingerprint}
+          privacyMode={privacy}
+          onClose={closeDialog}
+          onCompleted={() => {
+            void loadOverview();
+          }}
+        />
+      );
     case "instance_editor": {
       const editingInst =
         snapshot && activeDialog.instanceId
@@ -671,6 +692,7 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
         <InstanceEditorDialog
           open
           platform={activeDialog.platform}
+          traceManager={env.traceManager}
           editingInstance={editingInst}
           defaultName={`${platLabel} 实例 ${(snapshot?.instances.length ?? 0) + 1}`}
           accountOptions={accountOptions}

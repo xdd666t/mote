@@ -57,6 +57,9 @@ type BackupSubTab = "webdav" | "local";
 const normalizeSettingsTab = (raw: string): SettingsTab =>
   raw === "behavior" || raw === "backup" || raw === "diagnostics" ? raw : "appearance";
 
+const normalizeBackupSubTab = (raw: string): BackupSubTab =>
+  raw === "local" ? "local" : "webdav";
+
 const EMPTY_LOGS: LogEntry[] = [];
 const DIAGNOSTICS_LOG_PARAMS = { limit: 200 } as const;
 
@@ -72,7 +75,10 @@ export const SettingsPage: React.FC = () => {
     normalizeSettingsSnapshot({ settings: DefaultAppSettings }),
   );
   const [mirrorDraft, setMirrorDraft] = useState("");
-  const [backupSubTab, setBackupSubTab] = useState<BackupSubTab>("webdav");
+  const [backupSubTab, setBackupSubTab] = useTraceState<BackupSubTab>(
+    OperationTraceKeys.settingsBackupSubTab,
+    normalizeBackupSubTab,
+  );
   const [updaterStatus, setUpdaterStatus] = useState<UpdaterStatus>(() => normalizeUpdaterStatus({}));
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [autoCheckUpdate, setAutoCheckUpdate] = useTraceBool(OperationTraceKeys.updaterAutoCheck);
@@ -134,6 +140,11 @@ export const SettingsPage: React.FC = () => {
       unsubSettings();
     };
   }, [env, loadSettings, theme]);
+
+  const handleRestored = useCallback(async () => {
+    await env.traceManager.hydrateFromBackend();
+    await loadSettings();
+  }, [env.traceManager, loadSettings]);
 
   const openUpdaterModal = (st: UpdaterStatus) => {
     dispatchUpdaterPrompt(
@@ -578,13 +589,13 @@ export const SettingsPage: React.FC = () => {
 
       {activeTab === "backup" &&
         (backupSubTab === "webdav" ? (
-          <WebdavSyncSection onRestored={loadSettings} />
+          <WebdavSyncSection onRestored={handleRestored} />
         ) : (
           <BackupLocalSection
             dataDir={snapshot.dataDir}
             enginesDir={snapshot.enginesDir}
             backupsDir={snapshot.backupsDir}
-            onRestored={loadSettings}
+            onRestored={handleRestored}
           />
         ))}
 

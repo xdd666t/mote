@@ -13,8 +13,9 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
 import { MoteBadge } from "@mote/core-design-system";
+import { SysToolsTraceKeys } from "../generated/traceKeys";
 import type {
   MemoryTrimResult,
   PerfRadarSnapshot,
@@ -46,10 +47,15 @@ function barHeatColor(pct: number, defaultColor: string): string {
   return defaultColor;
 }
 
+const normalizePerfSort = (raw: string): "mem" | "cpu" => (raw === "cpu" ? "cpu" : "mem");
+
 export const TaskbarPerfPopover: React.FC = () => {
   const env = useAppEnvironment();
   const [snap, setSnap] = useState<PerfRadarSnapshot | null>(() => cachedPerfSnap);
-  const [sortBy, setSortBy] = useState<"mem" | "cpu">(() => cachedPerfSnap?.sortBy ?? "mem");
+  const [sortBy, setSortBy] = useTraceState<"mem" | "cpu">(
+    SysToolsTraceKeys.systoolsPerfSortBy,
+    normalizePerfSort,
+  );
   const [loading, setLoading] = useState(() => cachedPerfSnap === null);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);

@@ -14,13 +14,14 @@ import {
   useAIStore,
   useForegroundActiveRefresh,
   usePlatformSnapshot,
+  usePlatformSubTab,
   usePlatformTabFilter,
   type AccountHealth,
   type CompactAccountItem,
   type PlatformSubTab,
   type UnifiedTableRow,
 } from "@mote/ai-sdk";
-import { openPlatformUsageWindow, usePlatformUsage } from "@mote/ai-usage";
+import { openPlatformUsageWindow, usageLastAccountTraceKey, usePlatformUsage } from "@mote/ai-usage";
 import { AIEmptyState } from "./components/AIEmptyState";
 import { AIHubLoadingSkeleton } from "./components/AIHubLoadingSkeleton";
 import { BatchActionBar } from "./components/BatchActionBar";
@@ -76,10 +77,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
     deletePreset,
   } = usePlatformTabFilter(cleanPlatform);
 
-  const subTab = useAIStore(
-    (s) => s.platformSubTabs[cleanPlatform] ?? initialSubTab ?? "accounts",
-  );
-  const setPlatformSubTab = useAIStore((s) => s.setPlatformSubTab);
+  const [subTab, setSubTab] = usePlatformSubTab(cleanPlatform, initialSubTab);
   const viewMode = useAIStore((s) => s.viewMode);
   const cycleViewMode = useAIStore((s) => s.cycleViewMode);
   const currentFirst = useAIStore((s) => s.currentFirst);
@@ -132,9 +130,9 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
     const relay = nav.consumeRelay(cleanPlatform);
     const sub = relay?.subTab;
     if (sub === "accounts" || sub === "instances" || sub === "automation") {
-      setPlatformSubTab(cleanPlatform, sub);
+      setSubTab(sub);
     }
-  }, [pendingRelayId, nav, cleanPlatform, setPlatformSubTab]);
+  }, [pendingRelayId, nav, cleanPlatform, setSubTab]);
 
   const usagePlatforms = useMemo<readonly string[]>(
     () => (snapshot && snapshot.descriptor.supportsUsage && subTab === "accounts" ? [cleanPlatform] : []),
@@ -422,7 +420,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
             accountsCount: accounts.length,
             instancesCount: snapshot?.instances.length ?? 0,
             wakeupCount: snapshot?.wakeupTasks.length ?? 0,
-            onChangeSubTab: (t) => setPlatformSubTab(cleanPlatform, t),
+            onChangeSubTab: setSubTab,
           }}
           rightExtra={
             <>
@@ -480,14 +478,10 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
           onToggleViewMode={() => persistAIViewMode(env.traceManager, cycleViewMode())}
           onTogglePrivacy={() => void togglePrivacyMode()}
           onRefreshAll={() => void refreshAll(cleanPlatform, visibleKeys)}
-          onOpenImport={() =>
-            openDialog({ kind: "import", platform: cleanPlatform, initialTab: "file" })
-          }
+          onOpenImport={() => openDialog({ kind: "import", platform: cleanPlatform })}
           onImportLocal={() => void handleImportLocal()}
           onImportAllLocal={() => void handleImportAllLocal()}
-          onOpenBackupExport={() =>
-            openDialog({ kind: "export", initialTab: "export", platform: cleanPlatform })
-          }
+          onOpenBackupExport={() => openDialog({ kind: "export", platform: cleanPlatform })}
           onOpenRecycleBin={() => openDialog({ kind: "recycle", platform: cleanPlatform })}
           onOpenSwitchHistory={() => openDialog({ kind: "history", platform: cleanPlatform })}
           onReconcileLocal={() => void handleReconcile()}
@@ -501,7 +495,15 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
           }
           onOpenPlatformUsage={
             snapshot?.descriptor.supportsUsage !== false
-              ? () => void openPlatformUsageWindow(env, cleanPlatform, activeUsageKey, "overview")
+              ? () => {
+                  const lastAcc = env.traceManager.get(usageLastAccountTraceKey(cleanPlatform)) || activeUsageKey;
+                  void openPlatformUsageWindow(env, cleanPlatform, lastAcc);
+                }
+              : undefined
+          }
+          onOpenUsageRecovery={
+            snapshot?.descriptor.supportsUsage !== false
+              ? () => openDialog({ kind: "usage_recovery", scope: cleanPlatform })
               : undefined
           }
           refreshStrategyBadge={
@@ -746,12 +748,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
                   }),
                 onOpenUsage: snapshot.descriptor.supportsUsage
                   ? (accountKey?: string) =>
-                      void openPlatformUsageWindow(
-                        env,
-                        cleanPlatform,
-                        accountKey || acc.identity || acc.id,
-                        "overview",
-                      )
+                      void openPlatformUsageWindow(env, cleanPlatform, accountKey || acc.identity || acc.id)
                   : undefined,
                 onCheckin: snapshot.descriptor.supportsCheckin
                   ? () => void handleCheckinOne(acc.id)

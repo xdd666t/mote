@@ -55,6 +55,7 @@ type PlatformStore interface {
 	ClearCheckinLogs(ctx context.Context) error
 	GetCheckinSchedule(ctx context.Context) (json.RawMessage, error)
 	SaveCheckinSchedule(ctx context.Context, raw json.RawMessage) error
+	ListInstances(ctx context.Context) ([]ManagedInstance, error)
 	GetRawDocument(ctx context.Context, key string) (string, bool, error)
 	PutRawDocument(ctx context.Context, key, value string) error
 }
@@ -91,7 +92,9 @@ type EventServices interface {
 	BroadcastProgress(ev ProgressEvent)
 	BroadcastUsageUpdated(platformID string)
 	RecordUsageTimeline(scope, accountKey string, tsMs int64, totalAccounts int)
+	RecordUsageTimelineHints(scope string, hints []UsageTimelineHint)
 	LookupUsageTimeline(scope string, tsMs int64) string
+	LookupManualAttribution(platformID, conversationID string) string
 	TriggerRefreshAccount(ctx context.Context, platformID, accountID string, force bool) error
 	BackgroundContext() context.Context
 	BackgroundWG() *sync.WaitGroup
@@ -269,4 +272,17 @@ type InstanceProcessCapable interface {
 // TaskbarQuotaCapable 允许平台定制任务栏悬浮配额胶囊的主/次指标文本与告警状态。
 type TaskbarQuotaCapable interface {
 	FormatTaskbarQuota(base contract.TaskbarAIPlatformQuota, active StoredAccount, proj AccountProjection, nowMs int64) contract.TaskbarAIPlatformQuota
+}
+
+// UsageRecoveryCapable 允许支持本地记录扫描的平台提供轻量冷启动探针、多证据历史归属恢复与校准重建。
+type UsageRecoveryCapable interface {
+	ProbeLocalUsageSources(ctx context.Context) UsageSourceProbe
+	ReconstructHistoricalAttribution(ctx context.Context, accs []StoredAccount, activeID string, events []UsageEvent) UsageAttributionReport
+	RebuildUsageCalibration(ctx context.Context, accs []StoredAccount, events []UsageEvent, rates []PricingRate, pricingMode string, nowMs int64) int
+}
+
+// UsageCalibrationCapable 允许平台在加密备份与云同步时导出/导入纯数值预算校准记忆。
+type UsageCalibrationCapable interface {
+	ExportUsageCalibration() []PortableCalibrationMemory
+	ImportUsageCalibration(items []PortableCalibrationMemory, mode string) int
 }

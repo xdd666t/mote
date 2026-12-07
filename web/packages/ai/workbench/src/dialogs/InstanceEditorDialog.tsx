@@ -9,6 +9,7 @@ import {
   Sliders,
   XCircle,
 } from "lucide-react";
+import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import {
   MoteBadge,
   MoteButton,
@@ -18,6 +19,7 @@ import {
   MoteSwitch,
 } from "@mote/core-design-system";
 import {
+  AITraceKeys,
   getAIPlatformPlugin,
   type DeviceFingerprintProfile,
   type ManagedInstance,
@@ -51,6 +53,7 @@ export interface ManagedInstanceForm {
 export interface InstanceEditorDialogProps {
   readonly open: boolean;
   readonly platform: string;
+  readonly traceManager?: AppEnvironment["traceManager"];
   readonly editingInstance: ManagedInstance | null;
   readonly defaultName: string;
   readonly accountOptions: readonly InstanceAccountOption[];
@@ -80,6 +83,7 @@ const selectStyle: React.CSSProperties = {
 export const InstanceEditorDialog: React.FC<InstanceEditorDialogProps> = ({
   open,
   platform,
+  traceManager,
   editingInstance,
   defaultName,
   accountOptions,
@@ -92,7 +96,16 @@ export const InstanceEditorDialog: React.FC<InstanceEditorDialogProps> = ({
   onOpenProxyPool,
   onOpenFingerprintVault,
 }) => {
-  const [tab, setTab] = useState<EditorTab>("basic");
+  const normalizeEditorTab = (raw: string | undefined): EditorTab =>
+    raw === "fingerprint" || raw === "proxy" ? raw : "basic";
+
+  const [tab, setTabState] = useState<EditorTab>(() =>
+    normalizeEditorTab(traceManager?.get(AITraceKeys.aiInstanceEditorActiveTab)),
+  );
+  const setTab = (next: EditorTab) => {
+    setTabState(next);
+    traceManager?.set(AITraceKeys.aiInstanceEditorActiveTab, next);
+  };
   const [name, setName] = useState("");
   const [bindAccountId, setBindAccountId] = useState("");
   const [launchMode, setLaunchMode] = useState<"app" | "cli">("app");
@@ -128,7 +141,7 @@ export const InstanceEditorDialog: React.FC<InstanceEditorDialogProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setTab("basic");
+    setTabState(normalizeEditorTab(traceManager?.get(AITraceKeys.aiInstanceEditorActiveTab)));
     setProbeResult(null);
     if (editingInstance) {
       setName(editingInstance.name);

@@ -25,6 +25,7 @@
     "@mote/feature-boundless-ui": "workspace:*",
     "@mote/feature-codex-ui": "workspace:*",
     "@mote/feature-cursor-ui": "workspace:*",
+    "@mote/feature-freebies-ui": "workspace:*",
     "@mote/feature-kiro-ui": "workspace:*",
     "@mote/feature-qoder-ui": "workspace:*",
     "@mote/feature-settings-ui": "workspace:*",

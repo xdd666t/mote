@@ -220,7 +220,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	}
 	for _, a := range accs {
 		if a.ID == st.ActiveAccountID {
-			st.ActiveLabel = spi.NonEmptyOr(a.DisplayName, a.Identity)
+			st.ActiveLabel = spi.NonEmptyOr(a.Identity, spi.NonEmptyOr(a.DisplayName, decodePayload(a).UserID))
 			break
 		}
 	}

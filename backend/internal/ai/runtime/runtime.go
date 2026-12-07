@@ -363,9 +363,21 @@ func (r *Runtime) BroadcastUsageUpdated(platformID string) {
 	}
 }
 
+func (r *Runtime) BroadcastUsagePrefsUpdated(pref spi.AccountUsagePref) {
+	if r.Env != nil {
+		r.Env.Broadcast("ai.usagePrefsUpdated", pref)
+	}
+}
+
 func (r *Runtime) RecordUsageTimeline(scope, accountKey string, tsMs int64, totalAccounts int) {
 	if r.Usage != nil && r.Usage.Timeline != nil {
 		r.Usage.Timeline.Record(scope, accountKey, tsMs, totalAccounts)
+	}
+}
+
+func (r *Runtime) RecordUsageTimelineHints(scope string, hints []spi.UsageTimelineHint) {
+	if r.Usage != nil && r.Usage.Timeline != nil {
+		_ = r.Usage.Timeline.MergeHints(scope, hints)
 	}
 }
 
@@ -374,6 +386,13 @@ func (r *Runtime) LookupUsageTimeline(scope string, tsMs int64) string {
 		return r.Usage.Timeline.KeyAt(scope, tsMs)
 	}
 	return ""
+}
+
+func (r *Runtime) LookupManualAttribution(platformID, convID string) string {
+	if r.Repo == nil || strings.TrimSpace(convID) == "" {
+		return ""
+	}
+	return r.Repo.LookupManualAttribution(context.Background(), platformID, convID)
 }
 
 func (r *Runtime) TriggerRefreshAccount(ctx context.Context, platformID, accountID string, force bool) error {

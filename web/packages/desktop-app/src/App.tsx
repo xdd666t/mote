@@ -99,6 +99,17 @@ export const App: React.FC = () => {
 
   const isExtraViewWindow = extraViewRenderer !== null;
 
+  // 全局订阅后端 trace.updated 事件（覆盖 WebDAV/本地备份恢复与跨窗口偏好同步）
+  useEffect(() => {
+    const unsub = env.backend.subscribe("trace.updated", (payload) => {
+      const updates = (payload as { updates?: Record<string, string> } | null)?.updates;
+      if (updates && typeof updates === "object") {
+        env.traceManager.applyRemoteUpdates?.(updates);
+      }
+    });
+    return () => unsub();
+  }, [env]);
+
   // 仅在窗口真正销毁卸载时关闭事件总线与缓存，严禁在任务栏三浮窗切页时误关 BackendClient
   useEffect(() => {
     return () => {

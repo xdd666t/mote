@@ -270,6 +270,9 @@ func (s *scopedPlatformStore) GetCheckinSchedule(ctx context.Context) (json.RawM
 func (s *scopedPlatformStore) SaveCheckinSchedule(ctx context.Context, raw json.RawMessage) error {
 	return s.repo.SaveCheckinSchedule(ctx, s.platform, raw)
 }
+func (s *scopedPlatformStore) ListInstances(ctx context.Context) ([]spi.ManagedInstance, error) {
+	return s.repo.ListInstances(ctx, s.platform)
+}
 func (s *scopedPlatformStore) GetRawDocument(ctx context.Context, key string) (string, bool, error) {
 	return s.repo.GetRawDocument(ctx, s.platform+":"+key)
 }

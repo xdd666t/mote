@@ -232,6 +232,7 @@ describe("@mote/ai-sdk", () => {
     const bag: Record<string, string> = {
       [AI_VIEW_MODE_TRACE_KEY]: "list",
       [AI_CURRENT_FIRST_TRACE_KEY]: "false",
+      "ai.sub_tab_demo": "automation",
     };
     const tm = {
       get: (k: string) => bag[k] ?? "",
@@ -243,6 +244,7 @@ describe("@mote/ai-sdk", () => {
     hydrateAITraceState(store, tm, ["demo"]);
     expect(store.getState().viewMode).toBe("list");
     expect(store.getState().currentFirst).toBe(false);
+    expect(store.getState().platformSubTabs.demo).toBe("automation");
 
     persistAIViewMode(tm, "compact");
     persistAICurrentFirst(tm, true);
@@ -252,9 +254,11 @@ describe("@mote/ai-sdk", () => {
     applyAITraceUpdates(store, {
       [AI_VIEW_MODE_TRACE_KEY]: "compact",
       [AI_CURRENT_FIRST_TRACE_KEY]: "true",
+      "ai.sub_tab_demo": "instances",
     });
     expect(store.getState().viewMode).toBe("compact");
     expect(store.getState().currentFirst).toBe(true);
+    expect(store.getState().platformSubTabs.demo).toBe("instances");
   });
 
   it("re-evaluates expired resetAtMs so expired low-quota accounts recover to healthy in filters and sorting", () => {

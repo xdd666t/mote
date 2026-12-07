@@ -79,8 +79,8 @@ func (m *TaskbarOverlayManager) showContextMenu(hwnd uintptr) {
 	// 3. 外观与 AI 密度
 	addItem(hMenu, menuSurfaceSeamless, "材质：原生无缝融合", cfg.EffectiveSurface() == "seamless")
 	addItem(hMenu, menuSurfaceGlass, "材质：通透微玻璃", cfg.EffectiveSurface() == "glass")
-	addItem(hMenu, menuAiModeRing, "额度样式：微圆环仪表", cfg.AiQuotaMode == "ring")
 	addItem(hMenu, menuAiModeCompact, "额度样式：超紧凑微点", cfg.AiQuotaMode == "compact")
+	addItem(hMenu, menuAiModeRing, "额度样式：微圆环仪表", cfg.AiQuotaMode == "ring")
 	addSep(hMenu)
 
 	// 4. 停靠与锁定

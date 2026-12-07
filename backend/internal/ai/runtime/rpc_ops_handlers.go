@@ -307,6 +307,67 @@ func (r *Runtime) registerOpsRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		}
 		return map[string]any{"ok": true}, nil
 	})
+	reg.Register("ai.getAccountUsagePref", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform   string `json:"platform"`
+			AccountKey string `json:"accountKey"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.Usage.GetAccountUsagePref(ctx, p.Platform, p.AccountKey), nil
+	})
+	reg.Register("ai.listAccountUsagePrefs", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.Usage.ListAccountUsagePrefs(ctx, p.Platform), nil
+	})
+	reg.Register("ai.setAccountUsagePref", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		patch, err := contract.DecodeParams[spi.AccountUsagePrefPatch](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.Usage.SetAccountUsagePref(ctx, patch)
+	})
+	reg.Register("ai.getUsageRecoveryStatus", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, _ := contract.DecodeParams[struct {
+			Scope string `json:"scope"`
+		}](raw)
+		return r.Usage.GetRecoveryStatus(ctx, p.Scope)
+	})
+	reg.Register("ai.runUsageRecoveryScan", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		req, err := contract.DecodeParams[spi.UsageRecoveryRunReq](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.Usage.RunRecoveryScan(ctx, req)
+	})
+	reg.Register("ai.dismissUsageRecoveryPrompt", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Fingerprint string `json:"fingerprint"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		if err = r.Usage.DismissRecoveryPrompt(ctx, p.Fingerprint); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	reg.Register("ai.assignUnattributedUsage", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform         string `json:"platform"`
+			TargetAccountKey string `json:"targetAccountKey"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.Usage.AssignUnattributedEvents(ctx, p.Platform, p.TargetAccountKey)
+	})
 	reg.Register("ai.openUsageWindow", func(_ context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[contract.PlatformUsageWindowTarget](raw)
 		if err != nil {

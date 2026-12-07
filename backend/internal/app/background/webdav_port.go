@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/contract"
+	"mote/backend/internal/feature/boundless"
+	"mote/backend/internal/feature/freebies"
 	"mote/backend/internal/feature/settings"
 	"mote/backend/internal/feature/systools"
 	"mote/backend/internal/feature/webdav"
@@ -46,7 +49,18 @@ func (g *RuntimeGraph) newWebdavDataPort() webdav.DataPort {
 func (p *backgroundWebdavPort) CollectPortableData() (webdav.PortableData, webdav.ManifestStats, error) {
 	curSettings := p.g.SettingsRuntime.Snapshot().Settings
 	aiBundle := p.g.AIRuntime.Transfer.ExportSyncBundle(context.Background())
+	taskbarCfg := p.g.SysToolsRuntime.ExportTaskbarConfig()
 	hosts := p.g.SysToolsRuntime.ExportHostsProfiles()
+	boundlessCfg := p.g.BoundlessRuntime.ExportPortableConfig()
+	var freebiesBundle *freebies.PortableBundle
+	var freebiesTasks, freebiesAccs, freebiesKeys int
+	if p.g.FreebiesRuntime != nil {
+		fb := p.g.FreebiesRuntime.ExportPortableBundle(context.Background())
+		freebiesBundle = &fb
+		freebiesTasks = len(fb.Tasks)
+		freebiesAccs = len(fb.Accounts)
+		freebiesKeys = len(fb.VaultKeys)
+	}
 	trace := p.filterPortableTrace(p.g.Store.TraceSnapshot())
 
 	counts := make(map[string]int)
@@ -54,19 +68,30 @@ func (p *backgroundWebdavPort) CollectPortableData() (webdav.PortableData, webda
 		counts[a.Platform]++
 	}
 	stats := webdav.ManifestStats{
-		HasSettings:       true,
-		HasAISettings:     aiBundle.GlobalSettings != nil || len(aiBundle.PlatformSettings) > 0,
-		GroupCount:        len(aiBundle.Groups),
-		WakeupTaskCount:   len(aiBundle.WakeupTasks),
-		HostsProfileCount: len(hosts),
-		TraceKeyCount:     len(trace),
+		HasSettings:        true,
+		HasAISettings:      aiBundle.GlobalSettings != nil || len(aiBundle.PlatformSettings) > 0,
+		HasTaskbarConfig:   true,
+		HasBoundlessConfig: true,
+		GroupCount:         len(aiBundle.Groups),
+		WakeupTaskCount:    len(aiBundle.WakeupTasks),
+		ProxyCount:         len(aiBundle.Proxies),
+		FingerprintCount:   len(aiBundle.Fingerprints),
+		InstanceCount:      len(aiBundle.Instances),
+		HostsProfileCount:    len(hosts),
+		FreebiesTaskCount:    freebiesTasks,
+		FreebiesAccountCount: freebiesAccs,
+		FreebiesKeyCount:     freebiesKeys,
+		TraceKeyCount:        len(trace),
 	}
 	stats.ApplyAIPlatformCounts(counts)
 	return webdav.PortableData{
-		Settings:     curSettings,
-		AI:           aiBundle,
-		HostsProfile: hosts,
-		Trace:        trace,
+		Settings:        curSettings,
+		AI:              aiBundle,
+		TaskbarConfig:   taskbarCfg,
+		BoundlessConfig: boundlessCfg,
+		HostsProfile:    hosts,
+		Freebies:        freebiesBundle,
+		Trace:           trace,
 	}, stats, nil
 }
 
@@ -105,10 +130,28 @@ func (p *backgroundWebdavPort) DiffPortableData(incoming webdav.PortableData, mo
 		}
 	}
 
+	var inTaskbar contract.TaskbarMonitorConfig
+	if decodeInto(incoming.TaskbarConfig, &inTaskbar) {
+		u, k := p.g.SysToolsRuntime.DiffTaskbarConfig(inTaskbar)
+		addMod("任务栏监控配置", 0, u, k, 0)
+	}
+
+	var inBoundless boundless.PortableConfig
+	if decodeInto(incoming.BoundlessConfig, &inBoundless) {
+		u, k := p.g.BoundlessRuntime.DiffPortableConfig(inBoundless)
+		addMod("无界扩展配置", 0, u, k, 0)
+	}
+
 	var inHosts []systools.HostsProfile
 	if decodeInto(incoming.HostsProfile, &inHosts) {
 		a, u, k, r := p.g.SysToolsRuntime.DiffHostsProfiles(inHosts, mode)
 		addMod("Hosts 方案库", a, u, k, r)
+	}
+
+	var inFreebies freebies.PortableBundle
+	if p.g.FreebiesRuntime != nil && decodeInto(incoming.Freebies, &inFreebies) {
+		a, u, k, r := p.g.FreebiesRuntime.DiffPortableBundle(context.Background(), inFreebies, mode)
+		addMod("羊毛雷达", a, u, k, r)
 	}
 
 	if len(incoming.Trace) > 0 {
@@ -161,10 +204,31 @@ func (p *backgroundWebdavPort) ApplyPortableData(ctx context.Context, incoming w
 		}
 	}
 
+	var inTaskbar contract.TaskbarMonitorConfig
+	if decodeInto(incoming.TaskbarConfig, &inTaskbar) {
+		if tbErr := p.g.SysToolsRuntime.ApplyTaskbarConfig(ctx, inTaskbar, mode); tbErr != nil {
+			return webdav.SyncDiffPreview{}, tbErr
+		}
+	}
+
+	var inBoundless boundless.PortableConfig
+	if decodeInto(incoming.BoundlessConfig, &inBoundless) {
+		if bErr := p.g.BoundlessRuntime.ApplyPortableConfig(ctx, inBoundless, mode); bErr != nil {
+			return webdav.SyncDiffPreview{}, bErr
+		}
+	}
+
 	var inHosts []systools.HostsProfile
 	if decodeInto(incoming.HostsProfile, &inHosts) {
 		if _, _, _, _, hErr := p.g.SysToolsRuntime.ApplyHostsProfiles(ctx, inHosts, mode); hErr != nil {
 			return webdav.SyncDiffPreview{}, hErr
+		}
+	}
+
+	var inFreebies freebies.PortableBundle
+	if p.g.FreebiesRuntime != nil && decodeInto(incoming.Freebies, &inFreebies) {
+		if fErr := p.g.FreebiesRuntime.ApplyPortableBundle(ctx, inFreebies, mode); fErr != nil {
+			return webdav.SyncDiffPreview{}, fErr
 		}
 	}
 
@@ -181,6 +245,9 @@ func (p *backgroundWebdavPort) ApplyPortableData(ctx context.Context, incoming w
 				return webdav.SyncDiffPreview{}, tErr
 			}
 			p.g.refreshTrayIfTraceAffected(cleanUpdates)
+			if p.g.RPCServer != nil {
+				p.g.RPCServer.Broadcast("trace.updated", map[string]any{"updates": cleanUpdates})
+			}
 		}
 	}
 

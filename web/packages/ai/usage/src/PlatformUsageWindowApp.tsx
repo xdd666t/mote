@@ -27,18 +27,17 @@ function resolvePlatformId(raw: string | null | undefined): string {
 function parseTab(raw: string | null | undefined): string {
   const lower = (raw ?? "").trim().toLowerCase();
   if (lower === "pricing") return "quota";
-  if (lower) return lower;
-  return "overview";
+  return lower;
 }
 
 function readInitialTargetFromURL(): UsageTarget {
   if (typeof window === "undefined") {
-    return { platform: resolvePlatformId(""), accountKey: "all", tab: "overview", version: 0 };
+    return { platform: resolvePlatformId(""), accountKey: "", tab: "", version: 0 };
   }
   const params = new URLSearchParams(window.location.search);
   return {
     platform: resolvePlatformId(params.get("platform")),
-    accountKey: (params.get("account") ?? "").trim() || "all",
+    accountKey: (params.get("account") ?? "").trim(),
     tab: parseTab(params.get("tab")),
     version: 0,
   };
@@ -98,7 +97,7 @@ export const PlatformUsageWindowApp: React.FC<PlatformUsageWindowAppProps> = ({
       if (!payload || typeof payload !== "object") return;
       setTarget((prev) => ({
         platform: resolvePlatformId(payload.platform),
-        accountKey: (payload.accountKey ?? "").trim() || "all",
+        accountKey: (payload.accountKey ?? "").trim(),
         tab: parseTab(payload.tab),
         version: prev.version + 1,
       }));

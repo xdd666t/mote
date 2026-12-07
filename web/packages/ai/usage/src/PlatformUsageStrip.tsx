@@ -5,6 +5,8 @@ import {
   cacheHitColor,
   formatCycleShort,
   formatUsageMoney,
+  formatUsagePresetShortLabel,
+  formatUsagePresetTitle,
   formatUsageTokens,
   getAIPlatformPlugin,
   predictionSourceLabel,
@@ -296,12 +298,21 @@ export const PlatformUsageStrip: React.FC<PlatformUsageStripProps> = ({
     );
   }
 
-  // 标准费用 + 周期预测
+  // 标准费用 + 周期预测（支持按账号独立统计口径与跨端/历史断层估算）
   const spentOnly = metricMode === "usd_spent_only";
-  const costUsd = summary?.costUsd ?? 0;
+  const activePreset = summary?.activePreset || "weeklyQuota";
+  const isCustomRange = activePreset !== "weeklyQuota";
+  const rangeShort = summary?.activeRangeLabel || formatUsagePresetShortLabel(activePreset);
+  const rangeTitle = formatUsagePresetTitle(activePreset);
+  const observedCostUsd = summary?.observedCostUsd ?? summary?.costUsd ?? 0;
+  const gapCostUsd = !isCustomRange ? (summary?.estimatedGapCostUsd ?? 0) : 0;
+  const hasGap = !isCustomRange && gapCostUsd > 0;
+  const displayCostUsd = hasGap
+    ? (summary?.estimatedTotalCostUsd ?? observedCostUsd + gapCostUsd)
+    : (summary?.costUsd ?? 0);
   const hasTokenUsage = Boolean(summary && summary.requestCount > 0);
   const hasOfficialSpend = summary?.officialCostUsd != null && summary.officialCostUsd > 0;
-  const hasUsage = hasTokenUsage || hasOfficialSpend;
+  const hasUsage = hasTokenUsage || hasOfficialSpend || hasGap;
   const fallbackBudget = plugin?.usagePriorBudgetFallback?.(tier) ?? genericPriorBudgetFallback(tier);
   const predictedBudget = summary?.predictedWeeklyUsd ?? fallbackBudget;
   const remainingBudget = summary?.remainingWeeklyUsd ?? predictedBudget;
@@ -319,12 +330,14 @@ export const PlatformUsageStrip: React.FC<PlatformUsageStripProps> = ({
         ? predictionSourceLabel(summary.predictionSource, summary.predictionConfidence)
         : "套餐先验参考";
 
-  const hasActiveWindow = Boolean(summary?.windowStatus === "active" && summary.windowResetMs);
-  const periodTitle = hasActiveWindow
-    ? `本轮${periodLabel}统计`
-    : spentOnly
-      ? "近 7 天本地消耗"
-      : `本轮${periodLabel}参考`;
+  const hasActiveWindow = Boolean(!isCustomRange && summary?.windowStatus === "active" && summary.windowResetMs);
+  const periodTitle = isCustomRange
+    ? `${rangeTitle}用量统计`
+    : hasActiveWindow
+      ? `本轮${periodLabel}统计`
+      : spentOnly
+        ? "近 7 天本地消耗"
+        : `本轮${periodLabel}参考`;
 
   const tooltipContent = (
     <div className="flex min-w-[248px] flex-col gap-1.5">
@@ -332,7 +345,18 @@ export const PlatformUsageStrip: React.FC<PlatformUsageStripProps> = ({
         <span className="text-[11px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
           {periodTitle}
         </span>
-        {hasActiveWindow && summary?.windowResetMs ? (
+        {isCustomRange ? (
+          <span
+            className="shrink-0 rounded-[5px] px-1.5 py-[1px] font-mono text-[9.5px] font-medium"
+            style={{
+              backgroundColor: "var(--mote-surface-subtle)",
+              color: "var(--mote-accent)",
+              border: "1px solid var(--mote-border)",
+            }}
+          >
+            {rangeShort}
+          </span>
+        ) : hasActiveWindow && summary?.windowResetMs ? (
           <span
             className="shrink-0 rounded-[5px] px-1.5 py-[1px] font-mono text-[9.5px] font-medium tabular-nums"
             style={{
@@ -357,7 +381,14 @@ export const PlatformUsageStrip: React.FC<PlatformUsageStripProps> = ({
         )}
       </div>
 
-      {hasActiveWindow && summary?.windowStartMs ? (
+      {isCustomRange && summary?.windowStartMs && summary?.windowEndMs ? (
+        <div
+          className="-mt-0.5 font-mono text-[10px] tabular-nums"
+          style={{ color: "var(--mote-text-tertiary)" }}
+        >
+          {formatCycleShort(summary.windowStartMs)} — {formatCycleShort(summary.windowEndMs)}
+        </div>
+      ) : hasActiveWindow && summary?.windowStartMs ? (
         <div
           className="-mt-0.5 font-mono text-[10px] tabular-nums"
           style={{ color: "var(--mote-text-tertiary)" }}
@@ -367,10 +398,33 @@ export const PlatformUsageStrip: React.FC<PlatformUsageStripProps> = ({
       ) : null}
 
       <div className="flex flex-col gap-1">
-        {hasUsage && summary ? (
+        {hasGap && summary ? (
+          <>
+            <TooltipMetricRow
+              label="本轮综合估算"
+              value={`≈${formatUsageMoney(displayCostUsd, currency, fxRate)}`}
+              sub="含跨端/历史断层"
+            />
+            <TooltipMetricRow
+              label="本机实测"
+              value={formatUsageMoney(observedCostUsd, currency, fxRate)}
+              sub={
+                summary.requestCount > 0
+                  ? `${summary.requestCount} 次 · ${formatUsageTokens(summary.totalTokens)}`
+                  : "0 次本地记录"
+              }
+            />
+            <TooltipMetricRow
+              label="跨端/历史断层估算"
+              value={formatUsageMoney(gapCostUsd, currency, fxRate)}
+              valueColor="var(--mote-warning)"
+              sub={summary.gapRatioPct ? `占 ${summary.gapRatioPct.toFixed(0)}%` : undefined}
+            />
+          </>
+        ) : hasUsage && summary ? (
           <TooltipMetricRow
-            label="本轮费用"
-            value={formatUsageMoney(costUsd, currency, fxRate)}
+            label={isCustomRange ? `${rangeShort}费用` : "本轮费用"}
+            value={formatUsageMoney(displayCostUsd, currency, fxRate)}
             sub={
               summary.requestCount > 0
                 ? `${summary.requestCount} 次 · ${formatUsageTokens(summary.totalTokens)}`
@@ -379,13 +433,13 @@ export const PlatformUsageStrip: React.FC<PlatformUsageStripProps> = ({
           />
         ) : (
           <TooltipMetricRow
-            label="本轮费用"
+            label={isCustomRange ? `${rangeShort}费用` : "本轮费用"}
             value="暂无消耗"
             valueColor="var(--mote-text-tertiary)"
           />
         )}
 
-        {hasUsage && summary && hitPct != null && (
+        {hasTokenUsage && summary && hitPct != null && (
           <TooltipMetricRow
             label="缓存命中"
             value={`${hitPct.toFixed(1)}%`}
@@ -402,7 +456,7 @@ export const PlatformUsageStrip: React.FC<PlatformUsageStripProps> = ({
           <TooltipMetricRow
             label={summary?.predictionSource === "official" ? "套餐总额" : `预测${periodLabel}`}
             value={`${predPrefix}${formatUsageMoney(predictedBudget, currency, fxRate, true)}`}
-            sub={`余 ${formatUsageMoney(remainingBudget, currency, fxRate, true)}${hasActiveWindow ? ` · ${sourceDesc}` : ""}`}
+            sub={`余 ${formatUsageMoney(remainingBudget, currency, fxRate, true)}${hasActiveWindow || isCustomRange ? ` · ${sourceDesc}` : ""}`}
           />
         )}
       </div>
@@ -443,13 +497,49 @@ export const PlatformUsageStrip: React.FC<PlatformUsageStripProps> = ({
             className="shrink-0 transition-colors"
             style={{ color: hasUsage ? "var(--mote-accent)" : "var(--mote-text-tertiary)" }}
           />
-          {hasUsage ? (
+          {isCustomRange ? (
+            <>
+              <span
+                className="font-mono text-[10.5px] font-semibold leading-none tabular-nums"
+                style={{ color: hasUsage ? "var(--mote-text-primary)" : "var(--mote-text-secondary)" }}
+              >
+                {rangeShort} {formatUsageMoney(displayCostUsd, currency, fxRate)}
+              </span>
+              {!spentOnly && (
+                <span
+                  className="truncate font-mono text-[10px] leading-none tabular-nums"
+                  style={{ color: "var(--mote-text-tertiary)" }}
+                >
+                  · {periodLabel} {predPrefix}
+                  {formatUsageMoney(predictedBudget, currency, fxRate, true)}
+                </span>
+              )}
+            </>
+          ) : hasGap ? (
             <>
               <span
                 className="font-mono text-[11px] font-semibold leading-none tabular-nums"
                 style={{ color: "var(--mote-text-primary)" }}
               >
-                {formatUsageMoney(costUsd, currency, fxRate)}
+                本轮 ≈{formatUsageMoney(displayCostUsd, currency, fxRate)}
+              </span>
+              {!spentOnly && (
+                <span
+                  className="truncate font-mono text-[10px] leading-none tabular-nums"
+                  style={{ color: "var(--mote-text-tertiary)" }}
+                >
+                  / {predPrefix}
+                  {formatUsageMoney(predictedBudget, currency, fxRate, true)}
+                </span>
+              )}
+            </>
+          ) : hasUsage ? (
+            <>
+              <span
+                className="font-mono text-[11px] font-semibold leading-none tabular-nums"
+                style={{ color: "var(--mote-text-primary)" }}
+              >
+                {formatUsageMoney(displayCostUsd, currency, fxRate)}
               </span>
               {!spentOnly ? (
                 <span
