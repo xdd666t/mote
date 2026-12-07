@@ -1,0 +1,232 @@
+package t3code
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/foundation"
+	"mote/backend/internal/core/logging"
+	"mote/backend/internal/core/persistence"
+)
+
+type fakePeers struct {
+	accounts map[string][]spi.StoredAccount
+}
+
+func (f *fakePeers) ListPlatformAccounts(_ context.Context, platformID string) ([]spi.StoredAccount, error) {
+	return f.accounts[platformID], nil
+}
+
+func (f *fakePeers) GetPlatformAccount(_ context.Context, platformID, accountID string) (spi.StoredAccount, bool, error) {
+	for _, a := range f.accounts[platformID] {
+		if a.ID == accountID {
+			return a, true, nil
+		}
+	}
+	return spi.StoredAccount{}, false, nil
+}
+
+func (f *fakePeers) ProjectPlatformAccount(platformID string, acc spi.StoredAccount, _ int64) (spi.AccountProjection, bool) {
+	rem := 80
+	return spi.AccountProjection{
+		ID:           acc.ID,
+		Platform:     platformID,
+		Title:        spi.NonEmptyOr(acc.DisplayName, acc.Identity),
+		Subtitle:     acc.Identity,
+		PlanLabel:    "PRO",
+		Health:       "healthy",
+		RemainingPct: &rem,
+	}, true
+}
+
+func makeFakeClerkJWT(claims map[string]any) string {
+	hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
+	raw, _ := json.Marshal(claims)
+	body := base64.RawURLEncoding.EncodeToString(raw)
+	return hdr + "." + body + ".sig"
+}
+
+func newTestPlugin(t *testing.T, peers spi.PeerAccountCatalog) (*Plugin, *hostenv.Env) {
+	t.Helper()
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	dataDir := filepath.Join(root, "data")
+	_ = os.MkdirAll(home, 0o755)
+	_ = os.MkdirAll(dataDir, 0o755)
+	vault, err := persistence.OpenSecretVault(dataDir)
+	if err != nil {
+		t.Fatalf("open vault: %v", err)
+	}
+	env := &hostenv.Env{
+		AppPaths:    foundation.AppPaths{DataDir: dataDir},
+		Home:        home,
+		Isolated:    true,
+		SecretVault: vault,
+		Log:         logging.NewLogger(20),
+	}
+	p := New()
+	p.Init(spi.RuntimeServices{
+		Host:  env,
+		Peers: peers,
+	})
+	return p, env
+}
+
+func TestImportLocalAndSwitchClerkSession(t *testing.T) {
+	p, _ := newTestPlugin(t, nil)
+	ctx := context.Background()
+
+	jwtA := makeFakeClerkJWT(map[string]any{
+		"sub":   "user_a1",
+		"email": "alice@t3.dev",
+		"name":  "Alice",
+		"sid":   "sess_1",
+		"exp":   time.Now().Add(2 * time.Hour).Unix(),
+	})
+	if err := writeClerkTokenFile(p.defaultStateDir(), jwtA); err != nil {
+		t.Fatalf("write clerk token: %v", err)
+	}
+
+	cmds, err := p.ImportLocal(ctx, "")
+	if err != nil || len(cmds) != 1 {
+		t.Fatalf("ImportLocal failed: cmds=%d err=%v", len(cmds), err)
+	}
+	if cmds[0].Identity != "alice@t3.dev" {
+		t.Fatalf("unexpected identity: %q", cmds[0].Identity)
+	}
+
+	jwtB := makeFakeClerkJWT(map[string]any{
+		"sub":   "user_b2",
+		"email": "bob@t3.dev",
+		"name":  "Bob",
+		"exp":   time.Now().Add(2 * time.Hour).Unix(),
+	})
+	cmdB := p.buildAccountCmdFromJWT(jwtB, p.defaultStateDir(), "", "", "PRO", nil, "")
+	accB := spi.StoredAccount{
+		ID:                cmdB.ID,
+		Platform:          PlatformID,
+		Identity:          cmdB.Identity,
+		DisplayName:       cmdB.DisplayName,
+		CredentialsSealed: cmdB.CredentialsSealed,
+		Payload:           cmdB.Payload,
+	}
+
+	noRestart := false
+	res, err := p.SwitchAccount(ctx, accB, spi.SwitchOptions{RestartClient: &noRestart})
+	if err != nil {
+		t.Fatalf("SwitchAccount failed: %v", err)
+	}
+	if res.AccountID != accB.ID {
+		t.Fatalf("unexpected active id: %s", res.AccountID)
+	}
+	gotJWT, _, err := readClerkTokenFile(p.defaultStateDir())
+	if err != nil || gotJWT != jwtB {
+		t.Fatalf("clerk-tokens.json mismatch: got=%q err=%v", gotJWT, err)
+	}
+}
+
+func TestProviderBindingsCodexAndAntigravity(t *testing.T) {
+	peers := &fakePeers{accounts: map[string][]spi.StoredAccount{}}
+	p, env := newTestPlugin(t, peers)
+	ctx := context.Background()
+
+	peers.accounts[driverCodex] = []spi.StoredAccount{{
+		ID:          "cx_1",
+		Platform:    driverCodex,
+		Identity:    "dev@openai.test",
+		DisplayName: "Codex Dev",
+		CredentialsSealed: hostenv.SealJSONMap(env, map[string]any{
+			"accessToken":  "cx-access",
+			"refreshToken": "cx-refresh",
+			"idToken":      "cx-id",
+		}),
+		Payload: hostenv.MustMarshalJSON(map[string]any{"accountId": "acct_123"}),
+	}}
+	peers.accounts[driverAntigravity] = []spi.StoredAccount{{
+		ID:          "ag_1",
+		Platform:    driverAntigravity,
+		Identity:    "ag@google.test",
+		DisplayName: "AG Dev",
+		CredentialsSealed: hostenv.SealJSONMap(env, map[string]any{
+			"accessToken":  "ag-access",
+			"refreshToken": "1//ag-refresh",
+		}),
+		Payload: hostenv.MustMarshalJSON(map[string]any{"email": "ag@google.test", "projectId": "proj-1"}),
+	}}
+
+	ws, err := p.BindProviderAccount(ctx, BindProviderReq{
+		ProviderInstanceID: "codex",
+		Driver:             driverCodex,
+		AccountID:          "cx_1",
+	})
+	if err != nil {
+		t.Fatalf("bind codex failed: %v", err)
+	}
+	authPath := filepath.Join(codexShadowDir(p.defaultStateDir(), "codex"), "auth.json")
+	if !hostenv.FileExistsRegular(authPath) {
+		t.Fatalf("expected codex shadow auth.json at %s", authPath)
+	}
+
+	ws, err = p.BindProviderAccount(ctx, BindProviderReq{
+		ProviderInstanceID: "antigravity",
+		Driver:             driverAntigravity,
+		AccountID:          "ag_1",
+	})
+	if err != nil {
+		t.Fatalf("bind antigravity failed: %v", err)
+	}
+	acpDir := filepath.Join(antigravityProfileDir(p.defaultStateDir(), "antigravity"), "antigravity-acp")
+	if !hostenv.FileExistsRegular(filepath.Join(acpDir, "acp_token.json")) ||
+		!hostenv.FileExistsRegular(filepath.Join(acpDir, "antigravity-oauth-token")) {
+		t.Fatalf("expected antigravity acp files in %s", acpDir)
+	}
+
+	boundCount := 0
+	for _, pv := range ws.Providers {
+		if pv.BoundAccountID != "" {
+			boundCount++
+		}
+	}
+	if boundCount != 2 {
+		t.Fatalf("expected 2 bound providers, got %d", boundCount)
+	}
+
+	ws, err = p.RemoveProviderBinding(ctx, RemoveProviderReq{ProviderInstanceID: "codex"})
+	if err != nil {
+		t.Fatalf("remove provider failed: %v", err)
+	}
+	for _, pv := range ws.Providers {
+		if pv.InstanceID == "codex" && pv.BoundAccountID != "" {
+			t.Fatalf("expected codex binding cleared")
+		}
+	}
+}
+
+func TestUsageCacheRoundTripAndEviction(t *testing.T) {
+	p, _ := newTestPlugin(t, nil)
+	ctx := context.Background()
+
+	cacheDir := filepath.Join(filepath.Dir(p.defaultStateDir()), "caches")
+	_ = os.MkdirAll(cacheDir, 0o755)
+	_ = os.WriteFile(filepath.Join(cacheDir, "codex.json"), []byte(`{"driver":"codex","displayName":"Codex","status":"ready","models":[{"id":"gpt-5"}]}`), 0o600)
+
+	resp, err := p.GetUsageSummary(ctx, UsageQuery{RangeDays: 7})
+	if err != nil {
+		t.Fatalf("GetUsageSummary failed: %v", err)
+	}
+	if resp.Summary == nil || resp.FromCache {
+		t.Fatalf("expected live readonly summary, got %+v", resp)
+	}
+
+	cachedResp, err := p.GetUsageSummary(ctx, UsageQuery{RangeDays: 7, CacheOnly: true})
+	if err != nil || !cachedResp.FromCache || cachedResp.Summary == nil {
+		t.Fatalf("expected cached summary, got %+v err=%v", cachedResp, err)
+	}
+}

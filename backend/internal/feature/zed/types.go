@@ -11,6 +11,7 @@ import (
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/contract"
+	"mote/backend/internal/core/platform"
 )
 
 const (
@@ -24,8 +25,18 @@ const (
 	zedBrandSVG = "M4 4H20V7.2L10.2 16.8H20V20H4V16.8L13.8 7.2H4V4Z"
 )
 
-// zedCredTarget 返回当前 OS 下 Zed 官方凭据库使用的目标名：
-// Windows 使用 Credential Manager 键 "zed:url=https://zed.dev"；macOS Keychain (InternetPassword) 与 Linux Secret Service 使用 "https://zed.dev"。
+// zedCredSpec 返回跨平台 Zed 官方凭据库定位符：
+// Windows 使用 Credential Manager 键 "zed:url=https://zed.dev"；macOS 使用 internet-password（写前自动清理同 service 旧 user_id）；Linux 使用 Secret Service url/service="https://zed.dev"。
+func zedCredSpec(userID string) platform.CredentialSpec {
+	return platform.CredentialSpec{
+		Service:                 defaultSignInBase,
+		Account:                 strings.TrimSpace(userID),
+		WindowsTarget:           winCredTarget,
+		Kind:                    platform.CredentialKindInternet,
+		ClearServiceBeforeWrite: true,
+	}
+}
+
 func zedCredTarget() string {
 	if runtime.GOOS == "windows" {
 		return winCredTarget

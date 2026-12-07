@@ -113,8 +113,9 @@ type AutoCheckinConfig struct {
 }
 
 type Settings struct {
-	AutoSwitch  spi.PercentAutoSwitchConfig `json:"autoSwitch"`
-	AutoCheckin AutoCheckinConfig           `json:"autoCheckin"`
+	AutoSwitch            spi.PercentAutoSwitchConfig `json:"autoSwitch"`
+	AutoCheckin           AutoCheckinConfig           `json:"autoCheckin"`
+	ShareSessionsOnSwitch bool                        `json:"shareSessionsOnSwitch"`
 }
 
 func DefaultSettings() Settings {

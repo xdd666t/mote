@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -18,36 +17,6 @@ import (
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/persistence"
 )
-
-func (p *Plugin) authFilePath() string {
-	return p.authFilePathFor(PartitionCN)
-}
-
-func (p *Plugin) authFilePathFor(partition string) string {
-	fileName := specForPartition(partition).AuthFile
-	switch runtime.GOOS {
-	case "darwin":
-		return filepath.Join(p.svc.Host.HomeDir(), "Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth", fileName)
-	case "linux":
-		return filepath.Join(p.svc.Host.HomeDir(), ".local", "share", "CodeBuddyExtension", "Data", "Public", "auth", fileName)
-	default:
-		return filepath.Join(p.svc.Host.LocalAppDir(), "CodeBuddyExtension", "Data", "Public", "auth", fileName)
-	}
-}
-
-func instanceAuthFilePathFor(profileDir, partition string) string {
-	fileName := specForPartition(partition).AuthFile
-	switch runtime.GOOS {
-	case "darwin":
-		return filepath.Join(profileDir, "Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth", fileName)
-	case "linux":
-		return filepath.Join(profileDir, ".local", "share", "CodeBuddyExtension", "Data", "Public", "auth", fileName)
-	default:
-		return filepath.Join(profileDir, "localappdata", "CodeBuddyExtension", "Data", "Public", "auth", fileName)
-	}
-}
-
-func logoutMarkerPath(authFile string) string { return authFile + ".logged-out" }
 
 func (p *Plugin) detectLocalCredential() (bool, string) {
 	for _, part := range []string{PartitionCN, PartitionGlobal} {
@@ -238,24 +207,33 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		_ = p.StopClient(ctx, pl.Partition)
 	}
 	p.svc.SwitchSafety.EmitStage(taskID, 3, 4, label, "正在原子写入 "+spec.DisplayName+" 登录态")
+	prevUID, prevEnt := p.captureSourceUIDBeforeSwitch(ctx, authFile, pl.Partition, pl.UID)
 	if err := p.writeSessionToFile(ctx, authFile, acc, true); err != nil {
 		return spi.SwitchResult{}, err
 	}
-
-	var restartWarn string
+	transferNote, transferWarn := p.maybeTransferSessionsOnSwitch(ctx, prevUID, prevEnt, pl)
+	var warns []string
+	if transferWarn != "" {
+		warns = append(warns, transferWarn)
+	}
 	restarted := false
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在重新启动 "+spec.DisplayName)
 		if err := p.LaunchClient(ctx, pl.Partition); err != nil {
-			restartWarn = err.Error()
+			warns = append(warns, err.Error())
 		} else {
 			restarted = true
 		}
 	}
+	restartWarn := strings.Join(warns, "；")
+	writtenTarget := authFile
+	if transferNote != "" {
+		writtenTarget += " | " + transferNote
+	}
 	p.svc.SwitchSafety.EmitDone(taskID, label, restartWarn)
 	return spi.SwitchResult{
 		Platform: PlatformID, AccountID: acc.ID, AccountLabel: label,
-		SnapshotID: snapID, WrittenTarget: authFile, Restarted: restarted, RestartWarn: restartWarn,
+		SnapshotID: snapID, WrittenTarget: writtenTarget, Restarted: restarted, RestartWarn: restartWarn,
 	}, nil
 }
 

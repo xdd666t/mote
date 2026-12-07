@@ -552,7 +552,7 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
               try {
                 const sess = await startOAuth(p, { mode, extra });
                 setLocalSession(sess);
-                if (sess.authUrl && !sess.builtinWindow) {
+                if (sess.authUrl && !sess.builtinWindow && sess.mode !== "qr" && !sess.authUrl.startsWith("data:image/")) {
                   await env.backend.call("host.openExternal", { url: sess.authUrl }).catch(() => {});
                 }
                 return sess;

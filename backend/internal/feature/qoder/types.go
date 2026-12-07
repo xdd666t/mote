@@ -48,6 +48,7 @@ type channelSpec struct {
 	Website     string
 	OpenAPIBase string
 	DesktopDir  string
+	IDEDataDir  string
 	CLIDir      string
 	Marker      string
 	SupportsIDE bool
@@ -60,14 +61,14 @@ func specForChannel(ch string) channelSpec {
 		return channelSpec{
 			Channel: ChannelCN, DisplayName: "Qoder CN", Website: qoderCNWebsite,
 			OpenAPIBase: qoderCNOpenAPI, DesktopDir: "com.qodercn.app.stable",
-			CLIDir: ".qoder-cn", Marker: "qoder_cn", SupportsIDE: false,
-			WindowsExes: []string{"Qoder CN.exe", "QoderCN.exe"}, IsCN: true,
+			IDEDataDir: "QoderCN", CLIDir: ".qoder-cn", Marker: "qoder_cn", SupportsIDE: true,
+			WindowsExes: []string{"Qoder CN.exe", "QoderCN.exe", "Qoder CN IDE.exe"}, IsCN: true,
 		}
 	}
 	return channelSpec{
 		Channel: ChannelGlobal, DisplayName: "Qoder", Website: qoderGlobalWebsite,
 		OpenAPIBase: qoderGlobalOpenAPI, DesktopDir: "com.qoder.app.stable",
-		CLIDir: ".qoder", Marker: "qoder", SupportsIDE: true,
+		IDEDataDir: "Qoder", CLIDir: ".qoder", Marker: "qoder", SupportsIDE: true,
 		WindowsExes: []string{"Qoder.exe"}, IsCN: false,
 	}
 }
@@ -250,7 +251,10 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		},
 		PathKeys: []spi.PathKeySpec{
 			{Key: ChannelCN, Label: "Qoder CN 客户端路径"},
+			{Key: "qoder_cn_ide", Label: "Qoder CN IDE 路径"},
+			{Key: "qoder_cn_cli", Label: "Qoder CN CLI (qoderclicn)"},
 			{Key: ChannelGlobal, Label: "Qoder 国际版路径"},
+			{Key: "qoder_cli", Label: "Qoder CLI (qodercli)"},
 		},
 	}
 }

@@ -174,7 +174,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 
 	var liveUserID, liveToken string
 	if p.svc.Host != nil && p.svc.Host.Creds() != nil {
-		if u, tok, found, err := p.svc.Host.Creds().ReadWithUser(zedCredTarget()); err == nil && found {
+		if u, tok, found, err := p.svc.Host.Creds().ReadWithUser(zedCredSpec("")); err == nil && found {
 			liveUserID = strings.TrimSpace(u)
 			liveToken = strings.TrimSpace(string(tok))
 		}
@@ -203,7 +203,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 		DisplayName:     "Zed",
 		Detected:        exe.ExePath != "" || signedIn,
 		Running:         running,
-		CredentialPath:  winCredTarget,
+		CredentialPath:  zedCredTarget(),
 		ClientExePath:   exe.ExePath,
 		ClientExeExists: exe.ExePath != "",
 		InstallKind:     exe.InstallKind,

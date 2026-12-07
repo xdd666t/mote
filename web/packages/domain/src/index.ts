@@ -13,6 +13,7 @@ export interface BehaviorSettings {
   readonly closeToTray: boolean;
   readonly openAtLogin: boolean;
   readonly startMinimizedToTray: boolean;
+  readonly hideDockIcon?: boolean;
   readonly downloadMirrorPrefix: string;
 }
 
@@ -43,6 +44,7 @@ export interface SettingsSnapshot {
   readonly enginesDir: string;
   readonly backupsDir: string;
   readonly appVersion: string;
+  readonly hostOs?: string;
   readonly nativeReady: boolean;
 }
 
@@ -83,6 +85,7 @@ export const DefaultAppSettings: AppSettings = {
     closeToTray: true,
     openAtLogin: false,
     startMinimizedToTray: true,
+    hideDockIcon: false,
     downloadMirrorPrefix: "",
   },
 };
@@ -139,6 +142,7 @@ export function normalizeSettingsSnapshot(raw: unknown): SettingsSnapshot {
         closeToTray: typeof beh.closeToTray === "boolean" ? beh.closeToTray : true,
         openAtLogin,
         startMinimizedToTray: typeof beh.startMinimizedToTray === "boolean" ? beh.startMinimizedToTray : true,
+        hideDockIcon: typeof beh.hideDockIcon === "boolean" ? beh.hideDockIcon : false,
         downloadMirrorPrefix: typeof beh.downloadMirrorPrefix === "string" ? beh.downloadMirrorPrefix : "",
       },
     },
@@ -147,6 +151,7 @@ export function normalizeSettingsSnapshot(raw: unknown): SettingsSnapshot {
     enginesDir: typeof obj.enginesDir === "string" ? obj.enginesDir : "",
     backupsDir: typeof obj.backupsDir === "string" ? obj.backupsDir : "",
     appVersion: typeof obj.appVersion === "string" ? obj.appVersion : "0.1.0",
+    hostOs: typeof obj.hostOs === "string" ? obj.hostOs : undefined,
     nativeReady,
   };
 }

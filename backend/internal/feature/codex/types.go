@@ -100,9 +100,11 @@ type Settings struct {
 	SyncWSL              bool                      `json:"syncWsl"`
 	WSLConfigDir         string                    `json:"wslConfigDir,omitempty"`
 	RestartAppOnSwitch   bool                      `json:"restartAppOnSwitch"`
-	SpecifiedAppPath     string                    `json:"specifiedAppPath,omitempty"`
-	SyncOpenCodeOnSwitch bool                      `json:"syncOpenCodeOnSwitch"`
-	SyncOpenClawOnSwitch bool                      `json:"syncOpenClawOnSwitch"`
+	SpecifiedAppPath        string                    `json:"specifiedAppPath,omitempty"`
+	SyncOpenCodeOnSwitch    bool                      `json:"syncOpenCodeOnSwitch"`
+	RestartOpenCodeOnSwitch bool                      `json:"restartOpenCodeOnSwitch"`
+	SyncOpenClawOnSwitch    bool                      `json:"syncOpenClawOnSwitch"`
+	SyncHermesOnSwitch      bool                      `json:"syncHermesOnSwitch"`
 }
 
 // APIKeyInput 是新增/编辑 Codex API Key 账号的入参。

@@ -22,9 +22,21 @@ import (
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/platform"
 )
 
-const agWinCredMaxPayloadBytes = 2560
+const (
+	agWinCredMaxPayloadBytes = 2560
+	agKeyringService         = "gemini"
+)
+
+func agCredSpec() platform.CredentialSpec {
+	return platform.CredentialSpec{
+		Service:       agKeyringService,
+		Account:       agWinCredUser,
+		WindowsTarget: agWinCredTarget,
+	}
+}
 
 type systemCredentialPayload struct {
 	Token struct {
@@ -42,8 +54,8 @@ func (p *Plugin) fallbackPath() string {
 }
 
 func (p *Plugin) detectLocalCredential() (bool, string) {
-	if raw, found, err := p.svc.Host.Creds().Read(agWinCredTarget); err == nil && found && len(raw) > 0 {
-		return true, hostenv.OSCredentialStoreLabel() + " (" + agWinCredTarget + ")"
+	if raw, found, err := p.svc.Host.Creds().Read(agCredSpec()); err == nil && found && len(raw) > 0 {
+		return true, hostenv.OSCredentialStoreLabel() + " (" + agCredSpec().DisplayLabel() + ")"
 	}
 	fb := p.fallbackPath()
 	if hostenv.FileExistsRegular(fb) {
@@ -56,7 +68,7 @@ func (p *Plugin) detectLocalCredential() (bool, string) {
 }
 
 func (p *Plugin) extractLocalRefreshToken() (string, error) {
-	if raw, found, err := p.svc.Host.Creds().Read(agWinCredTarget); err == nil && found {
+	if raw, found, err := p.svc.Host.Creds().Read(agCredSpec()); err == nil && found {
 		if rt := parseSystemRefreshToken(raw); rt != "" {
 			return rt, nil
 		}
@@ -179,11 +191,20 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	}
 	snapID := ""
 	if p.svc.SwitchSafety != nil {
-		snapID = p.svc.SwitchSafety.CaptureSnapshot(PlatformID, snapFiles, [][2]string{{agWinCredTarget, agWinCredUser}})
+		snapID = p.svc.SwitchSafety.CaptureSnapshot(PlatformID, snapFiles, []platform.CredentialSpec{agCredSpec()})
 	}
 
 	target := strings.ToLower(strings.TrimSpace(opts.Target))
 	var warns []string
+	var hubsToRestart []agHubSnapshot
+	if runtime.GOOS == "darwin" && p.svc.Host != nil && !p.svc.Host.IsolatedHost() && target != "cli" {
+		hubTarget := spi.NonEmptyOr(target, "desktop")
+		if hubs := snapshotMacSharedHubs(p.svc.Host.HomeDir(), hubTarget, cfg.SyncIDE && restartClient); len(hubs) > 0 {
+			var hubWarns []string
+			hubsToRestart, hubWarns = stopMacSharedHubs(ctx, hubs)
+			warns = append(warns, hubWarns...)
+		}
+	}
 	if restartClient && target != "cli" {
 		if p.svc.SwitchSafety != nil {
 			p.svc.SwitchSafety.EmitStage(taskID, 2, 4, acc.Identity, "正在关闭 Antigravity 客户端进程树")
@@ -214,13 +235,13 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		credPayload = []byte("go-keyring-base64:" + base64.StdEncoding.EncodeToString(payloadBytes))
 	}
 	writtenTargets := make([]string, 0, 5)
-	if err = p.svc.Host.Creds().Write(agWinCredTarget, agWinCredUser, credPayload); err != nil {
+	if err = p.svc.Host.Creds().Write(agCredSpec(), credPayload); err != nil {
 		if runtime.GOOS == "windows" {
 			return spi.SwitchResult{}, fmt.Errorf("写入 Antigravity 系统凭据失败: %w", err)
 		}
 		warns = append(warns, fmt.Sprintf("写入 %s 失败（已回退磁盘凭据文件）: %v", hostenv.OSCredentialStoreLabel(), err))
 	} else {
-		writtenTargets = append(writtenTargets, "Keyring:"+agWinCredTarget)
+		writtenTargets = append(writtenTargets, "Keyring:"+agCredSpec().DisplayLabel())
 	}
 	if err = persistence.AtomicWriteFile(fbPath, payloadBytes, 0o600); err != nil {
 		return spi.SwitchResult{}, fmt.Errorf("写入 Antigravity 桌面回退凭据失败: %w", err)
@@ -260,6 +281,9 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		} else {
 			restarted = true
 		}
+	}
+	if len(hubsToRestart) > 0 {
+		warns = append(warns, restartMacSharedHubs(ctx, hubsToRestart)...)
 	}
 	warnText := strings.Join(warns, "；")
 	writtenStr := strings.Join(writtenTargets, " | ")

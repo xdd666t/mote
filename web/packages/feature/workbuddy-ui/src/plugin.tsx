@@ -7,6 +7,7 @@ import {
   ActiveWorkBuddySummary,
   FloatingWorkBuddyBody,
   WorkBuddyAutoGuardSection,
+  WorkBuddyLinkageSection,
   WorkBuddyPartitionPickerExtra,
   WorkBuddyRegionFilterExtra,
   WorkBuddyToolbarExtra,
@@ -137,4 +138,5 @@ export const workbuddyAIPlugin: AIPlatformClientPlugin<
   renderImportAuthExtras: (ctx) => <WorkBuddyPartitionPickerExtra ctx={ctx} />,
   renderImportTokenExtras: (ctx) => <WorkBuddyPartitionPickerExtra ctx={ctx} />,
   renderAutoGuardSection: (ctx) => <WorkBuddyAutoGuardSection ctx={ctx} />,
+  renderLinkageSettingsSection: (ctx) => <WorkBuddyLinkageSection ctx={ctx} />,
 };

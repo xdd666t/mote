@@ -91,4 +91,5 @@ export interface WorkBuddySettings {
     readonly startTime: string;
     readonly endTime: string;
   };
+  readonly shareSessionsOnSwitch?: boolean;
 }

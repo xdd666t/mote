@@ -171,8 +171,9 @@ type AutoCheckinConfig struct {
 }
 
 type Settings struct {
-	Alert       AlertConfig       `json:"alert"`
-	AutoCheckin AutoCheckinConfig `json:"autoCheckin"`
+	Alert                 AlertConfig       `json:"alert"`
+	AutoCheckin           AutoCheckinConfig `json:"autoCheckin"`
+	ShareSessionsOnSwitch bool              `json:"shareSessionsOnSwitch"`
 }
 
 func DefaultSettings() Settings {

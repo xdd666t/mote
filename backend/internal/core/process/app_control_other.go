@@ -23,6 +23,14 @@ func resolveLaunchCommandPlatform(opts LaunchDetachedOptions) (string, []string)
 	return strings.TrimSpace(opts.Executable), opts.Args
 }
 
+func prepareLaunchPIDTrackPlatform(_ LaunchDetachedOptions, _ string) map[uint32]struct{} {
+	return nil
+}
+
+func resolveLaunchedPIDPlatform(_ LaunchDetachedOptions, _ string, rawPID int, _ map[uint32]struct{}) int {
+	return rawPID
+}
+
 func stopProcessTreePlatform(_ context.Context, _ []string, _ []string, _ time.Duration) error {
 	return nil
 }
@@ -49,6 +57,10 @@ func findPIDsByImageAndCmdlinePlatform(_ []string, _ string) []uint32 {
 
 func focusWindowByPIDPlatform(_ uint32) bool {
 	return false
+}
+
+func snapshotProcessesPlatform() []ProcessSnapshotEntry {
+	return nil
 }
 
 func detectStoreAppPlatform(_ []string, _ []string, _ []string) (StoreAppInfo, bool) {

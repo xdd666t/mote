@@ -538,3 +538,6 @@ func (m *TaskbarOverlayManager) syncWindowOnUIThread(refreshGeometry bool) {
 	m.systemLightTheme = light
 	m.mu.Unlock()
 }
+
+// AttachSharedTrayController 在 Windows 上为空操作（Windows 使用独立 Win32 任务栏胶囊窗口）。
+func (m *TaskbarOverlayManager) AttachSharedTrayController(_ *TrayController) {}

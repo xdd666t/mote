@@ -9,9 +9,118 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var rePlistBundleID = regexp.MustCompile(`(?s)<key>\s*CFBundleIdentifier\s*</key>\s*<string>\s*([^<\s]+)\s*</string>`)
+
+func resolveDarwinBundleID(appBundle string) string {
+	raw, err := os.ReadFile(filepath.Join(appBundle, "Contents", "Info.plist"))
+	if err == nil {
+		if m := rePlistBundleID.FindSubmatch(raw); len(m) == 2 {
+			if id := strings.TrimSpace(string(m[1])); id != "" {
+				return id
+			}
+		}
+	}
+	if out, err := exec.Command("/usr/libexec/PlistBuddy", "-c", "Print :CFBundleIdentifier", filepath.Join(appBundle, "Contents", "Info.plist")).Output(); err == nil {
+		return strings.TrimSpace(string(out))
+	}
+	return ""
+}
+
+func extractDarwinBundlePath(exePath string) string {
+	norm := filepath.ToSlash(strings.TrimSpace(exePath))
+	if idx := strings.Index(strings.ToLower(norm), ".app/"); idx > 0 {
+		return filepath.FromSlash(norm[:idx+4])
+	}
+	if strings.HasSuffix(strings.ToLower(norm), ".app") {
+		return filepath.FromSlash(norm)
+	}
+	return ""
+}
+
+func prepareLaunchPIDTrackPlatform(opts LaunchDetachedOptions, resolvedExe string) map[uint32]struct{} {
+	if resolvedExe != "/usr/bin/open" || !strings.HasSuffix(strings.ToLower(strings.TrimSpace(opts.Executable)), ".app") {
+		return nil
+	}
+	bin := resolveDarwinBundleBinary(strings.TrimSpace(opts.Executable))
+	if bin == "" {
+		return nil
+	}
+	pids := findPIDsByImageNamesPlatform([]string{filepath.Base(bin)})
+	set := make(map[uint32]struct{}, len(pids))
+	for _, p := range pids {
+		set[p] = struct{}{}
+	}
+	return set
+}
+
+func resolveLaunchedPIDPlatform(opts LaunchDetachedOptions, resolvedExe string, rawPID int, beforePIDs map[uint32]struct{}) int {
+	if resolvedExe != "/usr/bin/open" || beforePIDs == nil {
+		return rawPID
+	}
+	bin := resolveDarwinBundleBinary(strings.TrimSpace(opts.Executable))
+	if bin == "" {
+		return rawPID
+	}
+	imgName := filepath.Base(bin)
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		for _, pid := range findPIDsByImageNamesPlatform([]string{imgName}) {
+			if _, existed := beforePIDs[pid]; !existed && pid != 0 {
+				return int(pid)
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return rawPID
+}
+
+func gracefulQuitUnixPlatform(ctx context.Context, want map[string]struct{}, filters []string, collectTargets func() []uint32) bool {
+	entries := snapshotUnixProcesses()
+	seenBundles := make(map[string]struct{})
+	for _, e := range entries {
+		if !matchUnixProcEntry(e, want, filters) {
+			continue
+		}
+		bundle := extractDarwinBundlePath(e.Exe)
+		if bundle == "" {
+			bundle = extractDarwinBundlePath(e.Cmdline)
+		}
+		if bundle == "" {
+			continue
+		}
+		bid := resolveDarwinBundleID(bundle)
+		if bid == "" {
+			continue
+		}
+		if _, dup := seenBundles[bid]; dup {
+			continue
+		}
+		seenBundles[bid] = struct{}{}
+		qCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_ = exec.CommandContext(qCtx, "/usr/bin/osascript", "-e", fmt.Sprintf(`tell application id "%s" to quit`, appleScriptEscape(bid))).Run()
+		cancel()
+	}
+	if len(seenBundles) == 0 {
+		return false
+	}
+	deadline := time.Now().Add(2500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if len(collectTargets()) == 0 {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	return len(collectTargets()) == 0
+}
 
 func snapshotUnixProcesses() []unixProcEntry {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -95,6 +204,64 @@ func appleScriptEscape(s string) string {
 
 func launchCommandInTerminalPlatform(workDir string, command string, extraEnv []string, removeEnv []string) error {
 	script := buildUnixTerminalShellScript(workDir, command, extraEnv, removeEnv)
+	interactiveScript := script + "; exec ${SHELL:-/bin/zsh}"
+
+	// 优先检测现代 macOS 终端（Ghostty / Warp / WezTerm / Kitty / Alacritty / iTerm2）
+	type appTermSpec struct {
+		appPath string
+		binPath string
+		args    []string
+	}
+	modernTerms := []appTermSpec{
+		{
+			appPath: "/Applications/Ghostty.app",
+			binPath: "/Applications/Ghostty.app/Contents/MacOS/ghostty",
+			args:    []string{"-e", "/bin/sh", "-lc", interactiveScript},
+		},
+		{
+			appPath: "/Applications/WezTerm.app",
+			binPath: "/Applications/WezTerm.app/Contents/MacOS/wezterm",
+			args:    []string{"start", "--", "/bin/sh", "-lc", interactiveScript},
+		},
+		{
+			appPath: "/Applications/kitty.app",
+			binPath: "/Applications/kitty.app/Contents/MacOS/kitty",
+			args:    []string{"/bin/sh", "-lc", interactiveScript},
+		},
+		{
+			appPath: "/Applications/Alacritty.app",
+			binPath: "/Applications/Alacritty.app/Contents/MacOS/alacritty",
+			args:    []string{"-e", "/bin/sh", "-lc", interactiveScript},
+		},
+	}
+	for _, spec := range modernTerms {
+		if _, err := os.Stat(spec.binPath); err != nil {
+			continue
+		}
+		cmd := exec.Command(spec.binPath, spec.args...)
+		configureDetachedCommand(cmd)
+		if strings.TrimSpace(workDir) != "" {
+			cmd.Dir = strings.TrimSpace(workDir)
+		}
+		if err := cmd.Start(); err == nil {
+			_ = cmd.Process.Release()
+			return nil
+		}
+	}
+
+	if _, err := os.Stat("/Applications/Warp.app"); err == nil {
+		tmpFile, fErr := os.CreateTemp("", "mote-warp-*.command")
+		if fErr == nil {
+			_, _ = tmpFile.WriteString("#!/bin/sh\n" + interactiveScript + "\n")
+			_ = tmpFile.Chmod(0o700)
+			_ = tmpFile.Close()
+			if exec.Command("/usr/bin/open", "-a", "/Applications/Warp.app", tmpFile.Name()).Run() == nil {
+				return nil
+			}
+			_ = os.Remove(tmpFile.Name())
+		}
+	}
+
 	if _, err := os.Stat("/Applications/iTerm.app"); err == nil {
 		as := fmt.Sprintf(`tell application "iTerm"
 	activate

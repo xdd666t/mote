@@ -14,14 +14,17 @@ const trayCoalesceWindow = 150 * time.Millisecond
 
 // TrayController 负责 150ms 合并防抖刷新系统托盘菜单与悬停摘要（纯契约渲染，零业务模块耦合）。
 type TrayController struct {
-	mu       sync.Mutex
-	tray     *mygo.Tray
-	cb       TrayCallbacks
-	pending  *contract.TrayContribution
-	timer    *time.Timer
-	stopCh   chan struct{}
-	retrying bool
-	closed   bool
+	mu               sync.Mutex
+	tray             *mygo.Tray
+	cb               TrayCallbacks
+	pending          *contract.TrayContribution
+	lastContrib      *contract.TrayContribution
+	menuPrefixFn     func() []*mygo.MenuItem
+	clickOverrideFn  func() bool
+	timer            *time.Timer
+	stopCh           chan struct{}
+	retrying         bool
+	closed           bool
 }
 
 func NewTrayController(tray *mygo.Tray, cb TrayCallbacks) *TrayController {
@@ -51,6 +54,115 @@ func (c *TrayController) AttachTray(tray *mygo.Tray) {
 	c.mu.Unlock()
 	if old != nil && old != tray {
 		old.Destroy()
+	}
+}
+
+// SetMenuPrefixProvider 注册顶部监控/浮窗菜单注入器（macOS/Linux 单托盘合一使用）。
+func (c *TrayController) SetMenuPrefixProvider(fn func() []*mygo.MenuItem) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.menuPrefixFn = fn
+	c.mu.Unlock()
+}
+
+// SetClickOverride 注册托盘左键点击拦截回调（返回 true 表示已消费点击）。
+func (c *TrayController) SetClickOverride(fn func() bool) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.clickOverrideFn = fn
+	c.mu.Unlock()
+}
+
+// HandleLeftClick 由托盘左键回调触发：优先走自定义拦截器，否则唤起主窗。
+func (c *TrayController) HandleLeftClick() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	override := c.clickOverrideFn
+	onShow := c.cb.OnShowWindow
+	c.mu.Unlock()
+	if override != nil && override() {
+		return
+	}
+	if onShow != nil {
+		go onShow()
+	}
+}
+
+// SetTitle 原地更新单托盘菜单栏标题（不重建菜单）。
+func (c *TrayController) SetTitle(title string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	tray := c.tray
+	closed := c.closed
+	c.mu.Unlock()
+	if !closed && tray != nil {
+		tray.SetTitle(title)
+	}
+}
+
+// SetToolTip 原地更新单托盘悬停文案（不重建菜单，避免打断 Linux 菜单展开）。
+func (c *TrayController) SetToolTip(tip string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	tray := c.tray
+	closed := c.closed
+	c.mu.Unlock()
+	if !closed && tray != nil {
+		tray.SetToolTip(tip)
+	}
+}
+
+// AnchorRect 返回当前托盘图标屏幕矩形（用于 macOS 浮窗锚定）。
+func (c *TrayController) AnchorRect() (contract.TaskbarAnchorRect, bool) {
+	if c == nil {
+		return contract.TaskbarAnchorRect{}, false
+	}
+	c.mu.Lock()
+	tray := c.tray
+	closed := c.closed
+	c.mu.Unlock()
+	if closed || tray == nil {
+		return contract.TaskbarAnchorRect{}, false
+	}
+	b := tray.Bounds()
+	return contract.TaskbarAnchorRect{
+		Left:   b.X,
+		Top:    b.Y,
+		Right:  b.X + b.Width,
+		Bottom: b.Y + b.Height,
+	}, true
+}
+
+// RequestMenuRefresh 按防抖节奏重建单托盘菜单（复用最近一次业务贡献）。
+func (c *TrayController) RequestMenuRefresh() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.tray == nil {
+		return
+	}
+	if c.pending == nil {
+		if c.lastContrib != nil {
+			cp := *c.lastContrib
+			c.pending = &cp
+		} else {
+			c.pending = &contract.TrayContribution{}
+		}
+	}
+	if c.timer == nil {
+		c.timer = time.AfterFunc(trayCoalesceWindow, c.flush)
 	}
 }
 
@@ -121,13 +233,22 @@ func (c *TrayController) flush() {
 		return
 	}
 	contrib := c.pending
+	c.lastContrib = contrib
 	c.pending = nil
 	c.timer = nil
 	tray := c.tray
 	cb := c.cb
+	prefixFn := c.menuPrefixFn
 	c.mu.Unlock()
 
-	items := BuildTrayMenuItems(contrib, cb)
+	var items []*mygo.MenuItem
+	if prefixFn != nil {
+		if pref := prefixFn(); len(pref) > 0 {
+			items = append(items, pref...)
+			items = append(items, mygo.Separator())
+		}
+	}
+	items = append(items, BuildTrayMenuItems(contrib, cb)...)
 	tray.SetMenu(mygo.NewMenu(items))
 	tray.SetToolTip(BuildTrayTooltip(contrib))
 }

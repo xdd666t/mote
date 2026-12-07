@@ -40,11 +40,14 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	cliDir := p.cliDir(ch)
 	cliFile := filepath.Join(cliDir, qoderCLIUserFile)
 
+	gs := p.svc.Store.GetGlobalSettings(ctx)
+	ideRoot := p.ideDataRootForChannel(ch, gs.CustomClientPaths)
+	ideDB := filepath.Join(ideRoot, "User", "globalStorage", "state.vscdb")
 	backupFiles := []string{deskFile, cliFile}
 	if spec.SupportsIDE {
-		backupFiles = append(backupFiles, p.ideStateDBPath())
+		backupFiles = append(backupFiles, ideDB)
 	}
-	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
+	restart := gs.RestartOnSwitch
 	if opts.RestartClient != nil {
 		restart = *opts.RestartClient
 	}
@@ -85,9 +88,9 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		}
 	}
 
-	// 3. 仅国际版支持写入 Qoder IDE state.vscdb（单事务 BEGIN IMMEDIATE）
-	if spec.SupportsIDE && hostenv.FileExistsRegular(p.ideStateDBPath()) {
-		if err := p.injectIDEStateDBAt(p.ideDataRoot(), p.ideStateDBPath(), creds.UserInfoRaw, creds.UserPlanRaw, creds.CreditUsageRaw, accessTok, refreshTok); err == nil {
+	// 3. 写入对应渠道 Qoder IDE / Qoder CN IDE state.vscdb（单事务 BEGIN IMMEDIATE）
+	if spec.SupportsIDE && hostenv.FileExistsRegular(ideDB) {
+		if err := p.injectIDEStateDBAt(ch, ideRoot, ideDB, creds.UserInfoRaw, creds.UserPlanRaw, creds.CreditUsageRaw, accessTok, refreshTok); err == nil {
 			written = append(written, "IDE")
 		}
 	}
@@ -111,7 +114,15 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	restarted := false
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在启动 "+spec.DisplayName)
-		if err := p.LaunchClient(ctx, ch); err != nil {
+		launchTarget := ch
+		if strings.EqualFold(strings.TrimSpace(opts.Target), "cli") {
+			if spec.IsCN {
+				launchTarget = "qoder_cn_cli"
+			} else {
+				launchTarget = "qoder_cli"
+			}
+		}
+		if err := p.LaunchClient(ctx, launchTarget); err != nil {
 			warn = err.Error()
 		} else {
 			restarted = true
@@ -149,7 +160,7 @@ func buildClientProfile(acc spi.StoredAccount, pl Payload, info map[string]any, 
 	}
 }
 
-func (p *Plugin) injectIDEStateDBAt(ideRoot, dbPath string, info, plan, usage map[string]any, accessTok, refreshTok string) error {
+func (p *Plugin) injectIDEStateDBAt(ch, ideRoot, dbPath string, info, plan, usage map[string]any, accessTok, refreshTok string) error {
 	if !hostenv.IsElectronSafeStorageReady(ideRoot) {
 		return errors.New("Qoder IDE 安全存储目录尚未初始化")
 	}
@@ -165,7 +176,7 @@ func (p *Plugin) injectIDEStateDBAt(ideRoot, dbPath string, info, plan, usage ma
 	if refreshTok != "" {
 		infoCopy["refreshToken"] = refreshTok
 	}
-	infoCopy["login_source"] = "qoder"
+	infoCopy["login_source"] = specForChannel(ch).Marker
 
 	encodeBuffer := func(v map[string]any) (string, error) {
 		raw, err := json.Marshal(v)
@@ -225,7 +236,12 @@ func (p *Plugin) HostDataRoots() []string {
 	if p.svc.Host == nil {
 		return nil
 	}
-	return []string{p.desktopDir(ChannelCN), p.desktopDir(ChannelGlobal), p.ideDataRoot()}
+	return []string{
+		p.desktopDir(ChannelCN),
+		p.desktopDir(ChannelGlobal),
+		p.ideDataRootForChannel(ChannelCN, nil),
+		p.ideDataRootForChannel(ChannelGlobal, nil),
+	}
 }
 
 func (p *Plugin) HostExtensionsDirs() []string {
@@ -304,8 +320,22 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 			_ = os.Remove(filepath.Join(req.Instance.ProfileDir, ov))
 		}
 		if spec.SupportsIDE {
-			_ = p.injectIDEStateDBAt(req.Instance.ProfileDir, filepath.Join(req.Instance.ProfileDir, "User", "globalStorage", "state.vscdb"), creds.UserInfoRaw, creds.UserPlanRaw, creds.CreditUsageRaw, accessTok, refreshTok)
+			_ = p.injectIDEStateDBAt(ch, req.Instance.ProfileDir, filepath.Join(req.Instance.ProfileDir, "User", "globalStorage", "state.vscdb"), creds.UserInfoRaw, creds.UserPlanRaw, creds.CreditUsageRaw, accessTok, refreshTok)
 		}
+	}
+	if req.Instance.LaunchMode == "cli" {
+		bin := p.detectCLIBinaryForChannel(ch, req.CustomPaths)
+		if bin == "" {
+			return spi.InstanceLaunchSpec{}, fmt.Errorf("未检测到 %s CLI 可执行文件，请在设置中指定路径", specForChannel(ch).DisplayName)
+		}
+		cmd := `"` + bin + `"`
+		if len(req.ExtraArgs) > 0 {
+			cmd += " " + strings.Join(req.ExtraArgs, " ")
+		}
+		return spi.InstanceLaunchSpec{
+			UseTerminal: true, TerminalCommand: cmd, WorkDir: req.Instance.WorkDir,
+			ExtraEnv: append(baseEnv, req.ProxyEnv...), RemoveEnv: req.ProxyRemoveEnv, SkipEditorPrefSync: true,
+		}, nil
 	}
 	exe := p.resolveChannelExecutable(ch, req.CustomPaths)
 	if exe.ExePath == "" {

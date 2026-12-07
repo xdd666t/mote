@@ -205,29 +205,65 @@ export const CodeBuddyPartitionPickerExtra: React.FC<{
   readonly ctx: PlatformImportTabExtraContext;
 }> = ({ ctx }) => {
   const cur = ctx.partitionKey === "codebuddy" ? "codebuddy" : "codebuddy_cn";
+  const isWxQR = ctx.oauthMode === "wxide_qr";
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-        CodeBuddy 分区（严格隔离）：
-      </span>
-      {CODEBUDDY_PARTITION_OPTIONS.map((opt) => {
-        const active = cur === opt.id;
-        return (
-          <button
-            key={opt.id}
-            type="button"
-            onClick={() => ctx.onChangePartitionKey(opt.id)}
-            className="h-6 rounded-full px-2.5 text-[11px] font-medium cursor-pointer transition-colors"
-            style={{
-              backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
-              color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-              border: active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
-            }}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+          CodeBuddy 分区（严格隔离）：
+        </span>
+        {CODEBUDDY_PARTITION_OPTIONS.map((opt) => {
+          const active = cur === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => {
+                ctx.onChangePartitionKey(opt.id);
+                if (opt.id !== "codebuddy_cn" && ctx.onChangeOAuthMode) {
+                  ctx.onChangeOAuthMode("browser");
+                }
+              }}
+              className="h-6 rounded-full px-2.5 text-[11px] font-medium cursor-pointer transition-colors"
+              style={{
+                backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
+                color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                border: active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+              }}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+      {ctx.onChangeOAuthMode && cur === "codebuddy_cn" && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+            CN 登录通道：
+          </span>
+          {[
+            { id: "browser", label: "网页 OAuth 授权" },
+            { id: "wxide_qr", label: "微信开发者工具扫码" },
+          ].map((m) => {
+            const active = m.id === "wxide_qr" ? isWxQR : !isWxQR;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => ctx.onChangeOAuthMode?.(m.id)}
+                className="h-6 rounded-full px-2.5 text-[11px] font-medium cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
+                  color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                  border: active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+                }}
+              >
+                {m.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

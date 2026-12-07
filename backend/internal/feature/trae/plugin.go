@@ -154,26 +154,44 @@ func (p *Plugin) resolveVariantExecutable(variant string, customPaths map[string
 		macApps := []string{spec.DataDirName + ".app"}
 		linuxBins := []string{strings.ToLower(strings.ReplaceAll(spec.DataDirName, " ", "-"))}
 		if spec.Variant == VariantCN {
+			macApps = append(macApps, "TraeWork CN.app", "TraeWork.app")
+		} else if spec.Variant == VariantGlobal {
 			macApps = append(macApps, "TraeWork.app")
 		}
-		if found := hostenv.FindDesktopApp(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), macApps, linuxBins, []string{"/usr/bin/" + linuxBins[0], "/opt/" + spec.DataDirName + "/" + linuxBins[0]}); found != "" {
+		for _, appName := range macApps {
+			if found := hostenv.FindDesktopApp(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), []string{appName}, nil, nil); found != "" && traeAppMatchesVariant(found, spec.Variant) {
+				return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
+			}
+		}
+		if found := hostenv.FindDesktopApp(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), nil, linuxBins, []string{"/usr/bin/" + linuxBins[0], "/opt/" + spec.DataDirName + "/" + linuxBins[0]}); found != "" {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
 		}
 	}
 	if runtime.GOOS == "windows" && p.svc.Host != nil {
 		local := p.svc.Host.LocalAppDir()
-		dirs := []string{
-			filepath.Join(local, "Programs", spec.DataDirName),
-			filepath.Join(local, spec.DataDirName),
+		folderNames := []string{spec.DataDirName}
+		exeNames := append([]string(nil), spec.WindowsExes...)
+		if spec.Variant == VariantCN {
+			folderNames = append(folderNames, "TraeWork CN", "TraeWork")
+			exeNames = append(exeNames, "TraeWork CN.exe", "TraeWork.exe")
+		} else if spec.Variant == VariantGlobal {
+			folderNames = append(folderNames, "TraeWork")
+			exeNames = append(exeNames, "TraeWork.exe")
+		}
+		var dirs []string
+		for _, fn := range folderNames {
+			dirs = append(dirs, filepath.Join(local, "Programs", fn), filepath.Join(local, fn))
 		}
 		if !p.svc.Host.IsolatedHost() {
 			if pf := os.Getenv("PROGRAMFILES"); pf != "" {
-				dirs = append(dirs, filepath.Join(pf, spec.DataDirName))
+				for _, fn := range folderNames {
+					dirs = append(dirs, filepath.Join(pf, fn))
+				}
 			}
 		}
 		for _, dir := range dirs {
-			for _, exe := range spec.WindowsExes {
-				if cand := filepath.Join(dir, exe); hostenv.FileExistsRegular(cand) {
+			for _, exe := range exeNames {
+				if cand := filepath.Join(dir, exe); hostenv.FileExistsRegular(cand) && traeAppMatchesVariant(cand, spec.Variant) {
 					return spi.ExecutableTarget{InstallKind: "exe", ExePath: cand}
 				}
 			}

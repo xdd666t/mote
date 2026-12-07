@@ -60,14 +60,50 @@ func resolveLaunchCommandPlatform(opts LaunchDetachedOptions) (string, []string)
 	return strings.TrimSpace(opts.Executable), opts.Args
 }
 
+func prepareLaunchPIDTrackPlatform(_ LaunchDetachedOptions, _ string) map[uint32]struct{} {
+	return nil
+}
+
+func resolveLaunchedPIDPlatform(_ LaunchDetachedOptions, _ string, rawPID int, _ map[uint32]struct{}) int {
+	return rawPID
+}
+
+func gracefulQuitUnixPlatform(_ context.Context, _ map[string]struct{}, _ []string, _ func() []uint32) bool {
+	return false
+}
+
 func focusWindowByPIDPlatform(pid uint32) bool {
 	if pid == 0 {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	pidStr := strconv.FormatUint(uint64(pid), 10)
+
+	// Wayland 合成器优先（Hyprland / Sway / KDE Plasma Wayland）
+	if strings.TrimSpace(os.Getenv("WAYLAND_DISPLAY")) != "" {
+		if hypr, err := exec.LookPath("hyprctl"); err == nil {
+			if exec.CommandContext(ctx, hypr, "dispatch", "focuswindow", "pid:"+pidStr).Run() == nil {
+				return true
+			}
+		}
+		if sway, err := exec.LookPath("swaymsg"); err == nil {
+			if exec.CommandContext(ctx, sway, fmt.Sprintf("[pid=%s]", pidStr), "focus").Run() == nil {
+				return true
+			}
+		}
+		if kdo, err := exec.LookPath("kdotool"); err == nil {
+			if out, rErr := exec.CommandContext(ctx, kdo, "search", "--pid", pidStr).Output(); rErr == nil {
+				ids := strings.Fields(string(out))
+				if len(ids) > 0 && exec.CommandContext(ctx, kdo, "windowactivate", ids[0]).Run() == nil {
+					return true
+				}
+			}
+		}
+	}
+
 	if xdo, err := exec.LookPath("xdotool"); err == nil {
-		if out, rErr := exec.CommandContext(ctx, xdo, "search", "--pid", strconv.FormatUint(uint64(pid), 10)).Output(); rErr == nil {
+		if out, rErr := exec.CommandContext(ctx, xdo, "search", "--pid", pidStr).Output(); rErr == nil {
 			lines := strings.Fields(string(out))
 			if len(lines) > 0 {
 				return exec.CommandContext(ctx, xdo, "windowactivate", lines[0]).Run() == nil
@@ -76,7 +112,6 @@ func focusWindowByPIDPlatform(pid uint32) bool {
 	}
 	if wmctrl, err := exec.LookPath("wmctrl"); err == nil {
 		if out, rErr := exec.CommandContext(ctx, wmctrl, "-lp").Output(); rErr == nil {
-			pidStr := strconv.FormatUint(uint64(pid), 10)
 			for _, line := range strings.Split(string(out), "\n") {
 				fields := strings.Fields(line)
 				if len(fields) >= 3 && fields[2] == pidStr {
@@ -100,9 +135,13 @@ func launchCommandInTerminalPlatform(workDir string, command string, extraEnv []
 	}
 	candidates = append(candidates,
 		termSpec{bin: "x-terminal-emulator", args: []string{"-e", "sh", "-lc", shellScript}},
+		termSpec{bin: "ptyxis", args: []string{"--", "sh", "-lc", shellScript}},
+		termSpec{bin: "ghostty", args: []string{"-e", "sh", "-lc", shellScript}},
 		termSpec{bin: "gnome-terminal", args: []string{"--", "sh", "-lc", shellScript}},
 		termSpec{bin: "konsole", args: []string{"-e", "sh", "-lc", shellScript}},
 		termSpec{bin: "xfce4-terminal", args: []string{"-e", fmt.Sprintf("sh -lc %s", shellSingleQuote(shellScript))}},
+		termSpec{bin: "tilix", args: []string{"-e", fmt.Sprintf("sh -lc %s", shellSingleQuote(shellScript))}},
+		termSpec{bin: "foot", args: []string{"sh", "-lc", shellScript}},
 		termSpec{bin: "kitty", args: []string{"sh", "-lc", shellScript}},
 		termSpec{bin: "alacritty", args: []string{"-e", "sh", "-lc", shellScript}},
 		termSpec{bin: "wezterm", args: []string{"start", "--", "sh", "-lc", shellScript}},

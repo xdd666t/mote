@@ -51,16 +51,24 @@ func NewMyGoUpdateProvider(mirrorPrefixGetter func() string) contract.DesktopUpd
 }
 
 func isSelfUpdateBlockedByInstallPath(exePath string) bool {
+	return isSelfUpdateBlockedForOS(runtime.GOOS, exePath, os.Getenv("APPIMAGE"))
+}
+
+func isSelfUpdateBlockedForOS(goos, exePath, appImagePath string) bool {
 	norm := filepath.ToSlash(strings.TrimSpace(exePath))
 	if norm == "" {
 		return false
 	}
-	if runtime.GOOS == "darwin" && strings.Contains(norm, "/AppTranslocation/") {
+	if goos == "darwin" && strings.Contains(norm, "/AppTranslocation/") {
 		// macOS Gatekeeper App Translocation 只读卷内禁止原地热更新
 		return true
 	}
-	if runtime.GOOS == "linux" {
-		for _, sysPrefix := range []string{"/usr/bin/", "/usr/lib/", "/snap/", "/app/"} {
+	if goos == "linux" {
+		// AppImage 运行于 FUSE 挂载路径，但真实宿主文件由 $APPIMAGE 指向（可自更新替换）
+		if strings.TrimSpace(appImagePath) != "" {
+			return false
+		}
+		for _, sysPrefix := range []string{"/usr/bin/", "/usr/lib/", "/opt/mote/", "/snap/", "/app/"} {
 			if strings.HasPrefix(norm, sysPrefix) {
 				return true
 			}

@@ -226,6 +226,7 @@ func (r *Runtime) RegisterPlugins(plugins ...spi.PlatformPlugin) {
 			Proxy:        r.Proxy,
 			SwitchSafety: r.Automation.Safety,
 			Events:       r,
+			Peers:        r,
 		})
 		r.bootstrapUsageTimelineForPlugin(p)
 	}

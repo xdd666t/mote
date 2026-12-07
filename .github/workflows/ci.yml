@@ -200,6 +200,17 @@ jobs:
       - name: Build Zero-CGO macOS Mote.app & DMG
         run: go -C backend run ./cmd/mote-cli macos build-dmg --arch ${{ matrix.arch }} --skip-web
 
+      - name: Smoke-verify macOS Mote.app bundle resource resolution (arm64 native)
+        if: matrix.arch == 'arm64'
+        env:
+          MOTE_DISABLE_OS_KEYRING: "1"
+        run: |
+          TMP_DATA="$(mktemp -d)"
+          OUT="$(dist/macos-arm64/Mote.app/Contents/MacOS/Mote --smoke-verify --data-dir "$TMP_DATA")"
+          echo "$OUT"
+          echo "$OUT" | grep -q "MOTE_SMOKE_OK"
+          rm -rf "$TMP_DATA"
+
       - name: Upload macOS CI artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -242,6 +253,17 @@ jobs:
 
       - name: Build Zero-CGO Linux tar.gz & .deb
         run: go -C backend run ./cmd/mote-cli linux build-deb --arch ${{ matrix.arch }} --skip-web
+
+      - name: Smoke-verify Linux mote binary (amd64 native)
+        if: matrix.arch == 'amd64'
+        env:
+          MOTE_DISABLE_OS_KEYRING: "1"
+        run: |
+          TMP_DATA="$(mktemp -d)"
+          OUT="$(dist/linux-amd64/mote --smoke-verify --data-dir "$TMP_DATA")"
+          echo "$OUT"
+          echo "$OUT" | grep -q "MOTE_SMOKE_OK"
+          rm -rf "$TMP_DATA"
 
       - name: Upload Linux CI artifacts
         uses: actions/upload-artifact@v4

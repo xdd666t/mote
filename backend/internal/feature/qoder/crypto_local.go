@@ -226,7 +226,7 @@ func (p *Plugin) detectLocalCredential(ch string) (bool, string) {
 		return true, cliFile
 	}
 	if spec.SupportsIDE {
-		dbPath := p.ideStateDBPath()
+		dbPath := p.ideStateDBPathForChannel(spec.Channel, nil)
 		if hostenv.FileExistsRegular(dbPath) {
 			return true, dbPath
 		}
@@ -259,15 +259,17 @@ func (p *Plugin) readLocalForChannel(ch string) (upsertInput, error) {
 		}
 	}
 	if spec.SupportsIDE {
-		if in, err := p.readGlobalIDEStateDB(); err == nil {
+		if in, err := p.readIDEStateDBForChannel(spec.Channel); err == nil {
 			return in, nil
 		}
 	}
 	return upsertInput{}, fmt.Errorf("未在本机检测到 %s 登录态", spec.DisplayName)
 }
 
-func (p *Plugin) readGlobalIDEStateDB() (upsertInput, error) {
-	dbPath := p.ideStateDBPath()
+func (p *Plugin) readIDEStateDBForChannel(ch string) (upsertInput, error) {
+	spec := specForChannel(ch)
+	ideRoot := p.ideDataRootForChannel(spec.Channel, nil)
+	dbPath := filepath.Join(ideRoot, "User", "globalStorage", "state.vscdb")
 	if !hostenv.FileExistsRegular(dbPath) {
 		return upsertInput{}, errors.New("Qoder IDE state.vscdb 不存在")
 	}
@@ -277,7 +279,6 @@ func (p *Plugin) readGlobalIDEStateDB() (upsertInput, error) {
 	}
 	defer db.Close()
 
-	ideRoot := p.ideDataRoot()
 	readSecretJSON := func(key string) map[string]any {
 		var val string
 		if err := db.QueryRow(`SELECT value FROM ItemTable WHERE key = ?`, key).Scan(&val); err != nil {
@@ -312,7 +313,7 @@ func (p *Plugin) readGlobalIDEStateDB() (upsertInput, error) {
 	}
 	plan := readSecretJSON(qoderIDEKeyUserPlan)
 	usage := readSecretJSON(qoderIDEKeyCreditUsage)
-	if err := validateChannelMarker(info, plan, ChannelGlobal); err != nil {
+	if err := validateChannelMarker(info, plan, spec.Channel); err != nil {
 		return upsertInput{}, err
 	}
 	tok := hostenv.FirstString(info, "token", "securityOauthToken", "accessToken", "access_token")
@@ -323,7 +324,7 @@ func (p *Plugin) readGlobalIDEStateDB() (upsertInput, error) {
 		Email:          strings.ToLower(spi.NonEmptyOr(hostenv.FirstString(info, "email"), "unknown@qoder.local")),
 		UserID:         hostenv.FirstString(info, "id", "user_id", "uid"),
 		DisplayName:    hostenv.FirstString(info, "name", "nickname"),
-		Channel:        ChannelGlobal,
+		Channel:        spec.Channel,
 		ExpiresAt:      parseQoderMillis(info["expireTime"]),
 		AccessToken:    tok,
 		RefreshToken:   hostenv.FirstString(info, "refreshToken", "refresh_token"),

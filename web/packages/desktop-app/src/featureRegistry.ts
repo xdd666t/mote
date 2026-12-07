@@ -7,12 +7,17 @@ import { codexAIPlugin, codexFeatureManifest } from "@mote/feature-codex-ui";
 import { copilotAIPlugin, copilotFeatureManifest } from "@mote/feature-copilot-ui";
 import { cursorAIPlugin, cursorFeatureManifest } from "@mote/feature-cursor-ui";
 import { freebiesFeatureManifest } from "@mote/feature-freebies-ui";
+import {
+  geminidesktopAIPlugin,
+  geminidesktopFeatureManifest,
+} from "@mote/feature-geminidesktop-ui";
 import { grokAIPlugin, grokFeatureManifest } from "@mote/feature-grok-ui";
 import { kiroAIPlugin, kiroFeatureManifest } from "@mote/feature-kiro-ui";
 import { minimaxcodeAIPlugin, minimaxcodeFeatureManifest } from "@mote/feature-minimaxcode-ui";
 import { qoderAIPlugin, qoderFeatureManifest } from "@mote/feature-qoder-ui";
 import { settingsFeatureManifest } from "@mote/feature-settings-ui";
 import { systoolsFeatureManifest } from "@mote/feature-systools-ui";
+import { t3codeAIPlugin, t3codeFeatureManifest } from "@mote/feature-t3code-ui";
 import { traeAIPlugin, traeFeatureManifest } from "@mote/feature-trae-ui";
 import { windsurfAIPlugin, windsurfFeatureManifest } from "@mote/feature-windsurf-ui";
 import { workbuddyAIPlugin, workbuddyFeatureManifest } from "@mote/feature-workbuddy-ui";
@@ -40,6 +45,8 @@ export const DESKTOP_FEATURE_MANIFESTS: readonly FeatureManifest[] = [
   codebuddyFeatureManifest,
   zcodeFeatureManifest,
   minimaxcodeFeatureManifest,
+  t3codeFeatureManifest,
+  geminidesktopFeatureManifest,
   systoolsFeatureManifest,
   freebiesFeatureManifest,
   settingsFeatureManifest,
@@ -64,6 +71,8 @@ export const DESKTOP_AI_PLUGINS: readonly AIPlatformClientPlugin<any, any, any>[
   codebuddyAIPlugin,
   zcodeAIPlugin,
   minimaxcodeAIPlugin,
+  t3codeAIPlugin,
+  geminidesktopAIPlugin,
 ];
 
 let registered = false;

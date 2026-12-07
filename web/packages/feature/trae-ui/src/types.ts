@@ -54,4 +54,5 @@ export interface TraeSettings {
     readonly startTime: string;
     readonly endTime: string;
   };
+  readonly shareSessionsOnSwitch?: boolean;
 }
