@@ -408,6 +408,44 @@ export const CodexLinkageSection: React.FC<{
           </MoteButton>
         )}
       </div>
+
+      <div
+        className="flex items-center justify-between gap-3 pt-2"
+        style={{ borderTop: "1px solid var(--mote-border)" }}
+      >
+        <div>
+          <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>
+            切号同步写入 OpenCode (openai)
+          </div>
+          <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            原子合并更新 ~/.local/share/opencode/auth.json（保留其他提供方凭据）
+          </div>
+        </div>
+        <MoteSwitch
+          checked={Boolean(s.syncOpenCodeOnSwitch)}
+          onChange={(v) => ctx.onChange({ ...s, syncOpenCodeOnSwitch: v })}
+          ariaLabel="切号同步写入 OpenCode"
+        />
+      </div>
+
+      <div
+        className="flex items-center justify-between gap-3 pt-2"
+        style={{ borderTop: "1px solid var(--mote-border)" }}
+      >
+        <div>
+          <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>
+            切号同步写入 OpenClaw (openai-codex)
+          </div>
+          <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            原子合并更新 ~/.openclaw/agents/main/agent/auth-profiles.json
+          </div>
+        </div>
+        <MoteSwitch
+          checked={Boolean(s.syncOpenClawOnSwitch)}
+          onChange={(v) => ctx.onChange({ ...s, syncOpenClawOnSwitch: v })}
+          ariaLabel="切号同步写入 OpenClaw"
+        />
+      </div>
     </div>
   );
 };

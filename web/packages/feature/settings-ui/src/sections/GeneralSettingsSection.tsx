@@ -18,6 +18,7 @@ import {
   MoteProgressBar,
   MoteSwitch,
 } from "@mote/core-design-system";
+import { McpAutomationCard } from "./McpAutomationCard";
 
 export interface GeneralSettingsSectionProps {
   readonly snapshot: SettingsSnapshot;
@@ -375,6 +376,9 @@ export const GeneralSettingsSection: React.FC<GeneralSettingsSectionProps> = ({
           </MoteButton>
         </div>
       </MoteCard>
+
+      {/* 4. CLI 与本机 MCP 接入 */}
+      <McpAutomationCard />
     </div>
   );
 };

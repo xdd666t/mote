@@ -3,6 +3,7 @@ import { maskIdentity } from "@mote/ai-sdk";
 import { GrokAccountCard } from "./GrokAccountCard";
 import { GrokDetailBody } from "./GrokDetailBody";
 import { GrokIcon } from "./GrokIcon";
+import { GrokLinkageSection } from "./GrokLinkageSection";
 import { ActiveGrokSummary, FloatingGrokBody, GrokApiKeyExtra } from "./GrokOverviewAndFloating";
 import type { GrokPayload, GrokQuota, GrokSettings } from "./types";
 
@@ -84,4 +85,5 @@ export const grokAIPlugin: AIPlatformClientPlugin<GrokPayload, GrokQuota, GrokSe
   renderOverviewActiveBody: (ctx) => <ActiveGrokSummary ctx={ctx} />,
   renderTaskbarFloatingBody: (ctx) => <FloatingGrokBody ctx={ctx} />,
   renderImportAuthExtras: (ctx) => <GrokApiKeyExtra ctx={ctx} />,
+  renderLinkageSettingsSection: (ctx) => <GrokLinkageSection ctx={ctx} />,
 };

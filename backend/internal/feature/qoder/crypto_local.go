@@ -54,31 +54,16 @@ type upsertInput struct {
 	CreditUsageRaw      map[string]any
 }
 
-func loadElectronKey(dataRoot string) ([]byte, error) {
-	raw, err := os.ReadFile(filepath.Join(dataRoot, "Local State"))
-	if err != nil {
-		return nil, fmt.Errorf("读取 Qoder Local State 失败: %w", err)
-	}
-	var doc struct {
-		OSCrypt struct {
-			EncryptedKey string `json:"encrypted_key"`
-		} `json:"os_crypt"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil || doc.OSCrypt.EncryptedKey == "" {
-		return nil, errors.New("Qoder Local State 缺少 os_crypt.encrypted_key")
-	}
-	blob, err := base64.StdEncoding.DecodeString(doc.OSCrypt.EncryptedKey)
-	if err != nil || len(blob) < 6 || string(blob[:5]) != "DPAPI" {
-		return nil, errors.New("Qoder Local State 密钥前缀不是 DPAPI")
-	}
-	key, err := platform.DPAPIUnprotect(blob[5:])
+func encryptQoderSafeStorage(dataRoot string, plaintext []byte) ([]byte, error) {
+	enc, err := platform.EncryptElectronSafeStorage(dataRoot, plaintext)
 	if err != nil {
 		return nil, err
 	}
-	if len(key) != 32 {
-		return nil, fmt.Errorf("Qoder AES 密钥长度异常: %d", len(key))
+	dec, err := platform.DecryptElectronSafeStorage(dataRoot, enc)
+	if err != nil || !bytes.Equal(dec, plaintext) {
+		return nil, errors.New("QODER_NATIVE_ROUNDTRIP_FAILED")
 	}
-	return key, nil
+	return enc, nil
 }
 
 func encryptV10WithKey(aesKey, plaintext []byte) ([]byte, error) {

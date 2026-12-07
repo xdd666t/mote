@@ -69,6 +69,25 @@ function createSettingsMockEnv(opts: MockSettingsOptions = {}) {
       }
       case "updater.status":
         return { currentVersion: "0.2.0", phase: "Idle", updateEnabled: false };
+      case "host.automationInfo":
+        return {
+          cliPath: "D:\\MySoftware\\Tool\\Mote\\mote-cli.exe",
+          cliDetected: true,
+          dataDir: "C:\\Users\\test\\AppData\\Local\\Mote",
+          mcpConfigJson: JSON.stringify(
+            {
+              mcpServers: {
+                mote: {
+                  command: "D:\\MySoftware\\Tool\\Mote\\mote-cli.exe",
+                  args: ["mcp", "serve"],
+                },
+              },
+            },
+            null,
+            2,
+          ),
+          doctorCommand: '"D:\\MySoftware\\Tool\\Mote\\mote-cli.exe" doctor --json',
+        };
       case "diagnostics.queryLogs":
         return {
           entries: [
@@ -418,6 +437,31 @@ describe("SettingsPage redesigned tabs and startup controls", () => {
 
     await waitFor(() => {
       expect(screen.getByText("已解密验证")).toBeTruthy();
+    });
+  });
+
+  it("renders CLI & local MCP card and copies MCP JSON via host clipboard RPC", async () => {
+    const { env, callSpy } = createSettingsMockEnv();
+
+    render(
+      <MoteThemeProvider>
+        <AppEnvironmentProvider value={env}>
+          <SettingsPage />
+        </AppEnvironmentProvider>
+      </MoteThemeProvider>,
+    );
+
+    expect(await screen.findByTestId("settings-mcp-card")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByText("mote-cli 已就绪")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("settings-copy-mcp-btn"));
+    await waitFor(() => {
+      expect(callSpy).toHaveBeenCalledWith(
+        "host.writeClipboard",
+        expect.objectContaining({ text: expect.stringContaining('"mcpServers"') }),
+      );
     });
   });
 });

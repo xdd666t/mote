@@ -113,9 +113,49 @@ func writeAPIKeyConfigTOML(profileDir, baseURL, model string) error {
 	return persistence.AtomicWriteFile(filepath.Join(profileDir, "config.toml"), []byte(content), 0o600)
 }
 
+func (p *Plugin) syncGrokToOpenCode(pl Payload, creds Credentials) (bool, string) {
+	if p.svc.Host == nil {
+		return false, ""
+	}
+	var entry map[string]any
+	if pl.AuthMode == AuthModeAPIKey {
+		if strings.TrimSpace(pl.APIBaseURL) != "" {
+			return false, "Grok 第三方兼容端点不写入 OpenCode 官方 xai 条目"
+		}
+		if strings.TrimSpace(creds.APIKey) == "" {
+			return false, "Grok API Key 缺失，跳过 OpenCode 同步"
+		}
+		entry = map[string]any{"type": "api", "key": strings.TrimSpace(creds.APIKey)}
+	} else {
+		if strings.TrimSpace(creds.AccessToken) == "" {
+			return false, "Grok access_token 缺失，跳过 OpenCode 同步"
+		}
+		expMs := pl.ExpiresAt
+		if expMs > 0 && expMs <= 10_000_000_000 {
+			expMs *= 1000
+		}
+		if expMs <= 0 {
+			if jwtExp := hostenv.JWTExpUnix(creds.AccessToken); jwtExp > 0 {
+				expMs = jwtExp * 1000
+			}
+		}
+		entry = map[string]any{
+			"type":    "oauth",
+			"access":  strings.TrimSpace(creds.AccessToken),
+			"refresh": strings.TrimSpace(creds.RefreshToken),
+			"expires": expMs,
+		}
+	}
+	if _, err := hostenv.UpsertOpenCodeAuthEntry(p.svc.Host.HomeDir(), p.svc.Host.AppDataDir(), p.svc.Host.IsolatedHost(), "xai", entry); err != nil {
+		return false, "同步 OpenCode 失败: " + err.Error()
+	}
+	return true, ""
+}
+
 func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, _ spi.SwitchOptions) (spi.SwitchResult, error) {
 	pl := decodePayload(acc)
 	creds := p.openCredentials(acc)
+	cfg := p.loadSettings(ctx)
 	label := spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(pl.Email, acc.Identity))
 	taskID := "sw_" + spi.RandomHex(4)
 
@@ -123,12 +163,33 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, _ spi
 		if creds.APIKey == "" {
 			return spi.SwitchResult{}, errors.New("该 Grok API Key 账号缺少有效 Key")
 		}
-		p.svc.SwitchSafety.EmitDone(taskID, label, "")
+		var snapFiles []string
+		if cfg.SyncOpenCodeOnSwitch && p.svc.Host != nil {
+			if ocPath := hostenv.ResolveOpenCodeAuthPath(p.svc.Host.HomeDir(), p.svc.Host.AppDataDir(), p.svc.Host.IsolatedHost()); ocPath != "" && hostenv.FileExistsRegular(ocPath) {
+				snapFiles = append(snapFiles, ocPath)
+			}
+		}
+		var snapID string
+		if len(snapFiles) > 0 {
+			snapID = p.svc.SwitchSafety.CaptureSnapshot(PlatformID, snapFiles, nil)
+		}
+		writtenTarget := "已激活 API Key 账号（启动终端时自动注入 XAI_API_KEY，不覆盖官方 OAuth 登录）"
+		var warn string
+		if cfg.SyncOpenCodeOnSwitch {
+			if synced, w := p.syncGrokToOpenCode(pl, creds); synced {
+				writtenTarget += " + OpenCode (xai)"
+			} else if w != "" {
+				warn = w
+			}
+		}
+		p.svc.SwitchSafety.EmitDone(taskID, label, warn)
 		return spi.SwitchResult{
 			Platform:      PlatformID,
 			AccountID:     acc.ID,
 			AccountLabel:  label,
-			WrittenTarget: "已激活 API Key 账号（启动终端时自动注入 XAI_API_KEY，不覆盖官方 OAuth 登录）",
+			SnapshotID:    snapID,
+			WrittenTarget: writtenTarget,
+			RestartWarn:   warn,
 		}, nil
 	}
 	if creds.AccessToken == "" {
@@ -136,19 +197,35 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, _ spi
 	}
 
 	authPath := filepath.Join(p.defaultGrokHome(), "auth.json")
+	snapFiles := []string{authPath}
+	if cfg.SyncOpenCodeOnSwitch && p.svc.Host != nil {
+		if ocPath := hostenv.ResolveOpenCodeAuthPath(p.svc.Host.HomeDir(), p.svc.Host.AppDataDir(), p.svc.Host.IsolatedHost()); ocPath != "" && hostenv.FileExistsRegular(ocPath) {
+			snapFiles = append(snapFiles, ocPath)
+		}
+	}
 	p.svc.SwitchSafety.EmitStage(taskID, 1, 2, label, "留存 ~/.grok/auth.json 快照")
-	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, []string{authPath}, nil)
+	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, snapFiles, nil)
 	p.svc.SwitchSafety.EmitStage(taskID, 2, 2, label, "正在写入 Grok CLI 官方凭据")
 	if err := writeAuthRegistryEntry(authPath, pl, creds); err != nil {
 		return spi.SwitchResult{}, fmt.Errorf("写入 ~/.grok/auth.json 失败: %w", err)
 	}
-	p.svc.SwitchSafety.EmitDone(taskID, label, "")
+	writtenTarget := "已原子写入 ~/.grok/auth.json"
+	var warn string
+	if cfg.SyncOpenCodeOnSwitch {
+		if synced, w := p.syncGrokToOpenCode(pl, creds); synced {
+			writtenTarget += " + OpenCode (xai)"
+		} else if w != "" {
+			warn = w
+		}
+	}
+	p.svc.SwitchSafety.EmitDone(taskID, label, warn)
 	return spi.SwitchResult{
 		Platform:      PlatformID,
 		AccountID:     acc.ID,
 		AccountLabel:  label,
 		SnapshotID:    snapID,
-		WrittenTarget: "已原子写入 ~/.grok/auth.json",
+		WrittenTarget: writtenTarget,
+		RestartWarn:   warn,
 	}, nil
 }
 

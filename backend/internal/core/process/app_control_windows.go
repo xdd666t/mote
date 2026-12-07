@@ -58,6 +58,10 @@ func configureDetachedCommand(cmd *exec.Cmd) {
 	}
 }
 
+func resolveLaunchCommandPlatform(opts LaunchDetachedOptions) (string, []string) {
+	return strings.TrimSpace(opts.Executable), opts.Args
+}
+
 func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubstrings []string, timeout time.Duration) error {
 	want := make(map[string]struct{}, len(imageNames))
 	for _, n := range imageNames {

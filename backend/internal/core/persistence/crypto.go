@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,14 +21,18 @@ import (
 )
 
 const (
-	vaultPrefix             = "enc:v1:"
-	vaultDPAPIKeyPrefix     = "dpapi:v1:"
-	vaultKeyLen             = 32
-	vaultPBKDF2Iters        = 210_000
-	vaultSaltLen            = 16
-	vaultDPAPIDescription   = "Mote SecretVault Master Key"
-	vaultProtectionDPAPI    = "windows-dpapi"
-	vaultProtectionFileOnly = "file-0600"
+	vaultPrefix              = "enc:v1:"
+	vaultDPAPIKeyPrefix      = "dpapi:v1:"
+	vaultKeychainKeyPrefix   = "keychain:v1:"
+	vaultLibsecretKeyPrefix  = "libsecret:v1:"
+	vaultKeyLen              = 32
+	vaultPBKDF2Iters         = 210_000
+	vaultSaltLen             = 16
+	vaultDPAPIDescription    = "Mote SecretVault Master Key"
+	vaultProtectionDPAPI     = "windows-dpapi"
+	vaultProtectionKeychain  = "macos-keychain"
+	vaultProtectionLibsecret = "linux-libsecret"
+	vaultProtectionFileOnly  = "file-0600"
 )
 
 var vaultDPAPIEntropy = []byte("mote:secret-vault:v1")
@@ -52,7 +57,64 @@ func (v *SecretVault) IsDPAPIProtected() bool {
 	return v != nil && v.protectionMode == vaultProtectionDPAPI
 }
 
-// OpenSecretVault 在数据目录中加载或初始化本机加密主密钥（Windows 下强制使用 DPAPI 封装，存量明文自动无损升级，绝不静默覆盖损坏密钥）。
+// IsOSProtected 报告当前主密钥是否由操作系统级凭据库（DPAPI / macOS Keychain / Linux Secret Service）保护。
+func (v *SecretVault) IsOSProtected() bool {
+	if v == nil {
+		return false
+	}
+	return v.protectionMode == vaultProtectionDPAPI ||
+		v.protectionMode == vaultProtectionKeychain ||
+		v.protectionMode == vaultProtectionLibsecret
+}
+
+func vaultKeyringSlotID(keyPath string) string {
+	clean, err := filepath.Abs(keyPath)
+	if err != nil {
+		clean = filepath.Clean(keyPath)
+	}
+	sum := sha256.Sum256([]byte("mote:vault-slot:v1:" + clean))
+	return hex.EncodeToString(sum[:12])
+}
+
+func vaultKeyringTarget(prefix, slotID string) string {
+	if prefix == vaultKeychainKeyPrefix {
+		return "Mote SecretVault:" + slotID
+	}
+	return "mote-secret-vault:" + slotID
+}
+
+func tryWriteVaultKeyOSKeyring(keyPath string, key []byte) (string, bool) {
+	if !platform.SupportsOSKeyring() || os.Getenv("MOTE_DISABLE_OS_KEYRING") == "1" {
+		return "", false
+	}
+	mode := platform.OSKeyringMode()
+	var prefix string
+	switch mode {
+	case vaultProtectionKeychain:
+		prefix = vaultKeychainKeyPrefix
+	case vaultProtectionLibsecret:
+		prefix = vaultLibsecretKeyPrefix
+	default:
+		return "", false
+	}
+	slotID := vaultKeyringSlotID(keyPath)
+	target := vaultKeyringTarget(prefix, slotID)
+	encoded := base64.StdEncoding.EncodeToString(key)
+	if err := platform.WriteGenericCredential(target, "mote-vault", []byte(encoded)); err != nil {
+		return "", false
+	}
+	// 写后立即读回验证，避免无头会话假成功导致凭据不可逆丢失
+	readBack, found, err := platform.ReadGenericCredential(target)
+	if err != nil || !found || strings.TrimSpace(string(readBack)) != encoded {
+		return "", false
+	}
+	if err := AtomicWriteFile(keyPath, []byte(prefix+slotID+"\n"), 0o600); err != nil {
+		return "", false
+	}
+	return mode, true
+}
+
+// OpenSecretVault 在数据目录中加载或初始化本机加密主密钥（Windows 用 DPAPI、macOS 用 Keychain、Linux 用 Secret Service，无 keyring 时优雅降级 file-0600，绝不静默覆盖损坏密钥）。
 func OpenSecretVault(dataDir string) (*SecretVault, error) {
 	keyPath := filepath.Join(dataDir, "vault.key")
 	raw, err := os.ReadFile(keyPath)
@@ -74,12 +136,38 @@ func OpenSecretVault(dataDir string) (*SecretVault, error) {
 		}
 		return &SecretVault{key: key, protectionMode: vaultProtectionDPAPI}, nil
 	}
+	if mode, ok := tryWriteVaultKeyOSKeyring(keyPath, key); ok {
+		return &SecretVault{key: key, protectionMode: mode}, nil
+	}
 	encoded := base64.StdEncoding.EncodeToString(key) + "\n"
 	if writeErr := AtomicWriteFile(keyPath, []byte(encoded), 0o600); writeErr != nil {
 		clear(key)
 		return nil, fmt.Errorf("持久化本机主密钥失败: %w", writeErr)
 	}
 	return &SecretVault{key: key, protectionMode: vaultProtectionFileOnly}, nil
+}
+
+func loadVaultKeyFromOSKeyring(prefix, mode, slotID string) (*SecretVault, error) {
+	cleanSlot := strings.TrimSpace(slotID)
+	if cleanSlot == "" {
+		return nil, errors.New("vault.key 缺少系统密钥环槽位标识（已拒绝覆盖以防既有凭据永久丢失）")
+	}
+	if !platform.SupportsOSKeyring() || platform.OSKeyringMode() != mode {
+		return nil, fmt.Errorf("vault.key 使用 %s 保护，当前环境无法访问对应系统密钥环（已拒绝覆盖以防凭据丢失）", mode)
+	}
+	target := vaultKeyringTarget(prefix, cleanSlot)
+	secret, found, err := platform.ReadGenericCredential(target)
+	if err != nil {
+		return nil, fmt.Errorf("读取 %s vault.key 失败（已拒绝覆盖以防凭据丢失）: %w", mode, err)
+	}
+	if !found || len(secret) == 0 {
+		return nil, fmt.Errorf("未在 %s 中找到 vault.key 主密钥（槽位 %s，已拒绝覆盖以防凭据丢失）", mode, cleanSlot)
+	}
+	key, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(string(secret)))
+	if decErr != nil || len(key) != vaultKeyLen {
+		return nil, fmt.Errorf("%s 返回的主密钥格式无效或长度异常", mode)
+	}
+	return &SecretVault{key: key, protectionMode: mode}, nil
 }
 
 func loadOrMigrateVaultKey(keyPath string, raw []byte) (*SecretVault, error) {
@@ -102,6 +190,12 @@ func loadOrMigrateVaultKey(keyPath string, raw []byte) (*SecretVault, error) {
 		}
 		return &SecretVault{key: key, protectionMode: vaultProtectionDPAPI}, nil
 	}
+	if strings.HasPrefix(text, vaultKeychainKeyPrefix) {
+		return loadVaultKeyFromOSKeyring(vaultKeychainKeyPrefix, vaultProtectionKeychain, strings.TrimPrefix(text, vaultKeychainKeyPrefix))
+	}
+	if strings.HasPrefix(text, vaultLibsecretKeyPrefix) {
+		return loadVaultKeyFromOSKeyring(vaultLibsecretKeyPrefix, vaultProtectionLibsecret, strings.TrimPrefix(text, vaultLibsecretKeyPrefix))
+	}
 
 	decoded, decErr := base64.StdEncoding.DecodeString(text)
 	if decErr != nil || len(decoded) != vaultKeyLen {
@@ -113,6 +207,9 @@ func loadOrMigrateVaultKey(keyPath string, raw []byte) (*SecretVault, error) {
 			return nil, fmt.Errorf("升级旧版 vault.key 至 Windows DPAPI 失败: %w", migErr)
 		}
 		return &SecretVault{key: decoded, protectionMode: vaultProtectionDPAPI}, nil
+	}
+	if mode, ok := tryWriteVaultKeyOSKeyring(keyPath, decoded); ok {
+		return &SecretVault{key: decoded, protectionMode: mode}, nil
 	}
 	return &SecretVault{key: decoded, protectionMode: vaultProtectionFileOnly}, nil
 }

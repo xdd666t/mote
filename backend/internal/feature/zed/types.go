@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -22,6 +23,15 @@ const (
 	// 24x24 Zed geometric Z frame emblem (even-odd compatible for taskbar rasterizer).
 	zedBrandSVG = "M4 4H20V7.2L10.2 16.8H20V20H4V16.8L13.8 7.2H4V4Z"
 )
+
+// zedCredTarget 返回当前 OS 下 Zed 官方凭据库使用的目标名：
+// Windows 使用 Credential Manager 键 "zed:url=https://zed.dev"；macOS Keychain (InternetPassword) 与 Linux Secret Service 使用 "https://zed.dev"。
+func zedCredTarget() string {
+	if runtime.GOOS == "windows" {
+		return winCredTarget
+	}
+	return defaultSignInBase
+}
 
 type Payload struct {
 	UserID             string `json:"userId,omitempty"`

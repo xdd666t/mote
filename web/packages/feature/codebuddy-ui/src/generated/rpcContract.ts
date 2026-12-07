@@ -3,6 +3,8 @@
 declare module "@mote/app-desktop-ipc" {
   interface RpcMethodMap {
     "codebuddy.importTokens": { req: { text: string; partitionKey?: string }; resp: { added: number; updated: number } };
+    "codebuddy.linkageStatus": { req: Record<string, never>; resp: { cliAvailable: boolean; cliBinaryPath?: string; cliAuthPath: string; cliAuthExists: boolean; vscodeDetected: boolean; vscodeDbPath?: string; jetbrainsTargets: Array<{ name: string; configDir: string; pluginInstalled: boolean }> } };
+    "codebuddy.launchCli": { req: { accountId?: string; workDir?: string }; resp: { launched: boolean; authPath: string } };
   }
 }
 

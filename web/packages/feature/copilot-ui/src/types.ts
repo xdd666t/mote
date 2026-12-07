@@ -39,4 +39,5 @@ export interface CopilotQuota {
 
 export interface CopilotSettings {
   autoSwitch: PercentAutoSwitchConfig;
+  syncOpenCodeOnSwitch?: boolean;
 }

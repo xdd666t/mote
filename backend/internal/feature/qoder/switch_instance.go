@@ -70,19 +70,16 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		}
 	}
 
-	// 2. 写入对应渠道 Desktop auth.v1.dat（需存在 Local State）
-	if hostenv.FileExistsRegular(filepath.Join(deskDir, "Local State")) {
-		if key, kErr := loadElectronKey(deskDir); kErr == nil {
-			defer clear(key)
-			deskProfile := buildClientProfile(acc, pl, creds.UserInfoRaw, accessTok, refreshTok, true)
-			if rawDesk, mErr := json.Marshal(deskProfile); mErr == nil {
-				if encDesk, eErr := encryptV10WithKey(key, rawDesk); eErr == nil {
-					if persistence.AtomicWriteFile(deskFile, encDesk, 0o600) == nil {
-						for _, ov := range qoderDesktopOverlayFiles {
-							_ = os.Remove(filepath.Join(deskDir, ov))
-						}
-						written = append(written, "Desktop")
+	// 2. 写入对应渠道 Desktop auth.v1.dat（跨平台 SafeStorage：Windows 需 Local State，macOS/Linux 用系统密钥环）
+	if hostenv.IsElectronSafeStorageReady(deskDir) {
+		deskProfile := buildClientProfile(acc, pl, creds.UserInfoRaw, accessTok, refreshTok, true)
+		if rawDesk, mErr := json.Marshal(deskProfile); mErr == nil {
+			if encDesk, eErr := encryptQoderSafeStorage(deskDir, rawDesk); eErr == nil {
+				if persistence.AtomicWriteFile(deskFile, encDesk, 0o600) == nil {
+					for _, ov := range qoderDesktopOverlayFiles {
+						_ = os.Remove(filepath.Join(deskDir, ov))
 					}
+					written = append(written, "Desktop")
 				}
 			}
 		}
@@ -153,11 +150,9 @@ func buildClientProfile(acc spi.StoredAccount, pl Payload, info map[string]any, 
 }
 
 func (p *Plugin) injectIDEStateDBAt(ideRoot, dbPath string, info, plan, usage map[string]any, accessTok, refreshTok string) error {
-	key, err := loadElectronKey(ideRoot)
-	if err != nil {
-		return err
+	if !hostenv.IsElectronSafeStorageReady(ideRoot) {
+		return errors.New("Qoder IDE 安全存储目录尚未初始化")
 	}
-	defer clear(key)
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		return err
 	}
@@ -177,7 +172,7 @@ func (p *Plugin) injectIDEStateDBAt(ideRoot, dbPath string, info, plan, usage ma
 		if err != nil {
 			return "", err
 		}
-		enc, err := encryptV10WithKey(key, raw)
+		enc, err := encryptQoderSafeStorage(ideRoot, raw)
 		if err != nil {
 			return "", err
 		}
@@ -241,7 +236,7 @@ func (p *Plugin) HostExtensionsDirs() []string {
 }
 
 func (p *Plugin) IsInstanceLocalStateReady(profileDir string) bool {
-	return hostenv.FileExistsRegular(filepath.Join(profileDir, "Local State"))
+	return hostenv.IsElectronSafeStorageReady(profileDir)
 }
 
 func (p *Plugin) PreflightInstance(_ context.Context, inst spi.ManagedInstance, acc *spi.StoredAccount) []spi.InstancePreflightCheck {
@@ -293,19 +288,14 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 		if !p.IsInstanceLocalStateReady(req.Instance.ProfileDir) {
 			return spi.InstanceLaunchSpec{}, errors.New("Qoder 多开实例首次启动前尚未生成独立的 Local State 加密密钥，已阻止覆盖全局登录态；请先将绑定账号设为「不绑定」启动一次并关闭，之后即可绑定账号隔离启动")
 		}
-		key, err := loadElectronKey(req.Instance.ProfileDir)
-		if err != nil {
-			return spi.InstanceLaunchSpec{}, fmt.Errorf("读取实例 Qoder Local State 密钥失败: %w", err)
-		}
-		defer clear(key)
 		deskProfile := buildClientProfile(acc, pl, creds.UserInfoRaw, accessTok, refreshTok, true)
 		rawDesk, err := json.Marshal(deskProfile)
 		if err != nil {
 			return spi.InstanceLaunchSpec{}, err
 		}
-		encDesk, err := encryptV10WithKey(key, rawDesk)
+		encDesk, err := encryptQoderSafeStorage(req.Instance.ProfileDir, rawDesk)
 		if err != nil {
-			return spi.InstanceLaunchSpec{}, err
+			return spi.InstanceLaunchSpec{}, fmt.Errorf("加密实例 Qoder Desktop 凭据失败: %w", err)
 		}
 		if err := persistence.AtomicWriteFile(filepath.Join(req.Instance.ProfileDir, qoderDesktopAuthFile), encDesk, 0o600); err != nil {
 			return spi.InstanceLaunchSpec{}, fmt.Errorf("写入实例 Qoder Desktop 凭据失败: %w", err)

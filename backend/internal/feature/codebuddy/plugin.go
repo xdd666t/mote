@@ -58,6 +58,8 @@ func (p *Plugin) Contract() contract.FeatureContract {
 		RPCPrefixes: []string{"codebuddy."},
 		RPCSchemas: []contract.RPCSchemaEntry{
 			{Method: "codebuddy.importTokens", ReqTS: "{ text: string; partitionKey?: string }", RespTS: "{ added: number; updated: number }"},
+			{Method: "codebuddy.linkageStatus", ReqTS: "Record<string, never>", RespTS: "{ cliAvailable: boolean; cliBinaryPath?: string; cliAuthPath: string; cliAuthExists: boolean; vscodeDetected: boolean; vscodeDbPath?: string; jetbrainsTargets: Array<{ name: string; configDir: string; pluginInstalled: boolean }> }"},
+			{Method: "codebuddy.launchCli", ReqTS: "{ accountId?: string; workDir?: string }", RespTS: "{ launched: boolean; authPath: string }"},
 		},
 		FrontendPkg:      "feature/codebuddy-ui",
 		TraceConstPrefix: "CODEBUDDY",
@@ -79,6 +81,20 @@ func (p *Plugin) RegisterRPC(reg contract.RPCRegistrar) {
 		}
 		p.svc.Events.NotifyPlatformChanged(PlatformID)
 		return map[string]int{"added": added, "updated": updated}, nil
+	})
+	reg.Register("codebuddy.linkageStatus", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		return p.GetLinkageStatus(ctx), nil
+	})
+	reg.Register("codebuddy.launchCli", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		in, _ := contract.DecodeParams[struct {
+			AccountID string `json:"accountId"`
+			WorkDir   string `json:"workDir"`
+		}](raw)
+		authPath, err := p.LaunchCLI(ctx, in.AccountID, in.WorkDir)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"launched": true, "authPath": authPath}, nil
 	})
 }
 
@@ -130,11 +146,24 @@ func (p *Plugin) sealCredentials(c Credentials) string {
 func (p *Plugin) resolveExecutableForPartition(customPaths map[string]string, partition string) spi.ExecutableTarget {
 	spec := specForPartition(partition)
 	if customPaths != nil {
-		if c := strings.TrimSpace(customPaths[spec.Key]); c != "" && hostenv.FileExistsRegular(c) {
+		if c := strings.TrimSpace(customPaths[spec.Key]); c != "" && hostenv.AppTargetExists(c) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
 		}
-		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.FileExistsRegular(c) {
+		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.AppTargetExists(c) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
+		}
+	}
+	if p.svc.Host != nil && runtime.GOOS != "windows" {
+		macApps := []string{"CodeBuddy.app"}
+		linuxBins := []string{"codebuddy"}
+		linuxPaths := []string{"/usr/bin/codebuddy", "/opt/CodeBuddy/codebuddy"}
+		if spec.IsCN {
+			macApps = []string{"CodeBuddy CN.app", "CodeBuddyCN.app"}
+			linuxBins = []string{"codebuddy-cn", "codebuddycn"}
+			linuxPaths = []string{"/usr/bin/codebuddy-cn", "/opt/CodeBuddy CN/codebuddy-cn"}
+		}
+		if found := hostenv.FindDesktopApp(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), macApps, linuxBins, linuxPaths); found != "" {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
 		}
 	}
 	if runtime.GOOS == "windows" && p.svc.Host != nil {

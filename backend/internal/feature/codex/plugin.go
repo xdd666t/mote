@@ -231,7 +231,7 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 		[]string{"Codex"},
 		[]string{"Codex.exe"},
 	)
-	if custom != "" && hostenv.FileExistsRegular(custom) {
+	if custom != "" && hostenv.AppTargetExists(custom) {
 		if process.IsWindowsAppsPath(custom) && hasStore && storeInfo.AppUserModelID != "" {
 			return spi.ExecutableTarget{InstallKind: "msix", StoreAppID: storeInfo.AppUserModelID, ExePath: custom, Version: storeInfo.Version}
 		}
@@ -240,8 +240,19 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 	if hasStore && storeInfo.AppUserModelID != "" {
 		return spi.ExecutableTarget{InstallKind: "msix", StoreAppID: storeInfo.AppUserModelID, ExePath: storeInfo.MainExePath, Version: storeInfo.Version}
 	}
+	if p.svc.Host != nil && runtime.GOOS != "windows" {
+		if found := hostenv.FindDesktopApp(
+			p.svc.Host.HomeDir(),
+			p.svc.Host.IsolatedHost(),
+			[]string{"Codex.app", "ChatGPT.app"},
+			[]string{"codex"},
+			[]string{"/opt/homebrew/bin/codex", "/usr/local/bin/codex", "/usr/bin/codex"},
+		); found != "" {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
+		}
+	}
 	for _, cand := range p.candidateExePaths() {
-		if hostenv.FileExistsRegular(cand) {
+		if hostenv.AppTargetExists(cand) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: cand}
 		}
 	}

@@ -17,8 +17,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  verify-web-and-gates:
+    name: Gates & Shared Web Build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.23.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm --dir web install --frozen-lockfile
+
+      - name: Architecture & changelog gates
+        run: |
+          go -C backend run ./cmd/mote-cli arch check
+          go -C backend run ./cmd/mote-cli changelog check
+
+      - name: Frontend typecheck, unit tests & production build
+        run: |
+          pnpm --dir web typecheck
+          pnpm --dir web test
+          pnpm --dir web build
+
+      - name: Upload shared web-dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mote-web-dist-${{ github.sha }}
+          retention-days: 1
+          path: web/dist
+
   verify-and-build-windows:
-    name: Verify & Build Windows (Zero-CGO + DPAPI Smoke)
+    name: Windows (amd64 · Race + DPAPI Smoke + Installer)
+    needs: verify-web-and-gates
     runs-on: windows-latest
     defaults:
       run:
@@ -61,20 +108,10 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --dir web install --frozen-lockfile
 
-      - name: Architecture & changelog gates
-        run: |
-          go -C backend run ./cmd/mote-cli arch check
-          go -C backend run ./cmd/mote-cli changelog check
-
       - name: Go backend race tests (includes Windows DPAPI & SecretVault)
         env:
           CGO_ENABLED: "1"
         run: go -C backend test -race -count=1 ./...
-
-      - name: Frontend typecheck & unit tests
-        run: |
-          pnpm --dir web typecheck
-          pnpm --dir web test
 
       - name: Ensure Inno Setup 6
         run: |
@@ -94,13 +131,14 @@ jobs:
           }
           "ISCC_EXE=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Build Zero-CGO Mote.exe, run DPAPI smoke-verify, and build installer
+      - name: Build Zero-CGO Mote.exe & mote-cli.exe, run DPAPI smoke-verify, and build installer
         run: go -C backend run ./cmd/mote-cli windows build-installer --skip-tests --force-web --compression fast
 
       - name: Compute artifact SHA-256 summary
         run: |
           $files = @()
           $files += Get-Item "dist\windows\Mote.exe"
+          $files += Get-Item "dist\windows\mote-cli.exe"
           $files += Get-ChildItem "dist\installer\Mote-Setup-*.exe"
           $lines = @()
           $md = @(
@@ -117,12 +155,99 @@ jobs:
           $lines -join "`n" | Set-Content -Path "dist\installer\SHA256SUMS.txt" -Encoding utf8NoBOM
           $md -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
-      - name: Upload CI build artifacts
+      - name: Upload Windows CI artifacts
         uses: actions/upload-artifact@v4
         with:
           name: mote-windows-ci-${{ github.sha }}
           retention-days: 14
           path: |
             dist/windows/Mote.exe
+            dist/windows/mote-cli.exe
             dist/installer/Mote-Setup-*.exe
             dist/installer/SHA256SUMS.txt
+
+  verify-and-build-macos:
+    name: macOS (${{ matrix.arch }} · Zero-CGO .app + .dmg)
+    needs: verify-web-and-gates
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Download shared web-dist
+        uses: actions/download-artifact@v4
+        with:
+          name: mote-web-dist-${{ github.sha }}
+          path: web/dist
+
+      - name: Go backend race tests on macOS (arm64 native)
+        if: matrix.arch == 'arm64'
+        env:
+          CGO_ENABLED: "1"
+          MOTE_DISABLE_OS_KEYRING: "1"
+        run: go -C backend test -race -count=1 ./...
+
+      - name: Build Zero-CGO macOS Mote.app & DMG
+        run: go -C backend run ./cmd/mote-cli macos build-dmg --arch ${{ matrix.arch }} --skip-web
+
+      - name: Upload macOS CI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mote-macos-${{ matrix.arch }}-ci-${{ github.sha }}
+          retention-days: 14
+          path: |
+            dist/installer/Mote-*-darwin-${{ matrix.arch }}.dmg
+            dist/installer/mote.rb
+
+  verify-and-build-linux:
+    name: Linux (${{ matrix.arch }} · Zero-CGO tar.gz + .deb)
+    needs: verify-web-and-gates
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Download shared web-dist
+        uses: actions/download-artifact@v4
+        with:
+          name: mote-web-dist-${{ github.sha }}
+          path: web/dist
+
+      - name: Go backend race tests on Linux (amd64 native)
+        if: matrix.arch == 'amd64'
+        env:
+          CGO_ENABLED: "1"
+          MOTE_DISABLE_OS_KEYRING: "1"
+        run: go -C backend test -race -count=1 ./...
+
+      - name: Build Zero-CGO Linux tar.gz & .deb
+        run: go -C backend run ./cmd/mote-cli linux build-deb --arch ${{ matrix.arch }} --skip-web
+
+      - name: Upload Linux CI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mote-linux-${{ matrix.arch }}-ci-${{ github.sha }}
+          retention-days: 14
+          path: |
+            dist/installer/Mote-*-linux-${{ matrix.arch }}.tar.gz
+            dist/installer/mote_*_${{ matrix.arch }}.deb

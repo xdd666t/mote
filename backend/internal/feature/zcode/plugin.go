@@ -290,20 +290,27 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 
 func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.ExecutableTarget {
 	if customPaths != nil {
-		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.FileExistsRegular(c) {
+		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.AppTargetExists(c) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
 		}
 	}
 	if p.svc.Host == nil {
 		return spi.ExecutableTarget{InstallKind: "none"}
 	}
+	if runtime.GOOS != "windows" {
+		if found := hostenv.FindDesktopApp(
+			p.svc.Host.HomeDir(),
+			p.svc.Host.IsolatedHost(),
+			[]string{"ZCode.app"},
+			[]string{"zcode"},
+			[]string{"/usr/bin/zcode", "/usr/local/bin/zcode", "/opt/ZCode/zcode"},
+		); found != "" {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
+		}
+		return spi.ExecutableTarget{InstallKind: "none"}
+	}
 	var cands []string
-	switch runtime.GOOS {
-	case "darwin":
-		cands = append(cands, "/Applications/ZCode.app/Contents/MacOS/ZCode")
-	case "linux":
-		cands = append(cands, "/usr/bin/zcode", "/usr/local/bin/zcode")
-	default:
+	{
 		local := p.svc.Host.LocalAppDir()
 		cands = append(cands,
 			filepath.Join(local, "Programs", "ZCode", "ZCode.exe"),

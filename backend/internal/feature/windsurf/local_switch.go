@@ -106,8 +106,8 @@ func (p *Plugin) injectIntoDataRoot(ctx context.Context, dataRoot string, acc sp
 	if err = hostenv.WriteVSCodeItems(dbPath, items); err != nil {
 		return err
 	}
-	// 若客户端目录存在 Local State，则同步写入加密 SecretStorage 会话提升兼容性。
-	if hostenv.FileExistsRegular(filepath.Join(dataRoot, "Local State")) {
+	// 跨平台安全存储就绪时同步写入加密 SecretStorage 会话提升兼容性（Windows 需 Local State，macOS/Linux 走系统密钥环）。
+	if hostenv.IsElectronSafeStorageReady(dataRoot) {
 		sessRaw, _ := json.Marshal([]map[string]any{{
 			"id":          acc.ID,
 			"accessToken": apiKey,

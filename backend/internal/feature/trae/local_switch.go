@@ -117,14 +117,25 @@ func (p *Plugin) buildUpsertCmd(in upsertInput, reauthID string) spi.UpsertAccou
 
 func (p *Plugin) storagePathForVariant(variant string) string {
 	spec := specForVariant(variant)
+	baseDir := p.svc.Host.AppDataDir()
 	switch runtime.GOOS {
 	case "darwin":
-		return filepath.Join(p.svc.Host.HomeDir(), "Library", "Application Support", spec.DataDirName, "User", "globalStorage", "storage.json")
+		baseDir = filepath.Join(p.svc.Host.HomeDir(), "Library", "Application Support")
 	case "linux":
-		return filepath.Join(p.svc.Host.HomeDir(), ".config", spec.DataDirName, "User", "globalStorage", "storage.json")
-	default:
-		return filepath.Join(p.svc.Host.AppDataDir(), spec.DataDirName, "User", "globalStorage", "storage.json")
+		baseDir = filepath.Join(p.svc.Host.HomeDir(), ".config")
 	}
+	primary := filepath.Join(baseDir, spec.DataDirName, "User", "globalStorage", "storage.json")
+	if hostenv.FileExistsRegular(primary) {
+		return primary
+	}
+	// Trae 国内/工作版兼容 TraeWork 目录回退
+	if spec.Variant == VariantCN {
+		alt := filepath.Join(baseDir, "TraeWork", "User", "globalStorage", "storage.json")
+		if hostenv.FileExistsRegular(alt) {
+			return alt
+		}
+	}
+	return primary
 }
 
 func isTraeUserAuthKey(k string) bool {

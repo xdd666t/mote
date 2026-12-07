@@ -14,6 +14,7 @@ import (
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/contract"
 )
 
 type pendingOAuth struct {
@@ -48,6 +49,48 @@ func (p *Plugin) buildAuthorizeURL(provider, state string) string {
 	return p.zaiChatBase() + "/api/oauth/authorize?" + q.Encode()
 }
 
+func (p *Plugin) isAllowedZCodeOAuthURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u == nil {
+		return false
+	}
+	sc := strings.ToLower(strings.TrimSpace(u.Scheme))
+	if sc != "https" && sc != "http" {
+		return false
+	}
+	allowedBases := []string{p.bigModelBase(), p.zaiChatBase()}
+	matchedBase := false
+	for _, base := range allowedBases {
+		bu, bErr := url.Parse(strings.TrimSpace(base))
+		if bErr == nil && bu != nil &&
+			strings.EqualFold(u.Scheme, bu.Scheme) &&
+			strings.EqualFold(u.Host, bu.Host) {
+			matchedBase = true
+			break
+		}
+	}
+	if !matchedBase {
+		return false
+	}
+	return u.Path == "/login" || u.Path == "/api/oauth/authorize"
+}
+
+func isZCodeCallbackURL(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u == nil {
+		return false
+	}
+	if !strings.EqualFold(u.Scheme, "zcode") {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Host))
+	if host == "oauth" || host == "zai-auth" {
+		return true
+	}
+	q := u.Query()
+	return strings.TrimSpace(q.Get("code")) != "" || strings.TrimSpace(q.Get("authCode")) != "" || strings.TrimSpace(q.Get("error")) != ""
+}
+
 func (p *Plugin) StartOAuth(_ context.Context, req spi.StartOAuthReq) (spi.OAuthSessionView, error) {
 	var extra map[string]any
 	if len(req.Extra) > 0 {
@@ -59,6 +102,9 @@ func (p *Plugin) StartOAuth(_ context.Context, req spi.StartOAuthReq) (spi.OAuth
 	authURL := p.buildAuthorizeURL(provider, state)
 	expMs := time.Now().Add(10 * time.Minute).UnixMilli()
 
+	// 先关闭可能残留的上一次内置授权窗口，再挂载新会话
+	p.ClearPendingOAuth()
+
 	p.oauthMu.Lock()
 	p.pending = &pendingOAuth{
 		LoginID:         loginID,
@@ -69,18 +115,87 @@ func (p *Plugin) StartOAuth(_ context.Context, req spi.StartOAuthReq) (spi.OAuth
 	}
 	p.oauthMu.Unlock()
 
+	useBuiltin := !strings.EqualFold(strings.TrimSpace(req.Mode), "external")
+	if v, ok := extra["useBuiltinWindow"].(bool); ok {
+		useBuiltin = v
+	}
+	var wvHost contract.OAuthWebViewHost
+	if useBuiltin && p.svc.Host != nil {
+		wvHost = p.svc.Host.OAuthWebView()
+	}
+	wantBuiltin := wvHost != nil && p.isAllowedZCodeOAuthURL(authURL)
+
+	manualHint := fmt.Sprintf("请在浏览器完成 ZCode (%s) 登录，复制跳转的 zcode://oauth/callback?... 回调链接并粘贴提交。", providerDisplayName(provider))
 	view := spi.OAuthSessionView{
 		Platform:        PlatformID,
 		Mode:            "callback",
 		LoginID:         loginID,
 		AuthURL:         authURL,
-		CallbackHint:    fmt.Sprintf("请在浏览器完成 ZCode (%s) 登录，复制跳转的 zcode://oauth/callback?... 回调链接并粘贴提交。", providerDisplayName(provider)),
+		CallbackHint:    manualHint,
 		ReauthAccountID: strings.TrimSpace(req.ReauthAccountID),
 		Status:          "pending",
 		ExpiresAt:       expMs,
 	}
-	if p.svc.OAuth != nil && p.svc.Events != nil {
-		_ = p.svc.OAuth.Begin(p.svc.Events.BackgroundContext(), view)
+	if wantBuiltin {
+		view.Mode = "webview"
+		view.BuiltinWindow = true
+		view.CallbackHint = fmt.Sprintf("已在内置独立窗口打开 ZCode (%s) 登录页，登录成功后将自动拦截 zcode:// 回调并同步账号；如遇异常可点击“外部浏览器打开”后手动粘贴回调链接。", providerDisplayName(provider))
+	}
+
+	bgCtx := context.Background()
+	if p.svc.Events != nil && p.svc.Events.BackgroundContext() != nil {
+		bgCtx = p.svc.Events.BackgroundContext()
+	}
+	if p.svc.OAuth != nil {
+		bgCtx = p.svc.OAuth.Begin(bgCtx, view)
+	}
+
+	if wantBuiltin {
+		openErr := wvHost.OpenOAuthWindow(contract.OAuthWebViewRequest{
+			LoginID:         loginID,
+			Title:           fmt.Sprintf("ZCode (%s) 授权登录", providerDisplayName(provider)),
+			AuthURL:         authURL,
+			CallbackSchemes: []string{"zcode"},
+			Width:           520,
+			Height:          740,
+			Incognito:       true,
+			OnCallbackIntercept: func(cbURL string) {
+				if !isZCodeCallbackURL(cbURL) {
+					return
+				}
+				callCtx, cancel := context.WithTimeout(bgCtx, 45*time.Second)
+				defer cancel()
+				if err := p.SubmitOAuthCallback(callCtx, loginID, cbURL); err != nil {
+					p.ClearPendingOAuth()
+					if p.svc.OAuth != nil {
+						p.svc.OAuth.Finish(loginID, "failed", err.Error())
+					}
+				}
+			},
+			OnClosed: func() {
+				p.oauthMu.Lock()
+				stillPending := p.pending != nil && p.pending.LoginID == loginID
+				if stillPending {
+					p.pending = nil
+				}
+				p.oauthMu.Unlock()
+				if stillPending && p.svc.OAuth != nil {
+					p.svc.OAuth.Finish(loginID, "cancelled", "已关闭内置授权窗口")
+				}
+			},
+		})
+		if openErr != nil {
+			view.Mode = "callback"
+			view.BuiltinWindow = false
+			view.CallbackHint = manualHint
+			if p.svc.OAuth != nil {
+				p.svc.OAuth.Update(loginID, func(s *spi.OAuthSessionView) {
+					s.Mode = "callback"
+					s.BuiltinWindow = false
+					s.CallbackHint = manualHint
+				})
+			}
+		}
 	}
 	return view, nil
 }
@@ -184,8 +299,17 @@ func (p *Plugin) SubmitOAuthCallback(ctx context.Context, loginID, callbackURL s
 
 func (p *Plugin) ClearPendingOAuth() {
 	p.oauthMu.Lock()
-	p.pending = nil
+	var prevID string
+	if p.pending != nil {
+		prevID = p.pending.LoginID
+		p.pending = nil
+	}
 	p.oauthMu.Unlock()
+	if prevID != "" && p.svc.Host != nil {
+		if wv := p.svc.Host.OAuthWebView(); wv != nil {
+			wv.CloseOAuthWindow(prevID)
+		}
+	}
 }
 
 func (p *Plugin) exchangeOAuthCode(ctx context.Context, provider, code, state string) (Credentials, Payload, error) {

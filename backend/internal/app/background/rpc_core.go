@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/platform"
 	"mote/backend/internal/feature/freebies"
 	"mote/backend/internal/feature/settings"
 	"mote/backend/internal/feature/systools"
@@ -233,6 +235,9 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		}
 		return map[string]any{"files": g.RPCServer.RegisterLocalFiles(p.Paths)}, nil
 	})
+	reg("host.automationInfo", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return g.buildAutomationInfo(), nil
+	})
 
 	reg("trace.snapshot", func(_ context.Context, _ json.RawMessage) (any, error) {
 		return g.Store.TraceSnapshot(), nil
@@ -422,4 +427,57 @@ func isAITraceNamespaceKey(key string) bool {
 		}
 	}
 	return false
+}
+
+type hostAutomationInfo struct {
+	CLIPath       string `json:"cliPath"`
+	CLIDetected   bool   `json:"cliDetected"`
+	DataDir       string `json:"dataDir"`
+	MCPConfigJSON string `json:"mcpConfigJson"`
+	DoctorCommand string `json:"doctorCommand"`
+}
+
+func (g *RuntimeGraph) buildAutomationInfo() hostAutomationInfo {
+	binName := "mote-cli"
+	if runtime.GOOS == "windows" {
+		binName = "mote-cli.exe"
+	}
+	var candidates []string
+	if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), binName))
+	}
+	resolved := platform.FindExecutable([]string{"mote-cli"}, candidates)
+	detected := resolved != ""
+	cmdPath := resolved
+	if cmdPath == "" {
+		cmdPath = "mote-cli"
+	}
+
+	args := []string{"mcp", "serve"}
+	doctorCmd := fmt.Sprintf("%q doctor --json", cmdPath)
+	if !detected {
+		doctorCmd = "mote-cli doctor --json"
+	}
+	defaultPaths, defErr := foundation.ResolveAppPaths("")
+	if defErr == nil && strings.TrimSpace(g.Paths.DataDir) != "" && !strings.EqualFold(filepath.Clean(g.Paths.DataDir), filepath.Clean(defaultPaths.DataDir)) {
+		args = append(args, "--data-dir", g.Paths.DataDir)
+		doctorCmd = fmt.Sprintf("%s --data-dir %q", doctorCmd, g.Paths.DataDir)
+	}
+
+	cfg := map[string]any{
+		"mcpServers": map[string]any{
+			"mote": map[string]any{
+				"command": cmdPath,
+				"args":    args,
+			},
+		},
+	}
+	pretty, _ := json.MarshalIndent(cfg, "", "  ")
+	return hostAutomationInfo{
+		CLIPath:       cmdPath,
+		CLIDetected:   detected,
+		DataDir:       g.Paths.DataDir,
+		MCPConfigJSON: string(pretty),
+		DoctorCommand: doctorCmd,
+	}
 }

@@ -102,13 +102,26 @@ func (p *Plugin) sealCredentials(c Credentials) string {
 func (p *Plugin) resolveExecutableForPartition(customPaths map[string]string, partition string) spi.ExecutableTarget {
 	spec := specForPartition(partition)
 	if customPaths != nil {
-		if c := strings.TrimSpace(customPaths[spec.PathKey]); c != "" && hostenv.FileExistsRegular(c) {
+		if c := strings.TrimSpace(customPaths[spec.PathKey]); c != "" && hostenv.AppTargetExists(c) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
 		}
 		if spec.IsCN {
-			if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.FileExistsRegular(c) {
+			if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.AppTargetExists(c) {
 				return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
 			}
+		}
+	}
+	if p.svc.Host != nil && runtime.GOOS != "windows" {
+		macApps := []string{"WorkBuddy.app", "WorkBuddyAI.app"}
+		linuxBins := []string{"workbuddy", "workbuddy-ai"}
+		linuxPaths := []string{"/usr/bin/workbuddy", "/opt/WorkBuddy/workbuddy"}
+		if spec.IsCN {
+			macApps = []string{"WorkBuddy CN.app", "WorkBuddy.app"}
+			linuxBins = []string{"workbuddy-cn", "workbuddy"}
+			linuxPaths = []string{"/usr/bin/workbuddy-cn", "/opt/WorkBuddy CN/workbuddy-cn"}
+		}
+		if found := hostenv.FindDesktopApp(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), macApps, linuxBins, linuxPaths); found != "" {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
 		}
 	}
 	if runtime.GOOS == "windows" && p.svc.Host != nil {

@@ -94,13 +94,15 @@ type CodexSmartRefreshSettings struct {
 
 // Settings 是 Codex 专属平台设置（存 ai_settings platform="codex"）。
 type Settings struct {
-	AutoSwitch         AutoSwitchConfig          `json:"autoSwitch"`
-	SmartRefresh       CodexSmartRefreshSettings `json:"smartRefresh"`
-	RefreshPlanFilter  []string                  `json:"refreshPlanFilter,omitempty"`
-	SyncWSL            bool                      `json:"syncWsl"`
-	WSLConfigDir       string                    `json:"wslConfigDir,omitempty"`
-	RestartAppOnSwitch bool                      `json:"restartAppOnSwitch"`
-	SpecifiedAppPath   string                    `json:"specifiedAppPath,omitempty"`
+	AutoSwitch           AutoSwitchConfig          `json:"autoSwitch"`
+	SmartRefresh         CodexSmartRefreshSettings `json:"smartRefresh"`
+	RefreshPlanFilter    []string                  `json:"refreshPlanFilter,omitempty"`
+	SyncWSL              bool                      `json:"syncWsl"`
+	WSLConfigDir         string                    `json:"wslConfigDir,omitempty"`
+	RestartAppOnSwitch   bool                      `json:"restartAppOnSwitch"`
+	SpecifiedAppPath     string                    `json:"specifiedAppPath,omitempty"`
+	SyncOpenCodeOnSwitch bool                      `json:"syncOpenCodeOnSwitch"`
+	SyncOpenClawOnSwitch bool                      `json:"syncOpenClawOnSwitch"`
 }
 
 // APIKeyInput 是新增/编辑 Codex API Key 账号的入参。

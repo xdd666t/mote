@@ -191,8 +191,19 @@ func (p *Plugin) sealCredentials(c Credentials) string {
 
 func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.ExecutableTarget {
 	if customPaths != nil {
-		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.FileExistsRegular(c) {
+		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.AppTargetExists(c) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
+		}
+	}
+	if p.svc.Host != nil && runtime.GOOS != "windows" {
+		if found := hostenv.FindDesktopApp(
+			p.svc.Host.HomeDir(),
+			p.svc.Host.IsolatedHost(),
+			[]string{"Windsurf.app", "Devin.app"},
+			[]string{"windsurf", "devin"},
+			[]string{"/usr/bin/windsurf", "/opt/Windsurf/windsurf", "/usr/share/windsurf/windsurf"},
+		); found != "" {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
 		}
 	}
 	if runtime.GOOS == "windows" && p.svc.Host != nil {

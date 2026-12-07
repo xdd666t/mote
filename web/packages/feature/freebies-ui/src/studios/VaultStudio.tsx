@@ -591,7 +591,7 @@ export const VaultStudio: React.FC<VaultStudioProps> = ({
         open={dialogOpen}
         onClose={() => setDialogOpen(false)}
         title={editingId ? "编辑 API Key 详情" : "高级手动收纳 API Key"}
-        subtitle="API Key 经 Windows DPAPI + AES-256-GCM 密文落盘"
+        subtitle="API Key 经系统密钥库 + AES-256-GCM 密文落盘"
         size="md"
         footer={
           <>

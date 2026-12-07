@@ -108,17 +108,75 @@ func (p *Plugin) injectIntoDataRoot(dataRoot string, acc spi.StoredAccount) erro
 func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error) {
 	pl := decodePayload(acc)
 	spec := specForPartition(pl.Partition)
+	creds := p.openCredentials(acc)
 	label := spi.NonEmptyOr(pl.Nickname, spi.NonEmptyOr(pl.Email, acc.Identity))
-	root := p.dataRootForPartition(pl.Partition)
-	dbPath := hostenv.VSCodeStateDBPath(root)
+	target := strings.ToLower(strings.TrimSpace(opts.Target))
 
 	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
 	if opts.RestartClient != nil {
 		restart = *opts.RestartClient
 	}
 	taskID := "sw_" + spi.RandomHex(4)
+
+	// 纯 CLI 切换目标：仅注入 CodeBuddy Code CLI (cbc) 登录态文件并按需拉起终端。
+	if target == "cli" {
+		cliPath := p.cliAuthFilePath()
+		p.svc.SwitchSafety.EmitStage(taskID, 1, 2, label, "留存 CodeBuddy CLI 登录态快照")
+		snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, []string{cliPath}, nil)
+		p.svc.SwitchSafety.EmitStage(taskID, 2, 2, label, "正在注入 CodeBuddy CLI (cbc) 登录态")
+		writtenPath, err := p.writeCLIAuthFile(acc, pl, creds)
+		if err != nil {
+			return spi.SwitchResult{}, err
+		}
+		var warn string
+		restarted := false
+		if restart {
+			if _, lErr := p.LaunchCLI(ctx, "", ""); lErr != nil {
+				warn = lErr.Error()
+			} else {
+				restarted = true
+			}
+		}
+		p.svc.SwitchSafety.EmitDone(taskID, label, warn)
+		return spi.SwitchResult{
+			Platform:      PlatformID,
+			AccountID:     acc.ID,
+			AccountLabel:  label,
+			SnapshotID:    snapID,
+			WrittenTarget: fmt.Sprintf("已写入 CodeBuddy CLI (%s)", filepath.Base(writtenPath)),
+			Restarted:     restarted,
+			RestartWarn:   warn,
+		}, nil
+	}
+
+	cfg := p.loadSettings(ctx)
+	root := p.dataRootForPartition(pl.Partition)
+	dbPath := hostenv.VSCodeStateDBPath(root)
+	snapFiles := []string{dbPath}
+	if cfg.SyncCLIOnSwitch {
+		if cliPath := p.cliAuthFilePath(); cliPath != "" && hostenv.FileExistsRegular(cliPath) {
+			snapFiles = append(snapFiles, cliPath)
+		}
+	}
+	if cfg.SyncVSCodeExtOnSwitch {
+		if vsDB := hostenv.VSCodeStateDBPath(p.vscodeDataRoot()); hostenv.FileExistsRegular(vsDB) {
+			snapFiles = append(snapFiles, vsDB)
+		}
+	}
+	if cfg.SyncJetBrainsOnSwitch {
+		cfgRoot, linuxPlugRoot := p.jetbrainsRoots()
+		for _, t := range listJetBrainsTargetsIn(cfgRoot, linuxPlugRoot) {
+			if t.PluginInstalled {
+				sp := filepath.Join(t.ConfigDir, filepath.FromSlash(jetbrainsSecretRelPath))
+				if hostenv.FileExistsRegular(sp) {
+					snapFiles = append(snapFiles, sp)
+				}
+			}
+		}
+	}
+
 	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, fmt.Sprintf("留存 %s state.vscdb 快照", spec.DisplayName))
-	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, []string{dbPath}, nil)
+	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, snapFiles, nil)
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在关闭 "+spec.DisplayName)
 		_ = p.StopClient(ctx, pl.Partition)
@@ -127,23 +185,50 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	if err := p.injectIntoDataRoot(root, acc); err != nil {
 		return spi.SwitchResult{}, err
 	}
-	var warn string
+
+	targetsDesc := []string{fmt.Sprintf("%s state.vscdb (%s)", spec.DisplayName, spec.SecretKey)}
+	var warns []string
+	if cfg.SyncCLIOnSwitch {
+		if _, err := p.writeCLIAuthFile(acc, pl, creds); err != nil {
+			warns = append(warns, "CodeBuddy CLI 同步失败: "+err.Error())
+		} else {
+			targetsDesc = append(targetsDesc, "CodeBuddy CLI (cbc)")
+		}
+	}
+	if cfg.SyncVSCodeExtOnSwitch {
+		if _, err := p.injectVSCodeExtension(acc, pl, creds); err != nil {
+			warns = append(warns, "VS Code 扩展同步失败: "+err.Error())
+		} else {
+			targetsDesc = append(targetsDesc, "VS Code 扩展")
+		}
+	}
+	if cfg.SyncJetBrainsOnSwitch {
+		writtenJB, err := p.injectJetBrainsPlugins(acc, pl, creds)
+		if len(writtenJB) > 0 {
+			targetsDesc = append(targetsDesc, fmt.Sprintf("JetBrains (%d个)", len(writtenJB)))
+		}
+		if err != nil {
+			warns = append(warns, "JetBrains 插件同步失败: "+err.Error())
+		}
+	}
+
 	restarted := false
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在启动 "+spec.DisplayName)
 		if err := p.LaunchClient(ctx, pl.Partition); err != nil {
-			warn = err.Error()
+			warns = append(warns, err.Error())
 		} else {
 			restarted = true
 		}
 	}
+	warn := strings.Join(warns, "；")
 	p.svc.SwitchSafety.EmitDone(taskID, label, warn)
 	return spi.SwitchResult{
 		Platform:      PlatformID,
 		AccountID:     acc.ID,
 		AccountLabel:  label,
 		SnapshotID:    snapID,
-		WrittenTarget: fmt.Sprintf("已加密写入 %s state.vscdb (%s)", spec.DisplayName, spec.SecretKey),
+		WrittenTarget: "已写入 " + strings.Join(targetsDesc, " + "),
 		Restarted:     restarted,
 		RestartWarn:   warn,
 	}, nil
@@ -187,7 +272,35 @@ func (p *Plugin) ImportLocal(ctx context.Context, target string) ([]spi.UpsertAc
 		out = append(out, cmd)
 	}
 	if len(out) == 0 {
-		return nil, errors.New("未在本机 CodeBuddy CN 或 CodeBuddy 国际版 state.vscdb 中找到已登录账号")
+		if tok, uid, cliPart, err := p.readLocalCLIToken(); err == nil && tok != "" {
+			if strings.TrimSpace(target) == "" || NormalizePartition(target) == cliPart {
+				pl, _ := p.fetchAccountsByToken(ctx, cliPart, tok)
+				pl.Partition = cliPart
+				if pl.UID == "" {
+					pl.UID = uid
+				}
+				var quotaRaw json.RawMessage
+				if q, qErr := p.fetchQuota(ctx, pl, tok); qErr == nil {
+					pl.PlanType = spi.NonEmptyOr(q.Plan, pl.PlanType)
+					quotaRaw = hostenv.MustMarshalJSON(q)
+				}
+				identity := spi.NonEmptyOr(pl.Email, spi.NonEmptyOr(pl.Nickname, spi.NonEmptyOr(pl.UID, cliPart+"_cli")))
+				out = append(out, spi.UpsertAccountCmd{
+					Platform:          PlatformID,
+					PartitionKey:      cliPart,
+					Identity:          identity,
+					DisplayName:       spi.NonEmptyOr(pl.Nickname, identity),
+					CredentialsSealed: p.sealCredentials(Credentials{AccessToken: tok}),
+					Payload:           hostenv.MustMarshalJSON(pl),
+					Quota:             quotaRaw,
+					LastRefreshedAt:   time.Now().UnixMilli(),
+					SetActive:         true,
+				})
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("未在本机 CodeBuddy CN、国际版或 CodeBuddy CLI 中找到已登录账号")
 	}
 	return out, nil
 }
@@ -212,7 +325,7 @@ func (p *Plugin) HostExtensionsDirs() []string {
 }
 
 func (p *Plugin) IsInstanceLocalStateReady(profileDir string) bool {
-	return hostenv.FileExistsRegular(filepath.Join(profileDir, "Local State")) &&
+	return hostenv.IsElectronSafeStorageReady(profileDir) &&
 		hostenv.FileExistsRegular(hostenv.VSCodeStateDBPath(profileDir))
 }
 
@@ -231,6 +344,31 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 		part = NormalizePartition(req.Instance.TargetVariant)
 	} else if req.BoundAccount != nil {
 		part = decodePayload(*req.BoundAccount).Partition
+	}
+	if req.Instance.LaunchMode == "cli" {
+		if req.BoundAccount != nil && !req.UnboundBootstrap {
+			pl := decodePayload(*req.BoundAccount)
+			creds := p.openCredentials(*req.BoundAccount)
+			if _, err := p.writeCLIAuthFile(*req.BoundAccount, pl, creds); err != nil {
+				return spi.InstanceLaunchSpec{}, err
+			}
+		}
+		bin := p.detectCLIBinary(req.CustomPaths)
+		if bin == "" {
+			return spi.InstanceLaunchSpec{}, errors.New("未检测到 CodeBuddy Code CLI (codebuddy/cbc)，请在设置中配置路径")
+		}
+		cmd := `"` + bin + `"`
+		if len(req.ExtraArgs) > 0 {
+			cmd += " " + strings.Join(req.ExtraArgs, " ")
+		}
+		return spi.InstanceLaunchSpec{
+			UseTerminal:        true,
+			TerminalCommand:    cmd,
+			WorkDir:            req.Instance.WorkDir,
+			ExtraEnv:           req.ProxyEnv,
+			RemoveEnv:          req.ProxyRemoveEnv,
+			SkipEditorPrefSync: true,
+		}, nil
 	}
 	if req.BoundAccount != nil && !req.UnboundBootstrap {
 		accPart := decodePayload(*req.BoundAccount).Partition

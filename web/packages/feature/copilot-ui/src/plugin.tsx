@@ -3,6 +3,7 @@ import { maskIdentity } from "@mote/ai-sdk";
 import { CopilotAccountCard } from "./CopilotAccountCard";
 import { CopilotDetailBody } from "./CopilotDetailBody";
 import { CopilotIcon } from "./CopilotIcon";
+import { CopilotLinkageSection } from "./CopilotLinkageSection";
 import { ActiveCopilotSummary, FloatingCopilotBody } from "./CopilotOverviewAndFloating";
 import type { CopilotPayload, CopilotQuota, CopilotSettings } from "./types";
 
@@ -92,4 +93,5 @@ export const copilotAIPlugin: AIPlatformClientPlugin<CopilotPayload, CopilotQuot
   renderDetailBody: (ctx) => <CopilotDetailBody ctx={ctx} />,
   renderOverviewActiveBody: (ctx) => <ActiveCopilotSummary ctx={ctx} />,
   renderTaskbarFloatingBody: (ctx) => <FloatingCopilotBody ctx={ctx} />,
+  renderLinkageSettingsSection: (ctx) => <CopilotLinkageSection ctx={ctx} />,
 };

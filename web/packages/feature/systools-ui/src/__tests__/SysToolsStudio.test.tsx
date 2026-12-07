@@ -238,4 +238,58 @@ describe("systools-ui", () => {
       expect((screen.getByText("解除占用").closest("button") as HTMLButtonElement).disabled).toBe(true);
     });
   });
+
+  it("hides Windows-only file-unlocker tab and uses menu bar label on macOS capabilities", async () => {
+    const callSpy = vi.fn(async (method: string) => {
+      if (method === "host.windowStatus") {
+        return {
+          attached: true,
+          nativeReady: true,
+          appVersion: "0.2.0",
+          platformKey: "darwin/arm64",
+          os: "darwin",
+          arch: "arm64",
+          capabilities: {
+            fileUnlocker: false,
+            contextMenu: false,
+            registryEnvWrite: false,
+            taskbarMonitor: true,
+            nativeTrafficLights: true,
+          },
+          httpBaseUrl: "http://127.0.0.1:18180",
+        };
+      }
+      if (method === "systools.taskbarState") {
+        return { config: { enabled: false }, visible: false, supported: true, adapters: [] };
+      }
+      return {};
+    });
+
+    const env = createMockEnv(callSpy);
+    const { NavigationProvider } = await import("@mote/core-navigation");
+    const { SysToolsPage } = await import("../SysToolsPage");
+    render(
+      <AppEnvironmentProvider value={env}>
+        <NavigationProvider
+          value={{
+            activeRoute: "systools",
+            navigate: vi.fn(),
+            highlightEngineId: null,
+            clearHighlightEngine: vi.fn(),
+            openCommandPalette: vi.fn(),
+            pendingRelay: null,
+            relayToWorkshop: vi.fn(),
+            consumeRelay: () => null,
+          }}
+        >
+          <SysToolsPage />
+        </NavigationProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("菜单栏监控")).toBeTruthy();
+      expect(screen.queryByTestId("systools-item-file-unlocker")).toBeNull();
+    });
+  });
 });

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/logging"
 	"mote/backend/internal/core/persistence"
@@ -30,6 +31,9 @@ type Env struct {
 	Log          *logging.Logger
 	Client       *http.Client
 	OnBroadcast  func(topic string, payload any)
+
+	oauthWebViewMu   sync.RWMutex
+	oauthWebViewHost contract.OAuthWebViewHost
 
 	RefreshFlight *AccountRefreshFlight
 	RiskGuard     *RiskGuardState
@@ -50,6 +54,23 @@ func (e *Env) Logger() *logging.Logger        { return e.Log }
 func (e *Env) HTTPClient() *http.Client       { return e.Client }
 func (e *Env) Creds() spi.CredentialStore     { return e.CredStore }
 func (e *Env) Launcher() spi.ClientLauncher   { return e.ProcLauncher }
+func (e *Env) OAuthWebView() contract.OAuthWebViewHost {
+	if e == nil {
+		return nil
+	}
+	e.oauthWebViewMu.RLock()
+	defer e.oauthWebViewMu.RUnlock()
+	return e.oauthWebViewHost
+}
+
+func (e *Env) SetOAuthWebViewHost(host contract.OAuthWebViewHost) {
+	if e == nil {
+		return
+	}
+	e.oauthWebViewMu.Lock()
+	e.oauthWebViewHost = host
+	e.oauthWebViewMu.Unlock()
+}
 
 func (e *Env) LockForAccount(platformID, accountID string) *sync.Mutex {
 	key := strings.ToLower(strings.TrimSpace(platformID)) + ":" + strings.TrimSpace(accountID)

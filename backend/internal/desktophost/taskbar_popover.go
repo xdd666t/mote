@@ -213,7 +213,7 @@ func (m *TaskbarPopoverManager) presentPopoverWindow(win *mygo.Window, anchor co
 		}
 		hwnd := win.NativeHandle()
 		// 原子落位与固定宽高后再显窗，彻底消除旧坐标首帧跳闪
-		positionTaskbarPopoverNative(hwnd, anchor, logicalW, logicalH)
+		positionTaskbarPopoverNative(win, anchor, logicalW, logicalH)
 		if !alreadyVisible {
 			win.SetAlwaysOnTop(true)
 			win.Show()
@@ -245,7 +245,7 @@ func (m *TaskbarPopoverManager) startBlurWatcher(win *mygo.Window) {
 				if win == nil || win.IsDestroyed() {
 					return
 				}
-				if !isPopoverWindowFocused(win.NativeHandle()) {
+				if !isPopoverWindowFocused(win) {
 					m.HidePopover()
 					return
 				}

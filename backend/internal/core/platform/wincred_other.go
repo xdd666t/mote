@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin && !linux
 
 package platform
 
@@ -13,7 +13,7 @@ func ReadGenericCredentialWithUser(_ string) (string, []byte, bool, error) {
 }
 
 func WriteGenericCredential(_, _ string, _ []byte) error {
-	return errors.New("当前平台不支持 Windows Credential Manager")
+	return errors.New("当前平台不支持系统凭据库")
 }
 
 func DeleteGenericCredential(_ string) error {
@@ -22,6 +22,14 @@ func DeleteGenericCredential(_ string) error {
 
 func SupportsDPAPI() bool {
 	return false
+}
+
+func SupportsOSKeyring() bool {
+	return false
+}
+
+func OSKeyringMode() string {
+	return ""
 }
 
 func DPAPIProtect(_ []byte) ([]byte, error) {
@@ -41,9 +49,9 @@ func DPAPIUnprotectWithEntropy(_, _ []byte) ([]byte, error) {
 }
 
 func DecryptElectronSafeStorage(_ string, _ []byte) ([]byte, error) {
-	return nil, errors.New("当前平台不支持 Windows Electron SafeStorage 解密")
+	return nil, errors.New("当前平台不支持 Electron SafeStorage 解密")
 }
 
 func EncryptElectronSafeStorage(_ string, _ []byte) ([]byte, error) {
-	return nil, errors.New("当前平台不支持 Windows Electron SafeStorage 加密")
+	return nil, errors.New("当前平台不支持 Electron SafeStorage 加密")
 }
