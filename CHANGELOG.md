@@ -18,6 +18,12 @@
 - 新增：全部 14 个 AI 平台补齐 macOS 与 Linux 客户端路径、凭据读写与多开目录适配
 - 新增：macOS 顶部菜单栏实时额度监控与原生红绿灯窗口体验，Linux 托盘实时摘要与悬浮快捷切号卡，并按系统能力自动收敛专属工具页签
 - 新增：macOS（.app / .dmg / Homebrew Cask）与 Linux（tar.gz / .deb / AppImage）零 CGO 打包命令及三端 CI 发布矩阵
+- 新增：接入 T3 Code 平台管理，支持 Clerk 会话导入与切号、Codex 与 Antigravity Provider 一键绑定、只读本地用量快照及隔离多开
+- 新增：接入 Gemini Desktop 平台管理，支持 macOS 原生加密容器切号及跨平台 5 小时窗口、周限与 AI Credits 实时额度监控
+- 新增：WorkBuddy、CodeBuddy 与 Trae 切号支持可选保留历史会话与工作区上下文，CodeBuddy 新增终端账号跟随钩子与国内版微信开发者工具扫码登录
+- 新增：Qoder 启用国内版 IDE 与终端 CLI 联动及便携数据目录识别，Codex、Copilot 与 Grok 支持 OpenCode V2 与 Hermes 凭据同步及 OpenClaw 异常配置自愈
+- 优化：全面完善 macOS、Linux 与 Windows 三端原生适配，支持 macOS 标准菜单栏快捷键与隐藏 Dock 图标、Linux Wayland 窗口聚焦及多终端兼容、跨平台统一系统托盘、Windows 便携版压缩包与三端自动更新分发
+- 修复：修正 macOS Keychain 精确读写与防重复弹窗冷却、Linux KDE 密钥库回退、Antigravity macOS 共享宿主切号及打包态前端资源路径识别问题
 
 ## v0.1.76 (2026-12-07)
 - 新增：适配 GitHub Copilot、Windsurf（含 Devin Auth 2026-04+）、Zed、Grok CLI（含 API Key 与终端多开）、CodeBuddy（国内/国际双区与 CN 签到）、ZCode（BigModel/Z.ai 双区与 AES-256-GCM 凭据加密）和 MiniMax Code（CN/EN 双区与每日签到）七大独立 AI 平台，默认收录于工具箱按需固定。

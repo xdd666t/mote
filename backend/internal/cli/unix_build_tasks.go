@@ -68,9 +68,9 @@ func renderMacOSInfoPlist(version string) string {
 	<key>CFBundleExecutable</key>
 	<string>Mote</string>
 	<key>CFBundleIconFile</key>
-	<string>Mote</string>
+	<string>Mote.icns</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.mote.desktop</string>
+	<string>io.github.xdd666t.mote</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -89,6 +89,18 @@ func renderMacOSInfoPlist(version string) string {
 	<true/>
 	<key>LSUIElement</key>
 	<false/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>io.github.xdd666t.mote.deeplink</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>mote</string>
+				<string>zcode</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
 `, cleanVer, cleanVer)
@@ -260,8 +272,12 @@ func BuildMacOSApp(repoRoot string, opts UnixBuildOptions) int {
 		fmt.Fprintf(os.Stderr, "[macos build-app] 写入 Info.plist 失败: %v\n", err)
 		return 1
 	}
-	if pngBytes, rErr := os.ReadFile(filepath.Join(repoRoot, "docs", "installer", "assets", "Mote.png")); rErr == nil {
+	pngSrc := filepath.Join(repoRoot, "docs", "installer", "assets", "Mote.png")
+	if pngBytes, rErr := os.ReadFile(pngSrc); rErr == nil {
 		_ = os.WriteFile(filepath.Join(resDir, "Mote.png"), pngBytes, 0o644)
+		if icnsErr := WriteICNSFromPNGFile(pngSrc, filepath.Join(resDir, "Mote.icns")); icnsErr != nil {
+			fmt.Fprintf(os.Stderr, "[macos build-app] 警告：生成 Mote.icns 失败: %v\n", icnsErr)
+		}
 	}
 
 	if runtime.GOOS == "darwin" {
@@ -270,6 +286,9 @@ func BuildMacOSApp(repoRoot string, opts UnixBuildOptions) int {
 				fmt.Fprintf(os.Stderr, "[macos build-app] codesign 失败: %v\n", err)
 				return 1
 			}
+		} else {
+			// 无 Apple Developer ID 证书时执行 ad-hoc 签名，避免 Apple Silicon 直接拒绝执行未签名二进制
+			_ = RunStreaming(repoRoot, nil, "codesign", "--deep", "--force", "--sign", "-", appDir)
 		}
 	}
 
@@ -304,6 +323,8 @@ func BuildMacOSDMG(repoRoot string, opts UnixBuildOptions) int {
 			return 1
 		}
 		_ = os.Symlink("/Applications", filepath.Join(stageDir, "Applications"))
+		dmgReadme := "Mote macOS 安装说明\n\n1. 将 Mote.app 拖入右侧 Applications 文件夹。\n2. 若本版本为社区未公证构建，首次打开提示“无法验证开发者”时，请在终端运行：\n   xattr -cr /Applications/Mote.app\n3. 伴生 CLI 位于：/Applications/Mote.app/Contents/MacOS/mote-cli\n"
+		_ = os.WriteFile(filepath.Join(stageDir, "README-安装说明.txt"), []byte(dmgReadme), 0o644)
 		if err := RunStreaming(repoRoot, nil, "hdiutil", "create", "-volname", "Mote", "-srcfolder", stageDir, "-ov", "-format", "UDZO", dmgPath); err != nil {
 			fmt.Fprintf(os.Stderr, "[macos build-dmg] hdiutil 创建 DMG 失败: %v\n", err)
 			return 1

@@ -22,6 +22,7 @@ import (
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/platform"
 )
 
 func setupZCodeTest(t *testing.T) (*airuntime.Runtime, *Plugin, string) {
@@ -62,7 +63,11 @@ func TestZCodeCryptoV1AndV2Roundtrip(t *testing.T) {
 		t.Fatalf("zcodeKeyringAccount: %v", err)
 	}
 	mem := hostenv.NewMemoryCredentialStore()
-	_ = mem.Write(accountHash+"."+credentialKeyringService, "zcode", []byte(base64.RawURLEncoding.EncodeToString(rawKey[:])))
+	_ = mem.Write(platform.CredentialSpec{
+		Service:       credentialKeyringService,
+		Account:       accountHash,
+		WindowsTarget: accountHash + "." + credentialKeyringService,
+	}, []byte(base64.RawURLEncoding.EncodeToString(rawKey[:])))
 	keyFP := sha256.Sum256(rawKey[:])
 	payload, err := encryptPayloadGCM("v2-secret-value", rawKey)
 	if err != nil {

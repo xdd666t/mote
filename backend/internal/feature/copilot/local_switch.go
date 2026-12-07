@@ -189,11 +189,30 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	if cfg.SyncOpenCodeOnSwitch && p.svc.Host != nil {
 		creds := p.openCredentials(acc)
 		if tok := strings.TrimSpace(creds.GitHubAccessToken); tok != "" {
-			entry := map[string]any{"type": "oauth", "access": tok, "refresh": tok, "expires": int64(0)}
-			if _, ocErr := hostenv.UpsertOpenCodeAuthEntry(p.svc.Host.HomeDir(), p.svc.Host.AppDataDir(), p.svc.Host.IsolatedHost(), "github-copilot", entry); ocErr != nil {
-				warns = append(warns, "同步 OpenCode 失败: "+ocErr.Error())
+			usedV2, v2Target, v2Err := hostenv.SyncOpenCodeV2Credential(ctx, hostenv.OpenCodeV2SyncParams{
+				HomeDir:       p.svc.Host.HomeDir(),
+				AppDataDir:    p.svc.Host.AppDataDir(),
+				Isolated:      p.svc.Host.IsolatedHost(),
+				IntegrationID: "github-copilot",
+				AccountKey:    acc.ID,
+				ManagedPrefix: "cred_mote_copilot_",
+				Label:         "Mote",
+				RefreshToken:  tok,
+				AccessToken:   tok,
+			})
+			if usedV2 {
+				if v2Err != nil {
+					warns = append(warns, "同步 OpenCode V2 失败: "+v2Err.Error())
+				} else {
+					writtenTarget += " + " + v2Target
+				}
 			} else {
-				writtenTarget += " + OpenCode (github-copilot)"
+				entry := map[string]any{"type": "oauth", "access": tok, "refresh": tok, "expires": int64(0)}
+				if _, ocErr := hostenv.UpsertOpenCodeAuthEntry(p.svc.Host.HomeDir(), p.svc.Host.AppDataDir(), p.svc.Host.IsolatedHost(), "github-copilot", entry); ocErr != nil {
+					warns = append(warns, "同步 OpenCode 失败: "+ocErr.Error())
+				} else {
+					writtenTarget += " + OpenCode (github-copilot)"
+				}
 			}
 		}
 	}

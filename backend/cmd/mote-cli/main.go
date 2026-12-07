@@ -50,6 +50,8 @@ func execute(args []string) int {
 		"notes":          true,
 		"compression":    true,
 		"arch":           true,
+		"target":         true,
+		"dir":            true,
 	}
 	flags := cli.ParseArgsFlexible(args[2:], valFlags)
 
@@ -129,6 +131,12 @@ func execute(args []string) int {
 			ForceWeb:    flags.Bools["force-web"] || flags.Bools["no-cache"],
 			Compression: flags.Strings["compression"],
 		})
+	case "windows:build-portable":
+		return cli.BuildWindowsPortable(repoRoot, cli.WindowsBuildOptions{
+			SkipTests:   flags.Bools["skip-tests"],
+			ForceWeb:    flags.Bools["force-web"] || flags.Bools["no-cache"],
+			Compression: flags.Strings["compression"],
+		}, flags.Bools["skip-build"])
 
 	case "macos:build-app":
 		return cli.BuildMacOSApp(repoRoot, cli.UnixBuildOptions{
@@ -155,6 +163,12 @@ func execute(args []string) int {
 			SkipWeb:  flags.Bools["skip-web"],
 			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
 		})
+	case "linux:build-rpm":
+		return cli.BuildLinuxRPM(repoRoot, cli.UnixBuildOptions{
+			Arch:     flags.Strings["arch"],
+			SkipWeb:  flags.Bools["skip-web"],
+			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
+		})
 	case "linux:build-appimage":
 		return cli.BuildLinuxAppImage(repoRoot, cli.UnixBuildOptions{
 			Arch:     flags.Strings["arch"],
@@ -164,6 +178,10 @@ func execute(args []string) int {
 
 	case "release:keygen":
 		return cli.GenerateMygoUpdateKeypair(repoRoot, flags.Bools["force"])
+	case "release:build-update-bundle":
+		return cli.BuildUpdateBundleCommand(repoRoot, flags.Strings["target"], flags.Strings["version"], flags.Strings["notes"], flags.Bools["force-update"])
+	case "release:finalize-manifests":
+		return cli.FinalizeReleaseManifests(repoRoot, flags.Strings["dir"], flags.Strings["version"])
 	case "release:build-and-package":
 		return cli.BuildAndPackageRelease(repoRoot, cli.WindowsBuildOptions{
 			SkipTests:   flags.Bools["skip-tests"],
@@ -211,8 +229,8 @@ func printUsage() {
   mcp         serve [--data-dir <dir>]                                            启动本机 stdio MCP Server（零外部依赖）
   arch        gen-rpc [--feature <id>] | gen-trace [--feature <id>] | gen-contracts [--feature <id>] | check [--scope <id>] [--base <ref>] | test-feature <id>
   changelog   next-version | add <entry>... | bump [--notes <text>] | check | normalize
-  windows     generate-icon | stop-processes [--root <dir>] | build-exe [--skip-tests] [--force-web] | build-installer [--skip-tests] [--force-web] [--compression fast|normal|max]
+  windows     generate-icon | stop-processes [--root <dir>] | build-exe [--skip-tests] [--force-web] | build-installer [--skip-tests] [--force-web] [--compression fast|normal|max] | build-portable [--skip-build]
   macos       build-app [--arch arm64|amd64] [--skip-web] | build-dmg [--arch arm64|amd64] [--skip-web]
-  linux       build-bin [--arch amd64|arm64] [--skip-web] | build-deb [--arch amd64|arm64] [--skip-web] | build-appimage [--arch amd64|arm64] [--skip-web]
+  linux       build-bin [--arch amd64|arm64] [--skip-web] | build-deb [--arch amd64|arm64] [--skip-web] | build-rpm [--arch amd64|arm64] [--skip-web] | build-appimage [--arch amd64|arm64] [--skip-web]
   release     keygen [--force] | build-and-package [--skip-tests] [--force-web] [--compression fast|normal|max] | publish-release [--bump-version] [--no-bump] [--rebuild] [--force-web] [--compression fast|normal|max] [--force-update] [--draft] [--prerelease] [--overwrite-existing] [--dry-run] [--notes <text>] [--version <x.y.z>]`)
 }

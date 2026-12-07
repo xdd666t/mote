@@ -113,7 +113,7 @@ func writeAPIKeyConfigTOML(profileDir, baseURL, model string) error {
 	return persistence.AtomicWriteFile(filepath.Join(profileDir, "config.toml"), []byte(content), 0o600)
 }
 
-func (p *Plugin) syncGrokToOpenCode(pl Payload, creds Credentials) (bool, string) {
+func (p *Plugin) syncGrokToOpenCode(ctx context.Context, accID string, pl Payload, creds Credentials) (bool, string) {
 	if p.svc.Host == nil {
 		return false, ""
 	}
@@ -137,6 +137,26 @@ func (p *Plugin) syncGrokToOpenCode(pl Payload, creds Credentials) (bool, string
 		if expMs <= 0 {
 			if jwtExp := hostenv.JWTExpUnix(creds.AccessToken); jwtExp > 0 {
 				expMs = jwtExp * 1000
+			}
+		}
+		if strings.TrimSpace(creds.RefreshToken) != "" {
+			usedV2, _, v2Err := hostenv.SyncOpenCodeV2Credential(ctx, hostenv.OpenCodeV2SyncParams{
+				HomeDir:       p.svc.Host.HomeDir(),
+				AppDataDir:    p.svc.Host.AppDataDir(),
+				Isolated:      p.svc.Host.IsolatedHost(),
+				IntegrationID: "xai",
+				AccountKey:    accID,
+				ManagedPrefix: "cred_mote_grok_",
+				Label:         "Mote",
+				RefreshToken:  strings.TrimSpace(creds.RefreshToken),
+				AccessToken:   strings.TrimSpace(creds.AccessToken),
+				ExpiresMs:     expMs,
+			})
+			if usedV2 {
+				if v2Err != nil {
+					return false, "同步 OpenCode V2 失败: " + v2Err.Error()
+				}
+				return true, ""
 			}
 		}
 		entry = map[string]any{
@@ -176,7 +196,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, _ spi
 		writtenTarget := "已激活 API Key 账号（启动终端时自动注入 XAI_API_KEY，不覆盖官方 OAuth 登录）"
 		var warn string
 		if cfg.SyncOpenCodeOnSwitch {
-			if synced, w := p.syncGrokToOpenCode(pl, creds); synced {
+			if synced, w := p.syncGrokToOpenCode(ctx, acc.ID, pl, creds); synced {
 				writtenTarget += " + OpenCode (xai)"
 			} else if w != "" {
 				warn = w
@@ -212,7 +232,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, _ spi
 	writtenTarget := "已原子写入 ~/.grok/auth.json"
 	var warn string
 	if cfg.SyncOpenCodeOnSwitch {
-		if synced, w := p.syncGrokToOpenCode(pl, creds); synced {
+		if synced, w := p.syncGrokToOpenCode(ctx, acc.ID, pl, creds); synced {
 			writtenTarget += " + OpenCode (xai)"
 		} else if w != "" {
 			warn = w

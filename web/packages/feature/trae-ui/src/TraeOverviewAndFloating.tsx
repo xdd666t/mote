@@ -1,6 +1,6 @@
 import React from "react";
 import { Clock, Loader2 } from "lucide-react";
-import { MoteBadge, MoteProgressBar, showMoteToast } from "@mote/core-design-system";
+import { MoteBadge, MoteProgressBar, MoteSwitch, showMoteToast } from "@mote/core-design-system";
 import {
   formatRemainingDuration,
   maskIdentity,
@@ -9,6 +9,7 @@ import {
   useAIStore,
   type PlatformImportTabExtraContext,
   type PlatformOverviewBodyContext,
+  type PlatformSettingsRenderContext,
   type PlatformToolbarRenderContext,
 } from "@mote/ai-sdk";
 import {
@@ -256,6 +257,35 @@ export const TraeVariantPickerExtra: React.FC<{
           </button>
         );
       })}
+    </div>
+  );
+};
+
+export const TraeLinkageSection: React.FC<{
+  readonly ctx: PlatformSettingsRenderContext<TraeSettings>;
+}> = ({ ctx }) => {
+  const s = ctx.settings;
+  return (
+    <div
+      className="flex items-center justify-between gap-3 rounded-[12px] p-3.5"
+      style={{
+        backgroundColor: "var(--mote-surface-subtle)",
+        border: "1px solid var(--mote-border)",
+      }}
+    >
+      <div>
+        <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>
+          切号时共享工作区会话索引（实验性）
+        </div>
+        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          合并 workspaceStorage/state.vscdb 会话关系与 Memento（最多 30 条），只读对待加密正文库
+        </div>
+      </div>
+      <MoteSwitch
+        checked={Boolean(s.shareSessionsOnSwitch)}
+        onChange={(v) => ctx.onChange({ ...s, shareSessionsOnSwitch: v })}
+        ariaLabel="Trae 切号时共享工作区会话索引"
+      />
     </div>
   );
 };

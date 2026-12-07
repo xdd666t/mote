@@ -144,6 +144,7 @@ type Settings struct {
 	SyncCLIOnSwitch       bool                        `json:"syncCliOnSwitch"`
 	SyncVSCodeExtOnSwitch bool                        `json:"syncVscodeExtOnSwitch"`
 	SyncJetBrainsOnSwitch bool                        `json:"syncJetbrainsOnSwitch"`
+	ShareSessionsOnSwitch bool                        `json:"shareSessionsOnSwitch"`
 }
 
 func DefaultSettings() Settings {

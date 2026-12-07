@@ -117,19 +117,13 @@ func (p *Plugin) cliDir(ch string) string {
 	return filepath.Join(p.svc.Host.HomeDir(), spec.CLIDir, ".auth")
 }
 
-func (p *Plugin) ideDataRoot() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return filepath.Join(p.svc.Host.HomeDir(), "Library", "Application Support", "Qoder")
-	case "linux":
-		return filepath.Join(p.svc.Host.HomeDir(), ".config", "Qoder")
-	default:
-		return filepath.Join(p.svc.Host.AppDataDir(), "Qoder")
-	}
+func (p *Plugin) ideDataRootForChannel(ch string, customPaths map[string]string) string {
+	exe := p.resolveIDEExecutableForChannel(ch, customPaths)
+	return resolvePortableOrDefaultIDEDataRoot(ch, exe.ExePath, p.svc.Host)
 }
 
-func (p *Plugin) ideStateDBPath() string {
-	return filepath.Join(p.ideDataRoot(), "User", "globalStorage", "state.vscdb")
+func (p *Plugin) ideStateDBPathForChannel(ch string, customPaths map[string]string) string {
+	return filepath.Join(p.ideDataRootForChannel(ch, customPaths), "User", "globalStorage", "state.vscdb")
 }
 
 func (p *Plugin) openCredentials(acc spi.StoredAccount) Credentials {
@@ -253,6 +247,21 @@ func (p *Plugin) StopClient(ctx context.Context, target string) error {
 
 func (p *Plugin) LaunchClient(ctx context.Context, target string) error {
 	gs := p.svc.Store.GetGlobalSettings(ctx)
+	t := strings.ToLower(strings.TrimSpace(target))
+	if t == "cli" || t == "qoder_cli" || t == "qoder_cn_cli" {
+		ch := ChannelCN
+		if t == "qoder_cli" {
+			ch = ChannelGlobal
+		}
+		return p.launchCLIChannel(ch, gs.CustomClientPaths, "")
+	}
+	if t == "qoder_cn_ide" {
+		if ide := p.resolveIDEExecutableForChannel(ChannelCN, gs.CustomClientPaths); ide.ExePath != "" {
+			_, err := p.svc.Host.Launcher().LaunchDetachedWithEnv(ide.ExePath, nil, nil, "")
+			return err
+		}
+		return errors.New("未检测到本机 Qoder CN IDE 路径，请在设置中指定")
+	}
 	var exe spi.ExecutableTarget
 	if strings.TrimSpace(target) != "" {
 		exe = p.resolveChannelExecutable(target, gs.CustomClientPaths)

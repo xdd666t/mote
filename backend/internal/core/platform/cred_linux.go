@@ -71,22 +71,37 @@ func parseSecretToolSearchUser(out string) string {
 	return ""
 }
 
-func ReadGenericCredential(target string) ([]byte, bool, error) {
-	_, secret, found, err := ReadGenericCredentialWithUser(target)
+func ReadCredential(spec CredentialSpec) ([]byte, bool, error) {
+	_, secret, found, err := ReadCredentialWithUser(spec)
 	return secret, found, err
 }
 
-func ReadGenericCredentialWithUser(target string) (string, []byte, bool, error) {
-	clean := strings.TrimSpace(target)
-	if clean == "" || !SupportsOSKeyring() {
+func ReadCredentialWithUser(spec CredentialSpec) (string, []byte, bool, error) {
+	service := spec.EffectiveService()
+	if service == "" || !SupportsOSKeyring() {
 		return "", nil, false, nil
 	}
-	for _, attr := range []string{"service", "application", "target"} {
-		out, _, err := runSecretTool(8*time.Second, nil, "lookup", attr, clean)
+	account := spec.EffectiveAccount()
+	if account != "" {
+		for _, acctAttr := range []string{"username", "account", "user"} {
+			out, _, err := runSecretTool(8*time.Second, nil, "lookup", "service", service, acctAttr, account)
+			if err == nil && len(out) > 0 {
+				return account, []byte(strings.TrimRight(out, "\r\n")), true, nil
+			}
+		}
+	}
+	attrs := []string{"service", "application", "target"}
+	if spec.EffectiveKind() == CredentialKindInternet {
+		attrs = []string{"url", "service", "application", "target"}
+	}
+	for _, attr := range attrs {
+		out, _, err := runSecretTool(8*time.Second, nil, "lookup", attr, service)
 		if err == nil && len(out) > 0 {
-			userName := ""
-			if searchOut, _, sErr := runSecretTool(6*time.Second, nil, "search", attr, clean); sErr == nil {
-				userName = parseSecretToolSearchUser(searchOut)
+			userName := account
+			if userName == "" {
+				if searchOut, _, sErr := runSecretTool(6*time.Second, nil, "search", attr, service); sErr == nil {
+					userName = parseSecretToolSearchUser(searchOut)
+				}
 			}
 			return userName, []byte(strings.TrimRight(out, "\r\n")), true, nil
 		}
@@ -94,31 +109,43 @@ func ReadGenericCredentialWithUser(target string) (string, []byte, bool, error) 
 	return "", nil, false, nil
 }
 
-func WriteGenericCredential(target, userName string, secret []byte) error {
-	clean := strings.TrimSpace(target)
-	if clean == "" {
+func WriteCredential(spec CredentialSpec, secret []byte) error {
+	service := spec.EffectiveService()
+	if service == "" {
 		return errors.New("Secret Service 目标名称不能为空")
 	}
 	if !SupportsOSKeyring() {
 		return errors.New("当前 Linux 环境未检测到 secret-tool 或桌面会话 D-Bus")
 	}
-	acct := strings.TrimSpace(userName)
+	acct := spec.EffectiveAccount()
 	if acct == "" {
 		acct = "default"
 	}
-	_, stderr, err := runSecretTool(12*time.Second, secret, "store", "--label="+clean, "service", clean, "username", acct)
+	if spec.ClearServiceBeforeWrite {
+		_, _, _ = runSecretTool(8*time.Second, nil, "clear", "service", service)
+	}
+	args := []string{"store", "--label=" + service, "service", service, "username", acct}
+	if spec.EffectiveKind() == CredentialKindInternet {
+		args = append(args, "url", service)
+	}
+	_, stderr, err := runSecretTool(12*time.Second, secret, args...)
 	if err != nil {
-		return fmt.Errorf("写入 Linux Secret Service 失败 (%s): %s", clean, strings.TrimSpace(stderr))
+		return fmt.Errorf("写入 Linux Secret Service 失败 (%s): %s", service, strings.TrimSpace(stderr))
 	}
 	return nil
 }
 
-func DeleteGenericCredential(target string) error {
-	clean := strings.TrimSpace(target)
-	if clean == "" || !SupportsOSKeyring() {
+func DeleteCredential(spec CredentialSpec) error {
+	service := spec.EffectiveService()
+	if service == "" || !SupportsOSKeyring() {
 		return nil
 	}
-	_, _, _ = runSecretTool(8*time.Second, nil, "clear", "service", clean)
+	account := spec.EffectiveAccount()
+	if account != "" && !spec.ClearServiceBeforeWrite {
+		_, _, _ = runSecretTool(8*time.Second, nil, "clear", "service", service, "username", account)
+		return nil
+	}
+	_, _, _ = runSecretTool(8*time.Second, nil, "clear", "service", service)
 	return nil
 }
 
@@ -138,12 +165,37 @@ func DPAPIUnprotectWithEntropy(_, _ []byte) ([]byte, error) {
 	return nil, errors.New("当前平台不支持 Windows DPAPI")
 }
 
-func lookupLinuxSafeStorageV11Key(dataRoot string) ([]byte, bool) {
-	if !SupportsOSKeyring() {
-		return nil, false
+func lookupLinuxKWalletPassword(app string) (string, bool) {
+	kwalletBin, err := exec.LookPath("kwallet-query")
+	if err != nil || strings.TrimSpace(app) == "" {
+		return "", false
 	}
-	candidates := append(extractSafeStorageAppNames(dataRoot), "code", "Code", "chromium", "chrome")
+	folders := []string{app + " Keys", "Chrome Keys", "Chromium Keys"}
+	entries := []string{app + " Safe Storage", "Chrome Safe Storage", "Chromium Safe Storage"}
+	for _, folder := range folders {
+		for _, entry := range entries {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			cmd := exec.CommandContext(ctx, kwalletBin, "kdewallet", "-f", folder, "-r", entry)
+			out, rErr := cmd.Output()
+			cancel()
+			if rErr == nil {
+				pass := strings.TrimRight(string(out), "\r\n")
+				if pass != "" && !strings.HasPrefix(pass, "Failed to read") {
+					return pass, true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+func lookupLinuxSafeStorageV11Key(dataRoot string, allowGenericFallback bool) ([]byte, bool) {
+	candidates := extractSafeStorageAppNames(dataRoot)
+	if allowGenericFallback && len(candidates) == 0 {
+		candidates = append(candidates, "code", "Code")
+	}
 	seen := make(map[string]struct{}, len(candidates))
+	var unique []string
 	for _, app := range candidates {
 		if app == "" {
 			continue
@@ -152,24 +204,36 @@ func lookupLinuxSafeStorageV11Key(dataRoot string) ([]byte, bool) {
 			continue
 		}
 		seen[app] = struct{}{}
-		out, _, err := runSecretTool(6*time.Second, nil, "lookup", "application", app)
-		if err == nil {
-			pass := strings.TrimRight(out, "\r\n")
-			if pass != "" {
-				if key, kErr := DeriveSafeStorageCBCKey(pass, 1); kErr == nil {
-					return key, true
+		unique = append(unique, app)
+	}
+	if SupportsOSKeyring() {
+		for _, app := range unique {
+			out, _, err := runSecretTool(6*time.Second, nil, "lookup", "application", app)
+			if err == nil {
+				pass := strings.TrimRight(out, "\r\n")
+				if pass != "" {
+					if key, kErr := DeriveSafeStorageCBCKey(pass, 1); kErr == nil {
+						return key, true
+					}
 				}
+			}
+		}
+	}
+	for _, app := range unique {
+		if pass, ok := lookupLinuxKWalletPassword(app); ok {
+			if key, kErr := DeriveSafeStorageCBCKey(pass, 1); kErr == nil {
+				return key, true
 			}
 		}
 	}
 	return nil, false
 }
 
-// DecryptElectronSafeStorage 支持 Linux Electron v11（Secret Service）与 v10（peanuts / 空串回退）AES-128-CBC 解密。
+// DecryptElectronSafeStorage 支持 Linux Electron v11（Secret Service / KWallet）与 v10（peanuts / 空串回退）AES-128-CBC 解密。
 func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, error) {
 	switch {
 	case bytes.HasPrefix(encrypted, safeStorageV11Pref):
-		if key, ok := lookupLinuxSafeStorageV11Key(dataRoot); ok {
+		if key, ok := lookupLinuxSafeStorageV11Key(dataRoot, true); ok {
 			plain, err := DecryptSafeStorageCBC(safeStorageV11Pref, key, encrypted)
 			clear(key)
 			if err == nil {
@@ -183,7 +247,7 @@ func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, erro
 				return plain, nil
 			}
 		}
-		return nil, errors.New("无法从 Linux Secret Service 解密 Electron v11 SafeStorage 密文")
+		return nil, errors.New("无法从 Linux Secret Service / KWallet 解密 Electron v11 SafeStorage 密文")
 
 	case bytes.HasPrefix(encrypted, safeStorageV10Pref):
 		for _, fallbackPass := range []string{"peanuts", ""} {
@@ -202,9 +266,9 @@ func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, erro
 	}
 }
 
-// EncryptElectronSafeStorage 在 Linux 优先使用 Secret Service 加密为 v11；无 keyring 时回退标准 Chromium v10 peanuts 加密。
+// EncryptElectronSafeStorage 在 Linux 优先使用目标应用专属 Secret Service / KWallet 密钥加密为 v11；无 keyring 时回退标准 Chromium v10 peanuts 加密。
 func EncryptElectronSafeStorage(dataRoot string, plain []byte) ([]byte, error) {
-	if key, ok := lookupLinuxSafeStorageV11Key(dataRoot); ok {
+	if key, ok := lookupLinuxSafeStorageV11Key(dataRoot, false); ok {
 		defer clear(key)
 		return EncryptSafeStorageCBC(safeStorageV11Pref, key, plain)
 	}

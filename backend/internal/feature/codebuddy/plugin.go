@@ -60,6 +60,9 @@ func (p *Plugin) Contract() contract.FeatureContract {
 			{Method: "codebuddy.importTokens", ReqTS: "{ text: string; partitionKey?: string }", RespTS: "{ added: number; updated: number }"},
 			{Method: "codebuddy.linkageStatus", ReqTS: "Record<string, never>", RespTS: "{ cliAvailable: boolean; cliBinaryPath?: string; cliAuthPath: string; cliAuthExists: boolean; vscodeDetected: boolean; vscodeDbPath?: string; jetbrainsTargets: Array<{ name: string; configDir: string; pluginInstalled: boolean }> }"},
 			{Method: "codebuddy.launchCli", ReqTS: "{ accountId?: string; workDir?: string }", RespTS: "{ launched: boolean; authPath: string }"},
+			{Method: "codebuddy.terminalFollowStatus", ReqTS: "Record<string, never>", RespTS: "{ installed: boolean; pointerPath: string; pointerExists: boolean; activePartition?: string; activeAccountId?: string; profilePaths: string[]; installedProfiles: string[] }"},
+			{Method: "codebuddy.installTerminalFollow", ReqTS: "Record<string, never>", RespTS: "{ installed: boolean; pointerPath: string; pointerExists: boolean; activePartition?: string; activeAccountId?: string; profilePaths: string[]; installedProfiles: string[] }"},
+			{Method: "codebuddy.uninstallTerminalFollow", ReqTS: "Record<string, never>", RespTS: "{ installed: boolean; pointerPath: string; pointerExists: boolean; activePartition?: string; activeAccountId?: string; profilePaths: string[]; installedProfiles: string[] }"},
 		},
 		FrontendPkg:      "feature/codebuddy-ui",
 		TraceConstPrefix: "CODEBUDDY",
@@ -95,6 +98,15 @@ func (p *Plugin) RegisterRPC(reg contract.RPCRegistrar) {
 			return nil, err
 		}
 		return map[string]any{"launched": true, "authPath": authPath}, nil
+	})
+	reg.Register("codebuddy.terminalFollowStatus", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return p.GetTerminalFollowStatus(), nil
+	})
+	reg.Register("codebuddy.installTerminalFollow", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		return p.InstallTerminalFollow(ctx)
+	})
+	reg.Register("codebuddy.uninstallTerminalFollow", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return p.UninstallTerminalFollow()
 	})
 }
 

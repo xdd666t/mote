@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/platform"
 )
 
 const codexAuthSecretKey = "global/CODEX_AUTH"
@@ -104,35 +106,73 @@ func isDirectKeyringStore(baseDir string) bool {
 	return false
 }
 
-func keyringTargetNames(baseDir, service, prefix string) (string, string) {
+func codexCredSpecForPath(resolvedPath, service, prefix string) platform.CredentialSpec {
+	sum := sha256.Sum256([]byte(resolvedPath))
+	user := fmt.Sprintf("%s|%s", prefix, hex.EncodeToString(sum[:])[:16])
+	return platform.CredentialSpec{
+		Service:       service,
+		Account:       user,
+		WindowsTarget: user + "." + service,
+	}
+}
+
+func codexCredSpecs(baseDir, service, prefix string) []platform.CredentialSpec {
 	resolved, err := filepath.EvalSymlinks(baseDir)
 	if err != nil {
-		resolved = baseDir
+		if abs, aErr := filepath.Abs(baseDir); aErr == nil {
+			resolved = abs
+		} else {
+			resolved = baseDir
+		}
 	}
-	sum := sha256.Sum256([]byte(resolved))
-	user := fmt.Sprintf("%s|%s", prefix, hex.EncodeToString(sum[:])[:16])
-	return user + "." + service, user
+	primary := codexCredSpecForPath(resolved, service, prefix)
+	if runtime.GOOS == "windows" && len(resolved) >= 2 && resolved[1] == ':' && !strings.HasPrefix(resolved, `\\?\`) {
+		// 兼容官方 Rust Codex CLI 在 Windows 下 fs::canonicalize 附带 \\?\ 前缀派生的哈希键
+		return []platform.CredentialSpec{
+			codexCredSpecForPath(`\\?\`+resolved, service, prefix),
+			primary,
+		}
+	}
+	return []platform.CredentialSpec{primary}
+}
+
+func codexPrimaryCredSpec(baseDir, service, prefix string) platform.CredentialSpec {
+	specs := codexCredSpecs(baseDir, service, prefix)
+	return specs[0]
+}
+
+func (p *Plugin) readCodexCredSpecs(baseDir, service, prefix string) ([]byte, platform.CredentialSpec, bool, error) {
+	if p.svc.Host == nil || p.svc.Host.Creds() == nil {
+		return nil, platform.CredentialSpec{}, false, errors.New("no cred store")
+	}
+	specs := codexCredSpecs(baseDir, service, prefix)
+	for _, spec := range specs {
+		raw, found, err := p.svc.Host.Creds().Read(spec)
+		if err == nil && found && len(bytes.TrimSpace(raw)) > 0 {
+			return bytes.TrimSpace(raw), spec, true, nil
+		}
+	}
+	return nil, specs[0], false, nil
 }
 
 func (p *Plugin) readWindowsDirectAuth(baseDir string) ([]byte, error) {
-	if p.svc.Host == nil || p.svc.Host.Creds() == nil {
-		return nil, errors.New("no cred store")
-	}
-	target, _ := keyringTargetNames(baseDir, "Codex Auth", "cli")
-	raw, found, err := p.svc.Host.Creds().Read(target)
-	if err != nil || !found || len(bytes.TrimSpace(raw)) == 0 {
+	raw, _, found, err := p.readCodexCredSpecs(baseDir, "Codex Auth", "cli")
+	if err != nil || !found {
 		return nil, errors.New("not found")
 	}
-	return bytes.TrimSpace(raw), nil
+	return raw, nil
 }
 
 func (p *Plugin) writeWindowsDirectAuth(baseDir string, payload map[string]any) error {
-	target, user := keyringTargetNames(baseDir, "Codex Auth", "cli")
+	_, spec, found, _ := p.readCodexCredSpecs(baseDir, "Codex Auth", "cli")
+	if !found {
+		spec = codexPrimaryCredSpec(baseDir, "Codex Auth", "cli")
+	}
 	b, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	return p.svc.Host.Creds().Write(target, user, b)
+	return p.svc.Host.Creds().Write(spec, b)
 }
 
 func (p *Plugin) readWindowsAgeAuth(baseDir, agePath string) ([]byte, error) {
@@ -140,8 +180,7 @@ func (p *Plugin) readWindowsAgeAuth(baseDir, agePath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	target, _ := keyringTargetNames(baseDir, "codex", "secrets")
-	passBytes, found, err := p.svc.Host.Creds().Read(target)
+	passBytes, _, found, err := p.readCodexCredSpecs(baseDir, "codex", "secrets")
 	if err != nil || !found {
 		return nil, errors.New("no age key")
 	}
@@ -170,8 +209,7 @@ func (p *Plugin) readWindowsAgeAuth(baseDir, agePath string) ([]byte, error) {
 }
 
 func (p *Plugin) writeWindowsAgeAuth(baseDir, agePath string, payload map[string]any) error {
-	target, user := keyringTargetNames(baseDir, "codex", "secrets")
-	passBytes, found, err := p.svc.Host.Creds().Read(target)
+	passBytes, spec, found, err := p.readCodexCredSpecs(baseDir, "codex", "secrets")
 	if err != nil {
 		return err
 	}
@@ -180,7 +218,7 @@ func (p *Plugin) writeWindowsAgeAuth(baseDir, agePath string, payload map[string
 		buf := make([]byte, 32)
 		_, _ = rand.Read(buf)
 		passphrase = base64.StdEncoding.EncodeToString(buf)
-		if wErr := p.svc.Host.Creds().Write(target, user, []byte(passphrase)); wErr != nil {
+		if wErr := p.svc.Host.Creds().Write(spec, []byte(passphrase)); wErr != nil {
 			return wErr
 		}
 	}

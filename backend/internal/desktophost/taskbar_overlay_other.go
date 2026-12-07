@@ -58,6 +58,7 @@ func (m *TaskbarOverlayManager) SetPlatformSelectedCallback(_ func(platform stri
 
 func (m *TaskbarOverlayManager) SetConfigChangedCallback(_ func(contract.TaskbarMonitorConfig))         {}
 func (m *TaskbarOverlayManager) SetOpenSettingsCallback(_ func())                                       {}
+func (m *TaskbarOverlayManager) AttachSharedTrayController(_ *TrayController)                           {}
 func (m *TaskbarOverlayManager) SetQuotaMenuProvider(_ func() contract.TrayContribution)                {}
 func (m *TaskbarOverlayManager) SetTrayActionHandler(_ func(actionID string))                           {}
 func (m *TaskbarOverlayManager) SetOpenPopoverCallback(_ func(contract.TaskbarAnchorRect, contract.TaskbarPopoverTarget)) {}

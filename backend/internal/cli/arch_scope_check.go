@@ -22,9 +22,11 @@ var autonomousWorkshopIDs = map[string]bool{
 	"grok":        true,
 	"zed":         true,
 	"codebuddy":   true,
-	"zcode":       true,
-	"minimaxcode": true,
-	"systools":    true,
+	"zcode":         true,
+	"minimaxcode":   true,
+	"t3code":        true,
+	"geminidesktop": true,
+	"systools":      true,
 	"freebies":    true,
 }
 

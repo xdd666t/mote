@@ -182,12 +182,21 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		_ = p.StopClient(ctx, pl.Partition)
 	}
 	p.svc.SwitchSafety.EmitStage(taskID, 3, 4, label, fmt.Sprintf("正在加密写入 %s SecretStorage", spec.DisplayName))
+	_, prevUID, _ := p.readLocalTokenFromRoot(root, pl.Partition)
 	if err := p.injectIntoDataRoot(root, acc); err != nil {
 		return spi.SwitchResult{}, err
 	}
-
 	targetsDesc := []string{fmt.Sprintf("%s state.vscdb (%s)", spec.DisplayName, spec.SecretKey)}
 	var warns []string
+	if note, w := p.maybeTransferSessionsOnSwitch(ctx, root, prevUID, pl); note != "" || w != "" {
+		if note != "" {
+			targetsDesc = append(targetsDesc, note)
+		}
+		if w != "" {
+			warns = append(warns, w)
+		}
+	}
+	p.syncTerminalFollowPointerBestEffort(pl.Partition, acc.ID)
 	if cfg.SyncCLIOnSwitch {
 		if _, err := p.writeCLIAuthFile(acc, pl, creds); err != nil {
 			warns = append(warns, "CodeBuddy CLI 同步失败: "+err.Error())

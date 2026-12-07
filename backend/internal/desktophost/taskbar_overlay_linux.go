@@ -5,14 +5,18 @@ package desktophost
 import (
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 
 	"mote/backend/internal/core/contract"
-	"mote/backend/internal/core/foundation"
 )
 
-// TaskbarOverlayManager 在 Linux 上提供独立托盘实时监控摘要与可一键唤出的置顶快捷浮窗。
+const linuxTrayMenuMinRefreshInterval = 5 * time.Second
+
+// TaskbarOverlayManager 在 Linux 上复用单一主托盘：
+// 1s 系统指标仅原地刷新 Tooltip（零菜单重建，绝不打断用户点击展开的托盘菜单）；
+// 菜单项仅在 AI 配额摘要变更且满足节流间隔时按需更新。
 type TaskbarOverlayManager struct {
 	mu                 sync.Mutex
 	headlessSim        bool
@@ -21,7 +25,9 @@ type TaskbarOverlayManager struct {
 	sample             contract.SystemMetricsSample
 	quota              contract.TaskbarAIQuotaSnapshot
 	selectedPlatform   string
-	tray               *mygo.Tray
+	sharedTray         *TrayController
+	lastMenuHeader     string
+	lastMenuRefreshAt  time.Time
 	onPlatformSelected func(platform string)
 	onConfigChanged    func(contract.TaskbarMonitorConfig)
 	onOpenSettings     func()
@@ -37,12 +43,29 @@ func NewTaskbarOverlayManager(headlessSim bool) *TaskbarOverlayManager {
 	}
 }
 
+// AttachSharedTrayController 将 Linux 监控摘要与悬浮卡入口绑定至单一主托盘，消除双图标冲突。
+func (m *TaskbarOverlayManager) AttachSharedTrayController(tc *TrayController) {
+	if m == nil || tc == nil {
+		return
+	}
+	m.mu.Lock()
+	m.sharedTray = tc
+	ready := m.nativeReady
+	headless := m.headlessSim
+	m.mu.Unlock()
+
+	tc.SetMenuPrefixProvider(m.buildMonitorMenuItems)
+	if ready && !headless {
+		m.reconcileIndicator(true)
+	}
+}
+
 func (m *TaskbarOverlayManager) State() contract.TaskbarMonitorState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return contract.TaskbarMonitorState{
 		Config:    m.cfg,
-		Visible:   m.cfg.Enabled && (m.tray != nil || m.headlessSim),
+		Visible:   m.cfg.Enabled && (m.sharedTray != nil || m.headlessSim),
 		Supported: true,
 	}
 }
@@ -55,7 +78,7 @@ func (m *TaskbarOverlayManager) ApplyConfig(cfg contract.TaskbarMonitorConfig) (
 	headless := m.headlessSim
 	m.mu.Unlock()
 	if ready && !headless {
-		m.reconcileIndicator()
+		m.reconcileIndicator(true)
 	}
 	return m.State(), nil
 }
@@ -66,7 +89,7 @@ func (m *TaskbarOverlayManager) NotifyNativeReady() {
 	headless := m.headlessSim
 	m.mu.Unlock()
 	if !headless {
-		m.reconcileIndicator()
+		m.reconcileIndicator(true)
 	}
 }
 
@@ -74,14 +97,15 @@ func (m *TaskbarOverlayManager) PushSample(sample contract.SystemMetricsSample) 
 	m.mu.Lock()
 	m.sample = sample
 	m.mu.Unlock()
-	m.refreshIndicator()
+	// 1s 实时网速与 CPU 采样仅更新 Tooltip，绝不重建 DBusMenu 打断用户点击
+	m.refreshTooltipOnly()
 }
 
 func (m *TaskbarOverlayManager) PushAIQuota(snap contract.TaskbarAIQuotaSnapshot) {
 	m.mu.Lock()
 	m.quota = snap
 	m.mu.Unlock()
-	m.refreshIndicator()
+	m.reconcileIndicator(false)
 }
 
 func (m *TaskbarOverlayManager) SelectPlatform(platform string) {
@@ -89,7 +113,7 @@ func (m *TaskbarOverlayManager) SelectPlatform(platform string) {
 	m.mu.Lock()
 	m.selectedPlatform = clean
 	m.mu.Unlock()
-	m.refreshIndicator()
+	m.reconcileIndicator(true)
 }
 
 func (m *TaskbarOverlayManager) SetPlatformSelectedCallback(fn func(platform string)) {
@@ -138,82 +162,83 @@ func (m *TaskbarOverlayManager) openFloatingCard(kind string) {
 	}
 }
 
-func (m *TaskbarOverlayManager) reconcileIndicator() {
+func (m *TaskbarOverlayManager) refreshTooltipOnly() {
 	m.mu.Lock()
-	enabled := m.cfg.Enabled
-	existing := m.tray
-	if !enabled {
-		m.tray = nil
-	}
-	m.mu.Unlock()
-	if !enabled {
-		if existing != nil {
-			existing.Destroy()
-		}
-		return
-	}
-	if existing != nil {
-		m.refreshIndicator()
-		return
-	}
-
-	tray, err := mygo.NewTray(mygo.TrayOptions{
-		Icon:    foundation.BuildAppIconPNG(32),
-		ToolTip: "Mote 实时监控与悬浮切号卡",
-	})
-	if err != nil || tray == nil {
-		return
-	}
-	tray.OnClick(func() {
-		m.openFloatingCard("ai")
-	})
-
-	m.mu.Lock()
-	if !m.cfg.Enabled {
-		m.mu.Unlock()
-		tray.Destroy()
-		return
-	}
-	m.tray = tray
-	m.mu.Unlock()
-	m.refreshIndicator()
-}
-
-func (m *TaskbarOverlayManager) refreshIndicator() {
-	m.mu.Lock()
-	tray := m.tray
+	tc := m.sharedTray
 	cfg := m.cfg
 	sample := m.sample
 	snap := m.quota
 	plat := m.selectedPlatform
-	onSettings := m.onOpenSettings
 	m.mu.Unlock()
-	if tray == nil {
+	if tc == nil || !cfg.Enabled {
 		return
 	}
-	tray.SetToolTip(formatLinuxStatusTooltip(cfg, sample, snap, plat))
+	tc.SetToolTip(formatLinuxStatusTooltip(cfg, sample, snap, plat))
+}
+
+func (m *TaskbarOverlayManager) reconcileIndicator(forceMenu bool) {
+	m.mu.Lock()
+	tc := m.sharedTray
+	cfg := m.cfg
+	sample := m.sample
+	snap := m.quota
+	plat := m.selectedPlatform
+	prevHeader := m.lastMenuHeader
+	lastAt := m.lastMenuRefreshAt
+	m.mu.Unlock()
+	if tc == nil {
+		return
+	}
+	if !cfg.Enabled {
+		if forceMenu {
+			tc.RequestMenuRefresh()
+		}
+		return
+	}
+	tc.SetToolTip(formatLinuxStatusTooltip(cfg, sample, snap, plat))
+	header := formatCompactMenuBarTitle(cfg, contract.SystemMetricsSample{}, snap, plat)
+	now := time.Now()
+	if forceMenu || (header != prevHeader && now.Sub(lastAt) >= linuxTrayMenuMinRefreshInterval) {
+		m.mu.Lock()
+		m.lastMenuHeader = header
+		m.lastMenuRefreshAt = now
+		m.mu.Unlock()
+		tc.RequestMenuRefresh()
+	}
+}
+
+func (m *TaskbarOverlayManager) buildMonitorMenuItems() []*mygo.MenuItem {
+	m.mu.Lock()
+	enabled := m.cfg.Enabled
+	cfg := m.cfg
+	snap := m.quota
+	plat := m.selectedPlatform
+	onSettings := m.onOpenSettings
+	m.mu.Unlock()
+	if !enabled {
+		return nil
+	}
 	items := []*mygo.MenuItem{
-		{Label: formatCompactMenuBarTitle(cfg, sample, snap, plat), Disabled: true},
-		mygo.Separator(),
+		{Label: formatCompactMenuBarTitle(cfg, contract.SystemMetricsSample{}, snap, plat), Disabled: true},
 		{Label: "唤出 AI 快捷切号悬浮卡", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { go m.openFloatingCard("ai") }},
 		{Label: "唤出网络雷达悬浮卡", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { go m.openFloatingCard("net") }},
 		{Label: "唤出性能与进程悬浮卡", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { go m.openFloatingCard("perf") }},
 	}
 	if onSettings != nil {
-		items = append(items, mygo.Separator(), &mygo.MenuItem{
+		items = append(items, &mygo.MenuItem{
 			Label: "监控设置",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) { go onSettings() },
 		})
 	}
-	tray.SetMenu(mygo.NewMenu(items))
+	return items
 }
 
 func (m *TaskbarOverlayManager) Close() {
 	m.mu.Lock()
-	tray := m.tray
-	m.tray = nil
+	tc := m.sharedTray
+	m.sharedTray = nil
 	m.mu.Unlock()
-	if tray != nil {
-		tray.Destroy()
+	if tc != nil {
+		tc.SetMenuPrefixProvider(nil)
 	}
 }

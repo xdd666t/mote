@@ -486,6 +486,9 @@ importers:
       '@mote/feature-freebies-ui':
         specifier: workspace:*
         version: file:packages/feature/freebies-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-geminidesktop-ui':
+        specifier: workspace:*
+        version: file:packages/feature/geminidesktop-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-grok-ui':
         specifier: workspace:*
         version: file:packages/feature/grok-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -504,6 +507,9 @@ importers:
       '@mote/feature-systools-ui':
         specifier: workspace:*
         version: file:packages/feature/systools-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-t3code-ui':
+        specifier: workspace:*
+        version: file:packages/feature/t3code-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-trae-ui':
         specifier: workspace:*
         version: file:packages/feature/trae-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -745,6 +751,33 @@ importers:
         specifier: ^19.1.0
         version: 19.3.1
 
+  packages/feature/geminidesktop-ui:
+    dependencies:
+      '@mote/ai-sdk':
+        specifier: workspace:*
+        version: file:packages/ai/sdk(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/ai-workbench':
+        specifier: workspace:*
+        version: file:packages/ai/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/app-desktop-ipc':
+        specifier: workspace:*
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system':
+        specifier: workspace:*
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation':
+        specifier: workspace:*
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react:
+        specifier: ^0.511.0
+        version: 0.511.0(react@19.3.1)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.3.1(react@19.3.1)
+
   packages/feature/grok-ui:
     dependencies:
       '@mote/ai-sdk':
@@ -915,6 +948,33 @@ importers:
       react:
         specifier: ^19.1.0
         version: 19.3.1
+
+  packages/feature/t3code-ui:
+    dependencies:
+      '@mote/ai-sdk':
+        specifier: workspace:*
+        version: file:packages/ai/sdk(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/ai-workbench':
+        specifier: workspace:*
+        version: file:packages/ai/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/app-desktop-ipc':
+        specifier: workspace:*
+        version: file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system':
+        specifier: workspace:*
+        version: file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation':
+        specifier: workspace:*
+        version: file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react:
+        specifier: ^0.511.0
+        version: 0.511.0(react@19.3.1)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.3.1(react@19.3.1)
 
   packages/feature/trae-ui:
     dependencies:
@@ -1512,6 +1572,12 @@ packages:
     peerDependencies:
       react: ^19.1.0
 
+  '@mote/feature-geminidesktop-ui@file:packages/feature/geminidesktop-ui':
+    resolution: {directory: packages/feature/geminidesktop-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
+
   '@mote/feature-grok-ui@file:packages/feature/grok-ui':
     resolution: {directory: packages/feature/grok-ui, type: directory}
     peerDependencies:
@@ -1545,6 +1611,12 @@ packages:
     resolution: {directory: packages/feature/systools-ui, type: directory}
     peerDependencies:
       react: ^19.1.0
+
+  '@mote/feature-t3code-ui@file:packages/feature/t3code-ui':
+    resolution: {directory: packages/feature/t3code-ui, type: directory}
+    peerDependencies:
+      react: ^19.1.0
+      react-dom: ^19.1.0
 
   '@mote/feature-trae-ui@file:packages/feature/trae-ui':
     resolution: {directory: packages/feature/trae-ui, type: directory}
@@ -3681,12 +3753,14 @@ snapshots:
       '@mote/feature-copilot-ui': file:packages/feature/copilot-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-cursor-ui': file:packages/feature/cursor-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-freebies-ui': file:packages/feature/freebies-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-geminidesktop-ui': file:packages/feature/geminidesktop-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-grok-ui': file:packages/feature/grok-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-kiro-ui': file:packages/feature/kiro-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-minimaxcode-ui': file:packages/feature/minimaxcode-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-qoder-ui': file:packages/feature/qoder-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-settings-ui': file:packages/feature/settings-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-systools-ui': file:packages/feature/systools-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/feature-t3code-ui': file:packages/feature/t3code-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-trae-ui': file:packages/feature/trae-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-updater-ui': file:packages/feature/updater-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@mote/feature-windsurf-ui': file:packages/feature/windsurf-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3830,6 +3904,22 @@ snapshots:
       - react-dom
       - use-sync-external-store
 
+  '@mote/feature-geminidesktop-ui@file:packages/feature/geminidesktop-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/ai-sdk': file:packages/ai/sdk(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/ai-workbench': file:packages/ai/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
+      - use-sync-external-store
+
   '@mote/feature-grok-ui@file:packages/feature/grok-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@mote/ai-sdk': file:packages/ai/sdk(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3929,6 +4019,22 @@ snapshots:
       - '@types/react-dom'
       - immer
       - react-dom
+      - use-sync-external-store
+
+  '@mote/feature-t3code-ui@file:packages/feature/t3code-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      '@mote/ai-sdk': file:packages/ai/sdk(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/ai-workbench': file:packages/ai/workbench(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/app-desktop-ipc': file:packages/app/desktop-ipc(@types/react@19.3.3)(react@19.3.1)
+      '@mote/core-design-system': file:packages/core/design-system(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@mote/core-navigation': file:packages/core/navigation(@types/react@19.3.3)(react@19.3.1)
+      lucide-react: 0.511.0(react@19.3.1)
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
+    transitivePeerDependencies:
+      - '@types/react'
+      - '@types/react-dom'
+      - immer
       - use-sync-external-store
 
   '@mote/feature-trae-ui@file:packages/feature/trae-ui(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':

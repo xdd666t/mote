@@ -158,6 +158,42 @@ func loadMygoUpdateSigningKey(repoRoot, publicKey string) (ed25519.PrivateKey, e
 // buildMygoUpdateBundle 按 MyGo 更新格式将 dist/windows 打成已签名 tar.gz 并写出 update-windows-amd64.json，
 // 返回切片按安全上传顺序排列：[archivePath, manifestPath]（清单始终排在最后上传）。
 func buildMygoUpdateBundle(repoRoot, version, notes string, forceUpdate bool) ([]string, error) {
+	return buildMygoUpdateBundleForTarget(repoRoot, mygoUpdateTarget, filepath.Join(repoRoot, "dist", "windows"), version, notes, forceUpdate)
+}
+
+func resolveUpdateTargetSourceDir(repoRoot, target string) (string, string, error) {
+	switch strings.ToLower(strings.TrimSpace(target)) {
+	case "windows-amd64":
+		return filepath.Join(repoRoot, "dist", "windows"), mygoUpdateEntryExe, nil
+	case "darwin-arm64":
+		return filepath.Join(repoRoot, "dist", "macos-arm64", "Mote.app"), filepath.Join("Contents", "MacOS", "Mote"), nil
+	case "darwin-amd64":
+		return filepath.Join(repoRoot, "dist", "macos-amd64", "Mote.app"), filepath.Join("Contents", "MacOS", "Mote"), nil
+	case "linux-amd64":
+		return filepath.Join(repoRoot, "dist", "linux-amd64"), "mote", nil
+	case "linux-arm64":
+		return filepath.Join(repoRoot, "dist", "linux-arm64"), "mote", nil
+	default:
+		return "", "", fmt.Errorf("不支持的更新目标平台: %s（支持 windows-amd64 / darwin-arm64 / darwin-amd64 / linux-amd64 / linux-arm64）", target)
+	}
+}
+
+// buildMygoUpdateBundleForTarget 为任意受支持的目标平台生成 Ed25519 签名更新归档与 update-<target>.json 清单。
+func buildMygoUpdateBundleForTarget(repoRoot, target, sourceDir, version, notes string, forceUpdate bool) ([]string, error) {
+	cleanTarget := strings.ToLower(strings.TrimSpace(target))
+	if cleanTarget == "" {
+		cleanTarget = mygoUpdateTarget
+	}
+	defaultDir, entryRel, err := resolveUpdateTargetSourceDir(repoRoot, cleanTarget)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(sourceDir) == "" {
+		sourceDir = defaultDir
+	}
+	if !fileExists(filepath.Join(sourceDir, entryRel)) {
+		return nil, fmt.Errorf("缺少 %s，请先构建目标平台 %s 产物", filepath.Join(sourceDir, entryRel), cleanTarget)
+	}
 	pub, gh, err := mygoUpdateConfig(repoRoot)
 	if err != nil {
 		return nil, err
@@ -166,20 +202,16 @@ func buildMygoUpdateBundle(repoRoot, version, notes string, forceUpdate bool) ([
 	if err != nil {
 		return nil, err
 	}
-	appDir := filepath.Join(repoRoot, "dist", "windows")
-	if !fileExists(filepath.Join(appDir, mygoUpdateEntryExe)) {
-		return nil, fmt.Errorf("缺少 %s，请先构建 Windows 桌面端", filepath.Join(appDir, mygoUpdateEntryExe))
-	}
 	outDir := filepath.Join(repoRoot, "dist", "update")
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return nil, err
 	}
-	archiveName := fmt.Sprintf("Mote-%s-%s.tar.gz", version, mygoUpdateTarget)
-	manifestName := fmt.Sprintf("update-%s.json", mygoUpdateTarget)
+	archiveName := fmt.Sprintf("Mote-%s-%s.tar.gz", version, cleanTarget)
+	manifestName := fmt.Sprintf("update-%s.json", cleanTarget)
 	archivePath := filepath.Join(outDir, archiveName)
-	size, digest, err := writeTarGz(archivePath, appDir)
+	size, digest, err := writeTarGz(archivePath, sourceDir)
 	if err != nil {
-		return nil, fmt.Errorf("生成更新归档失败: %w", err)
+		return nil, fmt.Errorf("生成更新归档失败 (%s): %w", cleanTarget, err)
 	}
 	manifest := map[string]any{
 		"version":     version,
@@ -196,6 +228,95 @@ func buildMygoUpdateBundle(repoRoot, version, notes string, forceUpdate bool) ([
 		return nil, err
 	}
 	return []string{archivePath, manifestPath}, nil
+}
+
+// BuildUpdateBundleCommand 提供 CLI 入口为指定目标平台（含 darwin/linux）签发更新包与清单。
+func BuildUpdateBundleCommand(repoRoot, target, version, notes string, forceUpdate bool) int {
+	ver := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if ver == "" {
+		var err error
+		ver, err = ReadVersionName(repoRoot)
+		if err != nil || strings.TrimSpace(ver) == "" {
+			fmt.Fprintf(os.Stderr, "[release build-update-bundle] 读取版本号失败: %v\n", err)
+			return 1
+		}
+	}
+	files, err := buildMygoUpdateBundleForTarget(repoRoot, target, "", ver, notes, forceUpdate)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[release build-update-bundle] %v\n", err)
+		return 1
+	}
+	for _, f := range files {
+		fmt.Printf("[release build-update-bundle] 已生成 -> %s\n", f)
+	}
+	return 0
+}
+
+// FinalizeReleaseManifests 汇总给定目录下三端全部安装包与更新归档，生成合并 SHA256SUMS.txt 与真实哈希的 mote.rb Homebrew Cask。
+func FinalizeReleaseManifests(repoRoot, assetsDir, version string) int {
+	ver := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if ver == "" {
+		var err error
+		ver, err = ReadVersionName(repoRoot)
+		if err != nil || strings.TrimSpace(ver) == "" {
+			ver = "0.1.0"
+		}
+	}
+	dir := strings.TrimSpace(assetsDir)
+	if dir == "" {
+		dir = filepath.Join(repoRoot, "dist", "installer")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "[release finalize-manifests] 读取目录失败 (%s): %v\n", dir, err)
+		return 1
+	}
+	var lines []string
+	var arm64SHA, amd64SHA string
+	for _, de := range entries {
+		if de.IsDir() {
+			continue
+		}
+		name := de.Name()
+		if name == "SHA256SUMS.txt" || name == "mote.rb" || strings.HasSuffix(name, ".json") {
+			continue
+		}
+		full := filepath.Join(dir, name)
+		sum, hErr := sha256FileHex(full)
+		if hErr != nil {
+			fmt.Fprintf(os.Stderr, "[release finalize-manifests] 计算 SHA-256 失败 (%s): %v\n", name, hErr)
+			return 1
+		}
+		lines = append(lines, fmt.Sprintf("%s  %s", sum, name))
+		if strings.HasSuffix(name, "-darwin-arm64.dmg") {
+			arm64SHA = sum
+		} else if strings.HasSuffix(name, "-darwin-amd64.dmg") {
+			amd64SHA = sum
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS.txt"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "[release finalize-manifests] 写入 SHA256SUMS.txt 失败: %v\n", err)
+		return 1
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mote.rb"), []byte(renderHomebrewCask(ver, arm64SHA, amd64SHA)), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "[release finalize-manifests] 写入 mote.rb 失败: %v\n", err)
+		return 1
+	}
+	fmt.Printf("[release finalize-manifests] 已汇总 %d 份制品 SHA-256 并生成 mote.rb -> %s\n", len(lines), dir)
+	return 0
+}
+
+func sha256FileHex(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
 // writeTarGz 将 dir 下的全部文件按相对路径写入 gzip 压缩的 tar，返回归档大小与 SHA-256 摘要。

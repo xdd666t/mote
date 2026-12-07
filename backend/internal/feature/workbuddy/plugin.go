@@ -112,16 +112,20 @@ func (p *Plugin) resolveExecutableForPartition(customPaths map[string]string, pa
 		}
 	}
 	if p.svc.Host != nil && runtime.GOOS != "windows" {
-		macApps := []string{"WorkBuddy.app", "WorkBuddyAI.app"}
-		linuxBins := []string{"workbuddy", "workbuddy-ai"}
-		linuxPaths := []string{"/usr/bin/workbuddy", "/opt/WorkBuddy/workbuddy"}
-		if spec.IsCN {
-			macApps = []string{"WorkBuddy CN.app", "WorkBuddy.app"}
-			linuxBins = []string{"workbuddy-cn", "workbuddy"}
-			linuxPaths = []string{"/usr/bin/workbuddy-cn", "/opt/WorkBuddy CN/workbuddy-cn"}
-		}
-		if found := hostenv.FindDesktopApp(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), macApps, linuxBins, linuxPaths); found != "" {
-			return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
+		if runtime.GOOS == "darwin" {
+			if found := findWorkBuddyMacApp(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), spec.IsCN); found != "" {
+				return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
+			}
+		} else {
+			linuxBins := []string{"workbuddy-ai", "workbuddy"}
+			linuxPaths := []string{"/usr/bin/workbuddy-ai", "/opt/WorkBuddy AI/workbuddy-ai"}
+			if spec.IsCN {
+				linuxBins = []string{"workbuddy-cn", "workbuddy"}
+				linuxPaths = []string{"/usr/bin/workbuddy-cn", "/usr/bin/workbuddy", "/opt/WorkBuddy/workbuddy"}
+			}
+			if found := hostenv.FindDesktopApp(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), nil, linuxBins, linuxPaths); found != "" {
+				return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
+			}
 		}
 	}
 	if runtime.GOOS == "windows" && p.svc.Host != nil {

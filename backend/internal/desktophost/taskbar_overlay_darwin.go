@@ -9,11 +9,10 @@ import (
 	"github.com/egoist/mygo"
 
 	"mote/backend/internal/core/contract"
-	"mote/backend/internal/core/foundation"
 )
 
-// TaskbarOverlayManager 在 macOS 上通过顶部原生菜单栏实时展示精简 AI 额度与网速，
-// 左键点击状态项直接弹出复用前端的快捷切号浮窗，右键可切换展示平台或打开监控设置。
+// TaskbarOverlayManager 在 macOS 上复用单一主托盘状态项实时展示精简 AI 额度与网速，
+// 避免在顶部菜单栏出现双 Mote 图标；点击状态项直接弹出复用前端的快捷切号浮窗。
 type TaskbarOverlayManager struct {
 	mu                 sync.Mutex
 	headlessSim        bool
@@ -22,7 +21,8 @@ type TaskbarOverlayManager struct {
 	sample             contract.SystemMetricsSample
 	quota              contract.TaskbarAIQuotaSnapshot
 	selectedPlatform   string
-	tray               *mygo.Tray
+	sharedTray         *TrayController
+	lastTitle          string
 	onPlatformSelected func(platform string)
 	onConfigChanged    func(contract.TaskbarMonitorConfig)
 	onOpenSettings     func()
@@ -38,12 +38,40 @@ func NewTaskbarOverlayManager(headlessSim bool) *TaskbarOverlayManager {
 	}
 }
 
+// AttachSharedTrayController 将 macOS 顶部监控条绑定至主托盘（单图标合一，不创建重复状态项）。
+func (m *TaskbarOverlayManager) AttachSharedTrayController(tc *TrayController) {
+	if m == nil || tc == nil {
+		return
+	}
+	m.mu.Lock()
+	m.sharedTray = tc
+	ready := m.nativeReady
+	headless := m.headlessSim
+	m.mu.Unlock()
+
+	tc.SetMenuPrefixProvider(m.buildMonitorMenuItems)
+	tc.SetClickOverride(func() bool {
+		m.mu.Lock()
+		enabled := m.cfg.Enabled
+		cb := m.onOpenPopover
+		m.mu.Unlock()
+		if !enabled || cb == nil {
+			return false
+		}
+		go m.openPopoverFromTray("ai")
+		return true
+	})
+	if ready && !headless {
+		m.reconcileMenuBar()
+	}
+}
+
 func (m *TaskbarOverlayManager) State() contract.TaskbarMonitorState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return contract.TaskbarMonitorState{
 		Config:    m.cfg,
-		Visible:   m.cfg.Enabled && (m.tray != nil || m.headlessSim),
+		Visible:   m.cfg.Enabled && (m.sharedTray != nil || m.headlessSim),
 		Supported: true,
 	}
 }
@@ -89,8 +117,12 @@ func (m *TaskbarOverlayManager) SelectPlatform(platform string) {
 	clean := strings.ToLower(strings.TrimSpace(platform))
 	m.mu.Lock()
 	m.selectedPlatform = clean
+	tc := m.sharedTray
 	m.mu.Unlock()
 	m.refreshMenuBarTitle()
+	if tc != nil {
+		tc.RequestMenuRefresh()
+	}
 }
 
 func (m *TaskbarOverlayManager) SetPlatformSelectedCallback(fn func(platform string)) {
@@ -132,86 +164,59 @@ func (m *TaskbarOverlayManager) SetOpenPopoverCallback(fn func(contract.TaskbarA
 func (m *TaskbarOverlayManager) reconcileMenuBar() {
 	m.mu.Lock()
 	enabled := m.cfg.Enabled
-	existing := m.tray
-	if !enabled {
-		m.tray = nil
-	}
+	tc := m.sharedTray
 	m.mu.Unlock()
-
+	if tc == nil {
+		return
+	}
 	if !enabled {
-		if existing != nil {
-			existing.Destroy()
-		}
-		return
-	}
-	if existing != nil {
-		m.refreshMenuBarTitle()
-		return
-	}
-
-	tray, err := mygo.NewTray(mygo.TrayOptions{
-		Icon:    foundation.BuildAppIconPNG(32),
-		ToolTip: "Mote 实时监控与 AI 快捷切号",
-	})
-	if err != nil || tray == nil {
-		return
-	}
-	tray.OnClick(func() {
-		m.openPopoverFromTray("ai")
-	})
-	tray.OnRightClick(func() {
-		m.rebuildContextMenu(tray)
-		tray.PopUpMenu()
-	})
-
-	m.mu.Lock()
-	if !m.cfg.Enabled {
+		m.mu.Lock()
+		m.lastTitle = ""
 		m.mu.Unlock()
-		tray.Destroy()
+		tc.SetTitle("Mote")
+		tc.RequestMenuRefresh()
 		return
 	}
-	m.tray = tray
-	m.mu.Unlock()
 	m.refreshMenuBarTitle()
+	tc.RequestMenuRefresh()
 }
 
 func (m *TaskbarOverlayManager) openPopoverFromTray(kind string) {
 	m.mu.Lock()
 	cb := m.onOpenPopover
-	tray := m.tray
+	tc := m.sharedTray
 	plat := m.selectedPlatform
 	m.mu.Unlock()
 	if cb == nil {
 		return
 	}
 	var anchor contract.TaskbarAnchorRect
-	if tray != nil {
-		b := tray.Bounds()
-		anchor = contract.TaskbarAnchorRect{
-			Left:   b.X,
-			Top:    b.Y,
-			Right:  b.X + b.Width,
-			Bottom: b.Y + b.Height,
+	if tc != nil {
+		if rect, ok := tc.AnchorRect(); ok {
+			anchor = rect
 		}
 	}
 	cb(anchor, contract.TaskbarPopoverTarget{Kind: kind, Platform: plat})
 }
 
-func (m *TaskbarOverlayManager) rebuildContextMenu(tray *mygo.Tray) {
+func (m *TaskbarOverlayManager) buildMonitorMenuItems() []*mygo.MenuItem {
 	m.mu.Lock()
+	enabled := m.cfg.Enabled
 	snap := m.quota
 	selected := m.selectedPlatform
 	onSelect := m.onPlatformSelected
 	onSettings := m.onOpenSettings
 	m.mu.Unlock()
 
+	if !enabled {
+		return nil
+	}
 	items := []*mygo.MenuItem{
 		{Label: "打开 AI 快捷切号浮窗", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { go m.openPopoverFromTray("ai") }},
 		{Label: "打开网络雷达", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { go m.openPopoverFromTray("net") }},
 		{Label: "打开性能与进程", Click: func(_ *mygo.MenuItem, _ *mygo.Window) { go m.openPopoverFromTray("perf") }},
 	}
 	if len(snap.Platforms) > 0 {
-		items = append(items, mygo.Separator())
 		sub := make([]*mygo.MenuItem, 0, len(snap.Platforms))
 		for _, p := range snap.Platforms {
 			platID := p.Platform
@@ -236,34 +241,43 @@ func (m *TaskbarOverlayManager) rebuildContextMenu(tray *mygo.Tray) {
 		items = append(items, &mygo.MenuItem{Label: "菜单栏展示平台", Submenu: sub})
 	}
 	if onSettings != nil {
-		items = append(items, mygo.Separator(), &mygo.MenuItem{
+		items = append(items, &mygo.MenuItem{
 			Label: "监控与胶囊设置",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) { go onSettings() },
 		})
 	}
-	tray.SetMenu(mygo.NewMenu(items))
+	return items
 }
 
 func (m *TaskbarOverlayManager) refreshMenuBarTitle() {
 	m.mu.Lock()
-	tray := m.tray
+	tc := m.sharedTray
 	cfg := m.cfg
 	sample := m.sample
 	snap := m.quota
 	plat := m.selectedPlatform
+	prev := m.lastTitle
 	m.mu.Unlock()
-	if tray == nil {
+	if tc == nil || !cfg.Enabled {
 		return
 	}
-	tray.SetTitle(formatCompactMenuBarTitle(cfg, sample, snap, plat))
+	title := formatCompactMenuBarTitle(cfg, sample, snap, plat)
+	if title == prev {
+		return
+	}
+	m.mu.Lock()
+	m.lastTitle = title
+	m.mu.Unlock()
+	tc.SetTitle(title)
 }
 
 func (m *TaskbarOverlayManager) Close() {
 	m.mu.Lock()
-	tray := m.tray
-	m.tray = nil
+	tc := m.sharedTray
+	m.sharedTray = nil
 	m.mu.Unlock()
-	if tray != nil {
-		tray.Destroy()
+	if tc != nil {
+		tc.SetMenuPrefixProvider(nil)
+		tc.SetClickOverride(nil)
 	}
 }

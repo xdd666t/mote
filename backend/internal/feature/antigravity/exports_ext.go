@@ -73,7 +73,7 @@ func (p *Plugin) ExportCockpitItem(acc spi.StoredAccount, rawCreds json.RawMessa
 }
 
 func (p *Plugin) readDesktopRefreshToken() string {
-	if raw, found, err := p.svc.Host.Creds().Read(agWinCredTarget); err == nil && found {
+	if raw, found, err := p.svc.Host.Creds().Read(agCredSpec()); err == nil && found {
 		if rt := parseSystemRefreshToken(raw); rt != "" {
 			return rt
 		}
@@ -154,10 +154,11 @@ func (p *Plugin) reconcileClientTargets(ctx context.Context, accs []spi.StoredAc
 		Detected:        hasCred || deskExe.ExePath != "" || ideExe.ExePath != "" || cliExe.ExePath != "",
 		Running:         deskRun || ideRun,
 		CredentialPath:  credPath,
-		ClientExePath:   spi.NonEmptyOr(deskExe.ExePath, ideExe.ExePath),
-		ClientExeExists: deskExe.ExePath != "" || ideExe.ExePath != "",
-		InstallKind:     spi.NonEmptyOr(deskExe.InstallKind, ideExe.InstallKind),
-		ActiveAccountID: effectiveActive,
+		ClientExePath:    spi.NonEmptyOr(deskExe.ExePath, ideExe.ExePath),
+		ClientExeExists:  deskExe.ExePath != "" || ideExe.ExePath != "",
+		InstallKind:      spi.NonEmptyOr(deskExe.InstallKind, ideExe.InstallKind),
+		InstalledVersion: ResolveInstalledDesktopVersion(spi.NonEmptyOr(deskExe.ExePath, ideExe.ExePath)),
+		ActiveAccountID:  effectiveActive,
 		DiskMatched:     matchedID != "",
 		SyncWarning:     strings.Join(warnings, "；"),
 		Targets: []spi.ClientTargetStatus{
