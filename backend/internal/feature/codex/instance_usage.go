@@ -1,20 +1,13 @@
 package codex
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"mote/backend/internal/ai/fingerprint"
@@ -207,10 +200,25 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 	if p.scanner == nil {
 		p.scanner = newRolloutScanner("")
 	}
-	events := p.scanner.Scan(ctx, roots, req.ForceReparseAll)
+	events := p.scanner.ScanWithBoundRoots(ctx, roots, p.boundInstanceRoots(ctx), req.ForceReparseAll)
+	singleFallback := ""
+	if p.svc.Store != nil {
+		if accs, err := p.svc.Store.ListAccounts(ctx); err == nil && len(accs) == 1 {
+			singleFallback = p.UsageAccountKey(accs[0])
+		}
+	}
 	for i := range events {
-		if events[i].AccountEmail == "" && p.svc.Events != nil {
-			events[i].AccountEmail = p.svc.Events.LookupUsageTimeline(PlatformID, events[i].TimestampMs)
+		if events[i].AccountEmail == "" {
+			if p.svc.Events != nil {
+				if manual := p.svc.Events.LookupManualAttribution(PlatformID, events[i].ConversationID); manual != "" {
+					events[i].AccountEmail = manual
+				} else {
+					events[i].AccountEmail = p.svc.Events.LookupUsageTimeline(PlatformID, events[i].TimestampMs)
+				}
+			}
+			if events[i].AccountEmail == "" && singleFallback != "" {
+				events[i].AccountEmail = singleFallback
+			}
 		}
 	}
 	return spi.UsageScanResult{Events: events, FoundLocal: len(events) > 0, SyncStatus: "ok"}, nil
@@ -252,7 +260,8 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 		WindowStatus: win.Status, WindowStartMs: win.StartMs, WindowResetMs: win.ResetMs,
 		RequestCount: st.RequestCount, SuccessCount: st.SuccessCount, ErrorCount: st.ErrorCount,
 		TotalTokens: st.TotalTokens, InputTokens: st.InputTokens, CacheReadTokens: st.CacheReadTokens, OutputTokens: st.OutputTokens,
-		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, CacheSavingsUsd: st.CacheSavingsUsd,
+		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, ObservedCostUsd: st.CostUsd, EstimatedTotalCostUsd: st.CostUsd,
+		CacheSavingsUsd: st.CacheSavingsUsd,
 		MetricMode: "usd_budget", PeriodLabel: "周额", SyncStatus: "ready",
 	}
 
@@ -270,7 +279,8 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 			cCost, cTok, cReqs, cUnp := usage.SumEventsWindow(events, matchAcc, nil, cycStart, nowMs, rates, pricingMode)
 			rPct := codexRemoteAnchorPct(q.HourlyPercentage, q.HourlyRemotePercentage, q.HourlyLive)
 			b := p.calibrator.EstimateOnly(usage.QuotaBucketInput{
-				HistoryID: "codex:5h:" + key, BucketKey: "5h", PoolKey: "codex", Period: "5h", Label: "5 小时窗口",
+				HistoryID: "codex:5h:" + key, TierPoolKey: codexTierPoolKey(pl.PlanType, "5h"),
+				BucketKey: "5h", PoolKey: "codex", Period: "5h", Label: "5 小时窗口",
 				RemainingFraction: float64(rPct) / 100.0, ResetTimeMs: q.HourlyResetAt, WindowMs: winMs,
 				PriorBudgetUsd: codexPriorBudgetUsd(pl.PlanType, "5h"),
 			}, cCost, cTok, cReqs, cUnp, nowMs)
@@ -294,7 +304,8 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 			cCost, cTok, cReqs, cUnp := usage.SumEventsWindow(events, matchAcc, nil, cycStart, nowMs, rates, pricingMode)
 			rPct := codexRemoteAnchorPct(q.WeeklyPercentage, q.WeeklyRemotePercentage, q.WeeklyLive)
 			b := p.calibrator.EstimateOnly(usage.QuotaBucketInput{
-				HistoryID: "codex:7d:" + key, BucketKey: "7d", PoolKey: "codex", Period: "weekly", Label: "7 天窗口",
+				HistoryID: "codex:7d:" + key, TierPoolKey: codexTierPoolKey(pl.PlanType, "weekly"),
+				BucketKey: "7d", PoolKey: "codex", Period: "weekly", Label: "7 天窗口",
 				RemainingFraction: float64(rPct) / 100.0, ResetTimeMs: q.WeeklyResetAt, WindowMs: winMs,
 				PriorBudgetUsd: codexPriorBudgetUsd(pl.PlanType, "weekly"),
 			}, cCost, cTok, cReqs, cUnp, nowMs)
@@ -308,260 +319,17 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 			sum.RemainingWeeklyUsd = b.RemainingUsd
 			sum.PredictionSource = b.Source
 			sum.PredictionConfidence = b.Confidence
+			if b.EstimatedGapCostUsd > 0 {
+				sum.EstimatedGapCostUsd = b.EstimatedGapCostUsd
+				sum.EstimatedTotalCostUsd = math.Round((st.CostUsd+b.EstimatedGapCostUsd)*100) / 100
+				if sum.EstimatedTotalCostUsd > 0 {
+					sum.GapRatioPct = math.Round((b.EstimatedGapCostUsd/sum.EstimatedTotalCostUsd*100)*10) / 10
+				}
+			}
+			sum.HasRemoteGap = b.HasRemoteGap || b.EstimatedGapCostUsd > 0
 		}
 	}
 	return sum
 }
 
 func (p *Plugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEntry { return nil }
-
-// --- 增量 Rollout JSONL 扫描器 ---
-
-type cachedRolloutFile struct {
-	Stamp  string           `json:"stamp"`
-	Events []spi.UsageEvent `json:"events"`
-}
-
-type rolloutScanner struct {
-	mu        sync.Mutex
-	cachePath string
-	files     map[string]cachedRolloutFile
-}
-
-func newRolloutScanner(cacheDir string) *rolloutScanner {
-	s := &rolloutScanner{files: make(map[string]cachedRolloutFile)}
-	if strings.TrimSpace(cacheDir) != "" {
-		s.cachePath = filepath.Join(cacheDir, "codex_rollout_cache_v1.json")
-		if raw, err := os.ReadFile(s.cachePath); err == nil && len(raw) > 0 {
-			var loaded map[string]cachedRolloutFile
-			if json.Unmarshal(raw, &loaded) == nil && loaded != nil {
-				s.files = loaded
-			}
-		}
-	}
-	return s
-}
-
-func (s *rolloutScanner) saveCacheLocked() {
-	if s.cachePath == "" {
-		return
-	}
-	if raw, err := json.Marshal(s.files); err == nil {
-		_ = persistence.AtomicWriteFile(s.cachePath, raw, 0o600)
-	}
-}
-
-func (s *rolloutScanner) Scan(ctx context.Context, roots []string, force bool) []spi.UsageEvent {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	unique := make(map[string]spi.UsageEvent)
-	seenKeys := make(map[string]struct{})
-	dirty := false
-	for _, root := range roots {
-		if strings.TrimSpace(root) == "" {
-			continue
-		}
-		for _, sub := range []string{"sessions", "archived_sessions"} {
-			dir := filepath.Join(root, sub)
-			_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-				if ctx != nil && ctx.Err() != nil {
-					return fs.SkipAll
-				}
-				if err != nil || d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".jsonl") {
-					return nil
-				}
-				info, iErr := d.Info()
-				if iErr != nil {
-					return nil
-				}
-				stamp := fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
-				key := strings.ToLower(filepath.ToSlash(path))
-				seenKeys[key] = struct{}{}
-				var evs []spi.UsageEvent
-				if c, ok := s.files[key]; ok && !force && c.Stamp == stamp {
-					evs = c.Events
-				} else {
-					evs = parseRolloutJSONL(path)
-					s.files[key] = cachedRolloutFile{Stamp: stamp, Events: evs}
-					dirty = true
-				}
-				for _, ev := range evs {
-					unique[ev.ID] = ev
-				}
-				return nil
-			})
-		}
-	}
-	for k := range s.files {
-		if _, ok := seenKeys[k]; !ok {
-			delete(s.files, k)
-			dirty = true
-		}
-	}
-	if dirty {
-		s.saveCacheLocked()
-	}
-	out := make([]spi.UsageEvent, 0, len(unique))
-	for _, ev := range unique {
-		out = append(out, ev)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].TimestampMs > out[j].TimestampMs })
-	return out
-}
-
-type tokTuple struct{ Input, Cached, Output, Reasoning, Total int64 }
-
-func extractTokTuple(raw map[string]any) (tokTuple, bool) {
-	if raw == nil {
-		return tokTuple{}, false
-	}
-	inT, okI := hostenv.AnyFloat(raw["input_tokens"])
-	caT, _ := hostenv.AnyFloat(raw["cached_input_tokens"])
-	if caT == 0 {
-		caT, _ = hostenv.AnyFloat(raw["cache_read_input_tokens"])
-	}
-	outT, okO := hostenv.AnyFloat(raw["output_tokens"])
-	reaT, _ := hostenv.AnyFloat(raw["reasoning_output_tokens"])
-	totT, okT := hostenv.AnyFloat(raw["total_tokens"])
-	if !okI && !okO && !okT {
-		return tokTuple{}, false
-	}
-	return tokTuple{max(0, int64(inT)), max(0, int64(caT)), max(0, int64(outT)), max(0, int64(reaT)), max(0, int64(totT))}, true
-}
-
-func parseRolloutJSONL(path string) []spi.UsageEvent {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	convID := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	projPath, projName, src, curModel := "", "", "", ""
-	var prevTot tokTuple
-	hasPrev := false
-	stepIdx, lineNo := 0, 0
-	var events []spi.UsageEvent
-	r := bufio.NewReaderSize(f, 64*1024)
-	for {
-		line, rErr := readBoundedLine(r, 8<<20)
-		if len(line) > 0 {
-			lineNo++
-			trimmed := bytes.TrimSpace(line)
-			if len(trimmed) > 0 && trimmed[0] == '{' {
-				var doc map[string]any
-				if json.Unmarshal(trimmed, &doc) == nil {
-					typ := hostenv.FirstString(doc, "type")
-					tsMs := hostenv.ParseTimestampMs(doc["timestamp"])
-					pl, _ := doc["payload"].(map[string]any)
-					if pl == nil {
-						pl = doc
-					}
-					switch typ {
-					case "session_meta":
-						convID = spi.NonEmptyOr(hostenv.FirstString(pl, "id", "session_id"), convID)
-						if cwd := hostenv.FirstString(pl, "cwd", "workspace"); cwd != "" {
-							projPath, projName = cwd, filepath.Base(filepath.Clean(cwd))
-						}
-						src = spi.NonEmptyOr(hostenv.FirstString(pl, "source", "originator"), src)
-						curModel = spi.NonEmptyOr(hostenv.FirstString(pl, "model"), curModel)
-					case "turn_context":
-						curModel = spi.NonEmptyOr(hostenv.FirstString(pl, "model"), curModel)
-					case "event_msg":
-						pType := hostenv.FirstString(pl, "type")
-						if pType == "token_count" {
-							info, _ := pl["info"].(map[string]any)
-							if info == nil {
-								break
-							}
-							curModel = spi.NonEmptyOr(hostenv.FirstString(info, "model"), curModel)
-							lastM, _ := info["last_token_usage"].(map[string]any)
-							totM, _ := info["total_token_usage"].(map[string]any)
-							lastT, hasLast := extractTokTuple(lastM)
-							totT, hasTot := extractTokTuple(totM)
-							var delta tokTuple
-							okDelta := false
-							if hasTot {
-								if hasPrev {
-									if totT == prevTot {
-										break
-									}
-									if totT.Input >= prevTot.Input && totT.Output >= prevTot.Output {
-										delta = tokTuple{Input: totT.Input - prevTot.Input, Cached: max(0, totT.Cached-prevTot.Cached), Output: totT.Output - prevTot.Output, Reasoning: max(0, totT.Reasoning-prevTot.Reasoning)}
-										okDelta = true
-									} else if hasLast {
-										delta, okDelta = lastT, true
-									}
-								} else {
-									delta, okDelta = totT, true
-									if hasLast && lastT.Input <= totT.Input && (totT.Input == lastT.Input || totT.Input == 0) {
-										delta = lastT
-									}
-								}
-								prevTot, hasPrev = totT, true
-							} else if hasLast {
-								delta, okDelta = lastT, true
-							}
-							if !okDelta || (delta.Input == 0 && delta.Cached == 0 && delta.Output == 0) {
-								break
-							}
-							uncached := max(0, delta.Input-delta.Cached)
-							totIn := uncached + delta.Cached
-							var hit *float64
-							if totIn > 0 {
-								v := round1(float64(delta.Cached) / float64(totIn) * 100.0)
-								hit = &v
-							}
-							stepIdx++
-							events = append(events, spi.UsageEvent{
-								ID: fmt.Sprintf("codex:%s:%d:%d", convID, tsMs, lineNo), ConversationID: convID, StepIndex: stepIdx,
-								ProjectName: projName, ProjectPath: projPath, TimestampMs: tsMs, Model: spi.NonEmptyOr(curModel, "gpt-5-codex"),
-								Role: src, Kind: src, InputTokens: uncached, CacheReadTokens: delta.Cached, OutputTokens: delta.Output,
-								ThinkingTokens: delta.Reasoning, CacheHitPercent: hit, Status: "success",
-							})
-						} else if pType == "error" || pType == "turn_aborted" {
-							if msg := hostenv.FirstString(pl, "message", "error", "reason"); msg != "" {
-								stepIdx++
-								events = append(events, spi.UsageEvent{
-									ID: fmt.Sprintf("codex:err:%s:%d:%d", convID, tsMs, lineNo), ConversationID: convID, StepIndex: stepIdx,
-									ProjectName: projName, ProjectPath: projPath, TimestampMs: tsMs, Model: spi.NonEmptyOr(curModel, "gpt-5-codex"),
-									Role: src, Kind: pType, Status: "error", Error: msg,
-								})
-							}
-						}
-					}
-				}
-			}
-		}
-		if rErr == io.EOF || rErr != nil {
-			break
-		}
-	}
-	return events
-}
-
-func readBoundedLine(r *bufio.Reader, maxBytes int) ([]byte, error) {
-	var buf []byte
-	over := false
-	for {
-		chunk, isPrefix, err := r.ReadLine()
-		if !over {
-			if len(buf)+len(chunk) > maxBytes {
-				over, buf = true, nil
-			} else {
-				buf = append(buf, chunk...)
-			}
-		}
-		if err != nil {
-			if over {
-				return nil, err
-			}
-			return buf, err
-		}
-		if !isPrefix {
-			if over {
-				return nil, nil
-			}
-			return buf, nil
-		}
-	}
-}

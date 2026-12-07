@@ -108,8 +108,15 @@ export const UsageHeatmapCard: React.FC<{
   readonly cells: readonly HeatmapCell[];
   readonly currency: string;
   readonly fxRate: number;
-}> = ({ cells, currency, fxRate }) => {
-  const [metric, setMetric] = useState<HeatmapMetric>("tokens");
+  readonly metric?: HeatmapMetric;
+  readonly onChangeMetric?: (metric: HeatmapMetric) => void;
+}> = ({ cells, currency, fxRate, metric: controlledMetric, onChangeMetric }) => {
+  const [innerMetric, setInnerMetric] = useState<HeatmapMetric>("tokens");
+  const metric = controlledMetric ?? innerMetric;
+  const setMetric = (next: HeatmapMetric) => {
+    setInnerMetric(next);
+    onChangeMetric?.(next);
+  };
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const { containerRef, tip, showTip, hideTip } = useUsageHoverTip();
 

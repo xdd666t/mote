@@ -74,7 +74,7 @@ func DefaultTaskbarMonitorConfig() TaskbarMonitorConfig {
 		ShowCpuRam:       BoolPtr(true),
 		ShowAiQuota:      BoolPtr(true),
 		AiPlatforms:      []string{},
-		AiQuotaMode:      "ring",
+		AiQuotaMode:      "compact",
 		Dock:             "left",
 		Theme:            "auto",
 		Unit:             "bytes",
@@ -123,9 +123,9 @@ func NormalizeTaskbarMonitorConfig(in TaskbarMonitorConfig) TaskbarMonitorConfig
 
 	in.Surface = in.EffectiveSurface()
 	switch in.AiQuotaMode {
-	case "ring", "compact":
+	case "compact", "ring":
 	default:
-		in.AiQuotaMode = "ring"
+		in.AiQuotaMode = "compact"
 	}
 
 	// 过滤非法或重复平台，最多固定 2 个避免撑爆任务栏

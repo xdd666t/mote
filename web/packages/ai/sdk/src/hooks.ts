@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
-import { AIStoreContext, type AIStoreState } from "./store/aiStore";
-import { persistAICurrentFirst } from "./store/traceSync";
+import { AIStoreContext, type AIStoreState, type PlatformSubTab } from "./store/aiStore";
+import { parsePlatformSubTab, persistAICurrentFirst, persistPlatformSubTab } from "./store/traceSync";
 import type { OverviewSnapshot, PlatformSnapshot } from "./types";
 import {
   DefaultAccountTabFilterState,
   parseAccountTabFilter,
   serializeAccountTabFilter,
+  subTabTraceKey,
   tabFilterTraceKey,
   type AccountTabFilterState,
 } from "./filters";
@@ -114,6 +115,38 @@ export function usePlatformTabFilter(platform: string): {
   );
 
   return { filter, setFilter, patchFilter, resetFilter, selectPreset, savePreset, deletePreset };
+}
+
+export function usePlatformSubTab(
+  platform: string,
+  initialSubTab?: PlatformSubTab,
+): readonly [PlatformSubTab, (next: PlatformSubTab) => void] {
+  const key = platform.trim().toLowerCase();
+  const env = useAppEnvironment();
+  const storeApi = AIStoreContext.useStoreApi();
+  const subTab = AIStoreContext.useSelector(
+    (s) => s.platformSubTabs[key] ?? initialSubTab ?? "accounts",
+  );
+  const hydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (hydratedRef.current) return;
+    hydratedRef.current = true;
+    const raw = env.traceManager.get(subTabTraceKey(key) as never);
+    if (raw) {
+      storeApi.getState().setPlatformSubTab(key, parsePlatformSubTab(raw));
+    }
+  }, [env.traceManager, key, storeApi]);
+
+  const setSubTab = useCallback(
+    (next: PlatformSubTab) => {
+      storeApi.getState().setPlatformSubTab(key, next);
+      persistPlatformSubTab(env.traceManager, key, next);
+    },
+    [env.traceManager, key, storeApi],
+  );
+
+  return [subTab, setSubTab] as const;
 }
 
 /**

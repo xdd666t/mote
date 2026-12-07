@@ -88,6 +88,13 @@ declare module "@mote/app-desktop-ipc" {
     "ai.getUsagePricing": { req: { platform: string }; resp: Record<string, unknown> };
     "ai.refreshUsagePricing": { req: { platform: string }; resp: Record<string, unknown> };
     "ai.triggerUsageScan": { req: { platform: string; forceReparse?: boolean }; resp: { ok: boolean } };
+    "ai.getAccountUsagePref": { req: { platform: string; accountKey: string }; resp: Record<string, unknown> };
+    "ai.listAccountUsagePrefs": { req: { platform: string }; resp: Record<string, unknown> };
+    "ai.setAccountUsagePref": { req: { platform: string; accountKey: string; preset?: string; activeTab?: string; heatmapMetric?: string; modelFilter?: string; eventModel?: string; eventModelGroup?: string; eventStatus?: string }; resp: Record<string, unknown> };
+    "ai.getUsageRecoveryStatus": { req: { scope?: string }; resp: Record<string, unknown> };
+    "ai.runUsageRecoveryScan": { req: { scope?: string; mode?: 'incremental' | 'full'; forceReparse?: boolean }; resp: Record<string, unknown> };
+    "ai.dismissUsageRecoveryPrompt": { req: { fingerprint: string }; resp: { ok: boolean } };
+    "ai.assignUnattributedUsage": { req: { platform: string; targetAccountKey: string }; resp: Record<string, unknown> };
     "ai.openUsageWindow": { req: { platform: string; accountKey?: string; tab?: string }; resp: { standalone: boolean } };
     "ai.closeUsageWindow": { req: Record<string, never>; resp: { ok: boolean } };
     "ai.minimizeUsageWindow": { req: Record<string, never>; resp: { ok: boolean } };
@@ -103,6 +110,7 @@ declare module "@mote/app-desktop-ipc" {
     "ai.popoverPlatform": { platform: string };
     "ai.usageWindowTarget": { platform: string; accountKey: string; tab: string };
     "ai.usageUpdated": { platform: string; updatedAtMs: number };
+    "ai.usagePrefsUpdated": Record<string, unknown>;
   }
 }
 

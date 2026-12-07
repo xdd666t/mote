@@ -315,6 +315,14 @@ func traePriorBudgetUsd(planLabel string) float64 {
 	}
 }
 
+func traeTierPoolKey(planLabel string) string {
+	t := strings.ToUpper(strings.TrimSpace(planLabel))
+	if t == "" {
+		t = "FREE"
+	}
+	return PlatformID + "::" + t + "::monthly"
+}
+
 func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccount, events []spi.UsageEvent, rates []spi.PricingRate, pricingMode string, nowMs int64) spi.AccountUsageSummary {
 	key := p.UsageAccountKey(acc)
 	pl := decodePayload(acc)
@@ -339,7 +347,8 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 		Tier: strings.ToUpper(tier), WindowStatus: win.Status, WindowStartMs: win.StartMs, WindowResetMs: win.ResetMs,
 		RequestCount: st.RequestCount, SuccessCount: st.SuccessCount, ErrorCount: st.ErrorCount,
 		TotalTokens: st.TotalTokens, InputTokens: st.InputTokens, CacheReadTokens: st.CacheReadTokens, OutputTokens: st.OutputTokens,
-		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, CacheSavingsUsd: st.CacheSavingsUsd,
+		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, ObservedCostUsd: st.CostUsd, EstimatedTotalCostUsd: st.CostUsd,
+		CacheSavingsUsd: st.CacheSavingsUsd,
 		MetricMode: "usd_budget", PeriodLabel: "周期", SyncStatus: syncStatus, SyncHint: syncHint,
 		PredictionSource: "prior", PredictionConfidence: "prior",
 	}
@@ -348,6 +357,8 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 		sum.OfficialCostUsd, sum.OfficialLimitUsd = &spent, &limit
 		if sum.CostUsd == 0 && spent > 0 {
 			sum.CostUsd = spent
+			sum.ObservedCostUsd = spent
+			sum.EstimatedTotalCostUsd = spent
 		}
 		rem := math.Max(0, limit-spent)
 		sum.PredictedWeeklyUsd, sum.RemainingWeeklyUsd = limit, rem
@@ -358,7 +369,7 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 			BucketKey: "trae:usd", PoolKey: "trae", Period: "monthly", Label: "Trae · 月度 USD 配额",
 			RemainingFraction: remFrac, CycleStartMs: win.StartMs, ResetTimeMs: win.ResetMs,
 			PredictedTotalUsd: limit, RemainingUsd: rem,
-			ObservedCostUsd: sum.CostUsd, ObservedTokens: st.TotalTokens, ObservedRequests: st.RequestCount,
+			ObservedCostUsd: sum.CostUsd, EstimatedTotalCostUsd: sum.CostUsd, ObservedTokens: st.TotalTokens, ObservedRequests: st.RequestCount,
 			Confidence: "official", Source: "official",
 		}}
 		return sum
@@ -373,13 +384,22 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 	}
 	if p.calibrator != nil {
 		est := p.calibrator.EstimateOnly(usage.QuotaBucketInput{
-			HistoryID: "trae::" + key + "::cycle", BucketKey: "trae:cycle", PoolKey: "trae", Period: "monthly",
+			HistoryID: "trae::" + key + "::cycle", TierPoolKey: traeTierPoolKey(tier),
+			BucketKey: "trae:cycle", PoolKey: "trae", Period: "monthly",
 			Label: "Trae · 周期配额折算", RemainingFraction: remFrac, ResetTimeMs: resetAt,
 			WindowMs: usage.DefaultMonthSpanMs, PriorBudgetUsd: traePriorBudgetUsd(tier),
 		}, st.CostUsd, st.TotalTokens, st.RequestCount, st.UnpricedCount, nowMs)
 		sum.PredictedWeeklyUsd, sum.RemainingWeeklyUsd = est.PredictedTotalUsd, est.RemainingUsd
 		sum.PredictionSource, sum.PredictionConfidence = est.Source, est.Confidence
 		sum.Buckets = []spi.BucketEstimate{est}
+		if est.EstimatedGapCostUsd > 0 {
+			sum.EstimatedGapCostUsd = est.EstimatedGapCostUsd
+			sum.EstimatedTotalCostUsd = math.Round((st.CostUsd+est.EstimatedGapCostUsd)*100) / 100
+			if sum.EstimatedTotalCostUsd > 0 {
+				sum.GapRatioPct = math.Round((est.EstimatedGapCostUsd/sum.EstimatedTotalCostUsd*100)*10) / 10
+			}
+		}
+		sum.HasRemoteGap = est.HasRemoteGap || est.EstimatedGapCostUsd > 0
 	}
 	return sum
 }
@@ -414,10 +434,25 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, _ js
 	st := usage.AggregateEventsForAccount(res.Events, key, win.StartMs, nowMs, p.PricingRates(), pricingMode, nil)
 	tier := spi.NonEmptyOr(q.PlanLabel, spi.NonEmptyOr(pl.PlanType, "FREE"))
 	p.calibrator.ObserveAndEstimate(usage.QuotaBucketInput{
-		HistoryID: "trae::" + key + "::cycle", BucketKey: "trae:cycle", PoolKey: "trae", Period: "monthly",
+		HistoryID: "trae::" + key + "::cycle", TierPoolKey: traeTierPoolKey(tier),
+		BucketKey: "trae:cycle", PoolKey: "trae", Period: "monthly",
 		Label: "Trae · 周期配额折算", RemainingFraction: math.Max(0, math.Min(1, float64(q.RemainingPercent)/100.0)),
 		ResetTimeMs: resetAt, WindowMs: usage.DefaultMonthSpanMs, PriorBudgetUsd: traePriorBudgetUsd(tier),
 	}, st.CostUsd, st.TotalTokens, st.RequestCount, st.UnpricedCount, nowMs)
+}
+
+func (p *Plugin) ExportUsageCalibration() []spi.PortableCalibrationMemory {
+	if p.calibrator == nil {
+		return nil
+	}
+	return p.calibrator.ExportPortableMemories(PlatformID)
+}
+
+func (p *Plugin) ImportUsageCalibration(items []spi.PortableCalibrationMemory, mode string) int {
+	if p.calibrator == nil {
+		return 0
+	}
+	return p.calibrator.ImportPortableMemories(items, mode)
 }
 
 func (p *Plugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEntry { return nil }

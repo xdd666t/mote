@@ -89,7 +89,7 @@ func TestCursorTokenNormalizeDPoPQuotaWalletAndSwitch(t *testing.T) {
 	}
 	restart := false
 	res, err := rt.SwitchAccount(ctx, PlatformID, acc.ID, spi.SwitchOptions{RestartClient: &restart})
-	if err != nil || res.AccountID != acc.ID {
+	if err != nil || res.AccountID != acc.ID || res.AccountLabel != "dev@cursor.sh" {
 		t.Fatalf("SwitchAccount failed: res=%+v err=%v", res, err)
 	}
 	kv, err := hostenv.ReadSQLiteItemTable(plug.stateDBPath(), []string{cursorKeyAccessToken, cursorKeyCachedEmail, cursorKeyCachedTeam})
@@ -97,11 +97,11 @@ func TestCursorTokenNormalizeDPoPQuotaWalletAndSwitch(t *testing.T) {
 		t.Fatalf("state.vscdb mismatch after switch: %+v err=%v", kv, err)
 	}
 	st, matched := plug.ReconcileClient(ctx, []spi.StoredAccount{acc}, acc.ID)
-	if !st.Detected || matched != acc.ID {
+	if !st.Detected || matched != acc.ID || st.ActiveLabel != "dev@cursor.sh" {
 		t.Fatalf("ReconcileClient mismatch: st=%+v matched=%s", st, matched)
 	}
 	proj := plug.ProjectAccount(acc, time.Now().UnixMilli())
-	if proj.Platform != PlatformID || proj.Title != "CursorDev" {
+	if proj.Platform != PlatformID || proj.Title != "dev@cursor.sh" || proj.Subtitle != "CursorDev" {
 		t.Fatalf("unexpected projection: %+v", proj)
 	}
 

@@ -4,6 +4,7 @@ import { aiOverviewFeatureManifest } from "@mote/feature-ai-overview-ui";
 import { antigravityAIPlugin, antigravityFeatureManifest } from "@mote/feature-antigravity-ui";
 import { codexAIPlugin, codexFeatureManifest } from "@mote/feature-codex-ui";
 import { cursorAIPlugin, cursorFeatureManifest } from "@mote/feature-cursor-ui";
+import { freebiesFeatureManifest } from "@mote/feature-freebies-ui";
 import { kiroAIPlugin, kiroFeatureManifest } from "@mote/feature-kiro-ui";
 import { qoderAIPlugin, qoderFeatureManifest } from "@mote/feature-qoder-ui";
 import { settingsFeatureManifest } from "@mote/feature-settings-ui";
@@ -26,6 +27,7 @@ export const DESKTOP_FEATURE_MANIFESTS: readonly FeatureManifest[] = [
   kiroFeatureManifest,
   cursorFeatureManifest,
   systoolsFeatureManifest,
+  freebiesFeatureManifest,
   settingsFeatureManifest,
 ];
 

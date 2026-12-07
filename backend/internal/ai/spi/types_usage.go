@@ -107,23 +107,29 @@ type CacheAnomaly struct {
 }
 
 type BucketEstimate struct {
-	BucketKey         string               `json:"bucketKey"`
-	PoolKey           string               `json:"poolKey"`
-	Period            string               `json:"period"`
-	Label             string               `json:"label"`
-	RemainingFraction float64              `json:"remainingFraction"`
-	CycleStartMs      int64                `json:"cycleStartMs"`
-	ResetTimeMs       int64                `json:"resetTimeMs,omitempty"`
-	PredictedTotalUsd float64              `json:"predictedTotalUsd"`
-	RemainingUsd      float64              `json:"remainingUsd"`
-	ObservedCostUsd   float64              `json:"observedCostUsd"`
-	ObservedTokens    int64                `json:"observedTokens"`
-	ObservedRequests  int                  `json:"observedRequests"`
-	Confidence        string               `json:"confidence"`
-	Source            string               `json:"source"`
-	HasRemoteGap      bool                 `json:"hasRemoteGap,omitempty"`
-	ExpectedPacePct   *float64             `json:"expectedPacePct,omitempty"`
-	Live              *LiveQuotaWindowMeta `json:"live,omitempty"`
+	BucketKey             string               `json:"bucketKey"`
+	PoolKey               string               `json:"poolKey"`
+	Period                string               `json:"period"`
+	Label                 string               `json:"label"`
+	RemainingFraction     float64              `json:"remainingFraction"`
+	CycleStartMs          int64                `json:"cycleStartMs"`
+	ResetTimeMs           int64                `json:"resetTimeMs,omitempty"`
+	PredictedTotalUsd     float64              `json:"predictedTotalUsd"`
+	RemainingUsd          float64              `json:"remainingUsd"`
+	ObservedCostUsd       float64              `json:"observedCostUsd"`
+	EstimatedGapCostUsd   float64              `json:"estimatedGapCostUsd,omitempty"`
+	EstimatedTotalCostUsd float64              `json:"estimatedTotalCostUsd,omitempty"`
+	GapFraction           float64              `json:"gapFraction,omitempty"`
+	ObservedTokens        int64                `json:"observedTokens"`
+	ObservedRequests      int                  `json:"observedRequests"`
+	CleanDeltaFraction    float64              `json:"cleanDeltaFraction,omitempty"`
+	CleanSegmentCount     int                  `json:"cleanSegmentCount,omitempty"`
+	Confidence            string               `json:"confidence"`
+	Source                string               `json:"source"`
+	TierPoolSource        bool                 `json:"tierPoolSource,omitempty"`
+	HasRemoteGap          bool                 `json:"hasRemoteGap,omitempty"`
+	ExpectedPacePct       *float64             `json:"expectedPacePct,omitempty"`
+	Live                  *LiveQuotaWindowMeta `json:"live,omitempty"`
 }
 
 type SmartRefreshStatus struct {
@@ -165,39 +171,48 @@ type CreditsDeltaEntry struct {
 }
 
 type AccountUsageSummary struct {
-	AccountID            string           `json:"accountId"`
-	AccountKey           string           `json:"accountKey"`
-	Email                string           `json:"email"`
-	Tier                 string           `json:"tier"`
-	WindowStatus         string           `json:"windowStatus"`
-	WindowStartMs        int64            `json:"windowStartMs"`
-	WindowResetMs        int64            `json:"windowResetMs,omitempty"`
-	RequestCount         int              `json:"requestCount"`
-	SuccessCount         int              `json:"successCount"`
-	ErrorCount           int              `json:"errorCount"`
-	TotalTokens          int64            `json:"totalTokens"`
-	InputTokens          int64            `json:"inputTokens"`
-	CacheReadTokens      int64            `json:"cacheReadTokens"`
-	OutputTokens         int64            `json:"outputTokens"`
-	CacheHitPercent      *float64         `json:"cacheHitPercent,omitempty"`
-	CostUsd              float64          `json:"costUsd"`
-	CacheSavingsUsd      float64          `json:"cacheSavingsUsd"`
-	PredictedWeeklyUsd   float64          `json:"predictedWeeklyUsd"`
-	RemainingWeeklyUsd   float64          `json:"remainingWeeklyUsd"`
-	Predicted5hUsd       float64          `json:"predicted5hUsd"`
-	PredictionSource     string           `json:"predictionSource"`
-	PredictionConfidence string           `json:"predictionConfidence"`
-	Buckets              []BucketEstimate `json:"buckets,omitempty"`
-	MetricMode           string           `json:"metricMode"` // usd_budget | usd_spent_only | credits_ledger
-	PeriodLabel          string           `json:"periodLabel,omitempty"`
-	OfficialCostUsd      *float64         `json:"officialCostUsd,omitempty"`
-	OfficialLimitUsd     *float64         `json:"officialLimitUsd,omitempty"`
-	CreditsUsed          *float64         `json:"creditsUsed,omitempty"`
-	CreditsTotal         *float64         `json:"creditsTotal,omitempty"`
-	DailyBurnCredits     *float64         `json:"dailyBurnCredits,omitempty"`
-	EstDaysLeft          *float64         `json:"estDaysLeft,omitempty"`
-	SyncStatus           string           `json:"syncStatus,omitempty"`
-	SyncHint             string           `json:"syncHint,omitempty"`
+	AccountID             string           `json:"accountId"`
+	AccountKey            string           `json:"accountKey"`
+	Email                 string           `json:"email"`
+	Tier                  string           `json:"tier"`
+	ActivePreset          string           `json:"activePreset,omitempty"`
+	ActiveRangeLabel      string           `json:"activeRangeLabel,omitempty"`
+	WindowStatus          string           `json:"windowStatus"`
+	WindowStartMs         int64            `json:"windowStartMs"`
+	WindowEndMs           int64            `json:"windowEndMs,omitempty"`
+	WindowResetMs         int64            `json:"windowResetMs,omitempty"`
+	RequestCount          int              `json:"requestCount"`
+	SuccessCount          int              `json:"successCount"`
+	ErrorCount            int              `json:"errorCount"`
+	TotalTokens           int64            `json:"totalTokens"`
+	InputTokens           int64            `json:"inputTokens"`
+	CacheReadTokens       int64            `json:"cacheReadTokens"`
+	OutputTokens          int64            `json:"outputTokens"`
+	CacheHitPercent       *float64         `json:"cacheHitPercent,omitempty"`
+	CostUsd               float64          `json:"costUsd"`
+	ObservedCostUsd       float64          `json:"observedCostUsd,omitempty"`
+	EstimatedGapCostUsd   float64          `json:"estimatedGapCostUsd,omitempty"`
+	EstimatedTotalCostUsd float64          `json:"estimatedTotalCostUsd,omitempty"`
+	HasRemoteGap          bool             `json:"hasRemoteGap,omitempty"`
+	GapRatioPct           float64          `json:"gapRatioPct,omitempty"`
+	UnattributedCount     int              `json:"unattributedCount,omitempty"`
+	CacheSavingsUsd       float64          `json:"cacheSavingsUsd"`
+	PredictedWeeklyUsd    float64          `json:"predictedWeeklyUsd"`
+	RemainingWeeklyUsd    float64          `json:"remainingWeeklyUsd"`
+	Predicted5hUsd        float64          `json:"predicted5hUsd"`
+	PredictionSource      string           `json:"predictionSource"`
+	PredictionConfidence  string           `json:"predictionConfidence"`
+	Buckets               []BucketEstimate `json:"buckets,omitempty"`
+	MetricMode            string           `json:"metricMode"` // usd_budget | usd_spent_only | credits_ledger
+	PeriodLabel           string           `json:"periodLabel,omitempty"`
+	OfficialCostUsd       *float64         `json:"officialCostUsd,omitempty"`
+	OfficialLimitUsd      *float64         `json:"officialLimitUsd,omitempty"`
+	CreditsUsed           *float64         `json:"creditsUsed,omitempty"`
+	CreditsTotal          *float64         `json:"creditsTotal,omitempty"`
+	DailyBurnCredits      *float64         `json:"dailyBurnCredits,omitempty"`
+	EstDaysLeft           *float64         `json:"estDaysLeft,omitempty"`
+	SyncStatus            string           `json:"syncStatus,omitempty"`
+	SyncHint              string           `json:"syncHint,omitempty"`
 }
 
 type UsageSummariesResponse struct {
@@ -286,9 +301,14 @@ type UsageDashboardResult struct {
 	CacheReadTokens   int64               `json:"cacheReadTokens"`
 	OutputTokens      int64               `json:"outputTokens"`
 	ThinkingTokens    int64               `json:"thinkingTokens"`
-	CacheHitPercent   *float64            `json:"cacheHitPercent,omitempty"`
-	CostUsd           *float64            `json:"costUsd,omitempty"`
-	PricedCount       int                 `json:"pricedCount"`
+	CacheHitPercent       *float64            `json:"cacheHitPercent,omitempty"`
+	CostUsd               *float64            `json:"costUsd,omitempty"`
+	ObservedCostUsd       *float64            `json:"observedCostUsd,omitempty"`
+	EstimatedGapCostUsd   float64             `json:"estimatedGapCostUsd,omitempty"`
+	EstimatedTotalCostUsd *float64            `json:"estimatedTotalCostUsd,omitempty"`
+	HasRemoteGap          bool                `json:"hasRemoteGap,omitempty"`
+	UnattributedCount     int                 `json:"unattributedCount,omitempty"`
+	PricedCount           int                 `json:"pricedCount"`
 	AvgCostUsd        *float64            `json:"avgCostUsd,omitempty"`
 	CacheSavingsUsd   float64             `json:"cacheSavingsUsd"`
 	Currency          string              `json:"currency"`
@@ -384,4 +404,142 @@ type UsageScanResult struct {
 	FoundLocal bool
 	SyncStatus string
 	SyncHint   string
+}
+
+// AccountUsagePref 描述单个账号独立的用量统计展示与卡片联动配置。
+type AccountUsagePref struct {
+	Platform        string `json:"platform"`
+	AccountKey      string `json:"accountKey"`
+	Preset          string `json:"preset"`
+	ActiveTab       string `json:"activeTab"`
+	HeatmapMetric   string `json:"heatmapMetric"`
+	ModelFilter     string `json:"modelFilter,omitempty"`
+	EventModel      string `json:"eventModel,omitempty"`
+	EventModelGroup string `json:"eventModelGroup,omitempty"`
+	EventStatus     string `json:"eventStatus,omitempty"`
+	UpdatedAt       int64  `json:"updatedAt,omitempty"`
+}
+
+// AccountUsagePrefPatch 描述前端对单个账号用量视图配置的增量更新。
+type AccountUsagePrefPatch struct {
+	Platform        string  `json:"platform"`
+	AccountKey      string  `json:"accountKey"`
+	Preset          *string `json:"preset,omitempty"`
+	ActiveTab       *string `json:"activeTab,omitempty"`
+	HeatmapMetric   *string `json:"heatmapMetric,omitempty"`
+	ModelFilter     *string `json:"modelFilter,omitempty"`
+	EventModel      *string `json:"eventModel,omitempty"`
+	EventModelGroup *string `json:"eventModelGroup,omitempty"`
+	EventStatus     *string `json:"eventStatus,omitempty"`
+}
+
+// UsageTimelineHint 描述通过客户端日志、窗口起点指纹或凭据时间推算出的历史时间线锚点。
+type UsageTimelineHint struct {
+	AccountKey string `json:"accountKey"`
+	SinceMs    int64  `json:"sinceMs"`
+	Source     string `json:"source,omitempty"`
+}
+
+// UsageSourceProbe 描述单个平台本机待扫描历史记录的轻量级探针结果（纯 stat/readdir 零重 I/O）。
+type UsageSourceProbe struct {
+	Platform       string `json:"platform"`
+	SourceLabel    string `json:"sourceLabel"`
+	CandidateFiles int    `json:"candidateFiles"`
+	InstanceDirs   int    `json:"instanceDirs"`
+	TotalBytes     int64  `json:"totalBytes"`
+	NewestFileMs   int64  `json:"newestFileMs,omitempty"`
+	HasLocalData   bool   `json:"hasLocalData"`
+}
+
+// UsageRecoveryState 持久化记录单平台冷启动扫描引导与完成状态。
+type UsageRecoveryState struct {
+	Platform            string `json:"platform"`
+	BootstrappedAt      int64  `json:"bootstrappedAt,omitempty"`
+	LastScanAt          int64  `json:"lastScanAt,omitempty"`
+	LastParsedEvents    int    `json:"lastParsedEvents,omitempty"`
+	LastAttributedCount int    `json:"lastAttributedCount,omitempty"`
+	DismissedHash       string `json:"dismissedHash,omitempty"`
+}
+
+// UsageAttributionReport 描述一次历史归属回溯注入的时间线锚点与确定性归属统计。
+type UsageAttributionReport struct {
+	InstanceBoundDirs int `json:"instanceBoundDirs"`
+	LogAnchors        int `json:"logAnchors"`
+	WindowAnchors     int `json:"windowAnchors"`
+	CredMtimeAnchors  int `json:"credMtimeAnchors"`
+}
+
+// PlatformRecoverySummary 汇总单平台冷启动探测与待恢复断层信息。
+type PlatformRecoverySummary struct {
+	Platform             string   `json:"platform"`
+	DisplayName          string   `json:"displayName"`
+	SourceLabel          string   `json:"sourceLabel"`
+	SupportsLocalScan    bool     `json:"supportsLocalScan"`
+	CandidateFiles       int      `json:"candidateFiles"`
+	InstanceDirs         int      `json:"instanceDirs"`
+	TotalBytes           int64    `json:"totalBytes"`
+	NewestFileMs         int64    `json:"newestFileMs,omitempty"`
+	BootstrappedAt       int64    `json:"bootstrappedAt,omitempty"`
+	LastScanAt           int64    `json:"lastScanAt,omitempty"`
+	AccountCount         int      `json:"accountCount"`
+	GapAccountCount      int      `json:"gapAccountCount"`
+	UnattributedCount    int      `json:"unattributedCount"`
+	TotalParsedEvents    int      `json:"totalParsedEvents"`
+	AvailableAccountKeys []string `json:"availableAccountKeys,omitempty"`
+	NeedsBootstrap       bool     `json:"needsBootstrap"`
+}
+
+// UsageRecoveryStatus 描述跨平台冷启动探测与弹窗引导状态。
+type UsageRecoveryStatus struct {
+	ShouldPrompt      bool                      `json:"shouldPrompt"`
+	PromptReason      string                    `json:"promptReason,omitempty"`
+	PromptFingerprint string                    `json:"promptFingerprint"`
+	TotalFiles        int                       `json:"totalFiles"`
+	TotalGapAccounts  int                       `json:"totalGapAccounts"`
+	TotalUnattributed int                       `json:"totalUnattributed"`
+	Platforms         []PlatformRecoverySummary `json:"platforms"`
+}
+
+// UsageRecoveryRunReq 描述手动或引导触发的历史扫描与周额校准请求。
+type UsageRecoveryRunReq struct {
+	Scope        string `json:"scope,omitempty"`
+	ForceReparse bool   `json:"forceReparse,omitempty"`
+}
+
+// PlatformRecoveryRunResult 描述单平台历史扫描恢复的执行结果。
+type PlatformRecoveryRunResult struct {
+	Platform             string                 `json:"platform"`
+	DisplayName          string                 `json:"displayName"`
+	ScannedFiles         int                    `json:"scannedFiles"`
+	ParsedEvents         int                    `json:"parsedEvents"`
+	AttributedEvents     int                    `json:"attributedEvents"`
+	UnattributedEvents   int                    `json:"unattributedEvents"`
+	CalibratedAccounts   int                    `json:"calibratedAccounts"`
+	GapAccounts          int                    `json:"gapAccounts"`
+	Attribution          UsageAttributionReport `json:"attribution"`
+	AvailableAccountKeys []string               `json:"availableAccountKeys,omitempty"`
+	Error                string                 `json:"error,omitempty"`
+}
+
+// UsageRecoveryRunResult 汇总一次扫描恢复请求的全部平台产出。
+type UsageRecoveryRunResult struct {
+	Scope             string                      `json:"scope"`
+	ForceReparse      bool                        `json:"forceReparse"`
+	CompletedAtMs     int64                       `json:"completedAtMs"`
+	TotalEvents       int                         `json:"totalEvents"`
+	TotalAttributed   int                         `json:"totalAttributed"`
+	TotalUnattributed int                         `json:"totalUnattributed"`
+	TotalCalibrated   int                         `json:"totalCalibrated"`
+	Platforms         []PlatformRecoveryRunResult `json:"platforms"`
+}
+
+// PortableCalibrationMemory 描述可安全跨机/备份同步的周期预算校准记忆（纯数值，零对话内容）。
+type PortableCalibrationMemory struct {
+	Platform     string  `json:"platform"`
+	Key          string  `json:"key"`
+	Kind         string  `json:"kind"` // account | tier_pool
+	BudgetUsd    float64 `json:"budgetUsd"`
+	Confidence   string  `json:"confidence"`
+	SampleWeight float64 `json:"sampleWeight,omitempty"`
+	UpdatedAt    int64   `json:"updatedAt"`
 }

@@ -529,18 +529,16 @@ export function createShellStore(env: AppEnvironment): ShellStore {
     env.backend.subscribe("trace.updated", (payload) => {
       const updates = (payload as { updates?: Record<string, string> } | null)?.updates;
       if (!updates || typeof updates !== "object") return;
-      if (typeof updates[OperationTraceKeys.shellPinnedRoutes] === "string") {
-        const nextRaw = updates[OperationTraceKeys.shellPinnedRoutes];
-        rawPinnedRouteIds = parseRawRouteIds(nextRaw);
-        const nextPinned = normalizePinnedRouteIds(parsePinnedRouteIds(nextRaw));
-        store.setState((prev) => ({
-          pinnedRouteIds: nextPinned,
-          quickRemoveRouteId:
-            prev.quickRemoveRouteId && !nextPinned.includes(prev.quickRemoveRouteId)
-              ? null
-              : prev.quickRemoveRouteId,
-        }));
-        void env.traceManager.hydrateFromBackend();
+      env.traceManager.applyRemoteUpdates?.(updates);
+      const touchesShell =
+        typeof updates[OperationTraceKeys.shellActiveRoute] === "string" ||
+        typeof updates[OperationTraceKeys.shellSidebarMode] === "string" ||
+        typeof updates[OperationTraceKeys.shellSidebarHidden] === "string" ||
+        typeof updates[OperationTraceKeys.shellSidebarWidth] === "string" ||
+        typeof updates[OperationTraceKeys.shellPinnedRoutes] === "string" ||
+        typeof updates[OperationTraceKeys.toolboxSearchQuery] === "string";
+      if (touchesShell) {
+        hydrateLocalTrace();
       }
     }),
     env.backend.subscribe("host.navigateRoute", (payload) => {

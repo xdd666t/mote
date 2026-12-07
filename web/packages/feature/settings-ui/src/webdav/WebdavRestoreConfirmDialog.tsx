@@ -45,7 +45,20 @@ export const WebdavRestoreConfirmDialog: React.FC<WebdavRestoreConfirmDialogProp
     (sum, n) => sum + (Number.isFinite(n) ? n : 0),
     0,
   );
-  const summaryText = `设置 ${st.hasSettings ? "✓" : "—"} · AI 账号 ${totalAccounts} 个 · 分组 ${st.groupCount} · Hosts ${st.hostsProfileCount}`;
+  const summaryParts = [
+    `设置 ${st.hasSettings ? "✓" : "—"}`,
+    st.hasTaskbarConfig ? "任务栏 ✓" : "",
+    `AI 账号 ${totalAccounts} 个`,
+    st.proxyCount ? `代理 ${st.proxyCount}` : "",
+    st.instanceCount ? `多开 ${st.instanceCount}` : "",
+    `分组 ${st.groupCount}`,
+    `Hosts ${st.hostsProfileCount}`,
+    st.freebiesTaskCount || st.freebiesKeyCount
+      ? `羊毛 ${st.freebiesTaskCount ?? 0} 任务/${st.freebiesKeyCount ?? 0} Key`
+      : "",
+    st.traceKeyCount ? `现场记忆 ${st.traceKeyCount}` : "",
+  ].filter(Boolean);
+  const summaryText = summaryParts.join(" · ");
   const activeDiff = restoreMode === "replace" ? preview.replaceDiff : preview.mergeDiff;
   const usingVaultAuto = preview.unlocked && preview.autoUnlockedVault && !useCustomDecryptPwd;
   const algoText = [

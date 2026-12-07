@@ -63,21 +63,27 @@ func (p *Plugin) UsageAccountKey(acc spi.StoredAccount) string {
 	return strings.ToLower(strings.TrimSpace(spi.NonEmptyOr(acc.Identity, spi.NonEmptyOr(pl.Nickname, pl.UID))))
 }
 
+func (p *Plugin) wbSourceDirs() (jsonlDirs, logDirs []string) {
+	if p.svc.Host == nil {
+		return nil, nil
+	}
+	home, appData := p.svc.Host.HomeDir(), p.svc.Host.AppDataDir()
+	return []string{
+			filepath.Join(home, ".workbuddy", "projects"),
+			filepath.Join(home, ".workbuddy-ai", "projects"),
+			filepath.Join(home, ".codebuddy", "projects"),
+		}, []string{
+			filepath.Join(home, ".workbuddy", "logs"),
+			filepath.Join(home, ".workbuddy-ai", "logs"),
+			filepath.Join(appData, "WorkBuddy", "logs"),
+		}
+}
+
 func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (spi.UsageScanResult, error) {
 	if p.scanner == nil || p.svc.Host == nil {
 		return spi.UsageScanResult{SyncStatus: "ok"}, nil
 	}
-	home, appData := p.svc.Host.HomeDir(), p.svc.Host.AppDataDir()
-	jsonlDirs := []string{
-		filepath.Join(home, ".workbuddy", "projects"),
-		filepath.Join(home, ".workbuddy-ai", "projects"),
-		filepath.Join(home, ".codebuddy", "projects"),
-	}
-	logDirs := []string{
-		filepath.Join(home, ".workbuddy", "logs"),
-		filepath.Join(home, ".workbuddy-ai", "logs"),
-		filepath.Join(appData, "WorkBuddy", "logs"),
-	}
+	jsonlDirs, logDirs := p.wbSourceDirs()
 	events, found := p.scanner.scan(jsonlDirs, logDirs, req.ForceReparseAll || req.BypassThrottle)
 	singleFallback := ""
 	if p.svc.Store != nil {
@@ -88,7 +94,11 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 	for i := range events {
 		if events[i].AccountEmail == "" {
 			if p.svc.Events != nil {
-				events[i].AccountEmail = p.svc.Events.LookupUsageTimeline(PlatformID, events[i].TimestampMs)
+				if manual := p.svc.Events.LookupManualAttribution(PlatformID, events[i].ConversationID); manual != "" {
+					events[i].AccountEmail = manual
+				} else {
+					events[i].AccountEmail = p.svc.Events.LookupUsageTimeline(PlatformID, events[i].TimestampMs)
+				}
 			}
 			if events[i].AccountEmail == "" && singleFallback != "" {
 				events[i].AccountEmail = singleFallback
@@ -307,6 +317,14 @@ func workBuddyPriorBudgetUsd(planBadge string) float64 {
 	}
 }
 
+func workBuddyTierPoolKey(planBadge string) string {
+	t := strings.ToUpper(strings.TrimSpace(planBadge))
+	if t == "" {
+		t = "FREE"
+	}
+	return PlatformID + "::" + t + "::monthly"
+}
+
 func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccount, events []spi.UsageEvent, rates []spi.PricingRate, pricingMode string, nowMs int64) spi.AccountUsageSummary {
 	key := p.UsageAccountKey(acc)
 	pl := decodePayload(acc)
@@ -346,13 +364,15 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 		Tier: strings.ToUpper(tier), WindowStatus: win.Status, WindowStartMs: win.StartMs, WindowResetMs: win.ResetMs,
 		RequestCount: st.RequestCount, SuccessCount: st.SuccessCount, ErrorCount: st.ErrorCount,
 		TotalTokens: st.TotalTokens, InputTokens: st.InputTokens, CacheReadTokens: st.CacheReadTokens, OutputTokens: st.OutputTokens,
-		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, CacheSavingsUsd: st.CacheSavingsUsd,
+		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, ObservedCostUsd: st.CostUsd, EstimatedTotalCostUsd: st.CostUsd,
+		CacheSavingsUsd: st.CacheSavingsUsd,
 		MetricMode: "usd_budget", PeriodLabel: "周期", SyncStatus: syncStatus, SyncHint: syncHint,
 		PredictionSource: "prior", PredictionConfidence: "prior",
 	}
 	if p.calibrator != nil {
 		in := usage.QuotaBucketInput{
-			HistoryID: "workbuddy::" + key + "::cycle", BucketKey: "workbuddy:cycle", PoolKey: "workbuddy",
+			HistoryID: "workbuddy::" + key + "::cycle", TierPoolKey: workBuddyTierPoolKey(tier),
+			BucketKey: "workbuddy:cycle", PoolKey: "workbuddy",
 			Period: "monthly", Label: "WorkBuddy · 积分包折算", RemainingFraction: remFrac,
 			ResetTimeMs: resetAt, WindowMs: usage.DefaultMonthSpanMs, PriorBudgetUsd: workBuddyPriorBudgetUsd(tier),
 		}
@@ -360,6 +380,14 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 		sum.PredictedWeeklyUsd, sum.RemainingWeeklyUsd = est.PredictedTotalUsd, est.RemainingUsd
 		sum.PredictionSource, sum.PredictionConfidence = est.Source, est.Confidence
 		sum.Buckets = []spi.BucketEstimate{est}
+		if est.EstimatedGapCostUsd > 0 {
+			sum.EstimatedGapCostUsd = est.EstimatedGapCostUsd
+			sum.EstimatedTotalCostUsd = math.Round((st.CostUsd+est.EstimatedGapCostUsd)*100) / 100
+			if sum.EstimatedTotalCostUsd > 0 {
+				sum.GapRatioPct = math.Round((est.EstimatedGapCostUsd/sum.EstimatedTotalCostUsd*100)*10) / 10
+			}
+		}
+		sum.HasRemoteGap = est.HasRemoteGap || est.EstimatedGapCostUsd > 0
 	}
 	if totCr > 0 {
 		u, tot := math.Round(usedCr*100)/100, math.Round(totCr*100)/100
@@ -397,10 +425,93 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, _ js
 	}
 	st := usage.AggregateEventsForAccount(res.Events, key, win.StartMs, nowMs, p.PricingRates(), pricingMode, nil)
 	p.calibrator.ObserveAndEstimate(usage.QuotaBucketInput{
-		HistoryID: "workbuddy::" + key + "::cycle", BucketKey: "workbuddy:cycle", PoolKey: "workbuddy",
+		HistoryID: "workbuddy::" + key + "::cycle", TierPoolKey: workBuddyTierPoolKey(q.PlanBadge),
+		BucketKey: "workbuddy:cycle", PoolKey: "workbuddy",
 		Period: "monthly", Label: "WorkBuddy · 积分包折算", RemainingFraction: remFrac,
 		ResetTimeMs: q.NextExpiryAt, WindowMs: usage.DefaultMonthSpanMs, PriorBudgetUsd: workBuddyPriorBudgetUsd(q.PlanBadge),
 	}, st.CostUsd, st.TotalTokens, st.RequestCount, st.UnpricedCount, nowMs)
+}
+
+func (p *Plugin) ProbeLocalUsageSources(ctx context.Context) spi.UsageSourceProbe {
+	probe := spi.UsageSourceProbe{SourceLabel: "WorkBuddy 本地 JSONL"}
+	jsonlDirs, _ := p.wbSourceDirs()
+	for _, dir := range jsonlDirs {
+		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if ctx != nil && ctx.Err() != nil {
+				return fs.SkipAll
+			}
+			if err != nil || d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".jsonl") {
+				return nil
+			}
+			probe.CandidateFiles++
+			probe.HasLocalData = true
+			if info, iErr := d.Info(); iErr == nil {
+				probe.TotalBytes += info.Size()
+				if ms := info.ModTime().UnixMilli(); ms > probe.NewestFileMs {
+					probe.NewestFileMs = ms
+				}
+			}
+			return nil
+		})
+	}
+	return probe
+}
+
+func (p *Plugin) ReconstructHistoricalAttribution(_ context.Context, _ []spi.StoredAccount, _ string, _ []spi.UsageEvent) spi.UsageAttributionReport {
+	return spi.UsageAttributionReport{}
+}
+
+func (p *Plugin) RebuildUsageCalibration(_ context.Context, accs []spi.StoredAccount, events []spi.UsageEvent, rates []spi.PricingRate, pricingMode string, nowMs int64) int {
+	if p.calibrator == nil {
+		return 0
+	}
+	calibrated := 0
+	for _, acc := range accs {
+		q := decodeQuota(acc)
+		if q == nil {
+			continue
+		}
+		var usedCr, totCr float64
+		for _, g := range q.Groups {
+			if !g.Unlimited {
+				usedCr += g.Used
+				totCr += g.Total
+			}
+		}
+		if totCr <= 0 {
+			continue
+		}
+		key := p.UsageAccountKey(acc)
+		remFrac := math.Max(0, math.Min(1, (totCr-usedCr)/totCr))
+		in := usage.QuotaBucketInput{
+			HistoryID: "workbuddy::" + key + "::cycle", TierPoolKey: workBuddyTierPoolKey(q.PlanBadge),
+			BucketKey: "workbuddy:cycle", PoolKey: "workbuddy", Period: "monthly", Label: "WorkBuddy · 积分包折算",
+			RemainingFraction: remFrac, ResetTimeMs: q.NextExpiryAt, WindowMs: usage.DefaultMonthSpanMs,
+			PriorBudgetUsd: workBuddyPriorBudgetUsd(q.PlanBadge),
+		}
+		est := p.calibrator.ReevaluateCycleCheckpoints(in, func(sMs, eMs int64) (float64, int64, int, int) {
+			st := usage.AggregateEventsForAccount(events, key, sMs, eMs, rates, pricingMode, nil)
+			return st.CostUsd, st.TotalTokens, st.RequestCount, st.UnpricedCount
+		}, nowMs)
+		if est.Source == "calibrated" || est.Source == "ewma" || est.Source == "tier_pool" {
+			calibrated++
+		}
+	}
+	return calibrated
+}
+
+func (p *Plugin) ExportUsageCalibration() []spi.PortableCalibrationMemory {
+	if p.calibrator == nil {
+		return nil
+	}
+	return p.calibrator.ExportPortableMemories(PlatformID)
+}
+
+func (p *Plugin) ImportUsageCalibration(items []spi.PortableCalibrationMemory, mode string) int {
+	if p.calibrator == nil {
+		return 0
+	}
+	return p.calibrator.ImportPortableMemories(items, mode)
 }
 func (p *Plugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEntry { return nil }
 func (p *Plugin) SmartRefreshTelemetry() *spi.SmartRefreshStatus                    { return nil }

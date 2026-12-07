@@ -74,12 +74,23 @@ func TestParseCLIUsageAndProjectAccount(t *testing.T) {
 	p, _, _ := newTestAntigravityPlugin(t)
 	q.SubscriptionTier = "PRO"
 	acc := spi.StoredAccount{
-		ID: "ag_1", Platform: PlatformID, Identity: "dev@gmail.com",
-		Quota: hostenv.MustMarshalJSON(q),
+		ID: "ag_1", Platform: PlatformID, Identity: "dev@gmail.com", DisplayName: "小呆呆a",
+		CredentialsSealed: p.sealCredentials(Credentials{RefreshToken: "1//ag_rt_1"}),
+		Quota:             hostenv.MustMarshalJSON(q),
 	}
 	proj := p.ProjectAccount(acc, time.Now().UnixMilli())
 	if proj.PlanLabel != "PRO" || proj.RemainingPct == nil || *proj.RemainingPct != 45 || proj.PrimaryMetric != "72%/45%" {
 		t.Fatalf("unexpected projection: %+v", proj)
+	}
+	if proj.Title != "dev@gmail.com" || proj.Subtitle != "小呆呆a" {
+		t.Fatalf("expected email-first Title=dev@gmail.com Subtitle=小呆呆a, got title=%q subtitle=%q", proj.Title, proj.Subtitle)
+	}
+	if matchedID, matchedLabel := p.matchAccountByRefreshToken([]spi.StoredAccount{acc}, "1//ag_rt_1"); matchedID != "ag_1" || matchedLabel != "dev@gmail.com" {
+		t.Fatalf("expected email-first matchedLabel=dev@gmail.com, got id=%q label=%q", matchedID, matchedLabel)
+	}
+	noIdentityProj := p.ProjectAccount(spi.StoredAccount{ID: "ag_2", Platform: PlatformID, DisplayName: "FallbackName"}, time.Now().UnixMilli())
+	if noIdentityProj.Title != "FallbackName" || noIdentityProj.Subtitle != "" {
+		t.Fatalf("expected fallback to DisplayName when Identity empty, got title=%q subtitle=%q", noIdentityProj.Title, noIdentityProj.Subtitle)
 	}
 }
 

@@ -335,7 +335,7 @@ func (p *Plugin) injectAccountToPaths(ssoCacheDir, profilePath string, acc spi.S
 
 func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error) {
 	pl := decodePayload(acc)
-	label := spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(acc.Identity, pl.UserID))
+	label := spi.NonEmptyOr(acc.Identity, spi.NonEmptyOr(acc.DisplayName, pl.UserID))
 	authPath := p.authTokenPath()
 	profPath := p.profilePath()
 	backupPaths := []string{authPath, profPath}

@@ -1,4 +1,5 @@
 export * from "./openUsageWindow";
+export * from "./usagePrefs";
 export * from "./usePlatformUsage";
 export * from "./UsageSurfaceTokens";
 export * from "./PlatformUsageStrip";

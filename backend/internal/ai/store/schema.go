@@ -154,6 +154,30 @@ func InitSchema(db *sql.DB) error {
 			executed_at INTEGER NOT NULL
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_ai_wakeup_history_platform ON ai_wakeup_history(platform, executed_at DESC);`,
+
+		`CREATE TABLE IF NOT EXISTS ai_account_usage_prefs (
+			platform TEXT NOT NULL,
+			account_key TEXT NOT NULL,
+			pref_json TEXT NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (platform, account_key)
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_ai_usage_prefs_platform ON ai_account_usage_prefs(platform);`,
+
+		`CREATE TABLE IF NOT EXISTS ai_usage_recovery_state (
+			platform TEXT PRIMARY KEY,
+			state_json TEXT NOT NULL,
+			updated_at INTEGER NOT NULL
+		);`,
+
+		`CREATE TABLE IF NOT EXISTS ai_usage_manual_attributions (
+			platform TEXT NOT NULL,
+			conversation_id TEXT NOT NULL,
+			account_key TEXT NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (platform, conversation_id)
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_ai_usage_manual_attr_platform ON ai_usage_manual_attributions(platform);`,
 	}
 	for _, stmt := range stmts {
 		if _, err := db.Exec(stmt); err != nil {

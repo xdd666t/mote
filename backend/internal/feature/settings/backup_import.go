@@ -12,25 +12,35 @@ import (
 
 // BackupPreviewResult 向前端展示恢复前备份文件的元数据与包含内容统计（强制二次确认）。
 type BackupPreviewResult struct {
-	Path          string `json:"path"`
-	FileName      string `json:"fileName"`
-	SizeBytes     int64  `json:"sizeBytes"`
-	Encrypted     bool   `json:"encrypted"`
-	NeedsPassword bool   `json:"needsPassword"`
-	Format        string `json:"format"`
-	Version       string `json:"version"`
-	ExportedAt    string `json:"exportedAt"`
-	HasSettings   bool   `json:"hasSettings"`
-	AccountCount  int    `json:"accountCount"`
+	Path              string `json:"path"`
+	FileName          string `json:"fileName"`
+	SizeBytes         int64  `json:"sizeBytes"`
+	Encrypted         bool   `json:"encrypted"`
+	NeedsPassword     bool   `json:"needsPassword"`
+	Format            string `json:"format"`
+	Version           string `json:"version"`
+	ExportedAt        string `json:"exportedAt"`
+	HasSettings       bool   `json:"hasSettings"`
+	HasTaskbarConfig  bool   `json:"hasTaskbarConfig,omitempty"`
+	AccountCount      int    `json:"accountCount"`
+	HostsProfileCount int    `json:"hostsProfileCount,omitempty"`
+	FreebiesTaskCount int    `json:"freebiesTaskCount,omitempty"`
+	FreebiesKeyCount  int    `json:"freebiesKeyCount,omitempty"`
+	TraceKeyCount     int    `json:"traceKeyCount,omitempty"`
 }
 
 // DecodedBackupBundle 保存已解密并校验的完整备份内容。
 type DecodedBackupBundle struct {
-	Format     string          `json:"format"`
-	Version    string          `json:"version"`
-	ExportedAt string          `json:"exportedAt"`
-	Settings   *AppSettings    `json:"settings"`
-	AIBundle   json.RawMessage `json:"aiBundle"`
+	Format          string            `json:"format"`
+	Version         string            `json:"version"`
+	ExportedAt      string            `json:"exportedAt"`
+	Settings        *AppSettings      `json:"settings"`
+	AIBundle        json.RawMessage   `json:"aiBundle"`
+	TaskbarConfig   json.RawMessage   `json:"taskbarConfig,omitempty"`
+	BoundlessConfig json.RawMessage   `json:"boundlessConfig,omitempty"`
+	HostsProfiles   json.RawMessage   `json:"hostsProfiles,omitempty"`
+	Freebies        json.RawMessage   `json:"freebies,omitempty"`
+	Trace           map[string]string `json:"trace,omitempty"`
 }
 
 type encryptedBackupEnvelope struct {
@@ -108,7 +118,11 @@ func PreviewBackup(filePath, passphrase string) (BackupPreviewResult, *DecodedBa
 		res.ExportedAt = bundle.ExportedAt
 	}
 	res.HasSettings = bundle.Settings != nil
+	res.HasTaskbarConfig = len(bundle.TaskbarConfig) > 0 && string(bundle.TaskbarConfig) != "null"
 	res.AccountCount = countBundleAccounts(bundle.AIBundle)
+	res.HostsProfileCount = countJSONArrayItems(bundle.HostsProfiles)
+	res.FreebiesTaskCount, res.FreebiesKeyCount = countFreebiesBundle(bundle.Freebies)
+	res.TraceKeyCount = len(bundle.Trace)
 	return res, &bundle, nil
 }
 
@@ -134,4 +148,18 @@ func countJSONArrayItems(raw json.RawMessage) int {
 		return len(arr)
 	}
 	return 0
+}
+
+func countFreebiesBundle(raw json.RawMessage) (tasks, keys int) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return 0, 0
+	}
+	var obj struct {
+		Tasks     []json.RawMessage `json:"tasks"`
+		VaultKeys []json.RawMessage `json:"vaultKeys"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		return len(obj.Tasks), len(obj.VaultKeys)
+	}
+	return 0, 0
 }

@@ -76,7 +76,15 @@ func (h *mockUsageHost) Plugin(id string) (spi.PlatformPlugin, bool) {
 	}
 	return nil, false
 }
-func (h *mockUsageHost) BroadcastUsageUpdated(_ string) {}
+func (h *mockUsageHost) AllPlugins() []spi.PlatformPlugin {
+	if h.plug == nil {
+		return nil
+	}
+	return []spi.PlatformPlugin{h.plug}
+}
+func (h *mockUsageHost) BroadcastUsageUpdated(_ string)                   {}
+func (h *mockUsageHost) BroadcastUsagePrefsUpdated(_ spi.AccountUsagePref) {}
+func (h *mockUsageHost) BroadcastProgress(_ spi.ProgressEvent)             {}
 
 func TestUsageEngineAnalyticsAndAnomalyDetection(t *testing.T) {
 	repo, err := store.NewRepository(nil, nil)

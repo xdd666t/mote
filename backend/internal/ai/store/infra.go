@@ -237,6 +237,27 @@ func (r *Repository) SetProxyBinding(ctx context.Context, scopeKey string, cfg *
 	return err
 }
 
+func (r *Repository) ListAllProxyBindings(ctx context.Context) map[string]spi.ProxyBindingConfig {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string]spi.ProxyBindingConfig)
+	rows, err := r.db.QueryContext(ctx, `SELECT scope_key, config_json FROM ai_proxy_bindings ORDER BY scope_key ASC`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, raw string
+		if rows.Scan(&k, &raw) == nil {
+			var cfg spi.ProxyBindingConfig
+			if json.Unmarshal([]byte(raw), &cfg) == nil {
+				out[k] = cfg
+			}
+		}
+	}
+	return out
+}
+
 func (r *Repository) ListProxyBindingsByPrefix(ctx context.Context, prefix string) map[string]spi.ProxyBindingConfig {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -338,6 +359,24 @@ func (r *Repository) SetAccountFingerprintBinding(ctx context.Context, accountKe
 		r.bumpRevisionLocked("")
 	}
 	return err
+}
+
+func (r *Repository) ListAllFingerprintBindings(ctx context.Context) map[string]string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string]string)
+	rows, err := r.db.QueryContext(ctx, `SELECT account_key, fingerprint_id FROM ai_fingerprint_bindings ORDER BY account_key ASC`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, v string
+		if rows.Scan(&k, &v) == nil {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func (r *Repository) ListFingerprintBindingsByPlatform(ctx context.Context, platform string) map[string]string {

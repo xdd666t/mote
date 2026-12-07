@@ -91,6 +91,31 @@ func (r *Repository) SaveCheckinSchedule(ctx context.Context, platform string, r
 	return err
 }
 
+func (r *Repository) ListAllCheckinSchedules(ctx context.Context) map[string]json.RawMessage {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string]json.RawMessage)
+	rows, err := r.db.QueryContext(ctx, `SELECT platform, schedule_json FROM ai_checkin_schedules ORDER BY platform ASC`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p, raw string
+		if rows.Scan(&p, &raw) == nil && strings.TrimSpace(p) != "" && strings.TrimSpace(raw) != "" {
+			out[p] = json.RawMessage(raw)
+		}
+	}
+	return out
+}
+
+func (r *Repository) DeleteCheckinSchedule(ctx context.Context, platform string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.db.ExecContext(ctx, `DELETE FROM ai_checkin_schedules WHERE platform = ?`, normPlatform(platform))
+	return err
+}
+
 func (r *Repository) ListWakeupTasks(ctx context.Context, platform string) ([]spi.WakeupTask, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

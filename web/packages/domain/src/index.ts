@@ -39,7 +39,12 @@ export interface BackupPreviewResult {
   readonly version: string;
   readonly exportedAt: string;
   readonly hasSettings: boolean;
+  readonly hasTaskbarConfig?: boolean;
   readonly accountCount: number;
+  readonly hostsProfileCount?: number;
+  readonly freebiesTaskCount?: number;
+  readonly freebiesKeyCount?: number;
+  readonly traceKeyCount?: number;
 }
 
 export interface LogEntry {

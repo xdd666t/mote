@@ -113,11 +113,14 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[13px] font-medium" style={{ color: "var(--mote-text-primary)" }}>
                         {b.label}
                       </span>
                       <MoteBadge tone={confTone}>{predictionSourceLabel(b.source, b.confidence)}</MoteBadge>
+                      {(b.hasRemoteGap || (b.estimatedGapCostUsd ?? 0) > 0) && (
+                        <MoteBadge tone="warning">跨端/断层</MoteBadge>
+                      )}
                     </div>
                     <span
                       className="text-[15px] font-semibold tracking-[-0.02em] tabular-nums"
@@ -161,12 +164,37 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
                       </div>
                     </div>
                     <div className="text-right">
-                      <div style={{ color: "var(--mote-text-tertiary)" }}>本轮已观测</div>
+                      <div style={{ color: "var(--mote-text-tertiary)" }}>
+                        {(b.estimatedGapCostUsd ?? 0) > 0 ? "本轮综合估算" : "本轮已观测"}
+                      </div>
                       <div style={{ color: "var(--mote-text-secondary)" }}>
-                        {formatUsageMoney(b.observedCostUsd, currency, fxRate)}
+                        {(b.estimatedGapCostUsd ?? 0) > 0
+                          ? `≈${formatUsageMoney(
+                              b.estimatedTotalCostUsd ?? b.observedCostUsd + (b.estimatedGapCostUsd ?? 0),
+                              currency,
+                              fxRate,
+                            )}`
+                          : formatUsageMoney(b.observedCostUsd, currency, fxRate)}
                       </div>
                     </div>
                   </div>
+
+                  {(b.estimatedGapCostUsd ?? 0) > 0 && (
+                    <div
+                      data-testid={`usage-estimate-gap-${b.bucketKey}`}
+                      className="flex flex-wrap items-center justify-between gap-1 rounded-[8px] px-2.5 py-1 text-[11px] tabular-nums"
+                      style={{
+                        backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+                        color: "var(--mote-text-secondary)",
+                        border: "1px solid var(--usage-card-border, var(--mote-border))",
+                      }}
+                    >
+                      <span>本机实测 {formatUsageMoney(b.observedCostUsd, currency, fxRate)}</span>
+                      <span style={{ color: "var(--mote-warning)" }}>
+                        断层估算 {formatUsageMoney(b.estimatedGapCostUsd, currency, fxRate)}
+                      </span>
+                    </div>
+                  )}
 
                   <div
                     className="flex items-center justify-between text-[11px] tabular-nums"

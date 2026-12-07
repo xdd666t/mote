@@ -8,6 +8,7 @@ import {
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
+import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import {
   MoteBadge,
   MoteButton,
@@ -17,6 +18,7 @@ import {
   MoteSwitch,
 } from "@mote/core-design-system";
 import {
+  AITraceKeys,
   formatShortDateTime,
   getAIPlatformPlugin,
   getAllAIPlatformPlugins,
@@ -45,6 +47,7 @@ export interface AIHubSettingsDialogProps {
   readonly open: boolean;
   readonly initialTab?: "general" | "linkage" | "checkin";
   readonly initialCheckinPlatform?: string;
+  readonly traceManager?: AppEnvironment["traceManager"];
   readonly settings: GlobalAISettings;
   readonly catalog: readonly PlatformDescriptor[];
   readonly clients: readonly ClientStatus[];
@@ -67,6 +70,7 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
   open,
   initialTab,
   initialCheckinPlatform,
+  traceManager,
   settings,
   catalog,
   clients,
@@ -120,8 +124,21 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
 
   const firstCheckinId = checkinPlatforms[0]?.id ?? "";
 
-  const [tab, setTab] = useState<"general" | "linkage" | "checkin">("general");
-  const [checkinPlatform, setCheckinPlatform] = useState<string>(firstCheckinId);
+  const normalizeSettingsTab = (raw: string | undefined): "general" | "linkage" | "checkin" =>
+    raw === "linkage" || raw === "checkin" ? raw : "general";
+
+  const [tab, setTabState] = useState<"general" | "linkage" | "checkin">(() =>
+    initialTab ?? normalizeSettingsTab(traceManager?.get(AITraceKeys.aiSettingsActiveTab)),
+  );
+  const [checkinPlatform, setCheckinPlatformState] = useState<string>(firstCheckinId);
+  const setTab = (next: "general" | "linkage" | "checkin") => {
+    setTabState(next);
+    traceManager?.set(AITraceKeys.aiSettingsActiveTab, next);
+  };
+  const setCheckinPlatform = (next: string) => {
+    setCheckinPlatformState(next);
+    if (next) traceManager?.set(AITraceKeys.aiSettingsCheckinPlatform, next);
+  };
   const [restartOnSwitch, setRestartOnSwitch] = useState(settings.restartOnSwitch);
   const [privacyMode, setPrivacyMode] = useState(settings.privacyMode);
   const [paths, setPaths] = useState<Record<string, string>>({});
@@ -150,12 +167,15 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
     const justOpened = open && !wasOpenRef.current;
     wasOpenRef.current = open;
     if (!justOpened) return;
-    setTab(initialTab ?? "general");
+    setTabState(initialTab ?? normalizeSettingsTab(traceManager?.get(AITraceKeys.aiSettingsActiveTab)));
+    const savedCheckin = traceManager?.get(AITraceKeys.aiSettingsCheckinPlatform)?.trim();
     const targetCheckin =
       initialCheckinPlatform && checkinPlatforms.some((p) => p.id === initialCheckinPlatform)
         ? initialCheckinPlatform
-        : firstCheckinId;
-    setCheckinPlatform(targetCheckin);
+        : savedCheckin && checkinPlatforms.some((p) => p.id === savedCheckin)
+          ? savedCheckin
+          : firstCheckinId;
+    setCheckinPlatformState(targetCheckin);
     setRestartOnSwitch(settings.restartOnSwitch);
     setPrivacyMode(settings.privacyMode);
     setPaths({ ...(settings.customClientPaths ?? {}) });

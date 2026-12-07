@@ -46,10 +46,12 @@ type pendingPreview struct {
 	SourceLabel    string
 	ExportedAt     string
 	Commands       map[string][]spi.UpsertAccountCmd
-	Groups         []pendingImportGroup
-	Tags           []spi.AccountTag
-	PlatformCfg    map[string]json.RawMessage
-	Skipped        []spi.ImportSkippedPlatform
+	Groups              []pendingImportGroup
+	Tags                []spi.AccountTag
+	PlatformCfg         map[string]json.RawMessage
+	UsagePrefs          []spi.AccountUsagePref
+	CalibrationMemories []spi.PortableCalibrationMemory
+	Skipped             []spi.ImportSkippedPlatform
 	Warnings       []string
 }
 
@@ -168,6 +170,7 @@ func (s *Service) BuildPortableBundle(ctx context.Context, platformFilter string
 		if len(idSet) == 0 {
 			bundle.Tags, _ = s.repo.ListTags(ctx, plat)
 		}
+		s.exportUsagePortableData(ctx, plat, &bundle)
 	}
 	return bundle, nil
 }
@@ -282,6 +285,7 @@ func (s *Service) ExportSyncBundle(ctx context.Context) spi.PortableBundleV2 {
 	bundle.GlobalSettings = &gs
 	bundle.PlatformSettings = s.repo.ListAllPlatformSettings(ctx)
 	bundle.WakeupTasks, _ = s.repo.ListWakeupTasks(ctx, "all")
+	s.exportInfraIntoBundle(ctx, &bundle)
 	return bundle
 }
 
@@ -407,6 +411,7 @@ func (s *Service) DiffSyncModules(ctx context.Context, incoming spi.PortableBund
 		inWSet[w.ID] = true
 	}
 	diffIDs("定时唤醒任务", locWSet, inWSet)
+	s.diffInfraSyncModules(ctx, incoming, mode, diffIDs)
 
 	return modules
 }
@@ -415,7 +420,7 @@ func (s *Service) ApplySyncBundle(ctx context.Context, incoming spi.PortableBund
 	if incoming.GlobalSettings != nil {
 		localGS := s.repo.GetGlobalSettings(ctx)
 		nextGS := *incoming.GlobalSettings
-		nextGS.CustomClientPaths = localGS.CustomClientPaths
+		nextGS.CustomClientPaths = mergeCustomClientPaths(localGS.CustomClientPaths, incoming.GlobalSettings.CustomClientPaths)
 		nextGS.AutoBackup.LastBackupAt = localGS.AutoBackup.LastBackupAt
 		_ = s.repo.SaveGlobalSettings(ctx, nextGS)
 	}
@@ -505,6 +510,7 @@ func (s *Service) ApplySyncBundle(ctx context.Context, incoming spi.PortableBund
 			touched[wk.Platform] = true
 		}
 	}
+	s.applyInfraSyncBundle(ctx, incoming, mode, touched)
 	for p := range touched {
 		s.host.NotifyPlatformChanged(p)
 	}

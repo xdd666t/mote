@@ -14,12 +14,13 @@ import (
 
 // Store 封装纯 Go 嵌入式 SQLite (WAL 模式) 持久化与 OperationTrace 内存投影。
 type Store struct {
-	mu          sync.RWMutex
-	db          *sql.DB
-	trace       map[string]string
-	allowed     map[string]string
-	rawTrace    map[string]string
-	nonPortable map[string]struct{}
+	mu              sync.RWMutex
+	db              *sql.DB
+	trace           map[string]string
+	allowed         map[string]string
+	dynamicPrefixes []string
+	rawTrace        map[string]string
+	nonPortable     map[string]struct{}
 }
 
 // OpenStore 打开并初始化 Mote SQLite 数据库与全部核心表结构。
@@ -156,6 +157,21 @@ func (s *Store) RegisterTraceNamespace(ns contract.TraceNamespace) error {
 			s.trace[k] = defVal
 		}
 	}
+	for _, dp := range ns.DynamicPrefixes {
+		cleanDP := strings.TrimSpace(dp)
+		if cleanDP == "" {
+			continue
+		}
+		if !strings.HasPrefix(cleanDP, wantPrefix) {
+			return fmt.Errorf("OperationTrace 动态前缀 %q 不符合命名空间前缀 %q", cleanDP, wantPrefix)
+		}
+		s.dynamicPrefixes = append(s.dynamicPrefixes, cleanDP)
+		for k, rawVal := range s.rawTrace {
+			if matchDynamicTraceKey(k, cleanDP) {
+				s.trace[k] = rawVal
+			}
+		}
+	}
 	for _, k := range ns.NonPortableKeys {
 		if strings.TrimSpace(k) != "" {
 			s.nonPortable[k] = struct{}{}
@@ -232,7 +248,7 @@ func (s *Store) WriteTraceBatch(ctx context.Context, updates map[string]string, 
 
 	validUpdates := make(map[string]string, len(updates))
 	for k, v := range updates {
-		if _, ok := s.allowed[k]; !ok {
+		if !s.isAllowedTraceKeyLocked(k) {
 			continue
 		}
 		if _, execErr := stmt.ExecContext(ctx, k, v, nowUnixMs); execErr != nil {
@@ -352,6 +368,31 @@ func (s *Store) ListDocuments(ctx context.Context, namespace, keyPrefix string) 
 		return nil, err
 	}
 	return out, nil
+}
+
+func (s *Store) isAllowedTraceKeyLocked(key string) bool {
+	if _, ok := s.allowed[key]; ok {
+		return true
+	}
+	for _, dp := range s.dynamicPrefixes {
+		if matchDynamicTraceKey(key, dp) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchDynamicTraceKey(key, prefix string) bool {
+	if !strings.HasPrefix(key, prefix) || len(key) <= len(prefix) || len(key) > 96 {
+		return false
+	}
+	for i := len(prefix); i < len(key); i++ {
+		c := key[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 func escapeLikePrefix(s string) string {

@@ -18,6 +18,7 @@ var autonomousWorkshopIDs = map[string]bool{
 	"kiro":        true,
 	"cursor":      true,
 	"systools":    true,
+	"freebies":    true,
 	"boundless":   true,
 }
 

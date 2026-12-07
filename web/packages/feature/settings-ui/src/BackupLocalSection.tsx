@@ -285,7 +285,13 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
                 </span>
               </div>
               <div style={{ color: "var(--mote-text-secondary)" }}>
-                导出时间：{importPreview.exportedAt || "--"} · 包含设置：{importPreview.hasSettings ? "是" : "否"} · AI 账号：{importPreview.accountCount} 个
+                导出时间：{importPreview.exportedAt || "--"} · 包含设置：{importPreview.hasSettings ? "是" : "否"}
+                {importPreview.hasTaskbarConfig ? " · 任务栏配置：是" : ""} · AI 账号：{importPreview.accountCount} 个
+                {importPreview.hostsProfileCount ? ` · Hosts ${importPreview.hostsProfileCount} 套` : ""}
+                {importPreview.freebiesTaskCount || importPreview.freebiesKeyCount
+                  ? ` · 羊毛雷达 ${importPreview.freebiesTaskCount ?? 0} 任务/${importPreview.freebiesKeyCount ?? 0} Key`
+                  : ""}
+                {importPreview.traceKeyCount ? ` · 操作记忆 ${importPreview.traceKeyCount} 项` : ""}
               </div>
             </div>
             <MoteButton variant="primary" size="sm" disabled={importBusy} onClick={() => void handleConfirmImport()}>

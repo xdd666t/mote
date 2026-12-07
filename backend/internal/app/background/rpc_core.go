@@ -6,14 +6,56 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/feature/boundless"
+	"mote/backend/internal/feature/freebies"
 	"mote/backend/internal/feature/settings"
+	"mote/backend/internal/feature/systools"
 )
+
+func (g *RuntimeGraph) resolveDialogDefaultDir(explicitDir, traceKey string) string {
+	if clean := strings.TrimSpace(explicitDir); clean != "" {
+		return clean
+	}
+	if g.Store == nil || traceKey == "" {
+		return ""
+	}
+	saved := strings.TrimSpace(g.Store.ReadTrace(traceKey))
+	if saved == "" {
+		return ""
+	}
+	if info, err := os.Stat(saved); err == nil && info.IsDir() {
+		return saved
+	}
+	return ""
+}
+
+func (g *RuntimeGraph) rememberDialogDir(ctx context.Context, traceKey, pickedPath string, isDir bool) {
+	if g.Store == nil || traceKey == "" {
+		return
+	}
+	clean := strings.TrimSpace(pickedPath)
+	if clean == "" {
+		return
+	}
+	dir := clean
+	if !isDir {
+		dir = filepath.Dir(clean)
+	}
+	if dir == "" || dir == "." {
+		return
+	}
+	updates := map[string]string{traceKey: dir}
+	if _, err := g.Store.WriteTraceBatch(ctx, updates, time.Now().UnixMilli()); err == nil && g.RPCServer != nil {
+		g.RPCServer.Broadcast("trace.updated", map[string]any{"updates": updates})
+	}
+}
 
 func (g *RuntimeGraph) registerCoreRPC() {
 	reg := g.RPCServer.Register
@@ -60,7 +102,7 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		}
 		return map[string]any{"ok": true}, foundation.OpenExternalURL(p.URL)
 	})
-	reg("host.pickFile", func(_ context.Context, raw json.RawMessage) (any, error) {
+	reg("host.pickFile", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			Title      string `json:"title"`
 			DefaultDir string `json:"defaultDir"`
@@ -68,13 +110,15 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		if err != nil {
 			return nil, err
 		}
-		files, pickErr := foundation.PickFiles(p.Title, p.DefaultDir, false, nil)
+		defDir := g.resolveDialogDefaultDir(p.DefaultDir, "shell.last_file_dir")
+		files, pickErr := foundation.PickFiles(p.Title, defDir, false, nil)
 		if pickErr != nil || len(files) == 0 {
 			return map[string]any{"path": nil}, nil
 		}
+		g.rememberDialogDir(ctx, "shell.last_file_dir", files[0], false)
 		return map[string]any{"path": files[0]}, nil
 	})
-	reg("host.pickFiles", func(_ context.Context, raw json.RawMessage) (any, error) {
+	reg("host.pickFiles", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			Title      string   `json:"title"`
 			DefaultDir string   `json:"defaultDir"`
@@ -87,13 +131,17 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		if len(p.Extensions) > 0 {
 			filters = []foundation.FileFilter{{Name: "支持的文件", Extensions: p.Extensions}}
 		}
-		files, pickErr := foundation.PickFiles(p.Title, p.DefaultDir, true, filters)
+		defDir := g.resolveDialogDefaultDir(p.DefaultDir, "shell.last_file_dir")
+		files, pickErr := foundation.PickFiles(p.Title, defDir, true, filters)
 		if pickErr != nil || files == nil {
 			return map[string]any{"paths": []string{}}, nil
 		}
+		if len(files) > 0 {
+			g.rememberDialogDir(ctx, "shell.last_file_dir", files[0], false)
+		}
 		return map[string]any{"paths": files}, nil
 	})
-	reg("host.pickDirectory", func(_ context.Context, raw json.RawMessage) (any, error) {
+	reg("host.pickDirectory", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			Title      string `json:"title"`
 			DefaultDir string `json:"defaultDir"`
@@ -101,13 +149,15 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		if err != nil {
 			return nil, err
 		}
-		dirs, pickErr := foundation.PickDirectories(p.Title, p.DefaultDir, false)
+		defDir := g.resolveDialogDefaultDir(p.DefaultDir, "shell.last_file_dir")
+		dirs, pickErr := foundation.PickDirectories(p.Title, defDir, false)
 		if pickErr != nil || len(dirs) == 0 {
 			return map[string]any{"path": nil}, nil
 		}
+		g.rememberDialogDir(ctx, "shell.last_file_dir", dirs[0], true)
 		return map[string]any{"path": dirs[0]}, nil
 	})
-	reg("host.pickSavePath", func(_ context.Context, raw json.RawMessage) (any, error) {
+	reg("host.pickSavePath", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			Title       string   `json:"title"`
 			DefaultName string   `json:"defaultName"`
@@ -120,13 +170,20 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		if len(p.Extensions) > 0 {
 			filters = []foundation.FileFilter{{Name: "导出文件", Extensions: p.Extensions}}
 		}
-		dest, pickErr := foundation.SaveFileDialog(p.Title, p.DefaultName, filters)
+		defName := p.DefaultName
+		if defName != "" && !filepath.IsAbs(defName) && filepath.Dir(defName) == "." {
+			if savedDir := g.resolveDialogDefaultDir("", "shell.last_save_dir"); savedDir != "" {
+				defName = filepath.Join(savedDir, defName)
+			}
+		}
+		dest, pickErr := foundation.SaveFileDialog(p.Title, defName, filters)
 		if pickErr != nil || dest == "" {
 			return map[string]any{"path": nil}, nil
 		}
+		g.rememberDialogDir(ctx, "shell.last_save_dir", dest, false)
 		return map[string]any{"path": dest}, nil
 	})
-	reg("host.saveFileAs", func(_ context.Context, raw json.RawMessage) (any, error) {
+	reg("host.saveFileAs", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			SourcePath  string `json:"sourcePath"`
 			Title       string `json:"title"`
@@ -144,6 +201,11 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		if defPath == "" {
 			defPath = filepath.Base(src)
 		}
+		if !filepath.IsAbs(defPath) && filepath.Dir(defPath) == "." {
+			if savedDir := g.resolveDialogDefaultDir("", "shell.last_save_dir"); savedDir != "" {
+				defPath = filepath.Join(savedDir, defPath)
+			}
+		}
 		dest, err := foundation.SaveFileDialog(p.Title, defPath, nil)
 		if err != nil || dest == "" {
 			return map[string]any{"savedPath": nil}, nil
@@ -151,6 +213,7 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		if err = persistence.AtomicWriteFile(dest, data, 0o644); err != nil {
 			return nil, err
 		}
+		g.rememberDialogDir(ctx, "shell.last_save_dir", dest, false)
 		return map[string]any{"savedPath": dest}, nil
 	})
 	reg("host.writeClipboard", func(_ context.Context, raw json.RawMessage) (any, error) {
@@ -208,9 +271,23 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		if err != nil {
 			return nil, err
 		}
-		backupPath, htmlPath, expErr := g.SettingsRuntime.ExportBackup(p.Passphrase, map[string]any{
+		extra := map[string]any{
 			"aiBundle": g.AIRuntime.Transfer.ExportSyncBundle(ctx),
-		})
+		}
+		if g.SysToolsRuntime != nil {
+			extra["taskbarConfig"] = g.SysToolsRuntime.ExportTaskbarConfig()
+			extra["hostsProfiles"] = g.SysToolsRuntime.ExportHostsProfiles()
+		}
+		if g.BoundlessRuntime != nil {
+			extra["boundlessConfig"] = g.BoundlessRuntime.ExportPortableConfig()
+		}
+		if g.FreebiesRuntime != nil {
+			extra["freebies"] = g.FreebiesRuntime.ExportPortableBundle(ctx)
+		}
+		if g.Store != nil {
+			extra["trace"] = g.Store.TraceSnapshot()
+		}
+		backupPath, htmlPath, expErr := g.SettingsRuntime.ExportBackup(p.Passphrase, extra)
 		if expErr != nil {
 			return nil, expErr
 		}
@@ -253,6 +330,57 @@ func (g *RuntimeGraph) registerCoreRPC() {
 				return nil, err
 			}
 			restoredSettings = true
+		}
+		if p.RestoreSettings && g.SysToolsRuntime != nil {
+			if len(bundle.TaskbarConfig) > 0 && string(bundle.TaskbarConfig) != "null" {
+				var tbCfg contract.TaskbarMonitorConfig
+				if json.Unmarshal(bundle.TaskbarConfig, &tbCfg) == nil {
+					if err = g.SysToolsRuntime.ApplyTaskbarConfig(ctx, tbCfg, "merge"); err != nil {
+						return nil, err
+					}
+				}
+			}
+			if len(bundle.HostsProfiles) > 0 && string(bundle.HostsProfiles) != "null" {
+				var hosts []systools.HostsProfile
+				if json.Unmarshal(bundle.HostsProfiles, &hosts) == nil {
+					if _, _, _, _, err = g.SysToolsRuntime.ApplyHostsProfiles(ctx, hosts, "merge"); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+		if p.RestoreSettings && g.BoundlessRuntime != nil && len(bundle.BoundlessConfig) > 0 && string(bundle.BoundlessConfig) != "null" {
+			var bCfg boundless.PortableConfig
+			if json.Unmarshal(bundle.BoundlessConfig, &bCfg) == nil {
+				if err = g.BoundlessRuntime.ApplyPortableConfig(ctx, bCfg, "merge"); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if p.RestoreSettings && g.FreebiesRuntime != nil && len(bundle.Freebies) > 0 && string(bundle.Freebies) != "null" {
+			var fb freebies.PortableBundle
+			if json.Unmarshal(bundle.Freebies, &fb) == nil {
+				if err = g.FreebiesRuntime.ApplyPortableBundle(ctx, fb, "merge"); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if p.RestoreSettings && g.Store != nil && len(bundle.Trace) > 0 {
+			cleanTrace := make(map[string]string, len(bundle.Trace))
+			for k, v := range bundle.Trace {
+				if strings.TrimSpace(k) != "" && !g.Store.IsNonPortableTraceKey(k) {
+					cleanTrace[k] = v
+				}
+			}
+			if len(cleanTrace) > 0 {
+				if _, err = g.Store.WriteTraceBatch(ctx, cleanTrace, time.Now().UnixMilli()); err != nil {
+					return nil, err
+				}
+				g.refreshTrayIfTraceAffected(cleanTrace)
+				if g.RPCServer != nil {
+					g.RPCServer.Broadcast("trace.updated", map[string]any{"updates": cleanTrace})
+				}
+			}
 		}
 		accCnt := 0
 		if p.RestoreAI && len(bundle.AIBundle) > 0 {

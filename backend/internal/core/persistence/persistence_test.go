@@ -285,3 +285,54 @@ func TestStoreTraceNamespaceRegistrationAndMigration(t *testing.T) {
 		t.Fatalf("expected updated value, got %q", reopened.ReadTrace("demo.saved"))
 	}
 }
+
+func TestStoreDynamicPrefixTracePersistenceAndReopen(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "dyn.db")
+	store, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore failed: %v", err)
+	}
+	err = store.RegisterTraceNamespace(contract.TraceNamespace{
+		Prefix:          "demo",
+		Defaults:        map[string]string{"demo.mode": "grid"},
+		DynamicPrefixes: []string{"demo.tab_filter_", "demo.sub_tab_"},
+	})
+	if err != nil {
+		t.Fatalf("RegisterTraceNamespace failed: %v", err)
+	}
+	snap, err := store.WriteTraceBatch(context.Background(), map[string]string{
+		"demo.tab_filter_alpha": `{"sortBy":"quota_desc"}`,
+		"demo.sub_tab_alpha":    "instances",
+		"demo.tab_filter_":      "empty-suffix-rejected",
+		"other.tab_filter_x":    "wrong-ns-rejected",
+	}, 1000)
+	if err != nil {
+		t.Fatalf("WriteTraceBatch failed: %v", err)
+	}
+	if snap["demo.tab_filter_alpha"] != `{"sortBy":"quota_desc"}` || snap["demo.sub_tab_alpha"] != "instances" {
+		t.Fatalf("dynamic trace keys not saved: %#v", snap)
+	}
+	if _, ok := snap["demo.tab_filter_"]; ok {
+		t.Fatal("empty dynamic suffix should be rejected")
+	}
+	if _, ok := snap["other.tab_filter_x"]; ok {
+		t.Fatal("unregistered namespace key should be rejected")
+	}
+	_ = store.Close()
+
+	reopened, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("reopen failed: %v", err)
+	}
+	defer reopened.Close()
+	if err = reopened.RegisterTraceNamespace(contract.TraceNamespace{
+		Prefix:          "demo",
+		Defaults:        map[string]string{"demo.mode": "grid"},
+		DynamicPrefixes: []string{"demo.tab_filter_", "demo.sub_tab_"},
+	}); err != nil {
+		t.Fatalf("re-register failed: %v", err)
+	}
+	if reopened.ReadTrace("demo.tab_filter_alpha") != `{"sortBy":"quota_desc"}` || reopened.ReadTrace("demo.sub_tab_alpha") != "instances" {
+		t.Fatalf("dynamic trace keys not restored after reopen: filter=%q sub=%q", reopened.ReadTrace("demo.tab_filter_alpha"), reopened.ReadTrace("demo.sub_tab_alpha"))
+	}
+}

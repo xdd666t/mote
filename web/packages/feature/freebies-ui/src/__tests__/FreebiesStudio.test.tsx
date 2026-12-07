@@ -1,0 +1,266 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
+import { MoteOverlayProvider } from "@mote/core-design-system";
+import { NavigationProvider, type NavigationContextValue } from "@mote/core-navigation";
+import { OperationTraceManager } from "@mote/core-persistence";
+import { FreebiesPage } from "../FreebiesPage";
+import { freebiesFeatureManifest } from "../manifest";
+import type { FreebiesSnapshot } from "../types";
+
+const MOCK_SNAPSHOT: FreebiesSnapshot = {
+  overview: {
+    date: "2026-12-07",
+    freebiesTotalAccounts: 2,
+    freebiesDoneToday: 1,
+    freebiesPendingToday: 1,
+    freebiesNeedsHuman: 0,
+    freebiesCircuitOpen: 0,
+    aiPlatforms: [
+      {
+        platformId: "plat-a",
+        displayName: "测试平台 A",
+        shortName: "A",
+        totalAccounts: 2,
+        checkedInTodayCount: 1,
+        pendingCount: 1,
+        lastMessage: "成功 1 · 已签 0 · 失败 0",
+      },
+    ],
+    totalAllAccounts: 4,
+    doneAllToday: 2,
+    pendingAllToday: 2,
+    activeOffersCount: 2,
+    newOffersCount: 1,
+    expiringOffersCount: 0,
+    totalCnyValue: 10.5,
+    vaultKeysCount: 1,
+    vaultHealthyCount: 1,
+    vaultExpiringCount: 0,
+    trend14d: [{ date: "2026-12-07", success: 1, already: 0, failed: 0 }],
+  },
+  policy: {
+    autoCheckinEnabled: true,
+    windowStart: "08:30",
+    windowEnd: "10:30",
+    minJitterSec: 3,
+    maxJitterSec: 10,
+    circuitThreshold: 3,
+    autoRefreshFeedHours: 6,
+    logRetentionCount: 500,
+    showWebViewOnRun: false,
+  },
+  feeds: [
+    {
+      id: "aihot-free-tokens",
+      name: "AIHOT · Token 羊毛清单",
+      kind: "aihot_md",
+      url: "https://aihot.news/free-tokens.md",
+      enabled: true,
+      builtIn: true,
+      cooldownMin: 60,
+      attributionUrl: "https://aihot.news/free-tokens",
+      itemCount: 2,
+      updatedAt: Date.now(),
+    },
+  ],
+  offers: [
+    {
+      id: "off_1",
+      feedId: "aihot-free-tokens",
+      category: "daily",
+      title: "测试公益每日签到领 100 积分",
+      provider: "TestProvider",
+      valueText: "≈¥0.5",
+      cnyValue: 0.5,
+      howToClaim: "每日自动签到即可",
+      usableModels: "DeepSeek V4",
+      thresholds: ["限产品内使用"],
+      validityText: "长期有效",
+      claimUrl: "https://example.com/checkin",
+      diffStatus: "new",
+      expiringSoon: false,
+      firstSeenAt: Date.now(),
+      lastSeenAt: Date.now(),
+      trackStatus: "none",
+      starred: false,
+    },
+    {
+      id: "off_2",
+      feedId: "aihot-free-tokens",
+      category: "monthly",
+      title: "每月 10 元免费 API 抵扣券",
+      provider: "CloudB",
+      valueText: "¥10",
+      cnyValue: 10,
+      howToClaim: "每月 1 日自动发放",
+      usableModels: "Qwen4",
+      thresholds: ["要实名"],
+      validityText: "当月有效",
+      claimUrl: "https://example.com/coupon",
+      diffStatus: "",
+      expiringSoon: false,
+      firstSeenAt: Date.now(),
+      lastSeenAt: Date.now(),
+      trackStatus: "none",
+      starred: false,
+    },
+  ],
+  tasks: [
+    {
+      id: "task_1",
+      name: "公益站一号",
+      siteUrl: "https://relay.example.com",
+      category: "daily",
+      mode: "http",
+      enabled: true,
+      resetHour: 0,
+      httpConfig: { method: "POST", url: "https://relay.example.com/api/user/checkin" },
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    },
+  ],
+  accounts: [
+    {
+      id: "acc_1",
+      taskId: "task_1",
+      label: "主账号",
+      enabled: true,
+      sessionName: "freebies_acc_1",
+      hasCredentials: true,
+      credentialSummary: "Cookie (2项) · UserID",
+      status: "ok",
+      consecutiveAuthFailures: 0,
+      circuitOpen: false,
+      streakDays: 3,
+      lastBalanceText: "$12.50",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    },
+  ],
+  logs: [
+    {
+      id: "log_1",
+      taskId: "task_1",
+      accountId: "acc_1",
+      taskName: "公益站一号",
+      accountLabel: "主账号",
+      mode: "http",
+      trigger: "manual",
+      status: "ok",
+      rewardText: "+$0.50",
+      balanceText: "$12.50",
+      message: "签到成功",
+      durationMs: 120,
+      createdAt: Date.now(),
+    },
+  ],
+  vaultKeys: [
+    {
+      id: "vkey_1",
+      name: "OpenRouter 免费档",
+      provider: "OpenRouter",
+      apiStyle: "openai",
+      baseUrl: "https://openrouter.ai/api/v1",
+      keyMask: "sk-or-••••abcd",
+      hasKey: true,
+      freeModels: ["deepseek/deepseek-v4:free"],
+      expiringSoon: false,
+      status: "healthy",
+      lastLatencyMs: 88,
+      lastModelsCount: 15,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    },
+  ],
+  proxies: [],
+  templates: [],
+  updatedAtMs: Date.now(),
+};
+
+function createMockEnv(callSpy: ReturnType<typeof vi.fn>): AppEnvironment {
+  const backend = {
+    call: callSpy,
+    subscribe: vi.fn(() => () => {}),
+    close: vi.fn(),
+  } as unknown as AppEnvironment["backend"];
+  const traceManager = new OperationTraceManager({ backend });
+  return { backend, traceManager };
+}
+
+describe("freebies-ui", () => {
+  it("registers standalone freebies manifest pinned in bottom system tools group", () => {
+    expect(freebiesFeatureManifest.id).toBe("freebies");
+    expect(freebiesFeatureManifest.route.label).toBe("羊毛雷达");
+    expect(freebiesFeatureManifest.route.pinPlacement).toBe("bottom");
+    expect(freebiesFeatureManifest.defaultPinned).toBe(true);
+    expect(freebiesFeatureManifest.commandEntries?.length).toBe(5);
+  });
+
+  it("renders all 5 studios cleanly and supports switching tabs and triggering actions", async () => {
+    const callSpy = vi.fn(async (method: string) => {
+      if (method === "freebies.snapshot") return MOCK_SNAPSHOT;
+      if (method === "freebies.runAllDueCheckins") {
+        return { total: 1, succeeded: 1, already: 0, needsHuman: 0, failed: 0, skipped: 0 };
+      }
+      if (method === "freebies.probeVaultKey") return MOCK_SNAPSHOT.vaultKeys[0];
+      return { ok: true };
+    });
+
+    const env = createMockEnv(callSpy);
+    const navVal: NavigationContextValue = {
+      activeRoute: "freebies",
+      navigate: vi.fn(),
+      highlightEngineId: null,
+      clearHighlightEngine: vi.fn(),
+      openCommandPalette: vi.fn(),
+      pendingRelay: null,
+      relayToWorkshop: vi.fn(),
+      consumeRelay: vi.fn(() => null),
+    };
+    render(
+      <AppEnvironmentProvider value={env}>
+        <NavigationProvider value={navVal}>
+          <MoteOverlayProvider>
+            <FreebiesPage />
+          </MoteOverlayProvider>
+        </NavigationProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("freebies-overview-studio")).toBeTruthy();
+      expect(screen.getByText("测试平台 A")).toBeTruthy();
+    });
+
+    // 切换到全网羊毛雷达
+    fireEvent.click(screen.getByTestId("freebies-item-radar"));
+    await waitFor(() => {
+      expect(screen.getByTestId("freebies-radar-studio")).toBeTruthy();
+      expect(screen.getByText("测试公益每日签到领 100 积分")).toBeTruthy();
+    });
+
+    // 切换到自动签到工坊
+    fireEvent.click(screen.getByTestId("freebies-item-tasks"));
+    await waitFor(() => {
+      expect(screen.getByTestId("freebies-tasks-studio")).toBeTruthy();
+      expect(screen.getByText("公益站一号")).toBeTruthy();
+      expect(screen.getByText("主账号")).toBeTruthy();
+    });
+
+    // 切换到免费 Key 保险箱
+    fireEvent.click(screen.getByTestId("freebies-item-vault"));
+    await waitFor(() => {
+      expect(screen.getByTestId("freebies-vault-studio")).toBeTruthy();
+      expect(screen.getByText("OpenRouter 免费档")).toBeTruthy();
+      expect(screen.getByText("sk-or-••••abcd")).toBeTruthy();
+    });
+
+    // 切换到风控与代理策略
+    fireEvent.click(screen.getByTestId("freebies-item-policy"));
+    await waitFor(() => {
+      expect(screen.getByTestId("freebies-policy-studio")).toBeTruthy();
+      expect(screen.getByText("全局反风控与错峰调度护栏")).toBeTruthy();
+    });
+  });
+});

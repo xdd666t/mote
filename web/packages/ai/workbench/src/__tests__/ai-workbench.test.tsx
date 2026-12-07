@@ -13,6 +13,7 @@ import {
 import {
   AIRuntimeProvider,
   BackupExportDialog,
+  LocalUsageScanDialog,
   ProgressBanner,
   QuotaRefreshStrategyDialog,
   StandardPlatformWorkbench,
@@ -469,5 +470,156 @@ describe("@mote/ai-workbench", () => {
     );
     expect((screen.getByDisplayValue("updated-note") as HTMLInputElement).value).toBe("updated-note");
     expect((screen.getByLabelText("账号绑定代理") as HTMLSelectElement).value).toBe("direct");
+  });
+
+  it("drives LocalUsageScanDialog probe, scan calibration, and 1-click unattributed assignment", async () => {
+    const call = vi.fn(async (method: string) => {
+      if (method === "ai.getUsageRecoveryStatus") {
+        return {
+          shouldPrompt: true,
+          promptReason: "reinstall_or_gap_detected",
+          promptFingerprint: "fp-demo",
+          totalFiles: 5,
+          totalGapAccounts: 1,
+          totalUnattributed: 2,
+          platforms: [
+            {
+              platform: "demo",
+              displayName: "Demo AI",
+              sourceLabel: "Local DB",
+              supportsLocalScan: true,
+              candidateFiles: 5,
+              instanceDirs: 1,
+              totalBytes: 20480,
+              accountCount: 2,
+              gapAccountCount: 1,
+              unattributedCount: 2,
+              totalParsedEvents: 0,
+              availableAccountKeys: ["alice@demo.test", "bob@demo.test"],
+              needsBootstrap: true,
+            },
+          ],
+        };
+      }
+      if (method === "ai.runUsageRecoveryScan") {
+        return {
+          scope: "all",
+          completedAtMs: 1700000001000,
+          totalEvents: 10,
+          totalAttributed: 8,
+          totalUnattributed: 2,
+          totalCalibrated: 2,
+          platforms: [
+            {
+              platform: "demo",
+              displayName: "Demo AI",
+              scannedFiles: 5,
+              parsedEvents: 10,
+              attributedEvents: 8,
+              unattributedEvents: 2,
+              calibratedAccounts: 2,
+              gapAccounts: 1,
+              attribution: { instanceBoundDirs: 1, logAnchors: 2, windowAnchors: 1, credMtimeAnchors: 1 },
+              availableAccountKeys: ["alice@demo.test", "bob@demo.test"],
+            },
+          ],
+        };
+      }
+      if (method === "ai.assignUnattributedUsage") {
+        return {
+          scope: "demo",
+          completedAtMs: 1700000002000,
+          totalEvents: 10,
+          totalAttributed: 10,
+          totalUnattributed: 0,
+          totalCalibrated: 2,
+          platforms: [
+            {
+              platform: "demo",
+              displayName: "Demo AI",
+              scannedFiles: 5,
+              parsedEvents: 10,
+              attributedEvents: 10,
+              unattributedEvents: 0,
+              calibratedAccounts: 2,
+              gapAccounts: 0,
+              availableAccountKeys: ["alice@demo.test", "bob@demo.test"],
+            },
+          ],
+        };
+      }
+      return { ok: true };
+    });
+
+    const backend = {
+      call,
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: fakeTraceManager }}>
+        <LocalUsageScanDialog open autoPrompt fingerprint="fp-demo" onClose={vi.fn()} />
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("usage-recovery-probe-demo")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("usage-recovery-start-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("usage-recovery-result-demo")).toBeTruthy();
+      expect(screen.getByTestId("usage-recovery-assign-btn-demo")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("usage-recovery-assign-btn-demo"));
+
+    await waitFor(() => {
+      expect(call).toHaveBeenCalledWith("ai.assignUnattributedUsage", {
+        platform: "demo",
+        targetAccountKey: "alice@demo.test",
+      });
+    });
+  });
+
+  it("persists QuotaRefreshStrategyDialog active tab into OperationTraceManager", () => {
+    const store = new Map<string, string>();
+    const traceMgr = {
+      get: (k: string) => store.get(k) ?? "",
+      set: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+
+    const { unmount } = render(
+      <QuotaRefreshStrategyDialog
+        open
+        traceManager={traceMgr}
+        catalog={[MOCK_DESC]}
+        settings={MOCK_SNAP.globalSettings}
+        onClose={() => {}}
+        onSaveGlobal={async () => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: /本地计算与日志/ }));
+    expect(store.get("ai.refresh_strategy_active_tab")).toBe("local");
+
+    unmount();
+    render(
+      <QuotaRefreshStrategyDialog
+        open
+        traceManager={traceMgr}
+        catalog={[MOCK_DESC]}
+        settings={MOCK_SNAP.globalSettings}
+        onClose={() => {}}
+        onSaveGlobal={async () => {}}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: /本地计算与日志/ }).getAttribute("aria-selected")).toBe("true");
   });
 });

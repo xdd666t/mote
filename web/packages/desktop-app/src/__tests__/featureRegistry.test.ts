@@ -24,6 +24,7 @@ describe("Desktop FeatureRegistry integration", () => {
       "antigravity",
       "workbuddy",
       "systools",
+      "freebies",
     ]);
     expect(getRegisteredRoutes().map((r) => r.id)).toEqual([
       "ai-overview",
@@ -35,6 +36,7 @@ describe("Desktop FeatureRegistry integration", () => {
       "kiro",
       "cursor",
       "systools",
+      "freebies",
       "toolbox",
       "settings",
     ]);
@@ -106,6 +108,7 @@ describe("Desktop FeatureRegistry integration", () => {
       "kiro",
       "cursor",
       "systools",
+      "freebies",
       "toolbox",
       "settings",
     ]);
