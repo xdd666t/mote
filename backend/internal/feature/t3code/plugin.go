@@ -58,16 +58,21 @@ func (p *Plugin) Init(svc spi.RuntimeServices) {
 	p.svc = svc
 }
 
+const (
+	providerWorkspaceRespTS = "{ t3InstanceId: string; stateDir: string; t3Running: boolean; providers: Array<{ instanceId: string; driver: string; displayName: string; enabled: boolean; boundAccountId?: string; boundAccountName?: string; boundPlan?: string; boundRemaining?: number; homePath?: string; authStatus?: string; statusMessage?: string; updatedAt?: number }>; bindableAccounts: Array<{ platform: string; accountId: string; title: string; subtitle?: string; planLabel?: string; remainingPct?: number; health?: string }> }"
+	usageSummaryRespTS      = "{ instanceId: string; stateDir: string; t3Running: boolean; liveConnected: boolean; fromCache: boolean; rangeDays: number; fetchedAt?: number; summary?: { source?: string; providerCount?: number; totalModels?: number; providers?: Array<{ instanceId?: string; driver?: string; displayName?: string; status?: string; modelCount?: number; checkedAt?: string; usageLimits?: unknown }> }; error?: string }"
+)
+
 func (p *Plugin) Contract() contract.FeatureContract {
 	return contract.FeatureContract{
 		ID:          PlatformID,
 		RPCPrefixes: []string{"t3code."},
 		RPCSchemas: []contract.RPCSchemaEntry{
 			{Method: "t3code.importTokens", ReqTS: "{ text: string }", RespTS: "{ added: number; updated: number }"},
-			{Method: "t3code.listProviders", ReqTS: "{ t3InstanceId?: string }", RespTS: "unknown"},
-			{Method: "t3code.bindProvider", ReqTS: "{ t3InstanceId?: string; providerInstanceId: string; driver: string; displayName?: string; accountId: string }", RespTS: "unknown"},
-			{Method: "t3code.removeProvider", ReqTS: "{ t3InstanceId?: string; providerInstanceId: string }", RespTS: "unknown"},
-			{Method: "t3code.usageSummary", ReqTS: "{ instanceId?: string; rangeDays?: number; cacheOnly?: boolean }", RespTS: "unknown"},
+			{Method: "t3code.listProviders", ReqTS: "{ t3InstanceId?: string }", RespTS: providerWorkspaceRespTS},
+			{Method: "t3code.bindProvider", ReqTS: "{ t3InstanceId?: string; providerInstanceId: string; driver: string; displayName?: string; accountId: string }", RespTS: providerWorkspaceRespTS},
+			{Method: "t3code.removeProvider", ReqTS: "{ t3InstanceId?: string; providerInstanceId: string }", RespTS: providerWorkspaceRespTS},
+			{Method: "t3code.usageSummary", ReqTS: "{ instanceId?: string; rangeDays?: number; cacheOnly?: boolean }", RespTS: usageSummaryRespTS},
 		},
 		FrontendPkg:      "feature/t3code-ui",
 		TraceConstPrefix: "T3CODE",

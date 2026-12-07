@@ -1,40 +1,40 @@
 # Mote 多 AI 并行功能模块开发协作规范
 
-## 1. 模块所有权矩阵
+## 1. 模块所有权矩阵（与 `backend/internal/cli/arch_scope_check.go` 一致）
 
 每个独立业务模块由**严格一一对应的前后端双包**构成，分配给不同 AI 并行开发时物理零重叠：
 
-| 角色 / Scope | 独占后端包 | 独占前端包 | RPC / Trace 前缀 |
+| 角色 / Scope | 独占后端路径 | 独占前端路径 | RPC / Trace 前缀 |
 | --- | --- | --- | --- |
-| `aihub` | `backend/internal/feature/aihub/` | `web/packages/aihub/*` + `web/packages/feature/{ai-overview,codex,antigravity,workbuddy,trae,qoder,kiro,cursor}-ui/` | `aihub.*` / `aihub.*` |
-| `vision` | `backend/internal/feature/vision/` | `web/packages/feature/vision-ui/` | `vision.*` / `vision.*`（或 KV） |
-| `doc` | `backend/internal/feature/doc/` | `web/packages/feature/doc-ui/` | `doc.*` / `doc.*` |
-| `media` | `backend/internal/feature/media/` | `web/packages/feature/media-ui/` | `media.*` / `media.*` |
-| `sysgeek` | `backend/internal/feature/sysgeek/` | `web/packages/feature/sysgeek-ui/` | `sys.*` / `sysgeek.*` |
-| `platform` | `backend/internal/{core,app,desktophost,cli}/`、`backend/cmd/` | `web/packages/{core,app,domain,desktop-app}/`、`web/src/` | `host.*` / `trace.*` / `jobs.*` / `diagnostics.*` / `engines.*` / `settings.*` / `updater.*` / `webdav.*` |
+| `<ai-platform>`（16 平台之一：`codex` / `antigravity` / `workbuddy` / `trae` / `qoder` / `kiro` / `cursor` / `copilot` / `windsurf` / `zed` / `grok` / `codebuddy` / `zcode` / `minimaxcode` / `t3code` / `geminidesktop`） | `backend/internal/feature/<id>/` | `web/packages/feature/<id>-ui/` | `ai.*` + `<id>.*` / `<id>.*` |
+| `ai-overview` | — | `web/packages/feature/ai-overview-ui/` | `ai.*` |
+| `ai-core` | `backend/internal/ai/`（详见 [backend/internal/ai/ARCHITECTURE.md](../../backend/internal/ai/ARCHITECTURE.md)） | `web/packages/ai/`（详见 [web/packages/ai/ARCHITECTURE.md](../../web/packages/ai/ARCHITECTURE.md)） | `ai.*` / `ai.*` |
+| `systools` | `backend/internal/feature/systools/` | `web/packages/feature/systools-ui/` | `systools.*` / `systools.*` |
+| `freebies` | `backend/internal/feature/freebies/` | `web/packages/feature/freebies-ui/` | `freebies.*` / `freebies.*` |
+| `platform` | `backend/internal/{core,app,desktophost,cli}/`、`backend/internal/feature/{settings,webdav,updater}/`、`backend/cmd/` | `web/packages/{core,app,domain,desktop-app}/`、`web/packages/feature/{settings,updater}-ui/`、`web/src/` | `host.*` / `trace.*` / `diagnostics.*` / `settings.*` / `updater.*` / `webdav.*` |
 
 ## 2. 推荐并行开发流程（Git Worktree）
 
-假设同时派出 3 个 AI 分别开发 `aihub`、`vision`、`doc`：
+假设同时派出 3 个 AI 分别开发 `codex`、`t3code`、`systools`：
 
 ```powershell
 # 为每个 AI 创建独立 worktree 与分支，物理隔离磁盘工作区
-git worktree add ../mote-wt-aihub  -b feat/aihub-work
-git worktree add ../mote-wt-vision -b feat/vision-work
-git worktree add ../mote-wt-doc    -b feat/doc-work
+git worktree add ../mote-wt-codex    -b feat/codex-work
+git worktree add ../mote-wt-t3code   -b feat/t3code-work
+git worktree add ../mote-wt-systools -b feat/systools-work
 ```
 
 每个 AI 在自己的 worktree 内只需遵循 4 步闭环：
 
-1. **后端新增 RPC / Event / Trace / HTTP / CORS**：
-   - 仅改 `backend/internal/feature/<id>/`（如 `rpc_module.go`、`trace_contract.go`）。
+1. **后端新增或修改 RPC / Event / Trace**：
+   - 仅改 `backend/internal/feature/<id>/`（AI 平台通常在 `plugin.go` 的 `Contract()` / `RegisterRPC()`；`systools` / `freebies` 在 `rpc_module.go`）。
 2. **定向同步前端强类型契约（不碰任何共享文件）**：
    ```powershell
    go -C backend run ./cmd/mote-cli arch gen-contracts --feature <id>
    ```
-   仅更新 `web/packages/feature/<id>-ui/src/generated/rpcContract.ts` 与 `traceKeys.ts`。
-3. **前端开发页面、子工具、命令面板项、拖拽规则、样式与单测**：
-   - 仅改 `web/packages/feature/<id>-ui/`（路由/图标/命令/拖拽规则全在 `src/manifest.tsx`，样式在包内 `*.css`，DTO 在包内 `types.ts`）。
+   仅更新 `web/packages/feature/<id>-ui/src/generated/rpcContract.ts` 与 `traceKeys.ts`（`ai-core` 对应 `web/packages/ai/sdk/src/generated/`）。
+3. **前端开发页面、卡片、弹窗、命令面板项与真实 DOM 单测**：
+   - 仅改 `web/packages/feature/<id>-ui/`（路由/图标/命令全在 `src/manifest.tsx`，DTO 在包内 `types.ts`，单测放在 `src/__tests__/`）。
 4. **交付前执行单模块隔离验收（含物理越界拦截）**：
    ```powershell
    go -C backend run ./cmd/mote-cli arch test-feature <id>
@@ -42,32 +42,10 @@ git worktree add ../mote-wt-doc    -b feat/doc-work
    go -C backend run ./cmd/mote-cli arch check --scope <id> --base main
    ```
 
-## 3. 新增全新业务模块（Onboarding Checklist）
+## 3. 新增全新 AI 平台或独立业务模块（Onboarding Checklist）
 
-仅在**首次引入一个全新的顶层模块 `<new>`** 时，由 `platform` 角色完成 3 行一次性挂接，之后该模块即可完全独立交付给专属 AI 自治迭代：
+仅在**首次引入一个全新的顶层模块 `<new>`** 时，由 `platform` 角色完成一次性挂接，之后该模块即可完全独立交付给专属 AI 自治迭代：
 
-1. 后端：创建 `backend/internal/feature/<new>/`（含 `Contract()` 与 `RegisterRPC()`），在 `backend/internal/app/background/feature_contracts.go` 与 `runtime_graph.go` 各追加 1 行注册。
-2. 前端：创建 `web/packages/feature/<new>-ui/`（含 `package.json`、`tsconfig.json`、`src/manifest.tsx`、`src/index.ts`），在 `web/packages/desktop-app/src/featureRegistry.ts`、`web/tsconfig.json`、`web/vite.config.ts` 追加注册。
-3. 运行 `go -C backend run ./cmd/mote-cli arch gen-contracts && go -C backend run ./cmd/mote-cli arch check` 确认零漂移。
-
-## 4. AIHub 内部多 AI 细粒度并行子作用域（`--scope aihub:<subscope>`）
-
-当多个 AI 需要同时协作迭代 `aihub` 内部不同子系统或不同平台驱动时，可使用子作用域物理隔离文件权限（详见 [backend/internal/feature/aihub/ARCHITECTURE.md](../../backend/internal/feature/aihub/ARCHITECTURE.md) 与 [web/packages/aihub/ARCHITECTURE.md](../../web/packages/aihub/ARCHITECTURE.md)）：
-
-| Subscope | 独占后端路径 | 独占前端路径 |
-| --- | --- | --- |
-| `aihub:core` | `aihub/{model,hostenv,store,oauth}/` | `web/packages/aihub/core/` |
-| `aihub:usage` | `aihub/usage/` | `web/packages/aihub/usage/` |
-| `aihub:instances` | `aihub/instances/` | `web/packages/aihub/instances/` |
-| `aihub:proxy` | `aihub/{proxy,fingerprint}/` | `web/packages/aihub/instances/` |
-| `aihub:automation` | `aihub/automation/` | `web/packages/aihub/automation/` |
-| `aihub:transfer` | `aihub/transfer/` | `web/packages/aihub/transfer/` |
-| `aihub:tray` | `aihub/tray/` | — |
-| `aihub:provider-<id>` | `aihub/providers/<id>/` | `web/packages/feature/<id>-ui/` |
-| `aihub:facade` | `aihub/*.go`（仅根目录） | `web/packages/aihub/workbench/` + `web/packages/feature/ai-overview-ui/` |
-
-验证命令示例：
-```powershell
-go -C backend run ./cmd/mote-cli arch check --scope aihub:provider-codex
-go -C backend run ./cmd/mote-cli arch check --scope aihub:usage
-```
+1. **后端**：创建 `backend/internal/feature/<new>/`（AI 平台实现 `spi.PlatformPlugin` 及可选能力接口，非 AI 模块暴露 `Contract()` 与 `RegisterRPC()`），在 `backend/internal/app/background/feature_contracts.go`（及非 AI 模块的 `runtime_graph.go`）追加注册，并在 `backend/internal/cli/arch_*.go` 白名单登记 `<new>`。
+2. **前端**：创建 `web/packages/feature/<new>-ui/`（含 `package.json`、`tsconfig.json`、`src/manifest.tsx`、`src/index.ts` 与 `src/__tests__/`），在 `web/packages/desktop-app/src/featureRegistry.ts`、`web/packages/desktop-app/package.json`、`web/tsconfig.json` 追加注册（`web/vite.config.ts` 自动扫描所有 `@mote/*` 包）。
+3. 运行 `go -C backend run ./cmd/mote-cli arch gen-contracts && go -C backend run ./cmd/mote-cli arch check` 确认零漂移与零越界。
