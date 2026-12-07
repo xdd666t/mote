@@ -387,7 +387,7 @@ describe("createShellStore sidebar & toolbox orchestration", () => {
         routeId: "systools",
         status: SideNavItemStatus.Pinned,
         removable: true,
-        showDragHandle: false,
+        showDragHandle: true,
       }),
     ]);
 
@@ -502,5 +502,61 @@ describe("createShellStore sidebar & toolbox orchestration", () => {
     expect(filterToolboxRoutes("yqzx").map((r) => r.id)).toEqual(["engines"]);
     expect(filterToolboxRoutes("音视频").map((r) => r.id)).toEqual(["media"]);
     expect(filterToolboxRoutes("不存在的功能名")).toEqual([]);
+  });
+
+  it("reorders bottom utility routes independently below the divider without moving main items", () => {
+    registerFeatureManifests([
+      {
+        id: "freebies",
+        order: 55,
+        route: {
+          id: "freebies",
+          label: "羊毛雷达",
+          shortLabel: "羊毛雷达",
+          description: "羊毛与签到",
+          phaseStatus: "live",
+          keywords: ["freebies"],
+          pinEligible: true,
+          pinPlacement: "bottom",
+          fixedSelectable: false,
+          visibleInToolbox: true,
+        },
+        icon: StubIcon,
+        renderPage: () => null,
+      },
+    ]);
+
+    const { env } = createTestEnv();
+    const store = createShellStore(env);
+    store.getState().pinRoute("vision");
+    store.getState().pinRoute("freebies");
+
+    expect(selectSideNavSections(store.getState()).bottomUtilityItems.map((i) => i.routeId)).toEqual([
+      "systools",
+      "freebies",
+    ]);
+
+    // 将底部第 2 项 freebies (index 1) 拖到第 1 项 systools (index 0) 之前
+    store.getState().moveVisibleBottomPinnedRoute(1, 0);
+    expect(store.getState().pinnedRouteIds).toEqual([
+      "aihub",
+      "vision",
+      "freebies",
+      "systools",
+    ]);
+    expect(selectSideNavSections(store.getState()).mainItems.map((i) => i.routeId)).toEqual([
+      "aihub",
+      "vision",
+    ]);
+    expect(selectSideNavSections(store.getState()).bottomUtilityItems.map((i) => i.routeId)).toEqual([
+      "freebies",
+      "systools",
+    ]);
+    expect(env.traceManager.get(OperationTraceKeys.shellPinnedRoutes)).toBe(
+      "aihub,vision,freebies,systools",
+    );
+
+    store.dispose?.();
+    env.traceManager.dispose();
   });
 });

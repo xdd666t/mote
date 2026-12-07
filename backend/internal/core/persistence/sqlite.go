@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -13,9 +15,11 @@ import (
 )
 
 // Store 封装纯 Go 嵌入式 SQLite (WAL 模式) 持久化与 OperationTrace 内存投影。
+// 写操作走单写连接池串行防 SQLITE_BUSY，只读查询走独立并发连接池充分释放多核读吞吐。
 type Store struct {
 	mu              sync.RWMutex
 	db              *sql.DB
+	readDB          *sql.DB
 	trace           map[string]string
 	allowed         map[string]string
 	dynamicPrefixes []string
@@ -23,9 +27,34 @@ type Store struct {
 	nonPortable     map[string]struct{}
 }
 
+func openReadOnlyPool(dbPath string) *sql.DB {
+	clean := strings.TrimSpace(dbPath)
+	if clean == "" || clean == ":memory:" || strings.Contains(strings.ToLower(clean), "mode=memory") {
+		return nil
+	}
+	readDSN := fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(5000)&_pragma=cache_size(-16000)", filepath.ToSlash(clean))
+	rdb, err := sql.Open("sqlite", readDSN)
+	if err != nil {
+		return nil
+	}
+	conns := runtime.NumCPU()
+	if conns < 2 {
+		conns = 2
+	} else if conns > 8 {
+		conns = 8
+	}
+	rdb.SetMaxOpenConns(conns)
+	rdb.SetMaxIdleConns(conns)
+	if err = rdb.Ping(); err != nil {
+		_ = rdb.Close()
+		return nil
+	}
+	return rdb
+}
+
 // OpenStore 打开并初始化 Mote SQLite 数据库与全部核心表结构。
 func OpenStore(dbPath string) (*Store, error) {
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)", dbPath)
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=cache_size(-16000)", filepath.ToSlash(dbPath))
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("打开 SQLite 失败: %w", err)
@@ -38,8 +67,14 @@ func OpenStore(dbPath string) (*Store, error) {
 		return nil, err
 	}
 
+	readDB := openReadOnlyPool(dbPath)
+	if readDB == nil {
+		readDB = db
+	}
+
 	s := &Store{
 		db:          db,
+		readDB:      readDB,
 		trace:       make(map[string]string, len(DefaultOperationTraceValues)),
 		allowed:     make(map[string]string, len(DefaultOperationTraceValues)),
 		rawTrace:    make(map[string]string),
@@ -53,6 +88,9 @@ func OpenStore(dbPath string) (*Store, error) {
 		s.nonPortable[k] = struct{}{}
 	}
 	if err = s.loadTraceSnapshot(); err != nil {
+		if readDB != nil && readDB != db {
+			_ = readDB.Close()
+		}
 		_ = db.Close()
 		return nil, err
 	}
@@ -96,14 +134,29 @@ func initSchema(db *sql.DB) error {
 	return nil
 }
 
-// DB 暴露底层连接供同仓领域模块在事务内读写专属表。
+// DB 暴露底层写连接供同仓领域模块在事务内读写专属表。
 func (s *Store) DB() *sql.DB {
+	return s.db
+}
+
+// ReadDB 暴露 WAL 并发只读连接池供同仓领域模块并发执行只读查询（内存库模式回落主连接）。
+func (s *Store) ReadDB() *sql.DB {
+	if s == nil {
+		return nil
+	}
+	if s.readDB != nil {
+		return s.readDB
+	}
 	return s.db
 }
 
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.readDB != nil && s.readDB != s.db {
+		_ = s.readDB.Close()
+	}
+	s.readDB = nil
 	if s.db == nil {
 		return nil
 	}
@@ -293,15 +346,16 @@ func (s *Store) PutDocument(ctx context.Context, namespace, key, payload string,
 	return tx.Commit()
 }
 
-// GetDocument 读取命名空间 JSON 文档。
+// GetDocument 读取命名空间 JSON 文档（走 WAL 并发只读连接池）。
 func (s *Store) GetDocument(ctx context.Context, namespace, key string) (string, bool, error) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.db == nil {
+	rdb := s.ReadDB()
+	s.mu.RUnlock()
+	if rdb == nil {
 		return "", false, fmt.Errorf("数据库已关闭")
 	}
 	var payload string
-	err := s.db.QueryRowContext(ctx, `SELECT payload FROM kv_documents WHERE namespace = ? AND key = ?`, namespace, key).Scan(&payload)
+	err := rdb.QueryRowContext(ctx, `SELECT payload FROM kv_documents WHERE namespace = ? AND key = ?`, namespace, key).Scan(&payload)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
@@ -336,11 +390,12 @@ type DocumentEntry struct {
 	UpdatedAt int64  `json:"updatedAt"`
 }
 
-// ListDocuments 按命名空间与可选键前缀列出轻量 JSON 文档。
+// ListDocuments 按命名空间与可选键前缀列出轻量 JSON 文档（走 WAL 并发只读连接池）。
 func (s *Store) ListDocuments(ctx context.Context, namespace, keyPrefix string) ([]DocumentEntry, error) {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.db == nil {
+	rdb := s.ReadDB()
+	s.mu.RUnlock()
+	if rdb == nil {
 		return nil, fmt.Errorf("数据库已关闭")
 	}
 	var (
@@ -348,9 +403,9 @@ func (s *Store) ListDocuments(ctx context.Context, namespace, keyPrefix string) 
 		err  error
 	)
 	if keyPrefix == "" {
-		rows, err = s.db.QueryContext(ctx, `SELECT key, payload, updated_at FROM kv_documents WHERE namespace = ? ORDER BY key ASC`, namespace)
+		rows, err = rdb.QueryContext(ctx, `SELECT key, payload, updated_at FROM kv_documents WHERE namespace = ? ORDER BY key ASC`, namespace)
 	} else {
-		rows, err = s.db.QueryContext(ctx, `SELECT key, payload, updated_at FROM kv_documents WHERE namespace = ? AND key LIKE ? ESCAPE '\' ORDER BY key ASC`, namespace, escapeLikePrefix(keyPrefix)+"%")
+		rows, err = rdb.QueryContext(ctx, `SELECT key, payload, updated_at FROM kv_documents WHERE namespace = ? AND key LIKE ? ESCAPE '\' ORDER BY key ASC`, namespace, escapeLikePrefix(keyPrefix)+"%")
 	}
 	if err != nil {
 		return nil, err

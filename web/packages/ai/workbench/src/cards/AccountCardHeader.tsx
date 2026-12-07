@@ -1,6 +1,68 @@
 import React from "react";
 import { Copy } from "lucide-react";
+import { MoteTooltip } from "@mote/core-design-system";
 import { PlatformBrandIcon, getAIPlatformPlugin } from "@mote/ai-sdk";
+
+export interface AccountCardErrorIconProps {
+  readonly reason: string;
+  readonly testId?: string;
+}
+
+/**
+ * 账号卡片顶栏圆形红色感叹号异常指示器：悬停展示完整异常原因。
+ */
+export const AccountCardErrorIcon: React.FC<AccountCardErrorIconProps> = ({ reason, testId }) => {
+  const tooltipContent = (
+    <div className="flex max-w-[260px] flex-col gap-1">
+      <div
+        className="flex items-center gap-1.5 text-[11px] font-semibold leading-4"
+        style={{ color: "var(--mote-danger)" }}
+      >
+        <span
+          className="h-1.5 w-1.5 shrink-0 rounded-full"
+          style={{ backgroundColor: "var(--mote-danger)" }}
+        />
+        <span>异常原因</span>
+      </div>
+      <div
+        className="text-[11.5px] leading-[1.45] break-words"
+        style={{ color: "var(--mote-text-primary)" }}
+      >
+        {reason}
+      </div>
+    </div>
+  );
+
+  return (
+    <MoteTooltip
+      variant="card"
+      side="top"
+      delayMs={120}
+      maxWidth="min(280px, calc(100vw - 16px))"
+      testId={testId ? `${testId}-tooltip` : undefined}
+      content={tooltipContent}
+    >
+      <button
+        type="button"
+        data-testid={testId}
+        aria-label={`异常原因：${reason}`}
+        onPointerDown={(e) => e.stopPropagation()}
+        className="mote-focus-ring inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full cursor-help transition-transform duration-150 hover:scale-105"
+        style={{
+          backgroundColor: "var(--mote-danger-soft)",
+          border: "1px solid color-mix(in srgb, var(--mote-danger) 30%, transparent)",
+          color: "var(--mote-danger)",
+          boxShadow: "0 1px 2px color-mix(in srgb, var(--mote-danger) 10%, transparent)",
+        }}
+      >
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M8 3.6v5.2" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+          <circle cx="8" cy="11.9" r="1.2" fill="currentColor" />
+        </svg>
+      </button>
+    </MoteTooltip>
+  );
+};
 
 export interface AccountCardHeaderProps {
   readonly platform: string;
@@ -8,6 +70,8 @@ export interface AccountCardHeaderProps {
   readonly subtitle: string;
   readonly copyLabel: string;
   readonly selected: boolean;
+  readonly errorReason?: string;
+  readonly errorTestId?: string;
   readonly badges: React.ReactNode;
   readonly subtitleRight?: React.ReactNode;
   readonly groupName?: string;
@@ -22,6 +86,8 @@ export const AccountCardHeader: React.FC<AccountCardHeaderProps> = ({
   subtitle,
   copyLabel,
   selected,
+  errorReason,
+  errorTestId,
   badges,
   subtitleRight,
   groupName,
@@ -71,7 +137,10 @@ export const AccountCardHeader: React.FC<AccountCardHeaderProps> = ({
               <Copy size={11} />
             </button>
           </div>
-          <div className="flex shrink-0 items-center gap-1">{badges}</div>
+          <div className="flex shrink-0 items-center gap-1">
+            {errorReason && <AccountCardErrorIcon reason={errorReason} testId={errorTestId} />}
+            {badges}
+          </div>
         </div>
 
         <div className="mt-1 flex items-start justify-between gap-2">

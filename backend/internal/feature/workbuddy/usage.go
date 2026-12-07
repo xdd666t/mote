@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ type wbFileCacheEntry struct {
 
 type wbUsageScanner struct {
 	mu       sync.Mutex
+	ioMu     sync.Mutex
 	cacheDir string
 	loaded   bool
 	files    map[string]wbFileCacheEntry
@@ -91,14 +93,21 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 			singleFallback = p.UsageAccountKey(accs[0])
 		}
 	}
+	var manualMap map[string]string
+	var lookupTimeline func(int64) string
+	if p.svc.Events != nil {
+		manualMap = p.svc.Events.ListManualAttributions(PlatformID)
+		lookupTimeline = p.svc.Events.LookupUsageTimelineBatch(PlatformID)
+	}
 	for i := range events {
 		if events[i].AccountEmail == "" {
-			if p.svc.Events != nil {
-				if manual := p.svc.Events.LookupManualAttribution(PlatformID, events[i].ConversationID); manual != "" {
+			if len(manualMap) > 0 {
+				if manual := manualMap[events[i].ConversationID]; manual != "" {
 					events[i].AccountEmail = manual
-				} else {
-					events[i].AccountEmail = p.svc.Events.LookupUsageTimeline(PlatformID, events[i].TimestampMs)
 				}
+			}
+			if events[i].AccountEmail == "" && lookupTimeline != nil {
+				events[i].AccountEmail = lookupTimeline(events[i].TimestampMs)
 			}
 			if events[i].AccountEmail == "" && singleFallback != "" {
 				events[i].AccountEmail = singleFallback
@@ -110,7 +119,6 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 
 func (s *wbUsageScanner) scan(jsonlDirs, logDirs []string, force bool) ([]spi.UsageEvent, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !s.loaded && s.cacheDir != "" {
 		s.loaded = true
 		if raw, err := os.ReadFile(filepath.Join(s.cacheDir, "wb_usage_cache_v1.json")); err == nil {
@@ -119,11 +127,22 @@ func (s *wbUsageScanner) scan(jsonlDirs, logDirs []string, force bool) ([]spi.Us
 	}
 	nowMs := time.Now().UnixMilli()
 	if !force && s.lastScan > 0 && nowMs-s.lastScan < 15000 && s.cached != nil {
-		return append([]spi.UsageEvent(nil), s.cached...), s.found
+		cp := append([]spi.UsageEvent(nil), s.cached...)
+		f := s.found
+		s.mu.Unlock()
+		return cp, f
 	}
+	s.mu.Unlock()
+
+	type wbCand struct {
+		path  string
+		key   string
+		stamp string
+		isLog bool
+	}
+	cands := make([]wbCand, 0, 32)
 	active := map[string]bool{}
-	unique := map[string]spi.UsageEvent{}
-	changed, found := false, false
+	found := false
 	walk := func(dirs []string, isLog bool) {
 		for _, dir := range dirs {
 			_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -145,37 +164,72 @@ func (s *wbUsageScanner) scan(jsonlDirs, logDirs []string, force bool) ([]spi.Us
 					key = "log:" + key
 				}
 				active[key] = true
-				st, sErr := os.Stat(path)
+				st, sErr := d.Info()
 				if sErr != nil {
 					return nil
 				}
 				stamp := fmt.Sprintf("%d:%d", st.ModTime().UnixMilli(), st.Size())
-				cached, ok := s.files[key]
-				var evs []spi.UsageEvent
-				if force || !ok || cached.Stamp != stamp {
-					if isLog {
-						evs = parseWBRateLimitLog(path)
-					} else {
-						evs = parseWBJSONL(path)
-					}
-					s.files[key] = wbFileCacheEntry{Stamp: stamp, Events: evs}
-					changed = true
-				} else {
-					evs = cached.Events
-				}
-				for _, ev := range evs {
-					unique[ev.ID] = ev
-				}
+				cands = append(cands, wbCand{path: path, key: key, stamp: stamp, isLog: isLog})
 				return nil
 			})
 		}
 	}
 	walk(jsonlDirs, false)
 	walk(logDirs, true)
+
+	s.mu.Lock()
+	cachedHits := make(map[string][]spi.UsageEvent, len(cands))
+	toParse := make([]wbCand, 0, 8)
+	for _, c := range cands {
+		if ent, ok := s.files[c.key]; !force && ok && ent.Stamp == c.stamp {
+			cachedHits[c.key] = ent.Events
+		} else {
+			toParse = append(toParse, c)
+		}
+	}
+	s.mu.Unlock()
+
+	parsed := make([][]spi.UsageEvent, len(toParse))
+	if len(toParse) > 0 {
+		workers := min(len(toParse), max(2, min(runtime.NumCPU(), 6)))
+		ch := make(chan int, len(toParse))
+		for i := range toParse {
+			ch <- i
+		}
+		close(ch)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for i := range ch {
+					if toParse[i].isLog {
+						parsed[i] = parseWBRateLimitLog(toParse[i].path)
+					} else {
+						parsed[i] = parseWBJSONL(toParse[i].path)
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	s.mu.Lock()
+	changed := len(toParse) > 0
+	for i, c := range toParse {
+		s.files[c.key] = wbFileCacheEntry{Stamp: c.stamp, Events: parsed[i]}
+		cachedHits[c.key] = parsed[i]
+	}
 	for k := range s.files {
 		if !active[k] {
 			delete(s.files, k)
 			changed = true
+		}
+	}
+	unique := map[string]spi.UsageEvent{}
+	for _, c := range cands {
+		for _, ev := range cachedHits[c.key] {
+			unique[ev.ID] = ev
 		}
 	}
 	all := make([]spi.UsageEvent, 0, len(unique))
@@ -183,13 +237,24 @@ func (s *wbUsageScanner) scan(jsonlDirs, logDirs []string, force bool) ([]spi.Us
 		all = append(all, ev)
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].TimestampMs > all[j].TimestampMs })
+	var snap map[string]wbFileCacheEntry
 	if changed && s.cacheDir != "" {
-		_ = os.MkdirAll(s.cacheDir, 0o700)
-		if b, err := json.Marshal(s.files); err == nil {
-			_ = persistence.AtomicWriteFile(filepath.Join(s.cacheDir, "wb_usage_cache_v1.json"), b, 0o600)
+		snap = make(map[string]wbFileCacheEntry, len(s.files))
+		for k, v := range s.files {
+			snap[k] = v
 		}
 	}
 	s.cached, s.found, s.lastScan = all, found, nowMs
+	s.mu.Unlock()
+
+	if snap != nil {
+		s.ioMu.Lock()
+		_ = os.MkdirAll(s.cacheDir, 0o700)
+		if b, err := json.Marshal(snap); err == nil {
+			_ = persistence.AtomicWriteFile(filepath.Join(s.cacheDir, "wb_usage_cache_v1.json"), b, 0o600)
+		}
+		s.ioMu.Unlock()
+	}
 	return append([]spi.UsageEvent(nil), all...), found
 }
 

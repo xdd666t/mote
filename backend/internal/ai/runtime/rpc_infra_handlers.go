@@ -160,8 +160,7 @@ func (r *Runtime) registerInfraRPC(reg contract.RPCRegistrar) {
 			return nil, err
 		}
 		r.Automation.WakeAll()
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 
 	// --- 定时唤醒 ---
@@ -247,8 +246,7 @@ func (r *Runtime) registerInfraRPC(reg contract.RPCRegistrar) {
 		if err = r.Proxy.SetAccountBinding(ctx, p.Platform, p.AccountID, p.Binding); err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 	reg.Register("ai.setPlatformProxy", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -261,8 +259,7 @@ func (r *Runtime) registerInfraRPC(reg contract.RPCRegistrar) {
 		if err = r.Proxy.SetPlatformDefault(ctx, p.Platform, p.Binding); err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 	reg.Register("ai.probeProxyProfile", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -343,7 +340,6 @@ func (r *Runtime) registerInfraRPC(reg contract.RPCRegistrar) {
 		if err = r.Fingerprint.SetAccountBinding(ctx, p.Platform, p.AccountID, p.ProfileID); err != nil {
 			return nil, err
 		}
-		r.NotifyPlatformChanged(p.Platform)
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
 	})
 }

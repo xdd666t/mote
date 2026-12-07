@@ -89,6 +89,10 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
 
   const dashSeqRef = useRef(0);
   const evSeqRef = useRef(0);
+  const prevPlatformRef = useRef(cleanPlatform);
+  const lastDashParamsRef = useRef("");
+  const lastEventsParamsRef = useRef("");
+  const skipPropReloadRef = useRef(false);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
 
   const [query, setQuery] = useState("");
@@ -131,11 +135,15 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
     initialTab,
     targetVersion,
     onResetTarget: () => {
+      const switchedPlatform = prevPlatformRef.current !== cleanPlatform;
+      prevPlatformRef.current = cleanPlatform;
       setQuery("");
-      setDashboard(null);
       setEventsPage(null);
       setEventsItems([]);
-      setPricing(null);
+      if (switchedPlatform) {
+        setDashboard(null);
+        setPricing(null);
+      }
     },
   });
 
@@ -282,17 +290,63 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
 
   useEffect(() => {
     if (tab === "overview" || tab === "quota" || isSnapshotOnlyMode) {
-      void loadDashboard(false);
+      if (skipPropReloadRef.current) {
+        skipPropReloadRef.current = false;
+      } else {
+        const key = `${cleanPlatform}|${preset}|${accountKey || "all"}|${modelFilter}|${targetVersion}|${propPricingModeInput ?? ""}|${propCurrencyInput ?? ""}`;
+        const alreadyMatchesDashboard =
+          dashboard !== null &&
+          dashboard.platform === cleanPlatform &&
+          dashboard.preset === preset &&
+          dashboard.selectedAccount === (accountKey || "all") &&
+          (!propCurrencyInput || dashboard.currency === propCurrencyInput) &&
+          (!propPricingModeInput || dashboard.pricingMode === propPricingModeInput) &&
+          lastDashParamsRef.current.startsWith(`${cleanPlatform}|${preset}|${accountKey || "all"}|${modelFilter}|${targetVersion}|`);
+        if (!alreadyMatchesDashboard) {
+          lastDashParamsRef.current = key;
+          void loadDashboard(false);
+        }
+      }
     }
     if (tab === "quota" && !isSnapshotOnlyMode) {
       void loadPricing();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSnapshotOnlyMode, loadDashboard, loadPricing, propCurrencyInput, propPricingModeInput, tab, targetVersion]);
 
   useEffect(() => {
     if (isSnapshotOnlyMode || (tab !== "requests" && tab !== "errors")) return;
+    const key = `${cleanPlatform}|${tab}|${query}|${accountKey || "all"}|${eventModel}|${eventModelGroup}|${eventStatus}|${targetVersion}|${propPricingModeInput ?? ""}|${propCurrencyInput ?? ""}`;
+    if (lastEventsParamsRef.current === key) return;
+    lastEventsParamsRef.current = key;
     void loadEvents({ errorsOnly: tab === "errors", offset: 0, append: false });
-  }, [isSnapshotOnlyMode, loadEvents, propCurrencyInput, propPricingModeInput, tab, targetVersion]);
+  }, [accountKey, cleanPlatform, eventModel, eventModelGroup, eventStatus, isSnapshotOnlyMode, loadEvents, propCurrencyInput, propPricingModeInput, query, tab, targetVersion]);
+
+  // 订阅后端 ai.usageUpdated（如 SWR 后台刷新完成或实时配额推进），防抖静默刷新当前视图
+  useEffect(() => {
+    if (typeof env.backend?.subscribe !== "function") return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsub = env.backend.subscribe("ai.usageUpdated", (payload) => {
+      if (!payload || typeof payload !== "object") return;
+      const plat = String((payload as { platform?: unknown }).platform ?? "")
+        .trim()
+        .toLowerCase();
+      if (plat && plat !== cleanPlatform) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (tab === "overview" || tab === "quota" || isSnapshotOnlyMode) {
+          void loadDashboard(false);
+        } else if (tab === "requests" || tab === "errors") {
+          void loadEvents({ errorsOnly: tab === "errors", offset: 0, append: false });
+        }
+      }, 250);
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      unsub();
+    };
+  }, [cleanPlatform, env, isSnapshotOnlyMode, loadDashboard, loadEvents, tab]);
 
   const handleManualScan = async () => {
     setScanning(true);
@@ -332,7 +386,10 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
     const nextCurrency = currency === "USD" ? "CNY" : "USD";
     setOptimisticCurrency(nextCurrency);
     try {
-      await onUpdateDisplayPrefs?.({ displayCurrency: nextCurrency });
+      if (onUpdateDisplayPrefs) {
+        skipPropReloadRef.current = true;
+        await onUpdateDisplayPrefs({ displayCurrency: nextCurrency });
+      }
       if (tab === "overview" || tab === "quota") {
         await loadDashboard(false);
       } else {
@@ -342,6 +399,7 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
         await loadPricing();
       }
     } catch {
+      skipPropReloadRef.current = false;
       setOptimisticCurrency(null);
     }
   };
@@ -349,7 +407,10 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
   const handleChangePricingMode = async (mode: "standard" | "promo") => {
     setOptimisticPricingMode(mode);
     try {
-      await onUpdateDisplayPrefs?.({ pricingMode: mode });
+      if (onUpdateDisplayPrefs) {
+        skipPropReloadRef.current = true;
+        await onUpdateDisplayPrefs({ pricingMode: mode });
+      }
       if (tab === "overview" || tab === "quota") {
         await loadDashboard(false);
       } else {
@@ -359,6 +420,7 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
         await loadPricing();
       }
     } catch {
+      skipPropReloadRef.current = false;
       setOptimisticPricingMode(null);
     }
   };

@@ -82,6 +82,7 @@ export interface ShellStoreState {
   readonly unpinRoute: (routeId: MainRouteId) => void;
   readonly togglePinRoute: (routeId: MainRouteId) => void;
   readonly moveVisiblePinnedRoute: (oldIndex: number, newIndex: number) => void;
+  readonly moveVisibleBottomPinnedRoute: (oldIndex: number, newIndex: number) => void;
   readonly setToolboxSearchQuery: (query: string) => void;
 
   readonly openPath: (path: string) => void;
@@ -110,6 +111,15 @@ export function selectVisiblePinnedRouteIds(
 ): MainRouteId[] {
   return selectSideNavSections(state)
     .mainItems
+    .filter((item) => item.status === SideNavItemStatus.Pinned)
+    .map((item) => item.routeId);
+}
+
+export function selectVisibleBottomPinnedRouteIds(
+  state: Pick<ShellStoreState, "pinnedRouteIds" | "activeRoute">,
+): MainRouteId[] {
+  return selectSideNavSections(state)
+    .bottomUtilityItems
     .filter((item) => item.status === SideNavItemStatus.Pinned)
     .map((item) => item.routeId);
 }
@@ -226,6 +236,23 @@ export function createShellStore(env: AppEnvironment): ShellStore {
       if (wasActive) {
         navigate(MainRouteIds.toolbox);
       }
+    };
+
+    const reorderPinnedGroup = (
+      visibleIds: readonly MainRouteId[],
+      oldIndex: number,
+      newIndex: number,
+    ) => {
+      const cur = get();
+      const reordered = reorderVisiblePinnedRoutes(
+        cur.pinnedRouteIds,
+        visibleIds,
+        oldIndex,
+        newIndex,
+      );
+      if (reordered.join(",") === cur.pinnedRouteIds.join(",")) return;
+      applyPinnedRouteIds(reordered);
+      persistPinnedRoutes(reordered);
     };
 
     return {
@@ -383,16 +410,11 @@ export function createShellStore(env: AppEnvironment): ShellStore {
       },
 
       moveVisiblePinnedRoute: (oldIndex, newIndex) => {
-        const cur = get();
-        const reordered = reorderVisiblePinnedRoutes(
-          cur.pinnedRouteIds,
-          selectVisiblePinnedRouteIds(cur),
-          oldIndex,
-          newIndex,
-        );
-        if (reordered.join(",") === cur.pinnedRouteIds.join(",")) return;
-        applyPinnedRouteIds(reordered);
-        persistPinnedRoutes(reordered);
+        reorderPinnedGroup(selectVisiblePinnedRouteIds(get()), oldIndex, newIndex);
+      },
+
+      moveVisibleBottomPinnedRoute: (oldIndex, newIndex) => {
+        reorderPinnedGroup(selectVisibleBottomPinnedRouteIds(get()), oldIndex, newIndex);
       },
 
       setToolboxSearchQuery: (query) => {

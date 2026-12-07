@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { AppEnvironment } from "@mote/app-desktop-ipc";
-import { PlatformUsageStrip, PlatformUsageView, buildPlatformUsageWindowURL } from "../index";
+import { AppEnvironmentProvider, type AppEnvironment } from "@mote/app-desktop-ipc";
+import { PlatformUsageStrip, PlatformUsageView, PlatformUsageWindowApp, buildPlatformUsageWindowURL } from "../index";
 
 afterEach(() => {
   cleanup();
@@ -437,5 +437,51 @@ describe("@mote/ai-usage", () => {
       expect(screen.getByTestId("usage-preset-select").textContent).toContain("近 30 天");
       expect(screen.getByTestId("platform-usage-tab-overview").getAttribute("aria-selected")).toBe("true");
     });
+  });
+
+  it("loads lightweight ai.getGlobalSettings instead of ai.getOverview on standalone window mount", async () => {
+    window.history.replaceState({}, "", "/?view=platform-usage&platform=alpha");
+    const call = vi.fn(async (method: string) => {
+      if (method === "ai.getGlobalSettings") {
+        return { displayCurrency: "CNY", pricingMode: "standard", privacyMode: false };
+      }
+      if (method === "ai.getAccountUsagePref") {
+        return { platform: "alpha", accountKey: "all", preset: "weeklyQuota", activeTab: "overview", heatmapMetric: "tokens", updatedAt: 1 };
+      }
+      if (method === "ai.getUsageDashboard") {
+        return {
+          platform: "alpha",
+          capabilities: {
+            platform: "alpha", mode: "token_full", sourceKind: "local", sourceLabel: "DB",
+            hasCacheMetrics: true, hasLatencyMetrics: false, hasErrorEvents: true, hasBucketPrediction: true,
+            hasPricingTable: true, hasSmartRefresh: false, canManualSync: true, dataSourceHint: "",
+          },
+          updatedAtMs: 1, preset: "weeklyQuota", rangeStartMs: 1, rangeEndMs: 2, rangeStatus: "active",
+          selectedAccount: "all", availableAccounts: [], hasUnattributed: false,
+          totalRequests: 1, successCount: 1, errorCount: 0, recordedCount: 0, retryErrorCount: 0,
+          totalTokens: 100, inputTokens: 80, cacheReadTokens: 0, outputTokens: 20, thinkingTokens: 0,
+          pricedCount: 1, cacheSavingsUsd: 0, currency: "CNY", fxRate: 7.2, pricingMode: "standard",
+          series: [], heatmap: [], models: [],
+        };
+      }
+      return {};
+    });
+    const env = {
+      backend: { call, subscribe: vi.fn(() => () => {}), close: vi.fn() },
+    } as unknown as AppEnvironment;
+
+    render(
+      <AppEnvironmentProvider value={env}>
+        <PlatformUsageWindowApp />
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(call).toHaveBeenCalledWith("ai.getGlobalSettings", {});
+      expect(call).toHaveBeenCalledWith("ai.getUsageDashboard", expect.objectContaining({ platform: "alpha" }));
+    });
+    const calledMethods = call.mock.calls.map((c) => c[0]);
+    expect(calledMethods).not.toContain("ai.getOverview");
+    expect(calledMethods.filter((m) => m === "ai.getUsageDashboard").length).toBe(1);
   });
 });

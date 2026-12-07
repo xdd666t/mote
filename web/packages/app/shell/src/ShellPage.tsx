@@ -283,6 +283,9 @@ const ShellPageContent: React.FC<{
                 onMoveItem={(oldIndex, newIndex) =>
                   store.getState().moveVisiblePinnedRoute(oldIndex, newIndex)
                 }
+                onMoveBottomItem={(oldIndex, newIndex) =>
+                  store.getState().moveVisibleBottomPinnedRoute(oldIndex, newIndex)
+                }
               />
 
               <ShellFooter

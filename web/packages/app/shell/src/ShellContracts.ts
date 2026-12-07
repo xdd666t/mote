@@ -89,7 +89,7 @@ export interface SideNavSections {
 }
 
 /**
- * 将侧边栏主导航拆分为上方主功能区（可拖拽排序与移除 + 临时选中）与下方固定工具区（系统工具等底部锚定项，固定于百宝箱正上方且仍支持移除）。
+ * 将侧边栏主导航拆分为上方主功能区（可拖拽排序与移除 + 临时选中）与下方固定工具区（系统工具等底部锚定项，固定于百宝箱正上方，支持组内独立拖拽排序与移除）。
  */
 export function buildSideNavSections(
   pinnedRouteIds: readonly MainRouteId[],
@@ -109,7 +109,7 @@ export function buildSideNavSections(
       fullLabel: meta.label,
       status: SideNavItemStatus.Pinned,
       removable: true,
-      showDragHandle: !isBottom,
+      showDragHandle: true,
     };
     if (isBottom) {
       bottomUtilityItems.push(entry);

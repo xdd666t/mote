@@ -9,6 +9,15 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release --bump-version`（或双击 `docs/installer/a_publish_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`，并完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`--no-bump`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.1.71 (2026-12-07)
+- 优化：任务栏快捷切号浮窗顶栏切换平台时自动将选中项居中显示，并新增左右溢出滚动箭头与鼠标滚轮横向滚动，方便快速浏览和切换隐藏的平台标签
+- 优化：账号卡片仅展示报错信息且无内联操作时，改为在卡片右上角显示圆形红色感叹号图标并在悬停时展示具体异常原因，保持卡片布局整齐
+- 优化：WebDAV 云端快照恢复确认弹窗切换「完整覆盖」时，将风险提示移至底部操作栏左侧，避免弹窗正文跳变与高度变化
+- 修复：右键系统托盘彻底退出时，托盘图标残留及后台服务串行等待导致退出缓慢的问题，现已实现图标与窗口即刻消失并并行有界收口
+- 优化：全面提速 AI 用量统计弹窗与本地日志扫描，支持增量缓存平滑迁移、静态数据库零拷贝直读、多核并发解析与秒开预索引，消除长时间骨架屏等待。
+- 优化：Go 后端数据库引入 WAL 读写分离连接池，跨平台刷新、客户端对账、多开实例探测、系统端口扫描、文件占用排查与羊毛雷达均升级为并发调度，整体页面加载与操作响应大幅提速。
+- 优化：独立用量统计弹窗启动不再阻塞拉取全平台总览并去重在途请求，切换账号与币种时界面更跟手流畅。
+
 ## v0.1.70 (2026-12-07)
 - 优化：更新日志改为按待发版本多条累积展示，发版时完整呈现本轮全部改动，不再只剩最后一条
 - 优化：规范更新内容为简洁分点短句，去除开发者源码路径与冗余实现细节，提升更新弹窗可读性
@@ -47,6 +56,3 @@
 
 ## v0.1.61 (2026-12-07)
 - 为全量账号池后台串行巡检（全平台）新增 10s 高频巡检档位，并消除手动刷新指定账号的额外延迟；实现：在 QuotaRefreshStrategySettings 新增向后兼容的 autoRefreshSeconds 字段与 AutoRefreshInterval 解析，在 RiskGuard 与 Antigravity 缓存 TTL 中按配置动态适配 10s 巡检节拍（429 风控退避仍严格生效），同时取消手动批量指定账号刷新（batch_refresh）的抖动等待、隔离强制刷新单飞键防止被后台非强制刷新吞并，并将手动单账号刷新后的次级用量同步与全平台总览广播异步化且单次构建返回平台快照；改动文件：backend/internal/ai/spi/types_settings.go、backend/internal/ai/hostenv/risk_guard.go、backend/internal/ai/automation/{coordinator,phased_refresh_test}.go、backend/internal/ai/runtime/{runtime,snapshots,rpc_handlers,runtime_test}.go、backend/internal/feature/antigravity/{quota,antigravity_test}.go、web/packages/ai/sdk/src/{types/infra,quickView}.ts、web/packages/ai/workbench/src/dialogs/{QuotaRefreshStrategyDialog,QuotaRefreshStrategySections}.tsx 及 web/packages/ai/workbench/src/__tests__/ai-workbench.test.tsx
-
-## v0.1.60 (2026-12-07)
-- 精简 AI 账号导出与本地托管备份体积，修复新架构导出文件较旧版明显膨胀问题；原因系重构后各平台凭据块内冗余原始计费/配额响应报文未在导出时剥离且加密前使用带缩进 JSON 与默认 6 级 gzip，现新增 hostenv.StripJSONKeys 并在 WorkBuddy/Trae/Qoder/Kiro/Cursor 插件 SanitizeExportAccount 中剥离 quotaRaw、usageRaw 等缓存字段，加密导出与回收站导出改用紧凑 JSON、gzip.BestCompression（9 级）与紧凑信封，同时为本机托管备份新增向后兼容的 gzip 压缩；涉及 hostenv/env.go、spi/types_infra.go、transfer/{crypto,service,import,transfer_test}.go 及 5 平台 plugin.go 与单测

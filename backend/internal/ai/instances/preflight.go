@@ -149,6 +149,27 @@ func (s *Service) detectFingerprintCollisions(ctx context.Context, inst spi.Mana
 	return warns
 }
 
+func (s *Service) detectFingerprintCollisionsWithBatch(inst spi.ManagedInstance, fp *spi.DeviceFingerprintProfile, batch *listViewBatchCtx) []string {
+	if fp == nil || batch == nil {
+		return nil
+	}
+	var warns []string
+	for _, other := range batch.allByPlat[inst.Platform] {
+		if other.ID == inst.ID {
+			continue
+		}
+		if inst.BindAccountID != "" && other.BindAccountID != "" && inst.BindAccountID == other.BindAccountID {
+			continue
+		}
+		otherFP := batch.effFPs[other.ID]
+		if otherFP != nil && (strings.EqualFold(otherFP.MachineID, fp.MachineID) || strings.EqualFold(otherFP.DevDeviceID, fp.DevDeviceID)) {
+			warns = append(warns, fmt.Sprintf("与实例「%s」共享同一设备指纹", other.Name))
+			break
+		}
+	}
+	return warns
+}
+
 func (s *Service) checkHostClientAccountWarning(ctx context.Context, inst spi.ManagedInstance) string {
 	bindID := strings.TrimSpace(inst.BindAccountID)
 	if bindID == "" {

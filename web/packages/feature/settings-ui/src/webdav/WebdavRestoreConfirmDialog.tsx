@@ -84,42 +84,47 @@ export const WebdavRestoreConfirmDialog: React.FC<WebdavRestoreConfirmDialogProp
       subtitle="已完成归档完整性校验 · 请核对来源设备、模块差异与恢复模式，本机自定义路径将自动保留"
       size="lg"
       footer={
-        <>
-          <MoteButton size="sm" variant="secondary" disabled={applyBusy} onClick={handleClose}>
-            取消
-          </MoteButton>
-          <MoteButton
-            size="sm"
-            variant={restoreMode === "replace" ? "danger" : "primary"}
-            disabled={applyBusy || (!usingVaultAuto && !customDecryptPwd.trim())}
-            onClick={onConfirm}
-          >
-            {applyBusy
-              ? "正在解密并写入..."
-              : restoreMode === "replace"
-                ? "确认完整覆盖恢复"
-                : "确认智能合并恢复"}
-          </MoteButton>
-        </>
+        <div className="flex w-full items-center justify-between gap-4">
+          <div className="flex min-h-8 min-w-0 flex-1 items-center">
+            {restoreMode === "replace" && (
+              <div
+                data-testid="webdav-replace-warning"
+                title="当前已选「完整覆盖」：本机未包含在此快照中的账号、分组与 Hosts 方案将被移除，本机客户端路径保留不变。"
+                className="inline-flex max-w-full items-center gap-1.5 rounded-[8px] px-2.5 py-1 text-[11px] leading-4"
+                style={{
+                  backgroundColor: "var(--mote-danger-soft)",
+                  border: "1px solid color-mix(in srgb, var(--mote-danger) 24%, transparent)",
+                  color: "var(--mote-danger)",
+                }}
+              >
+                <AlertTriangle size={12.5} className="shrink-0" />
+                <span className="truncate font-medium">
+                  当前已选「完整覆盖」：快照外账号、分组与 Hosts 将被移除，本机路径保留
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <MoteButton size="sm" variant="secondary" disabled={applyBusy} onClick={handleClose}>
+              取消
+            </MoteButton>
+            <MoteButton
+              size="sm"
+              variant={restoreMode === "replace" ? "danger" : "primary"}
+              disabled={applyBusy || (!usingVaultAuto && !customDecryptPwd.trim())}
+              onClick={onConfirm}
+            >
+              {applyBusy
+                ? "正在解密并写入..."
+                : restoreMode === "replace"
+                  ? "确认完整覆盖恢复"
+                  : "确认智能合并恢复"}
+            </MoteButton>
+          </div>
+        </div>
       }
     >
       <div className="flex flex-col gap-3.5" data-testid="webdav-restore-confirm-dialog">
-        {restoreMode === "replace" && (
-          <div
-            className="flex items-start gap-2 rounded-[11px] px-3.5 py-2.5 text-xs"
-            style={{
-              backgroundColor: "var(--mote-danger-soft)",
-              border: "1px solid var(--mote-danger)",
-              color: "var(--mote-danger)",
-            }}
-          >
-            <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-            <span className="leading-5 font-medium">
-              当前已选「完整覆盖」：本机未包含在此快照中的账号、分组与 Hosts 方案将被移除，本机客户端路径保留不变。
-            </span>
-          </div>
-        )}
-
         {/* 4 格元数据摘要 */}
         <div
           className="grid grid-cols-1 gap-2.5 rounded-[11px] p-3.5 text-xs sm:grid-cols-2"
@@ -197,7 +202,7 @@ export const WebdavRestoreConfirmDialog: React.FC<WebdavRestoreConfirmDialogProp
                     : "var(--mote-app-bg)",
                   border: checked
                     ? `1.5px solid ${opt.danger ? "var(--mote-danger)" : "var(--mote-accent)"}`
-                    : "1px solid var(--mote-border)",
+                    : "1.5px solid var(--mote-border)",
                 }}
               >
                 <input

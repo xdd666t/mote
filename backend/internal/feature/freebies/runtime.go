@@ -85,7 +85,7 @@ func (rt *Runtime) StartBackground() {
 	go rt.backgroundLoop(ctx)
 }
 
-func (rt *Runtime) Shutdown(_ context.Context) error {
+func (rt *Runtime) Shutdown(ctx context.Context) error {
 	rt.bgMu.Lock()
 	rt.bgClosed = true
 	cancel := rt.bgCancel
@@ -93,11 +93,24 @@ func (rt *Runtime) Shutdown(_ context.Context) error {
 	if cancel != nil {
 		cancel()
 	}
-	rt.bgWG.Wait()
 	if rt.sessionHost != nil {
 		rt.sessionHost.CloseAll()
 	}
-	return nil
+	done := make(chan struct{})
+	go func() {
+		rt.bgWG.Wait()
+		close(done)
+	}()
+	if ctx == nil {
+		<-done
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (rt *Runtime) acquireInFlight(id string) bool {
@@ -248,7 +261,7 @@ func (rt *Runtime) RefreshFeeds(ctx context.Context, feedID string, force bool) 
 		return nil, err
 	}
 	targetID := strings.TrimSpace(feedID)
-	results := make([]FeedSyncResult, 0, len(feeds))
+	var todo []FeedSource
 	for _, f := range feeds {
 		if targetID != "" && f.ID != targetID {
 			continue
@@ -256,7 +269,36 @@ func (rt *Runtime) RefreshFeeds(ctx context.Context, feedID string, force bool) 
 		if f.Kind == "manual" {
 			continue
 		}
-		results = append(results, rt.syncSingleFeed(ctx, f, force))
+		todo = append(todo, f)
+	}
+	results := make([]FeedSyncResult, len(todo))
+	if len(todo) == 1 {
+		results[0] = rt.syncSingleFeed(ctx, todo[0], force)
+	} else if len(todo) > 1 {
+		workers := 4
+		if len(todo) < workers {
+			workers = len(todo)
+		}
+		type feedJob struct {
+			idx  int
+			feed FeedSource
+		}
+		jobs := make(chan feedJob, len(todo))
+		for i, f := range todo {
+			jobs <- feedJob{idx: i, feed: f}
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for j := range jobs {
+					results[j.idx] = rt.syncSingleFeed(ctx, j.feed, force)
+				}
+			}()
+		}
+		wg.Wait()
 	}
 	rt.notifyUpdated()
 	return results, nil

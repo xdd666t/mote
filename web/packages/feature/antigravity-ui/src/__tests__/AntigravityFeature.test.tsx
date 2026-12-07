@@ -1,14 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import {
   DefaultAntigravitySmartRefreshSettings,
   antigravityAIPlugin,
   antigravityFeatureManifest,
 } from "../index";
+import { AntigravityAccountCard } from "../AntigravityAccountCard";
 import { AntigravitySmartRefreshCard } from "../AntigravitySmartRefreshCard";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 describe("@mote/feature-antigravity-ui", () => {
@@ -135,5 +137,82 @@ describe("@mote/feature-antigravity-ui", () => {
     render(<div>{row?.alertAction}</div>);
     fireEvent.click(screen.getByTestId("table-ag-reauth-ag-pending"));
     expect(onReauth).toHaveBeenCalledWith("ag-pending");
+  });
+
+  it("renders circular header error icon with hover tooltip for passive quotaError and keeps inline banner when actionable", () => {
+    vi.useFakeTimers();
+    const baseCardCtx = {
+      isActive: false,
+      isSelected: false,
+      isRecommended: false,
+      isBusy: false,
+      privacyMode: false,
+      nowMs: Date.now(),
+      onToggleSelect: vi.fn(),
+      onSwitch: vi.fn(),
+      onRefresh: vi.fn(),
+      onDelete: vi.fn(),
+      onEdit: vi.fn(),
+      onOpenMeta: vi.fn(),
+      onOpenDetail: vi.fn(),
+      onOpenLaunch: vi.fn(),
+    };
+
+    const passiveErrAcc = {
+      id: "ag-cli-err",
+      platform: "antigravity",
+      identity: "ds@outlook.com",
+      priority: 1,
+      requiresReauth: false,
+      quotaError: "agy CLI 返回异常",
+      hasCredentials: true,
+      payload: {},
+      quota: {
+        subscriptionTier: "PRO",
+        isForbidden: false,
+        buckets: [{ key: "gemini_5h", label: "Gemini · 5h", percentage: 100 }],
+        models: [],
+        credits: [],
+        updatedAt: 1,
+      },
+      projection: {} as never,
+      createdAt: 1,
+      lastUsedAt: 1,
+      lastRefreshedAt: 1,
+    };
+
+    render(<AntigravityAccountCard ctx={{ ...baseCardCtx, account: passiveErrAcc as never }} />);
+    // 纯报错不再撑开底部横幅，改为顶栏圆形红感叹号图标
+    expect(screen.queryByText("agy CLI 返回异常")).toBeNull();
+    const iconBtn = screen.getByTestId("ag-error-icon-ag-cli-err");
+    fireEvent.mouseEnter(iconBtn);
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    const tip = screen.getByTestId("ag-error-icon-ag-cli-err-tooltip");
+    expect(tip.textContent).toContain("agy CLI 返回异常");
+    cleanup();
+
+    // 若包含可点击恢复操作（如去验证/复制链接），仍保留内联告警条而非折叠进图标
+    const actionableAcc = {
+      ...passiveErrAcc,
+      id: "ag-val-err",
+      quotaError: "VALIDATION_REQUIRED",
+      payload: { validationUrl: "https://accounts.google.com/verify" },
+      quota: { subscriptionTier: "PRO", isForbidden: true, buckets: [], models: [], credits: [], updatedAt: 1 },
+    };
+    render(
+      <AntigravityAccountCard
+        ctx={{
+          ...baseCardCtx,
+          account: actionableAcc as never,
+          onOpenExternal: vi.fn(),
+          onCopyText: vi.fn(),
+        }}
+      />,
+    );
+    expect(screen.queryByTestId("ag-error-icon-ag-val-err")).toBeNull();
+    expect(screen.getByText("VALIDATION_REQUIRED")).toBeTruthy();
+    expect(screen.getByText("去验证")).toBeTruthy();
   });
 });

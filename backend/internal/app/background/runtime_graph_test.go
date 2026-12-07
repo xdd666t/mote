@@ -73,3 +73,26 @@ func TestRuntimeGraphCatalogAlignmentAndIPCAuth(t *testing.T) {
 		t.Fatalf("expected 200 on valid rpc, got %d", okResp.StatusCode)
 	}
 }
+
+func TestRuntimeGraphShutdownCompletesPromptly(t *testing.T) {
+	dir := t.TempDir()
+	g, err := NewRuntimeGraph(Config{
+		CustomDataRoot: filepath.Join(dir, "mote-data"),
+		ListenAddr:     "127.0.0.1:0",
+		SessionToken:   "shutdown-speed-token",
+		RequireToken:   true,
+	})
+	if err != nil {
+		t.Fatalf("NewRuntimeGraph failed: %v", err)
+	}
+
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := g.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown failed: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 1*time.Second {
+		t.Fatalf("RuntimeGraph.Shutdown took too long: %v", elapsed)
+	}
+}

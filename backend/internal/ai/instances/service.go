@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"mote/backend/internal/ai/fingerprint"
@@ -121,11 +122,54 @@ func PathsOverlap(a, b string) bool {
 	return strings.HasPrefix(a, b+sep) || strings.HasPrefix(b, a+sep)
 }
 
+type listViewBatchCtx struct {
+	allByPlat  map[string][]spi.ManagedInstance
+	livePIDs   map[string]uint32
+	effFPs     map[string]*spi.DeviceFingerprintProfile
+	effFPLabel map[string]string
+	effProxies map[string]spi.ResolvedProxySpec
+}
+
 func (s *Service) List(ctx context.Context, platformID string) []spi.ManagedInstance {
 	raw, _ := s.repo.ListInstances(ctx, platformID)
+	if len(raw) == 0 {
+		return []spi.ManagedInstance{}
+	}
+	batch := &listViewBatchCtx{
+		allByPlat:  make(map[string][]spi.ManagedInstance, 2),
+		livePIDs:   make(map[string]uint32, len(raw)),
+		effFPs:     make(map[string]*spi.DeviceFingerprintProfile, len(raw)),
+		effFPLabel: make(map[string]string, len(raw)),
+		effProxies: make(map[string]spi.ResolvedProxySpec, len(raw)),
+	}
+	for _, inst := range raw {
+		batch.allByPlat[inst.Platform] = append(batch.allByPlat[inst.Platform], inst)
+		fp, fpLabel := s.fp.ResolveEffective(ctx, inst)
+		batch.effFPs[inst.ID] = fp
+		batch.effFPLabel[inst.ID] = fpLabel
+		batch.effProxies[inst.ID] = s.proxy.ResolveEffectiveForInstance(ctx, inst)
+	}
+	// 并发解析各实例存活 PID（每实例仅查 1 次，避免 O(N^2) 系统进程快照）。
+	if len(raw) == 1 {
+		batch.livePIDs[raw[0].ID] = s.ResolveLivePID(raw[0])
+	} else {
+		pids := make([]uint32, len(raw))
+		var wg sync.WaitGroup
+		wg.Add(len(raw))
+		for i, inst := range raw {
+			go func(idx int, item spi.ManagedInstance) {
+				defer wg.Done()
+				pids[idx] = s.ResolveLivePID(item)
+			}(i, inst)
+		}
+		wg.Wait()
+		for i, inst := range raw {
+			batch.livePIDs[inst.ID] = pids[i]
+		}
+	}
 	out := make([]spi.ManagedInstance, 0, len(raw))
 	for _, inst := range raw {
-		out = append(out, s.AnnotateForView(ctx, inst))
+		out = append(out, s.annotateForViewWithBatch(ctx, inst, batch))
 	}
 	return out
 }
@@ -349,6 +393,10 @@ func (s *Service) ResetProfile(ctx context.Context, instanceID string, preserveE
 }
 
 func (s *Service) AnnotateForView(ctx context.Context, inst spi.ManagedInstance) spi.ManagedInstance {
+	return s.annotateForViewWithBatch(ctx, inst, nil)
+}
+
+func (s *Service) annotateForViewWithBatch(ctx context.Context, inst spi.ManagedInstance, batch *listViewBatchCtx) spi.ManagedInstance {
 	cp := inst
 	cp.Proxy = cp.Proxy.PublicCopy()
 	if cp.Proxy.Mode == "" {
@@ -360,14 +408,24 @@ func (s *Service) AnnotateForView(ctx context.Context, inst spi.ManagedInstance)
 	if cp.ExtensionsMode == "" {
 		cp.ExtensionsMode = spi.ExtensionsModeShared
 	}
-	livePID := s.ResolveLivePID(inst)
+	var livePID uint32
+	if batch != nil {
+		livePID = batch.livePIDs[inst.ID]
+	} else {
+		livePID = s.ResolveLivePID(inst)
+	}
 	if livePID > 0 {
 		cp.LastPID = livePID
 		cp.Running = true
 	} else {
 		cp.Running = false
 	}
-	spec := s.proxy.ResolveEffectiveForInstance(ctx, inst)
+	var spec spi.ResolvedProxySpec
+	if batch != nil {
+		spec = batch.effProxies[inst.ID]
+	} else {
+		spec = s.proxy.ResolveEffectiveForInstance(ctx, inst)
+	}
 	cp.EffectiveProxyLabel = spec.Label
 	if spec.ProfileID != "" && cp.LastExitIP == "" {
 		if prof, ok, _ := s.repo.GetProxyProfile(ctx, spec.ProfileID); ok && prof.LastProbe != nil && prof.LastProbe.Reachable {
@@ -376,7 +434,14 @@ func (s *Service) AnnotateForView(ctx context.Context, inst spi.ManagedInstance)
 		}
 	}
 	cp.ActiveBridgeAddr = s.proxy.ActiveBridgeAddr(inst.ID)
-	fp, fpLabel := s.fp.ResolveEffective(ctx, inst)
+	var fp *spi.DeviceFingerprintProfile
+	var fpLabel string
+	if batch != nil {
+		fp = batch.effFPs[inst.ID]
+		fpLabel = batch.effFPLabel[inst.ID]
+	} else {
+		fp, fpLabel = s.fp.ResolveEffective(ctx, inst)
+	}
 	cp.FingerprintLabel = fpLabel
 	cp.FingerprintShort = fingerprint.ShortLabel(fp)
 
@@ -386,21 +451,41 @@ func (s *Service) AnnotateForView(ctx context.Context, inst spi.ManagedInstance)
 		cp.LocalStateReady = ic.IsInstanceLocalStateReady(inst.ProfileDir)
 	}
 
-	warns := s.detectFingerprintCollisions(ctx, inst, fp)
+	var warns []string
+	if batch != nil {
+		warns = s.detectFingerprintCollisionsWithBatch(inst, fp, batch)
+	} else {
+		warns = s.detectFingerprintCollisions(ctx, inst, fp)
+	}
 	if cp.Running && strings.TrimSpace(cp.BindAccountID) != "" {
-		if others, err := s.repo.ListInstances(ctx, inst.Platform); err == nil {
-			for _, other := range others {
-				if other.ID == inst.ID || strings.TrimSpace(other.BindAccountID) == "" || other.BindAccountID == inst.BindAccountID {
-					continue
-				}
-				if s.ResolveLivePID(other) == 0 {
-					continue
-				}
-				otherSpec := s.proxy.ResolveEffectiveForInstance(ctx, other)
-				if spec.Mode == otherSpec.Mode && spec.RedactedEndpoint() == otherSpec.RedactedEndpoint() {
-					warns = append(warns, fmt.Sprintf("与运行中实例「%s」共享同一网络出口", other.Name))
-					break
-				}
+		var others []spi.ManagedInstance
+		if batch != nil {
+			others = batch.allByPlat[inst.Platform]
+		} else {
+			others, _ = s.repo.ListInstances(ctx, inst.Platform)
+		}
+		for _, other := range others {
+			if other.ID == inst.ID || strings.TrimSpace(other.BindAccountID) == "" || other.BindAccountID == inst.BindAccountID {
+				continue
+			}
+			var otherPID uint32
+			if batch != nil {
+				otherPID = batch.livePIDs[other.ID]
+			} else {
+				otherPID = s.ResolveLivePID(other)
+			}
+			if otherPID == 0 {
+				continue
+			}
+			var otherSpec spi.ResolvedProxySpec
+			if batch != nil {
+				otherSpec = batch.effProxies[other.ID]
+			} else {
+				otherSpec = s.proxy.ResolveEffectiveForInstance(ctx, other)
+			}
+			if spec.Mode == otherSpec.Mode && spec.RedactedEndpoint() == otherSpec.RedactedEndpoint() {
+				warns = append(warns, fmt.Sprintf("与运行中实例「%s」共享同一网络出口", other.Name))
+				break
 			}
 		}
 	}

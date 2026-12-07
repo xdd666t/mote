@@ -2,7 +2,6 @@ package automation
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -202,11 +201,17 @@ func (c *Coordinator) runCheckinLoop() {
 		case <-c.checkinWk:
 		case <-timer.C:
 		}
+		var checkinWG sync.WaitGroup
 		for _, plug := range c.host.AllPlugins() {
 			if cc, ok := plug.(spi.CheckinCapable); ok {
-				cc.RunDueAutoCheckins(c.bgCtx)
+				checkinWG.Add(1)
+				go func(capPlug spi.CheckinCapable) {
+					defer checkinWG.Done()
+					capPlug.RunDueAutoCheckins(c.bgCtx)
+				}(cc)
 			}
 		}
+		checkinWG.Wait()
 		timer.Reset(1 * time.Minute)
 	}
 }
@@ -246,12 +251,17 @@ func (c *Coordinator) runLiveQuotaLoop() {
 	}
 }
 
-// RefreshActiveAccountsOnly 仅刷新各平台当前激活账号，降低风控与 API 请求频率。
+// RefreshActiveAccountsOnly 仅刷新各平台当前激活账号，跨平台并行降低总等待时间，同时保持单账号风控冷却。
 func (c *Coordinator) RefreshActiveAccountsOnly(ctx context.Context) {
 	strat := c.currentRefreshStrategy(ctx)
 	if spi.IsTimeInQuietHours(strat, time.Now()) {
 		return
 	}
+	type activeTarget struct {
+		plat     string
+		activeID string
+	}
+	var targets []activeTarget
 	for _, plug := range c.host.AllPlugins() {
 		plat := plug.Descriptor().ID
 		if !c.isPlatformAutoRefreshEnabled(ctx, plat) {
@@ -268,9 +278,26 @@ func (c *Coordinator) RefreshActiveAccountsOnly(ctx context.Context) {
 			}
 			c.env.RiskGuard.MarkAutoRefreshAttempt(plat, activeID, now)
 		}
-		_ = c.host.RefreshAccount(ctx, plat, activeID, false)
-		c.EvaluateAutoGuard(ctx, plat)
+		targets = append(targets, activeTarget{plat: plat, activeID: activeID})
 	}
+	if len(targets) == 0 {
+		return
+	}
+	if len(targets) == 1 {
+		_ = c.host.RefreshAccount(ctx, targets[0].plat, targets[0].activeID, false)
+		c.EvaluateAutoGuard(ctx, targets[0].plat)
+		return
+	}
+	var wg sync.WaitGroup
+	wg.Add(len(targets))
+	for _, t := range targets {
+		go func(item activeTarget) {
+			defer wg.Done()
+			_ = c.host.RefreshAccount(ctx, item.plat, item.activeID, false)
+			c.EvaluateAutoGuard(ctx, item.plat)
+		}(t)
+	}
+	wg.Wait()
 }
 
 // RefreshAllBackground 按策略后台顺序温和刷新所有启用自动刷新的平台账号。
@@ -359,38 +386,124 @@ func (c *Coordinator) runRefreshTargetsSync(ctx context.Context, taskID, kind st
 	if total == 0 {
 		return
 	}
+	var mu sync.Mutex
 	touched := make(map[string]bool)
-	succeeded, failed := 0, 0
-	for i, t := range targets {
-		select {
-		case <-ctx.Done():
+	completed, succeeded, failed := 0, 0, 0
+	aborted := false
+
+	emitRunningLocked := func(t RefreshTarget) {
+		if taskID == "" {
 			return
-		default:
 		}
 		curLabel := spi.NonEmptyOr(t.Label, t.AccountID)
-		if taskID != "" {
-			c.host.BroadcastProgress(spi.ProgressEvent{
-				TaskID: taskID, Kind: kind, Platform: t.Platform,
-				CurrentKey: t.Key(), CurrentLabel: curLabel, Label: curLabel,
-				Done: i, Completed: i, Total: total, Succeeded: succeeded, Failed: failed,
-				Message: fmt.Sprintf("%s (%d/%d)", curLabel, i+1, total), Status: "running",
-			})
+		c.host.BroadcastProgress(spi.ProgressEvent{
+			TaskID: taskID, Kind: kind, Platform: t.Platform,
+			CurrentKey: t.Key(), CurrentLabel: curLabel, Label: curLabel,
+			Done: completed, Completed: completed, Total: total, Succeeded: succeeded, Failed: failed,
+			Message: fmt.Sprintf("%s (%d/%d)", curLabel, completed, total), Status: "running",
+		})
+	}
+
+	if kind == "batch_refresh" {
+		// 手动框选批量刷新：最多 3 路并发立即执行，无抖动延迟。
+		workers := 3
+		if total < workers {
+			workers = total
 		}
-		if err := c.host.RefreshAccount(ctx, t.Platform, t.AccountID, force); err == nil {
-			succeeded++
-			touched[t.Platform] = true
+		jobs := make(chan RefreshTarget, total)
+		for _, t := range targets {
+			jobs <- t
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for t := range jobs {
+					if ctx.Err() != nil {
+						mu.Lock()
+						aborted = true
+						mu.Unlock()
+						return
+					}
+					err := c.host.RefreshAccount(ctx, t.Platform, t.AccountID, force)
+					mu.Lock()
+					if err == nil {
+						succeeded++
+						touched[t.Platform] = true
+					} else {
+						failed++
+					}
+					completed++
+					emitRunningLocked(t)
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+	} else {
+		// 全平台/后台刷新：不同平台并发执行，同平台内保序并保留防风控抖动间隔。
+		platOrder := make([]string, 0, 4)
+		byPlat := make(map[string][]RefreshTarget, 4)
+		for _, t := range targets {
+			p := strings.ToLower(strings.TrimSpace(t.Platform))
+			if _, ok := byPlat[p]; !ok {
+				platOrder = append(platOrder, p)
+			}
+			byPlat[p] = append(byPlat[p], t)
+		}
+		runPlat := func(list []RefreshTarget) {
+			for i, t := range list {
+				if ctx.Err() != nil {
+					mu.Lock()
+					aborted = true
+					mu.Unlock()
+					return
+				}
+				if i > 0 && c.env != nil {
+					minMs, maxMs := 250, 600
+					if gentle {
+						maxMs = 900
+					}
+					if !c.env.SleepWithJitter(ctx, minMs, maxMs) {
+						mu.Lock()
+						aborted = true
+						mu.Unlock()
+						return
+					}
+				}
+				err := c.host.RefreshAccount(ctx, t.Platform, t.AccountID, force)
+				mu.Lock()
+				if err == nil {
+					succeeded++
+					touched[t.Platform] = true
+				} else {
+					failed++
+				}
+				completed++
+				emitRunningLocked(t)
+				mu.Unlock()
+			}
+		}
+		if len(platOrder) <= 1 {
+			runPlat(targets)
 		} else {
-			failed++
-		}
-		if i+1 < total && c.env != nil && kind != "batch_refresh" {
-			minMs, maxMs := 250, 600
-			if gentle {
-				maxMs = 900
+			var wg sync.WaitGroup
+			wg.Add(len(platOrder))
+			for _, p := range platOrder {
+				list := byPlat[p]
+				go func(items []RefreshTarget) {
+					defer wg.Done()
+					runPlat(items)
+				}(list)
 			}
-			if !c.env.SleepWithJitter(ctx, minMs, maxMs) {
-				return
-			}
+			wg.Wait()
 		}
+	}
+
+	if aborted {
+		return
 	}
 	for p := range touched {
 		c.EvaluateAutoGuard(ctx, p)
@@ -402,173 +515,4 @@ func (c *Coordinator) runRefreshTargetsSync(ctx context.Context, taskID, kind st
 			Message: fmt.Sprintf("已完成 %d 个账号配额刷新", total), Status: "completed",
 		})
 	}
-}
-
-// --- 通用定时唤醒管理 ---
-
-func (c *Coordinator) UpsertWakeupTask(ctx context.Context, in spi.WakeupTaskInput) (spi.WakeupTask, error) {
-	plat := strings.ToLower(strings.TrimSpace(in.Platform))
-	if plat == "" {
-		return spi.WakeupTask{}, errors.New("平台标识不能为空")
-	}
-	mode := strings.ToLower(strings.TrimSpace(in.Mode))
-	if mode != "on_reset" {
-		mode = "schedule"
-	}
-	task := spi.WakeupTask{
-		ID:         strings.TrimSpace(in.ID),
-		Platform:   plat,
-		Name:       strings.TrimSpace(in.Name),
-		Enabled:    in.Enabled,
-		Mode:       mode,
-		Times:      in.Times,
-		AccountIDs: in.AccountIDs,
-		Model:      strings.TrimSpace(in.Model),
-		CreatedAt:  time.Now().UnixMilli(),
-	}
-	if task.ID == "" {
-		task.ID = "wk_" + spi.RandomHex(6)
-	}
-	if task.Name == "" {
-		task.Name = plat + " 定时唤醒"
-	}
-	if err := c.repo.SaveWakeupTask(ctx, task); err != nil {
-		return spi.WakeupTask{}, err
-	}
-	c.WakeWakeupLoop()
-	return task, nil
-}
-
-func (c *Coordinator) DeleteWakeupTask(ctx context.Context, id string) error {
-	return c.repo.DeleteWakeupTask(ctx, id)
-}
-
-func (c *Coordinator) ListWakeupHistory(ctx context.Context, platform string) ([]spi.WakeupHistoryEntry, error) {
-	return c.repo.ListWakeupHistory(ctx, platform)
-}
-
-func (c *Coordinator) RunWakeupTaskNow(ctx context.Context, id string) (spi.WakeupHistoryEntry, error) {
-	tasks, err := c.repo.ListWakeupTasks(ctx, "all")
-	if err != nil {
-		return spi.WakeupHistoryEntry{}, err
-	}
-	for _, t := range tasks {
-		if t.ID == id {
-			return c.executeWakeupTask(ctx, t, "manual"), nil
-		}
-	}
-	return spi.WakeupHistoryEntry{}, errors.New("未找到指定的唤醒任务")
-}
-
-func (c *Coordinator) tickWakeupTasks(ctx context.Context) {
-	tasks, err := c.repo.ListWakeupTasks(ctx, "all")
-	if err != nil || len(tasks) == 0 {
-		return
-	}
-	now := time.Now()
-	nowMs := now.UnixMilli()
-	hhmm := now.Format("15:04")
-	for _, t := range tasks {
-		if !t.Enabled {
-			continue
-		}
-		if t.LastRunAt > 0 && nowMs-t.LastRunAt < 2*60*1000 {
-			continue
-		}
-		due := false
-		if t.Mode == "on_reset" {
-			due = c.hasResetDueAccount(ctx, t, nowMs)
-		} else {
-			for _, tm := range t.Times {
-				if strings.TrimSpace(tm) == hhmm {
-					due = true
-					break
-				}
-			}
-		}
-		if due {
-			c.executeWakeupTask(ctx, t, "scheduled")
-		}
-	}
-}
-
-func (c *Coordinator) hasResetDueAccount(ctx context.Context, task spi.WakeupTask, nowMs int64) bool {
-	plug, ok := c.host.Plugin(task.Platform)
-	if !ok {
-		return false
-	}
-	accs, _ := c.repo.ListAccounts(ctx, task.Platform)
-	idSet := make(map[string]bool, len(task.AccountIDs))
-	for _, id := range task.AccountIDs {
-		idSet[id] = true
-	}
-	for _, a := range accs {
-		if len(idSet) > 0 && !idSet[a.ID] {
-			continue
-		}
-		proj := plug.ProjectAccount(a, nowMs)
-		if proj.ResetAtMs > 0 && proj.ResetAtMs <= nowMs && proj.ResetAtMs > task.LastRunAt {
-			return true
-		}
-	}
-	return false
-}
-
-func (c *Coordinator) executeWakeupTask(ctx context.Context, task spi.WakeupTask, trigger string) spi.WakeupHistoryEntry {
-	startMs := time.Now().UnixMilli()
-	entry := spi.WakeupHistoryEntry{
-		ID:         "wh_" + spi.RandomHex(6),
-		TaskID:     task.ID,
-		TaskName:   task.Name,
-		Platform:   task.Platform,
-		Trigger:    trigger,
-		ExecutedAt: startMs,
-	}
-	plug, ok := c.host.Plugin(task.Platform)
-	if !ok {
-		entry.Summary = "平台未注册"
-		entry.DurationMs = time.Now().UnixMilli() - startMs
-		_ = c.repo.AppendWakeupHistory(ctx, entry)
-		return entry
-	}
-	wc, ok := plug.(spi.WakeupCapable)
-	if !ok {
-		entry.Summary = "当前平台不支持唤醒请求"
-		entry.DurationMs = time.Now().UnixMilli() - startMs
-		_ = c.repo.AppendWakeupHistory(ctx, entry)
-		return entry
-	}
-	accs, _ := c.repo.ListAccounts(ctx, task.Platform)
-	idFilter := make(map[string]bool, len(task.AccountIDs))
-	for _, id := range task.AccountIDs {
-		idFilter[id] = true
-	}
-	for _, a := range accs {
-		if len(idFilter) > 0 && !idFilter[a.ID] {
-			continue
-		}
-		entry.Total++
-		if err := wc.WakeupAccount(ctx, a, task.Model); err != nil {
-			entry.Failed++
-		} else {
-			entry.Succeeded++
-		}
-	}
-	nowMs := time.Now().UnixMilli()
-	entry.DurationMs = nowMs - startMs
-	entry.Summary = fmt.Sprintf("成功 %d / 失败 %d", entry.Succeeded, entry.Failed)
-	task.LastRunAt = nowMs
-	task.LastStatus = "ok"
-	if entry.Failed > 0 && entry.Succeeded == 0 {
-		task.LastStatus = "failed"
-	} else if entry.Failed > 0 {
-		task.LastStatus = "partial"
-	}
-	task.LastSummary = entry.Summary
-	_ = c.repo.SaveWakeupTask(ctx, task)
-	_ = c.repo.AppendWakeupHistory(ctx, entry)
-	if c.host != nil {
-		c.host.NotifyPlatformChanged(task.Platform)
-	}
-	return entry
 }

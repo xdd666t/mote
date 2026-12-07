@@ -104,6 +104,8 @@ type Server struct {
 	listener     net.Listener
 	baseURL      string
 	endpointPath string
+	stopCtx      context.Context
+	stopCancel   context.CancelFunc
 	stopCh       chan struct{}
 	stopOnce     sync.Once
 }
@@ -119,6 +121,7 @@ func NewServer(cfg ServerConfig) *Server {
 	if stageDir == "" && cfg.DataDir != "" {
 		stageDir = filepath.Join(cfg.DataDir, "temp", "staged")
 	}
+	stopCtx, stopCancel := context.WithCancel(context.Background())
 	return &Server{
 		cfg:          cfg,
 		handlers:     make(map[string]HandlerFunc),
@@ -126,6 +129,8 @@ func NewServer(cfg ServerConfig) *Server {
 		fileRegistry: NewLocalFileRegistry(stageDir),
 		subscribers:  make(map[uint64]chan BroadcastEvent),
 		endpointPath: filepath.Join(cfg.DataDir, endpointFileName),
+		stopCtx:      stopCtx,
+		stopCancel:   stopCancel,
 		stopCh:       make(chan struct{}),
 	}
 }
@@ -268,6 +273,9 @@ func (s *Server) Start() error {
 	s.httpServer = &http.Server{
 		Handler:           s.withLocalCORS(mux),
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext: func(net.Listener) context.Context {
+			return s.stopCtx
+		},
 	}
 
 	if s.cfg.DataDir != "" {
@@ -296,6 +304,9 @@ func (s *Server) SessionToken() string {
 
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.stopOnce.Do(func() {
+		if s.stopCancel != nil {
+			s.stopCancel()
+		}
 		close(s.stopCh)
 	})
 	if s.cfg.DataDir != "" {
@@ -303,7 +314,18 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	if s.httpServer != nil {
 		s.httpServer.SetKeepAlivesEnabled(false)
-		if err := s.httpServer.Shutdown(ctx); err != nil {
+		const maxHTTPGrace = 500 * time.Millisecond
+		shutCtx := ctx
+		var cancel context.CancelFunc
+		if shutCtx == nil {
+			shutCtx, cancel = context.WithTimeout(context.Background(), maxHTTPGrace)
+		} else if dl, ok := shutCtx.Deadline(); !ok || time.Until(dl) > maxHTTPGrace {
+			shutCtx, cancel = context.WithTimeout(shutCtx, maxHTTPGrace)
+		}
+		if cancel != nil {
+			defer cancel()
+		}
+		if err := s.httpServer.Shutdown(shutCtx); err != nil {
 			_ = s.httpServer.Close()
 			return err
 		}

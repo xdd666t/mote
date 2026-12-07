@@ -46,9 +46,10 @@ func scanStoredAccount(scanner interface{ Scan(dest ...any) error }) (spi.Stored
 
 func (r *Repository) ListAccounts(ctx context.Context, platform string) ([]spi.StoredAccount, error) {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
+	rdb := r.reader()
+	r.mu.RUnlock()
 	p := normPlatform(platform)
-	rows, err := r.db.QueryContext(ctx, `SELECT `+accountSelectCols+` FROM ai_accounts WHERE platform = ? ORDER BY priority ASC, created_at ASC`, p)
+	rows, err := rdb.QueryContext(ctx, `SELECT `+accountSelectCols+` FROM ai_accounts WHERE platform = ? ORDER BY priority ASC, created_at ASC`, p)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +67,9 @@ func (r *Repository) ListAccounts(ctx context.Context, platform string) ([]spi.S
 
 func (r *Repository) ListAllAccounts(ctx context.Context) ([]spi.StoredAccount, error) {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	rows, err := r.db.QueryContext(ctx, `SELECT `+accountSelectCols+` FROM ai_accounts ORDER BY platform ASC, priority ASC, created_at ASC`)
+	rdb := r.reader()
+	r.mu.RUnlock()
+	rows, err := rdb.QueryContext(ctx, `SELECT `+accountSelectCols+` FROM ai_accounts ORDER BY platform ASC, priority ASC, created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -85,8 +87,9 @@ func (r *Repository) ListAllAccounts(ctx context.Context) ([]spi.StoredAccount, 
 
 func (r *Repository) GetAccount(ctx context.Context, platform, id string) (spi.StoredAccount, bool, error) {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	row := r.db.QueryRowContext(ctx, `SELECT `+accountSelectCols+` FROM ai_accounts WHERE platform = ? AND id = ?`, normPlatform(platform), strings.TrimSpace(id))
+	rdb := r.reader()
+	r.mu.RUnlock()
+	row := rdb.QueryRowContext(ctx, `SELECT `+accountSelectCols+` FROM ai_accounts WHERE platform = ? AND id = ?`, normPlatform(platform), strings.TrimSpace(id))
 	acc, err := scanStoredAccount(row)
 	if err == sql.ErrNoRows {
 		return spi.StoredAccount{}, false, nil
@@ -518,9 +521,10 @@ func (r *Repository) TouchLastSwitched(ctx context.Context, platform, accountID 
 
 func (r *Repository) GetActiveAccountID(ctx context.Context, platform string) string {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
+	rdb := r.reader()
+	r.mu.RUnlock()
 	var id string
-	_ = r.db.QueryRowContext(ctx, `SELECT account_id FROM ai_active_accounts WHERE platform = ?`, normPlatform(platform)).Scan(&id)
+	_ = rdb.QueryRowContext(ctx, `SELECT account_id FROM ai_active_accounts WHERE platform = ?`, normPlatform(platform)).Scan(&id)
 	return id
 }
 
@@ -542,9 +546,10 @@ func (r *Repository) SetActiveAccountID(ctx context.Context, platform, accountID
 
 func (r *Repository) ListActiveAccountIDs(ctx context.Context) map[string]string {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
+	rdb := r.reader()
+	r.mu.RUnlock()
 	out := make(map[string]string)
-	rows, err := r.db.QueryContext(ctx, `SELECT platform, account_id FROM ai_active_accounts`)
+	rows, err := rdb.QueryContext(ctx, `SELECT platform, account_id FROM ai_active_accounts`)
 	if err != nil {
 		return out
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -221,11 +222,18 @@ func (rt *Runtime) RunAllDueCheckins(ctx context.Context, trigger string, includ
 	summary, runErr := rt.runAccountBatch(ctx, targets, firstNonEmpty(trigger, "manual"), true)
 
 	if includeAI && rt.aiCheckins != nil {
+		trig := firstNonEmpty(trigger, "freebies_batch")
+		var aiWG sync.WaitGroup
 		for _, p := range rt.aiCheckins.SummarizeCheckins(ctx) {
 			if p.PendingCount > 0 {
-				_, _ = rt.aiCheckins.TriggerPlatformCheckinAll(ctx, p.PlatformID, firstNonEmpty(trigger, "freebies_batch"))
+				aiWG.Add(1)
+				go func(platID string) {
+					defer aiWG.Done()
+					_, _ = rt.aiCheckins.TriggerPlatformCheckinAll(ctx, platID, trig)
+				}(p.PlatformID)
 			}
 		}
+		aiWG.Wait()
 	}
 	rt.notifyUpdated()
 	return summary, runErr

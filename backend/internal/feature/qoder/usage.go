@@ -3,7 +3,6 @@ package qoder
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -22,7 +21,6 @@ import (
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
-	"mote/backend/internal/ai/usage"
 	"mote/backend/internal/core/persistence"
 )
 
@@ -48,6 +46,7 @@ type fileEventsEntry struct {
 // qoderUsageScanner 双源只读增量扫描 Qoder/QoderCN local.db（仅元数据，绝不读正文）与 ~/.qoder/projects JSONL。
 type qoderUsageScanner struct {
 	mu           sync.Mutex
+	ioMu         sync.Mutex
 	cacheDir     string
 	loadedDisk   bool
 	fileCache    map[string]fileEventsEntry
@@ -109,60 +108,54 @@ func (s *qoderUsageScanner) loadDiskLocked() {
 	}
 }
 
-func (s *qoderUsageScanner) flushDiskLocked() {
-	if s.cacheDir == "" || !s.dirtyDisk {
+func (s *qoderUsageScanner) flushSnapshot(files map[string]fileEventsEntry, archive []spi.UsageEvent) {
+	if s.cacheDir == "" {
 		return
 	}
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
 	_ = os.MkdirAll(s.cacheDir, 0o700)
 	if b, err := json.Marshal(struct {
 		Version int                        `json:"version"`
 		Files   map[string]fileEventsEntry `json:"files"`
-	}{Version: qoderUsageCacheVersion, Files: s.fileCache}); err == nil {
+	}{Version: qoderUsageCacheVersion, Files: files}); err == nil {
 		_ = persistence.AtomicWriteFile(filepath.Join(s.cacheDir, "qoder_events_cache_v1.json"), b, 0o600)
 	}
-	if b, err := json.Marshal(s.archive); err == nil {
+	if b, err := json.Marshal(archive); err == nil {
 		_ = persistence.AtomicWriteFile(filepath.Join(s.cacheDir, "qoder_usage_archive_v1.json"), b, 0o600)
 	}
-	s.dirtyDisk = false
 }
 
 func (s *qoderUsageScanner) Scan(sources []qoderLocalSource, force bool) []spi.UsageEvent {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.loadDiskLocked()
-
 	nowMs := time.Now().UnixMilli()
 	if !force && s.lastScanAt > 0 && nowMs-s.lastScanAt < qoderScanMinIntervalMs && s.cachedEvents != nil {
-		return append([]spi.UsageEvent(nil), s.cachedEvents...)
+		cp := append([]spi.UsageEvent(nil), s.cachedEvents...)
+		s.mu.Unlock()
+		return cp
 	}
+	s.mu.Unlock()
 
+	type qoderCand struct {
+		path    string
+		key     string
+		stamp   string
+		channel string
+		isDB    bool
+	}
+	cands := make([]qoderCand, 0, 32)
 	activePaths := map[string]struct{}{}
-	unique := map[string]spi.UsageEvent{}
-	changed := false
-
 	for _, src := range sources {
 		if src.DBPath != "" && hostenv.FileExistsRegular(src.DBPath) {
 			key := strings.ToLower(filepath.ToSlash(src.DBPath))
 			activePaths[key] = struct{}{}
-			stamp := fileStamp(src.DBPath) + "|" + fileStamp(src.DBPath+"-wal")
-			cached, hasCached := s.fileCache[key]
-			var evs []spi.UsageEvent
-			if force || !hasCached || cached.Stamp != stamp {
-				if parsed, ok := readLocalDBEvents(src.DBPath, src.Channel); ok {
-					evs = parsed
-					s.fileCache[key] = fileEventsEntry{Stamp: stamp, Events: parsed}
-					changed = true
-				} else if hasCached {
-					evs = cached.Events
-				}
-			} else {
-				evs = cached.Events
-			}
-			for _, ev := range evs {
-				unique[ev.ID] = ev
-			}
+			cands = append(cands, qoderCand{
+				path: src.DBPath, key: key,
+				stamp: fileStamp(src.DBPath) + "|" + fileStamp(src.DBPath+"-wal"),
+				channel: src.Channel, isDB: true,
+			})
 		}
-
 		if src.CLIDir != "" {
 			if st, err := os.Stat(src.CLIDir); err == nil && st.IsDir() {
 				_ = filepath.WalkDir(src.CLIDir, func(path string, d fs.DirEntry, err error) error {
@@ -171,36 +164,82 @@ func (s *qoderUsageScanner) Scan(sources []qoderLocalSource, force bool) []spi.U
 					}
 					key := strings.ToLower(filepath.ToSlash(path))
 					activePaths[key] = struct{}{}
-					stamp := fileStamp(path)
-					cached, hasCached := s.fileCache[key]
-					var evs []spi.UsageEvent
-					if force || !hasCached || cached.Stamp != stamp {
-						if parsed, ok := parseCLIJSONL(path, src.Channel); ok {
-							evs = parsed
-							s.fileCache[key] = fileEventsEntry{Stamp: stamp, Events: parsed}
-							changed = true
-						} else if hasCached {
-							evs = cached.Events
-						}
-					} else {
-						evs = cached.Events
-					}
-					for _, ev := range evs {
-						unique[ev.ID] = ev
-					}
+					cands = append(cands, qoderCand{
+						path: path, key: key, stamp: fileStamp(path), channel: src.Channel,
+					})
 					return nil
 				})
 			}
 		}
 	}
 
+	s.mu.Lock()
+	cachedHits := make(map[string][]spi.UsageEvent, len(cands))
+	toParse := make([]qoderCand, 0, 8)
+	for _, c := range cands {
+		if ent, ok := s.fileCache[c.key]; !force && ok && ent.Stamp == c.stamp {
+			cachedHits[c.key] = ent.Events
+		} else {
+			toParse = append(toParse, c)
+		}
+	}
+	s.mu.Unlock()
+
+	type parseRes struct {
+		evs []spi.UsageEvent
+		ok  bool
+	}
+	parsed := make([]parseRes, len(toParse))
+	if len(toParse) > 0 {
+		workers := min(len(toParse), max(2, min(runtime.NumCPU(), 6)))
+		ch := make(chan int, len(toParse))
+		for i := range toParse {
+			ch <- i
+		}
+		close(ch)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for i := range ch {
+					c := toParse[i]
+					if c.isDB {
+						evs, ok := readLocalDBEvents(c.path, c.channel)
+						parsed[i] = parseRes{evs: evs, ok: ok}
+					} else {
+						evs, ok := parseCLIJSONL(c.path, c.channel)
+						parsed[i] = parseRes{evs: evs, ok: ok}
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
+	s.mu.Lock()
+	changed := false
+	for i, c := range toParse {
+		if parsed[i].ok {
+			s.fileCache[c.key] = fileEventsEntry{Stamp: c.stamp, Events: parsed[i].evs}
+			cachedHits[c.key] = parsed[i].evs
+			changed = true
+		} else if prev, ok := s.fileCache[c.key]; ok {
+			cachedHits[c.key] = prev.Events
+		}
+	}
 	for k := range s.fileCache {
 		if _, ok := activePaths[k]; !ok {
 			delete(s.fileCache, k)
 			changed = true
 		}
 	}
-
+	unique := map[string]spi.UsageEvent{}
+	for _, c := range cands {
+		for _, ev := range cachedHits[c.key] {
+			unique[ev.ID] = ev
+		}
+	}
 	cutoff := nowMs - qoderArchiveRetMs
 	for _, ev := range s.archive {
 		if ev.TimestampMs >= cutoff {
@@ -209,7 +248,6 @@ func (s *qoderUsageScanner) Scan(sources []qoderLocalSource, force bool) []spi.U
 			}
 		}
 	}
-
 	all := make([]spi.UsageEvent, 0, len(unique))
 	for _, ev := range unique {
 		all = append(all, ev)
@@ -220,18 +258,26 @@ func (s *qoderUsageScanner) Scan(sources []qoderLocalSource, force bool) []spi.U
 		}
 		return all[i].ID < all[j].ID
 	})
-
+	var filesSnap map[string]fileEventsEntry
+	var archSnap []spi.UsageEvent
 	if changed {
-		lim := len(all)
-		if lim > qoderArchiveMaxReqs {
-			lim = qoderArchiveMaxReqs
-		}
+		lim := min(len(all), qoderArchiveMaxReqs)
 		s.archive = append([]spi.UsageEvent(nil), all[:lim]...)
-		s.dirtyDisk = true
-		s.flushDiskLocked()
+		if s.cacheDir != "" {
+			filesSnap = make(map[string]fileEventsEntry, len(s.fileCache))
+			for k, v := range s.fileCache {
+				filesSnap[k] = v
+			}
+			archSnap = append([]spi.UsageEvent(nil), s.archive...)
+		}
 	}
 	s.cachedEvents = all
 	s.lastScanAt = nowMs
+	s.mu.Unlock()
+
+	if filesSnap != nil {
+		s.flushSnapshot(filesSnap, archSnap)
+	}
 	return append([]spi.UsageEvent(nil), all...)
 }
 
@@ -496,53 +542,4 @@ func extractUsageMap(doc map[string]any) map[string]any {
 		}
 	}
 	return nil
-}
-
-// --- UsageCapable ---
-
-func (p *Plugin) UsageCapabilities() spi.UsageCapabilities {
-	return spi.UsageCapabilities{
-		Platform: PlatformID, Mode: "token_session", SourceKind: "local_db", SourceLabel: "Qoder 本地会话数据库 + CLI JSONL",
-		HasCacheMetrics: true, HasBucketPrediction: true, HasPricingTable: true, CanManualSync: true,
-		DataSourceHint: "只读增量解析 Qoder/QoderCN local.db token_info 元数据（不读取正文）与 CLI projects JSONL",
-	}
-}
-
-func (p *Plugin) PricingRates() []spi.PricingRate { return usage.DefaultStandardLLMRates() }
-
-func (p *Plugin) UsageAccountKey(acc spi.StoredAccount) string {
-	pl := decodePayload(acc)
-	return strings.ToLower(strings.TrimSpace(spi.NonEmptyOr(acc.Identity, spi.NonEmptyOr(pl.DisplayName, spi.NonEmptyOr(pl.UserID, acc.ID)))))
-}
-
-func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (spi.UsageScanResult, error) {
-	if p.scanner == nil {
-		return spi.UsageScanResult{SyncStatus: "ok"}, nil
-	}
-	rawEvents := p.scanner.Scan(p.usageSources(), req.ForceReparseAll || req.BypassThrottle)
-	accs, _ := p.svc.Store.ListAccounts(ctx)
-	channelCount := map[string]int{}
-	channelSingle := map[string]string{}
-	for _, a := range accs {
-		ch := decodePayload(a).Channel
-		channelCount[ch]++
-		channelSingle[ch] = p.UsageAccountKey(a)
-	}
-	for i := range rawEvents {
-		ch := spi.NonEmptyOr(rawEvents[i].Kind, ChannelGlobal)
-		if p.svc.Events != nil {
-			if manual := p.svc.Events.LookupManualAttribution(PlatformID, rawEvents[i].ConversationID); manual != "" {
-				rawEvents[i].AccountEmail = manual
-				continue
-			}
-			if attr := p.svc.Events.LookupUsageTimeline(ch, rawEvents[i].TimestampMs); attr != "" {
-				rawEvents[i].AccountEmail = attr
-				continue
-			}
-		}
-		if channelCount[ch] == 1 {
-			rawEvents[i].AccountEmail = channelSingle[ch]
-		}
-	}
-	return spi.UsageScanResult{Events: rawEvents, SyncStatus: "ok"}, nil
 }

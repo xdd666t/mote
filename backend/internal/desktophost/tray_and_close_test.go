@@ -1,6 +1,8 @@
 package desktophost
 
 import (
+	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -43,4 +45,50 @@ func TestTrayControllerCloseStopsRetryCleanly(t *testing.T) {
 	// Close 应立即终止后台等待协程，不泄漏、不竞态
 	ctrl.Close()
 	ctrl.Close()
+}
+
+func TestExitCoordinatorClosesTrayBeforeBackendShutdownAndIsIdempotent(t *testing.T) {
+	var events []string
+	coord := NewExitCoordinator(ExitHooks{
+		CloseTray:      func() { events = append(events, "tray") },
+		CloseTaskbar:   func() { events = append(events, "taskbar") },
+		CloseWindows:   func() { events = append(events, "windows") },
+		UnsubscribeIPC: func() { events = append(events, "unsub") },
+		ShutdownBackend: func(ctx context.Context) {
+			if _, ok := ctx.Deadline(); !ok {
+				t.Errorf("expected bounded shutdown context with deadline")
+			}
+			events = append(events, "backend")
+		},
+		QuitLoop: func() { events = append(events, "quit") },
+	})
+
+	coord.BeginExit(500 * time.Millisecond)
+	coord.BeginExit(500 * time.Millisecond)
+	coord.OnWillQuit(500 * time.Millisecond)
+
+	want := []string{"tray", "taskbar", "windows", "unsub", "backend", "quit"}
+	if !reflect.DeepEqual(events, want) {
+		t.Fatalf("unexpected exit order: got %v, want %v", events, want)
+	}
+}
+
+func TestExitCoordinatorOnWillQuitDirectPath(t *testing.T) {
+	var events []string
+	coord := NewExitCoordinator(ExitHooks{
+		CloseTray:       func() { events = append(events, "tray") },
+		CloseTaskbar:    func() { events = append(events, "taskbar") },
+		CloseWindows:    func() { events = append(events, "windows") },
+		UnsubscribeIPC:  func() { events = append(events, "unsub") },
+		ShutdownBackend: func(context.Context) { events = append(events, "backend") },
+		QuitLoop:        func() { events = append(events, "quit") },
+	})
+
+	coord.OnWillQuit(500 * time.Millisecond)
+	coord.OnWillQuit(500 * time.Millisecond)
+
+	want := []string{"tray", "taskbar", "windows", "unsub", "backend"}
+	if !reflect.DeepEqual(events, want) {
+		t.Fatalf("unexpected OnWillQuit order: got %v, want %v", events, want)
+	}
 }

@@ -24,19 +24,31 @@ const SYSTOOLS_ITEM: MoteSideNavItem = {
   fullLabel: "系统工具",
   status: SideNavItemStatus.Pinned,
   removable: true,
-  showDragHandle: false,
+  showDragHandle: true,
+};
+
+const FREEBIES_ITEM: MoteSideNavItem = {
+  routeId: "freebies",
+  label: "羊毛雷达",
+  fullLabel: "羊毛雷达",
+  status: SideNavItemStatus.Pinned,
+  removable: true,
+  showDragHandle: true,
 };
 
 describe("SideNav divider and fixed bottom utility section", () => {
-  it("renders horizontal divider above [systools, toolbox] without right-click quick-remove prompt", () => {
+  it("renders horizontal divider above [systools, freebies, toolbox] with independent bottom sorting and fixed toolbox", () => {
+    const onMoveItem = vi.fn();
+    const onMoveBottomItem = vi.fn();
     const { rerender } = render(
       <SideNav
         items={MAIN_ITEMS}
-        bottomItems={[SYSTOOLS_ITEM]}
+        bottomItems={[SYSTOOLS_ITEM, FREEBIES_ITEM]}
         selectedRouteId="ai-overview"
         compactSidebar={false}
         onSelect={vi.fn()}
-        onMoveItem={vi.fn()}
+        onMoveItem={onMoveItem}
+        onMoveBottomItem={onMoveBottomItem}
       />,
     );
 
@@ -44,19 +56,30 @@ describe("SideNav divider and fixed bottom utility section", () => {
     const bottomGroup = screen.getByTestId(ShellTestTags.bottomGroup);
     const mainBtn = screen.getByTestId(ShellTestTags.item("ai-overview"));
     const systoolsBtn = within(bottomGroup).getByTestId(ShellTestTags.item("systools"));
+    const freebiesBtn = within(bottomGroup).getByTestId(ShellTestTags.item("freebies"));
     const toolboxBtn = within(bottomGroup).getByTestId(ShellTestTags.item("toolbox"));
 
     expect(Boolean(mainBtn.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(Boolean(divider.compareDocumentPosition(bottomGroup) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    expect(Boolean(systoolsBtn.compareDocumentPosition(toolboxBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    expect(within(systoolsBtn).queryByTestId(ShellTestTags.dragHandle("systools"))).toBeNull();
+    expect(Boolean(systoolsBtn.compareDocumentPosition(freebiesBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(freebiesBtn.compareDocumentPosition(toolboxBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(within(systoolsBtn).getByTestId(ShellTestTags.dragHandle("systools"))).toBeTruthy();
+    expect(within(freebiesBtn).getByTestId(ShellTestTags.dragHandle("freebies"))).toBeTruthy();
+    expect(within(toolboxBtn).queryByTestId(ShellTestTags.dragHandle("toolbox"))).toBeNull();
     expect(mainBtn.getAttribute("title")).toBe("AI 账号与额度总览");
     expect(systoolsBtn.getAttribute("title")).toBe("系统工具");
+
+    // 底部工具项仅在组内排序，不触发上方主列表排序，且百宝箱始终固定在底部
+    fireEvent.dragStart(freebiesBtn);
+    fireEvent.dragOver(systoolsBtn);
+    fireEvent.drop(systoolsBtn);
+    expect(onMoveBottomItem).toHaveBeenCalledWith(1, 0);
+    expect(onMoveItem).not.toHaveBeenCalled();
 
     fireEvent.contextMenu(systoolsBtn);
     expect(within(bottomGroup).queryByTestId("side-nav-quick-remove-systools")).toBeNull();
 
-    // 在百宝箱工作台移除系统工具后保留分割线且百宝箱仍处于底部区域
+    // 在百宝箱工作台移除底部工具项后保留分割线且百宝箱仍处于底部区域
     rerender(
       <SideNav
         items={MAIN_ITEMS}
@@ -64,7 +87,8 @@ describe("SideNav divider and fixed bottom utility section", () => {
         selectedRouteId="ai-overview"
         compactSidebar={false}
         onSelect={vi.fn()}
-        onMoveItem={vi.fn()}
+        onMoveItem={onMoveItem}
+        onMoveBottomItem={onMoveBottomItem}
       />,
     );
     expect(screen.getByTestId(ShellTestTags.bottomDivider)).toBeTruthy();

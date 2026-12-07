@@ -74,6 +74,12 @@ type RuntimeGraph struct {
 	trayContributors   []contract.TrayContributor
 	onTrayUpdated      func(contract.TrayContribution)
 
+	uiSyncMu       sync.Mutex
+	uiSyncClosed   bool
+	uiSyncTimer    *time.Timer
+	pendingTaskbar bool
+	pendingTray    bool
+
 	shutdownOnce sync.Once
 }
 
@@ -135,11 +141,10 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 
 	broadcast := func(topic string, payload any) {
 		g.RPCServer.Broadcast(topic, payload)
-		if (topic == "ai.overview.updated" || topic == "ai.platform.updated") && g.SysToolsRuntime != nil && g.AIRuntime != nil {
-			g.SysToolsRuntime.NotifyAIQuotaUpdated(g.AIRuntime.BuildTaskbarQuotaSnapshot())
-		}
-		if (topic == "ai.overview.updated" || topic == "ai.platform.updated" || topic == "systools.taskbarState" || topic == "freebies.updated") && g.onTrayUpdated != nil {
-			g.onTrayUpdated(g.TrayContribution())
+		needTaskbar := (topic == "ai.overview.updated" || topic == "ai.platform.updated") && g.SysToolsRuntime != nil && g.AIRuntime != nil
+		needTray := (topic == "ai.overview.updated" || topic == "ai.platform.updated" || topic == "systools.taskbarState" || topic == "freebies.updated") && g.onTrayUpdated != nil
+		if needTaskbar || needTray {
+			g.scheduleNativeUISync(needTaskbar, needTray)
 		}
 	}
 
@@ -439,44 +444,65 @@ func (g *RuntimeGraph) BuildSmokeSnapshot() map[string]any {
 	}
 }
 
-func (g *RuntimeGraph) Shutdown(ctx context.Context) error {
-	var firstErr error
-	g.shutdownOnce.Do(func() {
-		if g.RPCServer != nil {
-			if err := g.RPCServer.Shutdown(ctx); err != nil && firstErr == nil {
-				firstErr = err
-			}
+func (g *RuntimeGraph) scheduleNativeUISync(needTaskbar, needTray bool) {
+	if g == nil || (!needTaskbar && !needTray) {
+		return
+	}
+	g.uiSyncMu.Lock()
+	if g.uiSyncClosed {
+		g.uiSyncMu.Unlock()
+		return
+	}
+	if needTaskbar {
+		g.pendingTaskbar = true
+	}
+	if needTray {
+		g.pendingTray = true
+	}
+	if g.uiSyncTimer != nil {
+		g.uiSyncTimer.Reset(120 * time.Millisecond)
+		g.uiSyncMu.Unlock()
+		return
+	}
+	g.uiSyncTimer = time.AfterFunc(120*time.Millisecond, func() {
+		g.uiSyncMu.Lock()
+		if g.uiSyncClosed {
+			g.uiSyncTimer = nil
+			g.pendingTaskbar = false
+			g.pendingTray = false
+			g.uiSyncMu.Unlock()
+			return
 		}
-		if g.AIRuntime != nil {
-			g.AIRuntime.Close()
+		doTaskbar := g.pendingTaskbar
+		doTray := g.pendingTray
+		g.pendingTaskbar = false
+		g.pendingTray = false
+		g.uiSyncTimer = nil
+		g.uiSyncMu.Unlock()
+
+		if doTaskbar && g.SysToolsRuntime != nil && g.AIRuntime != nil {
+			g.SysToolsRuntime.NotifyAIQuotaUpdated(g.AIRuntime.BuildTaskbarQuotaSnapshot())
 		}
-		if g.UpdaterRuntime != nil {
-			if err := g.UpdaterRuntime.Shutdown(ctx); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
-		if g.SysToolsRuntime != nil {
-			_ = g.SysToolsRuntime.Shutdown(ctx)
-		}
-		if g.FreebiesRuntime != nil {
-			_ = g.FreebiesRuntime.Shutdown(ctx)
-		}
-		if g.BoundlessRuntime != nil {
-			_ = g.BoundlessRuntime.Shutdown(ctx)
-		}
-		if g.WebdavRuntime != nil {
-			_ = g.WebdavRuntime.Shutdown(ctx)
-		}
-		if g.HTTPClient != nil {
-			g.HTTPClient.CloseIdleConnections()
-		}
-		if g.Store != nil {
-			if err := g.Store.Close(); err != nil && firstErr == nil {
-				firstErr = err
-			}
+		if doTray && g.onTrayUpdated != nil {
+			g.onTrayUpdated(g.TrayContribution())
 		}
 	})
-	return firstErr
+	g.uiSyncMu.Unlock()
+}
+
+func (g *RuntimeGraph) stopNativeUISync() {
+	if g == nil {
+		return
+	}
+	g.uiSyncMu.Lock()
+	g.uiSyncClosed = true
+	if g.uiSyncTimer != nil {
+		g.uiSyncTimer.Stop()
+		g.uiSyncTimer = nil
+	}
+	g.pendingTaskbar = false
+	g.pendingTray = false
+	g.uiSyncMu.Unlock()
 }
 
 func (g *RuntimeGraph) VerifyCatalogAlignment() error {

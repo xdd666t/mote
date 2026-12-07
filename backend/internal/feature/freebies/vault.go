@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -77,6 +79,10 @@ func (rt *Runtime) DeleteVaultKey(ctx context.Context, id string) error {
 
 // ProbeVaultKey 对单条免费 API Key 执行受控轻量探活（/v1/models 或自定义探活地址，12s 超时）。
 func (rt *Runtime) ProbeVaultKey(ctx context.Context, id string) (VaultKeyView, error) {
+	return rt.probeVaultKeyInternal(ctx, id, true)
+}
+
+func (rt *Runtime) probeVaultKeyInternal(ctx context.Context, id string, notify bool) (VaultKeyView, error) {
 	rec, ok, err := rt.repo.getVaultKey(ctx, strings.TrimSpace(id))
 	if err != nil {
 		return VaultKeyView{}, err
@@ -90,7 +96,9 @@ func (rt *Runtime) ProbeVaultKey(ctx context.Context, id string) (VaultKeyView, 
 		rec.LastProbeAt = nowMs
 		rec.LastError = "该免费额度已过设定到期时间"
 		saved, _ := rt.repo.saveVaultKey(ctx, rec)
-		rt.notifyUpdated()
+		if notify {
+			rt.notifyUpdated()
+		}
 		return toVaultKeyView(saved), nil
 	}
 
@@ -133,7 +141,9 @@ func (rt *Runtime) ProbeVaultKey(ctx context.Context, id string) (VaultKeyView, 
 		rec.LastLatencyMs = 0
 		rec.LastError = scrubLogMessage(err.Error())
 		saved, _ := rt.repo.saveVaultKey(ctx, rec)
-		rt.notifyUpdated()
+		if notify {
+			rt.notifyUpdated()
+		}
 		return toVaultKeyView(saved), nil
 	}
 	raw, readErr := readHTTPResponseBody(resp)
@@ -148,7 +158,9 @@ func (rt *Runtime) ProbeVaultKey(ctx context.Context, id string) (VaultKeyView, 
 			rec.LastError = fmt.Sprintf("HTTP %d: %s", resp.StatusCode, truncateSnippet(string(raw), 100))
 		}
 		saved, _ := rt.repo.saveVaultKey(ctx, rec)
-		rt.notifyUpdated()
+		if notify {
+			rt.notifyUpdated()
+		}
 		return toVaultKeyView(saved), nil
 	}
 
@@ -187,7 +199,9 @@ func (rt *Runtime) ProbeVaultKey(ctx context.Context, id string) (VaultKeyView, 
 	if err != nil {
 		return VaultKeyView{}, err
 	}
-	rt.notifyUpdated()
+	if notify {
+		rt.notifyUpdated()
+	}
 	return toVaultKeyView(saved), nil
 }
 
@@ -196,20 +210,39 @@ func (rt *Runtime) ProbeAllVaultKeys(ctx context.Context) (int, int, error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	healthy := 0
-	for i, k := range keys {
-		if ctx.Err() != nil {
-			break
-		}
-		if i > 0 && !sleepContext(ctx, 400*time.Millisecond) {
-			break
-		}
-		v, _ := rt.ProbeVaultKey(ctx, k.ID)
-		if v.Status == "healthy" || v.Status == "expiring" {
-			healthy++
-		}
+	if len(keys) == 0 {
+		return 0, 0, nil
 	}
-	return len(keys), healthy, nil
+	workers := 4
+	if len(keys) < workers {
+		workers = len(keys)
+	}
+	jobs := make(chan string, len(keys))
+	for _, k := range keys {
+		jobs <- k.ID
+	}
+	close(jobs)
+
+	var healthy atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for id := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				v, _ := rt.probeVaultKeyInternal(ctx, id, false)
+				if v.Status == "healthy" || v.Status == "expiring" {
+					healthy.Add(1)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	rt.notifyUpdated()
+	return len(keys), int(healthy.Load()), nil
 }
 
 // BuildVaultSnippet 按显式格式生成接入片段（仅在用户主动点击复制时解密一次）。
