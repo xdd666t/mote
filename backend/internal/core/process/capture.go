@@ -48,7 +48,7 @@ func RunCaptured(ctx context.Context, opts CaptureOptions) (CaptureResult, error
 	if strings.TrimSpace(opts.WorkDir) != "" {
 		cmd.Dir = opts.WorkDir
 	}
-	cmd.Env = buildFilteredEnv(os.Environ(), opts.RemoveEnvKeys, opts.ExtraEnv)
+	cmd.Env = filterAndAppendEnv(os.Environ(), opts.RemoveEnvKeys, opts.ExtraEnv)
 	if len(opts.Stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(opts.Stdin)
 	}
@@ -126,31 +126,4 @@ func RunCaptured(ctx context.Context, opts CaptureOptions) (CaptureResult, error
 		return res, overflowErr
 	}
 	return res, waitErr
-}
-
-func buildFilteredEnv(base, removeKeys, extra []string) []string {
-	removeSet := make(map[string]struct{}, len(removeKeys)+len(extra))
-	for _, k := range removeKeys {
-		if t := strings.ToUpper(strings.TrimSpace(k)); t != "" {
-			removeSet[t] = struct{}{}
-		}
-	}
-	for _, kv := range extra {
-		if eq := strings.IndexByte(kv, '='); eq > 0 {
-			removeSet[strings.ToUpper(strings.TrimSpace(kv[:eq]))] = struct{}{}
-		}
-	}
-	out := make([]string, 0, len(base)+len(extra))
-	for _, entry := range base {
-		eq := strings.IndexByte(entry, '=')
-		if eq > 0 {
-			key := strings.ToUpper(strings.TrimSpace(entry[:eq]))
-			if _, drop := removeSet[key]; drop {
-				continue
-			}
-		}
-		out = append(out, entry)
-	}
-	out = append(out, extra...)
-	return out
 }
