@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -187,6 +189,20 @@ func main() {
 		return graph.UnloadWebToBackground()
 	})
 
+	runSmokeVerify := func() {
+		_ = graph.UnloadWebToBackground()
+		raw, _ := json.Marshal(graph.BuildSmokeSnapshot())
+		fmt.Printf("MOTE_SMOKE_OK %s\n", string(raw))
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = graph.Shutdown(ctx)
+	}
+
+	if *smokeVerify && shouldBypassDesktopLoopForSmokeVerify(runtime.GOOS, os.Getenv("DISPLAY"), os.Getenv("WAYLAND_DISPLAY")) {
+		runSmokeVerify()
+		return
+	}
+
 	app.OnSecondInstance(func(args []string, _ string) {
 		if target := extractUnlockArg(args); target != "" {
 			_ = graph.SysToolsRuntime.OpenUnlockerWindow(target)
@@ -201,12 +217,7 @@ func main() {
 
 	app.WhenReady(func() {
 		if *smokeVerify {
-			_ = graph.UnloadWebToBackground()
-			raw, _ := json.Marshal(graph.BuildSmokeSnapshot())
-			fmt.Printf("MOTE_SMOKE_OK %s\n", string(raw))
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			_ = graph.Shutdown(ctx)
+			runSmokeVerify()
 			app.Quit()
 			return
 		}
@@ -266,6 +277,13 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Mote 运行时异常退出: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func shouldBypassDesktopLoopForSmokeVerify(goos, display, waylandDisplay string) bool {
+	if goos != "linux" {
+		return false
+	}
+	return strings.TrimSpace(display) == "" && strings.TrimSpace(waylandDisplay) == ""
 }
 
 func extractUnlockArg(args []string) string {
