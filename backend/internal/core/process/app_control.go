@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -308,11 +307,7 @@ func GracefulStopByExecutablePath(ctx context.Context, exePath string, timeout t
 
 func filterAndAppendEnv(base, removeKeys, extra []string) []string {
 	normalizeKey := func(k string) string {
-		k = strings.TrimSpace(k)
-		if runtime.GOOS == "windows" {
-			return strings.ToUpper(k)
-		}
-		return k
+		return strings.ToUpper(strings.TrimSpace(k))
 	}
 	removeSet := make(map[string]struct{}, len(removeKeys)+len(extra))
 	for _, k := range removeKeys {
