@@ -17,6 +17,7 @@ import (
 // CredentialStore 抽象操作系统通用凭据库（生产用 OS 实现，单测用纯内存实现）。
 type CredentialStore interface {
 	Read(target string) ([]byte, bool, error)
+	ReadWithUser(target string) (userName string, secret []byte, found bool, err error)
 	Write(target, userName string, secret []byte) error
 	Delete(target string) error
 }

@@ -1,0 +1,255 @@
+package zed
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+)
+
+func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error) {
+	creds := p.openCredentials(acc)
+	pl := decodePayload(acc)
+	userID := spi.NonEmptyOr(creds.UserID, pl.UserID)
+	if userID == "" || creds.AccessToken == "" {
+		return spi.SwitchResult{}, errors.New("该 Zed 账号缺少有效凭据，请先重新登录")
+	}
+	label := spi.NonEmptyOr(pl.GitHubLogin, spi.NonEmptyOr(acc.DisplayName, acc.Identity))
+
+	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
+	if opts.RestartClient != nil {
+		restart = *opts.RestartClient
+	}
+	taskID := "sw_" + spi.RandomHex(4)
+	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存本机 Zed 系统凭据快照")
+	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, nil, [][2]string{{winCredTarget, "Zed Credential"}})
+
+	var custom map[string]string
+	if p.svc.Store != nil {
+		custom = p.svc.Store.GetGlobalSettings(ctx).CustomClientPaths
+	}
+	exe := p.ResolveExecutable(custom)
+	if restart && exe.ExePath != "" {
+		p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在关闭 Zed 客户端")
+		_ = p.StopClient(ctx, "")
+	}
+
+	p.svc.SwitchSafety.EmitStage(taskID, 3, 4, label, "正在写入 Windows 凭据管理器")
+	if err := p.svc.Host.Creds().Write(winCredTarget, userID, []byte(creds.AccessToken)); err != nil {
+		return spi.SwitchResult{}, fmt.Errorf("写入 Zed 系统凭据失败: %w", err)
+	}
+
+	var warn string
+	restarted := false
+	if restart && exe.ExePath != "" {
+		p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在重启 Zed")
+		if err := p.LaunchClient(ctx, ""); err != nil {
+			warn = err.Error()
+		} else {
+			restarted = true
+		}
+	}
+	p.svc.SwitchSafety.EmitDone(taskID, label, warn)
+
+	return spi.SwitchResult{
+		Platform:      PlatformID,
+		AccountID:     acc.ID,
+		AccountLabel:  label,
+		SnapshotID:    snapID,
+		WrittenTarget: "已写入系统凭据库 (zed:url=https://zed.dev)",
+		Restarted:     restarted,
+		RestartWarn:   warn,
+	}, nil
+}
+
+func (p *Plugin) ImportLocal(ctx context.Context, _ string) ([]spi.UpsertAccountCmd, error) {
+	if p.svc.Host == nil || p.svc.Host.Creds() == nil {
+		return nil, errors.New("系统凭据服务不可用")
+	}
+	userID, accessTokenBytes, found, err := p.svc.Host.Creds().ReadWithUser(winCredTarget)
+	if err != nil {
+		return nil, fmt.Errorf("读取本机 Zed 系统凭据失败: %w", err)
+	}
+	if !found {
+		return nil, errors.New("未在本机系统凭据库（zed:url=https://zed.dev）中找到 Zed 登录态")
+	}
+	userID = strings.TrimSpace(userID)
+	accessToken := strings.TrimSpace(string(accessTokenBytes))
+	if userID == "" || accessToken == "" {
+		return nil, errors.New("未在本机系统凭据库（zed:url=https://zed.dev）中找到 Zed 登录态")
+	}
+	cmd, err := p.buildUpsertFromCredentials(ctx, userID, accessToken, "")
+	if err != nil {
+		pl := Payload{UserID: userID, GitHubLogin: userID}
+		cmd = spi.UpsertAccountCmd{
+			Platform:          PlatformID,
+			Identity:          userID,
+			DisplayName:       userID,
+			CredentialsSealed: p.sealCredentials(Credentials{UserID: userID, AccessToken: accessToken}),
+			Payload:           hostenv.MustMarshalJSON(pl),
+		}
+	}
+	cmd.SetActive = true
+	return []spi.UpsertAccountCmd{cmd}, nil
+}
+
+func (p *Plugin) ImportAliases() []string {
+	return []string{"zed"}
+}
+
+func (p *Plugin) CockpitGroupConfigKeys() []string {
+	return []string{"zed_groups"}
+}
+
+func (p *Plugin) DedupeImportKey(cmd spi.UpsertAccountCmd) string {
+	pl, _ := hostenv.UnmarshalJSON[Payload](cmd.Payload)
+	return strings.ToLower(spi.NonEmptyOr(pl.UserID, spi.NonEmptyOr(pl.GitHubLogin, spi.NonEmptyOr(cmd.Identity, cmd.ID))))
+}
+
+func (p *Plugin) SanitizeExportAccount(acc spi.PortableAccount, mode string) spi.PortableAccount {
+	if mode == "sanitized" {
+		acc.Credentials = nil
+	}
+	return acc
+}
+
+func (p *Plugin) ClaimImportItem(raw map[string]any, sourceHint string) (spi.UpsertAccountCmd, bool, error) {
+	hint := strings.ToLower(strings.TrimSpace(sourceHint))
+	userID := hostenv.FirstString(raw, "user_id", "userId")
+	accessToken := hostenv.FirstString(raw, "access_token", "accessToken")
+	if accessToken == "" && hint == "zed" {
+		accessToken = hostenv.FirstString(raw, "token")
+	}
+	if pub, ok := raw["public_account"].(map[string]any); ok {
+		if userID == "" {
+			userID = hostenv.FirstString(pub, "user_id", "userId")
+		}
+		if accessToken == "" {
+			accessToken = hostenv.FirstString(pub, "access_token", "accessToken")
+		}
+	}
+	if accessToken == "" || userID == "" {
+		return spi.UpsertAccountCmd{}, false, nil
+	}
+	if hint != "" && hint != "zed" && hint != "auto" {
+		if hostenv.FirstString(raw, "github_login", "plan_raw") == "" && !strings.HasPrefix(hostenv.FirstString(raw, "id"), "zed_") {
+			return spi.UpsertAccountCmd{}, false, nil
+		}
+	}
+	if hostenv.FirstString(raw, "windsurf_api_key", "github_access_token", "oidc_client_id") != "" {
+		return spi.UpsertAccountCmd{}, false, nil
+	}
+	githubLogin := hostenv.FirstString(raw, "github_login", "githubLogin")
+	displayName := hostenv.FirstString(raw, "display_name", "displayName")
+	planRaw := hostenv.FirstString(raw, "plan_raw", "planRaw")
+	avatarURL := hostenv.FirstString(raw, "avatar_url", "avatarUrl")
+	pl := Payload{
+		UserID:      userID,
+		GitHubLogin: githubLogin,
+		DisplayName: displayName,
+		AvatarURL:   avatarURL,
+		PlanRaw:     planRaw,
+	}
+	identity := spi.NonEmptyOr(githubLogin, userID)
+	idSeed := spi.NonEmptyOr(hostenv.FirstString(raw, "id"), "zed_"+strings.ToLower(userID))
+	return spi.UpsertAccountCmd{
+		ID:                idSeed,
+		Platform:          PlatformID,
+		Identity:          identity,
+		DisplayName:       spi.NonEmptyOr(displayName, identity),
+		CredentialsSealed: p.sealCredentials(Credentials{UserID: userID, AccessToken: accessToken}),
+		Payload:           hostenv.MustMarshalJSON(pl),
+		Tags:              hostenv.ExtractStringSlice(raw, "tags"),
+		Notes:             hostenv.FirstString(raw, "notes"),
+		ImportRefKeys:     []string{userID, githubLogin, hostenv.FirstString(raw, "id")},
+		CreatedAt:         hostenv.ParseTimestampMs(raw["created_at"]),
+		LastUsedAt:        hostenv.ParseTimestampMs(raw["last_used"]),
+	}, true, nil
+}
+
+func (p *Plugin) ImportTokens(ctx context.Context, text string) (int, int, error) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return 0, 0, errors.New("请输入 Zed 导出 JSON 或 user_id:access_token")
+	}
+	var cmds []spi.UpsertAccountCmd
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		var anyVal any
+		if err := json.Unmarshal([]byte(trimmed), &anyVal); err == nil {
+			var items []map[string]any
+			switch x := anyVal.(type) {
+			case []any:
+				for _, el := range x {
+					if m, ok := el.(map[string]any); ok {
+						items = append(items, m)
+					}
+				}
+			case map[string]any:
+				if arr, ok := x["accounts"].([]any); ok {
+					for _, el := range arr {
+						if m, ok := el.(map[string]any); ok {
+							items = append(items, m)
+						}
+					}
+				} else {
+					items = append(items, x)
+				}
+			}
+			for _, it := range items {
+				if cmd, ok, err := p.ClaimImportItem(it, "zed"); err == nil && ok {
+					cmds = append(cmds, cmd)
+				}
+			}
+		}
+	}
+	if len(cmds) == 0 {
+		for _, line := range strings.Split(trimmed, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var uid, tok string
+			if idx := strings.Index(line, ":"); idx > 0 {
+				uid = strings.TrimSpace(line[:idx])
+				tok = strings.TrimSpace(line[idx+1:])
+			} else if parts := strings.Fields(line); len(parts) >= 2 {
+				uid = strings.TrimSpace(parts[0])
+				tok = strings.TrimSpace(parts[1])
+			}
+			if uid == "" || tok == "" {
+				continue
+			}
+			cmd, err := p.buildUpsertFromCredentials(ctx, uid, tok, "")
+			if err != nil {
+				cmd = spi.UpsertAccountCmd{
+					Platform:          PlatformID,
+					Identity:          uid,
+					DisplayName:       uid,
+					CredentialsSealed: p.sealCredentials(Credentials{UserID: uid, AccessToken: tok}),
+					Payload:           hostenv.MustMarshalJSON(Payload{UserID: uid, GitHubLogin: uid}),
+				}
+			}
+			cmds = append(cmds, cmd)
+		}
+	}
+	if len(cmds) == 0 {
+		return 0, 0, errors.New("未识别到有效的 Zed 账号凭据（支持 Cockpit 导出 JSON 或 user_id:access_token）")
+	}
+	var added, updated int
+	for _, cmd := range cmds {
+		_, created, err := p.svc.Store.UpsertAccount(ctx, cmd)
+		if err != nil {
+			return added, updated, err
+		}
+		if created {
+			added++
+		} else {
+			updated++
+		}
+	}
+	return added, updated, nil
+}

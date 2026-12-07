@@ -130,3 +130,78 @@ func TestWorkBuddyEncryptedSwitchAndCreditsAndScanner(t *testing.T) {
 		t.Fatalf("expected nil credentials in sanitized mode")
 	}
 }
+
+func TestWorkBuddyInternationalPartitionIsolationAndSwitch(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatalf("vault: %v", err)
+	}
+	plug := New()
+	var keyBytes [32]byte
+	for i := range keyBytes {
+		keyBytes[i] = byte(0xA0 + i)
+	}
+	plug.WBKeyOverride = newWBOfficialKey(keyBytes)
+
+	rt, err := runtime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatalf("runtime: %v", err)
+	}
+	defer rt.Close()
+
+	ctx := context.Background()
+	cnCmd := plug.buildUpsertCmd(wbUpsertInput{
+		Email: "cn@tencent.com", UID: "same_uid", Nickname: "CNUser", AccessToken: "cn-tok",
+	})
+	glCmd := plug.buildUpsertCmd(wbUpsertInput{
+		Partition: PartitionGlobal, Email: "intl@workbuddy.ai", UID: "same_uid", Nickname: "IntlUser",
+		AccessToken: "intl-tok", Domain: wbAIDomain,
+	})
+	cnAcc, _, err := rt.Repo.UpsertAccount(ctx, cnCmd)
+	if err != nil {
+		t.Fatalf("upsert CN: %v", err)
+	}
+	glAcc, _, err := rt.Repo.UpsertAccount(ctx, glCmd)
+	if err != nil {
+		t.Fatalf("upsert Global: %v", err)
+	}
+	if cnAcc.ID == glAcc.ID {
+		t.Fatalf("expected distinct account IDs across CN & workbuddy_ai partitions")
+	}
+	cnProj := plug.ProjectAccount(cnAcc, time.Now().UnixMilli())
+	glProj := plug.ProjectAccount(glAcc, time.Now().UnixMilli())
+	if cnProj.PartitionKey != PartitionCN || !cnProj.CanCheckin {
+		t.Fatalf("unexpected CN projection: %+v", cnProj)
+	}
+	if glProj.PartitionKey != PartitionGlobal || glProj.CanCheckin {
+		t.Fatalf("unexpected Global projection: %+v", glProj)
+	}
+
+	// International account switch writes to workbuddy-desktop-ai.info without touching workbuddy-desktop.info.
+	restart := false
+	res, err := rt.SwitchAccount(ctx, PlatformID, glAcc.ID, spi.SwitchOptions{RestartClient: &restart})
+	if err != nil || filepath.Base(res.WrittenTarget) != wbAIAuthFile {
+		t.Fatalf("SwitchAccount Global failed: res=%+v err=%v", res, err)
+	}
+	if hostenv.FileExistsRegular(plug.authFilePathFor(PartitionCN)) {
+		t.Fatalf("Global switch must not write CN auth file")
+	}
+	imported, err := plug.ImportLocal(ctx, PartitionGlobal)
+	if err != nil || len(imported) != 1 || imported[0].PartitionKey != PartitionGlobal {
+		t.Fatalf("ImportLocal Global failed: err=%v imported=%+v", err, imported)
+	}
+
+	// Global checkin must be rejected.
+	if _, err = plug.PerformCheckin(ctx, glAcc); err == nil {
+		t.Fatalf("expected Global PerformCheckin to fail")
+	}
+
+	// Cockpit import alias workbuddy_ai claims Global partition.
+	claimed, ok, err := plug.ClaimImportItem(map[string]any{
+		"id": "workbuddy_ai_abc", "email": "ai@workbuddy.ai", "access_token": "tok_ai", "domain": wbAIDomain,
+	}, "workbuddy_ai")
+	if err != nil || !ok || claimed.PartitionKey != PartitionGlobal {
+		t.Fatalf("ClaimImportItem workbuddy_ai failed: ok=%v err=%v claimed=%+v", ok, err, claimed)
+	}
+}

@@ -1,0 +1,233 @@
+import React from "react";
+import { Clock, Loader2 } from "lucide-react";
+import { MoteBadge, MoteProgressBar, showMoteToast } from "@mote/core-design-system";
+import {
+  formatRemainingDuration,
+  maskIdentity,
+  planBadgeTone,
+  quotaTone,
+  useAIStore,
+  type PlatformImportTabExtraContext,
+  type PlatformOverviewBodyContext,
+  type PlatformToolbarRenderContext,
+} from "@mote/ai-sdk";
+import {
+  PlatformCheckinAllButton,
+  RegionFilterPill,
+  type RegionFilterValue,
+} from "@mote/ai-workbench";
+import {
+  CODEBUDDY_PARTITION_OPTIONS,
+  formatCodeBuddyPartitionLabel,
+  isCodeBuddyCN,
+  type CodeBuddyPayload,
+  type CodeBuddyQuota,
+  type CodeBuddySettings,
+} from "./types";
+
+const MiniCell: React.FC<{
+  readonly label: string;
+  readonly pct: number;
+  readonly hint: string;
+  readonly compact?: boolean;
+}> = ({ label, pct, hint, compact }) => {
+  const tone = quotaTone(pct);
+  const color =
+    tone === "danger"
+      ? "var(--mote-danger)"
+      : tone === "warning"
+        ? "var(--mote-warning)"
+        : "var(--mote-text-primary)";
+  return (
+    <div
+      className={compact ? "flex flex-col gap-1 rounded-[7px] px-2 py-1" : "flex flex-col gap-1 rounded-[8px] px-2.5 py-1.5"}
+      style={{ backgroundColor: compact ? "var(--mote-surface-subtle)" : "var(--mote-surface)" }}
+    >
+      <div className={`flex items-center justify-between gap-1 ${compact ? "text-[10px]" : "text-[11px]"}`}>
+        <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
+          {label}
+        </span>
+        <span className="font-mono font-bold tabular-nums" style={{ color }}>
+          {pct}%
+        </span>
+      </div>
+      <MoteProgressBar percent={pct} tone={tone} height={3} />
+      <div
+        className={`flex items-center gap-0.5 truncate font-mono ${compact ? "text-[9px]" : "text-[10px]"}`}
+        style={{ color: "var(--mote-text-tertiary)" }}
+      >
+        <Clock size={compact ? 8 : 9} className="shrink-0 opacity-75" />
+        <span className="truncate">{hint}</span>
+      </div>
+    </div>
+  );
+};
+
+export const ActiveCodeBuddySummary: React.FC<{
+  readonly ctx: PlatformOverviewBodyContext<CodeBuddyPayload, CodeBuddyQuota>;
+}> = ({ ctx }) => {
+  const { account, privacyMode, nowMs } = ctx;
+  const p = account.payload ?? { partition: account.partitionKey || "codebuddy_cn" };
+  const q = account.quota;
+  const part = p.partition || account.partitionKey || "codebuddy_cn";
+  const partLabel = formatCodeBuddyPartitionLabel(part);
+  const plan = (account.projection?.planLabel || q?.plan || p.planType || "FREE").toUpperCase();
+  const hint =
+    q?.resetAtMs && q.resetAtMs > nowMs
+      ? `${formatRemainingDuration(q.resetAtMs, nowMs)}后重置`
+      : p.checkin?.checkedInToday
+        ? "今日已签"
+        : "正常";
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+          {maskIdentity(p.nickname || p.email || account.identity, privacyMode)}
+        </span>
+        <div className="flex shrink-0 items-center gap-1">
+          <MoteBadge tone="neutral">{partLabel}</MoteBadge>
+          <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
+        </div>
+      </div>
+      {q?.hasUsage || q?.isUnlimited ? (
+        <MiniCell label="积分余额" pct={q.isUnlimited ? 100 : q.remainingPercent} hint={hint} />
+      ) : (
+        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          尚未拉取配额，点击右上角刷新
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const FloatingCodeBuddyBody: React.FC<{
+  readonly ctx: PlatformOverviewBodyContext<CodeBuddyPayload, CodeBuddyQuota>;
+}> = ({ ctx }) => {
+  const { account, privacyMode, nowMs, refreshing } = ctx;
+  const p = account.payload ?? { partition: account.partitionKey || "codebuddy_cn" };
+  const q = account.quota;
+  const part = p.partition || account.partitionKey || "codebuddy_cn";
+  const plan = (account.projection?.planLabel || q?.plan || p.planType || "FREE").toUpperCase();
+  const hint =
+    q?.resetAtMs && q.resetAtMs > nowMs ? `${formatRemainingDuration(q.resetAtMs, nowMs)}后重置` : "正常";
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-semibold">
+            {maskIdentity(p.nickname || p.email || account.identity, privacyMode)}
+          </span>
+          {refreshing && (
+            <span
+              role="status"
+              title="正在刷新配额"
+              aria-label="正在刷新配额"
+              data-testid="popover-active-refresh-spinner"
+              className="inline-flex shrink-0 items-center"
+            >
+              <Loader2 size={12} className="animate-spin" style={{ color: "var(--mote-accent)" }} />
+            </span>
+          )}
+        </div>
+        <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
+      </div>
+      {q?.hasUsage || q?.isUnlimited ? (
+        <MiniCell
+          label={formatCodeBuddyPartitionLabel(part)}
+          pct={q.isUnlimited ? 100 : q.remainingPercent}
+          hint={hint}
+          compact
+        />
+      ) : (
+        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          待刷新配额
+        </div>
+      )}
+    </>
+  );
+};
+
+export const CodeBuddyRegionFilterExtra: React.FC<{
+  readonly ctx: PlatformToolbarRenderContext<CodeBuddyPayload, CodeBuddyQuota, CodeBuddySettings>;
+}> = ({ ctx }) => {
+  const subTab = useAIStore((s) => s.platformSubTabs.codebuddy ?? "accounts");
+  if (subTab !== "accounts") return null;
+  const accounts = ctx.snapshot.accounts;
+  const cnCount = accounts.filter((a) => isCodeBuddyCN(a.payload?.partition || a.partitionKey)).length;
+  const globalCount = accounts.length - cnCount;
+  const val: RegionFilterValue =
+    ctx.partitionKey === "cn" || ctx.partitionKey === "global" ? ctx.partitionKey : "all";
+
+  return (
+    <RegionFilterPill
+      context={{
+        value: val,
+        cnCount,
+        globalCount,
+        onChange: (next) => ctx.onChangePartitionKey?.(next),
+      }}
+    />
+  );
+};
+
+export const CodeBuddyCheckinToolbarExtra: React.FC<{
+  readonly ctx: PlatformToolbarRenderContext<CodeBuddyPayload, CodeBuddyQuota, CodeBuddySettings>;
+}> = ({ ctx }) => {
+  const batchBusy = useAIStore((s) => s.batchBusy);
+  const performCheckinAll = useAIStore((s) => s.performCheckinAll);
+  const cnCount = ctx.snapshot.accounts.filter((a) =>
+    isCodeBuddyCN(a.payload?.partition || a.partitionKey),
+  ).length;
+  if (cnCount <= 0) return null;
+
+  return (
+    <PlatformCheckinAllButton
+      context={{
+        busy: batchBusy,
+        label: "CN 全签",
+        testId: "ai-checkin-all-codebuddy",
+        onCheckinAll: () =>
+          void performCheckinAll("codebuddy", "manual")
+            .then((log) =>
+              showMoteToast(
+                `CodeBuddy CN 批量签到完成：新签 ${log.successCount} · 已签 ${log.alreadyCheckedCount} · 失败 ${log.failedCount}`,
+              ),
+            )
+            .catch((e) => showMoteToast(e instanceof Error ? e.message : "批量签到失败")),
+      }}
+    />
+  );
+};
+
+export const CodeBuddyPartitionPickerExtra: React.FC<{
+  readonly ctx: PlatformImportTabExtraContext;
+}> = ({ ctx }) => {
+  const cur = ctx.partitionKey === "codebuddy" ? "codebuddy" : "codebuddy_cn";
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+        CodeBuddy 分区（严格隔离）：
+      </span>
+      {CODEBUDDY_PARTITION_OPTIONS.map((opt) => {
+        const active = cur === opt.id;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => ctx.onChangePartitionKey(opt.id)}
+            className="h-6 rounded-full px-2.5 text-[11px] font-medium cursor-pointer transition-colors"
+            style={{
+              backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
+              color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+              border: active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+            }}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+};

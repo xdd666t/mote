@@ -11,7 +11,12 @@ import {
 } from "@mote/ai-sdk";
 import { PlatformUsageStrip } from "@mote/ai-usage";
 import { AccountCardFooter, AccountCardHeader, SortableCardShell } from "@mote/ai-workbench";
-import type { WorkBuddyPayload, WorkBuddyQuota } from "./types";
+import {
+  formatWorkBuddyPartitionLabel,
+  isWorkBuddyCN,
+  type WorkBuddyPayload,
+  type WorkBuddyQuota,
+} from "./types";
 
 export const WorkBuddyAccountCard: React.FC<{
   readonly ctx: PlatformCardRenderContext<WorkBuddyPayload, WorkBuddyQuota>;
@@ -26,7 +31,9 @@ export const WorkBuddyAccountCard: React.FC<{
   const displayTitle = maskIdentity(rawIdentity, ctx.privacyMode);
   const groups = q?.groups ?? [];
   const hasExpiring24h = (q?.expiring24h ?? 0) > 0;
-  const subtitle = ["WorkBuddy 国内版", p.enterpriseName, account.notes]
+  const isCN = isWorkBuddyCN(p.partition || account.partitionKey, p.domain);
+  const partLabel = formatWorkBuddyPartitionLabel(p.partition || account.partitionKey, p.domain);
+  const subtitle = [`WorkBuddy ${partLabel}`, p.enterpriseName, account.notes]
     .filter(Boolean)
     .join(" · ");
 
@@ -62,6 +69,7 @@ export const WorkBuddyAccountCard: React.FC<{
         onCopyIdentity={() => ctx.onCopyIdentity?.(copyId)}
         badges={
           <>
+            {!isCN && <MoteBadge tone="neutral">AI 国际版</MoteBadge>}
             <MoteBadge tone={planBadgeTone(q?.planBadge)}>{q?.planLabel || "待刷新"}</MoteBadge>
             {ctx.isActive && (
               <MoteBadge tone="success" dot>
@@ -225,7 +233,7 @@ export const WorkBuddyAccountCard: React.FC<{
         onRefresh={ctx.onRefresh}
         moreButtonTestId={`wb-more-${account.id}`}
         checkin={
-          ctx.onCheckin
+          isCN && ctx.onCheckin
             ? {
                 checkedInToday: Boolean(chk?.checkedInToday),
                 busy: isCheckingIn,

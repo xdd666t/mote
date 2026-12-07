@@ -239,10 +239,24 @@ type TaskbarAIPlatformQuota struct {
 	HasAlert        bool   `json:"hasAlert"` // 剩余额度过低 (<20%)
 }
 
+// TaskbarAIPlatformCatalogEntry 描述已注册 AI 平台的元数据，供任务栏设置页动态渲染固定选项与矢量图标（零平台硬编码）。
+type TaskbarAIPlatformCatalogEntry struct {
+	Platform        string           `json:"platform"`
+	DisplayName     string           `json:"displayName"`
+	ShortName       string           `json:"shortName"`
+	MicroCode       string           `json:"microCode,omitempty"`
+	BrandColorLight string           `json:"brandColorLight,omitempty"`
+	BrandColorDark  string           `json:"brandColorDark,omitempty"`
+	GlyphKind       string           `json:"glyphKind,omitempty"`
+	GlyphLayers     []GlyphLayerSpec `json:"glyphLayers,omitempty"`
+	GlyphScale      float64          `json:"glyphScale,omitempty"`
+}
+
 // TaskbarAIQuotaSnapshot 描述全平台实时 AI 额度汇总快照。
 type TaskbarAIQuotaSnapshot struct {
-	Platforms []TaskbarAIPlatformQuota `json:"platforms"`
-	UpdatedAt int64                    `json:"updatedAt"`
+	Catalog   []TaskbarAIPlatformCatalogEntry `json:"catalog,omitempty"`
+	Platforms []TaskbarAIPlatformQuota        `json:"platforms"`
+	UpdatedAt int64                           `json:"updatedAt"`
 }
 
 // TaskbarAnchorRect 描述任务栏叠加层或交互分区在屏幕物理像素中的锚点位置，供弹出切号浮层定位。

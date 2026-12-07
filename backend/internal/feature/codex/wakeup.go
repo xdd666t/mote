@@ -30,6 +30,7 @@ var _ spi.WakeupCapable = (*Plugin)(nil)
 // WakeupAccountsInput 是 codex.wakeupAccounts RPC 的批量一键唤醒入参。
 type WakeupAccountsInput struct {
 	AccountIDs      []string `json:"accountIds"`
+	Engine          string   `json:"engine,omitempty"` // cli（默认，真机官方 CLI）| api（备选，API 直连）
 	Prompt          string   `json:"prompt,omitempty"`
 	Model           string   `json:"model,omitempty"`
 	ReasoningEffort string   `json:"reasoningEffort,omitempty"`
@@ -41,6 +42,7 @@ type WakeupAccountResult struct {
 	AccountID         string `json:"accountId"`
 	Email             string `json:"email"`
 	WorkspaceName     string `json:"workspaceName,omitempty"`
+	Engine            string `json:"engine"`
 	Success           bool   `json:"success"`
 	HTTPStatus        int    `json:"httpStatus,omitempty"`
 	Model             string `json:"model"`
@@ -57,15 +59,31 @@ type WakeupAccountsResult struct {
 	SuccessCount int                   `json:"successCount"`
 	FailureCount int                   `json:"failureCount"`
 	Cancelled    bool                  `json:"cancelled,omitempty"`
+	Engine       string                `json:"engine"`
 	Model        string                `json:"model"`
 	Prompt       string                `json:"prompt"`
 	DurationMs   int64                 `json:"durationMs"`
 	Records      []WakeupAccountResult `json:"records"`
 }
 
-// WakeupAccount 执行 Codex 定时/单账号窗口唤醒（API 直连官方对话端点激活 5h 窗口，成功后自动刷新配额）。
+func normalizeWakeupEngine(raw string) string {
+	if strings.EqualFold(strings.TrimSpace(raw), WakeupEngineAPI) {
+		return WakeupEngineAPI
+	}
+	return WakeupEngineCLI
+}
+
+// WakeupAccount 执行 Codex 定时/单账号窗口唤醒（优先走本机官方 Codex CLI，未安装时回退 API 直连）。
 func (p *Plugin) WakeupAccount(ctx context.Context, acc spi.StoredAccount, model string) error {
-	rec := p.wakeupSingleAccount(ctx, acc, normalizeWakeupModel(model), DefaultWakeupReasoningEffort, DefaultWakeupPrompt, true)
+	normModel := normalizeWakeupModel(model)
+	if cli := p.DetectCodexCLI(ctx); cli.Available {
+		rec := p.wakeupSingleAccountCLI(ctx, cli, acc, normModel, DefaultWakeupReasoningEffort, DefaultWakeupPrompt, true)
+		if !rec.Success {
+			return errors.New(spi.NonEmptyOr(rec.Error, "Codex CLI 唤醒失败"))
+		}
+		return nil
+	}
+	rec := p.wakeupSingleAccount(ctx, acc, normModel, DefaultWakeupReasoningEffort, DefaultWakeupPrompt, true)
 	if !rec.Success {
 		return errors.New(spi.NonEmptyOr(rec.Error, "Codex 唤醒失败"))
 	}
@@ -85,8 +103,9 @@ func (p *Plugin) CancelWakeup() bool {
 	return true
 }
 
-// WakeupAccounts 按序批量执行 Codex OAuth 账号的 API 直连唤醒（参考 cockpit-tools 唤醒实现，无需本机 Codex CLI）。
+// WakeupAccounts 按序批量执行 Codex OAuth 账号唤醒（支持官方 CLI 真机模式与 API 直连备选模式）。
 func (p *Plugin) WakeupAccounts(ctx context.Context, in WakeupAccountsInput) (WakeupAccountsResult, error) {
+	engine := normalizeWakeupEngine(in.Engine)
 	model := normalizeWakeupModel(in.Model)
 	effort := normalizeWakeupReasoningEffort(in.ReasoningEffort)
 	prompt := strings.TrimSpace(in.Prompt)
@@ -96,6 +115,14 @@ func (p *Plugin) WakeupAccounts(ctx context.Context, in WakeupAccountsInput) (Wa
 	refreshAfter := true
 	if in.RefreshAfter != nil {
 		refreshAfter = *in.RefreshAfter
+	}
+
+	var cliStatus CodexCLIStatus
+	if engine == WakeupEngineCLI {
+		cliStatus = p.DetectCodexCLI(ctx)
+		if !cliStatus.Available {
+			return WakeupAccountsResult{}, errors.New(spi.NonEmptyOr(cliStatus.Message, "未检测到本机官方 Codex CLI，请安装后再试或切换为「API 直连」模式"))
+		}
 	}
 
 	if p.svc.Store == nil {
@@ -146,6 +173,7 @@ func (p *Plugin) WakeupAccounts(ctx context.Context, in WakeupAccountsInput) (Wa
 	startedAt := time.Now()
 	res := WakeupAccountsResult{
 		Total:   len(targets),
+		Engine:  engine,
 		Model:   model,
 		Prompt:  prompt,
 		Records: make([]WakeupAccountResult, 0, len(targets)),
@@ -158,6 +186,7 @@ func (p *Plugin) WakeupAccounts(ctx context.Context, in WakeupAccountsInput) (Wa
 			AccountID:       acc.ID,
 			Email:           spi.NonEmptyOr(acc.Identity, acc.DisplayName),
 			WorkspaceName:   pl.AccountName,
+			Engine:          engine,
 			Success:         false,
 			Model:           model,
 			ReasoningEffort: effort,
@@ -166,20 +195,32 @@ func (p *Plugin) WakeupAccounts(ctx context.Context, in WakeupAccountsInput) (Wa
 		res.FailureCount++
 	}
 
+	jitterMinMs, jitterMaxMs := 2000, 4500
+	accTimeout := codexCLIAccountTimeout
+	if engine == WakeupEngineAPI {
+		jitterMinMs, jitterMaxMs = 3000, 6500
+		accTimeout = codexWakeupAccountTimeout
+	}
+
 	for idx, acc := range targets {
 		if batchCtx.Err() != nil {
 			appendCancelled(acc)
 			continue
 		}
-		if idx > 0 && p.svc.Host != nil {
-			if !p.svc.Host.SleepWithJitter(batchCtx, 200, 500) {
+		if idx > 0 && !p.WakeupSkipJitter && p.svc.Host != nil {
+			if !p.svc.Host.SleepWithJitter(batchCtx, jitterMinMs, jitterMaxMs) {
 				appendCancelled(acc)
 				continue
 			}
 		}
 
-		accCtx, accCancel := context.WithTimeout(batchCtx, codexWakeupAccountTimeout)
-		rec := p.wakeupSingleAccount(accCtx, acc, model, effort, prompt, refreshAfter)
+		accCtx, accCancel := context.WithTimeout(batchCtx, accTimeout)
+		var rec WakeupAccountResult
+		if engine == WakeupEngineCLI {
+			rec = p.wakeupSingleAccountCLI(accCtx, cliStatus, acc, model, effort, prompt, refreshAfter)
+		} else {
+			rec = p.wakeupSingleAccount(accCtx, acc, model, effort, prompt, refreshAfter)
+		}
 		accCancel()
 		if batchCtx.Err() != nil && !rec.Success {
 			res.Cancelled = true
@@ -212,6 +253,7 @@ func (p *Plugin) wakeupSingleAccount(
 		AccountID:       acc.ID,
 		Email:           spi.NonEmptyOr(acc.Identity, acc.DisplayName),
 		WorkspaceName:   pl.AccountName,
+		Engine:          WakeupEngineAPI,
 		Model:           model,
 		ReasoningEffort: effort,
 	}

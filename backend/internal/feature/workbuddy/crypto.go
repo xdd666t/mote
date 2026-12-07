@@ -331,19 +331,21 @@ func encodeWBSessionWithKey(root map[string]any, key *wbOfficialKey) (map[string
 	return cloned, nil
 }
 
-func officialWorkBuddyNodeExecutable(path string) string {
+func officialWorkBuddyNodeExecutableFor(path, partition string) string {
 	launcher := strings.TrimSpace(path)
 	if launcher == "" {
 		return ""
 	}
+	spec := specForPartition(partition)
 	if st, err := os.Stat(launcher); err == nil && st.IsDir() {
-		launcher = filepath.Join(launcher, "WorkBuddy.exe")
+		launcher = filepath.Join(launcher, spec.ExeNames[0])
 	}
 	parent := filepath.Dir(launcher)
 	entries, err := os.ReadDir(filepath.Join(parent, "versions"))
 	if err != nil {
 		return launcher
 	}
+	appExeName := spec.ExeNames[len(spec.ExeNames)-1]
 	type verExe struct {
 		parts []int
 		path  string
@@ -367,7 +369,7 @@ func officialWorkBuddyNodeExecutable(path string) string {
 		if !valid {
 			continue
 		}
-		cand := filepath.Join(parent, "versions", e.Name(), "WorkBuddy-app.exe")
+		cand := filepath.Join(parent, "versions", e.Name(), appExeName)
 		if hostenv.FileExistsRegular(cand) {
 			found = append(found, verExe{parts: nums, path: cand})
 		}
@@ -399,29 +401,51 @@ func compareVersionParts(a, b []int) int {
 	return 0
 }
 
+func (p *Plugin) keyCachePtr(partition string) *wbKeyState {
+	if NormalizePartition(partition) == PartitionGlobal {
+		return &p.wbGlobalKeyCache
+	}
+	return &p.wbKeyCache
+}
+
+func (p *Plugin) cachedOfficialKey(partition string) *wbOfficialKey {
+	p.wbKeyMu.Lock()
+	defer p.wbKeyMu.Unlock()
+	if p.WBKeyOverride != nil {
+		return p.WBKeyOverride
+	}
+	return p.keyCachePtr(partition).key
+}
+
 func (p *Plugin) getOfficialKey(ctx context.Context) (*wbOfficialKey, error) {
+	return p.getOfficialKeyFor(ctx, PartitionCN)
+}
+
+func (p *Plugin) getOfficialKeyFor(ctx context.Context, partition string) (*wbOfficialKey, error) {
 	p.wbKeyMu.Lock()
 	defer p.wbKeyMu.Unlock()
 	if p.WBKeyOverride != nil {
 		return p.WBKeyOverride, nil
 	}
-	if p.wbKeyCache.key != nil && time.Since(p.wbKeyCache.loadedAt) < wbKeyTTL {
-		return p.wbKeyCache.key, nil
+	cache := p.keyCachePtr(partition)
+	if cache.key != nil && time.Since(cache.loadedAt) < wbKeyTTL {
+		return cache.key, nil
 	}
-	if p.wbKeyCache.lastErrMsg != "" && time.Since(p.wbKeyCache.failedAt) < wbKeyRetryCooldown {
-		return nil, errors.New(p.wbKeyCache.lastErrMsg)
+	if cache.lastErrMsg != "" && time.Since(cache.failedAt) < wbKeyRetryCooldown {
+		return nil, errors.New(cache.lastErrMsg)
 	}
 	var customPaths map[string]string
 	if p.svc.Store != nil {
 		customPaths = p.svc.Store.GetGlobalSettings(ctx).CustomClientPaths
 	}
-	exe := p.ResolveExecutable(customPaths).ExePath
+	spec := specForPartition(partition)
+	exe := p.resolveExecutableForPartition(customPaths, partition).ExePath
 	if exe == "" {
-		msg := "未找到本机 WorkBuddy 可执行程序，请在设置中指定 WorkBuddy.exe 路径以解密 5.6+ 登录态"
-		p.wbKeyCache.failedAt, p.wbKeyCache.lastErrMsg = time.Now(), msg
+		msg := fmt.Sprintf("未找到本机 %s 可执行程序，请在设置中指定 %s 路径以解密 5.6+ 登录态", spec.DisplayName, spec.ExeNames[0])
+		cache.failedAt, cache.lastErrMsg = time.Now(), msg
 		return nil, errors.New(msg)
 	}
-	nodeExe := officialWorkBuddyNodeExecutable(exe)
+	nodeExe := officialWorkBuddyNodeExecutableFor(exe, partition)
 	runCtx, cancel := context.WithTimeout(ctx, wbKeyTimeout)
 	defer cancel()
 	stdout, exitCode, err := process.RunCaptureWithEnv(runCtx, nodeExe, []string{"-e", wbOfficialKeyScript}, []string{"ELECTRON_RUN_AS_NODE=1"}, []string{"NODE_OPTIONS"}, 128)
@@ -432,18 +456,18 @@ func (p *Plugin) getOfficialKey(ctx context.Context) (*wbOfficialKey, error) {
 	}()
 	if exitCode == wbBindingMissingExit {
 		msg := "当前 WorkBuddy 客户端版本不支持后台读取加密密钥，请升级至 5.12.0 或以上版本"
-		p.wbKeyCache.failedAt, p.wbKeyCache.lastErrMsg = time.Now(), msg
+		cache.failedAt, cache.lastErrMsg = time.Now(), msg
 		return nil, errors.New(msg)
 	}
 	if err != nil {
-		msg := fmt.Sprintf("读取 WorkBuddy 官方加密密钥失败 (%s): %v", nodeExe, err)
-		p.wbKeyCache.failedAt, p.wbKeyCache.lastErrMsg = time.Now(), msg
+		msg := fmt.Sprintf("读取 %s 官方加密密钥失败 (%s): %v", spec.DisplayName, nodeExe, err)
+		cache.failedAt, cache.lastErrMsg = time.Now(), msg
 		return nil, errors.New(msg)
 	}
 	encoded := strings.TrimSpace(string(stdout))
 	decoded, decErr := decodeStrictBase64(encoded)
 	if len(encoded) != 44 || decErr != nil || len(decoded) != 32 {
-		p.wbKeyCache.failedAt, p.wbKeyCache.lastErrMsg = time.Now(), wbCryptoInvalidMsg
+		cache.failedAt, cache.lastErrMsg = time.Now(), wbCryptoInvalidMsg
 		return nil, errors.New(wbCryptoInvalidMsg)
 	}
 	var raw [32]byte
@@ -452,18 +476,19 @@ func (p *Plugin) getOfficialKey(ctx context.Context) (*wbOfficialKey, error) {
 		decoded[i] = 0
 	}
 	key := newWBOfficialKey(raw)
-	p.wbKeyCache = wbKeyState{key: key, loadedAt: time.Now()}
+	*cache = wbKeyState{key: key, loadedAt: time.Now()}
 	return key, nil
 }
 
-func (p *Plugin) invalidateOfficialKey() {
+func (p *Plugin) invalidateOfficialKey(partition string) {
 	p.wbKeyMu.Lock()
-	if p.wbKeyCache.key != nil {
-		for i := range p.wbKeyCache.key.bytes {
-			p.wbKeyCache.key.bytes[i] = 0
+	cache := p.keyCachePtr(partition)
+	if cache.key != nil {
+		for i := range cache.key.bytes {
+			cache.key.bytes[i] = 0
 		}
 	}
-	p.wbKeyCache.key, p.wbKeyCache.loadedAt = nil, time.Time{}
+	cache.key, cache.loadedAt = nil, time.Time{}
 	p.wbKeyMu.Unlock()
 }
 

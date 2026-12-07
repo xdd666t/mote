@@ -3,6 +3,7 @@
 import { registerTraceNamespace } from "@mote/core-persistence";
 
 export const CODEXTraceDefaults = {
+  "codex.wakeup_engine": "cli",
   "codex.wakeup_model": "gpt-5.6-luna",
   "codex.wakeup_prompt": "",
   "codex.wakeup_reasoning_effort": "medium",
@@ -12,6 +13,7 @@ export const CODEXTraceDefaults = {
 export type CODEXTraceKey = keyof typeof CODEXTraceDefaults;
 
 export const CODEXTraceKeys = {
+  codexWakeupEngine: "codex.wakeup_engine",
   codexWakeupModel: "codex.wakeup_model",
   codexWakeupPrompt: "codex.wakeup_prompt",
   codexWakeupReasoningEffort: "codex.wakeup_reasoning_effort",
@@ -20,6 +22,7 @@ export const CODEXTraceKeys = {
 
 declare module "@mote/core-persistence" {
   interface OperationTraceKeyMap {
+    "codex.wakeup_engine": string;
     "codex.wakeup_model": string;
     "codex.wakeup_prompt": string;
     "codex.wakeup_reasoning_effort": string;

@@ -33,6 +33,13 @@ var aiPlatformIDsAll = []string{
 	"qoder",
 	"kiro",
 	"cursor",
+	"copilot",
+	"windsurf",
+	"grok",
+	"zed",
+	"codebuddy",
+	"zcode",
+	"minimaxcode",
 }
 
 var aiPlatformUnambiguousIDs = []string{
@@ -42,6 +49,11 @@ var aiPlatformUnambiguousIDs = []string{
 	"trae",
 	"qoder",
 	"kiro",
+	"windsurf",
+	"grok",
+	"codebuddy",
+	"zcode",
+	"minimaxcode",
 }
 
 func countPhysicalLines(raw []byte) int {

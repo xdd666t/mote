@@ -10,14 +10,21 @@ import (
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/feature/antigravity"
+	"mote/backend/internal/feature/codebuddy"
 	"mote/backend/internal/feature/codex"
+	"mote/backend/internal/feature/copilot"
 	"mote/backend/internal/feature/cursor"
 	"mote/backend/internal/feature/freebies"
+	"mote/backend/internal/feature/grok"
 	"mote/backend/internal/feature/kiro"
+	"mote/backend/internal/feature/minimaxcode"
 	"mote/backend/internal/feature/qoder"
 	"mote/backend/internal/feature/systools"
 	"mote/backend/internal/feature/trae"
+	"mote/backend/internal/feature/windsurf"
 	"mote/backend/internal/feature/workbuddy"
+	"mote/backend/internal/feature/zcode"
+	"mote/backend/internal/feature/zed"
 )
 
 // defaultAIPlugins 是全仓唯一的 AI 平台插件注册表：新增平台仅在此追加 1 行，核心与外围模块零改动。
@@ -30,6 +37,13 @@ func defaultAIPlugins() []spi.PlatformPlugin {
 		qoder.New(),
 		kiro.New(),
 		cursor.New(),
+		copilot.New(),
+		windsurf.New(),
+		zed.New(),
+		grok.New(),
+		codebuddy.New(),
+		zcode.New(),
+		minimaxcode.New(),
 	}
 }
 

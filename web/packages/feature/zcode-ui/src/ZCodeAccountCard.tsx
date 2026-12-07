@@ -1,0 +1,168 @@
+import React from "react";
+import { AlertTriangle, Clock, KeyRound, ShieldCheck } from "lucide-react";
+import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
+import {
+  formatRemainingDuration,
+  maskIdentity,
+  planBadgeTone,
+  quotaTone,
+  type PlatformCardRenderContext,
+} from "@mote/ai-sdk";
+import { AccountCardFooter, AccountCardHeader, SortableCardShell } from "@mote/ai-workbench";
+import { formatZCodeProviderLabel, type ZCodePayload, type ZCodeQuota } from "./types";
+
+export const ZCodeAccountCard: React.FC<{
+  readonly ctx: PlatformCardRenderContext<ZCodePayload, ZCodeQuota>;
+}> = ({ ctx }) => {
+  const { account } = ctx;
+  const p = account.payload ?? { provider: account.partitionKey || "bigmodel" };
+  const q = account.quota;
+  const nowMs = ctx.nowMs ?? Date.now();
+  const provider = p.provider || account.partitionKey || "bigmodel";
+  const provLabel = formatZCodeProviderLabel(provider);
+  const isApiKey = p.authMode === "api_key";
+
+  const rawIdentity = p.displayName || p.email || account.displayName || account.identity || account.id;
+  const displayTitle = maskIdentity(rawIdentity, ctx.privacyMode);
+  const planBadge = isApiKey
+    ? "API KEY"
+    : (account.projection?.planLabel || q?.plan || p.planType || "FREE").toUpperCase();
+  const subtitle = [
+    p.email && p.email !== rawIdentity ? maskIdentity(p.email, ctx.privacyMode) : undefined,
+    p.teamPlan ? "Team 计划" : undefined,
+    account.notes,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const pct = q?.hasUsage ? q.remainingPercent : 0;
+  const tone = quotaTone(pct);
+  const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
+  const isSwitching = Boolean(ctx.busySwitch);
+  const restartOnSwitch = ctx.restartOnSwitch !== false;
+  const hasReauthAction = Boolean(!isApiKey && account.requiresReauth && ctx.onReauth);
+  const alertMessage =
+    !isApiKey && (account.requiresReauth || account.quotaError)
+      ? account.quotaError || account.reauthReason
+      : undefined;
+
+  return (
+    <SortableCardShell
+      id={account.id}
+      sortable={Boolean(ctx.sortable)}
+      isActive={ctx.isActive}
+      selected={ctx.isSelected}
+      testId={`zcode-card-${account.id}`}
+    >
+      <AccountCardHeader
+        platform="zcode"
+        title={displayTitle}
+        subtitle={subtitle || `${provLabel} · ${isApiKey ? "API Key" : "OAuth"}`}
+        copyLabel="复制 ZCode 账号"
+        selected={ctx.isSelected}
+        errorReason={alertMessage && !hasReauthAction ? alertMessage : undefined}
+        errorTestId={`zcode-error-icon-${account.id}`}
+        groupName={ctx.groupName}
+        tags={account.tags}
+        onToggleSelect={ctx.onToggleSelect}
+        onCopyIdentity={() => ctx.onCopyIdentity?.(p.email || rawIdentity)}
+        badges={
+          <>
+            <MoteBadge tone="neutral">{provLabel}</MoteBadge>
+            <MoteBadge tone={isApiKey ? "neutral" : planBadgeTone(planBadge)}>{planBadge}</MoteBadge>
+            {ctx.isActive && (
+              <MoteBadge tone="success" dot>
+                当前
+              </MoteBadge>
+            )}
+          </>
+        }
+      />
+
+      <div
+        className="flex flex-col gap-2 rounded-[10px] px-3 py-2.5"
+        style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+      >
+        {isApiKey ? (
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="flex items-center gap-1" style={{ color: "var(--mote-text-tertiary)" }}>
+              <KeyRound size={11} />
+              config.json API Key 模式
+            </span>
+            <span className="font-mono font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+              {p.apiKeyHint || "已托管"}
+            </span>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span style={{ color: "var(--mote-text-tertiary)" }}>
+                {q?.isTeam ? "团队周期额度" : "账单余额配额"}
+              </span>
+              <span className="font-mono font-semibold tabular-nums" style={{ color: "var(--mote-text-primary)" }}>
+                {q?.hasUsage ? `${Math.round(q.remaining)} / ${Math.round(q.total)} (${pct}%)` : "待刷新"}
+              </span>
+            </div>
+            {q?.hasUsage ? <MoteProgressBar percent={pct} tone={tone} height={5} /> : null}
+            <div
+              className="flex items-center justify-between gap-2 text-[10px]"
+              style={{ color: "var(--mote-text-tertiary)" }}
+            >
+              <span className="flex items-center gap-1">
+                <ShieldCheck size={10} />
+                AES-256-GCM 凭据隔离
+              </span>
+              {q?.resetAt && q.resetAt * 1000 > nowMs ? (
+                <span className="flex items-center gap-1 font-mono tabular-nums">
+                  <Clock size={9} />
+                  {formatRemainingDuration(q.resetAt * 1000, nowMs)}后重置
+                </span>
+              ) : null}
+            </div>
+          </>
+        )}
+      </div>
+
+      {alertMessage && hasReauthAction && (
+        <div
+          className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
+          style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
+        >
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            <AlertTriangle size={12} className="shrink-0" />
+            <span className="truncate">{alertMessage}</span>
+          </span>
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={ctx.onReauth}
+            className="shrink-0 font-semibold underline cursor-pointer"
+          >
+            重新授权
+          </button>
+        </div>
+      )}
+
+      <AccountCardFooter
+        isActive={ctx.isActive}
+        isSwitching={isSwitching}
+        isRefreshing={isRefreshing}
+        switchTitle={
+          restartOnSwitch
+            ? `切到此 ${provLabel} 账号并重启 ZCode`
+            : `切到此 ${provLabel} 账号`
+        }
+        switchDisabled={isSwitching}
+        onSwitch={ctx.onSwitch}
+        onOpenLaunchOptions={() => ctx.onOpenLaunch(rawIdentity)}
+        exportTestId={`zcode-export-${account.id}`}
+        onExport={ctx.onExport ? () => ctx.onExport?.(rawIdentity) : undefined}
+        onRefresh={!isApiKey ? ctx.onRefresh : undefined}
+        moreButtonTestId={`zcode-more-${account.id}`}
+        onOpenDetail={() => ctx.onOpenDetail("all")}
+        onEdit={ctx.onOpenMeta}
+        onDelete={() => ctx.onDelete(rawIdentity)}
+      />
+    </SortableCardShell>
+  );
+};

@@ -359,3 +359,140 @@ func TestCockpitToolsZipAccountsFolderImport(t *testing.T) {
 		t.Fatalf("expected trae_solo_cn partition, got %+v", trSnap.Accounts)
 	}
 }
+
+func TestCockpitToolsNewPlatformsMultiImportIsolation(t *testing.T) {
+	rt := newTestFullAIRuntime(t)
+	ctx := context.Background()
+
+	zipBytes := buildTestCockpitZip(t, map[string]any{
+		"accounts/github_copilot.json": []any{
+			map[string]any{
+				"github_login":        "octocat-dev",
+				"github_access_token": "ghu_copilot_token_1",
+				"copilot_plan":        "pro",
+			},
+		},
+		"accounts/windsurf.json": []any{
+			map[string]any{
+				"email":             "ws-devin@example.com",
+				"windsurf_api_key":  "sk-ws-key-1",
+				"devin_auth1_token": "devin-jwt-1",
+			},
+		},
+		"accounts/zed.json": []any{
+			map[string]any{
+				"user_id": "zed-u-1",
+				"github_login": "zeddev",
+				"token":   "zed-cred-1",
+			},
+		},
+		"accounts/grok.json": []any{
+			map[string]any{
+				"email":          "grok@x.ai",
+				"access_token":   "grok-at-1",
+				"oidc_client_id": "grok-cli",
+			},
+		},
+		"accounts/codebuddy_cn.json": []any{
+			map[string]any{
+				"email":        "cb-cn@qq.com",
+				"uid":          "cb_cn_1",
+				"access_token": "cb-cn-at-1",
+			},
+		},
+		"accounts/codebuddy.json": []any{
+			map[string]any{
+				"email":        "cb-gl@example.com",
+				"uid":          "cb_gl_1",
+				"access_token": "cb-gl-at-1",
+				"domain":       "www.codebuddy.ai",
+			},
+		},
+		"accounts/workbuddy_ai.json": []any{
+			map[string]any{
+				"email":        "wb-intl@workbuddy.ai",
+				"uid":          "wb_intl_1",
+				"access_token": "wb-intl-at-1",
+			},
+		},
+		"accounts/zcode.json": []any{
+			map[string]any{
+				"provider":        "zai",
+				"email":           "zcode-zai@example.com",
+				"access_token":    "zcode-zai-at-1",
+				"zcode_jwt_token": "zcode-zai-jwt-1",
+			},
+			map[string]any{
+				"provider":        "bigmodel",
+				"email":           "zcode-bm@example.com",
+				"access_token":    "zcode-bm-at-1",
+				"zcode_jwt_token": "zcode-bm-jwt-1",
+			},
+		},
+		"accounts/minimax_code.json": []any{
+			map[string]any{
+				"email":         "mm-cn@example.com",
+				"uid":           "mm_cn_1",
+				"region":        "cn",
+				"access_token":  "mm-cn-at-1",
+				"refresh_token": "mm-cn-rt-1",
+			},
+			map[string]any{
+				"email":         "mm-en@example.com",
+				"uid":           "mm_en_1",
+				"region":        "en",
+				"access_token":  "mm-en-at-1",
+				"refresh_token": "mm-en-rt-1",
+			},
+		},
+	})
+
+	prev, err := rt.Transfer.PreviewImportBytes(ctx, "cockpit-new-platforms.zip", zipBytes, "", "")
+	if err != nil {
+		t.Fatalf("preview new platforms zip: %v", err)
+	}
+	if prev.TotalAccounts != 11 {
+		t.Fatalf("expected 11 accounts across new & dual-partition platforms, got %d (platforms=%+v skipped=%+v)", prev.TotalAccounts, prev.Platforms, prev.SkippedPlatforms)
+	}
+
+	commit, err := rt.Transfer.CommitImport(ctx, spi.ImportCommitInput{PreviewID: prev.PreviewID})
+	if err != nil || commit.ImportedCount != 11 {
+		t.Fatalf("commit failed: res=%+v err=%v", commit, err)
+	}
+
+	assertCount := func(platform string, want int) []spi.PublicAccountEnvelope {
+		t.Helper()
+		snap, sErr := rt.BuildPlatformSnapshot(ctx, platform)
+		if sErr != nil {
+			t.Fatalf("snapshot %s: %v", platform, sErr)
+		}
+		if len(snap.Accounts) != want {
+			t.Fatalf("platform %s expected %d accounts, got %d", platform, want, len(snap.Accounts))
+		}
+		return snap.Accounts
+	}
+
+	assertCount("copilot", 1)
+	assertCount("windsurf", 1)
+	assertCount("zed", 1)
+	assertCount("grok", 1)
+	cbAccs := assertCount("codebuddy", 2)
+	cbParts := map[string]bool{cbAccs[0].PartitionKey: true, cbAccs[1].PartitionKey: true}
+	if !cbParts["codebuddy_cn"] || !cbParts["codebuddy"] {
+		t.Fatalf("codebuddy partitions mismatch: %+v", cbParts)
+	}
+	wbAccs := assertCount("workbuddy", 1)
+	if wbAccs[0].PartitionKey != "workbuddy_ai" {
+		t.Fatalf("expected workbuddy_ai partition, got %q", wbAccs[0].PartitionKey)
+	}
+	zcAccs := assertCount("zcode", 2)
+	zcParts := map[string]bool{zcAccs[0].PartitionKey: true, zcAccs[1].PartitionKey: true}
+	if !zcParts["zai"] || !zcParts["bigmodel"] {
+		t.Fatalf("zcode partitions mismatch: %+v", zcParts)
+	}
+	mmAccs := assertCount("minimaxcode", 2)
+	mmParts := map[string]bool{mmAccs[0].PartitionKey: true, mmAccs[1].PartitionKey: true}
+	if !mmParts["cn"] || !mmParts["en"] {
+		t.Fatalf("minimaxcode partitions mismatch: %+v", mmParts)
+	}
+}

@@ -223,11 +223,21 @@ describe("@mote/feature-codex-ui", () => {
           recycledCount: 0,
         };
       }
+      if (method === "codex.wakeupCliStatus") {
+        return {
+          available: true,
+          binaryPath: "C:\\npm\\codex.exe",
+          version: "0.153.4",
+          source: "npm_native",
+          message: "官方 Codex CLI 已就绪",
+        };
+      }
       if (method === "codex.wakeupAccounts") {
         return {
           total: 1,
           successCount: 1,
           failureCount: 0,
+          engine: "cli",
           model: "gpt-5.6-luna",
           prompt: "hi",
           durationMs: 850,
@@ -236,8 +246,8 @@ describe("@mote/feature-codex-ui", () => {
               accountId: "acc-full",
               email: "full@example.com",
               workspaceName: "workspace",
+              engine: "cli",
               success: true,
-              httpStatus: 200,
               model: "gpt-5.6-luna",
               reasoningEffort: "medium",
               reply: "Hi there!",
@@ -369,11 +379,17 @@ describe("@mote/feature-codex-ui", () => {
     fireEvent.click(trigger);
 
     expect(screen.getByTestId("codex-wakeup-dialog")).toBeTruthy();
-    // API Key 账号不应出现在可唤醒列表中，且默认勾选满额(5h=100%)账号
+    // API Key 账号不应出现在可唤醒列表中；防误触同 IP 群扫：多号时不自动全选，点击「仅选满额」后再发起官方 CLI 唤醒
     expect(screen.queryByTestId("codex-wakeup-row-acc-key")).toBeNull();
     expect(screen.getByTestId("codex-wakeup-row-acc-full")).toBeTruthy();
     expect(screen.getByTestId("codex-wakeup-row-acc-half")).toBeTruthy();
 
+    await waitFor(() => {
+      expect(callMock).toHaveBeenCalledWith("codex.wakeupCliStatus", {});
+    });
+    expect(screen.getByTestId("codex-wakeup-start-btn").hasAttribute("disabled")).toBe(true);
+
+    fireEvent.click(screen.getByTestId("codex-wakeup-select-full"));
     fireEvent.click(screen.getByTestId("codex-wakeup-start-btn"));
 
     await waitFor(() => {
@@ -381,6 +397,7 @@ describe("@mote/feature-codex-ui", () => {
         "codex.wakeupAccounts",
         expect.objectContaining({
           accountIds: ["acc-full"],
+          engine: "cli",
           model: "gpt-5.6-luna",
           reasoningEffort: "medium",
           refreshAfter: true,
@@ -391,5 +408,158 @@ describe("@mote/feature-codex-ui", () => {
       expect(screen.getByTestId("codex-wakeup-result-acc-full").textContent).toContain("Hi there!");
     });
     expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers one-click official Codex CLI installation when CLI is missing and shows live progress", async () => {
+    const nowMs = Date.now();
+    const callMock = vi.fn(async (method: string) => {
+      if (method === "ai.getOverview") {
+        return {
+          revision: 1,
+          catalog: [],
+          platforms: [],
+          globalSettings: { privacyMode: false, restartOnSwitch: true },
+          recycledCount: 0,
+        };
+      }
+      if (method === "codex.wakeupCliStatus") {
+        return { available: false, installPhase: "idle", message: "未检测到本机官方 Codex CLI" };
+      }
+      if (method === "codex.installCli") {
+        return {
+          available: false,
+          installing: true,
+          installPhase: "downloading",
+          targetVersion: "0.174.0",
+          receivedBytes: 20 * 1024 * 1024,
+          totalBytes: 100 * 1024 * 1024,
+        };
+      }
+      return {};
+    });
+    const backend = {
+      call: callMock,
+      subscribe: () => () => {},
+      getState: () => ({ connected: true }),
+    } as unknown as BackendClient;
+    const traceState = new Map<string, string>();
+    const traceManager = {
+      get: (k: string) => traceState.get(k) ?? "",
+      set: (k: string, v: string) => {
+        traceState.set(k, v);
+      },
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+
+    const acc = {
+      id: "acc-1",
+      platform: "codex",
+      identity: "one@example.com",
+      displayName: "workspace",
+      status: "active",
+      priority: 0,
+      requiresReauth: false,
+      hasCredentials: true,
+      projection: {
+        id: "acc-1",
+        platform: "codex",
+        title: "one@example.com",
+        subtitle: "workspace",
+        planLabel: "TEAM",
+        tierKey: "ENTERPRISE",
+        health: "healthy" as const,
+        score: 100,
+        primaryMetric: "5h 100%",
+        searchHaystack: "one@example.com",
+        canRefresh: true,
+        canSwitch: true,
+        canCheckin: false,
+        eligibleForAuto: true,
+      },
+      payload: { authMode: "oauth" as const, planType: "team", accountName: "workspace" },
+      quota: {
+        hourlyPercentage: 100,
+        hourlyPresent: true,
+        hourlyResetAt: nowMs + 3_600_000,
+        weeklyPercentage: 90,
+        weeklyPresent: true,
+        weeklyResetAt: nowMs + 3 * 86_400_000,
+        updatedAt: nowMs,
+      },
+      createdAt: nowMs,
+      lastUsedAt: nowMs,
+      lastRefreshedAt: nowMs,
+    };
+
+    const snapshot = {
+      platform: "codex",
+      descriptor: {
+        id: "codex",
+        displayName: "Codex",
+        shortName: "Codex",
+        microCode: "CX",
+        brandColorLight: "#10A37F",
+        brandColorDark: "#34D399",
+        brandSoftBg: "rgba(16,163,127,0.12)",
+        glyphKind: "codex",
+        subtitle: "Codex",
+        order: 10,
+        defaultPinned: true,
+        supportsOAuth: true,
+        supportsCheckin: false,
+        supportsUsage: true,
+        supportsLive: true,
+        supportsWakeup: true,
+        supportsMulti: true,
+      },
+      accounts: [acc],
+      groups: [],
+      tags: [],
+      instances: [],
+      wakeupTasks: [],
+      proxyProfiles: [],
+      fingerprintProfiles: [],
+      platformSettings: {},
+      globalSettings: {
+        privacyMode: false,
+        autoRefreshEnabled: true,
+        autoRefreshIntervalMin: 5,
+        restartOnSwitch: true,
+        wakeupRiskAccepted: false,
+        customClientPaths: {},
+      },
+      summary: { total: 1, healthy: 1, lowQuota: 0, abnormal: 0 },
+      client: { platform: "codex", displayName: "Codex", detected: true, running: false, clientExeExists: true, diskMatched: false },
+    } as unknown as PlatformSnapshot<CodexPayload, CodexQuota, CodexSettings>;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager }}>
+        <AIStoreBoundary>
+          <CodexWakeupToolbarExtra
+            ctx={{
+              snapshot,
+              visibleAccounts: [acc],
+              partitionKey: "all",
+              refresh: vi.fn(async () => {}),
+            }}
+          />
+        </AIStoreBoundary>
+      </AppEnvironmentProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("codex-wakeup-toolbar-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("codex-wakeup-install-cli-btn")).toBeTruthy();
+    });
+    expect(screen.getByTestId("codex-wakeup-start-btn").hasAttribute("disabled")).toBe(true);
+
+    fireEvent.click(screen.getByTestId("codex-wakeup-install-cli-btn"));
+
+    await waitFor(() => {
+      expect(callMock).toHaveBeenCalledWith("codex.installCli", {});
+      expect(screen.getByTestId("codex-wakeup-cli-installing")).toBeTruthy();
+    });
+    expect(screen.getByTestId("codex-wakeup-cli-installing").textContent).toContain("v0.174.0");
   });
 });

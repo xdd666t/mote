@@ -17,6 +17,13 @@ var autonomousWorkshopIDs = map[string]bool{
 	"qoder":       true,
 	"kiro":        true,
 	"cursor":      true,
+	"copilot":     true,
+	"windsurf":    true,
+	"grok":        true,
+	"zed":         true,
+	"codebuddy":   true,
+	"zcode":       true,
+	"minimaxcode": true,
 	"systools":    true,
 	"freebies":    true,
 }

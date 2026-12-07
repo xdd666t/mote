@@ -43,7 +43,7 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 			return false
 		}
 		refreshedOnce = true
-		tokData, err := p.refreshToken(ctx, access, refresh, domain)
+		tokData, err := p.refreshToken(ctx, pl.Partition, access, refresh, domain)
 		if err != nil {
 			tokenRefreshErr = err
 			return false
@@ -87,16 +87,19 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 
 	entID := strings.TrimSpace(pl.EnterpriseID)
 	queryBilling := func() (map[string]any, map[string]any, map[string]any, error) {
-		dosage, _ := p.postBilling(ctx, "/v2/billing/meter/get-dosage-notify", map[string]any{}, access, pl.UID, entID, domain)
-		payment, _ := p.postBilling(ctx, "/v2/billing/meter/get-payment-type", map[string]any{}, access, pl.UID, entID, domain)
+		var dosage, payment map[string]any
+		if specForPartition(pl.Partition).IsCN {
+			dosage, _ = p.postBilling(ctx, pl.Partition, "/v2/billing/meter/get-dosage-notify", map[string]any{}, access, pl.UID, entID, domain)
+			payment, _ = p.postBilling(ctx, pl.Partition, "/v2/billing/meter/get-payment-type", map[string]any{}, access, pl.UID, entID, domain)
+		}
 		if entID != "" {
-			entDoc, eErr := p.postBilling(ctx, "/v2/billing/meter/get-enterprise-user-usage", map[string]any{}, access, pl.UID, entID, domain)
+			entDoc, eErr := p.postBilling(ctx, pl.Partition, "/v2/billing/meter/get-enterprise-user-usage", map[string]any{}, access, pl.UID, entID, domain)
 			if eErr != nil {
 				return dosage, payment, nil, eErr
 			}
 			return dosage, payment, wrapWBEnterpriseUsage(entDoc), nil
 		}
-		res, rErr := p.fetchResourceV59(ctx, access, pl.UID, domain)
+		res, rErr := p.fetchResourceV59(ctx, pl.Partition, access, pl.UID, domain)
 		return dosage, payment, res, rErr
 	}
 	dosageDoc, paymentDoc, resDoc, resErr := queryBilling()
@@ -108,8 +111,10 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	} else if resErr == nil {
 		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 	}
-	if chk, cErr := p.fetchCheckinStatus(ctx, access, pl.UID, entID, domain); cErr == nil {
-		pl.Checkin = &chk
+	if specForPartition(pl.Partition).IsCN {
+		if chk, cErr := p.fetchCheckinStatus(ctx, access, pl.UID, entID, domain); cErr == nil {
+			pl.Checkin = &chk
+		}
 	}
 
 	nowMs := time.Now().UnixMilli()
@@ -159,7 +164,7 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	return mut, resErr
 }
 
-func (p *Plugin) fetchResourceV59(ctx context.Context, access, uid, domain string) (map[string]any, error) {
+func (p *Plugin) fetchResourceV59(ctx context.Context, partition, access, uid, domain string) (map[string]any, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, wbResourceTotalTimeout)
 	defer cancel()
 	dateStr := time.Now().Format("2006-01-02")
@@ -185,7 +190,7 @@ func (p *Plugin) fetchResourceV59(ctx context.Context, access, uid, domain strin
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		d, _, err := p.postMeterRoute(reqCtx, "get-user-resource-summary", map[string]any{}, access, uid, domain)
+		d, _, err := p.postMeterRoute(reqCtx, partition, "get-user-resource-summary", map[string]any{}, access, uid, domain)
 		if err != nil {
 			recErr(err)
 			return
@@ -194,7 +199,7 @@ func (p *Plugin) fetchResourceV59(ctx context.Context, access, uid, domain strin
 	}()
 	go func() {
 		defer wg.Done()
-		items, err := p.fetchMeterPackageGroup(reqCtx, true, dateStr, access, uid, domain)
+		items, err := p.fetchMeterPackageGroup(reqCtx, partition, true, dateStr, access, uid, domain)
 		if err != nil {
 			recErr(err)
 			return
@@ -203,7 +208,7 @@ func (p *Plugin) fetchResourceV59(ctx context.Context, access, uid, domain strin
 	}()
 	go func() {
 		defer wg.Done()
-		items, err := p.fetchMeterPackageGroup(reqCtx, false, dateStr, access, uid, domain)
+		items, err := p.fetchMeterPackageGroup(reqCtx, partition, false, dateStr, access, uid, domain)
 		if err != nil {
 			recErr(err)
 			return
@@ -223,13 +228,14 @@ func (p *Plugin) fetchResourceV59(ctx context.Context, access, uid, domain strin
 	return mergeWBResourceV59(summaryData, paidItems, freeItems), nil
 }
 
-func (p *Plugin) postMeterRoute(ctx context.Context, route string, body map[string]any, access, uid, domain string) (map[string]any, int, error) {
-	req, err := p.newRequest(ctx, http.MethodPost, "/billing/meter/"+route, body, access, uid, "", domain, false)
+func (p *Plugin) postMeterRoute(ctx context.Context, partition, route string, body map[string]any, access, uid, domain string) (map[string]any, int, error) {
+	spec := specForPartition(partition)
+	req, err := p.newRequestFor(ctx, partition, http.MethodPost, "/billing/meter/"+route, body, access, uid, "", domain, false)
 	if err != nil {
 		return nil, 0, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Accept-Language", "zh")
+	req.Header.Set("Accept-Language", spec.AcceptLang)
 	resp, err := p.svc.Host.HTTPClient().Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("BUDDY_RESOURCE_NETWORK: %w", err)
@@ -257,7 +263,7 @@ func (p *Plugin) postMeterRoute(ctx context.Context, route string, body map[stri
 	return data, len(raw), nil
 }
 
-func (p *Plugin) fetchMeterPackageGroup(ctx context.Context, paid bool, dateStr, access, uid, domain string) ([]any, error) {
+func (p *Plugin) fetchMeterPackageGroup(ctx context.Context, partition string, paid bool, dateStr, access, uid, domain string) ([]any, error) {
 	route, codes := "get-user-resource-free-packages", wbFreePackageCodes
 	if paid {
 		route, codes = "get-user-resource-paid-packages", wbPaidPackageCodes
@@ -272,7 +278,7 @@ func (p *Plugin) fetchMeterPackageGroup(ctx context.Context, paid bool, dateStr,
 		} else {
 			body["SlicePeriodStartTime"], body["SlicePeriodEndTime"] = dateStr+" 00:00:00", dateStr+" 23:59:59"
 		}
-		data, size, err := p.postMeterRoute(ctx, route, body, access, uid, domain)
+		data, size, err := p.postMeterRoute(ctx, partition, route, body, access, uid, domain)
 		if err != nil {
 			return nil, err
 		}
@@ -308,8 +314,8 @@ func (p *Plugin) fetchMeterPackageGroup(ctx context.Context, paid bool, dateStr,
 	return nil, errors.New("BUDDY_RESOURCE_INCOMPLETE")
 }
 
-func (p *Plugin) postBilling(ctx context.Context, path string, body any, access, uid, entID, domain string) (map[string]any, error) {
-	req, err := p.newRequest(ctx, http.MethodPost, path, body, access, uid, entID, domain, false)
+func (p *Plugin) postBilling(ctx context.Context, partition, path string, body any, access, uid, entID, domain string) (map[string]any, error) {
+	req, err := p.newRequestFor(ctx, partition, http.MethodPost, path, body, access, uid, entID, domain, false)
 	if err != nil {
 		return nil, err
 	}

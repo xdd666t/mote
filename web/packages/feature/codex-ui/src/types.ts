@@ -73,10 +73,28 @@ export interface CodexSettings {
   readonly specifiedAppPath?: string;
 }
 
+export type CodexWakeupEngine = "cli" | "api";
+
+export interface CodexCLIStatus {
+  readonly available: boolean;
+  readonly binaryPath?: string;
+  readonly version?: string;
+  readonly source?: string;
+  readonly message?: string;
+  readonly installDir?: string;
+  readonly installing?: boolean;
+  readonly installPhase?: string;
+  readonly targetVersion?: string;
+  readonly receivedBytes?: number;
+  readonly totalBytes?: number;
+  readonly installError?: string;
+}
+
 export interface CodexWakeupRecord {
   readonly accountId: string;
   readonly email: string;
   readonly workspaceName?: string;
+  readonly engine: CodexWakeupEngine;
   readonly success: boolean;
   readonly httpStatus?: number;
   readonly model: string;
@@ -92,6 +110,7 @@ export interface CodexWakeupBatchResult {
   readonly successCount: number;
   readonly failureCount: number;
   readonly cancelled?: boolean;
+  readonly engine: CodexWakeupEngine;
   readonly model: string;
   readonly prompt: string;
   readonly durationMs: number;

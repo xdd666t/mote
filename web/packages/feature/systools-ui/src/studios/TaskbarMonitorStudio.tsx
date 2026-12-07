@@ -89,15 +89,7 @@ const QUICK_PRESETS: readonly {
   },
 ];
 
-const AI_PLATFORM_OPTIONS: readonly { readonly id: string; readonly label: string }[] = [
-  { id: "codex", label: "Codex" },
-  { id: "antigravity", label: "Antigravity" },
-  { id: "workbuddy", label: "WorkBuddy" },
-  { id: "cursor", label: "Cursor" },
-  { id: "trae", label: "Trae" },
-  { id: "qoder", label: "Qoder" },
-  { id: "kiro", label: "Kiro" },
-];
+const DEFAULT_AI_PLATFORM_FALLBACK: readonly { readonly id: string; readonly label: string }[] = [];
 
 export const TaskbarMonitorStudio: React.FC = () => {
   const env = useAppEnvironment();
@@ -251,6 +243,26 @@ export const TaskbarMonitorStudio: React.FC = () => {
   const cpuPct = Math.round(latest.cpuPercent || 0);
   const memPct = Math.round(latest.memPercent || 0);
   const availablePlatformSet = new Set(aiQuota.platforms.map((p) => p.platform));
+  const platformOptions = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of aiQuota.catalog ?? []) {
+      map.set(item.platform, item.displayName || item.shortName || item.platform);
+    }
+    for (const item of aiQuota.platforms ?? []) {
+      if (!map.has(item.platform)) {
+        map.set(item.platform, item.shortName || item.platform);
+      }
+    }
+    for (const id of pinnedPlatforms) {
+      if (!map.has(id)) {
+        map.set(id, id);
+      }
+    }
+    if (map.size === 0) {
+      return DEFAULT_AI_PLATFORM_FALLBACK;
+    }
+    return Array.from(map.entries()).map(([id, label]) => ({ id, label }));
+  }, [aiQuota.catalog, aiQuota.platforms, pinnedPlatforms]);
 
   const statusBadge = () => {
     if (!cfg.enabled) return <MoteBadge tone="neutral">未启用</MoteBadge>;
@@ -485,7 +497,7 @@ export const TaskbarMonitorStudio: React.FC = () => {
                 >
                   自动活跃（滚轮切换）
                 </button>
-                {AI_PLATFORM_OPTIONS.map((p) => {
+                {platformOptions.map((p) => {
                   const selected = pinnedPlatforms.includes(p.id);
                   const hasAcc = availablePlatformSet.has(p.id);
                   return (

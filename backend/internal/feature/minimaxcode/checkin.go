@@ -1,0 +1,305 @@
+package minimaxcode
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+)
+
+const (
+	checkinStatusUpcoming  = 1
+	checkinStatusClaimable = 2
+	checkinStatusClaimed   = 3
+	checkinStatusDisabled  = 4
+)
+
+type checkinScheduleState struct {
+	Date            string `json:"date"`
+	LastCheckedDate string `json:"lastCheckedDate,omitempty"`
+}
+
+func localIANATimezone() string {
+	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" && strings.Contains(tz, "/") {
+		return tz
+	}
+	return "Asia/Shanghai"
+}
+
+func toSPICheckinState(c CheckinInfo) spi.CheckinState {
+	return spi.CheckinState{
+		CheckedInToday: c.CheckedInToday,
+		Active:         c.Active,
+		LastCheckinAt:  c.LastCheckinAt,
+		LastMessage:    c.LastMessage,
+		Extra:          hostenv.MustMarshalJSON(c),
+	}
+}
+
+func computeCheckinStreak(days []map[string]any) int64 {
+	sorted := make([]map[string]any, len(days))
+	copy(sorted, days)
+	sort.Slice(sorted, func(i, j int) bool {
+		di, _ := hostenv.JSONInt64Field(sorted[i], "day_no")
+		dj, _ := hostenv.JSONInt64Field(sorted[j], "day_no")
+		return di < dj
+	})
+	todayIdx := -1
+	for i, d := range sorted {
+		if isToday, ok := hostenv.ParseJSONBool(d, "is_today"); ok && isToday {
+			todayIdx = i
+			break
+		}
+	}
+	if todayIdx < 0 {
+		return 0
+	}
+	todayStatus, _ := hostenv.JSONInt64Field(sorted[todayIdx], "status")
+	idx := -1
+	switch todayStatus {
+	case checkinStatusClaimed:
+		idx = todayIdx
+	case checkinStatusClaimable:
+		idx = todayIdx - 1
+	}
+	var streak int64
+	for idx >= 0 {
+		st, _ := hostenv.JSONInt64Field(sorted[idx], "status")
+		if st != checkinStatusClaimed {
+			break
+		}
+		streak++
+		idx--
+	}
+	return streak
+}
+
+func extractDayMaps(raw any) []map[string]any {
+	arr, _ := raw.([]any)
+	out := make([]map[string]any, 0, len(arr))
+	for _, it := range arr {
+		if m, ok := it.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func (p *Plugin) requestCheckinJSON(ctx context.Context, accessToken, region, path string, isPost bool) (map[string]any, error) {
+	endpoint := fmt.Sprintf("%s%s?timezone_id=%s", p.agentOrigin(region), path, url.QueryEscape(localIANATimezone()))
+	var req *http.Request
+	var err error
+	if isPost {
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader([]byte("{}")))
+	} else {
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", minimaxCodeUA)
+	if isPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := p.httpClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, fmt.Errorf("解析 MiniMax 签到响应失败: %w", err)
+	}
+	if err := rejectAPIEnvelope(resp.StatusCode, body, "MiniMax 签到请求"); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+func (p *Plugin) fetchCheckinStatus(ctx context.Context, accessToken, region string) (CheckinInfo, error) {
+	body, err := p.requestCheckinJSON(ctx, accessToken, region, "/minimax-cloud/api/v1/signin/status", false)
+	if err != nil {
+		return CheckinInfo{}, err
+	}
+	data, _ := body["data"].(map[string]any)
+	days := extractDayMaps(data["days"])
+	if len(days) == 0 {
+		return CheckinInfo{}, errors.New("MiniMax 签到响应缺少 days")
+	}
+	var today map[string]any
+	for _, d := range days {
+		if isToday, ok := hostenv.ParseJSONBool(d, "is_today"); ok && isToday {
+			today = d
+			break
+		}
+	}
+	if today == nil {
+		return CheckinInfo{Active: false, LastMessage: "上游没有返回今天的签到信息"}, nil
+	}
+	status, _ := hostenv.JSONInt64Field(today, "status")
+	pts, _ := hostenv.JSONInt64Field(today, "points")
+	bonus, _ := hostenv.JSONInt64Field(today, "bonus_points")
+	dayNo, _ := hostenv.JSONInt64Field(today, "day_no")
+	totalPts := pts + bonus
+
+	var checkedIn, active bool
+	var msg string
+	switch status {
+	case checkinStatusClaimable:
+		checkedIn, active, msg = false, true, fmt.Sprintf("可签到 +%d 积分", totalPts)
+	case checkinStatusClaimed:
+		checkedIn, active, msg = true, true, "今日已签到"
+	case checkinStatusUpcoming:
+		checkedIn, active, msg = false, false, "今日暂不可签"
+	case checkinStatusDisabled:
+		checkedIn, active, msg = false, false, "今日签到不可用"
+	default:
+		checkedIn, active, msg = false, true, "签到状态未知"
+	}
+	return CheckinInfo{
+		CheckedInToday: checkedIn,
+		Active:         active,
+		StreakDays:     computeCheckinStreak(days),
+		Points:         totalPts,
+		BonusPoints:    bonus,
+		DayIndex:       dayNo,
+		LastMessage:    msg,
+	}, nil
+}
+
+func (p *Plugin) GetCheckinStatus(ctx context.Context, acc spi.StoredAccount) (spi.CheckinState, error) {
+	pl := decodePayload(acc)
+	creds := p.openCredentials(acc)
+	if creds.AccessToken == "" {
+		return spi.CheckinState{}, errors.New("缺少 MiniMax Code Access Token")
+	}
+	info, err := p.fetchCheckinStatus(ctx, creds.AccessToken, pl.Region)
+	if err != nil {
+		return spi.CheckinState{}, err
+	}
+	pl.Checkin = &info
+	_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{Payload: hostenv.MustMarshalJSON(pl)})
+	return toSPICheckinState(info), nil
+}
+
+func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi.CheckinState, error) {
+	pl := decodePayload(acc)
+	creds := p.openCredentials(acc)
+	if creds.AccessToken == "" {
+		return spi.CheckinState{}, errors.New("缺少 MiniMax Code Access Token，请先重新登录")
+	}
+	body, err := p.requestCheckinJSON(ctx, creds.AccessToken, pl.Region, "/minimax-cloud/api/v1/signin/claim", true)
+	if err != nil {
+		return spi.CheckinState{}, err
+	}
+	data, _ := body["data"].(map[string]any)
+	claimRes, ok := hostenv.JSONInt64Field(data, "claim_result")
+	if !ok || (claimRes != 1 && claimRes != 2) {
+		return spi.CheckinState{}, errors.New("MiniMax 未返回有效领取结果")
+	}
+	pts, _ := hostenv.JSONInt64Field(data, "points")
+	panel, _ := data["panel"].(map[string]any)
+	days := extractDayMaps(panel["days"])
+	already := claimRes == 2
+	msg := fmt.Sprintf("签到成功 +%d 积分", pts)
+	if already {
+		msg = "今日已签到"
+	}
+	info := CheckinInfo{
+		CheckedInToday: true,
+		Active:         true,
+		StreakDays:     computeCheckinStreak(days),
+		Points:         pts,
+		LastCheckinAt:  time.Now().UnixMilli(),
+		LastMessage:    msg,
+	}
+	pl.Checkin = &info
+	_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{Payload: hostenv.MustMarshalJSON(pl)})
+	if p.svc.Events != nil {
+		p.svc.Events.NotifyPlatformChanged(PlatformID)
+	}
+	return toSPICheckinState(info), nil
+}
+
+func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.CheckinLogRecord, error) {
+	accs, err := p.svc.Store.ListAccounts(ctx)
+	if err != nil {
+		return spi.CheckinLogRecord{}, err
+	}
+	rec := spi.CheckinLogRecord{
+		ID:        "chk_mm_" + spi.RandomHex(5),
+		Platform:  PlatformID,
+		Trigger:   spi.NonEmptyOr(trigger, "manual"),
+		CreatedAt: time.Now().UnixMilli(),
+	}
+	for _, acc := range accs {
+		if acc.RequiresReauth || acc.Status == "disabled" || acc.Status == "banned" {
+			continue
+		}
+		label := spi.NonEmptyOr(acc.DisplayName, acc.Identity)
+		st, err := p.PerformCheckin(ctx, acc)
+		if err != nil {
+			rec.FailedCount++
+			rec.Entries = append(rec.Entries, spi.CheckinAccountLog{
+				AccountID: acc.ID, Label: label, Status: "failed", Message: err.Error(),
+			})
+			continue
+		}
+		if strings.Contains(st.LastMessage, "已签到") {
+			rec.AlreadyCheckedCount++
+			rec.Entries = append(rec.Entries, spi.CheckinAccountLog{
+				AccountID: acc.ID, Label: label, Status: "already_checked", Message: st.LastMessage,
+			})
+		} else {
+			rec.SuccessCount++
+			rec.Entries = append(rec.Entries, spi.CheckinAccountLog{
+				AccountID: acc.ID, Label: label, Status: "success", Message: st.LastMessage,
+			})
+		}
+	}
+	if p.svc.Store != nil {
+		_ = p.svc.Store.AppendCheckinLog(ctx, rec)
+	}
+	return rec, nil
+}
+
+func (p *Plugin) RunDueAutoCheckins(ctx context.Context) {
+	if p.svc.Store == nil {
+		return
+	}
+	cfg := p.loadSettings(ctx).AutoCheckin
+	if !cfg.Enabled {
+		return
+	}
+	now := time.Now()
+	today := now.Format("2006-01-02")
+	var st checkinScheduleState
+	if raw, err := p.svc.Store.GetCheckinSchedule(ctx); err == nil && len(raw) > 0 {
+		_ = json.Unmarshal(raw, &st)
+	}
+	if st.LastCheckedDate == today {
+		return
+	}
+	hhmm := now.Format("15:04")
+	if hhmm < cfg.StartTime || hhmm > cfg.EndTime {
+		return
+	}
+	_, _ = p.PerformCheckinAll(ctx, "auto")
+	st.Date = today
+	st.LastCheckedDate = today
+	_ = p.svc.Store.SaveCheckinSchedule(ctx, hostenv.MustMarshalJSON(st))
+}
