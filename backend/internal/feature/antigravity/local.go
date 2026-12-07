@@ -163,8 +163,14 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		p.svc.SwitchSafety.EmitStage(taskID, 1, 4, acc.Identity, "正在刷新并校验 Google Token")
 	}
 	access, refresh, idTok, expSec, err := p.ensureFreshToken(ctx, acc, pl, creds)
+	var warns []string
 	if err != nil {
-		return spi.SwitchResult{}, fmt.Errorf("切号前刷新 Google Token 失败: %w", err)
+		if !isAntigravityPermanentAuthError(err) && strings.TrimSpace(creds.AccessToken) != "" && pl.TokenExpirySec > time.Now().Unix()+60 {
+			access, refresh, idTok, expSec = creds.AccessToken, creds.RefreshToken, creds.IDToken, pl.TokenExpirySec
+			warns = append(warns, "刷新 Token 遇临时故障，已使用当前有效凭据继续切号")
+		} else {
+			return spi.SwitchResult{}, fmt.Errorf("切号前刷新 Google Token 失败: %w", err)
+		}
 	}
 
 	gs := p.svc.Store.GetGlobalSettings(ctx)
@@ -195,7 +201,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	}
 
 	target := strings.ToLower(strings.TrimSpace(opts.Target))
-	var warns []string
+	var debugArgs []string
 	var hubsToRestart []agHubSnapshot
 	if runtime.GOOS == "darwin" && p.svc.Host != nil && !p.svc.Host.IsolatedHost() && target != "cli" {
 		hubTarget := spi.NonEmptyOr(target, "desktop")
@@ -206,10 +212,16 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		}
 	}
 	if restartClient && target != "cli" {
+		debugArgs = p.captureRunningLoopbackDebugArgs(target)
 		if p.svc.SwitchSafety != nil {
 			p.svc.SwitchSafety.EmitStage(taskID, 2, 4, acc.Identity, "正在关闭 Antigravity 客户端进程树")
 		}
-		_ = p.StopClient(ctx, target)
+		stopTarget := target
+		if (stopTarget == "" || stopTarget == "desktop") && cfg.SyncIDE {
+			// #3081: 同步写 IDE state.vscdb 前一并关闭 IDE，防止文件锁或退出时覆盖
+			stopTarget = ""
+		}
+		_ = p.StopClient(ctx, stopTarget)
 	}
 
 	if p.svc.SwitchSafety != nil {
@@ -274,7 +286,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		if target == "cli" {
 			lErr = p.launchCLI(opts.WorkDir)
 		} else {
-			lErr = p.LaunchClient(ctx, target)
+			lErr = p.launchClientWithArgs(ctx, target, debugArgs)
 		}
 		if lErr != nil {
 			warns = append(warns, lErr.Error())
@@ -424,14 +436,21 @@ func (p *Plugin) PrepareInstanceLaunch(ctx context.Context, req spi.InstanceLaun
 		agDesktopForceEnv + "=1", agCLIForceProfileEnv + "=1",
 	}
 	extraEnv = append(extraEnv, req.ProxyEnv...)
-	removeEnv := append([]string{"ANTIGRAVITY_GEMINI_DIR", "ANTIGRAVITY_APP_DATA_DIR", "JETSKI_OAUTH_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS"}, req.ProxyRemoveEnv...)
+	removeEnv := append([]string{
+		"ANTIGRAVITY_GEMINI_DIR", "ANTIGRAVITY_APP_DATA_DIR", "JETSKI_OAUTH_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS",
+		"GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_QUOTA_PROJECT", "AGY_ACP_CCPA_PROJECT",
+	}, req.ProxyRemoveEnv...)
 
 	if req.BoundAccount != nil && !req.UnboundBootstrap {
 		pl := decodePayload(*req.BoundAccount)
 		creds := p.openCredentials(*req.BoundAccount)
 		access, refresh, idTok, expSec, err := p.ensureFreshToken(ctx, *req.BoundAccount, pl, creds)
 		if err != nil {
-			return spi.InstanceLaunchSpec{}, fmt.Errorf("刷新 Antigravity 绑定账号凭据失败: %w", err)
+			if !isAntigravityPermanentAuthError(err) && strings.TrimSpace(creds.AccessToken) != "" && pl.TokenExpirySec > time.Now().Unix()+60 {
+				access, refresh, idTok, expSec = creds.AccessToken, creds.RefreshToken, creds.IDToken, pl.TokenExpirySec
+			} else {
+				return spi.InstanceLaunchSpec{}, fmt.Errorf("刷新 Antigravity 绑定账号凭据失败: %w", err)
+			}
 		}
 		var credPl systemCredentialPayload
 		credPl.Token.AccessToken, credPl.Token.TokenType, credPl.Token.RefreshToken = access, "Bearer", refresh
@@ -478,10 +497,6 @@ func (p *Plugin) PrepareInstanceLaunch(ctx context.Context, req spi.InstanceLaun
 		ExePath: target.ExePath, Args: args, WorkDir: req.Instance.WorkDir,
 		ExtraEnv: extraEnv, RemoveEnv: removeEnv,
 	}, nil
-}
-
-func (p *Plugin) ReconcileInstanceWriteback(_ context.Context, _ string, _ spi.StoredAccount) bool {
-	return false
 }
 
 func verifyDesktopIsolationSupport(exePath string) error {

@@ -12,6 +12,7 @@ export interface AntigravityPayload {
   readonly quotaErrorCode?: number;
   readonly errorReason?: string;
   readonly validationUrl?: string;
+  readonly agyError?: string;
 }
 
 export interface AntigravityQuotaBucket {

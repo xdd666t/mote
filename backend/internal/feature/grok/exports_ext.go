@@ -3,14 +3,22 @@ package grok
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/contract"
 )
 
+func grokProcessNames() []string {
+	if runtime.GOOS == "windows" {
+		return []string{"grok.exe"}
+	}
+	return []string{"grok"}
+}
+
 func (p *Plugin) ProcessImageNames(_ string) []string {
-	return []string{"grok.exe"}
+	return grokProcessNames()
 }
 
 func (p *Plugin) ExportCockpitItem(acc spi.StoredAccount, rawCreds json.RawMessage) (map[string]any, bool) {

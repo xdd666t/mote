@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -170,4 +172,85 @@ func TestQoderSwitchReconcileAndUsageScanner(t *testing.T) {
 	if got["accessToken"] != "at" || got["userInfoRaw"] == nil {
 		t.Fatalf("expected essential Qoder creds preserved, got %+v", got)
 	}
+}
+
+func TestQoderRefreshPreservesQuotaOnUsageErrorAndTransientRenew(t *testing.T) {
+	failRenew5xx := false
+	failUsage500 := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case qoderUserStatusPath:
+			if failRenew5xx {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "u_q1", "email": "dev@qoder.cn", "login_source": "qoder_cn"})
+		case qoderDeviceRefreshPath:
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte("upstream 502"))
+		case qoderUserPlanPath:
+			_ = json.NewEncoder(w).Encode(map[string]any{"plan": "PRO", "login_source": "qoder_cn"})
+		case qoderCreditUsagePath:
+			if failUsage500 {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("temporary usage failure"))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"displayMode": "personal",
+				"qoderUsage":  map[string]any{"plan_tier_name": "PRO", "userQuota": map[string]any{"used": 100.0, "total": 1000.0}},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plug := New()
+	plug.CNAPIBase = srv.URL
+	rt, err := runtime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+
+	ctx := context.Background()
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "qd_test_1", Platform: PlatformID, PartitionKey: ChannelCN, Identity: "dev@qoder.cn",
+		CredentialsSealed: plug.sealCredentials(Credentials{AccessToken: "at_1", RefreshToken: "rt_1"}),
+		Payload:           json.RawMessage(`{"channel":"cn","userId":"u_q1","expiresAt":` + jsonNumber(time.Now().Add(10*24*time.Hour).UnixMilli()) + `}`),
+		Quota:             json.RawMessage(`{"planTag":"PRO","hasUsage":true,"remainingPercent":90}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. creditUsage 失败时 mut.Quota 必须为 nil，避免把旧配额覆盖清零
+	mut, err := plug.RefreshAccount(ctx, acc, true)
+	if err == nil {
+		t.Fatalf("expected creditUsage error")
+	}
+	if len(mut.Quota) != 0 {
+		t.Fatalf("expected nil Quota on creditUsage failure, got %s", string(mut.Quota))
+	}
+
+	// 2. 401 触发续期遇到 502 临时故障时不得误标 RequiresReauth=true
+	failRenew5xx = true
+	mut, err = plug.RefreshAccount(ctx, acc, true)
+	if err == nil {
+		t.Fatalf("expected 502 renew error")
+	}
+	if mut.RequiresReauth != nil && *mut.RequiresReauth {
+		t.Fatalf("expected transient 502 renew error NOT to mark RequiresReauth=true")
+	}
+}
+
+func jsonNumber(v int64) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }

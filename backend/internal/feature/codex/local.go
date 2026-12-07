@@ -173,21 +173,28 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	}
 
 	creds := p.openCredentials(acc)
+	var warns []string
 	if pl.AuthMode != "apikey" && isJWTExpired(creds.AccessToken) && creds.RefreshToken != "" {
 		refreshed, errCode, err := p.refreshToken(ctx, creds.RefreshToken, creds.IDToken)
 		if err != nil {
-			_, reauth, revoked, friendly := classifyAuthError(errCode, err.Error())
-			p.recordAuthError(ctx, acc, pl, logging.RedactSecrets(friendly), reauth, revoked)
-			return spi.SwitchResult{}, fmt.Errorf("切号前刷新过期 Codex Token 失败: %s", logging.RedactSecrets(friendly))
+			class, reauth, revoked, friendly := classifyAuthError(errCode, err.Error())
+			expUnix := hostenv.JWTExpUnix(creds.AccessToken)
+			if class == authErrTransient && !reauth && !revoked && expUnix > time.Now().Unix()+60 {
+				warns = append(warns, "切号前刷新临期 Token 遇临时故障，已沿用当前有效凭据继续切号")
+			} else {
+				p.recordAuthError(ctx, acc, pl, logging.RedactSecrets(friendly), reauth, revoked)
+				return spi.SwitchResult{}, fmt.Errorf("切号前刷新过期 Codex Token 失败: %s", logging.RedactSecrets(friendly))
+			}
+		} else {
+			creds.AccessToken, creds.RefreshToken, creds.IDToken = refreshed.AccessToken, refreshed.RefreshToken, refreshed.IDToken
+			pl.TokenGeneration++
+			pl.TokenUpdatedAt = time.Now().Unix()
+			sealed := p.sealCredentials(creds)
+			_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+				CredentialsSealed: &sealed, Payload: hostenv.MustMarshalJSON(pl),
+				RequiresReauth: hostenv.BoolPtr(false), ReauthReason: hostenv.StrPtr(""),
+			})
 		}
-		creds.AccessToken, creds.RefreshToken, creds.IDToken = refreshed.AccessToken, refreshed.RefreshToken, refreshed.IDToken
-		pl.TokenGeneration++
-		pl.TokenUpdatedAt = time.Now().Unix()
-		sealed := p.sealCredentials(creds)
-		_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
-			CredentialsSealed: &sealed, Payload: hostenv.MustMarshalJSON(pl),
-			RequiresReauth: hostenv.BoolPtr(false), ReauthReason: hostenv.StrPtr(""),
-		})
 	}
 
 	gs := p.svc.Store.GetGlobalSettings(ctx)
@@ -228,7 +235,6 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		snapID = p.svc.SwitchSafety.CaptureSnapshot(PlatformID, snapFiles, credSpecs)
 	}
 
-	var warns []string
 	restarted := false
 	useSpec := (strings.EqualFold(opts.Target, "specified") || (opts.Target == "" && cfg.RestartAppOnSwitch)) && cfg.SpecifiedAppPath != ""
 	if restartClient {
@@ -249,7 +255,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	if err != nil {
 		return spi.SwitchResult{}, err
 	}
-	merged := mergeAuthJSON(authPath, nextPayload)
+	merged := p.mergeActiveAuthJSON(authPath, nextPayload)
 	writtenTargets, err := p.writeCredStoreForSwitch(home, authPath, agePath, merged)
 	if err != nil {
 		return spi.SwitchResult{}, err

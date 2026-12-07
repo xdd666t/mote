@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -534,14 +533,9 @@ func (p *Plugin) discoverClientIDFromLocal(ctx context.Context, hintIDToken stri
 	if p.discoveredID != "" {
 		return p.discoveredID
 	}
-	if runtime.GOOS == "windows" && p.svc.Host != nil && p.svc.Host.AppDataDir() != "" {
-		bp := filepath.Join(p.svc.Host.AppDataDir(), "npm", "node_modules", "@openai", "codex", "node_modules", "@openai", "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe")
-		if hostenv.FileExistsRegular(bp) {
-			if cid := scanClientIDInBinary(bp); cid != "" {
-				p.discoveredID = cid
-				return cid
-			}
-		}
+	if cid := p.discoverClientIDFromInstalledBinaries(ctx); cid != "" {
+		p.discoveredID = cid
+		return cid
 	}
 	return ""
 }

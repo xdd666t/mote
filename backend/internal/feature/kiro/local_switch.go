@@ -335,6 +335,26 @@ func (p *Plugin) injectAccountToPaths(ssoCacheDir, profilePath string, acc spi.S
 
 func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error) {
 	pl := decodePayload(acc)
+	creds := p.openCredentials(acc)
+	if rt := strings.TrimSpace(creds.RefreshToken); rt != "" && (strings.TrimSpace(creds.AccessToken) == "" || pl.ExpiresAt <= 0 || pl.ExpiresAt-time.Now().UnixMilli() <= 5*60*1000) {
+		if newAT, newRT, newExp, _, refErr := p.refreshTokenByChannel(ctx, pl, rt, strings.TrimSpace(creds.ClientSecret)); refErr == nil && newAT != "" {
+			creds.AccessToken = newAT
+			if newRT != "" {
+				creds.RefreshToken = newRT
+			}
+			if newExp > 0 {
+				pl.ExpiresAt = newExp
+			}
+			sealed := p.sealCredentials(creds)
+			acc.CredentialsSealed = sealed
+			acc.Payload = hostenv.MustMarshalJSON(pl)
+			if p.svc.Store != nil {
+				_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+					CredentialsSealed: &sealed, Payload: acc.Payload,
+				})
+			}
+		}
+	}
 	label := spi.NonEmptyOr(acc.Identity, spi.NonEmptyOr(acc.DisplayName, pl.UserID))
 	authPath := p.authTokenPath()
 	profPath := p.profilePath()

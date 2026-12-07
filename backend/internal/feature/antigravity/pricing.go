@@ -24,7 +24,7 @@ import (
 const (
 	agOfficialPricingURL = "https://aistudio.google.com/docs/pricing"
 	agPartnerPricingURL  = "https://cloud.google.com/model-garden/partner-models/pricing"
-	agPricingVerifiedAt  = "2026-11-19"
+	agPricingVerifiedAt  = "2026-12-07"
 )
 
 var (
@@ -49,11 +49,48 @@ func defaultAGPricingRates() []spi.PricingRate {
 		},
 		{
 			Model: "gemini-4-neon", Input: 3.0, Cache: 0.15, Output: 15.0,
+			Until: "2027-01-12", NextInput: 3.0, NextCache: 0.15, NextOutput: 15.0, NextCacheWrite: 3.75,
 			Source: agOfficialPricingURL, VerifiedAt: agPricingVerifiedAt,
 		},
 		{
 			Model: "gemini-4-hydrogen", Input: 1.5, Cache: 0.075, Output: 7.5,
+			Until: "2027-01-12", NextInput: 1.5, NextCache: 0.075, NextOutput: 7.5, NextCacheWrite: 1.875,
 			Source: agOfficialPricingURL, VerifiedAt: agPricingVerifiedAt,
+		},
+		{
+			Model: "gemini-3.8-flash", Input: 0.75, Cache: 0.075, Output: 3.75,
+			Until: "2027-01-01", NextInput: 1.5, NextCache: 0.15, NextOutput: 7.5,
+			Source: agOfficialPricingURL, VerifiedAt: agPricingVerifiedAt,
+		},
+		{
+			Model: "gemini-3.1-pro", Input: 2.0, Cache: 0.2, Output: 12.0,
+			CacheWrite: 2.0,
+			Source: agOfficialPricingURL, VerifiedAt: agPricingVerifiedAt,
+		},
+		{
+			Model: "gemini-2.5-pro", Input: 1.25, Cache: 0.125, Output: 10.0,
+			CacheWrite: 1.25,
+			Source: agOfficialPricingURL, VerifiedAt: agPricingVerifiedAt,
+		},
+		{
+			Model: "gemini-3.1-flash", Input: 0.5, Cache: 0.05, Output: 3.0,
+			CacheWrite: 0.5,
+			Source: agOfficialPricingURL, VerifiedAt: agPricingVerifiedAt,
+		},
+		{
+			Model: "gemini-3.1-flash-lite", Input: 0.25, Cache: 0.025, Output: 1.5,
+			CacheWrite: 0.25,
+			Source: agOfficialPricingURL, VerifiedAt: agPricingVerifiedAt,
+		},
+		{
+			Model: "gemini-2.5-flash-lite", Input: 0.1, Cache: 0.01, Output: 0.4,
+			CacheWrite: 0.1,
+			Source: agOfficialPricingURL, VerifiedAt: agPricingVerifiedAt,
+		},
+		{
+			Model: "gpt-oss-120b", Input: 0.15, Cache: 0.075, Output: 0.6,
+			CacheWrite: 0.15,
+			Source: agPartnerPricingURL, VerifiedAt: agPricingVerifiedAt,
 		},
 		{
 			Model: "claude-opus-5-5", Input: 4.0, Cache: 0.2, Output: 20.0,
@@ -71,8 +108,18 @@ func defaultAGPricingRates() []spi.PricingRate {
 			Source: agPartnerPricingURL, VerifiedAt: agPricingVerifiedAt,
 		},
 		{
+			Model: "claude-opus-4-1", Input: 15.0, Cache: 1.5, Output: 75.0,
+			CacheWrite: 18.75, CacheWriteTTL: "5m",
+			Source: agPartnerPricingURL, VerifiedAt: agPricingVerifiedAt,
+		},
+		{
 			Model: "claude-sonnet-4-6", Input: 3.0, Cache: 0.3, Output: 15.0,
 			CacheWrite: 3.75, CacheWriteTTL: "5m",
+			Source: agPartnerPricingURL, VerifiedAt: agPricingVerifiedAt,
+		},
+		{
+			Model: "claude-haiku-4-5", Input: 1.0, Cache: 0.1, Output: 5.0,
+			CacheWrite: 1.25, CacheWriteTTL: "5m",
 			Source: agPartnerPricingURL, VerifiedAt: agPricingVerifiedAt,
 		},
 	}

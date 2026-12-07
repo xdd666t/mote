@@ -34,6 +34,45 @@ func localIANATimezone() string {
 	if tz := strings.TrimSpace(os.Getenv("TZ")); tz != "" && strings.Contains(tz, "/") {
 		return tz
 	}
+	locName := strings.TrimSpace(time.Now().Location().String())
+	if locName != "" && locName != "Local" && strings.Contains(locName, "/") {
+		return locName
+	}
+	_, offSec := time.Now().Zone()
+	offHours := offSec / 3600
+	if offSec%3600 == 0 {
+		switch offHours {
+		case 8:
+			return "Asia/Shanghai"
+		case 9:
+			return "Asia/Tokyo"
+		case 0:
+			return "UTC"
+		case -5:
+			return "America/New_York"
+		case -6:
+			return "America/Chicago"
+		case -7:
+			return "America/Denver"
+		case -8:
+			return "America/Los_Angeles"
+		case 1:
+			return "Europe/Berlin"
+		case 2:
+			return "Europe/Athens"
+		case 7:
+			return "Asia/Bangkok"
+		case 10:
+			return "Australia/Sydney"
+		default:
+			if offHours > 0 && offHours <= 14 {
+				return fmt.Sprintf("Etc/GMT-%d", offHours)
+			}
+			if offHours < 0 && offHours >= -12 {
+				return fmt.Sprintf("Etc/GMT+%d", -offHours)
+			}
+		}
+	}
 	return "Asia/Shanghai"
 }
 
@@ -182,12 +221,22 @@ func (p *Plugin) fetchCheckinStatus(ctx context.Context, accessToken, region str
 }
 
 func (p *Plugin) GetCheckinStatus(ctx context.Context, acc spi.StoredAccount) (spi.CheckinState, error) {
+	unlock := p.lockAccount(acc.ID)
+	defer unlock()
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
 	pl := decodePayload(acc)
 	creds := p.openCredentials(acc)
 	if creds.AccessToken == "" {
 		return spi.CheckinState{}, errors.New("缺少 MiniMax Code Access Token")
 	}
 	info, err := p.fetchCheckinStatus(ctx, creds.AccessToken, pl.Region)
+	if err != nil && isUnauthorizedErr(err) && creds.RefreshToken != "" {
+		if changed, rErr := p.refreshOrSyncCredential(ctx, acc.ID, &pl, &creds, true); rErr == nil && changed {
+			info, err = p.fetchCheckinStatus(ctx, creds.AccessToken, pl.Region)
+		}
+	}
 	if err != nil {
 		return spi.CheckinState{}, err
 	}
@@ -197,12 +246,22 @@ func (p *Plugin) GetCheckinStatus(ctx context.Context, acc spi.StoredAccount) (s
 }
 
 func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi.CheckinState, error) {
+	unlock := p.lockAccount(acc.ID)
+	defer unlock()
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
 	pl := decodePayload(acc)
 	creds := p.openCredentials(acc)
 	if creds.AccessToken == "" {
 		return spi.CheckinState{}, errors.New("缺少 MiniMax Code Access Token，请先重新登录")
 	}
 	body, err := p.requestCheckinJSON(ctx, creds.AccessToken, pl.Region, "/minimax-cloud/api/v1/signin/claim", true)
+	if err != nil && isUnauthorizedErr(err) && creds.RefreshToken != "" {
+		if changed, rErr := p.refreshOrSyncCredential(ctx, acc.ID, &pl, &creds, true); rErr == nil && changed {
+			body, err = p.requestCheckinJSON(ctx, creds.AccessToken, pl.Region, "/minimax-cloud/api/v1/signin/claim", true)
+		}
+	}
 	if err != nil {
 		return spi.CheckinState{}, err
 	}
@@ -228,7 +287,18 @@ func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi
 		LastMessage:    msg,
 	}
 	pl.Checkin = &info
-	_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{Payload: hostenv.MustMarshalJSON(pl)})
+	mut := spi.AccountMutation{Payload: hostenv.MustMarshalJSON(pl)}
+	if !already {
+		if q, qErr := p.fetchQuota(ctx, creds.AccessToken, pl.Region); qErr == nil && q != nil {
+			if q.Plan != "" {
+				pl.PlanType = q.Plan
+				mut.Payload = hostenv.MustMarshalJSON(pl)
+			}
+			mut.Quota = hostenv.MustMarshalJSON(q)
+			mut.TouchedRefreshed = true
+		}
+	}
+	_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, mut)
 	if p.svc.Events != nil {
 		p.svc.Events.NotifyPlatformChanged(PlatformID)
 	}
@@ -251,7 +321,11 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 			continue
 		}
 		label := spi.NonEmptyOr(acc.DisplayName, acc.Identity)
-		st, err := p.PerformCheckin(ctx, acc)
+		accCtx := ctx
+		if p.svc.Proxy != nil {
+			accCtx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+		}
+		st, err := p.PerformCheckin(accCtx, acc)
 		if err != nil {
 			rec.FailedCount++
 			rec.Entries = append(rec.Entries, spi.CheckinAccountLog{

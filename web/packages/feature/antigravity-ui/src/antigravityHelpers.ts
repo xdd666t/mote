@@ -17,12 +17,14 @@ export function formatAntigravityTier(raw: string | undefined, fallback = "FREE"
   if (
     upper === "ULTRA_LITE" ||
     upper === "ULTRA LITE" ||
-    (upper.includes("ULTRA") && upper.includes("LITE"))
+    upper === "5X ULTRA" ||
+    upper === "ULTRA 5X" ||
+    (upper.includes("ULTRA") && (upper.includes("LITE") || upper.includes("5X")))
   ) {
-    return "5X ULTRA";
+    return "ULTRA 5X";
   }
-  if (upper === "ULTRA") {
-    return "20X ULTRA";
+  if (upper === "ULTRA" || upper === "20X ULTRA" || upper === "ULTRA 20X") {
+    return "ULTRA 20X";
   }
   return upper;
 }
@@ -48,23 +50,121 @@ export interface EffectiveAntigravityQuota {
   readonly anyExpired: boolean;
 }
 
+function normalizeAGGroupKey(b: AntigravityQuotaBucket): string {
+  const g = (b.group ?? "").trim().toLowerCase();
+  if (g) return g;
+  const k = (b.key ?? "").trim().toLowerCase();
+  const colonIdx = k.indexOf(":");
+  if (colonIdx > 0) return k.slice(0, colonIdx);
+  const underIdx = k.indexOf("_");
+  if (underIdx > 0) return k.slice(0, underIdx);
+  return k;
+}
+
+function normalizeAGPeriod(b: AntigravityQuotaBucket): "weekly" | "5h" {
+  const p = (b.period ?? "").trim().toLowerCase();
+  if (p === "weekly" || p.includes("week")) return "weekly";
+  const k = (b.key ?? "").trim().toLowerCase();
+  if (k.includes("weekly") || k.includes("week")) return "weekly";
+  return "5h";
+}
+
+function isBucketLocallyExpired(b: AntigravityQuotaBucket, nowMs: number): boolean {
+  if (!b.resetAt || b.resetAt <= 0 || nowMs <= 0 || nowMs < b.resetAt) {
+    return false;
+  }
+  if (b.live?.anchorFromReset && b.live.projected) {
+    return false;
+  }
+  return true;
+}
+
 export function getEffectiveAntigravityQuota(
   buckets: readonly AntigravityQuotaBucket[] | undefined,
   nowMs: number,
+  opts?: { readonly isForbidden?: boolean },
 ): EffectiveAntigravityQuota {
   if (!buckets || buckets.length === 0) {
     return { buckets: [], minPercentage: -1, anyExpired: false };
   }
-  const items = buckets.map((bucket) => ({
-    bucket,
-    effective: resolveEffectiveWindow(
-      bucket.percentage,
-      bucket.resetAt,
-      nowMs,
-      bucket.exhausted,
-      bucket.live,
-    ),
-  }));
+  const isForbidden = Boolean(opts?.isForbidden);
+  const weeklyActiveExhausted = new Set<string>();
+  const weeklyExpiredRestored = new Set<string>();
+
+  for (const bucket of buckets) {
+    if (normalizeAGPeriod(bucket) !== "weekly") continue;
+    const grp = normalizeAGGroupKey(bucket);
+    const clamped = Math.max(0, Math.min(100, Math.round(bucket.percentage)));
+    const exhausted = clamped <= 0 || Boolean(bucket.exhausted);
+    if (!exhausted) continue;
+    if (!isForbidden && isBucketLocallyExpired(bucket, nowMs)) {
+      weeklyExpiredRestored.add(grp);
+    } else {
+      weeklyActiveExhausted.add(grp);
+    }
+  }
+
+  const items = buckets.map((bucket) => {
+    const grp = normalizeAGGroupKey(bucket);
+    const period = normalizeAGPeriod(bucket);
+    const clamped = Math.max(0, Math.min(100, Math.round(bucket.percentage)));
+
+    if (isForbidden) {
+      return {
+        bucket,
+        effective: {
+          percentage: clamped,
+          rawPercentage: clamped,
+          expiredReset: false,
+          predictedRestored: false,
+          resetLabel: bucket.exhausted || clamped <= 0 ? "账号受限 · 待验证" : "账号受限",
+          live: bucket.live,
+        },
+      };
+    }
+
+    if (period !== "weekly") {
+      if (weeklyActiveExhausted.has(grp)) {
+        const blockedPct = isBucketLocallyExpired(bucket, nowMs) ? 0 : clamped;
+        return {
+          bucket,
+          effective: {
+            percentage: blockedPct,
+            rawPercentage: clamped,
+            expiredReset: false,
+            predictedRestored: false,
+            resetLabel: "受周限额阻断",
+            live: bucket.live,
+          },
+        };
+      }
+      if (clamped <= 0 && (!bucket.resetAt || bucket.resetAt <= 0) && weeklyExpiredRestored.has(grp)) {
+        return {
+          bucket,
+          effective: {
+            percentage: 100,
+            rawPercentage: clamped,
+            expiredReset: true,
+            predictedRestored: true,
+            resetLabel: "周额已到重置点 · 待同步",
+            live: bucket.live,
+          },
+        };
+      }
+    }
+
+    return {
+      bucket,
+      effective: resolveEffectiveWindow(
+        bucket.percentage,
+        bucket.resetAt,
+        nowMs,
+        bucket.exhausted,
+        bucket.live,
+      ),
+    };
+  });
+
   return {
     buckets: items,
     minPercentage: Math.min(...items.map((x) => x.effective.percentage)),

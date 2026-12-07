@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -13,8 +14,19 @@ import (
 	"mote/backend/internal/core/contract"
 )
 
+func zcodeProcessNames() []string {
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{"ZCode"}
+	case "linux":
+		return []string{"zcode", "ZCode"}
+	default:
+		return []string{"ZCode.exe"}
+	}
+}
+
 func (p *Plugin) ProcessImageNames(_ string) []string {
-	return []string{"ZCode.exe"}
+	return zcodeProcessNames()
 }
 
 func (p *Plugin) ImportAliases() []string {

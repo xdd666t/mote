@@ -401,11 +401,19 @@ func writeCodexShadowAuth(stateDir, instID string, acc spi.StoredAccount, creds,
 	if err := os.MkdirAll(shadowDir, 0o700); err != nil {
 		return "", fmt.Errorf("创建 T3 Codex shadow 目录失败: %w", err)
 	}
-	authDoc := map[string]any{
-		"last_refresh": time.Now().UTC().Format(time.RFC3339),
+	authPath := filepath.Join(shadowDir, "auth.json")
+	authDoc := map[string]any{}
+	if existingRaw, rErr := os.ReadFile(authPath); rErr == nil && len(existingRaw) > 0 {
+		_ = json.Unmarshal(existingRaw, &authDoc)
 	}
+	if authDoc == nil {
+		authDoc = map[string]any{}
+	}
+	authDoc["last_refresh"] = time.Now().UTC().Format(time.RFC3339)
 	if apiKey != "" && accessTok == "" {
 		authDoc["OPENAI_API_KEY"] = apiKey
+		delete(authDoc, "tokens")
+		delete(authDoc, "auth_mode")
 	} else {
 		authDoc["auth_mode"] = "chatgpt"
 		authDoc["OPENAI_API_KEY"] = nil
@@ -425,7 +433,7 @@ func writeCodexShadowAuth(stateDir, instID string, acc spi.StoredAccount, creds,
 	if err != nil {
 		return "", err
 	}
-	if err := persistence.AtomicWriteFile(filepath.Join(shadowDir, "auth.json"), append(raw, '\n'), 0o600); err != nil {
+	if err := persistence.AtomicWriteFile(authPath, append(raw, '\n'), 0o600); err != nil {
 		return "", fmt.Errorf("写入 T3 Codex auth.json 失败: %w", err)
 	}
 	return shadowDir, nil
@@ -446,9 +454,19 @@ func writeAntigravityACPProfile(stateDir, instID string, acc spi.StoredAccount, 
 		}
 	}
 
-	// Zero hardcoded secrets: optionally read OAuth client credentials from env or account metadata.
-	clientID := spi.NonEmptyOr(strings.TrimSpace(os.Getenv("MOTE_ANTIGRAVITY_OAUTH_CLIENT_ID")), hostenv.FirstString(creds, "clientId", "client_id"))
-	clientSecret := spi.NonEmptyOr(strings.TrimSpace(os.Getenv("MOTE_ANTIGRAVITY_OAUTH_CLIENT_SECRET")), hostenv.FirstString(creds, "clientSecret", "client_secret"))
+	// Zero hardcoded secrets: read OAuth client metadata from env, account creds, or existing acp_token.json.
+	existingACP := map[string]any{}
+	if prevRaw, rErr := os.ReadFile(filepath.Join(acpDir, "acp_token.json")); rErr == nil && len(prevRaw) > 0 {
+		_ = json.Unmarshal(prevRaw, &existingACP)
+	}
+	clientID := spi.NonEmptyOr(
+		strings.TrimSpace(os.Getenv("MOTE_ANTIGRAVITY_OAUTH_CLIENT_ID")),
+		spi.NonEmptyOr(hostenv.FirstString(creds, "clientId", "client_id"), hostenv.FirstString(existingACP, "client_id")),
+	)
+	clientSecret := spi.NonEmptyOr(
+		strings.TrimSpace(os.Getenv("MOTE_ANTIGRAVITY_OAUTH_CLIENT_SECRET")),
+		spi.NonEmptyOr(hostenv.FirstString(creds, "clientSecret", "client_secret"), hostenv.FirstString(existingACP, "client_secret")),
+	)
 
 	acpToken := map[string]any{
 		"refresh_token": refreshTok,

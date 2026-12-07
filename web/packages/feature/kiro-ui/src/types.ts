@@ -10,6 +10,16 @@ export interface KiroPayload {
   readonly statusReason?: string;
 }
 
+export interface KiroUsageBreakdownItem {
+  readonly key: string;
+  readonly displayName: string;
+  readonly used: number;
+  readonly total: number;
+  readonly remaining: number;
+  readonly percentage: number;
+  readonly resetAt?: number;
+}
+
 export interface KiroQuota {
   readonly planName: string;
   readonly planTier?: string;
@@ -23,6 +33,7 @@ export interface KiroQuota {
   readonly bonusExpireDays?: number;
   readonly hasBonus?: boolean;
   readonly usageResetAt?: number;
+  readonly breakdowns?: readonly KiroUsageBreakdownItem[];
   readonly updatedAt: number;
 }
 

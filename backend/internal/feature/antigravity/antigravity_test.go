@@ -281,8 +281,8 @@ func TestRefreshAccountViaMockCLIEnrichesTierFromLoadCodeAssist(t *testing.T) {
 	acc.Quota = mut.Quota
 	acc.Payload = mut.Payload
 	proj := p.ProjectAccount(acc, time.Now().UnixMilli())
-	if proj.PlanLabel != "5X ULTRA" || proj.TierKey != "ULTRA_LITE" {
-		t.Fatalf("expected PlanLabel=5X ULTRA TierKey=ULTRA_LITE, got %+v", proj)
+	if proj.PlanLabel != "ULTRA 5X" || proj.TierKey != "ULTRA_LITE" {
+		t.Fatalf("expected PlanLabel=ULTRA 5X TierKey=ULTRA_LITE, got %+v", proj)
 	}
 
 	// 2. 已有 SubscriptionTier 时的非强制刷新：不应重复请求 loadCodeAssist

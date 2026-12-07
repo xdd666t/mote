@@ -221,13 +221,13 @@ func (p *Plugin) FormatTaskbarQuota(base contract.TaskbarAIPlatformQuota, active
 	if q == nil {
 		return item
 	}
-	if tier := strings.ToUpper(strings.TrimSpace(q.SubscriptionTier)); tier != "" {
+	if tier := formatAntigravityDisplayTier(q.SubscriptionTier); strings.TrimSpace(q.SubscriptionTier) != "" && tier != "" {
 		item.PlanBadge = tier
 	}
 	if len(q.Buckets) == 0 {
 		return item
 	}
-	min5h, has5h, minWk, hasWk, minAll := effectiveBuckets(q.Buckets, nowMs)
+	min5h, has5h, minWk, hasWk, minAll, _ := effectiveBuckets(q, nowMs)
 	if has5h || hasWk {
 		if has5h {
 			item.PrimaryLabel = "5h"

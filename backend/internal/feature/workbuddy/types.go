@@ -402,7 +402,7 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 		return spi.AutoSwitchDecision{}
 	}
 	q := decodeQuota(*cur)
-	if q == nil || q.Unlimited || q.TotalLeft >= cfg.CreditLeftThreshold {
+	if q == nil || q.Unlimited || q.TotalLeft > cfg.CreditLeftThreshold {
 		return spi.AutoSwitchDecision{}
 	}
 	curPart := decodePayload(*cur).Partition
@@ -441,7 +441,7 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 				candLeft = cq.TotalLeft
 			}
 		}
-		if candLeft > bestLeft && candLeft >= cfg.CreditLeftThreshold {
+		if candLeft > bestLeft && candLeft > cfg.CreditLeftThreshold && candLeft > q.TotalLeft {
 			bestLeft = candLeft
 			bestID = a.ID
 		}

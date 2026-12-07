@@ -22,7 +22,7 @@ const (
 	defaultTokenEndpoint     = "https://auth.x.ai/oauth2/token"
 	defaultBillingBaseURL    = "https://cli-chat-proxy.grok.com"
 	defaultGrokWebBaseURL    = "https://grok.com"
-	defaultGrokClientVersion = "1.0.0"
+	defaultGrokClientVersion = "1.0.52"
 
 	AuthModeOAuth  = "oauth"
 	AuthModeAPIKey = "api_key"

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"mote/backend/internal/ai/hostenv"
+	airuntime "mote/backend/internal/ai/runtime"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/logging"
@@ -228,5 +229,56 @@ func TestUsageCacheRoundTripAndEviction(t *testing.T) {
 	cachedResp, err := p.GetUsageSummary(ctx, UsageQuery{RangeDays: 7, CacheOnly: true})
 	if err != nil || !cachedResp.FromCache || cachedResp.Summary == nil {
 		t.Fatalf("expected cached summary, got %+v err=%v", cachedResp, err)
+	}
+}
+
+func TestT3CodeRefreshTouchedAndInstanceWriteback(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New()
+	rt, err := airuntime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	ctx := context.Background()
+
+	jwtOld := makeFakeClerkJWT(map[string]any{"sub": "u_1", "email": "alice@t3.dev", "exp": time.Now().Add(time.Hour).Unix()})
+	jwtNew := makeFakeClerkJWT(map[string]any{"sub": "u_1", "email": "alice@t3.dev", "sid": "sess_new", "exp": time.Now().Add(2 * time.Hour).Unix()})
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "t3_wb_1", Platform: PlatformID, Identity: "alice@t3.dev",
+		CredentialsSealed: p.sealCredentials(Credentials{ClerkJWT: jwtOld}),
+		Payload:           hostenv.MustMarshalJSON(Payload{UserID: "u_1", Email: "alice@t3.dev", TokenFingerprint: tokenFingerprint(jwtOld)}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mut, err := p.RefreshAccount(ctx, acc, true)
+	if err != nil || !mut.TouchedRefreshed {
+		t.Fatalf("expected RefreshAccount TouchedRefreshed=true, got %+v err=%v", mut, err)
+	}
+
+	instDir := t.TempDir()
+	if err := writeClerkTokenFile(stateDirForInstanceRoot(instDir), jwtOld); err != nil {
+		t.Fatal(err)
+	}
+	// JWT 未变化时应返回 false
+	if p.ReconcileInstanceWriteback(ctx, instDir, acc) {
+		t.Fatalf("expected false when instance JWT unchanged")
+	}
+	// 实例内续期产生新 JWT 时应写回 SQLite 并返回 true
+	if err := writeClerkTokenFile(stateDirForInstanceRoot(instDir), jwtNew); err != nil {
+		t.Fatal(err)
+	}
+	if !p.ReconcileInstanceWriteback(ctx, instDir, acc) {
+		t.Fatalf("expected true when instance JWT rotated")
+	}
+	updated, ok, err := rt.Repo.GetAccount(ctx, PlatformID, acc.ID)
+	if err != nil || !ok || p.openCredentials(updated).ClerkJWT != jwtNew {
+		t.Fatalf("expected rotated ClerkJWT persisted to store, got ok=%v err=%v", ok, err)
 	}
 }

@@ -32,7 +32,7 @@ func EvaluatePercentAutoGuard(
 		return spi.AutoSwitchDecision{}
 	}
 	curProj := project(*activeAcc)
-	if curProj.Unlimited || curProj.RemainingPct == nil || *curProj.RemainingPct >= threshold {
+	if curProj.Unlimited || curProj.RemainingPct == nil || *curProj.RemainingPct > threshold {
 		return spi.AutoSwitchDecision{}
 	}
 
@@ -71,7 +71,7 @@ func EvaluatePercentAutoGuard(
 		} else if proj.RemainingPct != nil {
 			candPct = *proj.RemainingPct
 		}
-		if candPct >= threshold && candPct > bestPct {
+		if candPct > threshold && candPct > *curProj.RemainingPct && candPct > bestPct {
 			bestPct = candPct
 			bestID = a.ID
 		}
@@ -82,7 +82,7 @@ func EvaluatePercentAutoGuard(
 	return spi.AutoSwitchDecision{
 		ShouldSwitch: true,
 		CandidateID:  bestID,
-		Reason:       fmt.Sprintf("%s 剩余配额 %d%% 低于阈值 %d%%", platformLabel, *curProj.RemainingPct, threshold),
+		Reason:       fmt.Sprintf("%s 剩余配额 %d%% ≤ 阈值 %d%%", platformLabel, *curProj.RemainingPct, threshold),
 		Restart:      cfg.RestartOnAutoSwitch,
 	}
 }

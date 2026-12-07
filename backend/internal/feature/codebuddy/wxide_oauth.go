@@ -10,6 +10,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +24,8 @@ import (
 
 const (
 	wxideAPIEndpoint       = "https://copilot.tencent.com"
-	wxideDevtoolsQRAppID   = "wxde40e023744664cb"
+	envWxideQRAppID        = "MOTE_WXIDE_QR_APP_ID"
+	wxideQRAppIDCacheKey   = "wxide_qr_appid_v1"
 	wxideDevtoolsRedirect  = "https://mp.weixin.qq.com/debug/cgi-bin/webdebugger/qrcode"
 	wxideServiceWechat     = "https://servicewechat.com"
 	wxidePluginID          = "undefined"
@@ -28,9 +33,123 @@ const (
 	wxideMaxQRImageBytes   = 512 * 1024
 )
 
-func wxideQRConnectPageURL() string {
+var (
+	reWxideQRAppID      = regexp.MustCompile(`^wx[0-9a-f]{16}$`)
+	reWxideQRConnectURL = regexp.MustCompile(`open\.weixin\.qq\.com/connect/qrconnect[^"'\s<>]*?appid=(wx[0-9a-f]{16})`)
+)
+
+func normalizeWxideQRAppID(raw string) string {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if reWxideQRAppID.MatchString(v) {
+		return v
+	}
+	return ""
+}
+
+func probeLocalWeChatDevtoolsQRAppID(host spi.HostServices) string {
+	var roots []string
+	switch runtime.GOOS {
+	case "darwin":
+		roots = []string{"/Applications/wechatwebdevtools.app/Contents/Resources/package.nw"}
+	case "windows":
+		if host != nil && host.LocalAppDir() != "" {
+			roots = append(roots, filepath.Join(host.LocalAppDir(), "微信开发者工具"))
+		}
+		if host == nil || !host.IsolatedHost() {
+			for _, envKey := range []string{"ProgramFiles(x86)", "ProgramFiles"} {
+				if base := strings.TrimSpace(os.Getenv(envKey)); base != "" {
+					roots = append(roots,
+						filepath.Join(base, "Tencent", "微信web开发者工具", "code", "package.nw"),
+						filepath.Join(base, "Tencent", "微信开发者工具", "code", "package.nw"),
+					)
+				}
+			}
+		}
+	}
+	for _, root := range roots {
+		if id := scanDirForWxideQRAppID(root, 0); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+func scanDirForWxideQRAppID(dir string, depth int) string {
+	if depth > 4 || strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		full := filepath.Join(dir, e.Name())
+		if e.IsDir() {
+			name := strings.ToLower(e.Name())
+			if name == "node_modules" || name == ".git" {
+				continue
+			}
+			if found := scanDirForWxideQRAppID(full, depth+1); found != "" {
+				return found
+			}
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if ext != ".js" && ext != ".mjs" && ext != ".cjs" && ext != ".json" && ext != ".html" {
+			continue
+		}
+		info, sErr := e.Info()
+		if sErr != nil || info.Size() <= 0 || info.Size() > 8*1024*1024 {
+			continue
+		}
+		raw, rErr := os.ReadFile(full)
+		if rErr != nil {
+			continue
+		}
+		if m := reWxideQRConnectURL.FindSubmatch(raw); len(m) == 2 {
+			if id := normalizeWxideQRAppID(string(m[1])); id != "" {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+// resolveWxideQRAppID 从环境变量、外部配置文件、本地缓存或本机微信开发者工具安装目录动态发现扫码 AppID（源码零硬编码）。
+func (p *Plugin) resolveWxideQRAppID(ctx context.Context) (string, error) {
+	if id := normalizeWxideQRAppID(os.Getenv(envWxideQRAppID)); id != "" {
+		return id, nil
+	}
+	if p.svc.Host != nil && strings.TrimSpace(p.svc.Host.Paths().DataDir) != "" {
+		cfgPath := filepath.Join(p.svc.Host.Paths().DataDir, "wxide_oauth.json")
+		if raw, err := os.ReadFile(cfgPath); err == nil {
+			var cfg map[string]any
+			if json.Unmarshal(raw, &cfg) == nil {
+				if id := normalizeWxideQRAppID(hostenv.FirstString(cfg, "qrAppId", "qr_app_id", "appId", "appid")); id != "" {
+					return id, nil
+				}
+			}
+		}
+	}
+	if p.svc.Store != nil {
+		if cached, ok, _ := p.svc.Store.GetRawDocument(ctx, wxideQRAppIDCacheKey); ok {
+			if id := normalizeWxideQRAppID(cached); id != "" {
+				return id, nil
+			}
+		}
+	}
+	if id := probeLocalWeChatDevtoolsQRAppID(p.svc.Host); id != "" {
+		if p.svc.Store != nil {
+			_ = p.svc.Store.PutRawDocument(ctx, wxideQRAppIDCacheKey, id)
+		}
+		return id, nil
+	}
+	return "", errors.New("未发现微信开发者工具扫码 AppID：请安装微信开发者工具，或设置环境变量 MOTE_WXIDE_QR_APP_ID，或在数据目录放置 wxide_oauth.json（{\"qrAppId\":\"...\"}）；也可直接使用 CodeBuddy CN 标准 OAuth 登录")
+}
+
+func wxideQRConnectPageURL(appID string) string {
 	q := url.Values{}
-	q.Set("appid", wxideDevtoolsQRAppID)
+	q.Set("appid", appID)
 	q.Set("redirect_uri", wxideDevtoolsRedirect)
 	q.Set("response_type", "code")
 	q.Set("state", "login")
@@ -172,7 +291,11 @@ func (p *Plugin) startWxIDEOAuth(ctx context.Context, req spi.StartOAuthReq) (sp
 }
 
 func (p *Plugin) fetchWxQRSession(ctx context.Context) (string, string, error) {
-	pageReq, err := http.NewRequestWithContext(ctx, http.MethodGet, wxideQRConnectPageURL(), nil)
+	qrAppID, err := p.resolveWxideQRAppID(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	pageReq, err := http.NewRequestWithContext(ctx, http.MethodGet, wxideQRConnectPageURL(qrAppID), nil)
 	if err != nil {
 		return "", "", err
 	}

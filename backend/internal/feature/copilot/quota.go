@@ -54,6 +54,13 @@ func (p *Plugin) httpClient(ctx context.Context) *http.Client {
 	return &http.Client{Timeout: 25 * time.Second}
 }
 
+type copilotHTTPErr struct {
+	status int
+	msg    string
+}
+
+func (e *copilotHTTPErr) Error() string { return e.msg }
+
 func (p *Plugin) doJSONGet(ctx context.Context, endpoint, authHeader, accept string) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -63,6 +70,10 @@ func (p *Plugin) doJSONGet(ctx context.Context, endpoint, authHeader, accept str
 	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", githubAPIVersion)
 	req.Header.Set("Authorization", authHeader)
+	if strings.Contains(endpoint, "/copilot_internal/") {
+		req.Header.Set("Editor-Version", "vscode/1.99.0")
+		req.Header.Set("Editor-Plugin-Version", "copilot-chat/0.26.0")
+	}
 	resp, err := p.httpClient(ctx).Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -78,10 +89,10 @@ func (p *Plugin) fetchGitHubProfile(ctx context.Context, ghToken string) (ghUser
 		return ghUserResp{}, "", fmt.Errorf("请求 GitHub 用户资料失败: %w", err)
 	}
 	if status == http.StatusUnauthorized {
-		return ghUserResp{}, "", errors.New("REAUTH: GitHub Token 已失效 (HTTP 401)")
+		return ghUserResp{}, "", &copilotHTTPErr{status: status, msg: "REAUTH: GitHub Token 已失效 (HTTP 401)"}
 	}
 	if status < 200 || status >= 300 {
-		return ghUserResp{}, "", fmt.Errorf("请求 GitHub 用户资料失败 (HTTP %d)", status)
+		return ghUserResp{}, "", &copilotHTTPErr{status: status, msg: fmt.Errorf("请求 GitHub 用户资料失败 (HTTP %d)", status).Error()}
 	}
 	var user ghUserResp
 	if err = json.Unmarshal(body, &user); err != nil || strings.TrimSpace(user.Login) == "" {
@@ -119,13 +130,13 @@ func (p *Plugin) fetchCopilotData(ctx context.Context, ghToken string) (copilotT
 		return copilotTokenResp{}, copilotUserInfoResp{}, fmt.Errorf("请求 Copilot 令牌失败: %w", err)
 	}
 	if status == http.StatusUnauthorized {
-		return copilotTokenResp{}, copilotUserInfoResp{}, errors.New("REAUTH: GitHub 授权已失效，请重新登录")
+		return copilotTokenResp{}, copilotUserInfoResp{}, &copilotHTTPErr{status: status, msg: "REAUTH: GitHub 授权已失效，请重新登录"}
 	}
 	if status == http.StatusForbidden {
-		return copilotTokenResp{}, copilotUserInfoResp{}, errors.New("当前 GitHub 账号未开通 Copilot 或缺少所需权限 (HTTP 403)")
+		return copilotTokenResp{}, copilotUserInfoResp{}, &copilotHTTPErr{status: status, msg: "当前 GitHub 账号未开通 Copilot 或缺少所需权限 (HTTP 403)"}
 	}
 	if status < 200 || status >= 300 {
-		return copilotTokenResp{}, copilotUserInfoResp{}, fmt.Errorf("请求 Copilot 令牌失败 (HTTP %d)", status)
+		return copilotTokenResp{}, copilotUserInfoResp{}, &copilotHTTPErr{status: status, msg: fmt.Sprintf("请求 Copilot 令牌失败 (HTTP %d)", status)}
 	}
 	var tok copilotTokenResp
 	if err = json.Unmarshal(body, &tok); err != nil {
@@ -274,6 +285,29 @@ func buildCopilotQuota(tok copilotTokenResp, uInfo copilotUserInfoResp, nowMs in
 	return q
 }
 
+func (p *Plugin) resolveStableAccountID(ctx context.Context, githubID int64, login string) string {
+	legacyID := "ghcp_" + strings.ToLower(strings.TrimSpace(login))
+	if p.svc.Store != nil {
+		if accs, err := p.svc.Store.ListAccounts(ctx); err == nil {
+			for _, a := range accs {
+				if githubID > 0 {
+					pl := decodePayload(a)
+					if pl.GitHubID == githubID {
+						return a.ID
+					}
+				}
+				if strings.EqualFold(a.ID, legacyID) {
+					return a.ID
+				}
+			}
+		}
+	}
+	if githubID > 0 {
+		return "ghcp_id_" + strconv.FormatInt(githubID, 10)
+	}
+	return legacyID
+}
+
 func (p *Plugin) buildUpsertFromGitHubToken(ctx context.Context, ghToken, tokenType, scope string) (spi.UpsertAccountCmd, error) {
 	ghToken = strings.TrimSpace(ghToken)
 	if ghToken == "" {
@@ -307,13 +341,18 @@ func (p *Plugin) buildUpsertFromGitHubToken(ctx context.Context, ghToken, tokenT
 		QuotaResetDateRaw: uInfo.QuotaResetDate,
 		LimitedResetDate:  tokResp.LimitedUserResetDate,
 	}
+	refKeys := []string{user.Login, email}
+	if user.ID > 0 {
+		refKeys = append(refKeys, strconv.FormatInt(user.ID, 10))
+	}
 	cmd := spi.UpsertAccountCmd{
-		ID:                "ghcp_" + strings.ToLower(user.Login),
+		ID:                p.resolveStableAccountID(ctx, user.ID, user.Login),
 		Platform:          PlatformID,
 		Identity:          spi.NonEmptyOr(email, user.Login),
 		DisplayName:       user.Login,
 		CredentialsSealed: p.sealCredentials(creds),
 		Payload:           hostenv.MustMarshalJSON(pl),
+		ImportRefKeys:     refKeys,
 		MarkRefreshed:     true,
 		LastRefreshedAt:   nowMs,
 	}
@@ -333,24 +372,40 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		reason := "缺少 GitHub Access Token，请重新授权"
 		return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason}, errors.New(reason)
 	}
-	ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
+	handleRefreshErr := func(callErr error) (spi.AccountMutation, error) {
+		var httpErr *copilotHTTPErr
+		if errors.As(callErr, &httpErr) && httpErr.status == http.StatusTooManyRequests && p.svc.Host != nil {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "copilot_429", false)
+		}
+		if strings.HasPrefix(callErr.Error(), "REAUTH:") || (httpErr != nil && httpErr.status == http.StatusUnauthorized) {
+			reauth := true
+			reason := strings.TrimSpace(strings.TrimPrefix(callErr.Error(), "REAUTH:"))
+			return spi.AccountMutation{
+				RequiresReauth:   &reauth,
+				ReauthReason:     &reason,
+				QuotaError:       &reason,
+				TouchedRefreshed: true,
+			}, errors.New(reason)
+		}
+		errMsg := callErr.Error()
+		return spi.AccountMutation{
+			QuotaError:       &errMsg,
+			TouchedRefreshed: true,
+		}, callErr
+	}
 	user, email, profErr := p.fetchGitHubProfile(ctx, creds.GitHubAccessToken)
 	if profErr != nil {
-		if strings.HasPrefix(profErr.Error(), "REAUTH:") {
-			reauth := true
-			reason := strings.TrimSpace(strings.TrimPrefix(profErr.Error(), "REAUTH:"))
-			return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason}, errors.New(reason)
-		}
-		return spi.AccountMutation{}, profErr
+		return handleRefreshErr(profErr)
 	}
 	tokResp, uInfo, err := p.fetchCopilotData(ctx, creds.GitHubAccessToken)
 	if err != nil {
-		if strings.HasPrefix(err.Error(), "REAUTH:") {
-			reauth := true
-			reason := strings.TrimSpace(strings.TrimPrefix(err.Error(), "REAUTH:"))
-			return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason}, errors.New(reason)
-		}
-		return spi.AccountMutation{}, err
+		return handleRefreshErr(err)
+	}
+	if p.svc.Host != nil {
+		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 	}
 
 	nowMs := time.Now().UnixMilli()

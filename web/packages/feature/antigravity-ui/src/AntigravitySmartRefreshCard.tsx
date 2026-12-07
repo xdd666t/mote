@@ -104,7 +104,7 @@ export const AntigravitySmartRefreshCard: React.FC<AntigravitySmartRefreshCardPr
 
           <div className="grid grid-cols-2 gap-2 text-[11px]">
             <ThresholdPair
-              label="5X ULTRA"
+              label="ULTRA 5X"
               fiveH={value.ultraLite5hDropPct}
               weekly={value.ultraLiteWeeklyDropPct}
               disabled={disabled}
@@ -120,7 +120,7 @@ export const AntigravitySmartRefreshCard: React.FC<AntigravitySmartRefreshCardPr
               onChangeWeekly={(v) => patchCustom({ proWeeklyDropPct: v })}
             />
             <ThresholdPair
-              label="20X ULTRA"
+              label="ULTRA 20X"
               fiveH={value.ultra5hDropPct}
               weekly={value.ultraWeeklyDropPct}
               disabled={disabled}

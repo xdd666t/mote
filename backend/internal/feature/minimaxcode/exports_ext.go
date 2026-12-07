@@ -14,7 +14,7 @@ import (
 )
 
 func (p *Plugin) ProcessImageNames(_ string) []string {
-	return []string{"MiniMax Code.exe"}
+	return minimaxProcessNames()
 }
 
 func (p *Plugin) ImportAliases() []string {

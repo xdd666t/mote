@@ -334,7 +334,8 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 			b.RemoteFraction = &fracCopy
 		}
 
-		anchorFromReset := strat.CrossResetVirtualAnchor && b.ResetAt > 0 && nowMs >= b.ResetAt && anchorAt < b.ResetAt
+		weeklyBlocked := period == "5h" && isGroupWeeklyActiveExhausted(q, normalizeAGGroupKey(*b), nowMs)
+		anchorFromReset := !weeklyBlocked && strat.CrossResetVirtualAnchor && b.ResetAt > 0 && nowMs >= b.ResetAt && anchorAt < b.ResetAt
 		cycStart := anchorAt - winMs
 		if b.ResetAt > anchorAt {
 			cycStart = b.ResetAt - winMs

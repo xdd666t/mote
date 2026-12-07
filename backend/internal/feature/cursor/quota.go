@@ -32,8 +32,10 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	}
 
 	credsChanged := false
+	didRefresh := false
 	// 1. JWT 即将过期（<= 5m）且有 refreshToken 时先刷新 OAuth Token
 	if refreshTok != "" && isJWTExpiringSoon(accessTok, 5*time.Minute) {
+		didRefresh = true
 		newAT, newRT, shouldLogout, rErr := p.refreshOAuthToken(ctx, refreshTok)
 		if shouldLogout {
 			reason := "Cursor 会话已登出，请重新登录"
@@ -51,8 +53,32 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		}
 	}
 
+	// 2. Connect-RPC 首次 401 时尝试刷新 OAuth Token 并重试一次
+	planResp, _ := p.dashboardRead(ctx, accessTok, "GetPlanInfo", map[string]any{})
+	periodResp, periodErr := p.dashboardRead(ctx, accessTok, "GetCurrentPeriodUsage", map[string]any{})
+	if periodErr != nil && strings.Contains(periodErr.Error(), "HTTP 401") && !didRefresh && refreshTok != "" {
+		didRefresh = true
+		newAT, newRT, shouldLogout, rErr := p.refreshOAuthToken(ctx, refreshTok)
+		if shouldLogout {
+			reason := "Cursor 会话已登出，请重新登录"
+			return spi.AccountMutation{
+				RequiresReauth: hostenv.BoolPtr(true), ReauthReason: &reason, QuotaError: &reason, TouchedRefreshed: true,
+			}, errors.New(reason)
+		}
+		if rErr == nil && newAT != "" {
+			accessTok, creds.AccessToken, credsChanged = newAT, newAT, true
+			if newRT != "" {
+				refreshTok, creds.RefreshToken = newRT, newRT
+			}
+			sealed := p.sealCredentials(creds)
+			_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{CredentialsSealed: &sealed})
+			planResp, _ = p.dashboardRead(ctx, accessTok, "GetPlanInfo", map[string]any{})
+			periodResp, periodErr = p.dashboardRead(ctx, accessTok, "GetCurrentPeriodUsage", map[string]any{})
+		}
+	}
+
 	var idPtr, dnPtr *string
-	// 2. GetUserMeta + Stripe Profile
+	// 3. GetUserMeta + Stripe Profile
 	if meta, err := p.postBearerJSON(ctx, p.apiBase()+"/aiserver.v1.AuthService/GetUserMeta", accessTok, map[string]any{}, false); err == nil {
 		if em := hostenv.FirstString(meta, "email"); em != "" {
 			low := strings.ToLower(em)
@@ -82,10 +108,6 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		}
 	}
 
-	// 3. Connect-RPC DashboardService: GetPlanInfo + GetCurrentPeriodUsage
-	planResp, _ := p.dashboardRead(ctx, accessTok, "GetPlanInfo", map[string]any{})
-	periodResp, periodErr := p.dashboardRead(ctx, accessTok, "GetCurrentPeriodUsage", map[string]any{})
-
 	unified := isUnifiedUsage(planResp, pl.MembershipType)
 	var legacySummary, creditsObj map[string]any
 	var sand *SandUsage
@@ -110,9 +132,26 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		usageMap = legacySummary
 	} else if periodErr != nil {
 		errStr := periodErr.Error()
-		return spi.AccountMutation{QuotaError: &errStr, TouchedRefreshed: true}, periodErr
+		if strings.Contains(errStr, "HTTP 429") && p.svc.Host != nil {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "cursor_429", true)
+		}
+		mut := spi.AccountMutation{QuotaError: &errStr, TouchedRefreshed: true}
+		if credsChanged {
+			sealed := p.sealCredentials(creds)
+			mut.CredentialsSealed = &sealed
+		}
+		if strings.Contains(errStr, "HTTP 401") {
+			reason := "Cursor 授权已过期 (HTTP 401)，请重新登录"
+			mut.RequiresReauth = hostenv.BoolPtr(true)
+			mut.ReauthReason = &reason
+			mut.QuotaError = &reason
+		}
+		return mut, periodErr
 	} else {
 		usageMap = map[string]any{}
+	}
+	if p.svc.Host != nil {
+		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 	}
 
 	if legacySummary != nil {

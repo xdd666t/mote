@@ -32,8 +32,10 @@ const (
 )
 
 var (
-	agCLISemaphore = make(chan struct{}, agCLIMaxConcurrent)
-	agSemverRe     = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
+	agCLISemaphore  = make(chan struct{}, agCLIMaxConcurrent)
+	agSemverRe      = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
+	agTokenRedactRe = regexp.MustCompile(`(?i)(Bearer\s+[A-Za-z0-9._~+/=-]{8,}|ya29\.[A-Za-z0-9._-]{8,}|1//[A-Za-z0-9._-]{8,})`)
+	agProxyRedactRe = regexp.MustCompile(`(?i)((?:https?|socks5h?)://)([^:@/\s]+:[^@/\s]+@)`)
 )
 
 type agyCLIRunner func(ctx context.Context, binary string, args []string, workDir string, extraEnv, removeEnv []string) (process.CaptureResult, error)
@@ -131,6 +133,7 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 	removeEnv := []string{
 		"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "AGY_ADC_AUTH",
 		"GOOGLE_GEMINI_BASE_URL", "CLOUD_CODE_URL", "ANTIGRAVITY_GEMINI_DIR", "ANTIGRAVITY_APP_DATA_DIR", "JETSKI_OAUTH_TOKEN",
+		"GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_QUOTA_PROJECT", "AGY_ACP_CCPA_PROJECT",
 	}
 
 	proxySpec, hasCtxProxy := proxy.ResolvedProxyFromContext(ctx)
@@ -157,13 +160,13 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 	verRes, verErr := runner(verCtx, binary, []string{"--version"}, tmpHome, extraEnv, removeEnv)
 	verCancel()
 	if verErr != nil || verRes.ExitCode != 0 {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: "探测 agy CLI 版本失败", FallbackOK: false}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: "探测 agy CLI 版本失败", FallbackOK: true}
 	}
 	if _, parsedVer, okVer := parseAgyCLIVersion(verRes.Stdout); !okVer || !isAgyCLIVersionCompatible(parsedVer) {
 		return nil, &agyCLIQuotaError{
 			Code:       "ANTIGRAVITY_QUOTA_CLI_OUTDATED",
 			Message:    fmt.Sprintf("本机 agy CLI 版本过低（需 >= %d.%d.%d），请升级后再查额", agCLIMinMajor, agCLIMinMinor, agCLIMinPatch),
-			FallbackOK: false,
+			FallbackOK: true,
 		}
 	}
 
@@ -198,7 +201,7 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 	usageRes, usageErr := runner(usageCtx, binary, []string{"usage", "--json"}, tmpHome, extraEnv, removeEnv)
 	usageCancel()
 	if errors.Is(usageErr, context.DeadlineExceeded) {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_TIMEOUT", Message: "agy usage 超时", FallbackOK: false}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_TIMEOUT", Message: "agy usage 超时", FallbackOK: true}
 	}
 
 	quota, parseErr := parseAgyCLIUsageOutput(usageRes.Stdout, usageRes.Stderr, usageErr == nil && usageRes.ExitCode == 0)
@@ -257,6 +260,8 @@ func parseAgyCLIUsageOutput(stdout, stderr []byte, success bool) (*Quota, *agyCL
 		switch {
 		case strings.Contains(combined, "invalid_grant"):
 			return nil, &agyCLIQuotaError{Code: "INVALID_GRANT", Message: "Google 授权已失效 (invalid_grant)，请重新授权"}
+		case strings.Contains(combined, "auth required") || strings.Contains(combined, "authentication required") || strings.Contains(combined, "re-authenticate") || strings.Contains(combined, "unauthenticated"):
+			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_AUTH_REQUIRED", Message: "agy CLI 提示需要重新认证，请重新授权"}
 		case strings.Contains(combined, "account_disabled") || strings.Contains(combined, "account has been disabled"):
 			return nil, &agyCLIQuotaError{Code: "ACCOUNT_DISABLED", Message: "账号已被停用或受限 (ACCOUNT_DISABLED)，已熔断停刷"}
 		case strings.Contains(combined, "validation_required") || strings.Contains(combined, "verify your account"):
@@ -264,13 +269,14 @@ func parseAgyCLIUsageOutput(stdout, stderr []byte, success bool) (*Quota, *agyCL
 		case strings.Contains(combined, "subscription_required") || strings.Contains(combined, "subscription required"):
 			return nil, &agyCLIQuotaError{Code: "SUBSCRIPTION_REQUIRED", Message: "当前账号需要有效订阅才能使用 Antigravity"}
 		case strings.Contains(combined, agCLIRegionRejection):
-			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_REGION_INELIGIBLE", Message: "当前出口地区不支持 Antigravity 服务"}
+			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_REGION_INELIGIBLE", Message: "当前出口地区不支持 Antigravity 服务", FallbackOK: true}
 		default:
-			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_FAILED", Message: spi.NonEmptyOr(strings.TrimSpace(envelope.Error), "agy CLI 返回异常")}
+			detail := extractSanitizedAgyStderr(envelope.Error, stdout, stderr)
+			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_FAILED", Message: spi.NonEmptyOr(detail, "agy CLI 返回异常"), FallbackOK: true}
 		}
 	}
 	if strings.TrimPrefix(strings.TrimSpace(envelope.Command.Name), "/") != "usage" {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_INVALID_RESPONSE", Message: "agy usage 响应格式不匹配"}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_INVALID_RESPONSE", Message: "agy usage 响应格式不匹配", FallbackOK: true}
 	}
 	q := &Quota{UpdatedAt: time.Now().UnixMilli()}
 	for _, grp := range envelope.Command.Data.Groups {
@@ -328,6 +334,40 @@ func parseAgyCLICreditsOutput(stdout []byte) (uint64, bool) {
 		return 0, false
 	}
 	return doc.Command.Data.RemainingCredits, true
+}
+
+func sanitizeAgyDiagnosticText(raw string) string {
+	s := agTokenRedactRe.ReplaceAllString(raw, "[REDACTED]")
+	s = agProxyRedactRe.ReplaceAllString(s, "${1}***:***@")
+	s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+	if len(s) > 240 {
+		s = s[:240] + "…"
+	}
+	return s
+}
+
+func extractSanitizedAgyStderr(envelopeErr string, stdout, stderr []byte) string {
+	if s := sanitizeAgyDiagnosticText(envelopeErr); s != "" {
+		return s
+	}
+	for _, src := range [][]byte{stderr, stdout} {
+		var lastNonEmpty string
+		for _, line := range strings.Split(string(src), "\n") {
+			t := strings.TrimSpace(line)
+			if t == "" {
+				continue
+			}
+			lastNonEmpty = t
+			up := strings.ToUpper(t)
+			if strings.Contains(up, "AGY_ERROR:") || strings.HasPrefix(up, "ERROR:") || strings.Contains(up, " ERROR:") {
+				return sanitizeAgyDiagnosticText(t)
+			}
+		}
+		if lastNonEmpty != "" && !strings.HasPrefix(lastNonEmpty, "{") {
+			return sanitizeAgyDiagnosticText(lastNonEmpty)
+		}
+	}
+	return ""
 }
 
 func readTailBytes(path string, maxBytes int64) ([]byte, error) {

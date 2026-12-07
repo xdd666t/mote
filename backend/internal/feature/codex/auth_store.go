@@ -305,9 +305,9 @@ func (p *Plugin) writeCredStoreForSwitch(home, authPath, agePath string, merged 
 	return written, nil
 }
 
-func mergeAuthJSON(authPath string, next map[string]any) map[string]any {
+func mergeAuthJSONFromRaw(raw []byte, next map[string]any) map[string]any {
 	merged := make(map[string]any)
-	if raw, err := os.ReadFile(authPath); err == nil {
+	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &merged)
 	}
 	for k := range merged {
@@ -320,6 +320,60 @@ func mergeAuthJSON(authPath string, next map[string]any) map[string]any {
 		merged[k] = v
 	}
 	return merged
+}
+
+func mergeAuthJSON(authPath string, next map[string]any) map[string]any {
+	raw, _ := os.ReadFile(authPath)
+	return mergeAuthJSONFromRaw(raw, next)
+}
+
+func (p *Plugin) mergeActiveAuthJSON(authPath string, next map[string]any) map[string]any {
+	if raw, err := p.readLocalAuthRaw(); err == nil && len(raw) > 0 {
+		return mergeAuthJSONFromRaw(raw, next)
+	}
+	return mergeAuthJSON(authPath, next)
+}
+
+func (p *Plugin) discoverClientIDFromInstalledBinaries(ctx context.Context) string {
+	var cands []string
+	if runtime.GOOS == "windows" && p.svc.Host != nil && p.svc.Host.AppDataDir() != "" {
+		cands = append(cands,
+			filepath.Join(p.svc.Host.AppDataDir(), "npm", "node_modules", "@openai", "codex", "node_modules", "@openai", "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe"),
+			filepath.Join(p.svc.Host.AppDataDir(), "npm", "node_modules", "@openai", "codex", "node_modules", "@openai", "codex-win32-arm64", "vendor", "aarch64-pc-windows-msvc", "bin", "codex.exe"),
+		)
+	}
+	if p.svc.Host != nil && !p.svc.Host.IsolatedHost() {
+		var customPaths map[string]string
+		if p.svc.Store != nil {
+			customPaths = p.svc.Store.GetGlobalSettings(ctx).CustomClientPaths
+		}
+		if tgt := p.ResolveExecutable(customPaths); tgt.ExePath != "" {
+			cands = append(cands, tgt.ExePath)
+			dir := filepath.Dir(tgt.ExePath)
+			cands = append(cands,
+				filepath.Join(dir, "resources", "app.asar"),
+				filepath.Join(dir, "resources", "codex.exe"),
+				filepath.Join(dir, "resources", "codex"),
+			)
+			if strings.HasSuffix(strings.ToLower(tgt.ExePath), ".app") {
+				cands = append(cands,
+					filepath.Join(tgt.ExePath, "Contents", "Resources", "codex"),
+					filepath.Join(tgt.ExePath, "Contents", "Resources", "app.asar"),
+				)
+			}
+		}
+		if runtime.GOOS != "windows" {
+			cands = append(cands, "/opt/homebrew/bin/codex", "/usr/local/bin/codex", "/usr/bin/codex")
+		}
+	}
+	for _, bp := range cands {
+		if hostenv.FileExistsRegular(bp) {
+			if cid := scanClientIDInBinary(bp); cid != "" {
+				return cid
+			}
+		}
+	}
+	return ""
 }
 
 func parseConfigTOML(path string) (baseURL, model string) {

@@ -172,6 +172,9 @@ func (p *Plugin) ImportLocal(ctx context.Context, _ string) ([]spi.UpsertAccount
 }
 
 func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, force bool) (spi.AccountMutation, error) {
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
 	creds := p.openCredentials(acc)
 	pl := decodePayload(acc)
 	nowMs := time.Now().UnixMilli()
@@ -197,14 +200,16 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 			refreshedOnce = true
 		} else if accessTok == "" {
 			return spi.AccountMutation{
-				QuotaError: hostenv.StrPtr(err.Error()),
+				QuotaError:       hostenv.StrPtr(err.Error()),
+				TouchedRefreshed: true,
 			}, err
 		}
 	}
 	if accessTok == "" {
 		return spi.AccountMutation{
-			RequiresReauth: hostenv.BoolPtr(true),
-			ReauthReason:   hostenv.StrPtr("缺少可用的 Access Token 或 OAuth 续期配置，请重新授权"),
+			RequiresReauth:   hostenv.BoolPtr(true),
+			ReauthReason:     hostenv.StrPtr("缺少可用的 Access Token 或 OAuth 续期配置，请重新授权"),
+			TouchedRefreshed: true,
 		}, errors.New("缺少可用的 Access Token")
 	}
 
@@ -224,13 +229,31 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 		}
 	}
 	if err != nil {
+		if errors.Is(err, errRobinRateLimited) && p.svc.Host != nil {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "geminidesktop_429", false)
+		}
 		if errors.Is(err, errRobinAuthRequired) {
+			reason := "Google 令牌已失效，请重新授权 Gemini Desktop 账号"
 			return spi.AccountMutation{
-				RequiresReauth: hostenv.BoolPtr(true),
-				ReauthReason:   hostenv.StrPtr("Google 令牌已失效，请重新授权 Gemini Desktop 账号"),
+				RequiresReauth:   hostenv.BoolPtr(true),
+				ReauthReason:     &reason,
+				QuotaError:       &reason,
+				TouchedRefreshed: true,
 			}, err
 		}
-		return spi.AccountMutation{QuotaError: hostenv.StrPtr(err.Error())}, err
+		mut := spi.AccountMutation{
+			QuotaError:       hostenv.StrPtr(err.Error()),
+			TouchedRefreshed: true,
+		}
+		if credsChanged {
+			sealed := p.sealCredentials(creds)
+			mut.CredentialsSealed = &sealed
+			mut.Payload = hostenv.MustMarshalJSON(pl)
+		}
+		return mut, err
+	}
+	if p.svc.Host != nil {
+		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 	}
 
 	if q.UserTier != "" {
@@ -240,11 +263,12 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 		pl.IsWorkspace = *q.IsWorkspace
 	}
 	mut := spi.AccountMutation{
-		Payload:        hostenv.MustMarshalJSON(pl),
-		Quota:          hostenv.MustMarshalJSON(q),
-		RequiresReauth: hostenv.BoolPtr(false),
-		ReauthReason:   hostenv.StrPtr(""),
-		QuotaError:     hostenv.StrPtr(""),
+		Payload:          hostenv.MustMarshalJSON(pl),
+		Quota:            hostenv.MustMarshalJSON(q),
+		RequiresReauth:   hostenv.BoolPtr(false),
+		ReauthReason:     hostenv.StrPtr(""),
+		QuotaError:       hostenv.StrPtr(""),
+		TouchedRefreshed: true,
 	}
 	if credsChanged {
 		sealed := p.sealCredentials(creds)
@@ -253,9 +277,32 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 	return mut, nil
 }
 
+func aliasMatchesOwner(rec StoredCredentialData, email, gaiaID string) bool {
+	if gaiaID != "" && rec.GaiaID != "" {
+		return rec.GaiaID == gaiaID
+	}
+	if email != "" && rec.Email != "" {
+		return strings.EqualFold(rec.Email, email)
+	}
+	return false
+}
+
 func allocateAlias(cfg AccountConfig, preferred string, root string, ks Keystore, email, gaiaID string) string {
 	if isValidAlias(preferred) {
-		return preferred
+		prefAuth := filepath.Join(root, "Data", preferred, "auth")
+		raw, err := os.ReadFile(prefAuth)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return preferred
+			}
+		} else if rec, _, dErr := DecryptAuthContainer(raw, ks); dErr == nil {
+			if aliasMatchesOwner(rec, email, gaiaID) || (rec.GaiaID == "" && rec.Email == "") {
+				return preferred
+			}
+			// 磁盘上 preferred 目录属于另一账号，严禁静默覆盖，回退重新匹配或分配新槽位
+		} else {
+			return preferred
+		}
 	}
 	existing := collectAliases(cfg)
 	for _, a := range existing {
@@ -267,7 +314,7 @@ func allocateAlias(cfg AccountConfig, preferred string, root string, ks Keystore
 		if err != nil {
 			continue
 		}
-		if (gaiaID != "" && rec.GaiaID == gaiaID) || (email != "" && strings.EqualFold(rec.Email, email)) {
+		if aliasMatchesOwner(rec, email, gaiaID) {
 			return a
 		}
 	}
@@ -354,6 +401,8 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	if err != nil {
 		return spi.SwitchResult{}, fmt.Errorf("加密 Gemini Desktop 凭据容器失败: %w", err)
 	}
+	prevAuthBytes, prevAuthErr := os.ReadFile(authPath)
+	hadPrevAuth := prevAuthErr == nil
 	if err := os.MkdirAll(filepath.Dir(authPath), 0o700); err != nil {
 		return spi.SwitchResult{}, err
 	}
@@ -363,10 +412,26 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 
 	cfg.Select(alias)
 	if err := os.MkdirAll(root, 0o700); err != nil {
+		if hadPrevAuth {
+			_ = persistence.AtomicWriteFile(authPath, prevAuthBytes, 0o600)
+		} else {
+			_ = os.Remove(authPath)
+		}
 		return spi.SwitchResult{}, err
 	}
 	if err := persistence.AtomicWriteFile(cfgPath, cfg.Encode(), 0o600); err != nil {
+		if hadPrevAuth {
+			_ = persistence.AtomicWriteFile(authPath, prevAuthBytes, 0o600)
+		} else {
+			_ = os.Remove(authPath)
+		}
 		return spi.SwitchResult{}, fmt.Errorf("写入 Gemini Desktop account_config 失败: %w", err)
+	}
+	if pl.Alias != alias && p.svc.Store != nil && acc.ID != "" {
+		pl.Alias = alias
+		_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+			Payload: hostenv.MustMarshalJSON(pl),
+		})
 	}
 
 	restarted := false

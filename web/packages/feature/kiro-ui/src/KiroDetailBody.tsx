@@ -85,6 +85,29 @@ export const KiroDetailBody: React.FC<{
               value={`${formatShortDateTime(q.usageResetAt)} (${formatRemainingDuration(q.usageResetAt, nowMs)})`}
             />
           ) : null}
+          {q.breakdowns && q.breakdowns.length > 1 ? (
+            <div
+              className="mt-1 flex flex-col gap-1.5 border-t pt-2"
+              style={{ borderColor: "var(--mote-border)" }}
+            >
+              <div className="text-[11px] font-semibold" style={{ color: "var(--mote-text-secondary)" }}>
+                资源分项明细 ({q.breakdowns.length})
+              </div>
+              {q.breakdowns.map((item, idx) => (
+                <div key={`${item.key}-${idx}`} className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
+                      {item.displayName || item.key}
+                    </span>
+                    <span className="font-mono tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+                      {formatCredits(item.remaining)} / {formatCredits(item.total)} ({item.percentage}%)
+                    </span>
+                  </div>
+                  <MoteProgressBar percent={item.percentage} tone={quotaTone(item.percentage)} height={4} />
+                </div>
+              ))}
+            </div>
+          ) : null}
         </div>
       )}
     </div>

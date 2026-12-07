@@ -35,6 +35,7 @@ type Payload struct {
 	QuotaErrorCode int    `json:"quotaErrorCode,omitempty"`
 	ErrorReason    string `json:"errorReason,omitempty"`
 	ValidationURL  string `json:"validationUrl,omitempty"`
+	AgyError       string `json:"agyError,omitempty"`
 }
 
 // Credentials 是 Antigravity 加密凭据载荷。
@@ -326,23 +327,20 @@ func decodeQuota(acc spi.StoredAccount) *Quota {
 	return &q
 }
 
-func effectiveBuckets(buckets []QuotaBucket, nowMs int64) (min5h int, has5h bool, minWk int, hasWk bool, minAll int) {
+func effectiveBuckets(q *Quota, nowMs int64) (min5h int, has5h bool, minWk int, hasWk bool, minAll int, eff []effectiveAGBucket) {
 	min5h, minWk, minAll = 100, 100, -1
-	for _, b := range buckets {
-		pct := hostenv.ClampQuotaInt(b.Percentage)
-		if b.ResetAt > 0 && nowMs >= b.ResetAt && (b.Live == nil || !b.Live.AnchorFromReset) {
-			pct = 100
-		}
+	eff = computeEffectiveAntigravityBuckets(q, nowMs, false)
+	for _, eb := range eff {
+		pct := eb.Percentage
 		if minAll < 0 || pct < minAll {
 			minAll = pct
 		}
-		kl := strings.ToLower(b.Period + " " + b.Key)
-		if strings.Contains(kl, "5h") {
+		if eb.Period == "5h" {
 			has5h = true
 			if pct < min5h {
 				min5h = pct
 			}
-		} else if strings.Contains(kl, "weekly") || strings.Contains(kl, "7d") {
+		} else if eb.Period == "weekly" {
 			hasWk = true
 			if pct < minWk {
 				minWk = pct
@@ -355,9 +353,9 @@ func effectiveBuckets(buckets []QuotaBucket, nowMs int64) (min5h int, has5h bool
 func formatAntigravityDisplayTier(raw string) string {
 	switch normalizeSubscriptionTier(raw) {
 	case "ULTRA LITE":
-		return "5X ULTRA"
+		return "ULTRA 5X"
 	case "ULTRA":
-		return "20X ULTRA"
+		return "ULTRA 20X"
 	case "":
 		return "FREE"
 	default:
@@ -413,7 +411,7 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 	}
 
 	if q != nil && len(q.Buckets) > 0 {
-		min5h, has5h, minWk, hasWk, minAll := effectiveBuckets(q.Buckets, nowMs)
+		min5h, has5h, minWk, hasWk, minAll, effList := effectiveBuckets(q, nowMs)
 		if has5h {
 			proj.QuotaChips = append(proj.QuotaChips, spi.QuotaChip{
 				Key: "5h", Label: "5h", Percentage: min5h, ValueText: fmt.Sprintf("%d%%", min5h), Tone: toneForPct(min5h),
@@ -425,14 +423,10 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 			})
 		}
 		if !has5h && !hasWk {
-			for i := 0; i < len(q.Buckets) && i < 2; i++ {
-				b := q.Buckets[i]
-				pct := hostenv.ClampQuotaInt(b.Percentage)
-				if b.ResetAt > 0 && nowMs >= b.ResetAt {
-					pct = 100
-				}
+			for i := 0; i < len(effList) && i < 2; i++ {
+				eb := effList[i]
 				proj.QuotaChips = append(proj.QuotaChips, spi.QuotaChip{
-					Key: b.Key, Label: b.Label, Percentage: pct, ValueText: fmt.Sprintf("%d%%", pct), ResetAtMs: b.ResetAt, Tone: toneForPct(pct), Live: b.Live,
+					Key: eb.Bucket.Key, Label: eb.Bucket.Label, Percentage: eb.Percentage, ValueText: fmt.Sprintf("%d%%", eb.Percentage), ResetAtMs: eb.Bucket.ResetAt, Tone: toneForPct(eb.Percentage), Live: eb.Bucket.Live,
 				})
 			}
 		}
@@ -448,14 +442,10 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 				proj.RecommendReason = fmt.Sprintf("剩余 %d%%", minAll)
 			}
 			claudeMin, hasClaude := minAll, false
-			for _, b := range q.Buckets {
-				if strings.Contains(strings.ToLower(b.Group+" "+b.Key), "claude") {
-					pct := hostenv.ClampQuotaInt(b.Percentage)
-					if b.ResetAt > 0 && nowMs >= b.ResetAt && (b.Live == nil || !b.Live.AnchorFromReset) {
-						pct = 100
-					}
-					if !hasClaude || pct < claudeMin {
-						claudeMin, hasClaude = pct, true
+			for _, eb := range effList {
+				if strings.Contains(strings.ToLower(eb.Bucket.Group+" "+eb.Bucket.Key), "claude") {
+					if !hasClaude || eb.Percentage < claudeMin {
+						claudeMin, hasClaude = eb.Percentage, true
 					}
 				}
 			}
@@ -503,20 +493,14 @@ func resolveAGBucketGuardThreshold(b QuotaBucket, cfg AutoSwitchConfig) (thresho
 }
 
 func matchAGAuthoritativeLowReason(q *Quota, cfg AutoSwitchConfig, nowMs int64) string {
-	if q == nil || len(q.Buckets) == 0 {
-		return ""
-	}
-	for _, b := range q.Buckets {
-		th, ok := resolveAGBucketGuardThreshold(b, cfg)
+	effList := computeEffectiveAntigravityBuckets(q, nowMs, true)
+	for _, eb := range effList {
+		th, ok := resolveAGBucketGuardThreshold(eb.Bucket, cfg)
 		if !ok {
 			continue
 		}
-		pct, _ := remoteBucketAnchor(b)
-		if b.ResetAt > 0 && nowMs >= b.ResetAt && (b.Live == nil || !b.Live.AnchorFromReset) {
-			pct = 100
-		}
-		if pct <= th {
-			return fmt.Sprintf("%s 余量 %d%% ≤ %d%%", spi.NonEmptyOr(b.Label, b.Key), pct, th)
+		if eb.Percentage <= th {
+			return fmt.Sprintf("%s 余量 %d%% ≤ %d%%", spi.NonEmptyOr(eb.Bucket.Label, eb.Bucket.Key), eb.Percentage, th)
 		}
 	}
 	return ""

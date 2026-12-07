@@ -176,7 +176,7 @@ func (p *Plugin) maybeTransferSessionsOnSwitch(ctx context.Context, sourceUID, s
 	}
 	backupRoot := filepath.Join(p.svc.Host.Paths().BackupsDir, "session_transfer", ns, fmt.Sprintf("%d", time.Now().UnixNano()))
 	configDir := p.configRootForPartition(target.Partition)
-	electronDir := filepath.Join(p.svc.Host.AppDataDir(), "WorkBuddy")
+	electronDir := p.electronDataDirForPartition(target.Partition)
 	var extDirs []string
 	if NormalizePartition(target.Partition) == PartitionCN {
 		extDirs = p.extensionDataDirs()
@@ -255,6 +255,9 @@ func TransferLocalSessions(
 			return rep, err
 		}
 		rep.UpdatedSessionRows += rows
+		if rebound, rErr := rebindWorkBuddyWorkspacePaths(wbDB, sourceUID, targetUID, filepath.Join(backupRoot, "workspace")); rErr == nil && rebound > 0 {
+			rep.UpdatedSessionRows += rebound
+		}
 	}
 	for _, legacyDB := range []string{
 		filepath.Join(electronDir, "codebuddy-sessions.vscdb"),
@@ -318,7 +321,7 @@ func remapWorkBuddyDB(dbPath, sourceUID, targetUID, backupDir string) (int, erro
 	if needSess == 0 && needSpace == 0 {
 		return 0, nil
 	}
-	if err = copyFileBackup(dbPath, filepath.Join(backupDir, filepath.Base(dbPath))); err != nil {
+	if err = copyAndVerifyBackup(dbPath, filepath.Join(backupDir, filepath.Base(dbPath))); err != nil {
 		return 0, err
 	}
 
@@ -402,7 +405,7 @@ func remapLegacySessionsVSCDB(dbPath, sourceUID, targetUID, backupDir string) (i
 	if len(updates) == 0 {
 		return 0, nil
 	}
-	if err = copyFileBackup(dbPath, filepath.Join(backupDir, filepath.Base(dbPath))); err != nil {
+	if err = copyAndVerifyBackup(dbPath, filepath.Join(backupDir, filepath.Base(dbPath))); err != nil {
 		return 0, err
 	}
 	tx, err := db.Begin()
