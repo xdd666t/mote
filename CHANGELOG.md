@@ -9,6 +9,10 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release --bump-version`（或双击 `docs/installer/a_publish_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`，并完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`--no-bump`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.1.72 (2026-12-07)
+- 修复：羊毛雷达切换到自动签到工坊或重启应用时因状态订阅死循环导致整窗白屏且重装无法恢复的问题
+- 增强：主窗口与各业务模块统一接入渲染异常隔离边界，单页异常可就地重试或返回工具箱，不再击穿整窗
+
 ## v0.1.71 (2026-12-07)
 - 优化：任务栏快捷切号浮窗顶栏切换平台时自动将选中项居中显示，并新增左右溢出滚动箭头与鼠标滚轮横向滚动，方便快速浏览和切换隐藏的平台标签
 - 优化：账号卡片仅展示报错信息且无内联操作时，改为在卡片右上角显示圆形红色感叹号图标并在悬停时展示具体异常原因，保持卡片布局整齐
@@ -53,6 +57,3 @@
 
 ## v0.1.62 (2026-12-07)
 - 移除全量账号池后台串行巡检（全平台）的 10s 档位及相关秒级配置、风控最小间隔参数与 Antigravity 缓存缩减逻辑，恢复为关闭 / 30m / 60m / 120m（autoRefreshMinutes），保留手动指定账号立即刷新优化；改动文件：backend/internal/ai/spi/types_settings.go、backend/internal/ai/hostenv/risk_guard.go、backend/internal/ai/automation/{coordinator,phased_refresh_test}.go、backend/internal/feature/antigravity/{quota,antigravity_test}.go、web/packages/ai/sdk/src/{types/infra,quickView}.ts、web/packages/ai/workbench/src/dialogs/{QuotaRefreshStrategyDialog,QuotaRefreshStrategySections}.tsx 及相关单测
-
-## v0.1.61 (2026-12-07)
-- 为全量账号池后台串行巡检（全平台）新增 10s 高频巡检档位，并消除手动刷新指定账号的额外延迟；实现：在 QuotaRefreshStrategySettings 新增向后兼容的 autoRefreshSeconds 字段与 AutoRefreshInterval 解析，在 RiskGuard 与 Antigravity 缓存 TTL 中按配置动态适配 10s 巡检节拍（429 风控退避仍严格生效），同时取消手动批量指定账号刷新（batch_refresh）的抖动等待、隔离强制刷新单飞键防止被后台非强制刷新吞并，并将手动单账号刷新后的次级用量同步与全平台总览广播异步化且单次构建返回平台快照；改动文件：backend/internal/ai/spi/types_settings.go、backend/internal/ai/hostenv/risk_guard.go、backend/internal/ai/automation/{coordinator,phased_refresh_test}.go、backend/internal/ai/runtime/{runtime,snapshots,rpc_handlers,runtime_test}.go、backend/internal/feature/antigravity/{quota,antigravity_test}.go、web/packages/ai/sdk/src/{types/infra,quickView}.ts、web/packages/ai/workbench/src/dialogs/{QuotaRefreshStrategyDialog,QuotaRefreshStrategySections}.tsx 及 web/packages/ai/workbench/src/__tests__/ai-workbench.test.tsx

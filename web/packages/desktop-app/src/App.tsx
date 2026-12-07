@@ -6,7 +6,12 @@ import {
   useAppEnvironment,
 } from "@mote/app-desktop-ipc";
 import { ShellPage } from "@mote/app-shell";
-import { MoteOverlayProvider, MoteThemeProvider, useMoteTheme } from "@mote/core-design-system";
+import {
+  MoteErrorBoundary,
+  MoteOverlayProvider,
+  MoteThemeProvider,
+  useMoteTheme,
+} from "@mote/core-design-system";
 import { getRegisteredExtraView, getRegisteredRouteRenderers } from "@mote/core-navigation";
 import { OperationTraceKeys, OperationTraceManager } from "@mote/core-persistence";
 import {
@@ -179,25 +184,36 @@ export const App: React.FC = () => {
       >
         <ThemeSynchronizer>
           <MoteOverlayProvider>
-            {extraViewRenderer ? (
-              isTaskbarPopoverHost ? (
-                <div
-                  className="h-screen w-screen overflow-hidden"
-                  style={{ backgroundColor: "var(--mote-app-bg)" }}
-                >
-                  <div key={extraViewKey} className="mote-popover-stage h-full w-full">
-                    {extraViewRenderer()}
+            <MoteErrorBoundary
+              title="应用界面渲染异常"
+              description="窗口遇到意外错误，点击下方按钮即可重新加载恢复。"
+              fallbackActionLabel="重新加载窗口"
+              onFallbackAction={() => {
+                if (typeof window !== "undefined") {
+                  window.location.reload();
+                }
+              }}
+            >
+              {extraViewRenderer ? (
+                isTaskbarPopoverHost ? (
+                  <div
+                    className="h-screen w-screen overflow-hidden"
+                    style={{ backgroundColor: "var(--mote-app-bg)" }}
+                  >
+                    <div key={extraViewKey} className="mote-popover-stage h-full w-full">
+                      {extraViewRenderer()}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  extraViewRenderer()
+                )
               ) : (
-                extraViewRenderer()
-              )
-            ) : (
-              <AIRuntimeProvider>
-                <BoundlessLifecycleSync />
-                <ShellPage routeRenderers={routeRenderers} />
-              </AIRuntimeProvider>
-            )}
+                <AIRuntimeProvider>
+                  <BoundlessLifecycleSync />
+                  <ShellPage routeRenderers={routeRenderers} />
+                </AIRuntimeProvider>
+              )}
+            </MoteErrorBoundary>
           </MoteOverlayProvider>
         </ThemeSynchronizer>
       </MoteThemeProvider>

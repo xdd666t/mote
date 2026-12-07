@@ -362,4 +362,111 @@ describe("freebies-ui", () => {
       expect(screen.queryByTestId("freebies-provider-pick-strip")).toBeNull();
     });
   });
+
+  it("renders tasks tab and all 5 studios cleanly on cold start while snapshot is still null", async () => {
+    // 复现真实冷启白屏场景：持久化了 freebies.active_tool=tasks，而 freebies.snapshot 尚未返回（snapshot===null）
+    const pendingSnapshot = new Promise<FreebiesSnapshot>(() => {});
+    const callSpy = vi.fn(async (method: string) => {
+      if (method === "freebies.snapshot") return pendingSnapshot;
+      return { ok: true };
+    });
+
+    const env = createMockEnv(callSpy);
+    env.traceManager.set("freebies.active_tool", "tasks");
+    const navVal: NavigationContextValue = {
+      activeRoute: "freebies",
+      navigate: vi.fn(),
+      highlightEngineId: null,
+      clearHighlightEngine: vi.fn(),
+      openCommandPalette: vi.fn(),
+      pendingRelay: null,
+      relayToWorkshop: vi.fn(),
+      consumeRelay: vi.fn(() => null),
+    };
+
+    render(
+      <AppEnvironmentProvider value={env}>
+        <NavigationProvider value={navVal}>
+          <MoteOverlayProvider>
+            <FreebiesPage />
+          </MoteOverlayProvider>
+        </NavigationProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    expect(screen.getByTestId("freebies-tasks-studio")).toBeTruthy();
+    expect(screen.queryByTestId("mote-error-boundary-fallback")).toBeNull();
+
+    // 在 snapshot 仍为 null 时连续切遍其余全部子页，不得触发任何渲染异常
+    fireEvent.click(screen.getByTestId("freebies-item-radar"));
+    expect(screen.getByTestId("freebies-radar-studio")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("freebies-item-vault"));
+    expect(screen.getByTestId("freebies-vault-studio")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("freebies-item-policy"));
+    expect(screen.getByTestId("freebies-policy-studio")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("freebies-item-overview"));
+    expect(screen.queryByTestId("mote-error-boundary-fallback")).toBeNull();
+  });
+
+  it("handles sparse/null fields in snapshot without crashing any studio", async () => {
+    const sparseSnapshot = {
+      ...MOCK_SNAPSHOT,
+      feeds: null,
+      logs: null,
+      proxies: null,
+      templates: null,
+      offers: [
+        {
+          ...MOCK_SNAPSHOT.offers[0],
+          category: "unknown_cat",
+          thresholds: null,
+        },
+      ],
+      vaultKeys: [
+        {
+          ...MOCK_SNAPSHOT.vaultKeys[0],
+          status: "unexpected_status",
+          freeModels: null,
+        },
+      ],
+    } as unknown as FreebiesSnapshot;
+
+    const callSpy = vi.fn(async (method: string) => {
+      if (method === "freebies.snapshot") return sparseSnapshot;
+      return { ok: true };
+    });
+
+    const env = createMockEnv(callSpy);
+    const navVal: NavigationContextValue = {
+      activeRoute: "freebies",
+      navigate: vi.fn(),
+      highlightEngineId: null,
+      clearHighlightEngine: vi.fn(),
+      openCommandPalette: vi.fn(),
+      pendingRelay: null,
+      relayToWorkshop: vi.fn(),
+      consumeRelay: vi.fn(() => null),
+    };
+
+    render(
+      <AppEnvironmentProvider value={env}>
+        <NavigationProvider value={navVal}>
+          <MoteOverlayProvider>
+            <FreebiesPage />
+          </MoteOverlayProvider>
+        </NavigationProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("freebies-overview-studio")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("freebies-item-radar"));
+    await waitFor(() => expect(screen.getByTestId("freebies-radar-studio")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("freebies-item-tasks"));
+    await waitFor(() => expect(screen.getByTestId("freebies-tasks-studio")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("freebies-item-vault"));
+    await waitFor(() => expect(screen.getByTestId("freebies-vault-studio")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("freebies-item-policy"));
+    await waitFor(() => expect(screen.getByTestId("freebies-policy-studio")).toBeTruthy());
+    expect(screen.queryByTestId("mote-error-boundary-fallback")).toBeNull();
+  });
 });

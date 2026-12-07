@@ -5,3 +5,4 @@ export * from "./primitives";
 export * from "./MoteSelect";
 export * from "./dialog";
 export * from "./workbench";
+export * from "./MoteErrorBoundary";

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
-import { MoteBadge, SplitWorkbenchLayout } from "@mote/core-design-system";
+import { MoteBadge, MoteErrorBoundary, SplitWorkbenchLayout } from "@mote/core-design-system";
 import { useScopedStore } from "@mote/core-foundation";
 import { useOptionalMoteNavigation } from "@mote/core-navigation";
 import { FreebiesTraceKeys } from "./generated/traceKeys";
@@ -165,26 +165,34 @@ const FreebiesWorkbenchInner: React.FC = () => {
         </div>
       }
     >
-      {tool === "overview" && <OverviewStudio onJumpTool={setTool} />}
-      {tool === "radar" && (
-        <RadarStudio
-          onCreateTaskFromOffer={handleConvertOfferToTask}
-          onCreateVaultKeyFromOffer={handleSaveOfferToVault}
-        />
-      )}
-      {tool === "tasks" && (
-        <TasksStudio
-          initialOffer={draftTaskOffer}
-          onConsumeInitialOffer={() => setDraftTaskOffer(null)}
-        />
-      )}
-      {tool === "vault" && (
-        <VaultStudio
-          initialOffer={draftVaultOffer}
-          onConsumeInitialOffer={() => setDraftVaultOffer(null)}
-        />
-      )}
-      {tool === "policy" && <PolicyProxyStudio />}
+      <MoteErrorBoundary
+        resetKey={tool}
+        title="羊毛雷达子页渲染异常"
+        description="当前视图遇到意外错误，可切换左侧其他视图或点击重试恢复。"
+        fallbackActionLabel={tool !== "overview" ? "返回今日总览" : undefined}
+        onFallbackAction={tool !== "overview" ? () => setTool("overview") : undefined}
+      >
+        {tool === "overview" && <OverviewStudio onJumpTool={setTool} />}
+        {tool === "radar" && (
+          <RadarStudio
+            onCreateTaskFromOffer={handleConvertOfferToTask}
+            onCreateVaultKeyFromOffer={handleSaveOfferToVault}
+          />
+        )}
+        {tool === "tasks" && (
+          <TasksStudio
+            initialOffer={draftTaskOffer}
+            onConsumeInitialOffer={() => setDraftTaskOffer(null)}
+          />
+        )}
+        {tool === "vault" && (
+          <VaultStudio
+            initialOffer={draftVaultOffer}
+            onConsumeInitialOffer={() => setDraftVaultOffer(null)}
+          />
+        )}
+        {tool === "policy" && <PolicyProxyStudio />}
+      </MoteErrorBoundary>
     </SplitWorkbenchLayout>
   );
 };
