@@ -315,7 +315,7 @@ const CapsulePreview: React.FC<{
               ) : (
                 <MiniQuotaRingSVG quota={slot} isLight={isLightSurface} />
               )}
-              <div className="flex min-w-[44px] flex-col justify-center gap-[1px] leading-[14px] tabular-nums">
+              <div className="flex min-w-[40px] flex-col justify-center gap-[1px] leading-[14px] tabular-nums">
                 <div className="flex items-center justify-between gap-1.5">
                   <span className="text-[9.5px]" style={{ color: mutedCol }}>
                     {slot.primaryLabel || slot.shortName}

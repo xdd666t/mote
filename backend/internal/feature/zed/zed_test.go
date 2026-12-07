@@ -147,3 +147,57 @@ func TestZedOAuthRSADecryptSwitchImportAndCockpitRoundtrip(t *testing.T) {
 		t.Fatalf("ClaimImportItem: ok=%v err=%v", okClaim, err)
 	}
 }
+
+func TestZedRefresh401429MissingCredsAndPKCS1v15Fallback(t *testing.T) {
+	statusCode := http.StatusUnauthorized
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(statusCode)
+	}))
+	defer srv.Close()
+
+	plug, rt := newTestRuntime(t, srv.URL)
+	ctx := context.Background()
+
+	// 1. Missing creds returns clean reauth mutation with QuotaError + TouchedRefreshed=true
+	emptyAcc, _, _ := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "zed_empty", Platform: PlatformID, Identity: "empty-zed",
+	})
+	mutEmpty, err := plug.RefreshAccount(ctx, emptyAcc, true)
+	if err != nil || mutEmpty.RequiresReauth == nil || !*mutEmpty.RequiresReauth || mutEmpty.QuotaError == nil || !mutEmpty.TouchedRefreshed {
+		t.Fatalf("expected missing creds to return reauth mutation, mut=%+v err=%v", mutEmpty, err)
+	}
+
+	// 2. HTTP 401 returns clean reauth mutation with QuotaError + TouchedRefreshed=true
+	acc, _, _ := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "zed_401", Platform: PlatformID, Identity: "zed401",
+		CredentialsSealed: plug.sealCredentials(Credentials{UserID: "42", AccessToken: "expired_tok"}),
+	})
+	mut401, err := plug.RefreshAccount(ctx, acc, true)
+	if err != nil || mut401.RequiresReauth == nil || !*mut401.RequiresReauth || mut401.QuotaError == nil {
+		t.Fatalf("expected 401 reauth mutation, mut=%+v err=%v", mut401, err)
+	}
+
+	// 3. HTTP 429 returns non-reauth QuotaError
+	statusCode = http.StatusTooManyRequests
+	mut429, err := plug.RefreshAccount(ctx, acc, true)
+	if err == nil || (mut429.RequiresReauth != nil && *mut429.RequiresReauth) || mut429.QuotaError == nil {
+		t.Fatalf("expected 429 non-reauth QuotaError, mut=%+v err=%v", mut429, err)
+	}
+
+	// 4. RSA PKCS1v15 fallback decryption + invalid ciphertext rejection
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctV15, err := rsa.EncryptPKCS1v15(rand.Reader, &priv.PublicKey, []byte("pkcs1_secret_tok"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := decryptAccessToken(priv, base64.RawURLEncoding.EncodeToString(ctV15))
+	if err != nil || dec != "pkcs1_secret_tok" {
+		t.Fatalf("expected PKCS1v15 fallback decryption, got %q err=%v", dec, err)
+	}
+	if _, err := decryptAccessToken(priv, "not-valid-cipher"); err == nil {
+		t.Fatalf("expected invalid ciphertext rejected")
+	}
+}

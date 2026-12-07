@@ -208,6 +208,8 @@ func parseOverageCredits(b []byte) (*OverageCredits, error) {
 			c.Title, err = f.asString()
 		case f.Number == 5 && f.Wire == 2:
 			c.Description, err = f.asString()
+		case f.Number == 6 && f.Wire == 2:
+			c.LearnMoreURL, err = f.asString()
 		}
 		if err != nil {
 			return nil, err
@@ -247,7 +249,7 @@ func ParseUsageInfoResponse(raw []byte) (Quota, error) {
 		return Quota{}, err
 	}
 	q := Quota{
-		HasUsage:  true,
+		HasUsage:  false,
 		UpdatedAt: time.Now().UnixMilli(),
 	}
 	for _, f := range flds {
@@ -308,6 +310,7 @@ func ParseUsageInfoResponse(raw []byte) (Quota, error) {
 		hasWin = true
 	}
 	if hasWin {
+		q.HasUsage = true
 		q.RemainingPercent = rem
 	}
 	return q, nil
@@ -477,7 +480,8 @@ func (p *Plugin) callRobinTransport(ctx context.Context, accessToken, method str
 	default:
 		return nil, fmt.Errorf("RobinService/%s 返回 HTTP %d", method, resp.StatusCode)
 	}
-	if err := checkRobinGRPCStatus(method, resp.Header.Get("grpc-status")); err != nil {
+	hdrStatus := strings.TrimSpace(resp.Header.Get("grpc-status"))
+	if err := checkRobinGRPCStatus(method, hdrStatus); err != nil {
 		return nil, err
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, robinResponseLimit+1))
@@ -487,10 +491,14 @@ func (p *Plugin) callRobinTransport(ctx context.Context, accessToken, method str
 	if len(body) > robinResponseLimit {
 		return nil, errors.New("RobinService 响应体超出安全上限")
 	}
-	if err := checkRobinGRPCStatus(method, resp.Trailer.Get("grpc-status")); err != nil {
+	trlStatus := strings.TrimSpace(resp.Trailer.Get("grpc-status"))
+	if err := checkRobinGRPCStatus(method, trlStatus); err != nil {
 		return nil, err
 	}
 	if useGRPC {
+		if hdrStatus == "" && trlStatus == "" {
+			return nil, fmt.Errorf("RobinService/%s gRPC 响应缺少 grpc-status 状态头/尾", method)
+		}
 		gzipEnc := strings.EqualFold(strings.TrimSpace(resp.Header.Get("grpc-encoding")), "gzip")
 		return unframeGRPCMessage(body, gzipEnc)
 	}

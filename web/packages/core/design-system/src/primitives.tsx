@@ -40,19 +40,23 @@ export function MoteSegmentedTabs<T extends string>({
   value,
   onChange,
   variant = "surface",
+  size = "md",
   className,
 }: {
   readonly items: readonly SegmentedTabItem<T>[];
   readonly value: T;
   readonly onChange: (id: T) => void;
   readonly variant?: "surface" | "subtle";
+  readonly size?: "md" | "sm";
   readonly className?: string;
 }) {
+  const isSm = size === "sm";
   return (
     <div
       role="tablist"
       className={cn(
-        "inline-flex flex-wrap items-center gap-1 rounded-full p-1",
+        "inline-flex flex-wrap items-center rounded-full",
+        isSm ? "gap-0.5 p-0.5" : "gap-1 p-1",
         className,
       )}
       style={{
@@ -71,7 +75,10 @@ export function MoteSegmentedTabs<T extends string>({
             aria-selected={active}
             data-testid={item.testId}
             onClick={() => onChange(item.id)}
-            className="mote-focus-ring inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0"
+            className={cn(
+              "mote-focus-ring inline-flex items-center rounded-full font-medium cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0",
+              isSm ? "h-7 gap-1 px-2.5 text-[11px]" : "h-8 gap-1.5 px-3.5 text-xs",
+            )}
             style={{
               backgroundColor: active
                 ? variant === "surface"

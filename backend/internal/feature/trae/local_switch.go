@@ -419,6 +419,9 @@ func (p *Plugin) injectToStoragePath(storagePath string, acc spi.StoredAccount) 
 	if pl.Nickname != "" {
 		accObj["username"] = pl.Nickname
 	}
+	if strings.EqualFold(hostenv.FirstString(accObj, "scope"), "trae") {
+		accObj["scope"] = "marscode"
+	}
 	authRaw["account"] = accObj
 
 	encodedAuth, err := encodeTraeCipherJSON(authRaw)

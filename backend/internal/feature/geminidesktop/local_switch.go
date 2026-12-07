@@ -214,7 +214,7 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 	}
 
 	q, err := p.fetchRobinUsage(ctx, accessTok)
-	if errors.Is(err, errRobinAuthRequired) && !refreshedOnce && strings.TrimSpace(creds.RefreshToken) != "" {
+	if (errors.Is(err, errRobinAuthRequired) || errors.Is(err, errRobinForbidden)) && !refreshedOnce && strings.TrimSpace(creds.RefreshToken) != "" {
 		if tok, rErr := p.refreshAccessToken(ctx, creds); rErr == nil && tok.AccessToken != "" {
 			accessTok = tok.AccessToken
 			creds.AccessToken = tok.AccessToken

@@ -77,6 +77,7 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
   const platformsMap = useAIStore((s) => s.platforms);
   const importingPlatform = useAIStore((s) => s.importingPlatform);
   const importLocal = useAIStore((s) => s.importLocal);
+  const importAllLocal = useAIStore((s) => s.importAllLocal);
   const importTokens = useAIStore((s) => s.importTokens);
   const startOAuth = useAIStore((s) => s.startOAuth);
   const submitOAuthCallback = useAIStore((s) => s.submitOAuthCallback);
@@ -112,6 +113,7 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
   const [refreshAfter, setRefreshAfter] = useState(true);
   const [parsing, setParsing] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const [importingAllLocal, setImportingAllLocal] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [localSession, setLocalSession] = useState<OAuthSessionView | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -237,24 +239,27 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
     <MoteDialogFrame
       open={open}
       onClose={onClose}
-      title="导入备份与添加 AI 账号"
-      subtitle="兼容 cockpit-tools 全量 ZIP/JSON 备份、Mote 加密备份、本机读取、OAuth 与 API Key"
-      size="md"
+      title="导入与添加"
+      maxWidth="min(620px, 94vw)"
       fixedHeight="580px"
+      scrollResetKey={tab}
       testId="ai-import-wizard-dialog"
-    >
-      <div className="flex flex-col gap-3.5">
+      headerExtra={
         <MoteSegmentedTabs
           variant="subtle"
+          size="sm"
           value={tab}
           onChange={setTab}
           items={[
-            { id: "file", label: "导入备份文件", icon: <FileArchive size={13} />, testId: "import-tab-file" },
-            { id: "local", label: "本机一键读取", icon: <FolderInput size={13} />, testId: "import-tab-local" },
-            { id: "oauth", label: "浏览器 OAuth", icon: <Globe size={13} />, testId: "import-tab-oauth" },
-            { id: "token", label: "Token / Key", icon: <KeyRound size={13} />, testId: "import-tab-token" },
+            { id: "file", label: "备份文件", icon: <FileArchive size={12} />, testId: "import-tab-file" },
+            { id: "local", label: "本机读取", icon: <FolderInput size={12} />, testId: "import-tab-local" },
+            { id: "oauth", label: "OAuth", icon: <Globe size={12} />, testId: "import-tab-oauth" },
+            { id: "token", label: "Token / Key", icon: <KeyRound size={12} />, testId: "import-tab-token" },
           ]}
         />
+      }
+    >
+      <div className="flex flex-col gap-3.5">
 
         {/* Tab 1: 文件导入向导（预览 -> 无损落库 -> 后台同步） */}
         {tab === "file" && (
@@ -519,10 +524,10 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
               {currentPlugin?.localImportDesc ??
                 `自动读取本机已安装的 ${currentLabel} 登录态并安全纳入 Mote 托管，不会影响原有客户端运行状态。`}
             </p>
-            <div className="pt-1">
+            <div className="flex flex-wrap items-center gap-2 pt-1">
               <MoteButton
                 variant="primary"
-                disabled={isImportingLocal}
+                disabled={isImportingLocal || importingAllLocal}
                 icon={isImportingLocal ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}
                 onClick={async () => {
                   try {
@@ -535,6 +540,31 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
                 }}
               >
                 {isImportingLocal ? "正在读取本机登录态..." : `一键导入本机 ${currentLabel} 账号`}
+              </MoteButton>
+              <MoteButton
+                variant="secondary"
+                data-testid="import-all-local-btn"
+                disabled={isImportingLocal || importingAllLocal}
+                icon={importingAllLocal ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}
+                onClick={async () => {
+                  setImportingAllLocal(true);
+                  try {
+                    const res = await importAllLocal();
+                    showMoteToast(
+                      res.importedCount > 0
+                        ? `已一键导入 ${res.importedCount} 个本机账号`
+                        : "未检测到新的本机账号",
+                    );
+                    if (platform) await loadPlatform(platform);
+                    if (res.importedCount > 0) onClose();
+                  } catch (err) {
+                    showMoteToast(err instanceof Error ? err.message : "一键导入失败");
+                  } finally {
+                    setImportingAllLocal(false);
+                  }
+                }}
+              >
+                {importingAllLocal ? "正在扫描全部客户端..." : "一键读取全部客户端"}
               </MoteButton>
             </div>
           </div>

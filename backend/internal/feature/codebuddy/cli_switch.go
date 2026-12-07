@@ -193,6 +193,21 @@ func (p *Plugin) writeCLIAuthFile(acc spi.StoredAccount, pl Payload, creds Crede
 	return authPath, nil
 }
 
+func (p *Plugin) writeCLIAuthFileWithRetry(acc spi.StoredAccount, pl Payload, creds Credentials) error {
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		_, err = p.writeCLIAuthFile(acc, pl, creds)
+		if err == nil {
+			return nil
+		}
+		if !strings.Contains(err.Error(), "注入期间被修改") && !strings.Contains(err.Error(), "注入期间被新建") {
+			return err
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	return err
+}
+
 func writeCLIAuthFileAt(authPath string, acc spi.StoredAccount, pl Payload, creds Credentials) error {
 	if strings.TrimSpace(creds.AccessToken) == "" {
 		return errors.New("账号缺少访问令牌，无法注入 CodeBuddy CLI")

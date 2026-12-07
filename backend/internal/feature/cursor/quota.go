@@ -88,14 +88,34 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 			pl.Name = nm
 			dnPtr = &nm
 		}
+		if st := hostenv.FirstString(meta, "signUpType", "sign_up_type"); st != "" {
+			pl.SignUpType = st
+		}
+		if wid := hostenv.FirstString(meta, "workosId", "workos_id", "authId", "auth_id"); wid != "" {
+			pl.AuthID = wid
+		}
 	}
 	stripe, sErr := p.getBearerJSON(ctx, p.apiBase()+"/auth/full_stripe_profile", accessTok)
 	if sErr != nil {
 		stripe, sErr = p.getBearerJSON(ctx, p.apiBase()+"/auth/stripe_profile", accessTok)
 	}
+	var stripeMerged bool
 	if sErr == nil && stripe != nil {
-		if mt := hostenv.FirstString(stripe, "membershipType"); mt != "" {
-			pl.MembershipType = mt
+		var planAccessID string
+		if pa, ok := stripe["planAccess"].(map[string]any); ok {
+			if m, okM := pa["isMerged"].(bool); okM && m {
+				stripeMerged = true
+			}
+			planAccessID = hostenv.FirstString(pa, "cursorPlanId", "cursor_plan_id")
+		}
+		resolvedMT := hostenv.FirstString(stripe, "membershipType", "teamMembershipType", "individualMembershipType")
+		if resolvedMT == "" || (strings.EqualFold(resolvedMT, "free") && planAccessID != "") {
+			if planAccessID != "" {
+				resolvedMT = planAccessID
+			}
+		}
+		if resolvedMT != "" {
+			pl.MembershipType = resolvedMT
 		}
 		if ss := hostenv.FirstString(stripe, "subscriptionStatus"); ss != "" {
 			pl.SubscriptionStatus = ss
@@ -108,7 +128,11 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		}
 	}
 
-	unified := isUnifiedUsage(planResp, pl.MembershipType)
+	unifiedProbe := planResp
+	if unifiedProbe == nil {
+		unifiedProbe = creds.UsageRaw
+	}
+	unified := stripeMerged || isUnifiedUsage(unifiedProbe, pl.MembershipType)
 	var legacySummary, creditsObj map[string]any
 	var sand *SandUsage
 
@@ -155,19 +179,29 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	}
 
 	if legacySummary != nil {
-		if mt := hostenv.FirstString(legacySummary, "membershipType"); mt != "" {
-			pl.MembershipType = mt
+		if mt := hostenv.FirstString(legacySummary, "membershipType", "membership_type"); mt != "" {
+			curMT := strings.ToLower(strings.TrimSpace(pl.MembershipType))
+			// 禁止 legacySummary 中的 "free" 覆盖已经解析出的付费/Unified 会员等级
+			if !(strings.EqualFold(mt, "free") && curMT != "" && curMT != "free") {
+				pl.MembershipType = mt
+			}
 		}
 		for _, k := range []string{
 			"individualUsage", "individual_usage", "teamUsage", "team_usage",
 			"limitType", "limit_type", "isUnlimited", "is_unlimited",
-			"unifiedIncludedUsage", "includedUsagePeriod", "includedUsageResetsAt",
+			"unifiedIncludedUsage", "unified_included_usage",
+			"includedUsagePeriod", "included_usage_period",
+			"includedUsageResetsAt", "included_usage_resets_at",
+			"planInfo", "plan_info",
 			"billingCycleEnd", "billing_cycle_end",
 		} {
 			if v, ok := legacySummary[k]; ok {
 				usageMap[k] = v
 			}
 		}
+	}
+	if stripeMerged && !pl.IsEnterprise {
+		usageMap["isMerged"] = true
 	}
 	if planResp != nil {
 		if pi, ok := planResp["planInfo"].(map[string]any); ok {

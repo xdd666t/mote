@@ -182,3 +182,69 @@ func TestCopilotSwitchAndImportLocalRoundtrip(t *testing.T) {
 		t.Fatalf("ImportLocal failed: err=%v imported=%+v", err, imported)
 	}
 }
+
+func TestCopilotRefreshErrorPathsAndEmailFallback(t *testing.T) {
+	var tokenStatus int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 99, "login": "private-user", "email": ""})
+		case "/user/emails":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"email": "sec@example.com", "primary": false, "verified": true},
+				{"email": "primary@example.com", "primary": true, "verified": true},
+			})
+		case "/copilot_internal/v2/token":
+			if tokenStatus != 0 {
+				w.WriteHeader(tokenStatus)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"token": "tid=2:sig", "sku": "free_limited_copilot",
+				"limited_user_quotas": map[string]any{"chat": 20, "completions": 400},
+			})
+		case "/copilot_internal/user":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	plug, rt := newTestRuntime(t, srv.URL)
+	ctx := context.Background()
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "ghcp_err_1", Platform: PlatformID, Identity: "private-user",
+		CredentialsSealed: plug.sealCredentials(Credentials{GitHubAccessToken: "gho_tok"}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Primary verified email fallback from /user/emails
+	_, email, err := plug.fetchGitHubProfile(ctx, "gho_tok")
+	if err != nil || email != "primary@example.com" {
+		t.Fatalf("expected primary@example.com fallback, got %q err=%v", email, err)
+	}
+
+	// 2. HTTP 401 -> RequiresReauth=true
+	tokenStatus = http.StatusUnauthorized
+	mut401, err := plug.RefreshAccount(ctx, acc, true)
+	if err == nil || mut401.RequiresReauth == nil || !*mut401.RequiresReauth {
+		t.Fatalf("expected 401 RequiresReauth=true, mut=%+v err=%v", mut401, err)
+	}
+
+	// 3. HTTP 403 -> non-reauth QuotaError
+	tokenStatus = http.StatusForbidden
+	mut403, err := plug.RefreshAccount(ctx, acc, true)
+	if err == nil || (mut403.RequiresReauth != nil && *mut403.RequiresReauth) || mut403.QuotaError == nil {
+		t.Fatalf("expected 403 non-reauth QuotaError, mut=%+v err=%v", mut403, err)
+	}
+
+	// 4. HTTP 429 -> non-reauth rate limit error
+	tokenStatus = http.StatusTooManyRequests
+	mut429, err := plug.RefreshAccount(ctx, acc, true)
+	if err == nil || (mut429.RequiresReauth != nil && *mut429.RequiresReauth) {
+		t.Fatalf("expected 429 non-reauth error, mut=%+v err=%v", mut429, err)
+	}
+}

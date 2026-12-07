@@ -234,3 +234,61 @@ func TestMiniMaxBuildEnvPreservationAndLocalTimezone(t *testing.T) {
 		t.Fatalf("expected non-empty IANA timezone")
 	}
 }
+
+func TestMiniMaxCheckinRejectsInvalidStatusAndRefreshesExpiringToken(t *testing.T) {
+	var tokenRefreshed atomic.Bool
+	badStatus := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/oauth2/token":
+			tokenRefreshed.Store(true)
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "mm-at-fresh", "refresh_token": "mm-rt-fresh", "expires_in": 3600})
+		case "/minimax-cloud/api/v1/signin/status":
+			if badStatus {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"base_resp": map[string]any{"status_code": 0},
+					"data":      map[string]any{"days": []any{map[string]any{"day_no": 1, "is_today": true, "status": 99, "points": -5}}},
+				})
+				return
+			}
+		case "/minimax-cloud/api/v1/signin/claim":
+			if r.Header.Get("Authorization") != "Bearer mm-at-fresh" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"base_resp": map[string]any{"status_code": 0},
+				"data":      map[string]any{"claim_result": 1, "points": 30, "panel": map[string]any{"days": []any{}}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rt, plug, _ := setupMinimaxTest(t)
+	plug.CNAccountOrigin = srv.URL
+	plug.CNAgentOrigin = srv.URL
+	ctx := context.Background()
+
+	// 1. Out-of-range status=99 / negative points must fail and NOT mark Active=true
+	info, err := plug.fetchCheckinStatus(ctx, "mm-at-old", PartitionCN)
+	if err == nil || info.Active {
+		t.Fatalf("expected invalid checkin status/points rejected with Active=false, got info=%+v err=%v", info, err)
+	}
+
+	// 2. Near-expiry token triggers proactive refresh BEFORE signin/claim
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "mm_exp_1", Platform: PlatformID, PartitionKey: PartitionCN, Identity: "exp@minimax.test",
+		CredentialsSealed: plug.sealCredentials(Credentials{AccessToken: "mm-at-old", RefreshToken: "mm-rt-old"}),
+		Payload:           json.RawMessage(`{"region":"cn","expiresAt":1}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := plug.PerformCheckin(ctx, acc)
+	if err != nil || !st.CheckedInToday || !tokenRefreshed.Load() {
+		t.Fatalf("expected proactive token refresh before claim, refreshed=%v st=%+v err=%v", tokenRefreshed.Load(), st, err)
+	}
+}

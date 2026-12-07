@@ -94,7 +94,7 @@ export const MoteDialogSurface: React.FC<MoteDialogSurfaceProps> = ({
         <div className="shrink-0">{customHeader}</div>
       ) : (
         <div
-          className="flex shrink-0 items-center justify-between gap-3 px-5 py-3.5"
+          className={`flex shrink-0 items-center justify-between gap-3 px-5 ${subtitle ? "py-3.5" : "py-2.5"}`}
           style={{ borderBottom: "1px solid var(--mote-border)" }}
         >
           <div className="flex min-w-0 items-center gap-2.5">

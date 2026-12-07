@@ -40,8 +40,11 @@ export type AIDialogRequest =
   | { readonly kind: "meta"; readonly platform: string; readonly accountId: string }
   | { readonly kind: "launch"; readonly platform: string; readonly accountId: string; readonly accountLabel?: string }
   | { readonly kind: "delete_confirm"; readonly platform: string; readonly ids: readonly string[]; readonly label: string }
-  | { readonly kind: "groups"; readonly platform: string }
-  | { readonly kind: "tags"; readonly platform: string }
+  | {
+      readonly kind: "group_tags";
+      readonly platform: string;
+      readonly initialTab?: "groups" | "tags";
+    }
   | { readonly kind: "recycle"; readonly platform?: string }
   | { readonly kind: "history"; readonly platform?: string }
   | {

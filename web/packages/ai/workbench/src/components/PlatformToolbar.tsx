@@ -18,7 +18,6 @@ import {
   ScanSearch,
   Settings2,
   SlidersHorizontal,
-  Tags,
   Trash2,
 } from "lucide-react";
 import { getAIPlatformPlugin, type AIViewMode } from "@mote/ai-sdk";
@@ -60,13 +59,11 @@ export interface PlatformToolbarProps {
   readonly onRefreshAll: () => void;
   readonly onOpenImport: () => void;
   readonly onImportLocal: () => void;
-  readonly onImportAllLocal: () => void;
   readonly onOpenBackupExport: () => void;
   readonly onOpenRecycleBin: () => void;
   readonly onOpenSwitchHistory: () => void;
   readonly onReconcileLocal: () => void;
-  readonly onOpenGroupManager?: () => void;
-  readonly onOpenTagManager?: () => void;
+  readonly onOpenGroupTagManager?: () => void;
   readonly canRestartClient?: boolean;
   readonly onRestartClient?: () => void;
   readonly onOpenPlatformUsage?: () => void;
@@ -96,13 +93,11 @@ export const PlatformToolbar: React.FC<PlatformToolbarProps> = ({
   onRefreshAll,
   onOpenImport,
   onImportLocal,
-  onImportAllLocal,
   onOpenBackupExport,
   onOpenRecycleBin,
   onOpenSwitchHistory,
   onReconcileLocal,
-  onOpenGroupManager,
-  onOpenTagManager,
+  onOpenGroupTagManager,
   canRestartClient,
   onRestartClient,
   onOpenPlatformUsage,
@@ -301,13 +296,36 @@ export const PlatformToolbar: React.FC<PlatformToolbarProps> = ({
                 }}
               />
               <ToolbarMenuItem
-                icon={<FolderInput size={13} />}
-                label="一键读取本机全部客户端"
+                icon={<ScanSearch size={13} />}
+                label={reconciling ? "正在重新对账本机..." : "重新对账本机登录态"}
                 onClick={() => {
                   setMenuOpen(false);
-                  onImportAllLocal();
+                  onReconcileLocal();
                 }}
               />
+              {canRestartClient && onRestartClient && (
+                <ToolbarMenuItem
+                  icon={<RotateCw size={13} />}
+                  label={`安全重启 ${platformLabel} 客户端`}
+                  testId="ai-menu-restart-client"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onRestartClient();
+                  }}
+                />
+              )}
+              <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
+              {onOpenGroupTagManager && (
+                <ToolbarMenuItem
+                  icon={<FolderKanban size={13} />}
+                  label="分组与标签管理"
+                  testId="ai-menu-group-tags"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenGroupTagManager();
+                  }}
+                />
+              )}
               <ToolbarMenuItem
                 icon={<Archive size={13} />}
                 label="备份管理与安全导出"
@@ -317,7 +335,6 @@ export const PlatformToolbar: React.FC<PlatformToolbarProps> = ({
                   onOpenBackupExport();
                 }}
               />
-              <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
               <ToolbarMenuItem
                 icon={<Trash2 size={13} />}
                 label="加密回收站"
@@ -337,51 +354,10 @@ export const PlatformToolbar: React.FC<PlatformToolbarProps> = ({
                   onOpenSwitchHistory();
                 }}
               />
-              <ToolbarMenuItem
-                icon={<ScanSearch size={13} />}
-                label={reconciling ? "正在重新对账本机..." : "重新对账本机登录态"}
-                onClick={() => {
-                  setMenuOpen(false);
-                  onReconcileLocal();
-                }}
-              />
-              {onOpenGroupManager && (
-                <ToolbarMenuItem
-                  icon={<FolderKanban size={13} />}
-                  label="管理账号分组"
-                  testId="ai-menu-groups"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenGroupManager();
-                  }}
-                />
-              )}
-              {onOpenTagManager && (
-                <ToolbarMenuItem
-                  icon={<Tags size={13} />}
-                  label="管理自定义标签"
-                  testId="ai-menu-tags"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenTagManager();
-                  }}
-                />
-              )}
-              {canRestartClient && onRestartClient && (
-                <ToolbarMenuItem
-                  icon={<RotateCw size={13} />}
-                  label={`安全重启 ${platformLabel} 客户端`}
-                  testId="ai-menu-restart-client"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onRestartClient();
-                  }}
-                />
-              )}
               <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
               <ToolbarMenuItem
                 icon={<Settings2 size={13} />}
-                label="联动、路径与签到设置"
+                label="AI 中心设置"
                 testId="ai-open-settings"
                 onClick={() => {
                   setMenuOpen(false);
@@ -408,7 +384,7 @@ export const ToolbarMenuItem: React.FC<{
     role="menuitem"
     data-testid={testId}
     onClick={onClick}
-    className="flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+    className="flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
     style={{ color: "var(--mote-text-primary)" }}
   >
     <span className="flex items-center gap-2">

@@ -44,17 +44,18 @@ func NormalizeChannel(ch string) string {
 }
 
 type channelSpec struct {
-	Channel     string
-	DisplayName string
-	Website     string
-	OpenAPIBase string
-	DesktopDir  string
-	IDEDataDir  string
-	CLIDir      string
-	Marker      string
-	SupportsIDE bool
-	WindowsExes []string
-	IsCN        bool
+	Channel        string
+	DisplayName    string
+	Website        string
+	OpenAPIBase    string
+	DesktopDir     string
+	IDEDataDir     string
+	CLIDir         string
+	Marker         string
+	IDELoginSource string
+	SupportsIDE    bool
+	WindowsExes    []string
+	IsCN           bool
 }
 
 func specForChannel(ch string) channelSpec {
@@ -62,22 +63,33 @@ func specForChannel(ch string) channelSpec {
 		return channelSpec{
 			Channel: ChannelCN, DisplayName: "Qoder CN", Website: qoderCNWebsite,
 			OpenAPIBase: qoderCNOpenAPI, DesktopDir: "com.qodercn.app.stable",
-			IDEDataDir: "QoderCN", CLIDir: ".qoder-cn", Marker: "qoder_cn", SupportsIDE: true,
+			IDEDataDir: "QoderCN", CLIDir: ".qoder-cn", Marker: "qoder_cn", IDELoginSource: "qodercn", SupportsIDE: true,
 			WindowsExes: []string{"Qoder CN.exe", "QoderCN.exe", "Qoder CN IDE.exe"}, IsCN: true,
 		}
 	}
 	return channelSpec{
 		Channel: ChannelGlobal, DisplayName: "Qoder", Website: qoderGlobalWebsite,
 		OpenAPIBase: qoderGlobalOpenAPI, DesktopDir: "com.qoder.app.stable",
-		IDEDataDir: "Qoder", CLIDir: ".qoder", Marker: "qoder", SupportsIDE: true,
+		IDEDataDir: "Qoder", CLIDir: ".qoder", Marker: "qoder", IDELoginSource: "qoder", SupportsIDE: true,
 		WindowsExes: []string{"Qoder.exe"}, IsCN: false,
 	}
 }
 
+func normalizeQoderLoginMarker(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "qoder_cn", "qodercn", "dedicated_qodercn":
+		return ChannelCN
+	case "qoder":
+		return ChannelGlobal
+	default:
+		return ""
+	}
+}
+
 func validateChannelMarker(info, plan map[string]any, expectedChannel string) error {
-	expected := specForChannel(expectedChannel).Marker
-	mInfo := strings.ToLower(strings.TrimSpace(hostenv.FirstString(info, "login_source")))
-	mPlan := strings.ToLower(strings.TrimSpace(hostenv.FirstString(plan, "login_source")))
+	expected := NormalizeChannel(expectedChannel)
+	mInfo := normalizeQoderLoginMarker(hostenv.FirstString(info, "login_source"))
+	mPlan := normalizeQoderLoginMarker(hostenv.FirstString(plan, "login_source"))
 	if mInfo != "" && mPlan != "" && mInfo != mPlan {
 		return errors.New(qoderPlatformMismatchErr)
 	}
@@ -85,28 +97,17 @@ func validateChannelMarker(info, plan map[string]any, expectedChannel string) er
 	if marker == "" {
 		return nil
 	}
-	switch expected {
-	case "qoder_cn":
-		if marker != "qoder_cn" {
-			return errors.New(qoderPlatformMismatchErr)
-		}
-	case "qoder":
-		if marker == "qoder_cn" {
-			return errors.New(qoderPlatformMismatchErr)
-		}
+	if marker != expected {
+		return errors.New(qoderPlatformMismatchErr)
 	}
 	return nil
 }
 
 func detectChannelFromMaps(hint string, info, plan map[string]any) string {
-	mInfo := strings.ToLower(strings.TrimSpace(hostenv.FirstString(info, "login_source")))
-	mPlan := strings.ToLower(strings.TrimSpace(hostenv.FirstString(plan, "login_source")))
-	marker := spi.NonEmptyOr(mInfo, mPlan)
-	if marker == "qoder_cn" {
-		return ChannelCN
-	}
-	if marker == "qoder" {
-		return ChannelGlobal
+	mInfo := normalizeQoderLoginMarker(hostenv.FirstString(info, "login_source"))
+	mPlan := normalizeQoderLoginMarker(hostenv.FirstString(plan, "login_source"))
+	if marker := spi.NonEmptyOr(mInfo, mPlan); marker != "" {
+		return marker
 	}
 	return NormalizeChannel(hint)
 }

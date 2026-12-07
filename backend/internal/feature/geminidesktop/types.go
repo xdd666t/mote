@@ -67,6 +67,7 @@ type OverageCredits struct {
 	UseOverage       bool   `json:"useOverage,omitempty"`
 	Title            string `json:"title,omitempty"`
 	Description      string `json:"description,omitempty"`
+	LearnMoreURL     string `json:"learnMoreUrl,omitempty"`
 	ExpiresAtMs      int64  `json:"expiresAtMs,omitempty"`
 }
 

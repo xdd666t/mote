@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -494,5 +495,237 @@ func TestCockpitToolsNewPlatformsMultiImportIsolation(t *testing.T) {
 	mmParts := map[string]bool{mmAccs[0].PartitionKey: true, mmAccs[1].PartitionKey: true}
 	if !mmParts["cn"] || !mmParts["en"] {
 		t.Fatalf("minimaxcode partitions mismatch: %+v", mmParts)
+	}
+}
+
+func makeFakeClerkJWT(t *testing.T, claims map[string]any) string {
+	t.Helper()
+	hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
+	raw, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatalf("marshal jwt claims: %v", err)
+	}
+	return hdr + "." + base64.RawURLEncoding.EncodeToString(raw) + ".sig"
+}
+
+func TestCockpitToolsAll16PlatformsEndToEndImport(t *testing.T) {
+	rt := newTestFullAIRuntime(t)
+	ctx := context.Background()
+
+	clerkJWT := makeFakeClerkJWT(t, map[string]any{
+		"sub":   "user_2t3all16",
+		"sid":   "sess_9t3all16",
+		"email": "t3-all16@example.com",
+		"exp":   2000000000,
+	})
+
+	payload := map[string]any{
+		"schema":      "cockpit-tools.data-transfer",
+		"version":     1,
+		"exported_at": "2026-12-07T12:00:00Z",
+		"accounts": map[string]any{
+			"platforms": map[string]any{
+				"codex": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email": "all16-codex@example.com",
+							"tokens": map[string]any{
+								"access_token":  "cx-at-16",
+								"refresh_token": "cx-rt-16",
+							},
+						},
+					},
+				},
+				"antigravity": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email": "all16-ag@gmail.com",
+							"token": map[string]any{"refresh_token": "1//ag-rt-16"},
+						},
+					},
+				},
+				"workbuddy": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email": "all16-wb@qq.com",
+							"uid":   "wb_16",
+							"auth_raw": map[string]any{
+								"accessToken":  "wb-at-16",
+								"refreshToken": "wb-rt-16",
+							},
+						},
+					},
+				},
+				"trae_cn": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":         "all16-trae@example.com",
+							"user_id":       "tr_16",
+							"trae_auth_raw": map[string]any{"token": "tr-at-16"},
+						},
+					},
+				},
+				"qoder_cn": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email": "all16-qoder@example.com",
+							"auth_user_info_raw": map[string]any{
+								"id":           "qd_16",
+								"email":        "all16-qoder@example.com",
+								"token":        "qd-at-16",
+								"login_source": "qoder_cn",
+							},
+						},
+					},
+				},
+				"kiro": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":      "all16-kiro@example.com",
+							"idc_region": "us-east-1",
+							"kiro_auth_token_raw": map[string]any{
+								"accessToken":  "kiro-at-16",
+								"refreshToken": "kiro-rt-16",
+							},
+						},
+					},
+				},
+				"cursor": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":           "all16-cursor@example.com",
+							"membership_type": "pro",
+							"access_token":    "user_16::cursor-jwt-16",
+						},
+					},
+				},
+				"github_copilot": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"github_login":        "all16-copilot",
+							"github_access_token": "ghu_all16_copilot",
+						},
+					},
+				},
+				"windsurf": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":             "all16-ws@example.com",
+							"windsurf_api_key":  "sk-ws-16",
+							"devin_auth1_token": "devin-jwt-16",
+						},
+					},
+				},
+				"zed": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"user_id":      "zed_16",
+							"github_login": "all16-zed",
+							"token":        "zed-cred-16",
+						},
+					},
+				},
+				"grok": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":          "all16-grok@x.ai",
+							"access_token":   "grok-at-16",
+							"oidc_client_id": "grok-cli",
+						},
+					},
+				},
+				"codebuddy_cn": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":        "all16-cb@qq.com",
+							"uid":          "cb_16",
+							"access_token": "cb-at-16",
+						},
+					},
+				},
+				"zcode": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"provider":        "zai",
+							"email":           "all16-zcode@example.com",
+							"access_token":    "zcode-at-16",
+							"zcode_jwt_token": "zcode-jwt-16",
+						},
+					},
+				},
+				"minimax_code": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":         "all16-mm@example.com",
+							"uid":           "mm_16",
+							"region":        "cn",
+							"access_token":  "mm-at-16",
+							"refresh_token": "mm-rt-16",
+						},
+					},
+				},
+				"t3_code": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":     "t3-all16@example.com",
+							"name":      "T3 All16",
+							"clerk_jwt": clerkJWT,
+							"tags":      []string{"T3"},
+						},
+					},
+				},
+				"gemini_desktop": map[string]any{
+					"exported_data": []any{
+						map[string]any{
+							"email":         "all16-gemini@gmail.com",
+							"gaia_id":       "gaia_all16_1",
+							"profile_name":  "Gemini All16",
+							"alias":         "slot-a",
+							"refresh_token": "1//gemini-rt-16",
+							"access_token":  "ya29.gemini-at-16",
+							"tags":          []string{"GD"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal all-16 payload: %v", err)
+	}
+	prev, err := rt.Transfer.PreviewImportBytes(ctx, "cockpit-all-16.json", raw, "", "")
+	if err != nil {
+		t.Fatalf("preview all-16: %v", err)
+	}
+	if prev.TotalAccounts != 16 {
+		t.Fatalf("expected 16 accounts across all 16 platforms, got %d (skipped=%+v platforms=%+v)", prev.TotalAccounts, prev.SkippedPlatforms, prev.Platforms)
+	}
+	if len(prev.SkippedPlatforms) != 0 {
+		t.Fatalf("expected 0 skipped platforms, got %+v", prev.SkippedPlatforms)
+	}
+
+	commit, err := rt.Transfer.CommitImport(ctx, spi.ImportCommitInput{
+		PreviewID:    prev.PreviewID,
+		ImportGroups: true,
+	})
+	if err != nil || commit.ImportedCount != 16 {
+		t.Fatalf("commit all-16 failed: res=%+v err=%v", commit, err)
+	}
+
+	all16 := []string{
+		"codex", "antigravity", "workbuddy", "trae", "qoder", "kiro", "cursor",
+		"copilot", "windsurf", "zed", "grok", "codebuddy", "zcode", "minimaxcode",
+		"t3code", "geminidesktop",
+	}
+	for _, pid := range all16 {
+		snap, sErr := rt.BuildPlatformSnapshot(ctx, pid)
+		if sErr != nil {
+			t.Fatalf("snapshot %s failed: %v", pid, sErr)
+		}
+		if len(snap.Accounts) != 1 {
+			t.Fatalf("platform %s expected 1 imported account, got %d", pid, len(snap.Accounts))
+		}
 	}
 }

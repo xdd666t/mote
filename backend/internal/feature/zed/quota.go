@@ -322,8 +322,10 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		reauth := true
 		reason := "缺少 Zed user_id 或 access_token，请重新登录"
 		return spi.AccountMutation{
-			RequiresReauth: &reauth,
-			ReauthReason:   &reason,
+			RequiresReauth:   &reauth,
+			ReauthReason:     &reason,
+			QuotaError:       &reason,
+			TouchedRefreshed: true,
 		}, nil
 	}
 	if p.svc.Proxy != nil {

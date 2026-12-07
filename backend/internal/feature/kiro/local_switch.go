@@ -337,7 +337,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	pl := decodePayload(acc)
 	creds := p.openCredentials(acc)
 	if rt := strings.TrimSpace(creds.RefreshToken); rt != "" && (strings.TrimSpace(creds.AccessToken) == "" || pl.ExpiresAt <= 0 || pl.ExpiresAt-time.Now().UnixMilli() <= 5*60*1000) {
-		if newAT, newRT, newExp, _, refErr := p.refreshTokenByChannel(ctx, pl, rt, strings.TrimSpace(creds.ClientSecret)); refErr == nil && newAT != "" {
+		if newAT, newRT, newExp, _, refErr := p.refreshTokenByChannel(ctx, pl, creds, rt, strings.TrimSpace(creds.ClientSecret)); refErr == nil && newAT != "" {
 			creds.AccessToken = newAT
 			if newRT != "" {
 				creds.RefreshToken = newRT

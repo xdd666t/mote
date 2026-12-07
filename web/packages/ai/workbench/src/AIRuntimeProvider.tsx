@@ -30,7 +30,7 @@ import {
   FingerprintVaultDialog,
   type FingerprintProfileInput,
 } from "./dialogs/FingerprintVaultDialog";
-import { GroupManagerDialog } from "./dialogs/GroupManagerDialog";
+import { GroupTagManagerDialog } from "./dialogs/GroupTagManagerDialog";
 import { ImportWizardDialog } from "./dialogs/ImportWizardDialog";
 import {
   InstanceEditorDialog,
@@ -41,7 +41,6 @@ import { ProxyPoolDialog, type ProxyProfileInput } from "./dialogs/ProxyPoolDial
 import { QuotaRefreshStrategyDialog } from "./dialogs/QuotaRefreshStrategyDialog";
 import { RecycleBinDialog } from "./dialogs/RecycleBinDialog";
 import { SwitchHistoryDialog } from "./dialogs/SwitchHistoryDialog";
-import { TagManagerDialog } from "./dialogs/TagManagerDialog";
 
 const AIProgressBannerHost: React.FC = () => {
   const progress = useAIStore((s) => s.progress);
@@ -92,8 +91,7 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
     if (
       activeDialog.kind === "settings" ||
       activeDialog.kind === "refresh_strategy" ||
-      activeDialog.kind === "groups" ||
-      activeDialog.kind === "tags"
+      activeDialog.kind === "group_tags"
     ) {
       const ids = overview?.catalog?.map((c) => c.id) ?? getAllAIPlatformPlugins().map((p) => p.id);
       for (const pid of ids) {
@@ -353,8 +351,9 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
           }}
           onOpenTagManager={() =>
             openDialog({
-              kind: "tags",
+              kind: "group_tags",
               platform: account?.platform ?? catalog[0]?.id ?? "",
+              initialTab: "tags",
             })
           }
         />
@@ -423,13 +422,16 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
         />
       );
     }
-    case "groups":
+    case "group_tags":
       return (
-        <GroupManagerDialog
+        <GroupTagManagerDialog
           open
           initialPlatform={activeDialog.platform}
+          initialTab={activeDialog.initialTab}
           traceManager={env.traceManager}
           groups={allGroups}
+          tags={allTags}
+          tagUsageCountsByPlatform={tagUsageCountsByPlatform}
           onClose={closeDialog}
           onUpsertGroup={async (plat, name, id) => {
             try {
@@ -448,17 +450,6 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
               showMoteToast(err instanceof Error ? err.message : "删除分组失败");
             }
           }}
-        />
-      );
-    case "tags":
-      return (
-        <TagManagerDialog
-          open
-          initialPlatform={activeDialog.platform}
-          traceManager={env.traceManager}
-          tags={allTags}
-          tagUsageCountsByPlatform={tagUsageCountsByPlatform}
-          onClose={closeDialog}
           onUpsertTag={async (plat, name, id) => {
             try {
               await upsertTag(plat, name, id);

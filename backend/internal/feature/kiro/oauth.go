@@ -223,8 +223,10 @@ func (p *Plugin) startIDCOAuth(ctx context.Context, mode, rawStartURL, rawRegion
 		provider = "Enterprise"
 		u := strings.TrimSpace(rawStartURL)
 		parsed, err := url.Parse(u)
-		if err != nil || !strings.EqualFold(parsed.Scheme, "https") || strings.TrimSpace(parsed.Hostname()) == "" {
-			return spi.OAuthSessionView{}, errors.New("IAM Identity Center Start URL 必须为有效的 https:// 地址")
+		host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+		validHost := host != "" && (p.OIDCBaseURL != "" || host == "awsapps.com" || strings.HasSuffix(host, ".awsapps.com"))
+		if err != nil || !strings.EqualFold(parsed.Scheme, "https") || !validHost {
+			return spi.OAuthSessionView{}, errors.New("IAM Identity Center Start URL 必须为有效的 https://*.awsapps.com 地址")
 		}
 		startURL = u
 	}

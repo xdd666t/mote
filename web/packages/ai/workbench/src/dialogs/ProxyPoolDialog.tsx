@@ -186,7 +186,6 @@ export const ProxyPoolDialog: React.FC<ProxyPoolDialogProps> = ({
       open={open}
       onClose={onClose}
       title="加密代理池管理"
-      subtitle="支持 HTTP / HTTPS / SOCKS5 / SOCKS5H（远端 DNS）；密码由 SecretVault 加密存储，实例通过本地回环代理桥零明文注入"
       size="lg"
       fixedHeight="580px"
       footer={

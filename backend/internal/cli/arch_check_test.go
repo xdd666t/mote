@@ -327,3 +327,64 @@ export function Bad(traceManager: any) {
 		t.Fatalf("expected repo non-portable path trace keys to pass check, got: %v", nonPortableErrs)
 	}
 }
+
+func TestTestQualityGuardrailsCatchHollowAndZeroCoverageTests(t *testing.T) {
+	repo := t.TempDir()
+
+	// 1. Go 零覆盖包 + 无断言空测试 + 合法通过辅助函数断言的真实测试
+	mustWriteFile(t, filepath.Join(repo, "backend", "internal", "ai", "emptycore", "core.go"), "package emptycore\nfunc Do() {}\n")
+	mustWriteFile(t, filepath.Join(repo, "backend", "internal", "feature", "hollowfeat", "feat.go"), "package hollowfeat\nfunc Run() {}\n")
+	mustWriteFile(t, filepath.Join(repo, "backend", "internal", "feature", "hollowfeat", "feat_test.go"), `package hollowfeat
+import "testing"
+func TestDoesNothing(t *testing.T) { Run() }
+`)
+	mustWriteFile(t, filepath.Join(repo, "backend", "internal", "feature", "goodfeat", "feat.go"), "package goodfeat\nfunc Val() int { return 42 }\n")
+	mustWriteFile(t, filepath.Join(repo, "backend", "internal", "feature", "goodfeat", "feat_test.go"), `package goodfeat
+import "testing"
+func assertEq(t *testing.T, a, b int) { t.Helper(); if a != b { t.Fatalf("want %d got %d", b, a) } }
+func TestReal(t *testing.T) { assertEq(t, Val(), 42) }
+`)
+
+	// 2. Web 空壳元数据测试 + 仅 1 用例单薄测试 + 合法真实渲染交互测试
+	mustWriteFile(t, filepath.Join(repo, "web", "packages", "feature", "shell-ui", "src", "Card.tsx"), "export const Card = () => <div>x</div>;\n")
+	mustWriteFile(t, filepath.Join(repo, "web", "packages", "feature", "shell-ui", "src", "__tests__", "shell.test.ts"), `
+import { describe, it, expect } from "vitest";
+describe("shell", () => { it("id", () => { expect("shell").toBe("shell"); }); });
+`)
+	mustWriteFile(t, filepath.Join(repo, "web", "packages", "feature", "thin-ui", "src", "Card.tsx"), "export const Card = () => <div>x</div>;\n")
+	mustWriteFile(t, filepath.Join(repo, "web", "packages", "feature", "thin-ui", "src", "__tests__", "thin.test.tsx"), `
+import { describe, it, expect } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { Card } from "../Card";
+describe("thin", () => { it("renders", () => { render(<Card />); expect(screen.getByText("x")).toBeTruthy(); }); });
+`)
+	mustWriteFile(t, filepath.Join(repo, "web", "packages", "feature", "good-ui", "src", "Card.tsx"), "export const Card = () => <button>ok</button>;\n")
+	mustWriteFile(t, filepath.Join(repo, "web", "packages", "feature", "good-ui", "src", "__tests__", "good.test.tsx"), `
+import { describe, it, expect } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { Card } from "../Card";
+describe("good", () => {
+  it("renders", () => { render(<Card />); expect(screen.getByText("ok")).toBeTruthy(); });
+  it("clicks", () => { render(<Card />); fireEvent.click(screen.getByText("ok")); expect(screen.getByText("ok")).toBeTruthy(); });
+});
+`)
+
+	errs := checkTestQualityGuardrails(repo)
+	joined := strings.Join(errs, "\n")
+	for _, want := range []string{
+		"反敷衍测试门禁 [Go 零覆盖黑洞]: ai/emptycore 缺少 *_test.go",
+		"反敷衍测试门禁 [Go 无断言空测试]: feature/hollowfeat/feat_test.go 的 TestDoesNothing",
+		"反敷衍测试门禁 [Web 空壳元数据测试]: feature/shell-ui",
+		"反敷衍测试门禁 [Web 缺少 DOM/交互断言]: feature/shell-ui",
+		"反敷衍测试门禁 [Web 单薄敷衍测试]: feature/thin-ui 仅有 1 个用例",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected guardrail violation %q, got:\n%s", want, joined)
+		}
+	}
+	for _, forbidden := range []string{"goodfeat", "good-ui"} {
+		if strings.Contains(joined, forbidden) {
+			t.Fatalf("valid test package %s must not trigger guardrail, got:\n%s", forbidden, joined)
+		}
+	}
+}

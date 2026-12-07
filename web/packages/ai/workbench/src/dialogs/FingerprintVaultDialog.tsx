@@ -142,7 +142,6 @@ export const FingerprintVaultDialog: React.FC<FingerprintVaultDialogProps> = ({
       open={open}
       onClose={onClose}
       title="粘性设备指纹库"
-      subtitle="一账号一稳定设备标识；仅作用于实例隔离目录内 storage.json / machineid / state.vscdb / CLI，绝不修改操作系统注册表或主客户端"
       size="lg"
       fixedHeight="560px"
       footer={
