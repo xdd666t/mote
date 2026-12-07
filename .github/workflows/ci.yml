@@ -169,7 +169,7 @@ jobs:
   verify-and-build-macos:
     name: macOS (arm64 + amd64 · Race + Smoke + .app + .dmg)
     needs: verify-web-and-gates
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -186,7 +186,7 @@ jobs:
           name: mote-web-dist-${{ github.sha }}
           path: web/dist
 
-      - name: Go backend race tests on macOS (arm64 native)
+      - name: Go backend race tests on macOS (native)
         env:
           CGO_ENABLED: "1"
           MOTE_DISABLE_OS_KEYRING: "1"
@@ -197,12 +197,14 @@ jobs:
           go -C backend run ./cmd/mote-cli macos build-dmg --arch arm64 --skip-web
           go -C backend run ./cmd/mote-cli macos build-dmg --arch amd64 --skip-web
 
-      - name: Smoke-verify macOS Mote.app bundle resource resolution (arm64 native)
+      - name: Smoke-verify macOS Mote.app bundle resource resolution (native)
         env:
           MOTE_DISABLE_OS_KEYRING: "1"
         run: |
+          HOST_ARCH="amd64"
+          if [ "$(uname -m)" = "arm64" ]; then HOST_ARCH="arm64"; fi
           TMP_DATA="$(mktemp -d)"
-          OUT="$(dist/macos-arm64/Mote.app/Contents/MacOS/Mote --smoke-verify --data-dir "$TMP_DATA")"
+          OUT="$(dist/macos-${HOST_ARCH}/Mote.app/Contents/MacOS/Mote --smoke-verify --data-dir "$TMP_DATA")"
           echo "$OUT"
           echo "$OUT" | grep -q "MOTE_SMOKE_OK"
           rm -rf "$TMP_DATA"
