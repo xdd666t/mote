@@ -1,5 +1,8 @@
 # Changelog Archive (v0.1)
 
+## v0.1.52 (2026-12-06)
+- 优化 AI 托盘/任务栏快照热路径并并行化多平台客户端对账，修复 Windows CI 竞态单测超时：原 trace.writeBatch 刷新托盘时同步串行探测全部 7 平台客户端导致慢速 runner 超过 3s 超时，现新增零进程探测的 BuildOverviewFast 供托盘/任务栏热路径消费、并行化 BuildOverview 客户端对账，并加固 background 关停与单测超时（改动：backend/internal/ai/runtime/{snapshots.go,runtime.go}、backend/internal/ai/tray/service.go、backend/internal/app/background/tray_filter_sync_test.go）
+
 ## v0.1.51 (2026-12-06)
 - 重构 AI 平台全栈微内核 SPI 与 1:1 自治包架构：彻底清退遗留 feature/aihub 与 web/packages/aihub 兼容包袱，建立零平台硬编码 Go 微内核（backend/internal/ai/{spi,hostenv,store,oauth,proxy,fingerprint,instances,transfer,tray,automation,usage,runtime}）与 16 张规范化 ai_* SQLite 表及 mote.ai.bundle.v2 导出格式，将 7 大 AI 平台后端（codex/antigravity/workbuddy/trae/qoder/kiro/cursor）拆分为完全平级自治 feature 包；前端建立 @mote/ai-{sdk,usage,workbench} 可组合积木层，将 AI 总览与 7 大平台迁移为数据驱动自治 Tab 包，升级 mote-cli arch check 静态零平台泄露门禁并清除 desktophost 硬编码残留（改动：backend/internal/ai/**、backend/internal/feature/{codex,antigravity,workbuddy,trae,qoder,kiro,cursor,webdav,settings}/**、backend/internal/{app,cli,desktophost}/**、web/packages/ai/**、web/packages/feature/{ai-overview,codex,antigravity,workbuddy,trae,qoder,kiro,cursor,settings}-ui/**、web/packages/{desktop-app,domain}/**、web/{pnpm-workspace.yaml,tsconfig.json,vite.config.ts,tailwind.config.ts}、AGENTS.md）
 
