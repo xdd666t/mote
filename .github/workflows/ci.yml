@@ -167,13 +167,9 @@ jobs:
             dist/installer/SHA256SUMS.txt
 
   verify-and-build-macos:
-    name: macOS (${{ matrix.arch }} · Zero-CGO .app + .dmg)
+    name: macOS (arm64 + amd64 · Race + Smoke + .app + .dmg)
     needs: verify-web-and-gates
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, amd64]
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -191,17 +187,17 @@ jobs:
           path: web/dist
 
       - name: Go backend race tests on macOS (arm64 native)
-        if: matrix.arch == 'arm64'
         env:
           CGO_ENABLED: "1"
           MOTE_DISABLE_OS_KEYRING: "1"
         run: go -C backend test -race -count=1 ./...
 
-      - name: Build Zero-CGO macOS Mote.app & DMG
-        run: go -C backend run ./cmd/mote-cli macos build-dmg --arch ${{ matrix.arch }} --skip-web
+      - name: Build Zero-CGO macOS Mote.app & DMG (arm64 + amd64)
+        run: |
+          go -C backend run ./cmd/mote-cli macos build-dmg --arch arm64 --skip-web
+          go -C backend run ./cmd/mote-cli macos build-dmg --arch amd64 --skip-web
 
       - name: Smoke-verify macOS Mote.app bundle resource resolution (arm64 native)
-        if: matrix.arch == 'arm64'
         env:
           MOTE_DISABLE_OS_KEYRING: "1"
         run: |
@@ -214,10 +210,11 @@ jobs:
       - name: Upload macOS CI artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: mote-macos-${{ matrix.arch }}-ci-${{ github.sha }}
+          name: mote-macos-ci-${{ github.sha }}
           retention-days: 14
           path: |
-            dist/installer/Mote-*-darwin-${{ matrix.arch }}.dmg
+            dist/installer/Mote-*-darwin-arm64.dmg
+            dist/installer/Mote-*-darwin-amd64.dmg
             dist/installer/mote.rb
 
   verify-and-build-linux:
