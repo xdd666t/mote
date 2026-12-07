@@ -101,4 +101,18 @@ func TestKiroHashQuotaSwitchWritebackAndLedger(t *testing.T) {
 	if !ok || burn <= 0 || days <= 0 {
 		t.Fatalf("expected positive burn stats, got burn=%v days=%v ok=%v", burn, days, ok)
 	}
+
+	san := plug.SanitizeExportAccount(spi.PortableAccount{
+		Credentials: json.RawMessage(`{"accessToken":"at","refreshToken":"rt","clientSecret":"cs","authRaw":{"a":1},"profileRaw":{"arn":"a"},"usageRaw":{"big":1}}`),
+	}, "encrypted")
+	var got map[string]any
+	if err := json.Unmarshal(san.Credentials, &got); err != nil {
+		t.Fatalf("unmarshal sanitized creds: %v", err)
+	}
+	if _, leaked := got["usageRaw"]; leaked {
+		t.Fatalf("expected usageRaw stripped on Kiro export")
+	}
+	if got["accessToken"] != "at" || got["clientSecret"] != "cs" || got["profileRaw"] == nil {
+		t.Fatalf("expected essential Kiro creds preserved, got %+v", got)
+	}
 }

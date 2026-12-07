@@ -26,6 +26,16 @@ function buildTagsForPlatform(desc: PlatformDescriptor): readonly string[] {
   return tags;
 }
 
+function resolveAutoRefreshOption(
+  strategy: QuotaRefreshStrategySettings,
+): "0" | "10s" | "30m" | "60m" | "120m" {
+  if ((strategy.autoRefreshSeconds ?? 0) > 0) return "10s";
+  if (strategy.autoRefreshMinutes >= 120) return "120m";
+  if (strategy.autoRefreshMinutes >= 60) return "60m";
+  if (strategy.autoRefreshMinutes > 0) return "30m";
+  return "0";
+}
+
 export const GlobalRemoteSection: React.FC<{
   readonly catalog: readonly PlatformDescriptor[];
   readonly strategy: QuotaRefreshStrategySettings;
@@ -69,20 +79,29 @@ export const GlobalRemoteSection: React.FC<{
         testIdPrefix="qrs-active-interval"
         onChange={(v) => onPatchStrategy({ activeRefreshMinutes: v })}
       />
-      <PillRow
+      <PillRow<"0" | "10s" | "30m" | "60m" | "120m">
         title="全量账号池后台串行巡检（全平台）"
-        desc="严格单线程串行 + 随机抖动，自动跳过禁用与风控账号，推荐 30m 或关闭"
+        desc="严格单线程串行 + 随机抖动，自动跳过禁用与风控账号；支持 10s 高频巡检，常规推荐 30m 或关闭"
         ariaLabel="后台定时自动刷新间隔"
         options={[
-          { val: 0, label: "关闭" },
-          { val: 30, label: "30m" },
-          { val: 60, label: "60m" },
-          { val: 120, label: "120m" },
+          { val: "0", label: "关闭" },
+          { val: "10s", label: "10s" },
+          { val: "30m", label: "30m" },
+          { val: "60m", label: "60m" },
+          { val: "120m", label: "120m" },
         ]}
-        value={strategy.autoRefreshMinutes}
+        value={resolveAutoRefreshOption(strategy)}
         disabled={disabled}
         testIdPrefix="qrs-auto-interval"
-        onChange={(v) => onPatchStrategy({ autoRefreshMinutes: v })}
+        onChange={(v) => {
+          if (v === "0") {
+            onPatchStrategy({ autoRefreshSeconds: 0, autoRefreshMinutes: 0 });
+          } else if (v === "10s") {
+            onPatchStrategy({ autoRefreshSeconds: 10, autoRefreshMinutes: 0 });
+          } else {
+            onPatchStrategy({ autoRefreshSeconds: 0, autoRefreshMinutes: Number.parseInt(v, 10) });
+          }
+        }}
       />
       <ToggleRow
         borderTop

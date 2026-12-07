@@ -45,6 +45,10 @@ func (g *RiskGuardState) accountKey(platformID, accountID string) string {
 }
 
 func (g *RiskGuardState) CanAutoRefreshAccount(platformID, accountID string, now time.Time) (bool, string) {
+	return g.CanAutoRefreshAccountWithMinInterval(platformID, accountID, now, MinAutoAccountRefreshInterval)
+}
+
+func (g *RiskGuardState) CanAutoRefreshAccountWithMinInterval(platformID, accountID string, now time.Time, minInterval time.Duration) (bool, string) {
 	if g == nil {
 		return true, ""
 	}
@@ -59,8 +63,10 @@ func (g *RiskGuardState) CanAutoRefreshAccount(platformID, accountID string, now
 	if a, ok := g.accountCooldown[key]; ok && now.Before(a.Until) {
 		return false, a.Reason
 	}
-	if last, ok := g.lastAutoRefresh[key]; ok && now.Sub(last) < MinAutoAccountRefreshInterval {
-		return false, "min_interval"
+	if minInterval > 0 {
+		if last, ok := g.lastAutoRefresh[key]; ok && now.Sub(last) < minInterval {
+			return false, "min_interval"
+		}
 	}
 	return true, ""
 }

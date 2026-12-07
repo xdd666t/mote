@@ -186,17 +186,21 @@ func (s *Service) ExportData(ctx context.Context, req spi.ExportRequest) (spi.Ex
 	if err != nil {
 		return spi.ExportResult{}, err
 	}
-	plainBytes, err := json.MarshalIndent(bundle, "", "  ")
-	if err != nil {
-		return spi.ExportResult{}, err
-	}
 	var output []byte
 	encrypted := false
 	format := spi.BundleSchemaV2
 	if mode == "sanitized" {
+		plainBytes, mErr := json.MarshalIndent(bundle, "", "  ")
+		if mErr != nil {
+			return spi.ExportResult{}, mErr
+		}
 		output = plainBytes
 		format = "mote.ai.sanitized.v2"
 	} else {
+		plainBytes, mErr := json.Marshal(bundle)
+		if mErr != nil {
+			return spi.ExportResult{}, mErr
+		}
 		output, err = SealWithPassphrase(plainBytes, req.Passphrase)
 		if err != nil {
 			return spi.ExportResult{}, err
@@ -250,13 +254,18 @@ func (s *Service) ExportRecycled(ctx context.Context, recycleIDs []string, passp
 				pa.Credentials = json.RawMessage(plain)
 			}
 		}
+		if plug, ok := s.host.Plugin(a.Platform); ok {
+			if tc, ok := plug.(spi.TransferCapable); ok {
+				pa = tc.SanitizeExportAccount(pa, "encrypted")
+			}
+		}
 		accs = append(accs, pa)
 	}
 	bundle := spi.PortableBundleV2{
 		Schema: spi.BundleSchemaV2, AppVersion: foundation.AppVersion(),
 		ExportedAt: time.Now().UTC().Format(time.RFC3339), Platform: "recycled", Accounts: accs,
 	}
-	plain, _ := json.MarshalIndent(bundle, "", "  ")
+	plain, _ := json.Marshal(bundle)
 	sealed, err := SealWithPassphrase(plain, passphrase)
 	if err != nil {
 		return "", false, err
@@ -413,12 +422,16 @@ func (s *Service) CreateBackup(ctx context.Context, trigger, format, passphrase 
 	if format == "encrypted" && strings.TrimSpace(passphrase) != "" {
 		data, err = SealWithPassphrase(plain, passphrase)
 	} else {
-		sealed, sErr := s.env.SealSecret(string(plain))
+		compressed, cErr := persistence.GzipCompress(plain)
+		if cErr != nil {
+			return spi.AutoBackupEntry{}, cErr
+		}
+		sealed, sErr := s.env.SealSecret(string(compressed))
 		if sErr != nil {
 			return spi.AutoBackupEntry{}, sErr
 		}
 		data, err = json.Marshal(map[string]any{
-			"format": "mote-ai-vault-v2", "trigger": trigger, "sealed": sealed, "exportedAt": bundle.ExportedAt,
+			"format": "mote-ai-vault-v2", "compression": "gzip", "trigger": trigger, "sealed": sealed, "exportedAt": bundle.ExportedAt,
 		})
 	}
 	if err != nil {

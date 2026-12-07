@@ -18,6 +18,7 @@ export const DefaultGlobalAISettings: GlobalAISettings = {
     mode: "hybrid",
     activeRefreshMinutes: 0,
     autoRefreshMinutes: 30,
+    autoRefreshSeconds: 0,
     foregroundRefreshEnabled: true,
     quietHoursEnabled: false,
     quietHoursStart: "00:00",

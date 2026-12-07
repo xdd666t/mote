@@ -335,7 +335,7 @@ type PortableAccount struct {
 	GroupID         string          `json:"groupId,omitempty"`
 	Tags            []string        `json:"tags,omitempty"`
 	Notes           string          `json:"notes,omitempty"`
-	Priority        int             `json:"priority"`
+	Priority        int             `json:"priority,omitempty"`
 	Status          string          `json:"status,omitempty"`
 	RequiresReauth  bool            `json:"requiresReauth,omitempty"`
 	Credentials     json.RawMessage `json:"credentials,omitempty"` // 导出解密态或 WebDAV 传输态，绝不进前端公开快照

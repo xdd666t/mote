@@ -111,4 +111,22 @@ func TestWorkBuddyEncryptedSwitchAndCreditsAndScanner(t *testing.T) {
 	if spi.NormalizeTierKey("专业版") != "PRO" || spi.NormalizeTierKey("企业版") != "ENTERPRISE" || spi.NormalizeTierKey("免费版") != "FREE" {
 		t.Fatalf("Chinese tier normalization mismatch")
 	}
+
+	// Verify SanitizeExportAccount strips redundant quotaRaw while preserving auth credentials.
+	san := plug.SanitizeExportAccount(spi.PortableAccount{
+		Credentials: json.RawMessage(`{"accessToken":"at","refreshToken":"rt","authRaw":"{}","profileRaw":"{}","quotaRaw":"{\"huge\":true}"}`),
+	}, "encrypted")
+	var got map[string]any
+	if err := json.Unmarshal(san.Credentials, &got); err != nil {
+		t.Fatalf("unmarshal sanitized creds: %v", err)
+	}
+	if _, leaked := got["quotaRaw"]; leaked {
+		t.Fatalf("expected quotaRaw stripped on encrypted export")
+	}
+	if got["accessToken"] != "at" || got["authRaw"] != "{}" || got["profileRaw"] != "{}" {
+		t.Fatalf("expected essential creds preserved, got %+v", got)
+	}
+	if zero := plug.SanitizeExportAccount(spi.PortableAccount{Credentials: san.Credentials}, "sanitized"); zero.Credentials != nil {
+		t.Fatalf("expected nil credentials in sanitized mode")
+	}
 }

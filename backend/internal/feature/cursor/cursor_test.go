@@ -3,6 +3,7 @@ package cursor
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -102,5 +103,21 @@ func TestCursorTokenNormalizeDPoPQuotaWalletAndSwitch(t *testing.T) {
 	proj := plug.ProjectAccount(acc, time.Now().UnixMilli())
 	if proj.Platform != PlatformID || proj.Title != "CursorDev" {
 		t.Fatalf("unexpected projection: %+v", proj)
+	}
+
+	san := plug.SanitizeExportAccount(spi.PortableAccount{
+		Credentials: json.RawMessage(`{"accessToken":"at","refreshToken":"rt","authRaw":{"accessToken":"at"},"usageRaw":{"big":1}}`),
+	}, "encrypted")
+	var got map[string]any
+	if err := json.Unmarshal(san.Credentials, &got); err != nil {
+		t.Fatalf("unmarshal sanitized creds: %v", err)
+	}
+	for _, stripped := range []string{"authRaw", "usageRaw"} {
+		if _, leaked := got[stripped]; leaked {
+			t.Fatalf("expected %s stripped on Cursor export", stripped)
+		}
+	}
+	if got["accessToken"] != "at" || got["refreshToken"] != "rt" {
+		t.Fatalf("expected essential Cursor creds preserved, got %+v", got)
 	}
 }
