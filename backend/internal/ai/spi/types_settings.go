@@ -14,9 +14,10 @@ import (
 // OAuthSessionView 描述当前进行中的 OAuth / 设备码授权状态。
 type OAuthSessionView struct {
 	Platform        string `json:"platform"`
-	Mode            string `json:"mode"` // browser | device
+	Mode            string `json:"mode"` // browser | device | callback | webview
 	LoginID         string `json:"loginId"`
 	AuthURL         string `json:"authUrl"`
+	BuiltinWindow   bool   `json:"builtinWindow,omitempty"`
 	UserCode        string `json:"userCode,omitempty"`
 	CallbackHint    string `json:"callbackHint,omitempty"`
 	ReauthAccountID string `json:"reauthAccountId,omitempty"`

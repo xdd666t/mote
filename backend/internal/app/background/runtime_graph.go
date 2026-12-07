@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +45,7 @@ type Config struct {
 	TaskbarPopoverHost    contract.TaskbarPopoverHost
 	FileUnlockerHost      contract.FileUnlockerWindowHost
 	UsageWindowHost       contract.PlatformUsageWindowHost
+	OAuthWebViewHost      contract.OAuthWebViewHost
 	DesktopUpdateProvider contract.DesktopUpdateProvider
 	OnTrayUpdated         func(contract.TrayContribution)
 	OnRequestQuit         func()
@@ -156,6 +158,9 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		return nil, fmt.Errorf("初始化 AI 微内核运行时失败: %w", err)
 	}
 	g.AIRuntime = aiRT
+	if cfg.OAuthWebViewHost != nil {
+		g.AIRuntime.SetOAuthWebViewHost(cfg.OAuthWebViewHost)
+	}
 	g.SysToolsRuntime = systools.NewRuntime(paths, store, logger, broadcast)
 	freebiesRT, err := freebies.NewRuntime(freebies.RuntimeDeps{
 		Paths:      paths,
@@ -371,11 +376,26 @@ func (g *RuntimeGraph) WindowStatus() map[string]any {
 	if g.WindowHost != nil {
 		attached = g.WindowHost.IsWindowAttached()
 	}
+	vaultMode := ""
+	if g.Vault != nil {
+		vaultMode = g.Vault.ProtectionMode()
+	}
+	isWin := runtime.GOOS == "windows"
 	return map[string]any{
-		"attached":     attached,
-		"nativeReady":  foundation.IsDesktopNativeReady(),
-		"appVersion":   foundation.AppVersion(),
-		"platformKey":  platform.PlatformKey(),
+		"attached":            attached,
+		"nativeReady":         foundation.IsDesktopNativeReady(),
+		"appVersion":          foundation.AppVersion(),
+		"platformKey":         platform.PlatformKey(),
+		"os":                  runtime.GOOS,
+		"arch":                runtime.GOARCH,
+		"vaultProtectionMode": vaultMode,
+		"capabilities": map[string]bool{
+			"fileUnlocker":        isWin,
+			"contextMenu":         isWin,
+			"registryEnvWrite":    isWin,
+			"taskbarMonitor":      true,
+			"nativeTrafficLights": runtime.GOOS == "darwin",
+		},
 		"httpBaseUrl":  g.RPCServer.BaseURL(),
 		"sessionToken": g.RPCServer.SessionToken(),
 	}

@@ -44,4 +44,5 @@ export interface GrokSettings {
     readonly groupId?: string;
     readonly accountIds?: readonly string[];
   };
+  readonly syncOpenCodeOnSwitch?: boolean;
 }

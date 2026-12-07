@@ -166,9 +166,16 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	if opts.RestartClient != nil {
 		restart = *opts.RestartClient
 	}
+	cfg := p.loadSettings(ctx)
+	snapFiles := []string{dbPath}
+	if cfg.SyncOpenCodeOnSwitch && p.svc.Host != nil {
+		if ocPath := hostenv.ResolveOpenCodeAuthPath(p.svc.Host.HomeDir(), p.svc.Host.AppDataDir(), p.svc.Host.IsolatedHost()); ocPath != "" && hostenv.FileExistsRegular(ocPath) {
+			snapFiles = append(snapFiles, ocPath)
+		}
+	}
 	taskID := "sw_" + spi.RandomHex(4)
 	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 VS Code state.vscdb 快照")
-	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, []string{dbPath}, nil)
+	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, snapFiles, nil)
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在关闭 VS Code")
 		_ = p.StopClient(ctx, "")
@@ -177,23 +184,36 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	if err := p.injectIntoDataRoot(root, acc); err != nil {
 		return spi.SwitchResult{}, err
 	}
-	var warn string
+	writtenTarget := "已加密写入 VS Code state.vscdb (github.auth)"
+	var warns []string
+	if cfg.SyncOpenCodeOnSwitch && p.svc.Host != nil {
+		creds := p.openCredentials(acc)
+		if tok := strings.TrimSpace(creds.GitHubAccessToken); tok != "" {
+			entry := map[string]any{"type": "oauth", "access": tok, "refresh": tok, "expires": int64(0)}
+			if _, ocErr := hostenv.UpsertOpenCodeAuthEntry(p.svc.Host.HomeDir(), p.svc.Host.AppDataDir(), p.svc.Host.IsolatedHost(), "github-copilot", entry); ocErr != nil {
+				warns = append(warns, "同步 OpenCode 失败: "+ocErr.Error())
+			} else {
+				writtenTarget += " + OpenCode (github-copilot)"
+			}
+		}
+	}
 	restarted := false
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在启动 VS Code")
 		if err := p.LaunchClient(ctx, ""); err != nil {
-			warn = err.Error()
+			warns = append(warns, err.Error())
 		} else {
 			restarted = true
 		}
 	}
+	warn := strings.Join(warns, "；")
 	p.svc.SwitchSafety.EmitDone(taskID, label, warn)
 	return spi.SwitchResult{
 		Platform:      PlatformID,
 		AccountID:     acc.ID,
 		AccountLabel:  label,
 		SnapshotID:    snapID,
-		WrittenTarget: "已加密写入 VS Code state.vscdb (github.auth)",
+		WrittenTarget: writtenTarget,
 		Restarted:     restarted,
 		RestartWarn:   warn,
 	}, nil
@@ -216,7 +236,7 @@ func (p *Plugin) HostExtensionsDirs() []string {
 }
 
 func (p *Plugin) IsInstanceLocalStateReady(profileDir string) bool {
-	return hostenv.FileExistsRegular(filepath.Join(profileDir, "Local State")) &&
+	return hostenv.IsElectronSafeStorageReady(profileDir) &&
 		hostenv.FileExistsRegular(hostenv.VSCodeStateDBPath(profileDir))
 }
 

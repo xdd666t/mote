@@ -106,13 +106,22 @@ func mygoUpdateConfig(repoRoot string) (publicKey string, github string, err err
 	return strings.TrimSpace(pk[1]), strings.TrimSpace(gh[1]), nil
 }
 
-// mygoUpdateLdflags 返回与 `mygo build` 同款的链接参数：标记生产模式并编译公开更新清单地址与公钥，使 mygo.Updater.Enabled() 为真。
+// mygoUpdateLdflags 返回 Windows amd64 目标与 `mygo build` 同款的链接参数。
 func mygoUpdateLdflags(repoRoot string) string {
+	return mygoUpdateLdflagsForTarget(repoRoot, mygoUpdateTarget)
+}
+
+// mygoUpdateLdflagsForTarget 返回任意目标平台（如 windows-amd64 / darwin-arm64 / linux-amd64）的自更新器链接参数。
+func mygoUpdateLdflagsForTarget(repoRoot, target string) string {
 	pub, gh, err := mygoUpdateConfig(repoRoot)
 	if err != nil {
 		return ""
 	}
-	feed := fmt.Sprintf("https://github.com/%s/releases/latest/download/update-%s.json", gh, mygoUpdateTarget)
+	cleanTarget := strings.TrimSpace(target)
+	if cleanTarget == "" {
+		cleanTarget = mygoUpdateTarget
+	}
+	feed := fmt.Sprintf("https://github.com/%s/releases/latest/download/update-%s.json", gh, cleanTarget)
 	return fmt.Sprintf(" -X %sproduction=1 -X %spackageUpdateFeed=%s -X %spackageUpdateKey=%s", mygoPackagePrefix, mygoPackagePrefix, feed, mygoPackagePrefix, pub)
 }
 

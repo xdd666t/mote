@@ -7,6 +7,8 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/egoist/mygo"
+
 	"mote/backend/internal/core/contract"
 )
 
@@ -30,7 +32,11 @@ const (
 	popMONITOR_DEFAULTTONEAR  = 2
 )
 
-func positionTaskbarPopoverNative(hwnd uintptr, anchor contract.TaskbarAnchorRect, logicalW, logicalH int) {
+func positionTaskbarPopoverNative(win *mygo.Window, anchor contract.TaskbarAnchorRect, logicalW, logicalH int) {
+	if win == nil {
+		return
+	}
+	hwnd := win.NativeHandle()
 	if hwnd == 0 {
 		return
 	}
@@ -99,7 +105,11 @@ func positionTaskbarPopoverNative(hwnd uintptr, anchor contract.TaskbarAnchorRec
 	)
 }
 
-func isPopoverWindowFocused(popoverHwnd uintptr) bool {
+func isPopoverWindowFocused(win *mygo.Window) bool {
+	if win == nil {
+		return false
+	}
+	popoverHwnd := win.NativeHandle()
 	if popoverHwnd == 0 {
 		return false
 	}

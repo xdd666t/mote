@@ -250,6 +250,19 @@ func BuildWindowsExeWithOptions(repoRoot string, opts WindowsBuildOptions) int {
 			return
 		}
 
+		// 同步编译伴生控制台工具 mote-cli.exe（供自动化脚本与本机 stdio MCP 接入复用）
+		cliOut := filepath.Join(distDir, "mote-cli.exe")
+		cliLdflags := fmt.Sprintf("-s -w -X mote/backend/internal/core/foundation.BuildVersion=%s", version)
+		if err := RunStreamingContext(ctx, backendDir, buildEnv, "go", "build", "-trimpath", "-ldflags="+cliLdflags, "-o", cliOut, "./cmd/mote-cli"); err != nil {
+			if ctx.Err() == nil {
+				fmt.Fprintf(os.Stderr, "[build-exe] mote-cli 编译失败: %v\n", err)
+			}
+			goCode = 1
+			goDur = time.Since(start)
+			cancel()
+			return
+		}
+
 		icoSrc := filepath.Join(repoRoot, "docs", "installer", "assets", "Mote.ico")
 		if rawIcon, readErr := os.ReadFile(icoSrc); readErr == nil {
 			_, _ = WriteFileIfChanged(filepath.Join(distDir, "Mote.ico"), rawIcon, 0o644)

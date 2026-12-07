@@ -110,8 +110,19 @@ func (p *Plugin) sealCredentials(c Credentials) string {
 
 func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.ExecutableTarget {
 	if customPaths != nil {
-		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.FileExistsRegular(c) {
+		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.AppTargetExists(c) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
+		}
+	}
+	if p.svc.Host != nil && runtime.GOOS != "windows" {
+		if found := hostenv.FindDesktopApp(
+			p.svc.Host.HomeDir(),
+			p.svc.Host.IsolatedHost(),
+			[]string{"Zed.app", "Zed Preview.app"},
+			[]string{"zed", "zeditor"},
+			[]string{"/usr/bin/zed", "/usr/bin/zeditor", "/usr/local/bin/zed", "/opt/zed/bin/zed"},
+		); found != "" {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
 		}
 	}
 	if runtime.GOOS == "windows" && p.svc.Host != nil {
@@ -163,7 +174,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 
 	var liveUserID, liveToken string
 	if p.svc.Host != nil && p.svc.Host.Creds() != nil {
-		if u, tok, found, err := p.svc.Host.Creds().ReadWithUser(winCredTarget); err == nil && found {
+		if u, tok, found, err := p.svc.Host.Creds().ReadWithUser(zedCredTarget()); err == nil && found {
 			liveUserID = strings.TrimSpace(u)
 			liveToken = strings.TrimSpace(string(tok))
 		}

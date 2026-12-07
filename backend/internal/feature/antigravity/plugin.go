@@ -195,8 +195,21 @@ func (p *Plugin) resolveTargetExecutable(target string, customPaths map[string]s
 		return spi.ExecutableTarget{InstallKind: "none"}
 	}
 	if customPaths != nil {
-		if c := strings.TrimSpace(customPaths[key]); c != "" && hostenv.FileExistsRegular(c) {
+		if c := strings.TrimSpace(customPaths[key]); c != "" && hostenv.AppTargetExists(c) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
+		}
+	}
+	if p.svc.Host != nil && runtime.GOOS != "windows" {
+		macApps := []string{"Antigravity.app"}
+		linuxBins := []string{"antigravity"}
+		linuxPaths := []string{"/usr/bin/antigravity", "/opt/Antigravity/antigravity"}
+		if target == "ide" {
+			macApps = []string{"Antigravity IDE.app", "Antigravity.app"}
+			linuxBins = []string{"antigravity-ide", "antigravity"}
+			linuxPaths = []string{"/usr/bin/antigravity-ide", "/opt/Antigravity IDE/antigravity-ide"}
+		}
+		if found := hostenv.FindDesktopApp(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), macApps, linuxBins, linuxPaths); found != "" {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
 		}
 	}
 	if runtime.GOOS == "windows" && p.svc.Host != nil {

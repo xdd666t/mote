@@ -244,33 +244,45 @@ func listUnixPorts(ctx context.Context) ([]PortEntry, error) {
 		Executable: "lsof",
 		Args:       []string{"-nP", "-iTCP", "-sTCP:LISTEN"},
 	})
-	if err != nil && strings.TrimSpace(out) == "" {
-		return []PortEntry{}, nil
+	if err == nil && strings.TrimSpace(out) != "" {
+		entries := make([]PortEntry, 0)
+		for i, line := range strings.Split(out, "\n") {
+			if i == 0 {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) < 9 {
+				continue
+			}
+			pid, _ := strconv.Atoi(fields[1])
+			addr := fields[8]
+			port := parsePortFromAddr(addr)
+			if port > 0 && pid > 0 {
+				entries = append(entries, PortEntry{
+					Protocol:    "TCP",
+					LocalAddr:   addr,
+					Port:        port,
+					State:       "LISTENING",
+					PID:         pid,
+					ProcessName: fields[0],
+				})
+			}
+		}
+		if len(entries) > 0 {
+			return entries, nil
+		}
 	}
-	entries := make([]PortEntry, 0)
-	for i, line := range strings.Split(out, "\n") {
-		if i == 0 {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 9 {
-			continue
-		}
-		pid, _ := strconv.Atoi(fields[1])
-		addr := fields[8]
-		port := parsePortFromAddr(addr)
-		if port > 0 && pid > 0 {
-			entries = append(entries, PortEntry{
-				Protocol:    "TCP",
-				LocalAddr:   addr,
-				Port:        port,
-				State:       "LISTENING",
-				PID:         pid,
-				ProcessName: fields[0],
-			})
+	// Linux 精简镜像常不预装 lsof，自动回退 ss -tulpn
+	if runtime.GOOS == "linux" {
+		if ssOut, ssErr := process.RunOneShot(ctx, process.StartOptions{
+			Name:       "ss",
+			Executable: "ss",
+			Args:       []string{"-tulpn"},
+		}); ssErr == nil && strings.TrimSpace(ssOut) != "" {
+			return parseLinuxSSListeningPorts(ssOut), nil
 		}
 	}
-	return entries, nil
+	return []PortEntry{}, nil
 }
 
 func parsePortFromAddr(addr string) int {
@@ -307,7 +319,8 @@ func (r *Runtime) KillProcessByPID(ctx context.Context, pid int) error {
 
 // FlushDNS 刷新系统 DNS 缓存，使 Hosts 切换立即生效。
 func (r *Runtime) FlushDNS(ctx context.Context) (string, error) {
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		out, err := process.RunOneShot(ctx, process.StartOptions{
 			Name:       "ipconfig-flushdns",
 			Executable: "ipconfig.exe",
@@ -317,6 +330,23 @@ func (r *Runtime) FlushDNS(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("刷新 DNS 缓存失败: %w", err)
 		}
 		return strings.TrimSpace(out), nil
+	case "darwin":
+		_, _ = process.RunOneShot(ctx, process.StartOptions{
+			Name:       "dscacheutil-flush",
+			Executable: "/usr/bin/dscacheutil",
+			Args:       []string{"-flushcache"},
+		})
+		return "已触发 macOS DNS 缓存刷新 (dscacheutil)", nil
+	case "linux":
+		if _, err := process.RunOneShot(ctx, process.StartOptions{
+			Name:       "resolvectl-flush",
+			Executable: "resolvectl",
+			Args:       []string{"flush-caches"},
+		}); err == nil {
+			return "已触发 systemd-resolved DNS 缓存刷新", nil
+		}
+		return "当前 Linux 环境未启用 systemd-resolved，Hosts 修改已直接生效", nil
+	default:
+		return "当前平台无需刷新 DNS 缓存", nil
 	}
-	return "非 Windows 平台无需 ipconfig /flushdns", nil
 }

@@ -128,7 +128,8 @@ func LaunchDetachedWithOptions(opts LaunchDetachedOptions) (int, error) {
 	if strings.TrimSpace(opts.Executable) == "" {
 		return 0, errors.New("目标应用可执行文件路径为空")
 	}
-	cmd := exec.Command(opts.Executable, opts.Args...)
+	exe, args := resolveLaunchCommandPlatform(opts)
+	cmd := exec.Command(exe, args...)
 	configureDetachedCommand(cmd)
 	if len(opts.ExtraEnv) > 0 || len(opts.RemoveEnvKeys) > 0 {
 		cmd.Env = filterAndAppendEnv(os.Environ(), opts.RemoveEnvKeys, opts.ExtraEnv)

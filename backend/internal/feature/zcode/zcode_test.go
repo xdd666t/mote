@@ -8,14 +8,18 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"mote/backend/internal/ai/hostenv"
 	airuntime "mote/backend/internal/ai/runtime"
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/persistence"
 )
@@ -235,5 +239,166 @@ func TestZCodeOAuthSwitchQuotaAndInstance(t *testing.T) {
 	claimedCmd, claimed, err := plug.ClaimImportItem(exp, "zcode")
 	if err != nil || !claimed || claimedCmd.PartitionKey != PartitionZai {
 		t.Fatalf("ClaimImportItem got (%+v, %v, %v)", claimedCmd, claimed, err)
+	}
+}
+
+type mockOAuthWebViewHost struct {
+	mu      sync.Mutex
+	opened  []contract.OAuthWebViewRequest
+	closed  []string
+	onOpen  func(req contract.OAuthWebViewRequest) error
+}
+
+func (m *mockOAuthWebViewHost) OpenOAuthWindow(req contract.OAuthWebViewRequest) error {
+	m.mu.Lock()
+	m.opened = append(m.opened, req)
+	fn := m.onOpen
+	m.mu.Unlock()
+	if fn != nil {
+		return fn(req)
+	}
+	return nil
+}
+
+func (m *mockOAuthWebViewHost) CloseOAuthWindow(loginID string) {
+	m.mu.Lock()
+	m.closed = append(m.closed, loginID)
+	m.mu.Unlock()
+}
+
+func TestZCodeBuiltinOAuthWebViewAutoInterceptAndCancel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/oauth/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"token":    "jwt.bm.webview",
+					"bigmodel": map[string]any{"access_token": "bm-wv-at", "refresh_token": "bm-wv-rt"},
+				},
+			})
+		case "/api/biz/customer/getCustomerInfo":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": map[string]any{"customerId": "u-bm-wv", "email": "wv@example.com", "customerName": "WebView User"},
+			})
+		case "/api/v1/zcode-plan/billing/balance":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": 0,
+				"data": map[string]any{
+					"plans":    []any{map[string]any{"name": "Pro Plan", "status": "active"}},
+					"balances": []any{map[string]any{"entitlement_id": "b1", "show_name": "Monthly", "total_units": 100, "used_units": 20, "remaining_units": 80}},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rt, plug, _ := setupZCodeTest(t)
+	plug.ZCodeBaseURL = srv.URL
+	plug.ZaiChatBaseURL = srv.URL
+	plug.ZaiAPIBaseURL = srv.URL
+	plug.BigModelBaseURL = srv.URL
+	plug.BigModelOpenURL = srv.URL
+
+	doneCh := make(chan struct{}, 1)
+	mockHost := &mockOAuthWebViewHost{
+		onOpen: func(req contract.OAuthWebViewRequest) error {
+			u, _ := url.Parse(req.AuthURL)
+			state := u.Query().Get("state")
+			go func() {
+				req.OnCallbackIntercept("zcode://oauth/callback?code=wv-code-1&state=" + state)
+				doneCh <- struct{}{}
+			}()
+			return nil
+		},
+	}
+	rt.SetOAuthWebViewHost(mockHost)
+
+	ctx := context.Background()
+	view, err := plug.StartOAuth(ctx, spi.StartOAuthReq{Extra: json.RawMessage(`{"provider":"bigmodel"}`)})
+	if err != nil {
+		t.Fatalf("StartOAuth builtin: %v", err)
+	}
+	if !view.BuiltinWindow || view.Mode != "webview" {
+		t.Fatalf("expected builtin webview session, got %+v", view)
+	}
+	select {
+	case <-doneCh:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for callback intercept")
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if snap := rt.OAuth.Snapshot(); snap != nil && snap.Status == "completed" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	snap := rt.OAuth.Snapshot()
+	if snap == nil || snap.Status != "completed" {
+		t.Fatalf("expected completed OAuth session, got %+v", snap)
+	}
+	accs, err := rt.Repo.ListAccounts(ctx, PlatformID)
+	if err != nil || len(accs) != 1 || accs[0].Identity != "wv@example.com" {
+		t.Fatalf("expected auto-intercepted account, got (%+v, %v)", accs, err)
+	}
+	mockHost.mu.Lock()
+	if len(mockHost.opened) != 1 || !mockHost.opened[0].Incognito || len(mockHost.opened[0].CallbackSchemes) != 1 || mockHost.opened[0].CallbackSchemes[0] != "zcode" {
+		t.Fatalf("unexpected open request: %+v", mockHost.opened)
+	}
+	closedCount := len(mockHost.closed)
+	mockHost.mu.Unlock()
+	if closedCount == 0 {
+		t.Fatalf("expected CloseOAuthWindow to be invoked after completion")
+	}
+
+	// Early window close transitions pending session to cancelled
+	closedDone := make(chan struct{}, 1)
+	mockHost.mu.Lock()
+	mockHost.onOpen = func(req contract.OAuthWebViewRequest) error {
+		go func() {
+			req.OnClosed()
+			closedDone <- struct{}{}
+		}()
+		return nil
+	}
+	mockHost.mu.Unlock()
+
+	if _, err := plug.StartOAuth(ctx, spi.StartOAuthReq{Extra: json.RawMessage(`{"provider":"zai"}`)}); err != nil {
+		t.Fatalf("StartOAuth cancel case: %v", err)
+	}
+	<-closedDone
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if s := rt.OAuth.Snapshot(); s != nil && s.Status == "cancelled" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if s := rt.OAuth.Snapshot(); s == nil || s.Status != "cancelled" {
+		t.Fatalf("expected cancelled OAuth session on early close, got %+v", s)
+	}
+
+	// Opting out of builtin window falls back to manual callback mode without opening window
+	mockHost.mu.Lock()
+	openedBefore := len(mockHost.opened)
+	mockHost.onOpen = nil
+	mockHost.mu.Unlock()
+	extView, err := plug.StartOAuth(ctx, spi.StartOAuthReq{Extra: json.RawMessage(`{"provider":"zai","useBuiltinWindow":false}`)})
+	if err != nil {
+		t.Fatalf("StartOAuth external fallback: %v", err)
+	}
+	if extView.BuiltinWindow || extView.Mode != "callback" {
+		t.Fatalf("expected manual callback fallback, got %+v", extView)
+	}
+	mockHost.mu.Lock()
+	openedAfter := len(mockHost.opened)
+	mockHost.mu.Unlock()
+	if openedAfter != openedBefore {
+		t.Fatalf("expected builtin window not opened when useBuiltinWindow=false")
 	}
 }

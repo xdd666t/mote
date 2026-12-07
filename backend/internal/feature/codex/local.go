@@ -207,6 +207,16 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		wslAuthPath = filepath.Join(cfg.WSLConfigDir, "auth.json")
 		snapFiles = append(snapFiles, wslAuthPath)
 	}
+	if cfg.SyncOpenCodeOnSwitch && p.svc.Host != nil {
+		if ocPath := hostenv.ResolveOpenCodeAuthPath(p.svc.Host.HomeDir(), p.svc.Host.AppDataDir(), p.svc.Host.IsolatedHost()); ocPath != "" && hostenv.FileExistsRegular(ocPath) {
+			snapFiles = append(snapFiles, ocPath)
+		}
+	}
+	if cfg.SyncOpenClawOnSwitch && p.svc.Host != nil {
+		if clawPath := hostenv.ResolveOpenClawAuthProfilesPath(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost()); clawPath != "" && hostenv.FileExistsRegular(clawPath) {
+			snapFiles = append(snapFiles, clawPath)
+		}
+	}
 	ageTarget, ageUser := keyringTargetNames(home, "codex", "secrets")
 	dirTarget, dirUser := keyringTargetNames(home, "Codex Auth", "cli")
 	snapID := ""
@@ -252,6 +262,49 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 				writtenTargets = append(writtenTargets, wslAuthPath)
 				if pl.AuthMode == "apikey" && (pl.APIBaseURL != "" || pl.APIModel != "") {
 					_ = patchConfigTOML(filepath.Join(cfg.WSLConfigDir, "config.toml"), pl.APIBaseURL, pl.APIModel)
+				}
+			}
+		}
+	}
+	if pl.AuthMode != "apikey" && p.svc.Host != nil {
+		if cfg.SyncOpenCodeOnSwitch || cfg.SyncOpenClawOnSwitch {
+			expSec := hostenv.JWTExpUnix(creds.AccessToken)
+			if strings.TrimSpace(creds.RefreshToken) == "" || expSec <= 0 {
+				warns = append(warns, "缺少 refresh_token 或有效到期时间，已跳过 OpenCode / OpenClaw 同步")
+			} else {
+				expMs := expSec * 1000
+				if cfg.SyncOpenCodeOnSwitch {
+					entry := map[string]any{
+						"type":    "oauth",
+						"access":  creds.AccessToken,
+						"refresh": creds.RefreshToken,
+						"expires": expMs,
+					}
+					if pl.AccountID != "" {
+						entry["accountId"] = pl.AccountID
+					}
+					if ocPath, ocErr := hostenv.UpsertOpenCodeAuthEntry(p.svc.Host.HomeDir(), p.svc.Host.AppDataDir(), p.svc.Host.IsolatedHost(), "openai", entry); ocErr != nil {
+						warns = append(warns, "同步 OpenCode 失败: "+ocErr.Error())
+					} else {
+						writtenTargets = append(writtenTargets, "OpenCode ("+filepath.Base(ocPath)+")")
+					}
+				}
+				if cfg.SyncOpenClawOnSwitch {
+					entry := map[string]any{
+						"type":     "oauth",
+						"provider": "openai-codex",
+						"access":   creds.AccessToken,
+						"refresh":  creds.RefreshToken,
+						"expires":  expMs,
+					}
+					if pl.AccountID != "" {
+						entry["accountId"] = pl.AccountID
+					}
+					if clawPath, clawErr := hostenv.UpsertOpenClawAuthProfile(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), "openai-codex:default", entry); clawErr != nil {
+						warns = append(warns, "同步 OpenClaw 失败: "+clawErr.Error())
+					} else {
+						writtenTargets = append(writtenTargets, "OpenClaw ("+filepath.Base(clawPath)+")")
+					}
 				}
 			}
 		}

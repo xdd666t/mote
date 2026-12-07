@@ -95,13 +95,16 @@ func (m *WebViewManager) OpenWindow(targetURL string) error {
 		Height:          820,
 		MinWidth:        800,
 		MinHeight:       640,
-		Frameless:       true,
+		Frameless:       runtime.GOOS != "darwin",
 		Hidden:          true,
 		StateKey:        "mote_main_window",
 		BackgroundColor: "light-dark(#f7f8fc, #0e121b)",
 		Page: mygo.PageOptions{
 			TrustedOrigins: trustedLocalOrigins(targetURL),
 		},
+	}
+	if runtime.GOOS == "darwin" {
+		opts.TitleBarStyle = mygo.TitleBarHiddenInset
 	}
 
 	iconPNG := m.windowIconPNG()

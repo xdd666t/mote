@@ -181,6 +181,7 @@ export interface OAuthSessionView {
   readonly mode: string;
   readonly loginId: string;
   readonly authUrl: string;
+  readonly builtinWindow?: boolean;
   readonly userCode?: string;
   readonly callbackHint?: string;
   readonly reauthAccountId?: string;
