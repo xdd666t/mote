@@ -124,12 +124,12 @@ export const RadarStudio: React.FC<RadarStudioProps> = ({
         return false;
       }
       if (!q) return true;
-      const hay = `${o.title} ${o.provider} ${o.valueText} ${o.usableModels} ${o.howToClaim} ${o.thresholds.join(" ")}`.toLowerCase();
+      const hay = `${o.title} ${o.provider} ${o.valueText} ${o.usableModels} ${o.howToClaim} ${(o.thresholds ?? []).join(" ")}`.toLowerCase();
       return hay.includes(q);
     });
   }, [activeOffers, hideIgnored, category, onlyDiff, query]);
 
-  const primaryFeed = snapshot?.feeds.find((f) => f.builtIn) ?? snapshot?.feeds[0];
+  const primaryFeed = snapshot?.feeds?.find((f) => f.builtIn) ?? snapshot?.feeds?.[0];
 
   const handleOpenExternal = (url: string) => {
     if (!url) return;
@@ -242,7 +242,7 @@ export const RadarStudio: React.FC<RadarStudioProps> = ({
               </MoteDropdownMenuItem>
               <MoteDropdownMenuItem onSelect={() => setFeedsDialogOpen(true)}>
                 <span className="inline-flex items-center gap-1.5">
-                  <Rss size={12} /> 管理情报订阅源 ({snapshot?.feeds.length ?? 0})
+                  <Rss size={12} /> 管理情报订阅源 ({snapshot?.feeds?.length ?? 0})
                 </span>
               </MoteDropdownMenuItem>
             </MoteDropdownMenuContent>
@@ -288,7 +288,7 @@ export const RadarStudio: React.FC<RadarStudioProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <MoteBadge tone={offer.category === "daily" ? "accent" : "neutral"}>
-                          {CAT_LABELS[offer.category]}
+                          {CAT_LABELS[offer.category] ?? "其他"}
                         </MoteBadge>
                         {offer.cnyValue > 0 && (
                           <MoteBadge tone="success">≈¥{offer.cnyValue}</MoteBadge>
@@ -335,9 +335,9 @@ export const RadarStudio: React.FC<RadarStudioProps> = ({
                     </p>
                   )}
 
-                  {offer.thresholds.length > 0 && (
+                  {(offer.thresholds ?? []).length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1">
-                      {offer.thresholds.slice(0, 4).map((th) => (
+                      {(offer.thresholds ?? []).slice(0, 4).map((th) => (
                         <span
                           key={th}
                           className="rounded-md px-1.5 py-0.5 text-[10px]"

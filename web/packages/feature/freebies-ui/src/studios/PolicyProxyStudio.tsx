@@ -218,7 +218,7 @@ export const PolicyProxyStudio: React.FC = () => {
           </MoteButton>
         </div>
 
-        {(snapshot?.proxies.length ?? 0) === 0 ? (
+        {(snapshot?.proxies?.length ?? 0) === 0 ? (
           <div
             className="mt-3 rounded-[10px] py-6 text-center text-xs"
             style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
@@ -227,7 +227,7 @@ export const PolicyProxyStudio: React.FC = () => {
           </div>
         ) : (
           <div className="mt-3 flex flex-col gap-2">
-            {snapshot?.proxies.map((p) => {
+            {(snapshot?.proxies ?? []).map((p) => {
               const busy = Boolean(busyProxyIds[p.id]);
               return (
                 <div
@@ -238,7 +238,7 @@ export const PolicyProxyStudio: React.FC = () => {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="font-semibold">{p.name}</span>
-                      <MoteBadge tone="neutral">{p.scheme.toUpperCase()}</MoteBadge>
+                      <MoteBadge tone="neutral">{(p.scheme || "http").toUpperCase()}</MoteBadge>
                       <span className="font-mono text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
                         {p.host}:{p.port}
                       </span>

@@ -22,13 +22,17 @@ export interface TaskEditorDialogProps {
   readonly onClose: () => void;
 }
 
+const EMPTY_TEMPLATES: readonly ProtocolTemplate[] = [];
+
 export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   open,
   editingTask,
   seedOffer,
   onClose,
 }) => {
-  const templates = FreebiesStoreContext.useSelector((s) => s.snapshot?.templates ?? []);
+  const templates = FreebiesStoreContext.useSelector(
+    (s) => s.snapshot?.templates ?? EMPTY_TEMPLATES,
+  );
   const upsertTask = FreebiesStoreContext.useSelector((s) => s.upsertTask);
 
   const [name, setName] = useState("");

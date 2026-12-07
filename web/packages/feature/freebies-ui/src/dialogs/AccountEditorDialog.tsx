@@ -9,7 +9,9 @@ import {
   MoteSwitch,
 } from "@mote/core-design-system";
 import { FreebiesStoreContext } from "../store/freebiesStore";
-import type { AccountView, CheckinTask } from "../types";
+import type { AccountView, CheckinTask, ProxyView } from "../types";
+
+const EMPTY_PROXIES: readonly ProxyView[] = [];
 
 export interface AccountEditorDialogProps {
   readonly open: boolean;
@@ -26,7 +28,7 @@ export const AccountEditorDialog: React.FC<AccountEditorDialogProps> = ({
   autoOpenCapture = false,
   onClose,
 }) => {
-  const proxies = FreebiesStoreContext.useSelector((s) => s.snapshot?.proxies ?? []);
+  const proxies = FreebiesStoreContext.useSelector((s) => s.snapshot?.proxies ?? EMPTY_PROXIES);
   const upsertAccount = FreebiesStoreContext.useSelector((s) => s.upsertAccount);
   const openLoginCapture = FreebiesStoreContext.useSelector((s) => s.openLoginCapture);
   const captureAccountSession = FreebiesStoreContext.useSelector((s) => s.captureAccountSession);
