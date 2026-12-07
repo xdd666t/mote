@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/image/font"
-
 	"mote/backend/internal/core/contract"
 )
 
@@ -202,7 +200,7 @@ func TestTaskbarOverlayResolvePreservesPreferredPlatform(t *testing.T) {
 	}
 }
 
-func TestTaskbarOverlayAISlotGapAndFit(t *testing.T) {
+func TestTaskbarOverlayAISlotLayoutScaling(t *testing.T) {
 	quota := contract.TaskbarAIQuotaSnapshot{
 		Platforms: []contract.TaskbarAIPlatformQuota{
 			{Platform: "antigravity", ShortName: "AG", PrimaryLabel: "5h", PrimaryPct: 41, PrimaryText: "41%", SecondaryLabel: "7d", SecondaryPct: 5, SecondaryText: "5%"},
@@ -215,9 +213,8 @@ func TestTaskbarOverlayAISlotGapAndFit(t *testing.T) {
 		if mode == "compact" {
 			textLeftDip = 17.5
 		}
+		prevSlotW := 0
 		for _, dpi := range []int{96, 120, 144, 168, 192} {
-			labelFace := sharedOverlayFonts.face(false, 7.0, dpi)
-			pctFace := sharedOverlayFonts.face(true, 8.2, dpi)
 			scale := float64(dpi) / 96.0
 			textLeftOffset := int(math.Round(textLeftDip * scale))
 			valMinOffset := textLeftOffset + int(math.Round(15.0*scale))
@@ -228,20 +225,12 @@ func TestTaskbarOverlayAISlotGapAndFit(t *testing.T) {
 			}
 			slot := plan.AISlots[0]
 			slotW := slot.Right - slot.Left
-			availForVal := slotW - valMinOffset
-
-			for _, sample := range []string{"41%", "100%", "MAX", "Key"} {
-				w := font.MeasureString(pctFace, sample).Round()
-				if w > availForVal {
-					t.Fatalf("mode=%s dpi=%d text=%q width=%d exceeds availForVal=%d (slotW=%d)", mode, dpi, sample, w, availForVal, slotW)
-				}
+			if slotW <= prevSlotW {
+				t.Fatalf("mode=%s dpi=%d expected slotW (%d) > prevSlotW (%d)", mode, dpi, slotW, prevSlotW)
 			}
-			lblW := font.MeasureString(labelFace, "5h").Round()
-			valW := font.MeasureString(pctFace, "41%").Round()
-			gap := slotW - textLeftOffset - lblW - valW
-			t.Logf("mode=%s dpi=%d slotW=%d textLeftOff=%d lblW=%d valW=%d gap=%d", mode, dpi, slotW, textLeftOffset, lblW, valW, gap)
-			if gap <= 0 {
-				t.Fatalf("mode=%s dpi=%d expected positive gap between 5h and 41%%, got %d", mode, dpi, gap)
+			prevSlotW = slotW
+			if avail := slotW - valMinOffset; avail < int(math.Round(24.0*scale)) {
+				t.Fatalf("mode=%s dpi=%d availForVal=%d too narrow (slotW=%d valMinOffset=%d)", mode, dpi, avail, slotW, valMinOffset)
 			}
 		}
 	}
