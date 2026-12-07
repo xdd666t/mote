@@ -34,6 +34,11 @@ export const WorkBuddyAccountCard: React.FC<{
   const isSwitching = Boolean(ctx.busySwitch);
   const isCheckingIn = Boolean(ctx.busyCheckin);
   const restartOnSwitch = ctx.restartOnSwitch !== false;
+  const hasReauthAction = Boolean(account.requiresReauth && ctx.onReauth);
+  const alertMessage =
+    account.requiresReauth || account.quotaError
+      ? account.quotaError || account.reauthReason
+      : undefined;
 
   return (
     <SortableCardShell
@@ -49,6 +54,8 @@ export const WorkBuddyAccountCard: React.FC<{
         subtitle={subtitle}
         copyLabel="复制账号标识"
         selected={ctx.isSelected}
+        errorReason={alertMessage && !hasReauthAction ? alertMessage : undefined}
+        errorTestId={`wb-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
         onToggleSelect={ctx.onToggleSelect}
@@ -159,26 +166,24 @@ export const WorkBuddyAccountCard: React.FC<{
         </div>
       )}
 
-      {/* 异常 / 重授权提示 */}
-      {(account.requiresReauth || account.quotaError) && (
+      {/* 异常 / 重授权提示（仅含可点击恢复操作时展示；纯异常改在顶栏红感叹号悬停展示） */}
+      {alertMessage && hasReauthAction && (
         <div
           className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
           style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
         >
           <span className="flex min-w-0 items-center gap-1.5 truncate">
             <AlertTriangle size={12} className="shrink-0" />
-            <span className="truncate">{account.quotaError || account.reauthReason}</span>
+            <span className="truncate">{alertMessage}</span>
           </span>
-          {account.requiresReauth && ctx.onReauth && (
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={ctx.onReauth}
-              className="shrink-0 font-semibold underline cursor-pointer"
-            >
-              重新登录
-            </button>
-          )}
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={ctx.onReauth}
+            className="shrink-0 font-semibold underline cursor-pointer"
+          >
+            重新登录
+          </button>
         </div>
       )}
 

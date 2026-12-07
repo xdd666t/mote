@@ -2,23 +2,17 @@ package antigravity
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"fmt"
-	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
-
 	"mote/backend/internal/ai/spi"
-	"mote/backend/internal/core/persistence"
 )
 
 const (
@@ -40,22 +34,36 @@ type convDBScanner struct {
 	homeDir      string
 	cacheDir     string
 	isolatedHost bool
+	store        *convCacheStore
 	loaded       bool
 	fileCache    map[string]convFileEntry
-	archive      []spi.UsageEvent
+	archiveConvs map[string][]spi.UsageEvent
 	lastScanAt   int64
 	cached       []spi.UsageEvent
-	dirty        bool
+	cachedFound  bool
+
+	scanFlightMu sync.Mutex
+	scanFlight   *convScanCall
 
 	smartMu      sync.Mutex
 	smartStatus  spi.SmartRefreshStatus
 	smartHistory []int64
 }
 
+type convScanCall struct {
+	done   chan struct{}
+	events []spi.UsageEvent
+	found  bool
+}
+
 func newConvDBScanner(homeDir, cacheDir string, isolated bool) *convDBScanner {
 	return &convDBScanner{
-		homeDir: homeDir, cacheDir: cacheDir, isolatedHost: isolated,
-		fileCache: make(map[string]convFileEntry),
+		homeDir:      homeDir,
+		cacheDir:     cacheDir,
+		isolatedHost: isolated,
+		store:        newConvCacheStore(cacheDir),
+		fileCache:    make(map[string]convFileEntry),
+		archiveConvs: make(map[string][]spi.UsageEvent),
 	}
 }
 
@@ -91,42 +99,23 @@ func (s *convDBScanner) dataDirs() []string {
 	return out
 }
 
-func (s *convDBScanner) loadDiskLocked() {
-	if s.loaded || s.cacheDir == "" {
-		s.loaded = true
+func (s *convDBScanner) ensureLoaded() {
+	s.mu.Lock()
+	if s.loaded {
+		s.mu.Unlock()
 		return
 	}
-	s.loaded = true
-	if raw, err := os.ReadFile(filepath.Join(s.cacheDir, "db_events_cache_v1.json")); err == nil {
-		var disk struct {
-			Files map[string]convFileEntry `json:"files"`
-		}
-		if json.Unmarshal(raw, &disk) == nil && disk.Files != nil {
-			s.fileCache = disk.Files
-		}
-	}
-	if raw, err := os.ReadFile(filepath.Join(s.cacheDir, "usage_archive_v1.json")); err == nil {
-		var arch []spi.UsageEvent
-		if json.Unmarshal(raw, &arch) == nil {
-			s.archive = arch
-		}
-	}
-}
+	s.mu.Unlock()
 
-func (s *convDBScanner) flushDiskLocked() {
-	if s.cacheDir == "" || !s.dirty {
-		return
+	files, archive := s.store.LoadAll()
+
+	s.mu.Lock()
+	if !s.loaded {
+		s.fileCache = files
+		s.archiveConvs = archive
+		s.loaded = true
 	}
-	_ = os.MkdirAll(s.cacheDir, 0o700)
-	if b, err := json.Marshal(struct {
-		Files map[string]convFileEntry `json:"files"`
-	}{Files: s.fileCache}); err == nil {
-		_ = persistence.AtomicWriteFile(filepath.Join(s.cacheDir, "db_events_cache_v1.json"), b, 0o600)
-	}
-	if b, err := json.Marshal(s.archive); err == nil {
-		_ = persistence.AtomicWriteFile(filepath.Join(s.cacheDir, "usage_archive_v1.json"), b, 0o600)
-	}
-	s.dirty = false
+	s.mu.Unlock()
 }
 
 func (s *convDBScanner) Scan(ctx context.Context, bypassThrottle, forceAll bool) ([]spi.UsageEvent, bool) {
@@ -134,20 +123,80 @@ func (s *convDBScanner) Scan(ctx context.Context, bypassThrottle, forceAll bool)
 }
 
 func (s *convDBScanner) ScanWithBoundDirs(ctx context.Context, bypassThrottle, forceAll bool, boundDirs []boundConvDir) ([]spi.UsageEvent, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.loadDiskLocked()
+	s.ensureLoaded()
 
 	nowMs := time.Now().UnixMilli()
+	s.mu.Lock()
 	if !bypassThrottle && !forceAll && s.lastScanAt > 0 && nowMs-s.lastScanAt < convScanMinIntervalMs && s.cached != nil {
-		return append([]spi.UsageEvent(nil), s.cached...), len(s.cached) > 0
+		cp := append([]spi.UsageEvent(nil), s.cached...)
+		found := s.cachedFound
+		s.mu.Unlock()
+		return cp, found
+	}
+	s.mu.Unlock()
+
+	// 同平台并发扫描走 SingleFlight 合并，避免后台 20s 轮询与前台弹窗互相穿透重复扫盘。
+	if !forceAll {
+		s.scanFlightMu.Lock()
+		if call := s.scanFlight; call != nil {
+			s.scanFlightMu.Unlock()
+			select {
+			case <-call.done:
+				return append([]spi.UsageEvent(nil), call.events...), call.found
+			case <-ctxDone(ctx):
+				s.mu.Lock()
+				cp := append([]spi.UsageEvent(nil), s.cached...)
+				found := s.cachedFound
+				s.mu.Unlock()
+				return cp, found
+			}
+		}
+		call := &convScanCall{done: make(chan struct{})}
+		s.scanFlight = call
+		s.scanFlightMu.Unlock()
+
+		evs, found := s.runScanConcurrent(ctx, forceAll, boundDirs)
+		call.events = evs
+		call.found = found
+		close(call.done)
+
+		s.scanFlightMu.Lock()
+		if s.scanFlight == call {
+			s.scanFlight = nil
+		}
+		s.scanFlightMu.Unlock()
+		return append([]spi.UsageEvent(nil), evs...), found
 	}
 
-	activePaths := map[string]bool{}
-	parsedConvs := map[string]bool{}
-	unique := map[string]spi.UsageEvent{}
-	changed, foundLocal := false, false
+	evs, found := s.runScanConcurrent(ctx, forceAll, boundDirs)
+	return append([]spi.UsageEvent(nil), evs...), found
+}
 
+func ctxDone(ctx context.Context) <-chan struct{} {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Done()
+}
+
+type convFileCandidate struct {
+	dbPath     string
+	cacheKey   string
+	convID     string
+	stamp      string
+	accountKey string
+}
+
+type convParseResult struct {
+	cand   convFileCandidate
+	events []spi.UsageEvent
+	ok     bool
+}
+
+func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, boundDirs []boundConvDir) ([]spi.UsageEvent, bool) {
+	nowMs := time.Now().UnixMilli()
+
+	// 1. 锁外枚举全部目标目录中的 .db 文件与轻量 stamp（仅 stat，零重 IO）。
 	sources := make([]boundConvDir, 0, len(s.dataDirs())+len(boundDirs))
 	seenDirs := map[string]bool{}
 	for _, b := range boundDirs {
@@ -167,6 +216,9 @@ func (s *convDBScanner) ScanWithBoundDirs(ctx context.Context, bypassThrottle, f
 		}
 	}
 
+	candidates := make([]convFileCandidate, 0, 64)
+	activePaths := make(map[string]bool, 64)
+	foundLocal := false
 	for _, src := range sources {
 		if ctx != nil && ctx.Err() != nil {
 			break
@@ -185,45 +237,110 @@ func (s *convDBScanner) ScanWithBoundDirs(ctx context.Context, bypassThrottle, f
 			cacheKey := strings.ToLower(filepath.ToSlash(dbPath))
 			activePaths[cacheKey] = true
 			convID := strings.TrimSuffix(ent.Name(), ".db")
-			stamp := convFileStamp(dbPath) + "|" + convFileStamp(dbPath+"-wal")
-			cached, ok := s.fileCache[cacheKey]
-			var evs []spi.UsageEvent
-			if forceAll || !ok || stamp == "|" || cached.Stamp != stamp {
-				if decoded, dOK := readConversationDBEvents(dbPath, convID); dOK {
-					evs = decoded
-					s.fileCache[cacheKey] = convFileEntry{Stamp: stamp, Events: decoded}
-					changed = true
-				} else if ok {
-					evs = cached.Events
-				}
-			} else {
-				evs = cached.Events
-			}
-			parsedConvs[convID] = true
-			for _, ev := range evs {
-				if src.AccountKey != "" {
-					ev.AccountEmail = src.AccountKey
-				}
-				if _, dup := unique[ev.ID]; !dup {
-					unique[ev.ID] = ev
-				}
-			}
+			stamp := convFileStampFromEntry(dbPath, ent) + "|" + convFileStamp(dbPath+"-wal")
+			candidates = append(candidates, convFileCandidate{
+				dbPath:     dbPath,
+				cacheKey:   cacheKey,
+				convID:     convID,
+				stamp:      stamp,
+				accountKey: src.AccountKey,
+			})
 		}
 	}
-	for k := range s.fileCache {
-		if !activePaths[k] {
-			delete(s.fileCache, k)
-			changed = true
+
+	// 2. 短锁比对内存缓存，挑出真正需要重新解析的变更/冷文件列表。
+	s.mu.Lock()
+	cachedHits := make(map[string][]spi.UsageEvent, len(candidates))
+	toParse := make([]convFileCandidate, 0, 16)
+	for _, cand := range candidates {
+		cached, ok := s.fileCache[cand.cacheKey]
+		if !forceAll && ok && cand.stamp != "|" && cached.Stamp == cand.stamp {
+			cachedHits[cand.cacheKey] = cached.Events
+		} else {
+			toParse = append(toParse, cand)
 		}
 	}
+	s.mu.Unlock()
+
+	// 3. 锁外启动多核有界 Worker Pool 并发解析全部变更/未缓存的 .db 会话库。
+	parsedResults := parseConvCandidatesConcurrent(ctx, toParse)
+
+	// 4. 短锁合并内存缓存与归档会话，并计算最小增量 SQLite 写集。
 	cutoff := nowMs - convArchiveRetMs
-	for _, ev := range s.archive {
-		if ev.TimestampMs >= cutoff && !parsedConvs[ev.ConversationID] {
+	delta := convCacheDelta{
+		Upserts:         make(map[string]convFileEntry, len(parsedResults)),
+		ArchiveUpserts:  make(map[string][]spi.UsageEvent),
+		ArchivePruneMin: cutoff,
+	}
+
+	s.mu.Lock()
+	for _, res := range parsedResults {
+		if res.ok {
+			ent := convFileEntry{Stamp: res.cand.stamp, Events: res.events}
+			s.fileCache[res.cand.cacheKey] = ent
+			delta.Upserts[res.cand.cacheKey] = ent
+			cachedHits[res.cand.cacheKey] = res.events
+		} else if prev, ok := s.fileCache[res.cand.cacheKey]; ok {
+			cachedHits[res.cand.cacheKey] = prev.Events
+		}
+	}
+
+	parsedConvs := make(map[string]bool, len(candidates))
+	unique := make(map[string]spi.UsageEvent, len(candidates)*8)
+	for _, cand := range candidates {
+		parsedConvs[cand.convID] = true
+		for _, ev := range cachedHits[cand.cacheKey] {
+			if cand.accountKey != "" {
+				ev.AccountEmail = cand.accountKey
+			}
 			if _, dup := unique[ev.ID]; !dup {
 				unique[ev.ID] = ev
 			}
 		}
 	}
+
+	// 将已从磁盘删除但仍在 90 天保留期内的会话迁入 archiveConvs，不丢失历史数据。
+	for k, ent := range s.fileCache {
+		if activePaths[k] {
+			continue
+		}
+		delete(s.fileCache, k)
+		delta.DeletedKeys = append(delta.DeletedKeys, k)
+		var kept []spi.UsageEvent
+		convID := ""
+		for _, ev := range ent.Events {
+			if ev.TimestampMs >= cutoff {
+				kept = append(kept, ev)
+				if convID == "" {
+					convID = ev.ConversationID
+				}
+			}
+		}
+		if convID != "" && len(kept) > 0 {
+			s.archiveConvs[convID] = kept
+			delta.ArchiveUpserts[convID] = kept
+		}
+	}
+
+	// 合并仍有效的已归档历史会话，同时清理超 90 天条目。
+	for cid, evs := range s.archiveConvs {
+		if parsedConvs[cid] {
+			continue
+		}
+		hasFresh := false
+		for _, ev := range evs {
+			if ev.TimestampMs >= cutoff {
+				hasFresh = true
+				if _, dup := unique[ev.ID]; !dup {
+					unique[ev.ID] = ev
+				}
+			}
+		}
+		if !hasFresh {
+			delete(s.archiveConvs, cid)
+		}
+	}
+
 	all := make([]spi.UsageEvent, 0, len(unique))
 	for _, ev := range unique {
 		all = append(all, ev)
@@ -234,18 +351,72 @@ func (s *convDBScanner) ScanWithBoundDirs(ctx context.Context, bypassThrottle, f
 		}
 		return all[i].ID < all[j].ID
 	})
-	if changed {
-		if len(all) > convArchiveMaxReqs {
-			s.archive = append([]spi.UsageEvent(nil), all[:convArchiveMaxReqs]...)
-		} else {
-			s.archive = append([]spi.UsageEvent(nil), all...)
-		}
-		s.dirty = true
-		s.flushDiskLocked()
-	}
+
 	s.cached = all
+	s.cachedFound = foundLocal
 	s.lastScanAt = nowMs
-	return append([]spi.UsageEvent(nil), all...), foundLocal
+	s.mu.Unlock()
+
+	// 5. 锁外执行增量 SQLite 单行持久化（仅在有文件变动时触发，耗时 <5ms）。
+	if len(delta.Upserts) > 0 || len(delta.DeletedKeys) > 0 || len(delta.ArchiveUpserts) > 0 {
+		s.store.SaveDelta(delta)
+	}
+	return all, foundLocal
+}
+
+func parseConvCandidatesConcurrent(ctx context.Context, jobs []convFileCandidate) []convParseResult {
+	n := len(jobs)
+	if n == 0 {
+		return nil
+	}
+	results := make([]convParseResult, n)
+	if n == 1 {
+		evs, ok := readConversationDBEvents(jobs[0].dbPath, jobs[0].convID)
+		results[0] = convParseResult{cand: jobs[0], events: evs, ok: ok}
+		return results
+	}
+	workers := runtime.NumCPU()
+	if workers < 2 {
+		workers = 2
+	} else if workers > 6 {
+		workers = 6
+	}
+	if workers > n {
+		workers = n
+	}
+
+	idxCh := make(chan int, n)
+	for i := 0; i < n; i++ {
+		idxCh <- i
+	}
+	close(idxCh)
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for idx := range idxCh {
+				if ctx != nil && ctx.Err() != nil {
+					return
+				}
+				cand := jobs[idx]
+				evs, ok := readConversationDBEvents(cand.dbPath, cand.convID)
+				results[idx] = convParseResult{cand: cand, events: evs, ok: ok}
+			}
+		}()
+	}
+	wg.Wait()
+	return results
+}
+
+func convFileStampFromEntry(path string, ent os.DirEntry) string {
+	if ent != nil {
+		if st, err := ent.Info(); err == nil {
+			return fmt.Sprintf("%d:%d", st.ModTime().UnixMilli(), st.Size())
+		}
+	}
+	return convFileStamp(path)
 }
 
 func convFileStamp(path string) string {
@@ -254,341 +425,4 @@ func convFileStamp(path string) string {
 		return ""
 	}
 	return fmt.Sprintf("%d:%d", st.ModTime().UnixMilli(), st.Size())
-}
-
-func openReadOnlySQLiteCopy(dbPath string) (*sql.DB, func(), error) {
-	tmpDir, err := os.MkdirTemp("", "mote-ag-sqlite-*")
-	if err != nil {
-		return nil, nil, err
-	}
-	snapPath := filepath.Join(tmpDir, "snap.db")
-	copyLimited := func(src, dst string) error {
-		in, e := os.Open(src)
-		if e != nil {
-			return e
-		}
-		defer in.Close()
-		if st, sErr := in.Stat(); sErr == nil && st.Size() > convMaxSQLiteBytes {
-			return fmt.Errorf("sqlite snapshot exceeds limit")
-		}
-		out, e := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-		if e != nil {
-			return e
-		}
-		_, cpErr := io.Copy(out, io.LimitReader(in, convMaxSQLiteBytes+1))
-		if cErr := out.Close(); cpErr == nil {
-			cpErr = cErr
-		}
-		return cpErr
-	}
-	if err := copyLimited(dbPath, snapPath); err != nil {
-		_ = os.RemoveAll(tmpDir)
-		return nil, nil, err
-	}
-	for _, suf := range []string{"-wal", "-journal"} {
-		if st, sErr := os.Stat(dbPath + suf); sErr == nil && !st.IsDir() && st.Size() > 0 {
-			_ = copyLimited(dbPath+suf, snapPath+suf)
-		}
-	}
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(snapPath)+"?_pragma=busy_timeout(1000)")
-	if err != nil {
-		_ = os.RemoveAll(tmpDir)
-		return nil, nil, err
-	}
-	db.SetMaxOpenConns(1)
-	if _, err := db.Exec("PRAGMA query_only=ON;"); err != nil {
-		_ = db.Close()
-		_ = os.RemoveAll(tmpDir)
-		return nil, nil, err
-	}
-	return db, func() { _ = db.Close(); _ = os.RemoveAll(tmpDir) }, nil
-}
-
-func readConversationDBEvents(dbPath, conversationID string) ([]spi.UsageEvent, bool) {
-	db, cleanup, err := openReadOnlySQLiteCopy(dbPath)
-	if err != nil {
-		return nil, false
-	}
-	defer cleanup()
-
-	type decodedGen struct {
-		idx                        int
-		execID, errStr, model, req string
-		role                       string
-		steps                      []int
-		modelEnum, execEnum        int64
-		inTok, cacheTok, outTok    int64
-		thinkTok, respTok          int64
-		retries                    int
-		retryErrs                  []string
-		ttftMs, streamMs           *float64
-	}
-	var gens []decodedGen
-	if rows, qErr := db.Query("SELECT idx, data FROM gen_metadata ORDER BY idx"); qErr == nil {
-		for rows.Next() {
-			var idx int
-			var raw []byte
-			if rows.Scan(&idx, &raw) != nil {
-				continue
-			}
-			gen := decodePBMessage(raw)
-			chat := gen.nested(1)
-			planExec := gen.nested(3).nested(60)
-			u := chat.nested(4)
-			mEnum, eEnum := chat.firstInt(3, 0), planExec.firstInt(1, 0)
-			modelName := spi.NonEmptyOr(chat.firstString(21), spi.NonEmptyOr(chat.firstString(19), knownModelEnums[mEnum]))
-			var steps []int
-			for _, v := range gen[2] {
-				if v.wire == 0 {
-					steps = append(steps, int(v.varint))
-				} else if v.wire == 2 {
-					for off := 0; off < len(v.bytes); {
-						num, next, rErr := pbReadVarint(v.bytes, off)
-						if rErr != nil {
-							break
-						}
-						steps = append(steps, int(num))
-						off = next
-					}
-				}
-			}
-			role := ""
-			if eEnum > 0 {
-				if mEnum == eEnum {
-					role = "execution"
-				} else {
-					role = "planner"
-				}
-			}
-			reqID := ""
-			for _, ev := range chat[20] {
-				if ev.wire == 2 {
-					em := decodePBMessage(ev.bytes)
-					if em.firstString(1) == "request_id" {
-						reqID = em.firstString(2)
-						break
-					}
-				}
-			}
-			var rErrs []string
-			for _, ev := range chat[17] {
-				if ev.wire == 2 {
-					if m := strings.TrimSpace(decodePBMessage(ev.bytes).firstString(3)); m != "" {
-						rErrs = append(rErrs, m)
-					}
-				}
-			}
-			gens = append(gens, decodedGen{
-				idx: idx, execID: gen.firstString(4), errStr: gen.firstString(5), model: modelName, req: reqID,
-				role: role, steps: steps, modelEnum: mEnum, execEnum: eEnum,
-				inTok: max(int64(0), u.firstInt(2, 0)), cacheTok: max(int64(0), u.firstInt(5, 0)),
-				outTok: max(int64(0), u.firstInt(3, 0)), thinkTok: max(int64(0), u.firstInt(9, 0)),
-				respTok: max(int64(0), u.firstInt(10, 0)), retries: int(max(int64(0), chat.firstInt(14, 0))),
-				retryErrs: rErrs, ttftMs: pbTimestampMs(chat.firstBytes(11)), streamMs: pbTimestampMs(chat.firstBytes(12)),
-			})
-		}
-		_ = rows.Close()
-	}
-
-	coveredSteps := make(map[int]struct{})
-	coveredReqIDs := make(map[string]struct{})
-	type stepModelHint struct {
-		step, genIdx int
-		modelEnum    int64
-		modelName    string
-	}
-	var modelHints []stepModelHint
-	var knownExecEnum int64
-	for _, g := range gens {
-		if knownExecEnum == 0 && g.execEnum > 0 {
-			knownExecEnum = g.execEnum
-		}
-		maxStep := -1
-		for _, si := range g.steps {
-			coveredSteps[si] = struct{}{}
-			if si > maxStep {
-				maxStep = si
-			}
-		}
-		if g.req != "" {
-			coveredReqIDs[g.req] = struct{}{}
-		}
-		name := spi.NonEmptyOr(g.model, knownModelEnums[g.modelEnum])
-		if name != "" {
-			modelHints = append(modelHints, stepModelHint{step: maxStep, genIdx: g.idx, modelEnum: g.modelEnum, modelName: name})
-		}
-	}
-	resolvePrecedingModel := func(stepIdx int, mEnum int64) string {
-		var best, matching *stepModelHint
-		later := func(a, b *stepModelHint) bool {
-			return b == nil || a.step > b.step || (a.step == b.step && a.genIdx > b.genIdx)
-		}
-		for i := range modelHints {
-			h := &modelHints[i]
-			if h.step < 0 || h.step >= stepIdx {
-				continue
-			}
-			if later(h, best) {
-				best = h
-			}
-			if mEnum > 0 && h.modelEnum == mEnum && later(h, matching) {
-				matching = h
-			}
-		}
-		if matching != nil {
-			return matching.modelName
-		}
-		if mEnum > 0 && knownModelEnums[mEnum] != "" {
-			return knownModelEnums[mEnum]
-		}
-		if best != nil {
-			return best.modelName
-		}
-		return ""
-	}
-
-	hasStepType, hasStatus, hasPayload := false, false, false
-	if cols, cErr := db.Query("PRAGMA table_info(steps)"); cErr == nil {
-		for cols.Next() {
-			var cid, notnull, pk int
-			var name, ctype string
-			var dflt sql.NullString
-			if cols.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk) == nil {
-				switch name {
-				case "step_type":
-					hasStepType = true
-				case "status":
-					hasStatus = true
-				case "step_payload":
-					hasPayload = true
-				}
-			}
-		}
-		_ = cols.Close()
-	}
-
-	timings := map[int]agStepTiming{}
-	var cpRows []agCheckpointRow
-	stepSQL := "SELECT idx, metadata FROM steps ORDER BY idx"
-	if hasStepType && hasStatus {
-		stepSQL = "SELECT idx, step_type, status, metadata FROM steps ORDER BY idx"
-	} else if hasStepType {
-		stepSQL = "SELECT idx, step_type, metadata FROM steps ORDER BY idx"
-	}
-	if rows, sErr := db.Query(stepSQL); sErr == nil {
-		for rows.Next() {
-			var idx, stepType, status int
-			var meta []byte
-			var scanErr error
-			if hasStepType && hasStatus {
-				var stN, statN sql.NullInt64
-				scanErr = rows.Scan(&idx, &stN, &statN, &meta)
-				stepType, status = int(stN.Int64), int(statN.Int64)
-			} else if hasStepType {
-				var stN sql.NullInt64
-				scanErr = rows.Scan(&idx, &stN, &meta)
-				stepType = int(stN.Int64)
-			} else {
-				scanErr = rows.Scan(&idx, &meta)
-			}
-			if scanErr != nil {
-				continue
-			}
-			m := decodePBMessage(meta)
-			t := agStepTiming{
-				created: pbTimestampMs(m.firstBytes(1)), viewable: pbTimestampMs(m.firstBytes(6)),
-				finished: pbTimestampMs(m.firstBytes(7)), completed: pbTimestampMs(m.firstBytes(8)),
-				started: pbTimestampMs(m.firstBytes(32)),
-			}
-			timings[idx] = t
-			if hasStepType && stepType == 23 {
-				cpRows = append(cpRows, agCheckpointRow{idx: idx, status: status, meta: m, timing: t})
-			}
-		}
-		_ = rows.Close()
-	}
-
-	projName, projPath := "", ""
-	var wsBlob []byte
-	if db.QueryRow("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").Scan(&wsBlob) == nil && len(wsBlob) > 0 {
-		for _, ent := range decodePBMessage(wsBlob)[1] {
-			if ent.wire == 2 {
-				w := decodePBMessage(ent.bytes)
-				if uri := spi.NonEmptyOr(w.firstString(1), w.firstString(2)); uri != "" {
-					projName, projPath = parseWorkspaceURI(uri)
-					break
-				}
-			}
-		}
-	}
-
-	events := make([]spi.UsageEvent, 0, len(gens)+len(cpRows))
-	for _, g := range gens {
-		if g.model == "" && g.errStr == "" && g.outTok == 0 && g.inTok == 0 && g.cacheTok == 0 {
-			continue
-		}
-		var tsMs int64
-		minStep := -1
-		for _, si := range g.steps {
-			if minStep < 0 || si < minStep {
-				minStep = si
-			}
-			if t, ok := timings[si]; ok && t.created != nil {
-				if tsMs == 0 || int64(*t.created) < tsMs {
-					tsMs = int64(*t.created)
-				}
-			}
-		}
-		role := g.role
-		if role == "" && knownExecEnum > 0 && g.modelEnum > 0 {
-			if g.modelEnum == knownExecEnum {
-				role = "execution"
-			} else {
-				role = "planner"
-			}
-		}
-		ttftMs, streamMs := g.ttftMs, g.streamMs
-		var stepDurMs *float64
-		if len(g.steps) == 1 && (ttftMs == nil || streamMs == nil) {
-			if t, ok := timings[g.steps[0]]; ok {
-				start, end := t.created, t.finished
-				if start == nil {
-					start = t.started
-				}
-				if end == nil {
-					end = t.completed
-				}
-				if ttftMs == nil {
-					ttftMs = positiveElapsedMs(start, t.viewable)
-				}
-				if streamMs == nil {
-					streamMs = positiveElapsedMs(t.viewable, end)
-				}
-				stepDurMs = positiveElapsedMs(start, end)
-			}
-		}
-		spd := resolveAGRequestSpeed(g.outTok, ttftMs, streamMs, stepDurMs)
-		var hitPct *float64
-		if tot := g.inTok + g.cacheTok; tot > 0 {
-			v := math.Round((float64(g.cacheTok)/float64(tot)*100.0)*10) / 10
-			hitPct = &v
-		}
-		status := "recorded"
-		if g.errStr != "" {
-			status = "error"
-		} else if g.outTok > 0 {
-			status = "success"
-		}
-		evID := spi.NonEmptyOr(g.req, fmt.Sprintf("%s:%s:%d:%d:%s", conversationID, g.execID, g.idx, tsMs, g.model))
-		events = append(events, spi.UsageEvent{
-			ID: evID, ConversationID: conversationID, StepIndex: minStep, ProjectName: projName, ProjectPath: projPath,
-			TimestampMs: tsMs, Model: g.model, Role: role, InputTokens: g.inTok, CacheReadTokens: g.cacheTok,
-			OutputTokens: g.outTok, ThinkingTokens: g.thinkTok, ResponseTokens: g.respTok, CacheHitPercent: hitPct,
-			TTFTMs: ttftMs, StreamingMs: streamMs, DurationMs: spd.DurationMs, TPSDurationMs: spd.TPSDurationMs,
-			TPS: spd.TPS, WholeTPS: spd.WholeTPS, TPSMode: spd.TPSMode,
-			Status: status, Error: g.errStr, Retries: g.retries, RetryErrors: g.retryErrs,
-		})
-	}
-	events = append(events, extractAGCheckpointEvents(db, cpRows, coveredSteps, coveredReqIDs, resolvePrecedingModel, conversationID, projName, projPath, hasStatus, hasPayload)...)
-	return events, true
 }

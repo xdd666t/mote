@@ -1,0 +1,70 @@
+package qoder
+
+import (
+	"context"
+	"strings"
+
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/ai/usage"
+)
+
+// --- UsageCapable ---
+
+func (p *Plugin) UsageCapabilities() spi.UsageCapabilities {
+	return spi.UsageCapabilities{
+		Platform: PlatformID, Mode: "token_session", SourceKind: "local_db", SourceLabel: "Qoder 本地会话数据库 + CLI JSONL",
+		HasCacheMetrics: true, HasBucketPrediction: true, HasPricingTable: true, CanManualSync: true,
+		DataSourceHint: "只读增量解析 Qoder/QoderCN local.db token_info 元数据（不读取正文）与 CLI projects JSONL",
+	}
+}
+
+func (p *Plugin) PricingRates() []spi.PricingRate { return usage.DefaultStandardLLMRates() }
+
+func (p *Plugin) UsageAccountKey(acc spi.StoredAccount) string {
+	pl := decodePayload(acc)
+	return strings.ToLower(strings.TrimSpace(spi.NonEmptyOr(acc.Identity, spi.NonEmptyOr(pl.DisplayName, spi.NonEmptyOr(pl.UserID, acc.ID)))))
+}
+
+func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (spi.UsageScanResult, error) {
+	if p.scanner == nil {
+		return spi.UsageScanResult{SyncStatus: "ok"}, nil
+	}
+	rawEvents := p.scanner.Scan(p.usageSources(), req.ForceReparseAll || req.BypassThrottle)
+	accs, _ := p.svc.Store.ListAccounts(ctx)
+	channelCount := map[string]int{}
+	channelSingle := map[string]string{}
+	for _, a := range accs {
+		ch := decodePayload(a).Channel
+		channelCount[ch]++
+		channelSingle[ch] = p.UsageAccountKey(a)
+	}
+	var manualMap map[string]string
+	timelineLookups := make(map[string]func(int64) string)
+	if p.svc.Events != nil {
+		manualMap = p.svc.Events.ListManualAttributions(PlatformID)
+	}
+	for i := range rawEvents {
+		ch := spi.NonEmptyOr(rawEvents[i].Kind, ChannelGlobal)
+		if p.svc.Events != nil {
+			if len(manualMap) > 0 {
+				if manual := manualMap[rawEvents[i].ConversationID]; manual != "" {
+					rawEvents[i].AccountEmail = manual
+					continue
+				}
+			}
+			fn, ok := timelineLookups[ch]
+			if !ok {
+				fn = p.svc.Events.LookupUsageTimelineBatch(ch)
+				timelineLookups[ch] = fn
+			}
+			if attr := fn(rawEvents[i].TimestampMs); attr != "" {
+				rawEvents[i].AccountEmail = attr
+				continue
+			}
+		}
+		if channelCount[ch] == 1 {
+			rawEvents[i].AccountEmail = channelSingle[ch]
+		}
+	}
+	return spi.UsageScanResult{Events: rawEvents, SyncStatus: "ok"}, nil
+}

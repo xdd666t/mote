@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"mote/backend/internal/core/contract"
@@ -56,10 +57,26 @@ func (r *Runtime) NetworkRadarSnapshot() NetworkRadarSnapshot {
 	profs := append([]HostsProfile(nil), r.hostsProfiles...)
 	r.mu.RUnlock()
 
-	adapters := r.collector.ListAdapters()
-	activeAdapter := readActiveAdapterDetail(cfg.AdapterName, adapters)
-	proxy := readSystemProxyStatus(adapters)
-	activeConns, listeningPorts := collectFastTCPRadar()
+	var (
+		adapters       []NetworkAdapterInfo
+		activeAdapter  ActiveAdapterDetail
+		proxy          SystemProxyStatus
+		activeConns    []ProcessConnSummary
+		listeningPorts []PortEntry
+		wg             sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		adapters = r.collector.ListAdapters()
+		activeAdapter = readActiveAdapterDetail(cfg.AdapterName, adapters)
+		proxy = readSystemProxyStatus(adapters)
+	}()
+	go func() {
+		defer wg.Done()
+		activeConns, listeningPorts = collectFastTCPRadar()
+	}()
+	wg.Wait()
 	peakUp, peakDown := ComputePeakSpeeds(hist)
 
 	hostsSummaries := make([]HostsProfileSummary, 0, len(profs))

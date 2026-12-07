@@ -162,29 +162,9 @@ func ScanFileLocks(ctx context.Context, rawTarget string) (UnlockerScanResult, e
 	}
 
 	canonicalTarget := canonicalizeDiskPath(absPath)
-	procMap := make(map[int]*LockingProcessInfo)
 
-	// 引擎 1：Restart Manager（零管理员，快速捕获文件占用与服务/应用友好名）
-	rmHits := scanWithRestartManager(absPath, res.IsDir)
-	for _, h := range rmHits {
-		if h.PID <= 0 || h.PID == os.Getpid() {
-			continue
-		}
-		entry := getOrCreateLockProc(procMap, h.PID)
-		if entry.DisplayName == "" {
-			entry.DisplayName = h.DisplayName
-		}
-		if entry.Name == "" {
-			entry.Name = h.Name
-		}
-		if entry.AppType == "" || entry.AppType == "application" {
-			entry.AppType = h.AppType
-		}
-		entry.Source = "rm"
-	}
-
-	// 引擎 2：NT 扩展句柄表（捕获精确句柄值、文件夹句柄与终端当前工作目录 CWD）
-	scanWithNTHandles(ctx, canonicalTarget, res.IsDir, elevated, procMap)
+	// 引擎 1（Restart Manager）与引擎 2（多核 NT 扩展句柄表）并行扫描后合并
+	procMap := runDualEngineScan(ctx, absPath, canonicalTarget, res.IsDir, elevated)
 
 	// 补全进程路径、内存、关键进程标记与权限状态
 	list := make([]LockingProcessInfo, 0, len(procMap))
@@ -379,53 +359,7 @@ func scanWithNTHandles(ctx context.Context, target string, isDir bool, elevated 
 		byPID[pid] = append(byPID[pid], e)
 	}
 
-	curProc := windows.CurrentProcess()
-	for pid, handles := range byPID {
-		if ctx.Err() != nil {
-			break
-		}
-		hProc, openErr := windows.OpenProcess(windows.PROCESS_DUP_HANDLE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-		if openErr != nil {
-			if existing, ok := procMap[pid]; ok {
-				existing.RequiresAdmin = !elevated
-				existing.CanUnlockWithoutAdmin = false
-			}
-			continue
-		}
-
-		for _, h := range handles {
-			var dup windows.Handle
-			dupErr := windows.DuplicateHandle(hProc, windows.Handle(h.HandleValue), curProc, &dup, 0, false, windows.DUPLICATE_SAME_ACCESS)
-			if dupErr != nil {
-				continue
-			}
-			ft, _, _ := procGetFileType.Call(uintptr(dup))
-			if ft != fileTypeDisk {
-				_ = windows.CloseHandle(dup)
-				continue
-			}
-			resolved := getFinalPathByHandle(dup)
-			_ = windows.CloseHandle(dup)
-			if resolved == "" {
-				continue
-			}
-			if matchesLockTarget(resolved, target, isDir) {
-				entry := getOrCreateLockProc(procMap, pid)
-				if entry.Source == "rm" {
-					entry.Source = "nt+rm"
-				} else if entry.Source == "" {
-					entry.Source = "nt"
-				}
-				entry.Handles = append(entry.Handles, LockedHandleInfo{
-					HandleValue:      uint64(h.HandleValue),
-					ObjectPath:       resolved,
-					AccessMask:       h.GrantedAccess,
-					CanCloseDirectly: true,
-				})
-			}
-		}
-		_ = windows.CloseHandle(hProc)
-	}
+	scanNTHandlesParallel(ctx, byPID, target, isDir, elevated, procMap)
 }
 
 func queryExtendedSystemHandles() ([]systemHandleTableEntryEx, error) {

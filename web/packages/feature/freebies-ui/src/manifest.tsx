@@ -31,6 +31,7 @@ export const freebiesFeatureManifest: FeatureManifest = {
       "公益站",
     ],
     pinEligible: true,
+    pinPlacement: "bottom",
     fixedSelectable: false,
     visibleInToolbox: true,
   },

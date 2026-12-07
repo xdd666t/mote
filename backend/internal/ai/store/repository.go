@@ -22,22 +22,30 @@ const rawDocNamespace = "ai_core"
 type Repository struct {
 	mu          sync.RWMutex
 	db          *sql.DB
+	readDB      *sql.DB
 	ownsDB      bool
 	coreStore   *persistence.Store
 	logger      *logging.Logger
 	revisions   map[string]int64
 	overviewRev int64
+
+	cacheMu              sync.RWMutex
+	globalSettingsCached bool
+	globalSettingsVal    spi.GlobalAISettings
+	manualAttrCache      map[string]map[string]string
 }
 
 // NewRepository 基于共享 persistence.Store 初始化规范化表；当 coreStore 为 nil（单测）时自动启用隔离内存 SQLite。
 func NewRepository(coreStore *persistence.Store, logger *logging.Logger) (*Repository, error) {
 	var (
 		db     *sql.DB
+		readDB *sql.DB
 		ownsDB bool
 		err    error
 	)
 	if coreStore != nil && coreStore.DB() != nil {
 		db = coreStore.DB()
+		readDB = coreStore.ReadDB()
 	} else {
 		db, err = sql.Open("sqlite", "file:ai_mem_"+spi.RandomHex(6)+"?mode=memory&cache=shared&_pragma=busy_timeout(5000)")
 		if err != nil {
@@ -45,7 +53,11 @@ func NewRepository(coreStore *persistence.Store, logger *logging.Logger) (*Repos
 		}
 		db.SetMaxOpenConns(1)
 		db.SetMaxIdleConns(1)
+		readDB = db
 		ownsDB = true
+	}
+	if readDB == nil {
+		readDB = db
 	}
 	if err = InitSchema(db); err != nil {
 		if ownsDB {
@@ -54,12 +66,24 @@ func NewRepository(coreStore *persistence.Store, logger *logging.Logger) (*Repos
 		return nil, err
 	}
 	return &Repository{
-		db:        db,
-		ownsDB:    ownsDB,
-		coreStore: coreStore,
-		logger:    logger,
-		revisions: make(map[string]int64),
+		db:              db,
+		readDB:          readDB,
+		ownsDB:          ownsDB,
+		coreStore:       coreStore,
+		logger:          logger,
+		revisions:       make(map[string]int64),
+		manualAttrCache: make(map[string]map[string]string),
 	}, nil
+}
+
+func (r *Repository) reader() *sql.DB {
+	if r != nil && r.readDB != nil {
+		return r.readDB
+	}
+	if r != nil {
+		return r.db
+	}
+	return nil
 }
 
 func (r *Repository) Close() error {
@@ -134,16 +158,53 @@ func (r *Repository) PutRawDocument(ctx context.Context, key, val string) error 
 	return err
 }
 
+func cloneGlobalAISettings(in spi.GlobalAISettings) spi.GlobalAISettings {
+	out := in
+	if in.CustomClientPaths != nil {
+		out.CustomClientPaths = make(map[string]string, len(in.CustomClientPaths))
+		for k, v := range in.CustomClientPaths {
+			out.CustomClientPaths[k] = v
+		}
+	}
+	if in.RefreshStrategy.PlatformAutoRefresh != nil {
+		out.RefreshStrategy.PlatformAutoRefresh = make(map[string]bool, len(in.RefreshStrategy.PlatformAutoRefresh))
+		for k, v := range in.RefreshStrategy.PlatformAutoRefresh {
+			out.RefreshStrategy.PlatformAutoRefresh[k] = v
+		}
+	}
+	if in.RefreshStrategy.PlatformLiveProjection != nil {
+		out.RefreshStrategy.PlatformLiveProjection = make(map[string]bool, len(in.RefreshStrategy.PlatformLiveProjection))
+		for k, v := range in.RefreshStrategy.PlatformLiveProjection {
+			out.RefreshStrategy.PlatformLiveProjection[k] = v
+		}
+	}
+	return out
+}
+
 func (r *Repository) GetGlobalSettings(ctx context.Context) spi.GlobalAISettings {
+	if r == nil {
+		return spi.DefaultGlobalAISettings()
+	}
+	r.cacheMu.RLock()
+	if r.globalSettingsCached {
+		val := cloneGlobalAISettings(r.globalSettingsVal)
+		r.cacheMu.RUnlock()
+		return val
+	}
+	r.cacheMu.RUnlock()
+
 	def := spi.DefaultGlobalAISettings()
 	raw := r.GetPlatformSettings(ctx, spi.GlobalSettingsPlatformKey)
-	if len(raw) == 0 {
-		return def
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &def); err != nil {
+			def = spi.DefaultGlobalAISettings()
+		}
+		spi.NormalizeGlobalAISettings(&def)
 	}
-	if err := json.Unmarshal(raw, &def); err != nil {
-		def = spi.DefaultGlobalAISettings()
-	}
-	spi.NormalizeGlobalAISettings(&def)
+	r.cacheMu.Lock()
+	r.globalSettingsVal = cloneGlobalAISettings(def)
+	r.globalSettingsCached = true
+	r.cacheMu.Unlock()
 	return def
 }
 
@@ -153,14 +214,25 @@ func (r *Repository) SaveGlobalSettings(ctx context.Context, settings spi.Global
 	if err != nil {
 		return err
 	}
-	return r.SavePlatformSettings(ctx, spi.GlobalSettingsPlatformKey, raw)
+	if err = r.SavePlatformSettings(ctx, spi.GlobalSettingsPlatformKey, raw); err != nil {
+		return err
+	}
+	r.cacheMu.Lock()
+	r.globalSettingsVal = cloneGlobalAISettings(settings)
+	r.globalSettingsCached = true
+	r.cacheMu.Unlock()
+	return nil
 }
 
 func (r *Repository) GetPlatformSettings(ctx context.Context, platform string) json.RawMessage {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
+	rdb := r.reader()
+	r.mu.RUnlock()
+	if rdb == nil {
+		return nil
+	}
 	var raw string
-	err := r.db.QueryRowContext(ctx, `SELECT settings_json FROM ai_platform_settings WHERE platform = ?`, normPlatform(platform)).Scan(&raw)
+	err := rdb.QueryRowContext(ctx, `SELECT settings_json FROM ai_platform_settings WHERE platform = ?`, normPlatform(platform)).Scan(&raw)
 	if err != nil || strings.TrimSpace(raw) == "" {
 		return nil
 	}
@@ -172,7 +244,6 @@ func (r *Repository) SavePlatformSettings(ctx context.Context, platform string, 
 		raw = json.RawMessage(`{}`)
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	p := normPlatform(platform)
 	_, err := r.db.ExecContext(
 		ctx,
@@ -189,14 +260,24 @@ func (r *Repository) SavePlatformSettings(ctx context.Context, platform string, 
 			r.bumpRevisionLocked(p)
 		}
 	}
+	r.mu.Unlock()
+	if err == nil && p == spi.GlobalSettingsPlatformKey {
+		r.cacheMu.Lock()
+		r.globalSettingsCached = false
+		r.cacheMu.Unlock()
+	}
 	return err
 }
 
 func (r *Repository) ListAllPlatformSettings(ctx context.Context) map[string]json.RawMessage {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
+	rdb := r.reader()
+	r.mu.RUnlock()
 	out := make(map[string]json.RawMessage)
-	rows, err := r.db.QueryContext(ctx, `SELECT platform, settings_json FROM ai_platform_settings`)
+	if rdb == nil {
+		return out
+	}
+	rows, err := rdb.QueryContext(ctx, `SELECT platform, settings_json FROM ai_platform_settings`)
 	if err != nil {
 		return out
 	}

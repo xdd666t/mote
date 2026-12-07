@@ -55,6 +55,7 @@ type perfProcessMemoryCounters struct {
 
 type procTimeSnap struct {
 	total100ns uint64
+	createTime uint64
 	exePath    string
 }
 
@@ -77,16 +78,26 @@ func newPerfCollector() *perfCollector {
 func (c *perfCollector) Sample(sortBy string) (perCore []float64, totalProcs int, groups []ProcessGroupEntry, disks []DiskSpaceEntry) {
 	c.mu.Lock()
 	cold := !c.hasPrev || time.Since(c.prevWall) > 30*time.Second
+	prevSnapCopy := make(map[uint32]procTimeSnap, len(c.prevProcs))
+	for k, v := range c.prevProcs {
+		prevSnapCopy[k] = v
+	}
 	c.mu.Unlock()
 
 	if cold {
 		c.primeSnapshot()
 		time.Sleep(110 * time.Millisecond)
+		c.mu.Lock()
+		prevSnapCopy = make(map[uint32]procTimeSnap, len(c.prevProcs))
+		for k, v := range c.prevProcs {
+			prevSnapCopy[k] = v
+		}
+		c.mu.Unlock()
 	}
 
 	now := time.Now()
 	coresNow := readPerCoreTimes()
-	rawList, procTimesNow := readProcessSnapshot()
+	rawList, procTimesNow := readProcessSnapshot(prevSnapCopy)
 
 	c.mu.Lock()
 	wallDelta100ns := float64(now.Sub(c.prevWall).Nanoseconds()) / 100.0
@@ -152,7 +163,7 @@ func (c *perfCollector) Sample(sortBy string) (perCore []float64, totalProcs int
 func (c *perfCollector) primeSnapshot() {
 	now := time.Now()
 	cores := readPerCoreTimes()
-	_, procs := readProcessSnapshot()
+	_, procs := readProcessSnapshot(nil)
 	c.mu.Lock()
 	c.hasPrev = true
 	c.prevWall = now
@@ -188,7 +199,7 @@ func readPerCoreTimes() []systemProcessorPerformanceInfo {
 	return buf[:count]
 }
 
-func readProcessSnapshot() ([]rawProcessSample, map[uint32]procTimeSnap) {
+func readProcessSnapshot(prevCache map[uint32]procTimeSnap) ([]rawProcessSample, map[uint32]procTimeSnap) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil, map[uint32]procTimeSnap{}
@@ -201,55 +212,112 @@ func readProcessSnapshot() ([]rawProcessSample, map[uint32]procTimeSnap) {
 		return nil, map[uint32]procTimeSnap{}
 	}
 
-	samples := make([]rawProcessSample, 0, 128)
-	timesMap := make(map[uint32]procTimeSnap, 128)
-	var pathBuf [windows.MAX_PATH]uint16
-
+	type pidBasic struct {
+		pid  uint32
+		name string
+	}
+	basics := make([]pidBasic, 0, 192)
 	for {
 		pid := pe.ProcessID
 		name := strings.TrimSpace(windows.UTF16ToString(pe.ExeFile[:]))
 		if pid > 0 && name != "" {
-			var memMB float64
-			var totalCPU uint64
-			var exePath string
-
-			h, openErr := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-			if openErr == nil {
-				var createT, exitT, kernelT, userT windows.Filetime
-				if windows.GetProcessTimes(h, &createT, &exitT, &kernelT, &userT) == nil {
-					totalCPU = filetimeU64(kernelT) + filetimeU64(userT)
-				}
-				var pmc perfProcessMemoryCounters
-				pmc.Cb = uint32(unsafe.Sizeof(pmc))
-				ok, _, _ := procK32GetProcessMemoryInfo.Call(
-					uintptr(h),
-					uintptr(unsafe.Pointer(&pmc)),
-					uintptr(pmc.Cb),
-				)
-				if ok != 0 {
-					memMB = math.Round(float64(pmc.WorkingSetSize)/(1024*1024)*10) / 10
-				}
-				n := uint32(len(pathBuf))
-				if windows.QueryFullProcessImageName(h, 0, &pathBuf[0], &n) == nil && n > 0 {
-					exePath = windows.UTF16ToString(pathBuf[:n])
-				}
-				_ = windows.CloseHandle(h)
-			}
-
-			timesMap[pid] = procTimeSnap{
-				total100ns: totalCPU,
-				exePath:    exePath,
-			}
-			samples = append(samples, rawProcessSample{
-				PID:      int(pid),
-				Name:     name,
-				MemoryMB: memMB,
-				ExePath:  exePath,
-			})
+			basics = append(basics, pidBasic{pid: pid, name: name})
 		}
 		if err := windows.Process32Next(snap, &pe); err != nil {
 			break
 		}
+	}
+	if len(basics) == 0 {
+		return nil, map[uint32]procTimeSnap{}
+	}
+
+	samples := make([]rawProcessSample, len(basics))
+	snaps := make([]procTimeSnap, len(basics))
+	queryOne := func(i int, b pidBasic, pathBuf *[windows.MAX_PATH]uint16) {
+		var memMB float64
+		var totalCPU uint64
+		var createU64 uint64
+		var exePath string
+
+		h, openErr := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, b.pid)
+		if openErr == nil {
+			var createT, exitT, kernelT, userT windows.Filetime
+			if windows.GetProcessTimes(h, &createT, &exitT, &kernelT, &userT) == nil {
+				createU64 = filetimeU64(createT)
+				totalCPU = filetimeU64(kernelT) + filetimeU64(userT)
+			}
+			var pmc perfProcessMemoryCounters
+			pmc.Cb = uint32(unsafe.Sizeof(pmc))
+			ok, _, _ := procK32GetProcessMemoryInfo.Call(
+				uintptr(h),
+				uintptr(unsafe.Pointer(&pmc)),
+				uintptr(pmc.Cb),
+			)
+			if ok != 0 {
+				memMB = math.Round(float64(pmc.WorkingSetSize)/(1024*1024)*10) / 10
+			}
+			// 同一 PID 且创建时间未变时复用缓存 ExePath，避免每帧重复解析映像路径。
+			if prevCache != nil && createU64 != 0 {
+				if prev, okP := prevCache[b.pid]; okP && prev.createTime == createU64 && prev.exePath != "" {
+					exePath = prev.exePath
+				}
+			}
+			if exePath == "" {
+				n := uint32(len(pathBuf))
+				if windows.QueryFullProcessImageName(h, 0, &pathBuf[0], &n) == nil && n > 0 {
+					exePath = windows.UTF16ToString(pathBuf[:n])
+				}
+			}
+			_ = windows.CloseHandle(h)
+		}
+		snaps[i] = procTimeSnap{total100ns: totalCPU, createTime: createU64, exePath: exePath}
+		samples[i] = rawProcessSample{
+			PID:      int(b.pid),
+			Name:     b.name,
+			MemoryMB: memMB,
+			ExePath:  exePath,
+		}
+	}
+
+	if len(basics) < 64 {
+		var pathBuf [windows.MAX_PATH]uint16
+		for i, b := range basics {
+			queryOne(i, b, &pathBuf)
+		}
+	} else {
+		workers := runtime.NumCPU()
+		if workers < 2 {
+			workers = 2
+		}
+		if workers > 6 {
+			workers = 6
+		}
+		chunk := (len(basics) + workers - 1) / workers
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			start := w * chunk
+			if start >= len(basics) {
+				break
+			}
+			end := start + chunk
+			if end > len(basics) {
+				end = len(basics)
+			}
+			wg.Add(1)
+			go func(lo, hi int) {
+				defer wg.Done()
+				var pathBuf [windows.MAX_PATH]uint16
+				for i := lo; i < hi; i++ {
+					queryOne(i, basics[i], &pathBuf)
+				}
+			}(start, end)
+		}
+		wg.Wait()
+	}
+
+	timesMap := make(map[uint32]procTimeSnap, len(basics))
+	for i, b := range basics {
+		timesMap[b.pid] = snaps[i]
 	}
 	return samples, timesMap
 }

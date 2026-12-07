@@ -317,4 +317,40 @@ describe("@mote/ai-sdk", () => {
     );
     expect(sorted.map((x) => x.id)).toEqual(["expired-low", "still-mid"]);
   });
+
+  it("deduplicates concurrent loadOverview and loadPlatform in-flight RPC calls", async () => {
+    let overviewCalls = 0;
+    let platformCalls = 0;
+    const store = createAIStore({
+      call: async (method: string) => {
+        await new Promise((r) => setTimeout(r, 15));
+        if (method === "ai.getOverview") {
+          overviewCalls++;
+          return { revision: 1, catalog: [], platforms: [], globalSettings: {}, updatedAtMs: 1 };
+        }
+        if (method === "ai.getPlatformSnapshot") {
+          platformCalls++;
+          return { platform: "demo", revision: 1, accounts: [], updatedAtMs: 1 };
+        }
+        return {};
+      },
+      subscribe: () => () => {},
+      onStatusChange: () => () => {},
+      getStatus: () => "connected",
+    } as never);
+
+    const [o1, o2, p1, p2] = await Promise.all([
+      store.getState().loadOverview(),
+      store.getState().loadOverview(),
+      store.getState().loadPlatform("demo"),
+      store.getState().loadPlatform("DEMO"),
+    ]);
+    expect(overviewCalls).toBe(1);
+    expect(platformCalls).toBe(1);
+    expect(o1?.revision).toBe(1);
+    expect(o2?.revision).toBe(1);
+    expect(p1?.platform).toBe("demo");
+    expect(p2?.platform).toBe("demo");
+    store.dispose?.();
+  });
 });

@@ -35,6 +35,12 @@ type cachedClientState struct {
 	at        time.Time
 }
 
+type reconcileFlightCall struct {
+	done      chan struct{}
+	status    spi.ClientStatus
+	matchedID string
+}
+
 // Runtime 是 AI 平台微内核运行时：聚合全部平台无关基础设施与动态注册的 spi.PlatformPlugin，严格遵循零平台硬编码。
 type Runtime struct {
 	Repo        *store.Repository
@@ -52,6 +58,12 @@ type Runtime struct {
 	plugins        []spi.PlatformPlugin
 	pluginByID     map[string]spi.PlatformPlugin
 	reconcileCache map[string]cachedClientState
+
+	reconcileFlightMu sync.Mutex
+	reconcileFlight   map[string]*reconcileFlightCall
+
+	overviewDebounceMu sync.Mutex
+	overviewTimer      *time.Timer
 
 	taskbarMu       sync.RWMutex
 	taskbarObserver func(contract.TaskbarAIQuotaSnapshot)
@@ -122,11 +134,12 @@ func newRuntimeInternal(
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 
 	rt := &Runtime{
-		Repo:           repo,
-		pluginByID:     make(map[string]spi.PlatformPlugin),
-		reconcileCache: make(map[string]cachedClientState),
-		bgCtx:          bgCtx,
-		bgCancel:       bgCancel,
+		Repo:            repo,
+		pluginByID:      make(map[string]spi.PlatformPlugin),
+		reconcileCache:  make(map[string]cachedClientState),
+		reconcileFlight: make(map[string]*reconcileFlightCall),
+		bgCtx:           bgCtx,
+		bgCancel:        bgCancel,
 	}
 
 	env := &hostenv.Env{
@@ -281,9 +294,21 @@ func (r *Runtime) StartBackground() {
 }
 
 func (r *Runtime) Close() {
+	r.CloseWithContext(context.Background())
+}
+
+// CloseWithContext 取消全部 AI 后台循环、关闭代理池与本地代理桥，并在 ctx 期限内有界等待后台协程退出。
+func (r *Runtime) CloseWithContext(ctx context.Context) {
 	if r == nil {
 		return
 	}
+	r.overviewDebounceMu.Lock()
+	if r.overviewTimer != nil {
+		r.overviewTimer.Stop()
+		r.overviewTimer = nil
+	}
+	r.overviewDebounceMu.Unlock()
+
 	r.bgMu.Lock()
 	r.bgClosed = true
 	cancel := r.bgCancel
@@ -291,9 +316,25 @@ func (r *Runtime) Close() {
 	if cancel != nil {
 		cancel()
 	}
-	r.bgWG.Wait()
 	if r.Proxy != nil {
 		r.Proxy.InvalidatePool()
+		if r.Proxy.Bridges != nil {
+			r.Proxy.Bridges.StopAll()
+		}
+	}
+
+	done := make(chan struct{})
+	go func() {
+		r.bgWG.Wait()
+		close(done)
+	}()
+	if ctx == nil {
+		<-done
+	} else {
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
 	}
 	if r.Repo != nil {
 		_ = r.Repo.Close()
@@ -339,7 +380,51 @@ func (r *Runtime) NotifyChanged(platformID string) {
 
 func (r *Runtime) NotifyPlatformChanged(platformID string) {
 	r.BroadcastPlatform(platformID)
-	r.BroadcastOverview()
+	r.ScheduleOverviewBroadcast()
+}
+
+// ScheduleOverviewBroadcast 将短时间内连续触发的全局总览广播合并为 1 次异步推送，避免同步阻塞写操作 RPC。
+func (r *Runtime) ScheduleOverviewBroadcast() {
+	if r == nil {
+		return
+	}
+	r.bgMu.Lock()
+	closed := r.bgClosed
+	r.bgMu.Unlock()
+	if closed {
+		return
+	}
+	r.overviewDebounceMu.Lock()
+	if r.overviewTimer != nil {
+		r.overviewTimer.Reset(100 * time.Millisecond)
+		r.overviewDebounceMu.Unlock()
+		return
+	}
+	r.overviewTimer = time.AfterFunc(100*time.Millisecond, func() {
+		r.overviewDebounceMu.Lock()
+		r.overviewTimer = nil
+		r.overviewDebounceMu.Unlock()
+		r.spawnBg(func(ctx context.Context) {
+			if ctx.Err() != nil {
+				return
+			}
+			r.BroadcastOverview()
+		})
+	})
+	r.overviewDebounceMu.Unlock()
+}
+
+// NotifyAndReturnPlatformSnapshot 单次构建平台快照并广播，同时异步防抖触发全局总览刷新，消灭双次快照构建。
+func (r *Runtime) NotifyAndReturnPlatformSnapshot(ctx context.Context, platformID string) (spi.PlatformSnapshot, error) {
+	snap, err := r.BuildPlatformSnapshot(ctx, platformID)
+	if err != nil {
+		return spi.PlatformSnapshot{}, err
+	}
+	if r.Env != nil {
+		r.Env.Broadcast("ai.platform.updated", snap)
+	}
+	r.ScheduleOverviewBroadcast()
+	return snap, nil
 }
 
 func (r *Runtime) InvalidateReconcileCache() {
@@ -388,11 +473,25 @@ func (r *Runtime) LookupUsageTimeline(scope string, tsMs int64) string {
 	return ""
 }
 
+func (r *Runtime) LookupUsageTimelineBatch(scope string) func(tsMs int64) string {
+	if r.Usage != nil && r.Usage.Timeline != nil {
+		return r.Usage.Timeline.LookupFunc(scope)
+	}
+	return func(int64) string { return "" }
+}
+
 func (r *Runtime) LookupManualAttribution(platformID, convID string) string {
 	if r.Repo == nil || strings.TrimSpace(convID) == "" {
 		return ""
 	}
 	return r.Repo.LookupManualAttribution(context.Background(), platformID, convID)
+}
+
+func (r *Runtime) ListManualAttributions(platformID string) map[string]string {
+	if r.Repo == nil {
+		return nil
+	}
+	return r.Repo.ListManualAttributions(context.Background(), platformID)
 }
 
 func (r *Runtime) TriggerRefreshAccount(ctx context.Context, platformID, accountID string, force bool) error {

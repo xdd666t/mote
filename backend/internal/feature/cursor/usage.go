@@ -518,10 +518,32 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 	}
 	if req.ForceReparseAll || req.BypassThrottle {
 		if accs, err := p.svc.Store.ListAccounts(ctx); err == nil {
+			var targets []spi.StoredAccount
 			for _, a := range accs {
 				if req.AccountID == "" || req.AccountID == a.ID {
-					_ = p.syncAccountUsage(ctx, a, req.ForceReparseAll)
+					targets = append(targets, a)
 				}
+			}
+			if len(targets) == 1 {
+				_ = p.syncAccountUsage(ctx, targets[0], req.ForceReparseAll)
+			} else if len(targets) > 1 {
+				sem := make(chan struct{}, 3)
+				var wg sync.WaitGroup
+				for _, acc := range targets {
+					a := acc
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						select {
+						case sem <- struct{}{}:
+							defer func() { <-sem }()
+						case <-ctx.Done():
+							return
+						}
+						_ = p.syncAccountUsage(ctx, a, req.ForceReparseAll)
+					}()
+				}
+				wg.Wait()
 			}
 		}
 	}

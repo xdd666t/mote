@@ -397,7 +397,7 @@ func TestAntigravityLiveProjectionIdempotentAndClearAndRefreshFilter(t *testing.
 	p.scanner.loaded = true
 	p.scanner.lastScanAt = nowMs
 	p.scanner.cached = []spi.UsageEvent{ev}
-	p.scanner.archive = []spi.UsageEvent{ev}
+	p.scanner.archiveConvs = map[string][]spi.UsageEvent{"test-conv": {ev}}
 	p.scanner.mu.Unlock()
 
 	qBytes1, changed1 := p.ProjectLiveQuota(ctx, acc, nowMs)
@@ -479,7 +479,7 @@ func TestAntigravityLive5hProjectionDoesNotInflateBudgetWithPostAnchorSpend(t *t
 	p.scanner.loaded = true
 	p.scanner.lastScanAt = nowMs
 	p.scanner.cached = events
-	p.scanner.archive = events
+	p.scanner.archiveConvs = map[string][]spi.UsageEvent{"test-conv": events}
 	p.scanner.mu.Unlock()
 
 	qBytes, changed := p.ProjectLiveQuota(ctx, acc, nowMs)

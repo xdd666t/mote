@@ -6,6 +6,7 @@ export {
   isSidebarRail,
   selectSideNavItems,
   selectSideNavSections,
+  selectVisibleBottomPinnedRouteIds,
   selectVisiblePinnedRouteIds,
   ShellStoreContext,
   type ShellStore,

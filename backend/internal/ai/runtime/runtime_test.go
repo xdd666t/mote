@@ -290,3 +290,32 @@ func TestManualRefreshAccountImmediateAndForceFlightIsolation(t *testing.T) {
 		t.Fatalf("expected manual force=true refresh to execute independently of in-flight force=false, calls=%v", calls)
 	}
 }
+
+func TestRuntimeCloseWithContextRespectsDeadline(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(dir)
+	if err != nil {
+		t.Fatalf("OpenSecretVault: %v", err)
+	}
+	rt, err := NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir, BackupsDir: filepath.Join(dir, "backups")}, nil, vault, nil, nil, &fakePlugin{id: "alpha", order: 1})
+	if err != nil {
+		t.Fatalf("NewRuntimeWithHome: %v", err)
+	}
+
+	release := make(chan struct{})
+	rt.BackgroundWG().Add(1)
+	go func() {
+		defer rt.BackgroundWG().Done()
+		<-release
+	}()
+	defer close(release)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	rt.CloseWithContext(ctx)
+	elapsed := time.Since(start)
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("CloseWithContext blocked past deadline: %v", elapsed)
+	}
+}

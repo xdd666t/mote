@@ -67,7 +67,8 @@ func AggregateEventsForAccount(
 	if normKey == "" {
 		return st
 	}
-	var matched []spi.UsageEvent
+	matcher := NewRateMatcher(rates)
+	var savings float64
 	for _, ev := range events {
 		if strings.ToLower(strings.TrimSpace(ev.AccountEmail)) != normKey {
 			continue
@@ -75,7 +76,6 @@ func AggregateEventsForAccount(
 		if ev.TimestampMs <= 0 || ev.TimestampMs < startMs || ev.TimestampMs > endMs {
 			continue
 		}
-		matched = append(matched, ev)
 		st.RequestCount++
 		switch ev.Status {
 		case "success":
@@ -91,17 +91,30 @@ func AggregateEventsForAccount(
 		if keyResolver != nil {
 			override = keyResolver(ev)
 		}
-		if c, ok := EstimateEventCostWithKey(ev, override, rates, pricingMode); ok {
-			st.CostUsd += c
+		rate, hasRate := matcher.Resolve(ev, override, pricingMode)
+		if ev.CostUsd != nil && !math.IsNaN(*ev.CostUsd) && !math.IsInf(*ev.CostUsd, 0) && *ev.CostUsd > 0 {
+			st.CostUsd += *ev.CostUsd
+		} else if hasRate {
+			c := (float64(ev.InputTokens)*rate.Input + float64(ev.CacheReadTokens)*rate.Cache + float64(ev.OutputTokens)*rate.Output) / 1e6
+			if !math.IsNaN(c) && !math.IsInf(c, 0) && c >= 0 {
+				st.CostUsd += c
+			} else if ev.Status != "error" {
+				st.UnpricedCount++
+			}
 		} else if ev.Status != "error" {
 			st.UnpricedCount++
+		}
+		if hasRate && ev.CacheReadTokens > 0 {
+			if delta := rate.Input - rate.Cache; delta > 0 {
+				savings += float64(ev.CacheReadTokens) * delta / 1e6
+			}
 		}
 	}
 	if totalIn := st.InputTokens + st.CacheReadTokens; totalIn > 0 {
 		v := math.Round((float64(st.CacheReadTokens)/float64(totalIn)*100.0)*10) / 10
 		st.CacheHitPercent = &v
 	}
-	st.CacheSavingsUsd = math.Round(EstimateCacheSavingsWithKey(matched, rates, pricingMode, keyResolver)*10000) / 10000
+	st.CacheSavingsUsd = math.Round(savings*10000) / 10000
 	st.CostUsd = math.Round(st.CostUsd*10000) / 10000
 	return st
 }

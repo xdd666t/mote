@@ -207,14 +207,21 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 			singleFallback = p.UsageAccountKey(accs[0])
 		}
 	}
+	var manualMap map[string]string
+	var lookupTimeline func(int64) string
+	if p.svc.Events != nil {
+		manualMap = p.svc.Events.ListManualAttributions(PlatformID)
+		lookupTimeline = p.svc.Events.LookupUsageTimelineBatch(PlatformID)
+	}
 	for i := range events {
 		if events[i].AccountEmail == "" {
-			if p.svc.Events != nil {
-				if manual := p.svc.Events.LookupManualAttribution(PlatformID, events[i].ConversationID); manual != "" {
+			if len(manualMap) > 0 {
+				if manual := manualMap[events[i].ConversationID]; manual != "" {
 					events[i].AccountEmail = manual
-				} else {
-					events[i].AccountEmail = p.svc.Events.LookupUsageTimeline(PlatformID, events[i].TimestampMs)
 				}
+			}
+			if events[i].AccountEmail == "" && lookupTimeline != nil {
+				events[i].AccountEmail = lookupTimeline(events[i].TimestampMs)
 			}
 			if events[i].AccountEmail == "" && singleFallback != "" {
 				events[i].AccountEmail = singleFallback

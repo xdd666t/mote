@@ -44,6 +44,11 @@ export const CursorAccountCard: React.FC<{
   const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
   const isSwitching = Boolean(ctx.busySwitch);
   const restartOnSwitch = ctx.restartOnSwitch !== false;
+  const hasReauthAction = Boolean(account.requiresReauth && ctx.onReauth);
+  const alertMessage =
+    !isBanned && (account.requiresReauth || account.quotaError)
+      ? account.quotaError || account.reauthReason
+      : undefined;
 
   return (
     <SortableCardShell
@@ -59,6 +64,8 @@ export const CursorAccountCard: React.FC<{
         subtitle={subtitle || "Cursor"}
         copyLabel="复制账号标识"
         selected={ctx.isSelected}
+        errorReason={alertMessage && !hasReauthAction ? alertMessage : undefined}
+        errorTestId={`cursor-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
         onToggleSelect={ctx.onToggleSelect}
@@ -193,25 +200,23 @@ export const CursorAccountCard: React.FC<{
         ) : null}
       </div>
 
-      {!isBanned && (account.requiresReauth || account.quotaError) && (
+      {alertMessage && hasReauthAction && (
         <div
           className="flex items-center justify-between gap-2 rounded-[9px] px-2.5 py-1.5 text-[11px]"
           style={{ backgroundColor: "var(--mote-danger-soft)", color: "var(--mote-danger)" }}
         >
           <span className="flex min-w-0 items-center gap-1.5 truncate">
             <AlertTriangle size={12} className="shrink-0" />
-            <span className="truncate">{account.quotaError || account.reauthReason}</span>
+            <span className="truncate">{alertMessage}</span>
           </span>
-          {account.requiresReauth && ctx.onReauth && (
-            <button
-              type="button"
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={ctx.onReauth}
-              className="shrink-0 font-semibold underline cursor-pointer"
-            >
-              重新授权
-            </button>
-          )}
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={ctx.onReauth}
+            className="shrink-0 font-semibold underline cursor-pointer"
+          >
+            重新授权
+          </button>
         </div>
       )}
 

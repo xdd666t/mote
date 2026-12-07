@@ -63,16 +63,34 @@ export const PlatformUsageWindowApp: React.FC<PlatformUsageWindowAppProps> = ({
   const overview = useStore(store, (s) => s.overview);
   const [target, setTarget] = useState<UsageTarget>(readInitialTargetFromURL);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [localSettings, setLocalSettings] = useState<GlobalAISettings>(DefaultGlobalAISettings);
 
+  // 独立弹窗首屏仅拉取轻量 ai.getGlobalSettings（避免全平台 ai.getOverview 阻塞首帧渲染）
   useEffect(() => {
-    void store.getState().loadOverview();
+    let alive = true;
+    void env.backend
+      .call("ai.getGlobalSettings", {})
+      .then((res) => {
+        if (alive && res && typeof res === "object") {
+          setLocalSettings({ ...DefaultGlobalAISettings, ...(res as unknown as Partial<GlobalAISettings>) });
+        }
+      })
+      .catch(() => {});
     return () => {
+      alive = false;
       store.dispose?.();
     };
-  }, [store]);
+  }, [env, store]);
+
+  // 仅当打开设置对话框或 URL 未提供平台且需兜底目录时，按需懒加载完整 overview
+  useEffect(() => {
+    if (!overview && (settingsOpen || !target.platform)) {
+      void store.getState().loadOverview();
+    }
+  }, [overview, settingsOpen, store, target.platform]);
 
   const effectivePlatform = target.platform || overview?.catalog[0]?.id || "";
-  const settings = overview?.globalSettings ?? DefaultGlobalAISettings;
+  const settings = overview?.globalSettings ?? localSettings;
 
   const closeWindow = useCallback(() => {
     void env.backend
@@ -132,10 +150,9 @@ export const PlatformUsageWindowApp: React.FC<PlatformUsageWindowAppProps> = ({
           onMinimize={() => void env.backend.call("ai.minimizeUsageWindow", {}).catch(() => {})}
           onMaximize={() => void env.backend.call("ai.maximizeUsageWindow", {}).catch(() => {})}
           onUpdateDisplayPrefs={async (patch) => {
-            await store.getState().updateGlobalSettings({
-              ...settings,
-              ...patch,
-            });
+            const nextSettings = { ...settings, ...patch };
+            setLocalSettings(nextSettings);
+            await store.getState().updateGlobalSettings(nextSettings);
           }}
           onOpenSettings={renderSettingsDialog ? () => setSettingsOpen(true) : undefined}
         />

@@ -1,0 +1,264 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"mote/backend/internal/ai/automation"
+	"mote/backend/internal/ai/spi"
+)
+
+// --- 核心业务编排：刷新、切号、本地导入 ---
+
+func (r *Runtime) RefreshAccount(ctx context.Context, platformID, accountID string, force bool) error {
+	_, err := r.refreshAccountInternal(ctx, platformID, accountID, force, false)
+	return err
+}
+
+// RefreshAccountImmediate 立即刷新单个指定账号并单次构建返回最新平台快照，
+// 跳过非强制飞行合并，并将次级用量同步与全平台总览广播异步化以消除手动刷新延迟。
+func (r *Runtime) RefreshAccountImmediate(ctx context.Context, platformID, accountID string, force bool) (spi.PlatformSnapshot, error) {
+	return r.refreshAccountInternal(ctx, platformID, accountID, force, true)
+}
+
+func (r *Runtime) refreshAccountInternal(ctx context.Context, platformID, accountID string, force, returnSnap bool) (spi.PlatformSnapshot, error) {
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	plug, ok := r.Plugin(plat)
+	if !ok {
+		return spi.PlatformSnapshot{}, fmt.Errorf("未注册的 AI 平台: %s", plat)
+	}
+	key := plat + ":" + accountID
+	if force {
+		key += ":force"
+	}
+	var builtSnap spi.PlatformSnapshot
+	var hasSnap bool
+	err := r.Env.DoSingleFlight(ctx, key, func() error {
+		mu := r.Env.LockForAccount(plat, accountID)
+		mu.Lock()
+
+		acc, found, err := r.Repo.GetAccount(ctx, plat, accountID)
+		if err != nil {
+			mu.Unlock()
+			return err
+		}
+		if !found {
+			mu.Unlock()
+			return errors.New("账号不存在")
+		}
+		prevQuota := append(json.RawMessage(nil), acc.Quota...)
+		prevAnchor := acc.LastRefreshedAt
+
+		proxyCtx := r.Proxy.WithAccountProxy(ctx, plat, acc.ID)
+		mut, refErr := plug.RefreshAccount(proxyCtx, acc, force)
+		if refErr != nil {
+			msg := refErr.Error()
+			_, _ = r.Repo.ApplyAccountMutation(ctx, plat, acc.ID, spi.AccountMutation{QuotaError: &msg})
+			mu.Unlock()
+			if force || returnSnap {
+				r.BroadcastPlatform(plat)
+				r.spawnBg(func(_ context.Context) { r.BroadcastOverview() })
+			} else {
+				r.NotifyPlatformChanged(plat)
+			}
+			return refErr
+		}
+		updated, saveErr := r.Repo.ApplyAccountMutation(ctx, plat, acc.ID, mut)
+		mu.Unlock()
+		if saveErr != nil {
+			return saveErr
+		}
+		if force || returnSnap {
+			if snap, sErr := r.BuildPlatformSnapshot(ctx, plat); sErr == nil {
+				builtSnap = snap
+				hasSnap = true
+				if r.Env != nil {
+					r.Env.Broadcast("ai.platform.updated", snap)
+				}
+			}
+			r.spawnBg(func(bgCtx context.Context) {
+				if bgCtx.Err() != nil {
+					return
+				}
+				r.Usage.OnQuotaUpdated(bgCtx, plat, updated, prevQuota, prevAnchor)
+				if bgCtx.Err() != nil {
+					return
+				}
+				r.BroadcastOverview()
+			})
+			return nil
+		}
+		r.Usage.OnQuotaUpdated(ctx, plat, updated, prevQuota, prevAnchor)
+		r.NotifyPlatformChanged(plat)
+		return nil
+	})
+	if err != nil {
+		return spi.PlatformSnapshot{}, err
+	}
+	if !returnSnap {
+		return spi.PlatformSnapshot{}, nil
+	}
+	if hasSnap {
+		return builtSnap, nil
+	}
+	return r.BuildPlatformSnapshot(ctx, plat)
+}
+
+func (r *Runtime) TriggerRefreshAll(ctx context.Context, scope string) {
+	sc := strings.ToLower(strings.TrimSpace(scope))
+	nowMs := time.Now().UnixMilli()
+	var targets []automation.RefreshTarget
+	for _, plug := range r.AllPlugins() {
+		plat := plug.Descriptor().ID
+		if sc != "" && sc != "all" && sc != plat {
+			continue
+		}
+		accs, _ := r.Repo.ListAccounts(ctx, plat)
+		rf, hasFilter := plug.(spi.RefreshFilterCapable)
+		for _, a := range accs {
+			proj := plug.ProjectAccount(a, nowMs)
+			if !proj.CanRefresh {
+				continue
+			}
+			if hasFilter && !rf.ShouldAutoRefreshAccount(ctx, a, true) {
+				continue
+			}
+			targets = append(targets, automation.RefreshTarget{
+				Platform:  plat,
+				AccountID: a.ID,
+				Label:     spi.NonEmptyOr(proj.Title, spi.NonEmptyOr(a.DisplayName, a.Identity)),
+			})
+		}
+	}
+	r.Automation.LaunchAsyncRefreshTargets("refresh_all", targets, true)
+}
+
+func (r *Runtime) SwitchAccount(ctx context.Context, platformID, accountID string, opts spi.SwitchOptions) (spi.SwitchResult, error) {
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	plug, ok := r.Plugin(plat)
+	if !ok {
+		return spi.SwitchResult{}, fmt.Errorf("未注册的 AI 平台: %s", plat)
+	}
+	swMu := r.Env.LockForPlatformSwitch(plat)
+	swMu.Lock()
+	defer swMu.Unlock()
+
+	acc, found, err := r.Repo.GetAccount(ctx, plat, accountID)
+	if err != nil {
+		return spi.SwitchResult{}, err
+	}
+	if !found {
+		return spi.SwitchResult{}, errors.New("目标账号不存在")
+	}
+	opts.Platform = plat
+	opts.AccountID = acc.ID
+	if opts.Trigger == "" {
+		opts.Trigger = "manual"
+	}
+
+	res, err := plug.SwitchAccount(ctx, acc, opts)
+	if err != nil {
+		return spi.SwitchResult{}, err
+	}
+	_ = r.Repo.SetActiveAccountID(ctx, plat, acc.ID)
+	_ = r.Repo.TouchLastSwitched(ctx, plat, acc.ID)
+	if r.Automation != nil && r.Automation.Safety != nil {
+		label := spi.NonEmptyOr(res.AccountLabel, spi.NonEmptyOr(acc.DisplayName, acc.Identity))
+		r.Automation.Safety.RecordHistory(ctx, spi.SwitchHistoryEntry{
+			Platform:      plat,
+			AccountID:     acc.ID,
+			AccountLabel:  label,
+			Trigger:       spi.NonEmptyOr(opts.Trigger, "manual"),
+			WrittenTarget: res.WrittenTarget,
+			SnapshotID:    res.SnapshotID,
+			CreatedAt:     time.Now().UnixMilli(),
+		})
+	}
+	if uc, ok := plug.(spi.UsageCapable); ok {
+		accs, _ := r.Repo.ListAccounts(ctx, plat)
+		scope := plat
+		if acc.PartitionKey != "" {
+			scope = acc.PartitionKey
+		}
+		r.RecordUsageTimeline(scope, uc.UsageAccountKey(acc), time.Now().UnixMilli(), len(accs))
+	}
+	r.InvalidateReconcileCache()
+	r.NotifyPlatformChanged(plat)
+	return res, nil
+}
+
+func (r *Runtime) ImportLocal(ctx context.Context, platformID, target string) ([]spi.StoredAccount, error) {
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	plug, ok := r.Plugin(plat)
+	if !ok {
+		return nil, fmt.Errorf("未注册的 AI 平台: %s", plat)
+	}
+	cmds, err := plug.ImportLocal(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]spi.StoredAccount, 0, len(cmds))
+	for _, cmd := range cmds {
+		cmd.Platform = plat
+		acc, _, uErr := r.Repo.UpsertAccount(ctx, cmd)
+		if uErr == nil {
+			out = append(out, acc)
+		}
+	}
+	r.InvalidateReconcileCache()
+	r.NotifyPlatformChanged(plat)
+	return out, nil
+}
+
+func (r *Runtime) ImportAllLocal(ctx context.Context) (spi.OverviewSnapshot, int) {
+	plugins := r.AllPlugins()
+	type importRes struct {
+		plat string
+		cmds []spi.UpsertAccountCmd
+	}
+	results := make([]importRes, len(plugins))
+	if len(plugins) > 0 {
+		var wg sync.WaitGroup
+		wg.Add(len(plugins))
+		for i, plug := range plugins {
+			go func(idx int, p spi.PlatformPlugin) {
+				defer wg.Done()
+				cmds, err := p.ImportLocal(ctx, "")
+				if err == nil && len(cmds) > 0 {
+					results[idx] = importRes{plat: p.Descriptor().ID, cmds: cmds}
+				}
+			}(i, plug)
+		}
+		wg.Wait()
+	}
+
+	imported := 0
+	for _, res := range results {
+		for _, cmd := range res.cmds {
+			cmd.Platform = res.plat
+			if _, _, uErr := r.Repo.UpsertAccount(ctx, cmd); uErr == nil {
+				imported++
+			}
+		}
+	}
+	r.InvalidateReconcileCache()
+	ov := r.BuildOverview(ctx)
+	r.BroadcastOverviewWith(ov)
+	if len(plugins) > 0 {
+		var bwg sync.WaitGroup
+		bwg.Add(len(plugins))
+		for _, plug := range plugins {
+			go func(id string) {
+				defer bwg.Done()
+				r.BroadcastPlatform(id)
+			}(plug.Descriptor().ID)
+		}
+		bwg.Wait()
+	}
+	return ov, imported
+}
