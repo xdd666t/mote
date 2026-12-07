@@ -52,3 +52,15 @@ func TestT3CodeShadowAuthPreservesExtraKeysAndCacheKey(t *testing.T) {
 		t.Fatalf("expected updated access_token, got %+v", toks)
 	}
 }
+
+func TestT3CodeRPCContractsHaveConcreteResponseTypes(t *testing.T) {
+	fc := New().Contract()
+	if len(fc.RPCSchemas) == 0 {
+		t.Fatal("expected non-empty RPCSchemas")
+	}
+	for _, s := range fc.RPCSchemas {
+		if s.RespTS == "" || s.RespTS == "unknown" || s.RespTS == "any" {
+			t.Fatalf("RPC %s must declare a concrete RespTS, got %q", s.Method, s.RespTS)
+		}
+	}
+}

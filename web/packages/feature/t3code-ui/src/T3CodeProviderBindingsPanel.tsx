@@ -23,8 +23,8 @@ export const T3CodeProviderBindingsModal: React.FC<{
     setLoading(true);
     try {
       const [ws, us] = await Promise.all([
-        env.backend.call("t3code.listProviders", { t3InstanceId: "__default__" }) as Promise<T3CodeProviderWorkspaceView>,
-        env.backend.call("t3code.usageSummary", { instanceId: "__default__", rangeDays: 30 }) as Promise<T3CodeUsageSummaryResponse>,
+        env.backend.call("t3code.listProviders", { t3InstanceId: "__default__" }),
+        env.backend.call("t3code.usageSummary", { instanceId: "__default__", rangeDays: 30 }),
       ]);
       setWorkspace(ws);
       setUsage(us);
@@ -58,13 +58,13 @@ export const T3CodeProviderBindingsModal: React.FC<{
     }
     setBusyId(prov.instanceId);
     try {
-      const ws = (await env.backend.call("t3code.bindProvider", {
+      const ws = await env.backend.call("t3code.bindProvider", {
         t3InstanceId: "__default__",
         providerInstanceId: prov.instanceId,
         driver: prov.driver,
         displayName: prov.displayName,
         accountId,
-      })) as T3CodeProviderWorkspaceView;
+      });
       setWorkspace(ws);
       showMoteToast(`已绑定 ${prov.displayName} Provider 凭据`);
     } catch (err) {
@@ -77,10 +77,10 @@ export const T3CodeProviderBindingsModal: React.FC<{
   const handleRemove = async (prov: T3CodeProviderInstanceView) => {
     setBusyId(prov.instanceId);
     try {
-      const ws = (await env.backend.call("t3code.removeProvider", {
+      const ws = await env.backend.call("t3code.removeProvider", {
         t3InstanceId: "__default__",
         providerInstanceId: prov.instanceId,
-      })) as T3CodeProviderWorkspaceView;
+      });
       setWorkspace(ws);
       showMoteToast(`已解除 ${prov.displayName} 绑定`);
     } catch (err) {

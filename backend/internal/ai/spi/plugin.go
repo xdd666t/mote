@@ -163,7 +163,7 @@ type PlatformPlugin interface {
 	LaunchClient(ctx context.Context, target string) error
 }
 
-// --- 9 个按需实现的可选能力接口（Interface Segregation）---
+// --- 按需实现的可选能力接口（Interface Segregation）---
 
 type OAuthCapable interface {
 	StartOAuth(ctx context.Context, req StartOAuthReq) (OAuthSessionView, error)
