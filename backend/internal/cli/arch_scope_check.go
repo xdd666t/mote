@@ -19,7 +19,6 @@ var autonomousWorkshopIDs = map[string]bool{
 	"cursor":      true,
 	"systools":    true,
 	"freebies":    true,
-	"boundless":   true,
 }
 
 // CheckScopeBoundaries 校验当前工作区（及可选 base 分支差集）的全部变更文件是否严格落在指定模块边界内。

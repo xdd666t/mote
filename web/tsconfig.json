@@ -19,7 +19,6 @@
     { "path": "./packages/feature/qoder-ui" },
     { "path": "./packages/feature/kiro-ui" },
     { "path": "./packages/feature/cursor-ui" },
-    { "path": "./packages/feature/boundless-ui" },
     { "path": "./packages/feature/systools-ui" },
     { "path": "./packages/feature/freebies-ui" },
     { "path": "./packages/feature/settings-ui" },

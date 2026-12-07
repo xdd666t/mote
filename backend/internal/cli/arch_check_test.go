@@ -70,7 +70,7 @@ func TestWebBoundariesCatchAllEscapeAndIsolationViolations(t *testing.T) {
 }`)
 
 	// 1. feature 反向导入 app-shell + 深层穿透 + 相对路径越狱 + 动态 import 跨包 + 跨模块 RPC + 已清退 fe-smart-dialog + 绕过 design-system 直连 radix/sonner
-	mustWriteFile(t, filepath.Join(pkgs, "feature", "boundless-ui", "src", "bad.ts"), `
+	mustWriteFile(t, filepath.Join(pkgs, "feature", "freebies-ui", "src", "bad.ts"), `
 import { ShellPage } from "@mote/app-shell";
 import { x } from "@mote/feature-systools-ui/src/secret";
 import { y } from "../../../systools-ui/src/leak";
@@ -89,8 +89,8 @@ import { toast } from 'sonner';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { createStore } from 'zustand/vanilla';
-import { BoundlessToolboxSection } from '@mote/feature-boundless-ui';
-void React; void toast; void Dialog; void useQuery; void createStore; void BoundlessToolboxSection;
+import { FreebiesPage } from '@mote/feature-freebies-ui';
+void React; void toast; void Dialog; void useQuery; void createStore; void FreebiesPage;
 `)
 
 	// 3. core 向上依赖 domain
@@ -119,11 +119,11 @@ export const g = ghost;
 		"feature/* 禁止反向依赖壳层",
 		"禁止绕过 index.ts 深层穿透导入内部路径",
 		"禁止引入已清退的 fe-smart-dialog",
-		"禁止绕过 @mote/core-design-system 直连底层 UI 基元 (feature/boundless-ui/src/bad.ts -> @radix-ui/react-popover)",
-		"禁止绕过 @mote/core-design-system 直连底层 UI 基元 (feature/boundless-ui/src/bad.ts -> sonner)",
+		"禁止绕过 @mote/core-design-system 直连底层 UI 基元 (feature/freebies-ui/src/bad.ts -> @radix-ui/react-popover)",
+		"禁止绕过 @mote/core-design-system 直连底层 UI 基元 (feature/freebies-ui/src/bad.ts -> sonner)",
 		"禁止相对路径越狱跨包导入",
 		"禁止前端 feature 跨包直连",
-		"禁止模块 boundless-ui 跨模块调用 ai.* RPC/事件",
+		"禁止模块 freebies-ui 跨模块调用 ai.* RPC/事件",
 		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> react)",
 		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> sonner)",
 		"domain 包禁止导入 UI/React 框架依赖 (domain/src/bad_domain.ts -> @radix-ui/react-dialog)",

@@ -166,7 +166,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		pl = decodePayload(acc)
 	}
 
-	label := spi.NonEmptyOr(acc.DisplayName, acc.Identity)
+	label := spi.NonEmptyOr(acc.Identity, acc.DisplayName)
 	taskID := "sw_" + spi.RandomHex(4)
 	if p.svc.SwitchSafety != nil {
 		p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "正在校验凭据与留存切前快照")

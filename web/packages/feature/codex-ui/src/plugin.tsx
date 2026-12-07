@@ -4,6 +4,7 @@ import { CodexAccountCard } from "./CodexAccountCard";
 import { CodexDetailBody } from "./CodexDetailBody";
 import { CodexIcon } from "./CodexIcon";
 import { CodexRefreshStrategyExtra } from "./CodexRefreshStrategyExtra";
+import { CodexWakeupToolbarExtra } from "./CodexWakeupToolbarExtra";
 import {
   ActiveCodexSummary,
   CodexApiKeyImportForm,
@@ -102,7 +103,7 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
     return {
       platform: "codex",
       id: acc.id,
-      title: maskIdentity(acc.displayName || acc.identity, ctx.privacyMode),
+      title: maskIdentity(rawIdentity, ctx.privacyMode),
       rawIdentity,
       planLabel: codexPlanLabel(acc),
       isActive: ctx.isActive,
@@ -137,7 +138,7 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
     return {
       platform: "codex",
       id: acc.id,
-      title: maskIdentity(acc.displayName || acc.identity, ctx.privacyMode),
+      title: maskIdentity(rawIdentity, ctx.privacyMode),
       rawIdentity,
       groupName: ctx.groupName,
       tags: acc.tags,
@@ -159,6 +160,7 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
   renderAccountMetaExtra: (ctx) => <CodexApiKeyMetaExtra ctx={ctx} />,
   renderOverviewActiveBody: (ctx) => <ActiveCodexSummary ctx={ctx} />,
   renderTaskbarFloatingBody: (ctx) => <FloatingCodexBody ctx={ctx} />,
+  renderPlatformToolbarExtra: (ctx) => <CodexWakeupToolbarExtra ctx={ctx} />,
   renderImportTab: (ctx) => <CodexApiKeyImportForm ctx={ctx} />,
   renderAutoGuardSection: (ctx) => <CodexAutoGuardSection ctx={ctx} />,
   renderLinkageSettingsSection: (ctx) => <CodexLinkageSection ctx={ctx} />,

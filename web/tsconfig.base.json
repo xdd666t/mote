@@ -36,7 +36,6 @@
       "@mote/feature-qoder-ui": ["./packages/feature/qoder-ui/src/index.ts"],
       "@mote/feature-kiro-ui": ["./packages/feature/kiro-ui/src/index.ts"],
       "@mote/feature-cursor-ui": ["./packages/feature/cursor-ui/src/index.ts"],
-      "@mote/feature-boundless-ui": ["./packages/feature/boundless-ui/src/index.ts"],
       "@mote/feature-systools-ui": ["./packages/feature/systools-ui/src/index.ts"],
       "@mote/feature-freebies-ui": ["./packages/feature/freebies-ui/src/index.ts"],
       "@mote/feature-settings-ui": ["./packages/feature/settings-ui/src/index.ts"],

@@ -25,6 +25,7 @@ type Plugin struct {
 	AuthBaseURL      string
 	CheckURL         string
 	SubscriptionsURL string
+	ResponsesURL     string
 	OAuthClientID    string
 
 	oauthDiscoveryMu sync.Mutex
@@ -32,6 +33,9 @@ type Plugin struct {
 
 	oauthMu sync.Mutex
 	pending *pendingOAuth
+
+	wakeupMu     sync.Mutex
+	wakeupCancel context.CancelFunc
 
 	scanner    *rolloutScanner
 	calibrator *usage.QuotaCalibrator
@@ -68,6 +72,7 @@ func New() *Plugin {
 		AuthBaseURL:      "https://auth.openai.com",
 		CheckURL:         "https://chatgpt.com/backend-api/accounts/check/v4-2023-04-27",
 		SubscriptionsURL: "https://chatgpt.com/backend-api/subscriptions",
+		ResponsesURL:     DefaultResponsesURL,
 		reconciles:       make(map[string]usage.LiveReconcileRecord),
 	}
 }
@@ -95,9 +100,20 @@ func (p *Plugin) Contract() contract.FeatureContract {
 		RPCPrefixes: []string{"codex."},
 		RPCSchemas: []contract.RPCSchemaEntry{
 			{Method: "codex.upsertApiKey", ReqTS: "{ id?: string; name?: string; apiKey?: string; baseUrl?: string; model?: string; notes?: string }", RespTS: "{ accountId: string }"},
+			{Method: "codex.wakeupAccounts", ReqTS: "{ accountIds: string[]; prompt?: string; model?: string; reasoningEffort?: string; refreshAfter?: boolean }", RespTS: "{ total: number; successCount: number; failureCount: number; cancelled?: boolean; model: string; prompt: string; durationMs: number; records: Array<{ accountId: string; email: string; workspaceName?: string; success: boolean; httpStatus?: number; model: string; reasoningEffort: string; reply?: string; error?: string; quotaRefreshError?: string; durationMs: number }> }"},
+			{Method: "codex.cancelWakeup", ReqTS: "Record<string, never>", RespTS: "{ cancelled: boolean }"},
 		},
 		FrontendPkg:      "feature/codex-ui",
 		TraceConstPrefix: "CODEX",
+		Trace: &contract.TraceNamespace{
+			Prefix: "codex",
+			Defaults: map[string]string{
+				"codex.wakeup_model":            DefaultWakeupModel,
+				"codex.wakeup_reasoning_effort": DefaultWakeupReasoningEffort,
+				"codex.wakeup_prompt":           "",
+				"codex.wakeup_sort_by":          "hourly",
+			},
+		},
 	}
 }
 
@@ -115,6 +131,16 @@ func (p *Plugin) RegisterRPC(reg contract.RPCRegistrar) {
 			p.svc.Events.NotifyPlatformChanged(PlatformID)
 		}
 		return map[string]any{"accountId": acc.ID}, nil
+	})
+	reg.Register("codex.wakeupAccounts", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		in, err := contract.DecodeParams[WakeupAccountsInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		return p.WakeupAccounts(ctx, in)
+	})
+	reg.Register("codex.cancelWakeup", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return map[string]any{"cancelled": p.CancelWakeup()}, nil
 	})
 }
 
@@ -264,7 +290,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 			if rawMatchesAccount(raw, a, pl, creds) {
 				matchedID = a.ID
 				st.ActiveAccountID = a.ID
-				st.ActiveLabel = spi.NonEmptyOr(a.DisplayName, a.Identity)
+				st.ActiveLabel = spi.NonEmptyOr(a.Identity, a.DisplayName)
 				st.DiskMatched = true
 				break
 			}
@@ -274,7 +300,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 		st.ActiveAccountID = activeID
 		for _, a := range accs {
 			if a.ID == activeID {
-				st.ActiveLabel = spi.NonEmptyOr(a.DisplayName, a.Identity)
+				st.ActiveLabel = spi.NonEmptyOr(a.Identity, a.DisplayName)
 				break
 			}
 		}

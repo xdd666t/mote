@@ -58,9 +58,6 @@ func (g *RuntimeGraph) Shutdown(ctx context.Context) error {
 		if g.FreebiesRuntime != nil {
 			runStep(func() { _ = g.FreebiesRuntime.Shutdown(shutCtx) })
 		}
-		if g.BoundlessRuntime != nil {
-			runStep(func() { _ = g.BoundlessRuntime.Shutdown(shutCtx) })
-		}
 		if g.WebdavRuntime != nil {
 			runStep(func() { _ = g.WebdavRuntime.Shutdown(shutCtx) })
 		}
