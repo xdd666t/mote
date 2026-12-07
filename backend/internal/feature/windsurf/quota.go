@@ -89,12 +89,12 @@ func extractWindsurfQuota(resp map[string]any, nowMs int64) (Quota, string, stri
 	}
 
 	// Windsurf credits are commonly returned in hundredths (e.g., 50000 = 500 credits) or direct credits.
-	// Normalize if > 10000 to keep consistent compact display while preserving accurate percentage.
-	normalizeCredit := func(v float64) float64 {
-		if v >= 10000 {
-			return v / 100.0
+	// Normalize each (avail, used) pair with a single shared divisor so avail=50000, used=1500 becomes 500 vs 15 instead of 500 vs 1500.
+	normalizeCreditPair := func(avail, used float64) (float64, float64) {
+		if avail >= 10000 || used >= 10000 {
+			return avail / 100.0, used / 100.0
 		}
-		return v
+		return avail, used
 	}
 
 	availPrompt, hasAvailPrompt := pickNum(planStatus, "availablePromptCredits", "available_prompt_credits")
@@ -103,11 +103,11 @@ func extractWindsurfQuota(resp map[string]any, nowMs int64) (Quota, string, stri
 		availPrompt, hasAvailPrompt = pickNum(planInfo, "monthlyPromptCredits", "monthly_prompt_credits")
 	}
 	if hasAvailPrompt && availPrompt > 0 {
-		tot := normalizeCredit(availPrompt)
-		used := 0.0
+		rawUsed := 0.0
 		if hasUsedPrompt {
-			used = normalizeCredit(usedPrompt)
+			rawUsed = usedPrompt
 		}
+		tot, used := normalizeCreditPair(availPrompt, rawUsed)
 		rem := math.Max(0, tot-used)
 		pct := hostenv.ClampQuotaInt(int(math.Round(rem / tot * 100)))
 		q.PromptCredits = CreditBucket{Used: used, Total: tot, Remaining: rem, Percentage: pct, Present: true}
@@ -118,11 +118,11 @@ func extractWindsurfQuota(resp map[string]any, nowMs int64) (Quota, string, stri
 	availFlex, hasAvailFlex := pickNum(planStatus, "availableFlexCredits", "available_flex_credits", "availableFlowCredits", "available_flow_credits")
 	usedFlex, hasUsedFlex := pickNum(planStatus, "usedFlexCredits", "used_flex_credits", "usedFlowCredits", "used_flow_credits")
 	if hasAvailFlex && availFlex > 0 {
-		tot := normalizeCredit(availFlex)
-		used := 0.0
+		rawUsed := 0.0
 		if hasUsedFlex {
-			used = normalizeCredit(usedFlex)
+			rawUsed = usedFlex
 		}
+		tot, used := normalizeCreditPair(availFlex, rawUsed)
 		rem := math.Max(0, tot-used)
 		pct := hostenv.ClampQuotaInt(int(math.Round(rem / tot * 100)))
 		q.AddOnCredits = CreditBucket{Used: used, Total: tot, Remaining: rem, Percentage: pct, Present: true}
@@ -285,12 +285,16 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	if creds.DevinAuth1Token != "" {
 		ref, rErr := p.fullRefreshFromAuth1(ctx, creds.DevinAuth1Token)
 		if rErr != nil {
-			if strings.HasPrefix(rErr.Error(), "REAUTH:") {
-				reauth := true
-				reason := strings.TrimSpace(strings.TrimPrefix(rErr.Error(), "REAUTH:"))
-				return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason}, errors.New(reason)
+			errMsg := rErr.Error()
+			if strings.Contains(errMsg, "HTTP 429") && p.svc.Host != nil {
+				p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "windsurf_429", true)
 			}
-			return spi.AccountMutation{}, rErr
+			if strings.HasPrefix(errMsg, "REAUTH:") {
+				reauth := true
+				reason := strings.TrimSpace(strings.TrimPrefix(errMsg, "REAUTH:"))
+				return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason, QuotaError: &reason, TouchedRefreshed: true}, errors.New(reason)
+			}
+			return spi.AccountMutation{QuotaError: &errMsg, TouchedRefreshed: true}, rErr
 		}
 		creds.APIKey = ref.IDEToken
 		creds.DevinAuth1Token = ref.Auth1Token
@@ -322,12 +326,19 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	}
 
 	if err != nil {
-		if strings.HasPrefix(err.Error(), "REAUTH:") {
-			reauth := true
-			reason := strings.TrimSpace(strings.TrimPrefix(err.Error(), "REAUTH:"))
-			return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason}, errors.New(reason)
+		errMsg := err.Error()
+		if strings.Contains(errMsg, "HTTP 429") && p.svc.Host != nil {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "windsurf_429", true)
 		}
-		return spi.AccountMutation{}, err
+		if strings.HasPrefix(errMsg, "REAUTH:") {
+			reauth := true
+			reason := strings.TrimSpace(strings.TrimPrefix(errMsg, "REAUTH:"))
+			return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason, QuotaError: &reason, TouchedRefreshed: true}, errors.New(reason)
+		}
+		return spi.AccountMutation{QuotaError: &errMsg, TouchedRefreshed: true}, err
+	}
+	if p.svc.Host != nil {
+		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 	}
 
 	q, email, name := extractWindsurfQuota(statusResp, nowMs)

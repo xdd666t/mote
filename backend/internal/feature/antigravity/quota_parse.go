@@ -203,7 +203,7 @@ func buildQuota(modelsPayload, summaryPayload map[string]any, tierLabel, tierID,
 	if modelsMap, ok := modelsPayload["models"].(map[string]any); ok {
 		for name, ri := range modelsMap {
 			low := strings.ToLower(name)
-			if strings.Contains(low, "argon") || (!strings.Contains(low, "gemini") && !strings.Contains(low, "claude") && !strings.Contains(low, "carbon") && !strings.Contains(low, "gpt")) {
+			if strings.Contains(low, "argon") || (!strings.Contains(low, "gemini") && !strings.Contains(low, "claude") && !strings.Contains(low, "carbon") && !strings.Contains(low, "neon") && !strings.Contains(low, "hydrogen") && !strings.Contains(low, "orchestrator") && !strings.Contains(low, "gpt")) {
 				continue
 			}
 			im, _ := ri.(map[string]any)

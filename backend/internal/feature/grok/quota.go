@@ -3,10 +3,12 @@ package grok
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,14 +22,15 @@ func (p *Plugin) cliProxyGet(ctx context.Context, rawURL, accessToken string) (m
 	if err != nil {
 		return nil, 0, err
 	}
+	ver := p.resolvedClientVersion()
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(accessToken))
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("x-xai-token-auth", "xai-grok-cli")
-	req.Header.Set("x-grok-cli-version", defaultGrokClientVersion)
-	req.Header.Set("x-grok-client-version", defaultGrokClientVersion)
+	req.Header.Set("x-grok-cli-version", ver)
+	req.Header.Set("x-grok-client-version", ver)
 	req.Header.Set("x-grok-client-surface", "grok-cli")
 	req.Header.Set("x-grok-client-identifier", "mote-toolbox")
-	req.Header.Set("User-Agent", "grok-cli/"+defaultGrokClientVersion)
+	req.Header.Set("User-Agent", "grok-cli/"+ver)
 
 	resp, err := p.httpClient(ctx).Do(req)
 	if err != nil {
@@ -210,6 +213,82 @@ func activeSubscription(root map[string]any) map[string]any {
 	return first
 }
 
+func parseProductUsageItem(m map[string]any, productKey string) (ProductUsage, bool) {
+	if m == nil {
+		return ProductUsage{}, false
+	}
+	product := spi.NonEmptyOr(
+		hostenv.FirstString(m, "product", "name", "productName", "productId"),
+		strings.TrimSpace(productKey),
+	)
+	if product == "" {
+		return ProductUsage{}, false
+	}
+	usageObj, _ := m["usage"].(map[string]any)
+	used, total, remaining := creditBagAmounts(m)
+	if used == nil && total == nil && remaining == nil && usageObj != nil {
+		used, total, remaining = creditBagAmounts(usageObj)
+	}
+	var usagePct *float64
+	pickPct := func(src map[string]any) *float64 {
+		if src == nil {
+			return nil
+		}
+		for _, k := range []string{"usagePercent", "usedPercent", "usage_percent", "used_percent"} {
+			if raw, ok := src[k]; ok {
+				if f, okNum := jsonNumber(raw); okNum {
+					clamped := math.Min(100, math.Max(0, f))
+					return &clamped
+				}
+			}
+		}
+		return nil
+	}
+	usagePct = pickPct(m)
+	if usagePct == nil {
+		usagePct = pickPct(usageObj)
+	}
+	if usagePct == nil && used != nil && total != nil && *total > 0 {
+		pct := math.Min(100, math.Max(0, (math.Max(0, *used) / *total)*100.0))
+		usagePct = &pct
+	}
+	return ProductUsage{
+		Product:      product,
+		UsagePercent: usagePct,
+		Used:         used,
+		Total:        total,
+		Remaining:    remaining,
+	}, true
+}
+
+func parseProductUsages(raw any) []ProductUsage {
+	var out []ProductUsage
+	switch v := raw.(type) {
+	case []any:
+		for _, el := range v {
+			if m, ok := el.(map[string]any); ok {
+				if item, okItem := parseProductUsageItem(m, ""); okItem {
+					out = append(out, item)
+				}
+			}
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for k := range v {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if m, ok := v[k].(map[string]any); ok {
+				if item, okItem := parseProductUsageItem(m, k); okItem {
+					out = append(out, item)
+				}
+			}
+		}
+	}
+	return out
+}
+
 func parseGrokQuota(billing, subscriptions, cliUser, taskUsage map[string]any) Quota {
 	cfg := billing
 	if c, ok := billing["config"].(map[string]any); ok {
@@ -308,6 +387,16 @@ func parseGrokQuota(billing, subscriptions, cliUser, taskUsage map[string]any) Q
 		}
 	}
 
+	var products []ProductUsage
+	for _, src := range []any{cfg["productUsage"], cfg["product_usage"], cfg["products"], billing["productUsage"], billing["product_usage"]} {
+		if src != nil {
+			if parsed := parseProductUsages(src); len(parsed) > 0 {
+				products = parsed
+				break
+			}
+		}
+	}
+
 	q := Quota{
 		Plan:                 normalizeGrokPlan(tier, AuthModeOAuth),
 		SubscriptionStatus:   hostenv.FirstString(sub, "status"),
@@ -322,6 +411,7 @@ func parseGrokQuota(billing, subscriptions, cliUser, taskUsage map[string]any) Q
 		OnDemandUsedCents:    jsonCents(cfg["onDemandUsed"]),
 		OnDemandCapCents:     jsonCents(cfg["onDemandCap"]),
 		PrepaidBalanceCents:  jsonCents(cfg["prepaidBalance"]),
+		Products:             products,
 		UpdatedAt:            time.Now().UnixMilli(),
 	}
 	if taskUsage != nil {
@@ -343,9 +433,47 @@ func (p *Plugin) fetchQuotaBundle(ctx context.Context, pl Payload, accessToken s
 		return Quota{}, &httpStatusErr{status: status, msg: "查询 Grok 账单额度失败: " + err.Error()}
 	}
 	cliUser, _, _ := p.cliProxyGet(ctx, p.billingBase()+"/v1/user?include=subscription", accessToken)
-	subs, _, _ := p.webProxyGet(ctx, p.webBase()+"/rest/subscriptions", accessToken, pl.UserID, "grok-cli/"+defaultGrokClientVersion)
+	subs, _, _ := p.webProxyGet(ctx, p.webBase()+"/rest/subscriptions", accessToken, pl.UserID, "grok-cli/"+p.resolvedClientVersion())
 	tasks, _, _ := p.webProxyGet(ctx, p.webBase()+"/rest/tasks/usage", accessToken, pl.UserID, "Grok Build")
 	return parseGrokQuota(billing, subs, cliUser, tasks), nil
+}
+
+func (p *Plugin) ensureFreshOAuthForSwitch(ctx context.Context, acc spi.StoredAccount, pl Payload, creds Credentials) (Payload, Credentials, error) {
+	if pl.AuthMode == AuthModeAPIKey {
+		return pl, creds, nil
+	}
+	nowSec := time.Now().Unix()
+	needRefresh := creds.AccessToken == "" || (pl.ExpiresAt > 0 && nowSec >= pl.ExpiresAt-300)
+	if !needRefresh || strings.TrimSpace(creds.RefreshToken) == "" {
+		return pl, creds, nil
+	}
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
+	tr, err := p.refreshOIDCToken(ctx, creds.RefreshToken, pl.TokenEndpoint, pl.OIDCClientID)
+	if err != nil {
+		if strings.TrimSpace(creds.AccessToken) != "" && (pl.ExpiresAt == 0 || pl.ExpiresAt > nowSec+60) {
+			return pl, creds, nil
+		}
+		return pl, creds, fmt.Errorf("切号前刷新 Grok OIDC 令牌失败: %w", err)
+	}
+	if strings.TrimSpace(tr.AccessToken) != "" {
+		creds.AccessToken = strings.TrimSpace(tr.AccessToken)
+	}
+	if strings.TrimSpace(tr.RefreshToken) != "" {
+		creds.RefreshToken = strings.TrimSpace(tr.RefreshToken)
+	}
+	if tr.ExpiresIn > 0 {
+		pl.ExpiresAt = time.Now().Unix() + tr.ExpiresIn
+	}
+	if p.svc.Store != nil && acc.ID != "" {
+		sealed := p.sealCredentials(creds)
+		_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+			CredentialsSealed: &sealed,
+			Payload:           hostenv.MustMarshalJSON(pl),
+		})
+	}
+	return pl, creds, nil
 }
 
 type httpStatusErr struct {
@@ -374,6 +502,9 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason}, nil
 	}
 
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
 	needRefresh := creds.AccessToken == "" || (pl.ExpiresAt > 0 && time.Now().Unix() >= pl.ExpiresAt-300)
 	credsUpdated := false
 	if needRefresh && creds.RefreshToken != "" {
@@ -391,7 +522,8 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 
 	q, err := p.fetchQuotaBundle(ctx, pl, creds.AccessToken)
 	if err != nil {
-		if stErr, ok := err.(*httpStatusErr); ok && (stErr.status == http.StatusUnauthorized || stErr.status == http.StatusForbidden) {
+		var stErr *httpStatusErr
+		if errors.As(err, &stErr) && stErr.status == http.StatusUnauthorized {
 			if !credsUpdated && creds.RefreshToken != "" {
 				if tr, rErr := p.refreshOIDCToken(ctx, creds.RefreshToken, pl.TokenEndpoint, pl.OIDCClientID); rErr == nil {
 					creds.AccessToken = strings.TrimSpace(tr.AccessToken)
@@ -408,13 +540,34 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		}
 	}
 	if err != nil {
-		if stErr, ok := err.(*httpStatusErr); ok && (stErr.status == http.StatusUnauthorized || stErr.status == http.StatusForbidden) {
-			reauth := true
-			reason := "Grok 登录态已失效，请重新授权"
-			return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason, QuotaError: &reason}, nil
+		var stErr *httpStatusErr
+		if errors.As(err, &stErr) {
+			if stErr.status == http.StatusTooManyRequests && p.svc.Host != nil {
+				p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "grok_429", false)
+			}
+			if stErr.status == http.StatusUnauthorized {
+				reauth := true
+				reason := "Grok 登录态已失效，请重新授权"
+				mut := spi.AccountMutation{
+					RequiresReauth:   &reauth,
+					ReauthReason:     &reason,
+					QuotaError:       &reason,
+					TouchedRefreshed: true,
+				}
+				return mut, nil
+			}
 		}
 		errMsg := err.Error()
-		return spi.AccountMutation{QuotaError: &errMsg}, err
+		mut := spi.AccountMutation{QuotaError: &errMsg, TouchedRefreshed: true}
+		if credsUpdated {
+			sealed := p.sealCredentials(creds)
+			mut.CredentialsSealed = &sealed
+			mut.Payload = hostenv.MustMarshalJSON(pl)
+		}
+		return mut, err
+	}
+	if p.svc.Host != nil {
+		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 	}
 
 	pl.PlanType = spi.NonEmptyOr(q.Plan, pl.PlanType)

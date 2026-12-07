@@ -20,13 +20,15 @@ import (
 )
 
 type Plugin struct {
-	svc            spi.RuntimeServices
-	OIDCIssuerURL  string
-	BillingBaseURL string
-	GrokWebBaseURL string
+	svc                spi.RuntimeServices
+	OIDCIssuerURL      string
+	BillingBaseURL     string
+	GrokWebBaseURL     string
+	VersionRegistryURL string
 
-	oauthMu sync.Mutex
-	pending *pendingOAuth
+	verCache clientVersionCache
+	oauthMu  sync.Mutex
+	pending  *pendingOAuth
 }
 
 var (
@@ -339,7 +341,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	exe := p.ResolveExecutable(custom)
 	authPath := filepath.Join(p.defaultGrokHome(), "auth.json")
 	authExists := hostenv.FileExistsRegular(authPath)
-	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyImageRunning([]string{"grok.exe"})
+	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyImageRunning(grokProcessNames())
 
 	st := spi.ClientStatus{
 		Platform:        PlatformID,

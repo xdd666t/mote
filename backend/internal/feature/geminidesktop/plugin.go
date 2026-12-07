@@ -144,6 +144,17 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 				return spi.ExecutableTarget{InstallKind: "exe", ExePath: cand}
 			}
 		}
+	} else if runtime.GOOS == "windows" && p.svc.Host != nil {
+		local := p.svc.Host.LocalAppDir()
+		for _, cand := range []string{
+			filepath.Join(local, "Google", "Gemini", "Gemini.exe"),
+			filepath.Join(local, "Programs", "Gemini", "Gemini.exe"),
+			filepath.Join(local, "Gemini", "Gemini.exe"),
+		} {
+			if hostenv.FileExistsRegular(cand) {
+				return spi.ExecutableTarget{InstallKind: "exe", ExePath: cand}
+			}
+		}
 	}
 	return spi.ExecutableTarget{InstallKind: "none"}
 }

@@ -79,6 +79,9 @@ func (p *Plugin) GetCheckinStatus(ctx context.Context, acc spi.StoredAccount) (s
 }
 
 func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi.CheckinState, error) {
+	if p.svc.Proxy != nil {
+		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	}
 	pl := decodePayload(acc)
 	if !specForPartition(pl.Partition).IsCN {
 		return spi.CheckinState{}, errors.New("仅 CodeBuddy CN（国内版）支持每日签到")
@@ -162,7 +165,11 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 			})
 			continue
 		}
-		st, cErr := p.PerformCheckin(ctx, acc)
+		accCtx := ctx
+		if p.svc.Proxy != nil {
+			accCtx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+		}
+		st, cErr := p.PerformCheckin(accCtx, acc)
 		ent := spi.CheckinAccountLog{AccountID: acc.ID, Label: label}
 		if cErr != nil {
 			rec.FailedCount++

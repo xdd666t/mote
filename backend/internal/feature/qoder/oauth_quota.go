@@ -66,7 +66,7 @@ func (p *Plugin) StartOAuth(_ context.Context, req spi.StartOAuthReq) (spi.OAuth
 	}
 	ch := NormalizeChannel(chHint)
 	loginID := "qd_oauth_" + spi.RandomHex(6)
-	nonce := spi.RandomUUIDv4()
+	nonce := spi.RandomHex(16)
 	verifier := oauth.RandomBase64URL(32)
 	challenge := oauth.PKCEChallenge(verifier)
 	authURL := buildSignInURL(ch, nonce, challenge)
@@ -272,11 +272,14 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	if errors.Is(err, errQoderUnauthorized) && refreshTok != "" {
 		newAT, newRT, newExp, rErr := p.renewDeviceToken(ctx, endpoint, accessTok, refreshTok)
 		if rErr != nil {
-			reason := "Qoder 授权已过期，请重新登录"
 			errStr := rErr.Error()
-			return spi.AccountMutation{
-				RequiresReauth: hostenv.BoolPtr(true), ReauthReason: &reason, QuotaError: &errStr, TouchedRefreshed: true,
-			}, rErr
+			if strings.Contains(errStr, "QODER_REAUTH_REQUIRED") {
+				reason := "Qoder 授权已过期，请重新登录"
+				return spi.AccountMutation{
+					RequiresReauth: hostenv.BoolPtr(true), ReauthReason: &reason, QuotaError: &errStr, TouchedRefreshed: true,
+				}, rErr
+			}
+			return spi.AccountMutation{QuotaError: &errStr, TouchedRefreshed: true}, rErr
 		}
 		accessTok = newAT
 		creds.AccessToken = accessTok
@@ -296,8 +299,20 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	}
 	if err != nil {
 		errStr := err.Error()
+		if strings.Contains(errStr, "HTTP 429") && p.svc.Host != nil {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "qoder_429", true)
+		}
+		if errors.Is(err, errQoderUnauthorized) {
+			reason := "Qoder 授权已过期，请重新登录"
+			return spi.AccountMutation{RequiresReauth: hostenv.BoolPtr(true), ReauthReason: &reason, QuotaError: &errStr, TouchedRefreshed: true}, err
+		}
 		return spi.AccountMutation{QuotaError: &errStr, TouchedRefreshed: true}, err
 	}
+	if banned, banReason := classifyQoderUserStatus(userStatus); banned {
+		pl.StatusReason = banReason
+		return spi.AccountMutation{Status: hostenv.StrPtr("banned"), Payload: hostenv.MustMarshalJSON(pl), QuotaError: &banReason, TouchedRefreshed: true}, errors.New(banReason)
+	}
+	pl.StatusReason = ""
 
 	if stUID := hostenv.FirstString(userStatus, "id", "user_id"); stUID != "" && pl.UserID != "" && !strings.EqualFold(stUID, pl.UserID) {
 		return spi.AccountMutation{}, fmt.Errorf("Qoder 接口返回账号与目标不一致 (target=%s, actual=%s)", pl.UserID, stUID)
@@ -350,14 +365,24 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	}
 
 	qErr := ""
+	var quotaRaw json.RawMessage
 	if usageErr != nil {
 		qErr = usageErr.Error()
+		if strings.Contains(qErr, "HTTP 429") && p.svc.Host != nil {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "qoder_429", true)
+		}
+	} else {
+		quotaRaw = hostenv.MustMarshalJSON(q)
+		if p.svc.Host != nil {
+			p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
+		}
 	}
 	mut := spi.AccountMutation{
 		Identity:         idPtr,
 		DisplayName:      dnPtr,
+		Status:           hostenv.StrPtr("active"),
 		Payload:          hostenv.MustMarshalJSON(pl),
-		Quota:            hostenv.MustMarshalJSON(q),
+		Quota:            quotaRaw,
 		QuotaError:       &qErr,
 		RequiresReauth:   hostenv.BoolPtr(false),
 		ReauthReason:     hostenv.StrPtr(""),
@@ -504,7 +529,10 @@ func parseQoderQuota(userInfo, userPlan, creditUsage map[string]any, fallbackPla
 	resolved := creditUsage
 	if creditUsage != nil {
 		if q.IsEnterpriseManaged {
-			resolved = nil
+			resolved, _ = creditUsage["enterpriseUsage"].(map[string]any)
+			if resolved == nil {
+				resolved, _ = creditUsage["enterprise_usage"].(map[string]any)
+			}
 		} else if inner, ok := creditUsage["qoderUsage"].(map[string]any); ok {
 			resolved = inner
 		}

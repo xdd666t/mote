@@ -9,6 +9,14 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release --bump-version`（或双击 `docs/installer/a_publish_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`，并完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`--no-bump`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.1.78 (2026-12-07)
+- 修复：全面排查并移除微信开发者工具扫码授权中的硬编码应用标识，改为动态发现并消除密钥扫描告警
+- 修复：修正 AI 切号、实例启动与签到场景下账号代理未透传、刷新报错覆盖旧额度以及自动切号阈值边界误判问题
+- 修复：修复 Windsurf 积分倍率、Trae 隐藏配额包、Qoder/Kiro/Zed/Grok/ZCode/Gemini 403 误标失效与 T3 Code 回采反转等多平台缺陷
+- 优化：打磨 Antigravity 周限额联动门控、ULTRA 5X/20X 套餐标识、agy CLI 环境隔离与错误诊断及最新模型计费表
+- 优化：升级 CodeBuddy v5.9 分类资源包与 24h 临期提醒、WorkBuddy 跨账号工作区重绑、Codex/MiniMax 单次刷新令牌并发保护
+- 优化：补齐 Grok 产品维度配额、Kiro 多项资源明细、Gemini Desktop gRPC 协议回退及全平台 429 限流退避与跨平台进程识别
+
 ## v0.1.77 (2026-12-07)
 - 新增：CodeBuddy 切号支持联动同步至 CodeBuddy Code CLI、VS Code 扩展与 JetBrains IDE 插件，并支持从本机 CLI 读取登录态与一键唤起
 - 新增：Codex、GitHub Copilot 与 Grok CLI 切号支持自动同步凭据至 OpenCode 与 OpenClaw，统一多工具登录态
@@ -79,6 +87,3 @@
 
 ## v0.1.68 (2026-12-07)
 - 重构本地额度扫描恢复、跨端断层周额校准与按账号独立配置持久化：修复彻底卸载重装后多账号切号时间线丢失及误锁导致本地额度归零、跨设备断层拉偏周额预测，以及统计窗切换时间范围/Tab未按账号独立联动外层卡片与未持久化的问题；新增冷启动后台轻量探针与确认弹窗、总览与单平台顶部三点常驻扫描校准入口、四级强证据历史归属回溯（多开隔离目录/客户端日志/窗口起点指纹/凭据时间戳+手动一键归并）、防并发跨端污染的经验贝叶斯四级层次周额校准与断层费用补算、Codex字节偏移增量解析、SQLite按账号独立用量配置表与卡片/任务栏实时联动、全工作台弹窗Tab痕迹持久化及备份/WebDAV跨机同步（涉及 backend/internal/ai/{spi,store,usage,runtime,transfer}、backend/internal/desktophost/usage_window.go、backend/internal/feature/{antigravity,codex,qoder,workbuddy,trae}、web/packages/ai/{sdk,usage,workbench}、web/packages/feature/ai-overview-ui）
-
-## v0.1.67 (2026-12-07)
-- 新增独立自治业务模块「羊毛雷达（freebies）」，划归侧边栏底部「系统工具」分组（系统工具下方、百宝箱上方），打通全网免费额度情报发现、纯 Go + 隔离 WebView2 双引擎安全自动签到、免费 API Key 加密保险箱与全站签到/托盘/WebDAV 同步闭环。实现要点：1）核心与宿主层新增 core/contract/freebies_ports.go 倒置契约、desktophost/freebies_session_{window,probe}.go（基于 mygo.NewSession 实现单站点多账号物理隔离 WebView2 会话与 Untrusted 强沙盒，支持捕获含 HttpOnly 在内的 Cookie 与 localStorage，遇 Turnstile/CAPTCHA 或登录失效立即暂停交人工绝不绕过）及 ai/runtime/checkin_summary.go 零平台硬编码签到聚合；2）后端新增 feature/freebies（SQLite 专属 8 表、DPAPI+AES-256-GCM 密文存储、aihot.news/free-tokens.md 与自定义订阅源 gzip+ETag 304 解析与 Diff、Chrome/Edge cURL bash/cmd 一键导入、NewAPI/OneAPI/WebView2 预设模板、独立代理池 HTTP/SOCKS5H、后台随机错峰时间窗与连续鉴权失败熔断、免费 API Key 轻量探活与接入片段复制、系统托盘进度贡献及本地加密备份/WebDAV 跨机重封同步）；3）前端新增 @mote/feature-freebies-ui（SplitWorkbenchLayout 5 大工作台与弹窗、Scoped Zustand Store + SSE 实时同步、OperationTrace 现场记忆与 Ctrl+K 快捷命令），并完成 desktop-app、settings-ui、domain 与 mote-cli 架构门禁注册。涉及文件：backend/internal/core/{contract/freebies_ports.go,persistence/operation_trace.go}、backend/internal/desktophost/freebies_session_*.go、backend/internal/ai/runtime/checkin_summary.go、backend/internal/feature/freebies/**、backend/internal/app/background/{feature_contracts.go,runtime_graph.go,webdav_port.go,rpc_core.go}、backend/internal/feature/{webdav/types.go,settings/backup_import.go}、backend/cmd/mote-desktop/main.go、backend/internal/cli/{arch_web_check.go,arch_scope_check.go}、web/packages/feature/freebies-ui/**、web/packages/{core/persistence,domain,desktop-app,feature/settings-ui}/** 及 tsconfig/package 配置。

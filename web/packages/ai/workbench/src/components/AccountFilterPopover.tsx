@@ -28,8 +28,8 @@ const HealthOptionList: readonly { readonly id: AccountHealth; readonly label: s
 ];
 
 const DefaultAllTierOptions: readonly { readonly value: string; readonly label: string }[] = [
-  { value: "ULTRA", label: "20X ULTRA" },
-  { value: "ULTRA_LITE", label: "5X ULTRA" },
+  { value: "ULTRA", label: "ULTRA 20X" },
+  { value: "ULTRA_LITE", label: "ULTRA 5X" },
   { value: "PRO", label: "PRO / PLUS" },
   { value: "ENTERPRISE", label: "企业版 / Team" },
   { value: "FREE", label: "FREE" },
@@ -38,8 +38,8 @@ const DefaultAllTierOptions: readonly { readonly value: string; readonly label: 
 ];
 
 const FallbackTierLabels: Readonly<Record<string, string>> = {
-  ULTRA: "20X ULTRA",
-  ULTRA_LITE: "5X ULTRA",
+  ULTRA: "ULTRA 20X",
+  ULTRA_LITE: "ULTRA 5X",
   PRO: "PRO / PLUS",
   ENTERPRISE: "企业版 / Team",
   FREE: "FREE",

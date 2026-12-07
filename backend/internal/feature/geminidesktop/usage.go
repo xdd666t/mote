@@ -2,6 +2,7 @@ package geminidesktop
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -311,48 +313,146 @@ func ParseUsageInfoResponse(raw []byte) (Quota, error) {
 	return q, nil
 }
 
-// ParseUserStatusResponse 解码 RobinService/GetUserStatus 响应中的 Workspace 标记。
-func ParseUserStatusResponse(raw []byte) (*bool, error) {
+// ParseUserStatusDetails 解码 RobinService/GetUserStatus 响应中的 Workspace 标记与 field 21 订阅等级码。
+func ParseUserStatusDetails(raw []byte) (*bool, *int, error) {
 	flds, err := parseProtoFields(raw)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var workspace *bool
+	var subTier *int
 	for _, f := range flds {
-		if f.Number == 2 && f.Wire == 2 {
+		switch {
+		case f.Number == 2 && f.Wire == 2:
 			sub, sErr := parseProtoFields(f.Value)
 			if sErr != nil {
-				return nil, sErr
+				return nil, nil, sErr
 			}
 			for _, sf := range sub {
 				if sf.Number == 1 && sf.Wire == 0 {
 					if v, ok := sf.asUint64(); ok {
 						b := v != 0
-						return &b, nil
+						workspace = &b
 					}
 				}
 			}
+		case f.Number == 21 && f.Wire == 0:
+			if v, ok := f.asUint64(); ok {
+				code := int(v)
+				subTier = &code
+			}
 		}
 	}
-	return nil, nil
+	return workspace, subTier, nil
 }
 
-var errRobinAuthRequired = errors.New("GEMINI_USAGE_AUTH_REQUIRED")
+// ParseUserStatusResponse 解码 RobinService/GetUserStatus 响应中的 Workspace 标记。
+func ParseUserStatusResponse(raw []byte) (*bool, error) {
+	ws, _, err := ParseUserStatusDetails(raw)
+	return ws, err
+}
 
-func (p *Plugin) callRobinMethod(ctx context.Context, accessToken, method string) ([]byte, error) {
+var (
+	errRobinAuthRequired  = errors.New("GEMINI_USAGE_AUTH_REQUIRED")
+	errRobinForbidden     = errors.New("GEMINI_USAGE_FORBIDDEN")
+	errRobinUnimplemented = errors.New("GEMINI_USAGE_UNIMPLEMENTED")
+	errRobinRateLimited   = errors.New("GEMINI_USAGE_RATE_LIMITED")
+)
+
+func frameGRPCMessage(payload []byte) []byte {
+	out := make([]byte, 5+len(payload))
+	out[0] = 0
+	binary.BigEndian.PutUint32(out[1:5], uint32(len(payload)))
+	copy(out[5:], payload)
+	return out
+}
+
+func unframeGRPCMessage(body []byte, gzipEncoded bool) ([]byte, error) {
+	if len(body) < 5 {
+		return nil, errors.New("gRPC 帧头长度不足")
+	}
+	msgLen := int(binary.BigEndian.Uint32(body[1:5]))
+	if msgLen < 0 || msgLen > robinResponseLimit || 5+msgLen != len(body) {
+		return nil, errors.New("gRPC 帧长度与响应体不匹配")
+	}
+	raw := body[5:]
+	switch body[0] {
+	case 0:
+		return raw, nil
+	case 1:
+		if !gzipEncoded {
+			return nil, errors.New("gRPC 帧声明压缩但缺少 grpc-encoding: gzip")
+		}
+		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		defer zr.Close()
+		decoded, err := io.ReadAll(io.LimitReader(zr, robinResponseLimit+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(decoded) > robinResponseLimit {
+			return nil, errors.New("gRPC 解压响应超出安全上限")
+		}
+		return decoded, nil
+	default:
+		return nil, fmt.Errorf("未知 gRPC 压缩标志: %d", body[0])
+	}
+}
+
+func checkRobinGRPCStatus(method, rawStatus string) error {
+	gs := strings.TrimSpace(rawStatus)
+	if gs == "" || gs == "0" {
+		return nil
+	}
+	code, err := strconv.Atoi(gs)
+	if err != nil {
+		return fmt.Errorf("RobinService/%s 返回无效 gRPC 状态 %s", method, gs)
+	}
+	switch code {
+	case 0:
+		return nil
+	case 16:
+		return errRobinAuthRequired
+	case 7:
+		return fmt.Errorf("%w: RobinService/%s 拒绝访问 (gRPC 7)", errRobinForbidden, method)
+	case 8:
+		return fmt.Errorf("%w: RobinService/%s 触发限流 (gRPC 8)", errRobinRateLimited, method)
+	case 12:
+		return errRobinUnimplemented
+	default:
+		return fmt.Errorf("RobinService/%s 返回 gRPC 状态 %d", method, code)
+	}
+}
+
+func (p *Plugin) callRobinTransport(ctx context.Context, accessToken, method string, useGRPC bool) ([]byte, error) {
 	origin := strings.TrimRight(p.RobinOrigin, "/")
 	if origin == "" {
 		origin = robinServiceOrigin
 	}
-	endpoint := fmt.Sprintf("%s/$rpc/%s/%s", origin, robinServiceName, method)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(nil))
+	prefix := "/$rpc"
+	var reqBody []byte
+	if useGRPC {
+		prefix = ""
+		reqBody = frameGRPCMessage(nil)
+	}
+	endpoint := fmt.Sprintf("%s%s/%s/%s", origin, prefix, robinServiceName, method)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
 	if err != nil {
 		return nil, err
 	}
-	req.ContentLength = 0
+	req.ContentLength = int64(len(reqBody))
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(accessToken))
 	req.Header.Set("x-ios-bundle-identifier", macBundleID)
-	req.Header.Set("Content-Type", "application/x-protobuf")
 	req.Header.Set("Accept-Language", "zh-CN")
+	if useGRPC {
+		req.Header.Set("Content-Type", "application/grpc+proto")
+		req.Header.Set("TE", "trailers")
+		req.Header.Set("grpc-accept-encoding", "gzip")
+	} else {
+		req.Header.Set("Content-Type", "application/x-protobuf")
+	}
 
 	client := http.DefaultClient
 	if p.svc.Host != nil && p.svc.Host.HTTPClient() != nil {
@@ -365,17 +465,20 @@ func (p *Plugin) callRobinMethod(ctx context.Context, accessToken, method string
 	defer resp.Body.Close()
 
 	switch resp.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden:
+	case http.StatusUnauthorized:
 		return nil, errRobinAuthRequired
+	case http.StatusForbidden:
+		return nil, fmt.Errorf("%w: RobinService/%s 返回 HTTP 403", errRobinForbidden, method)
+	case http.StatusTooManyRequests:
+		return nil, fmt.Errorf("%w: RobinService/%s 返回 HTTP 429", errRobinRateLimited, method)
+	case http.StatusNotFound, http.StatusNotImplemented:
+		return nil, errRobinUnimplemented
 	case http.StatusOK:
 	default:
 		return nil, fmt.Errorf("RobinService/%s 返回 HTTP %d", method, resp.StatusCode)
 	}
-	if gs := strings.TrimSpace(resp.Header.Get("grpc-status")); gs != "" && gs != "0" {
-		if gs == "7" || gs == "16" {
-			return nil, errRobinAuthRequired
-		}
-		return nil, fmt.Errorf("RobinService/%s 返回 gRPC 状态 %s", method, gs)
+	if err := checkRobinGRPCStatus(method, resp.Header.Get("grpc-status")); err != nil {
+		return nil, err
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, robinResponseLimit+1))
 	if err != nil {
@@ -384,7 +487,22 @@ func (p *Plugin) callRobinMethod(ctx context.Context, accessToken, method string
 	if len(body) > robinResponseLimit {
 		return nil, errors.New("RobinService 响应体超出安全上限")
 	}
+	if err := checkRobinGRPCStatus(method, resp.Trailer.Get("grpc-status")); err != nil {
+		return nil, err
+	}
+	if useGRPC {
+		gzipEnc := strings.EqualFold(strings.TrimSpace(resp.Header.Get("grpc-encoding")), "gzip")
+		return unframeGRPCMessage(body, gzipEnc)
+	}
 	return body, nil
+}
+
+func (p *Plugin) callRobinMethod(ctx context.Context, accessToken, method string) ([]byte, error) {
+	body, err := p.callRobinTransport(ctx, accessToken, method, false)
+	if errors.Is(err, errRobinUnimplemented) {
+		return p.callRobinTransport(ctx, accessToken, method, true)
+	}
+	return body, err
 }
 
 func (p *Plugin) fetchRobinUsage(ctx context.Context, accessToken string) (Quota, error) {
@@ -397,8 +515,14 @@ func (p *Plugin) fetchRobinUsage(ctx context.Context, accessToken string) (Quota
 		return Quota{}, err
 	}
 	if statusRaw, sErr := p.callRobinMethod(ctx, accessToken, "GetUserStatus"); sErr == nil && len(statusRaw) > 0 {
-		if ws, pErr := ParseUserStatusResponse(statusRaw); pErr == nil && ws != nil {
-			q.IsWorkspace = ws
+		if ws, subCode, pErr := ParseUserStatusDetails(statusRaw); pErr == nil {
+			if ws != nil {
+				q.IsWorkspace = ws
+			}
+			if q.UserTierCode == 0 && subCode != nil && *subCode > 0 {
+				q.UserTierCode = *subCode
+				q.UserTier = tierCodeToName(*subCode)
+			}
 		}
 	}
 	return q, nil

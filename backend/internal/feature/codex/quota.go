@@ -104,16 +104,29 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 		if err != nil && statusCode == http.StatusUnauthorized && !officialUsing {
 			refreshed, errCode, refErr := p.refreshToken(ctx, creds.RefreshToken, creds.IDToken)
 			if refErr != nil {
-				_, reauth, revoked, friendly := classifyAuthError(errCode, refErr.Error())
-				p.recordAuthError(ctx, acc, pl, logging.RedactSecrets(friendly), reauth, revoked)
-				return spi.AccountMutation{}, refErr
+				class, reauth, revoked, friendly := classifyAuthError(errCode, refErr.Error())
+				if class == authErrReused {
+					if synced, changed := p.syncAccountFromLocalAuthority(ctx, acc); changed {
+						acc = synced
+						pl = decodePayload(acc)
+						creds = p.openCredentials(acc)
+						accountHeader = spi.NonEmptyOr(pl.AccountID, ExtractIdentity(creds.IDToken, creds.AccessToken).AccountID)
+						quota, planType, statusCode, retryAfter, err = p.fetchUsage(ctx, pl, creds.AccessToken, accountHeader)
+						refErr = nil
+					}
+				}
+				if refErr != nil {
+					p.recordAuthError(ctx, acc, pl, logging.RedactSecrets(friendly), reauth, revoked)
+					return spi.AccountMutation{}, refErr
+				}
+			} else {
+				creds.AccessToken, creds.RefreshToken, creds.IDToken = refreshed.AccessToken, refreshed.RefreshToken, refreshed.IDToken
+				pl.TokenGeneration++
+				pl.TokenUpdatedAt = time.Now().Unix()
+				credsDirty = true
+				accountHeader = spi.NonEmptyOr(pl.AccountID, ExtractIdentity(creds.IDToken, creds.AccessToken).AccountID)
+				quota, planType, statusCode, retryAfter, err = p.fetchUsage(ctx, pl, creds.AccessToken, accountHeader)
 			}
-			creds.AccessToken, creds.RefreshToken, creds.IDToken = refreshed.AccessToken, refreshed.RefreshToken, refreshed.IDToken
-			pl.TokenGeneration++
-			pl.TokenUpdatedAt = time.Now().Unix()
-			credsDirty = true
-			accountHeader = spi.NonEmptyOr(pl.AccountID, ExtractIdentity(creds.IDToken, creds.AccessToken).AccountID)
-			quota, planType, statusCode, retryAfter, err = p.fetchUsage(ctx, pl, creds.AccessToken, accountHeader)
 		} else if err != nil && statusCode == http.StatusUnauthorized && officialUsing {
 			return spi.AccountMutation{}, nil
 		}
@@ -154,7 +167,9 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 	if p.svc.Host != nil {
 		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 	}
-	pl.AccountID = spi.NonEmptyOr(pl.AccountID, meta.AccountID)
+	pl.AccountID = spi.NonEmptyOr(pl.AccountID, spi.NonEmptyOr(meta.AccountID, tokenIdent.AccountID))
+	pl.UserID = spi.NonEmptyOr(tokenIdent.UserID, pl.UserID)
+	pl.OrganizationID = spi.NonEmptyOr(tokenIdent.OrganizationID, pl.OrganizationID)
 	pl.PlanType = spi.NonEmptyOr(spi.NonEmptyOr(strings.TrimSpace(planType), meta.PlanType), pl.PlanType)
 	if meta.FreeWithoutActiveSub {
 		pl.SubscriptionActiveUntil = ""
@@ -198,7 +213,7 @@ func (p *Plugin) recordAuthError(ctx context.Context, acc spi.StoredAccount, pl 
 }
 
 func (p *Plugin) isUsedByRunningClient(acc spi.StoredAccount, pl Payload) bool {
-	if p.svc.Host == nil || !p.svc.Host.Launcher().IsAnyImageRunning([]string{"Codex.exe", "ChatGPT.exe", "codex.exe"}) {
+	if p.svc.Host == nil || !p.svc.Host.Launcher().IsAnyImageRunning(codexProcessNames()) {
 		return false
 	}
 	raw, err := p.readLocalAuthRaw()

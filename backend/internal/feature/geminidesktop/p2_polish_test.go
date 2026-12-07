@@ -1,0 +1,143 @@
+package geminidesktop
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"mote/backend/internal/ai/hostenv"
+	airuntime "mote/backend/internal/ai/runtime"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/foundation"
+	"mote/backend/internal/core/persistence"
+)
+
+func TestGeminiGRPCFallbackAndField21And403NonReauth(t *testing.T) {
+	// GetUsageInfo with empty tier (field 2 absent) and GetUserStatus with workspace=true + field 21 = 3 (Ultra)
+	usagePayload := []byte{}
+	// field 2 (wire 2): { field 1 = 1 } => 0x12 0x02 0x08 0x01; field 21 (wire 0): (21<<3)|0 = 0xa8 0x01, value 3 => 0x03
+	statusPayload := []byte{0x12, 0x02, 0x08, 0x01, 0xa8, 0x01, 0x03}
+
+	var gzipBuf bytes.Buffer
+	gw := gzip.NewWriter(&gzipBuf)
+	_, _ = gw.Write(statusPayload)
+	_ = gw.Close()
+	gzipFramed := make([]byte, 5+gzipBuf.Len())
+	gzipFramed[0] = 1
+	gzipFramed[1] = byte(gzipBuf.Len() >> 24)
+	gzipFramed[2] = byte(gzipBuf.Len() >> 16)
+	gzipFramed[3] = byte(gzipBuf.Len() >> 8)
+	gzipFramed[4] = byte(gzipBuf.Len())
+	copy(gzipFramed[5:], gzipBuf.Bytes())
+
+	mode := "grpc_fallback"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mode == "forbidden" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/$rpc/") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Content-Type") != "application/grpc+proto" {
+			w.WriteHeader(http.StatusUnsupportedMediaType)
+			return
+		}
+		w.Header().Set("grpc-status", "0")
+		if strings.HasSuffix(r.URL.Path, "/GetUsageInfo") {
+			_, _ = w.Write(frameGRPCMessage(usagePayload))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/GetUserStatus") {
+			w.Header().Set("grpc-encoding", "gzip")
+			_, _ = w.Write(gzipFramed)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plug := New()
+	plug.RobinOrigin = srv.URL
+	rt, err := airuntime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rt.Close() })
+
+	acc := spi.StoredAccount{
+		ID:                "gem_1",
+		Platform:          PlatformID,
+		Payload:           hostenv.MustMarshalJSON(Payload{Email: "u@example.com"}),
+		CredentialsSealed: plug.sealCredentials(Credentials{AccessToken: "ya29.test"}),
+	}
+	mut, err := plug.RefreshAccount(context.Background(), acc, false)
+	if err != nil {
+		t.Fatalf("expected gRPC fallback refresh to succeed, got %v", err)
+	}
+	if !mut.TouchedRefreshed {
+		t.Fatal("expected TouchedRefreshed=true")
+	}
+	q, ok := hostenv.UnmarshalJSON[Quota](mut.Quota)
+	if !ok || q.UserTier != "Ultra" || q.UserTierCode != 3 || q.IsWorkspace == nil || !*q.IsWorkspace {
+		t.Fatalf("expected field 21 Ultra + workspace=true, got %+v", q)
+	}
+
+	mode = "forbidden"
+	mut403, err403 := plug.RefreshAccount(context.Background(), acc, false)
+	if err403 == nil {
+		t.Fatal("expected error on HTTP 403")
+	}
+	if mut403.RequiresReauth != nil && *mut403.RequiresReauth {
+		t.Fatal("Gemini Desktop HTTP 403 must NOT set RequiresReauth=true")
+	}
+	if !mut403.TouchedRefreshed {
+		t.Fatal("expected TouchedRefreshed=true on 403 error")
+	}
+}
+
+func TestGeminiAllocateAliasVerifiesOwnership(t *testing.T) {
+	root := t.TempDir()
+	var keyBytes [32]byte
+	copy(keyBytes[:], "0123456789abcdef0123456789abcdef")
+	ks := Keystore{
+		Keys: []KeyData{{ID: 1, Version: 1, Payload: keyBytes}},
+	}
+	otherRaw, err := EncryptAuthContainer(StoredCredentialData{
+		GaiaID:       "gaia-other",
+		Email:        "other@example.com",
+		RefreshToken: "rt-other",
+	}, ks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u0Dir := filepath.Join(root, "Data", "user0")
+	if err := os.MkdirAll(u0Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(u0Dir, "auth"), otherRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var cfg AccountConfig
+	cfg.Select("user0")
+
+	got := allocateAlias(cfg, "user0", root, ks, "me@example.com", "gaia-me")
+	if got == "user0" {
+		t.Fatal("allocateAlias must not overwrite alias owned by another GaiaID/email")
+	}
+	if got != "user1" {
+		t.Fatalf("expected user1, got %q", got)
+	}
+}

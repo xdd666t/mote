@@ -371,35 +371,47 @@ func (p *Plugin) postJSON(ctx context.Context, endpoint, accessTok, authScheme s
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "Trae/1.0.0 mote-ai")
-	if accessTok != "" {
-		if authScheme == "Cloud-IDE-JWT" {
-			req.Header.Set("Authorization", "Cloud-IDE-JWT "+accessTok)
-		} else {
-			req.Header.Set("Authorization", "Bearer "+accessTok)
-			req.Header.Set("x-cloudide-token", accessTok)
+	doOnce := func() (map[string]any, int, error) {
+		req, rErr := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
+		if rErr != nil {
+			return nil, 0, rErr
 		}
-	} else {
-		req.Header.Set("x-cloudide-token", "")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", "Trae/1.0.0 mote-ai")
+		if accessTok != "" {
+			if authScheme == "Cloud-IDE-JWT" {
+				req.Header.Set("Authorization", "Cloud-IDE-JWT "+accessTok)
+			} else {
+				req.Header.Set("Authorization", "Bearer "+accessTok)
+				req.Header.Set("x-cloudide-token", accessTok)
+			}
+		} else {
+			req.Header.Set("x-cloudide-token", "")
+		}
+		resp, dErr := p.svc.Host.HTTPClient().Do(req)
+		if dErr != nil {
+			return nil, 0, dErr
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		_ = resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, resp.StatusCode, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		}
+		var out map[string]any
+		if uErr := json.Unmarshal(body, &out); uErr != nil {
+			return nil, resp.StatusCode, fmt.Errorf("解析 Trae 响应失败: %w", uErr)
+		}
+		return out, resp.StatusCode, nil
 	}
-	resp, err := p.svc.Host.HTTPClient().Do(req)
-	if err != nil {
-		return nil, err
+	out, status, err := doOnce()
+	if err != nil && (status == 0 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500) {
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(time.Second):
+			out, _, err = doOnce()
+		}
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	_ = resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	var out map[string]any
-	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, fmt.Errorf("解析 Trae 响应失败: %w", err)
-	}
-	return out, nil
+	return out, err
 }

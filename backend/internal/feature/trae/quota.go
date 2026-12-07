@@ -66,11 +66,36 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 	if chkResp, err := p.postJSON(ctx, strings.TrimRight(origin, "/")+traeCheckLoginPath, accessTok, "", map[string]any{}); err == nil {
 		errCode := hostenv.ExtractNestedString(chkResp, []string{"ResponseMetadata", "Error", "Code"}, []string{"code"})
 		if traeInvalidLoginCodes[errCode] {
-			msg := fmt.Sprintf("Trae 登录态已失效 (code=%s)", errCode)
-			return spi.AccountMutation{
-				RequiresReauth: hostenv.BoolPtr(true), ReauthReason: hostenv.StrPtr(msg),
-				QuotaError: hostenv.StrPtr(msg), Payload: hostenv.MustMarshalJSON(pl), TouchedRefreshed: true,
-			}, errors.New(msg)
+			recovered := false
+			if !protectedLive && refreshTok != "" && !credsChanged {
+				if newAT, newRT, newExp, refErr := p.tryRefreshToken(ctx, spec, origin, accessTok, refreshTok, authRaw, dkRaw); refErr == nil && newAT != "" {
+					accessTok, creds.AccessToken, credsChanged = newAT, newAT, true
+					if newRT != "" {
+						refreshTok, creds.RefreshToken = newRT, newRT
+					}
+					if newExp > 0 {
+						pl.ExpiresAt = newExp
+					}
+					if reChk, reErr := p.postJSON(ctx, strings.TrimRight(origin, "/")+traeCheckLoginPath, accessTok, "", map[string]any{}); reErr == nil {
+						reCode := hostenv.ExtractNestedString(reChk, []string{"ResponseMetadata", "Error", "Code"}, []string{"code"})
+						if !traeInvalidLoginCodes[reCode] {
+							recovered = true
+						}
+					}
+				}
+			}
+			if !recovered {
+				msg := fmt.Sprintf("Trae 登录态已失效 (code=%s)", errCode)
+				mut := spi.AccountMutation{
+					RequiresReauth: hostenv.BoolPtr(true), ReauthReason: hostenv.StrPtr(msg),
+					QuotaError: hostenv.StrPtr(msg), Payload: hostenv.MustMarshalJSON(pl), TouchedRefreshed: true,
+				}
+				if credsChanged {
+					sealed := p.sealCredentials(creds)
+					mut.CredentialsSealed = &sealed
+				}
+				return mut, errors.New(msg)
+			}
 		}
 	}
 
@@ -149,8 +174,15 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		mut.QuotaError = hostenv.StrPtr("")
 		mut.RequiresReauth = hostenv.BoolPtr(false)
 		mut.ReauthReason = hostenv.StrPtr("")
+		if p.svc.Host != nil {
+			p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
+		}
 	} else if len(errs) > 0 {
-		mut.QuotaError = hostenv.StrPtr(strings.Join(errs, " | "))
+		joined := strings.Join(errs, " | ")
+		if strings.Contains(joined, "HTTP 429") && p.svc.Host != nil {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "trae_429", true)
+		}
+		mut.QuotaError = hostenv.StrPtr(joined)
 	}
 	mut.Payload = hostenv.MustMarshalJSON(pl)
 	if credsChanged {
@@ -307,10 +339,15 @@ func selectTraePrimaryPack(packs []map[string]any, isCN bool) map[string]any {
 	if isCN {
 		order = []int{100, 6, 5, 4, 1, 9, 8, 0}
 	}
-	for _, want := range order {
-		for _, pk := range packs {
-			if traePackProductType(pk) == want {
-				return pk
+	for _, allowHidden := range []bool{false, true} {
+		for _, want := range order {
+			for _, pk := range packs {
+				if hide, _ := pk["is_hide"].(bool); hide && !allowHidden {
+					continue
+				}
+				if traePackProductType(pk) == want {
+					return pk
+				}
 			}
 		}
 	}
@@ -342,6 +379,9 @@ func parseTraeQuota(variant string, usageRaw, entRaw, serverRaw map[string]any, 
 		var used, limit, rem float64
 		known, unlimited := false, false
 		for _, pack := range packs {
+			if hide, _ := pack["is_hide"].(bool); hide {
+				continue
+			}
 			pq, pu := traePackQuotaObj(pack), map[string]any(nil)
 			pu, _ = pack["usage"].(map[string]any)
 			capVal, hasCap := hostenv.AnyFloat(pq["credits_limit"])
@@ -369,6 +409,14 @@ func parseTraeQuota(variant string, usageRaw, entRaw, serverRaw map[string]any, 
 				q.PlanLabel, q.IdentityStr = desc, desc
 			} else if id := traeIdentityFromProductType(traePackProductType(sel)); id != "" {
 				q.PlanLabel, q.IdentityStr = id, id
+			}
+			if rs := hostenv.ParseTimestampMs(sel["next_billing_time"]); rs > 0 {
+				q.NextBillingAt = rs
+			}
+			if base, ok := sel["entitlement_base_info"].(map[string]any); ok {
+				if end := hostenv.ParseTimestampMs(base["end_time"]); end > 0 {
+					q.ResetAt = end
+				}
 			}
 		}
 		return q

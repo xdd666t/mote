@@ -3,12 +3,14 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	aiproxy "mote/backend/internal/ai/proxy"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
@@ -21,6 +23,7 @@ type fakePlugin struct {
 	svc          spi.RuntimeServices
 	switched     string
 	refreshHook  func(ctx context.Context, acc spi.StoredAccount, force bool) (spi.AccountMutation, error)
+	switchHook   func(ctx context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error)
 	onQuotaHook  func(ctx context.Context, acc spi.StoredAccount)
 	refreshCalls []bool
 	mu           sync.Mutex
@@ -81,10 +84,14 @@ func (f *fakePlugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, 
 }
 func (f *fakePlugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEntry { return nil }
 func (f *fakePlugin) SmartRefreshTelemetry() *spi.SmartRefreshStatus                    { return nil }
-func (f *fakePlugin) SwitchAccount(_ context.Context, acc spi.StoredAccount, _ spi.SwitchOptions) (spi.SwitchResult, error) {
+func (f *fakePlugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error) {
 	f.mu.Lock()
 	f.switched = acc.ID
+	hook := f.switchHook
 	f.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, acc, opts)
+	}
 	return spi.SwitchResult{Platform: f.id, AccountID: acc.ID, AccountLabel: acc.Identity}, nil
 }
 func (f *fakePlugin) ImportLocal(_ context.Context, _ string) ([]spi.UpsertAccountCmd, error) {
@@ -402,5 +409,100 @@ func TestRuntimeSilentUsageRecoveryRunsInBackgroundWithoutProgressPopup(t *testi
 	}
 	if gotUsage == 0 {
 		t.Fatalf("expected ai.usageUpdated broadcast after silent recovery")
+	}
+}
+
+func TestRefreshAccountErrorPreservesRotationAndPriorQuota(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatalf("OpenSecretVault: %v", err)
+	}
+	pA := &fakePlugin{id: "alpha", order: 1}
+	rt, err := NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir, BackupsDir: filepath.Join(dir, "backups")}, nil, vault, nil, nil, pA)
+	if err != nil {
+		t.Fatalf("NewRuntimeWithHome: %v", err)
+	}
+	defer rt.Close()
+
+	ctx := context.Background()
+	accs, err := rt.ImportLocal(ctx, "alpha", "")
+	if err != nil || len(accs) != 1 {
+		t.Fatalf("ImportLocal: %v", err)
+	}
+	if err := rt.RefreshAccount(ctx, "alpha", accs[0].ID, true); err != nil {
+		t.Fatalf("initial RefreshAccount: %v", err)
+	}
+
+	reauth := true
+	reauthReason := "token revoked"
+	rotatedBlob := "rotated-secret-blob"
+	pA.mu.Lock()
+	pA.refreshHook = func(_ context.Context, _ spi.StoredAccount, _ bool) (spi.AccountMutation, error) {
+		return spi.AccountMutation{
+			CredentialsSealed: &rotatedBlob,
+			RequiresReauth:    &reauth,
+			ReauthReason:      &reauthReason,
+			Quota:             json.RawMessage(`{"pct":0}`), // 失败返回不得覆盖旧配额
+		}, errors.New("upstream 401")
+	}
+	pA.mu.Unlock()
+
+	if err := rt.RefreshAccount(ctx, "alpha", accs[0].ID, true); err == nil {
+		t.Fatalf("expected refresh error")
+	}
+	got, ok, err := rt.Repo.GetAccount(ctx, "alpha", accs[0].ID)
+	if err != nil || !ok {
+		t.Fatalf("GetAccount: ok=%v err=%v", ok, err)
+	}
+	if got.CredentialsSealed != "rotated-secret-blob" {
+		t.Fatalf("expected rotated CredentialsSealed to be persisted on error, got %q", got.CredentialsSealed)
+	}
+	if !got.RequiresReauth || got.ReauthReason != reauthReason {
+		t.Fatalf("expected RequiresReauth=%v reason=%q, got %v/%q", true, reauthReason, got.RequiresReauth, got.ReauthReason)
+	}
+	if string(got.Quota) != `{"pct":90}` {
+		t.Fatalf("expected prior quota preserved on refresh error, got %s", string(got.Quota))
+	}
+	if got.QuotaError == "" {
+		t.Fatalf("expected QuotaError to be recorded")
+	}
+}
+
+func TestSwitchAccountPropagatesAccountProxyContext(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatalf("OpenSecretVault: %v", err)
+	}
+	var gotSpec spi.ResolvedProxySpec
+	var gotHasProxy bool
+	pA := &fakePlugin{
+		id:    "alpha",
+		order: 1,
+		switchHook: func(ctx context.Context, acc spi.StoredAccount, _ spi.SwitchOptions) (spi.SwitchResult, error) {
+			gotSpec, gotHasProxy = aiproxy.ResolvedProxyFromContext(ctx)
+			return spi.SwitchResult{Platform: "alpha", AccountID: acc.ID}, nil
+		},
+	}
+	rt, err := NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir, BackupsDir: filepath.Join(dir, "backups")}, nil, vault, nil, nil, pA)
+	if err != nil {
+		t.Fatalf("NewRuntimeWithHome: %v", err)
+	}
+	defer rt.Close()
+
+	ctx := context.Background()
+	accs, err := rt.ImportLocal(ctx, "alpha", "")
+	if err != nil || len(accs) != 1 {
+		t.Fatalf("ImportLocal: %v", err)
+	}
+	if err := rt.Proxy.SetAccountBinding(ctx, "alpha", accs[0].ID, spi.ProxyBindingConfig{Mode: spi.ProxyModeDirect}); err != nil {
+		t.Fatalf("SetAccountBinding: %v", err)
+	}
+	if _, err := rt.SwitchAccount(ctx, "alpha", accs[0].ID, spi.SwitchOptions{}); err != nil {
+		t.Fatalf("SwitchAccount: %v", err)
+	}
+	if !gotHasProxy || gotSpec.Mode != spi.ProxyModeDirect {
+		t.Fatalf("expected SwitchAccount ctx to carry account proxy direct, got has=%v spec=%+v", gotHasProxy, gotSpec)
 	}
 }

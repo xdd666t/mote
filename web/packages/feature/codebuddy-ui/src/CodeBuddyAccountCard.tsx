@@ -71,6 +71,9 @@ export const CodeBuddyAccountCard: React.FC<{
           <>
             <MoteBadge tone="neutral">{partLabel}</MoteBadge>
             <MoteBadge tone={planBadgeTone(planBadge)}>{planBadge}</MoteBadge>
+            {q?.expiring24h && q.expiring24h > 0 ? (
+              <MoteBadge tone="warning">24h临期 {Math.round(q.expiring24h)}</MoteBadge>
+            ) : null}
             {ctx.isActive && (
               <MoteBadge tone="success" dot>
                 当前
@@ -116,6 +119,16 @@ export const CodeBuddyAccountCard: React.FC<{
           ) : null}
         </div>
       </div>
+
+      {q && q.dosageNormal === false && q.dosageMessage && !(alertMessage && hasReauthAction) ? (
+        <div
+          className="flex items-center gap-1.5 rounded-[9px] px-2.5 py-1.5 text-[11px]"
+          style={{ backgroundColor: "var(--mote-warning-soft)", color: "var(--mote-warning)" }}
+        >
+          <AlertTriangle size={12} className="shrink-0" />
+          <span className="truncate">{q.dosageMessage}</span>
+        </div>
+      ) : null}
 
       {alertMessage && hasReauthAction && (
         <div

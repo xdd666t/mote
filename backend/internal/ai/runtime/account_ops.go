@@ -58,7 +58,13 @@ func (r *Runtime) refreshAccountInternal(ctx context.Context, platformID, accoun
 		mut, refErr := plug.RefreshAccount(proxyCtx, acc, force)
 		if refErr != nil {
 			msg := refErr.Error()
-			_, _ = r.Repo.ApplyAccountMutation(ctx, plat, acc.ID, spi.AccountMutation{QuotaError: &msg})
+			errMut := mut
+			// 错误分支绝不覆写既有历史配额快照，但必须保留插件已轮转的新凭据密文、Payload 与重登/状态标记。
+			errMut.Quota = nil
+			if errMut.QuotaError == nil {
+				errMut.QuotaError = &msg
+			}
+			_, _ = r.Repo.ApplyAccountMutation(ctx, plat, acc.ID, errMut)
 			mu.Unlock()
 			if force || returnSnap {
 				r.BroadcastPlatform(plat)
@@ -161,7 +167,11 @@ func (r *Runtime) SwitchAccount(ctx context.Context, platformID, accountID strin
 		opts.Trigger = "manual"
 	}
 
-	res, err := plug.SwitchAccount(ctx, acc, opts)
+	swCtx := ctx
+	if r.Proxy != nil {
+		swCtx = r.Proxy.WithAccountProxy(ctx, plat, acc.ID)
+	}
+	res, err := plug.SwitchAccount(swCtx, acc, opts)
 	if err != nil {
 		return spi.SwitchResult{}, err
 	}

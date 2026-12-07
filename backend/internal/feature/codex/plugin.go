@@ -273,7 +273,7 @@ func (p *Plugin) candidateExePaths() []string {
 }
 
 func (p *Plugin) StopClient(ctx context.Context, _ string) error {
-	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"Codex.exe", "codex.exe"}, nil, 6*time.Second)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, codexProcessNames(), nil, 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
@@ -299,7 +299,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	gs := p.svc.Store.GetGlobalSettings(ctx)
 	exeTarget := p.ResolveExecutable(gs.CustomClientPaths)
 	hasCred, credPath := p.detectLocalCredential()
-	running := p.svc.Host.Launcher().IsAnyImageRunning([]string{"Codex.exe", "codex.exe"})
+	running := p.svc.Host.Launcher().IsAnyImageRunning(codexProcessNames())
 
 	st := spi.ClientStatus{
 		Platform:         PlatformID,

@@ -72,6 +72,43 @@ export const GrokDetailBody: React.FC<{
                 <div>高频任务：{q.frequentLimit ? `${q.frequentUsage ?? 0} / ${q.frequentLimit}` : "--"}</div>
                 <div>周期重置：{q.periodEndMs ? formatShortDateTime(q.periodEndMs) : "--"}</div>
               </div>
+              {q.products && q.products.length > 0 ? (
+                <div
+                  className="mt-1.5 flex flex-col gap-1.5 border-t pt-2"
+                  style={{ borderColor: "var(--mote-border)" }}
+                >
+                  <div className="text-[11px] font-semibold" style={{ color: "var(--mote-text-secondary)" }}>
+                    产品额度明细
+                  </div>
+                  {q.products.map((prod, idx) => {
+                    const usedPct =
+                      prod.usagePercent !== undefined
+                        ? Math.max(0, Math.min(100, Math.round(prod.usagePercent)))
+                        : undefined;
+                    const remPct = usedPct !== undefined ? Math.max(0, 100 - usedPct) : undefined;
+                    return (
+                      <div key={`${prod.product}-${idx}`} className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
+                            {prod.product}
+                          </span>
+                          <span className="font-mono tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+                            {prod.used !== undefined && prod.total !== undefined
+                              ? `${Math.round(prod.used)} / ${Math.round(prod.total)}`
+                              : ""}
+                            {usedPct !== undefined
+                              ? `${prod.used !== undefined && prod.total !== undefined ? " · " : ""}已用 ${usedPct}%`
+                              : "--"}
+                          </span>
+                        </div>
+                        {remPct !== undefined ? (
+                          <MoteProgressBar percent={remPct} tone={quotaTone(remPct)} height={4} />
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
           ) : null}
           <div className="grid grid-cols-2 gap-2 text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>

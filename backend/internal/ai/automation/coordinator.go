@@ -261,6 +261,8 @@ func (c *Coordinator) RefreshActiveAccountsOnly(ctx context.Context) {
 		plat     string
 		activeID string
 	}
+	now := time.Now()
+	nowMs := now.UnixMilli()
 	var targets []activeTarget
 	for _, plug := range c.host.AllPlugins() {
 		plat := plug.Descriptor().ID
@@ -271,7 +273,16 @@ func (c *Coordinator) RefreshActiveAccountsOnly(ctx context.Context) {
 		if activeID == "" {
 			continue
 		}
-		now := time.Now()
+		acc, found, err := c.repo.GetAccount(ctx, plat, activeID)
+		if err != nil || !found || acc.RequiresReauth || acc.Status == "banned" || acc.Status == "disabled" {
+			continue
+		}
+		if !plug.ProjectAccount(acc, nowMs).CanRefresh {
+			continue
+		}
+		if rf, hasFilter := plug.(spi.RefreshFilterCapable); hasFilter && !rf.ShouldAutoRefreshAccount(ctx, acc, false) {
+			continue
+		}
 		if c.env != nil && c.env.RiskGuard != nil {
 			if ok, _ := c.env.RiskGuard.CanAutoRefreshAccount(plat, activeID, now); !ok {
 				continue

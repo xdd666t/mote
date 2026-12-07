@@ -236,11 +236,12 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 		}
 	}
 	mut := spi.AccountMutation{
-		Payload:        hostenv.MustMarshalJSON(pl),
-		Quota:          hostenv.MustMarshalJSON(q),
-		RequiresReauth: hostenv.BoolPtr(expired),
-		ReauthReason:   hostenv.StrPtr(""),
-		QuotaError:     hostenv.StrPtr(""),
+		Payload:          hostenv.MustMarshalJSON(pl),
+		Quota:            hostenv.MustMarshalJSON(q),
+		RequiresReauth:   hostenv.BoolPtr(expired),
+		ReauthReason:     hostenv.StrPtr(""),
+		QuotaError:       hostenv.StrPtr(""),
+		TouchedRefreshed: true,
 	}
 	if expired {
 		mut.ReauthReason = hostenv.StrPtr("Clerk 会话 JWT 已过期，请在 T3 Code 重新登录后重新导入")
@@ -433,13 +434,53 @@ func (p *Plugin) PreflightInstance(_ context.Context, inst spi.ManagedInstance, 
 	return checks
 }
 
-func (p *Plugin) ReconcileInstanceWriteback(_ context.Context, profileDir string, acc spi.StoredAccount) bool {
-	stateDir := stateDirForInstanceRoot(profileDir)
-	jwt, _, err := readClerkTokenFile(stateDir)
-	if err != nil {
+func (p *Plugin) ReconcileInstanceWriteback(ctx context.Context, profileDir string, acc spi.StoredAccount) bool {
+	if p.svc.Store == nil || strings.TrimSpace(profileDir) == "" || strings.TrimSpace(acc.ID) == "" {
 		return false
 	}
-	return tokenFingerprint(jwt) == tokenFingerprint(p.openCredentials(acc).ClerkJWT)
+	stateDir := stateDirForInstanceRoot(profileDir)
+	jwt, _, err := readClerkTokenFile(stateDir)
+	jwt = strings.TrimSpace(jwt)
+	if err != nil || jwt == "" {
+		return false
+	}
+	creds := p.openCredentials(acc)
+	if tokenFingerprint(jwt) == tokenFingerprint(creds.ClerkJWT) {
+		return false
+	}
+	cl := parseClerkJWT(jwt)
+	pl := decodePayload(acc)
+	if cl.UserID != "" && pl.UserID != "" && !strings.EqualFold(cl.UserID, pl.UserID) {
+		return false
+	}
+	if cl.Email != "" && pl.Email != "" && !strings.EqualFold(cl.Email, pl.Email) {
+		return false
+	}
+	creds.ClerkJWT = jwt
+	if cl.UserID != "" {
+		pl.UserID = cl.UserID
+	}
+	if cl.SessionID != "" {
+		pl.SessionID = cl.SessionID
+	}
+	if cl.Email != "" {
+		pl.Email = cl.Email
+	}
+	if cl.Name != "" {
+		pl.Name = cl.Name
+	}
+	if cl.ExpiresAt > 0 {
+		pl.ExpiresAt = cl.ExpiresAt
+	}
+	pl.TokenFingerprint = tokenFingerprint(jwt)
+	sealed := p.sealCredentials(creds)
+	expired := pl.ExpiresAt > 0 && pl.ExpiresAt < time.Now().UnixMilli()
+	_, err = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+		CredentialsSealed: &sealed,
+		Payload:           hostenv.MustMarshalJSON(pl),
+		RequiresReauth:    hostenv.BoolPtr(expired),
+	})
+	return err == nil
 }
 
 func (p *Plugin) IsInstanceLocalStateReady(profileDir string) bool {

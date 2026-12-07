@@ -219,7 +219,11 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 			if idx > 0 && !p.svc.Host.SleepWithJitter(ctx, 1200, 2600) {
 				break
 			}
-			st, cErr := p.PerformCheckin(ctx, a)
+			accCtx := ctx
+			if p.svc.Proxy != nil {
+				accCtx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, a.ID)
+			}
+			st, cErr := p.PerformCheckin(accCtx, a)
 			if cErr != nil {
 				ent.Status, ent.Message = "failed", cErr.Error()
 				rec.FailedCount++

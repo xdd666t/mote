@@ -68,6 +68,7 @@ type Payload struct {
 	Nickname  string       `json:"nickname,omitempty"`
 	TokenType string       `json:"tokenType,omitempty"`
 	ExpiresAt int64        `json:"expiresAt,omitempty"`
+	BuildEnv  string       `json:"buildEnv,omitempty"`
 	AuthFile  string       `json:"authFile,omitempty"`
 	PlanType  string       `json:"planType,omitempty"`
 	Checkin   *CheckinInfo `json:"checkin,omitempty"`

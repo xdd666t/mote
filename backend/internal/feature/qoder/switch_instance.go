@@ -17,6 +17,7 @@ import (
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/platform"
 )
 
 // SwitchAccount 严格按渠道隔离切号（CN 只写 CN Desktop/CLI，国际只写 Global IDE/Desktop/CLI）。
@@ -32,6 +33,29 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	refreshTok := strings.TrimSpace(creds.RefreshToken)
 	if accessTok == "" {
 		return spi.SwitchResult{}, errors.New("Qoder 账号缺少 accessToken，请重新登录")
+	}
+
+	var warnParts []string
+	if refreshTok != "" && pl.ExpiresAt > 0 && pl.ExpiresAt-time.Now().UnixMilli() <= qoderRenewalWindowMs {
+		if newAT, newRT, newExp, rErr := p.renewDeviceToken(ctx, p.openAPIBase(ch), accessTok, refreshTok); rErr == nil && newAT != "" {
+			accessTok, creds.AccessToken = newAT, newAT
+			if newRT != "" {
+				refreshTok, creds.RefreshToken = newRT, newRT
+			}
+			if newExp > 0 {
+				pl.ExpiresAt = newExp
+			}
+			if p.svc.Store != nil {
+				sealed := p.sealCredentials(creds)
+				_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+					CredentialsSealed: &sealed, Payload: hostenv.MustMarshalJSON(pl),
+				})
+			}
+		} else if rErr != nil && strings.Contains(rErr.Error(), "QODER_REAUTH_REQUIRED") {
+			return spi.SwitchResult{}, errors.New("Qoder RefreshToken 已失效，请重新登录")
+		} else if rErr != nil {
+			warnParts = append(warnParts, "切号前续期 Qoder 令牌遇临时故障，已使用当前令牌继续切号")
+		}
 	}
 
 	label := spi.NonEmptyOr(pl.DisplayName, spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(acc.Identity, pl.UserID)))
@@ -90,7 +114,9 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 
 	// 3. 写入对应渠道 Qoder IDE / Qoder CN IDE state.vscdb（单事务 BEGIN IMMEDIATE）
 	if spec.SupportsIDE && hostenv.FileExistsRegular(ideDB) {
-		if err := p.injectIDEStateDBAt(ch, ideRoot, ideDB, creds.UserInfoRaw, creds.UserPlanRaw, creds.CreditUsageRaw, accessTok, refreshTok); err == nil {
+		if ideErr := p.injectIDEStateDBAt(ch, ideRoot, ideDB, creds.UserInfoRaw, creds.UserPlanRaw, creds.CreditUsageRaw, accessTok, refreshTok); ideErr != nil {
+			warnParts = append(warnParts, "同步 Qoder IDE state.vscdb 失败: "+ideErr.Error())
+		} else {
 			written = append(written, "IDE")
 		}
 	}
@@ -110,7 +136,6 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		p.svc.Events.RecordUsageTimeline(ch, key, time.Now().UnixMilli(), chCnt)
 	}
 
-	var warn string
 	restarted := false
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在启动 "+spec.DisplayName)
@@ -123,11 +148,12 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 			}
 		}
 		if err := p.LaunchClient(ctx, launchTarget); err != nil {
-			warn = err.Error()
+			warnParts = append(warnParts, err.Error())
 		} else {
 			restarted = true
 		}
 	}
+	warn := strings.Join(warnParts, "；")
 	p.svc.SwitchSafety.EmitDone(taskID, label, warn)
 	return spi.SwitchResult{
 		Platform: PlatformID, AccountID: acc.ID, AccountLabel: label, SnapshotID: snapID,
@@ -351,6 +377,61 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 	}, nil
 }
 
-func (p *Plugin) ReconcileInstanceWriteback(_ context.Context, _ string, _ spi.StoredAccount) bool {
-	return false
+func (p *Plugin) ReconcileInstanceWriteback(ctx context.Context, profileDir string, acc spi.StoredAccount) bool {
+	if p.svc.Store == nil || strings.TrimSpace(profileDir) == "" || strings.TrimSpace(acc.ID) == "" {
+		return false
+	}
+	pl := decodePayload(acc)
+	spec := specForChannel(pl.Channel)
+	var disk upsertInput
+	found := false
+	if raw, err := os.ReadFile(filepath.Join(profileDir, qoderDesktopAuthFile)); err == nil && len(raw) > 0 {
+		if plain, dErr := platform.DecryptElectronSafeStorage(profileDir, raw); dErr == nil {
+			var obj map[string]any
+			if json.Unmarshal(plain, &obj) == nil && obj != nil {
+				if in, pErr := fromClientProfile(obj, spec.Channel); pErr == nil && in.AccessToken != "" {
+					disk, found = in, true
+				}
+			}
+		}
+	}
+	if !found {
+		cliDir := filepath.Join(profileDir, spec.CLIDir, ".auth")
+		if raw, err := os.ReadFile(filepath.Join(cliDir, qoderCLIUserFile)); err == nil && len(raw) > 0 {
+			if plain, dErr := decryptCLIBytes(cliDir, raw); dErr == nil {
+				var obj map[string]any
+				if json.Unmarshal(plain, &obj) == nil && obj != nil {
+					if in, pErr := fromClientProfile(obj, spec.Channel); pErr == nil && in.AccessToken != "" {
+						disk, found = in, true
+					}
+				}
+			}
+		}
+	}
+	if !found || disk.AccessToken == "" {
+		return false
+	}
+	if disk.UserID != "" && pl.UserID != "" && !strings.EqualFold(disk.UserID, pl.UserID) {
+		return false
+	}
+	if disk.Email != "" && acc.Identity != "" && !strings.EqualFold(acc.Identity, "unknown@qoder.local") && !strings.EqualFold(disk.Email, acc.Identity) {
+		return false
+	}
+	creds := p.openCredentials(acc)
+	if disk.AccessToken == creds.AccessToken && (disk.RefreshToken == "" || disk.RefreshToken == creds.RefreshToken) {
+		return false
+	}
+	creds.AccessToken = disk.AccessToken
+	if disk.RefreshToken != "" {
+		creds.RefreshToken = disk.RefreshToken
+	}
+	if disk.ExpiresAt > 0 {
+		pl.ExpiresAt = disk.ExpiresAt
+	}
+	sealed := p.sealCredentials(creds)
+	_, err := p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{
+		CredentialsSealed: &sealed,
+		Payload:           hostenv.MustMarshalJSON(pl),
+	})
+	return err == nil
 }

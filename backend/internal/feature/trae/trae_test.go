@@ -101,3 +101,38 @@ func TestTraeByteCryptoDeviceProofQuotaAndSwitch(t *testing.T) {
 		t.Fatalf("expected essential Trae creds preserved, got %+v", got)
 	}
 }
+
+func TestTraeCreditsSkipsHiddenAndSetsResetTimestamps(t *testing.T) {
+	endSec := int64(1798000000)
+	nextBillSec := int64(1798086400)
+	q := parseTraeQuota(VariantCN, map[string]any{
+		"is_credits_billing": true,
+		"user_entitlement_pack_list": []any{
+			map[string]any{
+				"is_hide":      true,
+				"display_desc": "Hidden Old Pack",
+				"entitlement_base_info": map[string]any{
+					"product_type": float64(1),
+					"quota":        map[string]any{"credits_limit": float64(9999)},
+				},
+				"usage": map[string]any{"credits_amount": float64(9999)},
+			},
+			map[string]any{
+				"display_desc":      "Pro CN",
+				"next_billing_time": float64(nextBillSec),
+				"entitlement_base_info": map[string]any{
+					"product_type": float64(1),
+					"end_time":     float64(endSec),
+					"quota":        map[string]any{"credits_limit": float64(1000)},
+				},
+				"usage": map[string]any{"credits_amount": float64(200)},
+			},
+		},
+	}, nil, nil, "", 0)
+	if q.CreditsLimit != 1000 || q.CreditsUsed != 200 || q.RemainingPercent != 80 {
+		t.Fatalf("hidden pack leaked into credits total: %+v", q)
+	}
+	if q.ResetAt != endSec*1000 || q.NextBillingAt != nextBillSec*1000 {
+		t.Fatalf("expected ResetAt=%d NextBillingAt=%d, got %d/%d", endSec*1000, nextBillSec*1000, q.ResetAt, q.NextBillingAt)
+	}
+}

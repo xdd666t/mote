@@ -6,7 +6,9 @@ import {
   antigravityFeatureManifest,
 } from "../index";
 import { AntigravityAccountCard } from "../AntigravityAccountCard";
+import { AntigravityDetailBody } from "../AntigravityDetailBody";
 import { AntigravitySmartRefreshCard } from "../AntigravitySmartRefreshCard";
+import { formatAntigravityTier, getEffectiveAntigravityQuota } from "../antigravityHelpers";
 
 afterEach(() => {
   cleanup();
@@ -214,5 +216,64 @@ describe("@mote/feature-antigravity-ui", () => {
     expect(screen.queryByTestId("ag-error-icon-ag-val-err")).toBeNull();
     expect(screen.getByText("VALIDATION_REQUIRED")).toBeTruthy();
     expect(screen.getByText("去验证")).toBeTruthy();
+  });
+
+  it("formats ULTRA 5X/20X tiers, enforces weekly-exhausted gating, and renders agyError", () => {
+    expect(formatAntigravityTier("ULTRA LITE")).toBe("ULTRA 5X");
+    expect(formatAntigravityTier("ULTRA")).toBe("ULTRA 20X");
+
+    const nowMs = 2_000_000;
+    const gated = getEffectiveAntigravityQuota(
+      [
+        { key: "gemini:5h", group: "gemini", period: "5h", label: "Gemini 5h", percentage: 20, resetAt: 1_000_000 },
+        { key: "gemini:weekly", group: "gemini", period: "weekly", label: "Gemini Weekly", percentage: 0, exhausted: true, resetAt: 5_000_000 },
+      ],
+      nowMs,
+    );
+    expect(gated.buckets[0]?.effective.percentage).toBe(0);
+    expect(gated.buckets[0]?.effective.resetLabel).toBe("受周限额阻断");
+
+    const unblocked = getEffectiveAntigravityQuota(
+      [
+        { key: "gemini:5h", group: "gemini", period: "5h", label: "Gemini 5h", percentage: 0, exhausted: true },
+        { key: "gemini:weekly", group: "gemini", period: "weekly", label: "Gemini Weekly", percentage: 0, exhausted: true, resetAt: 1_000_000 },
+      ],
+      nowMs,
+    );
+    expect(unblocked.buckets[0]?.effective.percentage).toBe(100);
+    expect(unblocked.buckets[1]?.effective.percentage).toBe(100);
+
+    const forbidden = getEffectiveAntigravityQuota(
+      [{ key: "gemini:5h", group: "gemini", period: "5h", label: "Gemini 5h", percentage: 15, resetAt: 1_000_000 }],
+      nowMs,
+      { isForbidden: true },
+    );
+    expect(forbidden.buckets[0]?.effective.percentage).toBe(15);
+
+    render(
+      <AntigravityDetailBody
+        ctx={{
+          account: {
+            id: "ag-diag",
+            platform: "antigravity",
+            identity: "diag@example.com",
+            priority: 1,
+            requiresReauth: false,
+            hasCredentials: true,
+            payload: { agyError: "CLI timeout fallback" },
+            quota: { subscriptionTier: "ULTRA LITE", buckets: [], models: [], credits: [], updatedAt: nowMs },
+            projection: {} as never,
+            createdAt: 1,
+            lastUsedAt: 1,
+            lastRefreshedAt: 1,
+          } as never,
+          section: "all",
+          privacyMode: false,
+          nowMs,
+        }}
+      />,
+    );
+    expect(screen.getByText("ULTRA 5X")).toBeTruthy();
+    expect(screen.getByText("CLI timeout fallback")).toBeTruthy();
   });
 });

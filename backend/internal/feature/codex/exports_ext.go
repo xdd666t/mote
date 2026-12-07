@@ -3,6 +3,7 @@ package codex
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"mote/backend/internal/ai/hostenv"
@@ -17,8 +18,15 @@ var (
 	_ spi.TaskbarQuotaCapable    = (*Plugin)(nil)
 )
 
+func codexProcessNames() []string {
+	if runtime.GOOS == "windows" {
+		return []string{"Codex.exe", "ChatGPT.exe", "codex.exe"}
+	}
+	return []string{"Codex", "ChatGPT", "codex"}
+}
+
 func (p *Plugin) ProcessImageNames(_ string) []string {
-	return []string{"Codex.exe", "ChatGPT.exe"}
+	return codexProcessNames()
 }
 
 func (p *Plugin) SanitizeSyncedSettings(incoming, local json.RawMessage) json.RawMessage {

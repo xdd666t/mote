@@ -3,6 +3,8 @@ package kiro
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -128,5 +130,84 @@ func TestKiroHashQuotaSwitchWritebackAndLedger(t *testing.T) {
 	}
 	if got["accessToken"] != "at" || got["clientSecret"] != "cs" || got["profileRaw"] == nil {
 		t.Fatalf("expected essential Kiro creds preserved, got %+v", got)
+	}
+}
+
+func TestKiroRefresh401RetryTransientNonReauthAndActiveStatus(t *testing.T) {
+	var tokenStatus int
+	var usageCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/refreshToken":
+			if tokenStatus != 0 && tokenStatus != http.StatusOK {
+				w.WriteHeader(tokenStatus)
+				_, _ = w.Write([]byte("upstream temporary error"))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"accessToken":  "at_refreshed",
+				"refreshToken": "rt_refreshed",
+				"expiresIn":    3600,
+			})
+		case "/Get-Usage-Limits":
+			usageCalls++
+			if r.Header.Get("Authorization") != "Bearer at_refreshed" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"userInfo":         map[string]any{"email": "dev@kiro.dev", "userId": "u1"},
+				"subscriptionInfo": map[string]any{"subscriptionTitle": "Kiro Pro", "type": "PRO"},
+				"usageBreakdownList": []any{map[string]any{
+					"usageLimitWithPrecision": 500.0, "currentUsageWithPrecision": 100.0,
+				}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	vault, _ := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	plug := New()
+	plug.AuthBaseURL = srv.URL
+	plug.MgmtBaseURL = srv.URL
+	rt, err := runtime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+
+	ctx := context.Background()
+	// 1. 临期续期遇到 503 临时错误：不得误标 RequiresReauth
+	tokenStatus = http.StatusServiceUnavailable
+	expiredAcc, _, _ := rt.Repo.UpsertAccount(ctx, plug.buildUpsertCmd(upsertInput{
+		Email: "dev@kiro.dev", UserID: "u1", AuthMethod: "social",
+		AccessToken: "at_old", RefreshToken: "rt_old", ExpiresAt: time.Now().Add(-time.Minute).UnixMilli(),
+	}, ""))
+	mut503, err := plug.RefreshAccount(ctx, expiredAcc, true)
+	if err == nil {
+		t.Fatalf("expected 503 refresh error")
+	}
+	if mut503.RequiresReauth != nil && *mut503.RequiresReauth {
+		t.Fatalf("expected transient 503 NOT to set RequiresReauth")
+	}
+
+	// 2. Get-Usage-Limits 首次 401 -> 自动刷新 token + 重试一次 -> 成功且 Status="active"
+	tokenStatus = http.StatusOK
+	freshAcc, _, _ := rt.Repo.UpsertAccount(ctx, plug.buildUpsertCmd(upsertInput{
+		Email: "dev@kiro.dev", UserID: "u1", AuthMethod: "social",
+		AccessToken: "at_stale", RefreshToken: "rt_old", ExpiresAt: time.Now().Add(time.Hour).UnixMilli(),
+	}, ""))
+	mutOK, err := plug.RefreshAccount(ctx, freshAcc, true)
+	if err != nil {
+		t.Fatalf("expected 401 refresh+retry to succeed, got %v", err)
+	}
+	if usageCalls != 2 {
+		t.Fatalf("expected 2 usage calls (401 then 200), got %d", usageCalls)
+	}
+	if mutOK.Status == nil || *mutOK.Status != "active" {
+		t.Fatalf("expected Status=active, got %v", mutOK.Status)
 	}
 }

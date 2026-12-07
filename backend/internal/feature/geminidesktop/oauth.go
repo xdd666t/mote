@@ -22,7 +22,7 @@ import (
 	"mote/backend/internal/ai/spi"
 )
 
-const defaultGeminiOAuthScopes = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/assistant https://www.googleapis.com/auth/gemini https://www.googleapis.com/auth/cloud-platform"
+const defaultGeminiOAuthScopes = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/assistant https://www.googleapis.com/auth/client_channel https://www.googleapis.com/auth/gemini https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/photos.image.readonly https://www.googleapis.com/auth/photospicker.mediaitems.readonly https://www.googleapis.com/auth/oauth_integrations https://www.googleapis.com/auth/experimentsandconfigs https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/supportcontent https://www.googleapis.com/auth/mobile_user_preferences https://www.googleapis.com/auth/notifications https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/aicode"
 
 type oauthClientConfig struct {
 	ClientID     string `json:"client_id"`
@@ -162,6 +162,22 @@ func (p *Plugin) StartOAuth(ctx context.Context, req spi.StartOAuthReq) (spi.OAu
 	q.Set("code_challenge", challenge)
 	q.Set("code_challenge_method", "S256")
 	q.Set("state", state)
+	var loginHint string
+	if len(req.Extra) > 0 {
+		var extra map[string]any
+		if json.Unmarshal(req.Extra, &extra) == nil {
+			loginHint = strings.TrimSpace(hostenv.FirstString(extra, "loginHint", "login_hint"))
+		}
+	}
+	if loginHint == "" && strings.TrimSpace(req.ReauthAccountID) != "" && p.svc.Store != nil {
+		if acc, ok, _ := p.svc.Store.GetAccount(ctx, strings.TrimSpace(req.ReauthAccountID)); ok {
+			pl := decodePayload(acc)
+			loginHint = strings.TrimSpace(spi.NonEmptyOr(pl.Email, acc.Identity))
+		}
+	}
+	if loginHint != "" {
+		q.Set("login_hint", loginHint)
+	}
 	u.RawQuery = q.Encode()
 
 	loginID := "gm-oauth-" + spi.RandomHex(6)

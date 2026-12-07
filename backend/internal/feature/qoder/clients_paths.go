@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 
 	"mote/backend/internal/ai/hostenv"
@@ -174,8 +175,28 @@ func (p *Plugin) detectCLIBinaryForChannel(ch string, customPaths map[string]str
 		dirs = append(dirs,
 			filepath.Join(home, spec.CLIDir, "entry"),
 			filepath.Join(home, spec.CLIDir, "bin"),
-			filepath.Join(home, ".local", "bin"),
 		)
+		// #3352: 扫描 ~/.qoder-versions/<ver> 与 ~/.qoder-cn-versions/<ver>（按版本倒序优先最新）
+		verRootName := ".qoder-versions"
+		if spec.IsCN {
+			verRootName = ".qoder-cn-versions"
+		}
+		if entries, err := os.ReadDir(filepath.Join(home, verRootName)); err == nil && len(entries) > 0 {
+			var vers []string
+			for _, e := range entries {
+				if e.IsDir() {
+					vers = append(vers, e.Name())
+				}
+			}
+			sort.Slice(vers, func(i, j int) bool { return vers[i] > vers[j] })
+			for _, v := range vers {
+				dirs = append(dirs,
+					filepath.Join(home, verRootName, v, "bin"),
+					filepath.Join(home, verRootName, v),
+				)
+			}
+		}
+		dirs = append(dirs, filepath.Join(home, ".local", "bin"))
 	}
 	if p.svc.Host == nil || !p.svc.Host.IsolatedHost() {
 		dirs = append(dirs, filepath.SplitList(os.Getenv("PATH"))...)

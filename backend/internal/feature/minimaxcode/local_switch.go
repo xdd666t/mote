@@ -129,7 +129,7 @@ func writeAuthToDataDir(dataDir string, pl Payload, creds Credentials) (string, 
 	if strings.TrimSpace(creds.RefreshToken) == "" {
 		return "", errors.New("该 MiniMax Code 账号缺少 refreshToken，无法切换写入 auth.json")
 	}
-	scope := authScope{BuildEnv: defaultBuildEnv, Region: NormalizeRegion(pl.Region)}
+	scope := authScope{BuildEnv: normalizeBuildEnv(pl.BuildEnv), Region: NormalizeRegion(pl.Region)}
 	nsHome := namespaceHome(dataDir, scope)
 	authPath := filepath.Join(nsHome, "auth.json")
 	statePath := filepath.Join(nsHome, "auth-state.json")
@@ -207,7 +207,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	label := spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(pl.Email, acc.Identity))
 	taskID := "sw_" + spi.RandomHex(4)
 	dataDir := p.defaultDataDir()
-	nsHome := namespaceHome(dataDir, authScope{BuildEnv: defaultBuildEnv, Region: pl.Region})
+	nsHome := namespaceHome(dataDir, authScope{BuildEnv: normalizeBuildEnv(pl.BuildEnv), Region: pl.Region})
 	authPath := filepath.Join(nsHome, "auth.json")
 	statePath := filepath.Join(nsHome, "auth-state.json")
 
@@ -267,6 +267,7 @@ func (p *Plugin) ImportLocal(ctx context.Context, _ string) ([]spi.UpsertAccount
 			Nickname:  nick,
 			TokenType: rec.TokenType,
 			ExpiresAt: rec.ExpiresAtMs,
+			BuildEnv:  rec.BuildEnv,
 			AuthFile:  rec.AuthFile,
 		}
 		var quotaRaw json.RawMessage
@@ -308,7 +309,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	if len(files) > 0 {
 		credPath = files[0]
 	}
-	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyImageRunning([]string{"MiniMax Code.exe"})
+	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyImageRunning(minimaxProcessNames())
 	st := spi.ClientStatus{
 		Platform:        PlatformID,
 		DisplayName:     "MiniMax Code",
@@ -392,7 +393,7 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 		WorkDir:            req.Instance.WorkDir,
 		ExtraEnv:           env,
 		RemoveEnv:          req.ProxyRemoveEnv,
-		ImageNames:         []string{"MiniMax Code.exe"},
+		ImageNames:         minimaxProcessNames(),
 		SkipEditorPrefSync: true,
 	}, nil
 }

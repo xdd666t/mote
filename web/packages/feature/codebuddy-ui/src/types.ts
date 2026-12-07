@@ -34,6 +34,16 @@ export interface CodeBuddyPackage {
   readonly expireAt?: number;
 }
 
+export interface CodeBuddyCreditGroup {
+  readonly key: string;
+  readonly label: string;
+  readonly total: number;
+  readonly used: number;
+  readonly remaining: number;
+  readonly percentage: number;
+  readonly expireAt?: number;
+}
+
 export interface CodeBuddyQuota {
   readonly plan: string;
   readonly isEnterprise?: boolean;
@@ -45,6 +55,11 @@ export interface CodeBuddyQuota {
   readonly hasUsage: boolean;
   readonly resetAtMs?: number;
   readonly packages?: readonly CodeBuddyPackage[];
+  readonly groups?: readonly CodeBuddyCreditGroup[];
+  readonly paymentType?: string;
+  readonly dosageNormal?: boolean;
+  readonly dosageMessage?: string;
+  readonly expiring24h?: number;
   readonly updatedAt: number;
 }
 

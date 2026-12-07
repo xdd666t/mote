@@ -23,8 +23,10 @@ type Plugin struct {
 	CNAgentOrigin   string
 	ENAgentOrigin   string
 
-	oauthMu sync.Mutex
-	pending *pendingOAuth
+	oauthMu  sync.Mutex
+	pending  *pendingOAuth
+	accMu    sync.Mutex
+	accLocks map[string]*sync.Mutex
 }
 
 var (
@@ -181,7 +183,7 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 }
 
 func (p *Plugin) StopClient(ctx context.Context, _ string) error {
-	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"MiniMax Code.exe"}, nil, 6*time.Second)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, minimaxProcessNames(), nil, 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
