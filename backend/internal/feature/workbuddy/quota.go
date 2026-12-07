@@ -237,42 +237,72 @@ func (p *Plugin) fetchResourceV59(ctx context.Context, partition, access, uid, d
 	if summaryData == nil {
 		return nil, errors.New("BUDDY_RESOURCE_SUMMARY_MISSING")
 	}
+	if !specForPartition(partition).IsCN {
+		if pkgs, ok := summaryData["Packages"].([]any); !ok || pkgs == nil {
+			if pkgsAlt, okAlt := summaryData["packages"].([]any); !okAlt || pkgsAlt == nil {
+				return nil, errors.New("BUDDY_RESOURCE_SUMMARY_MISSING")
+			}
+		}
+	}
 	return mergeWBResourceV59(summaryData, paidItems, freeItems), nil
 }
 
 func (p *Plugin) postMeterRoute(ctx context.Context, partition, route string, body map[string]any, access, uid, domain string) (map[string]any, int, error) {
 	spec := specForPartition(partition)
-	req, err := p.newRequestFor(ctx, partition, http.MethodPost, "/billing/meter/"+route, body, access, uid, "", domain, false)
-	if err != nil {
-		return nil, 0, err
+	maxAttempts := 1
+	if !spec.IsCN {
+		maxAttempts = 2
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Accept-Language", spec.AcceptLang)
-	resp, err := p.svc.Host.HTTPClient().Do(req)
-	if err != nil {
-		return nil, 0, fmt.Errorf("BUDDY_RESOURCE_NETWORK: %w", err)
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(150 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, 0, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		req, err := p.newRequestFor(ctx, partition, http.MethodPost, "/billing/meter/"+route, body, access, uid, "", domain, false)
+		if err != nil {
+			return nil, 0, err
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Accept-Language", spec.AcceptLang)
+		resp, err := p.svc.Host.HTTPClient().Do(req)
+		if err != nil {
+			lastErr = fmt.Errorf("BUDDY_RESOURCE_NETWORK: %w", err)
+			continue
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			lastErr = fmt.Errorf("BUDDY_RESOURCE_HTTP: %s %d", route, resp.StatusCode)
+			if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+				continue
+			}
+			return nil, 0, lastErr
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, wbResourceMaxRespBytes+1))
+		_ = resp.Body.Close()
+		if readErr != nil || len(raw) > wbResourceMaxRespBytes {
+			return nil, 0, errors.New("BUDDY_RESOURCE_RESPONSE_LIMIT")
+		}
+		var doc map[string]any
+		if err = json.Unmarshal(raw, &doc); err != nil {
+			return nil, 0, fmt.Errorf("BUDDY_RESOURCE_JSON: %w", err)
+		}
+		if code, ok := hostenv.JSONInt64Field(doc, "code"); ok && code != 0 && code != 200 {
+			return nil, 0, fmt.Errorf("BUDDY_RESOURCE_API: %s %d", route, code)
+		}
+		data, ok := doc["data"].(map[string]any)
+		if !ok || data == nil {
+			return nil, 0, errors.New("BUDDY_RESOURCE_DATA_MISSING")
+		}
+		return data, len(raw), nil
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, 0, fmt.Errorf("BUDDY_RESOURCE_HTTP: %s %d", route, resp.StatusCode)
-	}
-	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, wbResourceMaxRespBytes+1))
-	if readErr != nil || len(raw) > wbResourceMaxRespBytes {
-		return nil, 0, errors.New("BUDDY_RESOURCE_RESPONSE_LIMIT")
-	}
-	var doc map[string]any
-	if err = json.Unmarshal(raw, &doc); err != nil {
-		return nil, 0, fmt.Errorf("BUDDY_RESOURCE_JSON: %w", err)
-	}
-	if code, ok := hostenv.JSONInt64Field(doc, "code"); ok && code != 0 && code != 200 {
-		return nil, 0, fmt.Errorf("BUDDY_RESOURCE_API: %s %d", route, code)
-	}
-	data, ok := doc["data"].(map[string]any)
-	if !ok || data == nil {
-		return nil, 0, errors.New("BUDDY_RESOURCE_DATA_MISSING")
-	}
-	return data, len(raw), nil
+	return nil, 0, lastErr
 }
 
 func (p *Plugin) fetchMeterPackageGroup(ctx context.Context, partition string, paid bool, dateStr, access, uid, domain string) ([]any, error) {
@@ -298,7 +328,17 @@ func (p *Plugin) fetchMeterPackageGroup(ctx context.Context, partition string, p
 		if totalBytes > wbResourceMaxGroupBytes {
 			return nil, errors.New("BUDDY_RESOURCE_GROUP_LIMIT")
 		}
-		accounts, _ := data["Accounts"].([]any)
+		var accounts []any
+		if rawAccs, exists := data["Accounts"]; exists && rawAccs != nil {
+			arr, ok := rawAccs.([]any)
+			if !ok {
+				return nil, errors.New("BUDDY_RESOURCE_ACCOUNTS_INVALID")
+			}
+			accounts = arr
+		}
+		if len(accounts) > wbResourcePageSize {
+			return nil, errors.New("BUDDY_RESOURCE_PAGE_LIMIT")
+		}
 		if rt, ok := data["TotalCount"]; ok && rt != nil {
 			switch v := rt.(type) {
 			case float64:
@@ -310,6 +350,9 @@ func (p *Plugin) fetchMeterPackageGroup(ctx context.Context, partition string, p
 					totalCount, hasTotal = n, true
 				}
 			}
+		}
+		if hasTotal && totalCount > int64(wbResourcePageSize*wbResourceMaxPages) {
+			return nil, errors.New("BUDDY_RESOURCE_PAGE_LIMIT")
 		}
 		items = append(items, accounts...)
 		if hasTotal {

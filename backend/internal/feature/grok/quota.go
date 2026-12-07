@@ -3,7 +3,6 @@ package grok
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -289,6 +288,14 @@ func parseProductUsages(raw any) []ProductUsage {
 	return out
 }
 
+func isActiveGrokSub(sub map[string]any) bool {
+	if sub == nil {
+		return false
+	}
+	st := hostenv.FirstString(sub, "status")
+	return st == "" || st == "SUBSCRIPTION_STATUS_ACTIVE" || st == "SubscriptionStatusActive" || strings.EqualFold(st, "active")
+}
+
 func parseGrokQuota(billing, subscriptions, cliUser, taskUsage map[string]any) Quota {
 	cfg := billing
 	if c, ok := billing["config"].(map[string]any); ok {
@@ -317,7 +324,13 @@ func parseGrokQuota(billing, subscriptions, cliUser, taskUsage map[string]any) Q
 	}
 
 	tier := ""
-	for _, m := range []map[string]any{userNode, sub, billing, cfg} {
+	tierSources := []map[string]any{userNode}
+	if isActiveGrokSub(sub) {
+		tierSources = append(tierSources, sub, billing, cfg)
+	} else {
+		tierSources = append(tierSources, billing, cfg, sub)
+	}
+	for _, m := range tierSources {
 		if m != nil {
 			if t := hostenv.FirstString(m, "subscriptionTier", "subscription_tier", "tier"); t != "" {
 				tier = t
@@ -340,13 +353,18 @@ func parseGrokQuota(billing, subscriptions, cliUser, taskUsage map[string]any) Q
 	}
 
 	var usedPct *float64
-	if rawPct, ok := cfg["creditUsagePercent"]; ok {
+	hasRawPctKey := false
+	if rawPct, ok := cfg["creditUsagePercent"]; ok && rawPct != nil {
+		hasRawPctKey = true
 		if f, fOk := jsonNumber(rawPct); fOk {
-			usedPct = &f
+			clamped := math.Min(100, math.Max(0, f))
+			usedPct = &clamped
 		}
-	} else if rawPct, ok := cfg["credit_usage_percent"]; ok {
+	} else if rawPct, ok := cfg["credit_usage_percent"]; ok && rawPct != nil {
+		hasRawPctKey = true
 		if f, fOk := jsonNumber(rawPct); fOk {
-			usedPct = &f
+			clamped := math.Min(100, math.Max(0, f))
+			usedPct = &clamped
 		}
 	}
 
@@ -377,11 +395,14 @@ func parseGrokQuota(billing, subscriptions, cliUser, taskUsage map[string]any) Q
 	}
 
 	periodType := hostenv.FirstString(period, "type")
+	if periodType == "" && legacyTotal != nil && *legacyTotal > 0 {
+		periodType = "USAGE_PERIOD_TYPE_MONTHLY"
+	}
 	periodStartMs := parseRFC3339Ms(spi.NonEmptyOr(hostenv.FirstString(period, "start"), hostenv.FirstString(cfg, "billingPeriodStart", "billing_period_start")))
 	periodEndMs := parseRFC3339Ms(spi.NonEmptyOr(hostenv.FirstString(period, "end"), hostenv.FirstString(cfg, "billingPeriodEnd", "billing_period_end")))
-	if usedPct == nil && periodStartMs > 0 && periodEndMs > 0 {
-		up := strings.ToUpper(periodType)
-		if strings.Contains(up, "WEEKLY") || strings.Contains(up, "MONTHLY") {
+	if usedPct == nil && !hasRawPctKey && periodStartMs > 0 && periodEndMs > 0 {
+		switch strings.ToUpper(strings.TrimSpace(periodType)) {
+		case "USAGE_PERIOD_TYPE_WEEKLY", "USAGE_PERIOD_TYPE_MONTHLY", "WEEKLY", "MONTHLY":
 			zero := 0.0
 			usedPct = &zero
 		}
@@ -474,116 +495,4 @@ func (p *Plugin) ensureFreshOAuthForSwitch(ctx context.Context, acc spi.StoredAc
 		})
 	}
 	return pl, creds, nil
-}
-
-type httpStatusErr struct {
-	status int
-	msg    string
-}
-
-func (e *httpStatusErr) Error() string { return e.msg }
-
-func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bool) (spi.AccountMutation, error) {
-	pl := decodePayload(acc)
-	if pl.AuthMode == AuthModeAPIKey {
-		empty := ""
-		reauthFalse := false
-		return spi.AccountMutation{
-			QuotaError:       &empty,
-			RequiresReauth:   &reauthFalse,
-			ReauthReason:     &empty,
-			TouchedRefreshed: true,
-		}, nil
-	}
-	creds := p.openCredentials(acc)
-	if creds.AccessToken == "" && creds.RefreshToken == "" {
-		reauth := true
-		reason := "缺少 Grok OIDC 凭据，请重新登录"
-		return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason}, nil
-	}
-
-	if p.svc.Proxy != nil {
-		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
-	}
-	needRefresh := creds.AccessToken == "" || (pl.ExpiresAt > 0 && time.Now().Unix() >= pl.ExpiresAt-300)
-	credsUpdated := false
-	if needRefresh && creds.RefreshToken != "" {
-		if tr, err := p.refreshOIDCToken(ctx, creds.RefreshToken, pl.TokenEndpoint, pl.OIDCClientID); err == nil {
-			creds.AccessToken = strings.TrimSpace(tr.AccessToken)
-			if strings.TrimSpace(tr.RefreshToken) != "" {
-				creds.RefreshToken = strings.TrimSpace(tr.RefreshToken)
-			}
-			if tr.ExpiresIn > 0 {
-				pl.ExpiresAt = time.Now().Unix() + tr.ExpiresIn
-			}
-			credsUpdated = true
-		}
-	}
-
-	q, err := p.fetchQuotaBundle(ctx, pl, creds.AccessToken)
-	if err != nil {
-		var stErr *httpStatusErr
-		if errors.As(err, &stErr) && stErr.status == http.StatusUnauthorized {
-			if !credsUpdated && creds.RefreshToken != "" {
-				if tr, rErr := p.refreshOIDCToken(ctx, creds.RefreshToken, pl.TokenEndpoint, pl.OIDCClientID); rErr == nil {
-					creds.AccessToken = strings.TrimSpace(tr.AccessToken)
-					if strings.TrimSpace(tr.RefreshToken) != "" {
-						creds.RefreshToken = strings.TrimSpace(tr.RefreshToken)
-					}
-					if tr.ExpiresIn > 0 {
-						pl.ExpiresAt = time.Now().Unix() + tr.ExpiresIn
-					}
-					credsUpdated = true
-					q, err = p.fetchQuotaBundle(ctx, pl, creds.AccessToken)
-				}
-			}
-		}
-	}
-	if err != nil {
-		var stErr *httpStatusErr
-		if errors.As(err, &stErr) {
-			if stErr.status == http.StatusTooManyRequests && p.svc.Host != nil {
-				p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "grok_429", false)
-			}
-			if stErr.status == http.StatusUnauthorized {
-				reauth := true
-				reason := "Grok 登录态已失效，请重新授权"
-				mut := spi.AccountMutation{
-					RequiresReauth:   &reauth,
-					ReauthReason:     &reason,
-					QuotaError:       &reason,
-					TouchedRefreshed: true,
-				}
-				return mut, nil
-			}
-		}
-		errMsg := err.Error()
-		mut := spi.AccountMutation{QuotaError: &errMsg, TouchedRefreshed: true}
-		if credsUpdated {
-			sealed := p.sealCredentials(creds)
-			mut.CredentialsSealed = &sealed
-			mut.Payload = hostenv.MustMarshalJSON(pl)
-		}
-		return mut, err
-	}
-	if p.svc.Host != nil {
-		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
-	}
-
-	pl.PlanType = spi.NonEmptyOr(q.Plan, pl.PlanType)
-	reauthFalse := false
-	empty := ""
-	mut := spi.AccountMutation{
-		Payload:          hostenv.MustMarshalJSON(pl),
-		Quota:            hostenv.MustMarshalJSON(q),
-		QuotaError:       &empty,
-		RequiresReauth:   &reauthFalse,
-		ReauthReason:     &empty,
-		TouchedRefreshed: true,
-	}
-	if credsUpdated {
-		sealed := p.sealCredentials(creds)
-		mut.CredentialsSealed = &sealed
-	}
-	return mut, nil
 }

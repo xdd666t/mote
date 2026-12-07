@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"mote/backend/internal/ai/hostenv"
@@ -16,7 +17,25 @@ import (
 )
 
 type Plugin struct {
-	svc spi.RuntimeServices
+	svc        spi.RuntimeServices
+	provMu     sync.Mutex
+	stateLocks map[string]*sync.Mutex
+}
+
+func (p *Plugin) lockProviderStateDir(stateDir string) func() {
+	key := strings.ToLower(filepath.Clean(strings.TrimSpace(stateDir)))
+	p.provMu.Lock()
+	if p.stateLocks == nil {
+		p.stateLocks = make(map[string]*sync.Mutex)
+	}
+	m, ok := p.stateLocks[key]
+	if !ok {
+		m = &sync.Mutex{}
+		p.stateLocks[key] = m
+	}
+	p.provMu.Unlock()
+	m.Lock()
+	return m.Unlock
 }
 
 var (

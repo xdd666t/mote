@@ -84,7 +84,49 @@ func protoFirstString(data []byte, targetField uint32) (string, bool) {
 	return "", false
 }
 
+// extractProtoPrefixedString 递归遍历 Protobuf wire-type 2 字段，精确提取以 prefix 开头的 UTF-8 令牌（避免后续 printable-ASCII tag 污染尾部）。
+func extractProtoPrefixedString(data []byte, prefix string, depth int) (string, bool) {
+	if depth > 6 || len(data) == 0 {
+		return "", false
+	}
+	offset := 0
+	for offset < len(data) {
+		tag, n := binary.Uvarint(data[offset:])
+		if n <= 0 || tag == 0 {
+			return "", false
+		}
+		offset += n
+		wireType := uint8(tag & 7)
+		if wireType == 2 {
+			l, ln := binary.Uvarint(data[offset:])
+			if ln <= 0 || offset+ln+int(l) > len(data) {
+				return "", false
+			}
+			start := offset + ln
+			end := start + int(l)
+			chunk := data[start:end]
+			if len(chunk) > len(prefix) && utf8.Valid(chunk) && string(chunk[:len(prefix)]) == prefix {
+				return string(chunk), true
+			}
+			if nested, ok := extractProtoPrefixedString(chunk, prefix, depth+1); ok {
+				return nested, true
+			}
+			offset = end
+		} else {
+			next, err := skipProtoField(data, offset, wireType)
+			if err != nil {
+				return "", false
+			}
+			offset = next
+		}
+	}
+	return "", false
+}
+
 func extractASCIIPrefixedToken(raw []byte, prefix string) (string, bool) {
+	if tok, ok := extractProtoPrefixedString(raw, prefix, 0); ok {
+		return tok, true
+	}
 	p := []byte(prefix)
 	for i := 0; i+len(p) <= len(raw); i++ {
 		match := true

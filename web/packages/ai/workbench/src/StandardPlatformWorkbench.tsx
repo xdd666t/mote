@@ -100,7 +100,6 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
   const openDialog = useAIStore((s) => s.openDialog);
   const togglePrivacyMode = useAIStore((s) => s.togglePrivacyMode);
   const importLocal = useAIStore((s) => s.importLocal);
-  const importAllLocal = useAIStore((s) => s.importAllLocal);
   const reconcileAll = useAIStore((s) => s.reconcileAll);
   const switchAccount = useAIStore((s) => s.switchAccount);
   const refreshAccount = useAIStore((s) => s.refreshAccount);
@@ -299,16 +298,6 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
     }
   };
 
-  const handleImportAllLocal = async () => {
-    try {
-      const res = await importAllLocal();
-      showMoteToast(res.importedCount > 0 ? `已一键导入 ${res.importedCount} 个本机账号` : "未检测到新的本机账号");
-      await loadPlatform(cleanPlatform);
-    } catch (err) {
-      showMoteToast(err instanceof Error ? err.message : "一键导入失败");
-    }
-  };
-
   const handleReconcile = async () => {
     try {
       await reconcileAll();
@@ -471,8 +460,10 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
             onSavePreset: savePreset,
             onDeletePreset: deletePreset,
             onResetFilters: resetFilter,
-            onOpenGroupManager: () => openDialog({ kind: "groups", platform: cleanPlatform }),
-            onOpenTagManager: () => openDialog({ kind: "tags", platform: cleanPlatform }),
+            onOpenGroupManager: () =>
+              openDialog({ kind: "group_tags", platform: cleanPlatform, initialTab: "groups" }),
+            onOpenTagManager: () =>
+              openDialog({ kind: "group_tags", platform: cleanPlatform, initialTab: "tags" }),
           }}
           onSearchChange={(q) => patchFilter({ query: q })}
           onToggleViewMode={() => persistAIViewMode(env.traceManager, cycleViewMode())}
@@ -480,13 +471,11 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
           onRefreshAll={() => void refreshAll(cleanPlatform, visibleKeys)}
           onOpenImport={() => openDialog({ kind: "import", platform: cleanPlatform })}
           onImportLocal={() => void handleImportLocal()}
-          onImportAllLocal={() => void handleImportAllLocal()}
           onOpenBackupExport={() => openDialog({ kind: "export", platform: cleanPlatform })}
           onOpenRecycleBin={() => openDialog({ kind: "recycle", platform: cleanPlatform })}
           onOpenSwitchHistory={() => openDialog({ kind: "history", platform: cleanPlatform })}
           onReconcileLocal={() => void handleReconcile()}
-          onOpenGroupManager={() => openDialog({ kind: "groups", platform: cleanPlatform })}
-          onOpenTagManager={() => openDialog({ kind: "tags", platform: cleanPlatform })}
+          onOpenGroupTagManager={() => openDialog({ kind: "group_tags", platform: cleanPlatform })}
           canRestartClient={canRestartClient}
           onRestartClient={() =>
             void restartClient(cleanPlatform)
@@ -538,7 +527,9 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
               await upsertTag(cleanPlatform, name);
               return name;
             }}
-            onOpenTagManager={() => openDialog({ kind: "tags", platform: cleanPlatform })}
+            onOpenTagManager={() =>
+              openDialog({ kind: "group_tags", platform: cleanPlatform, initialTab: "tags" })
+            }
             onBatchAssignGroup={(gid) => void batchAssignGroup(cleanPlatform, selectedIds, gid)}
             onBatchExport={() =>
               openDialog({

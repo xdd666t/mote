@@ -312,7 +312,20 @@ func (p *Plugin) readIDEStateDBForChannel(ch string) (upsertInput, error) {
 		return upsertInput{}, errors.New("Qoder IDE state.vscdb 未包含有效登录凭据")
 	}
 	plan := readSecretJSON(qoderIDEKeyUserPlan)
-	usage := readSecretJSON(qoderIDEKeyCreditUsage)
+	personalUsage := readSecretJSON(qoderIDEKeyCreditUsage)
+	enterpriseUsage := readSecretJSON(qoderIDEKeyEnterpriseUsage)
+	usage := personalUsage
+	if enterpriseUsage != nil {
+		mode := "enterprise"
+		if personalUsage != nil {
+			mode = "hybrid"
+		}
+		usage = map[string]any{
+			"displayMode":     mode,
+			"qoderUsage":      personalUsage,
+			"enterpriseUsage": enterpriseUsage,
+		}
+	}
 	if err := validateChannelMarker(info, plan, spec.Channel); err != nil {
 		return upsertInput{}, err
 	}

@@ -60,6 +60,21 @@ func (p *Plugin) httpClient(ctx context.Context) *http.Client {
 	return &http.Client{Timeout: 30 * time.Second}
 }
 
+func isAllowedXAIEndpoint(rawURL, issuerOverride string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	if issuerOverride != "" && issuerOverride != defaultOIDCIssuer {
+		return strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "x.ai" || strings.HasSuffix(h, ".x.ai")
+}
+
 func (p *Plugin) discoverOIDC(ctx context.Context) (oidcDiscoveryResp, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.oidcIssuer()+"/.well-known/openid-configuration", nil)
 	if err != nil {
@@ -81,6 +96,12 @@ func (p *Plugin) discoverOIDC(ctx context.Context) (oidcDiscoveryResp, error) {
 	}
 	if strings.TrimSpace(out.DeviceAuthEndpoint) == "" || strings.TrimSpace(out.TokenEndpoint) == "" {
 		return oidcDiscoveryResp{}, errors.New("xAI OIDC Discovery 缺少设备授权或令牌端点")
+	}
+	if !isAllowedXAIEndpoint(out.DeviceAuthEndpoint, p.OIDCIssuerURL) || !isAllowedXAIEndpoint(out.TokenEndpoint, p.OIDCIssuerURL) {
+		return oidcDiscoveryResp{}, errors.New("xAI OIDC Discovery 返回了不受信任的端点域名")
+	}
+	if strings.TrimSpace(out.UserinfoEndpoint) != "" && !isAllowedXAIEndpoint(out.UserinfoEndpoint, p.OIDCIssuerURL) {
+		out.UserinfoEndpoint = ""
 	}
 	return out, nil
 }

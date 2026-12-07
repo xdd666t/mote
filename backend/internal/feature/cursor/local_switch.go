@@ -294,7 +294,8 @@ func (p *Plugin) injectStateDB(dbPath string, acc spi.StoredAccount) error {
 		}
 	}
 	if strings.TrimSpace(pl.MembershipType) != "" {
-		if authID := spi.NonEmptyOr(extractAuthIDFromJWT(accessTok), pl.AuthID); authID != "" {
+		// 严格从 accessToken JWT sub 推导 stripeMembershipAuthId，杜绝写入过期的 pl.AuthID
+		if authID := extractAuthIDFromJWT(accessTok); authID != "" {
 			if err := upsert(cursorKeyMembershipAuthID, authID); err != nil {
 				return rollback(err)
 			}

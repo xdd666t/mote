@@ -187,3 +187,50 @@ func TestGrokOAuthQuotaSwitchAPIKeyAndMultiInstance(t *testing.T) {
 		t.Fatalf("expected official xAI key in opencode auth.json, got: %s", string(rawOC))
 	}
 }
+
+func TestGrokOIDCEndpointValidationAndQuotaEdgeCases(t *testing.T) {
+	// 1. Production OIDC discovery endpoint validation enforces https://*.x.ai
+	if isAllowedXAIEndpoint("https://evil.example.com/token", defaultOIDCIssuer) {
+		t.Fatalf("expected non-x.ai discovery endpoint rejected")
+	}
+	if isAllowedXAIEndpoint("http://auth.x.ai/token", defaultOIDCIssuer) {
+		t.Fatalf("expected plaintext http x.ai endpoint rejected")
+	}
+	if !isAllowedXAIEndpoint("https://accounts.x.ai/oauth2/token", defaultOIDCIssuer) {
+		t.Fatalf("expected https://accounts.x.ai allowed")
+	}
+
+	// 2. Inactive subscription must NOT override billing.subscriptionTier
+	qSub := parseGrokQuota(
+		map[string]any{"subscriptionTier": "SUPERGROK", "config": map[string]any{"creditUsagePercent": 150.0}},
+		map[string]any{"subscriptions": []any{map[string]any{"status": "SUBSCRIPTION_STATUS_CANCELLED", "subscriptionTier": "FREE"}}},
+		nil, nil,
+	)
+	if qSub.Plan != "SUPERGROK" {
+		t.Fatalf("inactive subscription overwrote billing tier: got %+v", qSub)
+	}
+	if qSub.UsedPercent == nil || *qSub.UsedPercent != 100.0 {
+		t.Fatalf("expected UsedPercent clamped to 100, got %v", qSub.UsedPercent)
+	}
+
+	// 3. Invalid creditUsagePercent string must NOT silently default to 0.0
+	qBadPct := parseGrokQuota(
+		map[string]any{"config": map[string]any{
+			"creditUsagePercent": "not-a-number",
+			"currentPeriod":      map[string]any{"type": "USAGE_PERIOD_TYPE_WEEKLY", "start": "2026-04-01T00:00:00Z", "end": "2026-04-08T00:00:00Z"},
+		}},
+		nil, nil, nil,
+	)
+	if qBadPct.UsedPercent != nil {
+		t.Fatalf("invalid creditUsagePercent should leave UsedPercent nil, got %v", *qBadPct.UsedPercent)
+	}
+
+	// 4. Legacy monthlyLimit with empty periodType sets default USAGE_PERIOD_TYPE_MONTHLY
+	qLeg := parseGrokQuota(
+		map[string]any{"config": map[string]any{"monthlyLimit": map[string]any{"val": 1000}, "used": map[string]any{"val": 250}}},
+		nil, nil, nil,
+	)
+	if qLeg.PeriodType != "USAGE_PERIOD_TYPE_MONTHLY" || qLeg.UsedPercent == nil || *qLeg.UsedPercent != 25.0 {
+		t.Fatalf("expected default USAGE_PERIOD_TYPE_MONTHLY & 25%% used, got %+v", qLeg)
+	}
+}

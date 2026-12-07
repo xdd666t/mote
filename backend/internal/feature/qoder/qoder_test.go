@@ -47,16 +47,43 @@ func TestQoderV10AndCLICryptoRoundtrip(t *testing.T) {
 }
 
 func TestQoderChannelMarkerIsolation(t *testing.T) {
-	cnInfo := map[string]any{"login_source": "qoder_cn"}
+	for _, marker := range []string{"qoder_cn", "qodercn", "dedicated_qodercn"} {
+		cnInfo := map[string]any{"login_source": marker}
+		if err := validateChannelMarker(cnInfo, nil, ChannelCN); err != nil {
+			t.Fatalf("expected CN marker %q valid on CN, got %v", marker, err)
+		}
+		if err := validateChannelMarker(cnInfo, nil, ChannelGlobal); err == nil {
+			t.Fatalf("expected CN marker %q rejected on Global channel", marker)
+		}
+		if got := detectChannelFromMaps(ChannelGlobal, cnInfo, nil); got != ChannelCN {
+			t.Fatalf("expected detectChannelFromMaps(%q) = ChannelCN, got %q", marker, got)
+		}
+	}
 	globalInfo := map[string]any{"login_source": "qoder"}
-	if err := validateChannelMarker(cnInfo, nil, ChannelCN); err != nil {
-		t.Fatalf("expected CN valid, got %v", err)
-	}
-	if err := validateChannelMarker(cnInfo, nil, ChannelGlobal); err == nil {
-		t.Fatalf("expected CN marker rejected on Global channel")
-	}
 	if err := validateChannelMarker(globalInfo, nil, ChannelCN); err == nil {
 		t.Fatalf("expected Global marker rejected on CN channel")
+	}
+	if err := validateChannelMarker(map[string]any{"login_source": "qodercn"}, map[string]any{"login_source": "qoder"}, ChannelCN); err == nil {
+		t.Fatalf("expected conflicting info/plan markers rejected")
+	}
+
+	// Verify CN IDE secret payloads write login_source=qodercn, login_version=2.0, and split personal vs enterprise usage
+	infoDoc, planDoc, persUsage, entUsage := buildIDESecretPayloads(
+		ChannelCN,
+		map[string]any{"email": "cn@qoder.cn"},
+		map[string]any{"plan": "PRO"},
+		map[string]any{
+			"displayMode":     "hybrid",
+			"qoderUsage":      map[string]any{"userQuota": map[string]any{"used": 10.0, "total": 100.0}},
+			"enterpriseUsage": map[string]any{"userQuota": map[string]any{"used": 50.0, "total": 500.0}},
+		},
+		"at_cn", "rt_cn",
+	)
+	if infoDoc["login_source"] != "qodercn" || planDoc["login_source"] != "qodercn" || planDoc["login_version"] != "2.0" {
+		t.Fatalf("expected CN IDE login_source=qodercn & login_version=2.0, got info=%+v plan=%+v", infoDoc, planDoc)
+	}
+	if persUsage == nil || entUsage == nil {
+		t.Fatalf("expected hybrid usage split into both personal & enterprise keys, got pers=%v ent=%v", persUsage, entUsage)
 	}
 }
 
@@ -64,9 +91,10 @@ func TestQoderParseQuotaEnvelope(t *testing.T) {
 	raw := map[string]any{
 		"displayMode": "personal",
 		"qoderUsage": map[string]any{
-			"plan_tier_name": "PRO",
-			"userQuota":      map[string]any{"used": 300.0, "total": 1000.0},
-			"addOnQuota":     map[string]any{"used": 50.0, "total": 200.0},
+			"plan_tier_name":       "PRO",
+			"totalUsagePercentage": 50.0, // stale server ratio must yield to derived 30%
+			"userQuota":            map[string]any{"used": 300.0, "total": 1000.0},
+			"addOnQuota":           map[string]any{"used": 50.0, "total": 200.0},
 		},
 	}
 	q := parseQoderQuota(nil, nil, raw, "FREE")
@@ -75,6 +103,33 @@ func TestQoderParseQuotaEnvelope(t *testing.T) {
 	}
 	if !q.AddOnQuota.Present || q.AddOnQuota.Remaining != 150 {
 		t.Fatalf("unexpected addon quota: %+v", q.AddOnQuota)
+	}
+
+	// Zero usage with total>0 must produce 0% used / 100% remaining even if totalUsagePercentage is non-zero
+	qZero := parseQoderQuota(nil, nil, map[string]any{
+		"displayMode": "personal",
+		"qoderUsage": map[string]any{
+			"totalUsagePercentage": 45.0,
+			"userQuota":            map[string]any{"used": 0.0, "total": 1000.0},
+		},
+	}, "FREE")
+	if !qZero.HasUsage || qZero.TotalUsagePercent != 0 || qZero.RemainingPercent != 100 {
+		t.Fatalf("expected derived 0%% to win over stale totalUsagePercentage, got %+v", qZero)
+	}
+
+	// Hybrid displayMode retains personal primary quota and flags enterprise managed
+	qHybrid := parseQoderQuota(nil, nil, map[string]any{
+		"displayMode": "hybrid",
+		"qoderUsage": map[string]any{
+			"plan_tier_name": "PRO",
+			"userQuota":      map[string]any{"used": 200.0, "total": 1000.0},
+		},
+		"enterpriseUsage": map[string]any{
+			"userQuota": map[string]any{"used": 900.0, "total": 1000.0},
+		},
+	}, "FREE")
+	if !qHybrid.IsEnterpriseManaged || qHybrid.TotalUsagePercent != 20 || qHybrid.RemainingPercent != 80 {
+		t.Fatalf("unexpected hybrid quota: %+v", qHybrid)
 	}
 }
 

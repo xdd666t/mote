@@ -69,7 +69,6 @@ export const RecycleBinDialog: React.FC<RecycleBinDialogProps> = ({
       open={open}
       onClose={onClose}
       title="加密回收站"
-      subtitle="删除的账号会保留完整加密凭据副本，可随时无损恢复"
       size="md"
       fixedHeight="490px"
       footer={

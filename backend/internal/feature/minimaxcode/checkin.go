@@ -189,10 +189,13 @@ func (p *Plugin) fetchCheckinStatus(ctx context.Context, accessToken, region str
 	if today == nil {
 		return CheckinInfo{Active: false, LastMessage: "上游没有返回今天的签到信息"}, nil
 	}
-	status, _ := hostenv.JSONInt64Field(today, "status")
+	status, hasStatus := hostenv.JSONInt64Field(today, "status")
 	pts, _ := hostenv.JSONInt64Field(today, "points")
 	bonus, _ := hostenv.JSONInt64Field(today, "bonus_points")
 	dayNo, _ := hostenv.JSONInt64Field(today, "day_no")
+	if !hasStatus || status < checkinStatusClaimable || status > checkinStatusDisabled || pts < 0 || bonus < 0 {
+		return CheckinInfo{Active: false, LastMessage: "上游签到状态或积分数据异常"}, fmt.Errorf("MiniMax 签到状态异常 (status=%d, points=%d, bonus=%d)", status, pts, bonus)
+	}
 	totalPts := pts + bonus
 
 	var checkedIn, active bool
@@ -206,8 +209,6 @@ func (p *Plugin) fetchCheckinStatus(ctx context.Context, accessToken, region str
 		checkedIn, active, msg = false, false, "今日暂不可签"
 	case checkinStatusDisabled:
 		checkedIn, active, msg = false, false, "今日签到不可用"
-	default:
-		checkedIn, active, msg = false, true, "签到状态未知"
 	}
 	return CheckinInfo{
 		CheckedInToday: checkedIn,
@@ -255,6 +256,9 @@ func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi
 	creds := p.openCredentials(acc)
 	if creds.AccessToken == "" {
 		return spi.CheckinState{}, errors.New("缺少 MiniMax Code Access Token，请先重新登录")
+	}
+	if creds.RefreshToken != "" && pl.ExpiresAt > 0 && pl.ExpiresAt-time.Now().UnixMilli() <= 5*60*1000 {
+		_, _ = p.refreshOrSyncCredential(ctx, acc.ID, &pl, &creds, false)
 	}
 	body, err := p.requestCheckinJSON(ctx, creds.AccessToken, pl.Region, "/minimax-cloud/api/v1/signin/claim", true)
 	if err != nil && isUnauthorizedErr(err) && creds.RefreshToken != "" {
@@ -316,10 +320,17 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 		Trigger:   spi.NonEmptyOr(trigger, "manual"),
 		CreatedAt: time.Now().UnixMilli(),
 	}
+	processed := 0
 	for _, acc := range accs {
 		if acc.RequiresReauth || acc.Status == "disabled" || acc.Status == "banned" {
 			continue
 		}
+		if processed > 0 && p.svc.Host != nil {
+			if !p.svc.Host.SleepWithJitter(ctx, 250, 600) {
+				break
+			}
+		}
+		processed++
 		label := spi.NonEmptyOr(acc.DisplayName, acc.Identity)
 		accCtx := ctx
 		if p.svc.Proxy != nil {

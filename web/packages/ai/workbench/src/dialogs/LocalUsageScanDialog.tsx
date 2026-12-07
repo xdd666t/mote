@@ -163,10 +163,6 @@ export const LocalUsageScanDialog: React.FC<LocalUsageScanDialogProps> = ({
 
   const title = result ? "本地记录扫描与额度校准完成" : "扫描本地记录与校准周额度";
 
-  const description = result
-    ? "后续新产生的会话记录将自动增量更新，跨设备或重装造成的额度断层已纳入稳健估算。"
-    : "仅只读解析本机客户端会话元数据（Token、时间与模型，绝不上传对话正文），完成后即可恢复多账号历史额度并自动增量更新。";
-
   return (
     <MoteDialogFrame
       open={open}
@@ -174,7 +170,6 @@ export const LocalUsageScanDialog: React.FC<LocalUsageScanDialogProps> = ({
         if (!running) onClose();
       }}
       title={title}
-      subtitle={description}
       maxWidth="min(620px, calc(100vw - 32px))"
       dismissible={!running}
       testId="local-usage-scan-dialog"

@@ -163,6 +163,9 @@ func (p *Plugin) LoginDevinPassword(ctx context.Context, email, password string)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if resp.StatusCode == http.StatusNotFound {
+		return "", errors.New("邮箱未注册")
+	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return "", errors.New("邮箱或密码错误")
 	}
@@ -212,9 +215,35 @@ func (p *Plugin) exchangeDevinDesktopCode(ctx context.Context, code string) (spi
 }
 
 func (p *Plugin) fullRefreshFromAuth1(ctx context.Context, auth1 string) (devinFullRefresh, error) {
+	delay := p.RetryDelay
+	if delay <= 0 {
+		delay = 500 * time.Millisecond
+	}
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		res, retryable, err := p.fullRefreshFromAuth1Once(ctx, auth1)
+		if err == nil {
+			return res, nil
+		}
+		lastErr = err
+		if !retryable || attempt == 2 {
+			return devinFullRefresh{}, err
+		}
+		timer := time.NewTimer(delay * time.Duration(attempt+1))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return devinFullRefresh{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return devinFullRefresh{}, lastErr
+}
+
+func (p *Plugin) fullRefreshFromAuth1Once(ctx context.Context, auth1 string) (devinFullRefresh, bool, error) {
 	postAuthReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.webBase()+"/_backend/exa.seat_management_pb.SeatManagementService/WindsurfPostAuth", bytes.NewReader(encodeProtoStringField(1, auth1)))
 	if err != nil {
-		return devinFullRefresh{}, err
+		return devinFullRefresh{}, false, err
 	}
 	postAuthReq.Header.Set("Content-Type", "application/proto")
 	postAuthReq.Header.Set("connect-protocol-version", "1")
@@ -225,19 +254,20 @@ func (p *Plugin) fullRefreshFromAuth1(ctx context.Context, auth1 string) (devinF
 
 	resp, err := p.httpClient().Do(postAuthReq)
 	if err != nil {
-		return devinFullRefresh{}, fmt.Errorf("WindsurfPostAuth 失败: %w", err)
+		return devinFullRefresh{}, true, fmt.Errorf("WindsurfPostAuth 失败: %w", err)
 	}
 	paBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return devinFullRefresh{}, errors.New("REAUTH: Windsurf auth1 凭据已失效")
+		return devinFullRefresh{}, false, errors.New("REAUTH: Windsurf auth1 凭据已失效")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return devinFullRefresh{}, fmt.Errorf("WindsurfPostAuth 返回 HTTP %d", resp.StatusCode)
+		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+		return devinFullRefresh{}, retryable, fmt.Errorf("WindsurfPostAuth 返回 HTTP %d", resp.StatusCode)
 	}
 	sessTok, ok := protoFirstString(paBytes, 1)
 	if !ok || !strings.HasPrefix(sessTok, "devin-session-token$") {
-		return devinFullRefresh{}, errors.New("WindsurfPostAuth 未返回有效 session_token")
+		return devinFullRefresh{}, false, errors.New("WindsurfPostAuth 未返回有效 session_token")
 	}
 	auth1Back, ok := protoFirstString(paBytes, 3)
 	if !ok || auth1Back == "" {
@@ -251,6 +281,8 @@ func (p *Plugin) fullRefreshFromAuth1(ctx context.Context, auth1 string) (devinF
 	ottReq.Header.Set("Content-Type", "application/proto")
 	ottReq.Header.Set("connect-protocol-version", "1")
 	ottReq.Header.Set("Accept", "application/proto")
+	ottReq.Header.Set("Origin", p.webBase())
+	ottReq.Header.Set("Referer", p.webBase()+"/editor/auth-success")
 	ottReq.Header.Set("x-auth-token", sessTok)
 	ottReq.Header.Set("x-devin-session-token", sessTok)
 	ottReq.Header.Set("x-devin-account-id", acctID)
@@ -260,16 +292,20 @@ func (p *Plugin) fullRefreshFromAuth1(ctx context.Context, auth1 string) (devinF
 
 	ottResp, err := p.httpClient().Do(ottReq)
 	if err != nil {
-		return devinFullRefresh{}, fmt.Errorf("GetOneTimeAuthToken 失败: %w", err)
+		return devinFullRefresh{}, true, fmt.Errorf("GetOneTimeAuthToken 失败: %w", err)
 	}
 	ottBytes, _ := io.ReadAll(io.LimitReader(ottResp.Body, 256*1024))
 	ottResp.Body.Close()
+	if ottResp.StatusCode == http.StatusUnauthorized || ottResp.StatusCode == http.StatusForbidden {
+		return devinFullRefresh{}, false, fmt.Errorf("REAUTH: GetOneTimeAuthToken 返回 HTTP %d", ottResp.StatusCode)
+	}
 	if ottResp.StatusCode < 200 || ottResp.StatusCode >= 300 {
-		return devinFullRefresh{}, fmt.Errorf("GetOneTimeAuthToken 返回 HTTP %d", ottResp.StatusCode)
+		retryable := ottResp.StatusCode == http.StatusTooManyRequests || ottResp.StatusCode >= 500
+		return devinFullRefresh{}, retryable, fmt.Errorf("GetOneTimeAuthToken 返回 HTTP %d", ottResp.StatusCode)
 	}
 	ott, ok := protoFirstString(ottBytes, 1)
 	if !ok || !strings.HasPrefix(ott, "ott$") {
-		return devinFullRefresh{}, errors.New("GetOneTimeAuthToken 未返回有效 ott")
+		return devinFullRefresh{}, false, errors.New("GetOneTimeAuthToken 未返回有效 ott")
 	}
 
 	// Step 3: RegisterUser (must use connect-go UA without x-devin-* headers)
@@ -279,16 +315,17 @@ func (p *Plugin) fullRefreshFromAuth1(ctx context.Context, auth1 string) (devinF
 	regReq.Header.Set("User-Agent", devinConnectUA)
 	regResp, err := p.httpClient().Do(regReq)
 	if err != nil {
-		return devinFullRefresh{}, fmt.Errorf("RegisterUser 失败: %w", err)
+		return devinFullRefresh{}, true, fmt.Errorf("RegisterUser 失败: %w", err)
 	}
 	regBytes, _ := io.ReadAll(io.LimitReader(regResp.Body, 512*1024))
 	regResp.Body.Close()
 	if regResp.StatusCode < 200 || regResp.StatusCode >= 300 {
-		return devinFullRefresh{}, fmt.Errorf("RegisterUser 返回 HTTP %d", regResp.StatusCode)
+		retryable := regResp.StatusCode == http.StatusTooManyRequests || regResp.StatusCode >= 500
+		return devinFullRefresh{}, retryable, fmt.Errorf("RegisterUser 返回 HTTP %d", regResp.StatusCode)
 	}
 	ideToken, ok := extractASCIIPrefixedToken(regBytes, "devin-session-token$")
 	if !ok {
-		return devinFullRefresh{}, errors.New("RegisterUser 响应未包含 ide_token")
+		return devinFullRefresh{}, false, errors.New("RegisterUser 响应未包含 ide_token")
 	}
 
 	// Step 4: Best-effort GetCurrentUser protobuf snapshot for IDE UI display
@@ -319,5 +356,5 @@ func (p *Plugin) fullRefreshFromAuth1(ctx context.Context, auth1 string) (devinF
 		AccountID:          acctID,
 		OrgID:              orgID,
 		UserStatusProtoB64: protoB64,
-	}, nil
+	}, false, nil
 }

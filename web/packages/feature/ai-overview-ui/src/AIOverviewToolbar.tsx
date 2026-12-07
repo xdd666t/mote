@@ -5,7 +5,6 @@ import {
   Database,
   Eye,
   EyeOff,
-  FolderInput,
   FolderKanban,
   History,
   MoreHorizontal,
@@ -14,7 +13,6 @@ import {
   ScanSearch,
   Settings2,
   SlidersHorizontal,
-  Tags,
   Trash2,
 } from "lucide-react";
 import {
@@ -36,13 +34,11 @@ export interface AIOverviewToolbarProps {
   readonly onTogglePrivacy: () => void;
   readonly onRefreshAll: () => void;
   readonly onOpenImport: () => void;
-  readonly onImportAllLocal: () => void;
   readonly onOpenBackupExport: () => void;
   readonly onOpenRecycleBin: () => void;
   readonly onOpenSwitchHistory: () => void;
   readonly onReconcileLocal: () => void;
-  readonly onOpenGroupManager: () => void;
-  readonly onOpenTagManager: () => void;
+  readonly onOpenGroupTagManager: () => void;
   readonly onOpenUsageRecovery: () => void;
   readonly onOpenRefreshStrategy: () => void;
   readonly onOpenSettings: () => void;
@@ -61,13 +57,11 @@ export const AIOverviewToolbar: React.FC<AIOverviewToolbarProps> = ({
   onTogglePrivacy,
   onRefreshAll,
   onOpenImport,
-  onImportAllLocal,
   onOpenBackupExport,
   onOpenRecycleBin,
   onOpenSwitchHistory,
   onReconcileLocal,
-  onOpenGroupManager,
-  onOpenTagManager,
+  onOpenGroupTagManager,
   onOpenUsageRecovery,
   onOpenRefreshStrategy,
   onOpenSettings,
@@ -247,11 +241,20 @@ export const AIOverviewToolbar: React.FC<AIOverviewToolbarProps> = ({
             />
             <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
             <ToolbarMenuItem
-              icon={<FolderInput size={13} />}
-              label="一键读取本机全部客户端"
+              icon={<ScanSearch size={13} />}
+              label={reconciling ? "正在重新对账本机..." : "重新对账本机登录态"}
               onClick={() => {
                 setMenuOpen(false);
-                onImportAllLocal();
+                onReconcileLocal();
+              }}
+            />
+            <ToolbarMenuItem
+              icon={<FolderKanban size={13} />}
+              label="分组与标签管理"
+              testId="ai-menu-group-tags"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenGroupTagManager();
               }}
             />
             <ToolbarMenuItem
@@ -263,7 +266,6 @@ export const AIOverviewToolbar: React.FC<AIOverviewToolbarProps> = ({
                 onOpenBackupExport();
               }}
             />
-            <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
             <ToolbarMenuItem
               icon={<Trash2 size={13} />}
               label="加密回收站"
@@ -283,36 +285,10 @@ export const AIOverviewToolbar: React.FC<AIOverviewToolbarProps> = ({
                 onOpenSwitchHistory();
               }}
             />
-            <ToolbarMenuItem
-              icon={<ScanSearch size={13} />}
-              label={reconciling ? "正在重新对账本机..." : "重新对账本机登录态"}
-              onClick={() => {
-                setMenuOpen(false);
-                onReconcileLocal();
-              }}
-            />
-            <ToolbarMenuItem
-              icon={<FolderKanban size={13} />}
-              label="管理账号分组"
-              testId="ai-menu-groups"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenGroupManager();
-              }}
-            />
-            <ToolbarMenuItem
-              icon={<Tags size={13} />}
-              label="管理自定义标签"
-              testId="ai-menu-tags"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenTagManager();
-              }}
-            />
             <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
             <ToolbarMenuItem
               icon={<Settings2 size={13} />}
-              label="联动、路径与签到设置"
+              label="AI 中心设置"
               testId="ai-open-settings"
               onClick={() => {
                 setMenuOpen(false);

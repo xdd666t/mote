@@ -315,6 +315,8 @@ func (p *Plugin) BindProviderAccount(ctx context.Context, req BindProviderReq) (
 	if err != nil {
 		return ProviderWorkspaceView{}, err
 	}
+	unlock := p.lockProviderStateDir(stateDir)
+	defer unlock()
 	acc, found, err := p.svc.Peers.GetPlatformAccount(ctx, driver, req.AccountID)
 	if err != nil {
 		return ProviderWorkspaceView{}, err
@@ -548,6 +550,8 @@ func (p *Plugin) RemoveProviderBinding(ctx context.Context, req RemoveProviderRe
 	if err != nil {
 		return ProviderWorkspaceView{}, err
 	}
+	unlock := p.lockProviderStateDir(stateDir)
+	defer unlock()
 	bindings := loadPersistedBindings(stateDir)
 	delete(bindings, instID)
 	if err := savePersistedBindings(stateDir, bindings); err != nil {
@@ -561,6 +565,7 @@ func (p *Plugin) RemoveProviderBinding(ctx context.Context, req RemoveProviderRe
 				if entry, ok := instancesObj[instID].(map[string]any); ok {
 					if cfg, ok := entry["config"].(map[string]any); ok {
 						delete(cfg, "shadowHomePath")
+						delete(cfg, "homePath")
 					}
 				}
 			} else {

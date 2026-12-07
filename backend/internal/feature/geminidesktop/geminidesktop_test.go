@@ -290,3 +290,99 @@ func mustRead(t *testing.T, p string) []byte {
 	}
 	return b
 }
+
+func TestGeminiDesktopUsageHasUsageLearnMoreGRPCStatusAnd403Refresh(t *testing.T) {
+	// 1. Overage-only response (no 5h/weekly window) MUST keep HasUsage=false and parse LearnMoreURL (field 6)
+	var credits []byte
+	credits = appendVarintField(credits, 2, 120)
+	credits = appendStringField(credits, 4, "AI Credits")
+	credits = appendStringField(credits, 6, "https://gemini.google.com/credits")
+	var pool3 []byte
+	pool3 = appendVarintField(pool3, 1, 3)
+	pool3 = appendBytesField(pool3, 3, credits)
+	var ovOnly []byte
+	ovOnly = appendVarintField(ovOnly, 2, 2)
+	ovOnly = appendBytesField(ovOnly, 3, pool3)
+
+	qOv, err := ParseUsageInfoResponse(ovOnly)
+	if err != nil {
+		t.Fatalf("ParseUsageInfoResponse overage-only: %v", err)
+	}
+	if qOv.HasUsage {
+		t.Fatalf("overage-only response must NOT set HasUsage=true (false 0%% danger): %+v", qOv)
+	}
+	if qOv.OverageCredits == nil || qOv.OverageCredits.LearnMoreURL != "https://gemini.google.com/credits" {
+		t.Fatalf("expected LearnMoreURL parsed from field 6, got %+v", qOv.OverageCredits)
+	}
+
+	// 2. gRPC transport without grpc-status header/trailer MUST fail
+	noStatusSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/$rpc/"+robinServiceName+"/GetUsageInfo" {
+			w.WriteHeader(http.StatusNotImplemented)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(frameGRPCMessage(ovOnly))
+	}))
+	defer noStatusSrv.Close()
+	p := New()
+	p.RobinOrigin = noStatusSrv.URL
+	if _, err := p.callRobinMethod(context.Background(), "at", "GetUsageInfo"); err == nil {
+		t.Fatalf("expected gRPC response missing grpc-status to fail")
+	}
+
+	// 3. HTTP 403 triggers one-time token refresh retry in RefreshAccount
+	var refreshed bool
+	var win5h []byte
+	win5h = appendVarint(win5h, (2<<3)|5)
+	var pct [4]byte
+	binary.LittleEndian.PutUint32(pct[:], math.Float32bits(0.20))
+	win5h = append(win5h, pct[:]...)
+	var pool1 []byte
+	pool1 = appendVarintField(pool1, 1, 1)
+	pool1 = appendBytesField(pool1, 2, win5h)
+	var validUsage []byte
+	validUsage = appendVarintField(validUsage, 2, 2)
+	validUsage = appendBytesField(validUsage, 3, pool1)
+
+	retrySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			refreshed = true
+			_, _ = w.Write([]byte(`{"access_token":"fresh-tok","expires_in":3600}`))
+		case "/$rpc/" + robinServiceName + "/GetUsageInfo":
+			if r.Header.Get("Authorization") != "Bearer fresh-tok" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(validUsage)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer retrySrv.Close()
+
+	dir := t.TempDir()
+	vault, _ := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	p2 := New()
+	p2.RobinOrigin = retrySrv.URL
+	p2.TokenURL = retrySrv.URL + "/token"
+	p2.Init(spi.RuntimeServices{
+		Host: &hostenv.Env{
+			AppPaths: foundation.AppPaths{DataDir: dir}, Home: dir, Isolated: true,
+			SecretVault: vault, Log: logging.NewLogger(10), Client: retrySrv.Client(),
+		},
+	})
+	acc := spi.StoredAccount{
+		ID: "gd_403", Platform: PlatformID, Identity: "g@example.com",
+		CredentialsSealed: p2.sealCredentials(Credentials{
+			AccessToken: "stale-tok", RefreshToken: "1//rt", ClientID: "cid", ClientSecret: "csec",
+		}),
+		Payload: hostenv.MustMarshalJSON(Payload{Email: "g@example.com", ExpiresAt: 9999999999999}),
+	}
+	mut, err := p2.RefreshAccount(context.Background(), acc, true)
+	if err != nil || !refreshed {
+		t.Fatalf("expected HTTP 403 to trigger token refresh retry and succeed, refreshed=%v mut=%+v err=%v", refreshed, mut, err)
+	}
+}

@@ -126,3 +126,117 @@ func TestWindsurfCentiCreditPairNormalization(t *testing.T) {
 		t.Fatalf("centi-credit flex scaling broken: %+v", q.AddOnCredits)
 	}
 }
+
+func TestWindsurfProtoTokenExtractionBoundaryNoTagPollution(t *testing.T) {
+	// Field 1 = ide_token, immediately followed by Field 4 (tag 0x22 = '"', printable ASCII!) and Field 5 (tag 0x2a = '*', printable ASCII!)
+	var wire []byte
+	wire = append(wire, encodeProtoStringField(1, "devin-session-token$clean_abc123")...)
+	wire = append(wire, encodeProtoStringField(4, "extra-field-4")...)
+	wire = append(wire, encodeProtoStringField(5, "extra-field-5")...)
+	got, ok := extractASCIIPrefixedToken(wire, "devin-session-token$")
+	if !ok || got != "devin-session-token$clean_abc123" {
+		t.Fatalf("expected exact protobuf string without trailing tag garbage, got ok=%v tok=%q", ok, got)
+	}
+}
+
+func TestWindsurfAuthRetryErrorsAndQuotaMonthlyPrecedence(t *testing.T) {
+	postAuthAttempts := 0
+	var sawOTTOrigin, sawOTTReferer, sawIdeVersion string
+	var loginStatus int
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_devin-auth/password/login":
+			w.WriteHeader(loginStatus)
+		case "/_backend/exa.seat_management_pb.SeatManagementService/WindsurfPostAuth":
+			postAuthAttempts++
+			if postAuthAttempts == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			var b []byte
+			b = append(b, encodeProtoStringField(1, "devin-session-token$web_retry")...)
+			b = append(b, encodeProtoStringField(3, "auth1_retry_ok")...)
+			b = append(b, encodeProtoStringField(4, "acct-r1")...)
+			b = append(b, encodeProtoStringField(5, "org-r1")...)
+			_, _ = w.Write(b)
+		case "/_backend/exa.seat_management_pb.SeatManagementService/GetOneTimeAuthToken":
+			sawOTTOrigin = r.Header.Get("Origin")
+			sawOTTReferer = r.Header.Get("Referer")
+			_, _ = w.Write(encodeProtoStringField(1, "ott$retry_once"))
+		case "/exa.seat_management_pb.SeatManagementService/RegisterUser":
+			var b []byte
+			b = append(b, encodeProtoStringField(1, "devin-session-token$ide_exact")...)
+			b = append(b, encodeProtoStringField(4, "trailing_printable_tag")...)
+			_, _ = w.Write(b)
+		case "/_backend/exa.seat_management_pb.SeatManagementService/GetCurrentUser":
+			_, _ = w.Write([]byte{0x0a, 0x02, 'o', 'k'})
+		case "/exa.seat_management_pb.SeatManagementService/GetUserStatus":
+			var reqDoc map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&reqDoc)
+			if meta, ok := reqDoc["metadata"].(map[string]any); ok {
+				sawIdeVersion, _ = meta["ideVersion"].(string)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"userStatus": map[string]any{
+					"email": "retry@windsurf.dev",
+					"planStatus": map[string]any{
+						"planInfo":               map[string]any{"planName": "Pro", "monthlyPromptCredits": 50000.0},
+						"availablePromptCredits": 30000.0,
+						"usedPromptCredits":      20000.0,
+						"planEnd":                map[string]any{"seconds": 1800000000},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	plug, rt := newTestRuntime(t, srv.URL)
+	plug.RetryDelay = time.Millisecond
+
+	// Password login HTTP 404 -> "邮箱未注册", 401 -> "邮箱或密码错误", 429 -> HTTP 429
+	loginStatus = http.StatusNotFound
+	if _, err := plug.LoginDevinPassword(context.Background(), "nobody@windsurf.dev", "pw"); err == nil || err.Error() != "邮箱未注册" {
+		t.Fatalf("expected 404 -> 邮箱未注册, got %v", err)
+	}
+	loginStatus = http.StatusUnauthorized
+	if _, err := plug.LoginDevinPassword(context.Background(), "a@windsurf.dev", "bad"); err == nil || err.Error() != "邮箱或密码错误" {
+		t.Fatalf("expected 401 -> 邮箱或密码错误, got %v", err)
+	}
+
+	// Auth1 full refresh retries transient 503 and succeeds on attempt 2
+	cmd, err := plug.buildUpsertFromAuth1(context.Background(), "", "auth1_retry_ok")
+	if err != nil {
+		t.Fatalf("expected retryable 503 to recover, got err=%v", err)
+	}
+	if postAuthAttempts != 2 {
+		t.Fatalf("expected 2 attempts on transient 503, got %d", postAuthAttempts)
+	}
+	if sawOTTOrigin != srv.URL || sawOTTReferer != srv.URL+"/editor/auth-success" {
+		t.Fatalf("missing Origin/Referer on GetOneTimeAuthToken: origin=%q referer=%q", sawOTTOrigin, sawOTTReferer)
+	}
+	if sawIdeVersion == "" {
+		t.Fatalf("expected ideVersion in GetUserStatus metadata")
+	}
+	acc, _, _ := rt.Repo.UpsertAccount(context.Background(), cmd)
+	q := decodeQuota(acc)
+	if q == nil || q.PromptCredits.Total != 500 || q.PromptCredits.Used != 200 || q.PromptCredits.Remaining != 300 || q.RemainingPercent != 60 || q.ResetAtMs != 1800000000000 {
+		t.Fatalf("monthlyPromptCredits precedence / resetAt broken: %+v", q)
+	}
+
+	// Exhausted plan (used == total -> 0% remaining)
+	qExh, _, _ := extractWindsurfQuota(map[string]any{
+		"userStatus": map[string]any{
+			"planStatus": map[string]any{
+				"availablePromptCredits": 500.0,
+				"usedPromptCredits":      500.0,
+			},
+		},
+	}, time.Now().UnixMilli())
+	if !qExh.HasUsage || qExh.RemainingPercent != 0 || qExh.PromptCredits.Remaining != 0 {
+		t.Fatalf("expected exhausted 0%% quota, got %+v", qExh)
+	}
+}

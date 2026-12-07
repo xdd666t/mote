@@ -69,8 +69,7 @@ export const SwitchHistoryDialog: React.FC<SwitchHistoryDialogProps> = ({
     <MoteDialogFrame
       open={open}
       onClose={onClose}
-      title="切号审计历史与切前快照回滚"
-      subtitle="每次切号覆盖本机凭据前都会自动留存滚动快照（最多 20 份），支持一键原子回滚"
+      title="切号审计与快照回滚"
       size="md"
       fixedHeight="490px"
     >

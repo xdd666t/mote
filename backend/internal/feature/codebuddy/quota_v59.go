@@ -132,7 +132,17 @@ func (p *Plugin) fetchMeterV59PackageGroup(ctx context.Context, pl Payload, acce
 		if data == nil {
 			return nil, status, errors.New("empty v59 data")
 		}
-		accounts, _ := data["Accounts"].([]any)
+		var accounts []any
+		if rawAccs, exists := data["Accounts"]; exists && rawAccs != nil {
+			arr, ok := rawAccs.([]any)
+			if !ok {
+				return nil, status, errors.New("BUDDY_RESOURCE_ACCOUNTS_INVALID")
+			}
+			accounts = arr
+		}
+		if len(accounts) > cbV59PageSize {
+			return nil, status, errors.New("BUDDY_RESOURCE_PAGE_LIMIT")
+		}
 		if tc, ok := data["TotalCount"]; ok && tc != nil && !hasTotal {
 			switch v := tc.(type) {
 			case float64:
@@ -145,18 +155,27 @@ func (p *Plugin) fetchMeterV59PackageGroup(ctx context.Context, pl Payload, acce
 				}
 			}
 		}
+		if hasTotal && totalCount > int64(cbV59PageSize*cbV59MaxPages) {
+			return nil, status, errors.New("BUDDY_RESOURCE_PAGE_LIMIT")
+		}
 		for _, el := range accounts {
 			if m, ok := el.(map[string]any); ok {
 				out = append(out, m)
 			}
 		}
 		if hasTotal {
-			if int64(len(out)) >= totalCount || len(accounts) == 0 {
-				break
+			if int64(len(out)) >= totalCount {
+				return out, http.StatusOK, nil
+			}
+			if len(accounts) == 0 {
+				return nil, status, errors.New("BUDDY_RESOURCE_INCOMPLETE")
 			}
 		} else if len(accounts) < cbV59PageSize {
-			break
+			return out, http.StatusOK, nil
 		}
+	}
+	if hasTotal && int64(len(out)) < totalCount {
+		return nil, http.StatusOK, errors.New("BUDDY_RESOURCE_INCOMPLETE")
 	}
 	return out, http.StatusOK, nil
 }
@@ -241,7 +260,7 @@ func (p *Plugin) fetchQuotaV59(ctx context.Context, pl Payload, accessToken stri
 	merged := make([]map[string]any, 0, len(paidItems)+len(freeItems))
 	for _, list := range [][]map[string]any{paidItems, freeItems} {
 		for _, item := range list {
-			resID := strings.TrimSpace(hostenv.FirstString(item, "ResourceId", "resourceId"))
+			resID := hostenv.FirstStringOrNumber(item, "ResourceId", "resourceId")
 			if resID != "" {
 				if _, dup := seen[resID]; dup {
 					continue

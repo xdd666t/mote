@@ -188,9 +188,9 @@ func ComputeOverlayLayoutPlanWithPlatform(
 
 	aiItems := ResolveVisibleAIPlatforms(norm, snap, cycleIndex, preferredPlatform)
 	if len(aiItems) > 0 {
-		slotDip := 72.0
+		slotDip := 68.0
 		if plan.CompactAI {
-			slotDip = 64.0
+			slotDip = 60.0
 		}
 		plan.AISlots = make([]OverlayAISlotLayout, 0, len(aiItems))
 		for i, item := range aiItems {

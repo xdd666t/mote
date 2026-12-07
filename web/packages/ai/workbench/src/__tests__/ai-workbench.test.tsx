@@ -11,8 +11,11 @@ import {
   type PublicAccountEnvelope,
 } from "@mote/ai-sdk";
 import {
+  AIHubSettingsDialog,
   AIRuntimeProvider,
   BackupExportDialog,
+  GroupTagManagerDialog,
+  ImportWizardDialog,
   LocalUsageScanDialog,
   ProgressBanner,
   QuotaRefreshStrategyDialog,
@@ -715,5 +718,203 @@ describe("@mote/ai-workbench", () => {
       />,
     );
     expect(screen.getByRole("tab", { name: /本地计算与日志/ }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("merges groups and tags into GroupTagManagerDialog with header tabs and trace persistence", () => {
+    clearAIPlatformPlugins();
+    registerAIPlatformPlugin({
+      id: "demo",
+      displayName: "Demo AI",
+      shortName: "Demo",
+      route: "/ai/demo",
+      brandColorLight: "#2563EB",
+      brandColorDark: "#60A5FA",
+      brandSoftBg: "rgba(37,99,235,0.1)",
+      order: 1,
+      renderIcon: () => null,
+      renderAccountCard: (ctx) => <div>{ctx.account.projection.title}</div>,
+    });
+    const store = new Map<string, string>();
+    const traceMgr = {
+      get: (k: string) => store.get(k) ?? "",
+      set: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+
+    const { unmount } = render(
+      <GroupTagManagerDialog
+        open
+        initialPlatform="demo"
+        traceManager={traceMgr}
+        groups={[{ id: "g1", platform: "demo", name: "主力组", order: 1, createdAt: 1 }]}
+        tags={[{ id: "t1", platform: "demo", name: "vip", order: 1, createdAt: 1 }]}
+        tagUsageCountsByPlatform={{ demo: { vip: 2 } }}
+        onClose={() => {}}
+        onUpsertGroup={async () => true}
+        onDeleteGroup={async () => {}}
+        onUpsertTag={async () => "ok"}
+        onDeleteTag={async () => {}}
+      />,
+    );
+
+    expect(screen.getByTestId("group-tag-tab-groups").getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("主力组")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("group-tag-tab-tags"));
+    expect(store.get("ai.group_tag_manager_tab")).toBe("tags");
+    expect(screen.getByText("#vip")).toBeTruthy();
+    expect(screen.getByTestId("tag-manager-count-t1").textContent).toContain("2 个账号");
+
+    unmount();
+    render(
+      <GroupTagManagerDialog
+        open
+        initialPlatform="demo"
+        traceManager={traceMgr}
+        groups={[]}
+        tags={[]}
+        tagUsageCountsByPlatform={{}}
+        onClose={() => {}}
+        onUpsertGroup={async () => true}
+        onDeleteGroup={async () => {}}
+        onUpsertTag={async () => "ok"}
+        onDeleteTag={async () => {}}
+      />,
+    );
+    expect(screen.getByTestId("group-tag-tab-tags").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("exposes merged group-tags entry and removes import-all-local from PlatformToolbar overflow menu", async () => {
+    clearAIPlatformPlugins();
+    registerAIPlatformPlugin({
+      id: "demo",
+      displayName: "Demo AI",
+      shortName: "Demo",
+      route: "/ai/demo",
+      brandColorLight: "#2563EB",
+      brandColorDark: "#60A5FA",
+      brandSoftBg: "rgba(37,99,235,0.1)",
+      order: 1,
+      renderIcon: () => null,
+      renderAccountCard: (ctx) => <div>{ctx.account.projection.title}</div>,
+    });
+    const store = new Map<string, string>();
+    const traceMgr = {
+      get: (k: string) => store.get(k) ?? "",
+      set: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+    const call = vi.fn(async (method: string) => {
+      if (method === "ai.getOverview") return MOCK_OVERVIEW;
+      if (method === "ai.getPlatformSnapshot") return MOCK_SNAP;
+      return {};
+    });
+    const backend = {
+      call,
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: traceMgr }}>
+        <AIRuntimeProvider>
+          <StandardPlatformWorkbench platform="demo" />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("ai-more-menu")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId("ai-more-menu"));
+    const groupTagsMenu = await screen.findByTestId("ai-menu-group-tags");
+    expect(groupTagsMenu.textContent).toContain("分组与标签管理");
+    expect(screen.queryByTestId("ai-menu-groups")).toBeNull();
+    expect(screen.queryByTestId("ai-menu-tags")).toBeNull();
+    expect(screen.queryByText("一键读取本机全部客户端")).toBeNull();
+    expect(screen.getByTestId("ai-open-settings").textContent).toContain("AI 中心设置");
+
+    fireEvent.click(groupTagsMenu);
+    await waitFor(() => {
+      expect(screen.getByTestId("group-tag-manager-dialog")).toBeTruthy();
+    });
+  });
+
+  it("provides import-all-local inside ImportWizardDialog local tab and hoists AIHubSettingsDialog tabs to header", async () => {
+    clearAIPlatformPlugins();
+    registerAIPlatformPlugin({
+      id: "demo",
+      displayName: "Demo AI",
+      shortName: "Demo",
+      route: "/ai/demo",
+      brandColorLight: "#2563EB",
+      brandColorDark: "#60A5FA",
+      brandSoftBg: "rgba(37,99,235,0.1)",
+      order: 1,
+      renderIcon: () => null,
+      renderAccountCard: (ctx) => <div>{ctx.account.projection.title}</div>,
+    });
+    const call = vi.fn(async (method: string) => {
+      if (method === "ai.getOverview") return MOCK_OVERVIEW;
+      if (method === "ai.getPlatformSnapshot") return MOCK_SNAP;
+      if (method === "ai.importAllLocal") return { importedCount: 1 };
+      return {};
+    });
+    const backend = {
+      call,
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+    const traceMgr = {
+      get: () => "",
+      set: () => {},
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+
+    const onClose = vi.fn();
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: traceMgr }}>
+        <AIRuntimeProvider>
+          <ImportWizardDialog open platform="demo" initialTab="local" onClose={onClose} />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    const importAllBtn = await screen.findByTestId("import-all-local-btn");
+    fireEvent.click(importAllBtn);
+    await waitFor(() => {
+      expect(call).toHaveBeenCalledWith("ai.importAllLocal", {});
+    });
+
+    cleanup();
+    render(
+      <AIHubSettingsDialog
+        open
+        traceManager={traceMgr}
+        settings={MOCK_SNAP.globalSettings}
+        catalog={[MOCK_DESC]}
+        clients={[]}
+        platformSettingsByPlatform={{}}
+        onClose={() => {}}
+        onSaveGlobal={async () => {}}
+        onSavePlatformSettings={async () => {}}
+        onPickClientExe={async () => null}
+        onPickDirectory={async () => null}
+        onCheckinAllPlatform={async () => {}}
+        onListCheckinLogs={async () => []}
+        onClearCheckinLogs={async () => true}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: /常规与路径/ })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /多端联动/ })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /自动签到/ })).toBeTruthy();
+    expect(screen.queryByText(/配置切号行为/)).toBeNull();
   });
 });

@@ -80,7 +80,7 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 		return mut, nil
 	} else if cliErr != nil {
-		pl.AgyError = sanitizeAgyDiagnosticText(cliErr.Code + ": " + cliErr.Message)
+		pl.AgyError = sanitizeAgyDiagnosticText(cliErr.Code+": "+cliErr.Message, creds.AccessToken, creds.RefreshToken, creds.IDToken)
 		if !cliErr.FallbackOK {
 			isForbidden := cliErr.Code == "VALIDATION_REQUIRED" || cliErr.Code == "ACCOUNT_DISABLED" || cliErr.Code == "SUBSCRIPTION_REQUIRED"
 			reauth := isForbidden || cliErr.Code == "INVALID_GRANT" || cliErr.Code == "ANTIGRAVITY_QUOTA_AUTH_REQUIRED"
@@ -127,6 +127,9 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 	baseURL := p.resolveBaseURL(pl.IsGCPTos, pl.ProjectID)
 	projectID, tierID, tierLabel, credits, caErr := p.loadCodeAssist(ctx, baseURL, access, pl.ProjectID, email)
 	if caErr != nil {
+		if caErr.Code == http.StatusUnauthorized {
+			return p.buildStaleErrorMutation(pl, prevQ, caErr.Message, caErr.Code, "UNAUTHENTICATED", "", true), fmt.Errorf("%s", caErr.Message)
+		}
 		if caErr.Code == http.StatusTooManyRequests {
 			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "antigravity_429", true)
 			return p.buildStaleErrorMutation(pl, prevQ, caErr.Message, caErr.Code, "RATE_LIMITED", "", false), fmt.Errorf("%s", caErr.Message)
@@ -348,6 +351,9 @@ func (p *Plugin) loadCodeAssist(ctx context.Context, baseURL, access, preferredP
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode == http.StatusUnauthorized {
+			return "", "", "", nil, &googleAPIError{Code: http.StatusUnauthorized, Message: "Google Cloud Code 授权已失效 (HTTP 401)", Reason: "UNAUTHENTICATED"}
+		}
 		if resp.StatusCode == http.StatusTooManyRequests {
 			return "", "", "", nil, &googleAPIError{Code: http.StatusTooManyRequests, Message: "Google Cloud Code 限流 (HTTP 429)", Reason: "RATE_LIMITED"}
 		}
