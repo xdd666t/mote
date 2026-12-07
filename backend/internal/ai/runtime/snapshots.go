@@ -330,22 +330,39 @@ func (r *Runtime) BroadcastOverviewWith(ov spi.OverviewSnapshot) {
 // --- 核心业务编排：刷新、切号、本地导入 ---
 
 func (r *Runtime) RefreshAccount(ctx context.Context, platformID, accountID string, force bool) error {
+	_, err := r.refreshAccountInternal(ctx, platformID, accountID, force, false)
+	return err
+}
+
+// RefreshAccountImmediate 立即刷新单个指定账号并单次构建返回最新平台快照，
+// 跳过非强制飞行合并，并将次级用量同步与全平台总览广播异步化以消除手动刷新延迟。
+func (r *Runtime) RefreshAccountImmediate(ctx context.Context, platformID, accountID string, force bool) (spi.PlatformSnapshot, error) {
+	return r.refreshAccountInternal(ctx, platformID, accountID, force, true)
+}
+
+func (r *Runtime) refreshAccountInternal(ctx context.Context, platformID, accountID string, force, returnSnap bool) (spi.PlatformSnapshot, error) {
 	plat := strings.ToLower(strings.TrimSpace(platformID))
 	plug, ok := r.Plugin(plat)
 	if !ok {
-		return fmt.Errorf("未注册的 AI 平台: %s", plat)
+		return spi.PlatformSnapshot{}, fmt.Errorf("未注册的 AI 平台: %s", plat)
 	}
 	key := plat + ":" + accountID
-	return r.Env.DoSingleFlight(ctx, key, func() error {
+	if force {
+		key += ":force"
+	}
+	var builtSnap spi.PlatformSnapshot
+	var hasSnap bool
+	err := r.Env.DoSingleFlight(ctx, key, func() error {
 		mu := r.Env.LockForAccount(plat, accountID)
 		mu.Lock()
-		defer mu.Unlock()
 
 		acc, found, err := r.Repo.GetAccount(ctx, plat, accountID)
 		if err != nil {
+			mu.Unlock()
 			return err
 		}
 		if !found {
+			mu.Unlock()
 			return errors.New("账号不存在")
 		}
 		prevQuota := append(json.RawMessage(nil), acc.Quota...)
@@ -356,17 +373,54 @@ func (r *Runtime) RefreshAccount(ctx context.Context, platformID, accountID stri
 		if refErr != nil {
 			msg := refErr.Error()
 			_, _ = r.Repo.ApplyAccountMutation(ctx, plat, acc.ID, spi.AccountMutation{QuotaError: &msg})
-			r.NotifyPlatformChanged(plat)
+			mu.Unlock()
+			if force || returnSnap {
+				r.BroadcastPlatform(plat)
+				r.spawnBg(func(_ context.Context) { r.BroadcastOverview() })
+			} else {
+				r.NotifyPlatformChanged(plat)
+			}
 			return refErr
 		}
 		updated, saveErr := r.Repo.ApplyAccountMutation(ctx, plat, acc.ID, mut)
+		mu.Unlock()
 		if saveErr != nil {
 			return saveErr
+		}
+		if force || returnSnap {
+			if snap, sErr := r.BuildPlatformSnapshot(ctx, plat); sErr == nil {
+				builtSnap = snap
+				hasSnap = true
+				if r.Env != nil {
+					r.Env.Broadcast("ai.platform.updated", snap)
+				}
+			}
+			r.spawnBg(func(bgCtx context.Context) {
+				if bgCtx.Err() != nil {
+					return
+				}
+				r.Usage.OnQuotaUpdated(bgCtx, plat, updated, prevQuota, prevAnchor)
+				if bgCtx.Err() != nil {
+					return
+				}
+				r.BroadcastOverview()
+			})
+			return nil
 		}
 		r.Usage.OnQuotaUpdated(ctx, plat, updated, prevQuota, prevAnchor)
 		r.NotifyPlatformChanged(plat)
 		return nil
 	})
+	if err != nil {
+		return spi.PlatformSnapshot{}, err
+	}
+	if !returnSnap {
+		return spi.PlatformSnapshot{}, nil
+	}
+	if hasSnap {
+		return builtSnap, nil
+	}
+	return r.BuildPlatformSnapshot(ctx, plat)
 }
 
 func (r *Runtime) TriggerRefreshAll(ctx context.Context, scope string) {

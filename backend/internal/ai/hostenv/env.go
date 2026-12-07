@@ -2,6 +2,7 @@ package hostenv
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -165,4 +166,33 @@ func CopyDirIfMissing(src, dst string) error {
 		}
 	}
 	return nil
+}
+
+// StripJSONKeys 从 JSON 对象中剔除指定的冗余字段并返回紧凑编码；若输入非法或未命中任何键则原样返回。
+func StripJSONKeys(raw json.RawMessage, keys ...string) json.RawMessage {
+	if len(raw) == 0 || string(raw) == "null" || len(keys) == 0 {
+		return raw
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil || len(m) == 0 {
+		return raw
+	}
+	removed := false
+	for _, k := range keys {
+		if _, ok := m[k]; ok {
+			delete(m, k)
+			removed = true
+		}
+	}
+	if !removed {
+		return raw
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return raw
+	}
+	return out
 }

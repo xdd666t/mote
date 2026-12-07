@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/contract"
@@ -15,11 +16,14 @@ import (
 )
 
 type fakePlugin struct {
-	id       string
-	order    int
-	svc      spi.RuntimeServices
-	switched string
-	mu       sync.Mutex
+	id           string
+	order        int
+	svc          spi.RuntimeServices
+	switched     string
+	refreshHook  func(ctx context.Context, acc spi.StoredAccount, force bool) (spi.AccountMutation, error)
+	onQuotaHook  func(ctx context.Context, acc spi.StoredAccount)
+	refreshCalls []bool
+	mu           sync.Mutex
 }
 
 func (f *fakePlugin) Descriptor() spi.PlatformDescriptor {
@@ -47,9 +51,36 @@ func (f *fakePlugin) ProjectSummary(accs []spi.StoredAccount, activeID string, n
 	}
 	return sum
 }
-func (f *fakePlugin) RefreshAccount(_ context.Context, _ spi.StoredAccount, _ bool) (spi.AccountMutation, error) {
+func (f *fakePlugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, force bool) (spi.AccountMutation, error) {
+	f.mu.Lock()
+	f.refreshCalls = append(f.refreshCalls, force)
+	hook := f.refreshHook
+	f.mu.Unlock()
+	if hook != nil {
+		return hook(ctx, acc, force)
+	}
 	return spi.AccountMutation{Quota: json.RawMessage(`{"pct":90}`), TouchedRefreshed: true}, nil
 }
+
+func (f *fakePlugin) UsageCapabilities() spi.UsageCapabilities             { return spi.UsageCapabilities{} }
+func (f *fakePlugin) PricingRates() []spi.PricingRate                      { return nil }
+func (f *fakePlugin) UsageAccountKey(acc spi.StoredAccount) string         { return acc.Identity }
+func (f *fakePlugin) ScanOrFetchEvents(_ context.Context, _ spi.UsageScanReq) (spi.UsageScanResult, error) {
+	return spi.UsageScanResult{}, nil
+}
+func (f *fakePlugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccount, _ []spi.UsageEvent, _ []spi.PricingRate, _ string, _ int64) spi.AccountUsageSummary {
+	return spi.AccountUsageSummary{AccountID: acc.ID}
+}
+func (f *fakePlugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, _ json.RawMessage, _ int64) {
+	f.mu.Lock()
+	hook := f.onQuotaHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook(ctx, acc)
+	}
+}
+func (f *fakePlugin) CreditsLedger(_ context.Context, _ string) []spi.CreditsDeltaEntry { return nil }
+func (f *fakePlugin) SmartRefreshTelemetry() *spi.SmartRefreshStatus                    { return nil }
 func (f *fakePlugin) SwitchAccount(_ context.Context, acc spi.StoredAccount, _ spi.SwitchOptions) (spi.SwitchResult, error) {
 	f.mu.Lock()
 	f.switched = acc.ID
@@ -149,5 +180,113 @@ func TestRuntimeMicrokernelEndToEnd(t *testing.T) {
 	tb := rt.BuildTaskbarQuotaSnapshot()
 	if len(tb.Platforms) != 1 || tb.Platforms[0].Platform != "alpha" || tb.Platforms[0].PrimaryPct != 75 {
 		t.Fatalf("BuildTaskbarQuotaSnapshot unexpected: %+v", tb)
+	}
+}
+
+func TestManualRefreshAccountImmediateAndForceFlightIsolation(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatalf("open vault: %v", err)
+	}
+	onQuotaRelease := make(chan struct{})
+	onQuotaEntered := make(chan struct{}, 4)
+	pA := &fakePlugin{
+		id:    "alpha",
+		order: 1,
+		onQuotaHook: func(_ context.Context, _ spi.StoredAccount) {
+			select {
+			case onQuotaEntered <- struct{}{}:
+			default:
+			}
+			<-onQuotaRelease
+		},
+	}
+	rt, err := NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir, BackupsDir: filepath.Join(dir, "backups")}, nil, vault, nil, nil, pA)
+	if err != nil {
+		t.Fatalf("NewRuntimeWithHome: %v", err)
+	}
+	var releaseOnce sync.Once
+	releaseQuota := func() { releaseOnce.Do(func() { close(onQuotaRelease) }) }
+	defer func() {
+		releaseQuota()
+		rt.Close()
+	}()
+
+	ctx := context.Background()
+	reg := &fakeRegistrar{handlers: make(map[string]contract.HandlerFunc)}
+	rt.RegisterRPC(reg, RPCDeps{})
+
+	accs, err := rt.ImportLocal(ctx, "alpha", "")
+	if err != nil || len(accs) != 1 {
+		t.Fatalf("ImportLocal failed: %v", err)
+	}
+
+	// 1. ai.refreshAccount 未传 force 时默认 force=true，且不被慢速 OnQuotaUpdated 阻塞
+	start := time.Now()
+	rawRes, err := reg.handlers["ai.refreshAccount"](ctx, json.RawMessage(`{"platform":"alpha","id":"`+accs[0].ID+`"}`))
+	if err != nil {
+		t.Fatalf("ai.refreshAccount failed: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed >= 150*time.Millisecond {
+		t.Fatalf("expected immediate return without waiting for OnQuotaUpdated, took %v", elapsed)
+	}
+	snap, ok := rawRes.(spi.PlatformSnapshot)
+	if !ok || snap.Platform != "alpha" || len(snap.Accounts) != 1 {
+		t.Fatalf("unexpected PlatformSnapshot result: %#v", rawRes)
+	}
+	pA.mu.Lock()
+	if len(pA.refreshCalls) != 1 || !pA.refreshCalls[0] {
+		pA.mu.Unlock()
+		t.Fatalf("expected ai.refreshAccount to default force=true, calls=%v", pA.refreshCalls)
+	}
+	pA.mu.Unlock()
+
+	// 2. 后台非强制刷新进行中时，手动强制刷新不得被单飞合并吞掉
+	releaseQuota()
+	bgStarted := make(chan struct{})
+	bgRelease := make(chan struct{})
+	pA.mu.Lock()
+	pA.onQuotaHook = nil
+	pA.refreshCalls = nil
+	pA.refreshHook = func(_ context.Context, _ spi.StoredAccount, force bool) (spi.AccountMutation, error) {
+		if !force {
+			close(bgStarted)
+			<-bgRelease
+		}
+		return spi.AccountMutation{Quota: json.RawMessage(`{"pct":95}`), TouchedRefreshed: true}, nil
+	}
+	pA.mu.Unlock()
+
+	bgDone := make(chan error, 1)
+	go func() {
+		bgDone <- rt.RefreshAccount(ctx, "alpha", accs[0].ID, false)
+	}()
+	<-bgStarted
+
+	manualDone := make(chan error, 1)
+	go func() {
+		_, rErr := rt.RefreshAccountImmediate(ctx, "alpha", accs[0].ID, true)
+		manualDone <- rErr
+	}()
+	close(bgRelease)
+
+	if err := <-manualDone; err != nil {
+		t.Fatalf("manual refresh failed: %v", err)
+	}
+	if err := <-bgDone; err != nil {
+		t.Fatalf("background refresh failed: %v", err)
+	}
+	pA.mu.Lock()
+	sawForce := false
+	for _, f := range pA.refreshCalls {
+		if f {
+			sawForce = true
+		}
+	}
+	calls := append([]bool(nil), pA.refreshCalls...)
+	pA.mu.Unlock()
+	if !sawForce || len(calls) < 2 {
+		t.Fatalf("expected manual force=true refresh to execute independently of in-flight force=false, calls=%v", calls)
 	}
 }

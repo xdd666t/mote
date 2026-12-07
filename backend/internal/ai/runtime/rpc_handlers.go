@@ -83,15 +83,16 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		p, err := contract.DecodeParams[struct {
 			Platform string `json:"platform"`
 			ID       string `json:"id"`
-			Force    bool   `json:"force"`
+			Force    *bool  `json:"force"`
 		}](raw)
 		if err != nil {
 			return nil, err
 		}
-		if err = r.RefreshAccount(ctx, p.Platform, p.ID, p.Force); err != nil {
-			return nil, err
+		force := true
+		if p.Force != nil {
+			force = *p.Force
 		}
-		return r.BuildPlatformSnapshot(ctx, p.Platform)
+		return r.RefreshAccountImmediate(ctx, p.Platform, p.ID, force)
 	})
 	reg.Register("ai.refreshAll", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
@@ -162,10 +163,14 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		p, err := contract.DecodeParams[struct {
 			Platform string   `json:"platform"`
 			IDs      []string `json:"ids"`
-			Force    bool     `json:"force"`
+			Force    *bool    `json:"force"`
 		}](raw)
 		if err != nil {
 			return nil, err
+		}
+		force := true
+		if p.Force != nil {
+			force = *p.Force
 		}
 		plat := strings.ToLower(strings.TrimSpace(p.Platform))
 		plug, hasPlug := r.Plugin(plat)
@@ -188,7 +193,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 			}
 			targets = append(targets, automation.RefreshTarget{Platform: plat, AccountID: cleanID, Label: label})
 		}
-		taskID := r.Automation.LaunchAsyncRefreshTargets("batch_refresh", targets, p.Force)
+		taskID := r.Automation.LaunchAsyncRefreshTargets("batch_refresh", targets, force)
 		return map[string]any{"taskId": taskID}, nil
 	})
 	reg.Register("ai.deleteAccounts", func(ctx context.Context, raw json.RawMessage) (any, error) {

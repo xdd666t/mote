@@ -2,6 +2,7 @@ package trae
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -82,5 +83,21 @@ func TestTraeByteCryptoDeviceProofQuotaAndSwitch(t *testing.T) {
 	proj := plug.ProjectAccount(acc, time.Now().UnixMilli())
 	if proj.PartitionKey != VariantCN || !proj.CanCheckin {
 		t.Fatalf("unexpected projection: %+v", proj)
+	}
+
+	san := plug.SanitizeExportAccount(spi.PortableAccount{
+		Credentials: json.RawMessage(`{"accessToken":"at","refreshToken":"rt","authRaw":"{}","deviceKeyPair":"{}","profileRaw":"{}","entitlementRaw":"{}","usageRaw":"{}","serverRaw":"{}"}`),
+	}, "encrypted")
+	var got map[string]any
+	if err := json.Unmarshal(san.Credentials, &got); err != nil {
+		t.Fatalf("unmarshal sanitized creds: %v", err)
+	}
+	for _, stripped := range []string{"profileRaw", "entitlementRaw", "usageRaw", "serverRaw"} {
+		if _, leaked := got[stripped]; leaked {
+			t.Fatalf("expected %s stripped on Trae export", stripped)
+		}
+	}
+	if got["accessToken"] != "at" || got["authRaw"] != "{}" || got["deviceKeyPair"] != "{}" {
+		t.Fatalf("expected essential Trae creds preserved, got %+v", got)
 	}
 }

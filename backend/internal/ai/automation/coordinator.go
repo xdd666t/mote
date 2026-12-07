@@ -145,10 +145,10 @@ func (c *Coordinator) isPlatformAutoRefreshEnabled(ctx context.Context, platform
 func (c *Coordinator) runFullRefreshLoop() {
 	for {
 		strat := c.currentRefreshStrategy(c.bgCtx)
-		mins := strat.AutoRefreshMinutes
+		interval := strat.AutoRefreshInterval()
 		wait := 30 * time.Minute
-		if mins > 0 {
-			wait = time.Duration(mins) * time.Minute
+		if interval > 0 {
+			wait = interval
 		}
 		timer := time.NewTimer(wait)
 		select {
@@ -160,7 +160,7 @@ func (c *Coordinator) runFullRefreshLoop() {
 			continue
 		case <-timer.C:
 		}
-		if mins <= 0 || strat.Mode == "manual_only" {
+		if interval <= 0 || strat.Mode == "manual_only" {
 			continue
 		}
 		c.RefreshAllBackground(c.bgCtx)
@@ -289,6 +289,14 @@ func (c *Coordinator) RefreshAllBackground(ctx context.Context) {
 		}
 		return
 	}
+	minInterval := hostenv.MinAutoAccountRefreshInterval
+	if configured := strat.AutoRefreshInterval(); configured > 0 && configured < minInterval {
+		if configured > time.Second {
+			minInterval = configured - time.Second
+		} else {
+			minInterval = configured
+		}
+	}
 	nowMs := now.UnixMilli()
 	var targets []RefreshTarget
 	for _, plug := range c.host.AllPlugins() {
@@ -313,7 +321,7 @@ func (c *Coordinator) RefreshAllBackground(ctx context.Context) {
 				continue
 			}
 			if c.env != nil && c.env.RiskGuard != nil {
-				if ok, _ := c.env.RiskGuard.CanAutoRefreshAccount(plat, a.ID, now); !ok {
+				if ok, _ := c.env.RiskGuard.CanAutoRefreshAccountWithMinInterval(plat, a.ID, now, minInterval); !ok {
 					continue
 				}
 				c.env.RiskGuard.MarkAutoRefreshAttempt(plat, a.ID, now)
@@ -382,7 +390,7 @@ func (c *Coordinator) runRefreshTargetsSync(ctx context.Context, taskID, kind st
 		} else {
 			failed++
 		}
-		if i+1 < total && c.env != nil {
+		if i+1 < total && c.env != nil && kind != "batch_refresh" {
 			minMs, maxMs := 250, 600
 			if gentle {
 				maxMs = 900

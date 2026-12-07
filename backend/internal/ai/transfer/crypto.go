@@ -46,8 +46,12 @@ func SealWithPassphrase(plain []byte, passphrase string) ([]byte, error) {
 		return nil, errors.New("主密码长度不能少于 6 位")
 	}
 	var gzBuf bytes.Buffer
-	gzw := gzip.NewWriter(&gzBuf)
+	gzw, err := gzip.NewWriterLevel(&gzBuf, gzip.BestCompression)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := gzw.Write(plain); err != nil {
+		_ = gzw.Close()
 		return nil, err
 	}
 	if err := gzw.Close(); err != nil {
@@ -82,7 +86,7 @@ func SealWithPassphrase(plain []byte, passphrase string) ([]byte, error) {
 		Ciphertext:  base64.StdEncoding.EncodeToString(ct),
 		ExportedAt:  time.Now().UTC().Format(time.RFC3339),
 	}
-	return json.MarshalIndent(env, "", "  ")
+	return json.Marshal(env)
 }
 
 func TryOpenEncryptedEnvelope(raw []byte, passphrase string) (plain []byte, isEncrypted bool, needsPass bool, err error) {
