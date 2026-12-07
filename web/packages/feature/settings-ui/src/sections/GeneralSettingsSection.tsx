@@ -246,6 +246,31 @@ export const GeneralSettingsSection: React.FC<GeneralSettingsSectionProps> = ({
             }
           />
         </div>
+
+        {snapshot.hostOs === "darwin" && (
+          <div
+            data-testid="settings-hide-dock-row"
+            className="mt-4 flex items-center justify-between gap-4 pt-4"
+            style={{ borderTop: "1px solid var(--mote-border)" }}
+          >
+            <div className="min-w-0 flex-1">
+              <div className="text-[14px] font-semibold">隐藏 macOS Dock 图标</div>
+              <div className="mt-0.5 text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
+                开启后应用仅驻留顶部菜单栏，不占用程序坞空间；随时可通过顶部菜单栏图标重新打开主窗口。
+              </div>
+            </div>
+            <MoteSwitch
+              checked={Boolean(s.behavior.hideDockIcon)}
+              ariaLabel="隐藏 macOS Dock 图标"
+              onChange={(v) =>
+                void onSaveSettings(
+                  { ...s, behavior: { ...s.behavior, hideDockIcon: v } },
+                  v ? "已切换为仅菜单栏模式" : "已恢复显示 macOS Dock 图标",
+                )
+              }
+            />
+          </div>
+        )}
       </MoteCard>
 
       {/* 2. 应用更新 */}

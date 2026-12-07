@@ -472,3 +472,15 @@ func focusWindowByPIDPlatform(pid uint32) bool {
 	_, _, _ = procSetForegroundWindow.Call(target)
 	return true
 }
+
+func prepareLaunchPIDTrackPlatform(_ LaunchDetachedOptions, _ string) map[uint32]struct{} {
+	return nil
+}
+
+func resolveLaunchedPIDPlatform(_ LaunchDetachedOptions, _ string, rawPID int, _ map[uint32]struct{}) int {
+	return rawPID
+}
+
+func snapshotProcessesPlatform() []ProcessSnapshotEntry {
+	return nil
+}

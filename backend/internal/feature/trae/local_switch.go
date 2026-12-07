@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -113,29 +112,6 @@ func (p *Plugin) buildUpsertCmd(in upsertInput, reauthID string) spi.UpsertAccou
 		ID: id, Platform: PlatformID, Identity: email, DisplayName: in.Nickname, PartitionKey: variant,
 		CredentialsSealed: p.sealCredentials(creds), Payload: hostenv.MustMarshalJSON(pl), Quota: quotaRaw, MarkUsed: true,
 	}
-}
-
-func (p *Plugin) storagePathForVariant(variant string) string {
-	spec := specForVariant(variant)
-	baseDir := p.svc.Host.AppDataDir()
-	switch runtime.GOOS {
-	case "darwin":
-		baseDir = filepath.Join(p.svc.Host.HomeDir(), "Library", "Application Support")
-	case "linux":
-		baseDir = filepath.Join(p.svc.Host.HomeDir(), ".config")
-	}
-	primary := filepath.Join(baseDir, spec.DataDirName, "User", "globalStorage", "storage.json")
-	if hostenv.FileExistsRegular(primary) {
-		return primary
-	}
-	// Trae 国内/工作版兼容 TraeWork 目录回退
-	if spec.Variant == VariantCN {
-		alt := filepath.Join(baseDir, "TraeWork", "User", "globalStorage", "storage.json")
-		if hostenv.FileExistsRegular(alt) {
-			return alt
-		}
-	}
-	return primary
 }
 
 func isTraeUserAuthKey(k string) bool {
@@ -346,23 +322,34 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		_ = p.StopClient(ctx, pl.Variant)
 	}
 	p.svc.SwitchSafety.EmitStage(taskID, 3, 4, label, "正在加密注入 "+spec.DisplayName+" storage.json")
+	prevUID := p.capturePrevTraeUID(storPath, pl.Variant)
 	if err := p.injectToStoragePath(storPath, acc); err != nil {
 		return spi.SwitchResult{}, err
 	}
-	var warn string
+	writtenTarget := storPath
+	var warns []string
+	if note, sWarn := p.maybeTransferSessionsOnSwitch(ctx, storPath, prevUID, pl); note != "" || sWarn != "" {
+		if note != "" {
+			writtenTarget += " | " + note
+		}
+		if sWarn != "" {
+			warns = append(warns, sWarn)
+		}
+	}
 	restarted := false
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在启动 "+spec.DisplayName)
 		if err := p.LaunchClient(ctx, pl.Variant); err != nil {
-			warn = err.Error()
+			warns = append(warns, err.Error())
 		} else {
 			restarted = true
 		}
 	}
+	warn := strings.Join(warns, "；")
 	p.svc.SwitchSafety.EmitDone(taskID, label, warn)
 	return spi.SwitchResult{
 		Platform: PlatformID, AccountID: acc.ID, AccountLabel: label,
-		SnapshotID: snapID, WrittenTarget: storPath, Restarted: restarted, RestartWarn: warn,
+		SnapshotID: snapID, WrittenTarget: writtenTarget, Restarted: restarted, RestartWarn: warn,
 	}, nil
 }
 

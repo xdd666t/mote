@@ -18,10 +18,12 @@ import (
 	"mote/backend/internal/app/desktopipc"
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
+	"mote/backend/internal/core/platform"
 	"mote/backend/internal/desktophost"
 )
 
 func main() {
+	platform.ApplyProcessRuntimeHygiene()
 	var (
 		listenAddr         = flag.String("addr", "127.0.0.1:18180", "本地无头 IPC 监听地址")
 		dataRoot           = flag.String("data-dir", "", "自定义本地数据目录")
@@ -209,7 +211,13 @@ func main() {
 			return
 		}
 
+		desktophost.ConfigureMacOSAppMenu()
 		_ = app.Dock.SetIcon(foundation.BuildAppIconPNG(256))
+		app.OnActivate(func(hasVisibleWindows bool) {
+			if !hasVisibleWindows {
+				_ = graph.ReattachWebWindow()
+			}
+		})
 		trayCallbacks := desktophost.TrayCallbacks{
 			OnShowWindow: func() { _ = graph.ReattachWebWindow() },
 			OnFeatureAction: func(actionID string) {
@@ -225,10 +233,13 @@ func main() {
 		}
 		tc := desktophost.NewTrayController(nil, trayCallbacks)
 		trayCtrl.Store(tc)
+		taskbarMgr.AttachSharedTrayController(tc)
 		tc.ScheduleUpdate(graph.TrayContribution())
 		desktophost.StartSystemTrayWithRetry(tc, trayCallbacks, wasOpenedAtLogin || explicitSilent)
 		graph.NotifyDesktopNativeReady()
 		settingsSnap := graph.SettingsRuntime.ReconcileStartupOnLaunch(context.Background())
+		desktophost.ApplyMacOSDockVisibility(settingsSnap.Settings.Behavior.HideDockIcon)
+		graph.SettingsRuntime.SetOnHideDockIconChanged(desktophost.ApplyMacOSDockVisibility)
 		silentStart := desktophost.ShouldStartSilently(
 			explicitSilent,
 			*noWindow,
@@ -269,19 +280,26 @@ func extractUnlockArg(args []string) string {
 	return ""
 }
 
-func resolveStaticFS(customDir string) (fs.FS, error) {
+func staticFSCandidates(customDir, exePath string) []string {
 	candidates := []string{}
 	if customDir != "" {
 		candidates = append(candidates, customDir)
 	}
-	if exePath, err := os.Executable(); err == nil {
+	if exePath != "" {
 		exeDir := filepath.Dir(exePath)
 		candidates = append(candidates,
 			filepath.Join(exeDir, "web-dist"),
+			filepath.Join(exeDir, "..", "Resources", "web-dist"),
 			filepath.Join(exeDir, "..", "web", "dist"),
 		)
 	}
-	candidates = append(candidates, "web/dist", "../web/dist")
+	candidates = append(candidates, "/opt/mote/web-dist", "web/dist", "../web/dist")
+	return candidates
+}
+
+func resolveStaticFS(customDir string) (fs.FS, error) {
+	exePath, _ := os.Executable()
+	candidates := staticFSCandidates(customDir, exePath)
 	for _, dir := range candidates {
 		indexPath := filepath.Join(dir, "index.html")
 		if info, err := os.Stat(indexPath); err == nil && !info.IsDir() {

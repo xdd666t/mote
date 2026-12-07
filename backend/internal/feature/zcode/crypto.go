@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/platform"
 )
 
 const (
@@ -176,6 +177,21 @@ func readZCodeV2ManagedKey(credentialsPath string) ([32]byte, error) {
 	return sha256.Sum256(raw), nil
 }
 
+func zcodeV2CredSpecs(account string) []platform.CredentialSpec {
+	return []platform.CredentialSpec{
+		{
+			Service:       credentialKeyringService,
+			Account:       account,
+			WindowsTarget: account + "." + credentialKeyringService,
+		},
+		{
+			Service:       credentialKeyringService,
+			Account:       account,
+			WindowsTarget: credentialKeyringService + ":" + account,
+		},
+	}
+}
+
 func readZCodeV2SystemKey(credentialsPath string, creds spi.CredentialStore) ([32]byte, error) {
 	var zero [32]byte
 	if creds == nil {
@@ -185,15 +201,10 @@ func readZCodeV2SystemKey(credentialsPath string, creds spi.CredentialStore) ([3
 	if err != nil {
 		return zero, err
 	}
-	targets := []string{
-		account + "." + credentialKeyringService,
-		credentialKeyringService + ":" + account,
-		account,
-	}
 	var raw []byte
 	var found bool
-	for _, target := range targets {
-		data, ok, rErr := creds.Read(target)
+	for _, spec := range zcodeV2CredSpecs(account) {
+		data, ok, rErr := creds.Read(spec)
 		if rErr == nil && ok && len(data) > 0 {
 			raw = data
 			found = true

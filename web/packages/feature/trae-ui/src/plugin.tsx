@@ -7,6 +7,7 @@ import {
   ActiveTraeSummary,
   FloatingTraeBody,
   TraeCheckinToolbarExtra,
+  TraeLinkageSection,
   TraeRegionFilterExtra,
   TraeVariantPickerExtra,
 } from "./TraeOverviewAndFloating";
@@ -122,4 +123,5 @@ export const traeAIPlugin: AIPlatformClientPlugin<TraePayload, TraeQuota, TraeSe
   renderImportLocalExtras: (ctx) => <TraeVariantPickerExtra ctx={ctx} allowAll />,
   renderImportAuthExtras: (ctx) => <TraeVariantPickerExtra ctx={ctx} />,
   renderImportTokenExtras: (ctx) => <TraeVariantPickerExtra ctx={ctx} />,
+  renderLinkageSettingsSection: (ctx) => <TraeLinkageSection ctx={ctx} />,
 };

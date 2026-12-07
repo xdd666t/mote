@@ -15,11 +15,13 @@ import (
 	"mote/backend/internal/feature/copilot"
 	"mote/backend/internal/feature/cursor"
 	"mote/backend/internal/feature/freebies"
+	"mote/backend/internal/feature/geminidesktop"
 	"mote/backend/internal/feature/grok"
 	"mote/backend/internal/feature/kiro"
 	"mote/backend/internal/feature/minimaxcode"
 	"mote/backend/internal/feature/qoder"
 	"mote/backend/internal/feature/systools"
+	"mote/backend/internal/feature/t3code"
 	"mote/backend/internal/feature/trae"
 	"mote/backend/internal/feature/windsurf"
 	"mote/backend/internal/feature/workbuddy"
@@ -44,6 +46,8 @@ func defaultAIPlugins() []spi.PlatformPlugin {
 		codebuddy.New(),
 		zcode.New(),
 		minimaxcode.New(),
+		t3code.New(),
+		geminidesktop.New(),
 	}
 }
 

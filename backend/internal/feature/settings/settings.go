@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,7 @@ type BehaviorSettings struct {
 	CloseToTray          bool   `json:"closeToTray"`
 	OpenAtLogin          bool   `json:"openAtLogin"`
 	StartMinimizedToTray bool   `json:"startMinimizedToTray"`
+	HideDockIcon         bool   `json:"hideDockIcon"`
 	DownloadMirrorPrefix string `json:"downloadMirrorPrefix"`
 }
 
@@ -41,6 +43,7 @@ func (b *BehaviorSettings) UnmarshalJSON(data []byte) error {
 		CloseToTray          *bool  `json:"closeToTray"`
 		OpenAtLogin          *bool  `json:"openAtLogin"`
 		StartMinimizedToTray *bool  `json:"startMinimizedToTray"`
+		HideDockIcon         *bool  `json:"hideDockIcon"`
 		DownloadMirrorPrefix string `json:"downloadMirrorPrefix"`
 	}
 	var raw rawBehavior
@@ -58,6 +61,10 @@ func (b *BehaviorSettings) UnmarshalJSON(data []byte) error {
 	b.StartMinimizedToTray = true
 	if raw.StartMinimizedToTray != nil {
 		b.StartMinimizedToTray = *raw.StartMinimizedToTray
+	}
+	b.HideDockIcon = false
+	if raw.HideDockIcon != nil {
+		b.HideDockIcon = *raw.HideDockIcon
 	}
 	b.DownloadMirrorPrefix = raw.DownloadMirrorPrefix
 	return nil
@@ -77,6 +84,7 @@ type Snapshot struct {
 	EnginesDir  string                   `json:"enginesDir"`
 	BackupsDir  string                   `json:"backupsDir"`
 	AppVersion  string                   `json:"appVersion"`
+	HostOS      string                   `json:"hostOs"`
 	NativeReady bool                     `json:"nativeReady"`
 }
 
@@ -98,11 +106,19 @@ func DefaultSettings() AppSettings {
 }
 
 type Runtime struct {
-	mu          sync.RWMutex
-	store       *persistence.Store
-	paths       foundation.AppPaths
-	current     AppSettings
-	onBroadcast func(topic string, payload any)
+	mu               sync.RWMutex
+	store            *persistence.Store
+	paths            foundation.AppPaths
+	current          AppSettings
+	onBroadcast      func(topic string, payload any)
+	onHideDockChange func(bool)
+}
+
+// SetOnHideDockIconChanged 注册 macOS Dock 图标显隐偏好变更时的宿主原生回调。
+func (r *Runtime) SetOnHideDockIconChanged(fn func(bool)) {
+	r.mu.Lock()
+	r.onHideDockChange = fn
+	r.mu.Unlock()
 }
 
 func NewRuntime(store *persistence.Store, paths foundation.AppPaths, onBroadcast func(topic string, payload any)) *Runtime {
@@ -169,6 +185,7 @@ func (r *Runtime) Snapshot() Snapshot {
 		EnginesDir:  r.paths.EnginesDir,
 		BackupsDir:  r.paths.BackupsDir,
 		AppVersion:  foundation.AppVersion(),
+		HostOS:      runtime.GOOS,
 		NativeReady: nativeReady,
 	}
 }
@@ -283,8 +300,12 @@ func (r *Runtime) applySettings(ctx context.Context, next AppSettings, tolerantS
 
 	r.mu.Lock()
 	r.current = normalized
+	dockCb := r.onHideDockChange
 	r.mu.Unlock()
 
+	if dockCb != nil {
+		dockCb(normalized.Behavior.HideDockIcon)
+	}
 	snap := r.Snapshot()
 	if r.onBroadcast != nil {
 		r.onBroadcast("settings.updated", snap)

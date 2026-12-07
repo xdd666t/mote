@@ -15,6 +15,7 @@ import (
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/ai/store"
 	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/platform"
 )
 
 const maxSwitchSnapshots = 20
@@ -35,10 +36,26 @@ type switchSnapshotFile struct {
 }
 
 type switchSnapshotCred struct {
-	Target     string `json:"target"`
-	UserName   string `json:"userName"`
-	Existed    bool   `json:"existed"`
-	BlobSealed string `json:"blobSealed,omitempty"`
+	Spec       *platform.CredentialSpec `json:"spec,omitempty"`
+	Target     string                   `json:"target,omitempty"`
+	UserName   string                   `json:"userName,omitempty"`
+	Existed    bool                     `json:"existed"`
+	BlobSealed string                   `json:"blobSealed,omitempty"`
+}
+
+func (c switchSnapshotCred) effectiveSpec() platform.CredentialSpec {
+	if c.Spec != nil {
+		spec := *c.Spec
+		if spec.Account == "" && c.UserName != "" {
+			spec.Account = c.UserName
+		}
+		return spec
+	}
+	return platform.CredentialSpec{
+		Service:       c.Target,
+		Account:       c.UserName,
+		WindowsTarget: c.Target,
+	}
 }
 
 // SwitchSafety 管理切前 AES-256-GCM 文件与系统凭据快照、切号历史审计与原子回滚（完全零平台硬编码）。
@@ -62,7 +79,7 @@ func (s *SwitchSafety) SnapshotsDir() string {
 }
 
 // CaptureSnapshot 在切号写盘覆盖前留存本机文件与系统凭据的 AES-256-GCM 加密快照。
-func (s *SwitchSafety) CaptureSnapshot(platformID string, filePaths []string, winCredTargets [][2]string) string {
+func (s *SwitchSafety) CaptureSnapshot(platformID string, filePaths []string, credSpecs []platform.CredentialSpec) string {
 	if s == nil || s.env == nil || s.env.SecretVault == nil {
 		return ""
 	}
@@ -97,22 +114,34 @@ func (s *SwitchSafety) CaptureSnapshot(platformID string, filePaths []string, wi
 		}
 	}
 	if s.env.CredStore != nil {
-		for _, pair := range winCredTargets {
-			target, user := pair[0], pair[1]
-			if target == "" {
+		for _, spec := range credSpecs {
+			if spec.EffectiveService() == "" && spec.EffectiveWindowsTarget() == "" {
 				continue
 			}
-			raw, found, err := s.env.CredStore.Read(target)
+			specCopy := spec
+			user, raw, found, err := s.env.CredStore.ReadWithUser(spec)
 			if err != nil || !found {
-				man.WinCreds = append(man.WinCreds, switchSnapshotCred{Target: target, UserName: user, Existed: false})
+				man.WinCreds = append(man.WinCreds, switchSnapshotCred{
+					Spec:     &specCopy,
+					Target:   spec.EffectiveWindowsTarget(),
+					UserName: spec.EffectiveAccount(),
+					Existed:  false,
+				})
 				continue
+			}
+			if user != "" {
+				specCopy.Account = user
 			}
 			sealed, sealErr := s.env.SecretVault.Seal(base64.StdEncoding.EncodeToString(raw))
 			if sealErr != nil {
 				continue
 			}
 			man.WinCreds = append(man.WinCreds, switchSnapshotCred{
-				Target: target, UserName: user, Existed: true, BlobSealed: sealed,
+				Spec:       &specCopy,
+				Target:     specCopy.EffectiveWindowsTarget(),
+				UserName:   specCopy.EffectiveAccount(),
+				Existed:    true,
+				BlobSealed: sealed,
 			})
 		}
 	}
@@ -214,8 +243,9 @@ func (s *SwitchSafety) RollbackSnapshot(ctx context.Context, snapshotID string) 
 	}
 	if s.env != nil && s.env.CredStore != nil {
 		for _, cred := range man.WinCreds {
+			spec := cred.effectiveSpec()
 			if !cred.Existed {
-				_ = s.env.CredStore.Delete(cred.Target)
+				_ = s.env.CredStore.Delete(spec)
 				continue
 			}
 			if cred.BlobSealed == "" || s.env.SecretVault == nil {
@@ -223,14 +253,14 @@ func (s *SwitchSafety) RollbackSnapshot(ctx context.Context, snapshotID string) 
 			}
 			opened, oErr := s.env.SecretVault.Open(cred.BlobSealed)
 			if oErr != nil {
-				return "", fmt.Errorf("解密系统凭据 %s 失败: %w", cred.Target, oErr)
+				return "", fmt.Errorf("解密系统凭据 %s 失败: %w", spec.DisplayLabel(), oErr)
 			}
 			blob, dErr := base64.StdEncoding.DecodeString(opened)
 			if dErr != nil {
 				continue
 			}
-			if wErr := s.env.CredStore.Write(cred.Target, cred.UserName, blob); wErr != nil {
-				return "", fmt.Errorf("还原系统凭据 %s 失败: %w", cred.Target, wErr)
+			if wErr := s.env.CredStore.Write(spec, blob); wErr != nil {
+				return "", fmt.Errorf("还原系统凭据 %s 失败: %w", spec.DisplayLabel(), wErr)
 			}
 		}
 	}

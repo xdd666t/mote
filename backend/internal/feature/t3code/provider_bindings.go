@@ -1,0 +1,556 @@
+package t3code
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/persistence"
+)
+
+const (
+	bindingsMetaFile       = "t3code_mote_bindings.json"
+	legacyCockpitMetaFile  = "t3code_cockpit_bindings.json"
+)
+
+type persistedProviderBinding struct {
+	Driver    string `json:"driver"`
+	AccountID string `json:"accountId"`
+	UpdatedAt int64  `json:"updatedAt"`
+	Unlinked  bool   `json:"unlinked,omitempty"`
+}
+
+func (p *Plugin) resolveStateDirForInstance(ctx context.Context, t3InstanceID string) (string, string, error) {
+	id := strings.TrimSpace(t3InstanceID)
+	if id == "" || id == "__default__" {
+		return "__default__", p.defaultStateDir(), nil
+	}
+	if p.svc.Store != nil {
+		insts, err := p.svc.Store.ListInstances(ctx)
+		if err == nil {
+			for _, inst := range insts {
+				if inst.ID == id {
+					return id, stateDirForInstanceRoot(inst.ProfileDir), nil
+				}
+			}
+		}
+	}
+	return "", "", fmt.Errorf("T3 Code 实例不存在: %s", id)
+}
+
+func loadPersistedBindings(stateDir string) map[string]persistedProviderBinding {
+	out := make(map[string]persistedProviderBinding)
+	for _, name := range []string{legacyCockpitMetaFile, bindingsMetaFile} {
+		raw, err := os.ReadFile(filepath.Join(stateDir, name))
+		if err != nil {
+			continue
+		}
+		var m map[string]persistedProviderBinding
+		if json.Unmarshal(raw, &m) == nil {
+			for k, v := range m {
+				out[k] = v
+			}
+		}
+	}
+	return out
+}
+
+func savePersistedBindings(stateDir string, bindings map[string]persistedProviderBinding) error {
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(bindings, "", "  ")
+	if err != nil {
+		return err
+	}
+	return persistence.AtomicWriteFile(filepath.Join(stateDir, bindingsMetaFile), append(raw, '\n'), 0o600)
+}
+
+func readT3SettingsMap(stateDir string) (map[string]any, error) {
+	path := settingsJSONPath(stateDir)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return map[string]any{}, nil
+		}
+		return nil, fmt.Errorf("读取 T3 Code settings.json 失败: %w", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("解析 T3 Code settings.json 失败: %w", err)
+	}
+	if doc == nil {
+		doc = map[string]any{}
+	}
+	return doc, nil
+}
+
+func writeT3SettingsMap(stateDir string, doc map[string]any) error {
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return persistence.AtomicWriteFile(settingsJSONPath(stateDir), append(raw, '\n'), 0o600)
+}
+
+func codexShadowDir(stateDir, instanceID string) string {
+	return filepath.Join(stateDir, "providers", driverCodex, instanceID, "shadow")
+}
+
+func antigravityProfileDir(stateDir, instanceID string) string {
+	sum := sha256.Sum256([]byte(instanceID))
+	return filepath.Join(stateDir, "providers", driverAntigravity, hex.EncodeToString(sum[:]))
+}
+
+func validateProviderInstanceID(id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) {
+		return errors.New("Provider 实例 ID 无效")
+	}
+	return nil
+}
+
+func readProviderRuntimeCache(stateDir, instanceID string) (authStatus, msg string) {
+	cachePath := filepath.Join(filepath.Dir(stateDir), "caches", instanceID+".json")
+	raw, err := os.ReadFile(cachePath)
+	if err != nil {
+		return "", ""
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return "", ""
+	}
+	if authObj, ok := doc["auth"].(map[string]any); ok {
+		authStatus = hostenv.FirstString(authObj, "status")
+	}
+	msg = hostenv.FirstString(doc, "message", "status")
+	return authStatus, msg
+}
+
+func (p *Plugin) ListProviderWorkspace(ctx context.Context, t3InstanceID string) (ProviderWorkspaceView, error) {
+	resolvedID, stateDir, err := p.resolveStateDirForInstance(ctx, t3InstanceID)
+	if err != nil {
+		return ProviderWorkspaceView{}, err
+	}
+	running := false
+	if p.svc.Host != nil && p.svc.Host.Launcher() != nil {
+		running = p.svc.Host.Launcher().IsAnyImageRunning(p.ProcessImageNames(""))
+	}
+	settings, err := readT3SettingsMap(stateDir)
+	if err != nil {
+		return ProviderWorkspaceView{}, err
+	}
+	bindings := loadPersistedBindings(stateDir)
+	nowMs := time.Now().UnixMilli()
+
+	// Collect bindable Codex & Antigravity accounts via zero-coupling PeerAccountCatalog
+	var bindable []BindableAccountView
+	peerLookup := make(map[string]BindableAccountView)
+	if p.svc.Peers != nil {
+		for _, driver := range []string{driverCodex, driverAntigravity} {
+			accs, listErr := p.svc.Peers.ListPlatformAccounts(ctx, driver)
+			if listErr != nil {
+				continue
+			}
+			for _, a := range accs {
+				title := spi.NonEmptyOr(a.DisplayName, a.Identity)
+				subtitle := a.Identity
+				plan := ""
+				health := "healthy"
+				var rem *int
+				if proj, ok := p.svc.Peers.ProjectPlatformAccount(driver, a, nowMs); ok {
+					title = spi.NonEmptyOr(proj.Title, title)
+					subtitle = proj.Subtitle
+					plan = proj.PlanLabel
+					health = proj.Health
+					rem = proj.RemainingPct
+				}
+				view := BindableAccountView{
+					Platform:     driver,
+					AccountID:    a.ID,
+					Title:        title,
+					Subtitle:     subtitle,
+					PlanLabel:    plan,
+					RemainingPct: rem,
+					Health:       health,
+				}
+				bindable = append(bindable, view)
+				peerLookup[driver+":"+a.ID] = view
+			}
+		}
+	}
+
+	rawInstances, _ := settings["providerInstances"].(map[string]any)
+	seen := make(map[string]bool)
+	var providers []ProviderInstanceView
+
+	addProvider := func(instID string, entry map[string]any) {
+		if seen[instID] {
+			return
+		}
+		seen[instID] = true
+		driver := strings.TrimSpace(hostenv.FirstString(entry, "driver"))
+		if driver == "" {
+			switch instID {
+			case driverCodex, driverAntigravity:
+				driver = instID
+			default:
+				return
+			}
+		}
+		if driver != driverCodex && driver != driverAntigravity {
+			return
+		}
+		displayName := hostenv.FirstString(entry, "displayName")
+		if displayName == "" {
+			if driver == driverCodex {
+				displayName = "Codex"
+			} else {
+				displayName = "Antigravity"
+			}
+		}
+		enabled := true
+		if b, ok := entry["enabled"].(bool); ok {
+			enabled = b
+		}
+		homePath := ""
+		if cfg, ok := entry["config"].(map[string]any); ok {
+			homePath = hostenv.FirstString(cfg, "shadowHomePath", "homePath")
+		}
+		authStatus, statusMsg := readProviderRuntimeCache(stateDir, instID)
+		pv := ProviderInstanceView{
+			InstanceID:    instID,
+			Driver:        driver,
+			DisplayName:   displayName,
+			Enabled:       enabled,
+			HomePath:      homePath,
+			AuthStatus:    authStatus,
+			StatusMessage: statusMsg,
+		}
+		if b, ok := bindings[instID]; ok && !b.Unlinked && b.Driver == driver {
+			pv.BoundAccountID = b.AccountID
+			pv.UpdatedAt = b.UpdatedAt
+			if peer, found := peerLookup[driver+":"+b.AccountID]; found {
+				pv.BoundAccountName = peer.Title
+				pv.BoundPlan = peer.PlanLabel
+				pv.BoundRemaining = peer.RemainingPct
+			}
+		}
+		providers = append(providers, pv)
+	}
+
+	// Ensure default codex & antigravity slots are always visible for quick binding
+	for _, defID := range []string{driverCodex, driverAntigravity} {
+		var entry map[string]any
+		if rawInstances != nil {
+			entry, _ = rawInstances[defID].(map[string]any)
+		}
+		if entry == nil {
+			entry = map[string]any{"driver": defID, "enabled": true}
+		}
+		addProvider(defID, entry)
+	}
+	for instID, raw := range rawInstances {
+		if entry, ok := raw.(map[string]any); ok {
+			addProvider(instID, entry)
+		}
+	}
+	sort.SliceStable(providers, func(i, j int) bool {
+		if providers[i].Driver != providers[j].Driver {
+			return providers[i].Driver < providers[j].Driver
+		}
+		return providers[i].InstanceID < providers[j].InstanceID
+	})
+
+	return ProviderWorkspaceView{
+		T3InstanceID:     resolvedID,
+		StateDir:         stateDir,
+		T3Running:        running,
+		Providers:        providers,
+		BindableAccounts: bindable,
+	}, nil
+}
+
+type BindProviderReq struct {
+	T3InstanceID       string `json:"t3InstanceId"`
+	ProviderInstanceID string `json:"providerInstanceId"`
+	Driver             string `json:"driver"`
+	DisplayName        string `json:"displayName"`
+	AccountID          string `json:"accountId"`
+}
+
+func (p *Plugin) BindProviderAccount(ctx context.Context, req BindProviderReq) (ProviderWorkspaceView, error) {
+	driver := strings.ToLower(strings.TrimSpace(req.Driver))
+	if driver != driverCodex && driver != driverAntigravity {
+		return ProviderWorkspaceView{}, fmt.Errorf("暂不支持的 T3 Code Provider 类型: %q（仅支持 codex / antigravity）", req.Driver)
+	}
+	instID := strings.TrimSpace(req.ProviderInstanceID)
+	if instID == "" {
+		instID = driver
+	}
+	if err := validateProviderInstanceID(instID); err != nil {
+		return ProviderWorkspaceView{}, err
+	}
+	if strings.TrimSpace(req.AccountID) == "" {
+		return ProviderWorkspaceView{}, errors.New("请选择要绑定的平台账号")
+	}
+	if p.svc.Peers == nil {
+		return ProviderWorkspaceView{}, errors.New("跨平台账号目录服务未初始化")
+	}
+
+	resolvedT3ID, stateDir, err := p.resolveStateDirForInstance(ctx, req.T3InstanceID)
+	if err != nil {
+		return ProviderWorkspaceView{}, err
+	}
+	acc, found, err := p.svc.Peers.GetPlatformAccount(ctx, driver, req.AccountID)
+	if err != nil {
+		return ProviderWorkspaceView{}, err
+	}
+	if !found {
+		return ProviderWorkspaceView{}, fmt.Errorf("未找到 %s 账号: %s", driver, req.AccountID)
+	}
+
+	credsMap := hostenv.UnsealJSONMap(p.svc.Host, acc.CredentialsSealed)
+	var payloadMap map[string]any
+	_ = json.Unmarshal(acc.Payload, &payloadMap)
+
+	settings, err := readT3SettingsMap(stateDir)
+	if err != nil {
+		return ProviderWorkspaceView{}, err
+	}
+	instancesObj, _ := settings["providerInstances"].(map[string]any)
+	if instancesObj == nil {
+		instancesObj = map[string]any{}
+		settings["providerInstances"] = instancesObj
+	}
+	entry, _ := instancesObj[instID].(map[string]any)
+	if entry == nil {
+		entry = map[string]any{}
+	}
+	entry["driver"] = driver
+	entry["enabled"] = true
+	if name := strings.TrimSpace(req.DisplayName); name != "" {
+		entry["displayName"] = name
+	} else if hostenv.FirstString(entry, "displayName") == "" {
+		if driver == driverCodex {
+			entry["displayName"] = "Codex"
+		} else {
+			entry["displayName"] = "Antigravity"
+		}
+	}
+	cfgObj, _ := entry["config"].(map[string]any)
+	if cfgObj == nil {
+		cfgObj = map[string]any{}
+	}
+	delete(cfgObj, "enabled")
+
+	switch driver {
+	case driverCodex:
+		shadowDir, wErr := writeCodexShadowAuth(stateDir, instID, acc, credsMap, payloadMap)
+		if wErr != nil {
+			return ProviderWorkspaceView{}, wErr
+		}
+		cfgObj["shadowHomePath"] = shadowDir
+		cfgObj["homePath"] = shadowDir
+	case driverAntigravity:
+		if wErr := writeAntigravityACPProfile(stateDir, instID, acc, credsMap, payloadMap); wErr != nil {
+			return ProviderWorkspaceView{}, wErr
+		}
+	}
+	entry["config"] = cfgObj
+	instancesObj[instID] = entry
+
+	if err := writeT3SettingsMap(stateDir, settings); err != nil {
+		return ProviderWorkspaceView{}, err
+	}
+	bindings := loadPersistedBindings(stateDir)
+	bindings[instID] = persistedProviderBinding{
+		Driver:    driver,
+		AccountID: acc.ID,
+		UpdatedAt: time.Now().Unix(),
+	}
+	if err := savePersistedBindings(stateDir, bindings); err != nil {
+		return ProviderWorkspaceView{}, err
+	}
+	_ = os.Remove(filepath.Join(filepath.Dir(stateDir), "caches", instID+".json"))
+	return p.ListProviderWorkspace(ctx, resolvedT3ID)
+}
+
+func writeCodexShadowAuth(stateDir, instID string, acc spi.StoredAccount, creds, payload map[string]any) (string, error) {
+	accessTok := hostenv.FirstString(creds, "accessToken", "access_token")
+	refreshTok := hostenv.FirstString(creds, "refreshToken", "refresh_token")
+	idTok := hostenv.FirstString(creds, "idToken", "id_token")
+	apiKey := hostenv.FirstString(creds, "apiKey", "api_key")
+	if accessTok == "" && apiKey == "" {
+		return "", errors.New("所选 Codex 账号缺少有效 OAuth Token 或 API Key")
+	}
+	shadowDir := codexShadowDir(stateDir, instID)
+	if err := os.MkdirAll(shadowDir, 0o700); err != nil {
+		return "", fmt.Errorf("创建 T3 Codex shadow 目录失败: %w", err)
+	}
+	authDoc := map[string]any{
+		"last_refresh": time.Now().UTC().Format(time.RFC3339),
+	}
+	if apiKey != "" && accessTok == "" {
+		authDoc["OPENAI_API_KEY"] = apiKey
+	} else {
+		authDoc["auth_mode"] = "chatgpt"
+		authDoc["OPENAI_API_KEY"] = nil
+		tokens := map[string]any{
+			"access_token":  accessTok,
+			"refresh_token": refreshTok,
+			"id_token":      idTok,
+		}
+		if aid := hostenv.FirstString(payload, "accountId", "account_id"); aid != "" {
+			tokens["account_id"] = aid
+		} else if acc.Identity != "" {
+			tokens["account_id"] = acc.Identity
+		}
+		authDoc["tokens"] = tokens
+	}
+	raw, err := json.MarshalIndent(authDoc, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if err := persistence.AtomicWriteFile(filepath.Join(shadowDir, "auth.json"), append(raw, '\n'), 0o600); err != nil {
+		return "", fmt.Errorf("写入 T3 Codex auth.json 失败: %w", err)
+	}
+	return shadowDir, nil
+}
+
+func writeAntigravityACPProfile(stateDir, instID string, acc spi.StoredAccount, creds, payload map[string]any) error {
+	refreshTok := hostenv.FirstString(creds, "refreshToken", "refresh_token")
+	accessTok := hostenv.FirstString(creds, "accessToken", "access_token")
+	if refreshTok == "" {
+		return errors.New("所选 Antigravity 账号缺少有效 refresh_token")
+	}
+	profileDir := antigravityProfileDir(stateDir, instID)
+	acpDir := filepath.Join(profileDir, "antigravity-acp")
+	tmpDir := filepath.Join(acpDir, "tmp")
+	for _, dir := range []string{profileDir, acpDir, tmpDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("创建 T3 Antigravity 目录失败: %w", err)
+		}
+	}
+
+	// Zero hardcoded secrets: optionally read OAuth client credentials from env or account metadata.
+	clientID := spi.NonEmptyOr(strings.TrimSpace(os.Getenv("MOTE_ANTIGRAVITY_OAUTH_CLIENT_ID")), hostenv.FirstString(creds, "clientId", "client_id"))
+	clientSecret := spi.NonEmptyOr(strings.TrimSpace(os.Getenv("MOTE_ANTIGRAVITY_OAUTH_CLIENT_SECRET")), hostenv.FirstString(creds, "clientSecret", "client_secret"))
+
+	acpToken := map[string]any{
+		"refresh_token": refreshTok,
+	}
+	if clientID != "" {
+		acpToken["client_id"] = clientID
+	}
+	if clientSecret != "" {
+		acpToken["client_secret"] = clientSecret
+	}
+	if pid := hostenv.FirstString(payload, "projectId", "project_id"); pid != "" {
+		acpToken["project_id"] = pid
+	}
+
+	expiry := time.Now().Add(time.Hour).UTC()
+	if expMs, ok := hostenv.JSONInt64Field(payload, "expiresAt", "expiryTimestamp"); ok && expMs > 0 {
+		if expMs > 1_000_000_000_000 {
+			expiry = time.UnixMilli(expMs).UTC()
+		} else {
+			expiry = time.Unix(expMs, 0).UTC()
+		}
+	}
+	email := spi.NonEmptyOr(hostenv.FirstString(payload, "email"), acc.Identity)
+	cliToken := map[string]any{
+		"auth_method":    "consumer",
+		"id_token_email": email,
+		"token": map[string]any{
+			"access_token":  accessTok,
+			"refresh_token": refreshTok,
+			"expires_in":    3600,
+			"expiry":        expiry.Format(time.RFC3339),
+			"token_type":    "Bearer",
+		},
+	}
+
+	profileSettingsPath := filepath.Join(acpDir, "settings.json")
+	profileSettings := map[string]any{}
+	if existing, err := os.ReadFile(profileSettingsPath); err == nil {
+		_ = json.Unmarshal(existing, &profileSettings)
+	}
+	authObj, _ := profileSettings["auth"].(map[string]any)
+	if authObj == nil {
+		authObj = map[string]any{}
+	}
+	authObj["type"] = "oauth-personal"
+	profileSettings["auth"] = authObj
+
+	files := []struct {
+		path string
+		data any
+	}{
+		{filepath.Join(acpDir, "acp_token.json"), acpToken},
+		{filepath.Join(acpDir, "antigravity-oauth-token"), cliToken},
+		{profileSettingsPath, profileSettings},
+	}
+	for _, f := range files {
+		raw, err := json.MarshalIndent(f.data, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := persistence.AtomicWriteFile(f.path, append(raw, '\n'), 0o600); err != nil {
+			return fmt.Errorf("写入 %s 失败: %w", filepath.Base(f.path), err)
+		}
+	}
+	return nil
+}
+
+type RemoveProviderReq struct {
+	T3InstanceID       string `json:"t3InstanceId"`
+	ProviderInstanceID string `json:"providerInstanceId"`
+}
+
+func (p *Plugin) RemoveProviderBinding(ctx context.Context, req RemoveProviderReq) (ProviderWorkspaceView, error) {
+	instID := strings.TrimSpace(req.ProviderInstanceID)
+	if err := validateProviderInstanceID(instID); err != nil {
+		return ProviderWorkspaceView{}, err
+	}
+	resolvedT3ID, stateDir, err := p.resolveStateDirForInstance(ctx, req.T3InstanceID)
+	if err != nil {
+		return ProviderWorkspaceView{}, err
+	}
+	bindings := loadPersistedBindings(stateDir)
+	delete(bindings, instID)
+	if err := savePersistedBindings(stateDir, bindings); err != nil {
+		return ProviderWorkspaceView{}, err
+	}
+
+	settings, err := readT3SettingsMap(stateDir)
+	if err == nil {
+		if instancesObj, ok := settings["providerInstances"].(map[string]any); ok {
+			if instID == driverCodex || instID == driverAntigravity {
+				if entry, ok := instancesObj[instID].(map[string]any); ok {
+					if cfg, ok := entry["config"].(map[string]any); ok {
+						delete(cfg, "shadowHomePath")
+					}
+				}
+			} else {
+				delete(instancesObj, instID)
+			}
+			_ = writeT3SettingsMap(stateDir, settings)
+		}
+	}
+	_ = os.Remove(filepath.Join(filepath.Dir(stateDir), "caches", instID+".json"))
+	return p.ListProviderWorkspace(ctx, resolvedT3ID)
+}

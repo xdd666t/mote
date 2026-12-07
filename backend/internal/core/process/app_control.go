@@ -129,6 +129,7 @@ func LaunchDetachedWithOptions(opts LaunchDetachedOptions) (int, error) {
 		return 0, errors.New("目标应用可执行文件路径为空")
 	}
 	exe, args := resolveLaunchCommandPlatform(opts)
+	beforePIDs := prepareLaunchPIDTrackPlatform(opts, exe)
 	cmd := exec.Command(exe, args...)
 	configureDetachedCommand(cmd)
 	if len(opts.ExtraEnv) > 0 || len(opts.RemoveEnvKeys) > 0 {
@@ -145,7 +146,7 @@ func LaunchDetachedWithOptions(opts LaunchDetachedOptions) (int, error) {
 	}
 	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
-	return pid, nil
+	return resolveLaunchedPIDPlatform(opts, exe, pid, beforePIDs), nil
 }
 
 // IsWindowsAppsPath 判断路径是否位于受保护的 Windows Store MSIX WindowsApps 目录内。
@@ -229,6 +230,20 @@ func FindPIDsByImageNames(imageNames []string) []uint32 {
 		return nil
 	}
 	return findPIDsByImageNamesPlatform(imageNames)
+}
+
+// ProcessSnapshotEntry 描述跨平台进程快照条目（主要供 Unix 宿主做父子进程树与命令行审计）。
+type ProcessSnapshotEntry struct {
+	PID     uint32
+	PPID    uint32
+	Name    string
+	Exe     string
+	Cmdline string
+}
+
+// SnapshotProcesses 返回当前系统活跃进程的只读快照。
+func SnapshotProcesses() []ProcessSnapshotEntry {
+	return snapshotProcessesPlatform()
 }
 
 // FindPIDsByImageAndCmdline 按映像名（可选）与命令行子串精准定位活跃进程 PID（根进程优先，用于识别 --user-data-dir 隔离实例）。

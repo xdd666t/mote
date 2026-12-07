@@ -9,6 +9,7 @@ import (
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/platform"
 )
 
 func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error) {
@@ -27,7 +28,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	taskID := "sw_" + spi.RandomHex(4)
 	credTarget := zedCredTarget()
 	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存本机 Zed 系统凭据快照")
-	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, nil, [][2]string{{credTarget, "Zed Credential"}})
+	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, nil, []platform.CredentialSpec{zedCredSpec("")})
 
 	var custom map[string]string
 	if p.svc.Store != nil {
@@ -40,7 +41,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	}
 
 	p.svc.SwitchSafety.EmitStage(taskID, 3, 4, label, "正在写入"+hostenv.OSCredentialStoreLabel())
-	if err := p.svc.Host.Creds().Write(credTarget, userID, []byte(creds.AccessToken)); err != nil {
+	if err := p.svc.Host.Creds().Write(zedCredSpec(userID), []byte(creds.AccessToken)); err != nil {
 		return spi.SwitchResult{}, fmt.Errorf("写入 Zed 系统凭据失败: %w", err)
 	}
 
@@ -72,7 +73,7 @@ func (p *Plugin) ImportLocal(ctx context.Context, _ string) ([]spi.UpsertAccount
 		return nil, errors.New("系统凭据服务不可用")
 	}
 	credTarget := zedCredTarget()
-	userID, accessTokenBytes, found, err := p.svc.Host.Creds().ReadWithUser(credTarget)
+	userID, accessTokenBytes, found, err := p.svc.Host.Creds().ReadWithUser(zedCredSpec(""))
 	if err != nil {
 		return nil, fmt.Errorf("读取本机 Zed 系统凭据失败: %w", err)
 	}

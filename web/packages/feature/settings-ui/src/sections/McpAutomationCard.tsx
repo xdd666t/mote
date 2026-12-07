@@ -109,6 +109,55 @@ export const McpAutomationCard: React.FC = () => {
       >
         {mcpConfigJson}
       </pre>
+
+      <div
+        className="flex flex-col gap-2 rounded-[10px] p-3"
+        style={{
+          backgroundColor: "var(--mote-surface-subtle)",
+          border: "1px solid var(--mote-border)",
+        }}
+      >
+        <div className="text-[11px] font-semibold" style={{ color: "var(--mote-text-secondary)" }}>
+          三端快速将 mote-cli 加入系统 PATH
+        </div>
+        {[
+          {
+            id: "win",
+            label: "Windows (PowerShell)",
+            cmd: `[Environment]::SetEnvironmentVariable("Path", $env:Path + ";${cliPath.replace(/\\[^\\]+$/, "")}", "User")`,
+          },
+          {
+            id: "mac",
+            label: "macOS (zsh)",
+            cmd: `sudo ln -sf "/Applications/Mote.app/Contents/MacOS/mote-cli" /usr/local/bin/mote-cli`,
+          },
+          {
+            id: "linux",
+            label: "Linux (bash/zsh)",
+            cmd: `sudo ln -sf "/opt/mote/mote-cli" /usr/local/bin/mote-cli`,
+          },
+        ].map((item) => (
+          <div key={item.id} className="flex items-center justify-between gap-2 text-[11px]">
+            <div className="min-w-0 flex-1">
+              <span className="mr-1.5 font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+                {item.label}:
+              </span>
+              <code className="break-all font-mono text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                {item.cmd}
+              </code>
+            </div>
+            <MoteButton
+              size="sm"
+              variant="ghost"
+              data-testid={`settings-copy-path-${item.id}`}
+              onClick={() => void copyText(item.cmd, ` ${item.label} PATH 命令`)}
+            >
+              <Copy size={11} />
+              复制
+            </MoteButton>
+          </div>
+        ))}
+      </div>
     </MoteCard>
   );
 };

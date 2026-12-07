@@ -64,6 +64,7 @@ export interface CodeBuddySettings {
   readonly syncCliOnSwitch?: boolean;
   readonly syncVscodeExtOnSwitch?: boolean;
   readonly syncJetbrainsOnSwitch?: boolean;
+  readonly shareSessionsOnSwitch?: boolean;
 }
 
 export function isCodeBuddyCN(partition?: string): boolean {

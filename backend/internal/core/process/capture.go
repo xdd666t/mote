@@ -22,6 +22,7 @@ type CaptureOptions struct {
 	WorkDir        string
 	ExtraEnv       []string
 	RemoveEnvKeys  []string
+	Stdin          []byte
 	MaxOutputBytes int64
 }
 
@@ -48,6 +49,9 @@ func RunCaptured(ctx context.Context, opts CaptureOptions) (CaptureResult, error
 		cmd.Dir = opts.WorkDir
 	}
 	cmd.Env = buildFilteredEnv(os.Environ(), opts.RemoveEnvKeys, opts.ExtraEnv)
+	if len(opts.Stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(opts.Stdin)
+	}
 
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {

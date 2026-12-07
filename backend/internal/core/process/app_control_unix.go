@@ -32,6 +32,21 @@ func isAnyImageRunningPlatform(imageNames []string) bool {
 	return len(findPIDsByImageNamesPlatform(imageNames)) > 0
 }
 
+func snapshotProcessesPlatform() []ProcessSnapshotEntry {
+	entries := snapshotUnixProcesses()
+	out := make([]ProcessSnapshotEntry, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, ProcessSnapshotEntry{
+			PID:     e.PID,
+			PPID:    e.PPID,
+			Name:    e.Comm,
+			Exe:     e.Exe,
+			Cmdline: e.Cmdline,
+		})
+	}
+	return out
+}
+
 func findPIDsByImageNamesPlatform(imageNames []string) []uint32 {
 	want := normalizeUnixImageWantSet(imageNames)
 	if len(want) == 0 {
@@ -96,6 +111,15 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 	}
 
 	pids := collectTargets()
+	if len(pids) == 0 {
+		return nil
+	}
+
+	if gracefulQuitUnixPlatform(ctx, want, filters, collectTargets) {
+		return nil
+	}
+
+	pids = collectTargets()
 	if len(pids) == 0 {
 		return nil
 	}

@@ -1,6 +1,6 @@
 import React from "react";
 import { CalendarCheck2, Loader2 } from "lucide-react";
-import { MoteBadge, MoteButton, showMoteToast } from "@mote/core-design-system";
+import { MoteBadge, MoteButton, MoteSwitch, showMoteToast } from "@mote/core-design-system";
 import {
   formatCredits,
   maskIdentity,
@@ -9,6 +9,7 @@ import {
   type PlatformAutoGuardRenderContext,
   type PlatformImportTabExtraContext,
   type PlatformOverviewBodyContext,
+  type PlatformSettingsRenderContext,
   type PlatformToolbarRenderContext,
 } from "@mote/ai-sdk";
 import {
@@ -227,6 +228,35 @@ export const WorkBuddyPartitionPickerExtra: React.FC<{
           </button>
         );
       })}
+    </div>
+  );
+};
+
+export const WorkBuddyLinkageSection: React.FC<{
+  readonly ctx: PlatformSettingsRenderContext<WorkBuddySettings>;
+}> = ({ ctx }) => {
+  const s = ctx.settings;
+  return (
+    <div
+      className="flex items-center justify-between gap-3 rounded-[12px] p-3.5"
+      style={{
+        backgroundColor: "var(--mote-surface-subtle)",
+        border: "1px solid var(--mote-border)",
+      }}
+    >
+      <div>
+        <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>
+          切号时共享本地历史会话
+        </div>
+        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          切号前自动备份并迁移本地 workbuddy.db 会话索引、置顶任务与历史正文至新账号
+        </div>
+      </div>
+      <MoteSwitch
+        checked={Boolean(s.shareSessionsOnSwitch)}
+        onChange={(v) => ctx.onChange({ ...s, shareSessionsOnSwitch: v })}
+        ariaLabel="WorkBuddy 切号时共享本地历史会话"
+      />
     </div>
   );
 };

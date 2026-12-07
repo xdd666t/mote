@@ -63,6 +63,9 @@ func (p *Plugin) StartOAuth(ctx context.Context, req spi.StartOAuthReq) (spi.OAu
 			partition = decodePayload(acc).Partition
 		}
 	}
+	if strings.EqualFold(strings.TrimSpace(req.Mode), "wxide_qr") || strings.EqualFold(hostenv.FirstString(extra, "authMethod", "mode"), "wxide_qr") {
+		return p.startWxIDEOAuth(ctx, req)
+	}
 	spec := specForPartition(partition)
 	base := p.apiBase(partition)
 

@@ -131,7 +131,7 @@ export const ImportWizardOAuthTab: React.FC<ImportWizardOAuthTabProps> = ({
                     : "授权成功，账号已同步"
                   : activeOAuth.error || "授权失败"}
             </span>
-            {activeOAuth.status !== "completed" && activeOAuth.authUrl && (
+            {activeOAuth.status !== "completed" && activeOAuth.authUrl && !activeOAuth.authUrl.startsWith("data:image/") && (
               <div className="flex items-center gap-1.5">
                 <MoteButton size="sm" variant="ghost" icon={<ExternalLink size={12} />} onClick={() => onOpenExternal(activeOAuth.authUrl)}>
                   {activeOAuth.builtinWindow ? "外部浏览器打开" : "重开链接"}
@@ -142,6 +142,15 @@ export const ImportWizardOAuthTab: React.FC<ImportWizardOAuthTabProps> = ({
               </div>
             )}
           </div>
+          {activeOAuth.status === "pending" && activeOAuth.authUrl?.startsWith("data:image/") && (
+            <div className="flex flex-col items-center gap-2 py-1">
+              <img
+                src={activeOAuth.authUrl}
+                alt="扫码登录二维码"
+                className="h-44 w-44 rounded-[10px] bg-white p-2 shadow-sm"
+              />
+            </div>
+          )}
           {activeOAuth.status === "completed" && activeOAuth.warning && (
             <div
               data-testid="oauth-completed-warning"

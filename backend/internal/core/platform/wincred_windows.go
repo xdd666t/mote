@@ -59,14 +59,18 @@ type cryptoDataBlob struct {
 	pbData *byte
 }
 
-// ReadGenericCredential 读取 Windows Credential Manager 通用凭据。
-func ReadGenericCredential(target string) ([]byte, bool, error) {
-	_, secret, found, err := ReadGenericCredentialWithUser(target)
+// ReadCredential 按结构化定位符读取 Windows Credential Manager 通用凭据。
+func ReadCredential(spec CredentialSpec) ([]byte, bool, error) {
+	_, secret, found, err := ReadCredentialWithUser(spec)
 	return secret, found, err
 }
 
-// ReadGenericCredentialWithUser 读取 Windows Credential Manager 通用凭据的 UserName 与密钥字节。
-func ReadGenericCredentialWithUser(target string) (string, []byte, bool, error) {
+// ReadCredentialWithUser 读取 Windows Credential Manager 通用凭据的 UserName 与密钥字节。
+func ReadCredentialWithUser(spec CredentialSpec) (string, []byte, bool, error) {
+	target := spec.EffectiveWindowsTarget()
+	if target == "" {
+		return "", nil, false, nil
+	}
 	targetPtr, err := syscall.UTF16PtrFromString(target)
 	if err != nil {
 		return "", nil, false, err
@@ -118,8 +122,13 @@ func utf16PtrToString(p *uint16) string {
 	return syscall.UTF16ToString(unsafe.Slice(p, n))
 }
 
-// WriteGenericCredential 写入或覆盖 Windows Credential Manager 通用凭据。
-func WriteGenericCredential(target, userName string, secret []byte) error {
+// WriteCredential 写入或覆盖 Windows Credential Manager 通用凭据。
+func WriteCredential(spec CredentialSpec, secret []byte) error {
+	target := spec.EffectiveWindowsTarget()
+	userName := spec.EffectiveAccount()
+	if target == "" {
+		return errors.New("Windows 系统凭据目标名称不能为空")
+	}
 	if len(secret) > credMaxBlobSize {
 		return fmt.Errorf("Windows 系统凭据内容超过上限 (%d > %d)", len(secret), credMaxBlobSize)
 	}
@@ -154,8 +163,12 @@ func WriteGenericCredential(target, userName string, secret []byte) error {
 	return nil
 }
 
-// DeleteGenericCredential 删除 Windows Credential Manager 通用凭据（不存在时静默成功）。
-func DeleteGenericCredential(target string) error {
+// DeleteCredential 删除 Windows Credential Manager 通用凭据（不存在时静默成功）。
+func DeleteCredential(spec CredentialSpec) error {
+	target := spec.EffectiveWindowsTarget()
+	if target == "" {
+		return nil
+	}
 	targetPtr, err := syscall.UTF16PtrFromString(target)
 	if err != nil {
 		return err

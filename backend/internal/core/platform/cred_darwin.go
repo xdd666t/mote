@@ -22,9 +22,30 @@ var (
 )
 
 type cachedKeychainSecret struct {
-	value     string
-	found     bool
-	expiresAt time.Time
+	value         string
+	found         bool
+	accessBlocked bool
+	expiresAt     time.Time
+}
+
+func isKeychainAccessBlocked(stderr string) bool {
+	low := strings.ToLower(stderr)
+	for _, needle := range []string{
+		"user interaction is not allowed",
+		"errsecinteractionnotallowed",
+		"errsecauthfailed",
+		"user canceled",
+		"user cancelled",
+		"authorization",
+		"-25293",
+		"-25308",
+		"-128",
+	} {
+		if strings.Contains(low, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func runSecurityCmd(timeout time.Duration, args ...string) (string, string, error) {
@@ -82,73 +103,108 @@ func decodeSecurityPassword(raw string) []byte {
 	return []byte(trimmed)
 }
 
-func ReadGenericCredential(target string) ([]byte, bool, error) {
-	_, secret, found, err := ReadGenericCredentialWithUser(target)
+func keychainCommandName(op string, spec CredentialSpec) string {
+	if spec.EffectiveKind() == CredentialKindInternet || isInternetCredentialTarget(spec.EffectiveService()) {
+		return op + "-internet-password"
+	}
+	return op + "-generic-password"
+}
+
+func ReadCredential(spec CredentialSpec) ([]byte, bool, error) {
+	_, secret, found, err := ReadCredentialWithUser(spec)
 	return secret, found, err
 }
 
-func ReadGenericCredentialWithUser(target string) (string, []byte, bool, error) {
-	clean := strings.TrimSpace(target)
-	if clean == "" {
+func ReadCredentialWithUser(spec CredentialSpec) (string, []byte, bool, error) {
+	service := spec.EffectiveService()
+	if service == "" {
 		return "", nil, false, nil
 	}
-	findCmd := "find-generic-password"
-	if isInternetCredentialTarget(clean) {
-		findCmd = "find-internet-password"
-	}
+	account := spec.EffectiveAccount()
+	findCmd := keychainCommandName("find", spec)
 
-	metaOut, metaErr, err := runSecurityCmd(10*time.Second, findCmd, "-s", clean)
+	metaArgs := []string{findCmd, "-s", service}
+	if account != "" {
+		metaArgs = append(metaArgs, "-a", account)
+	}
+	metaOut, metaErr, err := runSecurityCmd(10*time.Second, metaArgs...)
 	if err != nil {
 		if isKeychainNotFound(metaErr) {
 			return "", nil, false, nil
 		}
-		return "", nil, false, fmt.Errorf("读取 macOS Keychain 元数据失败 (%s): %s", clean, strings.TrimSpace(metaErr))
+		return "", nil, false, fmt.Errorf("读取 macOS Keychain 元数据失败 (%s): %s", service, strings.TrimSpace(metaErr))
 	}
 	userName := parseKeychainAccountAttr(metaOut + "\n" + metaErr)
+	if userName == "" {
+		userName = account
+	}
 
-	passOut, passErr, err := runSecurityCmd(10*time.Second, findCmd, "-s", clean, "-w")
+	passArgs := append(append([]string(nil), metaArgs...), "-w")
+	passOut, passErr, err := runSecurityCmd(10*time.Second, passArgs...)
 	if err != nil {
 		if isKeychainNotFound(passErr) {
 			return "", nil, false, nil
 		}
-		return "", nil, false, fmt.Errorf("读取 macOS Keychain 凭据失败 (%s): %s", clean, strings.TrimSpace(passErr))
+		return "", nil, false, fmt.Errorf("读取 macOS Keychain 凭据失败 (%s): %s", service, strings.TrimSpace(passErr))
 	}
 	return userName, decodeSecurityPassword(passOut), true, nil
 }
 
-func WriteGenericCredential(target, userName string, secret []byte) error {
-	clean := strings.TrimSpace(target)
-	if clean == "" {
-		return errors.New("Keychain 目标名称不能为空")
+func deleteAllKeychainForService(spec CredentialSpec) error {
+	service := spec.EffectiveService()
+	if service == "" {
+		return nil
 	}
-	acct := strings.TrimSpace(userName)
-	if acct == "" {
-		acct = "default"
-	}
-	addCmd := "add-generic-password"
-	if isInternetCredentialTarget(clean) {
-		addCmd = "add-internet-password"
-	}
-	// 使用 -U 原地更新保留原有访问控制，避免每次切号反复弹出 Keychain 授权确认
-	_, stderr, err := runSecurityCmd(15*time.Second, addCmd, "-U", "-s", clean, "-a", acct, "-w", string(secret))
-	if err != nil {
-		return fmt.Errorf("写入 macOS Keychain 失败 (%s): %s", clean, strings.TrimSpace(stderr))
+	delCmd := keychainCommandName("delete", spec)
+	for i := 0; i < 32; i++ {
+		_, stderr, err := runSecurityCmd(10*time.Second, delCmd, "-s", service)
+		if err == nil {
+			continue
+		}
+		if isKeychainNotFound(stderr) {
+			return nil
+		}
+		return fmt.Errorf("清理 macOS Keychain 旧凭据失败 (%s): %s", service, strings.TrimSpace(stderr))
 	}
 	return nil
 }
 
-func DeleteGenericCredential(target string) error {
-	clean := strings.TrimSpace(target)
-	if clean == "" {
+func WriteCredential(spec CredentialSpec, secret []byte) error {
+	service := spec.EffectiveService()
+	if service == "" {
+		return errors.New("Keychain 目标名称不能为空")
+	}
+	acct := spec.EffectiveAccount()
+	if acct == "" {
+		acct = "default"
+	}
+	if spec.ClearServiceBeforeWrite {
+		if err := deleteAllKeychainForService(spec); err != nil {
+			return err
+		}
+	}
+	addCmd := keychainCommandName("add", spec)
+	// 使用 -U 原地更新保留原有访问控制，避免每次切号反复弹出 Keychain 授权确认
+	_, stderr, err := runSecurityCmd(15*time.Second, addCmd, "-U", "-s", service, "-a", acct, "-w", string(secret))
+	if err != nil {
+		return fmt.Errorf("写入 macOS Keychain 失败 (%s): %s", service, strings.TrimSpace(stderr))
+	}
+	return nil
+}
+
+func DeleteCredential(spec CredentialSpec) error {
+	service := spec.EffectiveService()
+	if service == "" {
 		return nil
 	}
-	delCmd := "delete-generic-password"
-	if isInternetCredentialTarget(clean) {
-		delCmd = "delete-internet-password"
+	account := spec.EffectiveAccount()
+	if account == "" || spec.ClearServiceBeforeWrite {
+		return deleteAllKeychainForService(spec)
 	}
-	_, stderr, err := runSecurityCmd(10*time.Second, delCmd, "-s", clean)
+	delCmd := keychainCommandName("delete", spec)
+	_, stderr, err := runSecurityCmd(10*time.Second, delCmd, "-s", service, "-a", account)
 	if err != nil && !isKeychainNotFound(stderr) {
-		return fmt.Errorf("删除 macOS Keychain 凭据失败 (%s): %s", clean, strings.TrimSpace(stderr))
+		return fmt.Errorf("删除 macOS Keychain 凭据失败 (%s): %s", service, strings.TrimSpace(stderr))
 	}
 	return nil
 }
@@ -183,7 +239,7 @@ func DPAPIUnprotectWithEntropy(_, _ []byte) ([]byte, error) {
 	return nil, errors.New("当前平台不支持 Windows DPAPI")
 }
 
-func macosSafeStorageServiceCandidates(dataRoot string) []string {
+func macosSafeStorageServiceCandidates(dataRoot string, allowGenericFallback bool) []string {
 	apps := extractSafeStorageAppNames(dataRoot)
 	var out []string
 	seen := make(map[string]struct{})
@@ -202,36 +258,42 @@ func macosSafeStorageServiceCandidates(dataRoot string) []string {
 		add(app + " IDE Safe Storage")
 		add(app + " App Safe Storage")
 	}
-	add("Code Safe Storage")
-	add("Chrome Safe Storage")
+	if allowGenericFallback && len(out) == 0 {
+		add("Code Safe Storage")
+	}
 	return out
 }
 
-func lookupMacOSSafeStoragePassword(service string) (string, bool) {
+func lookupMacOSSafeStoragePassword(service string) (string, bool, bool) {
 	now := time.Now()
 	macosSafeStorageMu.Lock()
 	if c, ok := macosSafeStorageCache[service]; ok && now.Before(c.expiresAt) {
 		macosSafeStorageMu.Unlock()
-		return c.value, c.found
+		return c.value, c.found, c.accessBlocked
 	}
 	macosSafeStorageMu.Unlock()
 
-	passOut, _, err := runSecurityCmd(8*time.Second, "find-generic-password", "-s", service, "-w")
+	passOut, stderr, err := runSecurityCmd(8*time.Second, "find-generic-password", "-s", service, "-w")
 	found := err == nil && strings.TrimSpace(passOut) != ""
+	blocked := err != nil && isKeychainAccessBlocked(stderr)
 	val := strings.TrimRight(passOut, "\r\n")
 
 	ttl := 45 * time.Second
-	if !found {
+	if blocked {
+		// 用户拒绝或钥匙串锁定时进入 10 分钟冷却，避免后台巡检反复弹出系统授权窗
+		ttl = 10 * time.Minute
+	} else if !found {
 		ttl = 20 * time.Second
 	}
 	macosSafeStorageMu.Lock()
 	macosSafeStorageCache[service] = cachedKeychainSecret{
-		value:     val,
-		found:     found,
-		expiresAt: now.Add(ttl),
+		value:         val,
+		found:         found,
+		accessBlocked: blocked,
+		expiresAt:     now.Add(ttl),
 	}
 	macosSafeStorageMu.Unlock()
-	return val, found
+	return val, found, blocked
 }
 
 // DecryptElectronSafeStorage 使用 macOS Keychain Safe Storage + PBKDF2-SHA1(1003) + AES-128-CBC 解密 Electron SecretStorage。
@@ -247,8 +309,13 @@ func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, erro
 	}
 
 	var lastErr error
-	for _, svc := range macosSafeStorageServiceCandidates(dataRoot) {
-		pass, ok := lookupMacOSSafeStoragePassword(svc)
+	var blockedAny bool
+	for _, svc := range macosSafeStorageServiceCandidates(dataRoot, true) {
+		pass, ok, blocked := lookupMacOSSafeStoragePassword(svc)
+		if blocked {
+			blockedAny = true
+			continue
+		}
 		if !ok {
 			continue
 		}
@@ -274,13 +341,21 @@ func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, erro
 	if lastErr != nil {
 		return nil, fmt.Errorf("macOS Electron SafeStorage 解密失败: %w", lastErr)
 	}
+	if blockedAny {
+		return nil, errors.New("macOS Keychain 访问被拒绝或已锁定（已进入冷却，请解锁钥匙串后手动重试）")
+	}
 	return nil, errors.New("未在 macOS Keychain 中找到对应的 Electron Safe Storage 密钥")
 }
 
-// EncryptElectronSafeStorage 使用 macOS Keychain Safe Storage + PBKDF2-SHA1(1003) 加密为 Electron v10 AES-128-CBC 密文。
+// EncryptElectronSafeStorage 严格使用目标应用对应的 macOS Keychain Safe Storage 密钥加密，严禁跨应用回退污染。
 func EncryptElectronSafeStorage(dataRoot string, plain []byte) ([]byte, error) {
-	for _, svc := range macosSafeStorageServiceCandidates(dataRoot) {
-		pass, ok := lookupMacOSSafeStoragePassword(svc)
+	var blockedAny bool
+	for _, svc := range macosSafeStorageServiceCandidates(dataRoot, false) {
+		pass, ok, blocked := lookupMacOSSafeStoragePassword(svc)
+		if blocked {
+			blockedAny = true
+			continue
+		}
 		if !ok {
 			continue
 		}
@@ -294,5 +369,8 @@ func EncryptElectronSafeStorage(dataRoot string, plain []byte) ([]byte, error) {
 			return sealed, nil
 		}
 	}
-	return nil, errors.New("未在 macOS Keychain 中找到对应的 Electron Safe Storage 密钥，无法加密写入")
+	if blockedAny {
+		return nil, errors.New("macOS Keychain 访问被拒绝或已锁定，无法加密写入")
+	}
+	return nil, errors.New("未在 macOS Keychain 中找到目标应用专属的 Safe Storage 密钥，已拒绝跨应用回退加密")
 }

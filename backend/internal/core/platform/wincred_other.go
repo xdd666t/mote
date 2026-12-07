@@ -4,19 +4,19 @@ package platform
 
 import "errors"
 
-func ReadGenericCredential(_ string) ([]byte, bool, error) {
+func ReadCredential(_ CredentialSpec) ([]byte, bool, error) {
 	return nil, false, nil
 }
 
-func ReadGenericCredentialWithUser(_ string) (string, []byte, bool, error) {
+func ReadCredentialWithUser(_ CredentialSpec) (string, []byte, bool, error) {
 	return "", nil, false, nil
 }
 
-func WriteGenericCredential(_, _ string, _ []byte) error {
+func WriteCredential(_ CredentialSpec, _ []byte) error {
 	return errors.New("当前平台不支持系统凭据库")
 }
 
-func DeleteGenericCredential(_ string) error {
+func DeleteCredential(_ CredentialSpec) error {
 	return nil
 }
 

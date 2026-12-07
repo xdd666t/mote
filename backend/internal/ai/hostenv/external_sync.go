@@ -17,6 +17,7 @@ const (
 	openCodeAuthFileName     = "auth.json"
 	openClawAuthProfilesFile = "auth-profiles.json"
 	openClawDefaultAgentID   = "main"
+	hermesAuthFileName       = "auth.json"
 )
 
 var externalAuthSyncMu sync.Mutex
@@ -185,6 +186,35 @@ func UpsertOpenClawAuthProfile(homeDir string, isolated bool, profileID string, 
 		profiles = map[string]any{}
 		root["profiles"] = profiles
 	}
+	if provider, _, hasColon := strings.Cut(pid, ":"); hasColon && strings.TrimSpace(provider) != "" {
+		prefix := provider + ":"
+		for k := range profiles {
+			if strings.HasPrefix(k, prefix) && k != pid {
+				delete(profiles, k)
+			}
+		}
+		orderMap, _ := root["order"].(map[string]any)
+		if orderMap == nil {
+			orderMap = map[string]any{}
+			root["order"] = orderMap
+		}
+		orderMap[provider] = []string{pid}
+
+		lastGoodMap, _ := root["lastGood"].(map[string]any)
+		if lastGoodMap == nil {
+			lastGoodMap = map[string]any{}
+			root["lastGood"] = lastGoodMap
+		}
+		lastGoodMap[provider] = pid
+
+		if usageStats, ok := root["usageStats"].(map[string]any); ok && usageStats != nil {
+			for k := range usageStats {
+				if strings.HasPrefix(k, prefix) {
+					delete(usageStats, k)
+				}
+			}
+		}
+	}
 	profiles[pid] = entry
 
 	encoded, err := json.MarshalIndent(root, "", "  ")
@@ -193,6 +223,89 @@ func UpsertOpenClawAuthProfile(homeDir string, isolated bool, profileID string, 
 	}
 	if err := persistence.AtomicWriteFile(targetPath, append(encoded, '\n'), 0o600); err != nil {
 		return "", fmt.Errorf("写入 OpenClaw auth-profiles.json 失败: %w", err)
+	}
+	return targetPath, nil
+}
+
+// ResolveHermesAuthPath 解析 Hermes auth.json 目标路径（优先 $HERMES_HOME，否则 ~/.hermes/auth.json）。
+func ResolveHermesAuthPath(homeDir string, isolated bool) string {
+	if !isolated {
+		if custom := strings.TrimSpace(os.Getenv("HERMES_HOME")); custom != "" {
+			return filepath.Join(expandUserPath(homeDir, custom), hermesAuthFileName)
+		}
+	}
+	if strings.TrimSpace(homeDir) == "" {
+		return ""
+	}
+	return filepath.Join(homeDir, ".hermes", hermesAuthFileName)
+}
+
+// UpsertHermesAuthEntry 以 merge 语义原子更新 Hermes auth.json 的 providers 与 credential_pool 条目。
+func UpsertHermesAuthEntry(homeDir string, isolated bool, providerKey string, entry map[string]any) (string, error) {
+	key := strings.TrimSpace(providerKey)
+	if key == "" {
+		return "", errors.New("Hermes 提供方键名不能为空")
+	}
+	if len(entry) == 0 {
+		return "", errors.New("Hermes 凭据内容为空")
+	}
+	targetPath := ResolveHermesAuthPath(homeDir, isolated)
+	if targetPath == "" {
+		return "", errors.New("无法解析 Hermes auth.json 路径")
+	}
+
+	externalAuthSyncMu.Lock()
+	defer externalAuthSyncMu.Unlock()
+
+	root := map[string]any{}
+	if raw, err := os.ReadFile(targetPath); err == nil {
+		if len(bytes.TrimSpace(raw)) > 0 {
+			var parsed any
+			if jErr := json.Unmarshal(raw, &parsed); jErr != nil {
+				return "", fmt.Errorf("现有 Hermes auth.json 格式无效，已停止覆写: %w", jErr)
+			}
+			obj, ok := parsed.(map[string]any)
+			if !ok || obj == nil {
+				return "", errors.New("现有 Hermes auth.json 不是 JSON 对象，已停止覆写")
+			}
+			root = obj
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("读取 Hermes auth.json 失败: %w", err)
+	}
+
+	providers, ok := root["providers"].(map[string]any)
+	if !ok || providers == nil {
+		providers = map[string]any{}
+		root["providers"] = providers
+	}
+	providers[key] = entry
+
+	pool, ok := root["credential_pool"].(map[string]any)
+	if !ok || pool == nil {
+		pool = map[string]any{}
+		root["credential_pool"] = pool
+	}
+	email, _ := entry["email"].(string)
+	nextItems := []any{entry}
+	if existingItems, ok := pool[key].([]any); ok {
+		for _, item := range existingItems {
+			if m, ok := item.(map[string]any); ok {
+				if existingEmail, _ := m["email"].(string); email != "" && strings.EqualFold(existingEmail, email) {
+					continue
+				}
+			}
+			nextItems = append(nextItems, item)
+		}
+	}
+	pool[key] = nextItems
+
+	encoded, err := json.MarshalIndent(root, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if err := persistence.AtomicWriteFile(targetPath, append(encoded, '\n'), 0o600); err != nil {
+		return "", fmt.Errorf("写入 Hermes auth.json 失败: %w", err)
 	}
 	return targetPath, nil
 }

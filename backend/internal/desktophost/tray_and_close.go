@@ -165,8 +165,10 @@ func StartSystemTrayWithRetry(ctrl *TrayController, cb TrayCallbacks, earlyBoot 
 	if ctrl == nil || !foundation.IsDesktopNativeReady() {
 		return
 	}
+	routed := cb
+	routed.OnShowWindow = ctrl.HandleLeftClick
 	if !earlyBoot || IsShellTrayReady() {
-		if tray, err := SetupSystemTray(cb); err == nil && tray != nil {
+		if tray, err := SetupSystemTray(routed); err == nil && tray != nil {
 			ctrl.AttachTray(tray)
 			return
 		}
@@ -175,7 +177,7 @@ func StartSystemTrayWithRetry(ctrl *TrayController, cb TrayCallbacks, earlyBoot 
 		if !IsShellTrayReady() {
 			return nil, nil
 		}
-		return SetupSystemTray(cb)
+		return SetupSystemTray(routed)
 	}, []time.Duration{
 		250 * time.Millisecond,
 		500 * time.Millisecond,

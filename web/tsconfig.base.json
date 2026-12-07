@@ -43,6 +43,8 @@
       "@mote/feature-codebuddy-ui": ["./packages/feature/codebuddy-ui/src/index.ts"],
       "@mote/feature-zcode-ui": ["./packages/feature/zcode-ui/src/index.ts"],
       "@mote/feature-minimaxcode-ui": ["./packages/feature/minimaxcode-ui/src/index.ts"],
+      "@mote/feature-t3code-ui": ["./packages/feature/t3code-ui/src/index.ts"],
+      "@mote/feature-geminidesktop-ui": ["./packages/feature/geminidesktop-ui/src/index.ts"],
       "@mote/feature-systools-ui": ["./packages/feature/systools-ui/src/index.ts"],
       "@mote/feature-freebies-ui": ["./packages/feature/freebies-ui/src/index.ts"],
       "@mote/feature-settings-ui": ["./packages/feature/settings-ui/src/index.ts"],

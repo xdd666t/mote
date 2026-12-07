@@ -11,15 +11,16 @@ import (
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/logging"
 	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/platform"
 	"mote/backend/internal/core/process"
 )
 
-// CredentialStore 抽象操作系统通用凭据库（生产用 OS 实现，单测用纯内存实现）。
+// CredentialStore 抽象跨平台操作系统凭据库（生产用 OS 实现，单测用纯内存实现）。
 type CredentialStore interface {
-	Read(target string) ([]byte, bool, error)
-	ReadWithUser(target string) (userName string, secret []byte, found bool, err error)
-	Write(target, userName string, secret []byte) error
-	Delete(target string) error
+	Read(spec platform.CredentialSpec) ([]byte, bool, error)
+	ReadWithUser(spec platform.CredentialSpec) (userName string, secret []byte, found bool, err error)
+	Write(spec platform.CredentialSpec, secret []byte) error
+	Delete(spec platform.CredentialSpec) error
 }
 
 // ClientLauncher 抽象宿主机进程探测、整树关停与 MSIX/可执行文件拉起（完全平台无关）。
@@ -80,7 +81,7 @@ type ProxyServices interface {
 
 // SwitchSafetyServices 提供切号前快照保护、历史审计与进度反馈端口。
 type SwitchSafetyServices interface {
-	CaptureSnapshot(platformID string, filePaths []string, winCredTargets [][2]string) string
+	CaptureSnapshot(platformID string, filePaths []string, credSpecs []platform.CredentialSpec) string
 	RecordHistory(ctx context.Context, entry SwitchHistoryEntry)
 	EmitStage(taskID string, step, total int, label, message string)
 	EmitDone(taskID, label, warn string)
@@ -126,6 +127,13 @@ type HostServices interface {
 	DoSingleFlight(ctx context.Context, key string, fn func() error) error
 }
 
+// PeerAccountCatalog 为支持关联其他平台凭据的宿主型平台提供只读账号列表与投影端口（零跨包耦合）。
+type PeerAccountCatalog interface {
+	ListPlatformAccounts(ctx context.Context, platformID string) ([]StoredAccount, error)
+	GetPlatformAccount(ctx context.Context, platformID, accountID string) (StoredAccount, bool, error)
+	ProjectPlatformAccount(platformID string, acc StoredAccount, nowMs int64) (AccountProjection, bool)
+}
+
 // RuntimeServices 聚合微内核向每个平台插件注入的全部极简端口。
 type RuntimeServices struct {
 	Store        PlatformStore
@@ -134,6 +142,7 @@ type RuntimeServices struct {
 	Proxy        ProxyServices
 	SwitchSafety SwitchSafetyServices
 	Events       EventServices
+	Peers        PeerAccountCatalog
 }
 
 // PlatformPlugin 是所有 AI 平台必须实现的最小核心契约。

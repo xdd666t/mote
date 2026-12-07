@@ -189,6 +189,18 @@ jobs:
             exit $LASTEXITCODE
           }
 
+      - name: Build Windows portable ZIP archive
+        run: |
+          go -C backend run ./cmd/mote-cli windows build-portable --skip-build
+
+      - name: Attach Windows portable ZIP to GitHub Release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v$env:RELEASE_VERSION"
+          gh release upload $tag dist/installer/Mote-*-windows-amd64-portable.zip --clobber
+
       - name: Attest SLSA Build Provenance (Windows)
         if: ${{ !inputs.dry_run }}
         uses: actions/attest-build-provenance@v2
@@ -197,6 +209,7 @@ jobs:
             dist/windows/Mote.exe
             dist/windows/mote-cli.exe
             dist/installer/Mote-Setup-*.exe
+            dist/installer/Mote-*-windows-amd64-portable.zip
             dist/update/Mote-*-windows-amd64.tar.gz
             dist/installer/SHA256SUMS.txt
 
@@ -209,6 +222,7 @@ jobs:
             dist/windows/Mote.exe
             dist/windows/mote-cli.exe
             dist/installer/Mote-Setup-*.exe
+            dist/installer/Mote-*-windows-amd64-portable.zip
             dist/installer/SHA256SUMS.txt
             dist/update/Mote-*-windows-amd64.tar.gz
             dist/update/update-windows-amd64.json
@@ -237,8 +251,16 @@ jobs:
           name: mote-release-web-dist-${{ github.sha }}
           path: web/dist
 
-      - name: Build macOS Mote.app & DMG
-        run: go -C backend run ./cmd/mote-cli macos build-dmg --arch ${{ matrix.arch }} --skip-web
+      - name: Build macOS Mote.app, DMG & signed MyGo update bundle
+        env:
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_NOTARY_PROFILE: ${{ secrets.APPLE_NOTARY_PROFILE }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          go -C backend run ./cmd/mote-cli macos build-dmg --arch ${{ matrix.arch }} --skip-web
+          FORCE_FLAG=""
+          if [ "${{ inputs.force_update }}" = "true" ]; then FORCE_FLAG="--force-update"; fi
+          go -C backend run ./cmd/mote-cli release build-update-bundle --target darwin-${{ matrix.arch }} --version "${{ needs.build-web.outputs.version }}" $FORCE_FLAG
 
       - name: Attest SLSA Build Provenance (macOS)
         if: ${{ !inputs.dry_run }}
@@ -246,14 +268,16 @@ jobs:
         with:
           subject-path: |
             dist/installer/Mote-*-darwin-${{ matrix.arch }}.dmg
+            dist/update/Mote-*-darwin-${{ matrix.arch }}.tar.gz
 
-      - name: Attach macOS DMG to GitHub Release
+      - name: Attach macOS DMG & update feed to GitHub Release
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v${{ needs.build-web.outputs.version }}"
-          gh release upload "$TAG" dist/installer/Mote-*-darwin-${{ matrix.arch }}.dmg --clobber
+          gh release upload "$TAG" dist/installer/Mote-*-darwin-${{ matrix.arch }}.dmg dist/update/Mote-*-darwin-${{ matrix.arch }}.tar.gz --clobber
+          gh release upload "$TAG" dist/update/update-darwin-${{ matrix.arch }}.json --clobber
 
       - name: Upload macOS release archive
         uses: actions/upload-artifact@v4
@@ -262,6 +286,8 @@ jobs:
           retention-days: 30
           path: |
             dist/installer/Mote-*-darwin-${{ matrix.arch }}.dmg
+            dist/update/Mote-*-darwin-${{ matrix.arch }}.tar.gz
+            dist/update/update-darwin-${{ matrix.arch }}.json
             dist/installer/mote.rb
 
   build-and-upload-linux:
@@ -288,8 +314,29 @@ jobs:
           name: mote-release-web-dist-${{ github.sha }}
           path: web/dist
 
-      - name: Build Linux tar.gz & .deb
-        run: go -C backend run ./cmd/mote-cli linux build-deb --arch ${{ matrix.arch }} --skip-web
+      - name: Install rpmbuild and appimagetool
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y rpm
+          if [ "${{ matrix.arch }}" = "amd64" ]; then
+            curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o /tmp/appimagetool
+            chmod +x /tmp/appimagetool
+            sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
+          fi
+
+      - name: Build Linux tar.gz, .deb, .rpm, .AppImage & signed MyGo update bundle
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          go -C backend run ./cmd/mote-cli linux build-deb --arch ${{ matrix.arch }} --skip-web
+          go -C backend run ./cmd/mote-cli linux build-rpm --arch ${{ matrix.arch }} --skip-web
+          if [ "${{ matrix.arch }}" = "amd64" ]; then
+            ARCH=x86_64 go -C backend run ./cmd/mote-cli linux build-appimage --arch ${{ matrix.arch }} --skip-web
+          fi
+          FORCE_FLAG=""
+          if [ "${{ inputs.force_update }}" = "true" ]; then FORCE_FLAG="--force-update"; fi
+          go -C backend run ./cmd/mote-cli release build-update-bundle --target linux-${{ matrix.arch }} --version "${{ needs.build-web.outputs.version }}" $FORCE_FLAG
 
       - name: Attest SLSA Build Provenance (Linux)
         if: ${{ !inputs.dry_run }}
@@ -298,14 +345,21 @@ jobs:
           subject-path: |
             dist/installer/Mote-*-linux-${{ matrix.arch }}.tar.gz
             dist/installer/mote_*_${{ matrix.arch }}.deb
+            dist/installer/mote-*.rpm
+            dist/installer/Mote-*-linux-${{ matrix.arch }}.AppImage
+            dist/update/Mote-*-linux-${{ matrix.arch }}.tar.gz
 
-      - name: Attach Linux packages to GitHub Release
+      - name: Attach Linux packages & update feed to GitHub Release
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v${{ needs.build-web.outputs.version }}"
-          gh release upload "$TAG" dist/installer/Mote-*-linux-${{ matrix.arch }}.tar.gz dist/installer/mote_*_${{ matrix.arch }}.deb --clobber
+          gh release upload "$TAG" dist/installer/mote_*_${{ matrix.arch }}.deb dist/installer/mote-*.rpm dist/update/Mote-*-linux-${{ matrix.arch }}.tar.gz --clobber
+          if ls dist/installer/Mote-*-linux-${{ matrix.arch }}.AppImage >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/installer/Mote-*-linux-${{ matrix.arch }}.AppImage --clobber
+          fi
+          gh release upload "$TAG" dist/update/update-linux-${{ matrix.arch }}.json --clobber
 
       - name: Upload Linux release archive
         uses: actions/upload-artifact@v4
@@ -315,3 +369,41 @@ jobs:
           path: |
             dist/installer/Mote-*-linux-${{ matrix.arch }}.tar.gz
             dist/installer/mote_*_${{ matrix.arch }}.deb
+            dist/installer/mote-*.rpm
+            dist/installer/Mote-*-linux-${{ matrix.arch }}.AppImage
+            dist/update/Mote-*-linux-${{ matrix.arch }}.tar.gz
+            dist/update/update-linux-${{ matrix.arch }}.json
+
+  finalize-release:
+    name: Finalize 3-OS SHA256SUMS & Homebrew Cask
+    needs: [build-web, build-and-publish-windows, build-and-upload-macos, build-and-upload-linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist/all-release-artifacts
+          merge-multiple: true
+
+      - name: Generate merged SHA256SUMS.txt & real-SHA Homebrew Cask
+        run: |
+          mkdir -p dist/final-manifests
+          find dist/all-release-artifacts -maxdepth 3 -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.deb" -o -name "*.rpm" -o -name "*.tar.gz" -o -name "*.AppImage" -o -name "*.zip" \) -exec cp -f {} dist/final-manifests/ \;
+          go -C backend run ./cmd/mote-cli release finalize-manifests --dir dist/final-manifests --version "${{ needs.build-web.outputs.version }}"
+
+      - name: Upload merged SHA256SUMS.txt & mote.rb to GitHub Release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${{ needs.build-web.outputs.version }}"
+          gh release upload "$TAG" dist/final-manifests/SHA256SUMS.txt dist/final-manifests/mote.rb --clobber

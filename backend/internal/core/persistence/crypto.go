@@ -99,12 +99,17 @@ func tryWriteVaultKeyOSKeyring(keyPath string, key []byte) (string, bool) {
 	}
 	slotID := vaultKeyringSlotID(keyPath)
 	target := vaultKeyringTarget(prefix, slotID)
+	credSpec := platform.CredentialSpec{
+		Service:       target,
+		Account:       "mote-vault",
+		WindowsTarget: target,
+	}
 	encoded := base64.StdEncoding.EncodeToString(key)
-	if err := platform.WriteGenericCredential(target, "mote-vault", []byte(encoded)); err != nil {
+	if err := platform.WriteCredential(credSpec, []byte(encoded)); err != nil {
 		return "", false
 	}
 	// 写后立即读回验证，避免无头会话假成功导致凭据不可逆丢失
-	readBack, found, err := platform.ReadGenericCredential(target)
+	readBack, found, err := platform.ReadCredential(credSpec)
 	if err != nil || !found || strings.TrimSpace(string(readBack)) != encoded {
 		return "", false
 	}
@@ -156,7 +161,11 @@ func loadVaultKeyFromOSKeyring(prefix, mode, slotID string) (*SecretVault, error
 		return nil, fmt.Errorf("vault.key 使用 %s 保护，当前环境无法访问对应系统密钥环（已拒绝覆盖以防凭据丢失）", mode)
 	}
 	target := vaultKeyringTarget(prefix, cleanSlot)
-	secret, found, err := platform.ReadGenericCredential(target)
+	secret, found, err := platform.ReadCredential(platform.CredentialSpec{
+		Service:       target,
+		Account:       "mote-vault",
+		WindowsTarget: target,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("读取 %s vault.key 失败（已拒绝覆盖以防凭据丢失）: %w", mode, err)
 	}

@@ -72,7 +72,9 @@ export interface CodexSettings {
   readonly restartAppOnSwitch?: boolean;
   readonly specifiedAppPath?: string;
   readonly syncOpenCodeOnSwitch?: boolean;
+  readonly restartOpenCodeOnSwitch?: boolean;
   readonly syncOpenClawOnSwitch?: boolean;
+  readonly syncHermesOnSwitch?: boolean;
 }
 
 export type CodexWakeupEngine = "cli" | "api";

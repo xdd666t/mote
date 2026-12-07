@@ -418,7 +418,7 @@ export const CodexLinkageSection: React.FC<{
             切号同步写入 OpenCode (openai)
           </div>
           <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-            原子合并更新 ~/.local/share/opencode/auth.json（保留其他提供方凭据）
+            自动识别 OpenCode V2 CLI 凭据库，未安装 V2 时回退合并 auth.json
           </div>
         </div>
         <MoteSwitch
@@ -427,6 +427,24 @@ export const CodexLinkageSection: React.FC<{
           ariaLabel="切号同步写入 OpenCode"
         />
       </div>
+
+      {Boolean(s.syncOpenCodeOnSwitch) && (
+        <div className="flex items-center justify-between gap-3 pl-3">
+          <div>
+            <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>
+              同步后自动重启 OpenCode 客户端
+            </div>
+            <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+              切号同步 OpenCode 凭据后重启桌面端使其立即刷新登录态
+            </div>
+          </div>
+          <MoteSwitch
+            checked={Boolean(s.restartOpenCodeOnSwitch)}
+            onChange={(v) => ctx.onChange({ ...s, restartOpenCodeOnSwitch: v })}
+            ariaLabel="同步后自动重启 OpenCode 客户端"
+          />
+        </div>
+      )}
 
       <div
         className="flex items-center justify-between gap-3 pt-2"
@@ -437,13 +455,32 @@ export const CodexLinkageSection: React.FC<{
             切号同步写入 OpenClaw (openai-codex)
           </div>
           <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-            原子合并更新 ~/.openclaw/agents/main/agent/auth-profiles.json
+            原子合并 auth-profiles.json 并自动清理过期 openai-codex:* 配置
           </div>
         </div>
         <MoteSwitch
           checked={Boolean(s.syncOpenClawOnSwitch)}
           onChange={(v) => ctx.onChange({ ...s, syncOpenClawOnSwitch: v })}
           ariaLabel="切号同步写入 OpenClaw"
+        />
+      </div>
+
+      <div
+        className="flex items-center justify-between gap-3 pt-2"
+        style={{ borderTop: "1px solid var(--mote-border)" }}
+      >
+        <div>
+          <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>
+            切号同步写入 Hermes (openai-codex)
+          </div>
+          <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            原子合并更新 ~/.hermes/auth.json 的 providers 与 credential_pool
+          </div>
+        </div>
+        <MoteSwitch
+          checked={Boolean(s.syncHermesOnSwitch)}
+          onChange={(v) => ctx.onChange({ ...s, syncHermesOnSwitch: v })}
+          ariaLabel="切号同步写入 Hermes"
         />
       </div>
     </div>

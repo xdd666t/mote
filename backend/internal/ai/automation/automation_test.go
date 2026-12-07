@@ -12,6 +12,7 @@ import (
 	"mote/backend/internal/ai/store"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/platform"
 )
 
 func TestEvaluatePercentGuardPartitionIsolation(t *testing.T) {
@@ -59,16 +60,17 @@ func TestSwitchSafetyCaptureAndRollback(t *testing.T) {
 	if err := os.WriteFile(targetFile, []byte(`{"user":"before"}`), 0o600); err != nil {
 		t.Fatalf("write before: %v", err)
 	}
-	_ = env.CredStore.Write("demo/cred", "alice", []byte("secret-before"))
+	specBefore := platform.CredentialSpec{Service: "demo/cred", Account: "alice", WindowsTarget: "demo/cred", ClearServiceBeforeWrite: true}
+	_ = env.CredStore.Write(specBefore, []byte("secret-before"))
 
-	snapID := safety.CaptureSnapshot("demo", []string{targetFile}, [][2]string{{"demo/cred", "alice"}})
+	snapID := safety.CaptureSnapshot("demo", []string{targetFile}, []platform.CredentialSpec{{Service: "demo/cred", WindowsTarget: "demo/cred", ClearServiceBeforeWrite: true}})
 	if snapID == "" {
 		t.Fatalf("expected non-empty snapshot id")
 	}
 
-	// Mutate disk + cred
+	// Mutate disk + cred (simulate switching to a different account under the same service)
 	_ = os.WriteFile(targetFile, []byte(`{"user":"after"}`), 0o600)
-	_ = env.CredStore.Write("demo/cred", "bob", []byte("secret-after"))
+	_ = env.CredStore.Write(platform.CredentialSpec{Service: "demo/cred", Account: "bob", WindowsTarget: "demo/cred", ClearServiceBeforeWrite: true}, []byte("secret-after"))
 
 	plat, err := safety.RollbackSnapshot(context.Background(), snapID)
 	if err != nil || plat != "demo" {
@@ -78,9 +80,9 @@ func TestSwitchSafetyCaptureAndRollback(t *testing.T) {
 	if string(afterRaw) != `{"user":"before"}` {
 		t.Fatalf("file not restored: %s", string(afterRaw))
 	}
-	credRaw, ok, _ := env.CredStore.Read("demo/cred")
-	if !ok || string(credRaw) != "secret-before" {
-		t.Fatalf("cred not restored: ok=%v val=%s", ok, string(credRaw))
+	userAfter, credRaw, ok, _ := env.CredStore.ReadWithUser(platform.CredentialSpec{Service: "demo/cred", WindowsTarget: "demo/cred"})
+	if !ok || userAfter != "alice" || string(credRaw) != "secret-before" {
+		t.Fatalf("cred not restored: ok=%v user=%s val=%s", ok, userAfter, string(credRaw))
 	}
 	_ = json.RawMessage{}
 }
