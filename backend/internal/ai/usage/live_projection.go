@@ -223,6 +223,30 @@ func SumEventsWindow(
 	return cost, tokens, reqs, unpriced
 }
 
+// HasUnattributedEventsWindow 检测 (afterMs, endMs] 区间内是否存在同池未归属事件，
+// 用于阻断全周期除法误将归因时间线之前的缺失消费当作预算缩水。
+func HasUnattributedEventsWindow(
+	events []spi.UsageEvent,
+	matchPoolFn func(spi.UsageEvent) bool,
+	afterMs, endMs int64,
+) bool {
+	for _, ev := range events {
+		if strings.TrimSpace(ev.AccountEmail) != "" {
+			continue
+		}
+		if matchPoolFn != nil && !matchPoolFn(ev) {
+			continue
+		}
+		if ev.TimestampMs <= afterMs || (endMs > 0 && ev.TimestampMs > endMs) {
+			continue
+		}
+		if ev.InputTokens+ev.CacheReadTokens+ev.OutputTokens > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // LiveQuotaLogRecord 为单条本地实时配额推算/校验/决策结构化日志。
 type LiveQuotaLogRecord struct {
 	Ts                      string   `json:"ts"`

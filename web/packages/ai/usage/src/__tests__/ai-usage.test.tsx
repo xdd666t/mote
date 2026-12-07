@@ -223,12 +223,42 @@ describe("@mote/ai-usage", () => {
           gapRatioPct: 92.6,
           predictedWeeklyUsd: 600,
           remainingWeeklyUsd: 276,
+          budgetScopeLabel: "Alpha 周额",
+          calibrationNote: "3 段实测 · Δ$28.01 / Δ5.9%",
         }}
       />,
     );
-    const gapText = screen.getByTestId("alpha-usage-strip-u1").textContent ?? "";
-    expect(gapText).toContain("本轮 ≈$324.00");
-    expect(gapText).toContain("/ ~$600");
+    const stripEl = screen.getByTestId("alpha-usage-strip-u1");
+    const gapText = stripEl.textContent ?? "";
+    expect(gapText).toContain("本轮 $324.00");
+    expect(gapText).not.toContain("≈$324.00");
+    expect(gapText).toContain("· 周额 ~$600");
+    const gapSpan = screen.getByText("本轮 $324.00 · 周额 ~$600");
+    expect(gapSpan.className).toContain("text-[10px]");
+    expect(gapSpan.className).not.toContain("font-semibold");
+
+    // 实测校准与双窗比例推导均显示 ≈ 前缀
+    rerender(
+      <PlatformUsageStrip
+        platform="alpha"
+        accountId="u1"
+        summary={{
+          ...baseSummary,
+          windowStatus: "active",
+          activePreset: "weeklyQuota",
+          activeRangeLabel: "本轮",
+          costUsd: 48,
+          observedCostUsd: 48,
+          predictedWeeklyUsd: 481,
+          remainingWeeklyUsd: 433,
+          predictionSource: "calibrated",
+          predictionConfidence: "high",
+          budgetScopeLabel: "Alpha 周额",
+          calibrationNote: "3 段实测 · Δ$28.01 / Δ5.9%",
+        }}
+      />,
+    );
+    expect(screen.getByTestId("alpha-usage-strip-u1").textContent ?? "").toContain("≈$481");
   });
 
   it("persists per-account preset/tab independently and keeps top tab when switching dropdown account", async () => {

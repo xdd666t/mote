@@ -50,7 +50,8 @@ func main() {
 	app.SetName("Mote")
 	app.SetVersion(foundation.AppVersion())
 
-	silentStart := desktophost.ShouldStartSilently(*silent || *startup, *noWindow, app.WasOpenedAtLogin(), os.Args[1:])
+	wasOpenedAtLogin := app.WasOpenedAtLogin()
+	explicitSilent := *silent || *startup || *noWindow || desktophost.HasSilentLaunchArg(os.Args[1:])
 	launchUnlockerOnly := *unlockTarget != ""
 
 	paths, err := foundation.ResolveAppPaths(*dataRoot)
@@ -67,7 +68,7 @@ func main() {
 			}) || !app.RequestSingleInstanceLock() {
 				return
 			}
-		} else if silentStart {
+		} else if explicitSilent || wasOpenedAtLogin {
 			if desktopipc.IsInstanceAlive(paths.DataDir) || !app.RequestSingleInstanceLock() {
 				return
 			}
@@ -160,13 +161,12 @@ func main() {
 		return graph.UnloadWebToBackground()
 	})
 
-	var tray *mygo.Tray
 	app.OnSecondInstance(func(args []string, _ string) {
 		if target := extractUnlockArg(args); target != "" {
 			_ = graph.SysToolsRuntime.OpenUnlockerWindow(target)
 			return
 		}
-		if desktophost.ShouldStartSilently(false, false, false, args) {
+		if desktophost.ShouldStartSilently(false, false, false, true, args) {
 			return
 		}
 		_ = graph.ReattachWebWindow()
@@ -208,11 +208,18 @@ func main() {
 				app.Quit()
 			},
 		}
-		tray, _ = desktophost.SetupSystemTray(trayCallbacks)
-		trayCtrl = desktophost.NewTrayController(tray, trayCallbacks)
+		trayCtrl = desktophost.NewTrayController(nil, trayCallbacks)
 		trayCtrl.ScheduleUpdate(graph.TrayContribution())
+		desktophost.StartSystemTrayWithRetry(trayCtrl, trayCallbacks, wasOpenedAtLogin || explicitSilent)
 		graph.NotifyDesktopNativeReady()
-		_ = graph.SettingsRuntime.RefreshStartupStatus()
+		settingsSnap := graph.SettingsRuntime.ReconcileStartupOnLaunch(context.Background())
+		silentStart := desktophost.ShouldStartSilently(
+			explicitSilent,
+			*noWindow,
+			wasOpenedAtLogin,
+			settingsSnap.Settings.Behavior.StartMinimizedToTray,
+			os.Args[1:],
+		)
 
 		if launchUnlockerOnly {
 			_ = graph.UnloadWebToBackground()
@@ -227,9 +234,6 @@ func main() {
 	app.OnWillQuit(func(_ *mygo.QuitEvent) {
 		if trayCtrl != nil {
 			trayCtrl.Close()
-		}
-		if tray != nil {
-			tray.Destroy()
 		}
 		taskbarPopoverMgr.ClosePopover()
 		taskbarMgr.Close()

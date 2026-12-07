@@ -12,9 +12,16 @@ import type {
   FeedSource,
   FreebiesSnapshot,
   HumanActionNotice,
+  LoginAssistSession,
   OfferItem,
   PolicyConfig,
+  PollLoginCaptureResult,
   ProxyUpsertPayload,
+  SmartSetupSitePayload,
+  SmartSetupSiteResult,
+  SmartVaultImportPayload,
+  SmartVaultImportResult,
+  SyncTaskKeysResult,
   TrackStatus,
   VaultKeyUpsertPayload,
 } from "./freebiesStorePayloads";
@@ -22,6 +29,8 @@ import type {
 export type {
   AccountUpsertPayload,
   ProxyUpsertPayload,
+  SmartSetupSitePayload,
+  SmartVaultImportPayload,
   VaultKeyUpsertPayload,
 } from "./freebiesStorePayloads";
 
@@ -30,11 +39,15 @@ export interface FreebiesStoreState {
   readonly loading: boolean;
   readonly refreshingFeeds: boolean;
   readonly runningBatch: boolean;
+  readonly settingUpSite: boolean;
+  readonly importingKey: boolean;
+  readonly syncingTaskKeys: boolean;
   readonly busyAccountIds: Readonly<Record<string, boolean>>;
   readonly busyKeyIds: Readonly<Record<string, boolean>>;
   readonly busyProxyIds: Readonly<Record<string, boolean>>;
   readonly batchProgress: BatchProgressState | null;
   readonly humanNotices: readonly HumanActionNotice[];
+  readonly activeLoginAssist: LoginAssistSession | null;
 
   readonly loadSnapshot: (silent?: boolean) => Promise<void>;
   readonly refreshFeeds: (feedId?: string, force?: boolean) => Promise<void>;
@@ -49,6 +62,11 @@ export interface FreebiesStoreState {
 
   readonly upsertTask: (task: Partial<CheckinTask> & { name: string }) => Promise<CheckinTask | null>;
   readonly deleteTask: (id: string) => Promise<void>;
+  readonly smartSetupSite: (payload: SmartSetupSitePayload) => Promise<SmartSetupSiteResult | null>;
+  readonly quickAddAccount: (taskId: string, label?: string) => Promise<SmartSetupSiteResult | null>;
+  readonly startAccountLoginAssist: (task: CheckinTask, accountId: string, accountLabel: string) => Promise<void>;
+  readonly pollLoginCapture: (accountId: string, forceConfirm?: boolean) => Promise<PollLoginCaptureResult | null>;
+  readonly dismissLoginAssist: (closeWindow?: boolean) => Promise<void>;
   readonly upsertAccount: (payload: AccountUpsertPayload) => Promise<boolean>;
   readonly deleteAccount: (id: string, clearSession?: boolean) => Promise<void>;
   readonly runAccountCheckin: (accountId: string) => Promise<void>;
@@ -68,6 +86,8 @@ export interface FreebiesStoreState {
   readonly clearAccountSessionData: (accountId: string) => Promise<void>;
 
   readonly upsertVaultKey: (payload: VaultKeyUpsertPayload) => Promise<boolean>;
+  readonly smartImportVaultKey: (payload: SmartVaultImportPayload) => Promise<SmartVaultImportResult | null>;
+  readonly syncVaultKeysFromTasks: () => Promise<SyncTaskKeysResult | null>;
   readonly deleteVaultKey: (id: string) => Promise<void>;
   readonly probeVaultKey: (id: string) => Promise<void>;
   readonly probeAllVaultKeys: () => Promise<void>;
@@ -138,11 +158,15 @@ export function createFreebiesStore(env: AppEnvironment): FreebiesStore {
       loading: true,
       refreshingFeeds: false,
       runningBatch: false,
+      settingUpSite: false,
+      importingKey: false,
+      syncingTaskKeys: false,
       busyAccountIds: {},
       busyKeyIds: {},
       busyProxyIds: {},
       batchProgress: null,
       humanNotices: [],
+      activeLoginAssist: null,
 
       loadSnapshot,
 
@@ -234,6 +258,128 @@ export function createFreebiesStore(env: AppEnvironment): FreebiesStore {
           await loadSnapshot(true);
         } catch (err) {
           showMoteToast(errMsg(err, "删除任务失败"), { tone: "error" });
+        }
+      },
+
+      smartSetupSite: async (payload) => {
+        set({ settingUpSite: true });
+        try {
+          const res = (await env.backend.call(
+            "freebies.smartSetupSite",
+            payload as unknown as Record<string, unknown>,
+          )) as unknown as SmartSetupSiteResult;
+          await loadSnapshot(true);
+          if (res.status === "needs_login") {
+            set({
+              activeLoginAssist: {
+                accountId: res.account.id,
+                taskId: res.task.id,
+                siteName: res.siteName || res.task.name,
+                accountLabel: res.account.label,
+                guideText:
+                  res.guideText ||
+                  "请在弹出的安全窗口中完成登录，登录完成后会自动加密接管并试跑签到",
+                canSyncKeys: res.canSyncKeys,
+              },
+            });
+          } else {
+            showMoteToast(res.message, {
+              tone: res.status === "ready" ? "success" : "warning",
+            });
+          }
+          return res;
+        } catch (err) {
+          showMoteToast(errMsg(err, "自动识别站点失败"), { tone: "error" });
+          return null;
+        } finally {
+          if (!disposed) set({ settingUpSite: false });
+        }
+      },
+
+      quickAddAccount: async (taskId, label = "") => {
+        set({ settingUpSite: true });
+        try {
+          const res = (await env.backend.call("freebies.quickAddAccount", {
+            taskId,
+            label,
+          })) as unknown as SmartSetupSiteResult;
+          await loadSnapshot(true);
+          if (res.status === "needs_login") {
+            set({
+              activeLoginAssist: {
+                accountId: res.account.id,
+                taskId: res.task.id,
+                siteName: res.siteName || res.task.name,
+                accountLabel: res.account.label,
+                guideText:
+                  res.guideText ||
+                  "请在弹出的独立窗口中完成登录，登录成功后会自动接管（每号物理隔离防串号）",
+                canSyncKeys: res.canSyncKeys,
+              },
+            });
+          }
+          return res;
+        } catch (err) {
+          showMoteToast(errMsg(err, "新增账号失败"), { tone: "error" });
+          return null;
+        } finally {
+          if (!disposed) set({ settingUpSite: false });
+        }
+      },
+
+      startAccountLoginAssist: async (task, accountId, accountLabel) => {
+        const ok = await get().openLoginCapture(accountId);
+        if (!ok) return;
+        set({
+          activeLoginAssist: {
+            accountId,
+            taskId: task.id,
+            siteName: task.name,
+            accountLabel,
+            guideText: `请在弹出的安全窗口中登录「${task.name}」，登录成功后会自动加密接管并试跑签到`,
+          },
+        });
+      },
+
+      pollLoginCapture: async (accountId, forceConfirm = false) => {
+        try {
+          const res = (await env.backend.call("freebies.pollLoginCapture", {
+            accountId,
+            forceConfirm,
+          })) as unknown as PollLoginCaptureResult;
+          if (res.status === "waiting") {
+            return res;
+          }
+          if (!disposed) {
+            set((prev) => ({
+              activeLoginAssist:
+                prev.activeLoginAssist?.accountId === accountId ? null : prev.activeLoginAssist,
+            }));
+          }
+          await loadSnapshot(true);
+          if (res.status === "ready") {
+            showMoteToast(res.message, { tone: "success" });
+          } else if (res.status === "needs_human") {
+            showMoteToast(res.guideText || res.message, { tone: "warning" });
+          } else if (res.status === "window_closed") {
+            showMoteToast(res.message);
+          } else {
+            showMoteToast(res.message, { tone: "error" });
+          }
+          return res;
+        } catch (err) {
+          if (forceConfirm) {
+            showMoteToast(errMsg(err, "接管登录态失败"), { tone: "error" });
+          }
+          return null;
+        }
+      },
+
+      dismissLoginAssist: async (closeWindow = true) => {
+        const cur = get().activeLoginAssist;
+        set({ activeLoginAssist: null });
+        if (closeWindow && cur) {
+          await get().closeSessionWindow(cur.accountId);
         }
       },
 
@@ -440,6 +586,46 @@ export function createFreebiesStore(env: AppEnvironment): FreebiesStore {
         } catch (err) {
           showMoteToast(errMsg(err, "保存 API Key 失败"), { tone: "error" });
           return false;
+        }
+      },
+
+      smartImportVaultKey: async (payload) => {
+        set({ importingKey: true });
+        try {
+          const res = (await env.backend.call(
+            "freebies.smartImportVaultKey",
+            payload as unknown as Record<string, unknown>,
+          )) as unknown as SmartVaultImportResult;
+          if (res.status === "saved") {
+            showMoteToast(res.message, { tone: "success" });
+            await loadSnapshot(true);
+          }
+          return res;
+        } catch (err) {
+          showMoteToast(errMsg(err, "智能收纳 API Key 失败"), { tone: "error" });
+          return null;
+        } finally {
+          if (!disposed) set({ importingKey: false });
+        }
+      },
+
+      syncVaultKeysFromTasks: async () => {
+        set({ syncingTaskKeys: true });
+        try {
+          const res = (await env.backend.call(
+            "freebies.syncVaultKeysFromTasks",
+            {},
+          )) as unknown as SyncTaskKeysResult;
+          showMoteToast(res.message, {
+            tone: res.imported + res.updated > 0 ? "success" : "info",
+          });
+          await loadSnapshot(true);
+          return res;
+        } catch (err) {
+          showMoteToast(errMsg(err, "同步公益站 API Key 失败"), { tone: "error" });
+          return null;
+        } finally {
+          if (!disposed) set({ syncingTaskKeys: false });
         }
       },
 

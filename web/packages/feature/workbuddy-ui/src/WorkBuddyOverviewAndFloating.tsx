@@ -1,5 +1,5 @@
 import React from "react";
-import { CalendarCheck2 } from "lucide-react";
+import { CalendarCheck2, Loader2 } from "lucide-react";
 import { MoteBadge, MoteButton, showMoteToast } from "@mote/core-design-system";
 import {
   formatCredits,
@@ -59,15 +59,28 @@ export const ActiveWorkBuddySummary: React.FC<{
 export const FloatingWorkBuddyBody: React.FC<{
   readonly ctx: PlatformOverviewBodyContext<WorkBuddyPayload, WorkBuddyQuota>;
 }> = ({ ctx }) => {
-  const { account, privacyMode } = ctx;
+  const { account, privacyMode, refreshing } = ctx;
   const p = account.payload ?? {};
   const q = account.quota;
   return (
     <>
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-semibold">
-          {maskIdentity(p.nickname || account.identity || p.uid, privacyMode)}
-        </span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-semibold">
+            {maskIdentity(p.nickname || account.identity || p.uid, privacyMode)}
+          </span>
+          {refreshing && (
+            <span
+              role="status"
+              title="正在刷新配额"
+              aria-label="正在刷新配额"
+              data-testid="popover-active-refresh-spinner"
+              className="inline-flex shrink-0 items-center"
+            >
+              <Loader2 size={12} className="animate-spin" style={{ color: "var(--mote-accent)" }} />
+            </span>
+          )}
+        </div>
         <MoteBadge tone={planBadgeTone(q?.planBadge)}>{q?.planLabel || "待刷新"}</MoteBadge>
       </div>
       <div className="flex items-baseline justify-between gap-2">

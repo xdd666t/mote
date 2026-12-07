@@ -43,6 +43,9 @@ func Contract() contract.FeatureContract {
 			{Method: "freebies.upsertCustomOffer", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
 			{Method: "freebies.deleteCustomOffer", ReqTS: "{ id: string }", RespTS: "{ ok: boolean }"},
 			{Method: "freebies.parseCurl", ReqTS: "{ raw: string }", RespTS: "Record<string, unknown>"},
+			{Method: "freebies.smartSetupSite", ReqTS: "{ input?: string; offerId?: string; accountLabel?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "freebies.pollLoginCapture", ReqTS: "{ accountId: string; forceConfirm?: boolean }", RespTS: "Record<string, unknown>"},
+			{Method: "freebies.quickAddAccount", ReqTS: "{ taskId: string; label?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "freebies.upsertTask", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
 			{Method: "freebies.deleteTask", ReqTS: "{ id: string }", RespTS: "{ ok: boolean }"},
 			{Method: "freebies.upsertAccount", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
@@ -58,6 +61,8 @@ func Contract() contract.FeatureContract {
 			{Method: "freebies.closeSessionWindow", ReqTS: "{ accountId: string }", RespTS: "{ ok: boolean }"},
 			{Method: "freebies.clearAccountSessionData", ReqTS: "{ accountId: string }", RespTS: "{ ok: boolean }"},
 			{Method: "freebies.upsertVaultKey", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
+			{Method: "freebies.smartImportVaultKey", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
+			{Method: "freebies.syncVaultKeysFromTasks", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "freebies.deleteVaultKey", ReqTS: "{ id: string }", RespTS: "{ ok: boolean }"},
 			{Method: "freebies.probeVaultKey", ReqTS: "{ id: string }", RespTS: "Record<string, unknown>"},
 			{Method: "freebies.probeAllVaultKeys", ReqTS: "Record<string, never>", RespTS: "{ total: number; healthy: number }"},
@@ -144,6 +149,33 @@ func (rt *Runtime) RegisterRPC(reg contract.RPCRegistrar) {
 			return nil, err
 		}
 		return ParseCurlCommand(p.Raw)
+	})
+	bind("freebies.smartSetupSite", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[SmartSetupSiteInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		return rt.SmartSetupSite(ctx, p)
+	})
+	bind("freebies.pollLoginCapture", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			AccountID    string `json:"accountId"`
+			ForceConfirm bool   `json:"forceConfirm"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return rt.PollLoginCapture(ctx, p.AccountID, p.ForceConfirm)
+	})
+	bind("freebies.quickAddAccount", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			TaskID string `json:"taskId"`
+			Label  string `json:"label"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return rt.QuickAddAccount(ctx, p.TaskID, p.Label)
 	})
 	bind("freebies.upsertTask", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[CheckinTask](raw)
@@ -269,6 +301,16 @@ func (rt *Runtime) RegisterRPC(reg contract.RPCRegistrar) {
 			return nil, err
 		}
 		return rt.UpsertVaultKey(ctx, p)
+	})
+	bind("freebies.smartImportVaultKey", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[SmartVaultImportInput](raw)
+		if err != nil {
+			return nil, err
+		}
+		return rt.SmartImportVaultKey(ctx, p)
+	})
+	bind("freebies.syncVaultKeysFromTasks", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		return rt.SyncVaultKeysFromTasks(ctx)
 	})
 	bind("freebies.deleteVaultKey", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct{ ID string `json:"id"` }](raw)

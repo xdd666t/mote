@@ -113,7 +113,7 @@ func (p *backgroundWebdavPort) DiffPortableData(incoming webdav.PortableData, mo
 		})
 	}
 
-	var inSettings settings.AppSettings
+	inSettings := settings.DefaultSettings()
 	if decodeInto(incoming.Settings, &inSettings) {
 		localSettings := p.g.SettingsRuntime.Snapshot().Settings
 		if reflect.DeepEqual(localSettings, inSettings) {
@@ -190,9 +190,9 @@ func (p *backgroundWebdavPort) ApplyPortableData(ctx context.Context, incoming w
 		return webdav.SyncDiffPreview{}, err
 	}
 
-	var inSettings settings.AppSettings
+	inSettings := settings.DefaultSettings()
 	if decodeInto(incoming.Settings, &inSettings) {
-		if _, sErr := p.g.SettingsRuntime.Update(ctx, inSettings); sErr != nil {
+		if _, sErr := p.g.SettingsRuntime.UpdateFromBackup(ctx, inSettings); sErr != nil {
 			return webdav.SyncDiffPreview{}, sErr
 		}
 	}

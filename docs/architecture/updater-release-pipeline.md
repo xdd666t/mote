@@ -30,13 +30,15 @@ go -C backend run ./cmd/mote-cli release keygen
 2. 新建名为 `MYGO_UPDATER_PRIVATE_KEY` 的 Secret，值填本机 `config/update-keys/mygo-update.key` 中的单行 Base64 Ed25519 私钥。
 3. 发版流程：
    ```powershell
-   # 1. 使用统一 CLI 递增版本并登记 CHANGELOG（自动同步 version.properties / mygo.config.ts / web/package.json）
-   go -C backend run ./cmd/mote-cli changelog add "本次更新说明"
+   # 1. 日常开发向待发版本累积一条或多条面向用户的更新说明（不提前递增版本号）
+   go -C backend run ./cmd/mote-cli changelog add "新增：某项用户可见能力" "修复：某项交互异常"
 
-   # 2. 提交并推送对应版本 Tag，触发 GitHub Actions 公开透明构建与 SLSA 签发
+   # 2. 准备云端 CI 发版前，执行封版推进版本号（自动同步 version.properties / mygo.config.ts / web/package.json）
+   go -C backend run ./cmd/mote-cli changelog bump
+
+   # 3. 提交推送后在 GitHub Actions 手动运行 Release 工作流（workflow_dispatch）
    git commit -am "release: v<version>"
-   git tag v<version>
-   git push origin main v<version>
+   git push origin main
    ```
 4. 用户侧验签命令：
    ```powershell
@@ -60,10 +62,13 @@ go -C backend run ./cmd/mote-cli windows build-installer
 # 预演（不修改版本号与线上 Release）
 go -C backend run ./cmd/mote-cli release publish-release --dry-run
 
-# 正式一键递增版本、写入 CHANGELOG.md、构建安装包 + MyGo 签名更新包并上传 GitHub Release
-go -C backend run ./cmd/mote-cli release publish-release --bump-version --notes "本次更新说明"
+# 正式一键封版递增版本（自动复用待发章节累积的全部条目）、构建安装包 + MyGo 签名更新包并上传 GitHub Release
+go -C backend run ./cmd/mote-cli release publish-release --bump-version
 
-# 中断续传或沿用当前版本发布（不递增版本）
+# 若无待发章节或需临时补充一条说明，可附加 --notes
+go -C backend run ./cmd/mote-cli release publish-release --bump-version --notes "优化：补充本次更新说明"
+
+# 中断续传或沿用当前已封版版本发布（不递增版本）
 go -C backend run ./cmd/mote-cli release publish-release --no-bump
 ```
 

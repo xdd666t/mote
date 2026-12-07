@@ -28,20 +28,14 @@ const SYSTOOLS_ITEM: MoteSideNavItem = {
 };
 
 describe("SideNav divider and fixed bottom utility section", () => {
-  it("renders horizontal divider above [systools, toolbox] and supports removing systools", () => {
-    const onRemove = vi.fn();
-    const onQuickRemoveRequested = vi.fn();
+  it("renders horizontal divider above [systools, toolbox] without right-click quick-remove prompt", () => {
     const { rerender } = render(
       <SideNav
         items={MAIN_ITEMS}
         bottomItems={[SYSTOOLS_ITEM]}
         selectedRouteId="ai-overview"
         compactSidebar={false}
-        quickRemoveRouteId={null}
-        onQuickRemoveRequested={onQuickRemoveRequested}
-        onQuickRemoveDismissed={vi.fn()}
         onSelect={vi.fn()}
-        onRemove={onRemove}
         onMoveItem={vi.fn()}
       />,
     );
@@ -56,41 +50,20 @@ describe("SideNav divider and fixed bottom utility section", () => {
     expect(Boolean(divider.compareDocumentPosition(bottomGroup) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(Boolean(systoolsBtn.compareDocumentPosition(toolboxBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(within(systoolsBtn).queryByTestId(ShellTestTags.dragHandle("systools"))).toBeNull();
+    expect(mainBtn.getAttribute("title")).toBe("AI 账号与额度总览");
+    expect(systoolsBtn.getAttribute("title")).toBe("系统工具");
 
     fireEvent.contextMenu(systoolsBtn);
-    expect(onQuickRemoveRequested).toHaveBeenCalledWith("systools");
+    expect(within(bottomGroup).queryByTestId("side-nav-quick-remove-systools")).toBeNull();
 
-    rerender(
-      <SideNav
-        items={MAIN_ITEMS}
-        bottomItems={[SYSTOOLS_ITEM]}
-        selectedRouteId="ai-overview"
-        compactSidebar={false}
-        quickRemoveRouteId="systools"
-        onQuickRemoveRequested={onQuickRemoveRequested}
-        onQuickRemoveDismissed={vi.fn()}
-        onSelect={vi.fn()}
-        onRemove={onRemove}
-        onMoveItem={vi.fn()}
-      />,
-    );
-
-    const removeBtn = within(bottomGroup).getByTestId(ShellTestTags.quickRemove("systools"));
-    fireEvent.click(removeBtn);
-    expect(onRemove).toHaveBeenCalledWith("systools");
-
-    // 移除系统工具后保留分割线且百宝箱仍处于底部区域
+    // 在百宝箱工作台移除系统工具后保留分割线且百宝箱仍处于底部区域
     rerender(
       <SideNav
         items={MAIN_ITEMS}
         bottomItems={[]}
         selectedRouteId="ai-overview"
         compactSidebar={false}
-        quickRemoveRouteId={null}
-        onQuickRemoveRequested={onQuickRemoveRequested}
-        onQuickRemoveDismissed={vi.fn()}
         onSelect={vi.fn()}
-        onRemove={onRemove}
         onMoveItem={vi.fn()}
       />,
     );

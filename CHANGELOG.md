@@ -1,13 +1,31 @@
 # CHANGELOG
 
 本文件记录 Mote 变更与发布说明，遵循以下规则：
-- 日常开发中的实质性仓库改动，交付前都必须同步登记到“下一个补丁版本”章节（多 AI 并行 `--scope <id>` 隔离分支在合入 `main` 时统一登记）。
+- 日常开发中的实质性仓库改动，交付前都必须同步追加到“下一个待发版本”章节（多 AI 并行 `--scope <id>` 隔离分支在合入 `main` 时统一补录）。
 - **版本号唯一取值方式**：执行 `go -C backend run ./cmd/mote-cli changelog next-version` 获取目标版本号（算法 = `version.properties` 的 `version` 递增并跳过任何含数字 `4` 的版本，与发布脚本一致）。**禁止自行 +1 推算，禁止以本文件顶部版本号为基准**。
-- **唯一写入通道**：使用 `go -C backend run ./cmd/mote-cli changelog add "<中文条目>"` 写入；脚本负责自动递增版本、同步 `version.properties` / `mygo.config.ts` / `web/package.json`、定位或创建章节并防止重复版本标题。
-- **结构校验**：提交或推送前执行 `go -C backend run ./cmd/mote-cli changelog check`（校验标题唯一、严格降序、顶部版本与 `version.properties`/`mygo.config.ts`/`web/package.json` 一致、章节非空且根文件不超过 10 节）。
+- **唯一写入通道（待发累积，不提前跳号）**：使用 `go -C backend run ./cmd/mote-cli changelog add "<条目1>" "<条目2>" ...` 写入；脚本负责自动定位或创建“下一个待发版本”章节并持续追加条目（**不修改 `version.properties`**），避免未发版时频繁跳号或把多次变更挤成一条。
+- **结构校验**：提交或推送前执行 `go -C backend run ./cmd/mote-cli changelog check`（校验标题唯一、严格降序、顶部版本为当前版本或下一个待发版本、副版本文件与 `version.properties` 同步、章节非空且根文件不超过 10 节）。
 - **自动归档**：根目录 `CHANGELOG.md` 仅保留最新 10 个版本记录；更早版本按 `v<major>.<minor>` 自动分卷归档在 `docs/changelog/` 目录。
-- **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release` 在未传 `--notes` 时会自动读取目标版本章节作为 GitHub Release 与热更新说明；若当前版本已在日常开发中通过 `changelog add` 递增完成，发版时可使用 `--no-bump` 直接发布当前版本。
-- 更新日志条目必须使用中文书写，推荐三段式：功能或现象一句话 / 实现或根因一句话 / 改动文件清单；禁止修改已有的历史版本标题。
+- **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release --bump-version`（或双击 `docs/installer/a_publish_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`，并完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`--no-bump`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
+- **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
+
+## v0.1.70 (2026-12-07)
+- 优化：更新日志改为按待发版本多条累积展示，发版时完整呈现本轮全部改动，不再只剩最后一条
+- 优化：规范更新内容为简洁分点短句，去除开发者源码路径与冗余实现细节，提升更新弹窗可读性
+- 优化：羊毛雷达自动签到工坊改为零表单极速托管，粘贴网址或点击热门站点即可自动识别站点协议与签到配置，仅需在安全窗口登录一次即自动接管并试跑签到
+- 新增：免费 Key 保险箱支持单框智能粘贴收纳，自动识别主流平台与可用免费模型，并支持从已登录公益站一键同步 API Key
+- 优化：全网羊毛雷达的一键托管与领并存 Key 流程改为轻量一步引导，高级参数与手动配置统一收进更多菜单
+- 优化：任务栏快捷切号浮窗点击刷新后，在当前正在刷新的账号卡片及列表对应行实时显示小型加载状态，该账号刷新完成后自动结束
+- 修复：本地 5 小时实时额度推算将刷新后新增消费混入预算分母导致扣减偏慢或与远端偏差过大的问题
+- 修复：多账号空闲刷新占满校准记录挤掉活跃 5 小时检查点，以及未归属历史截断误拉低 5 小时预算记忆的问题
+- 修复：多模型池账号卡片周额预估被未使用池先验覆盖导致分子分母口径不一致的问题，改为优先展示活跃池或合并多活跃池总额
+- 优化：额度校准在实测样本充足后显著弱化先验约束并引入 5 小时与周额同步跌幅比例互校验，悬浮卡片与配额详情同步展示实测采样段数与反推依据
+- 修复：开机自启实时核验 Windows 启动项状态并支持路径漂移自动修复、系统禁用提示、登录早期托盘重试补挂与卸载清理
+- 新增：开机自启支持自由切换「启动后静默驻留托盘」或开机直接显示主窗口
+- 优化：重新设计设置页，将原「托盘与源」更名为「常规」并调整为默认首屏，升级外观实时预览与诊断日志筛选复制体验
+
+## v0.1.69 (2026-12-07)
+- 移除侧边栏导航项右键快速移除的提示文案与交互逻辑，侧边栏项的固定与移除统一由百宝箱工作台管理；清理 SideNavItemButton、SideNav、ShellPage、ShellContracts、ShellSpecs、shellStore、index.ts 中的右键移除状态与样式定义并更新 SideNav 单测（涉及 web/packages/app/shell/src/{SideNavItemButton,SideNav,ShellPage,ShellContracts,ShellSpecs,shellStore,index}.ts* 及 __tests__/SideNav.test.tsx）
 
 ## v0.1.68 (2026-12-07)
 - 重构本地额度扫描恢复、跨端断层周额校准与按账号独立配置持久化：修复彻底卸载重装后多账号切号时间线丢失及误锁导致本地额度归零、跨设备断层拉偏周额预测，以及统计窗切换时间范围/Tab未按账号独立联动外层卡片与未持久化的问题；新增冷启动后台轻量探针与确认弹窗、总览与单平台顶部三点常驻扫描校准入口、四级强证据历史归属回溯（多开隔离目录/客户端日志/窗口起点指纹/凭据时间戳+手动一键归并）、防并发跨端污染的经验贝叶斯四级层次周额校准与断层费用补算、Codex字节偏移增量解析、SQLite按账号独立用量配置表与卡片/任务栏实时联动、全工作台弹窗Tab痕迹持久化及备份/WebDAV跨机同步（涉及 backend/internal/ai/{spi,store,usage,runtime,transfer}、backend/internal/desktophost/usage_window.go、backend/internal/feature/{antigravity,codex,qoder,workbuddy,trae}、web/packages/ai/{sdk,usage,workbench}、web/packages/feature/ai-overview-ui）
@@ -32,9 +50,3 @@
 
 ## v0.1.60 (2026-12-07)
 - 精简 AI 账号导出与本地托管备份体积，修复新架构导出文件较旧版明显膨胀问题；原因系重构后各平台凭据块内冗余原始计费/配额响应报文未在导出时剥离且加密前使用带缩进 JSON 与默认 6 级 gzip，现新增 hostenv.StripJSONKeys 并在 WorkBuddy/Trae/Qoder/Kiro/Cursor 插件 SanitizeExportAccount 中剥离 quotaRaw、usageRaw 等缓存字段，加密导出与回收站导出改用紧凑 JSON、gzip.BestCompression（9 级）与紧凑信封，同时为本机托管备份新增向后兼容的 gzip 压缩；涉及 hostenv/env.go、spi/types_infra.go、transfer/{crypto,service,import,transfer_test}.go 及 5 平台 plugin.go 与单测
-
-## v0.1.59 (2026-12-07)
-- 在严格保持 v0.1.51 微内核 SPI 与 1:1 自治分包零平台泄露架构不变的前提下，全量还原大重构后退化的 P0/P1/P2 UI 细节与核心业务逻辑：恢复右下角双层分阶段批量刷新进度条（当前筛选可见 + 已筛选隐藏双轨、真实账号名与零目标即时完成）、修复加密/脱敏导出为文件原生保存路径对话框与同目录离线解密器生成、对齐系统托盘筛选 JSON 字段与 ai.current_first 置顶排序、补齐 7 平台套餐筛选（Codex PRO/PLUS 与 Team/企业版、WorkBuddy 24h 临期与中文套餐映射、5 平台先验预算与默认变体项）、消除总览进设置/刷新策略/搜索与独立用量窗策略桥异步竞态并保留自定义策略独立存档、完整还原 Codex 后台巡检套餐过滤/消费驱动刷新卡片与双平台防叠加实时外推引擎（含 10MB 轮转 JSONL 调试日志、跨重置虚拟起点、安全封底与跨端反污染）、恢复前台切回智能刷新与视图/置顶/筛选跨窗 Trace 持久化、恢复 Antigravity 紧凑与列表视图内联操作按钮及实例编辑器内联指纹预览，并补齐前后端全量回归单测；改动文件：backend/internal/ai/{spi,usage,tray,automation,runtime}/**、backend/internal/app/{desktopipc,background}/**、backend/internal/feature/{antigravity,codex,workbuddy,trae,qoder,kiro,cursor}/**、web/packages/ai/{sdk,usage,workbench}/** 及 web/packages/feature/{ai-overview-ui,antigravity-ui,codex-ui,workbuddy-ui,trae-ui,qoder-ui,kiro-ui,cursor-ui}/**。
-
-## v0.1.58 (2026-12-07)
-- 常规体验优化与问题修复

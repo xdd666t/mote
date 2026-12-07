@@ -2,7 +2,7 @@
 
 export const DefaultOperationTraceValues = {
   "settings.accent_color": "#2563EB",
-  "settings.active_tab": "appearance",
+  "settings.active_tab": "general",
   "settings.backup_sub_tab": "webdav",
   "settings.close_to_tray": "true",
   "settings.font_size": "14",

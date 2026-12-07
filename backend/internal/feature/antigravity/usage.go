@@ -174,8 +174,14 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 	}
 
 	if q != nil && p.calibrator != nil {
-		var weeklyGapTotal float64
-		weeklyHasGap := false
+		anchorAt := q.UpdatedAt
+		if anchorAt <= 0 || anchorAt > nowMs {
+			anchorAt = acc.LastRefreshedAt
+		}
+		if anchorAt <= 0 || anchorAt > nowMs {
+			anchorAt = nowMs
+		}
+		var weeklyBuckets, fiveHBuckets []spi.BucketEstimate
 		for _, b := range q.Buckets {
 			pool := bucketPoolKey(b.Group, b.Key)
 			if pool == "" {
@@ -186,17 +192,34 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 			if period == "weekly" {
 				winMs = agSevenDaysMs
 			}
-			cycStart := nowMs - winMs
-			if b.ResetAt > nowMs {
+			cycStart := anchorAt - winMs
+			if b.ResetAt > anchorAt {
 				cycStart = b.ResetAt - winMs
 			}
-			obsCost, obsTok, obsReqs, unp := p.measurePoolWindow(filtered, pool, cycStart, nowMs, rates, pricingMode)
+			obsCost, obsTok, obsReqs, unp := p.measurePoolWindow(filtered, pool, cycStart, anchorAt, rates, pricingMode)
+			histTrunc := usage.HasUnattributedEventsWindow(events, func(ev spi.UsageEvent) bool {
+				return eventPoolKey(ev.Model) == pool
+			}, cycStart, anchorAt)
 			_, rFrac := remoteBucketAnchor(b)
+			crossBud, crossSrc := resolveAGCrossWindow(p.calibrator, key, tier, pool, period)
 			est := p.calibrator.EstimateOnly(usage.QuotaBucketInput{
 				HistoryID: key + "::" + b.Key, TierPoolKey: agTierPoolKey(tier, period, pool),
 				BucketKey: b.Key, PoolKey: pool, Period: period, Label: b.Label,
-				RemainingFraction: rFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs, PriorBudgetUsd: priorTierBudgetUsd(tier, period),
-			}, obsCost, obsTok, obsReqs, unp, nowMs)
+				RemainingFraction: rFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs,
+				PriorBudgetUsd: priorTierBudgetUsd(tier, period), HistoryTruncated: histTrunc,
+				CrossCheckBudgetUsd: crossBud, CrossCheckSource: crossSrc,
+			}, obsCost, obsTok, obsReqs, unp, anchorAt)
+			if anchorAt < nowMs {
+				nowStart := nowMs - winMs
+				if b.ResetAt > nowMs {
+					nowStart = b.ResetAt - winMs
+				}
+				nowCost, nowTok, nowReqs, _ := p.measurePoolWindow(filtered, pool, nowStart, nowMs, rates, pricingMode)
+				est.ObservedCostUsd = math.Round(nowCost*10000) / 10000
+				est.ObservedTokens = nowTok
+				est.ObservedRequests = nowReqs
+				est.EstimatedTotalCostUsd = math.Round((nowCost+est.EstimatedGapCostUsd)*100) / 100
+			}
 			est.Live = b.Live
 			if b.Live != nil && b.Live.Projected {
 				est.RemainingFraction = bucketFraction(b)
@@ -204,30 +227,133 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 			}
 			sum.Buckets = append(sum.Buckets, est)
 			if period == "weekly" {
-				if est.EstimatedGapCostUsd > 0 {
-					weeklyGapTotal += est.EstimatedGapCostUsd
-				}
-				if est.HasRemoteGap || est.EstimatedGapCostUsd > 0 {
-					weeklyHasGap = true
-				}
-				if est.PredictedTotalUsd > sum.PredictedWeeklyUsd {
-					sum.PredictedWeeklyUsd, sum.RemainingWeeklyUsd = est.PredictedTotalUsd, est.RemainingUsd
-					sum.PredictionSource, sum.PredictionConfidence = est.Source, est.Confidence
-				}
-			} else if period == "5h" && est.PredictedTotalUsd > sum.Predicted5hUsd {
-				sum.Predicted5hUsd = est.PredictedTotalUsd
+				weeklyBuckets = append(weeklyBuckets, est)
+			} else if period == "5h" {
+				fiveHBuckets = append(fiveHBuckets, est)
 			}
 		}
-		if weeklyGapTotal > 0 {
-			sum.EstimatedGapCostUsd = math.Round(weeklyGapTotal*100) / 100
-			sum.EstimatedTotalCostUsd = math.Round((st.CostUsd+weeklyGapTotal)*100) / 100
-			if sum.EstimatedTotalCostUsd > 0 {
-				sum.GapRatioPct = math.Round((weeklyGapTotal/sum.EstimatedTotalCostUsd*100)*10) / 10
-			}
-		}
-		sum.HasRemoteGap = weeklyHasGap
+		applyAGPoolSummary(&sum, st.CostUsd, weeklyBuckets, fiveHBuckets)
 	}
 	return sum
+}
+
+func agSourceRank(src string) int {
+	switch src {
+	case "official":
+		return 5
+	case "calibrated":
+		return 4
+	case "ewma":
+		return 3
+	case "cross_window":
+		return 2
+	case "tier_pool":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func agPoolDisplayName(pool string) string {
+	switch strings.ToLower(strings.TrimSpace(pool)) {
+	case "claude":
+		return "Claude"
+	case "gemini":
+		return "Gemini"
+	default:
+		return strings.ToUpper(strings.TrimSpace(pool))
+	}
+}
+
+func agBucketIsActive(b spi.BucketEstimate) bool {
+	return (1.0-b.RemainingFraction) >= 0.005 || b.ObservedRequests > 0 || b.ObservedCostUsd > 0 || b.EstimatedGapCostUsd > 0
+}
+
+// applyAGPoolSummary 保证账号卡片底栏的分子与分母严格同源：
+// 单池活跃时仅展示该活跃池（严禁被未使用的 100% 池先验用 max 覆盖）；双池均活跃时合并双池总额；
+// 全部空闲时优先展示已有实测记忆的池（同级优先主池 Gemini）。
+func applyAGPoolSummary(sum *spi.AccountUsageSummary, observedWeeklyUsd float64, weeklyBuckets, fiveHBuckets []spi.BucketEstimate) {
+	if len(weeklyBuckets) > 0 {
+		var active []spi.BucketEstimate
+		for _, b := range weeklyBuckets {
+			if agBucketIsActive(b) {
+				active = append(active, b)
+			}
+		}
+		if len(active) == 1 {
+			b := active[0]
+			sum.PredictedWeeklyUsd = b.PredictedTotalUsd
+			sum.RemainingWeeklyUsd = b.RemainingUsd
+			sum.PredictionSource = b.Source
+			sum.PredictionConfidence = b.Confidence
+			sum.BudgetScopeLabel = agPoolDisplayName(b.PoolKey) + " 周额"
+			sum.CalibrationNote = usage.FormatBucketCalibrationNote(b)
+			sum.EstimatedGapCostUsd = b.EstimatedGapCostUsd
+			sum.HasRemoteGap = b.HasRemoteGap || b.EstimatedGapCostUsd > 0
+		} else if len(active) > 1 {
+			var totalPred, totalRem, totalGap float64
+			var scopes []string
+			primary := active[0]
+			for _, b := range active {
+				totalPred += b.PredictedTotalUsd
+				totalRem += b.RemainingUsd
+				totalGap += b.EstimatedGapCostUsd
+				if b.HasRemoteGap || b.EstimatedGapCostUsd > 0 {
+					sum.HasRemoteGap = true
+				}
+				scopes = append(scopes, agPoolDisplayName(b.PoolKey))
+				if agSourceRank(b.Source) > agSourceRank(primary.Source) ||
+					(agSourceRank(b.Source) == agSourceRank(primary.Source) && (b.ObservedCostUsd+b.EstimatedGapCostUsd) > (primary.ObservedCostUsd+primary.EstimatedGapCostUsd)) {
+					primary = b
+				}
+			}
+			sum.PredictedWeeklyUsd = math.Round(totalPred*100) / 100
+			sum.RemainingWeeklyUsd = math.Round(totalRem*100) / 100
+			sum.EstimatedGapCostUsd = math.Round(totalGap*100) / 100
+			sum.PredictionSource = primary.Source
+			sum.PredictionConfidence = primary.Confidence
+			sum.BudgetScopeLabel = strings.Join(scopes, " + ") + " 周额"
+			sum.CalibrationNote = usage.FormatBucketCalibrationNote(primary)
+		} else {
+			chosen := weeklyBuckets[0]
+			for _, b := range weeklyBuckets[1:] {
+				rb, rc := agSourceRank(b.Source), agSourceRank(chosen.Source)
+				if rb > rc || (rb == rc && b.PoolKey == "gemini" && chosen.PoolKey != "gemini") {
+					chosen = b
+				}
+			}
+			sum.PredictedWeeklyUsd = chosen.PredictedTotalUsd
+			sum.RemainingWeeklyUsd = chosen.RemainingUsd
+			sum.PredictionSource = chosen.Source
+			sum.PredictionConfidence = chosen.Confidence
+			sum.BudgetScopeLabel = agPoolDisplayName(chosen.PoolKey) + " 周额"
+			sum.CalibrationNote = usage.FormatBucketCalibrationNote(chosen)
+		}
+		if sum.EstimatedGapCostUsd > 0 {
+			sum.EstimatedTotalCostUsd = math.Round((observedWeeklyUsd+sum.EstimatedGapCostUsd)*100) / 100
+			if sum.EstimatedTotalCostUsd > 0 {
+				sum.GapRatioPct = math.Round((sum.EstimatedGapCostUsd/sum.EstimatedTotalCostUsd*100)*10) / 10
+			}
+		}
+	}
+
+	if len(fiveHBuckets) > 0 {
+		chosen := fiveHBuckets[0]
+		for _, b := range fiveHBuckets[1:] {
+			actB, actC := agBucketIsActive(b), agBucketIsActive(chosen)
+			if actB && !actC {
+				chosen = b
+				continue
+			}
+			if actB == actC {
+				rb, rc := agSourceRank(b.Source), agSourceRank(chosen.Source)
+				if rb > rc || (rb == rc && b.PoolKey == "gemini" && chosen.PoolKey != "gemini") {
+					chosen = b
+				}
+			}
+		}
+		sum.Predicted5hUsd = chosen.PredictedTotalUsd
+	}
 }
 
 func (p *Plugin) measurePoolWindow(events []spi.UsageEvent, pool string, startMs, endMs int64, rates []spi.PricingRate, mode string) (cost float64, tok int64, reqs, unp int) {

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Clock } from "lucide-react";
+import { Clock, Loader2 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { MoteBadge, MoteProgressBar, MoteSwitch, showMoteToast } from "@mote/core-design-system";
 import {
@@ -118,16 +118,29 @@ export const ActiveAntigravitySummary: React.FC<{
 export const FloatingAntigravityBody: React.FC<{
   readonly ctx: PlatformOverviewBodyContext<AntigravityPayload, AntigravityQuota>;
 }> = ({ ctx }) => {
-  const { account, privacyMode, nowMs } = ctx;
+  const { account, privacyMode, nowMs, refreshing } = ctx;
   const eff = getEffectiveAntigravityQuota(account.quota?.buckets, nowMs);
   const tier = formatAntigravityTier(account.quota?.subscriptionTier);
 
   return (
     <>
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-semibold">
-          {maskIdentity(account.identity || account.displayName, privacyMode)}
-        </span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-semibold">
+            {maskIdentity(account.identity || account.displayName, privacyMode)}
+          </span>
+          {refreshing && (
+            <span
+              role="status"
+              title="正在刷新配额"
+              aria-label="正在刷新配额"
+              data-testid="popover-active-refresh-spinner"
+              className="inline-flex shrink-0 items-center"
+            >
+              <Loader2 size={12} className="animate-spin" style={{ color: "var(--mote-accent)" }} />
+            </span>
+          )}
+        </div>
         <MoteBadge tone={planBadgeTone(tier)}>{tier}</MoteBadge>
       </div>
       {eff.buckets.length > 0 ? (

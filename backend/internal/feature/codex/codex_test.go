@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -207,5 +208,79 @@ func TestCodexLiveProjectionSmartRefreshPlanFilterAndWindowBudgets(t *testing.T)
 	_ = json.Unmarshal(clrBytes, &qClr)
 	if qClr.HourlyPercentage != 80 || qClr.HourlyLive != nil {
 		t.Fatalf("expected restored HourlyPercentage=80, got %+v", qClr)
+	}
+}
+
+func TestCodexLive5hProjectionDoesNotInflateBudgetWithPostAnchorSpend(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatalf("vault: %v", err)
+	}
+	plug := New()
+	rt, err := runtime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatalf("runtime: %v", err)
+	}
+	defer rt.Close()
+	ctx := context.Background()
+
+	nowMs := time.Now().UnixMilli()
+	anchorAt := nowMs - 15*60*1000
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		Platform: PlatformID, Identity: "plus5h@codex.dev",
+		Payload: hostenv.MustMarshalJSON(Payload{AuthMode: "oauth", PlanType: "plus"}),
+		Quota: hostenv.MustMarshalJSON(Quota{
+			HourlyPresent: true, HourlyPercentage: 95, HourlyResetAt: nowMs + 4*3600*1000,
+			WeeklyPresent: true, WeeklyPercentage: 98, WeeklyResetAt: nowMs + 6*24*3600*1000,
+			UpdatedAt: anchorAt,
+		}),
+		SetActive: true,
+	})
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	rt.Usage.Timeline.Record(PlatformID, "plus5h@codex.dev", anchorAt-60*60*1000, 1)
+
+	sessDir := filepath.Join(dir, ".codex", "sessions")
+	_ = os.MkdirAll(sessDir, 0o700)
+	// gpt-5.3-codex output = $12/M:
+	// 锚点前 4 条累计 100k output = $1.20（与 5% 远端消耗精确对齐 $24 5h 预算）；
+	// 锚点后 4 条新增 400k output = $4.80（真实应扣 20%，严禁混入锚点前估算把 $24 拉爆到 $60+）。
+	var lines string
+	lines += fmt.Sprintf(`{"type":"session_meta","timestamp":"%s","payload":{"id":"s-align","model":"gpt-5.3-codex"}}`+"\n",
+		time.UnixMilli(anchorAt-10*60*1000).UTC().Format(time.RFC3339))
+	cumOut := 0
+	for i := 0; i < 4; i++ {
+		cumOut += 25_000
+		lines += fmt.Sprintf(`{"type":"event_msg","timestamp":"%s","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":0,"cached_input_tokens":0,"output_tokens":%d}}}}`+"\n",
+			time.UnixMilli(anchorAt-int64(4-i)*60_000).UTC().Format(time.RFC3339), cumOut)
+	}
+	for i := 0; i < 4; i++ {
+		cumOut += 100_000
+		lines += fmt.Sprintf(`{"type":"event_msg","timestamp":"%s","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":0,"cached_input_tokens":0,"output_tokens":%d}}}}`+"\n",
+			time.UnixMilli(anchorAt+int64(i+1)*60_000).UTC().Format(time.RFC3339), cumOut)
+	}
+	if err := os.WriteFile(filepath.Join(sessDir, "rollout-align.jsonl"), []byte(lines), 0o600); err != nil {
+		t.Fatalf("write rollout: %v", err)
+	}
+
+	qBytes, changed := plug.ProjectLiveQuota(ctx, acc, nowMs)
+	if !changed {
+		t.Fatalf("expected codex ProjectLiveQuota changed=true")
+	}
+	var qOut Quota
+	_ = json.Unmarshal(qBytes, &qOut)
+	if qOut.HourlyLive == nil {
+		t.Fatalf("expected non-nil HourlyLive")
+	}
+	if qOut.HourlyLive.BudgetUsd < 22 || qOut.HourlyLive.BudgetUsd > 26 {
+		t.Fatalf("post-anchor spend inflated codex 5h budget! expected ~$24, got $%.2f (live=%+v)", qOut.HourlyLive.BudgetUsd, qOut.HourlyLive)
+	}
+	if qOut.HourlyLive.EstimatedDropPct < 18.5 || qOut.HourlyLive.EstimatedDropPct > 21.5 {
+		t.Fatalf("expected ~20%% drop for $4.80/$24, got %.2f%% (live=%+v)", qOut.HourlyLive.EstimatedDropPct, qOut.HourlyLive)
+	}
+	if qOut.HourlyPercentage != 75 {
+		t.Fatalf("expected projected 5h percentage 75%% (95%% - 20%%), got %d%%", qOut.HourlyPercentage)
 	}
 }

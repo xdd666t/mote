@@ -1,0 +1,260 @@
+import React from "react";
+import { HexColorPicker } from "react-colorful";
+import { Check, Monitor, Moon, RotateCcw, Sun } from "lucide-react";
+import type { AppSettings, ThemeMode } from "@mote/domain";
+import { AccentPresets, MoteBadge, MoteButton, MoteCard } from "@mote/core-design-system";
+
+export interface AppearanceSettingsSectionProps {
+  readonly settings: AppSettings;
+  readonly onSaveSettings: (next: AppSettings, toastMsg?: string) => Promise<void> | void;
+  readonly onScheduleSaveSettings: (next: AppSettings) => void;
+}
+
+const DEFAULT_ACCENT = "#2563EB";
+
+export const AppearanceSettingsSection: React.FC<AppearanceSettingsSectionProps> = ({
+  settings,
+  onSaveSettings,
+  onScheduleSaveSettings,
+}) => {
+  const { appearance } = settings;
+  const accentUpper = appearance.accentColor.toUpperCase();
+
+  return (
+    <div className="grid gap-3.5 md:grid-cols-2" data-testid="settings-appearance-section">
+      {/* 左栏：主题与 360° 强调色 */}
+      <MoteCard className="flex flex-col gap-5 p-5">
+        <div>
+          <div className="text-[14px] font-semibold">明暗主题</div>
+          <div className="mt-2.5 grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: "system", label: "跟随系统", icon: <Monitor size={14} /> },
+                { id: "light", label: "冷浅灰", icon: <Sun size={14} /> },
+                { id: "dark", label: "冷夜深色", icon: <Moon size={14} /> },
+              ] as const
+            ).map((item) => {
+              const active = appearance.themeMode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`theme-mode-${item.id}`}
+                  onClick={() =>
+                    void onSaveSettings({
+                      ...settings,
+                      appearance: { ...appearance, themeMode: item.id as ThemeMode },
+                    })
+                  }
+                  className="mote-focus-ring flex h-9 items-center justify-center gap-1.5 rounded-[10px] text-xs font-medium cursor-pointer transition-all"
+                  style={{
+                    backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+                    color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                    border: active ? "1px solid var(--mote-accent-ring)" : "1px solid transparent",
+                  }}
+                >
+                  {item.icon}
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-3 pt-4" style={{ borderTop: "1px solid var(--mote-border)" }}>
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[14px] font-semibold">360° 强调色</div>
+              <div className="text-xs" style={{ color: "var(--mote-text-tertiary)" }}>
+                自动适配对比度与柔和底纹
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {accentUpper !== DEFAULT_ACCENT && (
+                <MoteButton
+                  size="sm"
+                  variant="ghost"
+                  icon={<RotateCcw size={12} />}
+                  onClick={() =>
+                    void onSaveSettings({
+                      ...settings,
+                      appearance: { ...appearance, accentColor: DEFAULT_ACCENT },
+                    })
+                  }
+                >
+                  默认
+                </MoteButton>
+              )}
+              <span
+                className="rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold"
+                style={{ backgroundColor: "var(--mote-accent-soft)", color: "var(--mote-accent)" }}
+              >
+                {accentUpper}
+              </span>
+            </div>
+          </div>
+
+          <HexColorPicker
+            color={appearance.accentColor}
+            onChange={(hex) =>
+              onScheduleSaveSettings({
+                ...settings,
+                appearance: { ...appearance, accentColor: hex.toUpperCase() },
+              })
+            }
+            style={{ width: "100%", height: "148px" }}
+          />
+
+          <div className="grid grid-cols-6 gap-2 p-1">
+            {AccentPresets.map((preset) => {
+              const selected = preset.hex.toUpperCase() === accentUpper;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  title={preset.label}
+                  aria-label={preset.label}
+                  onClick={() =>
+                    void onSaveSettings({
+                      ...settings,
+                      appearance: { ...appearance, accentColor: preset.hex },
+                    })
+                  }
+                  className="flex h-8 items-center justify-center rounded-[9px] cursor-pointer transition-transform hover:scale-105"
+                  style={{
+                    backgroundColor: preset.hex,
+                    boxShadow: selected ? "0 0 0 2px var(--mote-surface), 0 0 0 4px var(--mote-text-primary)" : "none",
+                  }}
+                >
+                  {selected && <Check size={14} strokeWidth={2.8} color="#ffffff" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </MoteCard>
+
+      {/* 右栏：字号、界面缩放与实时预览 */}
+      <MoteCard className="flex flex-col gap-5 p-5">
+        <div>
+          <div className="flex items-center justify-between">
+            <span className="text-[14px] font-semibold">正文基准字号</span>
+            <span className="font-mono text-xs tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+              {appearance.fontSize}px
+            </span>
+          </div>
+          <div className="mt-2.5 grid grid-cols-3 gap-2">
+            {([14, 16, 18] as const).map((sz) => {
+              const active = appearance.fontSize === sz;
+              return (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() =>
+                    void onSaveSettings({
+                      ...settings,
+                      appearance: { ...appearance, fontSize: sz },
+                    })
+                  }
+                  className="mote-focus-ring h-9 rounded-[10px] text-xs font-medium cursor-pointer transition-all"
+                  style={{
+                    backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+                    color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                    border: active ? "1px solid var(--mote-accent-ring)" : "1px solid transparent",
+                  }}
+                >
+                  {sz === 14 ? "紧凑 14px" : sz === 16 ? "舒适 16px" : "大字 18px"}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="pt-4" style={{ borderTop: "1px solid var(--mote-border)" }}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[14px] font-semibold">界面比例缩放</span>
+            <div className="flex items-center gap-1.5">
+              {appearance.uiScale !== 100 && (
+                <MoteButton
+                  size="sm"
+                  variant="ghost"
+                  icon={<RotateCcw size={12} />}
+                  onClick={() =>
+                    void onSaveSettings({
+                      ...settings,
+                      appearance: { ...appearance, uiScale: 100 },
+                    })
+                  }
+                >
+                  重置
+                </MoteButton>
+              )}
+              <span className="font-mono text-xs font-semibold tabular-nums" style={{ color: "var(--mote-accent)" }}>
+                {appearance.uiScale}%
+              </span>
+            </div>
+          </div>
+          <input
+            type="range"
+            aria-label="界面比例缩放"
+            min={90}
+            max={125}
+            step={5}
+            value={appearance.uiScale}
+            onChange={(e) =>
+              onScheduleSaveSettings({
+                ...settings,
+                appearance: { ...appearance, uiScale: Number(e.target.value) },
+              })
+            }
+            className="mt-3 w-full cursor-pointer"
+            style={{ accentColor: "var(--mote-accent)" }}
+          />
+          <div className="mt-1 flex justify-between text-[11px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+            <span>90%</span>
+            <span>100% 标准</span>
+            <span>125%</span>
+          </div>
+        </div>
+
+        {/* 轻量实时预览卡 */}
+        <div
+          className="mt-auto flex flex-col gap-2.5 rounded-[12px] p-4"
+          style={{
+            backgroundColor: "var(--mote-surface-subtle)",
+            border: "1px solid var(--mote-border)",
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold" style={{ color: "var(--mote-text-secondary)" }}>
+              实时视觉预览
+            </span>
+            <MoteBadge tone="accent" dot>
+              强调色生效
+            </MoteBadge>
+          </div>
+          <div className="text-xs leading-5" style={{ color: "var(--mote-text-primary)" }}>
+            切换强调色、字号与缩放后，所有工具栏、徽标与交互按钮会立即同步生效。
+          </div>
+          <div className="flex items-center gap-2 pt-0.5">
+            <span
+              className="inline-flex h-7 items-center rounded-[8px] px-3 text-xs font-medium"
+              style={{ backgroundColor: "var(--mote-accent)", color: "var(--mote-on-accent)" }}
+            >
+              主操作按钮
+            </span>
+            <span
+              className="inline-flex h-7 items-center rounded-[8px] px-3 text-xs font-medium"
+              style={{
+                backgroundColor: "var(--mote-accent-soft)",
+                color: "var(--mote-accent)",
+              }}
+            >
+              次级高亮态
+            </span>
+          </div>
+        </div>
+      </MoteCard>
+    </div>
+  );
+};

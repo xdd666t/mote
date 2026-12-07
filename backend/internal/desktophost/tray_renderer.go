@@ -14,16 +14,84 @@ const trayCoalesceWindow = 150 * time.Millisecond
 
 // TrayController 负责 150ms 合并防抖刷新系统托盘菜单与悬停摘要（纯契约渲染，零业务模块耦合）。
 type TrayController struct {
-	mu      sync.Mutex
-	tray    *mygo.Tray
-	cb      TrayCallbacks
-	pending *contract.TrayContribution
-	timer   *time.Timer
-	closed  bool
+	mu       sync.Mutex
+	tray     *mygo.Tray
+	cb       TrayCallbacks
+	pending  *contract.TrayContribution
+	timer    *time.Timer
+	stopCh   chan struct{}
+	retrying bool
+	closed   bool
 }
 
 func NewTrayController(tray *mygo.Tray, cb TrayCallbacks) *TrayController {
-	return &TrayController{tray: tray, cb: cb}
+	return &TrayController{
+		tray:   tray,
+		cb:     cb,
+		stopCh: make(chan struct{}),
+	}
+}
+
+func (c *TrayController) AttachTray(tray *mygo.Tray) {
+	if c == nil || tray == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		tray.Destroy()
+		return
+	}
+	old := c.tray
+	c.tray = tray
+	hasPending := c.pending != nil
+	if hasPending && c.timer == nil {
+		c.timer = time.AfterFunc(trayCoalesceWindow, c.flush)
+	}
+	c.mu.Unlock()
+	if old != nil && old != tray {
+		old.Destroy()
+	}
+}
+
+func (c *TrayController) StartAttachRetry(tryCreate func() (*mygo.Tray, error), delays []time.Duration) {
+	if c == nil || tryCreate == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.closed || c.tray != nil || c.retrying {
+		c.mu.Unlock()
+		return
+	}
+	c.retrying = true
+	stopCh := c.stopCh
+	c.mu.Unlock()
+
+	go func() {
+		defer func() {
+			c.mu.Lock()
+			c.retrying = false
+			c.mu.Unlock()
+		}()
+		for _, wait := range delays {
+			timer := time.NewTimer(wait)
+			select {
+			case <-stopCh:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			tray, err := tryCreate()
+			if err == nil && tray != nil {
+				c.AttachTray(tray)
+				return
+			}
+		}
+		// 最后一轮兜底：即使未探测到通知区子窗，也尝试创建一次交由 TaskbarCreated 消息自动恢复。
+		if tray, err := SetupSystemTray(c.cb); err == nil && tray != nil {
+			c.AttachTray(tray)
+		}
+	}()
 }
 
 func (c *TrayController) ScheduleUpdate(contrib contract.TrayContribution) {
@@ -33,10 +101,13 @@ func (c *TrayController) ScheduleUpdate(contrib contract.TrayContribution) {
 	cp := contrib
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || c.tray == nil {
+	if c.closed {
 		return
 	}
 	c.pending = &cp
+	if c.tray == nil {
+		return
+	}
 	if c.timer == nil {
 		c.timer = time.AfterFunc(trayCoalesceWindow, c.flush)
 	}
@@ -66,12 +137,20 @@ func (c *TrayController) Close() {
 		return
 	}
 	c.mu.Lock()
-	c.closed = true
+	if !c.closed {
+		c.closed = true
+		close(c.stopCh)
+	}
 	if c.timer != nil {
 		c.timer.Stop()
 		c.timer = nil
 	}
+	tray := c.tray
+	c.tray = nil
 	c.mu.Unlock()
+	if tray != nil {
+		tray.Destroy()
+	}
 }
 
 // BuildTrayTooltip 将业务模块贡献的悬停摘要片段拼接为系统托盘提示文案。

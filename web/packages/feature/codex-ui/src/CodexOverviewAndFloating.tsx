@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Clock, FolderOpen, KeyRound } from "lucide-react";
+import { Clock, FolderOpen, KeyRound, Loader2 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import {
   MoteBadge,
@@ -133,7 +133,7 @@ export const ActiveCodexSummary: React.FC<{
 export const FloatingCodexBody: React.FC<{
   readonly ctx: PlatformOverviewBodyContext<CodexPayload, CodexQuota>;
 }> = ({ ctx }) => {
-  const { account, privacyMode, nowMs } = ctx;
+  const { account, privacyMode, nowMs, refreshing } = ctx;
   const p = account.payload ?? {};
   const eff = getEffectiveCodexQuota(account.quota, nowMs);
   const plan = codexPlanLabel(account);
@@ -141,9 +141,22 @@ export const FloatingCodexBody: React.FC<{
   return (
     <>
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-semibold">
-          {maskIdentity(account.displayName || account.identity, privacyMode)}
-        </span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-semibold">
+            {maskIdentity(account.displayName || account.identity, privacyMode)}
+          </span>
+          {refreshing && (
+            <span
+              role="status"
+              title="正在刷新配额"
+              aria-label="正在刷新配额"
+              data-testid="popover-active-refresh-spinner"
+              className="inline-flex shrink-0 items-center"
+            >
+              <Loader2 size={12} className="animate-spin" style={{ color: "var(--mote-accent)" }} />
+            </span>
+          )}
+        </div>
         <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
       </div>
       {eff ? (

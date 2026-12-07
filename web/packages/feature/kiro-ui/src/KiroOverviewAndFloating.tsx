@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Clock } from "lucide-react";
+import { Clock, Loader2 } from "lucide-react";
 import { MoteBadge, MoteInput, MoteProgressBar } from "@mote/core-design-system";
 import {
   formatCredits,
@@ -102,7 +102,7 @@ export const ActiveKiroSummary: React.FC<{
 export const FloatingKiroBody: React.FC<{
   readonly ctx: PlatformOverviewBodyContext<KiroPayload, KiroQuota>;
 }> = ({ ctx }) => {
-  const { account, privacyMode, nowMs } = ctx;
+  const { account, privacyMode, nowMs, refreshing } = ctx;
   const p = account.payload ?? {};
   const q = account.quota;
   const isBanned = account.status === "banned" || account.status === "disabled";
@@ -111,9 +111,22 @@ export const FloatingKiroBody: React.FC<{
   return (
     <>
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-semibold">
-          {maskIdentity(account.identity || p.userId, privacyMode)}
-        </span>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-semibold">
+            {maskIdentity(account.identity || p.userId, privacyMode)}
+          </span>
+          {refreshing && (
+            <span
+              role="status"
+              title="正在刷新配额"
+              aria-label="正在刷新配额"
+              data-testid="popover-active-refresh-spinner"
+              className="inline-flex shrink-0 items-center"
+            >
+              <Loader2 size={12} className="animate-spin" style={{ color: "var(--mote-accent)" }} />
+            </span>
+          )}
+        </div>
         <MoteBadge tone={isBanned ? "danger" : planBadgeTone(plan)}>
           {isBanned ? "已暂停" : plan}
         </MoteBadge>

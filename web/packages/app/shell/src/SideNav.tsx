@@ -1,4 +1,4 @@
-// 侧边栏主导航区：上方为可 Pointer 拖拽排序与右键快速移除的主功能列表，经水平分割线分隔后，下方为固定在百宝箱正上方的底部工具项（如系统工具，支持移除）及固定「百宝箱」入口。
+// 侧边栏主导航区：上方为可 Pointer 拖拽排序的主功能列表，经水平分割线分隔后，下方为固定在百宝箱正上方的底部工具项（如系统工具）及固定「百宝箱」入口；侧边栏项固定/移除统一在百宝箱工作台管理。
 
 import React, { useEffect, useRef, useState } from "react";
 import type { MainRouteId } from "@mote/core-navigation";
@@ -12,11 +12,7 @@ export interface SideNavProps {
   readonly selectedRouteId: MainRouteId;
   readonly compactSidebar: boolean;
   readonly iconOnly?: boolean;
-  readonly quickRemoveRouteId: MainRouteId | null;
-  readonly onQuickRemoveRequested: (routeId: MainRouteId) => void;
-  readonly onQuickRemoveDismissed: (routeId?: MainRouteId) => void;
   readonly onSelect: (routeId: MainRouteId) => void;
-  readonly onRemove: (routeId: MainRouteId) => void;
   readonly onMoveItem: (oldIndex: number, newIndex: number) => void;
 }
 
@@ -34,11 +30,7 @@ export const SideNav: React.FC<SideNavProps> = ({
   selectedRouteId,
   compactSidebar,
   iconOnly = false,
-  quickRemoveRouteId,
-  onQuickRemoveRequested,
-  onQuickRemoveDismissed,
   onSelect,
-  onRemove,
   onMoveItem,
 }) => {
   const [htmlDragIndex, setHtmlDragIndex] = useState<number | null>(null);
@@ -126,11 +118,6 @@ export const SideNav: React.FC<SideNavProps> = ({
   return (
     <nav
       aria-label="主功能导航"
-      onClick={() => {
-        if (quickRemoveRouteId !== null) {
-          onQuickRemoveDismissed();
-        }
-      }}
       style={{
         flex: 1,
         minHeight: 0,
@@ -187,24 +174,13 @@ export const SideNav: React.FC<SideNavProps> = ({
                 iconOnly={iconOnly}
                 dragging={isDragging}
                 translationY={translationY}
-                quickRemoveVisible={quickRemoveRouteId === item.routeId}
-                onSelect={() => {
-                  onQuickRemoveDismissed();
-                  onSelect(item.routeId);
-                }}
-                onRemove={() => {
-                  onQuickRemoveDismissed();
-                  onRemove(item.routeId);
-                }}
-                onQuickRemoveRequested={() => onQuickRemoveRequested(item.routeId)}
-                onQuickRemoveDismissed={() => onQuickRemoveDismissed(item.routeId)}
+                onSelect={() => onSelect(item.routeId)}
                 onDragHandlePointerDown={
                   item.showDragHandle
                     ? (e) => {
                         if (e.button !== 0) return;
                         e.preventDefault();
                         e.stopPropagation();
-                        onQuickRemoveDismissed();
                         setPointerDrag({
                           routeId: item.routeId,
                           startIndex: idx,
@@ -277,17 +253,7 @@ export const SideNav: React.FC<SideNavProps> = ({
             item={item}
             selected={selectedRouteId === item.routeId}
             iconOnly={iconOnly}
-            quickRemoveVisible={quickRemoveRouteId === item.routeId}
-            onSelect={() => {
-              onQuickRemoveDismissed();
-              onSelect(item.routeId);
-            }}
-            onRemove={() => {
-              onQuickRemoveDismissed();
-              onRemove(item.routeId);
-            }}
-            onQuickRemoveRequested={() => onQuickRemoveRequested(item.routeId)}
-            onQuickRemoveDismissed={() => onQuickRemoveDismissed(item.routeId)}
+            onSelect={() => onSelect(item.routeId)}
           />
         ))}
 
@@ -295,11 +261,7 @@ export const SideNav: React.FC<SideNavProps> = ({
           item={FixedToolboxNavItem}
           selected={selectedRouteId === FixedToolboxNavItem.routeId}
           iconOnly={iconOnly}
-          quickRemoveVisible={false}
-          onSelect={() => {
-            onQuickRemoveDismissed();
-            onSelect(FixedToolboxNavItem.routeId);
-          }}
+          onSelect={() => onSelect(FixedToolboxNavItem.routeId)}
         />
       </div>
     </nav>

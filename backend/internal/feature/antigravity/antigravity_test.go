@@ -3,6 +3,7 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/runtime"
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/ai/usage"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/core/process"
@@ -428,5 +430,141 @@ func TestAntigravityLiveProjectionIdempotentAndClearAndRefreshFilter(t *testing.
 	_ = json.Unmarshal(clearedBytes, &qCleared)
 	if qCleared.Buckets[0].Percentage != 80 || qCleared.Buckets[0].Live != nil {
 		t.Fatalf("expected restored pct=80 and nil Live, got %+v", qCleared.Buckets[0])
+	}
+}
+
+func TestAntigravityLive5hProjectionDoesNotInflateBudgetWithPostAnchorSpend(t *testing.T) {
+	p, rt, _ := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+
+	nowMs := time.Now().UnixMilli()
+	anchorAt := nowMs - 15*60*1000
+	resetAt := nowMs + 4*3600*1000 + 45*60*1000
+	rem := 0.9899 // 刚重置不久，锚点处仅消耗 1.01%（$1.515 @ $150 5h 预算）
+	qInit := Quota{
+		SubscriptionTier: "ULTRA LITE",
+		UpdatedAt:        anchorAt,
+		Buckets: []QuotaBucket{{
+			Key: "gemini:5h", Label: "Gemini · 5h", Group: "gemini", Period: "5h",
+			Percentage: 98, RemainingFraction: &rem, ResetAt: resetAt,
+		}},
+	}
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		Platform: PlatformID, Identity: "ultralite@gmail.com", Quota: hostenv.MustMarshalJSON(qInit), SetActive: true,
+	})
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	// 锚点前 5 条消费合计 $1.515（与 1.01% 远端跌幅精确对齐 $150），
+	// 锚点后新增 10 条消费合计 $6.00（真实应扣 4.00%，严禁混入预算分母把 $150 拉爆到 $300！）
+	var events []spi.UsageEvent
+	for i := 0; i < 5; i++ {
+		c := 0.303
+		events = append(events, spi.UsageEvent{
+			ID: fmt.Sprintf("pre-%d", i), AccountEmail: "ultralite@gmail.com",
+			TimestampMs: anchorAt - int64(5-i)*60_000, Model: "Gemini 4 Neon (High)",
+			InputTokens: 50000, OutputTokens: 10000, CostUsd: &c, Status: "success",
+		})
+	}
+	for i := 0; i < 10; i++ {
+		c := 0.60
+		events = append(events, spi.UsageEvent{
+			ID: fmt.Sprintf("post-%d", i), AccountEmail: "ultralite@gmail.com",
+			TimestampMs: anchorAt + int64(i+1)*60_000, Model: "Gemini 4 Neon (High)",
+			InputTokens: 50000, OutputTokens: 10000, CostUsd: &c, Status: "success",
+		})
+	}
+	p.scanner.mu.Lock()
+	p.scanner.loaded = true
+	p.scanner.lastScanAt = nowMs
+	p.scanner.cached = events
+	p.scanner.archive = events
+	p.scanner.mu.Unlock()
+
+	qBytes, changed := p.ProjectLiveQuota(ctx, acc, nowMs)
+	if !changed {
+		t.Fatalf("expected ProjectLiveQuota changed=true")
+	}
+	var qOut Quota
+	_ = json.Unmarshal(qBytes, &qOut)
+	b := qOut.Buckets[0]
+	if b.Live == nil {
+		t.Fatalf("expected non-nil Live metadata")
+	}
+	if b.Live.BudgetUsd < 145 || b.Live.BudgetUsd > 155 {
+		t.Fatalf("post-anchor spend inflated 5h budget! expected ~$150, got $%.2f (live=%+v)", b.Live.BudgetUsd, b.Live)
+	}
+	if b.Live.EstimatedDropPct < 3.8 || b.Live.EstimatedDropPct > 4.2 {
+		t.Fatalf("expected ~4.0%% drop for $6/$150, got %.2f%% (live=%+v)", b.Live.EstimatedDropPct, b.Live)
+	}
+	if b.Percentage != 95 {
+		t.Fatalf("expected projected 5h percentage 95%% (98.99%% - 4.00%%), got %d%%", b.Percentage)
+	}
+}
+
+func TestAntigravityMultiPoolSummaryDoesNotLetUnusedClaudeOverrideGemini(t *testing.T) {
+	p, rt, _ := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+	nowMs := time.Now().UnixMilli()
+	anchorAt := nowMs - 5*60*1000
+	resetWk := nowMs + 5*24*3600*1000
+
+	// 预先为 PRO::gemini::weekly 写入实测校准记忆 $90（低于先验 $120）
+	peerIn := usage.QuotaBucketInput{
+		HistoryID: "peer@gmail.com::gemini:weekly", TierPoolKey: agTierPoolKey("PRO", "weekly", "gemini"),
+		BucketKey: "gemini:weekly", PoolKey: "gemini", Period: "weekly", Label: "Gemini · Weekly",
+		ResetTimeMs: resetWk, WindowMs: agSevenDaysMs, PriorBudgetUsd: 120,
+	}
+	peerIn.RemainingFraction = 1.0
+	p.calibrator.ObserveAndEstimate(peerIn, 0, 0, 0, 0, anchorAt-2*3600*1000)
+	peerIn.RemainingFraction = 0.80
+	p.calibrator.ObserveAndEstimate(peerIn, 18.0, 600_000, 15, 0, anchorAt-3600*1000)
+
+	// 1. 单池活跃场景：Gemini 已消耗 25%（75% 剩余），Claude 100% 未使用（先验 $120）；
+	// 卡片周额分母必须是 Gemini 的实测/群体基准（~$90-$95），严禁被未使用的 Claude 先验 $120 覆盖！
+	remGem := 0.75
+	remCla := 1.00
+	qSingle := Quota{
+		SubscriptionTier: "PRO",
+		UpdatedAt:        anchorAt,
+		Buckets: []QuotaBucket{
+			{Key: "gemini:weekly", Group: "gemini", Period: "weekly", Label: "Gemini · Weekly", Percentage: 75, RemainingFraction: &remGem, ResetAt: resetWk},
+			{Key: "claude:weekly", Group: "claude", Period: "weekly", Label: "Claude · Weekly", Percentage: 100, RemainingFraction: &remCla, ResetAt: resetWk},
+		},
+	}
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		Platform: PlatformID, Identity: "target@gmail.com", Quota: hostenv.MustMarshalJSON(qSingle), SetActive: true,
+	})
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	sumSingle := p.BuildAccountUsageSummary(ctx, acc, nil, p.PricingRates(), "standard", nowMs)
+	if sumSingle.PredictedWeeklyUsd >= 115 || sumSingle.PredictionSource != "tier_pool" {
+		t.Fatalf("unused Claude prior ($120) overrode active Gemini tier_pool (~$94)! got pred=$%.2f src=%s scope=%q",
+			sumSingle.PredictedWeeklyUsd, sumSingle.PredictionSource, sumSingle.BudgetScopeLabel)
+	}
+	if sumSingle.BudgetScopeLabel != "Gemini 周额" || sumSingle.CalibrationNote == "" {
+		t.Fatalf("expected Gemini scope & calibration note, got scope=%q note=%q", sumSingle.BudgetScopeLabel, sumSingle.CalibrationNote)
+	}
+	// 分子（断层估算）与分母（预测周额）必须严格同源：25% 消耗 => gap / pred ≈ 0.25
+	ratio := sumSingle.EstimatedGapCostUsd / sumSingle.PredictedWeeklyUsd
+	if ratio < 0.23 || ratio > 0.27 {
+		t.Fatalf("numerator/denominator mismatch! gap=$%.2f / pred=$%.2f = %.3f (expected ~0.25)",
+			sumSingle.EstimatedGapCostUsd, sumSingle.PredictedWeeklyUsd, ratio)
+	}
+
+	// 2. 双池均活跃场景：Claude 也消耗了 20%（80% 剩余）=> 合并双池周额总额并标注 "Gemini + Claude 周额"
+	remClaUsed := 0.80
+	qBoth := qSingle
+	qBoth.Buckets = []QuotaBucket{
+		{Key: "gemini:weekly", Group: "gemini", Period: "weekly", Label: "Gemini · Weekly", Percentage: 75, RemainingFraction: &remGem, ResetAt: resetWk},
+		{Key: "claude:weekly", Group: "claude", Period: "weekly", Label: "Claude · Weekly", Percentage: 80, RemainingFraction: &remClaUsed, ResetAt: resetWk},
+	}
+	acc.Quota = hostenv.MustMarshalJSON(qBoth)
+	sumBoth := p.BuildAccountUsageSummary(ctx, acc, nil, p.PricingRates(), "standard", nowMs)
+	if sumBoth.PredictedWeeklyUsd < 200 || sumBoth.BudgetScopeLabel != "Gemini + Claude 周额" {
+		t.Fatalf("expected combined dual-pool weekly budget (~$214) and dual scope, got pred=$%.2f scope=%q",
+			sumBoth.PredictedWeeklyUsd, sumBoth.BudgetScopeLabel)
 	}
 }

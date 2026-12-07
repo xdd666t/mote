@@ -227,17 +227,18 @@ func (rt *Runtime) Snapshot(ctx context.Context) (Snapshot, error) {
 
 	ov := rt.buildOverview(ctx, offers, tasks, accs, logs, keys)
 	return Snapshot{
-		Overview:    ov,
-		Policy:      policy,
-		Feeds:       feeds,
-		Offers:      offers,
-		Tasks:       tasks,
-		Accounts:    accViews,
-		Logs:        logs,
-		VaultKeys:   keyViews,
-		Proxies:     proxyViews,
-		Templates:   BuiltInTemplates(),
-		UpdatedAtMs: time.Now().UnixMilli(),
+		Overview:         ov,
+		Policy:           policy,
+		Feeds:            feeds,
+		Offers:           offers,
+		Tasks:            tasks,
+		Accounts:         accViews,
+		Logs:             logs,
+		VaultKeys:        keyViews,
+		Proxies:          proxyViews,
+		Templates:        BuiltInTemplates(),
+		RecommendedSites: BuildRecommendedSites(offers, tasks),
+		UpdatedAtMs:      time.Now().UnixMilli(),
 	}, nil
 }
 

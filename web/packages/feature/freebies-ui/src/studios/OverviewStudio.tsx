@@ -138,11 +138,14 @@ export const OverviewStudio: React.FC<OverviewStudioProps> = ({ onJumpTool }) =>
         >
           <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--mote-warning)" }}>
             <AlertTriangle size={14} />
-            <span>以下账号触发人机验证或连续失效熔断，已安全暂停等待人工处理</span>
+            <span>以下账号需要您手动处理一步，完成后将自动恢复每日后台签到</span>
           </div>
           <div className="mt-2.5 flex flex-col gap-2">
             {humanAccounts.map((acc) => {
               const busy = Boolean(busyAccountIds[acc.id]);
+              const guideLine = acc.circuitOpen
+                ? `${acc.circuitReason || "登录态连续失效已暂停"} — 点右侧「重置并恢复」后重新登录即可`
+                : `${acc.humanReason || acc.lastMessage || "站点弹出人机验证"} — 点「打开窗口」完成验证后点「我已完成」`;
               return (
                 <div
                   key={acc.id}
@@ -157,7 +160,7 @@ export const OverviewStudio: React.FC<OverviewStudioProps> = ({ onJumpTool }) =>
                       {taskMap.get(acc.taskId) || "未命名任务"} · {acc.label}
                     </span>
                     <span className="ml-2 text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
-                      {acc.circuitOpen ? acc.circuitReason : acc.humanReason || acc.lastMessage}
+                      {guideLine}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -168,7 +171,7 @@ export const OverviewStudio: React.FC<OverviewStudioProps> = ({ onJumpTool }) =>
                         disabled={busy}
                         onClick={() => void resetAccountCircuit(acc.id)}
                       >
-                        重置熔断
+                        重置并恢复
                       </MoteButton>
                     ) : (
                       <>
@@ -178,7 +181,7 @@ export const OverviewStudio: React.FC<OverviewStudioProps> = ({ onJumpTool }) =>
                           disabled={busy}
                           onClick={() => void openLoginCapture(acc.id)}
                         >
-                          打开隔离窗口
+                          打开窗口
                         </MoteButton>
                         <MoteButton
                           size="sm"
@@ -186,7 +189,7 @@ export const OverviewStudio: React.FC<OverviewStudioProps> = ({ onJumpTool }) =>
                           disabled={busy}
                           onClick={() => void confirmHumanAction(acc.id)}
                         >
-                          我已完成验证
+                          我已完成
                         </MoteButton>
                       </>
                     )}

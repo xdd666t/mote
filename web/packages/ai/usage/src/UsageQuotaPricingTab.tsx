@@ -2,6 +2,7 @@ import React from "react";
 import { Gauge, RefreshCw, Settings2, ShieldCheck, Sparkles } from "lucide-react";
 import { MoteBadge, MoteButton, MoteProgressBar } from "@mote/core-design-system";
 import {
+  formatBucketCalibrationEvidence,
   formatCycleShort,
   formatLiveQuotaTooltip,
   formatUsageMoney,
@@ -150,7 +151,7 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
                     <div>
                       <div style={{ color: "var(--mote-text-tertiary)" }}>预测总额</div>
                       <div className="font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-                        {b.source === "calibrated" ? "≈" : "~"}
+                        {b.source === "calibrated" || b.source === "cross_window" ? "≈" : "~"}
                         {formatUsageMoney(b.predictedTotalUsd, currency, fxRate, true)}
                       </div>
                     </div>
@@ -195,6 +196,16 @@ export const UsageQuotaPricingTab: React.FC<UsageQuotaPricingTabProps> = ({
                       </span>
                     </div>
                   )}
+
+                  <div
+                    className="rounded-[7px] px-2 py-1 text-[10.5px] leading-4 tabular-nums"
+                    style={{
+                      backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
+                      color: "var(--mote-text-tertiary)",
+                    }}
+                  >
+                    {formatBucketCalibrationEvidence(b, currency, fxRate)}
+                  </div>
 
                   <div
                     className="flex items-center justify-between text-[11px] tabular-nums"

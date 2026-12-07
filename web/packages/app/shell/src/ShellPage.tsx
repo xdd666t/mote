@@ -113,7 +113,6 @@ const ShellPageContent: React.FC<{
     sidebarMode,
     sidebarWidth,
     pinnedRouteIds,
-    quickRemoveRouteId,
     highlightEngineId,
     pendingRelay,
     appVersion,
@@ -123,7 +122,6 @@ const ShellPageContent: React.FC<{
     sidebarMode: s.sidebarMode,
     sidebarWidth: s.sidebarWidth,
     pinnedRouteIds: s.pinnedRouteIds,
-    quickRemoveRouteId: s.quickRemoveRouteId,
     highlightEngineId: s.highlightEngineId,
     pendingRelay: s.pendingRelay,
     appVersion: s.appVersion,
@@ -281,11 +279,7 @@ const ShellPageContent: React.FC<{
                 selectedRouteId={activeRoute}
                 compactSidebar={shellLayout.compactSidebar}
                 iconOnly={shellLayout.iconOnly}
-                quickRemoveRouteId={quickRemoveRouteId}
-                onQuickRemoveRequested={(id) => store.getState().requestQuickRemove(id)}
-                onQuickRemoveDismissed={(id) => store.getState().dismissQuickRemove(id)}
                 onSelect={(id) => store.getState().navigate(id)}
-                onRemove={(id) => store.getState().unpinRoute(id)}
                 onMoveItem={(oldIndex, newIndex) =>
                   store.getState().moveVisiblePinnedRoute(oldIndex, newIndex)
                 }

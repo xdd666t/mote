@@ -1,12 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AppEnvironmentProvider, type BackendClient } from "@mote/app-desktop-ipc";
 import type { OperationTraceManager } from "@mote/core-persistence";
-import { AI_CURRENT_FIRST_TRACE_KEY, tabFilterTraceKey, type OverviewSnapshot } from "@mote/ai-sdk";
+import {
+  AI_CURRENT_FIRST_TRACE_KEY,
+  registerAIPlatformPlugin,
+  tabFilterTraceKey,
+  unregisterAIPlatformPlugin,
+  type OverviewSnapshot,
+} from "@mote/ai-sdk";
 import { TaskbarQuickSwitcherPopover } from "../popover/TaskbarQuickSwitcherPopover";
+import { PopoverPlatformHeader } from "../popover/PopoverPlatformHeader";
+import type { PlatformDescriptor } from "@mote/ai-sdk";
 
 afterEach(() => {
   cleanup();
+  unregisterAIPlatformPlugin("beta");
 });
 
 const MOCK_OVERVIEW: OverviewSnapshot = {
@@ -197,5 +206,359 @@ describe("TaskbarQuickSwitcherPopover", () => {
       "popover-account-b-2",
       "popover-account-b-1",
     ]);
+  });
+
+  it("shows per-account refresh loading on active card and matching rows and clears when finished", async () => {
+    const multiOverview: OverviewSnapshot = {
+      ...MOCK_OVERVIEW,
+      platforms: [
+        {
+          ...MOCK_OVERVIEW.platforms[0]!,
+          activeAccountId: "b-1",
+          accounts: [
+            {
+              ...MOCK_OVERVIEW.platforms[0]!.accounts[0]!,
+              id: "b-1",
+              title: "first@beta.dev",
+              planLabel: "PRO",
+            },
+            {
+              ...MOCK_OVERVIEW.platforms[0]!.accounts[0]!,
+              id: "b-2",
+              title: "second@beta.dev",
+              planLabel: "ULTRA",
+            },
+            {
+              ...MOCK_OVERVIEW.platforms[0]!.accounts[0]!,
+              id: "b-3",
+              title: "third@beta.dev",
+              planLabel: "PRO",
+            },
+          ],
+        },
+      ],
+    };
+
+    const listeners = new Map<string, Set<(payload: unknown) => void>>();
+    const emit = (event: string, payload: unknown) => {
+      for (const fn of listeners.get(event) ?? []) {
+        fn(payload);
+      }
+    };
+    const callMock = vi.fn(async (method: string) => {
+      if (method === "ai.getOverview") return multiOverview;
+      if (method === "ai.refreshAll") return { taskId: "rf_test_1" };
+      return {};
+    });
+    const backend = {
+      call: callMock,
+      subscribe: vi.fn((event: string, cb: (payload: unknown) => void) => {
+        if (!listeners.has(event)) listeners.set(event, new Set());
+        listeners.get(event)!.add(cb);
+        return () => listeners.get(event)?.delete(cb);
+      }),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+    const traceManager = {
+      get: () => "",
+      set: () => {},
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager }}>
+        <TaskbarQuickSwitcherPopover />
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("popover-account-b-3")).toBeTruthy();
+    });
+
+    expect(screen.queryByTestId("popover-active-refresh-spinner")).toBeNull();
+    expect(screen.queryByTestId("popover-account-refreshing-b-1")).toBeNull();
+
+    const refreshBtn = screen.getByTestId("popover-refresh-btn");
+    fireEvent.click(refreshBtn);
+
+    await waitFor(() => {
+      expect(callMock).toHaveBeenCalledWith("ai.refreshAll", {
+        scope: "beta",
+        force: true,
+        visibleKeys: ["beta:b-1", "beta:b-2", "beta:b-3"],
+      });
+    });
+
+    act(() => {
+      emit("ai.progress", {
+        taskId: "rf_test_1",
+        kind: "refresh_all",
+        status: "running",
+        done: 0,
+        total: 3,
+        currentKey: "beta:b-1",
+      });
+    });
+
+    expect(screen.getByTestId("popover-active-refresh-spinner")).toBeTruthy();
+    expect(screen.getByTestId("popover-account-refreshing-b-1")).toBeTruthy();
+    expect(screen.queryByTestId("popover-account-refreshing-b-2")).toBeNull();
+    expect(screen.queryByTestId("popover-account-refreshing-b-3")).toBeNull();
+
+    act(() => {
+      emit("ai.progress", {
+        taskId: "rf_test_1",
+        kind: "refresh_all",
+        status: "running",
+        done: 1,
+        total: 3,
+        currentKey: "beta:b-2",
+      });
+    });
+
+    expect(screen.queryByTestId("popover-active-refresh-spinner")).toBeNull();
+    expect(screen.queryByTestId("popover-account-refreshing-b-1")).toBeNull();
+    expect(screen.getByTestId("popover-account-refreshing-b-2")).toBeTruthy();
+    expect(screen.queryByTestId("popover-account-refreshing-b-3")).toBeNull();
+
+    act(() => {
+      emit("ai.progress", {
+        taskId: "rf_test_1",
+        kind: "refresh_all",
+        status: "completed",
+        done: 3,
+        total: 3,
+        currentKey: "",
+      });
+    });
+
+    expect(screen.queryByTestId("popover-active-refresh-spinner")).toBeNull();
+    expect(screen.queryByTestId("popover-account-refreshing-b-1")).toBeNull();
+    expect(screen.queryByTestId("popover-account-refreshing-b-2")).toBeNull();
+    expect(screen.queryByTestId("popover-account-refreshing-b-3")).toBeNull();
+    expect((screen.getByTestId("popover-refresh-btn") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("passes refreshing flag to plugin renderTaskbarFloatingBody and ignores non-refresh progress", async () => {
+    registerAIPlatformPlugin({
+      id: "beta",
+      displayName: "Beta AI",
+      shortName: "Beta",
+      route: "beta",
+      brandColorLight: "#059669",
+      brandColorDark: "#34D399",
+      order: 1,
+      renderIcon: () => <span>B</span>,
+      renderAccountCard: () => null,
+      renderTaskbarFloatingBody: ({ account, refreshing }) => (
+        <div data-testid="custom-floating-body">
+          <span>{account.identity}</span>
+          {refreshing && <span data-testid="popover-active-refresh-spinner">loading</span>}
+        </div>
+      ),
+    });
+
+    const envelopeOverview: OverviewSnapshot = {
+      ...MOCK_OVERVIEW,
+      platforms: [
+        {
+          ...MOCK_OVERVIEW.platforms[0]!,
+          activeAccountId: "b-1",
+          activeEnvelope: {
+            id: "b-1",
+            platform: "beta",
+            identity: "bob@beta.dev",
+            displayName: "Bob",
+            priority: 1,
+            status: "active",
+            requiresReauth: false,
+            hasCredentials: true,
+            tags: [],
+            projection: MOCK_OVERVIEW.platforms[0]!.accounts[0]!,
+            createdAt: 1700000000000,
+            lastUsedAt: 1700000000000,
+            lastRefreshedAt: 1700000000000,
+          },
+        },
+      ],
+    };
+
+    const listeners = new Map<string, Set<(payload: unknown) => void>>();
+    const emit = (event: string, payload: unknown) => {
+      for (const fn of listeners.get(event) ?? []) {
+        fn(payload);
+      }
+    };
+    const backend = {
+      call: vi.fn(async (method: string) => (method === "ai.getOverview" ? envelopeOverview : {})),
+      subscribe: vi.fn((event: string, cb: (payload: unknown) => void) => {
+        if (!listeners.has(event)) listeners.set(event, new Set());
+        listeners.get(event)!.add(cb);
+        return () => listeners.get(event)?.delete(cb);
+      }),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+    const traceManager = {
+      get: () => "",
+      set: () => {},
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager }}>
+        <TaskbarQuickSwitcherPopover />
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("custom-floating-body")).toBeTruthy();
+    });
+
+    act(() => {
+      emit("ai.progress", {
+        taskId: "chk_1",
+        kind: "batch_checkin",
+        status: "running",
+        done: 0,
+        total: 1,
+        currentKey: "beta:b-1",
+      });
+    });
+    expect(screen.queryByTestId("popover-active-refresh-spinner")).toBeNull();
+    expect(screen.queryByTestId("popover-account-refreshing-b-1")).toBeNull();
+
+    act(() => {
+      emit("ai.progress", {
+        taskId: "rf_2",
+        kind: "refresh_all",
+        status: "running",
+        done: 0,
+        total: 1,
+        currentKey: "beta:b-1",
+      });
+    });
+    expect(screen.getByTestId("popover-active-refresh-spinner")).toBeTruthy();
+    expect(screen.getByTestId("popover-account-refreshing-b-1")).toBeTruthy();
+
+    act(() => {
+      emit("ai.progress", {
+        taskId: "rf_2",
+        kind: "refresh_all",
+        status: "completed",
+        done: 1,
+        total: 1,
+        currentKey: "",
+      });
+    });
+    expect(screen.queryByTestId("popover-active-refresh-spinner")).toBeNull();
+    expect(screen.queryByTestId("popover-account-refreshing-b-1")).toBeNull();
+  });
+});
+
+function makeCatalog(ids: readonly string[]): PlatformDescriptor[] {
+  return ids.map((id, idx) => ({
+    id,
+    displayName: id.toUpperCase(),
+    shortName: id.toUpperCase(),
+    microCode: id.slice(0, 2).toUpperCase(),
+    brandColorLight: "#059669",
+    brandColorDark: "#34D399",
+    glyphKind: id,
+    subtitle: "",
+    order: idx + 1,
+    defaultPinned: true,
+    supportsOAuth: false,
+    supportsCheckin: false,
+    supportsUsage: false,
+    supportsLive: false,
+    supportsMulti: false,
+    supportsWakeup: false,
+  }));
+}
+
+describe("PopoverPlatformHeader", () => {
+  it("auto-centers the active tab and reveals hidden tabs via scroll arrows and mouse wheel", () => {
+    const ids = ["ag", "codex", "wb", "trae", "qoder", "kiro", "cursor"] as const;
+    const catalog = makeCatalog(ids);
+    const counts = Object.fromEntries(ids.map((id) => [id, 1]));
+
+    const { rerender } = render(
+      <PopoverPlatformHeader
+        catalog={catalog}
+        activePlatform="trae"
+        pinnedPlatforms={ids}
+        platformCounts={counts}
+        refreshing={false}
+        onSelectPlatform={() => {}}
+        onTogglePlatformPinned={() => {}}
+        onPinAllPlatforms={() => {}}
+        onRefresh={() => {}}
+        onOpenMainWindow={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    const tablist = screen.getByRole("tablist", { name: "快捷切号平台切换" }) as HTMLDivElement;
+    let currentScrollLeft = 0;
+    Object.defineProperty(tablist, "clientWidth", { configurable: true, value: 180 });
+    Object.defineProperty(tablist, "scrollWidth", { configurable: true, value: 420 });
+    Object.defineProperty(tablist, "scrollLeft", {
+      configurable: true,
+      get: () => currentScrollLeft,
+      set: (v: number) => {
+        currentScrollLeft = v;
+      },
+    });
+    const scrollToSpy = vi.fn((opts?: ScrollToOptions | number) => {
+      if (typeof opts === "object" && opts !== null && typeof opts.left === "number") {
+        currentScrollLeft = opts.left;
+      }
+    });
+    tablist.scrollTo = scrollToSpy as unknown as typeof tablist.scrollTo;
+
+    ids.forEach((id, idx) => {
+      const btn = screen.getByTestId(`popover-tab-${id}`);
+      Object.defineProperty(btn, "offsetLeft", { configurable: true, value: idx * 60 });
+      Object.defineProperty(btn, "offsetWidth", { configurable: true, value: 56 });
+    });
+
+    // Switch to trae (offsetLeft=180, width=56 -> center=208 -> scrollLeft = 208 - 90 = 118)
+    rerender(
+      <PopoverPlatformHeader
+        catalog={catalog}
+        activePlatform="qoder"
+        pinnedPlatforms={ids}
+        platformCounts={counts}
+        refreshing={false}
+        onSelectPlatform={() => {}}
+        onTogglePlatformPinned={() => {}}
+        onPinAllPlatforms={() => {}}
+        onRefresh={() => {}}
+        onOpenMainWindow={() => {}}
+        onClose={() => {}}
+      />,
+    );
+
+    // qoder: offsetLeft=240, width=56 -> center=268 -> targetLeft = 268 - 90 = 178
+    expect(scrollToSpy).toHaveBeenCalled();
+    expect(currentScrollLeft).toBe(178);
+    expect(screen.getByTestId("popover-tabs-scroll-left")).toBeTruthy();
+    expect(screen.getByTestId("popover-tabs-scroll-right")).toBeTruthy();
+
+    // Clicking left arrow scrolls backward
+    fireEvent.click(screen.getByTestId("popover-tabs-scroll-left"));
+    expect(currentScrollLeft).toBeLessThan(178);
+
+    // Clicking right arrow scrolls forward
+    const afterLeft = currentScrollLeft;
+    fireEvent.click(screen.getByTestId("popover-tabs-scroll-right"));
+    expect(currentScrollLeft).toBeGreaterThan(afterLeft);
+
+    // Vertical mouse wheel scrolls tablist horizontally
+    const beforeWheel = currentScrollLeft;
+    fireEvent.wheel(tablist, { deltaY: -40 });
+    expect(currentScrollLeft).toBe(beforeWheel - 40);
   });
 });
