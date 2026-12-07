@@ -109,20 +109,29 @@ export function normalizeUpdaterStatus(raw: unknown): UpdaterStatus {
   };
 }
 
-const SNOOZE_STORAGE_KEY = "mote.updater.snoozed_versions";
+export interface UpdaterSnoozeStorageAdapter {
+  readonly read: () => string;
+  readonly write: (raw: string) => void;
+}
+
 const SNOOZE_TTL_MS = 24 * 60 * 60 * 1000;
 const memorySnoozeMap = new Map<string, number>();
+let snoozeStorageAdapter: UpdaterSnoozeStorageAdapter | null = null;
+
+export function registerUpdaterSnoozeStorage(adapter: UpdaterSnoozeStorageAdapter | null): void {
+  snoozeStorageAdapter = adapter;
+}
 
 function readSnoozeRecord(): Record<string, number> {
   const result: Record<string, number> = {};
   for (const [ver, ts] of memorySnoozeMap.entries()) {
     result[ver] = ts;
   }
-  if (typeof localStorage === "undefined") {
+  if (!snoozeStorageAdapter) {
     return result;
   }
   try {
-    const raw = localStorage.getItem(SNOOZE_STORAGE_KEY);
+    const raw = snoozeStorageAdapter.read();
     if (!raw) return result;
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (parsed && typeof parsed === "object") {
@@ -133,17 +142,18 @@ function readSnoozeRecord(): Record<string, number> {
       }
     }
   } catch {
-    // 忽略受限环境 localStorage 异常
+    // 忽略损坏序列化内容
   }
   return result;
 }
 
 function writeSnoozeRecord(record: Record<string, number>): void {
-  if (typeof localStorage === "undefined") return;
+  if (!snoozeStorageAdapter) return;
   try {
-    localStorage.setItem(SNOOZE_STORAGE_KEY, JSON.stringify(record));
+    const keys = Object.keys(record);
+    snoozeStorageAdapter.write(keys.length > 0 ? JSON.stringify(record) : "");
   } catch {
-    // 忽略存储写入异常
+    // 忽略写入异常
   }
 }
 
@@ -174,11 +184,5 @@ export function isUpdaterVersionSnoozed(version: string, nowMs = Date.now()): bo
 
 export function clearSnoozedUpdaterVersions(): void {
   memorySnoozeMap.clear();
-  if (typeof localStorage !== "undefined") {
-    try {
-      localStorage.removeItem(SNOOZE_STORAGE_KEY);
-    } catch {
-      // 忽略异常
-    }
-  }
+  writeSnoozeRecord({});
 }

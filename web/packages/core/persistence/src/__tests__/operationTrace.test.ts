@@ -120,23 +120,37 @@ describe("OperationTraceManager", () => {
     mgr.dispose();
   });
 
-  it("migrates legacy sidebar trace keys so existing users get expanded responsive sidebar", () => {
-    window.localStorage.setItem(
-      "mote.operation_trace.v1",
-      JSON.stringify({
-        "shell.sidebar_collapsed": "true",
-        "shell.sidebar_width": "196",
-      }),
-    );
+  it("clears stale dynamic keys on replace-mode remote update and passes keepalive on lifecycle flush", () => {
     const call = vi.fn(async () => ({}));
     const backend = { call } as unknown as TraceBackendTransport;
     const mgr = new OperationTraceManager({ backend });
 
-    expect(mgr.get(OperationTraceKeys.shellSidebarHidden)).toBe("false");
-    expect(mgr.get(OperationTraceKeys.shellSidebarWidth)).toBe("");
-    expect(mgr.get(OperationTraceKeys.shellPinnedRoutes)).toBe("ai-overview,codex,antigravity,workbuddy,systools,freebies");
+    mgr.set("ai.tab_filter_stale" as OperationTraceKey, '{"sortBy":"quota_desc"}');
+    mgr.flush({ keepalive: true });
+    expect(call).toHaveBeenCalledWith(
+      "trace.writeBatch",
+      { updates: { "ai.tab_filter_stale": '{"sortBy":"quota_desc"}' } },
+      { keepalive: true },
+    );
+
+    const changed = mgr.applyRemoteUpdates(
+      {
+        [OperationTraceKeys.shellActiveRoute]: "ai-overview",
+        "ai.tab_filter_fresh": '{"sortBy":"recent"}',
+      },
+      { replace: true },
+    );
+    expect(changed).toBe(true);
+    expect(mgr.get("ai.tab_filter_stale" as OperationTraceKey)).toBe("");
+    expect(mgr.get("ai.tab_filter_fresh" as OperationTraceKey)).toBe('{"sortBy":"recent"}');
+
+    // 重新构造模拟重启，确认 localStorage 中已无幽灵动态键
+    const reopened = new OperationTraceManager({ backend });
+    expect(reopened.get("ai.tab_filter_stale" as OperationTraceKey)).toBe("");
+    expect(reopened.get("ai.tab_filter_fresh" as OperationTraceKey)).toBe('{"sortBy":"recent"}');
 
     mgr.dispose();
+    reopened.dispose();
   });
 
   it("applies remote trace updates live without echoing back to backend", () => {

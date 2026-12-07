@@ -349,3 +349,85 @@ func TestCrossWindowRatioAndWeakenedPriorClamping(t *testing.T) {
 		t.Fatalf("expected 5h EstimateOnly to use cross_window ~$145-150 instead of prior $25, got %+v", est5h)
 	}
 }
+
+type recordingUsageHost struct {
+	plug         spi.PlatformPlugin
+	usageUpdates []string
+	progressEvs  []spi.ProgressEvent
+}
+
+func (h *recordingUsageHost) Plugin(id string) (spi.PlatformPlugin, bool) {
+	if h.plug != nil && h.plug.Descriptor().ID == id {
+		return h.plug, true
+	}
+	return nil, false
+}
+func (h *recordingUsageHost) AllPlugins() []spi.PlatformPlugin {
+	if h.plug == nil {
+		return nil
+	}
+	return []spi.PlatformPlugin{h.plug}
+}
+func (h *recordingUsageHost) BroadcastUsageUpdated(platformID string) {
+	h.usageUpdates = append(h.usageUpdates, platformID)
+}
+func (h *recordingUsageHost) BroadcastUsagePrefsUpdated(_ spi.AccountUsagePref) {}
+func (h *recordingUsageHost) BroadcastProgress(ev spi.ProgressEvent) {
+	h.progressEvs = append(h.progressEvs, ev)
+}
+
+func TestRunSilentBootstrapIfNeeded(t *testing.T) {
+	repo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatalf("new repo: %v", err)
+	}
+	defer repo.Close()
+	ctx := context.Background()
+
+	now := time.Now().UnixMilli()
+	plug := &mockRecoveryPlugin{
+		mockUsagePlugin: &mockUsagePlugin{
+			id: "nova",
+			events: []spi.UsageEvent{
+				{ID: "ev1", ConversationID: "conv_1", TimestampMs: now - 3600_000, Model: "claude-sonnet-4-5", AccountEmail: "owner@example.com", InputTokens: 5000, OutputTokens: 1000, Status: "success"},
+			},
+		},
+		probe: spi.UsageSourceProbe{
+			HasLocalData: true, CandidateFiles: 2, TotalBytes: 2048, SourceLabel: "Local DB",
+		},
+	}
+	host := &recordingUsageHost{plug: plug}
+	eng := NewEngine(repo, nil, host)
+
+	// 1. 尚无账号时不扫描且不标记为已冷启动
+	if _, ran := eng.RunSilentBootstrapIfNeeded(ctx, "all"); ran {
+		t.Fatalf("expected silent bootstrap to skip when platform has 0 accounts")
+	}
+	if eng.IsPlatformBootstrapped("nova") {
+		t.Fatalf("expected platform not marked bootstrapped before any account exists")
+	}
+
+	// 2. 导入账号后首次静默后台扫描：应完成扫描校准、广播 usageUpdated，且绝不广播 ai.progress
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{ID: "u1", Platform: "nova", Identity: "owner@example.com", SetActive: true})
+	res, ran := eng.RunSilentBootstrapIfNeeded(ctx, "all")
+	if !ran || res.TotalEvents != 1 || plug.rebuilt != 1 {
+		t.Fatalf("expected silent bootstrap to run once, got ran=%v res=%+v rebuilt=%d", ran, res, plug.rebuilt)
+	}
+	if len(host.progressEvs) != 0 {
+		t.Fatalf("expected silent bootstrap to emit 0 progress events, got %d", len(host.progressEvs))
+	}
+	if len(host.usageUpdates) == 0 || host.usageUpdates[0] != "nova" {
+		t.Fatalf("expected silent bootstrap to broadcast usageUpdated for nova, got %v", host.usageUpdates)
+	}
+	if !eng.IsPlatformBootstrapped("nova") {
+		t.Fatalf("expected platform marked bootstrapped after silent scan")
+	}
+
+	// 3. 二次调用必须幂等跳过，不再重复全量扫描
+	if _, ranAgain := eng.RunSilentBootstrapIfNeeded(ctx, "all"); ranAgain {
+		t.Fatalf("expected second silent bootstrap call to be skipped")
+	}
+	if plug.rebuilt != 1 {
+		t.Fatalf("expected calibration rebuild count to remain 1, got %d", plug.rebuilt)
+	}
+}

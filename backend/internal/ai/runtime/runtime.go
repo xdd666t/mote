@@ -65,14 +65,19 @@ type Runtime struct {
 	overviewDebounceMu sync.Mutex
 	overviewTimer      *time.Timer
 
+	silentRecoveryMu    sync.Mutex
+	silentRecoveryTimer *time.Timer
+	silentRecoveryScope string
+
 	taskbarMu       sync.RWMutex
 	taskbarObserver func(contract.TaskbarAIQuotaSnapshot)
 
-	bgMu     sync.Mutex
-	bgClosed bool
-	bgCtx    context.Context
-	bgCancel context.CancelFunc
-	bgWG     sync.WaitGroup
+	bgMu      sync.Mutex
+	bgStarted bool
+	bgClosed  bool
+	bgCtx     context.Context
+	bgCancel  context.CancelFunc
+	bgWG      sync.WaitGroup
 }
 
 var (
@@ -289,8 +294,16 @@ func (r *Runtime) StartBackground() {
 	if r == nil {
 		return
 	}
+	r.bgMu.Lock()
+	if r.bgClosed {
+		r.bgMu.Unlock()
+		return
+	}
+	r.bgStarted = true
+	r.bgMu.Unlock()
 	r.Automation.StartAll()
 	r.Transfer.StartAutoBackupLoop()
+	r.ScheduleSilentUsageRecovery("all", 1500*time.Millisecond)
 }
 
 func (r *Runtime) Close() {
@@ -308,6 +321,7 @@ func (r *Runtime) CloseWithContext(ctx context.Context) {
 		r.overviewTimer = nil
 	}
 	r.overviewDebounceMu.Unlock()
+	r.stopSilentUsageRecoveryTimer()
 
 	r.bgMu.Lock()
 	r.bgClosed = true
@@ -381,6 +395,7 @@ func (r *Runtime) NotifyChanged(platformID string) {
 func (r *Runtime) NotifyPlatformChanged(platformID string) {
 	r.BroadcastPlatform(platformID)
 	r.ScheduleOverviewBroadcast()
+	r.ScheduleSilentUsageRecovery(platformID, 800*time.Millisecond)
 }
 
 // ScheduleOverviewBroadcast 将短时间内连续触发的全局总览广播合并为 1 次异步推送，避免同步阻塞写操作 RPC。
@@ -424,6 +439,7 @@ func (r *Runtime) NotifyAndReturnPlatformSnapshot(ctx context.Context, platformI
 		r.Env.Broadcast("ai.platform.updated", snap)
 	}
 	r.ScheduleOverviewBroadcast()
+	r.ScheduleSilentUsageRecovery(platformID, 800*time.Millisecond)
 	return snap, nil
 }
 

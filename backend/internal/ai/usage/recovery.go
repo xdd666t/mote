@@ -209,7 +209,134 @@ func (e *Engine) DismissRecoveryPrompt(ctx context.Context, fingerprint string) 
 	return e.repo.SaveUsageRecoveryState(ctx, st)
 }
 
-// RunRecoveryScan 执行用户确认后的历史记录扫描、四级归属回溯与周额校准重建，完成后自动切入增量模式。
+// IsPlatformBootstrapped 返回内存快速路径下该平台是否已完成过本地记录冷启动扫描。
+func (e *Engine) IsPlatformBootstrapped(platformID string) bool {
+	if e == nil {
+		return true
+	}
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	if plat == "" || plat == "all" {
+		return false
+	}
+	e.recoveryMu.Lock()
+	done := e.bootstrappedPlatforms[plat]
+	e.recoveryMu.Unlock()
+	return done
+}
+
+func (e *Engine) markPlatformBootstrapped(platformID string) {
+	if e == nil {
+		return
+	}
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	if plat == "" {
+		return
+	}
+	e.recoveryMu.Lock()
+	if e.bootstrappedPlatforms == nil {
+		e.bootstrappedPlatforms = make(map[string]bool)
+	}
+	e.bootstrappedPlatforms[plat] = true
+	e.recoveryMu.Unlock()
+}
+
+// RunSilentBootstrapIfNeeded 在后台静默检测尚未完成冷启动扫描且已有账号与本地记录的平台，
+// 自动完成增量扫描、历史归属回溯与周额校准（不广播 ai.progress，不打扰前台界面）。
+func (e *Engine) RunSilentBootstrapIfNeeded(ctx context.Context, scope string) (spi.UsageRecoveryRunResult, bool) {
+	if e == nil || e.host == nil || e.repo == nil {
+		return spi.UsageRecoveryRunResult{}, false
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return spi.UsageRecoveryRunResult{}, false
+	}
+	e.recoveryMu.Lock()
+	if e.silentRecoveryRunning {
+		e.recoveryMu.Unlock()
+		return spi.UsageRecoveryRunResult{}, false
+	}
+	e.silentRecoveryRunning = true
+	e.recoveryMu.Unlock()
+	defer func() {
+		e.recoveryMu.Lock()
+		e.silentRecoveryRunning = false
+		e.recoveryMu.Unlock()
+	}()
+
+	sc := strings.ToLower(strings.TrimSpace(scope))
+	if sc == "" {
+		sc = "all"
+	}
+
+	var targets []spi.PlatformPlugin
+	for _, plug := range e.host.AllPlugins() {
+		if ctx != nil && ctx.Err() != nil {
+			return spi.UsageRecoveryRunResult{}, false
+		}
+		uc, okU := plug.(spi.UsageCapable)
+		if !okU {
+			continue
+		}
+		plat := strings.ToLower(strings.TrimSpace(plug.Descriptor().ID))
+		if sc != "all" && sc != plat {
+			continue
+		}
+		caps := uc.UsageCapabilities()
+		rc, hasRec := plug.(spi.UsageRecoveryCapable)
+		if !hasRec && (caps.SourceKind == "cloud" || caps.Mode == "credits_snapshot") {
+			continue
+		}
+		recState, _ := e.repo.GetUsageRecoveryState(ctx, plat)
+		if recState.BootstrappedAt > 0 {
+			e.markPlatformBootstrapped(plat)
+			continue
+		}
+		accs, _ := e.repo.ListAccounts(ctx, plat)
+		if len(accs) == 0 {
+			continue
+		}
+		if hasRec {
+			probe := rc.ProbeLocalUsageSources(ctx)
+			if probe.CandidateFiles == 0 && !probe.HasLocalData {
+				continue
+			}
+		}
+		targets = append(targets, plug)
+	}
+	if len(targets) == 0 {
+		return spi.UsageRecoveryRunResult{}, false
+	}
+
+	gs := e.repo.GetGlobalSettings(ctx)
+	nowMs := time.Now().UnixMilli()
+	out := spi.UsageRecoveryRunResult{
+		Scope:         sc,
+		CompletedAtMs: nowMs,
+		Platforms:     make([]spi.PlatformRecoveryRunResult, 0, len(targets)),
+	}
+	for _, plug := range targets {
+		if ctx != nil && ctx.Err() != nil {
+			break
+		}
+		uc := plug.(spi.UsageCapable)
+		resItem := e.runPlatformRecovery(ctx, plug, uc, gs.PricingMode, false, nowMs)
+		out.Platforms = append(out.Platforms, resItem)
+		out.TotalEvents += resItem.ParsedEvents
+		out.TotalAttributed += resItem.AttributedEvents
+		out.TotalUnattributed += resItem.UnattributedEvents
+		out.TotalCalibrated += resItem.CalibratedAccounts
+	}
+	out.CompletedAtMs = time.Now().UnixMilli()
+	if e.env != nil && e.env.Log != nil {
+		e.env.Log.Info(
+			"ai.usage",
+			"后台静默扫描本地记录完成: scope=%s platforms=%d events=%d attributed=%d calibrated=%d",
+			sc, len(out.Platforms), out.TotalEvents, out.TotalAttributed, out.TotalCalibrated,
+		)
+	}
+	return out, len(out.Platforms) > 0
+}
+
+// RunRecoveryScan 执行历史记录扫描、四级归属回溯与周额校准重建，完成后自动切入增量模式。
 func (e *Engine) RunRecoveryScan(ctx context.Context, req spi.UsageRecoveryRunReq) (spi.UsageRecoveryRunResult, error) {
 	if e == nil || e.host == nil || e.repo == nil {
 		return spi.UsageRecoveryRunResult{}, errors.New("用量引擎尚未初始化")
@@ -258,12 +385,14 @@ func (e *Engine) RunRecoveryScan(ctx context.Context, req spi.UsageRecoveryRunRe
 		uc := plug.(spi.UsageCapable)
 		label := spi.NonEmptyOr(d.DisplayName, plat)
 
-		e.host.BroadcastProgress(spi.ProgressEvent{
-			TaskID: taskID, Kind: "usage_recovery", Platform: plat,
-			CurrentLabel: label, Label: label,
-			Done: idx, Completed: idx, Total: len(targets),
-			Status: "running", Message: fmt.Sprintf("正在扫描并校准 %s 本地记录 (%d/%d)", label, idx+1, len(targets)),
-		})
+		if !req.Silent {
+			e.host.BroadcastProgress(spi.ProgressEvent{
+				TaskID: taskID, Kind: "usage_recovery", Platform: plat,
+				CurrentLabel: label, Label: label,
+				Done: idx, Completed: idx, Total: len(targets),
+				Status: "running", Message: fmt.Sprintf("正在扫描并校准 %s 本地记录 (%d/%d)", label, idx+1, len(targets)),
+			})
+		}
 
 		resItem := e.runPlatformRecovery(ctx, plug, uc, gs.PricingMode, req.ForceReparse, nowMs)
 		out.Platforms = append(out.Platforms, resItem)
@@ -274,12 +403,14 @@ func (e *Engine) RunRecoveryScan(ctx context.Context, req spi.UsageRecoveryRunRe
 	}
 
 	out.CompletedAtMs = time.Now().UnixMilli()
-	e.host.BroadcastProgress(spi.ProgressEvent{
-		TaskID: taskID, Kind: "usage_recovery", Label: "本地记录扫描与额度校准完成",
-		Done: len(targets), Completed: len(targets), Total: len(targets),
-		Succeeded: len(targets), Status: "completed",
-		Message: fmt.Sprintf("已扫描 %d 条记录，自动归属 %d 条，完成 %d 个账号周额校准", out.TotalEvents, out.TotalAttributed, out.TotalCalibrated),
-	})
+	if !req.Silent {
+		e.host.BroadcastProgress(spi.ProgressEvent{
+			TaskID: taskID, Kind: "usage_recovery", Label: "本地记录扫描与额度校准完成",
+			Done: len(targets), Completed: len(targets), Total: len(targets),
+			Succeeded: len(targets), Status: "completed",
+			Message: fmt.Sprintf("已扫描 %d 条记录，自动归属 %d 条，完成 %d 个账号周额校准", out.TotalEvents, out.TotalAttributed, out.TotalCalibrated),
+		})
+	}
 	return out, nil
 }
 
@@ -356,6 +487,7 @@ func (e *Engine) runPlatformRecovery(
 	recState.LastParsedEvents = item.ParsedEvents
 	recState.LastAttributedCount = item.AttributedEvents
 	_ = e.repo.SaveUsageRecoveryState(ctx, recState)
+	e.markPlatformBootstrapped(plat)
 
 	if e.host != nil {
 		e.host.BroadcastUsageUpdated(plat)

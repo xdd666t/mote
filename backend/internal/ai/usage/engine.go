@@ -109,6 +109,10 @@ type Engine struct {
 	caches      map[string]*platformScanCache
 	flights     map[string]*usageScanFlight
 	bgRefreshIn map[string]bool
+
+	recoveryMu            sync.Mutex
+	silentRecoveryRunning bool
+	bootstrappedPlatforms map[string]bool
 }
 
 func NewEngine(repo *store.Repository, env *hostenv.Env, host HostPort) *Engine {
@@ -117,15 +121,16 @@ func NewEngine(repo *store.Repository, env *hostenv.Env, host HostPort) *Engine 
 		cacheDir = filepath.Join(env.AppPaths.DataDir, "ai_usage")
 	}
 	return &Engine{
-		repo:        repo,
-		env:         env,
-		host:        host,
-		FX:          NewFXStore(cacheDir),
-		Timeline:    NewTimelineStore(cacheDir),
-		Calibrator:  NewQuotaCalibrator(cacheDir),
-		caches:      make(map[string]*platformScanCache),
-		flights:     make(map[string]*usageScanFlight),
-		bgRefreshIn: make(map[string]bool),
+		repo:                  repo,
+		env:                   env,
+		host:                  host,
+		FX:                    NewFXStore(cacheDir),
+		Timeline:              NewTimelineStore(cacheDir),
+		Calibrator:            NewQuotaCalibrator(cacheDir),
+		caches:                make(map[string]*platformScanCache),
+		flights:               make(map[string]*usageScanFlight),
+		bgRefreshIn:           make(map[string]bool),
+		bootstrappedPlatforms: make(map[string]bool),
 	}
 }
 

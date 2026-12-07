@@ -111,6 +111,7 @@ declare module "@mote/app-desktop-ipc" {
     "ai.usageWindowTarget": { platform: string; accountKey: string; tab: string };
     "ai.usageUpdated": { platform: string; updatedAtMs: number };
     "ai.usagePrefsUpdated": Record<string, unknown>;
+    "ai.usagePrefsReset": { mode: string };
   }
 }
 

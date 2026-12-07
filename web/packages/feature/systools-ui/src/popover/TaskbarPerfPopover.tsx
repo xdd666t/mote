@@ -13,7 +13,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { useAppEnvironment, useTraceState } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
 import { MoteBadge } from "@mote/core-design-system";
 import { SysToolsTraceKeys } from "../generated/traceKeys";
 import type {
@@ -58,7 +58,7 @@ export const TaskbarPerfPopover: React.FC = () => {
   );
   const [loading, setLoading] = useState(() => cachedPerfSnap === null);
   const [refreshing, setRefreshing] = useState(false);
-  const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
+  const [expandedGroup, setExpandedGroup] = useTraceString(SysToolsTraceKeys.systoolsPerfExpandedGroup);
   const [confirmKillPid, setConfirmKillPid] = useState<number | null>(null);
   const [killingPid, setKillingPid] = useState<number | null>(null);
   const [trimBusy, setTrimBusy] = useState(false);
@@ -416,7 +416,7 @@ export const TaskbarPerfPopover: React.FC = () => {
                           <button
                             type="button"
                             onClick={() =>
-                              setExpandedGroup((cur) => (cur === g.name ? null : g.name))
+                              setExpandedGroup((cur) => (cur === g.name ? "" : g.name))
                             }
                             className="flex min-w-0 flex-1 items-center gap-1 text-left cursor-pointer"
                             title={g.exePath || g.name}

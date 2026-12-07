@@ -9,8 +9,10 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
+import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput } from "@mote/core-design-system";
 import {
+  AITraceKeys,
   PlatformBrandIcon,
   getAIPlatformPlugin,
   type ClientStatus,
@@ -26,6 +28,7 @@ export interface LaunchDialogTarget {
 
 export interface AccountLaunchDialogProps {
   readonly target: LaunchDialogTarget | null;
+  readonly traceManager?: AppEnvironment["traceManager"];
   readonly client: ClientStatus | undefined;
   readonly settings: GlobalAISettings;
   readonly platformSettings?: Record<string, unknown>;
@@ -40,8 +43,12 @@ export interface AccountLaunchDialogProps {
 
 type LaunchModeKey = "restart" | "write_only" | "ide" | "cli" | "specified";
 
+const normalizeLaunchMode = (raw: string | undefined): LaunchModeKey =>
+  raw === "write_only" || raw === "ide" || raw === "cli" || raw === "specified" ? raw : "restart";
+
 export const AccountLaunchDialog: React.FC<AccountLaunchDialogProps> = ({
   target,
+  traceManager,
   client,
   settings,
   platformSettings,
@@ -53,15 +60,28 @@ export const AccountLaunchDialog: React.FC<AccountLaunchDialogProps> = ({
   onSaveCustomPath,
   onCopyText,
 }) => {
-  const [mode, setMode] = useState<LaunchModeKey>("restart");
-  const [workDir, setWorkDir] = useState("");
+  const [mode, setModeState] = useState<LaunchModeKey>(() =>
+    normalizeLaunchMode(traceManager?.get(AITraceKeys.aiLaunchDialogMode)),
+  );
+  const [workDir, setWorkDirState] = useState<string>(
+    () => traceManager?.get(AITraceKeys.aiLaunchDialogWorkdir) ?? "",
+  );
   const [savingPath, setSavingPath] = useState(false);
+
+  const setMode = (next: LaunchModeKey) => {
+    setModeState(next);
+    traceManager?.set(AITraceKeys.aiLaunchDialogMode, next);
+  };
+  const setWorkDir = (next: string) => {
+    setWorkDirState(next);
+    traceManager?.set(AITraceKeys.aiLaunchDialogWorkdir, next);
+  };
 
   useEffect(() => {
     if (!target) return;
-    setMode("restart");
-    setWorkDir("");
-  }, [target]);
+    setModeState(normalizeLaunchMode(traceManager?.get(AITraceKeys.aiLaunchDialogMode)));
+    setWorkDirState(traceManager?.get(AITraceKeys.aiLaunchDialogWorkdir) ?? "");
+  }, [target, traceManager]);
 
   if (!target) return null;
 

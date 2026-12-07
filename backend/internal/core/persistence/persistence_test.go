@@ -336,3 +336,64 @@ func TestStoreDynamicPrefixTracePersistenceAndReopen(t *testing.T) {
 		t.Fatalf("dynamic trace keys not restored after reopen: filter=%q sub=%q", reopened.ReadTrace("demo.tab_filter_alpha"), reopened.ReadTrace("demo.sub_tab_alpha"))
 	}
 }
+
+func TestStorePortableSnapshotAndReplacePortableTrace(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "portable.db")
+	store, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore failed: %v", err)
+	}
+	defer store.Close()
+
+	if err = store.RegisterTraceNamespace(contract.TraceNamespace{
+		Prefix:          "demo",
+		Defaults:        map[string]string{"demo.tab": "a", "demo.last_path": ""},
+		DynamicPrefixes: []string{"demo.filter_"},
+		NonPortableKeys: []string{"demo.last_path"},
+	}); err != nil {
+		t.Fatalf("RegisterTraceNamespace failed: %v", err)
+	}
+
+	_, err = store.WriteTraceBatch(context.Background(), map[string]string{
+		"shell.last_file_dir": `D:\LocalOnly`,
+		"demo.last_path":      `C:\LocalFile.txt`,
+		"demo.tab":            "b",
+		"demo.filter_old":     "stale",
+	}, 1000)
+	if err != nil {
+		t.Fatalf("WriteTraceBatch failed: %v", err)
+	}
+
+	portable := store.PortableTraceSnapshot()
+	if _, leaked := portable["shell.last_file_dir"]; leaked {
+		t.Fatal("core non-portable path leaked into PortableTraceSnapshot")
+	}
+	if _, leaked := portable["demo.last_path"]; leaked {
+		t.Fatal("module non-portable path leaked into PortableTraceSnapshot")
+	}
+	if portable["demo.tab"] != "b" || portable["demo.filter_old"] != "stale" {
+		t.Fatalf("expected portable keys preserved, got %#v", portable)
+	}
+
+	// ReplacePortableTrace 应保留本机非便携键、复位未包含的静态键、清除旧动态键并写入新便携键
+	replaced, err := store.ReplacePortableTrace(context.Background(), map[string]string{
+		"shell.last_file_dir": `Z:\Foreign`,
+		"demo.last_path":      `Z:\Foreign.txt`,
+		"demo.filter_new":     "fresh",
+	}, 2000)
+	if err != nil {
+		t.Fatalf("ReplacePortableTrace failed: %v", err)
+	}
+	if replaced["shell.last_file_dir"] != `D:\LocalOnly` || replaced["demo.last_path"] != `C:\LocalFile.txt` {
+		t.Fatalf("non-portable local paths must be preserved during replace, got %#v", replaced)
+	}
+	if replaced["demo.tab"] != "a" {
+		t.Fatalf("missing static key should reset to default 'a', got %q", replaced["demo.tab"])
+	}
+	if _, exists := replaced["demo.filter_old"]; exists {
+		t.Fatalf("stale dynamic key should be cleared during replace: %#v", replaced)
+	}
+	if replaced["demo.filter_new"] != "fresh" {
+		t.Fatalf("new dynamic key missing after replace: %#v", replaced)
+	}
+}

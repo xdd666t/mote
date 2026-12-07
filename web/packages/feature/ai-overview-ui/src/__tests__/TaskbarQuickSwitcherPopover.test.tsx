@@ -4,6 +4,7 @@ import { AppEnvironmentProvider, type BackendClient } from "@mote/app-desktop-ip
 import type { OperationTraceManager } from "@mote/core-persistence";
 import {
   AI_CURRENT_FIRST_TRACE_KEY,
+  AITraceKeys,
   registerAIPlatformPlugin,
   tabFilterTraceKey,
   unregisterAIPlatformPlugin,
@@ -560,5 +561,86 @@ describe("PopoverPlatformHeader", () => {
     const beforeWheel = currentScrollLeft;
     fireEvent.wheel(tablist, { deltaY: -40 });
     expect(currentScrollLeft).toBe(beforeWheel - 40);
+  });
+
+  it("restores last selected platform tab from OperationTrace and persists tab switches", async () => {
+    const alphaDesc: PlatformDescriptor = {
+      ...MOCK_OVERVIEW.catalog[0]!,
+      id: "alpha",
+      displayName: "Alpha AI",
+      shortName: "Alpha",
+      microCode: "AL",
+      order: 1,
+    };
+    const betaDesc: PlatformDescriptor = {
+      ...MOCK_OVERVIEW.catalog[0]!,
+      id: "beta",
+      displayName: "Beta AI",
+      shortName: "Beta",
+      microCode: "BT",
+      order: 2,
+    };
+    const twoPlatOverview: OverviewSnapshot = {
+      ...MOCK_OVERVIEW,
+      catalog: [alphaDesc, betaDesc],
+      platforms: [
+        {
+          ...MOCK_OVERVIEW.platforms[0]!,
+          descriptor: alphaDesc,
+          summary: { ...MOCK_OVERVIEW.platforms[0]!.summary, platform: "alpha" },
+          accounts: [
+            { ...MOCK_OVERVIEW.platforms[0]!.accounts[0]!, id: "a-1", platform: "alpha", title: "alpha@dev" },
+          ],
+        },
+        {
+          ...MOCK_OVERVIEW.platforms[0]!,
+          descriptor: betaDesc,
+          summary: { ...MOCK_OVERVIEW.platforms[0]!.summary, platform: "beta" },
+          accounts: [
+            { ...MOCK_OVERVIEW.platforms[0]!.accounts[0]!, id: "b-1", platform: "beta", title: "beta@dev" },
+          ],
+        },
+      ],
+    };
+
+    const call = vi.fn(async (method: string) => (method === "ai.getOverview" ? twoPlatOverview : { ok: true }));
+    const backend = {
+      call,
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    const traces: Record<string, string> = {
+      [AITraceKeys.aiTaskbarActivePlatform]: "beta",
+      "shell.pinned_routes": "alpha,beta",
+    };
+    const setSpy = vi.fn((k: string, v: string) => {
+      traces[k] = v;
+    });
+    const flushSpy = vi.fn();
+    const traceManager = {
+      get: (k: string) => traces[k] ?? "",
+      set: setSpy,
+      flush: flushSpy,
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager }}>
+        <TaskbarQuickSwitcherPopover />
+      </AppEnvironmentProvider>,
+    );
+
+    // 应直接恢复为持久化的 beta，而不是默认第一个 alpha
+    await waitFor(() => {
+      expect(screen.getByTestId("popover-account-b-1")).toBeTruthy();
+    });
+
+    // 切换到 alpha 后应同步写入 traceManager + flush + RPC
+    fireEvent.click(screen.getByTestId("popover-tab-alpha"));
+    expect(setSpy).toHaveBeenCalledWith(AITraceKeys.aiTaskbarActivePlatform, "alpha");
+    expect(flushSpy).toHaveBeenCalledWith({ keepalive: true });
+    expect(call).toHaveBeenCalledWith("ai.setTaskbarPopoverPlatform", { platform: "alpha" });
   });
 });

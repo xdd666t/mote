@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from "react";
 import {
-  Bot,
   ExternalLink,
   KeyRound,
   MoreHorizontal,
@@ -39,7 +38,6 @@ import {
 } from "../types";
 
 export interface RadarStudioProps {
-  readonly onCreateTaskFromOffer: (offer: OfferItem) => void;
   readonly onCreateVaultKeyFromOffer: (offer: OfferItem) => void;
 }
 
@@ -58,7 +56,6 @@ const CAT_LABELS: Record<OfferCategory, string> = {
 };
 
 export const RadarStudio: React.FC<RadarStudioProps> = ({
-  onCreateTaskFromOffer,
   onCreateVaultKeyFromOffer,
 }) => {
   const env = useAppEnvironment();
@@ -85,7 +82,18 @@ export const RadarStudio: React.FC<RadarStudioProps> = ({
   );
   const onlyDiff = onlyDiffStr === "true";
 
-  const [hideIgnored, setHideIgnored] = useState(true);
+  const [hideIgnoredStr, setHideIgnoredStr] = useTraceState<string>(
+    FreebiesTraceKeys.freebiesRadarHideIgnored,
+    (v) => (v === "false" ? "false" : "true"),
+  );
+  const hideIgnored = hideIgnoredStr !== "false";
+  const setHideIgnored = (next: boolean | ((prev: boolean) => boolean)) => {
+    setHideIgnoredStr((prev) => {
+      const cur = prev !== "false";
+      const resolved = typeof next === "function" ? next(cur) : next;
+      return resolved ? "true" : "false";
+    });
+  };
   const [feedsDialogOpen, setFeedsDialogOpen] = useState(false);
   const [customOfferOpen, setCustomOfferOpen] = useState(false);
 
@@ -397,15 +405,6 @@ export const RadarStudio: React.FC<RadarStudioProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1">
-                    <MoteButton
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 px-2 text-[11px]"
-                      icon={<Bot size={12} />}
-                      onClick={() => onCreateTaskFromOffer(offer)}
-                    >
-                      一键托管
-                    </MoteButton>
                     <MoteButton
                       size="sm"
                       variant="ghost"

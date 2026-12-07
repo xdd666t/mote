@@ -77,46 +77,6 @@ func TestParseAihotMarkdown(t *testing.T) {
 	}
 }
 
-func TestParseCurlCommandBashAndCmd(t *testing.T) {
-	bashCurl := `curl 'https://relay.example.com/api/user/checkin' \
-  -X POST \
-  -H 'Accept: application/json' \
-  -H 'Cookie: session=abc123; theme=dark' \
-  -H 'Authorization: Bearer sk-secret-token' \
-  -H 'New-Api-User: 42' \
-  -H 'X-Custom-Token: tok999' \
-  --data-raw '{"source":"web"}'`
-
-	res, err := ParseCurlCommand(bashCurl)
-	if err != nil {
-		t.Fatalf("ParseCurlCommand bash failed: %v", err)
-	}
-	if res.HTTPConfig.Method != "POST" || res.HTTPConfig.URL != "https://relay.example.com/api/user/checkin" {
-		t.Fatalf("unexpected http config: %+v", res.HTTPConfig)
-	}
-	if res.HTTPConfig.BalanceURL != "https://relay.example.com/api/user/self" {
-		t.Fatalf("expected auto NewAPI balance URL, got %q", res.HTTPConfig.BalanceURL)
-	}
-	if res.ExtractedSecrets.Cookie != "session=abc123; theme=dark" || res.ExtractedSecrets.UserID != "42" {
-		t.Fatalf("unexpected secrets: %+v", res.ExtractedSecrets)
-	}
-	if res.HTTPConfig.Headers["New-Api-User"] != "{{userId}}" || res.HTTPConfig.Headers["X-Custom-Token"] != "{{header:X-Custom-Token}}" {
-		t.Fatalf("sensitive headers must become placeholders: %+v", res.HTTPConfig.Headers)
-	}
-	if _, leaked := res.HTTPConfig.Headers["Cookie"]; leaked {
-		t.Fatal("Cookie header must not remain in reusable HTTPConfig")
-	}
-
-	cmdCurl := "curl ^\"https://api.example.com/sign^\" ^\n  -H ^\"Authorization: Bearer cmd-tok^\" ^\n  -d ^\"ok=1^\""
-	cmdRes, err := ParseCurlCommand(cmdCurl)
-	if err != nil {
-		t.Fatalf("ParseCurlCommand cmd failed: %v", err)
-	}
-	if cmdRes.HTTPConfig.Method != "POST" || cmdRes.ExtractedSecrets.Authorization != "Bearer cmd-tok" {
-		t.Fatalf("unexpected cmd parse: %+v", cmdRes)
-	}
-}
-
 func TestFeedSyncGzipETagAndDiff(t *testing.T) {
 	version := 1
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +105,7 @@ func TestFeedSyncGzipETagAndDiff(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rt := newTestRuntime(t, nil, nil)
+	rt := newTestRuntime(t, nil)
 	ctx := context.Background()
 	feed, err := rt.UpsertFeed(ctx, FeedSource{
 		ID:          "test-feed",
@@ -179,7 +139,7 @@ func TestFeedSyncGzipETagAndDiff(t *testing.T) {
 	}
 }
 
-func newTestRuntime(t *testing.T, host interface{}, aiProv interface{}) *Runtime {
+func newTestRuntime(t *testing.T, aiProv interface{}) *Runtime {
 	t.Helper()
 	dir := t.TempDir()
 	paths := foundation.AppPaths{
@@ -203,9 +163,6 @@ func newTestRuntime(t *testing.T, host interface{}, aiProv interface{}) *Runtime
 		Vault:  vault,
 		Logger: logging.NewLogger(100),
 	}
-	if h, ok := host.(sessionHostIface); ok {
-		deps.SessionHost = h
-	}
 	if a, ok := aiProv.(aiCheckinIface); ok {
 		deps.AICheckins = a
 	}
@@ -214,16 +171,8 @@ func newTestRuntime(t *testing.T, host interface{}, aiProv interface{}) *Runtime
 		t.Fatalf("NewRuntime failed: %v", err)
 	}
 	t.Cleanup(func() { _ = rt.Shutdown(context.Background()) })
-	// 缩短测试中调度抖动
 	_, _ = rt.UpdatePolicy(context.Background(), PolicyConfig{
-		AutoCheckinEnabled:   true,
-		WindowStart:          "08:30",
-		WindowEnd:            "10:30",
-		MinJitterSec:         1,
-		MaxJitterSec:         1,
-		CircuitThreshold:     2,
 		AutoRefreshFeedHours: 6,
-		LogRetentionCount:    100,
 	})
 	_ = time.Second
 	return rt

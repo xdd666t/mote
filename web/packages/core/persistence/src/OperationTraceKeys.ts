@@ -5,9 +5,13 @@ export const DefaultOperationTraceValues = {
   "settings.active_tab": "general",
   "settings.backup_sub_tab": "webdav",
   "settings.close_to_tray": "true",
+  "settings.diagnostics_level": "ALL",
+  "settings.diagnostics_query": "",
   "settings.font_size": "14",
   "settings.theme_mode": "system",
   "settings.ui_scale": "100",
+  "settings.webdav_restore_mode": "merge",
+  "settings.webdav_show_backups": "false",
   "shell.active_route": "ai-overview",
   "shell.last_file_dir": "",
   "shell.last_save_dir": "",
@@ -18,6 +22,7 @@ export const DefaultOperationTraceValues = {
   "toolbox.search_query": "",
   "updater.auto_check": "true",
   "updater.skipped_version": "",
+  "updater.snoozed_versions": "",
 } as const;
 
 export interface CoreOperationTraceKeyMap {
@@ -25,9 +30,13 @@ export interface CoreOperationTraceKeyMap {
   "settings.active_tab": string;
   "settings.backup_sub_tab": string;
   "settings.close_to_tray": string;
+  "settings.diagnostics_level": string;
+  "settings.diagnostics_query": string;
   "settings.font_size": string;
   "settings.theme_mode": string;
   "settings.ui_scale": string;
+  "settings.webdav_restore_mode": string;
+  "settings.webdav_show_backups": string;
   "shell.active_route": string;
   "shell.last_file_dir": string;
   "shell.last_save_dir": string;
@@ -38,6 +47,7 @@ export interface CoreOperationTraceKeyMap {
   "toolbox.search_query": string;
   "updater.auto_check": string;
   "updater.skipped_version": string;
+  "updater.snoozed_versions": string;
 }
 
 export type CoreOperationTraceKey = keyof CoreOperationTraceKeyMap;
@@ -47,9 +57,13 @@ export const OperationTraceKeys = {
   settingsActiveTab: "settings.active_tab",
   settingsBackupSubTab: "settings.backup_sub_tab",
   settingsCloseToTray: "settings.close_to_tray",
+  settingsDiagnosticsLevel: "settings.diagnostics_level",
+  settingsDiagnosticsQuery: "settings.diagnostics_query",
   settingsFontSize: "settings.font_size",
   settingsThemeMode: "settings.theme_mode",
   settingsUIScale: "settings.ui_scale",
+  settingsWebdavRestoreMode: "settings.webdav_restore_mode",
+  settingsWebdavShowBackups: "settings.webdav_show_backups",
   shellActiveRoute: "shell.active_route",
   shellLastFileDir: "shell.last_file_dir",
   shellLastSaveDir: "shell.last_save_dir",
@@ -60,4 +74,5 @@ export const OperationTraceKeys = {
   toolboxSearchQuery: "toolbox.search_query",
   updaterAutoCheck: "updater.auto_check",
   updaterSkippedVersion: "updater.skipped_version",
+  updaterSnoozedVersions: "updater.snoozed_versions",
 } as const satisfies Record<string, CoreOperationTraceKey>;

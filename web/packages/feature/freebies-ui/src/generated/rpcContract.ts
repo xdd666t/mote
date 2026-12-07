@@ -4,33 +4,15 @@ declare module "@mote/app-desktop-ipc" {
   interface RpcMethodMap {
     "freebies.snapshot": { req: Record<string, never>; resp: Record<string, unknown> };
     "freebies.triggerAICheckinAll": { req: { platformId: string }; resp: Record<string, unknown> };
+    "freebies.runAllDueCheckins": { req: Record<string, never>; resp: Record<string, unknown> };
     "freebies.refreshFeeds": { req: { feedId?: string; force?: boolean }; resp: { results: unknown[] } };
     "freebies.upsertFeed": { req: Record<string, unknown>; resp: Record<string, unknown> };
     "freebies.deleteFeed": { req: { id: string }; resp: { ok: boolean } };
     "freebies.setOfferState": { req: Record<string, unknown>; resp: { ok: boolean } };
     "freebies.upsertCustomOffer": { req: Record<string, unknown>; resp: Record<string, unknown> };
     "freebies.deleteCustomOffer": { req: { id: string }; resp: { ok: boolean } };
-    "freebies.parseCurl": { req: { raw: string }; resp: Record<string, unknown> };
-    "freebies.smartSetupSite": { req: { input?: string; offerId?: string; accountLabel?: string }; resp: Record<string, unknown> };
-    "freebies.pollLoginCapture": { req: { accountId: string; forceConfirm?: boolean }; resp: Record<string, unknown> };
-    "freebies.quickAddAccount": { req: { taskId: string; label?: string }; resp: Record<string, unknown> };
-    "freebies.upsertTask": { req: Record<string, unknown>; resp: Record<string, unknown> };
-    "freebies.deleteTask": { req: { id: string }; resp: { ok: boolean } };
-    "freebies.upsertAccount": { req: Record<string, unknown>; resp: Record<string, unknown> };
-    "freebies.deleteAccount": { req: { id: string; clearSession?: boolean }; resp: { ok: boolean } };
-    "freebies.runAccountCheckin": { req: { accountId: string }; resp: { account: Record<string, unknown>; log: Record<string, unknown> } };
-    "freebies.runTaskCheckin": { req: { taskId: string }; resp: Record<string, unknown> };
-    "freebies.runAllDueCheckins": { req: { includeAI?: boolean }; resp: Record<string, unknown> };
-    "freebies.resetAccountCircuit": { req: { accountId: string }; resp: Record<string, unknown> };
-    "freebies.clearLogs": { req: Record<string, never>; resp: { ok: boolean } };
-    "freebies.openLoginCapture": { req: { accountId: string; startUrl?: string }; resp: { ok: boolean } };
-    "freebies.captureAccountSession": { req: { accountId: string; targetUrl?: string; localStorageKeys?: string[]; sessionStoreKeys?: string[]; closeAfter?: boolean }; resp: { account: Record<string, unknown>; cookieCount: number } };
-    "freebies.confirmHumanAction": { req: { accountId: string }; resp: Record<string, unknown> };
-    "freebies.closeSessionWindow": { req: { accountId: string }; resp: { ok: boolean } };
-    "freebies.clearAccountSessionData": { req: { accountId: string }; resp: { ok: boolean } };
     "freebies.upsertVaultKey": { req: Record<string, unknown>; resp: Record<string, unknown> };
     "freebies.smartImportVaultKey": { req: Record<string, unknown>; resp: Record<string, unknown> };
-    "freebies.syncVaultKeysFromTasks": { req: Record<string, never>; resp: Record<string, unknown> };
     "freebies.deleteVaultKey": { req: { id: string }; resp: { ok: boolean } };
     "freebies.probeVaultKey": { req: { id: string }; resp: Record<string, unknown> };
     "freebies.probeAllVaultKeys": { req: Record<string, never>; resp: { total: number; healthy: number } };
@@ -43,8 +25,6 @@ declare module "@mote/app-desktop-ipc" {
 
   interface BackendEventTopicMap {
     "freebies.updated": { updatedAtMs: number };
-    "freebies.progress": Record<string, unknown>;
-    "freebies.humanActionRequired": { accountId: string; taskId: string; taskName: string; accountLabel: string; reason: string; windowOpen: boolean };
     "freebies.navigateTool": { tool: string };
   }
 }

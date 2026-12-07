@@ -8,8 +8,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -40,13 +38,6 @@ type windowInfo struct {
 	LimitWindowSeconds *int64   `json:"limit_window_seconds"`
 	ResetAfterSeconds  *int64   `json:"reset_after_seconds"`
 	ResetAt            *int64   `json:"reset_at"`
-}
-
-type accountCheckMeta struct {
-	PlanType                string
-	SubscriptionActiveUntil string
-	AccountName             string
-	AccountStructure        string
 }
 
 func isDeviceLimitMessage(body []byte) bool {
@@ -146,22 +137,30 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 	}
 
 	nowMs := time.Now().UnixMilli()
+	tokenIdent := ExtractIdentity(creds.IDToken, creds.AccessToken)
 	var meta accountCheckMeta
 	shouldCheck := pl.PlanType == "" || pl.SubscriptionActiveUntil == "" || force || (nowMs-pl.LastAccountCheckAt >= codexAccountCheckTTL.Milliseconds())
 	if shouldCheck {
-		meta = p.fetchAccountCheck(ctx, creds.AccessToken, accountHeader)
-		if meta.PlanType == "" || meta.SubscriptionActiveUntil == "" {
-			sub := p.fetchSubscriptionFallback(ctx, creds.AccessToken, accountHeader)
+		meta = p.fetchAccountCheck(ctx, creds.AccessToken, accountHeader, pl.OrganizationID)
+		if !meta.FreeWithoutActiveSub {
+			subAccID := spi.NonEmptyOr(meta.AccountID, accountHeader)
+			sub := p.fetchSubscriptions(ctx, creds.AccessToken, subAccID)
+			// 优先采用工作区 subscriptions 真实到期时间；失败时回退 accounts/check 权益到期时间
+			meta.SubscriptionActiveUntil = spi.NonEmptyOr(sub.SubscriptionActiveUntil, meta.SubscriptionActiveUntil)
 			meta.PlanType = spi.NonEmptyOr(meta.PlanType, sub.PlanType)
-			meta.SubscriptionActiveUntil = spi.NonEmptyOr(meta.SubscriptionActiveUntil, sub.SubscriptionActiveUntil)
 		}
 		pl.LastAccountCheckAt = nowMs
 	}
 	if p.svc.Host != nil {
 		p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
 	}
+	pl.AccountID = spi.NonEmptyOr(pl.AccountID, meta.AccountID)
 	pl.PlanType = spi.NonEmptyOr(spi.NonEmptyOr(strings.TrimSpace(planType), meta.PlanType), pl.PlanType)
-	pl.SubscriptionActiveUntil = spi.NonEmptyOr(meta.SubscriptionActiveUntil, pl.SubscriptionActiveUntil)
+	if meta.FreeWithoutActiveSub {
+		pl.SubscriptionActiveUntil = ""
+	} else {
+		pl.SubscriptionActiveUntil = spi.NonEmptyOr(meta.SubscriptionActiveUntil, spi.NonEmptyOr(pl.SubscriptionActiveUntil, tokenIdent.SubscriptionActiveUntil))
+	}
 	pl.AccountName = spi.NonEmptyOr(meta.AccountName, pl.AccountName)
 	pl.AccountStructure = spi.NonEmptyOr(meta.AccountStructure, pl.AccountStructure)
 	pl.TokenRevoked = false
@@ -250,120 +249,6 @@ func (p *Plugin) fetchUsage(ctx context.Context, pl Payload, accessToken, chatgp
 		return nil, "", resp.StatusCode, 0, fmt.Errorf("解析 Codex 配额响应失败: %w", err)
 	}
 	return normalizeQuota(&ur), ur.PlanType, resp.StatusCode, 0, nil
-}
-
-func (p *Plugin) fetchAccountCheck(ctx context.Context, accessToken, chatgptAccountID string) accountCheckMeta {
-	if strings.TrimSpace(p.CheckURL) == "" || accessToken == "" {
-		return accountCheckMeta{}
-	}
-	checkURL := p.CheckURL
-	if parsed, err := url.Parse(checkURL); err == nil {
-		q := parsed.Query()
-		if q.Get("timezone_offset_min") == "" {
-			_, offsetSec := time.Now().Zone()
-			q.Set("timezone_offset_min", strconv.Itoa(-offsetSec/60))
-			parsed.RawQuery = q.Encode()
-			checkURL = parsed.String()
-		}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, checkURL, nil)
-	if err != nil {
-		return accountCheckMeta{}
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Referer", webReferer)
-	req.Header.Set("User-Agent", webUserAgent)
-	req.Header.Set("x-openai-target-path", "/backend-api/accounts/check/v4-2023-04-27")
-	req.Header.Set("x-openai-target-route", "/backend-api/accounts/check/v4-2023-04-27")
-	if chatgptAccountID != "" {
-		req.Header.Set("ChatGPT-Account-Id", chatgptAccountID)
-	}
-	resp, err := p.svc.Host.HTTPClient().Do(req)
-	if err != nil {
-		return accountCheckMeta{}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return accountCheckMeta{}
-	}
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
-	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
-		return accountCheckMeta{}
-	}
-	accounts, _ := doc["accounts"].(map[string]any)
-	var entry map[string]any
-	if chatgptAccountID != "" {
-		entry, _ = accounts[chatgptAccountID].(map[string]any)
-	}
-	if entry == nil {
-		for k, v := range accounts {
-			if k != "default" {
-				if m, ok := v.(map[string]any); ok {
-					entry = m
-					break
-				}
-			}
-		}
-	}
-	if entry == nil {
-		return accountCheckMeta{}
-	}
-	var meta accountCheckMeta
-	if accObj, ok := entry["account"].(map[string]any); ok {
-		meta.PlanType = hostenv.FirstString(accObj, "plan_type")
-		meta.AccountName = hostenv.FirstString(accObj, "name")
-		meta.AccountStructure = hostenv.FirstString(accObj, "structure")
-	}
-	if ent, ok := entry["entitlement"].(map[string]any); ok {
-		meta.SubscriptionActiveUntil = hostenv.FirstString(ent, "expires_at", "active_until")
-		meta.PlanType = spi.NonEmptyOr(meta.PlanType, hostenv.FirstString(ent, "subscription_plan"))
-	}
-	return meta
-}
-
-func (p *Plugin) fetchSubscriptionFallback(ctx context.Context, accessToken, chatgptAccountID string) accountCheckMeta {
-	if strings.TrimSpace(p.SubscriptionsURL) == "" || accessToken == "" {
-		return accountCheckMeta{}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.SubscriptionsURL, nil)
-	if err != nil {
-		return accountCheckMeta{}
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Accept", "application/json")
-	p.applyAuthHeaders(ctx, req)
-	if chatgptAccountID != "" {
-		req.Header.Set("ChatGPT-Account-Id", chatgptAccountID)
-	}
-	resp, err := p.svc.Host.HTTPClient().Do(req)
-	if err != nil {
-		return accountCheckMeta{}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return accountCheckMeta{}
-	}
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
-	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
-		return accountCheckMeta{}
-	}
-	var meta accountCheckMeta
-	meta.PlanType = hostenv.FirstString(doc, "plan_type", "subscription_plan")
-	meta.SubscriptionActiveUntil = hostenv.FirstString(doc, "active_until", "expires_at", "current_period_end")
-	if meta.PlanType == "" || meta.SubscriptionActiveUntil == "" {
-		if items, ok := doc["subscriptions"].([]any); ok {
-			for _, it := range items {
-				if m, ok := it.(map[string]any); ok {
-					meta.PlanType = spi.NonEmptyOr(meta.PlanType, hostenv.FirstString(m, "plan_type", "subscription_plan"))
-					meta.SubscriptionActiveUntil = spi.NonEmptyOr(meta.SubscriptionActiveUntil, hostenv.FirstString(m, "active_until", "expires_at", "current_period_end"))
-				}
-			}
-		}
-	}
-	return meta
 }
 
 func normalizeQuota(ur *usageResponse) *Quota {

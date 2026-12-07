@@ -282,8 +282,24 @@ func (s *Service) ExportRecycled(ctx context.Context, recycleIDs []string, passp
 func (s *Service) ExportSyncBundle(ctx context.Context) spi.PortableBundleV2 {
 	bundle, _ := s.BuildPortableBundle(ctx, "all", nil, "sync", false)
 	gs := s.repo.GetGlobalSettings(ctx)
+	// 本机客户端绝对路径与本机备份时间戳仅限本机生效，不参与跨机同步
+	gs.CustomClientPaths = nil
+	gs.AutoBackup.LastBackupAt = 0
 	bundle.GlobalSettings = &gs
-	bundle.PlatformSettings = s.repo.ListAllPlatformSettings(ctx)
+	rawPlatformSettings := s.repo.ListAllPlatformSettings(ctx)
+	if len(rawPlatformSettings) > 0 {
+		sanitized := make(map[string]json.RawMessage, len(rawPlatformSettings))
+		for plat, raw := range rawPlatformSettings {
+			cleaned := stripMachineLocalPlatformSettingPaths(raw)
+			if plug, ok := s.host.Plugin(plat); ok {
+				if san, ok := plug.(spi.SettingsSyncSanitizer); ok {
+					cleaned = san.SanitizeSyncedSettings(cleaned, nil)
+				}
+			}
+			sanitized[plat] = cleaned
+		}
+		bundle.PlatformSettings = sanitized
+	}
 	bundle.WakeupTasks, _ = s.repo.ListWakeupTasks(ctx, "all")
 	s.exportInfraIntoBundle(ctx, &bundle)
 	return bundle
@@ -420,15 +436,17 @@ func (s *Service) ApplySyncBundle(ctx context.Context, incoming spi.PortableBund
 	if incoming.GlobalSettings != nil {
 		localGS := s.repo.GetGlobalSettings(ctx)
 		nextGS := *incoming.GlobalSettings
-		nextGS.CustomClientPaths = mergeCustomClientPaths(localGS.CustomClientPaths, incoming.GlobalSettings.CustomClientPaths)
+		// 本机客户端路径与上次自动备份时间无条件保留目标机本地值，严禁被远端机器路径污染
+		nextGS.CustomClientPaths = cloneStringMap(localGS.CustomClientPaths)
 		nextGS.AutoBackup.LastBackupAt = localGS.AutoBackup.LastBackupAt
 		_ = s.repo.SaveGlobalSettings(ctx, nextGS)
 	}
 	for plat, raw := range incoming.PlatformSettings {
-		finalRaw := raw
+		localRaw := s.repo.GetPlatformSettings(ctx, plat)
+		finalRaw := preserveLocalPlatformSettingPaths(raw, localRaw)
 		if plug, ok := s.host.Plugin(plat); ok {
 			if san, ok := plug.(spi.SettingsSyncSanitizer); ok {
-				finalRaw = san.SanitizeSyncedSettings(raw, s.repo.GetPlatformSettings(ctx, plat))
+				finalRaw = san.SanitizeSyncedSettings(finalRaw, localRaw)
 			}
 		}
 		_ = s.repo.SavePlatformSettings(ctx, plat, finalRaw)

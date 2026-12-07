@@ -17,28 +17,20 @@ func Contract() contract.FeatureContract {
 		Trace: &contract.TraceNamespace{
 			Prefix: "systools",
 			Defaults: map[string]string{
-				"systools.active_tool":        "taskbar-monitor",
-				"systools.unlocker_last_path": "",
-				"systools.ports_proto":        "ALL",
-				"systools.ports_query":        "",
-				"systools.ports_auto_refresh": "false",
-				"systools.env_query":          "",
-				"systools.perf_sort_by":       "mem",
+				"systools.active_tool":           "taskbar-monitor",
+				"systools.unlocker_last_path":    "",
+				"systools.unlocker_show_details": "false",
+				"systools.ports_proto":           "ALL",
+				"systools.ports_query":           "",
+				"systools.ports_auto_refresh":    "false",
+				"systools.env_query":             "",
+				"systools.net_active_tab":        "conns",
+				"systools.net_port_query":        "",
+				"systools.perf_sort_by":          "mem",
+				"systools.perf_expanded_group":   "",
 			},
-			Migrate: func(raw map[string]string, target map[string]string) {
-				pairs := [][2]string{
-					{"sysgeek.ports_proto", "systools.ports_proto"},
-					{"sysgeek.ports_query", "systools.ports_query"},
-					{"sysgeek.ports_auto_refresh", "systools.ports_auto_refresh"},
-					{"sysgeek.env_query", "systools.env_query"},
-				}
-				for _, kv := range pairs {
-					if target[kv[1]] == "" || target[kv[1]] == "ALL" || target[kv[1]] == "false" {
-						if oldVal, ok := raw[kv[0]]; ok && oldVal != "" {
-							target[kv[1]] = oldVal
-						}
-					}
-				}
+			NonPortableKeys: []string{
+				"systools.unlocker_last_path",
 			},
 		},
 		EventTopics: []contract.EventTopicEntry{

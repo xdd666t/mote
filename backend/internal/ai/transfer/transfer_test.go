@@ -456,8 +456,11 @@ func TestSyncBundleRoundTripInfraAndCustomPathsMerge(t *testing.T) {
 	if len(bundle.Proxies) != 1 || bundle.Proxies[0].Password != "proxy-secret-99" {
 		t.Fatalf("expected decrypted proxy password in sync bundle: %+v", bundle.Proxies)
 	}
-	if len(bundle.Instances) != 1 || bundle.Instances[0].WorkDir != `D:\Workspace\proj` {
-		t.Fatalf("expected managed instance in sync bundle: %+v", bundle.Instances)
+	if bundle.GlobalSettings != nil && len(bundle.GlobalSettings.CustomClientPaths) != 0 {
+		t.Fatalf("machine-local CustomClientPaths must not be exported in sync bundle: %+v", bundle.GlobalSettings.CustomClientPaths)
+	}
+	if len(bundle.Instances) != 1 || bundle.Instances[0].WorkDir != "" || bundle.Instances[0].ProfileDir != "" {
+		t.Fatalf("expected managed instance without machine-local paths in sync bundle: %+v", bundle.Instances)
 	}
 	if len(bundle.CheckinSchedules) != 1 {
 		t.Fatalf("expected checkin schedule in sync bundle")
@@ -494,8 +497,8 @@ func TestSyncBundleRoundTripInfraAndCustomPathsMerge(t *testing.T) {
 	}
 
 	afterGS := dstRepo.GetGlobalSettings(ctx)
-	if afterGS.CustomClientPaths["alpha"] != `C:\Local\alpha.exe` || afterGS.CustomClientPaths["beta"] != `D:\Src\beta.exe` {
-		t.Fatalf("expected local alpha preserved and missing beta inherited, got %+v", afterGS.CustomClientPaths)
+	if afterGS.CustomClientPaths["alpha"] != `C:\Local\alpha.exe` || afterGS.CustomClientPaths["beta"] != "" {
+		t.Fatalf("expected local alpha preserved and foreign beta NOT inherited, got %+v", afterGS.CustomClientPaths)
 	}
 	dstProxies, _ := dstRepo.ListProxyProfiles(ctx)
 	if len(dstProxies) != 1 || dstEnv.OpenSecret(dstProxies[0].PasswordSealed) != "proxy-secret-99" {
@@ -507,8 +510,8 @@ func TestSyncBundleRoundTripInfraAndCustomPathsMerge(t *testing.T) {
 	}
 	dstInsts, _ := dstRepo.ListInstances(ctx, "alpha")
 	wantRoot := filepath.Join(dstDir, "ai_instances")
-	if len(dstInsts) != 1 || dstInsts[0].WorkDir != `D:\Workspace\proj` || !isInsideDir(dstInsts[0].ProfileDir, wantRoot) {
-		t.Fatalf("instance not restored with local managed profile dir: %+v", dstInsts)
+	if len(dstInsts) != 1 || dstInsts[0].WorkDir != "" || !isInsideDir(dstInsts[0].ProfileDir, wantRoot) {
+		t.Fatalf("instance not restored with local managed profile dir and empty foreign workDir: %+v", dstInsts)
 	}
 	if dstRepo.GetAccountFingerprintBinding(ctx, "alpha:acc1") != "fp_1" {
 		t.Fatalf("fingerprint binding not restored")

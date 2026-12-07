@@ -288,8 +288,8 @@ export const BackupLocalSection: React.FC<BackupLocalSectionProps> = ({
                 导出时间：{importPreview.exportedAt || "--"} · 包含设置：{importPreview.hasSettings ? "是" : "否"}
                 {importPreview.hasTaskbarConfig ? " · 任务栏配置：是" : ""} · AI 账号：{importPreview.accountCount} 个
                 {importPreview.hostsProfileCount ? ` · Hosts ${importPreview.hostsProfileCount} 套` : ""}
-                {importPreview.freebiesTaskCount || importPreview.freebiesKeyCount
-                  ? ` · 羊毛雷达 ${importPreview.freebiesTaskCount ?? 0} 任务/${importPreview.freebiesKeyCount ?? 0} Key`
+                {importPreview.freebiesKeyCount
+                  ? ` · 羊毛 Key 保险箱 ${importPreview.freebiesKeyCount} 个`
                   : ""}
                 {importPreview.traceKeyCount ? ` · 操作记忆 ${importPreview.traceKeyCount} 项` : ""}
               </div>

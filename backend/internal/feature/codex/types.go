@@ -114,11 +114,12 @@ type APIKeyInput struct {
 }
 
 type Identity struct {
-	Email          string
-	UserID         string
-	AccountID      string
-	OrganizationID string
-	PlanType       string
+	Email                   string
+	UserID                  string
+	AccountID               string
+	OrganizationID          string
+	PlanType                string
+	SubscriptionActiveUntil string
 }
 
 func DefaultSettings() Settings {

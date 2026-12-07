@@ -3,6 +3,7 @@ import { RotateCcw } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { MoteBadge, MoteButton, MoteDialogFrame, showMoteToast } from "@mote/core-design-system";
 import {
+  AITraceKeys,
   PlatformBrandIcon,
   formatShortDateTime,
   getAIPlatformPlugin,
@@ -30,7 +31,17 @@ export const SwitchHistoryDialog: React.FC<SwitchHistoryDialogProps> = ({
   const loadPlatform = useAIStore((s) => s.loadPlatform);
   const plugins = getAllAIPlatformPlugins();
 
-  const [filter, setFilter] = useState<string>(initialPlatform || "all");
+  const resolveInitialFilter = () => {
+    if (initialPlatform && initialPlatform !== "all") return initialPlatform;
+    const saved = env.traceManager?.get(AITraceKeys.aiSwitchHistoryPlatform)?.trim().toLowerCase();
+    return saved || "all";
+  };
+  // @ephemeral-state: synced with OperationTrace(ai.switch_history_platform)
+  const [filter, setFilterState] = useState<string>(resolveInitialFilter);
+  const setFilter = (next: string) => {
+    setFilterState(next);
+    env.traceManager?.set(AITraceKeys.aiSwitchHistoryPlatform, next);
+  };
   const [entries, setEntries] = useState<readonly SwitchHistoryEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);

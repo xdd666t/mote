@@ -90,7 +90,6 @@ func main() {
 	taskbarPopoverMgr := desktophost.NewTaskbarPopoverManager(*noWindow || *smokeVerify)
 	unlockerWinMgr := desktophost.NewUnlockerWindowManager(*noWindow || *smokeVerify)
 	usageWinMgr := desktophost.NewUsageWindowManager(*noWindow || *smokeVerify)
-	freebiesWinMgr := desktophost.NewFreebiesSessionManager(*noWindow || *smokeVerify)
 	var trayCtrl atomic.Pointer[desktophost.TrayController]
 	var exitCoord atomic.Pointer[desktophost.ExitCoordinator]
 	const gracefulExitTimeout = 2 * time.Second
@@ -110,9 +109,8 @@ func main() {
 		WindowHost:          wvManager,
 		TaskbarMonitorHost:  taskbarMgr,
 		TaskbarPopoverHost:  taskbarPopoverMgr,
-		FileUnlockerHost:    unlockerWinMgr,
-		UsageWindowHost:     usageWinMgr,
-		FreebiesSessionHost: freebiesWinMgr,
+		FileUnlockerHost:   unlockerWinMgr,
+		UsageWindowHost:    usageWinMgr,
 		OnTrayUpdated: func(contrib contract.TrayContribution) {
 			if tc := trayCtrl.Load(); tc != nil {
 				tc.ScheduleUpdate(contrib)
@@ -159,7 +157,6 @@ func main() {
 			taskbarPopoverMgr.ClosePopover()
 			unlockerWinMgr.CloseUnlocker()
 			usageWinMgr.CloseUsageWindow()
-			freebiesWinMgr.CloseAll()
 		},
 		UnsubscribeIPC: unsubMyGo,
 		ShutdownBackend: func(ctx context.Context) {

@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import { Copy, RefreshCw, Trash2 } from "lucide-react";
+import { useTraceState, useTraceString } from "@mote/app-desktop-ipc";
 import { formatTimeShort } from "@mote/core-foundation";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import type { LogEntry } from "@mote/domain";
 import {
   MoteBadge,
@@ -27,6 +29,9 @@ const LEVEL_FILTERS: readonly { id: LogLevelFilter; label: string }[] = [
   { id: "ERROR", label: "ERROR" },
 ];
 
+const normalizeLogLevelFilter = (raw: string): LogLevelFilter =>
+  raw === "INFO" || raw === "WARN" || raw === "ERROR" ? raw : "ALL";
+
 export const DiagnosticsSettingsSection: React.FC<DiagnosticsSettingsSectionProps> = ({
   logs,
   refreshing = false,
@@ -34,8 +39,11 @@ export const DiagnosticsSettingsSection: React.FC<DiagnosticsSettingsSectionProp
   onClear,
   onCopyText,
 }) => {
-  const [levelFilter, setLevelFilter] = useState<LogLevelFilter>("ALL");
-  const [keyword, setKeyword] = useState("");
+  const [levelFilter, setLevelFilter] = useTraceState<LogLevelFilter>(
+    OperationTraceKeys.settingsDiagnosticsLevel,
+    normalizeLogLevelFilter,
+  );
+  const [keyword, setKeyword] = useTraceString(OperationTraceKeys.settingsDiagnosticsQuery);
 
   const filteredLogs = useMemo(() => {
     const kw = keyword.trim().toLowerCase();

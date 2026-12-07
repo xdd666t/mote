@@ -4,7 +4,10 @@ import {
   useAppEnvironment,
   useQueryClient,
   useRpcQuery,
+  useTraceBool,
+  useTraceState,
 } from "@mote/app-desktop-ipc";
+import { OperationTraceKeys } from "@mote/core-persistence";
 import {
   DefaultWebdavStatusSnapshot,
   normalizeWebdavSnapshot,
@@ -24,6 +27,9 @@ export interface UseWebdavControllerOptions {
 const EMPTY_WEBDAV_BACKUPS: readonly WebdavBackupItem[] = [];
 const WEBDAV_LIST_BACKUPS_KEY = MoteQueryKeys.rpc("webdav.listBackups", {});
 
+const normalizeRestoreMode = (raw: string): "merge" | "replace" =>
+  raw === "replace" ? "replace" : "merge";
+
 export function useWebdavController(options: UseWebdavControllerOptions = {}) {
   const env = useAppEnvironment();
   const queryClient = useQueryClient();
@@ -39,7 +45,7 @@ export function useWebdavController(options: UseWebdavControllerOptions = {}) {
   const [remoteDir, setRemoteDir] = useState("MoteBackups");
   const [retentionDays, setRetentionDays] = useState(30);
 
-  const [showBackups, setShowBackups] = useState(false);
+  const [showBackups, setShowBackups] = useTraceBool(OperationTraceKeys.settingsWebdavShowBackups);
   const [previewLatestLoading, setPreviewLatestLoading] = useState(false);
   const [confirmDeleteFile, setConfirmDeleteFile] = useState<string | null>(null);
 
@@ -53,7 +59,10 @@ export function useWebdavController(options: UseWebdavControllerOptions = {}) {
   const listLoading = backupsQuery.isFetching || previewLatestLoading;
 
   const [restorePreview, setRestorePreview] = useState<WebdavRestorePreviewResult | null>(null);
-  const [restoreMode, setRestoreMode] = useState<"merge" | "replace">("merge");
+  const [restoreMode, setRestoreMode] = useTraceState<"merge" | "replace">(
+    OperationTraceKeys.settingsWebdavRestoreMode,
+    normalizeRestoreMode,
+  );
   const [customDecryptPwd, setCustomDecryptPwd] = useState("");
   const [useCustomDecryptPwd, setUseCustomDecryptPwd] = useState(false);
   const [previewBusy, setPreviewBusy] = useState(false);

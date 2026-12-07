@@ -514,7 +514,20 @@ func (m *TaskbarOverlayManager) handleMouseWheel(_ uintptr, wParam uintptr) {
 	} else {
 		m.aiCycleIndex++
 	}
+	n := len(platforms)
+	idx := m.aiCycleIndex % n
+	if idx < 0 {
+		idx += n
+	}
+	nextPlat := strings.ToLower(strings.TrimSpace(platforms[idx].Platform))
+	m.mu.Lock()
+	m.preferredPlatform = nextPlat
+	cb := m.onPlatformSelected
+	m.mu.Unlock()
 	m.syncWindowOnUIThread(false)
+	if cb != nil && nextPlat != "" {
+		go cb(nextPlat)
+	}
 }
 
 func (m *TaskbarOverlayManager) triggerOpenSettings() {

@@ -295,6 +295,10 @@ func checkWebBoundaries(repoRoot, packagesRoot string) []string {
 			errs = append(errs, checkWebZeroPlatformLeak(slashRel, stripped)...)
 		}
 
+		// 4. OperationTrace 持久化防绕过门禁（禁止野 localStorage/sessionStorage 与裸 useState 持久态）
+		errs = append(errs, checkWebBrowserStorageGuard(slashRel, stripped)...)
+		errs = append(errs, checkWebOperationTraceHygiene(slashRel, layer, string(raw))...)
+
 		return nil
 	})
 	return errs

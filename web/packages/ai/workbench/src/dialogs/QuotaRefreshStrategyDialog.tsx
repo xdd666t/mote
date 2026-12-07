@@ -168,9 +168,22 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
     setTabState(next);
     traceManager?.set(AITraceKeys.aiRefreshStrategyActiveTab, next);
   };
-  const [selectedPlatform, setSelectedPlatform] = useState<string>(
-    initialPlatform && initialPlatform !== "all" ? initialPlatform : firstPlatId,
-  );
+  const resolveInitialStrategyPlatform = (): string => {
+    if (initialPlatform && initialPlatform !== "all" && catalog.some((c) => c.id === initialPlatform)) {
+      return initialPlatform;
+    }
+    const saved = traceManager?.get(AITraceKeys.aiRefreshStrategyPlatform)?.trim().toLowerCase() ?? "";
+    if (saved && catalog.some((c) => c.id === saved)) {
+      return saved;
+    }
+    return firstPlatId;
+  };
+  // @ephemeral-state: synced with OperationTrace(ai.refresh_strategy_platform)
+  const [selectedPlatform, setSelectedPlatformState] = useState<string>(resolveInitialStrategyPlatform);
+  const setSelectedPlatform = (next: string) => {
+    setSelectedPlatformState(next);
+    if (next) traceManager?.set(AITraceKeys.aiRefreshStrategyPlatform, next);
+  };
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
 
@@ -201,9 +214,7 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
     wasOpenRef.current = open;
     if (!justOpened) return;
     setTabState(initialTab ?? normalizeStrategyTab(traceManager?.get(AITraceKeys.aiRefreshStrategyActiveTab)));
-    setSelectedPlatform(
-      initialPlatform && initialPlatform !== "all" ? initialPlatform : firstPlatId,
-    );
+    setSelectedPlatformState(resolveInitialStrategyPlatform());
     setSelectedMode(settings.refreshStrategy?.mode ?? "hybrid");
     const savedCustom =
       settings.quotaRefreshCustomProfile ??

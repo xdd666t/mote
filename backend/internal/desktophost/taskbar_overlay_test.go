@@ -184,3 +184,17 @@ func TestTaskbarPopoverMultiModeToggleAndSwitch(t *testing.T) {
 		t.Fatalf("expected all 3 taskbar popovers to share identical size %dx%d, got %+v", popoverUnifiedW, popoverUnifiedH, optsAI)
 	}
 }
+
+func TestTaskbarOverlayResolvePreservesPreferredPlatform(t *testing.T) {
+	cfg := contract.DefaultTaskbarMonitorConfig()
+	quota := contract.TaskbarAIQuotaSnapshot{
+		Platforms: []contract.TaskbarAIPlatformQuota{
+			{Platform: "codex", ShortName: "Codex", PrimaryPct: 89},
+			{Platform: "antigravity", ShortName: "AG", PrimaryPct: 95},
+		},
+	}
+	vis := ResolveVisibleAIPlatforms(cfg, quota, 0, "antigravity")
+	if len(vis) != 1 || vis[0].Platform != "antigravity" {
+		t.Fatalf("expected preferred platform antigravity on taskbar, got %+v", vis)
+	}
+}

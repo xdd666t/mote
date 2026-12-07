@@ -1,4 +1,6 @@
 import "./generated/rpcContract";
+import "./generated/traceKeys";
+export * from "./generated/traceKeys";
 export * from "./types";
 export { KiroIcon } from "./KiroIcon";
 export { KiroAccountCard } from "./KiroAccountCard";

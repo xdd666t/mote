@@ -27,7 +27,7 @@ import {
   AutoGuardSettingCard,
   AutoGuardToggleRow,
 } from "@mote/ai-workbench";
-import { codexPlanLabel, getEffectiveCodexQuota } from "./codexHelpers";
+import { codexPlanLabel, getCodexSubscriptionInfo, getEffectiveCodexQuota } from "./codexHelpers";
 import type { CodexAutoSwitchConfig, CodexPayload, CodexQuota, CodexSettings } from "./types";
 
 const MiniQuotaCell: React.FC<{
@@ -86,6 +86,13 @@ export const ActiveCodexSummary: React.FC<{
   const isApiKey = p.authMode === "apikey";
   const plan = codexPlanLabel(account);
   const eff = getEffectiveCodexQuota(account.quota, nowMs);
+  const subInfo = !isApiKey ? getCodexSubscriptionInfo(p.subscriptionActiveUntil, nowMs) : null;
+  const subBadgeTone =
+    subInfo?.tone === "expired"
+      ? "danger"
+      : subInfo?.tone === "warning"
+        ? "warning"
+        : "success";
 
   return (
     <div className="flex flex-col gap-2">
@@ -96,7 +103,14 @@ export const ActiveCodexSummary: React.FC<{
         >
           {maskIdentity(account.displayName || account.identity, privacyMode)}
         </span>
-        <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
+        <div className="flex shrink-0 items-center gap-1">
+          {subInfo && (
+            <span title={`订阅有效至 ${subInfo.dateText}`}>
+              <MoteBadge tone={subBadgeTone}>{subInfo.badgeLabel}</MoteBadge>
+            </span>
+          )}
+          <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
+        </div>
       </div>
       {isApiKey ? (
         <div className="font-mono text-[11px]" style={{ color: "var(--mote-text-secondary)" }}>
@@ -137,6 +151,14 @@ export const FloatingCodexBody: React.FC<{
   const p = account.payload ?? {};
   const eff = getEffectiveCodexQuota(account.quota, nowMs);
   const plan = codexPlanLabel(account);
+  const subInfo =
+    p.authMode !== "apikey" ? getCodexSubscriptionInfo(p.subscriptionActiveUntil, nowMs) : null;
+  const subBadgeTone =
+    subInfo?.tone === "expired"
+      ? "danger"
+      : subInfo?.tone === "warning"
+        ? "warning"
+        : "success";
 
   return (
     <>
@@ -157,7 +179,14 @@ export const FloatingCodexBody: React.FC<{
             </span>
           )}
         </div>
-        <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
+        <div className="flex shrink-0 items-center gap-1">
+          {subInfo && (
+            <span title={`订阅有效至 ${subInfo.dateText}`}>
+              <MoteBadge tone={subBadgeTone}>{subInfo.badgeLabel}</MoteBadge>
+            </span>
+          )}
+          <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
+        </div>
       </div>
       {eff ? (
         <div className="grid grid-cols-2 gap-1.5">

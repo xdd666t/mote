@@ -9,17 +9,15 @@ import {
   KeyVaultIcon,
   OverviewIcon,
   ShieldPolicyIcon,
-  TasksWorkshopIcon,
 } from "./FreebiesIcons";
 import { createFreebiesStore, FreebiesStoreContext } from "./store/freebiesStore";
 import { OverviewStudio } from "./studios/OverviewStudio";
 import { PolicyProxyStudio } from "./studios/PolicyProxyStudio";
 import { RadarStudio } from "./studios/RadarStudio";
-import { TasksStudio } from "./studios/TasksStudio";
 import { VaultStudio } from "./studios/VaultStudio";
 import type { FreebiesToolId, OfferItem } from "./types";
 
-const VALID_TOOLS = new Set<FreebiesToolId>(["overview", "radar", "tasks", "vault", "policy"]);
+const VALID_TOOLS = new Set<FreebiesToolId>(["overview", "radar", "vault", "policy"]);
 
 const normalizeTool = (raw: string): FreebiesToolId =>
   VALID_TOOLS.has(raw as FreebiesToolId) ? (raw as FreebiesToolId) : "overview";
@@ -29,18 +27,17 @@ const TOOL_GROUPS: readonly {
   readonly items: readonly { id: FreebiesToolId; label: string; icon: React.ReactNode }[];
 }[] = [
   {
-    title: "总览与情报",
+    title: "签到与情报",
     items: [
       { id: "overview", label: "今日签到总览", icon: <OverviewIcon size={15} /> },
       { id: "radar", label: "全网羊毛雷达", icon: <FreebiesRadarIcon size={15} /> },
     ],
   },
   {
-    title: "自动化与资产",
+    title: "密钥与网络",
     items: [
-      { id: "tasks", label: "自动签到工坊", icon: <TasksWorkshopIcon size={15} /> },
       { id: "vault", label: "免费 Key 保险箱", icon: <KeyVaultIcon size={15} /> },
-      { id: "policy", label: "风控与代理策略", icon: <ShieldPolicyIcon size={15} /> },
+      { id: "policy", label: "同步与代理池", icon: <ShieldPolicyIcon size={15} /> },
     ],
   },
 ];
@@ -52,11 +49,9 @@ const FreebiesWorkbenchInner: React.FC = () => {
     FreebiesTraceKeys.freebiesActiveTool,
     normalizeTool,
   );
-  const [draftTaskOffer, setDraftTaskOffer] = useState<OfferItem | null>(null);
   const [draftVaultOffer, setDraftVaultOffer] = useState<OfferItem | null>(null);
 
   const overview = FreebiesStoreContext.useSelector((s) => s.snapshot?.overview ?? null);
-  const needsHumanCount = overview?.freebiesNeedsHuman ?? 0;
 
   useEffect(() => {
     const unsub = env.backend.subscribe("freebies.navigateTool", (payload) => {
@@ -75,11 +70,6 @@ const FreebiesWorkbenchInner: React.FC = () => {
     }
   }, [nav, nav?.pendingRelay, setTool]);
 
-  const handleConvertOfferToTask = (offer: OfferItem) => {
-    setDraftTaskOffer(offer);
-    setTool("tasks");
-  };
-
   const handleSaveOfferToVault = (offer: OfferItem) => {
     setDraftVaultOffer(offer);
     setTool("vault");
@@ -92,17 +82,12 @@ const FreebiesWorkbenchInner: React.FC = () => {
         <>
           <div className="flex items-center gap-2 text-xs font-semibold">
             <span>羊毛雷达</span>
-            <MoteBadge tone="accent">DPAPI 加密 · 错峰风控 · 隔离会话</MoteBadge>
-            {needsHumanCount > 0 && (
-              <MoteBadge tone="warning" dot>
-                待人工验证 {needsHumanCount}
-              </MoteBadge>
-            )}
+            <MoteBadge tone="accent">原生协议签到 · 情报追踪 · DPAPI 保险箱</MoteBadge>
           </div>
           <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
             {overview
-              ? `今日全站 ${overview.doneAllToday}/${overview.totalAllAccounts} · 在册羊毛 ${overview.activeOffersCount} 项 (≈¥${overview.totalCnyValue})`
-              : "情报雷达 · 自动签到 · Key 保险箱"}
+              ? `AI 平台今日 ${overview.doneAllToday}/${overview.totalAllAccounts} · 在册羊毛 ${overview.activeOffersCount} 项 (≈¥${overview.totalCnyValue})`
+              : "AI 平台签到 · 羊毛情报 · Key 保险箱"}
           </span>
         </>
       }
@@ -119,11 +104,13 @@ const FreebiesWorkbenchInner: React.FC = () => {
               {group.items.map((item) => {
                 const active = tool === item.id;
                 const badgeCount =
-                  item.id === "overview" && needsHumanCount > 0
-                    ? needsHumanCount
+                  item.id === "overview" && (overview?.pendingAllToday ?? 0) > 0
+                    ? overview?.pendingAllToday ?? 0
                     : item.id === "radar" && (overview?.newOffersCount ?? 0) > 0
                       ? overview?.newOffersCount ?? 0
-                      : 0;
+                      : item.id === "vault" && (overview?.vaultExpiringCount ?? 0) > 0
+                        ? overview?.vaultExpiringCount ?? 0
+                        : 0;
                 return (
                   <button
                     key={item.id}
@@ -145,11 +132,11 @@ const FreebiesWorkbenchInner: React.FC = () => {
                         className="inline-flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded-full px-1 font-mono text-[10px] font-semibold"
                         style={{
                           backgroundColor:
-                            item.id === "overview"
+                            item.id === "vault"
                               ? "var(--mote-warning-soft)"
                               : "var(--mote-accent-soft-strong)",
                           color:
-                            item.id === "overview"
+                            item.id === "vault"
                               ? "var(--mote-warning)"
                               : "var(--mote-accent)",
                         }}
@@ -173,18 +160,7 @@ const FreebiesWorkbenchInner: React.FC = () => {
         onFallbackAction={tool !== "overview" ? () => setTool("overview") : undefined}
       >
         {tool === "overview" && <OverviewStudio onJumpTool={setTool} />}
-        {tool === "radar" && (
-          <RadarStudio
-            onCreateTaskFromOffer={handleConvertOfferToTask}
-            onCreateVaultKeyFromOffer={handleSaveOfferToVault}
-          />
-        )}
-        {tool === "tasks" && (
-          <TasksStudio
-            initialOffer={draftTaskOffer}
-            onConsumeInitialOffer={() => setDraftTaskOffer(null)}
-          />
-        )}
+        {tool === "radar" && <RadarStudio onCreateVaultKeyFromOffer={handleSaveOfferToVault} />}
         {tool === "vault" && (
           <VaultStudio
             initialOffer={draftVaultOffer}
