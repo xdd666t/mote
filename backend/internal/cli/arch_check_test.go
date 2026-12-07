@@ -288,3 +288,42 @@ func TestTailwindContentCoverageGuard(t *testing.T) {
 		t.Fatalf("expected tailwind coverage violation for ai/workbench, got:\n%s", joined)
 	}
 }
+
+func TestOperationTraceGuardrailsCatchAllViolations(t *testing.T) {
+	repo := t.TempDir()
+	pkgs := filepath.Join(repo, "web", "packages")
+	mustWriteFile(t, filepath.Join(pkgs, "desktop-app", "package.json"), `{"name":"@mote/desktop-app"}`)
+	mustWriteFile(t, filepath.Join(pkgs, "feature", "demo-ui", "src", "Bad.tsx"), `
+import { useState } from "react";
+export function Bad(traceManager: any) {
+  window.localStorage.setItem("raw", "1");
+  sessionStorage.getItem("raw2");
+  const [activeTab, setActiveTab] = useState("a");
+  // @ephemeral-state: modal local draft filter
+  const [filter, setFilter] = useState("all");
+  traceManager.get("demo.unregistered_key");
+  return { activeTab, setActiveTab, filter, setFilter };
+}
+`)
+
+	errs := checkWebBoundaries(repo, pkgs)
+	errs = append(errs, checkOperationTraceUsageAndCoverage(repo)...)
+	joined := strings.Join(errs, "\n")
+
+	for _, want := range []string{
+		"禁止绕过 OperationTrace 直接读写浏览器 localStorage",
+		"禁止绕过 OperationTrace 直接读写浏览器 sessionStorage",
+		"疑似未持久化交互态使用裸 useState (activeTab)",
+		`前端引用了未在 Go 注册的 OperationTrace 键 "demo.unregistered_key"`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected guardrail violation containing %q, got:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "裸 useState (filter)") {
+		t.Fatalf("expected @ephemeral-state comment to exempt filter, got:\n%s", joined)
+	}
+	if nonPortableErrs := checkNonPortablePathTraceKeys(); len(nonPortableErrs) > 0 {
+		t.Fatalf("expected repo non-portable path trace keys to pass check, got: %v", nonPortableErrs)
+	}
+}

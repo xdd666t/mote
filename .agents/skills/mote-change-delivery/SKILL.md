@@ -17,6 +17,7 @@ description: 统一 Mote 仓库改动的调查、实现、验证和交付闭环�
 1. 修复缺陷先补可复现的回归测试；结构调整先锁定外部行为与依赖边界。
 2. 只修改完成目标所需文件；单仓可控重构一次性迁净调用点并删除废弃转发壳与死代码。
 3. 改动任一模块的 RPC、SSE 事件或 OperationTrace 键后，按范围执行 `go -C backend run ./cmd/mote-cli arch gen-contracts [--feature <id>]` 同步前端强类型契约。
+4. 新增任何用户可切换的 Tab、筛选、排序、视图、展开态或宿主偏好时，必须走 `OperationTrace`（或领域 SQLite 表）闭环覆盖「持久化 + 重启复现 + WebDAV/本地备份还原」，严禁裸 `useState` 或野 `localStorage`/`sessionStorage`；本机路径/网卡/坐标项必须标为非便携并在同步桥中剥离；废弃键同步物理删除。
 
 ## 验证
 

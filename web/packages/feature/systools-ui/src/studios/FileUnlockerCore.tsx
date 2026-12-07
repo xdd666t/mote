@@ -18,7 +18,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceBool } from "@mote/app-desktop-ipc";
 import {
   MoteBadge,
   MoteButton,
@@ -28,6 +28,7 @@ import {
   showMoteToast,
 } from "@mote/core-design-system";
 import { extractBaseName, formatFileSize } from "../formatters";
+import { SysToolsTraceKeys } from "../generated/traceKeys";
 import type { LockingProcessInfo, UnlockerActionResult, UnlockerScanResult } from "../types";
 
 export interface FileUnlockerCoreProps {
@@ -48,7 +49,7 @@ export const FileUnlockerCore: React.FC<FileUnlockerCoreProps> = ({
   const [scan, setScan] = useState<UnlockerScanResult | null>(null);
   const [scanning, setScanning] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [showDetails, setShowDetails] = useState(false);
+  const [showDetails, setShowDetails] = useTraceBool(SysToolsTraceKeys.systoolsUnlockerShowDetails);
   const [moreOpen, setMoreOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);

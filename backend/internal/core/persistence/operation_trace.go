@@ -18,12 +18,20 @@ var DefaultOperationTraceValues = map[string]string{
 	"settings.font_size":      "14",
 	"settings.ui_scale":       "100",
 	"settings.close_to_tray":  "true",
-	"settings.active_tab":     "general",
-	"settings.backup_sub_tab": "webdav",
+	"settings.active_tab":          "general",
+	"settings.backup_sub_tab":      "webdav",
+	"settings.diagnostics_level":   "ALL",
+	"settings.diagnostics_query":   "",
+	"settings.webdav_show_backups": "false",
+	"settings.webdav_restore_mode": "merge",
 
-	"updater.auto_check":      "true",
-	"updater.skipped_version": "",
+	"updater.auto_check":       "true",
+	"updater.skipped_version":  "",
+	"updater.snoozed_versions": "",
 }
 
-// CoreNonPortableTraceKeys 标记仅限本机生效、不参与跨机同步的平台级轨迹键（默认全部配置与操作路径均支持同步）。
-var CoreNonPortableTraceKeys = []string{}
+// CoreNonPortableTraceKeys 标记仅限本机生效、不参与跨机同步的平台级轨迹键（如本机目录路径）。
+var CoreNonPortableTraceKeys = []string{
+	"shell.last_file_dir",
+	"shell.last_save_dir",
+}

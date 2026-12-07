@@ -106,6 +106,9 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
   const normalizeBackupTab = (raw: string | undefined): "export" | "backups" =>
     raw === "backups" ? "backups" : "export";
 
+  const normalizeExportMode = (raw: string | undefined): ExportMode =>
+    raw === "sanitized" || raw === "cockpit_json" ? raw : "encrypted";
+
   const [tab, setTabState] = useState<"export" | "backups">(() =>
     initialTab ?? normalizeBackupTab(env.traceManager?.get(AITraceKeys.aiBackupDialogActiveTab)),
   );
@@ -113,7 +116,13 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
     setTabState(next);
     env.traceManager?.set(AITraceKeys.aiBackupDialogActiveTab, next);
   };
-  const [mode, setMode] = useState<ExportMode>("encrypted");
+  const [mode, setModeState] = useState<ExportMode>(() =>
+    normalizeExportMode(env.traceManager?.get(AITraceKeys.aiBackupExportMode)),
+  );
+  const setMode = (next: ExportMode) => {
+    setModeState(next);
+    env.traceManager?.set(AITraceKeys.aiBackupExportMode, next);
+  };
   const [platform, setPlatform] = useState<string>(initialPlatform || "all");
   const [passphrase, setPassphrase] = useState("");
   const [passConfirm, setPassConfirm] = useState("");
@@ -146,7 +155,7 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
     setTabState(
       initialTab ?? normalizeBackupTab(env.traceManager?.get(AITraceKeys.aiBackupDialogActiveTab)),
     );
-    setMode("encrypted");
+    setModeState(normalizeExportMode(env.traceManager?.get(AITraceKeys.aiBackupExportMode)));
     setPlatform(initialPlatform || "all");
     setPassphrase("");
     setPassConfirm("");

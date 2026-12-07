@@ -13,18 +13,12 @@ import (
 	"mote/backend/internal/core/persistence"
 )
 
-type humanWaitState struct {
-	Reason     string
-	WindowOpen bool
-}
-
 // RuntimeDeps 定义「羊毛雷达」无头运行时的外部倒置依赖（零 GUI 框架与零跨业务包耦合）。
 type RuntimeDeps struct {
 	Paths        foundation.AppPaths
 	Store        *persistence.Store
 	Vault        *persistence.SecretVault
 	Logger       *logging.Logger
-	SessionHost  contract.FreebiesSessionHost
 	AICheckins   contract.AICheckinSummaryProvider
 	Broadcast    func(topic string, payload any)
 	NavigateMain func(route string, subTab string) error
@@ -36,14 +30,9 @@ type Runtime struct {
 	repo         *repository
 	vault        *persistence.SecretVault
 	logger       *logging.Logger
-	sessionHost  contract.FreebiesSessionHost
 	aiCheckins   contract.AICheckinSummaryProvider
 	broadcast    func(topic string, payload any)
 	navigateMain func(route string, subTab string) error
-
-	mu         sync.Mutex
-	inFlight   map[string]struct{}
-	humanWaits map[string]humanWaitState
 
 	bgMu      sync.Mutex
 	bgStarted bool
@@ -62,12 +51,9 @@ func NewRuntime(deps RuntimeDeps) (*Runtime, error) {
 		repo:         repo,
 		vault:        deps.Vault,
 		logger:       deps.Logger,
-		sessionHost:  deps.SessionHost,
 		aiCheckins:   deps.AICheckins,
 		broadcast:    deps.Broadcast,
 		navigateMain: deps.NavigateMain,
-		inFlight:     make(map[string]struct{}),
-		humanWaits:   make(map[string]humanWaitState),
 	}, nil
 }
 
@@ -93,9 +79,6 @@ func (rt *Runtime) Shutdown(ctx context.Context) error {
 	if cancel != nil {
 		cancel()
 	}
-	if rt.sessionHost != nil {
-		rt.sessionHost.CloseAll()
-	}
 	done := make(chan struct{})
 	go func() {
 		rt.bgWG.Wait()
@@ -113,41 +96,6 @@ func (rt *Runtime) Shutdown(ctx context.Context) error {
 	}
 }
 
-func (rt *Runtime) acquireInFlight(id string) bool {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	if _, busy := rt.inFlight[id]; busy {
-		return false
-	}
-	rt.inFlight[id] = struct{}{}
-	return true
-}
-
-func (rt *Runtime) releaseInFlight(id string) {
-	rt.mu.Lock()
-	delete(rt.inFlight, id)
-	rt.mu.Unlock()
-}
-
-func (rt *Runtime) setHumanWait(accountID, reason string, windowOpen bool) {
-	rt.mu.Lock()
-	rt.humanWaits[accountID] = humanWaitState{Reason: reason, WindowOpen: windowOpen}
-	rt.mu.Unlock()
-}
-
-func (rt *Runtime) clearHumanWait(accountID string) {
-	rt.mu.Lock()
-	delete(rt.humanWaits, accountID)
-	rt.mu.Unlock()
-}
-
-func (rt *Runtime) isHumanWaiting(accountID string) bool {
-	rt.mu.Lock()
-	_, ok := rt.humanWaits[accountID]
-	rt.mu.Unlock()
-	return ok
-}
-
 func (rt *Runtime) broadcastEvent(topic string, payload any) {
 	if rt.broadcast != nil {
 		rt.broadcast(topic, payload)
@@ -158,39 +106,74 @@ func (rt *Runtime) notifyUpdated() {
 	rt.broadcastEvent("freebies.updated", map[string]any{"updatedAtMs": time.Now().UnixMilli()})
 }
 
-func (rt *Runtime) toAccountView(a AccountRecord) AccountView {
-	rt.mu.Lock()
-	hw, hasHW := rt.humanWaits[a.ID]
-	rt.mu.Unlock()
-	v := AccountView{
-		ID:                      a.ID,
-		TaskID:                  a.TaskID,
-		Label:                   a.Label,
-		Identity:                a.Identity,
-		Enabled:                 a.Enabled,
-		ProxyID:                 a.ProxyID,
-		SessionName:             a.SessionName,
-		HasCredentials:          strings.TrimSpace(a.CredSealed) != "",
-		CredentialSummary:       firstNonEmpty(a.CredSummary, "未配置凭据"),
-		Status:                  a.Status,
-		ConsecutiveAuthFailures: a.ConsecutiveAuthFailures,
-		CircuitOpen:             a.CircuitOpen,
-		CircuitReason:           a.CircuitReason,
-		StreakDays:              a.StreakDays,
-		LastCheckinDate:         a.LastCheckinDate,
-		LastCheckinAt:           a.LastCheckinAt,
-		LastRewardText:          a.LastRewardText,
-		LastBalanceText:         a.LastBalanceText,
-		LastMessage:             a.LastMessage,
-		NextRunAt:               a.NextRunAt,
-		CreatedAt:               a.CreatedAt,
-		UpdatedAt:               a.UpdatedAt,
+func (rt *Runtime) backgroundLoop(ctx context.Context) {
+	defer rt.bgWG.Done()
+	// 启动 20s 后先温和检查一次情报源是否为空（避免抢占冷启动 CPU/网络）
+	if !sleepContext(ctx, 20*time.Second) {
+		return
 	}
-	if hasHW {
-		v.HumanReason = hw.Reason
-		v.HumanWindowOpen = hw.WindowOpen
+	rt.checkScheduledFeeds(ctx)
+
+	ticker := time.NewTicker(10 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			rt.checkScheduledFeeds(ctx)
+		}
 	}
-	return v
+}
+
+func (rt *Runtime) checkScheduledFeeds(ctx context.Context) {
+	policy := rt.repo.getPolicy(ctx)
+	now := time.Now()
+	feeds, err := rt.repo.listFeeds(ctx)
+	if err != nil {
+		return
+	}
+	refreshIntervalMs := int64(policy.AutoRefreshFeedHours) * int64(time.Hour/time.Millisecond)
+	for _, f := range feeds {
+		if !f.Enabled || f.Kind == "manual" {
+			continue
+		}
+		if f.LastFetchedAt == 0 || now.UnixMilli()-f.LastFetchedAt >= refreshIntervalMs {
+			rt.syncSingleFeed(ctx, f, false)
+			rt.notifyUpdated()
+		}
+	}
+}
+
+// RunAllDueCheckins 仅触发 Mote 已内置且协议明确的 AI 平台（如 WorkBuddy / Trae CN / Qoder CN）今日待签账号。
+func (rt *Runtime) RunAllDueCheckins(ctx context.Context, trigger string) (BatchRunSummary, error) {
+	var sum BatchRunSummary
+	if rt.aiCheckins == nil {
+		return sum, nil
+	}
+	trig := firstNonEmpty(trigger, "freebies_batch")
+	platforms := rt.aiCheckins.SummarizeCheckins(ctx)
+	var wg sync.WaitGroup
+	for _, p := range platforms {
+		if p.PendingCount <= 0 {
+			continue
+		}
+		sum.TriggeredPlatforms++
+		wg.Add(1)
+		go func(platID string) {
+			defer wg.Done()
+			_, _ = rt.aiCheckins.TriggerPlatformCheckinAll(ctx, platID, trig)
+		}(p.PlatformID)
+	}
+	wg.Wait()
+
+	for _, p := range rt.aiCheckins.SummarizeCheckins(ctx) {
+		sum.TotalAccounts += p.TotalAccounts
+		sum.DoneToday += p.CheckedInTodayCount
+		sum.PendingToday += p.PendingCount
+	}
+	rt.notifyUpdated()
+	return sum, nil
 }
 
 // Snapshot 返回前端所需的全量脱敏只读快照。
@@ -204,18 +187,6 @@ func (rt *Runtime) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	tasks, err := rt.repo.listTasks(ctx)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	accs, err := rt.repo.listAccounts(ctx)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	logs, err := rt.repo.listLogs(ctx, 200)
-	if err != nil {
-		return Snapshot{}, err
-	}
 	keys, err := rt.repo.listVaultKeys(ctx)
 	if err != nil {
 		return Snapshot{}, err
@@ -225,10 +196,6 @@ func (rt *Runtime) Snapshot(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 
-	accViews := make([]AccountView, 0, len(accs))
-	for _, a := range accs {
-		accViews = append(accViews, rt.toAccountView(a))
-	}
 	keyViews := make([]VaultKeyView, 0, len(keys))
 	for _, k := range keys {
 		keyViews = append(keyViews, toVaultKeyView(k))
@@ -238,20 +205,15 @@ func (rt *Runtime) Snapshot(ctx context.Context) (Snapshot, error) {
 		proxyViews = append(proxyViews, toProxyView(p))
 	}
 
-	ov := rt.buildOverview(ctx, offers, tasks, accs, logs, keys)
+	ov := rt.buildOverview(ctx, offers, keys)
 	return Snapshot{
-		Overview:         ov,
-		Policy:           policy,
-		Feeds:            feeds,
-		Offers:           offers,
-		Tasks:            tasks,
-		Accounts:         accViews,
-		Logs:             logs,
-		VaultKeys:        keyViews,
-		Proxies:          proxyViews,
-		Templates:        BuiltInTemplates(),
-		RecommendedSites: BuildRecommendedSites(offers, tasks),
-		UpdatedAtMs:      time.Now().UnixMilli(),
+		Overview:    ov,
+		Policy:      policy,
+		Feeds:       feeds,
+		Offers:      offers,
+		VaultKeys:   keyViews,
+		Proxies:     proxyViews,
+		UpdatedAtMs: time.Now().UnixMilli(),
 	}, nil
 }
 
@@ -359,134 +321,6 @@ func (rt *Runtime) DeleteCustomOffer(ctx context.Context, id string) error {
 	}
 	rt.notifyUpdated()
 	return nil
-}
-
-func (rt *Runtime) UpsertTask(ctx context.Context, t CheckinTask) (CheckinTask, error) {
-	if strings.TrimSpace(t.Name) == "" {
-		return CheckinTask{}, fmt.Errorf("任务名称不能为空")
-	}
-	saved, err := rt.repo.upsertTask(ctx, t)
-	if err != nil {
-		return CheckinTask{}, err
-	}
-	rt.notifyUpdated()
-	return saved, nil
-}
-
-func (rt *Runtime) DeleteTask(ctx context.Context, id string) error {
-	sessions, err := rt.repo.deleteTask(ctx, strings.TrimSpace(id))
-	if err != nil {
-		return err
-	}
-	if rt.sessionHost != nil {
-		for _, s := range sessions {
-			_ = rt.sessionHost.CloseSessionWindow(s)
-		}
-	}
-	rt.notifyUpdated()
-	return nil
-}
-
-func (rt *Runtime) UpsertAccount(ctx context.Context, in AccountUpsertInput) (AccountView, error) {
-	if strings.TrimSpace(in.TaskID) == "" || strings.TrimSpace(in.Label) == "" {
-		return AccountView{}, fmt.Errorf("所属任务与账号备注不能为空")
-	}
-	rec := AccountRecord{
-		ID:       strings.TrimSpace(in.ID),
-		TaskID:   strings.TrimSpace(in.TaskID),
-		Label:    strings.TrimSpace(in.Label),
-		Identity: strings.TrimSpace(in.Identity),
-		Enabled:  in.Enabled,
-		ProxyID:  strings.TrimSpace(in.ProxyID),
-		Status:   StatusIdle,
-	}
-	if rec.ID != "" {
-		if old, ok, err := rt.repo.getAccount(ctx, rec.ID); err == nil && ok {
-			rec.CreatedAt = old.CreatedAt
-			rec.SessionName = old.SessionName
-			rec.CredSealed = old.CredSealed
-			rec.CredSummary = old.CredSummary
-			rec.Status = old.Status
-			rec.ConsecutiveAuthFailures = old.ConsecutiveAuthFailures
-			rec.CircuitOpen = old.CircuitOpen
-			rec.CircuitReason = old.CircuitReason
-			rec.StreakDays = old.StreakDays
-			rec.LastCheckinDate = old.LastCheckinDate
-			rec.LastCheckinAt = old.LastCheckinAt
-			rec.LastRewardText = old.LastRewardText
-			rec.LastBalanceText = old.LastBalanceText
-			rec.LastMessage = old.LastMessage
-			rec.NextRunAt = old.NextRunAt
-		}
-	}
-	if in.ClearCredentials {
-		rec.CredSealed = ""
-		rec.CredSummary = "未配置凭据"
-	} else if in.Credentials != nil {
-		sealed, sum, err := sealCredentials(rt.vault, in.Credentials)
-		if err != nil {
-			return AccountView{}, err
-		}
-		rec.CredSealed = sealed
-		rec.CredSummary = sum
-		rec.CircuitOpen = false
-		rec.CircuitReason = ""
-		rec.ConsecutiveAuthFailures = 0
-		if rec.Status == StatusAuthExpired || rec.Status == StatusCircuitOpen {
-			rec.Status = StatusIdle
-		}
-	}
-
-	if rec.NextRunAt <= 0 {
-		if task, ok, _ := rt.repo.getTask(ctx, rec.TaskID); ok {
-			rec.NextRunAt = computeTodayRunAt(time.Now(), task, firstNonEmpty(rec.ID, rec.Label), rt.repo.getPolicy(ctx))
-		}
-	}
-	saved, err := rt.repo.saveAccount(ctx, rec)
-	if err != nil {
-		return AccountView{}, err
-	}
-	rt.notifyUpdated()
-	return rt.toAccountView(saved), nil
-}
-
-func (rt *Runtime) DeleteAccount(ctx context.Context, id string, clearSession bool) error {
-	sess, err := rt.repo.deleteAccount(ctx, strings.TrimSpace(id))
-	if err != nil {
-		return err
-	}
-	rt.clearHumanWait(strings.TrimSpace(id))
-	if rt.sessionHost != nil && sess != "" {
-		if clearSession {
-			_ = rt.sessionHost.ClearSessionData(sess)
-		} else {
-			_ = rt.sessionHost.CloseSessionWindow(sess)
-		}
-	}
-	rt.notifyUpdated()
-	return nil
-}
-
-func (rt *Runtime) ResetAccountCircuit(ctx context.Context, id string) (AccountView, error) {
-	acc, ok, err := rt.repo.getAccount(ctx, strings.TrimSpace(id))
-	if err != nil {
-		return AccountView{}, err
-	}
-	if !ok {
-		return AccountView{}, fmt.Errorf("未找到目标账号")
-	}
-	acc.CircuitOpen = false
-	acc.CircuitReason = ""
-	acc.ConsecutiveAuthFailures = 0
-	acc.Status = StatusIdle
-	acc.LastMessage = "已手动重置熔断保护"
-	saved, err := rt.repo.saveAccount(ctx, acc)
-	if err != nil {
-		return AccountView{}, err
-	}
-	rt.clearHumanWait(saved.ID)
-	rt.notifyUpdated()
-	return rt.toAccountView(saved), nil
 }
 
 func (rt *Runtime) UpdatePolicy(ctx context.Context, cfg PolicyConfig) (PolicyConfig, error) {

@@ -7,21 +7,23 @@ import (
 	"strings"
 )
 
-// PortableConfig 描述可跨机同步的无界扩展偏好配置（不强制篡改本机安装态）。
+// PortableConfig 描述可跨机同步的无界扩展偏好配置（排除本机磁盘 SourcePath，不篡改本机安装态）。
 type PortableConfig struct {
 	Mode             string   `json:"mode,omitempty"`
-	SourcePath       string   `json:"sourcePath,omitempty"`
 	RemoteURL        string   `json:"remoteUrl,omitempty"`
 	EnabledWorkshops []string `json:"enabledWorkshops,omitempty"`
 	AutoStart        bool     `json:"autoStart"`
 }
 
 func normalizePortableConfig(in PortableConfig) PortableConfig {
+	mode := strings.TrimSpace(in.Mode)
+	if mode == ModeLocalDir {
+		mode = ""
+	}
 	out := PortableConfig{
-		Mode:       strings.TrimSpace(in.Mode),
-		SourcePath: strings.TrimSpace(in.SourcePath),
-		RemoteURL:  strings.TrimSpace(in.RemoteURL),
-		AutoStart:  in.AutoStart,
+		Mode:      mode,
+		RemoteURL: strings.TrimSpace(in.RemoteURL),
+		AutoStart: in.AutoStart,
 	}
 	if len(in.EnabledWorkshops) > 0 {
 		seen := make(map[string]struct{}, len(in.EnabledWorkshops))
@@ -50,7 +52,6 @@ func (r *Runtime) ExportPortableConfig() PortableConfig {
 	r.mu.Unlock()
 	return normalizePortableConfig(PortableConfig{
 		Mode:             cfg.Mode,
-		SourcePath:       cfg.SourcePath,
 		RemoteURL:        cfg.RemoteURL,
 		EnabledWorkshops: cfg.EnabledWorkshops,
 		AutoStart:        cfg.AutoStart,
@@ -79,9 +80,6 @@ func (r *Runtime) ApplyPortableConfig(ctx context.Context, incoming PortableConf
 	}
 	if normIn.RemoteURL != "" || isReplace {
 		r.cfg.RemoteURL = normIn.RemoteURL
-	}
-	if normIn.SourcePath != "" && (isReplace || strings.TrimSpace(r.cfg.SourcePath) == "") {
-		r.cfg.SourcePath = normIn.SourcePath
 	}
 	err := r.saveConfigLocked(ctx)
 	r.mu.Unlock()

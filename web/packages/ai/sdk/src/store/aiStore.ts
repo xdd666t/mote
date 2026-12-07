@@ -50,12 +50,7 @@ export type AIDialogRequest =
       readonly initialTab?: "general" | "linkage" | "checkin";
     }
   | { readonly kind: "refresh_strategy"; readonly scope?: string }
-  | {
-      readonly kind: "usage_recovery";
-      readonly scope?: string;
-      readonly autoPrompt?: boolean;
-      readonly fingerprint?: string;
-    }
+  | { readonly kind: "usage_recovery"; readonly scope?: string }
   | { readonly kind: "proxies"; readonly platform?: string }
   | { readonly kind: "fingerprints" }
   | { readonly kind: "instance_editor"; readonly platform: string; readonly instanceId?: string };

@@ -3,50 +3,71 @@
 import { registerTraceNamespace } from "@mote/core-persistence";
 
 export const AITraceDefaults = {
+  "ai.automation_show_history": "false",
   "ai.backup_dialog_active_tab": "export",
+  "ai.backup_export_mode": "encrypted",
   "ai.current_first": "true",
+  "ai.group_manager_platform": "",
   "ai.import_dialog_active_tab": "file",
   "ai.instance_editor_active_tab": "basic",
-  "ai.overview_layout": "cards",
-  "ai.overview_pinned_platforms": "",
+  "ai.launch_dialog_mode": "restart",
+  "ai.launch_dialog_workdir": "",
+  "ai.overview_search_query": "",
+  "ai.recycle_bin_platform": "all",
   "ai.refresh_strategy_active_tab": "global",
+  "ai.refresh_strategy_platform": "",
   "ai.settings_active_tab": "general",
   "ai.settings_checkin_platform": "",
-  "ai.usage_active_tab": "overview",
-  "ai.usage_date_preset": "weeklyQuota",
+  "ai.switch_history_platform": "all",
+  "ai.tag_manager_platform": "",
+  "ai.taskbar_active_platform": "",
   "ai.view_mode": "grid",
 } as const;
 
 export type AITraceKey = keyof typeof AITraceDefaults;
 
 export const AITraceKeys = {
+  aiAutomationShowHistory: "ai.automation_show_history",
   aiBackupDialogActiveTab: "ai.backup_dialog_active_tab",
+  aiBackupExportMode: "ai.backup_export_mode",
   aiCurrentFirst: "ai.current_first",
+  aiGroupManagerPlatform: "ai.group_manager_platform",
   aiImportDialogActiveTab: "ai.import_dialog_active_tab",
   aiInstanceEditorActiveTab: "ai.instance_editor_active_tab",
-  aiOverviewLayout: "ai.overview_layout",
-  aiOverviewPinnedPlatforms: "ai.overview_pinned_platforms",
+  aiLaunchDialogMode: "ai.launch_dialog_mode",
+  aiLaunchDialogWorkdir: "ai.launch_dialog_workdir",
+  aiOverviewSearchQuery: "ai.overview_search_query",
+  aiRecycleBinPlatform: "ai.recycle_bin_platform",
   aiRefreshStrategyActiveTab: "ai.refresh_strategy_active_tab",
+  aiRefreshStrategyPlatform: "ai.refresh_strategy_platform",
   aiSettingsActiveTab: "ai.settings_active_tab",
   aiSettingsCheckinPlatform: "ai.settings_checkin_platform",
-  aiUsageActiveTab: "ai.usage_active_tab",
-  aiUsageDatePreset: "ai.usage_date_preset",
+  aiSwitchHistoryPlatform: "ai.switch_history_platform",
+  aiTagManagerPlatform: "ai.tag_manager_platform",
+  aiTaskbarActivePlatform: "ai.taskbar_active_platform",
   aiViewMode: "ai.view_mode",
 } as const satisfies Record<string, AITraceKey>;
 
 declare module "@mote/core-persistence" {
   interface OperationTraceKeyMap {
+    "ai.automation_show_history": string;
     "ai.backup_dialog_active_tab": string;
+    "ai.backup_export_mode": string;
     "ai.current_first": string;
+    "ai.group_manager_platform": string;
     "ai.import_dialog_active_tab": string;
     "ai.instance_editor_active_tab": string;
-    "ai.overview_layout": string;
-    "ai.overview_pinned_platforms": string;
+    "ai.launch_dialog_mode": string;
+    "ai.launch_dialog_workdir": string;
+    "ai.overview_search_query": string;
+    "ai.recycle_bin_platform": string;
     "ai.refresh_strategy_active_tab": string;
+    "ai.refresh_strategy_platform": string;
     "ai.settings_active_tab": string;
     "ai.settings_checkin_platform": string;
-    "ai.usage_active_tab": string;
-    "ai.usage_date_preset": string;
+    "ai.switch_history_platform": string;
+    "ai.tag_manager_platform": string;
+    "ai.taskbar_active_platform": string;
     "ai.view_mode": string;
   }
 }

@@ -560,7 +560,7 @@ describe("@mote/ai-workbench", () => {
 
     render(
       <AppEnvironmentProvider value={{ backend, traceManager: fakeTraceManager }}>
-        <LocalUsageScanDialog open autoPrompt fingerprint="fp-demo" onClose={vi.fn()} />
+        <LocalUsageScanDialog open onClose={vi.fn()} />
       </AppEnvironmentProvider>,
     );
 
@@ -583,6 +583,100 @@ describe("@mote/ai-workbench", () => {
         targetAccountKey: "alice@demo.test",
       });
     });
+  });
+
+  it("does not auto-open LocalUsageScanDialog on startup and opens it manually from the three-dots menu", async () => {
+    clearAIPlatformPlugins();
+    const usageDesc: PlatformDescriptor = { ...MOCK_DESC, supportsUsage: true };
+    const usageSnap: PlatformSnapshot = { ...MOCK_SNAP, descriptor: usageDesc };
+    const usageOverview: OverviewSnapshot = {
+      ...MOCK_OVERVIEW,
+      catalog: [usageDesc],
+      platforms: [{ ...MOCK_OVERVIEW.platforms[0]!, descriptor: usageDesc }],
+    };
+    registerAIPlatformPlugin({
+      id: "demo",
+      displayName: "Demo AI",
+      shortName: "Demo",
+      route: "/ai/demo",
+      brandColorLight: "#2563EB",
+      brandColorDark: "#60A5FA",
+      order: 1,
+      renderIcon: () => <span data-testid="demo-icon">D</span>,
+      renderAccountCard: () => <div data-testid="demo-card" />,
+    });
+
+    const call = vi.fn(async (method: string) => {
+      if (method === "ai.getOverview") return usageOverview;
+      if (method === "ai.getPlatformSnapshot") return usageSnap;
+      if (method === "ai.getUsageRecoveryStatus") {
+        return {
+          shouldPrompt: true,
+          promptReason: "fresh_local_history",
+          promptFingerprint: "fp-auto",
+          totalFiles: 3,
+          totalGapAccounts: 0,
+          totalUnattributed: 0,
+          platforms: [],
+        };
+      }
+      if (method === "ai.getUsageSummaries") return { platform: "demo", summaries: {} };
+      return { ok: true };
+    });
+
+    const backend = {
+      call,
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: fakeTraceManager }}>
+        <AIRuntimeProvider>
+          <StandardPlatformWorkbench platform="demo" />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("ai-more-menu")).toBeTruthy();
+    });
+
+    // 等待超过原 350ms 自动弹窗计时器，确认不会自动弹出扫描窗口
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(screen.queryByTestId("local-usage-scan-dialog")).toBeNull();
+    expect(call).not.toHaveBeenCalledWith("ai.getUsageRecoveryStatus", { scope: "all" });
+
+    // 通过工具栏「...」更多菜单手动触发弹窗
+    fireEvent.click(screen.getByTestId("ai-more-menu"));
+    const triggerItem = await screen.findByTestId("ai-open-usage-recovery");
+    fireEvent.click(triggerItem);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("local-usage-scan-dialog")).toBeTruthy();
+    });
+    expect(call).toHaveBeenCalledWith("ai.getUsageRecoveryStatus", { scope: "demo" });
+  });
+
+  it("suppresses ProgressBanner for usage_recovery events", () => {
+    const { container } = render(
+      <ProgressBanner
+        progress={{
+          taskId: "t-rec",
+          kind: "usage_recovery",
+          label: "本地记录扫描与额度校准完成",
+          done: 1,
+          completed: 1,
+          total: 1,
+          succeeded: 1,
+          failed: 0,
+          status: "completed",
+        }}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
   });
 
   it("persists QuotaRefreshStrategyDialog active tab into OperationTraceManager", () => {

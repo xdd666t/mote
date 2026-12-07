@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { Check, Edit3, Plus, Trash2 } from "lucide-react";
+import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import { MoteButton, MoteDialogFrame, MoteIconButton, MoteInput } from "@mote/core-design-system";
 import {
+  AITraceKeys,
   getAIPlatformPlugin,
   getAllAIPlatformPlugins,
   type AccountGroup,
@@ -10,6 +12,7 @@ import {
 export interface GroupManagerDialogProps {
   readonly open: boolean;
   readonly initialPlatform: string;
+  readonly traceManager?: AppEnvironment["traceManager"];
   readonly groups: readonly AccountGroup[];
   readonly onClose: () => void;
   readonly onUpsertGroup: (platform: string, name: string, id?: string) => Promise<boolean>;
@@ -19,13 +22,26 @@ export interface GroupManagerDialogProps {
 export const GroupManagerDialog: React.FC<GroupManagerDialogProps> = ({
   open,
   initialPlatform,
+  traceManager,
   groups,
   onClose,
   onUpsertGroup,
   onDeleteGroup,
 }) => {
   const plugins = getAllAIPlatformPlugins();
-  const [platform, setPlatform] = useState<string>(initialPlatform || plugins[0]?.id || "");
+  const resolvePlatform = () => {
+    const saved = traceManager?.get(AITraceKeys.aiGroupManagerPlatform)?.trim().toLowerCase() ?? "";
+    if (initialPlatform && plugins.some((p) => p.id === initialPlatform)) {
+      return initialPlatform;
+    }
+    if (saved && plugins.some((p) => p.id === saved)) return saved;
+    return plugins[0]?.id || "";
+  };
+  const [platform, setPlatformState] = useState<string>(resolvePlatform);
+  const setPlatform = (next: string) => {
+    setPlatformState(next);
+    if (next) traceManager?.set(AITraceKeys.aiGroupManagerPlatform, next);
+  };
   const [newName, setNewName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
@@ -33,7 +49,7 @@ export const GroupManagerDialog: React.FC<GroupManagerDialogProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setPlatform(initialPlatform || plugins[0]?.id || "");
+    setPlatformState(resolvePlatform());
     setNewName("");
     setEditingId(null);
     setEditingName("");

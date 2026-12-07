@@ -3,6 +3,7 @@ import { RotateCcw, Trash2 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteIconButton, showMoteToast } from "@mote/core-design-system";
 import {
+  AITraceKeys,
   PlatformBrandIcon,
   formatShortDateTime,
   getAIPlatformPlugin,
@@ -30,7 +31,17 @@ export const RecycleBinDialog: React.FC<RecycleBinDialogProps> = ({
   const loadPlatform = useAIStore((s) => s.loadPlatform);
   const plugins = getAllAIPlatformPlugins();
 
-  const [filter, setFilter] = useState<string>(initialPlatform || "all");
+  const resolveInitialFilter = () => {
+    if (initialPlatform && initialPlatform !== "all") return initialPlatform;
+    const saved = env.traceManager?.get(AITraceKeys.aiRecycleBinPlatform)?.trim().toLowerCase();
+    return saved || "all";
+  };
+  // @ephemeral-state: synced with OperationTrace(ai.recycle_bin_platform)
+  const [filter, setFilterState] = useState<string>(resolveInitialFilter);
+  const setFilter = (next: string) => {
+    setFilterState(next);
+    env.traceManager?.set(AITraceKeys.aiRecycleBinPlatform, next);
+  };
   const [entries, setEntries] = useState<readonly RecycledAccountView[]>([]);
   const [loading, setLoading] = useState(false);
   const [confirmEmpty, setConfirmEmpty] = useState(false);

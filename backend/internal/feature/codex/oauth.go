@@ -455,6 +455,7 @@ func ExtractIdentity(idToken, accessToken string) Identity {
 			out.UserID = spi.NonEmptyOr(out.UserID, hostenv.FirstString(auth, "chatgpt_user_id", "user_id"))
 			out.PlanType = spi.NonEmptyOr(out.PlanType, hostenv.FirstString(auth, "chatgpt_plan_type"))
 			out.OrganizationID = spi.NonEmptyOr(out.OrganizationID, extractOrgID(auth))
+			out.SubscriptionActiveUntil = spi.NonEmptyOr(out.SubscriptionActiveUntil, hostenv.FirstString(auth, "chatgpt_subscription_active_until", "subscription_active_until"))
 		}
 		out.UserID = spi.NonEmptyOr(out.UserID, hostenv.FirstString(claims, "sub"))
 	}

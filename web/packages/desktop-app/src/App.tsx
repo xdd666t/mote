@@ -18,6 +18,7 @@ import {
   createUpdaterPromptSession,
   normalizeSettingsSnapshot,
   registerUpdaterPromptPresenter,
+  registerUpdaterSnoozeStorage,
 } from "@mote/domain";
 import { AIRuntimeProvider } from "@mote/feature-ai-overview-ui";
 import { BoundlessLifecycleSync } from "@mote/feature-boundless-ui";
@@ -106,13 +107,21 @@ export const App: React.FC = () => {
 
   // 全局订阅后端 trace.updated 事件（覆盖 WebDAV/本地备份恢复与跨窗口偏好同步）
   useEffect(() => {
+    registerUpdaterSnoozeStorage({
+      read: () => env.traceManager.get(OperationTraceKeys.updaterSnoozedVersions),
+      write: (raw) => env.traceManager.set(OperationTraceKeys.updaterSnoozedVersions, raw),
+    });
     const unsub = env.backend.subscribe("trace.updated", (payload) => {
-      const updates = (payload as { updates?: Record<string, string> } | null)?.updates;
+      const ev = payload as { updates?: Record<string, string>; replace?: boolean } | null;
+      const updates = ev?.updates;
       if (updates && typeof updates === "object") {
-        env.traceManager.applyRemoteUpdates?.(updates);
+        env.traceManager.applyRemoteUpdates?.(updates, { replace: Boolean(ev?.replace) });
       }
     });
-    return () => unsub();
+    return () => {
+      unsub();
+      registerUpdaterSnoozeStorage(null);
+    };
   }, [env]);
 
   // 仅在窗口真正销毁卸载时关闭事件总线与缓存，严禁在任务栏三浮窗切页时误关 BackendClient

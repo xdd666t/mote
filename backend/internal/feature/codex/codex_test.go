@@ -2,8 +2,11 @@ package codex
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -282,5 +285,98 @@ func TestCodexLive5hProjectionDoesNotInflateBudgetWithPostAnchorSpend(t *testing
 	}
 	if qOut.HourlyPercentage != 75 {
 		t.Fatalf("expected projected 5h percentage 75%% (95%% - 20%%), got %d%%", qOut.HourlyPercentage)
+	}
+}
+
+func TestCodexSubscriptionResolutionAndJWTExtraction(t *testing.T) {
+	claims := map[string]any{
+		"email": "team@example.com",
+		"exp":   time.Now().Add(2 * time.Hour).Unix(),
+		"https://api.openai.com/auth": map[string]any{
+			"chatgpt_account_id":                "ws-team-1",
+			"chatgpt_plan_type":                 "team",
+			"chatgpt_subscription_active_until": "2027-01-02T04:29:00Z",
+		},
+	}
+	rawClaims, _ := json.Marshal(claims)
+	jwtTok := "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString(rawClaims) + ".sig"
+	ident := ExtractIdentity(jwtTok, "")
+	if ident.SubscriptionActiveUntil != "2027-01-02T04:29:00Z" || ident.AccountID != "ws-team-1" {
+		t.Fatalf("unexpected extracted identity: %+v", ident)
+	}
+
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatalf("vault: %v", err)
+	}
+
+	var gotSubAccountQuery string
+	var gotSubTargetPath string
+	subMode := "paid"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/usage":
+			_, _ = w.Write([]byte(`{"plan_type":"team","rate_limit":{"primary_window":{"used_percent":11,"limit_window_seconds":18000},"secondary_window":{"used_percent":29,"limit_window_seconds":604800}}}`))
+		case "/check":
+			if subMode == "free" {
+				_, _ = w.Write([]byte(`{"accounts":{"ws-team-1":{"account":{"account_id":"ws-team-1","plan_type":"free","name":"个人"},"entitlement":{"subscription_plan":"free"}}}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"accounts":{"ws-team-1":{"account":{"account_id":"ws-team-1","plan_type":"team","name":"工作空间"},"entitlement":{"subscription_plan":"team","expires_at":"2027-01-10T00:00:00Z"}}}}`))
+		case "/subscriptions":
+			gotSubAccountQuery = r.URL.Query().Get("account_id")
+			gotSubTargetPath = r.Header.Get("x-openai-target-path")
+			_, _ = w.Write([]byte(`{"plan_type":"team","active_until":"2027-01-02T12:29:00Z"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	plug := New()
+	plug.UsageURL = srv.URL + "/usage"
+	plug.CheckURL = srv.URL + "/check"
+	plug.SubscriptionsURL = srv.URL + "/subscriptions"
+	rt, err := runtime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatalf("runtime: %v", err)
+	}
+	defer rt.Close()
+
+	ctx := context.Background()
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		Platform: PlatformID, Identity: "team@example.com",
+		Payload:           hostenv.MustMarshalJSON(Payload{AuthMode: "oauth", AccountID: "ws-team-1", PlanType: "team"}),
+		CredentialsSealed: hostenv.SealJSONMap(plug.svc.Host, map[string]any{"accessToken": jwtTok, "idToken": jwtTok}),
+	})
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	mut, err := plug.RefreshAccount(ctx, acc, true)
+	if err != nil {
+		t.Fatalf("RefreshAccount paid: %v", err)
+	}
+	if gotSubAccountQuery != "ws-team-1" || gotSubTargetPath != "/backend-api/subscriptions" {
+		t.Fatalf("expected subscriptions query account_id=ws-team-1 and web headers, got query=%q path=%q", gotSubAccountQuery, gotSubTargetPath)
+	}
+	var plOut Payload
+	_ = json.Unmarshal(mut.Payload, &plOut)
+	if plOut.SubscriptionActiveUntil != "2027-01-02T12:29:00Z" {
+		t.Fatalf("expected subscriptions active_until to take precedence over accounts/check entitlement, got %q", plOut.SubscriptionActiveUntil)
+	}
+
+	// 降级为确认 Free 且无有效订阅时应清除旧到期时间
+	subMode = "free"
+	acc.Payload = mut.Payload
+	mutFree, err := plug.RefreshAccount(ctx, acc, true)
+	if err != nil {
+		t.Fatalf("RefreshAccount free: %v", err)
+	}
+	var plFree Payload
+	_ = json.Unmarshal(mutFree.Payload, &plFree)
+	if plFree.SubscriptionActiveUntil != "" {
+		t.Fatalf("expected stale SubscriptionActiveUntil cleared on confirmed free downgrade, got %q", plFree.SubscriptionActiveUntil)
 	}
 }

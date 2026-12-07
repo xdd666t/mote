@@ -1,5 +1,6 @@
-import React, { useState } from "react";
+import React from "react";
 import { Clock, Loader2 } from "lucide-react";
+import { useTraceState } from "@mote/app-desktop-ipc";
 import { MoteBadge, MoteInput, MoteProgressBar } from "@mote/core-design-system";
 import {
   formatCredits,
@@ -10,6 +11,7 @@ import {
   type PlatformImportTabExtraContext,
   type PlatformOverviewBodyContext,
 } from "@mote/ai-sdk";
+import { KIROTraceKeys } from "./generated/traceKeys";
 import type { KiroPayload, KiroQuota } from "./types";
 
 const MiniCell: React.FC<{
@@ -160,10 +162,16 @@ const KiroModeOptions: readonly { readonly id: KiroOAuthMode; readonly label: st
   { id: "idc", label: "Enterprise IdC" },
 ];
 
+const normalizeKiroOAuthMode = (raw: string): KiroOAuthMode =>
+  raw === "github" || raw === "builder_id" || raw === "idc" ? raw : "google";
+
 export const KiroOAuthConfigExtra: React.FC<{ readonly ctx: PlatformImportTabExtraContext }> = ({
   ctx,
 }) => {
-  const [mode, setMode] = useState<KiroOAuthMode>("google");
+  const [mode, setMode] = useTraceState<KiroOAuthMode>(
+    KIROTraceKeys.kiroOauthMode,
+    normalizeKiroOAuthMode,
+  );
   const region = typeof ctx.oauthExtra?.region === "string" ? ctx.oauthExtra.region : "us-east-1";
   const startUrl = typeof ctx.oauthExtra?.startUrl === "string" ? ctx.oauthExtra.startUrl : "";
 

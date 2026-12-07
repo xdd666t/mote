@@ -28,6 +28,8 @@ func RunArchCheckWithOptions(repoRoot string, opts ArchCheckOptions) int {
 	violations = append(violations, checkGoBoundariesAndLineCaps(backendInternal)...)
 	violations = append(violations, checkRPCContractDrift(repoRoot)...)
 	violations = append(violations, checkOperationTraceAlignment(repoRoot)...)
+	violations = append(violations, checkNonPortablePathTraceKeys()...)
+	violations = append(violations, checkOperationTraceUsageAndCoverage(repoRoot)...)
 	violations = append(violations, checkWebBoundaries(repoRoot, filepath.Join(repoRoot, "web", "packages"))...)
 	if opts.Scope != "" {
 		violations = append(violations, CheckScopeBoundaries(repoRoot, opts.Scope, opts.Base)...)

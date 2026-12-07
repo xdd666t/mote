@@ -190,9 +190,18 @@ export class BackendClient {
   public call<M extends KnownRpcMethod>(
     method: M,
     params?: RpcMethodMap[M]["req"],
+    opts?: { readonly keepalive?: boolean },
   ): Promise<RpcMethodMap[M]["resp"]>;
-  public call<T = unknown>(method: string, params?: unknown): Promise<T>;
-  public async call<T = unknown>(method: string, params?: unknown): Promise<T> {
+  public call<T = unknown>(
+    method: string,
+    params?: unknown,
+    opts?: { readonly keepalive?: boolean },
+  ): Promise<T>;
+  public async call<T = unknown>(
+    method: string,
+    params?: unknown,
+    opts?: { readonly keepalive?: boolean },
+  ): Promise<T> {
     const mygo = resolveMyGoRuntime();
     if (mygo) {
       return mygo.call<T>("Mote.Invoke", method, params ?? {});
@@ -203,6 +212,7 @@ export class BackendClient {
     const response = await fetch(`${this.baseUrl}/api/rpc`, {
       method: "POST",
       headers: this.buildAuthHeaders({ "Content-Type": "application/json" }),
+      keepalive: opts?.keepalive === true ? true : undefined,
       body: JSON.stringify({
         requestId,
         method,

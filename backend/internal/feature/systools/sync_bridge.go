@@ -9,34 +9,42 @@ import (
 	"mote/backend/internal/core/contract"
 )
 
-// ExportTaskbarConfig 返回规范化后的任务栏监控配置副本，用于跨机 WebDAV 同步与本地备份。
+// ExportTaskbarConfig 返回规范化后的任务栏监控配置副本（剥离本机网卡名与屏幕坐标），用于跨机 WebDAV 同步与本地备份。
 func (r *Runtime) ExportTaskbarConfig() contract.TaskbarMonitorConfig {
 	r.mu.RLock()
 	cfg := r.taskbarCfg
 	r.mu.RUnlock()
 	cfg.AiPlatforms = append([]string(nil), cfg.AiPlatforms...)
-	return contract.NormalizeTaskbarMonitorConfig(cfg)
+	norm := contract.NormalizeTaskbarMonitorConfig(cfg)
+	// 本机硬件网卡名与显示器悬浮坐标仅限本机生效，严禁跨机同步
+	norm.AdapterName = ""
+	norm.FloatX = 0
+	norm.FloatY = 0
+	return norm
 }
 
-// DiffTaskbarConfig 预测任务栏监控配置的同步差异。
+// DiffTaskbarConfig 预测任务栏监控配置的同步差异（忽略本机网卡名与悬浮坐标）。
 func (r *Runtime) DiffTaskbarConfig(incoming contract.TaskbarMonitorConfig) (updated, keptLocal int) {
 	local := r.ExportTaskbarConfig()
 	normIn := contract.NormalizeTaskbarMonitorConfig(incoming)
+	normIn.AdapterName = ""
+	normIn.FloatX = 0
+	normIn.FloatY = 0
 	if reflect.DeepEqual(local, normIn) {
 		return 0, 1
 	}
 	return 1, 0
 }
 
-// ApplyTaskbarConfig 应用同步或备份还原的任务栏监控配置并持久化与实时刷新。
-func (r *Runtime) ApplyTaskbarConfig(ctx context.Context, incoming contract.TaskbarMonitorConfig, mode string) error {
+// ApplyTaskbarConfig 应用同步或备份还原的任务栏监控配置并持久化与实时刷新（始终保留目标机本机网卡与悬浮坐标）。
+func (r *Runtime) ApplyTaskbarConfig(ctx context.Context, incoming contract.TaskbarMonitorConfig, _ string) error {
 	normIn := contract.NormalizeTaskbarMonitorConfig(incoming)
-	if !strings.EqualFold(strings.TrimSpace(mode), "replace") {
-		local := r.ExportTaskbarConfig()
-		if strings.TrimSpace(normIn.AdapterName) == "" && strings.TrimSpace(local.AdapterName) != "" {
-			normIn.AdapterName = local.AdapterName
-		}
-	}
+	r.mu.RLock()
+	localRaw := r.taskbarCfg
+	r.mu.RUnlock()
+	normIn.AdapterName = localRaw.AdapterName
+	normIn.FloatX = localRaw.FloatX
+	normIn.FloatY = localRaw.FloatY
 	_, err := r.SetTaskbarConfig(ctx, normIn)
 	return err
 }

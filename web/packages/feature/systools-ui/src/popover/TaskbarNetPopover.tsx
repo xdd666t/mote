@@ -14,8 +14,9 @@ import {
   Wifi,
   Zap,
 } from "lucide-react";
-import { useAppEnvironment } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useTraceState, useTraceString } from "@mote/app-desktop-ipc";
 import { MoteBadge, MoteSwitch } from "@mote/core-design-system";
+import { SysToolsTraceKeys } from "../generated/traceKeys";
 import type {
   LatencyProbeReport,
   NetworkRadarSnapshot,
@@ -47,14 +48,20 @@ function latencyToneColor(ok: boolean, ms: number): string {
   return "#059669";
 }
 
+const normalizeNetTab = (raw: string): NetTabId =>
+  raw === "ports" || raw === "hosts" ? raw : "conns";
+
 export const TaskbarNetPopover: React.FC = () => {
   const env = useAppEnvironment();
   const [snap, setSnap] = useState<NetworkRadarSnapshot | null>(() => cachedNetSnap);
   const [taskbarCfg, setTaskbarCfg] = useState<TaskbarMonitorConfig | null>(() => cachedNetCfg);
   const [loading, setLoading] = useState(() => cachedNetSnap === null);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState<NetTabId>("conns");
-  const [portQuery, setPortQuery] = useState("");
+  const [activeTab, setActiveTab] = useTraceState<NetTabId>(
+    SysToolsTraceKeys.systoolsNetActiveTab,
+    normalizeNetTab,
+  );
+  const [portQuery, setPortQuery] = useTraceString(SysToolsTraceKeys.systoolsNetPortQuery);
   const [confirmKillPid, setConfirmKillPid] = useState<number | null>(null);
   const [killingPid, setKillingPid] = useState<number | null>(null);
   const [copiedIp, setCopiedIp] = useState(false);

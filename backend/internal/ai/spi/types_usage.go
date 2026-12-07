@@ -505,10 +505,11 @@ type UsageRecoveryStatus struct {
 	Platforms         []PlatformRecoverySummary `json:"platforms"`
 }
 
-// UsageRecoveryRunReq 描述手动或引导触发的历史扫描与周额校准请求。
+// UsageRecoveryRunReq 描述手动或后台静默触发的历史扫描与周额校准请求。
 type UsageRecoveryRunReq struct {
 	Scope        string `json:"scope,omitempty"`
 	ForceReparse bool   `json:"forceReparse,omitempty"`
+	Silent       bool   `json:"silent,omitempty"`
 }
 
 // PlatformRecoveryRunResult 描述单平台历史扫描恢复的执行结果。

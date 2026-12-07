@@ -404,7 +404,7 @@ func (r *Runtime) registerOpsRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		}
 		return map[string]any{"ok": true}, nil
 	})
-	reg.Register("ai.setTaskbarPopoverPlatform", func(_ context.Context, raw json.RawMessage) (any, error) {
+	reg.Register("ai.setTaskbarPopoverPlatform", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
 			Platform string `json:"platform"`
 		}](raw)
@@ -412,6 +412,9 @@ func (r *Runtime) registerOpsRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 			return nil, err
 		}
 		plat := strings.ToLower(strings.TrimSpace(p.Platform))
+		if deps.PersistTaskbarPlatform != nil {
+			deps.PersistTaskbarPlatform(ctx, plat)
+		}
 		if deps.TaskbarHost != nil {
 			deps.TaskbarHost.SelectPlatform(plat)
 		}

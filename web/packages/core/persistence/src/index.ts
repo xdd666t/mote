@@ -16,7 +16,7 @@ export {
 };
 
 export interface TraceBackendTransport {
-  call<T = unknown>(method: string, params?: unknown): Promise<T>;
+  call<T = unknown>(method: string, params?: unknown, opts?: { readonly keepalive?: boolean }): Promise<T>;
 }
 
 export type TraceMigrationFn = (
@@ -93,11 +93,11 @@ export class OperationTraceManager {
   private attachLifecycleFlush(): void {
     if (typeof window === "undefined") return;
     const onHide = () => {
-      this.flush();
+      this.flush({ keepalive: true });
     };
     const onVisChange = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-        this.flush();
+        this.flush({ keepalive: true });
       }
     };
     window.addEventListener("pagehide", onHide);
@@ -124,25 +124,11 @@ export class OperationTraceManager {
         this.rawLocalCache[key] = val;
         this.values[key] = val;
       }
-      this.migrateLegacySidebarTrace(parsed);
       for (const migrate of registeredMigrations.values()) {
         migrate(this.rawLocalCache, this.values);
       }
     } catch {
       // 忽略损坏缓存，由后端快照兜底
-    }
-  }
-
-  private migrateLegacySidebarTrace(parsed: Record<string, unknown>): void {
-    // 一次性从旧版 60px 纯图标侧栏迁移：若旧缓存存在 shell.sidebar_collapsed 且未记录新键 shell.sidebar_hidden，
-    // 清除历史未启用的 196px 默认宽度，让用户首开直接享受全新 208px/178px 响应式展开侧栏。
-    if (
-      typeof parsed["shell.sidebar_collapsed"] === "string" &&
-      typeof parsed["shell.sidebar_hidden"] !== "string"
-    ) {
-      if (this.values[OperationTraceKeys.shellSidebarWidth] === "196") {
-        this.values[OperationTraceKeys.shellSidebarWidth] = "";
-      }
     }
   }
 
@@ -230,9 +216,40 @@ export class OperationTraceManager {
     this.scheduleFlush();
   }
 
-  public applyRemoteUpdates(updates: Readonly<Record<string, string>>): boolean {
+  public applyRemoteUpdates(
+    updates: Readonly<Record<string, string>>,
+    opts?: { readonly replace?: boolean },
+  ): boolean {
     if (!updates || typeof updates !== "object") return false;
     let changed = false;
+    if (opts?.replace) {
+      const nextValues: Record<string, string> = { ...registeredDefaults };
+      const nextRaw: Record<string, string> = {};
+      for (const [key, val] of Object.entries(updates)) {
+        if (typeof val !== "string" || !VALID_TRACE_KEY_RE.test(key)) continue;
+        nextRaw[key] = val;
+        nextValues[key] = val;
+      }
+      this.pending = {};
+      if (JSON.stringify(this.values) !== JSON.stringify(nextValues)) {
+        changed = true;
+      }
+      for (const k of Object.keys(this.values)) {
+        delete this.values[k];
+      }
+      Object.assign(this.values, nextValues);
+      for (const k of Object.keys(this.rawLocalCache)) {
+        delete this.rawLocalCache[k];
+      }
+      Object.assign(this.rawLocalCache, nextRaw);
+      if (changed) {
+        this.saveLocalCache();
+        this.emit();
+      } else {
+        this.saveLocalCache();
+      }
+      return changed;
+    }
     for (const [key, val] of Object.entries(updates)) {
       if (typeof val !== "string" || !VALID_TRACE_KEY_RE.test(key)) continue;
       this.rawLocalCache[key] = val;
@@ -262,6 +279,20 @@ export class OperationTraceManager {
           changed = true;
         }
       }
+      for (const key of Object.keys(this.values)) {
+        if (key in this.pending || key in remote) continue;
+        if (key in registeredDefaults) {
+          const defVal = registeredDefaults[key] ?? "";
+          if (this.values[key] !== defVal) {
+            this.values[key] = defVal;
+            changed = true;
+          }
+        } else {
+          delete this.values[key];
+          delete this.rawLocalCache[key];
+          changed = true;
+        }
+      }
       if (changed) {
         this.saveLocalCache();
         this.emit();
@@ -271,7 +302,7 @@ export class OperationTraceManager {
     }
   }
 
-  public flush(): void {
+  public flush(opts?: { readonly keepalive?: boolean }): void {
     if (this.flushTimer !== null) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
@@ -279,7 +310,10 @@ export class OperationTraceManager {
     const batch = { ...this.pending };
     this.pending = {};
     if (Object.keys(batch).length === 0) return;
-    void this.backend.call("trace.writeBatch", { updates: batch }).catch(() => {
+    const req = opts?.keepalive
+      ? this.backend.call("trace.writeBatch", { updates: batch }, { keepalive: true })
+      : this.backend.call("trace.writeBatch", { updates: batch });
+    void req.catch(() => {
       // 若窗口销毁或离线导致失败，合并回 pending 并在本地缓存中保留最新值
       this.pending = { ...batch, ...this.pending };
     });

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Check, Edit3, Plus, Trash2, X } from "lucide-react";
+import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import { MoteButton, MoteDialogFrame, MoteIconButton, MoteInput } from "@mote/core-design-system";
 import {
+  AITraceKeys,
   getAIPlatformPlugin,
   getAllAIPlatformPlugins,
   type AccountTag,
@@ -10,6 +12,7 @@ import {
 export interface TagManagerDialogProps {
   readonly open: boolean;
   readonly initialPlatform: string;
+  readonly traceManager?: AppEnvironment["traceManager"];
   readonly tags: readonly AccountTag[];
   readonly tagUsageCountsByPlatform: Readonly<Record<string, Readonly<Record<string, number>>>>;
   readonly onClose: () => void;
@@ -20,6 +23,7 @@ export interface TagManagerDialogProps {
 export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({
   open,
   initialPlatform,
+  traceManager,
   tags,
   tagUsageCountsByPlatform,
   onClose,
@@ -27,7 +31,19 @@ export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({
   onDeleteTag,
 }) => {
   const plugins = getAllAIPlatformPlugins();
-  const [platform, setPlatform] = useState<string>(initialPlatform || plugins[0]?.id || "");
+  const resolvePlatform = () => {
+    const saved = traceManager?.get(AITraceKeys.aiTagManagerPlatform)?.trim().toLowerCase() ?? "";
+    if (initialPlatform && plugins.some((p) => p.id === initialPlatform)) {
+      return initialPlatform;
+    }
+    if (saved && plugins.some((p) => p.id === saved)) return saved;
+    return plugins[0]?.id || "";
+  };
+  const [platform, setPlatformState] = useState<string>(resolvePlatform);
+  const setPlatform = (next: string) => {
+    setPlatformState(next);
+    if (next) traceManager?.set(AITraceKeys.aiTagManagerPlatform, next);
+  };
   const [newName, setNewName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
@@ -36,7 +52,7 @@ export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setPlatform(initialPlatform || plugins[0]?.id || "");
+    setPlatformState(resolvePlatform());
     setNewName("");
     setEditingId(null);
     setEditingName("");

@@ -52,6 +52,32 @@ export function usageLastAccountTraceKey(platform: string): UsageTraceKey {
   return `ai.usage_last_account_${clean}` as UsageTraceKey;
 }
 
+export function usageEventQueryTraceKey(platform: string): UsageTraceKey {
+  const clean = platform
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "_");
+  return `ai.usage_event_query_${clean}` as UsageTraceKey;
+}
+
+export function clearCachedAccountUsagePrefs(): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    const toRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(STORAGE_PREFIX)) {
+        toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) {
+      window.localStorage.removeItem(k);
+    }
+  } catch {
+    // 忽略存储清理异常
+  }
+}
+
 export function defaultAccountUsagePref(platform: string, accountKey: string): AccountUsagePref {
   return {
     platform: platform.trim().toLowerCase(),
@@ -297,14 +323,22 @@ export function useAccountUsagePrefController({
 
   useEffect(() => {
     if (typeof env.backend?.subscribe !== "function") return;
-    return env.backend.subscribe("ai.usagePrefsUpdated", (payload) => {
+    const unsubUpdated = env.backend.subscribe("ai.usagePrefsUpdated", (payload) => {
       const pref = parseUsagePrefsUpdatedEvent(payload);
       if (!pref || pref.platform !== cleanPlatform) return;
       if (pref.accountKey === normalizeAccountPrefKey(accountKeyRef.current)) {
         applyPrefToState(pref, { restoreTab: true });
       }
     });
-  }, [applyPrefToState, cleanPlatform, env]);
+    const unsubReset = env.backend.subscribe("ai.usagePrefsReset", () => {
+      clearCachedAccountUsagePrefs();
+      hydrateAccountPref(accountKeyRef.current, { restoreTab: true });
+    });
+    return () => {
+      unsubUpdated();
+      unsubReset();
+    };
+  }, [applyPrefToState, cleanPlatform, env, hydrateAccountPref]);
 
   const setTab = useCallback(
     (next: string) => {

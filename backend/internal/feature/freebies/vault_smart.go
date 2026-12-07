@@ -2,21 +2,18 @@ package freebies
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 )
 
 var (
-	urlExtractRe = regexp.MustCompile(`https?://[^\s"'` + "`" + `<>)\]}]+`)
+	urlExtractRe  = regexp.MustCompile(`https?://[^\s"'` + "`" + `<>)\]}]+`)
 	apiKeyTokenRe = regexp.MustCompile(`\b(?:sk-or-v1-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|gsk_[A-Za-z0-9_-]{16,}|csk-[A-Za-z0-9_-]{16,}|nvapi-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{16,}|xai-[A-Za-z0-9_-]{16,}|fw_[A-Za-z0-9_-]{16,})\b`)
-	envKeyLineRe = regexp.MustCompile(`(?im)(?:OPENAI_API_KEY|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|GEMINI_API_KEY|API_KEY|TOKEN)\s*[:=]\s*["']?([^\s"']+)["']?`)
-	envURLlineRe = regexp.MustCompile(`(?im)(?:OPENAI_BASE_URL|ANTHROPIC_BASE_URL|BASE_URL|API_BASE|ENDPOINT)\s*[:=]\s*["']?(https?://[^\s"']+)["']?`)
-	envModelRe   = regexp.MustCompile(`(?im)(?:OPENAI_MODEL|ANTHROPIC_MODEL|MODEL)\s*[:=]\s*["']?([A-Za-z0-9._:/-]+)["']?`)
+	envKeyLineRe  = regexp.MustCompile(`(?im)(?:OPENAI_API_KEY|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|GEMINI_API_KEY|API_KEY|TOKEN)\s*[:=]\s*["']?([^\s"']+)["']?`)
+	envURLlineRe  = regexp.MustCompile(`(?im)(?:OPENAI_BASE_URL|ANTHROPIC_BASE_URL|BASE_URL|API_BASE|ENDPOINT)\s*[:=]\s*["']?(https?://[^\s"']+)["']?`)
+	envModelRe    = regexp.MustCompile(`(?im)(?:OPENAI_MODEL|ANTHROPIC_MODEL|MODEL)\s*[:=]\s*["']?([A-Za-z0-9._:/-]+)["']?`)
 )
 
 // VaultProviderHint 提供通用 sk- 缺少网站地址时的快捷平台胶囊选项。
@@ -48,16 +45,6 @@ type SmartVaultImportResult struct {
 	DetectedStyle      string              `json:"detectedStyle,omitempty"`
 	Message            string              `json:"message"`
 	SuggestedProviders []VaultProviderHint `json:"suggestedProviders,omitempty"`
-}
-
-// SyncTaskKeysResult 描述从已登录 NewAPI/OneAPI 公益站一键同步 API Key 的汇总结果。
-type SyncTaskKeysResult struct {
-	ScannedTasks int      `json:"scannedTasks"`
-	Imported     int      `json:"imported"`
-	Updated      int      `json:"updated"`
-	Skipped      int      `json:"skipped"`
-	Message      string   `json:"message"`
-	Hints        []string `json:"hints,omitempty"`
 }
 
 type keyPrefixRule struct {
@@ -134,7 +121,6 @@ func ParseSmartVaultInput(raw string) parsedSmartVault {
 		out.Models = []string{strings.TrimSpace(m[1])}
 	}
 
-	// 1. 优先按离线 Key 前缀指纹精确识别厂商与 Base URL
 	if out.APIKey != "" {
 		for _, rule := range offlineKeyPrefixRules {
 			if strings.HasPrefix(out.APIKey, rule.Prefix) {
@@ -153,7 +139,6 @@ func ParseSmartVaultInput(raw string) parsedSmartVault {
 		}
 	}
 
-	// 2. 根据已提取的 URL 自动反推友好平台名与协议风格
 	if out.BaseURL != "" {
 		enrichVaultMetaFromURL(&out)
 	}
@@ -185,7 +170,6 @@ func (rt *Runtime) SmartImportVaultKey(ctx context.Context, in SmartVaultImportI
 	provider := firstNonEmpty(strings.TrimSpace(in.OverrideProvider), parsed.Provider, extractHostLower(baseURL))
 	style := firstNonEmpty(strings.TrimSpace(in.OverrideAPIStyle), parsed.APIStyle, "openai")
 
-	// 同 BaseURL + 同掩码自动去重更新，避免反复粘贴产生重复卡
 	existingID := ""
 	mask := maskSecretKey(parsed.APIKey)
 	if existing, err := rt.repo.listVaultKeys(ctx); err == nil {
@@ -214,7 +198,6 @@ func (rt *Runtime) SmartImportVaultKey(ctx context.Context, in SmartVaultImportI
 		return SmartVaultImportResult{}, err
 	}
 
-	// 入库后立刻自动探活并回填可用模型列表与余额
 	probed, pErr := rt.ProbeVaultKey(ctx, saved.ID)
 	if pErr == nil {
 		saved = probed
@@ -238,176 +221,6 @@ func (rt *Runtime) SmartImportVaultKey(ctx context.Context, in SmartVaultImportI
 		DetectedStyle:   saved.APIStyle,
 		Message:         msg,
 	}, nil
-}
-
-// SyncVaultKeysFromTasks 自动扫描「自动签到工坊」中已登录的 NewAPI/OneAPI 公益站，
-// 通过加密会话调 /api/token/ 一键拉取可用 API Key 进保险箱并探活。
-func (rt *Runtime) SyncVaultKeysFromTasks(ctx context.Context) (SyncTaskKeysResult, error) {
-	tasks, err := rt.repo.listTasks(ctx)
-	if err != nil {
-		return SyncTaskKeysResult{}, err
-	}
-	accs, err := rt.repo.listAccounts(ctx)
-	if err != nil {
-		return SyncTaskKeysResult{}, err
-	}
-	existingKeys, _ := rt.repo.listVaultKeys(ctx)
-
-	taskMap := make(map[string]CheckinTask, len(tasks))
-	for _, t := range tasks {
-		if isNewAPILikeTask(t) && strings.TrimSpace(t.SiteURL) != "" {
-			taskMap[t.ID] = t
-		}
-	}
-
-	res := SyncTaskKeysResult{}
-	seenTask := make(map[string]bool)
-	for _, acc := range accs {
-		task, ok := taskMap[acc.TaskID]
-		if !ok || strings.TrimSpace(acc.CredSealed) == "" {
-			continue
-		}
-		if !seenTask[task.ID] {
-			seenTask[task.ID] = true
-			res.ScannedTasks++
-		}
-		creds, cErr := openCredentials(rt.vault, acc.CredSealed)
-		if cErr != nil || (strings.TrimSpace(creds.Cookie) == "" && strings.TrimSpace(creds.Authorization) == "") {
-			continue
-		}
-
-		tokens, fErr := rt.fetchNewAPITokens(ctx, task, acc, creds)
-		if fErr != nil {
-			res.Hints = append(res.Hints, fmt.Sprintf("%s (%s): %s", task.Name, acc.Label, fErr.Error()))
-			continue
-		}
-		if len(tokens) == 0 {
-			res.Hints = append(res.Hints, fmt.Sprintf("%s (%s) 尚未创建 API 令牌，可打开站点令牌页新建后再次同步", task.Name, acc.Label))
-			continue
-		}
-
-		origin := strings.TrimRight(task.SiteURL, "/")
-		baseURL := origin + "/v1"
-		for _, tok := range tokens {
-			rawKey := strings.TrimSpace(tok.Key)
-			if rawKey == "" {
-				res.Skipped++
-				continue
-			}
-			if !strings.HasPrefix(rawKey, "sk-") {
-				rawKey = "sk-" + rawKey
-			}
-			mask := maskSecretKey(rawKey)
-			existID := ""
-			for _, ek := range existingKeys {
-				if strings.EqualFold(ek.BaseURL, baseURL) && ek.KeyMask == mask {
-					existID = ek.ID
-					break
-				}
-			}
-			entryName := task.Name
-			if tok.Name != "" {
-				entryName = task.Name + " · " + tok.Name
-			}
-			saved, uErr := rt.UpsertVaultKey(ctx, VaultKeyUpsertInput{
-				ID:       existID,
-				Name:     entryName,
-				Provider: task.Name,
-				APIStyle: "openai",
-				BaseURL:  baseURL,
-				APIKey:   rawKey,
-				ProxyID:  acc.ProxyID,
-				Notes:    fmt.Sprintf("自动同步自签到任务「%s · %s」", task.Name, acc.Label),
-			})
-			if uErr != nil {
-				res.Skipped++
-				continue
-			}
-			_, _ = rt.ProbeVaultKey(ctx, saved.ID)
-			if existID != "" {
-				res.Updated++
-			} else {
-				res.Imported++
-				existingKeys = append(existingKeys, VaultKeyRecord{ID: saved.ID, BaseURL: baseURL, KeyMask: mask})
-			}
-		}
-	}
-
-	if res.ScannedTasks == 0 {
-		res.Message = "暂未发现已登录的公益站账号，先在「自动签到工坊」托管公益站即可一键同步 Key"
-	} else if res.Imported+res.Updated == 0 {
-		res.Message = fmt.Sprintf("已扫描 %d 个公益站，暂未找到可导入的启用令牌", res.ScannedTasks)
-	} else {
-		res.Message = fmt.Sprintf("同步完成：新增 %d 个 · 更新 %d 个免费 API Key 并完成探活", res.Imported, res.Updated)
-	}
-	return res, nil
-}
-
-type newAPITokenItem struct {
-	Name   string
-	Key    string
-	Status int
-}
-
-func (rt *Runtime) fetchNewAPITokens(ctx context.Context, task CheckinTask, acc AccountRecord, creds AccountCredentials) ([]newAPITokenItem, error) {
-	client, err := rt.buildHTTPClientForProxy(ctx, acc.ProxyID, 12*time.Second)
-	if err != nil {
-		return nil, err
-	}
-	origin := strings.TrimRight(task.SiteURL, "/")
-	reqCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, origin+"/api/token/?p=0&size=20", nil)
-	if err != nil {
-		return nil, err
-	}
-	cfg := HTTPCheckinConfig{
-		Headers: map[string]string{"Accept": "application/json", "New-Api-User": "{{userId}}"},
-	}
-	applyCheckinHeaders(req, &cfg, creds, task.ResetHour)
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("网络请求失败")
-	}
-	raw, readErr := readHTTPResponseBody(resp)
-	_ = resp.Body.Close()
-	if readErr != nil || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("登录态已失效，请重新登录该公益站")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("令牌接口返回 HTTP %d", resp.StatusCode)
-	}
-
-	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
-		return nil, fmt.Errorf("令牌接口返回非 JSON")
-	}
-	var items []any
-	switch data := doc["data"].(type) {
-	case []any:
-		items = data
-	case map[string]any:
-		if arr, ok := data["items"].([]any); ok {
-			items = arr
-		}
-	}
-	out := make([]newAPITokenItem, 0, len(items))
-	for _, it := range items {
-		obj, ok := it.(map[string]any)
-		if !ok {
-			continue
-		}
-		statusVal, _ := asFloat64(obj["status"])
-		if statusVal != 0 && statusVal != 1 {
-			continue
-		}
-		keyStr, _ := obj["key"].(string)
-		nameStr, _ := obj["name"].(string)
-		if strings.TrimSpace(keyStr) != "" {
-			out = append(out, newAPITokenItem{Name: strings.TrimSpace(nameStr), Key: strings.TrimSpace(keyStr), Status: int(statusVal)})
-		}
-	}
-	return out, nil
 }
 
 func normalizeVaultBaseURL(raw string) string {
