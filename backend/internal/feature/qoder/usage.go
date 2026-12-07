@@ -530,9 +530,17 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 	}
 	for i := range rawEvents {
 		ch := spi.NonEmptyOr(rawEvents[i].Kind, ChannelGlobal)
-		if attr := p.svc.Events.LookupUsageTimeline(ch, rawEvents[i].TimestampMs); attr != "" {
-			rawEvents[i].AccountEmail = attr
-		} else if channelCount[ch] == 1 {
+		if p.svc.Events != nil {
+			if manual := p.svc.Events.LookupManualAttribution(PlatformID, rawEvents[i].ConversationID); manual != "" {
+				rawEvents[i].AccountEmail = manual
+				continue
+			}
+			if attr := p.svc.Events.LookupUsageTimeline(ch, rawEvents[i].TimestampMs); attr != "" {
+				rawEvents[i].AccountEmail = attr
+				continue
+			}
+		}
+		if channelCount[ch] == 1 {
 			rawEvents[i].AccountEmail = channelSingle[ch]
 		}
 	}

@@ -40,7 +40,7 @@ func TestBuildUsageWindowOptions(t *testing.T) {
 		t.Fatalf("expected relative embedded URL, got %q", embedded.URL)
 	}
 	eq := embParsed.Query()
-	if eq.Get("view") != "platform-usage" || eq.Get("platform") != "" || eq.Get("tab") != "overview" {
+	if eq.Get("view") != "platform-usage" || eq.Get("platform") != "" || eq.Get("tab") != "" {
 		t.Fatalf("unexpected default embedded query: %v", eq)
 	}
 }
@@ -63,7 +63,7 @@ func TestUsageWindowManagerHeadlessAndSafety(t *testing.T) {
 	if standalone {
 		t.Fatalf("expected headless simulation to report standalone=false")
 	}
-	if got.Platform != "codex" || got.AccountKey != "dev@example.com" || got.Tab != "overview" {
+	if got.Platform != "codex" || got.AccountKey != "dev@example.com" || got.Tab != "" {
 		t.Fatalf("unexpected normalized target callback: %+v", got)
 	}
 

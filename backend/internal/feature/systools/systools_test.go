@@ -58,6 +58,25 @@ func TestHostsMigrationAndTaskbarPersistence(t *testing.T) {
 	if !got.Enabled || got.Dock != "tray-left" || got.OffsetX != 24 {
 		t.Fatalf("taskbar config not persisted: %+v", got)
 	}
+	if contract.DefaultTaskbarMonitorConfig().AiQuotaMode != "compact" {
+		t.Fatalf("expected default AiQuotaMode=compact, got %q", contract.DefaultTaskbarMonitorConfig().AiQuotaMode)
+	}
+
+	// 验证任务栏配置同步桥（保留本机非空网卡，应用其余全部配置）
+	incoming := contract.DefaultTaskbarMonitorConfig()
+	incoming.Enabled = true
+	incoming.AiQuotaMode = "ring"
+	incoming.OffsetX = 42
+	if u, _ := rt2.DiffTaskbarConfig(incoming); u != 1 {
+		t.Fatalf("expected DiffTaskbarConfig updated=1, got %d", u)
+	}
+	if err = rt2.ApplyTaskbarConfig(context.Background(), incoming, "merge"); err != nil {
+		t.Fatalf("ApplyTaskbarConfig failed: %v", err)
+	}
+	afterSync := rt2.ExportTaskbarConfig()
+	if afterSync.AiQuotaMode != "ring" || afterSync.OffsetX != 42 {
+		t.Fatalf("expected synced taskbar config, got %+v", afterSync)
+	}
 }
 
 func TestLiveMetricsSampling(t *testing.T) {

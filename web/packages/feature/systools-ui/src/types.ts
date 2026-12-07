@@ -279,7 +279,7 @@ export const DEFAULT_TASKBAR_CONFIG: TaskbarMonitorConfig = {
   showCpuRam: true,
   showAiQuota: true,
   aiPlatforms: [],
-  aiQuotaMode: "ring",
+  aiQuotaMode: "compact",
   dock: "left",
   theme: "auto",
   unit: "bytes",

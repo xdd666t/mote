@@ -130,7 +130,11 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 	}
 	pl := decodePayload(acc)
 	q := decodeQuota(acc)
-	title := spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(acc.Identity, pl.UserID))
+	title := spi.NonEmptyOr(acc.Identity, spi.NonEmptyOr(acc.DisplayName, pl.UserID))
+	subtitle := spi.NonEmptyOr(pl.LoginProvider, pl.AuthMethod)
+	if subtitle == "" && acc.DisplayName != "" && !strings.EqualFold(acc.DisplayName, title) {
+		subtitle = acc.DisplayName
+	}
 	plan := "Free"
 	if q != nil && q.PlanName != "" {
 		plan = q.PlanName
@@ -138,7 +142,7 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 	isBanned := hostenv.IsAccountStatusBanned(acc.Status, pl.StatusReason)
 	proj := spi.AccountProjection{
 		ID: acc.ID, Platform: PlatformID, Title: title,
-		Subtitle: spi.NonEmptyOr(pl.LoginProvider, spi.NonEmptyOr(pl.AuthMethod, acc.Identity)),
+		Subtitle: subtitle,
 		PlanLabel: plan, TierKey: spi.NormalizeTierKey(plan),
 		Health: "healthy", Score: 50, PrimaryMetric: "--",
 		CanRefresh: true, CanSwitch: !acc.RequiresReauth && !isBanned,

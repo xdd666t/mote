@@ -2,10 +2,8 @@ package usage
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
-	"net/http"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -22,7 +20,10 @@ const scanCacheTTL = 15 * time.Second
 // HostPort 隔离用量引擎与外层微内核运行时（完全零平台硬编码）。
 type HostPort interface {
 	Plugin(platformID string) (spi.PlatformPlugin, bool)
+	AllPlugins() []spi.PlatformPlugin
 	BroadcastUsageUpdated(platformID string)
+	BroadcastUsagePrefsUpdated(pref spi.AccountUsagePref)
+	BroadcastProgress(ev spi.ProgressEvent)
 }
 
 type platformScanCache struct {
@@ -95,9 +96,27 @@ func (e *Engine) scanEvents(ctx context.Context, platformID string, uc spi.Usage
 	if err != nil {
 		return nil, err
 	}
+	events := res.Events
+	if e.repo != nil {
+		if overrides := e.repo.ListManualAttributions(ctx, plat); len(overrides) > 0 {
+			events = append([]spi.UsageEvent(nil), res.Events...)
+			for i := range events {
+				if strings.TrimSpace(events[i].AccountEmail) != "" {
+					continue
+				}
+				cid := strings.TrimSpace(events[i].ConversationID)
+				if cid == "" {
+					cid = strings.TrimSpace(events[i].ID)
+				}
+				if accKey, matched := overrides[cid]; matched && accKey != "" {
+					events[i].AccountEmail = accKey
+				}
+			}
+		}
+	}
 	entry := &platformScanCache{
 		updatedAt:  time.Now(),
-		events:     res.Events,
+		events:     events,
 		syncStatus: res.SyncStatus,
 		syncHint:   res.SyncHint,
 	}
@@ -111,10 +130,10 @@ func (e *Engine) effectiveRates(uc spi.UsageCapable) []spi.PricingRate {
 	return MergePricingRates(uc.PricingRates(), DefaultStandardLLMRates())
 }
 
-// GetSummaries 返回指定平台所有账号的紧凑用量摘要（供卡片底部用量条消费）。
+// GetSummaries 返回指定平台所有账号的紧凑用量摘要（按每个账号独立配置的时间范围实时聚合，并附带周额校准与断层估算）。
 func (e *Engine) GetSummaries(ctx context.Context, platformID string, forceScan bool) (spi.UsageSummariesResponse, error) {
 	plat := strings.ToLower(strings.TrimSpace(platformID))
-	_, uc, err := e.resolvePlugin(plat)
+	plug, uc, err := e.resolvePlugin(plat)
 	if err != nil {
 		return spi.UsageSummariesResponse{}, err
 	}
@@ -125,6 +144,27 @@ func (e *Engine) GetSummaries(ctx context.Context, platformID string, forceScan 
 		return spi.UsageSummariesResponse{}, err
 	}
 	accs, _ := e.repo.ListAccounts(ctx, plat)
+	prefs := e.repo.ListAccountUsagePrefs(ctx, plat)
+	var keyResolver func(spi.UsageEvent) string
+	if mr, ok := plug.(spi.PricingModelResolver); ok {
+		keyResolver = mr.ResolvePricingModelKey
+	}
+
+	unattrCount := 0
+	oldestByAcc := make(map[string]int64, len(accs))
+	for _, ev := range scan.events {
+		ek := strings.ToLower(strings.TrimSpace(ev.AccountEmail))
+		if ek == "" {
+			unattrCount++
+			continue
+		}
+		if ev.TimestampMs > 0 {
+			if prev := oldestByAcc[ek]; prev == 0 || ev.TimestampMs < prev {
+				oldestByAcc[ek] = ev.TimestampMs
+			}
+		}
+	}
+
 	nowMs := time.Now().UnixMilli()
 	summaries := make(map[string]spi.AccountUsageSummary, len(accs))
 	for _, a := range accs {
@@ -138,6 +178,43 @@ func (e *Engine) GetSummaries(ctx context.Context, platformID string, forceScan 
 		if s.SyncStatus == "" {
 			s.SyncStatus = scan.syncStatus
 			s.SyncHint = scan.syncHint
+		}
+		s.UnattributedCount = unattrCount
+		if s.ObservedCostUsd == 0 && s.CostUsd > 0 && s.EstimatedGapCostUsd == 0 {
+			s.ObservedCostUsd = s.CostUsd
+		}
+		if s.EstimatedTotalCostUsd == 0 {
+			s.EstimatedTotalCostUsd = round2(s.ObservedCostUsd + s.EstimatedGapCostUsd)
+		}
+
+		normKey := strings.ToLower(strings.TrimSpace(s.AccountKey))
+		preset := "weeklyQuota"
+		if pref, ok := prefs[normKey]; ok && strings.TrimSpace(pref.Preset) != "" {
+			preset = strings.TrimSpace(pref.Preset)
+		}
+		s.ActivePreset = preset
+		s.ActiveRangeLabel = PresetShortLabel(preset)
+		if preset != "weeklyQuota" {
+			win := ResolveDateRange(preset, nowMs, oldestByAcc[normKey])
+			st := AggregateEventsForAccount(scan.events, normKey, win.StartMs, win.EndMs, rates, gs.PricingMode, keyResolver)
+			s.WindowStatus = "custom_range"
+			s.WindowStartMs = win.StartMs
+			s.WindowEndMs = win.EndMs
+			s.RequestCount = st.RequestCount
+			s.SuccessCount = st.SuccessCount
+			s.ErrorCount = st.ErrorCount
+			s.TotalTokens = st.TotalTokens
+			s.InputTokens = st.InputTokens
+			s.CacheReadTokens = st.CacheReadTokens
+			s.OutputTokens = st.OutputTokens
+			s.CacheHitPercent = st.CacheHitPercent
+			s.CostUsd = st.CostUsd
+			s.ObservedCostUsd = st.CostUsd
+			s.EstimatedGapCostUsd = 0
+			s.EstimatedTotalCostUsd = st.CostUsd
+			s.HasRemoteGap = false
+			s.GapRatioPct = 0
+			s.CacheSavingsUsd = st.CacheSavingsUsd
 		}
 		summaries[a.ID] = s
 	}
@@ -184,6 +261,7 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 		}
 	}
 	hasUnattributed := false
+	unattributedCount := 0
 	var oldestMs int64
 	for _, ev := range scan.events {
 		if ev.TimestampMs > 0 && (oldestMs == 0 || ev.TimestampMs < oldestMs) {
@@ -192,6 +270,7 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 		k := strings.ToLower(strings.TrimSpace(ev.AccountEmail))
 		if k == "" {
 			hasUnattributed = true
+			unattributedCount++
 		} else {
 			availSet[k] = struct{}{}
 		}
@@ -270,6 +349,7 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 		SelectedAccount:   selectedAcc,
 		AvailableAccounts: availAccounts,
 		HasUnattributed:   hasUnattributed,
+		UnattributedCount: unattributedCount,
 		TotalRequests:     len(selected),
 		SuccessCount:      metrics.SuccessCount,
 		ErrorCount:        metrics.ErrorCount,
@@ -300,10 +380,12 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 	if metrics.PricedCount > 0 {
 		c := math.Round(metrics.CostSum*10000) / 10000
 		res.CostUsd = &c
+		obsCopy := c
+		res.ObservedCostUsd = &obsCopy
 		avg := math.Round((metrics.CostSum/float64(metrics.PricedCount))*10000) / 10000
 		res.AvgCostUsd = &avg
 	}
-	// 附加目标账号的配额桶预算估算与积分统计
+	// 附加目标账号的配额桶预算估算、断层估算与积分统计
 	targetAccKey := selectedAcc
 	if targetAccKey == "all" {
 		targetAccKey = activeKey
@@ -315,259 +397,16 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 		res.CreditsTotal = sum.CreditsTotal
 		res.DailyBurnCredits = sum.DailyBurnCredits
 		res.EstDaysLeft = sum.EstDaysLeft
+		if selectedAcc != "all" && (presetNorm == "" || presetNorm == "weeklyQuota") && sum.EstimatedGapCostUsd > 0 {
+			res.EstimatedGapCostUsd = sum.EstimatedGapCostUsd
+			res.HasRemoteGap = sum.HasRemoteGap
+			obsVal := sum.ObservedCostUsd
+			if res.ObservedCostUsd != nil {
+				obsVal = *res.ObservedCostUsd
+			}
+			totVal := round2(obsVal + sum.EstimatedGapCostUsd)
+			res.EstimatedTotalCostUsd = &totVal
+		}
 	}
 	return res, nil
-}
-
-// GetEvents 分页查询带缓存异常标注的请求事件明细。
-func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.UsageEventsPage, error) {
-	plat := strings.ToLower(strings.TrimSpace(q.Platform))
-	plug, uc, err := e.resolvePlugin(plat)
-	if err != nil {
-		return spi.UsageEventsPage{}, err
-	}
-	gs := e.repo.GetGlobalSettings(ctx)
-	rates := e.effectiveRates(uc)
-	scan, err := e.scanEvents(ctx, plat, uc, q.ForceScan, false, gs.PricingMode)
-	if err != nil {
-		return spi.UsageEventsPage{}, err
-	}
-	var anomalies map[string]spi.CacheAnomaly
-	if !q.ErrorsOnly {
-		anomalies = AnnotateCacheAnomalies(scan.events)
-	}
-
-	accSet := make(map[string]struct{})
-	modelSet := make(map[string]struct{})
-	hasUnattr := false
-	for _, ev := range scan.events {
-		if k := strings.ToLower(strings.TrimSpace(ev.AccountEmail)); k == "" {
-			hasUnattr = true
-		} else {
-			accSet[k] = struct{}{}
-		}
-		if m := NormalizeModelID(ev.Model); m != "" {
-			modelSet[m] = struct{}{}
-		}
-	}
-
-	needle := strings.ToLower(strings.TrimSpace(q.Query))
-	accFilter := strings.ToLower(strings.TrimSpace(q.AccountKey))
-	modelFilter := strings.ToLower(strings.TrimSpace(q.Model))
-	modelGroupFilter := strings.ToLower(strings.TrimSpace(q.ModelGroup))
-	statusFilter := strings.ToLower(strings.TrimSpace(q.Status))
-	mgCapable, _ := plug.(spi.UsageModelGroupCapable)
-	var keyResolver func(spi.UsageEvent) string
-	if mr, ok := plug.(spi.PricingModelResolver); ok {
-		keyResolver = mr.ResolvePricingModelKey
-	}
-
-	matchCommonFilters := func(ev spi.UsageEvent) bool {
-		if accFilter != "" && accFilter != "all" {
-			ek := strings.ToLower(strings.TrimSpace(ev.AccountEmail))
-			if isUnattributedSentinel(accFilter) {
-				if ek != "" {
-					return false
-				}
-			} else if ek != accFilter {
-				return false
-			}
-		}
-		if modelFilter != "" && modelFilter != "all" && NormalizeModelID(ev.Model) != modelFilter {
-			return false
-		}
-		if modelGroupFilter != "" && modelGroupFilter != "all" {
-			matched := false
-			if mgCapable != nil {
-				matched = strings.EqualFold(strings.TrimSpace(mgCapable.ResolveEventModelGroup(ev.Model)), modelGroupFilter)
-			}
-			if !matched {
-				matched = strings.Contains(strings.ToLower(NormalizeModelID(ev.Model)), modelGroupFilter)
-			}
-			if !matched {
-				return false
-			}
-		}
-		if needle != "" {
-			hay := strings.ToLower(ev.Model + " " + ev.ProjectName + " " + ev.AccountEmail + " " + ev.Error + " " + ev.ConversationID)
-			if !strings.Contains(hay, needle) {
-				return false
-			}
-		}
-		return true
-	}
-
-	filtered := make([]spi.UsageEvent, 0, len(scan.events))
-	for _, ev := range scan.events {
-		if !q.ErrorsOnly {
-			if an, ok := anomalies[ev.ID]; ok {
-				anCopy := an
-				ev.CacheAnomaly = &anCopy
-			}
-		}
-		if ev.CostUsd == nil {
-			override := ""
-			if keyResolver != nil {
-				override = keyResolver(ev)
-			}
-			if c, ok := EstimateEventCostWithKey(ev, override, rates, gs.PricingMode); ok {
-				ev.CostUsd = &c
-			}
-		}
-		if q.ErrorsOnly {
-			if ev.Status == "error" || strings.TrimSpace(ev.Error) != "" {
-				if matchCommonFilters(ev) {
-					filtered = append(filtered, ev)
-				}
-			}
-			for _, reEv := range ExpandRetryErrorEvents(ev) {
-				if matchCommonFilters(reEv) {
-					filtered = append(filtered, reEv)
-				}
-			}
-			continue
-		}
-		if statusFilter != "" && statusFilter != "all" {
-			if statusFilter == "cache-drop" {
-				if ev.CacheAnomaly == nil {
-					continue
-				}
-			} else if strings.ToLower(ev.Status) != statusFilter {
-				continue
-			}
-		}
-		if !matchCommonFilters(ev) {
-			continue
-		}
-		filtered = append(filtered, ev)
-	}
-	sort.Slice(filtered, func(i, j int) bool {
-		if filtered[i].TimestampMs != filtered[j].TimestampMs {
-			return filtered[i].TimestampMs > filtered[j].TimestampMs
-		}
-		return filtered[i].ID > filtered[j].ID
-	})
-
-	limit := q.Limit
-	if limit <= 0 {
-		limit = 50
-	} else if limit > 200 {
-		limit = 200
-	}
-	offset := q.Offset
-	if offset < 0 {
-		offset = 0
-	}
-	end := offset + limit
-	if offset > len(filtered) {
-		offset = len(filtered)
-	}
-	if end > len(filtered) {
-		end = len(filtered)
-	}
-
-	availAccs := mapKeysSorted(accSet)
-	availModels := mapKeysSorted(modelSet)
-
-	return spi.UsageEventsPage{
-		Platform:          plat,
-		Capabilities:      uc.UsageCapabilities(),
-		UpdatedAtMs:       time.Now().UnixMilli(),
-		Total:             len(filtered),
-		Offset:            offset,
-		Limit:             limit,
-		HasMore:           end < len(filtered),
-		Currency:          gs.DisplayCurrency,
-		FxRate:            e.FX.RateFor(gs.DisplayCurrency),
-		PricingMode:       gs.PricingMode,
-		AvailableAccounts: availAccs,
-		AvailableModels:   availModels,
-		HasUnattributed:   hasUnattr,
-		AnomalyCount:      len(anomalies),
-		SyncStatus:        scan.syncStatus,
-		SyncHint:          scan.syncHint,
-		Items:             filtered[offset:end],
-	}, nil
-}
-
-func (e *Engine) GetPricing(ctx context.Context, platformID string) (spi.PricingState, error) {
-	plat := strings.ToLower(strings.TrimSpace(platformID))
-	plug, uc, err := e.resolvePlugin(plat)
-	if err != nil {
-		return spi.PricingState{}, err
-	}
-	gs := e.repo.GetGlobalSettings(ctx)
-	fxRates, fxUpd, fxSrc := e.FX.Snapshot()
-	checkedAt, source, status := standardPricingDate, "plugin+standard", "ok"
-	if pr, ok := plug.(spi.PricingRefreshCapable); ok {
-		ca, src, st := pr.PricingMeta()
-		checkedAt = spi.NonEmptyOr(ca, checkedAt)
-		source = spi.NonEmptyOr(src, source)
-		status = spi.NonEmptyOr(st, status)
-	}
-	return spi.PricingState{
-		Platform:    plat,
-		Rates:       e.effectiveRates(uc),
-		CheckedAt:   checkedAt,
-		Source:      source,
-		Status:      status,
-		Currency:    gs.DisplayCurrency,
-		PricingMode: gs.PricingMode,
-		FxRates:     fxRates,
-		FxUpdatedAt: fxUpd,
-		FxSource:    fxSrc,
-	}, nil
-}
-
-func (e *Engine) RefreshPricing(ctx context.Context, platformID string) (spi.PricingState, error) {
-	var httpClient *http.Client
-	if e.env != nil {
-		httpClient = e.env.Client
-	}
-	if plug, _, err := e.resolvePlugin(platformID); err == nil {
-		if pr, ok := plug.(spi.PricingRefreshCapable); ok && (e.env == nil || !e.env.Isolated) {
-			_, _ = pr.RefreshPricing(ctx, httpClient)
-		}
-	}
-	if e.env == nil || !e.env.Isolated {
-		_ = e.FX.Refresh(ctx, httpClient)
-	}
-	return e.GetPricing(ctx, platformID)
-}
-
-func isUnattributedSentinel(raw string) bool {
-	return raw == "unattributed" || raw == "__unattributed__"
-}
-
-func (e *Engine) TriggerScan(ctx context.Context, platformID string, forceReparse bool) error {
-	plat := strings.ToLower(strings.TrimSpace(platformID))
-	_, uc, err := e.resolvePlugin(plat)
-	if err != nil {
-		return err
-	}
-	gs := e.repo.GetGlobalSettings(ctx)
-	if _, err = e.scanEvents(ctx, plat, uc, true, forceReparse, gs.PricingMode); err != nil {
-		return err
-	}
-	if e.host != nil {
-		e.host.BroadcastUsageUpdated(plat)
-	}
-	return nil
-}
-
-func (e *Engine) OnQuotaUpdated(ctx context.Context, platformID string, acc spi.StoredAccount, prevQuota json.RawMessage, prevAnchorMs int64) {
-	_, uc, err := e.resolvePlugin(platformID)
-	if err != nil {
-		return
-	}
-	uc.OnQuotaUpdated(ctx, acc, prevQuota, prevAnchorMs)
-}
-
-func mapKeysSorted(m map[string]struct{}) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

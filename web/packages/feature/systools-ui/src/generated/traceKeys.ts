@@ -5,6 +5,7 @@ import { registerTraceNamespace } from "@mote/core-persistence";
 export const SysToolsTraceDefaults = {
   "systools.active_tool": "taskbar-monitor",
   "systools.env_query": "",
+  "systools.perf_sort_by": "mem",
   "systools.ports_auto_refresh": "false",
   "systools.ports_proto": "ALL",
   "systools.ports_query": "",
@@ -16,6 +17,7 @@ export type SysToolsTraceKey = keyof typeof SysToolsTraceDefaults;
 export const SysToolsTraceKeys = {
   systoolsActiveTool: "systools.active_tool",
   systoolsEnvQuery: "systools.env_query",
+  systoolsPerfSortBy: "systools.perf_sort_by",
   systoolsPortsAutoRefresh: "systools.ports_auto_refresh",
   systoolsPortsProto: "systools.ports_proto",
   systoolsPortsQuery: "systools.ports_query",
@@ -26,6 +28,7 @@ declare module "@mote/core-persistence" {
   interface OperationTraceKeyMap {
     "systools.active_tool": string;
     "systools.env_query": string;
+    "systools.perf_sort_by": string;
     "systools.ports_auto_refresh": string;
     "systools.ports_proto": string;
     "systools.ports_query": string;

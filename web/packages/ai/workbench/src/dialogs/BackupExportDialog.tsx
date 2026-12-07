@@ -23,6 +23,7 @@ import {
   showMoteToast,
 } from "@mote/core-design-system";
 import {
+  AITraceKeys,
   DefaultGlobalAISettings,
   formatShortDateTime,
   getAIPlatformPlugin,
@@ -86,7 +87,7 @@ function normalizeBackupFormat(fmt: string | undefined): "vault" | "encrypted" {
 
 export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
   open,
-  initialTab = "export",
+  initialTab,
   platform: initialPlatform,
   accountIds,
   singleAccountLabel,
@@ -102,7 +103,16 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
   const autoBackupSettings = globalSettings.autoBackup;
   const plugins = getAllAIPlatformPlugins();
 
-  const [tab, setTab] = useState<"export" | "backups">(initialTab);
+  const normalizeBackupTab = (raw: string | undefined): "export" | "backups" =>
+    raw === "backups" ? "backups" : "export";
+
+  const [tab, setTabState] = useState<"export" | "backups">(() =>
+    initialTab ?? normalizeBackupTab(env.traceManager?.get(AITraceKeys.aiBackupDialogActiveTab)),
+  );
+  const setTab = (next: "export" | "backups") => {
+    setTabState(next);
+    env.traceManager?.set(AITraceKeys.aiBackupDialogActiveTab, next);
+  };
   const [mode, setMode] = useState<ExportMode>("encrypted");
   const [platform, setPlatform] = useState<string>(initialPlatform || "all");
   const [passphrase, setPassphrase] = useState("");
@@ -133,7 +143,9 @@ export const BackupExportDialog: React.FC<BackupExportDialogProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setTab(initialTab);
+    setTabState(
+      initialTab ?? normalizeBackupTab(env.traceManager?.get(AITraceKeys.aiBackupDialogActiveTab)),
+    );
     setMode("encrypted");
     setPlatform(initialPlatform || "all");
     setPassphrase("");

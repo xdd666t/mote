@@ -2,9 +2,44 @@ package systools
 
 import (
 	"context"
+	"reflect"
 	"sort"
 	"strings"
+
+	"mote/backend/internal/core/contract"
 )
+
+// ExportTaskbarConfig 返回规范化后的任务栏监控配置副本，用于跨机 WebDAV 同步与本地备份。
+func (r *Runtime) ExportTaskbarConfig() contract.TaskbarMonitorConfig {
+	r.mu.RLock()
+	cfg := r.taskbarCfg
+	r.mu.RUnlock()
+	cfg.AiPlatforms = append([]string(nil), cfg.AiPlatforms...)
+	return contract.NormalizeTaskbarMonitorConfig(cfg)
+}
+
+// DiffTaskbarConfig 预测任务栏监控配置的同步差异。
+func (r *Runtime) DiffTaskbarConfig(incoming contract.TaskbarMonitorConfig) (updated, keptLocal int) {
+	local := r.ExportTaskbarConfig()
+	normIn := contract.NormalizeTaskbarMonitorConfig(incoming)
+	if reflect.DeepEqual(local, normIn) {
+		return 0, 1
+	}
+	return 1, 0
+}
+
+// ApplyTaskbarConfig 应用同步或备份还原的任务栏监控配置并持久化与实时刷新。
+func (r *Runtime) ApplyTaskbarConfig(ctx context.Context, incoming contract.TaskbarMonitorConfig, mode string) error {
+	normIn := contract.NormalizeTaskbarMonitorConfig(incoming)
+	if !strings.EqualFold(strings.TrimSpace(mode), "replace") {
+		local := r.ExportTaskbarConfig()
+		if strings.TrimSpace(normIn.AdapterName) == "" && strings.TrimSpace(local.AdapterName) != "" {
+			normIn.AdapterName = local.AdapterName
+		}
+	}
+	_, err := r.SetTaskbarConfig(ctx, normIn)
+	return err
+}
 
 // ExportHostsProfiles 返回按稳定 ID 排序后的 Hosts 方案库副本，用于跨机 WebDAV 同步。
 func (r *Runtime) ExportHostsProfiles() []HostsProfile {

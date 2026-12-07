@@ -1,0 +1,87 @@
+import type { FeatureManifest } from "@mote/core-navigation";
+import { FreebiesRadarIcon } from "./FreebiesIcons";
+import { FreebiesPage } from "./FreebiesPage";
+
+export const FREEBIES_ROUTE_ID = "freebies";
+
+export const freebiesFeatureManifest: FeatureManifest = {
+  id: FREEBIES_ROUTE_ID,
+  order: 46,
+  defaultPinned: true,
+  route: {
+    id: FREEBIES_ROUTE_ID,
+    label: "羊毛雷达",
+    shortLabel: "羊毛雷达",
+    description: "全网免费大模型额度雷达、纯 Go + 隔离 WebView2 自动安全签到与免费 API Key 保险箱",
+    phaseStatus: "live",
+    engineCategory: "system",
+    keywords: [
+      "freebies",
+      "free",
+      "token",
+      "checkin",
+      "wool",
+      "aihot",
+      "newapi",
+      "oneapi",
+      "羊毛",
+      "薅羊毛",
+      "免费额度",
+      "自动签到",
+      "公益站",
+    ],
+    pinEligible: true,
+    pinPlacement: "bottom",
+    fixedSelectable: false,
+    visibleInToolbox: true,
+  },
+  icon: FreebiesRadarIcon,
+  renderPage: () => <FreebiesPage />,
+  commandEntries: [
+    {
+      id: "cmd-freebies-overview",
+      label: "羊毛雷达：今日签到总览",
+      description: "聚合全站自动签到与 Mote AI 平台今日进度，一键安全补签",
+      category: "羊毛雷达",
+      keywords: ["羊毛", "签到", "总览", "战报", "freebies", "overview"],
+      targetRoute: FREEBIES_ROUTE_ID,
+      subTab: "overview",
+    },
+    {
+      id: "cmd-freebies-radar",
+      label: "羊毛雷达：全网免费额度清单",
+      description: "同步 aihot.news/free-tokens.md 与自定义源，筛选折算价值与临期羊毛",
+      category: "羊毛雷达",
+      keywords: ["雷达", "免费", "token", "aihot", "radar"],
+      targetRoute: FREEBIES_ROUTE_ID,
+      subTab: "radar",
+    },
+    {
+      id: "cmd-freebies-tasks",
+      label: "羊毛雷达：自动签到工坊",
+      description: "管理多账号 HTTP 协议与隔离 WebView2 受控巡检任务，支持粘贴 cURL 一键导入",
+      category: "羊毛雷达",
+      keywords: ["签到", "工坊", "curl", "newapi", "webview", "tasks"],
+      targetRoute: FREEBIES_ROUTE_ID,
+      subTab: "tasks",
+    },
+    {
+      id: "cmd-freebies-vault",
+      label: "羊毛雷达：免费 API Key 保险箱",
+      description: "DPAPI 加密管理免费 API Key、一键轻量探活与复制接入配置",
+      category: "羊毛雷达",
+      keywords: ["key", "api", "保险箱", "探活", "vault"],
+      targetRoute: FREEBIES_ROUTE_ID,
+      subTab: "vault",
+    },
+    {
+      id: "cmd-freebies-policy",
+      label: "羊毛雷达：风控调度与独立代理",
+      description: "配置随机错峰时间窗、连续失效熔断阈值与账号级独立代理池",
+      category: "羊毛雷达",
+      keywords: ["风控", "代理", "调度", "错峰", "proxy", "policy"],
+      targetRoute: FREEBIES_ROUTE_ID,
+      subTab: "policy",
+    },
+  ],
+};

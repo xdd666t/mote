@@ -196,13 +196,9 @@ const AIOverviewPageContent: React.FC = () => {
             const aggregatedKeys = anyScoped ? views.flatMap((v) => v.visibleKeys) : undefined;
             void refreshAll("all", aggregatedKeys);
           }}
-          onOpenImport={() =>
-            openDialog({ kind: "import", platform: defaultPlatform, initialTab: "file" })
-          }
+          onOpenImport={() => openDialog({ kind: "import", platform: defaultPlatform })}
           onImportAllLocal={() => void handleImportAllLocal()}
-          onOpenBackupExport={() =>
-            openDialog({ kind: "export", initialTab: "export", platform: "all" })
-          }
+          onOpenBackupExport={() => openDialog({ kind: "export", platform: "all" })}
           onOpenRecycleBin={() => openDialog({ kind: "recycle" })}
           onOpenSwitchHistory={() => openDialog({ kind: "history" })}
           onReconcileLocal={() =>
@@ -212,6 +208,7 @@ const AIOverviewPageContent: React.FC = () => {
           }
           onOpenGroupManager={() => openDialog({ kind: "groups", platform: defaultPlatform })}
           onOpenTagManager={() => openDialog({ kind: "tags", platform: defaultPlatform })}
+          onOpenUsageRecovery={() => openDialog({ kind: "usage_recovery", scope: "all" })}
           onOpenRefreshStrategy={() => openDialog({ kind: "refresh_strategy", scope: "all" })}
           onOpenSettings={() => openDialog({ kind: "settings" })}
           onCheckinAllPlatform={(p) => void handleCheckinAll(p)}

@@ -191,7 +191,8 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 		}
 
 		p.calibrator.ObserveAndEstimateWithOpts(usage.QuotaBucketInput{
-			HistoryID: "codex:" + bucketKey + ":" + key, BucketKey: bucketKey, PoolKey: "codex", Period: period, Label: label,
+			HistoryID: "codex:" + bucketKey + ":" + key, TierPoolKey: codexTierPoolKey(tier, period),
+			BucketKey: bucketKey, PoolKey: "codex", Period: period, Label: label,
 			RemainingFraction: nextFrac, ResetTimeMs: nextReset, WindowMs: winMs, PriorBudgetUsd: prior,
 		}, cost, toks, reqs, unp, nowMs, suppressed)
 	}
@@ -285,7 +286,8 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 		}
 		cycCost, cycTok, cycReqs, cycUnp := usage.SumEventsWindow(res.Events, matchAcc, nil, cycStart, nowMs, rates, pricingMode)
 		in := usage.QuotaBucketInput{
-			HistoryID: "codex:" + bucketKey + ":" + key, BucketKey: bucketKey, PoolKey: "codex", Period: period, Label: label,
+			HistoryID: "codex:" + bucketKey + ":" + key, TierPoolKey: codexTierPoolKey(tier, period),
+			BucketKey: bucketKey, PoolKey: "codex", Period: period, Label: label,
 			RemainingFraction: rFrac, ResetTimeMs: resetAt, WindowMs: winMs, PriorBudgetUsd: codexPriorBudgetUsd(tier, period),
 		}
 		budUsd, budSrc, budConf := p.calibrator.ResolveBudgetForMode(in, cycCost, cycTok, cycReqs, cycUnp, nowMs, strat.BudgetSourceMode)

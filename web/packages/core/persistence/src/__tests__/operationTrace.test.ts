@@ -134,8 +134,31 @@ describe("OperationTraceManager", () => {
 
     expect(mgr.get(OperationTraceKeys.shellSidebarHidden)).toBe("false");
     expect(mgr.get(OperationTraceKeys.shellSidebarWidth)).toBe("");
-    expect(mgr.get(OperationTraceKeys.shellPinnedRoutes)).toBe("ai-overview,codex,antigravity,workbuddy,systools");
+    expect(mgr.get(OperationTraceKeys.shellPinnedRoutes)).toBe("ai-overview,codex,antigravity,workbuddy,systools,freebies");
 
+    mgr.dispose();
+  });
+
+  it("applies remote trace updates live without echoing back to backend", () => {
+    const call = vi.fn(async () => ({}));
+    const backend = { call } as unknown as TraceBackendTransport;
+    const mgr = new OperationTraceManager({ backend });
+    const listener = vi.fn();
+    mgr.subscribe(listener);
+
+    const changed = mgr.applyRemoteUpdates({
+      [OperationTraceKeys.shellActiveRoute]: "systools",
+      [OperationTraceKeys.settingsBackupSubTab]: "local",
+      "ai.sub_tab_demo": "instances",
+    });
+    expect(changed).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(mgr.get(OperationTraceKeys.shellActiveRoute)).toBe("systools");
+    expect(mgr.get(OperationTraceKeys.settingsBackupSubTab)).toBe("local");
+    expect(mgr.get("ai.sub_tab_demo" as OperationTraceKey)).toBe("instances");
+
+    mgr.flush();
+    expect(call).not.toHaveBeenCalled();
     mgr.dispose();
   });
 });

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   Archive,
   BarChart3,
+  Database,
   Eye,
   EyeOff,
   FolderInput,
@@ -69,6 +70,7 @@ export interface PlatformToolbarProps {
   readonly canRestartClient?: boolean;
   readonly onRestartClient?: () => void;
   readonly onOpenPlatformUsage?: () => void;
+  readonly onOpenUsageRecovery?: () => void;
   readonly refreshStrategyBadge?: string;
   readonly onOpenRefreshStrategy?: () => void;
   readonly onOpenSettings: () => void;
@@ -104,6 +106,7 @@ export const PlatformToolbar: React.FC<PlatformToolbarProps> = ({
   canRestartClient,
   onRestartClient,
   onOpenPlatformUsage,
+  onOpenUsageRecovery,
   refreshStrategyBadge,
   onOpenRefreshStrategy,
   onOpenSettings,
@@ -261,6 +264,17 @@ export const PlatformToolbar: React.FC<PlatformToolbarProps> = ({
                   onClick={() => {
                     setMenuOpen(false);
                     onOpenPlatformUsage();
+                  }}
+                />
+              )}
+              {onOpenUsageRecovery && (
+                <ToolbarMenuItem
+                  icon={<Database size={13} />}
+                  label="扫描本地记录与校准额度"
+                  testId="ai-open-usage-recovery"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenUsageRecovery();
                   }}
                 />
               )}

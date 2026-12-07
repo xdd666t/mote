@@ -101,7 +101,7 @@ func (p *Plugin) matchAccountByRefreshToken(accs []spi.StoredAccount, rt string)
 	}
 	for _, a := range accs {
 		if p.openCredentials(a).RefreshToken == rt {
-			return a.ID, spi.NonEmptyOr(a.DisplayName, a.Identity)
+			return a.ID, spi.NonEmptyOr(a.Identity, a.DisplayName)
 		}
 	}
 	return "", ""
@@ -183,7 +183,7 @@ func (p *Plugin) reconcileClientTargets(ctx context.Context, accs []spi.StoredAc
 	}
 	for _, a := range accs {
 		if a.ID == st.ActiveAccountID {
-			st.ActiveLabel = spi.NonEmptyOr(a.DisplayName, a.Identity)
+			st.ActiveLabel = spi.NonEmptyOr(a.Identity, a.DisplayName)
 			break
 		}
 	}

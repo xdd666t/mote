@@ -17,6 +17,7 @@ import {
   UsageHeatmapCard,
   UsageSparkline,
   modelChartColor,
+  type HeatmapMetric,
 } from "./UsageCharts";
 import { formatCompactCount } from "./UsageSurfaceTokens";
 
@@ -28,13 +29,17 @@ export interface UsageOverviewTabProps {
   readonly preset: UsageDatePreset;
   readonly accountEmail: string;
   readonly modelFilter: string;
+  readonly heatmapMetric?: HeatmapMetric;
   readonly privacyMode: boolean;
   readonly platformLabel?: string;
   readonly periodPresetLabel?: string;
   readonly hasErrorEvents?: boolean;
+  readonly recoveryScanning?: boolean;
   readonly onChangePreset: (preset: UsageDatePreset) => void;
   readonly onChangeAccount: (email: string) => void;
+  readonly onChangeHeatmapMetric?: (metric: HeatmapMetric) => void;
   readonly onToggleModelFilter: (modelId: string) => void;
+  readonly onTriggerRecoveryScan?: () => void;
   readonly onDrillDown: (opts: { tab: "requests" | "errors"; modelGroup?: string }) => void;
 }
 
@@ -54,13 +59,17 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
   preset,
   accountEmail,
   modelFilter,
+  heatmapMetric,
   privacyMode,
   platformLabel = "",
   periodPresetLabel = "当前配额周期用量",
   hasErrorEvents = true,
+  recoveryScanning = false,
   onChangePreset,
   onChangeAccount,
+  onChangeHeatmapMetric,
   onToggleModelFilter,
+  onTriggerRecoveryScan,
   onDrillDown,
 }) => {
   if (loading && !dashboard) {
@@ -166,6 +175,25 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
         <span className="text-[12px] tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
           {rangeHint}
         </span>
+
+        {(dashboard.unattributedCount ?? 0) > 0 && onTriggerRecoveryScan && (
+          <button
+            type="button"
+            data-testid="usage-overview-recovery-btn"
+            disabled={recoveryScanning}
+            onClick={onTriggerRecoveryScan}
+            className="mote-focus-ring inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium cursor-pointer transition-colors disabled:opacity-50"
+            style={{
+              backgroundColor: "var(--mote-warning-soft)",
+              color: "var(--mote-warning)",
+              border: "1px solid color-mix(in srgb, var(--mote-warning) 30%, var(--mote-border))",
+            }}
+          >
+            {recoveryScanning
+              ? "正在重建归属..."
+              : `${dashboard.unattributedCount} 条历史未归属 · 重建归属`}
+          </button>
+        )}
 
         {modelFilter && (
           <span
@@ -327,15 +355,29 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
             className="text-[26px] font-semibold leading-[1.2] tracking-[-0.025em] tabular-nums"
             style={{ color: "var(--mote-text-primary)" }}
           >
-            {formatUsageMoney(dashboard.costUsd ?? 0, currency, fxRate)}
+            {preset === "weeklyQuota" && (dashboard.estimatedGapCostUsd ?? 0) > 0
+              ? `≈${formatUsageMoney(
+                  dashboard.estimatedTotalCostUsd ??
+                    (dashboard.observedCostUsd ?? dashboard.costUsd ?? 0) + (dashboard.estimatedGapCostUsd ?? 0),
+                  currency,
+                  fxRate,
+                )}`
+              : formatUsageMoney(dashboard.costUsd ?? 0, currency, fxRate)}
           </div>
           <div
             className="flex flex-col gap-0.5 text-[12px] leading-[1.45] tabular-nums"
             style={{ color: "var(--mote-text-secondary)" }}
           >
-            <span>
-              单次均价 {dashboard.avgCostUsd != null ? formatUsageMoney(dashboard.avgCostUsd, currency, fxRate) : "-"}
-            </span>
+            {preset === "weeklyQuota" && (dashboard.estimatedGapCostUsd ?? 0) > 0 ? (
+              <span data-testid="usage-kpi-cost-gap-breakdown">
+                本机实测 {formatUsageMoney(dashboard.observedCostUsd ?? dashboard.costUsd ?? 0, currency, fxRate)} · 跨端/断层{" "}
+                {formatUsageMoney(dashboard.estimatedGapCostUsd, currency, fxRate)}
+              </span>
+            ) : (
+              <span>
+                单次均价 {dashboard.avgCostUsd != null ? formatUsageMoney(dashboard.avgCostUsd, currency, fxRate) : "-"}
+              </span>
+            )}
             {dashboard.cacheSavingsUsd > 0 && (
               <span style={{ color: "var(--usage-success-text, var(--mote-success))" }}>
                 缓存约省 {formatUsageMoney(dashboard.cacheSavingsUsd, currency, fxRate)}
@@ -347,7 +389,13 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
       </div>
 
       {/* 371 格用量热力图 */}
-      <UsageHeatmapCard cells={dashboard.heatmap} currency={currency} fxRate={fxRate} />
+      <UsageHeatmapCard
+        cells={dashboard.heatmap}
+        currency={currency}
+        fxRate={fxRate}
+        metric={heatmapMetric}
+        onChangeMetric={onChangeHeatmapMetric}
+      />
 
       {/* 32 格模型健康时间线 */}
       <ModelHealthTimelineCard

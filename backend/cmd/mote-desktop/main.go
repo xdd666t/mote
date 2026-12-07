@@ -88,6 +88,7 @@ func main() {
 	taskbarPopoverMgr := desktophost.NewTaskbarPopoverManager(*noWindow || *smokeVerify)
 	unlockerWinMgr := desktophost.NewUnlockerWindowManager(*noWindow || *smokeVerify)
 	usageWinMgr := desktophost.NewUsageWindowManager(*noWindow || *smokeVerify)
+	freebiesWinMgr := desktophost.NewFreebiesSessionManager(*noWindow || *smokeVerify)
 	var trayCtrl *desktophost.TrayController
 	staticFS, staticErr := resolveStaticFS(*staticDir)
 	if staticErr != nil && !(*noWindow || *smokeVerify) {
@@ -105,8 +106,9 @@ func main() {
 		WindowHost:         wvManager,
 		TaskbarMonitorHost: taskbarMgr,
 		TaskbarPopoverHost: taskbarPopoverMgr,
-		FileUnlockerHost:   unlockerWinMgr,
-		UsageWindowHost:    usageWinMgr,
+		FileUnlockerHost:    unlockerWinMgr,
+		UsageWindowHost:     usageWinMgr,
+		FreebiesSessionHost: freebiesWinMgr,
 		OnTrayUpdated: func(contrib contract.TrayContribution) {
 			if trayCtrl != nil {
 				trayCtrl.ScheduleUpdate(contrib)
@@ -200,6 +202,7 @@ func main() {
 				taskbarMgr.Close()
 				unlockerWinMgr.CloseUnlocker()
 				usageWinMgr.CloseUsageWindow()
+				freebiesWinMgr.CloseAll()
 				_ = wvManager.UnloadWindowToBackground()
 				_ = graph.Shutdown(ctx)
 				app.Quit()
@@ -232,6 +235,7 @@ func main() {
 		taskbarMgr.Close()
 		unlockerWinMgr.CloseUnlocker()
 		usageWinMgr.CloseUsageWindow()
+		freebiesWinMgr.CloseAll()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = wvManager.UnloadWindowToBackground()

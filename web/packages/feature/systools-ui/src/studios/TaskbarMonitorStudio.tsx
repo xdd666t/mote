@@ -224,7 +224,7 @@ export const TaskbarMonitorStudio: React.FC = () => {
   const showCpuRam = cfg.showCpuRam ?? cfg.style === "trio";
   const showAiQuota = cfg.showAiQuota ?? cfg.style === "trio";
   const surface: TaskbarMonitorSurface = cfg.surface ?? (cfg.style === "capsule" ? "glass" : "seamless");
-  const aiQuotaMode: TaskbarAiQuotaMode = cfg.aiQuotaMode ?? "ring";
+  const aiQuotaMode: TaskbarAiQuotaMode = cfg.aiQuotaMode ?? "compact";
   const pinnedPlatforms = cfg.aiPlatforms ?? [];
 
   const toggleModule = (key: "showNet" | "showCpuRam" | "showAiQuota") => {
@@ -466,8 +466,8 @@ export const TaskbarMonitorStudio: React.FC = () => {
                   value={aiQuotaMode}
                   onChange={(mode) => void applyPatch({ aiQuotaMode: mode })}
                   items={[
-                    { id: "ring", label: "微圆环仪表" },
                     { id: "compact", label: "超紧凑微点" },
+                    { id: "ring", label: "微圆环仪表" },
                   ]}
                 />
               </div>

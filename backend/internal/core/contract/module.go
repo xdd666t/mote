@@ -30,6 +30,7 @@ type TraceMigrationFunc func(raw map[string]string, target map[string]string)
 type TraceNamespace struct {
 	Prefix          string
 	Defaults        map[string]string
+	DynamicPrefixes []string
 	NonPortableKeys []string
 	Migrate         TraceMigrationFunc
 }

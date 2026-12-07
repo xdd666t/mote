@@ -86,11 +86,16 @@ export interface BucketEstimate {
   readonly predictedTotalUsd: number;
   readonly remainingUsd: number;
   readonly observedCostUsd: number;
+  readonly estimatedGapCostUsd?: number;
+  readonly estimatedTotalCostUsd?: number;
   readonly observedTokens: number;
   readonly observedRequests: number;
   readonly confidence: string;
   readonly source: string;
   readonly hasRemoteGap?: boolean;
+  readonly cleanSegments?: number;
+  readonly cleanDeltaFrac?: number;
+  readonly tierPoolUsed?: boolean;
   readonly expectedPacePct?: number;
   readonly live?: LiveQuotaWindowMeta;
 }
@@ -140,7 +145,10 @@ export interface AccountUsageSummary {
   readonly tier: string;
   readonly windowStatus: string;
   readonly windowStartMs: number;
+  readonly windowEndMs?: number;
   readonly windowResetMs?: number;
+  readonly activePreset?: string;
+  readonly activeRangeLabel?: string;
   readonly requestCount: number;
   readonly successCount: number;
   readonly errorCount: number;
@@ -150,6 +158,12 @@ export interface AccountUsageSummary {
   readonly outputTokens: number;
   readonly cacheHitPercent?: number;
   readonly costUsd: number;
+  readonly observedCostUsd?: number;
+  readonly estimatedGapCostUsd?: number;
+  readonly estimatedTotalCostUsd?: number;
+  readonly hasRemoteGap?: boolean;
+  readonly gapRatioPct?: number;
+  readonly unattributedCount?: number;
   readonly cacheSavingsUsd: number;
   readonly predictedWeeklyUsd: number;
   readonly remainingWeeklyUsd: number;
@@ -257,6 +271,11 @@ export interface UsageDashboardResult {
   readonly thinkingTokens: number;
   readonly cacheHitPercent?: number;
   readonly costUsd?: number;
+  readonly observedCostUsd?: number;
+  readonly estimatedGapCostUsd?: number;
+  readonly estimatedTotalCostUsd?: number;
+  readonly hasRemoteGap?: boolean;
+  readonly unattributedCount?: number;
   readonly pricedCount: number;
   readonly avgCostUsd?: number;
   readonly cacheSavingsUsd: number;
@@ -337,4 +356,89 @@ export interface PricingState {
   readonly fxRates: Readonly<Record<string, number>>;
   readonly fxUpdatedAt?: number;
   readonly fxSource?: string;
+}
+
+export interface AccountUsagePref {
+  readonly platform: string;
+  readonly accountKey: string;
+  readonly preset: string;
+  readonly activeTab: string;
+  readonly heatmapMetric: "tokens" | "requests" | "cost" | string;
+  readonly modelFilter?: string;
+  readonly eventModel?: string;
+  readonly eventModelGroup?: string;
+  readonly eventStatus?: string;
+  readonly updatedAt: number;
+}
+
+export interface AccountUsagePrefPatch {
+  readonly platform: string;
+  readonly accountKey: string;
+  readonly preset?: string;
+  readonly activeTab?: string;
+  readonly heatmapMetric?: string;
+  readonly modelFilter?: string;
+  readonly eventModel?: string;
+  readonly eventModelGroup?: string;
+  readonly eventStatus?: string;
+}
+
+export interface UsageAttributionReport {
+  readonly instanceBoundDirs: number;
+  readonly logAnchors: number;
+  readonly windowAnchors: number;
+  readonly credMtimeAnchors: number;
+}
+
+export interface PlatformRecoverySummary {
+  readonly platform: string;
+  readonly displayName: string;
+  readonly sourceLabel: string;
+  readonly supportsLocalScan: boolean;
+  readonly candidateFiles: number;
+  readonly instanceDirs: number;
+  readonly totalBytes: number;
+  readonly newestFileMs?: number;
+  readonly bootstrappedAt?: number;
+  readonly lastScanAt?: number;
+  readonly accountCount: number;
+  readonly gapAccountCount: number;
+  readonly unattributedCount: number;
+  readonly totalParsedEvents: number;
+  readonly availableAccountKeys?: readonly string[];
+  readonly needsBootstrap: boolean;
+}
+
+export interface UsageRecoveryStatus {
+  readonly shouldPrompt: boolean;
+  readonly promptReason?: string;
+  readonly promptFingerprint: string;
+  readonly totalFiles: number;
+  readonly totalGapAccounts: number;
+  readonly totalUnattributed: number;
+  readonly platforms: readonly PlatformRecoverySummary[];
+}
+
+export interface PlatformRecoveryRunResult {
+  readonly platform: string;
+  readonly displayName: string;
+  readonly scannedFiles: number;
+  readonly parsedEvents: number;
+  readonly attributedEvents: number;
+  readonly unattributedEvents: number;
+  readonly calibratedAccounts: number;
+  readonly gapAccounts: number;
+  readonly attribution?: UsageAttributionReport;
+  readonly availableAccountKeys?: readonly string[];
+  readonly error?: string;
+}
+
+export interface UsageRecoveryRunResult {
+  readonly scope: string;
+  readonly completedAtMs: number;
+  readonly totalEvents: number;
+  readonly totalAttributed: number;
+  readonly totalUnattributed: number;
+  readonly totalCalibrated: number;
+  readonly platforms: readonly PlatformRecoveryRunResult[];
 }

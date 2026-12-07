@@ -20,6 +20,7 @@ import {
   showMoteToast,
 } from "@mote/core-design-system";
 import {
+  AITraceKeys,
   PlatformBrandIcon,
   getAIPlatformPlugin,
   getAllAIPlatformPlugins,
@@ -92,7 +93,15 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
   }, [overview?.catalog, plugins]);
 
   const [platform, setPlatform] = useState<string>(initialPlatform || catalogIds[0] || "");
-  const [tab, setTab] = useState<ImportWizardTab>(() => normalizeImportTab(initialTab));
+  const [tab, setTabState] = useState<ImportWizardTab>(() =>
+    initialTab
+      ? normalizeImportTab(initialTab)
+      : normalizeImportTab(env.traceManager?.get(AITraceKeys.aiImportDialogActiveTab)),
+  );
+  const setTab = (next: ImportWizardTab) => {
+    setTabState(next);
+    env.traceManager?.set(AITraceKeys.aiImportDialogActiveTab, next);
+  };
   const [partitionKey, setPartitionKey] = useState("");
   const [preview, setPreview] = useState<ImportPreviewResult | null>(null);
   const [pendingParams, setPendingParams] = useState<PreviewRequest | null>(null);
@@ -110,7 +119,11 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
   useEffect(() => {
     if (!open) return;
     setPlatform(initialPlatform || catalogIds[0] || "");
-    setTab(normalizeImportTab(initialTab));
+    setTabState(
+      initialTab
+        ? normalizeImportTab(initialTab)
+        : normalizeImportTab(env.traceManager?.get(AITraceKeys.aiImportDialogActiveTab)),
+    );
     setPartitionKey("");
     setPreview(null);
     setPendingParams(null);

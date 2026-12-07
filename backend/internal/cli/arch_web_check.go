@@ -53,6 +53,7 @@ var autonomousWorkshopRPCPrefixMap = map[string][]string{
 	"kiro-ui":        {"ai", "kiro"},
 	"cursor-ui":      {"ai", "cursor"},
 	"systools-ui":    {"systools"},
+	"freebies-ui":    {"freebies"},
 	"boundless-ui":   {"boundless"},
 }
 

@@ -31,7 +31,7 @@ export interface TraceNamespaceRegistration {
 }
 
 const LOCAL_STORAGE_KEY = "mote.operation_trace.v1";
-const VALID_TRACE_KEY_RE = /^[a-z0-9_]+\.[a-z0-9_]+$/;
+const VALID_TRACE_KEY_RE = /^[a-z0-9_]+\.[a-z0-9_-]+$/;
 
 const registeredDefaults: Record<string, string> = { ...DefaultOperationTraceValues };
 const registeredMigrations = new Map<string, TraceMigrationFn>();
@@ -228,6 +228,25 @@ export class OperationTraceManager {
     this.saveLocalCache();
     this.emit();
     this.scheduleFlush();
+  }
+
+  public applyRemoteUpdates(updates: Readonly<Record<string, string>>): boolean {
+    if (!updates || typeof updates !== "object") return false;
+    let changed = false;
+    for (const [key, val] of Object.entries(updates)) {
+      if (typeof val !== "string" || !VALID_TRACE_KEY_RE.test(key)) continue;
+      this.rawLocalCache[key] = val;
+      delete this.pending[key];
+      if (this.values[key] !== val) {
+        this.values[key] = val;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.saveLocalCache();
+      this.emit();
+    }
+    return changed;
   }
 
   public async hydrateFromBackend(): Promise<void> {

@@ -53,10 +53,18 @@ export interface WebdavBackupItem {
 export interface WebdavManifestStats {
   readonly hasSettings: boolean;
   readonly hasAISettings: boolean;
+  readonly hasTaskbarConfig?: boolean;
+  readonly hasBoundlessConfig?: boolean;
   readonly aiPlatformCounts?: Readonly<Record<string, number>>;
   readonly groupCount: number;
   readonly wakeupTaskCount: number;
+  readonly proxyCount?: number;
+  readonly fingerprintCount?: number;
+  readonly instanceCount?: number;
   readonly hostsProfileCount: number;
+  readonly freebiesTaskCount?: number;
+  readonly freebiesAccountCount?: number;
+  readonly freebiesKeyCount?: number;
   readonly traceKeyCount: number;
 }
 

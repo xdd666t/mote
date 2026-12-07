@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   Archive,
   CalendarCheck2,
+  Database,
   Eye,
   EyeOff,
   FolderInput,
@@ -42,6 +43,7 @@ export interface AIOverviewToolbarProps {
   readonly onReconcileLocal: () => void;
   readonly onOpenGroupManager: () => void;
   readonly onOpenTagManager: () => void;
+  readonly onOpenUsageRecovery: () => void;
   readonly onOpenRefreshStrategy: () => void;
   readonly onOpenSettings: () => void;
   readonly onCheckinAllPlatform: (platform: string) => void;
@@ -66,6 +68,7 @@ export const AIOverviewToolbar: React.FC<AIOverviewToolbarProps> = ({
   onReconcileLocal,
   onOpenGroupManager,
   onOpenTagManager,
+  onOpenUsageRecovery,
   onOpenRefreshStrategy,
   onOpenSettings,
   onCheckinAllPlatform,
@@ -223,6 +226,15 @@ export const AIOverviewToolbar: React.FC<AIOverviewToolbarProps> = ({
               </MoteIconButton>
             }
           >
+            <ToolbarMenuItem
+              icon={<Database size={13} />}
+              label="全平台扫描本地记录与校准"
+              testId="ai-open-usage-recovery-all"
+              onClick={() => {
+                setMenuOpen(false);
+                onOpenUsageRecovery();
+              }}
+            />
             <ToolbarMenuItem
               icon={<SlidersHorizontal size={13} />}
               label="额度刷新与本地计算"

@@ -25,6 +25,7 @@
     { "path": "../feature/cursor-ui" },
     { "path": "../feature/boundless-ui" },
     { "path": "../feature/systools-ui" },
+    { "path": "../feature/freebies-ui" },
     { "path": "../feature/settings-ui" },
     { "path": "../feature/updater-ui" }
   ]

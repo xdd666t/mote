@@ -76,6 +76,10 @@ export function tabFilterTraceKey(platform: string): string {
   return `ai.tab_filter_${platform.trim().toLowerCase()}`;
 }
 
+export function subTabTraceKey(platform: string): string {
+  return `ai.sub_tab_${platform.trim().toLowerCase()}`;
+}
+
 export function parseAccountTabFilter(raw: string | null | undefined): AccountTabFilterState {
   if (!raw || !raw.trim()) return DefaultAccountTabFilterState;
   try {

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Calculator, Cloud, Copy, Layers, Lock, X } from "lucide-react";
+import type { AppEnvironment } from "@mote/app-desktop-ipc";
 import {
   MoteBadge,
   MoteButton,
@@ -8,6 +9,7 @@ import {
   showMoteToast,
 } from "@mote/core-design-system";
 import {
+  AITraceKeys,
   DefaultGlobalAISettings,
   getAIPlatformPlugin,
   type GlobalAISettings,
@@ -126,6 +128,7 @@ export interface QuotaRefreshStrategyDialogProps {
   readonly open: boolean;
   readonly initialPlatform?: string;
   readonly initialTab?: "global" | "platforms" | "local";
+  readonly traceManager?: AppEnvironment["traceManager"];
   readonly catalog: readonly PlatformDescriptor[];
   readonly settings: GlobalAISettings;
   readonly platformSettingsByPlatform?: Readonly<Record<string, Record<string, unknown>>>;
@@ -141,7 +144,8 @@ export interface QuotaRefreshStrategyDialogProps {
 export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProps> = ({
   open,
   initialPlatform,
-  initialTab = "global",
+  initialTab,
+  traceManager,
   catalog,
   settings,
   platformSettingsByPlatform = {},
@@ -153,8 +157,17 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
   onOpenPath,
   onCopyText,
 }) => {
+  const normalizeStrategyTab = (raw: string | undefined): "global" | "platforms" | "local" =>
+    raw === "platforms" || raw === "local" ? raw : "global";
+
   const firstPlatId = catalog[0]?.id ?? "";
-  const [tab, setTab] = useState<"global" | "platforms" | "local">(initialTab);
+  const [tab, setTabState] = useState<"global" | "platforms" | "local">(() =>
+    initialTab ?? normalizeStrategyTab(traceManager?.get(AITraceKeys.aiRefreshStrategyActiveTab)),
+  );
+  const setTab = (next: "global" | "platforms" | "local") => {
+    setTabState(next);
+    traceManager?.set(AITraceKeys.aiRefreshStrategyActiveTab, next);
+  };
   const [selectedPlatform, setSelectedPlatform] = useState<string>(
     initialPlatform && initialPlatform !== "all" ? initialPlatform : firstPlatId,
   );
@@ -187,7 +200,7 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
     const justOpened = open && !wasOpenRef.current;
     wasOpenRef.current = open;
     if (!justOpened) return;
-    setTab(initialTab);
+    setTabState(initialTab ?? normalizeStrategyTab(traceManager?.get(AITraceKeys.aiRefreshStrategyActiveTab)));
     setSelectedPlatform(
       initialPlatform && initialPlatform !== "all" ? initialPlatform : firstPlatId,
     );

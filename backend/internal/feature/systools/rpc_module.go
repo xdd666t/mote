@@ -23,9 +23,7 @@ func Contract() contract.FeatureContract {
 				"systools.ports_query":        "",
 				"systools.ports_auto_refresh": "false",
 				"systools.env_query":          "",
-			},
-			NonPortableKeys: []string{
-				"systools.unlocker_last_path",
+				"systools.perf_sort_by":       "mem",
 			},
 			Migrate: func(raw map[string]string, target map[string]string) {
 				pairs := [][2]string{

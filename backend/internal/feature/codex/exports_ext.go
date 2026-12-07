@@ -31,9 +31,13 @@ func (p *Plugin) SanitizeSyncedSettings(incoming, local json.RawMessage) json.Ra
 	if len(local) > 0 {
 		_ = json.Unmarshal(local, &locCfg)
 	}
-	// 保留本机强绑定路径（WSL 目录与自定义重启路径）不被远端设备覆盖。
-	inCfg.WSLConfigDir = locCfg.WSLConfigDir
-	inCfg.SpecifiedAppPath = locCfg.SpecifiedAppPath
+	// 本机已显式配置的强绑定路径优先保留；若本机尚未配置则自动承接远端同步路径。
+	if strings.TrimSpace(locCfg.WSLConfigDir) != "" {
+		inCfg.WSLConfigDir = locCfg.WSLConfigDir
+	}
+	if strings.TrimSpace(locCfg.SpecifiedAppPath) != "" {
+		inCfg.SpecifiedAppPath = locCfg.SpecifiedAppPath
+	}
 	return hostenv.MustMarshalJSON(NormalizeSettings(inCfg))
 }
 

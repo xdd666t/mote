@@ -18,6 +18,7 @@ import (
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/core/platform"
 	"mote/backend/internal/feature/boundless"
+	"mote/backend/internal/feature/freebies"
 	"mote/backend/internal/feature/settings"
 	"mote/backend/internal/feature/systools"
 	"mote/backend/internal/feature/updater"
@@ -44,6 +45,7 @@ type Config struct {
 	TaskbarPopoverHost    contract.TaskbarPopoverHost
 	FileUnlockerHost      contract.FileUnlockerWindowHost
 	UsageWindowHost       contract.PlatformUsageWindowHost
+	FreebiesSessionHost   contract.FreebiesSessionHost
 	DesktopUpdateProvider contract.DesktopUpdateProvider
 	OnTrayUpdated         func(contract.TrayContribution)
 	OnRequestQuit         func()
@@ -60,6 +62,7 @@ type RuntimeGraph struct {
 	UpdaterRuntime     *updater.Runtime
 	AIRuntime          *airuntime.Runtime
 	SysToolsRuntime    *systools.Runtime
+	FreebiesRuntime    *freebies.Runtime
 	BoundlessRuntime   *boundless.Runtime
 	WebdavRuntime      *webdav.Runtime
 	RPCServer          *desktopipc.Server
@@ -135,7 +138,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		if (topic == "ai.overview.updated" || topic == "ai.platform.updated") && g.SysToolsRuntime != nil && g.AIRuntime != nil {
 			g.SysToolsRuntime.NotifyAIQuotaUpdated(g.AIRuntime.BuildTaskbarQuotaSnapshot())
 		}
-		if (topic == "ai.overview.updated" || topic == "ai.platform.updated" || topic == "systools.taskbarState") && g.onTrayUpdated != nil {
+		if (topic == "ai.overview.updated" || topic == "ai.platform.updated" || topic == "systools.taskbarState" || topic == "freebies.updated") && g.onTrayUpdated != nil {
 			g.onTrayUpdated(g.TrayContribution())
 		}
 	}
@@ -152,7 +155,24 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 	}
 	g.AIRuntime = aiRT
 	g.SysToolsRuntime = systools.NewRuntime(paths, store, logger, broadcast)
-	g.trayContributors = []contract.TrayContributor{g.AIRuntime, g.SysToolsRuntime}
+	freebiesRT, err := freebies.NewRuntime(freebies.RuntimeDeps{
+		Paths:       paths,
+		Store:       store,
+		Vault:       vault,
+		Logger:      logger,
+		SessionHost: cfg.FreebiesSessionHost,
+		AICheckins:  g.AIRuntime,
+		Broadcast:   broadcast,
+		NavigateMain: func(route string, subTab string) error {
+			return g.NavigateMainWindow(route, subTab)
+		},
+	})
+	if err != nil {
+		_ = store.Close()
+		return nil, fmt.Errorf("初始化羊毛雷达运行时失败: %w", err)
+	}
+	g.FreebiesRuntime = freebiesRT
+	g.trayContributors = []contract.TrayContributor{g.AIRuntime, g.SysToolsRuntime, g.FreebiesRuntime}
 	g.BoundlessRuntime = boundless.NewRuntime(paths, store, httpClient, logger, broadcast)
 	g.BoundlessRuntime.SetMirrorPrefixProvider(func() string {
 		if g.SettingsRuntime == nil {
@@ -229,6 +249,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 			}
 		})
 	}
+	g.FreebiesRuntime.RegisterRPC(g.RPCServer)
 	g.BoundlessRuntime.RegisterRPC(g.RPCServer)
 
 	if err = g.RPCServer.Start(); err != nil {
@@ -236,6 +257,7 @@ func NewRuntimeGraph(cfg Config) (*RuntimeGraph, error) {
 		return nil, err
 	}
 	g.AIRuntime.StartBackground()
+	g.FreebiesRuntime.StartBackground()
 	g.BoundlessRuntime.StartAsyncIfInstalled()
 
 	logger.Info("runtime", "Mote 本地全能运行时就绪 (v%s, %s)", foundation.AppVersion(), g.RPCServer.BaseURL())
@@ -344,6 +366,9 @@ func (g *RuntimeGraph) NavigateMainWindow(route string, subTab string) error {
 		if cleanRoute == "systools" && cleanSub != "" {
 			updates["systools.active_tool"] = cleanSub
 		}
+		if cleanRoute == "freebies" && cleanSub != "" {
+			updates["freebies.active_tool"] = cleanSub
+		}
 		_, _ = g.Store.WriteTraceBatch(context.Background(), updates, time.Now().UnixMilli())
 	}
 
@@ -358,6 +383,9 @@ func (g *RuntimeGraph) NavigateMainWindow(route string, subTab string) error {
 	g.RPCServer.Broadcast("host.navigateRoute", payload)
 	if cleanRoute == "systools" && cleanSub != "" {
 		g.RPCServer.Broadcast("systools.navigateTool", map[string]string{"tool": cleanSub})
+	}
+	if cleanRoute == "freebies" && cleanSub != "" {
+		g.RPCServer.Broadcast("freebies.navigateTool", map[string]string{"tool": cleanSub})
 	}
 	return nil
 }
@@ -429,6 +457,9 @@ func (g *RuntimeGraph) Shutdown(ctx context.Context) error {
 		}
 		if g.SysToolsRuntime != nil {
 			_ = g.SysToolsRuntime.Shutdown(ctx)
+		}
+		if g.FreebiesRuntime != nil {
+			_ = g.FreebiesRuntime.Shutdown(ctx)
 		}
 		if g.BoundlessRuntime != nil {
 			_ = g.BoundlessRuntime.Shutdown(ctx)

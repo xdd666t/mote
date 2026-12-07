@@ -53,7 +53,7 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 	if p.scanner == nil {
 		return spi.UsageScanResult{SyncStatus: "ok"}, nil
 	}
-	events, found := p.scanner.Scan(ctx, req.BypassThrottle, req.ForceReparseAll)
+	events, found := p.scanner.ScanWithBoundDirs(ctx, req.BypassThrottle, req.ForceReparseAll, p.boundInstanceScanDirs(ctx))
 	singleFallback := ""
 	if p.svc.Store != nil {
 		if accs, err := p.svc.Store.ListAccounts(ctx); err == nil && len(accs) == 1 {
@@ -63,7 +63,11 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 	for i := range events {
 		if events[i].AccountEmail == "" {
 			if p.svc.Events != nil {
-				events[i].AccountEmail = p.svc.Events.LookupUsageTimeline(PlatformID, events[i].TimestampMs)
+				if manual := p.svc.Events.LookupManualAttribution(PlatformID, events[i].ConversationID); manual != "" {
+					events[i].AccountEmail = manual
+				} else {
+					events[i].AccountEmail = p.svc.Events.LookupUsageTimeline(PlatformID, events[i].TimestampMs)
+				}
 			}
 			if events[i].AccountEmail == "" && singleFallback != "" {
 				events[i].AccountEmail = singleFallback
@@ -158,7 +162,8 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 		WindowStatus: win.Status, WindowStartMs: win.StartMs, WindowResetMs: win.ResetMs,
 		RequestCount: st.RequestCount, SuccessCount: st.SuccessCount, ErrorCount: st.ErrorCount,
 		TotalTokens: st.TotalTokens, InputTokens: st.InputTokens, CacheReadTokens: st.CacheReadTokens, OutputTokens: st.OutputTokens,
-		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, CacheSavingsUsd: st.CacheSavingsUsd,
+		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, ObservedCostUsd: st.CostUsd, EstimatedTotalCostUsd: st.CostUsd,
+		CacheSavingsUsd: st.CacheSavingsUsd,
 		MetricMode: "usd_budget", PeriodLabel: "周额", SyncStatus: "ready",
 	}
 	var filtered []spi.UsageEvent
@@ -169,13 +174,16 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 	}
 
 	if q != nil && p.calibrator != nil {
+		var weeklyGapTotal float64
+		weeklyHasGap := false
 		for _, b := range q.Buckets {
 			pool := bucketPoolKey(b.Group, b.Key)
 			if pool == "" {
 				continue
 			}
+			period := normalizeBucketPeriod(b)
 			winMs := int64(agFiveHoursMs)
-			if b.Period == "weekly" {
+			if period == "weekly" {
 				winMs = agSevenDaysMs
 			}
 			cycStart := nowMs - winMs
@@ -185,8 +193,9 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 			obsCost, obsTok, obsReqs, unp := p.measurePoolWindow(filtered, pool, cycStart, nowMs, rates, pricingMode)
 			_, rFrac := remoteBucketAnchor(b)
 			est := p.calibrator.EstimateOnly(usage.QuotaBucketInput{
-				HistoryID: key + "::" + b.Key, BucketKey: b.Key, PoolKey: pool, Period: b.Period, Label: b.Label,
-				RemainingFraction: rFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs, PriorBudgetUsd: priorTierBudgetUsd(tier, b.Period),
+				HistoryID: key + "::" + b.Key, TierPoolKey: agTierPoolKey(tier, period, pool),
+				BucketKey: b.Key, PoolKey: pool, Period: period, Label: b.Label,
+				RemainingFraction: rFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs, PriorBudgetUsd: priorTierBudgetUsd(tier, period),
 			}, obsCost, obsTok, obsReqs, unp, nowMs)
 			est.Live = b.Live
 			if b.Live != nil && b.Live.Projected {
@@ -194,13 +203,29 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 				est.RemainingUsd = math.Round(est.PredictedTotalUsd*est.RemainingFraction*100) / 100
 			}
 			sum.Buckets = append(sum.Buckets, est)
-			if b.Period == "weekly" && est.PredictedTotalUsd > sum.PredictedWeeklyUsd {
-				sum.PredictedWeeklyUsd, sum.RemainingWeeklyUsd = est.PredictedTotalUsd, est.RemainingUsd
-				sum.PredictionSource, sum.PredictionConfidence = est.Source, est.Confidence
-			} else if b.Period == "5h" && est.PredictedTotalUsd > sum.Predicted5hUsd {
+			if period == "weekly" {
+				if est.EstimatedGapCostUsd > 0 {
+					weeklyGapTotal += est.EstimatedGapCostUsd
+				}
+				if est.HasRemoteGap || est.EstimatedGapCostUsd > 0 {
+					weeklyHasGap = true
+				}
+				if est.PredictedTotalUsd > sum.PredictedWeeklyUsd {
+					sum.PredictedWeeklyUsd, sum.RemainingWeeklyUsd = est.PredictedTotalUsd, est.RemainingUsd
+					sum.PredictionSource, sum.PredictionConfidence = est.Source, est.Confidence
+				}
+			} else if period == "5h" && est.PredictedTotalUsd > sum.Predicted5hUsd {
 				sum.Predicted5hUsd = est.PredictedTotalUsd
 			}
 		}
+		if weeklyGapTotal > 0 {
+			sum.EstimatedGapCostUsd = math.Round(weeklyGapTotal*100) / 100
+			sum.EstimatedTotalCostUsd = math.Round((st.CostUsd+weeklyGapTotal)*100) / 100
+			if sum.EstimatedTotalCostUsd > 0 {
+				sum.GapRatioPct = math.Round((weeklyGapTotal/sum.EstimatedTotalCostUsd*100)*10) / 10
+			}
+		}
+		sum.HasRemoteGap = weeklyHasGap
 	}
 	return sum
 }

@@ -251,13 +251,53 @@ export function cacheHitColor(pct: number | null | undefined, hasAnomaly = false
 }
 
 export function predictionSourceLabel(source: string, confidence: string): string {
+  if (source === "official") return "官方账单额度";
   if (source === "calibrated") {
     if (confidence === "high") return "实测高置信校准";
     if (confidence === "medium") return "实测校准";
     return "实测初校准";
   }
   if (source === "ewma") return "历史周期记忆";
+  if (source === "tier_pool") return "同套餐实测基准";
   return "套餐先验参考";
+}
+
+export function formatUsagePresetShortLabel(preset?: string): string {
+  switch ((preset ?? "").trim()) {
+    case "today":
+      return "今日";
+    case "24h":
+      return "24h";
+    case "yesterday":
+      return "昨日";
+    case "week":
+      return "本周";
+    case "30d":
+      return "30天";
+    case "all":
+      return "累计";
+    default:
+      return "本轮";
+  }
+}
+
+export function formatUsagePresetTitle(preset?: string): string {
+  switch ((preset ?? "").trim()) {
+    case "today":
+      return "今日";
+    case "24h":
+      return "近 24 小时";
+    case "yesterday":
+      return "昨日";
+    case "week":
+      return "本周";
+    case "30d":
+      return "近 30 天";
+    case "all":
+      return "全部记录";
+    default:
+      return "本轮周额";
+  }
 }
 
 export function smartSkipReasonLabel(reason?: string): string {

@@ -33,5 +33,7 @@ export * from "./dialogs/QuotaRefreshStrategyDialog";
 export * from "./dialogs/ProxyPoolDialog";
 export * from "./dialogs/FingerprintVaultDialog";
 export * from "./dialogs/InstanceEditorDialog";
+export * from "./dialogs/LocalUsageScanDialog";
+export * from "./useUsageRecoveryPrompt";
 export * from "./StandardPlatformWorkbench";
 export * from "./AIRuntimeProvider";

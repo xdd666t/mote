@@ -181,7 +181,8 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 			anyAnchorChanged = true
 		}
 		in := usage.QuotaBucketInput{
-			HistoryID: key + "::" + b.Key, BucketKey: b.Key, PoolKey: pool, Period: period, Label: b.Label,
+			HistoryID: key + "::" + b.Key, TierPoolKey: agTierPoolKey(tier, period, pool),
+			BucketKey: b.Key, PoolKey: pool, Period: period, Label: b.Label,
 			RemainingFraction: nextFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs, PriorBudgetUsd: priorTierBudgetUsd(tier, period),
 		}
 
@@ -282,7 +283,8 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 		}
 		cycCost, cycTok, cycReqs, cycUnp := p.measurePoolWindow(mine, pool, cycStart, nowMs, rates, pricingMode)
 		in := usage.QuotaBucketInput{
-			HistoryID: key + "::" + b.Key, BucketKey: b.Key, PoolKey: pool, Period: period, Label: b.Label,
+			HistoryID: key + "::" + b.Key, TierPoolKey: agTierPoolKey(tier, period, pool),
+			BucketKey: b.Key, PoolKey: pool, Period: period, Label: b.Label,
 			RemainingFraction: rFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs, PriorBudgetUsd: priorTierBudgetUsd(tier, period),
 		}
 		budUsd, budSrc, budConf := p.calibrator.ResolveBudgetForMode(in, cycCost, cycTok, cycReqs, cycUnp, nowMs, strat.BudgetSourceMode)

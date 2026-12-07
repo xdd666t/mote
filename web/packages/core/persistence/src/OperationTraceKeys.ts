@@ -3,12 +3,15 @@
 export const DefaultOperationTraceValues = {
   "settings.accent_color": "#2563EB",
   "settings.active_tab": "appearance",
+  "settings.backup_sub_tab": "webdav",
   "settings.close_to_tray": "true",
   "settings.font_size": "14",
   "settings.theme_mode": "system",
   "settings.ui_scale": "100",
   "shell.active_route": "ai-overview",
-  "shell.pinned_routes": "ai-overview,codex,antigravity,workbuddy,systools",
+  "shell.last_file_dir": "",
+  "shell.last_save_dir": "",
+  "shell.pinned_routes": "ai-overview,codex,antigravity,workbuddy,systools,freebies",
   "shell.sidebar_hidden": "false",
   "shell.sidebar_mode": "expanded",
   "shell.sidebar_width": "",
@@ -20,11 +23,14 @@ export const DefaultOperationTraceValues = {
 export interface CoreOperationTraceKeyMap {
   "settings.accent_color": string;
   "settings.active_tab": string;
+  "settings.backup_sub_tab": string;
   "settings.close_to_tray": string;
   "settings.font_size": string;
   "settings.theme_mode": string;
   "settings.ui_scale": string;
   "shell.active_route": string;
+  "shell.last_file_dir": string;
+  "shell.last_save_dir": string;
   "shell.pinned_routes": string;
   "shell.sidebar_hidden": string;
   "shell.sidebar_mode": string;
@@ -39,11 +45,14 @@ export type CoreOperationTraceKey = keyof CoreOperationTraceKeyMap;
 export const OperationTraceKeys = {
   settingsAccentColor: "settings.accent_color",
   settingsActiveTab: "settings.active_tab",
+  settingsBackupSubTab: "settings.backup_sub_tab",
   settingsCloseToTray: "settings.close_to_tray",
   settingsFontSize: "settings.font_size",
   settingsThemeMode: "settings.theme_mode",
   settingsUIScale: "settings.ui_scale",
   shellActiveRoute: "shell.active_route",
+  shellLastFileDir: "shell.last_file_dir",
+  shellLastSaveDir: "shell.last_save_dir",
   shellPinnedRoutes: "shell.pinned_routes",
   shellSidebarHidden: "shell.sidebar_hidden",
   shellSidebarMode: "shell.sidebar_mode",

@@ -307,7 +307,7 @@ func (p *Plugin) injectStateDB(dbPath string, acc spi.StoredAccount) error {
 
 func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error) {
 	pl := decodePayload(acc)
-	label := spi.NonEmptyOr(pl.Name, spi.NonEmptyOr(acc.DisplayName, acc.Identity))
+	label := spi.NonEmptyOr(acc.Identity, spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(pl.Name, pl.AuthID)))
 	dbPath := p.stateDBPath()
 	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
 	if opts.RestartClient != nil {
