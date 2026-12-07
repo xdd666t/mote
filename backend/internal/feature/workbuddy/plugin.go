@@ -17,13 +17,15 @@ import (
 )
 
 type Plugin struct {
-	svc           spi.RuntimeServices
-	APIBase       string
-	wbKeyMu       sync.Mutex
-	wbKeyCache    wbKeyState
-	WBKeyOverride *wbOfficialKey
-	scanner       *wbUsageScanner
-	calibrator    *usage.QuotaCalibrator
+	svc              spi.RuntimeServices
+	APIBase          string
+	GlobalAPIBase    string
+	wbKeyMu          sync.Mutex
+	wbKeyCache       wbKeyState
+	wbGlobalKeyCache wbKeyState
+	WBKeyOverride    *wbOfficialKey
+	scanner          *wbUsageScanner
+	calibrator       *usage.QuotaCalibrator
 }
 
 var (
@@ -40,7 +42,17 @@ var (
 )
 
 func New() *Plugin {
-	return &Plugin{APIBase: "https://copilot.tencent.com"}
+	return &Plugin{
+		APIBase:       "https://copilot.tencent.com",
+		GlobalAPIBase: wbAIBaseURL,
+	}
+}
+
+func (p *Plugin) apiBaseFor(partition string) string {
+	if NormalizePartition(partition) == PartitionGlobal {
+		return strings.TrimRight(spi.NonEmptyOr(strings.TrimSpace(p.GlobalAPIBase), wbAIBaseURL), "/")
+	}
+	return strings.TrimRight(spi.NonEmptyOr(strings.TrimSpace(p.APIBase), "https://copilot.tencent.com"), "/")
 }
 
 func (p *Plugin) Init(svc spi.RuntimeServices) {
@@ -87,21 +99,35 @@ func (p *Plugin) sealCredentials(c Credentials) string {
 	return hostenv.SealJSONMap(p.svc.Host, m)
 }
 
-func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.ExecutableTarget {
+func (p *Plugin) resolveExecutableForPartition(customPaths map[string]string, partition string) spi.ExecutableTarget {
+	spec := specForPartition(partition)
 	if customPaths != nil {
-		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.FileExistsRegular(c) {
+		if c := strings.TrimSpace(customPaths[spec.PathKey]); c != "" && hostenv.FileExistsRegular(c) {
 			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
+		}
+		if spec.IsCN {
+			if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.FileExistsRegular(c) {
+				return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
+			}
 		}
 	}
 	if runtime.GOOS == "windows" && p.svc.Host != nil {
 		local := p.svc.Host.LocalAppDir()
-		cands := []string{
-			filepath.Join(local, "Programs", "WorkBuddy", "WorkBuddy.exe"),
-			filepath.Join(local, "WorkBuddy", "WorkBuddy.exe"),
+		exeName := spec.ExeNames[0]
+		var cands []string
+		for _, dirName := range spec.InstallDirs {
+			cands = append(cands,
+				filepath.Join(local, "Programs", dirName, exeName),
+				filepath.Join(local, dirName, exeName),
+			)
 		}
 		if !p.svc.Host.IsolatedHost() {
-			if pf := os.Getenv("PROGRAMFILES"); pf != "" {
-				cands = append(cands, filepath.Join(pf, "WorkBuddy", "WorkBuddy.exe"))
+			for _, envKey := range []string{"PROGRAMFILES", "PROGRAMFILES(X86)"} {
+				if pf := os.Getenv(envKey); pf != "" {
+					for _, dirName := range spec.InstallDirs {
+						cands = append(cands, filepath.Join(pf, dirName, exeName))
+					}
+				}
 			}
 		}
 		for _, c := range cands {
@@ -113,13 +139,28 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 	return spi.ExecutableTarget{InstallKind: "none"}
 }
 
-func (p *Plugin) StopClient(ctx context.Context, _ string) error {
-	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"WorkBuddy.exe", "WorkBuddy-app.exe"}, nil, 6*time.Second)
+func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.ExecutableTarget {
+	if t := p.resolveExecutableForPartition(customPaths, PartitionCN); t.ExePath != "" {
+		return t
+	}
+	return p.resolveExecutableForPartition(customPaths, PartitionGlobal)
 }
 
-func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
+func (p *Plugin) StopClient(ctx context.Context, target string) error {
+	if strings.TrimSpace(target) != "" {
+		return p.svc.Host.Launcher().StopProcessTree(ctx, specForPartition(target).ExeNames, nil, 6*time.Second)
+	}
+	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"WorkBuddy.exe", "WorkBuddy-app.exe", "WorkBuddyAI.exe", "WorkBuddyAI-app.exe"}, nil, 6*time.Second)
+}
+
+func (p *Plugin) LaunchClient(ctx context.Context, target string) error {
 	gs := p.svc.Store.GetGlobalSettings(ctx)
-	exe := p.ResolveExecutable(gs.CustomClientPaths)
+	var exe spi.ExecutableTarget
+	if strings.TrimSpace(target) != "" {
+		exe = p.resolveExecutableForPartition(gs.CustomClientPaths, target)
+	} else {
+		exe = p.ResolveExecutable(gs.CustomClientPaths)
+	}
 	if exe.ExePath == "" {
 		return errors.New("未检测到本机 WorkBuddy 客户端路径，请在设置中指定")
 	}
@@ -131,7 +172,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	gs := p.svc.Store.GetGlobalSettings(ctx)
 	exe := p.ResolveExecutable(gs.CustomClientPaths)
 	hasCred, credPath := p.detectLocalCredential()
-	running := p.svc.Host.Launcher().IsAnyImageRunning([]string{"WorkBuddy.exe", "WorkBuddy-app.exe"})
+	running := p.svc.Host.Launcher().IsAnyImageRunning([]string{"WorkBuddy.exe", "WorkBuddy-app.exe", "WorkBuddyAI.exe", "WorkBuddyAI-app.exe"})
 	matchedID := p.identifyDiskAccount(ctx, accs)
 
 	st := spi.ClientStatus{
@@ -152,52 +193,55 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 }
 
 func (p *Plugin) identifyDiskAccount(ctx context.Context, accs []spi.StoredAccount) string {
-	authFile := p.authFilePath()
-	if !hostenv.FileExistsRegular(authFile) || hostenv.FileExistsRegular(logoutMarkerPath(authFile)) {
-		return ""
-	}
-	raw, err := os.ReadFile(authFile)
-	if err != nil {
-		return ""
-	}
-	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
-		return ""
-	}
-	if containsWBEncryptedWrapper(doc) {
-		p.wbKeyMu.Lock()
-		cached := p.wbKeyCache.key
-		p.wbKeyMu.Unlock()
-		if cached == nil && p.svc.Host != nil && !p.svc.Host.IsolatedHost() {
-			fetchCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			if key, kErr := p.getOfficialKey(fetchCtx); kErr == nil {
-				cached = key
+	for _, part := range []string{PartitionCN, PartitionGlobal} {
+		authFile := p.authFilePathFor(part)
+		if !hostenv.FileExistsRegular(authFile) || hostenv.FileExistsRegular(logoutMarkerPath(authFile)) {
+			continue
+		}
+		raw, err := os.ReadFile(authFile)
+		if err != nil {
+			continue
+		}
+		var doc map[string]any
+		if json.Unmarshal(raw, &doc) != nil {
+			continue
+		}
+		if containsWBEncryptedWrapper(doc) {
+			cached := p.cachedOfficialKey(part)
+			if cached == nil && p.svc.Host != nil && !p.svc.Host.IsolatedHost() {
+				fetchCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				if key, kErr := p.getOfficialKeyFor(fetchCtx, part); kErr == nil {
+					cached = key
+				}
+				cancel()
 			}
-			cancel()
+			if cached != nil {
+				_ = decodeWBSessionWithKey(doc, cached)
+			}
 		}
-		if cached != nil {
-			_ = decodeWBSessionWithKey(doc, cached)
+		accObj, _ := doc["account"].(map[string]any)
+		uid := spi.NonEmptyOr(hostenv.FirstString(doc, "uid"), hostenv.FirstString(accObj, "uid", "id"))
+		email := spi.NonEmptyOr(hostenv.FirstString(doc, "email"), hostenv.FirstString(accObj, "email"))
+		if uid == "" {
+			if tok := extractWBJSONAccessToken(doc); tok != "" {
+				uid, _ = extractWBTokenParts(tok)
+			}
 		}
-	}
-	accObj, _ := doc["account"].(map[string]any)
-	uid := spi.NonEmptyOr(hostenv.FirstString(doc, "uid"), hostenv.FirstString(accObj, "uid", "id"))
-	email := spi.NonEmptyOr(hostenv.FirstString(doc, "email"), hostenv.FirstString(accObj, "email"))
-	if uid == "" {
-		if tok := extractWBJSONAccessToken(doc); tok != "" {
-			uid, _ = extractWBTokenParts(tok)
-		}
-	}
-	for _, a := range accs {
-		pl := decodePayload(a)
-		if (uid != "" && strings.EqualFold(pl.UID, uid)) || (strings.Contains(email, "@") && strings.EqualFold(a.Identity, email)) {
-			return a.ID
+		for _, a := range accs {
+			pl := decodePayload(a)
+			if pl.Partition != part {
+				continue
+			}
+			if (uid != "" && strings.EqualFold(pl.UID, uid)) || (strings.Contains(email, "@") && strings.EqualFold(a.Identity, email)) {
+				return a.ID
+			}
 		}
 	}
 	return ""
 }
 
 func (p *Plugin) ImportAliases() []string {
-	return []string{PlatformID}
+	return []string{PlatformID, PartitionGlobal}
 }
 
 func (p *Plugin) CockpitGroupConfigKeys() []string {
@@ -282,7 +326,18 @@ func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAcc
 		}
 	}
 
+	rawID := hostenv.FirstString(raw, "id")
+	part := PartitionCN
+	if hintLow == PartitionGlobal || strings.HasPrefix(strings.ToLower(rawID), "workbuddy_ai_") || strings.Contains(strings.ToLower(domain), "workbuddy.ai") {
+		part = PartitionGlobal
+	} else if rawPart := hostenv.FirstString(raw, "partition", "partitionKey"); rawPart != "" {
+		part = NormalizePartition(rawPart)
+	}
+	if !specForPartition(part).IsCN {
+		checkin = nil
+	}
 	pl := Payload{
+		Partition: part,
 		UID: uid, Nickname: nick, EnterpriseID: entID, EnterpriseName: entName,
 		Domain: domain, TokenType: spi.NonEmptyOr(hostenv.FirstString(raw, "token_type", "tokenType"), spi.NonEmptyOr(hostenv.FirstString(authRawObj, "tokenType", "token_type"), "Bearer")),
 		ExpiresAt: expAt, PaymentType: payType, Checkin: checkin,
@@ -324,8 +379,12 @@ func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAcc
 		}
 	}
 	seed := spi.NonEmptyOr(uid, spi.NonEmptyOr(email, cleanTok))
+	idPrefix := "workbuddy"
+	if part == PartitionGlobal {
+		idPrefix = PartitionGlobal
+	}
 	return spi.UpsertAccountCmd{
-		ID: spi.StableID("workbuddy", seed), Platform: PlatformID, Identity: email, DisplayName: nick,
+		ID: spi.StableID(idPrefix, seed), Platform: PlatformID, PartitionKey: part, Identity: email, DisplayName: nick,
 		Tags:  hostenv.ExtractStringSlice(raw, "tags"),
 		Notes: hostenv.FirstString(raw, "notes", "note", "account_note"),
 		CredentialsSealed: p.sealCredentials(creds),

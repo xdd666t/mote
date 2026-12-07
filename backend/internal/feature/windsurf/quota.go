@@ -1,0 +1,418 @@
+package windsurf
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+)
+
+func (p *Plugin) connectJSONPost(ctx context.Context, endpoint string, payload map[string]any, bearerOrAuth string) (map[string]any, error) {
+	bodyBytes, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Connect-Protocol-Version", "1")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", devinBrowserUA)
+	if strings.TrimSpace(bearerOrAuth) != "" {
+		req.Header.Set("Authorization", "Bearer "+bearerOrAuth)
+		req.Header.Set("X-Auth-Token", bearerOrAuth)
+	}
+	resp, err := p.httpClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, fmt.Errorf("REAUTH: Windsurf 鉴权被拒 (HTTP %d)", resp.StatusCode)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("Windsurf 接口返回 HTTP %d", resp.StatusCode)
+	}
+	var out map[string]any
+	if err = json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("解析 Windsurf 响应失败: %w", err)
+	}
+	return out, nil
+}
+
+func extractWindsurfQuota(resp map[string]any, nowMs int64) (Quota, string, string) {
+	q := Quota{UpdatedAt: nowMs}
+	if resp == nil {
+		return q, "", ""
+	}
+	userStatus, _ := resp["userStatus"].(map[string]any)
+	if userStatus == nil {
+		userStatus = resp
+	}
+	planStatus, _ := userStatus["planStatus"].(map[string]any)
+	if planStatus == nil {
+		planStatus, _ = resp["planStatus"].(map[string]any)
+	}
+	planInfo, _ := planStatus["planInfo"].(map[string]any)
+	if planInfo == nil {
+		planInfo, _ = resp["planInfo"].(map[string]any)
+	}
+
+	email := hostenv.FirstString(userStatus, "email")
+	name := hostenv.FirstString(userStatus, "name")
+	q.PlanName = hostenv.FirstString(planInfo, "planName", "teamsTier", "plan_name")
+	if q.PlanName == "" {
+		q.PlanName = hostenv.FirstString(planStatus, "planName", "plan_name")
+	}
+
+	pickNum := func(m map[string]any, keys ...string) (float64, bool) {
+		if m == nil {
+			return 0, false
+		}
+		for _, k := range keys {
+			if v, ok := hostenv.AnyFloat(m[k]); ok {
+				return v, true
+			}
+		}
+		return 0, false
+	}
+
+	// Windsurf credits are commonly returned in hundredths (e.g., 50000 = 500 credits) or direct credits.
+	// Normalize if > 10000 to keep consistent compact display while preserving accurate percentage.
+	normalizeCredit := func(v float64) float64 {
+		if v >= 10000 {
+			return v / 100.0
+		}
+		return v
+	}
+
+	availPrompt, hasAvailPrompt := pickNum(planStatus, "availablePromptCredits", "available_prompt_credits")
+	usedPrompt, hasUsedPrompt := pickNum(planStatus, "usedPromptCredits", "used_prompt_credits")
+	if !hasAvailPrompt {
+		availPrompt, hasAvailPrompt = pickNum(planInfo, "monthlyPromptCredits", "monthly_prompt_credits")
+	}
+	if hasAvailPrompt && availPrompt > 0 {
+		tot := normalizeCredit(availPrompt)
+		used := 0.0
+		if hasUsedPrompt {
+			used = normalizeCredit(usedPrompt)
+		}
+		rem := math.Max(0, tot-used)
+		pct := hostenv.ClampQuotaInt(int(math.Round(rem / tot * 100)))
+		q.PromptCredits = CreditBucket{Used: used, Total: tot, Remaining: rem, Percentage: pct, Present: true}
+		q.RemainingPercent = pct
+		q.HasUsage = true
+	}
+
+	availFlex, hasAvailFlex := pickNum(planStatus, "availableFlexCredits", "available_flex_credits", "availableFlowCredits", "available_flow_credits")
+	usedFlex, hasUsedFlex := pickNum(planStatus, "usedFlexCredits", "used_flex_credits", "usedFlowCredits", "used_flow_credits")
+	if hasAvailFlex && availFlex > 0 {
+		tot := normalizeCredit(availFlex)
+		used := 0.0
+		if hasUsedFlex {
+			used = normalizeCredit(usedFlex)
+		}
+		rem := math.Max(0, tot-used)
+		pct := hostenv.ClampQuotaInt(int(math.Round(rem / tot * 100)))
+		q.AddOnCredits = CreditBucket{Used: used, Total: tot, Remaining: rem, Percentage: pct, Present: true}
+		if !q.HasUsage {
+			q.RemainingPercent = pct
+			q.HasUsage = true
+		}
+	}
+
+	if planStatus != nil {
+		for _, k := range []string{"planEnd", "plan_end", "resetAt", "reset_at"} {
+			if raw, ok := planStatus[k]; ok && raw != nil {
+				if obj, isObj := raw.(map[string]any); isObj {
+					if sec, okSec := hostenv.JSONInt64Field(obj, "seconds"); okSec && sec > 0 {
+						q.ResetAtMs = sec * 1000
+						break
+					}
+				} else if ts := hostenv.ParseTimestampMs(raw); ts > 0 {
+					q.ResetAtMs = ts
+					break
+				}
+			}
+		}
+	}
+	return q, email, name
+}
+
+func makeAccountID(seed string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(seed))))
+	return "ws_" + hex.EncodeToString(sum[:8])
+}
+
+func (p *Plugin) buildUpsertFromAuth1(ctx context.Context, emailHint, auth1 string) (spi.UpsertAccountCmd, error) {
+	ref, err := p.fullRefreshFromAuth1(ctx, auth1)
+	if err != nil {
+		return spi.UpsertAccountCmd{}, err
+	}
+	nowMs := time.Now().UnixMilli()
+	statusResp, qErr := p.connectJSONPost(ctx, p.selfServeBase()+"/exa.seat_management_pb.SeatManagementService/GetUserStatus", map[string]any{
+		"metadata": map[string]any{"apiKey": ref.IDEToken, "ideName": "windsurf"},
+	}, ref.IDEToken)
+	q, email, name := extractWindsurfQuota(statusResp, nowMs)
+	email = spi.NonEmptyOr(email, emailHint)
+	ident := spi.NonEmptyOr(email, spi.NonEmptyOr(ref.AccountID, "windsurf_user"))
+
+	pl := Payload{
+		Email:        email,
+		Name:         name,
+		TokenType:    "devin-session",
+		APIServerURL: p.selfServeBase(),
+		PlanName:     q.PlanName,
+		DevinAcctID:  ref.AccountID,
+		DevinOrgID:   ref.OrgID,
+	}
+	creds := Credentials{
+		APIKey:               ref.IDEToken,
+		DevinAuth1Token:      ref.Auth1Token,
+		DevinSessionToken:    ref.SessionToken,
+		DevinUserStatusProto: ref.UserStatusProtoB64,
+	}
+	cmd := spi.UpsertAccountCmd{
+		ID:                makeAccountID(spi.NonEmptyOr(ref.AccountID, ident)),
+		Platform:          PlatformID,
+		Identity:          ident,
+		DisplayName:       spi.NonEmptyOr(name, ident),
+		CredentialsSealed: p.sealCredentials(creds),
+		Payload:           hostenv.MustMarshalJSON(pl),
+		MarkRefreshed:     true,
+		LastRefreshedAt:   nowMs,
+	}
+	if qErr != nil {
+		cmd.QuotaError = qErr.Error()
+	} else {
+		cmd.Quota = hostenv.MustMarshalJSON(q)
+	}
+	return cmd, nil
+}
+
+func (p *Plugin) buildUpsertFromSessionToken(ctx context.Context, nameHint, sessTok, acctID, orgID string) (spi.UpsertAccountCmd, error) {
+	nowMs := time.Now().UnixMilli()
+	statusResp, qErr := p.connectJSONPost(ctx, p.selfServeBase()+"/exa.seat_management_pb.SeatManagementService/GetUserStatus", map[string]any{
+		"metadata": map[string]any{"apiKey": sessTok, "ideName": "windsurf"},
+	}, sessTok)
+	q, email, name := extractWindsurfQuota(statusResp, nowMs)
+	name = spi.NonEmptyOr(name, nameHint)
+	ident := spi.NonEmptyOr(email, spi.NonEmptyOr(name, spi.NonEmptyOr(acctID, "windsurf_user")))
+
+	pl := Payload{
+		Email:        email,
+		Name:         name,
+		TokenType:    "devin-session",
+		APIServerURL: p.selfServeBase(),
+		PlanName:     q.PlanName,
+		DevinAcctID:  acctID,
+		DevinOrgID:   orgID,
+	}
+	creds := Credentials{APIKey: sessTok, DevinSessionToken: sessTok}
+	cmd := spi.UpsertAccountCmd{
+		ID:                makeAccountID(spi.NonEmptyOr(acctID, ident)),
+		Platform:          PlatformID,
+		Identity:          ident,
+		DisplayName:       spi.NonEmptyOr(name, ident),
+		CredentialsSealed: p.sealCredentials(creds),
+		Payload:           hostenv.MustMarshalJSON(pl),
+		MarkRefreshed:     true,
+		LastRefreshedAt:   nowMs,
+	}
+	if qErr != nil {
+		cmd.QuotaError = qErr.Error()
+	} else {
+		cmd.Quota = hostenv.MustMarshalJSON(q)
+	}
+	return cmd, nil
+}
+
+func (p *Plugin) buildUpsertFromFirebaseKey(ctx context.Context, emailHint, apiKey, apiServerHint string) (spi.UpsertAccountCmd, error) {
+	nowMs := time.Now().UnixMilli()
+	base := p.legacyServerBase(apiServerHint)
+	resp, qErr := p.connectJSONPost(ctx, base+"/exa.seat_management_pb.SeatManagementService/GetPlanStatus", map[string]any{
+		"metadata": map[string]any{"apiKey": apiKey, "ideName": "windsurf"},
+	}, "")
+	q, email, name := extractWindsurfQuota(resp, nowMs)
+	email = spi.NonEmptyOr(email, emailHint)
+	ident := spi.NonEmptyOr(email, spi.NonEmptyOr(name, "windsurf_legacy"))
+
+	pl := Payload{
+		Email:        email,
+		Name:         name,
+		TokenType:    "firebase",
+		APIServerURL: base,
+		PlanName:     q.PlanName,
+	}
+	creds := Credentials{APIKey: apiKey}
+	cmd := spi.UpsertAccountCmd{
+		ID:                makeAccountID(spi.NonEmptyOr(email, apiKey)),
+		Platform:          PlatformID,
+		Identity:          ident,
+		DisplayName:       spi.NonEmptyOr(name, ident),
+		CredentialsSealed: p.sealCredentials(creds),
+		Payload:           hostenv.MustMarshalJSON(pl),
+		MarkRefreshed:     true,
+		LastRefreshedAt:   nowMs,
+	}
+	if qErr != nil {
+		cmd.QuotaError = qErr.Error()
+	} else {
+		cmd.Quota = hostenv.MustMarshalJSON(q)
+	}
+	return cmd, nil
+}
+
+func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bool) (spi.AccountMutation, error) {
+	ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
+	creds := p.openCredentials(acc)
+	pl := decodePayload(acc)
+	nowMs := time.Now().UnixMilli()
+
+	var statusResp map[string]any
+	var err error
+	if creds.DevinAuth1Token != "" {
+		ref, rErr := p.fullRefreshFromAuth1(ctx, creds.DevinAuth1Token)
+		if rErr != nil {
+			if strings.HasPrefix(rErr.Error(), "REAUTH:") {
+				reauth := true
+				reason := strings.TrimSpace(strings.TrimPrefix(rErr.Error(), "REAUTH:"))
+				return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason}, errors.New(reason)
+			}
+			return spi.AccountMutation{}, rErr
+		}
+		creds.APIKey = ref.IDEToken
+		creds.DevinAuth1Token = ref.Auth1Token
+		creds.DevinSessionToken = ref.SessionToken
+		if ref.UserStatusProtoB64 != "" {
+			creds.DevinUserStatusProto = ref.UserStatusProtoB64
+		}
+		pl.DevinAcctID = spi.NonEmptyOr(ref.AccountID, pl.DevinAcctID)
+		pl.DevinOrgID = spi.NonEmptyOr(ref.OrgID, pl.DevinOrgID)
+		pl.TokenType = "devin-session"
+		statusResp, err = p.connectJSONPost(ctx, p.selfServeBase()+"/exa.seat_management_pb.SeatManagementService/GetUserStatus", map[string]any{
+			"metadata": map[string]any{"apiKey": ref.IDEToken, "ideName": "windsurf"},
+		}, ref.IDEToken)
+	} else if tok := spi.NonEmptyOr(creds.APIKey, creds.DevinSessionToken); tok != "" {
+		if strings.HasPrefix(tok, "devin-session-token$") || pl.TokenType == "devin-session" {
+			statusResp, err = p.connectJSONPost(ctx, p.selfServeBase()+"/exa.seat_management_pb.SeatManagementService/GetUserStatus", map[string]any{
+				"metadata": map[string]any{"apiKey": tok, "ideName": "windsurf"},
+			}, tok)
+		} else {
+			base := p.legacyServerBase(pl.APIServerURL)
+			statusResp, err = p.connectJSONPost(ctx, base+"/exa.seat_management_pb.SeatManagementService/GetPlanStatus", map[string]any{
+				"metadata": map[string]any{"apiKey": tok, "ideName": "windsurf"},
+			}, "")
+		}
+	} else {
+		reauth := true
+		reason := "缺少 Windsurf 凭据，请重新登录"
+		return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason}, errors.New(reason)
+	}
+
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "REAUTH:") {
+			reauth := true
+			reason := strings.TrimSpace(strings.TrimPrefix(err.Error(), "REAUTH:"))
+			return spi.AccountMutation{RequiresReauth: &reauth, ReauthReason: &reason}, errors.New(reason)
+		}
+		return spi.AccountMutation{}, err
+	}
+
+	q, email, name := extractWindsurfQuota(statusResp, nowMs)
+	pl.Email = spi.NonEmptyOr(email, pl.Email)
+	pl.Name = spi.NonEmptyOr(name, pl.Name)
+	pl.PlanName = spi.NonEmptyOr(q.PlanName, pl.PlanName)
+	sealed := p.sealCredentials(creds)
+	reauthFalse := false
+	empty := ""
+	ident := spi.NonEmptyOr(pl.Email, acc.Identity)
+	disp := spi.NonEmptyOr(pl.Name, ident)
+	return spi.AccountMutation{
+		Identity:          &ident,
+		DisplayName:       &disp,
+		RequiresReauth:    &reauthFalse,
+		ReauthReason:      &empty,
+		QuotaError:        &empty,
+		CredentialsSealed: &sealed,
+		Payload:           hostenv.MustMarshalJSON(pl),
+		Quota:             hostenv.MustMarshalJSON(q),
+		TouchedRefreshed:  true,
+	}, nil
+}
+
+func (p *Plugin) ImportTokens(ctx context.Context, text string) (int, int, error) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return 0, 0, errors.New("请输入 Windsurf auth1_ / sk-ws- 令牌或 JSON 内容")
+	}
+	var cmds []spi.UpsertAccountCmd
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		var arr []map[string]any
+		if strings.HasPrefix(trimmed, "[") {
+			if err := json.Unmarshal([]byte(trimmed), &arr); err != nil {
+				return 0, 0, fmt.Errorf("JSON 数组解析失败: %w", err)
+			}
+		} else {
+			var obj map[string]any
+			if err := json.Unmarshal([]byte(trimmed), &obj); err != nil {
+				return 0, 0, fmt.Errorf("JSON 对象解析失败: %w", err)
+			}
+			arr = []map[string]any{obj}
+		}
+		for _, item := range arr {
+			cmd, claimed, err := p.ClaimImportItem(item, PlatformID)
+			if err == nil && claimed {
+				cmds = append(cmds, cmd)
+			}
+		}
+	} else {
+		for _, line := range strings.Split(trimmed, "\n") {
+			tok := strings.TrimSpace(line)
+			if tok == "" {
+				continue
+			}
+			var cmd spi.UpsertAccountCmd
+			var err error
+			switch {
+			case strings.HasPrefix(tok, "auth1_"):
+				cmd, err = p.buildUpsertFromAuth1(ctx, "", tok)
+			case strings.HasPrefix(tok, "devin-session-token$"):
+				cmd, err = p.buildUpsertFromSessionToken(ctx, "", tok, "", "")
+			default:
+				cmd, err = p.buildUpsertFromFirebaseKey(ctx, "", tok, "")
+			}
+			if err != nil {
+				return 0, 0, err
+			}
+			cmds = append(cmds, cmd)
+		}
+	}
+	if len(cmds) == 0 {
+		return 0, 0, errors.New("未识别到有效的 Windsurf 凭据")
+	}
+	added, updated := 0, 0
+	for _, cmd := range cmds {
+		_, isNew, err := p.svc.Store.UpsertAccount(ctx, cmd)
+		if err != nil {
+			return added, updated, err
+		}
+		if isNew {
+			added++
+		} else {
+			updated++
+		}
+	}
+	return added, updated, nil
+}

@@ -57,9 +57,16 @@ Mote **不做第三方反代网关**，不截胡 API 流量，也不魔改官方
 | **Codex** | ChatGPT OAuth / API Key | `5h / 7d` 双窗口剩余与套餐识别 | 本地会话日志（自动兼容 WSL 目录） | 本地消费实时外推、消费驱动主动刷新、账号级独立代理绑定 |
 | **Cursor** | OAuth / 本机捕获 | 订阅周期窗口、Auto / API 配额与统一计费钱包 | 三路云端账单自动回退本地归档 | 统一费用口径透视、独立 Profile 多开隔离 |
 | **Kiro** | AWS Social / IdC 登录 | Prompt Credits 余额与刷新周期 | Credits 刷新快照账本 | 专属 Kiro Credits 账本标签页与消耗流水追踪 |
-| **WorkBuddy** | 本机捕获 / 凭据同步 | 国内版个人 / 企业资源包积分与到期时间 | 本地 JSONL 日志（429 诚实降级） | 保持 5.6+ 官方字段级加密回写校验、每日自动签到 |
+| **WorkBuddy** | 本机捕获 / 凭据同步 | 国内版 & 国际版（WorkBuddy AI）个人 / 企业资源包积分与到期时间 | 本地 JSONL 日志（429 诚实降级） | 国内 / 国际双区严格隔离、5.6+ 官方字段级加密回写校验、CN 每日自动签到 |
 | **Trae** | OAuth / 本机捕获 | 套餐窗口与剩余配额 | 云端会话账单本地归档 | 完整区分 **国内 / 国际 / SOLO / SOLO CN** 四变体、CN 每日签到 |
 | **Qoder** | OAuth / 本机捕获 | 国内 / 国际双渠道配额 | 只读解析 `local.db` + 会话 JSONL | **国内 / 国际严格渠道隔离**、CN 活动签到、多开实例一键初始化 |
+| **GitHub Copilot** | GitHub Device Flow / 本机捕获 | Premium Interactions / Chat / Completions 月度配额与重置日期 | 官方 Copilot Internal API | VS Code SecretStorage 加密写入、多开实例一键隔离 |
+| **Windsurf** | Devin Auth 邮密 / 令牌 / 本机捕获 | Plan / Prompt / Flex Credits 余量与套餐周期 | Devin Auth / Windsurf API | 兼容 Devin Auth 2026-04+ 新协议与旧版 Firebase 令牌、加密切号与多开 |
+| **Zed** | RSA-2048 回环 OAuth / 本机凭据库 | Spend / 请求限额与套餐状态 | Zed Cloud Client API | 系统凭据库（Windows Credential Manager）原生读写、无损切号 |
+| **Grok CLI** | xAI OIDC 设备码 / API Key / 本机捕获 | 账单周期剩余额度与任务配额 | xAI CLI Billing API | 支持 xAI 官方 OIDC 与第三方 OpenAI 兼容端点、`GROK_HOME` 终端隔离多开 |
+| **CodeBuddy** | OAuth / 本机捕获 | 国内版（CN）& 国际版个人资源包与企业周期积分 | CodeBuddy Billing API | **国内 / 国际双区严格隔离**、加密 SecretStorage 切号与多开、CN 每日签到 |
+| **ZCode** | OAuth / API Key / 本机捕获 | BigModel（国内）& Z.ai（国际）个人账单余额与 Team MCP 用量 | ZCode Billing / MCP API | 兼容 `enc:v1:` / `enc:v2:` AES-256-GCM 凭据加密、`ZCODE_*` 环境变量隔离多开 |
+| **MiniMax Code** | PKCE 设备码 / 本机捕获 | 国内（CN）& 国际（EN）工作区套餐与积分包明细 | MiniMax Cloud API | `auth.json` + `auth-state.json` 代次同步切号、每日自动签到与 `MINIMAX_DATA_DIR` 多开 |
 
 ---
 
@@ -101,7 +108,7 @@ Mote **不做第三方反代网关**，不截胡 API 流量，也不魔改官方
 
 - **AutoGuard 自动切号守护**：严守远端权威快照零误切；当本地推算跌破阈值时，仅触发受冷却与风控保护的远端核验刷新，确认耗尽后按分组 / 标签范围自动切往最高余量备号。
 - **多层反风控工程护栏**：全链路内置 429 指数退避、随机请求抖动、单飞去重（`singleflight`）、设备限流识别、每小时刷新上限，以及按 `platform:accountID` 隔离的细粒度互斥锁。
-- **定时唤醒与每日签到**：支持按固定时间点或窗口重置后自动唤醒（提前激活 5h 额度周期）；支持 WorkBuddy、Trae CN、Qoder CN 每日自动签到与执行日志归档。
+- **定时唤醒与每日签到**：支持按固定时间点或窗口重置后自动唤醒（提前激活 5h 额度周期）；支持 WorkBuddy CN、Trae CN、Qoder CN、CodeBuddy CN 与 MiniMax Code 每日自动签到与执行日志归档。
 - **切号回滚、回收站与平滑迁移**：每次切号前自动加密留存本机凭据与系统凭据库快照，支持一键无损回滚；误删账号进入回收站可随时恢复；内置隐私模式一键脱敏邮箱；原生支持 **`cockpit-tools` ZIP/JSON 备份无损迁入**与本机已有客户端反向捕获。
 
 ---

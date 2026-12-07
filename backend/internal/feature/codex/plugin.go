@@ -34,8 +34,16 @@ type Plugin struct {
 	oauthMu sync.Mutex
 	pending *pendingOAuth
 
-	wakeupMu     sync.Mutex
-	wakeupCancel context.CancelFunc
+	wakeupMu                  sync.Mutex
+	wakeupCancel              context.CancelFunc
+	cliInstallMu              sync.Mutex
+	cliInstallJob             *codexCLIInstallJob
+	CodexCLIBinaryOverride    string
+	CodexCLIRunner            CodexCLIRunnerFunc
+	WakeupSkipJitter          bool
+	CodexNpmRegistryBaseURL   string
+	CodexGitHubLatestURL      string
+	CodexInstallAllowLoopback bool
 
 	scanner    *rolloutScanner
 	calibrator *usage.QuotaCalibrator
@@ -100,7 +108,10 @@ func (p *Plugin) Contract() contract.FeatureContract {
 		RPCPrefixes: []string{"codex."},
 		RPCSchemas: []contract.RPCSchemaEntry{
 			{Method: "codex.upsertApiKey", ReqTS: "{ id?: string; name?: string; apiKey?: string; baseUrl?: string; model?: string; notes?: string }", RespTS: "{ accountId: string }"},
-			{Method: "codex.wakeupAccounts", ReqTS: "{ accountIds: string[]; prompt?: string; model?: string; reasoningEffort?: string; refreshAfter?: boolean }", RespTS: "{ total: number; successCount: number; failureCount: number; cancelled?: boolean; model: string; prompt: string; durationMs: number; records: Array<{ accountId: string; email: string; workspaceName?: string; success: boolean; httpStatus?: number; model: string; reasoningEffort: string; reply?: string; error?: string; quotaRefreshError?: string; durationMs: number }> }"},
+			{Method: "codex.wakeupCliStatus", ReqTS: "Record<string, never>", RespTS: "{ available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string }"},
+			{Method: "codex.installCli", ReqTS: "Record<string, never>", RespTS: "{ available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string }"},
+			{Method: "codex.cancelCliInstall", ReqTS: "Record<string, never>", RespTS: "{ available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string }"},
+			{Method: "codex.wakeupAccounts", ReqTS: "{ accountIds: string[]; engine?: \"cli\" | \"api\"; prompt?: string; model?: string; reasoningEffort?: string; refreshAfter?: boolean }", RespTS: "{ total: number; successCount: number; failureCount: number; cancelled?: boolean; engine: \"cli\" | \"api\"; model: string; prompt: string; durationMs: number; records: Array<{ accountId: string; email: string; workspaceName?: string; engine: \"cli\" | \"api\"; success: boolean; httpStatus?: number; model: string; reasoningEffort: string; reply?: string; error?: string; quotaRefreshError?: string; durationMs: number }> }"},
 			{Method: "codex.cancelWakeup", ReqTS: "Record<string, never>", RespTS: "{ cancelled: boolean }"},
 		},
 		FrontendPkg:      "feature/codex-ui",
@@ -108,6 +119,7 @@ func (p *Plugin) Contract() contract.FeatureContract {
 		Trace: &contract.TraceNamespace{
 			Prefix: "codex",
 			Defaults: map[string]string{
+				"codex.wakeup_engine":           WakeupEngineCLI,
 				"codex.wakeup_model":            DefaultWakeupModel,
 				"codex.wakeup_reasoning_effort": DefaultWakeupReasoningEffort,
 				"codex.wakeup_prompt":           "",
@@ -131,6 +143,15 @@ func (p *Plugin) RegisterRPC(reg contract.RPCRegistrar) {
 			p.svc.Events.NotifyPlatformChanged(PlatformID)
 		}
 		return map[string]any{"accountId": acc.ID}, nil
+	})
+	reg.Register("codex.wakeupCliStatus", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		return p.GetCLIStatus(ctx), nil
+	})
+	reg.Register("codex.installCli", func(_ context.Context, _ json.RawMessage) (any, error) {
+		return p.StartCLIInstall()
+	})
+	reg.Register("codex.cancelCliInstall", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		return p.CancelCLIInstall(ctx), nil
 	})
 	reg.Register("codex.wakeupAccounts", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		in, err := contract.DecodeParams[WakeupAccountsInput](raw)

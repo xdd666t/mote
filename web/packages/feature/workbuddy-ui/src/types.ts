@@ -9,6 +9,7 @@ export interface WorkBuddyCheckinInfo {
 }
 
 export interface WorkBuddyPayload {
+  readonly partition?: string; // cn | workbuddy_ai
   readonly uid?: string;
   readonly nickname?: string;
   readonly enterpriseName?: string;
@@ -16,6 +17,23 @@ export interface WorkBuddyPayload {
   readonly paymentType?: string;
   readonly checkin?: WorkBuddyCheckinInfo;
 }
+
+export function isWorkBuddyCN(partition?: string, domain?: string): boolean {
+  const norm = (partition ?? "").trim().toLowerCase();
+  if (norm === "workbuddy_ai" || norm === "global" || norm === "intl") return false;
+  if (norm === "cn" || norm === "workbuddy" || norm === "workbuddy_cn") return true;
+  if ((domain ?? "").toLowerCase().includes("workbuddy.ai")) return false;
+  return true;
+}
+
+export function formatWorkBuddyPartitionLabel(partition?: string, domain?: string): string {
+  return isWorkBuddyCN(partition, domain) ? "国内版" : "AI 国际版";
+}
+
+export const WORKBUDDY_PARTITION_OPTIONS = [
+  { id: "cn", label: "WorkBuddy（国内版）" },
+  { id: "workbuddy_ai", label: "WorkBuddy AI（国际版）" },
+] as const;
 
 export interface WorkBuddyCreditPackage {
   readonly id: string;

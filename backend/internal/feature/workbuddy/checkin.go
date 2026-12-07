@@ -32,7 +32,7 @@ func toSPICheckinState(c CheckinInfo) spi.CheckinState {
 func (p *Plugin) fetchCheckinStatus(ctx context.Context, access, uid, entID, domain string) (CheckinInfo, error) {
 	var lastErr error
 	for _, path := range []string{"/v2/billing/meter/checkin-activity-status", "/v2/billing/meter/checkin-status"} {
-		doc, err := p.postBilling(ctx, path, map[string]any{}, access, uid, entID, domain)
+		doc, err := p.postBilling(ctx, PartitionCN, path, map[string]any{}, access, uid, entID, domain)
 		if err != nil {
 			lastErr = err
 			continue
@@ -79,6 +79,9 @@ func (p *Plugin) GetCheckinStatus(ctx context.Context, acc spi.StoredAccount) (s
 		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
 	}
 	pl := decodePayload(acc)
+	if !specForPartition(pl.Partition).IsCN {
+		return spi.CheckinState{Active: false, LastMessage: "WorkBuddy AI 国际版不支持每日签到"}, nil
+	}
 	creds := p.openCredentials(acc)
 	st, err := p.fetchCheckinStatus(ctx, creds.AccessToken, pl.UID, strings.TrimSpace(pl.EnterpriseID), pl.Domain)
 	if err != nil {
@@ -95,8 +98,11 @@ func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi
 		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
 	}
 	pl := decodePayload(acc)
+	if !specForPartition(pl.Partition).IsCN {
+		return spi.CheckinState{}, errors.New("仅 WorkBuddy 国内版支持每日签到")
+	}
 	creds := p.openCredentials(acc)
-	req, err := p.newRequest(ctx, http.MethodPost, "/v2/billing/meter/daily-checkin", map[string]any{}, creds.AccessToken, pl.UID, strings.TrimSpace(pl.EnterpriseID), pl.Domain, false)
+	req, err := p.newRequestFor(ctx, PartitionCN, http.MethodPost, "/v2/billing/meter/daily-checkin", map[string]any{}, creds.AccessToken, pl.UID, strings.TrimSpace(pl.EnterpriseID), pl.Domain, false)
 	if err != nil {
 		return spi.CheckinState{}, err
 	}
@@ -149,9 +155,15 @@ func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi
 
 func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.CheckinLogRecord, error) {
 	trig := spi.NonEmptyOr(strings.TrimSpace(trigger), "manual")
-	accs, err := p.svc.Store.ListAccounts(ctx)
+	allAccs, err := p.svc.Store.ListAccounts(ctx)
 	if err != nil {
 		return spi.CheckinLogRecord{}, err
+	}
+	var accs []spi.StoredAccount
+	for _, a := range allAccs {
+		if specForPartition(decodePayload(a).Partition).IsCN {
+			accs = append(accs, a)
+		}
 	}
 	now := time.Now()
 	today := now.Format("2006-01-02")
@@ -233,6 +245,9 @@ func (p *Plugin) RunDueAutoCheckins(ctx context.Context) {
 	var due []spi.StoredAccount
 	dirty := false
 	for _, a := range accs {
+		if !specForPartition(decodePayload(a).Partition).IsCN {
+			continue
+		}
 		sc, ok := schedules[a.ID]
 		if !ok || sc.Date != today {
 			span := endMin - startMin

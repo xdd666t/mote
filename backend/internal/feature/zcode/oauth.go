@@ -1,0 +1,352 @@
+package zcode
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+)
+
+type pendingOAuth struct {
+	LoginID         string
+	Provider        string
+	State           string
+	ReauthAccountID string
+	ExpiresAt       int64
+}
+
+func (p *Plugin) httpClient() *http.Client {
+	if p.svc.Host != nil && p.svc.Host.HTTPClient() != nil {
+		return p.svc.Host.HTTPClient()
+	}
+	return &http.Client{Timeout: 30 * time.Second}
+}
+
+func (p *Plugin) buildAuthorizeURL(provider, state string) string {
+	provider = NormalizeProvider(provider)
+	if provider == PartitionBigModel {
+		q := url.Values{}
+		q.Set("redirect", desktopOAuthRedirectURI)
+		q.Set("appId", "zcode")
+		q.Set("state", state)
+		return p.bigModelBase() + "/login?" + q.Encode()
+	}
+	q := url.Values{}
+	q.Set("redirect_uri", desktopOAuthRedirectURI)
+	q.Set("response_type", "code")
+	q.Set("client_id", defaultZaiOAuthClientID)
+	q.Set("state", state)
+	return p.zaiChatBase() + "/api/oauth/authorize?" + q.Encode()
+}
+
+func (p *Plugin) StartOAuth(_ context.Context, req spi.StartOAuthReq) (spi.OAuthSessionView, error) {
+	var extra map[string]any
+	if len(req.Extra) > 0 {
+		_ = json.Unmarshal(req.Extra, &extra)
+	}
+	provider := NormalizeProvider(hostenv.FirstString(extra, "provider", "partitionKey", "channel", "variant"))
+	loginID := "zcode_" + spi.RandomHex(8)
+	state := spi.RandomHex(16)
+	authURL := p.buildAuthorizeURL(provider, state)
+	expMs := time.Now().Add(10 * time.Minute).UnixMilli()
+
+	p.oauthMu.Lock()
+	p.pending = &pendingOAuth{
+		LoginID:         loginID,
+		Provider:        provider,
+		State:           state,
+		ReauthAccountID: strings.TrimSpace(req.ReauthAccountID),
+		ExpiresAt:       expMs,
+	}
+	p.oauthMu.Unlock()
+
+	view := spi.OAuthSessionView{
+		Platform:        PlatformID,
+		Mode:            "callback",
+		LoginID:         loginID,
+		AuthURL:         authURL,
+		CallbackHint:    fmt.Sprintf("请在浏览器完成 ZCode (%s) 登录，复制跳转的 zcode://oauth/callback?... 回调链接并粘贴提交。", providerDisplayName(provider)),
+		ReauthAccountID: strings.TrimSpace(req.ReauthAccountID),
+		Status:          "pending",
+		ExpiresAt:       expMs,
+	}
+	if p.svc.OAuth != nil && p.svc.Events != nil {
+		_ = p.svc.OAuth.Begin(p.svc.Events.BackgroundContext(), view)
+	}
+	return view, nil
+}
+
+func parseZCodeCallbackInput(raw string) (code, state string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", errors.New("请粘贴完整的 ZCode 回调链接或授权码")
+	}
+	if strings.Contains(trimmed, "://") || strings.Contains(trimmed, "?") || strings.Contains(trimmed, "code=") || strings.Contains(trimmed, "authCode=") {
+		parseTarget := trimmed
+		if !strings.Contains(parseTarget, "://") {
+			parseTarget = oauthCallbackSchemeURL + "?" + strings.TrimPrefix(parseTarget, "?")
+		}
+		u, uErr := url.Parse(parseTarget)
+		if uErr != nil {
+			return "", "", fmt.Errorf("无法解析 ZCode 回调链接: %w", uErr)
+		}
+		q := u.Query()
+		if errMsg := strings.TrimSpace(q.Get("error")); errMsg != "" {
+			return "", "", fmt.Errorf("ZCode 授权被拒绝: %s", errMsg)
+		}
+		code = strings.TrimSpace(q.Get("code"))
+		if code == "" {
+			code = strings.TrimSpace(q.Get("authCode"))
+		}
+		state = strings.TrimSpace(q.Get("state"))
+		if code == "" {
+			return "", "", errors.New("回调链接中缺少 code 或 authCode 参数")
+		}
+		return code, state, nil
+	}
+	return trimmed, "", nil
+}
+
+func (p *Plugin) SubmitOAuthCallback(ctx context.Context, loginID, callbackURL string) error {
+	p.oauthMu.Lock()
+	sess := p.pending
+	p.oauthMu.Unlock()
+	if sess == nil {
+		return errors.New("当前没有进行中的 ZCode 登录会话，请先发起授权")
+	}
+	if strings.TrimSpace(loginID) != "" && sess.LoginID != strings.TrimSpace(loginID) {
+		return errors.New("ZCode 登录会话 ID 不匹配")
+	}
+	if time.Now().UnixMilli() > sess.ExpiresAt {
+		p.ClearPendingOAuth()
+		return errors.New("ZCode 登录会话已过期，请重新发起")
+	}
+	code, cbState, err := parseZCodeCallbackInput(callbackURL)
+	if err != nil {
+		return err
+	}
+	if cbState != "" && sess.State != "" && cbState != sess.State {
+		return errors.New("ZCode 回调 state 校验失败，请使用本次会话的回调链接")
+	}
+	useState := cbState
+	if useState == "" {
+		useState = sess.State
+	}
+
+	creds, pl, err := p.exchangeOAuthCode(ctx, sess.Provider, code, useState)
+	if err != nil {
+		return err
+	}
+	var quotaRaw json.RawMessage
+	if q, qErr := p.fetchQuota(ctx, pl, creds); qErr == nil {
+		pl.PlanType = spi.NonEmptyOr(q.Plan, pl.PlanType)
+		quotaRaw = hostenv.MustMarshalJSON(q)
+	}
+	identity := spi.NonEmptyOr(pl.Email, spi.NonEmptyOr(pl.DisplayName, spi.NonEmptyOr(pl.UserID, sess.Provider+"_oauth")))
+	accID := sess.ReauthAccountID
+	if accID == "" {
+		accID = zcodeAccountID(sess.Provider, pl.UserID, identity)
+	}
+	cmd := spi.UpsertAccountCmd{
+		ID:                accID,
+		Platform:          PlatformID,
+		PartitionKey:      sess.Provider,
+		Identity:          identity,
+		DisplayName:       spi.NonEmptyOr(pl.DisplayName, identity),
+		CredentialsSealed: p.sealCredentials(creds),
+		Payload:           hostenv.MustMarshalJSON(pl),
+		Quota:             quotaRaw,
+		LastRefreshedAt:   time.Now().UnixMilli(),
+		SetActive:         sess.ReauthAccountID == "",
+	}
+	_, _, err = p.svc.Store.UpsertAccount(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	p.ClearPendingOAuth()
+	if p.svc.OAuth != nil {
+		p.svc.OAuth.Finish(sess.LoginID, "completed", "")
+	}
+	if p.svc.Events != nil {
+		p.svc.Events.NotifyPlatformChanged(PlatformID)
+	}
+	return nil
+}
+
+func (p *Plugin) ClearPendingOAuth() {
+	p.oauthMu.Lock()
+	p.pending = nil
+	p.oauthMu.Unlock()
+}
+
+func (p *Plugin) exchangeOAuthCode(ctx context.Context, provider, code, state string) (Credentials, Payload, error) {
+	provider = NormalizeProvider(provider)
+	reqBody, _ := json.Marshal(map[string]any{
+		"provider":     provider,
+		"code":         code,
+		"redirect_uri": desktopOAuthRedirectURI,
+		"state":        state,
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.zcodeBase()+"/api/v1/oauth/token", bytes.NewReader(reqBody))
+	if err != nil {
+		return Credentials{}, Payload{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "ZCode/"+defaultAppVersion)
+
+	resp, err := p.httpClient().Do(req)
+	if err != nil {
+		return Credentials{}, Payload{}, fmt.Errorf("换取 ZCode OAuth 令牌失败: %w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return Credentials{}, Payload{}, fmt.Errorf("换取 ZCode OAuth 令牌失败: HTTP %d", resp.StatusCode)
+	}
+
+	var root map[string]any
+	if err := json.Unmarshal(body, &root); err != nil {
+		return Credentials{}, Payload{}, fmt.Errorf("解析 ZCode OAuth 响应失败: %w", err)
+	}
+	if codeVal, ok := hostenv.JSONInt64Field(root, "code"); ok && codeVal != 0 {
+		return Credentials{}, Payload{}, fmt.Errorf("ZCode OAuth 换取失败: %s", spi.NonEmptyOr(hostenv.FirstString(root, "msg", "message"), "上游返回非零状态码"))
+	}
+	data, _ := root["data"].(map[string]any)
+	if data == nil {
+		return Credentials{}, Payload{}, errors.New("ZCode OAuth 响应缺少 data 字段")
+	}
+	zcodeJWT := hostenv.FirstString(data, "token", "zcode_jwt_token")
+	if zcodeJWT == "" {
+		return Credentials{}, Payload{}, errors.New("ZCode OAuth 响应缺少会话 JWT")
+	}
+
+	provMap, _ := data[provider].(map[string]any)
+	accessTok := hostenv.FirstString(provMap, "access_token", "accessToken")
+	refreshTok := hostenv.FirstString(provMap, "refresh_token", "refreshToken")
+	if accessTok == "" {
+		return Credentials{}, Payload{}, fmt.Errorf("ZCode OAuth 响应缺少 %s access_token", providerDisplayName(provider))
+	}
+
+	pl := Payload{
+		Provider: provider,
+		AuthMode: AuthModeOAuth,
+	}
+	if provider == PartitionZai {
+		if bizTok, err := p.exchangeZaiBusinessToken(ctx, accessTok); err == nil && bizTok != "" {
+			accessTok = bizTok
+		}
+		if info, err := p.fetchZaiUserInfo(ctx, accessTok); err == nil && info != nil {
+			applyUserInfoMap(&pl, info)
+		}
+	} else {
+		if info, err := p.fetchBigModelUserInfo(ctx, accessTok); err == nil && info != nil {
+			applyUserInfoMap(&pl, info)
+		}
+	}
+	if pl.UserID == "" {
+		pl.UserID = extractJWTSubject(zcodeJWT)
+	}
+	return Credentials{
+		AccessToken:   accessTok,
+		RefreshToken:  refreshTok,
+		ZCodeJWTToken: zcodeJWT,
+	}, pl, nil
+}
+
+func (p *Plugin) exchangeZaiBusinessToken(ctx context.Context, oauthAccess string) (string, error) {
+	reqBody, _ := json.Marshal(map[string]string{"token": oauthAccess})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.zaiAPIBase()+"/api/auth/z/login", bytes.NewReader(reqBody))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := p.httpClient().Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	var root map[string]any
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 512<<10)).Decode(&root); err != nil {
+		return "", err
+	}
+	if data, ok := root["data"].(map[string]any); ok {
+		return hostenv.FirstString(data, "access_token", "accessToken", "token"), nil
+	}
+	return hostenv.FirstString(root, "access_token", "accessToken"), nil
+}
+
+func (p *Plugin) fetchZaiUserInfo(ctx context.Context, accessTok string) (map[string]any, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.zaiChatBase()+"/api/oauth/userinfo", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessTok)
+	resp, err := p.httpClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	var out map[string]any
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 512<<10)).Decode(&out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (p *Plugin) fetchBigModelUserInfo(ctx context.Context, accessTok string) (map[string]any, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.bigModelOpenBase()+"/api/biz/customer/getCustomerInfo", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", accessTok)
+	resp, err := p.httpClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	var root map[string]any
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 512<<10)).Decode(&root); err != nil {
+		return nil, err
+	}
+	if data, ok := root["data"].(map[string]any); ok {
+		return data, nil
+	}
+	return root, nil
+}
+
+func applyUserInfoMap(pl *Payload, info map[string]any) {
+	if info == nil {
+		return
+	}
+	pl.UserInfoRaw = info
+	if uid := hostenv.FirstString(info, "id", "user_id", "userId", "sub", "customerId"); uid != "" {
+		pl.UserID = uid
+	}
+	if email := hostenv.FirstString(info, "email", "mail"); email != "" {
+		pl.Email = email
+	}
+	if name := hostenv.FirstString(info, "displayName", "name", "username", "nickName", "customerName"); name != "" {
+		pl.DisplayName = name
+	}
+	if avatar := hostenv.FirstString(info, "avatar", "avatarUrl", "picture"); avatar != "" {
+		pl.AvatarURL = avatar
+	}
+}

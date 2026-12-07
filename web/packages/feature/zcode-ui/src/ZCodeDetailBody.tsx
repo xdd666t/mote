@@ -1,0 +1,95 @@
+import React from "react";
+import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
+import {
+  formatShortDateTime,
+  maskIdentity,
+  quotaTone,
+  type PlatformDetailRenderContext,
+} from "@mote/ai-sdk";
+import { formatZCodeProviderLabel, type ZCodePayload, type ZCodeQuota } from "./types";
+
+export const ZCodeDetailBody: React.FC<{
+  readonly ctx: PlatformDetailRenderContext<ZCodePayload, ZCodeQuota>;
+}> = ({ ctx }) => {
+  const { account, privacyMode } = ctx;
+  const p = account.payload ?? { provider: account.partitionKey || "bigmodel" };
+  const q = account.quota;
+  const provLabel = formatZCodeProviderLabel(p.provider || account.partitionKey);
+  const isApiKey = p.authMode === "api_key";
+
+  return (
+    <div className="flex flex-col gap-3 text-xs">
+      <div
+        className="grid grid-cols-2 gap-2 rounded-[10px] p-3"
+        style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+      >
+        <div>
+          <div className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            服务分区
+          </div>
+          <div className="mt-0.5 font-semibold">{provLabel}</div>
+        </div>
+        <div>
+          <div className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            认证模式
+          </div>
+          <div className="mt-0.5 font-semibold">{isApiKey ? "API Key" : "OAuth 会话"}</div>
+        </div>
+        <div>
+          <div className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            账号标识
+          </div>
+          <div className="mt-0.5 truncate font-mono">
+            {maskIdentity(p.email || p.displayName || account.identity, privacyMode)}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            套餐计划
+          </div>
+          <div className="mt-0.5 font-semibold">{q?.plan || p.planType || "Free"}</div>
+        </div>
+        {p.teamPlan && (
+          <div className="col-span-2">
+            <div className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+              Team 组织 / 项目
+            </div>
+            <div className="mt-0.5 font-mono text-[11px]">
+              {p.teamPlan.organizationId} / {p.teamPlan.projectId}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {!isApiKey && q?.items && q.items.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <div className="font-semibold" style={{ color: "var(--mote-text-secondary)" }}>
+            配额明细
+          </div>
+          {q.items.map((item, idx) => (
+            <div
+              key={item.id || `${item.name}-${idx}`}
+              className="flex flex-col gap-1.5 rounded-[9px] p-2.5"
+              style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-medium">{item.name}</span>
+                <MoteBadge tone={quotaTone(item.remainingPercent)}>{item.remainingPercent}%</MoteBadge>
+              </div>
+              <MoteProgressBar percent={item.remainingPercent} tone={quotaTone(item.remainingPercent)} height={4} />
+              <div
+                className="flex items-center justify-between text-[10px] font-mono"
+                style={{ color: "var(--mote-text-tertiary)" }}
+              >
+                <span>
+                  剩余 {Math.round(item.remaining)} / 总量 {Math.round(item.total)}
+                </span>
+                {item.resetAt ? <span>重置：{formatShortDateTime(item.resetAt * 1000)}</span> : null}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

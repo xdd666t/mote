@@ -192,7 +192,22 @@ func BuildTaskbarQuotaSnapshotWith(
 		}
 		out = append(out, item)
 	}
+	catalog := make([]contract.TaskbarAIPlatformCatalogEntry, 0, len(ov.Catalog))
+	for _, d := range ov.Catalog {
+		catalog = append(catalog, contract.TaskbarAIPlatformCatalogEntry{
+			Platform:        d.ID,
+			DisplayName:     d.DisplayName,
+			ShortName:       spi.NonEmptyOr(d.ShortName, d.DisplayName),
+			MicroCode:       d.MicroCode,
+			BrandColorLight: d.BrandColorLight,
+			BrandColorDark:  d.BrandColorDark,
+			GlyphKind:       d.GlyphKind,
+			GlyphLayers:     d.GlyphLayers,
+			GlyphScale:      d.GlyphScale,
+		})
+	}
 	return contract.TaskbarAIQuotaSnapshot{
+		Catalog:   catalog,
 		Platforms: out,
 		UpdatedAt: nowMs,
 	}

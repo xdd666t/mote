@@ -5,6 +5,7 @@ package platform
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -60,9 +61,15 @@ type cryptoDataBlob struct {
 
 // ReadGenericCredential 读取 Windows Credential Manager 通用凭据。
 func ReadGenericCredential(target string) ([]byte, bool, error) {
+	_, secret, found, err := ReadGenericCredentialWithUser(target)
+	return secret, found, err
+}
+
+// ReadGenericCredentialWithUser 读取 Windows Credential Manager 通用凭据的 UserName 与密钥字节。
+func ReadGenericCredentialWithUser(target string) (string, []byte, bool, error) {
 	targetPtr, err := syscall.UTF16PtrFromString(target)
 	if err != nil {
-		return nil, false, err
+		return "", nil, false, err
 	}
 	var credPtr *winCredentialW
 	r1, _, callErr := procCredReadW.Call(
@@ -74,22 +81,41 @@ func ReadGenericCredential(target string) ([]byte, bool, error) {
 	if r1 == 0 {
 		var errno syscall.Errno
 		if errors.As(callErr, &errno) && errno == winErrNotFound {
-			return nil, false, nil
+			return "", nil, false, nil
 		}
-		return nil, false, fmt.Errorf("读取 Windows 系统凭据失败 (%s): %w", target, callErr)
+		return "", nil, false, fmt.Errorf("读取 Windows 系统凭据失败 (%s): %w", target, callErr)
 	}
 	if credPtr == nil {
-		return nil, false, nil
+		return "", nil, false, nil
 	}
 	defer procCredFree.Call(uintptr(unsafe.Pointer(credPtr)))
 
+	userName := ""
+	if credPtr.UserName != nil {
+		userName = utf16PtrToString(credPtr.UserName)
+	}
 	if credPtr.CredentialBlob == nil || credPtr.CredentialBlobSize == 0 {
-		return nil, false, nil
+		return userName, nil, true, nil
 	}
 	src := unsafe.Slice(credPtr.CredentialBlob, credPtr.CredentialBlobSize)
 	out := make([]byte, len(src))
 	copy(out, src)
-	return out, true, nil
+	return userName, out, true, nil
+}
+
+func utf16PtrToString(p *uint16) string {
+	if p == nil {
+		return ""
+	}
+	n := 0
+	for n < 4096 {
+		v := *(*uint16)(unsafe.Add(unsafe.Pointer(p), uintptr(n)*2))
+		if v == 0 {
+			break
+		}
+		n++
+	}
+	return syscall.UTF16ToString(unsafe.Slice(p, n))
 }
 
 // WriteGenericCredential 写入或覆盖 Windows Credential Manager 通用凭据。
@@ -269,11 +295,7 @@ func DPAPIUnprotectWithEntropy(blob, entropy []byte) ([]byte, error) {
 	return res, nil
 }
 
-// DecryptElectronSafeStorage 解密 Windows Electron/Chromium Local State + v10 AES-256-GCM SecretStorage 密文。
-func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, error) {
-	if len(encrypted) < 31 || string(encrypted[:3]) != "v10" {
-		return nil, errors.New("不是有效的 Windows Electron v10 加密数据")
-	}
+func loadElectronAESKey(dataRoot string) ([]byte, error) {
 	localStatePath := filepath.Join(dataRoot, "Local State")
 	raw, err := os.ReadFile(localStatePath)
 	if err != nil {
@@ -295,10 +317,23 @@ func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	defer clear(aesKey)
 	if len(aesKey) != 32 {
+		clear(aesKey)
 		return nil, fmt.Errorf("解密后的 AES 密钥长度异常: %d", len(aesKey))
 	}
+	return aesKey, nil
+}
+
+// DecryptElectronSafeStorage 解密 Windows Electron/Chromium Local State + v10 AES-256-GCM SecretStorage 密文。
+func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, error) {
+	if len(encrypted) < 31 || string(encrypted[:3]) != "v10" {
+		return nil, errors.New("不是有效的 Windows Electron v10 加密数据")
+	}
+	aesKey, err := loadElectronAESKey(dataRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(aesKey)
 	block, err := aes.NewCipher(aesKey)
 	if err != nil {
 		return nil, err
@@ -314,4 +349,31 @@ func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, erro
 		return nil, fmt.Errorf("Electron AES-GCM 解密失败: %w", err)
 	}
 	return plain, nil
+}
+
+// EncryptElectronSafeStorage 使用目标客户端 Local State 的 DPAPI AES-256-GCM 密钥加密为 Windows Electron v10 密文。
+func EncryptElectronSafeStorage(dataRoot string, plain []byte) ([]byte, error) {
+	aesKey, err := loadElectronAESKey(dataRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(aesKey)
+	block, err := aes.NewCipher(aesKey)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, 12)
+	if _, err = rand.Read(nonce); err != nil {
+		return nil, fmt.Errorf("生成 Electron AES-GCM 随机数失败: %w", err)
+	}
+	ciphertext := gcm.Seal(nil, nonce, plain, nil)
+	out := make([]byte, 0, 3+len(nonce)+len(ciphertext))
+	out = append(out, 'v', '1', '0')
+	out = append(out, nonce...)
+	out = append(out, ciphertext...)
+	return out, nil
 }

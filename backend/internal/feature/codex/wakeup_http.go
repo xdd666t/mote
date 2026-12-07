@@ -28,9 +28,15 @@ func (p *Plugin) sendWakeupResponsesRequest(
 		endpoint = DefaultResponsesURL
 	}
 	sessionID := randomUUIDv4()
+	turnID := randomUUIDv4()
 	reqID := randomUUIDv4()
 	installID := stableInstallationUUID(accountID)
 	windowID := sessionID + ":0"
+	turnMetaBytes, _ := json.Marshal(map[string]any{
+		"session_id": sessionID,
+		"turn_id":    turnID,
+	})
+	turnMeta := string(turnMetaBytes)
 
 	payload := map[string]any{
 		"model": model,
@@ -59,6 +65,7 @@ func (p *Plugin) sendWakeupResponsesRequest(
 		"client_metadata": map[string]any{
 			"x-codex-installation-id": installID,
 			"x-codex-window-id":       windowID,
+			"x-codex-turn-metadata":   turnMeta,
 		},
 	}
 	bodyBytes, err := json.Marshal(payload)
@@ -80,6 +87,7 @@ func (p *Plugin) sendWakeupResponsesRequest(
 	req.Header.Set("Conversation_id", sessionID)
 	req.Header.Set("X-Client-Request-Id", reqID)
 	req.Header.Set("X-Codex-Window-Id", windowID)
+	req.Header.Set("X-Codex-Turn-Metadata", turnMeta)
 	req.Header.Set("X-Codex-Installation-Id", installID)
 	if chatgptAccountID != "" {
 		req.Header.Set("ChatGPT-Account-Id", chatgptAccountID)

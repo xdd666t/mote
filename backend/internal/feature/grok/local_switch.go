@@ -1,0 +1,447 @@
+package grok
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/persistence"
+)
+
+func readAuthRegistryMap(path string) map[string]any {
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	var m map[string]any
+	if err = json.Unmarshal(raw, &m); err != nil {
+		return nil
+	}
+	return m
+}
+
+func readActiveAuthEntry(path string) map[string]any {
+	reg := readAuthRegistryMap(path)
+	if reg == nil {
+		return nil
+	}
+	if entry, ok := reg[defaultAuthRegistryKey].(map[string]any); ok {
+		return entry
+	}
+	for k, v := range reg {
+		if strings.HasPrefix(k, defaultOIDCIssuer+"::") {
+			if entry, ok := v.(map[string]any); ok {
+				return entry
+			}
+		}
+	}
+	if hostenv.FirstString(reg, "key") != "" {
+		return reg
+	}
+	return nil
+}
+
+func buildOfficialAuthEntry(pl Payload, creds Credentials) map[string]any {
+	issuer := spi.NonEmptyOr(pl.OIDCIssuer, defaultOIDCIssuer)
+	clientID := spi.NonEmptyOr(pl.OIDCClientID, defaultOIDCClientID)
+	optOut := true
+	if pl.CodingDataRetentionOptOut != nil {
+		optOut = *pl.CodingDataRetentionOptOut
+	}
+	entry := map[string]any{
+		"key":                           creds.AccessToken,
+		"auth_mode":                     "oidc",
+		"email":                         spi.NonEmptyOr(pl.Email, "unknown@grok.local"),
+		"coding_data_retention_opt_out": optOut,
+		"oidc_issuer":                   issuer,
+		"oidc_client_id":                clientID,
+	}
+	if creds.RefreshToken != "" {
+		entry["refresh_token"] = creds.RefreshToken
+	}
+	if pl.UserID != "" {
+		entry["user_id"] = pl.UserID
+	}
+	if pl.PrincipalID != "" {
+		entry["principal_id"] = pl.PrincipalID
+	}
+	if pl.PrincipalType != "" {
+		entry["principal_type"] = pl.PrincipalType
+	}
+	if pl.TeamID != "" {
+		entry["team_id"] = pl.TeamID
+	}
+	if pl.FirstName != "" {
+		entry["first_name"] = pl.FirstName
+	}
+	if pl.LastName != "" {
+		entry["last_name"] = pl.LastName
+	}
+	if pl.ExpiresAt > 0 {
+		entry["expires_at"] = time.Unix(pl.ExpiresAt, 0).UTC().Format(time.RFC3339)
+	}
+	return entry
+}
+
+func writeAuthRegistryEntry(authPath string, pl Payload, creds Credentials) error {
+	reg := readAuthRegistryMap(authPath)
+	if reg == nil {
+		reg = map[string]any{}
+	}
+	issuer := strings.TrimRight(spi.NonEmptyOr(pl.OIDCIssuer, defaultOIDCIssuer), "/")
+	clientID := spi.NonEmptyOr(pl.OIDCClientID, defaultOIDCClientID)
+	reg[issuer+"::"+clientID] = buildOfficialAuthEntry(pl, creds)
+	enc, err := json.MarshalIndent(reg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return persistence.AtomicWriteFile(authPath, append(enc, '\n'), 0o600)
+}
+
+func writeAPIKeyConfigTOML(profileDir, baseURL, model string) error {
+	if strings.TrimSpace(baseURL) == "" || strings.TrimSpace(model) == "" {
+		return nil
+	}
+	content := fmt.Sprintf("[models]\ndefault = \"mote-api\"\n\n[model.mote-api]\nmodel = %q\nbase_url = %q\nname = %q\nenv_key = \"XAI_API_KEY\"\n", model, baseURL, model)
+	return persistence.AtomicWriteFile(filepath.Join(profileDir, "config.toml"), []byte(content), 0o600)
+}
+
+func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, _ spi.SwitchOptions) (spi.SwitchResult, error) {
+	pl := decodePayload(acc)
+	creds := p.openCredentials(acc)
+	label := spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(pl.Email, acc.Identity))
+	taskID := "sw_" + spi.RandomHex(4)
+
+	if pl.AuthMode == AuthModeAPIKey {
+		if creds.APIKey == "" {
+			return spi.SwitchResult{}, errors.New("该 Grok API Key 账号缺少有效 Key")
+		}
+		p.svc.SwitchSafety.EmitDone(taskID, label, "")
+		return spi.SwitchResult{
+			Platform:      PlatformID,
+			AccountID:     acc.ID,
+			AccountLabel:  label,
+			WrittenTarget: "已激活 API Key 账号（启动终端时自动注入 XAI_API_KEY，不覆盖官方 OAuth 登录）",
+		}, nil
+	}
+	if creds.AccessToken == "" {
+		return spi.SwitchResult{}, errors.New("该 Grok 账号缺少 Access Token，请先重新登录")
+	}
+
+	authPath := filepath.Join(p.defaultGrokHome(), "auth.json")
+	p.svc.SwitchSafety.EmitStage(taskID, 1, 2, label, "留存 ~/.grok/auth.json 快照")
+	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, []string{authPath}, nil)
+	p.svc.SwitchSafety.EmitStage(taskID, 2, 2, label, "正在写入 Grok CLI 官方凭据")
+	if err := writeAuthRegistryEntry(authPath, pl, creds); err != nil {
+		return spi.SwitchResult{}, fmt.Errorf("写入 ~/.grok/auth.json 失败: %w", err)
+	}
+	p.svc.SwitchSafety.EmitDone(taskID, label, "")
+	return spi.SwitchResult{
+		Platform:      PlatformID,
+		AccountID:     acc.ID,
+		AccountLabel:  label,
+		SnapshotID:    snapID,
+		WrittenTarget: "已原子写入 ~/.grok/auth.json",
+	}, nil
+}
+
+func (p *Plugin) ImportLocal(_ context.Context, _ string) ([]spi.UpsertAccountCmd, error) {
+	authPath := filepath.Join(p.defaultGrokHome(), "auth.json")
+	entry := readActiveAuthEntry(authPath)
+	if entry == nil {
+		return nil, fmt.Errorf("未在 %s 中找到本机 Grok CLI 登录态", authPath)
+	}
+	cmd, ok, err := p.ClaimImportItem(entry, PlatformID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errors.New("本机 ~/.grok/auth.json 缺少有效的 Grok OIDC key")
+	}
+	cmd.SetActive = true
+	return []spi.UpsertAccountCmd{cmd}, nil
+}
+
+// --- InstanceCapable ---
+
+func (p *Plugin) HostDataRoots() []string {
+	if p.svc.Host == nil {
+		return nil
+	}
+	return []string{p.defaultGrokHome()}
+}
+
+func (p *Plugin) HostExtensionsDirs() []string { return nil }
+
+func (p *Plugin) IsInstanceLocalStateReady(profileDir string) bool {
+	return hostenv.FileExistsRegular(filepath.Join(profileDir, "auth.json"))
+}
+
+func (p *Plugin) PreflightInstance(_ context.Context, _ spi.ManagedInstance, acc *spi.StoredAccount) []spi.InstancePreflightCheck {
+	if acc != nil && acc.RequiresReauth {
+		return []spi.InstancePreflightCheck{{
+			Key: "grok_auth", Label: "Grok 授权", Status: "block", Message: "账号授权已过期，请先重新登录",
+		}}
+	}
+	return nil
+}
+
+func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunchPrepReq) (spi.InstanceLaunchSpec, error) {
+	if err := os.MkdirAll(req.Instance.ProfileDir, 0o700); err != nil {
+		return spi.InstanceLaunchSpec{}, err
+	}
+	env := append([]string{"GROK_HOME=" + req.Instance.ProfileDir}, req.ProxyEnv...)
+	authPath := filepath.Join(req.Instance.ProfileDir, "auth.json")
+	if req.BoundAccount != nil && !req.UnboundBootstrap {
+		pl := decodePayload(*req.BoundAccount)
+		creds := p.openCredentials(*req.BoundAccount)
+		if pl.AuthMode == AuthModeAPIKey {
+			if creds.APIKey == "" {
+				return spi.InstanceLaunchSpec{}, errors.New("绑定的 Grok API Key 账号缺少密钥")
+			}
+			// 清空隔离目录 auth.json，避免 OAuth 会话覆盖 XAI_API_KEY
+			if err := persistence.AtomicWriteFile(authPath, []byte("{}\n"), 0o600); err != nil {
+				return spi.InstanceLaunchSpec{}, err
+			}
+			if err := writeAPIKeyConfigTOML(req.Instance.ProfileDir, pl.APIBaseURL, pl.APIModel); err != nil {
+				return spi.InstanceLaunchSpec{}, err
+			}
+			env = append(env, "XAI_API_KEY="+creds.APIKey)
+		} else {
+			if creds.AccessToken == "" {
+				return spi.InstanceLaunchSpec{}, errors.New("绑定的 Grok OAuth 账号缺少 Access Token")
+			}
+			if err := writeAuthRegistryEntry(authPath, pl, creds); err != nil {
+				return spi.InstanceLaunchSpec{}, err
+			}
+		}
+	}
+
+	exe := p.ResolveExecutable(req.CustomPaths)
+	cmd := "grok"
+	if exe.ExePath != "" {
+		cmd = fmt.Sprintf(`"%s"`, exe.ExePath)
+	}
+	if len(req.ExtraArgs) > 0 {
+		cmd += " " + strings.Join(req.ExtraArgs, " ")
+	}
+	return spi.InstanceLaunchSpec{
+		UseTerminal:        true,
+		TerminalCommand:    cmd,
+		WorkDir:            req.Instance.WorkDir,
+		ExtraEnv:           env,
+		RemoveEnv:          req.ProxyRemoveEnv,
+		SkipEditorPrefSync: true,
+	}, nil
+}
+
+func (p *Plugin) ReconcileInstanceWriteback(ctx context.Context, profileDir string, acc spi.StoredAccount) bool {
+	pl := decodePayload(acc)
+	if pl.AuthMode == AuthModeAPIKey {
+		return false
+	}
+	entry := readActiveAuthEntry(filepath.Join(profileDir, "auth.json"))
+	if entry == nil {
+		return false
+	}
+	newKey := hostenv.FirstString(entry, "key")
+	if newKey == "" {
+		return false
+	}
+	creds := p.openCredentials(acc)
+	if newKey == creds.AccessToken {
+		return false
+	}
+	creds.AccessToken = newKey
+	if rt := hostenv.FirstString(entry, "refresh_token"); rt != "" {
+		creds.RefreshToken = rt
+	}
+	sealed := p.sealCredentials(creds)
+	_, err := p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{CredentialsSealed: &sealed})
+	return err == nil
+}
+
+// --- TransferCapable & CockpitImportCapable ---
+
+func (p *Plugin) ImportAliases() []string {
+	return []string{"grok"}
+}
+
+func (p *Plugin) CockpitGroupConfigKeys() []string {
+	return []string{"grok_groups"}
+}
+
+func (p *Plugin) DedupeImportKey(cmd spi.UpsertAccountCmd) string {
+	pl, _ := hostenv.UnmarshalJSON[Payload](cmd.Payload)
+	if pl.AuthMode == AuthModeAPIKey {
+		return strings.ToLower("apikey:" + spi.NonEmptyOr(cmd.ID, cmd.Identity))
+	}
+	return strings.ToLower(spi.NonEmptyOr(pl.PrincipalID, spi.NonEmptyOr(pl.UserID, spi.NonEmptyOr(pl.Email, cmd.Identity))))
+}
+
+func (p *Plugin) SanitizeExportAccount(acc spi.PortableAccount, mode string) spi.PortableAccount {
+	if mode == "sanitized" {
+		acc.Credentials = nil
+	}
+	return acc
+}
+
+func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAccountCmd, bool, error) {
+	lowHint := strings.ToLower(strings.TrimSpace(hint))
+	// 支持官方 ~/.grok/auth.json 注册表包装
+	if entry, ok := raw[defaultAuthRegistryKey].(map[string]any); ok {
+		raw = entry
+	}
+	authMode := strings.ToLower(hostenv.FirstString(raw, "auth_mode", "authMode"))
+	apiKey := hostenv.FirstString(raw, "api_key", "apiKey")
+	accessTok := hostenv.FirstString(raw, "access_token", "accessToken", "key")
+	refreshTok := hostenv.FirstString(raw, "refresh_token", "refreshToken")
+
+	if authMode == AuthModeAPIKey || (apiKey != "" && lowHint == PlatformID) {
+		if apiKey == "" {
+			return spi.UpsertAccountCmd{}, false, nil
+		}
+		email := spi.NonEmptyOr(hostenv.FirstString(raw, "email"), maskAPIKeyLabel(apiKey))
+		pl := Payload{
+			Email:      email,
+			AuthMode:   AuthModeAPIKey,
+			APIBaseURL: hostenv.FirstString(raw, "api_base_url", "apiBaseUrl"),
+			APIModel:   hostenv.FirstString(raw, "api_model", "apiModel"),
+			PlanType:   "API_KEY",
+		}
+		idSeed := spi.NonEmptyOr(hostenv.FirstString(raw, "id"), "grok_api_"+spi.RandomHex(6))
+		return spi.UpsertAccountCmd{
+			ID:                idSeed,
+			Platform:          PlatformID,
+			Identity:          email,
+			DisplayName:       email,
+			Tags:              hostenv.ExtractStringSlice(raw, "tags"),
+			Notes:             hostenv.FirstString(raw, "notes"),
+			CredentialsSealed: p.sealCredentials(Credentials{APIKey: apiKey}),
+			Payload:           hostenv.MustMarshalJSON(pl),
+			CreatedAt:         hostenv.ParseTimestampMs(raw["created_at"]),
+			LastUsedAt:        hostenv.ParseTimestampMs(raw["last_used"]),
+		}, true, nil
+	}
+
+	if accessTok == "" && refreshTok == "" {
+		return spi.UpsertAccountCmd{}, false, nil
+	}
+	if lowHint != "" && lowHint != PlatformID && lowHint != "auto" {
+		if hostenv.FirstString(raw, "oidc_client_id", "oidc_issuer", "principal_id") == "" {
+			return spi.UpsertAccountCmd{}, false, nil
+		}
+	}
+	if hostenv.FirstString(raw, "github_access_token", "windsurf_api_key", "devin_auth1_token") != "" {
+		return spi.UpsertAccountCmd{}, false, nil
+	}
+
+	email := spi.NonEmptyOr(hostenv.FirstString(raw, "email"), "unknown@grok.local")
+	pl := Payload{
+		Email:         email,
+		AuthMode:      AuthModeOAuth,
+		FirstName:     hostenv.FirstString(raw, "first_name", "firstName"),
+		LastName:      hostenv.FirstString(raw, "last_name", "lastName"),
+		UserID:        hostenv.FirstString(raw, "user_id", "userId"),
+		PrincipalID:   hostenv.FirstString(raw, "principal_id", "principalId"),
+		PrincipalType: hostenv.FirstString(raw, "principal_type", "principalType"),
+		TeamID:        hostenv.FirstString(raw, "team_id", "teamId"),
+		OIDCIssuer:    spi.NonEmptyOr(hostenv.FirstString(raw, "oidc_issuer", "oidcIssuer"), defaultOIDCIssuer),
+		OIDCClientID:  spi.NonEmptyOr(hostenv.FirstString(raw, "oidc_client_id", "oidcClientId"), defaultOIDCClientID),
+		TokenEndpoint: spi.NonEmptyOr(hostenv.FirstString(raw, "token_endpoint", "tokenEndpoint"), defaultTokenEndpoint),
+		PlanType:      hostenv.FirstString(raw, "plan_type", "planType"),
+	}
+	if expMs := hostenv.ParseTimestampMs(raw["expires_at"]); expMs > 0 {
+		pl.ExpiresAt = expMs / 1000
+	}
+	idSeed := spi.NonEmptyOr(hostenv.FirstString(raw, "id"), "grok_"+strings.ToLower(spi.NonEmptyOr(pl.PrincipalID, email)))
+	return spi.UpsertAccountCmd{
+		ID:                idSeed,
+		Platform:          PlatformID,
+		Identity:          email,
+		DisplayName:       email,
+		Tags:              hostenv.ExtractStringSlice(raw, "tags"),
+		Notes:             hostenv.FirstString(raw, "notes"),
+		CredentialsSealed: p.sealCredentials(Credentials{AccessToken: accessTok, RefreshToken: refreshTok, IDToken: hostenv.FirstString(raw, "id_token", "idToken"), TokenType: "Bearer"}),
+		Payload:           hostenv.MustMarshalJSON(pl),
+		ImportRefKeys:     []string{pl.PrincipalID, pl.UserID, email, hostenv.FirstString(raw, "id")},
+		CreatedAt:         hostenv.ParseTimestampMs(raw["created_at"]),
+		LastUsedAt:        hostenv.ParseTimestampMs(raw["last_used"]),
+	}, true, nil
+}
+
+func (p *Plugin) ImportTokens(ctx context.Context, text string) (int, int, error) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return 0, 0, errors.New("请粘贴 Grok auth.json、Cockpit 导出 JSON 或 xAI API Key")
+	}
+	var cmds []spi.UpsertAccountCmd
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		var anyVal any
+		if err := json.Unmarshal([]byte(trimmed), &anyVal); err == nil {
+			var items []map[string]any
+			switch x := anyVal.(type) {
+			case []any:
+				for _, el := range x {
+					if m, ok := el.(map[string]any); ok {
+						items = append(items, m)
+					}
+				}
+			case map[string]any:
+				if arr, ok := x["accounts"].([]any); ok {
+					for _, el := range arr {
+						if m, ok := el.(map[string]any); ok {
+							items = append(items, m)
+						}
+					}
+				} else {
+					items = append(items, x)
+				}
+			}
+			for _, it := range items {
+				if cmd, ok, err := p.ClaimImportItem(it, PlatformID); err == nil && ok {
+					cmds = append(cmds, cmd)
+				}
+			}
+		}
+	} else {
+		for _, line := range strings.Split(trimmed, "\n") {
+			tok := strings.TrimSpace(line)
+			if tok == "" {
+				continue
+			}
+			if strings.HasPrefix(tok, "xai-") {
+				if _, err := p.AddAPIKeyAccount(ctx, tok, "", "", ""); err != nil {
+					return 0, 0, err
+				}
+				return 1, 0, nil
+			}
+			if cmd, ok, err := p.ClaimImportItem(map[string]any{"access_token": tok}, PlatformID); err == nil && ok {
+				cmds = append(cmds, cmd)
+			}
+		}
+	}
+	if len(cmds) == 0 {
+		return 0, 0, errors.New("未识别到有效的 Grok 凭据（支持官方 auth.json、Cockpit 导出 JSON 或 xai- 开头的 API Key）")
+	}
+	var added, updated int
+	for _, cmd := range cmds {
+		_, isNew, err := p.svc.Store.UpsertAccount(ctx, cmd)
+		if err != nil {
+			return added, updated, err
+		}
+		if isNew {
+			added++
+		} else {
+			updated++
+		}
+	}
+	return added, updated, nil
+}

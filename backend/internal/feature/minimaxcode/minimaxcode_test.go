@@ -1,0 +1,218 @@
+package minimaxcode
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	airuntime "mote/backend/internal/ai/runtime"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/foundation"
+	"mote/backend/internal/core/persistence"
+)
+
+func setupMinimaxTest(t *testing.T) (*airuntime.Runtime, *Plugin, string) {
+	t.Helper()
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatalf("OpenSecretVault: %v", err)
+	}
+	plug := New()
+	rt, err := airuntime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatalf("NewRuntimeWithHome: %v", err)
+	}
+	t.Cleanup(func() {
+		plug.ClearPendingOAuth()
+		rt.Close()
+	})
+	return rt, plug, dir
+}
+
+func TestMiniMaxCodeDeviceFlowQuotaCheckinSwitchAndInstance(t *testing.T) {
+	var claimed atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/oauth2/device/code":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code":               "dev-code-1",
+				"user_code":                 "MM-1234",
+				"verification_uri_complete": "https://account.minimax.cn/verify?code=MM-1234",
+				"expires_in":                300,
+				"interval":                  1,
+			})
+		case "/oauth2/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  "mm-at-1",
+				"refresh_token": "mm-rt-1",
+				"token_type":    "Bearer",
+				"expires_in":    3600,
+			})
+		case "/v1/api/user/info":
+			if r.URL.Query().Get("device_platform") != "mcode" || r.URL.Query().Get("app_id") != "3001" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"base_resp": map[string]any{"status_code": 0},
+				"data": map[string]any{
+					"userInfo": map[string]any{
+						"realUserID":  "mm-u-1",
+						"subUserName": "MiniMax Dev",
+						"email":       "dev@minimax.test",
+					},
+				},
+			})
+		case "/matrix/api/v1/user/get_user_extra_info":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"base_resp":  map[string]any{"status_code": 0},
+				"workspaces": []any{map[string]any{"workspace_type": 0, "workspace_id": "ws-1"}},
+			})
+		case "/matrix/api/v1/commerce/get_membership_info":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"base_resp":         map[string]any{"status_code": 0},
+				"subscription_type": 2,
+				"op_credit_summary": map[string]any{
+					"total_credit":     1000,
+					"remaining_credit": 680,
+					"used_credit":      320,
+				},
+			})
+		case "/minimax-cloud/api/v1/credit/details":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"base_resp": map[string]any{"status_code": 0},
+				"data": map[string]any{
+					"details": []any{
+						map[string]any{"credit_type_name": "月度包", "granted_amount": 1000, "remaining_amount": 680},
+					},
+				},
+			})
+		case "/minimax-cloud/api/v1/signin/status":
+			st := checkinStatusClaimable
+			if claimed.Load() {
+				st = checkinStatusClaimed
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"base_resp": map[string]any{"status_code": 0},
+				"data": map[string]any{
+					"days": []any{
+						map[string]any{"day_no": 1, "is_today": false, "status": checkinStatusClaimed, "points": 20},
+						map[string]any{"day_no": 2, "is_today": true, "status": st, "points": 30, "bonus_points": 10},
+					},
+				},
+			})
+		case "/minimax-cloud/api/v1/signin/claim":
+			claimed.Store(true)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"base_resp": map[string]any{"status_code": 0},
+				"data": map[string]any{
+					"claim_result": 1,
+					"points":       40,
+					"panel": map[string]any{
+						"days": []any{
+							map[string]any{"day_no": 1, "is_today": false, "status": checkinStatusClaimed, "points": 20},
+							map[string]any{"day_no": 2, "is_today": true, "status": checkinStatusClaimed, "points": 30},
+						},
+					},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	rt, plug, dir := setupMinimaxTest(t)
+	plug.CNAccountOrigin = srv.URL
+	plug.ENAccountOrigin = srv.URL
+	plug.CNAgentOrigin = srv.URL
+	plug.ENAgentOrigin = srv.URL
+
+	ctx := context.Background()
+	sess, err := plug.StartOAuth(ctx, spi.StartOAuthReq{Extra: json.RawMessage(`{"region":"cn"}`)})
+	if err != nil {
+		t.Fatalf("StartOAuth: %v", err)
+	}
+	if sess.UserCode != "MM-1234" {
+		t.Fatalf("expected userCode MM-1234, got %+v", sess)
+	}
+
+	// Wait for background device poll to complete
+	var accs []spi.StoredAccount
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		accs, _ = rt.Repo.ListAccounts(ctx, PlatformID)
+		if len(accs) == 1 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if len(accs) != 1 {
+		t.Fatalf("expected 1 account after device flow, got %d", len(accs))
+	}
+	q := decodeQuota(accs[0])
+	if q == nil || !q.HasUsage || q.RemainingPercent != 68 || q.Plan != "PRO" {
+		t.Fatalf("unexpected quota: %+v", q)
+	}
+
+	// Check-in claim & streak
+	chk, err := plug.PerformCheckin(ctx, accs[0])
+	if err != nil || !chk.CheckedInToday || !strings.Contains(chk.LastMessage, "+40") {
+		t.Fatalf("PerformCheckin got (%+v, %v)", chk, err)
+	}
+
+	// Switch writes auth.json + auth-state.json with matching generation
+	sw, err := plug.SwitchAccount(ctx, accs[0], spi.SwitchOptions{})
+	if err != nil || !strings.Contains(sw.WrittenTarget, "auth.json") {
+		t.Fatalf("SwitchAccount got (%+v, %v)", sw, err)
+	}
+	imported, err := plug.ImportLocal(ctx, "")
+	if err != nil || len(imported) != 1 || imported[0].PartitionKey != PartitionCN {
+		t.Fatalf("ImportLocal got (%+v, %v)", imported, err)
+	}
+
+	// PrepareInstanceLaunch isolates MINIMAX_DATA_DIR
+	fakeExe := filepath.Join(dir, "MiniMax Code.exe")
+	_ = os.WriteFile(fakeExe, []byte("exe"), 0o600)
+	instDir := filepath.Join(dir, "inst-mm")
+	spec, err := plug.PrepareInstanceLaunch(ctx, spi.InstanceLaunchPrepReq{
+		Instance:     spi.ManagedInstance{Name: "EN-Box", ProfileDir: instDir},
+		BoundAccount: &accs[0],
+		CustomPaths:  map[string]string{PlatformID: fakeExe},
+	})
+	if err != nil {
+		t.Fatalf("PrepareInstanceLaunch: %v", err)
+	}
+	if !plug.IsInstanceLocalStateReady(instDir) {
+		t.Fatalf("expected instance auth.json ready")
+	}
+	wantEnv := "MINIMAX_DATA_DIR=" + instDir
+	found := false
+	for _, e := range spec.ExtraEnv {
+		if e == wantEnv {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing %s in ExtraEnv: %+v", wantEnv, spec.ExtraEnv)
+	}
+
+	// Cockpit export -> claim roundtrip
+	exp, ok := plug.ExportCockpitItem(accs[0], json.RawMessage(`{"accessToken":"mm-at-1","refreshToken":"mm-rt-1"}`))
+	if !ok {
+		t.Fatalf("ExportCockpitItem failed")
+	}
+	claimedCmd, okClaim, err := plug.ClaimImportItem(exp, "minimax_code")
+	if err != nil || !okClaim || claimedCmd.PartitionKey != PartitionCN {
+		t.Fatalf("ClaimImportItem got (%+v, %v, %v)", claimedCmd, okClaim, err)
+	}
+}
