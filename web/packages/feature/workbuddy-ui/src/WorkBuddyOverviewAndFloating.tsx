@@ -7,11 +7,23 @@ import {
   planBadgeTone,
   useAIStore,
   type PlatformAutoGuardRenderContext,
+  type PlatformImportTabExtraContext,
   type PlatformOverviewBodyContext,
   type PlatformToolbarRenderContext,
 } from "@mote/ai-sdk";
-import { AutoGuardSettingCard, PlatformCheckinAllButton } from "@mote/ai-workbench";
-import type { WorkBuddyPayload, WorkBuddyQuota, WorkBuddySettings } from "./types";
+import {
+  AutoGuardSettingCard,
+  PlatformCheckinAllButton,
+  RegionFilterPill,
+  type RegionFilterValue,
+} from "@mote/ai-workbench";
+import {
+  isWorkBuddyCN,
+  WORKBUDDY_PARTITION_OPTIONS,
+  type WorkBuddyPayload,
+  type WorkBuddyQuota,
+  type WorkBuddySettings,
+} from "./types";
 
 export const ActiveWorkBuddySummary: React.FC<{
   readonly ctx: PlatformOverviewBodyContext<WorkBuddyPayload, WorkBuddyQuota>;
@@ -136,7 +148,10 @@ export const WorkBuddyToolbarExtra: React.FC<{
 }> = ({ ctx }) => {
   const batchBusy = useAIStore((s) => s.batchBusy);
   const performCheckinAll = useAIStore((s) => s.performCheckinAll);
-  if (ctx.snapshot.accounts.length === 0) return null;
+  const cnCount = ctx.snapshot.accounts.filter((a) =>
+    isWorkBuddyCN(a.payload?.partition || a.partitionKey, a.payload?.domain),
+  ).length;
+  if (cnCount === 0) return null;
   return (
     <PlatformCheckinAllButton
       context={{
@@ -153,5 +168,65 @@ export const WorkBuddyToolbarExtra: React.FC<{
             .catch((e) => showMoteToast(e instanceof Error ? e.message : "批量签到失败")),
       }}
     />
+  );
+};
+
+export const WorkBuddyRegionFilterExtra: React.FC<{
+  readonly ctx: PlatformToolbarRenderContext<
+    WorkBuddyPayload,
+    WorkBuddyQuota,
+    WorkBuddySettings
+  >;
+}> = ({ ctx }) => {
+  const subTab = useAIStore((s) => s.platformSubTabs.workbuddy ?? "accounts");
+  if (subTab !== "accounts") return null;
+  const accounts = ctx.snapshot.accounts;
+  const cnCount = accounts.filter((a) =>
+    isWorkBuddyCN(a.payload?.partition || a.partitionKey, a.payload?.domain),
+  ).length;
+  const globalCount = accounts.length - cnCount;
+  if (globalCount === 0 && ctx.partitionKey !== "global") return null;
+  const val: RegionFilterValue =
+    ctx.partitionKey === "cn" || ctx.partitionKey === "global" ? ctx.partitionKey : "all";
+  return (
+    <RegionFilterPill
+      context={{
+        value: val,
+        cnCount,
+        globalCount,
+        onChange: (next) => ctx.onChangePartitionKey?.(next),
+      }}
+    />
+  );
+};
+
+export const WorkBuddyPartitionPickerExtra: React.FC<{
+  readonly ctx: PlatformImportTabExtraContext;
+}> = ({ ctx }) => {
+  const cur = ctx.partitionKey === "workbuddy_ai" ? "workbuddy_ai" : "cn";
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="text-[11px] font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+        WorkBuddy 版本（国内 / 国际隔离）：
+      </span>
+      {WORKBUDDY_PARTITION_OPTIONS.map((opt) => {
+        const active = cur === opt.id;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            onClick={() => ctx.onChangePartitionKey(opt.id)}
+            className="h-6 rounded-full px-2.5 text-[11px] font-medium cursor-pointer transition-colors"
+            style={{
+              backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
+              color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+              border: active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+            }}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
   );
 };

@@ -1,0 +1,306 @@
+package windsurf
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+)
+
+const (
+	devinBrowserUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
+	devinConnectUA = "connect-go/1.18.1 (go1.26.1)"
+)
+
+type pendingOAuth struct {
+	LoginID         string
+	ReauthAccountID string
+	ExpiresAt       int64
+}
+
+type devinFullRefresh struct {
+	IDEToken           string
+	SessionToken       string
+	Auth1Token         string
+	AccountID          string
+	OrgID              string
+	UserStatusProtoB64 string
+}
+
+func (p *Plugin) httpClient() *http.Client {
+	if p.svc.Host != nil && p.svc.Host.HTTPClient() != nil {
+		return p.svc.Host.HTTPClient()
+	}
+	return &http.Client{Timeout: 30 * time.Second}
+}
+
+func (p *Plugin) StartOAuth(_ context.Context, req spi.StartOAuthReq) (spi.OAuthSessionView, error) {
+	loginID := "ws_oauth_" + spi.RandomHex(6)
+	expiresAt := time.Now().Add(10 * time.Minute).UnixMilli()
+	authURL := p.webBase() + "/account/login"
+	view := spi.OAuthSessionView{
+		Platform:        PlatformID,
+		Mode:            "browser",
+		LoginID:         loginID,
+		AuthURL:         authURL,
+		CallbackHint:    "请在浏览器完成 Windsurf / Devin 登录，然后粘贴回调链接（含 code=）、auth1_ 令牌或 devin-session-token$ 凭据。",
+		ReauthAccountID: strings.TrimSpace(req.ReauthAccountID),
+		Status:          "pending",
+		ExpiresAt:       expiresAt,
+	}
+	_ = p.svc.OAuth.Begin(p.svc.Events.BackgroundContext(), view)
+	p.oauthMu.Lock()
+	p.pending = &pendingOAuth{LoginID: loginID, ReauthAccountID: strings.TrimSpace(req.ReauthAccountID), ExpiresAt: expiresAt}
+	p.oauthMu.Unlock()
+	return view, nil
+}
+
+func (p *Plugin) ClearPendingOAuth() {
+	p.oauthMu.Lock()
+	p.pending = nil
+	p.oauthMu.Unlock()
+}
+
+func (p *Plugin) SubmitOAuthCallback(ctx context.Context, loginID, callbackInput string) error {
+	raw := strings.TrimSpace(callbackInput)
+	if raw == "" {
+		return errors.New("请粘贴 Windsurf 回调链接、授权码或 auth1_/sk-ws- 令牌")
+	}
+	reauthID := ""
+	p.oauthMu.Lock()
+	if p.pending != nil && (loginID == "" || p.pending.LoginID == loginID) {
+		loginID = p.pending.LoginID
+		reauthID = p.pending.ReauthAccountID
+	}
+	p.oauthMu.Unlock()
+
+	var cmd spi.UpsertAccountCmd
+	var err error
+	switch {
+	case strings.HasPrefix(raw, "auth1_"):
+		cmd, err = p.buildUpsertFromAuth1(ctx, "", raw)
+	case strings.HasPrefix(raw, "devin-session-token$"):
+		cmd, err = p.buildUpsertFromSessionToken(ctx, "", raw, "", "")
+	case strings.HasPrefix(raw, "sk-ws-"):
+		cmd, err = p.buildUpsertFromFirebaseKey(ctx, "", raw, "")
+	default:
+		code := raw
+		if u, parseErr := url.Parse(raw); parseErr == nil {
+			if c := strings.TrimSpace(u.Query().Get("code")); c != "" {
+				code = c
+			}
+		}
+		cmd, err = p.exchangeDevinDesktopCode(ctx, code)
+	}
+	if err != nil {
+		return err
+	}
+	if reauthID != "" {
+		cmd.ID = reauthID
+	}
+	if _, _, err = p.svc.Store.UpsertAccount(ctx, cmd); err != nil {
+		return err
+	}
+	p.ClearPendingOAuth()
+	if loginID != "" {
+		p.svc.OAuth.Finish(loginID, "completed", "")
+	}
+	p.svc.Events.NotifyPlatformChanged(PlatformID)
+	return nil
+}
+
+// LoginDevinPassword 执行 Windsurf Devin Auth (2026-04+) 官方邮密登录并刷新完整凭据链。
+func (p *Plugin) LoginDevinPassword(ctx context.Context, email, password string) (string, error) {
+	email = strings.TrimSpace(email)
+	if email == "" || password == "" {
+		return "", errors.New("邮箱和密码不能为空")
+	}
+	reqBody, _ := json.Marshal(map[string]any{
+		"email":    email,
+		"password": password,
+		"product":  "Windsurf",
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.webBase()+"/_devin-auth/password/login", bytes.NewReader(reqBody))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Origin", p.webBase())
+	req.Header.Set("Referer", p.webBase()+"/account/login")
+	req.Header.Set("User-Agent", devinBrowserUA)
+
+	resp, err := p.httpClient().Do(req)
+	if err != nil {
+		return "", fmt.Errorf("Devin 邮密登录请求失败: %w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return "", errors.New("邮箱或密码错误")
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return "", errors.New("请求过于频繁，请稍后再试 (HTTP 429)")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("Devin 登录失败 (HTTP %d)", resp.StatusCode)
+	}
+	var parsed struct {
+		Token string `json:"token"`
+		Email string `json:"email"`
+	}
+	if err = json.Unmarshal(body, &parsed); err != nil || !strings.HasPrefix(parsed.Token, "auth1_") {
+		return "", errors.New("Devin 登录响应未返回有效 auth1_ 令牌")
+	}
+	cmd, err := p.buildUpsertFromAuth1(ctx, spi.NonEmptyOr(parsed.Email, email), parsed.Token)
+	if err != nil {
+		return "", err
+	}
+	acc, _, err := p.svc.Store.UpsertAccount(ctx, cmd)
+	if err != nil {
+		return "", err
+	}
+	return acc.ID, nil
+}
+
+func (p *Plugin) exchangeDevinDesktopCode(ctx context.Context, code string) (spi.UpsertAccountCmd, error) {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return spi.UpsertAccountCmd{}, errors.New("授权码不能为空")
+	}
+	base := p.legacyServerBase("")
+	exch, err := p.connectJSONPost(ctx, base+"/exa.seat_management_pb.SeatManagementService/ExchangeDevinCode", map[string]any{"code": code}, "")
+	if err != nil {
+		return spi.UpsertAccountCmd{}, fmt.Errorf("兑换 Windsurf 桌面授权码失败: %w", err)
+	}
+	sessTok := hostenv.FirstString(exch, "sessionToken", "session_token")
+	if !strings.HasPrefix(sessTok, "devin-session-token$") {
+		return spi.UpsertAccountCmd{}, errors.New("Windsurf 桌面授权响应缺少有效 sessionToken")
+	}
+	acctID := hostenv.FirstString(exch, "accountId", "account_id")
+	orgID := hostenv.FirstString(exch, "primaryOrgId", "primary_org_id")
+	ident, _ := p.connectJSONPost(ctx, base+"/exa.seat_management_pb.SeatManagementService/GetCurrentUserName", map[string]any{}, sessTok)
+	name := hostenv.FirstString(ident, "name", "email")
+	return p.buildUpsertFromSessionToken(ctx, name, sessTok, acctID, orgID)
+}
+
+func (p *Plugin) fullRefreshFromAuth1(ctx context.Context, auth1 string) (devinFullRefresh, error) {
+	postAuthReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.webBase()+"/_backend/exa.seat_management_pb.SeatManagementService/WindsurfPostAuth", bytes.NewReader(encodeProtoStringField(1, auth1)))
+	if err != nil {
+		return devinFullRefresh{}, err
+	}
+	postAuthReq.Header.Set("Content-Type", "application/proto")
+	postAuthReq.Header.Set("connect-protocol-version", "1")
+	postAuthReq.Header.Set("Accept", "application/proto")
+	postAuthReq.Header.Set("Origin", p.webBase())
+	postAuthReq.Header.Set("x-devin-auth1-token", auth1)
+	postAuthReq.Header.Set("User-Agent", devinBrowserUA)
+
+	resp, err := p.httpClient().Do(postAuthReq)
+	if err != nil {
+		return devinFullRefresh{}, fmt.Errorf("WindsurfPostAuth 失败: %w", err)
+	}
+	paBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return devinFullRefresh{}, errors.New("REAUTH: Windsurf auth1 凭据已失效")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return devinFullRefresh{}, fmt.Errorf("WindsurfPostAuth 返回 HTTP %d", resp.StatusCode)
+	}
+	sessTok, ok := protoFirstString(paBytes, 1)
+	if !ok || !strings.HasPrefix(sessTok, "devin-session-token$") {
+		return devinFullRefresh{}, errors.New("WindsurfPostAuth 未返回有效 session_token")
+	}
+	auth1Back, ok := protoFirstString(paBytes, 3)
+	if !ok || auth1Back == "" {
+		auth1Back = auth1
+	}
+	acctID, _ := protoFirstString(paBytes, 4)
+	orgID, _ := protoFirstString(paBytes, 5)
+
+	// Step 2: GetOneTimeAuthToken
+	ottReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.webBase()+"/_backend/exa.seat_management_pb.SeatManagementService/GetOneTimeAuthToken", bytes.NewReader(encodeProtoStringField(1, sessTok)))
+	ottReq.Header.Set("Content-Type", "application/proto")
+	ottReq.Header.Set("connect-protocol-version", "1")
+	ottReq.Header.Set("Accept", "application/proto")
+	ottReq.Header.Set("x-auth-token", sessTok)
+	ottReq.Header.Set("x-devin-session-token", sessTok)
+	ottReq.Header.Set("x-devin-account-id", acctID)
+	ottReq.Header.Set("x-devin-primary-org-id", orgID)
+	ottReq.Header.Set("x-devin-auth1-token", auth1Back)
+	ottReq.Header.Set("User-Agent", devinBrowserUA)
+
+	ottResp, err := p.httpClient().Do(ottReq)
+	if err != nil {
+		return devinFullRefresh{}, fmt.Errorf("GetOneTimeAuthToken 失败: %w", err)
+	}
+	ottBytes, _ := io.ReadAll(io.LimitReader(ottResp.Body, 256*1024))
+	ottResp.Body.Close()
+	if ottResp.StatusCode < 200 || ottResp.StatusCode >= 300 {
+		return devinFullRefresh{}, fmt.Errorf("GetOneTimeAuthToken 返回 HTTP %d", ottResp.StatusCode)
+	}
+	ott, ok := protoFirstString(ottBytes, 1)
+	if !ok || !strings.HasPrefix(ott, "ott$") {
+		return devinFullRefresh{}, errors.New("GetOneTimeAuthToken 未返回有效 ott")
+	}
+
+	// Step 3: RegisterUser (must use connect-go UA without x-devin-* headers)
+	regReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.registerBase()+"/exa.seat_management_pb.SeatManagementService/RegisterUser", bytes.NewReader(encodeProtoStringField(1, ott)))
+	regReq.Header.Set("Content-Type", "application/proto")
+	regReq.Header.Set("connect-protocol-version", "1")
+	regReq.Header.Set("User-Agent", devinConnectUA)
+	regResp, err := p.httpClient().Do(regReq)
+	if err != nil {
+		return devinFullRefresh{}, fmt.Errorf("RegisterUser 失败: %w", err)
+	}
+	regBytes, _ := io.ReadAll(io.LimitReader(regResp.Body, 512*1024))
+	regResp.Body.Close()
+	if regResp.StatusCode < 200 || regResp.StatusCode >= 300 {
+		return devinFullRefresh{}, fmt.Errorf("RegisterUser 返回 HTTP %d", regResp.StatusCode)
+	}
+	ideToken, ok := extractASCIIPrefixedToken(regBytes, "devin-session-token$")
+	if !ok {
+		return devinFullRefresh{}, errors.New("RegisterUser 响应未包含 ide_token")
+	}
+
+	// Step 4: Best-effort GetCurrentUser protobuf snapshot for IDE UI display
+	var protoB64 string
+	cuBody := append(encodeProtoStringField(1, sessTok), 0x10, 0x01, 0x20, 0x01)
+	cuReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.webBase()+"/_backend/exa.seat_management_pb.SeatManagementService/GetCurrentUser", bytes.NewReader(cuBody))
+	cuReq.Header.Set("Content-Type", "application/proto")
+	cuReq.Header.Set("connect-protocol-version", "1")
+	cuReq.Header.Set("Accept", "application/proto")
+	cuReq.Header.Set("x-auth-token", sessTok)
+	cuReq.Header.Set("x-devin-session-token", sessTok)
+	cuReq.Header.Set("x-devin-account-id", acctID)
+	cuReq.Header.Set("x-devin-primary-org-id", orgID)
+	cuReq.Header.Set("x-devin-auth1-token", auth1Back)
+	cuReq.Header.Set("User-Agent", devinBrowserUA)
+	if cuResp, cuErr := p.httpClient().Do(cuReq); cuErr == nil {
+		cuBytes, _ := io.ReadAll(io.LimitReader(cuResp.Body, 512*1024))
+		cuResp.Body.Close()
+		if cuResp.StatusCode >= 200 && cuResp.StatusCode < 300 && len(cuBytes) > 0 {
+			protoB64 = base64.StdEncoding.EncodeToString(cuBytes)
+		}
+	}
+
+	return devinFullRefresh{
+		IDEToken:           ideToken,
+		SessionToken:       sessTok,
+		Auth1Token:         auth1Back,
+		AccountID:          acctID,
+		OrgID:              orgID,
+		UserStatusProtoB64: protoB64,
+	}, nil
+}

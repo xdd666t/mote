@@ -16,8 +16,11 @@ var (
 	_ spi.TaskbarQuotaCapable    = (*Plugin)(nil)
 )
 
-func (p *Plugin) ProcessImageNames(_ string) []string {
-	return []string{"WorkBuddy.exe", "WorkBuddy-app.exe"}
+func (p *Plugin) ProcessImageNames(targetVariant string) []string {
+	if strings.TrimSpace(targetVariant) != "" {
+		return specForPartition(targetVariant).ExeNames
+	}
+	return []string{"WorkBuddy.exe", "WorkBuddy-app.exe", "WorkBuddyAI.exe", "WorkBuddyAI-app.exe"}
 }
 
 func (p *Plugin) ExportCockpitItem(acc spi.StoredAccount, rawCreds json.RawMessage) (map[string]any, bool) {
@@ -26,6 +29,7 @@ func (p *Plugin) ExportCockpitItem(acc spi.StoredAccount, rawCreds json.RawMessa
 	_ = json.Unmarshal(rawCreds, &cm)
 	item := map[string]any{
 		"id":           acc.ID,
+		"partition":    pl.Partition,
 		"email":        acc.Identity,
 		"access_token": hostenv.FirstString(cm, "accessToken", "access_token"),
 		"token_type":   spi.NonEmptyOr(pl.TokenType, "Bearer"),

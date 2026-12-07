@@ -1,0 +1,83 @@
+import React from "react";
+import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
+import {
+  formatShortDateTime,
+  maskIdentity,
+  planBadgeTone,
+  quotaTone,
+  type PlatformDetailRenderContext,
+} from "@mote/ai-sdk";
+import { formatCodeBuddyPartitionLabel, type CodeBuddyPayload, type CodeBuddyQuota } from "./types";
+
+export const CodeBuddyDetailBody: React.FC<{
+  readonly ctx: PlatformDetailRenderContext<CodeBuddyPayload, CodeBuddyQuota>;
+}> = ({ ctx }) => {
+  const { account, privacyMode } = ctx;
+  const p = account.payload ?? { partition: account.partitionKey || "codebuddy_cn" };
+  const q = account.quota;
+  const part = p.partition || account.partitionKey || "codebuddy_cn";
+  const plan = (account.projection?.planLabel || q?.plan || p.planType || "FREE").toUpperCase();
+
+  return (
+    <div className="flex flex-col gap-3 text-xs">
+      <div className="grid grid-cols-2 gap-2">
+        <div className="rounded-[9px] p-2.5" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+          <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            账号 / 邮箱
+          </div>
+          <div className="mt-0.5 truncate font-semibold">
+            {maskIdentity(p.email || p.nickname || account.identity, privacyMode)}
+          </div>
+        </div>
+        <div className="rounded-[9px] p-2.5" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+          <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            分区 / 套餐
+          </div>
+          <div className="mt-0.5 flex items-center gap-1.5">
+            <MoteBadge tone="neutral">{formatCodeBuddyPartitionLabel(part)}</MoteBadge>
+            <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
+          </div>
+        </div>
+      </div>
+
+      {q?.hasUsage || q?.isUnlimited ? (
+        <div className="flex flex-col gap-1.5 rounded-[10px] p-3" style={{ backgroundColor: "var(--mote-surface-subtle)" }}>
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold">{q.isEnterprise ? "企业用量周期" : "资源包总积分"}</span>
+            <span className="font-mono tabular-nums">
+              {q.isUnlimited
+                ? "无限制"
+                : `剩余 ${Math.round(q.remainingCredits)} / ${Math.round(q.totalCredits)} (${q.remainingPercent}%)`}
+            </span>
+          </div>
+          <MoteProgressBar
+            percent={q.isUnlimited ? 100 : q.remainingPercent}
+            tone={q.isUnlimited ? "success" : quotaTone(q.remainingPercent)}
+            height={6}
+          />
+          {q.packages && q.packages.length > 0 ? (
+            <div className="mt-1 flex flex-col gap-1 border-t pt-2" style={{ borderColor: "var(--mote-border)" }}>
+              {q.packages.map((pkg, idx) => (
+                <div key={`${pkg.code}-${idx}`} className="flex items-center justify-between text-[11px]">
+                  <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
+                    {pkg.name || pkg.code}
+                  </span>
+                  <span className="font-mono tabular-nums" style={{ color: "var(--mote-text-tertiary)" }}>
+                    {Math.round(pkg.remaining)} / {Math.round(pkg.total)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-2 text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+        <div>UID：{p.uid || "--"}</div>
+        <div>企业：{p.enterpriseName || p.enterpriseId || "个人版"}</div>
+        <div>周期重置：{q?.resetAtMs ? formatShortDateTime(q.resetAtMs) : "--"}</div>
+        <div>域名：{p.domain || (part === "codebuddy_cn" ? "www.codebuddy.cn" : "www.codebuddy.ai")}</div>
+      </div>
+    </div>
+  );
+};

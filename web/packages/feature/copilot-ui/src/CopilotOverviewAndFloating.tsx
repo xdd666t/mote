@@ -1,0 +1,129 @@
+import React from "react";
+import { Clock, Loader2 } from "lucide-react";
+import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
+import {
+  formatRemainingDuration,
+  maskIdentity,
+  planBadgeTone,
+  quotaTone,
+  type PlatformOverviewBodyContext,
+} from "@mote/ai-sdk";
+import type { CopilotPayload, CopilotQuota } from "./types";
+
+const MiniMetricCell: React.FC<{
+  readonly label: string;
+  readonly pct: number;
+  readonly hint: string;
+  readonly compact?: boolean;
+}> = ({ label, pct, hint, compact }) => {
+  const tone = quotaTone(pct);
+  const color =
+    tone === "danger"
+      ? "var(--mote-danger)"
+      : tone === "warning"
+        ? "var(--mote-warning)"
+        : "var(--mote-text-primary)";
+  return (
+    <div
+      className={compact ? "flex flex-col gap-1 rounded-[7px] px-2 py-1" : "flex flex-col gap-1 rounded-[8px] px-2.5 py-1.5"}
+      style={{ backgroundColor: compact ? "var(--mote-surface-subtle)" : "var(--mote-surface)" }}
+    >
+      <div className={`flex items-center justify-between gap-1 ${compact ? "text-[10px]" : "text-[11px]"}`}>
+        <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
+          {label}
+        </span>
+        <span className="font-mono font-bold tabular-nums" style={{ color }}>
+          {pct}%
+        </span>
+      </div>
+      <MoteProgressBar percent={pct} tone={tone} height={3} />
+      <div
+        className={`flex items-center gap-0.5 truncate font-mono ${compact ? "text-[9px]" : "text-[10px]"}`}
+        style={{ color: "var(--mote-text-tertiary)" }}
+      >
+        <Clock size={compact ? 8 : 9} className="shrink-0 opacity-75" />
+        <span className="truncate">{hint}</span>
+      </div>
+    </div>
+  );
+};
+
+export const ActiveCopilotSummary: React.FC<{
+  readonly ctx: PlatformOverviewBodyContext<CopilotPayload, CopilotQuota>;
+}> = ({ ctx }) => {
+  const { account, privacyMode, nowMs } = ctx;
+  const p = account.payload ?? {};
+  const q = account.quota;
+  const plan = (account.projection?.planLabel || q?.plan || p.copilotPlan || "FREE").toUpperCase();
+  const resetHint =
+    q?.resetAtMs && q.resetAtMs > nowMs ? `${formatRemainingDuration(q.resetAtMs, nowMs)}后重置` : "正常";
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+          {maskIdentity(p.githubLogin || account.identity, privacyMode)}
+        </span>
+        <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
+      </div>
+      {q?.hasUsage || q?.isUnlimited ? (
+        <MiniMetricCell
+          label={q.premium?.hasData ? "高级模型" : "Copilot 配额"}
+          pct={q.isUnlimited ? 100 : q.premium?.hasData ? q.premium.percentage : q.remainingPercent}
+          hint={resetHint}
+        />
+      ) : (
+        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          尚未拉取配额，点击右上角刷新
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const FloatingCopilotBody: React.FC<{
+  readonly ctx: PlatformOverviewBodyContext<CopilotPayload, CopilotQuota>;
+}> = ({ ctx }) => {
+  const { account, privacyMode, nowMs, refreshing } = ctx;
+  const p = account.payload ?? {};
+  const q = account.quota;
+  const plan = (account.projection?.planLabel || q?.plan || p.copilotPlan || "FREE").toUpperCase();
+  const resetHint =
+    q?.resetAtMs && q.resetAtMs > nowMs ? `${formatRemainingDuration(q.resetAtMs, nowMs)}后重置` : "正常";
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-semibold">
+            {maskIdentity(p.githubLogin || account.identity, privacyMode)}
+          </span>
+          {refreshing && (
+            <span
+              role="status"
+              title="正在刷新配额"
+              aria-label="正在刷新配额"
+              data-testid="popover-active-refresh-spinner"
+              className="inline-flex shrink-0 items-center"
+            >
+              <Loader2 size={12} className="animate-spin" style={{ color: "var(--mote-accent)" }} />
+            </span>
+          )}
+        </div>
+        <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
+      </div>
+      {q?.hasUsage || q?.isUnlimited ? (
+        <MiniMetricCell
+          label={q.premium?.hasData ? "高级模型" : "Copilot"}
+          pct={q.isUnlimited ? 100 : q.premium?.hasData ? q.premium.percentage : q.remainingPercent}
+          hint={resetHint}
+          compact
+        />
+      ) : (
+        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          待刷新配额
+        </div>
+      )}
+    </>
+  );
+};

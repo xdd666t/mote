@@ -1,0 +1,133 @@
+import React from "react";
+import { Clock, Loader2 } from "lucide-react";
+import { MoteBadge, MoteProgressBar } from "@mote/core-design-system";
+import {
+  formatRemainingDuration,
+  maskIdentity,
+  planBadgeTone,
+  quotaTone,
+  type PlatformOverviewBodyContext,
+} from "@mote/ai-sdk";
+import type { ZedPayload, ZedQuota } from "./types";
+
+const MiniCell: React.FC<{
+  readonly label: string;
+  readonly pct: number;
+  readonly hint: string;
+  readonly compact?: boolean;
+}> = ({ label, pct, hint, compact }) => {
+  const tone = quotaTone(pct);
+  const color =
+    tone === "danger"
+      ? "var(--mote-danger)"
+      : tone === "warning"
+        ? "var(--mote-warning)"
+        : "var(--mote-text-primary)";
+  return (
+    <div
+      className={compact ? "flex flex-col gap-1 rounded-[7px] px-2 py-1" : "flex flex-col gap-1 rounded-[8px] px-2.5 py-1.5"}
+      style={{ backgroundColor: compact ? "var(--mote-surface-subtle)" : "var(--mote-surface)" }}
+    >
+      <div className={`flex items-center justify-between gap-1 ${compact ? "text-[10px]" : "text-[11px]"}`}>
+        <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
+          {label}
+        </span>
+        <span className="font-mono font-bold tabular-nums" style={{ color }}>
+          {pct}%
+        </span>
+      </div>
+      <MoteProgressBar percent={pct} tone={tone} height={3} />
+      <div
+        className={`flex items-center gap-0.5 truncate font-mono ${compact ? "text-[9px]" : "text-[10px]"}`}
+        style={{ color: "var(--mote-text-tertiary)" }}
+      >
+        <Clock size={compact ? 8 : 9} className="shrink-0 opacity-75" />
+        <span className="truncate">{hint}</span>
+      </div>
+    </div>
+  );
+};
+
+export const ActiveZedSummary: React.FC<{
+  readonly ctx: PlatformOverviewBodyContext<ZedPayload, ZedQuota>;
+}> = ({ ctx }) => {
+  const { account, privacyMode, nowMs } = ctx;
+  const p = account.payload ?? {};
+  const q = account.quota;
+  const plan = (account.projection?.planLabel || q?.plan || p.planRaw || "FREE").toUpperCase();
+  const hint =
+    q?.billingPeriodEndMs && q.billingPeriodEndMs > nowMs
+      ? `${formatRemainingDuration(q.billingPeriodEndMs, nowMs)}后重置`
+      : "正常";
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-[13px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+          {maskIdentity(p.githubLogin || account.identity, privacyMode)}
+        </span>
+        <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
+      </div>
+      {q?.hasUsage || q?.isUnlimited ? (
+        <MiniCell
+          label={q.hasTokenSpend ? "Token Spend" : "Edit Predictions"}
+          pct={q.isUnlimited ? 100 : q.remainingPercent}
+          hint={hint}
+        />
+      ) : (
+        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          尚未拉取配额，点击右上角刷新
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const FloatingZedBody: React.FC<{
+  readonly ctx: PlatformOverviewBodyContext<ZedPayload, ZedQuota>;
+}> = ({ ctx }) => {
+  const { account, privacyMode, nowMs, refreshing } = ctx;
+  const p = account.payload ?? {};
+  const q = account.quota;
+  const plan = (account.projection?.planLabel || q?.plan || p.planRaw || "FREE").toUpperCase();
+  const hint =
+    q?.billingPeriodEndMs && q.billingPeriodEndMs > nowMs
+      ? `${formatRemainingDuration(q.billingPeriodEndMs, nowMs)}后重置`
+      : "正常";
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-xs font-semibold">
+            {maskIdentity(p.githubLogin || account.identity, privacyMode)}
+          </span>
+          {refreshing && (
+            <span
+              role="status"
+              title="正在刷新配额"
+              aria-label="正在刷新配额"
+              data-testid="popover-active-refresh-spinner"
+              className="inline-flex shrink-0 items-center"
+            >
+              <Loader2 size={12} className="animate-spin" style={{ color: "var(--mote-accent)" }} />
+            </span>
+          )}
+        </div>
+        <MoteBadge tone={planBadgeTone(plan)}>{plan}</MoteBadge>
+      </div>
+      {q?.hasUsage || q?.isUnlimited ? (
+        <MiniCell
+          label={q.hasTokenSpend ? "Spend" : "补全"}
+          pct={q.isUnlimited ? 100 : q.remainingPercent}
+          hint={hint}
+          compact
+        />
+      ) : (
+        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          待刷新配额
+        </div>
+      )}
+    </>
+  );
+};

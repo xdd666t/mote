@@ -1,0 +1,398 @@
+package copilot
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"mote/backend/internal/ai/fingerprint"
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+)
+
+type vscodeGitHubSession struct {
+	ID          string `json:"id"`
+	AccessToken string `json:"accessToken"`
+	Account     struct {
+		Label string `json:"label"`
+		ID    string `json:"id"`
+	} `json:"account"`
+	Scopes []string `json:"scopes"`
+}
+
+func (p *Plugin) readDiskActiveLogin() string {
+	dbPath := hostenv.VSCodeStateDBPath(p.dataRoot())
+	val, ok, err := hostenv.ReadVSCodeItem(dbPath, vscodeCopilotCurrentKey)
+	if err != nil || !ok {
+		return ""
+	}
+	return strings.Trim(strings.TrimSpace(val), `"`)
+}
+
+func (p *Plugin) readSessionsFromDataRoot(dataRoot string) ([]vscodeGitHubSession, error) {
+	raw, ok, err := hostenv.ReadVSCodeSecretStorage(dataRoot, vscodeGitHubAuthExtID, vscodeGitHubAuthSecretKey)
+	if err != nil {
+		return nil, err
+	}
+	if !ok || strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var sessions []vscodeGitHubSession
+	if err = json.Unmarshal([]byte(raw), &sessions); err != nil {
+		return nil, fmt.Errorf("解析 VS Code GitHub 会话失败: %w", err)
+	}
+	return sessions, nil
+}
+
+func (p *Plugin) ImportLocal(ctx context.Context, _ string) ([]spi.UpsertAccountCmd, error) {
+	root := p.dataRoot()
+	dbPath := hostenv.VSCodeStateDBPath(root)
+	if !hostenv.FileExistsRegular(dbPath) {
+		return nil, fmt.Errorf("未检测到本机 VS Code 数据库 (%s)", dbPath)
+	}
+	sessions, err := p.readSessionsFromDataRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	if len(sessions) == 0 {
+		return nil, errors.New("本机 VS Code 中未发现已登录的 GitHub 会话")
+	}
+
+	targetLogin := p.readDiskActiveLogin()
+	seenTokens := map[string]bool{}
+	var chosen []vscodeGitHubSession
+	for _, s := range sessions {
+		if strings.TrimSpace(s.AccessToken) == "" {
+			continue
+		}
+		if targetLogin != "" && strings.EqualFold(strings.TrimSpace(s.Account.Label), targetLogin) {
+			chosen = append([]vscodeGitHubSession{s}, chosen...)
+		} else {
+			chosen = append(chosen, s)
+		}
+	}
+
+	var out []spi.UpsertAccountCmd
+	for _, s := range chosen {
+		tok := strings.TrimSpace(s.AccessToken)
+		if seenTokens[tok] {
+			continue
+		}
+		seenTokens[tok] = true
+		cmd, buildErr := p.buildUpsertFromGitHubToken(ctx, tok, "bearer", strings.Join(s.Scopes, " "))
+		if buildErr != nil {
+			if len(out) == 0 && len(chosen) == 1 {
+				return nil, buildErr
+			}
+			continue
+		}
+		if len(out) == 0 {
+			cmd.SetActive = true
+		}
+		out = append(out, cmd)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("未能从本机 VS Code GitHub 会话中解析出有效 Copilot 账号")
+	}
+	return out, nil
+}
+
+func (p *Plugin) injectIntoDataRoot(dataRoot string, acc spi.StoredAccount) error {
+	creds := p.openCredentials(acc)
+	if strings.TrimSpace(creds.GitHubAccessToken) == "" {
+		return errors.New("账号缺少 GitHub Access Token，无法切号")
+	}
+	pl := decodePayload(acc)
+	login := spi.NonEmptyOr(pl.GitHubLogin, acc.DisplayName)
+	if login == "" {
+		login = strings.SplitN(acc.Identity, "@", 2)[0]
+	}
+	uid := ""
+	if pl.GitHubID > 0 {
+		uid = strconv.FormatInt(pl.GitHubID, 10)
+	} else {
+		uid = login
+	}
+
+	scopes := []string{"read:user", "repo", "user:email", "workflow"}
+	if strings.TrimSpace(pl.Scope) != "" {
+		parts := strings.Fields(strings.ReplaceAll(pl.Scope, ",", " "))
+		if len(parts) > 0 {
+			scopes = parts
+		}
+	}
+
+	existing, _ := p.readSessionsFromDataRoot(dataRoot)
+	var kept []vscodeGitHubSession
+	for _, s := range existing {
+		if strings.EqualFold(s.Account.Label, login) {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	newSess := vscodeGitHubSession{
+		ID:          "mote-" + spi.RandomHex(8),
+		AccessToken: creds.GitHubAccessToken,
+		Scopes:      scopes,
+	}
+	newSess.Account.Label = login
+	newSess.Account.ID = uid
+	updated := append([]vscodeGitHubSession{newSess}, kept...)
+
+	encoded, err := json.Marshal(updated)
+	if err != nil {
+		return err
+	}
+	if err = hostenv.WriteVSCodeSecretStorage(dataRoot, vscodeGitHubAuthExtID, vscodeGitHubAuthSecretKey, string(encoded)); err != nil {
+		return fmt.Errorf("加密写入 VS Code GitHub 会话失败: %w", err)
+	}
+	return hostenv.WriteVSCodeItems(hostenv.VSCodeStateDBPath(dataRoot), map[string]string{
+		vscodeCopilotCurrentKey: login,
+	})
+}
+
+func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error) {
+	pl := decodePayload(acc)
+	label := spi.NonEmptyOr(pl.GitHubLogin, spi.NonEmptyOr(acc.DisplayName, acc.Identity))
+	root := p.dataRoot()
+	dbPath := hostenv.VSCodeStateDBPath(root)
+
+	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
+	if opts.RestartClient != nil {
+		restart = *opts.RestartClient
+	}
+	taskID := "sw_" + spi.RandomHex(4)
+	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 VS Code state.vscdb 快照")
+	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, []string{dbPath}, nil)
+	if restart {
+		p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在关闭 VS Code")
+		_ = p.StopClient(ctx, "")
+	}
+	p.svc.SwitchSafety.EmitStage(taskID, 3, 4, label, "正在加密回写 VS Code GitHub Copilot 会话")
+	if err := p.injectIntoDataRoot(root, acc); err != nil {
+		return spi.SwitchResult{}, err
+	}
+	var warn string
+	restarted := false
+	if restart {
+		p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在启动 VS Code")
+		if err := p.LaunchClient(ctx, ""); err != nil {
+			warn = err.Error()
+		} else {
+			restarted = true
+		}
+	}
+	p.svc.SwitchSafety.EmitDone(taskID, label, warn)
+	return spi.SwitchResult{
+		Platform:      PlatformID,
+		AccountID:     acc.ID,
+		AccountLabel:  label,
+		SnapshotID:    snapID,
+		WrittenTarget: "已加密写入 VS Code state.vscdb (github.auth)",
+		Restarted:     restarted,
+		RestartWarn:   warn,
+	}, nil
+}
+
+// --- InstanceCapable ---
+
+func (p *Plugin) HostDataRoots() []string {
+	if p.svc.Host == nil {
+		return nil
+	}
+	return []string{p.dataRoot()}
+}
+
+func (p *Plugin) HostExtensionsDirs() []string {
+	if p.svc.Host == nil {
+		return nil
+	}
+	return []string{filepath.Join(p.svc.Host.HomeDir(), ".vscode", "extensions")}
+}
+
+func (p *Plugin) IsInstanceLocalStateReady(profileDir string) bool {
+	return hostenv.FileExistsRegular(filepath.Join(profileDir, "Local State")) &&
+		hostenv.FileExistsRegular(hostenv.VSCodeStateDBPath(profileDir))
+}
+
+func (p *Plugin) PreflightInstance(_ context.Context, _ spi.ManagedInstance, acc *spi.StoredAccount) []spi.InstancePreflightCheck {
+	if acc != nil && acc.RequiresReauth {
+		return []spi.InstancePreflightCheck{{
+			Key: "copilot_auth", Label: "GitHub 授权", Status: "block", Message: "账号授权已失效，请重新登录",
+		}}
+	}
+	return nil
+}
+
+func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunchPrepReq) (spi.InstanceLaunchSpec, error) {
+	if req.BoundAccount != nil && !req.UnboundBootstrap {
+		if err := p.injectIntoDataRoot(req.Instance.ProfileDir, *req.BoundAccount); err != nil {
+			return spi.InstanceLaunchSpec{}, err
+		}
+	}
+	exe := p.ResolveExecutable(req.CustomPaths)
+	if exe.ExePath == "" {
+		return spi.InstanceLaunchSpec{}, errors.New("未检测到 VS Code 可执行程序 (Code.exe)")
+	}
+	_ = fingerprint.ApplyVSCodeProxySettings(req.Instance.ProfileDir, req.EffectiveProxyURL, req.EffectiveProxy.Mode)
+	args := append([]string{"--user-data-dir=" + req.Instance.ProfileDir}, req.ProxyFlags...)
+	args = append(args, req.ExtraArgs...)
+	return spi.InstanceLaunchSpec{
+		ExePath:   exe.ExePath,
+		Args:      args,
+		WorkDir:   req.Instance.WorkDir,
+		ExtraEnv:  req.ProxyEnv,
+		RemoveEnv: req.ProxyRemoveEnv,
+	}, nil
+}
+
+func (p *Plugin) ReconcileInstanceWriteback(ctx context.Context, profileDir string, acc spi.StoredAccount) bool {
+	sessions, err := p.readSessionsFromDataRoot(profileDir)
+	if err != nil || len(sessions) == 0 {
+		return false
+	}
+	pl := decodePayload(acc)
+	creds := p.openCredentials(acc)
+	for _, s := range sessions {
+		if pl.GitHubLogin != "" && !strings.EqualFold(s.Account.Label, pl.GitHubLogin) {
+			continue
+		}
+		tok := strings.TrimSpace(s.AccessToken)
+		if tok == "" || tok == creds.GitHubAccessToken {
+			return false
+		}
+		creds.GitHubAccessToken = tok
+		sealed := p.sealCredentials(creds)
+		_, err = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{CredentialsSealed: &sealed})
+		return err == nil
+	}
+	return false
+}
+
+// --- TransferCapable & CockpitImportCapable ---
+
+func (p *Plugin) ImportAliases() []string {
+	return []string{"github_copilot", "github-copilot", "copilot"}
+}
+
+func (p *Plugin) CockpitGroupConfigKeys() []string {
+	return []string{"github_copilot_groups", "copilot_groups"}
+}
+
+func (p *Plugin) DedupeImportKey(cmd spi.UpsertAccountCmd) string {
+	pl, _ := hostenv.UnmarshalJSON[Payload](cmd.Payload)
+	return strings.ToLower(spi.NonEmptyOr(pl.GitHubLogin, spi.NonEmptyOr(cmd.Identity, cmd.ID)))
+}
+
+func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAccountCmd, bool, error) {
+	lowHint := strings.ToLower(strings.TrimSpace(hint))
+	ghTok := hostenv.FirstString(raw, "github_access_token", "githubAccessToken")
+	ghLogin := hostenv.FirstString(raw, "github_login", "githubLogin")
+	copTok := hostenv.FirstString(raw, "copilot_token", "copilotToken")
+	if ghTok == "" && copTok == "" {
+		if lowHint == PlatformID || lowHint == "github_copilot" || lowHint == "github-copilot" {
+			ghTok = hostenv.FirstString(raw, "access_token", "accessToken", "token")
+		}
+	}
+	if ghTok == "" && copTok == "" {
+		return spi.UpsertAccountCmd{}, false, nil
+	}
+	if lowHint != "" && lowHint != PlatformID && lowHint != "github_copilot" && lowHint != "github-copilot" && ghLogin == "" && copTok == "" {
+		return spi.UpsertAccountCmd{}, false, nil
+	}
+	// 排除 Windsurf 旧结构（含 windsurf_api_key 或 windsurf_auth_token）
+	if hostenv.FirstString(raw, "windsurf_api_key", "windsurf_auth_token", "devin_auth1_token") != "" {
+		return spi.UpsertAccountCmd{}, false, nil
+	}
+
+	email := hostenv.FirstString(raw, "github_email", "githubEmail", "email")
+	name := hostenv.FirstString(raw, "github_name", "githubName", "name")
+	plan := hostenv.FirstString(raw, "copilot_plan", "copilotPlan", "plan_type")
+	ghID, _ := hostenv.JSONInt64Field(raw, "github_id", "githubId")
+	chatEnabled, hasChat := hostenv.ParseJSONBool(raw, "copilot_chat_enabled", "chatEnabled")
+	tbb, hasTBB := hostenv.ParseJSONBool(raw, "copilot_token_based_billing", "tokenBasedBilling")
+
+	pl := Payload{
+		GitHubLogin: ghLogin,
+		GitHubID:    ghID,
+		GitHubName:  name,
+		GitHubEmail: email,
+		TokenType:   hostenv.FirstString(raw, "github_token_type", "tokenType"),
+		Scope:       hostenv.FirstString(raw, "github_scope", "scope"),
+		CopilotPlan: plan,
+	}
+	if hasChat {
+		pl.ChatEnabled = &chatEnabled
+	}
+	if hasTBB {
+		pl.TokenBasedBilling = &tbb
+	}
+
+	creds := Credentials{
+		GitHubAccessToken: ghTok,
+		CopilotToken:      copTok,
+		QuotaResetDateRaw: hostenv.FirstString(raw, "copilot_quota_reset_date"),
+	}
+	if v, ok := hostenv.JSONInt64Field(raw, "copilot_expires_at"); ok {
+		creds.CopilotExpiresAt = v
+	}
+	if v, ok := hostenv.JSONInt64Field(raw, "copilot_refresh_in"); ok {
+		creds.CopilotRefreshIn = v
+	}
+	if v, ok := hostenv.JSONInt64Field(raw, "copilot_limited_user_reset_date"); ok {
+		creds.LimitedResetDate = v
+	}
+	if snaps, ok := raw["copilot_quota_snapshots"].(map[string]any); ok {
+		creds.QuotaSnapshotsRaw = snaps
+	}
+	if lim, ok := raw["copilot_limited_user_quotas"].(map[string]any); ok {
+		creds.LimitedQuotasRaw = lim
+	}
+
+	nowMs := time.Now().UnixMilli()
+	q := buildCopilotQuota(
+		copilotTokenResp{
+			Token:                copTok,
+			SKU:                  plan,
+			ChatEnabled:          pl.ChatEnabled,
+			LimitedUserQuotas:    creds.LimitedQuotasRaw,
+			LimitedUserResetDate: creds.LimitedResetDate,
+		},
+		copilotUserInfoResp{
+			CopilotPlan:       plan,
+			TokenBasedBilling: pl.TokenBasedBilling,
+			QuotaSnapshots:    creds.QuotaSnapshotsRaw,
+			QuotaResetDate:    creds.QuotaResetDateRaw,
+		},
+		nowMs,
+	)
+
+	idSeed := spi.NonEmptyOr(hostenv.FirstString(raw, "id"), "ghcp_"+strings.ToLower(spi.NonEmptyOr(ghLogin, email)))
+	cmd := spi.UpsertAccountCmd{
+		ID:                idSeed,
+		Platform:          PlatformID,
+		Identity:          spi.NonEmptyOr(email, spi.NonEmptyOr(ghLogin, idSeed)),
+		DisplayName:       spi.NonEmptyOr(ghLogin, spi.NonEmptyOr(name, email)),
+		Tags:              hostenv.ExtractStringSlice(raw, "tags"),
+		Notes:             hostenv.FirstString(raw, "notes"),
+		CredentialsSealed: p.sealCredentials(creds),
+		Payload:           hostenv.MustMarshalJSON(pl),
+		Quota:             hostenv.MustMarshalJSON(q),
+		ImportRefKeys:     []string{ghLogin, email, hostenv.FirstString(raw, "id")},
+		CreatedAt:         hostenv.ParseTimestampMs(raw["created_at"]),
+		LastUsedAt:        hostenv.ParseTimestampMs(raw["last_used"]),
+	}
+	return cmd, true, nil
+}
+
+func (p *Plugin) SanitizeExportAccount(acc spi.PortableAccount, mode string) spi.PortableAccount {
+	if mode == "sanitized" {
+		acc.Credentials = nil
+	}
+	return acc
+}

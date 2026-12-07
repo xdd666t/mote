@@ -20,11 +20,14 @@ interface TaskbarPreviewStageProps {
 }
 
 const DEMO_AI_QUOTA: TaskbarAIPlatformQuota = {
-  platform: "codex",
-  shortName: "Codex",
+  platform: "demo",
+  shortName: "AI",
+  microCode: "AI",
+  brandColorLight: "#109470",
+  brandColorDark: "#34D399",
   accountId: "demo",
   accountLabel: "demo",
-  planBadge: "PLUS",
+  planBadge: "PRO",
   primaryLabel: "5h",
   primaryPct: 86,
   primaryText: "86%",
@@ -36,25 +39,10 @@ const DEMO_AI_QUOTA: TaskbarAIPlatformQuota = {
   hasAlert: false,
 };
 
-const PLATFORM_MICRO_CODE: Record<string, string> = {
-  codex: "CX",
-  antigravity: "AG",
-  workbuddy: "WB",
-  cursor: "CR",
-  trae: "TR",
-  qoder: "QD",
-  kiro: "KR",
-};
-
-const PLATFORM_BRAND_DOT: Record<string, { light: string; dark: string }> = {
-  codex: { light: "#109470", dark: "#34D399" },
-  antigravity: { light: "#4F62E0", dark: "#818CF8" },
-  workbuddy: { light: "#D97706", dark: "#FBBF24" },
-  cursor: { light: "#0891B2", dark: "#38BDF8" },
-  trae: { light: "#DB2777", dark: "#F472B6" },
-  qoder: { light: "#7C3AED", dark: "#A78BFA" },
-  kiro: { light: "#9333EA", dark: "#C084FC" },
-};
+function resolveBrandColor(quota: TaskbarAIPlatformQuota, isLight: boolean): string {
+  const chosen = isLight ? quota.brandColorLight : quota.brandColorDark;
+  return chosen || (isLight ? "#0067C0" : "#60CDFF");
+}
 
 const splitSpeedText = (formatted: string): readonly [string, string] => {
   const idx = formatted.indexOf(" ");
@@ -101,7 +89,7 @@ const MiniQuotaRingSVG: React.FC<{
         : isLight
           ? "#0D946A"
           : "#34D399";
-  const brand = PLATFORM_BRAND_DOT[quota.platform]?.[isLight ? "light" : "dark"] ?? (isLight ? "#0067C0" : "#60CDFF");
+  const brand = resolveBrandColor(quota, isLight);
 
   return (
     <svg width={20} height={20} viewBox="0 0 20 20" className="shrink-0">
@@ -126,7 +114,12 @@ const MiniQuotaRingSVG: React.FC<{
           transform="rotate(-90 10 10)"
         />
       )}
-      <TaskbarPlatformGlyphSVG platform={quota.platform} color={brand} />
+      <TaskbarPlatformGlyphSVG
+        platform={quota.platform}
+        glyphLayers={quota.glyphLayers}
+        glyphScale={quota.glyphScale}
+        color={brand}
+      />
     </svg>
   );
 };
@@ -304,17 +297,19 @@ const CapsulePreview: React.FC<{
                   <svg width={11} height={11} viewBox="4.5 4.5 11 11" className="shrink-0">
                     <TaskbarPlatformGlyphSVG
                       platform={slot.platform}
-                      color={PLATFORM_BRAND_DOT[slot.platform]?.[isLightSurface ? "light" : "dark"] ?? "#0D946A"}
+                      glyphLayers={slot.glyphLayers}
+                      glyphScale={slot.glyphScale}
+                      color={resolveBrandColor(slot, isLightSurface)}
                     />
                   </svg>
                   <span
                     className="text-[7.5px] font-bold tracking-tight"
                     style={{
-                      color: PLATFORM_BRAND_DOT[slot.platform]?.[isLightSurface ? "light" : "dark"] ?? "#0D946A",
+                      color: resolveBrandColor(slot, isLightSurface),
                       opacity: 0.88,
                     }}
                   >
-                    {PLATFORM_MICRO_CODE[slot.platform] ?? "AI"}
+                    {slot.microCode || slot.shortName.slice(0, 2).toUpperCase() || "AI"}
                   </span>
                 </div>
               ) : (

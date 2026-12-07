@@ -31,7 +31,7 @@ export const CodexWakeupToolbarExtra: React.FC<{
       <button
         type="button"
         data-testid="codex-wakeup-toolbar-btn"
-        title="一键唤醒 Codex 账号（API 直连发送轻量对话，提前激活 5h 额度周期；默认按 5h 额度从高到低排序）"
+        title="一键唤醒 Codex 账号（首选本机官方 Codex CLI 真机唤醒，备选 API 直连；默认按 5h 额度从高到低排序）"
         onClick={handleOpen}
         className="mote-focus-ring inline-flex h-8 shrink-0 items-center gap-1 rounded-[9px] px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
         style={{

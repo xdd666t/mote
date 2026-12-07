@@ -27,6 +27,7 @@ const (
 )
 
 type wbUpsertInput struct {
+	Partition                                          string
 	Email, UID, Nickname, EnterpriseID, EnterpriseName string
 	AccessToken, RefreshToken, TokenType, Domain       string
 	ExpiresAt                                          int64
@@ -35,6 +36,7 @@ type wbUpsertInput struct {
 }
 
 func (p *Plugin) buildUpsertCmd(in wbUpsertInput) spi.UpsertAccountCmd {
+	part := NormalizePartition(in.Partition)
 	creds := Credentials{AccessToken: in.AccessToken, RefreshToken: in.RefreshToken}
 	if in.AuthRaw != nil {
 		if b, err := json.Marshal(in.AuthRaw); err == nil {
@@ -47,20 +49,29 @@ func (p *Plugin) buildUpsertCmd(in wbUpsertInput) spi.UpsertAccountCmd {
 		}
 	}
 	pl := Payload{
+		Partition: part,
 		UID: in.UID, Nickname: in.Nickname, EnterpriseID: strings.TrimSpace(in.EnterpriseID),
 		EnterpriseName: in.EnterpriseName, Domain: in.Domain,
 		TokenType: spi.NonEmptyOr(in.TokenType, "Bearer"), ExpiresAt: in.ExpiresAt,
 	}
 	seed := spi.NonEmptyOr(in.UID, spi.NonEmptyOr(in.Email, in.AccessToken))
-	id := spi.NonEmptyOr(strings.TrimSpace(in.ReauthTargetID), spi.StableID("workbuddy", seed))
+	idPrefix := "workbuddy"
+	if part == PartitionGlobal {
+		idPrefix = PartitionGlobal
+	}
+	id := spi.NonEmptyOr(strings.TrimSpace(in.ReauthTargetID), spi.StableID(idPrefix, seed))
 	email := spi.NonEmptyOr(in.Email, spi.NonEmptyOr(in.Nickname, spi.NonEmptyOr(in.UID, "unknown")))
 	return spi.UpsertAccountCmd{
-		ID: id, Platform: PlatformID, Identity: email, DisplayName: in.Nickname,
+		ID: id, Platform: PlatformID, PartitionKey: part, Identity: email, DisplayName: in.Nickname,
 		CredentialsSealed: p.sealCredentials(creds), Payload: hostenv.MustMarshalJSON(pl), MarkUsed: true,
 	}
 }
 
 func (p *Plugin) newRequest(ctx context.Context, method, path string, bodyObj any, accessToken, uid, enterpriseID, domain string, noAuthHeaders bool) (*http.Request, error) {
+	return p.newRequestFor(ctx, PartitionCN, method, path, bodyObj, accessToken, uid, enterpriseID, domain, noAuthHeaders)
+}
+
+func (p *Plugin) newRequestFor(ctx context.Context, partition, method, path string, bodyObj any, accessToken, uid, enterpriseID, domain string, noAuthHeaders bool) (*http.Request, error) {
 	var bodyReader io.Reader
 	if bodyObj != nil {
 		raw, err := json.Marshal(bodyObj)
@@ -69,13 +80,18 @@ func (p *Plugin) newRequest(ctx context.Context, method, path string, bodyObj an
 		}
 		bodyReader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(p.APIBase, "/")+path, bodyReader)
+	spec := specForPartition(partition)
+	req, err := http.NewRequestWithContext(ctx, method, p.apiBaseFor(partition)+path, bodyReader)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", wbChromeUserAgent)
 	req.Header.Set("Accept", "application/json, text/plain, */*")
-	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	if spec.IsCN {
+		req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	} else {
+		req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	}
 	if bodyObj != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -98,23 +114,36 @@ func (p *Plugin) newRequest(ctx context.Context, method, path string, bodyObj an
 	}
 	if strings.TrimSpace(domain) != "" {
 		req.Header.Set("X-Domain", strings.TrimSpace(domain))
+	} else if !spec.IsCN {
+		req.Header.Set("X-Domain", spec.DefaultDomain)
 	}
 	return req, nil
 }
 
 func (p *Plugin) StartOAuth(ctx context.Context, req spi.StartOAuthReq) (spi.OAuthSessionView, error) {
-	httpReq, err := p.newRequest(ctx, http.MethodPost, wbAPIPrefix+"/auth/state?platform="+wbPlatformParam, map[string]any{}, "", "", "", "", true)
+	var extra map[string]any
+	if len(req.Extra) > 0 {
+		_ = json.Unmarshal(req.Extra, &extra)
+	}
+	part := NormalizePartition(hostenv.FirstString(extra, "channel", "variant", "partitionKey"))
+	if req.ReauthAccountID != "" && p.svc.Store != nil {
+		if acc, ok, _ := p.svc.Store.GetAccount(ctx, req.ReauthAccountID); ok {
+			part = decodePayload(acc).Partition
+		}
+	}
+	spec := specForPartition(part)
+	httpReq, err := p.newRequestFor(ctx, part, http.MethodPost, wbAPIPrefix+"/auth/state?platform="+spec.OAuthPlatform, map[string]any{}, "", "", "", "", true)
 	if err != nil {
 		return spi.OAuthSessionView{}, err
 	}
 	resp, err := p.svc.Host.HTTPClient().Do(httpReq)
 	if err != nil {
-		return spi.OAuthSessionView{}, fmt.Errorf("请求 WorkBuddy auth/state 失败: %w", err)
+		return spi.OAuthSessionView{}, fmt.Errorf("请求 %s auth/state 失败: %w", spec.DisplayName, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return spi.OAuthSessionView{}, fmt.Errorf("WorkBuddy auth/state 返回 HTTP %d", resp.StatusCode)
+		return spi.OAuthSessionView{}, fmt.Errorf("%s auth/state 返回 HTTP %d", spec.DisplayName, resp.StatusCode)
 	}
 	var doc map[string]any
 	if err = json.Unmarshal(raw, &doc); err != nil {
@@ -123,18 +152,25 @@ func (p *Plugin) StartOAuth(ctx context.Context, req spi.StartOAuthReq) (spi.OAu
 	data, _ := doc["data"].(map[string]any)
 	state := hostenv.FirstString(data, "state")
 	if state == "" {
-		return spi.OAuthSessionView{}, errors.New("WorkBuddy auth/state 响应缺少 state")
+		return spi.OAuthSessionView{}, fmt.Errorf("%s auth/state 响应缺少 state", spec.DisplayName)
 	}
 	authURL := hostenv.FirstString(data, "authUrl", "auth_url", "url")
 	if authURL == "" {
-		authURL = strings.TrimRight(p.APIBase, "/") + "/login?state=" + url.QueryEscape(state)
+		authURL = p.apiBaseFor(part) + "/login?state=" + url.QueryEscape(state)
 	}
-	authURL = decorateWorkBuddyAuthURL(authURL, spi.RandomHex(16))
+	if spec.IsCN {
+		authURL = decorateWorkBuddyAuthURL(authURL, spi.RandomHex(16))
+	} else if u, uErr := url.Parse(authURL); uErr == nil {
+		q := u.Query()
+		q.Set("loginSessionId", spi.RandomHex(16))
+		u.RawQuery = q.Encode()
+		authURL = u.String()
+	}
 
 	loginID := "wb_oauth_" + spi.RandomHex(6)
 	view := spi.OAuthSessionView{
 		Platform: PlatformID, Mode: "browser", LoginID: loginID, AuthURL: authURL,
-		CallbackHint:    "请在浏览器中完成腾讯 WorkBuddy 扫码或登录，Mote 将自动轮询并同步账号积分。",
+		CallbackHint:    fmt.Sprintf("请在浏览器中完成 %s 扫码或登录，Mote 将自动轮询并同步账号积分。", spec.DisplayName),
 		ReauthAccountID: strings.TrimSpace(req.ReauthAccountID), Status: "pending",
 		ExpiresAt: time.Now().Add(wbOAuthTimeout).UnixMilli(),
 	}
@@ -142,7 +178,7 @@ func (p *Plugin) StartOAuth(ctx context.Context, req spi.StartOAuthReq) (spi.OAu
 	p.svc.Events.BackgroundWG().Add(1)
 	go func() {
 		defer p.svc.Events.BackgroundWG().Done()
-		p.pollOAuthToken(pollCtx, loginID, state, strings.TrimSpace(req.ReauthAccountID))
+		p.pollOAuthToken(pollCtx, part, loginID, state, strings.TrimSpace(req.ReauthAccountID))
 	}()
 	return view, nil
 }
@@ -167,7 +203,7 @@ func decorateWorkBuddyAuthURL(rawURL, sessionID string) string {
 	return u.String()
 }
 
-func (p *Plugin) pollOAuthToken(ctx context.Context, loginID, state, reauthID string) {
+func (p *Plugin) pollOAuthToken(ctx context.Context, partition, loginID, state, reauthID string) {
 	deadline := time.Now().Add(wbOAuthTimeout)
 	for {
 		if time.Now().After(deadline) {
@@ -179,7 +215,7 @@ func (p *Plugin) pollOAuthToken(ctx context.Context, loginID, state, reauthID st
 			return
 		case <-time.After(wbOAuthPollEvery):
 		}
-		req, err := p.newRequest(ctx, http.MethodGet, wbAPIPrefix+"/auth/token?state="+url.QueryEscape(state), nil, "", "", "", "", true)
+		req, err := p.newRequestFor(ctx, partition, http.MethodGet, wbAPIPrefix+"/auth/token?state="+url.QueryEscape(state), nil, "", "", "", "", true)
 		if err != nil {
 			continue
 		}
@@ -202,13 +238,14 @@ func (p *Plugin) pollOAuthToken(ctx context.Context, loginID, state, reauthID st
 		if accessToken == "" {
 			continue
 		}
-		domain := hostenv.FirstString(data, "domain")
+		domain := spi.NonEmptyOr(hostenv.FirstString(data, "domain"), specForPartition(partition).DefaultDomain)
 		in := wbUpsertInput{
+			Partition:   partition,
 			AccessToken: accessToken, RefreshToken: hostenv.FirstString(data, "refreshToken", "refresh_token"),
 			TokenType: spi.NonEmptyOr(hostenv.FirstString(data, "tokenType", "token_type"), "Bearer"),
 			ExpiresAt: parseWBTokenExpiryMs(data), Domain: domain, AuthRaw: data, ReauthTargetID: reauthID,
 		}
-		if prof, pErr := p.fetchLoginAccount(ctx, accessToken, state, domain); pErr == nil {
+		if prof, pErr := p.fetchLoginAccount(ctx, partition, accessToken, state, domain); pErr == nil {
 			in.UID, in.Nickname, in.Email = prof.UID, prof.Nickname, prof.Email
 			in.EnterpriseID, in.EnterpriseName, in.ProfileRaw = prof.EnterpriseID, prof.EnterpriseName, prof.ProfileRaw
 		}
@@ -223,8 +260,8 @@ func (p *Plugin) pollOAuthToken(ctx context.Context, loginID, state, reauthID st
 	}
 }
 
-func (p *Plugin) fetchLoginAccount(ctx context.Context, accessToken, state, domain string) (wbUpsertInput, error) {
-	req, err := p.newRequest(ctx, http.MethodGet, wbAPIPrefix+"/login/account?state="+url.QueryEscape(state), nil, accessToken, "", "", domain, false)
+func (p *Plugin) fetchLoginAccount(ctx context.Context, partition, accessToken, state, domain string) (wbUpsertInput, error) {
+	req, err := p.newRequestFor(ctx, partition, http.MethodGet, wbAPIPrefix+"/login/account?state="+url.QueryEscape(state), nil, accessToken, "", "", domain, false)
 	if err != nil {
 		return wbUpsertInput{}, err
 	}
@@ -245,8 +282,8 @@ func (p *Plugin) fetchLoginAccount(ctx context.Context, accessToken, state, doma
 	return parseWBProfileMap(data), nil
 }
 
-func (p *Plugin) fetchAccountsByToken(ctx context.Context, accessToken string) (wbUpsertInput, error) {
-	req, err := p.newRequest(ctx, http.MethodGet, wbAPIPrefix+"/accounts", nil, accessToken, "", "", "", false)
+func (p *Plugin) fetchAccountsByToken(ctx context.Context, partition, accessToken string) (wbUpsertInput, error) {
+	req, err := p.newRequestFor(ctx, partition, http.MethodGet, wbAPIPrefix+"/accounts", nil, accessToken, "", "", "", false)
 	if err != nil {
 		return wbUpsertInput{}, err
 	}
@@ -289,7 +326,7 @@ func (p *Plugin) fetchProfileStrict(ctx context.Context, pl Payload, accessToken
 		return wbUpsertInput{}, errors.New("缺少 UID")
 	}
 	entID := strings.TrimSpace(pl.EnterpriseID)
-	req, err := p.newRequest(ctx, http.MethodGet, wbAPIPrefix+"/accounts", nil, accessToken, "", "", domain, false)
+	req, err := p.newRequestFor(ctx, pl.Partition, http.MethodGet, wbAPIPrefix+"/accounts", nil, accessToken, "", "", domain, false)
 	if err != nil {
 		return wbUpsertInput{}, err
 	}
@@ -321,8 +358,9 @@ func (p *Plugin) fetchProfileStrict(ctx context.Context, pl Payload, accessToken
 	return wbUpsertInput{}, errors.New("未匹配 UID/企业身份")
 }
 
-func (p *Plugin) refreshToken(ctx context.Context, accessToken, refreshToken, domain string) (map[string]any, error) {
-	req, err := p.newRequest(ctx, http.MethodPost, wbAPIPrefix+"/auth/token/refresh", map[string]any{}, accessToken, "", "", spi.NonEmptyOr(domain, wbDefaultDomain), false)
+func (p *Plugin) refreshToken(ctx context.Context, partition, accessToken, refreshToken, domain string) (map[string]any, error) {
+	spec := specForPartition(partition)
+	req, err := p.newRequestFor(ctx, partition, http.MethodPost, wbAPIPrefix+"/auth/token/refresh", map[string]any{}, accessToken, "", "", spi.NonEmptyOr(domain, spec.DefaultDomain), false)
 	if err != nil {
 		return nil, err
 	}

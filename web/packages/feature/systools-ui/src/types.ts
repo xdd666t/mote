@@ -36,9 +36,32 @@ export interface TaskbarMonitorState {
   ownerBound?: boolean;
 }
 
+export interface TaskbarGlyphLayerSpec {
+  path: string;
+  opacity?: number;
+}
+
+export interface TaskbarAIPlatformCatalogEntry {
+  platform: string;
+  displayName: string;
+  shortName: string;
+  microCode?: string;
+  brandColorLight?: string;
+  brandColorDark?: string;
+  glyphKind?: string;
+  glyphLayers?: TaskbarGlyphLayerSpec[];
+  glyphScale?: number;
+}
+
 export interface TaskbarAIPlatformQuota {
   platform: string;
   shortName: string;
+  microCode?: string;
+  brandColorLight?: string;
+  brandColorDark?: string;
+  glyphKind?: string;
+  glyphLayers?: TaskbarGlyphLayerSpec[];
+  glyphScale?: number;
   accountId: string;
   accountLabel: string;
   planBadge: string;
@@ -54,6 +77,7 @@ export interface TaskbarAIPlatformQuota {
 }
 
 export interface TaskbarAIQuotaSnapshot {
+  catalog?: TaskbarAIPlatformCatalogEntry[];
   platforms: TaskbarAIPlatformQuota[];
   updatedAt: number;
 }

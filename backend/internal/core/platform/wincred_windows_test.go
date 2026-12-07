@@ -4,6 +4,10 @@ package platform
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -56,5 +60,37 @@ func TestDPAPIWithEntropyRejectsWrongEntropyAndTampering(t *testing.T) {
 	tampered[len(tampered)-1] ^= 0xFF
 	if _, tamperErr := DPAPIUnprotectWithEntropy(tampered, entropy); tamperErr == nil {
 		t.Fatal("expected tampered DPAPI blob to fail unprotect")
+	}
+}
+
+func TestElectronSafeStorageEncryptDecryptRoundtrip(t *testing.T) {
+	dir := t.TempDir()
+	rawKey := []byte("0123456789abcdef0123456789abcdef")
+	dpapiBlob, err := DPAPIProtect(rawKey)
+	if err != nil {
+		t.Fatalf("DPAPIProtect key failed: %v", err)
+	}
+	encKey := base64.StdEncoding.EncodeToString(append([]byte("DPAPI"), dpapiBlob...))
+	localState, _ := json.Marshal(map[string]any{
+		"os_crypt": map[string]any{"encrypted_key": encKey},
+	})
+	if err = os.WriteFile(filepath.Join(dir, "Local State"), localState, 0o600); err != nil {
+		t.Fatalf("write Local State failed: %v", err)
+	}
+
+	plain := []byte(`[{"id":"sess_1","accessToken":"gho_secret_token"}]`)
+	sealed, err := EncryptElectronSafeStorage(dir, plain)
+	if err != nil {
+		t.Fatalf("EncryptElectronSafeStorage failed: %v", err)
+	}
+	if !bytes.HasPrefix(sealed, []byte("v10")) {
+		t.Fatalf("expected v10 prefix, got %q", string(sealed[:3]))
+	}
+	opened, err := DecryptElectronSafeStorage(dir, sealed)
+	if err != nil {
+		t.Fatalf("DecryptElectronSafeStorage failed: %v", err)
+	}
+	if !bytes.Equal(opened, plain) {
+		t.Fatalf("roundtrip mismatch: got %q want %q", opened, plain)
 	}
 }

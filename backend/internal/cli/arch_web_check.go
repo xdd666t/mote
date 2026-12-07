@@ -27,7 +27,7 @@ var (
 	twStringLiteralRe = regexp.MustCompile(`["']([^"']+)["']`)
 	twBraceGroupRe    = regexp.MustCompile(`\{([^}]+)\}`)
 	tsQuotedLitRe     = regexp.MustCompile(`(?:"([^"\\]*)"|'([^'\\]*)'|` + "`([^`\\\\]*)`" + `)`)
-	tsUnambigPlatRe   = regexp.MustCompile(`(?i)\b[a-z0-9_]*(?:codex|antigravity|workbuddy|trae|qoder|kiro)[a-z0-9_]*\b`)
+	tsUnambigPlatRe   = regexp.MustCompile(`(?i)\b[a-z0-9_]*(?:codex|antigravity|workbuddy|trae|qoder|kiro|windsurf|grok|codebuddy|zcode|minimaxcode)[a-z0-9_]*\b`)
 )
 
 // aiSidebarFeaturePackages 定义归属 AI 平台体系的独立侧边栏 Tab 功能包。
@@ -40,6 +40,13 @@ var aiSidebarFeaturePackages = map[string]bool{
 	"qoder-ui":       true,
 	"kiro-ui":        true,
 	"cursor-ui":      true,
+	"copilot-ui":     true,
+	"windsurf-ui":    true,
+	"grok-ui":        true,
+	"zed-ui":         true,
+	"codebuddy-ui":   true,
+	"zcode-ui":       true,
+	"minimaxcode-ui": true,
 }
 
 // autonomousWorkshopRPCPrefixMap 定义独立业务模块允许调用的自身 RPC 前缀（除共享平台前缀外）。
@@ -52,6 +59,13 @@ var autonomousWorkshopRPCPrefixMap = map[string][]string{
 	"qoder-ui":       {"ai", "qoder"},
 	"kiro-ui":        {"ai", "kiro"},
 	"cursor-ui":      {"ai", "cursor"},
+	"copilot-ui":     {"ai", "copilot"},
+	"windsurf-ui":    {"ai", "windsurf"},
+	"grok-ui":        {"ai", "grok"},
+	"zed-ui":         {"ai", "zed"},
+	"codebuddy-ui":   {"ai", "codebuddy"},
+	"zcode-ui":       {"ai", "zcode"},
+	"minimaxcode-ui": {"ai", "minimaxcode"},
 	"systools-ui":    {"systools"},
 	"freebies-ui":    {"freebies"},
 }

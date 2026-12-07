@@ -20,90 +20,118 @@ import (
 )
 
 func (p *Plugin) authFilePath() string {
+	return p.authFilePathFor(PartitionCN)
+}
+
+func (p *Plugin) authFilePathFor(partition string) string {
+	fileName := specForPartition(partition).AuthFile
 	switch runtime.GOOS {
 	case "darwin":
-		return filepath.Join(p.svc.Host.HomeDir(), "Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth", wbAuthFile)
+		return filepath.Join(p.svc.Host.HomeDir(), "Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth", fileName)
 	case "linux":
-		return filepath.Join(p.svc.Host.HomeDir(), ".local", "share", "CodeBuddyExtension", "Data", "Public", "auth", wbAuthFile)
+		return filepath.Join(p.svc.Host.HomeDir(), ".local", "share", "CodeBuddyExtension", "Data", "Public", "auth", fileName)
 	default:
-		return filepath.Join(p.svc.Host.LocalAppDir(), "CodeBuddyExtension", "Data", "Public", "auth", wbAuthFile)
+		return filepath.Join(p.svc.Host.LocalAppDir(), "CodeBuddyExtension", "Data", "Public", "auth", fileName)
 	}
 }
 
-func instanceAuthFilePath(profileDir string) string {
+func instanceAuthFilePathFor(profileDir, partition string) string {
+	fileName := specForPartition(partition).AuthFile
 	switch runtime.GOOS {
 	case "darwin":
-		return filepath.Join(profileDir, "Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth", wbAuthFile)
+		return filepath.Join(profileDir, "Library", "Application Support", "CodeBuddyExtension", "Data", "Public", "auth", fileName)
 	case "linux":
-		return filepath.Join(profileDir, ".local", "share", "CodeBuddyExtension", "Data", "Public", "auth", wbAuthFile)
+		return filepath.Join(profileDir, ".local", "share", "CodeBuddyExtension", "Data", "Public", "auth", fileName)
 	default:
-		return filepath.Join(profileDir, "localappdata", "CodeBuddyExtension", "Data", "Public", "auth", wbAuthFile)
+		return filepath.Join(profileDir, "localappdata", "CodeBuddyExtension", "Data", "Public", "auth", fileName)
 	}
 }
 
 func logoutMarkerPath(authFile string) string { return authFile + ".logged-out" }
 
 func (p *Plugin) detectLocalCredential() (bool, string) {
-	authFile := p.authFilePath()
-	if hostenv.FileExistsRegular(authFile) && !hostenv.FileExistsRegular(logoutMarkerPath(authFile)) {
-		return true, authFile
+	for _, part := range []string{PartitionCN, PartitionGlobal} {
+		authFile := p.authFilePathFor(part)
+		if hostenv.FileExistsRegular(authFile) && !hostenv.FileExistsRegular(logoutMarkerPath(authFile)) {
+			return true, authFile
+		}
 	}
 	legacyDB := filepath.Join(p.svc.Host.AppDataDir(), "WorkBuddy", "User", "globalStorage", "state.vscdb")
 	if hostenv.FileExistsRegular(legacyDB) {
 		return true, legacyDB
 	}
-	return false, authFile
+	return false, p.authFilePath()
 }
 
-func (p *Plugin) ImportLocal(ctx context.Context, _ string) ([]spi.UpsertAccountCmd, error) {
-	authFile := p.authFilePath()
-	var secret string
-	if hostenv.FileExistsRegular(authFile) && !hostenv.FileExistsRegular(logoutMarkerPath(authFile)) {
-		raw, err := os.ReadFile(authFile)
+func (p *Plugin) ImportLocal(ctx context.Context, target string) ([]spi.UpsertAccountCmd, error) {
+	parts := []string{PartitionCN, PartitionGlobal}
+	if strings.TrimSpace(target) != "" {
+		parts = []string{NormalizePartition(target)}
+	}
+	var out []spi.UpsertAccountCmd
+	var lastErr error
+	for _, part := range parts {
+		authFile := p.authFilePathFor(part)
+		var secret string
+		if hostenv.FileExistsRegular(authFile) && !hostenv.FileExistsRegular(logoutMarkerPath(authFile)) {
+			raw, err := os.ReadFile(authFile)
+			if err != nil {
+				lastErr = fmt.Errorf("读取本机 %s 登录文件失败: %w", specForPartition(part).DisplayName, err)
+				continue
+			}
+			secret = string(raw)
+		} else if part == PartitionCN {
+			legacy, err := readLegacyStateDB(p.svc.Host.AppDataDir())
+			if err != nil || strings.TrimSpace(legacy) == "" {
+				continue
+			}
+			secret = legacy
+		} else {
+			continue
+		}
+		parsed, err := p.parseLocalSecretFor(ctx, part, secret)
 		if err != nil {
-			return nil, fmt.Errorf("读取本机 WorkBuddy 登录文件失败: %w", err)
+			lastErr = err
+			continue
 		}
-		secret = string(raw)
-	} else {
-		legacy, err := readLegacyStateDB(p.svc.Host.AppDataDir())
-		if err != nil || strings.TrimSpace(legacy) == "" {
-			return nil, fmt.Errorf("未在本机检测到 WorkBuddy 登录态 (%s)", authFile)
+		parsed.Partition = part
+		if prof, pErr := p.fetchAccountsByToken(ctx, part, parsed.AccessToken); pErr == nil {
+			parsed.UID = spi.NonEmptyOr(prof.UID, parsed.UID)
+			parsed.Nickname = spi.NonEmptyOr(prof.Nickname, parsed.Nickname)
+			if prof.Email != "" && prof.Email != "unknown" {
+				parsed.Email = prof.Email
+			}
+			parsed.EnterpriseID = spi.NonEmptyOr(prof.EnterpriseID, parsed.EnterpriseID)
+			parsed.EnterpriseName = spi.NonEmptyOr(prof.EnterpriseName, parsed.EnterpriseName)
+			if parsed.ProfileRaw == nil {
+				parsed.ProfileRaw = prof.ProfileRaw
+			}
 		}
-		secret = legacy
+		cmd := p.buildUpsertCmd(parsed)
+		cmd.SetActive = len(out) == 0
+		out = append(out, cmd)
 	}
-	parsed, err := p.parseLocalSecret(ctx, secret)
-	if err != nil {
-		return nil, err
-	}
-	if prof, pErr := p.fetchAccountsByToken(ctx, parsed.AccessToken); pErr == nil {
-		parsed.UID = spi.NonEmptyOr(prof.UID, parsed.UID)
-		parsed.Nickname = spi.NonEmptyOr(prof.Nickname, parsed.Nickname)
-		if prof.Email != "" && prof.Email != "unknown" {
-			parsed.Email = prof.Email
+	if len(out) == 0 {
+		if lastErr != nil {
+			return nil, lastErr
 		}
-		parsed.EnterpriseID = spi.NonEmptyOr(prof.EnterpriseID, parsed.EnterpriseID)
-		parsed.EnterpriseName = spi.NonEmptyOr(prof.EnterpriseName, parsed.EnterpriseName)
-		if parsed.ProfileRaw == nil {
-			parsed.ProfileRaw = prof.ProfileRaw
-		}
+		return nil, fmt.Errorf("未在本机检测到 WorkBuddy 登录态 (%s)", p.authFilePath())
 	}
-	cmd := p.buildUpsertCmd(parsed)
-	cmd.SetActive = true
-	return []spi.UpsertAccountCmd{cmd}, nil
+	return out, nil
 }
 
-func (p *Plugin) parseLocalSecret(ctx context.Context, secret string) (wbUpsertInput, error) {
+func (p *Plugin) parseLocalSecretFor(ctx context.Context, partition, secret string) (wbUpsertInput, error) {
 	trimmed := strings.TrimSpace(secret)
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(trimmed), &parsed); err == nil && parsed != nil {
 		if containsWBEncryptedWrapper(parsed) {
-			key, kErr := p.getOfficialKey(ctx)
+			key, kErr := p.getOfficialKeyFor(ctx, partition)
 			if kErr != nil {
 				return wbUpsertInput{}, kErr
 			}
 			if dErr := decodeWBSessionWithKey(parsed, key); dErr != nil {
 				if dErr.Error() == wbKeyMismatchMsg {
-					p.invalidateOfficialKey()
+					p.invalidateOfficialKey(partition)
 				}
 				return wbUpsertInput{}, dErr
 			}
@@ -200,15 +228,16 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		restart = *opts.RestartClient
 	}
 	taskID := "sw_" + spi.RandomHex(4)
+	spec := specForPartition(pl.Partition)
 	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "准备切号并留存快照")
-	authFile := p.authFilePath()
+	authFile := p.authFilePathFor(pl.Partition)
 	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, []string{authFile, logoutMarkerPath(authFile)}, nil)
 
 	if restart {
-		p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在完整关闭 WorkBuddy 客户端")
-		_ = p.StopClient(ctx, "")
+		p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在完整关闭 "+spec.DisplayName+" 客户端")
+		_ = p.StopClient(ctx, pl.Partition)
 	}
-	p.svc.SwitchSafety.EmitStage(taskID, 3, 4, label, "正在原子写入 WorkBuddy 登录态")
+	p.svc.SwitchSafety.EmitStage(taskID, 3, 4, label, "正在原子写入 "+spec.DisplayName+" 登录态")
 	if err := p.writeSessionToFile(ctx, authFile, acc, true); err != nil {
 		return spi.SwitchResult{}, err
 	}
@@ -216,8 +245,8 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	var restartWarn string
 	restarted := false
 	if restart {
-		p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在重新启动 WorkBuddy")
-		if err := p.LaunchClient(ctx, ""); err != nil {
+		p.svc.SwitchSafety.EmitStage(taskID, 4, 4, label, "正在重新启动 "+spec.DisplayName)
+		if err := p.LaunchClient(ctx, pl.Partition); err != nil {
 			restartWarn = err.Error()
 		} else {
 			restarted = true
@@ -264,11 +293,12 @@ func (p *Plugin) writeSessionToFile(ctx context.Context, authFile string, acc sp
 		_ = json.Unmarshal([]byte(creds.ProfileRaw), &profileRaw)
 	}
 
+	pl := decodePayload(acc)
 	encrypt := containsWBEncryptedWrapper(existingJSON) || containsWBEncryptedWrapper(authRaw) || containsWBEncryptedWrapper(profileRaw)
 	var wbKey *wbOfficialKey
 	if encrypt {
 		var kErr error
-		wbKey, kErr = p.getOfficialKey(ctx)
+		wbKey, kErr = p.getOfficialKeyFor(ctx, pl.Partition)
 		if kErr != nil {
 			return kErr
 		}
@@ -291,7 +321,6 @@ func (p *Plugin) writeSessionToFile(ctx context.Context, authFile string, acc sp
 		}
 	}
 
-	pl := decodePayload(acc)
 	session := buildWBClientSession(pl, accessToken, creds.RefreshToken, authRaw, profileRaw, existingJSON)
 	toWrite := session
 	if encrypt {
@@ -486,8 +515,13 @@ func (p *Plugin) HostExtensionsDirs() []string {
 }
 
 func (p *Plugin) IsInstanceLocalStateReady(profileDir string) bool {
-	af := instanceAuthFilePath(profileDir)
-	return hostenv.FileExistsRegular(af) && !hostenv.FileExistsRegular(logoutMarkerPath(af))
+	for _, part := range []string{PartitionCN, PartitionGlobal} {
+		af := instanceAuthFilePathFor(profileDir, part)
+		if hostenv.FileExistsRegular(af) && !hostenv.FileExistsRegular(logoutMarkerPath(af)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Plugin) PreflightInstance(_ context.Context, _ spi.ManagedInstance, acc *spi.StoredAccount) []spi.InstancePreflightCheck {
@@ -498,16 +532,26 @@ func (p *Plugin) PreflightInstance(_ context.Context, _ spi.ManagedInstance, acc
 }
 
 func (p *Plugin) PrepareInstanceLaunch(ctx context.Context, req spi.InstanceLaunchPrepReq) (spi.InstanceLaunchSpec, error) {
-	exe := p.ResolveExecutable(req.CustomPaths)
+	part := PartitionCN
+	if strings.TrimSpace(req.Instance.TargetVariant) != "" {
+		part = NormalizePartition(req.Instance.TargetVariant)
+	} else if req.BoundAccount != nil {
+		part = decodePayload(*req.BoundAccount).Partition
+	}
+	exe := p.resolveExecutableForPartition(req.CustomPaths, part)
 	if exe.ExePath == "" {
-		return spi.InstanceLaunchSpec{}, errors.New("未检测到本机 WorkBuddy 可执行程序")
+		return spi.InstanceLaunchSpec{}, fmt.Errorf("未检测到本机 %s 可执行程序", specForPartition(part).DisplayName)
 	}
 	prof := req.Instance.ProfileDir
 	if req.BoundAccount != nil && !req.UnboundBootstrap {
 		if req.BoundAccount.RequiresReauth {
 			return spi.InstanceLaunchSpec{}, errors.New("该 WorkBuddy 账号需要重新授权，已阻止启动多开实例")
 		}
-		if err := p.writeSessionToFile(ctx, instanceAuthFilePath(prof), *req.BoundAccount, false); err != nil {
+		accPart := decodePayload(*req.BoundAccount).Partition
+		if accPart != part {
+			return spi.InstanceLaunchSpec{}, fmt.Errorf("实例分区 (%s) 与绑定账号分区 (%s) 不一致，禁止跨区混写", part, accPart)
+		}
+		if err := p.writeSessionToFile(ctx, instanceAuthFilePathFor(prof, part), *req.BoundAccount, false); err != nil {
 			return spi.InstanceLaunchSpec{}, err
 		}
 	}
@@ -517,12 +561,13 @@ func (p *Plugin) PrepareInstanceLaunch(ctx context.Context, req spi.InstanceLaun
 	args = append(args, req.ExtraArgs...)
 	return spi.InstanceLaunchSpec{
 		ExePath: exe.ExePath, Args: args, WorkDir: req.Instance.WorkDir,
-		ExtraEnv: extraEnv, RemoveEnv: req.ProxyRemoveEnv,
+		ExtraEnv: extraEnv, RemoveEnv: req.ProxyRemoveEnv, ImageNames: specForPartition(part).ExeNames,
 	}, nil
 }
 
 func (p *Plugin) ReconcileInstanceWriteback(ctx context.Context, profileDir string, acc spi.StoredAccount) bool {
-	af := instanceAuthFilePath(profileDir)
+	pl := decodePayload(acc)
+	af := instanceAuthFilePathFor(profileDir, pl.Partition)
 	if !hostenv.FileExistsRegular(af) || hostenv.FileExistsRegular(logoutMarkerPath(af)) {
 		return false
 	}
@@ -530,8 +575,7 @@ func (p *Plugin) ReconcileInstanceWriteback(ctx context.Context, profileDir stri
 	if err != nil || len(raw) == 0 {
 		return false
 	}
-	parsed, err := p.parseLocalSecret(ctx, string(raw))
-	pl := decodePayload(acc)
+	parsed, err := p.parseLocalSecretFor(ctx, pl.Partition, string(raw))
 	if err != nil || parsed.AccessToken == "" || parsed.ExpiresAt <= pl.ExpiresAt {
 		return false
 	}

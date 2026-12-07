@@ -1,7 +1,11 @@
 package codex
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -9,6 +13,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +23,7 @@ import (
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/persistence"
+	"mote/backend/internal/core/process"
 )
 
 func TestCodexPluginAPIKeySwitchAndRolloutScanner(t *testing.T) {
@@ -455,6 +462,7 @@ func TestCodexWakeupAccountsDirectAPIAndSSE(t *testing.T) {
 	plug.CheckURL = srv.URL + "/check"
 	plug.SubscriptionsURL = srv.URL + "/subscriptions"
 	plug.ResponsesURL = srv.URL + "/responses"
+	plug.WakeupSkipJitter = true
 	rt, err := runtime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
 	if err != nil {
 		t.Fatalf("runtime: %v", err)
@@ -477,6 +485,7 @@ func TestCodexWakeupAccountsDirectAPIAndSSE(t *testing.T) {
 
 	res, err := plug.WakeupAccounts(ctx, WakeupAccountsInput{
 		AccountIDs:      []string{oauthAcc.ID, apiKeyAcc.ID},
+		Engine:          WakeupEngineAPI,
 		Model:           "gpt-5.6-sol",
 		ReasoningEffort: "low",
 		Prompt:          "ping",
@@ -484,7 +493,7 @@ func TestCodexWakeupAccountsDirectAPIAndSSE(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WakeupAccounts: %v", err)
 	}
-	if res.Total != 2 || res.SuccessCount != 1 || res.FailureCount != 1 {
+	if res.Engine != WakeupEngineAPI || res.Total != 2 || res.SuccessCount != 1 || res.FailureCount != 1 {
 		t.Fatalf("unexpected batch counts: %+v", res)
 	}
 	if !res.Records[0].Success || res.Records[0].Reply != "Hello!" || res.Records[0].Email != "wake@example.com" {
@@ -505,5 +514,192 @@ func TestCodexWakeupAccountsDirectAPIAndSSE(t *testing.T) {
 
 	if err := plug.WakeupAccount(ctx, oauthAcc, ""); err != nil {
 		t.Fatalf("WakeupAccount SPI: %v", err)
+	}
+}
+
+func TestCodexWakeupAccountsOfficialCLIEngine(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatalf("vault: %v", err)
+	}
+
+	jwtPayload := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"email":"cli@example.com","exp":%d,"https://api.openai.com/auth":{"chatgpt_account_id":"ws-cli-1","chatgpt_plan_type":"pro"}}`, time.Now().Add(2*time.Hour).Unix())))
+	jwtTok := "eyJhbGciOiJub25lIn0." + jwtPayload + ".sig"
+
+	usageHits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/usage":
+			usageHits++
+			_, _ = w.Write([]byte(`{"plan_type":"pro","rate_limit":{"primary_window":{"used_percent":2,"limit_window_seconds":18000,"reset_after_seconds":17995},"secondary_window":{"used_percent":4,"limit_window_seconds":604800}}}`))
+		case "/check":
+			_, _ = w.Write([]byte(`{"accounts":{"ws-cli-1":{"account":{"account_id":"ws-cli-1","plan_type":"pro","name":"CLI Space"}}}}`))
+		case "/subscriptions":
+			_, _ = w.Write([]byte(`{"plan_type":"pro","active_until":"2027-02-01T00:00:00Z"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	var capturedArgs []string
+	var capturedCodexHome string
+	plug := New()
+	plug.UsageURL = srv.URL + "/usage"
+	plug.CheckURL = srv.URL + "/check"
+	plug.SubscriptionsURL = srv.URL + "/subscriptions"
+	plug.WakeupSkipJitter = true
+	plug.CodexCLIBinaryOverride = "/fake/bin/codex.exe"
+	plug.CodexCLIRunner = func(_ context.Context, _ string, args []string, _ string, extraEnv, _ []string) (process.CaptureResult, error) {
+		if len(args) == 1 && args[0] == "--version" {
+			return process.CaptureResult{Stdout: []byte("codex-cli 0.153.4\n"), ExitCode: 0}, nil
+		}
+		capturedArgs = append([]string(nil), args...)
+		for _, kv := range extraEnv {
+			if rest, ok := strings.CutPrefix(kv, "CODEX_HOME="); ok {
+				capturedCodexHome = rest
+			}
+		}
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "--output-last-message" {
+				_ = os.WriteFile(args[i+1], []byte("CLI pong!\n"), 0o600)
+			}
+		}
+		return process.CaptureResult{Stdout: []byte("ok"), ExitCode: 0}, nil
+	}
+
+	rt, err := runtime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatalf("runtime: %v", err)
+	}
+	defer rt.Close()
+
+	ctx := context.Background()
+	status := plug.DetectCodexCLI(ctx)
+	if !status.Available || status.Version != "0.153.4" {
+		t.Fatalf("expected fake Codex CLI detected, got %+v", status)
+	}
+
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		Platform: PlatformID, Identity: "cli@example.com", DisplayName: "CLI Space",
+		Payload:           hostenv.MustMarshalJSON(Payload{AuthMode: "oauth", AccountID: "ws-cli-1", AccountName: "CLI Space", PlanType: "pro"}),
+		CredentialsSealed: hostenv.SealJSONMap(plug.svc.Host, map[string]any{"accessToken": jwtTok, "idToken": jwtTok, "refreshToken": "rt-cli"}),
+	})
+	if err != nil {
+		t.Fatalf("upsert cli acc: %v", err)
+	}
+
+	// 默认引擎应走官方 CLI 真机唤醒
+	res, err := plug.WakeupAccounts(ctx, WakeupAccountsInput{
+		AccountIDs:      []string{acc.ID},
+		Model:           "gpt-5.6-luna",
+		ReasoningEffort: "low",
+		Prompt:          "hi",
+	})
+	if err != nil {
+		t.Fatalf("WakeupAccounts CLI: %v", err)
+	}
+	if res.Engine != WakeupEngineCLI || res.SuccessCount != 1 || res.Records[0].Reply != "CLI pong!" {
+		t.Fatalf("unexpected CLI wakeup result: %+v", res)
+	}
+	if capturedCodexHome == "" || !hostenv.FileExistsRegular(filepath.Join(capturedCodexHome, "auth.json")) {
+		t.Fatalf("expected isolated CODEX_HOME auth.json written, got %q", capturedCodexHome)
+	}
+	if len(capturedArgs) == 0 || capturedArgs[0] != "exec" {
+		t.Fatalf("expected codex exec invocation, got args=%v", capturedArgs)
+	}
+	if usageHits == 0 {
+		t.Fatalf("expected quota refresh triggered after CLI wakeup")
+	}
+}
+
+func TestCodexCLIOneClickInstallWithSHA512AndProbe(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatalf("vault: %v", err)
+	}
+
+	// 构造真实 .tar.gz（含 codex.exe / codex）与对应 SHA-512 integrity
+	binName := "package/vendor/x86_64-pc-windows-msvc/codex/codex.exe"
+	if goruntime.GOOS != "windows" {
+		binName = "package/vendor/codex/codex"
+	}
+	var archiveBuf bytes.Buffer
+	gzw := gzip.NewWriter(&archiveBuf)
+	tw := tar.NewWriter(gzw)
+	fakeBin := []byte("FAKE_CODEX_CLI_BINARY_PAYLOAD")
+	if err := tw.WriteHeader(&tar.Header{Name: binName, Mode: 0o755, Size: int64(len(fakeBin))}); err != nil {
+		t.Fatalf("tar header: %v", err)
+	}
+	if _, err := tw.Write(fakeBin); err != nil {
+		t.Fatalf("tar write: %v", err)
+	}
+	_ = tw.Close()
+	_ = gzw.Close()
+	archiveBytes := archiveBuf.Bytes()
+	sum512 := sha512.Sum512(archiveBytes)
+	integrity := "sha512-" + base64.StdEncoding.EncodeToString(sum512[:])
+
+	suffix := codexNpmPlatformSuffix()
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/@openai/codex/latest":
+			_, _ = w.Write([]byte(`{"version":"0.174.0"}`))
+		case "/@openai/codex/0.174.0-" + suffix:
+			_, _ = fmt.Fprintf(w, `{"dist":{"tarball":"%s/tarball.tgz","integrity":"%s"}}`, srv.URL, integrity)
+		case "/tarball.tgz":
+			w.Header().Set("Content-Type", "application/gzip")
+			_, _ = w.Write(archiveBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	plug := New()
+	plug.CodexNpmRegistryBaseURL = srv.URL
+	plug.CodexInstallAllowLoopback = true
+	plug.CodexCLIRunner = func(_ context.Context, binary string, args []string, _ string, _, _ []string) (process.CaptureResult, error) {
+		if len(args) == 1 && args[0] == "--version" && hostenv.FileExistsRegular(binary) {
+			return process.CaptureResult{Stdout: []byte("codex-cli 0.174.0\n"), ExitCode: 0}, nil
+		}
+		return process.CaptureResult{ExitCode: 1}, fmt.Errorf("unexpected cli call: %s %v", binary, args)
+	}
+
+	rt, err := runtime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatalf("runtime: %v", err)
+	}
+	defer rt.Close()
+
+	ctx := context.Background()
+	if st := plug.GetCLIStatus(ctx); st.Available {
+		t.Fatalf("expected CLI unavailable before install, got %+v", st)
+	}
+
+	if _, err := plug.StartCLIInstall(); err != nil {
+		t.Fatalf("StartCLIInstall: %v", err)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	var final CodexCLIStatus
+	for time.Now().Before(deadline) {
+		final = plug.GetCLIStatus(ctx)
+		if !final.Installing && final.InstallPhase != "checking" && final.InstallPhase != "downloading" && final.InstallPhase != "verifying" && final.InstallPhase != "installing" {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !final.Available || final.Version != "0.174.0" || final.Source != "mote_managed" {
+		t.Fatalf("expected managed Codex CLI installed, got %+v", final)
+	}
+	if !hostenv.FileExistsRegular(final.BinaryPath) {
+		t.Fatalf("expected installed binary on disk at %q", final.BinaryPath)
+	}
+	if probed := plug.DetectCodexCLI(ctx); !probed.Available || probed.Version != "0.174.0" {
+		t.Fatalf("expected DetectCodexCLI to discover managed binary, got %+v", probed)
 	}
 }

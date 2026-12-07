@@ -1,0 +1,257 @@
+package codebuddy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/contract"
+)
+
+type Plugin struct {
+	svc           spi.RuntimeServices
+	CNBaseURL     string
+	GlobalBaseURL string
+
+	oauthMu sync.Mutex
+	pending *pendingOAuth
+}
+
+var (
+	_ spi.PlatformPlugin         = (*Plugin)(nil)
+	_ spi.OAuthCapable           = (*Plugin)(nil)
+	_ spi.CheckinCapable         = (*Plugin)(nil)
+	_ spi.InstanceCapable        = (*Plugin)(nil)
+	_ spi.InstanceProcessCapable = (*Plugin)(nil)
+	_ spi.AutoGuardCapable       = (*Plugin)(nil)
+	_ spi.TransferCapable        = (*Plugin)(nil)
+	_ spi.CockpitImportCapable   = (*Plugin)(nil)
+	_ spi.CockpitExportCapable   = (*Plugin)(nil)
+	_ spi.SettingsCapable        = (*Plugin)(nil)
+	_ spi.CustomRPCCapable       = (*Plugin)(nil)
+	_ spi.RefreshFilterCapable   = (*Plugin)(nil)
+	_ spi.TaskbarQuotaCapable    = (*Plugin)(nil)
+)
+
+func New() *Plugin {
+	return &Plugin{
+		CNBaseURL:     defaultCNBaseURL,
+		GlobalBaseURL: defaultGlobalBaseURL,
+	}
+}
+
+func (p *Plugin) Init(svc spi.RuntimeServices) {
+	p.svc = svc
+}
+
+func (p *Plugin) Contract() contract.FeatureContract {
+	return contract.FeatureContract{
+		ID:          PlatformID,
+		RPCPrefixes: []string{"codebuddy."},
+		RPCSchemas: []contract.RPCSchemaEntry{
+			{Method: "codebuddy.importTokens", ReqTS: "{ text: string; partitionKey?: string }", RespTS: "{ added: number; updated: number }"},
+		},
+		FrontendPkg:      "feature/codebuddy-ui",
+		TraceConstPrefix: "CODEBUDDY",
+	}
+}
+
+func (p *Plugin) RegisterRPC(reg contract.RPCRegistrar) {
+	reg.Register("codebuddy.importTokens", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		in, err := contract.DecodeParams[struct {
+			Text         string `json:"text"`
+			PartitionKey string `json:"partitionKey"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		added, updated, err := p.ImportTokens(ctx, in.Text, in.PartitionKey)
+		if err != nil {
+			return nil, err
+		}
+		p.svc.Events.NotifyPlatformChanged(PlatformID)
+		return map[string]int{"added": added, "updated": updated}, nil
+	})
+}
+
+func (p *Plugin) apiBase(partition string) string {
+	spec := specForPartition(partition)
+	if spec.IsCN {
+		return strings.TrimRight(spi.NonEmptyOr(strings.TrimSpace(p.CNBaseURL), defaultCNBaseURL), "/")
+	}
+	return strings.TrimRight(spi.NonEmptyOr(strings.TrimSpace(p.GlobalBaseURL), defaultGlobalBaseURL), "/")
+}
+
+func (p *Plugin) dataRootForPartition(partition string) string {
+	if p.svc.Host == nil {
+		return ""
+	}
+	spec := specForPartition(partition)
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(p.svc.Host.HomeDir(), "Library", "Application Support", spec.DataDirName)
+	case "linux":
+		return filepath.Join(p.svc.Host.HomeDir(), ".config", spec.DataDirName)
+	default:
+		return filepath.Join(p.svc.Host.AppDataDir(), spec.DataDirName)
+	}
+}
+
+func (p *Plugin) openCredentials(acc spi.StoredAccount) Credentials {
+	m := hostenv.UnsealJSONMap(p.svc.Host, acc.CredentialsSealed)
+	if m == nil {
+		return Credentials{}
+	}
+	return Credentials{
+		AccessToken:  hostenv.FirstString(m, "accessToken", "access_token"),
+		RefreshToken: hostenv.FirstString(m, "refreshToken", "refresh_token"),
+	}
+}
+
+func (p *Plugin) sealCredentials(c Credentials) string {
+	m := map[string]any{}
+	if c.AccessToken != "" {
+		m["accessToken"] = c.AccessToken
+	}
+	if c.RefreshToken != "" {
+		m["refreshToken"] = c.RefreshToken
+	}
+	return hostenv.SealJSONMap(p.svc.Host, m)
+}
+
+func (p *Plugin) resolveExecutableForPartition(customPaths map[string]string, partition string) spi.ExecutableTarget {
+	spec := specForPartition(partition)
+	if customPaths != nil {
+		if c := strings.TrimSpace(customPaths[spec.Key]); c != "" && hostenv.FileExistsRegular(c) {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
+		}
+		if c := strings.TrimSpace(customPaths[PlatformID]); c != "" && hostenv.FileExistsRegular(c) {
+			return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
+		}
+	}
+	if runtime.GOOS == "windows" && p.svc.Host != nil {
+		local := p.svc.Host.LocalAppDir()
+		var cands []string
+		for _, exeName := range spec.WindowsExes {
+			cands = append(cands,
+				filepath.Join(local, "Programs", spec.DataDirName, exeName),
+				filepath.Join(local, spec.DataDirName, exeName),
+			)
+		}
+		if !p.svc.Host.IsolatedHost() {
+			for _, envKey := range []string{"PROGRAMFILES", "PROGRAMFILES(X86)"} {
+				if pf := os.Getenv(envKey); pf != "" {
+					for _, exeName := range spec.WindowsExes {
+						cands = append(cands, filepath.Join(pf, spec.DataDirName, exeName))
+					}
+				}
+			}
+		}
+		for _, c := range cands {
+			if hostenv.FileExistsRegular(c) {
+				return spi.ExecutableTarget{InstallKind: "exe", ExePath: c}
+			}
+		}
+	}
+	return spi.ExecutableTarget{InstallKind: "none"}
+}
+
+func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.ExecutableTarget {
+	if t := p.resolveExecutableForPartition(customPaths, PartitionCN); t.ExePath != "" {
+		return t
+	}
+	return p.resolveExecutableForPartition(customPaths, PartitionGlobal)
+}
+
+func (p *Plugin) StopClient(ctx context.Context, target string) error {
+	if strings.TrimSpace(target) != "" {
+		spec := specForPartition(target)
+		return p.svc.Host.Launcher().StopProcessTree(ctx, spec.WindowsExes, nil, 6*time.Second)
+	}
+	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"CodeBuddy CN.exe", "CodeBuddyCN.exe", "CodeBuddy.exe"}, nil, 6*time.Second)
+}
+
+func (p *Plugin) LaunchClient(ctx context.Context, target string) error {
+	var custom map[string]string
+	if p.svc.Store != nil {
+		custom = p.svc.Store.GetGlobalSettings(ctx).CustomClientPaths
+	}
+	part := PartitionCN
+	if strings.TrimSpace(target) != "" {
+		part = NormalizePartition(target)
+	}
+	exe := p.resolveExecutableForPartition(custom, part)
+	if exe.ExePath == "" {
+		exe = p.ResolveExecutable(custom)
+	}
+	if exe.ExePath == "" {
+		return errors.New("未检测到本机 CodeBuddy 可执行程序，请在设置中指定路径")
+	}
+	_, err := p.svc.Host.Launcher().LaunchDetachedWithEnv(exe.ExePath, nil, nil, "")
+	return err
+}
+
+func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, activeID string) (spi.ClientStatus, string) {
+	var custom map[string]string
+	if p.svc.Store != nil {
+		custom = p.svc.Store.GetGlobalSettings(ctx).CustomClientPaths
+	}
+	exeCN := p.resolveExecutableForPartition(custom, PartitionCN)
+	exeGL := p.resolveExecutableForPartition(custom, PartitionGlobal)
+	exe := exeCN
+	if exe.ExePath == "" {
+		exe = exeGL
+	}
+	cnRoot := p.dataRootForPartition(PartitionCN)
+	glRoot := p.dataRootForPartition(PartitionGlobal)
+	cnDB := hostenv.VSCodeStateDBPath(cnRoot)
+	glDB := hostenv.VSCodeStateDBPath(glRoot)
+	detected := exe.ExePath != "" || hostenv.FileExistsRegular(cnDB) || hostenv.FileExistsRegular(glDB)
+	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyImageRunning([]string{"CodeBuddy CN.exe", "CodeBuddyCN.exe", "CodeBuddy.exe"})
+
+	credPath := cnDB
+	if !hostenv.FileExistsRegular(cnDB) && hostenv.FileExistsRegular(glDB) {
+		credPath = glDB
+	}
+	st := spi.ClientStatus{
+		Platform:        PlatformID,
+		DisplayName:     "CodeBuddy",
+		Detected:        detected,
+		Running:         running,
+		CredentialPath:  credPath,
+		ClientExePath:   exe.ExePath,
+		ClientExeExists: exe.ExePath != "",
+		InstallKind:     exe.InstallKind,
+		ActiveAccountID: activeID,
+	}
+
+	for _, part := range []string{PartitionCN, PartitionGlobal} {
+		tok, uid, err := p.readLocalTokenFromRoot(p.dataRootForPartition(part), part)
+		if err != nil || tok == "" {
+			continue
+		}
+		for _, a := range accs {
+			pl := decodePayload(a)
+			if pl.Partition != part {
+				continue
+			}
+			creds := p.openCredentials(a)
+			if creds.AccessToken == tok || (uid != "" && pl.UID == uid) {
+				st.ActiveAccountID = a.ID
+				st.ActiveLabel = spi.NonEmptyOr(pl.Nickname, spi.NonEmptyOr(pl.Email, a.Identity))
+				st.DiskMatched = true
+				activeID = a.ID
+				return st, activeID
+			}
+		}
+	}
+	return st, activeID
+}
