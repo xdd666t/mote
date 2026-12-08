@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { WorkBuddyIcon } from "./WorkBuddyIcon";
-import { WorkBuddyPage } from "./WorkBuddyPage";
+const LazyWorkBuddyPage = React.lazy(() => import("./WorkBuddyPage").then((m) => ({ default: m.WorkBuddyPage })));
 
 export const WORKBUDDY_ROUTE_ID = "workbuddy";
 
@@ -20,5 +21,5 @@ export const workbuddyFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <WorkBuddyIcon size={size} />,
-  renderPage: () => <WorkBuddyPage />,
+  renderPage: () => <Suspense fallback={null}><LazyWorkBuddyPage /></Suspense>,
 };

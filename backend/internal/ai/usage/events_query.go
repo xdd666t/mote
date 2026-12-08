@@ -74,48 +74,6 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 		return true
 	}
 
-	filtered := make([]spi.UsageEvent, 0, min(len(sourceEvents), 256))
-	for _, ev := range sourceEvents {
-		if !q.ErrorsOnly {
-			if an, ok := anomalies[ev.ID]; ok {
-				anCopy := an
-				ev.CacheAnomaly = &anCopy
-			}
-		}
-		if q.ErrorsOnly {
-			if ev.Status == "error" || strings.TrimSpace(ev.Error) != "" {
-				if matchCommonFilters(ev) {
-					filtered = append(filtered, ev)
-				}
-			}
-			for _, reEv := range ExpandRetryErrorEvents(ev) {
-				if matchCommonFilters(reEv) {
-					filtered = append(filtered, reEv)
-				}
-			}
-			continue
-		}
-		if statusFilter != "" && statusFilter != "all" {
-			if statusFilter == "cache-drop" {
-				if ev.CacheAnomaly == nil {
-					continue
-				}
-			} else if strings.ToLower(ev.Status) != statusFilter {
-				continue
-			}
-		}
-		if !matchCommonFilters(ev) {
-			continue
-		}
-		filtered = append(filtered, ev)
-	}
-	sort.Slice(filtered, func(i, j int) bool {
-		if filtered[i].TimestampMs != filtered[j].TimestampMs {
-			return filtered[i].TimestampMs > filtered[j].TimestampMs
-		}
-		return filtered[i].ID > filtered[j].ID
-	})
-
 	limit := q.Limit
 	if limit <= 0 {
 		limit = 50
@@ -127,15 +85,65 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 		offset = 0
 	}
 	end := offset + limit
-	if offset > len(filtered) {
-		offset = len(filtered)
-	}
-	if end > len(filtered) {
-		end = len(filtered)
+
+	var total int
+	pageItems := make([]spi.UsageEvent, 0, limit)
+	if q.ErrorsOnly {
+		filtered := make([]spi.UsageEvent, 0, min(len(sourceEvents), 256))
+		for _, ev := range sourceEvents {
+			if ev.Status == "error" || strings.TrimSpace(ev.Error) != "" {
+				if matchCommonFilters(ev) {
+					filtered = append(filtered, ev)
+				}
+			}
+			for _, reEv := range ExpandRetryErrorEvents(ev) {
+				if matchCommonFilters(reEv) {
+					filtered = append(filtered, reEv)
+				}
+			}
+		}
+		sort.Slice(filtered, func(i, j int) bool {
+			if filtered[i].TimestampMs != filtered[j].TimestampMs {
+				return filtered[i].TimestampMs > filtered[j].TimestampMs
+			}
+			return filtered[i].ID > filtered[j].ID
+		})
+		total = len(filtered)
+		lo, hi := offset, end
+		if lo > total {
+			lo = total
+		}
+		if hi > total {
+			hi = total
+		}
+		pageItems = append(pageItems, filtered[lo:hi]...)
+	} else {
+		// sourceEvents 已在 buildPlatformScanCache 预排为 (TimestampMs DESC, ID DESC)，流式单趟零拷贝分页。
+		for _, ev := range sourceEvents {
+			if an, ok := anomalies[ev.ID]; ok {
+				anCopy := an
+				ev.CacheAnomaly = &anCopy
+			}
+			if statusFilter != "" && statusFilter != "all" {
+				if statusFilter == "cache-drop" {
+					if ev.CacheAnomaly == nil {
+						continue
+					}
+				} else if strings.ToLower(ev.Status) != statusFilter {
+					continue
+				}
+			}
+			if !matchCommonFilters(ev) {
+				continue
+			}
+			if total >= offset && total < end {
+				pageItems = append(pageItems, ev)
+			}
+			total++
+		}
 	}
 
 	// 仅对当前分页可见条目（最多 50~200 条）补算 CostUsd，避免为全量数万条不可见事件空跑计价。
-	pageItems := append([]spi.UsageEvent(nil), filtered[offset:end]...)
 	matcher := NewRateMatcher(rates)
 	for i := range pageItems {
 		if pageItems[i].CostUsd != nil {
@@ -157,10 +165,10 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 		Platform:          plat,
 		Capabilities:      uc.UsageCapabilities(),
 		UpdatedAtMs:       time.Now().UnixMilli(),
-		Total:             len(filtered),
+		Total:             total,
 		Offset:            offset,
 		Limit:             limit,
-		HasMore:           end < len(filtered),
+		HasMore:           end < total,
 		Currency:          gs.DisplayCurrency,
 		FxRate:            e.FX.RateFor(gs.DisplayCurrency),
 		PricingMode:       gs.PricingMode,

@@ -76,6 +76,7 @@ func (m *UsageWindowManager) OpenUsageWindow(baseURL string, rawTarget contract.
 	opts := buildUsageWindowOptions(baseURL, target, m.useEmbeddedFrontend)
 	iconPNG := usageWindowIconPNG()
 	win := mygo.NewWindow(opts)
+	registerActiveDesktopWindow(win)
 	_ = win.SetIcon(iconPNG)
 	win.OnReadyToShow(func() {
 		_ = win.SetIcon(iconPNG)

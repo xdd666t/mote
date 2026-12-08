@@ -1,30 +1,64 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useState } from "react";
 import {
   AppEnvironmentProvider,
   BackendClient,
   createMoteQueryClient,
   useAppEnvironment,
 } from "@mote/app-desktop-ipc";
-import { ShellPage } from "@mote/app-shell";
 import {
   MoteErrorBoundary,
   MoteOverlayProvider,
   MoteThemeProvider,
   useMoteTheme,
 } from "@mote/core-design-system";
-import { getRegisteredExtraView, getRegisteredRouteRenderers } from "@mote/core-navigation";
+import { getRegisteredExtraView, registerFeatureManifests } from "@mote/core-navigation";
 import { OperationTraceKeys, OperationTraceManager } from "@mote/core-persistence";
 import {
-  createUpdaterPromptSession,
   normalizeSettingsSnapshot,
-  registerUpdaterPromptPresenter,
   registerUpdaterSnoozeStorage,
 } from "@mote/domain";
-import { AIRuntimeProvider } from "@mote/feature-ai-overview-ui";
-import { registerDesktopUpdaterPresenter } from "@mote/feature-updater-ui";
-import { ensureDesktopFeaturesRegistered } from "./featureRegistry";
 
-ensureDesktopFeaturesRegistered();
+const LazyMainShellRoot = React.lazy(() =>
+  import("./MainShellRoot").then((m) => ({ default: m.MainShellRoot })),
+);
+
+const SYSTOOLS_EXTRA_VIEWS = new Set([
+  "taskbar-net-popover",
+  "taskbar-perf-popover",
+  "file-unlocker",
+]);
+
+const AI_EXTRA_VIEWS = new Set([
+  "taskbar-popover",
+  "platform-usage",
+]);
+
+const loadedExtraBuckets = new Set<string>();
+
+async function ensureExtraViewRegistered(viewKey: string): Promise<void> {
+  if (getRegisteredExtraView(viewKey)) return;
+  if (SYSTOOLS_EXTRA_VIEWS.has(viewKey)) {
+    if (!loadedExtraBuckets.has("systools")) {
+      const mod = await import("@mote/feature-systools-ui");
+      registerFeatureManifests([mod.systoolsFeatureManifest]);
+      loadedExtraBuckets.add("systools");
+    }
+    return;
+  }
+  if (AI_EXTRA_VIEWS.has(viewKey)) {
+    if (!loadedExtraBuckets.has("ai-all")) {
+      const reg = await import("./featureRegistry");
+      reg.ensureDesktopFeaturesRegistered();
+      loadedExtraBuckets.add("ai-all");
+    }
+    return;
+  }
+  if (!loadedExtraBuckets.has("ai-all")) {
+    const reg = await import("./featureRegistry");
+    reg.ensureDesktopFeaturesRegistered();
+    loadedExtraBuckets.add("ai-all");
+  }
+}
 
 const ThemeSynchronizer: React.FC<{ readonly children: React.ReactNode }> = ({ children }) => {
   const env = useAppEnvironment();
@@ -65,11 +99,23 @@ export const App: React.FC = () => {
     if (typeof window === "undefined") return null;
     return new URLSearchParams(window.location.search).get("view");
   });
+  const [extraViewRev, setExtraViewRev] = useState(0);
   const isTaskbarPopoverHost = extraViewKey !== null && TASKBAR_POPOVER_VIEWS.has(extraViewKey);
+
+  useEffect(() => {
+    if (!extraViewKey) return;
+    let alive = true;
+    void ensureExtraViewRegistered(extraViewKey).then(() => {
+      if (alive) setExtraViewRev((n) => n + 1);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [extraViewKey]);
 
   const extraViewRenderer = useMemo(
     () => getRegisteredExtraView(extraViewKey),
-    [extraViewKey],
+    [extraViewKey, extraViewRev],
   );
 
   const env = useMemo(() => {
@@ -102,7 +148,7 @@ export const App: React.FC = () => {
     return () => unsub();
   }, [env, isTaskbarPopoverHost]);
 
-  const isExtraViewWindow = extraViewRenderer !== null;
+  const isExtraViewWindow = extraViewKey !== null;
 
   // 全局订阅后端 trace.updated 事件（覆盖 WebDAV/本地备份恢复与跨窗口偏好同步）
   useEffect(() => {
@@ -133,38 +179,8 @@ export const App: React.FC = () => {
   }, [env]);
 
   useEffect(() => {
-    if (isExtraViewWindow) {
-      void env.traceManager.hydrateFromBackend().catch(() => {});
-      return;
-    }
-
-    registerDesktopUpdaterPresenter();
-    let cancelled = false;
-    const promptSession = createUpdaterPromptSession({
-      backend: env.backend,
-      onInstall: () => {
-        void env.backend.call("updater.install", {}).catch(() => {});
-      },
-    });
-    const shouldAutoCheck = () => env.traceManager.get(OperationTraceKeys.updaterAutoCheck) !== "false";
-    const detachForeground = promptSession.attachForegroundListeners(() => cancelled, shouldAutoCheck);
-
-    void (async () => {
-      try {
-        await env.traceManager.hydrateFromBackend();
-        if (cancelled || !shouldAutoCheck()) return;
-        await promptSession.checkOnStartup(() => cancelled);
-      } catch {
-        // 离线或单测环境下静默忽略启动自动检查异常
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      detachForeground();
-      promptSession.dispose();
-      registerUpdaterPromptPresenter(null);
-    };
+    if (!isExtraViewWindow) return;
+    void env.traceManager.hydrateFromBackend().catch(() => {});
   }, [env, isExtraViewWindow]);
 
   const initialAppearance = useMemo(() => {
@@ -179,8 +195,6 @@ export const App: React.FC = () => {
       uiScale: Number.isFinite(uiScaleRaw) && uiScaleRaw >= 85 && uiScaleRaw <= 130 ? uiScaleRaw : 100,
     };
   }, [env]);
-
-  const routeRenderers = useMemo(() => getRegisteredRouteRenderers(), []);
 
   return (
     <AppEnvironmentProvider value={env}>
@@ -202,23 +216,23 @@ export const App: React.FC = () => {
                 }
               }}
             >
-              {extraViewRenderer ? (
+              {isExtraViewWindow ? (
                 isTaskbarPopoverHost ? (
                   <div
                     className="h-screen w-screen overflow-hidden"
                     style={{ backgroundColor: "var(--mote-app-bg)" }}
                   >
                     <div key={extraViewKey} className="mote-popover-stage h-full w-full">
-                      {extraViewRenderer()}
+                      {extraViewRenderer ? extraViewRenderer() : null}
                     </div>
                   </div>
                 ) : (
-                  extraViewRenderer()
+                  extraViewRenderer ? extraViewRenderer() : null
                 )
               ) : (
-                <AIRuntimeProvider>
-                  <ShellPage routeRenderers={routeRenderers} />
-                </AIRuntimeProvider>
+                <Suspense fallback={null}>
+                  <LazyMainShellRoot />
+                </Suspense>
               )}
             </MoteErrorBoundary>
           </MoteOverlayProvider>

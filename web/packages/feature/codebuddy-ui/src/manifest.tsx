@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { CodeBuddyIcon } from "./CodeBuddyIcon";
-import { CodeBuddyPage } from "./CodeBuddyPage";
+const LazyCodeBuddyPage = React.lazy(() => import("./CodeBuddyPage").then((m) => ({ default: m.CodeBuddyPage })));
 
 export const CODEBUDDY_ROUTE_ID = "codebuddy";
 
@@ -20,5 +21,5 @@ export const codebuddyFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <CodeBuddyIcon size={size} />,
-  renderPage: () => <CodeBuddyPage />,
+  renderPage: () => <Suspense fallback={null}><LazyCodeBuddyPage /></Suspense>,
 };

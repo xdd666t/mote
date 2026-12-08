@@ -1,17 +1,26 @@
-import React, { useEffect, useMemo } from "react";
+import React, { Suspense, useEffect, useMemo } from "react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { showMoteToast } from "@mote/core-design-system";
 import { useStore } from "@mote/core-foundation";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { AI_OVERVIEW_ROUTE_ID } from "@mote/ai-sdk";
-import {
-  PlatformUsageWindowApp,
-  type PlatformUsageWindowSettingsSlotProps,
-} from "@mote/ai-usage";
-import { QuotaRefreshStrategyDialog } from "@mote/ai-workbench";
+import type { PlatformUsageWindowSettingsSlotProps } from "@mote/ai-usage";
 import { AIOverviewIcon } from "./AIOverviewIcon";
-import { AIOverviewPage } from "./AIOverviewPage";
-import { TaskbarQuickSwitcherPopover } from "./popover/TaskbarQuickSwitcherPopover";
+
+const LazyAIOverviewPage = React.lazy(() =>
+  import("./AIOverviewPage").then((m) => ({ default: m.AIOverviewPage })),
+);
+const LazyTaskbarQuickSwitcherPopover = React.lazy(() =>
+  import("./popover/TaskbarQuickSwitcherPopover").then((m) => ({
+    default: m.TaskbarQuickSwitcherPopover,
+  })),
+);
+const LazyPlatformUsageWindowApp = React.lazy(() =>
+  import("@mote/ai-usage").then((m) => ({ default: m.PlatformUsageWindowApp })),
+);
+const LazyQuotaRefreshStrategyDialog = React.lazy(() =>
+  import("@mote/ai-workbench").then((m) => ({ default: m.QuotaRefreshStrategyDialog })),
+);
 
 export { AI_OVERVIEW_ROUTE_ID };
 
@@ -50,35 +59,37 @@ const UsageWindowSettingsBridge: React.FC<PlatformUsageWindowSettingsSlotProps> 
   }, [platforms]);
 
   return (
-    <QuotaRefreshStrategyDialog
-      open={open}
-      initialPlatform={platform || undefined}
-      initialTab={platform ? "platforms" : "global"}
-      catalog={overview?.catalog ?? []}
-      settings={settings}
-      platformSettingsByPlatform={platformSettingsByPlatform}
-      liveQuotaLogPath={overview?.liveQuotaLogPath}
-      onClose={onClose}
-      onSaveGlobal={async (next) => {
-        await store.getState().updateGlobalSettings(next);
-        showMoteToast("刷新与本地计算策略已保存");
-      }}
-      onSavePlatformSettings={async (plat, next) => {
-        await store.getState().updatePlatformSettings(plat, next);
-      }}
-      onAfterSaveRecompute={() => {
-        void store.getState().recomputeLiveQuota();
-      }}
-      onOpenPath={(path) => {
-        void env.backend.call("host.openPath", { path }).catch(() => showMoteToast("打开路径失败"));
-      }}
-      onCopyText={(text, label = "内容") => {
-        void env.backend
-          .call("host.writeClipboard", { text })
-          .then(() => showMoteToast(`已复制${label}`))
-          .catch(() => showMoteToast("复制失败"));
-      }}
-    />
+    <Suspense fallback={null}>
+      <LazyQuotaRefreshStrategyDialog
+        open={open}
+        initialPlatform={platform || undefined}
+        initialTab={platform ? "platforms" : "global"}
+        catalog={overview?.catalog ?? []}
+        settings={settings}
+        platformSettingsByPlatform={platformSettingsByPlatform}
+        liveQuotaLogPath={overview?.liveQuotaLogPath}
+        onClose={onClose}
+        onSaveGlobal={async (next) => {
+          await store.getState().updateGlobalSettings(next);
+          showMoteToast("刷新与本地计算策略已保存");
+        }}
+        onSavePlatformSettings={async (plat, next) => {
+          await store.getState().updatePlatformSettings(plat, next);
+        }}
+        onAfterSaveRecompute={() => {
+          void store.getState().recomputeLiveQuota();
+        }}
+        onOpenPath={(path) => {
+          void env.backend.call("host.openPath", { path }).catch(() => showMoteToast("打开路径失败"));
+        }}
+        onCopyText={(text, label = "内容") => {
+          void env.backend
+            .call("host.writeClipboard", { text })
+            .then(() => showMoteToast(`已复制${label}`))
+            .catch(() => showMoteToast("复制失败"));
+        }}
+      />
+    </Suspense>
   );
 };
 
@@ -98,13 +109,23 @@ export const aiOverviewFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: AIOverviewIcon,
-  renderPage: () => <AIOverviewPage />,
+  renderPage: () => (
+    <Suspense fallback={null}>
+      <LazyAIOverviewPage />
+    </Suspense>
+  ),
   extraViews: {
-    "taskbar-popover": () => <TaskbarQuickSwitcherPopover />,
+    "taskbar-popover": () => (
+      <Suspense fallback={null}>
+        <LazyTaskbarQuickSwitcherPopover />
+      </Suspense>
+    ),
     "platform-usage": () => (
-      <PlatformUsageWindowApp
-        renderSettingsDialog={(props) => <UsageWindowSettingsBridge {...props} />}
-      />
+      <Suspense fallback={null}>
+        <LazyPlatformUsageWindowApp
+          renderSettingsDialog={(props) => <UsageWindowSettingsBridge {...props} />}
+        />
+      </Suspense>
     ),
   },
 };

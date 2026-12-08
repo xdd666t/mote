@@ -17,6 +17,7 @@ var (
 	stIphlpapi             = syscall.NewLazyDLL("iphlpapi.dll")
 	stKernel32             = syscall.NewLazyDLL("kernel32.dll")
 	procGetIfTable2        = stIphlpapi.NewProc("GetIfTable2")
+	procGetIfEntry2        = stIphlpapi.NewProc("GetIfEntry2")
 	procFreeMibTable       = stIphlpapi.NewProc("FreeMibTable")
 	procGetSystemTimes     = stKernel32.NewProc("GetSystemTimes")
 	procGlobalMemoryStatus = stKernel32.NewProc("GlobalMemoryStatusEx")
@@ -107,6 +108,8 @@ type winMEMORYSTATUSEX struct {
 	AvailExtendedVirtual uint64
 }
 
+const netAdapterCacheTTL = 30 * time.Second
+
 type metricsCollector struct {
 	mu             sync.Mutex
 	hasPrev        bool
@@ -120,6 +123,11 @@ type metricsCollector struct {
 	prevKernel     uint64
 	prevUser       uint64
 	lastSample     contract.SystemMetricsSample
+
+	cachedFilter string
+	cachedLUIDs  []uint64
+	cachedLabel  string
+	cachedLUIDAt time.Time
 }
 
 func newMetricsCollector() *metricsCollector {
@@ -173,7 +181,7 @@ func (c *metricsCollector) ListAdapters() []NetworkAdapterInfo {
 
 func (c *metricsCollector) Sample(adapterName string) contract.SystemMetricsSample {
 	now := time.Now()
-	inBytes, outBytes, activeLabel := readNetworkTotals(adapterName)
+	inBytes, outBytes, activeLabel := c.readNetworkTotalsCached(adapterName, now)
 	idle, kernel, user := readCPUTimes()
 	memPct, memUsedMB, memTotalMB, commitUsedMB, commitTotalMB := readMemoryStats()
 	uptimeSec := readSystemUptimeSec()
@@ -253,9 +261,56 @@ func readMibIfRows() []mibIfRow2 {
 	return out
 }
 
-func readNetworkTotals(adapterFilter string) (inOctets, outOctets uint64, label string) {
-	rows := readMibIfRows()
+func (c *metricsCollector) readNetworkTotalsCached(adapterFilter string, now time.Time) (inOctets, outOctets uint64, label string) {
 	filter := strings.TrimSpace(adapterFilter)
+
+	c.mu.Lock()
+	canFast := len(c.cachedLUIDs) > 0 &&
+		c.cachedFilter == filter &&
+		now.Sub(c.cachedLUIDAt) < netAdapterCacheTTL
+	var luids []uint64
+	if canFast {
+		luids = append(luids, c.cachedLUIDs...)
+		label = c.cachedLabel
+	}
+	c.mu.Unlock()
+
+	if canFast && procGetIfEntry2.Find() == nil {
+		var inSum, outSum uint64
+		allHealthy := true
+		var row mibIfRow2
+		for _, luid := range luids {
+			row = mibIfRow2{InterfaceLuid: luid}
+			ret, _, _ := procGetIfEntry2.Call(uintptr(unsafe.Pointer(&row)))
+			if ret != 0 || (filter == "" && row.OperStatus != ifOperStatusUp) {
+				allHealthy = false
+				break
+			}
+			inSum += row.InOctets
+			outSum += row.OutOctets
+		}
+		if allHealthy {
+			return inSum, outSum, label
+		}
+	}
+
+	inOctets, outOctets, label, newLUIDs := readNetworkTotalsWithLUIDs(filter)
+	c.mu.Lock()
+	c.cachedFilter = filter
+	c.cachedLUIDs = newLUIDs
+	c.cachedLabel = label
+	c.cachedLUIDAt = now
+	c.mu.Unlock()
+	return inOctets, outOctets, label
+}
+
+func readNetworkTotals(adapterFilter string) (inOctets, outOctets uint64, label string) {
+	inOctets, outOctets, label, _ = readNetworkTotalsWithLUIDs(strings.TrimSpace(adapterFilter))
+	return inOctets, outOctets, label
+}
+
+func readNetworkTotalsWithLUIDs(filter string) (inOctets, outOctets uint64, label string, luids []uint64) {
+	rows := readMibIfRows()
 	var activeNames []string
 
 	for _, r := range rows {
@@ -270,6 +325,7 @@ func readNetworkTotals(adapterFilter string) (inOctets, outOctets uint64, label 
 			}
 			inOctets += r.InOctets
 			outOctets += r.OutOctets
+			luids = append(luids, r.InterfaceLuid)
 			label = name
 			continue
 		}
@@ -281,6 +337,7 @@ func readNetworkTotals(adapterFilter string) (inOctets, outOctets uint64, label 
 		}
 		inOctets += r.InOctets
 		outOctets += r.OutOctets
+		luids = append(luids, r.InterfaceLuid)
 		if name != "" {
 			activeNames = append(activeNames, name)
 		}
@@ -297,7 +354,7 @@ func readNetworkTotals(adapterFilter string) (inOctets, outOctets uint64, label 
 	} else if label == "" {
 		label = filter
 	}
-	return inOctets, outOctets, label
+	return inOctets, outOctets, label, luids
 }
 
 func isLikelyPhysicalAdapter(r mibIfRow2, name, desc string) bool {

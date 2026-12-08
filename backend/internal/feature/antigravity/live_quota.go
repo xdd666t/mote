@@ -303,21 +303,32 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 	}
 
 	strat, pricingMode := p.globalStrategyAndPricing(ctx)
-	res, _ := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{PricingMode: pricingMode})
-	key := p.UsageAccountKey(acc)
-	rates := p.PricingRates()
-
-	var mine []spi.UsageEvent
-	for _, ev := range res.Events {
-		if strings.EqualFold(ev.AccountEmail, key) {
-			mine = append(mine, ev)
-		}
+	idx, matcher := p.getLiveQuotaIndex(ctx, pricingMode)
+	wm := agProjWatermark{
+		indexEpoch:  p.liveCache.epoch.Load(),
+		evSig:       idx.Sig,
+		anchorAt:    anchorAt,
+		quotaHash:   hashRawBytes(acc.Quota),
+		pricingMode: pricingMode,
+		budgetMode:  strat.BudgetSourceMode,
+		floorClamp:  strat.FloorClampPct,
+		crossReset:  strat.CrossResetVirtualAnchor,
 	}
+	if p.shouldSkipLiveProjection(acc.ID, wm, nowMs) {
+		return nil, false
+	}
+
+	key := p.UsageAccountKey(acc)
+	mine := idx.ByAccountDESC[normalizeAGAccountKey(key)]
 
 	tier := spi.NonEmptyOr(q.SubscriptionTier, "FREE")
 	changed := false
+	var nextResetAt int64
 	for i := range q.Buckets {
 		b := &q.Buckets[i]
+		if b.ResetAt > nowMs && (nextResetAt == 0 || b.ResetAt < nextResetAt) {
+			nextResetAt = b.ResetAt
+		}
 		pool := bucketPoolKey(b.Group, b.Key)
 		if pool == "" {
 			continue
@@ -353,8 +364,8 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 			cycStart = b.ResetAt
 		} else {
 			// 周期实测必须严格截止到 anchorAt，与远端锚点 rFrac 时间对齐，禁止把锚点后增量消费混入预算反推。
-			cycCost, cycTok, cycReqs, cycUnp = p.measurePoolWindow(mine, pool, cycStart, anchorAt, rates, pricingMode)
-			histTrunc = usage.HasUnattributedEventsWindow(res.Events, func(ev spi.UsageEvent) bool {
+			cycCost, cycTok, cycReqs, cycUnp = p.measurePoolWindowDESC(mine, pool, cycStart, anchorAt, matcher, pricingMode)
+			histTrunc = usage.HasUnattributedEventsWindowDESC(idx.UnattributedDESC, func(ev spi.UsageEvent) bool {
 				return eventPoolKey(ev.Model) == pool
 			}, cycStart, anchorAt)
 		}
@@ -372,7 +383,7 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 		if anchorFromReset {
 			effAnchorAt = b.ResetAt
 		}
-		dCost, _, dReqs, dUnp := p.measurePoolWindow(mine, pool, effAnchorAt, nowMs, rates, pricingMode)
+		dCost, _, dReqs, dUnp := p.measurePoolWindowDESC(mine, pool, effAnchorAt, nowMs, matcher, pricingMode)
 		lastRec := p.lastReconcile(acc.ID + "::" + b.Key)
 
 		projPct, projFrac, meta := usage.ProjectWindowQuota(
@@ -409,9 +420,13 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 			anchorAt, b.ResetAt, nowMs, cycCost, cycReqs, cycTok, projPct, projFrac, strat.FloorClampPct, meta)
 	}
 	if !changed {
+		p.recordLiveProjection(acc.ID, wm, nextResetAt)
 		return nil, false
 	}
-	return hostenv.MustMarshalJSON(q), true
+	out := hostenv.MustMarshalJSON(q)
+	wm.quotaHash = hashRawBytes(out)
+	p.recordLiveProjection(acc.ID, wm, nextResetAt)
+	return out, true
 }
 
 func (p *Plugin) ClearLiveQuota(_ context.Context, acc spi.StoredAccount) (json.RawMessage, bool) {

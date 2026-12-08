@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { KiroIcon } from "./KiroIcon";
-import { KiroPage } from "./KiroPage";
+const LazyKiroPage = React.lazy(() => import("./KiroPage").then((m) => ({ default: m.KiroPage })));
 
 export const KIRO_ROUTE_ID = "kiro";
 
@@ -20,5 +21,5 @@ export const kiroFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <KiroIcon size={size} />,
-  renderPage: () => <KiroPage />,
+  renderPage: () => <Suspense fallback={null}><LazyKiroPage /></Suspense>,
 };

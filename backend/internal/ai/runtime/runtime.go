@@ -60,6 +60,7 @@ type Runtime struct {
 
 	reconcileFlightMu sync.Mutex
 	reconcileFlight   map[string]*reconcileFlightCall
+	fastOvCache       fastOverviewCache
 
 	overviewDebounceMu sync.Mutex
 	overviewTimer      *time.Timer
@@ -349,6 +350,9 @@ func (r *Runtime) CloseWithContext(ctx context.Context) {
 		case <-ctx.Done():
 		}
 	}
+	if r.Usage != nil {
+		r.Usage.Close()
+	}
 	if r.Repo != nil {
 		_ = r.Repo.Close()
 	}
@@ -446,6 +450,7 @@ func (r *Runtime) InvalidateReconcileCache() {
 	r.mu.Lock()
 	r.reconcileCache = make(map[string]cachedClientState)
 	r.mu.Unlock()
+	r.fastOvCache.bumpReconcile()
 }
 
 func (r *Runtime) BroadcastProgress(ev spi.ProgressEvent) {

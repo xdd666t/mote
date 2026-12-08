@@ -24,18 +24,22 @@ func hasActiveSQLiteSidecar(dbPath string) bool {
 	return false
 }
 
-// openDirectReadOnlySQLite 对无活跃 WAL/Journal 的历史静止会话库以 immutable 只读零拷贝直开，
-// 避免把数 GB 历史 .db 拷贝到临时目录引发磁盘与杀毒软件实时扫描风暴。
+// openDirectReadOnlySQLite 优先以只读零拷贝直开会话 SQLite：
+// 1. 静止历史库（无活跃 WAL/Journal 且 3s 未修改）：使用 immutable=1 零锁直读；
+// 2. 活跃写入库（存在 -wal 或近期写入）：使用标准 mode=ro（不带 immutable）直接并发读最新已提交 WAL 帧，
+//    彻底消灭每 20s 将最高 256MB 活跃 .db 整库拷贝至 %TEMP% 的磁盘写入风暴；仅在锁死/异常时降级拷贝。
 func openDirectReadOnlySQLite(dbPath string) (*sql.DB, func(), error) {
 	st, err := os.Stat(dbPath)
 	if err != nil || st.IsDir() || st.Size() > convMaxSQLiteBytes {
 		return nil, nil, fmt.Errorf("invalid sqlite file")
 	}
-	// 刚在最近 3 秒内被修改过的文件保守走快照拷贝，防止写冲突。
-	if time.Since(st.ModTime()) < 3*time.Second || hasActiveSQLiteSidecar(dbPath) {
-		return nil, nil, fmt.Errorf("active sqlite requires snapshot copy")
+	isActive := time.Since(st.ModTime()) < 3*time.Second || hasActiveSQLiteSidecar(dbPath)
+	var dsn string
+	if isActive {
+		dsn = "file:" + filepath.ToSlash(dbPath) + "?mode=ro&_pragma=busy_timeout(300)&_pragma=query_only(ON)"
+	} else {
+		dsn = "file:" + filepath.ToSlash(dbPath) + "?mode=ro&immutable=1&_pragma=busy_timeout(500)"
 	}
-	dsn := "file:" + filepath.ToSlash(dbPath) + "?mode=ro&immutable=1&_pragma=busy_timeout(500)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, nil, err

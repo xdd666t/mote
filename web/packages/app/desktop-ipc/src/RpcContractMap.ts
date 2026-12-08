@@ -46,6 +46,7 @@ export interface CoreBackendEventTopicMap {
   "host.windowState": Record<string, unknown>;
   "host.appForeground": { reason?: string };
   "host.popoverRoute": { view: string; kind: string; platform?: string };
+  "host.popoverVisibility": { visible: boolean };
   "host.navigateRoute": { route: string; subTab?: string };
   "trace.updated": { updates: Record<string, string>; replace?: boolean };
   "settings.updated": Record<string, unknown>;

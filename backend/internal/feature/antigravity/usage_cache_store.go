@@ -32,9 +32,10 @@ type convCacheDelta struct {
 // 单文件变动仅更新 1 行（<5ms），彻底取代原先 37.5MB 巨石 JSON 全量序列化；
 // 每次事务结束后立即关闭句柄，避免常驻锁文件或 Windows 临时目录删除冲突。
 type convCacheStore struct {
-	ioMu     sync.Mutex
-	cacheDir string
-	dbPath   string
+	ioMu         sync.Mutex
+	cacheDir     string
+	dbPath       string
+	schemaInited bool
 }
 
 func newConvCacheStore(cacheDir string) *convCacheStore {
@@ -60,9 +61,12 @@ func (c *convCacheStore) openDB() (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	if err = initConvCacheSchema(db); err != nil {
-		_ = db.Close()
-		return nil, err
+	if !c.schemaInited {
+		if err = initConvCacheSchema(db); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		c.schemaInited = true
 	}
 	return db, nil
 }

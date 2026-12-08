@@ -83,6 +83,32 @@ export function usePlatformUsage(
 
   useEffect(() => {
     if (!normalizedKey || typeof env.backend?.subscribe !== "function") return;
+    const pendingPlats = new Set<string>();
+    let coalesceTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushInvalidations = () => {
+      coalesceTimer = null;
+      if (typeof document !== "undefined" && document.hidden) return;
+      const batch = Array.from(pendingPlats);
+      pendingPlats.clear();
+      for (const p of batch) {
+        void queryClient.invalidateQueries({ queryKey: platformUsageSummaryQueryKey(p) });
+      }
+    };
+    const scheduleInvalidate = (plat: string) => {
+      pendingPlats.add(plat);
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (coalesceTimer !== null) return;
+      coalesceTimer = setTimeout(flushInvalidations, 300);
+    };
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden && pendingPlats.size > 0) {
+        flushInvalidations();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+
     const offUsage = env.backend.subscribe("ai.usageUpdated", (payload) => {
       const evtPlat =
         payload && typeof payload === "object" && typeof payload.platform === "string"
@@ -104,7 +130,7 @@ export function usePlatformUsage(
           ? String((payload as { platform?: unknown }).platform).trim().toLowerCase()
           : "";
       if (evtPlat && targetsRef.current.includes(evtPlat)) {
-        void queryClient.invalidateQueries({ queryKey: platformUsageSummaryQueryKey(evtPlat) });
+        scheduleInvalidate(evtPlat);
       }
     });
     const offPrefs = env.backend.subscribe("ai.usagePrefsUpdated", (payload) => {
@@ -117,6 +143,10 @@ export function usePlatformUsage(
       }
     });
     return () => {
+      if (coalesceTimer !== null) clearTimeout(coalesceTimer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
       offUsage();
       offPlat();
       offPrefs();

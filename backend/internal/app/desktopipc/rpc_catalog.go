@@ -62,6 +62,7 @@ var EventTopicCatalog = []EventTopicEntry{
 	{Topic: "host.windowState", PayloadTS: "Record<string, unknown>"},
 	{Topic: "host.appForeground", PayloadTS: "{ reason?: string }"},
 	{Topic: "host.popoverRoute", PayloadTS: "{ view: string; kind: string; platform?: string }"},
+	{Topic: "host.popoverVisibility", PayloadTS: "{ visible: boolean }"},
 	{Topic: "host.navigateRoute", PayloadTS: "{ route: string; subTab?: string }"},
 	{Topic: "trace.updated", PayloadTS: "{ updates: Record<string, string>; replace?: boolean }"},
 	{Topic: "settings.updated", PayloadTS: "Record<string, unknown>"},

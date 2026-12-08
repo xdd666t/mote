@@ -90,29 +90,24 @@ func AnnotateCacheAnomalies(events []spi.UsageEvent) map[string]spi.CacheAnomaly
 		totalIn   int64
 		anomalous bool
 	}
-	lastByKey := make(map[string]prevState)
+	lastByConv := make(map[string]map[string]prevState)
 	for _, ev := range ordered {
 		if ev.Kind == "compaction" || ev.Role == "compaction" {
-			prefix := ev.ConversationID + "::"
-			for k := range lastByKey {
-				if strings.HasPrefix(k, prefix) {
-					delete(lastByKey, k)
-				}
-			}
+			delete(lastByConv, ev.ConversationID)
 			continue
 		}
 		if ev.Kind == "checkpoint" || ev.Role == "checkpoint" {
 			continue
 		}
 		modelID := NormalizeModelID(ev.Model)
-		key := ev.ConversationID + "::" + modelID
 		totalIn := ev.InputTokens + ev.CacheReadTokens
 		if totalIn <= 0 {
 			continue
 		}
 		curHit := math.Round((float64(ev.CacheReadTokens)/float64(totalIn)*100.0)*10) / 10
 		anomalous := false
-		if prev, ok := lastByKey[key]; ok && totalIn >= 4000 && float64(totalIn) >= float64(prev.totalIn)*0.6 {
+		convModels := lastByConv[ev.ConversationID]
+		if prev, ok := convModels[modelID]; ok && totalIn >= 4000 && float64(totalIn) >= float64(prev.totalIn)*0.6 {
 			gapMs := ev.TimestampMs - prev.tsMs
 			if gapMs >= 0 && gapMs <= 180_000 {
 				if prev.cache >= 4000 && prev.hit >= 50 {
@@ -141,7 +136,11 @@ func AnnotateCacheAnomalies(events []spi.UsageEvent) map[string]spi.CacheAnomaly
 			}
 		}
 		if totalIn >= 2000 {
-			lastByKey[key] = prevState{tsMs: ev.TimestampMs, cache: ev.CacheReadTokens, hit: curHit, totalIn: totalIn, anomalous: anomalous}
+			if convModels == nil {
+				convModels = make(map[string]prevState, 2)
+				lastByConv[ev.ConversationID] = convModels
+			}
+			convModels[modelID] = prevState{tsMs: ev.TimestampMs, cache: ev.CacheReadTokens, hit: curHit, totalIn: totalIn, anomalous: anomalous}
 		}
 	}
 	return out

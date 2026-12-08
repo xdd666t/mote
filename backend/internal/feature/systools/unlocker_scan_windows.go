@@ -23,6 +23,7 @@ var (
 	ulKernel32                    = syscall.NewLazyDLL("kernel32.dll")
 	ulPsapi                       = syscall.NewLazyDLL("psapi.dll")
 	procNtQuerySystemInformation  = ulNtdll.NewProc("NtQuerySystemInformation")
+	procNtQueryInformationFile    = ulNtdll.NewProc("NtQueryInformationFile")
 	procRmStartSession            = ulRstrtmgr.NewProc("RmStartSession")
 	procRmRegisterResources       = ulRstrtmgr.NewProc("RmRegisterResources")
 	procRmGetList                 = ulRstrtmgr.NewProc("RmGetList")
@@ -317,7 +318,7 @@ func collectSampleFilesInDir(root string, limit int) []string {
 	return files
 }
 
-func scanWithNTHandles(ctx context.Context, target string, isDir bool, elevated bool, procMap map[int]*LockingProcessInfo) {
+func scanWithNTHandles(ctx context.Context, target string, isDir bool, elevated bool, procMap map[int]*LockingProcessInfo, allowedPIDs map[int]struct{}) {
 	// 通过当前进程内真实打开的文件探测当前 Windows 内核的 File ObjectTypeIndex
 	exePath, _ := os.Executable()
 	probeFile, err := os.Open(exePath)
@@ -355,6 +356,11 @@ func scanWithNTHandles(ctx context.Context, target string, isDir bool, elevated 
 		pid := int(e.UniqueProcessID)
 		if pid <= 4 || pid == os.Getpid() {
 			continue
+		}
+		if len(allowedPIDs) > 0 {
+			if _, ok := allowedPIDs[pid]; !ok {
+				continue
+			}
 		}
 		byPID[pid] = append(byPID[pid], e)
 	}
@@ -407,7 +413,11 @@ func queryExtendedSystemHandles() ([]systemHandleTableEntryEx, error) {
 }
 
 func getFinalPathByHandle(h windows.Handle) string {
-	buf := make([]uint16, 512)
+	var buf [512]uint16
+	return getFinalPathByHandleBuf(h, buf[:])
+}
+
+func getFinalPathByHandleBuf(h windows.Handle, buf []uint16) string {
 	n, _, _ := procGetFinalPathNameByHandleW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0)
 	if n == 0 {
 		return ""

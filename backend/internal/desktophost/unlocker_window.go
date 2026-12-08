@@ -59,6 +59,7 @@ func (m *UnlockerWindowManager) OpenUnlocker(baseURL string, targetPath string) 
 
 	opts := buildUnlockerWindowOptions(baseURL, cleanTarget, m.useEmbeddedFrontend)
 	win := mygo.NewWindow(opts)
+	registerActiveDesktopWindow(win)
 	win.SetAlwaysOnTop(true)
 	win.OnReadyToShow(func() {
 		presentUnlockerWindow(win)

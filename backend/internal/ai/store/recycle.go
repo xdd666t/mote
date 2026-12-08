@@ -128,11 +128,7 @@ func (r *Repository) ListRecycled(ctx context.Context, platform string) ([]spi.R
 }
 
 func (r *Repository) CountRecycled(ctx context.Context) int {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	var n int
-	_ = r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_recycle_bin`).Scan(&n)
-	return n
+	return r.countRecycledCached(ctx)
 }
 
 func (r *Repository) ListRecycledEntries(ctx context.Context, ids []string) ([]StoredRecycledEntry, error) {

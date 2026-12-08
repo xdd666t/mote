@@ -195,6 +195,10 @@ func SumEventsWindow(
 	rates []spi.PricingRate,
 	pricingMode string,
 ) (cost float64, tokens int64, reqs, unpriced int) {
+	if len(events) == 0 {
+		return 0, 0, 0, 0
+	}
+	matcher := NewRateMatcher(rates)
 	for _, ev := range events {
 		if matchFn != nil && !matchFn(ev) {
 			continue
@@ -212,7 +216,7 @@ func SumEventsWindow(
 		}
 		if ev.CostUsd != nil && *ev.CostUsd > 0 {
 			cost += *ev.CostUsd
-		} else if c, ok := EstimateEventCost(ev, rates, pricingMode); ok && c > 0 {
+		} else if c, ok := EstimateEventCostWithMatcher(ev, "", matcher, pricingMode); ok && c > 0 {
 			cost += c
 		} else if ev.Status != "error" {
 			unpriced++

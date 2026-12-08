@@ -109,6 +109,7 @@ func (m *WebViewManager) OpenWindow(targetURL string) error {
 
 	iconPNG := m.windowIconPNG()
 	win := mygo.NewWindow(opts)
+	registerActiveDesktopWindow(win)
 	_ = win.SetIcon(iconPNG)
 	win.OnReadyToShow(func() {
 		_ = win.SetIcon(iconPNG)

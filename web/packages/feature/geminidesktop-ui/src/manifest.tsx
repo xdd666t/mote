@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { GeminiDesktopIcon } from "./GeminiDesktopIcon";
-import { GeminiDesktopPage } from "./GeminiDesktopPage";
+const LazyGeminiDesktopPage = React.lazy(() => import("./GeminiDesktopPage").then((m) => ({ default: m.GeminiDesktopPage })));
 
 export const GEMINIDESKTOP_ROUTE_ID = "geminidesktop";
 
@@ -20,5 +21,5 @@ export const geminidesktopFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <GeminiDesktopIcon size={size} />,
-  renderPage: () => <GeminiDesktopPage />,
+  renderPage: () => <Suspense fallback={null}><LazyGeminiDesktopPage /></Suspense>,
 };

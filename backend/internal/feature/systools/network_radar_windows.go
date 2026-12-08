@@ -9,10 +9,12 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
-	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"mote/backend/internal/core/process"
 )
 
 var (
@@ -429,28 +431,13 @@ func readExtendedTcp6Rows() []mibTcp6RowOwnerPid {
 }
 
 func snapshotProcessNames() map[uint32]string {
-	out := map[uint32]string{
-		0: "System Idle",
-		4: "System",
-	}
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return out
-	}
-	defer windows.CloseHandle(snap)
-
-	var pe windows.ProcessEntry32
-	pe.Size = uint32(unsafe.Sizeof(pe))
-	if err := windows.Process32First(snap, &pe); err != nil {
-		return out
-	}
-	for {
-		name := strings.TrimSpace(windows.UTF16ToString(pe.ExeFile[:]))
-		if name != "" {
-			out[pe.ProcessID] = name
-		}
-		if err := windows.Process32Next(snap, &pe); err != nil {
-			break
+	metrics := process.SnapshotProcessMetrics(450 * time.Millisecond)
+	out := make(map[uint32]string, len(metrics)+2)
+	out[0] = "System Idle"
+	out[4] = "System"
+	for _, m := range metrics {
+		if m.Name != "" {
+			out[m.PID] = m.Name
 		}
 	}
 	return out

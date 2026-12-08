@@ -38,9 +38,11 @@ type convDBScanner struct {
 	loaded       bool
 	fileCache    map[string]convFileEntry
 	archiveConvs map[string][]spi.UsageEvent
-	lastScanAt   int64
-	cached       []spi.UsageEvent
-	cachedFound  bool
+	lastScanAt     int64
+	lastPruneAt    int64
+	cached         []spi.UsageEvent
+	cachedFound    bool
+	cachedBoundSig string
 
 	scanFlightMu sync.Mutex
 	scanFlight   *convScanCall
@@ -248,6 +250,15 @@ func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, bo
 		}
 	}
 
+	var boundSigB strings.Builder
+	for _, b := range sources {
+		boundSigB.WriteString(strings.ToLower(b.Dir))
+		boundSigB.WriteByte('=')
+		boundSigB.WriteString(b.AccountKey)
+		boundSigB.WriteByte('|')
+	}
+	boundSig := boundSigB.String()
+
 	// 2. 短锁比对内存缓存，挑出真正需要重新解析的变更/冷文件列表。
 	s.mu.Lock()
 	cachedHits := make(map[string][]spi.UsageEvent, len(candidates))
@@ -259,6 +270,19 @@ func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, bo
 		} else {
 			toParse = append(toParse, cand)
 		}
+	}
+	// 零变更快速短路：无新增/修改/删除文件且绑定目录与过期修剪窗口未变，直接复用已排序缓存（跳过 20k 事件重建与 sort.Slice）。
+	if !forceAll &&
+		len(toParse) == 0 &&
+		len(activePaths) == len(s.fileCache) &&
+		s.cached != nil &&
+		s.cachedFound == foundLocal &&
+		s.cachedBoundSig == boundSig &&
+		s.lastPruneAt > 0 && nowMs-s.lastPruneAt < 3600*1000 {
+		s.lastScanAt = nowMs
+		out := s.cached
+		s.mu.Unlock()
+		return out, foundLocal
 	}
 	s.mu.Unlock()
 
@@ -354,7 +378,9 @@ func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, bo
 
 	s.cached = all
 	s.cachedFound = foundLocal
+	s.cachedBoundSig = boundSig
 	s.lastScanAt = nowMs
+	s.lastPruneAt = nowMs
 	s.mu.Unlock()
 
 	// 5. 锁外执行增量 SQLite 单行持久化（仅在有文件变动时触发，耗时 <5ms）。
