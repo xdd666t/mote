@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   CheckCircle2,
@@ -256,12 +256,21 @@ const RESUME_MODE_OPTIONS: readonly {
   },
 ];
 
+const MIN_CUSTOM_RELAYS = 1;
+const MAX_CUSTOM_RELAYS = 100;
+
 const MAX_RELAY_PRESETS: readonly { readonly value: number; readonly label: string }[] = [
   { value: 2, label: "2 次" },
   { value: 3, label: "3 次 推荐" },
   { value: 5, label: "5 次" },
   { value: 8, label: "8 次" },
 ];
+const MAX_RELAY_PRESET_VALUES = new Set(MAX_RELAY_PRESETS.map((p) => p.value));
+
+function clampRelayCount(v: number): number {
+  if (!Number.isFinite(v)) return 3;
+  return Math.max(MIN_CUSTOM_RELAYS, Math.min(MAX_CUSTOM_RELAYS, Math.floor(v)));
+}
 
 export const AutoSwitchTaskResumeCard: React.FC<{
   readonly displayName: string;
@@ -277,8 +286,19 @@ export const AutoSwitchTaskResumeCard: React.FC<{
       : "auto";
   const maxRelays =
     tunables.autoResumeMaxRelays && tunables.autoResumeMaxRelays > 0
-      ? tunables.autoResumeMaxRelays
+      ? clampRelayCount(tunables.autoResumeMaxRelays)
       : 3;
+  const isPresetRelay = MAX_RELAY_PRESET_VALUES.has(maxRelays);
+  const [customRelayDraft, setCustomRelayDraft] = useState<string>(() =>
+    isPresetRelay ? "" : String(maxRelays),
+  );
+  const [editingCustomRelay, setEditingCustomRelay] = useState(false);
+
+  useEffect(() => {
+    if (!editingCustomRelay) {
+      setCustomRelayDraft(isPresetRelay ? "" : String(maxRelays));
+    }
+  }, [editingCustomRelay, isPresetRelay, maxRelays]);
   const includeGit = tunables.autoResumeIncludeGit !== false;
 
   const resumeBadgeTone = !lastResume
@@ -421,7 +441,7 @@ export const AutoSwitchTaskResumeCard: React.FC<{
                   防止异常死循环任务连续烧光全部备用账号，达上限自动暂停并提醒确认
                 </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {MAX_RELAY_PRESETS.map((p) => {
                   const active = maxRelays === p.value;
                   return (
@@ -430,7 +450,11 @@ export const AutoSwitchTaskResumeCard: React.FC<{
                       type="button"
                       data-testid={`resume-max-relays-${p.value}`}
                       aria-pressed={active}
-                      onClick={() => onPatchImmediate({ autoResumeMaxRelays: p.value })}
+                      onClick={() => {
+                        setEditingCustomRelay(false);
+                        setCustomRelayDraft("");
+                        onPatchImmediate({ autoResumeMaxRelays: p.value });
+                      }}
                       className="mote-focus-ring inline-flex h-7 items-center whitespace-nowrap rounded-[7px] px-2.5 text-[11px] font-medium cursor-pointer transition-colors"
                       style={{
                         backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
@@ -442,6 +466,76 @@ export const AutoSwitchTaskResumeCard: React.FC<{
                     </button>
                   );
                 })}
+                <label
+                  data-testid="resume-max-relays-custom-box"
+                  title="自定义 1-100 次"
+                  className="inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[11px] font-medium cursor-text transition-colors focus-within:ring-2 focus-within:ring-[var(--mote-accent)]/25"
+                  style={{
+                    backgroundColor: !isPresetRelay ? "var(--mote-accent-soft)" : "var(--mote-surface)",
+                    color: !isPresetRelay ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                    border: !isPresetRelay ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+                  }}
+                >
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    data-testid="resume-max-relays-custom-input"
+                    aria-label="自定义连续接力熔断次数"
+                    placeholder="自定义"
+                    value={customRelayDraft}
+                    onFocus={() => setEditingCustomRelay(true)}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, "");
+                      if (!digits) {
+                        setCustomRelayDraft("");
+                        return;
+                      }
+                      const parsed = Number.parseInt(digits, 10);
+                      if (parsed <= 0) {
+                        setCustomRelayDraft(digits);
+                        return;
+                      }
+                      const clamped = clampRelayCount(parsed);
+                      setCustomRelayDraft(String(clamped));
+                      onPatchDebounced({ autoResumeMaxRelays: clamped });
+                    }}
+                    onBlur={() => {
+                      setEditingCustomRelay(false);
+                      if (!customRelayDraft) {
+                        setCustomRelayDraft(isPresetRelay ? "" : String(maxRelays));
+                        return;
+                      }
+                      const parsed = Number.parseInt(customRelayDraft, 10);
+                      const clamped = clampRelayCount(parsed);
+                      if (clamped !== maxRelays) {
+                        onPatchImmediate({ autoResumeMaxRelays: clamped });
+                      }
+                      setCustomRelayDraft(MAX_RELAY_PRESET_VALUES.has(clamped) ? "" : String(clamped));
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        const parsed = Number.parseInt(customRelayDraft, 10);
+                        if (Number.isFinite(parsed)) {
+                          const clamped = clampRelayCount(parsed);
+                          onPatchImmediate({ autoResumeMaxRelays: clamped });
+                          setCustomRelayDraft(MAX_RELAY_PRESET_VALUES.has(clamped) ? "" : String(clamped));
+                        }
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    className="w-11 bg-transparent text-center font-mono text-[11px] font-medium tabular-nums outline-none placeholder:font-sans placeholder:text-[var(--mote-text-tertiary)]"
+                    style={{
+                      color: !isPresetRelay ? "var(--mote-accent)" : "var(--mote-text-primary)",
+                    }}
+                  />
+                  <span
+                    className="select-none text-[11px]"
+                    style={{ color: !isPresetRelay ? "var(--mote-accent)" : "var(--mote-text-tertiary)" }}
+                  >
+                    次
+                  </span>
+                </label>
               </div>
             </div>
 

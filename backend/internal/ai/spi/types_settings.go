@@ -164,7 +164,7 @@ type PercentAutoSwitchConfig struct {
 	AutoResumeEnabled     bool     `json:"autoResumeEnabled,omitempty"`     // 切号后自动续跑中断任务
 	AutoResumeMode        string   `json:"autoResumeMode,omitempty"`        // auto | direct_only | handoff_only
 	AutoResumePrompt      string   `json:"autoResumePrompt,omitempty"`      // 自定义续跑提示词
-	AutoResumeMaxRelays   int      `json:"autoResumeMaxRelays,omitempty"`   // 1..10, 默认 3
+	AutoResumeMaxRelays   int      `json:"autoResumeMaxRelays,omitempty"`   // 1..100, 默认 3
 	AutoResumeIncludeGit  *bool    `json:"autoResumeIncludeGit,omitempty"`  // 默认 true：附带工作区 Git 变更清单
 	RestartOnAutoSwitch   bool     `json:"restartOnAutoSwitch"`
 }
