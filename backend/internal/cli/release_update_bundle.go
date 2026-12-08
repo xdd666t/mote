@@ -269,6 +269,13 @@ func FinalizeReleaseManifests(repoRoot, assetsDir, version string) int {
 	dir := strings.TrimSpace(assetsDir)
 	if dir == "" {
 		dir = filepath.Join(repoRoot, "dist", "installer")
+	} else if !filepath.IsAbs(dir) {
+		if _, statErr := os.Stat(dir); statErr != nil {
+			repoRel := filepath.Join(repoRoot, dir)
+			if _, relErr := os.Stat(repoRel); relErr == nil {
+				dir = repoRel
+			}
+		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {

@@ -388,3 +388,34 @@ func TestBuildUpdateBundleCommandFallsBackToChangelogNotes(t *testing.T) {
 		t.Fatalf("unexpected manifest notes fallback: %+v", m)
 	}
 }
+
+func TestFinalizeReleaseManifestsResolvesRepoRelativeDir(t *testing.T) {
+	root := t.TempDir()
+	assetsDir := filepath.Join(root, "dist", "final-manifests")
+	if err := os.MkdirAll(assetsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(assetsDir, "Mote-0.1.79-darwin-arm64.dmg"), []byte("arm64-dmg"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(assetsDir, "Mote-0.1.79-darwin-amd64.dmg"), []byte("amd64-dmg"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := FinalizeReleaseManifests(root, "dist/final-manifests", "0.1.79"); code != 0 {
+		t.Fatalf("FinalizeReleaseManifests failed: %d", code)
+	}
+	sumsRaw, err := os.ReadFile(filepath.Join(assetsDir, "SHA256SUMS.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(sumsRaw), "Mote-0.1.79-darwin-arm64.dmg") || !strings.Contains(string(sumsRaw), "Mote-0.1.79-darwin-amd64.dmg") {
+		t.Fatalf("unexpected SHA256SUMS.txt:\n%s", string(sumsRaw))
+	}
+	caskRaw, err := os.ReadFile(filepath.Join(assetsDir, "mote.rb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(caskRaw), "REPLACE_WITH_") {
+		t.Fatalf("mote.rb still contains placeholder SHA:\n%s", string(caskRaw))
+	}
+}

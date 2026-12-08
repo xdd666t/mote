@@ -455,7 +455,7 @@ jobs:
             -o -name "*.AppImage" \
             -o -name "Mote-*.tar.gz" \
           \) -exec cp -f {} dist/final-manifests/ \;
-          go -C backend run ./cmd/mote-cli release finalize-manifests --dir dist/final-manifests --version "${{ needs.build-web.outputs.version }}"
+          go -C backend run ./cmd/mote-cli release finalize-manifests --dir "$PWD/dist/final-manifests" --version "${{ needs.build-web.outputs.version }}"
 
       - name: Upload merged SHA256SUMS.txt & mote.rb to GitHub Release
         if: ${{ !inputs.dry_run }}
