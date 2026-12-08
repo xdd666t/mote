@@ -241,7 +241,11 @@ func BuildUpdateBundleCommand(repoRoot, target, version, notes string, forceUpda
 			return 1
 		}
 	}
-	files, err := buildMygoUpdateBundleForTarget(repoRoot, target, "", ver, notes, forceUpdate)
+	resolvedNotes := strings.TrimSpace(notes)
+	if resolvedNotes == "" {
+		resolvedNotes = extractChangelogNotesForVersion(repoRoot, ver)
+	}
+	files, err := buildMygoUpdateBundleForTarget(repoRoot, target, "", ver, resolvedNotes, forceUpdate)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[release build-update-bundle] %v\n", err)
 		return 1

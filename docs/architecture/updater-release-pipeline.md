@@ -22,24 +22,27 @@ go -C backend run ./cmd/mote-cli release keygen
 仓库已内置两条公开流水线，让用户在安装会接触 OAuth Token 的桌面端前能够独立验证二进制来源：
 
 - **持续集成（`.github/workflows/ci.yml`）**：每次向 `main` 推送或提交 PR 自动在 `windows-latest` 执行 `arch check`、`changelog check`、Go `-race` 全量单测（含 Windows DPAPI 实测）、前端 `typecheck` / `test`、零 CGO `Mote.exe` 编译、`--smoke-verify`（硬校验 `vault.key` 为 `dpapi:v1:`）与 Inno Setup 安装包验证，并上传 `SHA256SUMS.txt` 供审计。
-- **透明发版（`.github/workflows/release.yml`）**：推送 `v<version>` Tag（或在 GitHub Actions 手动运行 `Release`）后自动执行全量门禁、构建 `Mote-Setup-<version>.exe`、使用 Repository Secret `MYGO_UPDATER_PRIVATE_KEY` 签发 Ed25519 热更新归档、生成 `SHA256SUMS.txt`、签发 **GitHub Artifact Attestations（SLSA Build Provenance）** 并自动发布 GitHub Release。
+- **透明发版（`.github/workflows/release.yml`）**：支持**推送 `v<version>` Tag 自动触发**或**手动运行 `Release`（`workflow_dispatch`）**，并行在 Windows / macOS（`arm64` + `amd64`）/ Linux（`amd64` + `arm64`）云端构建全平台安装包（`.exe` / 便携 `.zip` / `.dmg` / `.deb` / `.rpm` / `.AppImage`）、使用 Repository Secret `MYGO_UPDATER_PRIVATE_KEY` 签发三端 Ed25519 热更新归档、签发 **GitHub Artifact Attestations（SLSA Build Provenance）**，最后统一汇总三端 `SHA256SUMS.txt` 与真实哈希的 Homebrew Cask `mote.rb` 并发布至 GitHub Release。
 
 ### 首次在仓库启用 CI 发版（只需一次）
 
 1. 在 GitHub 仓库进入 **Settings → Secrets and variables → Actions → New repository secret**。
-2. 新建名为 `MYGO_UPDATER_PRIVATE_KEY` 的 Secret，值填本机 `config/update-keys/mygo-update.key` 中的单行 Base64 Ed25519 私钥。
-3. 发版流程：
-   ```powershell
-   # 1. 日常开发向待发版本累积一条或多条面向用户的更新说明（不提前递增版本号）
-   go -C backend run ./cmd/mote-cli changelog add "新增：某项用户可见能力" "修复：某项交互异常"
+2. 新建名为 `MYGO_UPDATER_PRIVATE_KEY` 的 Secret，值填本机 `config/update-keys/mygo-update.key` 中的单行 Base64 Ed25519 私钥（可选配 `APPLE_SIGN_IDENTITY` / `APPLE_NOTARY_PROFILE` 以启用 macOS Apple 公证）。
+3. 日常三端发版流程（任选其一）：
+   - **一键封版并云端发布三端包**：先通过 `mote-cli changelog add` 累积条目并提交代码，再执行 `docs/installer/a_publish_cloud_release.bat -Bump`（或直接双击 `docs/installer/a_publish_cloud_release.bat` 为当前版本触发云端三端打包）。
+   - **标准 Git Tag 触发**：
+     ```powershell
+     # 1. 日常开发向待发版本累积面向用户的更新说明（不提前递增版本号）
+     go -C backend run ./cmd/mote-cli changelog add "新增：某项用户可见能力" "修复：某项交互异常"
 
-   # 2. 准备云端 CI 发版前，执行封版推进版本号（自动同步 version.properties / mygo.config.ts / web/package.json）
-   go -C backend run ./cmd/mote-cli changelog bump
+     # 2. 封版推进版本号（自动同步 version.properties / mygo.config.ts / web/package.json）
+     go -C backend run ./cmd/mote-cli changelog bump
 
-   # 3. 提交推送后在 GitHub Actions 手动运行 Release 工作流（workflow_dispatch）
-   git commit -am "release: v<version>"
-   git push origin main
-   ```
+     # 3. 提交并推送对应 v<version> 标签即可自动触发三端打包发布
+     git commit -am "chore(release): bump version to v<version>"
+     git tag v<version>
+     git push origin main --tags
+     ```
 4. 用户侧验签命令：
    ```powershell
    gh attestation verify Mote-Setup-<version>.exe --repo xdd666t/mote

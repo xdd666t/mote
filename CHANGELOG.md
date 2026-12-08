@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release --bump-version`（或双击 `docs/installer/a_publish_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`，并完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`--no-bump`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.1.80 (2026-12-08)
+- 优化：完善 Windows、macOS 与 Linux 三大平台云端自动发版流程，支持标签自动触发、一键云端触发及三端热更新说明同步
+
 ## v0.1.79 (2026-12-08)
 - 优化：完善 T3 Code Provider 绑定与本地用量查询的强类型接口契约，并同步更新 16 平台架构协作文档
 - 修复：修正 Linux 与 macOS 启动独立客户端及子进程时大小写代理环境变量残留问题
@@ -99,6 +102,3 @@
 - 修复：开机自启实时核验 Windows 启动项状态并支持路径漂移自动修复、系统禁用提示、登录早期托盘重试补挂与卸载清理
 - 新增：开机自启支持自由切换「启动后静默驻留托盘」或开机直接显示主窗口
 - 优化：重新设计设置页，将原「托盘与源」更名为「常规」并调整为默认首屏，升级外观实时预览与诊断日志筛选复制体验
-
-## v0.1.69 (2026-12-07)
-- 移除侧边栏导航项右键快速移除的提示文案与交互逻辑，侧边栏项的固定与移除统一由百宝箱工作台管理；清理 SideNavItemButton、SideNav、ShellPage、ShellContracts、ShellSpecs、shellStore、index.ts 中的右键移除状态与样式定义并更新 SideNav 单测（涉及 web/packages/app/shell/src/{SideNavItemButton,SideNav,ShellPage,ShellContracts,ShellSpecs,shellStore,index}.ts* 及 __tests__/SideNav.test.tsx）

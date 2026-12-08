@@ -348,3 +348,43 @@ func TestBuildStopProcessesInRootScriptScopesToTargetDir(t *testing.T) {
 		t.Fatalf("StopMoteProcesses on empty temp dir returned %d, want 0", code)
 	}
 }
+
+func TestBuildUpdateBundleCommandFallsBackToChangelogNotes(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "version.properties"), []byte("version=0.1.79\nforceUpdate=false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "mygo.config.ts"), []byte("import { defineConfig } from \"mygo-cli\";\n\nexport default defineConfig({\n  name: \"Mote\",\n  version: \"0.1.79\",\n});\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "CHANGELOG.md"), []byte("# CHANGELOG\n\n## v0.1.80 (2026-12-09)\n- 新增：待发条目\n\n## v0.1.79 (2026-12-08)\n- 优化：三端热更新说明同步\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := GenerateMygoUpdateKeypair(root, false); code != 0 {
+		t.Fatalf("GenerateMygoUpdateKeypair failed: %d", code)
+	}
+	linuxDir := filepath.Join(root, "dist", "linux-amd64")
+	if err := os.MkdirAll(linuxDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(linuxDir, "mote"), []byte("fake-linux-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := BuildUpdateBundleCommand(root, "linux-amd64", "0.1.79", "", false); code != 0 {
+		t.Fatalf("BuildUpdateBundleCommand failed: %d", code)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "dist", "update", "update-linux-amd64.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Version string `json:"version"`
+		Notes   string `json:"notes"`
+	}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Version != "0.1.79" || m.Notes != "- 优化：三端热更新说明同步" {
+		t.Fatalf("unexpected manifest notes fallback: %+v", m)
+	}
+}
