@@ -531,6 +531,7 @@ type PlatformRecoveryRunResult struct {
 // UsageRecoveryRunResult 汇总一次扫描恢复请求的全部平台产出。
 type UsageRecoveryRunResult struct {
 	Scope             string                      `json:"scope"`
+	Cancelled         bool                        `json:"cancelled,omitempty"`
 	ForceReparse      bool                        `json:"forceReparse"`
 	CompletedAtMs     int64                       `json:"completedAtMs"`
 	TotalEvents       int                         `json:"totalEvents"`

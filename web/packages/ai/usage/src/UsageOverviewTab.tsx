@@ -40,6 +40,7 @@ export interface UsageOverviewTabProps {
   readonly onChangeHeatmapMetric?: (metric: HeatmapMetric) => void;
   readonly onToggleModelFilter: (modelId: string) => void;
   readonly onTriggerRecoveryScan?: () => void;
+  readonly onCancelRecoveryScan?: () => void;
   readonly onDrillDown: (opts: { tab: "requests" | "errors"; modelGroup?: string }) => void;
 }
 
@@ -70,6 +71,7 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
   onChangeHeatmapMetric,
   onToggleModelFilter,
   onTriggerRecoveryScan,
+  onCancelRecoveryScan,
   onDrillDown,
 }) => {
   if (loading && !dashboard) {
@@ -180,8 +182,8 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
           <button
             type="button"
             data-testid="usage-overview-recovery-btn"
-            disabled={recoveryScanning}
-            onClick={onTriggerRecoveryScan}
+            disabled={recoveryScanning && !onCancelRecoveryScan}
+            onClick={recoveryScanning ? onCancelRecoveryScan : onTriggerRecoveryScan}
             className="mote-focus-ring inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-medium cursor-pointer transition-colors disabled:opacity-50"
             style={{
               backgroundColor: "var(--mote-warning-soft)",
@@ -190,7 +192,7 @@ export const UsageOverviewTab: React.FC<UsageOverviewTabProps> = ({
             }}
           >
             {recoveryScanning
-              ? "正在重建归属..."
+              ? "终止重建归属"
               : `${dashboard.unattributedCount} 条历史未归属 · 重建归属`}
           </button>
         )}

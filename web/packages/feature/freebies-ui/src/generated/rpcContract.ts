@@ -5,6 +5,7 @@ declare module "@mote/app-desktop-ipc" {
     "freebies.snapshot": { req: Record<string, never>; resp: Record<string, unknown> };
     "freebies.triggerAICheckinAll": { req: { platformId: string }; resp: Record<string, unknown> };
     "freebies.runAllDueCheckins": { req: Record<string, never>; resp: Record<string, unknown> };
+    "freebies.cancelTask": { req: { taskId: string }; resp: { ok: boolean } };
     "freebies.refreshFeeds": { req: { feedId?: string; force?: boolean }; resp: { results: unknown[] } };
     "freebies.upsertFeed": { req: Record<string, unknown>; resp: Record<string, unknown> };
     "freebies.deleteFeed": { req: { id: string }; resp: { ok: boolean } };

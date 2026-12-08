@@ -548,10 +548,8 @@ func BuildStandardSummary(platformID string, accs []spi.StoredAccount, activeID 
 		switch p.Health {
 		case "healthy":
 			sum.Healthy++
-		case "low", "expiring":
-			sum.LowQuota++
-		case "reauth", "abnormal":
-			sum.NeedsReauth++
+		case "abnormal":
+			sum.Abnormal++
 		}
 		if p.CanCheckin {
 			sum.CheckinCapable++
@@ -562,7 +560,7 @@ func BuildStandardSummary(platformID string, accs []spi.StoredAccount, activeID 
 		if a.ID == activeID {
 			cp := p
 			sum.ActiveAccount = &cp
-		} else if p.CanSwitch && p.Health != "reauth" && p.Health != "abnormal" {
+		} else if p.CanSwitch && p.Health != "abnormal" {
 			if bestRec == nil || p.Score > bestRec.Score {
 				cp := p
 				bestRec = &cp

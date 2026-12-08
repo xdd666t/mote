@@ -25,7 +25,7 @@ type DoctorReport struct {
 	PlatformCount    int    `json:"platformCount"`
 	TotalAccounts    int    `json:"totalAccounts"`
 	HealthyAccounts  int    `json:"healthyAccounts"`
-	LowQuotaAccounts int    `json:"lowQuotaAccounts"`
+	AbnormalAccounts int    `json:"abnormalAccounts"`
 	DetectedClients  int    `json:"detectedClients"`
 	Error            string `json:"error,omitempty"`
 }
@@ -37,8 +37,7 @@ type PlatformSummaryItem struct {
 	ShortName           string `json:"shortName"`
 	TotalAccounts       int    `json:"totalAccounts"`
 	HealthyAccounts     int    `json:"healthyAccounts"`
-	LowQuotaAccounts    int    `json:"lowQuotaAccounts"`
-	NeedsReauthAccounts int    `json:"needsReauthAccounts"`
+	AbnormalAccounts    int    `json:"abnormalAccounts"`
 	ActiveAccountID     string `json:"activeAccountId,omitempty"`
 	ActiveLabel         string `json:"activeLabel,omitempty"`
 	ClientDetected      bool   `json:"clientDetected"`
@@ -147,7 +146,7 @@ func FetchDoctorReport(ctx context.Context, dataDir string) DoctorReport {
 	report.PlatformCount = len(ov.Platforms)
 	report.TotalAccounts = ov.TotalAccounts
 	report.HealthyAccounts = ov.HealthyAccounts
-	report.LowQuotaAccounts = ov.LowQuotaAccounts
+	report.AbnormalAccounts = ov.AbnormalAccounts
 	report.DetectedClients = ov.DetectedClients
 	return report
 }
@@ -176,8 +175,7 @@ func FetchPlatforms(ctx context.Context, dataDir string) ([]PlatformSummaryItem,
 			ShortName:           card.Descriptor.ShortName,
 			TotalAccounts:       card.Summary.Total,
 			HealthyAccounts:     card.Summary.Healthy,
-			LowQuotaAccounts:    card.Summary.LowQuota,
-			NeedsReauthAccounts: card.Summary.NeedsReauth,
+			AbnormalAccounts:    card.Summary.Abnormal,
 			ActiveAccountID:     card.ActiveAccountID,
 			ActiveLabel:         activeLabel,
 			ClientDetected:      card.Client.Detected,
@@ -381,8 +379,8 @@ func RunDoctorCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "Mote 后台已连接 (v%s, PID=%d, %s)\n", report.AppVersion, report.PID, report.BaseURL)
 	fmt.Fprintf(stdout, "数据目录: %s\n", report.DataDir)
-	fmt.Fprintf(stdout, "已注册平台: %d | 账号总数: %d (健康 %d / 低配额 %d) | 已探测客户端: %d\n",
-		report.PlatformCount, report.TotalAccounts, report.HealthyAccounts, report.LowQuotaAccounts, report.DetectedClients)
+	fmt.Fprintf(stdout, "已注册平台: %d | 账号总数: %d (健康 %d / 异常 %d) | 已探测客户端: %d\n",
+		report.PlatformCount, report.TotalAccounts, report.HealthyAccounts, report.AbnormalAccounts, report.DetectedClients)
 	return 0
 }
 

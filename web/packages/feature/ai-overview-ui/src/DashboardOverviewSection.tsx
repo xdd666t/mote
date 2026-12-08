@@ -213,11 +213,8 @@ export const DashboardOverviewSection: React.FC<DashboardOverviewSectionProps> =
           <div className="flex flex-wrap items-center gap-3">
             <StatPill label="纳管账号" value={String(overview.totalAccounts)} />
             <StatPill label="健康" value={String(overview.healthyAccounts)} tone="success" />
-            {overview.lowQuotaAccounts > 0 && (
-              <StatPill label="低额预警" value={String(overview.lowQuotaAccounts)} tone="warning" />
-            )}
-            {overview.needsReauthAccounts > 0 && (
-              <StatPill label="待处理" value={String(overview.needsReauthAccounts)} tone="danger" />
+            {overview.abnormalAccounts > 0 && (
+              <StatPill label="异常" value={String(overview.abnormalAccounts)} tone="danger" />
             )}
             {extraBadges.map((item) => (
               <StatPill

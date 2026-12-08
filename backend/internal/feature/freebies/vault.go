@@ -137,6 +137,9 @@ func (rt *Runtime) probeVaultKeyInternal(ctx context.Context, id string, notify 
 	resp, err := client.Do(req)
 	rec.LastProbeAt = nowMs
 	if err != nil {
+		if ctx.Err() != nil {
+			return toVaultKeyView(rec), ctx.Err() // 被终止的探测不计入失败、不落盘
+		}
 		rec.Status = "error"
 		rec.LastLatencyMs = 0
 		rec.LastError = scrubLogMessage(err.Error())
@@ -217,6 +220,8 @@ func (rt *Runtime) ProbeAllVaultKeys(ctx context.Context) (int, int, error) {
 	if len(keys) < workers {
 		workers = len(keys)
 	}
+	runCtx, finish := rt.tasks.Register(ctx, TaskProbeAllVaultKeys)
+	defer finish()
 	jobs := make(chan string, len(keys))
 	for _, k := range keys {
 		jobs <- k.ID
@@ -230,10 +235,10 @@ func (rt *Runtime) ProbeAllVaultKeys(ctx context.Context) (int, int, error) {
 		go func() {
 			defer wg.Done()
 			for id := range jobs {
-				if ctx.Err() != nil {
+				if runCtx.Err() != nil {
 					return
 				}
-				v, _ := rt.probeVaultKeyInternal(ctx, id, false)
+				v, _ := rt.probeVaultKeyInternal(runCtx, id, false)
 				if v.Status == "healthy" || v.Status == "expiring" {
 					healthy.Add(1)
 				}

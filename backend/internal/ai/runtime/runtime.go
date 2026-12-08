@@ -40,6 +40,9 @@ type reconcileFlightCall struct {
 	matchedID string
 }
 
+// ProbeAllProxiesTaskID 是“全部检测代理”的固定可终止任务标识（ai.cancelTask 传入）。
+const ProbeAllProxiesTaskID = "probe_all_proxies"
+
 // Runtime 是 AI 平台微内核运行时：聚合全部平台无关基础设施与动态注册的 spi.PlatformPlugin，严格遵循零平台硬编码。
 type Runtime struct {
 	Repo        *store.Repository
@@ -52,6 +55,7 @@ type Runtime struct {
 	Automation  *automation.Coordinator
 	Usage       *usage.Engine
 	Tray        *tray.Service
+	Tasks       hostenv.TaskRegistry
 
 	mu             sync.RWMutex
 	plugins        []spi.PlatformPlugin
@@ -453,67 +457,6 @@ func (r *Runtime) InvalidateReconcileCache() {
 	r.fastOvCache.bumpReconcile()
 }
 
-func (r *Runtime) BroadcastProgress(ev spi.ProgressEvent) {
-	if r.Env != nil {
-		r.Env.Broadcast("ai.progress", ev)
-	}
-}
-
-func (r *Runtime) BroadcastUsageUpdated(platformID string) {
-	if r.Env != nil {
-		r.Env.Broadcast("ai.usageUpdated", map[string]any{
-			"platform":    strings.ToLower(strings.TrimSpace(platformID)),
-			"updatedAtMs": time.Now().UnixMilli(),
-		})
-	}
-}
-
-func (r *Runtime) BroadcastUsagePrefsUpdated(pref spi.AccountUsagePref) {
-	if r.Env != nil {
-		r.Env.Broadcast("ai.usagePrefsUpdated", pref)
-	}
-}
-
-func (r *Runtime) RecordUsageTimeline(scope, accountKey string, tsMs int64, totalAccounts int) {
-	if r.Usage != nil && r.Usage.Timeline != nil {
-		r.Usage.Timeline.Record(scope, accountKey, tsMs, totalAccounts)
-	}
-}
-
-func (r *Runtime) RecordUsageTimelineHints(scope string, hints []spi.UsageTimelineHint) {
-	if r.Usage != nil && r.Usage.Timeline != nil {
-		_ = r.Usage.Timeline.MergeHints(scope, hints)
-	}
-}
-
-func (r *Runtime) LookupUsageTimeline(scope string, tsMs int64) string {
-	if r.Usage != nil && r.Usage.Timeline != nil {
-		return r.Usage.Timeline.KeyAt(scope, tsMs)
-	}
-	return ""
-}
-
-func (r *Runtime) LookupUsageTimelineBatch(scope string) func(tsMs int64) string {
-	if r.Usage != nil && r.Usage.Timeline != nil {
-		return r.Usage.Timeline.LookupFunc(scope)
-	}
-	return func(int64) string { return "" }
-}
-
-func (r *Runtime) LookupManualAttribution(platformID, convID string) string {
-	if r.Repo == nil || strings.TrimSpace(convID) == "" {
-		return ""
-	}
-	return r.Repo.LookupManualAttribution(context.Background(), platformID, convID)
-}
-
-func (r *Runtime) ListManualAttributions(platformID string) map[string]string {
-	if r.Repo == nil {
-		return nil
-	}
-	return r.Repo.ListManualAttributions(context.Background(), platformID)
-}
-
 func (r *Runtime) TriggerRefreshAccount(ctx context.Context, platformID, accountID string, force bool) error {
 	return r.RefreshAccount(ctx, platformID, accountID, force)
 }
@@ -521,61 +464,19 @@ func (r *Runtime) TriggerRefreshAccount(ctx context.Context, platformID, account
 func (r *Runtime) BackgroundContext() context.Context { return r.bgCtx }
 func (r *Runtime) BackgroundWG() *sync.WaitGroup      { return &r.bgWG }
 
-// --- 托盘与任务栏桥接 ---
-
-func (r *Runtime) TrayContribution() contract.TrayContribution { return r.Tray.TrayContribution() }
-func (r *Runtime) HandleTrayAction(ctx context.Context, actionID string) (bool, error) {
-	return r.Tray.HandleTrayAction(ctx, actionID)
-}
-func (r *Runtime) TrayRefreshTracePrefixes() []string { return r.Tray.TrayRefreshTracePrefixes() }
-
-func (r *Runtime) SwitchAccountFromTray(ctx context.Context, platformID, accountID string) error {
-	_, err := r.SwitchAccount(ctx, platformID, accountID, spi.SwitchOptions{
-		Platform: platformID, AccountID: accountID, Trigger: "tray",
-	})
-	return err
+// RegisterCancelableTask 实现 spi.EventServices：派生可由 ai.cancelTask 终止的子上下文。
+func (r *Runtime) RegisterCancelableTask(parent context.Context, taskID string) (context.Context, func()) {
+	return r.Tasks.Register(parent, taskID)
 }
 
-func (r *Runtime) RefreshFromTray(ctx context.Context, scope string) error {
-	r.TriggerRefreshAll(ctx, scope)
-	return nil
-}
-
-func (r *Runtime) SetTaskbarQuotaObserver(fn func(contract.TaskbarAIQuotaSnapshot)) {
-	r.taskbarMu.Lock()
-	r.taskbarObserver = fn
-	r.taskbarMu.Unlock()
-}
-
-func (r *Runtime) buildTaskbarQuotaForOverview(ctx context.Context, ov spi.OverviewSnapshot) contract.TaskbarAIQuotaSnapshot {
-	return tray.BuildTaskbarQuotaSnapshotWith(ov, func(platformID, accountID string) (spi.PlatformPlugin, spi.StoredAccount, bool) {
-		plug, ok := r.Plugin(platformID)
-		if !ok || r.Repo == nil || accountID == "" {
-			return nil, spi.StoredAccount{}, false
-		}
-		acc, found, err := r.Repo.GetAccount(ctx, platformID, accountID)
-		if err != nil || !found {
-			return nil, spi.StoredAccount{}, false
-		}
-		return plug, acc, true
-	})
-}
-
-func (r *Runtime) BuildTaskbarQuotaSnapshot() contract.TaskbarAIQuotaSnapshot {
-	ctx := context.Background()
-	return r.buildTaskbarQuotaForOverview(ctx, r.BuildOverviewFast(ctx))
-}
-
-func (r *Runtime) NotifyPopoverPlatform(platformID string) {
-	if r.Env != nil {
-		r.Env.Broadcast("ai.popoverPlatform", map[string]any{
-			"platform": strings.ToLower(strings.TrimSpace(platformID)),
-		})
+// CancelTask 终止任意类型的可终止后台任务（批量刷新 / 签到 / 代理检测 / 用量扫描）。
+func (r *Runtime) CancelTask(taskID string) bool {
+	cancelled := r.Automation.CancelRefresh(taskID)
+	if r.Tasks.Cancel(taskID) {
+		cancelled = true
 	}
-}
-
-func (r *Runtime) NotifyUsageWindowTarget(target contract.PlatformUsageWindowTarget) {
-	if r.Env != nil {
-		r.Env.Broadcast("ai.usageWindowTarget", target)
+	if r.Usage != nil && r.Usage.CancelTask(taskID) {
+		cancelled = true
 	}
+	return cancelled
 }

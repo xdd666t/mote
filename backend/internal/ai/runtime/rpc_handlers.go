@@ -146,6 +146,15 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		taskID := r.Automation.LaunchAsyncRefreshTargets("refresh_all", allTargets, force)
 		return map[string]any{"taskId": taskID}, nil
 	})
+	reg.Register("ai.cancelTask", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			TaskID string `json:"taskId"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": r.CancelTask(strings.TrimSpace(p.TaskID))}, nil
+	})
 	reg.Register("ai.refreshActiveOnForeground", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, _ := contract.DecodeParams[struct {
 			Scope string `json:"scope"`

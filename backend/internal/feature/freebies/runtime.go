@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/logging"
@@ -34,11 +35,25 @@ type Runtime struct {
 	broadcast    func(topic string, payload any)
 	navigateMain func(route string, subTab string) error
 
+	tasks hostenv.TaskRegistry
+
 	bgMu      sync.Mutex
 	bgStarted bool
 	bgClosed  bool
 	bgCancel  context.CancelFunc
 	bgWG      sync.WaitGroup
+}
+
+// 可终止批量任务标识（freebies.cancelTask 传入）。
+const (
+	TaskRunAllDueCheckins = "run_all_due_checkins"
+	TaskProbeAllVaultKeys = "probe_all_vault_keys"
+	TaskRefreshFeeds      = "refresh_feeds"
+)
+
+// CancelTask 终止指定批量任务，返回此前是否有在跑的任务。
+func (rt *Runtime) CancelTask(taskID string) bool {
+	return rt.tasks.Cancel(strings.TrimSpace(taskID))
 }
 
 func NewRuntime(deps RuntimeDeps) (*Runtime, error) {
@@ -152,6 +167,8 @@ func (rt *Runtime) RunAllDueCheckins(ctx context.Context, trigger string) (Batch
 		return sum, nil
 	}
 	trig := firstNonEmpty(trigger, "freebies_batch")
+	runCtx, done := rt.tasks.Register(ctx, TaskRunAllDueCheckins)
+	defer done()
 	platforms := rt.aiCheckins.SummarizeCheckins(ctx)
 	var wg sync.WaitGroup
 	for _, p := range platforms {
@@ -162,7 +179,7 @@ func (rt *Runtime) RunAllDueCheckins(ctx context.Context, trigger string) (Batch
 		wg.Add(1)
 		go func(platID string) {
 			defer wg.Done()
-			_, _ = rt.aiCheckins.TriggerPlatformCheckinAll(ctx, platID, trig)
+			_, _ = rt.aiCheckins.TriggerPlatformCheckinAll(runCtx, platID, trig)
 		}(p.PlatformID)
 	}
 	wg.Wait()
@@ -223,6 +240,8 @@ func (rt *Runtime) RefreshFeeds(ctx context.Context, feedID string, force bool) 
 		return nil, err
 	}
 	targetID := strings.TrimSpace(feedID)
+	runCtx, done := rt.tasks.Register(ctx, TaskRefreshFeeds)
+	defer done()
 	var todo []FeedSource
 	for _, f := range feeds {
 		if targetID != "" && f.ID != targetID {
@@ -235,7 +254,7 @@ func (rt *Runtime) RefreshFeeds(ctx context.Context, feedID string, force bool) 
 	}
 	results := make([]FeedSyncResult, len(todo))
 	if len(todo) == 1 {
-		results[0] = rt.syncSingleFeed(ctx, todo[0], force)
+		results[0] = rt.syncSingleFeed(runCtx, todo[0], force)
 	} else if len(todo) > 1 {
 		workers := 4
 		if len(todo) < workers {
@@ -256,7 +275,11 @@ func (rt *Runtime) RefreshFeeds(ctx context.Context, feedID string, force bool) 
 			go func() {
 				defer wg.Done()
 				for j := range jobs {
-					results[j.idx] = rt.syncSingleFeed(ctx, j.feed, force)
+					if runCtx.Err() != nil {
+						results[j.idx] = FeedSyncResult{FeedID: j.feed.ID, FeedName: j.feed.Name, Status: "cancelled", Message: "已终止"}
+						continue
+					}
+					results[j.idx] = rt.syncSingleFeed(runCtx, j.feed, force)
 				}
 			}()
 		}

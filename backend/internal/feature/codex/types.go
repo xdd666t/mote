@@ -338,9 +338,9 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		proj.StatusWarning = spi.NonEmptyOr(pl.DeviceRestrictedReason, codexDeviceLimitMsg)
 		proj.Score = -100
 	} else if acc.RequiresReauth || pl.TokenRevoked {
-		proj.Health = "reauth"
+		proj.Health = "abnormal"
 		proj.StatusWarning = spi.NonEmptyOr(acc.ReauthReason, "授权失效，请重新登录")
-		proj.Score = -80
+		proj.Score = -100
 	} else if acc.QuotaError != "" {
 		proj.StatusWarning = acc.QuotaError
 	}
@@ -395,9 +395,6 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 			proj.Score = float64(wPct)
 			proj.SecondaryScore = float64(wPct)
 			proj.RecommendReason = fmt.Sprintf("7d %d%%", wPct)
-		}
-		if proj.Health == "healthy" && minPct < 20 {
-			proj.Health = "low"
 		}
 	}
 	return proj

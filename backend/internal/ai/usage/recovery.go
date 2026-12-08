@@ -336,11 +336,24 @@ func (e *Engine) RunSilentBootstrapIfNeeded(ctx context.Context, scope string) (
 	return out, len(out.Platforms) > 0
 }
 
+// RecoveryTaskID 是本地记录扫描与额度校准的固定可终止任务标识（ai.cancelTask 传入）。
+const RecoveryTaskID = "usage_recovery"
+
+// CancelTask 终止正在运行的扫描任务，返回此前是否有在跑的任务。
+func (e *Engine) CancelTask(taskID string) bool {
+	return e != nil && e.tasks.Cancel(taskID)
+}
+
 // RunRecoveryScan 执行历史记录扫描、四级归属回溯与周额校准重建，完成后自动切入增量模式。
-func (e *Engine) RunRecoveryScan(ctx context.Context, req spi.UsageRecoveryRunReq) (spi.UsageRecoveryRunResult, error) {
+func (e *Engine) RunRecoveryScan(parent context.Context, req spi.UsageRecoveryRunReq) (spi.UsageRecoveryRunResult, error) {
 	if e == nil || e.host == nil || e.repo == nil {
 		return spi.UsageRecoveryRunResult{}, errors.New("用量引擎尚未初始化")
 	}
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, finish := e.tasks.Register(parent, RecoveryTaskID)
+	defer finish()
 	sc := strings.ToLower(strings.TrimSpace(req.Scope))
 	if sc == "" {
 		sc = "all"
@@ -395,6 +408,9 @@ func (e *Engine) RunRecoveryScan(ctx context.Context, req spi.UsageRecoveryRunRe
 		}
 
 		resItem := e.runPlatformRecovery(ctx, plug, uc, gs.PricingMode, req.ForceReparse, nowMs)
+		if ctx.Err() != nil {
+			break
+		}
 		out.Platforms = append(out.Platforms, resItem)
 		out.TotalEvents += resItem.ParsedEvents
 		out.TotalAttributed += resItem.AttributedEvents
@@ -403,6 +419,17 @@ func (e *Engine) RunRecoveryScan(ctx context.Context, req spi.UsageRecoveryRunRe
 	}
 
 	out.CompletedAtMs = time.Now().UnixMilli()
+	if ctx.Err() != nil && parent.Err() == nil {
+		out.Cancelled = true
+		if !req.Silent {
+			e.host.BroadcastProgress(spi.ProgressEvent{
+				TaskID: taskID, Kind: "usage_recovery", Label: "已终止扫描",
+				Done: len(out.Platforms), Completed: len(out.Platforms), Total: len(targets),
+				Succeeded: len(out.Platforms), Status: "cancelled", Message: "已终止扫描与校准",
+			})
+		}
+		return out, nil
+	}
 	if !req.Silent {
 		e.host.BroadcastProgress(spi.ProgressEvent{
 			TaskID: taskID, Kind: "usage_recovery", Label: "本地记录扫描与额度校准完成",

@@ -440,6 +440,7 @@ export interface PlatformRecoveryRunResult {
 
 export interface UsageRecoveryRunResult {
   readonly scope: string;
+  readonly cancelled?: boolean;
   readonly completedAtMs: number;
   readonly totalEvents: number;
   readonly totalAttributed: number;

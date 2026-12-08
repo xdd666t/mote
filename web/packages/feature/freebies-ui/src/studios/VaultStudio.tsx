@@ -9,6 +9,7 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
@@ -66,6 +67,7 @@ export const VaultStudio: React.FC<VaultStudioProps> = ({
   const deleteVaultKey = FreebiesStoreContext.useSelector((s) => s.deleteVaultKey);
   const probeVaultKey = FreebiesStoreContext.useSelector((s) => s.probeVaultKey);
   const probeAllVaultKeys = FreebiesStoreContext.useSelector((s) => s.probeAllVaultKeys);
+  const cancelTask = FreebiesStoreContext.useSelector((s) => s.cancelTask);
   const copyVaultSnippet = FreebiesStoreContext.useSelector((s) => s.copyVaultSnippet);
 
   // 零表单单框智能粘贴态
@@ -298,11 +300,11 @@ export const VaultStudio: React.FC<VaultStudioProps> = ({
             <MoteButton
               size="sm"
               variant="secondary"
-              disabled={runningBatch}
-              icon={<Activity size={13} />}
-              onClick={() => void probeAllVaultKeys()}
+              icon={runningBatch ? <Square size={11} fill="currentColor" strokeWidth={0} /> : <Activity size={13} />}
+              data-testid="vault-probe-all-btn"
+              onClick={() => (runningBatch ? void cancelTask("probe_all_vault_keys") : void probeAllVaultKeys())}
             >
-              全部探活
+              {runningBatch ? "终止探活" : "全部探活"}
             </MoteButton>
           )}
           <MoteDropdownMenu>

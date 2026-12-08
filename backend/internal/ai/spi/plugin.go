@@ -92,6 +92,8 @@ type EventServices interface {
 	NotifyPlatformChanged(platformID string)
 	InvalidateReconcileCache()
 	BroadcastProgress(ev ProgressEvent)
+	// RegisterCancelableTask 为可终止的批量任务派生子上下文；UI 通过 ai.cancelTask(taskID) 终止。done 必须在任务结束时调用。
+	RegisterCancelableTask(parent context.Context, taskID string) (context.Context, func())
 	BroadcastUsageUpdated(platformID string)
 	RecordUsageTimeline(scope, accountKey string, tsMs int64, totalAccounts int)
 	RecordUsageTimelineHints(scope string, hints []UsageTimelineHint)

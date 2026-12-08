@@ -1,5 +1,5 @@
 import React from "react";
-import { CheckCircle2, Play, RefreshCw } from "lucide-react";
+import { CheckCircle2, Play, RefreshCw, Square } from "lucide-react";
 import {
   MoteBadge,
   MoteButton,
@@ -18,6 +18,7 @@ export const OverviewStudio: React.FC<OverviewStudioProps> = ({ onJumpTool }) =>
   const loading = FreebiesStoreContext.useSelector((s) => s.loading);
   const runningBatch = FreebiesStoreContext.useSelector((s) => s.runningBatch);
   const runAllDueCheckins = FreebiesStoreContext.useSelector((s) => s.runAllDueCheckins);
+  const cancelTask = FreebiesStoreContext.useSelector((s) => s.cancelTask);
   const triggerAICheckinAll = FreebiesStoreContext.useSelector((s) => s.triggerAICheckinAll);
 
   if (loading && !snapshot) {
@@ -62,11 +63,12 @@ export const OverviewStudio: React.FC<OverviewStudioProps> = ({ onJumpTool }) =>
             <MoteButton
               variant="primary"
               size="sm"
-              disabled={runningBatch || totalAccounts === 0}
-              icon={<Play size={13} />}
-              onClick={() => void runAllDueCheckins()}
+              disabled={!runningBatch && totalAccounts === 0}
+              icon={runningBatch ? <Square size={11} fill="currentColor" strokeWidth={0} /> : <Play size={13} />}
+              data-testid="freebies-checkin-batch-btn"
+              onClick={() => (runningBatch ? void cancelTask("run_all_due_checkins") : void runAllDueCheckins())}
             >
-              {runningBatch ? "补签执行中..." : `一键补签待签 (${pendingToday})`}
+              {runningBatch ? "终止补签" : `一键补签待签 (${pendingToday})`}
             </MoteButton>
           </div>
         </div>

@@ -88,7 +88,7 @@ const MOCK_OVERVIEW: OverviewSnapshot = {
       },
       revision: 1,
       activeAccountId: "b-1",
-      summary: { platform: "beta", total: 1, healthy: 1, lowQuota: 0, needsReauth: 0 },
+      summary: { platform: "beta", total: 1, healthy: 1, abnormal: 0 },
       client: {
         platform: "beta",
         displayName: "Beta AI",
@@ -119,8 +119,7 @@ const MOCK_OVERVIEW: OverviewSnapshot = {
   ],
   totalAccounts: 1,
   healthyAccounts: 1,
-  lowQuotaAccounts: 0,
-  needsReauthAccounts: 0,
+  abnormalAccounts: 0,
   recycledCount: 0,
   detectedClients: 1,
   updatedAtMs: 1700000000000,

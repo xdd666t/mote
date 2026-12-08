@@ -355,7 +355,7 @@ describe("@mote/feature-codex-ui", () => {
         wakeupRiskAccepted: false,
         customClientPaths: {},
       },
-      summary: { total: accounts.length, healthy: accounts.length, lowQuota: 0, abnormal: 0 },
+      summary: { total: accounts.length, healthy: accounts.length, abnormal: 0 },
       client: { platform: "codex", displayName: "Codex", detected: true, running: false, clientExeExists: true, diskMatched: false },
     } as unknown as PlatformSnapshot<CodexPayload, CodexQuota, CodexSettings>;
 
@@ -528,7 +528,7 @@ describe("@mote/feature-codex-ui", () => {
         wakeupRiskAccepted: false,
         customClientPaths: {},
       },
-      summary: { total: 1, healthy: 1, lowQuota: 0, abnormal: 0 },
+      summary: { total: 1, healthy: 1, abnormal: 0 },
       client: { platform: "codex", displayName: "Codex", detected: true, running: false, clientExeExists: true, diskMatched: false },
     } as unknown as PlatformSnapshot<CodexPayload, CodexQuota, CodexSettings>;
 

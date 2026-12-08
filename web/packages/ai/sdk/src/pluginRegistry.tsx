@@ -200,7 +200,6 @@ export interface AIPlatformClientPlugin<
   readonly usagePriorBudgetFallback?: (tier: string) => number;
   readonly defaultUsageMetricMode?: "usd_budget" | "credits_ledger" | "usd_spent_only";
   readonly tierFilterOptions?: readonly { readonly value: string; readonly label: string }[];
-  readonly supportsExpiringFilter?: boolean;
   readonly shortHint?: string;
   readonly localImportDesc?: string;
   readonly tokenImportPlaceholder?: string;

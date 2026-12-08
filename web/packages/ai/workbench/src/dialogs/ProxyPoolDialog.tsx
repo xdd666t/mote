@@ -7,6 +7,7 @@ import {
   Loader2,
   Plus,
   ShieldCheck,
+  Square,
   Trash2,
   XCircle,
 } from "lucide-react";
@@ -43,6 +44,7 @@ export interface ProxyPoolDialogProps {
   readonly onDeleteProxy: (id: string) => Promise<boolean>;
   readonly onProbeProxy: (id: string) => Promise<ProxyProbeResult | null>;
   readonly onProbeAllProxies: () => Promise<Record<string, ProxyProbeResult> | null>;
+  readonly onCancelProbeAll?: () => void;
   readonly onSetPlatformDefaultProxy: (platform: string, proxy: ProxyBindingConfig) => Promise<boolean>;
 }
 
@@ -62,6 +64,7 @@ export const ProxyPoolDialog: React.FC<ProxyPoolDialogProps> = ({
   onDeleteProxy,
   onProbeProxy,
   onProbeAllProxies,
+  onCancelProbeAll,
   onSetPlatformDefaultProxy,
 }) => {
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
@@ -193,9 +196,13 @@ export const ProxyPoolDialog: React.FC<ProxyPoolDialogProps> = ({
           <MoteButton
             variant="secondary"
             size="sm"
-            disabled={probingAll || proxyProfiles.length === 0}
-            icon={probingAll ? <Loader2 size={12} className="animate-spin" /> : <Activity size={12} />}
+            disabled={!probingAll && proxyProfiles.length === 0}
+            icon={probingAll ? <Square size={11} fill="currentColor" strokeWidth={0} /> : <Activity size={12} />}
             onClick={async () => {
+              if (probingAll) {
+                onCancelProbeAll?.();
+                return;
+              }
               setProbingAll(true);
               try {
                 await onProbeAllProxies();
@@ -204,7 +211,7 @@ export const ProxyPoolDialog: React.FC<ProxyPoolDialogProps> = ({
               }
             }}
           >
-            全部实测出口 IP
+            {probingAll ? "终止检测" : "全部实测出口 IP"}
           </MoteButton>
           <MoteButton variant="primary" size="sm" onClick={onClose}>
             完成

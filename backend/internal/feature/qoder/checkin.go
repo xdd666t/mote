@@ -246,9 +246,12 @@ func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi
 		}
 	}
 	if daily == nil || strings.EqualFold(daily.ClaimStatus, "CLAIMED") || !strings.EqualFold(daily.ClaimStatus, "CLAIMABLE") {
-		st := stateFromCampaigns(list, daily != nil && strings.EqualFold(daily.ClaimStatus, "CLAIMED"))
+		claimed := daily != nil && strings.EqualFold(daily.ClaimStatus, "CLAIMED")
+		st := stateFromCampaigns(list, claimed)
 		p.saveCheckinInfo(ctx, acc, st)
-		return toSPICheckinState(st), nil
+		out := toSPICheckinState(st)
+		out.Already = claimed
+		return out, nil
 	}
 
 	claimPath := fmt.Sprintf("%s/%s/claim", qoderCampaignsPath, url.PathEscape(daily.CampaignID))
@@ -260,7 +263,9 @@ func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi
 		st := stateFromCampaigns(list, true)
 		st.LastMessage = "本周期已领取"
 		p.saveCheckinInfo(ctx, acc, st)
-		return toSPICheckinState(st), nil
+		out := toSPICheckinState(st)
+		out.Already = true
+		return out, nil
 	}
 	if cCode < 200 || cCode >= 300 {
 		return spi.CheckinState{}, fmt.Errorf("领取 Qoder 签到积分失败 (HTTP %d)", cCode)
@@ -300,6 +305,9 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 		return rec, nil
 	}
 	taskID := "chk_qd_" + spi.RandomHex(4)
+	parent := ctx
+	ctx, finish := p.svc.Events.RegisterCancelableTask(parent, taskID)
+	defer finish()
 	p.svc.Events.BroadcastProgress(spi.ProgressEvent{TaskID: taskID, Kind: "batch_checkin", Platform: PlatformID, Status: "running", Total: len(targets)})
 	for idx, a := range targets {
 		if ctx.Err() != nil {
@@ -315,31 +323,18 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 			accCtx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, a.ID)
 		}
 		st, cErr := p.PerformCheckin(accCtx, a)
-		ent := spi.CheckinAccountLog{AccountID: a.ID, Label: label}
-		if cErr != nil {
-			ent.Status, ent.Message = "failed", cErr.Error()
-			rec.FailedCount++
-		} else if strings.Contains(st.LastMessage, "已领取") {
-			ent.Status, ent.Message = "already", st.LastMessage
-			rec.AlreadyCheckedCount++
-		} else if st.CheckedInToday {
-			ent.Status, ent.Message = "ok", spi.NonEmptyOr(st.LastMessage, "签到成功")
-			rec.SuccessCount++
-		} else {
-			ent.Status, ent.Message = "failed", spi.NonEmptyOr(st.LastMessage, "当前无可用签到活动")
-			rec.FailedCount++
+		if cErr != nil && ctx.Err() != nil {
+			break // 被终止的请求不算失败
 		}
-		rec.Entries = append(rec.Entries, ent)
-		p.svc.Events.BroadcastProgress(spi.ProgressEvent{
-			TaskID: taskID, Kind: "batch_checkin", Platform: PlatformID, Status: "running",
-			Done: idx + 1, Total: len(targets), Succeeded: rec.SuccessCount + rec.AlreadyCheckedCount, Failed: rec.FailedCount, Label: label,
-		})
+		rec.AppendResult(a.ID, label, st, cErr)
+		p.svc.Events.BroadcastProgress(spi.CheckinProgress(taskID, PlatformID, "running", idx+1, len(targets), rec, label))
 	}
-	_ = p.svc.Store.AppendCheckinLog(ctx, rec)
-	p.svc.Events.BroadcastProgress(spi.ProgressEvent{
-		TaskID: taskID, Kind: "batch_checkin", Platform: PlatformID, Status: "completed",
-		Done: len(targets), Total: len(targets), Succeeded: rec.SuccessCount + rec.AlreadyCheckedCount, Failed: rec.FailedCount,
-	})
+	_ = p.svc.Store.AppendCheckinLog(parent, rec)
+	finalStatus := "completed"
+	if ctx.Err() != nil && parent.Err() == nil {
+		finalStatus = "cancelled"
+	}
+	p.svc.Events.BroadcastProgress(spi.CheckinProgress(taskID, PlatformID, finalStatus, len(rec.Entries), len(targets), rec, ""))
 	p.svc.Events.NotifyPlatformChanged(PlatformID)
 	return rec, nil
 }
@@ -399,21 +394,7 @@ func (p *Plugin) RunDueAutoCheckins(ctx context.Context) {
 		pl := decodePayload(a)
 		label := spi.NonEmptyOr(pl.DisplayName, spi.NonEmptyOr(a.DisplayName, a.Identity))
 		st, cErr := p.PerformCheckin(runCtx, a)
-		ent := spi.CheckinAccountLog{AccountID: a.ID, Label: label}
-		if cErr != nil {
-			ent.Status, ent.Message = "failed", cErr.Error()
-			rec.FailedCount++
-		} else if strings.Contains(st.LastMessage, "已领取") {
-			ent.Status, ent.Message = "already", st.LastMessage
-			rec.AlreadyCheckedCount++
-		} else if st.CheckedInToday {
-			ent.Status, ent.Message = "ok", spi.NonEmptyOr(st.LastMessage, "自动签到成功")
-			rec.SuccessCount++
-		} else {
-			ent.Status, ent.Message = "failed", spi.NonEmptyOr(st.LastMessage, "签到未完成")
-			rec.FailedCount++
-		}
-		rec.Entries = append(rec.Entries, ent)
+		rec.AppendResult(a.ID, label, st, cErr)
 		sc := schedules[a.ID]
 		sc.Date, sc.LastCheckedDate = today, today
 		schedules[a.ID] = sc

@@ -273,6 +273,9 @@ func (s *Service) ProbeAll(ctx context.Context) map[string]spi.ProxyProbeResult 
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
 			spec := spi.ResolvedProxySpec{
 				Mode: spi.ProxyModeCustom, ProfileID: p.ID, Label: p.Name,
 				Scheme: p.Scheme, Host: p.Host, Port: p.Port,
@@ -280,17 +283,21 @@ func (s *Service) ProbeAll(ctx context.Context) map[string]spi.ProxyProbeResult 
 				ExpectedCountry: p.ExpectedCountry, BypassList: p.BypassList,
 			}
 			r1 := s.ProbeResolved(ctx, spec)
+			if ctx.Err() != nil {
+				return // 被终止的探测结果不可信，不记录也不落盘
+			}
 			resMu.Lock()
 			results[p.ID] = r1
 			resMu.Unlock()
 		}()
 	}
 	wg.Wait()
+	saveCtx := context.WithoutCancel(ctx)
 	for _, p := range list {
 		if r1, ok := results[p.ID]; ok {
 			cp := r1
 			p.LastProbe = &cp
-			_ = s.repo.SaveProxyProfile(ctx, p)
+			_ = s.repo.SaveProxyProfile(saveCtx, p)
 		}
 	}
 	return results

@@ -21,10 +21,7 @@ const SortOptions: readonly { readonly value: AISortBy; readonly label: string }
 
 const HealthOptionList: readonly { readonly id: AccountHealth; readonly label: string }[] = [
   { id: "healthy", label: "健康" },
-  { id: "low", label: "低额" },
   { id: "abnormal", label: "异常" },
-  { id: "reauth", label: "待处理" },
-  { id: "expiring", label: "临期" },
 ];
 
 const DefaultAllTierOptions: readonly { readonly value: string; readonly label: string }[] = [
@@ -145,7 +142,6 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
   onOpenTagManager,
 }) => {
   const [open, setOpen] = useState(false);
-  const plugin = activePlatform !== "all" ? getAIPlatformPlugin(activePlatform) : undefined;
   const normalizedSort = normalizeSortBy(sortBy);
 
   const scopedGroups = useMemo(
@@ -156,14 +152,6 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
     () => buildScopedTierOptions(activePlatform, availableTiers, tierFilters),
     [activePlatform, availableTiers, tierFilters],
   );
-  const healthOptions = useMemo(
-    () =>
-      HealthOptionList.filter(
-        (h) => h.id !== "expiring" || activePlatform === "all" || Boolean(plugin?.supportsExpiringFilter),
-      ),
-    [activePlatform, plugin?.supportsExpiringFilter],
-  );
-
   const validTagSet = useMemo(() => new Set(allTags), [allTags]);
   const effectiveTagFilters = useMemo(
     () => tagFilters.filter((t) => validTagSet.has(t)),
@@ -305,7 +293,7 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
             label="全部"
             onClick={handleClearHealth}
           />
-          {healthOptions.map((opt) => (
+          {HealthOptionList.map((opt) => (
             <MultiChip
               key={opt.id}
               testId={`filter-health-${opt.id}`}

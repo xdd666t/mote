@@ -1,5 +1,5 @@
 import React from "react";
-import { AlertCircle, Check, CheckCircle2, Clock, Eye, EyeOff, Loader2, RefreshCw, X } from "lucide-react";
+import { AlertCircle, Ban, Check, CheckCircle2, Clock, Eye, EyeOff, Loader2, RefreshCw, Square, X } from "lucide-react";
 import { maskIdentity, type ProgressEvent, type ProgressTrack } from "@mote/ai-sdk";
 
 const KindLabel: Record<string, string> = {
@@ -11,6 +11,8 @@ const KindLabel: Record<string, string> = {
   switch: "安全切号与客户端重启",
   install_cli: "安装官方 CLI",
 };
+
+const CancellableKinds = new Set(["refresh_all", "batch_refresh", "batch_checkin"]);
 
 function computePercent(completed: number, total: number): number {
   if (total <= 0) return 0;
@@ -38,6 +40,7 @@ const ProgressTrackRow: React.FC<{
   const isDone = track.status === "completed";
   const isSkipped = track.status === "skipped";
   const isPending = track.status === "pending";
+  const isCancelled = track.status === "cancelled";
   const completed = track.completed ?? track.done ?? 0;
   const pct = isDone ? 100 : computePercent(completed, track.total);
   const fillColor = trackBarColor(track);
@@ -102,6 +105,17 @@ const ProgressTrackRow: React.FC<{
             >
               <Clock size={9} strokeWidth={2} />
               排队等待
+            </span>
+          )}
+          {isCancelled && (
+            <span
+              className="inline-flex shrink-0 items-center rounded-full px-1.5 py-[1px] text-[10px]"
+              style={{
+                backgroundColor: "var(--mote-surface)",
+                color: "var(--mote-text-tertiary)",
+              }}
+            >
+              已终止
             </span>
           )}
           {isDone && (
@@ -183,23 +197,31 @@ export const ProgressBanner: React.FC<{
   readonly progress: ProgressEvent | null;
   readonly privacyMode?: boolean;
   readonly onDismiss: () => void;
-}> = ({ progress, privacyMode = false, onDismiss }) => {
+  readonly onCancel?: (taskId: string) => void;
+}> = ({ progress, privacyMode = false, onDismiss, onCancel }) => {
   if (!progress || progress.kind.startsWith("install_") || progress.kind === "usage_recovery") return null;
 
-  const done = progress.status === "completed" || progress.status === "failed";
+  const cancelled = progress.status === "cancelled";
+  const done = progress.status === "completed" || progress.status === "failed" || cancelled;
+  const cancelLabel = progress.kind === "batch_checkin" ? "终止签到" : "终止刷新";
+  const cancellable = !done && Boolean(onCancel) && CancellableKinds.has(progress.kind);
   const completed = progress.completed ?? progress.done ?? 0;
   const pct = done && progress.status === "completed" ? 100 : computePercent(completed, progress.total);
   const hasDualTracks = Boolean(progress.tracks && progress.tracks.length > 0);
-  const overallColor = done
-    ? progress.failed > 0 || progress.status === "failed"
-      ? "var(--mote-warning)"
-      : "var(--mote-success)"
-    : "var(--mote-accent)";
-  const badgeBg = done
-    ? progress.failed > 0 || progress.status === "failed"
-      ? "var(--mote-warning-soft)"
-      : "var(--mote-success-soft)"
-    : "var(--mote-accent-soft)";
+  const overallColor = cancelled
+    ? "var(--mote-text-tertiary)"
+    : done
+      ? progress.failed > 0 || progress.status === "failed"
+        ? "var(--mote-warning)"
+        : "var(--mote-success)"
+      : "var(--mote-accent)";
+  const badgeBg = cancelled
+    ? "var(--mote-surface-subtle)"
+    : done
+      ? progress.failed > 0 || progress.status === "failed"
+        ? "var(--mote-warning-soft)"
+        : "var(--mote-success-soft)"
+      : "var(--mote-accent-soft)";
   const rawCurrent = progress.currentLabel ?? progress.label ?? progress.message ?? "";
   const maskedCurrent = rawCurrent ? maskIdentity(rawCurrent, privacyMode) : "";
 
@@ -226,20 +248,37 @@ export const ProgressBanner: React.FC<{
       {/* 标题与总览统计 */}
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-2">
         <div className="flex min-w-0 items-center gap-2">
-          <div
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[8px]"
-            style={{ backgroundColor: badgeBg, color: overallColor }}
-          >
-            {done ? (
-              progress.failed > 0 || progress.status === "failed" ? (
-                <AlertCircle size={13} strokeWidth={2} />
+          {cancellable ? (
+            <button
+              type="button"
+              data-testid="aihub-progress-cancel"
+              aria-label={cancelLabel}
+              title={cancelLabel}
+              onClick={() => onCancel?.(progress.taskId)}
+              className="group relative flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[8px] transition-colors hover:brightness-95"
+              style={{ backgroundColor: badgeBg, color: overallColor }}
+            >
+              <Loader2 size={22} strokeWidth={1.6} className="absolute animate-spin opacity-60" />
+              <Square size={9} strokeWidth={0} fill="currentColor" className="transition-transform group-hover:scale-110" />
+            </button>
+          ) : (
+            <div
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[8px]"
+              style={{ backgroundColor: badgeBg, color: overallColor }}
+            >
+              {cancelled ? (
+                <Ban size={13} strokeWidth={2} />
+              ) : done ? (
+                progress.failed > 0 || progress.status === "failed" ? (
+                  <AlertCircle size={13} strokeWidth={2} />
+                ) : (
+                  <CheckCircle2 size={13} strokeWidth={2} />
+                )
               ) : (
-                <CheckCircle2 size={13} strokeWidth={2} />
-              )
-            ) : (
-              <RefreshCw size={12} strokeWidth={2} className="animate-spin" />
-            )}
-          </div>
+                <RefreshCw size={12} strokeWidth={2} className="animate-spin" />
+              )}
+            </div>
+          )}
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-[12.5px] font-semibold tracking-[-0.01em]" style={{ color: "var(--mote-text-primary)" }}>
               {KindLabel[progress.kind] ?? "后台任务"}
@@ -257,8 +296,15 @@ export const ProgressBanner: React.FC<{
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] tabular-nums">
-          {(progress.succeeded > 0 || done) && (
-            <span style={{ color: "var(--mote-success)" }}>{progress.succeeded}成功</span>
+          {cancelled && <span style={{ color: "var(--mote-text-tertiary)" }}>已终止</span>}
+          {(progress.succeeded > 0 || (done && !cancelled && !progress.already)) && (
+            <span style={{ color: "var(--mote-success)" }}>
+              {progress.succeeded}
+              {progress.kind === "batch_checkin" ? "新签" : "成功"}
+            </span>
+          )}
+          {(progress.already ?? 0) > 0 && (
+            <span style={{ color: "var(--mote-accent)" }}>{progress.already}已签</span>
           )}
           {progress.failed > 0 && <span style={{ color: "var(--mote-danger)" }}>{progress.failed}失败</span>}
           <button

@@ -100,7 +100,7 @@ High-frequency utilities packed into a lightweight native workbench—tucked awa
 
 <img src="./docs/assets/readme/05-freebies-and-systools.png" alt="Freebies Radar Protocol Check-in and Zero-Admin SysTools" width="100%" />
 
-- **Freebies Radar**: Drops fragile browser scraping in favor of native protocol daily check-ins, curated free AI credit intelligence, and one-click saving into an encrypted API Key vault.
+- **Freebies Radar**: Native protocol daily check-ins, curated free AI credit intelligence, and one-click saving into an encrypted API Key vault.
 - **SysTools**: Zero-admin right-click file unlocker & forced delete, TCP/UDP port inspector, multi-profile Hosts switcher (auto-backup + on-demand UAC), and HKCU/HKLM `PATH` dead-link diagnostics.
 
 ---

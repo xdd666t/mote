@@ -244,7 +244,7 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		return proj
 	}
 	if acc.RequiresReauth {
-		proj.Health, proj.Score = "reauth", -80
+		proj.Health, proj.Score = "abnormal", -100
 		proj.StatusWarning = spi.NonEmptyOr(acc.ReauthReason, "Grok OIDC 授权已过期，请重新登录")
 	} else if acc.QuotaError != "" {
 		proj.StatusWarning = acc.QuotaError
@@ -263,9 +263,6 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		proj.RemainingPct = hostenv.IntPtr(rem)
 		proj.Score = float64(rem)
 		proj.PrimaryMetric = fmt.Sprintf("%d%%", rem)
-		if rem < 15 && proj.Health == "healthy" {
-			proj.Health = "low"
-		}
 		tone := "success"
 		if rem < 15 {
 			tone = "danger"

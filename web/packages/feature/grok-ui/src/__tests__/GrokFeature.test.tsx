@@ -82,7 +82,7 @@ describe("@mote/feature-grok-ui", () => {
           title: "dev@x.ai",
           planLabel: "SUPERGROK",
           tierKey: "SUPERGROK",
-          health: "reauth",
+          health: "abnormal",
           score: 0,
           remainingPct: 75,
           primaryMetric: "75%",

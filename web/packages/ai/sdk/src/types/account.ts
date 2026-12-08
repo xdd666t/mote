@@ -43,7 +43,7 @@ export interface PlatformDescriptor {
   readonly pathKeys?: readonly PathKeySpec[];
 }
 
-export type AccountHealth = "healthy" | "low" | "abnormal" | "reauth" | "expiring";
+export type AccountHealth = "healthy" | "abnormal";
 
 export interface QuotaChip {
   readonly key?: string;
@@ -118,8 +118,7 @@ export interface PlatformSummary {
   readonly platform: string;
   readonly total: number;
   readonly healthy: number;
-  readonly lowQuota: number;
-  readonly needsReauth: number;
+  readonly abnormal: number;
   readonly checkinCapable?: number;
   readonly checkedIn?: number;
   readonly extraBadge?: string;
@@ -237,8 +236,7 @@ export interface OverviewSnapshot {
   readonly platforms: readonly OverviewPlatformCard[];
   readonly totalAccounts: number;
   readonly healthyAccounts: number;
-  readonly lowQuotaAccounts: number;
-  readonly needsReauthAccounts: number;
+  readonly abnormalAccounts: number;
   readonly recycledCount: number;
   readonly detectedClients: number;
   readonly oauthSession?: OAuthSessionView;
@@ -336,13 +334,14 @@ export interface ProgressEvent {
   readonly completed?: number;
   readonly total: number;
   readonly succeeded: number;
+  readonly already?: number;
   readonly failed: number;
   readonly currentKey?: string;
   readonly currentLabel?: string;
   readonly label?: string;
   readonly message?: string;
   readonly activeTrack?: string;
-  readonly status: "running" | "completed" | "failed";
+  readonly status: "running" | "completed" | "failed" | "cancelled";
   readonly tracks?: readonly ProgressTrack[];
 }
 

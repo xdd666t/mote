@@ -100,7 +100,7 @@ describe("@mote/feature-kiro-ui", () => {
           title: "kiro@example.com",
           planLabel: "KIRO PRO",
           tierKey: "PRO",
-          health: "reauth",
+          health: "abnormal",
           score: 0,
           remainingPct: 80,
           primaryMetric: "80%",

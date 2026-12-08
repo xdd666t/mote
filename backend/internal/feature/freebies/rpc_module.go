@@ -34,6 +34,7 @@ func Contract() contract.FeatureContract {
 			{Method: "freebies.snapshot", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "freebies.triggerAICheckinAll", ReqTS: "{ platformId: string }", RespTS: "Record<string, unknown>"},
 			{Method: "freebies.runAllDueCheckins", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
+			{Method: "freebies.cancelTask", ReqTS: "{ taskId: string }", RespTS: "{ ok: boolean }"},
 			{Method: "freebies.refreshFeeds", ReqTS: "{ feedId?: string; force?: boolean }", RespTS: "{ results: unknown[] }"},
 			{Method: "freebies.upsertFeed", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
 			{Method: "freebies.deleteFeed", ReqTS: "{ id: string }", RespTS: "{ ok: boolean }"},
@@ -69,12 +70,27 @@ func (rt *Runtime) RegisterRPC(reg contract.RPCRegistrar) {
 		if rt.aiCheckins == nil {
 			return nil, fmt.Errorf("AI 签到聚合接口未挂载")
 		}
-		res, err := rt.aiCheckins.TriggerPlatformCheckinAll(ctx, p.PlatformID, "freebies_overview")
+		runtimeCtx, done := rt.tasks.Register(ctx, TaskRunAllDueCheckins)
+		defer done()
+		res, err := rt.aiCheckins.TriggerPlatformCheckinAll(runtimeCtx, p.PlatformID, "freebies_overview")
 		if err != nil {
+			if runtimeCtx.Err() != nil && ctx.Err() == nil {
+				rt.notifyUpdated()
+				return map[string]any{"cancelled": true}, nil
+			}
 			return nil, err
 		}
 		rt.notifyUpdated()
 		return res, nil
+	})
+	bind("freebies.cancelTask", func(_ context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			TaskID string `json:"taskId"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": rt.CancelTask(p.TaskID)}, nil
 	})
 	bind("freebies.runAllDueCheckins", func(ctx context.Context, _ json.RawMessage) (any, error) {
 		return rt.RunAllDueCheckins(ctx, "manual")

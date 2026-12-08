@@ -233,7 +233,7 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		}, " ")),
 	}
 	if acc.RequiresReauth {
-		proj.Health, proj.Score = "reauth", -80
+		proj.Health, proj.Score = "abnormal", -100
 		proj.StatusWarning = spi.NonEmptyOr(acc.ReauthReason, "Gemini Desktop 登录凭据已失效，请重新授权")
 	} else if acc.QuotaError != "" {
 		proj.StatusWarning = acc.QuotaError
@@ -280,9 +280,6 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 	proj.RemainingPct = hostenv.IntPtr(minPct)
 	proj.Score = float64(minPct)
 	proj.PrimaryMetric = fmt.Sprintf("%d%%", minPct)
-	if minPct < 15 && proj.Health == "healthy" {
-		proj.Health = "low"
-	}
 	return proj
 }
 

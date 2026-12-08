@@ -211,13 +211,13 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		}, " ")),
 	}
 	if pl.ExpiresAt > 0 && pl.ExpiresAt < nowMs {
-		proj.Health = "reauth"
-		proj.Score = -60
+		proj.Health = "abnormal"
+		proj.Score = -100
 		proj.StatusWarning = "Clerk 会话 JWT 已过期，请在 T3 Code 重新登录后导入"
 	}
 	if acc.RequiresReauth {
-		proj.Health = "reauth"
-		proj.Score = -80
+		proj.Health = "abnormal"
+		proj.Score = -100
 		proj.StatusWarning = spi.NonEmptyOr(acc.ReauthReason, "T3 Code 会话需重新导入")
 	} else if acc.QuotaError != "" {
 		proj.StatusWarning = acc.QuotaError

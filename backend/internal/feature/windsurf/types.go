@@ -211,7 +211,7 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		}, " ")),
 	}
 	if acc.RequiresReauth {
-		proj.Health, proj.Score = "reauth", -80
+		proj.Health, proj.Score = "abnormal", -100
 		proj.StatusWarning = spi.NonEmptyOr(acc.ReauthReason, "登录凭据已失效，请重新登录")
 	} else if acc.QuotaError != "" {
 		proj.StatusWarning = acc.QuotaError
@@ -240,9 +240,6 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		rem := hostenv.ClampQuotaInt(q.RemainingPercent)
 		proj.RemainingPct = hostenv.IntPtr(rem)
 		proj.Score = float64(rem)
-		if rem < 15 && proj.Health == "healthy" {
-			proj.Health = "low"
-		}
 		tone := "success"
 		if rem < 15 {
 			tone = "danger"

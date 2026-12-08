@@ -45,7 +45,7 @@ function TooltipMetricRow({
   valueColor,
 }: {
   readonly label: string;
-  readonly value: React.ReactNode;
+  readonly value?: React.ReactNode;
   readonly sub?: React.ReactNode;
   readonly valueColor?: string;
 }) {
@@ -55,12 +55,14 @@ function TooltipMetricRow({
         {label}
       </span>
       <span className="flex min-w-0 items-baseline justify-end gap-1.5 text-right font-mono tabular-nums">
-        <span
-          className="text-[11px] font-semibold"
-          style={{ color: valueColor ?? "var(--mote-text-primary)" }}
-        >
-          {value}
-        </span>
+        {value != null && (
+          <span
+            className="shrink-0 whitespace-nowrap text-[11px] font-semibold"
+            style={{ color: valueColor ?? "var(--mote-text-primary)" }}
+          >
+            {value}
+          </span>
+        )}
         {sub ? (
           <span className="truncate text-[10px]" style={{ color: "var(--mote-text-secondary)" }}>
             {sub}
@@ -462,16 +464,12 @@ export const PlatformUsageStrip: React.FC<PlatformUsageStripProps> = ({
                   : `预测${periodLabel}`
             }
             value={`${predPrefix}${formatUsageMoney(predictedBudget, currency, fxRate, true)}`}
-            sub={`余 ${formatUsageMoney(remainingBudget, currency, fxRate, true)}${hasActiveWindow || isCustomRange ? ` · ${sourceDesc}` : ""}`}
+            sub={`余 ${formatUsageMoney(remainingBudget, currency, fxRate, true)}`}
           />
         )}
 
         {!spentOnly && summary?.calibrationNote && (
-          <TooltipMetricRow
-            label="校准依据"
-            value={sourceDesc}
-            sub={summary.calibrationNote}
-          />
+          <TooltipMetricRow label="校准依据" sub={summary.calibrationNote} />
         )}
       </div>
 

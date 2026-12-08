@@ -28,7 +28,7 @@ func TestEvaluatePercentGuardPartitionIsolationAndScopes(t *testing.T) {
 		{ID: "a3", Platform: "demo", PartitionKey: "cn", GroupID: "g2", Tags: []string{"backup"}},
 	}
 	projs := []spi.AccountProjection{
-		{ID: "a1", PartitionKey: "cn", RemainingPct: &low, Score: 5, CanSwitch: true, EligibleForAuto: true, Health: "low"},
+		{ID: "a1", PartitionKey: "cn", RemainingPct: &low, Score: 5, CanSwitch: true, EligibleForAuto: true, Health: "healthy"},
 		{ID: "a2", PartitionKey: "intl", RemainingPct: &highIntl, Score: 95, CanSwitch: true, EligibleForAuto: true, Health: "healthy"},
 		{ID: "a3", PartitionKey: "cn", RemainingPct: &highCN, Score: 80, CanSwitch: true, EligibleForAuto: true, Health: "healthy"},
 	}

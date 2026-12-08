@@ -27,6 +27,27 @@ describe("Unified Mote Overlay & Toast System (Radix + Zustand Imperative + Sonn
     vi.useRealTimers();
   });
 
+  it("centers headerExtra tabs in a three-column header grid between title and close button", () => {
+    render(
+      <MoteDialogFrame
+        open
+        onClose={() => {}}
+        title="居中标题"
+        headerExtra={<div data-testid="hdr-tabs">tabs</div>}
+        testId="hdr-center-dialog"
+      >
+        body
+      </MoteDialogFrame>,
+    );
+    const center = screen.getByTestId("dialog-header-center");
+    expect(center.className).toContain("justify-center");
+    expect(center.contains(screen.getByTestId("hdr-tabs"))).toBe(true);
+    const header = center.parentElement as HTMLElement;
+    expect(header.className).toContain("grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]");
+    expect(header.children).toHaveLength(3);
+    expect(header.children[1]).toBe(center);
+  });
+
   it("closes nested declarative dialogs strictly LIFO on Escape and ignores IME composing", () => {
     const onCloseBase = vi.fn();
     const onCloseConfirm = vi.fn();
