@@ -1,5 +1,8 @@
 # Changelog Archive (v0.1)
 
+## v0.1.69 (2026-12-07)
+- 移除侧边栏导航项右键快速移除的提示文案与交互逻辑，侧边栏项的固定与移除统一由百宝箱工作台管理；清理 SideNavItemButton、SideNav、ShellPage、ShellContracts、ShellSpecs、shellStore、index.ts 中的右键移除状态与样式定义并更新 SideNav 单测（涉及 web/packages/app/shell/src/{SideNavItemButton,SideNav,ShellPage,ShellContracts,ShellSpecs,shellStore,index}.ts* 及 __tests__/SideNav.test.tsx）
+
 ## v0.1.68 (2026-12-07)
 - 重构本地额度扫描恢复、跨端断层周额校准与按账号独立配置持久化：修复彻底卸载重装后多账号切号时间线丢失及误锁导致本地额度归零、跨设备断层拉偏周额预测，以及统计窗切换时间范围/Tab未按账号独立联动外层卡片与未持久化的问题；新增冷启动后台轻量探针与确认弹窗、总览与单平台顶部三点常驻扫描校准入口、四级强证据历史归属回溯（多开隔离目录/客户端日志/窗口起点指纹/凭据时间戳+手动一键归并）、防并发跨端污染的经验贝叶斯四级层次周额校准与断层费用补算、Codex字节偏移增量解析、SQLite按账号独立用量配置表与卡片/任务栏实时联动、全工作台弹窗Tab痕迹持久化及备份/WebDAV跨机同步（涉及 backend/internal/ai/{spi,store,usage,runtime,transfer}、backend/internal/desktophost/usage_window.go、backend/internal/feature/{antigravity,codex,qoder,workbuddy,trae}、web/packages/ai/{sdk,usage,workbench}、web/packages/feature/ai-overview-ui）
 
