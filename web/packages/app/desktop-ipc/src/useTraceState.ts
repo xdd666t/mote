@@ -14,6 +14,7 @@ export function useTraceState<T extends string>(
 ): [T, (next: T | ((prev: T) => T)) => void] {
   const { traceManager } = useAppEnvironment();
   const hasTraceManager = Boolean(traceManager && typeof traceManager.get === "function");
+  const hasKeySubscribe = Boolean(traceManager && typeof traceManager.subscribeKey === "function");
   const hasSubscribe = Boolean(traceManager && typeof traceManager.subscribe === "function");
 
   const normalizeRef = useRef(normalize);
@@ -24,9 +25,12 @@ export function useTraceState<T extends string>(
   void fallbackTick;
 
   const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      hasSubscribe ? traceManager.subscribe(onStoreChange) : noopSubscribe(),
-    [hasSubscribe, traceManager],
+    (onStoreChange: () => void) => {
+      if (hasKeySubscribe) return traceManager.subscribeKey(key, onStoreChange);
+      if (hasSubscribe) return traceManager.subscribe(onStoreChange);
+      return noopSubscribe();
+    },
+    [hasKeySubscribe, hasSubscribe, key, traceManager],
   );
 
   const getSnapshot = useCallback(() => {

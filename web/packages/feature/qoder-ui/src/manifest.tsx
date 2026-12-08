@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { QoderIcon } from "./QoderIcon";
-import { QoderPage } from "./QoderPage";
+const LazyQoderPage = React.lazy(() => import("./QoderPage").then((m) => ({ default: m.QoderPage })));
 
 export const QODER_ROUTE_ID = "qoder";
 
@@ -20,5 +21,5 @@ export const qoderFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <QoderIcon size={size} />,
-  renderPage: () => <QoderPage />,
+  renderPage: () => <Suspense fallback={null}><LazyQoderPage /></Suspense>,
 };

@@ -398,6 +398,10 @@ func EstimateCacheSavings(events []spi.UsageEvent, rates []spi.PricingRate, pric
 }
 
 func EstimateCacheSavingsWithKey(events []spi.UsageEvent, rates []spi.PricingRate, pricingMode string, keyResolver func(spi.UsageEvent) string) float64 {
+	if len(events) == 0 || len(rates) == 0 {
+		return 0
+	}
+	matcher := NewRateMatcher(rates)
 	var total float64
 	for _, ev := range events {
 		if ev.CacheReadTokens <= 0 {
@@ -407,7 +411,7 @@ func EstimateCacheSavingsWithKey(events []spi.UsageEvent, rates []spi.PricingRat
 		if keyResolver != nil {
 			override = keyResolver(ev)
 		}
-		rate, ok := ResolveRateWithKey(ev, override, rates, pricingMode)
+		rate, ok := matcher.Resolve(ev, override, pricingMode)
 		if !ok {
 			continue
 		}

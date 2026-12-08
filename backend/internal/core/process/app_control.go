@@ -145,6 +145,7 @@ func LaunchDetachedWithOptions(opts LaunchDetachedOptions) (int, error) {
 	}
 	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
+	InvalidateProcessSnapshotCache()
 	return resolveLaunchedPIDPlatform(opts, exe, pid, beforePIDs), nil
 }
 
@@ -271,6 +272,7 @@ func WaitForNewProcessByImageNames(ctx context.Context, imageNames []string, exc
 	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
+		InvalidateProcessSnapshotCache()
 		pids := FindPIDsByImageNames(imageNames)
 		for _, pid := range pids {
 			if _, old := excludePIDs[pid]; !old {

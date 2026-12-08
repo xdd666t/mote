@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { T3CodeIcon } from "./T3CodeIcon";
-import { T3CodePage } from "./T3CodePage";
+const LazyT3CodePage = React.lazy(() => import("./T3CodePage").then((m) => ({ default: m.T3CodePage })));
 
 export const T3CODE_ROUTE_ID = "t3code";
 
@@ -20,5 +21,5 @@ export const t3codeFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <T3CodeIcon size={size} />,
-  renderPage: () => <T3CodePage />,
+  renderPage: () => <Suspense fallback={null}><LazyT3CodePage /></Suspense>,
 };

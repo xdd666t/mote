@@ -6,9 +6,10 @@ import (
 	"fmt"
 	"net"
 	"sort"
+	"time"
 	"unsafe"
 
-	"golang.org/x/sys/windows"
+	"mote/backend/internal/core/process"
 )
 
 var procGetExtendedUdpTable = stIphlpapi.NewProc("GetExtendedUdpTable")
@@ -45,23 +46,19 @@ func listWindowsPortsNative() ([]PortEntry, bool) {
 		return nil, false
 	}
 
-	pidNames := snapshotProcessNames()
-	pidMem := make(map[int]int64, 64)
+	metrics := process.SnapshotProcessMetrics(450 * time.Millisecond)
+	pidNames := make(map[uint32]string, len(metrics)+2)
+	pidMem := make(map[int]int64, len(metrics)+2)
+	pidNames[0] = "System Idle"
+	pidNames[4] = "System"
+	for _, m := range metrics {
+		if m.Name != "" {
+			pidNames[m.PID] = m.Name
+		}
+		pidMem[int(m.PID)] = int64(m.WorkingSetBytes / 1024)
+	}
 	lookupMemKB := func(pid int) int64 {
-		if kb, cached := pidMem[pid]; cached {
-			return kb
-		}
-		var kb int64
-		if h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)); err == nil {
-			var pmc perfProcessMemoryCounters
-			pmc.Cb = uint32(unsafe.Sizeof(pmc))
-			if ok, _, _ := procK32GetProcessMemoryInfo.Call(uintptr(h), uintptr(unsafe.Pointer(&pmc)), uintptr(pmc.Cb)); ok != 0 {
-				kb = int64(pmc.WorkingSetSize / 1024)
-			}
-			_ = windows.CloseHandle(h)
-		}
-		pidMem[pid] = kb
-		return kb
+		return pidMem[pid]
 	}
 
 	entries := make([]PortEntry, 0, len(tcp4)+len(udp4))

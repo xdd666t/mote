@@ -5,10 +5,12 @@ import (
 	"compress/gzip"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -41,7 +43,63 @@ var vaultDPAPIEntropy = []byte("mote:secret-vault:v1")
 // 在 Windows 上，主密钥文件 vault.key 通过 Windows DPAPI（CurrentUser + 应用独立熵）加密保护。
 type SecretVault struct {
 	key            []byte
+	aead           cipher.AEAD
+	fpKey          []byte
 	protectionMode string
+}
+
+func newSecretVault(key []byte, protectionMode string) (*SecretVault, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	fpSum := sha256.Sum256(append([]byte("mote:vault-fp:v1:"), key...))
+	fpKey := make([]byte, len(fpSum))
+	copy(fpKey, fpSum[:])
+	return &SecretVault{
+		key:            key,
+		aead:           gcm,
+		fpKey:          fpKey,
+		protectionMode: protectionMode,
+	}, nil
+}
+
+func (v *SecretVault) getAEAD() (cipher.AEAD, error) {
+	if v == nil {
+		return nil, errors.New("SecretVault 未初始化")
+	}
+	if v.aead != nil {
+		return v.aead, nil
+	}
+	block, err := aes.NewCipher(v.key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+// Fingerprint 使用与加密密钥域分离的派生密钥计算不可逆 128-bit HMAC-SHA256 指纹，供高频对账零解密比对。
+func (v *SecretVault) Fingerprint(parts ...string) string {
+	if v == nil || len(parts) == 0 {
+		return ""
+	}
+	k := v.fpKey
+	if len(k) == 0 {
+		sum := sha256.Sum256(append([]byte("mote:vault-fp:v1:"), v.key...))
+		k = sum[:]
+	}
+	mac := hmac.New(sha256.New, k)
+	var lenBuf [4]byte
+	for _, p := range parts {
+		binary.LittleEndian.PutUint32(lenBuf[:], uint32(len(p)))
+		_, _ = mac.Write(lenBuf[:])
+		_, _ = mac.Write([]byte(p))
+	}
+	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
 // ProtectionMode 返回当前主密钥落盘保护模式（Windows 为 "windows-dpapi"，其他平台为 "file-0600"）。
@@ -139,17 +197,17 @@ func OpenSecretVault(dataDir string) (*SecretVault, error) {
 			clear(key)
 			return nil, fmt.Errorf("使用 Windows DPAPI 持久化主密钥失败: %w", writeErr)
 		}
-		return &SecretVault{key: key, protectionMode: vaultProtectionDPAPI}, nil
+		return newSecretVault(key, vaultProtectionDPAPI)
 	}
 	if mode, ok := tryWriteVaultKeyOSKeyring(keyPath, key); ok {
-		return &SecretVault{key: key, protectionMode: mode}, nil
+		return newSecretVault(key, mode)
 	}
 	encoded := base64.StdEncoding.EncodeToString(key) + "\n"
 	if writeErr := AtomicWriteFile(keyPath, []byte(encoded), 0o600); writeErr != nil {
 		clear(key)
 		return nil, fmt.Errorf("持久化本机主密钥失败: %w", writeErr)
 	}
-	return &SecretVault{key: key, protectionMode: vaultProtectionFileOnly}, nil
+	return newSecretVault(key, vaultProtectionFileOnly)
 }
 
 func loadVaultKeyFromOSKeyring(prefix, mode, slotID string) (*SecretVault, error) {
@@ -176,7 +234,7 @@ func loadVaultKeyFromOSKeyring(prefix, mode, slotID string) (*SecretVault, error
 	if decErr != nil || len(key) != vaultKeyLen {
 		return nil, fmt.Errorf("%s 返回的主密钥格式无效或长度异常", mode)
 	}
-	return &SecretVault{key: key, protectionMode: mode}, nil
+	return newSecretVault(key, mode)
 }
 
 func loadOrMigrateVaultKey(keyPath string, raw []byte) (*SecretVault, error) {
@@ -197,7 +255,7 @@ func loadOrMigrateVaultKey(keyPath string, raw []byte) (*SecretVault, error) {
 			clear(key)
 			return nil, fmt.Errorf("vault.key 解密后的主密钥长度异常: %d", len(key))
 		}
-		return &SecretVault{key: key, protectionMode: vaultProtectionDPAPI}, nil
+		return newSecretVault(key, vaultProtectionDPAPI)
 	}
 	if strings.HasPrefix(text, vaultKeychainKeyPrefix) {
 		return loadVaultKeyFromOSKeyring(vaultKeychainKeyPrefix, vaultProtectionKeychain, strings.TrimPrefix(text, vaultKeychainKeyPrefix))
@@ -215,12 +273,12 @@ func loadOrMigrateVaultKey(keyPath string, raw []byte) (*SecretVault, error) {
 			clear(decoded)
 			return nil, fmt.Errorf("升级旧版 vault.key 至 Windows DPAPI 失败: %w", migErr)
 		}
-		return &SecretVault{key: decoded, protectionMode: vaultProtectionDPAPI}, nil
+		return newSecretVault(decoded, vaultProtectionDPAPI)
 	}
 	if mode, ok := tryWriteVaultKeyOSKeyring(keyPath, decoded); ok {
-		return &SecretVault{key: decoded, protectionMode: mode}, nil
+		return newSecretVault(decoded, mode)
 	}
-	return &SecretVault{key: decoded, protectionMode: vaultProtectionFileOnly}, nil
+	return newSecretVault(decoded, vaultProtectionFileOnly)
 }
 
 func writeVaultKeyDPAPI(keyPath string, key []byte) error {
@@ -240,11 +298,7 @@ func (v *SecretVault) Seal(plaintext string) (string, error) {
 	if strings.HasPrefix(plaintext, vaultPrefix) {
 		return plaintext, nil
 	}
-	block, err := aes.NewCipher(v.key)
-	if err != nil {
-		return "", err
-	}
-	gcm, err := cipher.NewGCM(block)
+	gcm, err := v.getAEAD()
 	if err != nil {
 		return "", err
 	}
@@ -268,11 +322,7 @@ func (v *SecretVault) Open(ciphertext string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("解析凭据密文失败: %w", err)
 	}
-	block, err := aes.NewCipher(v.key)
-	if err != nil {
-		return "", err
-	}
-	gcm, err := cipher.NewGCM(block)
+	gcm, err := v.getAEAD()
 	if err != nil {
 		return "", err
 	}

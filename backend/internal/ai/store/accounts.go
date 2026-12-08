@@ -45,24 +45,7 @@ func scanStoredAccount(scanner interface{ Scan(dest ...any) error }) (spi.Stored
 }
 
 func (r *Repository) ListAccounts(ctx context.Context, platform string) ([]spi.StoredAccount, error) {
-	r.mu.RLock()
-	rdb := r.reader()
-	r.mu.RUnlock()
-	p := normPlatform(platform)
-	rows, err := rdb.QueryContext(ctx, `SELECT `+accountSelectCols+` FROM ai_accounts WHERE platform = ? ORDER BY priority ASC, created_at ASC`, p)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]spi.StoredAccount, 0)
-	for rows.Next() {
-		acc, sErr := scanStoredAccount(rows)
-		if sErr != nil {
-			return nil, sErr
-		}
-		out = append(out, acc)
-	}
-	return out, rows.Err()
+	return r.listAccountsCached(ctx, platform)
 }
 
 func (r *Repository) ListAllAccounts(ctx context.Context) ([]spi.StoredAccount, error) {
@@ -86,18 +69,7 @@ func (r *Repository) ListAllAccounts(ctx context.Context) ([]spi.StoredAccount, 
 }
 
 func (r *Repository) GetAccount(ctx context.Context, platform, id string) (spi.StoredAccount, bool, error) {
-	r.mu.RLock()
-	rdb := r.reader()
-	r.mu.RUnlock()
-	row := rdb.QueryRowContext(ctx, `SELECT `+accountSelectCols+` FROM ai_accounts WHERE platform = ? AND id = ?`, normPlatform(platform), strings.TrimSpace(id))
-	acc, err := scanStoredAccount(row)
-	if err == sql.ErrNoRows {
-		return spi.StoredAccount{}, false, nil
-	}
-	if err != nil {
-		return spi.StoredAccount{}, false, err
-	}
-	return acc, true, nil
+	return r.getAccountCached(ctx, platform, id)
 }
 
 func (r *Repository) UpsertAccount(ctx context.Context, cmd spi.UpsertAccountCmd) (spi.StoredAccount, bool, error) {
@@ -520,12 +492,7 @@ func (r *Repository) TouchLastSwitched(ctx context.Context, platform, accountID 
 }
 
 func (r *Repository) GetActiveAccountID(ctx context.Context, platform string) string {
-	r.mu.RLock()
-	rdb := r.reader()
-	r.mu.RUnlock()
-	var id string
-	_ = rdb.QueryRowContext(ctx, `SELECT account_id FROM ai_active_accounts WHERE platform = ?`, normPlatform(platform)).Scan(&id)
-	return id
+	return r.getActiveAccountIDCached(ctx, platform)
 }
 
 func (r *Repository) SetActiveAccountID(ctx context.Context, platform, accountID string) error {
@@ -545,22 +512,7 @@ func (r *Repository) SetActiveAccountID(ctx context.Context, platform, accountID
 }
 
 func (r *Repository) ListActiveAccountIDs(ctx context.Context) map[string]string {
-	r.mu.RLock()
-	rdb := r.reader()
-	r.mu.RUnlock()
-	out := make(map[string]string)
-	rows, err := rdb.QueryContext(ctx, `SELECT platform, account_id FROM ai_active_accounts`)
-	if err != nil {
-		return out
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var p, id string
-		if rows.Scan(&p, &id) == nil {
-			out[p] = id
-		}
-	}
-	return out
+	return r.listActiveAccountIDsCached(ctx)
 }
 
 func applyTagMode(existing, incoming []string, mode string) []string {

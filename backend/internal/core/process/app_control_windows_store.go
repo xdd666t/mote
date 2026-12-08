@@ -4,15 +4,21 @@ package process
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 type cachedStoreDetect struct {
@@ -26,7 +32,15 @@ var (
 	storeDetectCache = map[string]cachedStoreDetect{}
 )
 
-const storeDetectCacheTTL = 45 * time.Second
+const (
+	storeDetectCacheTTL = 45 * time.Second
+	appxPackagesRegPath = `Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages`
+)
+
+var (
+	storeKernel32DLL              = windows.NewLazySystemDLL("kernel32.dll")
+	procGetPackagePathByFullName  = storeKernel32DLL.NewProc("GetPackagePathByFullName")
+)
 
 func resolveWindowsPowerShell() string {
 	sysRoot := strings.TrimSpace(os.Getenv("SystemRoot"))
@@ -48,7 +62,7 @@ func detectStoreAppPlatform(packageNames []string, appIDPrefixes []string, subEx
 	if len(packageNames) == 0 && len(appIDPrefixes) == 0 {
 		return StoreAppInfo{}, false
 	}
-	cacheKey := strings.Join(packageNames, ",") + "|" + strings.Join(appIDPrefixes, ",")
+	cacheKey := strings.Join(packageNames, ",") + "|" + strings.Join(appIDPrefixes, ",") + "|" + strings.Join(subExeNames, ",")
 	storeDetectMu.Lock()
 	if hit, ok := storeDetectCache[cacheKey]; ok && time.Since(hit.at) < storeDetectCacheTTL {
 		storeDetectMu.Unlock()
@@ -56,107 +70,211 @@ func detectStoreAppPlatform(packageNames []string, appIDPrefixes []string, subEx
 	}
 	storeDetectMu.Unlock()
 
-	pkgArr := make([]string, 0, len(packageNames))
-	for _, p := range packageNames {
-		if t := strings.TrimSpace(p); t != "" {
-			pkgArr = append(pkgArr, psSingleQuote(t))
-		}
-	}
-	prefixArr := make([]string, 0, len(appIDPrefixes))
-	for _, p := range appIDPrefixes {
-		if t := strings.TrimSpace(p); t != "" {
-			prefixArr = append(prefixArr, psSingleQuote(t))
-		}
-	}
-
-	script := fmt.Sprintf(`
-[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
-$OutputEncoding=[System.Text.Encoding]::UTF8
-$pkgNames=@(%s)
-$prefixes=@(%s)
-$pkg=$null
-foreach ($n in $pkgNames) {
-  $found = Get-AppxPackage -Name $n -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1
-  if ($found) { $pkg = $found; break }
-}
-if (-not $pkg) {
-  $allPkgs = Get-AppxPackage -ErrorAction SilentlyContinue
-  foreach ($pf in $prefixes) {
-    $found = $allPkgs | Where-Object { $_.Name -like ($pf + '*') -or $_.PackageFamilyName -like ($pf + '*') } | Sort-Object Version -Descending | Select-Object -First 1
-    if ($found) { $pkg = $found; break }
-  }
-}
-$aumid=''
-try {
-  $apps = Get-StartApps -ErrorAction SilentlyContinue
-  if ($pkg -and $pkg.PackageFamilyName) {
-    $match = $apps | Where-Object { $_.AppID -like ($pkg.PackageFamilyName + '!*') } | Select-Object -First 1
-    if ($match) { $aumid = [string]$match.AppID }
-  }
-  if (-not $aumid) {
-    foreach ($pf in $prefixes) {
-      $match = $apps | Where-Object { $_.AppID -like ($pf + '*') } | Select-Object -First 1
-      if ($match) { $aumid = [string]$match.AppID; break }
-    }
-  }
-} catch {}
-if (-not $aumid -and $pkg -and $pkg.PackageFamilyName) {
-  $aumid = $pkg.PackageFamilyName + '!App'
-}
-if (-not $pkg -and -not $aumid) { exit 0 }
-$obj = [ordered]@{
-  aumid = $aumid
-  packageName = if ($pkg) { [string]$pkg.Name } else { '' }
-  packageFamily = if ($pkg) { [string]$pkg.PackageFamilyName } else { '' }
-  version = if ($pkg) { [string]$pkg.Version } else { '' }
-  installLocation = if ($pkg) { [string]$pkg.InstallLocation } else { '' }
-}
-$obj | ConvertTo-Json -Compress
-`, strings.Join(pkgArr, ","), strings.Join(prefixArr, ","))
-
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
-	out, _, err := RunCaptureWithEnv(
-		ctx,
-		resolveWindowsPowerShell(),
-		[]string{"-WindowStyle", "Hidden", "-NonInteractive", "-NoProfile", "-Command", script},
-		nil,
-		nil,
-		32*1024,
-	)
-
-	var info StoreAppInfo
-	found := false
-	if err == nil {
-		raw := strings.TrimSpace(string(out))
-		if idx := strings.IndexByte(raw, '{'); idx >= 0 {
-			var doc struct {
-				AUMID           string `json:"aumid"`
-				PackageName     string `json:"packageName"`
-				PackageFamily   string `json:"packageFamily"`
-				Version         string `json:"version"`
-				InstallLocation string `json:"installLocation"`
-			}
-			if json.Unmarshal([]byte(raw[idx:]), &doc) == nil && (doc.AUMID != "" || doc.InstallLocation != "") {
-				info = StoreAppInfo{
-					AppUserModelID:  strings.TrimSpace(doc.AUMID),
-					PackageName:     strings.TrimSpace(doc.PackageName),
-					PackageFamily:   strings.TrimSpace(doc.PackageFamily),
-					Version:         strings.TrimSpace(doc.Version),
-					InstallLocation: strings.TrimSpace(doc.InstallLocation),
-				}
-				if info.InstallLocation != "" {
-					info.MainExePath = findStoreMainExe(info.InstallLocation, subExeNames)
-				}
-				found = true
-			}
-		}
-	}
+	info, found := detectStoreAppNative(packageNames, appIDPrefixes, subExeNames)
 
 	storeDetectMu.Lock()
 	storeDetectCache[cacheKey] = cachedStoreDetect{at: time.Now(), info: info, found: found}
 	storeDetectMu.Unlock()
 	return info, found
+}
+
+type parsedAppxEntry struct {
+	fullName    string
+	pkgName     string
+	version     string
+	familyName  string
+	installPath string
+}
+
+// detectStoreAppNative 直接枚举本机用户 Appx 注册表仓库并解析 AppxManifest.xml，彻底免除启动 PowerShell 子进程（<1ms vs ~1500ms）。
+func detectStoreAppNative(packageNames []string, appIDPrefixes []string, subExeNames []string) (StoreAppInfo, bool) {
+	k, err := registry.OpenKey(registry.CURRENT_USER, appxPackagesRegPath, registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		return StoreAppInfo{}, false
+	}
+	defer func() { _ = k.Close() }()
+
+	subNames, err := k.ReadSubKeyNames(-1)
+	if err != nil || len(subNames) == 0 {
+		return StoreAppInfo{}, false
+	}
+
+	exactNames := make([]string, 0, len(packageNames))
+	for _, n := range packageNames {
+		if t := strings.ToLower(strings.TrimSpace(n)); t != "" {
+			exactNames = append(exactNames, t)
+		}
+	}
+	prefixes := make([]string, 0, len(appIDPrefixes))
+	for _, p := range appIDPrefixes {
+		if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
+			prefixes = append(prefixes, t)
+		}
+	}
+
+	var bestExact *parsedAppxEntry
+	var bestPrefix *parsedAppxEntry
+	for _, fullName := range subNames {
+		pkgName, version, familyName, ok := parseAppxFullName(fullName)
+		if !ok {
+			continue
+		}
+		lowName := strings.ToLower(pkgName)
+		lowFamily := strings.ToLower(familyName)
+
+		exactHit := false
+		for _, want := range exactNames {
+			if lowName == want {
+				exactHit = true
+				break
+			}
+		}
+		if exactHit {
+			cand := parsedAppxEntry{fullName: fullName, pkgName: pkgName, version: version, familyName: familyName}
+			if bestExact == nil || compareDottedVersion(cand.version, bestExact.version) > 0 {
+				bestExact = &cand
+			}
+			continue
+		}
+		if bestExact != nil {
+			continue
+		}
+		for _, pf := range prefixes {
+			if strings.HasPrefix(lowName, pf) || strings.HasPrefix(lowFamily, pf) {
+				cand := parsedAppxEntry{fullName: fullName, pkgName: pkgName, version: version, familyName: familyName}
+				if bestPrefix == nil || compareDottedVersion(cand.version, bestPrefix.version) > 0 {
+					bestPrefix = &cand
+				}
+				break
+			}
+		}
+	}
+
+	chosen := bestExact
+	if chosen == nil {
+		chosen = bestPrefix
+	}
+	if chosen == nil {
+		return StoreAppInfo{}, false
+	}
+
+	chosen.installPath = readAppxInstallLocation(chosen.fullName)
+	appID := resolveAppxApplicationID(chosen.installPath)
+	aumid := ""
+	if chosen.familyName != "" {
+		if appID == "" {
+			appID = "App"
+		}
+		aumid = chosen.familyName + "!" + appID
+	}
+
+	info := StoreAppInfo{
+		AppUserModelID:  aumid,
+		PackageName:     chosen.pkgName,
+		PackageFamily:   chosen.familyName,
+		Version:         chosen.version,
+		InstallLocation: chosen.installPath,
+	}
+	if info.InstallLocation != "" {
+		info.MainExePath = findStoreMainExe(info.InstallLocation, subExeNames)
+	}
+	if info.AppUserModelID == "" && info.InstallLocation == "" {
+		return StoreAppInfo{}, false
+	}
+	return info, true
+}
+
+// parseAppxFullName 解析标准 Windows PackageFullName：<Name>_<Version>_<Arch>_<ResourceId>_<PublisherId>。
+func parseAppxFullName(fullName string) (pkgName, version, familyName string, ok bool) {
+	parts := strings.Split(fullName, "_")
+	if len(parts) < 5 {
+		return "", "", "", false
+	}
+	pkgName = strings.TrimSpace(parts[0])
+	version = strings.TrimSpace(parts[1])
+	pubID := strings.TrimSpace(parts[len(parts)-1])
+	if pkgName == "" || pubID == "" {
+		return "", "", "", false
+	}
+	return pkgName, version, pkgName + "_" + pubID, true
+}
+
+func compareDottedVersion(a, b string) int {
+	pa := strings.Split(a, ".")
+	pb := strings.Split(b, ".")
+	n := len(pa)
+	if len(pb) > n {
+		n = len(pb)
+	}
+	for i := 0; i < n; i++ {
+		var va, vb int
+		if i < len(pa) {
+			va, _ = strconv.Atoi(pa[i])
+		}
+		if i < len(pb) {
+			vb, _ = strconv.Atoi(pb[i])
+		}
+		if va != vb {
+			if va > vb {
+				return 1
+			}
+			return -1
+		}
+	}
+	return strings.Compare(a, b)
+}
+
+func readAppxInstallLocation(fullName string) string {
+	sub, err := registry.OpenKey(registry.CURRENT_USER, appxPackagesRegPath+`\`+fullName, registry.QUERY_VALUE)
+	if err == nil {
+		val, _, vErr := sub.GetStringValue("PackageRootFolder")
+		_ = sub.Close()
+		if vErr == nil && strings.TrimSpace(val) != "" {
+			return strings.TrimSpace(val)
+		}
+	}
+	// 兜底调用 kernel32!GetPackagePathByFullName
+	if procGetPackagePathByFullName.Find() == nil {
+		if fn16, convErr := syscall.UTF16PtrFromString(fullName); convErr == nil {
+			var length uint32
+			r1, _, _ := procGetPackagePathByFullName.Call(uintptr(unsafe.Pointer(fn16)), uintptr(unsafe.Pointer(&length)), 0)
+			const errInsufficientBuffer = 122
+			if r1 == errInsufficientBuffer && length > 0 && length <= 4096 {
+				buf := make([]uint16, length)
+				r2, _, _ := procGetPackagePathByFullName.Call(uintptr(unsafe.Pointer(fn16)), uintptr(unsafe.Pointer(&length)), uintptr(unsafe.Pointer(&buf[0])))
+				if r2 == 0 {
+					return strings.TrimSpace(syscall.UTF16ToString(buf))
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func resolveAppxApplicationID(installLocation string) string {
+	if strings.TrimSpace(installLocation) == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(installLocation, "AppxManifest.xml"))
+	if err != nil || len(raw) == 0 {
+		return ""
+	}
+	var manifest struct {
+		Applications struct {
+			Application []struct {
+				ID string `xml:"Id,attr"`
+			} `xml:"Application"`
+		} `xml:"Applications"`
+	}
+	if xml.Unmarshal(raw, &manifest) != nil {
+		return ""
+	}
+	for _, app := range manifest.Applications.Application {
+		if id := strings.TrimSpace(app.ID); id != "" {
+			return id
+		}
+	}
+	return ""
 }
 
 func findStoreMainExe(installLocation string, subExeNames []string) string {

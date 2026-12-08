@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { MinimaxCodeIcon } from "./MinimaxCodeIcon";
-import { MinimaxCodePage } from "./MinimaxCodePage";
+const LazyMinimaxCodePage = React.lazy(() => import("./MinimaxCodePage").then((m) => ({ default: m.MinimaxCodePage })));
 
 export const MINIMAXCODE_ROUTE_ID = "minimaxcode";
 
@@ -20,5 +21,5 @@ export const minimaxcodeFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <MinimaxCodeIcon size={size} />,
-  renderPage: () => <MinimaxCodePage />,
+  renderPage: () => <Suspense fallback={null}><LazyMinimaxCodePage /></Suspense>,
 };

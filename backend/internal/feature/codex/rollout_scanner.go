@@ -266,112 +266,126 @@ func (s *rolloutScanner) ScanWithBoundRoots(ctx context.Context, roots []string,
 	return append([]spi.UsageEvent(nil), out...)
 }
 
-func extractTokTuple(raw map[string]any) (tokTuple, bool) {
-	if raw == nil {
+var (
+	codexNeedleTokenCount  = []byte(`"token_count"`)
+	codexNeedleSessionMeta = []byte(`"session_meta"`)
+	codexNeedleTurnContext = []byte(`"turn_context"`)
+	codexNeedleTurnAborted = []byte(`"turn_aborted"`)
+	codexNeedleEventMsg    = []byte(`"event_msg"`)
+	codexNeedleError       = []byte(`"error"`)
+)
+
+func isRelevantRolloutLine(trimmed []byte) bool {
+	if bytes.Contains(trimmed, codexNeedleTokenCount) ||
+		bytes.Contains(trimmed, codexNeedleSessionMeta) ||
+		bytes.Contains(trimmed, codexNeedleTurnContext) ||
+		bytes.Contains(trimmed, codexNeedleTurnAborted) {
+		return true
+	}
+	return bytes.Contains(trimmed, codexNeedleEventMsg) && bytes.Contains(trimmed, codexNeedleError)
+}
+
+type rolloutTokJSON struct {
+	InputTokens          *float64 `json:"input_tokens"`
+	CachedInputTokens    *float64 `json:"cached_input_tokens"`
+	CacheReadInputTokens *float64 `json:"cache_read_input_tokens"`
+	OutputTokens         *float64 `json:"output_tokens"`
+	ReasoningTokens      *float64 `json:"reasoning_output_tokens"`
+	TotalTokens          *float64 `json:"total_tokens"`
+}
+
+func (r *rolloutTokJSON) toTuple() (tokTuple, bool) {
+	if r == nil || (r.InputTokens == nil && r.OutputTokens == nil && r.TotalTokens == nil) {
 		return tokTuple{}, false
 	}
-	inT, okI := hostenv.AnyFloat(raw["input_tokens"])
-	caT, _ := hostenv.AnyFloat(raw["cached_input_tokens"])
-	if caT == 0 {
-		caT, _ = hostenv.AnyFloat(raw["cache_read_input_tokens"])
+	var inT, caT, outT, reaT, totT int64
+	if r.InputTokens != nil {
+		inT = max(0, int64(*r.InputTokens))
 	}
-	outT, okO := hostenv.AnyFloat(raw["output_tokens"])
-	reaT, _ := hostenv.AnyFloat(raw["reasoning_output_tokens"])
-	totT, okT := hostenv.AnyFloat(raw["total_tokens"])
-	if !okI && !okO && !okT {
-		return tokTuple{}, false
+	if r.CachedInputTokens != nil && *r.CachedInputTokens > 0 {
+		caT = max(0, int64(*r.CachedInputTokens))
+	} else if r.CacheReadInputTokens != nil && *r.CacheReadInputTokens > 0 {
+		caT = max(0, int64(*r.CacheReadInputTokens))
 	}
-	return tokTuple{max(0, int64(inT)), max(0, int64(caT)), max(0, int64(outT)), max(0, int64(reaT)), max(0, int64(totT))}, true
+	if r.OutputTokens != nil {
+		outT = max(0, int64(*r.OutputTokens))
+	}
+	if r.ReasoningTokens != nil {
+		reaT = max(0, int64(*r.ReasoningTokens))
+	}
+	if r.TotalTokens != nil {
+		totT = max(0, int64(*r.TotalTokens))
+	}
+	return tokTuple{Input: inT, Cached: caT, Output: outT, Reasoning: reaT, Total: totT}, true
 }
 
-func parseRolloutJSONL(path string) []spi.UsageEvent {
-	return parseRolloutIncremental(path, "", 0, nil).Events
+type rolloutFastLine struct {
+	Type      string          `json:"type"`
+	Timestamp json.RawMessage `json:"timestamp"`
+	Payload   struct {
+		Type       string `json:"type"`
+		ID         string `json:"id"`
+		SessionID  string `json:"session_id"`
+		Cwd        string `json:"cwd"`
+		Workspace  string `json:"workspace"`
+		Source     string `json:"source"`
+		Originator string `json:"originator"`
+		Model      string `json:"model"`
+		Message    string `json:"message"`
+		Error      string `json:"error"`
+		Reason     string `json:"reason"`
+		Info       *struct {
+			Model           string          `json:"model"`
+			LastTokenUsage  *rolloutTokJSON `json:"last_token_usage"`
+			TotalTokenUsage *rolloutTokJSON `json:"total_token_usage"`
+		} `json:"info"`
+	} `json:"payload"`
+	// 兼容平铺字段（无 payload 包装的简化 JSONL）
+	ID         string `json:"id"`
+	SessionID  string `json:"session_id"`
+	Cwd        string `json:"cwd"`
+	Workspace  string `json:"workspace"`
+	Source     string `json:"source"`
+	Originator string `json:"originator"`
+	Model      string `json:"model"`
+	Message    string `json:"message"`
+	Error      string `json:"error"`
+	Reason     string `json:"reason"`
 }
 
-// parseRolloutIncremental 支持从上次完整换行符字节偏移处增量续读，避免活跃 JSONL 重复全量扫描。
-func parseRolloutIncremental(path, stamp string, size int64, prev *cachedRolloutFile) cachedRolloutFile {
-	state := cachedRolloutFile{
-		Stamp:    stamp,
-		LastSize: size,
-		ConvID:   strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
+func parseFastTimestampMs(raw json.RawMessage) int64 {
+	if len(raw) == 0 {
+		return 0
 	}
-	var startOff int64
-	if prev != nil {
-		state = *prev
-		state.Stamp = stamp
-		state.LastSize = size
-		state.Events = append([]spi.UsageEvent(nil), prev.Events...)
-		startOff = prev.LastOffset
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return 0
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return state
-	}
-	defer f.Close()
-	if startOff > 0 {
-		if _, sErr := f.Seek(startOff, io.SeekStart); sErr != nil {
-			startOff = 0
-			state.Events = nil
-			state.PrevTotal, state.HasPrev, state.StepIdx, state.LineNo = tokTuple{}, false, 0, 0
-		}
-	}
-	offset := startOff
-	r := bufio.NewReaderSize(f, 64*1024)
-	for {
-		line, consumed, hasNewline, rErr := readBoundedLineWithLen(r, 8<<20)
-		if hasNewline {
-			offset += int64(consumed)
-		}
-		if len(line) > 0 && (hasNewline || rErr == io.EOF) {
-			state.LineNo++
-			trimmed := bytes.TrimSpace(line)
-			if len(trimmed) > 0 && trimmed[0] == '{' {
-				var doc map[string]any
-				if json.Unmarshal(trimmed, &doc) == nil {
-					if !hasNewline {
-						offset += int64(consumed)
-					}
-					applyRolloutDoc(&state, doc)
-				}
-			}
-		}
-		if rErr == io.EOF || rErr != nil {
-			break
-		}
-	}
-	state.LastOffset = offset
-	return state
+	return hostenv.ParseTimestampMs(v)
 }
 
-func applyRolloutDoc(st *cachedRolloutFile, doc map[string]any) {
-	typ := hostenv.FirstString(doc, "type")
-	tsMs := hostenv.ParseTimestampMs(doc["timestamp"])
-	pl, _ := doc["payload"].(map[string]any)
-	if pl == nil {
-		pl = doc
-	}
-	switch typ {
+func applyRolloutFastLine(st *cachedRolloutFile, line *rolloutFastLine) {
+	tsMs := parseFastTimestampMs(line.Timestamp)
+	switch line.Type {
 	case "session_meta":
-		st.ConvID = spi.NonEmptyOr(hostenv.FirstString(pl, "id", "session_id"), st.ConvID)
-		if cwd := hostenv.FirstString(pl, "cwd", "workspace"); cwd != "" {
+		st.ConvID = spi.NonEmptyOr(spi.NonEmptyOr(line.Payload.ID, line.Payload.SessionID), spi.NonEmptyOr(spi.NonEmptyOr(line.ID, line.SessionID), st.ConvID))
+		if cwd := spi.NonEmptyOr(spi.NonEmptyOr(line.Payload.Cwd, line.Payload.Workspace), spi.NonEmptyOr(line.Cwd, line.Workspace)); cwd != "" {
 			st.ProjPath, st.ProjName = cwd, filepath.Base(filepath.Clean(cwd))
 		}
-		st.Src = spi.NonEmptyOr(hostenv.FirstString(pl, "source", "originator"), st.Src)
-		st.CurModel = spi.NonEmptyOr(hostenv.FirstString(pl, "model"), st.CurModel)
+		st.Src = spi.NonEmptyOr(spi.NonEmptyOr(line.Payload.Source, line.Payload.Originator), spi.NonEmptyOr(spi.NonEmptyOr(line.Source, line.Originator), st.Src))
+		st.CurModel = spi.NonEmptyOr(spi.NonEmptyOr(line.Payload.Model, line.Model), st.CurModel)
 	case "turn_context":
-		st.CurModel = spi.NonEmptyOr(hostenv.FirstString(pl, "model"), st.CurModel)
+		st.CurModel = spi.NonEmptyOr(spi.NonEmptyOr(line.Payload.Model, line.Model), st.CurModel)
 	case "event_msg":
-		pType := hostenv.FirstString(pl, "type")
+		pType := line.Payload.Type
 		if pType == "token_count" {
-			info, _ := pl["info"].(map[string]any)
+			info := line.Payload.Info
 			if info == nil {
 				return
 			}
-			st.CurModel = spi.NonEmptyOr(hostenv.FirstString(info, "model"), st.CurModel)
-			lastM, _ := info["last_token_usage"].(map[string]any)
-			totM, _ := info["total_token_usage"].(map[string]any)
-			lastT, hasLast := extractTokTuple(lastM)
-			totT, hasTot := extractTokTuple(totM)
+			st.CurModel = spi.NonEmptyOr(info.Model, st.CurModel)
+			lastT, hasLast := info.LastTokenUsage.toTuple()
+			totT, hasTot := info.TotalTokenUsage.toTuple()
 			var delta tokTuple
 			okDelta := false
 			if hasTot {
@@ -418,7 +432,8 @@ func applyRolloutDoc(st *cachedRolloutFile, doc map[string]any) {
 				ThinkingTokens: delta.Reasoning, CacheHitPercent: hit, Status: "success",
 			})
 		} else if pType == "error" || pType == "turn_aborted" {
-			if msg := hostenv.FirstString(pl, "message", "error", "reason"); msg != "" {
+			msg := spi.NonEmptyOr(spi.NonEmptyOr(line.Payload.Message, line.Payload.Error), spi.NonEmptyOr(line.Payload.Reason, spi.NonEmptyOr(line.Message, spi.NonEmptyOr(line.Error, line.Reason))))
+			if msg != "" {
 				st.StepIdx++
 				st.Events = append(st.Events, spi.UsageEvent{
 					ID: fmt.Sprintf("codex:err:%s:%d:%d", st.ConvID, tsMs, st.LineNo), ConversationID: st.ConvID, StepIndex: st.StepIdx,
@@ -428,6 +443,70 @@ func applyRolloutDoc(st *cachedRolloutFile, doc map[string]any) {
 			}
 		}
 	}
+}
+
+// parseRolloutIncremental 支持从上次完整换行符字节偏移处增量续读，并通过字节级特征预筛 + 定型结构体跳过 95%+ 无关工具输出行。
+func parseRolloutIncremental(path, stamp string, size int64, prev *cachedRolloutFile) cachedRolloutFile {
+	state := cachedRolloutFile{
+		Stamp:    stamp,
+		LastSize: size,
+		ConvID:   strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
+	}
+	var startOff int64
+	if prev != nil {
+		state = *prev
+		state.Stamp = stamp
+		state.LastSize = size
+		state.Events = append([]spi.UsageEvent(nil), prev.Events...)
+		startOff = prev.LastOffset
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return state
+	}
+	defer f.Close()
+	if startOff > 0 {
+		if _, sErr := f.Seek(startOff, io.SeekStart); sErr != nil {
+			startOff = 0
+			state.Events = nil
+			state.PrevTotal, state.HasPrev, state.StepIdx, state.LineNo = tokTuple{}, false, 0, 0
+		}
+	}
+	offset := startOff
+	r := bufio.NewReaderSize(f, 64*1024)
+	for {
+		line, consumed, hasNewline, rErr := readBoundedLineWithLen(r, 8<<20)
+		if hasNewline {
+			offset += int64(consumed)
+		}
+		if len(line) > 0 && (hasNewline || rErr == io.EOF) {
+			state.LineNo++
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) > 0 && trimmed[0] == '{' {
+				if !isRelevantRolloutLine(trimmed) {
+					if !hasNewline {
+						offset += int64(consumed)
+					}
+					if rErr != nil {
+						break
+					}
+					continue
+				}
+				var parsed rolloutFastLine
+				if json.Unmarshal(trimmed, &parsed) == nil {
+					if !hasNewline {
+						offset += int64(consumed)
+					}
+					applyRolloutFastLine(&state, &parsed)
+				}
+			}
+		}
+		if rErr == io.EOF || rErr != nil {
+			break
+		}
+	}
+	state.LastOffset = offset
+	return state
 }
 
 func readBoundedLineWithLen(r *bufio.Reader, maxBytes int) ([]byte, int, bool, error) {

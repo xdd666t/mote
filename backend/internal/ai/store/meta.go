@@ -13,32 +13,7 @@ import (
 )
 
 func (r *Repository) ListGroups(ctx context.Context, platform string) ([]spi.AccountGroup, error) {
-	r.mu.RLock()
-	rdb := r.reader()
-	r.mu.RUnlock()
-	p := normPlatform(platform)
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if p == "" || p == "all" {
-		rows, err = rdb.QueryContext(ctx, `SELECT id, platform, name, sort_order, created_at FROM ai_groups ORDER BY platform ASC, sort_order ASC, created_at ASC`)
-	} else {
-		rows, err = rdb.QueryContext(ctx, `SELECT id, platform, name, sort_order, created_at FROM ai_groups WHERE platform = ? ORDER BY sort_order ASC, created_at ASC`, p)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]spi.AccountGroup, 0)
-	for rows.Next() {
-		var g spi.AccountGroup
-		if sErr := rows.Scan(&g.ID, &g.Platform, &g.Name, &g.Order, &g.CreatedAt); sErr != nil {
-			return nil, sErr
-		}
-		out = append(out, g)
-	}
-	return out, rows.Err()
+	return r.listGroupsCached(ctx, platform)
 }
 
 func (r *Repository) UpsertGroup(ctx context.Context, platform, id, name string) (spi.AccountGroup, error) {

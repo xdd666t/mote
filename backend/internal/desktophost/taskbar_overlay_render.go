@@ -295,33 +295,7 @@ func RenderTaskbarOverlayWithZone(
 		isLight = false
 	}
 	pal := resolveOverlayPalette(isLight)
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	hasZoneHover := hovered && hoverZone.Kind != "" && hoverZone.Right > hoverZone.Left
-
-	// 1. 整体背景材质（移到边角/间隙不触发整条高亮，仅各交互分区独立高亮）
-	surface := cfg.EffectiveSurface()
-	if cfg.Dock == "floating" {
-		radius := clampRadius(px(8.0), h)
-		drawFluentPlate(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, pal.floatingPlate)
-	} else if surface == "glass" {
-		radius := clampRadius(px(6.0), h)
-		drawFluentPlate(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, pal.glassPlate)
-	} else if !cfg.ClickThrough {
-		// 视觉不可见的 1/255 命中底板，保证透明融合态下整条稳定响应悬停/点击/滚轮
-		radius := clampRadius(px(5.0), h)
-		drawRoundedRectFill(img, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, color.NRGBA{0, 0, 0, 1})
-	}
-
-	// 若鼠标停留在网速 / CPU&RAM / AI 任意独立分区上，仅在该分区绘制 Fluent 柔和底板，传达“单击可展开专属浮窗”
-	if hasZoneHover {
-		padX := px(3.5)
-		padY := px(2.0)
-		sx := math.Max(1.0, float64(hoverZone.Left)-padX)
-		sr := math.Min(float64(w)-1.0, float64(hoverZone.Right)+padX)
-		if sr > sx+4 {
-			drawFluentPlate(img, sx, padY, sr-sx, float64(h)-padY*2, clampRadius(px(5.0), h), pal.slotHover)
-		}
-	}
 
 	speedValFace := sharedOverlayFonts.face(true, 8.4, dpi)
 	speedUnitFace := sharedOverlayFonts.face(false, 7.0, dpi)
@@ -341,106 +315,142 @@ func RenderTaskbarOverlayWithZone(
 	botAISubBase := baselineForCenter(aiSubFace, row2Center)
 	botMicroTagBase := baselineForCenter(microTagFace, row2Center)
 
-	// 2. 实时网速模块
+	baseKey := buildOverlayBaseCacheKey(w, h, dpi, isLight, cfg, plan, hasZoneHover, hoverZone)
+	baseLayer := sharedOverlayBaseCache.getOrBuild(baseKey, func() *image.RGBA {
+		base := image.NewRGBA(image.Rect(0, 0, w, h))
+
+		// Layer 0.1 整体背景材质与分区独立悬停底板
+		surface := cfg.EffectiveSurface()
+		if cfg.Dock == "floating" {
+			radius := clampRadius(px(8.0), h)
+			drawFluentPlate(base, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, pal.floatingPlate)
+		} else if surface == "glass" {
+			radius := clampRadius(px(6.0), h)
+			drawFluentPlate(base, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, pal.glassPlate)
+		} else if !cfg.ClickThrough {
+			radius := clampRadius(px(5.0), h)
+			drawRoundedRectFill(base, 0.5, 0.5, float64(w)-1.0, float64(h)-1.0, radius, color.NRGBA{0, 0, 0, 1})
+		}
+
+		if hasZoneHover {
+			padX := px(3.5)
+			padY := px(2.0)
+			sx := math.Max(1.0, float64(hoverZone.Left)-padX)
+			sr := math.Min(float64(w)-1.0, float64(hoverZone.Right)+padX)
+			if sr > sx+4 {
+				drawFluentPlate(base, sx, padY, sr-sx, float64(h)-padY*2, clampRadius(px(5.0), h), pal.slotHover)
+			}
+		}
+
+		// Layer 0.2 静态网速矢量箭头
+		if plan.ShowNet {
+			arrowX := math.Floor(float64(plan.NetLeft)+px(4.5)) + 0.5
+			arrowH := px(6.8)
+			drawSlenderArrowUp(base, arrowX, row1Center, arrowH, scale, pal.upAccent)
+			drawSlenderArrowDown(base, arrowX, row2Center, arrowH, scale, pal.downAccent)
+		}
+
+		// Layer 0.3 静态 CPU/RAM 分割线与文字标签
+		if plan.ShowCpuRam {
+			if plan.CpuDivX > 0 {
+				drawVerticalDivider(base, plan.CpuDivX, h, scale, pal.divider)
+			}
+			drawTextLeft(base, labelFace, "CPU", plan.CpuLeft, topLabelBase, pal.textLabel)
+			drawTextLeft(base, labelFace, "RAM", plan.CpuLeft, botLabelBase, pal.textLabel)
+		}
+
+		// Layer 0.4 低频 AI 额度圆环、4x4 超采样 SVG 徽标与文字（仅在配额/布局/主题变化时重绘）
+		for _, slot := range plan.AISlots {
+			if slot.DivX > 0 {
+				drawVerticalDivider(base, slot.DivX, h, scale, pal.divider)
+			}
+			q := slot.Quota
+			brandCol := platformBrandDotColorForQuota(q, isLight)
+			ringCol := resolveQuotaRingColor(q, pal)
+
+			textLeft := slot.Left
+			if !plan.CompactAI {
+				ringCx := float64(slot.Left) + px(10.2)
+				ringCy := float64(h) * 0.50
+				ringR := px(8.8)
+				ringStroke := math.Max(1.6, px(1.85))
+				drawMiniQuotaRing(base, ringCx, ringCy, ringR, ringStroke, q.PrimaryPct, q.Unlimited, ringCol, pal.ringTrack)
+				drawPlatformVectorGlyph(base, q, ringCx, ringCy, px(4.3), scale, brandCol)
+				textLeft = slot.Left + int(math.Round(px(23.5)))
+			} else {
+				glyphCx := float64(slot.Left) + px(6.8)
+				drawPlatformVectorGlyph(base, q, glyphCx, row1Center, px(3.85), scale, brandCol)
+				tagCol := brandCol
+				tagCol.A = clampByte(float64(brandCol.A) * 0.85)
+				drawTextCentered(base, microTagFace, platformMicroCodeForQuota(q), glyphCx, botMicroTagBase, tagCol)
+				textLeft = slot.Left + int(math.Round(px(17.5)))
+			}
+
+			rightEdge := slot.Right
+			valMinLeft := textLeft + int(math.Round(px(15.0)))
+
+			pLabel := sanitizeOverlayText(q.PrimaryLabel)
+			if pLabel == "" {
+				pLabel = sanitizeOverlayText(q.ShortName)
+			}
+			pText := sanitizeOverlayText(q.PrimaryText)
+			if pText == "" {
+				pText = "--"
+			}
+			drawTextLeft(base, labelFace, pLabel, textLeft, topLabelBase, pal.textLabel)
+			pValCol := resolveQuotaValueInk(q.PrimaryPct, q.Unlimited, q.HasAlert, pal)
+			drawTextRight(base, pctFace, pText, valMinLeft, rightEdge, topPctBase, pValCol)
+
+			sLabel := sanitizeOverlayText(q.SecondaryLabel)
+			sText := sanitizeOverlayText(q.SecondaryText)
+			if sText == "" {
+				sText = sanitizeOverlayText(q.AccountLabel)
+			}
+			if sText == "" {
+				sText = sanitizeOverlayText(q.PlanBadge)
+			}
+			if sLabel != "" {
+				drawTextLeft(base, labelFace, sLabel, textLeft, botLabelBase, pal.textLabel)
+				sValCol := pal.textUnit
+				sFace := aiSubFace
+				if q.SecondaryPct >= 0 {
+					sFace = pctFace
+					sValCol = resolveQuotaValueInk(q.SecondaryPct, false, q.SecondaryPct < 20, pal)
+				}
+				drawTextRight(base, sFace, truncateTextToWidth(sFace, sText, rightEdge-valMinLeft+4), valMinLeft, rightEdge, botPctBase, sValCol)
+			} else if sText != "" {
+				sub := truncateTextToWidth(aiSubFace, sText, rightEdge-textLeft)
+				drawTextRight(base, aiSubFace, sub, textLeft, rightEdge, botAISubBase, pal.textUnit)
+			}
+		}
+		return base
+	})
+
+	// Layer 1：拷贝静态底板像素后仅重绘每秒动态数值（网速 + CPU/RAM 百分比）
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	copy(img.Pix, baseLayer.Pix)
+
 	if plan.ShowNet {
 		upVal, upUnit := FormatCompactSpeedParts(sample.UploadBps, cfg.Unit)
 		downVal, downUnit := FormatCompactSpeedParts(sample.DownloadBps, cfg.Unit)
-		arrowX := math.Floor(float64(plan.NetLeft)+px(4.5)) + 0.5
 		valMinLeft := plan.NetLeft + int(math.Round(px(10.0)))
 		valRight := plan.NetLeft + int(math.Round(px(35.0)))
 		unitLeft := plan.NetLeft + int(math.Round(px(37.5)))
-		arrowH := px(6.8)
 
-		drawSlenderArrowUp(img, arrowX, row1Center, arrowH, scale, pal.upAccent)
-		drawSlenderArrowDown(img, arrowX, row2Center, arrowH, scale, pal.downAccent)
 		drawTextRight(img, speedValFace, upVal, valMinLeft, valRight, topSpeedBase, pal.textMain)
 		drawTextLeft(img, speedUnitFace, upUnit, unitLeft, topSpeedBase, pal.textUnit)
 		drawTextRight(img, speedValFace, downVal, valMinLeft, valRight, botSpeedBase, pal.textMain)
 		drawTextLeft(img, speedUnitFace, downUnit, unitLeft, botSpeedBase, pal.textUnit)
 	}
 
-	// 3. CPU & RAM 极简无进度条模块（立省 ~50 DIP）
 	if plan.ShowCpuRam {
-		if plan.CpuDivX > 0 {
-			drawVerticalDivider(img, plan.CpuDivX, h, scale, pal.divider)
-		}
 		cpuPct := clampPercent(sample.CPUPercent)
 		memPct := clampPercent(sample.MemPercent)
 		cpuCol := resolveHeatInk(cpuPct, pal)
 		memCol := resolveHeatInk(memPct, pal)
 
-		drawTextLeft(img, labelFace, "CPU", plan.CpuLeft, topLabelBase, pal.textLabel)
 		drawTextRight(img, pctFace, fmt.Sprintf("%d%%", int(math.Round(cpuPct))), plan.CpuLeft+int(math.Round(px(21))), plan.CpuRight, topPctBase, cpuCol)
-		drawTextLeft(img, labelFace, "RAM", plan.CpuLeft, botLabelBase, pal.textLabel)
 		drawTextRight(img, pctFace, fmt.Sprintf("%d%%", int(math.Round(memPct))), plan.CpuLeft+int(math.Round(px(21))), plan.CpuRight, botPctBase, memCol)
-	}
-
-	// 4. AI 额度微圆环仪表模块（专属平台几何徽标 + 与 CPU/RAM 严格对称的 5h/7d 双行排版）
-	for _, slot := range plan.AISlots {
-		if slot.DivX > 0 {
-			drawVerticalDivider(img, slot.DivX, h, scale, pal.divider)
-		}
-		q := slot.Quota
-		brandCol := platformBrandDotColorForQuota(q, isLight)
-		ringCol := resolveQuotaRingColor(q, pal)
-
-		textLeft := slot.Left
-		if !plan.CompactAI {
-			ringCx := float64(slot.Left) + px(10.2)
-			ringCy := float64(h) * 0.50
-			ringR := px(8.8)
-			ringStroke := math.Max(1.6, px(1.85))
-			drawMiniQuotaRing(img, ringCx, ringCy, ringR, ringStroke, q.PrimaryPct, q.Unlimited, ringCol, pal.ringTrack)
-			drawPlatformVectorGlyph(img, q, ringCx, ringCy, px(4.3), scale, brandCol)
-			textLeft = slot.Left + int(math.Round(px(23.5)))
-		} else {
-			// 紧凑模式上下对称栈叠：上行绘平台极简几何标识，下行正下方居中放 2 字母平台短码（与左侧 ↑/↓ 双行严丝合缝）
-			glyphCx := float64(slot.Left) + px(6.8)
-			drawPlatformVectorGlyph(img, q, glyphCx, row1Center, px(3.85), scale, brandCol)
-			tagCol := brandCol
-			tagCol.A = clampByte(float64(brandCol.A) * 0.85)
-			drawTextCentered(img, microTagFace, platformMicroCodeForQuota(q), glyphCx, botMicroTagBase, tagCol)
-			textLeft = slot.Left + int(math.Round(px(17.5)))
-		}
-
-		rightEdge := slot.Right
-		valMinLeft := textLeft + int(math.Round(px(15.0)))
-
-		// 上行：5h / PT / TR / QD / KR / CR（左，与 CPU 同字号）+ 主数值（右对齐，与 22% 同字号）
-		pLabel := sanitizeOverlayText(q.PrimaryLabel)
-		if pLabel == "" {
-			pLabel = sanitizeOverlayText(q.ShortName)
-		}
-		pText := sanitizeOverlayText(q.PrimaryText)
-		if pText == "" {
-			pText = "--"
-		}
-		drawTextLeft(img, labelFace, pLabel, textLeft, topLabelBase, pal.textLabel)
-		pValCol := resolveQuotaValueInk(q.PrimaryPct, q.Unlimited, q.HasAlert, pal)
-		drawTextRight(img, pctFace, pText, valMinLeft, rightEdge, topPctBase, pValCol)
-
-		// 下行：7d / 24h / RST / EXP（左，与 RAM 同字号）+ 次数值（右对齐，严格对称）
-		sLabel := sanitizeOverlayText(q.SecondaryLabel)
-		sText := sanitizeOverlayText(q.SecondaryText)
-		if sText == "" {
-			sText = sanitizeOverlayText(q.AccountLabel)
-		}
-		if sText == "" {
-			sText = sanitizeOverlayText(q.PlanBadge)
-		}
-		if sLabel != "" {
-			drawTextLeft(img, labelFace, sLabel, textLeft, botLabelBase, pal.textLabel)
-			sValCol := pal.textUnit
-			sFace := aiSubFace
-			if q.SecondaryPct >= 0 {
-				sFace = pctFace
-				sValCol = resolveQuotaValueInk(q.SecondaryPct, false, q.SecondaryPct < 20, pal)
-			}
-			drawTextRight(img, sFace, truncateTextToWidth(sFace, sText, rightEdge-valMinLeft+4), valMinLeft, rightEdge, botPctBase, sValCol)
-		} else if sText != "" {
-			sub := truncateTextToWidth(aiSubFace, sText, rightEdge-textLeft)
-			drawTextRight(img, aiSubFace, sub, textLeft, rightEdge, botAISubBase, pal.textUnit)
-		}
 	}
 
 	return img

@@ -45,10 +45,17 @@ type TaskbarPopoverManager struct {
 	lastShownAt         time.Time
 	idleTimer           *time.Timer
 	blurWatchStop       chan struct{}
+	onVisibilityChanged func(visible bool)
 }
 
 func NewTaskbarPopoverManager(headlessSim bool) *TaskbarPopoverManager {
 	return &TaskbarPopoverManager{headlessSim: headlessSim}
+}
+
+func (m *TaskbarPopoverManager) SetVisibilityChangedCallback(fn func(visible bool)) {
+	m.mu.Lock()
+	m.onVisibilityChanged = fn
+	m.mu.Unlock()
 }
 
 func (m *TaskbarPopoverManager) SetUseEmbeddedFrontend(enabled bool) {
@@ -101,7 +108,11 @@ func (m *TaskbarPopoverManager) TogglePopover(baseURL string, anchor contract.Ta
 	if m.win != nil && !m.win.IsDestroyed() {
 		win := m.win
 		m.visible = true
+		visCb := m.onVisibilityChanged
 		m.mu.Unlock()
+		if visCb != nil {
+			visCb(true)
+		}
 		// 隐藏态唤醒且切换了视图时，留 24ms 让前端先在隐藏态完成 React 切页再显窗，彻底零旧页闪现
 		if !isWinVisible && viewChanged {
 			time.Sleep(24 * time.Millisecond)
@@ -113,6 +124,7 @@ func (m *TaskbarPopoverManager) TogglePopover(baseURL string, anchor contract.Ta
 
 	opts := buildTaskbarPopoverWindowOptions(baseURL, norm, m.useEmbeddedFrontend)
 	win := mygo.NewWindow(opts)
+	registerActiveDesktopWindow(win)
 	win.SetAlwaysOnTop(true)
 	win.OnReadyToShow(func() {
 		m.mu.Lock()
@@ -120,7 +132,11 @@ func (m *TaskbarPopoverManager) TogglePopover(baseURL string, anchor contract.Ta
 		curW, curH := popoverDimensionsForKind(m.activeTarget.Kind)
 		m.visible = true
 		m.lastShownAt = time.Now()
+		visCb := m.onVisibilityChanged
 		m.mu.Unlock()
+		if visCb != nil {
+			visCb(true)
+		}
 		m.presentPopoverWindow(win, a, curW, curH, false)
 		m.startBlurWatcher(win)
 	})
@@ -150,8 +166,12 @@ func (m *TaskbarPopoverManager) HidePopover() {
 	if !headless && win != nil && !win.IsDestroyed() && wasVisible {
 		m.scheduleIdleCloseLocked(win)
 	}
+	visCb := m.onVisibilityChanged
 	m.mu.Unlock()
 
+	if wasVisible && visCb != nil {
+		visCb(false)
+	}
 	if !headless && win != nil && !win.IsDestroyed() && wasVisible {
 		win.Hide()
 	}

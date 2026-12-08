@@ -1,12 +1,22 @@
+import React, { Suspense } from "react";
 import type {
   DropActionSuggestion,
   FeatureManifest,
 } from "@mote/core-navigation";
-import { FileUnlockerWindowApp } from "./floating/FileUnlockerWindowApp";
-import { TaskbarNetPopover } from "./popover/TaskbarNetPopover";
-import { TaskbarPerfPopover } from "./popover/TaskbarPerfPopover";
 import { SysToolsIcon } from "./SysToolsIcons";
-import { SysToolsPage } from "./SysToolsPage";
+
+const LazySysToolsPage = React.lazy(() =>
+  import("./SysToolsPage").then((m) => ({ default: m.SysToolsPage })),
+);
+const LazyFileUnlockerWindowApp = React.lazy(() =>
+  import("./floating/FileUnlockerWindowApp").then((m) => ({ default: m.FileUnlockerWindowApp })),
+);
+const LazyTaskbarNetPopover = React.lazy(() =>
+  import("./popover/TaskbarNetPopover").then((m) => ({ default: m.TaskbarNetPopover })),
+);
+const LazyTaskbarPerfPopover = React.lazy(() =>
+  import("./popover/TaskbarPerfPopover").then((m) => ({ default: m.TaskbarPerfPopover })),
+);
 
 export const SYSTOOLS_ROUTE_ID = "systools";
 
@@ -42,11 +52,27 @@ export const systoolsFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: SysToolsIcon,
-  renderPage: () => <SysToolsPage />,
+  renderPage: () => (
+    <Suspense fallback={null}>
+      <LazySysToolsPage />
+    </Suspense>
+  ),
   extraViews: {
-    "file-unlocker": () => <FileUnlockerWindowApp />,
-    "taskbar-net-popover": () => <TaskbarNetPopover />,
-    "taskbar-perf-popover": () => <TaskbarPerfPopover />,
+    "file-unlocker": () => (
+      <Suspense fallback={null}>
+        <LazyFileUnlockerWindowApp />
+      </Suspense>
+    ),
+    "taskbar-net-popover": () => (
+      <Suspense fallback={null}>
+        <LazyTaskbarNetPopover />
+      </Suspense>
+    ),
+    "taskbar-perf-popover": () => (
+      <Suspense fallback={null}>
+        <LazyTaskbarPerfPopover />
+      </Suspense>
+    ),
   },
   commandEntries: [
     {

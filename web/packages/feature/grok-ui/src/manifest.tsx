@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { GrokIcon } from "./GrokIcon";
-import { GrokPage } from "./GrokPage";
+const LazyGrokPage = React.lazy(() => import("./GrokPage").then((m) => ({ default: m.GrokPage })));
 
 export const GROK_ROUTE_ID = "grok";
 
@@ -20,5 +21,5 @@ export const grokFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <GrokIcon size={size} />,
-  renderPage: () => <GrokPage />,
+  renderPage: () => <Suspense fallback={null}><LazyGrokPage /></Suspense>,
 };
