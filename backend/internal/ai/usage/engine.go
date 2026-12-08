@@ -99,6 +99,7 @@ type usageScanFlight struct {
 
 // Engine 是全平台统一的用量统计分析引擎：汇总、仪表盘、明细下钻、定价、汇率与时间线归因全部委托给 spi.UsageCapable。
 type Engine struct {
+	tasks      hostenv.TaskRegistry
 	repo       *store.Repository
 	env        *hostenv.Env
 	host       HostPort

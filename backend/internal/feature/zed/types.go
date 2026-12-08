@@ -212,10 +212,10 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		}, " ")),
 	}
 	if acc.RequiresReauth {
-		proj.Health, proj.Score = "reauth", -80
+		proj.Health, proj.Score = "abnormal", -100
 		proj.StatusWarning = spi.NonEmptyOr(acc.ReauthReason, "Zed 授权已失效，请重新登录")
 	} else if pl.HasOverdueInvoices {
-		proj.Health = "warning"
+		proj.Health, proj.Score = "abnormal", -100
 		proj.StatusWarning = "存在逾期账单，请前往 Zed 账单页处理"
 	} else if acc.QuotaError != "" {
 		proj.StatusWarning = acc.QuotaError
@@ -245,9 +245,6 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		proj.RemainingPct = hostenv.IntPtr(rem)
 		proj.Score = float64(rem)
 		proj.PrimaryMetric = fmt.Sprintf("%d%%", rem)
-		if rem < 15 && proj.Health == "healthy" {
-			proj.Health = "low"
-		}
 		if q.HasTokenSpend && q.TokenSpendLimitCents > 0 {
 			pct := hostenv.ClampQuotaInt(q.TokenSpendPercent)
 			tone := "success"

@@ -292,8 +292,7 @@ func (r *Runtime) buildOverviewInternal(ctx context.Context, reconcileClients bo
 		sum := plug.ProjectSummary(it.accs, it.activeID, nowMs)
 		ov.TotalAccounts += sum.Total
 		ov.HealthyAccounts += sum.Healthy
-		ov.LowQuotaAccounts += sum.LowQuota
-		ov.NeedsReauthAccounts += sum.NeedsReauth
+		ov.AbnormalAccounts += sum.Abnormal
 
 		groups, _ := r.Repo.ListGroups(ctx, it.desc.ID)
 		ov.Platforms = append(ov.Platforms, spi.OverviewPlatformCard{

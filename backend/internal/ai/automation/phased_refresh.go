@@ -69,7 +69,9 @@ func (c *Coordinator) LaunchPhasedRefresh(kind string, visibleTargets, hiddenTar
 	visCopy := append([]RefreshTarget(nil), visibleTargets...)
 	hidCopy := append([]RefreshTarget(nil), hiddenTargets...)
 	c.spawn(func() {
-		c.runPhasedOrderedRefreshSync(runCtx, taskID, kind, visCopy, hidCopy, force)
+		runtimeCtx, done := c.registerRefreshTask(runCtx, taskID)
+		defer done()
+		c.runPhasedOrderedRefreshSync(runtimeCtx, taskID, kind, visCopy, hidCopy, force)
 	})
 	return taskID
 }
@@ -165,6 +167,12 @@ func (c *Coordinator) runPhasedOrderedRefreshSync(
 					return
 				}
 				err := c.host.RefreshAccount(ctx, tk.Platform, tk.AccountID, force)
+				if err != nil && ctx.Err() != nil {
+					mu.Lock()
+					aborted = true
+					mu.Unlock()
+					return
+				}
 				mu.Lock()
 				if err != nil {
 					failed++
@@ -221,16 +229,26 @@ func (c *Coordinator) runPhasedOrderedRefreshSync(
 		return true
 	}
 
+	cancelledLocked := func() {
+		for _, t := range []*spi.ProgressTrack{&visibleTrack, &hiddenTrack} {
+			if t.Status == "running" || t.Status == "pending" {
+				t.Status = "cancelled"
+				t.CurrentKey, t.CurrentLabel = "", ""
+			}
+		}
+		emitLocked("cancelled", "", "", "已终止刷新")
+	}
+
 	if !runPhase(&visibleTrack, visibleTargets) {
 		mu.Lock()
-		emitLocked("failed", "", "", "")
+		cancelledLocked()
 		mu.Unlock()
 		return
 	}
 	if len(hiddenTargets) > 0 {
 		if !runPhase(&hiddenTrack, hiddenTargets) {
 			mu.Lock()
-			emitLocked("failed", "", "", "")
+			cancelledLocked()
 			mu.Unlock()
 			return
 		}

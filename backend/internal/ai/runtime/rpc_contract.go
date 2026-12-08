@@ -23,6 +23,7 @@ func CoreContract() contract.FeatureContract {
 			{Method: "ai.switchAccount", ReqTS: "{ platform: string; id: string; target?: string; restartClient?: boolean; workDir?: string; instanceId?: string; trigger?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.refreshAccount", ReqTS: "{ platform: string; id: string; force?: boolean }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.refreshAll", ReqTS: "{ scope?: string; force?: boolean; visibleKeys?: string[]; priorityKeys?: string[] }", RespTS: "{ taskId: string }"},
+			{Method: "ai.cancelTask", ReqTS: "{ taskId: string }", RespTS: "{ ok: boolean }"},
 			{Method: "ai.refreshActiveOnForeground", ReqTS: "{ scope?: string }", RespTS: "{ refreshed: number }"},
 			{Method: "ai.recomputeLiveQuota", ReqTS: "Record<string, never>", RespTS: "{ changedPlatforms: string[] }"},
 			{Method: "ai.batchRefresh", ReqTS: "{ platform: string; ids: string[]; force?: boolean }", RespTS: "{ taskId: string }"},

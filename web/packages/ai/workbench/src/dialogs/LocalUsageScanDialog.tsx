@@ -94,6 +94,10 @@ export const LocalUsageScanDialog: React.FC<LocalUsageScanDialogProps> = ({
     });
   }, [env, open, running]);
 
+  const handleCancelScan = () => {
+    void env.backend.call("ai.cancelTask", { taskId: "usage_recovery" }).catch(() => {});
+  };
+
   const handleStartScan = async () => {
     setRunning(true);
     setErrorText("");
@@ -104,6 +108,10 @@ export const LocalUsageScanDialog: React.FC<LocalUsageScanDialogProps> = ({
         mode: forceReparse ? "full" : "incremental",
         forceReparse,
       })) as unknown as UsageRecoveryRunResult;
+      if (res?.cancelled) {
+        showMoteToast("已终止扫描");
+        return;
+      }
       setResult(res);
       setAssignTargets((prev) => {
         const next = { ...prev };
@@ -203,10 +211,9 @@ export const LocalUsageScanDialog: React.FC<LocalUsageScanDialogProps> = ({
               size="sm"
               variant="secondary"
               data-testid="usage-recovery-dismiss-btn"
-              disabled={running}
-              onClick={onClose}
+              onClick={running ? handleCancelScan : onClose}
             >
-              取消
+              {running ? "终止扫描" : "取消"}
             </MoteButton>
             <MoteButton
               size="sm"

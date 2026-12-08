@@ -100,7 +100,7 @@
 
 <img src="./docs/assets/readme/05-freebies-and-systools.png" alt="羊毛雷达原生协议签到与零管理员系统工具工作台" width="100%" />
 
-- **羊毛雷达**：砍掉高风险脆皮网页模拟，专注原生协议自动签到、全网 AI 免费额度追踪与一键「领并存 Key」入加密保险箱。
+- **羊毛雷达**：原生协议自动签到、全网 AI 免费额度追踪与一键「领并存 Key」入加密保险箱。
 - **SysTools 系统底座**：零管理员右键文件解除占用与强删、TCP/UDP 端口透视、Hosts 组合方案（自动备份 + 按需 UAC）、HKCU/HKLM 双轨 PATH 死链诊断。
 
 ---

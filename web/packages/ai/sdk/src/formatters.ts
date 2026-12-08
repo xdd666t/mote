@@ -87,14 +87,10 @@ export function maskEmailOrIdentity(raw: string, privacyMode: boolean): string {
   return `${raw.slice(0, 2)}***${raw.slice(-2)}`;
 }
 
-export function healthTone(health: AccountHealth): "success" | "warning" | "danger" | "neutral" {
+export function healthTone(health: AccountHealth): "success" | "danger" | "neutral" {
   switch (health) {
     case "healthy":
       return "success";
-    case "low":
-    case "expiring":
-      return "warning";
-    case "reauth":
     case "abnormal":
       return "danger";
     default:
@@ -106,12 +102,6 @@ export function healthLabel(health: AccountHealth): string {
   switch (health) {
     case "healthy":
       return "正常";
-    case "low":
-      return "低额";
-    case "expiring":
-      return "即将到期";
-    case "reauth":
-      return "需重登";
     case "abnormal":
       return "异常";
     default:

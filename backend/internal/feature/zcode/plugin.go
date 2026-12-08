@@ -219,7 +219,7 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		return proj
 	}
 	if acc.RequiresReauth {
-		proj.Health, proj.Score = "reauth", -80
+		proj.Health, proj.Score = "abnormal", -100
 		proj.StatusWarning = spi.NonEmptyOr(acc.ReauthReason, "ZCode 登录态已过期，请重新授权")
 	} else if acc.QuotaError != "" {
 		proj.StatusWarning = acc.QuotaError
@@ -231,9 +231,6 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 	proj.RemainingPct = hostenv.IntPtr(rem)
 	proj.Score = float64(rem)
 	proj.PrimaryMetric = fmt.Sprintf("%d%%", rem)
-	if rem < 15 && proj.Health == "healthy" {
-		proj.Health = "low"
-	}
 	var resetHint string
 	if q.ResetAt > 0 && q.ResetAt*1000 > nowMs {
 		proj.ResetAtMs = q.ResetAt * 1000

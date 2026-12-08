@@ -116,17 +116,10 @@ export const AIOverviewToolbar: React.FC<AIOverviewToolbarProps> = ({
       >
         <SummaryStat label="纳管账号" value={String(overview?.totalAccounts ?? 0)} />
         <SummaryStat label="健康" value={String(overview?.healthyAccounts ?? 0)} tone="success" />
-        {(overview?.lowQuotaAccounts ?? 0) > 0 && (
+        {(overview?.abnormalAccounts ?? 0) > 0 && (
           <SummaryStat
-            label="低额预警"
-            value={String(overview?.lowQuotaAccounts ?? 0)}
-            tone="warning"
-          />
-        )}
-        {(overview?.needsReauthAccounts ?? 0) > 0 && (
-          <SummaryStat
-            label="待处理"
-            value={String(overview?.needsReauthAccounts ?? 0)}
+            label="异常"
+            value={String(overview?.abnormalAccounts ?? 0)}
             tone="danger"
           />
         )}

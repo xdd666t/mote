@@ -111,7 +111,7 @@ type AccountProjection struct {
 	TierKey         string      `json:"tierKey"`
 	PartitionKey    string      `json:"partitionKey,omitempty"`
 	PartitionLabel  string      `json:"partitionLabel,omitempty"`
-	Health          string      `json:"health"` // healthy | low | abnormal | reauth | expiring
+	Health          string      `json:"health"` // healthy | low | expiring | abnormal；abnormal = 账号当前不可用且需用户介入（授权失效/需重登、封禁停用、设备受限、验证拦截、逾期账单等），统一不参与推荐与自动切换
 	Score           float64     `json:"score"`
 	SecondaryScore  float64     `json:"secondaryScore,omitempty"`
 	Priority        int         `json:"priority,omitempty"`
@@ -142,8 +142,7 @@ type PlatformSummary struct {
 	Platform       string             `json:"platform"`
 	Total          int                `json:"total"`
 	Healthy        int                `json:"healthy"`
-	LowQuota       int                `json:"lowQuota"`
-	NeedsReauth    int                `json:"needsReauth"`
+	Abnormal       int                `json:"abnormal"`
 	CheckinCapable int                `json:"checkinCapable,omitempty"`
 	CheckedIn      int                `json:"checkedIn,omitempty"`
 	ExtraBadge     string             `json:"extraBadge,omitempty"`
@@ -197,8 +196,7 @@ type OverviewSnapshot struct {
 	Platforms           []OverviewPlatformCard `json:"platforms"`
 	TotalAccounts       int                    `json:"totalAccounts"`
 	HealthyAccounts     int                    `json:"healthyAccounts"`
-	LowQuotaAccounts    int                    `json:"lowQuotaAccounts"`
-	NeedsReauthAccounts int                    `json:"needsReauthAccounts"`
+	AbnormalAccounts    int                    `json:"abnormalAccounts"`
 	RecycledCount       int                    `json:"recycledCount"`
 	DetectedClients     int                    `json:"detectedClients"`
 	OAuthSession        *OAuthSessionView      `json:"oauthSession,omitempty"`

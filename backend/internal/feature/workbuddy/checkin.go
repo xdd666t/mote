@@ -93,6 +93,23 @@ func (p *Plugin) GetCheckinStatus(ctx context.Context, acc spi.StoredAccount) (s
 	return toSPICheckinState(st), nil
 }
 
+// confirmCheckedToday 以服务端状态接口为准确认今日是否已签到。
+// 签到接口对“今日已签”的返回形态不固定（HTTP 错误码 / 业务 code / 文案各异），不能靠文案判断。
+func (p *Plugin) confirmCheckedToday(ctx context.Context, acc spi.StoredAccount, pl Payload, access string) (spi.CheckinState, bool) {
+	info, err := p.fetchCheckinStatus(ctx, access, pl.UID, strings.TrimSpace(pl.EnterpriseID), pl.Domain)
+	if err != nil || !info.CheckedInToday {
+		return spi.CheckinState{}, false
+	}
+	info.LastCheckinAt = time.Now().UnixMilli()
+	info.LastMessage = "今日已签到"
+	pl.Checkin = &info
+	_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{Payload: hostenv.MustMarshalJSON(pl)})
+	p.svc.Events.NotifyPlatformChanged(PlatformID)
+	st := toSPICheckinState(info)
+	st.Already = true
+	return st, true
+}
+
 func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi.CheckinState, error) {
 	if p.svc.Proxy != nil {
 		ctx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
@@ -113,23 +130,30 @@ func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
 	var doc map[string]any
-	if err = json.Unmarshal(raw, &doc); err != nil {
-		return spi.CheckinState{}, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return spi.CheckinState{}, fmt.Errorf("签到请求失败: %s", spi.NonEmptyOr(hostenv.FirstString(doc, "message", "msg"), fmt.Sprintf("HTTP %d", resp.StatusCode)))
-	}
+	_ = json.Unmarshal(raw, &doc)
 	code, _ := hostenv.JSONInt64Field(doc, "code")
 	apiMsg := hostenv.FirstString(doc, "message", "msg")
+	httpOK := resp.StatusCode >= 200 && resp.StatusCode < 300
+	if !httpOK || code != 0 {
+		if confirmed, ok := p.confirmCheckedToday(ctx, acc, pl, creds.AccessToken); ok {
+			return confirmed, nil
+		}
+		if !httpOK {
+			return spi.CheckinState{}, fmt.Errorf("签到请求失败: %s", spi.NonEmptyOr(apiMsg, fmt.Sprintf("HTTP %d", resp.StatusCode)))
+		}
+	}
 	st := CheckinInfo{Active: true, LastCheckinAt: time.Now().UnixMilli()}
 	if pl.Checkin != nil {
 		st = *pl.Checkin
 		st.LastCheckinAt = time.Now().UnixMilli()
 	}
+	alreadyDone := false
 	if code != 0 {
+		// 状态接口未确认已签：以本次请求为准，不沿用旧的已签标记。
+		st.CheckedInToday = false
 		st.LastMessage = spi.NonEmptyOr(apiMsg, fmt.Sprintf("签到未完成 (code=%d)", code))
 		if strings.Contains(st.LastMessage, "已签到") || strings.Contains(strings.ToLower(st.LastMessage), "already") {
-			st.CheckedInToday = true
+			st.CheckedInToday, alreadyDone = true, true
 		}
 	} else {
 		data, _ := doc["data"].(map[string]any)
@@ -150,7 +174,9 @@ func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi
 		_ = p.svc.Events.TriggerRefreshAccount(ctx, PlatformID, acc.ID, true)
 	}
 	p.svc.Events.NotifyPlatformChanged(PlatformID)
-	return toSPICheckinState(st), nil
+	out := toSPICheckinState(st)
+	out.Already = alreadyDone
+	return out, nil
 }
 
 func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.CheckinLogRecord, error) {
@@ -175,6 +201,9 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 		return rec, nil
 	}
 	taskID := "chk_" + spi.RandomHex(4)
+	parent := ctx
+	ctx, finish := p.svc.Events.RegisterCancelableTask(parent, taskID)
+	defer finish()
 	p.svc.Events.BroadcastProgress(spi.ProgressEvent{TaskID: taskID, Kind: "batch_checkin", Platform: PlatformID, Status: "running", Total: len(accs)})
 
 	for idx, acc := range accs {
@@ -183,10 +212,8 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 		}
 		pl := decodePayload(acc)
 		label := spi.NonEmptyOr(pl.Nickname, spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(acc.Identity, pl.UID)))
-		ent := spi.CheckinAccountLog{AccountID: acc.ID, Label: label}
 		if pl.Checkin != nil && pl.Checkin.CheckedInToday && pl.Checkin.LastCheckinAt > 0 && time.UnixMilli(pl.Checkin.LastCheckinAt).Format("2006-01-02") == today {
-			ent.Status, ent.Message = "already", "今日已签到"
-			rec.AlreadyCheckedCount++
+			rec.AppendAlready(acc.ID, label, "今日已签到")
 		} else {
 			if idx > 0 && !p.svc.Host.SleepWithJitter(ctx, 1200, 2800) {
 				break
@@ -195,32 +222,25 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 			if p.svc.Proxy != nil {
 				accCtx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
 			}
-			st, cErr := p.PerformCheckin(accCtx, acc)
-			if cErr != nil {
-				ent.Status, ent.Message = "failed", cErr.Error()
-				rec.FailedCount++
-			} else if strings.Contains(st.LastMessage, "已签到") || strings.Contains(strings.ToLower(st.LastMessage), "already") {
-				ent.Status, ent.Message = "already", st.LastMessage
-				rec.AlreadyCheckedCount++
-			} else if st.CheckedInToday {
-				ent.Status, ent.Message = "ok", spi.NonEmptyOr(st.LastMessage, "签到成功")
-				rec.SuccessCount++
+			// 先以服务端状态为准：已签则不再请求签到接口，避免把“已签”误判为失败。
+			if cur, sErr := p.GetCheckinStatus(accCtx, acc); sErr == nil && cur.CheckedInToday {
+				rec.AppendAlready(acc.ID, label, "今日已签到")
 			} else {
-				ent.Status, ent.Message = "failed", spi.NonEmptyOr(st.LastMessage, "签到未完成")
-				rec.FailedCount++
+				st, cErr := p.PerformCheckin(accCtx, acc)
+				if cErr != nil && ctx.Err() != nil {
+					break // 被终止的请求不算失败
+				}
+				rec.AppendResult(acc.ID, label, st, cErr)
 			}
 		}
-		rec.Entries = append(rec.Entries, ent)
-		p.svc.Events.BroadcastProgress(spi.ProgressEvent{
-			TaskID: taskID, Kind: "batch_checkin", Platform: PlatformID, Status: "running",
-			Done: idx + 1, Total: len(accs), Succeeded: rec.SuccessCount + rec.AlreadyCheckedCount, Failed: rec.FailedCount, Label: label,
-		})
+		p.svc.Events.BroadcastProgress(spi.CheckinProgress(taskID, PlatformID, "running", idx+1, len(accs), rec, label))
 	}
-	_ = p.svc.Store.AppendCheckinLog(ctx, rec)
-	p.svc.Events.BroadcastProgress(spi.ProgressEvent{
-		TaskID: taskID, Kind: "batch_checkin", Platform: PlatformID, Status: "completed",
-		Done: len(accs), Total: len(accs), Succeeded: rec.SuccessCount + rec.AlreadyCheckedCount, Failed: rec.FailedCount,
-	})
+	_ = p.svc.Store.AppendCheckinLog(parent, rec)
+	finalStatus := "completed"
+	if ctx.Err() != nil && parent.Err() == nil {
+		finalStatus = "cancelled"
+	}
+	p.svc.Events.BroadcastProgress(spi.CheckinProgress(taskID, PlatformID, finalStatus, len(rec.Entries), len(accs), rec, ""))
 	p.svc.Events.NotifyPlatformChanged(PlatformID)
 	return rec, nil
 }
@@ -280,18 +300,7 @@ func (p *Plugin) RunDueAutoCheckins(ctx context.Context) {
 		pl := decodePayload(a)
 		label := spi.NonEmptyOr(pl.Nickname, spi.NonEmptyOr(a.DisplayName, a.Identity))
 		st, cErr := p.PerformCheckin(runCtx, a)
-		ent := spi.CheckinAccountLog{AccountID: a.ID, Label: label}
-		if cErr != nil {
-			ent.Status, ent.Message = "failed", cErr.Error()
-			rec.FailedCount++
-		} else if st.CheckedInToday {
-			ent.Status, ent.Message = "ok", spi.NonEmptyOr(st.LastMessage, "自动签到成功")
-			rec.SuccessCount++
-		} else {
-			ent.Status, ent.Message = "failed", spi.NonEmptyOr(st.LastMessage, "自动签到未完成")
-			rec.FailedCount++
-		}
-		rec.Entries = append(rec.Entries, ent)
+		rec.AppendResult(a.ID, label, st, cErr)
 		sc := schedules[a.ID]
 		sc.Date, sc.LastCheckedDate = today, today
 		schedules[a.ID] = sc

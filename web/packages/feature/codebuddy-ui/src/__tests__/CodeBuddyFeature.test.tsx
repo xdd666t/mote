@@ -185,7 +185,7 @@ describe("@mote/feature-codebuddy-ui", () => {
           planLabel: "PRO",
           tierKey: "PRO",
           partitionKey: "codebuddy_intl",
-          health: "reauth",
+          health: "abnormal",
           score: 0,
           remainingPct: 75,
           primaryMetric: "75%",

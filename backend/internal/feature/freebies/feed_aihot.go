@@ -321,6 +321,11 @@ func (rt *Runtime) syncSingleFeed(ctx context.Context, feed FeedSource, force bo
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			res.Status = "cancelled"
+			res.Message = "已终止"
+			return res
+		}
 		feed.LastError = err.Error()
 		_, _ = rt.repo.upsertFeed(ctx, feed)
 		res.Status = "error"

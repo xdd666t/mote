@@ -87,8 +87,7 @@ const MOCK_SNAP: PlatformSnapshot = {
     platform: "demo",
     total: 1,
     healthy: 1,
-    lowQuota: 0,
-    needsReauth: 0,
+    abnormal: 0,
     activeAccount: MOCK_ACC.projection,
   },
   client: {
@@ -152,8 +151,7 @@ const MOCK_OVERVIEW: OverviewSnapshot = {
   ],
   totalAccounts: 1,
   healthyAccounts: 1,
-  lowQuotaAccounts: 0,
-  needsReauthAccounts: 0,
+  abnormalAccounts: 0,
   recycledCount: 0,
   detectedClients: 1,
   updatedAtMs: 1700000000000,
@@ -258,6 +256,67 @@ describe("@mote/ai-workbench", () => {
     expect(banner.textContent).toContain("alice@demo.test");
     expect(screen.getByTestId("aihub-progress-track-visible")).toBeTruthy();
     expect(screen.getByTestId("aihub-progress-track-hidden")).toBeTruthy();
+  });
+
+  it("separates newly checked-in, already checked-in and failed counts for batch_checkin", () => {
+    render(
+      <ProgressBanner
+        progress={{
+          taskId: "chk-1",
+          kind: "batch_checkin",
+          done: 4,
+          completed: 4,
+          total: 4,
+          succeeded: 1,
+          already: 2,
+          failed: 1,
+          status: "completed",
+        }}
+        onDismiss={() => {}}
+      />,
+    );
+    const text = screen.getByTestId("aihub-progress-banner").textContent ?? "";
+    expect(text).toContain("1新签");
+    expect(text).toContain("2已签");
+    expect(text).toContain("1失败");
+  });
+
+  it("shows a stop button on running batch refresh that cancels the task, and marks cancelled state", () => {
+    const onCancel = vi.fn();
+    const { rerender } = render(
+      <ProgressBanner
+        progress={{ taskId: "rf_1", kind: "batch_refresh", done: 1, completed: 1, total: 3, succeeded: 1, failed: 0, status: "running" }}
+        onDismiss={() => {}}
+        onCancel={onCancel}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("aihub-progress-cancel"));
+    expect(onCancel).toHaveBeenCalledWith("rf_1");
+
+    rerender(
+      <ProgressBanner
+        progress={{ taskId: "rf_1", kind: "batch_refresh", done: 1, completed: 1, total: 3, succeeded: 1, failed: 0, status: "cancelled" }}
+        onDismiss={() => {}}
+        onCancel={onCancel}
+      />,
+    );
+    expect(screen.queryByTestId("aihub-progress-cancel")).toBeNull();
+    expect(screen.getByTestId("aihub-progress-banner").textContent).toContain("已终止");
+  });
+
+  it("shows a stop button for running batch_checkin and labels it as stopping the check-in", () => {
+    const onCancel = vi.fn();
+    render(
+      <ProgressBanner
+        progress={{ taskId: "chk_1", kind: "batch_checkin", done: 4, completed: 4, total: 8, succeeded: 0, already: 4, failed: 0, status: "running" }}
+        onDismiss={() => {}}
+        onCancel={onCancel}
+      />,
+    );
+    const btn = screen.getByTestId("aihub-progress-cancel");
+    expect(btn.getAttribute("aria-label")).toBe("终止签到");
+    fireEvent.click(btn);
+    expect(onCancel).toHaveBeenCalledWith("chk_1");
   });
 
   it("exports encrypted bundle via native host.pickSavePath dialog", async () => {

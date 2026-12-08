@@ -47,6 +47,8 @@ type Coordinator struct {
 	resetTriggered map[string]int64
 	preGuardLast   map[string]int64
 
+	tasks hostenv.TaskRegistry
+
 	bgCtx      context.Context
 	bgWG       *sync.WaitGroup
 	schedWake  chan struct{}
@@ -387,7 +389,9 @@ func (c *Coordinator) LaunchAsyncRefreshTargets(kind string, targets []RefreshTa
 	}
 	cp := append([]RefreshTarget(nil), targets...)
 	c.spawn(func() {
-		c.runRefreshTargetsSync(runCtx, taskID, kind, cp, force, false)
+		runtimeCtx, done := c.registerRefreshTask(runCtx, taskID)
+		defer done()
+		c.runRefreshTargetsSync(runtimeCtx, taskID, kind, cp, force, false)
 	})
 	return taskID
 }
@@ -439,6 +443,12 @@ func (c *Coordinator) runRefreshTargetsSync(ctx context.Context, taskID, kind st
 						return
 					}
 					err := c.host.RefreshAccount(ctx, t.Platform, t.AccountID, force)
+					if err != nil && ctx.Err() != nil {
+						mu.Lock()
+						aborted = true
+						mu.Unlock()
+						return
+					}
 					mu.Lock()
 					if err == nil {
 						succeeded++
@@ -485,6 +495,12 @@ func (c *Coordinator) runRefreshTargetsSync(ctx context.Context, taskID, kind st
 					}
 				}
 				err := c.host.RefreshAccount(ctx, t.Platform, t.AccountID, force)
+				if err != nil && ctx.Err() != nil {
+					mu.Lock()
+					aborted = true
+					mu.Unlock()
+					return
+				}
 				mu.Lock()
 				if err == nil {
 					succeeded++
@@ -514,6 +530,7 @@ func (c *Coordinator) runRefreshTargetsSync(ctx context.Context, taskID, kind st
 	}
 
 	if aborted {
+		c.broadcastRefreshCancelled(taskID, kind, completed, total, succeeded, failed)
 		return
 	}
 	for p := range touched {

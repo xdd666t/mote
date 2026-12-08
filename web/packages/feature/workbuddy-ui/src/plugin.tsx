@@ -49,7 +49,6 @@ export const workbuddyAIPlugin: AIPlatformClientPlugin<
     { value: "TRIAL", label: "试用版" },
     { value: "FREE", label: "免费版" },
   ],
-  supportsExpiringFilter: true,
   shortHint: "国内 / 国际双版",
   localImportDesc:
     "自动解密读取 workbuddy-desktop.info（国内版）与 workbuddy-desktop-ai.info（国际版），支持 5.6+ 字段加密与旧版 state.vscdb 回退。",

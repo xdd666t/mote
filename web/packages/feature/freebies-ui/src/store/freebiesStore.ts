@@ -23,6 +23,8 @@ export type {
   VaultKeyUpsertPayload,
 } from "./freebiesStorePayloads";
 
+export type FreebiesTaskId = "refresh_feeds" | "run_all_due_checkins" | "probe_all_vault_keys";
+
 export interface FreebiesStoreState {
   readonly snapshot: FreebiesSnapshot | null;
   readonly loading: boolean;
@@ -34,6 +36,8 @@ export interface FreebiesStoreState {
 
   readonly loadSnapshot: (silent?: boolean) => Promise<void>;
   readonly refreshFeeds: (feedId?: string, force?: boolean) => Promise<void>;
+  /** 终止正在执行的批量任务（refresh_feeds / run_all_due_checkins / probe_all_vault_keys）。 */
+  readonly cancelTask: (taskId: FreebiesTaskId) => Promise<void>;
   readonly upsertFeed: (feed: Partial<FeedSource> & { name: string; url: string }) => Promise<void>;
   readonly deleteFeed: (id: string) => Promise<void>;
   readonly setOfferState: (
@@ -68,6 +72,7 @@ function errMsg(err: unknown, fallback: string): string {
 export function createFreebiesStore(env: AppEnvironment): FreebiesStore {
   let disposed = false;
   let seq = 0;
+  const cancelRequested = new Set<FreebiesTaskId>();
   const unsubs: Array<() => void> = [];
 
   const store = createStore<FreebiesStoreState>()((set, get) => {
@@ -116,6 +121,17 @@ export function createFreebiesStore(env: AppEnvironment): FreebiesStore {
 
       loadSnapshot,
 
+      cancelTask: async (taskId) => {
+        const running = taskId === "refresh_feeds" ? get().refreshingFeeds : get().runningBatch;
+        if (!running) return;
+        cancelRequested.add(taskId);
+        try {
+          await env.backend.call("freebies.cancelTask", { taskId });
+        } catch {
+          cancelRequested.delete(taskId);
+        }
+      },
+
       refreshFeeds: async (feedId = "", force = true) => {
         set({ refreshingFeeds: true });
         try {
@@ -123,6 +139,11 @@ export function createFreebiesStore(env: AppEnvironment): FreebiesStore {
             feedId,
             force,
           })) as { results?: Array<{ message?: string; status?: string }> };
+          if (cancelRequested.delete("refresh_feeds")) {
+            showMoteToast("已终止刷新情报源");
+            await loadSnapshot(true);
+            return;
+          }
           const firstMsg = res.results?.[0]?.message || "情报源同步完成";
           showMoteToast(firstMsg, { tone: "success" });
           await loadSnapshot(true);
@@ -191,6 +212,11 @@ export function createFreebiesStore(env: AppEnvironment): FreebiesStore {
             doneToday?: number;
             pendingToday?: number;
           };
+          if (cancelRequested.delete("run_all_due_checkins")) {
+            showMoteToast("已终止一键补签");
+            await loadSnapshot(true);
+            return;
+          }
           const triggered = sum.triggeredPlatforms ?? 0;
           if (triggered === 0) {
             showMoteToast("所有已接入的 AI 平台今日均已完成签到", { tone: "success" });
@@ -214,7 +240,13 @@ export function createFreebiesStore(env: AppEnvironment): FreebiesStore {
           const res = (await env.backend.call("freebies.triggerAICheckinAll", { platformId })) as {
             displayName?: string;
             lastMessage?: string;
+            cancelled?: boolean;
           };
+          if (res.cancelled || cancelRequested.delete("run_all_due_checkins")) {
+            showMoteToast("已终止签到");
+            await loadSnapshot(true);
+            return;
+          }
           showMoteToast(`${res.displayName ?? platformId}：${res.lastMessage ?? "签到已触发"}`, {
             tone: "success",
           });
@@ -293,6 +325,11 @@ export function createFreebiesStore(env: AppEnvironment): FreebiesStore {
         set({ runningBatch: true });
         try {
           const res = await env.backend.call("freebies.probeAllVaultKeys", {});
+          if (cancelRequested.delete("probe_all_vault_keys")) {
+            showMoteToast("已终止批量探活");
+            await loadSnapshot(true);
+            return;
+          }
           showMoteToast(`批量探活完成：可用 ${res.healthy} / ${res.total}`, { tone: "success" });
           await loadSnapshot(true);
         } catch (err) {

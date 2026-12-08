@@ -18,6 +18,7 @@ import {
   registerAIPlatformPlugin,
   serializePinnedPlatforms,
   DefaultAccountTabFilterState,
+  parseAccountTabFilter,
   type AccountProjection,
   type PlatformDescriptor,
 } from "../index";
@@ -82,7 +83,7 @@ describe("@mote/ai-sdk", () => {
         planLabel: "FREE",
         tierKey: "FREE",
         partitionKey: "global",
-        health: "low",
+        health: "abnormal",
         score: 10,
         primaryMetric: "10%",
         searchHaystack: "bob@demo.com free",
@@ -105,8 +106,7 @@ describe("@mote/ai-sdk", () => {
     expect(
       filterAccountProjections(items, {
         ...DefaultAccountTabFilterState,
-        healthFilters: ["low"],
-        query: "bob",
+        healthFilters: ["abnormal"],
       }).map((x) => x.id),
     ).toEqual(["2"]);
   });
@@ -160,7 +160,7 @@ describe("@mote/ai-sdk", () => {
     expect(formatCurrencyAmount(10, "CNY", 7.2)).toBe("¥72.00");
   });
 
-  it("matches expiringSoon health filter and sorts by recent lastUsedAt", () => {
+  it("matches tagFilters with any-of semantics and sorts by recent lastUsedAt", () => {
     const items: AccountProjection[] = [
       {
         id: "old-exp",
@@ -169,7 +169,7 @@ describe("@mote/ai-sdk", () => {
         planLabel: "PRO",
         tierKey: "PRO",
         health: "healthy",
-        expiringSoon: true,
+        tags: ["vip"],
         score: 70,
         lastUsedAt: 1000,
         primaryMetric: "70%",
@@ -186,7 +186,7 @@ describe("@mote/ai-sdk", () => {
         planLabel: "PRO",
         tierKey: "PRO",
         health: "healthy",
-        expiringSoon: true,
+        tags: ["trial"],
         score: 60,
         lastUsedAt: 5000,
         primaryMetric: "60%",
@@ -203,7 +203,7 @@ describe("@mote/ai-sdk", () => {
         planLabel: "FREE",
         tierKey: "FREE",
         health: "healthy",
-        expiringSoon: false,
+        tags: ["other"],
         score: 99,
         lastUsedAt: 9000,
         primaryMetric: "99%",
@@ -216,7 +216,7 @@ describe("@mote/ai-sdk", () => {
     ];
     const filtered = filterAccountProjections(items, {
       ...DefaultAccountTabFilterState,
-      healthFilters: ["expiring"],
+      tagFilters: ["vip", "trial"],
       sortBy: "recent",
     });
     expect(filtered.map((x) => x.id)).toEqual(["new-exp", "old-exp"]);
@@ -270,7 +270,7 @@ describe("@mote/ai-sdk", () => {
         title: "Expired",
         planLabel: "PRO",
         tierKey: "PRO",
-        health: "low",
+        health: "healthy",
         score: 5,
         remainingPct: 5,
         resetAtMs: nowMs - 60_000,
@@ -305,7 +305,7 @@ describe("@mote/ai-sdk", () => {
     expect(
       filterAccountProjections(
         items,
-        { ...DefaultAccountTabFilterState, healthFilters: ["low"] },
+        { ...DefaultAccountTabFilterState, healthFilters: ["abnormal"] },
         { nowMs },
       ),
     ).toEqual([]);
@@ -316,6 +316,13 @@ describe("@mote/ai-sdk", () => {
       { nowMs },
     );
     expect(sorted.map((x) => x.id)).toEqual(["expired-low", "still-mid"]);
+  });
+
+  it("migrates persisted legacy health filters to healthy/abnormal", () => {
+    const parsed = parseAccountTabFilter(
+      JSON.stringify({ healthFilters: ["reauth", "abnormal", "low", "expiring", "healthy"] }),
+    );
+    expect(parsed.healthFilters).toEqual(["abnormal", "healthy"]);
   });
 
   it("deduplicates concurrent loadOverview and loadPlatform in-flight RPC calls", async () => {
@@ -351,6 +358,34 @@ describe("@mote/ai-sdk", () => {
     expect(o2?.revision).toBe(1);
     expect(p1?.platform).toBe("demo");
     expect(p2?.platform).toBe("demo");
+    store.dispose?.();
+  });
+
+  it("keeps batch_checkin progress in its own lane so it never evicts refresh progress", () => {
+    const handlers = new Map<string, (raw: unknown) => void>();
+    const store = createAIStore({
+      call: async () => ({}),
+      subscribe: (name: string, fn: (raw: unknown) => void) => {
+        handlers.set(name, fn);
+        return () => {};
+      },
+      onStatusChange: () => () => {},
+      getStatus: () => "connected",
+    } as never);
+    const emit = (ev: Record<string, unknown>) => handlers.get("ai.progress")?.(ev);
+
+    emit({ taskId: "rf_1", kind: "batch_refresh", status: "running", total: 27, succeeded: 3, failed: 0 });
+    emit({ taskId: "chk_1", kind: "batch_checkin", status: "running", total: 8, succeeded: 1, failed: 0 });
+    expect(store.getState().progress?.taskId).toBe("rf_1");
+    expect(store.getState().checkinProgress?.taskId).toBe("chk_1");
+    expect(store.getState().batchBusy).toBe(true);
+
+    emit({ taskId: "rf_1", kind: "batch_refresh", status: "running", total: 27, succeeded: 4, failed: 0 });
+    expect(store.getState().checkinProgress?.taskId).toBe("chk_1");
+
+    store.getState().clearCheckinProgress();
+    expect(store.getState().checkinProgress).toBeNull();
+    expect(store.getState().progress?.taskId).toBe("rf_1");
     store.dispose?.();
   });
 });

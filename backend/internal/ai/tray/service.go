@@ -154,7 +154,7 @@ func BuildTaskbarQuotaSnapshotWith(
 			SecondaryText:   spi.NonEmptyOr(active.SecondaryMetric, spi.NonEmptyOr(plan, lbl)),
 			Unlimited:       active.Unlimited,
 			AccountCount:    len(card.Accounts),
-			HasAlert:        active.Health == "low" || active.Health == "abnormal" || active.Health == "reauth" || active.ExpiringSoon,
+			HasAlert:        active.Health == "abnormal" || active.ExpiringSoon,
 		}
 		if active.RemainingPct != nil {
 			item.PrimaryPct = *active.RemainingPct
@@ -315,7 +315,7 @@ func pickRecommendedProjection(visible []spi.AccountProjection, activeID string)
 		if a.ID == activeID || !a.CanSwitch {
 			continue
 		}
-		if a.Health == "reauth" || a.Health == "abnormal" {
+		if a.Health == "abnormal" {
 			continue
 		}
 		if best == nil || isBetterRecommendation(a, best) {

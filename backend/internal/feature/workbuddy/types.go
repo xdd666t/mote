@@ -304,7 +304,7 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		proj.CheckedInToday = pl.Checkin.CheckedInToday
 	}
 	if acc.RequiresReauth {
-		proj.Health, proj.Score = "reauth", -80
+		proj.Health, proj.Score = "abnormal", -100
 		proj.StatusWarning = spi.NonEmptyOr(acc.ReauthReason, "登录凭据失效，请重新登录")
 	} else if acc.QuotaError != "" {
 		proj.StatusWarning = acc.QuotaError
@@ -333,9 +333,6 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 			tone := "success"
 			if q.TotalLeft < 50 {
 				tone = "danger"
-				if proj.Health == "healthy" {
-					proj.Health = "low"
-				}
 			} else if q.TotalLeft < 200 {
 				tone = "warning"
 			}

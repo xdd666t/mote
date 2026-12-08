@@ -80,6 +80,17 @@ export function subTabTraceKey(platform: string): string {
   return `ai.sub_tab_${platform.trim().toLowerCase()}`;
 }
 
+export function normalizeHealthFilters(raw: readonly unknown[]): AccountHealth[] {
+  const out: AccountHealth[] = [];
+  for (const v of raw) {
+    const h = String(v);
+    // 已落盘的旧筛选值（待处理 reauth）向前迁移为异常；低额/临期已不再是状态，直接丢弃。
+    const next: AccountHealth | null = h === "healthy" ? "healthy" : h === "abnormal" || h === "reauth" ? "abnormal" : null;
+    if (next && !out.includes(next)) out.push(next);
+  }
+  return out;
+}
+
 export function parseAccountTabFilter(raw: string | null | undefined): AccountTabFilterState {
   if (!raw || !raw.trim()) return DefaultAccountTabFilterState;
   try {
@@ -99,7 +110,7 @@ export function parseAccountTabFilter(raw: string | null | undefined): AccountTa
             name: p.name,
             groupFilters: Array.isArray(p.groupFilters) ? p.groupFilters.map(String) : [],
             tierFilters: Array.isArray(p.tierFilters) ? p.tierFilters.map(String) : [],
-            healthFilters: Array.isArray(p.healthFilters) ? (p.healthFilters.map(String) as AccountHealth[]) : [],
+            healthFilters: Array.isArray(p.healthFilters) ? normalizeHealthFilters(p.healthFilters) : [],
             tagFilters: Array.isArray(p.tagFilters) ? p.tagFilters.map(String) : [],
             partitionKey: typeof p.partitionKey === "string" ? p.partitionKey : "",
             sortBy: normalizeSortBy(p.sortBy),
@@ -112,9 +123,7 @@ export function parseAccountTabFilter(raw: string | null | undefined): AccountTa
       groupFilters: parsedGroupFilters,
       partitionKey: typeof obj.partitionKey === "string" ? obj.partitionKey : "",
       tierFilters: Array.isArray(obj.tierFilters) ? obj.tierFilters.map(String) : [],
-      healthFilters: Array.isArray(obj.healthFilters)
-        ? (obj.healthFilters.map(String) as AccountHealth[])
-        : [],
+      healthFilters: Array.isArray(obj.healthFilters) ? normalizeHealthFilters(obj.healthFilters) : [],
       tagFilters: Array.isArray(obj.tagFilters) ? obj.tagFilters.map(String) : [],
       checkinFilter:
         obj.checkinFilter === "checked" || obj.checkinFilter === "unchecked"
@@ -211,10 +220,7 @@ function matchesProjection(
     return false;
   }
   if (filter.healthFilters.length > 0) {
-    const matchedHealth =
-      filter.healthFilters.includes(proj.health) ||
-      (Boolean(proj.expiringSoon) && filter.healthFilters.includes("expiring"));
-    if (!matchedHealth) return false;
+    if (!filter.healthFilters.includes(proj.health)) return false;
   }
   if (filter.checkinFilter === "checked" && !proj.checkedInToday) {
     return false;
@@ -233,9 +239,7 @@ function matchesProjection(
   }
   if (filter.tagFilters.length > 0) {
     const tagSet = new Set(tags ?? []);
-    for (const want of filter.tagFilters) {
-      if (!tagSet.has(want)) return false;
-    }
+    if (!filter.tagFilters.some((want) => tagSet.has(want))) return false;
   }
   return true;
 }
@@ -244,7 +248,7 @@ function resolveEffectiveProjection(
   proj: AccountProjection,
   nowMs: number,
 ): AccountProjection {
-  if (proj.health === "reauth" || proj.health === "abnormal" || nowMs <= 0) {
+  if (proj.health === "abnormal" || nowMs <= 0) {
     return proj;
   }
   const chips = proj.quotaChips;
@@ -269,7 +273,6 @@ function resolveEffectiveProjection(
     if (!anyExpired || !hasNumeric) return proj;
     return {
       ...proj,
-      health: proj.health === "low" && minPct >= 20 ? "healthy" : proj.health,
       score: Math.max(proj.score, minPct),
       remainingPct: minPct,
       resetAtMs: nextReset,
@@ -278,7 +281,6 @@ function resolveEffectiveProjection(
   if (proj.resetAtMs && proj.resetAtMs > 0 && nowMs >= proj.resetAtMs) {
     return {
       ...proj,
-      health: proj.health === "low" ? "healthy" : proj.health,
       score: Math.max(proj.score, 100),
       remainingPct: 100,
       resetAtMs: 0,

@@ -36,7 +36,7 @@ func TestTrayContributionAndTaskbarSnapshotGeneric(t *testing.T) {
 		Platform:      "nova",
 		Title:         "alice@example.com",
 		PlanLabel:     "PRO",
-		Health:        "low",
+		Health:        "healthy",
 		Score:         12,
 		RemainingPct:  &pctLow,
 		PrimaryMetric: "12%",
@@ -117,7 +117,7 @@ func TestTrayFilterMatchesFrontendAccountTabFilterSchema(t *testing.T) {
 	defer repo.Close()
 
 	// 写入与前端 AccountTabFilterState 完全一致的 JSON 字段 + ai.current_first=false
-	filterJSON := `{"query":"team","groupFilters":["g1"],"tierFilters":["PRO"],"healthFilters":["expiring"],"tagFilters":["vip"],"checkinFilter":"unchecked","sortBy":"recent"}`
+	filterJSON := `{"query":"team","groupFilters":["g1"],"tierFilters":["PRO"],"healthFilters":["healthy"],"tagFilters":["vip"],"checkinFilter":"unchecked","sortBy":"recent"}`
 	if _, err := coreStore.WriteTraceBatch(context.Background(), map[string]string{
 		TabFilterTracePfx + "nova": filterJSON,
 		CurrentFirstTraceKey:       "false",
@@ -128,21 +128,21 @@ func TestTrayFilterMatchesFrontendAccountTabFilterSchema(t *testing.T) {
 	pctA, pctB, pctC := 60, 80, 95
 	a1 := spi.AccountProjection{
 		ID: "a1", Platform: "nova", Title: "team-active@nova.dev", PlanLabel: "PRO", TierKey: "PRO",
-		GroupID: "g1", Tags: []string{"vip"}, Health: "healthy", ExpiringSoon: true,
+		GroupID: "g1", Tags: []string{"vip"}, Health: "healthy",
 		CanSwitch: true, CanCheckin: true, CheckedInToday: false,
 		RemainingPct: &pctA, PrimaryMetric: "60%", LastUsedAt: 1000,
 		SearchHaystack: "team-active@nova.dev",
 	}
 	a2 := spi.AccountProjection{
 		ID: "a2", Platform: "nova", Title: "team-recent@nova.dev", PlanLabel: "PRO", TierKey: "PRO",
-		GroupID: "g1", Tags: []string{"vip"}, Health: "healthy", ExpiringSoon: true,
+		GroupID: "g1", Tags: []string{"vip"}, Health: "healthy",
 		CanSwitch: true, CanCheckin: true, CheckedInToday: false,
 		RemainingPct: &pctB, PrimaryMetric: "80%", LastUsedAt: 9000,
 		SearchHaystack: "team-recent@nova.dev",
 	}
 	a3 := spi.AccountProjection{
 		ID: "a3", Platform: "nova", Title: "team-other@nova.dev", PlanLabel: "FREE", TierKey: "FREE",
-		GroupID: "g2", Tags: []string{"other"}, Health: "healthy", ExpiringSoon: false,
+		GroupID: "g2", Tags: []string{"other"}, Health: "abnormal",
 		CanSwitch: true, CanCheckin: true, CheckedInToday: true,
 		RemainingPct: &pctC, PrimaryMetric: "95%", LastUsedAt: 9999,
 		SearchHaystack: "team-other@nova.dev",

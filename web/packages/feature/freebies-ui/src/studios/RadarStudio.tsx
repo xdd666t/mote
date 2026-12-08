@@ -6,6 +6,7 @@ import {
   Plus,
   RefreshCw,
   Rss,
+  Square,
   Star,
   Trash2,
   X,
@@ -62,6 +63,7 @@ export const RadarStudio: React.FC<RadarStudioProps> = ({
   const snapshot = FreebiesStoreContext.useSelector((s) => s.snapshot);
   const refreshingFeeds = FreebiesStoreContext.useSelector((s) => s.refreshingFeeds);
   const refreshFeeds = FreebiesStoreContext.useSelector((s) => s.refreshFeeds);
+  const cancelTask = FreebiesStoreContext.useSelector((s) => s.cancelTask);
   const upsertFeed = FreebiesStoreContext.useSelector((s) => s.upsertFeed);
   const deleteFeed = FreebiesStoreContext.useSelector((s) => s.deleteFeed);
   const setOfferState = FreebiesStoreContext.useSelector((s) => s.setOfferState);
@@ -223,11 +225,11 @@ export const RadarStudio: React.FC<RadarStudioProps> = ({
           <MoteButton
             size="sm"
             variant="primary"
-            disabled={refreshingFeeds}
-            icon={<RefreshCw size={13} className={refreshingFeeds ? "animate-spin" : ""} />}
-            onClick={() => void refreshFeeds("", true)}
+            icon={refreshingFeeds ? <Square size={11} fill="currentColor" strokeWidth={0} /> : <RefreshCw size={13} />}
+            data-testid="radar-refresh-btn"
+            onClick={() => (refreshingFeeds ? void cancelTask("refresh_feeds") : void refreshFeeds("", true))}
           >
-            {refreshingFeeds ? "同步中..." : "同步情报"}
+            {refreshingFeeds ? "终止同步" : "同步情报"}
           </MoteButton>
           <MoteDropdownMenu>
             <MoteDropdownMenuTrigger asChild>

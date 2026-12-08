@@ -94,7 +94,9 @@ export const MoteDialogSurface: React.FC<MoteDialogSurfaceProps> = ({
         <div className="shrink-0">{customHeader}</div>
       ) : (
         <div
-          className={`flex shrink-0 items-center justify-between gap-3 px-5 ${subtitle ? "py-3.5" : "py-2.5"}`}
+          className={`shrink-0 items-center gap-3 px-5 ${
+            headerExtra ? "grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]" : "flex justify-between"
+          } ${subtitle ? "py-3.5" : "py-2.5"}`}
           style={{ borderBottom: "1px solid var(--mote-border)" }}
         >
           <div className="flex min-w-0 items-center gap-2.5">
@@ -131,8 +133,12 @@ export const MoteDialogSurface: React.FC<MoteDialogSurfaceProps> = ({
               )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {headerExtra}
+          {headerExtra && (
+            <div className="flex min-w-0 items-center justify-center" data-testid="dialog-header-center">
+              {headerExtra}
+            </div>
+          )}
+          <div className="flex shrink-0 items-center justify-end gap-1.5">
             {dismissible && (
               <button
                 type="button"

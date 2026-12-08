@@ -20,37 +20,26 @@ import {
   type ProxyProbeResult,
   type ProxyProfileView,
 } from "@mote/ai-sdk";
-import { ProgressBanner } from "./components/ProgressBanner";
 import type { FingerprintProfileInput } from "./dialogs/FingerprintVaultDialog";
 import type { ManagedInstanceForm } from "./dialogs/InstanceEditorDialog";
+import { AIProgressBannerHost } from "./AIProgressBannerHost";
+import {
+  AccountDetailDialog,
+  AccountLaunchDialog,
+  AccountMetaDialog,
+  AIHubSettingsDialog,
+  BackupExportDialog,
+  FingerprintVaultDialog,
+  GroupTagManagerDialog,
+  ImportWizardDialog,
+  InstanceEditorDialog,
+  LocalUsageScanDialog,
+  ProxyPoolDialog,
+  QuotaRefreshStrategyDialog,
+  RecycleBinDialog,
+  SwitchHistoryDialog,
+} from "./lazyDialogs";
 import type { ProxyProfileInput } from "./dialogs/ProxyPoolDialog";
-
-const AccountDetailDialog = React.lazy(() => import("./dialogs/AccountDetailDialog").then((m) => ({ default: m.AccountDetailDialog })));
-const AccountLaunchDialog = React.lazy(() => import("./dialogs/AccountLaunchDialog").then((m) => ({ default: m.AccountLaunchDialog })));
-const AccountMetaDialog = React.lazy(() => import("./dialogs/AccountMetaDialog").then((m) => ({ default: m.AccountMetaDialog })));
-const AIHubSettingsDialog = React.lazy(() => import("./dialogs/AIHubSettingsDialog").then((m) => ({ default: m.AIHubSettingsDialog })));
-const BackupExportDialog = React.lazy(() => import("./dialogs/BackupExportDialog").then((m) => ({ default: m.BackupExportDialog })));
-const FingerprintVaultDialog = React.lazy(() => import("./dialogs/FingerprintVaultDialog").then((m) => ({ default: m.FingerprintVaultDialog })));
-const GroupTagManagerDialog = React.lazy(() => import("./dialogs/GroupTagManagerDialog").then((m) => ({ default: m.GroupTagManagerDialog })));
-const ImportWizardDialog = React.lazy(() => import("./dialogs/ImportWizardDialog").then((m) => ({ default: m.ImportWizardDialog })));
-const InstanceEditorDialog = React.lazy(() => import("./dialogs/InstanceEditorDialog").then((m) => ({ default: m.InstanceEditorDialog })));
-const LocalUsageScanDialog = React.lazy(() => import("./dialogs/LocalUsageScanDialog").then((m) => ({ default: m.LocalUsageScanDialog })));
-const ProxyPoolDialog = React.lazy(() => import("./dialogs/ProxyPoolDialog").then((m) => ({ default: m.ProxyPoolDialog })));
-const QuotaRefreshStrategyDialog = React.lazy(() => import("./dialogs/QuotaRefreshStrategyDialog").then((m) => ({ default: m.QuotaRefreshStrategyDialog })));
-const RecycleBinDialog = React.lazy(() => import("./dialogs/RecycleBinDialog").then((m) => ({ default: m.RecycleBinDialog })));
-const SwitchHistoryDialog = React.lazy(() => import("./dialogs/SwitchHistoryDialog").then((m) => ({ default: m.SwitchHistoryDialog })));
-
-const AIProgressBannerHost: React.FC = () => {
-  const progress = useAIStore((s) => s.progress);
-  const privacyMode = useAIStore((s) => s.overview?.globalSettings.privacyMode ?? false);
-  const clearProgress = useAIStore((s) => s.clearProgress);
-
-  return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2">
-      <ProgressBanner progress={progress} privacyMode={privacyMode} onDismiss={clearProgress} />
-    </div>
-  );
-};
 
 export const AIWorkbenchDialogsHost: React.FC = () => {
   const activeDialog = useAIStore((s) => s.activeDialog);
@@ -596,6 +585,9 @@ const AIWorkbenchDialogsHostInner: React.FC = () => {
             const list = await env.backend.call("ai.listProxyProfiles", {});
             setProxyProfiles(Array.isArray(list) ? (list as unknown as ProxyProfileView[]) : []);
             return res;
+          }}
+          onCancelProbeAll={() => {
+            void env.backend.call("ai.cancelTask", { taskId: "probe_all_proxies" }).catch(() => {});
           }}
           onProbeAllProxies={async () => {
             const res = (await env.backend.call("ai.probeAllProxies", {})) as unknown as Record<

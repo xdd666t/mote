@@ -108,6 +108,35 @@ func normalizeStringSliceLower(in []string) []string {
 	return out
 }
 
+// normalizeHealthValue 把已落盘的旧筛选值 reauth 向前迁移为统一的 abnormal。
+func normalizeHealthValue(s string) string {
+	t := strings.ToLower(strings.TrimSpace(s))
+	if t == "reauth" {
+		return "abnormal"
+	}
+	return t
+}
+
+func normalizeHealthFilters(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
+	for _, s := range in {
+		t := normalizeHealthValue(s)
+		if t == "" {
+			continue
+		}
+		if _, dup := seen[t]; dup {
+			continue
+		}
+		seen[t] = struct{}{}
+		out = append(out, t)
+	}
+	return out
+}
+
 func normalizeStringSliceTrim(in []string) []string {
 	if len(in) == 0 {
 		return nil
@@ -134,8 +163,8 @@ func parseTabFilter(raw string) tabFilterState {
 	f.Partition = strings.ToLower(strings.TrimSpace(f.Partition))
 	f.TierFilters = normalizeStringSliceLower(f.TierFilters)
 	f.Tier = strings.ToLower(strings.TrimSpace(f.Tier))
-	f.HealthFilters = normalizeStringSliceLower(f.HealthFilters)
-	f.Health = strings.ToLower(strings.TrimSpace(f.Health))
+	f.HealthFilters = normalizeHealthFilters(f.HealthFilters)
+	f.Health = normalizeHealthValue(f.Health)
 	f.TagFilters = normalizeStringSliceLower(f.TagFilters)
 	f.CheckinFilter = strings.ToLower(strings.TrimSpace(f.CheckinFilter))
 	f.SortBy = strings.ToLower(strings.TrimSpace(f.SortBy))
@@ -178,7 +207,7 @@ func filterAndSortProjections(all []spi.AccountProjection, flt tabFilterState, a
 			continue
 		}
 		if len(healthFilters) > 0 {
-			matched := containsLower(healthFilters, a.Health) || (a.ExpiringSoon && containsLower(healthFilters, "expiring"))
+			matched := containsLower(healthFilters, a.Health)
 			if !matched {
 				continue
 			}
@@ -211,14 +240,14 @@ func filterAndSortProjections(all []spi.AccountProjection, flt tabFilterState, a
 			for _, t := range a.Tags {
 				tagSet[strings.ToLower(strings.TrimSpace(t))] = struct{}{}
 			}
-			allMatched := true
+			anyMatched := false
 			for _, want := range flt.TagFilters {
-				if _, ok := tagSet[want]; !ok {
-					allMatched = false
+				if _, ok := tagSet[want]; ok {
+					anyMatched = true
 					break
 				}
 			}
-			if !allMatched {
+			if !anyMatched {
 				continue
 			}
 		}

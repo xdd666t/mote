@@ -81,8 +81,7 @@ const MOCK_OVERVIEW: OverviewSnapshot = {
         platform: "alpha",
         total: 1,
         healthy: 1,
-        lowQuota: 0,
-        needsReauth: 0,
+        abnormal: 0,
         activeAccount: {
           id: "a-1",
           platform: "alpha",
@@ -131,8 +130,7 @@ const MOCK_OVERVIEW: OverviewSnapshot = {
   ],
   totalAccounts: 1,
   healthyAccounts: 1,
-  lowQuotaAccounts: 0,
-  needsReauthAccounts: 0,
+  abnormalAccounts: 0,
   recycledCount: 0,
   detectedClients: 1,
   updatedAtMs: 1700000000000,
@@ -228,15 +226,14 @@ const MULTI_PLATFORM_OVERVIEW: OverviewSnapshot = {
         platform: "beta",
         total: 2,
         healthy: 0,
-        lowQuota: 1,
-        needsReauth: 1,
+        abnormal: 2,
         activeAccount: {
           id: "b-1",
           platform: "beta",
           title: "beta-low@beta.dev",
           planLabel: "Free",
           tierKey: "free",
-          health: "low",
+          health: "abnormal",
           score: 8,
           remainingPct: 8,
           primaryMetric: "8%",
@@ -262,7 +259,7 @@ const MULTI_PLATFORM_OVERVIEW: OverviewSnapshot = {
           title: "beta-low@beta.dev",
           planLabel: "Free",
           tierKey: "free",
-          health: "low",
+          health: "abnormal",
           score: 8,
           remainingPct: 8,
           primaryMetric: "8%",
@@ -278,7 +275,7 @@ const MULTI_PLATFORM_OVERVIEW: OverviewSnapshot = {
           title: "beta-expired@beta.dev",
           planLabel: "Team",
           tierKey: "team",
-          health: "reauth",
+          health: "abnormal",
           score: 0,
           remainingPct: 50,
           primaryMetric: "50%",
@@ -293,8 +290,7 @@ const MULTI_PLATFORM_OVERVIEW: OverviewSnapshot = {
   ],
   totalAccounts: 3,
   healthyAccounts: 1,
-  lowQuotaAccounts: 1,
-  needsReauthAccounts: 1,
+  abnormalAccounts: 2,
 };
 
 describe("AIOverviewPage (data-driven zero platform hardcode)", () => {
@@ -334,8 +330,7 @@ describe("AIOverviewPage (data-driven zero platform hardcode)", () => {
     const pills = screen.getByTestId("ai-overview-summary-pills").textContent ?? "";
     expect(pills).toContain("纳管账号");
     expect(pills).toContain("3");
-    expect(pills).toContain("低额预警");
-    expect(pills).toContain("待处理");
+    expect(pills).toContain("异常");
 
     fireEvent.click(screen.getByTestId("ai-refresh-all"));
     await waitFor(() => {

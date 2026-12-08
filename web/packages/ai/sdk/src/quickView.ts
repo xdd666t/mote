@@ -100,11 +100,11 @@ export function resolvePlatformQuickView(
   const activeScore = activeProj?.score ?? -1;
 
   // 在筛选范围内挑选最优推荐备号（优先高于当前号得分的可用健康号）
-  const candidates = scoped.filter((a) => a.id !== activeId && a.canSwitch && a.health !== "reauth" && a.health !== "abnormal");
+  const candidates = scoped.filter((a) => a.id !== activeId && a.canSwitch && a.health !== "abnormal");
   const sortedCandidates = [...candidates].sort((a, b) => b.score - a.score);
   const best = sortedCandidates[0];
   let recommended: UnifiedRecommendedAccount | null = null;
-  if (best && (best.score > activeScore || !activeProj || activeProj.health === "low" || activeProj.health === "reauth")) {
+  if (best && (best.score > activeScore || !activeProj || activeProj.health === "abnormal")) {
     recommended = {
       id: best.id,
       label: maskIdentity(best.title, privacyMode),

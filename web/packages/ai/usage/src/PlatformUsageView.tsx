@@ -382,10 +382,21 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
     }
   };
 
+  const handleCancelRecoveryScan = () => {
+    void env.backend.call("ai.cancelTask", { taskId: "usage_recovery" }).catch(() => {});
+  };
+
   const handleTriggerRecoveryScan = async () => {
     setRecoveryScanning(true);
     try {
-      await env.backend.call("ai.runUsageRecoveryScan", { scope: cleanPlatform, forceReparse: true });
+      const res = (await env.backend.call("ai.runUsageRecoveryScan", {
+        scope: cleanPlatform,
+        forceReparse: true,
+      })) as unknown as { cancelled?: boolean };
+      if (res?.cancelled) {
+        showMoteToast("已终止重建归属");
+        return;
+      }
       await loadDashboard(true);
       onAfterManualScan?.(cleanPlatform);
       showMoteToast("已完成本地记录归属重建与周额校准");
@@ -723,6 +734,7 @@ export const PlatformUsageView: React.FC<PlatformUsageViewProps> = ({
                   onChangeHeatmapMetric={setHeatmapMetric}
                   onToggleModelFilter={(mid) => setModelFilter((prev) => (prev === mid ? "" : mid))}
                   onTriggerRecoveryScan={() => void handleTriggerRecoveryScan()}
+                  onCancelRecoveryScan={handleCancelRecoveryScan}
                   onDrillDown={({ tab: nextTab, modelGroup }) => {
                     if (nextTab === "errors" && !capabilities.hasErrorEvents) return;
                     drillDownToModelGroup(nextTab, modelGroup);

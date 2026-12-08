@@ -151,6 +151,7 @@ func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi
 		return spi.CheckinState{}, fmt.Errorf("签到失败 (code=%d): %s", claim.Code, claim.Message)
 	}
 	st := CheckinInfo{CheckedInToday: true, Active: true, LastCheckinAt: time.Now().UnixMilli(), LastMessage: "签到成功"}
+	alreadyDone := claim.Code == 9095
 	if claim.Code == 9095 {
 		st.LastMessage = "今日已签到"
 	}
@@ -173,7 +174,9 @@ func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi
 	pl.Checkin = &st
 	_, _ = p.svc.Store.ApplyAccountMutation(ctx, acc.ID, spi.AccountMutation{Payload: hostenv.MustMarshalJSON(pl)})
 	p.svc.Events.NotifyPlatformChanged(PlatformID)
-	return toSPICheckinState(st), nil
+	out := toSPICheckinState(st)
+	out.Already = alreadyDone
+	return out, nil
 }
 
 func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.CheckinLogRecord, error) {
@@ -204,6 +207,9 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 		return rec, nil
 	}
 	taskID := "chk_tr_" + spi.RandomHex(4)
+	parent := ctx
+	ctx, finish := p.svc.Events.RegisterCancelableTask(parent, taskID)
+	defer finish()
 	p.svc.Events.BroadcastProgress(spi.ProgressEvent{TaskID: taskID, Kind: "batch_checkin", Platform: PlatformID, Status: "running", Total: len(targets)})
 	for idx, a := range targets {
 		if ctx.Err() != nil {
@@ -211,10 +217,8 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 		}
 		pl := decodePayload(a)
 		label := spi.NonEmptyOr(pl.Nickname, spi.NonEmptyOr(a.DisplayName, a.Identity))
-		ent := spi.CheckinAccountLog{AccountID: a.ID, Label: label}
 		if pl.Checkin != nil && pl.Checkin.CheckedInToday && pl.Checkin.LastCheckinAt > 0 && time.UnixMilli(pl.Checkin.LastCheckinAt).Format("2006-01-02") == today {
-			ent.Status, ent.Message = "already", "今日已签到"
-			rec.AlreadyCheckedCount++
+			rec.AppendAlready(a.ID, label, "今日已签到")
 		} else {
 			if idx > 0 && !p.svc.Host.SleepWithJitter(ctx, 1200, 2600) {
 				break
@@ -224,28 +228,19 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 				accCtx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, a.ID)
 			}
 			st, cErr := p.PerformCheckin(accCtx, a)
-			if cErr != nil {
-				ent.Status, ent.Message = "failed", cErr.Error()
-				rec.FailedCount++
-			} else if strings.Contains(st.LastMessage, "已签到") {
-				ent.Status, ent.Message = "already", st.LastMessage
-				rec.AlreadyCheckedCount++
-			} else {
-				ent.Status, ent.Message = "ok", spi.NonEmptyOr(st.LastMessage, "签到成功")
-				rec.SuccessCount++
+			if cErr != nil && ctx.Err() != nil {
+				break // 被终止的请求不算失败
 			}
+			rec.AppendResult(a.ID, label, st, cErr)
 		}
-		rec.Entries = append(rec.Entries, ent)
-		p.svc.Events.BroadcastProgress(spi.ProgressEvent{
-			TaskID: taskID, Kind: "batch_checkin", Platform: PlatformID, Status: "running",
-			Done: idx + 1, Total: len(targets), Succeeded: rec.SuccessCount + rec.AlreadyCheckedCount, Failed: rec.FailedCount, Label: label,
-		})
+		p.svc.Events.BroadcastProgress(spi.CheckinProgress(taskID, PlatformID, "running", idx+1, len(targets), rec, label))
 	}
-	_ = p.svc.Store.AppendCheckinLog(ctx, rec)
-	p.svc.Events.BroadcastProgress(spi.ProgressEvent{
-		TaskID: taskID, Kind: "batch_checkin", Platform: PlatformID, Status: "completed",
-		Done: len(targets), Total: len(targets), Succeeded: rec.SuccessCount + rec.AlreadyCheckedCount, Failed: rec.FailedCount,
-	})
+	_ = p.svc.Store.AppendCheckinLog(parent, rec)
+	finalStatus := "completed"
+	if ctx.Err() != nil && parent.Err() == nil {
+		finalStatus = "cancelled"
+	}
+	p.svc.Events.BroadcastProgress(spi.CheckinProgress(taskID, PlatformID, finalStatus, len(rec.Entries), len(targets), rec, ""))
 	p.svc.Events.NotifyPlatformChanged(PlatformID)
 	return rec, nil
 }
@@ -313,18 +308,7 @@ func (p *Plugin) RunDueAutoCheckins(ctx context.Context) {
 		pl := decodePayload(a)
 		label := spi.NonEmptyOr(pl.Nickname, spi.NonEmptyOr(a.DisplayName, a.Identity))
 		st, cErr := p.PerformCheckin(runCtx, a)
-		ent := spi.CheckinAccountLog{AccountID: a.ID, Label: label}
-		if cErr != nil {
-			ent.Status, ent.Message = "failed", cErr.Error()
-			rec.FailedCount++
-		} else if strings.Contains(st.LastMessage, "已签到") {
-			ent.Status, ent.Message = "already", st.LastMessage
-			rec.AlreadyCheckedCount++
-		} else {
-			ent.Status, ent.Message = "ok", spi.NonEmptyOr(st.LastMessage, "自动签到成功")
-			rec.SuccessCount++
-		}
-		rec.Entries = append(rec.Entries, ent)
+		rec.AppendResult(a.ID, label, st, cErr)
 		sc := schedules[a.ID]
 		sc.Date, sc.LastCheckedDate = today, today
 		schedules[a.ID] = sc

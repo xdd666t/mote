@@ -39,6 +39,8 @@ type StartOAuthReq struct {
 // CheckinState 描述单个账号的每日签到结果。
 type CheckinState struct {
 	CheckedInToday bool            `json:"checkedInToday"`
+	// Already 表示本次调用发现今日此前已签到（服务端确认），而不是本次新签。
+	Already        bool            `json:"already,omitempty"`
 	Active         bool            `json:"active"`
 	LastCheckinAt  int64           `json:"lastCheckinAt,omitempty"`
 	LastMessage    string          `json:"lastMessage,omitempty"`
@@ -307,6 +309,7 @@ type ProgressEvent struct {
 	Completed    int             `json:"completed"`
 	Total        int             `json:"total"`
 	Succeeded    int             `json:"succeeded"`
+	Already      int             `json:"already,omitempty"` // 批量签到：今日已签且未重复请求的账号数（不计入 Succeeded / Failed）
 	Failed       int             `json:"failed"`
 	CurrentKey   string          `json:"currentKey,omitempty"`
 	CurrentLabel string          `json:"currentLabel,omitempty"`

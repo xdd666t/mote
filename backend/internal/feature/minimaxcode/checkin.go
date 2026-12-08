@@ -306,7 +306,9 @@ func (p *Plugin) PerformCheckin(ctx context.Context, acc spi.StoredAccount) (spi
 	if p.svc.Events != nil {
 		p.svc.Events.NotifyPlatformChanged(PlatformID)
 	}
-	return toSPICheckinState(info), nil
+	out := toSPICheckinState(info)
+	out.Already = already
+	return out, nil
 }
 
 func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.CheckinLogRecord, error) {
@@ -320,44 +322,55 @@ func (p *Plugin) PerformCheckinAll(ctx context.Context, trigger string) (spi.Che
 		Trigger:   spi.NonEmptyOr(trigger, "manual"),
 		CreatedAt: time.Now().UnixMilli(),
 	}
-	processed := 0
+	var targets []spi.StoredAccount
 	for _, acc := range accs {
-		if acc.RequiresReauth || acc.Status == "disabled" || acc.Status == "banned" {
-			continue
+		if !(acc.RequiresReauth || acc.Status == "disabled" || acc.Status == "banned") {
+			targets = append(targets, acc)
 		}
-		if processed > 0 && p.svc.Host != nil {
+	}
+	if len(targets) == 0 {
+		return rec, nil
+	}
+	taskID := "chk_mm_" + spi.RandomHex(4)
+	parent := ctx
+	var finish func()
+	if p.svc.Events != nil {
+		ctx, finish = p.svc.Events.RegisterCancelableTask(parent, taskID)
+		defer finish()
+		p.svc.Events.BroadcastProgress(spi.ProgressEvent{TaskID: taskID, Kind: "batch_checkin", Platform: PlatformID, Status: "running", Total: len(targets)})
+	}
+	for idx, acc := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		if idx > 0 && p.svc.Host != nil {
 			if !p.svc.Host.SleepWithJitter(ctx, 250, 600) {
 				break
 			}
 		}
-		processed++
 		label := spi.NonEmptyOr(acc.DisplayName, acc.Identity)
 		accCtx := ctx
 		if p.svc.Proxy != nil {
 			accCtx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, acc.ID)
 		}
 		st, err := p.PerformCheckin(accCtx, acc)
-		if err != nil {
-			rec.FailedCount++
-			rec.Entries = append(rec.Entries, spi.CheckinAccountLog{
-				AccountID: acc.ID, Label: label, Status: "failed", Message: err.Error(),
-			})
-			continue
+		if err != nil && ctx.Err() != nil {
+			break // 被终止的请求不算失败
 		}
-		if strings.Contains(st.LastMessage, "已签到") {
-			rec.AlreadyCheckedCount++
-			rec.Entries = append(rec.Entries, spi.CheckinAccountLog{
-				AccountID: acc.ID, Label: label, Status: "already_checked", Message: st.LastMessage,
-			})
-		} else {
-			rec.SuccessCount++
-			rec.Entries = append(rec.Entries, spi.CheckinAccountLog{
-				AccountID: acc.ID, Label: label, Status: "success", Message: st.LastMessage,
-			})
+		rec.AppendResult(acc.ID, label, st, err)
+		if p.svc.Events != nil {
+			p.svc.Events.BroadcastProgress(spi.CheckinProgress(taskID, PlatformID, "running", idx+1, len(targets), rec, label))
 		}
 	}
 	if p.svc.Store != nil {
-		_ = p.svc.Store.AppendCheckinLog(ctx, rec)
+		_ = p.svc.Store.AppendCheckinLog(parent, rec)
+	}
+	if p.svc.Events != nil {
+		finalStatus := "completed"
+		if ctx.Err() != nil && parent.Err() == nil {
+			finalStatus = "cancelled"
+		}
+		p.svc.Events.BroadcastProgress(spi.CheckinProgress(taskID, PlatformID, finalStatus, len(rec.Entries), len(targets), rec, ""))
 	}
 	return rec, nil
 }

@@ -403,9 +403,9 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		proj.StatusWarning = spi.NonEmptyOr(acc.QuotaError, "账号已被停用")
 		proj.Score = -100
 	} else if acc.RequiresReauth || pl.PendingOAuth || (q != nil && q.IsForbidden) {
-		proj.Health = "reauth"
+		proj.Health = "abnormal"
 		proj.StatusWarning = spi.NonEmptyOr(acc.ReauthReason, spi.NonEmptyOr(acc.QuotaError, "需要重新授权或验证"))
-		proj.Score = -80
+		proj.Score = -100
 	} else if acc.QuotaError != "" {
 		proj.StatusWarning = acc.QuotaError
 	}
@@ -450,9 +450,6 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 				}
 			}
 			proj.SecondaryScore = float64(claudeMin)
-			if proj.Health == "healthy" && minAll < 20 {
-				proj.Health = "low"
-			}
 		}
 		for _, b := range q.Buckets {
 			if b.ResetAt > nowMs && (proj.ResetAtMs == 0 || b.ResetAt < proj.ResetAtMs) {

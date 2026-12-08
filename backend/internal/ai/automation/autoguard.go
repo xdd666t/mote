@@ -115,7 +115,7 @@ func EvaluatePercentGuard(cfg spi.PercentAutoSwitchConfig, accs []spi.StoredAcco
 			continue
 		}
 		p := projs[i]
-		if !p.CanSwitch || !p.EligibleForAuto || p.Health == "reauth" || p.Health == "abnormal" {
+		if !p.CanSwitch || !p.EligibleForAuto || p.Health == "abnormal" {
 			continue
 		}
 		if activePart != "" && strings.ToLower(strings.TrimSpace(p.PartitionKey)) != activePart {

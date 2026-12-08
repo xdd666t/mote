@@ -367,6 +367,7 @@ export const CodexWakeupDialog: React.FC<CodexWakeupDialogProps> = ({
       title="Codex 一键唤醒"
       subtitle="首选本机官方 Codex CLI 真机隔离执行（未安装支持免 Node.js 一键安装），备选 API 直连"
       size="md"
+      maxWidth="min(725px, 94vw)"
       fixedHeight="640px"
       testId="codex-wakeup-dialog"
       footer={

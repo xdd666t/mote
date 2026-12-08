@@ -271,7 +271,9 @@ func (r *Runtime) registerInfraRPC(reg contract.RPCRegistrar) {
 		return r.Proxy.ProbeProfile(ctx, p.ID)
 	})
 	reg.Register("ai.probeAllProxies", func(ctx context.Context, _ json.RawMessage) (any, error) {
-		return r.Proxy.ProbeAll(ctx), nil
+		runCtx, done := r.Tasks.Register(ctx, ProbeAllProxiesTaskID)
+		defer done()
+		return r.Proxy.ProbeAll(runCtx), nil
 	})
 	reg.Register("ai.probeProxyBinding", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		p, err := contract.DecodeParams[struct {
