@@ -20,13 +20,16 @@ func renderRPMSpec(version, goArch string) string {
 	if goArch == "arm64" || goArch == "aarch64" {
 		rpmArch = "aarch64"
 	}
-	return fmt.Sprintf(`Name:           mote
+	return fmt.Sprintf(`%%define debug_package %%{nil}
+%%define _build_id_links none
+%%define __os_install_post %%{nil}
+# TargetArch: %s (specified via rpmbuild --target %s-linux for cross-arch builds)
+Name:           mote
 Version:        %s
 Release:        1%%{?dist}
 Summary:        Mote 本地高权限全能硬核工具箱
 License:        MIT
 URL:            https://github.com/xdd666t/mote
-BuildArch:      %s
 AutoReqProv:    no
 Requires:       gtk3, libsecret
 
@@ -60,7 +63,7 @@ fi
 /usr/bin/mote-cli
 /usr/share/applications/mote.desktop
 /usr/share/icons/hicolor/256x256/apps/mote.png
-`, cleanVer, rpmArch)
+`, rpmArch, rpmArch, cleanVer)
 }
 
 // BuildLinuxRPM 构建 Fedora / openSUSE / RHEL .rpm 安装包（依赖 rpmbuild）。
@@ -107,7 +110,7 @@ func BuildLinuxRPM(repoRoot string, opts UnixBuildOptions) int {
 		fmt.Fprintf(os.Stderr, "[linux build-rpm] 未找到 rpmbuild（请安装 rpm 包后重试）\n")
 		return 1
 	}
-	if err := RunStreaming(repoRoot, nil, rpmbuild, "-bb", "--target", rpmArch, "--define", "_topdir "+topDir, specPath); err != nil {
+	if err := RunStreaming(repoRoot, nil, rpmbuild, "-bb", "--target", rpmArch+"-linux", "--define", "_topdir "+topDir, specPath); err != nil {
 		fmt.Fprintf(os.Stderr, "[linux build-rpm] rpmbuild 执行失败: %v\n", err)
 		return 1
 	}
