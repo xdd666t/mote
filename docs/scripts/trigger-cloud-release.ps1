@@ -49,26 +49,22 @@ function Resolve-GitHubToken {
             return ($ghTok | Out-String).Trim()
         }
     }
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = "git"
-    $psi.Arguments = "credential fill"
-    $psi.WorkingDirectory = $Root
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardInput = $true
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0"
-    $psi.EnvironmentVariables["GCM_INTERACTIVE"] = "Never"
-    $proc = [System.Diagnostics.Process]::Start($psi)
+    $tmpIn = [System.IO.Path]::GetTempFileName()
     try {
-        $inBytes = [System.Text.Encoding]::ASCII.GetBytes("protocol=https`nhost=github.com`n")
-        $proc.StandardInput.BaseStream.Write($inBytes, 0, $inBytes.Length)
-        $proc.StandardInput.BaseStream.Flush()
-        $proc.StandardInput.BaseStream.Close()
-        $credText = $proc.StandardOutput.ReadToEnd()
-        $proc.WaitForExit()
-        if ($credText) {
-            foreach ($line in ($credText -split "`r?`n")) {
+        [System.IO.File]::WriteAllBytes($tmpIn, [System.Text.Encoding]::ASCII.GetBytes("protocol=https`nhost=github.com`n`n"))
+        $prevPrompt = $env:GIT_TERMINAL_PROMPT
+        $prevGcm = $env:GCM_INTERACTIVE
+        $env:GIT_TERMINAL_PROMPT = "0"
+        $env:GCM_INTERACTIVE = "Never"
+        try {
+            $credLines = & cmd.exe /c "git credential fill < `"$tmpIn`"" 2>$null
+        }
+        finally {
+            $env:GIT_TERMINAL_PROMPT = $prevPrompt
+            $env:GCM_INTERACTIVE = $prevGcm
+        }
+        if ($LASTEXITCODE -eq 0 -and $credLines) {
+            foreach ($line in $credLines) {
                 if ($line -like "password=*") {
                     $tok = $line.Substring("password=".Length).Trim()
                     if ($tok -ne "") { return $tok }
@@ -77,7 +73,7 @@ function Resolve-GitHubToken {
         }
     }
     finally {
-        $proc.Dispose()
+        if (Test-Path $tmpIn) { Remove-Item -Path $tmpIn -Force -ErrorAction SilentlyContinue }
     }
     return ""
 }
