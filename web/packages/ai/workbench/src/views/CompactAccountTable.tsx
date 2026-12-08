@@ -33,7 +33,7 @@ import {
   quotaTone,
   type UnifiedTableRow,
 } from "@mote/ai-sdk";
-import { MoteBadge, MoteButton, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
+import { MoteBadge, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import { AccountOverflowMenu } from "../cards/AccountCardFooter";
 
 export interface CompactAccountTableProps {
@@ -239,38 +239,57 @@ export const CompactAccountTable: React.FC<CompactAccountTableProps> = ({
                 </td>
                 <td className="px-4 py-2.5" onPointerDown={(e) => e.stopPropagation()}>
                   <div className="flex items-center justify-end gap-1">
-                    <MoteButton
-                      size="sm"
-                      variant={row.isActive ? "soft" : "primary"}
-                      title={
-                        row.isActive
-                          ? restartOnSwitch
-                            ? "当前已是此账号，点击可再次切号并重启客户端"
-                            : "当前已是此账号，点击可重新写入凭据"
-                          : restartOnSwitch
-                            ? "切到此账号并重启客户端"
-                            : "切到此账号"
-                      }
-                      disabled={switching}
-                      icon={switching ? <Loader2 size={11} className="animate-spin" /> : row.isActive ? <Check size={11} /> : <Play size={11} />}
-                      onClick={() => onSwitch(row.platform, row.id)}
+                    <div
+                      className={`mote-card-switch-group ${row.isActive ? "mote-card-switch-group-active" : ""} ${
+                        switching ? "opacity-45" : ""
+                      }`}
+                      data-disabled={switching ? "true" : undefined}
                     >
-                      切号
-                    </MoteButton>
-                    {onOpenLaunchOptions && (
-                      <MoteIconButton
-                        size="sm"
-                        title="切号与启动选项"
-                        aria-label="切号与启动选项"
+                      <button
+                        type="button"
+                        title={
+                          row.isActive
+                            ? restartOnSwitch
+                              ? "当前已是此账号，点击可再次切号并重启客户端"
+                              : "当前已是此账号，点击可重新写入凭据"
+                            : restartOnSwitch
+                              ? "切到此账号并重启客户端"
+                              : "切到此账号"
+                        }
                         disabled={switching}
-                        onClick={() => onOpenLaunchOptions(row.platform, row.id, row.title)}
+                        onClick={() => onSwitch(row.platform, row.id)}
+                        className={`mote-focus-ring mote-card-switch-main inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap ${
+                          switching ? "cursor-not-allowed" : "cursor-pointer"
+                        }`}
                       >
-                        <ChevronDown size={13} />
-                      </MoteIconButton>
-                    )}
+                        {switching ? (
+                          <Loader2 size={11} className="animate-spin" />
+                        ) : row.isActive ? (
+                          <Check size={11} />
+                        ) : (
+                          <Play size={11} />
+                        )}
+                        切号
+                      </button>
+                      {onOpenLaunchOptions && (
+                        <button
+                          type="button"
+                          title="切号与启动选项"
+                          aria-label="切号与启动选项"
+                          disabled={switching}
+                          onClick={() => onOpenLaunchOptions(row.platform, row.id, row.title)}
+                          className={`mote-focus-ring mote-card-switch-trigger inline-flex h-7 w-6 items-center justify-center ${
+                            switching ? "cursor-not-allowed" : "cursor-pointer"
+                          }`}
+                        >
+                          <ChevronDown size={12} />
+                        </button>
+                      )}
+                    </div>
                     {onExport && (
                       <MoteIconButton
                         size="sm"
+                        variant="ghost"
                         title="导出此账号"
                         aria-label="导出账号"
                         onClick={() => onExport(row.platform, row.id, row.rawIdentity)}
@@ -281,6 +300,7 @@ export const CompactAccountTable: React.FC<CompactAccountTableProps> = ({
                     {row.canRefresh && (
                       <MoteIconButton
                         size="sm"
+                        variant="ghost"
                         title="刷新配额"
                         aria-label="刷新配额"
                         disabled={refreshing}
@@ -292,6 +312,7 @@ export const CompactAccountTable: React.FC<CompactAccountTableProps> = ({
                     {onEdit && (
                       <MoteIconButton
                         size="sm"
+                        variant="ghost"
                         title="编辑备注与标签"
                         aria-label="编辑备注与标签"
                         onClick={() => onEdit(row.platform, row.id)}
@@ -359,7 +380,7 @@ const SortableTableRow: React.FC<{
   return (
     <tr
       ref={setNodeRef}
-      className={`transition-colors hover:bg-[var(--mote-surface-subtle)] ${
+      className={`mote-account-row transition-colors hover:bg-[var(--mote-surface-subtle)] ${
         sortable ? "cursor-grab active:cursor-grabbing" : ""
       }`}
       style={{

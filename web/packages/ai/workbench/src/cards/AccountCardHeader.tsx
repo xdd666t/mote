@@ -109,7 +109,9 @@ export const AccountCardHeader: React.FC<AccountCardHeaderProps> = ({
           aria-label={`选择 ${title}`}
           onPointerDown={(e) => e.stopPropagation()}
           onChange={onToggleSelect}
-          className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--mote-accent)]"
+          className={`h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--mote-accent)] transition-opacity duration-150 ${
+            selected ? "opacity-100" : "opacity-55 group-hover/card:opacity-100 focus-visible:opacity-100"
+          }`}
         />
         <span
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
