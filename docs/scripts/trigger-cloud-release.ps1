@@ -61,13 +61,13 @@ function Resolve-GitHubToken {
     $psi.EnvironmentVariables["GCM_INTERACTIVE"] = "Never"
     $proc = [System.Diagnostics.Process]::Start($psi)
     try {
-        $inBytes = [System.Text.Encoding]::ASCII.GetBytes("protocol=https`nhost=github.com`n`n")
+        $inBytes = [System.Text.Encoding]::ASCII.GetBytes("protocol=https`nhost=github.com`n")
         $proc.StandardInput.BaseStream.Write($inBytes, 0, $inBytes.Length)
         $proc.StandardInput.BaseStream.Flush()
-        $proc.StandardInput.Close()
+        $proc.StandardInput.BaseStream.Close()
         $credText = $proc.StandardOutput.ReadToEnd()
         $proc.WaitForExit()
-        if ($proc.ExitCode -eq 0 -and $credText) {
+        if ($credText) {
             foreach ($line in ($credText -split "`r?`n")) {
                 if ($line -like "password=*") {
                     $tok = $line.Substring("password=".Length).Trim()
