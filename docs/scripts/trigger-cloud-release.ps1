@@ -61,7 +61,9 @@ function Resolve-GitHubToken {
     $psi.EnvironmentVariables["GCM_INTERACTIVE"] = "Never"
     $proc = [System.Diagnostics.Process]::Start($psi)
     try {
-        $proc.StandardInput.Write("protocol=https`nhost=github.com`n`n")
+        $inBytes = [System.Text.Encoding]::ASCII.GetBytes("protocol=https`nhost=github.com`n`n")
+        $proc.StandardInput.BaseStream.Write($inBytes, 0, $inBytes.Length)
+        $proc.StandardInput.BaseStream.Flush()
         $proc.StandardInput.Close()
         $credText = $proc.StandardOutput.ReadToEnd()
         $proc.WaitForExit()
