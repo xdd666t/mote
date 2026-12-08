@@ -6,6 +6,7 @@ import {
   useAppEnvironment,
 } from "@mote/app-desktop-ipc";
 import {
+  installChunkLoadRecovery,
   MoteErrorBoundary,
   MoteOverlayProvider,
   MoteThemeProvider,
@@ -124,6 +125,8 @@ export const App: React.FC = () => {
     const queryClient = createMoteQueryClient();
     return { backend, traceManager, queryClient };
   }, []);
+
+  useEffect(() => installChunkLoadRecovery(), []);
 
   useEffect(() => {
     if (!isTaskbarPopoverHost) return;

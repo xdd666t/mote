@@ -30,11 +30,12 @@ const (
 )
 
 type mygoUpdateProvider struct {
-	checkMu      sync.Mutex
-	installMu    sync.Mutex
-	enabledOnce  sync.Once
-	enabled      bool
-	mirrorPrefix func() string
+	checkMu       sync.Mutex
+	installMu     sync.Mutex
+	enabledOnce   sync.Once
+	enabled       bool
+	mirrorPrefix  func() string
+	beforeInstall func()
 }
 
 // InstallDesktopNetworkHooks 将 Windows 系统代理（WinHTTP/WinINET/PAC）与环境变量代理统一注入 core/http，
@@ -44,9 +45,15 @@ func InstallDesktopNetworkHooks() {
 }
 
 // NewMyGoUpdateProvider 提供公开仓库免 Token 的 Windows 桌面端 MyGo 原生自更新器桥接实现。
-func NewMyGoUpdateProvider(mirrorPrefixGetter func() string) contract.DesktopUpdateProvider {
+// 可选传入 beforeInstall 钩子，在原地热替换磁盘目录前冻结当前运行版本的前端静态快照。
+func NewMyGoUpdateProvider(mirrorPrefixGetter func() string, beforeInstall ...func()) contract.DesktopUpdateProvider {
+	var hook func()
+	if len(beforeInstall) > 0 {
+		hook = beforeInstall[0]
+	}
 	return &mygoUpdateProvider{
-		mirrorPrefix: mirrorPrefixGetter,
+		mirrorPrefix:  mirrorPrefixGetter,
+		beforeInstall: hook,
 	}
 }
 
@@ -133,6 +140,9 @@ func (p *mygoUpdateProvider) Check(ctx context.Context) (*contract.DesktopReleas
 		p.installMu.Lock()
 		defer p.installMu.Unlock()
 		defer CleanupStaleUpdateDirs()
+		if p.beforeInstall != nil {
+			p.beforeInstall()
+		}
 		return origInstall(installCtx, onProgress)
 	}
 	return &contract.DesktopReleaseInfo{

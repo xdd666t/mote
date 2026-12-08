@@ -83,10 +83,15 @@ func TestRealDesktopExeMyGoPublicUpdateE2E(t *testing.T) {
 	dataDir := t.TempDir()
 	exePath := filepath.Join(installDir, "Mote.exe")
 	webDistDir := filepath.Join(installDir, "web-dist")
-	if err := os.MkdirAll(webDistDir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(webDistDir, "assets"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(webDistDir, "index.html"), []byte("<html>old-v0.1.0</html>"), 0o644); err != nil {
+	oldIndexBytes := []byte("<html>old-v0.1.0</html>")
+	oldChunkBytes := []byte("export const CodexPage = () => 'v0.1.0';")
+	if err := os.WriteFile(filepath.Join(webDistDir, "index.html"), oldIndexBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(webDistDir, "assets", "CodexPage-8ZXLML3I.js"), oldChunkBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -106,10 +111,12 @@ func TestRealDesktopExeMyGoPublicUpdateE2E(t *testing.T) {
 	}
 
 	newIndexBytes := []byte("<html>updated-v0.1.2-public</html>")
+	newChunkBytes := []byte("export const CodexPage = () => 'v0.1.2';")
 	newMarkerBytes := []byte("mote-hot-updated-0.1.2")
 	archiveBytes, sig := buildSignedTestTarGz(t, priv, map[string][]byte{
-		"web-dist/index.html": newIndexBytes,
-		"updated_marker.txt":  newMarkerBytes,
+		"web-dist/index.html":                  newIndexBytes,
+		"web-dist/assets/CodexPage-NEWHASH9.js": newChunkBytes,
+		"updated_marker.txt":                   newMarkerBytes,
 	})
 
 	var srv *httptest.Server
@@ -220,8 +227,39 @@ func TestRealDesktopExeMyGoPublicUpdateE2E(t *testing.T) {
 	if err != nil || string(gotIndex) != string(newIndexBytes) {
 		t.Fatalf("expected updated index.html %q, got %q (err=%v)", newIndexBytes, gotIndex, err)
 	}
+	if _, err := os.Stat(filepath.Join(webDistDir, "assets", "CodexPage-8ZXLML3I.js")); !os.IsNotExist(err) {
+		t.Fatalf("expected old chunk removed from disk after hot-update, stat err=%v", err)
+	}
 	gotMarker, err := os.ReadFile(filepath.Join(installDir, "updated_marker.txt"))
 	if err != nil || string(gotMarker) != string(newMarkerBytes) {
 		t.Fatalf("expected updated_marker.txt %q, got %q (err=%v)", newMarkerBytes, gotMarker, err)
+	}
+
+	// 回归核心断言：磁盘 web-dist 已被原地替换为 v0.1.2，但仍在运行的 v0.1.0 进程必须继续
+	// 从冻结内存快照返回旧版本动态导入 chunk，彻底消除重启前点击未访问页面触发的 404。
+	oldChunkResp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + listenAddr + "/assets/CodexPage-8ZXLML3I.js")
+	if err != nil {
+		t.Fatalf("fetch old chunk from running process failed: %v", err)
+	}
+	defer oldChunkResp.Body.Close()
+	gotOldChunk, _ := io.ReadAll(oldChunkResp.Body)
+	if oldChunkResp.StatusCode != http.StatusOK || string(gotOldChunk) != string(oldChunkBytes) {
+		t.Fatalf("expected running v0.1.0 to keep serving old chunk (200, %q), got (%d, %q)", oldChunkBytes, oldChunkResp.StatusCode, gotOldChunk)
+	}
+	if cc := oldChunkResp.Header.Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+		t.Fatalf("expected immutable Cache-Control on hashed asset, got %q", cc)
+	}
+
+	oldIdxResp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + listenAddr + "/")
+	if err != nil {
+		t.Fatalf("fetch index from running process failed: %v", err)
+	}
+	defer oldIdxResp.Body.Close()
+	gotOldIdx, _ := io.ReadAll(oldIdxResp.Body)
+	if oldIdxResp.StatusCode != http.StatusOK || string(gotOldIdx) != string(oldIndexBytes) {
+		t.Fatalf("expected running v0.1.0 to keep serving old index (200, %q), got (%d, %q)", oldIndexBytes, oldIdxResp.StatusCode, gotOldIdx)
+	}
+	if cc := oldIdxResp.Header.Get("Cache-Control"); cc != "no-store, no-cache, must-revalidate" {
+		t.Fatalf("expected no-store Cache-Control on index.html, got %q", cc)
 	}
 }

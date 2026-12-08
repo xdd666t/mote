@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"mote/backend/internal/core/contract"
+	corehttp "mote/backend/internal/core/http"
 	"mote/backend/internal/core/persistence"
 )
 
@@ -266,7 +267,7 @@ func (s *Server) Start() error {
 	}
 	s.mu.RUnlock()
 	if s.cfg.StaticFS != nil {
-		fileServer := http.FileServer(http.FS(s.cfg.StaticFS))
+		fileServer := corehttp.WrapStaticFrontendCacheControl(http.FileServer(http.FS(s.cfg.StaticFS)))
 		mux.Handle("/", fileServer)
 	}
 

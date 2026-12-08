@@ -270,41 +270,39 @@ func TestKeygenAndMyGoUpdateBundleSignature(t *testing.T) {
 	}
 }
 
-func TestBuildReleaseBodyContainsMetadataAndTable(t *testing.T) {
-	body, err := buildReleaseBody("0.1.1", "- 新增自动更新", []ReleaseAssetMeta{
-		{Name: "Mote-Setup-0.1.1.exe", SHA256: strings.Repeat("a", 64)},
-		{Name: "Mote-0.1.1-windows-amd64.tar.gz", SHA256: strings.Repeat("b", 64)},
-	}, false)
-	if err != nil {
-		t.Fatalf("buildReleaseBody failed: %v", err)
+func TestBuildReleaseBodyMinimalAndCIProvenance(t *testing.T) {
+	body := buildReleaseBodyWithCI("- 新增自动更新", ciProvenanceInfo{})
+	if !strings.Contains(body, "### 更新内容\n- 新增自动更新") {
+		t.Fatalf("release body missing notes:\n%s", body)
 	}
-	for _, want := range []string{"### 更新内容", "Mote-Setup-0.1.1.exe", "<!-- mote_release:", `"installerAsset":"Mote-Setup-0.1.1.exe"`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("release body missing %q:\n%s", want, body)
+	for _, forbidden := range []string{"### 更新策略", "### 校验信息", "<!-- mote_release:"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("release body should not contain %q:\n%s", forbidden, body)
 		}
 	}
 
-	ciBody, err := buildReleaseBodyWithCI("0.1.27", "- 接入 DPAPI 与公开 CI", []ReleaseAssetMeta{
-		{Name: "Mote-Setup-0.1.27.exe", SHA256: strings.Repeat("c", 64)},
-		{Name: "Mote-0.1.27-windows-amd64.tar.gz", SHA256: strings.Repeat("d", 64)},
-	}, false, ciProvenanceInfo{
+	ciBody := buildReleaseBodyWithCI("- 接入 DPAPI 与公开 CI", ciProvenanceInfo{
 		Enabled:    true,
 		ServerURL:  "https://github.com",
 		Repository: "xdd666t/mote",
 		CommitSHA:  "0123456789abcdef0123456789abcdef01234567",
 		RunID:      "987654321",
 	})
-	if err != nil {
-		t.Fatalf("buildReleaseBodyWithCI failed: %v", err)
-	}
 	for _, want := range []string{
 		"### 公开构建与溯源验证",
+		"Windows / macOS / Linux",
+		"SHA256SUMS.txt",
 		"https://github.com/xdd666t/mote/commit/0123456789abcdef0123456789abcdef01234567",
 		"https://github.com/xdd666t/mote/actions/runs/987654321",
-		"gh attestation verify Mote-Setup-0.1.27.exe --repo xdd666t/mote",
+		"gh attestation verify <安装包文件> --repo xdd666t/mote",
 	} {
 		if !strings.Contains(ciBody, want) {
 			t.Fatalf("CI release body missing %q:\n%s", want, ciBody)
+		}
+	}
+	for _, forbidden := range []string{"### 更新策略", "### 校验信息", "<!-- mote_release:"} {
+		if strings.Contains(ciBody, forbidden) {
+			t.Fatalf("CI release body should not contain %q:\n%s", forbidden, ciBody)
 		}
 	}
 

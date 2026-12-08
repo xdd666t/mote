@@ -98,10 +98,14 @@ func main() {
 	var trayCtrl atomic.Pointer[desktophost.TrayController]
 	var exitCoord atomic.Pointer[desktophost.ExitCoordinator]
 	const gracefulExitTimeout = 2 * time.Second
-	staticFS, staticErr := resolveStaticFS(*staticDir)
+	pinnedStaticFS, staticErr := resolveStaticFS(*staticDir)
 	if staticErr != nil && !(*noWindow || *smokeVerify) {
 		fmt.Fprintf(os.Stderr, "未找到前端构建产物: %v\n", staticErr)
 		os.Exit(1)
+	}
+	var staticFS fs.FS
+	if pinnedStaticFS != nil {
+		staticFS = pinnedStaticFS
 	}
 
 	sessionToken := desktopipc.GenerateSessionToken()
@@ -135,9 +139,15 @@ func main() {
 		os.Exit(1)
 	}
 	if !*smokeVerify {
+		var beforeUpdateInstall func()
+		if pinnedStaticFS != nil {
+			beforeUpdateInstall = func() {
+				_ = pinnedStaticFS.Freeze()
+			}
+		}
 		graph.UpdaterRuntime.SetDesktopUpdateProvider(desktophost.NewMyGoUpdateProvider(func() string {
 			return graph.SettingsRuntime.Snapshot().Settings.Behavior.DownloadMirrorPrefix
-		}))
+		}, beforeUpdateInstall))
 	}
 
 	if *noWindow && !*smokeVerify {
@@ -318,13 +328,13 @@ func staticFSCandidates(customDir, exePath string) []string {
 	return candidates
 }
 
-func resolveStaticFS(customDir string) (fs.FS, error) {
+func resolveStaticFS(customDir string) (*desktophost.PinnedStaticFS, error) {
 	exePath, _ := os.Executable()
 	candidates := staticFSCandidates(customDir, exePath)
 	for _, dir := range candidates {
 		indexPath := filepath.Join(dir, "index.html")
 		if info, err := os.Stat(indexPath); err == nil && !info.IsDir() {
-			return os.DirFS(dir), nil
+			return desktophost.NewPinnedStaticFS(dir), nil
 		}
 	}
 	return nil, fmt.Errorf("未找到 index.html，已检查: %v", candidates)

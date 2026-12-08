@@ -1,5 +1,6 @@
 import React from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
+import { isDynamicImportError } from "./chunkLoadRecovery";
 import { MoteButton } from "./controls";
 
 export interface MoteErrorBoundaryProps {
@@ -8,6 +9,7 @@ export interface MoteErrorBoundaryProps {
   readonly resetKey?: string | number;
   readonly fallbackActionLabel?: string;
   readonly onFallbackAction?: () => void;
+  readonly onReloadWindow?: () => void;
   readonly children: React.ReactNode;
 }
 
@@ -40,6 +42,16 @@ export class MoteErrorBoundary extends React.Component<
   }
 
   private readonly handleRetry = () => {
+    if (isDynamicImportError(this.state.error)) {
+      if (this.props.onReloadWindow) {
+        this.props.onReloadWindow();
+        return;
+      }
+      if (typeof window !== "undefined") {
+        window.location.reload();
+        return;
+      }
+    }
     this.setState({ error: null });
   };
 
@@ -54,9 +66,12 @@ export class MoteErrorBoundary extends React.Component<
       return this.props.children;
     }
 
+    const isChunkError = isDynamicImportError(error);
     const title = this.props.title ?? "当前页面渲染异常";
-    const description =
-      this.props.description ?? "组件渲染时遇到意外错误，已自动隔离以防整窗白屏。";
+    const description = isChunkError
+      ? "页面静态资源版本已变更或加载中断，重新加载窗口即可恢复。"
+      : (this.props.description ?? "组件渲染时遇到意外错误，已自动隔离以防整窗白屏。");
+    const retryLabel = isChunkError ? "重新加载窗口" : "重试加载";
 
     return (
       <div
@@ -122,7 +137,7 @@ export class MoteErrorBoundary extends React.Component<
               icon={<RotateCcw size={12} />}
               onClick={this.handleRetry}
             >
-              重试加载
+              {retryLabel}
             </MoteButton>
           </div>
         </div>
