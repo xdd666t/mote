@@ -20,7 +20,7 @@ jobs:
   verify-web-and-gates:
     name: Gates & Shared Web Build
     # 封版提交由同 SHA 的 release.yml 承担更严格的全量门禁与发布，避免双跑争抢算力。
-    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release): bump version') }}
+    if: "${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release): bump version') }}"
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout source

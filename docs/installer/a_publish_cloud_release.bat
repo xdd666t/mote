@@ -7,12 +7,12 @@ if exist "%USERPROFILE%\go\pkg\mod\golang.org" (
     for /d %%D in ("%USERPROFILE%\go\pkg\mod\golang.org\toolchain@*") do set "PATH=%%D\bin;%PATH%"
 )
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "%REPO_ROOT%\docs\scripts\trigger-cloud-release.ps1" %*
+go -C "%REPO_ROOT%\backend" run ./cmd/mote-cli release ship %*
 set "EXIT_CODE=%ERRORLEVEL%"
 
 echo.
 if not "%EXIT_CODE%"=="0" goto :failed
-echo [OK] Cloud 3-platform release workflow triggered.
+echo [OK] Cloud 3-platform atomic release triggered.
 exit /b 0
 
 :failed

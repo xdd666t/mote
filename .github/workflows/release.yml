@@ -307,12 +307,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist\meta | Out-Null
           $upArgs = @(
             "release", "upload-assets",
-            "--release-id", "${{ needs.prepare.outputs.release_id }}",
-            "--upload-url", "${{ needs.prepare.outputs.upload_url }}",
-            "--repo-owner", "${{ github.repository_owner }}",
-            "--repo-name", "${{ github.event.repository.name }}",
+            "--release-id=${{ needs.prepare.outputs.release_id }}",
+            "--upload-url=${{ needs.prepare.outputs.upload_url }}",
+            "--repo-owner=${{ github.repository_owner }}",
+            "--repo-name=${{ github.event.repository.name }}",
             "--overwrite-existing",
-            "--checksums-out", "dist/meta/checksums-windows.json"
+            "--checksums-out=dist/meta/checksums-windows.json"
           )
           if ("${{ inputs.dry_run }}" -eq "true") { $upArgs += "--dry-run" }
           $upArgs += @(
@@ -395,12 +395,12 @@ jobs:
           DRY_FLAG=""
           if [ "${{ inputs.dry_run }}" = "true" ]; then DRY_FLAG="--dry-run"; fi
           "$MOTE_CLI" release upload-assets \
-            --release-id "${{ needs.prepare.outputs.release_id }}" \
-            --upload-url "${{ needs.prepare.outputs.upload_url }}" \
-            --repo-owner "${{ github.repository_owner }}" \
-            --repo-name "${{ github.event.repository.name }}" \
+            --release-id="${{ needs.prepare.outputs.release_id }}" \
+            --upload-url="${{ needs.prepare.outputs.upload_url }}" \
+            --repo-owner="${{ github.repository_owner }}" \
+            --repo-name="${{ github.event.repository.name }}" \
             --overwrite-existing \
-            --checksums-out dist/meta/checksums-macos.json \
+            --checksums-out=dist/meta/checksums-macos.json \
             $DRY_FLAG \
             "dist/installer/Mote-*-darwin-arm64.dmg" \
             "dist/installer/Mote-*-darwin-amd64.dmg" \
@@ -493,12 +493,12 @@ jobs:
           DRY_FLAG=""
           if [ "${{ inputs.dry_run }}" = "true" ]; then DRY_FLAG="--dry-run"; fi
           dist/cross/linux-amd64/mote-cli release upload-assets \
-            --release-id "${{ needs.prepare.outputs.release_id }}" \
-            --upload-url "${{ needs.prepare.outputs.upload_url }}" \
-            --repo-owner "${{ github.repository_owner }}" \
-            --repo-name "${{ github.event.repository.name }}" \
+            --release-id="${{ needs.prepare.outputs.release_id }}" \
+            --upload-url="${{ needs.prepare.outputs.upload_url }}" \
+            --repo-owner="${{ github.repository_owner }}" \
+            --repo-name="${{ github.event.repository.name }}" \
             --overwrite-existing \
-            --checksums-out dist/meta/checksums-linux.json \
+            --checksums-out=dist/meta/checksums-linux.json \
             $DRY_FLAG \
             "dist/installer/mote_*_amd64.deb" \
             "dist/installer/mote_*_arm64.deb" \
@@ -559,15 +559,15 @@ jobs:
           ARGS=(
             release atomic-publish
             --publish
-            --version "${{ needs.prepare.outputs.version }}"
-            --release-id "${{ needs.prepare.outputs.release_id }}"
-            --upload-url "${{ needs.prepare.outputs.upload_url }}"
-            --repo-owner "${{ github.repository_owner }}"
-            --repo-name "${{ github.event.repository.name }}"
-            --checksums "dist/meta/checksums-*.json"
-            --manifest-dir dist/meta
-            --out-dir dist/final-manifests
-            --expected-count 14
+            "--version=${{ needs.prepare.outputs.version }}"
+            "--release-id=${{ needs.prepare.outputs.release_id }}"
+            "--upload-url=${{ needs.prepare.outputs.upload_url }}"
+            "--repo-owner=${{ github.repository_owner }}"
+            "--repo-name=${{ github.event.repository.name }}"
+            "--checksums=dist/meta/checksums-*.json"
+            "--manifest-dir=dist/meta"
+            "--out-dir=dist/final-manifests"
+            "--expected-count=14"
           )
           if [ "${{ inputs.draft }}" = "true" ]; then ARGS+=(--keep-draft); fi
           if [ "${{ inputs.prerelease }}" = "true" ]; then ARGS+=(--prerelease); fi
