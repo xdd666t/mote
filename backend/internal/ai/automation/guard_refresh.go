@@ -84,10 +84,15 @@ func (c *Coordinator) TickAdaptiveAutoGuardRefresh(ctx context.Context) int {
 			continue
 		}
 		acc, found, err := c.repo.GetAccount(ctx, plat, activeID)
-		if err != nil || !found || acc.RequiresReauth || acc.Status == "banned" || acc.Status == "disabled" {
+		if err != nil || !found {
 			continue
 		}
 		proj := plug.ProjectAccount(acc, nowMs)
+		// 活跃号已处于失效/封禁/异常态时，不再傻等刷新，直接触发故障接管评估。
+		if broken, _ := spi.IsActiveAccountBroken(acc, proj); broken {
+			c.EvaluateAutoGuard(ctx, plat)
+			continue
+		}
 		if !proj.CanRefresh || !proj.EligibleForAuto || proj.Unlimited {
 			continue
 		}
@@ -120,9 +125,9 @@ func (c *Coordinator) TickAdaptiveAutoGuardRefresh(ctx context.Context) int {
 
 	verifyCtx := spi.WithAutoVerifyRefresh(ctx)
 	runTarget := func(t guardTarget) {
-		if err := c.host.RefreshAccount(verifyCtx, t.plat, t.activeID, false); err == nil {
-			c.EvaluateAutoGuard(ctx, t.plat)
-		}
+		_ = c.host.RefreshAccount(verifyCtx, t.plat, t.activeID, false)
+		// 无论刷新成功还是返回 401/403/封禁错误，统一评估守卫以支持死号自动故障接管。
+		c.EvaluateAutoGuard(ctx, t.plat)
 	}
 	if len(due) == 1 {
 		runTarget(due[0])
@@ -168,8 +173,6 @@ func extractAutoSwitchGuardSpec(raw json.RawMessage) (enabled bool, threshold in
 			Threshold          int  `json:"threshold"`
 			PrimaryThreshold   int  `json:"primaryThreshold"`
 			SecondaryThreshold int  `json:"secondaryThreshold"`
-			FiveHourThreshold  int  `json:"fiveHourThreshold"`
-			WeeklyThreshold    int  `json:"weeklyThreshold"`
 			ClaudeThreshold    int  `json:"claudeThreshold"`
 			GeminiThreshold    int  `json:"geminiThreshold"`
 		} `json:"autoSwitch"`
@@ -186,8 +189,6 @@ func extractAutoSwitchGuardSpec(raw json.RawMessage) (enabled bool, threshold in
 			wrap.AutoSwitch.Threshold,
 			wrap.AutoSwitch.PrimaryThreshold,
 			wrap.AutoSwitch.SecondaryThreshold,
-			wrap.AutoSwitch.FiveHourThreshold,
-			wrap.AutoSwitch.WeeklyThreshold,
 			wrap.AutoSwitch.ClaudeThreshold,
 			wrap.AutoSwitch.GeminiThreshold,
 		} {

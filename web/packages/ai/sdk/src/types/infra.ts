@@ -1,5 +1,73 @@
 export type AutoSwitchSelectionStrategy = "fefo" | "max_quota" | "priority";
+export type AutoSwitchExecutionMode = "turn_boundary" | "hot_swap" | "immediate_restart";
 export type TaskResumeMode = "auto" | "direct_only" | "handoff_only";
+
+export interface AutoSwitchCandidateView {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly planLabel?: string;
+  readonly primaryMetric: string;
+  readonly effectivePct?: number;
+  readonly reasonTag: string;
+  readonly prewarmed?: boolean;
+  readonly warmedAtMs?: number;
+}
+
+export interface AutoSwitchSkippedAccount {
+  readonly id: string;
+  readonly title: string;
+  readonly reason: "abnormal" | "quarantined" | "low_quota" | "out_of_scope" | "wrong_partition" | string;
+  readonly detail?: string;
+}
+
+export interface AutoSwitchRuntimeView {
+  readonly enabled: boolean;
+  readonly state:
+    | "disabled"
+    | "monitoring"
+    | "prewarming"
+    | "waiting_turn_end"
+    | "cooldown"
+    | "no_candidate"
+    | "unsupported"
+    | string;
+  readonly detectionMode: "realtime_watcher" | "adaptive_poll" | string;
+  readonly executionMode: AutoSwitchExecutionMode | string;
+  readonly selectionStrategy: AutoSwitchSelectionStrategy | string;
+  readonly activeAccountId?: string;
+  readonly activeTitle?: string;
+  readonly activeMetric?: string;
+  readonly activeHealth?: string;
+  readonly triggerHint?: string;
+  readonly burnRatePctPerMin?: number;
+  readonly etaSeconds?: number;
+  readonly cooldownRemainingSec?: number;
+  readonly pendingTurnWaitSec?: number;
+  readonly pendingTargetTitle?: string;
+  readonly lastSignalAgeMs?: number;
+  readonly candidates?: readonly AutoSwitchCandidateView[];
+  readonly skipped?: readonly AutoSwitchSkippedAccount[];
+  readonly quarantinedCount?: number;
+  readonly abnormalCount?: number;
+  readonly lowQuotaCount?: number;
+  readonly outOfScopeCount?: number;
+}
+
+export interface AutoSwitchDryRunResult {
+  readonly platform: string;
+  readonly enabled: boolean;
+  readonly wouldTriggerNow: boolean;
+  readonly triggerReason?: string;
+  readonly urgent?: boolean;
+  readonly blockedReason?: string;
+  readonly plannedAction: "none" | "hot_swap" | "turn_boundary_wait" | "immediate_restart" | string;
+  readonly clientRunning: boolean;
+  readonly detectionMode: "realtime_watcher" | "adaptive_poll" | string;
+  readonly nextCandidate?: AutoSwitchCandidateView;
+  readonly candidateCount: number;
+  readonly evaluatedAtMs: number;
+}
 
 export interface TaskResumeResult {
   readonly attempted: boolean;
@@ -15,6 +83,7 @@ export interface TaskResumeResult {
 
 export interface AutoSwitchGuardTunables {
   readonly selectionStrategy?: AutoSwitchSelectionStrategy;
+  readonly executionMode?: AutoSwitchExecutionMode;
   readonly cooldownSeconds?: number;
   readonly urgentBypassCooldown?: boolean;
   readonly minCandidateRemaining?: number;

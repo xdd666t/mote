@@ -162,6 +162,7 @@ type AlertConfig struct {
 	CandidateGroupID      string   `json:"candidateGroupId,omitempty"`
 	CandidateAccountIDs   []string `json:"candidateAccountIds,omitempty"`
 	SelectionStrategy     string   `json:"selectionStrategy,omitempty"`     // fefo | max_quota | priority
+	ExecutionMode         string   `json:"executionMode,omitempty"`         // turn_boundary | hot_swap | immediate_restart
 	CooldownSeconds       int      `json:"cooldownSeconds,omitempty"`       // 10..600, 默认 30
 	UrgentBypassCooldown  *bool    `json:"urgentBypassCooldown,omitempty"`  // 默认 true
 	MinCandidateRemaining int      `json:"minCandidateRemaining,omitempty"` // 0..95 (%)
@@ -185,7 +186,8 @@ func DefaultSettings() Settings {
 	return Settings{
 		Alert: AlertConfig{
 			AlertEnabled: true, CreditLeftThreshold: 50, ExpiryWarningHours: 24,
-			ScopeMode: "all", SelectionStrategy: spi.AutoSwitchStrategyFEFO, RestartOnAutoSwitch: true,
+			ScopeMode: "all", SelectionStrategy: spi.AutoSwitchStrategyFEFO,
+			ExecutionMode: spi.AutoSwitchExecTurnBoundary, RestartOnAutoSwitch: true,
 		},
 		AutoCheckin: AutoCheckinConfig{Enabled: false, StartTime: "08:30", EndTime: "10:30"},
 	}
@@ -205,6 +207,8 @@ func NormalizeSettings(in Settings) Settings {
 		in.Alert.ScopeMode = "all"
 	}
 	in.Alert.SelectionStrategy = spi.NormalizeAutoSwitchSelectionStrategy(in.Alert.SelectionStrategy)
+	in.Alert.ExecutionMode = spi.NormalizeAutoSwitchExecutionMode(in.Alert.ExecutionMode, in.Alert.RestartOnAutoSwitch)
+	in.Alert.RestartOnAutoSwitch = in.Alert.ExecutionMode != spi.AutoSwitchExecHotSwap
 	if strings.TrimSpace(in.AutoCheckin.StartTime) == "" {
 		in.AutoCheckin.StartTime = "08:30"
 	}
@@ -388,92 +392,6 @@ func (p *Plugin) ProjectSummary(accs []spi.StoredAccount, activeID string, nowMs
 		}
 	}
 	return sum
-}
-
-func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount, activeID string, nowMs int64) spi.AutoSwitchDecision {
-	cfg := p.loadSettings(ctx).Alert
-	if !cfg.AutoSwitchEnabled || len(accs) < 2 {
-		return spi.AutoSwitchDecision{}
-	}
-	var cur *spi.StoredAccount
-	for i := range accs {
-		if accs[i].ID == activeID {
-			cur = &accs[i]
-			break
-		}
-	}
-	if cur == nil {
-		return spi.AutoSwitchDecision{}
-	}
-	q := decodeQuota(*cur)
-	if q == nil || q.Unlimited || q.TotalLeft > cfg.CreditLeftThreshold {
-		return spi.AutoSwitchDecision{}
-	}
-	curPart := decodePayload(*cur).Partition
-	cands := make([]spi.AutoGuardCandidate, 0, len(accs)-1)
-	for _, a := range accs {
-		if a.ID == activeID {
-			continue
-		}
-		if decodePayload(a).Partition != curPart {
-			continue
-		}
-		proj := p.ProjectAccount(a, nowMs)
-		if !proj.EligibleForAuto {
-			continue
-		}
-		if cfg.ScopeMode == "group" && (cfg.CandidateGroupID == "" || a.GroupID != cfg.CandidateGroupID) {
-			continue
-		}
-		if cfg.ScopeMode == "selected" {
-			found := false
-			for _, id := range cfg.CandidateAccountIDs {
-				if id == a.ID {
-					found = true
-					break
-				}
-			}
-			if !found {
-				continue
-			}
-		}
-		cq := decodeQuota(a)
-		if cq == nil {
-			continue
-		}
-		candLeft := cq.TotalLeft
-		if cq.Unlimited {
-			candLeft = 1e9
-		}
-		if candLeft <= cfg.CreditLeftThreshold || candLeft <= q.TotalLeft {
-			continue
-		}
-		if minCand := spi.ClampMinCandidateRemaining(cfg.MinCandidateRemaining); minCand > 0 && !cq.Unlimited && proj.RemainingPct != nil && *proj.RemainingPct < minCand {
-			continue
-		}
-		cands = append(cands, spi.AutoGuardCandidate{
-			ID:          a.ID,
-			Score:       candLeft,
-			ExpiresAtMs: cq.NextExpiryAt,
-			Priority:    a.Priority,
-			Unlimited:   cq.Unlimited,
-			Expiring:    cq.Expiring24h > 0,
-		})
-	}
-	ranked := spi.RankAutoGuardCandidates(cfg.SelectionStrategy, cands, nowMs)
-	if len(ranked) == 0 {
-		return spi.AutoSwitchDecision{}
-	}
-	return spi.AutoSwitchDecision{
-		ShouldSwitch:      true,
-		CandidateID:       ranked[0],
-		CandidateIDs:      ranked,
-		Reason:            fmt.Sprintf("WorkBuddy 剩余积分 %.0f ≤ 阈值 %.0f", q.TotalLeft, cfg.CreditLeftThreshold),
-		Restart:           cfg.RestartOnAutoSwitch,
-		Urgent:            q.TotalLeft <= 0 && spi.EffectiveUrgentBypass(cfg.UrgentBypassCooldown),
-		CooldownSec:       cfg.CooldownSeconds,
-		FailQuarantineMin: cfg.FailQuarantineMinutes,
-	}
 }
 
 func (p *Plugin) ShouldAutoRefreshAccount(_ context.Context, acc spi.StoredAccount, force bool) bool {

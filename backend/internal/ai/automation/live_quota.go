@@ -67,8 +67,6 @@ func (c *Coordinator) markLiveVerify(key string, nowMs int64) {
 
 func (c *Coordinator) tickLiveQuotaPlugins(ctx context.Context) {
 	nowMs := time.Now().UnixMilli()
-	nowTime := time.UnixMilli(nowMs)
-	strat := c.currentRefreshStrategy(ctx)
 
 	type liveJob struct {
 		plug spi.PlatformPlugin
@@ -84,137 +82,8 @@ func (c *Coordinator) tickLiveQuotaPlugins(ctx context.Context) {
 		return
 	}
 
-	runOne := func(plug spi.PlatformPlugin, lq spi.LiveQuotaCapable) {
-		plat := plug.Descriptor().ID
-		liveEnabled := c.isPlatformLiveProjectionEnabled(ctx, plat)
-		accs, err := c.repo.ListAccounts(ctx, plat)
-		if err != nil || len(accs) == 0 {
-			return
-		}
-		activeID := c.repo.GetActiveAccountID(ctx, plat)
-		var activeAcc *spi.StoredAccount
-		platChanged := false
-
-		for i := range accs {
-			a := accs[i]
-			if liveEnabled {
-				if updatedQuota, changed := lq.ProjectLiveQuota(ctx, a, nowMs); changed && len(updatedQuota) > 0 {
-					if saved, mErr := c.repo.ApplyAccountMutation(ctx, plat, a.ID, spi.AccountMutation{Quota: updatedQuota}); mErr == nil {
-						a = saved
-					} else {
-						a.Quota = updatedQuota
-					}
-					platChanged = true
-				}
-			} else if vc, okV := plug.(spi.LiveQuotaVerifyCapable); okV {
-				if cleared, changed := vc.ClearLiveQuota(ctx, a); changed && len(cleared) > 0 {
-					if saved, mErr := c.repo.ApplyAccountMutation(ctx, plat, a.ID, spi.AccountMutation{Quota: cleared}); mErr == nil {
-						a = saved
-					} else {
-						a.Quota = cleared
-					}
-					platChanged = true
-				}
-			}
-			if a.ID == activeID {
-				cp := a
-				activeAcc = &cp
-			}
-		}
-
-		if platChanged {
-			c.host.NotifyPlatformChanged(plat)
-			if ub, okU := c.host.(interface{ BroadcastUsageUpdated(string) }); okU {
-				ub.BroadcastUsageUpdated(plat)
-			}
-		}
-
-		if activeAcc == nil || activeAcc.RequiresReauth || activeAcc.Status == "banned" || activeAcc.Status == "disabled" {
-			return
-		}
-		if proj := plug.ProjectAccount(*activeAcc, nowMs); !proj.CanRefresh {
-			return
-		}
-
-		shouldRefresh := false
-		triggerReason := ""
-		needsVerifyCooldown := false
-		resetDueKey := ""
-		resetDueAt := int64(0)
-
-		if strat.Mode != "local_first" {
-			if okSmart, reason := lq.EvaluateSmartRefresh(ctx, *activeAcc, nowMs); okSmart {
-				shouldRefresh = true
-				triggerReason = spi.NonEmptyOr(reason, "smart_refresh")
-			}
-		}
-		if !shouldRefresh && strat.ResetDueAutoVerify {
-			if vc, okV := plug.(spi.LiveQuotaVerifyCapable); okV {
-				if winKey, rAt, due := vc.FindResetDueWindow(ctx, *activeAcc, nowMs, resetDueGraceMs); due && rAt > 0 {
-					rk := plat + ":" + activeAcc.ID + ":" + winKey
-					if !c.isResetAlreadyTriggered(rk, rAt) {
-						shouldRefresh = true
-						needsVerifyCooldown = true
-						resetDueKey = rk
-						resetDueAt = rAt
-						triggerReason = fmt.Sprintf("%s 重置窗口到期核验", winKey)
-					}
-				}
-			}
-		}
-		if !shouldRefresh && liveEnabled && strat.LowQuotaPreGuardVerify {
-			if vc, okV := plug.(spi.LiveQuotaVerifyCapable); okV {
-				if reason, needed := vc.NeedsLowQuotaPreGuardVerify(ctx, *activeAcc, nowMs); needed {
-					shouldRefresh = true
-					needsVerifyCooldown = true
-					triggerReason = spi.NonEmptyOr(reason, "low_quota_preguard")
-				}
-			}
-		}
-		if !shouldRefresh {
-			return
-		}
-
-		acctLabel := spi.NonEmptyOr(activeAcc.Identity, activeAcc.DisplayName)
-		if !c.isPlatformAutoRefreshEnabled(ctx, plat) {
-			c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "platform_disabled:"+triggerReason, 0, 0, 0, nowMs)
-			return
-		}
-		if spi.IsTimeInQuietHours(strat, nowTime) {
-			c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "quiet_hours:"+triggerReason, 0, 0, 0, nowMs)
-			return
-		}
-		verifyKey := plat + ":" + activeAcc.ID
-		if needsVerifyCooldown && !c.canTriggerLiveVerify(verifyKey, nowMs) {
-			c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "verify_cooldown:"+triggerReason, 0, 0, 0, nowMs)
-			return
-		}
-		if c.env != nil && c.env.RiskGuard != nil {
-			if rgOK, rgReason := c.env.RiskGuard.CanForegroundRefreshAccount(plat, activeAcc.ID, nowTime); !rgOK && rgReason != "foreground_cooldown" {
-				c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "risk_guard_"+rgReason+":"+triggerReason, 0, 0, 0, nowMs)
-				return
-			}
-		}
-
-		if needsVerifyCooldown {
-			c.markLiveVerify(verifyKey, nowMs)
-		}
-		c.liveLog.LogDecision(strat.LocalCalcDebugLog, "trigger", plat, activeAcc.ID, acctLabel, triggerReason, 0, 0, 0, nowMs)
-
-		refreshCtx := ctx
-		if needsVerifyCooldown {
-			refreshCtx = spi.WithAutoVerifyRefresh(ctx)
-		}
-		if refErr := c.host.RefreshAccount(refreshCtx, plat, activeAcc.ID, false); refErr == nil {
-			if resetDueKey != "" {
-				c.markResetTriggered(resetDueKey, resetDueAt)
-			}
-			c.EvaluateAutoGuard(ctx, plat)
-		}
-	}
-
 	if len(jobs) == 1 {
-		runOne(jobs[0].plug, jobs[0].lq)
+		c.processLiveQuotaForPlatform(ctx, jobs[0].plug, jobs[0].lq, nowMs)
 		return
 	}
 	var wg sync.WaitGroup
@@ -222,10 +91,191 @@ func (c *Coordinator) tickLiveQuotaPlugins(ctx context.Context) {
 	for _, j := range jobs {
 		go func(job liveJob) {
 			defer wg.Done()
-			runOne(job.plug, job.lq)
+			c.processLiveQuotaForPlatform(ctx, job.plug, job.lq, nowMs)
 		}(j)
 	}
 	wg.Wait()
+}
+
+func (c *Coordinator) processLiveQuotaForPlatform(ctx context.Context, plug spi.PlatformPlugin, lq spi.LiveQuotaCapable, nowMs int64) {
+	if c == nil || c.host == nil || c.repo == nil || plug == nil || lq == nil {
+		return
+	}
+	nowTime := time.UnixMilli(nowMs)
+	strat := c.currentRefreshStrategy(ctx)
+	plat := plug.Descriptor().ID
+	liveEnabled := c.isPlatformLiveProjectionEnabled(ctx, plat)
+	accs, err := c.repo.ListAccounts(ctx, plat)
+	if err != nil || len(accs) == 0 {
+		return
+	}
+	activeID := c.repo.GetActiveAccountID(ctx, plat)
+	var activeAcc *spi.StoredAccount
+	platChanged := false
+
+	for i := range accs {
+		a := accs[i]
+		if liveEnabled {
+			if updatedQuota, changed := lq.ProjectLiveQuota(ctx, a, nowMs); changed && len(updatedQuota) > 0 {
+				if saved, mErr := c.repo.ApplyAccountMutation(ctx, plat, a.ID, spi.AccountMutation{Quota: updatedQuota}); mErr == nil {
+					a = saved
+				} else {
+					a.Quota = updatedQuota
+				}
+				platChanged = true
+			}
+		} else if vc, okV := plug.(spi.LiveQuotaVerifyCapable); okV {
+			if cleared, changed := vc.ClearLiveQuota(ctx, a); changed && len(cleared) > 0 {
+				if saved, mErr := c.repo.ApplyAccountMutation(ctx, plat, a.ID, spi.AccountMutation{Quota: cleared}); mErr == nil {
+					a = saved
+				} else {
+					a.Quota = cleared
+				}
+				platChanged = true
+			}
+		}
+		accs[i] = a
+		if a.ID == activeID {
+			cp := a
+			activeAcc = &cp
+		}
+	}
+
+	if platChanged {
+		c.host.NotifyPlatformChanged(plat)
+		if ub, okU := c.host.(interface{ BroadcastUsageUpdated(string) }); okU {
+			ub.BroadcastUsageUpdated(plat)
+		}
+	}
+
+	if activeAcc == nil {
+		return
+	}
+	activeProj := plug.ProjectAccount(*activeAcc, nowMs)
+	// 修复 B6：活跃号进入异常/失效/封禁态时，直接评估自动故障接管，不再直接 return 放弃。
+	if broken, _ := spi.IsActiveAccountBroken(*activeAcc, activeProj); broken {
+		c.EvaluateAutoGuard(ctx, plat)
+		return
+	}
+	if !activeProj.CanRefresh {
+		return
+	}
+
+	shouldRefresh := false
+	triggerReason := ""
+	needsVerifyCooldown := false
+	urgentVerify := false
+	resetDueKey := ""
+	resetDueAt := int64(0)
+
+	// 精细预检：黄区备用号预热 + 高置信红区 0-RTT 直切 + 归零绕过 90s 核验冷却。
+	if liveEnabled {
+		if sigCap, okS := plug.(spi.LivePreGuardSignalCapable); okS {
+			pre := sigCap.InspectPreGuardState(ctx, *activeAcc, nowMs)
+			if pre.InYellowBand {
+				insp := c.inspectPlatformAutoGuard(ctx, plug, accs, activeID, nowMs)
+				if insp.Enabled && len(insp.RankedCandidates) > 0 {
+					cids := make([]string, len(insp.RankedCandidates))
+					for i, cand := range insp.RankedCandidates {
+						cids[i] = cand.ID
+					}
+					c.TriggerStandbyPrewarm(plat, cids, c.loadGuardTunables(ctx, plat).FailQuarantineMinutes)
+				}
+			}
+			if pre.HighConfidenceDirect {
+				oldActiveID := activeAcc.ID
+				c.liveLog.LogDecision(strat.LocalCalcDebugLog, "direct_switch", plat, oldActiveID, spi.NonEmptyOr(activeAcc.Identity, activeAcc.DisplayName), pre.Reason, 0, 0, 0, nowMs)
+				c.TriggerSignalAutoSwitch(ctx, plat, pre.Reason+"（高置信实时直切）", pre.Urgent, false)
+				// 切号后异步核验旧号最终余额入库，不阻塞新号接管关键路径。
+				if c.repo.GetActiveAccountID(ctx, plat) != oldActiveID && c.isPlatformAutoRefreshEnabled(ctx, plat) && !spi.IsTimeInQuietHours(strat, nowTime) {
+					c.spawn(func() {
+						rCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+						defer cancel()
+						_ = c.host.RefreshAccount(spi.WithAutoVerifyRefresh(rCtx), plat, oldActiveID, false)
+					})
+				}
+				return
+			}
+			if pre.Needed && strat.LowQuotaPreGuardVerify {
+				shouldRefresh = true
+				needsVerifyCooldown = true
+				urgentVerify = pre.Urgent
+				triggerReason = spi.NonEmptyOr(pre.Reason, "low_quota_preguard")
+			}
+		}
+	}
+
+	if !shouldRefresh && strat.Mode != "local_first" {
+		if okSmart, reason := lq.EvaluateSmartRefresh(ctx, *activeAcc, nowMs); okSmart {
+			shouldRefresh = true
+			triggerReason = spi.NonEmptyOr(reason, "smart_refresh")
+		}
+	}
+	if !shouldRefresh && strat.ResetDueAutoVerify {
+		if vc, okV := plug.(spi.LiveQuotaVerifyCapable); okV {
+			if winKey, rAt, due := vc.FindResetDueWindow(ctx, *activeAcc, nowMs, resetDueGraceMs); due && rAt > 0 {
+				rk := plat + ":" + activeAcc.ID + ":" + winKey
+				if !c.isResetAlreadyTriggered(rk, rAt) {
+					shouldRefresh = true
+					needsVerifyCooldown = true
+					resetDueKey = rk
+					resetDueAt = rAt
+					triggerReason = fmt.Sprintf("%s 重置窗口到期核验", winKey)
+				}
+			}
+		}
+	}
+	if !shouldRefresh && liveEnabled && strat.LowQuotaPreGuardVerify {
+		if vc, okV := plug.(spi.LiveQuotaVerifyCapable); okV {
+			if reason, needed := vc.NeedsLowQuotaPreGuardVerify(ctx, *activeAcc, nowMs); needed {
+				shouldRefresh = true
+				needsVerifyCooldown = true
+				triggerReason = spi.NonEmptyOr(reason, "low_quota_preguard")
+			}
+		}
+	}
+	if !shouldRefresh {
+		return
+	}
+
+	acctLabel := spi.NonEmptyOr(activeAcc.Identity, activeAcc.DisplayName)
+	if !c.isPlatformAutoRefreshEnabled(ctx, plat) {
+		c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "platform_disabled:"+triggerReason, 0, 0, 0, nowMs)
+		return
+	}
+	if spi.IsTimeInQuietHours(strat, nowTime) {
+		c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "quiet_hours:"+triggerReason, 0, 0, 0, nowMs)
+		return
+	}
+	verifyKey := plat + ":" + activeAcc.ID
+	// 修复 B5：配额归零/紧急核验旁路 90s 核验冷却，杜绝被卡死在 0%。
+	if needsVerifyCooldown && !urgentVerify && !c.canTriggerLiveVerify(verifyKey, nowMs) {
+		c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "verify_cooldown:"+triggerReason, 0, 0, 0, nowMs)
+		return
+	}
+	if c.env != nil && c.env.RiskGuard != nil {
+		if rgOK, rgReason := c.env.RiskGuard.CanForegroundRefreshAccount(plat, activeAcc.ID, nowTime); !rgOK && rgReason != "foreground_cooldown" {
+			c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "risk_guard_"+rgReason+":"+triggerReason, 0, 0, 0, nowMs)
+			return
+		}
+	}
+
+	if needsVerifyCooldown {
+		c.markLiveVerify(verifyKey, nowMs)
+	}
+	c.liveLog.LogDecision(strat.LocalCalcDebugLog, "trigger", plat, activeAcc.ID, acctLabel, triggerReason, 0, 0, 0, nowMs)
+
+	refreshCtx := ctx
+	if needsVerifyCooldown {
+		refreshCtx = spi.WithAutoVerifyRefresh(ctx)
+	}
+	if refErr := c.host.RefreshAccount(refreshCtx, plat, activeAcc.ID, false); refErr == nil {
+		if resetDueKey != "" {
+			c.markResetTriggered(resetDueKey, resetDueAt)
+		}
+	}
+	// 无论刷新成功还是触发 401/403 异常，统一跑守卫评估。
+	c.EvaluateAutoGuard(ctx, plat)
 }
 
 // RecomputeLiveQuota 同步重算全平台本地实时配额推算（纯本地零网络；关闭推算时回退为远端权威锚点）。
@@ -359,8 +409,9 @@ func (c *Coordinator) RefreshActiveOnForeground(ctx context.Context, scope strin
 		return 0
 	}
 	if len(targets) == 1 {
-		if refErr := c.host.RefreshAccount(ctx, targets[0].plat, targets[0].activeID, false); refErr == nil {
-			c.EvaluateAutoGuard(ctx, targets[0].plat)
+		refErr := c.host.RefreshAccount(ctx, targets[0].plat, targets[0].activeID, false)
+		c.EvaluateAutoGuard(ctx, targets[0].plat)
+		if refErr == nil {
 			return 1
 		}
 		return 0
@@ -373,8 +424,8 @@ func (c *Coordinator) RefreshActiveOnForeground(ctx context.Context, scope strin
 			defer wg.Done()
 			if refErr := c.host.RefreshAccount(ctx, item.plat, item.activeID, false); refErr == nil {
 				refreshed.Add(1)
-				c.EvaluateAutoGuard(ctx, item.plat)
 			}
+			c.EvaluateAutoGuard(ctx, item.plat)
 		}(t)
 	}
 	wg.Wait()

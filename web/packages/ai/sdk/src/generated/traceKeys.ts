@@ -3,6 +3,7 @@
 import { registerTraceNamespace } from "@mote/core-persistence";
 
 export const AITraceDefaults = {
+  "ai.automation_advanced_open": "false",
   "ai.automation_show_history": "false",
   "ai.backup_dialog_active_tab": "export",
   "ai.backup_export_mode": "encrypted",
@@ -27,6 +28,7 @@ export const AITraceDefaults = {
 export type AITraceKey = keyof typeof AITraceDefaults;
 
 export const AITraceKeys = {
+  aiAutomationAdvancedOpen: "ai.automation_advanced_open",
   aiAutomationShowHistory: "ai.automation_show_history",
   aiBackupDialogActiveTab: "ai.backup_dialog_active_tab",
   aiBackupExportMode: "ai.backup_export_mode",
@@ -50,6 +52,7 @@ export const AITraceKeys = {
 
 declare module "@mote/core-persistence" {
   interface OperationTraceKeyMap {
+    "ai.automation_advanced_open": string;
     "ai.automation_show_history": string;
     "ai.backup_dialog_active_tab": string;
     "ai.backup_export_mode": string;

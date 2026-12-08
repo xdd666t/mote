@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
-import { CalendarCheck2, Loader2 } from "lucide-react";
-import { MoteBadge, MoteButton, MoteSwitch, showMoteToast } from "@mote/core-design-system";
+import React from "react";
+import { Loader2 } from "lucide-react";
+import { MoteBadge, MoteSwitch, showMoteToast } from "@mote/core-design-system";
 import {
   formatCredits,
   maskIdentity,
@@ -14,10 +14,6 @@ import {
 } from "@mote/ai-sdk";
 import {
   AutoGuardNumberField,
-  AutoGuardScopeSelector,
-  AutoGuardSettingCard,
-  AutoGuardStrategySelector,
-  AutoGuardToggleRow,
   PlatformCheckinAllButton,
   RegionFilterPill,
   type RegionFilterValue,
@@ -25,7 +21,6 @@ import {
 import {
   isWorkBuddyCN,
   WORKBUDDY_PARTITION_OPTIONS,
-  type WorkBuddyAlertConfig,
   type WorkBuddyPayload,
   type WorkBuddyQuota,
   type WorkBuddySettings,
@@ -116,129 +111,38 @@ export const FloatingWorkBuddyBody: React.FC<{
 export const WorkBuddyAutoGuardSection: React.FC<{
   readonly ctx: PlatformAutoGuardRenderContext<WorkBuddySettings>;
 }> = ({ ctx }) => {
-  const openDialog = useAIStore((s) => s.openDialog);
-  const chk = ctx.settings.autoCheckin;
-  const alertCfg: WorkBuddyAlertConfig = {
-    alertEnabled: true,
-    autoSwitchEnabled: false,
-    creditLeftThreshold: 50,
-    expiryWarningHours: 24,
-    scopeMode: "all",
-    selectionStrategy: "fefo",
-    restartOnAutoSwitch: true,
-    ...(ctx.settings.alert ?? {}),
-  };
+  const alertCfg = ctx.settings.alert;
+  const creditLeftThreshold = alertCfg?.creditLeftThreshold ?? 50;
 
-  const [draft, setDraft] = useState<WorkBuddyAlertConfig>(alertCfg);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latestSettingsRef = useRef(ctx.settings);
-  latestSettingsRef.current = ctx.settings;
-
-  useEffect(() => {
-    setDraft(alertCfg);
-  }, [
-    alertCfg.autoSwitchEnabled,
-    alertCfg.creditLeftThreshold,
-    alertCfg.scopeMode,
-    alertCfg.candidateGroupId,
-    alertCfg.candidateAccountIds,
-    alertCfg.selectionStrategy,
-    alertCfg.restartOnAutoSwitch,
-  ]);
-
-  useEffect(
-    () => () => {
-      if (debounceRef.current !== null) clearTimeout(debounceRef.current);
-    },
-    [],
-  );
-
-  const patchImmediate = (next: Partial<WorkBuddyAlertConfig>) => {
-    if (debounceRef.current !== null) {
-      clearTimeout(debounceRef.current);
-      debounceRef.current = null;
+  const patchDebounced = (patch: Record<string, unknown>) => {
+    if (ctx.onPatchDebounced) {
+      ctx.onPatchDebounced(patch);
+      return;
     }
-    const merged = { ...draft, ...next };
-    setDraft(merged);
-    void ctx.onSave({ ...latestSettingsRef.current, alert: merged });
-  };
-
-  const patchDebounced = (next: Partial<WorkBuddyAlertConfig>) => {
-    const merged = { ...draft, ...next };
-    setDraft(merged);
-    if (debounceRef.current !== null) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      debounceRef.current = null;
-      void ctx.onSave({ ...latestSettingsRef.current, alert: merged });
-    }, 450);
+    void ctx.onSave({
+      ...ctx.settings,
+      alert: {
+        alertEnabled: true,
+        autoSwitchEnabled: false,
+        creditLeftThreshold,
+        expiryWarningHours: 24,
+        scopeMode: "all",
+        restartOnAutoSwitch: true,
+        ...(alertCfg ?? {}),
+        ...patch,
+      },
+    });
   };
 
   return (
-    <div className="grid gap-3 lg:grid-cols-2">
-      <AutoGuardSettingCard>
-        <AutoGuardToggleRow
-          title="积分低额时自动切换同渠道最优备用号"
-          desc="严格隔离国内版与国际版，按选号策略挑选健康备用号并支持失败顺位接管"
-          checked={draft.autoSwitchEnabled}
-          onChange={(v) => patchImmediate({ autoSwitchEnabled: v })}
-        />
-        <AutoGuardToggleRow
-          title="自动切号时安全重启 WorkBuddy"
-          desc="切号写入本机凭据后关闭并重新拉起客户端"
-          checked={draft.restartOnAutoSwitch}
-          onChange={(v) => patchImmediate({ restartOnAutoSwitch: v })}
-        />
-        <div
-          className="flex items-center justify-between gap-2 pt-2 text-xs"
-          style={{ borderTop: "1px solid var(--mote-border)" }}
-        >
-          <span
-            className="inline-flex items-center gap-1.5"
-            style={{ color: "var(--mote-text-secondary)" }}
-          >
-            <CalendarCheck2 size={13} />
-            错峰自动签到：
-            {chk?.enabled ? `${chk.startTime || "08:30"} - ${chk.endTime || "10:30"}` : "未开启"}
-          </span>
-          <MoteButton
-            size="sm"
-            variant="secondary"
-            onClick={() =>
-              openDialog({ kind: "settings", platform: "workbuddy", initialTab: "checkin" })
-            }
-          >
-            配置签到窗口
-          </MoteButton>
-        </div>
-      </AutoGuardSettingCard>
-
-      <AutoGuardSettingCard>
-        <AutoGuardNumberField
-          label="剩余积分触发阈值"
-          value={draft.creditLeftThreshold}
-          min={0}
-          max={100000}
-          onChange={(v) => patchDebounced({ creditLeftThreshold: v })}
-        />
-        <AutoGuardScopeSelector
-          scopeMode={draft.scopeMode}
-          groupId={draft.candidateGroupId ?? ""}
-          selectedAccountIds={draft.candidateAccountIds ?? []}
-          groups={ctx.groups}
-          accounts={ctx.accounts}
-          onChange={(scopeMode, candidateGroupId, candidateAccountIds) =>
-            patchImmediate({
-              scopeMode,
-              candidateGroupId,
-              ...(candidateAccountIds ? { candidateAccountIds } : {}),
-            })
-          }
-        />
-        <AutoGuardStrategySelector
-          value={draft.selectionStrategy ?? "fefo"}
-          onChange={(selectionStrategy) => patchImmediate({ selectionStrategy })}
-        />
-      </AutoGuardSettingCard>
+    <div className="flex flex-col gap-1.5" data-testid="wb-autoguard-thresholds">
+      <AutoGuardNumberField
+        label="剩余积分触发阈值（自动按国内/国际版严格隔离）"
+        value={creditLeftThreshold}
+        min={0}
+        max={100000}
+        onChange={(v) => patchDebounced({ creditLeftThreshold: v })}
+      />
     </div>
   );
 };

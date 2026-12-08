@@ -160,7 +160,19 @@ func (r *Runtime) registerInfraRPC(reg contract.RPCRegistrar) {
 			return nil, err
 		}
 		r.Automation.WakeAll()
+		// 保存自动切号配置后立即异步评估一次守卫（解决开启开关/调高阈值时当前账号已低额却不立即触发的问题）。
+		r.Automation.TriggerImmediateGuardCheck(p.Platform)
 		return r.NotifyAndReturnPlatformSnapshot(ctx, p.Platform)
+	})
+
+	reg.Register("ai.dryRunAutoSwitch", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return r.Automation.DryRunAutoSwitch(ctx, p.Platform)
 	})
 
 	// --- 定时唤醒 ---

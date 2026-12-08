@@ -22,11 +22,32 @@ import (
 const maxSwitchSnapshots = 20
 
 type switchSnapshotManifest struct {
-	ID        string               `json:"id"`
-	Platform  string               `json:"platform"`
-	CreatedAt int64                `json:"createdAt"`
-	Files     []switchSnapshotFile `json:"files,omitempty"`
-	WinCreds  []switchSnapshotCred `json:"winCreds,omitempty"`
+	ID         string                     `json:"id"`
+	Platform   string                     `json:"platform"`
+	CreatedAt  int64                      `json:"createdAt"`
+	Files      []switchSnapshotFile       `json:"files,omitempty"`
+	WinCreds   []switchSnapshotCred       `json:"winCreds,omitempty"`
+	SQLiteKeys []switchSnapshotSQLiteKeys `json:"sqliteKeys,omitempty"`
+}
+
+type switchSnapshotSQLiteKeys struct {
+	DBPath       string `json:"dbPath"`
+	Table        string `json:"table,omitempty"`
+	DBExisted    bool   `json:"dbExisted"`
+	ValuesSealed string `json:"valuesSealed,omitempty"`
+}
+
+type capturedSQLiteKeyEntry struct {
+	Key     string `json:"key"`
+	Existed bool   `json:"existed"`
+	Value   string `json:"value,omitempty"`
+}
+
+type capturedSnapshotSQLite struct {
+	dbPath    string
+	table     string
+	dbExisted bool
+	entries   []capturedSQLiteKeyEntry
 }
 
 type switchSnapshotFile struct {
@@ -129,9 +150,13 @@ func (s *SwitchSafety) SnapshotsDir() string {
 	return filepath.Join(base, "ai_switch_snapshots")
 }
 
-// CaptureSnapshot 在切号写盘覆盖前同步捕获本机文件与系统凭据原始字节，随后异步加密落盘与裁剪旧快照，
-// 既保证 100% 捕获写前现场，又不阻塞切号关键路径（RollbackSnapshot 会自动等待对应快照落盘完成）。
+// CaptureSnapshot 在切号写盘覆盖前同步捕获本机文件与系统凭据原始字节，随后异步加密落盘与裁剪旧快照。
 func (s *SwitchSafety) CaptureSnapshot(platformID string, filePaths []string, credSpecs []platform.CredentialSpec) string {
+	return s.CaptureSnapshotEx(platformID, filePaths, credSpecs, nil)
+}
+
+// CaptureSnapshotEx 扩展支持键级 SQLite 快照（仅备份实际变更的 ItemTable 键，<4KB/<1ms），彻底替代整库 50MB+ 备份。
+func (s *SwitchSafety) CaptureSnapshotEx(platformID string, filePaths []string, credSpecs []platform.CredentialSpec, sqliteSpecs []spi.SQLiteKeyBackupSpec) string {
 	if s == nil || s.env == nil || s.env.SecretVault == nil {
 		return ""
 	}
@@ -139,7 +164,7 @@ func (s *SwitchSafety) CaptureSnapshot(platformID string, filePaths []string, cr
 	snapID := fmt.Sprintf("sw_%s_%d_%s", plat, time.Now().Unix(), spi.RandomHex(4))
 	createdAt := time.Now().UnixMilli()
 
-	// 1. 严格同步读取覆盖前的原始字节（必须在插件写盘覆盖前完成）
+	// 1. 严格同步读取覆盖前的原始字节与 SQLite 键值（必须在插件写盘覆盖前完成）
 	files := make([]capturedSnapshotFile, 0, len(filePaths))
 	for _, fp := range filePaths {
 		if strings.TrimSpace(fp) == "" {
@@ -172,6 +197,33 @@ func (s *SwitchSafety) CaptureSnapshot(platformID string, filePaths []string, cr
 			creds = append(creds, capturedSnapshotCred{spec: specCopy, existed: true, raw: rawCopy})
 		}
 	}
+	var sqlites []capturedSnapshotSQLite
+	for _, sp := range sqliteSpecs {
+		dbPath := strings.TrimSpace(sp.DBPath)
+		if dbPath == "" || len(sp.Keys) == 0 {
+			continue
+		}
+		tbl := spi.NonEmptyOr(strings.TrimSpace(sp.Table), "ItemTable")
+		if !hostenv.FileExistsRegular(dbPath) {
+			sqlites = append(sqlites, capturedSnapshotSQLite{dbPath: dbPath, table: tbl, dbExisted: false})
+			continue
+		}
+		vals, err := hostenv.ReadSQLiteItemTable(dbPath, sp.Keys)
+		if err != nil {
+			continue
+		}
+		entries := make([]capturedSQLiteKeyEntry, 0, len(sp.Keys))
+		for _, k := range sp.Keys {
+			if v, ok := vals[k]; ok {
+				entries = append(entries, capturedSQLiteKeyEntry{Key: k, Existed: true, Value: v})
+			} else {
+				entries = append(entries, capturedSQLiteKeyEntry{Key: k, Existed: false})
+			}
+		}
+		sqlites = append(sqlites, capturedSnapshotSQLite{
+			dbPath: dbPath, table: tbl, dbExisted: true, entries: entries,
+		})
+	}
 
 	// 2. 异步 AES-256-GCM 加密写盘 + 写入 manifest.json + 裁剪旧快照
 	done := make(chan struct{})
@@ -191,13 +243,13 @@ func (s *SwitchSafety) CaptureSnapshot(platformID string, filePaths []string, cr
 			close(done)
 			s.pendingWG.Done()
 		}()
-		s.persistCapturedSnapshot(snapID, plat, createdAt, files, creds)
+		s.persistCapturedSnapshot(snapID, plat, createdAt, files, creds, sqlites)
 	}()
 
 	return snapID
 }
 
-func (s *SwitchSafety) persistCapturedSnapshot(snapID, plat string, createdAt int64, files []capturedSnapshotFile, creds []capturedSnapshotCred) {
+func (s *SwitchSafety) persistCapturedSnapshot(snapID, plat string, createdAt int64, files []capturedSnapshotFile, creds []capturedSnapshotCred, sqlites []capturedSnapshotSQLite) {
 	snapDir := filepath.Join(s.SnapshotsDir(), snapID)
 	if err := os.MkdirAll(snapDir, 0o700); err != nil {
 		return
@@ -244,6 +296,25 @@ func (s *SwitchSafety) persistCapturedSnapshot(snapID, plat string, createdAt in
 			UserName:   specCopy.EffectiveAccount(),
 			Existed:    true,
 			BlobSealed: sealed,
+		})
+	}
+	for _, sq := range sqlites {
+		if !sq.dbExisted {
+			man.SQLiteKeys = append(man.SQLiteKeys, switchSnapshotSQLiteKeys{
+				DBPath: sq.dbPath, Table: sq.table, DBExisted: false,
+			})
+			continue
+		}
+		rawEntries, mErr := json.Marshal(sq.entries)
+		if mErr != nil {
+			continue
+		}
+		sealed, sealErr := s.env.SecretVault.Seal(string(rawEntries))
+		if sealErr != nil {
+			continue
+		}
+		man.SQLiteKeys = append(man.SQLiteKeys, switchSnapshotSQLiteKeys{
+			DBPath: sq.dbPath, Table: sq.table, DBExisted: true, ValuesSealed: sealed,
 		})
 	}
 	encoded, err := json.MarshalIndent(man, "", "  ")
@@ -365,6 +436,34 @@ func (s *SwitchSafety) RollbackSnapshot(ctx context.Context, snapshotID string) 
 			if wErr := s.env.CredStore.Write(spec, blob); wErr != nil {
 				return "", fmt.Errorf("还原系统凭据 %s 失败: %w", spec.DisplayLabel(), wErr)
 			}
+		}
+	}
+	for _, sq := range man.SQLiteKeys {
+		if !sq.DBExisted || strings.TrimSpace(sq.ValuesSealed) == "" {
+			continue
+		}
+		if s.env == nil || s.env.SecretVault == nil {
+			return "", fmt.Errorf("缺少本机密钥库，无法解密 SQLite 键值快照 %s", sq.DBPath)
+		}
+		opened, oErr := s.env.SecretVault.Open(sq.ValuesSealed)
+		if oErr != nil {
+			return "", fmt.Errorf("解密 SQLite 键值快照 %s 失败: %w", sq.DBPath, oErr)
+		}
+		var entries []capturedSQLiteKeyEntry
+		if uErr := json.Unmarshal([]byte(opened), &entries); uErr != nil {
+			return "", fmt.Errorf("解析 SQLite 键值快照 %s 失败: %w", sq.DBPath, uErr)
+		}
+		updates := make(map[string]*string, len(entries))
+		for _, ent := range entries {
+			if !ent.Existed {
+				updates[ent.Key] = nil
+			} else {
+				v := ent.Value
+				updates[ent.Key] = &v
+			}
+		}
+		if wErr := hostenv.WriteSQLiteItemTable(sq.DBPath, updates); wErr != nil {
+			return "", fmt.Errorf("还原 SQLite 键值快照 %s 失败: %w", sq.DBPath, wErr)
 		}
 	}
 	s.RecordHistory(ctx, spi.SwitchHistoryEntry{

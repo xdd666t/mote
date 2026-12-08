@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Clock, FolderOpen, KeyRound, Loader2 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import {
@@ -21,15 +21,9 @@ import {
   type PlatformOverviewBodyContext,
   type PlatformSettingsRenderContext,
 } from "@mote/ai-sdk";
-import {
-  AutoGuardNumberField,
-  AutoGuardScopeSelector,
-  AutoGuardSettingCard,
-  AutoGuardStrategySelector,
-  AutoGuardToggleRow,
-} from "@mote/ai-workbench";
+import { AutoGuardNumberField } from "@mote/ai-workbench";
 import { codexPlanLabel, getCodexSubscriptionInfo, getEffectiveCodexQuota } from "./codexHelpers";
-import type { CodexAutoSwitchConfig, CodexPayload, CodexQuota, CodexSettings } from "./types";
+import type { CodexPayload, CodexQuota, CodexSettings } from "./types";
 
 const MiniQuotaCell: React.FC<{
   readonly label: string;
@@ -222,115 +216,46 @@ export const FloatingCodexBody: React.FC<{
 export const CodexAutoGuardSection: React.FC<{
   readonly ctx: PlatformAutoGuardRenderContext<CodexSettings>;
 }> = ({ ctx }) => {
-  const autoSwitch: CodexAutoSwitchConfig = {
-    alertEnabled: true,
-    autoSwitchEnabled: false,
-    primaryThreshold: 15,
-    secondaryThreshold: 10,
-    scopeMode: "all",
-    selectionStrategy: "fefo",
-    restartOnAutoSwitch: true,
-    ...(ctx.settings.autoSwitch ?? {}),
-  };
+  const autoSwitch = ctx.settings.autoSwitch;
+  const primaryThreshold = autoSwitch?.primaryThreshold ?? 15;
+  const secondaryThreshold = autoSwitch?.secondaryThreshold ?? 10;
 
-  const [draft, setDraft] = useState<CodexAutoSwitchConfig>(autoSwitch);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latestSettingsRef = useRef(ctx.settings);
-  latestSettingsRef.current = ctx.settings;
-
-  useEffect(() => {
-    setDraft(autoSwitch);
-  }, [
-    autoSwitch.autoSwitchEnabled,
-    autoSwitch.primaryThreshold,
-    autoSwitch.secondaryThreshold,
-    autoSwitch.scopeMode,
-    autoSwitch.candidateGroupId,
-    autoSwitch.candidateAccountIds,
-    autoSwitch.selectionStrategy,
-    autoSwitch.restartOnAutoSwitch,
-  ]);
-
-  useEffect(
-    () => () => {
-      if (debounceRef.current !== null) clearTimeout(debounceRef.current);
-    },
-    [],
-  );
-
-  const patchImmediate = (next: Partial<CodexAutoSwitchConfig>) => {
-    if (debounceRef.current !== null) {
-      clearTimeout(debounceRef.current);
-      debounceRef.current = null;
+  const patchDebounced = (patch: Record<string, unknown>) => {
+    if (ctx.onPatchDebounced) {
+      ctx.onPatchDebounced(patch);
+      return;
     }
-    const merged = { ...draft, ...next };
-    setDraft(merged);
-    void ctx.onSave({ ...latestSettingsRef.current, autoSwitch: merged });
-  };
-
-  const patchDebounced = (next: Partial<CodexAutoSwitchConfig>) => {
-    const merged = { ...draft, ...next };
-    setDraft(merged);
-    if (debounceRef.current !== null) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      debounceRef.current = null;
-      void ctx.onSave({ ...latestSettingsRef.current, autoSwitch: merged });
-    }, 450);
+    void ctx.onSave({
+      ...ctx.settings,
+      autoSwitch: {
+        alertEnabled: true,
+        autoSwitchEnabled: false,
+        primaryThreshold,
+        secondaryThreshold,
+        scopeMode: "all",
+        restartOnAutoSwitch: true,
+        ...(autoSwitch ?? {}),
+        ...patch,
+      },
+    });
   };
 
   return (
-    <div className="grid gap-3 lg:grid-cols-2">
-      <AutoGuardSettingCard>
-        <AutoGuardToggleRow
-          title="低额时自动切换最优备用号"
-          desc="默认关闭；开启后按选号策略自动从候选池挑选健康 Codex 账号接管，失败自动顺位切换"
-          checked={draft.autoSwitchEnabled}
-          onChange={(v) => patchImmediate({ autoSwitchEnabled: v })}
-        />
-        <AutoGuardToggleRow
-          title="自动切号时安全重启 Codex"
-          desc="先结束进程树再经 MSIX/EXE 重新拉起，防止旧会话异常"
-          checked={draft.restartOnAutoSwitch}
-          onChange={(v) => patchImmediate({ restartOnAutoSwitch: v })}
-        />
-        <AutoGuardStrategySelector
-          value={draft.selectionStrategy ?? "fefo"}
-          onChange={(selectionStrategy) => patchImmediate({ selectionStrategy })}
-        />
-      </AutoGuardSettingCard>
-
-      <AutoGuardSettingCard>
-        <div className="grid grid-cols-2 gap-2.5">
-          <AutoGuardNumberField
-            label="5h 主窗口触发阈值 (%)"
-            value={draft.primaryThreshold}
-            min={1}
-            max={90}
-            onChange={(v) => patchDebounced({ primaryThreshold: v })}
-          />
-          <AutoGuardNumberField
-            label="7d 周窗口触发阈值 (%)"
-            value={draft.secondaryThreshold}
-            min={1}
-            max={90}
-            onChange={(v) => patchDebounced({ secondaryThreshold: v })}
-          />
-        </div>
-        <AutoGuardScopeSelector
-          scopeMode={draft.scopeMode}
-          groupId={draft.candidateGroupId ?? ""}
-          selectedAccountIds={draft.candidateAccountIds ?? []}
-          groups={ctx.groups}
-          accounts={ctx.accounts}
-          onChange={(scopeMode, candidateGroupId, candidateAccountIds) =>
-            patchImmediate({
-              scopeMode,
-              candidateGroupId,
-              ...(candidateAccountIds ? { candidateAccountIds } : {}),
-            })
-          }
-        />
-      </AutoGuardSettingCard>
+    <div className="grid grid-cols-2 gap-2.5" data-testid="codex-autoguard-thresholds">
+      <AutoGuardNumberField
+        label="5h 主窗口触发阈值 (%)"
+        value={primaryThreshold}
+        min={1}
+        max={90}
+        onChange={(v) => patchDebounced({ primaryThreshold: v })}
+      />
+      <AutoGuardNumberField
+        label="7d 周窗口触发阈值 (%)"
+        value={secondaryThreshold}
+        min={1}
+        max={90}
+        onChange={(v) => patchDebounced({ secondaryThreshold: v })}
+      />
     </div>
   );
 };

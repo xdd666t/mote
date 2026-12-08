@@ -109,13 +109,14 @@ type TaskResumeContext struct {
 
 // TaskResumeOptions 描述切号后任务续跑模式、交接提示词与熔断上下文。
 type TaskResumeOptions struct {
-	Mode             string
-	Prompt           string
-	IncludeGitStatus bool
-	MaxAutoRelays    int
-	RelayIndex       int
-	NewAccountID     string
-	NewAccountLabel  string
+	Mode               string
+	Prompt             string
+	IncludeGitStatus   bool
+	MaxAutoRelays      int
+	RelayIndex         int
+	NewAccountID       string
+	NewAccountLabel    string
+	ClientRestartedGUI bool
 }
 
 // TaskResumeResult 描述切号后自动续跑的执行结果（内存态直推前端实时观测）。
@@ -131,14 +132,16 @@ type TaskResumeResult struct {
 	ExecutedAtMs int64  `json:"executedAtMs,omitempty"`
 }
 
-// AutoSwitchDecision 描述单平台自动切号评估结果（支持多候选有序 Failover、可调防抖冷却、耗尽紧急旁路与切后任务自动续跑）。
+// AutoSwitchDecision 描述单平台自动切号评估结果（支持多候选有序 Failover、可调防抖冷却、耗尽紧急旁路、执行模式与切后任务自动续跑）。
 type AutoSwitchDecision struct {
 	ShouldSwitch         bool
 	CandidateID          string
 	CandidateIDs         []string
 	Reason               string
 	Restart              bool
+	ExecutionMode        string
 	Urgent               bool
+	ActiveAbnormal       bool
 	CooldownSec          int
 	FailQuarantineMin    int
 	AutoResumeEnabled    bool
@@ -157,11 +160,12 @@ type PercentAutoSwitchConfig struct {
 	CandidateGroupID      string   `json:"candidateGroupId,omitempty"`
 	CandidateAccountIDs   []string `json:"candidateAccountIds,omitempty"`
 	SelectionStrategy     string   `json:"selectionStrategy,omitempty"`     // fefo | max_quota | priority
+	ExecutionMode         string   `json:"executionMode,omitempty"`         // turn_boundary | hot_swap | immediate_restart
 	CooldownSeconds       int      `json:"cooldownSeconds,omitempty"`       // 10..600, 默认 30
 	UrgentBypassCooldown  *bool    `json:"urgentBypassCooldown,omitempty"`  // 默认 true：配额归零时旁路防抖冷却
 	MinCandidateRemaining int      `json:"minCandidateRemaining,omitempty"` // 0..95，0 表示仅要求 > 触发阈值
 	FailQuarantineMinutes int      `json:"failQuarantineMinutes,omitempty"` // 1..60, 默认 5
-	AutoResumeEnabled     bool     `json:"autoResumeEnabled,omitempty"`     // 切号后自动续跑中断任务
+	AutoResumeEnabled     *bool    `json:"autoResumeEnabled,omitempty"`     // 默认 true：切号后自动续跑中断任务
 	AutoResumeMode        string   `json:"autoResumeMode,omitempty"`        // auto | direct_only | handoff_only
 	AutoResumePrompt      string   `json:"autoResumePrompt,omitempty"`      // 自定义续跑提示词
 	AutoResumeMaxRelays   int      `json:"autoResumeMaxRelays,omitempty"`   // 1..100, 默认 3
@@ -171,15 +175,18 @@ type PercentAutoSwitchConfig struct {
 
 func DefaultPercentAutoSwitchConfig() PercentAutoSwitchConfig {
 	urgent := true
+	resumeEnabled := true
 	includeGit := true
 	return PercentAutoSwitchConfig{
 		Threshold:             15,
 		ScopeMode:             "all",
 		SelectionStrategy:     AutoSwitchStrategyFEFO,
+		ExecutionMode:         AutoSwitchExecTurnBoundary,
 		CooldownSeconds:       30,
 		UrgentBypassCooldown:  &urgent,
 		MinCandidateRemaining: 0,
 		FailQuarantineMinutes: 5,
+		AutoResumeEnabled:     &resumeEnabled,
 		AutoResumeMode:        TaskResumeModeAuto,
 		AutoResumeMaxRelays:   3,
 		AutoResumeIncludeGit:  &includeGit,

@@ -134,8 +134,6 @@ export interface AntigravityAutoSwitchConfig extends AutoSwitchGuardTunables {
   readonly geminiEnabled?: boolean;
   readonly geminiThreshold: number;
   readonly claudeThreshold: number;
-  readonly fiveHourThreshold?: number;
-  readonly weeklyThreshold?: number;
   readonly scopeMode: "all" | "group" | "selected";
   readonly candidateGroupId?: string;
   readonly candidateAccountIds?: readonly string[];

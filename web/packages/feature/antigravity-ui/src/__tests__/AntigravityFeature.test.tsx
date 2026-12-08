@@ -7,6 +7,7 @@ import {
 } from "../index";
 import { AntigravityAccountCard } from "../AntigravityAccountCard";
 import { AntigravityDetailBody } from "../AntigravityDetailBody";
+import { AntigravityAutoGuardSection } from "../AntigravityOverviewAndFloating";
 import { AntigravitySmartRefreshCard } from "../AntigravitySmartRefreshCard";
 import { formatAntigravityTier, getEffectiveAntigravityQuota } from "../antigravityHelpers";
 
@@ -21,6 +22,64 @@ describe("@mote/feature-antigravity-ui", () => {
     expect(antigravityAIPlugin.id).toBe("antigravity");
     expect(typeof antigravityAIPlugin.renderAccountCard).toBe("function");
     expect(typeof antigravityAIPlugin.renderAutoGuardSection).toBe("function");
+  });
+
+  it("renders family-only AntigravityAutoGuardSection without dead 5h/Weekly inputs and hides disabled thresholds", () => {
+    const onPatchImmediate = vi.fn();
+    const onPatchDebounced = vi.fn();
+    const { rerender } = render(
+      <AntigravityAutoGuardSection
+        ctx={{
+          platform: "antigravity",
+          settings: {},
+          groups: [],
+          accounts: [],
+          saving: false,
+          onSave: vi.fn(),
+          onPatchImmediate,
+          onPatchDebounced,
+        }}
+      />,
+    );
+
+    const root = screen.getByTestId("ag-autoguard-thresholds");
+    // 确认已彻底删除失效的 5h / Weekly 阈值死框，且默认启用 Claude & Gemini
+    expect(root.textContent).not.toContain("5h 窗口阈值");
+    expect(root.textContent).not.toContain("Weekly 阈值");
+    expect(screen.getByText("Claude 触发阈值 (%)")).toBeTruthy();
+    expect(screen.getByText("Gemini 触发阈值 (%)")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("switch", { name: "监控 Gemini 模型族" }));
+    expect(onPatchImmediate).toHaveBeenCalledWith({ geminiEnabled: false });
+
+    rerender(
+      <AntigravityAutoGuardSection
+        ctx={{
+          platform: "antigravity",
+          settings: {
+            autoSwitch: {
+              alertEnabled: true,
+              autoSwitchEnabled: true,
+              claudeEnabled: true,
+              geminiEnabled: false,
+              claudeThreshold: 20,
+              geminiThreshold: 15,
+              scopeMode: "all",
+              restartOnAutoSwitch: true,
+            },
+          },
+          groups: [],
+          accounts: [],
+          saving: false,
+          onSave: vi.fn(),
+          onPatchImmediate,
+          onPatchDebounced,
+        }}
+      />,
+    );
+    // 0px 条件渲染：关闭 Gemini 后阈值输入框彻底移除
+    expect(screen.getByText("Claude 触发阈值 (%)")).toBeTruthy();
+    expect(screen.queryByText("Gemini 触发阈值 (%)")).toBeNull();
   });
 
   it("applies redesigned conservative smart refresh presets and 180s floor", () => {

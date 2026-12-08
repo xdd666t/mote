@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"mote/backend/internal/ai/hostenv"
@@ -263,114 +264,145 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	if pl.AuthMode == "apikey" && (pl.APIBaseURL != "" || pl.APIModel != "") {
 		_ = patchConfigTOML(cfgPath, pl.APIBaseURL, pl.APIModel)
 	}
+	// 并发同步 WSL / OpenCode / OpenClaw / Hermes 外设凭据，消除串行阻塞拉长切号时间。
+	var syncWG sync.WaitGroup
+	var syncMu sync.Mutex
+	addWarn := func(w string) {
+		syncMu.Lock()
+		warns = append(warns, w)
+		syncMu.Unlock()
+	}
+	addTarget := func(t string) {
+		syncMu.Lock()
+		writtenTargets = append(writtenTargets, t)
+		syncMu.Unlock()
+	}
+
 	if wslAuthPath != "" {
-		wslMerged := mergeAuthJSON(wslAuthPath, nextPayload)
-		if enc, mErr := json.MarshalIndent(wslMerged, "", "  "); mErr == nil {
-			if wErr := persistence.AtomicWriteFile(wslAuthPath, append(enc, '\n'), 0o600); wErr != nil {
-				warns = append(warns, "同步 WSL auth.json 失败: "+wErr.Error())
-			} else {
-				writtenTargets = append(writtenTargets, wslAuthPath)
-				if pl.AuthMode == "apikey" && (pl.APIBaseURL != "" || pl.APIModel != "") {
-					_ = patchConfigTOML(filepath.Join(cfg.WSLConfigDir, "config.toml"), pl.APIBaseURL, pl.APIModel)
+		syncWG.Add(1)
+		go func() {
+			defer syncWG.Done()
+			wslMerged := mergeAuthJSON(wslAuthPath, nextPayload)
+			if enc, mErr := json.MarshalIndent(wslMerged, "", "  "); mErr == nil {
+				if wErr := persistence.AtomicWriteFile(wslAuthPath, append(enc, '\n'), 0o600); wErr != nil {
+					addWarn("同步 WSL auth.json 失败: " + wErr.Error())
+				} else {
+					addTarget(wslAuthPath)
+					if pl.AuthMode == "apikey" && (pl.APIBaseURL != "" || pl.APIModel != "") {
+						_ = patchConfigTOML(filepath.Join(cfg.WSLConfigDir, "config.toml"), pl.APIBaseURL, pl.APIModel)
+					}
 				}
 			}
-		}
+		}()
 	}
 	if pl.AuthMode != "apikey" && p.svc.Host != nil {
 		if cfg.SyncOpenCodeOnSwitch || cfg.SyncOpenClawOnSwitch {
 			expSec := hostenv.JWTExpUnix(creds.AccessToken)
 			if strings.TrimSpace(creds.RefreshToken) == "" || expSec <= 0 {
-				warns = append(warns, "缺少 refresh_token 或有效到期时间，已跳过 OpenCode / OpenClaw 同步")
+				addWarn("缺少 refresh_token 或有效到期时间，已跳过 OpenCode / OpenClaw 同步")
 			} else {
 				expMs := expSec * 1000
 				if cfg.SyncOpenCodeOnSwitch {
-					usedV2, v2Target, v2Err := hostenv.SyncOpenCodeV2Credential(ctx, hostenv.OpenCodeV2SyncParams{
-						HomeDir:           p.svc.Host.HomeDir(),
-						AppDataDir:        p.svc.Host.AppDataDir(),
-						Isolated:          p.svc.Host.IsolatedHost(),
-						IntegrationID:     "openai",
-						AccountKey:        acc.ID,
-						ManagedPrefix:     "cred_mote_codex_",
-						Label:             "Mote",
-						MethodID:          "chatgpt-browser",
-						RefreshToken:      creds.RefreshToken,
-						AccessToken:       creds.AccessToken,
-						ExpiresMs:         expMs,
-						MetadataAccountID: pl.AccountID,
-					})
-					ocSynced := false
-					if usedV2 {
-						if v2Err != nil {
-							warns = append(warns, "同步 OpenCode V2 失败: "+v2Err.Error())
+					syncWG.Add(1)
+					go func() {
+						defer syncWG.Done()
+						usedV2, v2Target, v2Err := hostenv.SyncOpenCodeV2Credential(ctx, hostenv.OpenCodeV2SyncParams{
+							HomeDir:           p.svc.Host.HomeDir(),
+							AppDataDir:        p.svc.Host.AppDataDir(),
+							Isolated:          p.svc.Host.IsolatedHost(),
+							IntegrationID:     "openai",
+							AccountKey:        acc.ID,
+							ManagedPrefix:     "cred_mote_codex_",
+							Label:             "Mote",
+							MethodID:          "chatgpt-browser",
+							RefreshToken:      creds.RefreshToken,
+							AccessToken:       creds.AccessToken,
+							ExpiresMs:         expMs,
+							MetadataAccountID: pl.AccountID,
+						})
+						ocSynced := false
+						if usedV2 {
+							if v2Err != nil {
+								addWarn("同步 OpenCode V2 失败: " + v2Err.Error())
+							} else {
+								addTarget(v2Target)
+								ocSynced = true
+							}
 						} else {
-							writtenTargets = append(writtenTargets, v2Target)
-							ocSynced = true
+							entry := map[string]any{
+								"type":    "oauth",
+								"access":  creds.AccessToken,
+								"refresh": creds.RefreshToken,
+								"expires": expMs,
+							}
+							if pl.AccountID != "" {
+								entry["accountId"] = pl.AccountID
+							}
+							if ocPath, ocErr := hostenv.UpsertOpenCodeAuthEntry(p.svc.Host.HomeDir(), p.svc.Host.AppDataDir(), p.svc.Host.IsolatedHost(), "openai", entry); ocErr != nil {
+								addWarn("同步 OpenCode 失败: " + ocErr.Error())
+							} else {
+								addTarget("OpenCode (" + filepath.Base(ocPath) + ")")
+								ocSynced = true
+							}
 						}
-					} else {
+						if ocSynced && cfg.RestartOpenCodeOnSwitch {
+							if rErr := hostenv.RestartOpenCodeDesktop(ctx, p.svc.Host.HomeDir(), "", p.svc.Host.IsolatedHost()); rErr != nil {
+								addWarn("重启 OpenCode 失败: " + rErr.Error())
+							}
+						}
+					}()
+				}
+				if cfg.SyncOpenClawOnSwitch {
+					syncWG.Add(1)
+					go func() {
+						defer syncWG.Done()
 						entry := map[string]any{
-							"type":    "oauth",
-							"access":  creds.AccessToken,
-							"refresh": creds.RefreshToken,
-							"expires": expMs,
+							"type":     "oauth",
+							"provider": "openai-codex",
+							"access":   creds.AccessToken,
+							"refresh":  creds.RefreshToken,
+							"expires":  expMs,
 						}
 						if pl.AccountID != "" {
 							entry["accountId"] = pl.AccountID
 						}
-						if ocPath, ocErr := hostenv.UpsertOpenCodeAuthEntry(p.svc.Host.HomeDir(), p.svc.Host.AppDataDir(), p.svc.Host.IsolatedHost(), "openai", entry); ocErr != nil {
-							warns = append(warns, "同步 OpenCode 失败: "+ocErr.Error())
+						if acc.Identity != "" {
+							entry["email"] = acc.Identity
+						}
+						if clawPath, clawErr := hostenv.UpsertOpenClawAuthProfile(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), "openai-codex:default", entry); clawErr != nil {
+							addWarn("同步 OpenClaw 失败: " + clawErr.Error())
 						} else {
-							writtenTargets = append(writtenTargets, "OpenCode ("+filepath.Base(ocPath)+")")
-							ocSynced = true
+							addTarget("OpenClaw (" + filepath.Base(clawPath) + ")")
 						}
-					}
-					if ocSynced && cfg.RestartOpenCodeOnSwitch {
-						if rErr := hostenv.RestartOpenCodeDesktop(ctx, p.svc.Host.HomeDir(), "", p.svc.Host.IsolatedHost()); rErr != nil {
-							warns = append(warns, "重启 OpenCode 失败: "+rErr.Error())
-						}
-					}
-				}
-				if cfg.SyncOpenClawOnSwitch {
-					entry := map[string]any{
-						"type":     "oauth",
-						"provider": "openai-codex",
-						"access":   creds.AccessToken,
-						"refresh":  creds.RefreshToken,
-						"expires":  expMs,
-					}
-					if pl.AccountID != "" {
-						entry["accountId"] = pl.AccountID
-					}
-					if acc.Identity != "" {
-						entry["email"] = acc.Identity
-					}
-					if clawPath, clawErr := hostenv.UpsertOpenClawAuthProfile(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), "openai-codex:default", entry); clawErr != nil {
-						warns = append(warns, "同步 OpenClaw 失败: "+clawErr.Error())
-					} else {
-						writtenTargets = append(writtenTargets, "OpenClaw ("+filepath.Base(clawPath)+")")
-					}
+					}()
 				}
 			}
 		}
 		if cfg.SyncHermesOnSwitch {
 			if strings.TrimSpace(creds.AccessToken) == "" {
-				warns = append(warns, "缺少 access_token，已跳过 Hermes 同步")
+				addWarn("缺少 access_token，已跳过 Hermes 同步")
 			} else {
-				hermesEntry := map[string]any{
-					"type":          "oauth",
-					"access_token":  creds.AccessToken,
-					"refresh_token": creds.RefreshToken,
-					"id_token":      creds.IDToken,
-					"account_id":    pl.AccountID,
-					"email":         acc.Identity,
-				}
-				if hPath, hErr := hostenv.UpsertHermesAuthEntry(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), "openai-codex", hermesEntry); hErr != nil {
-					warns = append(warns, "同步 Hermes 失败: "+hErr.Error())
-				} else {
-					writtenTargets = append(writtenTargets, "Hermes ("+filepath.Base(hPath)+")")
-				}
+				syncWG.Add(1)
+				go func() {
+					defer syncWG.Done()
+					hermesEntry := map[string]any{
+						"type":          "oauth",
+						"access_token":  creds.AccessToken,
+						"refresh_token": creds.RefreshToken,
+						"id_token":      creds.IDToken,
+						"account_id":    pl.AccountID,
+						"email":         acc.Identity,
+					}
+					if hPath, hErr := hostenv.UpsertHermesAuthEntry(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost(), "openai-codex", hermesEntry); hErr != nil {
+						addWarn("同步 Hermes 失败: " + hErr.Error())
+					} else {
+						addTarget("Hermes (" + filepath.Base(hPath) + ")")
+					}
+				}()
 			}
 		}
 	}
+	syncWG.Wait()
 
 	if restartClient {
 		if p.svc.SwitchSafety != nil {

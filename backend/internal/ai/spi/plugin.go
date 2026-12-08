@@ -82,6 +82,7 @@ type ProxyServices interface {
 // SwitchSafetyServices 提供切号前快照保护、历史审计与进度反馈端口。
 type SwitchSafetyServices interface {
 	CaptureSnapshot(platformID string, filePaths []string, credSpecs []platform.CredentialSpec) string
+	CaptureSnapshotEx(platformID string, filePaths []string, credSpecs []platform.CredentialSpec, sqliteSpecs []SQLiteKeyBackupSpec) string
 	RecordHistory(ctx context.Context, entry SwitchHistoryEntry)
 	EmitStage(taskID string, step, total int, label, message string)
 	EmitDone(taskID, label, warn string)
@@ -207,6 +208,27 @@ type LiveQuotaCapable interface {
 
 type AutoGuardCapable interface {
 	EvaluateAutoGuard(ctx context.Context, accs []StoredAccount, activeID string, nowMs int64) AutoSwitchDecision
+}
+
+// AutoGuardInspectCapable 允许自定义守卫平台返回完整的只读评估视图（候选顺位 + 跳过原因 + 决策），彻底统一前后端真相。
+type AutoGuardInspectCapable interface {
+	InspectAutoGuard(ctx context.Context, accs []StoredAccount, activeID string, nowMs int64) AutoGuardInspection
+}
+
+// LocalActivityWatchCapable 允许平台声明需 OS 内核监听的本地日志/会话目录，实现 <50ms 毫秒级用量、回合边界与 429 感知。
+type LocalActivityWatchCapable interface {
+	WatchTargets(ctx context.Context) []WatchDirSpec
+	OnLocalActivity(ctx context.Context, changedPaths []string, nowMs int64) LocalActivitySignal
+}
+
+// CandidatePrewarmCapable 允许平台在活跃号进入黄区预警带时，异步预热顺位 #1/#2 备用号的 OAuth 令牌与真实配额。
+type CandidatePrewarmCapable interface {
+	PrewarmCandidate(ctx context.Context, acc StoredAccount, nowMs int64) (AccountMutation, bool, error)
+}
+
+// LivePreGuardSignalCapable 允许实时外推平台提供精细化预检信号（黄区预警、高置信红区 0-RTT 直切、归零紧急核验、速率与 ETA）。
+type LivePreGuardSignalCapable interface {
+	InspectPreGuardState(ctx context.Context, acc StoredAccount, nowMs int64) PreGuardCheckResult
 }
 
 // TaskResumeCapable 是支持「自动切号后无缝续跑中断任务」的平台可选扩展。

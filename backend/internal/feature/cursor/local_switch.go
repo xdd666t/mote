@@ -343,8 +343,16 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		restart = *opts.RestartClient
 	}
 	taskID := "sw_" + spi.RandomHex(4)
-	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 Cursor state.vscdb 快照")
-	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, []string{dbPath}, nil)
+	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 Cursor state.vscdb 键级快照")
+	cursorSnapKeys := append([]string{
+		cursorKeyAccessToken,
+		cursorKeyCachedEmail,
+		"cursor.accessToken",
+		"cursor.email",
+	}, cursorSwitchDeleteKeys...)
+	snapID := p.svc.SwitchSafety.CaptureSnapshotEx(PlatformID, nil, nil, []spi.SQLiteKeyBackupSpec{
+		{DBPath: dbPath, Table: "ItemTable", Keys: cursorSnapKeys},
+	})
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在关闭 Cursor")
 		_ = p.StopClient(ctx, "")

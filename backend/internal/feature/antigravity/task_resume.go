@@ -120,10 +120,24 @@ func (p *Plugin) ResumeInterruptedTask(ctx context.Context, prev *spi.TaskResume
 		directPrompt = spi.DefaultTaskResumePrompt
 	}
 
+	// 修复 B7：当 Desktop GUI 刚刚重启到同一工作区且用户未强制无头交接时，避免派生后台 agy.exe 与前台 IDE 并发争抢写入同一 Git 仓库。
+	if opts.ClientRestartedGUI && mode != spi.TaskResumeModeHandoffOnly && p.TaskResumeRunner == nil {
+		return spi.TaskResumeResult{
+			Attempted:    true,
+			Succeeded:    true,
+			Mode:         "handoff_relay",
+			SessionID:    prev.SessionID,
+			WorkspaceDir: prev.WorkspaceDir,
+			Message:      fmt.Sprintf("客户端已重启并切至新号（为防止后台 CLI 与桌面端并发写冲突，已跳过无头进程并保留会话 %s 交接点）", shortAGID(prev.SessionID)),
+			ExecutedAtMs: time.Now().UnixMilli(),
+		}
+	}
+
 	useDirect := (mode == spi.TaskResumeModeAuto || mode == spi.TaskResumeModeDirectOnly) &&
 		strings.TrimSpace(prev.SessionID) != ""
 	if useDirect {
-		args := []string{"--resume", prev.SessionID, "-p", directPrompt}
+		// 修复 B7：显式附带 --mode accept-edits，防止无头 agy -p 卡死在交互审批提示。
+		args := []string{"--resume", prev.SessionID, "-p", directPrompt, "--mode", "accept-edits"}
 		if detail, err := runner(ctx, binary, args, prev.WorkspaceDir); err == nil {
 			msg := fmt.Sprintf("已通过 agy --resume 恢复会话 %s 继续执行", shortAGID(prev.SessionID))
 			if detail != "" {
@@ -156,7 +170,7 @@ func (p *Plugin) ResumeInterruptedTask(ctx context.Context, prev *spi.TaskResume
 		gitSummary = collectAGWorkspaceGitStatus(ctx, prev.WorkspaceDir)
 	}
 	handoffPrompt := spi.BuildTaskHandoffPrompt(prev, opts, gitSummary)
-	detail, err := runner(ctx, binary, []string{"-p", handoffPrompt}, prev.WorkspaceDir)
+	detail, err := runner(ctx, binary, []string{"-p", handoffPrompt, "--mode", "accept-edits"}, prev.WorkspaceDir)
 	if err != nil {
 		return spi.TaskResumeResult{
 			Attempted:    true,

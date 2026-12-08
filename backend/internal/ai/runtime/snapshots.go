@@ -432,6 +432,7 @@ func (r *Runtime) BuildPlatformSnapshot(ctx context.Context, platformID string) 
 		PlatformProxy:       platProxy,
 		OAuthSession:        oauthSnap,
 		LastTaskResume:      r.Automation.LastTaskResume(plat),
+		AutoSwitchView:      r.Automation.BuildAutoSwitchRuntimeView(ctx, plat, accs, activeID, nowMs),
 		UpdatedAtMs:         nowMs,
 	}, nil
 }

@@ -88,23 +88,22 @@ type Quota struct {
 }
 
 type AutoSwitchConfig struct {
-	AlertEnabled        bool     `json:"alertEnabled"`
-	AutoSwitchEnabled   bool     `json:"autoSwitchEnabled"`
-	ClaudeEnabled       bool     `json:"claudeEnabled"`
-	GeminiEnabled       bool     `json:"geminiEnabled"`
-	FiveHourThreshold   int      `json:"fiveHourThreshold"`
-	WeeklyThreshold     int      `json:"weeklyThreshold"`
-	GeminiThreshold     int      `json:"geminiThreshold"`
-	ClaudeThreshold     int      `json:"claudeThreshold"`
+	AlertEnabled          bool     `json:"alertEnabled"`
+	AutoSwitchEnabled     bool     `json:"autoSwitchEnabled"`
+	ClaudeEnabled         bool     `json:"claudeEnabled"`
+	GeminiEnabled         bool     `json:"geminiEnabled"`
+	GeminiThreshold       int      `json:"geminiThreshold"`
+	ClaudeThreshold       int      `json:"claudeThreshold"`
 	ScopeMode             string   `json:"scopeMode"`
 	CandidateGroupID      string   `json:"candidateGroupId,omitempty"`
 	CandidateAccountIDs   []string `json:"candidateAccountIds,omitempty"`
 	SelectionStrategy     string   `json:"selectionStrategy,omitempty"`     // fefo | max_quota | priority
+	ExecutionMode         string   `json:"executionMode,omitempty"`         // turn_boundary | hot_swap | immediate_restart
 	CooldownSeconds       int      `json:"cooldownSeconds,omitempty"`       // 10..600, 默认 30
 	UrgentBypassCooldown  *bool    `json:"urgentBypassCooldown,omitempty"`  // 默认 true
 	MinCandidateRemaining int      `json:"minCandidateRemaining,omitempty"` // 0..95
 	FailQuarantineMinutes int      `json:"failQuarantineMinutes,omitempty"` // 1..60, 默认 5
-	AutoResumeEnabled     bool     `json:"autoResumeEnabled,omitempty"`
+	AutoResumeEnabled     *bool    `json:"autoResumeEnabled,omitempty"`
 	AutoResumeMode        string   `json:"autoResumeMode,omitempty"` // auto | direct_only | handoff_only
 	AutoResumePrompt      string   `json:"autoResumePrompt,omitempty"`
 	AutoResumeMaxRelays   int      `json:"autoResumeMaxRelays,omitempty"`
@@ -200,26 +199,23 @@ type AgyCLIInstallStatus struct {
 }
 
 func DefaultSettings() Settings {
+	resumeOn := true
 	return Settings{
 		AutoSwitch: AutoSwitchConfig{
 			ClaudeEnabled: true, GeminiEnabled: true,
-			FiveHourThreshold: 15, WeeklyThreshold: 15,
 			GeminiThreshold: 15, ClaudeThreshold: 15, ScopeMode: "all",
-			SelectionStrategy: spi.AutoSwitchStrategyFEFO, RestartOnAutoSwitch: true,
+			SelectionStrategy:   spi.AutoSwitchStrategyFEFO,
+			ExecutionMode:       spi.AutoSwitchExecTurnBoundary,
+			AutoResumeEnabled:   &resumeOn,
+			RestartOnAutoSwitch: true,
 		},
 		SmartRefresh: PresetSmartRefreshSettings("balanced"),
-		SyncIDE: true,
-		SyncCLI: true,
+		SyncIDE:      true,
+		SyncCLI:      true,
 	}
 }
 
 func NormalizeSettings(in Settings) Settings {
-	if in.AutoSwitch.FiveHourThreshold < 0 || in.AutoSwitch.FiveHourThreshold > 100 {
-		in.AutoSwitch.FiveHourThreshold = 15
-	}
-	if in.AutoSwitch.WeeklyThreshold < 0 || in.AutoSwitch.WeeklyThreshold > 100 {
-		in.AutoSwitch.WeeklyThreshold = 15
-	}
 	if in.AutoSwitch.GeminiThreshold <= 0 || in.AutoSwitch.GeminiThreshold > 100 {
 		in.AutoSwitch.GeminiThreshold = 15
 	}
@@ -233,6 +229,12 @@ func NormalizeSettings(in Settings) Settings {
 		in.AutoSwitch.ScopeMode = "all"
 	}
 	in.AutoSwitch.SelectionStrategy = spi.NormalizeAutoSwitchSelectionStrategy(in.AutoSwitch.SelectionStrategy)
+	in.AutoSwitch.ExecutionMode = spi.NormalizeAutoSwitchExecutionMode(in.AutoSwitch.ExecutionMode, in.AutoSwitch.RestartOnAutoSwitch)
+	in.AutoSwitch.RestartOnAutoSwitch = in.AutoSwitch.ExecutionMode != spi.AutoSwitchExecHotSwap
+	if in.AutoSwitch.AutoResumeEnabled == nil {
+		on := true
+		in.AutoSwitch.AutoResumeEnabled = &on
+	}
 	in.AutoSwitch.AutoResumeMode = spi.NormalizeTaskResumeMode(in.AutoSwitch.AutoResumeMode)
 	in.AutoSwitch.AutoResumeMaxRelays = spi.ClampTaskResumeMaxRelays(in.AutoSwitch.AutoResumeMaxRelays)
 	sr := &in.SmartRefresh

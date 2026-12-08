@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	convScanMinIntervalMs = 15 * 1000
+	convScanMinIntervalMs = 8 * 1000
 	convMaxSQLiteBytes    = 256 * 1024 * 1024
 	convArchiveRetMs      = 90 * 24 * 60 * 60 * 1000
 	convArchiveMaxReqs    = 20000
@@ -38,7 +38,8 @@ type convDBScanner struct {
 	loaded       bool
 	fileCache    map[string]convFileEntry
 	archiveConvs map[string][]spi.UsageEvent
-	lastScanAt     int64
+	tailCursors  map[string]*convTailCursor
+	lastScanAt   int64
 	lastPruneAt    int64
 	cached         []spi.UsageEvent
 	cachedFound    bool
@@ -66,6 +67,7 @@ func newConvDBScanner(homeDir, cacheDir string, isolated bool) *convDBScanner {
 		store:        newConvCacheStore(cacheDir),
 		fileCache:    make(map[string]convFileEntry),
 		archiveConvs: make(map[string][]spi.UsageEvent),
+		tailCursors:  make(map[string]*convTailCursor),
 	}
 }
 

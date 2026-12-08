@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
 import { Clock, Loader2 } from "lucide-react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
 import { MoteBadge, MoteProgressBar, MoteSwitch, showMoteToast } from "@mote/core-design-system";
@@ -13,17 +13,10 @@ import {
   type PlatformSettingsRenderContext,
   type PlatformToolbarRenderContext,
 } from "@mote/ai-sdk";
-import {
-  AutoGuardNumberField,
-  AutoGuardScopeSelector,
-  AutoGuardSettingCard,
-  AutoGuardStrategySelector,
-  AutoGuardToggleRow,
-} from "@mote/ai-workbench";
+import { AutoGuardNumberField, AutoGuardToggleRow } from "@mote/ai-workbench";
 import { AntigravityCliFloatingCard } from "./AntigravityCliFloatingCard";
 import { formatAntigravityTier, getEffectiveAntigravityQuota } from "./antigravityHelpers";
 import type {
-  AntigravityAutoSwitchConfig,
   AntigravityPayload,
   AntigravityQuota,
   AntigravitySettings,
@@ -173,149 +166,92 @@ export const FloatingAntigravityBody: React.FC<{
 export const AntigravityAutoGuardSection: React.FC<{
   readonly ctx: PlatformAutoGuardRenderContext<AntigravitySettings>;
 }> = ({ ctx }) => {
-  const autoSwitch: AntigravityAutoSwitchConfig = {
-    alertEnabled: true,
-    autoSwitchEnabled: false,
-    claudeEnabled: false,
-    geminiEnabled: false,
-    claudeThreshold: 15,
-    geminiThreshold: 15,
-    fiveHourThreshold: 15,
-    weeklyThreshold: 15,
-    scopeMode: "all",
-    selectionStrategy: "fefo",
-    restartOnAutoSwitch: true,
-    ...(ctx.settings.autoSwitch ?? {}),
+  const autoSwitch = ctx.settings.autoSwitch;
+  // 与后端 DefaultSettings 严格一致：Claude / Gemini 默认均启用监控，关闭对应模型族时阈值框 0px 隐藏。
+  const claudeEnabled = autoSwitch?.claudeEnabled !== false;
+  const geminiEnabled = autoSwitch?.geminiEnabled !== false;
+  const claudeThreshold = autoSwitch?.claudeThreshold ?? 15;
+  const geminiThreshold = autoSwitch?.geminiThreshold ?? 15;
+
+  const fallbackSave = (patch: Record<string, unknown>) => {
+    void ctx.onSave({
+      ...ctx.settings,
+      autoSwitch: {
+        alertEnabled: true,
+        autoSwitchEnabled: false,
+        claudeEnabled,
+        geminiEnabled,
+        claudeThreshold,
+        geminiThreshold,
+        scopeMode: "all",
+        restartOnAutoSwitch: true,
+        ...(autoSwitch ?? {}),
+        ...patch,
+      },
+    });
   };
 
-  const [draft, setDraft] = useState<AntigravityAutoSwitchConfig>(autoSwitch);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latestSettingsRef = useRef(ctx.settings);
-  latestSettingsRef.current = ctx.settings;
-
-  useEffect(() => {
-    setDraft(autoSwitch);
-  }, [
-    autoSwitch.autoSwitchEnabled,
-    autoSwitch.claudeEnabled,
-    autoSwitch.geminiEnabled,
-    autoSwitch.claudeThreshold,
-    autoSwitch.geminiThreshold,
-    autoSwitch.fiveHourThreshold,
-    autoSwitch.weeklyThreshold,
-    autoSwitch.scopeMode,
-    autoSwitch.candidateGroupId,
-    autoSwitch.candidateAccountIds,
-    autoSwitch.selectionStrategy,
-    autoSwitch.restartOnAutoSwitch,
-  ]);
-
-  useEffect(
-    () => () => {
-      if (debounceRef.current !== null) clearTimeout(debounceRef.current);
-    },
-    [],
-  );
-
-  const patchImmediate = (next: Partial<AntigravityAutoSwitchConfig>) => {
-    if (debounceRef.current !== null) {
-      clearTimeout(debounceRef.current);
-      debounceRef.current = null;
-    }
-    const merged = { ...draft, ...next };
-    setDraft(merged);
-    void ctx.onSave({ ...latestSettingsRef.current, autoSwitch: merged });
+  const patchImmediate = (patch: Record<string, unknown>) => {
+    if (ctx.onPatchImmediate) ctx.onPatchImmediate(patch);
+    else fallbackSave(patch);
   };
 
-  const patchDebounced = (next: Partial<AntigravityAutoSwitchConfig>) => {
-    const merged = { ...draft, ...next };
-    setDraft(merged);
-    if (debounceRef.current !== null) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => {
-      debounceRef.current = null;
-      void ctx.onSave({ ...latestSettingsRef.current, autoSwitch: merged });
-    }, 450);
+  const patchDebounced = (patch: Record<string, unknown>) => {
+    if (ctx.onPatchDebounced) ctx.onPatchDebounced(patch);
+    else fallbackSave(patch);
   };
 
   return (
-    <div className="grid gap-3 lg:grid-cols-2">
-      <AutoGuardSettingCard>
-        <AutoGuardToggleRow
-          title="低额时自动切换最优备用号"
-          desc="默认关闭；开启后自动写入 Desktop / IDE / CLI 三端并记录切前快照"
-          checked={draft.autoSwitchEnabled}
-          onChange={(v) => patchImmediate({ autoSwitchEnabled: v })}
-        />
-        <AutoGuardToggleRow
-          title="监测 Claude 模型族"
-          desc="默认关闭；低于下方阈值时触发预警或自动切换"
-          checked={Boolean(draft.claudeEnabled)}
-          onChange={(v) => patchImmediate({ claudeEnabled: v })}
-        />
-        <AutoGuardToggleRow
-          title="监测 Gemini 模型族"
-          desc="默认关闭；低于下方阈值时触发预警或自动切换"
-          checked={Boolean(draft.geminiEnabled)}
-          onChange={(v) => patchImmediate({ geminiEnabled: v })}
-        />
-        <AutoGuardToggleRow
-          title="自动切号时重启 Antigravity"
-          desc="关闭旧客户端进程并重新拉起以立即生效"
-          checked={draft.restartOnAutoSwitch}
-          onChange={(v) => patchImmediate({ restartOnAutoSwitch: v })}
-        />
-      </AutoGuardSettingCard>
-
-      <AutoGuardSettingCard>
-        <div className="grid grid-cols-2 gap-2.5">
-          <AutoGuardNumberField
-            label="Claude 阈值 (%)"
-            value={draft.claudeThreshold}
-            min={1}
-            max={90}
-            onChange={(v) => patchDebounced({ claudeThreshold: v })}
+    <div className="flex flex-col gap-2.5" data-testid="ag-autoguard-thresholds">
+      <div className="grid gap-2 sm:grid-cols-2">
+        <div
+          className="flex flex-col gap-2 rounded-[8px] p-2.5"
+          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+        >
+          <AutoGuardToggleRow
+            title="监控 Claude 模型族"
+            desc="低于阈值时自动接管"
+            checked={claudeEnabled}
+            onChange={(v) => patchImmediate({ claudeEnabled: v })}
           />
-          <AutoGuardNumberField
-            label="Gemini 阈值 (%)"
-            value={draft.geminiThreshold}
-            min={1}
-            max={90}
-            onChange={(v) => patchDebounced({ geminiThreshold: v })}
-          />
-          <AutoGuardNumberField
-            label="5h 窗口阈值 (%)"
-            value={draft.fiveHourThreshold ?? 15}
-            min={1}
-            max={90}
-            onChange={(v) => patchDebounced({ fiveHourThreshold: v })}
-          />
-          <AutoGuardNumberField
-            label="Weekly 阈值 (%)"
-            value={draft.weeklyThreshold ?? 15}
-            min={1}
-            max={90}
-            onChange={(v) => patchDebounced({ weeklyThreshold: v })}
-          />
+          {claudeEnabled && (
+            <AutoGuardNumberField
+              label="Claude 触发阈值 (%)"
+              value={claudeThreshold}
+              min={1}
+              max={90}
+              onChange={(v) => patchDebounced({ claudeThreshold: v })}
+            />
+          )}
         </div>
-        <AutoGuardScopeSelector
-          scopeMode={draft.scopeMode}
-          groupId={draft.candidateGroupId ?? ""}
-          selectedAccountIds={draft.candidateAccountIds ?? []}
-          groups={ctx.groups}
-          accounts={ctx.accounts}
-          onChange={(scopeMode, candidateGroupId, candidateAccountIds) =>
-            patchImmediate({
-              scopeMode,
-              candidateGroupId,
-              ...(candidateAccountIds ? { candidateAccountIds } : {}),
-            })
-          }
-        />
-        <AutoGuardStrategySelector
-          value={draft.selectionStrategy ?? "fefo"}
-          onChange={(selectionStrategy) => patchImmediate({ selectionStrategy })}
-        />
-      </AutoGuardSettingCard>
+
+        <div
+          className="flex flex-col gap-2 rounded-[8px] p-2.5"
+          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
+        >
+          <AutoGuardToggleRow
+            title="监控 Gemini 模型族"
+            desc="低于阈值时自动接管"
+            checked={geminiEnabled}
+            onChange={(v) => patchImmediate({ geminiEnabled: v })}
+          />
+          {geminiEnabled && (
+            <AutoGuardNumberField
+              label="Gemini 触发阈值 (%)"
+              value={geminiThreshold}
+              min={1}
+              max={90}
+              onChange={(v) => patchDebounced({ geminiThreshold: v })}
+            />
+          )}
+        </div>
+      </div>
+
+      {!claudeEnabled && !geminiEnabled && (
+        <div className="text-[11px]" style={{ color: "var(--mote-warning)" }}>
+          请至少开启一个模型族监控，否则配额下降时不会触发自动切号。
+        </div>
+      )}
     </div>
   );
 };

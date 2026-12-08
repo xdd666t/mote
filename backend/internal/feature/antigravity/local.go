@@ -192,12 +192,26 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	if cfg.SyncCLI && hostenv.FileExistsRegular(cliPath) {
 		snapFiles = append(snapFiles, cliPath)
 	}
+	var sqliteSpecs []spi.SQLiteKeyBackupSpec
 	if cfg.SyncIDE {
-		snapFiles = append(snapFiles, dbPaths...)
+		agStateKeys := []string{
+			"antigravityUnifiedStateSync.oauthToken",
+			"antigravityUnifiedStateSync.userStatus",
+			"antigravityUnifiedStateSync.enterprisePreferences",
+			agAuthSyncSecretKey,
+			"antigravityOnboarding",
+		}
+		for _, dbPath := range dbPaths {
+			sqliteSpecs = append(sqliteSpecs, spi.SQLiteKeyBackupSpec{
+				DBPath: dbPath,
+				Table:  "ItemTable",
+				Keys:   agStateKeys,
+			})
+		}
 	}
 	snapID := ""
 	if p.svc.SwitchSafety != nil {
-		snapID = p.svc.SwitchSafety.CaptureSnapshot(PlatformID, snapFiles, []platform.CredentialSpec{agCredSpec()})
+		snapID = p.svc.SwitchSafety.CaptureSnapshotEx(PlatformID, snapFiles, []platform.CredentialSpec{agCredSpec()}, sqliteSpecs)
 	}
 
 	target := strings.ToLower(strings.TrimSpace(opts.Target))
