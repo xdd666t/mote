@@ -13,7 +13,9 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[Console]::OutputEncoding = $utf8NoBom
+$OutputEncoding = $utf8NoBom
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 Push-Location $repoRoot
@@ -47,14 +49,33 @@ function Resolve-GitHubToken {
             return ($ghTok | Out-String).Trim()
         }
     }
-    $credOut = ("protocol=https`nhost=github.com`n`n" | & git credential fill 2>$null)
-    if ($LASTEXITCODE -eq 0 -and $credOut) {
-        foreach ($line in $credOut) {
-            if ($line -like "password=*") {
-                $tok = $line.Substring("password=".Length).Trim()
-                if ($tok -ne "") { return $tok }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "git"
+    $psi.Arguments = "credential fill"
+    $psi.WorkingDirectory = $Root
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0"
+    $psi.EnvironmentVariables["GCM_INTERACTIVE"] = "Never"
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    try {
+        $proc.StandardInput.Write("protocol=https`nhost=github.com`n`n")
+        $proc.StandardInput.Close()
+        $credText = $proc.StandardOutput.ReadToEnd()
+        $proc.WaitForExit()
+        if ($proc.ExitCode -eq 0 -and $credText) {
+            foreach ($line in ($credText -split "`r?`n")) {
+                if ($line -like "password=*") {
+                    $tok = $line.Substring("password=".Length).Trim()
+                    if ($tok -ne "") { return $tok }
+                }
             }
         }
+    }
+    finally {
+        $proc.Dispose()
     }
     return ""
 }
