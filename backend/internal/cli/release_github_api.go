@@ -60,7 +60,7 @@ func deleteGitHubReleaseAsset(client *http.Client, owner, repo string, assetID i
 
 func upsertGitHubRelease(
 	client *http.Client,
-	owner, repo, token, tag, name, body string,
+	owner, repo, token, tag, name, body, targetCommitish string,
 	draft, prerelease bool,
 ) (*githubReleaseResponse, error) {
 	byTagURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/tags/%s", owner, repo, url.PathEscape(tag))
@@ -82,6 +82,17 @@ func upsertGitHubRelease(
 	}
 
 	createURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases", owner, repo)
+	payload := buildCreateReleasePayload(tag, name, body, targetCommitish, draft, prerelease)
+	var created githubReleaseResponse
+	if err := doGitHubJSONRequest(client, http.MethodPost, createURL, token, payload, &created); err != nil {
+		return nil, err
+	}
+	return &created, nil
+}
+
+// buildCreateReleasePayload 构造创建 Release 的请求体；targetCommitish 非空时显式指定 tag 落点提交，
+// 避免 GitHub 默认把新 tag 打在远端默认分支的旧 HEAD 上（封版提交尚未推送时 tag 与 version.properties 不一致，触发云端 Release 流水线版本校验失败）。
+func buildCreateReleasePayload(tag, name, body, targetCommitish string, draft, prerelease bool) map[string]any {
 	payload := map[string]any{
 		"tag_name":   tag,
 		"name":       name,
@@ -89,11 +100,10 @@ func upsertGitHubRelease(
 		"draft":      draft,
 		"prerelease": prerelease,
 	}
-	var created githubReleaseResponse
-	if err := doGitHubJSONRequest(client, http.MethodPost, createURL, token, payload, &created); err != nil {
-		return nil, err
+	if c := strings.TrimSpace(targetCommitish); c != "" {
+		payload["target_commitish"] = c
 	}
-	return &created, nil
+	return payload
 }
 
 func doGitHubJSONRequest(client *http.Client, method, reqURL, token string, payload any, out any) error {

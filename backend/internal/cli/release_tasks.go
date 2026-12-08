@@ -394,8 +394,19 @@ func PublishGitHubRelease(repoRoot string, opts PublishReleaseOptions) int {
 		return 1
 	}
 
+	// 封版提交必须先推送到远端，GitHub 才会把 tag 打在包含新版本号的提交上。
+	targetCommitish := ""
+	if opts.BumpVersion {
+		sha, syncErr := syncReleaseBumpToRemote(repoRoot, version)
+		if syncErr != nil {
+			fmt.Fprintf(os.Stderr, "[publish-release] 推送封版提交失败: %v\n", syncErr)
+			return 1
+		}
+		targetCommitish = sha
+	}
+
 	apiClient, uploadClient := newGitHubHTTPClients()
-	relResp, err := upsertGitHubRelease(apiClient, owner, repo, token, tag, releaseName, body, opts.Draft, opts.Prerelease)
+	relResp, err := upsertGitHubRelease(apiClient, owner, repo, token, tag, releaseName, body, targetCommitish, opts.Draft, opts.Prerelease)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[publish-release] 创建或更新 GitHub Release 失败: %v\n", err)
 		return 1
