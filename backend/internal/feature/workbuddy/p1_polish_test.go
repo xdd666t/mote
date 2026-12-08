@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"mote/backend/internal/ai/hostenv"
@@ -75,17 +76,19 @@ func TestWorkBuddyAutoGuardStrictThresholdAndWorkspacePathRebind(t *testing.T) {
 }
 
 func TestWorkBuddyResourceV59ValidationLimitsAndNumericDedupe(t *testing.T) {
-	mode := "dedupe"
+	var mode atomic.Value
+	mode.Store("dedupe")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		curMode, _ := mode.Load().(string)
 		switch r.URL.Path {
 		case "/billing/meter/get-user-resource-summary":
-			if mode == "missing_intl_packages" {
+			if curMode == "missing_intl_packages" {
 				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"Total": 100}})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"Packages": []any{}}})
 		case "/billing/meter/get-user-resource-paid-packages":
-			switch mode {
+			switch curMode {
 			case "accounts_invalid":
 				_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"Accounts": "not-an-array"}})
 			case "page_limit":
@@ -133,17 +136,17 @@ func TestWorkBuddyResourceV59ValidationLimitsAndNumericDedupe(t *testing.T) {
 		t.Fatalf("expected numeric/string ResourceId 778899 to dedupe to 1 item, got %d", len(resList))
 	}
 
-	mode = "accounts_invalid"
+	mode.Store("accounts_invalid")
 	if _, err := plug.fetchResourceV59(ctx, PartitionCN, "tok", "u1", ""); err == nil || !strings.Contains(err.Error(), "BUDDY_RESOURCE_ACCOUNTS_INVALID") {
 		t.Fatalf("expected BUDDY_RESOURCE_ACCOUNTS_INVALID, got %v", err)
 	}
 
-	mode = "page_limit"
+	mode.Store("page_limit")
 	if _, err := plug.fetchResourceV59(ctx, PartitionCN, "tok", "u1", ""); err == nil || !strings.Contains(err.Error(), "BUDDY_RESOURCE_PAGE_LIMIT") {
 		t.Fatalf("expected BUDDY_RESOURCE_PAGE_LIMIT, got %v", err)
 	}
 
-	mode = "missing_intl_packages"
+	mode.Store("missing_intl_packages")
 	if _, err := plug.fetchResourceV59(ctx, PartitionGlobal, "tok", "u1", ""); err == nil || !strings.Contains(err.Error(), "BUDDY_RESOURCE_SUMMARY_MISSING") {
 		t.Fatalf("expected BUDDY_RESOURCE_SUMMARY_MISSING on intl without Packages, got %v", err)
 	}
