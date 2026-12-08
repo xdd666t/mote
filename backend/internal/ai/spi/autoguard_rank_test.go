@@ -42,3 +42,23 @@ func TestRankAutoGuardCandidatesStrategies(t *testing.T) {
 		t.Fatalf("Priority order mismatch:\ngot:  %v\nwant: %v", gotPrio, wantPrio)
 	}
 }
+
+func TestClampTaskResumeMaxRelays(t *testing.T) {
+	cases := []struct {
+		in   int
+		want int
+	}{
+		{-5, 3},
+		{0, 3},
+		{1, 1},
+		{3, 3},
+		{15, 15},
+		{100, 100},
+		{150, 100},
+	}
+	for _, tc := range cases {
+		if got := ClampTaskResumeMaxRelays(tc.in); got != tc.want {
+			t.Fatalf("ClampTaskResumeMaxRelays(%d) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}

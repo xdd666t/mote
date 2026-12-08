@@ -92,13 +92,13 @@ func NormalizeTaskResumeMode(raw string) string {
 	}
 }
 
-// ClampTaskResumeMaxRelays 约束连续自动续跑熔断上限（默认 3，范围 1..10）。
+// ClampTaskResumeMaxRelays 约束连续自动续跑熔断上限（默认 3，范围 1..100）。
 func ClampTaskResumeMaxRelays(v int) int {
 	if v <= 0 {
 		return 3
 	}
-	if v > 10 {
-		return 10
+	if v > 100 {
+		return 100
 	}
 	return v
 }

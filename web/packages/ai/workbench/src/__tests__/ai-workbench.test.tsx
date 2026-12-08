@@ -1024,7 +1024,7 @@ describe("@mote/ai-workbench", () => {
     expect(await screen.findByTestId("autoswitch-task-resume-card")).toBeTruthy();
     expect(await screen.findByTestId("guard-advanced-section")).toBeTruthy();
 
-    // 开启「切号后任务自动续跑」并切换为无损交接模式 + 5 次熔断上限
+    // 开启「切号后任务自动续跑」并切换为无损交接模式 + 5 次熔断上限 + 自定义次数
     fireEvent.click(screen.getByRole("switch", { name: "开启切号后任务自动续跑" }));
     fireEvent.click(await screen.findByTestId("resume-mode-handoff_only"));
     fireEvent.click(await screen.findByTestId("resume-max-relays-5"));
@@ -1043,6 +1043,36 @@ describe("@mote/ai-workbench", () => {
         }),
       );
     });
+
+    const customRelayInput = (await screen.findByTestId(
+      "resume-max-relays-custom-input",
+    )) as HTMLInputElement;
+    fireEvent.focus(customRelayInput);
+    fireEvent.change(customRelayInput, { target: { value: "15" } });
+    fireEvent.blur(customRelayInput);
+    expect(customRelayInput.value).toBe("15");
+    expect((await screen.findByTestId("resume-max-relays-5")).getAttribute("aria-pressed")).toBe("false");
+    await waitFor(() => {
+      expect(backend.call).toHaveBeenCalledWith(
+        "ai.updatePlatformSettings",
+        expect.objectContaining({
+          platform: "demo",
+          settings: expect.objectContaining({
+            autoSwitch: expect.objectContaining({
+              autoResumeMaxRelays: 15,
+            }),
+          }),
+        }),
+      );
+    });
+
+    // 超出范围自动收敛至 100，点击预设档位后清空自定义输入
+    fireEvent.focus(customRelayInput);
+    fireEvent.change(customRelayInput, { target: { value: "180" } });
+    fireEvent.blur(customRelayInput);
+    expect(customRelayInput.value).toBe("100");
+    fireEvent.click(await screen.findByTestId("resume-max-relays-3"));
+    expect(customRelayInput.value).toBe("");
 
     fireEvent.click(await screen.findByTestId("guard-strategy-max_quota"));
     await waitFor(() => {
