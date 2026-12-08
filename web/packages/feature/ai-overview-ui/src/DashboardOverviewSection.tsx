@@ -605,7 +605,7 @@ const PlatformSplitCard: React.FC<{
         className="mote-focus-ring flex items-center justify-between rounded-[9px] px-2.5 py-1.5 text-xs font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
         style={{ color: "var(--mote-text-secondary)" }}
       >
-        <span>查看全部账号、多开与守护</span>
+        <span>查看全部账号、多开与自动切号</span>
         <ArrowRight size={13} style={{ color: "var(--mote-accent)" }} />
       </button>
     </section>

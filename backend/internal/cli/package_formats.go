@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 func renderRPMSpec(version, goArch string) string {
@@ -68,8 +69,10 @@ fi
 
 // BuildLinuxRPM 构建 Fedora / openSUSE / RHEL .rpm 安装包（依赖 rpmbuild）。
 func BuildLinuxRPM(repoRoot string, opts UnixBuildOptions) int {
-	if code := BuildLinuxBin(repoRoot, opts); code != 0 {
-		return code
+	if !opts.SkipBuild {
+		if code := BuildLinuxBin(repoRoot, opts); code != 0 {
+			return code
+		}
 	}
 	arch := resolveBuildArch(opts.Arch, "amd64")
 	version, _ := ReadVersionName(repoRoot)
@@ -228,4 +231,150 @@ func BuildWindowsPortable(repoRoot string, opts WindowsBuildOptions, skipBuild b
 	hash, _ := Sha256File(outPath)
 	fmt.Printf("[windows build-portable] 便携版打包完成 -> %s (SHA256=%s)\n", outPath, hash)
 	return 0
+}
+
+func runParallelCodes(tasks ...func() int) int {
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		failCode int
+	)
+	for _, fn := range tasks {
+		task := fn
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if c := task(); c != 0 {
+				mu.Lock()
+				if failCode == 0 {
+					failCode = c
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return failCode
+}
+
+// PackageWindowsAllCommand 复用预编译产物并并行产出 Windows 安装包、便携 ZIP 与 Ed25519 签名热更新包。
+func PackageWindowsAllCommand(repoRoot, version, compression string, forceUpdate, skipWeb, skipBuild, skipTests bool) int {
+	ver := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if ver == "" {
+		var err error
+		ver, err = ReadVersionName(repoRoot)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[windows package-all] %v\n", err)
+			return 1
+		}
+	}
+	buildOpts := WindowsBuildOptions{
+		SkipTests:   skipTests,
+		SkipWeb:     skipWeb,
+		SkipBuild:   skipBuild,
+		Compression: compression,
+	}
+	if code := BuildWindowsExeWithOptions(repoRoot, buildOpts); code != 0 {
+		return code
+	}
+	notes := extractChangelogNotesForVersion(repoRoot, ver)
+	effectiveForce := forceUpdate || ReadForceUpdateFlag(repoRoot)
+
+	// 仅执行 ISCC（零重复 build-exe / 零文件争用）、portable ZIP 与 MyGo 签名更新包，三路并行压榨打包极限。
+	return runParallelCodes(
+		func() int {
+			return runInnoSetupInstaller(repoRoot, compression)
+		},
+		func() int {
+			return BuildWindowsPortable(repoRoot, buildOpts, true)
+		},
+		func() int {
+			files, err := buildMygoUpdateBundle(repoRoot, ver, notes, effectiveForce)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "[windows package-all] 生成更新包失败: %v\n", err)
+				return 1
+			}
+			for _, f := range files {
+				fmt.Printf("[windows package-all] 更新资产就绪 -> %s\n", f)
+			}
+			return 0
+		},
+	)
+}
+
+// PackageMacOSAllCommand 并行组装、签名、打包多架构 macOS DMG 与 Ed25519 签名热更新包。
+func PackageMacOSAllCommand(repoRoot, archList, version string, forceUpdate, skipWeb, skipBuild bool) int {
+	ver := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if ver == "" {
+		ver, _ = ReadVersionName(repoRoot)
+	}
+	archs := splitArchList(archList, []string{"arm64", "amd64"})
+	tasks := make([]func() int, 0, len(archs))
+	for _, a := range archs {
+		arch := a
+		tasks = append(tasks, func() int {
+			if code := BuildMacOSDMG(repoRoot, UnixBuildOptions{
+				Arch:      arch,
+				SkipWeb:   skipWeb,
+				SkipBuild: skipBuild,
+			}); code != 0 {
+				return code
+			}
+			return BuildUpdateBundleCommand(repoRoot, "darwin-"+arch, ver, "", forceUpdate)
+		})
+	}
+	return runParallelCodes(tasks...)
+}
+
+// PackageLinuxAllCommand 在单台 Linux 宿主上一次性就绪双架构产物并并行打包 .deb / .rpm / .AppImage / 签名更新包，彻底消除重复编译与冗余 tar.gz。
+func PackageLinuxAllCommand(repoRoot, archList, version string, forceUpdate, skipWeb, skipBuild bool) int {
+	ver := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if ver == "" {
+		ver, _ = ReadVersionName(repoRoot)
+	}
+	archs := splitArchList(archList, []string{"amd64", "arm64"})
+	for _, arch := range archs {
+		if code := BuildLinuxBin(repoRoot, UnixBuildOptions{
+			Arch:      arch,
+			SkipWeb:   skipWeb,
+			SkipBuild: skipBuild,
+			SkipTarGz: true,
+		}); code != 0 {
+			return code
+		}
+	}
+	var tasks []func() int
+	for _, a := range archs {
+		arch := a
+		reuseOpts := UnixBuildOptions{Arch: arch, SkipWeb: true, SkipBuild: true, SkipTarGz: true}
+		tasks = append(tasks,
+			func() int { return BuildLinuxDeb(repoRoot, reuseOpts) },
+			func() int { return BuildLinuxRPM(repoRoot, reuseOpts) },
+			func() int { return BuildUpdateBundleCommand(repoRoot, "linux-"+arch, ver, "", forceUpdate) },
+		)
+		if arch == "amd64" {
+			tasks = append(tasks, func() int {
+				_ = os.Setenv("ARCH", "x86_64")
+				return BuildLinuxAppImage(repoRoot, reuseOpts)
+			})
+		}
+	}
+	return runParallelCodes(tasks...)
+}
+
+func splitArchList(raw string, fallback []string) []string {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return fallback
+	}
+	var out []string
+	for _, part := range strings.Split(cleaned, ",") {
+		if a := strings.TrimSpace(part); a != "" {
+			out = append(out, resolveBuildArch(a, a))
+		}
+	}
+	if len(out) == 0 {
+		return fallback
+	}
+	return out
 }

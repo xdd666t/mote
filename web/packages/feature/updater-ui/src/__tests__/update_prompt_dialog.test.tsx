@@ -21,8 +21,10 @@ describe("UpdatePromptModalContent", () => {
       />,
     );
 
-    expect(screen.getByTestId("updater-progress-bar")).toBeTruthy();
-    expect((screen.getByTestId("updater-primary-btn") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByTestId("updater-progress-bar")).toBeNull();
+    const primaryBtn = screen.getByTestId("updater-primary-btn") as HTMLButtonElement;
+    expect(primaryBtn.disabled).toBe(true);
+    expect(primaryBtn.textContent).toBe("正在下载 64%");
     const notes = screen.getByTestId("updater-release-notes");
     expect(notes.querySelector("ul li")?.textContent).toBe("新增免 Token 更新");
   });
@@ -144,7 +146,7 @@ describe("showUpdatePromptDialog (Unified Imperative Facade)", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("mote-updater-modal")).toBeTruthy();
-      expect(screen.getByText("40%")).toBeTruthy();
+      expect(screen.getByTestId("updater-primary-btn").textContent).toBe("正在下载 40%");
     });
 
     // 同 tag 原地更新为 Ready，不重播入场动画

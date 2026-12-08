@@ -1,8 +1,8 @@
 name: Release
 
-# 支持两种触发方式：
-# 1. 推送 v* Tag（如 git tag v0.1.80 && git push origin v0.1.80）自动构建并发布三端包；
-# 2. 手动触发 workflow_dispatch（或在本地运行 docs/installer/a_publish_cloud_release.bat）。
+# 原子化三端并发发版流水线（Linux 交叉编译中枢 + 极薄原生打包端 + Draft 原子转正）：
+# 1. 推送 v* Tag（推荐运行 docs/installer/a_publish_cloud_release.bat -Bump）自动构建并原子发布三端 21 份资产；
+# 2. 手动触发 workflow_dispatch（支持 dry_run / draft / prerelease / force_update）。
 on:
   push:
     tags:
@@ -40,101 +40,184 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-web:
-    name: Build Shared Web Bundle
+  # ==================== Wave 1 (T=0s 全并行起跑，零互相等待) ====================
+  prepare:
+    name: Prepare Draft Release & Validate
     runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.ver.outputs.version }}
+      version: ${{ steps.prep.outputs.version }}
+      tag: ${{ steps.prep.outputs.tag }}
+      release_id: ${{ steps.prep.outputs.release_id }}
+      upload_url: ${{ steps.prep.outputs.upload_url }}
+      was_draft: ${{ steps.prep.outputs.was_draft }}
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Read & validate release version
-        id: ver
-        run: |
-          VERSION=$(grep -E '^\s*version\s*=' version.properties | head -n1 | cut -d= -f2 | tr -d '[:space:]')
-          if [ -z "$VERSION" ]; then
-            echo "version.properties missing version=" >&2
-            exit 1
-          fi
-          if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ github.ref_name }}" != "v${VERSION}" ]; then
-            echo "Tag ${{ github.ref_name }} does not match version.properties (v${VERSION}). Run changelog bump & push commit before tagging." >&2
-            exit 1
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 12.23.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-
-      - name: Install, test & build frontend
-        run: |
-          pnpm --dir web install --frozen-lockfile
-          pnpm --dir web typecheck
-          pnpm --dir web test
-          pnpm --dir web build
-
-      - name: Upload shared web-dist
-        uses: actions/upload-artifact@v4
-        with:
-          name: mote-release-web-dist-${{ github.sha }}
-          retention-days: 1
-          path: web/dist
-
-  build-and-publish-windows:
-    name: Public Transparent Windows Release
-    needs: build-web
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
-
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Validate release version and signing key secret
-        env:
-          HAS_UPDATER_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY != '' }}
-        run: |
-          "RELEASE_VERSION=${{ needs.build-web.outputs.version }}" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          if ($env:HAS_UPDATER_KEY -ne "true") {
-            throw "Missing repository secret MYGO_UPDATER_PRIVATE_KEY."
-          }
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
+      - name: Validate version/tag/secret and prepare Draft Release
+        id: prep
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          ARGS=(
+            release prepare
+            --require-updater-key
+            --repo-owner "${{ github.repository_owner }}"
+            --repo-name "${{ github.event.repository.name }}"
+            --github-output "$GITHUB_OUTPUT"
+          )
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            ARGS+=(--tag "${{ github.ref_name }}")
+          fi
+          if [ "${{ inputs.prerelease }}" = "true" ]; then ARGS+=(--prerelease); fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS+=(--dry-run); fi
+          go -C backend run ./cmd/mote-cli "${ARGS[@]}"
+
+  build-web:
+    name: Build & Test Shared Web Bundle
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 12.23.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
 
+      - name: Install, typecheck, test & build frontend in parallel
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web typecheck & PID_TC=$!
+          pnpm --dir web test & PID_TEST=$!
+          pnpm --dir web exec vite build & PID_BUILD=$!
+          wait $PID_TC
+          wait $PID_TEST
+          wait $PID_BUILD
+
+      - name: Upload shared web-dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: mote-release-web-dist-${{ github.sha }}
+          retention-days: 1
+          compression-level: 1
+          path: web/dist
+
+  cross-compile-hub:
+    name: Cross-Compile All 5 Targets (Zero-CGO Hub)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Cross-compile all Windows / macOS / Linux zero-CGO binaries & icons
+        run: |
+          go -C backend build -o /tmp/mote-cli ./cmd/mote-cli
+          /tmp/mote-cli release cross-compile --concurrency 4
+
+      - name: Upload Windows binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: mote-bin-windows-${{ github.sha }}
+          retention-days: 1
+          compression-level: 1
+          path: |
+            dist/cross/windows-amd64
+            dist/cross/assets
+
+      - name: Upload macOS binaries (arm64 + amd64)
+        uses: actions/upload-artifact@v7
+        with:
+          name: mote-bin-darwin-${{ github.sha }}
+          retention-days: 1
+          compression-level: 1
+          path: |
+            dist/cross/darwin-arm64
+            dist/cross/darwin-amd64
+            dist/cross/assets
+
+      - name: Upload Linux binaries (amd64 + arm64)
+        uses: actions/upload-artifact@v7
+        with:
+          name: mote-bin-linux-${{ github.sha }}
+          retention-days: 1
+          compression-level: 1
+          path: |
+            dist/cross/linux-amd64
+            dist/cross/linux-arm64
+            dist/cross/assets
+
+      - name: Upload lightweight Linux mote-cli for atomic-publish
+        uses: actions/upload-artifact@v7
+        with:
+          name: mote-cli-linux-${{ github.sha }}
+          retention-days: 1
+          compression-level: 1
+          path: dist/cross/linux-amd64/mote-cli
+
+  gate-go-linux:
+    name: Gate · Arch, Changelog & Full Go Race Tests (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Run architecture, changelog & full Go race test gates
+        env:
+          CGO_ENABLED: "1"
+          MOTE_DISABLE_OS_KEYRING: "1"
+        run: |
+          go -C backend build -o /tmp/mote-cli ./cmd/mote-cli
+          /tmp/mote-cli arch check
+          /tmp/mote-cli changelog check
+          go -C backend test -race -count=1 ./...
+
+  gate-go-windows:
+    name: Gate · Windows Native Race Tests (DPAPI / Win32 / CLI)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
       - name: Ensure MinGW gcc on PATH for Go race detector
         run: |
           if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
-            $candidates = @("C:\msys64\mingw64\bin", "C:\mingw64\bin")
-            foreach ($dir in $candidates) {
+            foreach ($dir in @("C:\msys64\mingw64\bin", "C:\mingw64\bin")) {
               if (Test-Path (Join-Path $dir "gcc.exe")) {
                 $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
                 break
@@ -142,16 +225,35 @@ jobs:
             }
           }
 
-      - name: Install frontend dependencies
-        run: pnpm --dir web install --frozen-lockfile
-
-      - name: Pre-release architecture, changelog & Go race test gates
+      - name: Run Windows-native Go race tests (100% of //go:build windows packages)
         env:
           CGO_ENABLED: "1"
         run: |
-          go -C backend run ./cmd/mote-cli arch check
-          go -C backend run ./cmd/mote-cli changelog check
-          go -C backend test -race -count=1 ./...
+          go -C backend test -race -count=1 ./internal/core/platform ./internal/core/process ./internal/desktophost ./internal/feature/systools ./internal/feature/antigravity ./internal/cli
+
+  # ==================== Wave 2 (T≈45s 极薄原生打包端：零 Go SDK / 零 Node) ====================
+  package-windows:
+    name: Package Windows (DPAPI Smoke + ISCC + Portable + Sign)
+    needs: [prepare, build-web, cross-compile-hub]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Download shared web-dist
+        uses: actions/download-artifact@v8
+        with:
+          name: mote-release-web-dist-${{ github.sha }}
+          path: web/dist
+
+      - name: Download cross-compiled Windows binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: mote-bin-windows-${{ github.sha }}
+          path: dist/cross
 
       - name: Ensure Inno Setup 6
         run: |
@@ -166,52 +268,30 @@ jobs:
               "C:\Program Files\Inno Setup 6\ISCC.exe"
             ) | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
-          if (-not $iscc) {
-            throw "Inno Setup 6 (ISCC.exe) not found"
-          }
+          if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) not found" }
           "ISCC_EXE=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Build, DPAPI smoke-verify, sign MyGo update bundle & publish GitHub Release
+      - name: DPAPI smoke-verify & parallel package (Installer + Portable ZIP + Signed Update)
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
+          New-Item -ItemType Directory -Force -Path dist\windows | Out-Null
+          Copy-Item -Force dist\cross\windows-amd64\* dist\windows\
           $cliArgs = @(
-            "-C", "backend", "run", "./cmd/mote-cli",
-            "release", "publish-release",
-            "--no-bump",
-            "--rebuild",
-            "--skip-tests",
-            "--force-web",
+            "windows", "package-all",
+            "--version", "${{ needs.prepare.outputs.version }}",
             "--compression", "max",
-            "--overwrite-existing",
-            "--repo-owner", "${{ github.repository_owner }}",
-            "--repo-name", "${{ github.event.repository.name }}"
+            "--skip-tests",
+            "--skip-web",
+            "--skip-build"
           )
-          if ("${{ inputs.draft }}" -eq "true") { $cliArgs += "--draft" }
-          if ("${{ inputs.prerelease }}" -eq "true") { $cliArgs += "--prerelease" }
           if ("${{ inputs.force_update }}" -eq "true") { $cliArgs += "--force-update" }
-          if ("${{ inputs.dry_run }}" -eq "true") { $cliArgs += "--dry-run" }
-          & go @cliArgs
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-
-      - name: Build Windows portable ZIP archive
-        run: |
-          go -C backend run ./cmd/mote-cli windows build-portable --skip-build
-
-      - name: Attach Windows portable ZIP to GitHub Release
-        if: ${{ !inputs.dry_run }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $tag = "v$env:RELEASE_VERSION"
-          gh release upload $tag dist/installer/Mote-*-windows-amd64-portable.zip --clobber
+          & .\dist\windows\mote-cli.exe @cliArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Attest SLSA Build Provenance (Windows)
         if: ${{ !inputs.dry_run }}
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/windows/Mote.exe
@@ -219,61 +299,78 @@ jobs:
             dist/installer/Mote-Setup-*.exe
             dist/installer/Mote-*-windows-amd64-portable.zip
             dist/update/Mote-*-windows-amd64.tar.gz
-            dist/installer/SHA256SUMS.txt
 
-      - name: Upload Windows release artifacts archive
-        uses: actions/upload-artifact@v4
+      - name: Concurrently upload Windows assets & emit checksums metadata
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist\meta | Out-Null
+          $upArgs = @(
+            "release", "upload-assets",
+            "--release-id", "${{ needs.prepare.outputs.release_id }}",
+            "--upload-url", "${{ needs.prepare.outputs.upload_url }}",
+            "--repo-owner", "${{ github.repository_owner }}",
+            "--repo-name", "${{ github.event.repository.name }}",
+            "--overwrite-existing",
+            "--checksums-out", "dist/meta/checksums-windows.json"
+          )
+          if ("${{ inputs.dry_run }}" -eq "true") { $upArgs += "--dry-run" }
+          $upArgs += @(
+            "dist/installer/Mote-Setup-*.exe",
+            "dist/installer/Mote-*-windows-amd64-portable.zip",
+            "dist/update/Mote-*-windows-amd64.tar.gz"
+          )
+          & .\dist\windows\mote-cli.exe @upArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -Force dist\update\update-windows-amd64.json dist\meta\
+
+      - name: Upload lightweight Windows metadata
+        uses: actions/upload-artifact@v7
         with:
-          name: mote-release-windows-v${{ env.RELEASE_VERSION }}
-          retention-days: 30
-          path: |
-            dist/windows/Mote.exe
-            dist/windows/mote-cli.exe
-            dist/installer/Mote-Setup-*.exe
-            dist/installer/Mote-*-windows-amd64-portable.zip
-            dist/installer/SHA256SUMS.txt
-            dist/update/Mote-*-windows-amd64.tar.gz
-            dist/update/update-windows-amd64.json
+          name: mote-meta-windows-${{ github.sha }}
+          retention-days: 1
+          path: dist/meta
 
-  build-and-upload-macos:
-    name: macOS Release (arm64 + amd64)
-    needs: [build-web, build-and-publish-windows]
+  package-macos:
+    name: Package macOS (arm64 + amd64 · Zero-Go Thin Packager)
+    needs: [prepare, build-web, cross-compile-hub]
     runs-on: macos-15-intel
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+        uses: actions/checkout@v7
 
       - name: Download shared web-dist
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mote-release-web-dist-${{ github.sha }}
           path: web/dist
 
-      - name: Build macOS Mote.app, DMG & signed MyGo update bundles (arm64 + amd64)
+      - name: Download cross-compiled macOS binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: mote-bin-darwin-${{ github.sha }}
+          path: dist/cross
+
+      - name: Assemble, codesign, DMG & sign update bundles (arm64 + amd64)
         env:
           APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
           APPLE_NOTARY_PROFILE: ${{ secrets.APPLE_NOTARY_PROFILE }}
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
+          chmod +x dist/cross/darwin-arm64/* dist/cross/darwin-amd64/*
+          HOST_ARCH="amd64"
+          if [ "$(uname -m)" = "arm64" ]; then HOST_ARCH="arm64"; fi
+          MOTE_CLI="dist/cross/darwin-${HOST_ARCH}/mote-cli"
+          echo "MOTE_CLI=$MOTE_CLI" >> "$GITHUB_ENV"
+          echo "HOST_ARCH=$HOST_ARCH" >> "$GITHUB_ENV"
           FORCE_FLAG=""
           if [ "${{ inputs.force_update }}" = "true" ]; then FORCE_FLAG="--force-update"; fi
-          for ARCH in arm64 amd64; do
-            go -C backend run ./cmd/mote-cli macos build-dmg --arch "$ARCH" --skip-web
-            go -C backend run ./cmd/mote-cli release build-update-bundle --target "darwin-${ARCH}" --version "${{ needs.build-web.outputs.version }}" $FORCE_FLAG
-          done
+          "$MOTE_CLI" macos package-all --archs arm64,amd64 --skip-web --skip-build --version "${{ needs.prepare.outputs.version }}" $FORCE_FLAG
 
       - name: Smoke-verify macOS Mote.app bundle resource resolution (native)
         env:
           MOTE_DISABLE_OS_KEYRING: "1"
         run: |
-          HOST_ARCH="amd64"
-          if [ "$(uname -m)" = "arm64" ]; then HOST_ARCH="arm64"; fi
           TMP_DATA="$(mktemp -d)"
           OUT="$(dist/macos-${HOST_ARCH}/Mote.app/Contents/MacOS/Mote --smoke-verify --data-dir "$TMP_DATA")"
           echo "$OUT"
@@ -282,7 +379,7 @@ jobs:
 
       - name: Attest SLSA Build Provenance (macOS)
         if: ${{ !inputs.dry_run }}
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/installer/Mote-*-darwin-arm64.dmg
@@ -290,87 +387,83 @@ jobs:
             dist/update/Mote-*-darwin-arm64.tar.gz
             dist/update/Mote-*-darwin-amd64.tar.gz
 
-      - name: Attach macOS DMG & update feed to GitHub Release
-        if: ${{ !inputs.dry_run }}
+      - name: Concurrently upload macOS assets & emit checksums metadata
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v${{ needs.build-web.outputs.version }}"
-          gh release upload "$TAG" \
-            dist/installer/Mote-*-darwin-arm64.dmg \
-            dist/installer/Mote-*-darwin-amd64.dmg \
-            dist/update/Mote-*-darwin-arm64.tar.gz \
-            dist/update/Mote-*-darwin-amd64.tar.gz \
-            --clobber
-          gh release upload "$TAG" \
-            dist/update/update-darwin-arm64.json \
-            dist/update/update-darwin-amd64.json \
-            --clobber
+          mkdir -p dist/meta
+          DRY_FLAG=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then DRY_FLAG="--dry-run"; fi
+          "$MOTE_CLI" release upload-assets \
+            --release-id "${{ needs.prepare.outputs.release_id }}" \
+            --upload-url "${{ needs.prepare.outputs.upload_url }}" \
+            --repo-owner "${{ github.repository_owner }}" \
+            --repo-name "${{ github.event.repository.name }}" \
+            --overwrite-existing \
+            --checksums-out dist/meta/checksums-macos.json \
+            $DRY_FLAG \
+            "dist/installer/Mote-*-darwin-arm64.dmg" \
+            "dist/installer/Mote-*-darwin-amd64.dmg" \
+            "dist/update/Mote-*-darwin-arm64.tar.gz" \
+            "dist/update/Mote-*-darwin-amd64.tar.gz"
+          cp -f dist/update/update-darwin-*.json dist/meta/
 
-      - name: Upload macOS release archive
-        uses: actions/upload-artifact@v4
+      - name: Upload lightweight macOS metadata
+        uses: actions/upload-artifact@v7
         with:
-          name: mote-release-macos-v${{ needs.build-web.outputs.version }}
-          retention-days: 30
-          path: |
-            dist/installer/Mote-*-darwin-arm64.dmg
-            dist/installer/Mote-*-darwin-amd64.dmg
-            dist/update/Mote-*-darwin-arm64.tar.gz
-            dist/update/Mote-*-darwin-amd64.tar.gz
-            dist/update/update-darwin-arm64.json
-            dist/update/update-darwin-amd64.json
-            dist/installer/mote.rb
+          name: mote-meta-macos-${{ github.sha }}
+          retention-days: 1
+          path: dist/meta
 
-  build-and-upload-linux:
-    name: Linux Release (${{ matrix.arch }})
-    needs: [build-web, build-and-publish-windows]
+  package-linux:
+    name: Package Linux (amd64 + arm64 · Single-Host Parallel)
+    needs: [prepare, build-web, cross-compile-hub]
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
+        uses: actions/checkout@v7
 
       - name: Download shared web-dist
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mote-release-web-dist-${{ github.sha }}
           path: web/dist
 
-      - name: Install rpmbuild and appimagetool
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y rpm
-          if [ "${{ matrix.arch }}" = "amd64" ]; then
-            curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o /tmp/appimagetool
-            chmod +x /tmp/appimagetool
-            sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
-          fi
+      - name: Download cross-compiled Linux binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: mote-bin-linux-${{ github.sha }}
+          path: dist/cross
 
-      - name: Build Linux .deb, .rpm, .AppImage & signed MyGo update bundle
+      - name: Restore cached appimagetool
+        id: cache-appimage
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/mote-tools/appimagetool
+          key: appimagetool-x86_64-v1
+
+      - name: Ensure rpmbuild and appimagetool
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends rpm
+          mkdir -p ~/.cache/mote-tools
+          if [ ! -x ~/.cache/mote-tools/appimagetool ]; then
+            curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o ~/.cache/mote-tools/appimagetool
+            chmod +x ~/.cache/mote-tools/appimagetool
+          fi
+          sudo install -m 0755 ~/.cache/mote-tools/appimagetool /usr/local/bin/appimagetool
+
+      - name: Parallel package Linux .deb, .rpm, .AppImage & signed update bundles (amd64 + arm64)
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
-          go -C backend run ./cmd/mote-cli linux build-deb --arch ${{ matrix.arch }} --skip-web
-          go -C backend run ./cmd/mote-cli linux build-rpm --arch ${{ matrix.arch }} --skip-web
-          if [ "${{ matrix.arch }}" = "amd64" ]; then
-            ARCH=x86_64 go -C backend run ./cmd/mote-cli linux build-appimage --arch ${{ matrix.arch }} --skip-web
-          fi
+          chmod +x dist/cross/linux-amd64/* dist/cross/linux-arm64/*
           FORCE_FLAG=""
           if [ "${{ inputs.force_update }}" = "true" ]; then FORCE_FLAG="--force-update"; fi
-          go -C backend run ./cmd/mote-cli release build-update-bundle --target linux-${{ matrix.arch }} --version "${{ needs.build-web.outputs.version }}" $FORCE_FLAG
+          dist/cross/linux-amd64/mote-cli linux package-all --archs amd64,arm64 --skip-web --skip-build --version "${{ needs.prepare.outputs.version }}" $FORCE_FLAG
 
       - name: Smoke-verify Linux mote binary (amd64 native)
-        if: matrix.arch == 'amd64'
         env:
           MOTE_DISABLE_OS_KEYRING: "1"
         run: |
@@ -380,96 +473,122 @@ jobs:
           echo "$OUT" | grep -q "MOTE_SMOKE_OK"
           rm -rf "$TMP_DATA"
 
-      - name: Attest SLSA Build Provenance (Linux amd64)
-        if: ${{ !inputs.dry_run && matrix.arch == 'amd64' }}
-        uses: actions/attest-build-provenance@v2
+      - name: Attest SLSA Build Provenance (Linux amd64 + arm64)
+        if: ${{ !inputs.dry_run }}
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/installer/mote_*_amd64.deb
+            dist/installer/mote_*_arm64.deb
             dist/installer/mote-*.rpm
             dist/installer/Mote-*-linux-amd64.AppImage
             dist/update/Mote-*-linux-amd64.tar.gz
-
-      - name: Attest SLSA Build Provenance (Linux arm64)
-        if: ${{ !inputs.dry_run && matrix.arch == 'arm64' }}
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: |
-            dist/installer/mote_*_arm64.deb
-            dist/installer/mote-*.rpm
             dist/update/Mote-*-linux-arm64.tar.gz
 
-      - name: Attach Linux packages & update feed to GitHub Release
-        if: ${{ !inputs.dry_run }}
+      - name: Concurrently upload Linux assets & emit checksums metadata
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v${{ needs.build-web.outputs.version }}"
-          gh release upload "$TAG" dist/installer/mote_*_${{ matrix.arch }}.deb dist/installer/mote-*.rpm dist/update/Mote-*-linux-${{ matrix.arch }}.tar.gz --clobber
-          if ls dist/installer/Mote-*-linux-${{ matrix.arch }}.AppImage >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/installer/Mote-*-linux-${{ matrix.arch }}.AppImage --clobber
-          fi
-          gh release upload "$TAG" dist/update/update-linux-${{ matrix.arch }}.json --clobber
+          mkdir -p dist/meta
+          DRY_FLAG=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then DRY_FLAG="--dry-run"; fi
+          dist/cross/linux-amd64/mote-cli release upload-assets \
+            --release-id "${{ needs.prepare.outputs.release_id }}" \
+            --upload-url "${{ needs.prepare.outputs.upload_url }}" \
+            --repo-owner "${{ github.repository_owner }}" \
+            --repo-name "${{ github.event.repository.name }}" \
+            --overwrite-existing \
+            --checksums-out dist/meta/checksums-linux.json \
+            $DRY_FLAG \
+            "dist/installer/mote_*_amd64.deb" \
+            "dist/installer/mote_*_arm64.deb" \
+            "dist/installer/mote-*.rpm" \
+            "dist/installer/Mote-*-linux-amd64.AppImage" \
+            "dist/update/Mote-*-linux-amd64.tar.gz" \
+            "dist/update/Mote-*-linux-arm64.tar.gz"
+          cp -f dist/update/update-linux-*.json dist/meta/
 
-      - name: Upload Linux release archive
-        uses: actions/upload-artifact@v4
+      - name: Upload lightweight Linux metadata
+        uses: actions/upload-artifact@v7
         with:
-          name: mote-release-linux-${{ matrix.arch }}-v${{ needs.build-web.outputs.version }}
-          retention-days: 30
-          path: |
-            dist/installer/mote_*_${{ matrix.arch }}.deb
-            dist/installer/mote-*.rpm
-            dist/installer/Mote-*-linux-${{ matrix.arch }}.AppImage
-            dist/update/Mote-*-linux-${{ matrix.arch }}.tar.gz
-            dist/update/update-linux-${{ matrix.arch }}.json
+          name: mote-meta-linux-${{ github.sha }}
+          retention-days: 1
+          path: dist/meta
 
-  finalize-release:
-    name: Finalize 3-OS SHA256SUMS & Homebrew Cask
-    needs: [build-web, build-and-publish-windows, build-and-upload-macos, build-and-upload-linux]
+  # ==================== Wave 3 (零 220MB 下载汇总 + 最终 SHA256SUMS 验签 + 原子转正) ====================
+  atomic-publish:
+    name: Atomic Publish (Merge SHA256SUMS, SLSA Attest & Flip Live)
+    needs: [prepare, gate-go-linux, gate-go-windows, package-windows, package-macos, package-linux]
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - name: Download lightweight platform checksums & update manifests
+        uses: actions/download-artifact@v8
         with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-
-      - name: Download all release artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: dist/all-release-artifacts
+          pattern: mote-meta-*-${{ github.sha }}
+          path: dist/meta
           merge-multiple: true
 
-      - name: Generate merged SHA256SUMS.txt & real-SHA Homebrew Cask
-        run: |
-          mkdir -p dist/final-manifests
-          find dist/all-release-artifacts -maxdepth 3 -type f \( \
-            -name "Mote-Setup-*.exe" \
-            -o -name "*-portable.zip" \
-            -o -name "*.dmg" \
-            -o -name "*.deb" \
-            -o -name "*.rpm" \
-            -o -name "*.AppImage" \
-            -o -name "Mote-*.tar.gz" \
-          \) -exec cp -f {} dist/final-manifests/ \;
-          go -C backend run ./cmd/mote-cli release finalize-manifests --dir "$PWD/dist/final-manifests" --version "${{ needs.build-web.outputs.version }}"
+      - name: Download lightweight Linux mote-cli
+        uses: actions/download-artifact@v8
+        with:
+          name: mote-cli-linux-${{ github.sha }}
+          path: dist/bin
 
-      - name: Upload merged SHA256SUMS.txt & mote.rb to GitHub Release
-        if: ${{ !inputs.dry_run }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Merge 3-OS SHA256SUMS.txt & real-SHA Homebrew Cask (zero artifact download)
         run: |
-          TAG="v${{ needs.build-web.outputs.version }}"
-          gh release upload "$TAG" dist/final-manifests/SHA256SUMS.txt dist/final-manifests/mote.rb --clobber
+          chmod +x dist/bin/mote-cli
+          dist/bin/mote-cli release atomic-publish \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --checksums "dist/meta/checksums-*.json" \
+            --out-dir dist/final-manifests \
+            --expected-count 14
+
+      - name: Attest SLSA Build Provenance (Final Merged SHA256SUMS.txt)
+        if: ${{ !inputs.dry_run }}
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/final-manifests/SHA256SUMS.txt
+
+      - name: Upload final manifests & atomically publish Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ARGS=(
+            release atomic-publish
+            --publish
+            --version "${{ needs.prepare.outputs.version }}"
+            --release-id "${{ needs.prepare.outputs.release_id }}"
+            --upload-url "${{ needs.prepare.outputs.upload_url }}"
+            --repo-owner "${{ github.repository_owner }}"
+            --repo-name "${{ github.event.repository.name }}"
+            --checksums "dist/meta/checksums-*.json"
+            --manifest-dir dist/meta
+            --out-dir dist/final-manifests
+            --expected-count 14
+          )
+          if [ "${{ inputs.draft }}" = "true" ]; then ARGS+=(--keep-draft); fi
+          if [ "${{ inputs.prerelease }}" = "true" ]; then ARGS+=(--prerelease); fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS+=(--dry-run); fi
+          dist/bin/mote-cli "${ARGS[@]}"
+
+      - name: Publish Step Summary & Archive Manifests
+        run: |
+          {
+            echo "### Mote v${{ needs.prepare.outputs.version }} Release Checksums (14 Binaries/Installers + 7 Manifests)"
+            echo '```'
+            cat dist/final-manifests/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload finalized manifests archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: mote-release-manifests-v${{ needs.build-web.outputs.version }}
+          name: mote-release-manifests-v${{ needs.prepare.outputs.version }}
           retention-days: 30
           path: |
             dist/final-manifests/SHA256SUMS.txt
             dist/final-manifests/mote.rb
+            dist/meta/update-*.json

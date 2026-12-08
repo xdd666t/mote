@@ -31,6 +31,7 @@ type Plugin struct {
 	AgyManifestBaseURL   string
 	AgyAllowLoopbackTest bool
 	AgyRunner            agyCLIRunner
+	TaskResumeRunner     agTaskResumeRunnerFunc
 
 	oauthDiscoveryMu   sync.Mutex
 	discoveredID       string
@@ -48,6 +49,13 @@ type Plugin struct {
 
 	agyProbeMu    sync.Mutex
 	agyProbeCache *agyCLIProbeCache
+
+	agyVerMu      sync.Mutex
+	agyVerBin     string
+	agyVerSize    int64
+	agyVerModNano int64
+	agyVerChecked bool
+	agyVerErr     *agyCLIQuotaError
 
 	agyInstallMu  sync.Mutex
 	agyInstallJob *agyCLIInstallJob
@@ -82,6 +90,7 @@ var (
 	_ spi.UsageCycleCapable      = (*Plugin)(nil)
 	_ spi.UsageModelGroupCapable = (*Plugin)(nil)
 	_ spi.AutoGuardCapable       = (*Plugin)(nil)
+	_ spi.TaskResumeCapable      = (*Plugin)(nil)
 	_ spi.TransferCapable        = (*Plugin)(nil)
 	_ spi.SettingsCapable        = (*Plugin)(nil)
 	_ spi.CustomRPCCapable       = (*Plugin)(nil)

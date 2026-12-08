@@ -35,7 +35,6 @@ var (
 	_ spi.CheckinCapable         = (*Plugin)(nil)
 	_ spi.InstanceCapable        = (*Plugin)(nil)
 	_ spi.InstanceProcessCapable = (*Plugin)(nil)
-	_ spi.AutoGuardCapable       = (*Plugin)(nil)
 	_ spi.TransferCapable        = (*Plugin)(nil)
 	_ spi.CockpitImportCapable   = (*Plugin)(nil)
 	_ spi.CockpitExportCapable   = (*Plugin)(nil)

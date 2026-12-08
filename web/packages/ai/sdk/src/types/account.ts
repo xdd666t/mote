@@ -6,6 +6,7 @@ import type {
   ManagedInstance,
   ProxyBindingConfig,
   ProxyProfileView,
+  TaskResumeResult,
   WakeupTask,
 } from "./infra";
 
@@ -39,6 +40,8 @@ export interface PlatformDescriptor {
   readonly supportsLive: boolean;
   readonly supportsMulti: boolean;
   readonly supportsWakeup: boolean;
+  readonly supportsTaskResume?: boolean;
+  readonly autoSwitchUnsupported?: boolean;
   readonly partitions?: readonly PathKeySpec[];
   readonly pathKeys?: readonly PathKeySpec[];
 }
@@ -73,6 +76,7 @@ export interface AccountProjection {
   readonly secondaryMetric?: string;
   readonly resetAtMs?: number;
   readonly resetHint?: string;
+  readonly expiresAtMs?: number;
   readonly quotaChips?: readonly QuotaChip[];
   readonly statusWarning?: string;
   readonly groupId?: string;
@@ -215,6 +219,7 @@ export interface PlatformSnapshot<
   readonly accountFingerprints: Readonly<Record<string, string>>;
   readonly platformProxy?: ProxyBindingConfig;
   readonly oauthSession?: OAuthSessionView;
+  readonly lastTaskResume?: TaskResumeResult;
   readonly updatedAtMs: number;
 }
 

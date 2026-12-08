@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { BellRing, CalendarCheck2, Layers, Search, Users, X } from "lucide-react";
+import { AlarmClock, CalendarCheck2, Layers, Repeat, Search, Users, X } from "lucide-react";
 import { MoteIconButton, MotePopover } from "@mote/core-design-system";
 import type { PlatformSubTab } from "@mote/ai-sdk";
 
@@ -10,6 +10,8 @@ export interface PlatformSubTabContext {
   readonly accountsCount: number;
   readonly instancesCount: number;
   readonly wakeupCount: number;
+  readonly hideAutomationTab?: boolean;
+  readonly showWakeupTab?: boolean;
   readonly onChangeSubTab: (tab: PlatformSubTab) => void;
 }
 
@@ -74,7 +76,12 @@ export const PlatformSubTabs: React.FC<{ readonly context: PlatformSubTabContext
       [
         { id: "accounts", label: "账号", icon: <Users size={11} /> },
         { id: "instances", label: "多开", icon: <Layers size={11} /> },
-        { id: "automation", label: "守护", icon: <BellRing size={11} /> },
+        ...(context.hideAutomationTab
+          ? []
+          : [{ id: "automation" as const, label: "自动切号", icon: <Repeat size={11} /> }]),
+        ...(context.showWakeupTab
+          ? [{ id: "wakeup" as const, label: "定时唤醒", icon: <AlarmClock size={11} /> }]
+          : []),
       ] as readonly { id: PlatformSubTab; label: string; icon: React.ReactNode }[]
     ).map((tab) => {
       const active = context.activeSubTab === tab.id;

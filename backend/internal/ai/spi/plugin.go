@@ -209,6 +209,12 @@ type AutoGuardCapable interface {
 	EvaluateAutoGuard(ctx context.Context, accs []StoredAccount, activeID string, nowMs int64) AutoSwitchDecision
 }
 
+// TaskResumeCapable 是支持「自动切号后无缝续跑中断任务」的平台可选扩展。
+type TaskResumeCapable interface {
+	CaptureActiveTaskContext(ctx context.Context, nowMs int64) (*TaskResumeContext, bool)
+	ResumeInterruptedTask(ctx context.Context, prev *TaskResumeContext, opts TaskResumeOptions) TaskResumeResult
+}
+
 type TransferCapable interface {
 	ClaimImportItem(raw map[string]any, hint string) (UpsertAccountCmd, bool, error)
 	SanitizeExportAccount(acc PortableAccount, mode string) PortableAccount

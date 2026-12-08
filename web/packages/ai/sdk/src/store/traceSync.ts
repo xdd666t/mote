@@ -36,6 +36,8 @@ export function parsePlatformSubTab(raw: string | null | undefined): PlatformSub
       return "instances";
     case "automation":
       return "automation";
+    case "wakeup":
+      return "wakeup";
     default:
       return "accounts";
   }

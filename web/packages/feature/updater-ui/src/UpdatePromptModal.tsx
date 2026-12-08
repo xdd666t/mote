@@ -129,7 +129,7 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
         )}
       </div>
 
-      {/* 主体：实时状态横幅 + 进度条 + 更新日志 */}
+      {/* 主体：实时状态横幅 + 更新日志 */}
       <div className="flex flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4">
         <div
           data-testid={`updater-phase-${statusKind}`}
@@ -139,28 +139,6 @@ export const UpdatePromptModalContent: React.FC<UpdatePromptModalContentProps> =
           {statusIcon}
           <span className="break-words">{view.statusBannerText}</span>
         </div>
-
-        {statusKind === "downloading" && (
-          <div className="flex flex-col gap-1.5">
-            <div
-              className="h-2 w-full overflow-hidden rounded-full"
-              style={{ backgroundColor: "var(--mote-surface-subtle)" }}
-            >
-              <div
-                data-testid="updater-progress-bar"
-                className="h-full rounded-full transition-[width] duration-200"
-                style={{
-                  width: `${view.progressPercent}%`,
-                  backgroundColor: "var(--mote-accent)",
-                }}
-              />
-            </div>
-            <div className="flex justify-between font-mono text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              <span>Ed25519 签名安全校验已启用</span>
-              <span>{view.progressPercent}%</span>
-            </div>
-          </div>
-        )}
 
         <div className="flex flex-col gap-1.5">
           <div className="text-xs font-semibold" style={{ color: "var(--mote-text-secondary)" }}>

@@ -1,4 +1,4 @@
-import type { LiveQuotaWindowMeta } from "@mote/ai-sdk";
+import type { AutoSwitchGuardTunables, LiveQuotaWindowMeta } from "@mote/ai-sdk";
 
 export interface CodexPayload {
   readonly authMode?: "oauth" | "apikey";
@@ -35,13 +35,14 @@ export interface CodexQuota {
   readonly updatedAt: number;
 }
 
-export interface CodexAutoSwitchConfig {
+export interface CodexAutoSwitchConfig extends AutoSwitchGuardTunables {
   readonly alertEnabled: boolean;
   readonly autoSwitchEnabled: boolean;
   readonly primaryThreshold: number;
   readonly secondaryThreshold: number;
   readonly scopeMode: "all" | "group" | "selected";
   readonly candidateGroupId?: string;
+  readonly candidateAccountIds?: readonly string[];
   readonly restartOnAutoSwitch: boolean;
 }
 

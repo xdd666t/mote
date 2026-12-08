@@ -42,6 +42,14 @@ type Coordinator struct {
 
 	autoGuardMu    sync.Mutex
 	autoSwitchLast map[string]int64
+	autoFailUntil  map[string]int64
+
+	taskResumeMu     sync.Mutex
+	lastTaskResume   map[string]spi.TaskResumeResult
+	resumeRelayTrack map[string]resumeRelayCounter
+
+	guardRefreshMu   sync.Mutex
+	guardRefreshLast map[string]time.Time
 
 	liveMu         sync.Mutex
 	resetTriggered map[string]int64
@@ -53,6 +61,7 @@ type Coordinator struct {
 	bgWG       *sync.WaitGroup
 	schedWake  chan struct{}
 	activeWake chan struct{}
+	guardWake  chan struct{}
 	checkinWk  chan struct{}
 	wakeupWk   chan struct{}
 	liveWk     chan struct{}
@@ -67,18 +76,23 @@ func NewCoordinator(repo *store.Repository, env *hostenv.Env, host HostPort, bgC
 		repo:           repo,
 		env:            env,
 		host:           host,
-		Safety:         NewSwitchSafety(repo, env),
-		liveLog:        liveLog,
-		autoSwitchLast: make(map[string]int64),
-		resetTriggered: make(map[string]int64),
-		preGuardLast:   make(map[string]int64),
-		bgCtx:          bgCtx,
-		bgWG:           bgWG,
-		schedWake:      make(chan struct{}, 1),
-		activeWake:     make(chan struct{}, 1),
-		checkinWk:      make(chan struct{}, 1),
-		wakeupWk:       make(chan struct{}, 1),
-		liveWk:         make(chan struct{}, 1),
+		Safety:           NewSwitchSafety(repo, env),
+		liveLog:          liveLog,
+		autoSwitchLast:   make(map[string]int64),
+		autoFailUntil:    make(map[string]int64),
+		lastTaskResume:   make(map[string]spi.TaskResumeResult),
+		resumeRelayTrack: make(map[string]resumeRelayCounter),
+		guardRefreshLast: make(map[string]time.Time),
+		resetTriggered:   make(map[string]int64),
+		preGuardLast:     make(map[string]int64),
+		bgCtx:            bgCtx,
+		bgWG:             bgWG,
+		schedWake:        make(chan struct{}, 1),
+		activeWake:       make(chan struct{}, 1),
+		guardWake:        make(chan struct{}, 1),
+		checkinWk:        make(chan struct{}, 1),
+		wakeupWk:         make(chan struct{}, 1),
+		liveWk:           make(chan struct{}, 1),
 	}
 }
 
@@ -98,6 +112,7 @@ func (c *Coordinator) StartAll() {
 	}
 	c.spawn(c.runFullRefreshLoop)
 	c.spawn(c.runActiveRefreshLoop)
+	c.spawn(c.runAdaptiveGuardLoop)
 	c.spawn(c.runCheckinLoop)
 	c.spawn(c.runWakeupLoop)
 	c.spawn(c.runLiveQuotaLoop)
@@ -118,6 +133,7 @@ func (c *Coordinator) spawn(fn func()) {
 func (c *Coordinator) WakeAll() {
 	wakeChan(c.schedWake)
 	wakeChan(c.activeWake)
+	wakeChan(c.guardWake)
 	wakeChan(c.checkinWk)
 	wakeChan(c.wakeupWk)
 	wakeChan(c.liveWk)

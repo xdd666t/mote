@@ -96,10 +96,20 @@ type AutoSwitchConfig struct {
 	WeeklyThreshold     int      `json:"weeklyThreshold"`
 	GeminiThreshold     int      `json:"geminiThreshold"`
 	ClaudeThreshold     int      `json:"claudeThreshold"`
-	ScopeMode           string   `json:"scopeMode"`
-	CandidateGroupID    string   `json:"candidateGroupId,omitempty"`
-	CandidateAccountIDs []string `json:"candidateAccountIds,omitempty"`
-	RestartOnAutoSwitch bool     `json:"restartOnAutoSwitch"`
+	ScopeMode             string   `json:"scopeMode"`
+	CandidateGroupID      string   `json:"candidateGroupId,omitempty"`
+	CandidateAccountIDs   []string `json:"candidateAccountIds,omitempty"`
+	SelectionStrategy     string   `json:"selectionStrategy,omitempty"`     // fefo | max_quota | priority
+	CooldownSeconds       int      `json:"cooldownSeconds,omitempty"`       // 10..600, 默认 30
+	UrgentBypassCooldown  *bool    `json:"urgentBypassCooldown,omitempty"`  // 默认 true
+	MinCandidateRemaining int      `json:"minCandidateRemaining,omitempty"` // 0..95
+	FailQuarantineMinutes int      `json:"failQuarantineMinutes,omitempty"` // 1..60, 默认 5
+	AutoResumeEnabled     bool     `json:"autoResumeEnabled,omitempty"`
+	AutoResumeMode        string   `json:"autoResumeMode,omitempty"` // auto | direct_only | handoff_only
+	AutoResumePrompt      string   `json:"autoResumePrompt,omitempty"`
+	AutoResumeMaxRelays   int      `json:"autoResumeMaxRelays,omitempty"`
+	AutoResumeIncludeGit  *bool    `json:"autoResumeIncludeGit,omitempty"`
+	RestartOnAutoSwitch   bool     `json:"restartOnAutoSwitch"`
 }
 
 const MinSmartRefreshCooldownSec = 180
@@ -194,7 +204,8 @@ func DefaultSettings() Settings {
 		AutoSwitch: AutoSwitchConfig{
 			ClaudeEnabled: true, GeminiEnabled: true,
 			FiveHourThreshold: 15, WeeklyThreshold: 15,
-			GeminiThreshold: 15, ClaudeThreshold: 15, ScopeMode: "all", RestartOnAutoSwitch: true,
+			GeminiThreshold: 15, ClaudeThreshold: 15, ScopeMode: "all",
+			SelectionStrategy: spi.AutoSwitchStrategyFEFO, RestartOnAutoSwitch: true,
 		},
 		SmartRefresh: PresetSmartRefreshSettings("balanced"),
 		SyncIDE: true,
@@ -221,6 +232,9 @@ func NormalizeSettings(in Settings) Settings {
 	default:
 		in.AutoSwitch.ScopeMode = "all"
 	}
+	in.AutoSwitch.SelectionStrategy = spi.NormalizeAutoSwitchSelectionStrategy(in.AutoSwitch.SelectionStrategy)
+	in.AutoSwitch.AutoResumeMode = spi.NormalizeTaskResumeMode(in.AutoSwitch.AutoResumeMode)
+	in.AutoSwitch.AutoResumeMaxRelays = spi.ClampTaskResumeMaxRelays(in.AutoSwitch.AutoResumeMaxRelays)
 	sr := &in.SmartRefresh
 	prof := strings.ToLower(strings.TrimSpace(sr.Profile))
 	if prof != "balanced" && prof != "sensitive" && prof != "conservative" && prof != "custom" {
@@ -282,8 +296,9 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		SupportsOAuth:   true,
 		SupportsUsage:   true,
 		SupportsLive:    true,
-		SupportsMulti:   true,
-		SupportsWakeup:  true,
+		SupportsMulti:      true,
+		SupportsWakeup:     true,
+		SupportsTaskResume: true,
 		PathKeys: []spi.PathKeySpec{
 			{Key: "antigravity", Label: "Antigravity Desktop 路径"},
 			{Key: "antigravity_ide", Label: "Antigravity IDE 路径"},
@@ -465,101 +480,6 @@ func (p *Plugin) ProjectSummary(accs []spi.StoredAccount, activeID string, nowMs
 	return hostenv.BuildStandardSummary(PlatformID, accs, activeID, func(a spi.StoredAccount) spi.AccountProjection {
 		return p.ProjectAccount(a, nowMs)
 	})
-}
-
-func resolveAGBucketGuardThreshold(b QuotaBucket, cfg AutoSwitchConfig) (threshold int, active bool) {
-	gl := strings.ToLower(b.Group + " " + b.Key)
-	isClaude := strings.Contains(gl, "claude") || strings.Contains(gl, "3p")
-	isGemini := strings.Contains(gl, "gemini") || strings.Contains(gl, "carbon")
-	if isClaude && !cfg.ClaudeEnabled {
-		return 0, false
-	}
-	if isGemini && !cfg.GeminiEnabled {
-		return 0, false
-	}
-	threshold = cfg.FiveHourThreshold
-	if strings.EqualFold(b.Period, "weekly") && cfg.WeeklyThreshold > 0 {
-		threshold = cfg.WeeklyThreshold
-	}
-	if isClaude && cfg.ClaudeThreshold > 0 {
-		threshold = cfg.ClaudeThreshold
-	} else if isGemini && cfg.GeminiThreshold > 0 {
-		threshold = cfg.GeminiThreshold
-	}
-	return threshold, threshold > 0
-}
-
-func matchAGAuthoritativeLowReason(q *Quota, cfg AutoSwitchConfig, nowMs int64) string {
-	effList := computeEffectiveAntigravityBuckets(q, nowMs, true)
-	for _, eb := range effList {
-		th, ok := resolveAGBucketGuardThreshold(eb.Bucket, cfg)
-		if !ok {
-			continue
-		}
-		if eb.Percentage <= th {
-			return fmt.Sprintf("%s 余量 %d%% ≤ %d%%", spi.NonEmptyOr(eb.Bucket.Label, eb.Bucket.Key), eb.Percentage, th)
-		}
-	}
-	return ""
-}
-
-func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount, activeID string, nowMs int64) spi.AutoSwitchDecision {
-	cfg := p.loadSettings(ctx).AutoSwitch
-	if !cfg.AutoSwitchEnabled || len(accs) < 2 {
-		return spi.AutoSwitchDecision{}
-	}
-	var cur *spi.StoredAccount
-	for i := range accs {
-		if accs[i].ID == activeID {
-			cur = &accs[i]
-			break
-		}
-	}
-	if cur == nil {
-		return spi.AutoSwitchDecision{}
-	}
-	reason := matchAGAuthoritativeLowReason(decodeQuota(*cur), cfg, nowMs)
-	if reason == "" {
-		return spi.AutoSwitchDecision{}
-	}
-	curScore := p.ProjectAccount(*cur, nowMs).Score
-	bestID := ""
-	bestScore := curScore
-	for _, a := range accs {
-		if a.ID == activeID {
-			continue
-		}
-		proj := p.ProjectAccount(a, nowMs)
-		if !proj.EligibleForAuto {
-			continue
-		}
-		if cfg.ScopeMode == "group" && (cfg.CandidateGroupID == "" || a.GroupID != cfg.CandidateGroupID) {
-			continue
-		}
-		if cfg.ScopeMode == "selected" {
-			ok := false
-			for _, id := range cfg.CandidateAccountIDs {
-				if id == a.ID {
-					ok = true
-					break
-				}
-			}
-			if !ok {
-				continue
-			}
-		}
-		if matchAGAuthoritativeLowReason(decodeQuota(a), cfg, nowMs) != "" {
-			continue
-		}
-		if proj.Score > bestScore {
-			bestScore = proj.Score
-			bestID = a.ID
-		}
-	}
-	if bestID == "" {
-		return spi.AutoSwitchDecision{}
-	}
-	return spi.AutoSwitchDecision{ShouldSwitch: true, CandidateID: bestID, Reason: reason, Restart: cfg.RestartOnAutoSwitch}
 }
 
 func toneForPct(pct int) string {

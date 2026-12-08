@@ -17,6 +17,7 @@ import {
   AutoGuardNumberField,
   AutoGuardScopeSelector,
   AutoGuardSettingCard,
+  AutoGuardStrategySelector,
   AutoGuardToggleRow,
 } from "@mote/ai-workbench";
 import { AntigravityCliFloatingCard } from "./AntigravityCliFloatingCard";
@@ -182,6 +183,7 @@ export const AntigravityAutoGuardSection: React.FC<{
     fiveHourThreshold: 15,
     weeklyThreshold: 15,
     scopeMode: "all",
+    selectionStrategy: "fefo",
     restartOnAutoSwitch: true,
     ...(ctx.settings.autoSwitch ?? {}),
   };
@@ -203,6 +205,8 @@ export const AntigravityAutoGuardSection: React.FC<{
     autoSwitch.weeklyThreshold,
     autoSwitch.scopeMode,
     autoSwitch.candidateGroupId,
+    autoSwitch.candidateAccountIds,
+    autoSwitch.selectionStrategy,
     autoSwitch.restartOnAutoSwitch,
   ]);
 
@@ -234,7 +238,7 @@ export const AntigravityAutoGuardSection: React.FC<{
   };
 
   return (
-    <div className="grid gap-3 md:grid-cols-2">
+    <div className="grid gap-3 lg:grid-cols-2">
       <AutoGuardSettingCard>
         <AutoGuardToggleRow
           title="低额时自动切换最优备用号"
@@ -296,8 +300,20 @@ export const AntigravityAutoGuardSection: React.FC<{
         <AutoGuardScopeSelector
           scopeMode={draft.scopeMode}
           groupId={draft.candidateGroupId ?? ""}
+          selectedAccountIds={draft.candidateAccountIds ?? []}
           groups={ctx.groups}
-          onChange={(scopeMode, candidateGroupId) => patchImmediate({ scopeMode, candidateGroupId })}
+          accounts={ctx.accounts}
+          onChange={(scopeMode, candidateGroupId, candidateAccountIds) =>
+            patchImmediate({
+              scopeMode,
+              candidateGroupId,
+              ...(candidateAccountIds ? { candidateAccountIds } : {}),
+            })
+          }
+        />
+        <AutoGuardStrategySelector
+          value={draft.selectionStrategy ?? "fefo"}
+          onChange={(selectionStrategy) => patchImmediate({ selectionStrategy })}
         />
       </AutoGuardSettingCard>
     </div>

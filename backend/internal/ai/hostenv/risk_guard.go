@@ -29,6 +29,7 @@ type RiskGuardState struct {
 	platformBackoff   map[string]RiskCooldownEntry
 	lastAutoRefresh   map[string]time.Time
 	lastForegroundRef map[string]time.Time
+	lastAdaptiveGuard map[string]time.Time
 }
 
 func NewRiskGuardState() *RiskGuardState {
@@ -37,6 +38,7 @@ func NewRiskGuardState() *RiskGuardState {
 		platformBackoff:   make(map[string]RiskCooldownEntry),
 		lastAutoRefresh:   make(map[string]time.Time),
 		lastForegroundRef: make(map[string]time.Time),
+		lastAdaptiveGuard: make(map[string]time.Time),
 	}
 }
 
@@ -103,6 +105,42 @@ func (g *RiskGuardState) MarkForegroundRefreshAttempt(platformID, accountID stri
 	key := g.accountKey(platformID, accountID)
 	g.mu.Lock()
 	g.lastForegroundRef[key] = now
+	g.mu.Unlock()
+}
+
+// CanAdaptiveGuardRefresh 检查自适应自动切号守卫是否允许执行活跃号刷新：
+// 严格遵守平台级与账号级限流退避（429/风控绝不旁路），允许在低额临界区下探至 60s 间隔。
+func (g *RiskGuardState) CanAdaptiveGuardRefresh(platformID, accountID string, now time.Time, minInterval time.Duration) (bool, string) {
+	if g == nil {
+		return true, ""
+	}
+	if minInterval < MinForegroundActiveRefreshInterval {
+		minInterval = MinForegroundActiveRefreshInterval
+	}
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	key := g.accountKey(plat, accountID)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if p, ok := g.platformBackoff[plat]; ok && now.Before(p.Until) {
+		return false, p.Reason
+	}
+	if a, ok := g.accountCooldown[key]; ok && now.Before(a.Until) {
+		return false, a.Reason
+	}
+	if last, ok := g.lastAdaptiveGuard[key]; ok && now.Sub(last) < minInterval {
+		return false, "adaptive_guard_interval"
+	}
+	return true, ""
+}
+
+func (g *RiskGuardState) MarkAdaptiveGuardRefresh(platformID, accountID string, now time.Time) {
+	if g == nil {
+		return
+	}
+	key := g.accountKey(platformID, accountID)
+	g.mu.Lock()
+	g.lastAdaptiveGuard[key] = now
 	g.mu.Unlock()
 }
 

@@ -69,16 +69,26 @@ type Quota struct {
 	UpdatedAt              int64                    `json:"updatedAt"`
 }
 
-// AutoSwitchConfig 是 Codex 专属 5h/7d 双阈值自动切号守卫配置。
+// AutoSwitchConfig 是 Codex 专属 5h/7d 双阈值自动切号配置。
 type AutoSwitchConfig struct {
 	AlertEnabled        bool     `json:"alertEnabled"`
 	AutoSwitchEnabled   bool     `json:"autoSwitchEnabled"`
 	PrimaryThreshold    int      `json:"primaryThreshold"`
 	SecondaryThreshold  int      `json:"secondaryThreshold"`
-	ScopeMode           string   `json:"scopeMode"` // all | group | selected
-	CandidateGroupID    string   `json:"candidateGroupId,omitempty"`
-	CandidateAccountIDs []string `json:"candidateAccountIds,omitempty"`
-	RestartOnAutoSwitch bool     `json:"restartOnAutoSwitch"`
+	ScopeMode             string   `json:"scopeMode"` // all | group | selected
+	CandidateGroupID      string   `json:"candidateGroupId,omitempty"`
+	CandidateAccountIDs   []string `json:"candidateAccountIds,omitempty"`
+	SelectionStrategy     string   `json:"selectionStrategy,omitempty"`     // fefo | max_quota | priority
+	CooldownSeconds       int      `json:"cooldownSeconds,omitempty"`       // 10..600, 默认 30
+	UrgentBypassCooldown  *bool    `json:"urgentBypassCooldown,omitempty"`  // 默认 true
+	MinCandidateRemaining int      `json:"minCandidateRemaining,omitempty"` // 0..95
+	FailQuarantineMinutes int      `json:"failQuarantineMinutes,omitempty"` // 1..60, 默认 5
+	AutoResumeEnabled     bool     `json:"autoResumeEnabled,omitempty"`
+	AutoResumeMode        string   `json:"autoResumeMode,omitempty"` // auto | direct_only | handoff_only
+	AutoResumePrompt      string   `json:"autoResumePrompt,omitempty"`
+	AutoResumeMaxRelays   int      `json:"autoResumeMaxRelays,omitempty"`
+	AutoResumeIncludeGit  *bool    `json:"autoResumeIncludeGit,omitempty"`
+	RestartOnAutoSwitch   bool     `json:"restartOnAutoSwitch"`
 }
 
 const MinCodexSmartRefreshCooldownSec = 90
@@ -132,6 +142,7 @@ func DefaultSettings() Settings {
 			PrimaryThreshold:    15,
 			SecondaryThreshold:  10,
 			ScopeMode:           "all",
+			SelectionStrategy:   spi.AutoSwitchStrategyFEFO,
 			RestartOnAutoSwitch: true,
 		},
 		SmartRefresh: CodexSmartRefreshSettings{
@@ -157,6 +168,9 @@ func NormalizeSettings(in Settings) Settings {
 	default:
 		in.AutoSwitch.ScopeMode = "all"
 	}
+	in.AutoSwitch.SelectionStrategy = spi.NormalizeAutoSwitchSelectionStrategy(in.AutoSwitch.SelectionStrategy)
+	in.AutoSwitch.AutoResumeMode = spi.NormalizeTaskResumeMode(in.AutoSwitch.AutoResumeMode)
+	in.AutoSwitch.AutoResumeMaxRelays = spi.ClampTaskResumeMaxRelays(in.AutoSwitch.AutoResumeMaxRelays)
 	sr := &in.SmartRefresh
 	if sr.Drop5hPct <= 0 {
 		sr.Drop5hPct = 12
@@ -224,8 +238,9 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		SupportsOAuth:   true,
 		SupportsUsage:   true,
 		SupportsLive:    true,
-		SupportsWakeup:  true,
-		SupportsMulti:   true,
+		SupportsWakeup:     true,
+		SupportsMulti:      true,
+		SupportsTaskResume: true,
 		PathKeys: []spi.PathKeySpec{
 			{Key: "codex", Label: "Codex Desktop / CLI 路径"},
 		},
@@ -397,6 +412,12 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 			proj.RecommendReason = fmt.Sprintf("7d %d%%", wPct)
 		}
 	}
+	if expMs := parseCodexSubscriptionUntilMs(pl.SubscriptionActiveUntil); expMs > 0 {
+		proj.ExpiresAtMs = expMs
+		if expMs > nowMs && expMs-nowMs <= 3*24*3600*1000 {
+			proj.ExpiringSoon = true
+		}
+	}
 	return proj
 }
 
@@ -404,101 +425,6 @@ func (p *Plugin) ProjectSummary(accs []spi.StoredAccount, activeID string, nowMs
 	return hostenv.BuildStandardSummary(PlatformID, accs, activeID, func(a spi.StoredAccount) spi.AccountProjection {
 		return p.ProjectAccount(a, nowMs)
 	})
-}
-
-func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount, activeID string, nowMs int64) spi.AutoSwitchDecision {
-	cfg := p.loadSettings(ctx).AutoSwitch
-	if !cfg.AutoSwitchEnabled || len(accs) < 2 {
-		return spi.AutoSwitchDecision{}
-	}
-	var cur *spi.StoredAccount
-	for i := range accs {
-		if accs[i].ID == activeID {
-			cur = &accs[i]
-			break
-		}
-	}
-	if cur == nil {
-		return spi.AutoSwitchDecision{}
-	}
-	if decodePayload(*cur).AuthMode == "apikey" {
-		return spi.AutoSwitchDecision{}
-	}
-	qCur := decodeQuota(*cur)
-	if qCur == nil {
-		return spi.AutoSwitchDecision{}
-	}
-	hPct := codexRemoteAnchorPct(qCur.HourlyPercentage, qCur.HourlyRemotePercentage, qCur.HourlyLive)
-	if qCur.HourlyResetAt > 0 && nowMs >= qCur.HourlyResetAt && (qCur.HourlyLive == nil || !qCur.HourlyLive.AnchorFromReset) {
-		hPct = 100
-	}
-	wPct := codexRemoteAnchorPct(qCur.WeeklyPercentage, qCur.WeeklyRemotePercentage, qCur.WeeklyLive)
-	if qCur.WeeklyResetAt > 0 && nowMs >= qCur.WeeklyResetAt && (qCur.WeeklyLive == nil || !qCur.WeeklyLive.AnchorFromReset) {
-		wPct = 100
-	}
-	reason := ""
-	if qCur.HourlyPresent && cfg.PrimaryThreshold > 0 && hPct <= cfg.PrimaryThreshold {
-		reason = fmt.Sprintf("Codex 5h 余量 %d%% ≤ %d%%", hPct, cfg.PrimaryThreshold)
-	} else if qCur.WeeklyPresent && cfg.SecondaryThreshold > 0 && wPct <= cfg.SecondaryThreshold {
-		reason = fmt.Sprintf("Codex 7d 余量 %d%% ≤ %d%%", wPct, cfg.SecondaryThreshold)
-	}
-	if reason == "" {
-		return spi.AutoSwitchDecision{}
-	}
-
-	bestID := ""
-	bestScore := p.ProjectAccount(*cur, nowMs).Score
-	for _, a := range accs {
-		if a.ID == activeID {
-			continue
-		}
-		proj := p.ProjectAccount(a, nowMs)
-		if !proj.EligibleForAuto {
-			continue
-		}
-		if !matchCodexScope(a, cfg) {
-			continue
-		}
-		qa := decodeQuota(a)
-		if qa == nil {
-			continue
-		}
-		chP := codexRemoteAnchorPct(qa.HourlyPercentage, qa.HourlyRemotePercentage, qa.HourlyLive)
-		cwP := codexRemoteAnchorPct(qa.WeeklyPercentage, qa.WeeklyRemotePercentage, qa.WeeklyLive)
-		if (qa.HourlyPresent && cfg.PrimaryThreshold > 0 && chP <= cfg.PrimaryThreshold) ||
-			(qa.WeeklyPresent && cfg.SecondaryThreshold > 0 && cwP <= cfg.SecondaryThreshold) {
-			continue
-		}
-		if proj.Score > bestScore {
-			bestScore = proj.Score
-			bestID = a.ID
-		}
-	}
-	if bestID == "" {
-		return spi.AutoSwitchDecision{}
-	}
-	return spi.AutoSwitchDecision{
-		ShouldSwitch: true,
-		CandidateID:  bestID,
-		Reason:       reason,
-		Restart:      cfg.RestartOnAutoSwitch,
-	}
-}
-
-func matchCodexScope(acc spi.StoredAccount, cfg AutoSwitchConfig) bool {
-	switch cfg.ScopeMode {
-	case "group":
-		return cfg.CandidateGroupID != "" && acc.GroupID == cfg.CandidateGroupID
-	case "selected":
-		for _, id := range cfg.CandidateAccountIDs {
-			if id == acc.ID {
-				return true
-			}
-		}
-		return false
-	default:
-		return true
-	}
 }
 
 func toneForPct(pct int) string {

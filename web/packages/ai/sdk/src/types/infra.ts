@@ -1,4 +1,32 @@
-export interface PercentAutoSwitchConfig {
+export type AutoSwitchSelectionStrategy = "fefo" | "max_quota" | "priority";
+export type TaskResumeMode = "auto" | "direct_only" | "handoff_only";
+
+export interface TaskResumeResult {
+  readonly attempted: boolean;
+  readonly succeeded: boolean;
+  readonly mode: "direct_resume" | "handoff_relay" | "circuit_open" | "skipped" | "failed" | string;
+  readonly sessionId?: string;
+  readonly workspaceDir?: string;
+  readonly message?: string;
+  readonly error?: string;
+  readonly relayCount?: number;
+  readonly executedAtMs?: number;
+}
+
+export interface AutoSwitchGuardTunables {
+  readonly selectionStrategy?: AutoSwitchSelectionStrategy;
+  readonly cooldownSeconds?: number;
+  readonly urgentBypassCooldown?: boolean;
+  readonly minCandidateRemaining?: number;
+  readonly failQuarantineMinutes?: number;
+  readonly autoResumeEnabled?: boolean;
+  readonly autoResumeMode?: TaskResumeMode;
+  readonly autoResumePrompt?: string;
+  readonly autoResumeMaxRelays?: number;
+  readonly autoResumeIncludeGit?: boolean;
+}
+
+export interface PercentAutoSwitchConfig extends AutoSwitchGuardTunables {
   readonly alertEnabled: boolean;
   readonly autoSwitchEnabled: boolean;
   readonly threshold: number;

@@ -289,13 +289,6 @@ func (p *Plugin) ProjectSummary(accs []spi.StoredAccount, activeID string, nowMs
 	})
 }
 
-func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount, activeID string, nowMs int64) spi.AutoSwitchDecision {
-	cfg := p.loadSettings(ctx).AutoSwitch
-	return hostenv.EvaluatePercentAutoGuard(cfg, accs, activeID, func(a spi.StoredAccount) spi.AccountProjection {
-		return p.ProjectAccount(a, nowMs)
-	}, "Grok CLI")
-}
-
 func (p *Plugin) ShouldAutoRefreshAccount(_ context.Context, acc spi.StoredAccount, force bool) bool {
 	pl := decodePayload(acc)
 	if pl.AuthMode == AuthModeAPIKey {

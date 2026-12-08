@@ -154,14 +154,19 @@ type Quota struct {
 }
 
 type AlertConfig struct {
-	AlertEnabled        bool     `json:"alertEnabled"`
-	AutoSwitchEnabled   bool     `json:"autoSwitchEnabled"`
-	CreditLeftThreshold float64  `json:"creditLeftThreshold"`
-	ExpiryWarningHours  int      `json:"expiryWarningHours"`
-	ScopeMode           string   `json:"scopeMode"`
-	CandidateGroupID    string   `json:"candidateGroupId,omitempty"`
-	CandidateAccountIDs []string `json:"candidateAccountIds,omitempty"`
-	RestartOnAutoSwitch bool     `json:"restartOnAutoSwitch"`
+	AlertEnabled          bool     `json:"alertEnabled"`
+	AutoSwitchEnabled     bool     `json:"autoSwitchEnabled"`
+	CreditLeftThreshold   float64  `json:"creditLeftThreshold"`
+	ExpiryWarningHours    int      `json:"expiryWarningHours"`
+	ScopeMode             string   `json:"scopeMode"`
+	CandidateGroupID      string   `json:"candidateGroupId,omitempty"`
+	CandidateAccountIDs   []string `json:"candidateAccountIds,omitempty"`
+	SelectionStrategy     string   `json:"selectionStrategy,omitempty"`     // fefo | max_quota | priority
+	CooldownSeconds       int      `json:"cooldownSeconds,omitempty"`       // 10..600, 默认 30
+	UrgentBypassCooldown  *bool    `json:"urgentBypassCooldown,omitempty"`  // 默认 true
+	MinCandidateRemaining int      `json:"minCandidateRemaining,omitempty"` // 0..95 (%)
+	FailQuarantineMinutes int      `json:"failQuarantineMinutes,omitempty"` // 1..60, 默认 5
+	RestartOnAutoSwitch   bool     `json:"restartOnAutoSwitch"`
 }
 
 type AutoCheckinConfig struct {
@@ -180,7 +185,7 @@ func DefaultSettings() Settings {
 	return Settings{
 		Alert: AlertConfig{
 			AlertEnabled: true, CreditLeftThreshold: 50, ExpiryWarningHours: 24,
-			ScopeMode: "all", RestartOnAutoSwitch: true,
+			ScopeMode: "all", SelectionStrategy: spi.AutoSwitchStrategyFEFO, RestartOnAutoSwitch: true,
 		},
 		AutoCheckin: AutoCheckinConfig{Enabled: false, StartTime: "08:30", EndTime: "10:30"},
 	}
@@ -199,6 +204,7 @@ func NormalizeSettings(in Settings) Settings {
 	default:
 		in.Alert.ScopeMode = "all"
 	}
+	in.Alert.SelectionStrategy = spi.NormalizeAutoSwitchSelectionStrategy(in.Alert.SelectionStrategy)
 	if strings.TrimSpace(in.AutoCheckin.StartTime) == "" {
 		in.AutoCheckin.StartTime = "08:30"
 	}
@@ -348,6 +354,7 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		}
 		if q.NextExpiryAt > nowMs {
 			proj.ResetAtMs = q.NextExpiryAt
+			proj.ExpiresAtMs = q.NextExpiryAt
 			proj.ResetHint = "过期 " + hostenv.FormatShortResetDuration(q.NextExpiryAt-nowMs)
 		}
 		if !q.DosageNormal && q.DosageMessage != "" && proj.StatusWarning == "" {
@@ -403,7 +410,7 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 		return spi.AutoSwitchDecision{}
 	}
 	curPart := decodePayload(*cur).Partition
-	bestID, bestLeft := "", -1.0
+	cands := make([]spi.AutoGuardCandidate, 0, len(accs)-1)
 	for _, a := range accs {
 		if a.ID == activeID {
 			continue
@@ -430,26 +437,42 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 				continue
 			}
 		}
-		candLeft := 0.0
-		if cq := decodeQuota(a); cq != nil {
-			if cq.Unlimited {
-				candLeft = 1e9
-			} else {
-				candLeft = cq.TotalLeft
-			}
+		cq := decodeQuota(a)
+		if cq == nil {
+			continue
 		}
-		if candLeft > bestLeft && candLeft > cfg.CreditLeftThreshold && candLeft > q.TotalLeft {
-			bestLeft = candLeft
-			bestID = a.ID
+		candLeft := cq.TotalLeft
+		if cq.Unlimited {
+			candLeft = 1e9
 		}
+		if candLeft <= cfg.CreditLeftThreshold || candLeft <= q.TotalLeft {
+			continue
+		}
+		if minCand := spi.ClampMinCandidateRemaining(cfg.MinCandidateRemaining); minCand > 0 && !cq.Unlimited && proj.RemainingPct != nil && *proj.RemainingPct < minCand {
+			continue
+		}
+		cands = append(cands, spi.AutoGuardCandidate{
+			ID:          a.ID,
+			Score:       candLeft,
+			ExpiresAtMs: cq.NextExpiryAt,
+			Priority:    a.Priority,
+			Unlimited:   cq.Unlimited,
+			Expiring:    cq.Expiring24h > 0,
+		})
 	}
-	if bestID == "" {
+	ranked := spi.RankAutoGuardCandidates(cfg.SelectionStrategy, cands, nowMs)
+	if len(ranked) == 0 {
 		return spi.AutoSwitchDecision{}
 	}
 	return spi.AutoSwitchDecision{
-		ShouldSwitch: true, CandidateID: bestID,
-		Reason:  fmt.Sprintf("WorkBuddy 剩余积分 %.0f 低于阈值 %.0f", q.TotalLeft, cfg.CreditLeftThreshold),
-		Restart: cfg.RestartOnAutoSwitch,
+		ShouldSwitch:      true,
+		CandidateID:       ranked[0],
+		CandidateIDs:      ranked,
+		Reason:            fmt.Sprintf("WorkBuddy 剩余积分 %.0f ≤ 阈值 %.0f", q.TotalLeft, cfg.CreditLeftThreshold),
+		Restart:           cfg.RestartOnAutoSwitch,
+		Urgent:            q.TotalLeft <= 0 && spi.EffectiveUrgentBypass(cfg.UrgentBypassCooldown),
+		CooldownSec:       cfg.CooldownSeconds,
+		FailQuarantineMin: cfg.FailQuarantineMinutes,
 	}
 }
 

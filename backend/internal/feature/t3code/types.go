@@ -134,8 +134,9 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		Order:           115,
 		DefaultPinned:   false,
 		SupportsOAuth:   false,
-		SupportsCheckin: false,
-		SupportsMulti:   true,
+		SupportsCheckin:       false,
+		SupportsMulti:         true,
+		AutoSwitchUnsupported: true,
 		PathKeys: []spi.PathKeySpec{
 			{Key: PlatformID, Label: "T3 Code 客户端路径"},
 		},

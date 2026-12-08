@@ -19,24 +19,26 @@ concurrency:
 jobs:
   verify-web-and-gates:
     name: Gates & Shared Web Build
+    # 封版提交由同 SHA 的 release.yml 承担更严格的全量门禁与发布，避免双跑争抢算力。
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'chore(release): bump version') }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
           version: 12.23.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -45,22 +47,26 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm --dir web install --frozen-lockfile
 
-      - name: Architecture & changelog gates
+      - name: Architecture, changelog & parallel frontend verification + build
         run: |
-          go -C backend run ./cmd/mote-cli arch check
-          go -C backend run ./cmd/mote-cli changelog check
-
-      - name: Frontend typecheck, unit tests & production build
-        run: |
-          pnpm --dir web typecheck
-          pnpm --dir web test
-          pnpm --dir web build
+          go -C backend build -o /tmp/mote-cli ./cmd/mote-cli
+          /tmp/mote-cli arch check & PID_ARCH=$!
+          /tmp/mote-cli changelog check & PID_CL=$!
+          pnpm --dir web typecheck & PID_TC=$!
+          pnpm --dir web test & PID_TEST=$!
+          pnpm --dir web exec vite build & PID_BUILD=$!
+          wait $PID_ARCH
+          wait $PID_CL
+          wait $PID_TC
+          wait $PID_TEST
+          wait $PID_BUILD
 
       - name: Upload shared web-dist artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mote-web-dist-${{ github.sha }}
           retention-days: 1
+          compression-level: 1
           path: web/dist
 
   verify-and-build-windows:
@@ -73,25 +79,19 @@ jobs:
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - name: Download shared web-dist
+        uses: actions/download-artifact@v8
         with:
-          version: 12.23.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
+          name: mote-web-dist-${{ github.sha }}
+          path: web/dist
 
       - name: Ensure MinGW gcc on PATH for Go race detector
         run: |
@@ -104,9 +104,6 @@ jobs:
               }
             }
           }
-
-      - name: Install frontend dependencies
-        run: pnpm --dir web install --frozen-lockfile
 
       - name: Go backend race tests (includes Windows DPAPI & SecretVault)
         env:
@@ -132,7 +129,7 @@ jobs:
           "ISCC_EXE=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Build Zero-CGO Mote.exe & mote-cli.exe, run DPAPI smoke-verify, and build installer
-        run: go -C backend run ./cmd/mote-cli windows build-installer --skip-tests --force-web --compression fast
+        run: go -C backend run ./cmd/mote-cli windows build-installer --skip-tests --skip-web --compression fast
 
       - name: Compute artifact SHA-256 summary
         run: |
@@ -156,7 +153,7 @@ jobs:
           $md -join "`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
       - name: Upload Windows CI artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mote-windows-ci-${{ github.sha }}
           retention-days: 14
@@ -172,16 +169,16 @@ jobs:
     runs-on: macos-15-intel
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
       - name: Download shared web-dist
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mote-web-dist-${{ github.sha }}
           path: web/dist
@@ -194,8 +191,9 @@ jobs:
 
       - name: Build Zero-CGO macOS Mote.app & DMG (arm64 + amd64)
         run: |
-          go -C backend run ./cmd/mote-cli macos build-dmg --arch arm64 --skip-web
-          go -C backend run ./cmd/mote-cli macos build-dmg --arch amd64 --skip-web
+          go -C backend build -o /tmp/mote-cli ./cmd/mote-cli
+          /tmp/mote-cli macos build-dmg --arch arm64 --skip-web
+          /tmp/mote-cli macos build-dmg --arch amd64 --skip-web
 
       - name: Smoke-verify macOS Mote.app bundle resource resolution (native)
         env:
@@ -210,7 +208,7 @@ jobs:
           rm -rf "$TMP_DATA"
 
       - name: Upload macOS CI artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mote-macos-ci-${{ github.sha }}
           retention-days: 14
@@ -229,16 +227,16 @@ jobs:
         arch: [amd64, arm64]
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
       - name: Download shared web-dist
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mote-web-dist-${{ github.sha }}
           path: web/dist
@@ -265,7 +263,7 @@ jobs:
           rm -rf "$TMP_DATA"
 
       - name: Upload Linux CI artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mote-linux-${{ matrix.arch }}-ci-${{ github.sha }}
           retention-days: 14
