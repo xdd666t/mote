@@ -1,10 +1,10 @@
 import React from "react";
-import { CalendarCheck2, ListOrdered, ShieldAlert, Sliders } from "lucide-react";
-import { MoteButton, MoteInput, MoteSwitch } from "@mote/core-design-system";
+import { ChevronDown, ChevronRight, ListOrdered, ShieldAlert, Sliders, Zap } from "lucide-react";
+import { MoteInput, MoteSwitch } from "@mote/core-design-system";
 import {
-  getAIPlatformPlugin,
   maskIdentity,
   type AccountGroup,
+  type AutoSwitchExecutionMode,
   type AutoSwitchGuardTunables,
   type AutoSwitchSelectionStrategy,
   type PercentAutoSwitchConfig,
@@ -19,10 +19,12 @@ export const DefaultPercentAutoSwitchConfig: PercentAutoSwitchConfig = {
   candidateGroupId: "",
   candidateAccountIds: [],
   selectionStrategy: "fefo",
+  executionMode: "turn_boundary",
   cooldownSeconds: 30,
   urgentBypassCooldown: true,
   minCandidateRemaining: 0,
   failQuarantineMinutes: 5,
+  autoResumeEnabled: true,
   restartOnAutoSwitch: true,
 };
 
@@ -32,103 +34,9 @@ export interface AutoCheckinBrief {
   readonly endTime: string;
 }
 
-export interface PlatformAutoGuardSectionProps {
-  readonly platform: string;
-  readonly config: PercentAutoSwitchConfig;
-  readonly autoCheckin?: AutoCheckinBrief;
-  readonly scopedGroups: readonly AccountGroup[];
-  readonly accounts?: readonly PublicAccountEnvelope[];
-  readonly privacyMode?: boolean;
-  readonly onPatchImmediate: (patch: Partial<PercentAutoSwitchConfig>) => void;
-  readonly onPatchDebounced: (patch: Partial<PercentAutoSwitchConfig>) => void;
-  readonly onOpenSettings: () => void;
-}
-
-export const PlatformAutoGuardSection: React.FC<PlatformAutoGuardSectionProps> = ({
-  platform,
-  config,
-  autoCheckin,
-  scopedGroups,
-  accounts = [],
-  privacyMode = false,
-  onPatchImmediate,
-  onPatchDebounced,
-  onOpenSettings,
-}) => {
-  const plugin = getAIPlatformPlugin(platform);
-  const label = plugin?.displayName ?? platform;
-  const switchDesc =
-    plugin?.autoGuardSwitchDesc ??
-    "自动跳过异常/需重登账号，按选号策略挑选最优健康备用号并支持多候选顺位接管";
-  const checkinLabel = plugin?.checkinTabLabel ?? label;
-
-  return (
-    <div className="grid gap-3 lg:grid-cols-2">
-      <AutoGuardSettingCard>
-        <AutoGuardToggleRow
-          title={`低额时自动切换最优 ${label} 备用号`}
-          desc={switchDesc}
-          checked={config.autoSwitchEnabled}
-          onChange={(v) => onPatchImmediate({ autoSwitchEnabled: v })}
-        />
-        <AutoGuardToggleRow
-          title={`自动切号时安全重启 ${label}`}
-          desc="切号写入本机凭据后关闭并重新拉起客户端"
-          checked={config.restartOnAutoSwitch}
-          onChange={(v) => onPatchImmediate({ restartOnAutoSwitch: v })}
-        />
-        <AutoGuardStrategySelector
-          value={config.selectionStrategy ?? "fefo"}
-          onChange={(selectionStrategy) => onPatchImmediate({ selectionStrategy })}
-        />
-      </AutoGuardSettingCard>
-
-      <AutoGuardSettingCard>
-        <AutoGuardNumberField
-          label="剩余配额触发阈值 (%)"
-          value={config.threshold}
-          min={1}
-          max={90}
-          onChange={(v) => onPatchDebounced({ threshold: v })}
-        />
-        <AutoGuardScopeSelector
-          scopeMode={config.scopeMode}
-          groupId={config.candidateGroupId ?? ""}
-          selectedAccountIds={config.candidateAccountIds ?? []}
-          groups={scopedGroups}
-          accounts={accounts}
-          privacyMode={privacyMode}
-          onChange={(scopeMode, candidateGroupId, candidateAccountIds) =>
-            onPatchImmediate({
-              scopeMode,
-              candidateGroupId,
-              ...(candidateAccountIds ? { candidateAccountIds } : {}),
-            })
-          }
-        />
-        {autoCheckin && (
-          <div
-            className="flex items-center justify-between gap-2 pt-2 text-xs"
-            style={{ borderTop: "1px solid var(--mote-border)" }}
-          >
-            <span className="inline-flex items-center gap-1.5" style={{ color: "var(--mote-text-secondary)" }}>
-              <CalendarCheck2 size={13} />
-              {checkinLabel} 错峰签到：
-              {autoCheckin.enabled ? `${autoCheckin.startTime} - ${autoCheckin.endTime}` : "未开启"}
-            </span>
-            <MoteButton size="sm" variant="secondary" onClick={onOpenSettings}>
-              配置签到窗口
-            </MoteButton>
-          </div>
-        )}
-      </AutoGuardSettingCard>
-    </div>
-  );
-};
-
 export const AutoGuardSettingCard: React.FC<{ readonly children: React.ReactNode }> = ({ children }) => (
   <div
-    className="flex flex-col gap-2.5 rounded-[11px] p-3"
+    className="flex flex-col gap-3 rounded-[12px] p-3.5"
     style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
   >
     {children}
@@ -206,7 +114,7 @@ export const AutoGuardScopeSelector: React.FC<{
     <div className="flex flex-col gap-1.5 text-xs">
       <span className="inline-flex items-center gap-1 font-medium" style={{ color: "var(--mote-text-secondary)" }}>
         <ShieldAlert size={12} />
-        自动切换候选范围
+        候选账号范围
       </span>
       <div className="flex items-center gap-1.5">
         <select
@@ -301,22 +209,9 @@ const STRATEGY_OPTIONS: readonly {
   readonly badge?: string;
   readonly desc: string;
 }[] = [
-  {
-    id: "fefo",
-    label: "防浪费优先",
-    badge: "推荐",
-    desc: "先烧即将重置短窗口与临期订阅",
-  },
-  {
-    id: "max_quota",
-    label: "满血续航",
-    desc: "始终切向剩余配额最高账号",
-  },
-  {
-    id: "priority",
-    label: "列表顺序",
-    desc: "严格按账号页拖拽顺序轮转",
-  },
+  { id: "fefo", label: "防浪费优先", badge: "推荐", desc: "先烧将重置与临期号" },
+  { id: "max_quota", label: "满血续航", desc: "切向剩余最高账号" },
+  { id: "priority", label: "列表顺序", desc: "按账号页顺序轮转" },
 ];
 
 export const AutoGuardStrategySelector: React.FC<{
@@ -327,14 +222,11 @@ export const AutoGuardStrategySelector: React.FC<{
     value === "max_quota" || value === "priority" ? value : "fefo";
   return (
     <div className="flex flex-col gap-1.5 text-xs" data-testid="guard-strategy-select" role="radiogroup" aria-label="候补选号策略">
-      <span
-        className="inline-flex items-center gap-1 font-medium"
-        style={{ color: "var(--mote-text-secondary)" }}
-      >
+      <span className="inline-flex items-center gap-1 font-medium" style={{ color: "var(--mote-text-secondary)" }}>
         <ListOrdered size={12} />
-        候补选号策略
+        选号策略
       </span>
-      <div className="grid gap-1.5 grid-cols-[repeat(auto-fit,minmax(112px,1fr))]">
+      <div className="grid grid-cols-3 gap-1.5">
         {STRATEGY_OPTIONS.map((opt) => {
           const active = normalized === opt.id;
           return (
@@ -344,14 +236,15 @@ export const AutoGuardStrategySelector: React.FC<{
               role="radio"
               aria-checked={active}
               data-testid={`guard-strategy-${opt.id}`}
+              title={opt.desc}
               onClick={() => onChange(opt.id)}
-              className="mote-focus-ring flex flex-col items-start gap-0.5 rounded-[9px] px-2.5 py-2 text-left cursor-pointer transition-colors"
+              className="mote-focus-ring flex flex-col items-start gap-0.5 rounded-[8px] px-2.5 py-2 text-left cursor-pointer transition-colors"
               style={{
                 backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
                 border: active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
               }}
             >
-              <div className="flex w-full items-center justify-between gap-1.5">
+              <div className="flex w-full items-center justify-between gap-1">
                 <span
                   className="whitespace-nowrap text-[11px] font-semibold"
                   style={{ color: active ? "var(--mote-accent)" : "var(--mote-text-primary)" }}
@@ -370,12 +263,88 @@ export const AutoGuardStrategySelector: React.FC<{
                   </span>
                 )}
               </div>
-              <span className="text-[10px] leading-tight" style={{ color: "var(--mote-text-tertiary)" }}>
+              <span className="line-clamp-1 text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
                 {opt.desc}
               </span>
             </button>
           );
         })}
+      </div>
+    </div>
+  );
+};
+
+const EXECUTION_MODE_OPTIONS: readonly {
+  readonly id: AutoSwitchExecutionMode;
+  readonly label: string;
+  readonly badge?: string;
+  readonly desc: string;
+}[] = [
+  {
+    id: "turn_boundary",
+    label: "回合结束切",
+    badge: "推荐",
+    desc: "低额缓冲带等本轮生成结束再切；未开桌面端自动免重启热切",
+  },
+  {
+    id: "hot_swap",
+    label: "免重启热切",
+    desc: "仅原子写盘并同步外设，不关闭客户端进程（<50ms 零中断）",
+  },
+  {
+    id: "immediate_restart",
+    label: "立即重启",
+    desc: "触阈即刻优雅停启桌面客户端以立即刷新内存登录态",
+  },
+];
+
+export const AutoGuardExecutionModeSelector: React.FC<{
+  readonly value: AutoSwitchExecutionMode;
+  readonly onChange: (mode: AutoSwitchExecutionMode) => void;
+}> = ({ value, onChange }) => {
+  const activeOpt = EXECUTION_MODE_OPTIONS.find((o) => o.id === value) ?? EXECUTION_MODE_OPTIONS[0];
+  return (
+    <div className="flex flex-col gap-1.5 text-xs" data-testid="guard-exec-mode-select" role="radiogroup" aria-label="切号执行方式">
+      <span className="inline-flex items-center gap-1 font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+        <Zap size={12} />
+        切号方式
+      </span>
+      <div className="grid grid-cols-3 gap-1.5">
+        {EXECUTION_MODE_OPTIONS.map((opt) => {
+          const active = value === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              data-testid={`guard-exec-${opt.id}`}
+              onClick={() => onChange(opt.id)}
+              className="mote-focus-ring flex items-center justify-center gap-1 rounded-[8px] px-2 py-2 text-[11px] font-semibold cursor-pointer transition-colors"
+              style={{
+                backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
+                color: active ? "var(--mote-accent)" : "var(--mote-text-primary)",
+                border: active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+              }}
+            >
+              <span className="whitespace-nowrap">{opt.label}</span>
+              {opt.badge && (
+                <span
+                  className="shrink-0 whitespace-nowrap rounded px-1 text-[9px] font-semibold"
+                  style={{
+                    backgroundColor: active ? "var(--mote-accent)" : "var(--mote-surface-subtle)",
+                    color: active ? "#FFFFFF" : "var(--mote-text-tertiary)",
+                  }}
+                >
+                  {opt.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+        {activeOpt.desc}
       </div>
     </div>
   );
@@ -387,10 +356,10 @@ interface PillOption<T extends number> {
 }
 
 const COOLDOWN_PRESETS: readonly PillOption<number>[] = [
-  { value: 15, label: "15s 极速" },
-  { value: 30, label: "30s 推荐" },
-  { value: 60, label: "60s 稳健" },
-  { value: 180, label: "180s 保守" },
+  { value: 15, label: "15s" },
+  { value: 30, label: "30s" },
+  { value: 60, label: "60s" },
+  { value: 180, label: "180s" },
 ];
 
 const MIN_CANDIDATE_PRESETS: readonly PillOption<number>[] = [
@@ -401,10 +370,10 @@ const MIN_CANDIDATE_PRESETS: readonly PillOption<number>[] = [
 ];
 
 const QUARANTINE_PRESETS: readonly PillOption<number>[] = [
-  { value: 2, label: "2 分钟" },
-  { value: 5, label: "5 分钟" },
-  { value: 15, label: "15 分钟" },
-  { value: 30, label: "30 分钟" },
+  { value: 2, label: "2m" },
+  { value: 5, label: "5m" },
+  { value: 15, label: "15m" },
+  { value: 30, label: "30m" },
 ];
 
 const CompactPillGroup: React.FC<{
@@ -434,7 +403,7 @@ const CompactPillGroup: React.FC<{
             data-testid={`${testIdPrefix}-${opt.value}`}
             aria-pressed={active}
             onClick={() => onChange(opt.value)}
-            className="mote-focus-ring inline-flex h-7 items-center rounded-[7px] px-2.5 text-[11px] font-medium cursor-pointer transition-colors"
+            className="mote-focus-ring inline-flex h-7 items-center rounded-[8px] px-2.5 text-[11px] font-medium cursor-pointer transition-colors"
             style={{
               backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
               color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
@@ -451,61 +420,85 @@ const CompactPillGroup: React.FC<{
 
 export const AutoGuardAdvancedSection: React.FC<{
   readonly tunables: AutoSwitchGuardTunables;
+  readonly open: boolean;
+  readonly onToggle: (nextOpen: boolean) => void;
   readonly onPatch: (patch: Partial<AutoSwitchGuardTunables>) => void;
-}> = ({ tunables, onPatch }) => {
+}> = ({ tunables, open, onToggle, onPatch }) => {
   const cooldown = tunables.cooldownSeconds && tunables.cooldownSeconds > 0 ? tunables.cooldownSeconds : 30;
   const minCand = tunables.minCandidateRemaining && tunables.minCandidateRemaining > 0 ? tunables.minCandidateRemaining : 0;
   const quarantine = tunables.failQuarantineMinutes && tunables.failQuarantineMinutes > 0 ? tunables.failQuarantineMinutes : 5;
   const urgentBypass = tunables.urgentBypassCooldown !== false;
 
+  const summaryText = `冷却 ${cooldown}s · 起跳 ${minCand > 0 ? `≥${minCand}%` : ">阈值"} · 隔离 ${quarantine}m · ${urgentBypass ? "归零急切" : "遵循冷却"}`;
+
   return (
     <div
       data-testid="guard-advanced-section"
-      className="flex flex-col gap-3 rounded-[11px] p-3"
+      className="rounded-[12px]"
       style={{
         backgroundColor: "var(--mote-surface-subtle)",
         border: "1px solid var(--mote-border)",
       }}
     >
-      <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-        <Sliders size={13} style={{ color: "var(--mote-accent)" }} />
-        <span>高级调度引擎护栏</span>
-      </div>
-
-      <div className="grid gap-3 lg:grid-cols-2">
-        <CompactPillGroup
-          title="切号成功后防抖冷却"
-          desc="仅在真正切号成功后生效；候选失败时立刻顺位降级不触发冷却"
-          value={cooldown}
-          options={COOLDOWN_PRESETS}
-          testIdPrefix="guard-cooldown"
-          onChange={(cooldownSeconds) => onPatch({ cooldownSeconds })}
-        />
-        <CompactPillGroup
-          title="候补最低起跳余量"
-          desc="拒绝切入残血备用号，保证每次切换后都拥有充足续航"
-          value={minCand}
-          options={MIN_CANDIDATE_PRESETS}
-          testIdPrefix="guard-min-cand"
-          onChange={(minCandidateRemaining) => onPatch({ minCandidateRemaining })}
-        />
-        <CompactPillGroup
-          title="失败候选临时隔离时长"
-          desc="某候补写盘或令牌失效时临时移出顺位，避免反复碰撞同一坏号"
-          value={quarantine}
-          options={QUARANTINE_PRESETS}
-          testIdPrefix="guard-quarantine"
-          onChange={(failQuarantineMinutes) => onPatch({ failQuarantineMinutes })}
-        />
-        <div className="flex items-center">
-          <AutoGuardToggleRow
-            title="配额归零紧急旁路防抖冷却"
-            desc="当前账号彻底耗尽 (0%) 时立即无视冷却完成接棒，拒绝干等"
-            checked={urgentBypass}
-            onChange={(urgentBypassCooldown) => onPatch({ urgentBypassCooldown })}
-          />
+      <button
+        type="button"
+        data-testid="guard-advanced-toggle"
+        aria-expanded={open}
+        onClick={() => onToggle(!open)}
+        className="mote-focus-ring flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left cursor-pointer"
+      >
+        <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          <Sliders size={12} style={{ color: "var(--mote-accent)" }} />
+          <span>高级护栏</span>
+          {!open && (
+            <span className="truncate text-[11px] font-normal" style={{ color: "var(--mote-text-tertiary)" }}>
+              · {summaryText}
+            </span>
+          )}
         </div>
-      </div>
+      </button>
+
+      {open && (
+        <div
+          data-testid="guard-advanced-body"
+          className="grid gap-3 px-3.5 pb-3.5 pt-2.5 lg:grid-cols-2"
+          style={{ borderTop: "1px solid var(--mote-border)" }}
+        >
+          <CompactPillGroup
+            title="切号成功后防抖冷却"
+            desc="仅在真正切号成功后生效；候选失败时立刻顺位降级不触发冷却"
+            value={cooldown}
+            options={COOLDOWN_PRESETS}
+            testIdPrefix="guard-cooldown"
+            onChange={(cooldownSeconds) => onPatch({ cooldownSeconds })}
+          />
+          <CompactPillGroup
+            title="候补最低起跳余量"
+            desc="拒绝切入残血备用号，保证每次切换后都拥有充足续航"
+            value={minCand}
+            options={MIN_CANDIDATE_PRESETS}
+            testIdPrefix="guard-min-cand"
+            onChange={(minCandidateRemaining) => onPatch({ minCandidateRemaining })}
+          />
+          <CompactPillGroup
+            title="失败候选临时隔离时长"
+            desc="某候补写盘或令牌失效时临时移出顺位，避免反复碰撞同一坏号"
+            value={quarantine}
+            options={QUARANTINE_PRESETS}
+            testIdPrefix="guard-quarantine"
+            onChange={(failQuarantineMinutes) => onPatch({ failQuarantineMinutes })}
+          />
+          <div className="flex items-center">
+            <AutoGuardToggleRow
+              title="配额归零紧急旁路冷却"
+              desc="当前账号耗尽 (0%) 或命中 429 时立即接棒"
+              checked={urgentBypass}
+              onChange={(urgentBypassCooldown) => onPatch({ urgentBypassCooldown })}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

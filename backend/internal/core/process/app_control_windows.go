@@ -26,28 +26,63 @@ const (
 	swShow    = 5
 	swRestore = 9
 	gwOwner   = 4
+	wmClose   = 0x0010
 )
 
 var (
-	ntdllDLL                     = windows.NewLazySystemDLL("ntdll.dll")
+	ntdllDLL                      = windows.NewLazySystemDLL("ntdll.dll")
 	procNtQueryInformationProcess = ntdllDLL.NewProc("NtQueryInformationProcess")
 
-	user32DLL                   = windows.NewLazySystemDLL("user32.dll")
-	procEnumWindows             = user32DLL.NewProc("EnumWindows")
+	user32DLL                    = windows.NewLazySystemDLL("user32.dll")
+	procEnumWindows              = user32DLL.NewProc("EnumWindows")
 	procGetWindowThreadProcessID = user32DLL.NewProc("GetWindowThreadProcessId")
-	procIsWindowVisible         = user32DLL.NewProc("IsWindowVisible")
-	procGetWindow               = user32DLL.NewProc("GetWindow")
-	procIsIconic                = user32DLL.NewProc("IsIconic")
-	procShowWindow              = user32DLL.NewProc("ShowWindow")
-	procBringWindowToTop        = user32DLL.NewProc("BringWindowToTop")
-	procSetForegroundWindow     = user32DLL.NewProc("SetForegroundWindow")
+	procIsWindowVisible          = user32DLL.NewProc("IsWindowVisible")
+	procGetWindow                = user32DLL.NewProc("GetWindow")
+	procIsIconic                 = user32DLL.NewProc("IsIconic")
+	procShowWindow               = user32DLL.NewProc("ShowWindow")
+	procBringWindowToTop         = user32DLL.NewProc("BringWindowToTop")
+	procSetForegroundWindow      = user32DLL.NewProc("SetForegroundWindow")
+	procPostMessageW             = user32DLL.NewProc("PostMessageW")
 
-	focusWindowMu          sync.Mutex
-	focusWindowPIDs        map[uint32]struct{}
-	focusWindowPrimaryHWND uintptr
+	focusWindowMu           sync.Mutex
+	focusWindowPIDs         map[uint32]struct{}
+	focusWindowPrimaryHWND  uintptr
 	focusWindowFallbackHWND uintptr
-	focusEnumCallback      = syscall.NewCallback(focusEnumWindowsProc)
+	focusEnumCallback       = syscall.NewCallback(focusEnumWindowsProc)
+
+	closeWindowMu       sync.Mutex
+	closeWindowPIDs     map[uint32]struct{}
+	closeWindowSent     int
+	closeEnumCallback   = syscall.NewCallback(closeEnumWindowsProc)
 )
+
+func closeEnumWindowsProc(hwnd uintptr, _ uintptr) uintptr {
+	var pid uint32
+	_, _, _ = procGetWindowThreadProcessID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	if _, ok := closeWindowPIDs[pid]; ok {
+		_, _, _ = procPostMessageW.Call(hwnd, wmClose, 0, 0)
+		closeWindowSent++
+	}
+	return 1
+}
+
+func postCloseToPIDsWindows(pids []uint32) int {
+	if len(pids) == 0 {
+		return 0
+	}
+	set := make(map[uint32]struct{}, len(pids))
+	for _, p := range pids {
+		set[p] = struct{}{}
+	}
+	closeWindowMu.Lock()
+	closeWindowPIDs = set
+	closeWindowSent = 0
+	_, _, _ = procEnumWindows.Call(closeEnumCallback, 0)
+	sent := closeWindowSent
+	closeWindowPIDs = nil
+	closeWindowMu.Unlock()
+	return sent
+}
 
 func configureDetachedCommand(cmd *exec.Cmd) {
 	if cmd == nil {
@@ -111,47 +146,38 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 		return roots, all
 	}
 
-	roots, all := collectTargets()
+	_, all := collectTargets()
 	if len(all) == 0 {
 		return nil
 	}
 	defer InvalidateProcessSnapshotCache()
 
-	// 1. 先按根进程发送温和整树退出（taskkill /PID <pid> /T），允许 Electron / IDE 正常刷盘退出
-	for _, pid := range roots {
-		cmd := exec.CommandContext(ctx, "taskkill", "/PID", strconv.FormatUint(uint64(pid), 10), "/T")
-		configurePlatformCommand(cmd)
-		_ = cmd.Run()
-	}
-
-	graceWindow := timeout / 2
-	if graceWindow > 2500*time.Millisecond {
-		graceWindow = 2500 * time.Millisecond
-	}
-	if graceWindow < 800*time.Millisecond {
-		graceWindow = 800 * time.Millisecond
-	}
-	graceDeadline := time.Now().Add(graceWindow)
-	for time.Now().Before(graceDeadline) {
-		_, rem := collectTargets()
-		if len(rem) == 0 {
-			return nil
+	// 1. 原生 Win32 向目标进程树顶层窗口投递 WM_CLOSE（零 taskkill.exe 子进程开销），允许 Electron / IDE 优雅刷盘退出。
+	sentClose := postCloseToPIDsWindows(all)
+	if sentClose > 0 {
+		graceWindow := timeout / 2
+		if graceWindow > 2200*time.Millisecond {
+			graceWindow = 2200 * time.Millisecond
 		}
-		if err := waitPIDsExitWindows(ctx, rem, graceDeadline); err != nil {
-			return err
+		if graceWindow < 600*time.Millisecond {
+			graceWindow = 600 * time.Millisecond
+		}
+		graceDeadline := time.Now().Add(graceWindow)
+		for time.Now().Before(graceDeadline) {
+			_, rem := collectTargets()
+			if len(rem) == 0 {
+				return nil
+			}
+			if err := waitPIDsExitWindows(ctx, rem, graceDeadline); err != nil {
+				return err
+			}
 		}
 	}
 
-	// 2. 仍存活的主进程/子进程统一按整树强制清零（taskkill /PID <pid> /T /F），彻底杜绝半死 Electron 残留
-	remRoots, remAll := collectTargets()
-	for _, pid := range remRoots {
-		cmd := exec.CommandContext(ctx, "taskkill", "/PID", strconv.FormatUint(uint64(pid), 10), "/T", "/F")
-		configurePlatformCommand(cmd)
-		_ = cmd.Run()
-	}
+	// 2. 仍存活的主进程/子进程直接经 Win32 TerminateProcess 整树清零，零外部子进程开销。
+	_, remAll := collectTargets()
 	forceDeadline := time.Now().Add(timeout)
 	for time.Now().Before(forceDeadline) {
-		_, remAll = collectTargets()
 		if len(remAll) == 0 {
 			time.Sleep(15 * time.Millisecond)
 			return nil
@@ -165,6 +191,7 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 		if err := waitPIDsExitWindows(ctx, remAll, forceDeadline); err != nil {
 			return err
 		}
+		_, remAll = collectTargets()
 	}
 	return nil
 }

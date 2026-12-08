@@ -210,7 +210,12 @@ func (p *Plugin) ResumeInterruptedTask(ctx context.Context, prev *spi.TaskResume
 		(mode == spi.TaskResumeModeAuto && !prev.AccountScoped && strings.TrimSpace(prev.SessionID) != "")
 	if tryDirect && strings.TrimSpace(prev.SessionID) != "" {
 		args := []string{"queue", "--thread", prev.SessionID, "--message", directPrompt, "--resume"}
-		if _, err := runner(ctx, cli.BinaryPath, args, prev.WorkspaceDir, false); err == nil {
+		out, err := runner(ctx, cli.BinaryPath, args, prev.WorkspaceDir, false)
+		// 修复 B7：codex queue --resume 在续跑失败时仍返回退出码 0 并打印 warning，必须检查输出内容避免假成功。
+		if err == nil && hasCodexResumeFailureWarning(out) {
+			err = fmt.Errorf("codex queue 返回续跑告警: %s", truncateRunes(out, 160))
+		}
+		if err == nil {
 			return spi.TaskResumeResult{
 				Attempted:    true,
 				Succeeded:    true,
@@ -242,7 +247,8 @@ func (p *Plugin) ResumeInterruptedTask(ctx context.Context, prev *spi.TaskResume
 	if strings.TrimSpace(prev.WorkspaceDir) != "" {
 		args = append(args, "--cd", prev.WorkspaceDir)
 	}
-	args = append(args, handoffPrompt)
+	// 修复 B7：显式声明 workspace-write 沙盒，避免 codex exec 落入默认 read-only 沙盒导致续跑无法修改代码。
+	args = append(args, "--sandbox", "workspace-write", handoffPrompt)
 	detail, err := runner(ctx, cli.BinaryPath, args, prev.WorkspaceDir, true)
 	if err != nil {
 		return spi.TaskResumeResult{
@@ -292,14 +298,36 @@ func (p *Plugin) runCodexResumeCommand(ctx context.Context, binary string, args 
 	if err != nil {
 		return "", err
 	}
+	combined := strings.TrimSpace(strings.TrimSpace(string(res.Stdout)) + "\n" + strings.TrimSpace(string(res.Stderr)))
 	if res.ExitCode != 0 {
 		msg := strings.TrimSpace(string(res.Stderr))
 		if msg == "" {
 			msg = strings.TrimSpace(string(res.Stdout))
 		}
-		return "", fmt.Errorf("exit %d: %s", res.ExitCode, truncateRunes(msg, 180))
+		return combined, fmt.Errorf("exit %d: %s", res.ExitCode, truncateRunes(msg, 180))
 	}
-	return "", nil
+	return combined, nil
+}
+
+func hasCodexResumeFailureWarning(out string) bool {
+	low := strings.ToLower(strings.TrimSpace(out))
+	if low == "" {
+		return false
+	}
+	for _, kw := range []string{
+		"warning:",
+		"failed to resume",
+		"could not resume",
+		"cannot resume",
+		"thread not found",
+		"session not found",
+		"unable to resume",
+	} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func collectWorkspaceGitStatus(ctx context.Context, dir string) string {

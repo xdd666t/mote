@@ -46,6 +46,7 @@ declare module "@mote/app-desktop-ipc" {
     "ai.updateGlobalSettings": { req: Record<string, unknown>; resp: Record<string, unknown> };
     "ai.getPlatformSettings": { req: { platform: string }; resp: Record<string, unknown> };
     "ai.updatePlatformSettings": { req: { platform: string; settings: Record<string, unknown> }; resp: Record<string, unknown> };
+    "ai.dryRunAutoSwitch": { req: { platform: string }; resp: Record<string, unknown> };
     "ai.upsertWakeupTask": { req: Record<string, unknown>; resp: Record<string, unknown> };
     "ai.deleteWakeupTask": { req: { platform: string; id: string }; resp: { ok: boolean } };
     "ai.runWakeupTaskNow": { req: { id: string }; resp: Record<string, unknown> };

@@ -70,6 +70,7 @@ func CoreContract() contract.FeatureContract {
 			{Method: "ai.updateGlobalSettings", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
 			{Method: "ai.getPlatformSettings", ReqTS: "{ platform: string }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.updatePlatformSettings", ReqTS: "{ platform: string; settings: Record<string, unknown> }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.dryRunAutoSwitch", ReqTS: "{ platform: string }", RespTS: "Record<string, unknown>"},
 
 			// 定时唤醒
 			{Method: "ai.upsertWakeupTask", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
@@ -171,6 +172,7 @@ func CoreContract() contract.FeatureContract {
 				"ai.launch_dialog_mode":          "restart",
 				"ai.launch_dialog_workdir":       "",
 				"ai.automation_show_history":     "false",
+				"ai.automation_advanced_open":    "false",
 			},
 			DynamicPrefixes: []string{
 				"ai.tab_filter_",

@@ -1,5 +1,6 @@
 import type { DisposableStoreApi } from "@mote/core-foundation";
 import type {
+  AutoSwitchDryRunResult,
   CheckinLogRecord,
   CheckinState,
   GlobalAISettings,
@@ -138,6 +139,7 @@ export interface AIStoreState {
   readonly updateGlobalSettings: (next: GlobalAISettings) => Promise<GlobalAISettings>;
   readonly togglePrivacyMode: () => Promise<boolean>;
   readonly updatePlatformSettings: (platform: string, settings: Record<string, unknown>) => Promise<PlatformSnapshot>;
+  readonly dryRunAutoSwitch: (platform: string) => Promise<AutoSwitchDryRunResult>;
   readonly setAccountProxy: (
     platform: string,
     accountId: string,

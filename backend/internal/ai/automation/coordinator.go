@@ -11,6 +11,7 @@ import (
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/ai/store"
 	"mote/backend/internal/ai/usage"
+	"mote/backend/internal/core/platform"
 )
 
 // RefreshTarget 描述一次刷新任务的目标平台、账号 ID 与展示名称。
@@ -55,6 +56,20 @@ type Coordinator struct {
 	resetTriggered map[string]int64
 	preGuardLast   map[string]int64
 
+	watchMu         sync.Mutex
+	watcher         *platform.FileWatcher
+	watcherActive   map[string]bool
+	watchSpecs      map[string][]spi.WatchDirSpec
+	lastSignalAt    map[string]int64
+	turnActiveUntil map[string]int64
+
+	prewarmMu       sync.Mutex
+	prewarmCache    map[string]prewarmEntry
+	prewarmInFlight map[string]bool
+
+	turnMu       sync.Mutex
+	pendingTurns map[string]*pendingTurnSwitch
+
 	tasks hostenv.TaskRegistry
 
 	bgCtx      context.Context
@@ -65,6 +80,7 @@ type Coordinator struct {
 	checkinWk  chan struct{}
 	wakeupWk   chan struct{}
 	liveWk     chan struct{}
+	watchWk    chan struct{}
 }
 
 func NewCoordinator(repo *store.Repository, env *hostenv.Env, host HostPort, bgCtx context.Context, bgWG *sync.WaitGroup) *Coordinator {
@@ -85,6 +101,13 @@ func NewCoordinator(repo *store.Repository, env *hostenv.Env, host HostPort, bgC
 		guardRefreshLast: make(map[string]time.Time),
 		resetTriggered:   make(map[string]int64),
 		preGuardLast:     make(map[string]int64),
+		watcherActive:    make(map[string]bool),
+		watchSpecs:       make(map[string][]spi.WatchDirSpec),
+		lastSignalAt:     make(map[string]int64),
+		turnActiveUntil:  make(map[string]int64),
+		prewarmCache:     make(map[string]prewarmEntry),
+		prewarmInFlight:  make(map[string]bool),
+		pendingTurns:     make(map[string]*pendingTurnSwitch),
 		bgCtx:            bgCtx,
 		bgWG:             bgWG,
 		schedWake:        make(chan struct{}, 1),
@@ -93,6 +116,7 @@ func NewCoordinator(repo *store.Repository, env *hostenv.Env, host HostPort, bgC
 		checkinWk:        make(chan struct{}, 1),
 		wakeupWk:         make(chan struct{}, 1),
 		liveWk:           make(chan struct{}, 1),
+		watchWk:          make(chan struct{}, 1),
 	}
 }
 
@@ -116,6 +140,7 @@ func (c *Coordinator) StartAll() {
 	c.spawn(c.runCheckinLoop)
 	c.spawn(c.runWakeupLoop)
 	c.spawn(c.runLiveQuotaLoop)
+	c.spawn(c.runLocalActivityWatcherLoop)
 }
 
 func (c *Coordinator) spawn(fn func()) {
@@ -137,6 +162,7 @@ func (c *Coordinator) WakeAll() {
 	wakeChan(c.checkinWk)
 	wakeChan(c.wakeupWk)
 	wakeChan(c.liveWk)
+	wakeChan(c.watchWk)
 }
 
 func (c *Coordinator) WakeWakeupLoop()  { wakeChan(c.wakeupWk) }

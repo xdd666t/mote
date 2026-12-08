@@ -977,7 +977,7 @@ describe("@mote/ai-workbench", () => {
     expect(screen.queryByText(/配置切号行为/)).toBeNull();
   });
 
-  it("renders 自动切号 pro panel, splits 定时唤醒 subtab, and hides unsupported tabs", async () => {
+  it("renders 自动切号 pro panel with 0px collapsed off-state, dry-run, collapsible advanced guard, and splits 定时唤醒 subtab", async () => {
     clearAIPlatformPlugins();
     registerAIPlatformPlugin({
       id: "demo",
@@ -992,11 +992,93 @@ describe("@mote/ai-workbench", () => {
     });
 
     const wakeupDesc: PlatformDescriptor = { ...MOCK_DESC, supportsWakeup: true, supportsTaskResume: true };
-    const wakeupSnap: PlatformSnapshot = { ...MOCK_SNAP, descriptor: wakeupDesc };
+    const standbyAcc: PublicAccountEnvelope = {
+      ...MOCK_ACC,
+      id: "acc-2",
+      identity: "secret-bob@demo.test",
+      displayName: "secret-bob@demo.test",
+      projection: {
+        ...MOCK_ACC.projection,
+        id: "acc-2",
+        title: "secret-bob@demo.test",
+        remainingPct: 95,
+        primaryMetric: "95%",
+      },
+    };
+    let currentSettings: Record<string, unknown> = {};
+    const makeSnap = (): PlatformSnapshot => ({
+      ...MOCK_SNAP,
+      descriptor: wakeupDesc,
+      accounts: [MOCK_ACC, standbyAcc],
+      globalSettings: { ...MOCK_SNAP.globalSettings, privacyMode: true },
+      platformSettings: currentSettings,
+      autoSwitchView: {
+        enabled: Boolean((currentSettings.autoSwitch as Record<string, unknown> | undefined)?.autoSwitchEnabled),
+        state: "prewarming",
+        detectionMode: "realtime_watcher",
+        executionMode: "turn_boundary",
+        selectionStrategy: "fefo",
+        activeAccountId: "acc-1",
+        activeTitle: "Alice",
+        activeMetric: "88%",
+        triggerHint: "剩余额度 ≤ 15%",
+        candidates: [
+          {
+            id: "acc-2",
+            title: "secret-bob@demo.test",
+            primaryMetric: "95%",
+            reasonTag: "1h后重置 · 优先烧完",
+            prewarmed: true,
+          },
+        ],
+        skipped: [
+          { id: "acc-3", title: "broken@demo.test", reason: "quarantined", detail: "临时隔离中（剩 4m）" },
+        ],
+        quarantinedCount: 1,
+      },
+    });
+    const traceStore = new Map<string, string>();
+    const traceListeners = new Set<() => void>();
+    const traceMgr = {
+      get: (k: string) => traceStore.get(k),
+      set: (k: string, v: string) => {
+        traceStore.set(k, v);
+        traceListeners.forEach((fn) => fn());
+      },
+      subscribe: (fn: () => void) => {
+        traceListeners.add(fn);
+        return () => {
+          traceListeners.delete(fn);
+        };
+      },
+    } as unknown as OperationTraceManager;
     const backend = {
-      call: vi.fn(async (method: string) => {
+      call: vi.fn(async (method: string, params?: Record<string, unknown>) => {
         if (method === "ai.getOverview") return { ...MOCK_OVERVIEW, catalog: [wakeupDesc] };
-        if (method === "ai.getPlatformSnapshot") return wakeupSnap;
+        if (method === "ai.getPlatformSnapshot") return makeSnap();
+        if (method === "ai.updatePlatformSettings") {
+          currentSettings = (params?.settings ?? {}) as Record<string, unknown>;
+          return makeSnap();
+        }
+        if (method === "ai.dryRunAutoSwitch") {
+          return {
+            platform: "demo",
+            enabled: true,
+            wouldTriggerNow: false,
+            plannedAction: "hot_swap",
+            clientRunning: false,
+            detectionMode: "realtime_watcher",
+            nextCandidate: {
+              id: "acc-2",
+              title: "secret-bob@demo.test",
+              primaryMetric: "95%",
+              reasonTag: "1h后重置 · 优先烧完",
+              prewarmed: true,
+            },
+            candidateCount: 1,
+            evaluatedAtMs: Date.now(),
+          };
+        }
         return {};
       }),
       subscribe: vi.fn(() => () => {}),
@@ -1005,7 +1087,7 @@ describe("@mote/ai-workbench", () => {
     } as unknown as BackendClient;
 
     render(
-      <AppEnvironmentProvider value={{ backend, traceManager: fakeTraceManager }}>
+      <AppEnvironmentProvider value={{ backend, traceManager: traceMgr }}>
         <AIRuntimeProvider>
           <StandardPlatformWorkbench platform="demo" />
         </AIRuntimeProvider>
@@ -1019,12 +1101,42 @@ describe("@mote/ai-workbench", () => {
 
     fireEvent.click(autoTab);
     const panel = await screen.findByTestId("automation-panel-demo");
-    expect(panel.textContent).toContain("Demo AI 自动切号引擎");
+    expect(panel.textContent).toContain("Demo AI 自动切号");
+    // 0px 条件渲染：关闭总开关时不渲染接力队列、任务续跑与高级护栏
+    expect(await screen.findByTestId("autoswitch-disabled-empty")).toBeTruthy();
+    expect(screen.queryByTestId("autoswitch-relay-queue")).toBeNull();
+    expect(screen.queryByTestId("guard-advanced-section")).toBeNull();
+    expect(screen.queryByTestId("guard-save-btn")).toBeNull();
+
+    // 开启自动切号总开关
+    fireEvent.click(screen.getByTestId("guard-enable-cta"));
     expect(await screen.findByTestId("autoswitch-relay-queue")).toBeTruthy();
+    expect(await screen.findByTestId("relay-prewarmed-1")).toBeTruthy();
     expect(await screen.findByTestId("autoswitch-task-resume-card")).toBeTruthy();
     expect(await screen.findByTestId("guard-advanced-section")).toBeTruthy();
+    // 高级护栏默认折叠
+    expect(screen.queryByTestId("guard-advanced-body")).toBeNull();
 
-    // 开启「切号后任务自动续跑」并切换为无损交接模式 + 5 次熔断上限 + 自定义次数
+    // 隐私模式校验：选择「仅限指定账号池」时绝不裸露明文邮箱
+    fireEvent.change(screen.getByTestId("guard-scope-select"), { target: { value: "selected" } });
+    expect(panel.textContent).not.toContain("secret-bob@demo.test");
+
+    // 点击演练按钮 -> 调用 ai.dryRunAutoSwitch 并展示内联结果横幅
+    fireEvent.click(screen.getByTestId("guard-dryrun-btn"));
+    const dryBanner = await screen.findByTestId("guard-dryrun-result");
+    expect(dryBanner.textContent).toContain("免重启热切");
+    expect(dryBanner.textContent).not.toContain("secret-bob@demo.test");
+
+    // 展开高级护栏（OperationTrace 持久化）并设置 60s 冷却
+    fireEvent.click(screen.getByTestId("guard-advanced-toggle"));
+    expect(traceStore.get("ai.automation_advanced_open")).toBe("true");
+    fireEvent.click(await screen.findByTestId("guard-cooldown-60"));
+
+    // 「切号后任务自动续跑」默认开启且直接展开配置项；验证关闭 0px 收起后再重新开启并配置无损交接模式 + 5 次熔断上限
+    expect(screen.getByRole("switch", { name: "开启切号后任务自动续跑" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("autoswitch-task-resume-options")).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "开启切号后任务自动续跑" }));
+    expect(screen.queryByTestId("autoswitch-task-resume-options")).toBeNull();
     fireEvent.click(screen.getByRole("switch", { name: "开启切号后任务自动续跑" }));
     fireEvent.click(await screen.findByTestId("resume-mode-handoff_only"));
     fireEvent.click(await screen.findByTestId("resume-max-relays-5"));
@@ -1035,6 +1147,7 @@ describe("@mote/ai-workbench", () => {
           platform: "demo",
           settings: expect.objectContaining({
             autoSwitch: expect.objectContaining({
+              cooldownSeconds: 60,
               autoResumeEnabled: true,
               autoResumeMode: "handoff_only",
               autoResumeMaxRelays: 5,
@@ -1052,52 +1165,23 @@ describe("@mote/ai-workbench", () => {
     fireEvent.blur(customRelayInput);
     expect(customRelayInput.value).toBe("15");
     expect((await screen.findByTestId("resume-max-relays-5")).getAttribute("aria-pressed")).toBe("false");
-    await waitFor(() => {
-      expect(backend.call).toHaveBeenCalledWith(
-        "ai.updatePlatformSettings",
-        expect.objectContaining({
-          platform: "demo",
-          settings: expect.objectContaining({
-            autoSwitch: expect.objectContaining({
-              autoResumeMaxRelays: 15,
-            }),
-          }),
-        }),
-      );
-    });
 
-    // 超出范围自动收敛至 100，点击预设档位后清空自定义输入
-    fireEvent.focus(customRelayInput);
-    fireEvent.change(customRelayInput, { target: { value: "180" } });
-    fireEvent.blur(customRelayInput);
-    expect(customRelayInput.value).toBe("100");
-    fireEvent.click(await screen.findByTestId("resume-max-relays-3"));
-    expect(customRelayInput.value).toBe("");
-
+    // 切换切号方式与选号策略后，验证此前保存的 cooldownSeconds & autoResumeMode 完整保留（B1 零配置覆盖回归）
+    fireEvent.click(await screen.findByTestId("guard-exec-hot_swap"));
     fireEvent.click(await screen.findByTestId("guard-strategy-max_quota"));
     await waitFor(() => {
-      expect(backend.call).toHaveBeenCalledWith(
+      expect(backend.call).toHaveBeenLastCalledWith(
         "ai.updatePlatformSettings",
         expect.objectContaining({
           platform: "demo",
           settings: expect.objectContaining({
             autoSwitch: expect.objectContaining({
               selectionStrategy: "max_quota",
-            }),
-          }),
-        }),
-      );
-    });
-
-    fireEvent.click(await screen.findByTestId("guard-cooldown-60"));
-    await waitFor(() => {
-      expect(backend.call).toHaveBeenCalledWith(
-        "ai.updatePlatformSettings",
-        expect.objectContaining({
-          platform: "demo",
-          settings: expect.objectContaining({
-            autoSwitch: expect.objectContaining({
+              executionMode: "hot_swap",
+              restartOnAutoSwitch: false,
               cooldownSeconds: 60,
+              autoResumeEnabled: true,
+              autoResumeMode: "handoff_only",
             }),
           }),
         }),

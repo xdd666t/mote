@@ -71,8 +71,8 @@ func (c *Coordinator) consumeResumeRelayBudget(platformID, workspaceDir string, 
 }
 
 // EvaluateAutoGuard 评估指定平台的自动切号守卫：
-// 支持平台自定义 AutoGuardCapable，否则走全平台统一的百分比+严格分区隔离+FEFO评估器；
-// 支持有序多候选 Failover 与失败候选临时隔离，仅在真正切号成功后写入冷却。
+// 支持平台自定义 AutoGuardInspectCapable / AutoGuardCapable，否则走全平台统一的百分比+严格分区隔离+FEFO评估器；
+// 支持三级无感执行（未开 GUI 自动热切 / 回合边界优雅切号 / 极速重启）、有序多候选 Failover 与失败候选临时隔离。
 func (c *Coordinator) EvaluateAutoGuard(ctx context.Context, platformID string) {
 	if c == nil || c.host == nil || c.repo == nil {
 		return
@@ -91,28 +91,68 @@ func (c *Coordinator) EvaluateAutoGuard(ctx context.Context, platformID string) 
 		return
 	}
 	nowMs := time.Now().UnixMilli()
+	insp := c.inspectPlatformAutoGuard(ctx, plug, accs, activeID, nowMs)
+	if !insp.Decision.ShouldSwitch {
+		return
+	}
+	c.executeAutoSwitchDecision(ctx, plug, plat, activeID, insp.Decision, nowMs)
+}
 
-	var dec spi.AutoSwitchDecision
+func (c *Coordinator) inspectPlatformAutoGuard(ctx context.Context, plug spi.PlatformPlugin, accs []spi.StoredAccount, activeID string, nowMs int64) spi.AutoGuardInspection {
+	plat := plug.Descriptor().ID
+	if inspector, ok := plug.(spi.AutoGuardInspectCapable); ok {
+		return inspector.InspectAutoGuard(ctx, accs, activeID, nowMs)
+	}
 	if custom, ok := plug.(spi.AutoGuardCapable); ok {
-		dec = custom.EvaluateAutoGuard(ctx, accs, activeID, nowMs)
-	} else {
-		var cfg spi.PercentAutoSwitchConfig
-		if raw := c.repo.GetPlatformSettings(ctx, plat); len(raw) > 0 {
-			var wrapper struct {
-				AutoSwitch *spi.PercentAutoSwitchConfig `json:"autoSwitch"`
-			}
-			if json.Unmarshal(raw, &wrapper) == nil && wrapper.AutoSwitch != nil {
-				cfg = *wrapper.AutoSwitch
-			}
-		}
-		if cfg.AutoSwitchEnabled {
-			projs := make([]spi.AccountProjection, len(accs))
-			for i, a := range accs {
-				projs[i] = plug.ProjectAccount(a, nowMs)
-			}
-			dec = EvaluatePercentGuardAt(cfg, accs, projs, activeID, nowMs)
+		dec := custom.EvaluateAutoGuard(ctx, accs, activeID, nowMs)
+		enabled, _ := extractAutoSwitchGuardSpec(c.repo.GetPlatformSettings(ctx, plat))
+		execMode := spi.NormalizeAutoSwitchExecutionMode(dec.ExecutionMode, dec.Restart)
+		return spi.AutoGuardInspection{
+			Enabled:           enabled,
+			ExecutionMode:     execMode,
+			SelectionStrategy: spi.AutoSwitchStrategyFEFO,
+			Decision:          dec,
 		}
 	}
+	var cfg spi.PercentAutoSwitchConfig
+	if raw := c.repo.GetPlatformSettings(ctx, plat); len(raw) > 0 {
+		var wrapper struct {
+			AutoSwitch *spi.PercentAutoSwitchConfig `json:"autoSwitch"`
+		}
+		if json.Unmarshal(raw, &wrapper) == nil && wrapper.AutoSwitch != nil {
+			cfg = *wrapper.AutoSwitch
+		}
+	}
+	projs := make([]spi.AccountProjection, len(accs))
+	for i, a := range accs {
+		projs[i] = plug.ProjectAccount(a, nowMs)
+	}
+	return InspectPercentGuardAt(cfg, accs, projs, activeID, nowMs)
+}
+
+func (c *Coordinator) loadGuardTunables(ctx context.Context, plat string) spi.PercentAutoSwitchConfig {
+	def := spi.DefaultPercentAutoSwitchConfig()
+	raw := c.repo.GetPlatformSettings(ctx, plat)
+	if len(raw) == 0 {
+		return def
+	}
+	var wrap struct {
+		AutoSwitch *spi.PercentAutoSwitchConfig `json:"autoSwitch"`
+		Alert      *spi.PercentAutoSwitchConfig `json:"alert"`
+	}
+	if json.Unmarshal(raw, &wrap) != nil {
+		return def
+	}
+	if wrap.AutoSwitch != nil {
+		return *wrap.AutoSwitch
+	}
+	if wrap.Alert != nil {
+		return *wrap.Alert
+	}
+	return def
+}
+
+func (c *Coordinator) executeAutoSwitchDecision(ctx context.Context, plug spi.PlatformPlugin, plat, activeID string, dec spi.AutoSwitchDecision, nowMs int64) {
 	if !dec.ShouldSwitch {
 		return
 	}
@@ -125,6 +165,30 @@ func (c *Coordinator) EvaluateAutoGuard(ctx context.Context, platformID string) 
 	if len(candidates) == 0 {
 		return
 	}
+
+	execMode := spi.NormalizeAutoSwitchExecutionMode(dec.ExecutionMode, dec.Restart)
+	guiRunning, guiKnown := c.isPlatformGUIRunning(ctx, plat)
+	// 智能运行态感知：若本机 GUI 客户端未运行，自动降级为 Tier-1 免重启热切（<50ms），绝不凭空拉起 2.5GB 桌面窗口。
+	effectiveRestart := execMode != spi.AutoSwitchExecHotSwap && dec.Restart
+	if guiKnown && !guiRunning {
+		effectiveRestart = false
+	}
+
+	// Tier-2 回合边界优雅切号：GUI 正在运行 + 非归零/非 429/非死号 + 当前有 AI 回合进行中 -> 挂起等待回合结束（上限 45s）。
+	if execMode == spi.AutoSwitchExecTurnBoundary &&
+		effectiveRestart &&
+		!dec.Urgent &&
+		!dec.ActiveAbnormal &&
+		c.isTurnInProgress(plat, nowMs) {
+		targetID := candidates[0]
+		targetTitle := targetID
+		if acc, found, _ := c.repo.GetAccount(ctx, plat, targetID); found {
+			targetTitle = spi.NonEmptyOr(plug.ProjectAccount(acc, nowMs).Title, acc.Identity)
+		}
+		c.schedulePendingTurnSwitch(plat, targetID, targetTitle, dec.Reason, nowMs)
+		return
+	}
+	c.clearPendingTurnSwitch(plat)
 
 	// 若已开启切号后任务自动续跑且平台支持 TaskResumeCapable，在切号写盘/重启前先捕获当前活跃任务现场。
 	var capturedTask *spi.TaskResumeContext
@@ -145,7 +209,7 @@ func (c *Coordinator) EvaluateAutoGuard(ctx context.Context, platformID string) 
 			continue
 		}
 		attempted++
-		restart := dec.Restart
+		restart := effectiveRestart
 		opts := spi.SwitchOptions{
 			Platform:      plat,
 			AccountID:     cid,
@@ -164,10 +228,10 @@ func (c *Coordinator) EvaluateAutoGuard(ctx context.Context, platformID string) 
 		c.clearAutoFailQuarantine(plat, cid)
 		c.markAutoSwitch(plat, nowMs)
 		if c.env != nil && c.env.Log != nil {
-			c.env.Log.Info("ai.autoguard", "触发自动切号成功 platform=%s candidate=%s attempt=%d reason=%s", plat, cid, attempted, dec.Reason)
+			c.env.Log.Info("ai.autoguard", "触发自动切号成功 platform=%s candidate=%s attempt=%d restart=%v reason=%s", plat, cid, attempted, swRes.Restarted, dec.Reason)
 		}
 		if dec.AutoResumeEnabled && supportsResume {
-			c.dispatchPostSwitchTaskResume(plat, taskResumer, capturedTask, dec, cid, swRes.AccountLabel, nowMs)
+			c.dispatchPostSwitchTaskResume(plat, taskResumer, capturedTask, dec, cid, swRes.AccountLabel, swRes.Restarted, nowMs)
 		}
 		return
 	}
@@ -195,149 +259,6 @@ func collectDecisionCandidates(dec spi.AutoSwitchDecision, activeID string) []st
 		out = append(out, clean)
 	}
 	return out
-}
-
-// EvaluatePercentGuard 是全平台通用的自动切号评估纯函数，强制执行 PartitionKey 渠道隔离与选号策略排序。
-func EvaluatePercentGuard(cfg spi.PercentAutoSwitchConfig, accs []spi.StoredAccount, projs []spi.AccountProjection, activeID string) spi.AutoSwitchDecision {
-	return EvaluatePercentGuardAt(cfg, accs, projs, activeID, time.Now().UnixMilli())
-}
-
-// EvaluatePercentGuardAt 允许注入当前时间戳（毫秒），支持候选账号重置到期恢复与 FEFO 防浪费排序。
-func EvaluatePercentGuardAt(cfg spi.PercentAutoSwitchConfig, accs []spi.StoredAccount, projs []spi.AccountProjection, activeID string, nowMs int64) spi.AutoSwitchDecision {
-	if !cfg.AutoSwitchEnabled || len(accs) != len(projs) || len(accs) < 2 {
-		return spi.AutoSwitchDecision{}
-	}
-	threshold := cfg.Threshold
-	if threshold <= 0 || threshold > 100 {
-		threshold = 15
-	}
-
-	activeIdx := -1
-	for i := range accs {
-		if accs[i].ID == activeID {
-			activeIdx = i
-			break
-		}
-	}
-	if activeIdx < 0 {
-		return spi.AutoSwitchDecision{}
-	}
-	cur := projs[activeIdx]
-	if cur.Unlimited || cur.RemainingPct == nil {
-		return spi.AutoSwitchDecision{}
-	}
-	// 当前账号配额窗口已本地跨过重置时间且并非异常态时，不因陈旧的重置前快照误切
-	if cur.ResetAtMs > 0 && nowMs >= cur.ResetAtMs && cur.Health != "abnormal" {
-		return spi.AutoSwitchDecision{}
-	}
-	if *cur.RemainingPct > threshold {
-		return spi.AutoSwitchDecision{}
-	}
-
-	activePart := strings.ToLower(strings.TrimSpace(spi.NonEmptyOr(cur.PartitionKey, accs[activeIdx].PartitionKey)))
-	minCand := spi.ClampMinCandidateRemaining(cfg.MinCandidateRemaining)
-	cands := make([]spi.AutoGuardCandidate, 0, len(accs)-1)
-	for i := range accs {
-		if i == activeIdx {
-			continue
-		}
-		p := projs[i]
-		if !p.CanSwitch || !p.EligibleForAuto || p.Health == "abnormal" {
-			continue
-		}
-		candPart := strings.ToLower(strings.TrimSpace(spi.NonEmptyOr(p.PartitionKey, accs[i].PartitionKey)))
-		if activePart != "" && candPart != activePart {
-			continue
-		}
-		if !MatchPercentScope(accs[i], cfg) {
-			continue
-		}
-		effScore := p.Score
-		candResetAt := p.ResetAtMs
-		if !p.Unlimited {
-			var effPct int
-			if p.ResetAtMs > 0 && nowMs >= p.ResetAtMs {
-				// 候选账号已跨过重置时间，本地视作已满血恢复（旧窗口不再计为倒计时中）
-				effPct = 100
-				if effScore < 100 {
-					effScore = 100
-				}
-				candResetAt = 0
-			} else if p.RemainingPct == nil {
-				continue
-			} else {
-				effPct = *p.RemainingPct
-			}
-			if effPct <= threshold || effPct <= *cur.RemainingPct || (minCand > 0 && effPct < minCand) {
-				continue
-			}
-		}
-		cands = append(cands, spi.AutoGuardCandidate{
-			ID:          accs[i].ID,
-			Score:       effScore,
-			ResetAtMs:   candResetAt,
-			ExpiresAtMs: p.ExpiresAtMs,
-			Priority:    accs[i].Priority,
-			Unlimited:   p.Unlimited,
-			Expiring:    p.ExpiringSoon,
-		})
-	}
-	ranked := spi.RankAutoGuardCandidates(cfg.SelectionStrategy, cands, nowMs)
-	if len(ranked) == 0 {
-		return spi.AutoSwitchDecision{}
-	}
-	return spi.AutoSwitchDecision{
-		ShouldSwitch:         true,
-		CandidateID:          ranked[0],
-		CandidateIDs:         ranked,
-		Reason:               fmt.Sprintf("剩余额度 %d%% ≤ 阈值 %d%%", *cur.RemainingPct, threshold),
-		Restart:              cfg.RestartOnAutoSwitch,
-		Urgent:               *cur.RemainingPct <= 0 && spi.EffectiveUrgentBypass(cfg.UrgentBypassCooldown),
-		CooldownSec:          cfg.CooldownSeconds,
-		FailQuarantineMin:    cfg.FailQuarantineMinutes,
-		AutoResumeEnabled:    cfg.AutoResumeEnabled,
-		AutoResumeMode:       spi.NormalizeTaskResumeMode(cfg.AutoResumeMode),
-		AutoResumePrompt:     cfg.AutoResumePrompt,
-		AutoResumeMaxRelays:  spi.ClampTaskResumeMaxRelays(cfg.AutoResumeMaxRelays),
-		AutoResumeIncludeGit: spi.EffectiveTaskResumeIncludeGit(cfg.AutoResumeIncludeGit),
-	}
-}
-
-// MatchPercentScope 检查账号是否符合自动切号候选池作用域（all / group / selected）。
-func MatchPercentScope(acc spi.StoredAccount, cfg spi.PercentAutoSwitchConfig) bool {
-	switch strings.ToLower(strings.TrimSpace(cfg.ScopeMode)) {
-	case "group":
-		return strings.TrimSpace(cfg.CandidateGroupID) != "" && strings.TrimSpace(acc.GroupID) == strings.TrimSpace(cfg.CandidateGroupID)
-	case "selected":
-		for _, id := range cfg.CandidateAccountIDs {
-			if strings.TrimSpace(id) == acc.ID {
-				return true
-			}
-		}
-		return false
-	default:
-		return true
-	}
-}
-
-// MatchAccountScope 检查账号是否符合分组与标签筛选条件（供通用与平台自定义守卫复用）。
-func MatchAccountScope(groupID string, tags []string, targetGroup string, targetTags []string) bool {
-	if tg := strings.TrimSpace(targetGroup); tg != "" && strings.TrimSpace(groupID) != tg {
-		return false
-	}
-	if len(targetTags) == 0 {
-		return true
-	}
-	have := make(map[string]struct{}, len(tags))
-	for _, t := range tags {
-		have[strings.ToLower(strings.TrimSpace(t))] = struct{}{}
-	}
-	for _, req := range targetTags {
-		if _, ok := have[strings.ToLower(strings.TrimSpace(req))]; ok {
-			return true
-		}
-	}
-	return false
 }
 
 func (c *Coordinator) canTriggerAutoSwitch(platformID string, nowMs, cooldownMs int64) bool {
@@ -387,6 +308,7 @@ func (c *Coordinator) dispatchPostSwitchTaskResume(
 	captured *spi.TaskResumeContext,
 	dec spi.AutoSwitchDecision,
 	newAccountID, newAccountLabel string,
+	clientRestartedGUI bool,
 	nowMs int64,
 ) {
 	if captured == nil {
@@ -422,25 +344,22 @@ func (c *Coordinator) dispatchPostSwitchTaskResume(
 	}
 
 	opts := spi.TaskResumeOptions{
-		Mode:             spi.NormalizeTaskResumeMode(dec.AutoResumeMode),
-		Prompt:           dec.AutoResumePrompt,
-		IncludeGitStatus: dec.AutoResumeIncludeGit,
-		MaxAutoRelays:    maxRelays,
-		RelayIndex:       relayIdx,
-		NewAccountID:     newAccountID,
-		NewAccountLabel:  newAccountLabel,
+		Mode:               spi.NormalizeTaskResumeMode(dec.AutoResumeMode),
+		Prompt:             dec.AutoResumePrompt,
+		IncludeGitStatus:   dec.AutoResumeIncludeGit,
+		MaxAutoRelays:      maxRelays,
+		RelayIndex:         relayIdx,
+		NewAccountID:       newAccountID,
+		NewAccountLabel:    newAccountLabel,
+		ClientRestartedGUI: clientRestartedGUI,
 	}
 	runCtx := c.bgCtx
 	if runCtx == nil {
 		runCtx = context.Background()
 	}
 	c.spawn(func() {
-		if dec.Restart {
-			select {
-			case <-runCtx.Done():
-				return
-			case <-time.After(1200 * time.Millisecond):
-			}
+		if clientRestartedGUI {
+			c.waitClientReadyAfterRestart(runCtx, plat)
 		}
 		res := resumer.ResumeInterruptedTask(runCtx, captured, opts)
 		res.RelayCount = relayIdx

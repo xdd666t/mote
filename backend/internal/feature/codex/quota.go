@@ -153,7 +153,11 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 	nowMs := time.Now().UnixMilli()
 	tokenIdent := ExtractIdentity(creds.IDToken, creds.AccessToken)
 	var meta accountCheckMeta
-	shouldCheck := pl.PlanType == "" || pl.SubscriptionActiveUntil == "" || force || (nowMs-pl.LastAccountCheckAt >= codexAccountCheckTTL.Milliseconds())
+	isAutoVerify := spi.IsAutoVerifyRefresh(ctx)
+	shouldCheck := !isAutoVerify && (pl.PlanType == "" || pl.SubscriptionActiveUntil == "" || force || (nowMs-pl.LastAccountCheckAt >= codexAccountCheckTTL.Milliseconds()))
+	if isAutoVerify && pl.PlanType == "" {
+		shouldCheck = true
+	}
 	if shouldCheck {
 		meta = p.fetchAccountCheck(ctx, creds.AccessToken, accountHeader, pl.OrganizationID)
 		if !meta.FreeWithoutActiveSub {

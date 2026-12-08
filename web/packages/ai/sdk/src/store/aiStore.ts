@@ -478,6 +478,12 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
       return applyPlatformSnap(set, res);
     },
 
+    async dryRunAutoSwitch(platform) {
+      return (await backend.call("ai.dryRunAutoSwitch", {
+        platform: platform.trim().toLowerCase(),
+      })) as unknown as import("../types").AutoSwitchDryRunResult;
+    },
+
     async setAccountProxy(platform, accountId, binding) {
       const res = (await backend.call("ai.setAccountProxy", {
         platform: platform.trim().toLowerCase(),

@@ -123,8 +123,11 @@ export interface PlatformAutoGuardRenderContext<TSettings = Record<string, unkno
   readonly settings: TSettings;
   readonly groups: readonly AccountGroup[];
   readonly accounts: readonly PublicAccountEnvelope[];
+  readonly privacyMode?: boolean;
   readonly saving: boolean;
   readonly onSave: (next: TSettings) => Promise<void>;
+  readonly onPatchImmediate?: (patch: Record<string, unknown>) => void;
+  readonly onPatchDebounced?: (patch: Record<string, unknown>) => void;
 }
 
 export interface PlatformUsageStripContext<

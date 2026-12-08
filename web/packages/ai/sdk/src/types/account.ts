@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { LiveQuotaWindowMeta } from "./usage";
 import type {
+  AutoSwitchRuntimeView,
   DeviceFingerprintProfile,
   GlobalAISettings,
   ManagedInstance,
@@ -220,6 +221,7 @@ export interface PlatformSnapshot<
   readonly platformProxy?: ProxyBindingConfig;
   readonly oauthSession?: OAuthSessionView;
   readonly lastTaskResume?: TaskResumeResult;
+  readonly autoSwitchView?: AutoSwitchRuntimeView;
   readonly updatedAtMs: number;
 }
 

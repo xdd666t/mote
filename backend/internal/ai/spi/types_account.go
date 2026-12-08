@@ -177,6 +177,7 @@ type PlatformSnapshot struct {
 	PlatformProxy       *ProxyBindingConfig           `json:"platformProxy,omitempty"`
 	OAuthSession        *OAuthSessionView             `json:"oauthSession,omitempty"`
 	LastTaskResume      *TaskResumeResult             `json:"lastTaskResume,omitempty"`
+	AutoSwitchView      *AutoSwitchRuntimeView        `json:"autoSwitchView,omitempty"`
 	UpdatedAtMs         int64                         `json:"updatedAtMs"`
 }
 
