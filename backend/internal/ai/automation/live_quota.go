@@ -196,15 +196,19 @@ func (c *Coordinator) tickLiveQuotaPlugins(ctx context.Context) {
 			}
 		}
 
-		if resetDueKey != "" {
-			c.markResetTriggered(resetDueKey, resetDueAt)
-		}
 		if needsVerifyCooldown {
 			c.markLiveVerify(verifyKey, nowMs)
 		}
 		c.liveLog.LogDecision(strat.LocalCalcDebugLog, "trigger", plat, activeAcc.ID, acctLabel, triggerReason, 0, 0, 0, nowMs)
 
-		if refErr := c.host.RefreshAccount(ctx, plat, activeAcc.ID, false); refErr == nil {
+		refreshCtx := ctx
+		if needsVerifyCooldown {
+			refreshCtx = spi.WithAutoVerifyRefresh(ctx)
+		}
+		if refErr := c.host.RefreshAccount(refreshCtx, plat, activeAcc.ID, false); refErr == nil {
+			if resetDueKey != "" {
+				c.markResetTriggered(resetDueKey, resetDueAt)
+			}
 			c.EvaluateAutoGuard(ctx, plat)
 		}
 	}

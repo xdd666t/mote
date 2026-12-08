@@ -30,6 +30,7 @@ import { SortableAccountGrid } from "./components/SortableAccountGrid";
 import { QuotaRefreshModeBadges } from "./dialogs/QuotaRefreshStrategyDialog";
 import { AutomationPanel } from "./panels/AutomationPanel";
 import { InstancesPanel } from "./panels/InstancesPanel";
+import { WakeupPanel } from "./panels/WakeupPanel";
 import { CompactAccountGrid } from "./views/CompactAccountGrid";
 import { CompactAccountTable } from "./views/CompactAccountTable";
 import {
@@ -78,6 +79,13 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
   } = usePlatformTabFilter(cleanPlatform);
 
   const [subTab, setSubTab] = usePlatformSubTab(cleanPlatform, initialSubTab);
+  const hideAutomationTab = Boolean(snapshot?.descriptor.autoSwitchUnsupported);
+  const showWakeupTab = Boolean(snapshot?.descriptor.supportsWakeup);
+  useEffect(() => {
+    if ((hideAutomationTab && subTab === "automation") || (!showWakeupTab && subTab === "wakeup")) {
+      setSubTab("accounts");
+    }
+  }, [hideAutomationTab, showWakeupTab, subTab, setSubTab]);
   const viewMode = useAIStore((s) => s.viewMode);
   const cycleViewMode = useAIStore((s) => s.cycleViewMode);
   const currentFirst = useAIStore((s) => s.currentFirst);
@@ -128,7 +136,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
     if (!pendingRelayId || !nav) return;
     const relay = nav.consumeRelay(cleanPlatform);
     const sub = relay?.subTab;
-    if (sub === "accounts" || sub === "instances" || sub === "automation") {
+    if (sub === "accounts" || sub === "instances" || sub === "automation" || sub === "wakeup") {
       setSubTab(sub);
     }
   }, [pendingRelayId, nav, cleanPlatform, setSubTab]);
@@ -409,6 +417,8 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
             accountsCount: accounts.length,
             instancesCount: snapshot?.instances.length ?? 0,
             wakeupCount: snapshot?.wakeupTasks.length ?? 0,
+            hideAutomationTab,
+            showWakeupTab,
             onChangeSubTab: setSubTab,
           }}
           rightExtra={
@@ -564,6 +574,8 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
             snapshot={snapshot}
             onOpenSettings={() => openDialog({ kind: "settings", platform: cleanPlatform })}
           />
+        ) : subTab === "wakeup" ? (
+          <WakeupPanel platform={cleanPlatform} snapshot={snapshot} />
         ) : visibleAccounts.length === 0 ? (
           <AIEmptyState
             singlePlatform={cleanPlatform}

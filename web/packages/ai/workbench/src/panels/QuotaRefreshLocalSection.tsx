@@ -171,11 +171,11 @@ export const LocalCalcStrategySection: React.FC<{
         <ToggleRow
           borderTop
           title="推算跌破自动切号/预警阈值时提前远端核验"
-          desc="严禁凭本地估算直接切号；推算跌破自动守护阈值时先发一次受冷却保护的远端核验再决策"
+          desc="严禁凭本地估算直接切号；推算跌破自动切号阈值时先发一次受冷却保护的远端核验再决策"
           checked={strategy.lowQuotaPreGuardVerify}
           disabled={disabled}
           onChange={(v) => onPatchStrategy({ lowQuotaPreGuardVerify: v })}
-          ariaLabel="推算跌破守护阈值时提前远端核验"
+          ariaLabel="推算跌破自动切号阈值时提前远端核验"
         />
       </div>
 

@@ -354,6 +354,9 @@ func (r *Runtime) CloseWithContext(ctx context.Context) {
 		case <-ctx.Done():
 		}
 	}
+	if r.Automation != nil && r.Automation.Safety != nil {
+		r.Automation.Safety.WaitPending()
+	}
 	if r.Usage != nil {
 		r.Usage.Close()
 	}

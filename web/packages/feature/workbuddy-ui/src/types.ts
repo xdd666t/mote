@@ -1,3 +1,5 @@
+import type { AutoSwitchGuardTunables } from "@mote/ai-sdk";
+
 export interface WorkBuddyCheckinInfo {
   readonly checkedInToday: boolean;
   readonly active: boolean;
@@ -77,15 +79,19 @@ export interface WorkBuddyQuota {
   readonly updatedAt: number;
 }
 
+export interface WorkBuddyAlertConfig extends AutoSwitchGuardTunables {
+  readonly alertEnabled: boolean;
+  readonly autoSwitchEnabled: boolean;
+  readonly creditLeftThreshold: number;
+  readonly expiryWarningHours: number;
+  readonly scopeMode: "all" | "group" | "selected";
+  readonly candidateGroupId?: string;
+  readonly candidateAccountIds?: readonly string[];
+  readonly restartOnAutoSwitch: boolean;
+}
+
 export interface WorkBuddySettings {
-  readonly alert?: {
-    readonly alertEnabled: boolean;
-    readonly autoSwitchEnabled: boolean;
-    readonly creditLeftThreshold: number;
-    readonly expiryWarningHours: number;
-    readonly scopeMode: "all" | "group" | "selected";
-    readonly restartOnAutoSwitch: boolean;
-  };
+  readonly alert?: WorkBuddyAlertConfig;
   readonly autoCheckin?: {
     readonly enabled: boolean;
     readonly startTime: string;

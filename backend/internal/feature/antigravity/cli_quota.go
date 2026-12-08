@@ -162,18 +162,8 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 	extraEnv = append(extraEnv, proxyEnv...)
 	removeEnv = append(removeEnv, proxyRemoveEnv...)
 
-	verCtx, verCancel := context.WithTimeout(ctx, agCLIVersionTimeout)
-	verRes, verErr := runner(verCtx, binary, []string{"--version"}, tmpHome, extraEnv, removeEnv)
-	verCancel()
-	if verErr != nil || verRes.ExitCode != 0 {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: "探测 agy CLI 版本失败", FallbackOK: true}
-	}
-	if _, parsedVer, okVer := parseAgyCLIVersion(verRes.Stdout); !okVer || !isAgyCLIVersionCompatible(parsedVer) {
-		return nil, &agyCLIQuotaError{
-			Code:       "ANTIGRAVITY_QUOTA_CLI_OUTDATED",
-			Message:    fmt.Sprintf("本机 agy CLI 版本过低（需 >= %d.%d.%d），请升级后再查额", agCLIMinMajor, agCLIMinMinor, agCLIMinPatch),
-			FallbackOK: true,
-		}
+	if verErr := p.verifyAgyCLIVersionCached(ctx, runner, binary, tmpHome, extraEnv, removeEnv); verErr != nil {
+		return nil, verErr
 	}
 
 	profileDir := filepath.Join(tmpHome, ".gemini", "antigravity-cli")
@@ -231,15 +221,64 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 		out.RenewedAccess, out.RenewedRef, out.RenewedIDTok, out.RenewedExpiry = renewed.access, renewed.refresh, renewed.idToken, renewed.expirySec
 	}
 
-	credCtx, credCancel := context.WithTimeout(ctx, agCLICreditsTimeout)
-	credRes, credErr := runner(credCtx, binary, []string{"-p", "/credits", "--output-format", "json", "--print-timeout", "10s"}, tmpHome, extraEnv, removeEnv)
-	credCancel()
-	if credErr == nil && credRes.ExitCode == 0 {
-		if credits, ok := parseAgyCLICreditsOutput(credRes.Stdout); ok {
-			quota.Credits = append(quota.Credits, Credit{CreditType: "AI_CREDITS", Amount: strconv.FormatUint(credits, 10)})
+	// 自动切号预核验/重置核验路径仅需权威配额桶，跳过耗时最高 12s 的 /credits 附加查询（旧 Credits 由 preservePreviousQuota 保留）。
+	if !spi.IsAutoVerifyRefresh(ctx) {
+		credCtx, credCancel := context.WithTimeout(ctx, agCLICreditsTimeout)
+		credRes, credErr := runner(credCtx, binary, []string{"-p", "/credits", "--output-format", "json", "--print-timeout", "10s"}, tmpHome, extraEnv, removeEnv)
+		credCancel()
+		if credErr == nil && credRes.ExitCode == 0 {
+			if credits, ok := parseAgyCLICreditsOutput(credRes.Stdout); ok {
+				quota.Credits = append(quota.Credits, Credit{CreditType: "AI_CREDITS", Amount: strconv.FormatUint(credits, 10)})
+			}
 		}
 	}
 	return out, nil
+}
+
+func (p *Plugin) verifyAgyCLIVersionCached(ctx context.Context, runner agyCLIRunner, binary, tmpHome string, extraEnv, removeEnv []string) *agyCLIQuotaError {
+	useCache := p.AgyRunner == nil
+	var statSize, statModNano int64
+	if useCache {
+		if info, err := os.Stat(binary); err == nil {
+			statSize = info.Size()
+			statModNano = info.ModTime().UnixNano()
+			p.agyVerMu.Lock()
+			if p.agyVerChecked && p.agyVerBin == binary && p.agyVerSize == statSize && p.agyVerModNano == statModNano {
+				cachedErr := p.agyVerErr
+				p.agyVerMu.Unlock()
+				return cachedErr
+			}
+			p.agyVerMu.Unlock()
+		} else {
+			useCache = false
+		}
+	}
+
+	verCtx, verCancel := context.WithTimeout(ctx, agCLIVersionTimeout)
+	verRes, verErr := runner(verCtx, binary, []string{"--version"}, tmpHome, extraEnv, removeEnv)
+	verCancel()
+
+	var resultErr *agyCLIQuotaError
+	if verErr != nil || verRes.ExitCode != 0 {
+		return &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: "探测 agy CLI 版本失败", FallbackOK: true}
+	}
+	if _, parsedVer, okVer := parseAgyCLIVersion(verRes.Stdout); !okVer || !isAgyCLIVersionCompatible(parsedVer) {
+		resultErr = &agyCLIQuotaError{
+			Code:       "ANTIGRAVITY_QUOTA_CLI_OUTDATED",
+			Message:    fmt.Sprintf("本机 agy CLI 版本过低（需 >= %d.%d.%d），请升级后再查额", agCLIMinMajor, agCLIMinMinor, agCLIMinPatch),
+			FallbackOK: true,
+		}
+	}
+	if useCache {
+		p.agyVerMu.Lock()
+		p.agyVerBin = binary
+		p.agyVerSize = statSize
+		p.agyVerModNano = statModNano
+		p.agyVerChecked = true
+		p.agyVerErr = resultErr
+		p.agyVerMu.Unlock()
+	}
+	return resultErr
 }
 
 func parseAgyCLIUsageOutput(stdout, stderr []byte, success bool) (*Quota, *agyCLIQuotaError) {

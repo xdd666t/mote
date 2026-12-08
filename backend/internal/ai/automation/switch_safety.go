@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"mote/backend/internal/ai/hostenv"
@@ -62,12 +63,62 @@ func (c switchSnapshotCred) effectiveSpec() platform.CredentialSpec {
 type SwitchSafety struct {
 	repo *store.Repository
 	env  *hostenv.Env
+
+	pendingMu sync.Mutex
+	pending   map[string]chan struct{}
+	pendingWG sync.WaitGroup
 }
 
 var _ spi.SwitchSafetyServices = (*SwitchSafety)(nil)
 
 func NewSwitchSafety(repo *store.Repository, env *hostenv.Env) *SwitchSafety {
-	return &SwitchSafety{repo: repo, env: env}
+	return &SwitchSafety{
+		repo:    repo,
+		env:     env,
+		pending: make(map[string]chan struct{}),
+	}
+}
+
+type capturedSnapshotFile struct {
+	targetPath string
+	existed    bool
+	raw        []byte
+}
+
+type capturedSnapshotCred struct {
+	spec    platform.CredentialSpec
+	existed bool
+	raw     []byte
+}
+
+// WaitPending 阻塞直到所有异步加密落盘的切前快照全部完成（用于优雅停机与单测收尾）。
+func (s *SwitchSafety) WaitPending() {
+	if s == nil {
+		return
+	}
+	s.pendingWG.Wait()
+}
+
+func (s *SwitchSafety) waitPendingID(ctx context.Context, snapID string) error {
+	if s == nil {
+		return nil
+	}
+	s.pendingMu.Lock()
+	done := s.pending[snapID]
+	s.pendingMu.Unlock()
+	if done == nil {
+		return nil
+	}
+	if ctx == nil {
+		<-done
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *SwitchSafety) SnapshotsDir() string {
@@ -78,42 +129,32 @@ func (s *SwitchSafety) SnapshotsDir() string {
 	return filepath.Join(base, "ai_switch_snapshots")
 }
 
-// CaptureSnapshot 在切号写盘覆盖前留存本机文件与系统凭据的 AES-256-GCM 加密快照。
+// CaptureSnapshot 在切号写盘覆盖前同步捕获本机文件与系统凭据原始字节，随后异步加密落盘与裁剪旧快照，
+// 既保证 100% 捕获写前现场，又不阻塞切号关键路径（RollbackSnapshot 会自动等待对应快照落盘完成）。
 func (s *SwitchSafety) CaptureSnapshot(platformID string, filePaths []string, credSpecs []platform.CredentialSpec) string {
 	if s == nil || s.env == nil || s.env.SecretVault == nil {
 		return ""
 	}
-	snapID := fmt.Sprintf("sw_%s_%d_%s", strings.ToLower(strings.TrimSpace(platformID)), time.Now().Unix(), spi.RandomHex(4))
-	snapDir := filepath.Join(s.SnapshotsDir(), snapID)
-	if err := os.MkdirAll(snapDir, 0o700); err != nil {
-		return ""
-	}
-	man := switchSnapshotManifest{
-		ID:        snapID,
-		Platform:  strings.ToLower(strings.TrimSpace(platformID)),
-		CreatedAt: time.Now().UnixMilli(),
-	}
-	for i, fp := range filePaths {
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	snapID := fmt.Sprintf("sw_%s_%d_%s", plat, time.Now().Unix(), spi.RandomHex(4))
+	createdAt := time.Now().UnixMilli()
+
+	// 1. 严格同步读取覆盖前的原始字节（必须在插件写盘覆盖前完成）
+	files := make([]capturedSnapshotFile, 0, len(filePaths))
+	for _, fp := range filePaths {
 		if strings.TrimSpace(fp) == "" {
 			continue
 		}
 		raw, err := os.ReadFile(fp)
 		if err != nil {
-			man.Files = append(man.Files, switchSnapshotFile{TargetPath: fp, Existed: false})
+			files = append(files, capturedSnapshotFile{targetPath: fp, existed: false})
 			continue
 		}
-		sealed, sealErr := s.env.SecretVault.Seal(base64.StdEncoding.EncodeToString(raw))
-		if sealErr != nil {
-			continue
-		}
-		bName := fmt.Sprintf("file_%d.enc", i)
-		if persistence.AtomicWriteFile(filepath.Join(snapDir, bName), []byte(sealed), 0o600) == nil {
-			man.Files = append(man.Files, switchSnapshotFile{
-				TargetPath: fp, BackupName: bName, Existed: true, Encrypted: true,
-			})
-		}
+		files = append(files, capturedSnapshotFile{targetPath: fp, existed: true, raw: raw})
 	}
+	var creds []capturedSnapshotCred
 	if s.env.CredStore != nil {
+		creds = make([]capturedSnapshotCred, 0, len(credSpecs))
 		for _, spec := range credSpecs {
 			if spec.EffectiveService() == "" && spec.EffectiveWindowsTarget() == "" {
 				continue
@@ -121,39 +162,98 @@ func (s *SwitchSafety) CaptureSnapshot(platformID string, filePaths []string, cr
 			specCopy := spec
 			user, raw, found, err := s.env.CredStore.ReadWithUser(spec)
 			if err != nil || !found {
-				man.WinCreds = append(man.WinCreds, switchSnapshotCred{
-					Spec:     &specCopy,
-					Target:   spec.EffectiveWindowsTarget(),
-					UserName: spec.EffectiveAccount(),
-					Existed:  false,
-				})
+				creds = append(creds, capturedSnapshotCred{spec: specCopy, existed: false})
 				continue
 			}
 			if user != "" {
 				specCopy.Account = user
 			}
-			sealed, sealErr := s.env.SecretVault.Seal(base64.StdEncoding.EncodeToString(raw))
-			if sealErr != nil {
-				continue
-			}
-			man.WinCreds = append(man.WinCreds, switchSnapshotCred{
-				Spec:       &specCopy,
-				Target:     specCopy.EffectiveWindowsTarget(),
-				UserName:   specCopy.EffectiveAccount(),
-				Existed:    true,
-				BlobSealed: sealed,
+			rawCopy := append([]byte(nil), raw...)
+			creds = append(creds, capturedSnapshotCred{spec: specCopy, existed: true, raw: rawCopy})
+		}
+	}
+
+	// 2. 异步 AES-256-GCM 加密写盘 + 写入 manifest.json + 裁剪旧快照
+	done := make(chan struct{})
+	s.pendingMu.Lock()
+	if s.pending == nil {
+		s.pending = make(map[string]chan struct{})
+	}
+	s.pending[snapID] = done
+	s.pendingWG.Add(1)
+	s.pendingMu.Unlock()
+
+	go func() {
+		defer func() {
+			s.pendingMu.Lock()
+			delete(s.pending, snapID)
+			s.pendingMu.Unlock()
+			close(done)
+			s.pendingWG.Done()
+		}()
+		s.persistCapturedSnapshot(snapID, plat, createdAt, files, creds)
+	}()
+
+	return snapID
+}
+
+func (s *SwitchSafety) persistCapturedSnapshot(snapID, plat string, createdAt int64, files []capturedSnapshotFile, creds []capturedSnapshotCred) {
+	snapDir := filepath.Join(s.SnapshotsDir(), snapID)
+	if err := os.MkdirAll(snapDir, 0o700); err != nil {
+		return
+	}
+	man := switchSnapshotManifest{
+		ID:        snapID,
+		Platform:  plat,
+		CreatedAt: createdAt,
+	}
+	for i, f := range files {
+		if !f.existed {
+			man.Files = append(man.Files, switchSnapshotFile{TargetPath: f.targetPath, Existed: false})
+			continue
+		}
+		sealed, sealErr := s.env.SecretVault.Seal(base64.StdEncoding.EncodeToString(f.raw))
+		if sealErr != nil {
+			continue
+		}
+		bName := fmt.Sprintf("file_%d.enc", i)
+		if persistence.AtomicWriteFile(filepath.Join(snapDir, bName), []byte(sealed), 0o600) == nil {
+			man.Files = append(man.Files, switchSnapshotFile{
+				TargetPath: f.targetPath, BackupName: bName, Existed: true, Encrypted: true,
 			})
 		}
 	}
+	for _, c := range creds {
+		specCopy := c.spec
+		if !c.existed {
+			man.WinCreds = append(man.WinCreds, switchSnapshotCred{
+				Spec:     &specCopy,
+				Target:   specCopy.EffectiveWindowsTarget(),
+				UserName: specCopy.EffectiveAccount(),
+				Existed:  false,
+			})
+			continue
+		}
+		sealed, sealErr := s.env.SecretVault.Seal(base64.StdEncoding.EncodeToString(c.raw))
+		if sealErr != nil {
+			continue
+		}
+		man.WinCreds = append(man.WinCreds, switchSnapshotCred{
+			Spec:       &specCopy,
+			Target:     specCopy.EffectiveWindowsTarget(),
+			UserName:   specCopy.EffectiveAccount(),
+			Existed:    true,
+			BlobSealed: sealed,
+		})
+	}
 	encoded, err := json.MarshalIndent(man, "", "  ")
 	if err != nil {
-		return ""
+		return
 	}
 	if persistence.AtomicWriteFile(filepath.Join(snapDir, "manifest.json"), encoded, 0o600) != nil {
-		return ""
+		return
 	}
 	s.pruneSnapshots()
-	return snapID
 }
 
 func (s *SwitchSafety) pruneSnapshots() {
@@ -204,6 +304,9 @@ func (s *SwitchSafety) RollbackSnapshot(ctx context.Context, snapshotID string) 
 	cleanID := filepath.Base(strings.TrimSpace(snapshotID))
 	if cleanID == "" || cleanID == "." || cleanID == ".." || strings.ContainsAny(cleanID, `/\`) {
 		return "", fmt.Errorf("无效的快照 ID")
+	}
+	if err := s.waitPendingID(ctx, cleanID); err != nil {
+		return "", fmt.Errorf("等待切前快照落盘失败: %w", err)
 	}
 	snapDir := filepath.Join(s.SnapshotsDir(), cleanID)
 	raw, err := os.ReadFile(filepath.Join(snapDir, "manifest.json"))

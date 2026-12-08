@@ -133,13 +133,12 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 	}
 	graceDeadline := time.Now().Add(graceWindow)
 	for time.Now().Before(graceDeadline) {
-		if _, rem := collectTargets(); len(rem) == 0 {
+		_, rem := collectTargets()
+		if len(rem) == 0 {
 			return nil
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(200 * time.Millisecond):
+		if err := waitPIDsExitWindows(ctx, rem, graceDeadline); err != nil {
+			return err
 		}
 	}
 
@@ -154,7 +153,7 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 	for time.Now().Before(forceDeadline) {
 		_, remAll = collectTargets()
 		if len(remAll) == 0 {
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(15 * time.Millisecond)
 			return nil
 		}
 		for _, pid := range remAll {
@@ -163,10 +162,8 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 				_ = windows.CloseHandle(h)
 			}
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(200 * time.Millisecond):
+		if err := waitPIDsExitWindows(ctx, remAll, forceDeadline); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -195,13 +192,12 @@ func stopProcessTreeByPIDsPlatform(ctx context.Context, pids []uint32, force boo
 		}
 		graceEnd := time.Now().Add(minDuration(timeout/2, 2500*time.Millisecond))
 		for time.Now().Before(graceEnd) {
-			if len(alive()) == 0 {
+			rem := alive()
+			if len(rem) == 0 {
 				return nil
 			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(200 * time.Millisecond):
+			if err := waitPIDsExitWindows(ctx, rem, graceEnd); err != nil {
+				return err
 			}
 		}
 	}
@@ -216,13 +212,95 @@ func stopProcessTreeByPIDsPlatform(ctx context.Context, pids []uint32, force boo
 	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if len(alive()) == 0 {
+		rem := alive()
+		if len(rem) == 0 {
 			return nil
 		}
+		if err := waitPIDsExitWindows(ctx, rem, deadline); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// waitPIDsExitWindows 使用 Win32 SYNCHRONIZE 句柄 + WaitForMultipleObjects 实现内核事件驱动退出等待，
+// 进程退出时可在 <1ms 内立刻唤醒返回，消除固定 200ms 轮询浪费；无法打开句柄时回退为短睡眠。
+func waitPIDsExitWindows(ctx context.Context, pids []uint32, deadline time.Time) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	remTime := time.Until(deadline)
+	if remTime <= 0 {
+		return nil
+	}
+
+	handles := make([]windows.Handle, 0, len(pids))
+	seen := make(map[uint32]struct{}, len(pids))
+	unopened := 0
+	for _, pid := range pids {
+		if pid == 0 {
+			continue
+		}
+		if _, dup := seen[pid]; dup {
+			continue
+		}
+		seen[pid] = struct{}{}
+		h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+		if err != nil {
+			if err != windows.ERROR_INVALID_PARAMETER {
+				unopened++
+			}
+			continue
+		}
+		handles = append(handles, h)
+	}
+	defer func() {
+		for _, h := range handles {
+			_ = windows.CloseHandle(h)
+		}
+	}()
+
+	if len(handles) == 0 {
+		if unopened == 0 {
+			return nil
+		}
+		sleep := minDuration(remTime, 50*time.Millisecond)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(sleep):
+			return nil
+		}
+	}
+
+	const maxBatch = 64 // MAXIMUM_WAIT_OBJECTS
+	for start := 0; start < len(handles); start += maxBatch {
+		end := start + maxBatch
+		if end > len(handles) {
+			end = len(handles)
+		}
+		batch := handles[start:end]
+		for {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			left := time.Until(deadline)
+			if left <= 0 {
+				return nil
+			}
+			slice := minDuration(left, 200*time.Millisecond)
+			ms := uint32(slice / time.Millisecond)
+			if ms == 0 {
+				ms = 1
+			}
+			ev, err := windows.WaitForMultipleObjects(batch, true, ms)
+			if err == nil && ev < uint32(len(batch)) {
+				break
+			}
+			if ev == uint32(windows.WAIT_TIMEOUT) {
+				continue
+			}
+			break
 		}
 	}
 	return nil

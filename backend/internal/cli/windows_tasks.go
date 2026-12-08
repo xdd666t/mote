@@ -17,6 +17,8 @@ import (
 // WindowsBuildOptions 定义桌面端 EXE 与安装包构建选项。
 type WindowsBuildOptions struct {
 	SkipTests   bool
+	SkipWeb     bool   // 复用已构建好的 web/dist（CI 零 Node/pnpm 打包）
+	SkipBuild   bool   // 复用已交叉编译好的 dist/windows/Mote.exe（CI 零 Go 打包）
 	ForceWeb    bool
 	Compression string // fast | normal | max（空默认 normal）
 }
@@ -174,6 +176,19 @@ func BuildWindowsExeWithOptions(repoRoot string, opts WindowsBuildOptions) int {
 	go func() {
 		defer wg.Done()
 		start := time.Now()
+		if opts.SkipWeb {
+			if !fileExists(filepath.Join(webDir, "dist", "index.html")) {
+				fmt.Fprintf(os.Stderr, "[build-exe] 已指定 --skip-web 但缺少前端产物: %s\n", filepath.Join(webDir, "dist", "index.html"))
+				webCode = 1
+				webDur = time.Since(start)
+				cancel()
+				return
+			}
+			webCacheHit = true
+			webDur = time.Since(start)
+			fmt.Printf("[build-exe] 复用外部预构建 web/dist，跳过 pnpm build (%.2fs)\n", webDur.Seconds())
+			return
+		}
 		sourceHash, hit, hashErr := CheckWebBuildCache(webDir)
 		if hashErr == nil && hit && !opts.ForceWeb {
 			webCacheHit = true
@@ -205,6 +220,22 @@ func BuildWindowsExeWithOptions(repoRoot string, opts WindowsBuildOptions) int {
 	go func() {
 		defer wg.Done()
 		start := time.Now()
+		if opts.SkipBuild {
+			if !fileExists(exeOut) {
+				fmt.Fprintf(os.Stderr, "[build-exe] 已指定 --skip-build 但缺少预编译二进制: %s\n", exeOut)
+				goCode = 1
+				goDur = time.Since(start)
+				cancel()
+				return
+			}
+			icoSrc := filepath.Join(repoRoot, "docs", "installer", "assets", "Mote.ico")
+			if rawIcon, readErr := os.ReadFile(icoSrc); readErr == nil {
+				_, _ = WriteFileIfChanged(filepath.Join(distDir, "Mote.ico"), rawIcon, 0o644)
+			}
+			goDur = time.Since(start)
+			fmt.Printf("[build-exe] 复用预编译 Windows 二进制，跳过 Go 编译 (%.2fs)\n", goDur.Seconds())
+			return
+		}
 		if code := GenerateAppIcon(repoRoot); code != 0 {
 			goCode = code
 			goDur = time.Since(start)
@@ -395,7 +426,10 @@ func BuildWindowsInstaller(repoRoot string, opts WindowsBuildOptions) int {
 	if code := BuildWindowsExeWithOptions(repoRoot, opts); code != 0 {
 		return code
 	}
+	return runInnoSetupInstaller(repoRoot, opts.Compression)
+}
 
+func runInnoSetupInstaller(repoRoot string, compression string) int {
 	version, err := ReadVersionName(repoRoot)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[build-installer] %v\n", err)
@@ -429,7 +463,7 @@ func BuildWindowsInstaller(repoRoot string, opts WindowsBuildOptions) int {
 	issPath := filepath.Join(repoRoot, "docs", "scripts", "windows", "mote.iss")
 	iconPath := filepath.Join(repoRoot, "docs", "installer", "assets", "Mote.ico")
 	outputBaseName := fmt.Sprintf("Mote-Setup-%s", version)
-	compressionMode := resolveInnoCompression(opts.Compression)
+	compressionMode := resolveInnoCompression(compression)
 	compressionThreads := resolveInnoThreads()
 
 	args := []string{

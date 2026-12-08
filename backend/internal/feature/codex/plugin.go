@@ -40,6 +40,7 @@ type Plugin struct {
 	cliInstallJob             *codexCLIInstallJob
 	CodexCLIBinaryOverride    string
 	CodexCLIRunner            CodexCLIRunnerFunc
+	TaskResumeRunner          TaskResumeRunnerFunc
 	WakeupSkipJitter          bool
 	CodexNpmRegistryBaseURL   string
 	CodexGitHubLatestURL      string
@@ -70,6 +71,7 @@ var (
 	_ spi.RefreshFilterCapable   = (*Plugin)(nil)
 	_ spi.UsageCycleCapable      = (*Plugin)(nil)
 	_ spi.AutoGuardCapable       = (*Plugin)(nil)
+	_ spi.TaskResumeCapable      = (*Plugin)(nil)
 	_ spi.TransferCapable        = (*Plugin)(nil)
 	_ spi.SettingsCapable        = (*Plugin)(nil)
 	_ spi.CustomRPCCapable       = (*Plugin)(nil)

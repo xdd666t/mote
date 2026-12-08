@@ -143,6 +143,25 @@ func (r *Runtime) ReconcilePlatform(ctx context.Context, platformID string) {
 	r.resolveClientReconcile(ctx, plug, accs, activeID, true)
 }
 
+// IsPlatformClientRunning 优先复用对账缓存检查指定平台客户端进程是否活跃（避免空闲平台触发无意义网络刷新）。
+func (r *Runtime) IsPlatformClientRunning(ctx context.Context, platformID string) bool {
+	plug, ok := r.Plugin(platformID)
+	if !ok {
+		return false
+	}
+	plat := plug.Descriptor().ID
+	r.mu.RLock()
+	cached, hit := r.reconcileCache[plat]
+	r.mu.RUnlock()
+	if hit && time.Since(cached.at) < 30*time.Second {
+		return cached.status.Running
+	}
+	accs, _ := r.Repo.ListAccounts(ctx, plat)
+	activeID := r.Repo.GetActiveAccountID(ctx, plat)
+	st, _ := r.resolveClientReconcile(ctx, plug, accs, activeID, false)
+	return st.Running
+}
+
 func (r *Runtime) ReconcileAll(ctx context.Context) spi.OverviewSnapshot {
 	r.InvalidateReconcileCache()
 	plugins := r.AllPlugins()
@@ -412,6 +431,7 @@ func (r *Runtime) BuildPlatformSnapshot(ctx context.Context, platformID string) 
 		AccountFingerprints: accFPs,
 		PlatformProxy:       platProxy,
 		OAuthSession:        oauthSnap,
+		LastTaskResume:      r.Automation.LastTaskResume(plat),
 		UpdatedAtMs:         nowMs,
 	}, nil
 }

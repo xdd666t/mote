@@ -33,9 +33,11 @@ type PlatformDescriptor struct {
 	SupportsCheckin bool          `json:"supportsCheckin"`
 	SupportsUsage   bool          `json:"supportsUsage"`
 	SupportsLive    bool          `json:"supportsLive"`
-	SupportsMulti   bool          `json:"supportsMulti"`
-	SupportsWakeup  bool          `json:"supportsWakeup"`
-	Partitions      []PathKeySpec `json:"partitions,omitempty"`
+	SupportsMulti         bool          `json:"supportsMulti"`
+	SupportsWakeup        bool          `json:"supportsWakeup"`
+	SupportsTaskResume    bool          `json:"supportsTaskResume,omitempty"`
+	AutoSwitchUnsupported bool          `json:"autoSwitchUnsupported,omitempty"`
+	Partitions            []PathKeySpec `json:"partitions,omitempty"`
 	PathKeys        []PathKeySpec `json:"pathKeys,omitempty"`
 }
 
@@ -120,6 +122,7 @@ type AccountProjection struct {
 	SecondaryMetric string      `json:"secondaryMetric,omitempty"`
 	ResetAtMs       int64       `json:"resetAtMs,omitempty"`
 	ResetHint       string      `json:"resetHint,omitempty"`
+	ExpiresAtMs     int64       `json:"expiresAtMs,omitempty"`
 	QuotaChips      []QuotaChip `json:"quotaChips,omitempty"`
 	StatusWarning   string      `json:"statusWarning,omitempty"`
 	GroupID         string      `json:"groupId,omitempty"`
@@ -173,6 +176,7 @@ type PlatformSnapshot struct {
 	AccountFingerprints map[string]string             `json:"accountFingerprints"`
 	PlatformProxy       *ProxyBindingConfig           `json:"platformProxy,omitempty"`
 	OAuthSession        *OAuthSessionView             `json:"oauthSession,omitempty"`
+	LastTaskResume      *TaskResumeResult             `json:"lastTaskResume,omitempty"`
 	UpdatedAtMs         int64                         `json:"updatedAtMs"`
 }
 

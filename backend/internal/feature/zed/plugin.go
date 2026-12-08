@@ -28,7 +28,6 @@ type Plugin struct {
 var (
 	_ spi.PlatformPlugin       = (*Plugin)(nil)
 	_ spi.OAuthCapable         = (*Plugin)(nil)
-	_ spi.AutoGuardCapable     = (*Plugin)(nil)
 	_ spi.TransferCapable      = (*Plugin)(nil)
 	_ spi.CockpitImportCapable = (*Plugin)(nil)
 	_ spi.CockpitExportCapable = (*Plugin)(nil)

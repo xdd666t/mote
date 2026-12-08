@@ -1,6 +1,7 @@
 package spi
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,26 @@ import (
 	"strings"
 	"time"
 )
+
+type autoVerifyRefreshCtxKey struct{}
+
+// WithAutoVerifyRefresh 标记当前配额刷新来自低额预核验、重置到期核验或自适应切号守卫，
+// 允许平台插件跳过短内存缓存并省略耗时非核心附加查询（零平台硬编码）。
+func WithAutoVerifyRefresh(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, autoVerifyRefreshCtxKey{}, true)
+}
+
+// IsAutoVerifyRefresh 判断当前上下文是否属于自动切号/预核验轻快刷新路径。
+func IsAutoVerifyRefresh(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(autoVerifyRefreshCtxKey{}).(bool)
+	return v
+}
 
 // OAuthSessionView 描述当前进行中的 OAuth / 设备码授权状态。
 type OAuthSessionView struct {
@@ -67,30 +88,102 @@ type CheckinLogRecord struct {
 	CreatedAt           int64               `json:"createdAt"`
 }
 
-// AutoSwitchDecision 描述单平台自动守护评估结果。
-type AutoSwitchDecision struct {
-	ShouldSwitch bool
-	CandidateID  string
-	Reason       string
-	Restart      bool
+const (
+	TaskResumeModeAuto        = "auto"
+	TaskResumeModeDirectOnly  = "direct_only"
+	TaskResumeModeHandoffOnly = "handoff_only"
+
+	DefaultTaskResumePrompt = "账号已由 Mote 自动切换至新可用账号。请严格基于当前工作区现状与上述交接上下文，无缝继续完成尚未结束的任务，切勿重复已完成步骤。"
+)
+
+// TaskResumeContext 描述自动切号前捕获的活跃任务上下文（用于切号后无缝续跑）。
+type TaskResumeContext struct {
+	SessionID       string `json:"sessionId,omitempty"`
+	WorkspaceDir    string `json:"workspaceDir,omitempty"`
+	LastUserGoal    string `json:"lastUserGoal,omitempty"`
+	LastProgress    string `json:"lastProgress,omitempty"`
+	AccountScoped   bool   `json:"accountScoped,omitempty"`
+	ActiveAtMs      int64  `json:"activeAtMs,omitempty"`
+	InterruptedHint string `json:"interruptedHint,omitempty"`
 }
 
-// PercentAutoSwitchConfig 是通用百分比低额自动切号守护配置。
+// TaskResumeOptions 描述切号后任务续跑模式、交接提示词与熔断上下文。
+type TaskResumeOptions struct {
+	Mode             string
+	Prompt           string
+	IncludeGitStatus bool
+	MaxAutoRelays    int
+	RelayIndex       int
+	NewAccountID     string
+	NewAccountLabel  string
+}
+
+// TaskResumeResult 描述切号后自动续跑的执行结果（内存态直推前端实时观测）。
+type TaskResumeResult struct {
+	Attempted    bool   `json:"attempted"`
+	Succeeded    bool   `json:"succeeded"`
+	Mode         string `json:"mode"` // direct_resume | handoff_relay | circuit_open | skipped | failed
+	SessionID    string `json:"sessionId,omitempty"`
+	WorkspaceDir string `json:"workspaceDir,omitempty"`
+	Message      string `json:"message,omitempty"`
+	Error        string `json:"error,omitempty"`
+	RelayCount   int    `json:"relayCount,omitempty"`
+	ExecutedAtMs int64  `json:"executedAtMs,omitempty"`
+}
+
+// AutoSwitchDecision 描述单平台自动切号评估结果（支持多候选有序 Failover、可调防抖冷却、耗尽紧急旁路与切后任务自动续跑）。
+type AutoSwitchDecision struct {
+	ShouldSwitch         bool
+	CandidateID          string
+	CandidateIDs         []string
+	Reason               string
+	Restart              bool
+	Urgent               bool
+	CooldownSec          int
+	FailQuarantineMin    int
+	AutoResumeEnabled    bool
+	AutoResumeMode       string
+	AutoResumePrompt     string
+	AutoResumeMaxRelays  int
+	AutoResumeIncludeGit bool
+}
+
+// PercentAutoSwitchConfig 是通用百分比低额自动切号配置。
 type PercentAutoSwitchConfig struct {
-	AlertEnabled        bool     `json:"alertEnabled"`
-	AutoSwitchEnabled   bool     `json:"autoSwitchEnabled"`
-	Threshold           int      `json:"threshold"`
-	ScopeMode           string   `json:"scopeMode"` // all | group | selected
-	CandidateGroupID    string   `json:"candidateGroupId,omitempty"`
-	CandidateAccountIDs []string `json:"candidateAccountIds,omitempty"`
-	RestartOnAutoSwitch bool     `json:"restartOnAutoSwitch"`
+	AlertEnabled          bool     `json:"alertEnabled"`
+	AutoSwitchEnabled     bool     `json:"autoSwitchEnabled"`
+	Threshold             int      `json:"threshold"`
+	ScopeMode             string   `json:"scopeMode"` // all | group | selected
+	CandidateGroupID      string   `json:"candidateGroupId,omitempty"`
+	CandidateAccountIDs   []string `json:"candidateAccountIds,omitempty"`
+	SelectionStrategy     string   `json:"selectionStrategy,omitempty"`     // fefo | max_quota | priority
+	CooldownSeconds       int      `json:"cooldownSeconds,omitempty"`       // 10..600, 默认 30
+	UrgentBypassCooldown  *bool    `json:"urgentBypassCooldown,omitempty"`  // 默认 true：配额归零时旁路防抖冷却
+	MinCandidateRemaining int      `json:"minCandidateRemaining,omitempty"` // 0..95，0 表示仅要求 > 触发阈值
+	FailQuarantineMinutes int      `json:"failQuarantineMinutes,omitempty"` // 1..60, 默认 5
+	AutoResumeEnabled     bool     `json:"autoResumeEnabled,omitempty"`     // 切号后自动续跑中断任务
+	AutoResumeMode        string   `json:"autoResumeMode,omitempty"`        // auto | direct_only | handoff_only
+	AutoResumePrompt      string   `json:"autoResumePrompt,omitempty"`      // 自定义续跑提示词
+	AutoResumeMaxRelays   int      `json:"autoResumeMaxRelays,omitempty"`   // 1..10, 默认 3
+	AutoResumeIncludeGit  *bool    `json:"autoResumeIncludeGit,omitempty"`  // 默认 true：附带工作区 Git 变更清单
+	RestartOnAutoSwitch   bool     `json:"restartOnAutoSwitch"`
 }
 
 func DefaultPercentAutoSwitchConfig() PercentAutoSwitchConfig {
+	urgent := true
+	includeGit := true
 	return PercentAutoSwitchConfig{
-		Threshold:           15,
-		ScopeMode:           "all",
-		RestartOnAutoSwitch: true,
+		Threshold:             15,
+		ScopeMode:             "all",
+		SelectionStrategy:     AutoSwitchStrategyFEFO,
+		CooldownSeconds:       30,
+		UrgentBypassCooldown:  &urgent,
+		MinCandidateRemaining: 0,
+		FailQuarantineMinutes: 5,
+		AutoResumeMode:        TaskResumeModeAuto,
+		AutoResumeMaxRelays:   3,
+		AutoResumeIncludeGit:  &includeGit,
+		RestartOnAutoSwitch:   true,
 	}
 }
 

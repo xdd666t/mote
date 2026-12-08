@@ -34,7 +34,6 @@ var (
 	_ spi.OAuthCapable           = (*Plugin)(nil)
 	_ spi.InstanceCapable        = (*Plugin)(nil)
 	_ spi.InstanceProcessCapable = (*Plugin)(nil)
-	_ spi.AutoGuardCapable       = (*Plugin)(nil)
 	_ spi.TransferCapable        = (*Plugin)(nil)
 	_ spi.CockpitImportCapable   = (*Plugin)(nil)
 	_ spi.CockpitExportCapable   = (*Plugin)(nil)
@@ -273,16 +272,6 @@ func (p *Plugin) ShouldAutoRefreshAccount(_ context.Context, acc spi.StoredAccou
 		return false
 	}
 	return true
-}
-
-func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount, activeID string, nowMs int64) spi.AutoSwitchDecision {
-	if p.svc.Store == nil {
-		return spi.AutoSwitchDecision{}
-	}
-	cfg := decodeSettings(p.svc.Store.GetPlatformSettings(ctx)).AutoSwitch
-	return hostenv.EvaluatePercentAutoGuard(cfg, accs, activeID, func(a spi.StoredAccount) spi.AccountProjection {
-		return p.ProjectAccount(a, nowMs)
-	}, "ZCode")
 }
 
 func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.ExecutableTarget {

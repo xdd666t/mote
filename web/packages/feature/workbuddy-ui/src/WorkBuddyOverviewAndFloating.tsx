@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { CalendarCheck2, Loader2 } from "lucide-react";
 import { MoteBadge, MoteButton, MoteSwitch, showMoteToast } from "@mote/core-design-system";
 import {
@@ -13,7 +13,11 @@ import {
   type PlatformToolbarRenderContext,
 } from "@mote/ai-sdk";
 import {
+  AutoGuardNumberField,
+  AutoGuardScopeSelector,
   AutoGuardSettingCard,
+  AutoGuardStrategySelector,
+  AutoGuardToggleRow,
   PlatformCheckinAllButton,
   RegionFilterPill,
   type RegionFilterValue,
@@ -21,6 +25,7 @@ import {
 import {
   isWorkBuddyCN,
   WORKBUDDY_PARTITION_OPTIONS,
+  type WorkBuddyAlertConfig,
   type WorkBuddyPayload,
   type WorkBuddyQuota,
   type WorkBuddySettings,
@@ -113,10 +118,80 @@ export const WorkBuddyAutoGuardSection: React.FC<{
 }> = ({ ctx }) => {
   const openDialog = useAIStore((s) => s.openDialog);
   const chk = ctx.settings.autoCheckin;
+  const alertCfg: WorkBuddyAlertConfig = {
+    alertEnabled: true,
+    autoSwitchEnabled: false,
+    creditLeftThreshold: 50,
+    expiryWarningHours: 24,
+    scopeMode: "all",
+    selectionStrategy: "fefo",
+    restartOnAutoSwitch: true,
+    ...(ctx.settings.alert ?? {}),
+  };
+
+  const [draft, setDraft] = useState<WorkBuddyAlertConfig>(alertCfg);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestSettingsRef = useRef(ctx.settings);
+  latestSettingsRef.current = ctx.settings;
+
+  useEffect(() => {
+    setDraft(alertCfg);
+  }, [
+    alertCfg.autoSwitchEnabled,
+    alertCfg.creditLeftThreshold,
+    alertCfg.scopeMode,
+    alertCfg.candidateGroupId,
+    alertCfg.candidateAccountIds,
+    alertCfg.selectionStrategy,
+    alertCfg.restartOnAutoSwitch,
+  ]);
+
+  useEffect(
+    () => () => {
+      if (debounceRef.current !== null) clearTimeout(debounceRef.current);
+    },
+    [],
+  );
+
+  const patchImmediate = (next: Partial<WorkBuddyAlertConfig>) => {
+    if (debounceRef.current !== null) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    const merged = { ...draft, ...next };
+    setDraft(merged);
+    void ctx.onSave({ ...latestSettingsRef.current, alert: merged });
+  };
+
+  const patchDebounced = (next: Partial<WorkBuddyAlertConfig>) => {
+    const merged = { ...draft, ...next };
+    setDraft(merged);
+    if (debounceRef.current !== null) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      debounceRef.current = null;
+      void ctx.onSave({ ...latestSettingsRef.current, alert: merged });
+    }, 450);
+  };
+
   return (
-    <div className="grid gap-3 md:grid-cols-2">
+    <div className="grid gap-3 lg:grid-cols-2">
       <AutoGuardSettingCard>
-        <div className="flex items-center justify-between gap-2 text-xs">
+        <AutoGuardToggleRow
+          title="积分低额时自动切换同渠道最优备用号"
+          desc="严格隔离国内版与国际版，按选号策略挑选健康备用号并支持失败顺位接管"
+          checked={draft.autoSwitchEnabled}
+          onChange={(v) => patchImmediate({ autoSwitchEnabled: v })}
+        />
+        <AutoGuardToggleRow
+          title="自动切号时安全重启 WorkBuddy"
+          desc="切号写入本机凭据后关闭并重新拉起客户端"
+          checked={draft.restartOnAutoSwitch}
+          onChange={(v) => patchImmediate({ restartOnAutoSwitch: v })}
+        />
+        <div
+          className="flex items-center justify-between gap-2 pt-2 text-xs"
+          style={{ borderTop: "1px solid var(--mote-border)" }}
+        >
           <span
             className="inline-flex items-center gap-1.5"
             style={{ color: "var(--mote-text-secondary)" }}
@@ -135,6 +210,34 @@ export const WorkBuddyAutoGuardSection: React.FC<{
             配置签到窗口
           </MoteButton>
         </div>
+      </AutoGuardSettingCard>
+
+      <AutoGuardSettingCard>
+        <AutoGuardNumberField
+          label="剩余积分触发阈值"
+          value={draft.creditLeftThreshold}
+          min={0}
+          max={100000}
+          onChange={(v) => patchDebounced({ creditLeftThreshold: v })}
+        />
+        <AutoGuardScopeSelector
+          scopeMode={draft.scopeMode}
+          groupId={draft.candidateGroupId ?? ""}
+          selectedAccountIds={draft.candidateAccountIds ?? []}
+          groups={ctx.groups}
+          accounts={ctx.accounts}
+          onChange={(scopeMode, candidateGroupId, candidateAccountIds) =>
+            patchImmediate({
+              scopeMode,
+              candidateGroupId,
+              ...(candidateAccountIds ? { candidateAccountIds } : {}),
+            })
+          }
+        />
+        <AutoGuardStrategySelector
+          value={draft.selectionStrategy ?? "fefo"}
+          onChange={(selectionStrategy) => patchImmediate({ selectionStrategy })}
+        />
       </AutoGuardSettingCard>
     </div>
   );

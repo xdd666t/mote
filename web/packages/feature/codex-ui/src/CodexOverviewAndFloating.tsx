@@ -25,6 +25,7 @@ import {
   AutoGuardNumberField,
   AutoGuardScopeSelector,
   AutoGuardSettingCard,
+  AutoGuardStrategySelector,
   AutoGuardToggleRow,
 } from "@mote/ai-workbench";
 import { codexPlanLabel, getCodexSubscriptionInfo, getEffectiveCodexQuota } from "./codexHelpers";
@@ -227,6 +228,7 @@ export const CodexAutoGuardSection: React.FC<{
     primaryThreshold: 15,
     secondaryThreshold: 10,
     scopeMode: "all",
+    selectionStrategy: "fefo",
     restartOnAutoSwitch: true,
     ...(ctx.settings.autoSwitch ?? {}),
   };
@@ -244,6 +246,8 @@ export const CodexAutoGuardSection: React.FC<{
     autoSwitch.secondaryThreshold,
     autoSwitch.scopeMode,
     autoSwitch.candidateGroupId,
+    autoSwitch.candidateAccountIds,
+    autoSwitch.selectionStrategy,
     autoSwitch.restartOnAutoSwitch,
   ]);
 
@@ -275,11 +279,11 @@ export const CodexAutoGuardSection: React.FC<{
   };
 
   return (
-    <div className="grid gap-3 md:grid-cols-2">
+    <div className="grid gap-3 lg:grid-cols-2">
       <AutoGuardSettingCard>
         <AutoGuardToggleRow
           title="低额时自动切换最优备用号"
-          desc="默认关闭；开启后自动从候选池挑选余量最高且健康的 Codex 账号接管"
+          desc="默认关闭；开启后按选号策略自动从候选池挑选健康 Codex 账号接管，失败自动顺位切换"
           checked={draft.autoSwitchEnabled}
           onChange={(v) => patchImmediate({ autoSwitchEnabled: v })}
         />
@@ -289,28 +293,42 @@ export const CodexAutoGuardSection: React.FC<{
           checked={draft.restartOnAutoSwitch}
           onChange={(v) => patchImmediate({ restartOnAutoSwitch: v })}
         />
+        <AutoGuardStrategySelector
+          value={draft.selectionStrategy ?? "fefo"}
+          onChange={(selectionStrategy) => patchImmediate({ selectionStrategy })}
+        />
       </AutoGuardSettingCard>
 
       <AutoGuardSettingCard>
-        <AutoGuardNumberField
-          label="5h 主窗口触发阈值 (%)"
-          value={draft.primaryThreshold}
-          min={1}
-          max={90}
-          onChange={(v) => patchDebounced({ primaryThreshold: v })}
-        />
-        <AutoGuardNumberField
-          label="7d 周窗口触发阈值 (%)"
-          value={draft.secondaryThreshold}
-          min={1}
-          max={90}
-          onChange={(v) => patchDebounced({ secondaryThreshold: v })}
-        />
+        <div className="grid grid-cols-2 gap-2.5">
+          <AutoGuardNumberField
+            label="5h 主窗口触发阈值 (%)"
+            value={draft.primaryThreshold}
+            min={1}
+            max={90}
+            onChange={(v) => patchDebounced({ primaryThreshold: v })}
+          />
+          <AutoGuardNumberField
+            label="7d 周窗口触发阈值 (%)"
+            value={draft.secondaryThreshold}
+            min={1}
+            max={90}
+            onChange={(v) => patchDebounced({ secondaryThreshold: v })}
+          />
+        </div>
         <AutoGuardScopeSelector
           scopeMode={draft.scopeMode}
           groupId={draft.candidateGroupId ?? ""}
+          selectedAccountIds={draft.candidateAccountIds ?? []}
           groups={ctx.groups}
-          onChange={(scopeMode, candidateGroupId) => patchImmediate({ scopeMode, candidateGroupId })}
+          accounts={ctx.accounts}
+          onChange={(scopeMode, candidateGroupId, candidateAccountIds) =>
+            patchImmediate({
+              scopeMode,
+              candidateGroupId,
+              ...(candidateAccountIds ? { candidateAccountIds } : {}),
+            })
+          }
         />
       </AutoGuardSettingCard>
     </div>

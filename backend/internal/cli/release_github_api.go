@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -22,6 +23,8 @@ type githubReleaseAsset struct {
 
 type githubReleaseResponse struct {
 	ID        int64                `json:"id"`
+	TagName   string               `json:"tag_name"`
+	Draft     bool                 `json:"draft"`
 	HTMLURL   string               `json:"html_url"`
 	UploadURL string               `json:"upload_url"`
 	Assets    []githubReleaseAsset `json:"assets"`
@@ -58,20 +61,50 @@ func deleteGitHubReleaseAsset(client *http.Client, owner, repo string, assetID i
 	return doGitHubJSONRequest(client, http.MethodDelete, delURL, token, nil, nil)
 }
 
+// findGitHubReleaseByTag 查找指定 Tag 对应的 Release，同时兼容 Draft Release
+// （GitHub REST API `/releases/tags/{tag}` 对草稿返回 404，因此失败时回退扫描最近 Release 列表）。
+func findGitHubReleaseByTag(client *http.Client, owner, repo, token, tag string) (*githubReleaseResponse, bool) {
+	byTagURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/tags/%s", owner, repo, url.PathEscape(tag))
+	var existing githubReleaseResponse
+	if err := doGitHubJSONRequest(client, http.MethodGet, byTagURL, token, nil, &existing); err == nil && existing.ID > 0 {
+		return &existing, true
+	}
+	listURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases?per_page=30", owner, repo)
+	var list []githubReleaseResponse
+	if err := doGitHubJSONRequest(client, http.MethodGet, listURL, token, nil, &list); err == nil {
+		for i := range list {
+			if list[i].TagName == tag && list[i].ID > 0 {
+				return &list[i], true
+			}
+		}
+	}
+	return nil, false
+}
+
 func upsertGitHubRelease(
 	client *http.Client,
 	owner, repo, token, tag, name, body, targetCommitish string,
 	draft, prerelease bool,
 ) (*githubReleaseResponse, error) {
-	byTagURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/tags/%s", owner, repo, url.PathEscape(tag))
-	var existing githubReleaseResponse
-	if err := doGitHubJSONRequest(client, http.MethodGet, byTagURL, token, nil, &existing); err == nil && existing.ID > 0 {
+	return upsertGitHubReleaseEx(client, owner, repo, token, tag, name, body, targetCommitish, draft, prerelease, false)
+}
+
+func upsertGitHubReleaseEx(
+	client *http.Client,
+	owner, repo, token, tag, name, body, targetCommitish string,
+	draft, prerelease, preservePublished bool,
+) (*githubReleaseResponse, error) {
+	if existing, ok := findGitHubReleaseByTag(client, owner, repo, token, tag); ok {
+		effectiveDraft := draft
+		if preservePublished && !existing.Draft {
+			effectiveDraft = false
+		}
 		patchURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/%d", owner, repo, existing.ID)
 		payload := map[string]any{
 			"tag_name":   tag,
 			"name":       name,
 			"body":       body,
-			"draft":      draft,
+			"draft":      effectiveDraft,
 			"prerelease": prerelease,
 		}
 		var updated githubReleaseResponse
@@ -88,6 +121,28 @@ func upsertGitHubRelease(
 		return nil, err
 	}
 	return &created, nil
+}
+
+func publishGitHubRelease(client *http.Client, owner, repo, token string, releaseID int64, prerelease bool) (*githubReleaseResponse, error) {
+	patchURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/%d", owner, repo, releaseID)
+	payload := map[string]any{
+		"draft":      false,
+		"prerelease": prerelease,
+	}
+	var updated githubReleaseResponse
+	if err := doGitHubJSONRequest(client, http.MethodPatch, patchURL, token, payload, &updated); err != nil {
+		return nil, err
+	}
+	return &updated, nil
+}
+
+func dispatchGitHubWorkflow(client *http.Client, owner, repo, token, workflowFile, ref string, inputs map[string]string) error {
+	reqURL := fmt.Sprintf("https://api.github.com/repos/%s/%s/actions/workflows/%s/dispatches", owner, repo, url.PathEscape(workflowFile))
+	payload := map[string]any{
+		"ref":    ref,
+		"inputs": inputs,
+	}
+	return doGitHubJSONRequest(client, http.MethodPost, reqURL, token, payload, nil)
 }
 
 // buildCreateReleasePayload 构造创建 Release 的请求体；targetCommitish 非空时显式指定 tag 落点提交，
@@ -161,7 +216,7 @@ func uploadGitHubReleaseAssetWithRetry(
 	}
 	expectedSize := stat.Size()
 
-	const maxAttempts = 3
+	const maxAttempts = 4
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		assets, listErr := fetchGitHubReleaseAssets(apiClient, owner, repo, releaseID, token)
 		if listErr == nil {
@@ -215,11 +270,80 @@ func uploadGitHubReleaseAssetWithRetry(
 		}
 
 		if attempt < maxAttempts {
-			backoff := time.Duration(attempt*2) * time.Second
+			backoff := time.Duration(1<<uint(attempt)) * time.Second
 			fmt.Printf("[publish-release] 上传 %s 遇到网络波动 (%v)，等待 %v 后第 %d/%d 次重试...\n", fileName, doErr, backoff, attempt+1, maxAttempts)
 			time.Sleep(backoff)
 		} else {
 			return fmt.Errorf("上传资产 %s 失败 (已重试 %d 次): %w", fileName, maxAttempts, doErr)
+		}
+	}
+	return nil
+}
+
+func isReleaseManifestAsset(name string) bool {
+	return name == "SHA256SUMS.txt" || name == "mote.rb" || (strings.HasPrefix(name, "update-") && strings.HasSuffix(name, ".json"))
+}
+
+// uploadGitHubReleaseAssetsConcurrent 并发上传二进制/安装包大文件，全部完成后再按安全顺序串行上传清单资产（SHA256SUMS.txt / mote.rb / update-*.json）。
+func uploadGitHubReleaseAssetsConcurrent(
+	apiClient *http.Client,
+	uploadClient *http.Client,
+	owner, repo string,
+	releaseID int64,
+	uploadURLTemplate, token string,
+	assetPaths []string,
+	overwriteExisting bool,
+	maxConcurrency int,
+) error {
+	if maxConcurrency <= 0 {
+		maxConcurrency = 4
+	}
+	var regular []string
+	var manifests []string
+	for _, p := range assetPaths {
+		if isReleaseManifestAsset(filepath.Base(p)) {
+			manifests = append(manifests, p)
+		} else {
+			regular = append(regular, p)
+		}
+	}
+
+	if len(regular) > 0 {
+		sem := make(chan struct{}, maxConcurrency)
+		var (
+			wg       sync.WaitGroup
+			firstErr error
+			errMu    sync.Mutex
+		)
+		for _, p := range regular {
+			assetPath := p
+			assetName := filepath.Base(assetPath)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				fmt.Printf("[publish-release] 并发上传资产: %s ...\n", assetName)
+				if err := uploadGitHubReleaseAssetWithRetry(apiClient, uploadClient, owner, repo, releaseID, uploadURLTemplate, token, assetPath, overwriteExisting); err != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					errMu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		if firstErr != nil {
+			return firstErr
+		}
+	}
+
+	for _, assetPath := range manifests {
+		assetName := filepath.Base(assetPath)
+		fmt.Printf("[publish-release] 上传清单资产: %s ...\n", assetName)
+		if err := uploadGitHubReleaseAssetWithRetry(apiClient, uploadClient, owner, repo, releaseID, uploadURLTemplate, token, assetPath, true); err != nil {
+			return err
 		}
 	}
 	return nil

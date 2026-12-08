@@ -976,4 +976,146 @@ describe("@mote/ai-workbench", () => {
     expect(screen.getByRole("tab", { name: /自动签到/ })).toBeTruthy();
     expect(screen.queryByText(/配置切号行为/)).toBeNull();
   });
+
+  it("renders 自动切号 pro panel, splits 定时唤醒 subtab, and hides unsupported tabs", async () => {
+    clearAIPlatformPlugins();
+    registerAIPlatformPlugin({
+      id: "demo",
+      displayName: "Demo AI",
+      shortName: "Demo",
+      route: "/ai/demo",
+      brandColorLight: "#2563EB",
+      brandColorDark: "#60A5FA",
+      order: 1,
+      renderIcon: () => <span data-testid="demo-icon">D</span>,
+      renderAccountCard: (ctx) => <div data-testid={`card-${ctx.account.id}`}>{ctx.account.projection.title}</div>,
+    });
+
+    const wakeupDesc: PlatformDescriptor = { ...MOCK_DESC, supportsWakeup: true, supportsTaskResume: true };
+    const wakeupSnap: PlatformSnapshot = { ...MOCK_SNAP, descriptor: wakeupDesc };
+    const backend = {
+      call: vi.fn(async (method: string) => {
+        if (method === "ai.getOverview") return { ...MOCK_OVERVIEW, catalog: [wakeupDesc] };
+        if (method === "ai.getPlatformSnapshot") return wakeupSnap;
+        return {};
+      }),
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: fakeTraceManager }}>
+        <AIRuntimeProvider>
+          <StandardPlatformWorkbench platform="demo" />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    const autoTab = await screen.findByTestId("platform-subtab-automation");
+    expect(autoTab.textContent).toContain("自动切号");
+    const wakeupTab = await screen.findByTestId("platform-subtab-wakeup");
+    expect(wakeupTab.textContent).toContain("定时唤醒");
+
+    fireEvent.click(autoTab);
+    const panel = await screen.findByTestId("automation-panel-demo");
+    expect(panel.textContent).toContain("Demo AI 自动切号引擎");
+    expect(await screen.findByTestId("autoswitch-relay-queue")).toBeTruthy();
+    expect(await screen.findByTestId("autoswitch-task-resume-card")).toBeTruthy();
+    expect(await screen.findByTestId("guard-advanced-section")).toBeTruthy();
+
+    // 开启「切号后任务自动续跑」并切换为无损交接模式 + 5 次熔断上限
+    fireEvent.click(screen.getByRole("switch", { name: "开启切号后任务自动续跑" }));
+    fireEvent.click(await screen.findByTestId("resume-mode-handoff_only"));
+    fireEvent.click(await screen.findByTestId("resume-max-relays-5"));
+    await waitFor(() => {
+      expect(backend.call).toHaveBeenCalledWith(
+        "ai.updatePlatformSettings",
+        expect.objectContaining({
+          platform: "demo",
+          settings: expect.objectContaining({
+            autoSwitch: expect.objectContaining({
+              autoResumeEnabled: true,
+              autoResumeMode: "handoff_only",
+              autoResumeMaxRelays: 5,
+            }),
+          }),
+        }),
+      );
+    });
+
+    fireEvent.click(await screen.findByTestId("guard-strategy-max_quota"));
+    await waitFor(() => {
+      expect(backend.call).toHaveBeenCalledWith(
+        "ai.updatePlatformSettings",
+        expect.objectContaining({
+          platform: "demo",
+          settings: expect.objectContaining({
+            autoSwitch: expect.objectContaining({
+              selectionStrategy: "max_quota",
+            }),
+          }),
+        }),
+      );
+    });
+
+    fireEvent.click(await screen.findByTestId("guard-cooldown-60"));
+    await waitFor(() => {
+      expect(backend.call).toHaveBeenCalledWith(
+        "ai.updatePlatformSettings",
+        expect.objectContaining({
+          platform: "demo",
+          settings: expect.objectContaining({
+            autoSwitch: expect.objectContaining({
+              cooldownSeconds: 60,
+            }),
+          }),
+        }),
+      );
+    });
+
+    // 切换到独立「定时唤醒」子页签
+    fireEvent.click(wakeupTab);
+    expect(await screen.findByTestId("wakeup-panel-demo")).toBeTruthy();
+    expect(await screen.findByTestId("wakeup-create-btn")).toBeTruthy();
+
+    cleanup();
+
+    const unsupportedDesc: PlatformDescriptor = {
+      ...MOCK_DESC,
+      id: "noauto",
+      displayName: "NoAuto",
+      supportsWakeup: false,
+      autoSwitchUnsupported: true,
+    };
+    const unsupportedSnap: PlatformSnapshot = {
+      ...MOCK_SNAP,
+      platform: "noauto",
+      descriptor: unsupportedDesc,
+    };
+    const backendUnsupported = {
+      call: vi.fn(async (method: string) => {
+        if (method === "ai.getOverview") return { ...MOCK_OVERVIEW, catalog: [unsupportedDesc] };
+        if (method === "ai.getPlatformSnapshot") return unsupportedSnap;
+        return {};
+      }),
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    render(
+      <AppEnvironmentProvider value={{ backend: backendUnsupported, traceManager: fakeTraceManager }}>
+        <AIRuntimeProvider>
+          <StandardPlatformWorkbench platform="noauto" />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await screen.findByTestId("platform-subtab-accounts");
+    await waitFor(() => {
+      expect(screen.queryByTestId("platform-subtab-automation")).toBeNull();
+      expect(screen.queryByTestId("platform-subtab-wakeup")).toBeNull();
+    });
+  });
 });

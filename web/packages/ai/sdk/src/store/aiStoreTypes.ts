@@ -13,7 +13,7 @@ import type {
 } from "../types";
 import type { AccountTabFilterState } from "../filters";
 
-export type PlatformSubTab = "accounts" | "instances" | "automation";
+export type PlatformSubTab = "accounts" | "instances" | "automation" | "wakeup";
 export type AIViewMode = "grid" | "compact" | "list";
 
 export type AIDialogRequest =

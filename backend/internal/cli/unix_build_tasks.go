@@ -11,13 +11,18 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 )
+
+var macOSDMGMutex sync.Mutex
 
 // UnixBuildOptions 控制 macOS / Linux 多架构打包参数。
 type UnixBuildOptions struct {
-	Arch     string // arm64 | amd64（空则默认当前架构）
-	SkipWeb  bool   // CI 复用已构建好的 web/dist 时跳过前端重复编译
-	ForceWeb bool
+	Arch      string // arm64 | amd64（空则默认当前架构）
+	SkipWeb   bool   // CI 复用已构建好的 web/dist 时跳过前端重复编译
+	SkipBuild bool   // 复用已交叉编译好的二进制（CI 零 Go 打包 / 避免 deb/rpm/appimage 重复编译）
+	SkipTarGz bool   // 跳过生成未上传的 dist/installer/Mote-*-linux-*.tar.gz
+	ForceWeb  bool
 }
 
 func resolveBuildArch(explicit string, defaultArch string) string {
@@ -244,24 +249,54 @@ func BuildMacOSApp(repoRoot string, opts UnixBuildOptions) int {
 		return 1
 	}
 
-	backendDir := filepath.Join(repoRoot, "backend")
-	buildEnv := map[string]string{
-		"CGO_ENABLED": "0",
-		"GOOS":        "darwin",
-		"GOARCH":      arch,
-	}
-	ldflags := fmt.Sprintf("-s -w -X mote/backend/internal/core/foundation.BuildVersion=%s", version)
-	if upFlags := mygoUpdateLdflagsForTarget(repoRoot, "darwin-"+arch); upFlags != "" {
-		ldflags += upFlags
-	}
-	if err := RunStreaming(backendDir, buildEnv, "go", "build", "-trimpath", "-ldflags="+ldflags, "-o", filepath.Join(macOSDir, "Mote"), "./cmd/mote-desktop"); err != nil {
-		fmt.Fprintf(os.Stderr, "[macos build-app] 编译 Mote 失败: %v\n", err)
-		return 1
-	}
-	cliLdflags := fmt.Sprintf("-s -w -X mote/backend/internal/core/foundation.BuildVersion=%s", version)
-	if err := RunStreaming(backendDir, buildEnv, "go", "build", "-trimpath", "-ldflags="+cliLdflags, "-o", filepath.Join(macOSDir, "mote-cli"), "./cmd/mote-cli"); err != nil {
-		fmt.Fprintf(os.Stderr, "[macos build-app] 编译 mote-cli 失败: %v\n", err)
-		return 1
+	moteOut := filepath.Join(macOSDir, "Mote")
+	cliOut := filepath.Join(macOSDir, "mote-cli")
+	if opts.SkipBuild {
+		if !fileExists(moteOut) {
+			crossDir := filepath.Join(repoRoot, "dist", "cross", "darwin-"+arch)
+			if fileExists(filepath.Join(crossDir, "Mote")) {
+				if err := CopyFile(filepath.Join(crossDir, "Mote"), moteOut); err != nil {
+					fmt.Fprintf(os.Stderr, "[macos build-app] 复制预编译 Mote 失败: %v\n", err)
+					return 1
+				}
+				_ = os.Chmod(moteOut, 0o755)
+			}
+			if fileExists(filepath.Join(crossDir, "mote-cli")) {
+				if err := CopyFile(filepath.Join(crossDir, "mote-cli"), cliOut); err != nil {
+					fmt.Fprintf(os.Stderr, "[macos build-app] 复制预编译 mote-cli 失败: %v\n", err)
+					return 1
+				}
+				_ = os.Chmod(cliOut, 0o755)
+			}
+		}
+		if !fileExists(moteOut) {
+			fmt.Fprintf(os.Stderr, "[macos build-app] 已指定 --skip-build 但缺少预编译二进制: %s\n", moteOut)
+			return 1
+		}
+		_ = os.Chmod(moteOut, 0o755)
+		if fileExists(cliOut) {
+			_ = os.Chmod(cliOut, 0o755)
+		}
+	} else {
+		backendDir := filepath.Join(repoRoot, "backend")
+		buildEnv := map[string]string{
+			"CGO_ENABLED": "0",
+			"GOOS":        "darwin",
+			"GOARCH":      arch,
+		}
+		ldflags := fmt.Sprintf("-s -w -X mote/backend/internal/core/foundation.BuildVersion=%s", version)
+		if upFlags := mygoUpdateLdflagsForTarget(repoRoot, "darwin-"+arch); upFlags != "" {
+			ldflags += upFlags
+		}
+		if err := RunStreaming(backendDir, buildEnv, "go", "build", "-trimpath", "-ldflags="+ldflags, "-o", moteOut, "./cmd/mote-desktop"); err != nil {
+			fmt.Fprintf(os.Stderr, "[macos build-app] 编译 Mote 失败: %v\n", err)
+			return 1
+		}
+		cliLdflags := fmt.Sprintf("-s -w -X mote/backend/internal/core/foundation.BuildVersion=%s", version)
+		if err := RunStreaming(backendDir, buildEnv, "go", "build", "-trimpath", "-ldflags="+cliLdflags, "-o", cliOut, "./cmd/mote-cli"); err != nil {
+			fmt.Fprintf(os.Stderr, "[macos build-app] 编译 mote-cli 失败: %v\n", err)
+			return 1
+		}
 	}
 
 	if _, err := SyncDirIncremental(filepath.Join(repoRoot, "web", "dist"), filepath.Join(resDir, "web-dist")); err != nil {
@@ -275,7 +310,10 @@ func BuildMacOSApp(repoRoot string, opts UnixBuildOptions) int {
 	pngSrc := filepath.Join(repoRoot, "docs", "installer", "assets", "Mote.png")
 	if pngBytes, rErr := os.ReadFile(pngSrc); rErr == nil {
 		_ = os.WriteFile(filepath.Join(resDir, "Mote.png"), pngBytes, 0o644)
-		if icnsErr := WriteICNSFromPNGFile(pngSrc, filepath.Join(resDir, "Mote.icns")); icnsErr != nil {
+		prebuiltICNS := filepath.Join(repoRoot, "dist", "cross", "assets", "Mote.icns")
+		if rawICNS, icnsReadErr := os.ReadFile(prebuiltICNS); icnsReadErr == nil && len(rawICNS) > 0 {
+			_ = os.WriteFile(filepath.Join(resDir, "Mote.icns"), rawICNS, 0o644)
+		} else if icnsErr := WriteICNSFromPNGFile(pngSrc, filepath.Join(resDir, "Mote.icns")); icnsErr != nil {
 			fmt.Fprintf(os.Stderr, "[macos build-app] 警告：生成 Mote.icns 失败: %v\n", icnsErr)
 		}
 	}
@@ -325,8 +363,11 @@ func BuildMacOSDMG(repoRoot string, opts UnixBuildOptions) int {
 		_ = os.Symlink("/Applications", filepath.Join(stageDir, "Applications"))
 		dmgReadme := "Mote macOS 安装说明\n\n1. 将 Mote.app 拖入右侧 Applications 文件夹。\n2. 若本版本为社区未公证构建，首次打开提示“无法验证开发者”时，请在终端运行：\n   xattr -cr /Applications/Mote.app\n3. 伴生 CLI 位于：/Applications/Mote.app/Contents/MacOS/mote-cli\n"
 		_ = os.WriteFile(filepath.Join(stageDir, "README-安装说明.txt"), []byte(dmgReadme), 0o644)
-		if err := RunStreaming(repoRoot, nil, "hdiutil", "create", "-volname", "Mote", "-srcfolder", stageDir, "-ov", "-format", "UDZO", dmgPath); err != nil {
-			fmt.Fprintf(os.Stderr, "[macos build-dmg] hdiutil 创建 DMG 失败: %v\n", err)
+		macOSDMGMutex.Lock()
+		hdiErr := RunStreaming(repoRoot, nil, "hdiutil", "create", "-volname", "Mote", "-srcfolder", stageDir, "-ov", "-format", "UDZO", dmgPath)
+		macOSDMGMutex.Unlock()
+		if hdiErr != nil {
+			fmt.Fprintf(os.Stderr, "[macos build-dmg] hdiutil 创建 DMG 失败: %v\n", hdiErr)
 			return 1
 		}
 		if profile := strings.TrimSpace(os.Getenv("APPLE_NOTARY_PROFILE")); profile != "" {
@@ -346,8 +387,10 @@ func BuildMacOSDMG(repoRoot string, opts UnixBuildOptions) int {
 		fmt.Printf("[macos build-dmg] 当前非 macOS 宿主，已输出应用包归档 -> %s\n", tgzPath)
 	}
 
+	macOSDMGMutex.Lock()
 	caskPath := filepath.Join(instDir, "mote.rb")
-	_ = os.WriteFile(caskPath, []byte(renderHomebrewCask(version, "", "")), 0o644)
+	_, _ = WriteFileIfChanged(caskPath, []byte(renderHomebrewCask(version, "", "")), 0o644)
+	macOSDMGMutex.Unlock()
 	return 0
 }
 
@@ -368,24 +411,52 @@ func BuildLinuxBin(repoRoot string, opts UnixBuildOptions) int {
 		fmt.Fprintf(os.Stderr, "[linux build-bin] 创建目录失败: %v\n", err)
 		return 1
 	}
-	backendDir := filepath.Join(repoRoot, "backend")
-	buildEnv := map[string]string{
-		"CGO_ENABLED": "0",
-		"GOOS":        "linux",
-		"GOARCH":      arch,
-	}
-	ldflags := fmt.Sprintf("-s -w -X mote/backend/internal/core/foundation.BuildVersion=%s", version)
-	if upFlags := mygoUpdateLdflagsForTarget(repoRoot, "linux-"+arch); upFlags != "" {
-		ldflags += upFlags
-	}
-	if err := RunStreaming(backendDir, buildEnv, "go", "build", "-trimpath", "-ldflags="+ldflags, "-o", filepath.Join(outDir, "mote"), "./cmd/mote-desktop"); err != nil {
-		fmt.Fprintf(os.Stderr, "[linux build-bin] 编译 mote 失败: %v\n", err)
-		return 1
-	}
-	cliLdflags := fmt.Sprintf("-s -w -X mote/backend/internal/core/foundation.BuildVersion=%s", version)
-	if err := RunStreaming(backendDir, buildEnv, "go", "build", "-trimpath", "-ldflags="+cliLdflags, "-o", filepath.Join(outDir, "mote-cli"), "./cmd/mote-cli"); err != nil {
-		fmt.Fprintf(os.Stderr, "[linux build-bin] 编译 mote-cli 失败: %v\n", err)
-		return 1
+	moteOut := filepath.Join(outDir, "mote")
+	cliOut := filepath.Join(outDir, "mote-cli")
+	if opts.SkipBuild {
+		if !fileExists(moteOut) {
+			crossDir := filepath.Join(repoRoot, "dist", "cross", "linux-"+arch)
+			if fileExists(filepath.Join(crossDir, "mote")) {
+				if err := CopyFile(filepath.Join(crossDir, "mote"), moteOut); err != nil {
+					fmt.Fprintf(os.Stderr, "[linux build-bin] 复制预编译 mote 失败: %v\n", err)
+					return 1
+				}
+			}
+			if fileExists(filepath.Join(crossDir, "mote-cli")) {
+				if err := CopyFile(filepath.Join(crossDir, "mote-cli"), cliOut); err != nil {
+					fmt.Fprintf(os.Stderr, "[linux build-bin] 复制预编译 mote-cli 失败: %v\n", err)
+					return 1
+				}
+			}
+		}
+		if !fileExists(moteOut) {
+			fmt.Fprintf(os.Stderr, "[linux build-bin] 已指定 --skip-build 但缺少预编译二进制: %s\n", moteOut)
+			return 1
+		}
+		_ = os.Chmod(moteOut, 0o755)
+		if fileExists(cliOut) {
+			_ = os.Chmod(cliOut, 0o755)
+		}
+	} else {
+		backendDir := filepath.Join(repoRoot, "backend")
+		buildEnv := map[string]string{
+			"CGO_ENABLED": "0",
+			"GOOS":        "linux",
+			"GOARCH":      arch,
+		}
+		ldflags := fmt.Sprintf("-s -w -X mote/backend/internal/core/foundation.BuildVersion=%s", version)
+		if upFlags := mygoUpdateLdflagsForTarget(repoRoot, "linux-"+arch); upFlags != "" {
+			ldflags += upFlags
+		}
+		if err := RunStreaming(backendDir, buildEnv, "go", "build", "-trimpath", "-ldflags="+ldflags, "-o", moteOut, "./cmd/mote-desktop"); err != nil {
+			fmt.Fprintf(os.Stderr, "[linux build-bin] 编译 mote 失败: %v\n", err)
+			return 1
+		}
+		cliLdflags := fmt.Sprintf("-s -w -X mote/backend/internal/core/foundation.BuildVersion=%s", version)
+		if err := RunStreaming(backendDir, buildEnv, "go", "build", "-trimpath", "-ldflags="+cliLdflags, "-o", cliOut, "./cmd/mote-cli"); err != nil {
+			fmt.Fprintf(os.Stderr, "[linux build-bin] 编译 mote-cli 失败: %v\n", err)
+			return 1
+		}
 	}
 	if _, err := SyncDirIncremental(filepath.Join(repoRoot, "web", "dist"), filepath.Join(outDir, "web-dist")); err != nil {
 		fmt.Fprintf(os.Stderr, "[linux build-bin] 同步 web-dist 失败: %v\n", err)
@@ -396,19 +467,25 @@ func BuildLinuxBin(repoRoot string, opts UnixBuildOptions) int {
 	}
 	_ = os.WriteFile(filepath.Join(outDir, "mote.desktop"), []byte(renderLinuxDesktopEntry("/opt/mote/mote")), 0o644)
 
-	tgzPath := filepath.Join(repoRoot, "dist", "installer", fmt.Sprintf("Mote-%s-linux-%s.tar.gz", version, arch))
-	if err := createTarGzFromDir(outDir, tgzPath); err != nil {
-		fmt.Fprintf(os.Stderr, "[linux build-bin] 打包 tar.gz 失败: %v\n", err)
-		return 1
+	if !opts.SkipTarGz {
+		tgzPath := filepath.Join(repoRoot, "dist", "installer", fmt.Sprintf("Mote-%s-linux-%s.tar.gz", version, arch))
+		if err := createTarGzFromDir(outDir, tgzPath); err != nil {
+			fmt.Fprintf(os.Stderr, "[linux build-bin] 打包 tar.gz 失败: %v\n", err)
+			return 1
+		}
+		fmt.Printf("[linux build-bin] 构建完成 (linux/%s) -> %s\n", arch, tgzPath)
+		return 0
 	}
-	fmt.Printf("[linux build-bin] 构建完成 (linux/%s) -> %s\n", arch, tgzPath)
+	fmt.Printf("[linux build-bin] 产物就绪 (linux/%s) -> %s\n", arch, outDir)
 	return 0
 }
 
 // BuildLinuxDeb 构建 Debian / Ubuntu .deb 安装包（依赖 dpkg-deb）。
 func BuildLinuxDeb(repoRoot string, opts UnixBuildOptions) int {
-	if code := BuildLinuxBin(repoRoot, opts); code != 0 {
-		return code
+	if !opts.SkipBuild {
+		if code := BuildLinuxBin(repoRoot, opts); code != 0 {
+			return code
+		}
 	}
 	arch := resolveBuildArch(opts.Arch, "amd64")
 	version, _ := ReadVersionName(repoRoot)
@@ -462,8 +539,10 @@ func BuildLinuxDeb(repoRoot string, opts UnixBuildOptions) int {
 
 // BuildLinuxAppImage 组装标准 Mote.AppDir 并调用 appimagetool 生成 AppImage。
 func BuildLinuxAppImage(repoRoot string, opts UnixBuildOptions) int {
-	if code := BuildLinuxBin(repoRoot, opts); code != 0 {
-		return code
+	if !opts.SkipBuild {
+		if code := BuildLinuxBin(repoRoot, opts); code != 0 {
+			return code
+		}
 	}
 	arch := resolveBuildArch(opts.Arch, "amd64")
 	version, _ := ReadVersionName(repoRoot)

@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
 	"mote/backend/internal/cli"
 )
@@ -34,6 +36,10 @@ func execute(args []string) int {
 	}
 
 	group, sub := args[0], args[1]
+	subArgs := args[2:]
+	if group == "release" && sub == "ship" {
+		subArgs = normalizeShipCompatArgs(subArgs)
+	}
 	valFlags := map[string]bool{
 		"repo-root":      true,
 		"root":           true,
@@ -50,10 +56,23 @@ func execute(args []string) int {
 		"notes":          true,
 		"compression":    true,
 		"arch":           true,
+		"archs":          true,
 		"target":         true,
+		"targets":        true,
 		"dir":            true,
+		"out":            true,
+		"out-dir":        true,
+		"ref":            true,
+		"release-id":     true,
+		"upload-url":     true,
+		"checksums":      true,
+		"checksums-out":  true,
+		"manifest-dir":   true,
+		"expected-count": true,
+		"concurrency":    true,
+		"github-output":  true,
 	}
-	flags := cli.ParseArgsFlexible(args[2:], valFlags)
+	flags := cli.ParseArgsFlexible(subArgs, valFlags)
 
 	repoRoot, err := cli.FindRepoRoot(flags.Strings["repo-root"])
 	if err != nil {
@@ -122,62 +141,180 @@ func execute(args []string) int {
 	case "windows:build-exe":
 		return cli.BuildWindowsExeWithOptions(repoRoot, cli.WindowsBuildOptions{
 			SkipTests:   flags.Bools["skip-tests"],
+			SkipWeb:     flags.Bools["skip-web"],
+			SkipBuild:   flags.Bools["skip-build"],
 			ForceWeb:    flags.Bools["force-web"] || flags.Bools["no-cache"],
 			Compression: flags.Strings["compression"],
 		})
 	case "windows:build-installer":
 		return cli.BuildWindowsInstaller(repoRoot, cli.WindowsBuildOptions{
 			SkipTests:   flags.Bools["skip-tests"],
+			SkipWeb:     flags.Bools["skip-web"],
+			SkipBuild:   flags.Bools["skip-build"],
 			ForceWeb:    flags.Bools["force-web"] || flags.Bools["no-cache"],
 			Compression: flags.Strings["compression"],
 		})
 	case "windows:build-portable":
 		return cli.BuildWindowsPortable(repoRoot, cli.WindowsBuildOptions{
 			SkipTests:   flags.Bools["skip-tests"],
+			SkipWeb:     flags.Bools["skip-web"],
+			SkipBuild:   flags.Bools["skip-build"],
 			ForceWeb:    flags.Bools["force-web"] || flags.Bools["no-cache"],
 			Compression: flags.Strings["compression"],
 		}, flags.Bools["skip-build"])
+	case "windows:package-all":
+		return cli.PackageWindowsAllCommand(
+			repoRoot,
+			flags.Strings["version"],
+			flags.Strings["compression"],
+			flags.Bools["force-update"],
+			flags.Bools["skip-web"],
+			flags.Bools["skip-build"],
+			flags.Bools["skip-tests"],
+		)
 
 	case "macos:build-app":
 		return cli.BuildMacOSApp(repoRoot, cli.UnixBuildOptions{
-			Arch:     flags.Strings["arch"],
-			SkipWeb:  flags.Bools["skip-web"],
-			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
+			Arch:      flags.Strings["arch"],
+			SkipWeb:   flags.Bools["skip-web"],
+			SkipBuild: flags.Bools["skip-build"],
+			ForceWeb:  flags.Bools["force-web"] || flags.Bools["no-cache"],
 		})
 	case "macos:build-dmg":
 		return cli.BuildMacOSDMG(repoRoot, cli.UnixBuildOptions{
-			Arch:     flags.Strings["arch"],
-			SkipWeb:  flags.Bools["skip-web"],
-			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
+			Arch:      flags.Strings["arch"],
+			SkipWeb:   flags.Bools["skip-web"],
+			SkipBuild: flags.Bools["skip-build"],
+			ForceWeb:  flags.Bools["force-web"] || flags.Bools["no-cache"],
 		})
+	case "macos:package-all":
+		return cli.PackageMacOSAllCommand(
+			repoRoot,
+			flags.Strings["archs"],
+			flags.Strings["version"],
+			flags.Bools["force-update"],
+			flags.Bools["skip-web"],
+			flags.Bools["skip-build"],
+		)
 
 	case "linux:build-bin":
 		return cli.BuildLinuxBin(repoRoot, cli.UnixBuildOptions{
-			Arch:     flags.Strings["arch"],
-			SkipWeb:  flags.Bools["skip-web"],
-			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
+			Arch:      flags.Strings["arch"],
+			SkipWeb:   flags.Bools["skip-web"],
+			SkipBuild: flags.Bools["skip-build"],
+			SkipTarGz: flags.Bools["skip-tar"],
+			ForceWeb:  flags.Bools["force-web"] || flags.Bools["no-cache"],
 		})
 	case "linux:build-deb":
 		return cli.BuildLinuxDeb(repoRoot, cli.UnixBuildOptions{
-			Arch:     flags.Strings["arch"],
-			SkipWeb:  flags.Bools["skip-web"],
-			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
+			Arch:      flags.Strings["arch"],
+			SkipWeb:   flags.Bools["skip-web"],
+			SkipBuild: flags.Bools["skip-build"],
+			SkipTarGz: flags.Bools["skip-tar"],
+			ForceWeb:  flags.Bools["force-web"] || flags.Bools["no-cache"],
 		})
 	case "linux:build-rpm":
 		return cli.BuildLinuxRPM(repoRoot, cli.UnixBuildOptions{
-			Arch:     flags.Strings["arch"],
-			SkipWeb:  flags.Bools["skip-web"],
-			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
+			Arch:      flags.Strings["arch"],
+			SkipWeb:   flags.Bools["skip-web"],
+			SkipBuild: flags.Bools["skip-build"],
+			SkipTarGz: flags.Bools["skip-tar"],
+			ForceWeb:  flags.Bools["force-web"] || flags.Bools["no-cache"],
 		})
 	case "linux:build-appimage":
 		return cli.BuildLinuxAppImage(repoRoot, cli.UnixBuildOptions{
-			Arch:     flags.Strings["arch"],
-			SkipWeb:  flags.Bools["skip-web"],
-			ForceWeb: flags.Bools["force-web"] || flags.Bools["no-cache"],
+			Arch:      flags.Strings["arch"],
+			SkipWeb:   flags.Bools["skip-web"],
+			SkipBuild: flags.Bools["skip-build"],
+			SkipTarGz: flags.Bools["skip-tar"],
+			ForceWeb:  flags.Bools["force-web"] || flags.Bools["no-cache"],
 		})
+	case "linux:package-all":
+		return cli.PackageLinuxAllCommand(
+			repoRoot,
+			flags.Strings["archs"],
+			flags.Strings["version"],
+			flags.Bools["force-update"],
+			flags.Bools["skip-web"],
+			flags.Bools["skip-build"],
+		)
 
 	case "release:keygen":
 		return cli.GenerateMygoUpdateKeypair(repoRoot, flags.Bools["force"])
+	case "release:cross-compile":
+		conc, _ := strconv.Atoi(flags.Strings["concurrency"])
+		return cli.CrossCompileReleaseCommand(repoRoot, cli.CrossCompileReleaseOptions{
+			Version:     flags.Strings["version"],
+			Targets:     flags.Strings["targets"],
+			OutDir:      flags.Strings["out-dir"],
+			Concurrency: conc,
+		})
+	case "release:ship":
+		return cli.ShipCloudRelease(repoRoot, cli.ShipCloudReleaseOptions{
+			Bump:        flags.Bools["bump"] || flags.Bools["bump-version"],
+			DryRun:      flags.Bools["dry-run"],
+			Draft:       flags.Bools["draft"],
+			Prerelease:  flags.Bools["prerelease"],
+			ForceUpdate: flags.Bools["force-update"],
+			AllowDirty:  flags.Bools["allow-dirty"],
+			NoPush:      flags.Bools["no-push"],
+			Dispatch:    flags.Bools["dispatch"],
+			Watch:       flags.Bools["watch"],
+			Notes:       flags.Strings["notes"],
+			Ref:         flags.Strings["ref"],
+			RepoOwner:   flags.Strings["repo-owner"],
+			RepoName:    flags.Strings["repo-name"],
+			Token:       flags.Strings["token"],
+		})
+	case "release:prepare":
+		ghOut := flags.Strings["github-output"]
+		if ghOut == "" {
+			ghOut = os.Getenv("GITHUB_OUTPUT")
+		}
+		return cli.PrepareReleaseCommand(repoRoot, cli.PrepareReleaseOptions{
+			Version:           flags.Strings["version"],
+			Tag:               flags.Strings["tag"],
+			RepoOwner:         flags.Strings["repo-owner"],
+			RepoName:          flags.Strings["repo-name"],
+			Token:             flags.Strings["token"],
+			Draft:             flags.Bools["draft"],
+			Prerelease:        flags.Bools["prerelease"],
+			DryRun:            flags.Bools["dry-run"],
+			RequireUpdaterKey: flags.Bools["require-updater-key"],
+			GitHubOutputPath:  ghOut,
+		})
+	case "release:upload-assets":
+		relID, _ := strconv.ParseInt(flags.Strings["release-id"], 10, 64)
+		return cli.UploadAssetsCommand(repoRoot, cli.UploadAssetsOptions{
+			ReleaseID:    relID,
+			UploadURL:    flags.Strings["upload-url"],
+			RepoOwner:    flags.Strings["repo-owner"],
+			RepoName:     flags.Strings["repo-name"],
+			Token:        flags.Strings["token"],
+			ChecksumsOut: flags.Strings["checksums-out"],
+			DryRun:       flags.Bools["dry-run"],
+			Overwrite:    flags.Bools["overwrite-existing"] || flags.Bools["clobber"],
+			Files:        flags.Positionals,
+		})
+	case "release:atomic-publish":
+		relID, _ := strconv.ParseInt(flags.Strings["release-id"], 10, 64)
+		expectedCount, _ := strconv.Atoi(flags.Strings["expected-count"])
+		return cli.AtomicPublishCommand(repoRoot, cli.AtomicPublishOptions{
+			Version:       flags.Strings["version"],
+			ReleaseID:     relID,
+			UploadURL:     flags.Strings["upload-url"],
+			RepoOwner:     flags.Strings["repo-owner"],
+			RepoName:      flags.Strings["repo-name"],
+			Token:         flags.Strings["token"],
+			ChecksumsGlob: flags.Strings["checksums"],
+			ManifestDir:   flags.Strings["manifest-dir"],
+			OutDir:        flags.Strings["out-dir"],
+			ExpectedCount: expectedCount,
+			Publish:       flags.Bools["publish"],
+			KeepDraft:     flags.Bools["keep-draft"] || flags.Bools["draft"],
+			Prerelease:    flags.Bools["prerelease"],
+			DryRun:        flags.Bools["dry-run"],
+		})
 	case "release:build-update-bundle":
 		return cli.BuildUpdateBundleCommand(repoRoot, flags.Strings["target"], flags.Strings["version"], flags.Strings["notes"], flags.Bools["force-update"])
 	case "release:finalize-manifests":
@@ -185,6 +322,8 @@ func execute(args []string) int {
 	case "release:build-and-package":
 		return cli.BuildAndPackageRelease(repoRoot, cli.WindowsBuildOptions{
 			SkipTests:   flags.Bools["skip-tests"],
+			SkipWeb:     flags.Bools["skip-web"],
+			SkipBuild:   flags.Bools["skip-build"],
 			ForceWeb:    flags.Bools["force-web"] || flags.Bools["no-cache"],
 			Compression: flags.Strings["compression"],
 		})
@@ -206,6 +345,8 @@ func execute(args []string) int {
 			BumpVersion:       (flags.Bools["bump-version"] || flags.Bools["bump"]) && !flags.Bools["no-bump"],
 			Rebuild:           flags.Bools["rebuild"] || flags.Bools["force-build"],
 			SkipTests:         flags.Bools["skip-tests"],
+			SkipWeb:           flags.Bools["skip-web"],
+			SkipBuild:         flags.Bools["skip-build"],
 			ForceWeb:          flags.Bools["force-web"] || flags.Bools["no-cache"],
 			Compression:       flags.Strings["compression"],
 		})
@@ -229,8 +370,39 @@ func printUsage() {
   mcp         serve [--data-dir <dir>]                                            启动本机 stdio MCP Server（零外部依赖）
   arch        gen-rpc [--feature <id>] | gen-trace [--feature <id>] | gen-contracts [--feature <id>] | check [--scope <id>] [--base <ref>] | test-feature <id>
   changelog   next-version | add <entry>... | bump [--notes <text>] | check | normalize
-  windows     generate-icon | stop-processes [--root <dir>] | build-exe [--skip-tests] [--force-web] | build-installer [--skip-tests] [--force-web] [--compression fast|normal|max] | build-portable [--skip-build]
-  macos       build-app [--arch arm64|amd64] [--skip-web] | build-dmg [--arch arm64|amd64] [--skip-web]
-  linux       build-bin [--arch amd64|arm64] [--skip-web] | build-deb [--arch amd64|arm64] [--skip-web] | build-rpm [--arch amd64|arm64] [--skip-web] | build-appimage [--arch amd64|arm64] [--skip-web]
-  release     keygen [--force] | build-and-package [--skip-tests] [--force-web] [--compression fast|normal|max] | publish-release [--bump-version] [--no-bump] [--rebuild] [--force-web] [--compression fast|normal|max] [--force-update] [--draft] [--prerelease] [--overwrite-existing] [--dry-run] [--notes <text>] [--version <x.y.z>]`)
+  windows     generate-icon | stop-processes [--root <dir>] | build-exe [--skip-tests] [--skip-web] [--skip-build] | build-installer [--skip-web] [--skip-build] [--compression fast|normal|max] | build-portable [--skip-build] | package-all [--skip-web] [--skip-build]
+  macos       build-app [--arch arm64|amd64] [--skip-web] [--skip-build] | build-dmg [--arch arm64|amd64] [--skip-web] [--skip-build] | package-all [--archs arm64,amd64] [--skip-web] [--skip-build]
+  linux       build-bin [--arch amd64|arm64] [--skip-web] [--skip-build] | build-deb | build-rpm | build-appimage | package-all [--archs amd64,arm64] [--skip-web] [--skip-build]
+  release     keygen [--force] | ship [--bump] [--watch] [--dry-run] [--draft] [--prerelease] [--force-update] [--allow-dirty] [--dispatch] | cross-compile [--targets ...] | prepare | upload-assets | atomic-publish | build-and-package | publish-release`)
+}
+
+// normalizeShipCompatArgs 兼容原有 PowerShell 风格单横杠参数（如 -Bump / -DryRun / -AllowDirty），保障双击脚本零迁移成本。
+func normalizeShipCompatArgs(args []string) []string {
+	compat := map[string]string{
+		"-bump":        "--bump",
+		"-dryrun":      "--dry-run",
+		"-draft":       "--draft",
+		"-prerelease":  "--prerelease",
+		"-forceupdate": "--force-update",
+		"-allowdirty":  "--allow-dirty",
+		"-nopush":      "--no-push",
+		"-watch":       "--watch",
+		"-dispatch":    "--dispatch",
+		"-notes":       "--notes",
+		"-ref":         "--ref",
+	}
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		lower := strings.ToLower(strings.TrimSpace(a))
+		if lower == "-tag" {
+			// 默认即走原子 Tag 推送，忽略冗余 -Tag 兼容参数
+			continue
+		}
+		if mapped, ok := compat[lower]; ok {
+			out = append(out, mapped)
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }

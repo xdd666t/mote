@@ -474,14 +474,14 @@ func (p *Plugin) NeedsLowQuotaPreGuardVerify(ctx context.Context, acc spi.Stored
 	}
 	if q.HourlyPresent && q.HourlyLive != nil && q.HourlyLive.Projected && cfg.PrimaryThreshold > 0 {
 		rPct := codexRemoteAnchorPct(q.HourlyPercentage, q.HourlyRemotePercentage, q.HourlyLive)
-		if rPct >= cfg.PrimaryThreshold && q.HourlyPercentage < cfg.PrimaryThreshold {
-			return fmt.Sprintf("Codex 5h 估算余量 %d%% 低于守护阈值 %d%%，触发远端核验", q.HourlyPercentage, cfg.PrimaryThreshold), true
+		if rPct > cfg.PrimaryThreshold && q.HourlyPercentage <= cfg.PrimaryThreshold {
+			return fmt.Sprintf("Codex 5h 估算余量 %d%% ≤ 自动切号阈值 %d%%，触发远端核验", q.HourlyPercentage, cfg.PrimaryThreshold), true
 		}
 	}
 	if q.WeeklyPresent && q.WeeklyLive != nil && q.WeeklyLive.Projected && cfg.SecondaryThreshold > 0 {
 		rPct := codexRemoteAnchorPct(q.WeeklyPercentage, q.WeeklyRemotePercentage, q.WeeklyLive)
-		if rPct >= cfg.SecondaryThreshold && q.WeeklyPercentage < cfg.SecondaryThreshold {
-			return fmt.Sprintf("Codex 7d 估算余量 %d%% 低于守护阈值 %d%%，触发远端核验", q.WeeklyPercentage, cfg.SecondaryThreshold), true
+		if rPct > cfg.SecondaryThreshold && q.WeeklyPercentage <= cfg.SecondaryThreshold {
+			return fmt.Sprintf("Codex 7d 估算余量 %d%% ≤ 自动切号阈值 %d%%，触发远端核验", q.WeeklyPercentage, cfg.SecondaryThreshold), true
 		}
 	}
 	return "", false

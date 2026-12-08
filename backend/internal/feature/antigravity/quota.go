@@ -40,8 +40,9 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 	creds := p.openCredentials(acc)
 
 	strictCLI := p.loadSettings(ctx).StrictCLIMode
+	autoVerify := spi.IsAutoVerifyRefresh(ctx)
 
-	if !force && !hasPriorDenialState(acc, pl, prevQ) && acc.QuotaError == "" && (prevQ == nil || !prevQ.Stale) {
+	if !force && !autoVerify && !hasPriorDenialState(acc, pl, prevQ) && acc.QuotaError == "" && (prevQ == nil || !prevQ.Stale) {
 		p.cacheMu.Lock()
 		cached, hit := p.qCache[acc.Identity]
 		p.cacheMu.Unlock()
@@ -61,9 +62,9 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 			}
 		}
 		pl.AgyError = ""
-		// agy CLI usage --json 不返回套餐等级；当非严格模式且本地缺少套餐等级（含 unknown）或用户手动强刷时，
+		// agy CLI usage --json 不返回套餐等级；当非严格模式、非低额快核验且本地缺少套餐等级（含 unknown）或用户手动强刷时，
 		// 轻量调用官方 loadCodeAssist 补齐 SubscriptionTier/TierID/ProjectID，失败不阻断 CLI 查额。
-		if !strictCLI && isMissingAGTier(cliOut.Quota.SubscriptionTier) &&
+		if !strictCLI && !autoVerify && isMissingAGTier(cliOut.Quota.SubscriptionTier) &&
 			(prevQ == nil || isMissingAGTier(prevQ.SubscriptionTier) || force) {
 			p.enrichCLIQuotaTier(ctx, acc, &pl, &creds, cliOut.Quota)
 		}

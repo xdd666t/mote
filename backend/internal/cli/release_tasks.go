@@ -26,6 +26,8 @@ type PublishReleaseOptions struct {
 	BumpVersion       bool
 	Rebuild           bool
 	SkipTests         bool
+	SkipWeb           bool
+	SkipBuild         bool
 	ForceWeb          bool
 	Compression       string
 }
@@ -269,6 +271,8 @@ func PublishGitHubRelease(repoRoot string, opts PublishReleaseOptions) int {
 		fmt.Printf("[publish-release] 自动构建 Windows 安装包 (v%s)...\n", version)
 		if code := BuildWindowsInstaller(repoRoot, WindowsBuildOptions{
 			SkipTests:   opts.SkipTests,
+			SkipWeb:     opts.SkipWeb,
+			SkipBuild:   opts.SkipBuild,
 			ForceWeb:    opts.ForceWeb,
 			Compression: opts.Compression,
 		}); code != 0 {
@@ -363,15 +367,10 @@ func PublishGitHubRelease(repoRoot string, opts PublishReleaseOptions) int {
 		return 1
 	}
 
-	// 按安全顺序上传：先传 Setup.exe、.tar.gz 与 SHA256SUMS.txt，最后传 update-windows-amd64.json，确保客户端永远不会读到缺少归档的清单。
-	for _, assetPath := range assetsToUpload {
-		assetName := filepath.Base(assetPath)
-		overwrite := opts.OverwriteExisting || assetName == "SHA256SUMS.txt" || (strings.HasPrefix(assetName, "update-") && strings.HasSuffix(assetName, ".json"))
-		fmt.Printf("[publish-release] 正在上传资产: %s ...\n", assetName)
-		if err := uploadGitHubReleaseAssetWithRetry(apiClient, uploadClient, owner, repo, relResp.ID, relResp.UploadURL, token, assetPath, overwrite); err != nil {
-			fmt.Fprintf(os.Stderr, "[publish-release] 上传资产 %s 失败: %v\n", assetName, err)
-			return 1
-		}
+	// 并发上传安装包与归档，全部完成后再安全串行上传 SHA256SUMS.txt 与 update-windows-amd64.json，确保客户端永远不会读到缺少归档的清单。
+	if err := uploadGitHubReleaseAssetsConcurrent(apiClient, uploadClient, owner, repo, relResp.ID, relResp.UploadURL, token, assetsToUpload, opts.OverwriteExisting, 4); err != nil {
+		fmt.Fprintf(os.Stderr, "[publish-release] %v\n", err)
+		return 1
 	}
 
 	fmt.Printf("[publish-release] 发布成功: %s\n", relResp.HTMLURL)
