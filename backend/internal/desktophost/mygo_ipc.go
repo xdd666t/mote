@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"mote/backend/internal/app/desktopipc"
+	corehttp "mote/backend/internal/core/http"
 )
 
 type BroadcastPayload struct {
@@ -118,6 +119,7 @@ func BindMyGoIPC(server *desktopipc.Server, staticFS fs.FS) (embeddedReady bool,
 
 	if HasEmbeddedIndex(staticFS) {
 		mygo.SetFrontend(staticFS)
+		_ = mygo.Protocol.Handle("mygo", corehttp.WrapStaticFrontendCacheControl(mygo.FileServer(staticFS)))
 		embeddedReady = true
 	} else if mygo.IsDev() && strings.TrimSpace(os.Getenv("MYGO_DEV_URL")) != "" {
 		embeddedReady = true

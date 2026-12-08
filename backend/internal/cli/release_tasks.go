@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -29,13 +28,6 @@ type PublishReleaseOptions struct {
 	SkipTests         bool
 	ForceWeb          bool
 	Compression       string
-}
-
-type moteReleaseMetadata struct {
-	Version        string            `json:"version"`
-	ForceUpdate    bool              `json:"forceUpdate"`
-	Sha256         map[string]string `json:"sha256"`
-	InstallerAsset string            `json:"installerAsset,omitempty"`
 }
 
 // ReleaseAssetMeta 描述发布资产文件名与 64 位小写 SHA-256 摘要。
@@ -101,8 +93,8 @@ func extractChangelogNotesForVersion(repoRoot string, version string) string {
 	return "- 常规体验优化与问题修复"
 }
 
-func buildReleaseBody(version string, notes string, assets []ReleaseAssetMeta, forceUpdate bool) (string, error) {
-	return buildReleaseBodyWithCI(version, notes, assets, forceUpdate, currentCIProvenance())
+func buildReleaseBody(notes string) string {
+	return buildReleaseBodyWithCI(notes, currentCIProvenance())
 }
 
 type ciProvenanceInfo struct {
@@ -149,50 +141,15 @@ func writeSHA256SumsFile(path string, assets []ReleaseAssetMeta) error {
 	return os.WriteFile(path, []byte(sb.String()), 0o644)
 }
 
-func buildReleaseBodyWithCI(version string, notes string, assets []ReleaseAssetMeta, forceUpdate bool, ci ciProvenanceInfo) (string, error) {
-	if len(assets) == 0 {
-		return "", fmt.Errorf("release assets 不能为空")
-	}
-	shaMap := make(map[string]string, len(assets))
-	installerAsset := ""
-	for _, a := range assets {
-		name := strings.TrimSpace(a.Name)
-		h := strings.ToLower(strings.TrimSpace(a.SHA256))
-		if name == "" || h == "" {
-			continue
-		}
-		shaMap[name] = h
-		if strings.HasSuffix(strings.ToLower(name), ".exe") && installerAsset == "" {
-			installerAsset = name
-		}
-	}
-	if installerAsset == "" {
-		return "", fmt.Errorf("release assets 缺少有效的 Windows .exe 安装包或 SHA-256 摘要")
-	}
-	meta := moteReleaseMetadata{
-		Version:        version,
-		ForceUpdate:    forceUpdate,
-		Sha256:         shaMap,
-		InstallerAsset: installerAsset,
-	}
-	metaJSON, err := json.Marshal(meta)
-	if err != nil {
-		return "", fmt.Errorf("编码 release 元数据失败: %w", err)
-	}
+func buildReleaseBodyWithCI(notes string, ci ciProvenanceInfo) string {
 	var sb strings.Builder
 	sb.WriteString("### 更新内容\n")
 	sb.WriteString(strings.TrimSpace(notes))
-	sb.WriteString("\n\n### 更新策略\n")
-	sb.WriteString(fmt.Sprintf("- `forceUpdate`: `%v`\n", forceUpdate))
-	sb.WriteString("\n### 校验信息\n")
-	sb.WriteString("| 文件 | SHA-256 |\n")
-	sb.WriteString("| :--- | :--- |\n")
-	for _, a := range assets {
-		sb.WriteString(fmt.Sprintf("| `%s` | `%s` |\n", a.Name, strings.ToLower(a.SHA256)))
-	}
+	sb.WriteString("\n")
 	if ci.Enabled && ci.Repository != "" {
 		sb.WriteString("\n### 公开构建与溯源验证\n")
-		sb.WriteString("- 构建环境：GitHub Actions 托管 `windows-latest` 公开流水线（非本地私有编译）\n")
+		sb.WriteString("- 构建环境：GitHub Actions 托管公开流水线（Windows / macOS / Linux，非本地私有编译）\n")
+		sb.WriteString("- 校验清单：三端完整 SHA-256 摘要见下方附件 `SHA256SUMS.txt`\n")
 		if ci.CommitSHA != "" {
 			shortSHA := ci.CommitSHA
 			if len(shortSHA) > 12 {
@@ -203,11 +160,9 @@ func buildReleaseBodyWithCI(version string, notes string, assets []ReleaseAssetM
 		if ci.RunID != "" {
 			sb.WriteString(fmt.Sprintf("- 构建日志：[%s/actions/runs/%s](%s/%s/actions/runs/%s)\n", ci.Repository, ci.RunID, ci.ServerURL, ci.Repository, ci.RunID))
 		}
-		sb.WriteString(fmt.Sprintf("- SLSA 构建来源验签：\n```powershell\ngh attestation verify %s --repo %s\n```\n", installerAsset, ci.Repository))
+		sb.WriteString(fmt.Sprintf("- SLSA 构建来源验签：\n```bash\ngh attestation verify <安装包文件> --repo %s\n```\n", ci.Repository))
 	}
-	sb.WriteString("\n")
-	sb.WriteString(fmt.Sprintf("<!-- mote_release: %s -->\n", string(metaJSON)))
-	return sb.String(), nil
+	return sb.String()
 }
 
 // BuildAndPackageRelease 构建 Windows 安装包与 MyGo Ed25519 签名热更新套件并汇总产物摘要。
@@ -372,11 +327,7 @@ func PublishGitHubRelease(repoRoot string, opts PublishReleaseOptions) int {
 		assetsToUpload = append(assetsToUpload, sumsPath)
 	}
 
-	body, err := buildReleaseBody(version, notes, assetsMeta, effectiveForceUpdate)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "[publish-release] %v\n", err)
-		return 1
-	}
+	body := buildReleaseBody(notes)
 
 	if opts.DryRun {
 		fmt.Printf("[publish-release] Dry-Run 预演（未修改线上 GitHub Release）:\n  Repo: %s/%s\n  Tag: %s\n  Title: %s\n  ForceUpdate: %v\n  Upload Order:\n",
