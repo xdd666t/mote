@@ -13,7 +13,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { MoteButton, MoteIconButton, MotePopover } from "@mote/core-design-system";
+import { MoteIconButton, MotePopover } from "@mote/core-design-system";
 
 export interface OverflowCheckinAction {
   readonly checkedInToday: boolean;
@@ -76,6 +76,7 @@ export const AccountOverflowMenu: React.FC<AccountOverflowMenuProps> = ({
         trigger={
           <MoteIconButton
             size="sm"
+            variant="ghost"
             title="更多操作"
             aria-label="更多操作"
             aria-haspopup="menu"
@@ -218,45 +219,56 @@ export const AccountCardFooter: React.FC<AccountCardFooterProps> = ({
   ...overflowProps
 }) => (
   <div
-    className="flex items-center justify-between gap-2 pt-2"
-    style={{ borderTop: "1px solid var(--mote-border)" }}
+    className="flex items-center justify-between gap-2 pt-2.5"
+    style={{ borderTop: "1px solid color-mix(in srgb, var(--mote-border) 68%, transparent)" }}
     onPointerDown={(e) => e.stopPropagation()}
   >
-    <div className="flex min-w-0 items-center gap-1">
-      <MoteButton
-        size="sm"
-        variant={isActive ? "soft" : "primary"}
+    <div
+      className={`mote-card-switch-group ${isActive ? "mote-card-switch-group-active" : ""} ${
+        switchDisabled ? "opacity-45" : ""
+      }`}
+      data-disabled={switchDisabled ? "true" : undefined}
+    >
+      <button
+        type="button"
         title={switchTitle}
         disabled={switchDisabled}
-        icon={
-          isSwitching ? (
+        onClick={onSwitch}
+        className={`mote-focus-ring mote-card-switch-main inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap ${
+          switchDisabled ? "cursor-not-allowed" : "cursor-pointer"
+        }`}
+      >
+        <span className="inline-flex shrink-0">
+          {isSwitching ? (
             <Loader2 size={12} className="animate-spin" />
           ) : isActive ? (
             <Check size={12} />
           ) : (
-            <Play size={12} />
-          )
-        }
-        onClick={onSwitch}
-      >
+            <Play size={11} />
+          )}
+        </span>
         切号
-      </MoteButton>
+      </button>
       {onOpenLaunchOptions && (
-        <MoteIconButton
-          size="sm"
+        <button
+          type="button"
           title={launchOptionsTitle}
           aria-label={launchOptionsAriaLabel}
           disabled={launchOptionsDisabled ?? switchDisabled}
           onClick={onOpenLaunchOptions}
+          className={`mote-focus-ring mote-card-switch-trigger inline-flex h-7 w-6 items-center justify-center ${
+            (launchOptionsDisabled ?? switchDisabled) ? "cursor-not-allowed" : "cursor-pointer"
+          }`}
         >
-          <ChevronDown size={13} />
-        </MoteIconButton>
+          <ChevronDown size={12} />
+        </button>
       )}
     </div>
-    <div className="flex shrink-0 items-center gap-1">
+    <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity duration-150 group-hover/card:opacity-100">
       {onExport && (
         <MoteIconButton
           size="sm"
+          variant="ghost"
           data-testid={exportTestId}
           title={exportTitle}
           aria-label="导出账号"
@@ -268,6 +280,7 @@ export const AccountCardFooter: React.FC<AccountCardFooterProps> = ({
       {onRefresh && (
         <MoteIconButton
           size="sm"
+          variant="ghost"
           title={refreshTitle}
           aria-label={refreshAriaLabel}
           disabled={isRefreshing}
@@ -279,6 +292,7 @@ export const AccountCardFooter: React.FC<AccountCardFooterProps> = ({
       {onEdit && (
         <MoteIconButton
           size="sm"
+          variant="ghost"
           data-testid={editTestId}
           title={editLabel}
           aria-label={editLabel}

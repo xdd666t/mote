@@ -15,33 +15,24 @@ export const SortableCardShell: React.FC<{
     disabled: !sortable,
   });
 
-  const borderColor = isActive
-    ? "1.5px solid var(--mote-accent)"
-    : selected
-      ? "1.5px solid var(--mote-accent-ring)"
-      : "1px solid var(--mote-border)";
-  const boxShadow = isActive
-    ? "0 0 0 3px var(--mote-accent-soft), var(--mote-shadow-card)"
-    : selected
-      ? "0 0 0 2px var(--mote-accent-soft), var(--mote-shadow-card)"
-      : "var(--mote-shadow-card)";
-
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
-    opacity: isDragging ? 0.65 : 1,
-    zIndex: isDragging ? 30 : undefined,
-    backgroundColor: "var(--mote-surface)",
-    border: borderColor,
-    boxShadow: isDragging ? "var(--mote-shadow-float)" : boxShadow,
   };
+
+  const stateClass = isActive
+    ? "mote-account-card-active"
+    : selected
+      ? "mote-account-card-selected"
+      : "";
 
   return (
     <div
       ref={setNodeRef}
       data-testid={testId}
+      data-active={isActive ? "true" : undefined}
       style={style}
-      className={`flex flex-col justify-between gap-3 rounded-[14px] p-4 transition-colors duration-150${sortable ? " cursor-grab active:cursor-grabbing" : ""}`}
+      className={`group/card mote-account-card ${stateClass} ${isDragging ? "mote-account-card-dragging" : ""} flex flex-col justify-between gap-3 rounded-[14px] p-4${sortable ? " cursor-grab active:cursor-grabbing" : ""}`}
       {...(sortable ? attributes : {})}
       {...(sortable ? listeners : {})}
     >

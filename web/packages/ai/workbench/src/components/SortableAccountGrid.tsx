@@ -30,7 +30,7 @@ export function SortableAccountGrid<T extends { readonly id: string }>({
 
   const grid = (
     <div
-      className="grid gap-3"
+      className="grid gap-3.5"
       style={{ gridTemplateColumns: "repeat(auto-fill, minmax(292px, 1fr))" }}
     >
       {items.map((item) => (

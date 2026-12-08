@@ -4,19 +4,21 @@
 
 :root {
   color-scheme: light;
-  --mote-app-bg: #f6f7f9;
-  --mote-rail-bg: #f7f8fc;
-  --mote-sidebar-item-hover: #edf0f6;
+  --mote-app-bg: #eef1f6;
+  --mote-rail-bg: #f5f7fb;
+  --mote-sidebar-item-hover: #eaedf5;
   --mote-sidebar-item-selected: #ffffff;
-  --mote-sidebar-item-selected-border: rgba(208, 215, 226, 0.65);
-  --mote-sidebar-item-selected-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --mote-sidebar-item-selected-border: rgba(197, 206, 221, 0.72);
+  --mote-sidebar-item-selected-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
   --mote-surface: #ffffff;
-  --mote-surface-subtle: #f2f4f8;
-  --mote-surface-hover: #eaedf3;
-  --mote-skeleton-base: #e7ebf2;
-  --mote-skeleton-highlight: #f5f7fb;
-  --mote-border: #e6eaf0;
-  --mote-border-strong: #d0d7e2;
+  --mote-surface-subtle: #f6f8fb;
+  --mote-surface-hover: #ecf0f6;
+  --mote-skeleton-base: #e3e8f1;
+  --mote-skeleton-highlight: #f4f6fb;
+  --mote-border: #dce2ec;
+  --mote-border-strong: #c5cedd;
+  --mote-card-border: rgba(15, 23, 42, 0.095);
+  --mote-card-border-hover: rgba(15, 23, 42, 0.17);
   --mote-text-primary: #111827;
   --mote-text-secondary: #4b5563;
   --mote-text-tertiary: #8792a2;
@@ -34,8 +36,8 @@
   --mote-danger-soft: rgba(225, 29, 72, 0.09);
   --mote-purple: #7c3aed;
   --mote-purple-soft: rgba(124, 58, 237, 0.1);
-  --mote-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03), 0 4px 14px -4px rgba(15, 23, 42, 0.045);
-  --mote-shadow-card-hover: 0 2px 6px rgba(15, 23, 42, 0.05), 0 10px 24px -8px rgba(15, 23, 42, 0.08);
+  --mote-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.055), 0 4px 12px -4px rgba(15, 23, 42, 0.065);
+  --mote-shadow-card-hover: 0 3px 8px -2px rgba(15, 23, 42, 0.08), 0 12px 24px -8px rgba(15, 23, 42, 0.11);
   --mote-shadow-pill: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 1px rgba(15, 23, 42, 0.03);
   --mote-shadow-float: 0 18px 42px -12px rgba(15, 23, 42, 0.18), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
   --mote-tooltip-bg: rgba(20, 26, 38, 0.96);
@@ -50,16 +52,16 @@
   --mote-radius-ctrl: 0.625rem;
   --mote-radius-card: 1rem;
   --mote-font-size-base: 14px;
-  --color-sidebar: 247 248 252;
-  --color-canvas: 246 247 249;
+  --color-sidebar: 245 247 251;
+  --color-canvas: 238 241 246;
   --color-surface: 255 255 255;
-  --color-surface-muted: 242 244 248;
-  --color-surface-hover: 234 237 243;
+  --color-surface-muted: 246 248 251;
+  --color-surface-hover: 236 240 246;
   --color-ink: 17 24 39;
   --color-ink-muted: 75 85 99;
   --color-ink-subtle: 135 146 162;
-  --color-border: 230 234 240;
-  --color-border-strong: 208 215 226;
+  --color-border: 220 226 236;
+  --color-border-strong: 197 206 221;
   --color-accent: 37 99 235;
   --color-accent-hover: 29 78 216;
   --color-accent-soft: 229 238 255;
@@ -73,19 +75,21 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --mote-app-bg: #0f131b;
-  --mote-rail-bg: #131822;
+  --mote-app-bg: #0c1018;
+  --mote-rail-bg: #111622;
   --mote-sidebar-item-hover: #1b2232;
   --mote-sidebar-item-selected: #1f293c;
-  --mote-sidebar-item-selected-border: rgba(55, 70, 97, 0.55);
+  --mote-sidebar-item-selected-border: rgba(55, 70, 97, 0.58);
   --mote-sidebar-item-selected-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-  --mote-surface: #181e2b;
-  --mote-surface-subtle: #202838;
-  --mote-surface-hover: #273145;
-  --mote-skeleton-base: #232c3f;
-  --mote-skeleton-highlight: #303d55;
-  --mote-border: #253044;
-  --mote-border-strong: #374661;
+  --mote-surface: #161d2b;
+  --mote-surface-subtle: #1d2638;
+  --mote-surface-hover: #253046;
+  --mote-skeleton-base: #212a3d;
+  --mote-skeleton-highlight: #2d3a52;
+  --mote-border: #263248;
+  --mote-border-strong: #394a68;
+  --mote-card-border: rgba(148, 163, 184, 0.14);
+  --mote-card-border-hover: rgba(148, 163, 184, 0.26);
   --mote-text-primary: #f1f5f9;
   --mote-text-secondary: #9fb0c8;
   --mote-text-tertiary: #6a7c96;
@@ -100,8 +104,8 @@
   --mote-danger-soft: rgba(251, 113, 133, 0.16);
   --mote-purple: #a78bfa;
   --mote-purple-soft: rgba(167, 139, 250, 0.18);
-  --mote-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 18px -6px rgba(0, 0, 0, 0.34);
-  --mote-shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.38), 0 12px 28px -8px rgba(0, 0, 0, 0.45);
+  --mote-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.34), 0 6px 16px -6px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --mote-shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.42), 0 14px 28px -8px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.075);
   --mote-shadow-pill: 0 1px 3px rgba(0, 0, 0, 0.32);
   --mote-shadow-float: 0 22px 48px -12px rgba(0, 0, 0, 0.62), 0 6px 16px -4px rgba(0, 0, 0, 0.35);
   --mote-tooltip-bg: rgba(31, 40, 58, 0.97);
@@ -113,16 +117,16 @@
   --mote-tooltip-card-shadow: 0 20px 44px -10px rgba(0, 0, 0, 0.64), 0 6px 16px -4px rgba(0, 0, 0, 0.4);
   --mote-backdrop: rgba(6, 10, 18, 0.64);
   --mote-backdrop-lightbox: rgba(4, 6, 12, 0.86);
-  --color-sidebar: 19 24 34;
-  --color-canvas: 15 19 27;
-  --color-surface: 24 30 43;
-  --color-surface-muted: 32 40 56;
-  --color-surface-hover: 39 49 69;
+  --color-sidebar: 17 22 34;
+  --color-canvas: 12 16 24;
+  --color-surface: 22 29 43;
+  --color-surface-muted: 29 38 56;
+  --color-surface-hover: 37 48 70;
   --color-ink: 241 245 249;
   --color-ink-muted: 159 176 200;
   --color-ink-subtle: 106 124 150;
-  --color-border: 37 48 68;
-  --color-border-strong: 55 70 97;
+  --color-border: 38 50 72;
+  --color-border-strong: 57 74 104;
   --color-accent: 59 130 246;
   --color-accent-hover: 96 165 250;
   --color-accent-soft: 34 48 80;
@@ -183,6 +187,101 @@ body,
 .mote-card-interactive:hover {
   box-shadow: var(--mote-shadow-card-hover);
   border-color: var(--mote-border-strong);
+}
+
+/* 多账号卡片四层景深与交互态（统一覆盖全部 AI 平台标准卡与紧凑卡） */
+.mote-account-card {
+  background: var(--mote-surface);
+  border: 1px solid var(--mote-card-border);
+  box-shadow: var(--mote-shadow-card);
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+.mote-account-card:hover {
+  border-color: var(--mote-card-border-hover);
+  box-shadow: var(--mote-shadow-card-hover);
+}
+.mote-account-card-selected {
+  border: 1.5px solid var(--mote-accent-ring);
+  box-shadow: 0 0 0 2px var(--mote-accent-soft), var(--mote-shadow-card);
+}
+.mote-account-card-selected:hover {
+  border-color: var(--mote-accent);
+  box-shadow: 0 0 0 2px var(--mote-accent-soft), var(--mote-shadow-card-hover);
+}
+.mote-account-card-active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mote-accent) 4.8%, var(--mote-surface)) 0%,
+    var(--mote-surface) 52%
+  );
+  border: 1.5px solid var(--mote-accent);
+  box-shadow: 0 0 0 3px var(--mote-accent-soft), var(--mote-shadow-card);
+}
+:root[data-theme="dark"] .mote-account-card-active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mote-accent) 11%, var(--mote-surface)) 0%,
+    var(--mote-surface) 56%
+  );
+}
+.mote-account-card-active:hover {
+  border-color: var(--mote-accent);
+  box-shadow: 0 0 0 3px var(--mote-accent-soft-strong), var(--mote-shadow-card-hover);
+}
+.mote-account-card-dragging {
+  opacity: 0.65;
+  z-index: 30;
+  box-shadow: var(--mote-shadow-float);
+}
+
+/* 卡片/列表「切号」降噪组合按钮：常态中性白底描边，悬停整卡柔和亮主题色，悬停按钮实心强调 */
+.mote-card-switch-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 8px;
+  border: 1px solid var(--mote-border-strong);
+  background-color: var(--mote-surface);
+  color: var(--mote-text-primary);
+  box-shadow: 0 1px 1.5px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+:root[data-theme="dark"] .mote-card-switch-group {
+  background-color: var(--mote-surface-subtle);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+.mote-card-switch-group-active {
+  border-color: color-mix(in srgb, var(--mote-accent) 28%, transparent);
+  background-color: var(--mote-accent-soft);
+  color: var(--mote-accent);
+  box-shadow: none;
+}
+.mote-account-card:hover .mote-card-switch-group:not(.mote-card-switch-group-active):not([data-disabled="true"]),
+.mote-account-row:hover .mote-card-switch-group:not(.mote-card-switch-group-active):not([data-disabled="true"]) {
+  border-color: color-mix(in srgb, var(--mote-accent) 36%, transparent);
+  background-color: var(--mote-accent-soft);
+  color: var(--mote-accent);
+}
+.mote-card-switch-main,
+.mote-card-switch-trigger {
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.mote-card-switch-trigger {
+  border-left: 1px solid color-mix(in srgb, var(--mote-border-strong) 75%, transparent);
+}
+.mote-card-switch-group-active .mote-card-switch-trigger,
+.mote-account-card:hover .mote-card-switch-group:not([data-disabled="true"]) .mote-card-switch-trigger,
+.mote-account-row:hover .mote-card-switch-group:not([data-disabled="true"]) .mote-card-switch-trigger {
+  border-left-color: color-mix(in srgb, var(--mote-accent) 24%, transparent);
+}
+.mote-card-switch-group:not(.mote-card-switch-group-active) .mote-card-switch-main:not(:disabled):hover,
+.mote-card-switch-group:not(.mote-card-switch-group-active) .mote-card-switch-trigger:not(:disabled):hover {
+  background-color: var(--mote-accent);
+  color: var(--mote-on-accent, #ffffff);
+}
+.mote-card-switch-group-active .mote-card-switch-main:not(:disabled):hover,
+.mote-card-switch-group-active .mote-card-switch-trigger:not(:disabled):hover {
+  background-color: var(--mote-accent-soft-strong);
 }
 
 /* 精致原生滑块跟随主题强调色 */

@@ -74,7 +74,7 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
   const gridBody = (
     <div
       data-testid="aihub-compact-grid"
-      className="grid gap-2.5"
+      className="grid gap-3"
       style={{ gridTemplateColumns: "repeat(auto-fill, minmax(238px, 1fr))" }}
     >
       {items.map((item) => {
@@ -103,7 +103,9 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                   checked={checked}
                   aria-label={`选择 ${item.title}`}
                   onChange={() => onToggleSelect(item.platform, item.id)}
-                  className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--mote-accent)]"
+                  className={`h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--mote-accent)] transition-opacity duration-150 ${
+                    checked ? "opacity-100" : "opacity-55 group-hover/card:opacity-100 focus-visible:opacity-100"
+                  }`}
                 />
                 <span
                   className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px]"
@@ -152,7 +154,10 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                             : `${c.label}: ${c.pct}%`
                       }
                       className="flex flex-col gap-1 rounded-[7px] px-2 py-1"
-                      style={{ backgroundColor: "var(--mote-surface-subtle)" }}
+                      style={{
+                        backgroundColor: "var(--mote-surface-subtle)",
+                        border: "1px solid color-mix(in srgb, var(--mote-border) 55%, transparent)",
+                      }}
                     >
                       <div className="flex items-center justify-between gap-1 text-[10px]">
                         <span className="truncate" style={{ color: "var(--mote-text-secondary)" }}>
@@ -201,11 +206,17 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
             )}
 
             <div
-              className="flex items-center justify-between gap-1 pt-1"
-              style={{ borderTop: "1px solid var(--mote-border)" }}
+              className="flex items-center justify-between gap-1 pt-1.5"
+              style={{ borderTop: "1px solid color-mix(in srgb, var(--mote-border) 68%, transparent)" }}
               onPointerDown={(e) => e.stopPropagation()}
             >
-              <div className="inline-flex items-center">
+              <div
+                className={`mote-card-switch-group ${item.isActive ? "mote-card-switch-group-active" : ""} ${
+                  switching ? "opacity-45" : ""
+                }`}
+                style={{ borderRadius: "7px" }}
+                data-disabled={switching ? "true" : undefined}
+              >
                 <button
                   type="button"
                   title={
@@ -219,13 +230,9 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                   }
                   disabled={switching}
                   onClick={() => onSwitch(item.platform, item.id)}
-                  className={`mote-focus-ring inline-flex h-6 items-center gap-1 rounded-l-[7px] px-2 text-[11px] font-medium transition-colors ${
-                    switching ? "opacity-45 cursor-not-allowed" : "cursor-pointer hover:opacity-90"
+                  className={`mote-focus-ring mote-card-switch-main inline-flex h-6 items-center gap-1 px-2 text-[11px] font-medium ${
+                    switching ? "cursor-not-allowed" : "cursor-pointer"
                   }`}
-                  style={{
-                    backgroundColor: item.isActive ? "var(--mote-accent-soft)" : "var(--mote-accent)",
-                    color: item.isActive ? "var(--mote-accent)" : "var(--mote-on-accent, #fff)",
-                  }}
                 >
                   {switching ? <Loader2 size={10} className="animate-spin" /> : item.isActive ? <Check size={10} /> : <Play size={10} />}
                   切号
@@ -236,23 +243,19 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                   aria-label="切换目标与启动选项"
                   disabled={switching}
                   onClick={() => onOpenLaunchOptions(item.platform, item.id, item.title)}
-                  className="mote-focus-ring inline-flex h-6 w-5 items-center justify-center rounded-r-[7px] cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
-                  style={{
-                    backgroundColor: item.isActive ? "var(--mote-accent-soft)" : "var(--mote-accent)",
-                    color: item.isActive ? "var(--mote-accent)" : "var(--mote-on-accent, #fff)",
-                    borderLeft: item.isActive
-                      ? "1px solid var(--mote-accent-ring)"
-                      : "1px solid rgba(255,255,255,0.22)",
-                  }}
+                  className={`mote-focus-ring mote-card-switch-trigger inline-flex h-6 w-5 items-center justify-center ${
+                    switching ? "cursor-not-allowed" : "cursor-pointer"
+                  }`}
                 >
                   <ChevronDown size={11} />
                 </button>
               </div>
 
-              <div className="flex shrink-0 items-center gap-0.5">
+              <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity duration-150 group-hover/card:opacity-100">
                 {onExport && (
                   <MoteIconButton
                     size="sm"
+                    variant="ghost"
                     title="导出账号"
                     aria-label="导出账号"
                     onClick={() => onExport(item.platform, item.id, item.rawIdentity)}
@@ -263,6 +266,7 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                 {item.canRefresh && (
                   <MoteIconButton
                     size="sm"
+                    variant="ghost"
                     title="刷新配额"
                     aria-label="刷新配额"
                     disabled={refreshing}
@@ -327,29 +331,22 @@ const SortableCompactCard: React.FC<{
     id,
     disabled: !sortable,
   });
+  const stateClass = isActive
+    ? "mote-account-card-active"
+    : checked
+      ? "mote-account-card-selected"
+      : "";
   return (
     <div
       ref={setNodeRef}
       data-testid={testId}
-      className={`flex flex-col justify-between gap-2 rounded-[11px] p-2.5 transition-colors ${
+      data-active={isActive ? "true" : undefined}
+      className={`group/card mote-account-card ${stateClass} ${isDragging ? "mote-account-card-dragging" : ""} flex flex-col justify-between gap-2 rounded-[12px] p-2.5 ${
         sortable ? "cursor-grab active:cursor-grabbing" : ""
       }`}
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
-        opacity: isDragging ? 0.65 : 1,
-        zIndex: isDragging ? 30 : undefined,
-        backgroundColor: "var(--mote-surface)",
-        border: isActive
-          ? "1.5px solid var(--mote-accent)"
-          : checked
-            ? "1.5px solid var(--mote-accent-ring, var(--mote-accent))"
-            : "1px solid var(--mote-border)",
-        boxShadow: isDragging
-          ? "var(--mote-shadow-float)"
-          : isActive
-            ? "0 0 0 2px var(--mote-accent-soft)"
-            : "var(--mote-shadow-card)",
       }}
       {...(sortable ? attributes : {})}
       {...(sortable ? listeners : {})}

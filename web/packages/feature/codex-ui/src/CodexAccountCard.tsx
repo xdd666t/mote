@@ -46,7 +46,9 @@ const CodexWindowTile: React.FC<{
       className="flex flex-col gap-1.5 rounded-[10px] px-3 py-2"
       style={{
         backgroundColor: "var(--mote-surface-subtle)",
-        border: danger ? "1px solid var(--mote-danger)" : "1px solid transparent",
+        border: danger
+          ? "1px solid var(--mote-danger)"
+          : "1px solid color-mix(in srgb, var(--mote-border) 55%, transparent)",
       }}
     >
       <div className="flex items-center justify-between gap-2">
