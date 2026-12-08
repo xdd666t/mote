@@ -33,6 +33,7 @@ type Repository struct {
 	globalSettingsCached bool
 	globalSettingsVal    spi.GlobalAISettings
 	manualAttrCache      map[string]map[string]string
+	readCache            repoReadCache
 }
 
 // NewRepository 基于共享 persistence.Store 初始化规范化表；当 coreStore 为 nil（单测）时自动启用隔离内存 SQLite。
@@ -65,7 +66,7 @@ func NewRepository(coreStore *persistence.Store, logger *logging.Logger) (*Repos
 		}
 		return nil, err
 	}
-	return &Repository{
+	repo := &Repository{
 		db:              db,
 		readDB:          readDB,
 		ownsDB:          ownsDB,
@@ -73,7 +74,9 @@ func NewRepository(coreStore *persistence.Store, logger *logging.Logger) (*Repos
 		logger:          logger,
 		revisions:       make(map[string]int64),
 		manualAttrCache: make(map[string]map[string]string),
-	}, nil
+	}
+	repo.readCache.init()
+	return repo, nil
 }
 
 func (r *Repository) reader() *sql.DB {
@@ -110,6 +113,7 @@ func (r *Repository) OverviewRevision() int64 {
 func (r *Repository) bumpRevisionLocked(platform string) int64 {
 	p := normPlatform(platform)
 	r.overviewRev++
+	r.invalidateReadCacheLocked(p)
 	if p != "" {
 		r.revisions[p]++
 		return r.revisions[p]
@@ -225,18 +229,7 @@ func (r *Repository) SaveGlobalSettings(ctx context.Context, settings spi.Global
 }
 
 func (r *Repository) GetPlatformSettings(ctx context.Context, platform string) json.RawMessage {
-	r.mu.RLock()
-	rdb := r.reader()
-	r.mu.RUnlock()
-	if rdb == nil {
-		return nil
-	}
-	var raw string
-	err := rdb.QueryRowContext(ctx, `SELECT settings_json FROM ai_platform_settings WHERE platform = ?`, normPlatform(platform)).Scan(&raw)
-	if err != nil || strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	return json.RawMessage(raw)
+	return r.getPlatformSettingsCached(ctx, platform)
 }
 
 func (r *Repository) SavePlatformSettings(ctx context.Context, platform string, raw json.RawMessage) error {
@@ -256,6 +249,7 @@ func (r *Repository) SavePlatformSettings(ctx context.Context, platform string, 
 			for k := range r.revisions {
 				r.revisions[k]++
 			}
+			r.invalidateReadCacheLocked("")
 		} else {
 			r.bumpRevisionLocked(p)
 		}

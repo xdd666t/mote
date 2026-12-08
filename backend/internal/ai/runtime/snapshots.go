@@ -6,10 +6,51 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"mote/backend/internal/ai/spi"
 )
+
+const (
+	emptyUndetectedReconcileTTL = 60 * time.Second
+	fastOverviewMemoTTL         = 2 * time.Second
+)
+
+type fastOverviewCache struct {
+	mu           sync.Mutex
+	reconcileVer atomic.Uint64
+	overviewRev  int64
+	recVer       uint64
+	at           time.Time
+	snap         spi.OverviewSnapshot
+	valid        bool
+}
+
+func (c *fastOverviewCache) bumpReconcile() {
+	c.reconcileVer.Add(1)
+}
+
+func (c *fastOverviewCache) get(overviewRev int64) (spi.OverviewSnapshot, bool) {
+	recVer := c.reconcileVer.Load()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.valid && c.overviewRev == overviewRev && c.recVer == recVer && time.Since(c.at) < fastOverviewMemoTTL {
+		return c.snap, true
+	}
+	return spi.OverviewSnapshot{}, false
+}
+
+func (c *fastOverviewCache) put(overviewRev int64, snap spi.OverviewSnapshot) {
+	recVer := c.reconcileVer.Load()
+	c.mu.Lock()
+	c.overviewRev = overviewRev
+	c.recVer = recVer
+	c.at = time.Now()
+	c.snap = snap
+	c.valid = true
+	c.mu.Unlock()
+}
 
 func (r *Runtime) resolveClientReconcile(ctx context.Context, plug spi.PlatformPlugin, accs []spi.StoredAccount, activeID string, force bool) (spi.ClientStatus, string) {
 	plat := plug.Descriptor().ID
@@ -17,8 +58,14 @@ func (r *Runtime) resolveClientReconcile(ctx context.Context, plug spi.PlatformP
 		r.mu.RLock()
 		c, ok := r.reconcileCache[plat]
 		r.mu.RUnlock()
-		if ok && time.Since(c.at) < reconcileCacheTTL {
-			return c.status, c.matchedID
+		if ok {
+			ttl := reconcileCacheTTL
+			if len(accs) == 0 && !c.status.Detected {
+				ttl = emptyUndetectedReconcileTTL
+			}
+			if time.Since(c.at) < ttl {
+				return c.status, c.matchedID
+			}
 		}
 	}
 
@@ -58,6 +105,7 @@ func (r *Runtime) resolveClientReconcile(ctx context.Context, plug spi.PlatformP
 	r.mu.Lock()
 	r.reconcileCache[plat] = cachedClientState{status: status, matchedID: matchedID, at: time.Now()}
 	r.mu.Unlock()
+	r.fastOvCache.bumpReconcile()
 	if matchedID != "" && matchedID != activeID {
 		_ = r.Repo.SetActiveAccountID(ctx, plat, matchedID)
 	}
@@ -121,7 +169,15 @@ func (r *Runtime) BuildOverview(ctx context.Context) spi.OverviewSnapshot {
 
 // BuildOverviewFast 构建零外部进程探测的轻量聚合快照（供托盘菜单、任务栏监控条等同步热路径使用）。
 func (r *Runtime) BuildOverviewFast(ctx context.Context) spi.OverviewSnapshot {
-	return r.buildOverviewInternal(ctx, false)
+	rev := r.Repo.OverviewRevision()
+	if cached, ok := r.fastOvCache.get(rev); ok && r.OAuth.Snapshot() == nil {
+		return cached
+	}
+	ov := r.buildOverviewInternal(ctx, false)
+	if ov.OAuthSession == nil {
+		r.fastOvCache.put(ov.Revision, ov)
+	}
+	return ov
 }
 
 func (r *Runtime) buildOverviewInternal(ctx context.Context, reconcileClients bool) spi.OverviewSnapshot {
@@ -378,6 +434,9 @@ func (r *Runtime) BroadcastOverview() {
 }
 
 func (r *Runtime) BroadcastOverviewWith(ov spi.OverviewSnapshot) {
+	if ov.OAuthSession == nil {
+		r.fastOvCache.put(ov.Revision, ov)
+	}
 	if r.Env != nil {
 		r.Env.Broadcast("ai.overview.updated", ov)
 	}

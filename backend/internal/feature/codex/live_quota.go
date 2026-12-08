@@ -294,15 +294,34 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 	}
 
 	strat, pricingMode := p.globalStrategyAndPricing(ctx)
-	res, err := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{PricingMode: pricingMode})
+	idx, matcher, err := p.getLiveQuotaIndex(ctx, pricingMode)
 	if err != nil {
 		return nil, false
 	}
+	wm := codexProjWatermark{
+		indexEpoch:  p.liveCache.epoch.Load(),
+		evSig:       idx.Sig,
+		anchorAt:    anchorAt,
+		quotaHash:   hashCodexBytes(acc.Quota),
+		pricingMode: pricingMode,
+		budgetMode:  strat.BudgetSourceMode,
+		floorClamp:  strat.FloorClampPct,
+		crossReset:  strat.CrossResetVirtualAnchor,
+	}
+	if p.shouldSkipLiveProjection(acc.ID, wm, nowMs) {
+		return nil, false
+	}
 	key := p.UsageAccountKey(acc)
-	rates := usage.MergePricingRates(p.PricingRates(), usage.DefaultStandardLLMRates())
-	matchAcc := func(ev spi.UsageEvent) bool { return strings.EqualFold(ev.AccountEmail, key) }
+	mine := idx.ByAccountDESC[normalizeCodexAccountKey(key)]
 	tier := spi.NonEmptyOr(pl.PlanType, "FREE")
 	changed := false
+	var nextResetAt int64
+	if q.HourlyPresent && q.HourlyResetAt > nowMs {
+		nextResetAt = q.HourlyResetAt
+	}
+	if q.WeeklyPresent && q.WeeklyResetAt > nowMs && (nextResetAt == 0 || q.WeeklyResetAt < nextResetAt) {
+		nextResetAt = q.WeeklyResetAt
+	}
 
 	projectOne := func(bucketKey, period, label string, pct *int, remotePtr **int, live **spi.LiveQuotaWindowMeta, resetAt, winMins, defWinMs int64) {
 		winMs := defWinMs
@@ -332,8 +351,8 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 			cycStart = resetAt
 		} else {
 			// 周期实测必须严格截止到 anchorAt，与远端锚点 rFrac 时间对齐，禁止把锚点后增量消费混入预算反推。
-			cycCost, cycTok, cycReqs, cycUnp = usage.SumEventsWindow(res.Events, matchAcc, nil, cycStart, anchorAt, rates, pricingMode)
-			histTrunc = usage.HasUnattributedEventsWindow(res.Events, nil, cycStart, anchorAt)
+			cycCost, cycTok, cycReqs, cycUnp = usage.SumEventsWindowDESC(mine, nil, nil, cycStart, anchorAt, matcher, pricingMode)
+			histTrunc = usage.HasUnattributedEventsWindowDESC(idx.UnattributedDESC, nil, cycStart, anchorAt)
 		}
 		crossBud, crossSrc := resolveCodexCrossWindow(p.calibrator, key, tier, period)
 		in := usage.QuotaBucketInput{
@@ -349,7 +368,7 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 		if anchorFromReset {
 			effAnchor = resetAt
 		}
-		dCost, _, dReqs, dUnp := usage.SumEventsWindow(res.Events, matchAcc, nil, effAnchor, nowMs, rates, pricingMode)
+		dCost, _, dReqs, dUnp := usage.SumEventsWindowDESC(mine, nil, nil, effAnchor, nowMs, matcher, pricingMode)
 		lastRec := p.lastReconcile(acc.ID + "::" + bucketKey)
 
 		projPct, projFrac, meta := usage.ProjectWindowQuota(
@@ -389,9 +408,13 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 		projectOne("7d", "weekly", "7 天窗口", &q.WeeklyPercentage, &q.WeeklyRemotePercentage, &q.WeeklyLive, q.WeeklyResetAt, q.WeeklyWindowMinutes, codexSevenDaysMs)
 	}
 	if !changed {
+		p.recordLiveProjection(acc.ID, wm, nextResetAt)
 		return nil, false
 	}
-	return hostenv.MustMarshalJSON(q), true
+	out := hostenv.MustMarshalJSON(q)
+	wm.quotaHash = hashCodexBytes(out)
+	p.recordLiveProjection(acc.ID, wm, nextResetAt)
+	return out, true
 }
 
 func (p *Plugin) ClearLiveQuota(_ context.Context, acc spi.StoredAccount) (json.RawMessage, bool) {

@@ -47,9 +47,10 @@ type platformScanCache struct {
 }
 
 func buildPlatformScanCache(events []spi.UsageEvent, syncStatus, syncHint string) *platformScanCache {
+	desc := EnsureSortedDESC(events)
 	c := &platformScanCache{
 		updatedAt:   time.Now(),
-		events:      events,
+		events:      desc,
 		syncStatus:  syncStatus,
 		syncHint:    syncHint,
 		byAccount:   make(map[string][]spi.UsageEvent, 8),
@@ -57,7 +58,7 @@ func buildPlatformScanCache(events []spi.UsageEvent, syncStatus, syncHint string
 	}
 	accSet := make(map[string]struct{}, 8)
 	modelSet := make(map[string]struct{}, 16)
-	for _, ev := range events {
+	for _, ev := range desc {
 		if ev.TimestampMs > 0 && (c.oldestMs == 0 || ev.TimestampMs < c.oldestMs) {
 			c.oldestMs = ev.TimestampMs
 		}
@@ -131,6 +132,13 @@ func NewEngine(repo *store.Repository, env *hostenv.Env, host HostPort) *Engine 
 		flights:               make(map[string]*usageScanFlight),
 		bgRefreshIn:           make(map[string]bool),
 		bootstrappedPlatforms: make(map[string]bool),
+	}
+}
+
+// Close 优雅刷盘待合并的校准记忆，避免进程退出丢写。
+func (e *Engine) Close() {
+	if e != nil && e.Calibrator != nil {
+		e.Calibrator.Flush()
 	}
 }
 

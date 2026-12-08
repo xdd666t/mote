@@ -111,6 +111,7 @@ func (m *OAuthWebViewManager) OpenOAuthWindow(req contract.OAuthWebViewRequest) 
 			Session: sess,
 		},
 	})
+	registerActiveDesktopWindow(win)
 
 	var (
 		interceptOnce sync.Once

@@ -77,7 +77,7 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 	}
 
 	collectTargets := func() (roots []uint32, all []uint32) {
-		entries := snapshotWindowsProcesses()
+		entries := snapshotWindowsProcessesFresh()
 		matched := make(map[uint32]winProcEntry)
 		for _, e := range entries {
 			if _, ok := want[e.name]; ok {
@@ -115,6 +115,7 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 	if len(all) == 0 {
 		return nil
 	}
+	defer InvalidateProcessSnapshotCache()
 
 	// 1. 先按根进程发送温和整树退出（taskkill /PID <pid> /T），允许 Electron / IDE 正常刷盘退出
 	for _, pid := range roots {
@@ -185,6 +186,7 @@ func stopProcessTreeByPIDsPlatform(ctx context.Context, pids []uint32, force boo
 	if len(cur) == 0 {
 		return nil
 	}
+	defer InvalidateProcessSnapshotCache()
 	if !force {
 		for _, pid := range cur {
 			cmd := exec.CommandContext(ctx, "taskkill", "/PID", strconv.FormatUint(uint64(pid), 10), "/T")
@@ -275,26 +277,20 @@ type winProcEntry struct {
 }
 
 func snapshotWindowsProcesses() []winProcEntry {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return nil
-	}
-	defer windows.CloseHandle(snap)
+	return toWinProcEntries(SnapshotProcessMetrics(defaultProcessCacheTTL))
+}
 
-	var entry windows.ProcessEntry32
-	entry.Size = uint32(unsafe.Sizeof(entry))
-	if err = windows.Process32First(snap, &entry); err != nil {
-		return nil
-	}
-	var out []winProcEntry
-	for {
-		out = append(out, winProcEntry{
-			pid:  entry.ProcessID,
-			ppid: entry.ParentProcessID,
-			name: strings.ToLower(windows.UTF16ToString(entry.ExeFile[:])),
-		})
-		if err = windows.Process32Next(snap, &entry); err != nil {
-			break
+func snapshotWindowsProcessesFresh() []winProcEntry {
+	return toWinProcEntries(SnapshotProcessMetrics(0))
+}
+
+func toWinProcEntries(metrics []ProcessMetricsEntry) []winProcEntry {
+	out := make([]winProcEntry, len(metrics))
+	for i, m := range metrics {
+		out[i] = winProcEntry{
+			pid:  m.PID,
+			ppid: m.PPID,
+			name: m.LowerName,
 		}
 	}
 	return out

@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { CursorIcon } from "./CursorIcon";
-import { CursorPage } from "./CursorPage";
+const LazyCursorPage = React.lazy(() => import("./CursorPage").then((m) => ({ default: m.CursorPage })));
 
 export const CURSOR_ROUTE_ID = "cursor";
 
@@ -20,5 +21,5 @@ export const cursorFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <CursorIcon size={size} />,
-  renderPage: () => <CursorPage />,
+  renderPage: () => <Suspense fallback={null}><LazyCursorPage /></Suspense>,
 };

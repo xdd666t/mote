@@ -56,6 +56,7 @@ type Plugin struct {
 	calibrator *usage.QuotaCalibrator
 	pricing    *agPricingStore
 	liveLog    *usage.LiveQuotaDebugLogger
+	liveCache  agLiveQuotaCache
 
 	reconcileMu sync.RWMutex
 	reconciles  map[string]usage.LiveReconcileRecord

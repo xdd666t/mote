@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from "react";
-import { pinyin } from "pinyin-pro";
+import React, { useEffect, useMemo, useState } from "react";
 import { Pin, PinOff, Search, X } from "lucide-react";
+import { ensurePinyinLoaded, toPinyinTokensSync } from "./lazyPinyin";
 import {
   getRegisteredToolboxExtensions,
   useFeatureRegistryRevision,
@@ -11,8 +11,7 @@ import { RouteGlyph } from "./NavIcons";
 import { getToolboxRouteMetas, ShellTestTags } from "./ShellContracts";
 
 function buildRouteSearchableText(route: RouteMeta): string {
-  const pyFull = pinyin(route.label, { toneType: "none", type: "array" }).join("");
-  const pyInitial = pinyin(route.label, { pattern: "first", toneType: "none", type: "array" }).join("");
+  const { full: pyFull, initials: pyInitial } = toPinyinTokensSync(route.label);
   return `${route.label} ${route.shortLabel} ${route.description} ${route.keywords.join(" ")} ${pyFull} ${pyInitial}`.toLowerCase();
 }
 
@@ -165,9 +164,20 @@ export const ToolboxPage: React.FC<ToolboxPageProps> = ({
   onOpenRoute,
 }) => {
   const registryRev = useFeatureRegistryRevision();
+  const [pinyinReady, setPinyinReady] = useState(false);
+  useEffect(() => {
+    if (pinyinReady) return;
+    let alive = true;
+    void ensurePinyinLoaded().then((ok) => {
+      if (alive && ok) setPinyinReady(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [pinyinReady]);
   const visibleRoutes = useMemo(
     () => filterToolboxRoutes(searchQuery, getToolboxRouteMetas()),
-    [searchQuery, registryRev],
+    [searchQuery, registryRev, pinyinReady],
   );
   const toolboxExtensions = useMemo(() => getRegisteredToolboxExtensions(), [registryRev]);
   const pinnedSet = useMemo(() => new Set<MainRouteId>(pinnedRouteIds), [pinnedRouteIds]);

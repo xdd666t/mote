@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { ZCodeIcon } from "./ZCodeIcon";
-import { ZCodePage } from "./ZCodePage";
+const LazyZCodePage = React.lazy(() => import("./ZCodePage").then((m) => ({ default: m.ZCodePage })));
 
 export const ZCODE_ROUTE_ID = "zcode";
 
@@ -20,5 +21,5 @@ export const zcodeFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <ZCodeIcon size={size} />,
-  renderPage: () => <ZCodePage />,
+  renderPage: () => <Suspense fallback={null}><LazyZCodePage /></Suspense>,
 };

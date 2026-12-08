@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { ZedIcon } from "./ZedIcon";
-import { ZedPage } from "./ZedPage";
+const LazyZedPage = React.lazy(() => import("./ZedPage").then((m) => ({ default: m.ZedPage })));
 
 export const ZED_ROUTE_ID = "zed";
 
@@ -20,5 +21,5 @@ export const zedFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <ZedIcon size={size} />,
-  renderPage: () => <ZedPage />,
+  renderPage: () => <Suspense fallback={null}><LazyZedPage /></Suspense>,
 };

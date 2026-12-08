@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { CodexIcon } from "./CodexIcon";
-import { CodexPage } from "./CodexPage";
+const LazyCodexPage = React.lazy(() => import("./CodexPage").then((m) => ({ default: m.CodexPage })));
 
 export const CODEX_ROUTE_ID = "codex";
 
@@ -20,5 +21,5 @@ export const codexFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <CodexIcon size={size} />,
-  renderPage: () => <CodexPage />,
+  renderPage: () => <Suspense fallback={null}><LazyCodexPage /></Suspense>,
 };

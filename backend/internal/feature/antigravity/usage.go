@@ -364,11 +364,15 @@ func applyAGPoolSummary(sum *spi.AccountUsageSummary, observedWeeklyUsd float64,
 }
 
 func (p *Plugin) measurePoolWindow(events []spi.UsageEvent, pool string, startMs, endMs int64, rates []spi.PricingRate, mode string) (cost float64, tok int64, reqs, unp int) {
+	if len(events) == 0 {
+		return 0, 0, 0, 0
+	}
+	matcher := usage.NewRateMatcher(rates)
 	for _, ev := range events {
 		if ev.TimestampMs <= startMs || ev.TimestampMs > endMs || eventPoolKey(ev.Model) != pool {
 			continue
 		}
-		if c, ok := usage.EstimateEventCostWithKey(ev, resolveAGPricingKey(ev), rates, mode); ok {
+		if c, ok := usage.EstimateEventCostWithMatcher(ev, resolveAGPricingKey(ev), matcher, mode); ok {
 			cost += c
 		} else {
 			unp++

@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 
@@ -63,7 +64,42 @@ var (
 	bindOnce   sync.Once
 	ipcService = &MoteIPCService{}
 	ipcEvent   *mygo.Event[BroadcastPayload]
+
+	activeWinMu      sync.Mutex
+	activeWinList    []*mygo.Window
+	hasTrackedWinBit atomic.Bool
 )
+
+// registerActiveDesktopWindow 登记一个存活的 mygo WebView 窗口，用于在无任何窗口存活时彻底跳过每秒 JSON 序列化与广播。
+func registerActiveDesktopWindow(win *mygo.Window) {
+	if win == nil {
+		return
+	}
+	activeWinMu.Lock()
+	activeWinList = append(activeWinList, win)
+	hasTrackedWinBit.Store(true)
+	activeWinMu.Unlock()
+}
+
+func hasActiveDesktopWindow() bool {
+	if !hasTrackedWinBit.Load() {
+		return false
+	}
+	activeWinMu.Lock()
+	defer activeWinMu.Unlock()
+	kept := activeWinList[:0]
+	for _, w := range activeWinList {
+		if w != nil && !w.IsDestroyed() {
+			kept = append(kept, w)
+		}
+	}
+	activeWinList = kept
+	alive := len(kept) > 0
+	if !alive {
+		hasTrackedWinBit.Store(false)
+	}
+	return alive
+}
 
 func HasEmbeddedIndex(staticFS fs.FS) bool {
 	if staticFS == nil {
@@ -93,6 +129,10 @@ func BindMyGoIPC(server *desktopipc.Server, staticFS fs.FS) (embeddedReady bool,
 	evCh, unsub := server.Subscribe()
 	go func() {
 		for ev := range evCh {
+			// 当所有 WebView2 均已卸载销毁时，直接跳过每秒遥测事件的 JSON 序列化与 FFI 广播。
+			if !hasActiveDesktopWindow() {
+				continue
+			}
 			raw, err := json.Marshal(ev.Payload)
 			if err != nil {
 				raw = []byte("null")

@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { WindsurfIcon } from "./WindsurfIcon";
-import { WindsurfPage } from "./WindsurfPage";
+const LazyWindsurfPage = React.lazy(() => import("./WindsurfPage").then((m) => ({ default: m.WindsurfPage })));
 
 export const WINDSURF_ROUTE_ID = "windsurf";
 
@@ -20,5 +21,5 @@ export const windsurfFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <WindsurfIcon size={size} />,
-  renderPage: () => <WindsurfPage />,
+  renderPage: () => <Suspense fallback={null}><LazyWindsurfPage /></Suspense>,
 };

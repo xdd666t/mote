@@ -1,6 +1,10 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { FreebiesRadarIcon } from "./FreebiesIcons";
-import { FreebiesPage } from "./FreebiesPage";
+
+const LazyFreebiesPage = React.lazy(() =>
+  import("./FreebiesPage").then((m) => ({ default: m.FreebiesPage })),
+);
 
 export const FREEBIES_ROUTE_ID = "freebies";
 
@@ -34,7 +38,11 @@ export const freebiesFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: FreebiesRadarIcon,
-  renderPage: () => <FreebiesPage />,
+  renderPage: () => (
+    <Suspense fallback={null}>
+      <LazyFreebiesPage />
+    </Suspense>
+  ),
   commandEntries: [
     {
       id: "cmd-freebies-overview",

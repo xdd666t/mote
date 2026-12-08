@@ -4,9 +4,12 @@ package systools
 
 import (
 	"context"
+	"encoding/binary"
 	"os"
 	"runtime"
 	"sync"
+	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -58,6 +61,7 @@ func scanNTHandlesParallel(
 			defer wg.Done()
 			localHits := make(map[int][]LockedHandleInfo)
 			var localProtected []int
+			var pathBuf [512]uint16
 			for job := range jobs {
 				if ctx.Err() != nil {
 					return
@@ -69,7 +73,21 @@ func scanNTHandlesParallel(
 					}
 					continue
 				}
+				objPathCache := make(map[uintptr]string, 32)
 				for _, h := range job.handles {
+					if h.Object != 0 {
+						if resolved, seen := objPathCache[h.Object]; seen {
+							if resolved != "" && matchesLockTarget(resolved, target, isDir) {
+								localHits[job.pid] = append(localHits[job.pid], LockedHandleInfo{
+									HandleValue:      uint64(h.HandleValue),
+									ObjectPath:       resolved,
+									AccessMask:       h.GrantedAccess,
+									CanCloseDirectly: true,
+								})
+							}
+							continue
+						}
+					}
 					var dup windows.Handle
 					if windows.DuplicateHandle(hProc, windows.Handle(h.HandleValue), curProc, &dup, 0, false, windows.DUPLICATE_SAME_ACCESS) != nil {
 						continue
@@ -77,10 +95,16 @@ func scanNTHandlesParallel(
 					ft, _, _ := procGetFileType.Call(uintptr(dup))
 					if ft != fileTypeDisk {
 						_ = windows.CloseHandle(dup)
+						if h.Object != 0 {
+							objPathCache[h.Object] = ""
+						}
 						continue
 					}
-					resolved := getFinalPathByHandle(dup)
+					resolved := getFinalPathByHandleBuf(dup, pathBuf[:])
 					_ = windows.CloseHandle(dup)
+					if h.Object != 0 {
+						objPathCache[h.Object] = resolved
+					}
 					if resolved == "" {
 						continue
 					}
@@ -119,24 +143,133 @@ func scanNTHandlesParallel(
 	}
 }
 
+type ntIOStatusBlock struct {
+	Status      uintptr
+	Information uintptr
+}
+
+// queryFileLockingPIDsNative 对单文件调用 NtQueryInformationFile(FileProcessIdsUsingFileInformation=47)，
+// 直接向内核询问占用该文件的精确 PID 集合，免除无占用或少占用时扫描全机 4 万个句柄。
+func queryFileLockingPIDsNative(absPath string) (map[int]struct{}, bool) {
+	if procNtQueryInformationFile.Find() != nil {
+		return nil, false
+	}
+	p16, err := syscall.UTF16PtrFromString(absPath)
+	if err != nil {
+		return nil, false
+	}
+	const fileReadAttributes = 0x0080
+	h, err := syscall.CreateFile(
+		p16,
+		fileReadAttributes,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+		nil,
+		syscall.OPEN_EXISTING,
+		syscall.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	if err != nil {
+		return nil, false
+	}
+	defer syscall.CloseHandle(h)
+
+	const fileProcessIDsUsingFileInfo = 47
+	buf := make([]byte, 4096)
+	var iosb ntIOStatusBlock
+	for attempt := 0; attempt < 3; attempt++ {
+		st, _, _ := procNtQueryInformationFile.Call(
+			uintptr(h),
+			uintptr(unsafe.Pointer(&iosb)),
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(len(buf)),
+			fileProcessIDsUsingFileInfo,
+		)
+		if uint32(st) == statusInfoLengthMismatch {
+			buf = make([]byte, len(buf)*2)
+			continue
+		}
+		if st != 0 {
+			return nil, false
+		}
+		if len(buf) < 8 {
+			return nil, false
+		}
+		count := int(binary.LittleEndian.Uint32(buf[0:4]))
+		ptrSize := int(unsafe.Sizeof(uintptr(0)))
+		out := make(map[int]struct{}, count)
+		selfPID := os.Getpid()
+		for i := 0; i < count; i++ {
+			off := ptrSize + i*ptrSize
+			if off+ptrSize > len(buf) {
+				break
+			}
+			var pid int
+			if ptrSize == 8 {
+				pid = int(binary.LittleEndian.Uint64(buf[off : off+8]))
+			} else {
+				pid = int(binary.LittleEndian.Uint32(buf[off : off+4]))
+			}
+			if pid > 4 && pid != selfPID {
+				out[pid] = struct{}{}
+			}
+		}
+		return out, true
+	}
+	return nil, false
+}
+
 func runDualEngineScan(ctx context.Context, absPath, canonicalTarget string, isDir, elevated bool) map[int]*LockingProcessInfo {
 	var rmHits []LockingProcessInfo
 	ntMap := make(map[int]*LockingProcessInfo)
+	selfPID := os.Getpid()
 
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		rmHits = scanWithRestartManager(absPath, isDir)
-	}()
-	go func() {
-		defer wg.Done()
-		scanWithNTHandles(ctx, canonicalTarget, isDir, elevated, ntMap)
-	}()
-	wg.Wait()
+	if !isDir {
+		// 单文件快速通道：并行运行 Restart Manager + 内核定向 PID 查询，再仅针对命中 PID 提取精确句柄号
+		var ntPIDs map[int]struct{}
+		var ntPIDOK bool
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			rmHits = scanWithRestartManager(absPath, false)
+		}()
+		go func() {
+			defer wg.Done()
+			ntPIDs, ntPIDOK = queryFileLockingPIDsNative(absPath)
+		}()
+		wg.Wait()
+
+		if ntPIDOK {
+			targetPIDs := make(map[int]struct{}, len(ntPIDs)+len(rmHits))
+			for pid := range ntPIDs {
+				targetPIDs[pid] = struct{}{}
+			}
+			for _, h := range rmHits {
+				if h.PID > 4 && h.PID != selfPID {
+					targetPIDs[h.PID] = struct{}{}
+				}
+			}
+			if len(targetPIDs) > 0 {
+				scanWithNTHandles(ctx, canonicalTarget, false, elevated, ntMap, targetPIDs)
+			}
+		} else {
+			scanWithNTHandles(ctx, canonicalTarget, false, elevated, ntMap, nil)
+		}
+	} else {
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			rmHits = scanWithRestartManager(absPath, true)
+		}()
+		go func() {
+			defer wg.Done()
+			scanWithNTHandles(ctx, canonicalTarget, true, elevated, ntMap, nil)
+		}()
+		wg.Wait()
+	}
 
 	procMap := make(map[int]*LockingProcessInfo, len(rmHits)+len(ntMap))
-	selfPID := os.Getpid()
 	for _, h := range rmHits {
 		if h.PID <= 0 || h.PID == selfPID {
 			continue

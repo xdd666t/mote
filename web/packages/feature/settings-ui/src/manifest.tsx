@@ -1,6 +1,10 @@
+import React, { Suspense } from "react";
 import { Settings } from "lucide-react";
 import { MainRouteIds, type FeatureManifest } from "@mote/core-navigation";
-import { SettingsPage } from "./SettingsPage";
+
+const LazySettingsPage = React.lazy(() =>
+  import("./SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
 
 export const settingsFeatureManifest: FeatureManifest = {
   id: MainRouteIds.settings,
@@ -18,5 +22,9 @@ export const settingsFeatureManifest: FeatureManifest = {
     visibleInToolbox: false,
   },
   icon: Settings,
-  renderPage: () => <SettingsPage />,
+  renderPage: () => (
+    <Suspense fallback={null}>
+      <LazySettingsPage />
+    </Suspense>
+  ),
 };

@@ -117,15 +117,15 @@ export const UsageHeatmapCard: React.FC<{
     setInnerMetric(next);
     onChangeMetric?.(next);
   };
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const { containerRef, tip, showTip, hideTip } = useUsageHoverTip();
 
-  const { maxVal, ticks, shortTime } = useMemo(() => {
+  const { cellViews, ticks } = useMemo(() => {
     let max = 0;
     for (const c of cells) {
       const v = metric === "tokens" ? c.tokens : metric === "cost" ? c.costUsd : c.requests;
       if (v > max) max = v;
     }
+    const maxVal = max > 0 ? max : 1e-9;
     const len = cells.length;
     const tickIndices =
       len >= 5 ? [0, Math.floor(len * 0.25), Math.floor(len * 0.5), Math.floor(len * 0.75), len - 1] : [];
@@ -138,27 +138,28 @@ export const UsageHeatmapCard: React.FC<{
         ? `${pad(d.getHours())}:${pad(d.getMinutes())}`
         : `${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
     };
+    const fmtVal = (v: number) =>
+      metric === "cost"
+        ? formatUsageMoney(v, currency, fxRate)
+        : metric === "tokens"
+          ? formatUsageTokens(v)
+          : `${v} 次`;
+    const views = cells.map((c) => {
+      const val = metric === "tokens" ? c.tokens : metric === "cost" ? c.costUsd : c.requests;
+      const level = val > 0 ? Math.max(1, Math.min(4, Math.ceil((val / maxVal) * 4))) : 0;
+      const label = `${formatHeatRangeTip(c.startMs, c.endMs, isShort)}: ${fmtVal(val)}`;
+      return { level, label };
+    });
     return {
-      maxVal: max > 0 ? max : 1e-9,
+      cellViews: views,
       ticks: tickIndices.map((idx) => fmtTick(cells[idx]!.startMs)),
-      shortTime: isShort,
     };
-  }, [cells, metric]);
-
-  const fmtVal = (v: number) =>
-    metric === "cost"
-      ? formatUsageMoney(v, currency, fxRate)
-      : metric === "tokens"
-        ? formatUsageTokens(v)
-        : `${v} 次`;
+  }, [cells, metric, currency, fxRate]);
 
   return (
     <section
       ref={containerRef}
-      onMouseLeave={() => {
-        setHoveredIdx(null);
-        hideTip();
-      }}
+      onMouseLeave={hideTip}
       className="relative flex flex-col gap-3 rounded-[14px] px-[18px] pt-4 pb-4"
       style={{
         backgroundColor: "var(--usage-card-bg, var(--mote-surface))",
@@ -217,33 +218,22 @@ export const UsageHeatmapCard: React.FC<{
             aspectRatio: "53 / 7",
           }}
         >
-          {cells.map((c, idx) => {
-            const val = metric === "tokens" ? c.tokens : metric === "cost" ? c.costUsd : c.requests;
-            const level = val > 0 ? Math.max(1, Math.min(4, Math.ceil((val / maxVal) * 4))) : 0;
-            const label = `${formatHeatRangeTip(c.startMs, c.endMs, shortTime)}: ${fmtVal(val)}`;
-            const isHovered = hoveredIdx === idx;
-            return (
-              <span
-                key={idx}
-                role="img"
-                aria-label={label}
-                onMouseEnter={(e) => {
-                  setHoveredIdx(idx);
-                  showTip(e.currentTarget, label);
-                }}
-                className="block min-h-[7px] w-full rounded-[3px] transition-transform duration-100"
-                style={{
-                  backgroundColor:
-                    level > 0
-                      ? "var(--usage-primary, var(--mote-accent))"
-                      : "var(--usage-cell-empty, var(--mote-surface-subtle))",
-                  opacity: HEAT_OPACITY_LEVELS[level],
-                  transform: isHovered ? "scale(1.18)" : undefined,
-                  outline: isHovered ? "1px solid var(--usage-primary, var(--mote-accent))" : undefined,
-                }}
-              />
-            );
-          })}
+          {cellViews.map((cell, idx) => (
+            <span
+              key={idx}
+              role="img"
+              aria-label={cell.label}
+              onMouseEnter={(e) => showTip(e.currentTarget, cell.label)}
+              className="block min-h-[7px] w-full rounded-[3px] transition-transform duration-100 hover:scale-[1.18] hover:outline hover:outline-1 hover:outline-[var(--usage-primary,var(--mote-accent))]"
+              style={{
+                backgroundColor:
+                  cell.level > 0
+                    ? "var(--usage-primary, var(--mote-accent))"
+                    : "var(--usage-cell-empty, var(--mote-surface-subtle))",
+                opacity: HEAT_OPACITY_LEVELS[cell.level],
+              }}
+            />
+          ))}
         </div>
 
         {ticks.length > 0 && (

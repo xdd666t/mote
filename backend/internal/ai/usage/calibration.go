@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/persistence"
@@ -78,11 +79,14 @@ type calibratorDisk struct {
 // QuotaCalibrator 提供跨平台可复用的分段防 RemoteGap 配额校准、同套餐群体共享与 EWMA 预算记忆。
 type QuotaCalibrator struct {
 	mu           sync.RWMutex
+	writeMu      sync.Mutex
 	path         string
 	samples      []quotaSample
 	memories     map[string]calibratedMemory
 	tierMemories map[string]calibratedMemory
 	pairRatios   map[string]calibratedRatio
+	dirty        bool
+	flushTimer   *time.Timer
 }
 
 func NewQuotaCalibrator(cacheDir string) *QuotaCalibrator {
@@ -124,20 +128,75 @@ func (c *QuotaCalibrator) load() {
 	}
 }
 
-func (c *QuotaCalibrator) saveLocked() {
+const calibratorFlushDelay = 150 * time.Millisecond
+
+func (c *QuotaCalibrator) scheduleSaveLocked() {
 	if c.path == "" {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(c.path), 0o700)
-	if b, err := json.Marshal(calibratorDisk{
+	c.dirty = true
+	if c.flushTimer == nil {
+		c.flushTimer = time.AfterFunc(calibratorFlushDelay, func() {
+			c.Flush()
+		})
+	}
+}
+
+// Flush 立即将内存中待合并的校准记忆原子落盘（供优雅退出或备份导入使用）。
+func (c *QuotaCalibrator) Flush() {
+	if c == nil || c.path == "" {
+		return
+	}
+	c.mu.Lock()
+	if c.flushTimer != nil {
+		c.flushTimer.Stop()
+		c.flushTimer = nil
+	}
+	if !c.dirty {
+		c.mu.Unlock()
+		return
+	}
+	b, err := json.Marshal(calibratorDisk{
 		Version:      3,
 		Samples:      c.samples,
 		Memories:     c.memories,
 		TierMemories: c.tierMemories,
 		PairRatios:   c.pairRatios,
-	}); err == nil {
-		_ = persistence.AtomicWriteFile(c.path, b, 0o600)
+	})
+	c.dirty = false
+	c.mu.Unlock()
+	if err != nil {
+		return
 	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_ = os.MkdirAll(filepath.Dir(c.path), 0o700)
+	_ = persistence.AtomicWriteFile(c.path, b, 0o600)
+}
+
+func (c *QuotaCalibrator) saveLocked() {
+	if c.path == "" {
+		return
+	}
+	c.dirty = false
+	if c.flushTimer != nil {
+		c.flushTimer.Stop()
+		c.flushTimer = nil
+	}
+	b, err := json.Marshal(calibratorDisk{
+		Version:      3,
+		Samples:      c.samples,
+		Memories:     c.memories,
+		TierMemories: c.tierMemories,
+		PairRatios:   c.pairRatios,
+	})
+	if err != nil {
+		return
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_ = os.MkdirAll(filepath.Dir(c.path), 0o700)
+	_ = persistence.AtomicWriteFile(c.path, b, 0o600)
 }
 
 func clamp01(v float64) float64 {
@@ -211,7 +270,7 @@ func (c *QuotaCalibrator) ObserveAndEstimateWithOpts(in QuotaBucketInput, obsCos
 			s.Checkpoints = s.Checkpoints[len(s.Checkpoints)-maxCheckpoints:]
 		}
 	}
-	c.saveLocked()
+	c.scheduleSaveLocked()
 	return est
 }
 
@@ -287,7 +346,7 @@ func (c *QuotaCalibrator) ReevaluateCycleCheckpoints(
 			s.Checkpoints = s.Checkpoints[len(s.Checkpoints)-maxCheckpoints:]
 		}
 	}
-	c.saveLocked()
+	c.scheduleSaveLocked()
 	return est
 }
 

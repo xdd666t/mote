@@ -174,6 +174,9 @@ func main() {
 	exitCoord.Store(coordinator)
 	wvManager.SetUseEmbeddedFrontend(embeddedReady)
 	taskbarPopoverMgr.SetUseEmbeddedFrontend(embeddedReady)
+	taskbarPopoverMgr.SetVisibilityChangedCallback(func(visible bool) {
+		graph.RPCServer.Broadcast("host.popoverVisibility", map[string]any{"visible": visible})
+	})
 	unlockerWinMgr.SetUseEmbeddedFrontend(embeddedReady)
 	unlockerWinMgr.SetTargetUpdatedCallback(graph.SysToolsRuntime.NotifyUnlockerTarget)
 	usageWinMgr.SetUseEmbeddedFrontend(embeddedReady)

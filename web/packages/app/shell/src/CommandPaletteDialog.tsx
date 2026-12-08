@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { pinyin } from "pinyin-pro";
 import { ArrowRight, Layers, Search } from "lucide-react";
+import { ensurePinyinLoaded, toPinyinTokensSync } from "./lazyPinyin";
 import {
   getRegisteredCommandEntries,
   getRegisteredRoutes,
@@ -21,8 +21,7 @@ interface PaletteItem {
 }
 
 function buildSearchableText(label: string, desc: string, keywords: readonly string[]): string {
-  const pyFull = pinyin(label, { toneType: "none", type: "array" }).join("");
-  const pyInitial = pinyin(label, { pattern: "first", toneType: "none", type: "array" }).join("");
+  const { full: pyFull, initials: pyInitial } = toPinyinTokensSync(label);
   return `${label} ${desc} ${keywords.join(" ")} ${pyFull} ${pyInitial}`.toLowerCase();
 }
 
@@ -34,12 +33,25 @@ export const CommandPaletteDialog: React.FC<{
 }> = ({ open, onClose, onNavigate, onRunCommandEntry }) => {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [pinyinReady, setPinyinReady] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const registryRev = useFeatureRegistryRevision();
 
+  useEffect(() => {
+    if (!open || pinyinReady) return;
+    let alive = true;
+    void ensurePinyinLoaded().then((ok) => {
+      if (alive && ok) setPinyinReady(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [open, pinyinReady]);
+
   const allItems = useMemo<PaletteItem[]>(() => {
+    if (!open) return [];
     const routeItems: PaletteItem[] = getRegisteredRoutes().map((r) => ({
       id: `route:${r.id}`,
       routeId: r.id,
@@ -75,7 +87,7 @@ export const CommandPaletteDialog: React.FC<{
     }));
 
     return [...routeItems, ...featureCommandItems];
-  }, [open, onNavigate, onRunCommandEntry, onClose, registryRev]);
+  }, [open, onNavigate, onRunCommandEntry, onClose, registryRev, pinyinReady]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

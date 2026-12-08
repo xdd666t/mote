@@ -48,6 +48,7 @@ type Plugin struct {
 	scanner    *rolloutScanner
 	calibrator *usage.QuotaCalibrator
 	liveLog    *usage.LiveQuotaDebugLogger
+	liveCache  codexLiveQuotaCache
 
 	reconcileMu sync.RWMutex
 	reconciles  map[string]usage.LiveReconcileRecord

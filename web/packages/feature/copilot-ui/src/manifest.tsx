@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { CopilotIcon } from "./CopilotIcon";
-import { CopilotPage } from "./CopilotPage";
+const LazyCopilotPage = React.lazy(() => import("./CopilotPage").then((m) => ({ default: m.CopilotPage })));
 
 export const COPILOT_ROUTE_ID = "copilot";
 
@@ -20,5 +21,5 @@ export const copilotFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <CopilotIcon size={size} />,
-  renderPage: () => <CopilotPage />,
+  renderPage: () => <Suspense fallback={null}><LazyCopilotPage /></Suspense>,
 };

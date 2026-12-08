@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { AntigravityIcon } from "./AntigravityIcon";
-import { AntigravityPage } from "./AntigravityPage";
+const LazyAntigravityPage = React.lazy(() => import("./AntigravityPage").then((m) => ({ default: m.AntigravityPage })));
 
 export const ANTIGRAVITY_ROUTE_ID = "antigravity";
 
@@ -20,5 +21,5 @@ export const antigravityFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <AntigravityIcon size={size} />,
-  renderPage: () => <AntigravityPage />,
+  renderPage: () => <Suspense fallback={null}><LazyAntigravityPage /></Suspense>,
 };

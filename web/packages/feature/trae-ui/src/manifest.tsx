@@ -1,6 +1,7 @@
+import React, { Suspense } from "react";
 import type { FeatureManifest } from "@mote/core-navigation";
 import { TraeIcon } from "./TraeIcon";
-import { TraePage } from "./TraePage";
+const LazyTraePage = React.lazy(() => import("./TraePage").then((m) => ({ default: m.TraePage })));
 
 export const TRAE_ROUTE_ID = "trae";
 
@@ -20,5 +21,5 @@ export const traeFeatureManifest: FeatureManifest = {
     visibleInToolbox: true,
   },
   icon: ({ size }) => <TraeIcon size={size} />,
-  renderPage: () => <TraePage />,
+  renderPage: () => <Suspense fallback={null}><LazyTraePage /></Suspense>,
 };

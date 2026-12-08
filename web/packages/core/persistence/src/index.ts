@@ -79,6 +79,8 @@ export class OperationTraceManager {
   private readonly values: Record<string, string> = { ...registeredDefaults };
   private readonly rawLocalCache: Record<string, string> = {};
   private readonly listeners = new Set<() => void>();
+  private readonly keyListeners = new Map<string, Set<() => void>>();
+  private readonly prefixListeners = new Map<string, Set<() => void>>();
   private pending: Record<string, string> = {};
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private detachLifecycle: (() => void) | null = null;
@@ -180,9 +182,75 @@ export class OperationTraceManager {
     return () => this.listeners.delete(listener);
   }
 
-  private emit(): void {
+  /** 按单一 Key 细粒度订阅，避免无关输入框按键触发全应用所有 useTraceState 重渲染。 */
+  public subscribeKey(key: OperationTraceKey, listener: () => void): () => void {
+    let set = this.keyListeners.get(key);
+    if (!set) {
+      set = new Set();
+      this.keyListeners.set(key, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+      if (set && set.size === 0) {
+        this.keyListeners.delete(key);
+      }
+    };
+  }
+
+  /** 按命名空间前缀订阅（如 "ai."），避免非本域按键触发无关域全量水合。 */
+  public subscribePrefix(prefix: string, listener: () => void): () => void {
+    let set = this.prefixListeners.get(prefix);
+    if (!set) {
+      set = new Set();
+      this.prefixListeners.set(prefix, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+      if (set && set.size === 0) {
+        this.prefixListeners.delete(prefix);
+      }
+    };
+  }
+
+  private emit(changedKeys?: readonly string[]): void {
     for (const listener of this.listeners) {
       listener();
+    }
+    if (!changedKeys || changedKeys.length === 0) {
+      for (const set of this.keyListeners.values()) {
+        for (const listener of set) {
+          listener();
+        }
+      }
+      for (const set of this.prefixListeners.values()) {
+        for (const listener of set) {
+          listener();
+        }
+      }
+      return;
+    }
+    const notified = new Set<() => void>();
+    for (const k of changedKeys) {
+      const kSet = this.keyListeners.get(k);
+      if (kSet) {
+        for (const listener of kSet) {
+          if (!notified.has(listener)) {
+            notified.add(listener);
+            listener();
+          }
+        }
+      }
+      for (const [prefix, pSet] of this.prefixListeners) {
+        if (!k.startsWith(prefix)) continue;
+        for (const listener of pSet) {
+          if (!notified.has(listener)) {
+            notified.add(listener);
+            listener();
+          }
+        }
+      }
     }
   }
 
@@ -196,23 +264,23 @@ export class OperationTraceManager {
     this.rawLocalCache[key] = value;
     this.pending[key] = value;
     this.saveLocalCache();
-    this.emit();
+    this.emit([key]);
     this.scheduleFlush();
   }
 
   public setBatch(updates: Partial<Record<OperationTraceKey, string>>): void {
-    let changed = false;
+    const changedKeys: string[] = [];
     for (const [k, v] of Object.entries(updates)) {
       if (typeof v !== "string") continue;
       if (this.values[k] === v) continue;
       this.values[k] = v;
       this.rawLocalCache[k] = v;
       this.pending[k] = v;
-      changed = true;
+      changedKeys.push(k);
     }
-    if (!changed) return;
+    if (changedKeys.length === 0) return;
     this.saveLocalCache();
-    this.emit();
+    this.emit(changedKeys);
     this.scheduleFlush();
   }
 
@@ -250,20 +318,21 @@ export class OperationTraceManager {
       }
       return changed;
     }
+    const changedKeys: string[] = [];
     for (const [key, val] of Object.entries(updates)) {
       if (typeof val !== "string" || !VALID_TRACE_KEY_RE.test(key)) continue;
       this.rawLocalCache[key] = val;
       delete this.pending[key];
       if (this.values[key] !== val) {
         this.values[key] = val;
-        changed = true;
+        changedKeys.push(key);
       }
     }
-    if (changed) {
+    if (changedKeys.length > 0) {
       this.saveLocalCache();
-      this.emit();
+      this.emit(changedKeys);
     }
-    return changed;
+    return changedKeys.length > 0;
   }
 
   public async hydrateFromBackend(): Promise<void> {

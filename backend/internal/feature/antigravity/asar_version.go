@@ -8,6 +8,19 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+)
+
+type cachedASARVersion struct {
+	size        int64
+	modUnixNano int64
+	version     string
+	ok          bool
+}
+
+var (
+	asarCacheMu sync.RWMutex
+	asarCache   = map[string]cachedASARVersion{}
 )
 
 const (
@@ -15,19 +28,28 @@ const (
 	maxASARPackageBytes = 64 * 1024
 )
 
-// ReadDesktopVersionFromASAR 纯 Go 解析 Electron app.asar 中的 package.json 版本号（用于 Linux/跨平台版本探测）。
+// ReadDesktopVersionFromASAR 纯 Go 解析 Electron app.asar 中的 package.json 版本号（按 path+mtime+size 缓存，避免重复读取 4MB 头）。
 func ReadDesktopVersionFromASAR(asarPath string) (string, bool) {
+	st, err := os.Stat(asarPath)
+	if err != nil || st.IsDir() || st.Size() < 16 {
+		return "", false
+	}
+	cacheKey := strings.ToLower(filepath.Clean(asarPath))
+	size := st.Size()
+	modNano := st.ModTime().UnixNano()
+	asarCacheMu.RLock()
+	if hit, ok := asarCache[cacheKey]; ok && hit.size == size && hit.modUnixNano == modNano {
+		asarCacheMu.RUnlock()
+		return hit.version, hit.ok
+	}
+	asarCacheMu.RUnlock()
+
 	f, err := os.Open(asarPath)
 	if err != nil {
 		return "", false
 	}
 	defer f.Close()
-
-	st, err := f.Stat()
-	if err != nil || st.IsDir() || st.Size() < 16 {
-		return "", false
-	}
-	fileLen := uint64(st.Size())
+	fileLen := uint64(size)
 
 	var prefix [16]byte
 	if _, err = io.ReadFull(f, prefix[:]); err != nil {
@@ -94,10 +116,11 @@ func ReadDesktopVersionFromASAR(asarPath string) (string, bool) {
 		return "", false
 	}
 	ver := strings.TrimSpace(pkg.Version)
-	if ver == "" {
-		return "", false
-	}
-	return ver, true
+	okVer := ver != ""
+	asarCacheMu.Lock()
+	asarCache[cacheKey] = cachedASARVersion{size: size, modUnixNano: modNano, version: ver, ok: okVer}
+	asarCacheMu.Unlock()
+	return ver, okVer
 }
 
 // ResolveInstalledDesktopVersion 从可执行路径附近或系统标准目录读取 Electron app.asar 版本号。

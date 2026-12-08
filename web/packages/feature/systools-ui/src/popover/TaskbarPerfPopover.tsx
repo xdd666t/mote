@@ -97,9 +97,30 @@ export const TaskbarPerfPopover: React.FC = () => {
   );
 
   useEffect(() => {
+    let popoverVisible = typeof document === "undefined" ? true : !document.hidden;
     void loadSnapshot(sortByRef.current, cachedPerfSnap !== null);
-    const pollTimer = setInterval(() => void loadSnapshot(sortByRef.current, true), 2200);
+    const pollTimer = setInterval(() => {
+      if (!popoverVisible || (typeof document !== "undefined" && document.hidden)) return;
+      void loadSnapshot(sortByRef.current, true);
+    }, 2200);
+    const unsubVis = env.backend.subscribe("host.popoverVisibility", (payload) => {
+      const next = Boolean((payload as { visible?: unknown } | null)?.visible);
+      const wasHidden = !popoverVisible;
+      popoverVisible = next;
+      if (next && wasHidden) {
+        void loadSnapshot(sortByRef.current, true);
+      }
+    });
+    const onDocVis = () => {
+      if (typeof document !== "undefined" && !document.hidden && popoverVisible) {
+        void loadSnapshot(sortByRef.current, true);
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onDocVis);
+    }
     const unsubMetrics = env.backend.subscribe("systools.metrics", (raw) => {
+      if (!popoverVisible) return;
       const sample = raw as unknown as SystemMetricsSample;
       if (!sample || typeof sample.cpuPercent !== "number") return;
       setSnap((prev) => {
@@ -122,7 +143,11 @@ export const TaskbarPerfPopover: React.FC = () => {
     window.addEventListener("keydown", onKeyDown);
     return () => {
       clearInterval(pollTimer);
+      unsubVis();
       unsubMetrics();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onDocVis);
+      }
       window.removeEventListener("keydown", onKeyDown);
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     };

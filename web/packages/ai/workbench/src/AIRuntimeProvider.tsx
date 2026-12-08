@@ -21,26 +21,24 @@ import {
   type ProxyProfileView,
 } from "@mote/ai-sdk";
 import { ProgressBanner } from "./components/ProgressBanner";
-import { AccountDetailDialog } from "./dialogs/AccountDetailDialog";
-import { AccountLaunchDialog } from "./dialogs/AccountLaunchDialog";
-import { AccountMetaDialog } from "./dialogs/AccountMetaDialog";
-import { AIHubSettingsDialog } from "./dialogs/AIHubSettingsDialog";
-import { BackupExportDialog } from "./dialogs/BackupExportDialog";
-import {
-  FingerprintVaultDialog,
-  type FingerprintProfileInput,
-} from "./dialogs/FingerprintVaultDialog";
-import { GroupTagManagerDialog } from "./dialogs/GroupTagManagerDialog";
-import { ImportWizardDialog } from "./dialogs/ImportWizardDialog";
-import {
-  InstanceEditorDialog,
-  type ManagedInstanceForm,
-} from "./dialogs/InstanceEditorDialog";
-import { LocalUsageScanDialog } from "./dialogs/LocalUsageScanDialog";
-import { ProxyPoolDialog, type ProxyProfileInput } from "./dialogs/ProxyPoolDialog";
-import { QuotaRefreshStrategyDialog } from "./dialogs/QuotaRefreshStrategyDialog";
-import { RecycleBinDialog } from "./dialogs/RecycleBinDialog";
-import { SwitchHistoryDialog } from "./dialogs/SwitchHistoryDialog";
+import type { FingerprintProfileInput } from "./dialogs/FingerprintVaultDialog";
+import type { ManagedInstanceForm } from "./dialogs/InstanceEditorDialog";
+import type { ProxyProfileInput } from "./dialogs/ProxyPoolDialog";
+
+const AccountDetailDialog = React.lazy(() => import("./dialogs/AccountDetailDialog").then((m) => ({ default: m.AccountDetailDialog })));
+const AccountLaunchDialog = React.lazy(() => import("./dialogs/AccountLaunchDialog").then((m) => ({ default: m.AccountLaunchDialog })));
+const AccountMetaDialog = React.lazy(() => import("./dialogs/AccountMetaDialog").then((m) => ({ default: m.AccountMetaDialog })));
+const AIHubSettingsDialog = React.lazy(() => import("./dialogs/AIHubSettingsDialog").then((m) => ({ default: m.AIHubSettingsDialog })));
+const BackupExportDialog = React.lazy(() => import("./dialogs/BackupExportDialog").then((m) => ({ default: m.BackupExportDialog })));
+const FingerprintVaultDialog = React.lazy(() => import("./dialogs/FingerprintVaultDialog").then((m) => ({ default: m.FingerprintVaultDialog })));
+const GroupTagManagerDialog = React.lazy(() => import("./dialogs/GroupTagManagerDialog").then((m) => ({ default: m.GroupTagManagerDialog })));
+const ImportWizardDialog = React.lazy(() => import("./dialogs/ImportWizardDialog").then((m) => ({ default: m.ImportWizardDialog })));
+const InstanceEditorDialog = React.lazy(() => import("./dialogs/InstanceEditorDialog").then((m) => ({ default: m.InstanceEditorDialog })));
+const LocalUsageScanDialog = React.lazy(() => import("./dialogs/LocalUsageScanDialog").then((m) => ({ default: m.LocalUsageScanDialog })));
+const ProxyPoolDialog = React.lazy(() => import("./dialogs/ProxyPoolDialog").then((m) => ({ default: m.ProxyPoolDialog })));
+const QuotaRefreshStrategyDialog = React.lazy(() => import("./dialogs/QuotaRefreshStrategyDialog").then((m) => ({ default: m.QuotaRefreshStrategyDialog })));
+const RecycleBinDialog = React.lazy(() => import("./dialogs/RecycleBinDialog").then((m) => ({ default: m.RecycleBinDialog })));
+const SwitchHistoryDialog = React.lazy(() => import("./dialogs/SwitchHistoryDialog").then((m) => ({ default: m.SwitchHistoryDialog })));
 
 const AIProgressBannerHost: React.FC = () => {
   const progress = useAIStore((s) => s.progress);
@@ -55,6 +53,16 @@ const AIProgressBannerHost: React.FC = () => {
 };
 
 export const AIWorkbenchDialogsHost: React.FC = () => {
+  const activeDialog = useAIStore((s) => s.activeDialog);
+  if (!activeDialog) return null;
+  return (
+    <React.Suspense fallback={null}>
+      <AIWorkbenchDialogsHostInner />
+    </React.Suspense>
+  );
+};
+
+const AIWorkbenchDialogsHostInner: React.FC = () => {
   const env = useAppEnvironment();
   const activeDialog = useAIStore((s) => s.activeDialog);
   const closeDialog = useAIStore((s) => s.closeDialog);
@@ -93,7 +101,15 @@ export const AIWorkbenchDialogsHost: React.FC = () => {
       activeDialog.kind === "refresh_strategy" ||
       activeDialog.kind === "group_tags"
     ) {
-      const ids = overview?.catalog?.map((c) => c.id) ?? getAllAIPlatformPlugins().map((p) => p.id);
+      // 优先仅补齐有账号或已检测到客户端的平台，避免无意义发起 16 路并发全平台 RPC 风暴
+      const relevantIds =
+        overview?.platforms
+          ?.filter((c) => c.summary.total > 0 || c.client.detected || (c.groups?.length ?? 0) > 0)
+          .map((c) => c.descriptor.id) ?? [];
+      const ids =
+        relevantIds.length > 0
+          ? relevantIds
+          : (overview?.catalog?.map((c) => c.id) ?? getAllAIPlatformPlugins().map((p) => p.id));
       for (const pid of ids) {
         if (!platforms[pid]) {
           void loadPlatform(pid);
@@ -727,11 +743,15 @@ export const AIRuntimeProvider: React.FC<{ readonly children: React.ReactNode }>
   useEffect(() => {
     hydrateAITraceState(store, env.traceManager);
     const unsubLocalTrace =
-      typeof env.traceManager.subscribe === "function"
-        ? env.traceManager.subscribe(() => {
+      typeof env.traceManager.subscribePrefix === "function"
+        ? env.traceManager.subscribePrefix("ai.", () => {
             hydrateAITraceState(store, env.traceManager);
           })
-        : () => {};
+        : typeof env.traceManager.subscribe === "function"
+          ? env.traceManager.subscribe(() => {
+              hydrateAITraceState(store, env.traceManager);
+            })
+          : () => {};
     const unsubRemoteTrace = env.backend.subscribe("trace.updated", (payload) => {
       const updates = (payload as { updates?: Record<string, string> } | null)?.updates;
       if (updates) {
