@@ -10,9 +10,14 @@ import (
 
 func TestRenderRPMSpecContainsRequiredMetadata(t *testing.T) {
 	spec := renderRPMSpec("1.2.3", "arm64")
+	if strings.Contains(spec, "BuildArch:") {
+		t.Fatalf("rpm spec must not hardcode BuildArch (breaks cross-arch rpmbuild --target):\n%s", spec)
+	}
 	for _, want := range []string{
 		"Version:        1.2.3",
-		"BuildArch:      aarch64",
+		"# TargetArch: aarch64",
+		"%define debug_package %{nil}",
+		"%define __os_install_post %{nil}",
 		"/opt/mote/mote",
 		"/usr/bin/mote-cli",
 		"mote.desktop",
