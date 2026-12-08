@@ -354,7 +354,6 @@ func PackageLinuxAllCommand(repoRoot, archList, version string, forceUpdate, ski
 		)
 		if arch == "amd64" {
 			tasks = append(tasks, func() int {
-				_ = os.Setenv("ARCH", "x86_64")
 				return BuildLinuxAppImage(repoRoot, reuseOpts)
 			})
 		}

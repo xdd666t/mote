@@ -576,7 +576,15 @@ func BuildLinuxAppImage(repoRoot string, opts UnixBuildOptions) int {
 	}
 	outImg := filepath.Join(repoRoot, "dist", "installer", fmt.Sprintf("Mote-%s-linux-%s.AppImage", version, arch))
 	_ = os.MkdirAll(filepath.Dir(outImg), 0o755)
-	if err := RunStreaming(repoRoot, nil, tool, appDir, outImg); err != nil {
+	appImgEnv := map[string]string{}
+	if strings.TrimSpace(os.Getenv("ARCH")) == "" {
+		if arch == "arm64" {
+			appImgEnv["ARCH"] = "aarch64"
+		} else {
+			appImgEnv["ARCH"] = "x86_64"
+		}
+	}
+	if err := RunStreaming(repoRoot, appImgEnv, tool, appDir, outImg); err != nil {
 		fmt.Fprintf(os.Stderr, "[linux build-appimage] appimagetool 失败: %v\n", err)
 		return 1
 	}
