@@ -2,7 +2,7 @@
   "name": "mote-web",
   "private": true,
   "license": "MIT",
-  "version": "0.1.85",
+  "version": "0.1.86",
   "type": "module",
   "packageManager": "pnpm@12.23.0",
   "scripts": {
