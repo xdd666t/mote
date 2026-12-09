@@ -37,7 +37,6 @@ export interface CompactAccountGridProps {
   readonly busyRefreshKey: string | null;
   readonly busySwitchKey: string | null;
   readonly busyCheckinId: string | null;
-  readonly restartOnSwitch?: boolean;
   readonly onReorder?: (platform: string, orderedIds: string[]) => void;
   readonly onToggleSelect: (platform: string, id: string) => void;
   readonly onCopyIdentity: (identity: string) => void;
@@ -57,7 +56,6 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
   busyRefreshKey,
   busySwitchKey,
   busyCheckinId,
-  restartOnSwitch = true,
   onReorder,
   onToggleSelect,
   onCopyIdentity,
@@ -221,12 +219,8 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                   type="button"
                   title={
                     item.isActive
-                      ? restartOnSwitch
-                        ? "当前已是此账号，点击可再次切号并重启客户端"
-                        : "当前已是此账号，点击可重新写入凭据"
-                      : restartOnSwitch
-                        ? "切到此账号并重启客户端"
-                        : "切到此账号"
+                      ? "当前已是此账号，点击可再次切号并重启客户端"
+                      : "切到此账号并重启客户端"
                   }
                   disabled={switching}
                   onClick={() => onSwitch(item.platform, item.id)}

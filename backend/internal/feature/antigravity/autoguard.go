@@ -76,7 +76,7 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 // InspectAutoGuard 输出 Antigravity 自动切号的完整权威评估（决策 + 候选顺位 + 跳过原因）。
 func (p *Plugin) InspectAutoGuard(ctx context.Context, accs []spi.StoredAccount, activeID string, nowMs int64) spi.AutoGuardInspection {
 	cfg := p.loadSettings(ctx).AutoSwitch
-	execMode := spi.NormalizeAutoSwitchExecutionMode(cfg.ExecutionMode, cfg.RestartOnAutoSwitch)
+	execMode := spi.NormalizeAutoSwitchExecutionMode(cfg.ExecutionMode)
 	insp := spi.AutoGuardInspection{
 		Enabled:           cfg.AutoSwitchEnabled,
 		ExecutionMode:     execMode,
@@ -245,7 +245,6 @@ func (p *Plugin) InspectAutoGuard(ctx context.Context, accs []spi.StoredAccount,
 		CandidateID:          ranked[0],
 		CandidateIDs:         ranked,
 		Reason:               reason,
-		Restart:              execMode != spi.AutoSwitchExecHotSwap,
 		ExecutionMode:        execMode,
 		Urgent:               urgent && (activeAbnormal || spi.EffectiveUrgentBypass(cfg.UrgentBypassCooldown)),
 		ActiveAbnormal:       activeAbnormal,

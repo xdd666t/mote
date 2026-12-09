@@ -192,10 +192,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	}
 	pl := decodePayload(acc)
 	label := spi.NonEmptyOr(pl.Nickname, spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(acc.Identity, pl.UID)))
-	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
-	if opts.RestartClient != nil {
-		restart = *opts.RestartClient
-	}
+	restart := opts.ShouldRestartClient()
 	taskID := "sw_" + spi.RandomHex(4)
 	spec := specForPartition(pl.Partition)
 	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "准备切号并留存快照")

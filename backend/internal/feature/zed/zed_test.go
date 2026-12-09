@@ -128,8 +128,7 @@ func TestZedOAuthRSADecryptSwitchImportAndCockpitRoundtrip(t *testing.T) {
 		t.Fatalf("unexpected projection: %+v", proj)
 	}
 
-	restart := false
-	if _, err = plug.SwitchAccount(context.Background(), acc, spi.SwitchOptions{RestartClient: &restart}); err != nil {
+	if _, err = plug.SwitchAccount(context.Background(), acc, spi.SwitchOptions{}); err != nil {
 		t.Fatalf("SwitchAccount: %v", err)
 	}
 	imported, err := plug.ImportLocal(context.Background(), "")

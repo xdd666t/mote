@@ -29,8 +29,6 @@ describe("@mote/feature-codex-ui", () => {
       "FREE",
       "API_KEY",
     ]);
-    expect(codexAIPlugin.launchWriteOnlyDesc?.({ syncWsl: true })).toContain("WSL");
-    expect(codexAIPlugin.launchWriteOnlyDesc?.({ syncWsl: false })).not.toContain("WSL");
   });
 
   it("renders Codex plan filter pills and smart refresh thresholds with 90s floor clamp", () => {
@@ -219,7 +217,7 @@ describe("@mote/feature-codex-ui", () => {
           revision: 1,
           catalog: [],
           platforms: [],
-          globalSettings: { privacyMode: false, restartOnSwitch: true },
+          globalSettings: { privacyMode: false },
           recycledCount: 0,
         };
       }
@@ -351,7 +349,6 @@ describe("@mote/feature-codex-ui", () => {
         privacyMode: false,
         autoRefreshEnabled: true,
         autoRefreshIntervalMin: 5,
-        restartOnSwitch: true,
         wakeupRiskAccepted: false,
         customClientPaths: {},
       },
@@ -418,7 +415,7 @@ describe("@mote/feature-codex-ui", () => {
           revision: 1,
           catalog: [],
           platforms: [],
-          globalSettings: { privacyMode: false, restartOnSwitch: true },
+          globalSettings: { privacyMode: false },
           recycledCount: 0,
         };
       }
@@ -524,7 +521,6 @@ describe("@mote/feature-codex-ui", () => {
         privacyMode: false,
         autoRefreshEnabled: true,
         autoRefreshIntervalMin: 5,
-        restartOnSwitch: true,
         wakeupRiskAccepted: false,
         customClientPaths: {},
       },

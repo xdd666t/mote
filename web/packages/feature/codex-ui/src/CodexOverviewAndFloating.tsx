@@ -233,7 +233,6 @@ export const CodexAutoGuardSection: React.FC<{
         primaryThreshold,
         secondaryThreshold,
         scopeMode: "all",
-        restartOnAutoSwitch: true,
         ...(autoSwitch ?? {}),
         ...patch,
       },

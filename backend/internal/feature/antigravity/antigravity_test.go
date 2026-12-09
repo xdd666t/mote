@@ -34,7 +34,13 @@ func newTestAntigravityPlugin(t *testing.T) (*Plugin, *runtime.Runtime, string) 
 	if err != nil {
 		t.Fatalf("runtime: %v", err)
 	}
-	t.Cleanup(func() { rt.Close() })
+	t.Cleanup(func() {
+		rt.Close()
+		if p.scanner != nil {
+			p.scanner.CloseAllROConns()
+			p.scanner.FlushPendingDelta()
+		}
+	})
 	return p, rt, root
 }
 
@@ -564,8 +570,8 @@ func TestAntigravityMultiPoolSummaryDoesNotLetUnusedClaudeOverrideGemini(t *test
 	}
 	acc.Quota = hostenv.MustMarshalJSON(qBoth)
 	sumBoth := p.BuildAccountUsageSummary(ctx, acc, nil, p.PricingRates(), "standard", nowMs)
-	if sumBoth.PredictedWeeklyUsd < 200 || sumBoth.BudgetScopeLabel != "Gemini + Claude 周额" {
-		t.Fatalf("expected combined dual-pool weekly budget (~$214) and dual scope, got pred=$%.2f scope=%q",
+	if sumBoth.PredictedWeeklyUsd < 140 || sumBoth.PredictedWeeklyUsd > 175 || sumBoth.BudgetScopeLabel != "Gemini + Claude 周额" {
+		t.Fatalf("expected combined dual-pool weekly budget (~$152 with PRO Claude $60 prior) and dual scope, got pred=$%.2f scope=%q",
 			sumBoth.PredictedWeeklyUsd, sumBoth.BudgetScopeLabel)
 	}
 }

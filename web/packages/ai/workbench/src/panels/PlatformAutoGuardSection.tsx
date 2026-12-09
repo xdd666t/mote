@@ -25,7 +25,6 @@ export const DefaultPercentAutoSwitchConfig: PercentAutoSwitchConfig = {
   minCandidateRemaining: 0,
   failQuarantineMinutes: 5,
   autoResumeEnabled: true,
-  restartOnAutoSwitch: true,
 };
 
 export interface AutoCheckinBrief {
@@ -282,19 +281,14 @@ const EXECUTION_MODE_OPTIONS: readonly {
 }[] = [
   {
     id: "turn_boundary",
-    label: "回合结束切",
+    label: "单步边界极速重启",
     badge: "推荐",
-    desc: "低额缓冲带等本轮生成结束再切；未开桌面端自动免重启热切",
-  },
-  {
-    id: "hot_swap",
-    label: "免重启热切",
-    desc: "仅原子写盘并同步外设，不关闭客户端进程（<50ms 零中断）",
+    desc: "等待当前单步完成即刻停启（上限 8s），低额紧急提前抢切；客户端未运行时静默同步凭据不弹窗",
   },
   {
     id: "immediate_restart",
-    label: "立即重启",
-    desc: "触阈即刻优雅停启桌面客户端以立即刷新内存登录态",
+    label: "立即极速重启",
+    desc: "触阈即刻完整停启客户端并无缝衔接任务，适合高频并发大步场景",
   },
 ];
 
@@ -307,9 +301,9 @@ export const AutoGuardExecutionModeSelector: React.FC<{
     <div className="flex flex-col gap-1.5 text-xs" data-testid="guard-exec-mode-select" role="radiogroup" aria-label="切号执行方式">
       <span className="inline-flex items-center gap-1 font-medium" style={{ color: "var(--mote-text-secondary)" }}>
         <Zap size={12} />
-        切号方式
+        重启切号时机
       </span>
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className="grid grid-cols-2 gap-1.5">
         {EXECUTION_MODE_OPTIONS.map((opt) => {
           const active = value === opt.id;
           return (

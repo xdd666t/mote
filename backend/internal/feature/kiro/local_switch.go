@@ -367,10 +367,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		backupPaths = append(backupPaths, filepath.Join(p.ssoCacheDir(), hash+".json"))
 	}
 
-	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
-	if opts.RestartClient != nil {
-		restart = *opts.RestartClient
-	}
+	restart := opts.ShouldRestartClient()
 	taskID := "sw_" + spi.RandomHex(4)
 	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 Kiro 快照")
 	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, backupPaths, nil)

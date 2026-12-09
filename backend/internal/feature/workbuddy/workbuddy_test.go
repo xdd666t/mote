@@ -57,8 +57,7 @@ func TestWorkBuddyEncryptedSwitchAndCreditsAndScanner(t *testing.T) {
 		t.Fatalf("upsert: %v", err)
 	}
 
-	restart := false
-	res, err := rt.SwitchAccount(ctx, PlatformID, acc.ID, spi.SwitchOptions{RestartClient: &restart})
+	res, err := rt.SwitchAccount(ctx, PlatformID, acc.ID, spi.SwitchOptions{})
 	if err != nil || res.AccountID != acc.ID {
 		t.Fatalf("SwitchAccount failed: res=%+v err=%v", res, err)
 	}
@@ -179,8 +178,7 @@ func TestWorkBuddyInternationalPartitionIsolationAndSwitch(t *testing.T) {
 	}
 
 	// International account switch writes to workbuddy-desktop-ai.info without touching workbuddy-desktop.info.
-	restart := false
-	res, err := rt.SwitchAccount(ctx, PlatformID, glAcc.ID, spi.SwitchOptions{RestartClient: &restart})
+	res, err := rt.SwitchAccount(ctx, PlatformID, glAcc.ID, spi.SwitchOptions{})
 	if err != nil || filepath.Base(res.WrittenTarget) != wbAIAuthFile {
 		t.Fatalf("SwitchAccount Global failed: res=%+v err=%v", res, err)
 	}

@@ -60,7 +60,6 @@ export const GeminiDesktopAccountCard: React.FC<{
 
   const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
   const isSwitching = Boolean(ctx.busySwitch);
-  const restartOnSwitch = ctx.restartOnSwitch !== false;
   const hasReauthAction = Boolean(account.requiresReauth && ctx.onReauth);
   const alertMessage =
     account.requiresReauth || account.quotaError ? account.quotaError || account.reauthReason : undefined;
@@ -158,11 +157,7 @@ export const GeminiDesktopAccountCard: React.FC<{
         isActive={ctx.isActive}
         isSwitching={isSwitching}
         isRefreshing={isRefreshing}
-        switchTitle={
-          restartOnSwitch
-            ? "切换 macOS Gemini Desktop 原生容器并重启应用"
-            : "写入 macOS Gemini Desktop 原生容器"
-        }
+        switchTitle="切换 macOS Gemini Desktop 原生容器并重启应用"
         switchDisabled={isSwitching}
         onSwitch={ctx.onSwitch}
         onOpenLaunchOptions={() => ctx.onOpenLaunch(rawIdentity)}

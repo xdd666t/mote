@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	turnBoundaryMaxWaitDuration = 45 * time.Second
+	turnBoundaryMaxWaitDuration = 8 * time.Second
 	clientReadyPollMaxWait      = 4 * time.Second
-	clientReadyPollInterval     = 200 * time.Millisecond
+	clientReadyPollInterval     = 150 * time.Millisecond
 )
 
 type pendingTurnSwitch struct {
@@ -87,7 +87,6 @@ func (c *Coordinator) TriggerSignalAutoSwitch(ctx context.Context, platformID, r
 			CandidateID:          ids[0],
 			CandidateIDs:         ids,
 			Reason:               reason,
-			Restart:              insp.ExecutionMode != spi.AutoSwitchExecHotSwap,
 			ExecutionMode:        insp.ExecutionMode,
 			Urgent:               urgent && (activeAbnormal || spi.EffectiveUrgentBypass(tunables.UrgentBypassCooldown)),
 			ActiveAbnormal:       activeAbnormal,
@@ -198,9 +197,16 @@ func (c *Coordinator) releasePendingTurnSwitch(ctx context.Context, plat, trigge
 	c.TriggerSignalAutoSwitch(ctx, plat, reason, false, false)
 }
 
-func (c *Coordinator) isPlatformGUIRunning(ctx context.Context, plat string) (running bool, known bool) {
+type freshClientRunningChecker interface {
+	IsPlatformClientRunningFresh(ctx context.Context, platformID string) bool
+}
+
+func (c *Coordinator) isPlatformGUIRunningFresh(ctx context.Context, plat string) (running bool, known bool) {
 	if c == nil || c.host == nil {
 		return true, false
+	}
+	if fresh, ok := c.host.(freshClientRunningChecker); ok {
+		return fresh.IsPlatformClientRunningFresh(ctx, plat), true
 	}
 	checker, ok := c.host.(clientRunningChecker)
 	if !ok {
@@ -209,23 +215,24 @@ func (c *Coordinator) isPlatformGUIRunning(ctx context.Context, plat string) (ru
 	return checker.IsPlatformClientRunning(ctx, plat), true
 }
 
-// waitClientReadyAfterRestart 用真实进程探测替代写死的 1200ms 盲等，客户端一旦拉起立刻放行任务续跑。
+// waitClientReadyAfterRestart 用无缓存真实进程探测替代 30s 脏缓存与盲等，客户端一旦拉起立刻放行续跑闭环。
 func (c *Coordinator) waitClientReadyAfterRestart(ctx context.Context, plat string) {
-	checker, hasChecker := c.host.(clientRunningChecker)
-	if !hasChecker {
+	_, hasFresh := c.host.(freshClientRunningChecker)
+	_, hasCached := c.host.(clientRunningChecker)
+	if !hasFresh && !hasCached {
 		select {
 		case <-ctx.Done():
-		case <-time.After(800 * time.Millisecond):
+		case <-time.After(600 * time.Millisecond):
 		}
 		return
 	}
 	deadline := time.Now().Add(clientReadyPollMaxWait)
 	for time.Now().Before(deadline) {
-		if checker.IsPlatformClientRunning(ctx, plat) {
-			// 给新拉起的进程 300ms 完成本地凭据/IPC 初始化
+		if running, _ := c.isPlatformGUIRunningFresh(ctx, plat); running {
+			// 给新拉起的进程 250ms 完成本地凭据/IPC 初始化
 			select {
 			case <-ctx.Done():
-			case <-time.After(300 * time.Millisecond):
+			case <-time.After(250 * time.Millisecond):
 			}
 			return
 		}

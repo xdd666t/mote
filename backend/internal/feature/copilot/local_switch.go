@@ -162,20 +162,26 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	root := p.dataRoot()
 	dbPath := hostenv.VSCodeStateDBPath(root)
 
-	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
-	if opts.RestartClient != nil {
-		restart = *opts.RestartClient
-	}
+	restart := opts.ShouldRestartClient()
 	cfg := p.loadSettings(ctx)
-	snapFiles := []string{dbPath}
+	var snapFiles []string
 	if cfg.SyncOpenCodeOnSwitch && p.svc.Host != nil {
 		if ocPath := hostenv.ResolveOpenCodeAuthPath(p.svc.Host.HomeDir(), p.svc.Host.AppDataDir(), p.svc.Host.IsolatedHost()); ocPath != "" && hostenv.FileExistsRegular(ocPath) {
 			snapFiles = append(snapFiles, ocPath)
 		}
 	}
 	taskID := "sw_" + spi.RandomHex(4)
-	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 VS Code state.vscdb 快照")
-	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, snapFiles, nil)
+	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 VS Code state.vscdb 键级快照")
+	snapID := p.svc.SwitchSafety.CaptureSnapshotEx(PlatformID, snapFiles, nil, []spi.SQLiteKeyBackupSpec{
+		{
+			DBPath: dbPath,
+			Table:  "ItemTable",
+			Keys: []string{
+				hostenv.VSCodeSecretStorageKey(vscodeGitHubAuthExtID, vscodeGitHubAuthSecretKey),
+				vscodeCopilotCurrentKey,
+			},
+		},
+	})
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在关闭 VS Code")
 		_ = p.StopClient(ctx, "")

@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -29,21 +30,34 @@ type convFileEntry struct {
 	Events []spi.UsageEvent `json:"events"`
 }
 
+type roSQLiteHandle struct {
+	db       *sql.DB
+	lastUsed time.Time
+}
+
 type convDBScanner struct {
-	mu           sync.Mutex
-	homeDir      string
-	cacheDir     string
-	isolatedHost bool
-	store        *convCacheStore
-	loaded       bool
-	fileCache    map[string]convFileEntry
-	archiveConvs map[string][]spi.UsageEvent
-	tailCursors  map[string]*convTailCursor
-	lastScanAt   int64
+	mu             sync.Mutex
+	homeDir        string
+	cacheDir       string
+	isolatedHost   bool
+	store          *convCacheStore
+	loaded         bool
+	fileCache      map[string]convFileEntry
+	archiveConvs   map[string][]spi.UsageEvent
+	tailCursors    map[string]*convTailCursor
+	lastScanAt     int64
 	lastPruneAt    int64
 	cached         []spi.UsageEvent
 	cachedFound    bool
 	cachedBoundSig string
+
+	roMu         sync.Mutex
+	roConns      map[string]*roSQLiteHandle
+	roSweepTimer *time.Timer
+
+	flushMu      sync.Mutex
+	pendingDelta *convCacheDelta
+	flushTimer   *time.Timer
 
 	scanFlightMu sync.Mutex
 	scanFlight   *convScanCall
@@ -68,6 +82,7 @@ func newConvDBScanner(homeDir, cacheDir string, isolated bool) *convDBScanner {
 		fileCache:    make(map[string]convFileEntry),
 		archiveConvs: make(map[string][]spi.UsageEvent),
 		tailCursors:  make(map[string]*convTailCursor),
+		roConns:      make(map[string]*roSQLiteHandle),
 	}
 }
 

@@ -443,7 +443,6 @@ export const TaskbarQuickSwitcherPopover: React.FC = () => {
       const res = await store.getState().switchAccount({
         platform: effectivePlatform,
         id: accountId,
-        restartClient: overview?.globalSettings.restartOnSwitch,
         trigger: "floating",
       });
       showMoteToast(res.message || `已切换至 ${res.accountLabel}`);

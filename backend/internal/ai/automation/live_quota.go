@@ -98,6 +98,14 @@ func (c *Coordinator) tickLiveQuotaPlugins(ctx context.Context) {
 }
 
 func (c *Coordinator) processLiveQuotaForPlatform(ctx context.Context, plug spi.PlatformPlugin, lq spi.LiveQuotaCapable, nowMs int64) {
+	c.processLiveQuotaForPlatformScoped(ctx, plug, lq, nowMs, false)
+}
+
+func (c *Coordinator) processLiveQuotaForPlatformActiveOnly(ctx context.Context, plug spi.PlatformPlugin, lq spi.LiveQuotaCapable, nowMs int64) {
+	c.processLiveQuotaForPlatformScoped(ctx, plug, lq, nowMs, true)
+}
+
+func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plug spi.PlatformPlugin, lq spi.LiveQuotaCapable, nowMs int64, activeOnly bool) {
 	if c == nil || c.host == nil || c.repo == nil || plug == nil || lq == nil {
 		return
 	}
@@ -115,6 +123,9 @@ func (c *Coordinator) processLiveQuotaForPlatform(ctx context.Context, plug spi.
 
 	for i := range accs {
 		a := accs[i]
+		if activeOnly && a.ID != activeID {
+			continue
+		}
 		if liveEnabled {
 			if updatedQuota, changed := lq.ProjectLiveQuota(ctx, a, nowMs); changed && len(updatedQuota) > 0 {
 				if saved, mErr := c.repo.ApplyAccountMutation(ctx, plat, a.ID, spi.AccountMutation{Quota: updatedQuota}); mErr == nil {
@@ -195,6 +206,14 @@ func (c *Coordinator) processLiveQuotaForPlatform(ctx context.Context, plug spi.
 					})
 				}
 				return
+			}
+			// 若正处于单步边界挂起态但实时推算已触及紧急下限（如 rawRem <= 5% 或 ETA <= 90s），立即抢占切号避免撞 0% 断续跑。
+			if pre.Urgent {
+				if _, _, waiting := c.getPendingTurnSwitch(plat); waiting {
+					c.clearPendingTurnSwitch(plat)
+					c.TriggerSignalAutoSwitch(ctx, plat, spi.NonEmptyOr(pre.Reason, "余量逼近耗尽")+"（紧急提前抢切）", true, false)
+					return
+				}
 			}
 			if pre.Needed && strat.LowQuotaPreGuardVerify {
 				shouldRefresh = true

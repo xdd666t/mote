@@ -42,6 +42,8 @@ var (
 	procShowWindow               = user32DLL.NewProc("ShowWindow")
 	procBringWindowToTop         = user32DLL.NewProc("BringWindowToTop")
 	procSetForegroundWindow      = user32DLL.NewProc("SetForegroundWindow")
+	procGetForegroundWindow      = user32DLL.NewProc("GetForegroundWindow")
+	procIsWindow                 = user32DLL.NewProc("IsWindow")
 	procPostMessageW             = user32DLL.NewProc("PostMessageW")
 
 	focusWindowMu           sync.Mutex
@@ -59,10 +61,20 @@ var (
 func closeEnumWindowsProc(hwnd uintptr, _ uintptr) uintptr {
 	var pid uint32
 	_, _, _ = procGetWindowThreadProcessID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
-	if _, ok := closeWindowPIDs[pid]; ok {
-		_, _, _ = procPostMessageW.Call(hwnd, wmClose, 0, 0)
-		closeWindowSent++
+	if _, ok := closeWindowPIDs[pid]; !ok {
+		return 1
 	}
+	// 仅向可见顶层无主窗口投递 WM_CLOSE，避免向隐藏消息窗/托盘辅助窗误发导致无意义的超时等待。
+	vis, _, _ := procIsWindowVisible.Call(hwnd)
+	if vis == 0 {
+		return 1
+	}
+	owner, _, _ := procGetWindow.Call(hwnd, uintptr(gwOwner))
+	if owner != 0 {
+		return 1
+	}
+	_, _, _ = procPostMessageW.Call(hwnd, wmClose, 0, 0)
+	closeWindowSent++
 	return 1
 }
 
@@ -112,55 +124,25 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 	}
 
 	collectTargets := func() (roots []uint32, all []uint32) {
-		entries := snapshotWindowsProcessesFresh()
-		matched := make(map[uint32]winProcEntry)
-		for _, e := range entries {
-			if _, ok := want[e.name]; ok {
-				matched[e.pid] = e
-				continue
-			}
-			if len(pathFilters) > 0 {
-				if exe := queryWindowsProcessPath(e.pid); exe != "" {
-					lowExe := strings.ToLower(strings.ReplaceAll(exe, "/", `\`))
-					for _, sub := range pathFilters {
-						if strings.Contains(lowExe, sub) {
-							matched[e.pid] = e
-							break
-						}
-					}
-				}
-			}
-		}
-		if len(matched) == 0 {
-			return nil, nil
-		}
-		for pid, e := range matched {
-			all = append(all, pid)
-			if _, parentMatched := matched[e.ppid]; !parentMatched {
-				roots = append(roots, pid)
-			}
-		}
-		if len(roots) == 0 {
-			roots = all
-		}
-		return roots, all
+		return collectStopTreeTargetsWindows(snapshotWindowsProcessesFresh(), want, pathFilters)
 	}
 
-	_, all := collectTargets()
+	roots, all := collectTargets()
 	if len(all) == 0 {
 		return nil
 	}
 	defer InvalidateProcessSnapshotCache()
 
-	// 1. 原生 Win32 向目标进程树顶层窗口投递 WM_CLOSE（零 taskkill.exe 子进程开销），允许 Electron / IDE 优雅刷盘退出。
-	sentClose := postCloseToPIDsWindows(all)
+	// 1. 仅向非隔离根进程的可见顶层主窗口投递 WM_CLOSE（零 taskkill 子进程），紧凑 900ms 宽限让 Electron 优雅刷盘；
+	// 若客户端已最小化至托盘无可见主窗（sentClose == 0），立刻跳入整树清零，节省整段空等时间。
+	sentClose := postCloseToPIDsWindows(roots)
 	if sentClose > 0 {
-		graceWindow := timeout / 2
-		if graceWindow > 2200*time.Millisecond {
-			graceWindow = 2200 * time.Millisecond
+		graceWindow := timeout / 3
+		if graceWindow > 900*time.Millisecond {
+			graceWindow = 900 * time.Millisecond
 		}
-		if graceWindow < 600*time.Millisecond {
-			graceWindow = 600 * time.Millisecond
+		if graceWindow < 400*time.Millisecond {
+			graceWindow = 400 * time.Millisecond
 		}
 		graceDeadline := time.Now().Add(graceWindow)
 		for time.Now().Before(graceDeadline) {
@@ -174,15 +156,16 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 		}
 	}
 
-	// 2. 仍存活的主进程/子进程直接经 Win32 TerminateProcess 整树清零，零外部子进程开销。
-	_, remAll := collectTargets()
+	// 2. 对仍存活的主进程与全部递归后代（含 language_server.exe 等伴生子进程）先子后父整树清零，确保 0 孤儿残留。
+	remRoots, remAll := collectTargets()
 	forceDeadline := time.Now().Add(timeout)
 	for time.Now().Before(forceDeadline) {
 		if len(remAll) == 0 {
 			time.Sleep(15 * time.Millisecond)
 			return nil
 		}
-		for _, pid := range remAll {
+		ordered := orderChildrenBeforeRoots(remAll, remRoots)
+		for _, pid := range ordered {
 			if h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, pid); err == nil {
 				_ = windows.TerminateProcess(h, 1)
 				_ = windows.CloseHandle(h)
@@ -191,7 +174,7 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 		if err := waitPIDsExitWindows(ctx, remAll, forceDeadline); err != nil {
 			return err
 		}
-		_, remAll = collectTargets()
+		remRoots, remAll = collectTargets()
 	}
 	return nil
 }
@@ -583,5 +566,5 @@ func resolveLaunchedPIDPlatform(_ LaunchDetachedOptions, _ string, rawPID int, _
 }
 
 func snapshotProcessesPlatform() []ProcessSnapshotEntry {
-	return nil
+	return snapshotWindowsProcessesDetailed()
 }

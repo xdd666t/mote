@@ -150,8 +150,7 @@ func TestCodeBuddyDualPartitionIsolationCheckinAndSwitch(t *testing.T) {
 		if err = os.WriteFile(filepath.Join(cnRoot, "Local State"), lsRaw, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		restart := false
-		if _, err = plug.SwitchAccount(ctx, cnAcc, spi.SwitchOptions{RestartClient: &restart}); err != nil {
+		if _, err = plug.SwitchAccount(ctx, cnAcc, spi.SwitchOptions{}); err != nil {
 			t.Fatalf("SwitchAccount CN: %v", err)
 		}
 		imported, impErr := plug.ImportLocal(ctx, PartitionCN)
@@ -216,8 +215,7 @@ func TestCodeBuddyCLIAuthMergeAndLogoutCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restart := false
-	res, err := plug.SwitchAccount(ctx, acc, spi.SwitchOptions{Target: "cli", RestartClient: &restart})
+	res, err := plug.SwitchAccount(ctx, acc, spi.SwitchOptions{Target: "cli"})
 	if err != nil {
 		t.Fatalf("SwitchAccount cli failed: %v", err)
 	}

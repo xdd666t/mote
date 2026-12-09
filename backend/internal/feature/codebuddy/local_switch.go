@@ -89,10 +89,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	label := spi.NonEmptyOr(pl.Nickname, spi.NonEmptyOr(pl.Email, acc.Identity))
 	target := strings.ToLower(strings.TrimSpace(opts.Target))
 
-	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
-	if opts.RestartClient != nil {
-		restart = *opts.RestartClient
-	}
+	restart := opts.ShouldRestartClient()
 	taskID := "sw_" + spi.RandomHex(4)
 
 	// 纯 CLI 切换目标：仅注入 CodeBuddy Code CLI (cbc) 登录态文件并按需拉起终端。
@@ -129,7 +126,14 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	cfg := p.loadSettings(ctx)
 	root := p.dataRootForPartition(pl.Partition)
 	dbPath := hostenv.VSCodeStateDBPath(root)
-	snapFiles := []string{dbPath}
+	var snapFiles []string
+	sqliteSpecs := []spi.SQLiteKeyBackupSpec{
+		{
+			DBPath: dbPath,
+			Table:  "ItemTable",
+			Keys:   []string{hostenv.VSCodeSecretStorageKey(codebuddySecretExtID, spec.SecretKey)},
+		},
+	}
 	if cfg.SyncCLIOnSwitch {
 		if cliPath := p.cliAuthFilePath(); cliPath != "" && hostenv.FileExistsRegular(cliPath) {
 			snapFiles = append(snapFiles, cliPath)
@@ -137,7 +141,11 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	}
 	if cfg.SyncVSCodeExtOnSwitch {
 		if vsDB := hostenv.VSCodeStateDBPath(p.vscodeDataRoot()); hostenv.FileExistsRegular(vsDB) {
-			snapFiles = append(snapFiles, vsDB)
+			sqliteSpecs = append(sqliteSpecs, spi.SQLiteKeyBackupSpec{
+				DBPath: vsDB,
+				Table:  "ItemTable",
+				Keys:   []string{hostenv.VSCodeSecretStorageKey(codebuddySecretExtID, spec.SecretKey)},
+			})
 		}
 	}
 	if cfg.SyncJetBrainsOnSwitch {
@@ -152,8 +160,8 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		}
 	}
 
-	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, fmt.Sprintf("留存 %s state.vscdb 快照", spec.DisplayName))
-	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, snapFiles, nil)
+	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, fmt.Sprintf("留存 %s state.vscdb 键级快照", spec.DisplayName))
+	snapID := p.svc.SwitchSafety.CaptureSnapshotEx(PlatformID, snapFiles, nil, sqliteSpecs)
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在关闭 "+spec.DisplayName)
 		_ = p.StopClient(ctx, pl.Partition)

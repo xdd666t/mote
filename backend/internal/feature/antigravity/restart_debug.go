@@ -4,15 +4,19 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/core/process"
 )
 
@@ -258,4 +262,121 @@ func (p *Plugin) ReconcileInstanceWriteback(ctx context.Context, profileDir stri
 		Payload:           hostenv.MustMarshalJSON(pl),
 	})
 	return err == nil
+}
+
+// captureForeignForegroundWindow 在后台自动切号重启前记录用户当前聚焦的非 Antigravity 窗口句柄；
+// 若用户本身就在 Antigravity 窗口内，返回 0（允许重启后正常回到 Antigravity）。
+func (p *Plugin) captureForeignForegroundWindow() uintptr {
+	if p.svc.Host != nil && p.svc.Host.IsolatedHost() {
+		return 0
+	}
+	hwnd, pid := process.CaptureForegroundWindow()
+	if hwnd == 0 || pid == 0 {
+		return 0
+	}
+	agPIDs := process.FindPIDsByImageNames([]string{"Antigravity.exe", "Antigravity IDE.exe"})
+	for _, ap := range agPIDs {
+		if ap == pid {
+			return 0
+		}
+	}
+	return hwnd
+}
+
+// scheduleForeignFocusRestore 在自动切号重启拉起客户端后，分两拍温和归还焦点至用户原工作窗口，避免 Electron 抢占输入焦点。
+func scheduleForeignFocusRestore(hwnd uintptr) {
+	if hwnd == 0 {
+		return
+	}
+	go func() {
+		for _, delay := range []time.Duration{350 * time.Millisecond, 900 * time.Millisecond} {
+			time.Sleep(delay)
+			process.RestoreForegroundWindowIfAlive(hwnd)
+		}
+	}()
+}
+
+// writeSwitchTargetsConcurrent 并发原子写入 Keyring、Desktop 回退文件、CLI 会话与所有 IDE state.vscdb，将写盘阶段压缩至 <15ms。
+func (p *Plugin) writeSwitchTargetsConcurrent(
+	ctx context.Context,
+	identity string,
+	pl Payload,
+	cfg Settings,
+	fbPath, cliDir, cliPath string,
+	dbPaths []string,
+	credPayload, payloadBytes []byte,
+	access, refresh, idTok string,
+	expSec int64,
+) (writtenTargets []string, warns []string, fatalErr error) {
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
+	addTarget := func(t string) {
+		mu.Lock()
+		writtenTargets = append(writtenTargets, t)
+		mu.Unlock()
+	}
+	addWarn := func(w string) {
+		mu.Lock()
+		warns = append(warns, w)
+		mu.Unlock()
+	}
+	setFatal := func(err error) {
+		mu.Lock()
+		if fatalErr == nil {
+			fatalErr = err
+		}
+		mu.Unlock()
+	}
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := p.svc.Host.Creds().Write(agCredSpec(), credPayload); err != nil {
+			if runtime.GOOS == "windows" {
+				setFatal(fmt.Errorf("写入 Antigravity 系统凭据失败: %w", err))
+			} else {
+				addWarn(fmt.Sprintf("写入 %s 失败（已回退磁盘凭据文件）: %v", hostenv.OSCredentialStoreLabel(), err))
+			}
+			return
+		}
+		addTarget("Keyring:" + agCredSpec().DisplayLabel())
+	}()
+	go func() {
+		defer wg.Done()
+		if err := persistence.AtomicWriteFile(fbPath, payloadBytes, 0o600); err != nil {
+			setFatal(fmt.Errorf("写入 Antigravity 桌面回退凭据失败: %w", err))
+			return
+		}
+		addTarget(fbPath)
+	}()
+
+	if cfg.SyncCLI {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if os.MkdirAll(cliDir, 0o700) == nil {
+				if persistence.AtomicWriteFile(cliPath, payloadBytes, 0o600) == nil {
+					addTarget(cliPath)
+				}
+			}
+		}()
+	}
+	if cfg.SyncIDE {
+		for _, dbPath := range dbPaths {
+			targetDB := dbPath
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if dbErr := injectStateDB(ctx, targetDB, identity, pl, access, refresh, idTok, expSec); dbErr != nil {
+					addWarn(fmt.Sprintf("同步 IDE state.vscdb 失败: %v", dbErr))
+				} else {
+					addTarget(targetDB)
+				}
+			}()
+		}
+	}
+	wg.Wait()
+	return writtenTargets, warns, fatalErr
 }

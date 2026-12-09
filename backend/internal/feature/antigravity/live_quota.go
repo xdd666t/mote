@@ -222,7 +222,7 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 			HistoryID: key + "::" + b.Key, TierPoolKey: agTierPoolKey(tier, period, pool),
 			BucketKey: b.Key, PoolKey: pool, Period: period, Label: b.Label,
 			RemainingFraction: nextFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs,
-			PriorBudgetUsd: priorTierBudgetUsd(tier, period), HistoryTruncated: histTrunc,
+			PriorBudgetUsd: priorTierBudgetUsd(tier, period, pool), HistoryTruncated: histTrunc,
 			CrossCheckBudgetUsd: crossBud, CrossCheckSource: crossSrc,
 		}
 
@@ -374,7 +374,7 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 			HistoryID: key + "::" + b.Key, TierPoolKey: agTierPoolKey(tier, period, pool),
 			BucketKey: b.Key, PoolKey: pool, Period: period, Label: b.Label,
 			RemainingFraction: rFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs,
-			PriorBudgetUsd: priorTierBudgetUsd(tier, period), HistoryTruncated: histTrunc,
+			PriorBudgetUsd: priorTierBudgetUsd(tier, period, pool), HistoryTruncated: histTrunc,
 			CrossCheckBudgetUsd: crossBud, CrossCheckSource: crossSrc,
 		}
 		budUsd, budSrc, budConf := p.calibrator.ResolveBudgetForMode(in, cycCost, cycTok, cycReqs, cycUnp, anchorAt, budgetMode)

@@ -8,7 +8,7 @@ declare module "@mote/app-desktop-ipc" {
     "ai.reconcilePlatform": { req: { platform: string }; resp: Record<string, unknown> };
     "ai.importLocal": { req: { platform: string; target?: string }; resp: Record<string, unknown> };
     "ai.importAllLocal": { req: Record<string, never>; resp: { importedCount: number; overview: Record<string, unknown> } };
-    "ai.switchAccount": { req: { platform: string; id: string; target?: string; restartClient?: boolean; workDir?: string; instanceId?: string; trigger?: string }; resp: Record<string, unknown> };
+    "ai.switchAccount": { req: { platform: string; id: string; target?: string; workDir?: string; instanceId?: string; trigger?: string }; resp: Record<string, unknown> };
     "ai.refreshAccount": { req: { platform: string; id: string; force?: boolean }; resp: Record<string, unknown> };
     "ai.refreshAll": { req: { scope?: string; force?: boolean; visibleKeys?: string[]; priorityKeys?: string[] }; resp: { taskId: string } };
     "ai.cancelTask": { req: { taskId: string }; resp: { ok: boolean } };

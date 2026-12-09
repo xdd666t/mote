@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/core/process"
 )
 
 const (
@@ -159,6 +160,20 @@ func (r *Runtime) IsPlatformClientRunning(ctx context.Context, platformID string
 	accs, _ := r.Repo.ListAccounts(ctx, plat)
 	activeID := r.Repo.GetActiveAccountID(ctx, plat)
 	st, _ := r.resolveClientReconcile(ctx, plug, accs, activeID, false)
+	return st.Running
+}
+
+// IsPlatformClientRunningFresh 绕过 30s 对账缓存与 OS 进程快照缓存，实时探测指定平台客户端运行态（供切号前判定与切后就绪探测）。
+func (r *Runtime) IsPlatformClientRunningFresh(ctx context.Context, platformID string) bool {
+	plug, ok := r.Plugin(platformID)
+	if !ok {
+		return false
+	}
+	process.InvalidateProcessSnapshotCache()
+	plat := plug.Descriptor().ID
+	accs, _ := r.Repo.ListAccounts(ctx, plat)
+	activeID := r.Repo.GetActiveAccountID(ctx, plat)
+	st, _ := r.resolveClientReconcile(ctx, plug, accs, activeID, true)
 	return st.Running
 }
 

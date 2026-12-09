@@ -162,12 +162,11 @@ type AlertConfig struct {
 	CandidateGroupID      string   `json:"candidateGroupId,omitempty"`
 	CandidateAccountIDs   []string `json:"candidateAccountIds,omitempty"`
 	SelectionStrategy     string   `json:"selectionStrategy,omitempty"`     // fefo | max_quota | priority
-	ExecutionMode         string   `json:"executionMode,omitempty"`         // turn_boundary | hot_swap | immediate_restart
+	ExecutionMode         string   `json:"executionMode,omitempty"`         // turn_boundary | immediate_restart
 	CooldownSeconds       int      `json:"cooldownSeconds,omitempty"`       // 10..600, 默认 30
 	UrgentBypassCooldown  *bool    `json:"urgentBypassCooldown,omitempty"`  // 默认 true
 	MinCandidateRemaining int      `json:"minCandidateRemaining,omitempty"` // 0..95 (%)
 	FailQuarantineMinutes int      `json:"failQuarantineMinutes,omitempty"` // 1..60, 默认 5
-	RestartOnAutoSwitch   bool     `json:"restartOnAutoSwitch"`
 }
 
 type AutoCheckinConfig struct {
@@ -187,7 +186,7 @@ func DefaultSettings() Settings {
 		Alert: AlertConfig{
 			AlertEnabled: true, CreditLeftThreshold: 50, ExpiryWarningHours: 24,
 			ScopeMode: "all", SelectionStrategy: spi.AutoSwitchStrategyFEFO,
-			ExecutionMode: spi.AutoSwitchExecTurnBoundary, RestartOnAutoSwitch: true,
+			ExecutionMode: spi.AutoSwitchExecTurnBoundary,
 		},
 		AutoCheckin: AutoCheckinConfig{Enabled: false, StartTime: "08:30", EndTime: "10:30"},
 	}
@@ -207,8 +206,7 @@ func NormalizeSettings(in Settings) Settings {
 		in.Alert.ScopeMode = "all"
 	}
 	in.Alert.SelectionStrategy = spi.NormalizeAutoSwitchSelectionStrategy(in.Alert.SelectionStrategy)
-	in.Alert.ExecutionMode = spi.NormalizeAutoSwitchExecutionMode(in.Alert.ExecutionMode, in.Alert.RestartOnAutoSwitch)
-	in.Alert.RestartOnAutoSwitch = in.Alert.ExecutionMode != spi.AutoSwitchExecHotSwap
+	in.Alert.ExecutionMode = spi.NormalizeAutoSwitchExecutionMode(in.Alert.ExecutionMode)
 	if strings.TrimSpace(in.AutoCheckin.StartTime) == "" {
 		in.AutoCheckin.StartTime = "08:30"
 	}

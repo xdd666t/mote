@@ -22,7 +22,6 @@ export interface T3CodeQuota {
 }
 
 export interface T3CodeSettings {
-  readonly restartOnSwitch?: boolean;
   readonly defaultRangeDays?: number;
 }
 

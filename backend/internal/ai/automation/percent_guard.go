@@ -24,7 +24,7 @@ func InspectPercentGuardAt(cfg spi.PercentAutoSwitchConfig, accs []spi.StoredAcc
 	if threshold <= 0 || threshold > 100 {
 		threshold = 15
 	}
-	execMode := spi.NormalizeAutoSwitchExecutionMode(cfg.ExecutionMode, cfg.RestartOnAutoSwitch)
+	execMode := spi.NormalizeAutoSwitchExecutionMode(cfg.ExecutionMode)
 	insp := spi.AutoGuardInspection{
 		Enabled:           cfg.AutoSwitchEnabled,
 		ExecutionMode:     execMode,
@@ -193,7 +193,6 @@ func InspectPercentGuardAt(cfg spi.PercentAutoSwitchConfig, accs []spi.StoredAcc
 		CandidateID:          ranked[0],
 		CandidateIDs:         ranked,
 		Reason:               reason,
-		Restart:              execMode != spi.AutoSwitchExecHotSwap,
 		ExecutionMode:        execMode,
 		Urgent:               urgent,
 		ActiveAbnormal:       activeAbnormal,

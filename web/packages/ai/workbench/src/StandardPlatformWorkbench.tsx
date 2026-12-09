@@ -280,7 +280,6 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
       const res = await switchAccount({
         platform: cleanPlatform,
         id,
-        restartClient: globalSettings.restartOnSwitch,
       });
       showMoteToast(res.message || `已切换至 ${res.accountLabel}`);
     } catch (err) {
@@ -597,7 +596,6 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
             busyRefreshKey={activeRefreshKey}
             busySwitchKey={busySwitchKey}
             busyCheckinId={busyCheckinId}
-            restartOnSwitch={globalSettings.restartOnSwitch}
             onReorder={(_p, orderedIds) => handleReorder(orderedIds)}
             onToggleSelect={(p, id) => toggleSelect(p, id)}
             onToggleSelectAll={() =>
@@ -645,7 +643,6 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
             busyRefreshKey={activeRefreshKey}
             busySwitchKey={busySwitchKey}
             busyCheckinId={busyCheckinId}
-            restartOnSwitch={globalSettings.restartOnSwitch}
             onReorder={(_p, orderedIds) => handleReorder(orderedIds)}
             onToggleSelect={(p, id) => toggleSelect(p, id)}
             onCopyIdentity={(id) => copyText(id, "账号标识")}
@@ -706,7 +703,6 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
                 sortable,
                 nowMs,
                 privacyMode: privacy,
-                restartOnSwitch: globalSettings.restartOnSwitch,
                 groupName: acc.groupId ? groupNameMap.get(acc.groupId) : undefined,
                 proxyLabel,
                 fingerprintLabel,

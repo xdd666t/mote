@@ -65,7 +65,6 @@ describe("@mote/feature-antigravity-ui", () => {
               claudeThreshold: 20,
               geminiThreshold: 15,
               scopeMode: "all",
-              restartOnAutoSwitch: true,
             },
           },
           groups: [],

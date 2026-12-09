@@ -246,6 +246,16 @@ func SnapshotProcesses() []ProcessSnapshotEntry {
 	return snapshotProcessesPlatform()
 }
 
+// CaptureForegroundWindow 捕获当前前台焦点窗口句柄与所属 PID（供后台自动切号重启后恢复原应用焦点，零抢焦打扰）。
+func CaptureForegroundWindow() (hwnd uintptr, pid uint32) {
+	return captureForegroundWindowPlatform()
+}
+
+// RestoreForegroundWindowIfAlive 若目标句柄仍为有效可见窗口，则将焦点温和归还给用户切号前正在使用的应用。
+func RestoreForegroundWindowIfAlive(hwnd uintptr) bool {
+	return restoreForegroundWindowPlatform(hwnd)
+}
+
 // FindPIDsByImageAndCmdline 按映像名（可选）与命令行子串精准定位活跃进程 PID（根进程优先，用于识别 --user-data-dir 隔离实例）。
 func FindPIDsByImageAndCmdline(imageNames []string, cmdlineSubstr string) []uint32 {
 	if strings.TrimSpace(cmdlineSubstr) == "" {

@@ -68,16 +68,23 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	ideRoot := p.ideDataRootForChannel(ch, gs.CustomClientPaths)
 	ideDB := filepath.Join(ideRoot, "User", "globalStorage", "state.vscdb")
 	backupFiles := []string{deskFile, cliFile}
+	var sqliteSpecs []spi.SQLiteKeyBackupSpec
 	if spec.SupportsIDE {
-		backupFiles = append(backupFiles, ideDB)
+		sqliteSpecs = append(sqliteSpecs, spi.SQLiteKeyBackupSpec{
+			DBPath: ideDB,
+			Table:  "ItemTable",
+			Keys: []string{
+				qoderIDEKeyUserInfo,
+				qoderIDEKeyUserPlan,
+				qoderIDEKeyCreditUsage,
+				qoderIDEKeyEnterpriseUsage,
+			},
+		})
 	}
-	restart := gs.RestartOnSwitch
-	if opts.RestartClient != nil {
-		restart = *opts.RestartClient
-	}
+	restart := opts.ShouldRestartClient()
 	taskID := "sw_" + spi.RandomHex(4)
-	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 "+spec.DisplayName+" 快照")
-	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, backupFiles, nil)
+	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 "+spec.DisplayName+" 键级快照")
+	snapID := p.svc.SwitchSafety.CaptureSnapshotEx(PlatformID, backupFiles, nil, sqliteSpecs)
 
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在关闭 "+spec.DisplayName)

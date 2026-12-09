@@ -51,6 +51,15 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 		}
 	}
 
+	// 低额预核验/自适应守卫快速路径（未开严格 agy CLI 安全模式）：
+	// 直接复用 Go HTTP/2 长连接池单次调用 retrieveUserQuotaSummary（~150~300ms），
+	// 跳过 fork agy.exe 子进程（~4.8s）；任一瞬态异常或空桶自动无损回落至 agy CLI。
+	if autoVerify && !strictCLI && !pl.PendingOAuth && strings.TrimSpace(creds.RefreshToken) != "" {
+		if fastMut, handled, fastErr := p.fastVerifyQuotaHTTP2(ctx, acc, pl, prevQ, creds); handled {
+			return fastMut, fastErr
+		}
+	}
+
 	if cliOut, cliErr := p.fetchQuotaViaCLI(ctx, acc, pl, creds); cliErr == nil && cliOut != nil && cliOut.Quota != nil {
 		origAccess, origRefresh, origIDTok := creds.AccessToken, creds.RefreshToken, creds.IDToken
 		if cliOut.RenewedAccess != "" {
@@ -201,6 +210,86 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 	mut := p.buildQuotaMutation(pl, prevQ, quota, warnMsg, warnCode, warnReason, warnURL, needsReauth, summaryStale, summaryStale && !explicitFree)
 	mut.Identity, mut.DisplayName = identityPtr, displayNamePtr
 	return mut, nil
+}
+
+// fastVerifyQuotaHTTP2 在自动切号预核验路径走常驻 HTTP/2 直连 retrieveUserQuotaSummary，
+// 零子进程开销将低额核验从 ~4.8s 压降至 ~150~300ms；遇到 401 自动续期重试一次，遇到瞬态故障返回 handled=false 回落 CLI。
+func (p *Plugin) fastVerifyQuotaHTTP2(ctx context.Context, acc spi.StoredAccount, pl Payload, prevQ *Quota, creds Credentials) (spi.AccountMutation, bool, error) {
+	baseURL := p.resolveBaseURL(pl.IsGCPTos, pl.ProjectID)
+	if p.svc.Host != nil && p.svc.Host.IsolatedHost() && strings.Contains(baseURL, "googleapis.com") {
+		return spi.AccountMutation{}, false, nil
+	}
+	origAccess, origRefresh, origIDTok := creds.AccessToken, creds.RefreshToken, creds.IDToken
+	access := strings.TrimSpace(creds.AccessToken)
+	nowSec := time.Now().Unix()
+	if access == "" || (pl.TokenExpirySec > 0 && pl.TokenExpirySec <= nowSec+60) {
+		fresh, ref, idTok, expSec, err := p.ensureFreshToken(ctx, acc, pl, creds)
+		if err != nil || strings.TrimSpace(fresh) == "" {
+			return spi.AccountMutation{}, false, nil
+		}
+		access = fresh
+		creds.AccessToken = fresh
+		creds.RefreshToken = spi.NonEmptyOr(ref, creds.RefreshToken)
+		creds.IDToken = spi.NonEmptyOr(idTok, creds.IDToken)
+		if expSec > 0 {
+			pl.TokenExpirySec = expSec
+		}
+	}
+	effProj := validProjectID(pl.ProjectID)
+	if effProj == "" && prevQ != nil {
+		effProj = validProjectID(prevQ.ProjectID)
+	}
+	email := acc.Identity
+	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	summaryPayload, summaryErr := p.postCloudCode(reqCtx, baseURL+"/v1internal:retrieveUserQuotaSummary", access, effProj, email)
+	if summaryErr != nil && summaryErr.Code == http.StatusUnauthorized {
+		if tok, _, tErr := p.refreshToken(reqCtx, creds.RefreshToken); tErr == nil && strings.TrimSpace(tok.AccessToken) != "" {
+			access = tok.AccessToken
+			creds.AccessToken = tok.AccessToken
+			creds.RefreshToken = spi.NonEmptyOr(tok.RefreshToken, creds.RefreshToken)
+			creds.IDToken = spi.NonEmptyOr(tok.IDToken, creds.IDToken)
+			if tok.ExpiresIn > 0 {
+				pl.TokenExpirySec = time.Now().Unix() + tok.ExpiresIn
+			}
+			summaryPayload, summaryErr = p.postCloudCode(reqCtx, baseURL+"/v1internal:retrieveUserQuotaSummary", access, effProj, email)
+		}
+	}
+	if summaryErr != nil {
+		if summaryErr.Code == http.StatusTooManyRequests {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, "antigravity_429", true)
+			return p.buildStaleErrorMutation(pl, prevQ, summaryErr.Message, summaryErr.Code, "RATE_LIMITED", "", false), true, fmt.Errorf("%s", summaryErr.Message)
+		}
+		if isExplicitDenial(summaryErr) {
+			p.svc.Host.RecordRateLimit(PlatformID, acc.ID, 0, strings.ToLower(summaryErr.Reason), false)
+			q := &Quota{ProjectID: effProj, IsGCPTos: pl.IsGCPTos, IsForbidden: true, Stale: true, UpdatedAt: time.Now().UnixMilli()}
+			preservePreviousQuota(q, prevQ, true)
+			return p.buildQuotaMutation(pl, prevQ, q, summaryErr.Message, summaryErr.Code, summaryErr.Reason, summaryErr.ValidationURL, true, true, true), true, fmt.Errorf("%s", summaryErr.Message)
+		}
+		return spi.AccountMutation{}, false, nil
+	}
+
+	var tierLabel, tierID string
+	var credits []Credit
+	if prevQ != nil {
+		tierLabel, tierID, credits = prevQ.SubscriptionTier, prevQ.TierID, prevQ.Credits
+	}
+	quota := buildQuota(nil, summaryPayload, tierLabel, tierID, effProj, pl.IsGCPTos, credits)
+	if len(quota.Buckets) == 0 {
+		return spi.AccountMutation{}, false, nil
+	}
+	pl.AgyError = ""
+	mut := p.buildQuotaMutation(pl, prevQ, quota, "", 0, "", "", false, false, false)
+	if creds.AccessToken != origAccess || creds.RefreshToken != origRefresh || creds.IDToken != origIDTok {
+		sealed := p.sealCredentials(creds)
+		mut.CredentialsSealed = &sealed
+	}
+	p.svc.Host.ClearAccountBackoff(PlatformID, acc.ID)
+	p.cacheMu.Lock()
+	p.qCache[email] = cachedQuota{UpdatedAt: time.Now(), Quota: quota}
+	p.cacheMu.Unlock()
+	return mut, true, nil
 }
 
 func (p *Plugin) buildQuotaMutation(pl Payload, prevQ, q *Quota, errMsg string, errCode int, reason, valURL string, reauth, summaryStale, preserveDenial bool) spi.AccountMutation {

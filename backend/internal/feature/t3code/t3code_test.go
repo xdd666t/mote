@@ -120,8 +120,7 @@ func TestImportLocalAndSwitchClerkSession(t *testing.T) {
 		Payload:           cmdB.Payload,
 	}
 
-	noRestart := false
-	res, err := p.SwitchAccount(ctx, accB, spi.SwitchOptions{RestartClient: &noRestart})
+	res, err := p.SwitchAccount(ctx, accB, spi.SwitchOptions{})
 	if err != nil {
 		t.Fatalf("SwitchAccount failed: %v", err)
 	}

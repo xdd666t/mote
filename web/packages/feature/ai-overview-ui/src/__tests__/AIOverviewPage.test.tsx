@@ -31,7 +31,6 @@ const MOCK_OVERVIEW: OverviewSnapshot = {
     },
   ],
   globalSettings: {
-    restartOnSwitch: true,
     privacyMode: false,
     displayCurrency: "USD",
     pricingMode: "standard",

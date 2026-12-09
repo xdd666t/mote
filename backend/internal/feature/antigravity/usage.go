@@ -84,26 +84,51 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 	return spi.UsageScanResult{Events: events, FoundLocal: found, SyncStatus: "ok"}, nil
 }
 
-func priorTierBudgetUsd(tier, period string) float64 {
+func priorTierBudgetUsd(tier, period, pool string) float64 {
 	norm := normalizeSubscriptionTier(tier)
 	isWeekly := strings.EqualFold(period, "weekly")
+	isClaude := strings.EqualFold(strings.TrimSpace(pool), "claude")
 	switch norm {
 	case "ULTRA LITE":
+		if isClaude {
+			if isWeekly {
+				return 300
+			}
+			return 75
+		}
 		if isWeekly {
 			return 600
 		}
 		return 150
 	case "ULTRA":
+		if isClaude {
+			if isWeekly {
+				return 1200
+			}
+			return 300
+		}
 		if isWeekly {
 			return 2400
 		}
 		return 600
 	case "PRO":
+		if isClaude {
+			if isWeekly {
+				return 60
+			}
+			return 15
+		}
 		if isWeekly {
 			return 120
 		}
 		return 30
 	default:
+		if isClaude {
+			if isWeekly {
+				return 15
+			}
+			return 4
+		}
 		if isWeekly {
 			return 30
 		}
@@ -213,7 +238,7 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 				HistoryID: key + "::" + b.Key, TierPoolKey: agTierPoolKey(tier, period, pool),
 				BucketKey: b.Key, PoolKey: pool, Period: period, Label: b.Label,
 				RemainingFraction: rFrac, ResetTimeMs: b.ResetAt, WindowMs: winMs,
-				PriorBudgetUsd: priorTierBudgetUsd(tier, period), HistoryTruncated: histTrunc,
+				PriorBudgetUsd: priorTierBudgetUsd(tier, period, pool), HistoryTruncated: histTrunc,
 				CrossCheckBudgetUsd: crossBud, CrossCheckSource: crossSrc,
 			}, obsCost, obsTok, obsReqs, unp, anchorAt)
 			if anchorAt < nowMs {

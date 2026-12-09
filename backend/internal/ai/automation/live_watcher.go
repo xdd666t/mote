@@ -237,7 +237,7 @@ func (c *Coordinator) HandleLocalActivitySignal(ctx context.Context, plug spi.Pl
 	}
 	if sig.UsageChanged {
 		if lq, ok := plug.(spi.LiveQuotaCapable); ok {
-			c.processLiveQuotaForPlatform(ctx, plug, lq, nowMs)
+			c.processLiveQuotaForPlatformActiveOnly(ctx, plug, lq, nowMs)
 		}
 	}
 }

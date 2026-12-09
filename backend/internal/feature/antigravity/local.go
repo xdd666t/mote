@@ -173,12 +173,8 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		}
 	}
 
-	gs := p.svc.Store.GetGlobalSettings(ctx)
 	cfg := p.loadSettings(ctx)
-	restartClient := gs.RestartOnSwitch
-	if opts.RestartClient != nil {
-		restartClient = *opts.RestartClient
-	}
+	restartClient := opts.ShouldRestartClient()
 
 	fbPath := p.fallbackPath()
 	cliDir := filepath.Join(p.svc.Host.HomeDir(), ".gemini", "antigravity-cli")
@@ -225,7 +221,14 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 			warns = append(warns, hubWarns...)
 		}
 	}
+	var foreignFocusHWND uintptr
 	if restartClient && target != "cli" {
+		if strings.EqualFold(strings.TrimSpace(opts.Trigger), "auto") {
+			foreignFocusHWND = p.captureForeignForegroundWindow()
+		}
+		if p.scanner != nil {
+			p.scanner.CloseAllROConns()
+		}
 		debugArgs = p.captureRunningLoopbackDebugArgs(target)
 		if p.svc.SwitchSafety != nil {
 			p.svc.SwitchSafety.EmitStage(taskID, 2, 4, acc.Identity, "正在关闭 Antigravity 客户端进程树")
@@ -239,7 +242,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	}
 
 	if p.svc.SwitchSafety != nil {
-		p.svc.SwitchSafety.EmitStage(taskID, 3, 4, acc.Identity, "正在原子写入三端凭据")
+		p.svc.SwitchSafety.EmitStage(taskID, 3, 4, acc.Identity, "正在并发原子写入三端凭据")
 	}
 	var credPl systemCredentialPayload
 	credPl.Token.AccessToken = access
@@ -257,39 +260,13 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	}
 	credPayload := payloadBytes
 	if runtime.GOOS == "darwin" {
-		// macOS Keychain 中 Antigravity / go-keyring 读取 go-keyring-base64: 封装的 JSON
 		credPayload = []byte("go-keyring-base64:" + base64.StdEncoding.EncodeToString(payloadBytes))
 	}
-	writtenTargets := make([]string, 0, 5)
-	if err = p.svc.Host.Creds().Write(agCredSpec(), credPayload); err != nil {
-		if runtime.GOOS == "windows" {
-			return spi.SwitchResult{}, fmt.Errorf("写入 Antigravity 系统凭据失败: %w", err)
-		}
-		warns = append(warns, fmt.Sprintf("写入 %s 失败（已回退磁盘凭据文件）: %v", hostenv.OSCredentialStoreLabel(), err))
-	} else {
-		writtenTargets = append(writtenTargets, "Keyring:"+agCredSpec().DisplayLabel())
+	writtenTargets, writeWarns, writeErr := p.writeSwitchTargetsConcurrent(ctx, acc.Identity, pl, cfg, fbPath, cliDir, cliPath, dbPaths, credPayload, payloadBytes, access, refresh, idTok, expSec)
+	if writeErr != nil {
+		return spi.SwitchResult{}, writeErr
 	}
-	if err = persistence.AtomicWriteFile(fbPath, payloadBytes, 0o600); err != nil {
-		return spi.SwitchResult{}, fmt.Errorf("写入 Antigravity 桌面回退凭据失败: %w", err)
-	}
-	writtenTargets = append(writtenTargets, fbPath)
-
-	if cfg.SyncCLI {
-		if os.MkdirAll(cliDir, 0o700) == nil {
-			if persistence.AtomicWriteFile(cliPath, payloadBytes, 0o600) == nil {
-				writtenTargets = append(writtenTargets, cliPath)
-			}
-		}
-	}
-	if cfg.SyncIDE {
-		for _, dbPath := range dbPaths {
-			if dbErr := injectStateDB(ctx, dbPath, acc.Identity, pl, access, refresh, idTok, expSec); dbErr != nil {
-				warns = append(warns, fmt.Sprintf("同步 IDE state.vscdb 失败: %v", dbErr))
-			} else {
-				writtenTargets = append(writtenTargets, dbPath)
-			}
-		}
-	}
+	warns = append(warns, writeWarns...)
 
 	restarted := false
 	if restartClient {
@@ -306,6 +283,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 			warns = append(warns, lErr.Error())
 		} else {
 			restarted = true
+			scheduleForeignFocusRestore(foreignFocusHWND)
 		}
 	}
 	if len(hubsToRestart) > 0 {

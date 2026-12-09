@@ -218,7 +218,7 @@ func TestUserCLIAutomationCommandsAndZeroSecretLeak(t *testing.T) {
 
 	out.Reset()
 	errBuf.Reset()
-	if code := RunAccountCommand([]string{"switch", "demoai", "acc-demo-2", "--no-launch", "--data-dir", dir, "--json"}, &out, &errBuf); code != 0 {
+	if code := RunAccountCommand([]string{"switch", "demoai", "acc-demo-2", "--data-dir", dir, "--json"}, &out, &errBuf); code != 0 {
 		t.Fatalf("switch exit=%d stderr=%s", code, errBuf.String())
 	}
 	if plug.switchedTo != "acc-demo-2" {
@@ -240,7 +240,7 @@ func TestMCPStdioServerBothFramingsAndAllTools(t *testing.T) {
 		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_platforms","arguments":{}}}`,
 		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_accounts","arguments":{"platform":"demoai"}}}`,
 		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_quota","arguments":{"platform":"demoai","account_id":"acc-demo-1"}}}`,
-		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"switch_account","arguments":{"platform":"demoai","account_id":"acc-demo-2","launch":false}}}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"switch_account","arguments":{"platform":"demoai","account_id":"acc-demo-2"}}}`,
 	}, "\n") + "\n"
 
 	var ndjsonOut bytes.Buffer

@@ -137,7 +137,6 @@ export interface AntigravityAutoSwitchConfig extends AutoSwitchGuardTunables {
   readonly scopeMode: "all" | "group" | "selected";
   readonly candidateGroupId?: string;
   readonly candidateAccountIds?: readonly string[];
-  readonly restartOnAutoSwitch: boolean;
 }
 
 export interface AntigravitySettings {

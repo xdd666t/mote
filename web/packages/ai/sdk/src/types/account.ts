@@ -280,7 +280,6 @@ export interface CheckinLogRecord {
 export interface SwitchOptions {
   readonly platform: string;
   readonly id: string;
-  readonly restartClient?: boolean;
   readonly target?: string;
   readonly workDir?: string;
   readonly instanceId?: string;

@@ -39,7 +39,6 @@ export const ZCodeAccountCard: React.FC<{
   const tone = quotaTone(pct);
   const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
   const isSwitching = Boolean(ctx.busySwitch);
-  const restartOnSwitch = ctx.restartOnSwitch !== false;
   const hasReauthAction = Boolean(!isApiKey && account.requiresReauth && ctx.onReauth);
   const alertMessage =
     !isApiKey && (account.requiresReauth || account.quotaError)
@@ -147,11 +146,7 @@ export const ZCodeAccountCard: React.FC<{
         isActive={ctx.isActive}
         isSwitching={isSwitching}
         isRefreshing={isRefreshing}
-        switchTitle={
-          restartOnSwitch
-            ? `切到此 ${provLabel} 账号并重启 ZCode`
-            : `切到此 ${provLabel} 账号`
-        }
+        switchTitle={`切到此 ${provLabel} 账号并重启 ZCode`}
         switchDisabled={isSwitching}
         onSwitch={ctx.onSwitch}
         onOpenLaunchOptions={() => ctx.onOpenLaunch(rawIdentity)}

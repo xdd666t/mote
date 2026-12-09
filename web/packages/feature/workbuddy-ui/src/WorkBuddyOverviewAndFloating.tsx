@@ -127,7 +127,6 @@ export const WorkBuddyAutoGuardSection: React.FC<{
         creditLeftThreshold,
         expiryWarningHours: 24,
         scopeMode: "all",
-        restartOnAutoSwitch: true,
         ...(alertCfg ?? {}),
         ...patch,
       },

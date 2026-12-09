@@ -9,7 +9,6 @@ import { maskIdentity } from "./formatters";
 import type { GlobalAISettings, OverviewPlatformCard } from "./types";
 
 export const DefaultGlobalAISettings: GlobalAISettings = {
-  restartOnSwitch: true,
   privacyMode: false,
   customClientPaths: {},
   displayCurrency: "USD",

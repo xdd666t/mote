@@ -1,5 +1,5 @@
 export type AutoSwitchSelectionStrategy = "fefo" | "max_quota" | "priority";
-export type AutoSwitchExecutionMode = "turn_boundary" | "hot_swap" | "immediate_restart";
+export type AutoSwitchExecutionMode = "turn_boundary" | "immediate_restart";
 export type TaskResumeMode = "auto" | "direct_only" | "handoff_only";
 
 export interface AutoSwitchCandidateView {
@@ -61,7 +61,7 @@ export interface AutoSwitchDryRunResult {
   readonly triggerReason?: string;
   readonly urgent?: boolean;
   readonly blockedReason?: string;
-  readonly plannedAction: "none" | "hot_swap" | "turn_boundary_wait" | "immediate_restart" | string;
+  readonly plannedAction: "none" | "sync_idle_credentials" | "turn_boundary_wait" | "immediate_restart" | string;
   readonly clientRunning: boolean;
   readonly detectionMode: "realtime_watcher" | "adaptive_poll" | string;
   readonly nextCandidate?: AutoSwitchCandidateView;
@@ -102,7 +102,6 @@ export interface PercentAutoSwitchConfig extends AutoSwitchGuardTunables {
   readonly scopeMode: "all" | "group" | "selected";
   readonly candidateGroupId?: string;
   readonly candidateAccountIds?: readonly string[];
-  readonly restartOnAutoSwitch: boolean;
 }
 
 export interface AutoBackupSettings {
@@ -135,7 +134,6 @@ export interface QuotaRefreshStrategySettings {
 }
 
 export interface GlobalAISettings {
-  readonly restartOnSwitch: boolean;
   readonly privacyMode: boolean;
   readonly customClientPaths?: Readonly<Record<string, string>>;
   readonly displayCurrency: string;

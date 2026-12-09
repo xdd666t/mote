@@ -135,13 +135,20 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	root := p.activeDataRoot()
 	dbPath := hostenv.VSCodeStateDBPath(root)
 
-	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
-	if opts.RestartClient != nil {
-		restart = *opts.RestartClient
-	}
+	restart := opts.ShouldRestartClient()
 	taskID := "sw_" + spi.RandomHex(4)
-	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 Windsurf state.vscdb 快照")
-	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, []string{dbPath}, nil)
+	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 Windsurf state.vscdb 键级快照")
+	snapID := p.svc.SwitchSafety.CaptureSnapshotEx(PlatformID, nil, nil, []spi.SQLiteKeyBackupSpec{
+		{
+			DBPath: dbPath,
+			Table:  "ItemTable",
+			Keys: []string{
+				windsurfAuthStatusKey,
+				windsurfLoginHintKey,
+				hostenv.VSCodeSecretStorageKey(windsurfExtID, windsurfSecretKey),
+			},
+		},
+	})
 	if restart {
 		p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在关闭 Windsurf")
 		_ = p.StopClient(ctx, "")

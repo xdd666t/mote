@@ -366,7 +366,7 @@ func printUsage() {
 
 支持的领域与命令:
   doctor      [--data-dir <dir>] [--json]                                         检查本机 Mote 后台连通性与账号概览
-  account     platforms | list <platform> | quota <platform> <id> [--refresh] | switch <platform> <id> [--launch|--no-launch] [--target <v>]
+  account     platforms | list <platform> | quota <platform> <id> [--refresh] | switch <platform> <id> [--target <v>]
   mcp         serve [--data-dir <dir>]                                            启动本机 stdio MCP Server（零外部依赖）
   arch        gen-rpc [--feature <id>] | gen-trace [--feature <id>] | gen-contracts [--feature <id>] | check [--scope <id>] [--base <ref>] | test-feature <id>
   changelog   next-version | add <entry>... | bump [--notes <text>] | check | normalize

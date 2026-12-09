@@ -106,8 +106,10 @@ export const AutoSwitchTaskResumeCard: React.FC<{
     ? enabled
       ? "已就绪"
       : "未开启"
-    : lastResume.mode === "direct_resume"
-      ? "上次原会话续跑成功"
+    : lastResume.mode === "native_resumed"
+      ? "上次原生续跑已确认"
+      : lastResume.mode === "direct_resume"
+        ? "上次原会话续跑成功"
       : lastResume.mode === "handoff_relay"
         ? "上次跨号交接成功"
         : lastResume.mode === "circuit_open"

@@ -32,6 +32,9 @@ func isAnyImageRunningPlatform(imageNames []string) bool {
 	return len(findPIDsByImageNamesPlatform(imageNames)) > 0
 }
 
+func captureForegroundWindowPlatform() (uintptr, uint32) { return 0, 0 }
+func restoreForegroundWindowPlatform(uintptr) bool       { return false }
+
 func snapshotProcessesPlatform() []ProcessSnapshotEntry {
 	entries := snapshotUnixProcesses()
 	out := make([]ProcessSnapshotEntry, 0, len(entries))

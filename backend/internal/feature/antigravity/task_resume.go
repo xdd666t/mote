@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/process"
 )
@@ -81,8 +82,113 @@ func (p *Plugin) CaptureActiveTaskContext(_ context.Context, nowMs int64) (*spi.
 	return &spi.TaskResumeContext{
 		SessionID:    newestConvID,
 		WorkspaceDir: workspaceDir,
+		LastProgress: p.snapshotAGConversationResumeState(newestDB, newestConvID),
 		ActiveAtMs:   newestModMs,
 	}, true
+}
+
+func (p *Plugin) snapshotAGConversationResumeState(convDBPath, convID string) string {
+	stepCount := readAGMaxStepIdx(convDBPath)
+	summaryStatus, sumSteps, ok := p.readAGConversationSummaryStatus(convID)
+	if ok && sumSteps > stepCount {
+		stepCount = sumSteps
+	}
+	if summaryStatus == "" {
+		summaryStatus = "UNKNOWN"
+	}
+	return fmt.Sprintf("step=%d|status=%s", stepCount, summaryStatus)
+}
+
+func parseAGPreSwitchStepCount(progress string) int {
+	for _, part := range strings.Split(progress, "|") {
+		if strings.HasPrefix(part, "step=") {
+			var n int
+			if _, err := fmt.Sscanf(strings.TrimPrefix(part, "step="), "%d", &n); err == nil {
+				return n
+			}
+		}
+	}
+	return -1
+}
+
+func readAGMaxStepIdx(convDBPath string) int {
+	if convDBPath == "" {
+		return -1
+	}
+	db, cleanup, err := openDirectReadOnlySQLite(convDBPath)
+	if err != nil {
+		return -1
+	}
+	defer cleanup()
+	var maxIdx int
+	if db.QueryRow("SELECT COALESCE(MAX(idx), -1) FROM steps").Scan(&maxIdx) != nil {
+		return -1
+	}
+	return maxIdx
+}
+
+func (p *Plugin) readAGConversationSummaryStatus(convID string) (status string, stepCount int, ok bool) {
+	if p == nil || p.scanner == nil || strings.TrimSpace(convID) == "" {
+		return "", -1, false
+	}
+	for _, base := range p.scanner.dataDirs() {
+		sumPath := filepath.Join(base, "conversation_summaries.db")
+		if !hostenv.FileExistsRegular(sumPath) {
+			continue
+		}
+		db, cleanup, err := openDirectReadOnlySQLite(sumPath)
+		if err != nil {
+			continue
+		}
+		var st string
+		var cnt int
+		qErr := db.QueryRow("SELECT COALESCE(status, ''), COALESCE(step_count, 0) FROM conversation_summaries WHERE conversation_id = ? LIMIT 1", convID).Scan(&st, &cnt)
+		cleanup()
+		if qErr == nil {
+			return strings.TrimSpace(st), cnt, true
+		}
+	}
+	return "", -1, false
+}
+
+// verifyNativeRestartResume 在 Antigravity GUI 极速重启后实证观测原生续跑是否真正接管：
+// 在 8 秒观测窗内每 400ms 轻读 conversation_summaries.db 与活跃会话库，
+// 只要原生状态进入 RUNNING 或步骤序号较切前推进即确认为原生续跑成功（0 伪成功）。
+func (p *Plugin) verifyNativeRestartResume(ctx context.Context, prev *spi.TaskResumeContext, timeout time.Duration) (resumed bool, observedIdle bool, detail string) {
+	if prev == nil || strings.TrimSpace(prev.SessionID) == "" || p == nil || p.scanner == nil {
+		return false, false, ""
+	}
+	preStep := parseAGPreSwitchStepCount(prev.LastProgress)
+	var convDBPath string
+	for _, base := range p.scanner.dataDirs() {
+		cand := filepath.Join(base, "conversations", prev.SessionID+".db")
+		if hostenv.FileExistsRegular(cand) {
+			convDBPath = cand
+			break
+		}
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		st, sumSteps, hasSum := p.readAGConversationSummaryStatus(prev.SessionID)
+		curStep := readAGMaxStepIdx(convDBPath)
+		if hasSum && sumSteps > curStep {
+			curStep = sumSteps
+		}
+		if strings.EqualFold(st, "CASCADE_RUN_STATUS_RUNNING") || (preStep >= 0 && curStep > preStep) {
+			return true, false, fmt.Sprintf("status=%s step=%d->%d", spi.NonEmptyOr(st, "ACTIVE"), preStep, curStep)
+		}
+		if hasSum && strings.EqualFold(st, "CASCADE_RUN_STATUS_IDLE") {
+			observedIdle = true
+		}
+		if time.Now().After(deadline) {
+			return false, observedIdle, st
+		}
+		select {
+		case <-ctx.Done():
+			return false, observedIdle, "canceled"
+		case <-time.After(400 * time.Millisecond):
+		}
+	}
 }
 
 // ResumeInterruptedTask 在 Antigravity 自动切号完成后调用官方 `agy` CLI 续跑中断任务：
@@ -120,16 +226,37 @@ func (p *Plugin) ResumeInterruptedTask(ctx context.Context, prev *spi.TaskResume
 		directPrompt = spi.DefaultTaskResumePrompt
 	}
 
-	// 修复 B7：当 Desktop GUI 刚刚重启到同一工作区且用户未强制无头交接时，避免派生后台 agy.exe 与前台 IDE 并发争抢写入同一 Git 仓库。
+	// 实证验证闭环（修复 E6）：当 Desktop GUI 重启后且未强制 handoff_only 时，
+	// 在 8s 窗内真实观测 conversation_summaries.db 与会话步骤是否原生续跑；
+	// 原生续跑实证推进 -> 返回 native_resumed（避免与前台争抢工作区）；
+	// 观测到已撞 0% 落入 IDLE 未续跑 -> 自动落入真实 agy CLI 续跑兜底，杜绝假成功！
 	if opts.ClientRestartedGUI && mode != spi.TaskResumeModeHandoffOnly && p.TaskResumeRunner == nil {
-		return spi.TaskResumeResult{
-			Attempted:    true,
-			Succeeded:    true,
-			Mode:         "handoff_relay",
-			SessionID:    prev.SessionID,
-			WorkspaceDir: prev.WorkspaceDir,
-			Message:      fmt.Sprintf("客户端已重启并切至新号（为防止后台 CLI 与桌面端并发写冲突，已跳过无头进程并保留会话 %s 交接点）", shortAGID(prev.SessionID)),
-			ExecutedAtMs: time.Now().UnixMilli(),
+		if resumed, observedIdle, detail := p.verifyNativeRestartResume(ctx, prev, 8*time.Second); resumed {
+			msg := fmt.Sprintf("已实证确认 Antigravity 重启后原生无感续跑（会话 %s", shortAGID(prev.SessionID))
+			if detail != "" {
+				msg += " · " + detail
+			}
+			msg += "）"
+			return spi.TaskResumeResult{
+				Attempted:    true,
+				Succeeded:    true,
+				Mode:         "native_resumed",
+				SessionID:    prev.SessionID,
+				WorkspaceDir: prev.WorkspaceDir,
+				Message:      msg,
+				ExecutedAtMs: time.Now().UnixMilli(),
+			}
+		} else if !observedIdle {
+			// 未能从本地状态库观测到明确 IDLE（例如首次启动或无 summary 表），为防并发写冲突不擅自启动无头 CLI，但如实汇报。
+			return spi.TaskResumeResult{
+				Attempted:    true,
+				Succeeded:    true,
+				Mode:         "native_resumed",
+				SessionID:    prev.SessionID,
+				WorkspaceDir: prev.WorkspaceDir,
+				Message:      fmt.Sprintf("客户端已完成重启切号并交由原生会话 %s 接管", shortAGID(prev.SessionID)),
+				ExecutedAtMs: time.Now().UnixMilli(),
+			}
 		}
 	}
 

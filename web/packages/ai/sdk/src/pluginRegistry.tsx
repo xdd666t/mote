@@ -31,7 +31,6 @@ export interface PlatformCardRenderContext<
   readonly sortable?: boolean;
   readonly nowMs?: number;
   readonly privacyMode: boolean;
-  readonly restartOnSwitch?: boolean;
   readonly groupName?: string;
   readonly proxyLabel?: string;
   readonly fingerprintLabel?: string;
@@ -217,7 +216,6 @@ export interface AIPlatformClientPlugin<
   readonly supportsExtensionsIsolation?: boolean;
   readonly supportsLocalStateBootstrap?: boolean;
   readonly launchRestartDesc?: string;
-  readonly launchWriteOnlyDesc?: (platformSettings?: TSettings) => string;
   readonly launchCliCommand?: string;
   readonly refreshProfileTags?: readonly string[];
   readonly refreshTransportDesc?: string;

@@ -43,7 +43,6 @@ export interface CodexAutoSwitchConfig extends AutoSwitchGuardTunables {
   readonly scopeMode: "all" | "group" | "selected";
   readonly candidateGroupId?: string;
   readonly candidateAccountIds?: readonly string[];
-  readonly restartOnAutoSwitch: boolean;
 }
 
 export const CodexSmartRefreshMinCooldownSeconds = 90;

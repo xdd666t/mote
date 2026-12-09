@@ -43,7 +43,6 @@ export const CursorAccountCard: React.FC<{
 
   const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
   const isSwitching = Boolean(ctx.busySwitch);
-  const restartOnSwitch = ctx.restartOnSwitch !== false;
   const hasReauthAction = Boolean(account.requiresReauth && ctx.onReauth);
   const alertMessage =
     !isBanned && (account.requiresReauth || account.quotaError)
@@ -240,12 +239,8 @@ export const CursorAccountCard: React.FC<{
         isRefreshing={isRefreshing}
         switchTitle={
           ctx.isActive
-            ? restartOnSwitch
-              ? "当前已是此账号，点击可再次切号并重启 Cursor"
-              : "当前已是此账号，点击可重新写入 state.vscdb"
-            : restartOnSwitch
-              ? "切到此账号并重启 Cursor"
-              : "切到此账号"
+            ? "当前已是此账号，点击可再次切号并重启 Cursor"
+            : "切到此账号并重启 Cursor"
         }
         switchDisabled={isSwitching || isBanned}
         onSwitch={ctx.onSwitch}
