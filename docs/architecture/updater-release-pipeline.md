@@ -63,20 +63,15 @@ go -C backend run ./cmd/mote-cli windows build-installer
 - `dist/installer/Mote-Setup-<version>.exe`
 - `docs/installer/Mote_setup_<version>.exe`（已被 `.gitignore` 忽略，方便直接双击安装测试，不会污染公开 Git 仓库）
 
-### 本机应急发布（仅在无法使用 GitHub Actions 时回退）
-双击 `docs/installer/a_publish_release.bat`，或命令行执行：
+### 云端全平台原子发布（推荐）
+双击 `docs/installer/a_publish_cloud_release.bat`（默认不递增版本；需封版递增时传入 `-Bump`），或命令行执行：
 ```powershell
-# 预演（不修改版本号与线上 Release）
+# 封版递增版本并原子推送分支与标签，触发 GitHub Actions 三端构建发布
+go -C backend run ./cmd/mote-cli release ship --bump
+
+# 命令行应急回退（仅在无法使用 GitHub Actions 时）
 go -C backend run ./cmd/mote-cli release publish-release --dry-run
-
-# 正式一键封版递增版本（自动复用待发章节累积的全部条目）、构建安装包 + MyGo 签名更新包并上传 GitHub Release
 go -C backend run ./cmd/mote-cli release publish-release --bump-version
-
-# 若无待发章节或需临时补充一条说明，可附加 --notes
-go -C backend run ./cmd/mote-cli release publish-release --bump-version --notes "优化：补充本次更新说明"
-
-# 中断续传或沿用当前已封版版本发布（不递增版本）
-go -C backend run ./cmd/mote-cli release publish-release --no-bump
 ```
 
 发布上传顺序严格为：`Mote-Setup-<version>.exe` → `Mote-<version>-windows-amd64.tar.gz` → `SHA256SUMS.txt` → `update-windows-amd64.json`（清单最后上传，避免运行中的客户端拉取到尚未传完的归档）。

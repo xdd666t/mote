@@ -39,7 +39,7 @@
    - `go -C backend run ./cmd/mote-cli changelog add "<条目1>" "<条目2>" ...`：向「下一个待发版本」章节追加一条或多条更新说明（支持重复调用累积或一次传多条，**不递增 `version.properties`**，超 10 节自动归档旧版本至 `docs/changelog/`）；
    - `go -C backend run ./cmd/mote-cli changelog check`：校验 `CHANGELOG.md` 顶部版本（允许为当前版本或下一个待发版本）、标题唯一、严格降序、章节非空、副版本文件同步及 10 节上限。
 3. **面向用户的写法规范**：`CHANGELOG.md` 会直接展示在应用内更新弹窗与 GitHub Release 中——必须使用中文并按变化点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话、聚焦用户可感知的能力与体验变化）；**严禁**把多处功能挤成一整段长文，**严禁**写入源码文件路径、内部类名或长篇根因分析（技术细节留给 commit message 或设计文档）。
-4. **正式发版封版**：双击 `docs/installer/a_publish_release.bat`（或执行 `mote-cli release publish-release --bump-version`）发版时，自动将待发章节内累积的全部条目随目标版本一并封版发布并同步更新版本号；若通过 GitHub Actions 手动发版（`--no-bump`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版推进。
+4. **正式发版封版**：双击 `docs/installer/a_publish_cloud_release.bat`（或执行 `go -C backend run ./cmd/mote-cli release ship --bump`）触发云端三端发版时，自动将待发章节内累积的全部条目随目标版本一并封版、推送标签并由 GitHub Actions 完成全平台构建发布；若通过 GitHub Actions 手动发版（`workflow_dispatch`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版推进。
 5. **多 AI 并行例外**：处于独立模块 worktree（`--scope <id>`）开发时，因根共享文件受越界门禁拦截，分支内不触碰 `CHANGELOG.md`，统一在合入 `main` 时补录。
 6. **完成条件**：仅当目标行为、回归测试、适用门禁与 `CHANGELOG` 校验全部真实通过后，才可宣布任务完成。
 
