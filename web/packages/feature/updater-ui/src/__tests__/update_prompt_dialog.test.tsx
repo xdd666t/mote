@@ -204,4 +204,42 @@ describe("showUpdatePromptDialog (Unified Imperative Facade)", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByTestId("mote-updater-modal").getAttribute("data-nudging")).toBe("true");
   });
+
+  it("does not close when clicking backdrop even when not forced", async () => {
+    const onClose = vi.fn();
+    render(
+      <MoteOverlayProvider>
+        <div>root</div>
+      </MoteOverlayProvider>,
+    );
+
+    act(() => {
+      showUpdatePromptDialog(
+        {
+          currentVersion: "0.1.0",
+          latestVersion: "0.1.6",
+          phase: "Ready",
+          readyToInstall: true,
+        },
+        vi.fn(),
+        { onClose },
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("mote-updater-modal")).toBeTruthy();
+    });
+
+    // 越过 200ms 开启防误触保护期，验证确实是 closeOnBackdrop: false 阻止关闭
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    const overlayLayer = document.querySelector('[data-mote-overlay-layer="true"]');
+    expect(overlayLayer).toBeTruthy();
+    fireEvent.mouseDown(overlayLayer!);
+    fireEvent.click(overlayLayer!);
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId("mote-updater-modal")).toBeTruthy();
+    expect(screen.getByTestId("mote-updater-modal").getAttribute("data-nudging")).toBe("true");
+  });
 });

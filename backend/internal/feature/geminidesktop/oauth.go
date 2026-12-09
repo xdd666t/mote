@@ -12,16 +12,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
-	"regexp"
-	"runtime"
 	"strings"
 	"time"
 
 	"mote/backend/internal/ai/hostenv"
+	"mote/backend/internal/ai/oauth"
 	"mote/backend/internal/ai/spi"
-	"mote/backend/internal/core/process"
 )
 
 const defaultGeminiOAuthScopes = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/assistant https://www.googleapis.com/auth/client_channel https://www.googleapis.com/auth/gemini https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/photos.image.readonly https://www.googleapis.com/auth/photospicker.mediaitems.readonly https://www.googleapis.com/auth/oauth_integrations https://www.googleapis.com/auth/experimentsandconfigs https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/supportcontent https://www.googleapis.com/auth/mobile_user_preferences https://www.googleapis.com/auth/notifications https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/aicode"
@@ -32,15 +28,16 @@ type oauthClientConfig struct {
 }
 
 type pendingOAuth struct {
-	LoginID      string
-	State        string
-	Verifier     string
-	CallbackURL  string
-	ClientID     string
-	ClientSecret string
-	TargetID     string
-	Server       *http.Server
-	Done         chan struct{}
+	LoginID          string
+	State            string
+	Verifier         string
+	CallbackURL      string
+	ClientID         string
+	ClientSecret     string
+	CandidateSecrets []string
+	TargetID         string
+	Server           *http.Server
+	Done             chan struct{}
 }
 
 type oauthTokenResponse struct {
@@ -60,161 +57,6 @@ type googleUserInfo struct {
 	HD      string `json:"hd"`
 }
 
-// discoverOAuthClient 从环境变量、外部配置文件或本机应用配置发现 OAuth 客户端标识（源码零硬编码密钥）。
-func (p *Plugin) discoverOAuthClient(creds Credentials) (oauthClientConfig, error) {
-	cid := strings.TrimSpace(creds.ClientID)
-	csec := strings.TrimSpace(creds.ClientSecret)
-	if cid != "" {
-		return oauthClientConfig{ClientID: cid, ClientSecret: csec}, nil
-	}
-	if envID := strings.TrimSpace(os.Getenv(oauthEnvClientID)); envID != "" {
-		return oauthClientConfig{
-			ClientID:     envID,
-			ClientSecret: strings.TrimSpace(os.Getenv(oauthEnvClientSecret)),
-		}, nil
-	}
-	if p.svc.Host != nil && strings.TrimSpace(p.svc.Host.Paths().DataDir) != "" {
-		cfgPath := filepath.Join(p.svc.Host.Paths().DataDir, "gemini_desktop_oauth.json")
-		if raw, err := os.ReadFile(cfgPath); err == nil {
-			var cfg oauthClientConfig
-			if json.Unmarshal(raw, &cfg) == nil && strings.TrimSpace(cfg.ClientID) != "" {
-				return oauthClientConfig{
-					ClientID:     strings.TrimSpace(cfg.ClientID),
-					ClientSecret: strings.TrimSpace(cfg.ClientSecret),
-				}, nil
-			}
-		}
-	}
-	if runtime.GOOS == "darwin" {
-		homeDir := ""
-		isolated := false
-		if p.svc.Host != nil {
-			homeDir = p.svc.Host.HomeDir()
-			isolated = p.svc.Host.IsolatedHost()
-		}
-		var customPath string
-		if p.svc.Store != nil {
-			customPath = p.svc.Store.GetGlobalSettings(context.Background()).CustomClientPaths[PlatformID]
-		}
-		if cfg, ok := probeMacOSBundleOAuthClient(homeDir, isolated, customPath); ok {
-			return cfg, nil
-		}
-	}
-	return oauthClientConfig{}, errors.New("未配置 Gemini Desktop Google OAuth 客户端凭据：请设置环境变量 MOTE_GEMINI_DESKTOP_CLIENT_ID / MOTE_GEMINI_DESKTOP_CLIENT_SECRET 或在数据目录放置 gemini_desktop_oauth.json，也可直接通过刷新令牌 / 本机扫描导入账号")
-}
-
-var (
-	reGoogleClientID         = regexp.MustCompile(`\d{8,16}-[A-Za-z0-9_-]{6,80}\.apps\.googleusercontent\.com`)
-	reReversedGoogleClientID = regexp.MustCompile(`com\.googleusercontent\.apps\.(\d{8,16}-[A-Za-z0-9_-]{6,80})`)
-)
-
-func probeMacOSBundleOAuthClient(homeDir string, isolated bool, customAppPath string) (oauthClientConfig, bool) {
-	var bundles []string
-	if clean := strings.TrimSpace(customAppPath); clean != "" {
-		if idx := strings.Index(strings.ToLower(filepath.ToSlash(clean)), ".app"); idx > 0 {
-			bundles = append(bundles, filepath.FromSlash(filepath.ToSlash(clean)[:idx+4]))
-		}
-	}
-	if !isolated {
-		bundles = append(bundles, "/Applications/Gemini.app", "/Applications/Google Gemini.app")
-	}
-	if strings.TrimSpace(homeDir) != "" {
-		bundles = append(
-			bundles,
-			filepath.Join(homeDir, "Applications", "Gemini.app"),
-			filepath.Join(homeDir, "Applications", "Google Gemini.app"),
-		)
-	}
-	seen := make(map[string]struct{}, len(bundles))
-	for _, b := range bundles {
-		clean := filepath.Clean(b)
-		if _, dup := seen[clean]; dup {
-			continue
-		}
-		seen[clean] = struct{}{}
-		plistCandidates := []string{
-			filepath.Join(clean, "Contents", "Resources", "GoogleService-Info.plist"),
-		}
-		if matches, gErr := filepath.Glob(filepath.Join(clean, "Contents", "Resources", "*.bundle", "GoogleService-Info.plist")); gErr == nil {
-			plistCandidates = append(plistCandidates, matches...)
-		}
-		if matches, gErr := filepath.Glob(filepath.Join(clean, "Contents", "PlugIns", "*", "Contents", "Resources", "GoogleService-Info.plist")); gErr == nil {
-			plistCandidates = append(plistCandidates, matches...)
-		}
-		plistCandidates = append(plistCandidates, filepath.Join(clean, "Contents", "Info.plist"))
-		for _, plistPath := range plistCandidates {
-			if cid := extractGoogleServiceClientID(plistPath); cid != "" {
-				return oauthClientConfig{ClientID: cid}, true
-			}
-		}
-	}
-	return oauthClientConfig{}, false
-}
-
-func extractGoogleServiceClientID(plistPath string) string {
-	raw, err := os.ReadFile(plistPath)
-	if err != nil {
-		return ""
-	}
-	if cid := parseGoogleServicePlistXML(string(raw)); cid != "" {
-		return cid
-	}
-	// Binary plist 回退：经 core/process 受控调用 /usr/libexec/PlistBuddy 读取 CLIENT_ID / GIDClientID / REVERSED_CLIENT_ID
-	if runtime.GOOS == "darwin" {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		for _, expr := range []string{"Print :CLIENT_ID", "Print :GIDClientID", "Print :REVERSED_CLIENT_ID"} {
-			if res, rErr := process.RunCaptured(ctx, process.CaptureOptions{
-				Name:           "plistbuddy-gemini-oauth",
-				Executable:     "/usr/libexec/PlistBuddy",
-				Args:           []string{"-c", expr, plistPath},
-				MaxOutputBytes: 4096,
-			}); rErr == nil && res.ExitCode == 0 {
-				if cid := normalizeClientIDCandidate(string(res.Stdout)); cid != "" {
-					return cid
-				}
-			}
-		}
-	}
-	return ""
-}
-
-func normalizeClientIDCandidate(raw string) string {
-	s := strings.TrimSpace(raw)
-	if strings.HasSuffix(s, ".apps.googleusercontent.com") {
-		return s
-	}
-	if strings.HasPrefix(s, "com.googleusercontent.apps.") {
-		idPart := strings.TrimPrefix(s, "com.googleusercontent.apps.")
-		if idPart != "" {
-			return idPart + ".apps.googleusercontent.com"
-		}
-	}
-	if m := reGoogleClientID.FindString(s); m != "" {
-		return m
-	}
-	if m := reReversedGoogleClientID.FindStringSubmatch(s); len(m) == 2 && m[1] != "" {
-		return m[1] + ".apps.googleusercontent.com"
-	}
-	return ""
-}
-
-func parseGoogleServicePlistXML(text string) string {
-	for _, keyTag := range []string{"<key>CLIENT_ID</key>", "<key>GIDClientID</key>", "<key>REVERSED_CLIENT_ID</key>"} {
-		if idx := strings.Index(text, keyTag); idx >= 0 {
-			rest := text[idx+len(keyTag):]
-			start := strings.Index(rest, "<string>")
-			end := strings.Index(rest, "</string>")
-			if start >= 0 && end > start+8 {
-				if cid := normalizeClientIDCandidate(rest[start+8 : end]); cid != "" {
-					return cid
-				}
-			}
-		}
-	}
-	return normalizeClientIDCandidate(text)
-}
-
 func randomURLToken() (string, error) {
 	var buf [32]byte
 	if _, err := rand.Read(buf[:]); err != nil {
@@ -224,10 +66,11 @@ func randomURLToken() (string, error) {
 }
 
 func (p *Plugin) StartOAuth(ctx context.Context, req spi.StartOAuthReq) (spi.OAuthSessionView, error) {
-	oauthCfg, err := p.discoverOAuthClient(Credentials{})
+	cands, err := p.resolveOAuthCandidates(ctx, Credentials{})
 	if err != nil {
 		return spi.OAuthSessionView{}, err
 	}
+	oauthCfg := cands.primary()
 	state, err := randomURLToken()
 	if err != nil {
 		return spi.OAuthSessionView{}, err
@@ -296,15 +139,16 @@ func (p *Plugin) StartOAuth(ctx context.Context, req spi.StartOAuthReq) (spi.OAu
 	mux := http.NewServeMux()
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	pend := &pendingOAuth{
-		LoginID:      loginID,
-		State:        state,
-		Verifier:     verifier,
-		CallbackURL:  callbackURL,
-		ClientID:     oauthCfg.ClientID,
-		ClientSecret: oauthCfg.ClientSecret,
-		TargetID:     strings.TrimSpace(req.ReauthAccountID),
-		Server:       srv,
-		Done:         done,
+		LoginID:          loginID,
+		State:            state,
+		Verifier:         verifier,
+		CallbackURL:      callbackURL,
+		ClientID:         oauthCfg.ClientID,
+		ClientSecret:     oauthCfg.ClientSecret,
+		CandidateSecrets: cands.secretsForClient(oauthCfg.ClientID),
+		TargetID:         strings.TrimSpace(req.ReauthAccountID),
+		Server:           srv,
+		Done:             done,
 	}
 	p.oauthMu.Lock()
 	p.pending = pend
@@ -384,30 +228,47 @@ func (p *Plugin) finishOAuthCallback(ctx context.Context, pend *pendingOAuth, ra
 	if code == "" {
 		return errors.New("回调缺少授权 code")
 	}
-	form := url.Values{
-		"code":          {code},
-		"client_id":     {pend.ClientID},
-		"redirect_uri":  {pend.CallbackURL},
-		"grant_type":    {"authorization_code"},
-		"code_verifier": {pend.Verifier},
+	secrets := pend.CandidateSecrets
+	if len(secrets) == 0 {
+		secrets = []string{pend.ClientSecret}
 	}
-	if pend.ClientSecret != "" {
-		form.Set("client_secret", pend.ClientSecret)
+	var tok oauthTokenResponse
+	var usedSecret string
+	var tokErr error
+	for _, sec := range secrets {
+		form := url.Values{
+			"code":          {code},
+			"client_id":     {pend.ClientID},
+			"redirect_uri":  {pend.CallbackURL},
+			"grant_type":    {"authorization_code"},
+			"code_verifier": {pend.Verifier},
+		}
+		if sec != "" {
+			form.Set("client_secret", sec)
+		}
+		var errCode string
+		tok, errCode, tokErr = p.exchangeOAuthTokenWithCode(ctx, form)
+		if tokErr == nil {
+			usedSecret = sec
+			break
+		}
+		if !isRetriableOAuthClientError(errCode) {
+			break
+		}
 	}
-	tok, err := p.exchangeOAuthToken(ctx, form)
-	if err != nil {
+	if tokErr != nil {
 		if p.svc.OAuth != nil {
-			p.svc.OAuth.Finish(pend.LoginID, "failed", err.Error())
+			p.svc.OAuth.Finish(pend.LoginID, "failed", tokErr.Error())
 		}
 		p.ClearPendingOAuth()
-		return err
+		return tokErr
 	}
 	cmd, err := p.buildUpsertFromTokens(ctx, tok, Credentials{
 		AccessToken:  tok.AccessToken,
 		RefreshToken: tok.RefreshToken,
 		IDToken:      tok.IDToken,
 		ClientID:     pend.ClientID,
-		ClientSecret: pend.ClientSecret,
+		ClientSecret: usedSecret,
 	}, pend.TargetID, "")
 	if err != nil {
 		if p.svc.OAuth != nil {
@@ -431,11 +292,25 @@ func (p *Plugin) finishOAuthCallback(ctx context.Context, pend *pendingOAuth, ra
 	return nil
 }
 
+func isRetriableOAuthClientError(errCode string) bool {
+	switch strings.ToLower(strings.TrimSpace(errCode)) {
+	case "invalid_client", "unauthorized_client", "invalid_request":
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *Plugin) exchangeOAuthToken(ctx context.Context, form url.Values) (oauthTokenResponse, error) {
+	tok, _, err := p.exchangeOAuthTokenWithCode(ctx, form)
+	return tok, err
+}
+
+func (p *Plugin) exchangeOAuthTokenWithCode(ctx context.Context, form url.Values) (oauthTokenResponse, string, error) {
 	tokenURL := spi.NonEmptyOr(strings.TrimSpace(p.TokenURL), googleTokenURL)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return oauthTokenResponse{}, err
+		return oauthTokenResponse{}, "", err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	client := http.DefaultClient
@@ -444,37 +319,50 @@ func (p *Plugin) exchangeOAuthToken(ctx context.Context, form url.Values) (oauth
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return oauthTokenResponse{}, fmt.Errorf("交换 Google OAuth Token 失败: %w", err)
+		return oauthTokenResponse{}, "transport", fmt.Errorf("交换 Google OAuth Token 失败: %w", err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return oauthTokenResponse{}, fmt.Errorf("Google OAuth Token 接口返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		errCode := strings.ToLower(oauth.ExtractJSONErrorCode(body))
+		return oauthTokenResponse{}, errCode, fmt.Errorf("Google OAuth Token 接口返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	var out oauthTokenResponse
 	if err := json.Unmarshal(body, &out); err != nil || strings.TrimSpace(out.AccessToken) == "" {
-		return oauthTokenResponse{}, errors.New("解析 Google OAuth Token 响应失败")
+		return oauthTokenResponse{}, "bad_response", errors.New("解析 Google OAuth Token 响应失败")
 	}
-	return out, nil
+	return out, "", nil
 }
 
 func (p *Plugin) refreshAccessToken(ctx context.Context, creds Credentials) (oauthTokenResponse, error) {
 	if strings.TrimSpace(creds.RefreshToken) == "" {
 		return oauthTokenResponse{}, errors.New("缺少 refresh_token，无法续期")
 	}
-	cfg, err := p.discoverOAuthClient(creds)
+	cands, err := p.resolveOAuthCandidates(ctx, creds)
 	if err != nil {
 		return oauthTokenResponse{}, err
 	}
-	form := url.Values{
-		"grant_type":    {"refresh_token"},
-		"refresh_token": {strings.TrimSpace(creds.RefreshToken)},
-		"client_id":     {cfg.ClientID},
+	var lastErr error
+	for _, pair := range cands.Pairs {
+		form := url.Values{
+			"grant_type":    {"refresh_token"},
+			"refresh_token": {strings.TrimSpace(creds.RefreshToken)},
+			"client_id":     {pair.ClientID},
+		}
+		if pair.ClientSecret != "" {
+			form.Set("client_secret", pair.ClientSecret)
+		}
+		tok, errCode, reqErr := p.exchangeOAuthTokenWithCode(ctx, form)
+		if reqErr == nil {
+			p.lockVerifiedOAuthClient(ctx, pair)
+			return tok, nil
+		}
+		lastErr = reqErr
+		if !isRetriableOAuthClientError(errCode) {
+			return oauthTokenResponse{}, reqErr
+		}
 	}
-	if cfg.ClientSecret != "" {
-		form.Set("client_secret", cfg.ClientSecret)
-	}
-	return p.exchangeOAuthToken(ctx, form)
+	return oauthTokenResponse{}, lastErr
 }
 
 func (p *Plugin) fetchGoogleUserInfo(ctx context.Context, accessToken string) (googleUserInfo, error) {

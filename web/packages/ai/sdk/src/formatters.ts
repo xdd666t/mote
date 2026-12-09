@@ -128,7 +128,7 @@ export function planBadgeTone(
 ): "accent" | "purple" | "warning" | "success" | "neutral" {
   const upper = (plan ?? "").toUpperCase();
   if (upper.includes("ULTRA") || upper.includes("FLAGSHIP")) return "warning";
-  if (upper.includes("TEAM") || upper.includes("ENTERPRISE") || upper.includes("BUSINESS")) return "purple";
+  if (upper.includes("TEAM") || upper.includes("ENTERPRISE") || upper.includes("BUSINESS") || upper.includes("NEON")) return "purple";
   if (upper.includes("PRO") || upper.includes("PLUS") || upper.includes("API")) return "accent";
   if (upper.includes("FREE") || upper.includes("TRIAL")) return "neutral";
   return "neutral";

@@ -9,7 +9,7 @@ import {
   type PlatformCardRenderContext,
 } from "@mote/ai-sdk";
 import { AccountCardFooter, AccountCardHeader, SortableCardShell } from "@mote/ai-workbench";
-import type { GeminiDesktopPayload, GeminiDesktopQuota, GeminiUsageWindow } from "./types";
+import { formatGeminiPlanBadge, type GeminiDesktopPayload, type GeminiDesktopQuota, type GeminiUsageWindow } from "./types";
 
 const WindowBar: React.FC<{
   readonly label: string;
@@ -48,7 +48,7 @@ export const GeminiDesktopAccountCard: React.FC<{
   const nowMs = ctx.nowMs ?? Date.now();
   const rawIdentity = p.profileName || p.email || account.displayName || account.identity || account.id;
   const displayTitle = maskIdentity(rawIdentity, ctx.privacyMode);
-  const planBadge = (account.projection?.planLabel || q?.userTier || p.planType || "FREE").toUpperCase();
+  const planBadge = formatGeminiPlanBadge(account.projection?.planLabel, q?.userTier, p.planType);
   const isWorkspace = Boolean(q?.isWorkspace ?? p.isWorkspace);
   const subtitle = [
     p.email && p.email !== rawIdentity ? maskIdentity(p.email, ctx.privacyMode) : undefined,

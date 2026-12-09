@@ -28,6 +28,7 @@ export function showUpdatePromptDialog(
     title: isForce ? "必须更新 Mote" : "发现 Mote 新版本",
     bare: true,
     dismissible: !isForce,
+    closeOnBackdrop: false,
     permanent: isForce,
     bindPage: false,
     onDismiss: () => {
