@@ -2,7 +2,6 @@ package antigravity
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -207,68 +206,4 @@ func (p *Plugin) inspectLocalAgyCLI(ctx context.Context, force bool) agyLocalIns
 		UsesConfiguredPath: configured != "" && resolved != "" && strings.EqualFold(filepath.Clean(configured), filepath.Clean(resolved)),
 		ResolvedPath:       resolved, Ready: ready, State: state, InstalledVersion: installedVer,
 	}
-}
-
-func (p *Plugin) detectInstalledIDEVersion() string {
-	if p.svc.Host != nil && p.svc.Host.IsolatedHost() {
-		return agDefaultIDEVersion
-	}
-	for _, root := range p.installRoots(context.Background()) {
-		for _, rel := range []string{
-			filepath.Join("resources", "app", "package.json"),
-			filepath.Join("Contents", "Resources", "app", "package.json"),
-			"package.json",
-		} {
-			if v := readJSONPackageVersion(filepath.Join(root, rel)); v != "" && semverAtLeast(v, agDefaultIDEVersion) {
-				return v
-			}
-		}
-	}
-	return agDefaultIDEVersion
-}
-
-func (p *Plugin) detectInstalledGoogleAuthLibVersion() string {
-	if p.svc.Host != nil && p.svc.Host.IsolatedHost() {
-		return agDefaultNodeClientVer
-	}
-	for _, root := range p.installRoots(context.Background()) {
-		for _, rel := range []string{
-			filepath.Join("resources", "app", "node_modules", "google-auth-library", "package.json"),
-			filepath.Join("Contents", "Resources", "app", "node_modules", "google-auth-library", "package.json"),
-			filepath.Join("node_modules", "google-auth-library", "package.json"),
-		} {
-			if v := readJSONPackageVersion(filepath.Join(root, rel)); v != "" {
-				return v
-			}
-		}
-	}
-	return agDefaultNodeClientVer
-}
-
-func readJSONPackageVersion(path string) string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	var doc struct {
-		Version string `json:"version"`
-	}
-	if json.Unmarshal(raw, &doc) != nil {
-		return ""
-	}
-	return strings.TrimSpace(doc.Version)
-}
-
-func semverAtLeast(candidate, minimum string) bool {
-	_, cVer, cOK := parseAgyCLIVersion([]byte(candidate))
-	_, mVer, mOK := parseAgyCLIVersion([]byte(minimum))
-	if !cOK || !mOK {
-		return false
-	}
-	for i := 0; i < 3; i++ {
-		if cVer[i] != mVer[i] {
-			return cVer[i] > mVer[i]
-		}
-	}
-	return true
 }

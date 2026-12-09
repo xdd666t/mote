@@ -52,7 +52,6 @@ type agyCLIQuotaError struct {
 	Code          string
 	Message       string
 	ValidationURL string
-	FallbackOK    bool
 }
 
 func (e *agyCLIQuotaError) Error() string { return e.Message }
@@ -103,17 +102,17 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 		binary = p.detectAgyCLIBinary()
 	}
 	if binary == "" {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_REQUIRED", Message: "未检测到本机官方 agy CLI", FallbackOK: true}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_REQUIRED", Message: "未检测到本机官方 agy CLI，Antigravity 仅支持通过 agy CLI 查额，请先安装或配置 agy 路径"}
 	}
 	if pl.PendingOAuth || creds.RefreshToken == "" {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_AUTH_REQUIRED", Message: "该账号缺少有效 refresh_token，请重新授权", FallbackOK: false}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_AUTH_REQUIRED", Message: "该账号缺少有效 refresh_token，请重新授权"}
 	}
 
 	select {
 	case agCLISemaphore <- struct{}{}:
 		defer func() { <-agCLISemaphore }()
 	case <-ctx.Done():
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_TIMEOUT", Message: ctx.Err().Error(), FallbackOK: false}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_TIMEOUT", Message: ctx.Err().Error()}
 	}
 
 	tmpHome, err := os.MkdirTemp("", "mote-agy-*")
@@ -124,7 +123,7 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 		}
 	}
 	if err != nil {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: "创建隔离目录失败: " + err.Error(), FallbackOK: false}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: "创建隔离目录失败: " + err.Error()}
 	}
 	defer os.RemoveAll(tmpHome)
 	_ = os.Chmod(tmpHome, 0o700)
@@ -147,13 +146,13 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 		proxySpec = p.svc.Proxy.ResolveEffectiveForAccount(PlatformID, acc.ID)
 	}
 	if proxySpec.FailClosed && proxySpec.Mode == spi.ProxyModeProfile && proxySpec.Host == "" {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_PROXY_MISSING", Message: "已开启 Fail-Closed 但绑定代理档案不存在", FallbackOK: false}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_PROXY_MISSING", Message: "已开启 Fail-Closed 但绑定代理档案不存在"}
 	}
 	bridgeURL := ""
 	if proxySpec.NeedsLocalBridge() {
 		br, brErr := proxy.StartLocalProxyBridge(proxySpec)
 		if brErr != nil {
-			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_PROXY_BRIDGE", Message: brErr.Error(), FallbackOK: false}
+			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_PROXY_BRIDGE", Message: brErr.Error()}
 		}
 		defer br.Close()
 		bridgeURL = br.ProxyURL()
@@ -168,7 +167,7 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 
 	profileDir := filepath.Join(tmpHome, ".gemini", "antigravity-cli")
 	if err = os.MkdirAll(profileDir, 0o700); err != nil {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: err.Error(), FallbackOK: false}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: err.Error()}
 	}
 	expSec := pl.TokenExpirySec
 	if expSec <= 0 {
@@ -190,14 +189,14 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 	credBytes, _ := json.Marshal(credMap)
 	tokenFile := filepath.Join(profileDir, agCLISessionFileName)
 	if err = persistence.AtomicWriteFile(tokenFile, credBytes, 0o600); err != nil {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: err.Error(), FallbackOK: false}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: err.Error()}
 	}
 
 	usageCtx, usageCancel := context.WithTimeout(ctx, agCLIUsageTimeout)
 	usageRes, usageErr := runner(usageCtx, binary, []string{"usage", "--json"}, tmpHome, extraEnv, removeEnv)
 	usageCancel()
 	if errors.Is(usageErr, context.DeadlineExceeded) {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_TIMEOUT", Message: "agy usage 超时", FallbackOK: true}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_TIMEOUT", Message: "agy usage 超时"}
 	}
 
 	quota, parseErr := parseAgyCLIUsageOutput(usageRes.Stdout, usageRes.Stderr, usageErr == nil && usageRes.ExitCode == 0)
@@ -210,9 +209,8 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 	}
 	if !verifyAgyCLIProfileIdentity(profileDir, acc.Identity) {
 		return nil, &agyCLIQuotaError{
-			Code:       "AGY_CLI_ISOLATION_MISMATCH",
-			Message:    "agy CLI 未确认使用隔离文件存储或运行身份与目标账号不一致，已拒绝写入以防串号",
-			FallbackOK: false,
+			Code:    "AGY_CLI_ISOLATION_MISMATCH",
+			Message: "agy CLI 未确认使用隔离文件存储或运行身份与目标账号不一致，已拒绝写入以防串号",
 		}
 	}
 
@@ -221,7 +219,7 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 		out.RenewedAccess, out.RenewedRef, out.RenewedIDTok, out.RenewedExpiry = renewed.access, renewed.refresh, renewed.idToken, renewed.expirySec
 	}
 
-	// 自动切号预核验/重置核验路径仅需权威配额桶，跳过耗时最高 12s 的 /credits 附加查询（旧 Credits 由 preservePreviousQuota 保留）。
+	// 低额/重置核验路径仅需权威配额桶，跳过耗时最高 12s 的 /credits 附加查询（旧 Credits 由 preservePreviousQuota 保留）。
 	if !spi.IsAutoVerifyRefresh(ctx) {
 		credCtx, credCancel := context.WithTimeout(ctx, agCLICreditsTimeout)
 		credRes, credErr := runner(credCtx, binary, []string{"-p", "/credits", "--output-format", "json", "--print-timeout", "10s"}, tmpHome, extraEnv, removeEnv)
@@ -260,13 +258,12 @@ func (p *Plugin) verifyAgyCLIVersionCached(ctx context.Context, runner agyCLIRun
 
 	var resultErr *agyCLIQuotaError
 	if verErr != nil || verRes.ExitCode != 0 {
-		return &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: "探测 agy CLI 版本失败", FallbackOK: true}
+		return &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: "探测 agy CLI 版本失败"}
 	}
 	if _, parsedVer, okVer := parseAgyCLIVersion(verRes.Stdout); !okVer || !isAgyCLIVersionCompatible(parsedVer) {
 		resultErr = &agyCLIQuotaError{
-			Code:       "ANTIGRAVITY_QUOTA_CLI_OUTDATED",
-			Message:    fmt.Sprintf("本机 agy CLI 版本过低（需 >= %d.%d.%d），请升级后再查额", agCLIMinMajor, agCLIMinMinor, agCLIMinPatch),
-			FallbackOK: true,
+			Code:    "ANTIGRAVITY_QUOTA_CLI_OUTDATED",
+			Message: fmt.Sprintf("本机 agy CLI 版本过低（需 >= %d.%d.%d），请升级后再查额", agCLIMinMajor, agCLIMinMinor, agCLIMinPatch),
 		}
 	}
 	if useCache {
@@ -314,14 +311,14 @@ func parseAgyCLIUsageOutput(stdout, stderr []byte, success bool) (*Quota, *agyCL
 		case strings.Contains(combined, "subscription_required") || strings.Contains(combined, "subscription required"):
 			return nil, &agyCLIQuotaError{Code: "SUBSCRIPTION_REQUIRED", Message: "当前账号需要有效订阅才能使用 Antigravity"}
 		case strings.Contains(combined, agCLIRegionRejection):
-			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_REGION_INELIGIBLE", Message: "当前出口地区不支持 Antigravity 服务", FallbackOK: true}
+			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_REGION_INELIGIBLE", Message: "当前出口地区不支持 Antigravity 服务"}
 		default:
 			detail := extractSanitizedAgyStderr(envelope.Error, stdout, stderr)
-			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_FAILED", Message: spi.NonEmptyOr(detail, "agy CLI 返回异常"), FallbackOK: true}
+			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_FAILED", Message: spi.NonEmptyOr(detail, "agy CLI 返回异常")}
 		}
 	}
 	if strings.TrimPrefix(strings.TrimSpace(envelope.Command.Name), "/") != "usage" {
-		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_INVALID_RESPONSE", Message: "agy usage 响应格式不匹配", FallbackOK: true}
+		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_INVALID_RESPONSE", Message: "agy usage 响应格式不匹配"}
 	}
 	q := &Quota{UpdatedAt: time.Now().UnixMilli()}
 	for _, grp := range envelope.Command.Data.Groups {

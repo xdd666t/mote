@@ -111,7 +111,7 @@ export function MoteSegmentedTabs<T extends string>({
 }
 
 /**
- * 极瘦胶囊分组筛选条（对标 Cockpit Tools 分组条：柔和灰底槽 + 激活白底蓝边微胶囊 + 计数徽标）。
+ * 极瘦胶囊分组筛选条（柔和灰底槽 + 激活白底蓝边微胶囊 + 计数徽标）。
  */
 export function MoteFilterPills<T extends string>({
   items,

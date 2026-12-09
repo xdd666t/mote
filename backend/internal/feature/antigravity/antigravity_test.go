@@ -219,129 +219,100 @@ func TestSmartRefreshConservativePresetsAndFloor(t *testing.T) {
 	}
 }
 
-func TestRefreshAccountViaMockCLIEnrichesTierFromLoadCodeAssist(t *testing.T) {
+func TestRefreshAccountEnforcesAgyCLIOnlyWithoutHTTPFallback(t *testing.T) {
 	p, _, root := newTestAntigravityPlugin(t)
-	if p.DailyURL != "https://daily-cloudcode-pa.googleapis.com" {
-		t.Fatalf("expected DailyURL https://daily-cloudcode-pa.googleapis.com, got %q", p.DailyURL)
+	ctx := context.Background()
+
+	// 1. Descriptor 与接口实现：彻底下线自动切号、任务续跑与唤醒能力
+	desc := p.Descriptor()
+	if !desc.AutoSwitchUnsupported || desc.SupportsWakeup || desc.SupportsTaskResume {
+		t.Fatalf("expected AutoSwitchUnsupported=true, SupportsWakeup=false, SupportsTaskResume=false, got %+v", desc)
+	}
+	var anyPlug any = p
+	if _, ok := anyPlug.(spi.AutoGuardCapable); ok {
+		t.Fatalf("antigravity Plugin must not implement AutoGuardCapable")
+	}
+	if _, ok := anyPlug.(spi.AutoGuardInspectCapable); ok {
+		t.Fatalf("antigravity Plugin must not implement AutoGuardInspectCapable")
+	}
+	if _, ok := anyPlug.(spi.CandidatePrewarmCapable); ok {
+		t.Fatalf("antigravity Plugin must not implement CandidatePrewarmCapable")
+	}
+	if _, ok := anyPlug.(spi.LivePreGuardSignalCapable); ok {
+		t.Fatalf("antigravity Plugin must not implement LivePreGuardSignalCapable")
+	}
+	if _, ok := anyPlug.(spi.TaskResumeCapable); ok {
+		t.Fatalf("antigravity Plugin must not implement TaskResumeCapable")
+	}
+	if _, ok := anyPlug.(spi.WakeupCapable); ok {
+		t.Fatalf("antigravity Plugin must not implement WakeupCapable")
 	}
 
-	var tierResp atomic.Value
-	tierResp.Store("g1-ultra-lite-tier")
-	var failCodeAssist atomic.Bool
-	var codeAssistCalls atomic.Int32
+	// 2. 即使缺少 SubscriptionTier、带 WithAutoVerifyRefresh 或 agy CLI 失败/缺失，也绝不发起任何 Token/HTTP 回退请求
+	var httpCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1internal:loadCodeAssist" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		codeAssistCalls.Add(1)
-		if failCodeAssist.Load() {
-			w.WriteHeader(http.StatusTooManyRequests)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"cloudaicompanionProject": "proj-ultra-lite",
-			"paidTier": map[string]any{
-				"id": tierResp.Load().(string),
-			},
-		})
+		httpCalls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	p.DailyURL = srv.URL
-	p.ProdURL = srv.URL
+	p.TokenURL = srv.URL + "/token"
+	p.UserURL = srv.URL + "/userinfo"
 
+	acc := spi.StoredAccount{
+		ID: "ag_cli_only", Platform: PlatformID, Identity: "cli@outlook.com",
+		CredentialsSealed: p.sealCredentials(Credentials{AccessToken: "ya29.valid", RefreshToken: "1//rt"}),
+		Payload:           hostenv.MustMarshalJSON(Payload{TokenExpirySec: time.Now().Unix() + 3600}),
+	}
+
+	// 2a. 缺少 agy CLI：直接报错，零 HTTP 请求
+	p.AgyBinaryOverride = filepath.Join(root, "missing-agy.exe")
+	if _, err := p.RefreshAccount(ctx, acc, true); err == nil {
+		t.Fatalf("expected error when agy CLI binary is missing")
+	}
+	if httpCalls.Load() != 0 {
+		t.Fatalf("expected zero HTTP calls when agy binary missing, got %d", httpCalls.Load())
+	}
+
+	// 2b. agy CLI 执行失败：直接报错，不回退 HTTP
 	fakeBin := filepath.Join(root, "agy.exe")
 	_ = os.WriteFile(fakeBin, []byte("fake"), 0o755)
 	p.AgyBinaryOverride = fakeBin
+	p.AgyRunner = func(_ context.Context, _ string, args []string, _ string, _ []string, _ []string) (process.CaptureResult, error) {
+		if len(args) > 0 && args[0] == "--version" {
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte("agy 1.5.25\n")}, nil
+		}
+		return process.CaptureResult{ExitCode: 1, Stderr: []byte("AGY_ERROR: upstream failed")}, nil
+	}
+	if _, err := p.RefreshAccount(spi.WithAutoVerifyRefresh(ctx), acc, true); err == nil {
+		t.Fatalf("expected error when agy usage fails")
+	}
+	if httpCalls.Load() != 0 {
+		t.Fatalf("expected zero HTTP calls when agy usage fails, got %d", httpCalls.Load())
+	}
+
+	// 2c. agy CLI 正常返回：不补充调用 loadCodeAssist，零 HTTP 请求
 	p.AgyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
 		if len(args) > 0 && args[0] == "--version" {
 			return process.CaptureResult{ExitCode: 0, Stdout: []byte("agy 1.5.25\n")}, nil
 		}
 		if len(args) > 0 && args[0] == "usage" {
 			logPath := filepath.Join(workDir, ".gemini", "antigravity-cli", "cli.log")
-			_ = os.WriteFile(logPath, []byte("composite_token_storage.go:12 Using file-based token storage\nserver_oauth.go:99 applyAuthResult: email=paid@outlook.com\n"), 0o600)
+			_ = os.WriteFile(logPath, []byte("composite_token_storage.go:12 Using file-based token storage\nserver_oauth.go:99 applyAuthResult: email=cli@outlook.com\n"), 0o600)
 			out := `{"status":"SUCCESS","command":{"name":"/usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.80,"reset_time":"2099-01-01T00:00:00Z"},{"id":"3p-weekly","window":"weekly","remaining_fraction":1.0,"reset_time":"2099-01-07T00:00:00Z"}]}]}}}`
 			return process.CaptureResult{ExitCode: 0, Stdout: []byte(out)}, nil
 		}
 		return process.CaptureResult{ExitCode: 1}, nil
 	}
-
-	acc := spi.StoredAccount{
-		ID: "ag_paid", Platform: PlatformID, Identity: "paid@outlook.com",
-		CredentialsSealed: p.sealCredentials(Credentials{AccessToken: "ya29.valid", RefreshToken: "1//rt"}),
-		Payload:           hostenv.MustMarshalJSON(Payload{TokenExpirySec: time.Now().Unix() + 3600}),
-	}
-
-	// 1. 首次刷新（缺少 SubscriptionTier）：应调用 loadCodeAssist 补齐 ULTRA LITE，并投影为 5X ULTRA
-	mut, err := p.RefreshAccount(context.Background(), acc, false)
+	mut, err := p.RefreshAccount(spi.WithAutoVerifyRefresh(ctx), acc, false)
 	if err != nil {
-		t.Fatalf("first RefreshAccount failed: %v", err)
+		t.Fatalf("RefreshAccount via agy CLI failed: %v", err)
 	}
 	var q Quota
-	if err := json.Unmarshal(mut.Quota, &q); err != nil {
-		t.Fatalf("unmarshal quota: %v", err)
+	if err := json.Unmarshal(mut.Quota, &q); err != nil || len(q.Buckets) != 2 {
+		t.Fatalf("unexpected quota from agy CLI: %s", string(mut.Quota))
 	}
-	if q.SubscriptionTier != "ULTRA LITE" || q.TierID != "g1-ultra-lite-tier" || q.ProjectID != "proj-ultra-lite" {
-		t.Fatalf("expected ULTRA LITE enriched via loadCodeAssist, got %+v", q)
-	}
-	if codeAssistCalls.Load() != 1 {
-		t.Fatalf("expected 1 loadCodeAssist call, got %d", codeAssistCalls.Load())
-	}
-	acc.Quota = mut.Quota
-	acc.Payload = mut.Payload
-	proj := p.ProjectAccount(acc, time.Now().UnixMilli())
-	if proj.PlanLabel != "ULTRA 5X" || proj.TierKey != "ULTRA_LITE" {
-		t.Fatalf("expected PlanLabel=ULTRA 5X TierKey=ULTRA_LITE, got %+v", proj)
-	}
-
-	// 2. 已有 SubscriptionTier 时的非强制刷新：不应重复请求 loadCodeAssist
-	p.cacheMu.Lock()
-	delete(p.qCache, acc.Identity)
-	p.cacheMu.Unlock()
-	mut2, err := p.RefreshAccount(context.Background(), acc, false)
-	if err != nil {
-		t.Fatalf("second non-force RefreshAccount failed: %v", err)
-	}
-	var q2 Quota
-	_ = json.Unmarshal(mut2.Quota, &q2)
-	if q2.SubscriptionTier != "ULTRA LITE" || codeAssistCalls.Load() != 1 {
-		t.Fatalf("expected preserved ULTRA LITE with no extra loadCodeAssist call, calls=%d q=%+v", codeAssistCalls.Load(), q2)
-	}
-
-	// 3. 手动强刷（force=true）：应重新同步套餐变化（如变更到 PRO）
-	tierResp.Store("g1-pro-tier")
-	mut3, err := p.RefreshAccount(context.Background(), acc, true)
-	if err != nil {
-		t.Fatalf("force RefreshAccount failed: %v", err)
-	}
-	var q3 Quota
-	_ = json.Unmarshal(mut3.Quota, &q3)
-	if q3.SubscriptionTier != "PRO" || q3.TierID != "g1-pro-tier" || codeAssistCalls.Load() != 2 {
-		t.Fatalf("expected updated PRO on force refresh, calls=%d q=%+v", codeAssistCalls.Load(), q3)
-	}
-	acc.Quota = mut3.Quota
-
-	// 4. loadCodeAssist 429 失败时：不阻断 CLI 查额，并保留已有套餐 PRO
-	failCodeAssist.Store(true)
-	mut4, err := p.RefreshAccount(context.Background(), acc, true)
-	if err != nil {
-		t.Fatalf("CLI refresh should not fail when loadCodeAssist returns 429: %v", err)
-	}
-	var q4 Quota
-	_ = json.Unmarshal(mut4.Quota, &q4)
-	if q4.SubscriptionTier != "PRO" {
-		t.Fatalf("expected preserved PRO when loadCodeAssist fails, got %+v", q4)
-	}
-
-	// 5. 开启 StrictCLIMode 后：严格禁止任何 loadCodeAssist HTTP 请求
-	failCodeAssist.Store(false)
-	_ = p.svc.Store.SavePlatformSettings(context.Background(), hostenv.MustMarshalJSON(Settings{StrictCLIMode: true}))
-	callsBefore := codeAssistCalls.Load()
-	if _, err := p.RefreshAccount(context.Background(), acc, true); err != nil {
-		t.Fatalf("strict CLI RefreshAccount failed: %v", err)
-	}
-	if codeAssistCalls.Load() != callsBefore {
-		t.Fatalf("expected zero loadCodeAssist calls in StrictCLIMode, got delta=%d", codeAssistCalls.Load()-callsBefore)
+	if httpCalls.Load() != 0 {
+		t.Fatalf("expected zero HTTP calls during agy CLI refresh, got %d", httpCalls.Load())
 	}
 }
 
@@ -578,7 +549,7 @@ func TestAntigravityMultiPoolSummaryDoesNotLetUnusedClaudeOverrideGemini(t *test
 	}
 }
 
-func TestAntigravityCLIAuthMarkersRedactionAndLoadCodeAssist401(t *testing.T) {
+func TestAntigravityCLIAuthMarkersAndRedaction(t *testing.T) {
 	// 1. New auth-required stderr markers ("not authenticated" / "you are not logged into antigravity")
 	for _, stderr := range []string{"Error: Not authenticated with Antigravity", "You are not logged into Antigravity. Run agy login."} {
 		_, qErr := parseAgyCLIUsageOutput(nil, []byte(stderr), false)
@@ -594,19 +565,6 @@ func TestAntigravityCLIAuthMarkersRedactionAndLoadCodeAssist401(t *testing.T) {
 		if strings.Contains(clean, leaked) {
 			t.Fatalf("sanitizeAgyDiagnosticText leaked %q in %q", leaked, clean)
 		}
-	}
-
-	// 3. loadCodeAssist HTTP 401 propagates UNAUTHENTICATED instead of swallowing as nil
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":{"code":401,"message":"Invalid Credentials"}}`))
-	}))
-	defer srv.Close()
-
-	p, _, _ := newTestAntigravityPlugin(t)
-	_, _, _, _, apiErr := p.loadCodeAssist(context.Background(), srv.URL, "ya29.expired", "", "u@gmail.com")
-	if apiErr == nil || apiErr.Code != http.StatusUnauthorized || apiErr.Reason != "UNAUTHENTICATED" {
-		t.Fatalf("expected 401 UNAUTHENTICATED from loadCodeAssist, got %+v", apiErr)
 	}
 }
 

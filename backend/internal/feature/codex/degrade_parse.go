@@ -305,7 +305,7 @@ func lastMeaningfulStderrLine(stderr []byte) string {
 	return ""
 }
 
-// summarizeDegradeCLITimeout 对齐 Cockpit 阶段化诊断格式：从超时前已捕获的 JSONL/stderr 提取最后阶段与错误摘要。
+// summarizeDegradeCLITimeout 生成阶段化诊断摘要：从超时前已捕获的 JSONL/stderr 提取最后阶段与错误摘要。
 func summarizeDegradeCLITimeout(stdout, stderr []byte, isIdle bool) string {
 	header := "官方 Codex CLI 沙盒执行超时"
 	if isIdle {

@@ -1,4 +1,4 @@
-import type { AutoSwitchGuardTunables, LiveQuotaWindowMeta } from "@mote/ai-sdk";
+import type { LiveQuotaWindowMeta } from "@mote/ai-sdk";
 
 export interface AntigravityPayload {
   readonly projectId?: string;
@@ -127,24 +127,10 @@ export const DefaultAntigravitySmartRefreshSettings: AntigravitySmartRefreshSett
   ...AntigravitySmartRefreshPresets.balanced,
 };
 
-export interface AntigravityAutoSwitchConfig extends AutoSwitchGuardTunables {
-  readonly alertEnabled: boolean;
-  readonly autoSwitchEnabled: boolean;
-  readonly claudeEnabled?: boolean;
-  readonly geminiEnabled?: boolean;
-  readonly geminiThreshold: number;
-  readonly claudeThreshold: number;
-  readonly scopeMode: "all" | "group" | "selected";
-  readonly candidateGroupId?: string;
-  readonly candidateAccountIds?: readonly string[];
-}
-
 export interface AntigravitySettings {
-  readonly autoSwitch?: AntigravityAutoSwitchConfig;
   readonly smartRefresh?: AntigravitySmartRefreshSettings;
   readonly syncIde?: boolean;
   readonly syncCli?: boolean;
-  readonly strictCliMode?: boolean;
 }
 
 export interface AgyCLIInstallStatus {

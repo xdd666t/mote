@@ -1,5 +1,13 @@
 # Changelog Archive (v0.1)
 
+## v0.1.85 (2026-12-09)
+- 新增：自动切号引擎升级为系统内核级实时文件监听与本地限流信号嗅探，支持黄区提前预热备用号令牌与高置信度零等待直切。
+- 新增：自动切号支持「回合结束切（默认） / 免重启热切 / 立即重启」三档执行模式，活跃生成回合不再被中途腰斩，未启动桌面端时自动走毫秒级热切。
+- 新增：自动切号面板接入后端权威接力顺位、备用号预热就绪标记与「演练」检测能力，并默认开启切号后任务自动续跑。
+- 优化：重构自动切号 Tab 界面布局，主开关置顶、移除冗余保存按钮、关闭时彻底折叠、默认收起高级护栏，统一全平台操作结构。
+- 优化：切号前快照升级为键级 SQLite 增量快照并改用原生进程优雅退出与外设并发同步，显著降低磁盘读写与切换黑屏耗时。
+- 修复：解决部分平台切号面板覆盖高级护栏配置、Antigravity 失效阈值项与默认开关错配、活跃号异常或归零未及时接管、任务续跑误判与隐私脱敏遗漏等问题。
+
 ## v0.1.83 (2026-12-08)
 - 优化：移除自动更新弹窗下载阶段进度条，避免状态切换时弹窗高度跳动
 - 新增：平台子页签「守护」更名为「自动切号」，并将 Codex 与 Antigravity 的「定时唤醒」拆分为独立子页签
@@ -272,7 +280,7 @@
 - 任务栏 AI 快捷切号浮层新增当前账号用量摘要条与一行式胶囊平台管理顶栏，并将全平台用量统计升级为独立原生弹窗：后端新增 PlatformUsageWindowHost 契约、UsageWindowManager 独立窗口宿主（/?view=platform-usage）及 aihub.openUsageWindow/closeUsageWindow/minimizeUsageWindow/maximizeUsageWindow RPC 与 aihub.usageWindowTarget 实时切换事件；前端将原内嵌用量弹窗重构为 PlatformUsageView + PlatformUsageWindowApp（主窗与任务栏浮层双端直开复用），删除旧内嵌弹窗壳，并新增 PopoverPlatformHeader 合并顶栏与 [⊞] 平台外露管理面板（与主窗同步）；改动 backend/internal/core/contract/desktop_ports.go、backend/internal/desktophost/usage_window*.go、taskbar_popover.go、backend/internal/feature/aihub/rpc_*.go、platform_usage_queries.go、backend/internal/app/background/runtime_graph.go、backend/cmd/mote-desktop/main.go 与 web/packages/feature/aihub-ui/src/popover/*、usage/*、AIHubPage.tsx、manifest.tsx 及相关单测。
 
 ## v0.1.7 (2026-12-06)
-- 修复 WorkBuddy 个人账号配额刷新报 BUDDY_RESOURCE_HTTP 404 错误：根因为对标 cockpit-tools 早期版本时将个人资源包三路接口误拼为 /v2/billing/meter/*（腾讯网关实际仅暴露 /billing/meter/get-user-resource-{summary,paid-packages,free-packages}，企业用量/用量通知/付费类型/签到接口继续保留 /v2），同步对齐 cockpit-tools PR #2988 将空字符串/纯空白 EnterpriseID 归一化为个人账号并持久化；改动文件：backend/internal/feature/aihub/workbuddy_resource_api.go、workbuddy_quota.go、workbuddy_local.go 及回归测试 aihub_antiban_hardening_test.go、aihub_safety_test.go、aihub_test.go。
+- 修复 WorkBuddy 个人账号配额刷新报 BUDDY_RESOURCE_HTTP 404 错误：根因为将个人资源包三路接口误拼为 /v2/billing/meter/*（腾讯网关实际仅暴露 /billing/meter/get-user-resource-{summary,paid-packages,free-packages}，企业用量/用量通知/付费类型/签到接口继续保留 /v2），同步将空字符串/纯空白 EnterpriseID 归一化为个人账号并持久化；改动文件：backend/internal/feature/aihub/workbuddy_resource_api.go、workbuddy_quota.go、workbuddy_local.go 及回归测试 aihub_antiban_hardening_test.go、aihub_safety_test.go、aihub_test.go。
 
 ## v0.1.6 (2026-12-06)
 - AI 额度与切号 7 平台多开深度隔离完善：新增底层进程原语（环境变量精确剔除、NtQueryInformationProcess 命令行匹配与窗口聚焦）、加密代理池与纯 Go 本地回环代理桥（支持 HTTP/HTTPS/SOCKS5/SOCKS5H 远端 DNS、零明文凭据注入、7 平台后台查额/刷新/签到/agy CLI 同源代理池与 Fail-Closed 出口国家门禁）、粘性设备指纹库（仅作用于实例隔离目录、绝不修改系统注册表）、Chromium WebRTC/DNS 防泄露与陈旧锁清理、停机权威 Token 回采、克隆/重置/预检/Qoder 一键初始化及前端多开隔离工作台与 3-Tab 配置弹窗。改动：backend/internal/core/process/*、backend/internal/feature/aihub/{proxy_*,fingerprint_*,instances_*,rpc_*,*_quota.go,*_checkin.go,runtime.go,types*.go,storage_types.go}、web/packages/feature/aihub-ui/src/{typesInstances.ts,AIHubInstanceActions.ts,AIHubViewModel.ts,AIHubPage.tsx,panels/InstancesPanel.tsx,dialogs/{ProxyPoolDialog,FingerprintVaultDialog,InstanceEditorDialog,AccountMetaDialog}.tsx,__tests__/AIHubMultiInstance.test.tsx}

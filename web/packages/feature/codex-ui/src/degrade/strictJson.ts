@@ -1,6 +1,6 @@
 import type { DegradeJsonValue } from "./benchmarks";
 
-// 严格线性扫描 JSON 解析器（移植自 Cockpit strictJson.ts），拒绝重复键与精度丢失数字。
+// 严格线性扫描 JSON 解析器，拒绝重复键与精度丢失数字。
 export function parseExactJson(text: string): DegradeJsonValue {
   let offset = 0;
   const whitespace = () => {

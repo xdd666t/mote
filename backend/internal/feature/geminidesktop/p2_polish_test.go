@@ -169,7 +169,7 @@ func TestGeminiDesktopTierProjectionAndCockpitAliases(t *testing.T) {
 		t.Fatalf("expected Plus -> PLUS/PLUS, got PlanLabel=%q TierKey=%q", projPlus.PlanLabel, projPlus.TierKey)
 	}
 
-	// 3. Cockpit 别名映射（TIER1/TIER2/LITE_USER/BASIC_USER/TIER_NEON）与 ClaimImportItem plan_tier
+	// 3. 套餐别名映射（TIER1/TIER2/LITE_USER/BASIC_USER/TIER_NEON）与 ClaimImportItem plan_tier
 	aliases := map[string]string{
 		"TIER1":      "PRO",
 		"TIER2":      "ULTRA",

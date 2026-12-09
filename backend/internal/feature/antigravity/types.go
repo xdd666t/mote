@@ -87,29 +87,6 @@ type Quota struct {
 	UpdatedAt        int64         `json:"updatedAt"`
 }
 
-type AutoSwitchConfig struct {
-	AlertEnabled          bool     `json:"alertEnabled"`
-	AutoSwitchEnabled     bool     `json:"autoSwitchEnabled"`
-	ClaudeEnabled         bool     `json:"claudeEnabled"`
-	GeminiEnabled         bool     `json:"geminiEnabled"`
-	GeminiThreshold       int      `json:"geminiThreshold"`
-	ClaudeThreshold       int      `json:"claudeThreshold"`
-	ScopeMode             string   `json:"scopeMode"`
-	CandidateGroupID      string   `json:"candidateGroupId,omitempty"`
-	CandidateAccountIDs   []string `json:"candidateAccountIds,omitempty"`
-	SelectionStrategy     string   `json:"selectionStrategy,omitempty"`     // fefo | max_quota | priority
-	ExecutionMode         string   `json:"executionMode,omitempty"`         // turn_boundary | immediate_restart
-	CooldownSeconds       int      `json:"cooldownSeconds,omitempty"`       // 10..600, 默认 30
-	UrgentBypassCooldown  *bool    `json:"urgentBypassCooldown,omitempty"`  // 默认 true
-	MinCandidateRemaining int      `json:"minCandidateRemaining,omitempty"` // 0..95
-	FailQuarantineMinutes int      `json:"failQuarantineMinutes,omitempty"` // 1..60, 默认 5
-	AutoResumeEnabled     *bool    `json:"autoResumeEnabled,omitempty"`
-	AutoResumeMode        string   `json:"autoResumeMode,omitempty"` // auto | direct_only | handoff_only
-	AutoResumePrompt      string   `json:"autoResumePrompt,omitempty"`
-	AutoResumeMaxRelays   int      `json:"autoResumeMaxRelays,omitempty"`
-	AutoResumeIncludeGit  *bool    `json:"autoResumeIncludeGit,omitempty"`
-}
-
 const MinSmartRefreshCooldownSec = 180
 
 type SmartRefreshSettings struct {
@@ -168,11 +145,9 @@ func TierSmartRefreshThresholds(cfg SmartRefreshSettings, tier string) (float64,
 }
 
 type Settings struct {
-	AutoSwitch    AutoSwitchConfig     `json:"autoSwitch"`
-	SmartRefresh  SmartRefreshSettings `json:"smartRefresh"`
-	SyncIDE       bool                 `json:"syncIde"`
-	SyncCLI       bool                 `json:"syncCli"`
-	StrictCLIMode bool                 `json:"strictCliMode"`
+	SmartRefresh SmartRefreshSettings `json:"smartRefresh"`
+	SyncIDE      bool                 `json:"syncIde"`
+	SyncCLI      bool                 `json:"syncCli"`
 }
 
 // AgyCLIInstallStatus 描述本机官方 agy CLI 探测与一键安装进度。
@@ -198,15 +173,7 @@ type AgyCLIInstallStatus struct {
 }
 
 func DefaultSettings() Settings {
-	resumeOn := true
 	return Settings{
-		AutoSwitch: AutoSwitchConfig{
-			ClaudeEnabled: true, GeminiEnabled: true,
-			GeminiThreshold: 15, ClaudeThreshold: 15, ScopeMode: "all",
-			SelectionStrategy: spi.AutoSwitchStrategyFEFO,
-			ExecutionMode:     spi.AutoSwitchExecTurnBoundary,
-			AutoResumeEnabled: &resumeOn,
-		},
 		SmartRefresh: PresetSmartRefreshSettings("balanced"),
 		SyncIDE:      true,
 		SyncCLI:      true,
@@ -214,26 +181,6 @@ func DefaultSettings() Settings {
 }
 
 func NormalizeSettings(in Settings) Settings {
-	if in.AutoSwitch.GeminiThreshold <= 0 || in.AutoSwitch.GeminiThreshold > 100 {
-		in.AutoSwitch.GeminiThreshold = 15
-	}
-	if in.AutoSwitch.ClaudeThreshold <= 0 || in.AutoSwitch.ClaudeThreshold > 100 {
-		in.AutoSwitch.ClaudeThreshold = 15
-	}
-	switch strings.ToLower(strings.TrimSpace(in.AutoSwitch.ScopeMode)) {
-	case "group", "selected":
-		in.AutoSwitch.ScopeMode = strings.ToLower(strings.TrimSpace(in.AutoSwitch.ScopeMode))
-	default:
-		in.AutoSwitch.ScopeMode = "all"
-	}
-	in.AutoSwitch.SelectionStrategy = spi.NormalizeAutoSwitchSelectionStrategy(in.AutoSwitch.SelectionStrategy)
-	in.AutoSwitch.ExecutionMode = spi.NormalizeAutoSwitchExecutionMode(in.AutoSwitch.ExecutionMode)
-	if in.AutoSwitch.AutoResumeEnabled == nil {
-		on := true
-		in.AutoSwitch.AutoResumeEnabled = &on
-	}
-	in.AutoSwitch.AutoResumeMode = spi.NormalizeTaskResumeMode(in.AutoSwitch.AutoResumeMode)
-	in.AutoSwitch.AutoResumeMaxRelays = spi.ClampTaskResumeMaxRelays(in.AutoSwitch.AutoResumeMaxRelays)
 	sr := &in.SmartRefresh
 	prof := strings.ToLower(strings.TrimSpace(sr.Profile))
 	if prof != "balanced" && prof != "sensitive" && prof != "conservative" && prof != "custom" {
@@ -292,12 +239,13 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		Subtitle:        "Google Antigravity 三端同步、官方 agy CLI 查额、智能刷新与用量分析",
 		Order:           20,
 		DefaultPinned:   true,
-		SupportsOAuth:   true,
-		SupportsUsage:   true,
-		SupportsLive:    true,
-		SupportsMulti:      true,
-		SupportsWakeup:     true,
-		SupportsTaskResume: true,
+		SupportsOAuth:         true,
+		SupportsUsage:         true,
+		SupportsLive:          true,
+		SupportsMulti:         true,
+		SupportsWakeup:        false,
+		SupportsTaskResume:    false,
+		AutoSwitchUnsupported: true,
 		PathKeys: []spi.PathKeySpec{
 			{Key: "antigravity", Label: "Antigravity Desktop 路径"},
 			{Key: "antigravity_ide", Label: "Antigravity IDE 路径"},

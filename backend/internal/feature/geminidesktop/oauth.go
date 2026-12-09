@@ -235,6 +235,7 @@ func (p *Plugin) finishOAuthCallback(ctx context.Context, pend *pendingOAuth, ra
 	var tok oauthTokenResponse
 	var usedSecret string
 	var tokErr error
+	var nonEmptySecretErr error
 	for _, sec := range secrets {
 		form := url.Values{
 			"code":          {code},
@@ -252,11 +253,17 @@ func (p *Plugin) finishOAuthCallback(ctx context.Context, pend *pendingOAuth, ra
 			usedSecret = sec
 			break
 		}
+		if sec != "" && nonEmptySecretErr == nil {
+			nonEmptySecretErr = tokErr
+		}
 		if !isRetriableOAuthClientError(errCode) {
 			break
 		}
 	}
 	if tokErr != nil {
+		if nonEmptySecretErr != nil && strings.Contains(tokErr.Error(), "client_secret is missing") {
+			tokErr = nonEmptySecretErr
+		}
 		if p.svc.OAuth != nil {
 			p.svc.OAuth.Finish(pend.LoginID, "failed", tokErr.Error())
 		}
@@ -343,6 +350,7 @@ func (p *Plugin) refreshAccessToken(ctx context.Context, creds Credentials) (oau
 		return oauthTokenResponse{}, err
 	}
 	var lastErr error
+	var nonEmptySecretErr error
 	for _, pair := range cands.Pairs {
 		form := url.Values{
 			"grant_type":    {"refresh_token"},
@@ -358,9 +366,15 @@ func (p *Plugin) refreshAccessToken(ctx context.Context, creds Credentials) (oau
 			return tok, nil
 		}
 		lastErr = reqErr
+		if pair.ClientSecret != "" && nonEmptySecretErr == nil {
+			nonEmptySecretErr = reqErr
+		}
 		if !isRetriableOAuthClientError(errCode) {
 			return oauthTokenResponse{}, reqErr
 		}
+	}
+	if nonEmptySecretErr != nil && lastErr != nil && strings.Contains(lastErr.Error(), "client_secret is missing") {
+		return oauthTokenResponse{}, nonEmptySecretErr
 	}
 	return oauthTokenResponse{}, lastErr
 }

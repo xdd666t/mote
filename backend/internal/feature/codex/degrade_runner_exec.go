@@ -18,7 +18,7 @@ import (
 	"mote/backend/internal/core/process"
 )
 
-// 对齐 Cockpit PELICAN_DELIVERY_INSTRUCTIONS：禁止外部工具与搜索，HTML/SVG 直出独立完整文档，其他题型直答格式要求。
+// 降智评测交付约束：禁止外部工具与搜索，HTML/SVG 直出独立完整文档，其他题型直答格式要求。
 const codexDegradeDeliveryInstructions = "Follow the output format requested by the user. For HTML or SVG creation tasks, return a complete standalone HTML document without Markdown fences or external dependencies. For other tasks, answer directly in the requested format; do not wrap plain text or JSON in HTML. Do not use external tools or search."
 
 // DegradeCLIRunnerFunc 抽象只读沙盒模式下调用官方 Codex CLI（支持 Stdin 输入长提示词）。

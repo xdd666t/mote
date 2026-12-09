@@ -163,4 +163,51 @@ func TestBinaryScanOAuthCandidatesMultiRetryAndOAuthClientsJSON(t *testing.T) {
 	if err != nil || cands.primary().ClientID != "99999999-ext.apps.googleusercontent.com" || cands.primary().ClientSecret != extSec {
 		t.Fatalf("expected oauth_clients.json match, got cands=%+v err=%v", cands, err)
 	}
+
+	// 3. 验证默认无配置且无 CustomClientPaths 时优先使用内置桌面端 OAuth 客户端（带解码 Secret），
+	//    即使本机 ~/Applications/Gemini.app 含其他内部 ClientID 且无明文 GOCSPX，也不会误发 403 restricted_client 或缺 secret。
+	macDecoyHome := t.TempDir()
+	decoyRes := filepath.Join(macDecoyHome, "Applications", "Gemini.app", "Contents", "Resources")
+	_ = os.MkdirAll(decoyRes, 0o755)
+	_ = os.WriteFile(
+		filepath.Join(decoyRes, "GoogleService-Info.plist"),
+		[]byte(`<plist><dict><key>CLIENT_ID</key><string>839509190550-2rlon2is770e9fuk252ven6rdneak3gm.apps.googleusercontent.com</string></dict></plist>`),
+		0o644,
+	)
+	var gotCID, gotSec string
+	defaultSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCID = r.FormValue("client_id")
+		gotSec = r.FormValue("client_secret")
+		if gotCID == defaultDesktopOAuthClientID && strings.HasPrefix(gotSec, "GOCSPX-") && len(gotSec) == 35 {
+			_, _ = w.Write([]byte(`{"access_token":"at-builtin","expires_in":3600}`))
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_request","error_description":"client_secret is missing."}`))
+	}))
+	defer defaultSrv.Close()
+
+	pBuiltin := New()
+	pBuiltin.TokenURL = defaultSrv.URL
+	pBuiltin.Init(spi.RuntimeServices{
+		Host: &hostenv.Env{
+			AppPaths: foundation.AppPaths{DataDir: t.TempDir()},
+			Home:     macDecoyHome,
+			Isolated: true,
+			Client:   defaultSrv.Client(),
+		},
+	})
+	session, err := pBuiltin.StartOAuth(context.Background(), spi.StartOAuthReq{})
+	if err != nil {
+		t.Fatalf("StartOAuth with builtin fallback failed: %v", err)
+	}
+	if !strings.Contains(session.AuthURL, "client_id="+defaultDesktopOAuthClientID) {
+		t.Fatalf("expected StartOAuth AuthURL to use builtin desktop client_id, got %s", session.AuthURL)
+	}
+	pBuiltin.ClearPendingOAuth()
+
+	tokBuiltin, err := pBuiltin.refreshAccessToken(context.Background(), Credentials{RefreshToken: "1//rt-builtin"})
+	if err != nil || tokBuiltin.AccessToken != "at-builtin" {
+		t.Fatalf("expected refreshAccessToken with builtin secret to succeed, tok=%+v err=%v cid=%q secLen=%d", tokBuiltin, err, gotCID, len(gotSec))
+	}
 }

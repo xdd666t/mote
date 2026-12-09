@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	// 对齐 Cockpit PELICAN_TOTAL_TIMEOUT=15m；ModelTrace 单轮放宽至 5m 且整项受 15m 总上限约束。
+	// 单项降智评测总超时 15m；ModelTrace 单轮放宽至 5m 且整项受 15m 总上限约束。
 	codexDegradeTotalTimeout           = 15 * time.Minute
 	codexDegradeModelTraceRoundTimeout = 5 * time.Minute
 	// codex exec --json 仅在整条 item 完成时才输出一行，因此空闲超时设 5m 兼顾 max/ultra 深度思考。

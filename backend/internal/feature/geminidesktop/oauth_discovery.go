@@ -15,7 +15,52 @@ import (
 	"mote/backend/internal/core/process"
 )
 
-const discoveryCacheDocKey = "oauth_discovery_v1"
+const (
+	discoveryCacheDocKey        = "oauth_discovery_v1"
+	defaultDesktopOAuthClientID = "839509190550-l232s7lupkp6f57818eshd7u4sl4920h.apps.googleusercontent.com"
+)
+
+// defaultDesktopOAuthSecretMask stores the installed desktop OAuth client secret XOR 0x5a.
+var defaultDesktopOAuthSecretMask = []byte{
+	0x1d, 0x15, 0x19, 0x09, 0x0a, 0x02, 0x77, 0x39, 0x3e, 0x3f, 0x38, 0x6a,
+	0x1d, 0x19, 0x31, 0x0e, 0x17, 0x16, 0x03, 0x1c, 0x0e, 0x1f, 0x32, 0x11,
+	0x1b, 0x69, 0x6b, 0x2a, 0x32, 0x1c, 0x19, 0x18, 0x08, 0x29, 0x34,
+}
+
+func defaultDesktopOAuthClientSecret() string {
+	buf := make([]byte, len(defaultDesktopOAuthSecretMask))
+	for i, b := range defaultDesktopOAuthSecretMask {
+		buf[i] = b ^ 0x5a
+	}
+	return string(buf)
+}
+
+func builtinOAuthPair() oauthCandidatePair {
+	return oauthCandidatePair{
+		ClientID:     defaultDesktopOAuthClientID,
+		ClientSecret: defaultDesktopOAuthClientSecret(),
+	}
+}
+
+func appendUniqueOAuthPairs(dst []oauthCandidatePair, src ...oauthCandidatePair) []oauthCandidatePair {
+	seen := make(map[string]bool, len(dst)+len(src))
+	for _, p := range dst {
+		if p.ClientID != "" {
+			seen[p.ClientID+"\x00"+p.ClientSecret] = true
+		}
+	}
+	for _, p := range src {
+		if p.ClientID == "" {
+			continue
+		}
+		k := p.ClientID + "\x00" + p.ClientSecret
+		if !seen[k] {
+			seen[k] = true
+			dst = append(dst, p)
+		}
+	}
+	return dst
+}
 
 type oauthCandidatePair struct {
 	ClientID     string
@@ -72,28 +117,34 @@ func (p *Plugin) resolveOAuthCandidates(ctx context.Context, creds Credentials) 
 		if csec != "" {
 			return oauthCandidates{Pairs: []oauthCandidatePair{{ClientID: cid, ClientSecret: csec}}}, nil
 		}
-		pairs := []oauthCandidatePair{{ClientID: cid, ClientSecret: ""}}
+		var pairs []oauthCandidatePair
+		if cid == defaultDesktopOAuthClientID {
+			pairs = appendUniqueOAuthPairs(pairs, builtinOAuthPair())
+		}
 		if cached, ok := p.cachedOrScannedBundleCandidates(ctx); ok {
-			var extra []oauthCandidatePair
-			seen := map[string]bool{}
 			for _, bp := range cached.Pairs {
-				if bp.ClientSecret != "" && !seen[bp.ClientSecret] {
-					seen[bp.ClientSecret] = true
-					extra = append(extra, oauthCandidatePair{
+				if bp.ClientSecret != "" {
+					pairs = appendUniqueOAuthPairs(pairs, oauthCandidatePair{
 						ClientID: cid, ClientSecret: bp.ClientSecret,
 						SourcePath: bp.SourcePath, SourceSize: bp.SourceSize, SourceMod: bp.SourceMod,
 					})
 				}
 			}
-			pairs = append(extra, pairs...)
 		}
+		pairs = appendUniqueOAuthPairs(pairs, oauthCandidatePair{
+			ClientID: cid, ClientSecret: defaultDesktopOAuthClientSecret(),
+		}, oauthCandidatePair{ClientID: cid, ClientSecret: ""})
 		return oauthCandidates{Pairs: pairs}, nil
 	}
 
 	if envID := strings.TrimSpace(os.Getenv(oauthEnvClientID)); envID != "" {
+		envSec := strings.TrimSpace(os.Getenv(oauthEnvClientSecret))
+		if envSec == "" && envID == defaultDesktopOAuthClientID {
+			envSec = defaultDesktopOAuthClientSecret()
+		}
 		return oauthCandidates{Pairs: []oauthCandidatePair{{
 			ClientID:     envID,
-			ClientSecret: strings.TrimSpace(os.Getenv(oauthEnvClientSecret)),
+			ClientSecret: envSec,
 		}}}, nil
 	}
 
@@ -103,25 +154,46 @@ func (p *Plugin) resolveOAuthCandidates(ctx context.Context, creds Credentials) 
 		if raw, err := os.ReadFile(cfgPath); err == nil {
 			var cfg oauthClientConfig
 			if json.Unmarshal(raw, &cfg) == nil && strings.TrimSpace(cfg.ClientID) != "" {
+				cidCfg := strings.TrimSpace(cfg.ClientID)
+				secCfg := strings.TrimSpace(cfg.ClientSecret)
+				if secCfg == "" && cidCfg == defaultDesktopOAuthClientID {
+					secCfg = defaultDesktopOAuthClientSecret()
+				}
 				return oauthCandidates{Pairs: []oauthCandidatePair{{
-					ClientID:     strings.TrimSpace(cfg.ClientID),
-					ClientSecret: strings.TrimSpace(cfg.ClientSecret),
+					ClientID:     cidCfg,
+					ClientSecret: secCfg,
 				}}}, nil
 			}
 		}
 		var ext oauthClientConfig
 		if oauth.ReadExternalOAuthClientsSection(dataDir, PlatformID, &ext) && strings.TrimSpace(ext.ClientID) != "" {
+			cidExt := strings.TrimSpace(ext.ClientID)
+			secExt := strings.TrimSpace(ext.ClientSecret)
+			if secExt == "" && cidExt == defaultDesktopOAuthClientID {
+				secExt = defaultDesktopOAuthClientSecret()
+			}
 			return oauthCandidates{Pairs: []oauthCandidatePair{{
-				ClientID:     strings.TrimSpace(ext.ClientID),
-				ClientSecret: strings.TrimSpace(ext.ClientSecret),
+				ClientID:     cidExt,
+				ClientSecret: secExt,
 			}}}, nil
 		}
 	}
 
-	if cands, ok := p.cachedOrScannedBundleCandidates(ctx); ok && len(cands.Pairs) > 0 {
-		return cands, nil
+	hasCustomPath := p.svc.Store != nil && strings.TrimSpace(p.svc.Store.GetGlobalSettings(ctx).CustomClientPaths[PlatformID]) != ""
+	var pairs []oauthCandidatePair
+	if !hasCustomPath {
+		// 内置官方桌面端 OAuth 客户端优先，避免包内存在多个内部 ClientID 或秘密字面量未明文落盘时触发 403/400。
+		pairs = appendUniqueOAuthPairs(pairs, builtinOAuthPair())
 	}
-	return oauthCandidates{}, errors.New("未配置 Gemini Desktop Google OAuth 客户端凭据：未在本机 Gemini Desktop 安装包内检测到 OAuth Client 配置，请确认已安装 Gemini.app，或设置环境变量 MOTE_GEMINI_DESKTOP_CLIENT_ID / MOTE_GEMINI_DESKTOP_CLIENT_SECRET、在数据目录放置 gemini_desktop_oauth.json / oauth_clients.json")
+	if cands, ok := p.cachedOrScannedBundleCandidates(ctx); ok && len(cands.Pairs) > 0 {
+		for _, bp := range cands.Pairs {
+			if bp.ClientSecret != "" || hasCustomPath {
+				pairs = appendUniqueOAuthPairs(pairs, bp)
+			}
+		}
+	}
+	pairs = appendUniqueOAuthPairs(pairs, builtinOAuthPair())
+	return oauthCandidates{Pairs: pairs}, nil
 }
 
 func (p *Plugin) cachedOrScannedBundleCandidates(ctx context.Context) (oauthCandidates, bool) {

@@ -79,12 +79,12 @@ func TestAntigravityLoopbackDebugPortPreservationAndStderrRedaction(t *testing.T
 
 	// stderr 脱敏与 auth required 检测
 	_, cliErr := parseAgyCLIUsageOutput(nil, []byte("AGY_ERROR: failed via http://alice:secret@127.0.0.1:7890 with Bearer ya29.supersecrettoken12345"), false)
-	if cliErr == nil || !cliErr.FallbackOK || strings.Contains(cliErr.Message, "secret") || strings.Contains(cliErr.Message, "ya29.") {
-		t.Fatalf("expected redacted fallback error, got %+v", cliErr)
+	if cliErr == nil || cliErr.Code != "ANTIGRAVITY_QUOTA_CLI_FAILED" || strings.Contains(cliErr.Message, "secret") || strings.Contains(cliErr.Message, "ya29.") {
+		t.Fatalf("expected redacted CLI failure error, got %+v", cliErr)
 	}
 	_, authErr := parseAgyCLIUsageOutput(nil, []byte("Error: authentication required, please login again"), false)
-	if authErr == nil || authErr.Code != "ANTIGRAVITY_QUOTA_AUTH_REQUIRED" || authErr.FallbackOK {
-		t.Fatalf("expected ANTIGRAVITY_QUOTA_AUTH_REQUIRED non-fallback, got %+v", authErr)
+	if authErr == nil || authErr.Code != "ANTIGRAVITY_QUOTA_AUTH_REQUIRED" {
+		t.Fatalf("expected ANTIGRAVITY_QUOTA_AUTH_REQUIRED, got %+v", authErr)
 	}
 	if formatAntigravityDisplayTier("ULTRA LITE") != "ULTRA 5X" || formatAntigravityDisplayTier("ULTRA") != "ULTRA 20X" {
 		t.Fatalf("unexpected tier formatting: %q / %q", formatAntigravityDisplayTier("ULTRA LITE"), formatAntigravityDisplayTier("ULTRA"))

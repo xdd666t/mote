@@ -8,12 +8,10 @@ import {
   planBadgeTone,
   quotaTone,
   useAIStore,
-  type PlatformAutoGuardRenderContext,
   type PlatformOverviewBodyContext,
   type PlatformSettingsRenderContext,
   type PlatformToolbarRenderContext,
 } from "@mote/ai-sdk";
-import { AutoGuardNumberField, AutoGuardToggleRow } from "@mote/ai-workbench";
 import { AntigravityCliFloatingCard } from "./AntigravityCliFloatingCard";
 import { formatAntigravityTier, getEffectiveAntigravityQuota } from "./antigravityHelpers";
 import type {
@@ -160,98 +158,6 @@ export const FloatingAntigravityBody: React.FC<{
         </div>
       )}
     </>
-  );
-};
-
-export const AntigravityAutoGuardSection: React.FC<{
-  readonly ctx: PlatformAutoGuardRenderContext<AntigravitySettings>;
-}> = ({ ctx }) => {
-  const autoSwitch = ctx.settings.autoSwitch;
-  // 与后端 DefaultSettings 严格一致：Claude / Gemini 默认均启用监控，关闭对应模型族时阈值框 0px 隐藏。
-  const claudeEnabled = autoSwitch?.claudeEnabled !== false;
-  const geminiEnabled = autoSwitch?.geminiEnabled !== false;
-  const claudeThreshold = autoSwitch?.claudeThreshold ?? 15;
-  const geminiThreshold = autoSwitch?.geminiThreshold ?? 15;
-
-  const fallbackSave = (patch: Record<string, unknown>) => {
-    void ctx.onSave({
-      ...ctx.settings,
-      autoSwitch: {
-        alertEnabled: true,
-        autoSwitchEnabled: false,
-        claudeEnabled,
-        geminiEnabled,
-        claudeThreshold,
-        geminiThreshold,
-        scopeMode: "all",
-        ...(autoSwitch ?? {}),
-        ...patch,
-      },
-    });
-  };
-
-  const patchImmediate = (patch: Record<string, unknown>) => {
-    if (ctx.onPatchImmediate) ctx.onPatchImmediate(patch);
-    else fallbackSave(patch);
-  };
-
-  const patchDebounced = (patch: Record<string, unknown>) => {
-    if (ctx.onPatchDebounced) ctx.onPatchDebounced(patch);
-    else fallbackSave(patch);
-  };
-
-  return (
-    <div className="flex flex-col gap-2.5" data-testid="ag-autoguard-thresholds">
-      <div className="grid gap-2 sm:grid-cols-2">
-        <div
-          className="flex flex-col gap-2 rounded-[8px] p-2.5"
-          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
-        >
-          <AutoGuardToggleRow
-            title="监控 Claude 模型族"
-            desc="低于阈值时自动接管"
-            checked={claudeEnabled}
-            onChange={(v) => patchImmediate({ claudeEnabled: v })}
-          />
-          {claudeEnabled && (
-            <AutoGuardNumberField
-              label="Claude 触发阈值 (%)"
-              value={claudeThreshold}
-              min={1}
-              max={90}
-              onChange={(v) => patchDebounced({ claudeThreshold: v })}
-            />
-          )}
-        </div>
-
-        <div
-          className="flex flex-col gap-2 rounded-[8px] p-2.5"
-          style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
-        >
-          <AutoGuardToggleRow
-            title="监控 Gemini 模型族"
-            desc="低于阈值时自动接管"
-            checked={geminiEnabled}
-            onChange={(v) => patchImmediate({ geminiEnabled: v })}
-          />
-          {geminiEnabled && (
-            <AutoGuardNumberField
-              label="Gemini 触发阈值 (%)"
-              value={geminiThreshold}
-              min={1}
-              max={90}
-              onChange={(v) => patchDebounced({ geminiThreshold: v })}
-            />
-          )}
-        </div>
-      </div>
-
-      {!claudeEnabled && !geminiEnabled && (
-        <div className="text-[11px]" style={{ color: "var(--mote-warning)" }}>
-          请至少开启一个模型族监控，否则配额下降时不会触发自动切号。
-        </div>
-      )}
-    </div>
   );
 };
 

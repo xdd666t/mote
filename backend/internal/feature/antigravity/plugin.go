@@ -22,8 +22,6 @@ type Plugin struct {
 	svc               spi.RuntimeServices
 	TokenURL          string
 	UserURL           string
-	DailyURL          string
-	ProdURL           string
 	OAuthClientID     string
 	OAuthClientSecret string
 
@@ -31,7 +29,6 @@ type Plugin struct {
 	AgyManifestBaseURL   string
 	AgyAllowLoopbackTest bool
 	AgyRunner            agyCLIRunner
-	TaskResumeRunner     agTaskResumeRunnerFunc
 
 	oauthDiscoveryMu   sync.Mutex
 	discoveredID       string
@@ -90,24 +87,16 @@ var (
 	_ spi.RefreshFilterCapable   = (*Plugin)(nil)
 	_ spi.UsageCycleCapable      = (*Plugin)(nil)
 	_ spi.UsageModelGroupCapable = (*Plugin)(nil)
-	_ spi.AutoGuardCapable          = (*Plugin)(nil)
-	_ spi.AutoGuardInspectCapable   = (*Plugin)(nil)
 	_ spi.LocalActivityWatchCapable = (*Plugin)(nil)
-	_ spi.CandidatePrewarmCapable   = (*Plugin)(nil)
-	_ spi.LivePreGuardSignalCapable = (*Plugin)(nil)
-	_ spi.TaskResumeCapable         = (*Plugin)(nil)
 	_ spi.TransferCapable        = (*Plugin)(nil)
 	_ spi.SettingsCapable        = (*Plugin)(nil)
 	_ spi.CustomRPCCapable       = (*Plugin)(nil)
-	_ spi.WakeupCapable          = (*Plugin)(nil)
 )
 
 func New() *Plugin {
 	return &Plugin{
 		TokenURL:   "https://oauth2.googleapis.com/token",
 		UserURL:    "https://www.googleapis.com/oauth2/v2/userinfo",
-		DailyURL:   "https://daily-cloudcode-pa.googleapis.com",
-		ProdURL:    "https://cloudcode-pa.googleapis.com",
 		qCache:     make(map[string]cachedQuota),
 		reconciles: make(map[string]usage.LiveReconcileRecord),
 	}
@@ -520,12 +509,6 @@ func (p *Plugin) SanitizeExportAccount(acc spi.PortableAccount, mode string) spi
 		acc.Credentials = nil
 	}
 	return acc
-}
-
-// WakeupAccount 通过官方 agy CLI 或轻量刷新激活账号配额周期窗口。
-func (p *Plugin) WakeupAccount(ctx context.Context, acc spi.StoredAccount, _ string) error {
-	_, err := p.RefreshAccount(ctx, acc, true)
-	return err
 }
 
 func (p *Plugin) userDataDirs() []string {

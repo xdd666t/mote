@@ -79,6 +79,15 @@ func (c *Coordinator) tickWakeupTasks(ctx context.Context) {
 		if !t.Enabled {
 			continue
 		}
+		if c.host != nil {
+			plug, ok := c.host.Plugin(t.Platform)
+			if !ok || !plug.Descriptor().SupportsWakeup {
+				continue
+			}
+			if _, okW := plug.(spi.WakeupCapable); !okW {
+				continue
+			}
+		}
 		if t.LastRunAt > 0 && nowMs-t.LastRunAt < 2*60*1000 {
 			continue
 		}

@@ -1,4 +1,3 @@
-import { MoteSwitch } from "@mote/core-design-system";
 import type { AIPlatformClientPlugin } from "@mote/ai-sdk";
 import { formatLiveQuotaTooltip, maskIdentity } from "@mote/ai-sdk";
 import { AntigravityAccountCard } from "./AntigravityAccountCard";
@@ -7,7 +6,6 @@ import { AntigravityIcon } from "./AntigravityIcon";
 import { AntigravityInlineAlertActions } from "./AntigravityInlineAlertActions";
 import {
   ActiveAntigravitySummary,
-  AntigravityAutoGuardSection,
   AntigravityFloatingHost,
   AntigravityLinkageSection,
   FloatingAntigravityBody,
@@ -55,7 +53,7 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
   ],
   shortHint: "Google",
   localImportDesc:
-    "自动读取系统凭据库 (Windows 凭据管理器 / macOS Keychain / Linux 密钥环)、~/.gemini 令牌或 IDE state.vscdb，导入后自动同步 Cloud Code 配额。",
+    "自动读取系统凭据库 (Windows 凭据管理器 / macOS Keychain / Linux 密钥环)、~/.gemini 令牌或 IDE state.vscdb，导入后通过官方 agy CLI 同步配额。",
   tokenImportPlaceholder: "粘贴 Google refresh_token (1//...) 或 JSON 对象/数组批量导入",
   oauthButtonLabel: "Google OAuth 浏览器授权",
   supportsManualOAuthCallback: true,
@@ -170,28 +168,20 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
   renderOverviewActiveBody: (ctx) => <ActiveAntigravitySummary ctx={ctx} />,
   renderTaskbarFloatingBody: (ctx) => <FloatingAntigravityBody ctx={ctx} />,
   renderFloatingExtra: (ctx) => <AntigravityFloatingHost ctx={ctx} />,
-  renderAutoGuardSection: (ctx) => <AntigravityAutoGuardSection ctx={ctx} />,
   renderLinkageSettingsSection: (ctx) => <AntigravityLinkageSection ctx={ctx} />,
   renderRefreshStrategyExtra: ({ settings, disabled, onChange }) => (
     <div className="flex flex-col gap-3">
       <div
-        className="flex items-center justify-between gap-3 rounded-[12px] p-3.5"
+        data-testid="antigravity-cli-only-notice"
+        className="rounded-[12px] p-3.5"
         style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
       >
-        <div>
-          <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-            Antigravity 仅使用官方 agy CLI 查额（严格模式）
-          </div>
-          <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-            默认后台永不回退 HTTP；开启后连手动单刷也严格仅走 agy CLI
-          </div>
+        <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+          Antigravity 仅使用官方 agy CLI 查额
         </div>
-        <MoteSwitch
-          checked={Boolean(settings.strictCliMode)}
-          disabled={disabled}
-          onChange={(strictCliMode) => onChange({ ...settings, strictCliMode })}
-          ariaLabel="Antigravity 仅使用官方 agy CLI 查额"
-        />
+        <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          已强制锁定通过官方 agy CLI 隔离通道拉取配额，绝不直连或回退至 Cloud Code 内部接口
+        </div>
       </div>
       <AntigravitySmartRefreshCard
         value={settings.smartRefresh ?? DefaultAntigravitySmartRefreshSettings}
@@ -205,7 +195,6 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
     if (mode === "hybrid") {
       return {
         ...current,
-        strictCliMode: false,
         smartRefresh: {
           ...DefaultAntigravitySmartRefreshSettings,
           ...AntigravitySmartRefreshPresets.balanced,
@@ -217,7 +206,6 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
     if (mode === "remote_first") {
       return {
         ...current,
-        strictCliMode: false,
         smartRefresh: {
           ...DefaultAntigravitySmartRefreshSettings,
           ...AntigravitySmartRefreshPresets.sensitive,
@@ -228,7 +216,6 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
     }
     return {
       ...current,
-      strictCliMode: false,
       smartRefresh: { ...baseSmart, enabled: false },
     };
   },

@@ -25,6 +25,7 @@ func buildOAuthCandidatePairs(hits []oauthFileHit) (oauthCandidates, bool) {
 	}
 	var pairs []oauthCandidatePair
 	seenPair := make(map[string]bool)
+	hasSecretForCID := make(map[string]bool)
 	addPair := func(cid, sec, srcPath string, sz, mod int64) {
 		if cid == "" {
 			return
@@ -34,6 +35,9 @@ func buildOAuthCandidatePairs(hits []oauthFileHit) (oauthCandidates, bool) {
 			return
 		}
 		seenPair[k] = true
+		if sec != "" {
+			hasSecretForCID[cid] = true
+		}
 		pairs = append(pairs, oauthCandidatePair{
 			ClientID: cid, ClientSecret: sec,
 			SourcePath: srcPath, SourceSize: sz, SourceMod: mod,
@@ -68,10 +72,12 @@ func buildOAuthCandidatePairs(hits []oauthFileHit) (oauthCandidates, bool) {
 			}
 		}
 	}
-	// 3. 无 secret 兜底（兼容 iOS / public PKCE client）
+	// 3. 无 secret 兜底（仅对未匹配到任何 secret 的 ClientID 保留 public PKCE 尝试）
 	for _, ch := range allCIDs {
 		for _, cid := range ch.CIDs {
-			addPair(cid, "", ch.Path, ch.Size, ch.Mod)
+			if !hasSecretForCID[cid] {
+				addPair(cid, "", ch.Path, ch.Size, ch.Mod)
+			}
 		}
 	}
 	if len(pairs) == 0 {

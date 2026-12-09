@@ -3,7 +3,6 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -470,30 +469,7 @@ func (p *Plugin) FindResetDueWindow(_ context.Context, acc spi.StoredAccount, no
 	return "", 0, false
 }
 
-func (p *Plugin) NeedsLowQuotaPreGuardVerify(ctx context.Context, acc spi.StoredAccount, nowMs int64) (string, bool) {
-	cfg := p.loadSettings(ctx).AutoSwitch
-	if !cfg.AutoSwitchEnabled && !cfg.AlertEnabled {
-		return "", false
-	}
-	q := decodeQuota(acc)
-	if q == nil || q.IsForbidden {
-		return "", false
-	}
-	if matchAGAuthoritativeLowReason(q, cfg, nowMs) != "" {
-		return "", false
-	}
-	for _, b := range q.Buckets {
-		if b.Live == nil || !b.Live.Projected {
-			continue
-		}
-		th, ok := resolveAGBucketGuardThreshold(b, cfg)
-		if !ok {
-			continue
-		}
-		if b.Percentage <= th {
-			return fmt.Sprintf("%s 实时推算余量 %d%% ≤ 预警阈值 %d%%（远端核验）", spi.NonEmptyOr(b.Label, b.Key), b.Percentage, th), true
-		}
-	}
+func (p *Plugin) NeedsLowQuotaPreGuardVerify(_ context.Context, _ spi.StoredAccount, _ int64) (string, bool) {
 	return "", false
 }
 

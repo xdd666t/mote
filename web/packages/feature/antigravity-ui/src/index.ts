@@ -11,7 +11,6 @@ export { AntigravityCliFloatingCard } from "./AntigravityCliFloatingCard";
 export { AntigravitySmartRefreshCard } from "./AntigravitySmartRefreshCard";
 export {
   ActiveAntigravitySummary,
-  AntigravityAutoGuardSection,
   AntigravityLinkageSection,
   FloatingAntigravityBody,
 } from "./AntigravityOverviewAndFloating";

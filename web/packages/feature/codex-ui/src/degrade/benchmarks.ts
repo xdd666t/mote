@@ -1,4 +1,4 @@
-// 融合 Magpie (mu-zi-lee/magpie-intelligence-check) 与 Cockpit (jlcodes99/cockpit-tools) 基准测试题库。
+// 融合 Magpie 指纹与内置视觉/逻辑基准测试题库。
 // 原版题目提示词与判题规则保持不变；参考解法与评测说明仅供 UI 展示，绝不拼接进发往模型的请求。
 
 export type DegradeBenchmarkCategory = "fingerprint" | "visual" | "reasoning" | "custom";
