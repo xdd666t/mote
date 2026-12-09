@@ -7,6 +7,8 @@ export { CodexAccountCard } from "./CodexAccountCard";
 export { CodexDetailBody } from "./CodexDetailBody";
 export { CodexWakeupDialog, CODEX_WAKEUP_MODEL_PRESETS } from "./CodexWakeupDialog";
 export { CodexWakeupToolbarExtra } from "./CodexWakeupToolbarExtra";
+export { CodexDegradeHost } from "./degrade/CodexDegradeHost";
+export { CodexDegradeToolbarButton } from "./degrade/CodexDegradeToolbarButton";
 export {
   ActiveCodexSummary,
   CodexApiKeyImportForm,

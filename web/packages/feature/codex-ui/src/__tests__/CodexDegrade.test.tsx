@@ -1,0 +1,606 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AppEnvironmentProvider, type BackendClient } from "@mote/app-desktop-ipc";
+import type { OperationTraceManager } from "@mote/core-persistence";
+import {
+  clearAIPlatformPlugins,
+  registerAIPlatformPlugin,
+  type PlatformSnapshot,
+} from "@mote/ai-sdk";
+import { AIStoreBoundary, StandardPlatformWorkbench } from "@mote/ai-workbench";
+import { CodexDegradeHost } from "../degrade/CodexDegradeHost";
+import { CodexWakeupToolbarExtra } from "../CodexWakeupToolbarExtra";
+import { gradeDegradeReply } from "../degrade/scoring";
+import { analyzeModelTraceOutputs, loadModelTraceBank } from "../degrade/modeltraceCore";
+import { buildDegradeSandboxDocument } from "../degrade/previewSandbox";
+import { resetCodexDegradeStoreForTest } from "../degrade/useCodexDegradeStore";
+import { codexAIPlugin } from "../plugin";
+import type { CodexDegradeBatch, CodexPayload, CodexQuota, CodexSettings } from "../types";
+
+afterEach(() => {
+  cleanup();
+  clearAIPlatformPlugins();
+  resetCodexDegradeStoreForTest();
+});
+
+function createTestEnv(customHandler?: (method: string, params: unknown) => unknown) {
+  const traceState = new Map<string, string>();
+  const traceManager = {
+    get: (k: string) => traceState.get(k) ?? "",
+    set: (k: string, v: string) => {
+      traceState.set(k, v);
+    },
+    subscribe: () => () => {},
+  } as unknown as OperationTraceManager;
+
+  const callMock = vi.fn(async (method: string, params: unknown) => {
+    if (customHandler) {
+      const custom = customHandler(method, params);
+      if (custom !== undefined) return custom;
+    }
+    switch (method) {
+      case "codex.wakeupCliStatus":
+        return { available: true, version: "0.172.0", source: "mote_managed" };
+      case "codex.degradeActive":
+        return { batch: null };
+      case "codex.degradeCleanupExpired":
+        return { deletedCount: 0 };
+      case "codex.degradeRetentionGet":
+        return { days: 7 };
+      case "codex.degradeHistory":
+        return { items: [], hasMore: false, total: 0 };
+      case "ai.getOverview":
+        return {
+          globalSettings: {
+            privacyMode: false,
+            autoRefreshEnabled: true,
+            autoRefreshIntervalMin: 5,
+            wakeupRiskAccepted: false,
+            customClientPaths: {},
+          },
+          platforms: [],
+          recycledCount: 0,
+        };
+      case "ai.getPlatformSnapshot":
+        return makeTestSnapshot();
+      default:
+        return {};
+    }
+  });
+
+  const backend = {
+    call: callMock,
+    subscribe: () => () => {},
+    getState: () => ({ connected: true }),
+  } as unknown as BackendClient;
+
+  return { backend, traceManager, callMock };
+}
+
+function makeTestSnapshot(): PlatformSnapshot<CodexPayload, CodexQuota, CodexSettings> {
+  const nowMs = Date.now();
+  const acc = {
+    id: "acc-deg-1",
+    platform: "codex",
+    identity: "tester@example.com",
+    displayName: "测试空间",
+    status: "active",
+    priority: 0,
+    requiresReauth: false,
+    hasCredentials: true,
+    projection: {
+      id: "acc-deg-1",
+      platform: "codex",
+      title: "tester@example.com",
+      subtitle: "测试空间",
+      planLabel: "TEAM",
+      tierKey: "ENTERPRISE",
+      health: "healthy" as const,
+      score: 100,
+      primaryMetric: "5h 100%",
+      searchHaystack: "tester@example.com",
+      canRefresh: true,
+      canSwitch: true,
+      canCheckin: false,
+      eligibleForAuto: true,
+    },
+    payload: { authMode: "oauth" as const, planType: "team", accountName: "测试空间" },
+    quota: {
+      hourlyPercentage: 100,
+      hourlyPresent: true,
+      hourlyResetAt: nowMs + 3_600_000,
+      weeklyPercentage: 95,
+      weeklyPresent: true,
+      weeklyResetAt: nowMs + 3 * 86_400_000,
+      updatedAt: nowMs,
+    },
+    createdAt: nowMs,
+    lastUsedAt: nowMs,
+    lastRefreshedAt: nowMs,
+  };
+
+  return {
+    platform: "codex",
+    descriptor: {
+      id: "codex",
+      displayName: "Codex",
+      shortName: "Codex",
+      microCode: "CX",
+      brandColorLight: "#10A37F",
+      brandColorDark: "#34D399",
+      brandSoftBg: "rgba(16,163,127,0.12)",
+      glyphKind: "codex",
+      subtitle: "Codex",
+      order: 10,
+      defaultPinned: true,
+      supportsOAuth: true,
+      supportsCheckin: false,
+      supportsUsage: true,
+      supportsLive: true,
+      supportsWakeup: true,
+      supportsMulti: true,
+    },
+    accounts: [acc],
+    groups: [],
+    tags: [],
+    instances: [],
+    wakeupTasks: [],
+    proxyProfiles: [],
+    fingerprintProfiles: [],
+    accountProxies: {},
+    accountFingerprints: {},
+    platformSettings: {},
+    globalSettings: {
+      privacyMode: false,
+      autoRefreshEnabled: true,
+      autoRefreshIntervalMin: 5,
+      wakeupRiskAccepted: false,
+      customClientPaths: {},
+    },
+    summary: { total: 1, healthy: 1, abnormal: 0 },
+    client: {
+      platform: "codex",
+      displayName: "Codex",
+      detected: true,
+      running: false,
+      clientExeExists: true,
+      diskMatched: false,
+    },
+  } as unknown as PlatformSnapshot<CodexPayload, CodexQuota, CodexSettings>;
+}
+
+describe("Codex 降智检测与浮窗交互", () => {
+  it("places degrade check button right between wakeup and filter Config button on toolbar", async () => {
+    const snap = makeTestSnapshot();
+    const { backend, traceManager } = createTestEnv((method) => {
+      if (method === "ai.getOverview") return { globalSettings: snap.globalSettings, platforms: [], recycledCount: 0 };
+      if (method === "ai.getPlatformSnapshot") return snap;
+      return undefined;
+    });
+
+    registerAIPlatformPlugin(codexAIPlugin);
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager }}>
+        <AIStoreBoundary>
+          <StandardPlatformWorkbench platform="codex" />
+        </AIStoreBoundary>
+      </AppEnvironmentProvider>,
+    );
+
+    const degradeBtn = await waitFor(() => screen.getByTestId("codex-degrade-toolbar-btn"));
+    const wakeupBtn = screen.getByTestId("codex-wakeup-toolbar-btn");
+    const filterBtn = screen.getByTestId("filter-popover-trigger");
+
+    expect(Boolean(wakeupBtn.compareDocumentPosition(degradeBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(Boolean(degradeBtn.compareDocumentPosition(filterBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  });
+
+  it("opens modal, starts CLI-sandbox check, docks to bottom-left floating pill on close, restores and dismisses cleanly", async () => {
+    const snap = makeTestSnapshot();
+    let activeBatch: CodexDegradeBatch | null = null;
+    const { backend, traceManager, callMock } = createTestEnv((method, params) => {
+      if (method === "codex.degradeActive") return { batch: activeBatch };
+      if (method === "codex.degradeStart") {
+        const req = params as { accountIds: string[]; benchmarkId: string; model: string };
+        activeBatch = {
+          id: "11111111-1111-4111-8111-111111111111",
+          revision: 1,
+          createdAt: Date.now(),
+          status: "completed",
+          finishedAt: Date.now(),
+          benchmarkId: req.benchmarkId,
+          prompt: "milk",
+          model: req.model,
+          effort: "medium",
+          concurrency: 1,
+          refreshAfter: false,
+          transport: "cli-sandbox",
+          items: [
+            {
+              id: "22222222-2222-4222-8222-222222222222",
+              accountId: req.accountIds[0]!,
+              accountEmail: "tester@example.com",
+              planType: "team",
+              status: "completed",
+              hasHtml: false,
+              replyPreview: "The final height is **46.24 inches**.",
+              startedAt: Date.now() - 1200,
+              finishedAt: Date.now(),
+            },
+          ],
+        };
+        return activeBatch;
+      }
+      if (method === "codex.degradeArtifact") {
+        return { rawReply: "The final height is **46.24 inches**." };
+      }
+      if (method === "codex.degradeDismiss") {
+        activeBatch = null;
+        return { ok: true };
+      }
+      return undefined;
+    });
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager }}>
+        <AIStoreBoundary>
+          <div className="relative h-full w-full">
+            <CodexWakeupToolbarExtra
+              ctx={{
+                snapshot: snap,
+                visibleAccounts: snap.accounts,
+                partitionKey: "all",
+                refresh: vi.fn(async () => {}),
+              }}
+            />
+            <CodexDegradeHost />
+          </div>
+        </AIStoreBoundary>
+      </AppEnvironmentProvider>,
+    );
+
+    // 1. 点击工具栏按钮打开弹窗
+    fireEvent.click(screen.getByTestId("codex-degrade-toolbar-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("codex-degrade-dialog")).toBeTruthy();
+      expect(screen.getByTestId("codex-degrade-cli-ready")).toBeTruthy();
+    });
+
+    // 2. 选择「牛奶遗传推理」并勾选账号，点击开始检测
+    fireEvent.click(screen.getByTestId("codex-degrade-bench-milk"));
+    fireEvent.click(screen.getByTestId("codex-degrade-acc-acc-deg-1"));
+    fireEvent.click(screen.getByTestId("codex-degrade-start-btn"));
+
+    await waitFor(() => {
+      expect(callMock).toHaveBeenCalledWith(
+        "codex.degradeStart",
+        expect.objectContaining({
+          accountIds: ["acc-deg-1"],
+          benchmarkId: "milk",
+        }),
+      );
+      expect(screen.getByTestId("codex-degrade-card-acc-deg-1")).toBeTruthy();
+    });
+
+    // 3. 点击关闭（×）后弹窗消失，左下角出现小浮窗
+    fireEvent.click(screen.getByTestId("codex-degrade-close-btn"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("codex-degrade-dialog")).toBeNull();
+      expect(screen.getByTestId("codex-degrade-floating-pill")).toBeTruthy();
+    });
+    expect(screen.getByTestId("codex-degrade-floating-pill").textContent).toContain("1/1");
+
+    // 4. 点击左下角浮窗恢复结果弹窗
+    fireEvent.click(screen.getByTestId("codex-degrade-floating-pill"));
+    await waitFor(() => {
+      expect(screen.getByTestId("codex-degrade-dialog")).toBeTruthy();
+      expect(screen.getByTestId("codex-degrade-card-acc-deg-1")).toBeTruthy();
+    });
+
+    // 5. 最小化后再点浮窗右侧 × 彻底收起浮窗
+    fireEvent.click(screen.getByTestId("codex-degrade-minimize-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("codex-degrade-floating-dismiss")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("codex-degrade-floating-dismiss"));
+    await waitFor(() => {
+      expect(callMock).toHaveBeenCalledWith("codex.degradeDismiss", {
+        batchId: "11111111-1111-4111-8111-111111111111",
+      });
+      expect(screen.queryByTestId("codex-degrade-floating-pill")).toBeNull();
+    });
+  });
+
+  it("grades Magpie milk/repeat and Cockpit exact JSON benchmarks, computes ModelTrace, and locks iframe sandbox", async () => {
+    const milkPass = gradeDegradeReply("milk", "", "Final result: **46.24 inches**");
+    expect(milkPass?.status).toBe("passed");
+    const milkFail = gradeDegradeReply("milk", "", "48 inches");
+    expect(milkFail?.status).toBe("failed");
+
+    const codeOk = gradeDegradeReply(
+      "cockpitCodeTraceV1",
+      "",
+      JSON.stringify({
+        source: [2, 3, 0, null],
+        copy: [2, null, 0, 5],
+        mapped: [2, 4, 2, null],
+        keys: ["0", "1", "2"],
+        calls: 3,
+        closures: [0, 1, 2],
+        settled: 11,
+      }),
+    );
+    expect(codeOk?.status).toBe("passed");
+
+    const repeatPartial = gradeDegradeReply("repeat", "", ".DataGridViewColumnHeadersHeightSizeMode\nintFragmentation");
+    expect(repeatPartial?.passed).toBe(2);
+    expect(repeatPartial?.total).toBe(15);
+
+    const sandboxDoc = buildDegradeSandboxDocument("<html><body>ok</body></html>");
+    expect(sandboxDoc).toContain("connect-src 'none'");
+    expect(sandboxDoc).toContain("RTCPeerConnection");
+
+    const bank = await loadModelTraceBank();
+    const seq = Array.from({ length: 300 }, (_, i) => ((i * 73 + 17) % 355) + 1).join(", ");
+    const report = analyzeModelTraceOutputs(
+      [
+        { text: seq, expectedCount: 300 },
+        { text: seq, expectedCount: 300 },
+        { text: seq, expectedCount: 300 },
+      ],
+      bank,
+    );
+    expect(report.usedOutputs).toBe(3);
+    expect(report.results.length).toBe(18);
+  });
+
+  it("renders sandboxed HTML preview iframe on completed animation card and opens detail modal", async () => {
+    const snap = makeTestSnapshot();
+    const activeBatch: CodexDegradeBatch = {
+      id: "33333333-3333-4333-8333-333333333333",
+      revision: 2,
+      createdAt: Date.now() - 3000,
+      status: "completed",
+      finishedAt: Date.now(),
+      benchmarkId: "animation",
+      prompt: "Pelican test",
+      model: "gpt-5.6-luna",
+      effort: "medium",
+      concurrency: 1,
+      refreshAfter: false,
+      transport: "cli-sandbox",
+      items: [
+        {
+          id: "44444444-4444-4444-8444-444444444444",
+          accountId: "acc-deg-1",
+          accountEmail: "tester@example.com",
+          planType: "team",
+          status: "completed",
+          hasHtml: true,
+          replyPreview: "<html><body><svg></svg></body></html>",
+          startedAt: Date.now() - 2500,
+          finishedAt: Date.now(),
+        },
+      ],
+    };
+    const { backend, traceManager } = createTestEnv((method) => {
+      if (method === "codex.degradeActive") return { batch: activeBatch };
+      if (method === "codex.degradeArtifact") {
+        return {
+          rawReply: "<html><body><svg id='pelican'></svg></body></html>",
+          html: "<!doctype html><html><body><svg id='pelican'></svg></body></html>",
+        };
+      }
+      return undefined;
+    });
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager }}>
+        <AIStoreBoundary>
+          <div className="relative h-full w-full">
+            <CodexWakeupToolbarExtra
+              ctx={{
+                snapshot: snap,
+                visibleAccounts: snap.accounts,
+                partitionKey: "all",
+                refresh: vi.fn(async () => {}),
+              }}
+            />
+            <CodexDegradeHost />
+          </div>
+        </AIStoreBoundary>
+      </AppEnvironmentProvider>,
+    );
+
+    const pill = await waitFor(() => screen.getByTestId("codex-degrade-floating-pill"));
+    fireEvent.click(pill);
+
+    const card = await waitFor(() => screen.getByTestId("codex-degrade-card-acc-deg-1"));
+    const iframe = await waitFor(() => {
+      const el = card.querySelector("iframe");
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(iframe.getAttribute("srcdoc") ?? "").toContain("connect-src 'none'");
+
+    fireEvent.click(iframe.parentElement!);
+    const detailModal = await waitFor(() => screen.getByTestId("codex-degrade-detail-modal"));
+    expect(detailModal).toBeTruthy();
+  });
+
+  it("tags degraded accounts with 降智 in one click, clears tags, and excludes 降智 in Config popover", async () => {
+    const baseSnap = makeTestSnapshot();
+    const accOk = {
+      ...baseSnap.accounts[0]!,
+      id: "acc-ok",
+      identity: "ok@example.com",
+      tags: [] as string[],
+      projection: {
+        ...baseSnap.accounts[0]!.projection,
+        id: "acc-ok",
+        title: "ok@example.com",
+        tags: [] as string[],
+        searchHaystack: "ok@example.com",
+      },
+    };
+    const accBad = {
+      ...baseSnap.accounts[0]!,
+      id: "acc-bad",
+      identity: "bad@example.com",
+      tags: [] as string[],
+      projection: {
+        ...baseSnap.accounts[0]!.projection,
+        id: "acc-bad",
+        title: "bad@example.com",
+        tags: [] as string[],
+        searchHaystack: "bad@example.com",
+      },
+    };
+    let liveSnap = {
+      ...baseSnap,
+      accounts: [accOk, accBad],
+      tags: [] as { id: string; platform: string; name: string; order: number; createdAt: number }[],
+      summary: { ...baseSnap.summary, total: 2, healthy: 2, abnormal: 0 },
+    } as unknown as PlatformSnapshot<CodexPayload, CodexQuota, CodexSettings>;
+
+    const activeBatch: CodexDegradeBatch = {
+      id: "55555555-5555-4555-8555-555555555555",
+      revision: 3,
+      createdAt: Date.now() - 4000,
+      status: "completed",
+      finishedAt: Date.now(),
+      benchmarkId: "milk",
+      prompt: "milk",
+      model: "gpt-5.6-luna",
+      effort: "medium",
+      concurrency: 1,
+      refreshAfter: false,
+      transport: "cli-sandbox",
+      items: [
+        {
+          id: "66666666-6666-4666-8666-666666666601",
+          accountId: "acc-ok",
+          accountEmail: "ok@example.com",
+          planType: "team",
+          status: "completed",
+          hasHtml: false,
+          replyPreview: "46.24 inches",
+          startedAt: Date.now() - 3000,
+          finishedAt: Date.now() - 1500,
+        },
+        {
+          id: "66666666-6666-4666-8666-666666666602",
+          accountId: "acc-bad",
+          accountEmail: "bad@example.com",
+          planType: "team",
+          status: "completed",
+          hasHtml: false,
+          replyPreview: "99.9 inches",
+          startedAt: Date.now() - 1400,
+          finishedAt: Date.now(),
+        },
+      ],
+    };
+
+    const { backend, traceManager, callMock } = createTestEnv((method, params) => {
+      if (method === "ai.getPlatformSnapshot") return liveSnap;
+      if (method === "codex.degradeActive") return { batch: activeBatch };
+      if (method === "codex.degradeArtifact") {
+        const req = params as { itemId: string };
+        return {
+          rawReply: req.itemId.endsWith("01") ? "46.24 inches" : "99.9 inches",
+        };
+      }
+      if (method === "ai.batchUpdateTags") {
+        const req = params as { ids: string[]; tags: string[]; mode: "add" | "remove" };
+        const idSet = new Set(req.ids);
+        const nextAccounts = liveSnap.accounts.map((acc) => {
+          if (!idSet.has(acc.id)) return acc;
+          const prevTags = acc.tags ?? [];
+          const nextTags =
+            req.mode === "add"
+              ? Array.from(new Set([...prevTags, ...req.tags]))
+              : prevTags.filter((t) => !req.tags.includes(t));
+          return {
+            ...acc,
+            tags: nextTags,
+            projection: { ...acc.projection, tags: nextTags },
+          };
+        });
+        const tagSet = new Set<string>();
+        nextAccounts.forEach((a) => (a.tags ?? []).forEach((t) => tagSet.add(t)));
+        liveSnap = {
+          ...liveSnap,
+          accounts: nextAccounts,
+          tags: Array.from(tagSet).map((name, idx) => ({
+            id: `tag-${idx}`,
+            platform: "codex",
+            name,
+            order: idx,
+            createdAt: 1,
+          })),
+        } as unknown as PlatformSnapshot<CodexPayload, CodexQuota, CodexSettings>;
+        return liveSnap;
+      }
+      return undefined;
+    });
+
+    registerAIPlatformPlugin(codexAIPlugin);
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager }}>
+        <AIStoreBoundary>
+          <div className="relative h-full w-full">
+            <StandardPlatformWorkbench platform="codex" />
+            <CodexDegradeHost />
+          </div>
+        </AIStoreBoundary>
+      </AppEnvironmentProvider>,
+    );
+
+    const pill = await waitFor(() => screen.getByTestId("codex-degrade-floating-pill"));
+    fireEvent.click(pill);
+
+    // 1. 客观判题失败的 acc-bad 会出现在「异常项打『降智』」快捷按钮中，一键打标
+    const suspectBtn = await waitFor(() => screen.getByTestId("codex-degrade-tag-suspicious-btn"));
+    expect(suspectBtn.textContent).toContain("1");
+    fireEvent.click(suspectBtn);
+
+    await waitFor(() => {
+      expect(callMock).toHaveBeenCalledWith("ai.batchUpdateTags", {
+        platform: "codex",
+        ids: ["acc-bad"],
+        tags: ["降智"],
+        mode: "add",
+      });
+      expect(screen.getByTestId("codex-degrade-tag-btn-acc-bad").textContent).toContain("清除降智");
+    });
+
+    // 2. 最小化降智弹窗，在工作台工具栏「配置」中切换到「排除」模式并排除 #降智
+    fireEvent.click(screen.getByTestId("codex-degrade-minimize-btn"));
+    fireEvent.click(screen.getByTestId("filter-popover-trigger"));
+    fireEvent.click(screen.getByTestId("filter-tag-mode-exclude"));
+    fireEvent.click(await waitFor(() => screen.getByTestId("filter-tag-降智")));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("codex-card-acc-bad")).toBeNull();
+      expect(screen.getByTestId("codex-card-acc-ok")).toBeTruthy();
+    });
+
+    // 3. 再次展开结果弹窗，点击卡片的「清除降智」一键消除标签，确认被过滤隐藏的账号恢复展示
+    fireEvent.click(screen.getByTestId("codex-degrade-floating-pill"));
+    fireEvent.click(await waitFor(() => screen.getByTestId("codex-degrade-tag-btn-acc-bad")));
+    await waitFor(() => {
+      expect(callMock).toHaveBeenCalledWith("ai.batchUpdateTags", {
+        platform: "codex",
+        ids: ["acc-bad"],
+        tags: ["降智"],
+        mode: "remove",
+      });
+    });
+    fireEvent.click(screen.getByTestId("codex-degrade-minimize-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("codex-card-acc-bad")).toBeTruthy();
+    });
+  });
+});

@@ -120,3 +120,97 @@ export interface CodexWakeupBatchResult {
   readonly durationMs: number;
   readonly records: readonly CodexWakeupRecord[];
 }
+
+export type CodexDegradeBatchStatus =
+  | "running"
+  | "cancelling"
+  | "completed"
+  | "cancelled"
+  | "interrupted";
+
+export type CodexDegradeItemStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+export interface CodexDegradeTokenUsage {
+  readonly inputTokens?: number;
+  readonly cachedInputTokens?: number;
+  readonly outputTokens?: number;
+  readonly totalTokens?: number;
+}
+
+export interface CodexDegradeQuotaSnapshot {
+  readonly consumedPercent?: number;
+  readonly beforeRemainingPercent?: number;
+  readonly remainingPercent?: number;
+  readonly windowMinutes?: number;
+  readonly resetAt?: number;
+}
+
+export interface CodexDegradeItem {
+  readonly id: string;
+  readonly accountId: string;
+  readonly accountEmail: string;
+  readonly workspaceName?: string;
+  readonly planType?: string;
+  readonly status: CodexDegradeItemStatus;
+  readonly startedAt?: number;
+  readonly finishedAt?: number;
+  readonly roundIndex?: number;
+  readonly totalRounds?: number;
+  readonly replyPreview?: string;
+  readonly hasHtml: boolean;
+  readonly error?: string;
+  readonly responseModel?: string;
+  readonly usage?: CodexDegradeTokenUsage;
+  readonly quota?: CodexDegradeQuotaSnapshot;
+}
+
+export interface CodexDegradeBatch {
+  readonly id: string;
+  readonly revision: number;
+  readonly createdAt: number;
+  readonly finishedAt?: number;
+  readonly status: CodexDegradeBatchStatus;
+  readonly benchmarkId: string;
+  readonly prompt: string;
+  readonly model: string;
+  readonly effort: string;
+  readonly concurrency: number;
+  readonly refreshAfter: boolean;
+  readonly transport: string;
+  readonly items: readonly CodexDegradeItem[];
+  readonly error?: string;
+}
+
+export interface CodexDegradeArtifact {
+  readonly rawReply: string;
+  readonly html?: string;
+  readonly subReplies?: readonly string[];
+  readonly subExpectedCounts?: readonly number[];
+}
+
+export interface CodexDegradeBatchSummary {
+  readonly id: string;
+  readonly createdAt: number;
+  readonly finishedAt?: number;
+  readonly status: CodexDegradeBatchStatus;
+  readonly benchmarkId: string;
+  readonly model: string;
+  readonly effort: string;
+  readonly total: number;
+  readonly completed: number;
+  readonly failed: number;
+}
+
+export function isCodexDegradeRunning(batch: CodexDegradeBatch | null): boolean {
+  return batch?.status === "running" || batch?.status === "cancelling";
+}
+
+export function countCodexDegradeCompleted(batch: CodexDegradeBatch): number {
+  return batch.items.filter((it) => it.status !== "queued" && it.status !== "running").length;
+}

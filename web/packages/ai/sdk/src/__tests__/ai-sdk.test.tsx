@@ -220,6 +220,35 @@ describe("@mote/ai-sdk", () => {
       sortBy: "recent",
     });
     expect(filtered.map((x) => x.id)).toEqual(["new-exp", "old-exp"]);
+
+    const excluded = filterAccountProjections(items, {
+      ...DefaultAccountTabFilterState,
+      excludeTagFilters: ["trial"],
+      sortBy: "recent",
+    });
+    expect(excluded.map((x) => x.id)).toEqual(["normal", "old-exp"]);
+
+    const parsedExclude = parseAccountTabFilter(
+      JSON.stringify({
+        tagFilters: ["vip", "trial"],
+        excludeTagFilters: ["trial"],
+        presets: [
+          {
+            id: "p1",
+            name: "NoTrial",
+            groupFilters: [],
+            tierFilters: [],
+            healthFilters: [],
+            tagFilters: ["vip"],
+            excludeTagFilters: ["trial"],
+            sortBy: "manual",
+          },
+        ],
+      }),
+    );
+    expect(parsedExclude.tagFilters).toEqual(["vip"]);
+    expect(parsedExclude.excludeTagFilters).toEqual(["trial"]);
+    expect(parsedExclude.presets[0]?.excludeTagFilters).toEqual(["trial"]);
   });
 
   it("hydrates, persists, and live-syncs viewMode and currentFirst via OperationTrace", () => {

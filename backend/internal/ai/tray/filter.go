@@ -14,10 +14,11 @@ type tabFilterState struct {
 	GroupID       string   `json:"groupId"`
 	GroupFilters  []string `json:"groupFilters"`
 	PartitionKey  string   `json:"partitionKey"`
-	TierFilters   []string `json:"tierFilters"`
-	HealthFilters []string `json:"healthFilters"`
-	TagFilters    []string `json:"tagFilters"`
-	CheckinFilter string   `json:"checkinFilter"`
+	TierFilters       []string `json:"tierFilters"`
+	HealthFilters     []string `json:"healthFilters"`
+	TagFilters        []string `json:"tagFilters"`
+	ExcludeTagFilters []string `json:"excludeTagFilters"`
+	CheckinFilter     string   `json:"checkinFilter"`
 	SortBy        string   `json:"sortBy"`
 
 	// 兼容旧版单值字段
@@ -92,6 +93,7 @@ func (f tabFilterState) active() bool {
 		len(f.effectiveTierFilters()) > 0 ||
 		len(f.effectiveHealthFilters()) > 0 ||
 		len(f.TagFilters) > 0 ||
+		len(f.ExcludeTagFilters) > 0 ||
 		(f.CheckinFilter != "" && f.CheckinFilter != "all")
 }
 
@@ -166,6 +168,7 @@ func parseTabFilter(raw string) tabFilterState {
 	f.HealthFilters = normalizeHealthFilters(f.HealthFilters)
 	f.Health = normalizeHealthValue(f.Health)
 	f.TagFilters = normalizeStringSliceLower(f.TagFilters)
+	f.ExcludeTagFilters = normalizeStringSliceLower(f.ExcludeTagFilters)
 	f.CheckinFilter = strings.ToLower(strings.TrimSpace(f.CheckinFilter))
 	f.SortBy = strings.ToLower(strings.TrimSpace(f.SortBy))
 	f.Sort = strings.ToLower(strings.TrimSpace(f.Sort))
@@ -235,20 +238,34 @@ func filterAndSortProjections(all []spi.AccountProjection, flt tabFilterState, a
 				continue
 			}
 		}
-		if len(flt.TagFilters) > 0 {
+		if len(flt.TagFilters) > 0 || len(flt.ExcludeTagFilters) > 0 {
 			tagSet := make(map[string]struct{}, len(a.Tags))
 			for _, t := range a.Tags {
-				tagSet[strings.ToLower(strings.TrimSpace(t))] = struct{}{}
+				if clean := strings.ToLower(strings.TrimSpace(t)); clean != "" {
+					tagSet[clean] = struct{}{}
+				}
 			}
-			anyMatched := false
-			for _, want := range flt.TagFilters {
-				if _, ok := tagSet[want]; ok {
-					anyMatched = true
+			excluded := false
+			for _, excl := range flt.ExcludeTagFilters {
+				if _, ok := tagSet[excl]; ok {
+					excluded = true
 					break
 				}
 			}
-			if !anyMatched {
+			if excluded {
 				continue
+			}
+			if len(flt.TagFilters) > 0 {
+				anyMatched := false
+				for _, want := range flt.TagFilters {
+					if _, ok := tagSet[want]; ok {
+						anyMatched = true
+						break
+					}
+				}
+				if !anyMatched {
+					continue
+				}
 			}
 		}
 		out = append(out, a)

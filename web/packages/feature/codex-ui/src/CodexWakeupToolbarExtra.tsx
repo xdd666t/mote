@@ -3,6 +3,7 @@ import { Zap } from "lucide-react";
 import { showMoteToast } from "@mote/core-design-system";
 import { useAIStore, type PlatformToolbarRenderContext } from "@mote/ai-sdk";
 import { CodexWakeupDialog, isCodexWakeupEligible } from "./CodexWakeupDialog";
+import { CodexDegradeToolbarButton } from "./degrade/CodexDegradeToolbarButton";
 import type { CodexPayload, CodexQuota, CodexSettings } from "./types";
 
 export const CodexWakeupToolbarExtra: React.FC<{
@@ -43,6 +44,8 @@ export const CodexWakeupToolbarExtra: React.FC<{
         <Zap size={13} />
         <span>一键唤醒</span>
       </button>
+
+      <CodexDegradeToolbarButton ctx={ctx} />
 
       <CodexWakeupDialog
         open={dialogOpen}

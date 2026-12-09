@@ -19,6 +19,7 @@ export interface AIConfigPreset {
   readonly tierFilters: readonly string[];
   readonly healthFilters: readonly AccountHealth[];
   readonly tagFilters: readonly string[];
+  readonly excludeTagFilters?: readonly string[];
   readonly partitionKey?: string;
   readonly sortBy: AISortBy;
   readonly currentFirst?: boolean;
@@ -32,6 +33,7 @@ export interface AccountTabFilterState {
   readonly tierFilters: readonly string[];
   readonly healthFilters: readonly AccountHealth[];
   readonly tagFilters: readonly string[];
+  readonly excludeTagFilters: readonly string[];
   readonly checkinFilter: "all" | "checked" | "unchecked";
   readonly sortBy: AISortBy;
   readonly presets: readonly AIConfigPreset[];
@@ -46,6 +48,7 @@ export const DefaultAccountTabFilterState: AccountTabFilterState = {
   tierFilters: [],
   healthFilters: [],
   tagFilters: [],
+  excludeTagFilters: [],
   checkinFilter: "all",
   sortBy: "manual",
   presets: [],
@@ -91,6 +94,60 @@ export function normalizeHealthFilters(raw: readonly unknown[]): AccountHealth[]
   return out;
 }
 
+function normalizeTagList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const v of raw) {
+    const clean = String(v ?? "").trim();
+    const low = clean.toLowerCase();
+    if (!low || seen.has(low)) continue;
+    seen.add(low);
+    out.push(clean);
+  }
+  return out;
+}
+
+function reconcileTagLists(
+  includeRaw: unknown,
+  excludeRaw: unknown,
+): { readonly tagFilters: string[]; readonly excludeTagFilters: string[] } {
+  const excludeTagFilters = normalizeTagList(excludeRaw);
+  const excludeSet = new Set(excludeTagFilters.map((t) => t.toLowerCase()));
+  const tagFilters = normalizeTagList(includeRaw).filter((t) => !excludeSet.has(t.toLowerCase()));
+  return { tagFilters, excludeTagFilters };
+}
+
+export function toggleIncludeTagFilter(
+  state: Pick<AccountTabFilterState, "tagFilters" | "excludeTagFilters">,
+  tag: string,
+): Pick<AccountTabFilterState, "tagFilters" | "excludeTagFilters"> {
+  const clean = tag.trim();
+  const low = clean.toLowerCase();
+  if (!low) return { tagFilters: [...state.tagFilters], excludeTagFilters: [...state.excludeTagFilters] };
+  const existsInInclude = state.tagFilters.some((t) => t.trim().toLowerCase() === low);
+  const nextExclude = state.excludeTagFilters.filter((t) => t.trim().toLowerCase() !== low);
+  const nextInclude = existsInInclude
+    ? state.tagFilters.filter((t) => t.trim().toLowerCase() !== low)
+    : [...state.tagFilters, clean];
+  return { tagFilters: nextInclude, excludeTagFilters: nextExclude };
+}
+
+export function toggleExcludeTagFilter(
+  state: Pick<AccountTabFilterState, "tagFilters" | "excludeTagFilters">,
+  tag: string,
+): Pick<AccountTabFilterState, "tagFilters" | "excludeTagFilters"> {
+  const clean = tag.trim();
+  const low = clean.toLowerCase();
+  if (!low) return { tagFilters: [...state.tagFilters], excludeTagFilters: [...state.excludeTagFilters] };
+  const existsInExclude = state.excludeTagFilters.some((t) => t.trim().toLowerCase() === low);
+  const nextInclude = state.tagFilters.filter((t) => t.trim().toLowerCase() !== low);
+  const nextExclude = existsInExclude
+    ? state.excludeTagFilters.filter((t) => t.trim().toLowerCase() !== low)
+    : [...state.excludeTagFilters, clean];
+  return { tagFilters: nextInclude, excludeTagFilters: nextExclude };
+}
+
 export function parseAccountTabFilter(raw: string | null | undefined): AccountTabFilterState {
   if (!raw || !raw.trim()) return DefaultAccountTabFilterState;
   try {
@@ -105,18 +162,23 @@ export function parseAccountTabFilter(raw: string | null | undefined): AccountTa
     const parsedPresets: AIConfigPreset[] = Array.isArray(obj.presets)
       ? obj.presets
           .filter((p): p is AIConfigPreset => Boolean(p && typeof p === "object" && typeof p.id === "string" && typeof p.name === "string"))
-          .map((p) => ({
-            id: p.id,
-            name: p.name,
-            groupFilters: Array.isArray(p.groupFilters) ? p.groupFilters.map(String) : [],
-            tierFilters: Array.isArray(p.tierFilters) ? p.tierFilters.map(String) : [],
-            healthFilters: Array.isArray(p.healthFilters) ? normalizeHealthFilters(p.healthFilters) : [],
-            tagFilters: Array.isArray(p.tagFilters) ? p.tagFilters.map(String) : [],
-            partitionKey: typeof p.partitionKey === "string" ? p.partitionKey : "",
-            sortBy: normalizeSortBy(p.sortBy),
-            currentFirst: typeof p.currentFirst === "boolean" ? p.currentFirst : undefined,
-          }))
+          .map((p) => {
+            const reconciledPreset = reconcileTagLists(p.tagFilters, p.excludeTagFilters);
+            return {
+              id: p.id,
+              name: p.name,
+              groupFilters: Array.isArray(p.groupFilters) ? p.groupFilters.map(String) : [],
+              tierFilters: Array.isArray(p.tierFilters) ? p.tierFilters.map(String) : [],
+              healthFilters: Array.isArray(p.healthFilters) ? normalizeHealthFilters(p.healthFilters) : [],
+              tagFilters: reconciledPreset.tagFilters,
+              excludeTagFilters: reconciledPreset.excludeTagFilters,
+              partitionKey: typeof p.partitionKey === "string" ? p.partitionKey : "",
+              sortBy: normalizeSortBy(p.sortBy),
+              currentFirst: typeof p.currentFirst === "boolean" ? p.currentFirst : undefined,
+            };
+          })
       : [];
+    const reconciled = reconcileTagLists(obj.tagFilters, obj.excludeTagFilters);
     return {
       query: typeof obj.query === "string" ? obj.query : typeof obj.searchQuery === "string" ? obj.searchQuery : "",
       groupId: legacyGroupId,
@@ -124,7 +186,8 @@ export function parseAccountTabFilter(raw: string | null | undefined): AccountTa
       partitionKey: typeof obj.partitionKey === "string" ? obj.partitionKey : "",
       tierFilters: Array.isArray(obj.tierFilters) ? obj.tierFilters.map(String) : [],
       healthFilters: Array.isArray(obj.healthFilters) ? normalizeHealthFilters(obj.healthFilters) : [],
-      tagFilters: Array.isArray(obj.tagFilters) ? obj.tagFilters.map(String) : [],
+      tagFilters: reconciled.tagFilters,
+      excludeTagFilters: reconciled.excludeTagFilters,
       checkinFilter:
         obj.checkinFilter === "checked" || obj.checkinFilter === "unchecked"
           ? obj.checkinFilter
@@ -159,6 +222,7 @@ export function hasActiveAccountFilter(state: AccountTabFilterState): boolean {
     state.tierFilters.length > 0 ||
     state.healthFilters.length > 0 ||
     state.tagFilters.length > 0 ||
+    (state.excludeTagFilters?.length ?? 0) > 0 ||
     state.checkinFilter !== "all"
   );
 }
@@ -170,6 +234,7 @@ export function countActiveAccountFilters(state: AccountTabFilterState): number 
   n += state.tierFilters.length;
   n += state.healthFilters.length;
   n += state.tagFilters.length;
+  n += state.excludeTagFilters?.length ?? 0;
   if (state.checkinFilter !== "all") n += 1;
   return n;
 }
@@ -191,6 +256,7 @@ export function isPresetDirty(
     !sameSet(state.tierFilters, preset.tierFilters) ||
     !sameSet(state.healthFilters, preset.healthFilters) ||
     !sameSet(state.tagFilters, preset.tagFilters) ||
+    !sameSet(state.excludeTagFilters ?? [], preset.excludeTagFilters ?? []) ||
     normalizeSortBy(state.sortBy) !== normalizeSortBy(preset.sortBy) ||
     (preset.partitionKey ?? "") !== state.partitionKey ||
     (preset.currentFirst !== undefined && preset.currentFirst !== currentFirst)
@@ -237,9 +303,18 @@ function matchesProjection(
     );
     if (!matched) return false;
   }
-  if (filter.tagFilters.length > 0) {
-    const tagSet = new Set(tags ?? []);
-    if (!filter.tagFilters.some((want) => tagSet.has(want))) return false;
+  const excludeTags = filter.excludeTagFilters ?? [];
+  if (filter.tagFilters.length > 0 || excludeTags.length > 0) {
+    const tagSet = new Set((tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean));
+    if (excludeTags.some((excl) => tagSet.has(excl.trim().toLowerCase()))) {
+      return false;
+    }
+    if (
+      filter.tagFilters.length > 0 &&
+      !filter.tagFilters.some((want) => tagSet.has(want.trim().toLowerCase()))
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -404,6 +479,7 @@ export function applyConfigPresetSelection(
       tierFilters: [...preset.tierFilters],
       healthFilters: [...preset.healthFilters],
       tagFilters: [...preset.tagFilters],
+      excludeTagFilters: [...(preset.excludeTagFilters ?? [])],
       partitionKey: preset.partitionKey ?? "",
       sortBy: normalizeSortBy(preset.sortBy),
       activePresetId: preset.id,
@@ -426,6 +502,7 @@ export function buildSavedConfigPreset(
     tierFilters: [...cur.tierFilters],
     healthFilters: [...cur.healthFilters],
     tagFilters: [...cur.tagFilters],
+    excludeTagFilters: [...(cur.excludeTagFilters ?? [])],
     partitionKey: cur.partitionKey,
     sortBy: normalizeSortBy(cur.sortBy),
     currentFirst,

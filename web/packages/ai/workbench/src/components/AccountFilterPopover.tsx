@@ -1,5 +1,16 @@
 import React, { useMemo, useState } from "react";
-import { Check, FolderKanban, Pin, SlidersHorizontal, Tags } from "lucide-react";
+import {
+  Activity,
+  Ban,
+  Check,
+  FolderKanban,
+  Layers,
+  ListFilter,
+  Pin,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { MotePopover } from "@mote/core-design-system";
 import {
   getAIPlatformPlugin,
@@ -10,6 +21,7 @@ import {
   type AccountHealth,
 } from "@mote/ai-sdk";
 import { ConfigPresetBar } from "./ConfigPresetBar";
+import { FilterTagSection } from "./FilterTagSection";
 
 const SortOptions: readonly { readonly value: AISortBy; readonly label: string }[] = [
   { value: "manual", label: "手动顺序" },
@@ -79,6 +91,7 @@ export interface AccountFilterPopoverProps {
   readonly groups: readonly AccountGroup[];
   readonly allTags: readonly string[];
   readonly availableTiers?: readonly string[];
+  readonly healthCounts?: Readonly<Record<string, number>>;
   readonly tierCounts?: Readonly<Record<string, number>>;
   readonly groupCounts?: Readonly<Record<string, number>>;
   readonly tagCounts?: Readonly<Record<string, number>>;
@@ -86,6 +99,7 @@ export interface AccountFilterPopoverProps {
   readonly tierFilters: readonly string[];
   readonly healthFilters: readonly AccountHealth[];
   readonly tagFilters: readonly string[];
+  readonly excludeTagFilters?: readonly string[];
   readonly sortBy?: AISortBy;
   readonly currentFirst?: boolean;
   readonly presets?: readonly AIConfigPreset[];
@@ -94,6 +108,7 @@ export interface AccountFilterPopoverProps {
   readonly onToggleTier: (tier: string) => void;
   readonly onToggleHealth: (h: AccountHealth) => void;
   readonly onToggleTag: (tag: string) => void;
+  readonly onToggleExcludeTag?: (tag: string) => void;
   readonly onClearGroups?: () => void;
   readonly onClearTiers?: () => void;
   readonly onClearHealth?: () => void;
@@ -113,6 +128,7 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
   groups,
   allTags,
   availableTiers,
+  healthCounts,
   tierCounts,
   groupCounts,
   tagCounts,
@@ -120,6 +136,7 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
   tierFilters,
   healthFilters,
   tagFilters,
+  excludeTagFilters = [],
   sortBy,
   currentFirst = true,
   presets = [],
@@ -128,6 +145,7 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
   onToggleTier,
   onToggleHealth,
   onToggleTag,
+  onToggleExcludeTag,
   onClearGroups,
   onClearTiers,
   onClearHealth,
@@ -152,12 +170,23 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
     () => buildScopedTierOptions(activePlatform, availableTiers, tierFilters),
     [activePlatform, availableTiers, tierFilters],
   );
-  const validTagSet = useMemo(() => new Set(allTags), [allTags]);
+  const validTagLowerSet = useMemo(() => new Set(allTags.map((t) => t.toLowerCase())), [allTags]);
   const effectiveTagFilters = useMemo(
-    () => tagFilters.filter((t) => validTagSet.has(t)),
-    [tagFilters, validTagSet],
+    () => tagFilters.filter((t) => validTagLowerSet.has(t.trim().toLowerCase())),
+    [tagFilters, validTagLowerSet],
   );
-  const activeCount = healthFilters.length + tierFilters.length + groupFilters.length + effectiveTagFilters.length;
+  const effectiveExcludeTagFilters = useMemo(
+    () => excludeTagFilters.filter((t) => validTagLowerSet.has(t.trim().toLowerCase())),
+    [excludeTagFilters, validTagLowerSet],
+  );
+  const activeCount =
+    healthFilters.length +
+    tierFilters.length +
+    groupFilters.length +
+    effectiveTagFilters.length +
+    effectiveExcludeTagFilters.length;
+  const sortChanged = Boolean(sortBy && normalizedSort !== "manual" && normalizedSort !== "priority");
+  const totalHealthCount = useMemo(() => sumCounts(healthCounts), [healthCounts]);
   const totalTierCount = useMemo(() => sumCounts(tierCounts), [tierCounts]);
   const totalGroupCount = useMemo(() => sumCounts(groupCounts), [groupCounts]);
   const activePreset = useMemo(
@@ -166,16 +195,30 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
   );
   const isPresetDirty = useMemo(() => {
     if (!activePreset) return false;
-    const presetValidTags = activePreset.tagFilters.filter((t) => validTagSet.has(t));
+    const presetValidTags = activePreset.tagFilters.filter((t) => validTagLowerSet.has(t.trim().toLowerCase()));
+    const presetValidExcludes = (activePreset.excludeTagFilters ?? []).filter((t) =>
+      validTagLowerSet.has(t.trim().toLowerCase()),
+    );
     return (
       normalizeSortBy(activePreset.sortBy) !== normalizedSort ||
       (activePreset.currentFirst !== undefined && activePreset.currentFirst !== currentFirst) ||
       !sameUnordered(activePreset.groupFilters, groupFilters) ||
       !sameUnordered(activePreset.tierFilters, tierFilters) ||
       !sameUnordered(activePreset.healthFilters, healthFilters) ||
-      !sameUnordered(presetValidTags, effectiveTagFilters)
+      !sameUnordered(presetValidTags, effectiveTagFilters) ||
+      !sameUnordered(presetValidExcludes, effectiveExcludeTagFilters)
     );
-  }, [activePreset, normalizedSort, currentFirst, groupFilters, tierFilters, healthFilters, effectiveTagFilters, validTagSet]);
+  }, [
+    activePreset,
+    normalizedSort,
+    currentFirst,
+    groupFilters,
+    tierFilters,
+    healthFilters,
+    effectiveTagFilters,
+    effectiveExcludeTagFilters,
+    validTagLowerSet,
+  ]);
 
   const handleClearHealth = () => {
     if (healthFilters.length === 0) return;
@@ -193,10 +236,17 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
     else for (const g of groupFilters) onToggleGroup(g);
   };
   const handleClearTags = () => {
-    if (tagFilters.length === 0) return;
+    if (tagFilters.length === 0 && excludeTagFilters.length === 0) return;
     if (onClearTags) onClearTags();
-    else for (const t of tagFilters) onToggleTag(t);
+    else {
+      for (const t of tagFilters) onToggleTag(t);
+      if (onToggleExcludeTag) {
+        for (const t of excludeTagFilters) onToggleExcludeTag(t);
+      }
+    }
   };
+
+  const hasActiveTagSummary = effectiveTagFilters.length > 0 || effectiveExcludeTagFilters.length > 0;
 
   return (
     <div className="relative flex shrink-0 items-center gap-1.5">
@@ -209,7 +259,7 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
         role="dialog"
         ariaLabel="筛选与排序配置面板"
         testId="filter-popover-panel"
-        contentClassName="flex w-[388px] max-w-[92vw] max-h-[calc(100vh-110px)] flex-col gap-3 overflow-y-auto rounded-[14px] p-3.5"
+        contentClassName="flex w-[448px] max-w-[94vw] max-h-[min(680px,calc(100vh-88px))] flex-col overflow-hidden rounded-[16px] p-0"
         contentStyle={{
           backgroundColor: "var(--mote-surface)",
           border: "1px solid var(--mote-border)",
@@ -221,221 +271,331 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
             data-testid="filter-popover-trigger"
             aria-expanded={open}
             aria-haspopup="dialog"
+            title={activeCount > 0 ? `列表配置 · 已启用 ${activeCount} 项筛选` : "列表筛选与排序配置"}
             className="mote-focus-ring inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[9px] px-2.5 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors"
             style={{
-              backgroundColor: open ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
-              color: open ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-              border: open ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+              backgroundColor: open || activeCount > 0 ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+              color: open || activeCount > 0 ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+              border: open || activeCount > 0 ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
             }}
           >
             <SlidersHorizontal size={13} />
             <span>配置</span>
+            {activeCount > 0 && (
+              <span
+                data-testid="filter-popover-badge"
+                className="inline-flex h-[16px] min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[10px] font-bold leading-none tabular-nums"
+                style={{
+                  backgroundColor: "var(--mote-accent)",
+                  color: "#fff",
+                }}
+              >
+                {activeCount}
+              </span>
+            )}
           </button>
         }
       >
-        {onSelectPreset && onSavePreset && (
-          <>
-            <ConfigPresetBar
-              presets={presets}
-              activePresetId={activePresetId}
-              isDirty={isPresetDirty}
-              onSelectPreset={onSelectPreset}
-              onSavePreset={onSavePreset}
-              onDeletePreset={onDeletePreset}
-            />
-            <div style={{ borderTop: "1px solid var(--mote-border)" }} />
-          </>
-        )}
-
-        {sortBy && onSortChange && (
-          <>
-            <FilterSection
-              title="排序方式"
-              action={
-                onToggleCurrentFirst ? (
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={currentFirst}
-                    data-testid="filter-current-first"
-                    onClick={onToggleCurrentFirst}
-                    className="mote-focus-ring inline-flex h-5 items-center gap-1 rounded-full px-2 text-[10px] font-medium cursor-pointer transition-colors"
-                    style={{
-                      backgroundColor: currentFirst ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
-                      color: currentFirst ? "var(--mote-accent)" : "var(--mote-text-tertiary)",
-                      border: currentFirst ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
-                    }}
-                  >
-                    <Pin size={10} />
-                    <span>当前号置顶</span>
-                  </button>
-                ) : undefined
-              }
+        {/* 顶部固定标题栏 */}
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 px-4 py-2.5"
+          style={{ borderBottom: "1px solid var(--mote-border)" }}
+        >
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal size={13} style={{ color: "var(--mote-accent)" }} />
+            <span className="text-[12.5px] font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+              视图配置与筛选
+            </span>
+            {activeCount > 0 && (
+              <span
+                className="rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none tabular-nums"
+                style={{
+                  backgroundColor: "var(--mote-accent-soft)",
+                  color: "var(--mote-accent)",
+                }}
+              >
+                {activeCount} 项生效
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            {(activeCount > 0 || sortChanged) && (
+              <button
+                type="button"
+                onClick={onResetFilters}
+                className="mote-focus-ring inline-flex h-6 items-center gap-1 rounded-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                style={{ color: "var(--mote-text-secondary)", border: "1px solid var(--mote-border)" }}
+              >
+                <RotateCcw size={10} />
+                <span>重置</span>
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="关闭配置面板"
+              onClick={() => setOpen(false)}
+              className="mote-focus-ring inline-flex h-6 w-6 items-center justify-center rounded-[7px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+              style={{ color: "var(--mote-text-tertiary)" }}
             >
-              {SortOptions.map((opt) => (
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+
+        {/* 中部舒适滚动内容区 */}
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 py-2.5">
+          {(Boolean(onSelectPreset && onSavePreset) || Boolean(sortBy && onSortChange)) && (
+            <div
+              className="flex flex-col gap-2 rounded-[12px] p-2.5"
+              style={{
+                backgroundColor: "var(--mote-surface-subtle)",
+                border: "1px solid var(--mote-border)",
+              }}
+            >
+              {onSelectPreset && onSavePreset && (
+                <>
+                  <ConfigPresetBar
+                    presets={presets}
+                    activePresetId={activePresetId}
+                    isDirty={isPresetDirty}
+                    onSelectPreset={onSelectPreset}
+                    onSavePreset={onSavePreset}
+                    onDeletePreset={onDeletePreset}
+                  />
+                  {sortBy && onSortChange && (
+                    <div style={{ borderTop: "1px solid var(--mote-border)" }} />
+                  )}
+                </>
+              )}
+
+              {sortBy && onSortChange && (
+                <FilterSection
+                  title="排序方式"
+                  icon={<ListFilter size={12} />}
+                  action={
+                    onToggleCurrentFirst ? (
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={currentFirst}
+                        data-testid="filter-current-first"
+                        onClick={onToggleCurrentFirst}
+                        className="mote-focus-ring inline-flex h-5 items-center gap-1 rounded-full px-2 text-[10px] font-medium cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: currentFirst ? "var(--mote-accent-soft)" : "var(--mote-surface)",
+                          color: currentFirst ? "var(--mote-accent)" : "var(--mote-text-tertiary)",
+                          border: currentFirst ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+                        }}
+                      >
+                        <Pin size={10} />
+                        <span>当前号置顶</span>
+                      </button>
+                    ) : undefined
+                  }
+                >
+                  {SortOptions.map((opt) => (
+                    <MultiChip
+                      key={opt.value}
+                      testId={`sort-option-${opt.value}`}
+                      active={normalizedSort === opt.value}
+                      label={opt.label}
+                      idleBg="var(--mote-surface)"
+                      onClick={() => onSortChange(opt.value)}
+                    />
+                  ))}
+                </FilterSection>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-col gap-3">
+            <FilterSection title="账号状态" icon={<Activity size={12} />}>
+              <MultiChip
+                testId="filter-health-all"
+                active={healthFilters.length === 0}
+                label="全部"
+                count={totalHealthCount}
+                onClick={handleClearHealth}
+              />
+              {HealthOptionList.map((opt) => (
                 <MultiChip
-                  key={opt.value}
-                  testId={`sort-option-${opt.value}`}
-                  active={normalizedSort === opt.value}
+                  key={opt.id}
+                  testId={`filter-health-${opt.id}`}
+                  active={healthFilters.includes(opt.id)}
                   label={opt.label}
-                  onClick={() => onSortChange(opt.value)}
+                  count={healthCounts ? (healthCounts[opt.id] ?? 0) : undefined}
+                  onClick={() => onToggleHealth(opt.id)}
                 />
               ))}
             </FilterSection>
+
             <div style={{ borderTop: "1px solid var(--mote-border)" }} />
-          </>
-        )}
 
-        <FilterSection title="账号状态">
-          <MultiChip
-            testId="filter-health-all"
-            active={healthFilters.length === 0}
-            label="全部"
-            onClick={handleClearHealth}
-          />
-          {HealthOptionList.map((opt) => (
-            <MultiChip
-              key={opt.id}
-              testId={`filter-health-${opt.id}`}
-              active={healthFilters.includes(opt.id)}
-              label={opt.label}
-              onClick={() => onToggleHealth(opt.id)}
-            />
-          ))}
-        </FilterSection>
-
-        <FilterSection title="套餐类型">
-          <MultiChip
-            testId="filter-tier-all"
-            active={tierFilters.length === 0}
-            label="全部"
-            count={totalTierCount}
-            onClick={handleClearTiers}
-          />
-          {tierOptions.map((opt) => (
-            <MultiChip
-              key={opt.value}
-              testId={`filter-tier-${opt.value}`}
-              active={tierFilters.includes(opt.value)}
-              label={opt.label}
-              count={tierCounts ? (tierCounts[opt.value] ?? 0) : undefined}
-              onClick={() => onToggleTier(opt.value)}
-            />
-          ))}
-        </FilterSection>
-
-        {scopedGroups.length > 0 && (
-          <FilterSection
-            title="账号分组"
-            action={
-              <button
-                type="button"
-                data-testid="popover-open-group-manager"
-                onClick={() => {
-                  setOpen(false);
-                  onOpenGroupManager();
-                }}
-                className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline"
-                style={{ color: "var(--mote-accent)" }}
-              >
-                <FolderKanban size={11} />
-                管理分组
-              </button>
-            }
-          >
-            <MultiChip
-              testId="filter-group-all"
-              active={groupFilters.length === 0}
-              label="全部"
-              count={totalGroupCount}
-              onClick={handleClearGroups}
-            />
-            {scopedGroups.map((g) => (
+            <FilterSection title="套餐类型" icon={<Layers size={12} />}>
               <MultiChip
-                key={g.id}
-                testId={`filter-group-${g.id}`}
-                active={groupFilters.includes(g.id)}
-                label={g.name}
-                count={groupCounts ? (groupCounts[g.id] ?? 0) : undefined}
-                onClick={() => onToggleGroup(g.id)}
+                testId="filter-tier-all"
+                active={tierFilters.length === 0}
+                label="全部"
+                count={totalTierCount}
+                onClick={handleClearTiers}
               />
-            ))}
-            <MultiChip
-              testId="filter-group-__ungrouped__"
-              active={groupFilters.includes("__ungrouped__")}
-              label="未分组"
-              count={groupCounts ? (groupCounts.__ungrouped__ ?? 0) : undefined}
-              onClick={() => onToggleGroup("__ungrouped__")}
-            />
-          </FilterSection>
-        )}
+              {tierOptions.map((opt) => (
+                <MultiChip
+                  key={opt.value}
+                  testId={`filter-tier-${opt.value}`}
+                  active={tierFilters.includes(opt.value)}
+                  label={opt.label}
+                  count={tierCounts ? (tierCounts[opt.value] ?? 0) : undefined}
+                  onClick={() => onToggleTier(opt.value)}
+                />
+              ))}
+            </FilterSection>
 
-        {(allTags.length > 0 || Boolean(onOpenTagManager)) && (
-          <FilterSection
-            title="自定义标签"
-            action={
-              onOpenTagManager ? (
+            {scopedGroups.length > 0 && (
+              <>
+                <div style={{ borderTop: "1px solid var(--mote-border)" }} />
+                <FilterSection
+                  title="账号分组"
+                  icon={<FolderKanban size={12} />}
+                  action={
+                    <button
+                      type="button"
+                      data-testid="popover-open-group-manager"
+                      onClick={() => {
+                        setOpen(false);
+                        onOpenGroupManager();
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline"
+                      style={{ color: "var(--mote-accent)" }}
+                    >
+                      管理分组
+                    </button>
+                  }
+                >
+                  <MultiChip
+                    testId="filter-group-all"
+                    active={groupFilters.length === 0}
+                    label="全部"
+                    count={totalGroupCount}
+                    onClick={handleClearGroups}
+                  />
+                  {scopedGroups.map((g) => (
+                    <MultiChip
+                      key={g.id}
+                      testId={`filter-group-${g.id}`}
+                      active={groupFilters.includes(g.id)}
+                      label={g.name}
+                      count={groupCounts ? (groupCounts[g.id] ?? 0) : undefined}
+                      onClick={() => onToggleGroup(g.id)}
+                    />
+                  ))}
+                  <MultiChip
+                    testId="filter-group-__ungrouped__"
+                    active={groupFilters.includes("__ungrouped__")}
+                    label="未分组"
+                    count={groupCounts ? (groupCounts.__ungrouped__ ?? 0) : undefined}
+                    onClick={() => onToggleGroup("__ungrouped__")}
+                  />
+                </FilterSection>
+              </>
+            )}
+
+            {(allTags.length > 0 || Boolean(onOpenTagManager)) && (
+              <>
+                <div style={{ borderTop: "1px solid var(--mote-border)" }} />
+                <FilterTagSection
+                  allTags={allTags}
+                  tagCounts={tagCounts}
+                  includeTags={effectiveTagFilters}
+                  excludeTags={effectiveExcludeTagFilters}
+                  onToggleIncludeTag={onToggleTag}
+                  onToggleExcludeTag={onToggleExcludeTag}
+                  onClearAllTags={handleClearTags}
+                  onOpenTagManager={onOpenTagManager}
+                  onClosePopover={() => setOpen(false)}
+                />
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* 底部固定状态总结与快捷关闭 */}
+        <div
+          className="flex shrink-0 flex-col gap-2 px-4 py-2.5 text-[11px]"
+          style={{
+            borderTop: "1px solid var(--mote-border)",
+            backgroundColor: "var(--mote-surface-subtle)",
+          }}
+        >
+          {hasActiveTagSummary && (
+            <div className="flex flex-wrap items-center gap-1" data-testid="filter-active-tag-summary">
+              {effectiveTagFilters.map((tag) => (
+                <button
+                  key={`inc-${tag}`}
+                  type="button"
+                  data-testid={`filter-active-include-${tag}`}
+                  onClick={() => onToggleTag(tag)}
+                  title={`点击移除包含标签 #${tag}`}
+                  className="inline-flex h-5 items-center gap-1 rounded-full px-2 text-[10px] font-medium cursor-pointer transition-opacity hover:opacity-80"
+                  style={{
+                    backgroundColor: "var(--mote-accent-soft)",
+                    color: "var(--mote-accent)",
+                    border: "1px solid var(--mote-accent)",
+                  }}
+                >
+                  <Check size={9} />
+                  <span>含 #{tag}</span>
+                  <X size={9} />
+                </button>
+              ))}
+              {effectiveExcludeTagFilters.map((tag) => (
+                <button
+                  key={`exc-${tag}`}
+                  type="button"
+                  data-testid={`filter-active-exclude-${tag}`}
+                  onClick={() => onToggleExcludeTag?.(tag)}
+                  title={`点击移除排除标签 #${tag}`}
+                  className="inline-flex h-5 items-center gap-1 rounded-full px-2 text-[10px] font-medium cursor-pointer transition-opacity hover:opacity-80"
+                  style={{
+                    backgroundColor: "var(--mote-danger-soft)",
+                    color: "var(--mote-danger)",
+                    border: "1px solid var(--mote-danger)",
+                  }}
+                >
+                  <Ban size={9} />
+                  <span>不含 #{tag}</span>
+                  <X size={9} />
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2">
+            <span style={{ color: "var(--mote-text-tertiary)" }}>
+              支持包含/排除组合 · 同步作用于总览推荐
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {activeCount > 0 && (
                 <button
                   type="button"
-                  data-testid="popover-open-tag-manager"
-                  onClick={() => {
-                    setOpen(false);
-                    onOpenTagManager();
-                  }}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline"
-                  style={{ color: "var(--mote-accent)" }}
+                  data-testid="filter-popover-clear"
+                  onClick={onResetFilters}
+                  className="mote-focus-ring h-6 rounded-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface)]"
+                  style={{ color: "var(--mote-text-secondary)", border: "1px solid var(--mote-border)" }}
                 >
-                  <Tags size={11} />
-                  管理标签
+                  清空
                 </button>
-              ) : undefined
-            }
-          >
-            {allTags.length > 0 ? (
-              <>
-                <MultiChip
-                  testId="filter-tag-all"
-                  active={effectiveTagFilters.length === 0}
-                  label="全部"
-                  onClick={handleClearTags}
-                />
-                {allTags.map((tag) => (
-                  <MultiChip
-                    key={tag}
-                    testId={`filter-tag-${tag}`}
-                    active={effectiveTagFilters.includes(tag)}
-                    label={`#${tag}`}
-                    count={tagCounts ? (tagCounts[tag] ?? 0) : undefined}
-                    onClick={() => onToggleTag(tag)}
-                  />
-                ))}
-              </>
-            ) : (
-              <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                暂无标签，点击右侧「管理标签」新建
-              </span>
-            )}
-          </FilterSection>
-        )}
-
-        <div
-          className="flex items-center justify-between gap-2 pt-2.5 text-[11px]"
-          style={{ borderTop: "1px solid var(--mote-border)" }}
-        >
-          <span style={{ color: "var(--mote-text-tertiary)" }}>
-            支持多选组合 · 同时作用于总览推荐
-          </span>
-          {activeCount > 0 && (
-            <button
-              type="button"
-              data-testid="filter-popover-clear"
-              onClick={onResetFilters}
-              className="font-medium cursor-pointer hover:underline"
-              style={{ color: "var(--mote-text-secondary)" }}
-            >
-              清空
-            </button>
-          )}
+              )}
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="mote-focus-ring h-6 rounded-[7px] px-2.5 text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-90"
+                style={{ backgroundColor: "var(--mote-accent)", color: "#fff" }}
+              >
+                完成
+              </button>
+            </div>
+          </div>
         </div>
       </MotePopover>
     </div>
@@ -444,14 +604,18 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
 
 const FilterSection: React.FC<{
   readonly title: string;
+  readonly icon?: React.ReactNode;
   readonly action?: React.ReactNode;
   readonly children: React.ReactNode;
-}> = ({ title, action, children }) => (
+}> = ({ title, icon, action, children }) => (
   <div className="flex flex-col gap-1.5">
     <div className="flex items-center justify-between gap-2">
-      <span className="text-[11px] font-semibold" style={{ color: "var(--mote-text-secondary)" }}>
-        {title}
-      </span>
+      <div className="flex items-center gap-1.5">
+        {icon && <span style={{ color: "var(--mote-text-tertiary)" }}>{icon}</span>}
+        <span className="text-[11px] font-semibold" style={{ color: "var(--mote-text-secondary)" }}>
+          {title}
+        </span>
+      </div>
       {action}
     </div>
     <div className="flex flex-wrap gap-1.5">{children}</div>
@@ -462,9 +626,10 @@ const MultiChip: React.FC<{
   readonly active: boolean;
   readonly label: string;
   readonly count?: number;
+  readonly idleBg?: string;
   readonly testId?: string;
   readonly onClick: () => void;
-}> = ({ active, label, count, testId, onClick }) => (
+}> = ({ active, label, count, idleBg = "var(--mote-surface-subtle)", testId, onClick }) => (
   <button
     type="button"
     data-testid={testId}
@@ -474,7 +639,7 @@ const MultiChip: React.FC<{
       count !== undefined ? "pl-2.5 pr-1.5" : "px-2.5"
     }`}
     style={{
-      backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+      backgroundColor: active ? "var(--mote-accent-soft)" : idleBg,
       color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
       border: active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
     }}

@@ -10,6 +10,8 @@ import {
   normalizeSortBy,
   persistAICurrentFirst,
   persistAIViewMode,
+  toggleExcludeTagFilter,
+  toggleIncludeTagFilter,
   useAIPlatformPlugin,
   useAIStore,
   useForegroundActiveRefresh,
@@ -180,6 +182,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
   }, [snapshot?.fingerprintProfiles]);
 
   const categoryCounts = useMemo(() => {
+    const healthCounts: Record<AccountHealth, number> = { healthy: 0, abnormal: 0 };
     const tierCounts: Record<string, number> = {};
     const groupCounts: Record<string, number> = {};
     const tagCounts: Record<string, number> = {};
@@ -189,6 +192,9 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
       }
     }
     for (const acc of accounts) {
+      if (acc.projection.health === "healthy" || acc.projection.health === "abnormal") {
+        healthCounts[acc.projection.health] += 1;
+      }
       const tk = acc.projection.tierKey;
       if (tk) tierCounts[tk] = (tierCounts[tk] ?? 0) + 1;
       const gk = acc.groupId ? acc.groupId : "__ungrouped__";
@@ -197,7 +203,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
         if (tg) tagCounts[tg] = (tagCounts[tg] ?? 0) + 1;
       }
     }
-    return { tierCounts, groupCounts, tagCounts };
+    return { healthCounts, tierCounts, groupCounts, tagCounts };
   }, [accounts, registeredTags, cleanPlatform]);
 
   const scopedTags = useMemo(() => {
@@ -434,6 +440,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
             groups,
             allTags: scopedTags,
             availableTiers: scopedTiers,
+            healthCounts: categoryCounts.healthCounts,
             tierCounts: categoryCounts.tierCounts,
             groupCounts: categoryCounts.groupCounts,
             tagCounts: categoryCounts.tagCounts,
@@ -441,6 +448,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
             tierFilters: filter.tierFilters,
             healthFilters: filter.healthFilters,
             tagFilters: filter.tagFilters,
+            excludeTagFilters: filter.excludeTagFilters,
             sortBy: filter.sortBy,
             currentFirst,
             presets: filter.presets,
@@ -457,12 +465,12 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
                   ? filter.healthFilters.filter((x) => x !== h)
                   : [...filter.healthFilters, h],
               }),
-            onToggleTag: (tag) =>
-              patchFilter({ tagFilters: toggleStringItem(filter.tagFilters, tag) }),
+            onToggleTag: (tag) => patchFilter(toggleIncludeTagFilter(filter, tag)),
+            onToggleExcludeTag: (tag) => patchFilter(toggleExcludeTagFilter(filter, tag)),
             onClearGroups: () => patchFilter({ groupFilters: [], groupId: "" }),
             onClearTiers: () => patchFilter({ tierFilters: [] }),
             onClearHealth: () => patchFilter({ healthFilters: [] }),
-            onClearTags: () => patchFilter({ tagFilters: [] }),
+            onClearTags: () => patchFilter({ tagFilters: [], excludeTagFilters: [] }),
             onSortChange: (s) => patchFilter({ sortBy: s }),
             onToggleCurrentFirst: () => handleToggleCurrentFirst(!currentFirst),
             onSelectPreset: selectPreset,

@@ -1428,4 +1428,152 @@ describe("@mote/ai-workbench", () => {
     expect(screen.getByTestId("candidate-picker-item-acc-free").getAttribute("aria-checked")).toBe("false");
     expect(screen.getByTestId("candidate-picker-item-acc-u20").getAttribute("aria-checked")).toBe("true");
   });
+
+  it("supports include and exclude tag filtering inside Config popover and persists excludeTagFilters", async () => {
+    const mk = (id: string, email: string, tags: string[]): PublicAccountEnvelope => ({
+      ...MOCK_ACC,
+      id,
+      identity: email,
+      displayName: id,
+      tags,
+      projection: {
+        ...MOCK_ACC.projection,
+        id,
+        title: email,
+        tags,
+        searchHaystack: email,
+      },
+    });
+    const accounts = [
+      mk("acc-main-ok", "main-ok@demo.test", ["主力"]),
+      mk("acc-main-limited", "main-limited@demo.test", ["主力", "受限"]),
+      mk("acc-backup", "backup@demo.test", ["备用"]),
+    ];
+    const snap: PlatformSnapshot = {
+      ...MOCK_SNAP,
+      accounts,
+      tags: [
+        { id: "tg-1", platform: "demo", name: "主力", order: 1, createdAt: 1 },
+        { id: "tg-2", platform: "demo", name: "受限", order: 2, createdAt: 2 },
+        { id: "tg-3", platform: "demo", name: "备用", order: 3, createdAt: 3 },
+      ],
+    };
+    const traceBag: Record<string, string> = {};
+    const traceMgr = {
+      get: (k: string) => traceBag[k] ?? "",
+      set: (k: string, v: string) => {
+        traceBag[k] = v;
+      },
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+    const backend = {
+      call: vi.fn(async (method: string) => {
+        if (method === "ai.getOverview") return { ...MOCK_OVERVIEW, platforms: [] };
+        if (method === "ai.getPlatformSnapshot") return snap;
+        return {};
+      }),
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: traceMgr }}>
+        <AIRuntimeProvider>
+          <StandardPlatformWorkbench platform="demo" />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await screen.findByText("main-ok@demo.test");
+
+    // 1. 打开「配置」弹窗，切换到「排除」模式并排除 #受限
+    fireEvent.click(screen.getByTestId("filter-popover-trigger"));
+    fireEvent.click(screen.getByTestId("filter-tag-mode-exclude"));
+    fireEvent.click(screen.getByTestId("filter-tag-受限"));
+
+    await waitFor(() => {
+      expect(screen.queryByText("main-limited@demo.test")).toBeNull();
+      expect(screen.getByText("main-ok@demo.test")).toBeTruthy();
+      expect(screen.getByText("backup@demo.test")).toBeTruthy();
+      expect(screen.getByTestId("filter-popover-badge").textContent).toBe("1");
+      expect(traceBag["ai.tab_filter_demo"]).toContain("excludeTagFilters");
+    });
+
+    // 2. 再切到「包含」模式并选择 #主力：最终仅展示含 #主力 且不含 #受限 的账号
+    fireEvent.click(screen.getByTestId("filter-tag-mode-include"));
+    fireEvent.click(screen.getByTestId("filter-tag-主力"));
+
+    await waitFor(() => {
+      expect(screen.getByText("main-ok@demo.test")).toBeTruthy();
+      expect(screen.queryByText("main-limited@demo.test")).toBeNull();
+      expect(screen.queryByText("backup@demo.test")).toBeNull();
+      expect(screen.getByTestId("filter-popover-badge").textContent).toBe("2");
+    });
+
+    // 3. 在底部生效条件条中一键移除排除条件「不含 #受限」
+    fireEvent.click(screen.getByTestId("filter-active-exclude-受限"));
+    await waitFor(() => {
+      expect(screen.getByText("main-limited@demo.test")).toBeTruthy();
+      expect(screen.getByTestId("filter-popover-badge").textContent).toBe("1");
+    });
+  });
+
+  it("displays account counts for 全部/健康/异常 inside Config popover", async () => {
+    const mk = (id: string, email: string, health: "healthy" | "abnormal"): PublicAccountEnvelope => ({
+      ...MOCK_ACC,
+      id,
+      identity: email,
+      displayName: id,
+      requiresReauth: health === "abnormal",
+      projection: {
+        ...MOCK_ACC.projection,
+        id,
+        title: email,
+        health,
+        searchHaystack: email,
+      },
+    });
+    const snap: PlatformSnapshot = {
+      ...MOCK_SNAP,
+      accounts: [
+        mk("acc-h1", "h1@demo.test", "healthy"),
+        mk("acc-h2", "h2@demo.test", "healthy"),
+        mk("acc-ab1", "ab1@demo.test", "abnormal"),
+      ],
+    };
+    const traceBag: Record<string, string> = {};
+    const traceMgr = {
+      get: (k: string) => traceBag[k] ?? "",
+      set: (k: string, v: string) => {
+        traceBag[k] = v;
+      },
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+    const backend = {
+      call: vi.fn(async (method: string) => {
+        if (method === "ai.getOverview") return { ...MOCK_OVERVIEW, platforms: [] };
+        if (method === "ai.getPlatformSnapshot") return snap;
+        return {};
+      }),
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: traceMgr }}>
+        <AIRuntimeProvider>
+          <StandardPlatformWorkbench platform="demo" />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await screen.findByText("h1@demo.test");
+
+    fireEvent.click(screen.getByTestId("filter-popover-trigger"));
+    expect(screen.getByTestId("filter-health-all-count").textContent).toBe("3");
+    expect(screen.getByTestId("filter-health-healthy-count").textContent).toBe("2");
+    expect(screen.getByTestId("filter-health-abnormal-count").textContent).toBe("1");
+  });
 });
