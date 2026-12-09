@@ -192,8 +192,13 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 	return spi.ExecutableTarget{InstallKind: "none"}
 }
 
+var (
+	kiroProcessImages = []string{"Kiro.exe"}
+	kiroMacAppFilters = []string{"Kiro.app/"}
+)
+
 func (p *Plugin) StopClient(ctx context.Context, _ string) error {
-	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"Kiro.exe"}, nil, 6*time.Second)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, kiroProcessImages, kiroMacAppFilters, 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
@@ -209,7 +214,7 @@ func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
 func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, activeID string) (spi.ClientStatus, string) {
 	gs := p.svc.Store.GetGlobalSettings(ctx)
 	exe := p.ResolveExecutable(gs.CustomClientPaths)
-	running := p.svc.Host.Launcher().IsAnyImageRunning([]string{"Kiro.exe"})
+	running := p.svc.Host.Launcher().IsAnyMatchingRunning(kiroProcessImages, kiroMacAppFilters)
 	credPath := p.authTokenPath()
 	credOK := hostenv.FileExistsRegular(credPath)
 	matchedID := ""

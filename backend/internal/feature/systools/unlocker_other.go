@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"mote/backend/internal/core/foundation"
 )
 
 func IsCurrentProcessElevated() bool {
@@ -43,6 +45,10 @@ func ExecuteElevatedUnlockerJobFile(_ string) error {
 	return fmt.Errorf("仅 Windows 支持提权任务文件执行")
 }
 
-func RevealPathInExplorer(_ context.Context, _ string) error {
-	return fmt.Errorf("仅 Windows 支持资源管理器定位")
+func RevealPathInExplorer(_ context.Context, rawTarget string) error {
+	clean := strings.TrimSpace(rawTarget)
+	if clean == "" {
+		return fmt.Errorf("目标路径不能为空")
+	}
+	return foundation.ShowItemInFolder(filepath.Clean(clean))
 }

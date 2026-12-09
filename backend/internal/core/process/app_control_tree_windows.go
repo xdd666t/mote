@@ -15,6 +15,32 @@ func isMoteManagedIsolatedInstanceCmdline(cmdline string) bool {
 	return strings.Contains(norm, `\ai_instances\`)
 }
 
+func isAnyMatchingRunningPlatform(imageNames []string, pathSubstrings []string) bool {
+	if len(imageNames) > 0 && isAnyImageRunningPlatform(imageNames) {
+		return true
+	}
+	pathFilters := make([]string, 0, len(pathSubstrings))
+	for _, s := range pathSubstrings {
+		if trimmed := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), "/", `\`)); trimmed != "" {
+			pathFilters = append(pathFilters, trimmed)
+		}
+	}
+	if len(pathFilters) == 0 {
+		return false
+	}
+	for _, e := range snapshotWindowsProcesses() {
+		if exe := queryWindowsProcessPath(e.pid); exe != "" {
+			lowExe := strings.ToLower(strings.ReplaceAll(exe, "/", `\`))
+			for _, sub := range pathFilters {
+				if strings.Contains(lowExe, sub) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // collectStopTreeTargetsWindows 精准收集待停启的主实例进程树：
 // 1. 自动排除所有由 Mote 多开托管的 `\ai_instances\` 隔离实例及其完整后代子树，绝不误杀多开窗口；
 // 2. 对匹配的非隔离主进程执行完整 PPID BFS 递归展开，将 `language_server.exe`、`codex-computer-use-swift.exe` 等伴生子进程全部纳入清零集。

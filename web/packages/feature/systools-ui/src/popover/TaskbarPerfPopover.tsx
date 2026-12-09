@@ -641,60 +641,73 @@ export const TaskbarPerfPopover: React.FC = () => {
             )}
           </div>
 
-          {/* 固定底栏：一键内存瘦身 / 解除文件占用 / 任务管理器 */}
-          <div
-            className="grid h-[42px] shrink-0 grid-cols-3 gap-1.5 px-2.5 py-1.5"
-            style={{
-              backgroundColor: "var(--mote-surface)",
-              borderTop: "1px solid var(--mote-border)",
-            }}
-          >
-            <button
-              type="button"
-              data-testid="perf-action-trim-memory"
-              disabled={trimBusy}
-              onClick={() => void handleTrimMemory()}
-              className="mote-focus-ring inline-flex items-center justify-center gap-1 rounded-[8px] text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-90"
-              style={{
-                backgroundColor: "var(--mote-accent-soft)",
-                border: "1px solid var(--mote-accent-ring, var(--mote-accent))",
-                color: "var(--mote-accent)",
-              }}
-            >
-              {trimBusy ? <Loader2 size={11.5} className="animate-spin" /> : <Sparkles size={11.5} />}
-              <span>内存瘦身</span>
-            </button>
-            <button
-              type="button"
-              data-testid="perf-action-unlocker"
-              onClick={() =>
-                void env.backend.call("systools.openUnlockerWindow", { targetPath: "" }).catch(() => {})
-              }
-              className="mote-focus-ring inline-flex items-center justify-center gap-1 rounded-[8px] text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-              style={{
-                border: "1px solid var(--mote-border)",
-                color: "var(--mote-text-primary)",
-              }}
-            >
-              <Unlock size={11.5} />
-              <span>解除占用</span>
-            </button>
-            <button
-              type="button"
-              data-testid="perf-action-taskmgr"
-              onClick={() =>
-                void env.backend.call("systools.openTaskManager", {}).catch(() => {})
-              }
-              className="mote-focus-ring inline-flex items-center justify-center gap-1 rounded-[8px] text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
-              style={{
-                border: "1px solid var(--mote-border)",
-                color: "var(--mote-text-primary)",
-              }}
-            >
-              <Activity size={11.5} />
-              <span>任务管理器</span>
-            </button>
-          </div>
+          {/* 固定底栏：Windows 显示一键内存瘦身 / 解除占用 / 任务管理器；macOS/Linux 仅展示系统监视器 */}
+          {(() => {
+            const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+            const isMac = /Mac|Darwin/i.test(ua);
+            const isLinux = /Linux/i.test(ua) && !/Android/i.test(ua);
+            const isUnixDesktop = isMac || isLinux;
+            const monitorLabel = isMac ? "活动监视器" : isLinux ? "系统监视器" : "任务管理器";
+            return (
+              <div
+                className={`grid h-[42px] shrink-0 ${isUnixDesktop ? "grid-cols-1" : "grid-cols-3"} gap-1.5 px-2.5 py-1.5`}
+                style={{
+                  backgroundColor: "var(--mote-surface)",
+                  borderTop: "1px solid var(--mote-border)",
+                }}
+              >
+                {!isUnixDesktop && (
+                  <button
+                    type="button"
+                    data-testid="perf-action-trim-memory"
+                    disabled={trimBusy}
+                    onClick={() => void handleTrimMemory()}
+                    className="mote-focus-ring inline-flex items-center justify-center gap-1 rounded-[8px] text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-90"
+                    style={{
+                      backgroundColor: "var(--mote-accent-soft)",
+                      border: "1px solid var(--mote-accent-ring, var(--mote-accent))",
+                      color: "var(--mote-accent)",
+                    }}
+                  >
+                    {trimBusy ? <Loader2 size={11.5} className="animate-spin" /> : <Sparkles size={11.5} />}
+                    <span>内存瘦身</span>
+                  </button>
+                )}
+                {!isUnixDesktop && (
+                  <button
+                    type="button"
+                    data-testid="perf-action-unlocker"
+                    onClick={() =>
+                      void env.backend.call("systools.openUnlockerWindow", { targetPath: "" }).catch(() => {})
+                    }
+                    className="mote-focus-ring inline-flex items-center justify-center gap-1 rounded-[8px] text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                    style={{
+                      border: "1px solid var(--mote-border)",
+                      color: "var(--mote-text-primary)",
+                    }}
+                  >
+                    <Unlock size={11.5} />
+                    <span>解除占用</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-testid="perf-action-taskmgr"
+                  onClick={() =>
+                    void env.backend.call("systools.openTaskManager", {}).catch(() => {})
+                  }
+                  className="mote-focus-ring inline-flex items-center justify-center gap-1 rounded-[8px] text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
+                  style={{
+                    border: "1px solid var(--mote-border)",
+                    color: "var(--mote-text-primary)",
+                  }}
+                >
+                  <Activity size={11.5} />
+                  <span>{monitorLabel}</span>
+                </button>
+              </div>
+            );
+          })()}
           <PopoverFloatingNotice
             notice={notice}
             onDismiss={() => setNotice(null)}

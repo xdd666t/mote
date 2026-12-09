@@ -46,11 +46,7 @@ func prepareLaunchPIDTrackPlatform(opts LaunchDetachedOptions, resolvedExe strin
 	if resolvedExe != "/usr/bin/open" || !strings.HasSuffix(strings.ToLower(strings.TrimSpace(opts.Executable)), ".app") {
 		return nil
 	}
-	bin := resolveDarwinBundleBinary(strings.TrimSpace(opts.Executable))
-	if bin == "" {
-		return nil
-	}
-	pids := findPIDsByImageNamesPlatform([]string{filepath.Base(bin)})
+	pids := findDarwinBundlePIDs(strings.TrimSpace(opts.Executable))
 	set := make(map[uint32]struct{}, len(pids))
 	for _, p := range pids {
 		set[p] = struct{}{}
@@ -62,14 +58,10 @@ func resolveLaunchedPIDPlatform(opts LaunchDetachedOptions, resolvedExe string, 
 	if resolvedExe != "/usr/bin/open" || beforePIDs == nil {
 		return rawPID
 	}
-	bin := resolveDarwinBundleBinary(strings.TrimSpace(opts.Executable))
-	if bin == "" {
-		return rawPID
-	}
-	imgName := filepath.Base(bin)
+	appPath := strings.TrimSpace(opts.Executable)
 	deadline := time.Now().Add(1500 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		for _, pid := range findPIDsByImageNamesPlatform([]string{imgName}) {
+		for _, pid := range findDarwinBundlePIDs(appPath) {
 			if _, existed := beforePIDs[pid]; !existed && pid != 0 {
 				return int(pid)
 			}
@@ -77,6 +69,27 @@ func resolveLaunchedPIDPlatform(opts LaunchDetachedOptions, resolvedExe string, 
 		time.Sleep(100 * time.Millisecond)
 	}
 	return rawPID
+}
+
+func findDarwinBundlePIDs(appBundle string) []uint32 {
+	bundlePrefix := strings.ToLower(filepath.ToSlash(strings.TrimRight(strings.TrimSpace(appBundle), "/"))) + "/contents/macos/"
+	bin := resolveDarwinBundleBinary(appBundle)
+	var want map[string]struct{}
+	if bin != "" {
+		base := strings.ToLower(filepath.Base(bin))
+		// Electron 通用主二进制名需按 .app/Contents/MacOS/ 路径限定，避免误认其他 Electron 应用。
+		if base != "electron" {
+			want = normalizeUnixImageWantSet([]string{base})
+		}
+	}
+	filters := normalizeUnixPathFilters([]string{bundlePrefix})
+	var out []uint32
+	for _, e := range snapshotUnixProcesses() {
+		if matchUnixProcEntry(e, want, filters) {
+			out = append(out, e.PID)
+		}
+	}
+	return out
 }
 
 func gracefulQuitUnixPlatform(ctx context.Context, want map[string]struct{}, filters []string, collectTargets func() []uint32) bool {
@@ -252,7 +265,7 @@ func launchCommandInTerminalPlatform(workDir string, command string, extraEnv []
 	if _, err := os.Stat("/Applications/Warp.app"); err == nil {
 		tmpFile, fErr := os.CreateTemp("", "mote-warp-*.command")
 		if fErr == nil {
-			_, _ = tmpFile.WriteString("#!/bin/sh\n" + interactiveScript + "\n")
+			_, _ = tmpFile.WriteString("#!/bin/sh\nrm -f \"$0\"\n" + interactiveScript + "\n")
 			_ = tmpFile.Chmod(0o700)
 			_ = tmpFile.Close()
 			if exec.Command("/usr/bin/open", "-a", "/Applications/Warp.app", tmpFile.Name()).Run() == nil {

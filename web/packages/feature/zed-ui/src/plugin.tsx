@@ -23,7 +23,7 @@ export const zedAIPlugin: AIPlatformClientPlugin<ZedPayload, ZedQuota, ZedSettin
   ],
   shortHint: "RSA OAuth / 系统凭据",
   localImportDesc:
-    "直接读取本机 Windows 凭据管理器中 Zed 凭据（zed:url=https://zed.dev），导入并同步当前 Token Spend 与 Edit Predictions。",
+    "直接读取系统凭据库（Windows 凭据管理器 / macOS Keychain / Linux 密钥环）中 Zed 凭据（zed:url=https://zed.dev），导入并同步当前 Token Spend 与 Edit Predictions。",
   tokenImportPlaceholder: "粘贴 user_id:access_token（每行一条）或 Cockpit Zed 导出 JSON",
   oauthButtonLabel: "Zed 原生 OAuth 授权登录",
   isolationHint:

@@ -3,11 +3,90 @@ package hostenv
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
 	"mote/backend/internal/core/platform"
 )
+
+var reDarwinBundleExecutable = regexp.MustCompile(`(?s)<key>\s*CFBundleExecutable\s*</key>\s*<string>\s*([^<\r\n]+)\s*</string>`)
+
+// ResolveDarwinAppBundleBinary 解析 macOS `.app` bundle 的主可执行文件路径（Contents/MacOS/<CFBundleExecutable>），
+// 纯文件系统只读解析（不调用 os/exec），兼容带空格路径及跨平台单测。
+func ResolveDarwinAppBundleBinary(appBundle string) string {
+	clean := strings.TrimSpace(appBundle)
+	if clean == "" {
+		return ""
+	}
+	macOSDir := filepath.Join(clean, "Contents", "MacOS")
+	if raw, err := os.ReadFile(filepath.Join(clean, "Contents", "Info.plist")); err == nil {
+		if m := reDarwinBundleExecutable.FindSubmatch(raw); len(m) == 2 {
+			if name := strings.TrimSpace(string(m[1])); name != "" {
+				cand := filepath.Join(macOSDir, name)
+				if FileExistsRegular(cand) {
+					return cand
+				}
+			}
+		}
+	}
+	entries, err := os.ReadDir(macOSDir)
+	if err != nil {
+		return ""
+	}
+	var fallback string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		cand := filepath.Join(macOSDir, e.Name())
+		if info, sErr := os.Stat(cand); sErr == nil && !info.IsDir() {
+			if info.Mode()&0o111 != 0 {
+				return cand
+			}
+			if fallback == "" {
+				fallback = cand
+			}
+		}
+	}
+	return fallback
+}
+
+// ResolveUnixCLICandidateDirs 返回 macOS / Linux GUI 环境下常见的 CLI 二进制搜索目录
+// （弥补 Finder / Dock 启动时丢失 Homebrew、npm、volta、bun、cargo 等用户 shell PATH 的问题）。
+func ResolveUnixCLICandidateDirs(homeDir string, isolated bool) []string {
+	var dirs []string
+	seen := make(map[string]struct{})
+	add := func(d string) {
+		clean := strings.TrimSpace(d)
+		if clean == "" {
+			return
+		}
+		clean = filepath.Clean(clean)
+		if _, dup := seen[clean]; dup {
+			return
+		}
+		seen[clean] = struct{}{}
+		dirs = append(dirs, clean)
+	}
+	if strings.TrimSpace(homeDir) != "" {
+		add(filepath.Join(homeDir, ".local", "bin"))
+		add(filepath.Join(homeDir, ".npm-global", "bin"))
+		add(filepath.Join(homeDir, ".volta", "bin"))
+		add(filepath.Join(homeDir, ".bun", "bin"))
+		add(filepath.Join(homeDir, ".cargo", "bin"))
+		add(filepath.Join(homeDir, "bin"))
+	}
+	if !isolated {
+		add("/opt/homebrew/bin")
+		add("/usr/local/bin")
+		add("/usr/bin")
+		for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+			add(d)
+		}
+	}
+	return dirs
+}
 
 // AppTargetExists 检查桌面客户端可执行文件是否存在；macOS 下同时允许 .app 应用包目录。
 func AppTargetExists(p string) bool {

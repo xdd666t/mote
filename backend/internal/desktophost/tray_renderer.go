@@ -1,8 +1,10 @@
 package desktophost
 
 import (
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -19,8 +21,10 @@ type TrayController struct {
 	cb               TrayCallbacks
 	pending          *contract.TrayContribution
 	lastContrib      *contract.TrayContribution
+	cachedMenu       *mygo.Menu
 	menuPrefixFn     func() []*mygo.MenuItem
 	clickOverrideFn  func() bool
+	poppingMenu      atomic.Bool
 	timer            *time.Timer
 	stopCh           chan struct{}
 	retrying         bool
@@ -47,11 +51,21 @@ func (c *TrayController) AttachTray(tray *mygo.Tray) {
 	}
 	old := c.tray
 	c.tray = tray
+	detachDarwinMenu := runtime.GOOS == "darwin" && c.clickOverrideFn != nil
 	hasPending := c.pending != nil
 	if hasPending && c.timer == nil {
 		c.timer = time.AfterFunc(trayCoalesceWindow, c.flush)
 	}
 	c.mu.Unlock()
+	if runtime.GOOS == "darwin" {
+		tray.OnRightClick(func() {
+			go c.HandleRightClick()
+		})
+		if detachDarwinMenu {
+			// macOS AppKit 仅当 NSStatusItem.menu 为 nil 时左键才会触发 OnClick；右键按需弹窗展示菜单。
+			tray.SetMenu(nil)
+		}
+	}
 	if old != nil && old != tray {
 		old.Destroy()
 	}
@@ -74,7 +88,64 @@ func (c *TrayController) SetClickOverride(fn func() bool) {
 	}
 	c.mu.Lock()
 	c.clickOverrideFn = fn
+	tray := c.tray
+	menu := c.cachedMenu
+	closed := c.closed
 	c.mu.Unlock()
+	if runtime.GOOS == "darwin" && !closed && tray != nil {
+		if fn != nil {
+			tray.SetMenu(nil)
+		} else if menu != nil {
+			tray.SetMenu(menu)
+		}
+	}
+}
+
+// HandleRightClick 在 macOS 菜单栏左键被浮窗拦截时，于右键 / Control+点击按需弹出完整托盘菜单，
+// 菜单收起后立即恢复 SetMenu(nil) 确保后续左键继续可达 OnClick。
+func (c *TrayController) HandleRightClick() {
+	if c == nil || runtime.GOOS != "darwin" {
+		return
+	}
+	c.mu.Lock()
+	tray := c.tray
+	menu := c.cachedMenu
+	hasOverride := c.clickOverrideFn != nil
+	closed := c.closed
+	cb := c.cb
+	contrib := c.lastContrib
+	prefixFn := c.menuPrefixFn
+	c.mu.Unlock()
+	if closed || tray == nil || !hasOverride {
+		return
+	}
+	if menu == nil {
+		menu = buildTrayMenuWithPrefix(contrib, cb, prefixFn)
+	}
+	if !c.poppingMenu.CompareAndSwap(false, true) {
+		return
+	}
+	defer c.poppingMenu.Store(false)
+	tray.SetMenu(menu)
+	tray.PopUpMenu()
+	c.mu.Lock()
+	stillOverride := !c.closed && c.tray == tray && c.clickOverrideFn != nil
+	c.mu.Unlock()
+	if stillOverride {
+		tray.SetMenu(nil)
+	}
+}
+
+func buildTrayMenuWithPrefix(contrib *contract.TrayContribution, cb TrayCallbacks, prefixFn func() []*mygo.MenuItem) *mygo.Menu {
+	var items []*mygo.MenuItem
+	if prefixFn != nil {
+		if pref := prefixFn(); len(pref) > 0 {
+			items = append(items, pref...)
+			items = append(items, mygo.Separator())
+		}
+	}
+	items = append(items, BuildTrayMenuItems(contrib, cb)...)
+	return mygo.NewMenu(items)
 }
 
 // HandleLeftClick 由托盘左键回调触发：优先走自定义拦截器，否则唤起主窗。
@@ -239,17 +310,18 @@ func (c *TrayController) flush() {
 	tray := c.tray
 	cb := c.cb
 	prefixFn := c.menuPrefixFn
+	detachDarwinMenu := runtime.GOOS == "darwin" && c.clickOverrideFn != nil
 	c.mu.Unlock()
 
-	var items []*mygo.MenuItem
-	if prefixFn != nil {
-		if pref := prefixFn(); len(pref) > 0 {
-			items = append(items, pref...)
-			items = append(items, mygo.Separator())
-		}
+	menu := buildTrayMenuWithPrefix(contrib, cb, prefixFn)
+	c.mu.Lock()
+	c.cachedMenu = menu
+	c.mu.Unlock()
+	if detachDarwinMenu {
+		tray.SetMenu(nil)
+	} else {
+		tray.SetMenu(menu)
 	}
-	items = append(items, BuildTrayMenuItems(contrib, cb)...)
-	tray.SetMenu(mygo.NewMenu(items))
 	tray.SetToolTip(BuildTrayTooltip(contrib))
 }
 

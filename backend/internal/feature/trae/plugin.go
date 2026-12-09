@@ -202,14 +202,19 @@ func (p *Plugin) resolveVariantExecutable(variant string, customPaths map[string
 
 func (p *Plugin) StopClient(ctx context.Context, target string) error {
 	var imgs []string
+	var filters []string
 	if strings.TrimSpace(target) != "" {
-		imgs = specForVariant(target).WindowsExes
+		spec := specForVariant(target)
+		imgs = spec.WindowsExes
+		filters = spec.MacAppFilters
 	} else {
 		for _, v := range allTraeVariants {
-			imgs = append(imgs, specForVariant(v).WindowsExes...)
+			spec := specForVariant(v)
+			imgs = append(imgs, spec.WindowsExes...)
+			filters = append(filters, spec.MacAppFilters...)
 		}
 	}
-	return p.svc.Host.Launcher().StopProcessTree(ctx, imgs, nil, 6*time.Second)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, imgs, filters, 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, target string) error {
@@ -236,7 +241,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	for _, v := range allTraeVariants {
 		spec := specForVariant(v)
 		exe := p.resolveVariantExecutable(v, gs.CustomClientPaths)
-		running := p.svc.Host.Launcher().IsAnyImageRunning(spec.WindowsExes)
+		running := p.svc.Host.Launcher().IsAnyMatchingRunning(spec.WindowsExes, spec.MacAppFilters)
 		storPath := p.storagePathForVariant(v)
 		localAuth, authErr := readTraeLocalAuth(storPath, v)
 		hasCred := authErr == nil && localAuth.AccessToken != ""

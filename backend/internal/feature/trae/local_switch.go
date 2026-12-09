@@ -38,6 +38,7 @@ const (
 type variantSpec struct {
 	Variant, DisplayName, DataDirName string
 	WindowsExes                       []string
+	MacAppFilters                     []string
 	ClientID, DefaultHost, DefaultAPI string
 	AuthFrom, PlatformCode            string
 	IsCN, IsSolo                      bool
@@ -48,22 +49,26 @@ func specForVariant(variant string) variantSpec {
 	case VariantGlobal:
 		return variantSpec{
 			Variant: VariantGlobal, DisplayName: "Trae", DataDirName: "Trae", WindowsExes: []string{"Trae.exe"},
-			ClientID: traeIDEClientID, DefaultHost: "https://www.trae.ai", DefaultAPI: traeAPIOriginNormal, AuthFrom: "trae", PlatformCode: "IDE_PC",
+			MacAppFilters: []string{"Trae.app/"},
+			ClientID:      traeIDEClientID, DefaultHost: "https://www.trae.ai", DefaultAPI: traeAPIOriginNormal, AuthFrom: "trae", PlatformCode: "IDE_PC",
 		}
 	case VariantSoloCN:
 		return variantSpec{
 			Variant: VariantSoloCN, DisplayName: "TRAE SOLO CN", DataDirName: "TRAE SOLO CN", WindowsExes: []string{"TRAE SOLO CN.exe", "Trae Solo CN.exe"},
-			ClientID: traeSoloClientID, IsCN: true, IsSolo: true, DefaultHost: "https://www.trae.cn", DefaultAPI: traeAPIOriginCN, AuthFrom: "solo", PlatformCode: "SOLO_PC",
+			MacAppFilters: []string{"TRAE SOLO CN.app/", "Trae Solo CN.app/"},
+			ClientID:      traeSoloClientID, IsCN: true, IsSolo: true, DefaultHost: "https://www.trae.cn", DefaultAPI: traeAPIOriginCN, AuthFrom: "solo", PlatformCode: "SOLO_PC",
 		}
 	case VariantSolo:
 		return variantSpec{
 			Variant: VariantSolo, DisplayName: "TRAE SOLO", DataDirName: "TRAE SOLO", WindowsExes: []string{"TRAE SOLO.exe", "Trae Solo.exe"},
-			ClientID: traeSoloClientID, IsSolo: true, DefaultHost: "https://www.trae.ai", DefaultAPI: traeAPIOriginNormal, AuthFrom: "solo", PlatformCode: "SOLO_PC",
+			MacAppFilters: []string{"TRAE SOLO.app/", "Trae Solo.app/"},
+			ClientID:      traeSoloClientID, IsSolo: true, DefaultHost: "https://www.trae.ai", DefaultAPI: traeAPIOriginNormal, AuthFrom: "solo", PlatformCode: "SOLO_PC",
 		}
 	default:
 		return variantSpec{
 			Variant: VariantCN, DisplayName: "Trae CN", DataDirName: "Trae CN", WindowsExes: []string{"Trae CN.exe"},
-			ClientID: traeIDEClientID, IsCN: true, DefaultHost: "https://www.trae.cn", DefaultAPI: traeAPIOriginCN, AuthFrom: "trae", PlatformCode: "IDE_PC",
+			MacAppFilters: []string{"Trae CN.app/"},
+			ClientID:      traeIDEClientID, IsCN: true, DefaultHost: "https://www.trae.cn", DefaultAPI: traeAPIOriginCN, AuthFrom: "trae", PlatformCode: "IDE_PC",
 		}
 	}
 }

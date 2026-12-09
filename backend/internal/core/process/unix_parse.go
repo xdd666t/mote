@@ -88,6 +88,101 @@ func matchUnixProcEntry(e unixProcEntry, want map[string]struct{}, pathFilters [
 	return false
 }
 
+func isUnixElectronProcess(e unixProcEntry) bool {
+	commBase := strings.ToLower(strings.TrimSuffix(filepath.Base(strings.TrimSpace(e.Comm)), ".exe"))
+	if commBase == "electron" {
+		return true
+	}
+	if e.Exe != "" && strings.ToLower(strings.TrimSuffix(filepath.Base(strings.TrimSpace(e.Exe)), ".exe")) == "electron" {
+		return true
+	}
+	return firstCmdTokenBase(e.Cmdline) == "electron"
+}
+
+func isUnixIsolatedInstanceCmdline(cmdline string) bool {
+	if cmdline == "" {
+		return false
+	}
+	norm := strings.ToLower(strings.ReplaceAll(cmdline, `\`, "/"))
+	return strings.Contains(norm, "/ai_instances/")
+}
+
+// matchUnixPIDsByImageAndCmdline 按进程名与唯一命令行子串（如多开 ProfileDir）查找进程，
+// 在 macOS/Linux 上同时兼容 Electron 主进程名（如 Visual Studio Code.app/Contents/MacOS/Electron）。
+func matchUnixPIDsByImageAndCmdline(entries []unixProcEntry, want map[string]struct{}, lowerSub string) []uint32 {
+	if lowerSub == "" {
+		return nil
+	}
+	matched := make(map[uint32]unixProcEntry)
+	for _, e := range entries {
+		if !strings.Contains(strings.ToLower(strings.ReplaceAll(e.Cmdline, `\`, "/")), strings.ReplaceAll(lowerSub, `\`, "/")) {
+			continue
+		}
+		if len(want) > 0 && !matchUnixProcEntry(e, want, nil) && !isUnixElectronProcess(e) {
+			continue
+		}
+		matched[e.PID] = e
+	}
+	if len(matched) == 0 {
+		return nil
+	}
+	var roots, children []uint32
+	for pid, e := range matched {
+		if _, parentMatched := matched[e.PPID]; !parentMatched {
+			roots = append(roots, pid)
+		} else {
+			children = append(children, pid)
+		}
+	}
+	return append(roots, children...)
+}
+
+// collectUnixStopTreeTargets 收集 Unix 待停启主客户端进程树，自动排除 Mote 多开 `/ai_instances/` 隔离进程及其后代。
+func collectUnixStopTreeTargets(entries []unixProcEntry, want map[string]struct{}, pathFilters []string) []uint32 {
+	var rawMatched []unixProcEntry
+	for _, e := range entries {
+		if matchUnixProcEntry(e, want, pathFilters) {
+			rawMatched = append(rawMatched, e)
+		}
+	}
+	if len(rawMatched) == 0 {
+		return nil
+	}
+	var isolatedRoots []uint32
+	for _, e := range rawMatched {
+		if isUnixIsolatedInstanceCmdline(e.Cmdline) {
+			isolatedRoots = append(isolatedRoots, e.PID)
+		}
+	}
+	excluded := make(map[uint32]struct{})
+	if len(isolatedRoots) > 0 {
+		for _, pid := range collectUnixProcessTreePIDs(entries, isolatedRoots) {
+			excluded[pid] = struct{}{}
+		}
+	}
+	var roots []uint32
+	for _, e := range rawMatched {
+		if _, skip := excluded[e.PID]; skip {
+			continue
+		}
+		roots = append(roots, e.PID)
+	}
+	if len(roots) == 0 {
+		return nil
+	}
+	tree := collectUnixProcessTreePIDs(entries, roots)
+	if len(excluded) == 0 {
+		return tree
+	}
+	out := make([]uint32, 0, len(tree))
+	for _, pid := range tree {
+		if _, skip := excluded[pid]; !skip {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
 // parseLinuxProcStat 解析 /proc/<pid>/stat 的 comm（括号包裹，可含空格/括号）与 ppid。
 func parseLinuxProcStat(raw string) (comm string, ppid uint32, ok bool) {
 	openIdx := strings.IndexByte(raw, '(')

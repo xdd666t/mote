@@ -229,8 +229,14 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 	return spi.ExecutableTarget{InstallKind: "none"}
 }
 
+var (
+	windsurfProcessImages   = []string{"Windsurf.exe", "Devin.exe"}
+	windsurfMacAppFilters   = []string{"Windsurf.app/", "Devin.app/"}
+	windsurfSafeStorageApps = []string{"Windsurf", "Devin"}
+)
+
 func (p *Plugin) StopClient(ctx context.Context, _ string) error {
-	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"Windsurf.exe", "Devin.exe"}, nil, 6*time.Second)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, windsurfProcessImages, windsurfMacAppFilters, 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
@@ -255,7 +261,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	root := p.activeDataRoot()
 	dbPath := hostenv.VSCodeStateDBPath(root)
 	dbExists := hostenv.FileExistsRegular(dbPath)
-	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyImageRunning([]string{"Windsurf.exe", "Devin.exe"})
+	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyMatchingRunning(windsurfProcessImages, windsurfMacAppFilters)
 
 	st := spi.ClientStatus{
 		Platform:        PlatformID,

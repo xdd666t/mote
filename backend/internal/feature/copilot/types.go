@@ -116,7 +116,7 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		DefaultPinned:   false,
 		SupportsOAuth:   true,
 		SupportsMulti:   true,
-		PathKeys:        []spi.PathKeySpec{{Key: PlatformID, Label: "VS Code (Code.exe) 路径"}},
+		PathKeys:        []spi.PathKeySpec{{Key: PlatformID, Label: "VS Code 客户端路径"}},
 	}
 }
 

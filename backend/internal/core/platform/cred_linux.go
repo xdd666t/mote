@@ -189,8 +189,8 @@ func lookupLinuxKWalletPassword(app string) (string, bool) {
 	return "", false
 }
 
-func lookupLinuxSafeStorageV11Key(dataRoot string, allowGenericFallback bool) ([]byte, bool) {
-	candidates := extractSafeStorageAppNames(dataRoot)
+func lookupLinuxSafeStorageV11Key(dataRoot string, appHints []string, allowGenericFallback bool) ([]byte, bool) {
+	candidates := resolveSafeStorageAppNames(dataRoot, appHints)
 	if allowGenericFallback && len(candidates) == 0 {
 		candidates = append(candidates, "code", "Code")
 	}
@@ -231,9 +231,14 @@ func lookupLinuxSafeStorageV11Key(dataRoot string, allowGenericFallback bool) ([
 
 // DecryptElectronSafeStorage 支持 Linux Electron v11（Secret Service / KWallet）与 v10（peanuts / 空串回退）AES-128-CBC 解密。
 func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, error) {
+	return DecryptElectronSafeStorageForApp(dataRoot, nil, encrypted)
+}
+
+// DecryptElectronSafeStorageForApp 允许为多开隔离目录显式指定宿主 Electron 应用名以查询正确的 Secret Service / KWallet 密钥。
+func DecryptElectronSafeStorageForApp(dataRoot string, appHints []string, encrypted []byte) ([]byte, error) {
 	switch {
 	case bytes.HasPrefix(encrypted, safeStorageV11Pref):
-		if key, ok := lookupLinuxSafeStorageV11Key(dataRoot, true); ok {
+		if key, ok := lookupLinuxSafeStorageV11Key(dataRoot, appHints, true); ok {
 			plain, err := DecryptSafeStorageCBC(safeStorageV11Pref, key, encrypted)
 			clear(key)
 			if err == nil {
@@ -268,7 +273,12 @@ func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, erro
 
 // EncryptElectronSafeStorage 在 Linux 优先使用目标应用专属 Secret Service / KWallet 密钥加密为 v11；无 keyring 时回退标准 Chromium v10 peanuts 加密。
 func EncryptElectronSafeStorage(dataRoot string, plain []byte) ([]byte, error) {
-	if key, ok := lookupLinuxSafeStorageV11Key(dataRoot, false); ok {
+	return EncryptElectronSafeStorageForApp(dataRoot, nil, plain)
+}
+
+// EncryptElectronSafeStorageForApp 允许为多开隔离目录显式指定宿主 Electron 应用名进行 Linux Secret Service / KWallet 加密。
+func EncryptElectronSafeStorageForApp(dataRoot string, appHints []string, plain []byte) ([]byte, error) {
+	if key, ok := lookupLinuxSafeStorageV11Key(dataRoot, appHints, false); ok {
 		defer clear(key)
 		return EncryptSafeStorageCBC(safeStorageV11Pref, key, plain)
 	}

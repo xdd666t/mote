@@ -541,7 +541,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	credsPath := filepath.Join(v2Dir, credentialsFileName)
 	cfgPath := filepath.Join(v2Dir, configFileName)
 	detected := exe.ExePath != "" || hostenv.FileExistsRegular(credsPath) || hostenv.FileExistsRegular(cfgPath)
-	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyImageRunning(zcodeProcessNames())
+	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyMatchingRunning(zcodeProcessNames(), []string{"ZCode.app/"})
 	st := spi.ClientStatus{
 		Platform:        PlatformID,
 		DisplayName:     "ZCode",

@@ -371,7 +371,8 @@ function buildFallbackRuntimeView(snapshot: PlatformSnapshot): AutoSwitchRuntime
 
 export const AutoSwitchRelayQueue: React.FC<{
   readonly snapshot: PlatformSnapshot;
-}> = ({ snapshot }) => {
+  readonly onOpenCandidatePicker?: () => void;
+}> = ({ snapshot, onOpenCandidatePicker }) => {
   const privacy = snapshot.globalSettings.privacyMode;
   const view = snapshot.autoSwitchView ?? buildFallbackRuntimeView(snapshot);
   const candidates = view.candidates ?? [];
@@ -403,9 +404,36 @@ export const AutoSwitchRelayQueue: React.FC<{
           )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <MoteBadge tone={candidates.length > 0 ? "success" : "warning"}>
-            可用候补 {candidates.length}
-          </MoteBadge>
+          {onOpenCandidatePicker ? (
+            <button
+              type="button"
+              data-testid="relay-candidates-picker-btn"
+              title="点击自定义自动切号候选账号池"
+              onClick={onOpenCandidatePicker}
+              className="mote-focus-ring inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold cursor-pointer transition-colors"
+              style={{
+                backgroundColor:
+                  candidates.length > 0
+                    ? "var(--mote-success-soft, rgba(16,185,129,0.12))"
+                    : "rgba(245,158,11,0.14)",
+                color:
+                  candidates.length > 0
+                    ? "var(--mote-success, #10B981)"
+                    : "var(--mote-warning, #D97706)",
+                border:
+                  candidates.length > 0
+                    ? "1px solid rgba(16,185,129,0.28)"
+                    : "1px solid rgba(245,158,11,0.32)",
+              }}
+            >
+              <span>可用候补 {candidates.length}</span>
+              <span className="opacity-75">· 自定义</span>
+            </button>
+          ) : (
+            <MoteBadge tone={candidates.length > 0 ? "success" : "warning"}>
+              可用候补 {candidates.length}
+            </MoteBadge>
+          )}
           {(view.quarantinedCount ?? 0) > 0 && (
             <MoteBadge tone="warning">临时隔离 {view.quarantinedCount}</MoteBadge>
           )}
@@ -538,8 +566,18 @@ export const AutoSwitchRelayQueue: React.FC<{
       </div>
 
       {restCount > 0 && (
-        <div className="text-right text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-          另有 {restCount} 个健康备用号在池待命（失败时按序自动降级）
+        <div className="flex items-center justify-end gap-2 text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
+          <span>另有 {restCount} 个健康备用号在池待命（失败时按序自动降级）</span>
+          {onOpenCandidatePicker && (
+            <button
+              type="button"
+              onClick={onOpenCandidatePicker}
+              className="cursor-pointer font-medium hover:underline"
+              style={{ color: "var(--mote-accent)" }}
+            >
+              管理候选池 ›
+            </button>
+          )}
         </div>
       )}
 

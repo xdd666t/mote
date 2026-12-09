@@ -20,6 +20,10 @@ func (OSClientLauncher) IsAnyImageRunning(imageNames []string) bool {
 	return process.IsAnyImageRunning(imageNames)
 }
 
+func (OSClientLauncher) IsAnyMatchingRunning(imageNames []string, pathSubstrings []string) bool {
+	return process.IsAnyMatchingRunning(imageNames, pathSubstrings)
+}
+
 func (OSClientLauncher) IsPIDRunning(pid uint32) bool {
 	return process.IsPIDRunning(pid)
 }
@@ -76,6 +80,7 @@ func (NoopClientLauncher) DetectStoreApp([]string, []string, []string) (process.
 	return process.StoreAppInfo{}, false
 }
 func (NoopClientLauncher) IsAnyImageRunning([]string) bool                     { return false }
+func (NoopClientLauncher) IsAnyMatchingRunning([]string, []string) bool        { return false }
 func (NoopClientLauncher) IsPIDRunning(uint32) bool                            { return false }
 func (NoopClientLauncher) FindPIDsByImageNames([]string) []uint32              { return nil }
 func (NoopClientLauncher) FindPIDsByImageAndCmdline([]string, string) []uint32 { return nil }

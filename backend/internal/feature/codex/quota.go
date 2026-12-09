@@ -218,7 +218,7 @@ func (p *Plugin) recordAuthError(ctx context.Context, acc spi.StoredAccount, pl 
 }
 
 func (p *Plugin) isUsedByRunningClient(acc spi.StoredAccount, pl Payload) bool {
-	if p.svc.Host == nil || !p.svc.Host.Launcher().IsAnyImageRunning(codexProcessNames()) {
+	if p.svc.Host == nil || !p.svc.Host.Launcher().IsAnyMatchingRunning(codexProcessNames(), codexMacAppPathFilters()) {
 		return false
 	}
 	raw, err := p.readLocalAuthRaw()

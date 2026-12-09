@@ -18,13 +18,16 @@ import (
 )
 
 const (
-	mygoUpdateTarget   = "windows-amd64"
-	mygoUpdateKeyEnv   = "MYGO_UPDATER_PRIVATE_KEY"
-	mygoUpdateKeyFile  = "config/update-keys/mygo-update.key"
-	mygoUpdatePubFile  = "config/update-keys/mygo-update.pub"
-	mygoPackagePrefix  = "github.com/egoist/mygo."
-	mygoUpdateEntryExe = "Mote.exe"
-	defaultGitHubSlug  = "xdd666t/mote"
+	mygoUpdateTarget     = "windows-amd64"
+	mygoUpdateKeyEnv     = "MYGO_UPDATER_PRIVATE_KEY"
+	mygoUpdateKeyFile    = "config/update-keys/mygo-update.key"
+	mygoUpdatePubFile    = "config/update-keys/mygo-update.pub"
+	mygoPackagePrefix    = "github.com/egoist/mygo."
+	mygoAppName          = "Mote"
+	mygoAppIdentifier    = "io.github.xdd666t.mote"
+	mygoAppURLSchemes    = "mote,zcode"
+	mygoUpdateEntryExe   = "Mote.exe"
+	defaultGitHubSlug    = "xdd666t/mote"
 )
 
 var (
@@ -111,7 +114,8 @@ func mygoUpdateLdflags(repoRoot string) string {
 	return mygoUpdateLdflagsForTarget(repoRoot, mygoUpdateTarget)
 }
 
-// mygoUpdateLdflagsForTarget 返回任意目标平台（如 windows-amd64 / darwin-arm64 / linux-amd64）的自更新器链接参数。
+// mygoUpdateLdflagsForTarget 返回任意目标平台（如 windows-amd64 / darwin-arm64 / linux-amd64）
+// 与 `mygo build` 对齐的完整打包元数据与自更新器链接参数。
 func mygoUpdateLdflagsForTarget(repoRoot, target string) string {
 	pub, gh, err := mygoUpdateConfig(repoRoot)
 	if err != nil {
@@ -121,8 +125,22 @@ func mygoUpdateLdflagsForTarget(repoRoot, target string) string {
 	if cleanTarget == "" {
 		cleanTarget = mygoUpdateTarget
 	}
+	ver, _ := ReadVersionName(repoRoot)
+	ver = strings.TrimPrefix(strings.TrimSpace(ver), "v")
+	if ver == "" {
+		ver = "0.1.0"
+	}
 	feed := fmt.Sprintf("https://github.com/%s/releases/latest/download/update-%s.json", gh, cleanTarget)
-	return fmt.Sprintf(" -X %sproduction=1 -X %spackageUpdateFeed=%s -X %spackageUpdateKey=%s", mygoPackagePrefix, mygoPackagePrefix, feed, mygoPackagePrefix, pub)
+	return fmt.Sprintf(
+		" -X %sproduction=1 -X %spackageName=%s -X %spackageVersion=%s -X %spackageIdentifier=%s -X %spackageURLSchemes=%s -X %spackageUpdateFeed=%s -X %spackageUpdateKey=%s",
+		mygoPackagePrefix,
+		mygoPackagePrefix, mygoAppName,
+		mygoPackagePrefix, ver,
+		mygoPackagePrefix, mygoAppIdentifier,
+		mygoPackagePrefix, mygoAppURLSchemes,
+		mygoPackagePrefix, feed,
+		mygoPackagePrefix, pub,
+	)
 }
 
 func loadMygoUpdateSigningKey(repoRoot, publicKey string) (ed25519.PrivateKey, error) {
@@ -379,6 +397,9 @@ func writeTarGz(archivePath, dir string, preserveTopDir bool) (int64, []byte, er
 		hdr.Name = filepath.ToSlash(rel)
 		if d.IsDir() {
 			hdr.Name += "/"
+			hdr.Mode = 0o755
+		} else if info.Mode().IsRegular() && shouldMarkTarEntryExecutable(hdr.Name) {
+			hdr.Mode |= 0o755
 		}
 		hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname = 0, 0, "", ""
 		if err := tw.WriteHeader(hdr); err != nil || !info.Mode().IsRegular() {
@@ -412,4 +433,18 @@ func firstError(errs ...error) error {
 		}
 	}
 	return nil
+}
+
+// shouldMarkTarEntryExecutable 确保在 Windows 宿主构建 macOS/Linux 更新归档时，Unix 主二进制保留 0755 可执行权限。
+func shouldMarkTarEntryExecutable(slashName string) bool {
+	norm := strings.TrimPrefix(strings.TrimSpace(slashName), "./")
+	if strings.Contains(norm, "/Contents/MacOS/") {
+		return true
+	}
+	switch norm {
+	case "mote", "mote-cli", "Mote", "AppRun":
+		return true
+	default:
+		return false
+	}
 }

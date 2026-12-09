@@ -108,7 +108,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	if hostenv.IsElectronSafeStorageReady(deskDir) {
 		deskProfile := buildClientProfile(acc, pl, creds.UserInfoRaw, accessTok, refreshTok, true)
 		if rawDesk, mErr := json.Marshal(deskProfile); mErr == nil {
-			if encDesk, eErr := encryptQoderSafeStorage(deskDir, rawDesk); eErr == nil {
+			if encDesk, eErr := encryptQoderSafeStorage(deskDir, ch, rawDesk); eErr == nil {
 				if persistence.AtomicWriteFile(deskFile, encDesk, 0o600) == nil {
 					for _, ov := range qoderDesktopOverlayFiles {
 						_ = os.Remove(filepath.Join(deskDir, ov))
@@ -246,7 +246,7 @@ func (p *Plugin) injectIDEStateDBAt(ch, ideRoot, dbPath string, info, plan, usag
 		if err != nil {
 			return "", err
 		}
-		enc, err := encryptQoderSafeStorage(ideRoot, raw)
+		enc, err := encryptQoderSafeStorage(ideRoot, ch, raw)
 		if err != nil {
 			return "", err
 		}
@@ -383,7 +383,7 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 		if err != nil {
 			return spi.InstanceLaunchSpec{}, err
 		}
-		encDesk, err := encryptQoderSafeStorage(req.Instance.ProfileDir, rawDesk)
+		encDesk, err := encryptQoderSafeStorage(req.Instance.ProfileDir, ch, rawDesk)
 		if err != nil {
 			return spi.InstanceLaunchSpec{}, fmt.Errorf("加密实例 Qoder Desktop 凭据失败: %w", err)
 		}
@@ -434,7 +434,7 @@ func (p *Plugin) ReconcileInstanceWriteback(ctx context.Context, profileDir stri
 	var disk upsertInput
 	found := false
 	if raw, err := os.ReadFile(filepath.Join(profileDir, qoderDesktopAuthFile)); err == nil && len(raw) > 0 {
-		if plain, dErr := platform.DecryptElectronSafeStorage(profileDir, raw); dErr == nil {
+		if plain, dErr := platform.DecryptElectronSafeStorageForApp(profileDir, spec.SafeStorageHints, raw); dErr == nil {
 			var obj map[string]any
 			if json.Unmarshal(plain, &obj) == nil && obj != nil {
 				if in, pErr := fromClientProfile(obj, spec.Channel); pErr == nil && in.AccessToken != "" {

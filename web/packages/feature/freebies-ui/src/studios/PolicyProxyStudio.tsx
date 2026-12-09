@@ -207,7 +207,7 @@ export const PolicyProxyStudio: React.FC = () => {
           </div>
           <div className="grid grid-cols-2 gap-2">
             <MoteInput value={pUser} onChange={(e) => setPUser(e.target.value)} placeholder="可选用户名" />
-            <MoteInput type="password" value={pPass} onChange={(e) => setPPass(e.target.value)} placeholder="可选密码（DPAPI 加密）" />
+            <MoteInput type="password" value={pPass} onChange={(e) => setPPass(e.target.value)} placeholder="可选密码（系统密钥加密）" />
           </div>
         </div>
       </MoteDialogFrame>

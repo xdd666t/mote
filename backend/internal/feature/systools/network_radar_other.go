@@ -2,7 +2,16 @@
 
 package systools
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+	"os"
+	"runtime"
+	"strings"
+	"time"
+
+	"mote/backend/internal/core/process"
+)
 
 func readActiveAdapterDetail(selectedName string, adapters []NetworkAdapterInfo) ActiveAdapterDetail {
 	name := selectedName
@@ -16,11 +25,34 @@ func readActiveAdapterDetail(selectedName string, adapters []NetworkAdapterInfo)
 }
 
 func readSystemProxyStatus(adapters []NetworkAdapterInfo) SystemProxyStatus {
-	return SystemProxyStatus{ActiveTunName: DetectTunAdapterName(adapters)}
+	st := SystemProxyStatus{ActiveTunName: DetectTunAdapterName(adapters)}
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if res, err := process.RunCaptured(ctx, process.CaptureOptions{
+			Name:           "scutil-proxy",
+			Executable:     "/usr/sbin/scutil",
+			Args:           []string{"--proxy"},
+			MaxOutputBytes: 16 * 1024,
+		}); err == nil && res.ExitCode == 0 {
+			st.Enabled, st.Server = parseScutilProxyOutput(string(res.Stdout))
+			if st.Enabled {
+				return st
+			}
+		}
+	}
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			st.Enabled = true
+			st.Server = v
+			break
+		}
+	}
+	return st
 }
 
 func SetSystemProxyEnabled(_ bool, adapters []NetworkAdapterInfo) (SystemProxyStatus, error) {
-	return readSystemProxyStatus(adapters), fmt.Errorf("当前平台不支持一键切换 Windows 系统代理")
+	return readSystemProxyStatus(adapters), fmt.Errorf("当前平台暂不支持应用内一键切换系统代理，请在系统网络设置中调整")
 }
 
 func collectFastTCPRadar() ([]ProcessConnSummary, []PortEntry) {

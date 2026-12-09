@@ -16,7 +16,7 @@ export const freebiesFeatureManifest: FeatureManifest = {
     id: FREEBIES_ROUTE_ID,
     label: "羊毛雷达",
     shortLabel: "羊毛雷达",
-    description: "聚合 Mote AI 平台明确协议签到、全网免费大模型额度雷达与 DPAPI 加密免费 Key 保险箱",
+    description: "聚合 Mote AI 平台明确协议签到、全网免费大模型额度雷达与本机加密免费 Key 保险箱",
     phaseStatus: "live",
     engineCategory: "system",
     keywords: [
@@ -65,7 +65,7 @@ export const freebiesFeatureManifest: FeatureManifest = {
     {
       id: "cmd-freebies-vault",
       label: "羊毛雷达：免费 API Key 保险箱",
-      description: "DPAPI 加密收纳免费 API Key、自动识别厂商与模型并一键探活复制配置",
+      description: "本机系统密钥加密收纳免费 API Key、自动识别厂商与模型并一键探活复制配置",
       category: "羊毛雷达",
       keywords: ["key", "api", "保险箱", "探活", "vault"],
       targetRoute: FREEBIES_ROUTE_ID,

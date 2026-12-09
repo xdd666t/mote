@@ -43,6 +43,10 @@ func isAnyImageRunningPlatform(_ []string) bool {
 	return false
 }
 
+func isAnyMatchingRunningPlatform(_ []string, _ []string) bool {
+	return false
+}
+
 func isPIDRunningPlatform(_ uint32) bool {
 	return false
 }

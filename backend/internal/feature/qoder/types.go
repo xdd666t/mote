@@ -53,9 +53,11 @@ type channelSpec struct {
 	CLIDir         string
 	Marker         string
 	IDELoginSource string
-	SupportsIDE    bool
-	WindowsExes    []string
-	IsCN           bool
+	SupportsIDE      bool
+	WindowsExes      []string
+	MacAppFilters    []string
+	SafeStorageHints []string
+	IsCN             bool
 }
 
 func specForChannel(ch string) channelSpec {
@@ -64,14 +66,20 @@ func specForChannel(ch string) channelSpec {
 			Channel: ChannelCN, DisplayName: "Qoder CN", Website: qoderCNWebsite,
 			OpenAPIBase: qoderCNOpenAPI, DesktopDir: "com.qodercn.app.stable",
 			IDEDataDir: "QoderCN", CLIDir: ".qoder-cn", Marker: "qoder_cn", IDELoginSource: "qodercn", SupportsIDE: true,
-			WindowsExes: []string{"Qoder CN.exe", "QoderCN.exe", "Qoder CN IDE.exe"}, IsCN: true,
+			WindowsExes:      []string{"Qoder CN.exe", "QoderCN.exe", "Qoder CN IDE.exe"},
+			MacAppFilters:    []string{"Qoder CN.app/", "QoderCN.app/", "Qoder CN IDE.app/"},
+			SafeStorageHints: []string{"QoderCN", "Qoder CN"},
+			IsCN:             true,
 		}
 	}
 	return channelSpec{
 		Channel: ChannelGlobal, DisplayName: "Qoder", Website: qoderGlobalWebsite,
 		OpenAPIBase: qoderGlobalOpenAPI, DesktopDir: "com.qoder.app.stable",
 		IDEDataDir: "Qoder", CLIDir: ".qoder", Marker: "qoder", IDELoginSource: "qoder", SupportsIDE: true,
-		WindowsExes: []string{"Qoder.exe"}, IsCN: false,
+		WindowsExes:      []string{"Qoder.exe", "Qoder Work.exe"},
+		MacAppFilters:    []string{"Qoder.app/", "Qoder Work.app/"},
+		SafeStorageHints: []string{"Qoder", "Qoder Work"},
+		IsCN:             false,
 	}
 }
 

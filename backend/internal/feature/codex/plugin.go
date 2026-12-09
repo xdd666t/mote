@@ -280,12 +280,12 @@ func (p *Plugin) candidateExePaths() []string {
 }
 
 func (p *Plugin) StopClient(ctx context.Context, _ string) error {
-	return p.svc.Host.Launcher().StopProcessTree(ctx, codexProcessNames(), nil, 6*time.Second)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, codexProcessNames(), codexMacAppPathFilters(), 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
 	cfg := p.loadSettings(ctx)
-	if spec := strings.TrimSpace(cfg.SpecifiedAppPath); spec != "" && !process.IsWindowsAppsPath(spec) && hostenv.FileExistsRegular(spec) {
+	if spec := strings.TrimSpace(cfg.SpecifiedAppPath); spec != "" && !process.IsWindowsAppsPath(spec) && hostenv.AppTargetExists(spec) {
 		_, err := p.svc.Host.Launcher().LaunchDetachedWithEnv(spec, nil, nil, "")
 		return err
 	}
@@ -306,7 +306,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	gs := p.svc.Store.GetGlobalSettings(ctx)
 	exeTarget := p.ResolveExecutable(gs.CustomClientPaths)
 	hasCred, credPath := p.detectLocalCredential()
-	running := p.svc.Host.Launcher().IsAnyImageRunning(codexProcessNames())
+	running := p.svc.Host.Launcher().IsAnyMatchingRunning(codexProcessNames(), codexMacAppPathFilters())
 
 	st := spi.ClientStatus{
 		Platform:         PlatformID,

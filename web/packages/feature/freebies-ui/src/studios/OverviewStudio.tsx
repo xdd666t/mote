@@ -115,7 +115,7 @@ export const OverviewStudio: React.FC<OverviewStudioProps> = ({ onJumpTool }) =>
               {ov?.vaultHealthyCount ?? 0}/{ov?.vaultKeysCount ?? 0}
             </span>
             <MoteBadge tone={(ov?.vaultExpiringCount ?? 0) > 0 ? "warning" : "success"}>
-              {(ov?.vaultExpiringCount ?? 0) > 0 ? `临期 ${ov?.vaultExpiringCount}` : "DPAPI 加密"}
+              {(ov?.vaultExpiringCount ?? 0) > 0 ? `临期 ${ov?.vaultExpiringCount}` : "系统密钥加密"}
             </MoteBadge>
           </div>
         </MoteCard>

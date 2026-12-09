@@ -146,8 +146,13 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 	return spi.ExecutableTarget{InstallKind: "none"}
 }
 
+var (
+	zedProcessImages = []string{"Zed.exe", "zed.exe", "zeditor", "zed-editor"}
+	zedMacAppFilters = []string{"Zed.app/", "Zed Preview.app/"}
+)
+
 func (p *Plugin) StopClient(ctx context.Context, _ string) error {
-	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"Zed.exe", "zed.exe"}, nil, 6*time.Second)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, zedProcessImages, zedMacAppFilters, 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
@@ -169,7 +174,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 		custom = p.svc.Store.GetGlobalSettings(ctx).CustomClientPaths
 	}
 	exe := p.ResolveExecutable(custom)
-	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyImageRunning([]string{"Zed.exe", "zed.exe"})
+	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyMatchingRunning(zedProcessImages, zedMacAppFilters)
 
 	var liveUserID, liveToken string
 	if p.svc.Host != nil && p.svc.Host.Creds() != nil {

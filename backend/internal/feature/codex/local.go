@@ -51,7 +51,7 @@ func (p *Plugin) detectLocalCredential() (bool, string) {
 		return true, agePath
 	}
 	if _, err := p.readWindowsDirectAuth(home); err == nil {
-		return true, "Windows 凭据管理器 (Codex Auth)"
+		return true, hostenv.OSCredentialStoreLabel() + " (Codex Auth)"
 	}
 	return false, ap
 }
@@ -254,7 +254,12 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 			p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在完整关闭 Codex 客户端进程树")
 		}
 		if useSpec && !process.IsWindowsAppsPath(cfg.SpecifiedAppPath) {
-			_ = p.svc.Host.Launcher().StopProcessTree(ctx, []string{filepath.Base(cfg.SpecifiedAppPath)}, nil, 6*time.Second)
+			specPath := strings.TrimSpace(cfg.SpecifiedAppPath)
+			if strings.HasSuffix(strings.ToLower(specPath), ".app") {
+				_ = p.svc.Host.Launcher().StopProcessTree(ctx, nil, []string{filepath.Base(specPath) + "/"}, 6*time.Second)
+			} else {
+				_ = p.svc.Host.Launcher().StopProcessTree(ctx, []string{filepath.Base(specPath)}, nil, 6*time.Second)
+			}
 		} else {
 			_ = p.StopClient(ctx, "")
 		}

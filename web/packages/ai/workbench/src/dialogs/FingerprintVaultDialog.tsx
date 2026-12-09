@@ -324,7 +324,7 @@ export const FingerprintVaultDialog: React.FC<FingerprintVaultDialogProps> = ({
 
           <div className="mt-auto flex items-center justify-between gap-2 pt-2">
             <span className="flex items-center gap-1 text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-              <ShieldCheck size={12} /> 不触碰系统注册表
+              <ShieldCheck size={12} /> 不触碰系统全局配置
             </span>
             <MoteButton
               size="sm"

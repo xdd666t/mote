@@ -261,7 +261,7 @@ export function createFreebiesStore(env: AppEnvironment): FreebiesStore {
       upsertVaultKey: async (payload) => {
         try {
           await env.backend.call("freebies.upsertVaultKey", payload as unknown as Record<string, unknown>);
-          showMoteToast("API Key 已 DPAPI 加密存入保险箱", { tone: "success" });
+          showMoteToast("API Key 已加密存入保险箱", { tone: "success" });
           await loadSnapshot(true);
           return true;
         } catch (err) {

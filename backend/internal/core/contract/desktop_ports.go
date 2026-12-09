@@ -57,6 +57,11 @@ type DesktopUpdateProvider interface {
 	CleanupLeftovers()
 }
 
+// DesktopUpdateReasonProvider 为可选扩展接口，在 Enabled()==false 时提供面向用户的精准不可更新原因。
+type DesktopUpdateReasonProvider interface {
+	DisabledReason() string
+}
+
 // PlatformUsageWindowTarget 描述独立 AI 用量统计弹窗的初始与动态切换上下文。
 type PlatformUsageWindowTarget struct {
 	Platform   string `json:"platform"`

@@ -124,7 +124,7 @@ func (p *Plugin) injectIntoDataRoot(ctx context.Context, dataRoot string, acc sp
 			},
 			"scopes": []string{},
 		}})
-		_ = hostenv.WriteVSCodeSecretStorage(dataRoot, windsurfExtID, windsurfSecretKey, string(sessRaw))
+		_ = hostenv.WriteVSCodeSecretStorageForApp(dataRoot, windsurfSafeStorageApps, windsurfExtID, windsurfSecretKey, string(sessRaw))
 	}
 	return nil
 }

@@ -25,6 +25,10 @@ func codexProcessNames() []string {
 	return []string{"Codex", "ChatGPT", "codex"}
 }
 
+func codexMacAppPathFilters() []string {
+	return []string{"Codex.app/", "ChatGPT.app/"}
+}
+
 func (p *Plugin) ProcessImageNames(_ string) []string {
 	return codexProcessNames()
 }
@@ -39,12 +43,12 @@ func (p *Plugin) SanitizeSyncedSettings(incoming, local json.RawMessage) json.Ra
 	if len(local) > 0 {
 		_ = json.Unmarshal(local, &locCfg)
 	}
-	// 本机已显式配置的强绑定路径优先保留；若本机尚未配置则自动承接远端同步路径。
-	if strings.TrimSpace(locCfg.WSLConfigDir) != "" {
-		inCfg.WSLConfigDir = locCfg.WSLConfigDir
-	}
-	if strings.TrimSpace(locCfg.SpecifiedAppPath) != "" {
-		inCfg.SpecifiedAppPath = locCfg.SpecifiedAppPath
+	// 本机强绑定路径严禁跨机同步：导出时（local 为空）一律剥离，导入时一律保留本机既有值（含空串），
+	// 防止 Windows 的 `\\wsl$\...` / `C:\...\Codex.exe` 污染 macOS / Linux。
+	inCfg.WSLConfigDir = locCfg.WSLConfigDir
+	inCfg.SpecifiedAppPath = locCfg.SpecifiedAppPath
+	if runtime.GOOS != "windows" && strings.TrimSpace(inCfg.WSLConfigDir) == "" {
+		inCfg.SyncWSL = false
 	}
 	return hostenv.MustMarshalJSON(NormalizeSettings(inCfg))
 }

@@ -112,16 +112,14 @@ func renderMacOSInfoPlist(version string) string {
 }
 
 func renderLinuxDesktopEntry(execPath string) string {
-	return fmt.Sprintf(`[Desktop Entry]
-Type=Application
-Name=Mote
-Comment=本地高权限全能硬核工具箱
-Exec=%s
-Icon=mote
-Terminal=false
-Categories=Development;Utility;
-StartupWMClass=mote
-`, execPath)
+	execVal := strings.TrimSpace(execPath)
+	if execVal == "" {
+		execVal = "mote"
+	}
+	if !strings.Contains(execVal, "%u") && !strings.Contains(execVal, "%U") {
+		execVal += " %u"
+	}
+	return "[Desktop Entry]\nType=Application\nName=Mote\nComment=本地高权限全能硬核工具箱\nExec=" + execVal + "\nIcon=mote\nTerminal=false\nCategories=Development;Utility;\nStartupWMClass=mote\nMimeType=x-scheme-handler/mote;x-scheme-handler/zcode;\n"
 }
 
 func renderDebianControl(version, goArch string) string {
@@ -465,7 +463,7 @@ func BuildLinuxBin(repoRoot string, opts UnixBuildOptions) int {
 	if pngBytes, rErr := os.ReadFile(filepath.Join(repoRoot, "docs", "installer", "assets", "Mote.png")); rErr == nil {
 		_ = os.WriteFile(filepath.Join(outDir, "mote.png"), pngBytes, 0o644)
 	}
-	_ = os.WriteFile(filepath.Join(outDir, "mote.desktop"), []byte(renderLinuxDesktopEntry("/opt/mote/mote")), 0o644)
+	_ = os.WriteFile(filepath.Join(outDir, "mote.desktop"), []byte(renderLinuxDesktopEntry("mote")), 0o644)
 
 	if !opts.SkipTarGz {
 		tgzPath := filepath.Join(repoRoot, "dist", "installer", fmt.Sprintf("Mote-%s-linux-%s.tar.gz", version, arch))

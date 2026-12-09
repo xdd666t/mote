@@ -56,7 +56,7 @@ function friendlyErrorText(status: AgyCLIInstallStatus): string {
     case "ANTIGRAVITY_CLI_CHECKSUM_MISMATCH":
       return "下载文件 SHA-512 校验未通过，已自动丢弃，请重试";
     case "ANTIGRAVITY_CLI_PERMISSION_DENIED":
-      return "目标目录无写入权限或旧版 agy.exe 被占用";
+      return "目标目录无写入权限或旧版 agy 可执行文件被占用";
     case "ANTIGRAVITY_CLI_PROBE_FAILED":
       return "二进制自检 --version 失败，请重试或手动指定路径";
     default:

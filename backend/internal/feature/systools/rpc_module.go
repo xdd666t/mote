@@ -3,6 +3,8 @@ package systools
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"runtime"
 
 	"mote/backend/internal/core/contract"
 )
@@ -253,6 +255,9 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCHostDeps) {
 		return r.PerfRadarSnapshot(p.SortBy), nil
 	})
 	bind("systools.trimMemory", func(_ context.Context, _ json.RawMessage) (any, error) {
+		if runtime.GOOS != "windows" {
+			return MemoryTrimResult{}, errors.New("当前操作系统由内核自动管理内存页缓存，无需手动整理工作集")
+		}
 		return TrimUserWorkingSets(), nil
 	})
 	bind("systools.openDrive", func(_ context.Context, raw json.RawMessage) (any, error) {

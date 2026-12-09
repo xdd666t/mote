@@ -9,6 +9,18 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release --bump-version`（或双击 `docs/installer/a_publish_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`，并完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`--no-bump`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.1.88 (2026-12-09)
+- 修复：macOS 端 WorkBuddy 加密密钥解析、多开实例安全存储密钥查找及 Keychain 多行/UTF-8 凭据解码与写入异常
+- 修复：macOS 顶部菜单栏左键点击无法唤起 AI 快捷切号浮窗的问题，右键或 Control+点击仍可呼出完整菜单
+- 修复：macOS / Linux 端 Electron 与 VS Code 系 AI 客户端及多开实例的运行态检测、安全停机与重启兼容，保护多开窗口不被主端切号误关
+- 修复：macOS 热更新残留目录清理层级与防误删保护，并补齐 Linux / macOS 打包元数据、可执行权限与更准确的自更新状态提示
+- 修复：Codex 跨机同步不再将本机 WSL 或客户端绝对路径同步到 macOS / Linux，避免异机切号报错
+- 优化：增强 macOS GUI 环境下的 CLI 路径探测、Gemini Desktop 授权自动发现与系统代理读取，并统一三端文件定位及跨平台界面文案
+- 新增：自动切号支持点击「可用候补」或「候选账号范围」打开详细候选账号选择弹窗，按分桶配额、套餐、分组、标签与健康状态搜索筛选并精准自定义接力账号池
+- 优化：自动切号总开关默认关闭但下方完整接力顺位与策略配置布局始终展开，便于开启前先完成配置与预览
+- 优化：自动切号新增切出防乒乓冷却、25 秒客户端重启保护与短时高频重启风暴熔断，并为 Antigravity / Codex 候选筛选补齐阈值防抖安全余量与实时推算校验
+- 修复：Antigravity 切号重启保留动态调试端口参数消除外部插件重启冲突，修复会话增量监听重复上报历史限流错误及关闭紧急旁路冷却未生效的问题
+
 ## v0.1.87 (2026-12-09)
 - 修复：解决 macOS 端热更新归档缺少顶层应用包导致安装报错的问题，恢复应用内原地自动更新
 - 修复：补全 macOS / Linux 端 Antigravity 客户端 OAuth 自动发现、本机登录态与 CLI 凭据检测及运行状态识别，修复无法导入本机账号的问题
@@ -91,19 +103,3 @@
 - 修复：修正 WorkBuddy 与 CodeBuddy 资源包分页校验和终端凭据跟随同步、Codex 异常百分比误报、Grok 失效订阅覆盖与 OIDC 端点校验、Antigravity 诊断脱敏及 Gemini Desktop 仅超额积分误判零额度问题
 - 优化：增强 MiniMax Code 签到前临期令牌预刷新与异常状态校验、T3 Code 并发绑定隔离与默认槽位清理，并升级全 16 个 AI 平台的端到端回归测试与构建期测试质量门禁
 - 优化：收紧任务栏 AI 额度槽位标签与百分比数值间距，布局更紧凑清晰
-
-## v0.1.77 (2026-12-07)
-- 新增：CodeBuddy 切号支持联动同步至 CodeBuddy Code CLI、VS Code 扩展与 JetBrains IDE 插件，并支持从本机 CLI 读取登录态与一键唤起
-- 新增：Codex、GitHub Copilot 与 Grok CLI 切号支持自动同步凭据至 OpenCode 与 OpenClaw，统一多工具登录态
-- 优化：ZCode OAuth 授权升级为内置无痕窗口自动拦截回调并同步账号，保留外部浏览器手动粘贴兜底
-- 新增：用户态 mote-cli 命令行（doctor / account）与零依赖本机 stdio MCP 服务，支持在常规设置页一键复制 MCP 配置接入各类 AI 工具
-- 新增：支持 macOS 与 Linux 跨平台运行，内置系统密钥环保护、Electron SafeStorage 凭据加解密与跨平台进程树/终端控制
-- 新增：全部 14 个 AI 平台补齐 macOS 与 Linux 客户端路径、凭据读写与多开目录适配
-- 新增：macOS 顶部菜单栏实时额度监控与原生红绿灯窗口体验，Linux 托盘实时摘要与悬浮快捷切号卡，并按系统能力自动收敛专属工具页签
-- 新增：macOS（.app / .dmg / Homebrew Cask）与 Linux（tar.gz / .deb / AppImage）零 CGO 打包命令及三端 CI 发布矩阵
-- 新增：接入 T3 Code 平台管理，支持 Clerk 会话导入与切号、Codex 与 Antigravity Provider 一键绑定、只读本地用量快照及隔离多开
-- 新增：接入 Gemini Desktop 平台管理，支持 macOS 原生加密容器切号及跨平台 5 小时窗口、周限与 AI Credits 实时额度监控
-- 新增：WorkBuddy、CodeBuddy 与 Trae 切号支持可选保留历史会话与工作区上下文，CodeBuddy 新增终端账号跟随钩子与国内版微信开发者工具扫码登录
-- 新增：Qoder 启用国内版 IDE 与终端 CLI 联动及便携数据目录识别，Codex、Copilot 与 Grok 支持 OpenCode V2 与 Hermes 凭据同步及 OpenClaw 异常配置自愈
-- 优化：全面完善 macOS、Linux 与 Windows 三端原生适配，支持 macOS 标准菜单栏快捷键与隐藏 Dock 图标、Linux Wayland 窗口聚焦及多终端兼容、跨平台统一系统托盘、Windows 便携版压缩包与三端自动更新分发
-- 修复：修正 macOS Keychain 精确读写与防重复弹窗冷却、Linux KDE 密钥库回退、Antigravity macOS 共享宿主切号及打包态前端资源路径识别问题

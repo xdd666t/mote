@@ -8,6 +8,21 @@ import (
 	"mote/backend/internal/ai/spi"
 )
 
+const agCandidateHysteresisPct = 5
+
+func agCandidateEffectiveFloor(threshold, minCand int) (floor int, fromMinCand bool) {
+	hyst := threshold + agCandidateHysteresisPct
+	if threshold >= 95 {
+		hyst = threshold + 1
+	} else if hyst > 95 {
+		hyst = 95
+	}
+	if minCand >= hyst {
+		return minCand, true
+	}
+	return hyst, false
+}
+
 // resolveAGBucketGuardThreshold 按模型族开关与阈值解析该配额桶是否受自动切号守卫监控。
 func resolveAGBucketGuardThreshold(b QuotaBucket, cfg AutoSwitchConfig) (threshold int, active bool) {
 	gl := strings.ToLower(b.Group + " " + b.Key)
@@ -151,40 +166,64 @@ func (p *Plugin) InspectAutoGuard(ctx context.Context, accs []spi.StoredAccount,
 			continue
 		}
 		effBuckets := computeEffectiveAntigravityBuckets(qa, nowMs, true)
+		liveBuckets := computeEffectiveAntigravityBuckets(qa, nowMs, false)
+		livePctByKey := make(map[string]int, len(liveBuckets))
+		for _, lb := range liveBuckets {
+			if lb.Bucket.Live != nil && lb.Bucket.Live.Projected && !lb.Bucket.Live.AnchorFromReset {
+				livePctByKey[lb.Bucket.Key] = lb.Percentage
+			}
+		}
 		monitoredMin := -1
 		monitoredSum := 0
 		monitoredCnt := 0
 		var earliest5hReset int64
-		belowMin := false
+		skipDetail := ""
 		for _, eb := range effBuckets {
-			_, monitored := resolveAGBucketGuardThreshold(eb.Bucket, cfg)
-			if monitored {
-				if monitoredMin < 0 || eb.Percentage < monitoredMin {
-					monitoredMin = eb.Percentage
+			th, monitored := resolveAGBucketGuardThreshold(eb.Bucket, cfg)
+			if !monitored {
+				continue
+			}
+			pct := eb.Percentage
+			if livePct, hasLive := livePctByKey[eb.Bucket.Key]; hasLive && livePct < pct {
+				pct = livePct
+			}
+			label := spi.NonEmptyOr(eb.Bucket.Label, eb.Bucket.Key)
+			if pct <= th {
+				skipDetail = fmt.Sprintf("%s 实时余量 %d%% ≤ %d%%", label, pct, th)
+				break
+			}
+			reqFloor, fromMinCand := agCandidateEffectiveFloor(th, minCand)
+			if pct < reqFloor {
+				if fromMinCand {
+					skipDetail = fmt.Sprintf("监控模型余量 %d%% < 最低起跳 %d%%", pct, minCand)
+				} else {
+					skipDetail = fmt.Sprintf("%s 余量 %d%% 接近触发阈值 %d%%（需 ≥ %d%% 防抖安全余量）", label, pct, th, reqFloor)
 				}
-				monitoredSum += eb.Percentage
-				monitoredCnt++
-				if minCand > 0 && eb.Percentage < minCand {
-					belowMin = true
-				}
-				if strings.EqualFold(eb.Bucket.Period, "5h") && eb.Bucket.ResetAt > nowMs {
-					if earliest5hReset == 0 || eb.Bucket.ResetAt < earliest5hReset {
-						earliest5hReset = eb.Bucket.ResetAt
-					}
+				break
+			}
+			if monitoredMin < 0 || pct < monitoredMin {
+				monitoredMin = pct
+			}
+			monitoredSum += pct
+			monitoredCnt++
+			if strings.EqualFold(eb.Bucket.Period, "5h") && eb.Bucket.ResetAt > nowMs {
+				if earliest5hReset == 0 || eb.Bucket.ResetAt < earliest5hReset {
+					earliest5hReset = eb.Bucket.ResetAt
 				}
 			}
 		}
-		if belowMin {
+		if skipDetail != "" {
 			insp.Skipped = append(insp.Skipped, spi.AutoSwitchSkippedAccount{
 				ID: a.ID, Title: title, Reason: "low_quota",
-				Detail: fmt.Sprintf("监控模型余量 %d%% < 最低起跳 %d%%", monitoredMin, minCand),
+				Detail: skipDetail,
 			})
 			continue
 		}
 		score := proj.Score
 		var effPct *int
 		if monitoredCnt > 0 {
-			score = float64(monitoredSum) / float64(monitoredCnt)
+			avg := float64(monitoredSum) / float64(monitoredCnt)
+			score = float64(monitoredMin)*0.6 + avg*0.4
 			v := monitoredMin
 			effPct = &v
 		} else if proj.RemainingPct != nil {

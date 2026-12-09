@@ -58,6 +58,15 @@ func TestAntigravityLoopbackDebugPortPreservationAndStderrRedaction(t *testing.T
 	if got := extractSafeLoopbackDebugArgs([]string{"Antigravity.exe", "--remote-debugging-port=9222", "--remote-debugging-address=127.0.0.1"}, true); len(got) != 2 || got[0] != "--remote-debugging-port=9222" {
 		t.Fatalf("expected loopback port+address preserved, got %v", got)
 	}
+	if got := extractSafeLoopbackDebugArgs([]string{"Antigravity.exe", "--remote-debugging-port=0"}, true); len(got) != 1 || got[0] != "--remote-debugging-port=0" {
+		t.Fatalf("expected ephemeral port=0 (agy-powertools) preserved, got %v", got)
+	}
+	if got := extractSafeLoopbackDebugArgs([]string{"Antigravity.exe", "--remote-debugging-port", "0"}, true); len(got) != 1 || got[0] != "--remote-debugging-port=0" {
+		t.Fatalf("expected space-separated port 0 preserved, got %v", got)
+	}
+	if got := extractSafeLoopbackDebugArgs([]string{"Antigravity.exe", "--remote-debugging-port=-1"}, true); got != nil {
+		t.Fatalf("expected negative debug port rejected, got %v", got)
+	}
 	if got := extractSafeLoopbackDebugArgs([]string{"Antigravity.exe", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=9222"}, true); got != nil {
 		t.Fatalf("expected Composer temporary pair ignored on desktop, got %v", got)
 	}

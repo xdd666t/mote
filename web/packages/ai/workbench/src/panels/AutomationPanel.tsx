@@ -34,6 +34,7 @@ import {
   type AutoCheckinBrief,
 } from "./PlatformAutoGuardSection";
 import { AutoSwitchRelayQueue, AutoSwitchTaskResumeCard } from "./AutoSwitchRelayPreview";
+import { AutoSwitchCandidatePickerModal } from "./AutoSwitchCandidatePickerModal";
 
 export interface AutomationPanelProps {
   readonly platform: string;
@@ -116,6 +117,8 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
   const [dryRunResult, setDryRunResult] = useState<AutoSwitchDryRunResult | null>(null);
   // @ephemeral-state: 演练 RPC 执行中标记
   const [dryRunning, setDryRunning] = useState(false);
+  // @ephemeral-state: 自定义候选账号选择弹窗开关，关闭即释放
+  const [candidatePickerOpen, setCandidatePickerOpen] = useState(false);
 
   const dirtyRef = useRef(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -131,6 +134,7 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
 
   useEffect(() => {
     setDryRunResult(null);
+    setCandidatePickerOpen(false);
   }, [platform]);
 
   useEffect(() => {
@@ -317,18 +321,16 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
 
           {!autoSwitchUnsupported && (
             <div className="flex items-center gap-1.5">
-              {enabled && (
-                <MoteButton
-                  size="sm"
-                  variant="secondary"
-                  disabled={dryRunning}
-                  data-testid="guard-dryrun-btn"
-                  icon={dryRunning ? <Loader2 size={12} className="animate-spin" /> : <FlaskConical size={12} />}
-                  onClick={() => void handleDryRun()}
-                >
-                  演练
-                </MoteButton>
-              )}
+              <MoteButton
+                size="sm"
+                variant="secondary"
+                disabled={dryRunning}
+                data-testid="guard-dryrun-btn"
+                icon={dryRunning ? <Loader2 size={12} className="animate-spin" /> : <FlaskConical size={12} />}
+                onClick={() => void handleDryRun()}
+              >
+                演练
+              </MoteButton>
               <MoteButton
                 size="sm"
                 variant="secondary"
@@ -356,26 +358,6 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
             style={{ backgroundColor: "var(--mote-surface-subtle)", color: "var(--mote-text-tertiary)" }}
           >
             {displayName} 账号不直接持有可评估的配额余额，请在账号列表中手动切换或前往关联平台配置自动切号。
-          </div>
-        ) : !enabled ? (
-          /* 0px 条件渲染：关闭总开关时彻底收起全部子卡片，仅保留极简准备态 */
-          <div
-            data-testid="autoswitch-disabled-empty"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] px-3.5 py-3"
-            style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-          >
-            <div className="min-w-0 text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-              当前号池共 <span className="font-semibold tabular-nums">{snapshot.summary.total}</span> 个账号（健康{" "}
-              <span className="font-semibold tabular-nums">{snapshot.summary.healthy}</span> 个）。开启后将按选号策略在低额、限流或账号异常时自动接管。
-            </div>
-            <MoteButton
-              size="sm"
-              variant="primary"
-              data-testid="guard-enable-cta"
-              onClick={() => patchSectionImmediate({ autoSwitchEnabled: true })}
-            >
-              立即开启
-            </MoteButton>
           </div>
         ) : (
           <>
@@ -415,8 +397,11 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
               </div>
             )}
 
-            {/* Zone 1：后端单一真相接力管线 */}
-            <AutoSwitchRelayQueue snapshot={snapshot} />
+            {/* Zone 1：后端单一真相接力管线（默认开关关闭时同样常显，支持点击「可用候补」打开自定义候选弹窗） */}
+            <AutoSwitchRelayQueue
+              snapshot={snapshot}
+              onOpenCandidatePicker={() => setCandidatePickerOpen(true)}
+            />
 
             {/* Zone 2：全平台完全一致的两栏扁平配置区 */}
             <div className="grid gap-3 lg:grid-cols-2">
@@ -454,6 +439,7 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
                   groups={scopedGroups}
                   accounts={snapshot.accounts}
                   privacyMode={privacy}
+                  onOpenCandidatePicker={() => setCandidatePickerOpen(true)}
                   onChange={(nextScope, nextGroupId, nextIds) =>
                     patchSectionImmediate({
                       scopeMode: nextScope,
@@ -538,6 +524,35 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
           </>
         )}
       </section>
+
+      {!autoSwitchUnsupported && (
+        <AutoSwitchCandidatePickerModal
+          open={candidatePickerOpen}
+          onClose={() => setCandidatePickerOpen(false)}
+          displayName={displayName}
+          accounts={snapshot.accounts}
+          groups={scopedGroups}
+          activeAccountId={view?.activeAccountId || snapshot.activeAccountId}
+          runtimeView={view}
+          scopeMode={scopeMode}
+          candidateGroupId={candidateGroupId}
+          selectedAccountIds={candidateAccountIds}
+          privacyMode={privacy}
+          onApplySelected={(ids) =>
+            patchSectionImmediate({
+              scopeMode: "selected",
+              candidateGroupId,
+              candidateAccountIds: [...ids],
+            })
+          }
+          onResetAll={() =>
+            patchSectionImmediate({
+              scopeMode: "all",
+              candidateGroupId: "",
+            })
+          }
+        />
+      )}
     </div>
   );
 };

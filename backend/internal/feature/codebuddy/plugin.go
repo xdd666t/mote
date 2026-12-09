@@ -214,9 +214,10 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 func (p *Plugin) StopClient(ctx context.Context, target string) error {
 	if strings.TrimSpace(target) != "" {
 		spec := specForPartition(target)
-		return p.svc.Host.Launcher().StopProcessTree(ctx, spec.WindowsExes, nil, 6*time.Second)
+		return p.svc.Host.Launcher().StopProcessTree(ctx, spec.WindowsExes, spec.MacAppFilters, 6*time.Second)
 	}
-	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"CodeBuddy CN.exe", "CodeBuddyCN.exe", "CodeBuddy.exe"}, nil, 6*time.Second)
+	allFilters := append(append([]string(nil), specForPartition(PartitionCN).MacAppFilters...), specForPartition(PartitionGlobal).MacAppFilters...)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"CodeBuddy CN.exe", "CodeBuddyCN.exe", "CodeBuddy.exe"}, allFilters, 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, target string) error {
@@ -255,7 +256,8 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	cnDB := hostenv.VSCodeStateDBPath(cnRoot)
 	glDB := hostenv.VSCodeStateDBPath(glRoot)
 	detected := exe.ExePath != "" || hostenv.FileExistsRegular(cnDB) || hostenv.FileExistsRegular(glDB)
-	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyImageRunning([]string{"CodeBuddy CN.exe", "CodeBuddyCN.exe", "CodeBuddy.exe"})
+	allFilters := append(append([]string(nil), specForPartition(PartitionCN).MacAppFilters...), specForPartition(PartitionGlobal).MacAppFilters...)
+	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyMatchingRunning([]string{"CodeBuddy CN.exe", "CodeBuddyCN.exe", "CodeBuddy.exe"}, allFilters)
 
 	credPath := cnDB
 	if !hostenv.FileExistsRegular(cnDB) && hostenv.FileExistsRegular(glDB) {

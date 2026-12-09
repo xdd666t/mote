@@ -322,7 +322,7 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({ platform, snapsh
                       {vLabel && <MoteBadge tone="neutral">{vLabel}</MoteBadge>}
                       {plugin?.supportsLocalStateBootstrap && (
                         <MoteBadge tone={inst.localStateReady ? "success" : "warning"}>
-                          {inst.localStateReady ? "Local State 就绪" : "待初始化"}
+                          {inst.localStateReady ? "加密存储就绪" : "待初始化"}
                         </MoteBadge>
                       )}
                     </div>

@@ -53,7 +53,7 @@ type localSessionInfo struct {
 
 func (p *Plugin) readLocalSessionFromRoot(dataRoot, partition string) (localSessionInfo, error) {
 	spec := specForPartition(partition)
-	raw, ok, err := hostenv.ReadVSCodeSecretStorage(dataRoot, codebuddySecretExtID, spec.SecretKey)
+	raw, ok, err := hostenv.ReadVSCodeSecretStorageForApp(dataRoot, spec.SafeStorageHints, codebuddySecretExtID, spec.SecretKey)
 	if err != nil || !ok || strings.TrimSpace(raw) == "" {
 		return localSessionInfo{}, err
 	}

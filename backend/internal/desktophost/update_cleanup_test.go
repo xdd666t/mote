@@ -53,3 +53,36 @@ func TestCleanupStaleUpdateDirsForExeEmptyPathIsNoop(t *testing.T) {
 		t.Fatalf("expected 0 for empty path, got %d", got)
 	}
 }
+
+func TestCleanupStaleUpdateDirsForMacOSAppBundle(t *testing.T) {
+	appsDir := t.TempDir()
+	macOSDir := filepath.Join(appsDir, "Mote.app", "Contents", "MacOS")
+	if err := os.MkdirAll(macOSDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exePath := filepath.Join(macOSDir, "Mote")
+	if err := os.WriteFile(exePath, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staleBundleUpdate := filepath.Join(appsDir, ".Mote.app.update-9876")
+	staleProbe := filepath.Join(appsDir, ".mygo-update-1111")
+	otherApp := filepath.Join(appsDir, "Safari.app")
+	for _, d := range []string{staleBundleUpdate, staleProbe, otherApp} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	removed := cleanupStaleUpdateDirsForExe(exePath)
+	if removed != 2 {
+		t.Fatalf("expected 2 macOS stale dirs removed, got %d", removed)
+	}
+	for _, gone := range []string{staleBundleUpdate, staleProbe} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be removed", gone)
+		}
+	}
+	if _, err := os.Stat(otherApp); err != nil {
+		t.Fatalf("expected unrelated app %s preserved", otherApp)
+	}
+}
