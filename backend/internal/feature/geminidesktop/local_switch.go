@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"mote/backend/internal/ai/hostenv"
@@ -114,8 +115,14 @@ func (p *Plugin) ImportLocal(ctx context.Context, _ string) ([]spi.UpsertAccount
 	}
 
 	aliases := collectAliases(cfg)
-	var cmds []spi.UpsertAccountCmd
-	for _, alias := range aliases {
+	type importItem struct {
+		cmd spi.UpsertAccountCmd
+		ok  bool
+	}
+	items := make([]importItem, len(aliases))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for idx, alias := range aliases {
 		authPath := filepath.Join(root, "Data", alias, "auth")
 		authRaw, rErr := os.ReadFile(authPath)
 		if rErr != nil {
@@ -125,45 +132,100 @@ func (p *Plugin) ImportLocal(ctx context.Context, _ string) ([]spi.UpsertAccount
 		if dErr != nil || (rec.RefreshToken == "" && rec.Email == "") {
 			continue
 		}
-		identity := spi.NonEmptyOr(rec.Email, spi.NonEmptyOr(rec.GaiaID, alias))
-		pl := Payload{
-			Email:            rec.Email,
-			GaiaID:           rec.GaiaID,
-			ProfileName:      rec.ProfileName,
-			ProfilePhotoURL:  rec.ProfilePhotoURL,
-			HostedDomain:     rec.HostedDomain,
-			Alias:            alias,
-			Scopes:           rec.Scopes,
-			TokenFingerprint: TokenFingerprint(rec.RefreshToken, rec.Scopes),
-		}
-		creds := Credentials{
-			RefreshToken: rec.RefreshToken,
-			IDToken:      rec.IDToken,
-		}
-		var quotaRaw []byte
-		if tok, tErr := p.refreshAccessToken(ctx, creds); tErr == nil && tok.AccessToken != "" {
-			creds.AccessToken = tok.AccessToken
-			if tok.ExpiresIn > 0 {
-				pl.ExpiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).UnixMilli()
+		wg.Add(1)
+		go func(i int, al string, r StoredCredentialData) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			identity := spi.NonEmptyOr(r.Email, spi.NonEmptyOr(r.GaiaID, al))
+			accID := accountIDFromSeed(spi.NonEmptyOr(r.GaiaID, identity))
+			pl := Payload{
+				Email:            r.Email,
+				GaiaID:           r.GaiaID,
+				ProfileName:      r.ProfileName,
+				ProfilePhotoURL:  r.ProfilePhotoURL,
+				HostedDomain:     r.HostedDomain,
+				Alias:            al,
+				Scopes:           r.Scopes,
+				TokenFingerprint: TokenFingerprint(r.RefreshToken, r.Scopes),
 			}
-			if q, qErr := p.fetchRobinUsage(ctx, tok.AccessToken); qErr == nil {
-				pl.PlanType = q.UserTier
-				if q.IsWorkspace != nil {
-					pl.IsWorkspace = *q.IsWorkspace
+			creds := Credentials{
+				RefreshToken: r.RefreshToken,
+				IDToken:      r.IDToken,
+			}
+			if p.svc.Store != nil {
+				if existing, found, _ := p.svc.Store.GetAccount(ctx, accID); found {
+					exPl := decodePayload(existing)
+					if pl.PlanType == "" && exPl.PlanType != "" {
+						pl.PlanType = exPl.PlanType
+						pl.IsWorkspace = exPl.IsWorkspace
+					}
+					exCreds := p.openCredentials(existing)
+					if creds.ClientID == "" {
+						creds.ClientID = exCreds.ClientID
+						creds.ClientSecret = exCreds.ClientSecret
+					}
 				}
-				quotaRaw = hostenv.MustMarshalJSON(q)
 			}
+
+			reqCtx := ctx
+			if p.svc.Proxy != nil {
+				reqCtx = p.svc.Proxy.WithAccountProxy(ctx, PlatformID, accID)
+			}
+			reqCtx, cancel := context.WithTimeout(reqCtx, 15*time.Second)
+			defer cancel()
+
+			var quotaRaw []byte
+			var quotaErr string
+			if tok, tErr := p.refreshAccessToken(reqCtx, creds); tErr == nil && tok.AccessToken != "" {
+				creds.AccessToken = tok.AccessToken
+				if tok.RefreshToken != "" {
+					creds.RefreshToken = tok.RefreshToken
+				}
+				if tok.ExpiresIn > 0 {
+					pl.ExpiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).UnixMilli()
+				}
+				if q, qErr := p.fetchRobinUsage(reqCtx, tok.AccessToken); qErr == nil {
+					if q.UserTier != "" {
+						pl.PlanType = q.UserTier
+					}
+					if q.IsWorkspace != nil {
+						pl.IsWorkspace = *q.IsWorkspace
+					}
+					quotaRaw = hostenv.MustMarshalJSON(q)
+				} else {
+					quotaErr = qErr.Error()
+				}
+			} else if tErr != nil {
+				quotaErr = tErr.Error()
+			}
+
+			items[i] = importItem{
+				ok: true,
+				cmd: spi.UpsertAccountCmd{
+					ID:                accID,
+					Platform:          PlatformID,
+					Identity:          identity,
+					DisplayName:       spi.NonEmptyOr(r.ProfileName, identity),
+					QuotaError:        quotaErr,
+					CredentialsSealed: p.sealCredentials(creds),
+					Payload:           hostenv.MustMarshalJSON(pl),
+					Quota:             quotaRaw,
+					ImportRefKeys:     []string{r.GaiaID, r.Email, al},
+					SetActive:         cfg.HasActive && al == cfg.Active,
+					MarkRefreshed:     len(quotaRaw) > 0,
+				},
+			}
+		}(idx, alias, rec)
+	}
+	wg.Wait()
+
+	var cmds []spi.UpsertAccountCmd
+	for _, it := range items {
+		if it.ok {
+			cmds = append(cmds, it.cmd)
 		}
-		cmds = append(cmds, spi.UpsertAccountCmd{
-			ID:                accountIDFromSeed(spi.NonEmptyOr(rec.GaiaID, identity)),
-			Platform:          PlatformID,
-			Identity:          identity,
-			DisplayName:       spi.NonEmptyOr(rec.ProfileName, identity),
-			CredentialsSealed: p.sealCredentials(creds),
-			Payload:           hostenv.MustMarshalJSON(pl),
-			Quota:             quotaRaw,
-			ImportRefKeys:     []string{rec.GaiaID, rec.Email, alias},
-		})
 	}
 	if len(cmds) == 0 {
 		return nil, errors.New("未在 Gemini Desktop 本地容器中解析出有效登录账号")

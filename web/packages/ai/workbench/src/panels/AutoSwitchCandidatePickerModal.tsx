@@ -1,15 +1,31 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, RotateCcw, Search, UserCheck, Users } from "lucide-react";
 import { MoteBadge, MoteButton, MoteDialogFrame, MoteInput } from "@mote/core-design-system";
 import {
   maskIdentity,
   type AccountGroup,
+  type AccountTag,
   type AutoSwitchCandidateView,
   type AutoSwitchRuntimeView,
   type AutoSwitchSkippedAccount,
   type PublicAccountEnvelope,
-  type QuotaChip,
 } from "@mote/ai-sdk";
+import {
+  buildGroupFilterOptions,
+  buildInitialDraftSelection,
+  buildTagFilterOptions,
+  buildTierFilterOptions,
+  computeCandidateCounts,
+  filterCandidateAccounts,
+  getAccountGroupId,
+  getAccountTags,
+  isFreeTierAccount,
+  isHealthyCandidateAccount,
+  quotaChipToneColor,
+  sortCandidateAccounts,
+  toggleStringFilter,
+  type CandidatePickerFilterTab,
+} from "./candidatePickerHelpers";
 
 export interface AutoSwitchCandidatePickerModalProps {
   readonly open: boolean;
@@ -17,6 +33,8 @@ export interface AutoSwitchCandidatePickerModalProps {
   readonly displayName: string;
   readonly accounts: readonly PublicAccountEnvelope[];
   readonly groups: readonly AccountGroup[];
+  readonly tags?: readonly AccountTag[];
+  readonly tierFilterOptions?: readonly { readonly value: string; readonly label: string }[];
   readonly activeAccountId?: string;
   readonly runtimeView?: AutoSwitchRuntimeView;
   readonly scopeMode: "all" | "group" | "selected";
@@ -27,68 +45,31 @@ export interface AutoSwitchCandidatePickerModalProps {
   readonly onResetAll: () => void;
 }
 
-type FilterTab = "all" | "healthy" | "selected" | "skipped";
-
-function quotaChipToneColor(tone?: QuotaChip["tone"]): { bg: string; fg: string; border: string } {
-  switch (tone) {
-    case "danger":
-      return {
-        bg: "rgba(239, 68, 68, 0.10)",
-        fg: "var(--mote-danger, #EF4444)",
-        border: "rgba(239, 68, 68, 0.25)",
-      };
-    case "warning":
-      return {
-        bg: "rgba(245, 158, 11, 0.12)",
-        fg: "var(--mote-warning, #D97706)",
-        border: "rgba(245, 158, 11, 0.28)",
-      };
-    case "success":
-      return {
-        bg: "rgba(16, 185, 129, 0.10)",
-        fg: "var(--mote-success, #10B981)",
-        border: "rgba(16, 185, 129, 0.25)",
-      };
-    case "accent":
-      return {
-        bg: "var(--mote-accent-soft)",
-        fg: "var(--mote-accent)",
-        border: "var(--mote-accent)",
-      };
-    default:
-      return {
-        bg: "var(--mote-surface-subtle)",
-        fg: "var(--mote-text-secondary)",
-        border: "var(--mote-border)",
-      };
-  }
-}
-
-function buildInitialDraftSelection(
-  accounts: readonly PublicAccountEnvelope[],
-  scopeMode: "all" | "group" | "selected",
-  candidateGroupId: string,
-  selectedAccountIds: readonly string[],
-): string[] {
-  const switchableSet = new Set(accounts.filter((a) => a.projection.canSwitch).map((a) => a.id));
-  if (scopeMode === "selected") {
-    return selectedAccountIds.filter((id) => switchableSet.has(id));
-  }
-  if (scopeMode === "group" && candidateGroupId) {
-    return accounts
-      .filter((a) => a.projection.canSwitch && a.groupId === candidateGroupId)
-      .map((a) => a.id);
-  }
-  // 默认从「全部可用健康账号」打开时，预勾选全部健康可切账号，方便用户直接取消勾选想排除的个别账号
-  return accounts
-    .filter(
-      (a) =>
-        a.projection.canSwitch &&
-        a.projection.eligibleForAuto &&
-        a.projection.health !== "abnormal",
-    )
-    .map((a) => a.id);
-}
+const PickerFilterChip: React.FC<{
+  readonly active: boolean;
+  readonly label: string;
+  readonly count?: number;
+  readonly testId?: string;
+  readonly onClick: () => void;
+}> = ({ active, label, count, testId, onClick }) => (
+  <button
+    type="button"
+    data-testid={testId}
+    aria-pressed={active}
+    onClick={onClick}
+    className="mote-focus-ring inline-flex h-6 items-center gap-1 rounded-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors"
+    style={{
+      backgroundColor: active ? "var(--mote-accent-soft)" : "var(--mote-surface)",
+      color: active ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+      border: active ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+    }}
+  >
+    <span className="max-w-[140px] truncate">{label}</span>
+    {count !== undefined && (
+      <span className="font-mono text-[10px] tabular-nums opacity-75">{count}</span>
+    )}
+  </button>
+);
 
 export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerModalProps> = ({
   open,
@@ -96,6 +77,8 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
   displayName,
   accounts,
   groups,
+  tags = [],
+  tierFilterOptions,
   activeAccountId,
   runtimeView,
   scopeMode,
@@ -110,24 +93,38 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
   // @ephemeral-state: 弹窗内临时搜索词，关闭弹窗即释放
   const [searchText, setSearchText] = useState("");
   // @ephemeral-state: 弹窗内临时状态筛选标签，关闭弹窗即释放
-  const [filterTab, setFilterTab] = useState<FilterTab>("all");
+  const [filterTab, setFilterTab] = useState<CandidatePickerFilterTab>("all");
+  // @ephemeral-state: 弹窗内临时套餐筛选，关闭弹窗即释放
+  const [tierFilters, setTierFilters] = useState<string[]>([]);
   // @ephemeral-state: 弹窗内临时分组筛选，关闭弹窗即释放
-  const [groupFilter, setGroupFilter] = useState("");
+  const [groupFilters, setGroupFilters] = useState<string[]>([]);
+  // @ephemeral-state: 弹窗内临时标签筛选，关闭弹窗即释放
+  const [tagFilters, setTagFilters] = useState<string[]>([]);
 
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
-    setDraftIds(buildInitialDraftSelection(accounts, scopeMode, candidateGroupId, selectedAccountIds));
-    setSearchText("");
-    setFilterTab("all");
-    setGroupFilter("");
-  }, [open, accounts, scopeMode, candidateGroupId, selectedAccountIds]);
+    if (open && !wasOpenRef.current) {
+      setDraftIds(buildInitialDraftSelection(accounts, scopeMode, candidateGroupId, selectedAccountIds));
+      setSearchText("");
+      setFilterTab("all");
+      setTierFilters([]);
+      const cleanGid = candidateGroupId.trim();
+      const hasTargetGroup =
+        Boolean(cleanGid) &&
+        (groups.some((g) => g.id.trim() === cleanGid) ||
+          accounts.some((a) => getAccountGroupId(a) === cleanGid));
+      setGroupFilters(scopeMode === "group" && hasTargetGroup ? [cleanGid] : []);
+      setTagFilters([]);
+    }
+    wasOpenRef.current = open;
+  }, [open, accounts, groups, scopeMode, candidateGroupId, selectedAccountIds]);
 
   const draftSet = useMemo(() => new Set(draftIds), [draftIds]);
 
   const groupNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const g of groups) {
-      map.set(g.id, g.name);
+      map.set(g.id.trim(), g.name);
     }
     return map;
   }, [groups]);
@@ -149,73 +146,56 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
     return map;
   }, [runtimeView?.skipped]);
 
-  const sortedAccounts = useMemo(() => {
-    const list = [...accounts];
-    list.sort((a, b) => {
-      const aActive = a.id === activeAccountId ? 0 : 1;
-      const bActive = b.id === activeAccountId ? 0 : 1;
-      if (aActive !== bActive) return aActive - bActive;
+  const sortedAccounts = useMemo(
+    () => sortCandidateAccounts(accounts, activeAccountId, rankIndexById),
+    [accounts, activeAccountId, rankIndexById],
+  );
 
-      const aRank = rankIndexById.get(a.id)?.idx;
-      const bRank = rankIndexById.get(b.id)?.idx;
-      if (aRank !== undefined && bRank !== undefined) return aRank - bRank;
-      if (aRank !== undefined) return -1;
-      if (bRank !== undefined) return 1;
+  const counts = useMemo(
+    () => computeCandidateCounts(accounts, skippedById),
+    [accounts, skippedById],
+  );
 
-      const aHealthy = a.projection.canSwitch && a.projection.eligibleForAuto && a.projection.health !== "abnormal" ? 0 : 1;
-      const bHealthy = b.projection.canSwitch && b.projection.eligibleForAuto && b.projection.health !== "abnormal" ? 0 : 1;
-      if (aHealthy !== bHealthy) return aHealthy - bHealthy;
+  const tierOptions = useMemo(
+    () => buildTierFilterOptions(tierFilterOptions, counts.tierCounts, tierFilters),
+    [tierFilterOptions, counts.tierCounts, tierFilters],
+  );
 
-      if (a.projection.score !== b.projection.score) return b.projection.score - a.projection.score;
-      return a.priority - b.priority;
-    });
-    return list;
-  }, [accounts, activeAccountId, rankIndexById]);
+  const groupOptions = useMemo(
+    () => buildGroupFilterOptions(groups, counts.groupCounts),
+    [groups, counts.groupCounts],
+  );
 
-  const counts = useMemo(() => {
-    let healthy = 0;
-    let switchable = 0;
-    let skipped = 0;
-    for (const a of accounts) {
-      if (a.projection.canSwitch) switchable++;
-      const isHealthy = a.projection.canSwitch && a.projection.eligibleForAuto && a.projection.health !== "abnormal";
-      if (isHealthy) healthy++;
-      if (!isHealthy || skippedById.has(a.id)) skipped++;
-    }
-    return { total: accounts.length, healthy, switchable, skipped };
-  }, [accounts, skippedById]);
+  const tagOptions = useMemo(
+    () => buildTagFilterOptions(tags, accounts, counts.tagCounts),
+    [tags, accounts, counts.tagCounts],
+  );
 
-  const filteredAccounts = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
-    return sortedAccounts.filter((acc) => {
-      if (groupFilter && acc.groupId !== groupFilter) return false;
-      const isHealthy =
-        acc.projection.canSwitch &&
-        acc.projection.eligibleForAuto &&
-        acc.projection.health !== "abnormal";
-      if (filterTab === "healthy" && !isHealthy) return false;
-      if (filterTab === "selected" && !draftSet.has(acc.id)) return false;
-      if (filterTab === "skipped" && isHealthy && !skippedById.has(acc.id)) return false;
-      if (!q) return true;
-      const gName = acc.groupId ? groupNameById.get(acc.groupId) ?? "" : "";
-      const haystack = [
-        acc.projection.title,
-        acc.projection.subtitle,
-        acc.identity,
-        acc.displayName,
-        acc.projection.planLabel,
-        acc.projection.partitionLabel,
-        acc.notes,
-        gName,
-        ...(acc.tags ?? []),
-        skippedById.get(acc.id)?.detail,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [sortedAccounts, searchText, groupFilter, filterTab, draftSet, skippedById, groupNameById]);
+  const filteredAccounts = useMemo(
+    () =>
+      filterCandidateAccounts({
+        sortedAccounts,
+        searchText,
+        groupFilters,
+        tierFilters,
+        tagFilters,
+        filterTab,
+        draftSet,
+        skippedById,
+        groupNameById,
+      }),
+    [
+      sortedAccounts,
+      searchText,
+      groupFilters,
+      tierFilters,
+      tagFilters,
+      filterTab,
+      draftSet,
+      skippedById,
+      groupNameById,
+    ],
+  );
 
   const toggleAccount = (id: string) => {
     setDraftIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
@@ -232,12 +212,7 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
   const selectOnlyHealthy = () => {
     setDraftIds(
       accounts
-        .filter(
-          (a) =>
-            a.projection.canSwitch &&
-            a.projection.eligibleForAuto &&
-            a.projection.health !== "abnormal",
-        )
+        .filter((a) => isHealthyCandidateAccount(a) && !isFreeTierAccount(a))
         .map((a) => a.id),
     );
   };
@@ -256,6 +231,21 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
     setDraftIds([]);
   };
 
+  const resetFilters = () => {
+    setSearchText("");
+    setFilterTab("all");
+    setTierFilters([]);
+    setGroupFilters([]);
+    setTagFilters([]);
+  };
+
+  const hasActiveFilter =
+    searchText.trim() !== "" ||
+    filterTab !== "all" ||
+    tierFilters.length > 0 ||
+    groupFilters.length > 0 ||
+    tagFilters.length > 0;
+
   const handleConfirm = () => {
     onApplySelected(draftIds);
     onClose();
@@ -266,7 +256,7 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
     onClose();
   };
 
-  const filterTabs: readonly { readonly id: FilterTab; readonly label: string }[] = [
+  const filterTabs: readonly { readonly id: CandidatePickerFilterTab; readonly label: string }[] = [
     { id: "all", label: `全部 ${counts.total}` },
     { id: "healthy", label: `健康 ${counts.healthy}` },
     { id: "selected", label: `已选 ${draftIds.length}` },
@@ -278,7 +268,7 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
       open={open}
       onClose={onClose}
       title={`自定义 ${displayName} 候选账号池`}
-      subtitle="查看每个账号的分桶配额、分组与健康状态，精细勾选允许自动切号接力的账号；保存后自动切换为「仅限指定账号池」"
+      subtitle="按 ULTRA → PRO → FREE 排序（FREE 默认不自动选中），支持按套餐、分组、标签组合筛选"
       icon={<UserCheck size={16} />}
       size="lg"
       maxHeight="min(82vh, 720px)"
@@ -323,7 +313,7 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
       }
     >
       <div className="flex flex-col gap-3">
-        {/* 搜索 + 分组筛选 + 快捷操作栏 */}
+        {/* 搜索 + 状态标签 + 详细多维筛选（套餐 / 分组 / 标签）+ 快捷操作栏 */}
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[200px] flex-1">
@@ -341,26 +331,21 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
               />
             </div>
 
-            {groups.length > 0 && (
-              <select
-                data-testid="candidate-picker-group-filter"
-                aria-label="按分组筛选候选账号"
-                value={groupFilter}
-                onChange={(e) => setGroupFilter(e.target.value)}
-                className="h-8 rounded-[8px] px-2.5 text-xs outline-none"
+            {hasActiveFilter && (
+              <button
+                type="button"
+                data-testid="candidate-picker-reset-filters"
+                onClick={resetFilters}
+                className="mote-focus-ring inline-flex h-8 shrink-0 items-center gap-1 rounded-[8px] px-2.5 text-[11px] font-medium cursor-pointer transition-colors"
                 style={{
-                  backgroundColor: "var(--mote-surface)",
-                  color: "var(--mote-text-primary)",
+                  backgroundColor: "var(--mote-surface-subtle)",
+                  color: "var(--mote-text-secondary)",
                   border: "1px solid var(--mote-border)",
                 }}
               >
-                <option value="">全部分组</option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
+                <RotateCcw size={11} />
+                重置筛选
+              </button>
             )}
           </div>
 
@@ -401,11 +386,12 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
               <button
                 type="button"
                 data-testid="candidate-picker-select-healthy"
+                title="仅勾选健康且非 FREE 的可切换账号"
                 onClick={selectOnlyHealthy}
                 className="mote-focus-ring rounded-[6px] px-2 py-1 font-medium cursor-pointer transition-colors hover:underline"
                 style={{ color: "var(--mote-text-secondary)" }}
               >
-                仅选健康号
+                仅选付费健康
               </button>
               <button
                 type="button"
@@ -427,6 +413,100 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
               </button>
             </div>
           </div>
+
+          {(tierOptions.length > 0 || groupOptions.length > 0 || tagOptions.length > 0) && (
+            <div
+              data-testid="candidate-picker-detail-filters"
+              className="flex flex-col gap-1.5 rounded-[10px] px-3 py-2"
+              style={{
+                backgroundColor: "var(--mote-surface-subtle)",
+                border: "1px solid var(--mote-border)",
+              }}
+            >
+              {tierOptions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5" data-testid="candidate-picker-tier-filters">
+                  <span className="w-8 shrink-0 text-[11px] font-medium" style={{ color: "var(--mote-text-tertiary)" }}>
+                    套餐
+                  </span>
+                  <PickerFilterChip
+                    testId="candidate-picker-tier-all"
+                    active={tierFilters.length === 0}
+                    label="全部"
+                    count={counts.total}
+                    onClick={() => setTierFilters([])}
+                  />
+                  {tierOptions.map((opt) => (
+                    <PickerFilterChip
+                      key={opt.value}
+                      testId={`candidate-picker-tier-${opt.value}`}
+                      active={tierFilters.includes(opt.value)}
+                      label={opt.label}
+                      count={opt.count}
+                      onClick={() => setTierFilters((prev) => toggleStringFilter(prev, opt.value))}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {groupOptions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5" data-testid="candidate-picker-group-filters">
+                  <span className="w-8 shrink-0 text-[11px] font-medium" style={{ color: "var(--mote-text-tertiary)" }}>
+                    分组
+                  </span>
+                  <PickerFilterChip
+                    testId="candidate-picker-group-all"
+                    active={groupFilters.length === 0}
+                    label="全部"
+                    count={counts.total}
+                    onClick={() => setGroupFilters([])}
+                  />
+                  {groupOptions.map((g) => (
+                    <PickerFilterChip
+                      key={g.id}
+                      testId={`candidate-picker-group-${g.id}`}
+                      active={groupFilters.includes(g.id)}
+                      label={g.name}
+                      count={g.count}
+                      onClick={() => setGroupFilters((prev) => toggleStringFilter(prev, g.id))}
+                    />
+                  ))}
+                  {(counts.groupCounts.__ungrouped__ ?? 0) > 0 && (
+                    <PickerFilterChip
+                      testId="candidate-picker-group-__ungrouped__"
+                      active={groupFilters.includes("__ungrouped__")}
+                      label="未分组"
+                      count={counts.groupCounts.__ungrouped__ ?? 0}
+                      onClick={() => setGroupFilters((prev) => toggleStringFilter(prev, "__ungrouped__"))}
+                    />
+                  )}
+                </div>
+              )}
+
+              {tagOptions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5" data-testid="candidate-picker-tag-filters">
+                  <span className="w-8 shrink-0 text-[11px] font-medium" style={{ color: "var(--mote-text-tertiary)" }}>
+                    标签
+                  </span>
+                  <PickerFilterChip
+                    testId="candidate-picker-tag-all"
+                    active={tagFilters.length === 0}
+                    label="全部"
+                    onClick={() => setTagFilters([])}
+                  />
+                  {tagOptions.map((tg) => (
+                    <PickerFilterChip
+                      key={tg.lower}
+                      testId={`candidate-picker-tag-${tg.name}`}
+                      active={tagFilters.includes(tg.name)}
+                      label={`#${tg.name}`}
+                      count={tg.count}
+                      onClick={() => setTagFilters((prev) => toggleStringFilter(prev, tg.name))}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* 详细账号列表 */}
@@ -450,7 +530,9 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
               const isActive = acc.id === activeAccountId;
               const rankMeta = rankIndexById.get(acc.id);
               const skippedMeta = skippedById.get(acc.id);
-              const groupName = acc.groupId ? groupNameById.get(acc.groupId) : undefined;
+              const accGroupId = getAccountGroupId(acc);
+              const accTags = getAccountTags(acc);
+              const groupName = accGroupId ? groupNameById.get(accGroupId) : undefined;
               const displayTitle = maskIdentity(acc.projection.title || acc.identity, privacyMode);
               const showSubtitle =
                 acc.projection.subtitle &&
@@ -512,7 +594,7 @@ export const AutoSwitchCandidatePickerModal: React.FC<AutoSwitchCandidatePickerM
                           <MoteBadge tone="neutral">{acc.projection.partitionLabel}</MoteBadge>
                         )}
                         {groupName && <MoteBadge tone="neutral">{groupName}</MoteBadge>}
-                        {(acc.tags ?? []).slice(0, 3).map((tag) => (
+                        {accTags.slice(0, 3).map((tag) => (
                           <span
                             key={tag}
                             className="rounded px-1.5 py-0.5 text-[10px]"

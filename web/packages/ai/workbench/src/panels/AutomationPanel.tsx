@@ -42,6 +42,8 @@ export interface AutomationPanelProps {
   readonly onOpenSettings?: () => void;
 }
 
+const EMPTY_CANDIDATE_IDS: readonly string[] = [];
+
 function resolveSettingsSectionKey(settings: Record<string, unknown>): "autoSwitch" | "autoGuard" | "alert" {
   if ("alert" in settings && !("autoSwitch" in settings)) return "alert";
   if ("autoGuard" in settings && !("autoSwitch" in settings)) return "autoGuard";
@@ -197,8 +199,18 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
   const accent = plugin?.brandColorLight ?? snapshot.descriptor.brandColorLight ?? "var(--mote-accent)";
   const privacy = snapshot.globalSettings.privacyMode;
   const scopedGroups = useMemo(
-    () => snapshot.groups.filter((g) => g.platform === platform),
+    () =>
+      snapshot.groups.filter(
+        (g) => g.platform.trim().toLowerCase() === platform.trim().toLowerCase(),
+      ),
     [platform, snapshot.groups],
+  );
+  const scopedTags = useMemo(
+    () =>
+      snapshot.tags.filter(
+        (t) => t.platform.trim().toLowerCase() === platform.trim().toLowerCase(),
+      ),
+    [platform, snapshot.tags],
   );
 
   const rawSection = readAutoSwitchRaw(draftSettings);
@@ -212,9 +224,13 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
   const scopeMode: "all" | "group" | "selected" =
     rawSection.scopeMode === "group" || rawSection.scopeMode === "selected" ? rawSection.scopeMode : "all";
   const candidateGroupId = typeof rawSection.candidateGroupId === "string" ? rawSection.candidateGroupId : "";
-  const candidateAccountIds = Array.isArray(rawSection.candidateAccountIds)
-    ? (rawSection.candidateAccountIds as string[])
-    : [];
+  const candidateAccountIds = useMemo(
+    () =>
+      Array.isArray(rawSection.candidateAccountIds)
+        ? (rawSection.candidateAccountIds as string[])
+        : EMPTY_CANDIDATE_IDS,
+    [rawSection.candidateAccountIds],
+  );
 
   const tunables = useMemo<AutoSwitchGuardTunables>(() => {
     const raw = rawSection as AutoSwitchGuardTunables;
@@ -532,6 +548,8 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
           displayName={displayName}
           accounts={snapshot.accounts}
           groups={scopedGroups}
+          tags={scopedTags}
+          tierFilterOptions={plugin?.tierFilterOptions}
           activeAccountId={view?.activeAccountId || snapshot.activeAccountId}
           runtimeView={view}
           scopeMode={scopeMode}

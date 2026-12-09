@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -102,6 +103,11 @@ func (p *Plugin) discoverOAuthClient(creds Credentials) (oauthClientConfig, erro
 	return oauthClientConfig{}, errors.New("未配置 Gemini Desktop Google OAuth 客户端凭据：请设置环境变量 MOTE_GEMINI_DESKTOP_CLIENT_ID / MOTE_GEMINI_DESKTOP_CLIENT_SECRET 或在数据目录放置 gemini_desktop_oauth.json，也可直接通过刷新令牌 / 本机扫描导入账号")
 }
 
+var (
+	reGoogleClientID         = regexp.MustCompile(`\d{8,16}-[A-Za-z0-9_-]{6,80}\.apps\.googleusercontent\.com`)
+	reReversedGoogleClientID = regexp.MustCompile(`com\.googleusercontent\.apps\.(\d{8,16}-[A-Za-z0-9_-]{6,80})`)
+)
+
 func probeMacOSBundleOAuthClient(homeDir string, isolated bool, customAppPath string) (oauthClientConfig, bool) {
 	var bundles []string
 	if clean := strings.TrimSpace(customAppPath); clean != "" {
@@ -110,10 +116,14 @@ func probeMacOSBundleOAuthClient(homeDir string, isolated bool, customAppPath st
 		}
 	}
 	if !isolated {
-		bundles = append(bundles, "/Applications/Gemini.app")
+		bundles = append(bundles, "/Applications/Gemini.app", "/Applications/Google Gemini.app")
 	}
 	if strings.TrimSpace(homeDir) != "" {
-		bundles = append(bundles, filepath.Join(homeDir, "Applications", "Gemini.app"))
+		bundles = append(
+			bundles,
+			filepath.Join(homeDir, "Applications", "Gemini.app"),
+			filepath.Join(homeDir, "Applications", "Google Gemini.app"),
+		)
 	}
 	seen := make(map[string]struct{}, len(bundles))
 	for _, b := range bundles {
@@ -122,9 +132,20 @@ func probeMacOSBundleOAuthClient(homeDir string, isolated bool, customAppPath st
 			continue
 		}
 		seen[clean] = struct{}{}
-		plistPath := filepath.Join(clean, "Contents", "Resources", "GoogleService-Info.plist")
-		if cid := extractGoogleServiceClientID(plistPath); cid != "" {
-			return oauthClientConfig{ClientID: cid}, true
+		plistCandidates := []string{
+			filepath.Join(clean, "Contents", "Resources", "GoogleService-Info.plist"),
+		}
+		if matches, gErr := filepath.Glob(filepath.Join(clean, "Contents", "Resources", "*.bundle", "GoogleService-Info.plist")); gErr == nil {
+			plistCandidates = append(plistCandidates, matches...)
+		}
+		if matches, gErr := filepath.Glob(filepath.Join(clean, "Contents", "PlugIns", "*", "Contents", "Resources", "GoogleService-Info.plist")); gErr == nil {
+			plistCandidates = append(plistCandidates, matches...)
+		}
+		plistCandidates = append(plistCandidates, filepath.Join(clean, "Contents", "Info.plist"))
+		for _, plistPath := range plistCandidates {
+			if cid := extractGoogleServiceClientID(plistPath); cid != "" {
+				return oauthClientConfig{ClientID: cid}, true
+			}
 		}
 	}
 	return oauthClientConfig{}, false
@@ -138,40 +159,60 @@ func extractGoogleServiceClientID(plistPath string) string {
 	if cid := parseGoogleServicePlistXML(string(raw)); cid != "" {
 		return cid
 	}
-	// Binary plist 回退：经 core/process 受控调用 /usr/libexec/PlistBuddy 读取 CLIENT_ID
+	// Binary plist 回退：经 core/process 受控调用 /usr/libexec/PlistBuddy 读取 CLIENT_ID / GIDClientID / REVERSED_CLIENT_ID
 	if runtime.GOOS == "darwin" {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		if res, rErr := process.RunCaptured(ctx, process.CaptureOptions{
-			Name:           "plistbuddy-gemini-oauth",
-			Executable:     "/usr/libexec/PlistBuddy",
-			Args:           []string{"-c", "Print :CLIENT_ID", plistPath},
-			MaxOutputBytes: 4096,
-		}); rErr == nil && res.ExitCode == 0 {
-			cid := strings.TrimSpace(string(res.Stdout))
-			if strings.HasSuffix(cid, ".apps.googleusercontent.com") {
-				return cid
+		for _, expr := range []string{"Print :CLIENT_ID", "Print :GIDClientID", "Print :REVERSED_CLIENT_ID"} {
+			if res, rErr := process.RunCaptured(ctx, process.CaptureOptions{
+				Name:           "plistbuddy-gemini-oauth",
+				Executable:     "/usr/libexec/PlistBuddy",
+				Args:           []string{"-c", expr, plistPath},
+				MaxOutputBytes: 4096,
+			}); rErr == nil && res.ExitCode == 0 {
+				if cid := normalizeClientIDCandidate(string(res.Stdout)); cid != "" {
+					return cid
+				}
 			}
 		}
 	}
 	return ""
 }
 
-func parseGoogleServicePlistXML(text string) string {
-	idx := strings.Index(text, "CLIENT_ID")
-	if idx < 0 {
-		return ""
+func normalizeClientIDCandidate(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.HasSuffix(s, ".apps.googleusercontent.com") {
+		return s
 	}
-	rest := text[idx:]
-	start := strings.Index(rest, "<string>")
-	end := strings.Index(rest, "</string>")
-	if start >= 0 && end > start+8 {
-		cid := strings.TrimSpace(rest[start+8 : end])
-		if strings.HasSuffix(cid, ".apps.googleusercontent.com") {
-			return cid
+	if strings.HasPrefix(s, "com.googleusercontent.apps.") {
+		idPart := strings.TrimPrefix(s, "com.googleusercontent.apps.")
+		if idPart != "" {
+			return idPart + ".apps.googleusercontent.com"
 		}
 	}
+	if m := reGoogleClientID.FindString(s); m != "" {
+		return m
+	}
+	if m := reReversedGoogleClientID.FindStringSubmatch(s); len(m) == 2 && m[1] != "" {
+		return m[1] + ".apps.googleusercontent.com"
+	}
 	return ""
+}
+
+func parseGoogleServicePlistXML(text string) string {
+	for _, keyTag := range []string{"<key>CLIENT_ID</key>", "<key>GIDClientID</key>", "<key>REVERSED_CLIENT_ID</key>"} {
+		if idx := strings.Index(text, keyTag); idx >= 0 {
+			rest := text[idx+len(keyTag):]
+			start := strings.Index(rest, "<string>")
+			end := strings.Index(rest, "</string>")
+			if start >= 0 && end > start+8 {
+				if cid := normalizeClientIDCandidate(rest[start+8 : end]); cid != "" {
+					return cid
+				}
+			}
+		}
+	}
+	return normalizeClientIDCandidate(text)
 }
 
 func randomURLToken() (string, error) {
