@@ -206,6 +206,7 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 			cliLogBytes, _ = readTailBytes(filepath.Join(profileDir, "cli.log"), 64*1024)
 			if parseErr.Code != "VALIDATION_REQUIRED" {
 				if logErr := classifyAgyCLISpecificError(string(cliLogBytes)); logErr != nil {
+					logErr.Message = parseErr.Message
 					parseErr = logErr
 				}
 			}
@@ -213,6 +214,7 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 		if parseErr.Code == "VALIDATION_REQUIRED" {
 			parseErr.ValidationURL = extractGoogleValidationURL(acc.Identity, usageRes.Stdout, usageRes.Stderr, cliLogBytes)
 		}
+		parseErr.Message = sanitizeAgyDiagnosticText(parseErr.Message, creds.AccessToken, creds.RefreshToken, creds.IDToken)
 		return nil, parseErr
 	}
 	if !verifyAgyCLIProfileIdentity(profileDir, acc.Identity) {
@@ -307,15 +309,16 @@ func parseAgyCLIUsageOutput(stdout, stderr []byte, success bool) (*Quota, *agyCL
 	}
 	if json.Unmarshal(stdout, &envelope) != nil || !success || !strings.EqualFold(envelope.Status, "SUCCESS") || envelope.Command == nil {
 		combined := envelope.Error + "\n" + string(stdout) + "\n" + string(stderr)
+		detail := extractSanitizedAgyStderr(envelope.Error, stdout, stderr)
 		if specErr := classifyAgyCLISpecificError(combined); specErr != nil {
+			specErr.Message = spi.NonEmptyOr(detail, specErr.Message)
 			return nil, specErr
 		}
 		low := strings.ToLower(combined)
 		switch {
 		case strings.Contains(low, "auth required") || strings.Contains(low, "authentication required") || strings.Contains(low, "re-authenticate") || strings.Contains(low, "unauthenticated") || strings.Contains(low, "not authenticated") || strings.Contains(low, "you are not logged into antigravity") || strings.Contains(low, "please sign in"):
-			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_AUTH_REQUIRED", Message: "agy CLI 提示需要重新认证，请重新授权"}
+			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_AUTH_REQUIRED", Message: spi.NonEmptyOr(detail, "agy CLI 提示需要重新认证，请重新授权")}
 		default:
-			detail := extractSanitizedAgyStderr(envelope.Error, stdout, stderr)
 			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_FAILED", Message: spi.NonEmptyOr(detail, "agy CLI 返回异常")}
 		}
 	}

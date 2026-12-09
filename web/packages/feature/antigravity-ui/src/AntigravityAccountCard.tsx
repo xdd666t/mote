@@ -20,6 +20,7 @@ import {
   getAntigravityForbiddenHint,
   getEffectiveAntigravityQuota,
   isAntigravityDisabled,
+  isAntigravityCliSignInError,
   resolveAntigravityAlertAction,
 } from "./antigravityHelpers";
 import { useOptionalAgyCliController } from "./useAgyCliInstaller";
@@ -52,7 +53,8 @@ export const AntigravityAccountCard: React.FC<{
 
   const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
   const isSwitching = Boolean(ctx.busySwitch);
-  const hasValidationActions = Boolean(p.validationUrl && (ctx.onCopyText || ctx.onOpenExternal));
+  const validationUrl = isAntigravityCliSignInError(account) ? "" : p.validationUrl;
+  const hasValidationActions = Boolean(validationUrl && (ctx.onCopyText || ctx.onOpenExternal));
   const hasCliAction = Boolean(
     alertAction?.kind === "install_cli" || alertAction?.kind === "refresh",
   );
@@ -60,8 +62,8 @@ export const AntigravityAccountCard: React.FC<{
   const hasInlineAlertActions = hasValidationActions || hasCliAction || hasReauthAction;
   const alertMessage =
     account.requiresReauth || disabled || q?.isForbidden || p.pendingOAuth || account.quotaError
-      ? p.disabledReason ||
-        account.quotaError ||
+      ? account.quotaError ||
+        p.disabledReason ||
         account.reauthReason ||
         (p.pendingOAuth ? "该账号尚未绑定 OAuth 凭据" : "账号需重新验证或授权")
       : undefined;
@@ -89,7 +91,6 @@ export const AntigravityAccountCard: React.FC<{
         badges={
           <>
             {p.pendingOAuth && <MoteBadge tone="warning">待授权</MoteBadge>}
-            {disabled && <MoteBadge tone="danger">已失效</MoteBadge>}
             <MoteBadge tone={planBadgeTone(tier)}>{tier}</MoteBadge>
             {ctx.isActive && (
               <MoteBadge tone="success" dot>
@@ -212,7 +213,7 @@ export const AntigravityAccountCard: React.FC<{
             <span className="truncate">{alertMessage}</span>
           </span>
           <div className="flex shrink-0 items-center gap-2">
-            {p.validationUrl && (
+            {validationUrl && (
               <>
                 {ctx.onCopyText && (
                   <button
@@ -221,7 +222,7 @@ export const AntigravityAccountCard: React.FC<{
                     title="复制验证链接，可粘贴到其他浏览器打开"
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={() =>
-                      ctx.onCopyText?.(p.validationUrl!, "验证链接（可粘贴到其他浏览器打开）")
+                      ctx.onCopyText?.(validationUrl, "验证链接（可粘贴到其他浏览器打开）")
                     }
                     className="inline-flex items-center gap-0.5 font-semibold underline cursor-pointer"
                   >
@@ -233,7 +234,7 @@ export const AntigravityAccountCard: React.FC<{
                   <button
                     type="button"
                     onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => ctx.onOpenExternal?.(p.validationUrl!)}
+                    onClick={() => ctx.onOpenExternal?.(validationUrl)}
                     className="inline-flex items-center gap-0.5 font-semibold underline cursor-pointer"
                   >
                     去验证

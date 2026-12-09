@@ -228,11 +228,21 @@ describe("@mote/feature-antigravity-ui", () => {
     expect(screen.getByText("去验证")).toBeTruthy();
     cleanup();
 
-    // 存量未标记 requiresReauth 的 Please sign in 报错也直接暴露「重新授权」恢复动作
+    // 失效账号也只显示感叹号，避免重复的“已失效”标签
+    render(<AntigravityAccountCard ctx={{ ...baseCardCtx, account: { ...passiveErrAcc, id: "ag-disabled", status: "disabled", payload: { disabledReason: "旧的失效原因" } } as never }} />);
+    const disabledIcon = screen.getByTestId("ag-error-icon-ag-disabled");
+    fireEvent.mouseEnter(disabledIcon);
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(screen.getByTestId("ag-error-icon-ag-disabled-tooltip").textContent).toContain("agy CLI 返回异常");
+    expect(screen.queryByText("已失效")).toBeNull();
+    cleanup();
+
+    // 存量 CLI 登录错误即使残留验证链接，也只显示顶栏感叹号
     const signInErrAcc = {
       ...passiveErrAcc,
       id: "ag-signin-err",
-      requiresReauth: false,
+      requiresReauth: true,
+      payload: { validationUrl: "https://accounts.google.com/verify" },
       quotaError: "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.",
     };
     render(
@@ -241,11 +251,14 @@ describe("@mote/feature-antigravity-ui", () => {
           ...baseCardCtx,
           account: signInErrAcc as never,
           onReauth: vi.fn(),
+          onOpenExternal: vi.fn(),
+          onCopyText: vi.fn(),
         }}
       />,
     );
-    expect(screen.queryByTestId("ag-error-icon-ag-signin-err")).toBeNull();
-    expect(screen.getByTestId("ag-reauth-ag-signin-err")).toBeTruthy();
+    expect(screen.getByTestId("ag-error-icon-ag-signin-err")).toBeTruthy();
+    expect(screen.queryByText("去验证")).toBeNull();
+    expect(screen.queryByTestId("ag-reauth-ag-signin-err")).toBeNull();
   });
 
   it("formats ULTRA 5X/20X tiers, enforces weekly-exhausted gating, and renders agyError", () => {

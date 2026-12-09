@@ -9,6 +9,11 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release ship --bump`（或双击 `docs/installer/a_publish_cloud_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`、推送分支与 `v*` 标签并触发 GitHub Actions 全平台构建发布，完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`workflow_dispatch`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.1.98 (2026-12-09)
+- 修复：Antigravity CLI 登录报错时错误显示账号验证操作。
+- 优化：Antigravity 账号异常时精简卡片状态提示。
+- 优化：Antigravity 账号错误提示显示 CLI 返回的原始信息。
+
 ## v0.1.97 (2026-12-09)
 - 修复：Antigravity 账号因 agy CLI 需重新登录或配额刷新失败时统一归类为「异常」状态，并直接提供「重新授权」操作入口
 
@@ -58,7 +63,3 @@
 - 优化：自动切号总开关默认关闭但下方完整接力顺位与策略配置布局始终展开，便于开启前先完成配置与预览
 - 优化：自动切号新增切出防乒乓冷却、25 秒客户端重启保护与短时高频重启风暴熔断，并为 Antigravity / Codex 候选筛选补齐阈值防抖安全余量与实时推算校验
 - 修复：Antigravity 切号重启保留动态调试端口参数消除外部插件重启冲突，修复会话增量监听重复上报历史限流错误及关闭紧急旁路冷却未生效的问题
-
-## v0.1.87 (2026-12-09)
-- 修复：解决 macOS 端热更新归档缺少顶层应用包导致安装报错的问题，恢复应用内原地自动更新
-- 修复：补全 macOS / Linux 端 Antigravity 客户端 OAuth 自动发现、本机登录态与 CLI 凭据检测及运行状态识别，修复无法导入本机账号的问题

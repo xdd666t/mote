@@ -2,7 +2,7 @@ import React from "react";
 import { Copy, ExternalLink } from "lucide-react";
 import type { PlatformRowAdapterContext } from "@mote/ai-sdk";
 import { AntigravityCliActionButton } from "./AntigravityCliActionButton";
-import { resolveAntigravityAlertAction, type AntigravityEnvelope } from "./antigravityHelpers";
+import { isAntigravityCliSignInError, resolveAntigravityAlertAction, type AntigravityEnvelope } from "./antigravityHelpers";
 import { useOptionalAgyCliController } from "./useAgyCliInstaller";
 
 export interface AntigravityInlineAlertActionsProps {
@@ -20,7 +20,7 @@ export const AntigravityInlineAlertActions: React.FC<AntigravityInlineAlertActio
   testIdPrefix,
 }) => {
   const agyCli = useOptionalAgyCliController();
-  const validationUrl = (account.payload?.validationUrl ?? "").trim();
+  const validationUrl = isAntigravityCliSignInError(account) ? "" : (account.payload?.validationUrl ?? "").trim();
   const alertAction = resolveAntigravityAlertAction(account, {
     agyCliReady: agyCli?.ready ?? false,
     agyCliInstalling: agyCli?.busy ?? false,

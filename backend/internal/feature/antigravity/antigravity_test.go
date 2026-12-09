@@ -749,6 +749,9 @@ func TestRefreshAccountClassifiesPleaseSignInAndQuotaErrorAsAbnormal(t *testing.
 	if err == nil || mutAuth.RequiresReauth == nil || !*mutAuth.RequiresReauth {
 		t.Fatalf("expected RequiresReauth=true on please sign in error, got mut=%+v err=%v", mutAuth, err)
 	}
+	if mutAuth.QuotaError == nil || *mutAuth.QuotaError != "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in." {
+		t.Fatalf("expected original CLI error, got %+v", mutAuth.QuotaError)
+	}
 	var plAuth Payload
 	_ = json.Unmarshal(mutAuth.Payload, &plAuth)
 	if plAuth.ErrorReason != "ANTIGRAVITY_QUOTA_AUTH_REQUIRED" {
@@ -770,6 +773,9 @@ func TestRefreshAccountClassifiesPleaseSignInAndQuotaErrorAsAbnormal(t *testing.
 	mutInvalid, err := p.RefreshAccount(ctx, acc, true)
 	if err == nil || mutInvalid.RequiresReauth == nil || !*mutInvalid.RequiresReauth || mutInvalid.Status == nil || *mutInvalid.Status != "disabled" {
 		t.Fatalf("expected INVALID_GRANT to mark disabled & RequiresReauth=true, got mut=%+v err=%v", mutInvalid, err)
+	}
+	if mutInvalid.QuotaError == nil || *mutInvalid.QuotaError != "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in." {
+		t.Fatalf("expected original CLI error after log classification, got %+v", mutInvalid.QuotaError)
 	}
 	var plInvalid Payload
 	_ = json.Unmarshal(mutInvalid.Payload, &plInvalid)

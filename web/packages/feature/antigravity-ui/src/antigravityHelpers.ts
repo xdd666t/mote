@@ -202,9 +202,20 @@ export function detectAntigravityCliIssue(acc: AntigravityEnvelope): Antigravity
   return null;
 }
 
+export function isAntigravityCliSignInError(acc: AntigravityEnvelope): boolean {
+  const reason = (acc.payload?.errorReason ?? "").trim().toUpperCase();
+  const message = (acc.quotaError ?? "").toLowerCase();
+  return !acc.payload?.pendingOAuth && (
+    reason === "ANTIGRAVITY_QUOTA_AUTH_REQUIRED" ||
+    message.includes("please sign in to view account usage") ||
+    message.includes("you are not logged into antigravity")
+  );
+}
+
 export function detectAntigravityCloudCodeRestriction(
   acc: AntigravityEnvelope,
 ): AntigravityCloudCodeRestrictionKind | null {
+  if (isAntigravityCliSignInError(acc)) return null;
   const reason = (acc.payload?.errorReason ?? "").trim().toUpperCase();
   if (reason === "VALIDATION_REQUIRED") return "validation_required";
   if (reason === "ACCOUNT_DISABLED") return "account_disabled";
@@ -279,7 +290,7 @@ export function resolveAntigravityAlertAction(
     }
   }
 
-  if (disabled) return null;
+  if (disabled || isAntigravityCliSignInError(acc)) return null;
   if (pendingOAuth) {
     return { kind: "reauth", label: "绑定授权" };
   }
