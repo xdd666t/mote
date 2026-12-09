@@ -171,6 +171,70 @@ func (p *Plugin) captureRunningLoopbackDebugArgs(target string) []string {
 	return nil
 }
 
+const agyPowertoolsDebugArg = "--remote-debugging-port=0"
+
+func hasRemoteDebugPortArg(args []string) bool {
+	for _, raw := range args {
+		name := strings.ToLower(strings.TrimLeft(strings.TrimSpace(raw), "-/"))
+		if name == "remote-debugging-port" || strings.HasPrefix(name, "remote-debugging-port=") {
+			return true
+		}
+	}
+	return false
+}
+
+// isAgyPowertoolsActive 检测本机用户目录下是否已安装且未禁用 agy-powertools 插件。
+func (p *Plugin) isAgyPowertoolsActive() bool {
+	if p.svc.Host == nil {
+		return false
+	}
+	home := strings.TrimSpace(p.svc.Host.HomeDir())
+	if home == "" {
+		return false
+	}
+	pluginDir := filepath.Join(home, ".gemini", "config", "plugins", "agy-powertools")
+	if !hostenv.FileExistsRegular(filepath.Join(pluginDir, "plugin.json")) &&
+		!hostenv.FileExistsRegular(filepath.Join(pluginDir, "package.json")) {
+		return false
+	}
+	// 检查 Antigravity 全局插件开关（plugins["agy-powertools"].enabled == false 时视为禁用）
+	configPath := filepath.Join(home, ".gemini", "config", "config.json")
+	if raw, err := os.ReadFile(configPath); err == nil {
+		var cfg struct {
+			Plugins map[string]struct {
+				Enabled *bool `json:"enabled"`
+			} `json:"plugins"`
+		}
+		if json.Unmarshal(raw, &cfg) == nil {
+			if ent, ok := cfg.Plugins["agy-powertools"]; ok && ent.Enabled != nil && !*ent.Enabled {
+				return false
+			}
+		}
+	}
+	// 检查 agy-powertools 自身设置开关（enabled == false 时插件不启用且会剥离调试参数）
+	settingsPath := filepath.Join(home, ".gemini", "antigravity", "plugin_data", "agy-powertools", "settings.json")
+	if raw, err := os.ReadFile(settingsPath); err == nil {
+		var st struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if json.Unmarshal(raw, &st) == nil && st.Enabled != nil && !*st.Enabled {
+			return false
+		}
+	}
+	return true
+}
+
+// resolveLaunchDebugArgs 为桌面端启动补齐所需调试参数：保留已捕获参数；若缺失且 agy-powertools 已启用则补全 --remote-debugging-port=0。
+func (p *Plugin) resolveLaunchDebugArgs(target string, extraArgs []string) []string {
+	t := strings.ToLower(strings.TrimSpace(target))
+	if t == "ide" || t == "cli" || hasRemoteDebugPortArg(extraArgs) || !p.isAgyPowertoolsActive() {
+		return extraArgs
+	}
+	out := make([]string, len(extraArgs), len(extraArgs)+1)
+	copy(out, extraArgs)
+	return append(out, agyPowertoolsDebugArg)
+}
+
 func extractJWTEmailClaim(idToken string) string {
 	parts := strings.Split(strings.TrimSpace(idToken), ".")
 	if len(parts) < 2 {

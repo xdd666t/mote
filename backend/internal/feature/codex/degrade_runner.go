@@ -11,6 +11,14 @@ import (
 	"mote/backend/internal/ai/spi"
 )
 
+const (
+	// 对齐 Cockpit PELICAN_TOTAL_TIMEOUT=15m；ModelTrace 单轮放宽至 5m 且整项受 15m 总上限约束。
+	codexDegradeTotalTimeout           = 15 * time.Minute
+	codexDegradeModelTraceRoundTimeout = 5 * time.Minute
+	// codex exec --json 仅在整条 item 完成时才输出一行，因此空闲超时设 5m 兼顾 max/ultra 深度思考。
+	codexDegradeCLIIdleTimeout = 5 * time.Minute
+)
+
 type degradeActiveJob struct {
 	mu            sync.Mutex
 	batch         DegradeBatch
@@ -343,6 +351,8 @@ func (p *Plugin) executeDegradeItem(jobCtx context.Context, job *degradeActiveJo
 		artifact.SubReplies = make([]string, len(challenges))
 		artifact.SubExpectedCounts = make([]int, len(challenges))
 		var combined strings.Builder
+		itemCtx, cancelItem := context.WithTimeout(jobCtx, codexDegradeTotalTimeout)
+		defer cancelItem()
 		for rIdx, ch := range challenges {
 			if jobCtx.Err() != nil {
 				cancelled = true
@@ -360,7 +370,7 @@ func (p *Plugin) executeDegradeItem(jobCtx context.Context, job *degradeActiveJo
 			})
 			_ = p.getDegradeStore().SaveBatch(&upd)
 
-			roundCtx, cancelRound := context.WithTimeout(jobCtx, 120*time.Second)
+			roundCtx, cancelRound := context.WithTimeout(itemCtx, codexDegradeModelTraceRoundTimeout)
 			res := p.runDegradeCLISinglePrompt(roundCtx, job.cli, job.caps, acc, snap.Model, snap.Effort, ch.PromptText)
 			cancelRound()
 
@@ -387,7 +397,7 @@ func (p *Plugin) executeDegradeItem(jobCtx context.Context, job *degradeActiveJo
 		}
 		artifact.RawReply = combined.String()
 	} else {
-		itemCtx, cancelItem := context.WithTimeout(jobCtx, 180*time.Second)
+		itemCtx, cancelItem := context.WithTimeout(jobCtx, codexDegradeTotalTimeout)
 		res := p.runDegradeCLISinglePrompt(itemCtx, job.cli, job.caps, acc, snap.Model, snap.Effort, snap.Prompt)
 		cancelItem()
 		totalUsage = res.Usage

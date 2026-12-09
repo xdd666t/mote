@@ -2,6 +2,7 @@ package codex
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"mote/backend/internal/core/logging"
@@ -262,4 +263,98 @@ func buildDegradeQuotaSnapshot(before, after *Quota) *DegradeQuotaSnapshot {
 		}
 	}
 	return snap
+}
+
+func extractCLIEventErrorText(ev map[string]any) string {
+	if msg := firstJSONString(ev, "message"); msg != "" {
+		return msg
+	}
+	if errObj, ok := ev["error"].(map[string]any); ok {
+		if msg := firstJSONString(errObj, "message", "detail"); msg != "" {
+			return msg
+		}
+	}
+	if errStr, ok := ev["error"].(string); ok && strings.TrimSpace(errStr) != "" {
+		return strings.TrimSpace(errStr)
+	}
+	if item, ok := ev["item"].(map[string]any); ok {
+		if itemType, _ := item["type"].(string); itemType == "error" {
+			return extractCLIItemText(item)
+		}
+	}
+	return ""
+}
+
+func lastMeaningfulStderrLine(stderr []byte) string {
+	lines := strings.Split(strings.ReplaceAll(string(stderr), "\r\n", "\n"), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		// 跳过临时 CODEX_HOME 下 helper alias 提示，保留真实连接/执行诊断。
+		if strings.Contains(line, "Refusing to create helper binaries") ||
+			strings.HasPrefix(line, "At line:") ||
+			strings.HasPrefix(line, "+ ") ||
+			strings.HasPrefix(line, "+CategoryInfo") ||
+			strings.HasPrefix(line, "+FullyQualifiedErrorId") {
+			continue
+		}
+		return truncateDegradeRunes(line, 240)
+	}
+	return ""
+}
+
+// summarizeDegradeCLITimeout 对齐 Cockpit 阶段化诊断格式：从超时前已捕获的 JSONL/stderr 提取最后阶段与错误摘要。
+func summarizeDegradeCLITimeout(stdout, stderr []byte, isIdle bool) string {
+	header := "官方 Codex CLI 沙盒执行超时"
+	if isIdle {
+		header = "官方 Codex CLI 沙盒空闲无输出超时"
+	}
+
+	var lastEvent string
+	var lastErr string
+	for _, line := range strings.Split(strings.ReplaceAll(string(stdout), "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
+			continue
+		}
+		var ev map[string]any
+		if json.Unmarshal([]byte(trimmed), &ev) != nil {
+			continue
+		}
+		evType := firstJSONString(ev, "type")
+		if evType != "" {
+			if evType == "item.completed" {
+				if item, ok := ev["item"].(map[string]any); ok {
+					if itemType := firstJSONString(item, "type"); itemType != "" {
+						evType = evType + ":" + itemType
+					}
+				}
+			}
+			lastEvent = evType
+		}
+		if errTxt := extractCLIEventErrorText(ev); errTxt != "" {
+			lastErr = truncateDegradeRunes(errTxt, 240)
+		}
+	}
+
+	receivedBytes := len(stdout) + len(stderr)
+	stderrLine := lastMeaningfulStderrLine(stderr)
+	switch {
+	case lastErr != "":
+		stage := lastEvent
+		if stage == "" {
+			stage = "error"
+		}
+		return fmt.Sprintf("%s（阶段=%s; 最后状态=%s; 已接收=%dB）", header, stage, lastErr, receivedBytes)
+	case lastEvent == "turn.started":
+		return fmt.Sprintf("%s（阶段=模型思考或生成中(turn.started); 已接收=%dB）", header, receivedBytes)
+	case lastEvent != "":
+		return fmt.Sprintf("%s（阶段=%s; 已接收=%dB）", header, lastEvent, receivedBytes)
+	case stderrLine != "":
+		return fmt.Sprintf("%s（阶段=启动/连接; stderr=%s; 已接收=%dB）", header, stderrLine, receivedBytes)
+	default:
+		return fmt.Sprintf("%s（阶段=等待响应; 已接收=%dB，请检查网络代理或账号授权）", header, receivedBytes)
+	}
 }

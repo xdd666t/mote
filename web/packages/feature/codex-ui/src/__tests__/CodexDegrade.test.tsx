@@ -576,9 +576,10 @@ describe("Codex 降智检测与浮窗交互", () => {
       expect(screen.getByTestId("codex-degrade-tag-btn-acc-bad").textContent).toContain("清除降智");
     });
 
-    // 2. 最小化降智弹窗，在工作台工具栏「配置」中切换到「排除」模式并排除 #降智
+    // 2. 最小化降智弹窗，在工作台工具栏「配置」中点击加号打开标签弹窗，切换到「排除」模式并排除 #降智
     fireEvent.click(screen.getByTestId("codex-degrade-minimize-btn"));
     fireEvent.click(screen.getByTestId("filter-popover-trigger"));
+    fireEvent.click(screen.getByTestId("filter-tag-add-btn"));
     fireEvent.click(screen.getByTestId("filter-tag-mode-exclude"));
     fireEvent.click(await waitFor(() => screen.getByTestId("filter-tag-降智")));
 
