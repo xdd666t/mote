@@ -169,18 +169,31 @@ func decodeQuota(acc spi.StoredAccount) *Quota {
 func formatTierLabel(raw string) string {
 	low := strings.ToLower(strings.TrimSpace(raw))
 	switch {
-	case strings.Contains(low, "ultra"):
+	case low == "" || low == "unknown" || low == "未知":
+		return "UNKNOWN"
+	case strings.Contains(low, "ultra") || low == "tier2":
 		return "ULTRA"
 	case strings.Contains(low, "neon"):
 		return "NEON"
-	case strings.Contains(low, "pro"):
+	case strings.Contains(low, "pro") || low == "tier1":
 		return "PRO"
-	case strings.Contains(low, "plus"):
+	case strings.Contains(low, "plus") || strings.Contains(low, "lite_user"):
 		return "PLUS"
-	case low == "" || strings.Contains(low, "free"):
+	case strings.Contains(low, "free") || strings.Contains(low, "basic_user"):
 		return "FREE"
 	default:
 		return strings.ToUpper(strings.TrimSpace(raw))
+	}
+}
+
+func tierKeyForPlan(plan string) string {
+	switch strings.ToUpper(strings.TrimSpace(plan)) {
+	case "", "UNKNOWN", "未知":
+		return "UNKNOWN"
+	case "ULTRA", "NEON", "PRO", "PLUS", "FREE":
+		return strings.ToUpper(strings.TrimSpace(plan))
+	default:
+		return spi.NormalizeTierKey(plan)
 	}
 }
 
@@ -219,7 +232,7 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		Title:           title,
 		Subtitle:        subtitle,
 		PlanLabel:       plan,
-		TierKey:         spi.NormalizeTierKey(plan),
+		TierKey:         tierKeyForPlan(plan),
 		Health:          "healthy",
 		Score:           50,
 		PrimaryMetric:   "--",

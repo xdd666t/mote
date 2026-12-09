@@ -141,3 +141,62 @@ func TestGeminiAllocateAliasVerifiesOwnership(t *testing.T) {
 		t.Fatalf("expected user1, got %q", got)
 	}
 }
+
+func TestGeminiDesktopTierProjectionAndCockpitAliases(t *testing.T) {
+	p := New()
+
+	// 1. 未拉取配额 / 空套餐不得伪标 FREE，必须投影为 UNKNOWN
+	unfetched := spi.StoredAccount{
+		ID:       "gd_unknown",
+		Platform: PlatformID,
+		Identity: "u@gmail.com",
+		Payload:  hostenv.MustMarshalJSON(Payload{Email: "u@gmail.com"}),
+	}
+	projUnknown := p.ProjectAccount(unfetched, 1_700_000_000_000)
+	if projUnknown.PlanLabel != "UNKNOWN" || projUnknown.TierKey != "UNKNOWN" {
+		t.Fatalf("expected empty tier to project UNKNOWN/UNKNOWN (not FREE), got PlanLabel=%q TierKey=%q", projUnknown.PlanLabel, projUnknown.TierKey)
+	}
+
+	// 2. Plus 必须保持 TierKey=PLUS（不能被 NormalizeTierKey 折叠为 PRO）
+	plusAcc := spi.StoredAccount{
+		ID:       "gd_plus",
+		Platform: PlatformID,
+		Identity: "plus@gmail.com",
+		Quota:    hostenv.MustMarshalJSON(Quota{UserTier: "Plus", UserTierCode: 4}),
+	}
+	projPlus := p.ProjectAccount(plusAcc, 1_700_000_000_000)
+	if projPlus.PlanLabel != "PLUS" || projPlus.TierKey != "PLUS" {
+		t.Fatalf("expected Plus -> PLUS/PLUS, got PlanLabel=%q TierKey=%q", projPlus.PlanLabel, projPlus.TierKey)
+	}
+
+	// 3. Cockpit 别名映射（TIER1/TIER2/LITE_USER/BASIC_USER/TIER_NEON）与 ClaimImportItem plan_tier
+	aliases := map[string]string{
+		"TIER1":      "PRO",
+		"TIER2":      "ULTRA",
+		"LITE_USER":  "PLUS",
+		"BASIC_USER": "FREE",
+		"TIER_NEON":  "NEON",
+	}
+	for raw, want := range aliases {
+		if got := formatTierLabel(raw); got != want {
+			t.Fatalf("formatTierLabel(%q) = %q, want %q", raw, got, want)
+		}
+	}
+
+	cmd, claimed, err := p.ClaimImportItem(map[string]any{
+		"email":         "cockpit@gmail.com",
+		"gaia_id":       "gaia-cockpit",
+		"refresh_token": "1//rt-cockpit",
+		"plan_tier":     "TIER2",
+		"usage": map[string]any{
+			"is_workspace_user": true,
+		},
+	}, "geminidesktop")
+	if err != nil || !claimed {
+		t.Fatalf("ClaimImportItem failed: claimed=%v err=%v", claimed, err)
+	}
+	pl := decodePayload(spi.StoredAccount{Payload: cmd.Payload})
+	if pl.PlanType != "TIER2" || !pl.IsWorkspace {
+		t.Fatalf("expected plan_tier=TIER2 & IsWorkspace=true, got %+v", pl)
+	}
+}

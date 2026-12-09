@@ -7,7 +7,7 @@ import {
   ActiveGeminiDesktopSummary,
   FloatingGeminiDesktopBody,
 } from "./GeminiDesktopOverviewAndFloating";
-import type { GeminiDesktopPayload, GeminiDesktopQuota, GeminiDesktopSettings } from "./types";
+import { formatGeminiPlanBadge, type GeminiDesktopPayload, type GeminiDesktopQuota, type GeminiDesktopSettings } from "./types";
 
 export const geminidesktopAIPlugin: AIPlatformClientPlugin<
   GeminiDesktopPayload,
@@ -27,15 +27,16 @@ export const geminidesktopAIPlugin: AIPlatformClientPlugin<
     { value: "PRO", label: "Pro" },
     { value: "PLUS", label: "Plus" },
     { value: "FREE", label: "Free" },
+    { value: "UNKNOWN", label: "未知" },
   ],
   shortHint: "RobinService 5h / 周限 + macOS 容器",
   localImportDesc:
     "在 macOS 上读取 ~/Library/Application Support/com.google.GeminiMacOS 与 Keychain（Gemini Safe Storage）中的全部本地账号。",
   tokenImportPlaceholder: "粘贴 Google Refresh Token (1//...)、Access Token (ya29....) 或 Cockpit 导出 JSON",
-  oauthButtonLabel: "Google OAuth 登录（需配置外部 OAuth Client）",
+  oauthButtonLabel: "Google OAuth 登录（自动探测或外部配置）",
   supportsManualOAuthCallback: true,
   oauthNote:
-    "为确保开源仓库零内置密钥，浏览器 OAuth 需通过环境变量 MOTE_GEMINI_DESKTOP_CLIENT_ID/SECRET 或数据目录 gemini_desktop_oauth.json 提供；也可直接通过 Token 或 macOS 本机扫描导入。",
+    "在 macOS/Windows 安装 Gemini 客户端后会自动探测本机 OAuth Client 凭据；也可通过环境变量 MOTE_GEMINI_DESKTOP_CLIENT_ID/SECRET 或数据目录 gemini_desktop_oauth.json / oauth_clients.json 提供，或直接使用 Token / 本机扫描导入。",
   refreshProfileTags: ["RobinService Protobuf", "5h / 周限窗口", "Overage AI Credits"],
   refreshTransportDesc:
     "直连官方 RobinService/GetUsageInfo 与 GetUserStatus 协议，实时解析 5 小时窗口、每周窗口、AI Credits 与订阅等级。",
@@ -59,7 +60,7 @@ export const geminidesktopAIPlugin: AIPlatformClientPlugin<
       id: acc.id,
       title: maskIdentity(rawIdentity, ctx.privacyMode),
       rawIdentity,
-      planLabel: (acc.projection?.planLabel || q?.userTier || p.planType || "FREE").toUpperCase(),
+      planLabel: formatGeminiPlanBadge(acc.projection?.planLabel, q?.userTier, p.planType),
       isActive: ctx.isActive,
       chips,
       creditsText: q?.overageCredits
@@ -86,7 +87,7 @@ export const geminidesktopAIPlugin: AIPlatformClientPlugin<
       rawIdentity,
       groupName: ctx.groupName,
       tags: acc.tags,
-      planLabel: (acc.projection?.planLabel || q?.userTier || p.planType || "FREE").toUpperCase(),
+      planLabel: formatGeminiPlanBadge(acc.projection?.planLabel, q?.userTier, p.planType),
       quotaSummary: parts.length > 0 ? parts.join(" · ") : "待刷新",
       quotaPercent: q?.hasUsage ? q.remainingPercent : undefined,
       statusWarn: acc.requiresReauth ? acc.reauthReason || "需重登" : acc.quotaError,

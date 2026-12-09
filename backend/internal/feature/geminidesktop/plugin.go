@@ -24,8 +24,11 @@ type Plugin struct {
 
 	nativeSupportedOverride func() bool
 
-	oauthMu sync.Mutex
-	pending *pendingOAuth
+	oauthMu            sync.Mutex
+	pending            *pendingOAuth
+	oauthDiscoveryMu   sync.Mutex
+	discoveredPairs    []oauthCandidatePair
+	discoveredVerified *oauthCandidatePair
 }
 
 var (
@@ -137,10 +140,17 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 		}
 		for _, cand := range []string{
 			"/Applications/Gemini.app",
+			"/Applications/Google Gemini.app",
 			filepath.Join(home, "Applications", "Gemini.app"),
+			filepath.Join(home, "Applications", "Google Gemini.app"),
 		} {
 			if hostenv.AppTargetExists(cand) {
 				return spi.ExecutableTarget{InstallKind: "exe", ExePath: cand}
+			}
+		}
+		if p.svc.Host == nil || !p.svc.Host.IsolatedHost() {
+			if found := findMacBundleByIdentifier(macBundleID); found != "" {
+				return spi.ExecutableTarget{InstallKind: "exe", ExePath: found}
 			}
 		}
 	} else if runtime.GOOS == "windows" && p.svc.Host != nil {
@@ -231,6 +241,30 @@ func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAcc
 			scopes = NormalizeScopes(strings.Fields(scopeStr))
 		}
 	}
+	planType := hostenv.FirstString(raw, "user_tier", "plan_tier", "planTier", "plan_type", "planType")
+	var isWorkspace bool
+	if ws, ok := raw["is_workspace_user"].(bool); ok {
+		isWorkspace = ws
+	} else if ws, ok := raw["isWorkspace"].(bool); ok {
+		isWorkspace = ws
+	}
+	if usageObj, ok := raw["usage"].(map[string]any); ok {
+		if planType == "" {
+			planType = hostenv.FirstString(usageObj, "user_tier", "userTier")
+		}
+		if planType == "" {
+			if codeF, ok := usageObj["user_tier_code"].(float64); ok && int(codeF) > 0 {
+				planType = tierCodeToName(int(codeF))
+			}
+		}
+		if !isWorkspace {
+			if ws, ok := usageObj["is_workspace_user"].(bool); ok {
+				isWorkspace = ws
+			} else if ws, ok := usageObj["isWorkspace"].(bool); ok {
+				isWorkspace = ws
+			}
+		}
+	}
 	pl := Payload{
 		Email:            email,
 		GaiaID:           gaiaID,
@@ -239,7 +273,8 @@ func (p *Plugin) ClaimImportItem(raw map[string]any, hint string) (spi.UpsertAcc
 		HostedDomain:     hostenv.FirstString(raw, "hosted_domain", "hostedDomain"),
 		Alias:            hostenv.FirstString(raw, "alias", "local_alias"),
 		Scopes:           scopes,
-		PlanType:         hostenv.FirstString(raw, "user_tier", "plan_type", "planType"),
+		PlanType:         planType,
+		IsWorkspace:      isWorkspace,
 		TokenFingerprint: TokenFingerprint(refreshTok, scopes),
 	}
 	creds := Credentials{
@@ -287,6 +322,9 @@ func (p *Plugin) ExportCockpitItem(acc spi.StoredAccount, rawCreds json.RawMessa
 		"plan_type":     pl.PlanType,
 		"created_at":    acc.CreatedAt / 1000,
 		"last_used":     acc.LastUsedAt / 1000,
+	}
+	if pl.PlanType != "" {
+		item["plan_tier"] = pl.PlanType
 	}
 	if len(acc.Tags) > 0 {
 		item["tags"] = acc.Tags
@@ -344,6 +382,12 @@ func (p *Plugin) ImportTokens(ctx context.Context, text string) (int, int, error
 				if exchanged, exErr := p.refreshAccessToken(ctx, creds); exErr == nil && exchanged.AccessToken != "" {
 					accessTok = exchanged.AccessToken
 					creds.AccessToken = exchanged.AccessToken
+					if exchanged.RefreshToken != "" {
+						creds.RefreshToken = exchanged.RefreshToken
+					}
+					if exchanged.IDToken != "" {
+						creds.IDToken = exchanged.IDToken
+					}
 				}
 			}
 			var cmd spi.UpsertAccountCmd

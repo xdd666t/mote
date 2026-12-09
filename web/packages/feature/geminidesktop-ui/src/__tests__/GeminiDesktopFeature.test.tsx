@@ -174,4 +174,28 @@ describe("@mote/feature-geminidesktop-ui", () => {
     expect(screen.getByText("82 / 100")).toBeTruthy();
     expect(screen.getByText("超额后自动扣减 AI 积分")).toBeTruthy();
   });
+
+  it("renders 未知 instead of FREE when tier is missing or unfetched", () => {
+    const base = makeGeminiCtx();
+    const ctx: PlatformCardRenderContext<GeminiDesktopPayload, GeminiDesktopQuota> = {
+      ...base,
+      account: {
+        ...base.account,
+        payload: {
+          email: "new@gmail.com",
+          alias: "user1",
+        },
+        quota: undefined,
+        projection: {
+          ...base.account.projection!,
+          planLabel: "UNKNOWN",
+          tierKey: "UNKNOWN",
+        },
+      },
+    };
+    render(<GeminiDesktopAccountCard ctx={ctx} />);
+    const card = screen.getByTestId("geminidesktop-card-gd-1");
+    expect(card.textContent).toContain("未知");
+    expect(card.textContent).not.toContain("FREE");
+  });
 });

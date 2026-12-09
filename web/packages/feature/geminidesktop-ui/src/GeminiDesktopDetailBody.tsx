@@ -6,7 +6,7 @@ import {
   quotaTone,
   type PlatformDetailRenderContext,
 } from "@mote/ai-sdk";
-import type { GeminiDesktopPayload, GeminiDesktopQuota, GeminiUsageWindow } from "./types";
+import { formatGeminiPlanBadge, type GeminiDesktopPayload, type GeminiDesktopQuota, type GeminiUsageWindow } from "./types";
 
 const WindowDetailCard: React.FC<{
   readonly label: string;
@@ -66,7 +66,7 @@ export const GeminiDesktopDetailBody: React.FC<{
           <div className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
             订阅等级
           </div>
-          <div className="mt-0.5 font-semibold">{q?.userTier || p.planType || "Free"}</div>
+          <div className="mt-0.5 font-semibold">{formatGeminiPlanBadge(account.projection?.planLabel, q?.userTier, p.planType)}</div>
         </div>
         <div>
           <div className="text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>

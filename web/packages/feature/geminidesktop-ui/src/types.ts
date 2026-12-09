@@ -50,3 +50,19 @@ export interface GeminiDesktopSettings {
     readonly scopeMode?: string;
   };
 }
+
+export function formatGeminiPlanBadge(
+  planLabel?: string,
+  userTier?: string,
+  planType?: string,
+): string {
+  const raw = (planLabel || userTier || planType || "").trim();
+  const low = raw.toLowerCase();
+  if (!low || low === "unknown" || low === "未知") return "未知";
+  if (low.includes("ultra") || low === "tier2") return "ULTRA";
+  if (low.includes("neon")) return "NEON";
+  if (low.includes("pro") || low === "tier1") return "PRO";
+  if (low.includes("plus") || low.includes("lite_user")) return "PLUS";
+  if (low.includes("free") || low.includes("basic_user")) return "FREE";
+  return raw.toUpperCase();
+}

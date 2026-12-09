@@ -8,7 +8,7 @@ import {
   quotaTone,
   type PlatformOverviewBodyContext,
 } from "@mote/ai-sdk";
-import type { GeminiDesktopPayload, GeminiDesktopQuota } from "./types";
+import { formatGeminiPlanBadge, type GeminiDesktopPayload, type GeminiDesktopQuota } from "./types";
 
 const MiniCell: React.FC<{
   readonly label: string;
@@ -54,7 +54,7 @@ export const ActiveGeminiDesktopSummary: React.FC<{
   const { account, privacyMode, nowMs } = ctx;
   const p = account.payload ?? {};
   const q = account.quota;
-  const plan = (account.projection?.planLabel || q?.userTier || p.planType || "FREE").toUpperCase();
+  const plan = formatGeminiPlanBadge(account.projection?.planLabel, q?.userTier, p.planType);
 
   return (
     <div className="flex flex-col gap-2">
@@ -104,7 +104,7 @@ export const FloatingGeminiDesktopBody: React.FC<{
   const { account, privacyMode, nowMs, refreshing } = ctx;
   const p = account.payload ?? {};
   const q = account.quota;
-  const plan = (account.projection?.planLabel || q?.userTier || p.planType || "FREE").toUpperCase();
+  const plan = formatGeminiPlanBadge(account.projection?.planLabel, q?.userTier, p.planType);
 
   return (
     <>
