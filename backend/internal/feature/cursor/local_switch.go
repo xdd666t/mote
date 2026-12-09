@@ -338,10 +338,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	}
 	label := spi.NonEmptyOr(acc.Identity, spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(pl.Name, pl.AuthID)))
 	dbPath := p.stateDBPath()
-	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
-	if opts.RestartClient != nil {
-		restart = *opts.RestartClient
-	}
+	restart := opts.ShouldRestartClient()
 	taskID := "sw_" + spi.RandomHex(4)
 	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存 Cursor state.vscdb 键级快照")
 	cursorSnapKeys := append([]string{

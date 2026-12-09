@@ -66,8 +66,7 @@ func (p *v2TestPlugin) RefreshAccount(_ context.Context, acc spi.StoredAccount, 
 	return spi.AccountMutation{}, err
 }
 func (p *v2TestPlugin) SwitchAccount(_ context.Context, acc spi.StoredAccount, opts spi.SwitchOptions) (spi.SwitchResult, error) {
-	restarted := opts.RestartClient != nil && *opts.RestartClient
-	return spi.SwitchResult{Platform: p.id, AccountID: acc.ID, AccountLabel: acc.Identity, Restarted: restarted}, nil
+	return spi.SwitchResult{Platform: p.id, AccountID: acc.ID, AccountLabel: acc.Identity, Restarted: opts.ShouldRestartClient()}, nil
 }
 func (p *v2TestPlugin) ImportLocal(context.Context, string) ([]spi.UpsertAccountCmd, error) {
 	return nil, nil
@@ -185,7 +184,7 @@ func TestAutoGuardDeadAccountFailoverEvenWithHighStalePct(t *testing.T) {
 	_ = repo.SavePlatformSettings(ctx, "demov2", hostenv.MustMarshalJSON(map[string]any{
 		"autoSwitch": spi.PercentAutoSwitchConfig{
 			AutoSwitchEnabled: true, Threshold: 15, ScopeMode: "all",
-			ExecutionMode: spi.AutoSwitchExecHotSwap,
+			ExecutionMode: spi.AutoSwitchExecImmediateRestart,
 		},
 	}))
 	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
@@ -214,7 +213,7 @@ func TestTurnBoundaryDefersActiveTurnAndReleasesOnCompletionOr429(t *testing.T) 
 	_ = repo.SavePlatformSettings(ctx, "demov2", hostenv.MustMarshalJSON(map[string]any{
 		"autoSwitch": spi.PercentAutoSwitchConfig{
 			AutoSwitchEnabled: true, Threshold: 15, ScopeMode: "all",
-			ExecutionMode: spi.AutoSwitchExecTurnBoundary, RestartOnAutoSwitch: true,
+			ExecutionMode: spi.AutoSwitchExecTurnBoundary,
 		},
 	}))
 	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
@@ -252,13 +251,13 @@ func TestTurnBoundaryDefersActiveTurnAndReleasesOnCompletionOr429(t *testing.T) 
 	if len(host.switchedTo) != 1 || host.switchedTo[0] != "a2" {
 		t.Fatalf("expected pending switch to release on TurnCompleted to a2, got %v", host.switchedTo)
 	}
-	if host.switchedOpts[0].RestartClient == nil || !*host.switchedOpts[0].RestartClient {
+	if !host.switchedOpts[0].ShouldRestartClient() {
 		t.Fatalf("expected GUI running turn_boundary switch to restart cleanly")
 	}
 	host.mu.Unlock()
 }
 
-func TestGUINotRunningAutoDowngradesToHotSwap(t *testing.T) {
+func TestGUINotRunningAutoSkipsPopupLaunch(t *testing.T) {
 	coord, repo, _, host := newV2TestHarness(t)
 	ctx := context.Background()
 	host.guiRunning = false // 未开桌面客户端
@@ -266,7 +265,7 @@ func TestGUINotRunningAutoDowngradesToHotSwap(t *testing.T) {
 	_ = repo.SavePlatformSettings(ctx, "demov2", hostenv.MustMarshalJSON(map[string]any{
 		"autoSwitch": spi.PercentAutoSwitchConfig{
 			AutoSwitchEnabled: true, Threshold: 15, ScopeMode: "all",
-			ExecutionMode: spi.AutoSwitchExecTurnBoundary, RestartOnAutoSwitch: true,
+			ExecutionMode: spi.AutoSwitchExecTurnBoundary,
 		},
 	}))
 	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
@@ -285,8 +284,8 @@ func TestGUINotRunningAutoDowngradesToHotSwap(t *testing.T) {
 	if len(host.switchedTo) != 1 || host.switchedTo[0] != "a2" {
 		t.Fatalf("expected switch to a2, got %v", host.switchedTo)
 	}
-	if host.switchedOpts[0].RestartClient == nil || *host.switchedOpts[0].RestartClient {
-		t.Fatalf("expected RestartClient=false (Tier-1 hot-swap) when GUI is not running, got %v", host.switchedOpts[0].RestartClient)
+	if host.switchedOpts[0].ShouldRestartClient() {
+		t.Fatalf("expected AutoIdleWriteOnly=true when GUI is not running, got %+v", host.switchedOpts[0])
 	}
 }
 
@@ -345,7 +344,7 @@ func TestHighConfidenceDirectSwitchAndUrgentBypass90sVerifyCooldown(t *testing.T
 	_ = repo.SavePlatformSettings(ctx, "demov2", hostenv.MustMarshalJSON(map[string]any{
 		"autoSwitch": spi.PercentAutoSwitchConfig{
 			AutoSwitchEnabled: true, Threshold: 15, ScopeMode: "all",
-			ExecutionMode: spi.AutoSwitchExecHotSwap,
+			ExecutionMode: spi.AutoSwitchExecImmediateRestart,
 		},
 	}))
 	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{

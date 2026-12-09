@@ -21,10 +21,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	}
 	label := spi.NonEmptyOr(pl.GitHubLogin, spi.NonEmptyOr(acc.DisplayName, acc.Identity))
 
-	restart := p.svc.Store.GetGlobalSettings(ctx).RestartOnSwitch
-	if opts.RestartClient != nil {
-		restart = *opts.RestartClient
-	}
+	restart := opts.ShouldRestartClient()
 	taskID := "sw_" + spi.RandomHex(4)
 	credTarget := zedCredTarget()
 	p.svc.SwitchSafety.EmitStage(taskID, 1, 4, label, "留存本机 Zed 系统凭据快照")

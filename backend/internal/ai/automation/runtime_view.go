@@ -165,7 +165,7 @@ func (c *Coordinator) DryRunAutoSwitch(ctx context.Context, platformID string) (
 	view := c.BuildAutoSwitchRuntimeView(ctx, plat, accs, activeID, nowMs)
 	insp := c.inspectPlatformAutoGuard(ctx, plug, accs, activeID, nowMs)
 
-	guiRunning, guiKnown := c.isPlatformGUIRunning(ctx, plat)
+	guiRunning, guiKnown := c.isPlatformGUIRunningFresh(ctx, plat)
 	res.Enabled = view.Enabled
 	res.ClientRunning = guiRunning && guiKnown
 	res.DetectionMode = view.DetectionMode
@@ -196,7 +196,6 @@ func (c *Coordinator) DryRunAutoSwitch(ctx context.Context, platformID string) (
 						dec.Reason = pre.Reason
 						dec.Urgent = pre.Urgent
 						dec.ExecutionMode = insp.ExecutionMode
-						dec.Restart = insp.ExecutionMode != spi.AutoSwitchExecHotSwap
 					}
 				}
 				break
@@ -214,10 +213,10 @@ func (c *Coordinator) DryRunAutoSwitch(ctx context.Context, platformID string) (
 	}
 
 	// 无论当前是否已触阈，都如实告知「一旦触阈将采用哪一级执行动作」。
-	execMode := spi.NormalizeAutoSwitchExecutionMode(insp.ExecutionMode, insp.ExecutionMode != spi.AutoSwitchExecHotSwap)
+	execMode := spi.NormalizeAutoSwitchExecutionMode(insp.ExecutionMode)
 	switch {
-	case execMode == spi.AutoSwitchExecHotSwap || (guiKnown && !guiRunning):
-		res.PlannedAction = "hot_swap"
+	case guiKnown && !guiRunning:
+		res.PlannedAction = "sync_idle_credentials"
 	case execMode == spi.AutoSwitchExecTurnBoundary && !dec.Urgent && !dec.ActiveAbnormal:
 		res.PlannedAction = "turn_boundary_wait"
 	default:

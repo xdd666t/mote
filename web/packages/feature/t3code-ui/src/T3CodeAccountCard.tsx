@@ -29,7 +29,6 @@ export const T3CodeAccountCard: React.FC<{
 
   const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
   const isSwitching = Boolean(ctx.busySwitch);
-  const restartOnSwitch = ctx.restartOnSwitch !== false;
   const alertMessage =
     account.requiresReauth || account.quotaError ? account.quotaError || account.reauthReason : undefined;
 
@@ -106,7 +105,7 @@ export const T3CodeAccountCard: React.FC<{
         isActive={ctx.isActive}
         isSwitching={isSwitching}
         isRefreshing={isRefreshing}
-        switchTitle={restartOnSwitch ? "切到此 T3 Code 会话并重启客户端" : "仅写入此 T3 Code Clerk 凭据"}
+        switchTitle="切到此 T3 Code 会话并重启客户端"
         switchDisabled={isSwitching}
         onSwitch={ctx.onSwitch}
         onOpenLaunchOptions={() => ctx.onOpenLaunch(rawIdentity)}

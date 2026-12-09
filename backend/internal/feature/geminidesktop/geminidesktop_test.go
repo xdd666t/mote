@@ -262,8 +262,7 @@ func TestNativeMacOSImportAndSwitchRoundTrip(t *testing.T) {
 		CredentialsSealed: p.sealCredentials(Credentials{RefreshToken: "1//rt-second"}),
 		Payload:           hostenv.MustMarshalJSON(Payload{Email: "second@gmail.com", GaiaID: "gaia-2"}),
 	}
-	noRestart := false
-	res, err := p.SwitchAccount(context.Background(), acc2, spi.SwitchOptions{RestartClient: &noRestart})
+	res, err := p.SwitchAccount(context.Background(), acc2, spi.SwitchOptions{})
 	if err != nil || res.AccountID != acc2.ID {
 		t.Fatalf("SwitchAccount failed: res=%+v err=%v", res, err)
 	}

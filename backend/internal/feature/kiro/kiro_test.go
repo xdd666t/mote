@@ -84,8 +84,7 @@ func TestKiroHashQuotaSwitchWritebackAndLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restart := false
-	res, err := rt.SwitchAccount(ctx, PlatformID, acc.ID, spi.SwitchOptions{RestartClient: &restart})
+	res, err := rt.SwitchAccount(ctx, PlatformID, acc.ID, spi.SwitchOptions{})
 	if err != nil || res.AccountID != acc.ID {
 		t.Fatalf("SwitchAccount failed: res=%+v err=%v", res, err)
 	}
@@ -115,7 +114,7 @@ func TestKiroHashQuotaSwitchWritebackAndLedger(t *testing.T) {
 	if proj.Title != "builder@kiro.dev" {
 		t.Fatalf("expected email-first Title=builder@kiro.dev, got %q", proj.Title)
 	}
-	namedRes, err := plug.SwitchAccount(ctx, namedAcc, spi.SwitchOptions{RestartClient: &restart})
+	namedRes, err := plug.SwitchAccount(ctx, namedAcc, spi.SwitchOptions{})
 	if err != nil || namedRes.AccountLabel != "builder@kiro.dev" {
 		t.Fatalf("expected email-first AccountLabel=builder@kiro.dev, got res=%+v err=%v", namedRes, err)
 	}

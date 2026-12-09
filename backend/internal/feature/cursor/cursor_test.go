@@ -90,8 +90,7 @@ func TestCursorTokenNormalizeDPoPQuotaWalletAndSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restart := false
-	res, err := rt.SwitchAccount(ctx, PlatformID, acc.ID, spi.SwitchOptions{RestartClient: &restart})
+	res, err := rt.SwitchAccount(ctx, PlatformID, acc.ID, spi.SwitchOptions{})
 	if err != nil || res.AccountID != acc.ID || res.AccountLabel != "dev@cursor.sh" {
 		t.Fatalf("SwitchAccount failed: res=%+v err=%v", res, err)
 	}

@@ -58,7 +58,6 @@ export const CopilotAccountCard: React.FC<{
   const tone = q?.isUnlimited ? "success" : quotaTone(pct);
   const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
   const isSwitching = Boolean(ctx.busySwitch);
-  const restartOnSwitch = ctx.restartOnSwitch !== false;
   const hasReauthAction = Boolean(account.requiresReauth && ctx.onReauth);
   const alertMessage =
     account.requiresReauth || account.quotaError ? account.quotaError || account.reauthReason : undefined;
@@ -149,12 +148,8 @@ export const CopilotAccountCard: React.FC<{
         isRefreshing={isRefreshing}
         switchTitle={
           ctx.isActive
-            ? restartOnSwitch
-              ? "当前已是此账号，点击可重新切号并重启 VS Code"
-              : "当前已是此账号，点击可重新写入 VS Code SecretStorage"
-            : restartOnSwitch
-              ? "切到此账号并重启 VS Code"
-              : "切到此账号"
+            ? "当前已是此账号，点击可重新切号并重启 VS Code"
+            : "切到此账号并重启 VS Code"
         }
         switchDisabled={isSwitching}
         onSwitch={ctx.onSwitch}

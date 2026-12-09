@@ -138,7 +138,6 @@ type AutoSwitchDecision struct {
 	CandidateID          string
 	CandidateIDs         []string
 	Reason               string
-	Restart              bool
 	ExecutionMode        string
 	Urgent               bool
 	ActiveAbnormal       bool
@@ -160,7 +159,7 @@ type PercentAutoSwitchConfig struct {
 	CandidateGroupID      string   `json:"candidateGroupId,omitempty"`
 	CandidateAccountIDs   []string `json:"candidateAccountIds,omitempty"`
 	SelectionStrategy     string   `json:"selectionStrategy,omitempty"`     // fefo | max_quota | priority
-	ExecutionMode         string   `json:"executionMode,omitempty"`         // turn_boundary | hot_swap | immediate_restart
+	ExecutionMode         string   `json:"executionMode,omitempty"`         // turn_boundary | immediate_restart
 	CooldownSeconds       int      `json:"cooldownSeconds,omitempty"`       // 10..600, 默认 30
 	UrgentBypassCooldown  *bool    `json:"urgentBypassCooldown,omitempty"`  // 默认 true：配额归零时旁路防抖冷却
 	MinCandidateRemaining int      `json:"minCandidateRemaining,omitempty"` // 0..95，0 表示仅要求 > 触发阈值
@@ -170,7 +169,6 @@ type PercentAutoSwitchConfig struct {
 	AutoResumePrompt      string   `json:"autoResumePrompt,omitempty"`      // 自定义续跑提示词
 	AutoResumeMaxRelays   int      `json:"autoResumeMaxRelays,omitempty"`   // 1..100, 默认 3
 	AutoResumeIncludeGit  *bool    `json:"autoResumeIncludeGit,omitempty"`  // 默认 true：附带工作区 Git 变更清单
-	RestartOnAutoSwitch   bool     `json:"restartOnAutoSwitch"`
 }
 
 func DefaultPercentAutoSwitchConfig() PercentAutoSwitchConfig {
@@ -190,7 +188,6 @@ func DefaultPercentAutoSwitchConfig() PercentAutoSwitchConfig {
 		AutoResumeMode:        TaskResumeModeAuto,
 		AutoResumeMaxRelays:   3,
 		AutoResumeIncludeGit:  &includeGit,
-		RestartOnAutoSwitch:   true,
 	}
 }
 
@@ -227,7 +224,6 @@ type QuotaRefreshStrategySettings struct {
 
 // GlobalAISettings 仅保留真正跨平台的通用设置（零平台私货）。
 type GlobalAISettings struct {
-	RestartOnSwitch           bool                          `json:"restartOnSwitch"`
 	PrivacyMode               bool                          `json:"privacyMode"`
 	CustomClientPaths         map[string]string             `json:"customClientPaths,omitempty"`
 	DisplayCurrency           string                        `json:"displayCurrency"`
@@ -240,7 +236,6 @@ type GlobalAISettings struct {
 
 func DefaultGlobalAISettings() GlobalAISettings {
 	return GlobalAISettings{
-		RestartOnSwitch:   true,
 		PrivacyMode:       false,
 		CustomClientPaths: map[string]string{},
 		DisplayCurrency:   "USD",

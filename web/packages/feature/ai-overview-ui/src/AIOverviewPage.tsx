@@ -115,7 +115,6 @@ const AIOverviewPageContent: React.FC = () => {
       const res = await switchAccount({
         platform,
         id,
-        restartClient: globalSettings.restartOnSwitch,
       });
       showMoteToast(res.message || `已切换至 ${res.accountLabel}`);
     } catch (err) {
@@ -273,7 +272,6 @@ const AIOverviewPageContent: React.FC = () => {
             busyRefreshKey={activeRefreshKey}
             busySwitchKey={busySwitchKey}
             busyCheckinId={busyCheckinId}
-            restartOnSwitch={globalSettings.restartOnSwitch}
             onToggleSelect={() => {}}
             onToggleSelectAll={() => {}}
             onCopyIdentity={(id) => copyText(id, "账号标识")}

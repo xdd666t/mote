@@ -20,7 +20,7 @@ func CoreContract() contract.FeatureContract {
 			// 账号核心操作（全部由 platform 路由至对应 spi.PlatformPlugin）
 			{Method: "ai.importLocal", ReqTS: "{ platform: string; target?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.importAllLocal", ReqTS: "Record<string, never>", RespTS: "{ importedCount: number; overview: Record<string, unknown> }"},
-			{Method: "ai.switchAccount", ReqTS: "{ platform: string; id: string; target?: string; restartClient?: boolean; workDir?: string; instanceId?: string; trigger?: string }", RespTS: "Record<string, unknown>"},
+			{Method: "ai.switchAccount", ReqTS: "{ platform: string; id: string; target?: string; workDir?: string; instanceId?: string; trigger?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.refreshAccount", ReqTS: "{ platform: string; id: string; force?: boolean }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.refreshAll", ReqTS: "{ scope?: string; force?: boolean; visibleKeys?: string[]; priorityKeys?: string[] }", RespTS: "{ taskId: string }"},
 			{Method: "ai.cancelTask", ReqTS: "{ taskId: string }", RespTS: "{ ok: boolean }"},

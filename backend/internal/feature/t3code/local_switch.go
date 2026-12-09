@@ -258,11 +258,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	label := spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(pl.Email, acc.Identity))
 	stateDir := p.defaultStateDir()
 	tokPath := clerkTokensPath(stateDir)
-	cfg := p.loadSettings(ctx)
-	wantRestart := cfg.RestartOnSwitch
-	if opts.RestartClient != nil {
-		wantRestart = *opts.RestartClient
-	}
+	wantRestart := opts.ShouldRestartClient()
 
 	taskID := "switch-t3code-" + spi.RandomHex(4)
 	var snapID string

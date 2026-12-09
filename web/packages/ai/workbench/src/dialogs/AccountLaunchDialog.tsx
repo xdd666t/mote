@@ -41,10 +41,10 @@ export interface AccountLaunchDialogProps {
   readonly onCopyText: (text: string, label: string) => void;
 }
 
-type LaunchModeKey = "restart" | "write_only" | "ide" | "cli" | "specified";
+type LaunchModeKey = "restart" | "ide" | "cli" | "specified";
 
 const normalizeLaunchMode = (raw: string | undefined): LaunchModeKey =>
-  raw === "write_only" || raw === "ide" || raw === "cli" || raw === "specified" ? raw : "restart";
+  raw === "ide" || raw === "cli" || raw === "specified" ? raw : "restart";
 
 export const AccountLaunchDialog: React.FC<AccountLaunchDialogProps> = ({
   target,
@@ -124,22 +124,19 @@ export const AccountLaunchDialog: React.FC<AccountLaunchDialogProps> = ({
 
   const handleConfirm = async () => {
     const opts: SwitchOptions =
-      mode === "write_only"
-        ? { platform, id: target.accountId, restartClient: false, trigger: "manual" }
-        : mode === "ide"
-          ? { platform, id: target.accountId, restartClient: true, target: "ide", trigger: "manual" }
-          : mode === "cli"
-            ? {
-                platform,
-                id: target.accountId,
-                restartClient: true,
-                target: "cli",
-                workDir: workDir.trim(),
-                trigger: "manual",
-              }
-            : mode === "specified"
-              ? { platform, id: target.accountId, restartClient: true, target: "specified", trigger: "manual" }
-              : { platform, id: target.accountId, restartClient: true, target: "desktop", trigger: "manual" };
+      mode === "ide"
+        ? { platform, id: target.accountId, target: "ide", trigger: "manual" }
+        : mode === "cli"
+          ? {
+              platform,
+              id: target.accountId,
+              target: "cli",
+              workDir: workDir.trim(),
+              trigger: "manual",
+            }
+          : mode === "specified"
+            ? { platform, id: target.accountId, target: "specified", trigger: "manual" }
+            : { platform, id: target.accountId, target: "desktop", trigger: "manual" };
 
     const ok = await onExecuteSwitch(opts);
     if (ok) onClose();
@@ -171,7 +168,7 @@ export const AccountLaunchDialog: React.FC<AccountLaunchDialogProps> = ({
             icon={busy ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
             onClick={() => void handleConfirm()}
           >
-            {mode === "write_only" ? "仅写入凭据" : mode === "cli" ? "切号并在终端启动" : "执行切号并重启"}
+            {mode === "cli" ? "切号并在终端启动" : "执行切号并重启"}
           </MoteButton>
         </>
       }
@@ -245,17 +242,6 @@ export const AccountLaunchDialog: React.FC<AccountLaunchDialogProps> = ({
               onClick={() => setMode("specified")}
             />
           )}
-
-          <ModeOptionCard
-            selected={mode === "write_only"}
-            icon={<Copy size={15} />}
-            title="仅写入本机凭据（不重启客户端）"
-            description={
-              plugin?.launchWriteOnlyDesc?.(platformSettings) ??
-              "仅原子替换本机凭据文件，不触碰当前运行中的进程。"
-            }
-            onClick={() => setMode("write_only")}
-          />
         </div>
 
         {cliTarget && mode === "cli" && (

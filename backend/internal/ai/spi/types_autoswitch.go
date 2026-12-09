@@ -4,24 +4,17 @@ import "strings"
 
 const (
 	AutoSwitchExecTurnBoundary     = "turn_boundary"
-	AutoSwitchExecHotSwap          = "hot_swap"
 	AutoSwitchExecImmediateRestart = "immediate_restart"
 )
 
 // NormalizeAutoSwitchExecutionMode 规范化自动切号执行模式：
-// 显式指定优先；兼容旧配置（未写 executionMode 时，restartOnAutoSwitch=true 默认升级为 turn_boundary，false 为 hot_swap）。
-func NormalizeAutoSwitchExecutionMode(raw string, restartOnAutoSwitch bool) string {
+// 全系统仅保留「单步边界极速重启 (turn_boundary)」与「立即极速重启 (immediate_restart)」，
+// 旧配置中的 hot_swap 等废弃值统一平滑归一为 turn_boundary。
+func NormalizeAutoSwitchExecutionMode(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case AutoSwitchExecHotSwap:
-		return AutoSwitchExecHotSwap
 	case AutoSwitchExecImmediateRestart:
 		return AutoSwitchExecImmediateRestart
-	case AutoSwitchExecTurnBoundary:
-		return AutoSwitchExecTurnBoundary
 	default:
-		if !restartOnAutoSwitch {
-			return AutoSwitchExecHotSwap
-		}
 		return AutoSwitchExecTurnBoundary
 	}
 }
@@ -100,7 +93,7 @@ type AutoSwitchRuntimeView struct {
 	Enabled              bool                       `json:"enabled"`
 	State                string                     `json:"state"`         // disabled | monitoring | prewarming | waiting_turn_end | cooldown | no_candidate | unsupported
 	DetectionMode        string                     `json:"detectionMode"` // realtime_watcher | adaptive_poll
-	ExecutionMode        string                     `json:"executionMode"` // turn_boundary | hot_swap | immediate_restart
+	ExecutionMode        string                     `json:"executionMode"` // turn_boundary | immediate_restart
 	SelectionStrategy    string                     `json:"selectionStrategy"`
 	ActiveAccountID      string                     `json:"activeAccountId,omitempty"`
 	ActiveTitle          string                     `json:"activeTitle,omitempty"`
@@ -129,7 +122,7 @@ type AutoSwitchDryRunResult struct {
 	TriggerReason   string                   `json:"triggerReason,omitempty"`
 	Urgent          bool                     `json:"urgent,omitempty"`
 	BlockedReason   string                   `json:"blockedReason,omitempty"`
-	PlannedAction   string                   `json:"plannedAction"` // none | hot_swap | turn_boundary_wait | immediate_restart
+	PlannedAction   string                   `json:"plannedAction"` // none | sync_idle_credentials | turn_boundary_wait | immediate_restart
 	ClientRunning   bool                     `json:"clientRunning"`
 	DetectionMode   string                   `json:"detectionMode"`
 	NextCandidate   *AutoSwitchCandidateView `json:"nextCandidate,omitempty"`

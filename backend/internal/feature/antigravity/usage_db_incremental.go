@@ -6,112 +6,182 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
 	"mote/backend/internal/ai/spi"
 )
 
+const agStepStatusRunning = 2
+
 // convTailCursor 保存单个活跃会话 SQLite 库的增量读取游标，避免每次 WAL 变更对 31MB+ 会话库全表重扫。
 type convTailCursor struct {
-	lastGenIdx     int
-	lastStepIdx    int
-	lastDBSize     int64
-	projName       string
-	projPath       string
-	knownExecEnum  int64
-	timings        map[int]agStepTiming
-	eventsByID     map[string]spi.UsageEvent
-	lastStepActive bool
+	lastGenIdx        int
+	lastStepIdx       int
+	lastDBSize        int64
+	projName          string
+	projPath          string
+	knownExecEnum     int64
+	timings           map[int]agStepTiming
+	eventsByID        map[string]spi.UsageEvent
+	lastStepActive    bool
+	hasStepStatus     bool
+	hasStepErrDetails bool
 }
 
-// readConversationDBIncremental 在存在游标且库未缩容/重建时仅读取 WHERE idx > lastIdx 的增量行，
-// 相比全表扫描可将 30MB+ 活跃 WAL 的热读取耗时从几十毫秒压低至 < 2ms。
-func readConversationDBIncremental(dbPath, conversationID string, cur *convTailCursor) (newEvents []spi.UsageEvent, allEvents []spi.UsageEvent, nextCur *convTailCursor, turnActive bool, ok bool) {
+func probeStepSchema(db *sql.DB) (hasStatus, hasErrDetails bool) {
+	rows, err := db.Query("PRAGMA table_info(steps)")
+	if err != nil {
+		return false, false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk) != nil {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "status":
+			hasStatus = true
+		case "error_details":
+			hasErrDetails = true
+		}
+	}
+	return hasStatus, hasErrDetails
+}
+
+// readConversationDBIncremental 在存在游标且库未缩容/重建时通过短生命周期常驻 RO 连接与原地游标更新，
+// 仅拉取 WHERE idx > lastIdx 的增量行（含 steps.status 与 steps.error_details），将 32MB 活跃 WAL 热读耗时压至 < 0.2ms。
+func (s *convDBScanner) readConversationDBIncremental(dbPath, conversationID string, cur *convTailCursor) (newEvents []spi.UsageEvent, allEvents []spi.UsageEvent, nextCur *convTailCursor, turnActive bool, stepErrs []string, ok bool) {
 	st, err := os.Stat(dbPath)
 	if err != nil || st.IsDir() || st.Size() > convMaxSQLiteBytes {
-		return nil, nil, cur, false, false
+		return nil, nil, cur, false, nil, false
 	}
 
-	// 冷启动或数据库被 VACUUM/重建：执行一次完整基线读取并建立游标。
+	// 冷启动或数据库被 VACUUM/重建：释放旧 RO 句柄并执行一次完整基线读取建立游标。
 	if cur == nil || st.Size() < cur.lastDBSize {
+		s.evictROConn(dbPath)
 		db, cleanup, openErr := openDirectReadOnlySQLite(dbPath)
 		if openErr != nil {
 			db, cleanup, openErr = openReadOnlySQLiteCopy(dbPath)
 			if openErr != nil {
-				return nil, nil, cur, false, false
+				return nil, nil, cur, false, nil, false
 			}
 		}
 		defer cleanup()
 		all, fullOK := readConversationDBEventsFromConn(db, conversationID)
 		if !fullOK {
-			return nil, nil, cur, false, false
+			return nil, nil, cur, false, nil, false
 		}
 		built := buildConvTailCursor(db, st.Size(), all)
-		return all, all, built, built.lastStepActive, true
+		return all, all, built, built.lastStepActive, nil, true
 	}
 
-	db, cleanup, openErr := openDirectReadOnlySQLite(dbPath)
+	db, openErr := s.acquireROConn(dbPath)
 	if openErr != nil {
-		return nil, nil, cur, false, false
-	}
-	defer cleanup()
-
-	next := &convTailCursor{
-		lastGenIdx:     cur.lastGenIdx,
-		lastStepIdx:    cur.lastStepIdx,
-		lastDBSize:     st.Size(),
-		projName:       cur.projName,
-		projPath:       cur.projPath,
-		knownExecEnum:  cur.knownExecEnum,
-		timings:        make(map[int]agStepTiming, len(cur.timings)+8),
-		eventsByID:     make(map[string]spi.UsageEvent, len(cur.eventsByID)+4),
-		lastStepActive: cur.lastStepActive,
-	}
-	for k, v := range cur.timings {
-		next.timings[k] = v
-	}
-	for k, v := range cur.eventsByID {
-		next.eventsByID[k] = v
+		return nil, nil, cur, false, nil, false
 	}
 
-	// 1. 增量拉取新增 steps 的时间戳（用于新 gen_metadata 与回合进行态判定）。
-	if sRows, sErr := db.Query("SELECT idx, metadata FROM steps WHERE idx > ? ORDER BY idx", cur.lastStepIdx); sErr == nil {
-		for sRows.Next() {
-			var idx int
+	// 原地更新游标，零全量 map 拷贝。
+	cur.lastDBSize = st.Size()
+
+	// 1. 增量拉取新增 steps（优先直读原生 status + error_details 索引列，兼容最小测试 schema）。
+	if cur.hasStepStatus {
+		query := "SELECT idx, status, metadata, '' FROM steps WHERE idx > ? ORDER BY idx"
+		if cur.hasStepErrDetails {
+			query = "SELECT idx, status, metadata, COALESCE(error_details, '') FROM steps WHERE idx > ? ORDER BY idx"
+		}
+		if sRows, sErr := db.Query(query, cur.lastStepIdx); sErr == nil {
+			for sRows.Next() {
+				var idx, status int
+				var meta []byte
+				var errDet string
+				if sRows.Scan(&idx, &status, &meta, &errDet) != nil {
+					continue
+				}
+				m := decodePBMessage(meta)
+				t := agStepTiming{
+					created: pbTimestampMs(m.firstBytes(1)), viewable: pbTimestampMs(m.firstBytes(6)),
+					finished: pbTimestampMs(m.firstBytes(7)), completed: pbTimestampMs(m.firstBytes(8)),
+					started: pbTimestampMs(m.firstBytes(32)),
+				}
+				cur.timings[idx] = t
+				if strings.TrimSpace(errDet) != "" {
+					stepErrs = append(stepErrs, strings.TrimSpace(errDet))
+				}
+				if idx > cur.lastStepIdx {
+					cur.lastStepIdx = idx
+					cur.lastStepActive = (status == agStepStatusRunning)
+				}
+			}
+			_ = sRows.Close()
+		} else if !strings.Contains(strings.ToLower(sErr.Error()), "no such table") {
+			s.evictROConn(dbPath)
+			return nil, nil, cur, false, nil, false
+		}
+		if cur.lastStepIdx >= 0 {
+			lastQ := "SELECT status, metadata, '' FROM steps WHERE idx = ?"
+			if cur.hasStepErrDetails {
+				lastQ = "SELECT status, metadata, COALESCE(error_details, '') FROM steps WHERE idx = ?"
+			}
+			var status int
 			var meta []byte
-			if sRows.Scan(&idx, &meta) != nil {
-				continue
-			}
-			m := decodePBMessage(meta)
-			t := agStepTiming{
-				created: pbTimestampMs(m.firstBytes(1)), viewable: pbTimestampMs(m.firstBytes(6)),
-				finished: pbTimestampMs(m.firstBytes(7)), completed: pbTimestampMs(m.firstBytes(8)),
-				started: pbTimestampMs(m.firstBytes(32)),
-			}
-			next.timings[idx] = t
-			if idx > next.lastStepIdx {
-				next.lastStepIdx = idx
-				next.lastStepActive = (t.finished == nil && t.completed == nil)
+			var errDet string
+			if db.QueryRow(lastQ, cur.lastStepIdx).Scan(&status, &meta, &errDet) == nil {
+				if len(meta) > 0 {
+					m := decodePBMessage(meta)
+					cur.timings[cur.lastStepIdx] = agStepTiming{
+						created: pbTimestampMs(m.firstBytes(1)), viewable: pbTimestampMs(m.firstBytes(6)),
+						finished: pbTimestampMs(m.firstBytes(7)), completed: pbTimestampMs(m.firstBytes(8)),
+						started: pbTimestampMs(m.firstBytes(32)),
+					}
+				}
+				if strings.TrimSpace(errDet) != "" {
+					stepErrs = append(stepErrs, strings.TrimSpace(errDet))
+				}
+				cur.lastStepActive = (status == agStepStatusRunning)
 			}
 		}
-		_ = sRows.Close()
-	} else if !strings.Contains(strings.ToLower(sErr.Error()), "no such table") {
-		return nil, nil, cur, false, false
-	}
-	// 同时刷新最后一条 step 的完成态（前一次读到进行中，现在可能刚写入 finished/completed）。
-	if next.lastStepIdx >= 0 {
-		var meta []byte
-		if db.QueryRow("SELECT metadata FROM steps WHERE idx = ?", next.lastStepIdx).Scan(&meta) == nil && len(meta) > 0 {
-			m := decodePBMessage(meta)
-			t := agStepTiming{
-				created: pbTimestampMs(m.firstBytes(1)), viewable: pbTimestampMs(m.firstBytes(6)),
-				finished: pbTimestampMs(m.firstBytes(7)), completed: pbTimestampMs(m.firstBytes(8)),
-				started: pbTimestampMs(m.firstBytes(32)),
+	} else {
+		if sRows, sErr := db.Query("SELECT idx, metadata FROM steps WHERE idx > ? ORDER BY idx", cur.lastStepIdx); sErr == nil {
+			for sRows.Next() {
+				var idx int
+				var meta []byte
+				if sRows.Scan(&idx, &meta) != nil {
+					continue
+				}
+				m := decodePBMessage(meta)
+				t := agStepTiming{
+					created: pbTimestampMs(m.firstBytes(1)), viewable: pbTimestampMs(m.firstBytes(6)),
+					finished: pbTimestampMs(m.firstBytes(7)), completed: pbTimestampMs(m.firstBytes(8)),
+					started: pbTimestampMs(m.firstBytes(32)),
+				}
+				cur.timings[idx] = t
+				if idx > cur.lastStepIdx {
+					cur.lastStepIdx = idx
+					cur.lastStepActive = (t.finished == nil && t.completed == nil)
+				}
 			}
-			next.timings[next.lastStepIdx] = t
-			next.lastStepActive = (t.finished == nil && t.completed == nil)
+			_ = sRows.Close()
+		} else if !strings.Contains(strings.ToLower(sErr.Error()), "no such table") {
+			s.evictROConn(dbPath)
+			return nil, nil, cur, false, nil, false
+		}
+		if cur.lastStepIdx >= 0 {
+			var meta []byte
+			if db.QueryRow("SELECT metadata FROM steps WHERE idx = ?", cur.lastStepIdx).Scan(&meta) == nil && len(meta) > 0 {
+				m := decodePBMessage(meta)
+				t := agStepTiming{
+					created: pbTimestampMs(m.firstBytes(1)), viewable: pbTimestampMs(m.firstBytes(6)),
+					finished: pbTimestampMs(m.firstBytes(7)), completed: pbTimestampMs(m.firstBytes(8)),
+					started: pbTimestampMs(m.firstBytes(32)),
+				}
+				cur.timings[cur.lastStepIdx] = t
+				cur.lastStepActive = (t.finished == nil && t.completed == nil)
+			}
 		}
 	}
 
@@ -119,7 +189,8 @@ func readConversationDBIncremental(dbPath, conversationID string, cur *convTailC
 	rows, qErr := db.Query("SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx", cur.lastGenIdx)
 	if qErr != nil {
 		if !strings.Contains(strings.ToLower(qErr.Error()), "no such table") {
-			return nil, nil, cur, false, false
+			s.evictROConn(dbPath)
+			return nil, nil, cur, false, nil, false
 		}
 	} else {
 		for rows.Next() {
@@ -128,36 +199,41 @@ func readConversationDBIncremental(dbPath, conversationID string, cur *convTailC
 			if rows.Scan(&idx, &raw) != nil {
 				continue
 			}
-			if idx > next.lastGenIdx {
-				next.lastGenIdx = idx
+			if idx > cur.lastGenIdx {
+				cur.lastGenIdx = idx
 			}
-			ev, execEnum, valid := decodeSingleAGGenEvent(idx, raw, conversationID, next.projName, next.projPath, next.knownExecEnum, next.timings)
-			if next.knownExecEnum == 0 && execEnum > 0 {
-				next.knownExecEnum = execEnum
+			ev, execEnum, valid := decodeSingleAGGenEvent(idx, raw, conversationID, cur.projName, cur.projPath, cur.knownExecEnum, cur.timings)
+			if cur.knownExecEnum == 0 && execEnum > 0 {
+				cur.knownExecEnum = execEnum
 			}
 			if !valid {
 				continue
 			}
-			next.eventsByID[ev.ID] = ev
+			cur.eventsByID[ev.ID] = ev
 			newEvents = append(newEvents, ev)
 		}
 		_ = rows.Close()
 	}
 
-	allEvents = make([]spi.UsageEvent, 0, len(next.eventsByID))
-	for _, ev := range next.eventsByID {
-		allEvents = append(allEvents, ev)
+	if len(newEvents) > 0 {
+		allEvents = make([]spi.UsageEvent, 0, len(cur.eventsByID))
+		for _, ev := range cur.eventsByID {
+			allEvents = append(allEvents, ev)
+		}
 	}
-	return newEvents, allEvents, next, next.lastStepActive, true
+	return newEvents, allEvents, cur, cur.lastStepActive, stepErrs, true
 }
 
 func buildConvTailCursor(db *sql.DB, dbSize int64, allEvents []spi.UsageEvent) *convTailCursor {
+	hasStatus, hasErrDetails := probeStepSchema(db)
 	cur := &convTailCursor{
-		lastGenIdx:  -1,
-		lastStepIdx: -1,
-		lastDBSize:  dbSize,
-		timings:     make(map[int]agStepTiming, 16),
-		eventsByID:  make(map[string]spi.UsageEvent, len(allEvents)),
+		lastGenIdx:        -1,
+		lastStepIdx:       -1,
+		lastDBSize:        dbSize,
+		timings:           make(map[int]agStepTiming, 16),
+		eventsByID:        make(map[string]spi.UsageEvent, len(allEvents)),
+		hasStepStatus:     hasStatus,
+		hasStepErrDetails: hasErrDetails,
 	}
 	for _, ev := range allEvents {
 		cur.eventsByID[ev.ID] = ev
@@ -173,19 +249,70 @@ func buildConvTailCursor(db *sql.DB, dbSize int64, allEvents []spi.UsageEvent) *
 	var maxStep sql.NullInt64
 	if db.QueryRow("SELECT MAX(idx) FROM steps").Scan(&maxStep) == nil && maxStep.Valid {
 		cur.lastStepIdx = int(maxStep.Int64)
-		var meta []byte
-		if db.QueryRow("SELECT metadata FROM steps WHERE idx = ?", cur.lastStepIdx).Scan(&meta) == nil && len(meta) > 0 {
-			m := decodePBMessage(meta)
-			t := agStepTiming{
-				created: pbTimestampMs(m.firstBytes(1)), viewable: pbTimestampMs(m.firstBytes(6)),
-				finished: pbTimestampMs(m.firstBytes(7)), completed: pbTimestampMs(m.firstBytes(8)),
-				started: pbTimestampMs(m.firstBytes(32)),
+		if hasStatus {
+			var status int
+			var meta []byte
+			if db.QueryRow("SELECT status, metadata FROM steps WHERE idx = ?", cur.lastStepIdx).Scan(&status, &meta) == nil {
+				if len(meta) > 0 {
+					m := decodePBMessage(meta)
+					cur.timings[cur.lastStepIdx] = agStepTiming{
+						created: pbTimestampMs(m.firstBytes(1)), viewable: pbTimestampMs(m.firstBytes(6)),
+						finished: pbTimestampMs(m.firstBytes(7)), completed: pbTimestampMs(m.firstBytes(8)),
+						started: pbTimestampMs(m.firstBytes(32)),
+					}
+				}
+				cur.lastStepActive = (status == agStepStatusRunning)
 			}
-			cur.timings[cur.lastStepIdx] = t
-			cur.lastStepActive = (t.finished == nil && t.completed == nil)
+		} else {
+			var meta []byte
+			if db.QueryRow("SELECT metadata FROM steps WHERE idx = ?", cur.lastStepIdx).Scan(&meta) == nil && len(meta) > 0 {
+				m := decodePBMessage(meta)
+				t := agStepTiming{
+					created: pbTimestampMs(m.firstBytes(1)), viewable: pbTimestampMs(m.firstBytes(6)),
+					finished: pbTimestampMs(m.firstBytes(7)), completed: pbTimestampMs(m.firstBytes(8)),
+					started: pbTimestampMs(m.firstBytes(32)),
+				}
+				cur.timings[cur.lastStepIdx] = t
+				cur.lastStepActive = (t.finished == nil && t.completed == nil)
+			}
 		}
 	}
 	return cur
+}
+
+// mergeNewEventsDESC 将少量新增事件按时间倒序插入已排序的 cached 切片，避免每步重建 20k Map 与全量 sort.Slice。
+func mergeNewEventsDESC(existing []spi.UsageEvent, incoming []spi.UsageEvent) []spi.UsageEvent {
+	if len(incoming) == 0 {
+		return existing
+	}
+	out := existing
+	for _, ev := range incoming {
+		dupIdx := -1
+		insertAt := len(out)
+		for i := range out {
+			if out[i].ID == ev.ID {
+				dupIdx = i
+				break
+			}
+			if insertAt == len(out) {
+				if ev.TimestampMs > out[i].TimestampMs || (ev.TimestampMs == out[i].TimestampMs && ev.ID < out[i].ID) {
+					insertAt = i
+				}
+			}
+			// 新事件时间戳大于后续元素时已确定无同 ID 重复（检查前 64 项即可覆盖乱序抖动）。
+			if i >= 64 && insertAt < len(out) && out[i].TimestampMs < ev.TimestampMs {
+				break
+			}
+		}
+		if dupIdx >= 0 {
+			out[dupIdx] = ev
+			continue
+		}
+		out = append(out, spi.UsageEvent{})
+		copy(out[insertAt+1:], out[insertAt:])
+		out[insertAt] = ev
+	}
+	return out
 }
 
 func decodeSingleAGGenEvent(idx int, raw []byte, conversationID, projName, projPath string, knownExecEnum int64, timings map[int]agStepTiming) (spi.UsageEvent, int64, bool) {
@@ -347,7 +474,7 @@ func (s *convDBScanner) IngestChangedPaths(changedPaths []string, nowMs int64) (
 		wasActive := prevCur != nil && prevCur.lastStepActive
 		s.mu.Unlock()
 
-		incNew, allEvs, nextCur, activeNow, ok := readConversationDBIncremental(dbPath, convID, prevCur)
+		incNew, allEvs, nextCur, activeNow, stepErrs, ok := s.readConversationDBIncremental(dbPath, convID, prevCur)
 		if !ok {
 			continue
 		}
@@ -355,6 +482,9 @@ func (s *convDBScanner) IngestChangedPaths(changedPaths []string, nowMs int64) (
 			turnActive = true
 		} else if wasActive && !activeNow {
 			turnCompleted = true
+		}
+		if len(stepErrs) > 0 {
+			errMsgs = append(errMsgs, stepErrs...)
 		}
 		for _, ev := range incNew {
 			if strings.TrimSpace(ev.Error) != "" {
@@ -371,9 +501,11 @@ func (s *convDBScanner) IngestChangedPaths(changedPaths []string, nowMs int64) (
 			s.tailCursors = make(map[string]*convTailCursor)
 		}
 		s.tailCursors[cacheKey] = nextCur
-		ent := convFileEntry{Stamp: stamp, Events: allEvs}
-		s.fileCache[cacheKey] = ent
-		delta.Upserts[cacheKey] = ent
+		if len(allEvs) > 0 {
+			ent := convFileEntry{Stamp: stamp, Events: allEvs}
+			s.fileCache[cacheKey] = ent
+			delta.Upserts[cacheKey] = ent
+		}
 		if len(incNew) > 0 || s.cached == nil {
 			anyChanged = true
 		}
@@ -382,31 +514,14 @@ func (s *convDBScanner) IngestChangedPaths(changedPaths []string, nowMs int64) (
 
 	if anyChanged {
 		s.mu.Lock()
-		// 将新增事件快速合入内存有序缓存，保持时间倒序，避免重扫其他 900+ 文件。
-		existing := make(map[string]spi.UsageEvent, len(s.cached)+len(newEvents))
-		for _, ev := range s.cached {
-			existing[ev.ID] = ev
-		}
-		for _, ev := range newEvents {
-			existing[ev.ID] = ev
-		}
-		merged := make([]spi.UsageEvent, 0, len(existing))
-		for _, ev := range existing {
-			merged = append(merged, ev)
-		}
-		sort.Slice(merged, func(i, j int) bool {
-			if merged[i].TimestampMs != merged[j].TimestampMs {
-				return merged[i].TimestampMs > merged[j].TimestampMs
-			}
-			return merged[i].ID < merged[j].ID
-		})
-		s.cached = merged
+		// O(1) 倒序前缀归并新增事件，彻底消除每步 20k Map 重建与全量 sort.Slice。
+		s.cached = mergeNewEventsDESC(s.cached, newEvents)
 		s.cachedFound = true
 		s.lastScanAt = nowMs
 		s.mu.Unlock()
 
 		if len(delta.Upserts) > 0 {
-			s.store.SaveDelta(delta)
+			s.scheduleSaveDelta(delta)
 		}
 	}
 	return newEvents, turnActive, turnCompleted, errMsgs

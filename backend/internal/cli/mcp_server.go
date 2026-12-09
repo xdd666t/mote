@@ -125,10 +125,6 @@ func mcpToolDefinitions() []mcpToolDef {
 						"type":        "string",
 						"description": "可选目标变体（如 cli / desktop / wsl / 渠道变体）",
 					},
-					"launch": map[string]any{
-						"type":        "boolean",
-						"description": "可选：是否覆盖全局重启设置（true=重启/拉起客户端，false=仅落盘不重启）",
-					},
 				},
 				"required":             []string{"platform", "account_id"},
 				"additionalProperties": false,
@@ -277,12 +273,11 @@ func dispatchMCPToolCall(ctx context.Context, dataDir string, name string, rawAr
 			Platform  string `json:"platform"`
 			AccountID string `json:"account_id"`
 			Target    string `json:"target"`
-			Launch    *bool  `json:"launch"`
 		}
 		if len(rawArgs) > 0 {
 			_ = json.Unmarshal(rawArgs, &args)
 		}
-		res, err := PerformAccountSwitch(callCtx, dataDir, args.Platform, args.AccountID, args.Target, args.Launch)
+		res, err := PerformAccountSwitch(callCtx, dataDir, args.Platform, args.AccountID, args.Target)
 		return makeMCPToolResult(res, err)
 
 	default:

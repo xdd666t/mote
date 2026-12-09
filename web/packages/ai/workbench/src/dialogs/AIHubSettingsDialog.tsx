@@ -139,7 +139,6 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
     setCheckinPlatformState(next);
     if (next) traceManager?.set(AITraceKeys.aiSettingsCheckinPlatform, next);
   };
-  const [restartOnSwitch, setRestartOnSwitch] = useState(settings.restartOnSwitch);
   const [privacyMode, setPrivacyMode] = useState(settings.privacyMode);
   const [paths, setPaths] = useState<Record<string, string>>({});
   const [draftPlatformSettings, setDraftPlatformSettings] = useState<
@@ -176,7 +175,6 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
           ? savedCheckin
           : firstCheckinId;
     setCheckinPlatformState(targetCheckin);
-    setRestartOnSwitch(settings.restartOnSwitch);
     setPrivacyMode(settings.privacyMode);
     setPaths({ ...(settings.customClientPaths ?? {}) });
     const nextDrafts: Record<string, Record<string, unknown>> = {};
@@ -260,7 +258,6 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
     try {
       await onSaveGlobal({
         ...settings,
-        restartOnSwitch,
         privacyMode,
         customClientPaths: paths,
       });
@@ -372,28 +369,6 @@ export const AIHubSettingsDialog: React.FC<AIHubSettingsDialogProps> = ({
               }}
             >
               <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div
-                    className="text-xs font-semibold"
-                    style={{ color: "var(--mote-text-primary)" }}
-                  >
-                    切号时自动重启对应客户端
-                  </div>
-                  <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                    开启后将优雅关闭并重新拉起桌面端，防止旧登录态回刷
-                  </div>
-                </div>
-                <MoteSwitch
-                  checked={restartOnSwitch}
-                  onChange={setRestartOnSwitch}
-                  ariaLabel="切号时自动重启对应客户端"
-                />
-              </div>
-
-              <div
-                className="flex items-center justify-between gap-3 pt-2"
-                style={{ borderTop: "1px solid var(--mote-border)" }}
-              >
                 <div>
                   <div
                     className="text-xs font-semibold"

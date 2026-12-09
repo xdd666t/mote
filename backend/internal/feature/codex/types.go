@@ -79,7 +79,7 @@ type AutoSwitchConfig struct {
 	CandidateGroupID      string   `json:"candidateGroupId,omitempty"`
 	CandidateAccountIDs   []string `json:"candidateAccountIds,omitempty"`
 	SelectionStrategy     string   `json:"selectionStrategy,omitempty"`     // fefo | max_quota | priority
-	ExecutionMode         string   `json:"executionMode,omitempty"`         // turn_boundary | hot_swap | immediate_restart
+	ExecutionMode         string   `json:"executionMode,omitempty"`         // turn_boundary | immediate_restart
 	CooldownSeconds       int      `json:"cooldownSeconds,omitempty"`       // 10..600, 默认 30
 	UrgentBypassCooldown  *bool    `json:"urgentBypassCooldown,omitempty"`  // 默认 true
 	MinCandidateRemaining int      `json:"minCandidateRemaining,omitempty"` // 0..95
@@ -89,7 +89,6 @@ type AutoSwitchConfig struct {
 	AutoResumePrompt      string   `json:"autoResumePrompt,omitempty"`
 	AutoResumeMaxRelays   int      `json:"autoResumeMaxRelays,omitempty"`
 	AutoResumeIncludeGit  *bool    `json:"autoResumeIncludeGit,omitempty"`
-	RestartOnAutoSwitch   bool     `json:"restartOnAutoSwitch"`
 }
 
 const MinCodexSmartRefreshCooldownSec = 90
@@ -144,10 +143,9 @@ func DefaultSettings() Settings {
 			PrimaryThreshold:    15,
 			SecondaryThreshold:  10,
 			ScopeMode:           "all",
-			SelectionStrategy:   spi.AutoSwitchStrategyFEFO,
-			ExecutionMode:       spi.AutoSwitchExecTurnBoundary,
-			AutoResumeEnabled:   &resumeOn,
-			RestartOnAutoSwitch: true,
+			SelectionStrategy: spi.AutoSwitchStrategyFEFO,
+			ExecutionMode:     spi.AutoSwitchExecTurnBoundary,
+			AutoResumeEnabled: &resumeOn,
 		},
 		SmartRefresh: CodexSmartRefreshSettings{
 			Enabled:            true,
@@ -173,8 +171,7 @@ func NormalizeSettings(in Settings) Settings {
 		in.AutoSwitch.ScopeMode = "all"
 	}
 	in.AutoSwitch.SelectionStrategy = spi.NormalizeAutoSwitchSelectionStrategy(in.AutoSwitch.SelectionStrategy)
-	in.AutoSwitch.ExecutionMode = spi.NormalizeAutoSwitchExecutionMode(in.AutoSwitch.ExecutionMode, in.AutoSwitch.RestartOnAutoSwitch)
-	in.AutoSwitch.RestartOnAutoSwitch = in.AutoSwitch.ExecutionMode != spi.AutoSwitchExecHotSwap
+	in.AutoSwitch.ExecutionMode = spi.NormalizeAutoSwitchExecutionMode(in.AutoSwitch.ExecutionMode)
 	if in.AutoSwitch.AutoResumeEnabled == nil {
 		on := true
 		in.AutoSwitch.AutoResumeEnabled = &on

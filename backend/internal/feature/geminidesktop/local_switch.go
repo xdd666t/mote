@@ -358,11 +358,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	authPath := filepath.Join(root, "Data", alias, "auth")
 
 	label := spi.NonEmptyOr(acc.DisplayName, spi.NonEmptyOr(pl.Email, acc.Identity))
-	cfgSettings := p.loadSettings(ctx)
-	wantRestart := cfgSettings.RestartOnSwitch
-	if opts.RestartClient != nil {
-		wantRestart = *opts.RestartClient
-	}
+	wantRestart := opts.ShouldRestartClient()
 
 	taskID := "switch-geminidesktop-" + spi.RandomHex(4)
 	var snapID string

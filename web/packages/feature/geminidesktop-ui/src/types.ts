@@ -49,5 +49,4 @@ export interface GeminiDesktopSettings {
     readonly threshold: number;
     readonly scopeMode?: string;
   };
-  readonly restartOnSwitch?: boolean;
 }

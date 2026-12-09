@@ -437,7 +437,7 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 	p.svc.SwitchSafety.EmitStage(taskID, 1, 3, label, "留存 ZCode 凭据快照")
 	snapID := p.svc.SwitchSafety.CaptureSnapshot(PlatformID, []string{credsPath, cfgPath, settingsPath}, nil)
 
-	shouldRestart := opts.RestartClient != nil && *opts.RestartClient
+	shouldRestart := opts.ShouldRestartClient()
 	if shouldRestart {
 		p.svc.SwitchSafety.EmitStage(taskID, 2, 3, label, "正在关闭运行中的 ZCode")
 		_ = p.StopClient(ctx, "")

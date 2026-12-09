@@ -42,7 +42,6 @@ export const CodeBuddyAccountCard: React.FC<{
   const tone = q?.isUnlimited ? "success" : quotaTone(pct);
   const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
   const isSwitching = Boolean(ctx.busySwitch);
-  const restartOnSwitch = ctx.restartOnSwitch !== false;
   const hasReauthAction = Boolean(account.requiresReauth && ctx.onReauth);
   const alertMessage =
     account.requiresReauth || account.quotaError ? account.quotaError || account.reauthReason : undefined;
@@ -154,11 +153,7 @@ export const CodeBuddyAccountCard: React.FC<{
         isActive={ctx.isActive}
         isSwitching={isSwitching}
         isRefreshing={isRefreshing}
-        switchTitle={
-          restartOnSwitch
-            ? `切到此 ${partLabel} 账号并重启客户端`
-            : `切到此 ${partLabel} 账号`
-        }
+        switchTitle={`切到此 ${partLabel} 账号并重启客户端`}
         switchDisabled={isSwitching}
         onSwitch={ctx.onSwitch}
         onOpenLaunchOptions={() => ctx.onOpenLaunch(rawIdentity)}

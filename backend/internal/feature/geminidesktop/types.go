@@ -85,14 +85,12 @@ type Quota struct {
 }
 
 type Settings struct {
-	AutoSwitch      spi.PercentAutoSwitchConfig `json:"autoSwitch"`
-	RestartOnSwitch bool                        `json:"restartOnSwitch"`
+	AutoSwitch spi.PercentAutoSwitchConfig `json:"autoSwitch"`
 }
 
 func DefaultSettings() Settings {
 	return Settings{
-		AutoSwitch:      spi.DefaultPercentAutoSwitchConfig(),
-		RestartOnSwitch: true,
+		AutoSwitch: spi.DefaultPercentAutoSwitchConfig(),
 	}
 }
 

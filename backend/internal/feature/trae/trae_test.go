@@ -74,8 +74,7 @@ func TestTraeByteCryptoDeviceProofQuotaAndSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	restart := false
-	res, err := rt.SwitchAccount(ctx, PlatformID, acc.ID, spi.SwitchOptions{RestartClient: &restart})
+	res, err := rt.SwitchAccount(ctx, PlatformID, acc.ID, spi.SwitchOptions{})
 	if err != nil || res.WrittenTarget == "" {
 		t.Fatalf("SwitchAccount: res=%+v err=%v", res, err)
 	}
@@ -220,8 +219,7 @@ func TestTraeRegionNormalizeCookieRefreshAndScopeNormalize(t *testing.T) {
 	storagePath := plug.storagePathForVariant(VariantCN)
 	_ = os.MkdirAll(filepath.Dir(storagePath), 0o700)
 	_ = os.WriteFile(storagePath, []byte(`{"unrelatedSetting":"keepMe"}`), 0o600)
-	restart := false
-	if _, err := plug.SwitchAccount(ctx, acc, spi.SwitchOptions{RestartClient: &restart}); err != nil {
+	if _, err := plug.SwitchAccount(ctx, acc, spi.SwitchOptions{}); err != nil {
 		t.Fatalf("SwitchAccount failed: %v", err)
 	}
 	rawStorage, _ := os.ReadFile(storagePath)

@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	adaptiveGuardTickInterval    = 30 * time.Second
-	adaptiveGuardCriticalWindow  = 60 * time.Second
-	adaptiveGuardMidWindow       = 3 * time.Minute
+	adaptiveGuardTickInterval    = 15 * time.Second
+	adaptiveGuardCriticalWindow  = 30 * time.Second
+	adaptiveGuardMidWindow       = 2 * time.Minute
 	adaptiveGuardHealthyWindow   = 10 * time.Minute
 	adaptiveGuardCriticalMargin  = 15
 	adaptiveGuardMidPctCeiling   = 50
@@ -101,6 +101,19 @@ func (c *Coordinator) TickAdaptiveAutoGuardRefresh(ctx context.Context) int {
 		}
 
 		interval := computeAdaptiveGuardInterval(proj.RemainingPct, threshold)
+		// 非实时推算平台进入黄区（余量 ≤ 阈值+15%）时同样提前预热备用号，消除切号关键路径网络 RTT。
+		if proj.RemainingPct != nil && *proj.RemainingPct <= threshold+adaptiveGuardCriticalMargin {
+			if accs, lErr := c.repo.ListAccounts(ctx, plat); lErr == nil && len(accs) >= 2 {
+				insp := c.inspectPlatformAutoGuard(ctx, plug, accs, activeID, nowMs)
+				if insp.Enabled && len(insp.RankedCandidates) > 0 {
+					cids := make([]string, len(insp.RankedCandidates))
+					for i, cand := range insp.RankedCandidates {
+						cids[i] = cand.ID
+					}
+					c.TriggerStandbyPrewarm(plat, cids, c.loadGuardTunables(ctx, plat).FailQuarantineMinutes)
+				}
+			}
+		}
 		key := plat + ":" + activeID
 		c.guardRefreshMu.Lock()
 		last, seen := c.guardRefreshLast[key]

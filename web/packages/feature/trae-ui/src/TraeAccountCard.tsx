@@ -65,7 +65,6 @@ export const TraeAccountCard: React.FC<{
   const isRefreshing = Boolean(ctx.busyRefresh || ctx.isBusy);
   const isSwitching = Boolean(ctx.busySwitch);
   const isCheckingIn = Boolean(ctx.busyCheckin);
-  const restartOnSwitch = ctx.restartOnSwitch !== false;
   const hasReauthAction = Boolean(account.requiresReauth && ctx.onReauth);
   const alertMessage =
     account.requiresReauth || account.quotaError || p.statusReason
@@ -192,12 +191,8 @@ export const TraeAccountCard: React.FC<{
         isRefreshing={isRefreshing}
         switchTitle={
           ctx.isActive
-            ? restartOnSwitch
-              ? "当前已是此账号，点击可再次切号并重启 Trae"
-              : "当前已是此账号，点击可重新写入凭据"
-            : restartOnSwitch
-              ? "切到此账号并重启 Trae"
-              : "切到此账号"
+            ? "当前已是此账号，点击可再次切号并重启 Trae"
+            : "切到此账号并重启 Trae"
         }
         switchDisabled={isSwitching}
         onSwitch={ctx.onSwitch}

@@ -169,8 +169,7 @@ func TestCopilotSwitchAndImportLocalRoundtrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restart := false
-	res, err := plug.SwitchAccount(context.Background(), acc, spi.SwitchOptions{RestartClient: &restart})
+	res, err := plug.SwitchAccount(context.Background(), acc, spi.SwitchOptions{})
 	if err != nil {
 		t.Fatalf("SwitchAccount failed: %v", err)
 	}

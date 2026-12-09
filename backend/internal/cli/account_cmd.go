@@ -318,8 +318,8 @@ func FetchAccountQuota(ctx context.Context, dataDir, platform, accountID string,
 	}, nil
 }
 
-// PerformAccountSwitch 通过本机运行中 Mote 守护进程执行安全切号（自动走快照备份与锁保护）。
-func PerformAccountSwitch(ctx context.Context, dataDir, platform, accountID, target string, restartClient *bool) (spi.SwitchResult, error) {
+// PerformAccountSwitch 通过本机运行中 Mote 守护进程执行安全重启切号（自动走快照备份与锁保护）。
+func PerformAccountSwitch(ctx context.Context, dataDir, platform, accountID, target string) (spi.SwitchResult, error) {
 	cleanPlatform := strings.ToLower(strings.TrimSpace(platform))
 	cleanID := strings.TrimSpace(accountID)
 	if cleanPlatform == "" || cleanID == "" {
@@ -338,11 +338,10 @@ func PerformAccountSwitch(ctx context.Context, dataDir, platform, accountID, tar
 	}
 	var res spi.SwitchResult
 	err = client.Call(ctx, "ai.switchAccount", spi.SwitchOptions{
-		Platform:      cleanPlatform,
-		AccountID:     cleanID,
-		RestartClient: restartClient,
-		Target:        strings.TrimSpace(target),
-		Trigger:       "cli",
+		Platform:  cleanPlatform,
+		AccountID: cleanID,
+		Target:    strings.TrimSpace(target),
+		Trigger:   "cli",
 	}, &res)
 	if err != nil {
 		return spi.SwitchResult{}, err
@@ -391,7 +390,7 @@ func RunAccountCommand(args []string, stdout, stderr io.Writer) int {
   mote-cli account platforms [--data-dir <dir>] [--json]
   mote-cli account list <platform> [--data-dir <dir>] [--json]
   mote-cli account quota <platform> <account-id> [--refresh] [--data-dir <dir>] [--json]
-  mote-cli account switch <platform> <account-id> [--launch|--no-launch] [--target <variant>] [--data-dir <dir>] [--json]`)
+  mote-cli account switch <platform> <account-id> [--target <variant>] [--data-dir <dir>] [--json]`)
 		return 0
 	}
 	sub := strings.ToLower(strings.TrimSpace(args[0]))
@@ -477,18 +476,10 @@ func RunAccountCommand(args []string, stdout, stderr io.Writer) int {
 
 	case "switch":
 		if len(flags.Positionals) < 2 {
-			fmt.Fprintln(stderr, "[mote-cli account switch] 用法: mote-cli account switch <platform> <account-id> [--launch|--no-launch] [--target <variant>] [--json]")
+			fmt.Fprintln(stderr, "[mote-cli account switch] 用法: mote-cli account switch <platform> <account-id> [--target <variant>] [--json]")
 			return 2
 		}
-		var restart *bool
-		if flags.Bools["launch"] {
-			v := true
-			restart = &v
-		} else if flags.Bools["no-launch"] {
-			v := false
-			restart = &v
-		}
-		res, err := PerformAccountSwitch(ctx, dataDir, flags.Positionals[0], flags.Positionals[1], flags.Strings["target"], restart)
+		res, err := PerformAccountSwitch(ctx, dataDir, flags.Positionals[0], flags.Positionals[1], flags.Strings["target"])
 		if err != nil {
 			fmt.Fprintf(stderr, "[mote-cli account switch] %v\n", err)
 			return 1

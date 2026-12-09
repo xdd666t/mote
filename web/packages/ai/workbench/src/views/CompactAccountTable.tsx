@@ -44,7 +44,6 @@ export interface CompactAccountTableProps {
   readonly busyRefreshKey: string | null;
   readonly busySwitchKey: string | null;
   readonly busyCheckinId: string | null;
-  readonly restartOnSwitch?: boolean;
   readonly hideSelection?: boolean;
   readonly onReorder?: (platform: string, orderedIds: string[]) => void;
   readonly onToggleSelect: (platform: string, id: string) => void;
@@ -69,7 +68,6 @@ export const CompactAccountTable: React.FC<CompactAccountTableProps> = ({
   busyRefreshKey,
   busySwitchKey,
   busyCheckinId,
-  restartOnSwitch = true,
   hideSelection = false,
   onReorder,
   onToggleSelect,
@@ -249,12 +247,8 @@ export const CompactAccountTable: React.FC<CompactAccountTableProps> = ({
                         type="button"
                         title={
                           row.isActive
-                            ? restartOnSwitch
-                              ? "当前已是此账号，点击可再次切号并重启客户端"
-                              : "当前已是此账号，点击可重新写入凭据"
-                            : restartOnSwitch
-                              ? "切到此账号并重启客户端"
-                              : "切到此账号"
+                            ? "当前已是此账号，点击可再次切号并重启客户端"
+                            : "切到此账号并重启客户端"
                         }
                         disabled={switching}
                         onClick={() => onSwitch(row.platform, row.id)}

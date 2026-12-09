@@ -15,7 +15,7 @@ func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount
 // InspectAutoGuard 输出 WorkBuddy 自动切号的完整权威评估（严格隔离国内版/国际版分区 + 积分阈值 + 异常故障接管）。
 func (p *Plugin) InspectAutoGuard(ctx context.Context, accs []spi.StoredAccount, activeID string, nowMs int64) spi.AutoGuardInspection {
 	cfg := p.loadSettings(ctx).Alert
-	execMode := spi.NormalizeAutoSwitchExecutionMode(cfg.ExecutionMode, cfg.RestartOnAutoSwitch)
+	execMode := spi.NormalizeAutoSwitchExecutionMode(cfg.ExecutionMode)
 	insp := spi.AutoGuardInspection{
 		Enabled:           cfg.AutoSwitchEnabled,
 		ExecutionMode:     execMode,
@@ -172,7 +172,6 @@ func (p *Plugin) InspectAutoGuard(ctx context.Context, accs []spi.StoredAccount,
 		CandidateID:       ranked[0],
 		CandidateIDs:      ranked,
 		Reason:            reason,
-		Restart:           execMode != spi.AutoSwitchExecHotSwap,
 		ExecutionMode:     execMode,
 		Urgent:            urgent,
 		ActiveAbnormal:    activeAbnormal,

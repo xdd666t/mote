@@ -53,8 +53,7 @@ type Quota struct {
 }
 
 type Settings struct {
-	RestartOnSwitch  bool `json:"restartOnSwitch"`
-	DefaultRangeDays int  `json:"defaultRangeDays"`
+	DefaultRangeDays int `json:"defaultRangeDays"`
 }
 
 type ProviderInstanceView struct {
@@ -104,7 +103,6 @@ type UsageSummaryResponse struct {
 
 func DefaultSettings() Settings {
 	return Settings{
-		RestartOnSwitch:  true,
 		DefaultRangeDays: 30,
 	}
 }

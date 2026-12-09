@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +15,8 @@ import (
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
+	"mote/backend/internal/ai/usage"
+	"mote/backend/internal/core/process"
 )
 
 func pbVarintBytes(fieldNum uint32, val uint64) []byte {
@@ -166,14 +171,16 @@ func BenchmarkAGIncrementalDBRead_vs_FullScan(b *testing.B) {
 	}
 	_ = tx.Commit()
 
-	_, _, cur, _, ok := readConversationDBIncremental(dbPath, "conv-bench", nil)
+	sc := newConvDBScanner("", "", true)
+	defer sc.CloseAllROConns()
+	_, _, cur, _, _, ok := sc.readConversationDBIncremental(dbPath, "conv-bench", nil)
 	if !ok || cur == nil {
 		b.Fatalf("failed to warm incremental cursor")
 	}
 
 	b.Run("Incremental_WhereIdxGt", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
-			_, _, _, _, ok := readConversationDBIncremental(dbPath, "conv-bench", cur)
+			_, _, _, _, _, ok := sc.readConversationDBIncremental(dbPath, "conv-bench", cur)
 			if !ok {
 				b.Fatalf("incremental failed")
 			}
@@ -187,4 +194,201 @@ func BenchmarkAGIncrementalDBRead_vs_FullScan(b *testing.B) {
 			}
 		}
 	})
+}
+
+func TestAntigravityB1LastReconcileKeyAndB2FloorClampUrgent(t *testing.T) {
+	p, _, _ := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+	_ = p.svc.Store.SavePlatformSettings(ctx, hostenv.MustMarshalJSON(Settings{
+		AutoSwitch: AutoSwitchConfig{
+			AutoSwitchEnabled: true,
+			ClaudeEnabled:     true,
+			ClaudeThreshold:   15,
+			GeminiEnabled:     true,
+			GeminiThreshold:   15,
+			ScopeMode:         "all",
+		},
+	}))
+	nowMs := time.Now().UnixMilli()
+	remRemote := 0.30
+	remProj := 0.01
+	remotePct := 30
+
+	// 1. 修复 B2：FloorClampPct=1% 钳制后 Percentage=1（非 0），但 FloorClamped=true 且 rawPct=0%，必须置 Urgent=true！
+	acc := spi.StoredAccount{
+		ID: "ag_acc_1", Platform: PlatformID, Identity: "user1@gmail.com",
+		Quota: hostenv.MustMarshalJSON(Quota{
+			SubscriptionTier: "PRO",
+			UpdatedAt:        nowMs - 60_000,
+			Buckets: []QuotaBucket{
+				{
+					Key: "claude:5h", Group: "claude", Period: "5h", Label: "Claude · 5h",
+					Percentage: 1, RemainingFraction: &remProj,
+					RemotePercentage: &remotePct, RemoteFraction: &remRemote,
+					Live: &spi.LiveQuotaWindowMeta{
+						Projected:        true,
+						AnchorPercentage: 30,
+						AnchorFraction:   0.30,
+						AnchorAtMs:       nowMs - 60_000,
+						EstimatedDropPct: 30.5,
+						FloorClamped:     true,
+						BudgetUsd:        15,
+						BudgetConfidence: "high",
+					},
+				},
+			},
+		}),
+	}
+	// 2. 修复 B1：使用与 live_quota.go 相同的 acc.ID+"::"+b.Key 写入 >2% 对账漂移 -> 必须阻止 HighConfidenceDirect！
+	p.setReconcile(acc.ID+"::claude:5h", usage.LiveReconcileRecord{
+		AtMs: nowMs - 10_000, CorrectionDeltaPct: 4.5, Kind: "aligned",
+	})
+	pre := p.InspectPreGuardState(ctx, acc, nowMs)
+	if !pre.Needed || !pre.Urgent {
+		t.Fatalf("expected FloorClamped rawPct<=0 to set Needed=true & Urgent=true, got %+v", pre)
+	}
+	if pre.HighConfidenceDirect {
+		t.Fatalf("expected drift 4.5%% on acc.ID::bucket key to block HighConfidenceDirect, got %+v", pre)
+	}
+
+	// 将漂移修正到 <= 2% 后，HighConfidenceDirect 放行。
+	p.setReconcile(acc.ID+"::claude:5h", usage.LiveReconcileRecord{
+		AtMs: nowMs - 5_000, CorrectionDeltaPct: 0.8, Kind: "aligned",
+	})
+	pre2 := p.InspectPreGuardState(ctx, acc, nowMs)
+	if !pre2.HighConfidenceDirect {
+		t.Fatalf("expected low drift 0.8%% to allow HighConfidenceDirect, got %+v", pre2)
+	}
+}
+
+func TestAntigravityB3ClaudePoolPriorAndFastVerifyHTTP2(t *testing.T) {
+	if got := priorTierBudgetUsd("PRO", "5h", "claude"); got != 15 {
+		t.Fatalf("expected PRO claude 5h prior=$15, got $%.2f", got)
+	}
+	if got := priorTierBudgetUsd("PRO", "weekly", "claude"); got != 60 {
+		t.Fatalf("expected PRO claude weekly prior=$60, got $%.2f", got)
+	}
+	if got := priorTierBudgetUsd("PRO", "5h", "gemini"); got != 30 {
+		t.Fatalf("expected PRO gemini 5h prior=$30, got $%.2f", got)
+	}
+
+	p, _, _ := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+
+	var httpCalls atomic.Int32
+	var cliCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1internal:retrieveUserQuotaSummary" {
+			httpCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"groups":[{"buckets":[{"bucketId":"3p-5h","window":"5h","remainingFraction":0.42,"resetTime":"2099-01-01T00:00:00Z"}]}]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	p.DailyURL = srv.URL
+	p.AgyBinaryOverride = "mock-agy"
+	p.AgyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
+		cliCalls.Add(1)
+		if len(args) > 0 && args[0] == "--version" {
+			return process.CaptureResult{Stdout: []byte("agy 1.5.22\n"), ExitCode: 0}, nil
+		}
+		return process.CaptureResult{ExitCode: 1, Stderr: []byte("cli should not be called in non-strict fast verify")}, nil
+	}
+
+	acc := spi.StoredAccount{
+		ID: "ag_http2", Platform: PlatformID, Identity: "fast@gmail.com",
+		CredentialsSealed: p.sealCredentials(Credentials{AccessToken: "ya29.valid", RefreshToken: "1//ref"}),
+		Payload:           hostenv.MustMarshalJSON(Payload{TokenExpirySec: time.Now().Unix() + 3600}),
+		Quota:             hostenv.MustMarshalJSON(Quota{SubscriptionTier: "PRO", UpdatedAt: time.Now().UnixMilli() - 60_000}),
+	}
+
+	// 1. 默认未开 StrictCLIMode：WithAutoVerifyRefresh 必须直连 HTTP/2 retrieveUserQuotaSummary，零 agy CLI 调用！
+	mut, err := p.RefreshAccount(spi.WithAutoVerifyRefresh(ctx), acc, false)
+	if err != nil {
+		t.Fatalf("fast HTTP/2 autoVerify failed: %v", err)
+	}
+	if httpCalls.Load() != 1 || cliCalls.Load() != 0 {
+		t.Fatalf("expected 1 HTTP/2 call & 0 CLI calls, got http=%d cli=%d", httpCalls.Load(), cliCalls.Load())
+	}
+	gotQ, ok := hostenv.UnmarshalJSON[Quota](mut.Quota)
+	if !ok || len(gotQ.Buckets) != 1 || gotQ.Buckets[0].Percentage != 42 || gotQ.SubscriptionTier != "PRO" {
+		t.Fatalf("unexpected fast HTTP/2 quota result: %+v", gotQ)
+	}
+
+	// 2. 开启 StrictCLIMode 后：WithAutoVerifyRefresh 必须跳过 HTTP/2 直连，严格走 agy CLI！
+	_ = p.svc.Store.SavePlatformSettings(ctx, hostenv.MustMarshalJSON(Settings{StrictCLIMode: true}))
+	_, _ = p.RefreshAccount(spi.WithAutoVerifyRefresh(ctx), acc, false)
+	if httpCalls.Load() != 1 || cliCalls.Load() == 0 {
+		t.Fatalf("expected StrictCLIMode to bypass HTTP/2 and invoke agy CLI, got http=%d cli=%d", httpCalls.Load(), cliCalls.Load())
+	}
+}
+
+func TestAntigravityStepsStatusAndErrorDetailsSniffing(t *testing.T) {
+	p, _, root := newTestAntigravityPlugin(t)
+	dbPath := filepath.Join(root, ".gemini", "antigravity", "conversations", "conv-status-1.db")
+	if err := osMkdirParent(dbPath); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	_, _ = db.Exec(`CREATE TABLE steps (idx INTEGER PRIMARY KEY, status INTEGER, metadata BLOB, error_details TEXT);`)
+	_, _ = db.Exec(`CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);`)
+	_, _ = db.Exec(`INSERT INTO steps (idx, status, metadata, error_details) VALUES (0, 2, X'', '')`)
+
+	nowMs := time.Now().UnixMilli()
+	sig1 := p.OnLocalActivity(context.Background(), []string{dbPath}, nowMs)
+	if !sig1.TurnInProgress || sig1.TurnCompleted {
+		t.Fatalf("expected status=2 (RUNNING) -> TurnInProgress=true, got %+v", sig1)
+	}
+
+	// 单步完成 (status: 2 -> 3) -> 黄金单步切点信号！
+	_, _ = db.Exec(`UPDATE steps SET status = 3 WHERE idx = 0`)
+	sig2 := p.OnLocalActivity(context.Background(), []string{dbPath}, nowMs+500)
+	if sig2.TurnInProgress || !sig2.TurnCompleted {
+		t.Fatalf("expected status 2->3 -> TurnCompleted=true, got %+v", sig2)
+	}
+
+	// error_details 写入 RESOURCE_EXHAUSTED -> 即使未写 gen_metadata 也立刻捕获 RateLimitHit！
+	_, _ = db.Exec(`INSERT INTO steps (idx, status, metadata, error_details) VALUES (1, 4, X'', 'HTTP 429 RESOURCE_EXHAUSTED')`)
+	sig3 := p.OnLocalActivity(context.Background(), []string{dbPath}, nowMs+1000)
+	if !sig3.RateLimitHit {
+		t.Fatalf("expected steps.error_details 429 to set RateLimitHit=true, got %+v", sig3)
+	}
+}
+
+func TestAntigravityVerifyNativeRestartResumeRunningVsIdle(t *testing.T) {
+	p, _, root := newTestAntigravityPlugin(t)
+	sumPath := filepath.Join(root, ".gemini", "antigravity", "conversation_summaries.db")
+	if err := osMkdirParent(sumPath); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(sumPath))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	_, _ = db.Exec(`CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, status TEXT, step_count INTEGER, not_fully_idle INTEGER, killed INTEGER);`)
+	_, _ = db.Exec(`INSERT INTO conversation_summaries VALUES ('conv-running', 'CASCADE_RUN_STATUS_RUNNING', 18, 1, 0)`)
+	_, _ = db.Exec(`INSERT INTO conversation_summaries VALUES ('conv-idle', 'CASCADE_RUN_STATUS_IDLE', 12, 0, 0)`)
+
+	resumed, idle, detail := p.verifyNativeRestartResume(context.Background(), &spi.TaskResumeContext{
+		SessionID:    "conv-running",
+		LastProgress: "step=15|status=CASCADE_RUN_STATUS_RUNNING",
+	}, 600*time.Millisecond)
+	if !resumed || idle {
+		t.Fatalf("expected RUNNING conversation to confirm native resume, got resumed=%v idle=%v detail=%q", resumed, idle, detail)
+	}
+
+	resumed2, idle2, detail2 := p.verifyNativeRestartResume(context.Background(), &spi.TaskResumeContext{
+		SessionID:    "conv-idle",
+		LastProgress: "step=12|status=CASCADE_RUN_STATUS_RUNNING",
+	}, 200*time.Millisecond)
+	if resumed2 || !idle2 {
+		t.Fatalf("expected IDLE conversation to report resumed=false & observedIdle=true (no fake success!), got resumed=%v idle=%v detail=%q", resumed2, idle2, detail2)
+	}
 }

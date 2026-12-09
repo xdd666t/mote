@@ -14,6 +14,7 @@ import (
 const (
 	MinAutoAccountRefreshInterval      = 5 * time.Minute
 	MinForegroundActiveRefreshInterval = 60 * time.Second
+	MinAdaptiveGuardRefreshInterval    = 30 * time.Second
 	MaxRiskBackoffDuration             = 30 * time.Minute
 )
 
@@ -109,13 +110,13 @@ func (g *RiskGuardState) MarkForegroundRefreshAttempt(platformID, accountID stri
 }
 
 // CanAdaptiveGuardRefresh 检查自适应自动切号守卫是否允许执行活跃号刷新：
-// 严格遵守平台级与账号级限流退避（429/风控绝不旁路），允许在低额临界区下探至 60s 间隔。
+// 严格遵守平台级与账号级限流退避（429/风控绝不旁路），允许在低额临界区下探至 30s 间隔。
 func (g *RiskGuardState) CanAdaptiveGuardRefresh(platformID, accountID string, now time.Time, minInterval time.Duration) (bool, string) {
 	if g == nil {
 		return true, ""
 	}
-	if minInterval < MinForegroundActiveRefreshInterval {
-		minInterval = MinForegroundActiveRefreshInterval
+	if minInterval < MinAdaptiveGuardRefreshInterval {
+		minInterval = MinAdaptiveGuardRefreshInterval
 	}
 	plat := strings.ToLower(strings.TrimSpace(platformID))
 	key := g.accountKey(plat, accountID)

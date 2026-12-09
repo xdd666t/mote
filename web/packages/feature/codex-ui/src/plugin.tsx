@@ -60,10 +60,6 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
   cliInstanceLabel: "Codex CLI",
   supportsExtensionsIsolation: false,
   launchRestartDesc: "写入 auth.json（及 WSL 联动目录）并重启 Codex Desktop / MSIX 客户端",
-  launchWriteOnlyDesc: (platformSettings) =>
-    Boolean((platformSettings as CodexSettings | undefined)?.syncWsl)
-      ? "仅写入 auth.json 并同步至已配置的 WSL 目录，不重启客户端进程"
-      : "仅写入本机 auth.json 凭据，不重启客户端进程",
   launchCliCommand: "codex",
   refreshProfileTags: ["Wham 5h / 7d 配额", "本地推算", "消费触发", "套餐过滤"],
   refreshTransportDesc:

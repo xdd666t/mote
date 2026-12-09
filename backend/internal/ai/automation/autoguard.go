@@ -72,7 +72,7 @@ func (c *Coordinator) consumeResumeRelayBudget(platformID, workspaceDir string, 
 
 // EvaluateAutoGuard 评估指定平台的自动切号守卫：
 // 支持平台自定义 AutoGuardInspectCapable / AutoGuardCapable，否则走全平台统一的百分比+严格分区隔离+FEFO评估器；
-// 支持三级无感执行（未开 GUI 自动热切 / 回合边界优雅切号 / 极速重启）、有序多候选 Failover 与失败候选临时隔离。
+// 统一采用极速重启切号闭环（单步边界极速重启 / 立即极速重启；客户端未运行时静默同步凭据不弹窗）、有序多候选 Failover 与失败候选临时隔离。
 func (c *Coordinator) EvaluateAutoGuard(ctx context.Context, platformID string) {
 	if c == nil || c.host == nil || c.repo == nil {
 		return
@@ -106,7 +106,7 @@ func (c *Coordinator) inspectPlatformAutoGuard(ctx context.Context, plug spi.Pla
 	if custom, ok := plug.(spi.AutoGuardCapable); ok {
 		dec := custom.EvaluateAutoGuard(ctx, accs, activeID, nowMs)
 		enabled, _ := extractAutoSwitchGuardSpec(c.repo.GetPlatformSettings(ctx, plat))
-		execMode := spi.NormalizeAutoSwitchExecutionMode(dec.ExecutionMode, dec.Restart)
+		execMode := spi.NormalizeAutoSwitchExecutionMode(dec.ExecutionMode)
 		return spi.AutoGuardInspection{
 			Enabled:           enabled,
 			ExecutionMode:     execMode,
@@ -166,17 +166,15 @@ func (c *Coordinator) executeAutoSwitchDecision(ctx context.Context, plug spi.Pl
 		return
 	}
 
-	execMode := spi.NormalizeAutoSwitchExecutionMode(dec.ExecutionMode, dec.Restart)
-	guiRunning, guiKnown := c.isPlatformGUIRunning(ctx, plat)
-	// 智能运行态感知：若本机 GUI 客户端未运行，自动降级为 Tier-1 免重启热切（<50ms），绝不凭空拉起 2.5GB 桌面窗口。
-	effectiveRestart := execMode != spi.AutoSwitchExecHotSwap && dec.Restart
-	if guiKnown && !guiRunning {
-		effectiveRestart = false
-	}
+	execMode := spi.NormalizeAutoSwitchExecutionMode(dec.ExecutionMode)
+	guiRunning, guiKnown := c.isPlatformGUIRunningFresh(ctx, plat)
+	// 自动切号若本机 GUI 客户端未运行，则仅静默写盘同步凭据而不凭空拉起桌面窗口；
+	// 只要 GUI 正在运行，一律执行完整极速停启。
+	autoIdleWriteOnly := guiKnown && !guiRunning
 
-	// Tier-2 回合边界优雅切号：GUI 正在运行 + 非归零/非 429/非死号 + 当前有 AI 回合进行中 -> 挂起等待回合结束（上限 45s）。
+	// 单步边界极速重启：GUI 正在运行 + 非紧急/非 429/非死号 + 当前有单步进行中 -> 挂起等待当前单步结束（上限 8s）。
 	if execMode == spi.AutoSwitchExecTurnBoundary &&
-		effectiveRestart &&
+		!autoIdleWriteOnly &&
 		!dec.Urgent &&
 		!dec.ActiveAbnormal &&
 		c.isTurnInProgress(plat, nowMs) {
@@ -209,13 +207,12 @@ func (c *Coordinator) executeAutoSwitchDecision(ctx context.Context, plug spi.Pl
 			continue
 		}
 		attempted++
-		restart := effectiveRestart
 		opts := spi.SwitchOptions{
-			Platform:      plat,
-			AccountID:     cid,
-			Trigger:       "auto",
-			AutoReason:    dec.Reason,
-			RestartClient: &restart,
+			Platform:          plat,
+			AccountID:         cid,
+			Trigger:           "auto",
+			AutoReason:        dec.Reason,
+			AutoIdleWriteOnly: autoIdleWriteOnly,
 		}
 		swRes, swErr := c.host.SwitchAccount(ctx, plat, cid, opts)
 		if swErr != nil {

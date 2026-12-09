@@ -87,7 +87,6 @@ export interface WorkBuddyAlertConfig extends AutoSwitchGuardTunables {
   readonly scopeMode: "all" | "group" | "selected";
   readonly candidateGroupId?: string;
   readonly candidateAccountIds?: readonly string[];
-  readonly restartOnAutoSwitch: boolean;
 }
 
 export interface WorkBuddySettings {

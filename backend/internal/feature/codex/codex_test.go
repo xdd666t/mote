@@ -48,8 +48,7 @@ func TestCodexPluginAPIKeySwitchAndRolloutScanner(t *testing.T) {
 		t.Fatalf("UpsertAPIKey: %v", err)
 	}
 
-	restart := false
-	res, err := rt.SwitchAccount(ctx, PlatformID, acc.ID, spi.SwitchOptions{RestartClient: &restart})
+	res, err := rt.SwitchAccount(ctx, PlatformID, acc.ID, spi.SwitchOptions{})
 	if err != nil {
 		t.Fatalf("SwitchAccount: %v", err)
 	}

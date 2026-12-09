@@ -198,12 +198,8 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 		}
 	}
 
-	gs := p.svc.Store.GetGlobalSettings(ctx)
 	cfg := p.loadSettings(ctx)
-	restartClient := gs.RestartOnSwitch
-	if opts.RestartClient != nil {
-		restartClient = *opts.RestartClient
-	}
+	restartClient := opts.ShouldRestartClient()
 
 	home := p.codexHomeDir()
 	authPath := p.authJSONPath()
@@ -238,7 +234,22 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 
 	restarted := false
 	useSpec := (strings.EqualFold(opts.Target, "specified") || (opts.Target == "" && cfg.RestartAppOnSwitch)) && cfg.SpecifiedAppPath != ""
+	var foreignFocusHWND uintptr
 	if restartClient {
+		if strings.EqualFold(strings.TrimSpace(opts.Trigger), "auto") && (p.svc.Host == nil || !p.svc.Host.IsolatedHost()) {
+			if hwnd, pid := process.CaptureForegroundWindow(); hwnd != 0 && pid != 0 {
+				isCodex := false
+				for _, cp := range process.FindPIDsByImageNames([]string{"Codex.exe", "codex.exe"}) {
+					if cp == pid {
+						isCodex = true
+						break
+					}
+				}
+				if !isCodex {
+					foreignFocusHWND = hwnd
+				}
+			}
+		}
 		if p.svc.SwitchSafety != nil {
 			p.svc.SwitchSafety.EmitStage(taskID, 2, 4, label, "正在完整关闭 Codex 客户端进程树")
 		}
@@ -420,6 +431,14 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 			warns = append(warns, lErr.Error())
 		} else {
 			restarted = true
+		}
+		if restarted && foreignFocusHWND != 0 {
+			go func(h uintptr) {
+				for _, delay := range []time.Duration{350 * time.Millisecond, 900 * time.Millisecond} {
+					time.Sleep(delay)
+					process.RestoreForegroundWindowIfAlive(h)
+				}
+			}(foreignFocusHWND)
 		}
 	}
 

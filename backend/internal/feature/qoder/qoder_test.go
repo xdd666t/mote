@@ -160,8 +160,7 @@ func TestQoderSwitchReconcileAndUsageScanner(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	restartFalse := false
-	res, err := plug.SwitchAccount(ctx, acc, spi.SwitchOptions{RestartClient: &restartFalse})
+	res, err := plug.SwitchAccount(ctx, acc, spi.SwitchOptions{})
 	if err != nil {
 		t.Fatalf("SwitchAccount failed: %v", err)
 	}

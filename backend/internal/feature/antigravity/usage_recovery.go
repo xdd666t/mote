@@ -297,7 +297,7 @@ func (p *Plugin) RebuildUsageCalibration(_ context.Context, accs []spi.StoredAcc
 				RemainingFraction: rFrac,
 				ResetTimeMs:       b.ResetAt,
 				WindowMs:          winMs,
-				PriorBudgetUsd:    priorTierBudgetUsd(tier, period),
+				PriorBudgetUsd:    priorTierBudgetUsd(tier, period, pool),
 				HistoryTruncated:  histTrunc,
 			}
 			est := p.calibrator.ReevaluateCycleCheckpoints(in, func(sMs, eMs int64) (float64, int64, int, int) {

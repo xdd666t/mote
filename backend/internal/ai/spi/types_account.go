@@ -294,15 +294,22 @@ type AccountMutation struct {
 }
 
 // SwitchOptions 描述切号入参。
+// 全系统统一采用重启切号模型：手动/托盘/CLI/MCP 切号默认始终停启或拉起目标客户端；
+// 后台自动切号仅在目标 GUI 运行中时执行停启，未运行时经 AutoIdleWriteOnly 静默同步凭据不弹窗。
 type SwitchOptions struct {
-	Platform      string `json:"platform"`
-	AccountID     string `json:"id"`
-	RestartClient *bool  `json:"restartClient,omitempty"`
-	Target        string `json:"target,omitempty"`
-	WorkDir       string `json:"workDir,omitempty"`
-	InstanceID    string `json:"instanceId,omitempty"`
-	Trigger       string `json:"trigger,omitempty"` // manual | auto | tray | floating
-	AutoReason    string `json:"autoReason,omitempty"`
+	Platform          string `json:"platform"`
+	AccountID         string `json:"id"`
+	Target            string `json:"target,omitempty"`
+	WorkDir           string `json:"workDir,omitempty"`
+	InstanceID        string `json:"instanceId,omitempty"`
+	Trigger           string `json:"trigger,omitempty"` // manual | auto | tray | floating | cli
+	AutoReason        string `json:"autoReason,omitempty"`
+	AutoIdleWriteOnly bool   `json:"-"`
+}
+
+// ShouldRestartClient 返回本次切号是否需要停启/拉起目标客户端。
+func (o SwitchOptions) ShouldRestartClient() bool {
+	return !o.AutoIdleWriteOnly
 }
 
 // SwitchResult 描述切号结果。

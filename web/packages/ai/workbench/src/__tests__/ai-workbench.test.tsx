@@ -104,7 +104,6 @@ const MOCK_SNAP: PlatformSnapshot = {
   wakeupTasks: [],
   platformSettings: {},
   globalSettings: {
-    restartOnSwitch: true,
     privacyMode: false,
     displayCurrency: "USD",
     pricingMode: "standard",
@@ -1065,7 +1064,7 @@ describe("@mote/ai-workbench", () => {
             platform: "demo",
             enabled: true,
             wouldTriggerNow: false,
-            plannedAction: "hot_swap",
+            plannedAction: "sync_idle_credentials",
             clientRunning: false,
             detectionMode: "realtime_watcher",
             nextCandidate: {
@@ -1124,7 +1123,7 @@ describe("@mote/ai-workbench", () => {
     // 点击演练按钮 -> 调用 ai.dryRunAutoSwitch 并展示内联结果横幅
     fireEvent.click(screen.getByTestId("guard-dryrun-btn"));
     const dryBanner = await screen.findByTestId("guard-dryrun-result");
-    expect(dryBanner.textContent).toContain("免重启热切");
+    expect(dryBanner.textContent).toContain("静默同步凭据不弹窗");
     expect(dryBanner.textContent).not.toContain("secret-bob@demo.test");
 
     // 展开高级护栏（OperationTrace 持久化）并设置 60s 冷却
@@ -1167,7 +1166,7 @@ describe("@mote/ai-workbench", () => {
     expect((await screen.findByTestId("resume-max-relays-5")).getAttribute("aria-pressed")).toBe("false");
 
     // 切换切号方式与选号策略后，验证此前保存的 cooldownSeconds & autoResumeMode 完整保留（B1 零配置覆盖回归）
-    fireEvent.click(await screen.findByTestId("guard-exec-hot_swap"));
+    fireEvent.click(await screen.findByTestId("guard-exec-immediate_restart"));
     fireEvent.click(await screen.findByTestId("guard-strategy-max_quota"));
     await waitFor(() => {
       expect(backend.call).toHaveBeenLastCalledWith(
@@ -1177,8 +1176,7 @@ describe("@mote/ai-workbench", () => {
           settings: expect.objectContaining({
             autoSwitch: expect.objectContaining({
               selectionStrategy: "max_quota",
-              executionMode: "hot_swap",
-              restartOnAutoSwitch: false,
+              executionMode: "immediate_restart",
               cooldownSeconds: 60,
               autoResumeEnabled: true,
               autoResumeMode: "handoff_only",

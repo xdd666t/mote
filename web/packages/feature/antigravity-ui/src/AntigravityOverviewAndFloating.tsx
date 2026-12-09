@@ -184,7 +184,6 @@ export const AntigravityAutoGuardSection: React.FC<{
         claudeThreshold,
         geminiThreshold,
         scopeMode: "all",
-        restartOnAutoSwitch: true,
         ...(autoSwitch ?? {}),
         ...patch,
       },

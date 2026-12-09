@@ -57,11 +57,7 @@ function readAutoSwitchRaw(settings: Record<string, unknown>): Record<string, un
 }
 
 function resolveExecutionMode(raw: Record<string, unknown>): AutoSwitchExecutionMode {
-  const mode = raw.executionMode;
-  if (mode === "hot_swap" || mode === "immediate_restart" || mode === "turn_boundary") {
-    return mode;
-  }
-  return raw.restartOnAutoSwitch === false ? "hot_swap" : "turn_boundary";
+  return raw.executionMode === "immediate_restart" ? "immediate_restart" : "turn_boundary";
 }
 
 function readAutoSwitchConfig(settings: Record<string, unknown>): PercentAutoSwitchConfig {
@@ -94,9 +90,9 @@ function formatEtaLabel(etaSeconds?: number): string {
 }
 
 function formatPlannedAction(action: string): string {
-  if (action === "hot_swap") return "免重启热切 (<50ms)";
-  if (action === "turn_boundary_wait") return "回合结束切（不打断当前生成）";
-  if (action === "immediate_restart") return "立即重启客户端";
+  if (action === "sync_idle_credentials") return "客户端未运行 · 静默同步凭据不弹窗";
+  if (action === "turn_boundary_wait") return "单步边界极速重启（≤8s，低额紧急抢切）";
+  if (action === "immediate_restart") return "立即极速重启客户端";
   return "不执行切号";
 }
 
@@ -479,7 +475,6 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
                   onChange={(nextMode) =>
                     patchSectionImmediate({
                       executionMode: nextMode,
-                      restartOnAutoSwitch: nextMode !== "hot_swap",
                     })
                   }
                 />
