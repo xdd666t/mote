@@ -308,6 +308,7 @@ func PackageMacOSAllCommand(repoRoot, archList, version string, forceUpdate, ski
 	if ver == "" {
 		ver, _ = ReadVersionName(repoRoot)
 	}
+	effectiveForce := forceUpdate || ReadForceUpdateFlag(repoRoot)
 	archs := splitArchList(archList, []string{"arm64", "amd64"})
 	tasks := make([]func() int, 0, len(archs))
 	for _, a := range archs {
@@ -320,7 +321,7 @@ func PackageMacOSAllCommand(repoRoot, archList, version string, forceUpdate, ski
 			}); code != 0 {
 				return code
 			}
-			return BuildUpdateBundleCommand(repoRoot, "darwin-"+arch, ver, "", forceUpdate)
+			return BuildUpdateBundleCommand(repoRoot, "darwin-"+arch, ver, "", effectiveForce)
 		})
 	}
 	return runParallelCodes(tasks...)
@@ -332,6 +333,7 @@ func PackageLinuxAllCommand(repoRoot, archList, version string, forceUpdate, ski
 	if ver == "" {
 		ver, _ = ReadVersionName(repoRoot)
 	}
+	effectiveForce := forceUpdate || ReadForceUpdateFlag(repoRoot)
 	archs := splitArchList(archList, []string{"amd64", "arm64"})
 	for _, arch := range archs {
 		if code := BuildLinuxBin(repoRoot, UnixBuildOptions{
@@ -350,7 +352,7 @@ func PackageLinuxAllCommand(repoRoot, archList, version string, forceUpdate, ski
 		tasks = append(tasks,
 			func() int { return BuildLinuxDeb(repoRoot, reuseOpts) },
 			func() int { return BuildLinuxRPM(repoRoot, reuseOpts) },
-			func() int { return BuildUpdateBundleCommand(repoRoot, "linux-"+arch, ver, "", forceUpdate) },
+			func() int { return BuildUpdateBundleCommand(repoRoot, "linux-"+arch, ver, "", effectiveForce) },
 		)
 		if arch == "amd64" {
 			tasks = append(tasks, func() int {

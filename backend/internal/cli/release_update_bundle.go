@@ -161,20 +161,20 @@ func buildMygoUpdateBundle(repoRoot, version, notes string, forceUpdate bool) ([
 	return buildMygoUpdateBundleForTarget(repoRoot, mygoUpdateTarget, filepath.Join(repoRoot, "dist", "windows"), version, notes, forceUpdate)
 }
 
-func resolveUpdateTargetSourceDir(repoRoot, target string) (string, string, error) {
+func resolveUpdateTargetSourceDir(repoRoot, target string) (string, string, bool, error) {
 	switch strings.ToLower(strings.TrimSpace(target)) {
 	case "windows-amd64":
-		return filepath.Join(repoRoot, "dist", "windows"), mygoUpdateEntryExe, nil
+		return filepath.Join(repoRoot, "dist", "windows"), mygoUpdateEntryExe, false, nil
 	case "darwin-arm64":
-		return filepath.Join(repoRoot, "dist", "macos-arm64", "Mote.app"), filepath.Join("Contents", "MacOS", "Mote"), nil
+		return filepath.Join(repoRoot, "dist", "macos-arm64", "Mote.app"), filepath.Join("Contents", "MacOS", "Mote"), true, nil
 	case "darwin-amd64":
-		return filepath.Join(repoRoot, "dist", "macos-amd64", "Mote.app"), filepath.Join("Contents", "MacOS", "Mote"), nil
+		return filepath.Join(repoRoot, "dist", "macos-amd64", "Mote.app"), filepath.Join("Contents", "MacOS", "Mote"), true, nil
 	case "linux-amd64":
-		return filepath.Join(repoRoot, "dist", "linux-amd64"), "mote", nil
+		return filepath.Join(repoRoot, "dist", "linux-amd64"), "mote", false, nil
 	case "linux-arm64":
-		return filepath.Join(repoRoot, "dist", "linux-arm64"), "mote", nil
+		return filepath.Join(repoRoot, "dist", "linux-arm64"), "mote", false, nil
 	default:
-		return "", "", fmt.Errorf("不支持的更新目标平台: %s（支持 windows-amd64 / darwin-arm64 / darwin-amd64 / linux-amd64 / linux-arm64）", target)
+		return "", "", false, fmt.Errorf("不支持的更新目标平台: %s（支持 windows-amd64 / darwin-arm64 / darwin-amd64 / linux-amd64 / linux-arm64）", target)
 	}
 }
 
@@ -184,12 +184,16 @@ func buildMygoUpdateBundleForTarget(repoRoot, target, sourceDir, version, notes 
 	if cleanTarget == "" {
 		cleanTarget = mygoUpdateTarget
 	}
-	defaultDir, entryRel, err := resolveUpdateTargetSourceDir(repoRoot, cleanTarget)
+	defaultDir, entryRel, preserveTopDir, err := resolveUpdateTargetSourceDir(repoRoot, cleanTarget)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(sourceDir) == "" {
 		sourceDir = defaultDir
+	}
+	sourceDir = filepath.Clean(sourceDir)
+	if strings.HasSuffix(strings.ToLower(sourceDir), ".app") {
+		preserveTopDir = true
 	}
 	if !fileExists(filepath.Join(sourceDir, entryRel)) {
 		return nil, fmt.Errorf("缺少 %s，请先构建目标平台 %s 产物", filepath.Join(sourceDir, entryRel), cleanTarget)
@@ -209,7 +213,7 @@ func buildMygoUpdateBundleForTarget(repoRoot, target, sourceDir, version, notes 
 	archiveName := fmt.Sprintf("Mote-%s-%s.tar.gz", version, cleanTarget)
 	manifestName := fmt.Sprintf("update-%s.json", cleanTarget)
 	archivePath := filepath.Join(outDir, archiveName)
-	size, digest, err := writeTarGz(archivePath, sourceDir)
+	size, digest, err := writeTarGz(archivePath, sourceDir, preserveTopDir)
 	if err != nil {
 		return nil, fmt.Errorf("生成更新归档失败 (%s): %w", cleanTarget, err)
 	}
@@ -330,8 +334,15 @@ func sha256FileHex(path string) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
-// writeTarGz 将 dir 下的全部文件按相对路径写入 gzip 压缩的 tar，返回归档大小与 SHA-256 摘要。
-func writeTarGz(archivePath, dir string) (int64, []byte, error) {
+// writeTarGz 将 dir 下的全部文件写入 gzip 压缩的 tar，返回归档大小与 SHA-256 摘要。
+// 当 preserveTopDir 为 true 时（macOS .app bundle），归档保留顶层目录名（如 Mote.app/...），
+// 以满足 mygo Updater stageBundle 对顶层单一 .app 目录的硬性校验。
+func writeTarGz(archivePath, dir string, preserveTopDir bool) (int64, []byte, error) {
+	cleanDir := filepath.Clean(dir)
+	baseDir := cleanDir
+	if preserveTopDir {
+		baseDir = filepath.Dir(cleanDir)
+	}
 	f, err := os.Create(archivePath)
 	if err != nil {
 		return 0, nil, err
@@ -339,16 +350,29 @@ func writeTarGz(archivePath, dir string) (int64, []byte, error) {
 	sum := sha256.New()
 	gz, _ := gzip.NewWriterLevel(io.MultiWriter(f, sum), gzip.DefaultCompression)
 	tw := tar.NewWriter(gz)
-	walkErr := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == dir {
+	walkErr := filepath.WalkDir(cleanDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
 			return err
+		}
+		if !preserveTopDir && p == cleanDir {
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(dir, p)
-		hdr, err := tar.FileInfoHeader(info, "")
+		rel, err := filepath.Rel(baseDir, p)
+		if err != nil {
+			return err
+		}
+		link := ""
+		if info.Mode()&fs.ModeSymlink != 0 {
+			link, err = os.Readlink(p)
+			if err != nil {
+				return err
+			}
+		}
+		hdr, err := tar.FileInfoHeader(info, link)
 		if err != nil {
 			return err
 		}

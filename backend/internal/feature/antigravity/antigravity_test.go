@@ -2,6 +2,8 @@ package antigravity
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -605,5 +607,158 @@ func TestAntigravityCLIAuthMarkersRedactionAndLoadCodeAssist401(t *testing.T) {
 	_, _, _, _, apiErr := p.loadCodeAssist(context.Background(), srv.URL, "ya29.expired", "", "u@gmail.com")
 	if apiErr == nil || apiErr.Code != http.StatusUnauthorized || apiErr.Reason != "UNAUTHENTICATED" {
 		t.Fatalf("expected 401 UNAUTHENTICATED from loadCodeAssist, got %+v", apiErr)
+	}
+}
+
+func TestMacOSAppBundleOAuthDiscoveryAndImportLocal(t *testing.T) {
+	p, rt, root := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+
+	// 1. 构造典型 macOS Antigravity.app 结构（Contents/Resources/app.asar + language_server_macos_arm）
+	appBundle := filepath.Join(root, "Applications", "Antigravity.app")
+	resDir := filepath.Join(appBundle, "Contents", "Resources")
+	binDir := filepath.Join(resDir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantCID := "123456789012-abcdefghijklmnopqrstuvwx" + ".apps.googleusercontent.com"
+	otherCID := "999999999999-zzzzzzzzzzzzzzzzzzzzzzzz" + ".apps.googleusercontent.com"
+	badSecret := "GOCSPX" + "-" + strings.Repeat("a", 28)
+	wantSecret := "GOCSPX" + "-" + strings.Repeat("b", 28)
+
+	asarPayload := otherCID + strings.Repeat(" ", 8192) + wantCID + " " + agAICodeScopeMarker
+	if err := os.WriteFile(filepath.Join(resDir, "app.asar"), []byte(asarPayload), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lsBin := filepath.Join(binDir, "language_server_macos_arm")
+	if err := os.WriteFile(lsBin, []byte(otherCID+"\x00"+wantCID+"\x00"+badSecret+"\x00"+wantSecret), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 验证 installRootsForOS 在 darwin 下能自动发现 ~/Applications/Antigravity.app 且自定义 .app 路径不被误剥离为父目录
+	darwinRoots := installRootsForOS("darwin", root, "", true, nil)
+	if len(darwinRoots) != 1 || filepath.Clean(darwinRoots[0]) != filepath.Clean(appBundle) {
+		t.Fatalf("expected darwin installRoots=[%s], got %v", appBundle, darwinRoots)
+	}
+	customRoots := installRootsForOS("darwin", "", "", true, map[string]string{PlatformID: appBundle})
+	if len(customRoots) != 1 || filepath.Clean(customRoots[0]) != filepath.Clean(appBundle) {
+		t.Fatalf("expected custom .app root=[%s], got %v", appBundle, customRoots)
+	}
+
+	// 在当前宿主（可能是 Windows）下通过 CustomClientPaths 指向 .app 目录，端到端验证 resolveOAuthCandidates + ImportLocal
+	gs := rt.Repo.GetGlobalSettings(ctx)
+	if gs.CustomClientPaths == nil {
+		gs.CustomClientPaths = map[string]string{}
+	}
+	gs.CustomClientPaths[PlatformID] = appBundle
+	if err := rt.Repo.SaveGlobalSettings(ctx, gs); err != nil {
+		t.Fatalf("SaveGlobalSettings: %v", err)
+	}
+
+	var tokenAttempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			tokenAttempts.Add(1)
+			_ = r.ParseForm()
+			if r.FormValue("client_id") == wantCID && r.FormValue("client_secret") == wantSecret && r.FormValue("refresh_token") == "1//mac-rt-001" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"access_token": "ya29.mac-ok",
+					"expires_in":   3600,
+				})
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+		case "/userinfo":
+			if r.Header.Get("Authorization") != "Bearer ya29.mac-ok" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"email": "macuser@gmail.com", "name": "Mac User"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	p.TokenURL = srv.URL + "/token"
+	p.UserURL = srv.URL + "/userinfo"
+
+	// 写入 ~/.gemini/antigravity-cli/antigravity-oauth-token，验证 CLI 凭据也可被检测与导入
+	cliTokPath := p.cliSessionPath()
+	if err := os.MkdirAll(filepath.Dir(cliTokPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	credJSON := `{"token":{"access_token":"old","refresh_token":"1//mac-rt-001"},"auth_method":"consumer"}`
+	if err := os.WriteFile(cliTokPath, []byte(credJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	found, foundPath := p.detectLocalCredential()
+	if !found || filepath.Clean(foundPath) != filepath.Clean(cliTokPath) {
+		t.Fatalf("expected detectLocalCredential to find CLI session %s, got found=%v path=%q", cliTokPath, found, foundPath)
+	}
+
+	cmds, err := p.ImportLocal(ctx, "")
+	if err != nil {
+		t.Fatalf("ImportLocal from macOS .app OAuth discovery failed: %v", err)
+	}
+	if len(cmds) != 1 || cmds[0].Identity != "macuser@gmail.com" {
+		t.Fatalf("unexpected ImportLocal cmds: %+v", cmds)
+	}
+	if tokenAttempts.Load() < 2 {
+		t.Fatalf("expected secret fallback retry past invalid_client, attempts=%d", tokenAttempts.Load())
+	}
+}
+
+func TestOAuthDiscoveryFallsBackToAgyCLIAndMultiClientID(t *testing.T) {
+	p, _, root := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+
+	cid1 := "111111111111-aaaaaaaaaaaaaaaaaaaaaaaa" + ".apps.googleusercontent.com"
+	cid2 := "222222222222-bbbbbbbbbbbbbbbbbbbbbbbb" + ".apps.googleusercontent.com"
+	sec1 := "GOCSPX" + "-" + strings.Repeat("1", 28)
+	sec2 := "GOCSPX" + "-" + strings.Repeat("2", 28)
+
+	agyPath := filepath.Join(root, ".gemini", "bin", "agy")
+	if err := os.MkdirAll(filepath.Dir(agyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agyPath, []byte(cid1+"\x00"+cid2+"\x00"+sec1+"\x00"+sec2), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.FormValue("client_id") == cid2 && r.FormValue("client_secret") == sec2 {
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ya29.cli-ok", "expires_in": 3600})
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
+	}))
+	defer srv.Close()
+	p.TokenURL = srv.URL
+
+	tok, code, err := p.refreshToken(ctx, "1//rt-cli")
+	if err != nil || code != "" || tok.AccessToken != "ya29.cli-ok" {
+		t.Fatalf("expected fallback to ~/.gemini/bin/agy & multi-clientID retry to succeed, got tok=%+v code=%q err=%v", tok, code, err)
+	}
+}
+
+func TestParseSystemRefreshTokenSupportsBase64AndMacOSRawHex(t *testing.T) {
+	rawJSON := "{\n  \"token\": {\"refresh_token\": \"1//mac-hex-rt\"}\n}"
+	b64Payload := "go-keyring-base64:" + base64.StdEncoding.EncodeToString([]byte(rawJSON))
+	rawHexJSON := hex.EncodeToString([]byte(rawJSON))
+	rawHexB64 := hex.EncodeToString([]byte(b64Payload))
+
+	for name, input := range map[string]string{
+		"plain":   rawJSON,
+		"b64":     b64Payload,
+		"hexJSON": rawHexJSON,
+		"hexB64":  rawHexB64,
+	} {
+		if got := parseSystemRefreshToken([]byte(input)); got != "1//mac-hex-rt" {
+			t.Fatalf("case %s: expected 1//mac-hex-rt, got %q", name, got)
+		}
 	}
 }

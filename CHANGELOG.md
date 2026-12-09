@@ -9,6 +9,10 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release publish-release --bump-version`（或双击 `docs/installer/a_publish_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`，并完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`--no-bump`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.1.87 (2026-12-09)
+- 修复：解决 macOS 端热更新归档缺少顶层应用包导致安装报错的问题，恢复应用内原地自动更新
+- 修复：补全 macOS / Linux 端 Antigravity 客户端 OAuth 自动发现、本机登录态与 CLI 凭据检测及运行状态识别，修复无法导入本机账号的问题
+
 ## v0.1.86 (2026-12-09)
 - 优化：全面收敛为统一重启切号模型，移除免重启热切、仅写盘切号及切号重启开关等易引发串号或状态回刷的冗余模式，后台自动切号在客户端未运行时静默同步凭据而不弹窗
 - 优化：重构自动切号耗尽前预测与本地增量感知引擎，新增 3 分钟滑窗短时燃速、高速消耗动态提前安全垫、8 秒单步边界极速重启（低额紧急抢切）与 Antigravity 非严格 CLI 模式下的极速直连预核验，避免额度撞 0% 打断原生续跑
@@ -103,8 +107,3 @@
 - 新增：Qoder 启用国内版 IDE 与终端 CLI 联动及便携数据目录识别，Codex、Copilot 与 Grok 支持 OpenCode V2 与 Hermes 凭据同步及 OpenClaw 异常配置自愈
 - 优化：全面完善 macOS、Linux 与 Windows 三端原生适配，支持 macOS 标准菜单栏快捷键与隐藏 Dock 图标、Linux Wayland 窗口聚焦及多终端兼容、跨平台统一系统托盘、Windows 便携版压缩包与三端自动更新分发
 - 修复：修正 macOS Keychain 精确读写与防重复弹窗冷却、Linux KDE 密钥库回退、Antigravity macOS 共享宿主切号及打包态前端资源路径识别问题
-
-## v0.1.76 (2026-12-07)
-- 新增：适配 GitHub Copilot、Windsurf（含 Devin Auth 2026-04+）、Zed、Grok CLI（含 API Key 与终端多开）、CodeBuddy（国内/国际双区与 CN 签到）、ZCode（BigModel/Z.ai 双区与 AES-256-GCM 凭据加密）和 MiniMax Code（CN/EN 双区与每日签到）七大独立 AI 平台，默认收录于工具箱按需固定。
-- 优化：WorkBuddy 新增国际版（WorkBuddy AI）独立分区支持，保持国内/国际数据目录、加密切号、自动守护与 CN 签到严格隔离。
-- 优化：任务栏 AI 监控配置与 cockpit-tools 多平台备份导入全面数据驱动化，支持全部 14 个 AI 平台动态图标展示与一键无损迁入。

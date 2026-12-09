@@ -1,7 +1,6 @@
 package antigravity
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,10 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
-	"regexp"
-	"runtime"
 	"strings"
 	"time"
 
@@ -24,18 +19,13 @@ import (
 )
 
 const (
-	envOAuthClientID      = "MOTE_ANTIGRAVITY_OAUTH_CLIENT_ID"
-	envOAuthClientSecret  = "MOTE_ANTIGRAVITY_OAUTH_CLIENT_SECRET"
-	googleAuthURL         = "https://accounts.google.com/o/oauth2/v2/auth"
-	nativeOAuthUA         = "vscode/1.X.X (Antigravity/4.3.0)"
-	tokenSkewSeconds      = 900
-	discoveryCacheDocKey  = "oauth_discovery_v1"
-	agAICodeScopeMarker   = "https://www.googleapis.com/auth/aicode"
-)
-
-var (
-	reGoogleClientID     = regexp.MustCompile(`\d{10,15}-[a-z0-9]{20,40}\.apps\.googleusercontent\.com`)
-	reGoogleClientSecret = regexp.MustCompile(`GOCSPX-[A-Za-z0-9_-]{28}`)
+	envOAuthClientID     = "MOTE_ANTIGRAVITY_OAUTH_CLIENT_ID"
+	envOAuthClientSecret = "MOTE_ANTIGRAVITY_OAUTH_CLIENT_SECRET"
+	googleAuthURL        = "https://accounts.google.com/o/oauth2/v2/auth"
+	nativeOAuthUA        = "vscode/1.X.X (Antigravity/4.3.0)"
+	tokenSkewSeconds     = 900
+	discoveryCacheDocKey = "oauth_discovery_v1"
+	agAICodeScopeMarker  = "https://www.googleapis.com/auth/aicode"
 )
 
 type pendingOAuth struct {
@@ -64,11 +54,22 @@ func (u userInfo) displayName() string {
 
 type oauthCandidates struct {
 	ClientID   string
+	ClientIDs  []string
 	Secrets    []string
 	Verified   bool
 	SourcePath string
 	SourceSize int64
 	SourceMod  int64
+}
+
+func (c oauthCandidates) candidateClientIDs() []string {
+	if len(c.ClientIDs) > 0 {
+		return c.ClientIDs
+	}
+	if strings.TrimSpace(c.ClientID) != "" {
+		return []string{c.ClientID}
+	}
+	return nil
 }
 
 func (p *Plugin) StartOAuth(ctx context.Context, req spi.StartOAuthReq) (spi.OAuthSessionView, error) {
@@ -185,30 +186,36 @@ func (p *Plugin) exchangeCode(ctx context.Context, code, redirectURI string) (to
 		return tokenResponse{}, err
 	}
 	var lastErr error
-	for _, sec := range cand.Secrets {
-		form := url.Values{}
-		form.Set("client_id", cand.ClientID)
-		form.Set("client_secret", sec)
-		form.Set("code", code)
-		form.Set("redirect_uri", redirectURI)
-		form.Set("grant_type", "authorization_code")
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.TokenURL, strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("User-Agent", nativeOAuthUA)
-		resp, doErr := p.svc.Host.HTTPClient().Do(req)
-		if doErr != nil {
-			return tokenResponse{}, doErr
-		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
-		resp.Body.Close()
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			var out tokenResponse
-			if json.Unmarshal(body, &out) == nil && out.AccessToken != "" {
-				p.lockVerifiedSecret(ctx, cand.ClientID, sec, cand.SourcePath, cand.SourceSize, cand.SourceMod)
-				return out, nil
+	for _, cid := range cand.candidateClientIDs() {
+		for _, sec := range cand.Secrets {
+			form := url.Values{}
+			form.Set("client_id", cid)
+			form.Set("client_secret", sec)
+			form.Set("code", code)
+			form.Set("redirect_uri", redirectURI)
+			form.Set("grant_type", "authorization_code")
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.TokenURL, strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("User-Agent", nativeOAuthUA)
+			resp, doErr := p.svc.Host.HTTPClient().Do(req)
+			if doErr != nil {
+				return tokenResponse{}, doErr
+			}
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+			resp.Body.Close()
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				var out tokenResponse
+				if json.Unmarshal(body, &out) == nil && out.AccessToken != "" {
+					p.lockVerifiedSecret(ctx, cid, sec, cand.SourcePath, cand.SourceSize, cand.SourceMod)
+					return out, nil
+				}
+			}
+			errCode := strings.ToLower(oauth.ExtractJSONErrorCode(body))
+			lastErr = fmt.Errorf("Google Token 交换失败 (HTTP %d)", resp.StatusCode)
+			if errCode != "" && errCode != "invalid_client" && errCode != "unauthorized_client" {
+				return tokenResponse{}, lastErr
 			}
 		}
-		lastErr = fmt.Errorf("Google Token 交换失败 (HTTP %d)", resp.StatusCode)
 	}
 	return tokenResponse{}, lastErr
 }
@@ -220,36 +227,38 @@ func (p *Plugin) refreshToken(ctx context.Context, refreshTok string) (tokenResp
 	}
 	var lastCode string
 	var lastErr error
-	for _, sec := range cand.Secrets {
-		form := url.Values{}
-		form.Set("client_id", cand.ClientID)
-		form.Set("client_secret", sec)
-		form.Set("refresh_token", refreshTok)
-		form.Set("grant_type", "refresh_token")
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.TokenURL, strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("User-Agent", nativeOAuthUA)
-		resp, doErr := p.svc.Host.HTTPClient().Do(req)
-		if doErr != nil {
-			return tokenResponse{}, "transport", doErr
-		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
-		resp.Body.Close()
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			var out tokenResponse
-			if json.Unmarshal(body, &out) == nil && out.AccessToken != "" {
-				out.RefreshToken = spi.NonEmptyOr(strings.TrimSpace(out.RefreshToken), refreshTok)
-				if !cand.Verified {
-					p.lockVerifiedSecret(ctx, cand.ClientID, sec, cand.SourcePath, cand.SourceSize, cand.SourceMod)
-				}
-				return out, "", nil
+	for _, cid := range cand.candidateClientIDs() {
+		for _, sec := range cand.Secrets {
+			form := url.Values{}
+			form.Set("client_id", cid)
+			form.Set("client_secret", sec)
+			form.Set("refresh_token", refreshTok)
+			form.Set("grant_type", "refresh_token")
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.TokenURL, strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("User-Agent", nativeOAuthUA)
+			resp, doErr := p.svc.Host.HTTPClient().Do(req)
+			if doErr != nil {
+				return tokenResponse{}, "transport", doErr
 			}
-		}
-		code := strings.ToLower(oauth.ExtractJSONErrorCode(body))
-		lastCode = code
-		lastErr = fmt.Errorf("Google Token 刷新失败 (HTTP %d, code=%s)", resp.StatusCode, code)
-		if code != "invalid_client" && code != "unauthorized_client" {
-			return tokenResponse{}, code, lastErr
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 128*1024))
+			resp.Body.Close()
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				var out tokenResponse
+				if json.Unmarshal(body, &out) == nil && out.AccessToken != "" {
+					out.RefreshToken = spi.NonEmptyOr(strings.TrimSpace(out.RefreshToken), refreshTok)
+					if !cand.Verified {
+						p.lockVerifiedSecret(ctx, cid, sec, cand.SourcePath, cand.SourceSize, cand.SourceMod)
+					}
+					return out, "", nil
+				}
+			}
+			code := strings.ToLower(oauth.ExtractJSONErrorCode(body))
+			lastCode = code
+			lastErr = fmt.Errorf("Google Token 刷新失败 (HTTP %d, code=%s)", resp.StatusCode, code)
+			if code != "invalid_client" && code != "unauthorized_client" {
+				return tokenResponse{}, code, lastErr
+			}
 		}
 	}
 	return tokenResponse{}, lastCode, lastErr
@@ -301,212 +310,4 @@ func (p *Plugin) fetchUserInfo(ctx context.Context, accessToken string) (userInf
 		return userInfo{}, errors.New("Google 用户资料缺少 email")
 	}
 	return ui, nil
-}
-
-// --- 本机 OAuth Client 自动发现与密文持久化缓存 ---
-
-func (p *Plugin) installRoots(ctx context.Context) []string {
-	seen := make(map[string]struct{})
-	var roots []string
-	add := func(dir string) {
-		c := filepath.Clean(strings.TrimSpace(dir))
-		if c == "" || c == "." {
-			return
-		}
-		k := strings.ToLower(c)
-		if _, dup := seen[k]; dup {
-			return
-		}
-		if st, err := os.Stat(c); err == nil && st.IsDir() {
-			seen[k] = struct{}{}
-			roots = append(roots, c)
-		}
-	}
-	if p.svc.Store != nil {
-		gs := p.svc.Store.GetGlobalSettings(ctx)
-		for _, k := range []string{PlatformID, "antigravity_ide"} {
-			if exe := strings.TrimSpace(gs.CustomClientPaths[k]); exe != "" {
-				add(filepath.Dir(exe))
-				add(filepath.Dir(filepath.Dir(exe)))
-			}
-		}
-	}
-	if p.svc.Host != nil && runtime.GOOS == "windows" {
-		local := p.svc.Host.LocalAppDir()
-		add(filepath.Join(local, "Programs", "Antigravity"))
-		add(filepath.Join(local, "Antigravity"))
-		add(filepath.Join(local, "Programs", "Antigravity IDE"))
-		if !p.svc.Host.IsolatedHost() {
-			if pf := os.Getenv("PROGRAMFILES"); pf != "" {
-				add(filepath.Join(pf, "Antigravity"))
-			}
-		}
-	}
-	return roots
-}
-
-func (p *Plugin) resolveOAuthCandidates(ctx context.Context) (oauthCandidates, error) {
-	if p.OAuthClientID != "" && p.OAuthClientSecret != "" {
-		return oauthCandidates{ClientID: p.OAuthClientID, Secrets: []string{p.OAuthClientSecret}, Verified: true}, nil
-	}
-	if p.svc.Host != nil && !p.svc.Host.IsolatedHost() {
-		if id, sec := strings.TrimSpace(os.Getenv(envOAuthClientID)), strings.TrimSpace(os.Getenv(envOAuthClientSecret)); id != "" && sec != "" {
-			return oauthCandidates{ClientID: id, Secrets: []string{sec}, Verified: true}, nil
-		}
-	}
-	if p.svc.Host != nil {
-		var ext struct {
-			ClientID     string `json:"client_id"`
-			ClientSecret string `json:"client_secret"`
-		}
-		if oauth.ReadExternalOAuthClientsSection(p.svc.Host.Paths().DataDir, PlatformID, &ext) && ext.ClientID != "" && ext.ClientSecret != "" {
-			return oauthCandidates{ClientID: ext.ClientID, Secrets: []string{ext.ClientSecret}, Verified: true}, nil
-		}
-	}
-
-	p.oauthDiscoveryMu.Lock()
-	defer p.oauthDiscoveryMu.Unlock()
-	if p.discoveredID != "" && len(p.discoveredSecrets) > 0 {
-		return oauthCandidates{ClientID: p.discoveredID, Secrets: append([]string(nil), p.discoveredSecrets...), Verified: p.discoveredVerified, SourcePath: p.discoveredSrcPath, SourceSize: p.discoveredSrcSize, SourceMod: p.discoveredSrcMod}, nil
-	}
-	if p.svc.Store != nil {
-		if raw, ok, _ := p.svc.Store.GetRawDocument(ctx, discoveryCacheDocKey); ok && raw != "" {
-			var doc struct {
-				CIDSealed, SecSealed, SrcPath string
-				SrcSize, SrcMod               int64
-			}
-			if json.Unmarshal([]byte(raw), &doc) == nil {
-				cid := strings.TrimSpace(p.svc.Host.OpenSecret(doc.CIDSealed))
-				sec := strings.TrimSpace(p.svc.Host.OpenSecret(doc.SecSealed))
-				if cid != "" && sec != "" && doc.SrcPath != "" {
-					if st, err := os.Stat(doc.SrcPath); err == nil && st.Size() == doc.SrcSize && st.ModTime().Unix() == doc.SrcMod {
-						p.discoveredID, p.discoveredSecrets, p.discoveredVerified = cid, []string{sec}, true
-						p.discoveredSrcPath, p.discoveredSrcSize, p.discoveredSrcMod = doc.SrcPath, doc.SrcSize, doc.SrcMod
-						return oauthCandidates{ClientID: cid, Secrets: []string{sec}, Verified: true, SourcePath: doc.SrcPath, SourceSize: doc.SrcSize, SourceMod: doc.SrcMod}, nil
-					}
-				}
-			}
-		}
-	}
-
-	var preferredCID, fallbackCID, srcPath string
-	var secrets []string
-	var srcSize, srcMod int64
-	for _, root := range p.installRoots(ctx) {
-		for _, res := range []string{filepath.Join(root, "resources"), root} {
-			if preferredCID == "" {
-				if asar := filepath.Join(res, "app.asar"); hostenv.FileExistsRegular(asar) {
-					preferredCID = extractClientIDFromAsar(asar)
-				}
-			}
-			for _, rel := range []string{
-				filepath.Join("bin", "language_server.exe"),
-				filepath.Join("app", "extensions", "antigravity", "bin", "language_server_windows_x64.exe"),
-			} {
-				lp := filepath.Join(res, rel)
-				if !hostenv.FileExistsRegular(lp) {
-					continue
-				}
-				cids, secs, sz, mod := scanBinaryForOAuth(lp)
-				if fallbackCID == "" && len(cids) > 0 {
-					fallbackCID = cids[0]
-				}
-				if len(secs) > 0 {
-					secrets, srcPath, srcSize, srcMod = secs, lp, sz, mod
-					break
-				}
-			}
-		}
-	}
-	cid := spi.NonEmptyOr(preferredCID, fallbackCID)
-	if cid == "" || len(secrets) == 0 {
-		return oauthCandidates{}, fmt.Errorf("未自动发现本机 Antigravity 客户端 OAuth 配置，请安装官方客户端或配置 %s", oauth.ExternalOAuthClientsFileName)
-	}
-	p.discoveredID, p.discoveredSecrets, p.discoveredVerified = cid, secrets, len(secrets) == 1
-	p.discoveredSrcPath, p.discoveredSrcSize, p.discoveredSrcMod = srcPath, srcSize, srcMod
-	return oauthCandidates{ClientID: cid, Secrets: secrets, Verified: p.discoveredVerified, SourcePath: srcPath, SourceSize: srcSize, SourceMod: srcMod}, nil
-}
-
-func (p *Plugin) lockVerifiedSecret(ctx context.Context, cid, sec, srcPath string, srcSize, srcMod int64) {
-	p.oauthDiscoveryMu.Lock()
-	p.discoveredID, p.discoveredSecrets, p.discoveredVerified = cid, []string{sec}, true
-	p.oauthDiscoveryMu.Unlock()
-	if p.svc.Store != nil && p.svc.Host != nil && srcPath != "" {
-		cidS, _ := p.svc.Host.SealSecret(cid)
-		secS, _ := p.svc.Host.SealSecret(sec)
-		raw, _ := json.Marshal(map[string]any{"CIDSealed": cidS, "SecSealed": secS, "SrcPath": srcPath, "SrcSize": srcSize, "SrcMod": srcMod})
-		_ = p.svc.Store.PutRawDocument(ctx, discoveryCacheDocKey, string(raw))
-	}
-}
-
-func extractClientIDFromAsar(path string) string {
-	st, err := os.Stat(path)
-	if err != nil || st.Size() <= 0 || st.Size() > 32<<20 {
-		return ""
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	locs := reGoogleClientID.FindAllIndex(data, 64)
-	if len(locs) == 0 {
-		return ""
-	}
-	marker := strings.Index(string(data), agAICodeScopeMarker)
-	if marker < 0 {
-		return string(data[locs[0][0]:locs[0][1]])
-	}
-	bestIdx, bestDist := 0, 1<<30
-	for i, loc := range locs {
-		d := marker - loc[1]
-		if d < 0 {
-			d = -d + 4096
-		}
-		if d < bestDist {
-			bestDist, bestIdx = d, i
-		}
-	}
-	return string(data[locs[bestIdx][0]:locs[bestIdx][1]])
-}
-
-func scanBinaryForOAuth(path string) (cids, secs []string, sz, mod int64) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, nil, 0, 0
-	}
-	defer f.Close()
-	if st, sErr := f.Stat(); sErr == nil {
-		sz, mod = st.Size(), st.ModTime().Unix()
-	}
-	seenC, seenS := map[string]bool{}, map[string]bool{}
-	buf := make([]byte, 1<<20)
-	var tail []byte
-	r := bufio.NewReaderSize(f, 1<<20)
-	for {
-		n, rErr := r.Read(buf)
-		if n > 0 {
-			win := append(append([]byte(nil), tail...), buf[:n]...)
-			for _, m := range reGoogleClientID.FindAll(win, 32) {
-				if s := string(m); !seenC[s] {
-					seenC[s] = true
-					cids = append(cids, s)
-				}
-			}
-			for _, m := range reGoogleClientSecret.FindAll(win, 32) {
-				if s := string(m); !seenS[s] {
-					seenS[s] = true
-					secs = append(secs, s)
-				}
-			}
-			if len(win) > 512 {
-				tail = append(tail[:0], win[len(win)-512:]...)
-			} else {
-				tail = append(tail[:0], win...)
-			}
-		}
-		if rErr != nil {
-			break
-		}
-	}
-	return
 }

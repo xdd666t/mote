@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/contract"
+	"mote/backend/internal/core/process"
 )
 
 var (
@@ -107,6 +109,27 @@ func (p *Plugin) matchAccountByRefreshToken(accs []spi.StoredAccount, rt string)
 	return "", ""
 }
 
+func (p *Plugin) isTargetRunning(target string) bool {
+	img := "Antigravity.exe"
+	if target == "ide" {
+		img = "Antigravity IDE.exe"
+	}
+	if p.svc.Host.Launcher().IsAnyImageRunning([]string{img}) {
+		return true
+	}
+	if runtime.GOOS == "darwin" && p.svc.Host != nil && !p.svc.Host.IsolatedHost() {
+		for _, proc := range process.SnapshotProcesses() {
+			if owner := appBundleOwnerFromPath(proc.Exe); owner == target {
+				return true
+			}
+			if owner := appBundleOwnerFromPath(proc.Cmdline); owner == target {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (p *Plugin) reconcileClientTargets(ctx context.Context, accs []spi.StoredAccount, activeID string) (spi.ClientStatus, string) {
 	gs := p.svc.Store.GetGlobalSettings(ctx)
 	deskExe := p.resolveTargetExecutable("desktop", gs.CustomClientPaths)
@@ -114,16 +137,17 @@ func (p *Plugin) reconcileClientTargets(ctx context.Context, accs []spi.StoredAc
 	cliExe := p.resolveTargetExecutable("cli", gs.CustomClientPaths)
 	stateDBs := p.stateDBPaths()
 	hasCred, credPath := p.detectLocalCredential()
-	deskRun := p.svc.Host.Launcher().IsAnyImageRunning([]string{"Antigravity.exe"})
-	ideRun := p.svc.Host.Launcher().IsAnyImageRunning([]string{"Antigravity IDE.exe"})
+	deskRun := p.isTargetRunning("desktop")
+	ideRun := p.isTargetRunning("ide")
 
 	deskRT := p.readDesktopRefreshToken()
 	deskID, deskLabel := p.matchAccountByRefreshToken(accs, deskRT)
 
 	ideRT := ""
-	if len(stateDBs) > 0 {
-		if rt, err := readRefreshTokenFromStateDB(stateDBs[0]); err == nil {
+	for _, db := range stateDBs {
+		if rt, err := readRefreshTokenFromStateDB(db); err == nil && rt != "" {
 			ideRT = rt
+			break
 		}
 	}
 	ideID, ideLabel := p.matchAccountByRefreshToken(accs, ideRT)

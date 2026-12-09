@@ -35,6 +35,7 @@ type Plugin struct {
 
 	oauthDiscoveryMu   sync.Mutex
 	discoveredID       string
+	discoveredIDs      []string
 	discoveredSecrets  []string
 	discoveredVerified bool
 	discoveredSrcPath  string
@@ -247,16 +248,25 @@ func (p *Plugin) resolveTargetExecutable(target string, customPaths map[string]s
 }
 
 func (p *Plugin) StopClient(ctx context.Context, target string) error {
-	var imgs []string
+	var imgs, pathSubstrings []string
 	switch strings.ToLower(strings.TrimSpace(target)) {
 	case "ide":
 		imgs = []string{"Antigravity IDE.exe"}
+		if runtime.GOOS == "darwin" {
+			pathSubstrings = []string{"antigravity ide.app/"}
+		}
 	case "desktop":
 		imgs = []string{"Antigravity.exe"}
+		if runtime.GOOS == "darwin" {
+			pathSubstrings = []string{"antigravity.app/"}
+		}
 	default:
 		imgs = []string{"Antigravity.exe", "Antigravity IDE.exe"}
+		if runtime.GOOS == "darwin" {
+			pathSubstrings = []string{"antigravity.app/", "antigravity ide.app/"}
+		}
 	}
-	return p.svc.Host.Launcher().StopProcessTree(ctx, imgs, nil, 6*time.Second)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, imgs, pathSubstrings, 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, target string) error {

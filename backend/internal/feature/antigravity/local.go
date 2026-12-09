@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,6 +54,10 @@ func (p *Plugin) fallbackPath() string {
 	return filepath.Join(p.svc.Host.HomeDir(), ".gemini", agFallbackFileName)
 }
 
+func (p *Plugin) cliSessionPath() string {
+	return filepath.Join(p.svc.Host.HomeDir(), ".gemini", "antigravity-cli", agCLISessionFileName)
+}
+
 func (p *Plugin) detectLocalCredential() (bool, string) {
 	if raw, found, err := p.svc.Host.Creds().Read(agCredSpec()); err == nil && found && len(raw) > 0 {
 		return true, hostenv.OSCredentialStoreLabel() + " (" + agCredSpec().DisplayLabel() + ")"
@@ -60,6 +65,9 @@ func (p *Plugin) detectLocalCredential() (bool, string) {
 	fb := p.fallbackPath()
 	if hostenv.FileExistsRegular(fb) {
 		return true, fb
+	}
+	if cli := p.cliSessionPath(); hostenv.FileExistsRegular(cli) {
+		return true, cli
 	}
 	if dbs := p.stateDBPaths(); len(dbs) > 0 {
 		return true, dbs[0]
@@ -73,9 +81,11 @@ func (p *Plugin) extractLocalRefreshToken() (string, error) {
 			return rt, nil
 		}
 	}
-	if raw, err := os.ReadFile(p.fallbackPath()); err == nil {
-		if rt := parseSystemRefreshToken(raw); rt != "" {
-			return rt, nil
+	for _, path := range []string{p.fallbackPath(), p.cliSessionPath()} {
+		if raw, err := os.ReadFile(path); err == nil {
+			if rt := parseSystemRefreshToken(raw); rt != "" {
+				return rt, nil
+			}
 		}
 	}
 	for _, dbPath := range p.stateDBPaths() {
@@ -88,6 +98,15 @@ func (p *Plugin) extractLocalRefreshToken() (string, error) {
 
 func parseSystemRefreshToken(raw []byte) string {
 	trimmed := strings.TrimSpace(string(raw))
+	if trimmed != "" && !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "go-keyring-base64:") && len(trimmed)%2 == 0 {
+		// macOS `security find-generic-password -w` 在凭据含换行或非 ASCII 时返回无 0x 前缀的十六进制串
+		if decHex, err := hex.DecodeString(trimmed); err == nil {
+			cand := strings.TrimSpace(string(decHex))
+			if strings.HasPrefix(cand, "{") || strings.HasPrefix(cand, "go-keyring-base64:") {
+				trimmed = cand
+			}
+		}
+	}
 	if strings.HasPrefix(trimmed, "go-keyring-base64:") {
 		if dec, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(trimmed, "go-keyring-base64:")); err == nil {
 			trimmed = strings.TrimSpace(string(dec))
