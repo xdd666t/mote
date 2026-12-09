@@ -1487,8 +1487,11 @@ describe("@mote/ai-workbench", () => {
 
     await screen.findByText("main-ok@demo.test");
 
-    // 1. 打开「配置」弹窗，切换到「排除」模式并排除 #受限
+    // 1. 打开「配置」弹窗，确认包含/排除 Tab 不在主面板内，点击加号打开标签选择弹窗并切换到「排除」排除 #受限
     fireEvent.click(screen.getByTestId("filter-popover-trigger"));
+    expect(screen.queryByTestId("filter-tag-mode-switch")).toBeNull();
+    fireEvent.click(screen.getByTestId("filter-tag-add-btn"));
+    expect(screen.getByTestId("filter-tag-picker-popover")).toBeTruthy();
     fireEvent.click(screen.getByTestId("filter-tag-mode-exclude"));
     fireEvent.click(screen.getByTestId("filter-tag-受限"));
 
@@ -1496,7 +1499,8 @@ describe("@mote/ai-workbench", () => {
       expect(screen.queryByText("main-limited@demo.test")).toBeNull();
       expect(screen.getByText("main-ok@demo.test")).toBeTruthy();
       expect(screen.getByText("backup@demo.test")).toBeTruthy();
-      expect(screen.getByTestId("filter-popover-badge").textContent).toBe("1");
+      expect(screen.queryByTestId("filter-popover-badge")).toBeNull();
+      expect(screen.getByTestId("filter-active-exclude-受限")).toBeTruthy();
       expect(traceBag["ai.tab_filter_demo"]).toContain("excludeTagFilters");
     });
 
@@ -1508,14 +1512,19 @@ describe("@mote/ai-workbench", () => {
       expect(screen.getByText("main-ok@demo.test")).toBeTruthy();
       expect(screen.queryByText("main-limited@demo.test")).toBeNull();
       expect(screen.queryByText("backup@demo.test")).toBeNull();
-      expect(screen.getByTestId("filter-popover-badge").textContent).toBe("2");
+      expect(screen.getByTestId("filter-active-include-主力")).toBeTruthy();
+      expect(screen.queryByTestId("filter-popover-badge")).toBeNull();
     });
 
-    // 3. 在底部生效条件条中一键移除排除条件「不含 #受限」
+    // 3. 点击标签选择弹窗顶栏关闭按钮收起小弹窗（主配置弹窗仍保持展开），再直接点击标签区胶囊一键移除「不含 #受限」
+    fireEvent.click(screen.getByTestId("filter-tag-picker-close"));
+    expect(screen.queryByTestId("filter-tag-picker-popover")).toBeNull();
+    expect(screen.getByTestId("filter-popover-panel")).toBeTruthy();
     fireEvent.click(screen.getByTestId("filter-active-exclude-受限"));
     await waitFor(() => {
       expect(screen.getByText("main-limited@demo.test")).toBeTruthy();
-      expect(screen.getByTestId("filter-popover-badge").textContent).toBe("1");
+      expect(screen.queryByTestId("filter-active-exclude-受限")).toBeNull();
+      expect(screen.queryByTestId("filter-popover-badge")).toBeNull();
     });
   });
 

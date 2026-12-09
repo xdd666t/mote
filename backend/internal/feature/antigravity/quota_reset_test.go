@@ -137,3 +137,121 @@ func TestAntigravityReconcileInstanceWriteback(t *testing.T) {
 		t.Fatalf("expected persisted rotated creds, got %+v", p.openCredentials(got))
 	}
 }
+
+type agRecordingLauncher struct {
+	hostenv.NoopClientLauncher
+	lastExe  string
+	lastArgs []string
+}
+
+func (l *agRecordingLauncher) LaunchDetachedWithEnv(exe string, args []string, _ []string, _ string) (int, error) {
+	l.lastExe = exe
+	l.lastArgs = append([]string(nil), args...)
+	return 4242, nil
+}
+
+func TestAntigravityLaunchInjectsPowertoolsDebugPortWhenActive(t *testing.T) {
+	p, rt, root := newTestAntigravityPlugin(t)
+	rec := &agRecordingLauncher{}
+	p.svc.Host.(*hostenv.Env).ProcLauncher = rec
+
+	fakeExe := filepath.Join(root, "Antigravity.exe")
+	if err := os.WriteFile(fakeExe, []byte("stub"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	gs := rt.Repo.GetGlobalSettings(ctx)
+	gs.CustomClientPaths = map[string]string{PlatformID: fakeExe}
+	if err := rt.Repo.SaveGlobalSettings(ctx, gs); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 未安装 agy-powertools 时不注入调试参数
+	if err := p.LaunchClient(ctx, "desktop"); err != nil {
+		t.Fatalf("LaunchClient without powertools: %v", err)
+	}
+	if len(rec.lastArgs) != 0 {
+		t.Fatalf("expected no debug args without powertools, got %v", rec.lastArgs)
+	}
+
+	// 2. 安装 agy-powertools 且默认启用时，冷启动/重启均自动补齐 --remote-debugging-port=0
+	pluginDir := filepath.Join(root, ".gemini", "config", "plugins", "agy-powertools")
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "plugin.json"), []byte(`{"name":"agy-powertools"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.LaunchClient(ctx, "desktop"); err != nil {
+		t.Fatalf("LaunchClient with powertools: %v", err)
+	}
+	if len(rec.lastArgs) != 1 || rec.lastArgs[0] != "--remote-debugging-port=0" {
+		t.Fatalf("expected [--remote-debugging-port=0], got %v", rec.lastArgs)
+	}
+
+	// 2b. 通过 SwitchAccount 冷启动重启 Antigravity（且原进程未运行时），同样应自动注入 --remote-debugging-port=0
+	rec.lastArgs = nil
+	swAcc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID:       "ag_pt_sw",
+		Platform: PlatformID,
+		Identity: "powertools@gmail.com",
+		CredentialsSealed: p.sealCredentials(Credentials{
+			AccessToken:  "ya29.fresh",
+			RefreshToken: "1//rt_fresh",
+		}),
+		Payload: hostenv.MustMarshalJSON(Payload{TokenExpirySec: time.Now().Unix() + 3600}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	swRes, err := p.SwitchAccount(ctx, swAcc, spi.SwitchOptions{Target: "desktop"})
+	if err != nil {
+		t.Fatalf("SwitchAccount with powertools: %v", err)
+	}
+	if !swRes.Restarted || len(rec.lastArgs) != 1 || rec.lastArgs[0] != "--remote-debugging-port=0" {
+		t.Fatalf("expected SwitchAccount to restart with [--remote-debugging-port=0], got restarted=%v args=%v warn=%q", swRes.Restarted, rec.lastArgs, swRes.RestartWarn)
+	}
+
+	// 3. 若已捕获到合法调试端口，保持原参数不重复追加
+	if err := p.launchClientWithArgs(ctx, "desktop", []string{"--remote-debugging-port=9222"}); err != nil {
+		t.Fatalf("launchClientWithArgs preserved: %v", err)
+	}
+	if len(rec.lastArgs) != 1 || rec.lastArgs[0] != "--remote-debugging-port=9222" {
+		t.Fatalf("expected preserved port 9222 without duplicate, got %v", rec.lastArgs)
+	}
+
+	// 4. ide / cli 目标不受影响
+	if got := p.resolveLaunchDebugArgs("ide", nil); len(got) != 0 {
+		t.Fatalf("expected ide target not to inject powertools arg, got %v", got)
+	}
+
+	// 5. 在 plugin_data/agy-powertools/settings.json 禁用时不注入
+	settingsPath := filepath.Join(root, ".gemini", "antigravity", "plugin_data", "agy-powertools", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath, []byte(`{"enabled":false}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.LaunchClient(ctx, "desktop"); err != nil {
+		t.Fatalf("LaunchClient with disabled settings: %v", err)
+	}
+	if len(rec.lastArgs) != 0 {
+		t.Fatalf("expected no debug args when powertools settings disabled, got %v", rec.lastArgs)
+	}
+
+	// 6. 重新启用 settings.json 但在 config.json 中禁用插件时不注入
+	if err := os.WriteFile(settingsPath, []byte(`{"enabled":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(root, ".gemini", "config", "config.json")
+	if err := os.WriteFile(configPath, []byte(`{"plugins":{"agy-powertools":{"enabled":false}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.LaunchClient(ctx, "desktop"); err != nil {
+		t.Fatalf("LaunchClient with disabled config.json: %v", err)
+	}
+	if len(rec.lastArgs) != 0 {
+		t.Fatalf("expected no debug args when config.json disables powertools, got %v", rec.lastArgs)
+	}
+}

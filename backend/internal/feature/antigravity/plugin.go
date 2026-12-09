@@ -283,7 +283,8 @@ func (p *Plugin) launchClientWithArgs(ctx context.Context, target string, extraA
 	if exe.ExePath == "" {
 		return errors.New("未检测到 Antigravity 客户端路径，请在设置中配置")
 	}
-	_, err := p.svc.Host.Launcher().LaunchDetachedWithEnv(exe.ExePath, extraArgs, nil, "")
+	args := p.resolveLaunchDebugArgs(t, extraArgs)
+	_, err := p.svc.Host.Launcher().LaunchDetachedWithEnv(exe.ExePath, args, nil, "")
 	return err
 }
 

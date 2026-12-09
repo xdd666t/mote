@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from "react";
 import {
   Activity,
-  Ban,
   Check,
   FolderKanban,
   Layers,
@@ -149,7 +148,6 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
   onClearGroups,
   onClearTiers,
   onClearHealth,
-  onClearTags,
   onSortChange,
   onToggleCurrentFirst,
   onSelectPreset,
@@ -235,18 +233,6 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
     if (onClearGroups) onClearGroups();
     else for (const g of groupFilters) onToggleGroup(g);
   };
-  const handleClearTags = () => {
-    if (tagFilters.length === 0 && excludeTagFilters.length === 0) return;
-    if (onClearTags) onClearTags();
-    else {
-      for (const t of tagFilters) onToggleTag(t);
-      if (onToggleExcludeTag) {
-        for (const t of excludeTagFilters) onToggleExcludeTag(t);
-      }
-    }
-  };
-
-  const hasActiveTagSummary = effectiveTagFilters.length > 0 || effectiveExcludeTagFilters.length > 0;
 
   return (
     <div className="relative flex shrink-0 items-center gap-1.5">
@@ -281,18 +267,6 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
           >
             <SlidersHorizontal size={13} />
             <span>配置</span>
-            {activeCount > 0 && (
-              <span
-                data-testid="filter-popover-badge"
-                className="inline-flex h-[16px] min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[10px] font-bold leading-none tabular-nums"
-                style={{
-                  backgroundColor: "var(--mote-accent)",
-                  color: "#fff",
-                }}
-              >
-                {activeCount}
-              </span>
-            )}
           </button>
         }
       >
@@ -343,7 +317,7 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
         </div>
 
         {/* 中部舒适滚动内容区 */}
-        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 py-2.5">
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 pt-2.5 pb-3.5">
           {(Boolean(onSelectPreset && onSavePreset) || Boolean(sortBy && onSortChange)) && (
             <div
               className="flex flex-col gap-2 rounded-[12px] p-2.5"
@@ -510,91 +484,11 @@ export const AccountFilterPopover: React.FC<AccountFilterPopoverProps> = ({
                   excludeTags={effectiveExcludeTagFilters}
                   onToggleIncludeTag={onToggleTag}
                   onToggleExcludeTag={onToggleExcludeTag}
-                  onClearAllTags={handleClearTags}
                   onOpenTagManager={onOpenTagManager}
                   onClosePopover={() => setOpen(false)}
                 />
               </>
             )}
-          </div>
-        </div>
-
-        {/* 底部固定状态总结与快捷关闭 */}
-        <div
-          className="flex shrink-0 flex-col gap-2 px-4 py-2.5 text-[11px]"
-          style={{
-            borderTop: "1px solid var(--mote-border)",
-            backgroundColor: "var(--mote-surface-subtle)",
-          }}
-        >
-          {hasActiveTagSummary && (
-            <div className="flex flex-wrap items-center gap-1" data-testid="filter-active-tag-summary">
-              {effectiveTagFilters.map((tag) => (
-                <button
-                  key={`inc-${tag}`}
-                  type="button"
-                  data-testid={`filter-active-include-${tag}`}
-                  onClick={() => onToggleTag(tag)}
-                  title={`点击移除包含标签 #${tag}`}
-                  className="inline-flex h-5 items-center gap-1 rounded-full px-2 text-[10px] font-medium cursor-pointer transition-opacity hover:opacity-80"
-                  style={{
-                    backgroundColor: "var(--mote-accent-soft)",
-                    color: "var(--mote-accent)",
-                    border: "1px solid var(--mote-accent)",
-                  }}
-                >
-                  <Check size={9} />
-                  <span>含 #{tag}</span>
-                  <X size={9} />
-                </button>
-              ))}
-              {effectiveExcludeTagFilters.map((tag) => (
-                <button
-                  key={`exc-${tag}`}
-                  type="button"
-                  data-testid={`filter-active-exclude-${tag}`}
-                  onClick={() => onToggleExcludeTag?.(tag)}
-                  title={`点击移除排除标签 #${tag}`}
-                  className="inline-flex h-5 items-center gap-1 rounded-full px-2 text-[10px] font-medium cursor-pointer transition-opacity hover:opacity-80"
-                  style={{
-                    backgroundColor: "var(--mote-danger-soft)",
-                    color: "var(--mote-danger)",
-                    border: "1px solid var(--mote-danger)",
-                  }}
-                >
-                  <Ban size={9} />
-                  <span>不含 #{tag}</span>
-                  <X size={9} />
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-2">
-            <span style={{ color: "var(--mote-text-tertiary)" }}>
-              支持包含/排除组合 · 同步作用于总览推荐
-            </span>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {activeCount > 0 && (
-                <button
-                  type="button"
-                  data-testid="filter-popover-clear"
-                  onClick={onResetFilters}
-                  className="mote-focus-ring h-6 rounded-[7px] px-2 text-[11px] font-medium cursor-pointer transition-colors hover:bg-[var(--mote-surface)]"
-                  style={{ color: "var(--mote-text-secondary)", border: "1px solid var(--mote-border)" }}
-                >
-                  清空
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="mote-focus-ring h-6 rounded-[7px] px-2.5 text-[11px] font-semibold cursor-pointer transition-opacity hover:opacity-90"
-                style={{ backgroundColor: "var(--mote-accent)", color: "#fff" }}
-              >
-                完成
-              </button>
-            </div>
           </div>
         </div>
       </MotePopover>

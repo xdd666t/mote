@@ -131,6 +131,16 @@ func TestDegradeCheckCLISandboxAndHTMLArtifact(t *testing.T) {
 			t.Fatalf("missing required sandbox arg %q in %v", required, capturedArgs)
 		}
 	}
+	hasDeliveryInstructions := false
+	for _, arg := range capturedArgs {
+		if strings.HasPrefix(arg, "developer_instructions=") && strings.Contains(arg, "Do not use external tools or search") {
+			hasDeliveryInstructions = true
+			break
+		}
+	}
+	if !hasDeliveryInstructions {
+		t.Fatalf("expected developer_instructions delivery constraint in args, got %v", capturedArgs)
+	}
 	if capturedStdin != "draw pelican svg" {
 		t.Fatalf("expected prompt delivered via stdin, got %q", capturedStdin)
 	}
@@ -332,5 +342,92 @@ func TestDegradeStoreRetentionRecoveryAndSecurity(t *testing.T) {
 	}
 	if doc := extractDegradeHTML("<svg viewBox=\"0 0 10 10\"></svg>"); doc == "" {
 		t.Fatalf("expected valid svg extracted")
+	}
+}
+
+func TestDegradeCheckCLITimeoutPreservesStageDiagnosticsAndRedactsSecrets(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatalf("vault: %v", err)
+	}
+
+	var mode atomic.Int32
+	plug := New()
+	plug.DegradeSkipJitter = true
+	plug.CodexCLIBinaryOverride = "/fake/bin/codex"
+	plug.DegradeCLIRunner = func(_ context.Context, _ string, args []string, _ string, _ []byte, _ []string, _ []string) (process.CaptureResult, error) {
+		if len(args) == 1 && args[0] == "--version" {
+			return process.CaptureResult{Stdout: []byte("codex-cli 0.172.0\n"), ExitCode: 0}, nil
+		}
+		if mode.Add(1) == 1 {
+			partial := `{"type":"thread.started","thread_id":"t1"}` + "\n" +
+				`{"type":"turn.started"}` + "\n" +
+				`{"type":"error","message":"Reconnecting... 3/5 (Bearer tok-secret-abc123456)"}` + "\n"
+			return process.CaptureResult{Stdout: []byte(partial), ExitCode: -1}, context.DeadlineExceeded
+		}
+		return process.CaptureResult{
+			Stdout:   []byte(`{"type":"turn.started"}` + "\n"),
+			ExitCode: -1,
+		}, process.ErrIdleTimeout
+	}
+
+	rt, err := runtime.NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatalf("runtime: %v", err)
+	}
+	defer rt.Close()
+
+	ctx := context.Background()
+	jwtTok := makeTestCodexJWT("timeout@example.com", "ws-to-1", "team")
+	acc, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		Platform: PlatformID, Identity: "timeout@example.com", DisplayName: "Timeout WS",
+		Payload:           hostenv.MustMarshalJSON(Payload{AuthMode: "oauth", AccountID: "ws-to-1", PlanType: "team"}),
+		CredentialsSealed: hostenv.SealJSONMap(plug.svc.Host, map[string]any{"accessToken": "tok-secret-abc123456", "idToken": jwtTok}),
+	})
+	if err != nil {
+		t.Fatalf("upsert acc: %v", err)
+	}
+
+	waitDone := func() DegradeBatch {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if cur := plug.ActiveDegradeBatch(); cur != nil && !isDegradeBatchRunningStatus(cur.Status) {
+				return *cur
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("timeout waiting degrade batch")
+		return DegradeBatch{}
+	}
+
+	batch, err := plug.StartDegradeCheck(ctx, DegradeStartInput{
+		AccountIDs:  []string{acc.ID},
+		BenchmarkID: "animation",
+		Prompt:      "draw pelican",
+		Model:       "gpt-6.2-sol",
+	})
+	if err != nil {
+		t.Fatalf("StartDegradeCheck: %v", err)
+	}
+	res1 := waitDone()
+	err1 := res1.Items[0].Error
+	if !strings.Contains(err1, "官方 Codex CLI 沙盒执行超时") ||
+		!strings.Contains(err1, "Reconnecting... 3/5") ||
+		!strings.Contains(err1, "已接收=") {
+		t.Fatalf("expected stage/last error diagnostics on deadline timeout, got %q", err1)
+	}
+	if strings.Contains(err1, "tok-secret-abc123456") {
+		t.Fatalf("secret leaked in timeout diagnostic: %q", err1)
+	}
+
+	if _, err := plug.RetryDegradeItem(ctx, batch.ID, res1.Items[0].ID); err != nil {
+		t.Fatalf("RetryDegradeItem: %v", err)
+	}
+	res2 := waitDone()
+	err2 := res2.Items[0].Error
+	if !strings.Contains(err2, "官方 Codex CLI 沙盒空闲无输出超时") ||
+		!strings.Contains(err2, "turn.started") {
+		t.Fatalf("expected idle timeout stage diagnostics, got %q", err2)
 	}
 }

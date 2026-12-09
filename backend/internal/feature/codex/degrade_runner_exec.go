@@ -18,6 +18,9 @@ import (
 	"mote/backend/internal/core/process"
 )
 
+// 对齐 Cockpit PELICAN_DELIVERY_INSTRUCTIONS：禁止外部工具与搜索，HTML/SVG 直出独立完整文档，其他题型直答格式要求。
+const codexDegradeDeliveryInstructions = "Follow the output format requested by the user. For HTML or SVG creation tasks, return a complete standalone HTML document without Markdown fences or external dependencies. For other tasks, answer directly in the requested format; do not wrap plain text or JSON in HTML. Do not use external tools or search."
+
 // DegradeCLIRunnerFunc 抽象只读沙盒模式下调用官方 Codex CLI（支持 Stdin 输入长提示词）。
 type DegradeCLIRunnerFunc func(ctx context.Context, binary string, args []string, workDir string, stdin []byte, extraEnv, removeEnv []string) (process.CaptureResult, error)
 
@@ -52,6 +55,7 @@ func defaultDegradeCLIRunner(ctx context.Context, binary string, args []string, 
 		RemoveEnvKeys:  removeEnv,
 		Stdin:          stdin,
 		MaxOutputBytes: MaxDegradeArtifactBytes,
+		IdleTimeout:    codexDegradeCLIIdleTimeout,
 	})
 }
 
@@ -244,6 +248,7 @@ func (p *Plugin) runDegradeCLISinglePrompt(
 		args = append(args, "--json")
 	}
 	args = append(args, "-c", `web_search="disabled"`)
+	args = append(args, "-c", fmt.Sprintf(`developer_instructions=%q`, codexDegradeDeliveryInstructions))
 	if model != "" {
 		args = append(args, "-c", fmt.Sprintf(`model=%q`, model))
 	}
@@ -255,14 +260,33 @@ func (p *Plugin) runDegradeCLISinglePrompt(
 
 	runRes, runErr := p.getDegradeCLIRunner()(ctx, cli.BinaryPath, args, workspaceDir, []byte(prompt), extraEnv, removeEnv)
 
-	// 立即从隔离 CODEX_HOME 回采可能轮换的新 Token，防 refresh_token_reused。
-	_ = p.ReconcileInstanceWriteback(ctx, managedHome, acc)
+	// 立即从隔离 CODEX_HOME 回采可能轮换的新 Token，防 refresh_token_reused；超时/取消后改用独立短上下文完成回采。
+	reconcileCtx := ctx
+	if reconcileCtx.Err() != nil {
+		var cancelReconcile context.CancelFunc
+		reconcileCtx, cancelReconcile = context.WithTimeout(p.backgroundContext(), 5*time.Second)
+		defer cancelReconcile()
+	}
+	_ = p.ReconcileInstanceWriteback(reconcileCtx, managedHome, acc)
 
 	if errors.Is(runErr, context.Canceled) {
 		return degradeCLISingleRun{Error: "已取消检测"}
 	}
-	if errors.Is(runErr, context.DeadlineExceeded) {
-		return degradeCLISingleRun{Error: "官方 Codex CLI 沙盒执行超时"}
+	if errors.Is(runErr, context.DeadlineExceeded) || errors.Is(runErr, process.ErrIdleTimeout) {
+		combined := strings.TrimSpace(string(runRes.Stderr) + "\n" + string(runRes.Stdout))
+		if isDeviceLimitMessage([]byte(combined)) {
+			pl.DeviceRestricted = true
+			pl.DeviceRestrictedReason = codexDeviceLimitMsg
+			if p.svc.Store != nil {
+				_, _ = p.svc.Store.ApplyAccountMutation(reconcileCtx, acc.ID, spi.AccountMutation{
+					Payload:    hostenv.MustMarshalJSON(pl),
+					QuotaError: hostenv.StrPtr(codexDeviceLimitMsg),
+				})
+			}
+			return degradeCLISingleRun{DeviceLimited: true, Error: codexDeviceLimitMsg}
+		}
+		summary := summarizeDegradeCLITimeout(runRes.Stdout, runRes.Stderr, errors.Is(runErr, process.ErrIdleTimeout))
+		return degradeCLISingleRun{Error: redactDegradeError(creds, summary)}
 	}
 
 	lastMsg := ""
