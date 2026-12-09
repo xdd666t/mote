@@ -55,7 +55,7 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
   ],
   shortHint: "Google",
   localImportDesc:
-    "自动读取 Windows 凭据管理器 (gemini:antigravity)、~/.gemini 令牌或 IDE state.vscdb，导入后自动同步 Cloud Code 配额。",
+    "自动读取系统凭据库 (Windows 凭据管理器 / macOS Keychain / Linux 密钥环)、~/.gemini 令牌或 IDE state.vscdb，导入后自动同步 Cloud Code 配额。",
   tokenImportPlaceholder: "粘贴 Google refresh_token (1//...) 或 JSON 对象/数组批量导入",
   oauthButtonLabel: "Google OAuth 浏览器授权",
   supportsManualOAuthCallback: true,

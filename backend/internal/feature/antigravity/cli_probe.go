@@ -70,6 +70,13 @@ func (p *Plugin) detectAgyCLIBinary() string {
 	if defPath := p.defaultAgyCLIInstallPath(); defPath != "" && hostenv.FileExistsRegular(defPath) {
 		return defPath
 	}
+	if p.svc.Host != nil && runtime.GOOS != "windows" {
+		if home := strings.TrimSpace(p.svc.Host.HomeDir()); home != "" {
+			if hubBin := filepath.Join(home, ".gemini", "bin", "agy"); hostenv.FileExistsRegular(hubBin) {
+				return hubBin
+			}
+		}
+	}
 	if p.svc.Host != nil && p.svc.Host.IsolatedHost() {
 		return ""
 	}
@@ -90,8 +97,15 @@ func (p *Plugin) detectAgyCLIBinary() string {
 			}
 		}
 	}
+	if runtime.GOOS == "darwin" {
+		for _, cand := range []string{"/opt/homebrew/bin/agy", "/usr/local/bin/agy"} {
+			if hostenv.FileExistsRegular(cand) {
+				return cand
+			}
+		}
+	}
 	for _, root := range p.installRoots(context.Background()) {
-		for _, sub := range []string{"bin", filepath.Join("resources", "bin"), ""} {
+		for _, sub := range []string{filepath.Join("Contents", "Resources", "bin"), "bin", filepath.Join("resources", "bin"), ""} {
 			for _, name := range names {
 				if cand := filepath.Join(root, sub, name); hostenv.FileExistsRegular(cand) {
 					return cand

@@ -1,5 +1,10 @@
 # Changelog Archive (v0.1)
 
+## v0.1.76 (2026-12-07)
+- 新增：适配 GitHub Copilot、Windsurf（含 Devin Auth 2026-04+）、Zed、Grok CLI（含 API Key 与终端多开）、CodeBuddy（国内/国际双区与 CN 签到）、ZCode（BigModel/Z.ai 双区与 AES-256-GCM 凭据加密）和 MiniMax Code（CN/EN 双区与每日签到）七大独立 AI 平台，默认收录于工具箱按需固定。
+- 优化：WorkBuddy 新增国际版（WorkBuddy AI）独立分区支持，保持国内/国际数据目录、加密切号、自动守护与 CN 签到严格隔离。
+- 优化：任务栏 AI 监控配置与 cockpit-tools 多平台备份导入全面数据驱动化，支持全部 14 个 AI 平台动态图标展示与一键无损迁入。
+
 ## v0.1.75 (2026-12-07)
 - 新增：Codex 工具栏新增「一键唤醒」入口与双引擎唤醒弹窗，首选本机官方 Codex CLI 沙盒真机唤醒（未安装时支持免 Node.js 一键自动下载校验安装），备选 API 直连模式，支持按 5h 额度排序筛选并自动刷新配额
 - 修复：Codex 账号卡片、紧凑/列表视图与概览浮窗主标题优先显示账号邮箱，避免与下方工作区名称重复显示

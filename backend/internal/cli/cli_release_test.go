@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -415,5 +419,86 @@ func TestFinalizeReleaseManifestsResolvesRepoRelativeDir(t *testing.T) {
 	}
 	if strings.Contains(string(caskRaw), "REPLACE_WITH_") {
 		t.Fatalf("mote.rb still contains placeholder SHA:\n%s", string(caskRaw))
+	}
+}
+
+func TestDarwinUpdateBundlePreservesAppBundleRootForMyGo(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "mygo.config.ts"), []byte("import { defineConfig } from \"mygo-cli\";\n\nexport default defineConfig({\n  name: \"Mote\",\n  version: \"0.1.86\",\n});\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := GenerateMygoUpdateKeypair(root, false); code != 0 {
+		t.Fatalf("GenerateMygoUpdateKeypair failed: %d", code)
+	}
+
+	appDir := filepath.Join(root, "dist", "macos-arm64", "Mote.app")
+	if err := os.MkdirAll(filepath.Join(appDir, "Contents", "MacOS"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(appDir, "Contents", "Resources", "web-dist"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "Contents", "Info.plist"), []byte("<plist/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "Contents", "MacOS", "Mote"), []byte("fake-darwin-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "Contents", "Resources", "web-dist", "index.html"), []byte("<html>mote</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := buildMygoUpdateBundleForTarget(root, "darwin-arm64", "", "0.1.86", "- 修复 macOS 热更新", false)
+	if err != nil {
+		t.Fatalf("buildMygoUpdateBundleForTarget darwin-arm64 failed: %v", err)
+	}
+	if len(files) != 2 {
+		t.Fatalf("expected [archive, manifest], got %v", files)
+	}
+
+	f, err := os.Open(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+
+	topEntries := map[string]struct{}{}
+	seenFiles := map[string]bool{}
+	for {
+		hdr, rErr := tr.Next()
+		if rErr == io.EOF {
+			break
+		}
+		if rErr != nil {
+			t.Fatalf("read tar: %v", rErr)
+		}
+		clean := path.Clean(hdr.Name)
+		if clean == "." || strings.HasPrefix(clean, "/") || strings.HasPrefix(clean, "..") {
+			t.Fatalf("invalid archive path: %q", hdr.Name)
+		}
+		top := strings.SplitN(clean, "/", 2)[0]
+		topEntries[top] = struct{}{}
+		seenFiles[clean] = true
+	}
+	if len(topEntries) != 1 {
+		t.Fatalf("expected single top-level .app entry for mygo stageBundle, got %v", topEntries)
+	}
+	if _, ok := topEntries["Mote.app"]; !ok {
+		t.Fatalf("expected top-level entry Mote.app, got %v", topEntries)
+	}
+	for _, want := range []string{
+		"Mote.app/Contents/Info.plist",
+		"Mote.app/Contents/MacOS/Mote",
+		"Mote.app/Contents/Resources/web-dist/index.html",
+	} {
+		if !seenFiles[want] {
+			t.Fatalf("missing %q in darwin update archive (seen=%v)", want, seenFiles)
+		}
 	}
 }
