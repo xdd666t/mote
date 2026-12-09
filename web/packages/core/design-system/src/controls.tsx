@@ -8,7 +8,7 @@ export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "soft
 export type ButtonSize = "sm" | "md";
 
 const moteButtonVariants = cva(
-  "mote-focus-ring inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-[10px] font-medium transition-all duration-150",
+  "mote-focus-ring inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-[10px] font-medium transition-[background-color,border-color,color,box-shadow] duration-150",
   {
     variants: {
       size: {

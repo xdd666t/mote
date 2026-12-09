@@ -524,9 +524,10 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
               {currentPlugin?.localImportDesc ??
                 `自动读取本机已安装的 ${currentLabel} 登录态并安全纳入 Mote 托管，不会影响原有客户端运行状态。`}
             </p>
-            <div className="flex flex-wrap items-center gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <MoteButton
                 variant="primary"
+                className="min-w-[232px]"
                 disabled={isImportingLocal || importingAllLocal}
                 icon={isImportingLocal ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}
                 onClick={async () => {
@@ -543,6 +544,7 @@ export const ImportWizardDialog: React.FC<ImportWizardDialogProps> = ({
               </MoteButton>
               <MoteButton
                 variant="secondary"
+                className="min-w-[172px]"
                 data-testid="import-all-local-btn"
                 disabled={isImportingLocal || importingAllLocal}
                 icon={importingAllLocal ? <Loader2 size={14} className="animate-spin" /> : <FolderInput size={14} />}
