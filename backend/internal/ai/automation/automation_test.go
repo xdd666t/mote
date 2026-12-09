@@ -214,6 +214,21 @@ func (h *fakeHostPort) BroadcastProgress(ev spi.ProgressEvent) {
 	h.progressEvts = append(h.progressEvts, ev)
 	h.mu.Unlock()
 }
+func (h *fakeHostPort) setRunning(plat string, running bool) {
+	h.mu.Lock()
+	if h.runningByPlat == nil {
+		h.runningByPlat = make(map[string]bool)
+	}
+	h.runningByPlat[plat] = running
+	h.mu.Unlock()
+}
+func (h *fakeHostPort) refreshedSnapshot() ([]string, []bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	ids := append([]string(nil), h.refreshed...)
+	verify := append([]bool(nil), h.refreshedVerify...)
+	return ids, verify
+}
 
 func TestCoordinatorAutoGuardCooldownAndRefreshStrategies(t *testing.T) {
 	ctx := context.Background()
@@ -401,22 +416,29 @@ func TestAdaptiveAutoGuardRefreshSkipsIdleAndRefreshesRunning(t *testing.T) {
 	}
 	env := &hostenv.Env{Isolated: true, RiskGuard: hostenv.NewRiskGuardState()}
 	var wg sync.WaitGroup
+	defer wg.Wait()
 	coord := NewCoordinator(repo, env, host, ctx, &wg)
 
 	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{ID: "g1", Platform: "gamma", Identity: "g1@test"})
-	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{ID: "g2", Platform: "gamma", Identity: "g2@test"})
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{ID: "g2", Platform: "gamma", Identity: "g2@test", LastRefreshedAt: time.Now().UnixMilli()})
 	_ = repo.SetActiveAccountID(ctx, "gamma", "g1")
 	_ = repo.SavePlatformSettings(ctx, "gamma", json.RawMessage(`{"autoSwitch":{"autoSwitchEnabled":true,"threshold":15}}`))
 
 	// 客户端未运行时：0 网络刷新
-	if n := coord.TickAdaptiveAutoGuardRefresh(ctx); n != 0 || len(host.refreshed) != 0 {
-		t.Fatalf("expected 0 refreshes when client not running, got n=%d refreshed=%v", n, host.refreshed)
+	n := coord.TickAdaptiveAutoGuardRefresh(ctx)
+	wg.Wait()
+	refreshed, _ := host.refreshedSnapshot()
+	if n != 0 || len(refreshed) != 0 {
+		t.Fatalf("expected 0 refreshes when client not running, got n=%d refreshed=%v", n, refreshed)
 	}
 
 	// 客户端运行中且处于低额临界区（22% <= 15%+15%）：触发 1 次带 AutoVerifyRefresh 标记的刷新
-	host.runningByPlat["gamma"] = true
-	if n := coord.TickAdaptiveAutoGuardRefresh(ctx); n != 1 || len(host.refreshed) != 1 || !host.refreshedVerify[0] {
-		t.Fatalf("expected 1 auto-verify refresh when running, got n=%d refreshed=%v verify=%v", n, host.refreshed, host.refreshedVerify)
+	host.setRunning("gamma", true)
+	n = coord.TickAdaptiveAutoGuardRefresh(ctx)
+	wg.Wait()
+	refreshed, refreshedVerify := host.refreshedSnapshot()
+	if n != 1 || len(refreshed) != 1 || !refreshedVerify[0] {
+		t.Fatalf("expected 1 auto-verify refresh when running, got n=%d refreshed=%v verify=%v", n, refreshed, refreshedVerify)
 	}
 
 	// 立即再次 tick 命中 60s 自适应间隔冷却，不重复刷

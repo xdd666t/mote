@@ -140,93 +140,100 @@ describe("taskbar net & perf popovers", () => {
   });
 
   it("renders TaskbarPerfPopover, switches sort, trims memory, and protects system processes", async () => {
-    const callSpy = vi.fn(async (method: string, params?: Record<string, unknown>) => {
-      if (method === "systools.perfRadar") {
-        return {
-          latest: {
-            uploadBps: 0,
-            downloadBps: 0,
-            cpuPercent: 18,
-            memPercent: 54,
-            memUsedMb: 17408,
-            memTotalMb: 32768,
-            commitUsedMb: 20480,
-            commitTotalMb: 40960,
+    const uaSpy = vi
+      .spyOn(window.navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    try {
+      const callSpy = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+        if (method === "systools.perfRadar") {
+          return {
+            latest: {
+              uploadBps: 0,
+              downloadBps: 0,
+              cpuPercent: 18,
+              memPercent: 54,
+              memUsedMb: 17408,
+              memTotalMb: 32768,
+              commitUsedMb: 20480,
+              commitTotalMb: 40960,
+              uptimeSec: 7200,
+              adapterName: "WLAN",
+              timestampMs: Date.now(),
+            },
+            history: [
+              { uploadBps: 0, downloadBps: 0, cpuPercent: 12, memPercent: 53, memUsedMb: 17000, memTotalMb: 32768, adapterName: "WLAN", timestampMs: Date.now() - 1000 },
+              { uploadBps: 0, downloadBps: 0, cpuPercent: 18, memPercent: 54, memUsedMb: 17408, memTotalMb: 32768, adapterName: "WLAN", timestampMs: Date.now() },
+            ],
+            logicalCores: 8,
+            totalProcesses: 140,
             uptimeSec: 7200,
-            adapterName: "WLAN",
-            timestampMs: Date.now(),
-          },
-          history: [
-            { uploadBps: 0, downloadBps: 0, cpuPercent: 12, memPercent: 53, memUsedMb: 17000, memTotalMb: 32768, adapterName: "WLAN", timestampMs: Date.now() - 1000 },
-            { uploadBps: 0, downloadBps: 0, cpuPercent: 18, memPercent: 54, memUsedMb: 17408, memTotalMb: 32768, adapterName: "WLAN", timestampMs: Date.now() },
-          ],
-          logicalCores: 8,
-          totalProcesses: 140,
-          uptimeSec: 7200,
-          perCoreCpu: [10, 22, 8, 40, 15, 72, 12, 9],
-          sortBy: params?.sortBy === "cpu" ? "cpu" : "mem",
-          processGroups: [
-            {
-              name: "chrome.exe",
-              displayName: "chrome",
-              count: 6,
-              cpuPercent: 4.5,
-              memoryMb: 1840,
-              exePath: "C:\\Program Files\\Google\\Chrome\\chrome.exe",
-              protected: false,
-              primaryPid: 5501,
-              pids: [
-                { pid: 5501, cpuPercent: 3.0, memoryMb: 1200 },
-                { pid: 5502, cpuPercent: 1.5, memoryMb: 640 },
-              ],
-            },
-            {
-              name: "explorer.exe",
-              displayName: "explorer",
-              count: 1,
-              cpuPercent: 1.1,
-              memoryMb: 120,
-              protected: true,
-              primaryPid: 1020,
-              pids: [{ pid: 1020, cpuPercent: 1.1, memoryMb: 120 }],
-            },
-          ],
-          disks: [
-            { drive: "C:", label: "Windows", usedGb: 180, freeGb: 60, totalGb: 240, usedPercent: 75 },
-          ],
-          updatedAtMs: Date.now(),
-        };
-      }
-      if (method === "systools.trimMemory") {
-        return { trimmedCount: 38, freedMb: 640, beforeAvailMb: 15000, afterAvailMb: 15640 };
-      }
-      return { ok: true };
-    });
+            perCoreCpu: [10, 22, 8, 40, 15, 72, 12, 9],
+            sortBy: params?.sortBy === "cpu" ? "cpu" : "mem",
+            processGroups: [
+              {
+                name: "chrome.exe",
+                displayName: "chrome",
+                count: 6,
+                cpuPercent: 4.5,
+                memoryMb: 1840,
+                exePath: "C:\\Program Files\\Google\\Chrome\\chrome.exe",
+                protected: false,
+                primaryPid: 5501,
+                pids: [
+                  { pid: 5501, cpuPercent: 3.0, memoryMb: 1200 },
+                  { pid: 5502, cpuPercent: 1.5, memoryMb: 640 },
+                ],
+              },
+              {
+                name: "explorer.exe",
+                displayName: "explorer",
+                count: 1,
+                cpuPercent: 1.1,
+                memoryMb: 120,
+                protected: true,
+                primaryPid: 1020,
+                pids: [{ pid: 1020, cpuPercent: 1.1, memoryMb: 120 }],
+              },
+            ],
+            disks: [
+              { drive: "C:", label: "Windows", usedGb: 180, freeGb: 60, totalGb: 240, usedPercent: 75 },
+            ],
+            updatedAtMs: Date.now(),
+          };
+        }
+        if (method === "systools.trimMemory") {
+          return { trimmedCount: 38, freedMb: 640, beforeAvailMb: 15000, afterAvailMb: 15640 };
+        }
+        return { ok: true };
+      });
 
-    const env = createMockEnv(callSpy);
-    render(
-      <AppEnvironmentProvider value={env}>
-        <TaskbarPerfPopover />
-      </AppEnvironmentProvider>,
-    );
+      const env = createMockEnv(callSpy);
+      render(
+        <AppEnvironmentProvider value={env}>
+          <TaskbarPerfPopover />
+        </AppEnvironmentProvider>,
+      );
 
-    await waitFor(() => expect(screen.getByTestId("perf-per-core-bars")).toBeTruthy());
-    expect(screen.getByTestId("perf-proc-chrome")).toBeTruthy();
-    expect(screen.queryByTestId("perf-kill-1020")).toBeNull();
+      await waitFor(() => expect(screen.getByTestId("perf-per-core-bars")).toBeTruthy());
+      expect(screen.getByTestId("perf-proc-chrome")).toBeTruthy();
+      expect(screen.queryByTestId("perf-kill-1020")).toBeNull();
 
-    fireEvent.click(screen.getByTestId("perf-sort-cpu"));
-    await waitFor(() =>
-      expect(callSpy).toHaveBeenCalledWith("systools.perfRadar", { sortBy: "cpu" }),
-    );
+      fireEvent.click(screen.getByTestId("perf-sort-cpu"));
+      await waitFor(() =>
+        expect(callSpy).toHaveBeenCalledWith("systools.perfRadar", { sortBy: "cpu" }),
+      );
 
-    fireEvent.click(screen.getByTestId("perf-action-trim-memory"));
-    await waitFor(() => {
-      const noticeEl = screen.getByTestId("perf-popover-notice");
-      expect(noticeEl.textContent).toContain("38");
-      expect(noticeEl.parentElement?.className).toContain("absolute");
-    });
+      fireEvent.click(screen.getByTestId("perf-action-trim-memory"));
+      await waitFor(() => {
+        const noticeEl = screen.getByTestId("perf-popover-notice");
+        expect(noticeEl.textContent).toContain("38");
+        expect(noticeEl.parentElement?.className).toContain("absolute");
+      });
 
-    fireEvent.click(screen.getByTestId("perf-disk-C"));
-    expect(callSpy).toHaveBeenCalledWith("systools.openDrive", { drive: "C:" });
+      fireEvent.click(screen.getByTestId("perf-disk-C"));
+      expect(callSpy).toHaveBeenCalledWith("systools.openDrive", { drive: "C:" });
+    } finally {
+      uaSpy.mockRestore();
+    }
   });
 });
