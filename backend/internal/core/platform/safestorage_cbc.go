@@ -99,6 +99,19 @@ func extractSafeStorageAppNames(dataRoot string) []string {
 			base = parent
 		}
 	}
+	return expandSafeStorageAppCandidates([]string{base})
+}
+
+// resolveSafeStorageAppNames 优先使用显式传入的宿主应用名提示（解决多开实例目录名 inst_<plat>_<hex>
+// 在 macOS Keychain / Linux Secret Service 查不到真实 Safe Storage 密钥的问题）；未传提示时回退目录名推导。
+func resolveSafeStorageAppNames(dataRoot string, appHints []string) []string {
+	if expanded := expandSafeStorageAppCandidates(appHints); len(expanded) > 0 {
+		return expanded
+	}
+	return extractSafeStorageAppNames(dataRoot)
+}
+
+func expandSafeStorageAppCandidates(rawNames []string) []string {
 	seen := make(map[string]struct{})
 	var out []string
 	add := func(s string) {
@@ -112,16 +125,22 @@ func extractSafeStorageAppNames(dataRoot string) []string {
 		seen[s] = struct{}{}
 		out = append(out, s)
 	}
-	add(base)
-	if strings.Contains(base, "-") {
-		add(strings.ReplaceAll(base, "-", " "))
-	}
-	if strings.Contains(base, " ") {
-		add(strings.ReplaceAll(base, " ", "-"))
-		add(strings.ReplaceAll(base, " ", ""))
-	}
-	if lower := strings.ToLower(base); lower != base {
-		add(lower)
+	for _, raw := range rawNames {
+		base := strings.TrimSpace(raw)
+		if base == "" {
+			continue
+		}
+		add(base)
+		if strings.Contains(base, "-") {
+			add(strings.ReplaceAll(base, "-", " "))
+		}
+		if strings.Contains(base, " ") {
+			add(strings.ReplaceAll(base, " ", "-"))
+			add(strings.ReplaceAll(base, " ", ""))
+		}
+		if lower := strings.ToLower(base); lower != base {
+			add(lower)
+		}
 	}
 	return out
 }

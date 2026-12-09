@@ -235,14 +235,23 @@ func (p *Plugin) resolveChannelExecutable(ch string, customPaths map[string]stri
 
 func (p *Plugin) StopClient(ctx context.Context, target string) error {
 	var imgs []string
-	if strings.TrimSpace(target) != "" {
-		imgs = specForChannel(target).WindowsExes
+	var filters []string
+	t := strings.ToLower(strings.TrimSpace(target))
+	if t != "" {
+		if t == "qoder_cn_ide" {
+			t = ChannelCN
+		}
+		spec := specForChannel(t)
+		imgs = append(imgs, spec.WindowsExes...)
+		filters = append(filters, spec.MacAppFilters...)
 	} else {
 		for _, ch := range allQoderChannels {
-			imgs = append(imgs, specForChannel(ch).WindowsExes...)
+			spec := specForChannel(ch)
+			imgs = append(imgs, spec.WindowsExes...)
+			filters = append(filters, spec.MacAppFilters...)
 		}
 	}
-	return p.svc.Host.Launcher().StopProcessTree(ctx, imgs, nil, 6*time.Second)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, imgs, filters, 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, target string) error {
@@ -284,7 +293,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	for _, ch := range allQoderChannels {
 		spec := specForChannel(ch)
 		exe := p.resolveChannelExecutable(ch, gs.CustomClientPaths)
-		running := p.svc.Host.Launcher().IsAnyImageRunning(spec.WindowsExes)
+		running := p.svc.Host.Launcher().IsAnyMatchingRunning(spec.WindowsExes, spec.MacAppFilters)
 		credOK, credPath := p.detectLocalCredential(ch)
 		det := credOK || exe.ExePath != ""
 		if det {

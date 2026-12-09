@@ -82,7 +82,7 @@ const FreebiesWorkbenchInner: React.FC = () => {
         <>
           <div className="flex items-center gap-2 text-xs font-semibold">
             <span>羊毛雷达</span>
-            <MoteBadge tone="accent">原生协议签到 · 情报追踪 · DPAPI 保险箱</MoteBadge>
+            <MoteBadge tone="accent">原生协议签到 · 情报追踪 · 加密保险箱</MoteBadge>
           </div>
           <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
             {overview

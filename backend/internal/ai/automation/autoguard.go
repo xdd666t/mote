@@ -11,10 +11,15 @@ import (
 )
 
 const (
-	autoSwitchCooldownMs  = 30_000
-	autoFailQuarantineMs  = 5 * 60 * 1000
-	autoSwitchMaxAttempts = 5
-	resumeRelayWindowMs   = 30 * 60 * 1000
+	autoSwitchCooldownMs       = 30_000
+	autoFailQuarantineMs       = 5 * 60 * 1000
+	autoDepartedCooldownMs     = 3 * 60 * 1000
+	autoRestartUrgentFloorMs   = 25_000
+	autoRestartStormWindowMs   = 3 * 60 * 1000
+	autoRestartStormMaxCount   = 2
+	autoRestartStormCooldownMs = 3 * 60 * 1000
+	autoSwitchMaxAttempts      = 5
+	resumeRelayWindowMs        = 30 * 60 * 1000
 )
 
 type resumeRelayCounter struct {
@@ -172,6 +177,20 @@ func (c *Coordinator) executeAutoSwitchDecision(ctx context.Context, plug spi.Pl
 	// 只要 GUI 正在运行，一律执行完整极速停启。
 	autoIdleWriteOnly := guiKnown && !guiRunning
 
+	// 若本次自动切号会停启桌面客户端，强制执行短时重启地板与风暴熔断（即使 Urgent 也不允许在几十秒内连续强杀重启客户端）。
+	if !autoIdleWriteOnly {
+		if remSec, stormTripped, blocked := c.checkAndTripRestartGuard(plat, nowMs); blocked {
+			if c.env != nil && c.env.Log != nil {
+				if stormTripped {
+					c.env.Log.Warn("ai.autoguard", "短时间内已连续自动切号重启 %d 次，触发防风暴熔断冷却 %ds platform=%s reason=%s", autoRestartStormMaxCount, remSec, plat, dec.Reason)
+				} else {
+					c.env.Log.Info("ai.autoguard", "客户端重启保护冷却中（剩 %ds），暂缓本次自动切号 platform=%s urgent=%v reason=%s", remSec, plat, dec.Urgent, dec.Reason)
+				}
+			}
+			return
+		}
+	}
+
 	// 单步边界极速重启：GUI 正在运行 + 非紧急/非 429/非死号 + 当前有单步进行中 -> 挂起等待当前单步结束（上限 8s）。
 	if execMode == spi.AutoSwitchExecTurnBoundary &&
 		!autoIdleWriteOnly &&
@@ -203,7 +222,7 @@ func (c *Coordinator) executeAutoSwitchDecision(ctx context.Context, plug spi.Pl
 		if attempted >= autoSwitchMaxAttempts {
 			break
 		}
-		if c.isAutoFailQuarantined(plat, cid, nowMs) {
+		if c.isAutoFailQuarantined(plat, cid, nowMs) || c.isAutoDeparted(plat, cid, nowMs) {
 			continue
 		}
 		attempted++
@@ -223,7 +242,18 @@ func (c *Coordinator) executeAutoSwitchDecision(ctx context.Context, plug spi.Pl
 			continue
 		}
 		c.clearAutoFailQuarantine(plat, cid)
+		c.clearAutoDeparted(plat, cid)
+		if activeID != "" && activeID != cid {
+			departMs := cooldownMs
+			if departMs < autoDepartedCooldownMs {
+				departMs = autoDepartedCooldownMs
+			}
+			c.markAutoDeparted(plat, activeID, nowMs, departMs)
+		}
 		c.markAutoSwitch(plat, nowMs)
+		if swRes.Restarted {
+			c.recordAutoRestart(plat, nowMs)
+		}
 		if c.env != nil && c.env.Log != nil {
 			c.env.Log.Info("ai.autoguard", "触发自动切号成功 platform=%s candidate=%s attempt=%d restart=%v reason=%s", plat, cid, attempted, swRes.Restarted, dec.Reason)
 		}
@@ -380,4 +410,137 @@ func (c *Coordinator) clearAutoFailQuarantine(platformID, accountID string) {
 	c.autoGuardMu.Lock()
 	delete(c.autoFailUntil, key)
 	c.autoGuardMu.Unlock()
+}
+
+// OnManualSwitch 在用户手动切号后清理目标账号的防乒乓/失败隔离，并重置该平台的重启风暴熔断器。
+func (c *Coordinator) OnManualSwitch(platformID, accountID string) {
+	if c == nil {
+		return
+	}
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	accID := strings.TrimSpace(accountID)
+	c.autoGuardMu.Lock()
+	if accID != "" {
+		key := plat + ":" + accID
+		delete(c.autoDepartUntil, key)
+		delete(c.autoFailUntil, key)
+	}
+	delete(c.autoStormUntil, plat)
+	delete(c.autoRestartTimes, plat)
+	c.autoGuardMu.Unlock()
+}
+
+func (c *Coordinator) isAutoDeparted(platformID, accountID string, nowMs int64) bool {
+	key := platformID + ":" + accountID
+	c.autoGuardMu.Lock()
+	defer c.autoGuardMu.Unlock()
+	until, ok := c.autoDepartUntil[key]
+	if !ok {
+		return false
+	}
+	if nowMs >= until {
+		delete(c.autoDepartUntil, key)
+		return false
+	}
+	return true
+}
+
+func (c *Coordinator) markAutoDeparted(platformID, accountID string, nowMs, durationMs int64) {
+	if durationMs <= 0 {
+		durationMs = autoDepartedCooldownMs
+	}
+	key := platformID + ":" + accountID
+	c.autoGuardMu.Lock()
+	if c.autoDepartUntil == nil {
+		c.autoDepartUntil = make(map[string]int64)
+	}
+	c.autoDepartUntil[key] = nowMs + durationMs
+	c.autoGuardMu.Unlock()
+}
+
+func (c *Coordinator) clearAutoDeparted(platformID, accountID string) {
+	key := platformID + ":" + accountID
+	c.autoGuardMu.Lock()
+	delete(c.autoDepartUntil, key)
+	c.autoGuardMu.Unlock()
+}
+
+func (c *Coordinator) recordAutoRestart(platformID string, nowMs int64) {
+	c.autoGuardMu.Lock()
+	defer c.autoGuardMu.Unlock()
+	if c.autoRestartTimes == nil {
+		c.autoRestartTimes = make(map[string][]int64)
+	}
+	cutoff := nowMs - autoRestartStormWindowMs
+	kept := c.autoRestartTimes[platformID][:0]
+	for _, ts := range c.autoRestartTimes[platformID] {
+		if ts > cutoff {
+			kept = append(kept, ts)
+		}
+	}
+	kept = append(kept, nowMs)
+	c.autoRestartTimes[platformID] = kept
+}
+
+func (c *Coordinator) checkAndTripRestartGuard(platformID string, nowMs int64) (remainingSec int, stormTripped bool, blocked bool) {
+	c.autoGuardMu.Lock()
+	defer c.autoGuardMu.Unlock()
+	if until := c.autoStormUntil[platformID]; until > nowMs {
+		return int((until - nowMs + 999) / 1000), false, true
+	} else if until > 0 {
+		delete(c.autoStormUntil, platformID)
+	}
+	cutoff := nowMs - autoRestartStormWindowMs
+	raw := c.autoRestartTimes[platformID]
+	kept := raw[:0]
+	for _, ts := range raw {
+		if ts > cutoff {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) == 0 {
+		delete(c.autoRestartTimes, platformID)
+		return 0, false, false
+	}
+	c.autoRestartTimes[platformID] = kept
+	last := kept[len(kept)-1]
+	if rem := autoRestartUrgentFloorMs - (nowMs - last); rem > 0 {
+		return int((rem + 999) / 1000), false, true
+	}
+	if len(kept) >= autoRestartStormMaxCount {
+		if c.autoStormUntil == nil {
+			c.autoStormUntil = make(map[string]int64)
+		}
+		c.autoStormUntil[platformID] = nowMs + autoRestartStormCooldownMs
+		return int((autoRestartStormCooldownMs + 999) / 1000), true, true
+	}
+	return 0, false, false
+}
+
+func (c *Coordinator) restartGuardRemainingSeconds(platformID string, nowMs int64) (remainingSec int, stormActive bool) {
+	c.autoGuardMu.Lock()
+	defer c.autoGuardMu.Unlock()
+	if until := c.autoStormUntil[platformID]; until > nowMs {
+		return int((until - nowMs + 999) / 1000), true
+	}
+	cutoff := nowMs - autoRestartStormWindowMs
+	var last int64
+	recentCount := 0
+	for _, ts := range c.autoRestartTimes[platformID] {
+		if ts > cutoff {
+			recentCount++
+			if ts > last {
+				last = ts
+			}
+		}
+	}
+	if last > 0 {
+		if rem := autoRestartUrgentFloorMs - (nowMs - last); rem > 0 {
+			return int((rem + 999) / 1000), false
+		}
+	}
+	if recentCount >= autoRestartStormMaxCount {
+		return int((autoRestartStormCooldownMs + 999) / 1000), true
+	}
+	return 0, false
 }

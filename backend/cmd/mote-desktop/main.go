@@ -226,6 +226,14 @@ func main() {
 		}
 		_ = graph.ReattachWebWindow()
 	})
+	app.OnOpenURL(func(rawURL string) {
+		trimmed := strings.TrimSpace(rawURL)
+		if trimmed == "" {
+			return
+		}
+		_ = graph.ReattachWebWindow()
+		graph.RPCServer.Broadcast("host.openURL", map[string]any{"url": trimmed})
+	})
 	app.OnWindowAllClosed(func() {})
 
 	app.WhenReady(func() {

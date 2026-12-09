@@ -163,11 +163,21 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 	return p.resolveExecutableForPartition(customPaths, PartitionGlobal)
 }
 
+func workbuddyMacAppPathFilters(partition string) []string {
+	if strings.TrimSpace(partition) != "" {
+		if NormalizePartition(partition) == PartitionGlobal {
+			return []string{"WorkBuddyAI.app/", "WorkBuddy Global.app/"}
+		}
+		return []string{"WorkBuddy.app/"}
+	}
+	return []string{"WorkBuddy.app/", "WorkBuddyAI.app/", "WorkBuddy Global.app/"}
+}
+
 func (p *Plugin) StopClient(ctx context.Context, target string) error {
 	if strings.TrimSpace(target) != "" {
-		return p.svc.Host.Launcher().StopProcessTree(ctx, specForPartition(target).ExeNames, nil, 6*time.Second)
+		return p.svc.Host.Launcher().StopProcessTree(ctx, specForPartition(target).ExeNames, workbuddyMacAppPathFilters(target), 6*time.Second)
 	}
-	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"WorkBuddy.exe", "WorkBuddy-app.exe", "WorkBuddyAI.exe", "WorkBuddyAI-app.exe"}, nil, 6*time.Second)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"WorkBuddy.exe", "WorkBuddy-app.exe", "WorkBuddyAI.exe", "WorkBuddyAI-app.exe"}, workbuddyMacAppPathFilters(""), 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, target string) error {
@@ -189,7 +199,10 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	gs := p.svc.Store.GetGlobalSettings(ctx)
 	exe := p.ResolveExecutable(gs.CustomClientPaths)
 	hasCred, credPath := p.detectLocalCredential()
-	running := p.svc.Host.Launcher().IsAnyImageRunning([]string{"WorkBuddy.exe", "WorkBuddy-app.exe", "WorkBuddyAI.exe", "WorkBuddyAI-app.exe"})
+	running := p.svc.Host.Launcher().IsAnyMatchingRunning(
+		[]string{"WorkBuddy.exe", "WorkBuddy-app.exe", "WorkBuddyAI.exe", "WorkBuddyAI-app.exe"},
+		workbuddyMacAppPathFilters(""),
+	)
 	matchedID := p.identifyDiskAccount(ctx, accs)
 
 	st := spi.ClientStatus{

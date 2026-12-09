@@ -82,8 +82,9 @@ func extractSafeLoopbackDebugArgs(args []string, isDesktop bool) []string {
 				i++
 				val = switches[i]
 			}
+			// 允许 port=0（Chromium/Electron 动态回环调试端口，如 agy-powertools 依赖的 --remote-debugging-port=0）
 			p, err := strconv.Atoi(strings.TrimSpace(val))
-			if err != nil || p <= 0 || p > 65535 || portVal != "" {
+			if err != nil || p < 0 || p > 65535 || portVal != "" {
 				return nil
 			}
 			portVal = strconv.Itoa(p)
@@ -156,7 +157,11 @@ func (p *Plugin) captureRunningLoopbackDebugArgs(target string) []string {
 		if !strings.Contains(lowName, wantSubstr) {
 			continue
 		}
-		if t == "desktop" && strings.Contains(lowName, "ide") {
+		if isDesktop && strings.Contains(lowName, "ide") {
+			continue
+		}
+		normCmd := strings.ToLower(strings.ReplaceAll(proc.Cmdline, "/", `\`))
+		if strings.Contains(normCmd, `\ai_instances\`) {
 			continue
 		}
 		if args := extractSafeLoopbackDebugArgs(splitCmdlineArgs(proc.Cmdline), isDesktop); len(args) > 0 {

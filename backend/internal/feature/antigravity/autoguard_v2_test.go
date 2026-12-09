@@ -359,6 +359,105 @@ func TestAntigravityStepsStatusAndErrorDetailsSniffing(t *testing.T) {
 	if !sig3.RateLimitHit {
 		t.Fatalf("expected steps.error_details 429 to set RateLimitHit=true, got %+v", sig3)
 	}
+
+	// 再次触发同一 .db 变更（如客户端重启后重新打开/checkpoint WAL）且无新增报错：绝不能重复发射 RateLimitHit！
+	sig4 := p.OnLocalActivity(context.Background(), []string{dbPath}, nowMs+2000)
+	if sig4.RateLimitHit {
+		t.Fatalf("expected repeated touch on unchanged lastStepIdx error NOT to re-emit RateLimitHit, got %+v", sig4)
+	}
+}
+
+func TestAntigravityCandidateHysteresisAndLiveProjectedFilter(t *testing.T) {
+	p, _, _ := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+	_ = p.svc.Store.SavePlatformSettings(ctx, hostenv.MustMarshalJSON(Settings{
+		AutoSwitch: AutoSwitchConfig{
+			AutoSwitchEnabled: true,
+			ClaudeEnabled:     true,
+			ClaudeThreshold:   15,
+			GeminiEnabled:     true,
+			GeminiThreshold:   15,
+			ScopeMode:         "all",
+		},
+	}))
+	nowMs := time.Now().UnixMilli()
+	remote30 := 30
+	active := spi.StoredAccount{
+		ID: "ag_active", Platform: PlatformID, Identity: "active@gmail.com",
+		Quota: hostenv.MustMarshalJSON(Quota{
+			Buckets: []QuotaBucket{
+				{Key: "gemini:weekly", Group: "gemini", Period: "weekly", Percentage: 10},
+				{Key: "claude:5h", Group: "claude", Period: "5h", Percentage: 80},
+			},
+		}),
+	}
+	edgeCand := spi.StoredAccount{
+		ID: "ag_edge", Platform: PlatformID, Identity: "edge@gmail.com", Priority: 0,
+		Quota: hostenv.MustMarshalJSON(Quota{
+			Buckets: []QuotaBucket{
+				{Key: "gemini:weekly", Group: "gemini", Period: "weekly", Percentage: 16},
+				{Key: "claude:5h", Group: "claude", Period: "5h", Percentage: 100},
+			},
+		}),
+	}
+	liveDepletedCand := spi.StoredAccount{
+		ID: "ag_live_low", Platform: PlatformID, Identity: "livelow@gmail.com", Priority: 0,
+		Quota: hostenv.MustMarshalJSON(Quota{
+			Buckets: []QuotaBucket{
+				{
+					Key: "gemini:weekly", Group: "gemini", Period: "weekly",
+					Percentage: 14, RemotePercentage: &remote30,
+					Live: &spi.LiveQuotaWindowMeta{Projected: true, AnchorPercentage: 30},
+				},
+				{Key: "claude:5h", Group: "claude", Period: "5h", Percentage: 100},
+			},
+		}),
+	}
+	healthyCand := spi.StoredAccount{
+		ID: "ag_healthy", Platform: PlatformID, Identity: "healthy@gmail.com", Priority: 5,
+		Quota: hostenv.MustMarshalJSON(Quota{
+			Buckets: []QuotaBucket{
+				{Key: "gemini:weekly", Group: "gemini", Period: "weekly", Percentage: 65},
+				{Key: "claude:5h", Group: "claude", Period: "5h", Percentage: 80},
+			},
+		}),
+	}
+	insp := p.InspectAutoGuard(ctx, []spi.StoredAccount{active, edgeCand, liveDepletedCand, healthyCand}, "ag_active", nowMs)
+	if !insp.Decision.ShouldSwitch || insp.Decision.CandidateID != "ag_healthy" {
+		t.Fatalf("expected only ag_healthy selected (skipping razor-edge 16%% and live-depleted 14%%), got decision=%+v ranked=%+v skipped=%+v", insp.Decision, insp.RankedCandidates, insp.Skipped)
+	}
+	if len(insp.RankedCandidates) != 1 {
+		t.Fatalf("expected exactly 1 safe candidate, got %+v", insp.RankedCandidates)
+	}
+}
+
+func TestAntigravityColdStartIgnoresStaleHistorical429(t *testing.T) {
+	p, _, root := newTestAntigravityPlugin(t)
+	dbPath := filepath.Join(root, ".gemini", "antigravity", "conversations", "conv-cold-429.db")
+	if err := osMkdirParent(dbPath); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+	_, _ = db.Exec(`CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);`)
+	_, _ = db.Exec(`CREATE TABLE steps (idx INTEGER PRIMARY KEY, status INTEGER, metadata BLOB, error_details TEXT);`)
+	pb429 := makeFakeGenMetadataPB("claude-sonnet-4-6", "req-old-429", "HTTP 429 RESOURCE_EXHAUSTED", 500, 0)
+	_, _ = db.Exec(`INSERT INTO gen_metadata (idx, data) VALUES (0, ?)`, pb429)
+	_, _ = db.Exec(`INSERT INTO steps (idx, status, metadata, error_details) VALUES (0, 4, X'', 'HTTP 429 RESOURCE_EXHAUSTED')`)
+
+	nowMs := time.Now().UnixMilli()
+	sigCold := p.OnLocalActivity(context.Background(), []string{dbPath}, nowMs)
+	if sigCold.RateLimitHit {
+		t.Fatalf("expected cold-start baseline on historical 429 DB NOT to fire RateLimitHit, got %+v", sigCold)
+	}
+	// 再次触摸旧库仍不得误报
+	sigAgain := p.OnLocalActivity(context.Background(), []string{dbPath}, nowMs+1000)
+	if sigAgain.RateLimitHit {
+		t.Fatalf("expected subsequent touch on unchanged historical 429 step NOT to fire RateLimitHit, got %+v", sigAgain)
+	}
 }
 
 func TestAntigravityVerifyNativeRestartResumeRunningVsIdle(t *testing.T) {

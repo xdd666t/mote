@@ -263,6 +263,15 @@ export const CodexLinkageSection: React.FC<{
   readonly ctx: PlatformSettingsRenderContext<CodexSettings>;
 }> = ({ ctx }) => {
   const s = ctx.settings ?? {};
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const isMac = /Mac|Darwin/i.test(ua);
+  const isLinux = /Linux/i.test(ua) && !/Android/i.test(ua);
+  const isUnixDesktop = isMac || isLinux;
+  const appPathHint = isMac
+    ? "可指定 VS Code / Cursor / Codex Desktop 的 .app 应用包路径"
+    : isLinux
+      ? "可指定 VS Code / Cursor / Codex 客户端可执行文件路径"
+      : "可指定 VS Code / Cursor / Codex Desktop 的可执行文件路径";
   return (
     <div
       className="flex flex-col gap-2.5 rounded-[12px] p-3.5"
@@ -272,55 +281,59 @@ export const CodexLinkageSection: React.FC<{
       }}
     >
       <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-        Codex WSL 同步与切号指定重启
+        {isUnixDesktop ? "Codex 切号指定重启" : "Codex WSL 同步与切号指定重启"}
       </div>
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>
-            切号同步写入 WSL 配置目录
+      {!isUnixDesktop && (
+        <>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>
+                切号同步写入 WSL 配置目录
+              </div>
+              <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                例如 \\wsl$\Ubuntu\home\user\.codex
+              </div>
+            </div>
+            <MoteSwitch
+              checked={Boolean(s.syncWsl)}
+              onChange={(v) => ctx.onChange({ ...s, syncWsl: v })}
+              ariaLabel="同步 WSL Codex 配置目录"
+            />
           </div>
-          <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-            例如 \\wsl$\Ubuntu\home\user\.codex
+          <div className="flex items-center gap-1.5">
+            <MoteInput
+              value={s.wslConfigDir ?? ""}
+              onChange={(e) => ctx.onChange({ ...s, wslConfigDir: e.target.value })}
+              placeholder="\\wsl$\Ubuntu\home\yourname\.codex"
+            />
+            {ctx.onPickDirectory && (
+              <MoteButton
+                size="sm"
+                variant="secondary"
+                icon={<FolderOpen size={12} />}
+                onClick={() =>
+                  void ctx.onPickDirectory?.("选择 WSL .codex 配置目录").then((p) => {
+                    if (p) ctx.onChange({ ...s, wslConfigDir: p });
+                  })
+                }
+              >
+                目录
+              </MoteButton>
+            )}
           </div>
-        </div>
-        <MoteSwitch
-          checked={Boolean(s.syncWsl)}
-          onChange={(v) => ctx.onChange({ ...s, syncWsl: v })}
-          ariaLabel="同步 WSL Codex 配置目录"
-        />
-      </div>
-      <div className="flex items-center gap-1.5">
-        <MoteInput
-          value={s.wslConfigDir ?? ""}
-          onChange={(e) => ctx.onChange({ ...s, wslConfigDir: e.target.value })}
-          placeholder="\\wsl$\Ubuntu\home\yourname\.codex"
-        />
-        {ctx.onPickDirectory && (
-          <MoteButton
-            size="sm"
-            variant="secondary"
-            icon={<FolderOpen size={12} />}
-            onClick={() =>
-              void ctx.onPickDirectory?.("选择 WSL .codex 配置目录").then((p) => {
-                if (p) ctx.onChange({ ...s, wslConfigDir: p });
-              })
-            }
-          >
-            目录
-          </MoteButton>
-        )}
-      </div>
+        </>
+      )}
 
       <div
-        className="flex items-center justify-between gap-3 pt-2"
-        style={{ borderTop: "1px solid var(--mote-border)" }}
+        className={`flex items-center justify-between gap-3 ${isUnixDesktop ? "" : "pt-2"}`}
+        style={isUnixDesktop ? undefined : { borderTop: "1px solid var(--mote-border)" }}
       >
         <div>
           <div className="text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>
             切号后重启指定应用
           </div>
           <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-            可指定 VS Code / Cursor / Codex Desktop 的 .exe 路径
+            {appPathHint}
           </div>
         </div>
         <MoteSwitch

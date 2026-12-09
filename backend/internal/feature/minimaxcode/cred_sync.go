@@ -123,7 +123,7 @@ func (p *Plugin) isOwnedByRunningClient(pl Payload, creds Credentials) bool {
 	if p.svc.Host == nil || p.svc.Host.Launcher() == nil {
 		return false
 	}
-	if !p.svc.Host.Launcher().IsAnyImageRunning(minimaxProcessNames()) {
+	if !p.svc.Host.Launcher().IsAnyMatchingRunning(minimaxProcessNames(), []string{"MiniMax Code.app/"}) {
 		return false
 	}
 	_, matched := p.findMatchingDiskAuth(pl, creds)

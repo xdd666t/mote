@@ -198,7 +198,15 @@ func (p *Plugin) detectCLIBinaryForChannel(ch string, customPaths map[string]str
 		}
 		dirs = append(dirs, filepath.Join(home, ".local", "bin"))
 	}
-	if p.svc.Host == nil || !p.svc.Host.IsolatedHost() {
+	if runtime.GOOS != "windows" {
+		home := ""
+		isolated := false
+		if p.svc.Host != nil {
+			home = p.svc.Host.HomeDir()
+			isolated = p.svc.Host.IsolatedHost()
+		}
+		dirs = append(dirs, hostenv.ResolveUnixCLICandidateDirs(home, isolated)...)
+	} else if p.svc.Host == nil || !p.svc.Host.IsolatedHost() {
 		dirs = append(dirs, filepath.SplitList(os.Getenv("PATH"))...)
 	}
 	for _, d := range dirs {

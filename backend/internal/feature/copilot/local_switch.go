@@ -35,7 +35,7 @@ func (p *Plugin) readDiskActiveLogin() string {
 }
 
 func (p *Plugin) readSessionsFromDataRoot(dataRoot string) ([]vscodeGitHubSession, error) {
-	raw, ok, err := hostenv.ReadVSCodeSecretStorage(dataRoot, vscodeGitHubAuthExtID, vscodeGitHubAuthSecretKey)
+	raw, ok, err := hostenv.ReadVSCodeSecretStorageForApp(dataRoot, copilotSafeStorageApps, vscodeGitHubAuthExtID, vscodeGitHubAuthSecretKey)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +148,7 @@ func (p *Plugin) injectIntoDataRoot(dataRoot string, acc spi.StoredAccount) erro
 	if err != nil {
 		return err
 	}
-	if err = hostenv.WriteVSCodeSecretStorage(dataRoot, vscodeGitHubAuthExtID, vscodeGitHubAuthSecretKey, string(encoded)); err != nil {
+	if err = hostenv.WriteVSCodeSecretStorageForApp(dataRoot, copilotSafeStorageApps, vscodeGitHubAuthExtID, vscodeGitHubAuthSecretKey, string(encoded)); err != nil {
 		return fmt.Errorf("加密写入 VS Code GitHub 会话失败: %w", err)
 	}
 	return hostenv.WriteVSCodeItems(hostenv.VSCodeStateDBPath(dataRoot), map[string]string{
@@ -282,7 +282,7 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 	}
 	exe := p.ResolveExecutable(req.CustomPaths)
 	if exe.ExePath == "" {
-		return spi.InstanceLaunchSpec{}, errors.New("未检测到 VS Code 可执行程序 (Code.exe)")
+		return spi.InstanceLaunchSpec{}, errors.New("未检测到 VS Code 客户端可执行程序")
 	}
 	_ = fingerprint.ApplyVSCodeProxySettings(req.Instance.ProfileDir, req.EffectiveProxyURL, req.EffectiveProxy.Mode)
 	args := append([]string{"--user-data-dir=" + req.Instance.ProfileDir}, req.ProxyFlags...)

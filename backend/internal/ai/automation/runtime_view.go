@@ -87,6 +87,15 @@ func (c *Coordinator) BuildAutoSwitchRuntimeView(
 			})
 			continue
 		}
+		if remMin, departed := c.departedRemainingMinutes(plat, cand.ID, nowMs); departed {
+			skipped = append(skipped, spi.AutoSwitchSkippedAccount{
+				ID:     cand.ID,
+				Title:  cand.Title,
+				Reason: "quarantined",
+				Detail: fmt.Sprintf("刚从此账号切出，防乒乓冷却中（剩约 %d 分钟）", remMin),
+			})
+			continue
+		}
 		if warmed, atMs := c.getPrewarmInfo(plat, cand.ID, nowMs); warmed {
 			cand.Prewarmed = true
 			cand.WarmedAtMs = atMs
@@ -113,6 +122,9 @@ func (c *Coordinator) BuildAutoSwitchRuntimeView(
 	tunables := c.loadGuardTunables(ctx, plat)
 	cdMs := spi.EffectiveAutoSwitchCooldownMs(tunables.CooldownSeconds)
 	view.CooldownRemainingSec = c.cooldownRemainingSeconds(plat, nowMs, cdMs)
+	if guardRem, _ := c.restartGuardRemainingSeconds(plat, nowMs); guardRem > view.CooldownRemainingSec {
+		view.CooldownRemainingSec = guardRem
+	}
 	if targetTitle, waitSec, waiting := c.getPendingTurnSwitch(plat); waiting {
 		view.PendingTargetTitle = targetTitle
 		view.PendingTurnWaitSec = waitSec
@@ -207,7 +219,16 @@ func (c *Coordinator) DryRunAutoSwitch(ctx context.Context, platformID string) (
 		res.WouldTriggerNow = true
 		res.TriggerReason = dec.Reason
 		res.Urgent = dec.Urgent
-		if !dec.Urgent && view.CooldownRemainingSec > 0 {
+		if !(guiKnown && !guiRunning) {
+			if guardRem, stormActive := c.restartGuardRemainingSeconds(plat, nowMs); guardRem > 0 {
+				if stormActive {
+					res.BlockedReason = fmt.Sprintf("短时高频重启熔断保护中（还剩 %ds，防止频繁强杀客户端）", guardRem)
+				} else {
+					res.BlockedReason = fmt.Sprintf("客户端刚重启过，防连切保护中（还剩 %ds）", guardRem)
+				}
+			}
+		}
+		if res.BlockedReason == "" && !dec.Urgent && view.CooldownRemainingSec > 0 {
 			res.BlockedReason = fmt.Sprintf("冷却中（还剩 %ds，归零时将自动旁路）", view.CooldownRemainingSec)
 		}
 	}
@@ -231,6 +252,25 @@ func (c *Coordinator) quarantineRemainingMinutes(plat, accountID string, nowMs i
 	until, ok := c.autoFailUntil[key]
 	if ok && nowMs >= until {
 		delete(c.autoFailUntil, key)
+		ok = false
+	}
+	c.autoGuardMu.Unlock()
+	if !ok {
+		return 0, false
+	}
+	mins := int((until - nowMs + 59_999) / 60_000)
+	if mins < 1 {
+		mins = 1
+	}
+	return mins, true
+}
+
+func (c *Coordinator) departedRemainingMinutes(plat, accountID string, nowMs int64) (int, bool) {
+	key := plat + ":" + accountID
+	c.autoGuardMu.Lock()
+	until, ok := c.autoDepartUntil[key]
+	if ok && nowMs >= until {
+		delete(c.autoDepartUntil, key)
 		ok = false
 	}
 	c.autoGuardMu.Unlock()

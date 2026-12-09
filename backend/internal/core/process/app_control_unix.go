@@ -32,6 +32,20 @@ func isAnyImageRunningPlatform(imageNames []string) bool {
 	return len(findPIDsByImageNamesPlatform(imageNames)) > 0
 }
 
+func isAnyMatchingRunningPlatform(imageNames []string, pathSubstrings []string) bool {
+	want := normalizeUnixImageWantSet(imageNames)
+	filters := normalizeUnixPathFilters(pathSubstrings)
+	if len(want) == 0 && len(filters) == 0 {
+		return false
+	}
+	for _, e := range snapshotUnixProcesses() {
+		if matchUnixProcEntry(e, want, filters) {
+			return true
+		}
+	}
+	return false
+}
+
 func captureForegroundWindowPlatform() (uintptr, uint32) { return 0, 0 }
 func restoreForegroundWindowPlatform(uintptr) bool       { return false }
 
@@ -72,27 +86,7 @@ func findPIDsByImageAndCmdlinePlatform(imageNames []string, cmdlineSubstr string
 		return nil
 	}
 	entries := snapshotUnixProcesses()
-	matched := make(map[uint32]unixProcEntry)
-	for _, e := range entries {
-		if len(want) > 0 && !matchUnixProcEntry(e, want, nil) {
-			continue
-		}
-		if strings.Contains(strings.ToLower(e.Cmdline), sub) {
-			matched[e.PID] = e
-		}
-	}
-	if len(matched) == 0 {
-		return nil
-	}
-	var roots, children []uint32
-	for pid, e := range matched {
-		if _, parentMatched := matched[e.PPID]; !parentMatched {
-			roots = append(roots, pid)
-		} else {
-			children = append(children, pid)
-		}
-	}
-	return append(roots, children...)
+	return matchUnixPIDsByImageAndCmdline(entries, want, sub)
 }
 
 func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubstrings []string, timeout time.Duration) error {
@@ -101,16 +95,7 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 
 	collectTargets := func() []uint32 {
 		entries := snapshotUnixProcesses()
-		var roots []uint32
-		for _, e := range entries {
-			if matchUnixProcEntry(e, want, filters) {
-				roots = append(roots, e.PID)
-			}
-		}
-		if len(roots) == 0 {
-			return nil
-		}
-		return collectUnixProcessTreePIDs(entries, roots)
+		return collectUnixStopTreeTargets(entries, want, filters)
 	}
 
 	pids := collectTargets()

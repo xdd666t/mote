@@ -169,7 +169,13 @@ export const GeneralSettingsSection: React.FC<GeneralSettingsSectionProps> = ({
           >
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <AlertTriangle size={14} className="shrink-0" style={{ color: "var(--mote-danger)" }} />
-              <span>开机自启已在 Windows 任务管理器或系统启动设置中被禁用。</span>
+              <span>
+                {snapshot.hostOs === "darwin"
+                  ? "开机自启已在 macOS 系统设置「登录项」中被禁用。"
+                  : snapshot.hostOs === "linux"
+                    ? "开机自启已在系统自启动设置中被禁用。"
+                    : "开机自启已在 Windows 任务管理器或系统启动设置中被禁用。"}
+              </span>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <MoteButton
@@ -211,7 +217,9 @@ export const GeneralSettingsSection: React.FC<GeneralSettingsSectionProps> = ({
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-semibold">启动后静默驻留托盘</div>
               <div className="mt-0.5 text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
-                开机直接进入系统托盘不弹出主窗口，随时可从右下角托盘图标唤起；关闭后开机直接打开主界面。
+                {snapshot.hostOs === "darwin"
+                  ? "开机直接驻留顶部菜单栏不弹出主窗口，随时可从菜单栏图标唤起；关闭后开机直接打开主界面。"
+                  : "开机直接进入系统托盘不弹出主窗口，随时可从系统托盘图标唤起；关闭后开机直接打开主界面。"}
               </div>
             </div>
             <MoteSwitch
@@ -235,7 +243,9 @@ export const GeneralSettingsSection: React.FC<GeneralSettingsSectionProps> = ({
           <div className="min-w-0 flex-1">
             <div className="text-[14px] font-semibold">关闭窗口时驻留后台</div>
             <div className="mt-0.5 text-xs leading-5" style={{ color: "var(--mote-text-secondary)" }}>
-              点击关闭按钮时收进系统托盘并释放界面内存，任务栏监控与后台任务持续运行。
+              {snapshot.hostOs === "darwin"
+                ? "点击关闭按钮时收进菜单栏并释放界面内存，菜单栏监控与后台任务持续运行。"
+                : "点击关闭按钮时收进系统托盘并释放界面内存，状态监控与后台任务持续运行。"}
             </div>
           </div>
           <MoteSwitch

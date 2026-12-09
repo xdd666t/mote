@@ -177,6 +177,9 @@ func (r *Runtime) SwitchAccount(ctx context.Context, platformID, accountID strin
 	}
 	_ = r.Repo.SetActiveAccountID(ctx, plat, acc.ID)
 	_ = r.Repo.TouchLastSwitched(ctx, plat, acc.ID)
+	if r.Automation != nil && !strings.EqualFold(strings.TrimSpace(opts.Trigger), "auto") {
+		r.Automation.OnManualSwitch(plat, acc.ID)
+	}
 	if r.Automation != nil && r.Automation.Safety != nil {
 		label := spi.NonEmptyOr(res.AccountLabel, spi.NonEmptyOr(acc.DisplayName, acc.Identity))
 		r.Automation.Safety.RecordHistory(ctx, spi.SwitchHistoryEntry{

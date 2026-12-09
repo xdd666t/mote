@@ -52,6 +52,14 @@ func DecryptElectronSafeStorage(_ string, _ []byte) ([]byte, error) {
 	return nil, errors.New("当前平台不支持 Electron SafeStorage 解密")
 }
 
+func DecryptElectronSafeStorageForApp(_ string, _ []string, _ []byte) ([]byte, error) {
+	return nil, errors.New("当前平台不支持 Electron SafeStorage 解密")
+}
+
 func EncryptElectronSafeStorage(_ string, _ []byte) ([]byte, error) {
+	return nil, errors.New("当前平台不支持 Electron SafeStorage 加密")
+}
+
+func EncryptElectronSafeStorageForApp(_ string, _ []string, _ []byte) ([]byte, error) {
 	return nil, errors.New("当前平台不支持 Electron SafeStorage 加密")
 }

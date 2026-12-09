@@ -148,12 +148,25 @@ func (p *Plugin) DetectCodexCLI(ctx context.Context) CodexCLIStatus {
 				add(filepath.Join(homeDir, "scoop", "shims", "codex.exe"), "scoop")
 				add(filepath.Join(homeDir, ".local", "bin", "codex.exe"), "local_bin")
 			}
-		} else if p.svc.Host != nil && p.svc.Host.HomeDir() != "" {
-			homeDir := p.svc.Host.HomeDir()
-			add(filepath.Join(homeDir, ".local", "bin", "codex"), "local_bin")
-			add(filepath.Join(homeDir, ".cargo", "bin", "codex"), "cargo")
-			add("/opt/homebrew/bin/codex", "homebrew")
-			add("/usr/local/bin/codex", "usr_local")
+		} else if p.svc.Host != nil {
+			for _, dir := range hostenv.ResolveUnixCLICandidateDirs(p.svc.Host.HomeDir(), p.svc.Host.IsolatedHost()) {
+				src := "unix_path"
+				switch {
+				case strings.Contains(dir, "homebrew"):
+					src = "homebrew"
+				case strings.Contains(dir, ".cargo"):
+					src = "cargo"
+				case strings.Contains(dir, ".local"):
+					src = "local_bin"
+				case strings.Contains(dir, ".npm-global"):
+					src = "npm"
+				case strings.Contains(dir, ".volta"):
+					src = "volta"
+				case strings.Contains(dir, ".bun"):
+					src = "bun"
+				}
+				add(filepath.Join(dir, "codex"), src)
+			}
 		}
 
 		// 扫描 PATH 环境变量（纯路径遍历，不绕过 core/process 调用 os/exec.LookPath）

@@ -209,7 +209,7 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, _ bo
 
 func (p *Plugin) isAccountLiveInClient(acc spi.StoredAccount, pl Payload) bool {
 	spec := specForVariant(pl.Variant)
-	if !p.svc.Host.Launcher().IsAnyImageRunning(spec.WindowsExes) {
+	if !p.svc.Host.Launcher().IsAnyMatchingRunning(spec.WindowsExes, spec.MacAppFilters) {
 		return false
 	}
 	local, err := readTraeLocalAuth(p.storagePathForVariant(pl.Variant), pl.Variant)

@@ -180,8 +180,13 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 	return spi.ExecutableTarget{InstallKind: "none"}
 }
 
+var (
+	cursorProcessImages = []string{"Cursor.exe"}
+	cursorMacAppFilters = []string{"Cursor.app/"}
+)
+
 func (p *Plugin) StopClient(ctx context.Context, _ string) error {
-	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"Cursor.exe"}, nil, 6*time.Second)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, cursorProcessImages, cursorMacAppFilters, 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
@@ -197,7 +202,7 @@ func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
 func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, activeID string) (spi.ClientStatus, string) {
 	gs := p.svc.Store.GetGlobalSettings(ctx)
 	exe := p.ResolveExecutable(gs.CustomClientPaths)
-	running := p.svc.Host.Launcher().IsAnyImageRunning([]string{"Cursor.exe"})
+	running := p.svc.Host.Launcher().IsAnyMatchingRunning(cursorProcessImages, cursorMacAppFilters)
 	dbPath := p.stateDBPath()
 	local, err := p.readLocalAuth()
 	credOK := err == nil && local.AccessToken != ""

@@ -94,6 +94,7 @@ export const AutoGuardScopeSelector: React.FC<{
   readonly groups: readonly AccountGroup[];
   readonly accounts?: readonly PublicAccountEnvelope[];
   readonly privacyMode?: boolean;
+  readonly onOpenCandidatePicker?: () => void;
   readonly onChange: (
     mode: "all" | "group" | "selected",
     groupId: string,
@@ -106,15 +107,30 @@ export const AutoGuardScopeSelector: React.FC<{
   groups,
   accounts = [],
   privacyMode = false,
+  onOpenCandidatePicker,
   onChange,
 }) => {
   const candidateAccounts = accounts.filter((a) => a.projection.canSwitch);
+  const selectedAccounts = candidateAccounts.filter((a) => selectedAccountIds.includes(a.id));
   return (
     <div className="flex flex-col gap-1.5 text-xs">
-      <span className="inline-flex items-center gap-1 font-medium" style={{ color: "var(--mote-text-secondary)" }}>
-        <ShieldAlert size={12} />
-        候选账号范围
-      </span>
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1 font-medium" style={{ color: "var(--mote-text-secondary)" }}>
+          <ShieldAlert size={12} />
+          候选账号范围
+        </span>
+        {onOpenCandidatePicker && candidateAccounts.length > 0 && (
+          <button
+            type="button"
+            data-testid="guard-open-candidate-picker"
+            onClick={onOpenCandidatePicker}
+            className="mote-focus-ring text-[11px] font-medium cursor-pointer hover:underline"
+            style={{ color: "var(--mote-accent)" }}
+          >
+            {scopeMode === "selected" ? `自定义账号 (${selectedAccounts.length}) ›` : "详细挑选账号 ›"}
+          </button>
+        )}
+      </div>
       <div className="flex items-center gap-1.5">
         <select
           data-testid="guard-scope-select"
@@ -163,40 +179,81 @@ export const AutoGuardScopeSelector: React.FC<{
       </div>
 
       {scopeMode === "selected" && candidateAccounts.length > 0 && (
-        <div
-          className="flex max-h-[116px] flex-wrap gap-1.5 overflow-y-auto rounded-[8px] p-2"
-          style={{
-            backgroundColor: "var(--mote-surface)",
-            border: "1px solid var(--mote-border)",
-          }}
-        >
-          {candidateAccounts.map((acc) => {
-            const checked = selectedAccountIds.includes(acc.id);
-            return (
-              <button
-                key={acc.id}
-                type="button"
-                aria-pressed={checked}
-                onClick={() => {
-                  const next = checked
-                    ? selectedAccountIds.filter((id) => id !== acc.id)
-                    : [...selectedAccountIds, acc.id];
-                  onChange("selected", groupId, next);
-                }}
-                className="inline-flex h-6 max-w-full items-center gap-1 rounded-full px-2 text-[11px] font-medium cursor-pointer transition-colors"
-                style={{
-                  backgroundColor: checked ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
-                  color: checked ? "var(--mote-accent)" : "var(--mote-text-secondary)",
-                  border: checked ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
-                }}
-              >
-                <span className="max-w-[140px] truncate">
-                  {maskIdentity(acc.projection.title || acc.identity, privacyMode)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        onOpenCandidatePicker ? (
+          <button
+            type="button"
+            onClick={onOpenCandidatePicker}
+            data-testid="guard-selected-summary-btn"
+            className="mote-focus-ring flex w-full flex-wrap items-center gap-1.5 rounded-[8px] px-2.5 py-2 text-left cursor-pointer transition-colors"
+            style={{
+              backgroundColor: "var(--mote-surface)",
+              border: "1px solid var(--mote-border)",
+            }}
+          >
+            {selectedAccounts.length === 0 ? (
+              <span className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+                尚未选择候选账号，点击打开账号选择弹窗...
+              </span>
+            ) : (
+              <>
+                {selectedAccounts.slice(0, 5).map((acc) => (
+                  <span
+                    key={acc.id}
+                    className="inline-flex h-5 max-w-[150px] items-center rounded-full px-2 text-[10px] font-medium"
+                    style={{
+                      backgroundColor: "var(--mote-accent-soft)",
+                      color: "var(--mote-accent)",
+                    }}
+                  >
+                    <span className="truncate">
+                      {maskIdentity(acc.projection.title || acc.identity, privacyMode)}
+                    </span>
+                  </span>
+                ))}
+                {selectedAccounts.length > 5 && (
+                  <span className="text-[10px] font-medium" style={{ color: "var(--mote-text-tertiary)" }}>
+                    +{selectedAccounts.length - 5}
+                  </span>
+                )}
+              </>
+            )}
+          </button>
+        ) : (
+          <div
+            className="flex max-h-[116px] flex-wrap gap-1.5 overflow-y-auto rounded-[8px] p-2"
+            style={{
+              backgroundColor: "var(--mote-surface)",
+              border: "1px solid var(--mote-border)",
+            }}
+          >
+            {candidateAccounts.map((acc) => {
+              const checked = selectedAccountIds.includes(acc.id);
+              return (
+                <button
+                  key={acc.id}
+                  type="button"
+                  aria-pressed={checked}
+                  onClick={() => {
+                    const next = checked
+                      ? selectedAccountIds.filter((id) => id !== acc.id)
+                      : [...selectedAccountIds, acc.id];
+                    onChange("selected", groupId, next);
+                  }}
+                  className="inline-flex h-6 max-w-full items-center gap-1 rounded-full px-2 text-[11px] font-medium cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: checked ? "var(--mote-accent-soft)" : "var(--mote-surface-subtle)",
+                    color: checked ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+                    border: checked ? "1px solid var(--mote-accent)" : "1px solid var(--mote-border)",
+                  }}
+                >
+                  <span className="max-w-[140px] truncate">
+                    {maskIdentity(acc.projection.title || acc.identity, privacyMode)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )
       )}
     </div>
   );

@@ -25,6 +25,7 @@ type convTailCursor struct {
 	timings           map[int]agStepTiming
 	eventsByID        map[string]spi.UsageEvent
 	lastStepActive    bool
+	lastStepErr       string
 	hasStepStatus     bool
 	hasStepErrDetails bool
 }
@@ -109,12 +110,14 @@ func (s *convDBScanner) readConversationDBIncremental(dbPath, conversationID str
 					started: pbTimestampMs(m.firstBytes(32)),
 				}
 				cur.timings[idx] = t
-				if strings.TrimSpace(errDet) != "" {
-					stepErrs = append(stepErrs, strings.TrimSpace(errDet))
+				trimmedErr := strings.TrimSpace(errDet)
+				if trimmedErr != "" {
+					stepErrs = append(stepErrs, trimmedErr)
 				}
 				if idx > cur.lastStepIdx {
 					cur.lastStepIdx = idx
 					cur.lastStepActive = (status == agStepStatusRunning)
+					cur.lastStepErr = trimmedErr
 				}
 			}
 			_ = sRows.Close()
@@ -139,9 +142,11 @@ func (s *convDBScanner) readConversationDBIncremental(dbPath, conversationID str
 						started: pbTimestampMs(m.firstBytes(32)),
 					}
 				}
-				if strings.TrimSpace(errDet) != "" {
-					stepErrs = append(stepErrs, strings.TrimSpace(errDet))
+				trimmedErr := strings.TrimSpace(errDet)
+				if trimmedErr != "" && trimmedErr != cur.lastStepErr {
+					stepErrs = append(stepErrs, trimmedErr)
 				}
+				cur.lastStepErr = trimmedErr
 				cur.lastStepActive = (status == agStepStatusRunning)
 			}
 		}
@@ -250,9 +255,14 @@ func buildConvTailCursor(db *sql.DB, dbSize int64, allEvents []spi.UsageEvent) *
 	if db.QueryRow("SELECT MAX(idx) FROM steps").Scan(&maxStep) == nil && maxStep.Valid {
 		cur.lastStepIdx = int(maxStep.Int64)
 		if hasStatus {
+			qLast := "SELECT status, metadata, '' FROM steps WHERE idx = ?"
+			if hasErrDetails {
+				qLast = "SELECT status, metadata, COALESCE(error_details, '') FROM steps WHERE idx = ?"
+			}
 			var status int
 			var meta []byte
-			if db.QueryRow("SELECT status, metadata FROM steps WHERE idx = ?", cur.lastStepIdx).Scan(&status, &meta) == nil {
+			var errDet string
+			if db.QueryRow(qLast, cur.lastStepIdx).Scan(&status, &meta, &errDet) == nil {
 				if len(meta) > 0 {
 					m := decodePBMessage(meta)
 					cur.timings[cur.lastStepIdx] = agStepTiming{
@@ -261,6 +271,7 @@ func buildConvTailCursor(db *sql.DB, dbSize int64, allEvents []spi.UsageEvent) *
 						started: pbTimestampMs(m.firstBytes(32)),
 					}
 				}
+				cur.lastStepErr = strings.TrimSpace(errDet)
 				cur.lastStepActive = (status == agStepStatusRunning)
 			}
 		} else {
@@ -474,6 +485,7 @@ func (s *convDBScanner) IngestChangedPaths(changedPaths []string, nowMs int64) (
 		wasActive := prevCur != nil && prevCur.lastStepActive
 		s.mu.Unlock()
 
+		isColdBaseline := prevCur == nil
 		incNew, allEvs, nextCur, activeNow, stepErrs, ok := s.readConversationDBIncremental(dbPath, convID, prevCur)
 		if !ok {
 			continue
@@ -487,6 +499,10 @@ func (s *convDBScanner) IngestChangedPaths(changedPaths []string, nowMs int64) (
 			errMsgs = append(errMsgs, stepErrs...)
 		}
 		for _, ev := range incNew {
+			// 冷启动基线全量建游标时跳过历史陈旧错误（仅放行 30s 内新鲜报错），避免重启后误将旧 429/401 当成实时限流信号触发切号风暴。
+			if isColdBaseline && (ev.TimestampMs <= 0 || nowMs-ev.TimestampMs > 30_000) {
+				continue
+			}
 			if strings.TrimSpace(ev.Error) != "" {
 				errMsgs = append(errMsgs, ev.Error)
 			}

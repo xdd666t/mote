@@ -65,4 +65,47 @@ func TestSafeStorageCBCVectorsAndRoundtrip(t *testing.T) {
 	if len(names) == 0 || names[0] != "Code - Insiders" {
 		t.Fatalf("unexpected app names: %+v", names)
 	}
+
+	// Explicit app hints must override generated multi-instance folder names (inst_<plat>_<hex>)
+	instNames := resolveSafeStorageAppNames("/Users/dev/.mote/ai_instances/copilot/inst_copilot_a1b2c3", []string{"Code", "Code - Insiders"})
+	if len(instNames) < 2 || instNames[0] != "Code" {
+		t.Fatalf("unexpected explicit hint names: %+v", instNames)
+	}
+	for _, n := range instNames {
+		if n == "inst_copilot_a1b2c3" {
+			t.Fatalf("instance directory name must not leak into SafeStorage hints: %+v", instNames)
+		}
+	}
+}
+
+func TestDecodeMacOSSecurityPasswordAndWriteMode(t *testing.T) {
+	// 1. 0x-prefixed hex (arbitrary bytes)
+	if got := decodeMacOSSecurityPassword("0x7b2261223a317d\n"); string(got) != `{"a":1}` {
+		t.Fatalf("0x hex decode failed: %q", string(got))
+	}
+	// 2. Unprefixed lowercase hex produced by `security -w` for multiline JSON
+	multilineJSON := "{\n  \"tokens\": {\n    \"access_token\": \"tok_123\"\n  }\n}\n"
+	if got := decodeMacOSSecurityPassword(hex.EncodeToString([]byte(multilineJSON)) + "\n"); string(got) != multilineJSON {
+		t.Fatalf("unprefixed multiline JSON hex decode failed: got=%q want=%q", string(got), multilineJSON)
+	}
+	// 3. Unprefixed lowercase hex for non-ASCII UTF-8
+	utf8Secret := `{"name":"中文测试"}`
+	if got := decodeMacOSSecurityPassword(hex.EncodeToString([]byte(utf8Secret))); string(got) != utf8Secret {
+		t.Fatalf("unprefixed UTF-8 hex decode failed: got=%q want=%q", string(got), utf8Secret)
+	}
+	// 4. Plain ASCII hex API token must NOT be falsely hex-decoded
+	asciiHexToken := "deadbeef0123456789abcdef01234567"
+	if got := decodeMacOSSecurityPassword(asciiHexToken + "\n"); string(got) != asciiHexToken {
+		t.Fatalf("ASCII hex token was falsely decoded: %q", string(got))
+	}
+	// 5. Write mode selection
+	if shouldUseMacOSKeychainHexWrite([]byte("simple-ascii-token-123")) {
+		t.Fatalf("simple ASCII should use -w")
+	}
+	if !shouldUseMacOSKeychainHexWrite([]byte(multilineJSON)) {
+		t.Fatalf("multiline JSON should use -X hex")
+	}
+	if !shouldUseMacOSKeychainHexWrite([]byte{0x00, 0x01, 0xfe}) {
+		t.Fatalf("binary secret should use -X hex")
+	}
 }

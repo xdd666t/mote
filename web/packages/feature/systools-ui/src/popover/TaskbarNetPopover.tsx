@@ -234,7 +234,7 @@ export const TaskbarNetPopover: React.FC = () => {
         enabled,
       })) as unknown as NetworkRadarSnapshot["proxy"];
       setSnap((prev) => (prev ? { ...prev, proxy: nextProxy } : prev));
-      showNotice(enabled ? "已开启 Windows 系统代理" : "已关闭 Windows 系统代理");
+      showNotice(enabled ? "已开启系统代理" : "已关闭系统代理");
     } catch (err) {
       showNotice(err instanceof Error ? err.message : "切换系统代理失败", "err");
     } finally {
@@ -522,7 +522,7 @@ export const TaskbarNetPopover: React.FC = () => {
                     checked={snap.proxy.enabled}
                     disabled={proxyBusy}
                     onChange={(v) => void handleToggleProxy(v)}
-                    ariaLabel="切换 Windows 系统代理"
+                    ariaLabel="切换系统代理"
                   />
                 )}
               </div>

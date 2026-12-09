@@ -216,6 +216,14 @@ func IsAnyImageRunning(imageNames []string) bool {
 	return isAnyImageRunningPlatform(imageNames)
 }
 
+// IsAnyMatchingRunning 检测给定进程映像名或路径关键字（如 macOS `.app/` 包路径）是否至少有一个正在运行。
+func IsAnyMatchingRunning(imageNames []string, pathSubstrings []string) bool {
+	if len(imageNames) == 0 && len(pathSubstrings) == 0 {
+		return false
+	}
+	return isAnyMatchingRunningPlatform(imageNames, pathSubstrings)
+}
+
 // IsPIDRunning 检测单个 PID 当前是否存活。
 func IsPIDRunning(pid uint32) bool {
 	if pid == 0 {

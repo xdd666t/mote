@@ -3,6 +3,7 @@ package updater
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -124,11 +125,17 @@ func (r *Runtime) CheckAndPrepareUpdate(ctx context.Context, manual bool) (Statu
 
 	provider := r.activeProvider()
 	if provider == nil {
+		reason := "当前为开发或未打包模式，自更新仅在已安装生产版本中启用"
 		r.mu.Lock()
+		if rp, ok := r.desktopProvider.(contract.DesktopUpdateReasonProvider); ok {
+			if msg := strings.TrimSpace(rp.DisabledReason()); msg != "" {
+				reason = msg
+			}
+		}
 		r.status.UpdateEnabled = false
 		if manual {
 			r.status.Phase = "Unsupported"
-			r.status.Message = "当前为开发或未打包模式，自更新仅在已安装生产版本中启用"
+			r.status.Message = reason
 		}
 		st := r.status
 		r.mu.Unlock()
@@ -247,8 +254,7 @@ func (r *Runtime) CheckAndPrepareUpdate(ctx context.Context, manual bool) (Statu
 	if up.Install != nil {
 		lastEmittedPercent := -1
 		installErr := func() error {
-			defer provider.CleanupLeftovers()
-			return up.Install(taskCtx, func(downloaded, total int64) {
+			err := up.Install(taskCtx, func(downloaded, total int64) {
 				if total <= 0 {
 					return
 				}
@@ -272,6 +278,11 @@ func (r *Runtime) CheckAndPrepareUpdate(ctx context.Context, manual bool) (Statu
 					r.emit(progSt)
 				}
 			})
+			// macOS staged 更新包在 Relaunch 后替换，成功后绝不可清理。
+			if err != nil || runtime.GOOS != "darwin" {
+				provider.CleanupLeftovers()
+			}
+			return err
 		}()
 		if installErr != nil {
 			if r.isClosing() {

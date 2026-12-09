@@ -149,10 +149,20 @@ func DetectOpenCodeV2CLI(ctx context.Context, homeDir, customAppPath string, iso
 		if runtime.GOOS == "windows" {
 			names = []string{"opencode.exe", "opencode.cmd"}
 		}
-		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-			if filepath.IsAbs(dir) {
-				for _, n := range names {
-					cands = append(cands, filepath.Join(dir, n))
+		if runtime.GOOS == "windows" {
+			for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+				if filepath.IsAbs(dir) {
+					for _, n := range names {
+						cands = append(cands, filepath.Join(dir, n))
+					}
+				}
+			}
+		} else {
+			for _, dir := range ResolveUnixCLICandidateDirs(homeDir, isolated) {
+				if filepath.IsAbs(dir) {
+					for _, n := range names {
+						cands = append(cands, filepath.Join(dir, n))
+					}
 				}
 			}
 		}
@@ -365,7 +375,7 @@ func RestartOpenCodeDesktop(ctx context.Context, homeDir, customAppPath string, 
 	if target == "" {
 		return nil
 	}
-	_ = process.StopProcessTreeByImageNames(ctx, []string{"OpenCode.exe", "OpenCode", "opencode-desktop"}, nil, 5*time.Second)
+	_ = process.StopProcessTreeByImageNames(ctx, []string{"OpenCode.exe", "OpenCode", "opencode-desktop"}, []string{"OpenCode.app/"}, 5*time.Second)
 	_, err := process.LaunchDetached(target, nil)
 	return err
 }

@@ -76,7 +76,7 @@ func (p *Plugin) injectIntoDataRoot(dataRoot string, acc spi.StoredAccount) erro
 	}
 	spec := specForPartition(pl.Partition)
 	sessionJSON := buildClientSessionJSON(acc, pl, creds)
-	if err := hostenv.WriteVSCodeSecretStorage(dataRoot, codebuddySecretExtID, spec.SecretKey, sessionJSON); err != nil {
+	if err := hostenv.WriteVSCodeSecretStorageForApp(dataRoot, spec.SafeStorageHints, codebuddySecretExtID, spec.SecretKey, sessionJSON); err != nil {
 		return fmt.Errorf("加密写入 %s state.vscdb 失败: %w", spec.DisplayName, err)
 	}
 	return nil

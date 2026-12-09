@@ -368,6 +368,16 @@ func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, erro
 	return plain, nil
 }
 
+// DecryptElectronSafeStorageForApp 在 Windows 侧直接读取目标目录 Local State DPAPI 密钥（忽略 appHints）。
+func DecryptElectronSafeStorageForApp(dataRoot string, _ []string, encrypted []byte) ([]byte, error) {
+	return DecryptElectronSafeStorage(dataRoot, encrypted)
+}
+
+// EncryptElectronSafeStorageForApp 在 Windows 侧直接读取目标目录 Local State DPAPI 密钥（忽略 appHints）。
+func EncryptElectronSafeStorageForApp(dataRoot string, _ []string, plain []byte) ([]byte, error) {
+	return EncryptElectronSafeStorage(dataRoot, plain)
+}
+
 // EncryptElectronSafeStorage 使用目标客户端 Local State 的 DPAPI AES-256-GCM 密钥加密为 Windows Electron v10 密文。
 func EncryptElectronSafeStorage(dataRoot string, plain []byte) ([]byte, error) {
 	aesKey, err := loadElectronAESKey(dataRoot)

@@ -378,6 +378,106 @@ func TestHighConfidenceDirectSwitchAndUrgentBypass90sVerifyCooldown(t *testing.T
 	host.mu.Unlock()
 }
 
+func TestAutoSwitchAntiPingPongRestartFloorAndStormBreaker(t *testing.T) {
+	coord, repo, plug, host := newV2TestHarness(t)
+	ctx := context.Background()
+
+	_ = repo.SavePlatformSettings(ctx, "demov2", hostenv.MustMarshalJSON(map[string]any{
+		"autoSwitch": spi.PercentAutoSwitchConfig{
+			AutoSwitchEnabled: true, Threshold: 15, ScopeMode: "all",
+			ExecutionMode: spi.AutoSwitchExecImmediateRestart, CooldownSeconds: 30,
+		},
+	}))
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "a1", Platform: "demov2", Identity: "a1@test",
+		Quota: json.RawMessage(`{"pct":0}`), SetActive: true,
+	})
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "a2", Platform: "demov2", Identity: "a2@test",
+		Quota: json.RawMessage(`{"pct":80}`),
+	})
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "a3", Platform: "demov2", Identity: "a3@test",
+		Quota: json.RawMessage(`{"pct":70}`),
+	})
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "a4", Platform: "demov2", Identity: "a4@test",
+		Quota: json.RawMessage(`{"pct":60}`),
+	})
+
+	baseNow := int64(1_800_000_000_000)
+	// 1. 首次紧急切号：a1 -> a2（重启 GUI）
+	dec1 := spi.AutoSwitchDecision{
+		ShouldSwitch: true, CandidateID: "a2", CandidateIDs: []string{"a2", "a3", "a4"},
+		Reason: "a1=0%", ExecutionMode: spi.AutoSwitchExecImmediateRestart, Urgent: true, CooldownSec: 30,
+	}
+	coord.executeAutoSwitchDecision(ctx, plug, "demov2", "a1", dec1, baseNow)
+	if len(host.switchedTo) != 1 || host.switchedTo[0] != "a2" {
+		t.Fatalf("expected 1st switch to a2, got %v", host.switchedTo)
+	}
+
+	// 2. 10 秒后 a2 立即报警（Urgent=true）-> 必须被 25s 客户端重启地板拦住！
+	dec2 := spi.AutoSwitchDecision{
+		ShouldSwitch: true, CandidateID: "a1", CandidateIDs: []string{"a1", "a3", "a4"},
+		Reason: "a2=0%", ExecutionMode: spi.AutoSwitchExecImmediateRestart, Urgent: true, CooldownSec: 30,
+	}
+	coord.executeAutoSwitchDecision(ctx, plug, "demov2", "a2", dec2, baseNow+10_000)
+	if len(host.switchedTo) != 1 {
+		t.Fatalf("expected urgent switch within 25s restart floor to be blocked, got %v", host.switchedTo)
+	}
+
+	// 3. 30 秒后重试：虽然 a1 排在第 1 位，但 a1 处于防乒乓切出冷却中，必须跳过 a1 直接切往 a3！
+	coord.executeAutoSwitchDecision(ctx, plug, "demov2", "a2", dec2, baseNow+30_000)
+	if len(host.switchedTo) != 2 || host.switchedTo[1] != "a3" {
+		t.Fatalf("expected bounce-back to departed a1 skipped and switched to a3, got %v", host.switchedTo)
+	}
+
+	// 4. 60 秒后 a3 再次尝试重启切往 a4 -> 3 分钟内已重启 2 次，必须触发风暴熔断阻断第 3 次重启！
+	dec3 := spi.AutoSwitchDecision{
+		ShouldSwitch: true, CandidateID: "a4", CandidateIDs: []string{"a4"},
+		Reason: "a3=0%", ExecutionMode: spi.AutoSwitchExecImmediateRestart, Urgent: true, CooldownSec: 30,
+	}
+	coord.executeAutoSwitchDecision(ctx, plug, "demov2", "a3", dec3, baseNow+60_000)
+	if len(host.switchedTo) != 2 {
+		t.Fatalf("expected 3rd restart within 3m to trip storm circuit breaker, got %v", host.switchedTo)
+	}
+
+	// 5. 用户手动切号后，熔断器与目标账号防乒乓隔离被干净重置
+	coord.OnManualSwitch("demov2", "a1")
+	coord.executeAutoSwitchDecision(ctx, plug, "demov2", "a3", dec3, baseNow+61_000)
+	if len(host.switchedTo) != 3 || host.switchedTo[2] != "a4" {
+		t.Fatalf("expected OnManualSwitch to reset storm breaker, got %v", host.switchedTo)
+	}
+}
+
+func TestTriggerSignalAutoSwitchHonorsUrgentBypassDisabled(t *testing.T) {
+	coord, repo, _, host := newV2TestHarness(t)
+	ctx := context.Background()
+	bypassOff := false
+	_ = repo.SavePlatformSettings(ctx, "demov2", hostenv.MustMarshalJSON(map[string]any{
+		"autoSwitch": spi.PercentAutoSwitchConfig{
+			AutoSwitchEnabled: true, Threshold: 15, ScopeMode: "all",
+			ExecutionMode: spi.AutoSwitchExecImmediateRestart, CooldownSeconds: 180,
+			UrgentBypassCooldown: &bypassOff,
+		},
+	}))
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "u1", Platform: "demov2", Identity: "u1@test",
+		Quota: json.RawMessage(`{"pct":10}`), SetActive: true,
+	})
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "u2", Platform: "demov2", Identity: "u2@test",
+		Quota: json.RawMessage(`{"pct":90}`),
+	})
+
+	// 平台处于冷却中且用户显式关闭了 urgentBypassCooldown：非异常 429 信号不得强行旁路冷却！
+	coord.markAutoSwitch("demov2", time.Now().UnixMilli()-5_000)
+	coord.TriggerSignalAutoSwitch(ctx, "demov2", "本机捕获限流信号: 429", true, false)
+	if len(host.switchedTo) != 0 {
+		t.Fatalf("expected TriggerSignalAutoSwitch to honor urgentBypassCooldown=false during cooldown, got %v", host.switchedTo)
+	}
+}
+
 func TestKeyLevelSQLiteSnapshotTinyAndAtomicRollback(t *testing.T) {
 	coord, _, _, _ := newV2TestHarness(t)
 	ctx := context.Background()

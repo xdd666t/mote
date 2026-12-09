@@ -21,8 +21,15 @@ func TestUnixPackagingTemplates(t *testing.T) {
 		t.Fatalf("unexpected Info.plist:\n%s", plist)
 	}
 	desk := renderLinuxDesktopEntry("/usr/bin/mote")
-	if !strings.Contains(desk, "Exec=/usr/bin/mote") || !strings.Contains(desk, "Icon=mote") {
+	if !strings.Contains(desk, "Exec=/usr/bin/mote %u") || !strings.Contains(desk, "Icon=mote") || !strings.Contains(desk, "MimeType=x-scheme-handler/mote;x-scheme-handler/zcode;") {
 		t.Fatalf("unexpected .desktop:\n%s", desk)
+	}
+	portableDesk := renderLinuxDesktopEntry("mote")
+	if !strings.Contains(portableDesk, "Exec=mote %u") {
+		t.Fatalf("expected bare Exec=mote %%u for portable tarball, got:\n%s", portableDesk)
+	}
+	if !shouldMarkTarEntryExecutable("Mote.app/Contents/MacOS/Mote") || !shouldMarkTarEntryExecutable("mote") || shouldMarkTarEntryExecutable("web-dist/index.html") {
+		t.Fatalf("unexpected shouldMarkTarEntryExecutable results")
 	}
 	ctrl := renderDebianControl("0.1.77", "amd64")
 	if !strings.Contains(ctrl, "Package: mote") || !strings.Contains(ctrl, "Architecture: amd64") || !strings.Contains(ctrl, "libwebkit2gtk") {

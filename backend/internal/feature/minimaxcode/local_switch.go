@@ -309,7 +309,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	if len(files) > 0 {
 		credPath = files[0]
 	}
-	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyImageRunning(minimaxProcessNames())
+	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyMatchingRunning(minimaxProcessNames(), []string{"MiniMax Code.app/"})
 	st := spi.ClientStatus{
 		Platform:        PlatformID,
 		DisplayName:     "MiniMax Code",

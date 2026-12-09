@@ -62,26 +62,36 @@ func isSelfUpdateBlockedByInstallPath(exePath string) bool {
 }
 
 func isSelfUpdateBlockedForOS(goos, exePath, appImagePath string) bool {
+	return selfUpdateBlockReasonForOS(goos, exePath, appImagePath) != ""
+}
+
+func selfUpdateBlockReasonForOS(goos, exePath, appImagePath string) string {
 	norm := filepath.ToSlash(strings.TrimSpace(exePath))
-	if norm == "" {
-		return false
-	}
 	if goos == "darwin" && strings.Contains(norm, "/AppTranslocation/") {
 		// macOS Gatekeeper App Translocation 只读卷内禁止原地热更新
-		return true
+		return "当前应用运行于 macOS 临时隔离卷（AppTranslocation），请先将 Mote.app 拖入「应用程序」目录后再检查更新"
 	}
 	if goos == "linux" {
-		// AppImage 运行于 FUSE 挂载路径，但真实宿主文件由 $APPIMAGE 指向（可自更新替换）
+		// mygo v0.7.4 updater 明确禁用 AppImage 原地自更新（$APPIMAGE 非空时拒绝 install）
 		if strings.TrimSpace(appImagePath) != "" {
-			return false
+			return "当前以 AppImage 格式运行，不支持应用内原地热更新，请前往 GitHub Release 下载新版 AppImage 替换"
 		}
 		for _, sysPrefix := range []string{"/usr/bin/", "/usr/lib/", "/opt/mote/", "/snap/", "/app/"} {
 			if strings.HasPrefix(norm, sysPrefix) {
-				return true
+				return "当前通过系统安装包运行于只读目录，请使用对应的 .deb/.rpm 或软件包管理器升级"
 			}
 		}
 	}
-	return false
+	return ""
+}
+
+func (p *mygoUpdateProvider) DisabledReason() string {
+	if exe, err := os.Executable(); err == nil {
+		if reason := selfUpdateBlockReasonForOS(runtime.GOOS, exe, os.Getenv("APPIMAGE")); reason != "" {
+			return reason
+		}
+	}
+	return "当前为开发/未打包模式或安装目录无写入权限，自更新仅在可写的生产版本中启用"
 }
 
 func (p *mygoUpdateProvider) Enabled() bool {
@@ -139,11 +149,16 @@ func (p *mygoUpdateProvider) Check(ctx context.Context) (*contract.DesktopReleas
 	installFn := func(installCtx context.Context, onProgress func(downloaded, total int64)) error {
 		p.installMu.Lock()
 		defer p.installMu.Unlock()
-		defer CleanupStaleUpdateDirs()
 		if p.beforeInstall != nil {
 			p.beforeInstall()
 		}
-		return origInstall(installCtx, onProgress)
+		installErr := origInstall(installCtx, onProgress)
+		// macOS 热更新采用 staged 目录（/Applications/.Mote.app.update-*），需保留至 Relaunch 退出后替换；
+		// 仅在安装失败或非 macOS 平台立即清理残留，避免误删已就绪的 macOS 更新包。
+		if installErr != nil || runtime.GOOS != "darwin" {
+			CleanupStaleUpdateDirs()
+		}
+		return installErr
 	}
 	return &contract.DesktopReleaseInfo{
 		Version:     up.Version,

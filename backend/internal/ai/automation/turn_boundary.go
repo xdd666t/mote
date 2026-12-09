@@ -100,7 +100,10 @@ func (c *Coordinator) TriggerSignalAutoSwitch(ctx context.Context, platformID, r
 		}
 	} else {
 		if urgent {
-			dec.Urgent = true
+			tunables := c.loadGuardTunables(ctx, plat)
+			if activeAbnormal || spi.EffectiveUrgentBypass(tunables.UrgentBypassCooldown) {
+				dec.Urgent = true
+			}
 		}
 		if activeAbnormal {
 			dec.ActiveAbnormal = true

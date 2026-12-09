@@ -94,13 +94,7 @@ func parseKeychainAccountAttr(meta string) string {
 }
 
 func decodeSecurityPassword(raw string) []byte {
-	trimmed := strings.TrimRight(raw, "\r\n")
-	if strings.HasPrefix(trimmed, "0x") && len(trimmed) > 2 {
-		if b, err := hex.DecodeString(trimmed[2:]); err == nil {
-			return b
-		}
-	}
-	return []byte(trimmed)
+	return decodeMacOSSecurityPassword(raw)
 }
 
 func keychainCommandName(op string, spec CredentialSpec) string {
@@ -184,8 +178,15 @@ func WriteCredential(spec CredentialSpec, secret []byte) error {
 		}
 	}
 	addCmd := keychainCommandName("add", spec)
-	// 使用 -U 原地更新保留原有访问控制，避免每次切号反复弹出 Keychain 授权确认
-	_, stderr, err := runSecurityCmd(15*time.Second, addCmd, "-U", "-s", service, "-a", acct, "-w", string(secret))
+	// 使用 -U 原地更新保留原有访问控制，避免每次切号反复弹出 Keychain 授权确认；
+	// 含换行、非 ASCII 或二进制字节时改用 -X 十六进制写入防止截断。
+	addArgs := []string{addCmd, "-U", "-s", service, "-a", acct}
+	if shouldUseMacOSKeychainHexWrite(secret) {
+		addArgs = append(addArgs, "-X", hex.EncodeToString(secret))
+	} else {
+		addArgs = append(addArgs, "-w", string(secret))
+	}
+	_, stderr, err := runSecurityCmd(15*time.Second, addArgs...)
 	if err != nil {
 		return fmt.Errorf("写入 macOS Keychain 失败 (%s): %s", service, strings.TrimSpace(stderr))
 	}
@@ -239,8 +240,8 @@ func DPAPIUnprotectWithEntropy(_, _ []byte) ([]byte, error) {
 	return nil, errors.New("当前平台不支持 Windows DPAPI")
 }
 
-func macosSafeStorageServiceCandidates(dataRoot string, allowGenericFallback bool) []string {
-	apps := extractSafeStorageAppNames(dataRoot)
+func macosSafeStorageServiceCandidates(dataRoot string, appHints []string, allowGenericFallback bool) []string {
+	apps := resolveSafeStorageAppNames(dataRoot, appHints)
 	var out []string
 	seen := make(map[string]struct{})
 	add := func(s string) {
@@ -276,7 +277,7 @@ func lookupMacOSSafeStoragePassword(service string) (string, bool, bool) {
 	passOut, stderr, err := runSecurityCmd(8*time.Second, "find-generic-password", "-s", service, "-w")
 	found := err == nil && strings.TrimSpace(passOut) != ""
 	blocked := err != nil && isKeychainAccessBlocked(stderr)
-	val := strings.TrimRight(passOut, "\r\n")
+	val := string(decodeMacOSSecurityPassword(passOut))
 
 	ttl := 45 * time.Second
 	if blocked {
@@ -298,6 +299,11 @@ func lookupMacOSSafeStoragePassword(service string) (string, bool, bool) {
 
 // DecryptElectronSafeStorage 使用 macOS Keychain Safe Storage + PBKDF2-SHA1(1003) + AES-128-CBC 解密 Electron SecretStorage。
 func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, error) {
+	return DecryptElectronSafeStorageForApp(dataRoot, nil, encrypted)
+}
+
+// DecryptElectronSafeStorageForApp 允许为多开隔离目录显式指定宿主 Electron 应用名以查询正确的 Keychain Safe Storage。
+func DecryptElectronSafeStorageForApp(dataRoot string, appHints []string, encrypted []byte) ([]byte, error) {
 	var prefix []byte
 	switch {
 	case bytes.HasPrefix(encrypted, safeStorageV10Pref):
@@ -310,7 +316,7 @@ func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, erro
 
 	var lastErr error
 	var blockedAny bool
-	for _, svc := range macosSafeStorageServiceCandidates(dataRoot, true) {
+	for _, svc := range macosSafeStorageServiceCandidates(dataRoot, appHints, true) {
 		pass, ok, blocked := lookupMacOSSafeStoragePassword(svc)
 		if blocked {
 			blockedAny = true
@@ -349,8 +355,13 @@ func DecryptElectronSafeStorage(dataRoot string, encrypted []byte) ([]byte, erro
 
 // EncryptElectronSafeStorage 严格使用目标应用对应的 macOS Keychain Safe Storage 密钥加密，严禁跨应用回退污染。
 func EncryptElectronSafeStorage(dataRoot string, plain []byte) ([]byte, error) {
+	return EncryptElectronSafeStorageForApp(dataRoot, nil, plain)
+}
+
+// EncryptElectronSafeStorageForApp 允许为多开隔离目录显式指定宿主 Electron 应用名进行 macOS Keychain Safe Storage 加密。
+func EncryptElectronSafeStorageForApp(dataRoot string, appHints []string, plain []byte) ([]byte, error) {
 	var blockedAny bool
-	for _, svc := range macosSafeStorageServiceCandidates(dataRoot, false) {
+	for _, svc := range macosSafeStorageServiceCandidates(dataRoot, appHints, false) {
 		pass, ok, blocked := lookupMacOSSafeStoragePassword(svc)
 		if blocked {
 			blockedAny = true

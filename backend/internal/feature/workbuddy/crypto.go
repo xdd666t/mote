@@ -338,6 +338,11 @@ func officialWorkBuddyNodeExecutableFor(path, partition string) string {
 	}
 	spec := specForPartition(partition)
 	if st, err := os.Stat(launcher); err == nil && st.IsDir() {
+		if strings.HasSuffix(strings.ToLower(launcher), ".app") {
+			if bin := hostenv.ResolveDarwinAppBundleBinary(launcher); bin != "" {
+				return bin
+			}
+		}
 		launcher = filepath.Join(launcher, spec.ExeNames[0])
 	}
 	parent := filepath.Dir(launcher)

@@ -457,7 +457,7 @@ export const VaultStudio: React.FC<VaultStudioProps> = ({
         <MoteCard className="flex flex-col items-center justify-center gap-2 py-12 text-center">
           <div className="text-sm font-medium">粘贴任意免费 API Key 即可一键加密收纳</div>
           <p className="max-w-md text-xs" style={{ color: "var(--mote-text-secondary)" }}>
-            支持直接粘贴 OpenRouter / Gemini / Groq / 硅基流动 / 阿里云百炼 / 公益站的 Key、.env 或 curl，自动识别厂商、拉取可用免费模型与余额，全程 DPAPI 加密。
+            支持直接粘贴 OpenRouter / Gemini / Groq / 硅基流动 / 阿里云百炼 / 公益站的 Key、.env 或 curl，自动识别厂商、拉取可用免费模型与余额，全程系统密钥加密。
           </p>
         </MoteCard>
       ) : (
@@ -635,7 +635,7 @@ export const VaultStudio: React.FC<VaultStudioProps> = ({
             type="password"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
-            placeholder={editingId ? "留空保持既有密文 Key 不变，输入新值则覆盖" : "输入 API Key（自动 DPAPI 加密）"}
+            placeholder={editingId ? "留空保持既有密文 Key 不变，输入新值则覆盖" : "输入 API Key（自动加密存储）"}
           />
           <MoteInput value={modelsText} onChange={(e) => setModelsText(e.target.value)} placeholder="可用免费模型（留空则探活时自动填充）" />
           <div className="grid grid-cols-2 gap-2">

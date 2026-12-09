@@ -15,7 +15,7 @@ func TestIsSelfUpdateBlockedForOS(t *testing.T) {
 		{"linux deb /opt/mote", "linux", "/opt/mote/mote", "", true},
 		{"linux rpm /usr/bin", "linux", "/usr/bin/mote", "", true},
 		{"linux snap", "linux", "/snap/mote/current/mote", "", true},
-		{"linux appimage allowed", "linux", "/tmp/.mount_Mote123/usr/bin/mote", "/home/user/Apps/Mote.AppImage", false},
+		{"linux appimage blocked", "linux", "/tmp/.mount_Mote123/usr/bin/mote", "/home/user/Apps/Mote.AppImage", true},
 		{"linux portable home allowed", "linux", "/home/user/.local/mote/mote", "", false},
 		{"windows normal", "windows", `C:\Users\u\AppData\Local\Programs\Mote\Mote.exe`, "", false},
 	}

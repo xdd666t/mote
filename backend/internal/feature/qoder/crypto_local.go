@@ -54,12 +54,13 @@ type upsertInput struct {
 	CreditUsageRaw      map[string]any
 }
 
-func encryptQoderSafeStorage(dataRoot string, plaintext []byte) ([]byte, error) {
-	enc, err := platform.EncryptElectronSafeStorage(dataRoot, plaintext)
+func encryptQoderSafeStorage(dataRoot string, ch string, plaintext []byte) ([]byte, error) {
+	hints := specForChannel(ch).SafeStorageHints
+	enc, err := platform.EncryptElectronSafeStorageForApp(dataRoot, hints, plaintext)
 	if err != nil {
 		return nil, err
 	}
-	dec, err := platform.DecryptElectronSafeStorage(dataRoot, enc)
+	dec, err := platform.DecryptElectronSafeStorageForApp(dataRoot, hints, enc)
 	if err != nil || !bytes.Equal(dec, plaintext) {
 		return nil, errors.New("QODER_NATIVE_ROUNDTRIP_FAILED")
 	}

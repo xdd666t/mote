@@ -1101,22 +1101,59 @@ describe("@mote/ai-workbench", () => {
     fireEvent.click(autoTab);
     const panel = await screen.findByTestId("automation-panel-demo");
     expect(panel.textContent).toContain("Demo AI 自动切号");
-    // 0px 条件渲染：关闭总开关时不渲染接力队列、任务续跑与高级护栏
-    expect(await screen.findByTestId("autoswitch-disabled-empty")).toBeTruthy();
-    expect(screen.queryByTestId("autoswitch-relay-queue")).toBeNull();
-    expect(screen.queryByTestId("guard-advanced-section")).toBeNull();
-    expect(screen.queryByTestId("guard-save-btn")).toBeNull();
-
-    // 开启自动切号总开关
-    fireEvent.click(screen.getByTestId("guard-enable-cta"));
+    // 总开关默认关闭，但下方完整布局（接力队列、配置区、任务续跑与高级护栏）始终展开可见
+    const masterSwitch = screen.getByRole("switch", { name: "开启 Demo AI 自动切号" });
+    expect(masterSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(panel.textContent).toContain("未开启");
     expect(await screen.findByTestId("autoswitch-relay-queue")).toBeTruthy();
     expect(await screen.findByTestId("relay-prewarmed-1")).toBeTruthy();
     expect(await screen.findByTestId("autoswitch-task-resume-card")).toBeTruthy();
     expect(await screen.findByTestId("guard-advanced-section")).toBeTruthy();
+    expect(screen.queryByTestId("guard-save-btn")).toBeNull();
     // 高级护栏默认折叠
     expect(screen.queryByTestId("guard-advanced-body")).toBeNull();
 
-    // 隐私模式校验：选择「仅限指定账号池」时绝不裸露明文邮箱
+    // 点击「可用候补」打开自定义候选账号弹窗：校验隐私打码、搜索筛选与保存「仅限指定账号池」
+    fireEvent.click(screen.getByTestId("relay-candidates-picker-btn"));
+    const pickerModal = await screen.findByTestId("autoswitch-candidate-picker-modal");
+    expect(pickerModal.textContent).not.toContain("secret-bob@demo.test");
+    const acc2Item = await screen.findByTestId("candidate-picker-item-acc-2");
+    expect(acc2Item.getAttribute("aria-checked")).toBe("true");
+    // 取消勾选 acc-1，仅保留 acc-2，确认后自动切换为 selected 并持久化 candidateAccountIds
+    fireEvent.click(screen.getByTestId("candidate-picker-item-acc-1"));
+    fireEvent.click(screen.getByTestId("candidate-picker-confirm"));
+    await waitFor(() => {
+      expect(backend.call).toHaveBeenCalledWith(
+        "ai.updatePlatformSettings",
+        expect.objectContaining({
+          platform: "demo",
+          settings: expect.objectContaining({
+            autoSwitch: expect.objectContaining({
+              scopeMode: "selected",
+              candidateAccountIds: ["acc-2"],
+            }),
+          }),
+        }),
+      );
+    });
+
+    // 开启自动切号总开关
+    fireEvent.click(masterSwitch);
+    await waitFor(() => {
+      expect(backend.call).toHaveBeenCalledWith(
+        "ai.updatePlatformSettings",
+        expect.objectContaining({
+          platform: "demo",
+          settings: expect.objectContaining({
+            autoSwitch: expect.objectContaining({
+              autoSwitchEnabled: true,
+            }),
+          }),
+        }),
+      );
+    });
+
+    // 隐私模式校验：处于「仅限指定账号池」时绝不裸露明文邮箱
     fireEvent.change(screen.getByTestId("guard-scope-select"), { target: { value: "selected" } });
     expect(panel.textContent).not.toContain("secret-bob@demo.test");
 

@@ -45,4 +45,34 @@ func TestUnixProcessParsingTreeAndMatching(t *testing.T) {
 	if !strings.Contains(script, "unset HTTP_PROXY") || !strings.Contains(script, `export FOO='bar'\''baz'`) || !strings.Contains(script, "codex") {
 		t.Fatalf("unexpected shell script: %s", script)
 	}
+
+	// Multi-instance Electron PID matching on macOS (exe is Electron while want is Code.exe)
+	instEntries := append([]unixProcEntry(nil), entries...)
+	instEntries = append(instEntries,
+		unixProcEntry{
+			PID:     300,
+			PPID:    1,
+			Comm:    "/Applications/Visual Studio Code.app/Contents/MacOS/Electron",
+			Exe:     "/Applications/Visual Studio Code.app/Contents/MacOS/Electron",
+			Cmdline: "/Applications/Visual Studio Code.app/Contents/MacOS/Electron --user-data-dir=/Users/u/.mote/ai_instances/copilot/inst_copilot_1",
+		},
+		unixProcEntry{
+			PID:     301,
+			PPID:    300,
+			Comm:    "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+			Exe:     "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+			Cmdline: "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper --type=renderer",
+		},
+	)
+	codeWant := normalizeUnixImageWantSet([]string{"Code.exe"})
+	instPIDs := matchUnixPIDsByImageAndCmdline(instEntries, codeWant, "/users/u/.mote/ai_instances/copilot/inst_copilot_1")
+	if len(instPIDs) != 1 || instPIDs[0] != 300 {
+		t.Fatalf("expected isolated Electron PID [300], got %+v", instPIDs)
+	}
+
+	// Host stop tree must include host app [100, 101] while protecting isolated instance [300, 301]
+	stopTargets := collectUnixStopTreeTargets(instEntries, codeWant, filters)
+	if len(stopTargets) != 2 || stopTargets[0] != 100 || stopTargets[1] != 101 {
+		t.Fatalf("expected host stop targets [100 101] excluding isolated [300 301], got %+v", stopTargets)
+	}
 }

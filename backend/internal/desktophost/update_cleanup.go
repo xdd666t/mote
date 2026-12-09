@@ -22,6 +22,22 @@ func CleanupStaleUpdateDirs() int {
 	return cleanupStaleUpdateDirsForExe(exePath)
 }
 
+// resolveUpdateTargetDir 归一化 MyGo 热更新的安装根目录：
+// macOS `.app` bundle（如 `/Applications/Mote.app/Contents/MacOS/Mote`）的更新目标是 `.app` 目录本身，
+// 其 staged 更新目录位于父目录 `/Applications/.Mote.app.update-*`；其他平台为可执行文件所在目录。
+func resolveUpdateTargetDir(exePath string) string {
+	clean := filepath.Clean(strings.TrimSpace(exePath))
+	if clean == "" || clean == "." {
+		return ""
+	}
+	norm := filepath.ToSlash(clean)
+	lower := strings.ToLower(norm)
+	if idx := strings.Index(lower, ".app/contents/macos/"); idx > 0 {
+		return filepath.Clean(filepath.FromSlash(norm[:idx+4]))
+	}
+	return filepath.Clean(filepath.Dir(clean))
+}
+
 func cleanupStaleUpdateDirsForExe(exePath string) int {
 	resolved := strings.TrimSpace(exePath)
 	if resolved == "" {
@@ -30,7 +46,10 @@ func cleanupStaleUpdateDirsForExe(exePath string) int {
 	if realPath, err := filepath.EvalSymlinks(resolved); err == nil && strings.TrimSpace(realPath) != "" {
 		resolved = realPath
 	}
-	targetDir := filepath.Clean(filepath.Dir(resolved))
+	targetDir := resolveUpdateTargetDir(resolved)
+	if targetDir == "" {
+		return 0
+	}
 	parentDir := filepath.Clean(filepath.Dir(targetDir))
 	baseName := filepath.Base(targetDir)
 

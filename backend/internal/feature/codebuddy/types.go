@@ -36,8 +36,10 @@ type partitionSpec struct {
 	DataDirName    string
 	SecretKey      string
 	ClientID       string
-	WindowsExes    []string
-	IsCN           bool
+	WindowsExes      []string
+	MacAppFilters    []string
+	SafeStorageHints []string
+	IsCN             bool
 }
 
 func NormalizePartition(raw string) string {
@@ -52,25 +54,29 @@ func NormalizePartition(raw string) string {
 func specForPartition(part string) partitionSpec {
 	if NormalizePartition(part) == PartitionCN {
 		return partitionSpec{
-			Key:            PartitionCN,
-			DisplayName:    "CodeBuddy CN",
-			DefaultBaseURL: defaultCNBaseURL,
-			DataDirName:    "CodeBuddy CN",
-			SecretKey:      codebuddyCNSecretKey,
-			ClientID:       "Tencent-Cloud.genie-ide-cn",
-			WindowsExes:    []string{"CodeBuddy CN.exe", "CodeBuddyCN.exe"},
-			IsCN:           true,
+			Key:              PartitionCN,
+			DisplayName:      "CodeBuddy CN",
+			DefaultBaseURL:   defaultCNBaseURL,
+			DataDirName:      "CodeBuddy CN",
+			SecretKey:        codebuddyCNSecretKey,
+			ClientID:         "Tencent-Cloud.genie-ide-cn",
+			WindowsExes:      []string{"CodeBuddy CN.exe", "CodeBuddyCN.exe"},
+			MacAppFilters:    []string{"CodeBuddy CN.app/", "CodeBuddyCN.app/"},
+			SafeStorageHints: []string{"CodeBuddy CN", "CodeBuddyCN"},
+			IsCN:             true,
 		}
 	}
 	return partitionSpec{
-		Key:            PartitionGlobal,
-		DisplayName:    "CodeBuddy Global",
-		DefaultBaseURL: defaultGlobalBaseURL,
-		DataDirName:    "CodeBuddy",
-		SecretKey:      codebuddyGLSecretKey,
-		ClientID:       "Tencent-Cloud.genie-ide",
-		WindowsExes:    []string{"CodeBuddy.exe"},
-		IsCN:           false,
+		Key:              PartitionGlobal,
+		DisplayName:      "CodeBuddy Global",
+		DefaultBaseURL:   defaultGlobalBaseURL,
+		DataDirName:      "CodeBuddy",
+		SecretKey:        codebuddyGLSecretKey,
+		ClientID:         "Tencent-Cloud.genie-ide",
+		WindowsExes:      []string{"CodeBuddy.exe"},
+		MacAppFilters:    []string{"CodeBuddy.app/", "CodeBuddy IDE.app/"},
+		SafeStorageHints: []string{"CodeBuddy", "CodeBuddy IDE"},
+		IsCN:             false,
 	}
 }
 

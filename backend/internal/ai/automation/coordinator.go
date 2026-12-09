@@ -41,9 +41,12 @@ type Coordinator struct {
 	Safety  *SwitchSafety
 	liveLog *usage.LiveQuotaDebugLogger
 
-	autoGuardMu    sync.Mutex
-	autoSwitchLast map[string]int64
-	autoFailUntil  map[string]int64
+	autoGuardMu      sync.Mutex
+	autoSwitchLast   map[string]int64
+	autoFailUntil    map[string]int64
+	autoDepartUntil  map[string]int64
+	autoRestartTimes map[string][]int64
+	autoStormUntil   map[string]int64
 
 	taskResumeMu     sync.Mutex
 	lastTaskResume   map[string]spi.TaskResumeResult
@@ -96,6 +99,9 @@ func NewCoordinator(repo *store.Repository, env *hostenv.Env, host HostPort, bgC
 		liveLog:          liveLog,
 		autoSwitchLast:   make(map[string]int64),
 		autoFailUntil:    make(map[string]int64),
+		autoDepartUntil:  make(map[string]int64),
+		autoRestartTimes: make(map[string][]int64),
+		autoStormUntil:   make(map[string]int64),
 		lastTaskResume:   make(map[string]spi.TaskResumeResult),
 		resumeRelayTrack: make(map[string]resumeRelayCounter),
 		guardRefreshLast: make(map[string]time.Time),

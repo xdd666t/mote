@@ -27,6 +27,7 @@ type CredentialStore interface {
 type ClientLauncher interface {
 	DetectStoreApp(packageFamilies, displayNames, exeNames []string) (process.StoreAppInfo, bool)
 	IsAnyImageRunning(imageNames []string) bool
+	IsAnyMatchingRunning(imageNames []string, pathSubstrings []string) bool
 	IsPIDRunning(pid uint32) bool
 	FindPIDsByImageNames(imageNames []string) []uint32
 	FindPIDsByImageAndCmdline(imageNames []string, cmdlineSubstr string) []uint32

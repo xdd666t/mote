@@ -120,7 +120,7 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		DefaultPinned:   false,
 		SupportsOAuth:   true,
 		SupportsMulti:   false,
-		PathKeys:        []spi.PathKeySpec{{Key: PlatformID, Label: "Zed (Zed.exe) 路径"}},
+		PathKeys:        []spi.PathKeySpec{{Key: PlatformID, Label: "Zed 客户端路径"}},
 	}
 }
 

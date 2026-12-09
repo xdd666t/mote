@@ -9,6 +9,22 @@ import (
 	"mote/backend/internal/ai/spi"
 )
 
+const codexCandidateHysteresisPct = 5
+
+func codexCandidateHysteresisFloor(threshold int) int {
+	if threshold <= 0 {
+		return 0
+	}
+	if threshold >= 95 {
+		return threshold + 1
+	}
+	f := threshold + codexCandidateHysteresisPct
+	if f > 95 {
+		return 95
+	}
+	return f
+}
+
 func (p *Plugin) EvaluateAutoGuard(ctx context.Context, accs []spi.StoredAccount, activeID string, nowMs int64) spi.AutoSwitchDecision {
 	return p.InspectAutoGuard(ctx, accs, activeID, nowMs).Decision
 }
@@ -70,6 +86,12 @@ func (p *Plugin) InspectAutoGuard(ctx context.Context, accs []spi.StoredAccount,
 			continue
 		}
 		chP, cwP := effectiveCodexAuthoritativePcts(qa, nowMs)
+		if qa.HourlyLive != nil && qa.HourlyLive.Projected && !qa.HourlyLive.AnchorFromReset && qa.HourlyPercentage < chP {
+			chP = qa.HourlyPercentage
+		}
+		if qa.WeeklyLive != nil && qa.WeeklyLive.Projected && !qa.WeeklyLive.AnchorFromReset && qa.WeeklyPercentage < cwP {
+			cwP = qa.WeeklyPercentage
+		}
 		if qa.HourlyPresent && cfg.PrimaryThreshold > 0 && chP <= cfg.PrimaryThreshold {
 			insp.Skipped = append(insp.Skipped, spi.AutoSwitchSkippedAccount{
 				ID: a.ID, Title: title, Reason: "low_quota",
@@ -88,6 +110,20 @@ func (p *Plugin) InspectAutoGuard(ctx context.Context, accs []spi.StoredAccount,
 			insp.Skipped = append(insp.Skipped, spi.AutoSwitchSkippedAccount{
 				ID: a.ID, Title: title, Reason: "low_quota",
 				Detail: fmt.Sprintf("窗口余量低于最低起跳要求 %d%%", minCand),
+			})
+			continue
+		}
+		if hFloor := codexCandidateHysteresisFloor(cfg.PrimaryThreshold); qa.HourlyPresent && hFloor > 0 && chP < hFloor {
+			insp.Skipped = append(insp.Skipped, spi.AutoSwitchSkippedAccount{
+				ID: a.ID, Title: title, Reason: "low_quota",
+				Detail: fmt.Sprintf("5h 余量 %d%% 接近触发阈值 %d%%（需 ≥ %d%% 防抖安全余量）", chP, cfg.PrimaryThreshold, hFloor),
+			})
+			continue
+		}
+		if wFloor := codexCandidateHysteresisFloor(cfg.SecondaryThreshold); qa.WeeklyPresent && wFloor > 0 && cwP < wFloor {
+			insp.Skipped = append(insp.Skipped, spi.AutoSwitchSkippedAccount{
+				ID: a.ID, Title: title, Reason: "low_quota",
+				Detail: fmt.Sprintf("7d 余量 %d%% 接近触发阈值 %d%%（需 ≥ %d%% 防抖安全余量）", cwP, cfg.SecondaryThreshold, wFloor),
 			})
 			continue
 		}

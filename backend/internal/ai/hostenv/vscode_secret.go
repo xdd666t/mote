@@ -120,15 +120,20 @@ type nodeBufferJSON struct {
 
 // ReadVSCodeSecretStorage 读取并解密 state.vscdb 中 Electron SafeStorage 加密项（兼容明文回退）。
 func ReadVSCodeSecretStorage(dataRoot, extensionID, key string) (string, bool, error) {
+	return ReadVSCodeSecretStorageForApp(dataRoot, nil, extensionID, key)
+}
+
+// ReadVSCodeSecretStorageForApp 读取并解密 state.vscdb 中 Electron SafeStorage 加密项，支持为多开目录显式传入宿主应用名提示。
+func ReadVSCodeSecretStorageForApp(dataRoot string, appHints []string, extensionID, key string) (string, bool, error) {
 	dbPath := VSCodeStateDBPath(dataRoot)
 	raw, ok, err := ReadVSCodeItem(dbPath, VSCodeSecretStorageKey(extensionID, key))
 	if err != nil || !ok {
 		return "", ok, err
 	}
-	return decodeVSCodeSecretValue(dataRoot, raw)
+	return decodeVSCodeSecretValue(dataRoot, appHints, raw)
 }
 
-func decodeVSCodeSecretValue(dataRoot, raw string) (string, bool, error) {
+func decodeVSCodeSecretValue(dataRoot string, appHints []string, raw string) (string, bool, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", false, nil
@@ -136,7 +141,7 @@ func decodeVSCodeSecretValue(dataRoot, raw string) (string, bool, error) {
 	var buf nodeBufferJSON
 	if json.Unmarshal([]byte(trimmed), &buf) == nil && len(buf.Data) > 0 {
 		if len(buf.Data) >= 3 && (string(buf.Data[:3]) == "v10" || string(buf.Data[:3]) == "v11") {
-			plain, err := platform.DecryptElectronSafeStorage(dataRoot, buf.Data)
+			plain, err := platform.DecryptElectronSafeStorageForApp(dataRoot, appHints, buf.Data)
 			if err != nil {
 				return "", true, err
 			}
@@ -149,7 +154,12 @@ func decodeVSCodeSecretValue(dataRoot, raw string) (string, bool, error) {
 
 // WriteVSCodeSecretStorage 加密明文并以 Electron Buffer JSON 格式原子写入 state.vscdb SecretStorage。
 func WriteVSCodeSecretStorage(dataRoot, extensionID, key, plain string) error {
-	sealed, err := platform.EncryptElectronSafeStorage(dataRoot, []byte(plain))
+	return WriteVSCodeSecretStorageForApp(dataRoot, nil, extensionID, key, plain)
+}
+
+// WriteVSCodeSecretStorageForApp 加密明文并原子写入 state.vscdb SecretStorage，支持为多开目录显式传入宿主应用名提示。
+func WriteVSCodeSecretStorageForApp(dataRoot string, appHints []string, extensionID, key, plain string) error {
+	sealed, err := platform.EncryptElectronSafeStorageForApp(dataRoot, appHints, []byte(plain))
 	if err != nil {
 		return err
 	}

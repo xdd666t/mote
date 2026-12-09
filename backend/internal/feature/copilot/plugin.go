@@ -105,18 +105,40 @@ func (p *Plugin) deviceClientID() string {
 	return defaultDeviceClientID
 }
 
-func (p *Plugin) dataRoot() string {
+func (p *Plugin) dataRootCandidates() []string {
 	if p.svc.Host == nil {
-		return ""
+		return nil
 	}
+	var baseDir string
 	switch runtime.GOOS {
 	case "darwin":
-		return filepath.Join(p.svc.Host.HomeDir(), "Library", "Application Support", "Code")
+		baseDir = filepath.Join(p.svc.Host.HomeDir(), "Library", "Application Support")
 	case "linux":
-		return filepath.Join(p.svc.Host.HomeDir(), ".config", "Code")
+		baseDir = filepath.Join(p.svc.Host.HomeDir(), ".config")
 	default:
-		return filepath.Join(p.svc.Host.AppDataDir(), "Code")
+		baseDir = p.svc.Host.AppDataDir()
 	}
+	if baseDir == "" {
+		return nil
+	}
+	return []string{
+		filepath.Join(baseDir, "Code"),
+		filepath.Join(baseDir, "Code - Insiders"),
+		filepath.Join(baseDir, "VSCodium"),
+	}
+}
+
+func (p *Plugin) dataRoot() string {
+	cands := p.dataRootCandidates()
+	for _, c := range cands {
+		if hostenv.FileExistsRegular(hostenv.VSCodeStateDBPath(c)) {
+			return c
+		}
+	}
+	if len(cands) > 0 {
+		return cands[0]
+	}
+	return ""
 }
 
 func (p *Plugin) openCredentials(acc spi.StoredAccount) Credentials {
@@ -215,8 +237,14 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 	return spi.ExecutableTarget{InstallKind: "none"}
 }
 
+var (
+	copilotProcessImages   = []string{"Code.exe", "Code - Insiders.exe", "VSCodium.exe"}
+	copilotMacAppFilters   = []string{"Visual Studio Code.app/", "Visual Studio Code - Insiders.app/", "VSCodium.app/"}
+	copilotSafeStorageApps = []string{"Code", "Code - Insiders", "VSCodium"}
+)
+
 func (p *Plugin) StopClient(ctx context.Context, _ string) error {
-	return p.svc.Host.Launcher().StopProcessTree(ctx, []string{"Code.exe"}, nil, 6*time.Second)
+	return p.svc.Host.Launcher().StopProcessTree(ctx, copilotProcessImages, copilotMacAppFilters, 6*time.Second)
 }
 
 func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
@@ -226,7 +254,7 @@ func (p *Plugin) LaunchClient(ctx context.Context, _ string) error {
 	}
 	exe := p.ResolveExecutable(custom)
 	if exe.ExePath == "" {
-		return errors.New("未检测到本机 VS Code（Code.exe），请在设置中指定路径")
+		return errors.New("未检测到本机 VS Code 客户端，请在设置中指定路径")
 	}
 	_, err := p.svc.Host.Launcher().LaunchDetachedWithEnv(exe.ExePath, nil, nil, "")
 	return err
@@ -240,7 +268,7 @@ func (p *Plugin) ReconcileClient(ctx context.Context, accs []spi.StoredAccount, 
 	exe := p.ResolveExecutable(custom)
 	dbPath := hostenv.VSCodeStateDBPath(p.dataRoot())
 	dbExists := hostenv.FileExistsRegular(dbPath)
-	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyImageRunning([]string{"Code.exe"})
+	running := p.svc.Host != nil && p.svc.Host.Launcher().IsAnyMatchingRunning(copilotProcessImages, copilotMacAppFilters)
 
 	st := spi.ClientStatus{
 		Platform:        PlatformID,

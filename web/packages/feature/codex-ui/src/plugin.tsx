@@ -47,7 +47,7 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
   ],
   shortHint: "OAuth / Key",
   localImportDesc:
-    "自动读取 ~/.codex/auth.json、codex_auth.age 或 Windows 凭据管理器直连凭据（Codex Auth），导入后立即查询 5h / 7d 真实配额。",
+    "自动读取 ~/.codex/auth.json、codex_auth.age 或系统凭据库直连凭据（Codex Auth），导入后立即查询 5h / 7d 真实配额。",
   tokenImportPlaceholder:
     "粘贴 Codex refresh_token / auth.json 内容 / sk- API Key，或 JSON 数组批量导入",
   oauthButtonLabel: "ChatGPT OAuth 浏览器授权",
