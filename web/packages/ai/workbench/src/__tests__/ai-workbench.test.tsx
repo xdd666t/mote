@@ -22,6 +22,7 @@ import {
   StandardPlatformWorkbench,
 } from "../index";
 import { AccountMetaDialog } from "../dialogs/AccountMetaDialog";
+import { AutoSwitchCandidatePickerModal } from "../panels/AutoSwitchCandidatePickerModal";
 
 afterEach(() => {
   cleanup();
@@ -1266,5 +1267,165 @@ describe("@mote/ai-workbench", () => {
       expect(screen.queryByTestId("platform-subtab-automation")).toBeNull();
       expect(screen.queryByTestId("platform-subtab-wakeup")).toBeNull();
     });
+  });
+
+  it("sorts AutoSwitchCandidatePickerModal by ULTRA -> PRO -> FREE, skips auto-selecting FREE, supports detailed tier/group/tag filters, and preserves filters across background updates", () => {
+    const makeAcc = (
+      id: string,
+      tierKey: string,
+      planLabel: string,
+      opts: { groupId?: string; tags?: string[]; score?: number; priority?: number } = {},
+    ): PublicAccountEnvelope => ({
+      ...MOCK_ACC,
+      id,
+      identity: `${id}@demo.test`,
+      displayName: id,
+      groupId: opts.groupId,
+      tags: opts.tags,
+      priority: opts.priority ?? 1,
+      projection: {
+        ...MOCK_ACC.projection,
+        id,
+        title: `${id}@demo.test`,
+        planLabel,
+        tierKey,
+        score: opts.score ?? 80,
+        groupId: opts.groupId,
+        tags: opts.tags,
+      },
+    });
+
+    const freeAcc = makeAcc("acc-free", "FREE", "FREE", { groupId: "g-backup", tags: ["免费"], score: 100, priority: 1 });
+    const proAcc = makeAcc("acc-pro", "PRO", "PRO", { groupId: "g-main", tags: ["付费"], score: 60, priority: 3 });
+    const ultra5xAcc = makeAcc("acc-u5", "ULTRA_LITE", "ULTRA 5X", { groupId: "g-main", tags: ["付费", "主力"], score: 70, priority: 4 });
+    const ultra20xAcc = makeAcc("acc-u20", "ULTRA", "ULTRA 20X", { tags: ["主力"], score: 50, priority: 5 });
+
+    const groups = [
+      { id: "g-main", platform: "demo", name: "主力组", order: 1, createdAt: 1 },
+      { id: "g-backup", platform: "demo", name: "备用组", order: 2, createdAt: 2 },
+    ];
+    const tags = [
+      { id: "t1", platform: "demo", name: "付费", order: 1, createdAt: 1 },
+      { id: "t2", platform: "demo", name: "主力", order: 2, createdAt: 2 },
+      { id: "t3", platform: "demo", name: "免费", order: 3, createdAt: 3 },
+    ];
+
+    const runtimeView = {
+      enabled: true,
+      state: "monitoring" as const,
+      detectionMode: "adaptive_poll" as const,
+      executionMode: "turn_boundary" as const,
+      selectionStrategy: "fefo" as const,
+      activeAccountId: "acc-pro",
+      candidates: [
+        // 故意把 FREE 放在后端顺位 #1，验证弹窗依然按 ULTRA -> PRO -> FREE 排序
+        { id: "acc-free", title: "acc-free@demo.test", planLabel: "FREE", primaryMetric: "100%", reasonTag: "余量 100%" },
+        { id: "acc-u5", title: "acc-u5@demo.test", planLabel: "ULTRA 5X", primaryMetric: "70%", reasonTag: "余量 70%" },
+        { id: "acc-u20", title: "acc-u20@demo.test", planLabel: "ULTRA 20X", primaryMetric: "50%", reasonTag: "余量 50%" },
+      ],
+      skipped: [],
+    };
+
+    const onApplySelected = vi.fn();
+    const initialAccounts = [freeAcc, proAcc, ultra5xAcc, ultra20xAcc];
+
+    const { rerender } = render(
+      <AutoSwitchCandidatePickerModal
+        open
+        onClose={() => {}}
+        displayName="Demo AI"
+        accounts={initialAccounts}
+        groups={groups}
+        tags={tags}
+        tierFilterOptions={[
+          { value: "ULTRA", label: "ULTRA 20X" },
+          { value: "ULTRA_LITE", label: "ULTRA 5X" },
+          { value: "PRO", label: "PRO" },
+          { value: "FREE", label: "FREE" },
+        ]}
+        activeAccountId="acc-pro"
+        runtimeView={runtimeView}
+        scopeMode="all"
+        candidateGroupId=""
+        selectedAccountIds={[]}
+        privacyMode={false}
+        onApplySelected={onApplySelected}
+        onResetAll={() => {}}
+      />,
+    );
+
+    // 1. 排序：ULTRA 20X -> ULTRA 5X -> PRO -> FREE
+    const listEl = screen.getByTestId("candidate-picker-list");
+    const renderedIds = Array.from(listEl.querySelectorAll("[data-testid^='candidate-picker-item-']")).map((el) =>
+      el.getAttribute("data-testid")?.replace("candidate-picker-item-", ""),
+    );
+    expect(renderedIds).toEqual(["acc-u20", "acc-u5", "acc-pro", "acc-free"]);
+
+    // 2. FREE 自动不被选中，ULTRA/PRO 健康账号自动被选中
+    expect(screen.getByTestId("candidate-picker-item-acc-u20").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("candidate-picker-item-acc-u5").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("candidate-picker-item-acc-pro").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("candidate-picker-item-acc-free").getAttribute("aria-checked")).toBe("false");
+
+    // 3. 点击「分组: 主力组」筛选，并在后台 accounts / selectedAccountIds 新引用刷新后保持分组筛选不被重置
+    fireEvent.click(screen.getByTestId("candidate-picker-group-g-main"));
+    expect(screen.queryByTestId("candidate-picker-item-acc-u20")).toBeNull();
+    expect(screen.queryByTestId("candidate-picker-item-acc-free")).toBeNull();
+    expect(screen.getByTestId("candidate-picker-item-acc-u5")).toBeTruthy();
+    expect(screen.getByTestId("candidate-picker-item-acc-pro")).toBeTruthy();
+
+    rerender(
+      <AutoSwitchCandidatePickerModal
+        open
+        onClose={() => {}}
+        displayName="Demo AI"
+        accounts={[...initialAccounts]}
+        groups={groups}
+        tags={tags}
+        tierFilterOptions={[
+          { value: "ULTRA", label: "ULTRA 20X" },
+          { value: "ULTRA_LITE", label: "ULTRA 5X" },
+          { value: "PRO", label: "PRO" },
+          { value: "FREE", label: "FREE" },
+        ]}
+        activeAccountId="acc-pro"
+        runtimeView={runtimeView}
+        scopeMode="all"
+        candidateGroupId=""
+        selectedAccountIds={[]}
+        privacyMode={false}
+        onApplySelected={onApplySelected}
+        onResetAll={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("candidate-picker-group-g-main").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByTestId("candidate-picker-item-acc-free")).toBeNull();
+    expect(screen.getByTestId("candidate-picker-item-acc-pro")).toBeTruthy();
+
+    // 4. 叠加「套餐: PRO」筛选
+    fireEvent.click(screen.getByTestId("candidate-picker-tier-PRO"));
+    expect(screen.queryByTestId("candidate-picker-item-acc-u5")).toBeNull();
+    expect(screen.getByTestId("candidate-picker-item-acc-pro")).toBeTruthy();
+
+    // 5. 重置筛选后测试「未分组」与「标签」筛选
+    fireEvent.click(screen.getByTestId("candidate-picker-reset-filters"));
+    fireEvent.click(screen.getByTestId("candidate-picker-group-__ungrouped__"));
+    expect(screen.getByTestId("candidate-picker-item-acc-u20")).toBeTruthy();
+    expect(screen.queryByTestId("candidate-picker-item-acc-pro")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("candidate-picker-group-all"));
+    fireEvent.click(screen.getByTestId("candidate-picker-tag-付费"));
+    expect(screen.getByTestId("candidate-picker-item-acc-u5")).toBeTruthy();
+    expect(screen.getByTestId("candidate-picker-item-acc-pro")).toBeTruthy();
+    expect(screen.queryByTestId("candidate-picker-item-acc-u20")).toBeNull();
+    expect(screen.queryByTestId("candidate-picker-item-acc-free")).toBeNull();
+
+    // 6. 仅选付费健康按钮也跳过 FREE
+    fireEvent.click(screen.getByTestId("candidate-picker-reset-filters"));
+    fireEvent.click(screen.getByTestId("candidate-picker-select-filtered")); // 包含 FREE
+    expect(screen.getByTestId("candidate-picker-item-acc-free").getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByTestId("candidate-picker-select-healthy")); // 仅选付费健康
+    expect(screen.getByTestId("candidate-picker-item-acc-free").getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByTestId("candidate-picker-item-acc-u20").getAttribute("aria-checked")).toBe("true");
   });
 });

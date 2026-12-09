@@ -279,6 +279,65 @@ func TestNativeMacOSImportAndSwitchRoundTrip(t *testing.T) {
 	if err != nil || dec2.Email != "second@gmail.com" || dec2.RefreshToken != "1//rt-second" {
 		t.Fatalf("unexpected switched container: %+v err=%v", dec2, err)
 	}
+
+	// Re-test ImportLocal with mock token + RobinService server to verify tier/quota & SetActive are populated.
+	var win5h []byte
+	win5h = appendVarint(win5h, (2<<3)|5)
+	var pct [4]byte
+	binary.LittleEndian.PutUint32(pct[:], math.Float32bits(0.10))
+	win5h = append(win5h, pct[:]...)
+	var pool1 []byte
+	pool1 = appendVarintField(pool1, 1, 1)
+	pool1 = appendBytesField(pool1, 2, win5h)
+	var usageResp []byte
+	usageResp = appendVarintField(usageResp, 2, 2) // Pro
+	usageResp = appendBytesField(usageResp, 3, pool1)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			_, _ = w.Write([]byte(`{"access_token":"at-import","expires_in":3600}`))
+		case "/$rpc/" + robinServiceName + "/GetUsageInfo":
+			_, _ = w.Write(usageResp)
+		case "/$rpc/" + robinServiceName + "/GetUserStatus":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv(oauthEnvClientID, "1234567890-testclient.apps.googleusercontent.com")
+	pWithNet := New()
+	pWithNet.nativeSupportedOverride = func() bool { return true }
+	pWithNet.TokenURL = srv.URL + "/token"
+	pWithNet.RobinOrigin = srv.URL
+	pWithNet.Init(spi.RuntimeServices{
+		Host: &hostenv.Env{
+			AppPaths: foundation.AppPaths{DataDir: dataDir}, Home: home, Isolated: true,
+			CredStore: memCreds, SecretVault: vault, Log: logging.NewLogger(20), Client: srv.Client(),
+		},
+	})
+	cmdsNet, err := pWithNet.ImportLocal(context.Background(), "")
+	if err != nil || len(cmdsNet) != 2 {
+		t.Fatalf("ImportLocal with network failed: cmds=%+v err=%v", cmdsNet, err)
+	}
+	var foundUser1Active bool
+	for _, c := range cmdsNet {
+		if c.Identity == "second@gmail.com" && c.SetActive {
+			foundUser1Active = true
+		}
+		if len(c.Quota) == 0 {
+			t.Fatalf("expected non-empty Quota on ImportLocal for %s, err=%q", c.Identity, c.QuotaError)
+		}
+		pl, _ := hostenv.UnmarshalJSON[Payload](c.Payload)
+		if pl.PlanType != "Pro" {
+			t.Fatalf("expected PlanType=Pro on ImportLocal, got %q", pl.PlanType)
+		}
+	}
+	if !foundUser1Active {
+		t.Fatalf("expected active alias user1 (second@gmail.com) to have SetActive=true")
+	}
 }
 
 func mustRead(t *testing.T, p string) []byte {

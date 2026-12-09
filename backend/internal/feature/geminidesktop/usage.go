@@ -515,23 +515,33 @@ func (p *Plugin) callRobinMethod(ctx context.Context, accessToken, method string
 
 func (p *Plugin) fetchRobinUsage(ctx context.Context, accessToken string) (Quota, error) {
 	raw, err := p.callRobinMethod(ctx, accessToken, "GetUsageInfo")
+	var q Quota
+	var usageErr error
 	if err != nil {
-		return Quota{}, err
+		usageErr = err
+	} else {
+		q, usageErr = ParseUsageInfoResponse(raw)
 	}
-	q, err := ParseUsageInfoResponse(raw)
-	if err != nil {
-		return Quota{}, err
+	if usageErr != nil && !errors.Is(usageErr, errRobinUnimplemented) {
+		return Quota{}, usageErr
 	}
 	if statusRaw, sErr := p.callRobinMethod(ctx, accessToken, "GetUserStatus"); sErr == nil && len(statusRaw) > 0 {
 		if ws, subCode, pErr := ParseUserStatusDetails(statusRaw); pErr == nil {
 			if ws != nil {
 				q.IsWorkspace = ws
 			}
-			if q.UserTierCode == 0 && subCode != nil && *subCode > 0 {
+			if (q.UserTierCode == 0 || q.UserTier == "") && subCode != nil && *subCode > 0 {
 				q.UserTierCode = *subCode
 				q.UserTier = tierCodeToName(*subCode)
 			}
+			if usageErr != nil && (ws != nil || (subCode != nil && *subCode > 0)) {
+				q.UpdatedAt = time.Now().UnixMilli()
+				return q, nil
+			}
 		}
+	}
+	if usageErr != nil {
+		return Quota{}, usageErr
 	}
 	return q, nil
 }
