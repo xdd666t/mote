@@ -32,3 +32,24 @@ func TestFilterTagsAndHealthUseAnyOfSemantics(t *testing.T) {
 		t.Fatalf("health filter returned %+v", got)
 	}
 }
+
+func TestFilterExcludeTagSemantics(t *testing.T) {
+	accs := []spi.AccountProjection{
+		{ID: "a", Health: "healthy", Tags: []string{"主力", "降智"}},
+		{ID: "b", Health: "healthy", Tags: []string{"主力"}},
+		{ID: "c", Health: "healthy", Tags: []string{"备用"}},
+	}
+	fltOnlyExclude := parseTabFilter(`{"excludeTagFilters":["降智"]}`)
+	if !fltOnlyExclude.active() {
+		t.Fatal("expected excludeTagFilters to make filter active")
+	}
+	got := filterAndSortProjections(accs, fltOnlyExclude, "", false)
+	if len(got) != 2 || got[0].ID != "b" || got[1].ID != "c" {
+		t.Fatalf("exclude filter returned %+v", got)
+	}
+	fltCombined := parseTabFilter(`{"tagFilters":["主力"],"excludeTagFilters":["降智"]}`)
+	got = filterAndSortProjections(accs, fltCombined, "", false)
+	if len(got) != 1 || got[0].ID != "b" {
+		t.Fatalf("combined include+exclude filter returned %+v", got)
+	}
+}

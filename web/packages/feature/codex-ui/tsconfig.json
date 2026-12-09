@@ -3,9 +3,10 @@
   "compilerOptions": {
     "rootDir": "./src",
     "outDir": "./.tsbuild",
-    "tsBuildInfoFile": "./.tsbuild/tsconfig.tsbuildinfo"
+    "tsBuildInfoFile": "./.tsbuild/tsconfig.tsbuildinfo",
+    "resolveJsonModule": true
   },
-  "include": ["src"],
+  "include": ["src", "src/**/*.json"],
   "references": [
     { "path": "../../core/navigation" },
     { "path": "../../core/design-system" },

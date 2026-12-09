@@ -106,7 +106,7 @@ func (p *Plugin) DetectCodexCLI(ctx context.Context) CodexCLIStatus {
 	}
 
 	if ov := strings.TrimSpace(p.CodexCLIBinaryOverride); ov != "" {
-		if p.CodexCLIRunner != nil {
+		if p.CodexCLIRunner != nil || p.DegradeCLIRunner != nil {
 			// 测试注入桩路径无需强要求磁盘文件真实存在
 			seen[strings.ToLower(ov)] = struct{}{}
 			cands = append(cands, candidate{path: ov, source: "override"})
@@ -192,6 +192,11 @@ func (p *Plugin) DetectCodexCLI(ctx context.Context) CodexCLIStatus {
 	}
 
 	runner := p.getCodexCLIRunner()
+	if p.CodexCLIRunner == nil && p.DegradeCLIRunner != nil {
+		runner = func(c context.Context, binary string, args []string, workDir string, extraEnv, removeEnv []string) (process.CaptureResult, error) {
+			return p.DegradeCLIRunner(c, binary, args, workDir, nil, extraEnv, removeEnv)
+		}
+	}
 	var lastErr string
 	for _, cand := range cands {
 		verCtx, cancel := context.WithTimeout(ctx, codexCLIVersionTimeout)

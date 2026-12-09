@@ -40,11 +40,20 @@ type Plugin struct {
 	cliInstallJob             *codexCLIInstallJob
 	CodexCLIBinaryOverride    string
 	CodexCLIRunner            CodexCLIRunnerFunc
+	DegradeCLIRunner          DegradeCLIRunnerFunc
+	DegradeCLICapsOverride    *DegradeCLICapabilities
+	DegradeSkipJitter         bool
 	TaskResumeRunner          TaskResumeRunnerFunc
 	WakeupSkipJitter          bool
 	CodexNpmRegistryBaseURL   string
 	CodexGitHubLatestURL      string
 	CodexInstallAllowLoopback bool
+
+	degradeMu        sync.Mutex
+	degradeStore     *degradeStore
+	activeDegrade    *degradeActiveJob
+	degradeCapsMu    sync.Mutex
+	degradeCapsCache map[string]DegradeCLICapabilities
 
 	scanner    *rolloutScanner
 	calibrator *usage.QuotaCalibrator
@@ -110,28 +119,30 @@ func (p *Plugin) Init(svc spi.RuntimeServices) {
 
 // Contract 声明 Codex 专属自治 RPC（codex.*），由 mote-cli 生成至 web/packages/feature/codex-ui/src/generated/。
 func (p *Plugin) Contract() contract.FeatureContract {
+	schemas := append([]contract.RPCSchemaEntry{
+		{Method: "codex.upsertApiKey", ReqTS: "{ id?: string; name?: string; apiKey?: string; baseUrl?: string; model?: string; notes?: string }", RespTS: "{ accountId: string }"},
+		{Method: "codex.wakeupCliStatus", ReqTS: "Record<string, never>", RespTS: "{ available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string }"},
+		{Method: "codex.installCli", ReqTS: "Record<string, never>", RespTS: "{ available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string }"},
+		{Method: "codex.cancelCliInstall", ReqTS: "Record<string, never>", RespTS: "{ available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string }"},
+		{Method: "codex.wakeupAccounts", ReqTS: "{ accountIds: string[]; engine?: \"cli\" | \"api\"; prompt?: string; model?: string; reasoningEffort?: string; refreshAfter?: boolean }", RespTS: "{ total: number; successCount: number; failureCount: number; cancelled?: boolean; engine: \"cli\" | \"api\"; model: string; prompt: string; durationMs: number; records: Array<{ accountId: string; email: string; workspaceName?: string; engine: \"cli\" | \"api\"; success: boolean; httpStatus?: number; model: string; reasoningEffort: string; reply?: string; error?: string; quotaRefreshError?: string; durationMs: number }> }"},
+		{Method: "codex.cancelWakeup", ReqTS: "Record<string, never>", RespTS: "{ cancelled: boolean }"},
+	}, degradeRPCSchemas()...)
+
 	return contract.FeatureContract{
-		ID:          PlatformID,
-		RPCPrefixes: []string{"codex."},
-		RPCSchemas: []contract.RPCSchemaEntry{
-			{Method: "codex.upsertApiKey", ReqTS: "{ id?: string; name?: string; apiKey?: string; baseUrl?: string; model?: string; notes?: string }", RespTS: "{ accountId: string }"},
-			{Method: "codex.wakeupCliStatus", ReqTS: "Record<string, never>", RespTS: "{ available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string }"},
-			{Method: "codex.installCli", ReqTS: "Record<string, never>", RespTS: "{ available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string }"},
-			{Method: "codex.cancelCliInstall", ReqTS: "Record<string, never>", RespTS: "{ available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string }"},
-			{Method: "codex.wakeupAccounts", ReqTS: "{ accountIds: string[]; engine?: \"cli\" | \"api\"; prompt?: string; model?: string; reasoningEffort?: string; refreshAfter?: boolean }", RespTS: "{ total: number; successCount: number; failureCount: number; cancelled?: boolean; engine: \"cli\" | \"api\"; model: string; prompt: string; durationMs: number; records: Array<{ accountId: string; email: string; workspaceName?: string; engine: \"cli\" | \"api\"; success: boolean; httpStatus?: number; model: string; reasoningEffort: string; reply?: string; error?: string; quotaRefreshError?: string; durationMs: number }> }"},
-			{Method: "codex.cancelWakeup", ReqTS: "Record<string, never>", RespTS: "{ cancelled: boolean }"},
-		},
+		ID:               PlatformID,
+		RPCPrefixes:      []string{"codex."},
+		RPCSchemas:       schemas,
 		FrontendPkg:      "feature/codex-ui",
 		TraceConstPrefix: "CODEX",
 		Trace: &contract.TraceNamespace{
 			Prefix: "codex",
-			Defaults: map[string]string{
+			Defaults: mergeDegradeTraceDefaults(map[string]string{
 				"codex.wakeup_engine":           WakeupEngineCLI,
 				"codex.wakeup_model":            DefaultWakeupModel,
 				"codex.wakeup_reasoning_effort": DefaultWakeupReasoningEffort,
 				"codex.wakeup_prompt":           "",
 				"codex.wakeup_sort_by":          "hourly",
-			},
+			}),
 		},
 	}
 }
@@ -170,6 +181,7 @@ func (p *Plugin) RegisterRPC(reg contract.RPCRegistrar) {
 	reg.Register("codex.cancelWakeup", func(_ context.Context, _ json.RawMessage) (any, error) {
 		return map[string]any{"cancelled": p.CancelWakeup()}, nil
 	})
+	p.registerDegradeRPC(reg)
 }
 
 func (p *Plugin) UpsertAPIKey(ctx context.Context, in APIKeyInput) (spi.StoredAccount, error) {

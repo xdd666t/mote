@@ -3,6 +3,11 @@
 import { registerTraceNamespace } from "@mote/core-persistence";
 
 export const CODEXTraceDefaults = {
+  "codex.degrade_benchmark_id": "animation",
+  "codex.degrade_concurrency": "1",
+  "codex.degrade_model": "gpt-5.6-luna",
+  "codex.degrade_reasoning_effort": "medium",
+  "codex.degrade_refresh_after": "false",
   "codex.wakeup_engine": "cli",
   "codex.wakeup_model": "gpt-5.6-luna",
   "codex.wakeup_prompt": "",
@@ -13,6 +18,11 @@ export const CODEXTraceDefaults = {
 export type CODEXTraceKey = keyof typeof CODEXTraceDefaults;
 
 export const CODEXTraceKeys = {
+  codexDegradeBenchmarkId: "codex.degrade_benchmark_id",
+  codexDegradeConcurrency: "codex.degrade_concurrency",
+  codexDegradeModel: "codex.degrade_model",
+  codexDegradeReasoningEffort: "codex.degrade_reasoning_effort",
+  codexDegradeRefreshAfter: "codex.degrade_refresh_after",
   codexWakeupEngine: "codex.wakeup_engine",
   codexWakeupModel: "codex.wakeup_model",
   codexWakeupPrompt: "codex.wakeup_prompt",
@@ -22,6 +32,11 @@ export const CODEXTraceKeys = {
 
 declare module "@mote/core-persistence" {
   interface OperationTraceKeyMap {
+    "codex.degrade_benchmark_id": string;
+    "codex.degrade_concurrency": string;
+    "codex.degrade_model": string;
+    "codex.degrade_reasoning_effort": string;
+    "codex.degrade_refresh_after": string;
     "codex.wakeup_engine": string;
     "codex.wakeup_model": string;
     "codex.wakeup_prompt": string;
