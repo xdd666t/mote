@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -34,6 +35,9 @@ type mygoUpdateProvider struct {
 	installMu     sync.Mutex
 	enabledOnce   sync.Once
 	enabled       bool
+	stagedMacOS   atomic.Bool
+	goos          string
+	cleanupFn     func() int
 	mirrorPrefix  func() string
 	beforeInstall func()
 }
@@ -52,8 +56,36 @@ func NewMyGoUpdateProvider(mirrorPrefixGetter func() string, beforeInstall ...fu
 		hook = beforeInstall[0]
 	}
 	return &mygoUpdateProvider{
+		goos:          runtime.GOOS,
+		cleanupFn:     CleanupStaleUpdateDirs,
 		mirrorPrefix:  mirrorPrefixGetter,
 		beforeInstall: hook,
+	}
+}
+
+func (p *mygoUpdateProvider) currentGOOS() string {
+	if p.goos != "" {
+		return p.goos
+	}
+	return runtime.GOOS
+}
+
+func (p *mygoUpdateProvider) runCleanup() {
+	if p.cleanupFn != nil {
+		p.cleanupFn()
+		return
+	}
+	CleanupStaleUpdateDirs()
+}
+
+func (p *mygoUpdateProvider) handleInstallResult(installErr error) {
+	if installErr == nil && p.currentGOOS() == "darwin" {
+		// macOS 热更新采用 staged 目录（/Applications/.Mote.app.update-*），需保留至 Relaunch 退出后替换。
+		p.stagedMacOS.Store(true)
+		return
+	}
+	if !p.stagedMacOS.Load() {
+		p.runCleanup()
 	}
 }
 
@@ -153,11 +185,7 @@ func (p *mygoUpdateProvider) Check(ctx context.Context) (*contract.DesktopReleas
 			p.beforeInstall()
 		}
 		installErr := origInstall(installCtx, onProgress)
-		// macOS 热更新采用 staged 目录（/Applications/.Mote.app.update-*），需保留至 Relaunch 退出后替换；
-		// 仅在安装失败或非 macOS 平台立即清理残留，避免误删已就绪的 macOS 更新包。
-		if installErr != nil || runtime.GOOS != "darwin" {
-			CleanupStaleUpdateDirs()
-		}
+		p.handleInstallResult(installErr)
 		return installErr
 	}
 	return &contract.DesktopReleaseInfo{
@@ -175,7 +203,10 @@ func (p *mygoUpdateProvider) Relaunch() {
 }
 
 func (p *mygoUpdateProvider) CleanupLeftovers() {
-	CleanupStaleUpdateDirs()
+	if p.currentGOOS() == "darwin" && p.stagedMacOS.Load() {
+		return
+	}
+	p.runCleanup()
 }
 
 // publicUpdateSource 实现 mygo.UpdateSource：零 Token 访问公开 GitHub Release 清单与签名归档，
