@@ -201,8 +201,16 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 
 	quota, parseErr := parseAgyCLIUsageOutput(usageRes.Stdout, usageRes.Stderr, usageErr == nil && usageRes.ExitCode == 0)
 	if parseErr != nil {
+		var cliLogBytes []byte
+		if parseErr.Code == "VALIDATION_REQUIRED" || parseErr.Code == "ANTIGRAVITY_QUOTA_CLI_FAILED" || parseErr.Code == "ANTIGRAVITY_QUOTA_AUTH_REQUIRED" {
+			cliLogBytes, _ = readTailBytes(filepath.Join(profileDir, "cli.log"), 64*1024)
+			if parseErr.Code != "VALIDATION_REQUIRED" {
+				if logErr := classifyAgyCLISpecificError(string(cliLogBytes)); logErr != nil {
+					parseErr = logErr
+				}
+			}
+		}
 		if parseErr.Code == "VALIDATION_REQUIRED" {
-			cliLogBytes, _ := readTailBytes(filepath.Join(profileDir, "cli.log"), 64*1024)
 			parseErr.ValidationURL = extractGoogleValidationURL(acc.Identity, usageRes.Stdout, usageRes.Stderr, cliLogBytes)
 		}
 		return nil, parseErr
@@ -298,20 +306,14 @@ func parseAgyCLIUsageOutput(stdout, stderr []byte, success bool) (*Quota, *agyCL
 		} `json:"command"`
 	}
 	if json.Unmarshal(stdout, &envelope) != nil || !success || !strings.EqualFold(envelope.Status, "SUCCESS") || envelope.Command == nil {
-		combined := strings.ToLower(envelope.Error + "\n" + string(stdout) + "\n" + string(stderr))
+		combined := envelope.Error + "\n" + string(stdout) + "\n" + string(stderr)
+		if specErr := classifyAgyCLISpecificError(combined); specErr != nil {
+			return nil, specErr
+		}
+		low := strings.ToLower(combined)
 		switch {
-		case strings.Contains(combined, "invalid_grant"):
-			return nil, &agyCLIQuotaError{Code: "INVALID_GRANT", Message: "Google 授权已失效 (invalid_grant)，请重新授权"}
-		case strings.Contains(combined, "auth required") || strings.Contains(combined, "authentication required") || strings.Contains(combined, "re-authenticate") || strings.Contains(combined, "unauthenticated") || strings.Contains(combined, "not authenticated") || strings.Contains(combined, "you are not logged into antigravity"):
+		case strings.Contains(low, "auth required") || strings.Contains(low, "authentication required") || strings.Contains(low, "re-authenticate") || strings.Contains(low, "unauthenticated") || strings.Contains(low, "not authenticated") || strings.Contains(low, "you are not logged into antigravity") || strings.Contains(low, "please sign in"):
 			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_AUTH_REQUIRED", Message: "agy CLI 提示需要重新认证，请重新授权"}
-		case strings.Contains(combined, "account_disabled") || strings.Contains(combined, "account has been disabled"):
-			return nil, &agyCLIQuotaError{Code: "ACCOUNT_DISABLED", Message: "账号已被停用或受限 (ACCOUNT_DISABLED)，已熔断停刷"}
-		case strings.Contains(combined, "validation_required") || strings.Contains(combined, "verify your account"):
-			return nil, &agyCLIQuotaError{Code: "VALIDATION_REQUIRED", Message: "Verify your account to continue."}
-		case strings.Contains(combined, "subscription_required") || strings.Contains(combined, "subscription required"):
-			return nil, &agyCLIQuotaError{Code: "SUBSCRIPTION_REQUIRED", Message: "当前账号需要有效订阅才能使用 Antigravity"}
-		case strings.Contains(combined, agCLIRegionRejection):
-			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_REGION_INELIGIBLE", Message: "当前出口地区不支持 Antigravity 服务"}
 		default:
 			detail := extractSanitizedAgyStderr(envelope.Error, stdout, stderr)
 			return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_FAILED", Message: spi.NonEmptyOr(detail, "agy CLI 返回异常")}
@@ -357,6 +359,24 @@ func parseAgyCLIUsageOutput(stdout, stderr []byte, success bool) (*Quota, *agyCL
 	}
 	sort.Slice(q.Buckets, func(i, j int) bool { return agBucketOrder(q.Buckets[i].Key) < agBucketOrder(q.Buckets[j].Key) })
 	return q, nil
+}
+
+func classifyAgyCLISpecificError(text string) *agyCLIQuotaError {
+	low := strings.ToLower(text)
+	switch {
+	case strings.Contains(low, "invalid_grant"):
+		return &agyCLIQuotaError{Code: "INVALID_GRANT", Message: "Google 授权已失效 (invalid_grant)，请重新授权"}
+	case strings.Contains(low, "account_disabled") || strings.Contains(low, "account has been disabled"):
+		return &agyCLIQuotaError{Code: "ACCOUNT_DISABLED", Message: "账号已被停用或受限 (ACCOUNT_DISABLED)，已熔断停刷"}
+	case strings.Contains(low, "validation_required") || strings.Contains(low, "verify your account"):
+		return &agyCLIQuotaError{Code: "VALIDATION_REQUIRED", Message: "Verify your account to continue."}
+	case strings.Contains(low, "subscription_required") || strings.Contains(low, "subscription required"):
+		return &agyCLIQuotaError{Code: "SUBSCRIPTION_REQUIRED", Message: "当前账号需要有效订阅才能使用 Antigravity"}
+	case strings.Contains(low, agCLIRegionRejection):
+		return &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_REGION_INELIGIBLE", Message: "当前出口地区不支持 Antigravity 服务"}
+	default:
+		return nil
+	}
 }
 
 func parseAgyCLICreditsOutput(stdout []byte) (uint64, bool) {

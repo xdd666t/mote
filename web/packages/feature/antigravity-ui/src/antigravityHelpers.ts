@@ -287,7 +287,13 @@ export function resolveAntigravityAlertAction(
   if (restriction) {
     return null;
   }
-  if (acc.requiresReauth) {
+  const errLower = (acc.quotaError ?? "").toLowerCase();
+  if (
+    acc.requiresReauth ||
+    errLower.includes("please sign in") ||
+    errLower.includes("you are not logged into antigravity") ||
+    errLower.includes("invalid_grant")
+  ) {
     return { kind: "reauth", label: "重新授权" };
   }
   return null;

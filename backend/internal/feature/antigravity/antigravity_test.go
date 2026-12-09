@@ -720,3 +720,72 @@ func TestParseSystemRefreshTokenSupportsBase64AndMacOSRawHex(t *testing.T) {
 		}
 	}
 }
+
+func TestRefreshAccountClassifiesPleaseSignInAndQuotaErrorAsAbnormal(t *testing.T) {
+	p, _, root := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+	fakeBin := filepath.Join(root, "agy.exe")
+	_ = os.WriteFile(fakeBin, []byte("fake"), 0o755)
+	p.AgyBinaryOverride = fakeBin
+
+	acc := spi.StoredAccount{
+		ID: "ag_sign_in", Platform: PlatformID, Identity: "signin@gmail.com", Status: "active",
+		CredentialsSealed: p.sealCredentials(Credentials{AccessToken: "at", RefreshToken: "1//rt"}),
+	}
+
+	// 1. stderr "Please sign in..." 无 invalid_grant 日志 -> ANTIGRAVITY_QUOTA_AUTH_REQUIRED + RequiresReauth=true
+	p.AgyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
+		if len(args) > 0 && args[0] == "--version" {
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte("agy 1.5.25\n")}, nil
+		}
+		logPath := filepath.Join(workDir, ".gemini", "antigravity-cli", "cli.log")
+		_ = os.WriteFile(logPath, []byte("cache.go:269 Singleflight refresh failed: You are not logged into Antigravity.\n"), 0o600)
+		return process.CaptureResult{
+			ExitCode: 1,
+			Stderr:   []byte("Error: Please sign in to view account usage. Launch the CLI without arguments to sign in."),
+		}, nil
+	}
+	mutAuth, err := p.RefreshAccount(ctx, acc, true)
+	if err == nil || mutAuth.RequiresReauth == nil || !*mutAuth.RequiresReauth {
+		t.Fatalf("expected RequiresReauth=true on please sign in error, got mut=%+v err=%v", mutAuth, err)
+	}
+	var plAuth Payload
+	_ = json.Unmarshal(mutAuth.Payload, &plAuth)
+	if plAuth.ErrorReason != "ANTIGRAVITY_QUOTA_AUTH_REQUIRED" {
+		t.Fatalf("expected ANTIGRAVITY_QUOTA_AUTH_REQUIRED, got %q", plAuth.ErrorReason)
+	}
+
+	// 2. stderr "Please sign in..." 且 cli.log 含 invalid_grant -> 升级为 INVALID_GRANT + disabled
+	p.AgyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
+		if len(args) > 0 && args[0] == "--version" {
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte("agy 1.5.25\n")}, nil
+		}
+		logPath := filepath.Join(workDir, ".gemini", "antigravity-cli", "cli.log")
+		_ = os.WriteFile(logPath, []byte("browser.go:258 token refresh failed: oauth2: \"invalid_grant\" \"Bad Request\"\n"), 0o600)
+		return process.CaptureResult{
+			ExitCode: 1,
+			Stderr:   []byte("Error: Please sign in to view account usage. Launch the CLI without arguments to sign in."),
+		}, nil
+	}
+	mutInvalid, err := p.RefreshAccount(ctx, acc, true)
+	if err == nil || mutInvalid.RequiresReauth == nil || !*mutInvalid.RequiresReauth || mutInvalid.Status == nil || *mutInvalid.Status != "disabled" {
+		t.Fatalf("expected INVALID_GRANT to mark disabled & RequiresReauth=true, got mut=%+v err=%v", mutInvalid, err)
+	}
+	var plInvalid Payload
+	_ = json.Unmarshal(mutInvalid.Payload, &plInvalid)
+	if plInvalid.ErrorReason != "INVALID_GRANT" || plInvalid.QuotaErrorCode != http.StatusForbidden {
+		t.Fatalf("expected INVALID_GRANT/403, got %+v", plInvalid)
+	}
+
+	// 3. 存量仅含 QuotaError（如旧版 ANTIGRAVITY_QUOTA_CLI_FAILED）且 RequiresReauth=false 的账号，ProjectAccount 归类为 abnormal
+	legacyErrAcc := spi.StoredAccount{
+		ID: "ag_legacy_err", Platform: PlatformID, Identity: "legacy@gmail.com", Status: "active",
+		QuotaError: "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.",
+		Payload:    hostenv.MustMarshalJSON(Payload{ErrorReason: "ANTIGRAVITY_QUOTA_CLI_FAILED"}),
+		Quota:      hostenv.MustMarshalJSON(Quota{SubscriptionTier: "FREE", Buckets: []QuotaBucket{{Key: "gemini:weekly", Label: "Gemini · Weekly", Group: "gemini", Period: "weekly", Percentage: 100}}}),
+	}
+	proj := p.ProjectAccount(legacyErrAcc, time.Now().UnixMilli())
+	if proj.Health != "abnormal" || proj.EligibleForAuto || proj.StatusWarning != legacyErrAcc.QuotaError {
+		t.Fatalf("expected QuotaError account projected as abnormal and ineligible for auto, got %+v", proj)
+	}
+}

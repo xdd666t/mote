@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release ship --bump`（或双击 `docs/installer/a_publish_cloud_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`、推送分支与 `v*` 标签并触发 GitHub Actions 全平台构建发布，完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`workflow_dispatch`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.1.97 (2026-12-09)
+- 修复：Antigravity 账号因 agy CLI 需重新登录或配额刷新失败时统一归类为「异常」状态，并直接提供「重新授权」操作入口
+
 ## v0.1.96 (2026-12-09)
 - 修复：Gemini Desktop Google OAuth 登录与本机导入账号刷新时优先匹配桌面端内置客户端凭据，解决误匹配内部客户端导致 403 restricted_client 与缺少 client_secret 报错的问题。
 - 优化：移除 Antigravity 自动切号与定时唤醒功能，保留手动切号及状态栏推荐
@@ -59,10 +62,3 @@
 ## v0.1.87 (2026-12-09)
 - 修复：解决 macOS 端热更新归档缺少顶层应用包导致安装报错的问题，恢复应用内原地自动更新
 - 修复：补全 macOS / Linux 端 Antigravity 客户端 OAuth 自动发现、本机登录态与 CLI 凭据检测及运行状态识别，修复无法导入本机账号的问题
-
-## v0.1.86 (2026-12-09)
-- 优化：全面收敛为统一重启切号模型，移除免重启热切、仅写盘切号及切号重启开关等易引发串号或状态回刷的冗余模式，后台自动切号在客户端未运行时静默同步凭据而不弹窗
-- 优化：重构自动切号耗尽前预测与本地增量感知引擎，新增 3 分钟滑窗短时燃速、高速消耗动态提前安全垫、8 秒单步边界极速重启（低额紧急抢切）与 Antigravity 非严格 CLI 模式下的极速直连预核验，避免额度撞 0% 打断原生续跑
-- 优化：升级 Windows 客户端停启为真进程树递归清零并自动保护多开隔离实例，同步实现 Antigravity 凭据并发写盘、后台自动切号不抢占前台焦点，以及 Windsurf / Copilot / CodeBuddy / Qoder 的键级轻量快照
-- 优化：切号后任务续跑升级为原生续跑实证观测闭环，优先核验客户端原生续跑推进，仅在确认停滞时触发 CLI 兜底接力
-- 修复：修复 Antigravity 与 Codex 对账漂移校验失效、1% 封底导致归零紧急核验不触发、冷启动 Claude 预算先验偏高、备用号预热提前量不足及重启后就绪探测命中旧缓存卡顿的问题

@@ -357,10 +357,10 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		SearchHaystack:  strings.ToLower(strings.Join([]string{acc.Identity, acc.DisplayName, rawTier, planLabel, pl.ProjectID, acc.Notes, strings.Join(acc.Tags, " ")}, " ")),
 		CanRefresh:      !pl.PendingOAuth,
 		CanSwitch:       !pl.PendingOAuth && !strings.EqualFold(pl.ErrorReason, "INVALID_GRANT") && !strings.EqualFold(pl.ErrorReason, "ACCOUNT_DISABLED"),
-		EligibleForAuto: !pl.PendingOAuth && !acc.RequiresReauth && (q == nil || !q.IsForbidden) && acc.Status != "disabled" && acc.Status != "banned",
+		EligibleForAuto: !pl.PendingOAuth && !acc.RequiresReauth && acc.QuotaError == "" && (q == nil || !q.IsForbidden) && acc.Status != "disabled" && acc.Status != "banned",
 	}
 
-	if pl.ErrorReason == "ACCOUNT_DISABLED" {
+	if pl.ErrorReason == "ACCOUNT_DISABLED" || acc.Status == "disabled" || acc.Status == "banned" {
 		proj.Health = "abnormal"
 		proj.StatusWarning = spi.NonEmptyOr(acc.QuotaError, "账号已被停用")
 		proj.Score = -100
@@ -369,7 +369,9 @@ func (p *Plugin) ProjectAccount(acc spi.StoredAccount, nowMs int64) spi.AccountP
 		proj.StatusWarning = spi.NonEmptyOr(acc.ReauthReason, spi.NonEmptyOr(acc.QuotaError, "需要重新授权或验证"))
 		proj.Score = -100
 	} else if acc.QuotaError != "" {
+		proj.Health = "abnormal"
 		proj.StatusWarning = acc.QuotaError
+		proj.Score = -100
 	}
 
 	if q != nil && len(q.Buckets) > 0 {

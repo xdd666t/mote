@@ -226,6 +226,26 @@ describe("@mote/feature-antigravity-ui", () => {
     expect(screen.queryByTestId("ag-error-icon-ag-val-err")).toBeNull();
     expect(screen.getByText("VALIDATION_REQUIRED")).toBeTruthy();
     expect(screen.getByText("去验证")).toBeTruthy();
+    cleanup();
+
+    // 存量未标记 requiresReauth 的 Please sign in 报错也直接暴露「重新授权」恢复动作
+    const signInErrAcc = {
+      ...passiveErrAcc,
+      id: "ag-signin-err",
+      requiresReauth: false,
+      quotaError: "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.",
+    };
+    render(
+      <AntigravityAccountCard
+        ctx={{
+          ...baseCardCtx,
+          account: signInErrAcc as never,
+          onReauth: vi.fn(),
+        }}
+      />,
+    );
+    expect(screen.queryByTestId("ag-error-icon-ag-signin-err")).toBeNull();
+    expect(screen.getByTestId("ag-reauth-ag-signin-err")).toBeTruthy();
   });
 
   it("formats ULTRA 5X/20X tiers, enforces weekly-exhausted gating, and renders agyError", () => {
