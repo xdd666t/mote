@@ -33,11 +33,10 @@ func TestWindowsSnapshotProcessesPopulatesCurrentProcess(t *testing.T) {
 }
 
 func TestWindowsCollectStopTreeIncludesDescendantsAndProtectsIsolatedInstances(t *testing.T) {
-	// 启动两个真实 Windows 子进程树：
-	// 1. 主树：powershell -> 子 cmd.exe（模拟 Antigravity.exe -> language_server.exe）
+	// 启动两个真实 Windows 子进程树（使用轻量 cmd.exe -> ping.exe，避免 CI 冷启动 PowerShell 超时）：
+	// 1. 主树：cmd.exe -> 子 ping.exe（模拟 Antigravity.exe -> language_server.exe）
 	// 2. 隔离多开树：命令行包含 \ai_instances\inst-1（模拟多开隔离实例，绝不能被误杀）
-	mainCmd := exec.Command("powershell.exe", "-NoProfile", "-Command",
-		`$c = Start-Process -FilePath "cmd.exe" -ArgumentList "/c ping -n 20 127.0.0.1 >nul" -WindowStyle Hidden -PassThru; Start-Sleep -Seconds 20`)
+	mainCmd := exec.Command("cmd.exe", "/c", "ping -n 20 127.0.0.1 >nul & echo done")
 	configurePlatformCommand(mainCmd)
 	if err := mainCmd.Start(); err != nil {
 		t.Fatalf("start main tree: %v", err)
@@ -49,15 +48,16 @@ func TestWindowsCollectStopTreeIncludesDescendantsAndProtectsIsolatedInstances(t
 		}
 	}()
 
-	isoCmd := exec.Command("powershell.exe", "-NoProfile", "-Command",
-		`$tag = 'C:\Users\test\AppData\Local\Mote\ai_instances\inst-1'; Start-Sleep -Seconds 20`)
+	isoCmd := exec.Command("cmd.exe", "/c", `set "MOTE_TAG=C:\Users\test\AppData\Local\Mote\ai_instances\inst-1" & ping -n 20 127.0.0.1 >nul & echo done`)
 	configurePlatformCommand(isoCmd)
 	if err := isoCmd.Start(); err != nil {
 		t.Fatalf("start isolated proc: %v", err)
 	}
 	defer func() {
 		if isoCmd.Process != nil {
-			_ = isoCmd.Process.Kill()
+			cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = StopProcessTreeByPIDs(cleanCtx, []uint32{uint32(isoCmd.Process.Pid)}, true, time.Second)
+			cleanCancel()
 			_, _ = isoCmd.Process.Wait()
 		}
 	}()
@@ -65,12 +65,12 @@ func TestWindowsCollectStopTreeIncludesDescendantsAndProtectsIsolatedInstances(t
 	mainPID := uint32(mainCmd.Process.Pid)
 	isoPID := uint32(isoCmd.Process.Pid)
 
-	// 等待子 cmd.exe 拉起
+	// 等待子 ping.exe 拉起
 	var childPID uint32
-	deadline := time.Now().Add(4 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		for _, e := range snapshotWindowsProcessesFresh() {
-			if e.ppid == mainPID && strings.EqualFold(e.name, "cmd.exe") {
+			if e.ppid == mainPID && strings.EqualFold(e.name, "ping.exe") {
 				childPID = e.pid
 				break
 			}
@@ -81,7 +81,7 @@ func TestWindowsCollectStopTreeIncludesDescendantsAndProtectsIsolatedInstances(t
 		time.Sleep(100 * time.Millisecond)
 	}
 	if childPID == 0 {
-		t.Fatalf("expected child cmd.exe under mainPID=%d", mainPID)
+		t.Fatalf("expected child ping.exe under mainPID=%d", mainPID)
 	}
 
 	// 验证 collectStopTreeTargetsWindows：包含 mainPID + 后代 childPID，且排除 isoPID！
@@ -92,7 +92,7 @@ func TestWindowsCollectStopTreeIncludesDescendantsAndProtectsIsolatedInstances(t
 			filtered = append(filtered, e)
 		}
 	}
-	roots, all := collectStopTreeTargetsWindows(filtered, map[string]struct{}{"powershell.exe": {}}, nil)
+	roots, all := collectStopTreeTargetsWindows(filtered, map[string]struct{}{"cmd.exe": {}}, nil)
 	inAll := make(map[uint32]bool, len(all))
 	for _, p := range all {
 		inAll[p] = true
