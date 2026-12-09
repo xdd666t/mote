@@ -34,6 +34,7 @@ type Runtime struct {
 	status          Status
 	pending         *contract.DesktopReleaseInfo
 	relaunchDelay   time.Duration
+	goos            string
 }
 
 // NewRuntime 创建无头自动更新运行时，自动恢复已持久化的跳过版本号。
@@ -60,6 +61,7 @@ func NewRuntime(
 		logger:         logger,
 		onBroadcast:    onBroadcast,
 		relaunchDelay:  180 * time.Millisecond,
+		goos:           runtime.GOOS,
 		status: Status{
 			CurrentVersion:  normVer,
 			LatestVersion:   normVer,
@@ -279,7 +281,7 @@ func (r *Runtime) CheckAndPrepareUpdate(ctx context.Context, manual bool) (Statu
 				}
 			})
 			// macOS staged 更新包在 Relaunch 后替换，成功后绝不可清理。
-			if err != nil || runtime.GOOS != "darwin" {
+			if err != nil || r.runtimeOS() != "darwin" {
 				provider.CleanupLeftovers()
 			}
 			return err
@@ -381,13 +383,12 @@ func (r *Runtime) finishInstallAndRelaunch(provider contract.DesktopUpdateProvid
 
 	r.checkMu.Lock()
 	defer r.checkMu.Unlock()
-	defer provider.CleanupLeftovers()
 
 	if pending != nil && pending.Install != nil {
 		taskCtx, cancel := r.deriveTaskContext(context.Background())
 		defer cancel()
 		lastEmittedPercent := -1
-		if err := pending.Install(taskCtx, func(downloaded, total int64) {
+		err := pending.Install(taskCtx, func(downloaded, total int64) {
 			if total <= 0 {
 				return
 			}
@@ -404,7 +405,11 @@ func (r *Runtime) finishInstallAndRelaunch(provider contract.DesktopUpdateProvid
 				lastEmittedPercent = pct
 				r.emit(progSt)
 			}
-		}); err != nil {
+		})
+		if err != nil || r.runtimeOS() != "darwin" {
+			provider.CleanupLeftovers()
+		}
+		if err != nil {
 			if !r.isClosing() {
 				r.failWith(fmt.Sprintf("安装更新失败: %s", strings.TrimSpace(err.Error())))
 			}
@@ -505,9 +510,18 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 
 	r.mu.RLock()
 	dp := r.desktopProvider
+	readyToInstall := r.status.ReadyToInstall
 	r.mu.RUnlock()
-	if dp != nil {
+	// macOS 热更新采用 staged 目录在进程退出后由 helper 替换，就绪状态下停机/重启前绝不可清理。
+	if dp != nil && !(r.runtimeOS() == "darwin" && readyToInstall) {
 		dp.CleanupLeftovers()
 	}
 	return waitErr
+}
+
+func (r *Runtime) runtimeOS() string {
+	if r.goos != "" {
+		return r.goos
+	}
+	return runtime.GOOS
 }

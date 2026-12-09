@@ -229,3 +229,57 @@ func TestCompareSemver(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdaterMacOSPreservesStagedUpdateOnRelaunchAndShutdown(t *testing.T) {
+	rt := NewRuntime("0.1.88", nil, nil, nil)
+	rt.goos = "darwin"
+	rt.relaunchDelay = 5 * time.Millisecond
+
+	provider := &mockDesktopProvider{
+		enabled:      true,
+		relaunchDone: make(chan struct{}, 1),
+		checkFn: func(ctx context.Context) (*contract.DesktopReleaseInfo, error) {
+			return &contract.DesktopReleaseInfo{
+				Version: "0.1.90",
+				Install: func(ctx context.Context, onProgress func(downloaded, total int64)) error {
+					return nil
+				},
+			}, nil
+		},
+	}
+	rt.SetDesktopUpdateProvider(provider)
+
+	st, err := rt.CheckAndPrepareUpdate(context.Background(), false)
+	if err != nil || !st.ReadyToInstall {
+		t.Fatalf("expected ready update, got st=%+v err=%v", st, err)
+	}
+	if provider.cleanupCnt.Load() != 0 {
+		t.Fatalf("expected 0 cleanups after darwin stage, got %d", provider.cleanupCnt.Load())
+	}
+
+	rt.InstallAndRestart()
+	select {
+	case <-provider.relaunchDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected provider.Relaunch to be called")
+	}
+	// 等待 finishInstallAndRelaunch goroutine 完全退出（确保原本的 defer CleanupLeftovers 路径也被覆测）
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if rt.checkMu.TryLock() {
+			rt.checkMu.Unlock()
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if provider.cleanupCnt.Load() != 0 {
+		t.Fatalf("expected 0 cleanups during darwin InstallAndRestart, got %d", provider.cleanupCnt.Load())
+	}
+
+	if err := rt.Shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown failed: %v", err)
+	}
+	if provider.cleanupCnt.Load() != 0 {
+		t.Fatalf("expected 0 cleanups during darwin Shutdown with staged update, got %d", provider.cleanupCnt.Load())
+	}
+}
