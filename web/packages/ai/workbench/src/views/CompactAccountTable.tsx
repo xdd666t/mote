@@ -89,9 +89,10 @@ export const CompactAccountTable: React.FC<CompactAccountTableProps> = ({
     rows.length > 0 && rows.every((r) => selectedKeys.has(`${r.platform}:${r.id}`));
 
   const tableBody = (
+    // 必须显式 shrink-0：外层工作台滚动容器为 flex-col，而设置 overflow!=visible 会导致 Flex item 的 min-height:auto 退化为 0 并被压缩裁切，失去滚动能力
     <div
       data-testid="aihub-compact-table"
-      className="overflow-hidden rounded-[14px]"
+      className="shrink-0 overflow-x-auto overflow-y-hidden rounded-[14px]"
       style={{
         backgroundColor: "var(--mote-surface)",
         border: "1px solid var(--mote-border)",

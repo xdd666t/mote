@@ -1799,4 +1799,81 @@ describe("@mote/ai-workbench", () => {
       clearAIPlatformPlugins();
     }
   });
+
+  it("keeps CompactAccountTable non-shrinking inside flex-col scroll container in list view", async () => {
+    clearAIPlatformPlugins();
+    const accounts = Array.from({ length: 20 }, (_, i) => ({
+      ...MOCK_ACC,
+      id: `acc-${i + 1}`,
+      identity: `user${i + 1}@demo.test`,
+      displayName: `User ${i + 1}`,
+      priority: i + 1,
+      projection: {
+        ...MOCK_ACC.projection,
+        id: `acc-${i + 1}`,
+        title: `user${i + 1}@demo.test`,
+        subtitle: `user${i + 1}@demo.test`,
+        searchHaystack: `user${i + 1}@demo.test`,
+      },
+    }));
+    const snap: PlatformSnapshot = {
+      ...MOCK_SNAP,
+      accounts,
+      summary: { ...MOCK_SNAP.summary, total: accounts.length, healthy: accounts.length },
+    };
+    const traceBag: Record<string, string> = { "ai.view_mode": "list" };
+    const traceMgr = {
+      get: (k: string) => traceBag[k] ?? "",
+      set: (k: string, v: string) => {
+        traceBag[k] = v;
+      },
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+    const backend = {
+      call: vi.fn(async (method: string) => {
+        if (method === "ai.getOverview") return { ...MOCK_OVERVIEW, platforms: [] };
+        if (method === "ai.getPlatformSnapshot") return snap;
+        return {};
+      }),
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    registerAIPlatformPlugin({
+      id: "demo",
+      displayName: "Demo AI",
+      shortName: "Demo",
+      route: "/ai/demo",
+      brandColorLight: "#2563EB",
+      brandColorDark: "#60A5FA",
+      order: 1,
+      renderIcon: () => <span>D</span>,
+      renderAccountCard: (ctx) => <div>{ctx.account.projection.title}</div>,
+    });
+
+    try {
+      render(
+        <AppEnvironmentProvider value={{ backend, traceManager: traceMgr }}>
+          <AIRuntimeProvider>
+            <StandardPlatformWorkbench platform="demo" />
+          </AIRuntimeProvider>
+        </AppEnvironmentProvider>,
+      );
+
+      const tableWrap = await screen.findByTestId("aihub-compact-table");
+      expect(tableWrap.querySelectorAll("tbody tr")).toHaveLength(20);
+      expect(tableWrap.className).toContain("shrink-0");
+      expect(tableWrap.className).toContain("overflow-x-auto");
+      expect(tableWrap.className).toContain("overflow-y-hidden");
+
+      const scrollParent = tableWrap.parentElement;
+      expect(scrollParent).toBeTruthy();
+      expect(scrollParent?.className).toContain("overflow-y-auto");
+      expect(scrollParent?.className).toContain("min-h-0");
+      expect(scrollParent?.className).toContain("flex-1");
+    } finally {
+      clearAIPlatformPlugins();
+    }
+  });
 });
