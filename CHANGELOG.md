@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release ship --bump`（或双击 `docs/installer/a_publish_cloud_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`、推送分支与 `v*` 标签并触发 GitHub Actions 全平台构建发布，完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`workflow_dispatch`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.1.100 (2026-12-10)
+- 修复：Antigravity 刷新账号卡片时因身份校验日志缺失导致订阅套餐仍停留在 FREE、无法同步更新为 PRO 或 ULTRA 的问题
+
 ## v0.1.99 (2026-12-10)
 - 修复：Antigravity 刷新账号卡片时通过官方 agy CLI 同步最新订阅等级与可用模型列表，解决账号升级后右上角仍显示旧套餐标签的问题
 - 修复：刷新单张账号卡片与本地会话落盘时同步清除用量缓存并强制重算，解决卡片底栏本轮费用、Token 与预测周额延迟不刷新或与明细不一致的问题
@@ -51,7 +54,3 @@
 
 ## v0.1.90 (2026-12-09)
 - 修复：导入与添加弹窗在 macOS 端点击本机导入按钮时按钮重排触发重影重叠的样式问题。
-
-## v0.1.89 (2026-12-09)
-- 优化：自动切号候选账号池弹窗按 ULTRA → PRO → FREE 排序并默认不自动勾选 FREE 账号，支持按套餐、分组（含未分组）与标签组合筛选。
-- 修复：候选账号池弹窗在后台刷新时意外重置分组筛选的问题，并修复 Gemini Desktop 本机一键导入时因代理未生效或包内 OAuth 发现失败导致账号状态显示为 FREE 待刷新的问题。

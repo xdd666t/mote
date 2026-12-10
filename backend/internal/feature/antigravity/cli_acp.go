@@ -14,7 +14,7 @@ import (
 	"mote/backend/internal/core/process"
 )
 
-const agCLIAcpTimeout = 12 * time.Second
+const agCLIAcpTimeout = 20 * time.Second
 
 type agyACPModel struct {
 	ID   string
@@ -52,19 +52,22 @@ func (p *Plugin) fetchACPMetadataViaCLI(
 	}
 	extraEnv = append(extraEnv, proxyEnv...)
 
+	acpLogFile := filepath.Join(acpProfileDir, "cli.log")
+	acpArgs := []string{"acp", "--stdio", "--log-file", acpLogFile}
+
 	acpCtx, acpCancel := context.WithTimeout(ctx, agCLIAcpTimeout)
 	defer acpCancel()
 
 	var res process.CaptureResult
 	var err error
 	if p.AgyRunner != nil {
-		res, err = p.AgyRunner(acpCtx, binary, []string{"acp", "--stdio"}, acpHome, extraEnv, removeEnv)
+		res, err = p.AgyRunner(acpCtx, binary, acpArgs, acpHome, extraEnv, removeEnv)
 	} else {
 		stdinPayload := buildACPProbeStdin(acpHome)
 		res, err = process.RunCaptured(acpCtx, process.CaptureOptions{
 			Name:           "agy-acp",
 			Executable:     binary,
-			Args:           []string{"acp", "--stdio"},
+			Args:           acpArgs,
 			WorkDir:        acpHome,
 			ExtraEnv:       extraEnv,
 			RemoveEnvKeys:  removeEnv,
@@ -170,7 +173,7 @@ func parseAGACPSessionNewOutput(stdout []byte) *agyACPMetadata {
 		if msg.Result.Meta != nil && msg.Result.Meta.Antigravity != nil && msg.Result.Meta.Antigravity.Tier != nil {
 			t := msg.Result.Meta.Antigravity.Tier
 			meta.TierID = strings.TrimSpace(t.ID)
-			meta.SubscriptionTier = normalizeSubscriptionTier(spi.NonEmptyOr(meta.TierID, strings.TrimSpace(t.Name)))
+			meta.SubscriptionTier = normalizeACPTier(meta.TierID, t.Name)
 		}
 		if msg.Result.Models != nil {
 			for _, m := range msg.Result.Models.AvailableModels {
@@ -187,6 +190,20 @@ func parseAGACPSessionNewOutput(stdout []byte) *agyACPMetadata {
 		return meta
 	}
 	return nil
+}
+
+func normalizeACPTier(tierID, tierName string) string {
+	idNorm := normalizeSubscriptionTier(tierID)
+	switch idNorm {
+	case "FREE", "PRO", "ULTRA", "ULTRA LITE":
+		return idNorm
+	}
+	nameNorm := normalizeSubscriptionTier(tierName)
+	switch nameNorm {
+	case "FREE", "PRO", "ULTRA", "ULTRA LITE":
+		return nameNorm
+	}
+	return spi.NonEmptyOr(idNorm, nameNorm)
 }
 
 func applyACPMetadataToQuota(q *Quota, meta *agyACPMetadata) {

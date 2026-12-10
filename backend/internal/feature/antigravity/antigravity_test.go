@@ -823,6 +823,21 @@ func TestRefreshAccountUpdatesSubscriptionTierAndModelsViaACPMetadata(t *testing
 			return process.CaptureResult{ExitCode: 0, Stdout: []byte(`{"status":"SUCCESS","command":{"name":"/credits","data":{"remaining_credits":120}}}`)}, nil
 		}
 		if len(args) >= 2 && args[0] == "acp" && args[1] == "--stdio" {
+			logPath := ""
+			for i := 2; i+1 < len(args); i++ {
+				if args[i] == "--log-file" {
+					logPath = args[i+1]
+					break
+				}
+			}
+			expectedLog := filepath.Join(workDir, ".gemini", "antigravity-cli", "cli.log")
+			if logPath != expectedLog {
+				t.Fatalf("expected acp --log-file %q, got %q (args=%v)", expectedLog, logPath, args)
+			}
+			_ = os.WriteFile(logPath, []byte("composite_token_storage.go:234 Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set\nserver_oauth.go:221 applyAuthResult: email=upgraded@gmail.com, authMethod=consumer\n"+strings.Repeat("I1210 10:43:59.052330 43 padding_log_line\n", 2000)), 0o600)
+			if !verifyAgyCLIProfileIdentity(filepath.Dir(logPath), "upgraded@gmail.com") {
+				t.Fatalf("expected verifyAgyCLIProfileIdentity to accept ACP cli.log >64KB")
+			}
 			tid := currentTierID.Load().(string)
 			line1 := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}`
 			line2 := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"availableModels":[{"modelId":"gemini-4-hydrogen-high","name":"Gemini 4 Hydrogen (High)"},{"modelId":"claude-opus-5-5-high","name":"Claude Opus 5.5 (High)"}]},"_meta":{"antigravity":{"tier":{"id":%q,"name":"Google AI"}}}}}`, tid)
@@ -871,6 +886,11 @@ func TestRefreshAccountUpdatesSubscriptionTierAndModelsViaACPMetadata(t *testing
 	acc.Quota = mutUltra.Quota
 	if proj := p.ProjectAccount(acc, time.Now().UnixMilli()); proj.PlanLabel != "ULTRA 5X" {
 		t.Fatalf("expected ProjectAccount PlanLabel=ULTRA 5X, got %+v", proj)
+	}
+
+	// 3. 当 tier.id 不含标准关键词时，回退解析 tier.name
+	if meta := parseAGACPSessionNewOutput([]byte(`{"jsonrpc":"2.0","id":2,"result":{"_meta":{"antigravity":{"tier":{"id":"custom-tier-1","name":"Google AI Pro"}}}}}`)); meta == nil || meta.SubscriptionTier != "PRO" || meta.TierID != "custom-tier-1" {
+		t.Fatalf("expected fallback to tier.name PRO, got %+v", meta)
 	}
 }
 

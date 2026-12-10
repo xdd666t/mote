@@ -232,6 +232,10 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 
 	// 低额/重置核验路径仅需权威配额桶，跳过耗时附加查询（旧 Credits/Tier/Models 由 preservePreviousQuota 保留）。
 	if !spi.IsAutoVerifyRefresh(ctx) {
+		acpCredBytes := credBytes
+		if freshBytes, readErr := os.ReadFile(tokenFile); readErr == nil && len(freshBytes) > 0 {
+			acpCredBytes = freshBytes
+		}
 		var wg sync.WaitGroup
 		var creditsOut uint64
 		var hasCredits bool
@@ -251,7 +255,7 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 		}()
 		go func() {
 			defer wg.Done()
-			acpMeta = p.fetchACPMetadataViaCLI(ctx, binary, tmpHome, credBytes, proxyEnv, removeEnv, acc.Identity)
+			acpMeta = p.fetchACPMetadataViaCLI(ctx, binary, tmpHome, acpCredBytes, proxyEnv, removeEnv, acc.Identity)
 		}()
 		wg.Wait()
 
@@ -479,7 +483,7 @@ func readTailBytes(path string, maxBytes int64) ([]byte, error) {
 }
 
 func verifyAgyCLIProfileIdentity(profileDir, expectedEmail string) bool {
-	buf, err := readTailBytes(filepath.Join(profileDir, "cli.log"), 64*1024)
+	buf, err := readTailBytes(filepath.Join(profileDir, "cli.log"), 512*1024)
 	if err != nil || len(buf) == 0 {
 		return false
 	}
