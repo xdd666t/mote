@@ -1585,4 +1585,114 @@ describe("@mote/ai-workbench", () => {
     expect(screen.getByTestId("filter-health-healthy-count").textContent).toBe("2");
     expect(screen.getByTestId("filter-health-abnormal-count").textContent).toBe("1");
   });
+
+  it("forces usage summaries scan alongside account refresh when refreshing a single card", async () => {
+    clearAIPlatformPlugins();
+    const usageSnap: PlatformSnapshot = {
+      ...MOCK_SNAP,
+      descriptor: { ...MOCK_DESC, supportsUsage: true },
+      accounts: [{ ...MOCK_ACC, projection: { ...MOCK_ACC.projection, planLabel: "FREE" } }],
+    };
+    const refreshedSnap: PlatformSnapshot = {
+      ...usageSnap,
+      revision: 2,
+      accounts: [{ ...MOCK_ACC, projection: { ...MOCK_ACC.projection, planLabel: "PRO" } }],
+    };
+    const callMock = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      if (method === "ai.getOverview") return { ...MOCK_OVERVIEW, platforms: [] };
+      if (method === "ai.getPlatformSnapshot") return usageSnap;
+      if (method === "ai.refreshAccount") return refreshedSnap;
+      if (method === "ai.getUsageSummaries") {
+        const cost = params?.forceScan ? 1.51 : 0.87;
+        return {
+          platform: "demo",
+          updatedAtMs: Date.now(),
+          currency: "USD",
+          fxRate: 1,
+          pricingMode: "standard",
+          summaries: {
+            "acc-1": {
+              accountId: "acc-1",
+              accountKey: "alice@demo.test",
+              requestCount: params?.forceScan ? 8 : 7,
+              totalTokens: params?.forceScan ? 3_260_000 : 2_850_000,
+              costUsd: cost,
+              observedCostUsd: cost,
+              estimatedTotalCostUsd: cost,
+              predictedWeeklyUsd: 68.51,
+              remainingWeeklyUsd: 67.0,
+              metricMode: "usd_budget",
+            },
+          },
+        };
+      }
+      return {};
+    });
+    const traceBag: Record<string, string> = {};
+    const traceMgr = {
+      get: (k: string) => traceBag[k] ?? "",
+      set: (k: string, v: string) => {
+        traceBag[k] = v;
+      },
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+    const backend = {
+      call: callMock,
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    registerAIPlatformPlugin({
+      id: "demo",
+      displayName: "Demo AI",
+      shortName: "Demo",
+      route: "/ai/demo",
+      brandColorLight: "#2563EB",
+      brandColorDark: "#60A5FA",
+      order: 1,
+      renderIcon: () => <span>D</span>,
+      renderAccountCard: (ctx) => (
+        <div>
+          <span data-testid="card-plan">{ctx.account.projection.planLabel}</span>
+          <span data-testid="card-cost">{ctx.usageSummary?.costUsd ?? 0}</span>
+          <button type="button" onClick={ctx.onRefresh}>
+            刷新配额
+          </button>
+        </div>
+      ),
+    });
+
+    try {
+      render(
+        <AppEnvironmentProvider value={{ backend, traceManager: traceMgr }}>
+          <AIRuntimeProvider>
+            <StandardPlatformWorkbench platform="demo" />
+          </AIRuntimeProvider>
+        </AppEnvironmentProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId("card-plan").textContent).toBe("FREE");
+        expect(screen.getByTestId("card-cost").textContent).toBe("0.87");
+      });
+      fireEvent.click(screen.getByRole("button", { name: "刷新配额" }));
+
+      await waitFor(() => {
+        expect(screen.getByTestId("card-plan").textContent).toBe("PRO");
+        expect(screen.getByTestId("card-cost").textContent).toBe("1.51");
+      });
+      expect(callMock).toHaveBeenCalledWith("ai.refreshAccount", {
+        platform: "demo",
+        id: "acc-1",
+        force: true,
+      });
+      expect(callMock).toHaveBeenCalledWith("ai.getUsageSummaries", {
+        platform: "demo",
+        forceScan: true,
+      });
+    } finally {
+      clearAIPlatformPlugins();
+    }
+  });
 });

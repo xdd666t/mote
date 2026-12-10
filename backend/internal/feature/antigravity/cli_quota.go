@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"mote/backend/internal/ai/hostenv"
@@ -229,16 +230,35 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 		out.RenewedAccess, out.RenewedRef, out.RenewedIDTok, out.RenewedExpiry = renewed.access, renewed.refresh, renewed.idToken, renewed.expirySec
 	}
 
-	// 低额/重置核验路径仅需权威配额桶，跳过耗时最高 12s 的 /credits 附加查询（旧 Credits 由 preservePreviousQuota 保留）。
+	// 低额/重置核验路径仅需权威配额桶，跳过耗时附加查询（旧 Credits/Tier/Models 由 preservePreviousQuota 保留）。
 	if !spi.IsAutoVerifyRefresh(ctx) {
-		credCtx, credCancel := context.WithTimeout(ctx, agCLICreditsTimeout)
-		credRes, credErr := runner(credCtx, binary, []string{"-p", "/credits", "--output-format", "json", "--print-timeout", "10s"}, tmpHome, extraEnv, removeEnv)
-		credCancel()
-		if credErr == nil && credRes.ExitCode == 0 {
-			if credits, ok := parseAgyCLICreditsOutput(credRes.Stdout); ok {
-				quota.Credits = append(quota.Credits, Credit{CreditType: "AI_CREDITS", Amount: strconv.FormatUint(credits, 10)})
+		var wg sync.WaitGroup
+		var creditsOut uint64
+		var hasCredits bool
+		var acpMeta *agyACPMetadata
+
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			credCtx, credCancel := context.WithTimeout(ctx, agCLICreditsTimeout)
+			credRes, credErr := runner(credCtx, binary, []string{"-p", "/credits", "--output-format", "json", "--print-timeout", "10s"}, tmpHome, extraEnv, removeEnv)
+			credCancel()
+			if credErr == nil && credRes.ExitCode == 0 {
+				if credits, ok := parseAgyCLICreditsOutput(credRes.Stdout); ok {
+					creditsOut, hasCredits = credits, true
+				}
 			}
+		}()
+		go func() {
+			defer wg.Done()
+			acpMeta = p.fetchACPMetadataViaCLI(ctx, binary, tmpHome, credBytes, proxyEnv, removeEnv, acc.Identity)
+		}()
+		wg.Wait()
+
+		if hasCredits {
+			quota.Credits = append(quota.Credits, Credit{CreditType: "AI_CREDITS", Amount: strconv.FormatUint(creditsOut, 10)})
 		}
+		applyACPMetadataToQuota(quota, acpMeta)
 	}
 	return out, nil
 }

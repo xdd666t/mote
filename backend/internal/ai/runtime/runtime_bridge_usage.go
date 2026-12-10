@@ -29,6 +29,12 @@ func (r *Runtime) BroadcastUsageUpdated(platformID string) {
 	}
 }
 
+func (r *Runtime) InvalidateUsageCache(platformID string) {
+	if r.Usage != nil {
+		r.Usage.InvalidateScanCache(platformID)
+	}
+}
+
 func (r *Runtime) BroadcastUsagePrefsUpdated(pref spi.AccountUsagePref) {
 	if r.Env != nil {
 		r.Env.Broadcast("ai.usagePrefsUpdated", pref)

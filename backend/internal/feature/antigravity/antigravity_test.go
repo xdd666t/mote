@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/runtime"
@@ -793,5 +796,179 @@ func TestRefreshAccountClassifiesPleaseSignInAndQuotaErrorAsAbnormal(t *testing.
 	proj := p.ProjectAccount(legacyErrAcc, time.Now().UnixMilli())
 	if proj.Health != "abnormal" || proj.EligibleForAuto || proj.StatusWarning != legacyErrAcc.QuotaError {
 		t.Fatalf("expected QuotaError account projected as abnormal and ineligible for auto, got %+v", proj)
+	}
+}
+
+func TestRefreshAccountUpdatesSubscriptionTierAndModelsViaACPMetadata(t *testing.T) {
+	p, _, root := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+	fakeBin := filepath.Join(root, "agy.exe")
+	_ = os.WriteFile(fakeBin, []byte("fake"), 0o755)
+	p.AgyBinaryOverride = fakeBin
+
+	var currentTierID atomic.Value
+	currentTierID.Store("g1-pro-tier")
+
+	p.AgyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
+		if len(args) > 0 && args[0] == "--version" {
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte("agy 1.5.25\n")}, nil
+		}
+		if len(args) > 0 && args[0] == "usage" {
+			logPath := filepath.Join(workDir, ".gemini", "antigravity-cli", "cli.log")
+			_ = os.WriteFile(logPath, []byte("composite_token_storage.go:12 Using file-based token storage\nserver_oauth.go:99 applyAuthResult: email=upgraded@gmail.com\n"), 0o600)
+			out := `{"status":"SUCCESS","command":{"name":"/usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.95,"reset_time":"2099-01-01T00:00:00Z"},{"id":"3p-weekly","window":"weekly","remaining_fraction":1.0,"reset_time":"2099-01-07T00:00:00Z"}]}]}}}`
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte(out)}, nil
+		}
+		if len(args) >= 2 && args[0] == "-p" && args[1] == "/credits" {
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte(`{"status":"SUCCESS","command":{"name":"/credits","data":{"remaining_credits":120}}}`)}, nil
+		}
+		if len(args) >= 2 && args[0] == "acp" && args[1] == "--stdio" {
+			tid := currentTierID.Load().(string)
+			line1 := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}`
+			line2 := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"availableModels":[{"modelId":"gemini-4-hydrogen-high","name":"Gemini 4 Hydrogen (High)"},{"modelId":"claude-opus-5-5-high","name":"Claude Opus 5.5 (High)"}]},"_meta":{"antigravity":{"tier":{"id":%q,"name":"Google AI"}}}}}`, tid)
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte(line1 + "\n" + line2 + "\n")}, nil
+		}
+		return process.CaptureResult{ExitCode: 1}, nil
+	}
+
+	acc := spi.StoredAccount{
+		ID: "ag_upgrade", Platform: PlatformID, Identity: "upgraded@gmail.com",
+		CredentialsSealed: p.sealCredentials(Credentials{AccessToken: "at", RefreshToken: "1//rt"}),
+		Quota: hostenv.MustMarshalJSON(Quota{
+			SubscriptionTier: "FREE",
+			TierID:           "free-tier",
+			Buckets:          []QuotaBucket{{Key: "gemini:weekly", Label: "Gemini · Weekly", Group: "gemini", Period: "weekly", Percentage: 100}},
+		}),
+	}
+
+	// 1. FREE 升级为 PRO：手动刷新卡片必须同步更新 SubscriptionTier/TierID/Models/Credits 与 ProjectAccount.PlanLabel
+	mutPro, err := p.RefreshAccount(ctx, acc, true)
+	if err != nil {
+		t.Fatalf("RefreshAccount PRO upgrade failed: %v", err)
+	}
+	var qPro Quota
+	if err := json.Unmarshal(mutPro.Quota, &qPro); err != nil {
+		t.Fatalf("unmarshal PRO quota: %v", err)
+	}
+	if qPro.SubscriptionTier != "PRO" || qPro.TierID != "g1-pro-tier" || len(qPro.Models) != 2 || len(qPro.Credits) != 1 || qPro.Credits[0].Amount != "120" {
+		t.Fatalf("expected PRO tier, 2 models, 120 credits, got %+v", qPro)
+	}
+	if qPro.Models[0].Percentage != 95 || qPro.Models[1].Percentage != 100 {
+		t.Fatalf("expected model percentages aligned to pool buckets (95/100), got %+v", qPro.Models)
+	}
+	acc.Quota = mutPro.Quota
+	acc.Payload = mutPro.Payload
+	if proj := p.ProjectAccount(acc, time.Now().UnixMilli()); proj.PlanLabel != "PRO" || proj.TierKey != "PRO" {
+		t.Fatalf("expected ProjectAccount PlanLabel=PRO TierKey=PRO, got %+v", proj)
+	}
+
+	// 2. 继续升级为 ULTRA 5X：再次刷新立即可见 ULTRA 5X
+	currentTierID.Store("g1-ultra-lite-tier")
+	mutUltra, err := p.RefreshAccount(ctx, acc, true)
+	if err != nil {
+		t.Fatalf("RefreshAccount ULTRA 5X upgrade failed: %v", err)
+	}
+	acc.Quota = mutUltra.Quota
+	if proj := p.ProjectAccount(acc, time.Now().UnixMilli()); proj.PlanLabel != "ULTRA 5X" {
+		t.Fatalf("expected ProjectAccount PlanLabel=ULTRA 5X, got %+v", proj)
+	}
+}
+
+func TestIngestChangedPathsDetectsInPlaceTailGenMetadataUpdate(t *testing.T) {
+	root := t.TempDir()
+	convDir := filepath.Join(root, ".gemini", "antigravity", "conversations")
+	if err := os.MkdirAll(convDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(convDir, "conv-tail.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, stmt := range []string{
+		`CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB)`,
+		`CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	encodeBytes := func(field int, val []byte) []byte {
+		var b []byte
+		tag := uint64((field << 3) | 2)
+		for tag >= 0x80 {
+			b = append(b, byte(tag)|0x80)
+			tag >>= 7
+		}
+		b = append(b, byte(tag))
+		l := uint64(len(val))
+		for l >= 0x80 {
+			b = append(b, byte(l)|0x80)
+			l >>= 7
+		}
+		b = append(b, byte(l))
+		return append(b, val...)
+	}
+	encodeVarintField := func(field int, val uint64) []byte {
+		var b []byte
+		tag := uint64(field << 3)
+		for tag >= 0x80 {
+			b = append(b, byte(tag)|0x80)
+			tag >>= 7
+		}
+		b = append(b, byte(tag))
+		for val >= 0x80 {
+			b = append(b, byte(val)|0x80)
+			val >>= 7
+		}
+		return append(b, byte(val))
+	}
+	buildGenBlob := func(inTok, outTok uint64) []byte {
+		var usage []byte
+		if inTok > 0 {
+			usage = append(usage, encodeVarintField(2, inTok)...)
+		}
+		if outTok > 0 {
+			usage = append(usage, encodeVarintField(3, outTok)...)
+		}
+		reqEntry := append(encodeBytes(1, []byte("request_id")), encodeBytes(2, []byte("req-tail-1"))...)
+		var chat []byte
+		chat = append(chat, encodeBytes(21, []byte("gemini-4-hydrogen-high"))...)
+		chat = append(chat, encodeBytes(4, usage)...)
+		chat = append(chat, encodeBytes(20, reqEntry)...)
+		var gen []byte
+		gen = append(gen, encodeBytes(1, chat)...)
+		gen = append(gen, encodeVarintField(2, 0)...)
+		return gen
+	}
+
+	if _, err := db.Exec(`INSERT INTO steps(idx, step_type, status, metadata) VALUES (0, 1, 2, X'')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO gen_metadata(idx, data) VALUES (0, ?)`, buildGenBlob(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+
+	scanner := newConvDBScanner(root, filepath.Join(root, "cache"), true)
+	defer scanner.CloseAllROConns()
+
+	nowMs := time.Now().UnixMilli()
+	new1, _, _, _ := scanner.IngestChangedPaths([]string{dbPath}, nowMs)
+	if len(new1) != 1 || new1[0].InputTokens != 0 {
+		t.Fatalf("expected initial 0-token event, got %+v", new1)
+	}
+
+	// 模拟流式回合完成时在同 idx=0 原地补写 Token
+	if _, err := db.Exec(`UPDATE gen_metadata SET data = ? WHERE idx = 0`, buildGenBlob(411000, 3000)); err != nil {
+		t.Fatal(err)
+	}
+	new2, _, _, _ := scanner.IngestChangedPaths([]string{dbPath}, nowMs+1000)
+	if len(new2) != 1 || new2[0].InputTokens != 411000 || new2[0].OutputTokens != 3000 {
+		t.Fatalf("expected updated tail gen_metadata tokens (411000/3000), got %+v", new2)
+	}
+	if len(scanner.cached) != 1 || scanner.cached[0].InputTokens != 411000 {
+		t.Fatalf("expected scanner.cached updated in-place, got %+v", scanner.cached)
 	}
 }

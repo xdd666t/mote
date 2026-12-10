@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,6 +28,8 @@ type CaptureOptions struct {
 	ExtraEnv       []string
 	RemoveEnvKeys  []string
 	Stdin          []byte
+	KeepStdinOpen  bool
+	StopWhenStdout func(stdoutSoFar []byte) bool
 	MaxOutputBytes int64
 	IdleTimeout    time.Duration
 }
@@ -54,21 +57,45 @@ func RunCaptured(ctx context.Context, opts CaptureOptions) (CaptureResult, error
 		cmd.Dir = opts.WorkDir
 	}
 	cmd.Env = filterAndAppendEnv(os.Environ(), opts.RemoveEnvKeys, opts.ExtraEnv)
-	if len(opts.Stdin) > 0 {
+	var stdinPipe io.WriteCloser
+	var closeStdinOnce sync.Once
+	closeStdin := func() {
+		closeStdinOnce.Do(func() {
+			if stdinPipe != nil {
+				_ = stdinPipe.Close()
+			}
+		})
+	}
+	if opts.KeepStdinOpen {
+		var sErr error
+		stdinPipe, sErr = cmd.StdinPipe()
+		if sErr != nil {
+			return CaptureResult{}, sErr
+		}
+	} else if len(opts.Stdin) > 0 {
 		cmd.Stdin = bytes.NewReader(opts.Stdin)
 	}
 
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
+		closeStdin()
 		return CaptureResult{}, err
 	}
 	stderrPipe, err := cmd.StderrPipe()
 	if err != nil {
+		closeStdin()
 		return CaptureResult{}, err
 	}
 
 	if err = cmd.Start(); err != nil {
+		closeStdin()
 		return CaptureResult{}, fmt.Errorf("启动子进程 %s 失败: %w", opts.Name, err)
+	}
+	defer closeStdin()
+	if opts.KeepStdinOpen && len(opts.Stdin) > 0 {
+		go func() {
+			_, _ = stdinPipe.Write(opts.Stdin)
+		}()
 	}
 
 	jobHandle := attachProcessTreeGuard(cmd.Process)
@@ -90,7 +117,13 @@ func RunCaptured(ctx context.Context, opts CaptureOptions) (CaptureResult, error
 		idleC = idleTimer.C
 	}
 
-	readBounded := func(r io.Reader, dst *bytes.Buffer) {
+	var stoppedByMarker atomic.Bool
+	var stopMarkerCh chan struct{}
+	if opts.StopWhenStdout != nil {
+		stopMarkerCh = make(chan struct{}, 1)
+	}
+
+	readBounded := func(r io.Reader, dst *bytes.Buffer, isStdout bool) {
 		defer pipeWG.Done()
 		buf := make([]byte, 32*1024)
 		var total int64
@@ -110,6 +143,14 @@ func RunCaptured(ctx context.Context, opts CaptureOptions) (CaptureResult, error
 						toWrite = remaining
 					}
 					_, _ = dst.Write(buf[:toWrite])
+					if isStdout && opts.StopWhenStdout != nil && !stoppedByMarker.Load() && opts.StopWhenStdout(dst.Bytes()) {
+						stoppedByMarker.Store(true)
+						closeStdin()
+						select {
+						case stopMarkerCh <- struct{}{}:
+						default:
+						}
+					}
 				}
 				total += int64(n)
 				if total > limit {
@@ -126,8 +167,8 @@ func RunCaptured(ctx context.Context, opts CaptureOptions) (CaptureResult, error
 			}
 		}
 	}
-	go readBounded(stdoutPipe, &stdoutBuf)
-	go readBounded(stderrPipe, &stderrBuf)
+	go readBounded(stdoutPipe, &stdoutBuf, true)
+	go readBounded(stderrPipe, &stderrBuf, false)
 
 	waitCh := make(chan error, 1)
 	go func() {
@@ -135,11 +176,32 @@ func RunCaptured(ctx context.Context, opts CaptureOptions) (CaptureResult, error
 		waitCh <- cmd.Wait()
 	}()
 
+	var stopGraceTimer *time.Timer
+	var stopGraceC <-chan time.Time
+	defer func() {
+		if stopGraceTimer != nil {
+			stopGraceTimer.Stop()
+		}
+	}()
+
 	var waitErr error
 	for done := false; !done; {
 		select {
 		case waitErr = <-waitCh:
 			done = true
+		case <-stopMarkerCh:
+			if stopGraceTimer == nil {
+				stopGraceTimer = time.NewTimer(1500 * time.Millisecond)
+				stopGraceC = stopGraceTimer.C
+			}
+		case <-stopGraceC:
+			_ = terminateProcessTree(cmd.Process, jobHandle)
+			<-waitCh
+			return CaptureResult{
+				Stdout:   stdoutBuf.Bytes(),
+				Stderr:   stderrBuf.Bytes(),
+				ExitCode: 0,
+			}, overflowErr
 		case <-activityCh:
 			if idleTimer != nil {
 				if !idleTimer.Stop() {
@@ -175,6 +237,9 @@ func RunCaptured(ctx context.Context, opts CaptureOptions) (CaptureResult, error
 		ExitCode: 0,
 	}
 	if waitErr != nil {
+		if stoppedByMarker.Load() {
+			return res, overflowErr
+		}
 		var exitErr *exec.ExitError
 		if errors.As(waitErr, &exitErr) {
 			res.ExitCode = exitErr.ExitCode()

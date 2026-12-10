@@ -2,6 +2,7 @@ package usage
 
 import (
 	"fmt"
+	"hash/fnv"
 	"math"
 	"strings"
 
@@ -136,4 +137,35 @@ func ExpandRetryErrorEvents(ev spi.UsageEvent) []spi.UsageEvent {
 		out = append(out, cp)
 	}
 	return out
+}
+
+type scanEventsFP struct {
+	sig  EventSignature
+	head uint64
+}
+
+func scanEventsFingerprint(events []spi.UsageEvent) scanEventsFP {
+	h := fnv.New64a()
+	limit := min(len(events), 16)
+	var buf [8]byte
+	writeInt64 := func(v int64) {
+		u := uint64(v)
+		for i := range 8 {
+			buf[i] = byte(u >> (i * 8))
+		}
+		_, _ = h.Write(buf[:])
+	}
+	for i := range limit {
+		ev := events[i]
+		_, _ = h.Write([]byte(ev.ID))
+		_, _ = h.Write([]byte(ev.Status))
+		writeInt64(ev.TimestampMs)
+		writeInt64(ev.InputTokens)
+		writeInt64(ev.CacheReadTokens)
+		writeInt64(ev.OutputTokens)
+	}
+	return scanEventsFP{
+		sig:  ComputeEventsSignature(events),
+		head: h.Sum64(),
+	}
 }

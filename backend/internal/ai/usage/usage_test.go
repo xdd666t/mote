@@ -284,3 +284,77 @@ func TestUsageUnattributedCacheDropErrorsOnlyAndPromoExpiry(t *testing.T) {
 		t.Fatalf("expected 2 error/retry entries and 0 cache anomalies, got err=%v total=%d anom=%d", err, errPage.Total, errPage.AnomalyCount)
 	}
 }
+
+type countingUsageHost struct {
+	mockUsageHost
+	broadcasts int
+}
+
+func (h *countingUsageHost) BroadcastUsageUpdated(_ string) {
+	h.broadcasts++
+}
+
+func TestUsageEngineInvalidateScanCacheAndGetEventsBroadcast(t *testing.T) {
+	repo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatalf("new repo: %v", err)
+	}
+	defer repo.Close()
+	ctx := context.Background()
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		Platform: "nova", Identity: "u@example.com", SetActive: true,
+	})
+
+	now := time.Now().UnixMilli()
+	plug := &mockUsagePlugin{
+		id: "nova",
+		events: []spi.UsageEvent{
+			{ID: "e1", ConversationID: "c1", TimestampMs: now - 30_000, Model: "claude-sonnet-4-5", AccountEmail: "u@example.com", InputTokens: 1000, OutputTokens: 100, Status: "success"},
+		},
+	}
+	host := &countingUsageHost{mockUsageHost: mockUsageHost{plug: plug}}
+	eng := NewEngine(repo, nil, host)
+
+	sum1, err := eng.GetSummaries(ctx, "nova", false)
+	if err != nil || sum1.Summaries["acc_1"].RequestCount == 0 && len(sum1.Summaries) == 0 {
+		t.Fatalf("unexpected initial summaries: err=%v sum=%+v", err, sum1)
+	}
+	for _, s := range sum1.Summaries {
+		if s.RequestCount != 1 {
+			t.Fatalf("expected 1 initial request, got %d", s.RequestCount)
+		}
+	}
+
+	// 新事件到达但仍在 15s TTL 内：未清缓存时返回旧快照；调用 InvalidateScanCache 后立即看到新事件
+	plug.events = append(plug.events, spi.UsageEvent{
+		ID: "e2", ConversationID: "c1", TimestampMs: now - 10_000, Model: "claude-sonnet-4-5", AccountEmail: "u@example.com", InputTokens: 2000, OutputTokens: 200, Status: "success",
+	})
+	sumStale, _ := eng.GetSummaries(ctx, "nova", false)
+	for _, s := range sumStale.Summaries {
+		if s.RequestCount != 1 {
+			t.Fatalf("expected cached count=1 before invalidation, got %d", s.RequestCount)
+		}
+	}
+
+	eng.InvalidateScanCache("nova")
+	sumFresh, err := eng.GetSummaries(ctx, "nova", false)
+	if err != nil {
+		t.Fatalf("GetSummaries after invalidation: %v", err)
+	}
+	for _, s := range sumFresh.Summaries {
+		if s.RequestCount != 2 {
+			t.Fatalf("expected fresh count=2 after invalidation, got %d", s.RequestCount)
+		}
+	}
+
+	// 若 GetEvents(ForceScan: true) 扫描到更新事件，应主动触发 BroadcastUsageUpdated 同步卡片视图
+	plug.events = append(plug.events, spi.UsageEvent{
+		ID: "e3", ConversationID: "c1", TimestampMs: now - 5_000, Model: "claude-sonnet-4-5", AccountEmail: "u@example.com", InputTokens: 3000, OutputTokens: 300, Status: "success",
+	})
+	beforeBroadcasts := host.broadcasts
+	page, err := eng.GetEvents(ctx, spi.UsageEventsQuery{Platform: "nova", ForceScan: true})
+	if err != nil || page.Total != 3 || host.broadcasts <= beforeBroadcasts {
+		t.Fatalf("expected GetEvents ForceScan to return 3 events and broadcast usageUpdated, err=%v total=%d broadcasts=%d->%d",
+			err, page.Total, beforeBroadcasts, host.broadcasts)
+	}
+}

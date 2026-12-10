@@ -190,8 +190,12 @@ func (s *convDBScanner) readConversationDBIncremental(dbPath, conversationID str
 		}
 	}
 
-	// 2. 增量拉取新增 gen_metadata 行（WHERE idx > lastGenIdx），零全表扫描。
-	rows, qErr := db.Query("SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx", cur.lastGenIdx)
+	// 2. 增量拉取新增及尾部行 gen_metadata（从 lastGenIdx-1 起查，捕获流式回合在同 idx 原地补写 Token/状态）。
+	fromGenIdx := cur.lastGenIdx - 1
+	if fromGenIdx < -1 {
+		fromGenIdx = -1
+	}
+	rows, qErr := db.Query("SELECT idx, data FROM gen_metadata WHERE idx >= ? ORDER BY idx", fromGenIdx)
 	if qErr != nil {
 		if !strings.Contains(strings.ToLower(qErr.Error()), "no such table") {
 			s.evictROConn(dbPath)
@@ -214,6 +218,9 @@ func (s *convDBScanner) readConversationDBIncremental(dbPath, conversationID str
 			if !valid {
 				continue
 			}
+			if prevEv, existed := cur.eventsByID[ev.ID]; existed && usageEventMeaningfullyEqual(prevEv, ev) {
+				continue
+			}
 			cur.eventsByID[ev.ID] = ev
 			newEvents = append(newEvents, ev)
 		}
@@ -227,6 +234,19 @@ func (s *convDBScanner) readConversationDBIncremental(dbPath, conversationID str
 		}
 	}
 	return newEvents, allEvents, cur, cur.lastStepActive, stepErrs, true
+}
+
+func usageEventMeaningfullyEqual(a, b spi.UsageEvent) bool {
+	return a.TimestampMs == b.TimestampMs &&
+		a.Model == b.Model &&
+		a.InputTokens == b.InputTokens &&
+		a.CacheReadTokens == b.CacheReadTokens &&
+		a.OutputTokens == b.OutputTokens &&
+		a.ThinkingTokens == b.ThinkingTokens &&
+		a.ResponseTokens == b.ResponseTokens &&
+		a.Status == b.Status &&
+		a.Error == b.Error &&
+		len(a.RetryErrors) == len(b.RetryErrors)
 }
 
 func buildConvTailCursor(db *sql.DB, dbSize int64, allEvents []spi.UsageEvent) *convTailCursor {

@@ -91,7 +91,11 @@ func (r *Runtime) refreshAccountInternal(ctx context.Context, platformID, accoun
 				if bgCtx.Err() != nil {
 					return
 				}
-				r.Usage.OnQuotaUpdated(bgCtx, plat, updated, prevQuota, prevAnchor)
+				if r.Usage != nil {
+					r.Usage.OnQuotaUpdated(bgCtx, plat, updated, prevQuota, prevAnchor)
+					r.Usage.InvalidateScanCache(plat)
+				}
+				r.BroadcastUsageUpdated(plat)
 				if bgCtx.Err() != nil {
 					return
 				}
@@ -99,7 +103,11 @@ func (r *Runtime) refreshAccountInternal(ctx context.Context, platformID, accoun
 			})
 			return nil
 		}
-		r.Usage.OnQuotaUpdated(ctx, plat, updated, prevQuota, prevAnchor)
+		if r.Usage != nil {
+			r.Usage.OnQuotaUpdated(ctx, plat, updated, prevQuota, prevAnchor)
+			r.Usage.InvalidateScanCache(plat)
+		}
+		r.BroadcastUsageUpdated(plat)
 		r.NotifyPlatformChanged(plat)
 		return nil
 	})

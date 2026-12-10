@@ -159,6 +159,34 @@ func (e *Engine) resolvePlugin(platformID string) (spi.PlatformPlugin, spi.Usage
 	return plug, uc, nil
 }
 
+// InvalidateScanCache 清除指定平台的内存扫描缓存，确保本地落盘或配额刷新后下一次摘要查询立即可见最新事件。
+func (e *Engine) InvalidateScanCache(platformID string) {
+	if e == nil {
+		return
+	}
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	if plat == "" {
+		return
+	}
+	e.cacheMu.Lock()
+	delete(e.caches, plat)
+	e.cacheMu.Unlock()
+}
+
+func (e *Engine) currentScanCacheFP(platformID string) (scanEventsFP, bool) {
+	if e == nil {
+		return scanEventsFP{}, false
+	}
+	plat := strings.ToLower(strings.TrimSpace(platformID))
+	e.cacheMu.Lock()
+	cached := e.caches[plat]
+	e.cacheMu.Unlock()
+	if cached == nil {
+		return scanEventsFP{}, false
+	}
+	return scanEventsFingerprint(cached.events), true
+}
+
 func (e *Engine) scanEvents(ctx context.Context, platformID string, uc spi.UsageCapable, forceScan, forceReparse bool, pricingMode string) (*platformScanCache, error) {
 	plat := strings.ToLower(strings.TrimSpace(platformID))
 	e.cacheMu.Lock()
@@ -173,11 +201,7 @@ func (e *Engine) scanEvents(ctx context.Context, platformID string, uc spi.Usage
 		// 后台单飞异步增量刷新并在有变化时推送 ai.usageUpdated，彻底杜绝弹窗白骨架屏等待。
 		if age < scanCacheStale && len(cached.events) > 0 && e.env != nil && !e.env.Isolated && !e.bgRefreshIn[plat] {
 			e.bgRefreshIn[plat] = true
-			prevCount := len(cached.events)
-			var prevHeadID string
-			if prevCount > 0 {
-				prevHeadID = cached.events[0].ID
-			}
+			prevFP := scanEventsFingerprint(cached.events)
 			e.cacheMu.Unlock()
 			go func() {
 				defer func() {
@@ -189,11 +213,7 @@ func (e *Engine) scanEvents(ctx context.Context, platformID string, uc spi.Usage
 				defer cancel()
 				next, err := e.scanEventsSingleFlight(bgCtx, plat, uc, false, false, pricingMode)
 				if err == nil && next != nil && e.host != nil {
-					nextHeadID := ""
-					if len(next.events) > 0 {
-						nextHeadID = next.events[0].ID
-					}
-					if len(next.events) != prevCount || nextHeadID != prevHeadID {
+					if scanEventsFingerprint(next.events) != prevFP {
 						e.host.BroadcastUsageUpdated(plat)
 					}
 				}
@@ -395,9 +415,13 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 	}
 	gs := e.repo.GetGlobalSettings(ctx)
 	rates := e.effectiveRates(uc)
+	prevFP, hadPrev := e.currentScanCacheFP(plat)
 	scan, err := e.scanEvents(ctx, plat, uc, q.ForceScan, false, gs.PricingMode)
 	if err != nil {
 		return spi.UsageDashboardResult{}, err
+	}
+	if hadPrev && scanEventsFingerprint(scan.events) != prevFP && e.host != nil {
+		e.host.BroadcastUsageUpdated(plat)
 	}
 	accs, _ := e.repo.ListAccounts(ctx, plat)
 	activeID := e.repo.GetActiveAccountID(ctx, plat)

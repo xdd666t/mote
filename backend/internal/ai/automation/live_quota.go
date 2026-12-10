@@ -98,16 +98,16 @@ func (c *Coordinator) tickLiveQuotaPlugins(ctx context.Context) {
 }
 
 func (c *Coordinator) processLiveQuotaForPlatform(ctx context.Context, plug spi.PlatformPlugin, lq spi.LiveQuotaCapable, nowMs int64) {
-	c.processLiveQuotaForPlatformScoped(ctx, plug, lq, nowMs, false)
+	_ = c.processLiveQuotaForPlatformScoped(ctx, plug, lq, nowMs, false)
 }
 
-func (c *Coordinator) processLiveQuotaForPlatformActiveOnly(ctx context.Context, plug spi.PlatformPlugin, lq spi.LiveQuotaCapable, nowMs int64) {
-	c.processLiveQuotaForPlatformScoped(ctx, plug, lq, nowMs, true)
+func (c *Coordinator) processLiveQuotaForPlatformActiveOnly(ctx context.Context, plug spi.PlatformPlugin, lq spi.LiveQuotaCapable, nowMs int64) bool {
+	return c.processLiveQuotaForPlatformScoped(ctx, plug, lq, nowMs, true)
 }
 
-func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plug spi.PlatformPlugin, lq spi.LiveQuotaCapable, nowMs int64, activeOnly bool) {
+func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plug spi.PlatformPlugin, lq spi.LiveQuotaCapable, nowMs int64, activeOnly bool) bool {
 	if c == nil || c.host == nil || c.repo == nil || plug == nil || lq == nil {
-		return
+		return false
 	}
 	nowTime := time.UnixMilli(nowMs)
 	strat := c.currentRefreshStrategy(ctx)
@@ -115,7 +115,7 @@ func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plu
 	liveEnabled := c.isPlatformLiveProjectionEnabled(ctx, plat)
 	accs, err := c.repo.ListAccounts(ctx, plat)
 	if err != nil || len(accs) == 0 {
-		return
+		return false
 	}
 	activeID := c.repo.GetActiveAccountID(ctx, plat)
 	var activeAcc *spi.StoredAccount
@@ -160,16 +160,16 @@ func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plu
 	}
 
 	if activeAcc == nil {
-		return
+		return platChanged
 	}
 	activeProj := plug.ProjectAccount(*activeAcc, nowMs)
 	// 修复 B6：活跃号进入异常/失效/封禁态时，直接评估自动故障接管，不再直接 return 放弃。
 	if broken, _ := spi.IsActiveAccountBroken(*activeAcc, activeProj); broken {
 		c.EvaluateAutoGuard(ctx, plat)
-		return
+		return platChanged
 	}
 	if !activeProj.CanRefresh {
-		return
+		return platChanged
 	}
 
 	shouldRefresh := false
@@ -205,14 +205,14 @@ func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plu
 						_ = c.host.RefreshAccount(spi.WithAutoVerifyRefresh(rCtx), plat, oldActiveID, false)
 					})
 				}
-				return
+				return platChanged
 			}
 			// 若正处于单步边界挂起态但实时推算已触及紧急下限（如 rawRem <= 5% 或 ETA <= 90s），立即抢占切号避免撞 0% 断续跑。
 			if pre.Urgent {
 				if _, _, waiting := c.getPendingTurnSwitch(plat); waiting {
 					c.clearPendingTurnSwitch(plat)
 					c.TriggerSignalAutoSwitch(ctx, plat, spi.NonEmptyOr(pre.Reason, "余量逼近耗尽")+"（紧急提前抢切）", true, false)
-					return
+					return platChanged
 				}
 			}
 			if pre.Needed && strat.LowQuotaPreGuardVerify {
@@ -254,28 +254,28 @@ func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plu
 		}
 	}
 	if !shouldRefresh {
-		return
+		return platChanged
 	}
 
 	acctLabel := spi.NonEmptyOr(activeAcc.Identity, activeAcc.DisplayName)
 	if !c.isPlatformAutoRefreshEnabled(ctx, plat) {
 		c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "platform_disabled:"+triggerReason, 0, 0, 0, nowMs)
-		return
+		return platChanged
 	}
 	if spi.IsTimeInQuietHours(strat, nowTime) {
 		c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "quiet_hours:"+triggerReason, 0, 0, 0, nowMs)
-		return
+		return platChanged
 	}
 	verifyKey := plat + ":" + activeAcc.ID
 	// 修复 B5：配额归零/紧急核验旁路 90s 核验冷却，杜绝被卡死在 0%。
 	if needsVerifyCooldown && !urgentVerify && !c.canTriggerLiveVerify(verifyKey, nowMs) {
 		c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "verify_cooldown:"+triggerReason, 0, 0, 0, nowMs)
-		return
+		return platChanged
 	}
 	if c.env != nil && c.env.RiskGuard != nil {
 		if rgOK, rgReason := c.env.RiskGuard.CanForegroundRefreshAccount(plat, activeAcc.ID, nowTime); !rgOK && rgReason != "foreground_cooldown" {
 			c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "risk_guard_"+rgReason+":"+triggerReason, 0, 0, 0, nowMs)
-			return
+			return platChanged
 		}
 	}
 
@@ -295,6 +295,7 @@ func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plu
 	}
 	// 无论刷新成功还是触发 401/403 异常，统一跑守卫评估。
 	c.EvaluateAutoGuard(ctx, plat)
+	return platChanged
 }
 
 // RecomputeLiveQuota 同步重算全平台本地实时配额推算（纯本地零网络；关闭推算时回退为远端权威锚点）。

@@ -236,8 +236,17 @@ func (c *Coordinator) HandleLocalActivitySignal(ctx context.Context, plug spi.Pl
 		c.releasePendingTurnSwitch(ctx, plat, "本轮生成已结束")
 	}
 	if sig.UsageChanged {
+		if inv, okI := c.host.(interface{ InvalidateUsageCache(string) }); okI {
+			inv.InvalidateUsageCache(plat)
+		}
+		platChanged := false
 		if lq, ok := plug.(spi.LiveQuotaCapable); ok {
-			c.processLiveQuotaForPlatformActiveOnly(ctx, plug, lq, nowMs)
+			platChanged = c.processLiveQuotaForPlatformActiveOnly(ctx, plug, lq, nowMs)
+		}
+		if !platChanged {
+			if ub, okU := c.host.(interface{ BroadcastUsageUpdated(string) }); okU {
+				ub.BroadcastUsageUpdated(plat)
+			}
 		}
 	}
 }

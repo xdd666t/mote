@@ -159,7 +159,7 @@ func normalizeSubscriptionTier(raw string) string {
 		return "ULTRA"
 	case strings.Contains(u, "PRO"):
 		return "PRO"
-	case strings.Contains(u, "FREE") || strings.Contains(u, "LEGACY"):
+	case strings.Contains(u, "FREE") || strings.Contains(u, "LEGACY") || strings.Contains(u, "STANDARD"):
 		return "FREE"
 	default:
 		return u

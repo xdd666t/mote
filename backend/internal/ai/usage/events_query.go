@@ -20,9 +20,13 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 	}
 	gs := e.repo.GetGlobalSettings(ctx)
 	rates := e.effectiveRates(uc)
+	prevFP, hadPrev := e.currentScanCacheFP(plat)
 	scan, err := e.scanEvents(ctx, plat, uc, q.ForceScan, false, gs.PricingMode)
 	if err != nil {
 		return spi.UsageEventsPage{}, err
+	}
+	if hadPrev && scanEventsFingerprint(scan.events) != prevFP && e.host != nil {
+		e.host.BroadcastUsageUpdated(plat)
 	}
 	var anomalies map[string]spi.CacheAnomaly
 	if !q.ErrorsOnly {

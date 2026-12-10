@@ -296,6 +296,9 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
   const handleRefreshOne = async (id: string) => {
     try {
       await refreshAccount(cleanPlatform, id, true);
+      if (snapshot?.descriptor.supportsUsage) {
+        void platformUsage.refreshPlatform(cleanPlatform, true);
+      }
       showMoteToast("配额已刷新");
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "刷新配额失败");
@@ -364,7 +367,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
     onOpenExternal: openExternal,
     onCopyText: copyText,
     onReauth: handleReauth,
-    onRefresh: (id: string) => void refreshAccount(cleanPlatform, id, true),
+    onRefresh: (id: string) => void handleRefreshOne(id),
   });
 
   const compactItems = useMemo<CompactAccountItem[]>(() => {
