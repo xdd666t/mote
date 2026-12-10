@@ -25,7 +25,7 @@ import { MoteButton, MoteIconButton, MotePopover } from "@mote/core-design-syste
 import { AccountFilterPopover, type AccountFilterPopoverProps } from "./AccountFilterPopover";
 import {
   PlatformSubTabs,
-  ToolbarSearchPopover,
+  ToolbarSearchInput,
   type PlatformSubTabContext,
 } from "./PlatformToolbarControls";
 
@@ -122,13 +122,16 @@ export const PlatformToolbar: React.FC<PlatformToolbarProps> = ({
         boxShadow: "var(--mote-shadow-card)",
       }}
     >
-      {/* 最左侧：账号 / 多开 / 守护 子页签 + 可选平台专属左扩展 */}
-      <div className="flex max-w-full flex-wrap items-center gap-1.5" data-testid="aihub-toolbar-left">
+      {/* 最左侧：账号 / 多开 / 守护 子页签 + 账号搜索框 + 可选平台专属左扩展 */}
+      <div className="flex max-w-full flex-wrap items-center gap-2" data-testid="aihub-toolbar-left">
         <PlatformSubTabs context={subTabContext} />
+        {subTabContext.activeSubTab === "accounts" && (
+          <ToolbarSearchInput value={searchQuery} onChange={onSearchChange} />
+        )}
         {leftExtra}
       </div>
 
-      {/* 右侧功能区：平台快捷动作 + 配置（筛选/排序）+ 筛选右侧扩展（如区域渠道筛选）+ 搜索弹窗 + 隐私/刷新 + 导入 + 更多 */}
+      {/* 右侧功能区：平台快捷动作 + 配置（筛选/排序）+ 筛选右侧扩展（如区域渠道筛选）+ 隐私/刷新 + 导入 + 更多 */}
       <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
         {rightExtra}
 
@@ -172,10 +175,6 @@ export const PlatformToolbar: React.FC<PlatformToolbarProps> = ({
         )}
 
         {afterFilterExtra}
-
-        {subTabContext.activeSubTab === "accounts" && (
-          <ToolbarSearchPopover value={searchQuery} onChange={onSearchChange} />
-        )}
 
         <div className="flex shrink-0 items-center gap-1.5" data-testid="aihub-toolbar-actions">
           <div className="flex shrink-0 items-center gap-1" data-testid="aihub-toolbar-utility-actions">

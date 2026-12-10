@@ -19,7 +19,7 @@ import {
   getAIPlatformPlugin,
   type OverviewSnapshot,
 } from "@mote/ai-sdk";
-import { ToolbarMenuItem, ToolbarSearchPopover } from "@mote/ai-workbench";
+import { ToolbarMenuItem, ToolbarSearchInput } from "@mote/ai-workbench";
 import { MoteButton, MoteIconButton, MotePopover } from "@mote/core-design-system";
 
 export interface AIOverviewToolbarProps {
@@ -109,32 +109,39 @@ export const AIOverviewToolbar: React.FC<AIOverviewToolbarProps> = ({
         boxShadow: "var(--mote-shadow-card)",
       }}
     >
-      {/* 左侧：全平台紧凑健康态势摘要 */}
+      {/* 左侧：全平台紧凑健康态势摘要 + 跨平台搜索框 */}
       <div
-        className="flex flex-wrap items-center gap-3 text-xs"
-        data-testid="ai-overview-summary-pills"
+        className="flex max-w-full flex-wrap items-center gap-x-3 gap-y-1.5"
+        data-testid="ai-overview-toolbar-left"
       >
-        <SummaryStat label="纳管账号" value={String(overview?.totalAccounts ?? 0)} />
-        <SummaryStat label="健康" value={String(overview?.healthyAccounts ?? 0)} tone="success" />
-        {(overview?.abnormalAccounts ?? 0) > 0 && (
-          <SummaryStat
-            label="异常"
-            value={String(overview?.abnormalAccounts ?? 0)}
-            tone="danger"
-          />
-        )}
-        {extraBadges.map((item) => (
-          <SummaryStat
-            key={item.id}
-            label={item.label}
-            value={item.text}
-            extra={item.hint}
-            tone={item.tone}
-          />
-        ))}
+        <div
+          className="flex flex-wrap items-center gap-3 text-xs"
+          data-testid="ai-overview-summary-pills"
+        >
+          <SummaryStat label="纳管账号" value={String(overview?.totalAccounts ?? 0)} />
+          <SummaryStat label="健康" value={String(overview?.healthyAccounts ?? 0)} tone="success" />
+          {(overview?.abnormalAccounts ?? 0) > 0 && (
+            <SummaryStat
+              label="异常"
+              value={String(overview?.abnormalAccounts ?? 0)}
+              tone="danger"
+            />
+          )}
+          {extraBadges.map((item) => (
+            <SummaryStat
+              key={item.id}
+              label={item.label}
+              value={item.text}
+              extra={item.hint}
+              tone={item.tone}
+            />
+          ))}
+        </div>
+
+        <ToolbarSearchInput value={searchQuery} onChange={onSearchChange} />
       </div>
 
-      {/* 右侧：签到快捷按钮 + 跨平台搜索 + 隐私/刷新 + 导入 + 更多 */}
+      {/* 右侧：签到快捷按钮 + 隐私/刷新 + 导入 + 更多 */}
       <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
         {checkinButtons.map((btn) => (
           <MoteButton
@@ -148,8 +155,6 @@ export const AIOverviewToolbar: React.FC<AIOverviewToolbarProps> = ({
             {btn.label} 全签 ({btn.done}/{btn.total})
           </MoteButton>
         ))}
-
-        <ToolbarSearchPopover value={searchQuery} onChange={onSearchChange} />
 
         <div className="flex shrink-0 items-center gap-1.5" data-testid="aihub-toolbar-actions">
           <div

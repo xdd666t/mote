@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef } from "react";
 import { AlarmClock, CalendarCheck2, Layers, Repeat, Search, Users, X } from "lucide-react";
-import { MoteIconButton, MotePopover } from "@mote/core-design-system";
+import { cn } from "@mote/core-design-system";
 import type { PlatformSubTab } from "@mote/ai-sdk";
 
 export type RegionFilterValue = "all" | "cn" | "global";
@@ -124,92 +124,77 @@ export const PlatformCheckinAllButton: React.FC<{ readonly context: PlatformChec
   </button>
 );
 
-export const ToolbarSearchPopover: React.FC<{
+export const ToolbarSearchInput: React.FC<{
   readonly value: string;
   readonly onChange: (value: string) => void;
-}> = ({ value, onChange }) => {
-  const [open, setOpen] = useState(false);
+  readonly placeholder?: string;
+  readonly className?: string;
+}> = ({
+  value,
+  onChange,
+  placeholder = "搜索账号、套餐、标签或备注...",
+  className,
+}) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const hasQuery = value.trim().length > 0;
 
-  useEffect(() => {
-    if (!open) return;
-    queueMicrotask(() => inputRef.current?.focus());
-  }, [open]);
-
   return (
-    <div className="relative shrink-0">
-      <MotePopover
-        open={open}
-        onOpenChange={setOpen}
-        side="bottom"
-        align="end"
-        sideOffset={8}
-        role="dialog"
-        ariaLabel="搜索 AI 账号"
-        testId="ai-search-popover"
-        contentClassName="flex w-[288px] max-w-[88vw] flex-col gap-2 rounded-[12px] p-2.5"
-        contentStyle={{
-          backgroundColor: "var(--mote-surface)",
-          border: "1px solid var(--mote-border)",
-          boxShadow: "var(--mote-shadow-float)",
+    <div
+      data-testid="ai-search-box"
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("button")) return;
+        inputRef.current?.focus();
+      }}
+      className={cn(
+        "relative flex h-8 w-[220px] xl:w-[240px] max-w-full shrink-0 items-center rounded-[9px] border px-2.5 cursor-text transition-colors focus-within:[box-shadow:0_0_0_2px_var(--mote-accent-soft)]",
+        hasQuery
+          ? "border-[var(--mote-accent)] bg-[var(--mote-surface)]"
+          : "border-[var(--mote-border)] bg-[var(--mote-surface-subtle)] hover:border-[var(--mote-border-strong)] focus-within:border-[var(--mote-accent)] focus-within:bg-[var(--mote-surface)]",
+        className,
+      )}
+    >
+      <Search
+        size={13}
+        className="mr-1.5 shrink-0 pointer-events-none transition-colors"
+        style={{ color: hasQuery ? "var(--mote-accent)" : "var(--mote-text-tertiary)" }}
+      />
+      <input
+        ref={inputRef}
+        type="text"
+        data-testid="ai-search-input"
+        value={value}
+        aria-label="搜索 AI 账号"
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            if (value) {
+              e.stopPropagation();
+              onChange("");
+            } else {
+              inputRef.current?.blur();
+            }
+          }
         }}
-        trigger={
-          <MoteIconButton
-            data-testid="ai-search-trigger"
-            title={hasQuery ? `当前搜索：${value.trim()}（点击编辑）` : "搜索账号、套餐、标签或备注"}
-            aria-label="搜索 AI 账号"
-            aria-expanded={open}
-            aria-haspopup="dialog"
-            active={open || hasQuery}
-          >
-            <Search size={14} />
-          </MoteIconButton>
-        }
-      >
-        <div
-          className="relative flex h-8 items-center rounded-[9px] px-2.5 transition-colors focus-within:border-[var(--mote-accent)]"
-          style={{
-            backgroundColor: "var(--mote-surface-subtle)",
-            border: "1px solid var(--mote-border)",
+        placeholder={placeholder}
+        className="h-full min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--mote-text-tertiary)]"
+        style={{ color: "var(--mote-text-primary)" }}
+      />
+      {value && (
+        <button
+          type="button"
+          data-testid="ai-search-clear"
+          title="清空搜索"
+          aria-label="清空搜索"
+          onClick={() => {
+            onChange("");
+            inputRef.current?.focus();
           }}
+          className="mote-focus-ring ml-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full cursor-pointer transition-colors hover:bg-[var(--mote-border)]"
+          style={{ color: "var(--mote-text-tertiary)" }}
         >
-          <Search size={13} className="mr-2 shrink-0" style={{ color: "var(--mote-text-tertiary)" }} />
-          <input
-            ref={inputRef}
-            type="text"
-            data-testid="ai-search-input"
-            value={value}
-            aria-label="搜索 AI 账号"
-            onChange={(e) => onChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") setOpen(false);
-            }}
-            placeholder="搜索账号、套餐、标签或备注..."
-            className="h-full min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-[var(--mote-text-tertiary)]"
-            style={{ color: "var(--mote-text-primary)" }}
-          />
-          {value && (
-            <button
-              type="button"
-              data-testid="ai-search-clear"
-              aria-label="清空搜索"
-              onClick={() => {
-                onChange("");
-                inputRef.current?.focus();
-              }}
-              className="ml-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full cursor-pointer hover:bg-[var(--mote-border)]"
-              style={{ color: "var(--mote-text-tertiary)" }}
-            >
-              <X size={10} />
-            </button>
-          )}
-        </div>
-        <div className="flex items-center justify-between px-0.5 text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-          <span>支持邮箱、套餐、标签或备注</span>
-          <span>Enter / Esc 关闭</span>
-        </div>
-      </MotePopover>
+          <X size={10} />
+        </button>
+      )}
     </div>
   );
 };

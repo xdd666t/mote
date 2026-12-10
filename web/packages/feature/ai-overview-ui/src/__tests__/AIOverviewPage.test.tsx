@@ -342,7 +342,7 @@ describe("AIOverviewPage (data-driven zero platform hardcode)", () => {
     });
   });
 
-  it("filters cross-platform accounts via search popover and shows empty-state reset on miss", async () => {
+  it("filters cross-platform accounts via inline search input on the left and shows empty-state reset on miss", async () => {
     const { backend } = createBackend(MULTI_PLATFORM_OVERVIEW);
     render(
       <AppEnvironmentProvider value={{ backend, traceManager: createStatefulTraceManager() }}>
@@ -356,8 +356,11 @@ describe("AIOverviewPage (data-driven zero platform hardcode)", () => {
       expect(screen.getByTestId("overview-card-beta")).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByTestId("ai-search-trigger"));
-    const input = await screen.findByTestId("ai-search-input");
+    expect(screen.queryByTestId("ai-search-trigger")).toBeNull();
+    expect(screen.queryByTestId("ai-search-popover")).toBeNull();
+    const leftToolbar = screen.getByTestId("ai-overview-toolbar-left");
+    const input = screen.getByTestId("ai-search-input");
+    expect(leftToolbar.contains(input)).toBe(true);
 
     fireEvent.change(input, { target: { value: "beta-low" } });
     await waitFor(() => {

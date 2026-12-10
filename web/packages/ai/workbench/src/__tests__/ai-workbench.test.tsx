@@ -1695,4 +1695,108 @@ describe("@mote/ai-workbench", () => {
       clearAIPlatformPlugins();
     }
   });
+
+  it("renders inline search input inside PlatformToolbar left group without popover and supports clear/Escape/subTab toggle", async () => {
+    clearAIPlatformPlugins();
+    const mk = (id: string, email: string): PublicAccountEnvelope => ({
+      ...MOCK_ACC,
+      id,
+      identity: email,
+      displayName: id,
+      projection: {
+        ...MOCK_ACC.projection,
+        id,
+        title: email,
+        subtitle: email,
+        searchHaystack: email,
+      },
+    });
+    const snap: PlatformSnapshot = {
+      ...MOCK_SNAP,
+      accounts: [mk("acc-1", "alpha@demo.test"), mk("acc-2", "beta@demo.test")],
+    };
+    const traceBag: Record<string, string> = {};
+    const traceMgr = {
+      get: (k: string) => traceBag[k] ?? "",
+      set: (k: string, v: string) => {
+        traceBag[k] = v;
+      },
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+    const backend = {
+      call: vi.fn(async (method: string) => {
+        if (method === "ai.getOverview") return { ...MOCK_OVERVIEW, platforms: [] };
+        if (method === "ai.getPlatformSnapshot") return snap;
+        return {};
+      }),
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    registerAIPlatformPlugin({
+      id: "demo",
+      displayName: "Demo AI",
+      shortName: "Demo",
+      route: "/ai/demo",
+      brandColorLight: "#2563EB",
+      brandColorDark: "#60A5FA",
+      order: 1,
+      renderIcon: () => <span>D</span>,
+      renderAccountCard: (ctx) => <div>{ctx.account.projection.title}</div>,
+    });
+
+    try {
+      render(
+        <AppEnvironmentProvider value={{ backend, traceManager: traceMgr }}>
+          <AIRuntimeProvider>
+            <StandardPlatformWorkbench platform="demo" />
+          </AIRuntimeProvider>
+        </AppEnvironmentProvider>,
+      );
+
+      await screen.findByText("alpha@demo.test");
+      expect(screen.queryByTestId("ai-search-trigger")).toBeNull();
+      expect(screen.queryByTestId("ai-search-popover")).toBeNull();
+
+      const leftGroup = screen.getByTestId("aihub-toolbar-left");
+      const searchBox = screen.getByTestId("ai-search-box");
+      const searchInput = screen.getByTestId("ai-search-input") as HTMLInputElement;
+      expect(leftGroup.contains(searchBox)).toBe(true);
+      expect(screen.queryByTestId("ai-search-clear")).toBeNull();
+
+      // 输入过滤
+      fireEvent.change(searchInput, { target: { value: "beta" } });
+      await waitFor(() => {
+        expect(screen.queryByText("alpha@demo.test")).toBeNull();
+        expect(screen.getByText("beta@demo.test")).toBeTruthy();
+      });
+
+      // 点击清空按钮恢复
+      fireEvent.click(screen.getByTestId("ai-search-clear"));
+      await waitFor(() => {
+        expect(screen.getByText("alpha@demo.test")).toBeTruthy();
+        expect(searchInput.value).toBe("");
+      });
+
+      // Esc 清空当前搜索词
+      fireEvent.change(searchInput, { target: { value: "alpha" } });
+      await waitFor(() => {
+        expect(screen.queryByText("beta@demo.test")).toBeNull();
+      });
+      fireEvent.keyDown(searchInput, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.getByText("beta@demo.test")).toBeTruthy();
+        expect(searchInput.value).toBe("");
+      });
+
+      // 切换至「多开」子页签隐藏搜索框，切回「账号」重新展示
+      fireEvent.click(screen.getByTestId("platform-subtab-instances"));
+      expect(screen.queryByTestId("ai-search-box")).toBeNull();
+      fireEvent.click(screen.getByTestId("platform-subtab-accounts"));
+      expect(screen.getByTestId("ai-search-box")).toBeTruthy();
+    } finally {
+      clearAIPlatformPlugins();
+    }
+  });
 });

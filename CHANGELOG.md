@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release ship --bump`（或双击 `docs/installer/a_publish_cloud_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`、推送分支与 `v*` 标签并触发 GitHub Actions 全平台构建发布，完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`workflow_dispatch`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.2.0 (2026-12-10)
+- 优化：将 AI 账号总览与各平台工具栏的搜索入口调整为左侧常驻适中宽度输入框，移除原有搜索弹窗，直接输入即可实时过滤账号
+
 ## v0.1.100 (2026-12-10)
 - 修复：Antigravity 刷新账号卡片时因身份校验日志缺失导致订阅套餐仍停留在 FREE、无法同步更新为 PRO 或 ULTRA 的问题
 
@@ -51,6 +54,3 @@
 
 ## v0.1.91 (2026-12-09)
 - 修复：macOS 端应用内自动更新点击立即重启后暂存更新目录被提前清理导致仍回到旧版本的问题。
-
-## v0.1.90 (2026-12-09)
-- 修复：导入与添加弹窗在 macOS 端点击本机导入按钮时按钮重排触发重影重叠的样式问题。
