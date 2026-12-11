@@ -96,7 +96,7 @@ export interface AIStoreState {
   ) => Promise<{ taskId: string }>;
   readonly cancelTask: (taskId: string) => Promise<void>;
   readonly refreshActiveOnForeground: (scope?: string) => Promise<{ refreshed: number }>;
-  readonly recomputeLiveQuota: () => Promise<{ changedPlatforms: string[] }>;
+  readonly recomputeLiveQuota: (platform?: string) => Promise<{ changedPlatforms: string[] }>;
   readonly batchRefresh: (platform: string, ids: readonly string[], force?: boolean) => Promise<{ taskId: string }>;
   readonly deleteAccounts: (platform: string, ids: readonly string[]) => Promise<PlatformSnapshot>;
   readonly reorderAccounts: (platform: string, orderedIds: readonly string[]) => Promise<PlatformSnapshot>;
@@ -136,6 +136,10 @@ export interface AIStoreState {
   readonly deleteGroup: (platform: string, id: string) => Promise<PlatformSnapshot>;
   readonly upsertTag: (platform: string, name: string, id?: string) => Promise<PlatformSnapshot>;
   readonly deleteTag: (platform: string, id: string) => Promise<PlatformSnapshot>;
+  readonly updatePlatformQuotaStrategy: (
+    platform: string,
+    update: { readonly entry: import("../types").PlatformQuotaStrategyEntry } | { readonly pricingMode: "standard" | "promo" },
+  ) => Promise<GlobalAISettings>;
   readonly updateGlobalSettings: (next: GlobalAISettings) => Promise<GlobalAISettings>;
   readonly togglePrivacyMode: () => Promise<boolean>;
   readonly updatePlatformSettings: (platform: string, settings: Record<string, unknown>) => Promise<PlatformSnapshot>;

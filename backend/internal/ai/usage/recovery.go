@@ -117,7 +117,7 @@ func (e *Engine) GetRecoveryStatus(ctx context.Context, scope string) (spi.Usage
 			if k != "" {
 				availKeys = append(availKeys, k)
 			}
-			sum := uc.BuildAccountUsageSummary(ctx, a, cachedEvents, rates, gs.PricingMode, nowMs)
+			sum := uc.BuildAccountUsageSummary(ctx, a, cachedEvents, rates, spi.ResolvePlatformPricingMode(gs, plat), nowMs)
 			if sum.HasRemoteGap || sum.EstimatedGapCostUsd > 0 || hasConsumedBucketWithoutLocal(sum) {
 				gapAccCount++
 			}
@@ -318,7 +318,7 @@ func (e *Engine) RunSilentBootstrapIfNeeded(ctx context.Context, scope string) (
 			break
 		}
 		uc := plug.(spi.UsageCapable)
-		resItem := e.runPlatformRecovery(ctx, plug, uc, gs.PricingMode, false, nowMs)
+		resItem := e.runPlatformRecovery(ctx, plug, uc, spi.ResolvePlatformPricingMode(gs, plug.Descriptor().ID), false, nowMs)
 		out.Platforms = append(out.Platforms, resItem)
 		out.TotalEvents += resItem.ParsedEvents
 		out.TotalAttributed += resItem.AttributedEvents
@@ -407,7 +407,7 @@ func (e *Engine) RunRecoveryScan(parent context.Context, req spi.UsageRecoveryRu
 			})
 		}
 
-		resItem := e.runPlatformRecovery(ctx, plug, uc, gs.PricingMode, req.ForceReparse, nowMs)
+		resItem := e.runPlatformRecovery(ctx, plug, uc, spi.ResolvePlatformPricingMode(gs, plat), req.ForceReparse, nowMs)
 		if ctx.Err() != nil {
 			break
 		}
@@ -534,7 +534,7 @@ func (e *Engine) AssignUnattributedEvents(ctx context.Context, platformID, targe
 		return spi.UsageRecoveryRunResult{}, err
 	}
 	gs := e.repo.GetGlobalSettings(ctx)
-	scan, err := e.scanEvents(ctx, plat, uc, false, false, gs.PricingMode)
+	scan, err := e.scanEvents(ctx, plat, uc, false, false, spi.ResolvePlatformPricingMode(gs, plat))
 	if err != nil {
 		return spi.UsageRecoveryRunResult{}, err
 	}
@@ -556,7 +556,7 @@ func (e *Engine) AssignUnattributedEvents(ctx context.Context, platformID, targe
 		}
 	}
 	nowMs := time.Now().UnixMilli()
-	resItem := e.runPlatformRecovery(ctx, plug, uc, gs.PricingMode, false, nowMs)
+	resItem := e.runPlatformRecovery(ctx, plug, uc, spi.ResolvePlatformPricingMode(gs, plug.Descriptor().ID), false, nowMs)
 	return spi.UsageRecoveryRunResult{
 		Scope:             plat,
 		CompletedAtMs:     nowMs,

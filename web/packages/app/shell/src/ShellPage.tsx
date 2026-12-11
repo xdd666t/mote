@@ -117,6 +117,7 @@ const ShellPageContent: React.FC<{
     pendingRelay,
     appVersion,
     platformKey,
+    windowMaximized,
   } = ShellStoreContext.useShallowSelector((s) => ({
     activeRoute: s.activeRoute,
     visitedRoutes: s.visitedRoutes,
@@ -127,6 +128,7 @@ const ShellPageContent: React.FC<{
     pendingRelay: s.pendingRelay,
     appVersion: s.appVersion,
     platformKey: s.platformKey,
+    windowMaximized: s.windowMaximized,
   }));
   const isMacOS = platformKey.toLowerCase().startsWith("darwin/");
   const cmdShortcutLabel = isMacOS ? "⌘K" : "Ctrl+K";
@@ -445,6 +447,7 @@ const ShellPageContent: React.FC<{
                   <div className="mx-0.5 h-3.5 w-px" style={{ backgroundColor: "var(--mote-border)" }} />
 
                   <WindowControls
+                    maximized={windowMaximized}
                     onMinimize={() => store.getState().minimizeWindow()}
                     onMaximize={() => store.getState().maximizeWindow()}
                     onClose={() => store.getState().closeWindow()}

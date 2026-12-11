@@ -25,7 +25,7 @@ func CoreContract() contract.FeatureContract {
 			{Method: "ai.refreshAll", ReqTS: "{ scope?: string; force?: boolean; visibleKeys?: string[]; priorityKeys?: string[] }", RespTS: "{ taskId: string }"},
 			{Method: "ai.cancelTask", ReqTS: "{ taskId: string }", RespTS: "{ ok: boolean }"},
 			{Method: "ai.refreshActiveOnForeground", ReqTS: "{ scope?: string }", RespTS: "{ refreshed: number }"},
-			{Method: "ai.recomputeLiveQuota", ReqTS: "Record<string, never>", RespTS: "{ changedPlatforms: string[] }"},
+			{Method: "ai.recomputeLiveQuota", ReqTS: "{ platform?: string }", RespTS: "{ changedPlatforms: string[] }"},
 			{Method: "ai.batchRefresh", ReqTS: "{ platform: string; ids: string[]; force?: boolean }", RespTS: "{ taskId: string }"},
 			{Method: "ai.deleteAccounts", ReqTS: "{ platform: string; ids: string[] }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.reorderAccounts", ReqTS: "{ platform: string; orderedIds: string[] }", RespTS: "Record<string, unknown>"},
@@ -68,6 +68,7 @@ func CoreContract() contract.FeatureContract {
 			// 全局与单平台设置
 			{Method: "ai.getGlobalSettings", ReqTS: "Record<string, never>", RespTS: "Record<string, unknown>"},
 			{Method: "ai.updateGlobalSettings", ReqTS: "Record<string, unknown>", RespTS: "Record<string, unknown>"},
+			{Method: "ai.updatePlatformQuotaStrategy", ReqTS: "{ platform: string; entry?: Record<string, unknown>; pricingMode?: string }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.getPlatformSettings", ReqTS: "{ platform: string }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.updatePlatformSettings", ReqTS: "{ platform: string; settings: Record<string, unknown> }", RespTS: "Record<string, unknown>"},
 			{Method: "ai.dryRunAutoSwitch", ReqTS: "{ platform: string }", RespTS: "Record<string, unknown>"},
@@ -159,7 +160,6 @@ func CoreContract() contract.FeatureContract {
 				"ai.current_first":             "true",
 				"ai.settings_active_tab":       "general",
 				"ai.settings_checkin_platform": "",
-				"ai.refresh_strategy_active_tab": "global",
 				"ai.refresh_strategy_platform":   "",
 				"ai.backup_dialog_active_tab":    "export",
 				"ai.backup_export_mode":          "encrypted",
@@ -177,6 +177,7 @@ func CoreContract() contract.FeatureContract {
 			DynamicPrefixes: []string{
 				"ai.tab_filter_",
 				"ai.sub_tab_",
+				"ai.refresh_strategy_tab_",
 				"ai.usage_last_account_",
 				"ai.usage_event_query_",
 			},

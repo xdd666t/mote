@@ -16,7 +16,7 @@ import {
   AIHubLoadingSkeleton,
   AIStoreBoundary,
   CompactAccountTable,
-  QuotaRefreshModeBadges,
+  resolveOverviewRefreshBadge,
 } from "@mote/ai-workbench";
 import { AIOverviewToolbar } from "./AIOverviewToolbar";
 import { DashboardOverviewSection } from "./DashboardOverviewSection";
@@ -175,9 +175,7 @@ const AIOverviewPageContent: React.FC = () => {
           reconciling={reconciling}
           batchBusy={batchBusy}
           searchQuery={searchQuery}
-          refreshStrategyBadge={
-            QuotaRefreshModeBadges[globalSettings.refreshStrategy?.mode ?? "hybrid"] ?? "混合"
-          }
+          refreshStrategyBadge={resolveOverviewRefreshBadge(globalSettings, overview?.catalog ?? [])}
           onSearchChange={setSearchQuery}
           onTogglePrivacy={() => void togglePrivacyMode()}
           onRefreshAll={() => {

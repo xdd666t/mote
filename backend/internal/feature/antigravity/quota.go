@@ -205,7 +205,11 @@ func (p *Plugin) shouldAllowAGAutoRefresh(ctx context.Context, acc spi.StoredAcc
 		}
 		src := spi.AutoRefreshSource(ctx)
 		if src == spi.RefreshSourceBackground || src == spi.RefreshSourceActiveOnly || src == spi.RefreshSourceForeground {
-			if !p.loadSettings(ctx).BackgroundPoolRefresh {
+			strategy, _ := p.strategyAndPricing(ctx)
+			if !spi.IsPlatformAutoRefreshEnabledForDescriptor(strategy, p.Descriptor()) ||
+				(src == spi.RefreshSourceBackground && strategy.AutoRefreshMinutes == 0) ||
+				(src == spi.RefreshSourceActiveOnly && strategy.ActiveRefreshMinutes == 0) ||
+				(src == spi.RefreshSourceForeground && !strategy.ForegroundRefreshEnabled) {
 				return false
 			}
 			nowMs := time.Now().UnixMilli()

@@ -12,6 +12,7 @@ export interface MoteDialogFrameProps {
   readonly icon?: React.ReactNode;
   readonly headerExtra?: React.ReactNode;
   readonly customHeader?: React.ReactNode;
+  readonly hideHeader?: boolean;
   readonly size?: MoteDialogSize;
   readonly tier?: MoteOverlayTier;
   readonly maxWidth?: string;
@@ -42,6 +43,7 @@ export const MoteDialogFrame: React.FC<MoteDialogFrameProps> = ({
   icon,
   headerExtra,
   customHeader,
+  hideHeader = false,
   size = "md",
   tier = "modal",
   maxWidth,
@@ -68,7 +70,7 @@ export const MoteDialogFrame: React.FC<MoteDialogFrameProps> = ({
   const retainedHeader = useRetainedValue(customHeader, open);
   const retainedHeaderExtra = useRetainedValue(headerExtra, open);
 
-  const usesDefaultHeader = !retainedHeader;
+  const usesDefaultHeader = !retainedHeader && !hideHeader;
 
   return (
     <MoteOverlayPortal
@@ -89,6 +91,7 @@ export const MoteDialogFrame: React.FC<MoteDialogFrameProps> = ({
         icon={icon}
         headerExtra={retainedHeaderExtra}
         customHeader={retainedHeader}
+        hideHeader={hideHeader}
         size={size}
         maxWidth={maxWidth}
         fixedHeight={fixedHeight}

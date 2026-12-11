@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useAppEnvironment } from "@mote/app-desktop-ipc";
-import { AIStoreContext, type AIStoreState, type PlatformSubTab } from "./store/aiStore";
+import { isPlatformAutoRefreshEnabled, resolvePlatformRefreshStrategy } from "./quickView";
+import { AIStoreContext, type PlatformSubTab } from "./store/aiStore";
 import { parsePlatformSubTab, persistAICurrentFirst, persistPlatformSubTab } from "./store/traceSync";
 import type { OverviewSnapshot, PlatformSnapshot } from "./types";
 import {
@@ -149,9 +150,7 @@ export function usePlatformSubTab(
   return [subTab, setSubTab] as const;
 }
 
-/**
- * 页面切回前台或挂载时触发防抖激活态刷新（遵循 GlobalAISettings.refreshStrategy.foregroundRefreshEnabled）。
- */
+/** 切回前台时按当前平台策略请求刷新活跃账号。 */
 export function useForegroundActiveRefresh(
   platform: string,
   enabled = true,
@@ -168,9 +167,17 @@ export function useForegroundActiveRefresh(
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       const now = Date.now();
       if (now - lastRunRef.current < cooldownMs) return;
-      const st: AIStoreState = storeApi.getState();
-      const fgEnabled = st.overview?.globalSettings?.refreshStrategy?.foregroundRefreshEnabled ?? true;
-      if (!fgEnabled) return;
+      const st = storeApi.getState();
+      const snapshot = st.platforms[key];
+      const settings = st.overview?.globalSettings ?? snapshot?.globalSettings;
+      const catalog = st.overview?.catalog;
+      const targets = key && key !== "all"
+        ? [catalog?.find((desc) => desc.id === key) ?? snapshot?.descriptor ?? { id: key }]
+        : catalog;
+      if (settings && targets?.length && !targets.some((desc) => {
+        const { strategy } = resolvePlatformRefreshStrategy(settings, desc);
+        return strategy.foregroundRefreshEnabled && isPlatformAutoRefreshEnabled(strategy, desc);
+      })) return;
       lastRunRef.current = now;
       void st.refreshActiveOnForeground(key).catch(() => undefined);
     };

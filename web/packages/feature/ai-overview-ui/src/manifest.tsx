@@ -63,21 +63,18 @@ const UsageWindowSettingsBridge: React.FC<PlatformUsageWindowSettingsSlotProps> 
       <LazyQuotaRefreshStrategyDialog
         open={open}
         initialPlatform={platform || undefined}
-        initialTab={platform ? "platforms" : "global"}
+        traceManager={env.traceManager}
         catalog={overview?.catalog ?? []}
         settings={settings}
         platformSettingsByPlatform={platformSettingsByPlatform}
         liveQuotaLogPath={overview?.liveQuotaLogPath}
         onClose={onClose}
-        onSaveGlobal={async (next) => {
-          await store.getState().updateGlobalSettings(next);
-          showMoteToast("刷新与本地计算策略已保存");
+        onSaveStrategy={async (platform, entry) => {
+          const saved = await store.getState().updatePlatformQuotaStrategy(platform, { entry });
+          return saved.platformStrategies?.[platform];
         }}
-        onSavePlatformSettings={async (plat, next) => {
-          await store.getState().updatePlatformSettings(plat, next);
-        }}
-        onAfterSaveRecompute={() => {
-          void store.getState().recomputeLiveQuota();
+        onAfterSaveRecompute={(platform) => {
+          void store.getState().recomputeLiveQuota(platform).catch(() => {});
         }}
         onOpenPath={(path) => {
           void env.backend.call("host.openPath", { path }).catch(() => showMoteToast("打开路径失败"));

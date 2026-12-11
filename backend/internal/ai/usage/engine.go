@@ -307,7 +307,7 @@ func (e *Engine) GetSummaries(ctx context.Context, platformID string, forceScan 
 	}
 	gs := e.repo.GetGlobalSettings(ctx)
 	rates := e.effectiveRates(uc)
-	scan, err := e.scanEvents(ctx, plat, uc, forceScan, false, gs.PricingMode)
+	scan, err := e.scanEvents(ctx, plat, uc, forceScan, false, spi.ResolvePlatformPricingMode(gs, plat))
 	if err != nil {
 		return spi.UsageSummariesResponse{}, err
 	}
@@ -321,7 +321,7 @@ func (e *Engine) GetSummaries(ctx context.Context, platformID string, forceScan 
 	unattrCount := scan.unattributedCount
 	nowMs := time.Now().UnixMilli()
 	buildOne := func(a spi.StoredAccount) spi.AccountUsageSummary {
-		s := uc.BuildAccountUsageSummary(ctx, a, scan.events, rates, gs.PricingMode, nowMs)
+		s := uc.BuildAccountUsageSummary(ctx, a, scan.events, rates, spi.ResolvePlatformPricingMode(gs, plat), nowMs)
 		if s.AccountID == "" {
 			s.AccountID = a.ID
 		}
@@ -350,7 +350,7 @@ func (e *Engine) GetSummaries(ctx context.Context, platformID string, forceScan 
 		if preset != "weeklyQuota" {
 			win := ResolveDateRange(preset, nowMs, scan.oldestByAcc[normKey])
 			accEvents := scan.byAccount[normKey]
-			st := AggregateEventsForAccount(accEvents, normKey, win.StartMs, win.EndMs, rates, gs.PricingMode, keyResolver)
+			st := AggregateEventsForAccount(accEvents, normKey, win.StartMs, win.EndMs, rates, spi.ResolvePlatformPricingMode(gs, plat), keyResolver)
 			s.WindowStatus = "custom_range"
 			s.WindowStartMs = win.StartMs
 			s.WindowEndMs = win.EndMs
@@ -399,7 +399,7 @@ func (e *Engine) GetSummaries(ctx context.Context, platformID string, forceScan 
 		UpdatedAtMs:  nowMs,
 		Currency:     gs.DisplayCurrency,
 		FxRate:       e.FX.RateFor(gs.DisplayCurrency),
-		PricingMode:  gs.PricingMode,
+		PricingMode:  spi.ResolvePlatformPricingMode(gs, plat),
 		Capabilities: uc.UsageCapabilities(),
 		Summaries:    summaries,
 		SmartRefresh: uc.SmartRefreshTelemetry(),
@@ -416,7 +416,7 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 	gs := e.repo.GetGlobalSettings(ctx)
 	rates := e.effectiveRates(uc)
 	prevFP, hadPrev := e.currentScanCacheFP(plat)
-	scan, err := e.scanEvents(ctx, plat, uc, q.ForceScan, false, gs.PricingMode)
+	scan, err := e.scanEvents(ctx, plat, uc, q.ForceScan, false, spi.ResolvePlatformPricingMode(gs, plat))
 	if err != nil {
 		return spi.UsageDashboardResult{}, err
 	}
@@ -504,7 +504,7 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 	if mr, ok := plug.(spi.PricingModelResolver); ok {
 		keyResolver = mr.ResolvePricingModelKey
 	}
-	metrics := ComputeDashboardMetricsWith(selected, win, rates, gs.PricingMode, keyResolver)
+	metrics := ComputeDashboardMetricsWith(selected, win, rates, spi.ResolvePlatformPricingMode(gs, plat), keyResolver)
 	res := spi.UsageDashboardResult{
 		Platform:          plat,
 		Capabilities:      uc.UsageCapabilities(),
@@ -533,7 +533,7 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 		CacheSavingsUsd:   math.Round(metrics.CacheSavingsUsd*10000) / 10000,
 		Currency:          gs.DisplayCurrency,
 		FxRate:            e.FX.RateFor(gs.DisplayCurrency),
-		PricingMode:       gs.PricingMode,
+		PricingMode:       spi.ResolvePlatformPricingMode(gs, plat),
 		Series:            metrics.Series,
 		Heatmap:           metrics.Heatmap,
 		Models:            metrics.Models,
@@ -560,7 +560,7 @@ func (e *Engine) GetDashboard(ctx context.Context, q spi.UsageDashboardQuery) (s
 		targetAccKey = activeKey
 	}
 	if targetAcc, ok := accByKey[targetAccKey]; ok {
-		sum := uc.BuildAccountUsageSummary(ctx, targetAcc, scan.events, rates, gs.PricingMode, nowMs)
+		sum := uc.BuildAccountUsageSummary(ctx, targetAcc, scan.events, rates, spi.ResolvePlatformPricingMode(gs, plat), nowMs)
 		res.BucketEstimates = sum.Buckets
 		res.CreditsUsed = sum.CreditsUsed
 		res.CreditsTotal = sum.CreditsTotal

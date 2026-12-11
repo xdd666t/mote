@@ -399,4 +399,44 @@ describe("AIOverviewPage (data-driven zero platform hardcode)", () => {
     });
     expect(screen.getByTestId("overview-card-alpha").textContent).not.toContain("alice@alpha.dev");
   });
+
+  it("shows 多策略 badge on overview toolbar when platforms use different refresh modes", async () => {
+    const mixedOverview: OverviewSnapshot = {
+      ...MOCK_OVERVIEW,
+      catalog: [
+        MOCK_OVERVIEW.catalog[0]!,
+        {
+          ...MOCK_OVERVIEW.catalog[0]!,
+          id: "beta",
+          displayName: "Beta AI",
+          shortName: "Beta",
+        },
+      ],
+      globalSettings: {
+        ...MOCK_OVERVIEW.globalSettings,
+        platformStrategiesMigratedV1: true,
+        platformStrategies: {
+          alpha: { strategy: MOCK_OVERVIEW.globalSettings.refreshStrategy, pricingMode: "standard" },
+          beta: {
+            strategy: { ...MOCK_OVERVIEW.globalSettings.refreshStrategy, mode: "manual_only" },
+            pricingMode: "standard",
+          },
+        },
+      },
+    };
+    const { backend } = createBackend(mixedOverview);
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager: createStatefulTraceManager() }}>
+        <AIRuntimeProvider>
+          <AIOverviewPage />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("ai-more-menu")).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId("ai-more-menu"));
+    expect(screen.getByTestId("ai-open-refresh-strategy").textContent).toContain("多策略");
+  });
 });

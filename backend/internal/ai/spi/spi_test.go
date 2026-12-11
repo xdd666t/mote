@@ -1,6 +1,7 @@
 package spi
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -247,5 +248,122 @@ func TestDefaultGlobalAISettingsAndScheduledPollingResetV1(t *testing.T) {
 	}
 	if legacy.RefreshStrategy.ActiveRefreshMinutes != 15 || legacy.RefreshStrategy.AutoRefreshMinutes != 60 {
 		t.Fatalf("expected opt-in intervals preserved after migration, got %+v", legacy.RefreshStrategy)
+	}
+}
+
+func TestPerPlatformStrategyResolutionMigrationAndResetV1(t *testing.T) {
+	alpha := PlatformDescriptor{ID: "alpha", DisplayName: "Alpha"}
+	beta := PlatformDescriptor{ID: "beta", DisplayName: "Beta", DefaultAutoRefreshDisabled: true}
+	gamma := PlatformDescriptor{
+		ID:                        "gamma",
+		DisplayName:               "Gamma",
+		DefaultPollingOffInHybrid: true,
+		DefaultStrategyMode:       "local_first",
+		LegacyPollingOptInKey:     "legacyOptIn",
+		QuotaStrategySettingKeys:  []string{"smartRefresh"},
+	}
+
+	// 1. Default isolation: gamma defaults to local_first (10s poll, polling/resetDue off) while alpha & beta default to hybrid
+	fresh := DefaultGlobalAISettings()
+	alphaStrat, alphaPricing := ResolvePlatformQuotaStrategy(fresh, alpha)
+	betaStrat, _ := ResolvePlatformQuotaStrategy(fresh, beta)
+	gammaStrat, _ := ResolvePlatformQuotaStrategy(fresh, gamma)
+	if alphaStrat.Mode != "hybrid" || !alphaStrat.ForegroundRefreshEnabled || !IsPlatformAutoRefreshEnabledForDescriptor(alphaStrat, alpha) || alphaPricing != "standard" {
+		t.Fatalf("unexpected alpha defaults: %+v pricing=%s", alphaStrat, alphaPricing)
+	}
+	if betaStrat.Mode != "hybrid" || IsPlatformAutoRefreshEnabledForDescriptor(betaStrat, beta) {
+		t.Fatalf("beta DefaultAutoRefreshDisabled should start disabled in hybrid: %+v", betaStrat)
+	}
+	if gammaStrat.Mode != "local_first" || gammaStrat.LocalPollSeconds != 10 || gammaStrat.ForegroundRefreshEnabled || gammaStrat.ActiveRefreshMinutes != 0 || gammaStrat.AutoRefreshMinutes != 0 || gammaStrat.ResetDueAutoVerify {
+		t.Fatalf("gamma DefaultStrategyMode=local_first should start in local_first with polling/resetDue off: %+v", gammaStrat)
+	}
+
+	// 2. Modifying alpha entry must never affect beta or gamma
+	fresh.PlatformStrategies = map[string]PlatformQuotaStrategyEntry{
+		"alpha": {
+			Strategy: QuotaRefreshStrategySettings{
+				Mode:                     "custom",
+				ActiveRefreshMinutes:     15,
+				ForegroundRefreshEnabled: false,
+				LocalCalcDebugLog:        true,
+			},
+			PricingMode: "promo",
+		},
+	}
+	fresh.PlatformStrategiesMigratedV1 = true
+	aStrat, aPrice := ResolvePlatformQuotaStrategy(fresh, alpha)
+	bStrat, bPrice := ResolvePlatformQuotaStrategy(fresh, beta)
+	if aStrat.Mode != "custom" || aStrat.ActiveRefreshMinutes != 15 || !aStrat.LocalCalcDebugLog || aPrice != "promo" {
+		t.Fatalf("alpha override failed: %+v price=%s", aStrat, aPrice)
+	}
+	if bStrat.Mode != "hybrid" || bStrat.ActiveRefreshMinutes != 0 || bStrat.LocalCalcDebugLog || bPrice != "standard" {
+		t.Fatalf("beta leaked from alpha: %+v price=%s", bStrat, bPrice)
+	}
+
+	// 2b. Already-v1-migrated settings with unmodified hybrid on gamma upgrade once to local_first,
+	//     and preserve manual hybrid choice afterward
+	alreadyV1 := GlobalAISettings{
+		PlatformStrategiesMigratedV1: true,
+		PlatformStrategies: map[string]PlatformQuotaStrategyEntry{
+			"alpha": {Strategy: QuotaRefreshStrategySettings{Mode: "hybrid"}, PricingMode: "standard"},
+			"gamma": {Strategy: QuotaRefreshStrategySettings{Mode: "hybrid"}, PricingMode: "standard"},
+		},
+	}
+	if !MigratePlatformQuotaStrategies(&alreadyV1, []PlatformDescriptor{alpha, gamma}, nil) {
+		t.Fatalf("expected one-time default mode migration on already-v1 settings")
+	}
+	if !alreadyV1.PlatformDefaultModeMigratedV1 || alreadyV1.PlatformStrategies["gamma"].Strategy.Mode != "local_first" || alreadyV1.PlatformStrategies["alpha"].Strategy.Mode != "hybrid" {
+		t.Fatalf("expected gamma->local_first and alpha->hybrid, got %+v", alreadyV1.PlatformStrategies)
+	}
+	alreadyV1.PlatformStrategies["gamma"] = PlatformQuotaStrategyEntry{
+		Strategy:    QuotaRefreshStrategySettings{Mode: "hybrid"},
+		PricingMode: "standard",
+	}
+	if MigratePlatformQuotaStrategies(&alreadyV1, []PlatformDescriptor{alpha, gamma}, nil) {
+		t.Fatalf("did not expect default mode migration to re-run after PlatformDefaultModeMigratedV1")
+	}
+	if alreadyV1.PlatformStrategies["gamma"].Strategy.Mode != "hybrid" {
+		t.Fatalf("expected user-chosen hybrid to stay hybrid after migration flag set")
+	}
+
+	// 3. One-time migration preserves customized legacy global values & respects LegacyPollingOptInKey
+	legacy := GlobalAISettings{
+		PricingMode:             "promo",
+		ScheduledPollingResetV1: true,
+		RefreshStrategy: QuotaRefreshStrategySettings{
+			Mode:                     "custom",
+			ForegroundRefreshEnabled: true,
+			QuietHoursEnabled:        true,
+			QuietHoursStart:          "01:00",
+			QuietHoursEnd:            "06:00",
+			ResetDueAutoVerify:       true,
+			LocalPollSeconds:         30,
+		},
+	}
+	if !MigratePlatformQuotaStrategies(&legacy, []PlatformDescriptor{alpha, gamma}, func(d PlatformDescriptor) bool {
+		return d.ID == "gamma" // opt-in enabled for gamma
+	}) {
+		t.Fatalf("expected MigratePlatformQuotaStrategies to report changed")
+	}
+	if !legacy.PlatformStrategiesMigratedV1 || legacy.PlatformStrategies["alpha"].PricingMode != "promo" || !legacy.PlatformStrategies["gamma"].Strategy.ForegroundRefreshEnabled {
+		t.Fatalf("unexpected migrated entries: %+v", legacy.PlatformStrategies)
+	}
+	if sanitized := gamma.SanitizeQuotaStrategySettings(json.RawMessage(`{"smartRefresh":{"enabled":true},"other":1}`)); string(sanitized) != `{"smartRefresh":{"enabled":true}}` {
+		t.Fatalf("unexpected sanitized plugin settings: %s", string(sanitized))
+	}
+
+	// 4. EnforceScheduledPollingResetV1 also clears PlatformStrategies when ScheduledPollingResetV1=false
+	unmigrated := GlobalAISettings{
+		PlatformStrategies: map[string]PlatformQuotaStrategyEntry{
+			"alpha": {
+				Strategy: QuotaRefreshStrategySettings{Mode: "remote_first", ActiveRefreshMinutes: 15, AutoRefreshMinutes: 30},
+			},
+		},
+	}
+	if !EnforceScheduledPollingResetV1(&unmigrated) {
+		t.Fatalf("expected EnforceScheduledPollingResetV1 true")
+	}
+	if got := unmigrated.PlatformStrategies["alpha"].Strategy; got.Mode != "hybrid" || got.ActiveRefreshMinutes != 0 || got.AutoRefreshMinutes != 0 {
+		t.Fatalf("expected PlatformStrategies polling reset in V1 migration, got %+v", got)
 	}
 }

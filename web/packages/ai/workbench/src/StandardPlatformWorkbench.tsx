@@ -4,6 +4,7 @@ import { showMoteToast } from "@mote/core-design-system";
 import { useOptionalMoteNavigation } from "@mote/core-navigation";
 import {
   DefaultGlobalAISettings,
+  resolvePlatformRefreshStrategy,
   effectiveGroupFilters,
   filterAccountEnvelopes,
   hasActiveAccountFilter,
@@ -515,12 +516,8 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
               ? () => openDialog({ kind: "usage_recovery", scope: cleanPlatform })
               : undefined
           }
-          refreshStrategyBadge={
-            QuotaRefreshModeBadges[globalSettings.refreshStrategy?.mode ?? "hybrid"] ?? "混合"
-          }
-          onOpenRefreshStrategy={() =>
-            openDialog({ kind: "refresh_strategy", scope: cleanPlatform })
-          }
+          refreshStrategyBadge={snapshot ? QuotaRefreshModeBadges[resolvePlatformRefreshStrategy(globalSettings, snapshot.descriptor).strategy.mode] : undefined}
+          onOpenRefreshStrategy={() => openDialog({ kind: "refresh_strategy", scope: cleanPlatform })}
           onOpenSettings={() => openDialog({ kind: "settings", platform: cleanPlatform })}
         />
 
@@ -771,14 +768,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
                 return plugin.renderAccountCard(ctx);
               }
               return (
-                <div
-                  key={acc.id}
-                  className="rounded-[14px] p-3 text-xs"
-                  style={{
-                    backgroundColor: "var(--mote-surface)",
-                    border: "1px solid var(--mote-border)",
-                  }}
-                >
+                <div key={acc.id} className="rounded-[14px] p-3 text-xs" style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}>
                   {acc.projection.title || acc.identity || acc.id}
                 </div>
               );

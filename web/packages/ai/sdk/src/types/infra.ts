@@ -133,7 +133,18 @@ export interface QuotaRefreshStrategySettings {
   readonly platformLiveProjection?: Readonly<Record<string, boolean>>;
 }
 
+export interface PlatformQuotaStrategyEntry {
+  readonly strategy: QuotaRefreshStrategySettings;
+  readonly customProfile?: QuotaRefreshStrategySettings;
+  readonly pricingMode: "standard" | "promo";
+  readonly pluginSettings?: Readonly<Record<string, unknown>>;
+  readonly customPluginSettings?: Readonly<Record<string, unknown>>;
+}
+
 export interface GlobalAISettings {
+  readonly platformStrategies?: Readonly<Record<string, PlatformQuotaStrategyEntry>>;
+  readonly platformStrategiesMigratedV1?: boolean;
+  readonly platformDefaultModeMigratedV1?: boolean;
   readonly privacyMode: boolean;
   readonly customClientPaths?: Readonly<Record<string, string>>;
   readonly displayCurrency: string;

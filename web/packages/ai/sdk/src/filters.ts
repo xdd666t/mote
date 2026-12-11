@@ -83,6 +83,10 @@ export function subTabTraceKey(platform: string): string {
   return `ai.sub_tab_${platform.trim().toLowerCase()}`;
 }
 
+export function refreshStrategyTabTraceKey(platform: string): string {
+  return `ai.refresh_strategy_tab_${platform.trim().toLowerCase()}`;
+}
+
 export function normalizeHealthFilters(raw: readonly unknown[]): AccountHealth[] {
   const out: AccountHealth[] = [];
   for (const v of raw) {

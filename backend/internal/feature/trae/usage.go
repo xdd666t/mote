@@ -451,7 +451,7 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, _ js
 	win := usage.ResolveResetWindow(resetAt, usage.DefaultMonthSpanMs, nowMs, q.RemainingPercent >= 100, acc.LastRefreshedAt)
 	pricingMode := "standard"
 	if p.svc.Store != nil {
-		pricingMode = spi.NonEmptyOr(p.svc.Store.GetGlobalSettings(ctx).PricingMode, "standard")
+		pricingMode = spi.ResolvePlatformPricingMode(p.svc.Store.GetGlobalSettings(ctx), PlatformID)
 	}
 	st := usage.AggregateEventsForAccount(res.Events, key, win.StartMs, nowMs, p.PricingRates(), pricingMode, nil)
 	tier := spi.NonEmptyOr(q.PlanLabel, spi.NonEmptyOr(pl.PlanType, "FREE"))

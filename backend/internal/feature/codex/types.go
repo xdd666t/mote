@@ -248,6 +248,7 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		SupportsWakeup:     true,
 		SupportsMulti:      true,
 		SupportsTaskResume: true,
+		QuotaStrategySettingKeys: []string{"refreshPlanFilter", "smartRefresh"},
 		PathKeys: []spi.PathKeySpec{
 			{Key: "codex", Label: "Codex Desktop / CLI 路径"},
 		},
@@ -271,6 +272,9 @@ func (p *Plugin) loadSettings(ctx context.Context) Settings {
 	if p.svc.Store != nil {
 		if raw := p.svc.Store.GetPlatformSettings(ctx); len(raw) > 0 {
 			_ = json.Unmarshal(raw, &cfg)
+		}
+		if entry, ok := p.svc.Store.GetGlobalSettings(ctx).PlatformStrategies[PlatformID]; ok && len(entry.PluginSettings) > 0 {
+			_ = json.Unmarshal(entry.PluginSettings, &cfg)
 		}
 	}
 	return NormalizeSettings(cfg)

@@ -163,8 +163,14 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		refreshed := r.Automation.RefreshActiveOnForeground(ctx, p.Scope)
 		return map[string]any{"refreshed": refreshed}, nil
 	})
-	reg.Register("ai.recomputeLiveQuota", func(ctx context.Context, _ json.RawMessage) (any, error) {
-		changed := r.Automation.RecomputeLiveQuota(ctx)
+	reg.Register("ai.recomputeLiveQuota", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string `json:"platform"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		changed := r.Automation.RecomputeLiveQuota(ctx, p.Platform)
 		if changed == nil {
 			changed = []string{}
 		}

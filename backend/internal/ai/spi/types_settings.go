@@ -201,7 +201,7 @@ type AutoBackupSettings struct {
 	LastBackupAt  int64  `json:"lastBackupAt,omitempty"`
 }
 
-// QuotaRefreshStrategySettings 是平台无关的全局刷新、静默时段与本地推算通用参数。
+// QuotaRefreshStrategySettings 保存刷新、静默时段与本地推算参数。
 type QuotaRefreshStrategySettings struct {
 	Mode                     string          `json:"mode"` // hybrid | local_first | remote_first | manual_only | custom
 	ActiveRefreshMinutes     int             `json:"activeRefreshMinutes"`
@@ -222,6 +222,14 @@ type QuotaRefreshStrategySettings struct {
 	PlatformLiveProjection   map[string]bool `json:"platformLiveProjection,omitempty"`
 }
 
+type PlatformQuotaStrategyEntry struct {
+	Strategy             QuotaRefreshStrategySettings  `json:"strategy"`
+	CustomProfile        *QuotaRefreshStrategySettings `json:"customProfile,omitempty"`
+	PricingMode           string                        `json:"pricingMode"`
+	PluginSettings        json.RawMessage               `json:"pluginSettings,omitempty"`
+	CustomPluginSettings  json.RawMessage               `json:"customPluginSettings,omitempty"`
+}
+
 // GlobalAISettings 仅保留真正跨平台的通用设置（零平台私货）。
 type GlobalAISettings struct {
 	PrivacyMode               bool                          `json:"privacyMode"`
@@ -233,6 +241,9 @@ type GlobalAISettings struct {
 	AutoBackup                AutoBackupSettings            `json:"autoBackup"`
 	WakeupRiskAccepted        bool                          `json:"wakeupRiskAccepted"`
 	ScheduledPollingResetV1   bool                          `json:"scheduledPollingResetV1,omitempty"`
+	PlatformStrategies       map[string]PlatformQuotaStrategyEntry `json:"platformStrategies,omitempty"`
+	PlatformStrategiesMigratedV1 bool `json:"platformStrategiesMigratedV1,omitempty"`
+	PlatformDefaultModeMigratedV1 bool `json:"platformDefaultModeMigratedV1,omitempty"`
 }
 
 func DefaultGlobalAISettings() GlobalAISettings {
@@ -242,6 +253,7 @@ func DefaultGlobalAISettings() GlobalAISettings {
 		DisplayCurrency:         "USD",
 		PricingMode:             "standard",
 		ScheduledPollingResetV1: true,
+		PlatformDefaultModeMigratedV1: true,
 		RefreshStrategy: QuotaRefreshStrategySettings{
 			Mode:                     "hybrid",
 			ActiveRefreshMinutes:     0,
@@ -283,8 +295,9 @@ func NormalizeGlobalAISettings(s *GlobalAISettings) {
 		cur = "USD"
 	}
 	s.DisplayCurrency = cur
-	if s.PricingMode != "promo" {
-		s.PricingMode = "standard"
+	s.PricingMode = normalizeStrategyPricing(s.PricingMode)
+	if s.PlatformStrategies != nil {
+		s.PlatformStrategies = cloneStrategyEntries(s.PlatformStrategies)
 	}
 	normalizeRefreshStrategy(&s.RefreshStrategy)
 	if s.QuotaRefreshCustomProfile != nil {
@@ -305,6 +318,17 @@ func NormalizeGlobalAISettings(s *GlobalAISettings) {
 	}
 }
 
+func resetScheduledPolling(rs *QuotaRefreshStrategySettings) {
+	if rs == nil {
+		return
+	}
+	rs.ActiveRefreshMinutes = 0
+	rs.AutoRefreshMinutes = 0
+	if strings.EqualFold(strings.TrimSpace(rs.Mode), "remote_first") {
+		rs.Mode = "hybrid"
+	}
+}
+
 // EnforceScheduledPollingResetV1 对旧版持久化或旧备份中的定时轮询配置执行一次性强制清零迁移，
 // 确保“当前活跃账号定时刷新”与“全量账号池后台串行巡检”默认均处于关闭状态。
 func EnforceScheduledPollingResetV1(s *GlobalAISettings) bool {
@@ -312,14 +336,18 @@ func EnforceScheduledPollingResetV1(s *GlobalAISettings) bool {
 		return false
 	}
 	s.ScheduledPollingResetV1 = true
-	s.RefreshStrategy.ActiveRefreshMinutes = 0
-	s.RefreshStrategy.AutoRefreshMinutes = 0
-	if strings.EqualFold(strings.TrimSpace(s.RefreshStrategy.Mode), "remote_first") {
-		s.RefreshStrategy.Mode = "hybrid"
-	}
+	resetScheduledPolling(&s.RefreshStrategy)
 	if s.QuotaRefreshCustomProfile != nil {
 		s.QuotaRefreshCustomProfile.ActiveRefreshMinutes = 0
 		s.QuotaRefreshCustomProfile.AutoRefreshMinutes = 0
+	}
+	for id, entry := range s.PlatformStrategies {
+		resetScheduledPolling(&entry.Strategy)
+		if entry.CustomProfile != nil {
+			entry.CustomProfile.ActiveRefreshMinutes = 0
+			entry.CustomProfile.AutoRefreshMinutes = 0
+		}
+		s.PlatformStrategies[id] = entry
 	}
 	return true
 }

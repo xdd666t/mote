@@ -292,7 +292,7 @@ func (p *Plugin) InspectPreGuardState(ctx context.Context, acc spi.StoredAccount
 		return res
 	}
 	acctKey := p.UsageAccountKey(acc)
-	_, pricingMode := p.globalStrategyAndPricing(ctx)
+	_, pricingMode := p.strategyAndPricing(ctx)
 	var acctDescEvents []spi.UsageEvent
 	var rateMatcher *usage.RateMatcher
 	if p.scanner != nil {

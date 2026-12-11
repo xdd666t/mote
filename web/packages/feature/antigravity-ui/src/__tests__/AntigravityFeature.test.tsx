@@ -31,15 +31,17 @@ describe("@mote/feature-antigravity-ui", () => {
     render(<div>{extra}</div>);
     expect(screen.getByTestId("antigravity-cli-only-notice").textContent).toContain("agy CLI");
     expect(screen.queryByRole("switch", { name: "Antigravity 仅使用官方 agy CLI 查额" })).toBeNull();
-    const bgCard = screen.getByTestId("antigravity-bg-pool-refresh-card");
-    expect(bgCard.textContent).toContain("默认关闭");
-    const bgSwitch = screen.getByRole("switch", { name: "允许 Antigravity 后台定时与切回前台巡检" });
-    expect(bgSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByTestId("antigravity-bg-pool-refresh-card")).toBeNull();
+    expect(screen.getByTestId("smart-refresh-settings-card")).toBeTruthy();
 
-    const hybridPatch = antigravityAIPlugin.resolveRefreshPresetPatch?.("hybrid", { backgroundPoolRefresh: true });
-    expect(hybridPatch?.backgroundPoolRefresh).toBe(false);
-    const remotePatch = antigravityAIPlugin.resolveRefreshPresetPatch?.("remote_first", { backgroundPoolRefresh: false });
-    expect(remotePatch?.backgroundPoolRefresh).toBe(true);
+    const hybridPatch = antigravityAIPlugin.resolveRefreshPresetPatch?.("hybrid", {});
+    expect(hybridPatch?.smartRefresh).toMatchObject({ enabled: true, profile: "balanced" });
+    const remotePatch = antigravityAIPlugin.resolveRefreshPresetPatch?.("remote_first", {});
+    expect(remotePatch?.smartRefresh).toMatchObject({ enabled: true, profile: "sensitive" });
+    const manualPatch = antigravityAIPlugin.resolveRefreshPresetPatch?.("manual_only", {
+      smartRefresh: { ...DefaultAntigravitySmartRefreshSettings, enabled: true },
+    });
+    expect(manualPatch?.smartRefresh).toMatchObject({ enabled: false });
   });
 
   it("applies redesigned conservative smart refresh presets and 180s floor", () => {

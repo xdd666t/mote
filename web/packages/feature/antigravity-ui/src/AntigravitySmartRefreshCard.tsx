@@ -11,7 +11,7 @@ import {
 export interface AntigravitySmartRefreshCardProps {
   readonly value: AntigravitySmartRefreshSettings;
   readonly disabled?: boolean;
-  readonly onChange: (next: AntigravitySmartRefreshSettings) => void;
+  readonly onChange: (next: AntigravitySmartRefreshSettings, debounce?: boolean) => void;
 }
 
 export const AntigravitySmartRefreshCard: React.FC<AntigravitySmartRefreshCardProps> = ({
@@ -28,9 +28,9 @@ export const AntigravitySmartRefreshCard: React.FC<AntigravitySmartRefreshCardPr
     onChange({ ...value, ...AntigravitySmartRefreshPresets[profile] });
   };
 
-  const patchCustom = (patch: Partial<AntigravitySmartRefreshSettings>) => {
+  const patchCustom = (patch: Partial<AntigravitySmartRefreshSettings>, debounce = true) => {
     if (disabled) return;
-    onChange({ ...value, ...patch, profile: "custom" });
+    onChange({ ...value, ...patch, profile: "custom" }, debounce);
   };
 
   return (
@@ -161,7 +161,7 @@ export const AntigravitySmartRefreshCard: React.FC<AntigravitySmartRefreshCardPr
                 <MoteSwitch
                   checked={value.lowQuotaAccelerate}
                   disabled={disabled}
-                  onChange={(lowQuotaAccelerate) => patchCustom({ lowQuotaAccelerate })}
+                  onChange={(lowQuotaAccelerate) => patchCustom({ lowQuotaAccelerate }, false)}
                   ariaLabel="低额自动加速触发"
                 />
               </div>

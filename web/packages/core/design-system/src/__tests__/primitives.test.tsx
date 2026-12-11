@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { cn } from "../cn";
-import { MoteSwitch } from "../controls";
+import { MoteSwitch, WindowControls } from "../controls";
 import { MoteSelect } from "../MoteSelect";
 import { MotePopover, MoteTooltip } from "../overlay";
 
@@ -103,5 +103,24 @@ describe("Unified Radix/shadcn design-system primitives", () => {
     const tip = screen.getByTestId("rail-tip");
     expect(tip.getAttribute("data-placement")).toBe("right");
     expect(tip.textContent).toBe("设置");
+  });
+
+  it("updates WindowControls maximize/restore icon and accessible label when maximized changes", () => {
+    const onMax = vi.fn();
+    const { rerender } = render(
+      <WindowControls maximized={false} onMinimize={() => {}} onMaximize={onMax} onClose={() => {}} />,
+    );
+    const btn = screen.getByTestId("window-maximize-btn");
+    expect(btn.getAttribute("aria-label")).toBe("最大化窗口");
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(btn.querySelector("svg.lucide-square")).toBeTruthy();
+
+    fireEvent.click(btn);
+    expect(onMax).toHaveBeenCalledTimes(1);
+
+    rerender(<WindowControls maximized={true} onMinimize={() => {}} onMaximize={onMax} onClose={() => {}} />);
+    expect(btn.getAttribute("aria-label")).toBe("还原窗口");
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(btn.querySelector("svg.lucide-square")).toBeNull();
   });
 });

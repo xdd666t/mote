@@ -21,7 +21,7 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 	gs := e.repo.GetGlobalSettings(ctx)
 	rates := e.effectiveRates(uc)
 	prevFP, hadPrev := e.currentScanCacheFP(plat)
-	scan, err := e.scanEvents(ctx, plat, uc, q.ForceScan, false, gs.PricingMode)
+	scan, err := e.scanEvents(ctx, plat, uc, q.ForceScan, false, spi.ResolvePlatformPricingMode(gs, plat))
 	if err != nil {
 		return spi.UsageEventsPage{}, err
 	}
@@ -157,7 +157,7 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 		if keyResolver != nil {
 			override = keyResolver(pageItems[i])
 		}
-		if rate, ok := matcher.Resolve(pageItems[i], override, gs.PricingMode); ok {
+		if rate, ok := matcher.Resolve(pageItems[i], override, spi.ResolvePlatformPricingMode(gs, plat)); ok {
 			c := (float64(pageItems[i].InputTokens)*rate.Input + float64(pageItems[i].CacheReadTokens)*rate.Cache + float64(pageItems[i].OutputTokens)*rate.Output) / 1e6
 			if c >= 0 {
 				pageItems[i].CostUsd = &c
@@ -175,7 +175,7 @@ func (e *Engine) GetEvents(ctx context.Context, q spi.UsageEventsQuery) (spi.Usa
 		HasMore:           end < total,
 		Currency:          gs.DisplayCurrency,
 		FxRate:            e.FX.RateFor(gs.DisplayCurrency),
-		PricingMode:       gs.PricingMode,
+		PricingMode:       spi.ResolvePlatformPricingMode(gs, plat),
 		AvailableAccounts: scan.availAccounts,
 		AvailableModels:   scan.availModels,
 		HasUnattributed:   scan.unattributedCount > 0,
@@ -208,7 +208,7 @@ func (e *Engine) GetPricing(ctx context.Context, platformID string) (spi.Pricing
 		Source:      source,
 		Status:      status,
 		Currency:    gs.DisplayCurrency,
-		PricingMode: gs.PricingMode,
+		PricingMode: spi.ResolvePlatformPricingMode(gs, plat),
 		FxRates:     fxRates,
 		FxUpdatedAt: fxUpd,
 		FxSource:    fxSrc,
@@ -242,7 +242,7 @@ func (e *Engine) TriggerScan(ctx context.Context, platformID string, forceRepars
 		return err
 	}
 	gs := e.repo.GetGlobalSettings(ctx)
-	if _, err = e.scanEvents(ctx, plat, uc, true, forceReparse, gs.PricingMode); err != nil {
+	if _, err = e.scanEvents(ctx, plat, uc, true, forceReparse, spi.ResolvePlatformPricingMode(gs, plat)); err != nil {
 		return err
 	}
 	if e.host != nil {

@@ -1103,13 +1103,23 @@ func TestAntigravityQuotaOnlyRefreshPersistentHomeAndDefaultPollingOff(t *testin
 		t.Fatalf("expected FindResetDueWindow disabled when BackgroundPoolRefresh=false")
 	}
 
-	// 5. 手动开启 BackgroundPoolRefresh=true 后：受 60m 后台 / 15m 前台节拍、且自动跳过 100% 满额闲置备用号
-	_ = rt.Repo.SavePlatformSettings(ctx, PlatformID, hostenv.MustMarshalJSON(Settings{
-		SmartRefresh:          DefaultSettings().SmartRefresh,
-		BackgroundPoolRefresh: true,
-		SyncIDE:               true,
-		SyncCLI:               true,
-	}))
+	// 5. 为 Antigravity 单独开启前台/定时/到期核验后：受 60m 后台 / 15m 前台节拍、且自动跳过 100% 满额闲置备用号
+	_, _ = rt.Repo.UpdateGlobalSettings(ctx, func(gs *spi.GlobalAISettings) {
+		if gs.PlatformStrategies == nil {
+			gs.PlatformStrategies = make(map[string]spi.PlatformQuotaStrategyEntry)
+		}
+		strat := spi.DefaultGlobalAISettings().RefreshStrategy
+		strat.Mode = "custom"
+		strat.ForegroundRefreshEnabled = true
+		strat.ActiveRefreshMinutes = 15
+		strat.AutoRefreshMinutes = 60
+		strat.ResetDueAutoVerify = true
+		strat.PlatformAutoRefresh = map[string]bool{PlatformID: true}
+		gs.PlatformStrategies[PlatformID] = spi.PlatformQuotaStrategyEntry{
+			Strategy:    strat,
+			PricingMode: "standard",
+		}
+	})
 	recentAcc := acc
 	recentAcc.LastRefreshedAt = nowMs - 20*60*1000
 	if p.ShouldAutoRefreshAccount(spi.WithAutoRefreshSource(ctx, spi.RefreshSourceBackground), recentAcc, false) {

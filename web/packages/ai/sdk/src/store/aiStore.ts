@@ -59,6 +59,15 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
     return snap;
   };
 
+  const applyGlobalSettings = (saved: GlobalAISettings): void => {
+    store.setState((state) => ({
+      overview: state.overview && { ...state.overview, globalSettings: saved },
+      platforms: Object.fromEntries(
+        Object.entries(state.platforms).map(([key, snapshot]) => [key, { ...snapshot, globalSettings: saved }]),
+      ),
+    }));
+  };
+
   const store = createStore<AIStoreState>((set, get) => ({
     overview: null,
     platforms: {},
@@ -254,8 +263,8 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
       })) as unknown as { refreshed: number };
     },
 
-    async recomputeLiveQuota() {
-      return (await backend.call("ai.recomputeLiveQuota", {})) as unknown as {
+    async recomputeLiveQuota(platform) {
+      return (await backend.call("ai.recomputeLiveQuota", { platform })) as unknown as {
         changedPlatforms: string[];
       };
     },
@@ -445,17 +454,19 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
         "ai.updateGlobalSettings",
         next as unknown as Record<string, unknown>,
       )) as unknown as GlobalAISettings;
-      set((s) => {
-        const nextPlatforms: Record<string, PlatformSnapshot> = {};
-        for (const [k, snap] of Object.entries(s.platforms)) {
-          nextPlatforms[k] = { ...snap, globalSettings: saved };
-        }
-        return {
-          overview: s.overview ? { ...s.overview, globalSettings: saved } : s.overview,
-          platforms: nextPlatforms,
-        };
-      });
+      applyGlobalSettings(saved);
       void get().loadOverview();
+      return saved;
+    },
+
+    async updatePlatformQuotaStrategy(platform, update) {
+      const saved = (await backend.call("ai.updatePlatformQuotaStrategy", {
+        platform,
+        ...("entry" in update
+          ? { entry: update.entry as unknown as Record<string, unknown> }
+          : update),
+      })) as unknown as GlobalAISettings;
+      applyGlobalSettings(saved);
       return saved;
     },
 

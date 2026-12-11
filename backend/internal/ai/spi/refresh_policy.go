@@ -2,6 +2,7 @@ package spi
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 )
 
@@ -54,15 +55,10 @@ func AutoRefreshSource(ctx context.Context) string {
 	return v
 }
 
-// IsPlatformAutoRefreshEnabledForDescriptor 按平台描述符默认值与全局策略判定后台/前台自动刷新是否启用。
-// 在 hybrid 与 local_first 保守/混合预设下，DefaultAutoRefreshDisabled 为 true 的平台强制默认关闭巡检，
-// 仅在用户切至 remote_first 或 custom 显式开启时放行。
+// IsPlatformAutoRefreshEnabledForDescriptor respects the platform override and preset default.
 func IsPlatformAutoRefreshEnabledForDescriptor(cfg QuotaRefreshStrategySettings, desc PlatformDescriptor) bool {
 	mode := strings.ToLower(strings.TrimSpace(cfg.Mode))
 	if mode == "manual_only" {
-		return false
-	}
-	if desc.DefaultAutoRefreshDisabled && (mode == "" || mode == "hybrid" || mode == "local_first") {
 		return false
 	}
 	plat := strings.ToLower(strings.TrimSpace(desc.ID))
@@ -71,5 +67,228 @@ func IsPlatformAutoRefreshEnabledForDescriptor(cfg QuotaRefreshStrategySettings,
 			return v
 		}
 	}
-	return !desc.DefaultAutoRefreshDisabled
+	return mode == "remote_first" || !desc.DefaultAutoRefreshDisabled
+}
+
+// ResolvePlatformQuotaStrategy returns one platform's effective strategy and pricing.
+func ResolvePlatformQuotaStrategy(gs GlobalAISettings, desc PlatformDescriptor) (QuotaRefreshStrategySettings, string) {
+	entry, ok := gs.PlatformStrategies[strings.ToLower(strings.TrimSpace(desc.ID))]
+	if !ok {
+		entry = legacyPlatformQuotaStrategy(gs, desc)
+		if desc.DefaultPollingOffInHybrid && (entry.Strategy.Mode == "hybrid" || entry.Strategy.Mode == "local_first") {
+			entry.Strategy = withoutScheduledPolling(entry.Strategy)
+		}
+	}
+	entry = NormalizePlatformQuotaStrategyEntry(desc.ID, entry)
+	return entry.Strategy, entry.PricingMode
+}
+
+func ResolvePlatformPricingMode(gs GlobalAISettings, platform string) string {
+	if entry, ok := gs.PlatformStrategies[strings.ToLower(strings.TrimSpace(platform))]; ok {
+		return normalizeStrategyPricing(entry.PricingMode)
+	}
+	if gs.PlatformStrategiesMigratedV1 {
+		return "standard"
+	}
+	return normalizeStrategyPricing(gs.PricingMode)
+}
+
+func normalizeStrategyPricing(mode string) string {
+	if mode == "promo" {
+		return mode
+	}
+	return "standard"
+}
+
+func normalizeDefaultStrategyMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "local_first", "hybrid", "remote_first", "manual_only":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return ""
+	}
+}
+
+func presetQuotaStrategy(mode string, desc PlatformDescriptor) QuotaRefreshStrategySettings {
+	strat := DefaultGlobalAISettings().RefreshStrategy
+	id := strings.ToLower(strings.TrimSpace(desc.ID))
+	switch mode {
+	case "local_first":
+		strat.Mode = "local_first"
+		strat.ForegroundRefreshEnabled = false
+		strat.LocalPollSeconds = 10
+	case "remote_first":
+		strat.Mode = "remote_first"
+		strat.ActiveRefreshMinutes = 15
+		strat.AutoRefreshMinutes = 30
+		strat.ForegroundRefreshEnabled = true
+	case "manual_only":
+		strat.Mode = "manual_only"
+		strat.ForegroundRefreshEnabled = false
+		strat.ResetDueAutoVerify = false
+		strat.LowQuotaPreGuardVerify = false
+		if id != "" {
+			strat.PlatformLiveProjection = map[string]bool{id: false}
+		}
+	default:
+		strat.Mode = "hybrid"
+	}
+	if desc.DefaultPollingOffInHybrid && (strat.Mode == "hybrid" || strat.Mode == "local_first") {
+		strat = withoutScheduledPolling(strat)
+	}
+	if id != "" {
+		strat.PlatformAutoRefresh = map[string]bool{id: IsPlatformAutoRefreshEnabledForDescriptor(strat, desc)}
+	}
+	return strat
+}
+
+func legacyPlatformQuotaStrategy(gs GlobalAISettings, desc PlatformDescriptor) PlatformQuotaStrategyEntry {
+	strat := gs.RefreshStrategy
+	profile := gs.QuotaRefreshCustomProfile
+	pricing := gs.PricingMode
+	defaultMode := normalizeDefaultStrategyMode(desc.DefaultStrategyMode)
+	if gs.PlatformStrategiesMigratedV1 || strat.Mode == "" {
+		targetMode := defaultMode
+		if targetMode == "" {
+			targetMode = "hybrid"
+		}
+		strat = presetQuotaStrategy(targetMode, desc)
+		profile = nil
+		pricing = "standard"
+	} else {
+		if strat.Mode == "hybrid" && defaultMode != "" {
+			strat = presetQuotaStrategy(defaultMode, desc)
+		}
+		if desc.DefaultAutoRefreshDisabled && (strat.Mode == "hybrid" || strat.Mode == "local_first") {
+			strat.PlatformAutoRefresh = map[string]bool{strings.ToLower(strings.TrimSpace(desc.ID)): false}
+		}
+	}
+	return PlatformQuotaStrategyEntry{Strategy: strat, CustomProfile: profile, PricingMode: pricing}
+}
+
+// MigratePlatformQuotaStrategies freezes legacy values for known platforms and applies
+// per-platform default modes (e.g., local_first when declared by descriptor) once.
+func MigratePlatformQuotaStrategies(gs *GlobalAISettings, catalog []PlatformDescriptor, legacyPolling func(PlatformDescriptor) bool) bool {
+	if len(catalog) == 0 {
+		return false
+	}
+	changed := false
+	if !gs.PlatformStrategiesMigratedV1 {
+		gs.PlatformStrategies = cloneStrategyEntries(gs.PlatformStrategies)
+		for _, desc := range catalog {
+			id := strings.ToLower(strings.TrimSpace(desc.ID))
+			if _, exists := gs.PlatformStrategies[id]; exists || id == "" {
+				continue
+			}
+			entry := legacyPlatformQuotaStrategy(*gs, desc)
+			entry.Strategy.PlatformAutoRefresh = map[string]bool{id: IsPlatformAutoRefreshEnabledForDescriptor(entry.Strategy, desc)}
+			if desc.LegacyPollingOptInKey != "" && (legacyPolling == nil || !legacyPolling(desc)) {
+				entry.Strategy = withoutScheduledPolling(entry.Strategy)
+				if entry.CustomProfile != nil {
+					custom := withoutScheduledPolling(*entry.CustomProfile)
+					entry.CustomProfile = &custom
+				}
+			}
+			gs.PlatformStrategies[id] = NormalizePlatformQuotaStrategyEntry(id, entry)
+		}
+		gs.PlatformStrategiesMigratedV1 = true
+		gs.PlatformDefaultModeMigratedV1 = true
+		return true
+	}
+	if !gs.PlatformDefaultModeMigratedV1 {
+		gs.PlatformStrategies = cloneStrategyEntries(gs.PlatformStrategies)
+		for _, desc := range catalog {
+			id := strings.ToLower(strings.TrimSpace(desc.ID))
+			defaultMode := normalizeDefaultStrategyMode(desc.DefaultStrategyMode)
+			if id == "" || defaultMode == "" {
+				continue
+			}
+			entry, exists := gs.PlatformStrategies[id]
+			if !exists {
+				gs.PlatformStrategies[id] = NormalizePlatformQuotaStrategyEntry(id, PlatformQuotaStrategyEntry{
+					Strategy:    presetQuotaStrategy(defaultMode, desc),
+					PricingMode: "standard",
+				})
+				changed = true
+				continue
+			}
+			if entry.Strategy.Mode == "hybrid" && defaultMode != "hybrid" {
+				entry.Strategy = presetQuotaStrategy(defaultMode, desc)
+				gs.PlatformStrategies[id] = NormalizePlatformQuotaStrategyEntry(id, entry)
+				changed = true
+			}
+		}
+		gs.PlatformDefaultModeMigratedV1 = true
+		changed = true
+	}
+	return changed
+}
+
+func withoutScheduledPolling(strategy QuotaRefreshStrategySettings) QuotaRefreshStrategySettings {
+	strategy.ForegroundRefreshEnabled = false
+	strategy.ActiveRefreshMinutes = 0
+	strategy.AutoRefreshMinutes = 0
+	strategy.ResetDueAutoVerify = false
+	return strategy
+}
+
+func NormalizePlatformQuotaStrategyEntry(platform string, entry PlatformQuotaStrategyEntry) PlatformQuotaStrategyEntry {
+	id := strings.ToLower(strings.TrimSpace(platform))
+	entry.Strategy = normalizePlatformStrategy(id, entry.Strategy)
+	if entry.CustomProfile != nil {
+		custom := normalizePlatformStrategy(id, *entry.CustomProfile)
+		custom.Mode = "custom"
+		entry.CustomProfile = &custom
+	}
+	entry.PricingMode = normalizeStrategyPricing(entry.PricingMode)
+	entry.PluginSettings = append(json.RawMessage(nil), entry.PluginSettings...)
+	entry.CustomPluginSettings = append(json.RawMessage(nil), entry.CustomPluginSettings...)
+	return entry
+}
+
+func normalizePlatformStrategy(id string, strat QuotaRefreshStrategySettings) QuotaRefreshStrategySettings {
+	normalizeRefreshStrategy(&strat)
+	for _, target := range []*map[string]bool{&strat.PlatformAutoRefresh, &strat.PlatformLiveProjection} {
+		if value, exists := (*target)[id]; exists {
+			*target = map[string]bool{id: value}
+		} else {
+			*target = nil
+		}
+	}
+	return strat
+}
+
+func cloneStrategyEntries(entries map[string]PlatformQuotaStrategyEntry) map[string]PlatformQuotaStrategyEntry {
+	out := make(map[string]PlatformQuotaStrategyEntry, len(entries))
+	for id, entry := range entries {
+		id = strings.ToLower(strings.TrimSpace(id))
+		if id != "" {
+			out[id] = NormalizePlatformQuotaStrategyEntry(id, entry)
+		}
+	}
+	return out
+}
+
+func (desc PlatformDescriptor) SanitizeQuotaStrategySettings(raw json.RawMessage) json.RawMessage {
+	var values map[string]json.RawMessage
+	if len(desc.QuotaStrategySettingKeys) == 0 || json.Unmarshal(raw, &values) != nil {
+		return nil
+	}
+	allowed := make(map[string]json.RawMessage, len(desc.QuotaStrategySettingKeys))
+	for _, key := range desc.QuotaStrategySettingKeys {
+		if value, exists := values[key]; exists {
+			allowed[key] = value
+		}
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	clean, _ := json.Marshal(allowed)
+	return clean
+}
+
+func LegacyQuotaPollingOptedIn(desc PlatformDescriptor, raw json.RawMessage) bool {
+	var values map[string]json.RawMessage
+	return desc.LegacyPollingOptInKey != "" && json.Unmarshal(raw, &values) == nil &&
+		string(values[desc.LegacyPollingOptInKey]) == "true"
 }

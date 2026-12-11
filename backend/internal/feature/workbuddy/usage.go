@@ -486,7 +486,7 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, _ js
 	win := usage.ResolveResetWindow(q.NextExpiryAt, usage.DefaultMonthSpanMs, nowMs, remFrac >= 0.999, acc.LastRefreshedAt)
 	pricingMode := "standard"
 	if p.svc.Store != nil {
-		pricingMode = spi.NonEmptyOr(p.svc.Store.GetGlobalSettings(ctx).PricingMode, "standard")
+		pricingMode = spi.ResolvePlatformPricingMode(p.svc.Store.GetGlobalSettings(ctx), PlatformID)
 	}
 	st := usage.AggregateEventsForAccount(res.Events, key, win.StartMs, nowMs, p.PricingRates(), pricingMode, nil)
 	p.calibrator.ObserveAndEstimate(usage.QuotaBucketInput{

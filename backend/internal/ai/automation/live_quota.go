@@ -3,9 +3,7 @@ package automation
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"mote/backend/internal/ai/spi"
@@ -29,14 +27,6 @@ func (c *Coordinator) LiveQuotaLogPath() string {
 		return ""
 	}
 	return usage.ResolveLiveQuotaLogPath(c.env.AppPaths)
-}
-
-func (c *Coordinator) isPlatformLiveProjectionEnabled(ctx context.Context, platformID string) bool {
-	strat := c.currentRefreshStrategy(ctx)
-	if strat.Mode == "manual_only" {
-		return false
-	}
-	return spi.IsPlatformLiveProjectionEnabled(strat, platformID)
 }
 
 func (c *Coordinator) isResetAlreadyTriggered(key string, resetAtMs int64) bool {
@@ -65,38 +55,6 @@ func (c *Coordinator) markLiveVerify(key string, nowMs int64) {
 	c.liveMu.Unlock()
 }
 
-func (c *Coordinator) tickLiveQuotaPlugins(ctx context.Context) {
-	nowMs := time.Now().UnixMilli()
-
-	type liveJob struct {
-		plug spi.PlatformPlugin
-		lq   spi.LiveQuotaCapable
-	}
-	var jobs []liveJob
-	for _, plug := range c.host.AllPlugins() {
-		if lq, ok := plug.(spi.LiveQuotaCapable); ok {
-			jobs = append(jobs, liveJob{plug: plug, lq: lq})
-		}
-	}
-	if len(jobs) == 0 {
-		return
-	}
-
-	if len(jobs) == 1 {
-		c.processLiveQuotaForPlatform(ctx, jobs[0].plug, jobs[0].lq, nowMs)
-		return
-	}
-	var wg sync.WaitGroup
-	wg.Add(len(jobs))
-	for _, j := range jobs {
-		go func(job liveJob) {
-			defer wg.Done()
-			c.processLiveQuotaForPlatform(ctx, job.plug, job.lq, nowMs)
-		}(j)
-	}
-	wg.Wait()
-}
-
 func (c *Coordinator) processLiveQuotaForPlatform(ctx context.Context, plug spi.PlatformPlugin, lq spi.LiveQuotaCapable, nowMs int64) {
 	_ = c.processLiveQuotaForPlatformScoped(ctx, plug, lq, nowMs, false)
 }
@@ -110,9 +68,11 @@ func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plu
 		return false
 	}
 	nowTime := time.UnixMilli(nowMs)
-	strat := c.currentRefreshStrategy(ctx)
-	plat := plug.Descriptor().ID
-	liveEnabled := c.isPlatformLiveProjectionEnabled(ctx, plat)
+	desc := plug.Descriptor()
+	plat := desc.ID
+	strat, _ := spi.ResolvePlatformQuotaStrategy(c.repo.GetGlobalSettings(ctx), desc)
+	liveEnabled := liveProjectionEnabled(strat, plat)
+	autoEnabled := spi.IsPlatformAutoRefreshEnabledForDescriptor(strat, desc)
 	accs, err := c.repo.ListAccounts(ctx, plat)
 	if err != nil || len(accs) == 0 {
 		return false
@@ -183,7 +143,7 @@ func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plu
 	if liveEnabled {
 		if sigCap, okS := plug.(spi.LivePreGuardSignalCapable); okS {
 			pre := sigCap.InspectPreGuardState(ctx, *activeAcc, nowMs)
-			if pre.InYellowBand {
+			if pre.InYellowBand && allowsAutomaticRefresh(strat, desc, nowTime) {
 				insp := c.inspectPlatformAutoGuard(ctx, plug, accs, activeID, nowMs)
 				if insp.Enabled && len(insp.RankedCandidates) > 0 {
 					cids := make([]string, len(insp.RankedCandidates))
@@ -198,7 +158,7 @@ func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plu
 				c.liveLog.LogDecision(strat.LocalCalcDebugLog, "direct_switch", plat, oldActiveID, spi.NonEmptyOr(activeAcc.Identity, activeAcc.DisplayName), pre.Reason, 0, 0, 0, nowMs)
 				c.TriggerSignalAutoSwitch(ctx, plat, pre.Reason+"（高置信实时直切）", pre.Urgent, false)
 				// 切号后异步核验旧号最终余额入库，不阻塞新号接管关键路径。
-				if c.repo.GetActiveAccountID(ctx, plat) != oldActiveID && c.isPlatformAutoRefreshEnabled(ctx, plat) && !spi.IsTimeInQuietHours(strat, nowTime) {
+				if c.repo.GetActiveAccountID(ctx, plat) != oldActiveID && autoEnabled && !spi.IsTimeInQuietHours(strat, nowTime) {
 					c.spawn(func() {
 						rCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 						defer cancel()
@@ -224,7 +184,7 @@ func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plu
 		}
 	}
 
-	if !shouldRefresh && strat.Mode != "local_first" {
+	if !shouldRefresh && autoEnabled && strat.Mode != "local_first" {
 		if okSmart, reason := lq.EvaluateSmartRefresh(ctx, *activeAcc, nowMs); okSmart {
 			shouldRefresh = true
 			triggerReason = spi.NonEmptyOr(reason, "smart_refresh")
@@ -258,7 +218,7 @@ func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plu
 	}
 
 	acctLabel := spi.NonEmptyOr(activeAcc.Identity, activeAcc.DisplayName)
-	if !c.isPlatformAutoRefreshEnabled(ctx, plat) {
+	if !autoEnabled {
 		c.liveLog.LogDecision(strat.LocalCalcDebugLog, "skip", plat, activeAcc.ID, acctLabel, "platform_disabled:"+triggerReason, 0, 0, 0, nowMs)
 		return platChanged
 	}
@@ -299,18 +259,21 @@ func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plu
 }
 
 // RecomputeLiveQuota 同步重算全平台本地实时配额推算（纯本地零网络；关闭推算时回退为远端权威锚点）。
-func (c *Coordinator) RecomputeLiveQuota(ctx context.Context) []string {
+func (c *Coordinator) RecomputeLiveQuota(ctx context.Context, platforms ...string) []string {
 	if c == nil || c.host == nil || c.repo == nil {
 		return nil
 	}
 	nowMs := time.Now().UnixMilli()
-	strat := c.currentRefreshStrategy(ctx)
+	settings := c.repo.GetGlobalSettings(ctx)
 	type recomputeJob struct {
 		plug spi.PlatformPlugin
 		lq   spi.LiveQuotaCapable
 	}
 	var jobs []recomputeJob
 	for _, plug := range c.host.AllPlugins() {
+		if len(platforms) > 0 && platforms[0] != "" && platforms[0] != plug.Descriptor().ID {
+			continue
+		}
 		if lq, ok := plug.(spi.LiveQuotaCapable); ok {
 			jobs = append(jobs, recomputeJob{plug: plug, lq: lq})
 		}
@@ -321,8 +284,10 @@ func (c *Coordinator) RecomputeLiveQuota(ctx context.Context) []string {
 
 	changedFlags := make([]string, len(jobs))
 	runOne := func(idx int, plug spi.PlatformPlugin, lq spi.LiveQuotaCapable) {
-		plat := plug.Descriptor().ID
-		liveEnabled := c.isPlatformLiveProjectionEnabled(ctx, plat)
+		desc := plug.Descriptor()
+		plat := desc.ID
+		strat, _ := spi.ResolvePlatformQuotaStrategy(settings, desc)
+		liveEnabled := liveProjectionEnabled(strat, plat)
 		accs, err := c.repo.ListAccounts(ctx, plat)
 		if err != nil || len(accs) == 0 {
 			return
@@ -374,85 +339,3 @@ func (c *Coordinator) RecomputeLiveQuota(ctx context.Context) []string {
 	return changedPlatforms
 }
 
-// RefreshActiveOnForeground 在应用回到前台或切换工作台时，受策略、静默时段与 60s 冷却保护刷新当前激活账号远端配额。
-func (c *Coordinator) RefreshActiveOnForeground(ctx context.Context, scope string) int {
-	if c == nil || c.host == nil || c.repo == nil {
-		return 0
-	}
-	strat := c.currentRefreshStrategy(ctx)
-	if strat.Mode == "manual_only" || !strat.ForegroundRefreshEnabled {
-		return 0
-	}
-	now := time.Now()
-	if spi.IsTimeInQuietHours(strat, now) {
-		return 0
-	}
-	sc := strings.ToLower(strings.TrimSpace(scope))
-	nowMs := now.UnixMilli()
-
-	type fgTarget struct {
-		plat     string
-		activeID string
-	}
-	var targets []fgTarget
-	fgCheckCtx := spi.WithAutoRefreshSource(ctx, spi.RefreshSourceForeground)
-	for _, plug := range c.host.AllPlugins() {
-		plat := plug.Descriptor().ID
-		if sc != "" && sc != "all" && sc != plat {
-			continue
-		}
-		if !c.isPlatformAutoRefreshEnabled(ctx, plat) {
-			continue
-		}
-		activeID := c.repo.GetActiveAccountID(ctx, plat)
-		if activeID == "" {
-			continue
-		}
-		acc, found, err := c.repo.GetAccount(ctx, plat, activeID)
-		if err != nil || !found {
-			continue
-		}
-		if acc.RequiresReauth || acc.Status == "banned" || acc.Status == "disabled" {
-			continue
-		}
-		if !plug.ProjectAccount(acc, nowMs).CanRefresh {
-			continue
-		}
-		if rf, hasFilter := plug.(spi.RefreshFilterCapable); hasFilter && !rf.ShouldAutoRefreshAccount(fgCheckCtx, acc, false) {
-			continue
-		}
-		if c.env != nil && c.env.RiskGuard != nil {
-			if ok, _ := c.env.RiskGuard.CanForegroundRefreshAccount(plat, activeID, now); !ok {
-				continue
-			}
-			c.env.RiskGuard.MarkForegroundRefreshAttempt(plat, activeID, now)
-		}
-		targets = append(targets, fgTarget{plat: plat, activeID: activeID})
-	}
-	if len(targets) == 0 {
-		return 0
-	}
-	fgRefreshCtx := spi.WithQuotaOnlyRefresh(ctx)
-	if len(targets) == 1 {
-		refErr := c.host.RefreshAccount(fgRefreshCtx, targets[0].plat, targets[0].activeID, false)
-		c.EvaluateAutoGuard(ctx, targets[0].plat)
-		if refErr == nil {
-			return 1
-		}
-		return 0
-	}
-	var refreshed atomic.Int64
-	var wg sync.WaitGroup
-	wg.Add(len(targets))
-	for _, t := range targets {
-		go func(item fgTarget) {
-			defer wg.Done()
-			if refErr := c.host.RefreshAccount(fgRefreshCtx, item.plat, item.activeID, false); refErr == nil {
-				refreshed.Add(1)
-			}
-			c.EvaluateAutoGuard(ctx, item.plat)
-		}(t)
-	}
-	wg.Wait()
-	return int(refreshed.Load())
-}

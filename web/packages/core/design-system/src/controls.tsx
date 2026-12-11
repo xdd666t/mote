@@ -260,11 +260,29 @@ export const MoteProgressBar: React.FC<{
   );
 };
 
+const WindowRestoreIcon: React.FC = () => (
+  <svg
+    width={11}
+    height={11}
+    viewBox="0 0 12 12"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={1.35}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M3.5 3.5V2.2C3.5 1.81 3.81 1.5 4.2 1.5H9.8C10.19 1.5 10.5 1.81 10.5 2.2V7.8C10.5 8.19 10.19 8.5 9.8 8.5H8.5" />
+    <rect x="1.5" y="3.5" width="7" height="7" rx="0.8" />
+  </svg>
+);
+
 export const WindowControls: React.FC<{
+  readonly maximized?: boolean;
   readonly onMinimize: () => void;
   readonly onMaximize: () => void;
   readonly onClose: () => void;
-}> = ({ onMinimize, onMaximize, onClose }) => (
+}> = ({ maximized = false, onMinimize, onMaximize, onClose }) => (
   <div
     className="flex items-center shrink-0"
     style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
@@ -280,12 +298,15 @@ export const WindowControls: React.FC<{
     </button>
     <button
       type="button"
-      aria-label="最大化或还原"
+      data-testid="window-maximize-btn"
+      aria-label={maximized ? "还原窗口" : "最大化窗口"}
+      title={maximized ? "还原" : "最大化"}
+      aria-pressed={maximized}
       onClick={onMaximize}
       className="h-7 w-9 inline-flex items-center justify-center rounded-[6px] cursor-pointer transition-colors hover:bg-[var(--mote-surface-subtle)]"
       style={{ color: "var(--mote-text-secondary)" }}
     >
-      <Square size={11} strokeWidth={1.75} />
+      {maximized ? <WindowRestoreIcon /> : <Square size={11} strokeWidth={1.75} />}
     </button>
     <button
       type="button"

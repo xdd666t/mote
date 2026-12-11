@@ -75,12 +75,12 @@ func (p *Plugin) setReconcile(key string, rec usage.LiveReconcileRecord) {
 	p.reconcileMu.Unlock()
 }
 
-func (p *Plugin) globalStrategyAndPricing(ctx context.Context) (spi.QuotaRefreshStrategySettings, string) {
+func (p *Plugin) strategyAndPricing(ctx context.Context) (spi.QuotaRefreshStrategySettings, string) {
 	gs := spi.DefaultGlobalAISettings()
 	if p.svc.Store != nil {
 		gs = p.svc.Store.GetGlobalSettings(ctx)
 	}
-	return gs.RefreshStrategy, spi.NonEmptyOr(gs.PricingMode, "standard")
+	return spi.ResolvePlatformQuotaStrategy(gs, p.Descriptor())
 }
 
 func (p *Plugin) ShouldAutoRefreshAccount(ctx context.Context, acc spi.StoredAccount, force bool) bool {
@@ -154,7 +154,7 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 	if obsAtMs <= 0 || obsAtMs > nowMs {
 		obsAtMs = nowMs
 	}
-	strat, pricingMode := p.globalStrategyAndPricing(ctx)
+	strat, pricingMode := p.strategyAndPricing(ctx)
 	res, err := p.ScanOrFetchEvents(ctx, spi.UsageScanReq{PricingMode: pricingMode})
 	if err != nil {
 		return
@@ -293,7 +293,7 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 		return nil, false
 	}
 
-	strat, pricingMode := p.globalStrategyAndPricing(ctx)
+	strat, pricingMode := p.strategyAndPricing(ctx)
 	idx, matcher, err := p.getLiveQuotaIndex(ctx, pricingMode)
 	if err != nil {
 		return nil, false

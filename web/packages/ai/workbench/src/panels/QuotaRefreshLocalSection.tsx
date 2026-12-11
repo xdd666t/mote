@@ -9,38 +9,62 @@ function parentDirOf(filePath: string): string {
   return idx > 0 ? trimmed.slice(0, idx) : trimmed;
 }
 
-export function isPlatformLiveEnabled(strategy: QuotaRefreshStrategySettings, id: string): boolean {
-  const v = strategy.platformLiveProjection?.[id];
-  return v === undefined ? true : v;
-}
-
-export const LocalCalcStrategySection: React.FC<{
+interface LocalCalcStrategySectionProps {
+  readonly descriptor: PlatformDescriptor;
   readonly strategy: QuotaRefreshStrategySettings;
-  readonly livePlatforms: readonly PlatformDescriptor[];
   readonly pricingMode: "standard" | "promo";
-  readonly disabled?: boolean;
   readonly liveQuotaLogPath?: string;
-  readonly onTogglePlatformLive: (platformId: string, enabled: boolean) => void;
-  readonly onChangeAllLive: (enabled: boolean) => void;
   readonly onChangePricingMode: (v: "standard" | "promo") => void;
   readonly onPatchStrategy: (patch: Partial<QuotaRefreshStrategySettings>) => void;
   readonly onOpenPath?: (path: string) => void;
   readonly onCopyText?: (text: string, label?: string) => void;
-}> = ({
+}
+
+export const LocalCalcStrategySection: React.FC<LocalCalcStrategySectionProps> = ({
+  descriptor,
   strategy,
-  livePlatforms,
   pricingMode,
-  disabled = false,
   liveQuotaLogPath,
-  onTogglePlatformLive,
-  onChangeAllLive,
   onChangePricingMode,
   onPatchStrategy,
   onOpenPath,
   onCopyText,
 }) => {
   const logDir = liveQuotaLogPath ? parentDirOf(liveQuotaLogPath) : "";
-  const liveMaster = livePlatforms.some((p) => isPlatformLiveEnabled(strategy, p.id));
+  const pricing = (
+    <PillRow<"standard" | "promo">
+      title="本地费用估算计价口径"
+      desc="选择标准官方价或限时促销价进行用量估算。"
+      ariaLabel="本地费用估算计价口径"
+      options={[
+        { val: "standard", label: "标准官方价" },
+        { val: "promo", label: "促销口径" },
+      ]}
+      value={pricingMode}
+      testIdPrefix="qrs-pricing"
+      onChange={onChangePricingMode}
+    />
+  );
+
+  if (!descriptor.supportsLive) {
+    return (
+      <div className="flex flex-col gap-3" data-testid="qrs-tab-local">
+        <div
+          className="rounded-[12px] border border-[var(--mote-border)] bg-[var(--mote-surface-subtle)] p-3.5 text-xs"
+          style={{ color: "var(--mote-text-secondary)" }}
+        >
+          {descriptor.supportsUsage
+            ? `${descriptor.displayName} 的额度来自远端，可在此调整本地用量估算口径。`
+            : `${descriptor.displayName} 仅支持远端配额刷新，无本地推算或计费设置。`}
+        </div>
+        {descriptor.supportsUsage && (
+          <div className="rounded-[12px] border border-[var(--mote-border)] bg-[var(--mote-surface-subtle)] p-3.5">
+            {pricing}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-3" data-testid="qrs-tab-local">
@@ -49,43 +73,12 @@ export const LocalCalcStrategySection: React.FC<{
         style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
       >
         <ToggleRow
-          title="启用本地消费实时推算余量（纯本地零请求）"
-          desc="适用于支持本地消耗解析的平台，以远端刷新时刻为锚点实时扣减 5h / 周余量，下次刷新自动校验对齐"
-          checked={liveMaster}
-          disabled={disabled}
-          onChange={onChangeAllLive}
-          ariaLabel="启用本地消费实时推算余量"
+          title={`${descriptor.displayName} 本地消费实时推算余量`}
+          desc="以远端额度为锚点，按本地新增消费推算窗口余量。"
+          checked={strategy.mode !== "manual_only" && (strategy.platformLiveProjection?.[descriptor.id] ?? true)}
+          onChange={(enabled) => onPatchStrategy({ platformLiveProjection: { [descriptor.id]: enabled } })}
+          ariaLabel={`启用 ${descriptor.displayName} 本地实时推算`}
         />
-
-        {livePlatforms.length > 0 && (
-          <div
-            className="grid grid-cols-2 gap-2 pt-2"
-            style={{ borderTop: "1px solid var(--mote-border)", opacity: liveMaster ? 1 : 0.55 }}
-          >
-            {livePlatforms.map((plat) => (
-              <div
-                key={plat.id}
-                className="flex items-center justify-between gap-2 rounded-[9px] px-3 py-2"
-                style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-medium" style={{ color: "var(--mote-text-primary)" }}>
-                    {plat.displayName} 本地推算
-                  </div>
-                  <div className="truncate text-[10px]" style={{ color: "var(--mote-text-tertiary)" }}>
-                    {plat.subtitle || "实时扣减本地消费窗口"}
-                  </div>
-                </div>
-                <MoteSwitch
-                  checked={isPlatformLiveEnabled(strategy, plat.id)}
-                  disabled={disabled || !liveMaster}
-                  onChange={(v) => onTogglePlatformLive(plat.id, v)}
-                  ariaLabel={`启用 ${plat.displayName} 本地实时推算`}
-                />
-              </div>
-            ))}
-          </div>
-        )}
 
         <PillRow
           title="本地消费扫描周期"
@@ -98,7 +91,6 @@ export const LocalCalcStrategySection: React.FC<{
             { val: 60, label: "60s" },
           ]}
           value={strategy.localPollSeconds}
-          disabled={disabled}
           testIdPrefix="qrs-poll"
           onChange={(v) => onPatchStrategy({ localPollSeconds: v })}
         />
@@ -113,7 +105,6 @@ export const LocalCalcStrategySection: React.FC<{
             { val: "prior_only", label: "仅套餐先验" },
           ]}
           value={strategy.budgetSourceMode}
-          disabled={disabled}
           testIdPrefix="qrs-budget"
           onChange={(v) => onPatchStrategy({ budgetSourceMode: v })}
         />
@@ -129,31 +120,17 @@ export const LocalCalcStrategySection: React.FC<{
             { val: 5, label: "5%" },
           ]}
           value={strategy.floorClampPct}
-          disabled={disabled}
           testIdPrefix="qrs-floor"
           onChange={(v) => onPatchStrategy({ floorClampPct: v })}
         />
 
-        <PillRow<"standard" | "promo">
-          title="本地费用估算计价口径"
-          desc="标准官方价适合常规配额折算；如遇官方限时促销或折扣期可切换促销口径"
-          ariaLabel="本地费用估算计价口径"
-          options={[
-            { val: "standard", label: "标准官方价" },
-            { val: "promo", label: "促销口径" },
-          ]}
-          value={pricingMode}
-          disabled={disabled}
-          testIdPrefix="qrs-pricing"
-          onChange={onChangePricingMode}
-        />
+        {pricing}
 
         <ToggleRow
           borderTop
           title="跨过重置时间后从 100% 虚拟满血续算"
           desc="当窗口跨过 ResetAt 但尚未拉取远端时，以 ResetAt 为新起点从 100% 开始扣除本机新消费"
           checked={strategy.crossResetVirtualAnchor}
-          disabled={disabled}
           onChange={(v) => onPatchStrategy({ crossResetVirtualAnchor: v })}
           ariaLabel="跨过重置时间后从 100% 虚拟满血续算"
         />
@@ -163,7 +140,6 @@ export const LocalCalcStrategySection: React.FC<{
           title="跨设备消耗断层防污染保护"
           desc="远端校验发现本机无消费或真实跌幅远超推算时标记为跨端断层，阻断污染 EWMA 容量记忆"
           checked={strategy.remoteGapAntiPollution}
-          disabled={disabled}
           onChange={(v) => onPatchStrategy({ remoteGapAntiPollution: v })}
           ariaLabel="跨设备消耗断层防污染保护"
         />
@@ -171,9 +147,8 @@ export const LocalCalcStrategySection: React.FC<{
         <ToggleRow
           borderTop
           title="推算跌破自动切号/预警阈值时提前远端核验"
-          desc="严禁凭本地估算直接切号；推算跌破自动切号阈值时先发一次受冷却保护的远端核验再决策"
+          desc="推算跌破阈值时触发受冷却保护的远端核验。"
           checked={strategy.lowQuotaPreGuardVerify}
-          disabled={disabled}
           onChange={(v) => onPatchStrategy({ lowQuotaPreGuardVerify: v })}
           ariaLabel="推算跌破自动切号阈值时提前远端核验"
         />
@@ -202,8 +177,7 @@ export const LocalCalcStrategySection: React.FC<{
           </div>
           <MoteSwitch
             checked={strategy.localCalcDebugLog}
-            disabled={disabled}
-            onChange={(v) => onPatchStrategy({ localCalcDebugLog: v })}
+              onChange={(v) => onPatchStrategy({ localCalcDebugLog: v })}
             ariaLabel="开启本地计算调试日志"
           />
         </div>
@@ -311,7 +285,7 @@ export function PillRow<T extends string | number>({
       <div
         role="radiogroup"
         aria-label={ariaLabel}
-        className="inline-flex shrink-0 items-center gap-0.5 rounded-full p-0.5"
+        className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-xl p-0.5"
         style={{ backgroundColor: "var(--mote-surface)", border: "1px solid var(--mote-border)" }}
       >
         {options.map((opt) => (

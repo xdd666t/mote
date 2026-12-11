@@ -128,7 +128,13 @@ func newRuntimeInternal(
 	launcher spi.ClientLauncher,
 	plugins []spi.PlatformPlugin,
 ) (*Runtime, error) {
-	repo, err := store.NewRepository(ps, logger)
+	var catalog []spi.PlatformDescriptor
+	for _, plugin := range plugins {
+		if plugin != nil {
+			catalog = append(catalog, plugin.Descriptor())
+		}
+	}
+	repo, err := store.NewRepository(ps, logger, catalog...)
 	if err != nil {
 		return nil, err
 	}
@@ -400,6 +406,14 @@ func (r *Runtime) Plugin(platformID string) (spi.PlatformPlugin, bool) {
 
 func (r *Runtime) NotifyChanged(platformID string) {
 	r.NotifyPlatformChanged(platformID)
+}
+
+func (r *Runtime) QuotaStrategiesRestored(ctx context.Context) {
+	r.Automation.WakeAll()
+	r.Automation.RecomputeLiveQuota(ctx)
+	for _, plugin := range r.AllPlugins() {
+		r.BroadcastUsageUpdated(plugin.Descriptor().ID)
+	}
 }
 
 func (r *Runtime) NotifyPlatformChanged(platformID string) {

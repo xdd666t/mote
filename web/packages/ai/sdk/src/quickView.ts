@@ -6,7 +6,13 @@ import {
   type AccountTabFilterState,
 } from "./filters";
 import { maskIdentity } from "./formatters";
-import type { GlobalAISettings, OverviewPlatformCard } from "./types";
+import type {
+  GlobalAISettings,
+  OverviewPlatformCard,
+  PlatformDescriptor,
+  PlatformQuotaStrategyEntry,
+  QuotaRefreshStrategySettings,
+} from "./types";
 
 export const DefaultGlobalAISettings: GlobalAISettings = {
   privacyMode: false,
@@ -14,6 +20,7 @@ export const DefaultGlobalAISettings: GlobalAISettings = {
   displayCurrency: "USD",
   pricingMode: "standard",
   scheduledPollingResetV1: true,
+  platformDefaultModeMigratedV1: true,
   refreshStrategy: {
     mode: "hybrid",
     activeRefreshMinutes: 0,
@@ -42,6 +49,59 @@ export const DefaultGlobalAISettings: GlobalAISettings = {
   },
   wakeupRiskAccepted: false,
 };
+
+export function resolvePlatformRefreshStrategy(
+  settings: GlobalAISettings | undefined,
+  descriptor: Pick<PlatformDescriptor, "id" | "defaultAutoRefreshDisabled" | "defaultPollingOffInHybrid" | "defaultStrategyMode">,
+): PlatformQuotaStrategyEntry {
+  const saved = settings?.platformStrategies?.[descriptor.id];
+  if (saved) {
+    return {
+      ...saved,
+      strategy: { ...DefaultGlobalAISettings.refreshStrategy, ...saved.strategy },
+      pricingMode: saved.pricingMode ?? "standard",
+    };
+  }
+
+  const legacy = !settings?.platformStrategiesMigratedV1;
+  const legacyStrat = legacy ? settings?.refreshStrategy : undefined;
+  let base: QuotaRefreshStrategySettings = legacyStrat ?? DefaultGlobalAISettings.refreshStrategy;
+  if (
+    descriptor.defaultStrategyMode === "local_first" &&
+    (!legacyStrat || !legacyStrat.mode || legacyStrat.mode === "hybrid")
+  ) {
+    base = {
+      ...base,
+      mode: "local_first",
+      foregroundRefreshEnabled: false,
+      localPollSeconds: 10,
+    };
+  }
+  const defaultPreset = base.mode === "hybrid" || base.mode === "local_first";
+  const strategy = defaultPreset && descriptor.defaultPollingOffInHybrid
+    ? { ...base, foregroundRefreshEnabled: false, activeRefreshMinutes: 0, autoRefreshMinutes: 0, resetDueAutoVerify: false }
+    : base;
+  return {
+    strategy: defaultPreset && descriptor.defaultAutoRefreshDisabled
+      ? { ...strategy, platformAutoRefresh: { [descriptor.id]: false } }
+      : strategy,
+    customProfile: legacy ? settings?.quotaRefreshCustomProfile : undefined,
+    pricingMode: resolvePlatformPricingMode(settings, descriptor.id),
+  };
+}
+
+export function resolvePlatformPricingMode(settings: GlobalAISettings | undefined, platform: string): "standard" | "promo" {
+  return settings?.platformStrategies?.[platform]?.pricingMode
+    ?? (settings?.platformStrategiesMigratedV1 ? "standard" : settings?.pricingMode ?? "standard");
+}
+
+export function isPlatformAutoRefreshEnabled(
+  strategy: QuotaRefreshStrategySettings,
+  descriptor: Pick<PlatformDescriptor, "id" | "defaultAutoRefreshDisabled">,
+): boolean {
+  return strategy.mode !== "manual_only" &&
+    (strategy.platformAutoRefresh?.[descriptor.id] ?? (strategy.mode === "remote_first" || !descriptor.defaultAutoRefreshDisabled));
+}
 
 export interface UnifiedRecommendedAccount {
   readonly id: string;

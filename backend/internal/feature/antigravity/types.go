@@ -247,7 +247,11 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		SupportsMulti:         true,
 		SupportsWakeup:        false,
 		SupportsTaskResume:    false,
-		AutoSwitchUnsupported: true,
+		AutoSwitchUnsupported:     true,
+		DefaultPollingOffInHybrid: true,
+		DefaultStrategyMode:       "local_first",
+		LegacyPollingOptInKey:     "backgroundPoolRefresh",
+		QuotaStrategySettingKeys: []string{"smartRefresh"},
 		PathKeys: []spi.PathKeySpec{
 			{Key: "antigravity", Label: "Antigravity Desktop 路径"},
 			{Key: "antigravity_ide", Label: "Antigravity IDE 路径"},
@@ -273,6 +277,9 @@ func (p *Plugin) loadSettings(ctx context.Context) Settings {
 	if p.svc.Store != nil {
 		if raw := p.svc.Store.GetPlatformSettings(ctx); len(raw) > 0 {
 			_ = json.Unmarshal(raw, &cfg)
+		}
+		if entry, ok := p.svc.Store.GetGlobalSettings(ctx).PlatformStrategies[PlatformID]; ok && len(entry.PluginSettings) > 0 {
+			_ = json.Unmarshal(entry.PluginSettings, &cfg)
 		}
 	}
 	return NormalizeSettings(cfg)

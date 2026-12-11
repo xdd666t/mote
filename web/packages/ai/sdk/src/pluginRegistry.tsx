@@ -271,12 +271,12 @@ export interface AIPlatformClientPlugin<
     readonly platform: string;
     readonly settings: TSettings;
     readonly disabled: boolean;
-    readonly onChange: (next: TSettings) => void;
+    readonly onChange: (patch: Partial<TSettings>, debounce?: boolean) => void;
   }) => React.ReactNode;
   readonly resolveRefreshPresetPatch?: (
     mode: "hybrid" | "local_first" | "remote_first" | "manual_only",
     current: TSettings,
-  ) => TSettings | null;
+  ) => Partial<TSettings> | null;
   readonly formatQuotaSummary?: (acc: PublicAccountEnvelope<TPayload, TQuota>) => string;
 }
 

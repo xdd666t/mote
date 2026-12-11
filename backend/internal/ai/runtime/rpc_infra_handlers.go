@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/contract"
@@ -114,11 +115,59 @@ func (r *Runtime) registerInfraRPC(reg contract.RPCRegistrar) {
 		}
 		gs.ScheduledPollingResetV1 = true
 		spi.NormalizeGlobalAISettings(&gs)
-		if err = r.Repo.SaveGlobalSettings(ctx, gs); err != nil {
+		gs, err = r.Repo.UpdateGlobalSettings(ctx, func(current *spi.GlobalAISettings) {
+			gs.PlatformStrategies = current.PlatformStrategies
+			gs.PlatformStrategiesMigratedV1 = current.PlatformStrategiesMigratedV1
+			*current = gs
+		})
+		if err != nil {
 			return nil, err
 		}
 		r.Automation.WakeAll()
 		r.BroadcastOverview()
+		return gs, nil
+	})
+	reg.Register("ai.updatePlatformQuotaStrategy", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		p, err := contract.DecodeParams[struct {
+			Platform string                         `json:"platform"`
+			Entry    *spi.PlatformQuotaStrategyEntry `json:"entry"`
+            PricingMode string `json:"pricingMode"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		plugin, ok := r.Plugin(p.Platform)
+		if !ok {
+			return nil, fmt.Errorf("未知平台 %q", p.Platform)
+		}
+		desc := plugin.Descriptor()
+		if p.Entry == nil && p.PricingMode != "standard" && p.PricingMode != "promo" {
+			return nil, fmt.Errorf("缺少有效的平台策略或计价口径")
+		}
+		gs, err := r.Repo.UpdateGlobalSettings(ctx, func(settings *spi.GlobalAISettings) {
+			if settings.PlatformStrategies == nil {
+				settings.PlatformStrategies = make(map[string]spi.PlatformQuotaStrategyEntry)
+			}
+			if p.Entry == nil {
+				entry, exists := settings.PlatformStrategies[desc.ID]
+				if !exists {
+					entry.Strategy, _ = spi.ResolvePlatformQuotaStrategy(*settings, desc)
+				}
+				entry.PricingMode = p.PricingMode
+				settings.PlatformStrategies[desc.ID] = entry
+				return
+			}
+			entry := spi.NormalizePlatformQuotaStrategyEntry(desc.ID, *p.Entry)
+			entry.PluginSettings = desc.SanitizeQuotaStrategySettings(entry.PluginSettings)
+			entry.CustomPluginSettings = desc.SanitizeQuotaStrategySettings(entry.CustomPluginSettings)
+			settings.PlatformStrategies[desc.ID] = entry
+		})
+		if err != nil {
+			return nil, err
+		}
+		r.Automation.WakeAll()
+		r.NotifyPlatformChanged(desc.ID)
+		r.BroadcastUsageUpdated(desc.ID)
 		return gs, nil
 	})
 	reg.Register("ai.getPlatformSettings", func(ctx context.Context, raw json.RawMessage) (any, error) {

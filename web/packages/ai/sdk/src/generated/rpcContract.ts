@@ -13,7 +13,7 @@ declare module "@mote/app-desktop-ipc" {
     "ai.refreshAll": { req: { scope?: string; force?: boolean; visibleKeys?: string[]; priorityKeys?: string[] }; resp: { taskId: string } };
     "ai.cancelTask": { req: { taskId: string }; resp: { ok: boolean } };
     "ai.refreshActiveOnForeground": { req: { scope?: string }; resp: { refreshed: number } };
-    "ai.recomputeLiveQuota": { req: Record<string, never>; resp: { changedPlatforms: string[] } };
+    "ai.recomputeLiveQuota": { req: { platform?: string }; resp: { changedPlatforms: string[] } };
     "ai.batchRefresh": { req: { platform: string; ids: string[]; force?: boolean }; resp: { taskId: string } };
     "ai.deleteAccounts": { req: { platform: string; ids: string[] }; resp: Record<string, unknown> };
     "ai.reorderAccounts": { req: { platform: string; orderedIds: string[] }; resp: Record<string, unknown> };
@@ -44,6 +44,7 @@ declare module "@mote/app-desktop-ipc" {
     "ai.rollbackSwitch": { req: { snapshotId: string }; resp: Record<string, unknown> };
     "ai.getGlobalSettings": { req: Record<string, never>; resp: Record<string, unknown> };
     "ai.updateGlobalSettings": { req: Record<string, unknown>; resp: Record<string, unknown> };
+    "ai.updatePlatformQuotaStrategy": { req: { platform: string; entry?: Record<string, unknown>; pricingMode?: string }; resp: Record<string, unknown> };
     "ai.getPlatformSettings": { req: { platform: string }; resp: Record<string, unknown> };
     "ai.updatePlatformSettings": { req: { platform: string; settings: Record<string, unknown> }; resp: Record<string, unknown> };
     "ai.dryRunAutoSwitch": { req: { platform: string }; resp: Record<string, unknown> };

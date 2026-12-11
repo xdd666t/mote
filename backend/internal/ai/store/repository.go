@@ -28,6 +28,7 @@ type Repository struct {
 	logger      *logging.Logger
 	revisions   map[string]int64
 	overviewRev int64
+	strategyCatalog []spi.PlatformDescriptor
 
 	cacheMu              sync.RWMutex
 	globalSettingsCached bool
@@ -37,7 +38,7 @@ type Repository struct {
 }
 
 // NewRepository 基于共享 persistence.Store 初始化规范化表；当 coreStore 为 nil（单测）时自动启用隔离内存 SQLite。
-func NewRepository(coreStore *persistence.Store, logger *logging.Logger) (*Repository, error) {
+func NewRepository(coreStore *persistence.Store, logger *logging.Logger, catalog ...spi.PlatformDescriptor) (*Repository, error) {
 	var (
 		db     *sql.DB
 		readDB *sql.DB
@@ -74,6 +75,7 @@ func NewRepository(coreStore *persistence.Store, logger *logging.Logger) (*Repos
 		logger:          logger,
 		revisions:       make(map[string]int64),
 		manualAttrCache: make(map[string]map[string]string),
+		strategyCatalog: append([]spi.PlatformDescriptor(nil), catalog...),
 	}
 	repo.readCache.init()
 	return repo, nil
@@ -193,6 +195,19 @@ func cloneGlobalAISettings(in spi.GlobalAISettings) spi.GlobalAISettings {
 		prof := cloneRefreshStrategyMaps(*in.QuotaRefreshCustomProfile)
 		out.QuotaRefreshCustomProfile = &prof
 	}
+	if in.PlatformStrategies != nil {
+		out.PlatformStrategies = make(map[string]spi.PlatformQuotaStrategyEntry, len(in.PlatformStrategies))
+		for id, entry := range in.PlatformStrategies {
+			entry.Strategy = cloneRefreshStrategyMaps(entry.Strategy)
+			if entry.CustomProfile != nil {
+				custom := cloneRefreshStrategyMaps(*entry.CustomProfile)
+				entry.CustomProfile = &custom
+			}
+			entry.PluginSettings = append(json.RawMessage(nil), entry.PluginSettings...)
+			entry.CustomPluginSettings = append(json.RawMessage(nil), entry.CustomPluginSettings...)
+			out.PlatformStrategies[id] = entry
+		}
+	}
 	return out
 }
 
@@ -208,43 +223,112 @@ func (r *Repository) GetGlobalSettings(ctx context.Context) spi.GlobalAISettings
 	}
 	r.cacheMu.RUnlock()
 
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	val, err := r.readGlobalSettingsLocked(ctx)
+	if err != nil && r.logger != nil {
+		r.logger.Warn("ai.store", "读取 AI 策略失败: %v", err)
+	}
+	return val
+}
+
+func (r *Repository) readGlobalSettingsLocked(ctx context.Context) (spi.GlobalAISettings, error) {
+	r.cacheMu.RLock()
+	if r.globalSettingsCached {
+		val := cloneGlobalAISettings(r.globalSettingsVal)
+		r.cacheMu.RUnlock()
+		return val, nil
+	}
+	r.cacheMu.RUnlock()
+
 	def := spi.DefaultGlobalAISettings()
-	raw := r.GetPlatformSettings(ctx, spi.GlobalSettingsPlatformKey)
-	if len(raw) > 0 {
+	raw, err := r.readSettingsRowLocked(ctx, spi.GlobalSettingsPlatformKey)
+	if err != nil {
+		return def, err
+	}
+	if len(raw) == 0 {
+		def.PlatformStrategiesMigratedV1 = len(r.strategyCatalog) > 0
+		def.PlatformDefaultModeMigratedV1 = len(r.strategyCatalog) > 0
+	} else {
 		def.ScheduledPollingResetV1 = false
+		def.PlatformDefaultModeMigratedV1 = false
 		if err := json.Unmarshal(raw, &def); err != nil {
-			def = spi.DefaultGlobalAISettings()
-		} else {
-			migrated := spi.EnforceScheduledPollingResetV1(&def)
-			spi.NormalizeGlobalAISettings(&def)
-			if migrated {
-				if mRaw, mErr := json.Marshal(def); mErr == nil {
-					_ = r.SavePlatformSettings(ctx, spi.GlobalSettingsPlatformKey, mRaw)
-				}
-			}
+			return spi.DefaultGlobalAISettings(), err
+		}
+		migrated := spi.EnforceScheduledPollingResetV1(&def)
+		if changed, err := r.migratePlatformStrategiesLocked(ctx, &def); err != nil {
+			return def, err
+		} else if changed || migrated {
+			return def, r.saveGlobalSettingsLocked(ctx, def)
 		}
 	}
+	spi.NormalizeGlobalAISettings(&def)
+	r.cacheGlobalSettingsLocked(def)
+	return def, nil
+}
+
+func (r *Repository) readSettingsRowLocked(ctx context.Context, platform string) (json.RawMessage, error) {
+	var raw string
+	err := r.db.QueryRowContext(ctx, `SELECT settings_json FROM ai_platform_settings WHERE platform = ?`, platform).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return json.RawMessage(raw), err
+}
+
+func (r *Repository) migratePlatformStrategiesLocked(ctx context.Context, settings *spi.GlobalAISettings) (bool, error) {
+	var readErr error
+	changed := spi.MigratePlatformQuotaStrategies(settings, r.strategyCatalog, func(desc spi.PlatformDescriptor) bool {
+		raw, err := r.readSettingsRowLocked(ctx, normPlatform(desc.ID))
+		if err != nil {
+			readErr = err
+		}
+		return spi.LegacyQuotaPollingOptedIn(desc, raw)
+	})
+	return changed, readErr
+}
+
+func (r *Repository) cacheGlobalSettingsLocked(settings spi.GlobalAISettings) {
 	r.cacheMu.Lock()
-	r.globalSettingsVal = cloneGlobalAISettings(def)
+	r.globalSettingsVal = cloneGlobalAISettings(settings)
 	r.globalSettingsCached = true
 	r.cacheMu.Unlock()
-	return def
 }
 
 func (r *Repository) SaveGlobalSettings(ctx context.Context, settings spi.GlobalAISettings) error {
-	settings.ScheduledPollingResetV1 = true
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.saveGlobalSettingsLocked(ctx, settings)
+}
+
+// UpdateGlobalSettings serializes read-modify-write operations on the settings row.
+func (r *Repository) UpdateGlobalSettings(ctx context.Context, update func(*spi.GlobalAISettings)) (spi.GlobalAISettings, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	settings, err := r.readGlobalSettingsLocked(ctx)
+	if err != nil {
+		return settings, err
+	}
+	update(&settings)
+	err = r.saveGlobalSettingsLocked(ctx, settings)
+	return settings, err
+}
+
+func (r *Repository) saveGlobalSettingsLocked(ctx context.Context, settings spi.GlobalAISettings) error {
+	settings = cloneGlobalAISettings(settings)
+	spi.EnforceScheduledPollingResetV1(&settings)
+	if _, err := r.migratePlatformStrategiesLocked(ctx, &settings); err != nil {
+		return err
+	}
 	spi.NormalizeGlobalAISettings(&settings)
 	raw, err := json.Marshal(settings)
 	if err != nil {
 		return err
 	}
-	if err = r.SavePlatformSettings(ctx, spi.GlobalSettingsPlatformKey, raw); err != nil {
+	if err = r.savePlatformSettingsLocked(ctx, spi.GlobalSettingsPlatformKey, raw); err != nil {
 		return err
 	}
-	r.cacheMu.Lock()
-	r.globalSettingsVal = cloneGlobalAISettings(settings)
-	r.globalSettingsCached = true
-	r.cacheMu.Unlock()
+	r.cacheGlobalSettingsLocked(settings)
 	return nil
 }
 
@@ -253,11 +337,22 @@ func (r *Repository) GetPlatformSettings(ctx context.Context, platform string) j
 }
 
 func (r *Repository) SavePlatformSettings(ctx context.Context, platform string, raw json.RawMessage) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+		p := normPlatform(platform)
+	err := r.savePlatformSettingsLocked(ctx, p, raw)
+	if err == nil && p == spi.GlobalSettingsPlatformKey {
+		r.cacheMu.Lock()
+		r.globalSettingsCached = false
+		r.cacheMu.Unlock()
+	}
+	return err
+}
+
+func (r *Repository) savePlatformSettingsLocked(ctx context.Context, p string, raw json.RawMessage) error {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
-	r.mu.Lock()
-	p := normPlatform(platform)
 	_, err := r.db.ExecContext(
 		ctx,
 		`INSERT INTO ai_platform_settings(platform, settings_json, updated_at) VALUES(?, ?, ?) ON CONFLICT(platform) DO UPDATE SET settings_json=excluded.settings_json, updated_at=excluded.updated_at`,
@@ -273,12 +368,6 @@ func (r *Repository) SavePlatformSettings(ctx context.Context, platform string, 
 		} else {
 			r.bumpRevisionLocked(p)
 		}
-	}
-	r.mu.Unlock()
-	if err == nil && p == spi.GlobalSettingsPlatformKey {
-		r.cacheMu.Lock()
-		r.globalSettingsCached = false
-		r.cacheMu.Unlock()
 	}
 	return err
 }

@@ -6,6 +6,7 @@ import {
   createAIStore,
   getAIPlatformPlugin,
   getAllAIPlatformPlugins,
+  resolvePlatformPricingMode,
   type AIStoreApi,
   type GlobalAISettings,
 } from "@mote/ai-sdk";
@@ -143,13 +144,20 @@ export const PlatformUsageWindowApp: React.FC<PlatformUsageWindowAppProps> = ({
           initialTab={target.tab}
           targetVersion={target.version}
           displayCurrency={settings.displayCurrency}
-          pricingMode={settings.pricingMode}
+          pricingMode={resolvePlatformPricingMode(settings, effectivePlatform)}
           privacyMode={settings.privacyMode}
           standaloneWindow
           onClose={closeWindow}
           onMinimize={() => void env.backend.call("ai.minimizeUsageWindow", {}).catch(() => {})}
           onMaximize={() => void env.backend.call("ai.maximizeUsageWindow", {}).catch(() => {})}
           onUpdateDisplayPrefs={async (patch) => {
+            if (patch.pricingMode && effectivePlatform) {
+              const saved = await store.getState().updatePlatformQuotaStrategy(effectivePlatform, {
+                pricingMode: patch.pricingMode,
+              });
+              setLocalSettings(saved);
+              if (patch.displayCurrency === undefined) return;
+            }
             const nextSettings = { ...settings, ...patch };
             setLocalSettings(nextSettings);
             await store.getState().updateGlobalSettings(nextSettings);

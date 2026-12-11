@@ -32,6 +32,7 @@ type WindowHost interface {
 	CloseWindow() error
 	UnloadWindowToBackground() error
 	IsWindowAttached() bool
+	IsWindowMaximized() bool
 }
 
 type Config struct {
@@ -373,8 +374,10 @@ func (g *RuntimeGraph) HandleTrayAction(ctx context.Context, actionID string) er
 
 func (g *RuntimeGraph) WindowStatus() map[string]any {
 	attached := false
+	maximized := false
 	if g.WindowHost != nil {
 		attached = g.WindowHost.IsWindowAttached()
+		maximized = g.WindowHost.IsWindowMaximized()
 	}
 	vaultMode := ""
 	if g.Vault != nil {
@@ -383,6 +386,7 @@ func (g *RuntimeGraph) WindowStatus() map[string]any {
 	isWin := runtime.GOOS == "windows"
 	return map[string]any{
 		"attached":            attached,
+		"maximized":           maximized,
 		"nativeReady":         foundation.IsDesktopNativeReady(),
 		"appVersion":          foundation.AppVersion(),
 		"platformKey":         platform.PlatformKey(),

@@ -371,43 +371,64 @@ describe("@mote/ai-workbench", () => {
     });
   });
 
-  it("preserves independent quotaRefreshCustomProfile across preset mode toggles and triggers recompute on save", async () => {
-    const onSaveGlobal = vi.fn(async () => {});
+  it("preserves independent per-platform customProfile across preset mode toggles and auto-saves with recompute", async () => {
+    const onSaveStrategy = vi.fn(async () => {});
     const onAfterSaveRecompute = vi.fn();
+    const liveDesc: PlatformDescriptor = { ...MOCK_DESC, supportsLive: true };
     const customSettings = {
       ...MOCK_SNAP.globalSettings,
-      quotaRefreshCustomProfile: {
-        ...MOCK_SNAP.globalSettings.refreshStrategy,
-        mode: "custom" as const,
-        localPollSeconds: 60,
-        floorClampPct: 3,
+      platformStrategiesMigratedV1: true,
+      platformStrategies: {
+        demo: {
+          strategy: {
+            ...MOCK_SNAP.globalSettings.refreshStrategy,
+            mode: "custom" as const,
+            localPollSeconds: 60,
+            floorClampPct: 3,
+          },
+          customProfile: {
+            ...MOCK_SNAP.globalSettings.refreshStrategy,
+            mode: "custom" as const,
+            localPollSeconds: 60,
+            floorClampPct: 3,
+          },
+          pricingMode: "standard" as const,
+        },
       },
     };
 
     render(
       <QuotaRefreshStrategyDialog
         open
-        catalog={[MOCK_DESC]}
+        catalog={[liveDesc]}
         settings={customSettings}
         onClose={() => {}}
-        onSaveGlobal={onSaveGlobal}
+        onSaveStrategy={onSaveStrategy}
         onAfterSaveRecompute={onAfterSaveRecompute}
       />,
     );
 
-    // 切到 local_first 预设再切回 custom，自定义参数应保持 localPollSeconds=60 不丢失
+    // 切到 local_first 预设再切回 custom，自定义参数应保持 localPollSeconds=60 不丢失并自动保存
     fireEvent.click(screen.getByTestId("qrs-mode-local_first"));
-    fireEvent.click(screen.getByTestId("qrs-mode-custom"));
-    fireEvent.click(screen.getByTestId("qrs-save-btn"));
-
     await waitFor(() => {
-      expect(onSaveGlobal).toHaveBeenCalledWith(
+      expect(onSaveStrategy).toHaveBeenLastCalledWith(
+        "demo",
         expect.objectContaining({
-          refreshStrategy: expect.objectContaining({ mode: "custom", localPollSeconds: 60, floorClampPct: 3 }),
-          quotaRefreshCustomProfile: expect.objectContaining({ localPollSeconds: 60, floorClampPct: 3 }),
+          strategy: expect.objectContaining({ mode: "local_first", localPollSeconds: 10 }),
         }),
       );
-      expect(onAfterSaveRecompute).toHaveBeenCalledTimes(1);
+    });
+    fireEvent.click(screen.getByTestId("qrs-mode-custom"));
+
+    await waitFor(() => {
+      expect(onSaveStrategy).toHaveBeenLastCalledWith(
+        "demo",
+        expect.objectContaining({
+          strategy: expect.objectContaining({ mode: "custom", localPollSeconds: 60, floorClampPct: 3 }),
+          customProfile: expect.objectContaining({ localPollSeconds: 60, floorClampPct: 3 }),
+        }),
+      );
+      expect(onAfterSaveRecompute).toHaveBeenCalledWith("demo");
     });
   });
 
@@ -459,7 +480,7 @@ describe("@mote/ai-workbench", () => {
     });
   });
 
-  it("syncs plugin resolveRefreshPresetPatch when saving a preset mode", async () => {
+  it("syncs plugin resolveRefreshPresetPatch and auto-saves immediately on preset mode switch", async () => {
     clearAIPlatformPlugins();
     registerAIPlatformPlugin({
       id: "demo",
@@ -476,8 +497,7 @@ describe("@mote/ai-workbench", () => {
         presetSyncedMode: mode,
       }),
     });
-    const onSaveGlobal = vi.fn(async () => {});
-    const onSavePlatformSettings = vi.fn(async () => {});
+    const onSaveStrategy = vi.fn(async () => {});
 
     render(
       <QuotaRefreshStrategyDialog
@@ -486,58 +506,145 @@ describe("@mote/ai-workbench", () => {
         settings={MOCK_SNAP.globalSettings}
         platformSettingsByPlatform={{ demo: { existing: true } }}
         onClose={() => {}}
-        onSaveGlobal={onSaveGlobal}
-        onSavePlatformSettings={onSavePlatformSettings}
+        onSaveStrategy={onSaveStrategy}
       />,
     );
 
     fireEvent.click(screen.getByTestId("qrs-mode-remote_first"));
     fireEvent.click(screen.getByRole("button", { name: "已知晓风险，确认切换" }));
-    fireEvent.click(screen.getByTestId("qrs-save-btn"));
 
     await waitFor(() => {
-      expect(onSavePlatformSettings).toHaveBeenCalledWith(
+      expect(onSaveStrategy).toHaveBeenCalledWith(
         "demo",
-        expect.objectContaining({ existing: true, presetSyncedMode: "remote_first" }),
+        expect.objectContaining({
+          strategy: expect.objectContaining({ mode: "remote_first" }),
+          pluginSettings: expect.objectContaining({ existing: true, presetSyncedMode: "remote_first" }),
+        }),
       );
     });
     clearAIPlatformPlugins();
   });
 
-  it("keeps defaultAutoRefreshDisabled platforms unchecked by default in hybrid mode", async () => {
+  it("keeps defaultAutoRefreshDisabled platforms unchecked by default in hybrid mode and isolates edits per platform", async () => {
     const optOutDesc: PlatformDescriptor = {
       ...MOCK_DESC,
       id: "optout",
       displayName: "OptOut Platform",
       defaultAutoRefreshDisabled: true,
     };
-    const onSaveGlobal = vi.fn(async () => {});
+    const onSaveStrategy = vi.fn(async () => {});
     render(
       <QuotaRefreshStrategyDialog
         open
         catalog={[MOCK_DESC, optOutDesc]}
         settings={MOCK_SNAP.globalSettings}
         onClose={() => {}}
-        onSaveGlobal={onSaveGlobal}
+        onSaveStrategy={onSaveStrategy}
       />,
     );
 
-    const optOutSwitch = screen.getByRole("switch", { name: "启用 OptOut Platform 自动刷新" });
-    expect(optOutSwitch.getAttribute("aria-checked")).toBe("false");
-    const demoSwitch = screen.getByRole("switch", { name: "启用 Demo AI 自动刷新" });
+    // Demo AI 默认开启自动刷新
+    const demoSwitch = screen.getByRole("switch", { name: "Demo AI 参与自动刷新" });
     expect(demoSwitch.getAttribute("aria-checked")).toBe("true");
 
-    fireEvent.click(screen.getByTestId("qrs-save-btn"));
+    // 切换到 OptOut Platform：默认关闭自动刷新，且仅修改 OptOut 时只保存 optout 绝不串改 demo
+    fireEvent.click(screen.getByTestId("qrs-plat-tab-optout"));
+    const optOutSwitch = screen.getByRole("switch", { name: "OptOut Platform 参与自动刷新" });
+    expect(optOutSwitch.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(optOutSwitch);
     await waitFor(() => {
-      expect(onSaveGlobal).toHaveBeenCalledWith(
+      expect(onSaveStrategy).toHaveBeenCalledTimes(1);
+      expect(onSaveStrategy).toHaveBeenCalledWith(
+        "optout",
         expect.objectContaining({
-          refreshStrategy: expect.objectContaining({
-            mode: "hybrid",
-            platformAutoRefresh: { demo: true, optout: false },
+          strategy: expect.objectContaining({
+            mode: "custom",
+            platformAutoRefresh: { optout: true },
           }),
         }),
       );
     });
+
+    // 切回 Demo AI 仍保持原样 hybrid
+    fireEvent.click(screen.getByTestId("qrs-plat-tab-demo"));
+    expect(screen.getByTestId("qrs-mode-hybrid").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("defaults platforms declaring defaultStrategyMode='local_first' to local mode while siblings default to hybrid and allow switching to hybrid", async () => {
+    const localDefaultDesc: PlatformDescriptor = {
+      ...MOCK_DESC,
+      id: "localplat",
+      displayName: "Local Default AI",
+      supportsLive: true,
+      defaultStrategyMode: "local_first",
+      defaultPollingOffInHybrid: true,
+    };
+    const siblingDesc: PlatformDescriptor = {
+      ...MOCK_DESC,
+      id: "siblingplat",
+      displayName: "Sibling AI",
+    };
+    const onSaveStrategy = vi.fn(async () => {});
+    render(
+      <QuotaRefreshStrategyDialog
+        open
+        catalog={[localDefaultDesc, siblingDesc]}
+        settings={DefaultGlobalAISettings}
+        onClose={() => {}}
+        onSaveStrategy={onSaveStrategy}
+      />,
+    );
+
+    expect(screen.getByTestId("qrs-mode-local_first").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByRole("switch", { name: "切回前台自动刷新当前活跃号" }).getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(screen.getByRole("tab", { name: /本地计算与日志/ }));
+    expect(screen.getByTestId("qrs-poll-10").getAttribute("aria-checked")).toBe("true");
+
+    // 另一平台保持默认「混合」
+    fireEvent.click(screen.getByTestId("qrs-plat-tab-siblingplat"));
+    expect(screen.getByTestId("qrs-mode-hybrid").getAttribute("aria-checked")).toBe("true");
+
+    // 切回 localplat 后仍可手动切换回「混合」模式
+    fireEvent.click(screen.getByTestId("qrs-plat-tab-localplat"));
+    fireEvent.click(screen.getByTestId("qrs-mode-hybrid"));
+    await waitFor(() => {
+      expect(onSaveStrategy).toHaveBeenLastCalledWith(
+        "localplat",
+        expect.objectContaining({
+          strategy: expect.objectContaining({ mode: "hybrid" }),
+        }),
+      );
+    });
+  });
+
+  it("renders full-height platform sidebar without bottom footer and puts tabs inside right pane", () => {
+    const other = { ...MOCK_DESC, id: "other", displayName: "Other AI" };
+    render(
+      <QuotaRefreshStrategyDialog
+        open
+        initialTab="schedule"
+        catalog={[MOCK_DESC, other]}
+        settings={MOCK_SNAP.globalSettings}
+        onClose={() => {}}
+        onSaveStrategy={async () => {}}
+      />,
+    );
+    expect(screen.queryByTestId("qrs-save-btn")).toBeNull();
+    expect(screen.queryByTestId("qrs-preset-locked-banner")).toBeNull();
+    const nav = screen.getByRole("navigation", { name: "平台策略" });
+    const rightPane = screen.getByTestId("qrs-right-pane");
+    expect(nav.className).toContain("h-full");
+    expect(nav.className).toContain("w-[168px]");
+    expect(nav.querySelectorAll(".rounded-full").length).toBe(0);
+    expect(rightPane.querySelector("h2")).toBeNull();
+    expect(rightPane.contains(screen.getByRole("tab", { name: /刷新与调度/ }))).toBe(true);
+    expect(rightPane.contains(screen.getByRole("tab", { name: /本地计算与日志/ }))).toBe(true);
+    expect(screen.getByTestId("qrs-platform-panel-demo")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("qrs-plat-tab-other"));
+    expect(screen.getByTestId("qrs-platform-panel-other")).toBeTruthy();
+    expect(screen.getByTestId("qrs-plat-tab-other").getAttribute("aria-current")).toBe("page");
   });
 
   it("refreshes AccountMetaDialog draft state when reopened for the same account after props update", () => {
@@ -779,7 +886,7 @@ describe("@mote/ai-workbench", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("persists QuotaRefreshStrategyDialog active tab into OperationTraceManager", () => {
+  it("persists QuotaRefreshStrategyDialog active tab per platform in OperationTraceManager without affecting siblings", () => {
     const store = new Map<string, string>();
     const traceMgr = {
       get: (k: string) => store.get(k) ?? "",
@@ -788,33 +895,46 @@ describe("@mote/ai-workbench", () => {
       },
       subscribe: () => () => {},
     } as unknown as OperationTraceManager;
+    const other: PlatformDescriptor = { ...MOCK_DESC, id: "other", displayName: "Other AI" };
 
     const { unmount } = render(
       <QuotaRefreshStrategyDialog
         open
         traceManager={traceMgr}
-        catalog={[MOCK_DESC]}
+        catalog={[MOCK_DESC, other]}
         settings={MOCK_SNAP.globalSettings}
         onClose={() => {}}
-        onSaveGlobal={async () => {}}
+        onSaveStrategy={async () => {}}
       />,
     );
 
     fireEvent.click(screen.getByRole("tab", { name: /本地计算与日志/ }));
-    expect(store.get("ai.refresh_strategy_active_tab")).toBe("local");
+    expect(store.get("ai.refresh_strategy_tab_demo")).toBe("local");
+
+    // 切换到 other 平台：不应被 demo 的 tab 影响，other 仍保持默认「刷新与调度」
+    fireEvent.click(screen.getByTestId("qrs-plat-tab-other"));
+    expect(screen.getByRole("tab", { name: /刷新与调度/ }).getAttribute("aria-selected")).toBe("true");
+    expect(store.get("ai.refresh_strategy_tab_other")).toBeUndefined();
+
+    // 切回 demo 仍停留在「本地计算与日志」
+    fireEvent.click(screen.getByTestId("qrs-plat-tab-demo"));
+    expect(screen.getByRole("tab", { name: /本地计算与日志/ }).getAttribute("aria-selected")).toBe("true");
 
     unmount();
     render(
       <QuotaRefreshStrategyDialog
         open
+        initialPlatform="demo"
         traceManager={traceMgr}
-        catalog={[MOCK_DESC]}
+        catalog={[MOCK_DESC, other]}
         settings={MOCK_SNAP.globalSettings}
         onClose={() => {}}
-        onSaveGlobal={async () => {}}
+        onSaveStrategy={async () => {}}
       />,
     );
     expect(screen.getByRole("tab", { name: /本地计算与日志/ }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByTestId("qrs-plat-tab-other"));
+    expect(screen.getByRole("tab", { name: /刷新与调度/ }).getAttribute("aria-selected")).toBe("true");
   });
 
   it("merges groups and tags into GroupTagManagerDialog with header tabs and trace persistence", () => {
@@ -1915,19 +2035,20 @@ describe("@mote/ai-workbench", () => {
     }
   });
 
-  it("defaults scheduled polling intervals to 0 and guards turning them on behind risk confirmation dialogs", async () => {
+  it("defaults scheduled polling intervals to 0, auto-promotes preset edits, and guards polling behind risk confirmation", async () => {
     expect(DefaultGlobalAISettings.refreshStrategy.activeRefreshMinutes).toBe(0);
     expect(DefaultGlobalAISettings.refreshStrategy.autoRefreshMinutes).toBe(0);
     expect(DefaultGlobalAISettings.scheduledPollingResetV1).toBe(true);
 
-    const onSaveGlobal = vi.fn(async () => {});
+    const onSaveStrategy = vi.fn(async () => {});
+    const other: PlatformDescriptor = { ...MOCK_DESC, id: "other", displayName: "Other AI" };
     render(
       <QuotaRefreshStrategyDialog
         open
-        catalog={[MOCK_DESC]}
+        catalog={[MOCK_DESC, other]}
         settings={DefaultGlobalAISettings}
         onClose={() => {}}
-        onSaveGlobal={onSaveGlobal}
+        onSaveStrategy={onSaveStrategy}
       />,
     );
 
@@ -1935,17 +2056,14 @@ describe("@mote/ai-workbench", () => {
     expect(screen.getByTestId("qrs-active-interval-0").getAttribute("aria-checked")).toBe("true");
     expect(screen.getByTestId("qrs-auto-interval-0").getAttribute("aria-checked")).toBe("true");
 
-    // 1. 尝试切到「远端优先」预设 -> 弹出风险警告，取消后保持在混合模式
+    // 1. 尝试切到「远端优先」预设 -> 弹出风险警告，取消后保持在混合模式且不保存
     fireEvent.click(screen.getByTestId("qrs-mode-remote_first"));
     expect(screen.getByText("风险警告：切换至「远端优先」模式")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(screen.getByTestId("qrs-mode-hybrid").getAttribute("aria-checked")).toBe("true");
+    expect(onSaveStrategy).not.toHaveBeenCalled();
 
-    // 2. 切入「自定义」后两项仍默认关闭；点击 15m 弹出风险警告，取消保持关闭，确认后生效
-    fireEvent.click(screen.getByTestId("qrs-mode-custom"));
-    expect(screen.getByTestId("qrs-active-interval-0").getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByTestId("qrs-auto-interval-0").getAttribute("aria-checked")).toBe("true");
-
+    // 2. 在混合预设下直接点击 15m -> 弹出风险警告，取消保持关闭，确认后自动转为「自定义」并立即自动保存
     fireEvent.click(screen.getByTestId("qrs-active-interval-15"));
     expect(screen.getByText("风险警告：开启活跃账号定时刷新")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "保持关闭" }));
@@ -1953,39 +2071,110 @@ describe("@mote/ai-workbench", () => {
 
     fireEvent.click(screen.getByTestId("qrs-active-interval-15"));
     fireEvent.click(screen.getByRole("button", { name: "已知晓风险，确认开启" }));
-    expect(screen.getByTestId("qrs-active-interval-15").getAttribute("aria-checked")).toBe("true");
+    await waitFor(() => {
+      expect(screen.getByTestId("qrs-mode-custom").getAttribute("aria-checked")).toBe("true");
+      expect(screen.getByTestId("qrs-active-interval-15").getAttribute("aria-checked")).toBe("true");
+      expect(onSaveStrategy).toHaveBeenLastCalledWith(
+        "demo",
+        expect.objectContaining({
+          strategy: expect.objectContaining({ mode: "custom", activeRefreshMinutes: 15 }),
+        }),
+      );
+    });
 
     // 已开启状态下调整间隔（15m -> 30m）及关闭（30m -> 0）不重复弹窗；再次从 0 开启需重新弹窗确认
     fireEvent.click(screen.getByTestId("qrs-active-interval-30"));
     expect(screen.queryByText("风险警告：开启活跃账号定时刷新")).toBeNull();
-    expect(screen.getByTestId("qrs-active-interval-30").getAttribute("aria-checked")).toBe("true");
 
     fireEvent.click(screen.getByTestId("qrs-active-interval-0"));
-    expect(screen.getByTestId("qrs-active-interval-0").getAttribute("aria-checked")).toBe("true");
-
     fireEvent.click(screen.getByTestId("qrs-active-interval-60"));
     expect(screen.getByText("风险警告：开启活跃账号定时刷新")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "已知晓风险，确认开启" }));
-    expect(screen.getByTestId("qrs-active-interval-60").getAttribute("aria-checked")).toBe("true");
 
-    // 3. 点击全量账号池后台串行巡检 30m -> 弹出风险警告，取消保持关闭，确认后生效并可保存
+    // 3. 点击全量账号池后台串行巡检 30m -> 弹出风险警告，确认后自动保存，且另一平台 other 不受影响
     fireEvent.click(screen.getByTestId("qrs-auto-interval-30"));
     expect(screen.getByText("风险警告：开启全量账号池后台巡检")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "保持关闭" }));
-    expect(screen.getByTestId("qrs-auto-interval-0").getAttribute("aria-checked")).toBe("true");
-
-    fireEvent.click(screen.getByTestId("qrs-auto-interval-30"));
     fireEvent.click(screen.getByRole("button", { name: "已知晓风险，确认开启" }));
-    expect(screen.getByTestId("qrs-auto-interval-30").getAttribute("aria-checked")).toBe("true");
 
-    fireEvent.click(screen.getByTestId("qrs-save-btn"));
     await waitFor(() => {
-      expect(onSaveGlobal).toHaveBeenCalledWith(
+      expect(onSaveStrategy).toHaveBeenLastCalledWith(
+        "demo",
         expect.objectContaining({
-          refreshStrategy: expect.objectContaining({
+          strategy: expect.objectContaining({
             mode: "custom",
             activeRefreshMinutes: 60,
             autoRefreshMinutes: 30,
+          }),
+        }),
+      );
+    });
+    fireEvent.click(screen.getByTestId("qrs-plat-tab-other"));
+    expect(screen.getByTestId("qrs-mode-hybrid").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("qrs-active-interval-0").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("renders capability-specific local tab content and auto-enables auto-refresh when editing from manual_only", async () => {
+    const livePlat: PlatformDescriptor = { ...MOCK_DESC, id: "liveplat", displayName: "Live AI", supportsLive: true, supportsUsage: true };
+    const usageOnlyPlat: PlatformDescriptor = { ...MOCK_DESC, id: "usageplat", displayName: "Usage AI", supportsLive: false, supportsUsage: true };
+    const remoteOnlyPlat: PlatformDescriptor = { ...MOCK_DESC, id: "remoteplat", displayName: "Remote AI", supportsLive: false, supportsUsage: false };
+    const onSaveStrategy = vi.fn(async () => {});
+
+    render(
+      <QuotaRefreshStrategyDialog
+        open
+        initialTab="local"
+        catalog={[livePlat, usageOnlyPlat, remoteOnlyPlat]}
+        settings={DefaultGlobalAISettings}
+        onClose={() => {}}
+        onSaveStrategy={onSaveStrategy}
+      />,
+    );
+
+    // 1. supportsLive 平台：显示本地推算、计价口径和调试日志
+    expect(screen.getByTestId("qrs-poll-20")).toBeTruthy();
+    expect(screen.getByTestId("qrs-pricing-standard")).toBeTruthy();
+    expect(screen.getByTestId("qrs-debug-log-card")).toBeTruthy();
+
+    // 2. 切换到仅 supportsUsage 平台：默认保持独立「刷新与调度」标签，切到「本地计算与日志」后隐藏推算项并保留独立计价口径
+    fireEvent.click(screen.getByTestId("qrs-plat-tab-usageplat"));
+    expect(screen.getByRole("tab", { name: /刷新与调度/ }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: /本地计算与日志/ }));
+    expect(screen.queryByTestId("qrs-poll-20")).toBeNull();
+    expect(screen.queryByTestId("qrs-debug-log-card")).toBeNull();
+    expect(screen.getByTestId("qrs-pricing-standard")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("qrs-pricing-promo"));
+    await waitFor(() => {
+      expect(onSaveStrategy).toHaveBeenLastCalledWith(
+        "usageplat",
+        expect.objectContaining({
+          pricingMode: "promo",
+          strategy: expect.objectContaining({ mode: "custom" }),
+        }),
+      );
+    });
+
+    // 3. 切换到纯远端平台：各自保持独立默认「刷新与调度」，切到本地标签仅显示说明卡
+    fireEvent.click(screen.getByTestId("qrs-plat-tab-remoteplat"));
+    expect(screen.getByRole("tab", { name: /刷新与调度/ }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: /本地计算与日志/ }));
+    expect(screen.queryByTestId("qrs-pricing-standard")).toBeNull();
+    expect(screen.getByTestId("qrs-tab-local").textContent).toContain("仅支持远端配额刷新");
+
+    // 4. 在手动模式下开启前台自动刷新 -> 自动开启 platformAutoRefresh 并转为自定义
+    fireEvent.click(screen.getByRole("tab", { name: /刷新与调度/ }));
+    fireEvent.click(screen.getByTestId("qrs-mode-manual_only"));
+    await waitFor(() => {
+      expect(screen.getByTestId("qrs-mode-manual_only").getAttribute("aria-checked")).toBe("true");
+    });
+    fireEvent.click(screen.getByRole("switch", { name: "切回前台自动刷新当前活跃号" }));
+    await waitFor(() => {
+      expect(onSaveStrategy).toHaveBeenLastCalledWith(
+        "remoteplat",
+        expect.objectContaining({
+          strategy: expect.objectContaining({
+            mode: "custom",
+            foregroundRefreshEnabled: true,
+            platformAutoRefresh: { remoteplat: true },
           }),
         }),
       );

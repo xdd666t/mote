@@ -18,6 +18,7 @@ export interface MoteDialogSurfaceProps {
   readonly icon?: React.ReactNode;
   readonly headerExtra?: React.ReactNode;
   readonly customHeader?: React.ReactNode;
+  readonly hideHeader?: boolean;
   readonly size?: MoteDialogSize;
   readonly maxWidth?: string;
   readonly fixedHeight?: string;
@@ -46,6 +47,7 @@ export const MoteDialogSurface: React.FC<MoteDialogSurfaceProps> = ({
   icon,
   headerExtra,
   customHeader,
+  hideHeader = false,
   size = "md",
   maxWidth,
   fixedHeight,
@@ -90,7 +92,7 @@ export const MoteDialogSurface: React.FC<MoteDialogSurfaceProps> = ({
         ...surfaceStyle,
       }}
     >
-      {customHeader ? (
+      {!hideHeader && (customHeader ? (
         <div className="shrink-0">{customHeader}</div>
       ) : (
         <div
@@ -152,7 +154,7 @@ export const MoteDialogSurface: React.FC<MoteDialogSurfaceProps> = ({
             )}
           </div>
         </div>
-      )}
+      ))}
 
       <div
         ref={bodyRef}

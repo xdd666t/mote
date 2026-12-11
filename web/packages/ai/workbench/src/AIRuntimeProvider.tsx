@@ -66,6 +66,7 @@ const AIWorkbenchDialogsHostInner: React.FC = () => {
   const updateAccountMeta = useAIStore((s) => s.updateAccountMeta);
   const updateGlobalSettings = useAIStore((s) => s.updateGlobalSettings);
   const updatePlatformSettings = useAIStore((s) => s.updatePlatformSettings);
+  const updatePlatformQuotaStrategy = useAIStore((s) => s.updatePlatformQuotaStrategy);
   const recomputeLiveQuota = useAIStore((s) => s.recomputeLiveQuota);
   const setAccountProxy = useAIStore((s) => s.setAccountProxy);
   const setAccountFingerprint = useAIStore((s) => s.setAccountFingerprint);
@@ -543,13 +544,11 @@ const AIWorkbenchDialogsHostInner: React.FC = () => {
           platformSettingsByPlatform={platformSettingsByPlatform}
           liveQuotaLogPath={overview?.liveQuotaLogPath}
           onClose={closeDialog}
-          onSaveGlobal={async (next) => {
-            await updateGlobalSettings(next);
+          onSaveStrategy={async (platform, entry) => {
+            const saved = await updatePlatformQuotaStrategy(platform, { entry });
+            return saved.platformStrategies?.[platform];
           }}
-          onSavePlatformSettings={async (plat, next) => {
-            await updatePlatformSettings(plat, next);
-          }}
-          onAfterSaveRecompute={() => void recomputeLiveQuota().catch(() => {})}
+          onAfterSaveRecompute={(platform) => void recomputeLiveQuota(platform).catch(() => {})}
           onOpenPath={openPath}
           onCopyText={copyText}
         />

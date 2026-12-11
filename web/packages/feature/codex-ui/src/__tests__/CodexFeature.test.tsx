@@ -46,6 +46,7 @@ describe("@mote/feature-codex-ui", () => {
       expect.objectContaining({
         smartRefresh: expect.objectContaining({ minCooldownSeconds: 90 }),
       }),
+      true,
     );
   });
 

@@ -14,7 +14,7 @@ const CODEX_REFRESH_PLANS = ["PRO", "PLUS", "TEAM", "FREE"] as const;
 export interface CodexRefreshStrategyExtraProps {
   readonly settings: CodexSettings;
   readonly disabled?: boolean;
-  readonly onChange: (next: CodexSettings) => void;
+  readonly onChange: (patch: Partial<CodexSettings>, debounce?: boolean) => void;
 }
 
 export const CodexRefreshStrategyExtra: React.FC<CodexRefreshStrategyExtraProps> = ({
@@ -35,15 +35,12 @@ export const CodexRefreshStrategyExtra: React.FC<CodexRefreshStrategyExtraProps>
     const nextPlans = exists
       ? planFilter.filter((p) => p !== upper)
       : [...planFilter, upper];
-    onChange({ ...settings, refreshPlanFilter: nextPlans });
+    onChange({ refreshPlanFilter: nextPlans });
   };
 
-  const patchSmart = (patch: Partial<CodexSmartRefreshSettings>) => {
+  const patchSmart = (patch: Partial<CodexSmartRefreshSettings>, debounce = true) => {
     if (disabled) return;
-    onChange({
-      ...settings,
-      smartRefresh: { ...smart, ...patch },
-    });
+    onChange({ smartRefresh: { ...smart, ...patch } }, debounce);
   };
 
   return (
@@ -104,7 +101,7 @@ export const CodexRefreshStrategyExtra: React.FC<CodexRefreshStrategyExtraProps>
           <MoteSwitch
             checked={smart.enabled}
             disabled={disabled}
-            onChange={(enabled) => patchSmart({ enabled })}
+            onChange={(enabled) => patchSmart({ enabled }, false)}
             ariaLabel="启用 Codex 消费驱动主动刷新"
           />
         </div>

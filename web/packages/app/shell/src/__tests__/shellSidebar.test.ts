@@ -559,4 +559,37 @@ describe("createShellStore sidebar & toolbox orchestration", () => {
     store.dispose?.();
     env.traceManager.dispose();
   });
+
+  it("syncs windowMaximized from host.windowStatus, host.maximizeWindow, and host.windowState events", async () => {
+    const { env, emit } = createTestEnv();
+    (env.backend.call as ReturnType<typeof vi.fn>).mockImplementation(async (method: string) => {
+      if (method === "trace.snapshot") return {};
+      if (method === "host.windowStatus") {
+        return { appVersion: "0.2.0", platformKey: "windows/amd64", maximized: true };
+      }
+      if (method === "host.maximizeWindow") {
+        return { ok: true, maximized: false };
+      }
+      return {};
+    });
+
+    const store = createShellStore(env);
+    await vi.waitFor(() => {
+      expect(store.getState().windowMaximized).toBe(true);
+    });
+
+    store.getState().maximizeWindow();
+    await vi.waitFor(() => {
+      expect(store.getState().windowMaximized).toBe(false);
+    });
+
+    emit("host.windowState", { maximized: true });
+    expect(store.getState().windowMaximized).toBe(true);
+
+    emit("host.windowState", { maximized: false });
+    expect(store.getState().windowMaximized).toBe(false);
+
+    store.dispose?.();
+    env.traceManager.dispose();
+  });
 });

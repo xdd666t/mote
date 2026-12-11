@@ -167,14 +167,12 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
     const baseSmart = current.smartRefresh ?? DefaultCodexSmartRefreshSettings;
     if (mode === "hybrid") {
       return {
-        ...current,
         refreshPlanFilter: [],
         smartRefresh: { ...DefaultCodexSmartRefreshSettings, enabled: true },
       };
     }
     if (mode === "remote_first") {
       return {
-        ...current,
         refreshPlanFilter: [],
         smartRefresh: {
           enabled: true,
@@ -186,7 +184,6 @@ export const codexAIPlugin: AIPlatformClientPlugin<CodexPayload, CodexQuota, Cod
       };
     }
     return {
-      ...current,
       refreshPlanFilter: [],
       smartRefresh: { ...baseSmart, enabled: false },
     };

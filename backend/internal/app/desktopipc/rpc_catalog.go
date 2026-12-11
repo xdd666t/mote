@@ -10,9 +10,9 @@ type EventTopicEntry = contract.EventTopicEntry
 // 各独立业务模块在各自 internal/feature/<id>/ 中自声明。
 var RPCSchemaCatalog = []RPCSchemaEntry{
 	// 1. 宿主窗口与原生文件系统动作
-	{Method: "host.windowStatus", ReqTS: "Record<string, never>", RespTS: "{ attached: boolean; nativeReady: boolean; appVersion: string; platformKey: string; os?: string; arch?: string; vaultProtectionMode?: string; capabilities?: { fileUnlocker: boolean; contextMenu: boolean; registryEnvWrite: boolean; taskbarMonitor: boolean; nativeTrafficLights: boolean }; httpBaseUrl: string; sessionToken?: string }"},
+	{Method: "host.windowStatus", ReqTS: "Record<string, never>", RespTS: "{ attached: boolean; maximized?: boolean; nativeReady: boolean; appVersion: string; platformKey: string; os?: string; arch?: string; vaultProtectionMode?: string; capabilities?: { fileUnlocker: boolean; contextMenu: boolean; registryEnvWrite: boolean; taskbarMonitor: boolean; nativeTrafficLights: boolean }; httpBaseUrl: string; sessionToken?: string }"},
 	{Method: "host.minimizeWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
-	{Method: "host.maximizeWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
+	{Method: "host.maximizeWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean; maximized?: boolean }"},
 	{Method: "host.closeWindow", ReqTS: "Record<string, never>", RespTS: "{ ok: boolean }"},
 	{Method: "host.openPath", ReqTS: "{ path: string }", RespTS: "{ ok: boolean }"},
 	{Method: "host.showInFolder", ReqTS: "{ path: string }", RespTS: "{ ok: boolean }"},

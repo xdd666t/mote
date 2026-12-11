@@ -3,11 +3,25 @@ package background
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+type fakeWindowHost struct {
+	attached  bool
+	maximized bool
+}
+
+func (f *fakeWindowHost) OpenWindow(string) error         { f.attached = true; return nil }
+func (f *fakeWindowHost) MinimizeWindow() error           { return nil }
+func (f *fakeWindowHost) MaximizeWindow() error           { f.maximized = !f.maximized; return nil }
+func (f *fakeWindowHost) CloseWindow() error              { f.attached = false; return nil }
+func (f *fakeWindowHost) UnloadWindowToBackground() error { f.attached = false; return nil }
+func (f *fakeWindowHost) IsWindowAttached() bool          { return f.attached }
+func (f *fakeWindowHost) IsWindowMaximized() bool         { return f.maximized }
 
 func TestRuntimeGraphCatalogAlignmentAndIPCAuth(t *testing.T) {
 	dir := t.TempDir()
@@ -94,5 +108,60 @@ func TestRuntimeGraphShutdownCompletesPromptly(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 1*time.Second {
 		t.Fatalf("RuntimeGraph.Shutdown took too long: %v", elapsed)
+	}
+}
+
+func TestRuntimeGraphMaximizeWindowStateAndRPC(t *testing.T) {
+	dir := t.TempDir()
+	host := &fakeWindowHost{attached: true, maximized: false}
+	g, err := NewRuntimeGraph(Config{
+		CustomDataRoot: filepath.Join(dir, "mote-data"),
+		ListenAddr:     "127.0.0.1:0",
+		SessionToken:   "max-test-token",
+		RequireToken:   true,
+		WindowHost:     host,
+	})
+	if err != nil {
+		t.Fatalf("NewRuntimeGraph failed: %v", err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_ = g.Shutdown(ctx)
+	}()
+
+	if got, _ := g.WindowStatus()["maximized"].(bool); got {
+		t.Fatalf("expected initial maximized=false, got true")
+	}
+
+	callRPC := func(method string) map[string]any {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, g.RPCServer.BaseURL()+"/api/rpc", bytes.NewBufferString(`{"requestId":"m","method":"`+method+`","params":{}}`))
+		req.Header.Set("X-Mote-Token", "max-test-token")
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Result map[string]any `json:"result"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Result
+	}
+
+	maxRes := callRPC("host.maximizeWindow")
+	if maxRes["maximized"] != true {
+		t.Fatalf("expected maximized=true after first toggle, got %+v", maxRes)
+	}
+	if status := callRPC("host.windowStatus"); status["maximized"] != true {
+		t.Fatalf("expected windowStatus maximized=true, got %+v", status)
+	}
+
+	restoreRes := callRPC("host.maximizeWindow")
+	if restoreRes["maximized"] != false {
+		t.Fatalf("expected maximized=false after second toggle, got %+v", restoreRes)
 	}
 }

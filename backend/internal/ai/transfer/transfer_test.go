@@ -580,3 +580,61 @@ func TestApplySyncBundleScheduledPollingMigrationV1(t *testing.T) {
 		t.Fatalf("migrated opt-in sync bundle must preserve intervals, got %+v", gotOptIn.RefreshStrategy)
 	}
 }
+
+func TestSyncBundlePerPlatformStrategiesIsolation(t *testing.T) {
+	ctx := context.Background()
+	srcRepo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srcRepo.Close()
+	dstRepo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dstRepo.Close()
+	vault, err := persistence.OpenSecretVault(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &mockTransferHost{plugins: []spi.PlatformPlugin{&mockTransferPlugin{id: "alpha"}}}
+	srcSvc := NewService(srcRepo, &hostenv.Env{Isolated: true, SecretVault: vault}, host, ctx, nil)
+	dstSvc := NewService(dstRepo, &hostenv.Env{Isolated: true, SecretVault: vault}, host, ctx, nil)
+
+	srcGS := spi.DefaultGlobalAISettings()
+	srcGS.CustomClientPaths = map[string]string{"alpha": `D:\local\alpha.exe`}
+	srcGS.PlatformStrategiesMigratedV1 = true
+	srcGS.PlatformStrategies = map[string]spi.PlatformQuotaStrategyEntry{
+		"alpha": {
+			Strategy:    spi.QuotaRefreshStrategySettings{Mode: "custom", LocalPollSeconds: 60},
+			PricingMode: "promo",
+		},
+	}
+	_ = srcRepo.SaveGlobalSettings(ctx, srcGS)
+	bundle := srcSvc.ExportSyncBundle(ctx)
+
+	dstGS := spi.DefaultGlobalAISettings()
+	dstGS.CustomClientPaths = map[string]string{"alpha": `C:\target\alpha.exe`}
+	dstGS.PlatformStrategiesMigratedV1 = true
+	dstGS.PlatformStrategies = map[string]spi.PlatformQuotaStrategyEntry{
+		"beta": {
+			Strategy:    spi.QuotaRefreshStrategySettings{Mode: "manual_only"},
+			PricingMode: "standard",
+		},
+	}
+	_ = dstRepo.SaveGlobalSettings(ctx, dstGS)
+
+	if err = dstSvc.ApplySyncBundle(ctx, bundle, "merge"); err != nil {
+		t.Fatalf("ApplySyncBundle merge: %v", err)
+	}
+	got := dstRepo.GetGlobalSettings(ctx)
+	if got.CustomClientPaths["alpha"] != `C:\target\alpha.exe` {
+		t.Fatalf("expected target machine CustomClientPaths preserved, got %+v", got.CustomClientPaths)
+	}
+	if got.PlatformStrategies["alpha"].Strategy.LocalPollSeconds != 60 || got.PlatformStrategies["alpha"].PricingMode != "promo" {
+		t.Fatalf("expected alpha strategy synced, got %+v", got.PlatformStrategies["alpha"])
+	}
+	if got.PlatformStrategies["beta"].Strategy.Mode != "manual_only" {
+		t.Fatalf("merge mode must preserve local beta strategy, got %+v", got.PlatformStrategies["beta"])
+	}
+}

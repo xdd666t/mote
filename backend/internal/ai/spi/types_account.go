@@ -38,6 +38,10 @@ type PlatformDescriptor struct {
 	SupportsTaskResume         bool          `json:"supportsTaskResume,omitempty"`
 	AutoSwitchUnsupported      bool          `json:"autoSwitchUnsupported,omitempty"`
 	DefaultAutoRefreshDisabled bool          `json:"defaultAutoRefreshDisabled,omitempty"`
+	DefaultPollingOffInHybrid  bool          `json:"defaultPollingOffInHybrid,omitempty"`
+	DefaultStrategyMode        string        `json:"defaultStrategyMode,omitempty"`
+	LegacyPollingOptInKey      string        `json:"-"`
+	QuotaStrategySettingKeys   []string      `json:"-"`
 	Partitions                 []PathKeySpec `json:"partitions,omitempty"`
 	PathKeys        []PathKeySpec `json:"pathKeys,omitempty"`
 }

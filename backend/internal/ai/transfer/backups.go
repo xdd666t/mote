@@ -148,9 +148,11 @@ func (s *Service) CreateBackup(ctx context.Context, trigger, format, passphrase 
 	if err = persistence.AtomicWriteFile(fullPath, data, 0o600); err != nil {
 		return spi.AutoBackupEntry{}, err
 	}
-	gs := s.repo.GetGlobalSettings(ctx)
-	gs.AutoBackup.LastBackupAt = time.Now().UnixMilli()
-	_ = s.repo.SaveGlobalSettings(ctx, gs)
+	if _, err = s.repo.UpdateGlobalSettings(ctx, func(gs *spi.GlobalAISettings) {
+		gs.AutoBackup.LastBackupAt = time.Now().UnixMilli()
+	}); err != nil {
+		return spi.AutoBackupEntry{}, err
+	}
 	return spi.AutoBackupEntry{
 		FileName: name, FilePath: fullPath, Format: normFmt,
 		Trigger: trig, SizeBytes: int64(len(data)), AccountCount: len(bundle.Accounts), CreatedAt: time.Now().UnixMilli(),

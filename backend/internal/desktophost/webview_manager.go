@@ -15,13 +15,16 @@ import (
 // WebViewManager 基于 egoist/mygo 管理无边框桌面窗口，关窗时销毁 WebView 释放百兆内存并保活 Go 后台。
 type WebViewManager struct {
 	mu                  sync.Mutex
+	openMu              sync.Mutex
 	runtimeDir          string
 	win                 *mygo.Window
 	attached            bool
+	maximized           bool
 	headlessSim         bool
 	useEmbeddedFrontend bool
 	closeHandler        func() error
 	onStateChanged      func()
+	toggleHook          func(*mygo.Window)
 }
 
 func NewWebViewManager(runtimeDir string, headlessSim bool) *WebViewManager {
@@ -41,6 +44,19 @@ func (m *WebViewManager) SetWindowStateChangedCallback(fn func()) {
 	m.mu.Lock()
 	m.onStateChanged = fn
 	m.mu.Unlock()
+}
+
+func (m *WebViewManager) notifyStateIfCurrent(win *mygo.Window) {
+	m.mu.Lock()
+	var onChanged func()
+	if m.win == win && (win == nil || !win.IsDestroyed()) {
+		onChanged = m.onStateChanged
+	}
+	m.mu.Unlock()
+	if onChanged != nil {
+		// 异步脱离 Win32 WM_SIZE/WindowProc 调用栈触发状态广播，避免主线程重入或锁反转卡死界面
+		go onChanged()
+	}
 }
 
 func (m *WebViewManager) SetUseEmbeddedFrontend(enabled bool) {
@@ -70,17 +86,23 @@ func trustedLocalOrigins(targetURL string) []string {
 }
 
 func (m *WebViewManager) OpenWindow(targetURL string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.openMu.Lock()
+	defer m.openMu.Unlock()
 
+	m.mu.Lock()
 	if m.headlessSim {
 		m.attached = true
+		m.mu.Unlock()
 		return nil
 	}
-	if m.attached && m.win != nil && !m.win.IsDestroyed() {
-		_ = m.win.SetIcon(m.windowIconPNG())
-		m.win.Show()
-		m.win.Focus()
+	existing := m.win
+	alreadyAttached := m.attached
+	m.mu.Unlock()
+
+	if alreadyAttached && existing != nil && !existing.IsDestroyed() {
+		_ = existing.SetIcon(m.windowIconPNG())
+		existing.Show()
+		existing.Focus()
 		return nil
 	}
 
@@ -109,12 +131,27 @@ func (m *WebViewManager) OpenWindow(targetURL string) error {
 
 	iconPNG := m.windowIconPNG()
 	win := mygo.NewWindow(opts)
+	m.mu.Lock()
+	m.win = win
+	m.attached = true
+	m.mu.Unlock()
+
 	registerActiveDesktopWindow(win)
 	_ = win.SetIcon(iconPNG)
 	win.OnReadyToShow(func() {
 		_ = win.SetIcon(iconPNG)
 		win.Show()
 		win.Focus()
+		m.notifyStateIfCurrent(win)
+	})
+	win.OnMaximize(func() {
+		m.notifyStateIfCurrent(win)
+	})
+	win.OnUnmaximize(func() {
+		m.notifyStateIfCurrent(win)
+	})
+	win.OnRestore(func() {
+		m.notifyStateIfCurrent(win)
 	})
 	win.OnClosed(func() {
 		m.mu.Lock()
@@ -141,28 +178,58 @@ func (m *WebViewManager) OpenWindow(targetURL string) error {
 			onChanged()
 		}
 	})
-
-	m.win = win
-	m.attached = true
 	return nil
 }
 
 func (m *WebViewManager) MinimizeWindow() error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.headlessSim && m.win != nil && !m.win.IsDestroyed() {
-		m.win.Minimize()
+	headless := m.headlessSim
+	win := m.win
+	m.mu.Unlock()
+	if !headless && win != nil && !win.IsDestroyed() {
+		win.Minimize()
 	}
 	return nil
 }
 
 func (m *WebViewManager) MaximizeWindow() error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.headlessSim && m.win != nil && !m.win.IsDestroyed() {
-		m.win.ToggleMaximize()
+	if m.headlessSim {
+		m.maximized = !m.maximized
+		onChanged := m.onStateChanged
+		m.mu.Unlock()
+		if onChanged != nil {
+			onChanged()
+		}
+		return nil
+	}
+	win := m.win
+	hook := m.toggleHook
+	m.mu.Unlock()
+
+	if hook != nil {
+		hook(win)
+		return nil
+	}
+	if win != nil && !win.IsDestroyed() {
+		win.ToggleMaximize()
 	}
 	return nil
+}
+
+func (m *WebViewManager) IsWindowMaximized() bool {
+	m.mu.Lock()
+	if m.headlessSim {
+		maximized := m.maximized
+		m.mu.Unlock()
+		return maximized
+	}
+	win := m.win
+	m.mu.Unlock()
+	if win != nil && !win.IsDestroyed() {
+		return win.IsMaximized()
+	}
+	return false
 }
 
 func (m *WebViewManager) CloseWindow() error {
@@ -194,9 +261,12 @@ func (m *WebViewManager) UnloadWindowToBackground() error {
 
 func (m *WebViewManager) IsWindowAttached() bool {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.headlessSim {
-		return m.attached
+	headless := m.headlessSim
+	attached := m.attached
+	win := m.win
+	m.mu.Unlock()
+	if headless {
+		return attached
 	}
-	return m.attached && m.win != nil && !m.win.IsDestroyed()
+	return attached && win != nil && !win.IsDestroyed()
 }

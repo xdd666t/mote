@@ -2,6 +2,10 @@ package automation
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -192,12 +196,12 @@ func TestRefreshActiveOnForegroundCooldownAndModeFlags(t *testing.T) {
 	g := spi.DefaultGlobalAISettings()
 	g.RefreshStrategy.Mode = "remote_first"
 	_ = repo.SaveGlobalSettings(ctx, g)
-	if !coord.isPlatformLiveProjectionEnabled(ctx, "nova") {
+	if !liveProjectionEnabled(g.RefreshStrategy, "nova") {
 		t.Fatalf("remote_first must keep live projection enabled")
 	}
 	g.RefreshStrategy.Mode = "manual_only"
 	_ = repo.SaveGlobalSettings(ctx, g)
-	if coord.isPlatformLiveProjectionEnabled(ctx, "nova") {
+	if liveProjectionEnabled(g.RefreshStrategy, "nova") {
 		t.Fatalf("manual_only must disable live projection")
 	}
 
@@ -411,3 +415,100 @@ func (h *pacingTestHost) NotifyPlatformChanged(string)              {}
 func (h *pacingTestHost) InvalidateReconcileCache()                 {}
 func (h *pacingTestHost) ReconcilePlatform(context.Context, string) {}
 func (h *pacingTestHost) BroadcastProgress(spi.ProgressEvent)       {}
+
+type liveDebugMockPlugin struct {
+	pacedMockPlugin
+}
+
+func (p *liveDebugMockPlugin) ProjectLiveQuota(context.Context, spi.StoredAccount, int64) (json.RawMessage, bool) {
+	return nil, false
+}
+func (p *liveDebugMockPlugin) EvaluateSmartRefresh(context.Context, spi.StoredAccount, int64) (bool, string) {
+	return true, "threshold_hit"
+}
+
+func TestPerPlatformStrategyIsolationInCoordinatorAndDebugLog(t *testing.T) {
+	dir := t.TempDir()
+	repo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatalf("new repo: %v", err)
+	}
+	defer repo.Close()
+	ctx := context.Background()
+
+	alphaPlug := &liveDebugMockPlugin{pacedMockPlugin: pacedMockPlugin{mockAutoPlugin: mockAutoPlugin{id: "alpha"}}}
+	betaPlug := &liveDebugMockPlugin{pacedMockPlugin: pacedMockPlugin{mockAutoPlugin: mockAutoPlugin{id: "beta"}}}
+	var refreshedMu sync.Mutex
+	var refreshed []string
+	h := &pacingTestHost{
+		plugins: map[string]spi.PlatformPlugin{"alpha": alphaPlug, "beta": betaPlug},
+		onRefresh: func(_ context.Context, plat, id string) {
+			refreshedMu.Lock()
+			refreshed = append(refreshed, plat+":"+id)
+			refreshedMu.Unlock()
+		},
+	}
+	env := &hostenv.Env{
+		AppPaths:  foundation.AppPaths{DataDir: dir, LogsDir: dir},
+		Isolated:  true,
+		RiskGuard: hostenv.NewRiskGuardState(),
+	}
+	var wg sync.WaitGroup
+	coord := NewCoordinator(repo, env, h, ctx, &wg)
+
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{ID: "a1", Platform: "alpha", Identity: "a1@alpha.test", SetActive: true})
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{ID: "b1", Platform: "beta", Identity: "b1@beta.test", SetActive: true})
+
+	// alpha = manual_only + debug log OFF; beta = hybrid (foreground ON) + debug log ON
+	gs := spi.DefaultGlobalAISettings()
+	gs.PlatformStrategiesMigratedV1 = true
+	gs.PlatformStrategies = map[string]spi.PlatformQuotaStrategyEntry{
+		"alpha": {
+			Strategy: spi.QuotaRefreshStrategySettings{
+				Mode:                     "manual_only",
+				ForegroundRefreshEnabled: false,
+				LocalCalcDebugLog:        false,
+				PlatformAutoRefresh:      map[string]bool{"alpha": false},
+			},
+			PricingMode: "standard",
+		},
+		"beta": {
+			Strategy: spi.QuotaRefreshStrategySettings{
+				Mode:                     "hybrid",
+				ForegroundRefreshEnabled: true,
+				LocalCalcDebugLog:        true,
+				PlatformAutoRefresh:      map[string]bool{"beta": true},
+			},
+			PricingMode: "promo",
+		},
+	}
+	if err = repo.SaveGlobalSettings(ctx, gs); err != nil {
+		t.Fatalf("save global settings: %v", err)
+	}
+
+	if got := coord.RefreshActiveOnForeground(ctx, "all"); got != 1 {
+		t.Fatalf("expected only beta foreground refresh (1), got %d", got)
+	}
+	refreshedMu.Lock()
+	if len(refreshed) != 1 || refreshed[0] != "beta:b1" {
+		t.Fatalf("expected only beta:b1 refreshed, got %v", refreshed)
+	}
+	refreshedMu.Unlock()
+
+	// Smart refresh decision log: alpha debug log OFF -> not logged; beta debug log ON -> logged
+	env.RiskGuard = hostenv.NewRiskGuardState()
+	coord.processLiveQuotaForPlatform(ctx, alphaPlug, alphaPlug, time.Now().UnixMilli())
+	coord.processLiveQuotaForPlatform(ctx, betaPlug, betaPlug, time.Now().UnixMilli())
+
+	raw, readErr := os.ReadFile(filepath.Join(dir, "ai_live_quota_debug.jsonl"))
+	if readErr != nil {
+		t.Fatalf("expected shared debug log written by beta: %v", readErr)
+	}
+	content := string(raw)
+	if strings.Contains(content, `"platform":"alpha"`) {
+		t.Fatalf("alpha has localCalcDebugLog=false so no alpha log lines should be written: %s", content)
+	}
+	if !strings.Contains(content, `"platform":"beta"`) {
+		t.Fatalf("beta has localCalcDebugLog=true so beta log lines must be written: %s", content)
+	}
+}

@@ -433,14 +433,46 @@ func (s *Service) DiffSyncModules(ctx context.Context, incoming spi.PortableBund
 }
 
 func (s *Service) ApplySyncBundle(ctx context.Context, incoming spi.PortableBundleV2, mode string) error {
+	touched := make(map[string]bool)
 	if incoming.GlobalSettings != nil {
-		localGS := s.repo.GetGlobalSettings(ctx)
 		nextGS := *incoming.GlobalSettings
 		spi.EnforceScheduledPollingResetV1(&nextGS)
-		// 本机客户端路径与上次自动备份时间无条件保留目标机本地值，严禁被远端机器路径污染
-		nextGS.CustomClientPaths = cloneStringMap(localGS.CustomClientPaths)
-		nextGS.AutoBackup.LastBackupAt = localGS.AutoBackup.LastBackupAt
-		_ = s.repo.SaveGlobalSettings(ctx, nextGS)
+		var catalog []spi.PlatformDescriptor
+		for _, plug := range s.host.AllPlugins() {
+			desc := plug.Descriptor()
+			catalog = append(catalog, desc)
+			touched[desc.ID] = true
+		}
+		spi.MigratePlatformQuotaStrategies(&nextGS, catalog, func(desc spi.PlatformDescriptor) bool {
+			return spi.LegacyQuotaPollingOptedIn(desc, incoming.PlatformSettings[desc.ID])
+		})
+		spi.NormalizeGlobalAISettings(&nextGS)
+		for id, entry := range nextGS.PlatformStrategies {
+			desc := spi.PlatformDescriptor{}
+			if plug, ok := s.host.Plugin(id); ok {
+				desc = plug.Descriptor()
+			}
+			entry.PluginSettings = desc.SanitizeQuotaStrategySettings(entry.PluginSettings)
+			entry.CustomPluginSettings = desc.SanitizeQuotaStrategySettings(entry.CustomPluginSettings)
+			nextGS.PlatformStrategies[id] = entry
+		}
+		if _, err := s.repo.UpdateGlobalSettings(ctx, func(local *spi.GlobalAISettings) {
+			nextGS.CustomClientPaths = cloneStringMap(local.CustomClientPaths)
+			nextGS.AutoBackup.LastBackupAt = local.AutoBackup.LastBackupAt
+			if mode != "replace" {
+				if nextGS.PlatformStrategies == nil {
+					nextGS.PlatformStrategies = make(map[string]spi.PlatformQuotaStrategyEntry)
+				}
+				for id, entry := range local.PlatformStrategies {
+					if _, exists := nextGS.PlatformStrategies[id]; !exists {
+						nextGS.PlatformStrategies[id] = entry
+					}
+				}
+			}
+			*local = nextGS
+		}); err != nil {
+			return err
+		}
 	}
 	for plat, raw := range incoming.PlatformSettings {
 		localRaw := s.repo.GetPlatformSettings(ctx, plat)
@@ -495,7 +527,6 @@ func (s *Service) ApplySyncBundle(ctx context.Context, incoming spi.PortableBund
 	for _, t := range incoming.Tags {
 		_, _ = s.repo.UpsertTag(ctx, t.Platform, t.ID, t.Name)
 	}
-	touched := make(map[string]bool)
 	if mode == "replace" {
 		existing, _ := s.repo.ListAllAccounts(ctx)
 		byPlat := make(map[string][]string)
@@ -530,6 +561,11 @@ func (s *Service) ApplySyncBundle(ctx context.Context, incoming spi.PortableBund
 		}
 	}
 	s.applyInfraSyncBundle(ctx, incoming, mode, touched)
+	if incoming.GlobalSettings != nil {
+		if host, ok := s.host.(interface{ QuotaStrategiesRestored(context.Context) }); ok {
+			host.QuotaStrategiesRestored(ctx)
+		}
+	}
 	for p := range touched {
 		s.host.NotifyPlatformChanged(p)
 	}

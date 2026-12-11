@@ -44,6 +44,8 @@ export interface PlatformDescriptor {
   readonly supportsTaskResume?: boolean;
   readonly autoSwitchUnsupported?: boolean;
   readonly defaultAutoRefreshDisabled?: boolean;
+  readonly defaultPollingOffInHybrid?: boolean;
+  readonly defaultStrategyMode?: "hybrid" | "local_first" | "remote_first" | "manual_only" | "custom";
   readonly partitions?: readonly PathKeySpec[];
   readonly pathKeys?: readonly PathKeySpec[];
 }

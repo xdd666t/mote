@@ -54,6 +54,7 @@ export interface ShellStoreState {
 
   readonly appVersion: string;
   readonly platformKey: string;
+  readonly windowMaximized: boolean;
 
   readonly clearHighlightEngine: () => void;
   readonly setCommandPaletteOpen: (open: boolean) => void;
@@ -273,6 +274,7 @@ export function createShellStore(env: AppEnvironment): ShellStore {
 
       appVersion: "0.1.0",
       platformKey: "windows/amd64",
+      windowMaximized: false,
 
       clearHighlightEngine: () => {
         if (get().highlightEngineId !== null) {
@@ -433,7 +435,14 @@ export function createShellStore(env: AppEnvironment): ShellStore {
       },
 
       maximizeWindow: () => {
-        void env.backend.call("host.maximizeWindow", {}).catch(() => {});
+        void env.backend
+          .call("host.maximizeWindow", {})
+          .then((res) => {
+            if (!disposed && res && typeof res.maximized === "boolean") {
+              set({ windowMaximized: res.maximized });
+            }
+          })
+          .catch(() => {});
       },
 
       closeWindow: () => {
@@ -530,6 +539,11 @@ export function createShellStore(env: AppEnvironment): ShellStore {
         hydrateLocalTrace();
       }
     }),
+    env.backend.subscribe("host.windowState", (payload) => {
+      if (payload && typeof payload === "object" && typeof payload.maximized === "boolean") {
+        store.setState({ windowMaximized: payload.maximized });
+      }
+    }),
     env.backend.subscribe("host.navigateRoute", (payload) => {
       const targetRoute = typeof payload?.route === "string" ? payload.route.trim() : "";
       if (!targetRoute) return;
@@ -564,6 +578,7 @@ export function createShellStore(env: AppEnvironment): ShellStore {
       store.setState({
         appVersion: hostRes.value.appVersion,
         platformKey: hostRes.value.platformKey,
+        windowMaximized: Boolean(hostRes.value.maximized),
       });
     }
   })();

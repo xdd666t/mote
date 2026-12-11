@@ -1,6 +1,5 @@
 import type { AIPlatformClientPlugin } from "@mote/ai-sdk";
 import { formatLiveQuotaTooltip, maskIdentity } from "@mote/ai-sdk";
-import { MoteSwitch } from "@mote/core-design-system";
 import { AntigravityAccountCard } from "./AntigravityAccountCard";
 import { AntigravityDetailBody } from "./AntigravityDetailBody";
 import { AntigravityIcon } from "./AntigravityIcon";
@@ -185,39 +184,17 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
           已强制锁定通过官方 agy CLI 持久化隔离档案运行 agy usage --json 拉取配额，绝不直连 Cloud Code 内部接口，后台/全量路径零 ACP 模型探测
         </div>
       </div>
-      <div
-        data-testid="antigravity-bg-pool-refresh-card"
-        className="flex items-center justify-between gap-3 rounded-[12px] p-3.5"
-        style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
-      >
-        <div className="min-w-0 flex-1">
-          <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
-            允许后台定时与切回前台巡检（默认关闭）
-          </div>
-          <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-            关闭时（推荐）挂机与切窗 0 请求，仅本地产生消耗或手动刷新时查额；开启后按 ≥60 分钟串行节拍巡检并自动跳过已满 100% 闲置备用号
-          </div>
-        </div>
-        <MoteSwitch
-          checked={settings.backgroundPoolRefresh ?? false}
-          disabled={disabled}
-          onChange={(backgroundPoolRefresh) => onChange({ ...settings, backgroundPoolRefresh })}
-          ariaLabel="允许 Antigravity 后台定时与切回前台巡检"
-        />
-      </div>
       <AntigravitySmartRefreshCard
         value={settings.smartRefresh ?? DefaultAntigravitySmartRefreshSettings}
         disabled={disabled}
-        onChange={(smartRefresh) => onChange({ ...settings, smartRefresh })}
+        onChange={(smartRefresh, debounce) => onChange({ smartRefresh }, debounce)}
       />
     </div>
   ),
   resolveRefreshPresetPatch: (mode, current) => {
     const baseSmart = current.smartRefresh ?? DefaultAntigravitySmartRefreshSettings;
-    if (mode === "hybrid") {
+    if (mode === "hybrid" || mode === "local_first") {
       return {
-        ...current,
-        backgroundPoolRefresh: false,
         smartRefresh: {
           ...DefaultAntigravitySmartRefreshSettings,
           ...AntigravitySmartRefreshPresets.balanced,
@@ -228,8 +205,6 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
     }
     if (mode === "remote_first") {
       return {
-        ...current,
-        backgroundPoolRefresh: true,
         smartRefresh: {
           ...DefaultAntigravitySmartRefreshSettings,
           ...AntigravitySmartRefreshPresets.sensitive,
@@ -239,8 +214,6 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
       };
     }
     return {
-      ...current,
-      backgroundPoolRefresh: false,
       smartRefresh: { ...baseSmart, enabled: false },
     };
   },

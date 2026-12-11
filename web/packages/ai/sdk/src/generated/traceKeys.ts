@@ -16,7 +16,6 @@ export const AITraceDefaults = {
   "ai.launch_dialog_workdir": "",
   "ai.overview_search_query": "",
   "ai.recycle_bin_platform": "all",
-  "ai.refresh_strategy_active_tab": "global",
   "ai.refresh_strategy_platform": "",
   "ai.settings_active_tab": "general",
   "ai.settings_checkin_platform": "",
@@ -41,7 +40,6 @@ export const AITraceKeys = {
   aiLaunchDialogWorkdir: "ai.launch_dialog_workdir",
   aiOverviewSearchQuery: "ai.overview_search_query",
   aiRecycleBinPlatform: "ai.recycle_bin_platform",
-  aiRefreshStrategyActiveTab: "ai.refresh_strategy_active_tab",
   aiRefreshStrategyPlatform: "ai.refresh_strategy_platform",
   aiSettingsActiveTab: "ai.settings_active_tab",
   aiSettingsCheckinPlatform: "ai.settings_checkin_platform",
@@ -65,7 +63,6 @@ declare module "@mote/core-persistence" {
     "ai.launch_dialog_workdir": string;
     "ai.overview_search_query": string;
     "ai.recycle_bin_platform": string;
-    "ai.refresh_strategy_active_tab": string;
     "ai.refresh_strategy_platform": string;
     "ai.settings_active_tab": string;
     "ai.settings_checkin_platform": string;

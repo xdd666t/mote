@@ -74,7 +74,10 @@ func (g *RuntimeGraph) registerCoreRPC() {
 		if g.WindowHost != nil {
 			_ = g.WindowHost.MaximizeWindow()
 		}
-		return map[string]any{"ok": true}, nil
+		status := g.WindowStatus()
+		g.RPCServer.Broadcast("host.windowState", status)
+		maximized, _ := status["maximized"].(bool)
+		return map[string]any{"ok": true, "maximized": maximized}, nil
 	})
 	reg("host.closeWindow", func(_ context.Context, _ json.RawMessage) (any, error) {
 		if g.WindowHost != nil {

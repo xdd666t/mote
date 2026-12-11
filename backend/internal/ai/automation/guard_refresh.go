@@ -46,14 +46,8 @@ func (c *Coordinator) TickAdaptiveAutoGuardRefresh(ctx context.Context) int {
 	if c == nil || c.host == nil || c.repo == nil {
 		return 0
 	}
-	strat := c.currentRefreshStrategy(ctx)
-	if strat.Mode == "manual_only" {
-		return 0
-	}
+	settings := c.repo.GetGlobalSettings(ctx)
 	now := time.Now()
-	if spi.IsTimeInQuietHours(strat, now) {
-		return 0
-	}
 	nowMs := now.UnixMilli()
 	runningChecker, hasRunningCheck := c.host.(clientRunningChecker)
 
@@ -65,11 +59,12 @@ func (c *Coordinator) TickAdaptiveAutoGuardRefresh(ctx context.Context) int {
 	for _, plug := range c.host.AllPlugins() {
 		desc := plug.Descriptor()
 		plat := desc.ID
-		if desc.AutoSwitchUnsupported || !c.isPlatformAutoRefreshEnabled(ctx, plat) {
+		strat, _ := spi.ResolvePlatformQuotaStrategy(settings, desc)
+		if desc.AutoSwitchUnsupported || !allowsAutomaticRefresh(strat, desc, now) {
 			continue
 		}
 		// 已启用本地实时配额推算的平台由 20s LiveQuotaLoop + LowQuotaPreGuardVerify 负责，不重复轮询。
-		if _, isLive := plug.(spi.LiveQuotaCapable); isLive && c.isPlatformLiveProjectionEnabled(ctx, plat) {
+		if _, isLive := plug.(spi.LiveQuotaCapable); isLive && liveProjectionEnabled(strat, plat) {
 			continue
 		}
 		enabled, threshold := extractAutoSwitchGuardSpec(c.repo.GetPlatformSettings(ctx, plat))
