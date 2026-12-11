@@ -1,5 +1,8 @@
 # Changelog Archive (v0.1)
 
+## v0.1.97 (2026-12-09)
+- 修复：Antigravity 账号因 agy CLI 需重新登录或配额刷新失败时统一归类为「异常」状态，并直接提供「重新授权」操作入口
+
 ## v0.1.96 (2026-12-09)
 - 修复：Gemini Desktop Google OAuth 登录与本机导入账号刷新时优先匹配桌面端内置客户端凭据，解决误匹配内部客户端导致 403 restricted_client 与缺少 client_secret 报错的问题。
 - 优化：移除 Antigravity 自动切号与定时唤醒功能，保留手动切号及状态栏推荐

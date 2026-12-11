@@ -190,7 +190,7 @@ func (p *Plugin) StartDegradeCheck(ctx context.Context, in DegradeStartInput) (D
 
 	jobCtx, cancel := context.WithCancel(p.backgroundContext())
 	job := &degradeActiveJob{
-		batch:         batch,
+		batch:         cloneDegradeBatch(batch),
 		cli:           cli,
 		caps:          caps,
 		ctx:           jobCtx,
@@ -222,10 +222,11 @@ func (p *Plugin) StartDegradeCheck(ctx context.Context, in DegradeStartInput) (D
 		return DegradeBatch{}, saveErr
 	}
 
+	initialSnap := cloneDegradeBatch(batch)
 	for idx := range items {
 		p.spawnDegradeWorker(jobCtx, job, idx, idx)
 	}
-	return cloneDegradeBatch(batch), nil
+	return initialSnap, nil
 }
 
 func (p *Plugin) spawnDegradeWorker(jobCtx context.Context, job *degradeActiveJob, itemIdx, staggerIdx int) {

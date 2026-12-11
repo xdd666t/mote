@@ -9,6 +9,9 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release ship --bump`（或双击 `docs/installer/a_publish_cloud_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`、推送分支与 `v*` 标签并触发 GitHub Actions 全平台构建发布，完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`workflow_dispatch`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.2.7 (2026-12-11)
+- 修复：Codex 批量降智检测启动并发下可能触发的数据竞争隐患
+
 ## v0.2.6 (2026-12-11)
 - 优化：刷新策略的平台选择改为侧边栏。
 - 优化：AI 额度刷新与本地计算策略按平台完全独立隔离配置，包含刷新调度、本地推算参数、计价口径、调试日志开关及各自子标签状态，修改任一平台不再影响其他平台
@@ -45,6 +48,3 @@
 - 修复：Antigravity CLI 登录报错时错误显示账号验证操作。
 - 优化：Antigravity 账号异常时精简卡片状态提示。
 - 优化：Antigravity 账号错误提示显示 CLI 返回的原始信息。
-
-## v0.1.97 (2026-12-09)
-- 修复：Antigravity 账号因 agy CLI 需重新登录或配额刷新失败时统一归类为「异常」状态，并直接提供「重新授权」操作入口
