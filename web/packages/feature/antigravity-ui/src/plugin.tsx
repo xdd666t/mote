@@ -1,5 +1,6 @@
 import type { AIPlatformClientPlugin } from "@mote/ai-sdk";
 import { formatLiveQuotaTooltip, maskIdentity } from "@mote/ai-sdk";
+import { MoteSwitch } from "@mote/core-design-system";
 import { AntigravityAccountCard } from "./AntigravityAccountCard";
 import { AntigravityDetailBody } from "./AntigravityDetailBody";
 import { AntigravityIcon } from "./AntigravityIcon";
@@ -69,10 +70,11 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
   supportsExtensionsIsolation: true,
   launchRestartDesc: "切号并原子同步 Desktop / IDE / CLI 凭据后重启目标客户端",
   launchCliCommand: "agy",
-  refreshProfileTags: ["agy CLI 官方签名", "消费触发智能刷新", "本地消费实时推算"],
+  refreshProfileTags: ["agy usage 只读查额", "默认关闭后台巡检", "本地消费实时推算"],
   refreshTransportDesc:
-    "强制走官方 agy CLI 隔离通道拉取分组与模型明细，零私调未公开接口，最大程度规避 403 验证风控。",
-  refreshSkipRuleDesc: "自动跳过已禁用、占位待授权及触发 403 验证熔断的账号。",
+    "后台、前台、智能与全量刷新严格仅运行官方 agy usage --json 只读查额（零 ACP 会话、零模型列表探针）；仅单卡手动强刷按需同步套餐与模型。",
+  refreshSkipRuleDesc:
+    "默认关闭后台定时与切回前台巡检；如手动开启，仅按 ≥60 分钟串行节拍自动跳过已满 100% 闲置、禁用与需重登账号。",
   clientPathEntries: [
     { key: "antigravity", label: "Antigravity Desktop" },
     { key: "antigravity_ide", label: "Antigravity IDE" },
@@ -180,8 +182,28 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
           Antigravity 仅使用官方 agy CLI 查额
         </div>
         <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
-          已强制锁定通过官方 agy CLI 隔离通道拉取配额，绝不直连或回退至 Cloud Code 内部接口
+          已强制锁定通过官方 agy CLI 持久化隔离档案运行 agy usage --json 拉取配额，绝不直连 Cloud Code 内部接口，后台/全量路径零 ACP 模型探测
         </div>
+      </div>
+      <div
+        data-testid="antigravity-bg-pool-refresh-card"
+        className="flex items-center justify-between gap-3 rounded-[12px] p-3.5"
+        style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+      >
+        <div className="min-w-0 flex-1">
+          <div className="text-xs font-semibold" style={{ color: "var(--mote-text-primary)" }}>
+            允许后台定时与切回前台巡检（默认关闭）
+          </div>
+          <div className="text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
+            关闭时（推荐）挂机与切窗 0 请求，仅本地产生消耗或手动刷新时查额；开启后按 ≥60 分钟串行节拍巡检并自动跳过已满 100% 闲置备用号
+          </div>
+        </div>
+        <MoteSwitch
+          checked={settings.backgroundPoolRefresh ?? false}
+          disabled={disabled}
+          onChange={(backgroundPoolRefresh) => onChange({ ...settings, backgroundPoolRefresh })}
+          ariaLabel="允许 Antigravity 后台定时与切回前台巡检"
+        />
       </div>
       <AntigravitySmartRefreshCard
         value={settings.smartRefresh ?? DefaultAntigravitySmartRefreshSettings}
@@ -195,6 +217,7 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
     if (mode === "hybrid") {
       return {
         ...current,
+        backgroundPoolRefresh: false,
         smartRefresh: {
           ...DefaultAntigravitySmartRefreshSettings,
           ...AntigravitySmartRefreshPresets.balanced,
@@ -206,6 +229,7 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
     if (mode === "remote_first") {
       return {
         ...current,
+        backgroundPoolRefresh: true,
         smartRefresh: {
           ...DefaultAntigravitySmartRefreshSettings,
           ...AntigravitySmartRefreshPresets.sensitive,
@@ -216,6 +240,7 @@ export const antigravityAIPlugin: AIPlatformClientPlugin<
     }
     return {
       ...current,
+      backgroundPoolRefresh: false,
       smartRefresh: { ...baseSmart, enabled: false },
     };
   },

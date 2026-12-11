@@ -40,6 +40,7 @@ var (
 	_ spi.SettingsCapable        = (*Plugin)(nil)
 	_ spi.CustomRPCCapable       = (*Plugin)(nil)
 	_ spi.RefreshFilterCapable   = (*Plugin)(nil)
+	_ spi.RefreshPacingCapable   = (*Plugin)(nil)
 	_ spi.TaskbarQuotaCapable    = (*Plugin)(nil)
 	_ spi.InstanceProcessCapable = (*Plugin)(nil)
 )

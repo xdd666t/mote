@@ -43,6 +43,7 @@ export interface PlatformDescriptor {
   readonly supportsWakeup: boolean;
   readonly supportsTaskResume?: boolean;
   readonly autoSwitchUnsupported?: boolean;
+  readonly defaultAutoRefreshDisabled?: boolean;
   readonly partitions?: readonly PathKeySpec[];
   readonly pathKeys?: readonly PathKeySpec[];
 }

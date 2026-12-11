@@ -145,9 +145,10 @@ func TierSmartRefreshThresholds(cfg SmartRefreshSettings, tier string) (float64,
 }
 
 type Settings struct {
-	SmartRefresh SmartRefreshSettings `json:"smartRefresh"`
-	SyncIDE      bool                 `json:"syncIde"`
-	SyncCLI      bool                 `json:"syncCli"`
+	SmartRefresh          SmartRefreshSettings `json:"smartRefresh"`
+	BackgroundPoolRefresh bool                 `json:"backgroundPoolRefresh"`
+	SyncIDE               bool                 `json:"syncIde"`
+	SyncCLI               bool                 `json:"syncCli"`
 }
 
 // AgyCLIInstallStatus 描述本机官方 agy CLI 探测与一键安装进度。
@@ -174,9 +175,10 @@ type AgyCLIInstallStatus struct {
 
 func DefaultSettings() Settings {
 	return Settings{
-		SmartRefresh: PresetSmartRefreshSettings("balanced"),
-		SyncIDE:      true,
-		SyncCLI:      true,
+		SmartRefresh:          PresetSmartRefreshSettings("balanced"),
+		BackgroundPoolRefresh: false,
+		SyncIDE:               true,
+		SyncCLI:               true,
 	}
 }
 

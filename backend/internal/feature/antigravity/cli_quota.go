@@ -97,7 +97,7 @@ func isAgyCLIVersionCompatible(ver [3]int) bool {
 	return ver[2] >= agCLIMinPatch
 }
 
-func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl Payload, creds Credentials) (*agyCLIQuotaOutcome, *agyCLIQuotaError) {
+func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl Payload, creds Credentials, force bool) (*agyCLIQuotaOutcome, *agyCLIQuotaError) {
 	binary := strings.TrimSpace(p.AgyBinaryOverride)
 	if binary == "" {
 		binary = p.detectAgyCLIBinary()
@@ -116,18 +116,11 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_TIMEOUT", Message: ctx.Err().Error()}
 	}
 
-	tmpHome, err := os.MkdirTemp("", "mote-agy-*")
-	if err != nil && p.svc.Host != nil && p.svc.Host.Paths().DataDir != "" {
-		fallbackBase := filepath.Join(p.svc.Host.Paths().DataDir, "tmp")
-		if mkErr := os.MkdirAll(fallbackBase, 0o700); mkErr == nil {
-			tmpHome, err = os.MkdirTemp(fallbackBase, "mote-agy-*")
-		}
-	}
+	tmpHome, cleanupHome, err := p.prepareCLIHome(acc)
 	if err != nil {
 		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: "创建隔离目录失败: " + err.Error()}
 	}
-	defer os.RemoveAll(tmpHome)
-	_ = os.Chmod(tmpHome, 0o700)
+	defer cleanupHome()
 
 	runner := p.getAgyCLIRunner()
 	extraEnv := []string{
@@ -193,6 +186,7 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 		return nil, &agyCLIQuotaError{Code: "ANTIGRAVITY_QUOTA_CLI_IO", Message: err.Error()}
 	}
 
+	resetRunCLILog(profileDir)
 	usageCtx, usageCancel := context.WithTimeout(ctx, agCLIUsageTimeout)
 	usageRes, usageErr := runner(usageCtx, binary, []string{"usage", "--json"}, tmpHome, extraEnv, removeEnv)
 	usageCancel()
@@ -230,8 +224,9 @@ func (p *Plugin) fetchQuotaViaCLI(ctx context.Context, acc spi.StoredAccount, pl
 		out.RenewedAccess, out.RenewedRef, out.RenewedIDTok, out.RenewedExpiry = renewed.access, renewed.refresh, renewed.idToken, renewed.expirySec
 	}
 
-	// 低额/重置核验路径仅需权威配额桶，跳过耗时附加查询（旧 Credits/Tier/Models 由 preservePreviousQuota 保留）。
-	if !spi.IsAutoVerifyRefresh(ctx) {
+	// 仅显式单账号手动强刷同步套餐/模型/Credits；全部后台、前台、智能、批量与全量刷新均严格仅跑 agy usage --json。
+	wantACPMetadata := force && !spi.IsAutoVerifyRefresh(ctx) && !spi.IsQuotaOnlyRefresh(ctx)
+	if wantACPMetadata {
 		acpCredBytes := credBytes
 		if freshBytes, readErr := os.ReadFile(tokenFile); readErr == nil && len(freshBytes) > 0 {
 			acpCredBytes = freshBytes

@@ -31,7 +31,7 @@ func (p *Plugin) RefreshAccount(ctx context.Context, acc spi.StoredAccount, forc
 		}
 	}
 
-	cliOut, cliErr := p.fetchQuotaViaCLI(ctx, acc, pl, creds)
+	cliOut, cliErr := p.fetchQuotaViaCLI(ctx, acc, pl, creds, force)
 	if cliErr != nil {
 		pl.AgyError = sanitizeAgyDiagnosticText(cliErr.Code+": "+cliErr.Message, creds.AccessToken, creds.RefreshToken, creds.IDToken)
 		isForbidden := cliErr.Code == "VALIDATION_REQUIRED" || cliErr.Code == "ACCOUNT_DISABLED" || cliErr.Code == "SUBSCRIPTION_REQUIRED"
@@ -164,4 +164,74 @@ func normalizeSubscriptionTier(raw string) string {
 	default:
 		return u
 	}
+}
+
+const (
+	agBackgroundRefreshMinIntervalMs = 60 * 60 * 1000
+	agForegroundRefreshMinIntervalMs = 15 * 60 * 1000
+	agIdleFullSkipIntervalMs         = 12 * 60 * 60 * 1000
+)
+
+func (p *Plugin) RefreshMaxConcurrency() int { return 1 }
+
+func (p *Plugin) RefreshSpacingMs() (int, int) { return 2000, 4500 }
+
+func allAGRemoteBucketsFull(q *Quota) bool {
+	if q == nil || len(q.Buckets) == 0 {
+		return false
+	}
+	for _, b := range q.Buckets {
+		pct, _ := remoteBucketAnchor(b)
+		if pct < 100 || b.Exhausted {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *Plugin) shouldAllowAGAutoRefresh(ctx context.Context, acc spi.StoredAccount, force bool) bool {
+	pl := decodePayload(acc)
+	if pl.PendingOAuth {
+		return false
+	}
+	if !force {
+		if acc.RequiresReauth || acc.Status == "disabled" || acc.Status == "banned" {
+			return false
+		}
+		if strings.EqualFold(pl.ErrorReason, "ACCOUNT_DISABLED") ||
+			strings.EqualFold(pl.ErrorReason, "INVALID_GRANT") ||
+			pl.QuotaErrorCode == 403 {
+			return false
+		}
+		src := spi.AutoRefreshSource(ctx)
+		if src == spi.RefreshSourceBackground || src == spi.RefreshSourceActiveOnly || src == spi.RefreshSourceForeground {
+			if !p.loadSettings(ctx).BackgroundPoolRefresh {
+				return false
+			}
+			nowMs := time.Now().UnixMilli()
+			if acc.LastRefreshedAt > 0 {
+				minGap := int64(agBackgroundRefreshMinIntervalMs)
+				if src == spi.RefreshSourceForeground {
+					minGap = int64(agForegroundRefreshMinIntervalMs)
+				}
+				if nowMs-acc.LastRefreshedAt < minGap {
+					return false
+				}
+				q := decodeQuota(acc)
+				if allAGRemoteBucketsFull(q) && nowMs-acc.LastRefreshedAt < agIdleFullSkipIntervalMs {
+					if src == spi.RefreshSourceForeground {
+						return false
+					}
+					activeID := ""
+					if p.svc.Store != nil {
+						activeID = p.svc.Store.GetActiveAccountID(ctx)
+					}
+					if activeID == "" || acc.ID != activeID {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return true
 }

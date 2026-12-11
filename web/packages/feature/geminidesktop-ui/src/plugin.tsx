@@ -37,10 +37,11 @@ export const geminidesktopAIPlugin: AIPlatformClientPlugin<
   supportsManualOAuthCallback: true,
   oauthNote:
     "在 macOS/Windows 安装 Gemini 客户端后会自动探测本机 OAuth Client 凭据；也可通过环境变量 MOTE_GEMINI_DESKTOP_CLIENT_ID/SECRET 或数据目录 gemini_desktop_oauth.json / oauth_clients.json 提供，或直接使用 Token / 本机扫描导入。",
-  refreshProfileTags: ["RobinService Protobuf", "5h / 周限窗口", "Overage AI Credits"],
+  refreshProfileTags: ["RobinService Protobuf", "默认关闭后台巡检", "5h / 周限窗口"],
   refreshTransportDesc:
     "直连官方 RobinService/GetUsageInfo 与 GetUserStatus 协议，实时解析 5 小时窗口、每周窗口、AI Credits 与订阅等级。",
-  refreshSkipRuleDesc: "自动跳过需重新授权或已停用的账号。",
+  refreshSkipRuleDesc:
+    "智能混合/极致本地模式下默认关闭后台与前台巡检以降低接口风控；开启后按 ≥60 分钟串行节拍自动跳过已满 100% 闲置、需重登或已停用账号。",
   autoGuardSwitchDesc: "挑选 5h / 周限综合剩余额度最高的 Gemini Desktop 账号自动接管",
   clientPathEntries: [{ key: "geminidesktop", label: "Gemini Desktop 应用路径" }],
   getDetailTitle: () => "Gemini Desktop 额度与容器详情",

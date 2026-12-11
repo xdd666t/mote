@@ -22,8 +22,7 @@ const (
 	envOAuthClientID     = "MOTE_ANTIGRAVITY_OAUTH_CLIENT_ID"
 	envOAuthClientSecret = "MOTE_ANTIGRAVITY_OAUTH_CLIENT_SECRET"
 	googleAuthURL        = "https://accounts.google.com/o/oauth2/v2/auth"
-	nativeOAuthUA        = "vscode/1.X.X (Antigravity/4.3.0)"
-	tokenSkewSeconds     = 900
+	tokenSkewSeconds     = 120
 	discoveryCacheDocKey = "oauth_discovery_v1"
 	agAICodeScopeMarker  = "https://www.googleapis.com/auth/aicode"
 )
@@ -196,7 +195,6 @@ func (p *Plugin) exchangeCode(ctx context.Context, code, redirectURI string) (to
 			form.Set("grant_type", "authorization_code")
 			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.TokenURL, strings.NewReader(form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			req.Header.Set("User-Agent", nativeOAuthUA)
 			resp, doErr := p.svc.Host.HTTPClient().Do(req)
 			if doErr != nil {
 				return tokenResponse{}, doErr
@@ -236,7 +234,6 @@ func (p *Plugin) refreshToken(ctx context.Context, refreshTok string) (tokenResp
 			form.Set("grant_type", "refresh_token")
 			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.TokenURL, strings.NewReader(form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			req.Header.Set("User-Agent", nativeOAuthUA)
 			resp, doErr := p.svc.Host.HTTPClient().Do(req)
 			if doErr != nil {
 				return tokenResponse{}, "transport", doErr

@@ -66,6 +66,9 @@ type Plugin struct {
 
 	reconcileMu sync.RWMutex
 	reconciles  map[string]usage.LiveReconcileRecord
+
+	cliProfileMu    sync.Mutex
+	cliProfileLocks map[string]*sync.Mutex
 }
 
 type cachedQuota struct {
@@ -85,6 +88,7 @@ var (
 	_ spi.LiveQuotaCapable       = (*Plugin)(nil)
 	_ spi.LiveQuotaVerifyCapable = (*Plugin)(nil)
 	_ spi.RefreshFilterCapable   = (*Plugin)(nil)
+	_ spi.RefreshPacingCapable   = (*Plugin)(nil)
 	_ spi.UsageCycleCapable      = (*Plugin)(nil)
 	_ spi.UsageModelGroupCapable = (*Plugin)(nil)
 	_ spi.LocalActivityWatchCapable = (*Plugin)(nil)

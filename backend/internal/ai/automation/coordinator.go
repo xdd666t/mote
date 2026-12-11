@@ -188,6 +188,11 @@ func (c *Coordinator) isPlatformAutoRefreshEnabled(ctx context.Context, platform
 	if strat.Mode == "manual_only" {
 		return false
 	}
+	if c.host != nil {
+		if plug, ok := c.host.Plugin(platformID); ok {
+			return spi.IsPlatformAutoRefreshEnabledForDescriptor(strat, plug.Descriptor())
+		}
+	}
 	return spi.IsPlatformAutoRefreshEnabled(strat, platformID)
 }
 
@@ -314,6 +319,7 @@ func (c *Coordinator) RefreshActiveAccountsOnly(ctx context.Context) {
 	now := time.Now()
 	nowMs := now.UnixMilli()
 	var targets []activeTarget
+	activeCheckCtx := spi.WithAutoRefreshSource(ctx, spi.RefreshSourceActiveOnly)
 	for _, plug := range c.host.AllPlugins() {
 		plat := plug.Descriptor().ID
 		if !c.isPlatformAutoRefreshEnabled(ctx, plat) {
@@ -330,7 +336,7 @@ func (c *Coordinator) RefreshActiveAccountsOnly(ctx context.Context) {
 		if !plug.ProjectAccount(acc, nowMs).CanRefresh {
 			continue
 		}
-		if rf, hasFilter := plug.(spi.RefreshFilterCapable); hasFilter && !rf.ShouldAutoRefreshAccount(ctx, acc, false) {
+		if rf, hasFilter := plug.(spi.RefreshFilterCapable); hasFilter && !rf.ShouldAutoRefreshAccount(activeCheckCtx, acc, false) {
 			continue
 		}
 		if c.env != nil && c.env.RiskGuard != nil {
@@ -344,8 +350,9 @@ func (c *Coordinator) RefreshActiveAccountsOnly(ctx context.Context) {
 	if len(targets) == 0 {
 		return
 	}
+	refreshCtx := spi.WithQuotaOnlyRefresh(ctx)
 	if len(targets) == 1 {
-		_ = c.host.RefreshAccount(ctx, targets[0].plat, targets[0].activeID, false)
+		_ = c.host.RefreshAccount(refreshCtx, targets[0].plat, targets[0].activeID, false)
 		c.EvaluateAutoGuard(ctx, targets[0].plat)
 		return
 	}
@@ -354,7 +361,7 @@ func (c *Coordinator) RefreshActiveAccountsOnly(ctx context.Context) {
 	for _, t := range targets {
 		go func(item activeTarget) {
 			defer wg.Done()
-			_ = c.host.RefreshAccount(ctx, item.plat, item.activeID, false)
+			_ = c.host.RefreshAccount(refreshCtx, item.plat, item.activeID, false)
 			c.EvaluateAutoGuard(ctx, item.plat)
 		}(t)
 	}
@@ -378,6 +385,7 @@ func (c *Coordinator) RefreshAllBackground(ctx context.Context) {
 		return
 	}
 	nowMs := now.UnixMilli()
+	bgCheckCtx := spi.WithAutoRefreshSource(ctx, spi.RefreshSourceBackground)
 	var targets []RefreshTarget
 	for _, plug := range c.host.AllPlugins() {
 		plat := plug.Descriptor().ID
@@ -397,7 +405,7 @@ func (c *Coordinator) RefreshAllBackground(ctx context.Context) {
 			if !proj.CanRefresh {
 				continue
 			}
-			if hasFilter && !rf.ShouldAutoRefreshAccount(ctx, a, false) {
+			if hasFilter && !rf.ShouldAutoRefreshAccount(bgCheckCtx, a, false) {
 				continue
 			}
 			if c.env != nil && c.env.RiskGuard != nil {
@@ -413,7 +421,7 @@ func (c *Coordinator) RefreshAllBackground(ctx context.Context) {
 			})
 		}
 	}
-	c.runRefreshTargetsSync(ctx, "", "background", targets, false, true)
+	c.runRefreshTargetsSync(spi.WithQuotaOnlyRefresh(ctx), "", "background", targets, false, true)
 }
 
 // LaunchAsyncRefreshTargets 异步启动一批刷新任务并返回 taskID，同时通过 ai.progress 实时汇报进度。
@@ -439,6 +447,9 @@ func (c *Coordinator) LaunchAsyncRefreshTargets(kind string, targets []RefreshTa
 	c.spawn(func() {
 		runtimeCtx, done := c.registerRefreshTask(runCtx, taskID)
 		defer done()
+		if kind == "refresh_all" || kind == "batch_refresh" || kind == "background" {
+			runtimeCtx = spi.WithQuotaOnlyRefresh(runtimeCtx)
+		}
 		c.runRefreshTargetsSync(runtimeCtx, taskID, kind, cp, force, false)
 	})
 	return taskID
@@ -468,51 +479,21 @@ func (c *Coordinator) runRefreshTargetsSync(ctx context.Context, taskID, kind st
 	}
 
 	if kind == "batch_refresh" {
-		// 手动框选批量刷新：最多 3 路并发立即执行，无抖动延迟。
-		workers := 3
-		if total < workers {
-			workers = total
-		}
-		jobs := make(chan RefreshTarget, total)
-		for _, t := range targets {
-			jobs <- t
-		}
-		close(jobs)
-		var wg sync.WaitGroup
-		wg.Add(workers)
-		for w := 0; w < workers; w++ {
-			go func() {
-				defer wg.Done()
-				for t := range jobs {
-					if ctx.Err() != nil {
-						mu.Lock()
-						aborted = true
-						mu.Unlock()
-						return
-					}
-					err := c.host.RefreshAccount(ctx, t.Platform, t.AccountID, force)
-					if err != nil && ctx.Err() != nil {
-						mu.Lock()
-						aborted = true
-						mu.Unlock()
-						return
-					}
-					mu.Lock()
-					if err == nil {
-						succeeded++
-						touched[t.Platform] = true
-					} else {
-						failed++
-					}
-					completed++
-					emitRunningLocked(t)
-					mu.Unlock()
-				}
-			}()
-		}
-		wg.Wait()
+		aborted = c.runBatchRefreshTargets(ctx, targets, force, func(t RefreshTarget, err error) bool {
+			mu.Lock()
+			if err == nil {
+				succeeded++
+				touched[t.Platform] = true
+			} else {
+				failed++
+			}
+			completed++
+			emitRunningLocked(t)
+			mu.Unlock()
+			return true
+		})
 	} else {
-		// 全平台/后台刷新：不同平台并发执行，同平台内保序并保留防风控抖动间隔。
+		// 全平台/后台刷新：不同平台并发执行，同平台内保序并遵循平台防风控抖动间隔。
 		platOrder := make([]string, 0, 4)
 		byPlat := make(map[string][]RefreshTarget, 4)
 		for _, t := range targets {
@@ -523,6 +504,11 @@ func (c *Coordinator) runRefreshTargetsSync(ctx context.Context, taskID, kind st
 			byPlat[p] = append(byPlat[p], t)
 		}
 		runPlat := func(list []RefreshTarget) {
+			platID := ""
+			if len(list) > 0 {
+				platID = list[0].Platform
+			}
+			_, minMs, maxMs := c.resolveRefreshPacing(platID, gentle)
 			for i, t := range list {
 				if ctx.Err() != nil {
 					mu.Lock()
@@ -530,11 +516,7 @@ func (c *Coordinator) runRefreshTargetsSync(ctx context.Context, taskID, kind st
 					mu.Unlock()
 					return
 				}
-				if i > 0 && c.env != nil {
-					minMs, maxMs := 250, 600
-					if gentle {
-						maxMs = 900
-					}
+				if i > 0 && c.env != nil && maxMs > 0 {
 					if !c.env.SleepWithJitter(ctx, minMs, maxMs) {
 						mu.Lock()
 						aborted = true

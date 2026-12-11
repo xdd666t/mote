@@ -53,6 +53,7 @@ func (p *Plugin) fetchACPMetadataViaCLI(
 	extraEnv = append(extraEnv, proxyEnv...)
 
 	acpLogFile := filepath.Join(acpProfileDir, "cli.log")
+	resetRunCLILog(acpProfileDir)
 	acpArgs := []string{"acp", "--stdio", "--log-file", acpLogFile}
 
 	acpCtx, acpCancel := context.WithTimeout(ctx, agCLIAcpTimeout)

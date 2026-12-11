@@ -22,6 +22,7 @@ import (
 	"mote/backend/internal/ai/runtime"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/ai/usage"
+	"mote/backend/internal/core/contract"
 	"mote/backend/internal/core/foundation"
 	"mote/backend/internal/core/persistence"
 	"mote/backend/internal/core/process"
@@ -992,3 +993,302 @@ func TestIngestChangedPathsDetectsInPlaceTailGenMetadataUpdate(t *testing.T) {
 		t.Fatalf("expected scanner.cached updated in-place, got %+v", scanner.cached)
 	}
 }
+
+func TestAntigravityQuotaOnlyRefreshPersistentHomeAndDefaultPollingOff(t *testing.T) {
+	p, rt, root := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+
+	fakeBin := filepath.Join(root, "agy.exe")
+	_ = os.WriteFile(fakeBin, []byte("fake"), 0o755)
+	p.AgyBinaryOverride = fakeBin
+
+	var seenWorkDirs []string
+	var acpCalls, creditsCalls, usageCalls atomic.Int32
+	var seenClientInfo bool
+	p.AgyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
+		if len(args) > 0 && args[0] == "--version" {
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte("agy 1.5.25\n")}, nil
+		}
+		if len(args) > 0 && args[0] == "usage" {
+			usageCalls.Add(1)
+			seenWorkDirs = append(seenWorkDirs, workDir)
+			logPath := filepath.Join(workDir, ".gemini", "antigravity-cli", "cli.log")
+			_ = os.WriteFile(logPath, []byte("composite_token_storage.go:12 Using file-based token storage\nserver_oauth.go:99 applyAuthResult: email=safe@gmail.com\n"), 0o600)
+			// 验证首次运行后的持久状态文件会保留至下次运行，不会被清空目录
+			_ = os.WriteFile(filepath.Join(workDir, ".gemini", "antigravity-cli", "state-marker"), []byte("keep"), 0o600)
+			out := `{"status":"SUCCESS","command":{"name":"/usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.90,"reset_time":"2099-01-01T00:00:00Z"}]}]}}}`
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte(out)}, nil
+		}
+		if len(args) >= 2 && args[0] == "-p" && args[1] == "/credits" {
+			creditsCalls.Add(1)
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte(`{"status":"SUCCESS","command":{"name":"/credits","data":{"remaining_credits":77}}}`)}, nil
+		}
+		if len(args) >= 2 && args[0] == "acp" && args[1] == "--stdio" {
+			acpCalls.Add(1)
+			return process.CaptureResult{ExitCode: 1}, nil
+		}
+		return process.CaptureResult{ExitCode: 1}, nil
+	}
+
+	acc := spi.StoredAccount{
+		ID: "ag_safe_1", Platform: PlatformID, Identity: "safe@gmail.com",
+		CredentialsSealed: p.sealCredentials(Credentials{AccessToken: "at", RefreshToken: "1//rt"}),
+		Quota: hostenv.MustMarshalJSON(Quota{
+			SubscriptionTier: "PRO",
+			UpdatedAt:        time.Now().UnixMilli(),
+			Buckets:          []QuotaBucket{{Key: "gemini:5h", Group: "gemini", Period: "5h", Percentage: 100}},
+		}),
+	}
+
+	// 1. QuotaOnlyRefresh (即使 force=true，如「全部刷新」) 绝不触发 ACP 或 /credits
+	if _, err := p.RefreshAccount(spi.WithQuotaOnlyRefresh(ctx), acc, true); err != nil {
+		t.Fatalf("WithQuotaOnlyRefresh failed: %v", err)
+	}
+	// 60s 内存缓存命中：紧接的 force=false 不应再调 CLI
+	if _, err := p.RefreshAccount(ctx, acc, false); err != nil {
+		t.Fatalf("cached non-force RefreshAccount failed: %v", err)
+	}
+	if usageCalls.Load() != 1 {
+		t.Fatalf("expected 60s cache hit on immediate force=false, got usageCalls=%d", usageCalls.Load())
+	}
+	// 绕过内存缓存后再次执行 force=false：仍绝不触发 ACP 或 /credits
+	p.cacheMu.Lock()
+	delete(p.qCache, acc.Identity)
+	p.cacheMu.Unlock()
+	if _, err := p.RefreshAccount(ctx, acc, false); err != nil {
+		t.Fatalf("non-force RefreshAccount failed: %v", err)
+	}
+	if usageCalls.Load() != 2 || acpCalls.Load() != 0 || creditsCalls.Load() != 0 {
+		t.Fatalf("expected 2 usage calls and 0 acp/credits calls, got usage=%d acp=%d credits=%d",
+			usageCalls.Load(), acpCalls.Load(), creditsCalls.Load())
+	}
+
+	// 2. 两次执行复用同一持久化账号隔离 HOME 目录，且每次运行前自动清理旧 cli.log
+	if len(seenWorkDirs) != 2 || seenWorkDirs[0] != seenWorkDirs[1] || !strings.Contains(filepath.ToSlash(seenWorkDirs[0]), "/agy_profiles/") {
+		t.Fatalf("expected persistent per-account agy_profiles dir reused across runs, got %v", seenWorkDirs)
+	}
+	if _, err := os.Stat(filepath.Join(seenWorkDirs[0], ".gemini", "antigravity-cli", "state-marker")); err != nil {
+		t.Fatalf("expected persistent CLI profile state preserved across runs: %v", err)
+	}
+
+	// 3. ACP initialize 载荷严禁包含 clientInfo（既不冒充 Zed，也不暴露自定义名称）
+	stdinBytes := buildACPProbeStdin(seenWorkDirs[0])
+	if strings.Contains(string(stdinBytes), "clientInfo") {
+		seenClientInfo = true
+	}
+	if seenClientInfo {
+		t.Fatalf("expected ACP initialize payload to omit clientInfo, got: %s", string(stdinBytes))
+	}
+
+	// 4. 默认 BackgroundPoolRefresh=false：后台/活跃/前台巡检与重置核验全部跳过，仅手动刷新允许
+	nowMs := time.Now().UnixMilli()
+	staleAcc := acc
+	staleAcc.LastRefreshedAt = nowMs - 2*3600*1000
+	if DefaultSettings().BackgroundPoolRefresh {
+		t.Fatalf("expected BackgroundPoolRefresh default false")
+	}
+	for _, src := range []string{spi.RefreshSourceBackground, spi.RefreshSourceActiveOnly, spi.RefreshSourceForeground} {
+		if p.ShouldAutoRefreshAccount(spi.WithAutoRefreshSource(ctx, src), staleAcc, false) {
+			t.Fatalf("expected source=%s blocked when BackgroundPoolRefresh=false", src)
+		}
+	}
+	if !p.ShouldAutoRefreshAccount(spi.WithAutoRefreshSource(ctx, spi.RefreshSourceManualAll), staleAcc, true) {
+		t.Fatalf("expected manual_all force=true allowed")
+	}
+	expiredAcc := staleAcc
+	expiredAcc.Quota = hostenv.MustMarshalJSON(Quota{
+		Buckets: []QuotaBucket{{Key: "gemini:5h", Group: "gemini", Period: "5h", Percentage: 40, ResetAt: nowMs - 60_000}},
+	})
+	if _, _, due := p.FindResetDueWindow(ctx, expiredAcc, nowMs, 20_000); due {
+		t.Fatalf("expected FindResetDueWindow disabled when BackgroundPoolRefresh=false")
+	}
+
+	// 5. 手动开启 BackgroundPoolRefresh=true 后：受 60m 后台 / 15m 前台节拍、且自动跳过 100% 满额闲置备用号
+	_ = rt.Repo.SavePlatformSettings(ctx, PlatformID, hostenv.MustMarshalJSON(Settings{
+		SmartRefresh:          DefaultSettings().SmartRefresh,
+		BackgroundPoolRefresh: true,
+		SyncIDE:               true,
+		SyncCLI:               true,
+	}))
+	recentAcc := acc
+	recentAcc.LastRefreshedAt = nowMs - 20*60*1000
+	if p.ShouldAutoRefreshAccount(spi.WithAutoRefreshSource(ctx, spi.RefreshSourceBackground), recentAcc, false) {
+		t.Fatalf("expected <60m cooldown in background even when BackgroundPoolRefresh=true")
+	}
+	// 满额 100% 且 2h 前刚刷新的闲置号 -> 12h 内跳过
+	if p.ShouldAutoRefreshAccount(spi.WithAutoRefreshSource(ctx, spi.RefreshSourceBackground), staleAcc, false) {
+		t.Fatalf("expected idle 100%% standby account skipped within 12h")
+	}
+	// 非满额 (<100%) 且超过 60m -> 允许刷新
+	partialAcc := staleAcc
+	partialAcc.Quota = hostenv.MustMarshalJSON(Quota{
+		Buckets: []QuotaBucket{{Key: "gemini:5h", Group: "gemini", Period: "5h", Percentage: 40, ResetAt: nowMs - 60_000}},
+	})
+	if !p.ShouldAutoRefreshAccount(spi.WithAutoRefreshSource(ctx, spi.RefreshSourceBackground), partialAcc, false) {
+		t.Fatalf("expected non-100%% account past 60m allowed when BackgroundPoolRefresh=true")
+	}
+	if _, _, due := p.FindResetDueWindow(ctx, expiredAcc, nowMs, 20_000); !due {
+		t.Fatalf("expected FindResetDueWindow enabled when BackgroundPoolRefresh=true")
+	}
+
+	// 6. 串行并发上限与防风控间隔声明，以及 OAuth token 最小刷新余量 (120s) 与无伪装 UA
+	if p.RefreshMaxConcurrency() != 1 {
+		t.Fatalf("expected RefreshMaxConcurrency=1, got %d", p.RefreshMaxConcurrency())
+	}
+	minJ, maxJ := p.RefreshSpacingMs()
+	if minJ < 2000 || maxJ < minJ {
+		t.Fatalf("expected conservative RefreshSpacingMs >= 2000ms, got (%d, %d)", minJ, maxJ)
+	}
+	var gotUA string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUA = r.Header.Get("User-Agent")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "ya29.fresh", "expires_in": 3600})
+	}))
+	defer srv.Close()
+	p.TokenURL = srv.URL
+	p.OAuthClientID = "cid"
+	p.OAuthClientSecret = "csec"
+	// 距过期还有 5 分钟 (>120s)：直接复用旧 accessToken，不发 OAuth HTTP 请求
+	at, _, _, _, err := p.ensureFreshToken(ctx, acc, Payload{TokenExpirySec: time.Now().Unix() + 300}, Credentials{AccessToken: "ya29.reused", RefreshToken: "1//rt"})
+	if err != nil || at != "ya29.reused" || gotUA != "" {
+		t.Fatalf("expected token with >120s remaining reused with 0 HTTP calls, got at=%q ua=%q err=%v", at, gotUA, err)
+	}
+	// 已过期时刷一次，且不再发送伪造 Antigravity/VSCode User-Agent
+	_, _, _, _, err = p.ensureFreshToken(ctx, acc, Payload{TokenExpirySec: time.Now().Unix() - 10}, Credentials{AccessToken: "ya29.old", RefreshToken: "1//rt"})
+	if err != nil || strings.Contains(strings.ToLower(gotUA), "antigravity") || strings.Contains(strings.ToLower(gotUA), "vscode") {
+		t.Fatalf("expected no spoofed vscode/antigravity UA on token refresh, got ua=%q err=%v", gotUA, err)
+	}
+}
+
+type agTestRPCReg struct {
+	handlers map[string]func(context.Context, json.RawMessage) (any, error)
+}
+
+func (r *agTestRPCReg) Register(method string, fn func(context.Context, json.RawMessage) (any, error)) {
+	r.handlers[method] = fn
+}
+func (r *agTestRPCReg) RegisterHTTPHandler(_ string, _ http.HandlerFunc) {}
+func (r *agTestRPCReg) CheckAuth(_ *http.Request) bool                   { return true }
+func (r *agTestRPCReg) BaseURL() string                                  { return "http://127.0.0.1:0" }
+func (r *agTestRPCReg) AllowCORSHeaders(_ ...string)                     {}
+
+func TestAntigravityRuntimeEndToEndPollingOffAndRefreshAllUsageOnly(t *testing.T) {
+	p, rt, root := newTestAntigravityPlugin(t)
+	ctx := context.Background()
+
+	fakeBin := filepath.Join(root, "agy.exe")
+	_ = os.WriteFile(fakeBin, []byte("fake"), 0o755)
+	p.AgyBinaryOverride = fakeBin
+
+	var usageCalls, acpCalls, creditsCalls atomic.Int32
+	readProfileEmail := func(workDir string) string {
+		raw, err := os.ReadFile(filepath.Join(workDir, ".gemini", "antigravity-cli", agCLISessionFileName))
+		if err != nil {
+			return "unknown@gmail.com"
+		}
+		var doc map[string]any
+		_ = json.Unmarshal(raw, &doc)
+		if em, ok := doc["id_token_email"].(string); ok && em != "" {
+			return em
+		}
+		return "unknown@gmail.com"
+	}
+	p.AgyRunner = func(_ context.Context, _ string, args []string, workDir string, _ []string, _ []string) (process.CaptureResult, error) {
+		if len(args) > 0 && args[0] == "--version" {
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte("agy 1.5.25\n")}, nil
+		}
+		if len(args) > 0 && args[0] == "usage" {
+			usageCalls.Add(1)
+			em := readProfileEmail(workDir)
+			logPath := filepath.Join(workDir, ".gemini", "antigravity-cli", "cli.log")
+			_ = os.WriteFile(logPath, []byte("composite_token_storage.go:12 Using file-based token storage\nserver_oauth.go:99 applyAuthResult: email="+em+"\n"), 0o600)
+			out := `{"status":"SUCCESS","command":{"name":"/usage","data":{"groups":[{"buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":"2099-01-01T00:00:00Z"}]}]}}}`
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte(out)}, nil
+		}
+		if len(args) >= 2 && args[0] == "-p" && args[1] == "/credits" {
+			creditsCalls.Add(1)
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte(`{"status":"SUCCESS","command":{"name":"/credits","data":{"remaining_credits":88}}}`)}, nil
+		}
+		if len(args) >= 2 && args[0] == "acp" && args[1] == "--stdio" {
+			acpCalls.Add(1)
+			em := readProfileEmail(workDir)
+			logPath := filepath.Join(workDir, ".gemini", "antigravity-cli", "cli.log")
+			_ = os.WriteFile(logPath, []byte("composite_token_storage.go:12 Using file-based token storage\nserver_oauth.go:99 applyAuthResult: email="+em+"\n"), 0o600)
+			l1 := `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}`
+			l2 := `{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"availableModels":[{"modelId":"gemini-4-hydrogen-high","name":"Gemini 4 Hydrogen (High)"}]},"_meta":{"antigravity":{"tier":{"id":"g1-pro-tier","name":"Google AI Pro"}}}}}`
+			return process.CaptureResult{ExitCode: 0, Stdout: []byte(l1 + "\n" + l2 + "\n")}, nil
+		}
+		return process.CaptureResult{ExitCode: 1}, nil
+	}
+
+	_, _, err := rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "ag_e2e_1", Platform: PlatformID, Identity: "e2e1@gmail.com", SetActive: true,
+		CredentialsSealed: p.sealCredentials(Credentials{AccessToken: "at", RefreshToken: "1//rt1"}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = rt.Repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
+		ID: "ag_e2e_2", Platform: PlatformID, Identity: "e2e2@gmail.com",
+		CredentialsSealed: p.sealCredentials(Credentials{AccessToken: "at2", RefreshToken: "1//rt2"}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reg := &agTestRPCReg{handlers: make(map[string]func(context.Context, json.RawMessage) (any, error))}
+	// 适配 runtime.RegisterRPC 接口 (contract.RPCRegistrar)
+	rt.RegisterRPC(&agContractAdapter{reg}, runtime.RPCDeps{})
+
+	// 1. 默认关闭后台全池巡检与切回前台刷新：均产生 0 次 CLI 调用
+	rt.Automation.RefreshAllBackground(ctx)
+	rt.Automation.RefreshActiveAccountsOnly(ctx)
+	if _, err := reg.handlers["ai.refreshActiveOnForeground"](ctx, json.RawMessage(`{"scope":"all"}`)); err != nil {
+		t.Fatalf("ai.refreshActiveOnForeground: %v", err)
+	}
+	if usageCalls.Load() != 0 || acpCalls.Load() != 0 || creditsCalls.Load() != 0 {
+		t.Fatalf("expected 0 CLI calls during default background/foreground cycles, got usage=%d acp=%d credits=%d",
+			usageCalls.Load(), acpCalls.Load(), creditsCalls.Load())
+	}
+
+	// 2. 点击「全部刷新」(ai.refreshAll)：仅走 agy usage --json，0 ACP / 0 credits
+	if _, err := reg.handlers["ai.refreshAll"](ctx, json.RawMessage(`{"scope":"antigravity"}`)); err != nil {
+		t.Fatalf("ai.refreshAll: %v", err)
+	}
+	rt.BackgroundWG().Wait()
+	if usageCalls.Load() != 2 || acpCalls.Load() != 0 || creditsCalls.Load() != 0 {
+		t.Fatalf("expected ai.refreshAll to run 2 usage calls with 0 acp/credits, got usage=%d acp=%d credits=%d",
+			usageCalls.Load(), acpCalls.Load(), creditsCalls.Load())
+	}
+
+	// 3. 单卡手动刷新 (ai.refreshAccount)：同步更新 Tier、模型列表与 Credits
+	if _, err := reg.handlers["ai.refreshAccount"](ctx, json.RawMessage(`{"platform":"antigravity","id":"ag_e2e_1","force":true}`)); err != nil {
+		t.Fatalf("ai.refreshAccount: %v", err)
+	}
+	rt.BackgroundWG().Wait()
+	if usageCalls.Load() != 3 || acpCalls.Load() != 1 || creditsCalls.Load() != 1 {
+		t.Fatalf("expected single-card manual refresh to run usage+acp+credits, got usage=%d acp=%d credits=%d",
+			usageCalls.Load(), acpCalls.Load(), creditsCalls.Load())
+	}
+	got, _, _ := rt.Repo.GetAccount(ctx, PlatformID, "ag_e2e_1")
+	q := decodeQuota(got)
+	if q == nil || q.SubscriptionTier != "PRO" || len(q.Models) != 1 || len(q.Credits) != 1 || q.Credits[0].Amount != "88" {
+		t.Fatalf("expected PRO tier + 1 model + 88 credits after single-card manual refresh, got %+v", q)
+	}
+}
+
+type agContractAdapter struct {
+	inner *agTestRPCReg
+}
+
+func (a *agContractAdapter) Register(method string, handler contract.HandlerFunc) {
+	a.inner.Register(method, func(ctx context.Context, params json.RawMessage) (any, error) {
+		return handler(ctx, params)
+	})
+}
+func (a *agContractAdapter) RegisterHTTPHandler(p string, h http.HandlerFunc) {
+	a.inner.RegisterHTTPHandler(p, h)
+}
+func (a *agContractAdapter) CheckAuth(r *http.Request) bool { return a.inner.CheckAuth(r) }
+func (a *agContractAdapter) BaseURL() string              { return a.inner.BaseURL() }
+func (a *agContractAdapter) AllowCORSHeaders(h ...string) { a.inner.AllowCORSHeaders(h...) }

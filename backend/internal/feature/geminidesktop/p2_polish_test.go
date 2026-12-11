@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"mote/backend/internal/ai/hostenv"
 	airuntime "mote/backend/internal/ai/runtime"
@@ -198,5 +199,56 @@ func TestGeminiDesktopTierProjectionAndCockpitAliases(t *testing.T) {
 	pl := decodePayload(spi.StoredAccount{Payload: cmd.Payload})
 	if pl.PlanType != "TIER2" || !pl.IsWorkspace {
 		t.Fatalf("expected plan_tier=TIER2 & IsWorkspace=true, got %+v", pl)
+	}
+}
+
+func TestGeminiDesktopDefaultAutoRefreshDisabledAndPacing(t *testing.T) {
+	p := New()
+	desc := p.Descriptor()
+	if !desc.DefaultAutoRefreshDisabled {
+		t.Fatalf("expected DefaultAutoRefreshDisabled=true on geminidesktop descriptor")
+	}
+	if p.RefreshMaxConcurrency() != 1 {
+		t.Fatalf("expected RefreshMaxConcurrency=1, got %d", p.RefreshMaxConcurrency())
+	}
+	minJ, maxJ := p.RefreshSpacingMs()
+	if minJ < 2000 || maxJ < minJ {
+		t.Fatalf("expected RefreshSpacingMs >= 2000ms, got (%d, %d)", minJ, maxJ)
+	}
+
+	rs := spi.DefaultGlobalAISettings().RefreshStrategy
+	if spi.IsPlatformAutoRefreshEnabledForDescriptor(rs, desc) {
+		t.Fatalf("expected geminidesktop auto refresh disabled by default in hybrid mode")
+	}
+	rs.Mode = "custom"
+	rs.PlatformAutoRefresh = map[string]bool{PlatformID: true}
+	if !spi.IsPlatformAutoRefreshEnabledForDescriptor(rs, desc) {
+		t.Fatalf("expected geminidesktop auto refresh enabled when explicitly opted in under custom mode")
+	}
+
+	nowMs := int64(1_800_000_000_000)
+	fullAcc := spi.StoredAccount{
+		ID:              "gd_full",
+		Platform:        PlatformID,
+		LastRefreshedAt: nowMs - 2*3600*1000,
+		Quota:           hostenv.MustMarshalJSON(Quota{HasUsage: true, RemainingPercent: 100}),
+	}
+	// 注：ShouldAutoRefreshAccount 使用 time.Now()，故以相对当前时间构造 LastRefreshedAt
+	nowReal := time.Now().UnixMilli()
+	fullAcc.LastRefreshedAt = nowReal - 2*3600*1000
+	if p.ShouldAutoRefreshAccount(spi.WithAutoRefreshSource(context.Background(), spi.RefreshSourceBackground), fullAcc, false) {
+		t.Fatalf("expected 100%% idle geminidesktop account skipped within 12h")
+	}
+	recentPartial := spi.StoredAccount{
+		ID:              "gd_recent",
+		Platform:        PlatformID,
+		LastRefreshedAt: nowReal - 20*60*1000,
+		Quota:           hostenv.MustMarshalJSON(Quota{HasUsage: true, RemainingPercent: 60}),
+	}
+	if p.ShouldAutoRefreshAccount(spi.WithAutoRefreshSource(context.Background(), spi.RefreshSourceBackground), recentPartial, false) {
+		t.Fatalf("expected <60m cooldown enforced in background")
+	}
+	if !p.ShouldAutoRefreshAccount(spi.WithAutoRefreshSource(context.Background(), spi.RefreshSourceManualAll), recentPartial, true) {
+		t.Fatalf("expected manual_all force=true allowed")
 	}
 }

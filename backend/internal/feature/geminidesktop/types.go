@@ -122,9 +122,10 @@ func (p *Plugin) Descriptor() spi.PlatformDescriptor {
 		Subtitle:        "Gemini Desktop (macOS 原生容器切号) + 跨平台 RobinService 5h/周限/AI Credits 实时额度监控",
 		Order:           120,
 		DefaultPinned:   false,
-		SupportsOAuth:   true,
-		SupportsCheckin: false,
-		SupportsMulti:   false,
+		SupportsOAuth:              true,
+		SupportsCheckin:            false,
+		SupportsMulti:              false,
+		DefaultAutoRefreshDisabled: true,
 		PathKeys: []spi.PathKeySpec{
 			{Key: PlatformID, Label: "Gemini Desktop 应用路径"},
 		},
@@ -300,11 +301,50 @@ func (p *Plugin) ProjectSummary(accs []spi.StoredAccount, activeID string, nowMs
 	})
 }
 
-func (p *Plugin) ShouldAutoRefreshAccount(_ context.Context, acc spi.StoredAccount, force bool) bool {
+const (
+	gdBackgroundRefreshMinIntervalMs = 60 * 60 * 1000
+	gdForegroundRefreshMinIntervalMs = 15 * 60 * 1000
+	gdIdleFullSkipIntervalMs         = 12 * 60 * 60 * 1000
+)
+
+func (p *Plugin) RefreshMaxConcurrency() int { return 1 }
+
+func (p *Plugin) RefreshSpacingMs() (int, int) { return 2000, 4500 }
+
+func (p *Plugin) ShouldAutoRefreshAccount(ctx context.Context, acc spi.StoredAccount, force bool) bool {
 	if force {
 		return true
 	}
-	return !acc.RequiresReauth && acc.Status != "disabled" && acc.Status != "banned"
+	if acc.RequiresReauth || acc.Status == "disabled" || acc.Status == "banned" {
+		return false
+	}
+	src := spi.AutoRefreshSource(ctx)
+	if src == spi.RefreshSourceBackground || src == spi.RefreshSourceActiveOnly || src == spi.RefreshSourceForeground {
+		nowMs := time.Now().UnixMilli()
+		if acc.LastRefreshedAt > 0 {
+			minGap := int64(gdBackgroundRefreshMinIntervalMs)
+			if src == spi.RefreshSourceForeground {
+				minGap = int64(gdForegroundRefreshMinIntervalMs)
+			}
+			if nowMs-acc.LastRefreshedAt < minGap {
+				return false
+			}
+			q := decodeQuota(acc)
+			if q != nil && q.HasUsage && q.RemainingPercent >= 100 && nowMs-acc.LastRefreshedAt < gdIdleFullSkipIntervalMs {
+				if src == spi.RefreshSourceForeground {
+					return false
+				}
+				activeID := ""
+				if p.svc.Store != nil {
+					activeID = p.svc.Store.GetActiveAccountID(ctx)
+				}
+				if activeID == "" || acc.ID != activeID {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func (p *Plugin) FormatTaskbarQuota(base contract.TaskbarAIPlatformQuota, active spi.StoredAccount, _ spi.AccountProjection, _ int64) contract.TaskbarAIPlatformQuota {

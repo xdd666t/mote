@@ -127,6 +127,7 @@ func (r *Runtime) TriggerRefreshAll(ctx context.Context, scope string) {
 	sc := strings.ToLower(strings.TrimSpace(scope))
 	nowMs := time.Now().UnixMilli()
 	var targets []automation.RefreshTarget
+	manualAllCtx := spi.WithAutoRefreshSource(ctx, spi.RefreshSourceManualAll)
 	for _, plug := range r.AllPlugins() {
 		plat := plug.Descriptor().ID
 		if sc != "" && sc != "all" && sc != plat {
@@ -139,7 +140,7 @@ func (r *Runtime) TriggerRefreshAll(ctx context.Context, scope string) {
 			if !proj.CanRefresh {
 				continue
 			}
-			if hasFilter && !rf.ShouldAutoRefreshAccount(ctx, a, true) {
+			if hasFilter && !rf.ShouldAutoRefreshAccount(manualAllCtx, a, true) {
 				continue
 			}
 			targets = append(targets, automation.RefreshTarget{

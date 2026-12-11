@@ -16,22 +16,8 @@ func (p *Plugin) ResolveEventModelGroup(model string) string {
 	return eventPoolKey(model)
 }
 
-func (p *Plugin) ShouldAutoRefreshAccount(_ context.Context, acc spi.StoredAccount, force bool) bool {
-	pl := decodePayload(acc)
-	if pl.PendingOAuth {
-		return false
-	}
-	if !force {
-		if acc.RequiresReauth || acc.Status == "disabled" || acc.Status == "banned" {
-			return false
-		}
-		if strings.EqualFold(pl.ErrorReason, "ACCOUNT_DISABLED") ||
-			strings.EqualFold(pl.ErrorReason, "INVALID_GRANT") ||
-			pl.QuotaErrorCode == 403 {
-			return false
-		}
-	}
-	return true
+func (p *Plugin) ShouldAutoRefreshAccount(ctx context.Context, acc spi.StoredAccount, force bool) bool {
+	return p.shouldAllowAGAutoRefresh(ctx, acc, force)
 }
 
 func (p *Plugin) ResolveActiveQuotaCycle(_ context.Context, acc spi.StoredAccount, nowMs int64) (int64, int64, int64, bool) {
@@ -455,7 +441,10 @@ func (p *Plugin) ClearLiveQuota(_ context.Context, acc spi.StoredAccount) (json.
 	return hostenv.MustMarshalJSON(q), true
 }
 
-func (p *Plugin) FindResetDueWindow(_ context.Context, acc spi.StoredAccount, nowMs int64, graceMs int64) (string, int64, bool) {
+func (p *Plugin) FindResetDueWindow(ctx context.Context, acc spi.StoredAccount, nowMs int64, graceMs int64) (string, int64, bool) {
+	if !p.loadSettings(ctx).BackgroundPoolRefresh {
+		return "", 0, false
+	}
 	q := decodeQuota(acc)
 	if q == nil || q.IsForbidden || len(q.Buckets) == 0 {
 		return "", 0, false

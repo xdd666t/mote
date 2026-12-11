@@ -502,6 +502,42 @@ describe("@mote/ai-workbench", () => {
     clearAIPlatformPlugins();
   });
 
+  it("keeps defaultAutoRefreshDisabled platforms unchecked by default in hybrid mode", async () => {
+    const optOutDesc: PlatformDescriptor = {
+      ...MOCK_DESC,
+      id: "optout",
+      displayName: "OptOut Platform",
+      defaultAutoRefreshDisabled: true,
+    };
+    const onSaveGlobal = vi.fn(async () => {});
+    render(
+      <QuotaRefreshStrategyDialog
+        open
+        catalog={[MOCK_DESC, optOutDesc]}
+        settings={MOCK_SNAP.globalSettings}
+        onClose={() => {}}
+        onSaveGlobal={onSaveGlobal}
+      />,
+    );
+
+    const optOutSwitch = screen.getByRole("switch", { name: "启用 OptOut Platform 自动刷新" });
+    expect(optOutSwitch.getAttribute("aria-checked")).toBe("false");
+    const demoSwitch = screen.getByRole("switch", { name: "启用 Demo AI 自动刷新" });
+    expect(demoSwitch.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByTestId("qrs-save-btn"));
+    await waitFor(() => {
+      expect(onSaveGlobal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          refreshStrategy: expect.objectContaining({
+            mode: "hybrid",
+            platformAutoRefresh: { demo: true, optout: false },
+          }),
+        }),
+      );
+    });
+  });
+
   it("refreshes AccountMetaDialog draft state when reopened for the same account after props update", () => {
     const baseProps = {
       account: { ...MOCK_ACC, notes: "initial-note" },

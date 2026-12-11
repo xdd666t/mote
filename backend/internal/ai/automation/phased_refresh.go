@@ -71,6 +71,7 @@ func (c *Coordinator) LaunchPhasedRefresh(kind string, visibleTargets, hiddenTar
 	c.spawn(func() {
 		runtimeCtx, done := c.registerRefreshTask(runCtx, taskID)
 		defer done()
+		runtimeCtx = spi.WithQuotaOnlyRefresh(runtimeCtx)
 		c.runPhasedOrderedRefreshSync(runtimeCtx, taskID, kind, visCopy, hidCopy, force)
 	})
 	return taskID
@@ -153,6 +154,11 @@ func (c *Coordinator) runPhasedOrderedRefreshSync(
 
 		aborted := false
 		runPlat := func(list []RefreshTarget) {
+			platID := ""
+			if len(list) > 0 {
+				platID = list[0].Platform
+			}
+			_, minMs, maxMs := c.resolveRefreshPacing(platID, false)
 			for idx, tk := range list {
 				if ctx.Err() != nil {
 					mu.Lock()
@@ -160,7 +166,7 @@ func (c *Coordinator) runPhasedOrderedRefreshSync(
 					mu.Unlock()
 					return
 				}
-				if idx > 0 && c.env != nil && !c.env.SleepWithJitter(ctx, 250, 600) {
+				if idx > 0 && c.env != nil && maxMs > 0 && !c.env.SleepWithJitter(ctx, minMs, maxMs) {
 					mu.Lock()
 					aborted = true
 					mu.Unlock()

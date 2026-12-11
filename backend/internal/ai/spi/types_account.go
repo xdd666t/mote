@@ -34,10 +34,11 @@ type PlatformDescriptor struct {
 	SupportsUsage   bool          `json:"supportsUsage"`
 	SupportsLive    bool          `json:"supportsLive"`
 	SupportsMulti         bool          `json:"supportsMulti"`
-	SupportsWakeup        bool          `json:"supportsWakeup"`
-	SupportsTaskResume    bool          `json:"supportsTaskResume,omitempty"`
-	AutoSwitchUnsupported bool          `json:"autoSwitchUnsupported,omitempty"`
-	Partitions            []PathKeySpec `json:"partitions,omitempty"`
+	SupportsWakeup             bool          `json:"supportsWakeup"`
+	SupportsTaskResume         bool          `json:"supportsTaskResume,omitempty"`
+	AutoSwitchUnsupported      bool          `json:"autoSwitchUnsupported,omitempty"`
+	DefaultAutoRefreshDisabled bool          `json:"defaultAutoRefreshDisabled,omitempty"`
+	Partitions                 []PathKeySpec `json:"partitions,omitempty"`
 	PathKeys        []PathKeySpec `json:"pathKeys,omitempty"`
 }
 

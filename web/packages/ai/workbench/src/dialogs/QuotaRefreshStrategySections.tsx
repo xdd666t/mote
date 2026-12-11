@@ -8,9 +8,23 @@ import {
 } from "@mote/ai-sdk";
 import { isPlatformLiveEnabled, PillRow, ToggleRow } from "../panels/QuotaRefreshLocalSection";
 
-export function isPlatformAutoEnabled(strategy: QuotaRefreshStrategySettings, id: string): boolean {
-  const v = strategy.platformAutoRefresh?.[id];
-  return v === undefined ? true : v;
+export function isPlatformAutoEnabled(
+  strategy: QuotaRefreshStrategySettings,
+  target: string | PlatformDescriptor,
+): boolean {
+  if (strategy.mode === "manual_only") return false;
+  if (typeof target === "string") {
+    const v = strategy.platformAutoRefresh?.[target];
+    return v === undefined ? true : v;
+  }
+  if (
+    target.defaultAutoRefreshDisabled &&
+    (strategy.mode === "hybrid" || strategy.mode === "local_first")
+  ) {
+    return false;
+  }
+  const v = strategy.platformAutoRefresh?.[target.id];
+  return v === undefined ? !target.defaultAutoRefreshDisabled : v;
 }
 
 function buildTagsForPlatform(desc: PlatformDescriptor): readonly string[] {
@@ -145,7 +159,7 @@ export const GlobalRemoteSection: React.FC<{
       </div>
       <div className="grid grid-cols-2 gap-2">
         {catalog.map((p) => {
-          const enabled = isPlatformAutoEnabled(strategy, p.id);
+          const enabled = isPlatformAutoEnabled(strategy, p);
           const tags = buildTagsForPlatform(p);
           return (
             <div
@@ -219,7 +233,7 @@ export const PlatformSpecificSection: React.FC<{
   const desc = catalog.find((p) => p.id === selectedPlatform) ?? catalog[0];
   if (!desc) return null;
   const plugin = getAIPlatformPlugin(desc.id);
-  const autoEnabled = isPlatformAutoEnabled(strategy, desc.id);
+  const autoEnabled = isPlatformAutoEnabled(strategy, desc);
   const liveEnabled = isPlatformLiveEnabled(strategy, desc.id);
   const transportDesc =
     plugin?.refreshTransportDesc ??
@@ -233,7 +247,7 @@ export const PlatformSpecificSection: React.FC<{
       <div className="flex flex-wrap items-center gap-1.5">
         {catalog.map((p) => {
           const active = desc.id === p.id;
-          const platOn = isPlatformAutoEnabled(strategy, p.id);
+          const platOn = isPlatformAutoEnabled(strategy, p);
           return (
             <button
               key={p.id}

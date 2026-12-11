@@ -75,15 +75,17 @@ function buildPresetStrategy(
   mode: Exclude<QuotaRefreshMode, "custom">,
   catalog: readonly PlatformDescriptor[],
 ): QuotaRefreshStrategySettings {
+  const defaultOn: Record<string, boolean> = {};
   const allOn: Record<string, boolean> = {};
   const allOff: Record<string, boolean> = {};
   for (const p of catalog) {
+    defaultOn[p.id] = !p.defaultAutoRefreshDisabled;
     allOn[p.id] = true;
     allOff[p.id] = false;
   }
   const base = DefaultGlobalAISettings.refreshStrategy;
   if (mode === "hybrid") {
-    return { ...base, mode: "hybrid", platformAutoRefresh: allOn, platformLiveProjection: allOn };
+    return { ...base, mode: "hybrid", platformAutoRefresh: defaultOn, platformLiveProjection: allOn };
   }
   if (mode === "local_first") {
     return {
@@ -94,7 +96,7 @@ function buildPresetStrategy(
       foregroundRefreshEnabled: false,
       resetDueAutoVerify: true,
       localPollSeconds: 10,
-      platformAutoRefresh: allOn,
+      platformAutoRefresh: defaultOn,
       platformLiveProjection: allOn,
     };
   }
@@ -338,7 +340,7 @@ export const QuotaRefreshStrategyDialog: React.FC<QuotaRefreshStrategyDialogProp
   };
 
   const activeModeInfo = ModeMeta.find((m) => m.id === selectedMode) ?? ModeMeta[0]!;
-  const enabledPlatCount = catalog.filter((p) => isPlatformAutoEnabled(activeStrategy, p.id)).length;
+  const enabledPlatCount = catalog.filter((p) => isPlatformAutoEnabled(activeStrategy, p)).length;
   const currentPlatSettings =
     selectedMode === "custom"
       ? (dirtyPlatformSettings[selectedPlatform] ?? platformSettingsByPlatform[selectedPlatform] ?? {})

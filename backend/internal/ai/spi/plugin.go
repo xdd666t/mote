@@ -270,6 +270,12 @@ type RefreshFilterCapable interface {
 	ShouldAutoRefreshAccount(ctx context.Context, acc StoredAccount, force bool) bool
 }
 
+// RefreshPacingCapable 允许平台声明防风控刷新并发上限与同平台多账号间随机抖动间隔（零微内核硬编码）。
+type RefreshPacingCapable interface {
+	RefreshMaxConcurrency() int
+	RefreshSpacingMs() (minMs, maxMs int)
+}
+
 // UsageCycleCapable 允许平台向用量仪表盘提供活跃账号当前的真实配额重置周期。
 type UsageCycleCapable interface {
 	ResolveActiveQuotaCycle(ctx context.Context, acc StoredAccount, nowMs int64) (startMs, endMs, resetMs int64, ok bool)

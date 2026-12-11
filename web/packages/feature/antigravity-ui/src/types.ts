@@ -129,6 +129,7 @@ export const DefaultAntigravitySmartRefreshSettings: AntigravitySmartRefreshSett
 
 export interface AntigravitySettings {
   readonly smartRefresh?: AntigravitySmartRefreshSettings;
+  readonly backgroundPoolRefresh?: boolean;
   readonly syncIde?: boolean;
   readonly syncCli?: boolean;
 }

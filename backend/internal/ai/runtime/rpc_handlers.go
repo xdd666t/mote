@@ -112,6 +112,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 		sc := strings.ToLower(strings.TrimSpace(p.Scope))
 		nowMs := time.Now().UnixMilli()
 		var allTargets []automation.RefreshTarget
+		manualAllCtx := spi.WithAutoRefreshSource(ctx, spi.RefreshSourceManualAll)
 		for _, plug := range r.AllPlugins() {
 			plat := plug.Descriptor().ID
 			if sc != "" && sc != "all" && sc != plat {
@@ -124,7 +125,7 @@ func (r *Runtime) RegisterRPC(reg contract.RPCRegistrar, deps RPCDeps) {
 				if !proj.CanRefresh {
 					continue
 				}
-				if hasFilter && !rf.ShouldAutoRefreshAccount(ctx, a, force) {
+				if hasFilter && !rf.ShouldAutoRefreshAccount(manualAllCtx, a, force) {
 					continue
 				}
 				allTargets = append(allTargets, automation.RefreshTarget{

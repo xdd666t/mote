@@ -284,9 +284,9 @@ func (c *Coordinator) processLiveQuotaForPlatformScoped(ctx context.Context, plu
 	}
 	c.liveLog.LogDecision(strat.LocalCalcDebugLog, "trigger", plat, activeAcc.ID, acctLabel, triggerReason, 0, 0, 0, nowMs)
 
-	refreshCtx := ctx
+	refreshCtx := spi.WithQuotaOnlyRefresh(ctx)
 	if needsVerifyCooldown {
-		refreshCtx = spi.WithAutoVerifyRefresh(ctx)
+		refreshCtx = spi.WithAutoVerifyRefresh(refreshCtx)
 	}
 	if refErr := c.host.RefreshAccount(refreshCtx, plat, activeAcc.ID, false); refErr == nil {
 		if resetDueKey != "" {
@@ -395,6 +395,7 @@ func (c *Coordinator) RefreshActiveOnForeground(ctx context.Context, scope strin
 		activeID string
 	}
 	var targets []fgTarget
+	fgCheckCtx := spi.WithAutoRefreshSource(ctx, spi.RefreshSourceForeground)
 	for _, plug := range c.host.AllPlugins() {
 		plat := plug.Descriptor().ID
 		if sc != "" && sc != "all" && sc != plat {
@@ -417,6 +418,9 @@ func (c *Coordinator) RefreshActiveOnForeground(ctx context.Context, scope strin
 		if !plug.ProjectAccount(acc, nowMs).CanRefresh {
 			continue
 		}
+		if rf, hasFilter := plug.(spi.RefreshFilterCapable); hasFilter && !rf.ShouldAutoRefreshAccount(fgCheckCtx, acc, false) {
+			continue
+		}
 		if c.env != nil && c.env.RiskGuard != nil {
 			if ok, _ := c.env.RiskGuard.CanForegroundRefreshAccount(plat, activeID, now); !ok {
 				continue
@@ -428,8 +432,9 @@ func (c *Coordinator) RefreshActiveOnForeground(ctx context.Context, scope strin
 	if len(targets) == 0 {
 		return 0
 	}
+	fgRefreshCtx := spi.WithQuotaOnlyRefresh(ctx)
 	if len(targets) == 1 {
-		refErr := c.host.RefreshAccount(ctx, targets[0].plat, targets[0].activeID, false)
+		refErr := c.host.RefreshAccount(fgRefreshCtx, targets[0].plat, targets[0].activeID, false)
 		c.EvaluateAutoGuard(ctx, targets[0].plat)
 		if refErr == nil {
 			return 1
@@ -442,7 +447,7 @@ func (c *Coordinator) RefreshActiveOnForeground(ctx context.Context, scope strin
 	for _, t := range targets {
 		go func(item fgTarget) {
 			defer wg.Done()
-			if refErr := c.host.RefreshAccount(ctx, item.plat, item.activeID, false); refErr == nil {
+			if refErr := c.host.RefreshAccount(fgRefreshCtx, item.plat, item.activeID, false); refErr == nil {
 				refreshed.Add(1)
 			}
 			c.EvaluateAutoGuard(ctx, item.plat)

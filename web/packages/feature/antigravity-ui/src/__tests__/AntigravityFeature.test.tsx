@@ -31,6 +31,15 @@ describe("@mote/feature-antigravity-ui", () => {
     render(<div>{extra}</div>);
     expect(screen.getByTestId("antigravity-cli-only-notice").textContent).toContain("agy CLI");
     expect(screen.queryByRole("switch", { name: "Antigravity 仅使用官方 agy CLI 查额" })).toBeNull();
+    const bgCard = screen.getByTestId("antigravity-bg-pool-refresh-card");
+    expect(bgCard.textContent).toContain("默认关闭");
+    const bgSwitch = screen.getByRole("switch", { name: "允许 Antigravity 后台定时与切回前台巡检" });
+    expect(bgSwitch.getAttribute("aria-checked")).toBe("false");
+
+    const hybridPatch = antigravityAIPlugin.resolveRefreshPresetPatch?.("hybrid", { backgroundPoolRefresh: true });
+    expect(hybridPatch?.backgroundPoolRefresh).toBe(false);
+    const remotePatch = antigravityAIPlugin.resolveRefreshPresetPatch?.("remote_first", { backgroundPoolRefresh: false });
+    expect(remotePatch?.backgroundPoolRefresh).toBe(true);
   });
 
   it("applies redesigned conservative smart refresh presets and 180s floor", () => {

@@ -244,3 +244,170 @@ func TestBatchRefreshExecutesImmediatelyWithoutJitterDelay(t *testing.T) {
 		t.Fatalf("expected 4 refreshed accounts, got %v", host.refreshed)
 	}
 }
+
+type pacedMockPlugin struct {
+	mockAutoPlugin
+	defaultOff bool
+	filterFn   func(ctx context.Context, acc spi.StoredAccount, force bool) bool
+	inFlight   int32
+	maxSeen    int32
+	mu         sync.Mutex
+	seenSources []string
+	seenQuotaOnly []bool
+}
+
+func (p *pacedMockPlugin) Descriptor() spi.PlatformDescriptor {
+	return spi.PlatformDescriptor{
+		ID:                         p.id,
+		DisplayName:                p.id,
+		SupportsLive:               true,
+		DefaultAutoRefreshDisabled: p.defaultOff,
+	}
+}
+func (p *pacedMockPlugin) RefreshMaxConcurrency() int { return 1 }
+func (p *pacedMockPlugin) RefreshSpacingMs() (int, int) { return 2000, 4500 }
+func (p *pacedMockPlugin) ShouldAutoRefreshAccount(ctx context.Context, acc spi.StoredAccount, force bool) bool {
+	p.mu.Lock()
+	p.seenSources = append(p.seenSources, spi.AutoRefreshSource(ctx))
+	p.mu.Unlock()
+	if p.filterFn != nil {
+		return p.filterFn(ctx, acc, force)
+	}
+	return true
+}
+
+func TestRefreshPacingQuotaOnlyContextAndDefaultAutoRefreshDisabled(t *testing.T) {
+	repo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatalf("new repo: %v", err)
+	}
+	defer repo.Close()
+	ctx := context.Background()
+
+	paced := &pacedMockPlugin{
+		mockAutoPlugin: mockAutoPlugin{id: "guarded"},
+		defaultOff:     true,
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var quotaOnlyFlags []bool
+	var activeConcurrent int
+	var maxConcurrent int
+
+	type customHost struct {
+		*mockAutoHost
+	}
+	baseHost := &mockAutoHost{plugins: map[string]spi.PlatformPlugin{"guarded": paced}}
+	wrappedHost := struct {
+		*mockAutoHost
+	}{baseHost}
+	_ = customHost{baseHost}
+	_ = wrappedHost
+
+	// 使用自定义 HostPort 验证 RefreshAccount 收到 QuotaOnlyRefresh 且 batch_refresh 严格单线程串行
+	h := &pacingTestHost{
+		plugins: map[string]spi.PlatformPlugin{"guarded": paced},
+		onRefresh: func(rCtx context.Context, _ string, _ string) {
+			mu.Lock()
+			activeConcurrent++
+			if activeConcurrent > maxConcurrent {
+				maxConcurrent = activeConcurrent
+			}
+			quotaOnlyFlags = append(quotaOnlyFlags, spi.IsQuotaOnlyRefresh(rCtx))
+			mu.Unlock()
+			time.Sleep(15 * time.Millisecond)
+			mu.Lock()
+			activeConcurrent--
+			mu.Unlock()
+		},
+	}
+
+	env := &hostenv.Env{
+		AppPaths:  foundation.AppPaths{DataDir: t.TempDir()},
+		Isolated:  true,
+		RiskGuard: hostenv.NewRiskGuardState(),
+	}
+	coord := NewCoordinator(repo, env, h, ctx, &wg)
+
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{ID: "g1", Platform: "guarded", Identity: "g1@test", SetActive: true})
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{ID: "g2", Platform: "guarded", Identity: "g2@test"})
+	_, _, _ = repo.UpsertAccount(ctx, spi.UpsertAccountCmd{ID: "g3", Platform: "guarded", Identity: "g3@test"})
+
+	// 1. DefaultAutoRefreshDisabled=true 在默认 hybrid 模式下自动跳过后台巡检与前台自动刷新（含旧库显式存 true 的场景）
+	gs := spi.DefaultGlobalAISettings()
+	gs.RefreshStrategy.Mode = "hybrid"
+	gs.RefreshStrategy.PlatformAutoRefresh = map[string]bool{"guarded": true}
+	_ = repo.SaveGlobalSettings(ctx, gs)
+
+	coord.RefreshAllBackground(ctx)
+	if got := coord.RefreshActiveOnForeground(ctx, "all"); got != 0 {
+		t.Fatalf("expected DefaultAutoRefreshDisabled platform skipped on foreground in hybrid mode, got %d", got)
+	}
+	mu.Lock()
+	if len(quotaOnlyFlags) != 0 {
+		t.Fatalf("expected 0 automatic refreshes for DefaultAutoRefreshDisabled in hybrid mode, got %d", len(quotaOnlyFlags))
+	}
+	mu.Unlock()
+
+	// 2. 切换为 custom 并显式启用后：前台刷新携带 RefreshSourceForeground 且强制传递 QuotaOnlyRefresh
+	gs.RefreshStrategy.Mode = "custom"
+	gs.RefreshStrategy.PlatformAutoRefresh = map[string]bool{"guarded": true}
+	_ = repo.SaveGlobalSettings(ctx, gs)
+	if got := coord.RefreshActiveOnForeground(ctx, "guarded"); got != 1 {
+		t.Fatalf("expected 1 foreground refresh when explicitly enabled in custom mode, got %d", got)
+	}
+	paced.mu.Lock()
+	if len(paced.seenSources) == 0 || paced.seenSources[len(paced.seenSources)-1] != spi.RefreshSourceForeground {
+		t.Fatalf("expected RefreshSourceForeground passed to ShouldAutoRefreshAccount, got %v", paced.seenSources)
+	}
+	paced.mu.Unlock()
+
+	// 3. batch_refresh 对实现 RefreshPacingCapable (MaxConcurrency=1) 的平台严格串行执行并携带 QuotaOnlyRefresh
+	coord.LaunchAsyncRefreshTargets("batch_refresh", []RefreshTarget{
+		{Platform: "guarded", AccountID: "g1"},
+		{Platform: "guarded", AccountID: "g2"},
+		{Platform: "guarded", AccountID: "g3"},
+	}, true)
+	wg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if maxConcurrent != 1 {
+		t.Fatalf("expected batch_refresh max concurrency=1 for paced plugin, got %d", maxConcurrent)
+	}
+	if len(quotaOnlyFlags) != 4 {
+		t.Fatalf("expected 4 total refreshes (1 foreground + 3 batch), got %d", len(quotaOnlyFlags))
+	}
+	for i, qOnly := range quotaOnlyFlags {
+		if !qOnly {
+			t.Fatalf("expected QuotaOnlyRefresh=true on automated/batch call #%d", i)
+		}
+	}
+}
+
+type pacingTestHost struct {
+	plugins   map[string]spi.PlatformPlugin
+	onRefresh func(ctx context.Context, plat, id string)
+}
+
+func (h *pacingTestHost) AllPlugins() []spi.PlatformPlugin {
+	out := make([]spi.PlatformPlugin, 0, len(h.plugins))
+	for _, p := range h.plugins {
+		out = append(out, p)
+	}
+	return out
+}
+func (h *pacingTestHost) Plugin(id string) (spi.PlatformPlugin, bool) { p, ok := h.plugins[id]; return p, ok }
+func (h *pacingTestHost) RefreshAccount(ctx context.Context, plat, id string, _ bool) error {
+	if h.onRefresh != nil {
+		h.onRefresh(ctx, plat, id)
+	}
+	return nil
+}
+func (h *pacingTestHost) SwitchAccount(context.Context, string, string, spi.SwitchOptions) (spi.SwitchResult, error) {
+	return spi.SwitchResult{}, nil
+}
+func (h *pacingTestHost) NotifyPlatformChanged(string)              {}
+func (h *pacingTestHost) InvalidateReconcileCache()                 {}
+func (h *pacingTestHost) ReconcilePlatform(context.Context, string) {}
+func (h *pacingTestHost) BroadcastProgress(spi.ProgressEvent)       {}
