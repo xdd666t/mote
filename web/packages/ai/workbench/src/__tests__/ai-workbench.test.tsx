@@ -4,6 +4,7 @@ import { AppEnvironmentProvider, type BackendClient } from "@mote/app-desktop-ip
 import type { OperationTraceManager } from "@mote/core-persistence";
 import {
   clearAIPlatformPlugins,
+  DefaultGlobalAISettings,
   registerAIPlatformPlugin,
   type OverviewSnapshot,
   type PlatformDescriptor,
@@ -112,8 +113,8 @@ const MOCK_SNAP: PlatformSnapshot = {
     autoBackup: { enabled: false, intervalHours: 24, retentionDays: 7, maxCount: 10, format: "vault" },
     refreshStrategy: {
       mode: "hybrid",
-      activeRefreshMinutes: 10,
-      autoRefreshMinutes: 30,
+      activeRefreshMinutes: 0,
+      autoRefreshMinutes: 0,
       foregroundRefreshEnabled: true,
       quietHoursEnabled: false,
       quietHoursStart: "23:00",
@@ -491,6 +492,7 @@ describe("@mote/ai-workbench", () => {
     );
 
     fireEvent.click(screen.getByTestId("qrs-mode-remote_first"));
+    fireEvent.click(screen.getByRole("button", { name: "已知晓风险，确认切换" }));
     fireEvent.click(screen.getByTestId("qrs-save-btn"));
 
     await waitFor(() => {
@@ -1911,5 +1913,82 @@ describe("@mote/ai-workbench", () => {
     } finally {
       clearAIPlatformPlugins();
     }
+  });
+
+  it("defaults scheduled polling intervals to 0 and guards turning them on behind risk confirmation dialogs", async () => {
+    expect(DefaultGlobalAISettings.refreshStrategy.activeRefreshMinutes).toBe(0);
+    expect(DefaultGlobalAISettings.refreshStrategy.autoRefreshMinutes).toBe(0);
+    expect(DefaultGlobalAISettings.scheduledPollingResetV1).toBe(true);
+
+    const onSaveGlobal = vi.fn(async () => {});
+    render(
+      <QuotaRefreshStrategyDialog
+        open
+        catalog={[MOCK_DESC]}
+        settings={DefaultGlobalAISettings}
+        onClose={() => {}}
+        onSaveGlobal={onSaveGlobal}
+      />,
+    );
+
+    // 默认混合模式下两项定时刷新均为「关闭」
+    expect(screen.getByTestId("qrs-active-interval-0").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("qrs-auto-interval-0").getAttribute("aria-checked")).toBe("true");
+
+    // 1. 尝试切到「远端优先」预设 -> 弹出风险警告，取消后保持在混合模式
+    fireEvent.click(screen.getByTestId("qrs-mode-remote_first"));
+    expect(screen.getByText("风险警告：切换至「远端优先」模式")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(screen.getByTestId("qrs-mode-hybrid").getAttribute("aria-checked")).toBe("true");
+
+    // 2. 切入「自定义」后两项仍默认关闭；点击 15m 弹出风险警告，取消保持关闭，确认后生效
+    fireEvent.click(screen.getByTestId("qrs-mode-custom"));
+    expect(screen.getByTestId("qrs-active-interval-0").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("qrs-auto-interval-0").getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByTestId("qrs-active-interval-15"));
+    expect(screen.getByText("风险警告：开启活跃账号定时刷新")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "保持关闭" }));
+    expect(screen.getByTestId("qrs-active-interval-0").getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByTestId("qrs-active-interval-15"));
+    fireEvent.click(screen.getByRole("button", { name: "已知晓风险，确认开启" }));
+    expect(screen.getByTestId("qrs-active-interval-15").getAttribute("aria-checked")).toBe("true");
+
+    // 已开启状态下调整间隔（15m -> 30m）及关闭（30m -> 0）不重复弹窗；再次从 0 开启需重新弹窗确认
+    fireEvent.click(screen.getByTestId("qrs-active-interval-30"));
+    expect(screen.queryByText("风险警告：开启活跃账号定时刷新")).toBeNull();
+    expect(screen.getByTestId("qrs-active-interval-30").getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByTestId("qrs-active-interval-0"));
+    expect(screen.getByTestId("qrs-active-interval-0").getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByTestId("qrs-active-interval-60"));
+    expect(screen.getByText("风险警告：开启活跃账号定时刷新")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "已知晓风险，确认开启" }));
+    expect(screen.getByTestId("qrs-active-interval-60").getAttribute("aria-checked")).toBe("true");
+
+    // 3. 点击全量账号池后台串行巡检 30m -> 弹出风险警告，取消保持关闭，确认后生效并可保存
+    fireEvent.click(screen.getByTestId("qrs-auto-interval-30"));
+    expect(screen.getByText("风险警告：开启全量账号池后台巡检")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "保持关闭" }));
+    expect(screen.getByTestId("qrs-auto-interval-0").getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByTestId("qrs-auto-interval-30"));
+    fireEvent.click(screen.getByRole("button", { name: "已知晓风险，确认开启" }));
+    expect(screen.getByTestId("qrs-auto-interval-30").getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(screen.getByTestId("qrs-save-btn"));
+    await waitFor(() => {
+      expect(onSaveGlobal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          refreshStrategy: expect.objectContaining({
+            mode: "custom",
+            activeRefreshMinutes: 60,
+            autoRefreshMinutes: 30,
+          }),
+        }),
+      );
+    });
   });
 });

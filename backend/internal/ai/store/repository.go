@@ -162,6 +162,24 @@ func (r *Repository) PutRawDocument(ctx context.Context, key, val string) error 
 	return err
 }
 
+func cloneRefreshStrategyMaps(rs spi.QuotaRefreshStrategySettings) spi.QuotaRefreshStrategySettings {
+	if rs.PlatformAutoRefresh != nil {
+		cp := make(map[string]bool, len(rs.PlatformAutoRefresh))
+		for k, v := range rs.PlatformAutoRefresh {
+			cp[k] = v
+		}
+		rs.PlatformAutoRefresh = cp
+	}
+	if rs.PlatformLiveProjection != nil {
+		cp := make(map[string]bool, len(rs.PlatformLiveProjection))
+		for k, v := range rs.PlatformLiveProjection {
+			cp[k] = v
+		}
+		rs.PlatformLiveProjection = cp
+	}
+	return rs
+}
+
 func cloneGlobalAISettings(in spi.GlobalAISettings) spi.GlobalAISettings {
 	out := in
 	if in.CustomClientPaths != nil {
@@ -170,17 +188,10 @@ func cloneGlobalAISettings(in spi.GlobalAISettings) spi.GlobalAISettings {
 			out.CustomClientPaths[k] = v
 		}
 	}
-	if in.RefreshStrategy.PlatformAutoRefresh != nil {
-		out.RefreshStrategy.PlatformAutoRefresh = make(map[string]bool, len(in.RefreshStrategy.PlatformAutoRefresh))
-		for k, v := range in.RefreshStrategy.PlatformAutoRefresh {
-			out.RefreshStrategy.PlatformAutoRefresh[k] = v
-		}
-	}
-	if in.RefreshStrategy.PlatformLiveProjection != nil {
-		out.RefreshStrategy.PlatformLiveProjection = make(map[string]bool, len(in.RefreshStrategy.PlatformLiveProjection))
-		for k, v := range in.RefreshStrategy.PlatformLiveProjection {
-			out.RefreshStrategy.PlatformLiveProjection[k] = v
-		}
+	out.RefreshStrategy = cloneRefreshStrategyMaps(in.RefreshStrategy)
+	if in.QuotaRefreshCustomProfile != nil {
+		prof := cloneRefreshStrategyMaps(*in.QuotaRefreshCustomProfile)
+		out.QuotaRefreshCustomProfile = &prof
 	}
 	return out
 }
@@ -200,10 +211,18 @@ func (r *Repository) GetGlobalSettings(ctx context.Context) spi.GlobalAISettings
 	def := spi.DefaultGlobalAISettings()
 	raw := r.GetPlatformSettings(ctx, spi.GlobalSettingsPlatformKey)
 	if len(raw) > 0 {
+		def.ScheduledPollingResetV1 = false
 		if err := json.Unmarshal(raw, &def); err != nil {
 			def = spi.DefaultGlobalAISettings()
+		} else {
+			migrated := spi.EnforceScheduledPollingResetV1(&def)
+			spi.NormalizeGlobalAISettings(&def)
+			if migrated {
+				if mRaw, mErr := json.Marshal(def); mErr == nil {
+					_ = r.SavePlatformSettings(ctx, spi.GlobalSettingsPlatformKey, mRaw)
+				}
+			}
 		}
-		spi.NormalizeGlobalAISettings(&def)
 	}
 	r.cacheMu.Lock()
 	r.globalSettingsVal = cloneGlobalAISettings(def)
@@ -213,6 +232,7 @@ func (r *Repository) GetGlobalSettings(ctx context.Context) spi.GlobalAISettings
 }
 
 func (r *Repository) SaveGlobalSettings(ctx context.Context, settings spi.GlobalAISettings) error {
+	settings.ScheduledPollingResetV1 = true
 	spi.NormalizeGlobalAISettings(&settings)
 	raw, err := json.Marshal(settings)
 	if err != nil {

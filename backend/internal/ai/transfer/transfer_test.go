@@ -524,3 +524,59 @@ func TestSyncBundleRoundTripInfraAndCustomPathsMerge(t *testing.T) {
 		t.Fatalf("account usage pref not restored via sync bundle: ok=%v pref=%+v", hasPref, dstPref)
 	}
 }
+
+func TestApplySyncBundleScheduledPollingMigrationV1(t *testing.T) {
+	ctx := context.Background()
+	repo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	vault, err := persistence.OpenSecretVault(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(repo, &hostenv.Env{Isolated: true, SecretVault: vault}, &mockTransferHost{}, ctx, nil)
+
+	// 1. 还原旧版未迁移备份：强制将定时轮询清零，避免旧备份重新打开高风控定时刷新
+	legacyGS := spi.GlobalAISettings{
+		DisplayCurrency: "USD",
+		PricingMode:     "standard",
+		RefreshStrategy: spi.QuotaRefreshStrategySettings{
+			Mode:                 "remote_first",
+			ActiveRefreshMinutes: 15,
+			AutoRefreshMinutes:   30,
+		},
+		QuotaRefreshCustomProfile: &spi.QuotaRefreshStrategySettings{
+			Mode:                 "custom",
+			ActiveRefreshMinutes: 30,
+			AutoRefreshMinutes:   120,
+		},
+	}
+	if err = svc.ApplySyncBundle(ctx, spi.PortableBundleV2{Schema: spi.BundleSchemaV2, GlobalSettings: &legacyGS}, "merge"); err != nil {
+		t.Fatalf("ApplySyncBundle legacy: %v", err)
+	}
+	gotLegacy := repo.GetGlobalSettings(ctx)
+	if !gotLegacy.ScheduledPollingResetV1 || gotLegacy.RefreshStrategy.Mode != "hybrid" ||
+		gotLegacy.RefreshStrategy.ActiveRefreshMinutes != 0 || gotLegacy.RefreshStrategy.AutoRefreshMinutes != 0 {
+		t.Fatalf("legacy sync bundle must reset scheduled polling, got %+v", gotLegacy)
+	}
+	if gotLegacy.QuotaRefreshCustomProfile.ActiveRefreshMinutes != 0 || gotLegacy.QuotaRefreshCustomProfile.AutoRefreshMinutes != 0 {
+		t.Fatalf("legacy sync bundle custom profile not cleared: %+v", gotLegacy.QuotaRefreshCustomProfile)
+	}
+
+	// 2. 还原已迁移后用户主动开启的备份：完整保留用户选择
+	optInGS := spi.DefaultGlobalAISettings()
+	optInGS.RefreshStrategy.Mode = "custom"
+	optInGS.RefreshStrategy.ActiveRefreshMinutes = 15
+	optInGS.RefreshStrategy.AutoRefreshMinutes = 60
+	if err = svc.ApplySyncBundle(ctx, spi.PortableBundleV2{Schema: spi.BundleSchemaV2, GlobalSettings: &optInGS}, "merge"); err != nil {
+		t.Fatalf("ApplySyncBundle opt-in: %v", err)
+	}
+	gotOptIn := repo.GetGlobalSettings(ctx)
+	if gotOptIn.RefreshStrategy.Mode != "custom" ||
+		gotOptIn.RefreshStrategy.ActiveRefreshMinutes != 15 ||
+		gotOptIn.RefreshStrategy.AutoRefreshMinutes != 60 {
+		t.Fatalf("migrated opt-in sync bundle must preserve intervals, got %+v", gotOptIn.RefreshStrategy)
+	}
+}

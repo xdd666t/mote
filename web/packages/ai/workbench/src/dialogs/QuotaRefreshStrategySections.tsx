@@ -1,12 +1,80 @@
 import React from "react";
-import { Info, ShieldCheck } from "lucide-react";
-import { MoteInput, MoteSwitch } from "@mote/core-design-system";
+import { Calculator, Cloud, Info, Layers, ShieldCheck, X } from "lucide-react";
+import { MoteInput, MoteSegmentedTabs, MoteSwitch } from "@mote/core-design-system";
 import {
   getAIPlatformPlugin,
   type PlatformDescriptor,
   type QuotaRefreshStrategySettings,
 } from "@mote/ai-sdk";
 import { isPlatformLiveEnabled, PillRow, ToggleRow } from "../panels/QuotaRefreshLocalSection";
+import {
+  ModeMeta,
+  type QuotaRefreshMode,
+  type QuotaRefreshStrategyTab,
+} from "./quotaRefreshStrategyMeta";
+
+export const QuotaRefreshStrategyHeader: React.FC<{
+  readonly tab: QuotaRefreshStrategyTab;
+  readonly selectedMode: QuotaRefreshMode;
+  readonly activeHint: string;
+  readonly onChangeTab: (next: QuotaRefreshStrategyTab) => void;
+  readonly onSelectMode: (next: QuotaRefreshMode) => void;
+  readonly onClose: () => void;
+}> = ({ tab, selectedMode, activeHint, onChangeTab, onSelectMode, onClose }) => (
+  <div
+    data-testid="qrs-dialog-header"
+    className="flex flex-wrap items-center justify-between gap-3 px-5 py-3"
+    style={{ borderBottom: "1px solid var(--mote-border)" }}
+  >
+    <MoteSegmentedTabs
+      variant="subtle"
+      value={tab}
+      onChange={onChangeTab}
+      items={[
+        { id: "global", label: "全局调度", icon: <Cloud size={13} /> },
+        { id: "platforms", label: "分平台配置", icon: <Layers size={13} /> },
+        { id: "local", label: "本地计算与日志", icon: <Calculator size={13} /> },
+      ]}
+    />
+    <div className="ml-auto flex shrink-0 items-center gap-1.5">
+      <div
+        role="radiogroup"
+        aria-label="刷新与推算综合策略模式"
+        title={activeHint}
+        className="inline-flex items-center gap-0.5 rounded-full p-0.5"
+        style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}
+      >
+        {ModeMeta.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            role="radio"
+            title={m.hint}
+            aria-checked={selectedMode === m.id}
+            data-testid={`qrs-mode-${m.id}`}
+            onClick={() => onSelectMode(m.id)}
+            className="mote-focus-ring h-6 rounded-full px-2 text-[11px] font-medium cursor-pointer transition-colors"
+            style={{
+              backgroundColor: selectedMode === m.id ? "var(--mote-accent-soft)" : "transparent",
+              color: selectedMode === m.id ? "var(--mote-accent)" : "var(--mote-text-secondary)",
+            }}
+          >
+            {m.shortLabel}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        aria-label="关闭弹窗"
+        onClick={onClose}
+        className="mote-focus-ring inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[8px] transition-colors hover:bg-[var(--mote-surface-subtle)]"
+        style={{ color: "var(--mote-text-secondary)" }}
+      >
+        <X size={16} />
+      </button>
+    </div>
+  </div>
+);
 
 export function isPlatformAutoEnabled(
   strategy: QuotaRefreshStrategySettings,
@@ -85,7 +153,7 @@ export const GlobalRemoteSection: React.FC<{
       />
       <PillRow
         title="全量账号池后台串行巡检（全平台）"
-        desc="严格单线程串行 + 随机抖动，自动跳过禁用与风控账号，推荐 30m 或关闭"
+        desc="严格单线程串行 + 随机抖动，自动跳过禁用与风控账号；默认关闭以降低风控，如需定时可设 ≥30m"
         ariaLabel="后台定时自动刷新间隔"
         options={[
           { val: 0, label: "关闭" },

@@ -120,3 +120,71 @@ func TestRepositoryProxyFingerprintAndHistory(t *testing.T) {
 		t.Fatalf("GetSwitchSnapshotSealed unexpected: ok=%v plat=%s sealed=%s", ok, plat, sealed)
 	}
 }
+
+func TestRepositoryGlobalSettingsScheduledPollingOneTimeMigration(t *testing.T) {
+	ctx := context.Background()
+	repo, err := NewRepository(nil, nil)
+	if err != nil {
+		t.Fatalf("NewRepository failed: %v", err)
+	}
+	defer repo.Close()
+
+	// 1. 全新库默认两项定时刷新均关闭
+	fresh := repo.GetGlobalSettings(ctx)
+	if fresh.RefreshStrategy.ActiveRefreshMinutes != 0 || fresh.RefreshStrategy.AutoRefreshMinutes != 0 || !fresh.ScheduledPollingResetV1 {
+		t.Fatalf("unexpected fresh global settings: %+v", fresh)
+	}
+
+	// 2. 模拟旧版数据库持久化（无 scheduledPollingResetV1 字段，且两项均已打开）
+	legacyJSON := json.RawMessage(`{
+		"privacyMode": true,
+		"displayCurrency": "CNY",
+		"pricingMode": "standard",
+		"refreshStrategy": {
+			"mode": "remote_first",
+			"activeRefreshMinutes": 15,
+			"autoRefreshMinutes": 30,
+			"foregroundRefreshEnabled": true
+		},
+		"quotaRefreshCustomProfile": {
+			"mode": "custom",
+			"activeRefreshMinutes": 30,
+			"autoRefreshMinutes": 60
+		}
+	}`)
+	if err = repo.SavePlatformSettings(ctx, spi.GlobalSettingsPlatformKey, legacyJSON); err != nil {
+		t.Fatalf("seed legacy settings failed: %v", err)
+	}
+
+	migrated := repo.GetGlobalSettings(ctx)
+	if !migrated.ScheduledPollingResetV1 || migrated.RefreshStrategy.Mode != "hybrid" ||
+		migrated.RefreshStrategy.ActiveRefreshMinutes != 0 || migrated.RefreshStrategy.AutoRefreshMinutes != 0 {
+		t.Fatalf("expected one-time migration reset to hybrid with 0/0, got %+v", migrated)
+	}
+	if migrated.QuotaRefreshCustomProfile == nil ||
+		migrated.QuotaRefreshCustomProfile.ActiveRefreshMinutes != 0 ||
+		migrated.QuotaRefreshCustomProfile.AutoRefreshMinutes != 0 {
+		t.Fatalf("expected custom profile intervals cleared once, got %+v", migrated.QuotaRefreshCustomProfile)
+	}
+	if !migrated.PrivacyMode || migrated.DisplayCurrency != "CNY" {
+		t.Fatalf("expected unrelated global settings preserved during migration: %+v", migrated)
+	}
+
+	// 校验已将 scheduledPollingResetV1=true 回写 SQLite；清空缓存后重读，且后续显式开启不会被再次清空
+	migrated.RefreshStrategy.Mode = "custom"
+	migrated.RefreshStrategy.ActiveRefreshMinutes = 15
+	migrated.RefreshStrategy.AutoRefreshMinutes = 60
+	if err = repo.SaveGlobalSettings(ctx, migrated); err != nil {
+		t.Fatalf("SaveGlobalSettings opt-in failed: %v", err)
+	}
+	repo.cacheMu.Lock()
+	repo.globalSettingsCached = false
+	repo.cacheMu.Unlock()
+
+	reloaded := repo.GetGlobalSettings(ctx)
+	if reloaded.RefreshStrategy.Mode != "custom" ||
+		reloaded.RefreshStrategy.ActiveRefreshMinutes != 15 ||
+		reloaded.RefreshStrategy.AutoRefreshMinutes != 60 {
+		t.Fatalf("expected explicit opt-in after migration to persist across reload, got %+v", reloaded.RefreshStrategy)
+	}
+}

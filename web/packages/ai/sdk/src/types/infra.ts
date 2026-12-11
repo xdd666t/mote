@@ -142,6 +142,7 @@ export interface GlobalAISettings {
   readonly quotaRefreshCustomProfile?: QuotaRefreshStrategySettings;
   readonly autoBackup: AutoBackupSettings;
   readonly wakeupRiskAccepted: boolean;
+  readonly scheduledPollingResetV1?: boolean;
 }
 
 export interface ProxyProbeResult {

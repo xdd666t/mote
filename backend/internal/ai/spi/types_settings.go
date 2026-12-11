@@ -232,18 +232,20 @@ type GlobalAISettings struct {
 	QuotaRefreshCustomProfile *QuotaRefreshStrategySettings `json:"quotaRefreshCustomProfile,omitempty"`
 	AutoBackup                AutoBackupSettings            `json:"autoBackup"`
 	WakeupRiskAccepted        bool                          `json:"wakeupRiskAccepted"`
+	ScheduledPollingResetV1   bool                          `json:"scheduledPollingResetV1,omitempty"`
 }
 
 func DefaultGlobalAISettings() GlobalAISettings {
 	return GlobalAISettings{
-		PrivacyMode:       false,
-		CustomClientPaths: map[string]string{},
-		DisplayCurrency:   "USD",
-		PricingMode:       "standard",
+		PrivacyMode:             false,
+		CustomClientPaths:       map[string]string{},
+		DisplayCurrency:         "USD",
+		PricingMode:             "standard",
+		ScheduledPollingResetV1: true,
 		RefreshStrategy: QuotaRefreshStrategySettings{
 			Mode:                     "hybrid",
 			ActiveRefreshMinutes:     0,
-			AutoRefreshMinutes:       30,
+			AutoRefreshMinutes:       0,
 			ForegroundRefreshEnabled: true,
 			QuietHoursEnabled:        false,
 			QuietHoursStart:          "00:00",
@@ -301,6 +303,25 @@ func NormalizeGlobalAISettings(s *GlobalAISettings) {
 	if s.AutoBackup.Format != "vault" && s.AutoBackup.Format != "encrypted" {
 		s.AutoBackup.Format = "vault"
 	}
+}
+
+// EnforceScheduledPollingResetV1 对旧版持久化或旧备份中的定时轮询配置执行一次性强制清零迁移，
+// 确保“当前活跃账号定时刷新”与“全量账号池后台串行巡检”默认均处于关闭状态。
+func EnforceScheduledPollingResetV1(s *GlobalAISettings) bool {
+	if s == nil || s.ScheduledPollingResetV1 {
+		return false
+	}
+	s.ScheduledPollingResetV1 = true
+	s.RefreshStrategy.ActiveRefreshMinutes = 0
+	s.RefreshStrategy.AutoRefreshMinutes = 0
+	if strings.EqualFold(strings.TrimSpace(s.RefreshStrategy.Mode), "remote_first") {
+		s.RefreshStrategy.Mode = "hybrid"
+	}
+	if s.QuotaRefreshCustomProfile != nil {
+		s.QuotaRefreshCustomProfile.ActiveRefreshMinutes = 0
+		s.QuotaRefreshCustomProfile.AutoRefreshMinutes = 0
+	}
+	return true
 }
 
 func normalizeRefreshStrategy(rs *QuotaRefreshStrategySettings) {

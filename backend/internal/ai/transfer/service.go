@@ -436,6 +436,7 @@ func (s *Service) ApplySyncBundle(ctx context.Context, incoming spi.PortableBund
 	if incoming.GlobalSettings != nil {
 		localGS := s.repo.GetGlobalSettings(ctx)
 		nextGS := *incoming.GlobalSettings
+		spi.EnforceScheduledPollingResetV1(&nextGS)
 		// 本机客户端路径与上次自动备份时间无条件保留目标机本地值，严禁被远端机器路径污染
 		nextGS.CustomClientPaths = cloneStringMap(localGS.CustomClientPaths)
 		nextGS.AutoBackup.LastBackupAt = localGS.AutoBackup.LastBackupAt

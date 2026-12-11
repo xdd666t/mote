@@ -112,6 +112,7 @@ func (r *Runtime) registerInfraRPC(reg contract.RPCRegistrar) {
 		if err != nil {
 			return nil, err
 		}
+		gs.ScheduledPollingResetV1 = true
 		spi.NormalizeGlobalAISettings(&gs)
 		if err = r.Repo.SaveGlobalSettings(ctx, gs); err != nil {
 			return nil, err

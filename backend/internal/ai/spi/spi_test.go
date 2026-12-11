@@ -203,3 +203,49 @@ func TestGlobalSettingsNormalizationQuietHoursAndTiers(t *testing.T) {
 		t.Fatalf("unexpected PlatformAccountCounts: %+v", counts)
 	}
 }
+
+func TestDefaultGlobalAISettingsAndScheduledPollingResetV1(t *testing.T) {
+	def := DefaultGlobalAISettings()
+	if def.RefreshStrategy.ActiveRefreshMinutes != 0 || def.RefreshStrategy.AutoRefreshMinutes != 0 {
+		t.Fatalf("default scheduled polling intervals must both be 0, got active=%d auto=%d",
+			def.RefreshStrategy.ActiveRefreshMinutes, def.RefreshStrategy.AutoRefreshMinutes)
+	}
+	if !def.ScheduledPollingResetV1 {
+		t.Fatalf("DefaultGlobalAISettings must set ScheduledPollingResetV1=true")
+	}
+
+	// 旧配置首次迁移：清空 ActiveRefreshMinutes / AutoRefreshMinutes（含 QuotaRefreshCustomProfile）并将 remote_first 降回 hybrid
+	legacy := GlobalAISettings{
+		RefreshStrategy: QuotaRefreshStrategySettings{
+			Mode:                 "remote_first",
+			ActiveRefreshMinutes: 15,
+			AutoRefreshMinutes:   30,
+		},
+		QuotaRefreshCustomProfile: &QuotaRefreshStrategySettings{
+			Mode:                 "custom",
+			ActiveRefreshMinutes: 30,
+			AutoRefreshMinutes:   60,
+		},
+	}
+	if !EnforceScheduledPollingResetV1(&legacy) {
+		t.Fatalf("expected EnforceScheduledPollingResetV1 to return true for unmigrated settings")
+	}
+	if !legacy.ScheduledPollingResetV1 || legacy.RefreshStrategy.Mode != "hybrid" ||
+		legacy.RefreshStrategy.ActiveRefreshMinutes != 0 || legacy.RefreshStrategy.AutoRefreshMinutes != 0 {
+		t.Fatalf("unexpected migrated RefreshStrategy: %+v (flag=%v)", legacy.RefreshStrategy, legacy.ScheduledPollingResetV1)
+	}
+	if legacy.QuotaRefreshCustomProfile.ActiveRefreshMinutes != 0 || legacy.QuotaRefreshCustomProfile.AutoRefreshMinutes != 0 {
+		t.Fatalf("expected QuotaRefreshCustomProfile intervals reset to 0, got %+v", legacy.QuotaRefreshCustomProfile)
+	}
+
+	// 已迁移后若用户主动再次开启定时轮询，不得被重复清零
+	legacy.RefreshStrategy.Mode = "custom"
+	legacy.RefreshStrategy.ActiveRefreshMinutes = 15
+	legacy.RefreshStrategy.AutoRefreshMinutes = 60
+	if EnforceScheduledPollingResetV1(&legacy) {
+		t.Fatalf("expected EnforceScheduledPollingResetV1 to be no-op once ScheduledPollingResetV1=true")
+	}
+	if legacy.RefreshStrategy.ActiveRefreshMinutes != 15 || legacy.RefreshStrategy.AutoRefreshMinutes != 60 {
+		t.Fatalf("expected opt-in intervals preserved after migration, got %+v", legacy.RefreshStrategy)
+	}
+}

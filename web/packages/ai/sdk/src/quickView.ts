@@ -13,10 +13,11 @@ export const DefaultGlobalAISettings: GlobalAISettings = {
   customClientPaths: {},
   displayCurrency: "USD",
   pricingMode: "standard",
+  scheduledPollingResetV1: true,
   refreshStrategy: {
     mode: "hybrid",
     activeRefreshMinutes: 0,
-    autoRefreshMinutes: 30,
+    autoRefreshMinutes: 0,
     foregroundRefreshEnabled: true,
     quietHoursEnabled: false,
     quietHoursStart: "00:00",

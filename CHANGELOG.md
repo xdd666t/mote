@@ -9,6 +9,10 @@
 - **发版联动**：`go -C backend run ./cmd/mote-cli release ship --bump`（或双击 `docs/installer/a_publish_cloud_release.bat`）会自动封版推进 `version.properties` / `mygo.config.ts` / `web/package.json`、推送分支与 `v*` 标签并触发 GitHub Actions 全平台构建发布，完整读取待发章节累积的全部条目作为 GitHub Release 与热更新弹窗说明；若走 GitHub Actions 手动发版（`workflow_dispatch`），提交前先执行 `go -C backend run ./cmd/mote-cli changelog bump` 完成封版。
 - **面向用户的写作规范**：更新日志直接展示给软件用户，必须用中文按功能点拆分为简洁短句（推荐 `新增：...` / `优化：...` / `修复：...`，每条 1 句话），严禁堆砌源码文件路径、内部符号名或长篇技术细节；禁止修改已有的历史版本标题。
 
+## v0.2.5 (2026-12-11)
+- 优化：默认关闭「当前活跃账号定时刷新」与「全量账号池后台串行巡检」，并对旧版配置及旧备份执行一次性强制清零
+- 新增：手动开启活跃号定时刷新、全量账号池后台巡检或切换至「远端优先」模式时弹出风险警告确认框，提示限流与封号风险
+
 ## v0.2.3 (2026-12-11)
 - 移除：彻底下线并移除 Gemini Desktop 平台管理模块，避免直连非公开内部接口引发 Google 账号风控隐患
 
@@ -41,8 +45,3 @@
 - 修复：Gemini Desktop Google OAuth 登录与本机导入账号刷新时优先匹配桌面端内置客户端凭据，解决误匹配内部客户端导致 403 restricted_client 与缺少 client_secret 报错的问题。
 - 优化：移除 Antigravity 自动切号与定时唤醒功能，保留手动切号及状态栏推荐
 - 优化：Antigravity 配额查询强制锁定仅通过官方 agy CLI 执行，移除内部接口直连与回退
-
-## v0.1.95 (2026-12-09)
-- 优化：点击应用升级弹窗外部遮罩时不再误关弹窗
-- 修复：macOS 端 Gemini Desktop 本机扫描导入或刷新时自动从应用包体及 Spotlight 定位探测 OAuth 客户端凭据，避免提示未配置凭据而无法拉取额度。
-- 修复：Gemini Desktop 账号未拉取到配额或订阅等级为空时不再误标为 FREE，改为展示「未知」，并统一套餐等级映射与 PLUS 筛选匹配。
