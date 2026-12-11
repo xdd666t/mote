@@ -88,7 +88,6 @@ A zero-hardcoded SPI microkernel governing major AI coding platforms with plugin
 | **ZCode** | Built-in Private OAuth / API Key | BigModel (CN) & Z.ai (Global) balance & MCP | `enc:v1/v2` AES-256-GCM credential encryption, env-isolated multi-instance |
 | **MiniMax Code** | PKCE Device Flow / Capture | CN / EN workspace plans & credit packs | Generational `auth.json` + `auth-state.json` sync switching, daily auto check-in |
 | **T3 Code** | Clerk Session / Local Capture | Read-only local usage snapshots | One-click Codex / Antigravity provider binding, isolated multi-instance |
-| **Gemini Desktop** | OAuth / Local Capture | `5h` window, weekly cap & AI Credits | Encrypted container switching, gRPC protocol fallback, cross-OS live quota tracking |
 
 </details>
 

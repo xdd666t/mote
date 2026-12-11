@@ -6,7 +6,7 @@
 
 | 角色 / Scope | 独占后端路径 | 独占前端路径 | RPC / Trace 前缀 |
 | --- | --- | --- | --- |
-| `<ai-platform>`（16 平台之一：`codex` / `antigravity` / `workbuddy` / `trae` / `qoder` / `kiro` / `cursor` / `copilot` / `windsurf` / `zed` / `grok` / `codebuddy` / `zcode` / `minimaxcode` / `t3code` / `geminidesktop`） | `backend/internal/feature/<id>/` | `web/packages/feature/<id>-ui/` | `ai.*` + `<id>.*` / `<id>.*` |
+| `<ai-platform>`（15 平台之一：`codex` / `antigravity` / `workbuddy` / `trae` / `qoder` / `kiro` / `cursor` / `copilot` / `windsurf` / `zed` / `grok` / `codebuddy` / `zcode` / `minimaxcode` / `t3code`） | `backend/internal/feature/<id>/` | `web/packages/feature/<id>-ui/` | `ai.*` + `<id>.*` / `<id>.*` |
 | `ai-overview` | — | `web/packages/feature/ai-overview-ui/` | `ai.*` |
 | `ai-core` | `backend/internal/ai/`（详见 [backend/internal/ai/ARCHITECTURE.md](../../backend/internal/ai/ARCHITECTURE.md)） | `web/packages/ai/`（详见 [web/packages/ai/ARCHITECTURE.md](../../web/packages/ai/ARCHITECTURE.md)） | `ai.*` / `ai.*` |
 | `systools` | `backend/internal/feature/systools/` | `web/packages/feature/systools-ui/` | `systools.*` / `systools.*` |

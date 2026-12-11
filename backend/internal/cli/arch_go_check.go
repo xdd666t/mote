@@ -41,7 +41,6 @@ var aiPlatformIDsAll = []string{
 	"zcode",
 	"minimaxcode",
 	"t3code",
-	"geminidesktop",
 }
 
 var aiPlatformUnambiguousIDs = []string{
@@ -57,7 +56,6 @@ var aiPlatformUnambiguousIDs = []string{
 	"zcode",
 	"minimaxcode",
 	"t3code",
-	"geminidesktop",
 }
 
 func countPhysicalLines(raw []byte) int {

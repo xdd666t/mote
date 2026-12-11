@@ -508,7 +508,7 @@ func makeFakeClerkJWT(t *testing.T, claims map[string]any) string {
 	return hdr + "." + base64.RawURLEncoding.EncodeToString(raw) + ".sig"
 }
 
-func TestCockpitToolsAll16PlatformsEndToEndImport(t *testing.T) {
+func TestCockpitToolsAll15PlatformsEndToEndImport(t *testing.T) {
 	rt := newTestFullAIRuntime(t)
 	ctx := context.Background()
 
@@ -674,33 +674,20 @@ func TestCockpitToolsAll16PlatformsEndToEndImport(t *testing.T) {
 						},
 					},
 				},
-				"gemini_desktop": map[string]any{
-					"exported_data": []any{
-						map[string]any{
-							"email":         "all16-gemini@gmail.com",
-							"gaia_id":       "gaia_all16_1",
-							"profile_name":  "Gemini All16",
-							"alias":         "slot-a",
-							"refresh_token": "1//gemini-rt-16",
-							"access_token":  "ya29.gemini-at-16",
-							"tags":          []string{"GD"},
-						},
-					},
-				},
 			},
 		},
 	}
 
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		t.Fatalf("marshal all-16 payload: %v", err)
+		t.Fatalf("marshal all-15 payload: %v", err)
 	}
-	prev, err := rt.Transfer.PreviewImportBytes(ctx, "cockpit-all-16.json", raw, "", "")
+	prev, err := rt.Transfer.PreviewImportBytes(ctx, "cockpit-all-15.json", raw, "", "")
 	if err != nil {
-		t.Fatalf("preview all-16: %v", err)
+		t.Fatalf("preview all-15: %v", err)
 	}
-	if prev.TotalAccounts != 16 {
-		t.Fatalf("expected 16 accounts across all 16 platforms, got %d (skipped=%+v platforms=%+v)", prev.TotalAccounts, prev.SkippedPlatforms, prev.Platforms)
+	if prev.TotalAccounts != 15 {
+		t.Fatalf("expected 15 accounts across all 15 platforms, got %d (skipped=%+v platforms=%+v)", prev.TotalAccounts, prev.SkippedPlatforms, prev.Platforms)
 	}
 	if len(prev.SkippedPlatforms) != 0 {
 		t.Fatalf("expected 0 skipped platforms, got %+v", prev.SkippedPlatforms)
@@ -710,16 +697,16 @@ func TestCockpitToolsAll16PlatformsEndToEndImport(t *testing.T) {
 		PreviewID:    prev.PreviewID,
 		ImportGroups: true,
 	})
-	if err != nil || commit.ImportedCount != 16 {
-		t.Fatalf("commit all-16 failed: res=%+v err=%v", commit, err)
+	if err != nil || commit.ImportedCount != 15 {
+		t.Fatalf("commit all-15 failed: res=%+v err=%v", commit, err)
 	}
 
-	all16 := []string{
+	all15 := []string{
 		"codex", "antigravity", "workbuddy", "trae", "qoder", "kiro", "cursor",
 		"copilot", "windsurf", "zed", "grok", "codebuddy", "zcode", "minimaxcode",
-		"t3code", "geminidesktop",
+		"t3code",
 	}
-	for _, pid := range all16 {
+	for _, pid := range all15 {
 		snap, sErr := rt.BuildPlatformSnapshot(ctx, pid)
 		if sErr != nil {
 			t.Fatalf("snapshot %s failed: %v", pid, sErr)

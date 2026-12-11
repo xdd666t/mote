@@ -88,7 +88,6 @@
 | **ZCode** | 内置无痕 OAuth / API Key | BigModel（国内）& Z.ai（国际）余额与 MCP | 兼容 `enc:v1/v2` AES-256-GCM 凭据加密、环境变量多开 |
 | **MiniMax Code** | PKCE 设备码 / 本机捕获 | 国内（CN）& 国际（EN）套餐与积分包 | `auth.json` + `auth-state.json` 代次同步切号、每日自动签到 |
 | **T3 Code** | Clerk 会话导入 / 本机捕获 | 本地只读用量快照 | Codex / Antigravity Provider 一键绑定、独立隔离多开 |
-| **Gemini Desktop** | OAuth / 本机捕获 | `5h` 窗口、周限与 AI Credits | 加密容器切号、gRPC 协议回退、跨平台实时配额监控 |
 
 </details>
 

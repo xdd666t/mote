@@ -27,7 +27,6 @@
     "@mote/feature-copilot-ui": "workspace:*",
     "@mote/feature-cursor-ui": "workspace:*",
     "@mote/feature-freebies-ui": "workspace:*",
-    "@mote/feature-geminidesktop-ui": "workspace:*",
     "@mote/feature-grok-ui": "workspace:*",
     "@mote/feature-kiro-ui": "workspace:*",
     "@mote/feature-minimaxcode-ui": "workspace:*",

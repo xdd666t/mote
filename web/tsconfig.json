@@ -27,7 +27,6 @@
     { "path": "./packages/feature/zcode-ui" },
     { "path": "./packages/feature/minimaxcode-ui" },
     { "path": "./packages/feature/t3code-ui" },
-    { "path": "./packages/feature/geminidesktop-ui" },
     { "path": "./packages/feature/systools-ui" },
     { "path": "./packages/feature/freebies-ui" },
     { "path": "./packages/feature/settings-ui" },

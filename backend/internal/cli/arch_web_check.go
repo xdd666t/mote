@@ -27,7 +27,7 @@ var (
 	twStringLiteralRe = regexp.MustCompile(`["']([^"']+)["']`)
 	twBraceGroupRe    = regexp.MustCompile(`\{([^}]+)\}`)
 	tsQuotedLitRe     = regexp.MustCompile(`(?:"([^"\\]*)"|'([^'\\]*)'|` + "`([^`\\\\]*)`" + `)`)
-	tsUnambigPlatRe   = regexp.MustCompile(`(?i)\b[a-z0-9_]*(?:codex|antigravity|workbuddy|trae|qoder|kiro|windsurf|grok|codebuddy|zcode|minimaxcode|t3code|geminidesktop)[a-z0-9_]*\b`)
+	tsUnambigPlatRe   = regexp.MustCompile(`(?i)\b[a-z0-9_]*(?:codex|antigravity|workbuddy|trae|qoder|kiro|windsurf|grok|codebuddy|zcode|minimaxcode|t3code)[a-z0-9_]*\b`)
 )
 
 // aiSidebarFeaturePackages 定义归属 AI 平台体系的独立侧边栏 Tab 功能包。
@@ -48,7 +48,6 @@ var aiSidebarFeaturePackages = map[string]bool{
 	"zcode-ui":         true,
 	"minimaxcode-ui":   true,
 	"t3code-ui":        true,
-	"geminidesktop-ui": true,
 }
 
 // autonomousWorkshopRPCPrefixMap 定义独立业务模块允许调用的自身 RPC 前缀（除共享平台前缀外）。
@@ -67,10 +66,9 @@ var autonomousWorkshopRPCPrefixMap = map[string][]string{
 	"zed-ui":         {"ai", "zed"},
 	"codebuddy-ui":   {"ai", "codebuddy"},
 	"zcode-ui":         {"ai", "zcode"},
-	"minimaxcode-ui":   {"ai", "minimaxcode"},
-	"t3code-ui":        {"ai", "t3code"},
-	"geminidesktop-ui": {"ai", "geminidesktop"},
-	"systools-ui":      {"systools"},
+	"minimaxcode-ui": {"ai", "minimaxcode"},
+	"t3code-ui":      {"ai", "t3code"},
+	"systools-ui":    {"systools"},
 	"freebies-ui":    {"freebies"},
 }
 

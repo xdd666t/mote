@@ -15,7 +15,6 @@ import (
 	"mote/backend/internal/feature/copilot"
 	"mote/backend/internal/feature/cursor"
 	"mote/backend/internal/feature/freebies"
-	"mote/backend/internal/feature/geminidesktop"
 	"mote/backend/internal/feature/grok"
 	"mote/backend/internal/feature/kiro"
 	"mote/backend/internal/feature/minimaxcode"
@@ -47,7 +46,6 @@ func defaultAIPlugins() []spi.PlatformPlugin {
 		zcode.New(),
 		minimaxcode.New(),
 		t3code.New(),
-		geminidesktop.New(),
 	}
 }
 
