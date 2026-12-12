@@ -54,34 +54,61 @@ func (p *Plugin) ScanOrFetchEvents(ctx context.Context, req spi.UsageScanReq) (s
 		return spi.UsageScanResult{SyncStatus: "ok"}, nil
 	}
 	events, found := p.scanner.ScanWithBoundDirs(ctx, req.BypassThrottle, req.ForceReparseAll, p.boundInstanceScanDirs(ctx))
-	singleFallback := ""
+	p.attribution(ctx).apply(events, false)
+	return spi.UsageScanResult{Events: events, FoundLocal: found, SyncStatus: "ok"}, nil
+}
+
+type agAttribution struct {
+	manual   map[string]string
+	timeline func(int64) string
+	fallback string
+}
+
+func (p *Plugin) attribution(ctx context.Context) agAttribution {
+	var a agAttribution
 	if p.svc.Store != nil {
 		if accs, err := p.svc.Store.ListAccounts(ctx); err == nil && len(accs) == 1 {
-			singleFallback = p.UsageAccountKey(accs[0])
+			a.fallback = p.UsageAccountKey(accs[0])
 		}
 	}
-	var manualMap map[string]string
-	var lookupTimeline func(int64) string
 	if p.svc.Events != nil {
-		manualMap = p.svc.Events.ListManualAttributions(PlatformID)
-		lookupTimeline = p.svc.Events.LookupUsageTimelineBatch(PlatformID)
+		a.manual = p.svc.Events.ListManualAttributions(PlatformID)
+		a.timeline = p.svc.Events.LookupUsageTimelineBatch(PlatformID)
 	}
-	for i := range events {
-		if events[i].AccountEmail == "" {
-			if len(manualMap) > 0 {
-				if manual := manualMap[events[i].ConversationID]; manual != "" {
-					events[i].AccountEmail = manual
-				}
-			}
-			if events[i].AccountEmail == "" && lookupTimeline != nil {
-				events[i].AccountEmail = lookupTimeline(events[i].TimestampMs)
-			}
-			if events[i].AccountEmail == "" && singleFallback != "" {
-				events[i].AccountEmail = singleFallback
-			}
+	return a
+}
+
+func (a agAttribution) atTime(ts int64) string {
+	if a.timeline != nil {
+		if key := a.timeline(ts); key != "" {
+			return key
 		}
 	}
-	return spi.UsageScanResult{Events: events, FoundLocal: found, SyncStatus: "ok"}, nil
+	return a.fallback
+}
+
+type agTimelineCheck struct {
+	timestamp int64
+	key       string
+}
+
+func (a agAttribution) apply(events []spi.UsageEvent, trackTimeline bool) []agTimelineCheck {
+	var rows []agTimelineCheck
+	for i := range events {
+		ev := &events[i]
+		if ev.AccountEmail != "" {
+			continue
+		}
+		if key := a.manual[ev.ConversationID]; key != "" {
+			ev.AccountEmail = key
+			continue
+		}
+		ev.AccountEmail = a.atTime(ev.TimestampMs)
+		if trackTimeline {
+			rows = append(rows, agTimelineCheck{timestamp: ev.TimestampMs, key: ev.AccountEmail})
+		}
+	}
+	return rows
 }
 
 func priorTierBudgetUsd(tier, period, pool string) float64 {
@@ -196,7 +223,7 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 		TotalTokens: st.TotalTokens, InputTokens: st.InputTokens, CacheReadTokens: st.CacheReadTokens, OutputTokens: st.OutputTokens,
 		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, ObservedCostUsd: st.CostUsd, EstimatedTotalCostUsd: st.CostUsd,
 		CacheSavingsUsd: st.CacheSavingsUsd,
-		MetricMode: "usd_budget", PeriodLabel: "周额", SyncStatus: "ready",
+		MetricMode:      "usd_budget", PeriodLabel: "周额", SyncStatus: "ready",
 	}
 	var filtered []spi.UsageEvent
 	for _, ev := range events {

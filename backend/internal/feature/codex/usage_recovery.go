@@ -222,6 +222,10 @@ func (p *Plugin) RebuildUsageCalibration(_ context.Context, accs []spi.StoredAcc
 			}
 			histTrunc := usage.HasUnattributedEventsWindow(events, nil, cycStart, obsAtMs)
 			rPct := codexRemoteAnchorPct(pct, remotePtr, live)
+			remaining := float64(rPct) / 100
+			if bucketKey == "7d" {
+				remaining = 1 - q.weeklyUsed()/100
+			}
 			in := usage.QuotaBucketInput{
 				HistoryID:         "codex:" + bucketKey + ":" + key,
 				TierPoolKey:       codexTierPoolKey(tier, period),
@@ -229,7 +233,7 @@ func (p *Plugin) RebuildUsageCalibration(_ context.Context, accs []spi.StoredAcc
 				PoolKey:           "codex",
 				Period:            period,
 				Label:             label,
-				RemainingFraction: float64(rPct) / 100.0,
+				RemainingFraction: remaining,
 				ResetTimeMs:       resetAt,
 				WindowMs:          winMs,
 				PriorBudgetUsd:    codexPriorBudgetUsd(tier, period),

@@ -30,6 +30,7 @@ export interface CodexQuota {
   readonly codeReviewPercentage?: number;
   readonly codeReviewPresent?: boolean;
   readonly resetCreditsAvailable?: number;
+  readonly resetCredits?: readonly { readonly grantedAt?: number; readonly expiresAt?: number }[];
   readonly hourlyLive?: LiveQuotaWindowMeta;
   readonly weeklyLive?: LiveQuotaWindowMeta;
   readonly updatedAt: number;

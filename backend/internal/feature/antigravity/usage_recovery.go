@@ -247,6 +247,7 @@ func (p *Plugin) RebuildUsageCalibration(_ context.Context, accs []spi.StoredAcc
 	if p.calibrator == nil || len(accs) == 0 {
 		return 0
 	}
+	defer p.invalidateCalibration()
 	byAcc := make(map[string][]spi.UsageEvent)
 	for _, ev := range events {
 		k := strings.ToLower(strings.TrimSpace(ev.AccountEmail))
@@ -325,6 +326,7 @@ func (p *Plugin) ImportUsageCalibration(items []spi.PortableCalibrationMemory, m
 	if p.calibrator == nil {
 		return 0
 	}
+	defer p.invalidateCalibration()
 	return p.calibrator.ImportPortableMemories(items, mode)
 }
 

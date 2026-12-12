@@ -4,7 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"mote/backend/internal/ai/spi"
 )
@@ -48,12 +47,6 @@ func (p *Plugin) OnLocalActivity(_ context.Context, changedPaths []string, nowMs
 	sig.UsageChanged = len(newEvs) > 0
 	sig.TurnInProgress = turnActive
 	sig.TurnCompleted = turnCompleted
-	if sig.UsageChanged {
-		p.liveCache.mu.Lock()
-		p.liveCache.lastBuiltAt = time.Time{}
-		p.liveCache.mu.Unlock()
-		p.liveCache.bumpEpoch()
-	}
 	for _, m := range errMsgs {
 		if !sig.RateLimitHit && spi.ContainsRateLimitSignal(m) {
 			sig.RateLimitHit = true

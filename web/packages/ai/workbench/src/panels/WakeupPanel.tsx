@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { AlarmClock, Edit3, History, Loader2, Play, Plus, Trash2 } from "lucide-react";
-import { useAppEnvironment, useTraceBool } from "@mote/app-desktop-ipc";
+import { useAppEnvironment, useRpcQuery, useTraceBool } from "@mote/app-desktop-ipc";
 import {
   MoteBadge,
   MoteButton,
@@ -32,7 +32,6 @@ export const WakeupPanel: React.FC<WakeupPanelProps> = ({ platform, snapshot }) 
   const updateGlobalSettings = useAIStore((s) => s.updateGlobalSettings);
   const loadPlatform = useAIStore((s) => s.loadPlatform);
 
-  const [history, setHistory] = useState<readonly WakeupHistoryEntry[]>([]);
   const [showHistory, setShowHistory] = useTraceBool(AITraceKeys.aiAutomationShowHistory);
   const [busyWakeupId, setBusyWakeupId] = useState<string | null>(null);
 
@@ -66,21 +65,14 @@ export const WakeupPanel: React.FC<WakeupPanelProps> = ({ platform, snapshot }) 
     [privacyMode, snapshot.accounts],
   );
 
-  const reloadHistory = async () => {
-    if (!supportsWakeup) return;
-    try {
-      const list = (await env.backend.call("ai.listWakeupHistory", {
-        platform,
-      })) as unknown as WakeupHistoryEntry[];
-      setHistory(Array.isArray(list) ? list : []);
-    } catch {
-      // ignore
-    }
-  };
-
-  useEffect(() => {
-    if (showHistory) void reloadHistory();
-  }, [showHistory, platform]);
+  const historyQuery = useRpcQuery("ai.listWakeupHistory", { platform }, {
+    queryKey: ["ai.listWakeupHistory", platform, scopedTasks.map(t => [t.id, t.lastRunAt, t.lastStatus])],
+    enabled: showHistory && supportsWakeup,
+    networkMode: "always",
+    staleTime: 0,
+    select: (entries) => entries.slice(0, 50) as WakeupHistoryEntry[],
+  });
+  const history = historyQuery.data ?? [];
 
   const runWithRiskConfirmation = (action: () => Promise<void>) => {
     if (snapshot.globalSettings.wakeupRiskAccepted) {
@@ -130,7 +122,6 @@ export const WakeupPanel: React.FC<WakeupPanelProps> = ({ platform, snapshot }) 
     try {
       await env.backend.call("ai.runWakeupTaskNow", { id });
       await loadPlatform(platform);
-      if (showHistory) await reloadHistory();
     } finally {
       setBusyWakeupId(null);
     }
@@ -316,7 +307,11 @@ export const WakeupPanel: React.FC<WakeupPanelProps> = ({ platform, snapshot }) 
             <div className="text-[11px] font-semibold" style={{ color: "var(--mote-text-secondary)" }}>
               最近唤醒历史 ({history.length}/50)
             </div>
-            {history.length === 0 ? (
+            {historyQuery.isLoading ? (
+              <Loader2 className="animate-spin" size={14} aria-label="读取唤醒记录" />
+            ) : historyQuery.isError ? (
+              <p role="alert">唤醒记录读取失败，请收起后重试。</p>
+            ) : history.length === 0 ? (
               <div className="py-4 text-center text-[11px]" style={{ color: "var(--mote-text-tertiary)" }}>
                 暂无执行记录
               </div>

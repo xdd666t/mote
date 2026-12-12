@@ -60,6 +60,8 @@ type Plugin struct {
 	liveLog    *usage.LiveQuotaDebugLogger
 	liveCache  codexLiveQuotaCache
 
+	resetCredits resetCreditCache
+
 	reconcileMu sync.RWMutex
 	reconciles  map[string]usage.LiveReconcileRecord
 
@@ -120,6 +122,9 @@ func (p *Plugin) Init(svc spi.RuntimeServices) {
 // Contract 声明 Codex 专属自治 RPC（codex.*），由 mote-cli 生成至 web/packages/feature/codex-ui/src/generated/。
 func (p *Plugin) Contract() contract.FeatureContract {
 	schemas := append([]contract.RPCSchemaEntry{
+		{Method: "codex.cachedResetTimes", ReqTS: "{ accountId: string }", RespTS: "{ availableCount: number; credits: Array<{ grantedAt?: number; expiresAt?: number }>; checkedAt: number; confirmation?: string } | null"},
+		{Method: "codex.getResetCreditTimes", ReqTS: "{ accountId: string }", RespTS: "{ availableCount: number; credits: Array<{ grantedAt?: number; expiresAt?: number }>; checkedAt: number; confirmation?: string }"},
+		{Method: "codex.consumeResetCredit", ReqTS: "{ accountId: string; confirmation: string }", RespTS: "{ reset: boolean }"},
 		{Method: "codex.upsertApiKey", ReqTS: "{ id?: string; name?: string; apiKey?: string; baseUrl?: string; model?: string; notes?: string }", RespTS: "{ accountId: string }"},
 		{Method: "codex.wakeupCliStatus", ReqTS: "Record<string, never>", RespTS: "{ available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string }"},
 		{Method: "codex.installCli", ReqTS: "Record<string, never>", RespTS: "{ available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string }"},
@@ -148,6 +153,25 @@ func (p *Plugin) Contract() contract.FeatureContract {
 }
 
 func (p *Plugin) RegisterRPC(reg contract.RPCRegistrar) {
+	reg.Register("codex.consumeResetCredit", p.consumeResetCredit)
+	reg.Register("codex.cachedResetTimes", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		in, err := contract.DecodeParams[struct {
+			AccountID string `json:"accountId"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return p.cachedResetTimes(ctx, strings.TrimSpace(in.AccountID))
+	})
+	reg.Register("codex.getResetCreditTimes", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		in, err := contract.DecodeParams[struct {
+			AccountID string `json:"accountId"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		return p.getResetCreditTimes(ctx, strings.TrimSpace(in.AccountID))
+	})
 	reg.Register("codex.upsertApiKey", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		in, err := contract.DecodeParams[APIKeyInput](raw)
 		if err != nil {
@@ -245,13 +269,18 @@ func (p *Plugin) ResolveExecutable(customPaths map[string]string) spi.Executable
 		custom = strings.TrimSpace(customPaths[PlatformID])
 	}
 	launcher := p.svc.Host.Launcher()
+	// 新版商店包的桌面入口为 ChatGPT.exe，同目录的 Codex.exe 启动多开时会直接退出。
 	storeInfo, hasStore := launcher.DetectStoreApp(
 		[]string{"OpenAI.Codex", "OpenAI.ChatGPT"},
 		[]string{"Codex"},
-		[]string{"Codex.exe"},
+		[]string{"ChatGPT.exe", "Codex.exe"},
 	)
 	if custom != "" && hostenv.AppTargetExists(custom) {
 		if process.IsWindowsAppsPath(custom) && hasStore && storeInfo.AppUserModelID != "" {
+			if strings.EqualFold(filepath.Base(custom), "Codex.exe") &&
+				strings.EqualFold(filepath.Dir(custom), filepath.Dir(storeInfo.MainExePath)) {
+				custom = storeInfo.MainExePath
+			}
 			return spi.ExecutableTarget{InstallKind: "msix", StoreAppID: storeInfo.AppUserModelID, ExePath: custom, Version: storeInfo.Version}
 		}
 		return spi.ExecutableTarget{InstallKind: "exe", ExePath: custom}

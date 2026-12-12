@@ -2,11 +2,9 @@ package antigravity
 
 import (
 	"context"
-	"hash/fnv"
-	"strings"
+	"maps"
+	"slices"
 	"sync"
-	"sync/atomic"
-	"time"
 
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/ai/usage"
@@ -14,9 +12,9 @@ import (
 
 type agProjWatermark struct {
 	indexEpoch  uint64
-	evSig       usage.EventSignature
+	accountKey  string
 	anchorAt    int64
-	quotaHash   uint64
+	quota       string
 	pricingMode string
 	budgetMode  string
 	floorClamp  int
@@ -24,114 +22,88 @@ type agProjWatermark struct {
 }
 
 type agProjCacheEntry struct {
-	wm          agProjWatermark
-	nextResetAt int64
+	wm         agProjWatermark
+	checkedAt  int64
+	validUntil int64
+}
+
+// 只保留投影实际读取的分桶，释放全平台排序副本。
+type agLiveIndex struct {
+	revision     uint64
+	manual       map[string]string
+	fallback     string
+	timeline     []agTimelineCheck
+	byAccount    map[string][]spi.UsageEvent
+	unattributed []spi.UsageEvent
 }
 
 type agLiveQuotaCache struct {
-	mu           sync.Mutex
-	epoch        atomic.Uint64
-	lastRawSig   usage.EventSignature
-	lastAttrHash uint64
-	lastBuiltAt  time.Time
-	index        *usage.EventIndex
-	matcher      *usage.RateMatcher
-	matcherCount int
-	projMarks    map[string]agProjCacheEntry
+	mu        sync.Mutex
+	index     *agLiveIndex
+	rates     []spi.PricingRate
+	matcher   *usage.RateMatcher
+	epoch     uint64
+	projMarks map[string]agProjCacheEntry
 }
 
-func (c *agLiveQuotaCache) bumpEpoch() {
-	c.epoch.Add(1)
-}
-
-func hashRawBytes(b []byte) uint64 {
-	h := fnv.New64a()
-	_, _ = h.Write(b)
-	return h.Sum64()
-}
-
-func (p *Plugin) getLiveQuotaIndex(ctx context.Context, pricingMode string) (*usage.EventIndex, *usage.RateMatcher) {
-	if p.scanner == nil {
-		return usage.BuildEventIndex(nil), usage.NewRateMatcher(p.PricingRates())
+// 时间线服务提供查询快照，没有版本号。只复核实际依赖时间线的记录，
+// 实例绑定和手工归属优先，不能因为切号而覆盖这些记录。
+func (c *agLiveIndex) sameAttribution(a agAttribution) bool {
+	if c.fallback != a.fallback || !maps.Equal(c.manual, a.manual) {
+		return false
 	}
-	rawEvents, _ := p.scanner.ScanWithBoundDirs(ctx, false, false, p.boundInstanceScanDirs(ctx))
-	rawSig := usage.ComputeEventsSignature(rawEvents)
-
-	singleFallback := ""
-	if p.svc.Store != nil {
-		if accs, err := p.svc.Store.ListAccounts(ctx); err == nil && len(accs) == 1 {
-			singleFallback = p.UsageAccountKey(accs[0])
+	for _, row := range c.timeline {
+		if a.atTime(row.timestamp) != row.key {
+			return false
 		}
 	}
-	var manualMap map[string]string
-	var lookupTimeline func(int64) string
-	if p.svc.Events != nil {
-		manualMap = p.svc.Events.ListManualAttributions(PlatformID)
-		lookupTimeline = p.svc.Events.LookupUsageTimelineBatch(PlatformID)
-	}
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(singleFallback))
-	_, _ = h.Write([]byte{byte(len(manualMap)), byte(len(manualMap) >> 8)})
-	for k, v := range manualMap {
-		_, _ = h.Write([]byte(k))
-		_, _ = h.Write([]byte(v))
-	}
-	attrHash := h.Sum64()
+	return true
+}
 
+func (c *agLiveQuotaCache) invalidateProjections() {
+	c.epoch++
+	clear(c.projMarks)
+}
+
+func (p *Plugin) invalidateCalibration() {
 	p.liveCache.mu.Lock()
-	if p.liveCache.index != nil &&
-		p.liveCache.lastRawSig == rawSig &&
-		p.liveCache.lastAttrHash == attrHash &&
-		time.Since(p.liveCache.lastBuiltAt) < 10*time.Second {
-		idx, m := p.liveCache.index, p.liveCache.matcher
-		p.liveCache.mu.Unlock()
-		return idx, m
-	}
+	p.liveCache.invalidateProjections()
 	p.liveCache.mu.Unlock()
+}
 
-	attributed := rawEvents
-	needAttr := false
-	for i := range rawEvents {
-		if rawEvents[i].AccountEmail == "" {
-			needAttr = true
-			break
-		}
+func (p *Plugin) getLiveQuotaIndex(ctx context.Context) (*agLiveIndex, *usage.RateMatcher, uint64) {
+	s := p.scanner
+	s.refresh(ctx, false, false, p.boundInstanceScanDirs(ctx))
+	c := &p.liveCache
+	// 并发投影只构建一次。同一把锁内发布索引、计价器和对应的投影版本。
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a := p.attribution(ctx)
+	same := c.index != nil && c.index.sameAttribution(a)
+	s.mu.Lock()
+	revision := s.revision
+	rebuild := !same || c.index.revision != revision
+	var events []spi.UsageEvent
+	if rebuild {
+		events = slices.Clone(s.cached)
 	}
-	if needAttr && (len(manualMap) > 0 || lookupTimeline != nil || singleFallback != "") {
-		attributed = append([]spi.UsageEvent(nil), rawEvents...)
-		for i := range attributed {
-			if attributed[i].AccountEmail != "" {
-				continue
-			}
-			if len(manualMap) > 0 {
-				if manual := manualMap[attributed[i].ConversationID]; manual != "" {
-					attributed[i].AccountEmail = manual
-				}
-			}
-			if attributed[i].AccountEmail == "" && lookupTimeline != nil {
-				attributed[i].AccountEmail = lookupTimeline(attributed[i].TimestampMs)
-			}
-			if attributed[i].AccountEmail == "" && singleFallback != "" {
-				attributed[i].AccountEmail = singleFallback
-			}
+	s.mu.Unlock()
+	if rebuild {
+		checks := a.apply(events, true)
+		idx := usage.BuildEventIndex(events)
+		c.index = &agLiveIndex{
+			revision: revision, manual: a.manual, fallback: a.fallback, timeline: checks,
+			byAccount: idx.ByAccountDESC, unattributed: idx.UnattributedDESC,
 		}
+		c.invalidateProjections()
 	}
-
-	idx := usage.BuildEventIndex(attributed)
 	rates := p.PricingRates()
-	p.liveCache.mu.Lock()
-	matcher := p.liveCache.matcher
-	if matcher == nil || p.liveCache.matcherCount != len(rates) {
-		matcher = usage.NewRateMatcher(rates)
-		p.liveCache.matcher = matcher
-		p.liveCache.matcherCount = len(rates)
+	if c.matcher == nil || !slices.Equal(c.rates, rates) {
+		c.rates = rates
+		c.matcher = usage.NewRateMatcher(rates)
+		c.invalidateProjections()
 	}
-	p.liveCache.lastRawSig = rawSig
-	p.liveCache.lastAttrHash = attrHash
-	p.liveCache.lastBuiltAt = time.Now()
-	p.liveCache.index = idx
-	p.liveCache.mu.Unlock()
-	return idx, matcher
+	return c.index, c.matcher, c.epoch
 }
 
 func (p *Plugin) shouldSkipLiveProjection(accID string, wm agProjWatermark, nowMs int64) bool {
@@ -141,16 +113,19 @@ func (p *Plugin) shouldSkipLiveProjection(accID string, wm agProjWatermark, nowM
 	if !ok || ent.wm != wm {
 		return false
 	}
-	return ent.nextResetAt == 0 || nowMs < ent.nextResetAt
+	return nowMs >= ent.checkedAt && (ent.validUntil == 0 || nowMs < ent.validUntil)
 }
 
-func (p *Plugin) recordLiveProjection(accID string, wm agProjWatermark, nextResetAt int64) {
+func (p *Plugin) recordLiveProjection(accID string, wm agProjWatermark, nowMs, validUntil int64) {
 	p.liveCache.mu.Lock()
+	defer p.liveCache.mu.Unlock()
+	if wm.indexEpoch != p.liveCache.epoch || p.liveCache.projMarks[accID].checkedAt > nowMs {
+		return
+	}
 	if p.liveCache.projMarks == nil {
 		p.liveCache.projMarks = make(map[string]agProjCacheEntry, 16)
 	}
-	p.liveCache.projMarks[accID] = agProjCacheEntry{wm: wm, nextResetAt: nextResetAt}
-	p.liveCache.mu.Unlock()
+	p.liveCache.projMarks[accID] = agProjCacheEntry{wm: wm, checkedAt: nowMs, validUntil: validUntil}
 }
 
 func (p *Plugin) measurePoolWindowDESC(descEvents []spi.UsageEvent, pool string, startMs, endMs int64, matcher *usage.RateMatcher, mode string) (float64, int64, int, int) {
@@ -163,8 +138,4 @@ func (p *Plugin) measurePoolWindowDESC(descEvents []spi.UsageEvent, pool string,
 		matcher,
 		mode,
 	)
-}
-
-func normalizeAGAccountKey(key string) string {
-	return strings.ToLower(strings.TrimSpace(key))
 }

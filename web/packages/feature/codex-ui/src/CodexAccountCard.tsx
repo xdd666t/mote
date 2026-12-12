@@ -19,6 +19,7 @@ import {
   isCodexPaidPlan,
 } from "./codexHelpers";
 import { CodexSubscriptionStrip } from "./CodexSubscriptionStrip";
+import { CodexResetDetails } from "./CodexResetDetails";
 import type { CodexPayload, CodexQuota } from "./types";
 
 const CodexWindowTile: React.FC<{
@@ -148,16 +149,15 @@ export const CodexAccountCard: React.FC<{
           </>
         }
         subtitleRight={
-          !isApiKey && q && Boolean(q.resetCreditsAvailable) ? (
-            <span
-              className="rounded-md px-1.5 py-0.5 text-[10px] leading-3 font-mono tabular-nums"
-              style={{
-                backgroundColor: "var(--mote-surface-subtle)",
-                color: "var(--mote-text-secondary)",
-              }}
-            >
-              可重置次数 {q.resetCreditsAvailable}
-            </span>
+          !isApiKey && q && (q.resetCreditsAvailable ?? 0) > 0 ? (
+            <CodexResetDetails
+              key={account.id}
+              account={account}
+              onRefresh={ctx.onRefresh}
+              title={workspaceName && !ctx.privacyMode ? `${primaryTitle} · ${workspaceName}` : primaryTitle}
+              quota={q}
+              nowMs={nowMs}
+            />
           ) : undefined
         }
       />

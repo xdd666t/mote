@@ -237,7 +237,7 @@ describe("@mote/feature-codex-ui", () => {
           successCount: 1,
           failureCount: 0,
           engine: "cli",
-          model: "gpt-5.6-luna",
+          model: "gpt-6.3-astra",
           prompt: "hi",
           durationMs: 850,
           records: [
@@ -247,7 +247,7 @@ describe("@mote/feature-codex-ui", () => {
               workspaceName: "workspace",
               engine: "cli",
               success: true,
-              model: "gpt-5.6-luna",
+              model: "gpt-6.3-astra",
               reasoningEffort: "medium",
               reply: "Hi there!",
               durationMs: 850,
@@ -263,12 +263,17 @@ describe("@mote/feature-codex-ui", () => {
       getState: () => ({ connected: true }),
     } as unknown as BackendClient;
     const traceState = new Map<string, string>();
+    const listeners = new Set<() => void>();
     const traceManager = {
       get: (k: string) => traceState.get(k) ?? "",
       set: (k: string, v: string) => {
         traceState.set(k, v);
+        listeners.forEach((notify) => notify());
       },
-      subscribe: () => () => {},
+      subscribe: (notify: () => void) => {
+        listeners.add(notify);
+        return () => listeners.delete(notify);
+      },
     } as unknown as OperationTraceManager;
     const refreshMock = vi.fn(async () => {});
 
@@ -387,6 +392,10 @@ describe("@mote/feature-codex-ui", () => {
     });
     expect(screen.getByTestId("codex-wakeup-start-btn").hasAttribute("disabled")).toBe(true);
 
+    const modelSelect = screen.getByTestId("codex-wakeup-model-select") as HTMLSelectElement;
+    expect(modelSelect.value).toBe("gpt-5.6-luna");
+    fireEvent.change(modelSelect, { target: { value: "gpt-6.3-astra" } });
+    expect(modelSelect.value).toBe("gpt-6.3-astra");
     fireEvent.click(screen.getByTestId("codex-wakeup-select-full"));
     fireEvent.click(screen.getByTestId("codex-wakeup-start-btn"));
 
@@ -396,7 +405,7 @@ describe("@mote/feature-codex-ui", () => {
         expect.objectContaining({
           accountIds: ["acc-full"],
           engine: "cli",
-          model: "gpt-5.6-luna",
+          model: "gpt-6.3-astra",
           reasoningEffort: "medium",
           refreshAfter: true,
         }),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -135,6 +136,7 @@ func (p *Plugin) OnQuotaUpdated(ctx context.Context, acc spi.StoredAccount, prev
 	if q == nil || p.calibrator == nil || p.scanner == nil {
 		return
 	}
+	defer p.invalidateCalibration()
 	nowMs := time.Now().UnixMilli()
 	obsAtMs := q.UpdatedAt
 	if obsAtMs <= 0 || obsAtMs > nowMs {
@@ -288,12 +290,13 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 	}
 
 	strat, pricingMode := p.strategyAndPricing(ctx)
-	idx, matcher := p.getLiveQuotaIndex(ctx, pricingMode)
+	idx, matcher, epoch := p.getLiveQuotaIndex(ctx)
+	key := p.UsageAccountKey(acc)
 	wm := agProjWatermark{
-		indexEpoch:  p.liveCache.epoch.Load(),
-		evSig:       idx.Sig,
+		indexEpoch:  epoch,
+		accountKey:  key,
 		anchorAt:    anchorAt,
-		quotaHash:   hashRawBytes(acc.Quota),
+		quota:       string(acc.Quota),
 		pricingMode: pricingMode,
 		budgetMode:  strat.BudgetSourceMode,
 		floorClamp:  strat.FloorClampPct,
@@ -303,16 +306,19 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 		return nil, false
 	}
 
-	key := p.UsageAccountKey(acc)
-	mine := idx.ByAccountDESC[normalizeAGAccountKey(key)]
+	mine := idx.byAccount[key]
 
 	tier := spi.NonEmptyOr(q.SubscriptionTier, "FREE")
 	changed := false
-	var nextResetAt int64
+	var validUntil int64
+	// 本机时钟漂移时，未来记录进入统计窗口也需要重新投影。
+	if n := sort.Search(len(mine), func(i int) bool { return mine[i].TimestampMs <= nowMs }); n > 0 {
+		validUntil = mine[n-1].TimestampMs
+	}
 	for i := range q.Buckets {
 		b := &q.Buckets[i]
-		if b.ResetAt > nowMs && (nextResetAt == 0 || b.ResetAt < nextResetAt) {
-			nextResetAt = b.ResetAt
+		if b.ResetAt > nowMs && (validUntil == 0 || b.ResetAt < validUntil) {
+			validUntil = b.ResetAt
 		}
 		pool := bucketPoolKey(b.Group, b.Key)
 		if pool == "" {
@@ -350,7 +356,7 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 		} else {
 			// 周期实测必须严格截止到 anchorAt，与远端锚点 rFrac 时间对齐，禁止把锚点后增量消费混入预算反推。
 			cycCost, cycTok, cycReqs, cycUnp = p.measurePoolWindowDESC(mine, pool, cycStart, anchorAt, matcher, pricingMode)
-			histTrunc = usage.HasUnattributedEventsWindowDESC(idx.UnattributedDESC, func(ev spi.UsageEvent) bool {
+			histTrunc = usage.HasUnattributedEventsWindowDESC(idx.unattributed, func(ev spi.UsageEvent) bool {
 				return eventPoolKey(ev.Model) == pool
 			}, cycStart, anchorAt)
 		}
@@ -405,12 +411,12 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 			anchorAt, b.ResetAt, nowMs, cycCost, cycReqs, cycTok, projPct, projFrac, strat.FloorClampPct, meta)
 	}
 	if !changed {
-		p.recordLiveProjection(acc.ID, wm, nextResetAt)
+		p.recordLiveProjection(acc.ID, wm, nowMs, validUntil)
 		return nil, false
 	}
 	out := hostenv.MustMarshalJSON(q)
-	wm.quotaHash = hashRawBytes(out)
-	p.recordLiveProjection(acc.ID, wm, nextResetAt)
+	wm.quota = string(out)
+	p.recordLiveProjection(acc.ID, wm, nowMs, validUntil)
 	return out, true
 }
 

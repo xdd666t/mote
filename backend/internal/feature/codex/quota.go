@@ -20,12 +20,10 @@ import (
 var errDeviceRestricted = errors.New(codexDeviceLimitMsg)
 
 type usageResponse struct {
-	PlanType              string         `json:"plan_type"`
-	RateLimit             *rateLimitInfo `json:"rate_limit"`
-	CodeReviewRateLimit   *rateLimitInfo `json:"code_review_rate_limit"`
-	RateLimitResetCredits *struct {
-		AvailableCount int `json:"available_count"`
-	} `json:"rate_limit_reset_credits"`
+	PlanType              string              `json:"plan_type"`
+	RateLimit             *rateLimitInfo      `json:"rate_limit"`
+	CodeReviewRateLimit   *rateLimitInfo      `json:"code_review_rate_limit"`
+	RateLimitResetCredits *resetCreditSummary `json:"rate_limit_reset_credits"`
 }
 
 type rateLimitInfo struct {
@@ -276,8 +274,8 @@ func normalizeQuota(ur *usageResponse) *Quota {
 	if ur == nil {
 		return q
 	}
-	if ur.RateLimitResetCredits != nil && ur.RateLimitResetCredits.AvailableCount > 0 {
-		q.ResetCreditsAvailable = ur.RateLimitResetCredits.AvailableCount
+	if credits := ur.RateLimitResetCredits; credits != nil {
+		q.ResetCreditsAvailable, q.ResetCredits = credits.available()
 	}
 	if ur.CodeReviewRateLimit != nil && ur.CodeReviewRateLimit.PrimaryWindow != nil {
 		if pct, ok := remainingPct(ur.CodeReviewRateLimit.PrimaryWindow); ok {
@@ -300,6 +298,7 @@ func normalizeQuota(ur *usageResponse) *Quota {
 		if pct, ok := remainingPct(w); ok {
 			q.WeeklyPresent = true
 			q.WeeklyPercentage = pct
+			q.WeeklyUsedPercent = math.Min(100, *w.UsedPercent)
 			q.WeeklyResetAt = resetAtMs(w)
 			q.WeeklyWindowMinutes = windowMins(w)
 		}

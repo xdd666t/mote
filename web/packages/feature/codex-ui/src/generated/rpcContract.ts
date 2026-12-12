@@ -2,6 +2,9 @@
 
 declare module "@mote/app-desktop-ipc" {
   interface RpcMethodMap {
+    "codex.cachedResetTimes": { req: { accountId: string }; resp: { availableCount: number; credits: Array<{ grantedAt?: number; expiresAt?: number }>; checkedAt: number; confirmation?: string } | null };
+    "codex.getResetCreditTimes": { req: { accountId: string }; resp: { availableCount: number; credits: Array<{ grantedAt?: number; expiresAt?: number }>; checkedAt: number; confirmation?: string } };
+    "codex.consumeResetCredit": { req: { accountId: string; confirmation: string }; resp: { reset: boolean } };
     "codex.upsertApiKey": { req: { id?: string; name?: string; apiKey?: string; baseUrl?: string; model?: string; notes?: string }; resp: { accountId: string } };
     "codex.wakeupCliStatus": { req: Record<string, never>; resp: { available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string } };
     "codex.installCli": { req: Record<string, never>; resp: { available: boolean; binaryPath?: string; version?: string; source?: string; message?: string; installDir?: string; installing?: boolean; installPhase?: string; targetVersion?: string; receivedBytes?: number; totalBytes?: number; installError?: string } };

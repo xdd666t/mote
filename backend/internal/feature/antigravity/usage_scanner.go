@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ type roSQLiteHandle struct {
 }
 
 type convDBScanner struct {
+	ingestMu       sync.Mutex // 增量游标在缓存锁外原地更新，同一时间只允许一个写入者。
 	mu             sync.Mutex
 	homeDir        string
 	cacheDir       string
@@ -50,6 +52,8 @@ type convDBScanner struct {
 	cached         []spi.UsageEvent
 	cachedFound    bool
 	cachedBoundSig string
+	cachedDirs     []boundConvDir
+	revision       uint64 // 与 cached 在同一把锁内发布，包括同 ID 的内容修订。
 
 	roMu         sync.Mutex
 	roConns      map[string]*roSQLiteHandle
@@ -59,8 +63,7 @@ type convDBScanner struct {
 	pendingDelta *convCacheDelta
 	flushTimer   *time.Timer
 
-	scanFlightMu sync.Mutex
-	scanFlight   *convScanCall
+	scanFlight *convScanCall
 
 	smartMu      sync.Mutex
 	smartStatus  spi.SmartRefreshStatus
@@ -68,9 +71,8 @@ type convDBScanner struct {
 }
 
 type convScanCall struct {
-	done   chan struct{}
-	events []spi.UsageEvent
-	found  bool
+	done chan struct{}
+	dirs []boundConvDir
 }
 
 func newConvDBScanner(homeDir, cacheDir string, isolated bool) *convDBScanner {
@@ -137,58 +139,50 @@ func (s *convDBScanner) ensureLoaded() {
 	s.mu.Unlock()
 }
 
-func (s *convDBScanner) Scan(ctx context.Context, bypassThrottle, forceAll bool) ([]spi.UsageEvent, bool) {
-	return s.ScanWithBoundDirs(ctx, bypassThrottle, forceAll, nil)
+func (s *convDBScanner) ScanWithBoundDirs(ctx context.Context, bypassThrottle, forceAll bool, boundDirs []boundConvDir) ([]spi.UsageEvent, bool) {
+	s.refresh(ctx, bypassThrottle, forceAll, boundDirs)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.cached), s.cachedFound
 }
 
-func (s *convDBScanner) ScanWithBoundDirs(ctx context.Context, bypassThrottle, forceAll bool, boundDirs []boundConvDir) ([]spi.UsageEvent, bool) {
+// refresh 只保证完成对账。需要修改事件的调用者另取副本，实时额度可先核对版本。
+func (s *convDBScanner) refresh(ctx context.Context, bypassThrottle, forceAll bool, boundDirs []boundConvDir) {
 	s.ensureLoaded()
-
-	nowMs := time.Now().UnixMilli()
-	s.mu.Lock()
-	if !bypassThrottle && !forceAll && s.lastScanAt > 0 && nowMs-s.lastScanAt < convScanMinIntervalMs && s.cached != nil {
-		cp := append([]spi.UsageEvent(nil), s.cached...)
-		found := s.cachedFound
-		s.mu.Unlock()
-		return cp, found
-	}
-	s.mu.Unlock()
-
-	// 同平台并发扫描走 SingleFlight 合并，避免后台 20s 轮询与前台弹窗互相穿透重复扫盘。
-	if !forceAll {
-		s.scanFlightMu.Lock()
+	for {
+		if ctx != nil && ctx.Err() != nil {
+			return
+		}
+		s.mu.Lock()
+		age := time.Now().UnixMilli() - s.lastScanAt
+		if !bypassThrottle && !forceAll && age >= 0 && age < convScanMinIntervalMs &&
+			s.cached != nil && slices.Equal(s.cachedDirs, boundDirs) {
+			s.mu.Unlock()
+			return
+		}
 		if call := s.scanFlight; call != nil {
-			s.scanFlightMu.Unlock()
+			s.mu.Unlock()
 			select {
 			case <-call.done:
-				return append([]spi.UsageEvent(nil), call.events...), call.found
+				if !forceAll && slices.Equal(call.dirs, boundDirs) {
+					return
+				}
+				continue
 			case <-ctxDone(ctx):
-				s.mu.Lock()
-				cp := append([]spi.UsageEvent(nil), s.cached...)
-				found := s.cachedFound
-				s.mu.Unlock()
-				return cp, found
+				return
 			}
 		}
-		call := &convScanCall{done: make(chan struct{})}
+		call := &convScanCall{done: make(chan struct{}), dirs: slices.Clone(boundDirs)}
 		s.scanFlight = call
-		s.scanFlightMu.Unlock()
-
-		evs, found := s.runScanConcurrent(ctx, forceAll, boundDirs)
-		call.events = evs
-		call.found = found
+		revision := s.revision
+		s.mu.Unlock()
+		s.runScanConcurrent(ctx, forceAll, boundDirs, revision)
+		s.mu.Lock()
+		s.scanFlight = nil
 		close(call.done)
-
-		s.scanFlightMu.Lock()
-		if s.scanFlight == call {
-			s.scanFlight = nil
-		}
-		s.scanFlightMu.Unlock()
-		return append([]spi.UsageEvent(nil), evs...), found
+		s.mu.Unlock()
+		return
 	}
-
-	evs, found := s.runScanConcurrent(ctx, forceAll, boundDirs)
-	return append([]spi.UsageEvent(nil), evs...), found
 }
 
 func ctxDone(ctx context.Context) <-chan struct{} {
@@ -212,7 +206,14 @@ type convParseResult struct {
 	ok     bool
 }
 
-func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, boundDirs []boundConvDir) ([]spi.UsageEvent, bool) {
+func convEntryName(ent os.DirEntry) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(ent.Name())
+	}
+	return ent.Name()
+}
+
+func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, boundDirs []boundConvDir, revision uint64) {
 	nowMs := time.Now().UnixMilli()
 
 	// 1. 锁外枚举全部目标目录中的 .db 文件与轻量 stamp（仅 stat，零重 IO）。
@@ -240,12 +241,22 @@ func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, bo
 	foundLocal := false
 	for _, src := range sources {
 		if ctx != nil && ctx.Err() != nil {
-			break
+			return
 		}
 		convDir := filepath.Join(src.Dir, "conversations")
 		entries, err := os.ReadDir(convDir)
 		if err != nil {
-			continue
+			if os.IsNotExist(err) {
+				continue
+			}
+			return
+		}
+		// 主库与 WAL 使用同一次目录枚举，避免每个历史会话都探测一次不存在的 WAL。
+		wals := make(map[string]os.DirEntry)
+		for _, ent := range entries {
+			if db, ok := strings.CutSuffix(convEntryName(ent), "-wal"); ok {
+				wals[db] = ent
+			}
 		}
 		for _, ent := range entries {
 			if ent.IsDir() || !reConvDBFile.MatchString(ent.Name()) {
@@ -256,7 +267,10 @@ func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, bo
 			cacheKey := strings.ToLower(filepath.ToSlash(dbPath))
 			activePaths[cacheKey] = true
 			convID := strings.TrimSuffix(ent.Name(), ".db")
-			stamp := convFileStampFromEntry(dbPath, ent) + "|" + convFileStamp(dbPath+"-wal")
+			stamp := convFileStampFromEntry(dbPath, ent) + "|"
+			if wal := wals[convEntryName(ent)]; wal != nil {
+				stamp += convFileStampFromEntry(dbPath+"-wal", wal)
+			}
 			candidates = append(candidates, convFileCandidate{
 				dbPath:     dbPath,
 				cacheKey:   cacheKey,
@@ -278,6 +292,10 @@ func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, bo
 
 	// 2. 短锁比对内存缓存，挑出真正需要重新解析的变更/冷文件列表。
 	s.mu.Lock()
+	if s.revision != revision || (ctx != nil && ctx.Err() != nil) {
+		s.mu.Unlock()
+		return
+	}
 	cachedHits := make(map[string][]spi.UsageEvent, len(candidates))
 	toParse := make([]convFileCandidate, 0, 16)
 	for _, cand := range candidates {
@@ -297,9 +315,9 @@ func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, bo
 		s.cachedBoundSig == boundSig &&
 		s.lastPruneAt > 0 && nowMs-s.lastPruneAt < 3600*1000 {
 		s.lastScanAt = nowMs
-		out := s.cached
+		s.cachedDirs = slices.Clone(boundDirs)
 		s.mu.Unlock()
-		return out, foundLocal
+		return
 	}
 	s.mu.Unlock()
 
@@ -315,6 +333,11 @@ func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, bo
 	}
 
 	s.mu.Lock()
+	// 监听器已发布了更新，或本次扫描被取消，不能用旧结果覆盖当前快照。
+	if s.revision != revision || (ctx != nil && ctx.Err() != nil) {
+		s.mu.Unlock()
+		return
+	}
 	for _, res := range parsedResults {
 		if res.ok {
 			ent := convFileEntry{Stamp: res.cand.stamp, Events: res.events}
@@ -394,6 +417,8 @@ func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, bo
 	})
 
 	s.cached = all
+	s.revision++
+	s.cachedDirs = slices.Clone(boundDirs)
 	s.cachedFound = foundLocal
 	s.cachedBoundSig = boundSig
 	s.lastScanAt = nowMs
@@ -404,7 +429,6 @@ func (s *convDBScanner) runScanConcurrent(ctx context.Context, forceAll bool, bo
 	if len(delta.Upserts) > 0 || len(delta.DeletedKeys) > 0 || len(delta.ArchiveUpserts) > 0 {
 		s.store.SaveDelta(delta)
 	}
-	return all, foundLocal
 }
 
 func parseConvCandidatesConcurrent(ctx context.Context, jobs []convFileCandidate) []convParseResult {

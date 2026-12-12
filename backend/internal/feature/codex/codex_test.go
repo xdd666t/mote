@@ -58,7 +58,7 @@ func TestCodexLiveProjectionSmartRefreshPlanFilterAndWindowBudgets(t *testing.T)
 		t.Fatalf("expected plus allowed when RefreshPlanFilter=[PRO,PLUS]")
 	}
 
-	// 2. 分套餐先验预算 + 5h/7d 独立窗口统计
+	// 2. 5h/7d 独立统计，周额只用远端快照之前的 $30 / 10%，不混入之后的 $12。
 	nowMs := time.Now().UnixMilli()
 	c5h, cOld := 12.0, 30.0
 	proAcc := spi.StoredAccount{
@@ -75,8 +75,8 @@ func TestCodexLiveProjectionSmartRefreshPlanFilterAndWindowBudgets(t *testing.T)
 		{ID: "e7d", AccountEmail: "pro@codex.dev", TimestampMs: nowMs - 24*3600*1000, Model: "gpt-5.3-codex", InputTokens: 9000, OutputTokens: 2000, CostUsd: &cOld, Status: "success"},
 	}
 	sum := plug.BuildAccountUsageSummary(ctx, proAcc, events, plug.PricingRates(), "standard", nowMs)
-	if sum.PredictedWeeklyUsd < 1000 {
-		t.Fatalf("expected Pro weekly prior budget ~$1200, got %.2f", sum.PredictedWeeklyUsd)
+	if sum.PredictedWeeklyUsd != 300 || sum.ObservedCostUsd != 42 {
+		t.Fatalf("expected weekly budget $300 and spend $42, got %.2f and %.2f", sum.PredictedWeeklyUsd, sum.ObservedCostUsd)
 	}
 	if len(sum.Buckets) < 2 {
 		t.Fatalf("expected 5h and 7d bucket estimates, got %+v", sum.Buckets)
@@ -424,7 +424,7 @@ func TestCodexWakeupAccountsDirectAPIAndSSE(t *testing.T) {
 	res, err := plug.WakeupAccounts(ctx, WakeupAccountsInput{
 		AccountIDs:      []string{oauthAcc.ID, apiKeyAcc.ID},
 		Engine:          WakeupEngineAPI,
-		Model:           "gpt-5.6-sol",
+		Model:           "gpt-6.3-astra",
 		ReasoningEffort: "low",
 		Prompt:          "ping",
 	})
@@ -443,7 +443,7 @@ func TestCodexWakeupAccountsDirectAPIAndSSE(t *testing.T) {
 	if gotAuth != "Bearer "+jwtTok || gotAccountHdr != "ws-wake-1" || gotOriginator != codexWakeupOriginator {
 		t.Fatalf("unexpected wakeup headers: auth=%q account=%q originator=%q", gotAuth, gotAccountHdr, gotOriginator)
 	}
-	if gotModel != "gpt-5.6-sol" || gotEffort != "low" || gotPrompt != "ping" {
+	if gotModel != "gpt-6.3-astra" || gotEffort != "low" || gotPrompt != "ping" {
 		t.Fatalf("unexpected wakeup body: model=%q effort=%q prompt=%q", gotModel, gotEffort, gotPrompt)
 	}
 	if usageHits == 0 {
@@ -531,7 +531,7 @@ func TestCodexWakeupAccountsOfficialCLIEngine(t *testing.T) {
 	// 默认引擎应走官方 CLI 真机唤醒
 	res, err := plug.WakeupAccounts(ctx, WakeupAccountsInput{
 		AccountIDs:      []string{acc.ID},
-		Model:           "gpt-5.6-luna",
+		Model:           "gpt-6.3-astra",
 		ReasoningEffort: "low",
 		Prompt:          "hi",
 	})
@@ -544,7 +544,7 @@ func TestCodexWakeupAccountsOfficialCLIEngine(t *testing.T) {
 	if capturedCodexHome == "" || !hostenv.FileExistsRegular(filepath.Join(capturedCodexHome, "auth.json")) {
 		t.Fatalf("expected isolated CODEX_HOME auth.json written, got %q", capturedCodexHome)
 	}
-	if len(capturedArgs) == 0 || capturedArgs[0] != "exec" {
+	if len(capturedArgs) == 0 || capturedArgs[0] != "exec" || !strings.Contains(strings.Join(capturedArgs, " "), `model="gpt-6.3-astra"`) {
 		t.Fatalf("expected codex exec invocation, got args=%v", capturedArgs)
 	}
 	if usageHits == 0 {

@@ -29,29 +29,32 @@ type boundRolloutRoot struct {
 type tokTuple struct{ Input, Cached, Output, Reasoning, Total int64 }
 
 type cachedRolloutFile struct {
-	Stamp      string           `json:"stamp"`
-	LastOffset int64            `json:"lastOffset,omitempty"`
-	LastSize   int64            `json:"lastSize,omitempty"`
-	PrevTotal  tokTuple         `json:"prevTotal,omitempty"`
-	HasPrev    bool             `json:"hasPrev,omitempty"`
-	StepIdx    int              `json:"stepIdx,omitempty"`
-	LineNo     int              `json:"lineNo,omitempty"`
-	ConvID     string           `json:"convId,omitempty"`
-	ProjPath   string           `json:"projPath,omitempty"`
-	ProjName   string           `json:"projName,omitempty"`
-	Src        string           `json:"src,omitempty"`
-	CurModel   string           `json:"curModel,omitempty"`
-	Events     []spi.UsageEvent `json:"events"`
+	Stamp         string           `json:"stamp"`
+	LastOffset    int64            `json:"lastOffset,omitempty"`
+	LastSize      int64            `json:"lastSize,omitempty"`
+	PrevTotal     tokTuple         `json:"prevTotal,omitempty"`
+	HasPrev       bool             `json:"hasPrev,omitempty"`
+	StepIdx       int              `json:"stepIdx,omitempty"`
+	LineNo        int              `json:"lineNo,omitempty"`
+	ConvID        string           `json:"convId,omitempty"`
+	ProjPath      string           `json:"projPath,omitempty"`
+	ProjName      string           `json:"projName,omitempty"`
+	Src           string           `json:"src,omitempty"`
+	CurModel      string           `json:"curModel,omitempty"`
+	Events        []spi.UsageEvent `json:"events"`
+	Weekly        *weeklySample    `json:"weekly,omitempty"`
+	WeeklyScanned bool             `json:"weeklyScanned,omitempty"`
 }
 
 type rolloutScanner struct {
-	mu           sync.Mutex
-	ioMu         sync.Mutex
-	cachePath    string
-	files        map[string]cachedRolloutFile
-	lastScanAt   int64
-	lastScopeKey string
-	cachedEvents []spi.UsageEvent
+	mu            sync.Mutex
+	ioMu          sync.Mutex
+	cachePath     string
+	files         map[string]cachedRolloutFile
+	lastScanAt    int64
+	lastScopeKey  string
+	cachedEvents  []spi.UsageEvent
+	weeklyByEvent map[string]weeklySample
 }
 
 func newRolloutScanner(cacheDir string) *rolloutScanner {
@@ -162,6 +165,10 @@ func (s *rolloutScanner) ScanWithBoundRoots(ctx context.Context, roots []string,
 	cachedHits := make(map[string][]spi.UsageEvent, len(cands))
 	for _, cf := range cands {
 		c, ok := s.files[cf.key]
+		// 升级旧缓存时仅重读最近七天有请求的文件，之后继续按字节偏移增量扫描。
+		if ok && !c.WeeklyScanned && len(c.Events) > 0 && c.Events[len(c.Events)-1].TimestampMs >= nowMs-codexSevenDaysMs {
+			ok = false
+		}
 		if ok && !force && c.Stamp == cf.stamp {
 			cachedHits[cf.key] = c.Events
 			continue
@@ -234,7 +241,11 @@ func (s *rolloutScanner) ScanWithBoundRoots(ctx context.Context, roots []string,
 		}
 	}
 	unique := make(map[string]spi.UsageEvent, len(cands)*8)
+	weekly := make(map[string]weeklySample)
 	for _, cf := range cands {
+		if sample := s.files[cf.key].Weekly; sample != nil {
+			weekly[sample.EventID] = *sample
+		}
 		for _, ev := range cachedHits[cf.key] {
 			if cf.accountKey != "" {
 				ev.AccountEmail = cf.accountKey
@@ -248,6 +259,7 @@ func (s *rolloutScanner) ScanWithBoundRoots(ctx context.Context, roots []string,
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TimestampMs > out[j].TimestampMs })
 	s.cachedEvents = out
+	s.weeklyByEvent = weekly
 	s.lastScanAt = nowMs
 	s.lastScopeKey = scopeKey
 
@@ -323,17 +335,18 @@ type rolloutFastLine struct {
 	Type      string          `json:"type"`
 	Timestamp json.RawMessage `json:"timestamp"`
 	Payload   struct {
-		Type       string `json:"type"`
-		ID         string `json:"id"`
-		SessionID  string `json:"session_id"`
-		Cwd        string `json:"cwd"`
-		Workspace  string `json:"workspace"`
-		Source     string `json:"source"`
-		Originator string `json:"originator"`
-		Model      string `json:"model"`
-		Message    string `json:"message"`
-		Error      string `json:"error"`
-		Reason     string `json:"reason"`
+		Type       string          `json:"type"`
+		ID         string          `json:"id"`
+		SessionID  string          `json:"session_id"`
+		Cwd        string          `json:"cwd"`
+		Workspace  string          `json:"workspace"`
+		Source     string          `json:"source"`
+		Originator string          `json:"originator"`
+		Model      string          `json:"model"`
+		Message    string          `json:"message"`
+		Error      string          `json:"error"`
+		Reason     string          `json:"reason"`
+		RateLimits json.RawMessage `json:"rate_limits"`
 		Info       *struct {
 			Model           string          `json:"model"`
 			LastTokenUsage  *rolloutTokJSON `json:"last_token_usage"`
@@ -431,6 +444,9 @@ func applyRolloutFastLine(st *cachedRolloutFile, line *rolloutFastLine) {
 				Role: st.Src, Kind: st.Src, InputTokens: uncached, CacheReadTokens: delta.Cached, OutputTokens: delta.Output,
 				ThinkingTokens: delta.Reasoning, CacheHitPercent: hit, Status: "success",
 			})
+			if sample := parseWeeklySample(line.Payload.RateLimits, st.Events[len(st.Events)-1].ID); sample != nil {
+				st.Weekly = sample
+			}
 		} else if pType == "error" || pType == "turn_aborted" {
 			msg := spi.NonEmptyOr(spi.NonEmptyOr(line.Payload.Message, line.Payload.Error), spi.NonEmptyOr(line.Payload.Reason, spi.NonEmptyOr(line.Message, spi.NonEmptyOr(line.Error, line.Reason))))
 			if msg != "" {
@@ -465,10 +481,12 @@ func parseRolloutIncremental(path, stamp string, size int64, prev *cachedRollout
 		return state
 	}
 	defer f.Close()
+	state.WeeklyScanned = true
 	if startOff > 0 {
 		if _, sErr := f.Seek(startOff, io.SeekStart); sErr != nil {
 			startOff = 0
 			state.Events = nil
+			state.Weekly = nil
 			state.PrevTotal, state.HasPrev, state.StepIdx, state.LineNo = tokTuple{}, false, 0, 0
 		}
 	}

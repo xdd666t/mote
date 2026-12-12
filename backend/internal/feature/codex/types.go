@@ -57,6 +57,7 @@ type Quota struct {
 	HourlyResetAt          int64                    `json:"hourlyResetAt,omitempty"`
 	HourlyWindowMinutes    int64                    `json:"hourlyWindowMinutes,omitempty"`
 	WeeklyPercentage       int                      `json:"weeklyPercentage"`
+	WeeklyUsedPercent      float64                  `json:"weeklyUsedPercent,omitempty"`
 	WeeklyRemotePercentage *int                     `json:"weeklyRemotePercentage,omitempty"`
 	WeeklyPresent          bool                     `json:"weeklyPresent"`
 	WeeklyResetAt          int64                    `json:"weeklyResetAt,omitempty"`
@@ -64,6 +65,7 @@ type Quota struct {
 	CodeReviewPercentage   int                      `json:"codeReviewPercentage,omitempty"`
 	CodeReviewPresent      bool                     `json:"codeReviewPresent,omitempty"`
 	ResetCreditsAvailable  int                      `json:"resetCreditsAvailable,omitempty"`
+	ResetCredits           []ResetCreditTime        `json:"resetCredits,omitempty"`
 	HourlyLive             *spi.LiveQuotaWindowMeta `json:"hourlyLive,omitempty"`
 	WeeklyLive             *spi.LiveQuotaWindowMeta `json:"weeklyLive,omitempty"`
 	UpdatedAt              int64                    `json:"updatedAt"`

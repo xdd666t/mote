@@ -453,6 +453,8 @@ func (s *convDBScanner) IngestChangedPaths(changedPaths []string, nowMs int64) (
 	if s == nil || len(changedPaths) == 0 {
 		return nil, false, false, nil
 	}
+	s.ingestMu.Lock()
+	defer s.ingestMu.Unlock()
 	s.ensureLoaded()
 
 	// 归一去重：将 .db-wal / .db-shm 映射回对应的主 .db 路径。
@@ -550,8 +552,9 @@ func (s *convDBScanner) IngestChangedPaths(changedPaths []string, nowMs int64) (
 
 	if anyChanged {
 		s.mu.Lock()
-		// O(1) 倒序前缀归并新增事件，彻底消除每步 20k Map 重建与全量 sort.Slice。
+		// 增量合并与版本更新一起发布，原位修订也会使旧索引失效。
 		s.cached = mergeNewEventsDESC(s.cached, newEvents)
+		s.revision++
 		s.cachedFound = true
 		s.lastScanAt = nowMs
 		s.mu.Unlock()

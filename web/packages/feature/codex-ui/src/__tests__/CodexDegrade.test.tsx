@@ -25,12 +25,17 @@ afterEach(() => {
 
 function createTestEnv(customHandler?: (method: string, params: unknown) => unknown) {
   const traceState = new Map<string, string>();
+  const listeners = new Set<() => void>();
   const traceManager = {
     get: (k: string) => traceState.get(k) ?? "",
     set: (k: string, v: string) => {
       traceState.set(k, v);
+      listeners.forEach((notify) => notify());
     },
-    subscribe: () => () => {},
+    subscribe: (notify: () => void) => {
+      listeners.add(notify);
+      return () => listeners.delete(notify);
+    },
   } as unknown as OperationTraceManager;
 
   const callMock = vi.fn(async (method: string, params: unknown) => {
@@ -267,6 +272,10 @@ describe("Codex 降智检测与浮窗交互", () => {
     });
 
     // 2. 选择「牛奶遗传推理」并勾选账号，点击开始检测
+    const modelSelect = screen.getByTestId("codex-degrade-model-select") as HTMLSelectElement;
+    expect(modelSelect.value).toBe("gpt-5.6-luna");
+    fireEvent.change(modelSelect, { target: { value: "gpt-6.3-astra" } });
+    expect(modelSelect.value).toBe("gpt-6.3-astra");
     fireEvent.click(screen.getByTestId("codex-degrade-bench-milk"));
     fireEvent.click(screen.getByTestId("codex-degrade-acc-acc-deg-1"));
     fireEvent.click(screen.getByTestId("codex-degrade-start-btn"));
@@ -277,6 +286,7 @@ describe("Codex 降智检测与浮窗交互", () => {
         expect.objectContaining({
           accountIds: ["acc-deg-1"],
           benchmarkId: "milk",
+          model: "gpt-6.3-astra",
         }),
       );
       expect(screen.getByTestId("codex-degrade-card-acc-deg-1")).toBeTruthy();

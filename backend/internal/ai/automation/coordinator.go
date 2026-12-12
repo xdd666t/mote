@@ -201,7 +201,7 @@ func (c *Coordinator) runCheckinLoop() {
 }
 
 func (c *Coordinator) runWakeupLoop() {
-	timer := time.NewTimer(30 * time.Second)
+	timer := time.NewTimer(time.Second)
 	defer timer.Stop()
 	for {
 		select {
@@ -210,8 +210,7 @@ func (c *Coordinator) runWakeupLoop() {
 		case <-c.wakeupWk:
 		case <-timer.C:
 		}
-		c.tickWakeupTasks(c.bgCtx)
-		timer.Reset(30 * time.Second)
+		timer.Reset(c.tickWakeupTasks(c.bgCtx))
 	}
 }
 

@@ -1,5 +1,10 @@
 # Changelog Archive (v0.1)
 
+## v0.1.98 (2026-12-09)
+- 修复：Antigravity CLI 登录报错时错误显示账号验证操作。
+- 优化：Antigravity 账号异常时精简卡片状态提示。
+- 优化：Antigravity 账号错误提示显示 CLI 返回的原始信息。
+
 ## v0.1.97 (2026-12-09)
 - 修复：Antigravity 账号因 agy CLI 需重新登录或配额刷新失败时统一归类为「异常」状态，并直接提供「重新授权」操作入口
 
