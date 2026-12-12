@@ -114,23 +114,24 @@ func (s *Service) BuildPortableBundle(ctx context.Context, platformFilter string
 			}
 		}
 		pa := spi.PortableAccount{
-			ID:              a.ID,
-			Platform:        a.Platform,
-			Identity:        a.Identity,
-			DisplayName:     a.DisplayName,
-			PartitionKey:    a.PartitionKey,
-			GroupID:         a.GroupID,
-			Tags:            append([]string(nil), a.Tags...),
-			Notes:           a.Notes,
-			Priority:        a.Priority,
-			Status:          a.Status,
-			RequiresReauth:  a.RequiresReauth,
-			Payload:         a.Payload,
-			Quota:           a.Quota,
-			CreatedAt:       a.CreatedAt,
-			LastUsedAt:      a.LastUsedAt,
-			LastSwitchedAt:  a.LastSwitchedAt,
-			LastRefreshedAt: a.LastRefreshedAt,
+			ID:                a.ID,
+			Platform:          a.Platform,
+			Identity:          a.Identity,
+			DisplayName:       a.DisplayName,
+			PartitionKey:      a.PartitionKey,
+			GroupID:           a.GroupID,
+			Tags:              append([]string(nil), a.Tags...),
+			Notes:             a.Notes,
+			Priority:          a.Priority,
+			Status:            a.Status,
+			RequiresReauth:    a.RequiresReauth,
+			Payload:           a.Payload,
+			Quota:             a.Quota,
+			CreatedAt:         a.CreatedAt,
+			LastUsedAt:        a.LastUsedAt,
+			LastSwitchedAt:    a.LastSwitchedAt,
+			LastRefreshedAt:   a.LastRefreshedAt,
+			MetadataUpdatedAt: a.MetadataUpdatedAt,
 		}
 		if mode != "sanitized" && a.CredentialsSealed != "" {
 			if plain := s.env.OpenSecret(a.CredentialsSealed); plain != "" {
@@ -140,6 +141,7 @@ func (s *Service) BuildPortableBundle(ctx context.Context, platformFilter string
 		if stripPersonalMeta {
 			pa.GroupID, pa.Tags, pa.Notes = "", nil, ""
 			pa.Priority, pa.CreatedAt, pa.LastUsedAt, pa.LastSwitchedAt = 0, 0, 0, 0
+			pa.MetadataUpdatedAt = 0
 		} else if pa.GroupID != "" {
 			usedGroupIDs[pa.GroupID] = struct{}{}
 		}
@@ -305,16 +307,15 @@ func (s *Service) ExportSyncBundle(ctx context.Context) spi.PortableBundleV2 {
 	return bundle
 }
 
-func accountSyncMatchKey(partKey, identity, id string) string {
-	base := strings.ToLower(strings.TrimSpace(spi.NonEmptyOr(identity, id)))
-	if p := strings.ToLower(strings.TrimSpace(partKey)); p != "" {
-		return p + "|" + base
+func syncedAccountCommand(pa spi.PortableAccount) spi.UpsertAccountCmd {
+	return spi.UpsertAccountCmd{
+		ID: strings.TrimSpace(pa.ID), Platform: strings.ToLower(strings.TrimSpace(pa.Platform)),
+		Identity: pa.Identity, DisplayName: pa.DisplayName, PartitionKey: pa.PartitionKey,
+		GroupID: pa.GroupID, Tags: pa.Tags, Notes: pa.Notes, Priority: &pa.Priority,
+		Status: pa.Status, RequiresReauth: pa.RequiresReauth, Payload: pa.Payload, Quota: pa.Quota,
+		CreatedAt: pa.CreatedAt, LastUsedAt: pa.LastUsedAt, LastSwitchedAt: pa.LastSwitchedAt,
+		LastRefreshedAt: pa.LastRefreshedAt, MetadataUpdatedAt: pa.MetadataUpdatedAt,
 	}
-	return base
-}
-
-func accountFreshnessMs(createdAt, lastUsed, lastSwitched, lastRefreshed int64) int64 {
-	return max(createdAt, max(lastUsed, max(lastSwitched, lastRefreshed)))
 }
 
 func (s *Service) DiffSyncModules(ctx context.Context, incoming spi.PortableBundleV2, mode string) []contract.SyncModuleDiffEntry {
@@ -324,11 +325,12 @@ func (s *Service) DiffSyncModules(ctx context.Context, incoming spi.PortableBund
 		if localByPlat[a.Platform] == nil {
 			localByPlat[a.Platform] = make(map[string]spi.StoredAccount)
 		}
-		localByPlat[a.Platform][accountSyncMatchKey(a.PartitionKey, a.Identity, a.ID)] = a
+		localByPlat[a.Platform][a.ID] = a
 	}
 	inByPlat := make(map[string][]spi.PortableAccount)
 	for _, a := range incoming.Accounts {
-		inByPlat[a.Platform] = append(inByPlat[a.Platform], a)
+		plat := strings.ToLower(strings.TrimSpace(a.Platform))
+		inByPlat[plat] = append(inByPlat[plat], a)
 	}
 
 	var modules []contract.SyncModuleDiffEntry
@@ -342,16 +344,13 @@ func (s *Service) DiffSyncModules(ctx context.Context, incoming spi.PortableBund
 		added, updated, kept, removed := 0, 0, 0, 0
 		seen := make(map[string]bool)
 		for _, a := range inc {
-			k := accountSyncMatchKey(a.PartitionKey, a.Identity, a.ID)
+			cmd := syncedAccountCommand(a)
+			k := cmd.ID
 			seen[k] = true
 			if prev, exists := loc[k]; exists {
-				if mode != "replace" {
-					locTs := accountFreshnessMs(prev.CreatedAt, prev.LastUsedAt, prev.LastSwitchedAt, prev.LastRefreshedAt)
-					inTs := accountFreshnessMs(a.CreatedAt, a.LastUsedAt, a.LastSwitchedAt, a.LastRefreshedAt)
-					if locTs > 0 && inTs > 0 && locTs > inTs {
-						kept++
-						continue
-					}
+				if mode != "replace" && store.KeepLocalSyncAccount(prev, cmd) {
+					kept++
+					continue
 				}
 				updated++
 			} else {
@@ -527,32 +526,45 @@ func (s *Service) ApplySyncBundle(ctx context.Context, incoming spi.PortableBund
 	for _, t := range incoming.Tags {
 		_, _ = s.repo.UpsertTag(ctx, t.Platform, t.ID, t.Name)
 	}
+	commands := make([]spi.UpsertAccountCmd, 0, len(incoming.Accounts))
+	for _, pa := range incoming.Accounts {
+		cmd := syncedAccountCommand(pa)
+		if len(pa.Credentials) > 0 && string(pa.Credentials) != "null" {
+			sealed, err := s.env.SealSecret(string(pa.Credentials))
+			if err != nil {
+				return fmt.Errorf("恢复账号凭据失败: %w", err)
+			}
+			cmd.CredentialsSealed = sealed
+		}
+		commands = append(commands, cmd)
+	}
 	if mode == "replace" {
-		existing, _ := s.repo.ListAllAccounts(ctx)
+		existing, err := s.repo.ListAllAccounts(ctx)
+		if err != nil {
+			return err
+		}
 		byPlat := make(map[string][]string)
 		for _, a := range existing {
 			byPlat[a.Platform] = append(byPlat[a.Platform], a.ID)
 			touched[a.Platform] = true
 		}
 		for plat, ids := range byPlat {
-			_, _ = s.repo.DeleteAccountsToRecycle(ctx, plat, ids, nil)
+			if _, err := s.repo.DeleteAccountsToRecycle(ctx, plat, ids, nil); err != nil {
+				return err
+			}
 		}
 	}
-	for _, pa := range incoming.Accounts {
-		var sealed string
-		if len(pa.Credentials) > 0 && string(pa.Credentials) != "null" {
-			sealed, _ = s.env.SealSecret(string(pa.Credentials))
+	for _, cmd := range commands {
+		var err error
+		if mode == "replace" {
+			_, _, err = s.repo.UpsertAccount(ctx, cmd)
+		} else {
+			err = s.repo.MergeSyncedAccount(ctx, cmd)
 		}
-		prio := pa.Priority
-		_, _, _ = s.repo.UpsertAccount(ctx, spi.UpsertAccountCmd{
-			ID: pa.ID, Platform: pa.Platform, Identity: pa.Identity, DisplayName: pa.DisplayName,
-			PartitionKey: pa.PartitionKey, GroupID: pa.GroupID, Tags: pa.Tags, Notes: pa.Notes,
-			Priority: &prio, Status: pa.Status, RequiresReauth: pa.RequiresReauth,
-			CredentialsSealed: sealed, Payload: pa.Payload, Quota: pa.Quota,
-			CreatedAt: pa.CreatedAt, LastUsedAt: pa.LastUsedAt,
-			LastSwitchedAt: pa.LastSwitchedAt, LastRefreshedAt: pa.LastRefreshedAt,
-		})
-		touched[pa.Platform] = true
+		if err != nil {
+			return fmt.Errorf("恢复账号失败: %w", err)
+		}
+		touched[cmd.Platform] = true
 	}
 	for _, wk := range incoming.WakeupTasks {
 		_ = s.repo.SaveWakeupTask(ctx, wk)

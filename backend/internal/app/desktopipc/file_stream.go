@@ -188,14 +188,22 @@ func (s *Server) handleStageFile(w http.ResponseWriter, r *http.Request) {
 		fileName = hdr.Filename
 	} else {
 		src = r.Body
-		fileName = r.Header.Get("X-File-Name")
+		fileName = r.URL.Query().Get("name")
 		if fileName == "" {
-			fileName = r.URL.Query().Get("name")
+			fileName = r.Header.Get("X-File-Name")
 		}
 	}
 
 	safeName := sanitizeStagedName(fileName)
-	destPath := filepath.Join(stageDir, fmt.Sprintf("%s-%s", randomFileToken()[:10], safeName))
+	diskName := safeName
+	if len(diskName) > 240 {
+		ext := filepath.Ext(diskName)
+		if len(ext) > 32 {
+			ext = ""
+		}
+		diskName = "staged-file" + ext
+	}
+	destPath := filepath.Join(stageDir, fmt.Sprintf("%s-%s", randomFileToken()[:10], diskName))
 	tmpFile, err := os.CreateTemp(stageDir, ".mote-stage-*.tmp")
 	if err != nil {
 		writeStageJSONError(w, http.StatusInternalServerError, err.Error())
@@ -232,6 +240,7 @@ func (s *Server) handleStageFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meta.Name = safeName
+	meta.Ext = strings.ToLower(strings.TrimPrefix(filepath.Ext(safeName), "."))
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "file": meta})
 }
@@ -320,6 +329,7 @@ func sanitizeStagedName(raw string) string {
 		}
 		return r
 	}, base)
+	cleaned = strings.TrimRight(cleaned, " .")
 	if cleaned == "" {
 		return "dropped-file.bin"
 	}

@@ -126,14 +126,28 @@ func TestRiskGuardStateBackoffAndCooldowns(t *testing.T) {
 		t.Fatalf("unexpected backoff progression: %v, %v, %v, %v", d1, d2, d3, d4)
 	}
 
-	// Platform-wide backoff should block sibling account a2
+	// Platform-wide backoff should block sibling account a2 on auto/foreground refresh,
+	// while AccountBackoffRemaining only reflects the target account's own rate-limit backoff.
 	if ok, reason := rg.CanAutoRefreshAccount("alpha", "a2", time.Now()); ok || reason != "http_429" {
 		t.Fatalf("expected platformWide backoff to block sibling a2, got ok=%v reason=%q", ok, reason)
+	}
+	if rem, _ := rg.AccountBackoffRemaining("alpha", "a2", time.Now()); rem != 0 {
+		t.Fatalf("expected sibling a2 AccountBackoffRemaining=0, got %v", rem)
+	}
+	if rem, reason := rg.AccountBackoffRemaining("alpha", "a1", time.Now()); rem <= 0 || reason != "http_429" {
+		t.Fatalf("expected a1 AccountBackoffRemaining>0 with reason http_429, got rem=%v reason=%q", rem, reason)
 	}
 	// Clear resets both account and platform backoff
 	rg.ClearAccountBackoff("alpha", "a1")
 	if ok, reason := rg.CanAutoRefreshAccount("alpha", "a2", time.Now()); !ok {
 		t.Fatalf("expected sibling unblocked after clear, got reason=%q", reason)
+	}
+	if rem, _ := rg.AccountBackoffRemaining("alpha", "a1", time.Now()); rem != 0 {
+		t.Fatalf("expected a1 AccountBackoffRemaining=0 after clear, got %v", rem)
+	}
+	rg.MarkForegroundRefreshAttempt("alpha", "a2", time.Now())
+	if rem, _ := rg.AccountBackoffRemaining("alpha", "a2", time.Now()); rem != 0 {
+		t.Fatalf("expected foreground_cooldown not to trigger AccountBackoffRemaining, got %v", rem)
 	}
 
 	// Retry-After header parsing (seconds & HTTP-date)

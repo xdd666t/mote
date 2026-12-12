@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +86,22 @@ func TestLocalFileRangeStreamingAndStageUpload(t *testing.T) {
 	}
 	if _, statErr := os.Stat(parsed.File.Path); statErr != nil {
 		t.Fatalf("staged file missing on disk: %v", statErr)
+	}
+
+	name := strings.Repeat("账户定期备份", 5) + "%20+.json"
+	encoded := url.QueryEscape(name)
+	unicodeReq, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/api/stage-file?name="+encoded, strings.NewReader("{}"))
+	unicodeReq.Header.Set("X-File-Name", encoded)
+	unicodeResp, err := http.DefaultClient.Do(unicodeReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unicodeResp.Body.Close()
+	if err := json.NewDecoder(unicodeResp.Body).Decode(&parsed); err != nil || unicodeResp.StatusCode != http.StatusOK || !parsed.OK {
+		t.Fatalf("Unicode stage failed: status=%d body=%+v err=%v", unicodeResp.StatusCode, parsed, err)
+	}
+	if parsed.File.Name != name || parsed.File.Ext != "json" {
+		t.Fatalf("original filename and extension must survive staging: %+v", parsed.File)
 	}
 }
 

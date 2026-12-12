@@ -745,10 +745,7 @@ export const AIRuntimeProvider: React.FC<{ readonly children: React.ReactNode }>
             })
           : () => {};
     const unsubRemoteTrace = env.backend.subscribe("trace.updated", (payload) => {
-      const updates = (payload as { updates?: Record<string, string> } | null)?.updates;
-      if (updates) {
-        applyAITraceUpdates(store, updates);
-      }
+      if (payload?.updates) applyAITraceUpdates(store, payload.updates, payload);
     });
     void store.getState().loadOverview().then((ov) => {
       if (ov?.catalog?.length) {

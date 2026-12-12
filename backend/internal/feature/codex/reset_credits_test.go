@@ -238,6 +238,74 @@ func TestCreditRestartAndConsume(t *testing.T) {
 	}
 }
 
+func TestResetCreditIgnoresForegroundAndSiblingCooldowns(t *testing.T) {
+	ctx := context.Background()
+	const twoCredits = `{"available_count":2,"account_id":"space","user_id":"user","credits":[
+		{"id":"secret-credit-1","status":"available","granted_at":"2026-01-01T00:00:00Z","expires_at":2090000000},
+		{"id":"secret-credit-2","status":"available","expires_at":2100000000000}
+	]}`
+	p, store := creditPlugin(func(req *http.Request) (*http.Response, error) {
+		if req.Method == "POST" {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":"reset","windows_reset":1,"credit":{"id":"secret-credit-1"}}`))}, nil
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(twoCredits))}, nil
+	})
+	env := p.svc.Host.(*hostenv.Env)
+	env.RiskGuard.MarkForegroundRefreshAttempt(PlatformID, "a", time.Now())
+	env.RecordRateLimit(PlatformID, "sibling", time.Minute, "codex_429", true)
+
+	r, err := p.getResetCreditTimes(ctx, "a")
+	if err != nil || r.Confirmation == "" {
+		t.Fatalf("foreground cooldown or sibling 429 should not block explicit reset query, got %+v err=%v", r, err)
+	}
+	env.RiskGuard.MarkForegroundRefreshAttempt(PlatformID, "a", time.Now())
+	raw := hostenv.MustMarshalJSON(map[string]string{"accountId": "a", "confirmation": r.Confirmation})
+	if _, err := p.consumeResetCredit(ctx, raw); err != nil {
+		t.Fatalf("foreground cooldown or sibling 429 should not block consume, got %v", err)
+	}
+
+	// Once quota syncs after consume, querying remaining credits must work immediately instead of waiting 15m.
+	time.Sleep(2 * time.Millisecond)
+	store.account.Quota = hostenv.MustMarshalJSON(Quota{
+		UpdatedAt:             time.Now().UnixMilli(),
+		ResetCreditsAvailable: 1,
+	})
+	next, err := p.getResetCreditTimes(ctx, "a")
+	if err != nil || next.AvailableCount != 2 {
+		t.Fatalf("expected synced account to allow fresh query, got %+v err=%v", next, err)
+	}
+}
+
+func TestResetCreditOwnBackoffReportsRemainingWaitAndRefreshesClearTransientError(t *testing.T) {
+	ctx := context.Background()
+	var calls atomic.Int32
+	p, store := creditPlugin(func(req *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			return &http.Response{StatusCode: 500, Body: io.NopCloser(strings.NewReader("oops"))}, nil
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(creditFixture))}, nil
+	})
+	if _, err := p.getResetCreditTimes(ctx, "a"); err == nil {
+		t.Fatal("expected first call to fail")
+	}
+	if _, err := p.getResetCreditTimes(ctx, "a"); err == nil || calls.Load() != 1 {
+		t.Fatalf("expected unchanged account to reuse negative cache, calls=%d err=%v", calls.Load(), err)
+	}
+	// Account refresh updates LastRefreshedAt, invalidating transient negative cache.
+	store.account.LastRefreshedAt = time.Now().UnixMilli()
+	if r, err := p.getResetCreditTimes(ctx, "a"); err != nil || r.AvailableCount != 2 || calls.Load() != 2 {
+		t.Fatalf("expected refreshed account to retry cleanly, got %+v err=%v calls=%d", r, err, calls.Load())
+	}
+
+	// Own-account rate limit blocks with remaining wait time (no vague cooldown wording).
+	p.resetCredits.entries = nil
+	p.svc.Host.RecordRateLimit(PlatformID, "a", 90*time.Second, "codex_429", false)
+	_, err := p.getResetCreditTimes(ctx, "a")
+	if err == nil || !strings.Contains(err.Error(), "限流") || !strings.Contains(err.Error(), "后再试") || strings.Contains(err.Error(), "冷却期") {
+		t.Fatalf("unexpected own backoff error: %v", err)
+	}
+}
+
 func TestResetTimesSQLiteReopen(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()

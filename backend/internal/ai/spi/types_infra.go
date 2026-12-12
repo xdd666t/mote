@@ -328,24 +328,25 @@ type InstanceLaunchSpec struct {
 // --- 导入导出与 WebDAV 同步（全新 mote.ai.bundle.v2 零平台分支结构）---
 
 type PortableAccount struct {
-	ID              string          `json:"id"`
-	Platform        string          `json:"platform"`
-	Identity        string          `json:"identity"`
-	DisplayName     string          `json:"displayName,omitempty"`
-	PartitionKey    string          `json:"partitionKey,omitempty"`
-	GroupID         string          `json:"groupId,omitempty"`
-	Tags            []string        `json:"tags,omitempty"`
-	Notes           string          `json:"notes,omitempty"`
-	Priority        int             `json:"priority,omitempty"`
-	Status          string          `json:"status,omitempty"`
-	RequiresReauth  bool            `json:"requiresReauth,omitempty"`
-	Credentials     json.RawMessage `json:"credentials,omitempty"` // 导出解密态或 WebDAV 传输态，绝不进前端公开快照
-	Payload         json.RawMessage `json:"payload,omitempty"`
-	Quota           json.RawMessage `json:"quota,omitempty"`
-	CreatedAt       int64           `json:"createdAt,omitempty"`
-	LastUsedAt      int64           `json:"lastUsedAt,omitempty"`
-	LastSwitchedAt  int64           `json:"lastSwitchedAt,omitempty"`
-	LastRefreshedAt int64           `json:"lastRefreshedAt,omitempty"`
+	ID                string          `json:"id"`
+	Platform          string          `json:"platform"`
+	Identity          string          `json:"identity"`
+	DisplayName       string          `json:"displayName,omitempty"`
+	PartitionKey      string          `json:"partitionKey,omitempty"`
+	GroupID           string          `json:"groupId,omitempty"`
+	Tags              []string        `json:"tags,omitempty"`
+	Notes             string          `json:"notes,omitempty"`
+	Priority          int             `json:"priority,omitempty"`
+	Status            string          `json:"status,omitempty"`
+	RequiresReauth    bool            `json:"requiresReauth,omitempty"`
+	Credentials       json.RawMessage `json:"credentials,omitempty"` // 导出解密态或 WebDAV 传输态，绝不进前端公开快照
+	Payload           json.RawMessage `json:"payload,omitempty"`
+	Quota             json.RawMessage `json:"quota,omitempty"`
+	CreatedAt         int64           `json:"createdAt,omitempty"`
+	LastUsedAt        int64           `json:"lastUsedAt,omitempty"`
+	LastSwitchedAt    int64           `json:"lastSwitchedAt,omitempty"`
+	LastRefreshedAt   int64           `json:"lastRefreshedAt,omitempty"`
+	MetadataUpdatedAt int64           `json:"metadataUpdatedAt,omitempty"`
 }
 
 type PortableProxyProfile struct {

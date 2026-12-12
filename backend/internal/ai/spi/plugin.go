@@ -3,6 +3,7 @@ package spi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync"
 	"time"
@@ -14,6 +15,9 @@ import (
 	"mote/backend/internal/core/platform"
 	"mote/backend/internal/core/process"
 )
+
+// ErrSwitchStateNotSaved means the client was switched but local bookkeeping failed.
+var ErrSwitchStateNotSaved = errors.New("客户端已切号，但 Mote 未能保存当前账号，请核对客户端登录状态")
 
 // CredentialStore 抽象跨平台操作系统凭据库（生产用 OS 实现，单测用纯内存实现）。
 type CredentialStore interface {

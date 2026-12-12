@@ -129,7 +129,6 @@ export class BackendClient {
       method: "POST",
       headers: this.buildAuthHeaders({
         "Content-Type": file.type || "application/octet-stream",
-        "X-File-Name": encodeURIComponent(file.name || "pasted.bin"),
       }),
       body: file,
     });
@@ -140,7 +139,7 @@ export class BackendClient {
     const f = parsed.file;
     return {
       ...f,
-      name: decodeURIComponent(f.name || file.name),
+      name: f.name || file.name,
       streamUrl: this.resolveStreamUrl(f),
     };
   }

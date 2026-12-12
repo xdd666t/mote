@@ -12,7 +12,9 @@ import (
 	"mote/backend/internal/ai/spi"
 )
 
-const accountSelectCols = `id, platform, identity, display_name, partition_key, group_id, tags_json, notes, priority, status, requires_reauth, reauth_reason, quota_error, credentials_sealed, payload_json, quota_json, created_at, last_used_at, last_switched_at, last_refreshed_at`
+const accountSelectCols = `id, platform, identity, display_name, partition_key, group_id, tags_json, notes, priority, status, requires_reauth, reauth_reason, quota_error, credentials_sealed, payload_json, quota_json, created_at, last_used_at, last_switched_at, last_refreshed_at, metadata_updated_at`
+const setActiveAccountSQL = `INSERT INTO ai_active_accounts(platform, account_id, updated_at) VALUES(?, ?, ?) ON CONFLICT(platform) DO UPDATE SET account_id=excluded.account_id, updated_at=excluded.updated_at`
+const nextAccountMetadataTime = `MAX(?, 1 + MAX(metadata_updated_at, created_at, last_used_at, last_switched_at, last_refreshed_at))`
 
 func scanStoredAccount(scanner interface{ Scan(dest ...any) error }) (spi.StoredAccount, error) {
 	var (
@@ -26,7 +28,7 @@ func scanStoredAccount(scanner interface{ Scan(dest ...any) error }) (spi.Stored
 		&a.ID, &a.Platform, &a.Identity, &a.DisplayName, &a.PartitionKey, &a.GroupID,
 		&tagsRaw, &a.Notes, &a.Priority, &a.Status, &reqReauth, &a.ReauthReason,
 		&a.QuotaError, &a.CredentialsSealed, &payloadRaw, &quotaRaw,
-		&a.CreatedAt, &a.LastUsedAt, &a.LastSwitchedAt, &a.LastRefreshedAt,
+		&a.CreatedAt, &a.LastUsedAt, &a.LastSwitchedAt, &a.LastRefreshedAt, &a.MetadataUpdatedAt,
 	)
 	if err != nil {
 		return spi.StoredAccount{}, err
@@ -73,6 +75,22 @@ func (r *Repository) GetAccount(ctx context.Context, platform, id string) (spi.S
 }
 
 func (r *Repository) UpsertAccount(ctx context.Context, cmd spi.UpsertAccountCmd) (spi.StoredAccount, bool, error) {
+	return r.upsertAccount(ctx, cmd, false)
+}
+
+// KeepLocalSyncAccount is shared by the restore preview and the transactional write.
+func KeepLocalSyncAccount(local spi.StoredAccount, incoming spi.UpsertAccountCmd) bool {
+	localAt := max(local.CreatedAt, local.LastUsedAt, local.LastSwitchedAt, local.LastRefreshedAt, local.MetadataUpdatedAt)
+	incomingAt := max(incoming.CreatedAt, incoming.LastUsedAt, incoming.LastSwitchedAt, incoming.LastRefreshedAt, incoming.MetadataUpdatedAt)
+	return localAt > incomingAt && (incomingAt > 0 || local.MetadataUpdatedAt > 0)
+}
+
+func (r *Repository) MergeSyncedAccount(ctx context.Context, cmd spi.UpsertAccountCmd) error {
+	_, _, err := r.upsertAccount(ctx, cmd, true)
+	return err
+}
+
+func (r *Repository) upsertAccount(ctx context.Context, cmd spi.UpsertAccountCmd, preserveNewer bool) (spi.StoredAccount, bool, error) {
 	plat := normPlatform(cmd.Platform)
 	if plat == "" {
 		return spi.StoredAccount{}, false, errors.New("缺少平台 ID")
@@ -96,6 +114,9 @@ func (r *Repository) UpsertAccount(ctx context.Context, cmd spi.UpsertAccountCmd
 	isNew := err == sql.ErrNoRows
 	if err != nil && !isNew {
 		return spi.StoredAccount{}, false, err
+	}
+	if preserveNewer && !isNew && KeepLocalSyncAccount(existing, cmd) {
+		return existing, false, nil
 	}
 
 	var next spi.StoredAccount
@@ -198,6 +219,7 @@ func (r *Repository) UpsertAccount(ctx context.Context, cmd spi.UpsertAccountCmd
 		}
 	}
 
+	next.MetadataUpdatedAt = max(next.MetadataUpdatedAt, cmd.MetadataUpdatedAt)
 	if err = saveAccountTx(ctx, tx, next); err != nil {
 		return spi.StoredAccount{}, false, err
 	}
@@ -205,7 +227,7 @@ func (r *Repository) UpsertAccount(ctx context.Context, cmd spi.UpsertAccountCmd
 		return spi.StoredAccount{}, false, err
 	}
 	if cmd.SetActive {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO ai_active_accounts(platform, account_id, updated_at) VALUES(?, ?, ?) ON CONFLICT(platform) DO UPDATE SET account_id=excluded.account_id, updated_at=excluded.updated_at`, plat, next.ID, now); err != nil {
+		if _, err = tx.ExecContext(ctx, setActiveAccountSQL, plat, next.ID, now); err != nil {
 			return spi.StoredAccount{}, false, err
 		}
 	}
@@ -232,7 +254,7 @@ func saveAccountTx(ctx context.Context, tx *sql.Tx, a spi.StoredAccount) error {
 	}
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO ai_accounts (`+accountSelectCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			identity=excluded.identity,
 			display_name=excluded.display_name,
@@ -250,10 +272,11 @@ func saveAccountTx(ctx context.Context, tx *sql.Tx, a spi.StoredAccount) error {
 			quota_json=excluded.quota_json,
 			last_used_at=excluded.last_used_at,
 			last_switched_at=excluded.last_switched_at,
-			last_refreshed_at=excluded.last_refreshed_at
+			last_refreshed_at=excluded.last_refreshed_at,
+			metadata_updated_at=excluded.metadata_updated_at
 	`, a.ID, a.Platform, a.Identity, a.DisplayName, a.PartitionKey, a.GroupID, string(tagsRaw), a.Notes,
 		a.Priority, spi.NonEmptyOr(a.Status, "active"), reqReauth, a.ReauthReason, a.QuotaError,
-		a.CredentialsSealed, payloadStr, quotaStr, a.CreatedAt, a.LastUsedAt, a.LastSwitchedAt, a.LastRefreshedAt)
+		a.CredentialsSealed, payloadStr, quotaStr, a.CreatedAt, a.LastUsedAt, a.LastSwitchedAt, a.LastRefreshedAt, a.MetadataUpdatedAt)
 	return err
 }
 
@@ -389,11 +412,11 @@ func (r *Repository) UpdateAccountMeta(ctx context.Context, platform, id, notes 
 
 	var res sql.Result
 	if groupID != nil {
-		res, err = tx.ExecContext(ctx, `UPDATE ai_accounts SET notes = ?, tags_json = ?, group_id = ? WHERE platform = ? AND id = ?`,
-			strings.TrimSpace(notes), string(tagsRaw), strings.TrimSpace(*groupID), plat, strings.TrimSpace(id))
+		res, err = tx.ExecContext(ctx, `UPDATE ai_accounts SET notes = ?, tags_json = ?, group_id = ?, metadata_updated_at = `+nextAccountMetadataTime+` WHERE platform = ? AND id = ?`,
+			strings.TrimSpace(notes), string(tagsRaw), strings.TrimSpace(*groupID), now, plat, strings.TrimSpace(id))
 	} else {
-		res, err = tx.ExecContext(ctx, `UPDATE ai_accounts SET notes = ?, tags_json = ? WHERE platform = ? AND id = ?`,
-			strings.TrimSpace(notes), string(tagsRaw), plat, strings.TrimSpace(id))
+		res, err = tx.ExecContext(ctx, `UPDATE ai_accounts SET notes = ?, tags_json = ?, metadata_updated_at = `+nextAccountMetadataTime+` WHERE platform = ? AND id = ?`,
+			strings.TrimSpace(notes), string(tagsRaw), now, plat, strings.TrimSpace(id))
 	}
 	if err != nil {
 		return err
@@ -437,7 +460,7 @@ func (r *Repository) BatchUpdateTags(ctx context.Context, platform string, ids [
 		_ = json.Unmarshal([]byte(curRaw), &cur)
 		next := applyTagMode(cur, cleanTags, mode)
 		raw, _ := json.Marshal(next)
-		if _, err = tx.ExecContext(ctx, `UPDATE ai_accounts SET tags_json = ? WHERE id = ?`, string(raw), id); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE ai_accounts SET tags_json = ?, metadata_updated_at = `+nextAccountMetadataTime+` WHERE id = ?`, string(raw), now, id); err != nil {
 			return err
 		}
 	}
@@ -467,8 +490,9 @@ func (r *Repository) BatchAssignGroup(ctx context.Context, platform string, ids 
 	}
 	defer func() { _ = tx.Rollback() }()
 	gid := strings.TrimSpace(groupID)
+	now := time.Now().UnixMilli()
 	for id := range idSet {
-		if _, err = tx.ExecContext(ctx, `UPDATE ai_accounts SET group_id = ? WHERE platform = ? AND id = ?`, gid, plat, id); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE ai_accounts SET group_id = ?, metadata_updated_at = `+nextAccountMetadataTime+` WHERE platform = ? AND id = ?`, gid, now, plat, id); err != nil {
 			return err
 		}
 	}
@@ -479,16 +503,34 @@ func (r *Repository) BatchAssignGroup(ctx context.Context, platform string, ids 
 	return nil
 }
 
-func (r *Repository) TouchLastSwitched(ctx context.Context, platform, accountID string) error {
+func (r *Repository) RecordAccountSwitch(ctx context.Context, platform, accountID string) error {
 	plat := normPlatform(platform)
+	id := strings.TrimSpace(accountID)
 	now := time.Now().UnixMilli()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, err := r.db.ExecContext(ctx, `UPDATE ai_accounts SET last_switched_at = ?, last_used_at = ? WHERE platform = ? AND id = ?`, now, now, plat, strings.TrimSpace(accountID))
-	if err == nil {
-		r.bumpRevisionLocked(plat)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return err
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE ai_accounts SET last_switched_at = ?, last_used_at = ? WHERE platform = ? AND id = ?`, now, now, plat, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return errors.New("切换目标账号已不存在")
+	}
+	if _, err := tx.ExecContext(ctx, setActiveAccountSQL, plat, id, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.bumpRevisionLocked(plat)
+	return nil
 }
 
 func (r *Repository) GetActiveAccountID(ctx context.Context, platform string) string {
@@ -503,7 +545,7 @@ func (r *Repository) SetActiveAccountID(ctx context.Context, platform, accountID
 	if strings.TrimSpace(accountID) == "" {
 		_, err = r.db.ExecContext(ctx, `DELETE FROM ai_active_accounts WHERE platform = ?`, plat)
 	} else {
-		_, err = r.db.ExecContext(ctx, `INSERT INTO ai_active_accounts(platform, account_id, updated_at) VALUES(?, ?, ?) ON CONFLICT(platform) DO UPDATE SET account_id=excluded.account_id, updated_at=excluded.updated_at`, plat, strings.TrimSpace(accountID), time.Now().UnixMilli())
+		_, err = r.db.ExecContext(ctx, setActiveAccountSQL, plat, strings.TrimSpace(accountID), time.Now().UnixMilli())
 	}
 	if err == nil {
 		r.bumpRevisionLocked(plat)

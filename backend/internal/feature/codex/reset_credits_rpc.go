@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -29,9 +31,88 @@ type resetCreditResult struct {
 }
 
 type resetCreditEntry struct {
-	result resetCreditResult
-	err    error
-	until  time.Time
+	result              resetCreditResult
+	err                 error
+	until               time.Time
+	recordedAt          int64
+	refreshedAt         int64
+	quotaUpdatedAt      int64
+	creds               string
+	consumedPendingSync bool
+	unknownReset        bool
+	prevAvailableCount  int
+}
+
+func quotaUpdatedAtMs(acc spi.StoredAccount) int64 {
+	if q := decodeQuota(acc); q != nil {
+		return q.UpdatedAt
+	}
+	return 0
+}
+
+func newResetCreditErrorEntry(acc spi.StoredAccount, err error, until time.Time, now time.Time) resetCreditEntry {
+	return resetCreditEntry{
+		err:            err,
+		until:          until,
+		recordedAt:     now.UnixMilli(),
+		refreshedAt:    acc.LastRefreshedAt,
+		quotaUpdatedAt: quotaUpdatedAtMs(acc),
+		creds:          acc.CredentialsSealed,
+	}
+}
+
+func (e resetCreditEntry) isValidFor(acc spi.StoredAccount, now time.Time) bool {
+	if !now.Before(e.until) {
+		return false
+	}
+	if e.err == nil {
+		return e.result.matches(acc, now)
+	}
+	if e.consumedPendingSync {
+		return quotaUpdatedAtMs(acc) <= e.recordedAt
+	}
+	if e.unknownReset {
+		if q := decodeQuota(acc); q != nil && q.UpdatedAt > e.recordedAt && q.ResetCreditsAvailable < e.prevAvailableCount {
+			return false
+		}
+		return true
+	}
+	return acc.LastRefreshedAt == e.refreshedAt &&
+		quotaUpdatedAtMs(acc) == e.quotaUpdatedAt &&
+		acc.CredentialsSealed == e.creds
+}
+
+func formatResetWait(d time.Duration) string {
+	secs := max(1, int(math.Ceil(d.Seconds())))
+	if secs < 60 {
+		return fmt.Sprintf("%d秒", secs)
+	}
+	if secs < 3600 {
+		mins := secs / 60
+		rem := secs % 60
+		if rem == 0 {
+			return fmt.Sprintf("%d分钟", mins)
+		}
+		return fmt.Sprintf("%d分%d秒", mins, rem)
+	}
+	hours := secs / 3600
+	mins := (secs % 3600) / 60
+	if mins == 0 {
+		return fmt.Sprintf("%d小时", hours)
+	}
+	return fmt.Sprintf("%d小时%d分钟", hours, mins)
+}
+
+func (c *resetCreditCache) checkRateLimit(host spi.HostServices, id string, now time.Time) error {
+	if now.Before(c.backoffUntil) {
+		return fmt.Errorf("Codex 正在限流，请约 %s 后再试", formatResetWait(c.backoffUntil.Sub(now)))
+	}
+	if env, ok := host.(*hostenv.Env); ok && env != nil && env.RiskGuard != nil {
+		if rem, _ := env.RiskGuard.AccountBackoffRemaining(PlatformID, id, now); rem > 0 {
+			return fmt.Errorf("该账号刚触发限流，请约 %s 后再试", formatResetWait(rem))
+		}
+	}
+	return nil
 }
 
 type resetCreditCache struct {
@@ -62,18 +143,13 @@ func (p *Plugin) getResetCreditTimes(ctx context.Context, id string) (resetCredi
 	defer c.mu.Unlock()
 	now := time.Now()
 	key := [3]string{id, pl.AccountID, pl.UserID}
-	if entry, ok := c.entries[key]; ok && now.Before(entry.until) && (entry.err != nil || entry.result.matches(acc, now)) {
+	if entry, ok := c.entries[key]; ok && entry.isValidFor(acc, now) {
 		result := entry.result
 		result.Credits = slices.Clone(result.Credits)
 		return result, entry.err
 	}
-	if now.Before(c.backoffUntil) {
-		return empty, errors.New("Codex 正在限流，请稍后再试")
-	}
-	if env, ok := p.svc.Host.(*hostenv.Env); ok {
-		if allowed, _ := env.RiskGuard.CanForegroundRefreshAccount(PlatformID, id, now); !allowed {
-			return empty, errors.New("账号处于冷却期，请稍后再试")
-		}
+	if err := c.checkRateLimit(p.svc.Host, id, now); err != nil {
+		return empty, err
 	}
 	delete(c.entries, key)
 	if !c.reserveSpace(now) {
@@ -94,12 +170,10 @@ func (p *Plugin) getResetCreditTimes(ctx context.Context, id string) (resetCredi
 		if e = p.svc.Store.PutRawDocument(ctx, creditDocKey(key), string(raw)); e != nil {
 			return empty, e
 		}
+		c.entries[key] = resetCreditEntry{result: result, until: now.Add(resetCreditTTL)}
+	} else {
+		c.entries[key] = newResetCreditErrorEntry(acc, err, now.Add(5*time.Minute), now)
 	}
-	ttl := resetCreditTTL
-	if err != nil {
-		ttl = 5 * time.Minute
-	}
-	c.entries[key] = resetCreditEntry{result: result, err: err, until: now.Add(ttl)}
 	result.Credits = slices.Clone(result.Credits)
 	return result, err
 }

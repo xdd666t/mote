@@ -62,7 +62,7 @@ describe("BackendClient desktop binary HTTP endpoint hydration and auth", () => 
           file: {
             token: "f1",
             path: "C:\\temp\\a.png",
-            name: "a.png",
+            name: "记录%20+ 最终.png",
             ext: "png",
             sizeBytes: 3,
             mimeType: "image/png",
@@ -76,11 +76,13 @@ describe("BackendClient desktop binary HTTP endpoint hydration and auth", () => 
     globalThis.fetch = fetchSpy as unknown as typeof fetch;
 
     const client = new BackendClient();
-    const ref = await client.stageFile(new File([new Uint8Array([1, 2, 3])], "a.png", { type: "image/png" }));
+    const name = "记录%20+ 最终.png";
+    const ref = await client.stageFile(new File([new Uint8Array([1, 2, 3])], name, { type: "image/png" }));
+    expect(ref.name).toBe(name);
 
     expect(ref.path).toBe("C:\\temp\\a.png");
     const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("http://127.0.0.1:18180/api/stage-file?name=a.png");
+    expect(url).toBe(`http://127.0.0.1:18180/api/stage-file?name=${encodeURIComponent(name)}`);
     expect(new Headers(init.headers).get("X-Mote-Token")).toBe("sess-stage-999");
   });
 });

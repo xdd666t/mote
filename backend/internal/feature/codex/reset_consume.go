@@ -99,13 +99,8 @@ func (p *Plugin) consumeResetCredit(ctx context.Context, raw json.RawMessage) (a
 	if !r.matches(acc, now) {
 		return nil, errors.New("可用次数已变化，请稍后再查")
 	}
-	if now.Before(c.backoffUntil) {
-		return nil, errors.New("Codex 正在限流，请稍后再试")
-	}
-	if env, ok := p.svc.Host.(*hostenv.Env); ok {
-		if allowed, _ := env.RiskGuard.CanForegroundRefreshAccount(PlatformID, id, now); !allowed {
-			return nil, errors.New("账号处于冷却期，请稍后再试")
-		}
+	if err := c.checkRateLimit(p.svc.Host, id, now); err != nil {
+		return nil, err
 	}
 	ident, token, err := p.resetIdentity(acc, pl)
 	if err != nil {
@@ -126,13 +121,22 @@ func (p *Plugin) consumeResetCredit(ctx context.Context, raw json.RawMessage) (a
 	if err := p.svc.Store.PutRawDocument(ctx, creditDocKey(key), "null"); err != nil {
 		return nil, err
 	}
-	c.entries[key] = resetCreditEntry{err: errResetUnknown, until: now.Add(resetCreditTTL)}
+	pendingEntry := newResetCreditErrorEntry(acc, errResetUnknown, now.Add(resetCreditTTL), now)
+	pendingEntry.unknownReset = true
+	pendingEntry.prevAvailableCount = r.AvailableCount
+	c.entries[key] = pendingEntry
 	err = p.postReset(req, id, ident.AccountID, token, r.creditID)
+	doneNow := time.Now()
 	if err != nil {
-		c.entries[key] = resetCreditEntry{err: err, until: time.Now().Add(resetCreditTTL)}
+		failedEntry := newResetCreditErrorEntry(acc, err, doneNow.Add(resetCreditTTL), doneNow)
+		failedEntry.unknownReset = errors.Is(err, errResetUnknown)
+		failedEntry.prevAvailableCount = r.AvailableCount
+		c.entries[key] = failedEntry
 		return nil, err
 	}
-	c.entries[key] = resetCreditEntry{err: errors.New("已重置，请等待额度同步"), until: time.Now().Add(resetCreditTTL)}
+	okEntry := newResetCreditErrorEntry(acc, errors.New("已重置，请等待额度同步"), doneNow.Add(resetCreditTTL), doneNow)
+	okEntry.consumedPendingSync = true
+	c.entries[key] = okEntry
 	return map[string]bool{"reset": true}, nil
 }
 

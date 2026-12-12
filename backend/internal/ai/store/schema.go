@@ -5,7 +5,7 @@ import (
 	"fmt"
 )
 
-// InitSchema 初始化 AI 微内核全部规范化 SQLite 表与索引（全新 Schema，零旧库兼容包袱）。
+// InitSchema 初始化 AI 微内核 SQLite 表与索引并补齐存量数据库的字段。
 func InitSchema(db *sql.DB) error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS ai_accounts (
@@ -28,7 +28,8 @@ func InitSchema(db *sql.DB) error {
 			created_at INTEGER NOT NULL,
 			last_used_at INTEGER NOT NULL,
 			last_switched_at INTEGER NOT NULL DEFAULT 0,
-			last_refreshed_at INTEGER NOT NULL DEFAULT 0
+			last_refreshed_at INTEGER NOT NULL DEFAULT 0,
+			metadata_updated_at INTEGER NOT NULL DEFAULT 0
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_ai_accounts_platform_prio ON ai_accounts(platform, priority, created_at);`,
 
@@ -182,6 +183,15 @@ func InitSchema(db *sql.DB) error {
 	for _, stmt := range stmts {
 		if _, err := db.Exec(stmt); err != nil {
 			return fmt.Errorf("初始化 AI SQLite 表失败: %w", err)
+		}
+	}
+	var metadataColumn int
+	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('ai_accounts') WHERE name = 'metadata_updated_at'`).Scan(&metadataColumn); err != nil {
+		return fmt.Errorf("检查账号数据表失败: %w", err)
+	}
+	if metadataColumn == 0 {
+		if _, err := db.Exec(`ALTER TABLE ai_accounts ADD COLUMN metadata_updated_at INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("迁移账号数据表失败: %w", err)
 		}
 	}
 	return nil

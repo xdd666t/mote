@@ -68,6 +68,7 @@ type StoredAccount struct {
 	LastUsedAt        int64           `json:"lastUsedAt"`
 	LastSwitchedAt    int64           `json:"lastSwitchedAt,omitempty"`
 	LastRefreshedAt   int64           `json:"lastRefreshedAt"`
+	MetadataUpdatedAt int64           `json:"metadataUpdatedAt,omitempty"`
 }
 
 // PublicAccountEnvelope 是返回前端的零凭据账号信封（含后端统一计算的标准投影）。
@@ -278,6 +279,7 @@ type UpsertAccountCmd struct {
 	LastUsedAt        int64
 	LastSwitchedAt    int64
 	LastRefreshedAt   int64
+	MetadataUpdatedAt int64
 	MarkUsed          bool
 	MarkRefreshed     bool
 	SetActive         bool

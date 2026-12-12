@@ -93,14 +93,21 @@ it("shows local credit dates and handles elapsed and missing windows without que
   expect(call).not.toHaveBeenCalled();
 });
 
-it("keeps the local dates visible on rate limiting and never retries", async () => {
-  const call = vi.fn().mockRejectedValue(new Error("Codex 正在限流，已暂停查询"));
+it("keeps the local dates visible on rate limiting, never retries, and clears stale alert on reopen", async () => {
+  const call = vi.fn().mockRejectedValueOnce(new Error("Codex 正在限流，请约 15分钟 后再试"))
+    .mockResolvedValueOnce({ availableCount: 1, credits: [credit], checkedAt: nowMs });
   mount(call, card("limited"));
   const dialog = open("limited");
   fireEvent.click(dialog.getByText("查询有效期"));
   expect((await dialog.findByRole("alert")).textContent).toContain("限流");
   expect(dialog.getByText("1小时后重置")).toBeTruthy();
   expect(call).toHaveBeenCalledTimes(1);
+  fireEvent.click(dialog.getByLabelText("关闭弹窗"));
+  const reopened = open("limited");
+  expect(reopened.queryByRole("alert")).toBeNull();
+  fireEvent.click(reopened.getByText("查询有效期"));
+  expect(await reopened.findByText("剩余 10小时")).toBeTruthy();
+  expect(call).toHaveBeenCalledTimes(2);
 });
 
 it("suppresses unavailable entries and prevents querying restricted accounts", () => {

@@ -113,14 +113,27 @@ export function hydrateAITraceState(
 }
 
 /**
- * 响应后端 trace.updated 跨窗口增量广播，实时同步主窗、任务栏浮窗与独立用量窗的共享偏好。
+ * 同步跨窗口增量更新或覆盖恢复后的完整快照。
  */
 export function applyAITraceUpdates(
   storeApi: AIStoreApi,
   updates: Readonly<Record<string, string>>,
+  options?: { readonly replace?: boolean },
 ): void {
   if (!updates || typeof updates !== "object") return;
-  for (const [key, val] of Object.entries(updates)) {
+  const values: Record<string, string> = {};
+  if (options?.replace) {
+    const state = storeApi.getState();
+    values[AI_VIEW_MODE_TRACE_KEY] = "";
+    values[AI_CURRENT_FIRST_TRACE_KEY] = "";
+    for (const platform of Object.keys(state.tabFilters)) {
+      values[tabFilterTraceKey(platform)] = "";
+    }
+    for (const platform of Object.keys(state.platformSubTabs)) {
+      values[subTabTraceKey(platform)] = "";
+    }
+  }
+  for (const [key, val] of Object.entries(Object.assign(values, updates))) {
     if (typeof val !== "string") continue;
     if (key === AI_VIEW_MODE_TRACE_KEY) {
       const next = parseAIViewMode(val);

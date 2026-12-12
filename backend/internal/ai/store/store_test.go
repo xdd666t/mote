@@ -8,6 +8,54 @@ import (
 	"mote/backend/internal/ai/spi"
 )
 
+func TestAccountMetadataMigrationKeepsExistingRows(t *testing.T) {
+	ctx := context.Background()
+	repo, err := NewRepository(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	if _, _, err := repo.UpsertAccount(ctx, spi.UpsertAccountCmd{ID: "a1", Platform: "alpha", Notes: "saved note"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.db.Exec(`ALTER TABLE ai_accounts DROP COLUMN metadata_updated_at`); err != nil {
+		t.Fatal(err)
+	}
+	if err := InitSchema(repo.db); err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := repo.ListAllAccounts(ctx)
+	if err != nil || len(accounts) != 1 || accounts[0].Notes != "saved note" || accounts[0].MetadataUpdatedAt != 0 {
+		t.Fatalf("migration changed stored account: %+v err=%v", accounts, err)
+	}
+}
+
+func TestRecordAccountSwitchRollsBackIfActiveAccountWriteFails(t *testing.T) {
+	ctx := context.Background()
+	repo, err := NewRepository(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	if _, _, err := repo.UpsertAccount(ctx, spi.UpsertAccountCmd{ID: "old", Platform: "alpha", SetActive: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := repo.UpsertAccount(ctx, spi.UpsertAccountCmd{ID: "new", Platform: "alpha"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.db.Exec(`CREATE TRIGGER reject_active_update BEFORE UPDATE ON ai_active_accounts
+		BEGIN SELECT RAISE(ABORT, 'test write failure'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RecordAccountSwitch(ctx, "alpha", "new"); err == nil {
+		t.Fatal("switch bookkeeping ignored the active account write failure")
+	}
+	target, found, err := repo.GetAccount(ctx, "alpha", "new")
+	if err != nil || !found || target.LastSwitchedAt != 0 || repo.GetActiveAccountID(ctx, "alpha") != "old" {
+		t.Fatalf("partial switch bookkeeping survived rollback: %+v err=%v", target, err)
+	}
+}
+
 func TestRepositoryAccountsGroupsTagsRecycleAndRevisions(t *testing.T) {
 	ctx := context.Background()
 	repo, err := NewRepository(nil, nil)
@@ -45,12 +93,12 @@ func TestRepositoryAccountsGroupsTagsRecycleAndRevisions(t *testing.T) {
 		t.Fatalf("expected 2 synced tags, got %v err=%v", tags, err)
 	}
 
-	// 2. 重排与 TouchLastSwitched（全平台通用，不再漏平台）
+	// 2. 重排和原子记录切号
 	if err = repo.ReorderAccounts(ctx, "alpha", []string{"a2", "a1"}); err != nil {
 		t.Fatalf("ReorderAccounts failed: %v", err)
 	}
-	if err = repo.TouchLastSwitched(ctx, "alpha", "a2"); err != nil {
-		t.Fatalf("TouchLastSwitched failed: %v", err)
+	if err = repo.RecordAccountSwitch(ctx, "alpha", "a2"); err != nil {
+		t.Fatalf("RecordAccountSwitch failed: %v", err)
 	}
 	list, err := repo.ListAccounts(ctx, "alpha")
 	if err != nil || len(list) != 2 || list[0].ID != "a2" || list[0].LastSwitchedAt == 0 {
@@ -58,6 +106,12 @@ func TestRepositoryAccountsGroupsTagsRecycleAndRevisions(t *testing.T) {
 	}
 
 	// 3. 删除到回收站并恢复
+	if got := ps.GetActiveAccountID(ctx); got != "a2" {
+		t.Fatalf("expected active a2 after switch, got %s", got)
+	}
+	if err := ps.SetActiveAccountID(ctx, "a1"); err != nil {
+		t.Fatal(err)
+	}
 	moved, err := repo.DeleteAccountsToRecycle(ctx, "alpha", []string{"a1"}, nil)
 	if err != nil || moved != 1 {
 		t.Fatalf("DeleteAccountsToRecycle failed: moved=%d err=%v", moved, err)

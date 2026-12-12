@@ -2259,6 +2259,72 @@ describe("@mote/ai-workbench", () => {
     expect(onCompactSelect).toHaveBeenCalledWith("demo", "c1");
   });
 
+  it("preserves a saved wakeup tab while platform capabilities load", async () => {
+    let finishLoad!: (snapshot: PlatformSnapshot) => void;
+    const pendingSnapshot = new Promise<PlatformSnapshot>((resolve) => { finishLoad = resolve; });
+    const traceManager = {
+      get: (key: string) => key === "ai.sub_tab_demo" ? "wakeup" : "",
+      set: vi.fn(),
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+    const backend = {
+      call: vi.fn(async (method: string) => {
+        if (method === "ai.getOverview") return MOCK_OVERVIEW;
+        if (method === "ai.getPlatformSnapshot") return pendingSnapshot;
+        return {};
+      }),
+      subscribe: vi.fn(() => () => {}),
+    } as unknown as BackendClient;
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager }}>
+        <AIRuntimeProvider>
+          <StandardPlatformWorkbench platform="demo" />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+    await waitFor(() => expect(backend.call).toHaveBeenCalledWith("ai.getPlatformSnapshot", { platform: "demo" }));
+    expect(traceManager.set).not.toHaveBeenCalledWith("ai.sub_tab_demo", "accounts");
+    finishLoad({ ...MOCK_SNAP, descriptor: { ...MOCK_DESC, supportsWakeup: true } });
+    expect(await screen.findByText(/暂无 .* 唤醒任务/)).toBeTruthy();
+  });
+
+  it("selects the visible row when only a hidden row was previously selected", async () => {
+    const second = {
+      ...MOCK_ACC, id: "acc-2", identity: "bob@demo.test", displayName: "Bob",
+      projection: { ...MOCK_ACC.projection, id: "acc-2", title: "Bob", searchHaystack: "bob@demo.test" },
+    };
+    const traceManager = {
+      get: (key: string) => key === "ai.view_mode" ? "list" : "",
+      set: vi.fn(),
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+    const backend = {
+      call: vi.fn(async (method: string) => {
+        if (method === "ai.getOverview") return MOCK_OVERVIEW;
+        if (method === "ai.getPlatformSnapshot") return { ...MOCK_SNAP, accounts: [MOCK_ACC, second] };
+        return {};
+      }),
+      subscribe: vi.fn(() => () => {}),
+    } as unknown as BackendClient;
+    render(
+      <AppEnvironmentProvider value={{ backend, traceManager }}>
+        <AIRuntimeProvider>
+          <StandardPlatformWorkbench platform="demo" />
+        </AIRuntimeProvider>
+      </AppEnvironmentProvider>,
+    );
+    const selectAll = await screen.findByRole<HTMLInputElement>("checkbox", { name: "全选当前列表" });
+    const aliceCheckbox = (await screen.findByText("Alice")).closest("tr")!.querySelector("input")!;
+    fireEvent.click(aliceCheckbox);
+    expect(aliceCheckbox.checked).toBe(true);
+    fireEvent.change(screen.getByTestId("ai-search-input"), { target: { value: "bob" } });
+    await waitFor(() => expect(screen.queryByText("Alice")).toBeNull());
+    expect(screen.getByTestId("aihub-batch-bar").textContent).toContain("已选 1 项");
+    expect(selectAll.checked).toBe(false);
+    fireEvent.click(selectAll);
+    expect(selectAll.checked).toBe(true);
+  });
+
   it("supports direct card click, corner badges, invert/clear in selection mode across StandardPlatformWorkbench, CompactAccountGrid, and CompactAccountTable", async () => {
     clearAIPlatformPlugins();
     const accounts: PublicAccountEnvelope[] = [

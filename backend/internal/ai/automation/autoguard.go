@@ -3,6 +3,7 @@ package automation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -234,6 +235,13 @@ func (c *Coordinator) executeAutoSwitchDecision(ctx context.Context, plug spi.Pl
 			AutoIdleWriteOnly: autoIdleWriteOnly,
 		}
 		swRes, swErr := c.host.SwitchAccount(ctx, plat, cid, opts)
+		if errors.Is(swErr, spi.ErrSwitchStateNotSaved) {
+			c.markAutoSwitch(plat, nowMs)
+			if c.env != nil && c.env.Log != nil {
+				c.env.Log.Warn("ai.autoguard", "自动切号已写入客户端但记录未保存 platform=%s candidate=%s err=%v", plat, cid, swErr)
+			}
+			return
+		}
 		if swErr != nil {
 			c.markAutoFailQuarantine(plat, cid, nowMs, quarantineMs)
 			if c.env != nil && c.env.Log != nil {

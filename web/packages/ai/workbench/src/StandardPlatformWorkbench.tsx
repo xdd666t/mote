@@ -85,10 +85,10 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
   const hideAutomationTab = Boolean(snapshot?.descriptor.autoSwitchUnsupported);
   const showWakeupTab = Boolean(snapshot?.descriptor.supportsWakeup);
   useEffect(() => {
-    if ((hideAutomationTab && subTab === "automation") || (!showWakeupTab && subTab === "wakeup")) {
+    if (snapshot && ((hideAutomationTab && subTab === "automation") || (!showWakeupTab && subTab === "wakeup"))) {
       setSubTab("accounts");
     }
-  }, [hideAutomationTab, showWakeupTab, subTab, setSubTab]);
+  }, [snapshot, hideAutomationTab, showWakeupTab, subTab, setSubTab]);
   const viewMode = useAIStore((s) => s.viewMode);
   const cycleViewMode = useAIStore((s) => s.cycleViewMode);
   const currentFirst = useAIStore((s) => s.currentFirst);
@@ -591,7 +591,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
             onReorder={(_p, orderedIds) => handleReorder(orderedIds)}
             onToggleSelect={(p, id) => toggleSelect(p, id)}
             onToggleSelectAll={() =>
-              selectedIds.length === visibleAccounts.length
+              visibleKeys.every((key) => selectedKeySet.has(key))
                 ? clearSelection(cleanPlatform)
                 : selectAll(
                     cleanPlatform,

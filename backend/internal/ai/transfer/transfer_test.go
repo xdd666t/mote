@@ -402,6 +402,44 @@ func TestCockpitExportSyncPathPreservationAndBackupSecurity(t *testing.T) {
 	}
 }
 
+func TestMergeSyncKeepsLocallyEditedAccount(t *testing.T) {
+	ctx := context.Background()
+	repo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	svc := NewService(repo, &hostenv.Env{}, &mockTransferHost{
+		plugins: []spi.PlatformPlugin{&mockTransferPlugin{id: "alpha"}},
+	}, ctx, nil)
+	older := spi.UpsertAccountCmd{
+		ID: "a1", Platform: "alpha", Identity: "alice@example.com", Notes: "old note",
+		CreatedAt: 100, LastUsedAt: 100,
+	}
+	if _, _, err := repo.UpsertAccount(ctx, older); err != nil {
+		t.Fatal(err)
+	}
+	backup := svc.ExportSyncBundle(ctx)
+	if err := repo.UpdateAccountMeta(ctx, "alpha", "a1", "local edit", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	diff := svc.DiffSyncModules(ctx, backup, "merge")
+	if len(diff) == 0 || diff[0].KeptLocal != 1 || diff[0].Updated != 0 {
+		t.Errorf("preview should keep the locally edited account, got %+v", diff)
+	}
+	for _, tc := range []struct{ mode, want string }{
+		{"merge", "local edit"}, {"replace", "old note"},
+	} {
+		if err := svc.ApplySyncBundle(ctx, backup, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		got, ok, err := repo.GetAccount(ctx, "alpha", "a1")
+		if err != nil || !ok || got.Notes != tc.want {
+			t.Errorf("%s: notes=%q, found=%v, err=%v", tc.mode, got.Notes, ok, err)
+		}
+	}
+}
+
 func TestSyncBundleRoundTripInfraAndCustomPathsMerge(t *testing.T) {
 	ctx := context.Background()
 	srcDir := t.TempDir()

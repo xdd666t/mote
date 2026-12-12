@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ChevronRight, Clock3, LoaderCircle, RotateCcw, Ticket } from "lucide-react";
+import { AlertTriangle, ChevronRight, Clock3, LoaderCircle, RotateCcw, Ticket } from "lucide-react";
 import { formatRemainingDuration, formatShortDateTime } from "@mote/ai-sdk";
 import { useAppEnvironment, useQueryClient, useRpcQuery } from "@mote/app-desktop-ipc";
 import { MoteButton, MoteConfirmDialog, MoteDialogFrame, showMoteToast } from "@mote/core-design-system";
@@ -36,17 +36,16 @@ const ResetWindow: React.FC<{ label: string; at?: number; nowMs: number }> = ({ 
   </div>
 );
 
-const CreditTimes: React.FC<ResetProps & { onClose: () => void }> = ({ account, title, quota, nowMs, onRefresh, onClose }) => {
+const CreditTimes: React.FC<ResetProps & { readonly queryKey: readonly unknown[]; readonly onClose: () => void }> = ({ account, title, quota, nowMs, queryKey, onRefresh, onClose }) => {
   const p = account.payload;
   const { backend } = useAppEnvironment();
   const client = useQueryClient();
-  const key = ["codex.getResetCreditTimes", account.id, p?.accountId, p?.userId];
   // @ephemeral-state: 二次确认仅对当前账号和当前查询有效。
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = React.useRef(false);
   const query = useRpcQuery("codex.getResetCreditTimes", { accountId: account.id }, {
-    queryKey: key,
+    queryKey,
     enabled: false,
     retry: false,
     networkMode: "always",
@@ -54,7 +53,7 @@ const CreditTimes: React.FC<ResetProps & { onClose: () => void }> = ({ account, 
   });
   const blocked = isCodexDisabled(account) || account.requiresReauth || !account.hasCredentials ||
     p?.deviceRestricted || p?.tokenRevoked || Boolean(account.quotaError);
-  const localKey = ["codex.cachedResetTimes", ...key.slice(1), quota.updatedAt];
+  const localKey = ["codex.cachedResetTimes", ...queryKey.slice(1), quota.updatedAt];
   const local = useRpcQuery("codex.cachedResetTimes", { accountId: account.id }, {
     queryKey: localKey,
     enabled: !blocked && !query.data,
@@ -99,7 +98,7 @@ const CreditTimes: React.FC<ResetProps & { onClose: () => void }> = ({ account, 
       showMoteToast(error instanceof Error ? error.message : "重置结果未确认，请勿重复提交");
     } finally {
       client.setQueryData(localKey, null);
-      void client.resetQueries({ queryKey: key, exact: true });
+      void client.resetQueries({ queryKey, exact: true });
       setConfirmation("");
       setBusy(false);
       pending.current = false;
@@ -163,7 +162,20 @@ const CreditTimes: React.FC<ResetProps & { onClose: () => void }> = ({ account, 
           </MoteButton>
         )}
       </div>
-      {(query.error || local.error) && <p role="alert" className="text-[var(--mote-warning)]">{(query.error ?? local.error)?.message}</p>}
+      {(query.error || local.error) && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-[10px] border px-3 py-2 text-xs leading-5"
+          style={{
+            backgroundColor: "var(--mote-warning-soft)",
+            borderColor: "color-mix(in srgb, var(--mote-warning) 35%, transparent)",
+            color: "var(--mote-warning)",
+          }}
+        >
+          <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+          <span className="min-w-0 flex-1">{(query.error ?? local.error)?.message}</span>
+        </div>
+      )}
       <MoteConfirmDialog
         open={busy || Boolean(canReset && confirmation === candidate)}
         title="确认重置额度？"
@@ -181,6 +193,15 @@ const CreditTimes: React.FC<ResetProps & { onClose: () => void }> = ({ account, 
 export const CodexResetDetails: React.FC<ResetProps> = ({ account, title, quota, nowMs, onRefresh }) => {
   // @ephemeral-state: 重置弹窗随卡片关闭，不在重启后重新打开。
   const [open, setOpen] = useState(false);
+  const client = useQueryClient();
+  const p = account.payload;
+  const queryKey = ["codex.getResetCreditTimes", account.id, p?.accountId, p?.userId] as const;
+  const handleClose = () => {
+    if (client.getQueryState(queryKey)?.status === "error") {
+      void client.resetQueries({ queryKey, exact: true });
+    }
+    setOpen(false);
+  };
   return (
     <div className="flex" onPointerDown={(e) => e.stopPropagation()}>
       <button
@@ -197,7 +218,7 @@ export const CodexResetDetails: React.FC<ResetProps> = ({ account, title, quota,
       </button>
       <MoteDialogFrame
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={handleClose}
         title="重置时间"
         subtitle={title}
         size="sm"
@@ -205,7 +226,7 @@ export const CodexResetDetails: React.FC<ResetProps> = ({ account, title, quota,
         icon={<RotateCcw size={17} />}
       >
         <div className="flex flex-col gap-4 text-xs tabular-nums">
-          {open && <CreditTimes title={title} onRefresh={onRefresh} onClose={() => setOpen(false)} account={account} quota={quota} nowMs={nowMs} />}
+          {open && <CreditTimes title={title} queryKey={queryKey} onRefresh={onRefresh} onClose={handleClose} account={account} quota={quota} nowMs={nowMs} />}
           <section>
             <h3 className="mb-2 text-[13px] font-semibold">额度自动重置</h3>
             <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2">

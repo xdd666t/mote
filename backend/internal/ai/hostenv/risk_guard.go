@@ -145,6 +145,21 @@ func (g *RiskGuardState) MarkAdaptiveGuardRefresh(platformID, accountID string, 
 	g.mu.Unlock()
 }
 
+// AccountBackoffRemaining 返回指定账号自身因 429/风控触发的退避剩余时长与原因；
+// 不受前台自动刷新 60s 防抖（foreground_cooldown）或同平台其他账号退避的影响，供用户显式单账号操作校验。
+func (g *RiskGuardState) AccountBackoffRemaining(platformID, accountID string, now time.Time) (time.Duration, string) {
+	if g == nil {
+		return 0, ""
+	}
+	key := g.accountKey(platformID, accountID)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if a, ok := g.accountCooldown[key]; ok && now.Before(a.Until) {
+		return a.Until.Sub(now), a.Reason
+	}
+	return 0, ""
+}
+
 func (g *RiskGuardState) RecordRateLimitOrRisk(platformID, accountID string, retryAfter time.Duration, reason string, platformWide bool) time.Duration {
 	if g == nil {
 		return 0

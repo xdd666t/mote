@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -466,6 +467,49 @@ func TestRefreshAccountErrorPreservesRotationAndPriorQuota(t *testing.T) {
 	}
 	if got.QuotaError == "" {
 		t.Fatalf("expected QuotaError to be recorded")
+	}
+}
+
+func TestSwitchAccountPersistsAfterRequestCancellation(t *testing.T) {
+	dir := t.TempDir()
+	vault, err := persistence.OpenSecretVault(filepath.Join(dir, "vault.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := context.Background()
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	clientFile := filepath.Join(dir, "client-account.txt")
+	plug := &fakePlugin{id: "alpha", switchHook: func(_ context.Context, a spi.StoredAccount, _ spi.SwitchOptions) (spi.SwitchResult, error) {
+		if err := os.WriteFile(clientFile, []byte(a.ID), 0o600); err != nil {
+			return spi.SwitchResult{}, err
+		}
+		cancel()
+		return spi.SwitchResult{AccountID: a.ID}, nil
+	}}
+	rt, err := NewRuntimeWithHome(dir, foundation.AppPaths{DataDir: dir}, nil, vault, nil, nil, plug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	if _, _, err = rt.Repo.UpsertAccount(parent, spi.UpsertAccountCmd{Platform: "alpha", Identity: "old", SetActive: true}); err != nil {
+		t.Fatal(err)
+	}
+	target, _, err := rt.Repo.UpsertAccount(parent, spi.UpsertAccountCmd{Platform: "alpha", Identity: "new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := rt.SwitchAccount(ctx, "alpha", target.ID, spi.SwitchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(clientFile)
+	if err != nil || string(written) != res.AccountID || rt.Repo.GetActiveAccountID(parent, "alpha") != res.AccountID {
+		t.Fatalf("client and local active account should agree after a successful switch, file=%q result=%+v err=%v", written, res, err)
+	}
+	account, ok, err := rt.Repo.GetAccount(parent, "alpha", target.ID)
+	if err != nil || !ok || account.LastSwitchedAt == 0 {
+		t.Fatalf("missing switch timestamp, account=%+v err=%v", account, err)
 	}
 }
 

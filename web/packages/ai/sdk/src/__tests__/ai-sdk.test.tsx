@@ -289,6 +289,14 @@ describe("@mote/ai-sdk", () => {
     expect(store.getState().viewMode).toBe("compact");
     expect(store.getState().currentFirst).toBe(true);
     expect(store.getState().platformSubTabs.demo).toBe("instances");
+
+    applyAITraceUpdates(store, { "ai.tab_filter_demo": '{"query":"alice"}' });
+    expect(store.getState().tabFilters.demo?.query).toBe("alice");
+
+    applyAITraceUpdates(store, {}, { replace: true });
+    expect(store.getState().viewMode).toBe("grid");
+    expect(store.getState().platformSubTabs.demo).toBe("accounts");
+    expect(store.getState().tabFilters.demo?.query).toBe("");
   });
 
   it("re-evaluates expired resetAtMs so expired low-quota accounts recover to healthy in filters and sorting", () => {

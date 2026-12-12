@@ -184,14 +184,22 @@ func (r *Runtime) SwitchAccount(ctx context.Context, platformID, accountID strin
 	if err != nil {
 		return spi.SwitchResult{}, err
 	}
-	_ = r.Repo.SetActiveAccountID(ctx, plat, acc.ID)
-	_ = r.Repo.TouchLastSwitched(ctx, plat, acc.ID)
+	// The client has already switched. Finish local bookkeeping even if the caller has left.
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	defer func() {
+		r.InvalidateReconcileCache()
+		r.NotifyPlatformChanged(plat)
+	}()
+	if err := r.Repo.RecordAccountSwitch(commitCtx, plat, acc.ID); err != nil {
+		return spi.SwitchResult{}, fmt.Errorf("%w: %w", spi.ErrSwitchStateNotSaved, err)
+	}
 	if r.Automation != nil && !strings.EqualFold(strings.TrimSpace(opts.Trigger), "auto") {
 		r.Automation.OnManualSwitch(plat, acc.ID)
 	}
 	if r.Automation != nil && r.Automation.Safety != nil {
 		label := spi.NonEmptyOr(res.AccountLabel, spi.NonEmptyOr(acc.DisplayName, acc.Identity))
-		r.Automation.Safety.RecordHistory(ctx, spi.SwitchHistoryEntry{
+		r.Automation.Safety.RecordHistory(commitCtx, spi.SwitchHistoryEntry{
 			Platform:      plat,
 			AccountID:     acc.ID,
 			AccountLabel:  label,
@@ -202,15 +210,13 @@ func (r *Runtime) SwitchAccount(ctx context.Context, platformID, accountID strin
 		})
 	}
 	if uc, ok := plug.(spi.UsageCapable); ok {
-		accs, _ := r.Repo.ListAccounts(ctx, plat)
+		accs, _ := r.Repo.ListAccounts(commitCtx, plat)
 		scope := plat
 		if acc.PartitionKey != "" {
 			scope = acc.PartitionKey
 		}
 		r.RecordUsageTimeline(scope, uc.UsageAccountKey(acc), time.Now().UnixMilli(), len(accs))
 	}
-	r.InvalidateReconcileCache()
-	r.NotifyPlatformChanged(plat)
 	return res, nil
 }
 
