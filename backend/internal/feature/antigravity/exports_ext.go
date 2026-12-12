@@ -305,3 +305,5 @@ func (p *Plugin) FormatTaskbarQuota(base contract.TaskbarAIPlatformQuota, active
 	}
 	return item
 }
+
+func (p *Plugin) FlushUsageCalibration() { p.calibrator.Flush() }

@@ -26,11 +26,12 @@ type PluginResolver interface {
 
 // Service 编排全平台受管多开实例生命周期、合规预检、隔离目录、代理桥与设备指纹（完全零平台分支）。
 type Service struct {
-	repo     *store.Repository
-	env      *hostenv.Env
-	proxy    *proxy.Service
-	fp       *fingerprint.Service
-	resolver PluginResolver
+	lifecycle sync.Mutex
+	repo      *store.Repository
+	env       *hostenv.Env
+	proxy     *proxy.Service
+	fp        *fingerprint.Service
+	resolver  PluginResolver
 }
 
 func NewService(repo *store.Repository, env *hostenv.Env, proxySvc *proxy.Service, fpSvc *fingerprint.Service, resolver PluginResolver) *Service {
@@ -175,6 +176,8 @@ func (s *Service) List(ctx context.Context, platformID string) []spi.ManagedInst
 }
 
 func (s *Service) Upsert(ctx context.Context, in spi.ManagedInstanceInput) (spi.ManagedInstance, error) {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
 	plat := strings.ToLower(strings.TrimSpace(in.Platform))
 	if _, _, err := s.instanceCapable(plat); err != nil {
 		return spi.ManagedInstance{}, err
@@ -200,6 +203,15 @@ func (s *Service) Upsert(ctx context.Context, in spi.ManagedInstanceInput) (spi.
 		}
 		if !ok {
 			return spi.ManagedInstance{}, fmt.Errorf("未找到多开实例: %s", in.ID)
+		}
+		if plat != existing.Platform {
+			return spi.ManagedInstance{}, errors.New("不能更改实例所属平台")
+		}
+		if s.ResolveLivePID(existing) != 0 {
+			return spi.ManagedInstance{}, errors.New("请先停止实例再修改配置")
+		}
+		if existing.BindAccountID != strings.TrimSpace(in.BindAccountID) && (existing.LastLaunchedAt > 0 || existing.ProfilePrepared) {
+			return spi.ManagedInstance{}, errors.New("为避免沿用旧账号会话，请先重置隔离目录或新建实例，再更换或解除绑定")
 		}
 		inst = existing
 		inst.Name = name
@@ -291,6 +303,8 @@ func (s *Service) Upsert(ctx context.Context, in spi.ManagedInstanceInput) (spi.
 }
 
 func (s *Service) Delete(ctx context.Context, id string) error {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
 	inst, ok, err := s.repo.GetInstance(ctx, id)
 	if err != nil {
 		return err
@@ -298,13 +312,22 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if !ok {
 		return fmt.Errorf("未找到多开实例: %s", id)
 	}
-	_ = s.Stop(ctx, id, true)
+	if err = s.checkProfilePath(inst); err != nil {
+		return err
+	}
+	if err = s.stopLocked(ctx, id, true); err != nil {
+		return err
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if err = os.RemoveAll(inst.ProfileDir); err != nil {
+		return fmt.Errorf("清理实例目录失败，已保留实例记录: %w", err)
+	}
 	if _, err = s.repo.DeleteInstance(ctx, id); err != nil {
 		return err
 	}
-	if IsPathInsideDir(inst.ProfileDir, s.ManagedRoot()) {
-		_ = os.RemoveAll(inst.ProfileDir)
-	}
+
 	if s.resolver != nil {
 		s.resolver.NotifyChanged(inst.Platform)
 	}
@@ -341,6 +364,8 @@ func (s *Service) Clone(ctx context.Context, sourceID, newName string) (spi.Mana
 }
 
 func (s *Service) ResetProfile(ctx context.Context, instanceID string, preserveEditorPrefs bool) error {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
 	inst, ok, err := s.repo.GetInstance(ctx, instanceID)
 	if err != nil {
 		return err
@@ -351,8 +376,8 @@ func (s *Service) ResetProfile(ctx context.Context, instanceID string, preserveE
 	if s.ResolveLivePID(inst) != 0 {
 		return errors.New("请先停止运行中的多开实例再重置隔离目录")
 	}
-	if !IsPathInsideDir(inst.ProfileDir, s.ManagedRoot()) {
-		return errors.New("拒绝重置受管根目录以外的路径")
+	if err = s.checkProfilePath(inst); err != nil {
+		return err
 	}
 	if strings.TrimSpace(inst.BindAccountID) != "" {
 		if _, ic, iErr := s.instanceCapable(inst.Platform); iErr == nil {
@@ -361,31 +386,20 @@ func (s *Service) ResetProfile(ctx context.Context, instanceID string, preserveE
 			}
 		}
 	}
-	var savedSettings, savedKeybindings []byte
-	if preserveEditorPrefs {
-		savedSettings, _ = os.ReadFile(filepath.Join(inst.ProfileDir, "User", "settings.json"))
-		savedKeybindings, _ = os.ReadFile(filepath.Join(inst.ProfileDir, "User", "keybindings.json"))
-	}
-	if err = os.RemoveAll(inst.ProfileDir); err != nil {
+	if err = resetDirectory(inst.ProfileDir, preserveEditorPrefs); err != nil {
 		return err
 	}
-	if err = os.MkdirAll(inst.ProfileDir, 0o700); err != nil {
-		return err
-	}
-	if preserveEditorPrefs && (len(savedSettings) > 0 || len(savedKeybindings) > 0) {
-		userDir := filepath.Join(inst.ProfileDir, "User")
-		_ = os.MkdirAll(userDir, 0o700)
-		if len(savedSettings) > 0 {
-			_ = os.WriteFile(filepath.Join(userDir, "settings.json"), savedSettings, 0o600)
-		}
-		if len(savedKeybindings) > 0 {
-			_ = os.WriteFile(filepath.Join(userDir, "keybindings.json"), savedKeybindings, 0o600)
-		}
-	}
+	s.proxy.StopBridge(inst.ID)
+	inst.LastLaunchedAt = 0
+	inst.ProfilePrepared = false
+	inst.LaunchIdentity = ""
+	inst.Running = false
 	inst.LastPID = 0
 	inst.LastExitIP = ""
 	inst.LastExitCountry = ""
-	_ = s.repo.SaveInstance(ctx, inst)
+	if err = s.repo.SaveInstance(ctx, inst); err != nil {
+		return err
+	}
 	if s.resolver != nil {
 		s.resolver.NotifyChanged(inst.Platform)
 	}
@@ -419,6 +433,7 @@ func (s *Service) annotateForViewWithBatch(ctx context.Context, inst spi.Managed
 		cp.Running = true
 	} else {
 		cp.Running = false
+		cp.LastPID = 0
 	}
 	var spec spi.ResolvedProxySpec
 	if batch != nil {
@@ -519,16 +534,41 @@ func (s *Service) processImageNames(platformID, targetVariant string) []string {
 	return nil
 }
 
-func (s *Service) ResolveLivePID(inst spi.ManagedInstance) uint32 {
-	if inst.LaunchMode != "cli" && strings.TrimSpace(inst.ProfileDir) != "" {
+func (s *Service) collectLivePIDs(inst spi.ManagedInstance) []uint32 {
+	seen := make(map[uint32]struct{})
+	out := make([]uint32, 0, 4)
+	add := func(pid uint32) {
+		if pid == 0 {
+			return
+		}
+		if _, ok := seen[pid]; ok {
+			return
+		}
+		seen[pid] = struct{}{}
+		out = append(out, pid)
+	}
+	if inst.LaunchMode == "cli" {
+		for _, pid := range s.launcher().FindPIDsByImageAndCmdline(terminalImages(), terminalMarker(inst)) {
+			add(pid)
+		}
+	} else if strings.TrimSpace(inst.ProfileDir) != "" {
 		if images := s.processImageNames(inst.Platform, inst.TargetVariant); len(images) > 0 {
-			if pids := s.launcher().FindPIDsByImageAndCmdline(images, inst.ProfileDir); len(pids) > 0 {
-				return pids[0]
+			for _, flag := range []string{"--user-data-dir=", "--data-dir="} {
+				for _, pid := range s.launcher().FindPIDsByImageAndCmdline(images, flag+inst.ProfileDir) {
+					add(pid)
+				}
 			}
 		}
+		if matchesLaunchIdentity(inst) {
+			add(inst.LastPID)
+		}
 	}
-	if inst.LastPID > 0 && s.launcher().IsPIDRunning(inst.LastPID) {
-		return inst.LastPID
+	return out
+}
+
+func (s *Service) ResolveLivePID(inst spi.ManagedInstance) uint32 {
+	if pids := s.collectLivePIDs(inst); len(pids) > 0 {
+		return pids[0]
 	}
 	return 0
 }
@@ -541,12 +581,14 @@ func (s *Service) FocusWindow(ctx context.Context, instanceID string) (bool, err
 	if !ok {
 		return false, fmt.Errorf("未找到多开实例: %s", instanceID)
 	}
-	pid := s.ResolveLivePID(inst)
-	if pid == 0 {
+	pids := s.collectLivePIDs(inst)
+	if len(pids) == 0 {
 		return false, errors.New("该多开实例当前未在运行")
 	}
-	if !s.launcher().FocusWindowByPID(pid) {
-		return false, errors.New("未找到该实例的可见桌面窗口")
+	for _, pid := range pids {
+		if s.launcher().FocusWindowByPID(pid) {
+			return true, nil
+		}
 	}
-	return true, nil
+	return false, errors.New("未找到该实例的可见桌面窗口")
 }

@@ -52,12 +52,10 @@ export const ZedAccountCard: React.FC<{
         title={displayTitle}
         subtitle={subtitle || "Zed IDE"}
         copyLabel="复制 Zed 账号"
-        selected={ctx.isSelected}
         errorReason={alertMessage && !hasReauthAction ? alertMessage : undefined}
         errorTestId={`zed-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
-        onToggleSelect={ctx.onToggleSelect}
         onCopyIdentity={() => ctx.onCopyIdentity?.(rawIdentity)}
         badges={
           <>
@@ -161,6 +159,9 @@ export const ZedAccountCard: React.FC<{
         onExport={ctx.onExport ? () => ctx.onExport?.(rawIdentity) : undefined}
         onRefresh={ctx.onRefresh}
         moreButtonTestId={`zed-more-${account.id}`}
+        selected={ctx.isSelected}
+        selectTestId={`zed-select-${account.id}`}
+        onToggleSelect={ctx.onToggleSelect}
         onOpenDetail={() => ctx.onOpenDetail("all")}
         onEdit={ctx.onOpenMeta}
         onDelete={() => ctx.onDelete(rawIdentity)}

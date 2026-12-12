@@ -79,7 +79,6 @@ type calibratorDisk struct {
 // QuotaCalibrator 提供跨平台可复用的分段防 RemoteGap 配额校准、同套餐群体共享与 EWMA 预算记忆。
 type QuotaCalibrator struct {
 	mu           sync.RWMutex
-	writeMu      sync.Mutex
 	path         string
 	samples      []quotaSample
 	memories     map[string]calibratedMemory
@@ -148,37 +147,18 @@ func (c *QuotaCalibrator) Flush() {
 		return
 	}
 	c.mu.Lock()
-	if c.flushTimer != nil {
-		c.flushTimer.Stop()
-		c.flushTimer = nil
+	defer c.mu.Unlock()
+	// 快照和落盘共用同一把锁，退出时也等待已开始的定时刷盘。
+	if c.dirty {
+		c.saveLocked()
 	}
-	if !c.dirty {
-		c.mu.Unlock()
-		return
-	}
-	b, err := json.Marshal(calibratorDisk{
-		Version:      3,
-		Samples:      c.samples,
-		Memories:     c.memories,
-		TierMemories: c.tierMemories,
-		PairRatios:   c.pairRatios,
-	})
-	c.dirty = false
-	c.mu.Unlock()
-	if err != nil {
-		return
-	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	_ = os.MkdirAll(filepath.Dir(c.path), 0o700)
-	_ = persistence.AtomicWriteFile(c.path, b, 0o600)
 }
 
 func (c *QuotaCalibrator) saveLocked() {
 	if c.path == "" {
 		return
 	}
-	c.dirty = false
+	c.dirty = true
 	if c.flushTimer != nil {
 		c.flushTimer.Stop()
 		c.flushTimer = nil
@@ -193,10 +173,9 @@ func (c *QuotaCalibrator) saveLocked() {
 	if err != nil {
 		return
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	_ = os.MkdirAll(filepath.Dir(c.path), 0o700)
-	_ = persistence.AtomicWriteFile(c.path, b, 0o600)
+	if os.MkdirAll(filepath.Dir(c.path), 0700) == nil && persistence.AtomicWriteFile(c.path, b, 0600) == nil {
+		c.dirty = false
+	}
 }
 
 func clamp01(v float64) float64 {

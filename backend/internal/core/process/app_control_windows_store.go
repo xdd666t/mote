@@ -38,8 +38,8 @@ const (
 )
 
 var (
-	storeKernel32DLL              = windows.NewLazySystemDLL("kernel32.dll")
-	procGetPackagePathByFullName  = storeKernel32DLL.NewProc("GetPackagePathByFullName")
+	storeKernel32DLL             = windows.NewLazySystemDLL("kernel32.dll")
+	procGetPackagePathByFullName = storeKernel32DLL.NewProc("GetPackagePathByFullName")
 )
 
 func resolveWindowsPowerShell() string {
@@ -323,6 +323,18 @@ func launchStoreAppPlatform(ctx context.Context, aumid string) error {
 }
 
 func launchCommandInTerminalPlatform(workDir string, command string, extraEnv []string, removeEnv []string) error {
+	if strings.HasPrefix(command, "$env:MOTE_INSTANCE=") {
+		// 直接创建独立控制台，避免终端宿主转交命令后丢失进程归属。
+		cmd := exec.Command(resolveWindowsPowerShell(), "-NoProfile", "-Command", command)
+		cmd.Dir = workDir
+		cmd.Env = filterAndAppendEnv(os.Environ(), removeEnv, extraEnv)
+		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		defer cmd.Process.Release()
+		return waitTerminalChild(uint32(cmd.Process.Pid))
+	}
 	envLines := make([]string, 0, len(removeEnv)+len(extraEnv)+2)
 	for _, rk := range removeEnv {
 		cleanKey := strings.TrimSpace(rk)
@@ -355,4 +367,21 @@ func launchCommandInTerminalPlatform(workDir string, command string, extraEnv []
 	}
 	_, err := LaunchDetached(resolveWindowsPowerShell(), []string{"-NoExit", "-Command", psPayload})
 	return err
+}
+
+// 新控制台也会产生控制台宿主进程，不能将它当作 CLI 已启动的证据。
+func waitTerminalChild(shell uint32) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if !isPIDRunningPlatform(shell) {
+			return errors.New("终端已退出，请检查 CLI 是否安装及启动参数")
+		}
+		for _, entry := range snapshotWindowsProcessesFresh() {
+			if entry.ppid == shell && entry.name != "conhost.exe" && entry.name != "openconsole.exe" && isPIDRunningPlatform(entry.pid) {
+				return nil
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return errors.New("等待终端启动 CLI 超时，请检查终端输出")
 }

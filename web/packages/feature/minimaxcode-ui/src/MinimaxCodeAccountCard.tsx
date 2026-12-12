@@ -56,12 +56,10 @@ export const MinimaxCodeAccountCard: React.FC<{
         title={displayTitle}
         subtitle={subtitle || `MiniMax Code ${regLabel}`}
         copyLabel="复制 MiniMax Code 账号"
-        selected={ctx.isSelected}
         errorReason={alertMessage && !hasReauthAction ? alertMessage : undefined}
         errorTestId={`minimaxcode-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
-        onToggleSelect={ctx.onToggleSelect}
         onCopyIdentity={() => ctx.onCopyIdentity?.(p.email || rawIdentity)}
         badges={
           <>
@@ -138,6 +136,9 @@ export const MinimaxCodeAccountCard: React.FC<{
         onExport={ctx.onExport ? () => ctx.onExport?.(rawIdentity) : undefined}
         onRefresh={ctx.onRefresh}
         moreButtonTestId={`minimaxcode-more-${account.id}`}
+        selected={ctx.isSelected}
+        selectTestId={`minimaxcode-select-${account.id}`}
+        onToggleSelect={ctx.onToggleSelect}
         checkin={
           ctx.onCheckin
             ? {

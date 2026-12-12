@@ -75,15 +75,17 @@ type Coordinator struct {
 
 	tasks hostenv.TaskRegistry
 
-	bgCtx      context.Context
-	bgWG       *sync.WaitGroup
-	schedWake  chan struct{}
-	activeWake chan struct{}
-	guardWake  chan struct{}
-	checkinWk  chan struct{}
-	wakeupWk   chan struct{}
-	liveWk     chan struct{}
-	watchWk    chan struct{}
+	bgCtx       context.Context
+	bgWG        *sync.WaitGroup
+	schedWake   chan struct{}
+	activeWake  chan struct{}
+	guardWake   chan struct{}
+	checkinWk   chan struct{}
+	wakeupWk    chan struct{}
+	wakeMu      sync.Mutex
+	wakeRunning map[string]bool
+	liveWk      chan struct{}
+	watchWk     chan struct{}
 }
 
 func NewCoordinator(repo *store.Repository, env *hostenv.Env, host HostPort, bgCtx context.Context, bgWG *sync.WaitGroup) *Coordinator {
@@ -92,9 +94,9 @@ func NewCoordinator(repo *store.Repository, env *hostenv.Env, host HostPort, bgC
 		liveLog = usage.NewLiveQuotaDebugLogger(env.AppPaths, env.Log)
 	}
 	return &Coordinator{
-		repo:           repo,
-		env:            env,
-		host:           host,
+		repo:             repo,
+		env:              env,
+		host:             host,
 		Safety:           NewSwitchSafety(repo, env),
 		liveLog:          liveLog,
 		autoSwitchLast:   make(map[string]int64),
@@ -201,6 +203,23 @@ func (c *Coordinator) runCheckinLoop() {
 }
 
 func (c *Coordinator) runWakeupLoop() {
+	// 同一任务最多排队一次，慢请求不阻塞其他任务的到期扫描。
+	slots := make(chan struct{}, 4)
+	var queued sync.Map
+	dispatch := func(id string, run func()) {
+		if _, ok := queued.LoadOrStore(id, struct{}{}); ok {
+			return
+		}
+		c.spawn(func() {
+			defer queued.Delete(id)
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+				run()
+			case <-c.bgCtx.Done():
+			}
+		})
+	}
 	timer := time.NewTimer(time.Second)
 	defer timer.Stop()
 	for {
@@ -210,7 +229,7 @@ func (c *Coordinator) runWakeupLoop() {
 		case <-c.wakeupWk:
 		case <-timer.C:
 		}
-		timer.Reset(c.tickWakeupTasks(c.bgCtx))
+		timer.Reset(c.tickWakeupTasks(c.bgCtx, dispatch))
 	}
 }
 

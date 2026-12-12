@@ -199,6 +199,10 @@ func resolveLaunchCommandPlatform(opts LaunchDetachedOptions) (string, []string)
 	return "/usr/bin/open", openArgs
 }
 
+func launchDetachedPlatform(_ LaunchDetachedOptions, _ string, _ []string) (int, bool, error) {
+	return 0, false, nil
+}
+
 func focusWindowByPIDPlatform(pid uint32) bool {
 	if pid == 0 {
 		return false

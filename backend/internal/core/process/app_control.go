@@ -129,6 +129,13 @@ func LaunchDetachedWithOptions(opts LaunchDetachedOptions) (int, error) {
 	}
 	exe, args := resolveLaunchCommandPlatform(opts)
 	beforePIDs := prepareLaunchPIDTrackPlatform(opts, exe)
+	if pid, handled, err := launchDetachedPlatform(opts, exe, args); handled {
+		if err != nil {
+			return 0, err
+		}
+		InvalidateProcessSnapshotCache()
+		return resolveLaunchedPIDPlatform(opts, exe, pid, beforePIDs), nil
+	}
 	cmd := exec.Command(exe, args...)
 	configureDetachedCommand(cmd)
 	if len(opts.ExtraEnv) > 0 || len(opts.RemoveEnvKeys) > 0 {

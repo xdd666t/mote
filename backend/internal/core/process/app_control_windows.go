@@ -4,7 +4,9 @@ package process
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -176,6 +178,9 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 		}
 		remRoots, remAll = collectTargets()
 	}
+	if _, rem := collectTargets(); len(rem) > 0 {
+		return fmt.Errorf("部分进程未能退出 (PID: %v)", rem)
+	}
 	return nil
 }
 
@@ -229,6 +234,9 @@ func stopProcessTreeByPIDsPlatform(ctx context.Context, pids []uint32, force boo
 		if err := waitPIDsExitWindows(ctx, rem, deadline); err != nil {
 			return err
 		}
+	}
+	if rem := alive(); len(rem) > 0 {
+		return fmt.Errorf("进程未能退出 (PID: %v)", rem)
 	}
 	return nil
 }
@@ -484,6 +492,8 @@ func findPIDsByImageAndCmdlinePlatform(imageNames []string, cmdlineSubstr string
 			children = append(children, pid)
 		}
 	}
+	sort.Slice(roots, func(i, j int) bool { return roots[i] < roots[j] })
+	sort.Slice(children, func(i, j int) bool { return children[i] < children[j] })
 	return append(roots, children...)
 }
 

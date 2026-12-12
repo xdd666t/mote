@@ -23,6 +23,10 @@ func resolveLaunchCommandPlatform(opts LaunchDetachedOptions) (string, []string)
 	return strings.TrimSpace(opts.Executable), opts.Args
 }
 
+func launchDetachedPlatform(_ LaunchDetachedOptions, _ string, _ []string) (int, bool, error) {
+	return 0, false, nil
+}
+
 func prepareLaunchPIDTrackPlatform(_ LaunchDetachedOptions, _ string) map[uint32]struct{} {
 	return nil
 }

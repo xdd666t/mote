@@ -130,12 +130,10 @@ export const CodexAccountCard: React.FC<{
         title={primaryTitle}
         subtitle={subtitle}
         copyLabel={isApiKey ? "复制账号" : "复制邮箱"}
-        selected={ctx.isSelected}
         errorReason={alertMessage && !hasReauthAction ? alertMessage : undefined}
         errorTestId={`codex-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
-        onToggleSelect={ctx.onToggleSelect}
         onCopyIdentity={() => ctx.onCopyIdentity?.(rawIdentity)}
         badges={
           <>
@@ -327,6 +325,9 @@ export const CodexAccountCard: React.FC<{
         onExport={ctx.onExport ? () => ctx.onExport?.(rawIdentity) : undefined}
         onRefresh={!isApiKey ? ctx.onRefresh : undefined}
         moreButtonTestId={`codex-more-${account.id}`}
+        selected={ctx.isSelected}
+        selectTestId={`codex-select-${account.id}`}
+        onToggleSelect={ctx.onToggleSelect}
         onOpenDetail={() => ctx.onOpenDetail("all")}
         onEdit={ctx.onOpenMeta}
         onDelete={() => ctx.onDelete(rawIdentity)}

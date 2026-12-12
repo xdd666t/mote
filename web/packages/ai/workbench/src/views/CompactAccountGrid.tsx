@@ -96,15 +96,6 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
           >
             <div className="flex items-center justify-between gap-1.5">
               <div className="flex min-w-0 items-center gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  aria-label={`选择 ${item.title}`}
-                  onChange={() => onToggleSelect(item.platform, item.id)}
-                  className={`h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--mote-accent)] transition-opacity duration-150 ${
-                    checked ? "opacity-100" : "opacity-55 group-hover/card:opacity-100 focus-visible:opacity-100"
-                  }`}
-                />
                 <span
                   className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px]"
                   style={{ backgroundColor: softBg, color: accent }}
@@ -271,6 +262,9 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
                 )}
                 <AccountOverflowMenu
                   moreButtonTestId={`compact-more-${item.platform}-${item.id}`}
+                  selected={checked}
+                  selectTestId={`compact-select-${item.platform}-${item.id}`}
+                  onToggleSelect={() => onToggleSelect(item.platform, item.id)}
                   checkin={
                     item.canCheckin && onCheckin
                       ? {
@@ -325,16 +319,18 @@ const SortableCompactCard: React.FC<{
     id,
     disabled: !sortable,
   });
-  const stateClass = isActive
-    ? "mote-account-card-active"
-    : checked
-      ? "mote-account-card-selected"
-      : "";
+  const stateClass = [
+    isActive ? "mote-account-card-active" : "",
+    checked ? "mote-account-card-selected" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <div
       ref={setNodeRef}
       data-testid={testId}
       data-active={isActive ? "true" : undefined}
+      data-selected={checked ? "true" : undefined}
       className={`group/card mote-account-card ${stateClass} ${isDragging ? "mote-account-card-dragging" : ""} flex flex-col justify-between gap-2 rounded-[12px] p-2.5 ${
         sortable ? "cursor-grab active:cursor-grabbing" : ""
       }`}

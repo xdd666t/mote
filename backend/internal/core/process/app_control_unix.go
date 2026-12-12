@@ -5,6 +5,7 @@ package process
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -151,6 +152,9 @@ func stopProcessTreePlatform(ctx context.Context, imageNames []string, pathSubst
 		case <-time.After(180 * time.Millisecond):
 		}
 	}
+	if left := collectTargets(); len(left) > 0 {
+		return fmt.Errorf("部分进程未能退出 (PID: %v)", left)
+	}
 	return nil
 }
 
@@ -207,6 +211,9 @@ func stopProcessTreeByPIDsPlatform(ctx context.Context, pids []uint32, force boo
 			return ctx.Err()
 		case <-time.After(180 * time.Millisecond):
 		}
+	}
+	if left := alive(); len(left) > 0 {
+		return fmt.Errorf("进程未能退出 (PID: %v)", left)
 	}
 	return nil
 }

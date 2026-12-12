@@ -333,6 +333,7 @@ type UsageRecoveryCapable interface {
 
 // UsageCalibrationCapable 允许平台在加密备份与云同步时导出/导入纯数值预算校准记忆。
 type UsageCalibrationCapable interface {
+	FlushUsageCalibration()
 	ExportUsageCalibration() []PortableCalibrationMemory
 	ImportUsageCalibration(items []PortableCalibrationMemory, mode string) int
 }

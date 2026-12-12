@@ -9,6 +9,7 @@ import {
   MoteIconButton,
   MoteInput,
   MoteSwitch,
+  showMoteToast,
 } from "@mote/core-design-system";
 import {
   AITraceKeys,
@@ -104,14 +105,16 @@ export const WakeupPanel: React.FC<WakeupPanelProps> = ({ platform, snapshot }) 
 
   const upsertWakeupTask = async (payload: Record<string, unknown>) => {
     await env.backend.call("ai.upsertWakeupTask", payload);
-    await loadPlatform(platform);
+    await loadPlatform(platform, true);
   };
 
   const deleteWakeupTask = async (id: string) => {
     setBusyWakeupId(id);
     try {
       await env.backend.call("ai.deleteWakeupTask", { platform, id });
-      await loadPlatform(platform);
+      await loadPlatform(platform, true);
+    } catch (error) {
+      showMoteToast(error instanceof Error ? error.message : "唤醒任务操作失败");
     } finally {
       setBusyWakeupId(null);
     }
@@ -121,18 +124,21 @@ export const WakeupPanel: React.FC<WakeupPanelProps> = ({ platform, snapshot }) 
     setBusyWakeupId(id);
     try {
       await env.backend.call("ai.runWakeupTaskNow", { id });
-      await loadPlatform(platform);
+      await loadPlatform(platform, true);
+    } catch (error) {
+      showMoteToast(error instanceof Error ? error.message : "唤醒任务操作失败");
     } finally {
       setBusyWakeupId(null);
     }
   };
 
+  const times = taskTimes.split(/[,，\s]+/).filter(Boolean);
+  const invalidTimes = taskMode === "schedule" &&
+    (!times.length || times.some((value) => !/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(value)));
+
   const submitTask = async () => {
-    if (!taskName.trim()) return;
-    const parsedTimes = taskTimes
-      .split(/[,，\s]+/)
-      .map((s) => s.trim())
-      .filter((s) => /^\d{1,2}:\d{2}$/.test(s));
+    if (!taskName.trim() || invalidTimes) return;
+    const parsedTimes = [...new Set(times.map((value) => value.padStart(5, "0")))];
 
     const execute = async () => {
       setSavingTask(true);
@@ -145,8 +151,11 @@ export const WakeupPanel: React.FC<WakeupPanelProps> = ({ platform, snapshot }) 
           mode: taskMode,
           times: taskMode === "schedule" ? parsedTimes : [],
           accountIds: taskAccountIds,
+          model: scopedTasks.find((task) => task.id === editingTaskId)?.model,
         });
         setTaskDialogOpen(false);
+      } catch (error) {
+        showMoteToast(error instanceof Error ? error.message : "保存唤醒任务失败");
       } finally {
         setSavingTask(false);
       }
@@ -234,14 +243,14 @@ export const WakeupPanel: React.FC<WakeupPanelProps> = ({ platform, snapshot }) 
                       {t.lastStatus && (
                         <MoteBadge
                           tone={
-                            t.lastStatus === "ok"
+                            t.lastStatus === "running" ? "neutral" : t.lastStatus === "ok"
                               ? "success"
                               : t.lastStatus === "partial"
                                 ? "warning"
                                 : "danger"
                           }
                         >
-                          {t.lastStatus === "ok" ? "上次成功" : t.lastStatus === "partial" ? "部分成功" : "上次失败"}
+                          {t.lastStatus === "running" ? "唤醒中" : t.lastStatus === "ok" ? "上次成功" : t.lastStatus === "partial" ? "部分成功" : "上次失败"}
                         </MoteBadge>
                       )}
                     </div>
@@ -269,8 +278,11 @@ export const WakeupPanel: React.FC<WakeupPanelProps> = ({ platform, snapshot }) 
                             model: t.model,
                           });
                         };
-                        if (nextEnabled) runWithRiskConfirmation(exec);
-                        else void exec();
+                        const toggle = () => exec().catch((error) => {
+                          showMoteToast(error instanceof Error ? error.message : "更新唤醒任务失败");
+                        });
+                        if (nextEnabled) runWithRiskConfirmation(toggle);
+                        else void toggle();
                       }}
                     />
                     <MoteButton
@@ -354,7 +366,7 @@ export const WakeupPanel: React.FC<WakeupPanelProps> = ({ platform, snapshot }) 
             <MoteButton variant="secondary" onClick={() => setTaskDialogOpen(false)}>
               取消
             </MoteButton>
-            <MoteButton variant="primary" disabled={savingTask || !taskName.trim()} onClick={() => void submitTask()}>
+            <MoteButton variant="primary" disabled={savingTask || !taskName.trim() || invalidTimes} onClick={() => void submitTask()}>
               {savingTask ? "保存中..." : "保存任务"}
             </MoteButton>
           </>
@@ -397,7 +409,8 @@ export const WakeupPanel: React.FC<WakeupPanelProps> = ({ platform, snapshot }) 
               <span className="font-medium" style={{ color: "var(--mote-text-secondary)" }}>
                 触发时间点（逗号分隔 24 小时制 HH:MM）
               </span>
-              <MoteInput value={taskTimes} onChange={(e) => setTaskTimes(e.target.value)} placeholder="07:30, 13:00, 18:30" />
+              <MoteInput aria-invalid={invalidTimes} value={taskTimes} onChange={(e) => setTaskTimes(e.target.value)} placeholder="07:30, 13:00, 18:30" />
+              {invalidTimes && <span role="alert">请输入有效的 24 小时时间，例如 08:00, 13:30</span>}
             </label>
           )}
 

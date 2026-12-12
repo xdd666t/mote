@@ -20,17 +20,19 @@ export const SortableCardShell: React.FC<{
     transition,
   };
 
-  const stateClass = isActive
-    ? "mote-account-card-active"
-    : selected
-      ? "mote-account-card-selected"
-      : "";
+  const stateClass = [
+    isActive ? "mote-account-card-active" : "",
+    selected ? "mote-account-card-selected" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <div
       ref={setNodeRef}
       data-testid={testId}
       data-active={isActive ? "true" : undefined}
+      data-selected={selected ? "true" : undefined}
       style={style}
       className={`group/card mote-account-card ${stateClass} ${isDragging ? "mote-account-card-dragging" : ""} flex flex-col justify-between gap-3 rounded-[14px] p-4${sortable ? " cursor-grab active:cursor-grabbing" : ""}`}
       {...(sortable ? attributes : {})}

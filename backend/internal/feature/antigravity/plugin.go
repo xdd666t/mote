@@ -230,6 +230,13 @@ func (p *Plugin) resolveTargetExecutable(target string, customPaths map[string]s
 				filepath.Join(local, "Programs", "Antigravity", "Antigravity.exe"),
 				filepath.Join(local, "Antigravity", "Antigravity.exe"),
 			}
+			if !p.svc.Host.IsolatedHost() {
+				for _, envKey := range []string{"PROGRAMFILES", "PROGRAMFILES(X86)"} {
+					if pf := os.Getenv(envKey); pf != "" {
+						cands = append(cands, filepath.Join(pf, "Antigravity", "Antigravity.exe"))
+					}
+				}
+			}
 		}
 		for _, c := range cands {
 			if hostenv.FileExistsRegular(c) {

@@ -75,12 +75,10 @@ export const CopilotAccountCard: React.FC<{
         title={displayTitle}
         subtitle={subtitle || "GitHub Copilot"}
         copyLabel="复制 GitHub 账号"
-        selected={ctx.isSelected}
         errorReason={alertMessage && !hasReauthAction ? alertMessage : undefined}
         errorTestId={`copilot-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
-        onToggleSelect={ctx.onToggleSelect}
         onCopyIdentity={() => ctx.onCopyIdentity?.(rawIdentity)}
         badges={
           <>
@@ -158,6 +156,9 @@ export const CopilotAccountCard: React.FC<{
         onExport={ctx.onExport ? () => ctx.onExport?.(rawIdentity) : undefined}
         onRefresh={ctx.onRefresh}
         moreButtonTestId={`copilot-more-${account.id}`}
+        selected={ctx.isSelected}
+        selectTestId={`copilot-select-${account.id}`}
+        onToggleSelect={ctx.onToggleSelect}
         onOpenDetail={() => ctx.onOpenDetail("all")}
         onEdit={ctx.onOpenMeta}
         onDelete={() => ctx.onDelete(rawIdentity)}

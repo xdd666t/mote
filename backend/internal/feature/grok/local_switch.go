@@ -332,16 +332,9 @@ func (p *Plugin) PrepareInstanceLaunch(ctx context.Context, req spi.InstanceLaun
 	}
 
 	exe := p.ResolveExecutable(req.CustomPaths)
-	cmd := "grok"
-	if exe.ExePath != "" {
-		cmd = fmt.Sprintf(`"%s"`, exe.ExePath)
-	}
-	if len(req.ExtraArgs) > 0 {
-		cmd += " " + strings.Join(req.ExtraArgs, " ")
-	}
 	return spi.InstanceLaunchSpec{
-		UseTerminal:        true,
-		TerminalCommand:    cmd,
+		UseTerminal: true,
+		ExePath:     spi.NonEmptyOr(exe.ExePath, "grok"), Args: req.ExtraArgs,
 		WorkDir:            req.Instance.WorkDir,
 		ExtraEnv:           env,
 		RemoveEnv:          req.ProxyRemoveEnv,

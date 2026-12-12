@@ -12,9 +12,12 @@ import {
   type PublicAccountEnvelope,
 } from "@mote/ai-sdk";
 import {
+  AccountCardFooter,
+  AccountCardHeader,
   AIHubSettingsDialog,
   AIRuntimeProvider,
   BackupExportDialog,
+  CompactAccountGrid,
   GroupTagManagerDialog,
   ImportWizardDialog,
   LocalUsageScanDialog,
@@ -1385,7 +1388,12 @@ describe("@mote/ai-workbench", () => {
     // 切换到独立「定时唤醒」子页签
     fireEvent.click(wakeupTab);
     expect(await screen.findByTestId("wakeup-panel-demo")).toBeTruthy();
-    expect(await screen.findByTestId("wakeup-create-btn")).toBeTruthy();
+    fireEvent.click(await screen.findByTestId("wakeup-create-btn"));
+    const times = await screen.findByPlaceholderText("07:30, 13:00, 18:30");
+    fireEvent.change(times, { target: { value: "8:00, 25:99" } });
+    expect(screen.getByText(/请输入有效的 24 小时时间/)).toBeTruthy();
+    fireEvent.change(times, { target: { value: "8:00, 08:01" } });
+    expect(screen.queryByText(/请输入有效的 24 小时时间/)).toBeNull();
 
     cleanup();
 
@@ -2179,5 +2187,73 @@ describe("@mote/ai-workbench", () => {
         }),
       );
     });
+  });
+
+  it("renders AccountCardHeader and CompactAccountGrid without top-left checkboxes and toggles selection via overflow 多选", () => {
+    const onHeaderSelect = vi.fn();
+    const onCompactSelect = vi.fn();
+    const { container } = render(
+      <>
+        <AccountCardHeader
+          platform="demo"
+          title="alice@example.com"
+          subtitle="Demo"
+          copyLabel="复制"
+          badges={<span>FREE</span>}
+          onCopyIdentity={vi.fn()}
+        />
+        <AccountCardFooter
+          isActive={false}
+          isSwitching={false}
+          switchTitle="切号"
+          onSwitch={vi.fn()}
+          moreButtonTestId="footer-more-1"
+          selected={false}
+          selectTestId="footer-select-1"
+          onToggleSelect={onHeaderSelect}
+          onOpenDetail={vi.fn()}
+        />
+        <CompactAccountGrid
+          singlePlatform="demo"
+          items={[
+            {
+              platform: "demo",
+              id: "c1",
+              title: "bob@example.com",
+              rawIdentity: "bob@example.com",
+              planLabel: "PRO",
+              isActive: false,
+              chips: [],
+              canRefresh: true,
+              canCheckin: false,
+            },
+          ]}
+          selectedKeys={new Set(["demo:c1"])}
+          busyRefreshKey={null}
+          busySwitchKey={null}
+          busyCheckinId={null}
+          onToggleSelect={onCompactSelect}
+          onCopyIdentity={vi.fn()}
+          onOpenDetail={vi.fn()}
+          onSwitch={vi.fn()}
+          onOpenLaunchOptions={vi.fn()}
+          onRefresh={vi.fn()}
+        />
+      </>,
+    );
+
+    expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(screen.getByTestId("compact-card-demo-c1").getAttribute("data-selected")).toBe("true");
+
+    fireEvent.click(screen.getByTestId("footer-more-1"));
+    fireEvent.click(screen.getByTestId("footer-select-1"));
+    expect(onHeaderSelect).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId("compact-more-demo-c1"));
+    const compactSelect = screen.getByTestId("compact-select-demo-c1");
+    expect(compactSelect.textContent).toContain("多选");
+    expect(compactSelect.textContent).toContain("已选");
+    fireEvent.click(compactSelect);
+    expect(onCompactSelect).toHaveBeenCalledWith("demo", "c1");
   });
 });

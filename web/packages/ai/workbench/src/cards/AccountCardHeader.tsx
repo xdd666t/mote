@@ -69,14 +69,12 @@ export interface AccountCardHeaderProps {
   readonly title: string;
   readonly subtitle: string;
   readonly copyLabel: string;
-  readonly selected: boolean;
   readonly errorReason?: string;
   readonly errorTestId?: string;
   readonly badges: React.ReactNode;
   readonly subtitleRight?: React.ReactNode;
   readonly groupName?: string;
   readonly tags?: readonly string[];
-  readonly onToggleSelect: () => void;
   readonly onCopyIdentity: () => void;
 }
 
@@ -85,14 +83,12 @@ export const AccountCardHeader: React.FC<AccountCardHeaderProps> = ({
   title,
   subtitle,
   copyLabel,
-  selected,
   errorReason,
   errorTestId,
   badges,
   subtitleRight,
   groupName,
   tags,
-  onToggleSelect,
   onCopyIdentity,
 }) => {
   const plugin = getAIPlatformPlugin(platform);
@@ -102,17 +98,7 @@ export const AccountCardHeader: React.FC<AccountCardHeaderProps> = ({
 
   return (
     <div className="flex items-start gap-2">
-      <div className="flex shrink-0 items-center gap-2 pt-0.5">
-        <input
-          type="checkbox"
-          checked={selected}
-          aria-label={`选择 ${title}`}
-          onPointerDown={(e) => e.stopPropagation()}
-          onChange={onToggleSelect}
-          className={`h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--mote-accent)] transition-opacity duration-150 ${
-            selected ? "opacity-100" : "opacity-55 group-hover/card:opacity-100 focus-visible:opacity-100"
-          }`}
-        />
+      <div className="flex shrink-0 items-center pt-0.5">
         <span
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
           style={{ backgroundColor: softBg, color: accent }}

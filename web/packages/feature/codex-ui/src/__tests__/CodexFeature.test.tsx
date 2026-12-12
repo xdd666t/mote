@@ -568,4 +568,72 @@ describe("@mote/feature-codex-ui", () => {
     });
     expect(screen.getByTestId("codex-wakeup-cli-installing").textContent).toContain("v0.174.0");
   });
+
+  it("removes top-left checkbox from CodexAccountCard and exposes 多选 in bottom-right overflow menu", () => {
+    const nowMs = Date.now();
+    const onToggleSelect = vi.fn();
+    const makeCtx = (isSelected: boolean): PlatformCardRenderContext<CodexPayload, CodexQuota> => ({
+      account: {
+        id: "sel-1",
+        platform: "codex",
+        identity: "sel-1@example.com",
+        displayName: "工作空间",
+        notes: "",
+        tags: [],
+        status: "active",
+        priority: 0,
+        hasCredentials: true,
+        requiresReauth: false,
+        projection: {
+          id: "sel-1",
+          platform: "codex",
+          title: "sel-1@example.com",
+          planLabel: "TEAM",
+          tierKey: "TEAM",
+          health: "healthy",
+          score: 90,
+          primaryMetric: "5h 90%",
+          searchHaystack: "sel-1",
+          canRefresh: true,
+          canSwitch: true,
+          canCheckin: false,
+          eligibleForAuto: true,
+        },
+        payload: { authMode: "oauth", planType: "team" },
+        quota: { hourlyPercentage: 90, hourlyPresent: true, weeklyPercentage: 85, weeklyPresent: true, updatedAt: nowMs },
+        createdAt: nowMs,
+        lastUsedAt: nowMs,
+        lastRefreshedAt: nowMs,
+      },
+      nowMs,
+      isActive: false,
+      isSelected,
+      isRecommended: false,
+      isBusy: false,
+      privacyMode: false,
+      onToggleSelect,
+      onSwitch: vi.fn(),
+      onRefresh: vi.fn(),
+      onDelete: vi.fn(),
+      onOpenDetail: vi.fn(),
+      onOpenMeta: vi.fn(),
+      onOpenLaunch: vi.fn(),
+    });
+
+    const { rerender } = render(<CodexAccountCard ctx={makeCtx(false)} />);
+    const card = screen.getByTestId("codex-card-sel-1");
+    expect(card.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(card.getAttribute("data-selected")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("codex-more-sel-1"));
+    const selectItem = screen.getByTestId("codex-select-sel-1");
+    expect(selectItem.textContent).toContain("多选");
+    fireEvent.click(selectItem);
+    expect(onToggleSelect).toHaveBeenCalledTimes(1);
+
+    rerender(<CodexAccountCard ctx={makeCtx(true)} />);
+    expect(screen.getByTestId("codex-card-sel-1").getAttribute("data-selected")).toBe("true");
+    fireEvent.click(screen.getByTestId("codex-more-sel-1"));
+    expect(screen.getByTestId("codex-select-sel-1").textContent).toContain("已选");
+  });
 });

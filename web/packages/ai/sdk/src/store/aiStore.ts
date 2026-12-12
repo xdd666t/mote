@@ -109,12 +109,13 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
       return overviewInFlight;
     },
 
-    async loadPlatform(platform) {
+    async loadPlatform(platform, force = false) {
       const key = platform.trim().toLowerCase();
       const existing = platformInFlight.get(key);
-      if (existing) return existing;
+      if (existing && !force) return existing;
       set((s) => ({ loadingPlatforms: { ...s.loadingPlatforms, [key]: true } }));
-      const req = (async () => {
+      let req: Promise<PlatformSnapshot | null> | undefined;
+      req = (async () => {
         try {
           const res = (await backend.call("ai.getPlatformSnapshot", { platform: key })) as unknown as PlatformSnapshot;
           applyPlatformSnap(set, res);
@@ -127,7 +128,9 @@ export function createAIStore(backend: BackendClient): AIStoreApi {
           }));
           return null;
         } finally {
-          platformInFlight.delete(key);
+          if (platformInFlight.get(key) === req) {
+            platformInFlight.delete(key);
+          }
         }
       })();
       platformInFlight.set(key, req);

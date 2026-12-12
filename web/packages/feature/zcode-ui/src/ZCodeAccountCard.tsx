@@ -58,12 +58,10 @@ export const ZCodeAccountCard: React.FC<{
         title={displayTitle}
         subtitle={subtitle || `${provLabel} · ${isApiKey ? "API Key" : "OAuth"}`}
         copyLabel="复制 ZCode 账号"
-        selected={ctx.isSelected}
         errorReason={alertMessage && !hasReauthAction ? alertMessage : undefined}
         errorTestId={`zcode-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
-        onToggleSelect={ctx.onToggleSelect}
         onCopyIdentity={() => ctx.onCopyIdentity?.(p.email || rawIdentity)}
         badges={
           <>
@@ -154,6 +152,9 @@ export const ZCodeAccountCard: React.FC<{
         onExport={ctx.onExport ? () => ctx.onExport?.(rawIdentity) : undefined}
         onRefresh={!isApiKey ? ctx.onRefresh : undefined}
         moreButtonTestId={`zcode-more-${account.id}`}
+        selected={ctx.isSelected}
+        selectTestId={`zcode-select-${account.id}`}
+        onToggleSelect={ctx.onToggleSelect}
         onOpenDetail={() => ctx.onOpenDetail("all")}
         onEdit={ctx.onOpenMeta}
         onDelete={() => ctx.onDelete(rawIdentity)}

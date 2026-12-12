@@ -387,6 +387,26 @@ describe("@mote/ai-sdk", () => {
     expect(o2?.revision).toBe(1);
     expect(p1?.platform).toBe("demo");
     expect(p2?.platform).toBe("demo");
+
+    // force=true must bypass stale in-flight dedup so post-mutation refresh always fetches fresh state.
+    let seq = 10;
+    const store2 = createAIStore({
+      call: async () => {
+        const cur = ++seq;
+        await new Promise((r) => setTimeout(r, cur === 11 ? 30 : 5));
+        return { platform: "demo", revision: cur, accounts: [], updatedAtMs: cur };
+      },
+      subscribe: () => () => {},
+      onStatusChange: () => () => {},
+      getStatus: () => "connected",
+    } as never);
+    const staleReq = store2.getState().loadPlatform("demo");
+    const forcedReq = store2.getState().loadPlatform("demo", true);
+    const [r1, r2] = await Promise.all([staleReq, forcedReq]);
+    expect(r1?.revision).toBe(11);
+    expect(r2?.revision).toBe(12);
+    expect(store2.getState().platforms.demo?.revision).toBe(12);
+    store2.dispose?.();
     store.dispose?.();
   });
 

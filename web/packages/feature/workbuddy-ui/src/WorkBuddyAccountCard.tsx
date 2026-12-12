@@ -59,12 +59,10 @@ export const WorkBuddyAccountCard: React.FC<{
         title={displayTitle}
         subtitle={subtitle}
         copyLabel="复制账号标识"
-        selected={ctx.isSelected}
         errorReason={alertMessage && !hasReauthAction ? alertMessage : undefined}
         errorTestId={`wb-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
-        onToggleSelect={ctx.onToggleSelect}
         onCopyIdentity={() => ctx.onCopyIdentity?.(copyId)}
         badges={
           <>
@@ -227,6 +225,9 @@ export const WorkBuddyAccountCard: React.FC<{
         refreshAriaLabel="刷新积分与签到状态"
         onRefresh={ctx.onRefresh}
         moreButtonTestId={`wb-more-${account.id}`}
+        selected={ctx.isSelected}
+        selectTestId={`wb-select-${account.id}`}
+        onToggleSelect={ctx.onToggleSelect}
         checkin={
           isCN && ctx.onCheckin
             ? {

@@ -75,7 +75,7 @@ export interface AIStoreState {
 
   // Queries & refreshes
   readonly loadOverview: () => Promise<OverviewSnapshot | null>;
-  readonly loadPlatform: (platform: string) => Promise<PlatformSnapshot | null>;
+  readonly loadPlatform: (platform: string, force?: boolean) => Promise<PlatformSnapshot | null>;
   readonly reconcileAll: () => Promise<OverviewSnapshot | null>;
   readonly reconcilePlatform: (platform: string) => Promise<PlatformSnapshot | null>;
 

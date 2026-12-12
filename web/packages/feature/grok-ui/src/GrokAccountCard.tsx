@@ -57,12 +57,10 @@ export const GrokAccountCard: React.FC<{
         title={displayTitle}
         subtitle={subtitle || "Grok CLI"}
         copyLabel="复制 Grok 标识"
-        selected={ctx.isSelected}
         errorReason={alertMessage && !hasReauthAction ? alertMessage : undefined}
         errorTestId={`grok-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
-        onToggleSelect={ctx.onToggleSelect}
         onCopyIdentity={() => ctx.onCopyIdentity?.(rawIdentity)}
         badges={
           <>
@@ -147,6 +145,9 @@ export const GrokAccountCard: React.FC<{
         onExport={ctx.onExport ? () => ctx.onExport?.(rawIdentity) : undefined}
         onRefresh={isApiKey ? undefined : ctx.onRefresh}
         moreButtonTestId={`grok-more-${account.id}`}
+        selected={ctx.isSelected}
+        selectTestId={`grok-select-${account.id}`}
+        onToggleSelect={ctx.onToggleSelect}
         onOpenDetail={() => ctx.onOpenDetail("all")}
         onEdit={ctx.onOpenMeta}
         onDelete={() => ctx.onDelete(rawIdentity)}

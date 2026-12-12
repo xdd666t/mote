@@ -353,13 +353,9 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 		if bin == "" {
 			return spi.InstanceLaunchSpec{}, errors.New("未检测到 CodeBuddy Code CLI (codebuddy/cbc)，请在设置中配置路径")
 		}
-		cmd := `"` + bin + `"`
-		if len(req.ExtraArgs) > 0 {
-			cmd += " " + strings.Join(req.ExtraArgs, " ")
-		}
 		return spi.InstanceLaunchSpec{
-			UseTerminal:        true,
-			TerminalCommand:    cmd,
+			UseTerminal: true,
+			ExePath:     bin, Args: req.ExtraArgs,
 			WorkDir:            req.Instance.WorkDir,
 			ExtraEnv:           req.ProxyEnv,
 			RemoveEnv:          req.ProxyRemoveEnv,

@@ -66,8 +66,8 @@ func (m *WebViewManager) SetUseEmbeddedFrontend(enabled bool) {
 }
 
 var (
-	iconOnce       sync.Once
-	cachedIcon256  []byte
+	iconOnce      sync.Once
+	cachedIcon256 []byte
 )
 
 func (m *WebViewManager) windowIconPNG() []byte {
@@ -101,6 +101,9 @@ func (m *WebViewManager) OpenWindow(targetURL string) error {
 
 	if alreadyAttached && existing != nil && !existing.IsDestroyed() {
 		_ = existing.SetIcon(m.windowIconPNG())
+		if existing.IsMinimized() {
+			existing.Restore()
+		}
 		existing.Show()
 		existing.Focus()
 		return nil
@@ -139,6 +142,12 @@ func (m *WebViewManager) OpenWindow(targetURL string) error {
 	registerActiveDesktopWindow(win)
 	_ = win.SetIcon(iconPNG)
 	win.OnReadyToShow(func() {
+		m.mu.Lock()
+		current := m.win == win && m.attached
+		m.mu.Unlock()
+		if !current || win.IsDestroyed() {
+			return
+		}
 		_ = win.SetIcon(iconPNG)
 		win.Show()
 		win.Focus()
@@ -243,6 +252,8 @@ func (m *WebViewManager) CloseWindow() error {
 }
 
 func (m *WebViewManager) UnloadWindowToBackground() error {
+	m.openMu.Lock()
+	defer m.openMu.Unlock()
 	m.mu.Lock()
 	m.attached = false
 	if m.headlessSim {

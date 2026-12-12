@@ -143,6 +143,9 @@ func parseWakeupResponsesReply(raw []byte) (string, error) {
 			if errMsg := extractResponseFailedError(obj); errMsg != "" {
 				return "", errors.New("API 直连唤醒失败: " + errMsg)
 			}
+			if status, _ := obj["status"].(string); status != "" && status != "completed" {
+				return "", errors.New("API 直连唤醒未完成")
+			}
 			if text := extractResponseOutputText(obj); text != "" {
 				return text, nil
 			}
@@ -217,6 +220,9 @@ func parseWakeupResponsesReply(raw []byte) (string, error) {
 		case "response.completed", "response.done":
 			sawCompleted = true
 			if r, ok := ev["response"].(map[string]any); ok {
+				if status, _ := r["status"].(string); status != "" && status != "completed" {
+					return "", errors.New("API 直连唤醒未完成")
+				}
 				completedObj = r
 			} else {
 				completedObj = ev
@@ -224,6 +230,9 @@ func parseWakeupResponsesReply(raw []byte) (string, error) {
 		}
 	}
 
+	if !sawCompleted {
+		return "", errors.New("API 直连唤醒响应中断，未收到完成事件")
+	}
 	if txt := strings.TrimSpace(deltaBuf.String()); txt != "" {
 		return txt, nil
 	}
@@ -235,10 +244,7 @@ func parseWakeupResponsesReply(raw []byte) (string, error) {
 			return txt, nil
 		}
 	}
-	if sawCompleted {
-		return "已完成唤醒", nil
-	}
-	return "", errors.New("API 直连唤醒未返回可读回复")
+	return "已完成唤醒", nil
 }
 
 func extractResponseOutputText(obj map[string]any) string {

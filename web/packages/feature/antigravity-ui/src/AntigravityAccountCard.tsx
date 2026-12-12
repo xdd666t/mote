@@ -81,12 +81,10 @@ export const AntigravityAccountCard: React.FC<{
         title={title}
         subtitle={subtitle}
         copyLabel="复制邮箱"
-        selected={ctx.isSelected}
         errorReason={alertMessage && !hasInlineAlertActions ? alertMessage : undefined}
         errorTestId={`ag-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
-        onToggleSelect={ctx.onToggleSelect}
         onCopyIdentity={() => ctx.onCopyIdentity?.(rawIdentity)}
         badges={
           <>
@@ -303,6 +301,9 @@ export const AntigravityAccountCard: React.FC<{
         onExport={ctx.onExport ? () => ctx.onExport?.(rawIdentity) : undefined}
         onRefresh={ctx.onRefresh}
         moreButtonTestId={`ag-more-${account.id}`}
+        selected={ctx.isSelected}
+        selectTestId={`ag-select-${account.id}`}
+        onToggleSelect={ctx.onToggleSelect}
         modelsCount={models.length}
         modelsTestId={`ag-models-${account.id}`}
         onOpenModels={() => ctx.onOpenDetail("models")}

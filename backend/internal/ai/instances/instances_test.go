@@ -2,10 +2,12 @@ package instances
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"mote/backend/internal/ai/fingerprint"
 	"mote/backend/internal/ai/hostenv"
@@ -143,5 +145,100 @@ func TestInstancesPreflightWarningsAndResetProfileKeybindings(t *testing.T) {
 	after, found, _ := repo.GetInstance(ctx, inst.ID)
 	if !found || after.LastExitIP != "" {
 		t.Fatalf("expected ResetProfile to clear LastExitIP in DB, got %+v", after)
+	}
+}
+
+type multiPIDLauncher struct {
+	hostenv.NoopClientLauncher
+	alivePIDs map[uint32]bool
+	stopped   []uint32
+	stubborn  map[uint32]bool
+}
+
+func (m *multiPIDLauncher) FindPIDsByImageAndCmdline(_ []string, _ string) []uint32 {
+	var out []uint32
+	for pid, ok := range m.alivePIDs {
+		if ok {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
+func (m *multiPIDLauncher) IsPIDRunning(pid uint32) bool {
+	return m.alivePIDs[pid]
+}
+
+func (m *multiPIDLauncher) StopPIDs(_ context.Context, pids []uint32, _ bool, _ time.Duration) error {
+	for _, pid := range pids {
+		m.stopped = append(m.stopped, pid)
+		if !m.stubborn[pid] {
+			delete(m.alivePIDs, pid)
+		}
+	}
+	if len(m.stubborn) > 0 {
+		for _, pid := range pids {
+			if m.stubborn[pid] {
+				return errors.New("access denied")
+			}
+		}
+	}
+	return nil
+}
+
+func TestStopTerminatesAllMatchingPIDsAndReportsResidualProcess(t *testing.T) {
+	dir := t.TempDir()
+	repo, err := store.NewRepository(nil, nil)
+	if err != nil {
+		t.Fatalf("new repo: %v", err)
+	}
+	defer repo.Close()
+
+	launcher := &multiPIDLauncher{
+		alivePIDs: map[uint32]bool{1001: true, 1002: true},
+		stubborn:  map[uint32]bool{},
+	}
+	env := &hostenv.Env{
+		AppPaths:     foundation.AppPaths{DataDir: dir},
+		Home:         dir,
+		Isolated:     true,
+		ProcLauncher: launcher,
+	}
+	px := proxy.NewService(repo, env, nil, nil)
+	fp := fingerprint.NewService(repo, nil)
+	svc := NewService(repo, env, px, fp, stubResolver{p: stubInstPlugin{}})
+	ctx := context.Background()
+
+	inst, err := svc.Upsert(ctx, spi.ManagedInstanceInput{
+		Platform: "alpha",
+		Name:     "Alpha Multi",
+	})
+	if err != nil {
+		t.Fatalf("upsert instance: %v", err)
+	}
+	inst.LastPID = 1003
+	launcher.alivePIDs[1003] = true
+	_ = repo.SaveInstance(ctx, inst)
+
+	if err = svc.Stop(ctx, inst.ID, false); err != nil {
+		t.Fatalf("expected Stop to terminate all PIDs cleanly, got err=%v", err)
+	}
+	if len(launcher.alivePIDs) != 0 {
+		t.Fatalf("expected all matching PIDs terminated, remaining=%v", launcher.alivePIDs)
+	}
+	view := svc.AnnotateForView(ctx, inst)
+	if view.Running {
+		t.Fatalf("expected instance view Running=false after Stop")
+	}
+
+	// Simulate an elevated/stubborn process that refuses to exit: Stop must return an error and keep Running=true.
+	launcher.alivePIDs = map[uint32]bool{2001: true}
+	launcher.stubborn = map[uint32]bool{2001: true}
+	if err = svc.Stop(ctx, inst.ID, false); err == nil {
+		t.Fatalf("expected Stop to return error when process remains alive")
+	}
+	got, _, _ := repo.GetInstance(ctx, inst.ID)
+	if !got.Running || got.LastPID != 2001 {
+		t.Fatalf("expected persisted instance state Running=true LastPID=2001 on failure, got %+v", got)
 	}
 }

@@ -288,7 +288,8 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
         platform: cleanPlatform,
         id,
       });
-      showMoteToast(res.message || `已切换至 ${res.accountLabel}`);
+      const baseMsg = res.message || `已切换至 ${res.accountLabel}`;
+      showMoteToast(res.restartWarn ? `${baseMsg}（${res.restartWarn}）` : baseMsg);
     } catch (err) {
       showMoteToast(err instanceof Error ? err.message : "切号失败");
     }

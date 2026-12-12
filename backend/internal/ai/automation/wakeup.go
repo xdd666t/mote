@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,8 @@ import (
 // --- 通用定时唤醒管理 ---
 
 func (c *Coordinator) UpsertWakeupTask(ctx context.Context, in spi.WakeupTaskInput) (spi.WakeupTask, error) {
+	c.wakeMu.Lock()
+	defer c.wakeMu.Unlock()
 	plat := strings.ToLower(strings.TrimSpace(in.Platform))
 	if plat == "" {
 		return spi.WakeupTask{}, errors.New("平台标识不能为空")
@@ -35,6 +38,31 @@ func (c *Coordinator) UpsertWakeupTask(ctx context.Context, in spi.WakeupTaskInp
 	}
 	if task.ID == "" {
 		task.ID = "wk_" + spi.RandomHex(6)
+	} else {
+		old, err := c.lookupWakeup(ctx, task.ID)
+		if err != nil {
+			return task, err
+		}
+		if old.Platform != plat {
+			return task, errors.New("不能更改唤醒任务平台")
+		}
+		task.CreatedAt, task.LastRunAt, task.LastStatus, task.LastSummary = old.CreatedAt, old.LastRunAt, old.LastStatus, old.LastSummary
+	}
+	if mode == "schedule" {
+		task.Times = nil
+		for _, raw := range in.Times {
+			tm, err := time.Parse("15:04", strings.TrimSpace(raw))
+			if err != nil {
+				return task, fmt.Errorf("无效的唤醒时间 %q", raw)
+			}
+			normalized := tm.Format("15:04")
+			if !slices.Contains(task.Times, normalized) {
+				task.Times = append(task.Times, normalized)
+			}
+		}
+		if task.Enabled && len(task.Times) == 0 {
+			return task, errors.New("请至少设置一个唤醒时间")
+		}
 	}
 	if task.Name == "" {
 		task.Name = plat + " 定时唤醒"
@@ -47,6 +75,8 @@ func (c *Coordinator) UpsertWakeupTask(ctx context.Context, in spi.WakeupTaskInp
 }
 
 func (c *Coordinator) DeleteWakeupTask(ctx context.Context, id string) error {
+	c.wakeMu.Lock()
+	defer c.wakeMu.Unlock()
 	return c.repo.DeleteWakeupTask(ctx, id)
 }
 
@@ -54,28 +84,48 @@ func (c *Coordinator) ListWakeupHistory(ctx context.Context, platform string) ([
 	return c.repo.ListWakeupHistory(ctx, platform)
 }
 
-func (c *Coordinator) RunWakeupTaskNow(ctx context.Context, id string) (spi.WakeupHistoryEntry, error) {
+func (c *Coordinator) lookupWakeup(ctx context.Context, id string) (spi.WakeupTask, error) {
 	tasks, err := c.repo.ListWakeupTasks(ctx, "all")
 	if err != nil {
-		return spi.WakeupHistoryEntry{}, err
+		return spi.WakeupTask{}, err
 	}
 	for _, t := range tasks {
 		if t.ID == id {
-			return c.executeWakeupTask(ctx, t, "manual", 0), nil
+			return t, nil
 		}
 	}
-	return spi.WakeupHistoryEntry{}, errors.New("未找到指定的唤醒任务")
+	return spi.WakeupTask{}, errors.New("未找到指定的唤醒任务")
 }
 
-func (c *Coordinator) tickWakeupTasks(ctx context.Context) time.Duration {
+func (c *Coordinator) RunWakeupTaskNow(ctx context.Context, id string) (spi.WakeupHistoryEntry, error) {
+	return c.executeWakeupTask(ctx, id, "manual", time.Now())
+}
+
+// 休眠恢复只补最近五分钟内的最后一个时间点，避免集中消耗额度。
+func scheduleDue(t spi.WakeupTask, now time.Time) bool {
+	for n := 0; n <= 5; n++ {
+		slot := now.Truncate(time.Minute).Add(-time.Duration(n) * time.Minute)
+		if slot.UnixMilli() <= t.LastRunAt || slot.Add(time.Minute).UnixMilli() <= t.CreatedAt {
+			return false
+		}
+		for _, raw := range t.Times {
+			tm, err := time.Parse("15:04", strings.TrimSpace(raw))
+			if err == nil && tm.Format("15:04") == slot.Format("15:04") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *Coordinator) tickWakeupTasks(ctx context.Context, dispatch func(string, func())) time.Duration {
 	interval := 30 * time.Second
 	tasks, err := c.repo.ListWakeupTasks(ctx, "all")
 	if err != nil || len(tasks) == 0 || c.host == nil {
 		return interval
 	}
 	now := time.Now()
-	nowMs := now.UnixMilli()
-	hhmm := now.Format("15:04")
+
 	for _, t := range tasks {
 		if !t.Enabled {
 			continue
@@ -90,18 +140,14 @@ func (c *Coordinator) tickWakeupTasks(ctx context.Context) time.Duration {
 		if t.Mode == "on_reset" {
 			// 到期核验可能改写窗口时间，先在核验宽限期内扫描。
 			interval = time.Duration(resetDueGraceMs/2) * time.Millisecond
-			c.executeWakeupTask(ctx, t, "scheduled", nowMs)
+		} else if !scheduleDue(t, now) {
 			continue
 		}
-		if t.LastRunAt > 0 && nowMs-t.LastRunAt < 2*60*1000 {
-			continue
-		}
-		for _, tm := range t.Times {
-			if strings.TrimSpace(tm) == hhmm {
-				c.executeWakeupTask(ctx, t, "scheduled", 0)
-				break
+		dispatch(t.ID, func() {
+			if _, err := c.executeWakeupTask(ctx, t.ID, "scheduled", now); err != nil && ctx.Err() == nil && c.env != nil && c.env.Log != nil {
+				c.env.Log.Warn("ai.wakeup", "定时任务 %s 执行失败: %v", t.ID, err)
 			}
-		}
+		})
 	}
 	return interval
 }
@@ -120,7 +166,36 @@ func resetDue(proj spi.AccountProjection, after, now int64) bool {
 	return false
 }
 
-func (c *Coordinator) executeWakeupTask(ctx context.Context, task spi.WakeupTask, trigger string, resetCutoff int64) spi.WakeupHistoryEntry {
+func (c *Coordinator) executeWakeupTask(ctx context.Context, id, trigger string, now time.Time) (spi.WakeupHistoryEntry, error) {
+	c.wakeMu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			c.wakeMu.Unlock()
+		}
+	}()
+	var empty spi.WakeupHistoryEntry
+	if c.wakeRunning[id] {
+		return empty, errors.New("该任务正在唤醒中")
+	}
+	task, err := c.lookupWakeup(ctx, id)
+	if err != nil {
+		return empty, err
+	}
+	var resetCutoff int64
+	if trigger == "scheduled" {
+		if !task.Enabled {
+			return empty, nil
+		}
+		if task.Mode == "on_reset" {
+			resetCutoff = now.UnixMilli()
+		} else if !scheduleDue(task, now) {
+			return empty, nil
+		}
+	}
+	if c.host == nil {
+		return empty, errors.New("唤醒服务不可用")
+	}
 	startMs := time.Now().UnixMilli()
 	entry := spi.WakeupHistoryEntry{
 		ID:         "wh_" + spi.RandomHex(6),
@@ -134,17 +209,18 @@ func (c *Coordinator) executeWakeupTask(ctx context.Context, task spi.WakeupTask
 	if !ok {
 		entry.Summary = "平台未注册"
 		entry.DurationMs = time.Now().UnixMilli() - startMs
-		_ = c.repo.AppendWakeupHistory(ctx, entry)
-		return entry
+		return entry, errors.Join(errors.New(entry.Summary), c.repo.AppendWakeupHistory(ctx, entry))
 	}
 	wc, ok := plug.(spi.WakeupCapable)
 	if !ok {
 		entry.Summary = "当前平台不支持唤醒请求"
 		entry.DurationMs = time.Now().UnixMilli() - startMs
-		_ = c.repo.AppendWakeupHistory(ctx, entry)
-		return entry
+		return entry, errors.Join(errors.New(entry.Summary), c.repo.AppendWakeupHistory(ctx, entry))
 	}
-	accs, _ := c.repo.ListAccounts(ctx, task.Platform)
+	accs, err := c.repo.ListAccounts(ctx, task.Platform)
+	if err != nil {
+		return entry, err
+	}
 	idFilter := make(map[string]bool, len(task.AccountIDs))
 	for _, id := range task.AccountIDs {
 		idFilter[id] = true
@@ -159,18 +235,25 @@ func (c *Coordinator) executeWakeupTask(ctx context.Context, task spi.WakeupTask
 		}
 		matched = append(matched, a)
 	}
-	if resetCutoff > 0 {
-		if len(matched) == 0 {
-			return entry
-		}
-		// 发请求前先落盘，避免进程退出或写入失败后重复消耗同一窗口。
-		task.LastRunAt = resetCutoff
-		task.LastStatus = "running"
-		task.LastSummary = "唤醒中"
-		if err := c.repo.SaveWakeupTask(ctx, task); err != nil {
-			return entry
-		}
+	if resetCutoff > 0 && len(matched) == 0 {
+		return entry, nil
 	}
+	task.LastRunAt = startMs
+	if resetCutoff > 0 {
+		task.LastRunAt = resetCutoff
+	}
+	task.LastStatus = "running"
+	task.LastSummary = "唤醒中"
+	if err := c.repo.SaveWakeupTask(ctx, task); err != nil {
+		return entry, err
+	}
+	if c.wakeRunning == nil {
+		c.wakeRunning = make(map[string]bool)
+	}
+	c.wakeRunning[id] = true
+	locked = false
+	c.wakeMu.Unlock()
+	defer func() { c.wakeMu.Lock(); delete(c.wakeRunning, id); c.wakeMu.Unlock() }()
 	entry.Total = len(matched)
 	if len(matched) <= 1 {
 		for _, a := range matched {
@@ -213,20 +296,23 @@ func (c *Coordinator) executeWakeupTask(ctx context.Context, task spi.WakeupTask
 	nowMs := time.Now().UnixMilli()
 	entry.DurationMs = nowMs - startMs
 	entry.Summary = fmt.Sprintf("成功 %d / 失败 %d", entry.Succeeded, entry.Failed)
-	if resetCutoff == 0 {
-		task.LastRunAt = startMs
-	}
+
 	task.LastStatus = "ok"
-	if entry.Failed > 0 && entry.Succeeded == 0 {
+	if entry.Total == 0 {
+		task.LastStatus = "failed"
+		entry.Summary = "没有可唤醒的目标账号"
+	} else if entry.Failed > 0 && entry.Succeeded == 0 {
 		task.LastStatus = "failed"
 	} else if entry.Failed > 0 {
 		task.LastStatus = "partial"
 	}
 	task.LastSummary = entry.Summary
-	_ = c.repo.SaveWakeupTask(ctx, task)
-	_ = c.repo.AppendWakeupHistory(ctx, entry)
-	if c.host != nil {
-		c.host.NotifyPlatformChanged(task.Platform)
-	}
-	return entry
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	c.wakeMu.Lock()
+	err = c.repo.FinishWakeupTask(finishCtx, task)
+	c.wakeMu.Unlock()
+	err = errors.Join(err, c.repo.AppendWakeupHistory(finishCtx, entry))
+	c.host.NotifyPlatformChanged(task.Platform)
+	return entry, err
 }

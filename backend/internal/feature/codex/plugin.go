@@ -34,8 +34,7 @@ type Plugin struct {
 	oauthMu sync.Mutex
 	pending *pendingOAuth
 
-	wakeupMu                  sync.Mutex
-	wakeupCancel              context.CancelFunc
+	wakeupState
 	cliInstallMu              sync.Mutex
 	cliInstallJob             *codexCLIInstallJob
 	CodexCLIBinaryOverride    string
@@ -71,25 +70,25 @@ type Plugin struct {
 }
 
 var (
-	_ spi.PlatformPlugin         = (*Plugin)(nil)
-	_ spi.OAuthCapable           = (*Plugin)(nil)
-	_ spi.InstanceCapable        = (*Plugin)(nil)
-	_ spi.UsageCapable            = (*Plugin)(nil)
-	_ spi.UsageRecoveryCapable    = (*Plugin)(nil)
-	_ spi.UsageCalibrationCapable = (*Plugin)(nil)
-	_ spi.LiveQuotaCapable       = (*Plugin)(nil)
-	_ spi.LiveQuotaVerifyCapable = (*Plugin)(nil)
-	_ spi.RefreshFilterCapable   = (*Plugin)(nil)
-	_ spi.UsageCycleCapable      = (*Plugin)(nil)
+	_ spi.PlatformPlugin            = (*Plugin)(nil)
+	_ spi.OAuthCapable              = (*Plugin)(nil)
+	_ spi.InstanceCapable           = (*Plugin)(nil)
+	_ spi.UsageCapable              = (*Plugin)(nil)
+	_ spi.UsageRecoveryCapable      = (*Plugin)(nil)
+	_ spi.UsageCalibrationCapable   = (*Plugin)(nil)
+	_ spi.LiveQuotaCapable          = (*Plugin)(nil)
+	_ spi.LiveQuotaVerifyCapable    = (*Plugin)(nil)
+	_ spi.RefreshFilterCapable      = (*Plugin)(nil)
+	_ spi.UsageCycleCapable         = (*Plugin)(nil)
 	_ spi.AutoGuardCapable          = (*Plugin)(nil)
 	_ spi.AutoGuardInspectCapable   = (*Plugin)(nil)
 	_ spi.LocalActivityWatchCapable = (*Plugin)(nil)
 	_ spi.CandidatePrewarmCapable   = (*Plugin)(nil)
 	_ spi.LivePreGuardSignalCapable = (*Plugin)(nil)
 	_ spi.TaskResumeCapable         = (*Plugin)(nil)
-	_ spi.TransferCapable        = (*Plugin)(nil)
-	_ spi.SettingsCapable        = (*Plugin)(nil)
-	_ spi.CustomRPCCapable       = (*Plugin)(nil)
+	_ spi.TransferCapable           = (*Plugin)(nil)
+	_ spi.SettingsCapable           = (*Plugin)(nil)
+	_ spi.CustomRPCCapable          = (*Plugin)(nil)
 )
 
 func New() *Plugin {

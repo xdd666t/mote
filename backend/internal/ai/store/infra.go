@@ -15,7 +15,20 @@ const (
 	maxSwitchHistoryRows = 60
 )
 
-// --- Managed Instances ---
+// 进程创建标识仅存本机 SQLite，不进入 RPC 或便携备份。
+type instanceRecord struct {
+	Prepared bool `json:"_profilePrepared,omitempty"`
+	spi.ManagedInstance
+	Identity string `json:"_launchIdentity,omitempty"`
+}
+
+func decodeInstance(raw string) (spi.ManagedInstance, error) {
+	var rec instanceRecord
+	err := json.Unmarshal([]byte(raw), &rec)
+	rec.ManagedInstance.LaunchIdentity = rec.Identity
+	rec.ManagedInstance.ProfilePrepared = rec.Prepared
+	return rec.ManagedInstance, err
+}
 
 func (r *Repository) ListInstances(ctx context.Context, platform string) ([]spi.ManagedInstance, error) {
 	r.mu.RLock()
@@ -38,8 +51,7 @@ func (r *Repository) ListInstances(ctx context.Context, platform string) ([]spi.
 	for rows.Next() {
 		var raw string
 		if rows.Scan(&raw) == nil {
-			var inst spi.ManagedInstance
-			if json.Unmarshal([]byte(raw), &inst) == nil {
+			if inst, err := decodeInstance(raw); err == nil {
 				out = append(out, inst)
 			}
 		}
@@ -58,8 +70,8 @@ func (r *Repository) GetInstance(ctx context.Context, id string) (spi.ManagedIns
 	if err != nil {
 		return spi.ManagedInstance{}, false, err
 	}
-	var inst spi.ManagedInstance
-	if err = json.Unmarshal([]byte(raw), &inst); err != nil {
+	inst, err := decodeInstance(raw)
+	if err != nil {
 		return spi.ManagedInstance{}, false, err
 	}
 	return inst, true, nil
@@ -67,7 +79,7 @@ func (r *Repository) GetInstance(ctx context.Context, id string) (spi.ManagedIns
 
 func (r *Repository) SaveInstance(ctx context.Context, inst spi.ManagedInstance) error {
 	inst.Platform = normPlatform(inst.Platform)
-	raw, err := json.Marshal(inst)
+	raw, err := json.Marshal(instanceRecord{ManagedInstance: inst, Identity: inst.LaunchIdentity, Prepared: inst.ProfilePrepared})
 	if err != nil {
 		return err
 	}

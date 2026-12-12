@@ -215,7 +215,12 @@ func TestDegradeModelTraceAndRetryAndRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runtime: %v", err)
 	}
-	defer rt.Close()
+	defer func() {
+		rt.Close()
+		if _, err := os.Stat(filepath.Join(dir, "ai_usage", PlatformID, "ai_quota_calibration_v1.json")); err != nil {
+			t.Errorf("runtime returned before platform calibration was flushed: %v", err)
+		}
+	}()
 
 	ctx := context.Background()
 	jwtTok := makeTestCodexJWT("trace@example.com", "ws-mt-1", "plus")

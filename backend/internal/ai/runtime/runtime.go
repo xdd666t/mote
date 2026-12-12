@@ -363,6 +363,11 @@ func (r *Runtime) CloseWithContext(ctx context.Context) {
 	if r.Automation != nil && r.Automation.Safety != nil {
 		r.Automation.Safety.WaitPending()
 	}
+	for _, plugin := range r.AllPlugins() {
+		if calibration, ok := plugin.(spi.UsageCalibrationCapable); ok {
+			calibration.FlushUsageCalibration()
+		}
+	}
 	if r.Usage != nil {
 		r.Usage.Close()
 	}

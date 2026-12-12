@@ -45,12 +45,10 @@ export const T3CodeAccountCard: React.FC<{
         title={displayTitle}
         subtitle={subtitle || "T3 Code Clerk 会话"}
         copyLabel="复制 T3 Code 账号"
-        selected={ctx.isSelected}
         errorReason={alertMessage}
         errorTestId={`t3code-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
-        onToggleSelect={ctx.onToggleSelect}
         onCopyIdentity={() => ctx.onCopyIdentity?.(p.email || rawIdentity)}
         badges={
           <>
@@ -113,6 +111,9 @@ export const T3CodeAccountCard: React.FC<{
         onExport={ctx.onExport ? () => ctx.onExport?.(rawIdentity) : undefined}
         onRefresh={ctx.onRefresh}
         moreButtonTestId={`t3code-more-${account.id}`}
+        selected={ctx.isSelected}
+        selectTestId={`t3code-select-${account.id}`}
+        onToggleSelect={ctx.onToggleSelect}
         onOpenDetail={() => ctx.onOpenDetail("all")}
         onEdit={ctx.onOpenMeta}
         onDelete={() => ctx.onDelete(rawIdentity)}

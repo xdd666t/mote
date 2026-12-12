@@ -59,12 +59,10 @@ export const CodeBuddyAccountCard: React.FC<{
         title={displayTitle}
         subtitle={subtitle || (isCN ? "CodeBuddy CN" : "CodeBuddy Global")}
         copyLabel="复制 CodeBuddy 账号"
-        selected={ctx.isSelected}
         errorReason={alertMessage && !hasReauthAction ? alertMessage : undefined}
         errorTestId={`codebuddy-error-icon-${account.id}`}
         groupName={ctx.groupName}
         tags={account.tags}
-        onToggleSelect={ctx.onToggleSelect}
         onCopyIdentity={() => ctx.onCopyIdentity?.(p.email || rawIdentity)}
         badges={
           <>
@@ -161,6 +159,9 @@ export const CodeBuddyAccountCard: React.FC<{
         onExport={ctx.onExport ? () => ctx.onExport?.(rawIdentity) : undefined}
         onRefresh={ctx.onRefresh}
         moreButtonTestId={`codebuddy-more-${account.id}`}
+        selected={ctx.isSelected}
+        selectTestId={`codebuddy-select-${account.id}`}
+        onToggleSelect={ctx.onToggleSelect}
         checkin={
           isCN && ctx.onCheckin
             ? {

@@ -146,7 +146,8 @@ describe("Unified Mote Overlay & Toast System (Radix + Zustand Imperative + Sonn
     expect(document.querySelector('[data-mote-dismiss-shield="true"]')).toBeNull();
   });
 
-  it("blocks Escape and backdrop when dismissible=false and triggers micro-nudge", () => {
+  it("blocks Escape and backdrop when dismissible=false and triggers micro-nudge via additive WAAPI", () => {
+    vi.useFakeTimers();
     const onClose = vi.fn();
     render(
       <MoteDialogFrame open onClose={onClose} dismissible={false} title="不可关闭弹窗" testId="locked-surface">
@@ -157,10 +158,26 @@ describe("Unified Mote Overlay & Toast System (Radix + Zustand Imperative + Sonn
     // 隐藏关闭按钮
     expect(screen.queryByLabelText("关闭弹窗")).toBeNull();
 
+    const surface = screen.getByTestId("locked-surface");
+    const animateSpy = vi.fn(() => ({ cancel: vi.fn() }) as unknown as Animation);
+    surface.animate = animateSpy;
+
     // 按 Esc 触发微抖且不关
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByTestId("locked-surface").getAttribute("data-nudging")).toBe("true");
+    expect(surface.getAttribute("data-nudging")).toBe("true");
+    expect(animateSpy).toHaveBeenCalledTimes(1);
+    expect(animateSpy).toHaveBeenCalledWith(
+      expect.any(Array),
+      expect.objectContaining({ duration: 220, composite: "add" }),
+    );
+
+    // 微抖结束后清理 data-nudging 状态且保持弹窗打开
+    act(() => {
+      vi.advanceTimersByTime(220);
+    });
+    expect(surface.getAttribute("data-nudging")).toBeNull();
+    expect(screen.getByTestId("locked-surface")).toBeTruthy();
   });
 
   it("traps Tab focus inside dialog and supports Drawer + Lightbox primitives", () => {

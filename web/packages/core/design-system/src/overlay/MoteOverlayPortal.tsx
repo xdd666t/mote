@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { MOTE_MOTION, type MoteOverlayMotion } from "./motionTokens";
+import { MOTE_MOTION, prefersReducedMotion, type MoteOverlayMotion } from "./motionTokens";
 import {
   focusInitialElement,
   MOTE_OVERLAY_RANK,
@@ -64,6 +64,7 @@ export const MoteOverlayPortal: React.FC<MoteOverlayPortalProps> = ({
   const contentRef = useRef<HTMLDivElement | null>(null);
   const startedInsideRef = useRef(false);
   const nudgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const nudgeAnimRef = useRef<Animation | null>(null);
   const [, setNudging] = useState(false);
 
   const stackOrder = useOverlayStackOrder(open);
@@ -73,6 +74,29 @@ export const MoteOverlayPortal: React.FC<MoteOverlayPortalProps> = ({
     if (nudgeTimerRef.current !== null) clearTimeout(nudgeTimerRef.current);
     setNudging(true);
     onNudgeChange?.(true);
+
+    // 用 WAAPI additive 层叠加微抖，避免切换 CSS animation-name 导致结束后重播进场动画而闪烁
+    const surface = contentRef.current?.querySelector<HTMLElement>(
+      '[data-modal-surface="true"], .mote-overlay-surface',
+    );
+    if (surface && typeof surface.animate === "function" && !prefersReducedMotion()) {
+      nudgeAnimRef.current?.cancel();
+      nudgeAnimRef.current = surface.animate(
+        [
+          { transform: "translate3d(0, 0, 0)", offset: 0 },
+          { transform: "translate3d(-4px, 0, 0)", offset: 0.25 },
+          { transform: "translate3d(4px, 0, 0)", offset: 0.55 },
+          { transform: "translate3d(-2px, 0, 0)", offset: 0.8 },
+          { transform: "translate3d(0, 0, 0)", offset: 1 },
+        ],
+        {
+          duration: MOTE_MOTION.nudgeMs,
+          easing: "cubic-bezier(0.36, 0.07, 0.19, 0.97)",
+          composite: "add",
+        },
+      );
+    }
+
     nudgeTimerRef.current = setTimeout(() => {
       nudgeTimerRef.current = null;
       setNudging(false);
@@ -86,6 +110,8 @@ export const MoteOverlayPortal: React.FC<MoteOverlayPortalProps> = ({
         clearTimeout(nudgeTimerRef.current);
         nudgeTimerRef.current = null;
       }
+      nudgeAnimRef.current?.cancel();
+      nudgeAnimRef.current = null;
     },
     [],
   );

@@ -402,12 +402,8 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 		if bin == "" {
 			return spi.InstanceLaunchSpec{}, fmt.Errorf("未检测到 %s CLI 可执行文件，请在设置中指定路径", specForChannel(ch).DisplayName)
 		}
-		cmd := `"` + bin + `"`
-		if len(req.ExtraArgs) > 0 {
-			cmd += " " + strings.Join(req.ExtraArgs, " ")
-		}
 		return spi.InstanceLaunchSpec{
-			UseTerminal: true, TerminalCommand: cmd, WorkDir: req.Instance.WorkDir,
+			UseTerminal: true, ExePath: bin, Args: req.ExtraArgs, WorkDir: req.Instance.WorkDir,
 			ExtraEnv: append(baseEnv, req.ProxyEnv...), RemoveEnv: req.ProxyRemoveEnv, SkipEditorPrefSync: true,
 		}, nil
 	}

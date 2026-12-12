@@ -114,7 +114,7 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({ platform, snapsh
         "ai.upsertInstance",
         form as unknown as Record<string, unknown>,
       )) as unknown as ManagedInstance;
-      await loadPlatform(platform);
+      await loadPlatform(platform, true);
       showMoteToast(form.id ? "实例配置已更新" : "已创建多开实例");
       return saved;
     } catch (err) {
@@ -126,7 +126,7 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({ platform, snapsh
   const handleStartInstance = async (id: string, unboundBootstrap = false) => {
     await withInstanceBusy(id, async () => {
       await env.backend.call("ai.startInstance", { id, unboundBootstrap });
-      await loadPlatform(platform);
+      await loadPlatform(platform, true);
       showMoteToast(unboundBootstrap ? "隔离实例已初始化并启动" : "实例已启动");
     });
   };
@@ -134,7 +134,7 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({ platform, snapsh
   const handleStopInstance = async (id: string, force = false) => {
     await withInstanceBusy(id, async () => {
       await env.backend.call("ai.stopInstance", { id, force });
-      await loadPlatform(platform);
+      await loadPlatform(platform, true);
       showMoteToast(force ? "已强制结束实例进程" : "实例已停止");
     });
   };
@@ -143,8 +143,10 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({ platform, snapsh
     setBatchBusy(true);
     try {
       const res = await env.backend.call("ai.stopAllInstances", { platform, force: false });
-      await loadPlatform(platform);
+      await loadPlatform(platform, true);
       showMoteToast(`已停止 ${res?.stopped ?? 0} 个运行中实例`);
+    } catch (err) {
+      showMoteToast(err instanceof Error ? err.message : "全部停止失败");
     } finally {
       setBatchBusy(false);
     }
@@ -163,7 +165,7 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({ platform, snapsh
   const handleClone = async (inst: ManagedInstance) => {
     await withInstanceBusy(inst.id, async () => {
       await env.backend.call("ai.cloneInstance", { id: inst.id });
-      await loadPlatform(platform);
+      await loadPlatform(platform, true);
       showMoteToast("已克隆为新隔离实例");
     });
   };
@@ -171,7 +173,7 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({ platform, snapsh
   const handleDelete = async (inst: ManagedInstance) => {
     await withInstanceBusy(inst.id, async () => {
       await env.backend.call("ai.deleteInstance", { id: inst.id });
-      await loadPlatform(platform);
+      await loadPlatform(platform, true);
       showMoteToast("已删除实例");
     });
   };
@@ -179,7 +181,7 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({ platform, snapsh
   const handleResetProfile = async (id: string, preserveEditorPrefs: boolean) => {
     await withInstanceBusy(id, async () => {
       await env.backend.call("ai.resetInstanceProfile", { id, preserveEditorPrefs });
-      await loadPlatform(platform);
+      await loadPlatform(platform, true);
       showMoteToast("已重置实例隔离目录");
     });
   };
@@ -486,7 +488,7 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({ platform, snapsh
                     >
                       <RotateCcw size={12} />
                     </MoteIconButton>
-                    <MoteIconButton size="sm" title="编辑实例" aria-label="编辑实例" onClick={() => openEdit(inst)}>
+                    <MoteIconButton size="sm" title="编辑实例" aria-label="编辑实例" disabled={busy || inst.running} onClick={() => openEdit(inst)}>
                       <Edit3 size={12} />
                     </MoteIconButton>
                     {!inst.isDefault && (
@@ -697,7 +699,7 @@ export const InstancesPanel: React.FC<InstancesPanelProps> = ({ platform, snapsh
           </p>
           <div className="flex items-center justify-between rounded-[9px] p-2.5" style={{ backgroundColor: "var(--mote-surface-subtle)", border: "1px solid var(--mote-border)" }}>
             <span className="text-[11px] font-medium" style={{ color: "var(--mote-text-primary)" }}>
-              保留编辑器偏好（settings / keybindings / snippets）
+              保留编辑器偏好（settings / keybindings）
             </span>
             <MoteSwitch checked={resetKeepPrefs} onChange={setResetKeepPrefs} ariaLabel="保留编辑器偏好" />
           </div>

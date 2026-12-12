@@ -49,10 +49,10 @@ func TestResetWakeupSelectedWindows(t *testing.T) {
 	if err := repo.SaveWakeupTask(ctx, task); err != nil {
 		t.Fatal(err)
 	}
-	if delay := c.tickWakeupTasks(ctx); delay <= 0 || delay.Milliseconds() >= resetDueGraceMs {
+	if delay := c.tickWakeupTasks(ctx, func(_ string, run func()) { run() }); delay <= 0 || delay.Milliseconds() >= resetDueGraceMs {
 		t.Fatalf("reset scan interval: %s", delay)
 	}
-	c.tickWakeupTasks(ctx)
+	c.tickWakeupTasks(ctx, func(_ string, run func()) { run() })
 	if !slices.Equal(p.calls, []string{"a"}) {
 		t.Fatalf("expected only a once, got %v", p.calls)
 	}
@@ -62,12 +62,36 @@ func TestResetWakeupSelectedWindows(t *testing.T) {
 	}
 	p.resets["b"] = tasks[0].LastRunAt + 1
 	time.Sleep(3 * time.Millisecond)
-	c.tickWakeupTasks(ctx)
+	c.tickWakeupTasks(ctx, func(_ string, run func()) { run() })
 	if !slices.Equal(p.calls, []string{"a", "b"}) {
 		t.Fatalf("missed nearby reset: %v", p.calls)
 	}
 	history, err := repo.ListWakeupHistory(ctx, p.id)
 	if err != nil || len(history) != 2 || history[0].Total != 1 {
 		t.Fatalf("history %v %v", history, err)
+	}
+}
+
+func TestScheduleDueAcrossSleepAndValidation(t *testing.T) {
+	now := time.Date(2026, 1, 2, 8, 3, 0, 0, time.Local)
+	task := spi.WakeupTask{Times: []string{"8:00"}}
+	if !scheduleDue(task, now) || scheduleDue(task, now.Add(3*time.Minute)) {
+		t.Fatal("unexpected recovery window")
+	}
+	task.LastRunAt = now.Add(-3 * time.Minute).UnixMilli()
+	if scheduleDue(task, now) {
+		t.Fatal("repeated slot")
+	}
+	c, _, p, _ := newV2TestHarness(t)
+	in := spi.WakeupTaskInput{Platform: p.id, Enabled: true, Times: []string{"8:00", "08:00", "8:01"}}
+	saved, err := c.UpsertWakeupTask(context.Background(), in)
+	if err != nil || !slices.Equal(saved.Times, []string{"08:00", "08:01"}) {
+		t.Fatalf("normalized: %v %v", saved.Times, err)
+	}
+	for _, invalid := range [][]string{nil, {"25:99"}, {"08:00", "09:60"}} {
+		in.Times = invalid
+		if _, err = c.UpsertWakeupTask(context.Background(), in); err == nil {
+			t.Errorf("accepted %v", invalid)
+		}
 	}
 }

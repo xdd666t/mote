@@ -6,12 +6,20 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"mote/backend/internal/ai/hostenv"
 	"mote/backend/internal/ai/spi"
 	"mote/backend/internal/core/logging"
 )
+
+type wakeupState struct {
+	wakeupMu         sync.Mutex
+	wakeupGeneration uint64
+	wakeupHomes      sync.Map
+	wakeupCancel     context.CancelFunc
+}
 
 const (
 	DefaultResponsesURL          = "https://chatgpt.com/backend-api/codex/responses"
@@ -75,6 +83,8 @@ func normalizeWakeupEngine(raw string) string {
 
 // WakeupAccount 执行 Codex 定时/单账号窗口唤醒（优先走本机官方 Codex CLI，未安装时回退 API 直连）。
 func (p *Plugin) WakeupAccount(ctx context.Context, acc spi.StoredAccount, model string) error {
+	ctx, cancel := context.WithTimeout(ctx, codexCLIAccountTimeout+codexCLIVersionTimeout)
+	defer cancel()
 	normModel := normalizeWakeupModel(model)
 	if cli := p.DetectCodexCLI(ctx); cli.Available {
 		rec := p.wakeupSingleAccountCLI(ctx, cli, acc, normModel, DefaultWakeupReasoningEffort, DefaultWakeupPrompt, true)
@@ -161,12 +171,16 @@ func (p *Plugin) WakeupAccounts(ctx context.Context, in WakeupAccountsInput) (Wa
 	if prev := p.wakeupCancel; prev != nil {
 		prev()
 	}
+	p.wakeupGeneration++
+	generation := p.wakeupGeneration
 	p.wakeupCancel = cancel
 	p.wakeupMu.Unlock()
 	defer func() {
 		cancel()
 		p.wakeupMu.Lock()
-		p.wakeupCancel = nil
+		if generation == p.wakeupGeneration {
+			p.wakeupCancel = nil
+		}
 		p.wakeupMu.Unlock()
 	}()
 

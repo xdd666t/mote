@@ -245,6 +245,8 @@ type ManagedInstance struct {
 	InlineFingerprint   *DeviceFingerprintProfile `json:"inlineFingerprint,omitempty"`
 	DisableTelemetry    bool                      `json:"disableTelemetry,omitempty"`
 	Proxy               ProxyBindingConfig        `json:"proxy,omitempty"`
+	ProfilePrepared     bool                      `json:"-"`
+	LaunchIdentity      string                    `json:"-"`
 	LastPID             uint32                    `json:"lastPid,omitempty"`
 	Running             bool                      `json:"running"`
 	CreatedAt           int64                     `json:"createdAt"`
@@ -319,7 +321,6 @@ type InstanceLaunchSpec struct {
 	ImageNames           []string
 	CmdlineMatchSubstr   string
 	UseTerminal          bool
-	TerminalCommand      string
 	FingerprintTargetDir string
 	SkipEditorPrefSync   bool
 }
@@ -397,20 +398,20 @@ type PortableManagedInstance struct {
 }
 
 type PortableBundleV2 struct {
-	Schema              string                          `json:"schema"`
-	AppVersion          string                          `json:"appVersion"`
-	ExportedAt          string                          `json:"exportedAt"`
-	Platform            string                          `json:"platform"`
-	GlobalSettings      *GlobalAISettings               `json:"globalSettings,omitempty"`
-	PlatformSettings    map[string]json.RawMessage      `json:"platformSettings,omitempty"`
-	Groups              []AccountGroup                  `json:"groups,omitempty"`
-	Tags                []AccountTag                    `json:"tags,omitempty"`
-	WakeupTasks         []WakeupTask                    `json:"wakeupTasks,omitempty"`
-	CheckinSchedules    map[string]json.RawMessage      `json:"checkinSchedules,omitempty"`
-	Proxies             []PortableProxyProfile          `json:"proxies,omitempty"`
-	ProxyBindings       map[string]PortableProxyBinding `json:"proxyBindings,omitempty"`
-	Fingerprints        []DeviceFingerprintProfile      `json:"fingerprints,omitempty"`
-	FingerprintBindings map[string]string               `json:"fingerprintBindings,omitempty"`
+	Schema                   string                          `json:"schema"`
+	AppVersion               string                          `json:"appVersion"`
+	ExportedAt               string                          `json:"exportedAt"`
+	Platform                 string                          `json:"platform"`
+	GlobalSettings           *GlobalAISettings               `json:"globalSettings,omitempty"`
+	PlatformSettings         map[string]json.RawMessage      `json:"platformSettings,omitempty"`
+	Groups                   []AccountGroup                  `json:"groups,omitempty"`
+	Tags                     []AccountTag                    `json:"tags,omitempty"`
+	WakeupTasks              []WakeupTask                    `json:"wakeupTasks,omitempty"`
+	CheckinSchedules         map[string]json.RawMessage      `json:"checkinSchedules,omitempty"`
+	Proxies                  []PortableProxyProfile          `json:"proxies,omitempty"`
+	ProxyBindings            map[string]PortableProxyBinding `json:"proxyBindings,omitempty"`
+	Fingerprints             []DeviceFingerprintProfile      `json:"fingerprints,omitempty"`
+	FingerprintBindings      map[string]string               `json:"fingerprintBindings,omitempty"`
 	Instances                []PortableManagedInstance       `json:"instances,omitempty"`
 	AccountUsagePrefs        []AccountUsagePref              `json:"accountUsagePrefs,omitempty"`
 	UsageCalibrationMemories []PortableCalibrationMemory     `json:"usageCalibrationMemories,omitempty"`
@@ -464,12 +465,12 @@ type ImportCommitInput struct {
 }
 
 type ImportCommitResult struct {
-	ImportedCount int               `json:"importedCount"`
-	UpdatedCount  int               `json:"updatedCount"`
-	GroupCount    int               `json:"groupCount"`
-	SkippedCount  int               `json:"skippedCount"`
-	Platforms     []string          `json:"platforms"`
-	Overview      OverviewSnapshot  `json:"overview"`
+	ImportedCount int              `json:"importedCount"`
+	UpdatedCount  int              `json:"updatedCount"`
+	GroupCount    int              `json:"groupCount"`
+	SkippedCount  int              `json:"skippedCount"`
+	Platforms     []string         `json:"platforms"`
+	Overview      OverviewSnapshot `json:"overview"`
 }
 
 type ExportRequest struct {

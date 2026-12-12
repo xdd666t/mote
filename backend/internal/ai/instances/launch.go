@@ -15,19 +15,6 @@ import (
 	"mote/backend/internal/core/process"
 )
 
-var chromiumStaleLockFiles = []string{
-	"SingletonLock", "SingletonCookie", "SingletonSocket", "DevToolsActivePort", "lockfile",
-}
-
-func CleanupStaleChromiumLockfiles(profileDir string) {
-	if strings.TrimSpace(profileDir) == "" {
-		return
-	}
-	for _, name := range chromiumStaleLockFiles {
-		_ = os.Remove(filepath.Join(profileDir, name))
-	}
-}
-
 func SplitArgsLoose(raw string) []string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -87,7 +74,10 @@ func (s *Service) CheckAccountConcurrency(ctx context.Context, inst spi.ManagedI
 	if bindID == "" {
 		return nil
 	}
-	others, _ := s.repo.ListInstances(ctx, inst.Platform)
+	others, err := s.repo.ListInstances(ctx, inst.Platform)
+	if err != nil {
+		return err
+	}
 	for _, other := range others {
 		if other.ID == inst.ID || strings.TrimSpace(other.BindAccountID) != bindID {
 			continue
@@ -105,6 +95,8 @@ func (s *Service) Start(ctx context.Context, instanceID string) (spi.ManagedInst
 
 // StartWithOptions 执行完整启动流（unboundBootstrap=true 时以空壳模式初始化独立目录）。
 func (s *Service) StartWithOptions(ctx context.Context, instanceID string, unboundBootstrap bool) (spi.ManagedInstance, error) {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
 	inst, ok, err := s.repo.GetInstance(ctx, instanceID)
 	if err != nil {
 		return spi.ManagedInstance{}, err
@@ -116,13 +108,25 @@ func (s *Service) StartWithOptions(ctx context.Context, instanceID string, unbou
 	if err != nil {
 		return spi.ManagedInstance{}, err
 	}
+	if err = s.checkProfilePath(inst); err != nil {
+		return inst, err
+	}
+	if s.ResolveLivePID(inst) != 0 {
+		return s.AnnotateForView(ctx, inst), errors.New("该实例已在运行，请使用聚焦窗口")
+	}
 	// 确保粘性指纹已生成
 	if fingerprint.NormalizeMode(inst.FingerprintMode) == spi.FingerprintModeAutoIsolated && inst.InlineFingerprint == nil {
 		fp := fingerprint.NewGeneratedProfile(inst.Name+" 独立指纹", inst.Platform)
 		inst.InlineFingerprint = &fp
-		_ = s.repo.SaveInstance(ctx, inst)
+		if err = s.repo.SaveInstance(ctx, inst); err != nil {
+			return inst, err
+		}
 	}
 
+	extraArgs := SplitArgsLoose(inst.ExtraArgs)
+	if hasArgPrefix(extraArgs, "--user-data-dir") || hasArgPrefix(extraArgs, "--data-dir") {
+		return inst, errors.New("额外启动参数不能覆盖实例隔离目录")
+	}
 	launchInst := inst
 	if unboundBootstrap {
 		launchInst.BindAccountID = ""
@@ -135,22 +139,27 @@ func (s *Service) StartWithOptions(ctx context.Context, instanceID string, unbou
 	if err = os.MkdirAll(launchInst.ProfileDir, 0o700); err != nil {
 		return spi.ManagedInstance{}, fmt.Errorf("准备实例目录失败: %w", err)
 	}
-	if s.ResolveLivePID(launchInst) == 0 {
-		CleanupStaleChromiumLockfiles(launchInst.ProfileDir)
-	}
 
 	var boundAcc *spi.StoredAccount
 	if !unboundBootstrap && strings.TrimSpace(launchInst.BindAccountID) != "" {
-		if acc, found, _ := s.repo.GetAccount(ctx, launchInst.Platform, launchInst.BindAccountID); found {
-			ic.ReconcileInstanceWriteback(ctx, launchInst.ProfileDir, acc)
-			if refreshed, found2, _ := s.repo.GetAccount(ctx, launchInst.Platform, launchInst.BindAccountID); found2 {
-				boundAcc = &refreshed
-			} else {
-				boundAcc = &acc
+		acc, found, loadErr := s.repo.GetAccount(ctx, launchInst.Platform, launchInst.BindAccountID)
+		if loadErr != nil {
+			return inst, loadErr
+		}
+		if !found {
+			return inst, errors.New("绑定账号已不存在")
+		}
+		if ic.ReconcileInstanceWriteback(ctx, launchInst.ProfileDir, acc) {
+			acc, found, loadErr = s.repo.GetAccount(ctx, launchInst.Platform, launchInst.BindAccountID)
+			if loadErr != nil {
+				return inst, loadErr
+			}
+			if !found {
+				return inst, errors.New("回写后绑定账号已不存在")
 			}
 		}
+		boundAcc = &acc
 	}
-
 	fp, _ := s.fp.ResolveEffective(ctx, launchInst)
 	var bridgeURL string
 	startedBridge := false
@@ -181,6 +190,13 @@ func (s *Service) StartWithOptions(ctx context.Context, instanceID string, unbou
 	if boundAcc != nil && s.proxy != nil {
 		prepCtx = s.proxy.WithAccountProxy(ctx, launchInst.Platform, boundAcc.ID)
 	}
+	// 即便客户端未能拉起，准备阶段也可能已写入凭据。
+	if !inst.ProfilePrepared {
+		inst.ProfilePrepared = true
+		if err = s.repo.SaveInstance(ctx, inst); err != nil {
+			return inst, err
+		}
+	}
 	spec, err := ic.PrepareInstanceLaunch(prepCtx, spi.InstanceLaunchPrepReq{
 		Instance:          launchInst,
 		BoundAccount:      boundAcc,
@@ -191,15 +207,13 @@ func (s *Service) StartWithOptions(ctx context.Context, instanceID string, unbou
 		ProxyFlags:        proxyFlags,
 		ProxyEnv:          proxyEnv,
 		ProxyRemoveEnv:    proxyRemoveEnv,
-		ExtraArgs:         SplitArgsLoose(launchInst.ExtraArgs),
+		ExtraArgs:         extraArgs,
 		UnboundBootstrap:  unboundBootstrap,
 	})
 	if err != nil {
 		return spi.ManagedInstance{}, err
 	}
-	if spec.FingerprintTargetDir != "" && spec.FingerprintTargetDir != launchInst.ProfileDir && s.ResolveLivePID(launchInst) == 0 {
-		CleanupStaleChromiumLockfiles(spec.FingerprintTargetDir)
-	}
+
 	// 统一按 ExtensionsMode 与 HostExtensionsDirs 注入 --extensions-dir（零平台硬编码）
 	if launchInst.LaunchMode != "cli" && !spec.UseTerminal && !hasArgPrefix(spec.Args, "--extensions-dir") {
 		if hostExts := ic.HostExtensionsDirs(); len(hostExts) > 0 {
@@ -222,10 +236,19 @@ func (s *Service) StartWithOptions(ctx context.Context, instanceID string, unbou
 		}
 	}
 
+	if err = ctx.Err(); err != nil {
+		return inst, err
+	}
+	if effProxy != s.proxy.ResolveEffectiveForInstance(ctx, launchInst) {
+		return inst, errors.New("代理配置已变化，请重新预检")
+	}
 	var pid int
 	if spec.UseTerminal {
-		err = s.launcher().LaunchInTerminalWithRemoveEnv(spec.WorkDir, spec.TerminalCommand, spec.ExtraEnv, spec.RemoveEnv)
+		inst.LaunchMode = "cli"
+		command := process.ManagedTerminalCommand(terminalMarker(inst), spec.ExePath, spec.Args)
+		err = s.launcher().LaunchInTerminalWithRemoveEnv(spec.WorkDir, command, spec.ExtraEnv, spec.RemoveEnv)
 	} else {
+		inst.LaunchMode = "app"
 		pid, err = s.launcher().LaunchDetachedWithOptions(process.LaunchDetachedOptions{
 			Executable:    spec.ExePath,
 			Args:          spec.Args,
@@ -237,14 +260,21 @@ func (s *Service) StartWithOptions(ctx context.Context, instanceID string, unbou
 	if err != nil {
 		return spi.ManagedInstance{}, fmt.Errorf("启动多开实例失败: %w", err)
 	}
-	launchSucceeded = true
 	inst.LastPID = uint32(pid)
+	if err = s.confirmLaunch(&inst, spec); err != nil {
+		return inst, err
+	}
+	launchSucceeded = true
 	inst.LastLaunchedAt = time.Now().UnixMilli()
 	if preflight.ProxyProbe != nil && preflight.ProxyProbe.Reachable {
 		inst.LastExitIP = preflight.ProxyProbe.ExitIP
 		inst.LastExitCountry = preflight.ProxyProbe.CountryCode
 	}
-	_ = s.repo.SaveInstance(ctx, inst)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err = s.repo.SaveInstance(saveCtx, inst); err != nil {
+		return inst, fmt.Errorf("实例已启动，但保存状态失败: %w", err)
+	}
 	if s.resolver != nil {
 		s.resolver.NotifyChanged(inst.Platform)
 	}
@@ -252,6 +282,11 @@ func (s *Service) StartWithOptions(ctx context.Context, instanceID string, unbou
 }
 
 func (s *Service) Stop(ctx context.Context, instanceID string, force bool) error {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	return s.stopLocked(ctx, instanceID, force)
+}
+func (s *Service) stopLocked(ctx context.Context, instanceID string, force bool) error {
 	inst, ok, err := s.repo.GetInstance(ctx, instanceID)
 	if err != nil {
 		return err
@@ -259,8 +294,34 @@ func (s *Service) Stop(ctx context.Context, instanceID string, force bool) error
 	if !ok {
 		return fmt.Errorf("未找到多开实例: %s", instanceID)
 	}
-	if pid := s.ResolveLivePID(inst); pid != 0 {
-		_ = s.launcher().StopPIDs(ctx, []uint32{pid}, force, 8*time.Second)
+	var stopErr error
+	if pids := s.collectLivePIDs(inst); len(pids) > 0 {
+		stopErr = s.launcher().StopPIDs(ctx, pids, force, 8*time.Second)
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	if rem := s.collectLivePIDs(inst); len(rem) > 0 {
+		if fErr := s.launcher().StopPIDs(ctx, rem, true, 4*time.Second); fErr != nil && stopErr == nil {
+			stopErr = fErr
+		}
+		if still := s.collectLivePIDs(inst); len(still) > 0 {
+			inst.LastPID = still[0]
+			inst.Running = true
+			if err = s.repo.SaveInstance(ctx, inst); err != nil {
+				return errors.Join(err, stopErr)
+			}
+			if s.resolver != nil {
+				s.resolver.NotifyChanged(inst.Platform)
+			}
+			if stopErr != nil {
+				return fmt.Errorf("停止多开实例失败 (PID: %v): %w", still, stopErr)
+			}
+			return fmt.Errorf("多开实例仍有进程运行中 (PID: %v)，请检查是否被系统权限保护", still)
+		}
+	}
+	if stopErr != nil {
+		return stopErr
 	}
 	s.proxy.StopBridge(inst.ID)
 	if strings.TrimSpace(inst.BindAccountID) != "" {
@@ -270,9 +331,12 @@ func (s *Service) Stop(ctx context.Context, instanceID string, force bool) error
 			}
 		}
 	}
+	inst.LaunchIdentity = ""
 	inst.LastPID = 0
 	inst.Running = false
-	_ = s.repo.SaveInstance(ctx, inst)
+	if err = s.repo.SaveInstance(ctx, inst); err != nil {
+		return errors.Join(err, stopErr)
+	}
 	if s.resolver != nil {
 		s.resolver.NotifyChanged(inst.Platform)
 	}
@@ -280,11 +344,13 @@ func (s *Service) Stop(ctx context.Context, instanceID string, force bool) error
 }
 
 func (s *Service) StopAll(ctx context.Context, platformID string, force bool) int {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
 	list, _ := s.repo.ListInstances(ctx, platformID)
 	stopped := 0
 	for _, inst := range list {
-		if s.ResolveLivePID(inst) != 0 {
-			if s.Stop(ctx, inst.ID, force) == nil {
+		if len(s.collectLivePIDs(inst)) > 0 {
+			if s.stopLocked(ctx, inst.ID, force) == nil {
 				stopped++
 			}
 		} else {

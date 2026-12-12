@@ -236,3 +236,15 @@ func (r *Repository) ListWakeupHistory(ctx context.Context, platform string) ([]
 	}
 	return out, rows.Err()
 }
+
+// FinishWakeupTask 只回写本次执行结果，不重建已删除任务或覆盖用户修改。
+func (r *Repository) FinishWakeupTask(ctx context.Context, t spi.WakeupTask) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.db.ExecContext(ctx, `UPDATE ai_wakeup_tasks SET task_json=json_set(task_json,'$.lastStatus',?,'$.lastSummary',?)
+ WHERE id=? AND platform=? AND json_extract(task_json,'$.lastRunAt')=?`, t.LastStatus, t.LastSummary, t.ID, t.Platform, t.LastRunAt)
+	if err == nil {
+		r.bumpRevisionLocked(t.Platform)
+	}
+	return err
+}

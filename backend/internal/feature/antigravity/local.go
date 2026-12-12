@@ -257,7 +257,9 @@ func (p *Plugin) SwitchAccount(ctx context.Context, acc spi.StoredAccount, opts 
 			// #3081: 同步写 IDE state.vscdb 前一并关闭 IDE，防止文件锁或退出时覆盖
 			stopTarget = ""
 		}
-		_ = p.StopClient(ctx, stopTarget)
+		if stopErr := p.StopClient(ctx, stopTarget); stopErr != nil {
+			warns = append(warns, "关闭客户端未完全成功: "+stopErr.Error())
+		}
 	}
 
 	if p.svc.SwitchSafety != nil {
@@ -481,12 +483,8 @@ func (p *Plugin) PrepareInstanceLaunch(ctx context.Context, req spi.InstanceLaun
 		if bin == "" {
 			return spi.InstanceLaunchSpec{}, errors.New("未检测到本机 agy CLI")
 		}
-		cmd := `"` + bin + `"`
-		if len(req.ExtraArgs) > 0 {
-			cmd += " " + strings.Join(req.ExtraArgs, " ")
-		}
 		return spi.InstanceLaunchSpec{
-			UseTerminal: true, TerminalCommand: cmd, WorkDir: req.Instance.WorkDir,
+			UseTerminal: true, ExePath: bin, Args: req.ExtraArgs, WorkDir: req.Instance.WorkDir,
 			ExtraEnv: extraEnv, RemoveEnv: removeEnv, SkipEditorPrefSync: true,
 		}, nil
 	}

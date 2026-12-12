@@ -299,6 +299,10 @@ func (p *Plugin) wakeupSingleAccountCLI(
 		return finish("构建隔离 auth.json 失败: " + err.Error())
 	}
 
+	if _, busy := p.wakeupHomes.LoadOrStore(acc.ID, struct{}{}); busy {
+		return finish("该账号正在执行 CLI 唤醒")
+	}
+	defer p.wakeupHomes.Delete(acc.ID)
 	managedHome, cleanupHome, err := p.wakeupManagedHomeDir(acc.ID)
 	if err != nil {
 		return finish(err.Error())

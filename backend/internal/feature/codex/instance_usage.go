@@ -67,13 +67,9 @@ func (p *Plugin) PrepareInstanceLaunch(_ context.Context, req spi.InstanceLaunch
 
 	env := append([]string{"CODEX_HOME=" + req.Instance.ProfileDir}, req.ProxyEnv...)
 	if req.Instance.LaunchMode == "cli" {
-		cmd := "codex"
-		if len(req.ExtraArgs) > 0 {
-			cmd += " " + strings.Join(req.ExtraArgs, " ")
-		}
 		return spi.InstanceLaunchSpec{
-			UseTerminal:        true,
-			TerminalCommand:    cmd,
+			UseTerminal: true,
+			ExePath:     "codex", Args: req.ExtraArgs,
 			WorkDir:            req.Instance.WorkDir,
 			ExtraEnv:           env,
 			RemoveEnv:          req.ProxyRemoveEnv,
@@ -292,7 +288,7 @@ func (p *Plugin) BuildAccountUsageSummary(_ context.Context, acc spi.StoredAccou
 		TotalTokens: st.TotalTokens, InputTokens: st.InputTokens, CacheReadTokens: st.CacheReadTokens, OutputTokens: st.OutputTokens,
 		CacheHitPercent: st.CacheHitPercent, CostUsd: st.CostUsd, ObservedCostUsd: st.CostUsd, EstimatedTotalCostUsd: st.CostUsd,
 		CacheSavingsUsd: st.CacheSavingsUsd,
-		MetricMode: "usd_budget", PeriodLabel: "周额", SyncStatus: "ready",
+		MetricMode:      "usd_budget", PeriodLabel: "周额", SyncStatus: "ready",
 	}
 
 	if q != nil && p.calibrator != nil {

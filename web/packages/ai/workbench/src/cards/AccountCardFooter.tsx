@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   CalendarCheck2,
   Check,
+  CheckSquare,
   ChevronDown,
   Download,
   Edit3,
@@ -32,6 +33,9 @@ export interface AccountOverflowMenuProps {
   readonly detailLabel?: string;
   readonly detailTestId?: string;
   readonly onOpenDetail: () => void;
+  readonly selected?: boolean;
+  readonly selectTestId?: string;
+  readonly onToggleSelect?: () => void;
   readonly deleteTestId?: string;
   readonly onDelete?: () => void;
 }
@@ -46,6 +50,9 @@ export const AccountOverflowMenu: React.FC<AccountOverflowMenuProps> = ({
   detailLabel = "查看详情",
   detailTestId,
   onOpenDetail,
+  selected = false,
+  selectTestId,
+  onToggleSelect,
   deleteTestId,
   onDelete,
 }) => {
@@ -114,6 +121,16 @@ export const AccountOverflowMenu: React.FC<AccountOverflowMenuProps> = ({
           testId={detailTestId}
           onClick={() => runAction(onOpenDetail)}
         />
+        {onToggleSelect && (
+          <OverflowMenuItem
+            icon={<CheckSquare size={13} />}
+            label="多选"
+            badge={selected ? "已选" : undefined}
+            badgeTone="accent"
+            testId={selectTestId}
+            onClick={() => runAction(onToggleSelect)}
+          />
+        )}
         {onDelete && (
           <>
             <div className="my-0.5" style={{ borderTop: "1px solid var(--mote-border)" }} />
