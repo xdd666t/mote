@@ -8,10 +8,13 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy } from "@dnd-kit/sortable";
+import { CardSelectionContext } from "../cards/CardSelectionSupport";
 
 export interface SortableAccountGridProps<T extends { readonly id: string }> {
   readonly items: readonly T[];
   readonly canDragSort: boolean;
+  readonly selectionMode?: boolean;
+  readonly onToggleSelect?: (id: string) => void;
   readonly onReorder: (orderedIds: string[]) => void;
   readonly renderCard: (item: T, sortable: boolean) => React.ReactNode;
 }
@@ -19,13 +22,16 @@ export interface SortableAccountGridProps<T extends { readonly id: string }> {
 export function SortableAccountGrid<T extends { readonly id: string }>({
   items,
   canDragSort,
+  selectionMode = false,
+  onToggleSelect,
   onReorder,
   renderCard,
 }: SortableAccountGridProps<T>): React.ReactElement {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
   );
-  const sortable = canDragSort && items.length > 1;
+  const sortable = canDragSort && !selectionMode && items.length > 1;
+  const dndEnabled = canDragSort && items.length > 1;
   const ids = items.map((item) => item.id);
 
   const grid = (
@@ -33,13 +39,27 @@ export function SortableAccountGrid<T extends { readonly id: string }>({
       className="grid gap-3.5"
       style={{ gridTemplateColumns: "repeat(auto-fill, minmax(292px, 1fr))" }}
     >
-      {items.map((item) => (
-        <React.Fragment key={item.id}>{renderCard(item, sortable)}</React.Fragment>
-      ))}
+      {items.map((item) => {
+        const card = renderCard(item, sortable);
+        if (!selectionMode && !onToggleSelect) {
+          return <React.Fragment key={item.id}>{card}</React.Fragment>;
+        }
+        return (
+          <CardSelectionContext.Provider
+            key={item.id}
+            value={{
+              selectionMode,
+              onToggleSelect: onToggleSelect ? () => onToggleSelect(item.id) : undefined,
+            }}
+          >
+            {card}
+          </CardSelectionContext.Provider>
+        );
+      })}
     </div>
   );
 
-  if (!sortable) {
+  if (!dndEnabled) {
     return grid;
   }
 

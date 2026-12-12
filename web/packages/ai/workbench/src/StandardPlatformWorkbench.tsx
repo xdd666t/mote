@@ -250,6 +250,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
     [selectedIds, cleanPlatform],
   );
 
+  const isSelectionMode = selectedIds.length > 0;
   const hasActiveFilter = hasActiveAccountFilter(filter);
   const sortNorm = normalizeSortBy(filter.sortBy);
   const canDragSort =
@@ -530,47 +531,29 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
             groups={groups}
             availableTags={scopedTags}
             busy={batchBusy}
-            onSelectAllVisible={() =>
-              selectAll(
-                cleanPlatform,
-                visibleAccounts.map((a) => a.id),
-              )
-            }
+            onSelectAllVisible={() => selectAll(cleanPlatform, visibleAccounts.map((a) => a.id))}
+            onInvertSelection={() => {
+              const selectedSet = new Set(selectedIds);
+              const inverted = visibleAccounts.filter((a) => !selectedSet.has(a.id)).map((a) => a.id);
+              if (inverted.length === 0) clearSelection(cleanPlatform);
+              else selectAll(cleanPlatform, inverted);
+            }}
             onClearSelection={() => clearSelection(cleanPlatform)}
             onBatchRefresh={() => void batchRefresh(cleanPlatform, selectedIds, true)}
-            onBatchUpdateTags={(mode, tags) =>
-              void batchUpdateTags(cleanPlatform, selectedIds, tags, mode)
-            }
-            onCreateTag={async (name) => {
-              await upsertTag(cleanPlatform, name);
-              return name;
-            }}
-            onOpenTagManager={() =>
-              openDialog({ kind: "group_tags", platform: cleanPlatform, initialTab: "tags" })
-            }
+            onBatchUpdateTags={(mode, tags) => void batchUpdateTags(cleanPlatform, selectedIds, tags, mode)}
+            onCreateTag={async (name) => { await upsertTag(cleanPlatform, name); return name; }}
+            onOpenTagManager={() => openDialog({ kind: "group_tags", platform: cleanPlatform, initialTab: "tags" })}
             onBatchAssignGroup={(gid) => void batchAssignGroup(cleanPlatform, selectedIds, gid)}
-            onBatchExport={() =>
-              openDialog({
-                kind: "export",
-                initialTab: "export",
-                platform: cleanPlatform,
-                accountIds: selectedIds,
-              })
-            }
+            onBatchExport={() => openDialog({ kind: "export", initialTab: "export", platform: cleanPlatform, accountIds: selectedIds })}
             onBatchDelete={() => {
               if (selectedIds.length === 0) return;
-              openDialog({
-                kind: "delete_confirm",
-                platform: cleanPlatform,
-                ids: selectedIds,
-                label: `${selectedIds.length} 个已勾选账号`,
-              });
+              openDialog({ kind: "delete_confirm", platform: cleanPlatform, ids: selectedIds, label: `${selectedIds.length} 个已勾选账号` });
             }}
           />
         )}
       </div>
 
-      <div className="flex flex-1 min-h-0 flex-col gap-3 overflow-y-auto px-4 pb-4 pt-1">
+      <div className="flex flex-1 min-h-0 flex-col gap-3 overflow-y-auto px-4 pb-4 pt-2.5">
         {aboveGrid}
         {(loading && !snapshot) || !snapshot ? (
           <AIHubLoadingSkeleton />
@@ -647,6 +630,7 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
           <CompactAccountGrid
             singlePlatform={cleanPlatform}
             canDragSort={canDragSort}
+            selectionMode={isSelectionMode}
             items={compactItems}
             selectedKeys={selectedKeySet}
             busyRefreshKey={activeRefreshKey}
@@ -682,6 +666,8 @@ export const StandardPlatformWorkbench: React.FC<StandardPlatformWorkbenchProps>
           <SortableAccountGrid
             items={visibleAccounts}
             canDragSort={canDragSort}
+            selectionMode={isSelectionMode}
+            onToggleSelect={(id) => toggleSelect(cleanPlatform, id)}
             onReorder={handleReorder}
             renderCard={(acc, sortable) => {
               const key = `${cleanPlatform}:${acc.id}`;

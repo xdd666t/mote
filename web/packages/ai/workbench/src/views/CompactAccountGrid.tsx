@@ -28,11 +28,13 @@ import {
 } from "@mote/ai-sdk";
 import { MoteBadge, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import { AccountOverflowMenu } from "../cards/AccountCardFooter";
+import { CardSelectionBadge, shouldIgnoreCardSelectClick } from "../cards/CardSelectionSupport";
 
 export interface CompactAccountGridProps {
   readonly items: readonly CompactAccountItem[];
   readonly singlePlatform: string | null;
   readonly canDragSort?: boolean;
+  readonly selectionMode?: boolean;
   readonly selectedKeys: ReadonlySet<string>;
   readonly busyRefreshKey: string | null;
   readonly busySwitchKey: string | null;
@@ -52,6 +54,7 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
   items,
   singlePlatform,
   canDragSort = false,
+  selectionMode,
   selectedKeys,
   busyRefreshKey,
   busySwitchKey,
@@ -67,7 +70,9 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
   onExport,
 }) => {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
-  const sortableEnabled = Boolean(canDragSort && singlePlatform && onReorder && items.length > 1);
+  const effectiveSelectionMode = selectionMode ?? selectedKeys.size > 0;
+  const dndEnabled = Boolean(canDragSort && singlePlatform && onReorder && items.length > 1);
+  const sortableEnabled = dndEnabled && !effectiveSelectionMode;
 
   const gridBody = (
     <div
@@ -90,6 +95,8 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
             key={key}
             id={item.id}
             sortable={sortableEnabled}
+            selectionMode={effectiveSelectionMode}
+            onToggleSelect={() => onToggleSelect(item.platform, item.id)}
             testId={`compact-card-${item.platform}-${item.id}`}
             isActive={item.isActive}
             checked={checked}
@@ -284,7 +291,7 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
     </div>
   );
 
-  if (!sortableEnabled || !singlePlatform || !onReorder) {
+  if (!dndEnabled || !singlePlatform || !onReorder) {
     return gridBody;
   }
 
@@ -310,14 +317,17 @@ export const CompactAccountGrid: React.FC<CompactAccountGridProps> = ({
 const SortableCompactCard: React.FC<{
   readonly id: string;
   readonly sortable: boolean;
+  readonly selectionMode: boolean;
+  readonly onToggleSelect: () => void;
   readonly testId: string;
   readonly isActive: boolean;
   readonly checked: boolean;
   readonly children: React.ReactNode;
-}> = ({ id, sortable, testId, isActive, checked, children }) => {
+}> = ({ id, sortable, selectionMode, onToggleSelect, testId, isActive, checked, children }) => {
+  const effectiveSortable = sortable && !selectionMode;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id,
-    disabled: !sortable,
+    disabled: !effectiveSortable,
   });
   const stateClass = [
     isActive ? "mote-account-card-active" : "",
@@ -331,16 +341,37 @@ const SortableCompactCard: React.FC<{
       data-testid={testId}
       data-active={isActive ? "true" : undefined}
       data-selected={checked ? "true" : undefined}
-      className={`group/card mote-account-card ${stateClass} ${isDragging ? "mote-account-card-dragging" : ""} flex flex-col justify-between gap-2 rounded-[12px] p-2.5 ${
-        sortable ? "cursor-grab active:cursor-grabbing" : ""
+      data-selection-mode={selectionMode ? "true" : undefined}
+      onClick={
+        selectionMode
+          ? (e) => {
+              if (shouldIgnoreCardSelectClick(e)) return;
+              onToggleSelect();
+            }
+          : undefined
+      }
+      className={`group/card mote-account-card ${stateClass} ${isDragging ? "mote-account-card-dragging" : ""} relative flex flex-col justify-between gap-2 rounded-[12px] p-2.5 ${
+        selectionMode
+          ? "cursor-pointer select-none"
+          : effectiveSortable
+            ? "cursor-grab active:cursor-grabbing"
+            : ""
       }`}
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
       }}
-      {...(sortable ? attributes : {})}
-      {...(sortable ? listeners : {})}
+      {...(effectiveSortable ? attributes : {})}
+      {...(effectiveSortable ? listeners : {})}
     >
+      {selectionMode && (
+        <CardSelectionBadge
+          compact
+          selected={checked}
+          onToggleSelect={onToggleSelect}
+          testId={`${testId}-select-badge`}
+        />
+      )}
       {children}
     </div>
   );

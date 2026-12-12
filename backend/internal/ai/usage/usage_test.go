@@ -171,6 +171,24 @@ func TestProjectWindowQuotaReconcileDebugLogAndModelGroup(t *testing.T) {
 		t.Fatalf("expected cross-reset virtual 100%% -> 80%%, got pct=%d meta=%+v", resetPct, resetMeta)
 	}
 
+	// 2b. ResolveCrossResetWindowDESC 推算 5h 滚动重置与周额固定重置
+	fiveH := int64(5 * 3600_000)
+	sevenD := int64(7 * 24 * 3600_000)
+	oldReset := nowMs - 10*3600_000
+	eventsDesc := []spi.UsageEvent{
+		{ID: "e3", TimestampMs: nowMs - 1*3600_000, InputTokens: 100}, // 当前 5h 窗第 2 笔
+		{ID: "e2", TimestampMs: nowMs - 2*3600_000, InputTokens: 100}, // 当前 5h 窗第 1 笔
+		{ID: "e1", TimestampMs: nowMs - 9*3600_000, InputTokens: 100}, // 上一轮 5h 窗，已于 -4h 过期
+	}
+	after5h, estReset5h := ResolveCrossResetWindowDESC(eventsDesc, nil, oldReset, fiveH, nowMs, false)
+	if after5h != (nowMs-2*3600_000-1) || estReset5h != (nowMs-2*3600_000+fiveH) {
+		t.Fatalf("unexpected 5h cross-reset window: after=%d est=%d", after5h, estReset5h)
+	}
+	afterWk, estResetWk := ResolveCrossResetWindowDESC(eventsDesc, nil, oldReset, sevenD, nowMs, true)
+	if estResetWk != oldReset+sevenD || afterWk != oldReset {
+		t.Fatalf("unexpected weekly cross-reset window: after=%d est=%d", afterWk, estResetWk)
+	}
+
 	// 3. ClassifyReconcileOutcome 跨端断层识别
 	kind, _, suppress := ClassifyReconcileOutcome(0.80, 0.80, 0.50, nowMs+3600_000, nowMs+3600_000, 0)
 	if kind != "remote_gap" || !suppress {

@@ -12,6 +12,7 @@ export interface BatchActionBarProps {
   readonly availableTags?: readonly string[];
   readonly busy: boolean;
   readonly onSelectAllVisible: () => void;
+  readonly onInvertSelection?: () => void;
   readonly onClearSelection: () => void;
   readonly onBatchRefresh: () => void;
   readonly onBatchUpdateTags: (mode: "add" | "replace" | "remove", tags: string[]) => void;
@@ -30,6 +31,7 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
   availableTags = [],
   busy,
   onSelectAllVisible,
+  onInvertSelection,
   onClearSelection,
   onBatchRefresh,
   onBatchUpdateTags,
@@ -67,13 +69,31 @@ export const BatchActionBar: React.FC<BatchActionBarProps> = ({
         <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--mote-accent)" }}>
           <CheckSquare size={14} />
           <span className="font-mono tabular-nums">已选 {selectedCount} 项</span>
-          {selectedCount < totalVisibleCount && (
+          {totalVisibleCount > 0 &&
+            (selectedCount < totalVisibleCount ? (
+              <button
+                type="button"
+                onClick={onSelectAllVisible}
+                className="text-[11px] font-medium underline cursor-pointer"
+              >
+                全选当前 ({totalVisibleCount})
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClearSelection}
+                className="text-[11px] font-medium underline cursor-pointer"
+              >
+                取消全选
+              </button>
+            ))}
+          {onInvertSelection && totalVisibleCount > 1 && (
             <button
               type="button"
-              onClick={onSelectAllVisible}
+              onClick={onInvertSelection}
               className="text-[11px] font-medium underline cursor-pointer"
             >
-              全选当前 ({totalVisibleCount})
+              反选
             </button>
           )}
           <button

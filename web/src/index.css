@@ -233,6 +233,28 @@ body,
   outline: 2px solid var(--mote-accent-ring);
   outline-offset: 1px;
 }
+/* 多选态：未勾选卡片不显示亮蓝框（含当前活跃号），已勾卡片用实心主题蓝框与淡底清晰区隔 */
+.mote-account-card[data-selection-mode="true"]:not(.mote-account-card-selected) {
+  border: 1px solid var(--mote-card-border);
+  box-shadow: var(--mote-shadow-card);
+}
+.mote-account-card[data-selection-mode="true"]:not(.mote-account-card-selected):hover {
+  border-color: var(--mote-accent-ring);
+  box-shadow: var(--mote-shadow-card-hover);
+}
+.mote-account-card.mote-account-card-selected[data-selection-mode="true"] {
+  background: color-mix(in srgb, var(--mote-accent) 4.2%, var(--mote-surface));
+  border: 2px solid var(--mote-accent);
+  box-shadow: 0 0 0 3px var(--mote-accent-soft), var(--mote-shadow-card);
+  outline: none;
+}
+:root[data-theme="dark"] .mote-account-card.mote-account-card-selected[data-selection-mode="true"] {
+  background: color-mix(in srgb, var(--mote-accent) 9.5%, var(--mote-surface));
+}
+.mote-account-card.mote-account-card-selected[data-selection-mode="true"]:hover {
+  border-color: var(--mote-accent-hover);
+  box-shadow: 0 0 0 3px var(--mote-accent-soft-strong), var(--mote-shadow-card-hover);
+}
 .mote-account-card-dragging {
   opacity: 0.65;
   z-index: 30;

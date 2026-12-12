@@ -345,12 +345,23 @@ export function resolveEffectiveWindow(
   const clamped = Math.max(0, Math.min(100, Math.round(rawPct)));
   if (resetAt && resetAt > 0 && nowMs > 0 && resetAt <= nowMs) {
     if (live?.anchorFromReset && live.projected) {
+      const estResetAt = live.estimatedResetAtMs;
+      if (estResetAt && estResetAt > nowMs) {
+        return {
+          percentage: clamped,
+          rawPercentage: clamped,
+          expiredReset: false,
+          predictedRestored: false,
+          resetLabel: `${formatRemainingDuration(estResetAt, nowMs)}后重置`,
+          live,
+        };
+      }
       return {
         percentage: clamped,
         rawPercentage: clamped,
-        expiredReset: true,
+        expiredReset: false,
         predictedRestored: false,
-        resetLabel: "新周期估算 · 待同步",
+        resetLabel: exhausted || clamped <= 0 ? "已耗尽" : "正常",
         live,
       };
     }

@@ -170,6 +170,52 @@ func SumEventsWindowDESC(
 	return cost, tokens, reqs, unpriced
 }
 
+// ResolveCrossResetWindowDESC 在已知旧 ResetAt 已过期后，基于本地事件流推算当前生效周期的起算游标（用于 SumEventsWindowDESC）
+// 与下次预计重置时间（estimatedResetAtMs）。
+//   - 固定周周期（isWeekly=true）：按 ResetAt + k*winMs 对齐到首个 > nowMs 的下一次重置点；
+//   - 5h 滚动周期（isWeekly=false）：从 ResetAt 之后的首个有效请求起算 winMs，若中间某轮已过期则顺延到下一轮首个请求；
+//     若无有效请求或最新一轮也已过期，则返回 (nowMs, 0) 表示满血待命。
+func ResolveCrossResetWindowDESC(
+	descEvents []spi.UsageEvent,
+	matchFn func(spi.UsageEvent) bool,
+	resetAtMs, winMs, nowMs int64,
+	isWeekly bool,
+) (activeAfterMs int64, estimatedResetAtMs int64) {
+	if resetAtMs <= 0 || winMs <= 0 || nowMs < resetAtMs {
+		return resetAtMs, 0
+	}
+	if isWeekly {
+		steps := (nowMs-resetAtMs)/winMs + 1
+		nextReset := resetAtMs + steps*winMs
+		return nextReset - winMs, nextReset
+	}
+	startIdx := sort.Search(len(descEvents), func(i int) bool {
+		return descEvents[i].TimestampMs <= nowMs
+	})
+	endIdx := sort.Search(len(descEvents), func(i int) bool {
+		return descEvents[i].TimestampMs <= resetAtMs
+	})
+	var curStart, curEnd int64
+	for i := endIdx - 1; i >= startIdx; i-- {
+		ev := descEvents[i]
+		if matchFn != nil && !matchFn(ev) {
+			continue
+		}
+		if ev.InputTokens+ev.CacheReadTokens+ev.OutputTokens <= 0 {
+			continue
+		}
+		if curEnd == 0 || ev.TimestampMs >= curEnd {
+			curStart = ev.TimestampMs
+			curEnd = ev.TimestampMs + winMs
+		}
+	}
+	if curEnd > nowMs && curStart > 0 {
+		// SumEventsWindowDESC 采用开区间 (afterMs, endMs]，减 1ms 以包含周期起点请求本身。
+		return curStart - 1, curEnd
+	}
+	return nowMs, 0
+}
+
 // HasUnattributedEventsWindowDESC 对严格降序的未归属事件切片执行 O(log U + K) 二分查找。
 func HasUnattributedEventsWindowDESC(
 	unattrDESC []spi.UsageEvent,

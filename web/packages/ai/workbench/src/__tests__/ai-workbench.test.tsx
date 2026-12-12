@@ -18,11 +18,13 @@ import {
   AIRuntimeProvider,
   BackupExportDialog,
   CompactAccountGrid,
+  CompactAccountTable,
   GroupTagManagerDialog,
   ImportWizardDialog,
   LocalUsageScanDialog,
   ProgressBanner,
   QuotaRefreshStrategyDialog,
+  SortableCardShell,
   StandardPlatformWorkbench,
 } from "../index";
 import { AccountMetaDialog } from "../dialogs/AccountMetaDialog";
@@ -2255,5 +2257,194 @@ describe("@mote/ai-workbench", () => {
     expect(compactSelect.textContent).toContain("已选");
     fireEvent.click(compactSelect);
     expect(onCompactSelect).toHaveBeenCalledWith("demo", "c1");
+  });
+
+  it("supports direct card click, corner badges, invert/clear in selection mode across StandardPlatformWorkbench, CompactAccountGrid, and CompactAccountTable", async () => {
+    clearAIPlatformPlugins();
+    const accounts: PublicAccountEnvelope[] = [
+      { ...MOCK_ACC, id: "acc-1", identity: "one@demo.test", displayName: "One" },
+      { ...MOCK_ACC, id: "acc-2", identity: "two@demo.test", displayName: "Two" },
+    ];
+    const snap: PlatformSnapshot = {
+      ...MOCK_SNAP,
+      accounts,
+      activeAccountId: "acc-1",
+      summary: { ...MOCK_SNAP.summary, total: 2, healthy: 2 },
+    };
+    const traceBag: Record<string, string> = {};
+    const traceMgr = {
+      get: (k: string) => traceBag[k] ?? "",
+      set: (k: string, v: string) => {
+        traceBag[k] = v;
+      },
+      subscribe: () => () => {},
+    } as unknown as OperationTraceManager;
+    const backend = {
+      call: vi.fn(async (method: string) => {
+        if (method === "ai.getOverview") return { ...MOCK_OVERVIEW, platforms: [] };
+        if (method === "ai.getPlatformSnapshot") return snap;
+        return {};
+      }),
+      subscribe: vi.fn(() => () => {}),
+      onStatusChange: vi.fn(() => () => {}),
+      getStatus: () => "connected",
+    } as unknown as BackendClient;
+
+    registerAIPlatformPlugin({
+      id: "demo",
+      displayName: "Demo AI",
+      shortName: "Demo",
+      route: "/ai/demo",
+      brandColorLight: "#2563EB",
+      brandColorDark: "#60A5FA",
+      order: 1,
+      renderIcon: () => <span>D</span>,
+      renderAccountCard: (ctx) => (
+        <SortableCardShell
+          id={ctx.account.id}
+          sortable={Boolean(ctx.sortable)}
+          isActive={ctx.isActive}
+          selected={ctx.isSelected}
+          testId={`demo-card-${ctx.account.id}`}
+        >
+          <div>{ctx.account.identity}</div>
+          <AccountCardFooter
+            isActive={ctx.isActive}
+            isSwitching={false}
+            switchTitle="切号"
+            onSwitch={ctx.onSwitch}
+            moreButtonTestId={`demo-more-${ctx.account.id}`}
+            selected={ctx.isSelected}
+            selectTestId={`demo-select-${ctx.account.id}`}
+            onToggleSelect={ctx.onToggleSelect}
+            onOpenDetail={() => ctx.onOpenDetail("all")}
+          />
+        </SortableCardShell>
+      ),
+    });
+
+    try {
+      render(
+        <AppEnvironmentProvider value={{ backend, traceManager: traceMgr }}>
+          <AIRuntimeProvider>
+            <StandardPlatformWorkbench platform="demo" />
+          </AIRuntimeProvider>
+        </AppEnvironmentProvider>,
+      );
+
+      const card1 = await screen.findByTestId("demo-card-acc-1");
+      const card2 = screen.getByTestId("demo-card-acc-2");
+
+      // 常态下无勾选角标、无多选态标记，点击卡片本体不会选中
+      expect(screen.queryByTestId("demo-card-acc-1-select-badge")).toBeNull();
+      expect(card1.getAttribute("data-selection-mode")).toBeNull();
+      fireEvent.click(card2);
+      expect(screen.queryByTestId("aihub-batch-bar")).toBeNull();
+
+      // 通过底栏「... -> 多选」选中第一张卡后进入多选态
+      fireEvent.click(screen.getByTestId("demo-more-acc-1"));
+      fireEvent.click(screen.getByTestId("demo-select-acc-1"));
+      expect(screen.getByTestId("aihub-batch-bar").textContent).toContain("已选 1 项");
+      expect(card1.getAttribute("data-selection-mode")).toBe("true");
+      expect(card2.getAttribute("data-selection-mode")).toBe("true");
+      expect(screen.getByTestId("demo-card-acc-1-select-badge").getAttribute("aria-checked")).toBe("true");
+      expect(screen.getByTestId("demo-card-acc-2-select-badge").getAttribute("aria-checked")).toBe("false");
+
+      // 多选态下点击卡片内部「切号」按钮不误触选中，直接点击卡片本体可勾选第二张
+      const switchBtn = card2.querySelector("button.mote-card-switch-main") as HTMLButtonElement;
+      fireEvent.click(switchBtn);
+      expect(card2.getAttribute("data-selected")).toBeNull();
+
+      fireEvent.click(card2);
+      expect(card2.getAttribute("data-selected")).toBe("true");
+      expect(screen.getByTestId("aihub-batch-bar").textContent).toContain("已选 2 项");
+      expect(screen.getByRole("button", { name: "取消全选" })).toBeTruthy();
+
+      // 反选后清空，退出多选态并隐藏角标
+      fireEvent.click(screen.getByTestId("demo-card-acc-1-select-badge"));
+      expect(card1.getAttribute("data-selected")).toBeNull();
+      expect(card2.getAttribute("data-selected")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: "反选" }));
+      expect(card1.getAttribute("data-selected")).toBe("true");
+      expect(card2.getAttribute("data-selected")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "取消" }));
+      expect(screen.queryByTestId("aihub-batch-bar")).toBeNull();
+      expect(screen.queryByTestId("demo-card-acc-1-select-badge")).toBeNull();
+    } finally {
+      clearAIPlatformPlugins();
+    }
+
+    // 紧凑网格与表格在多选态下也支持直接点选卡片/行且不拦截内部按钮
+    const onCompactToggle = vi.fn();
+    const onCompactSwitch = vi.fn();
+    const onTableToggle = vi.fn();
+    render(
+      <>
+        <CompactAccountGrid
+          singlePlatform="demo"
+          items={[
+            {
+              platform: "demo",
+              id: "c1",
+              title: "c1@demo.test",
+              rawIdentity: "c1@demo.test",
+              planLabel: "PRO",
+              isActive: false,
+              chips: [],
+              canRefresh: false,
+              canCheckin: false,
+            },
+          ]}
+          selectedKeys={new Set(["demo:other"])}
+          busyRefreshKey={null}
+          busySwitchKey={null}
+          busyCheckinId={null}
+          onToggleSelect={onCompactToggle}
+          onCopyIdentity={vi.fn()}
+          onOpenDetail={vi.fn()}
+          onSwitch={onCompactSwitch}
+          onOpenLaunchOptions={vi.fn()}
+          onRefresh={vi.fn()}
+        />
+        <CompactAccountTable
+          singlePlatform="demo"
+          rows={[
+            {
+              platform: "demo",
+              id: "t1",
+              title: "t1@demo.test",
+              rawIdentity: "t1@demo.test",
+              planLabel: "PRO",
+              isActive: false,
+              canRefresh: false,
+              canCheckin: false,
+            },
+          ]}
+          selectedKeys={new Set(["demo:other"])}
+          busyRefreshKey={null}
+          busySwitchKey={null}
+          busyCheckinId={null}
+          onToggleSelect={onTableToggle}
+          onToggleSelectAll={vi.fn()}
+          onCopyIdentity={vi.fn()}
+          onOpenDetail={vi.fn()}
+          onSwitch={vi.fn()}
+          onRefresh={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </>,
+    );
+
+    const compactCard = screen.getByTestId("compact-card-demo-c1");
+    expect(compactCard.getAttribute("data-selection-mode")).toBe("true");
+    fireEvent.click(compactCard.querySelector("button.mote-card-switch-main") as HTMLButtonElement);
+    expect(onCompactSwitch).toHaveBeenCalledTimes(1);
+    expect(onCompactToggle).not.toHaveBeenCalled();
+
+    fireEvent.click(compactCard);
+    expect(onCompactToggle).toHaveBeenCalledWith("demo", "c1");
+
+    fireEvent.click(screen.getByText("t1@demo.test"));
+    expect(onTableToggle).toHaveBeenCalledWith("demo", "t1");
   });
 });

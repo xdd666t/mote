@@ -16,6 +16,7 @@ import {
   persistAICurrentFirst,
   persistAIViewMode,
   registerAIPlatformPlugin,
+  resolveEffectiveWindow,
   serializePinnedPlatforms,
   DefaultAccountTabFilterState,
   parseAccountTabFilter,
@@ -436,5 +437,40 @@ describe("@mote/ai-sdk", () => {
     expect(store.getState().checkinProgress).toBeNull();
     expect(store.getState().progress?.taskId).toBe("rf_1");
     store.dispose?.();
+  });
+
+  it("displays locally computed countdown or normal status instead of 新周期估算 · 待同步 after reset", () => {
+    const nowMs = 1_800_000_000_000;
+    const baseLive = {
+      projected: true,
+      anchorPercentage: 100,
+      anchorFraction: 1,
+      anchorAtMs: nowMs - 3_600_000,
+      anchorFromReset: true,
+      estimatedDropPct: 37,
+      deltaCostUsd: 14.8,
+      deltaRequests: 120,
+      budgetUsd: 40,
+      budgetSource: "prior",
+      budgetConfidence: "medium",
+    };
+
+    const withEstReset = resolveEffectiveWindow(63, nowMs - 7_200_000, nowMs, false, {
+      ...baseLive,
+      estimatedResetAtMs: nowMs + 3 * 3_600_000 + 15 * 60_000,
+    });
+    expect(withEstReset.percentage).toBe(63);
+    expect(withEstReset.expiredReset).toBe(false);
+    expect(withEstReset.resetLabel).toBe("3小时15分后重置");
+
+    const untouched = resolveEffectiveWindow(100, nowMs - 7_200_000, nowMs, false, {
+      ...baseLive,
+      estimatedDropPct: 0,
+      deltaCostUsd: 0,
+      deltaRequests: 0,
+    });
+    expect(untouched.percentage).toBe(100);
+    expect(untouched.expiredReset).toBe(false);
+    expect(untouched.resetLabel).toBe("正常");
   });
 });

@@ -371,8 +371,16 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 		budUsd, budSrc, budConf := p.calibrator.ResolveBudgetForMode(in, cycCost, cycTok, cycReqs, cycUnp, anchorAt, budgetMode)
 
 		effAnchorAt := anchorAt
+		var estResetAt int64
 		if anchorFromReset {
-			effAnchorAt = b.ResetAt
+			effAnchorAt, estResetAt = usage.ResolveCrossResetWindowDESC(
+				mine,
+				func(ev spi.UsageEvent) bool { return eventPoolKey(ev.Model) == pool },
+				b.ResetAt,
+				winMs,
+				nowMs,
+				period == "weekly",
+			)
 		}
 		dCost, _, dReqs, dUnp := p.measurePoolWindowDESC(mine, pool, effAnchorAt, nowMs, matcher, pricingMode)
 		lastRec := p.lastReconcile(acc.ID + "::" + b.Key)
@@ -382,6 +390,12 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 			dCost, dReqs, dUnp, budUsd, budSrc, budConf, lastRec,
 			strat.FloorClampPct, strat.CrossResetVirtualAnchor,
 		)
+		if estResetAt > nowMs {
+			meta.EstimatedResetAtMs = estResetAt
+			if validUntil == 0 || estResetAt < validUntil {
+				validUntil = estResetAt
+			}
+		}
 
 		prevLive := b.Live
 		meaningful := prevLive == nil && (meta.Projected || meta.AnchorFromReset)
@@ -389,6 +403,7 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 			meaningful = b.Percentage != projPct ||
 				prevLive.Projected != meta.Projected ||
 				prevLive.AnchorFromReset != meta.AnchorFromReset ||
+				prevLive.EstimatedResetAtMs != meta.EstimatedResetAtMs ||
 				prevLive.FloorClamped != meta.FloorClamped ||
 				prevLive.DeltaRequests != meta.DeltaRequests ||
 				math.Abs(prevLive.DeltaCostUsd-meta.DeltaCostUsd) >= 0.05 ||

@@ -35,6 +35,7 @@ import {
 } from "@mote/ai-sdk";
 import { MoteBadge, MoteIconButton, MoteProgressBar } from "@mote/core-design-system";
 import { AccountOverflowMenu } from "../cards/AccountCardFooter";
+import { shouldIgnoreCardSelectClick } from "../cards/CardSelectionSupport";
 
 export interface CompactAccountTableProps {
   readonly rows: readonly UnifiedTableRow[];
@@ -84,7 +85,9 @@ export const CompactAccountTable: React.FC<CompactAccountTableProps> = ({
   onDelete,
 }) => {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
-  const sortableEnabled = Boolean(canDragSort && singlePlatform && onReorder && rows.length > 1);
+  const rowSelectionMode = !hideSelection && selectedKeys.size > 0;
+  const dndEnabled = Boolean(canDragSort && singlePlatform && onReorder && rows.length > 1);
+  const sortableEnabled = dndEnabled && !rowSelectionMode;
   const allSelected =
     rows.length > 0 && rows.every((r) => selectedKeys.has(`${r.platform}:${r.id}`));
 
@@ -140,7 +143,15 @@ export const CompactAccountTable: React.FC<CompactAccountTableProps> = ({
             const warnText = row.statusWarn ?? row.statusWarning;
 
             return (
-              <SortableTableRow key={key} id={row.id} sortable={sortableEnabled} checked={checked}>
+              <SortableTableRow
+                key={key}
+                id={row.id}
+                sortable={sortableEnabled}
+                checked={checked}
+                onRowSelect={
+                  rowSelectionMode ? () => onToggleSelect(row.platform, row.id) : undefined
+                }
+              >
                 {!hideSelection && (
                   <td className="px-3 py-2.5">
                     <div className="flex items-center gap-1.5">
@@ -339,7 +350,7 @@ export const CompactAccountTable: React.FC<CompactAccountTableProps> = ({
     </div>
   );
 
-  if (!sortableEnabled || !singlePlatform || !onReorder) {
+  if (!dndEnabled || !singlePlatform || !onReorder) {
     return tableBody;
   }
 
@@ -366,8 +377,9 @@ const SortableTableRow: React.FC<{
   readonly id: string;
   readonly sortable: boolean;
   readonly checked: boolean;
+  readonly onRowSelect?: () => void;
   readonly children: React.ReactNode;
-}> = ({ id, sortable, checked, children }) => {
+}> = ({ id, sortable, checked, onRowSelect, children }) => {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id,
     disabled: !sortable,
@@ -375,8 +387,16 @@ const SortableTableRow: React.FC<{
   return (
     <tr
       ref={setNodeRef}
+      onClick={
+        onRowSelect
+          ? (e) => {
+              if (shouldIgnoreCardSelectClick(e)) return;
+              onRowSelect();
+            }
+          : undefined
+      }
       className={`mote-account-row transition-colors hover:bg-[var(--mote-surface-subtle)] ${
-        sortable ? "cursor-grab active:cursor-grabbing" : ""
+        onRowSelect ? "cursor-pointer" : sortable ? "cursor-grab active:cursor-grabbing" : ""
       }`}
       style={{
         transform: CSS.Transform.toString(transform),

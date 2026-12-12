@@ -357,8 +357,16 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 		}
 
 		effAnchor := readingAt
+		var estResetAt int64
 		if anchorFromReset {
-			effAnchor = resetAt
+			effAnchor, estResetAt = usage.ResolveCrossResetWindowDESC(
+				mine,
+				nil,
+				resetAt,
+				winMs,
+				nowMs,
+				period == "weekly",
+			)
 		}
 		dCost, _, dReqs, dUnp := usage.SumEventsWindowDESC(mine, nil, nil, effAnchor, nowMs, matcher, pricingMode)
 		lastRec := p.lastReconcile(acc.ID + "::" + bucketKey)
@@ -368,6 +376,12 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 			dCost, dReqs, dUnp, budUsd, budSrc, budConf, lastRec,
 			strat.FloorClampPct, strat.CrossResetVirtualAnchor,
 		)
+		if estResetAt > nowMs {
+			meta.EstimatedResetAtMs = estResetAt
+			if nextResetAt == 0 || estResetAt < nextResetAt {
+				nextResetAt = estResetAt
+			}
+		}
 
 		if readingAt > anchorAt {
 			meta.Projected = true
@@ -379,6 +393,7 @@ func (p *Plugin) ProjectLiveQuota(ctx context.Context, acc spi.StoredAccount, no
 				prevLive.AnchorAtMs != meta.AnchorAtMs ||
 				prevLive.Projected != meta.Projected ||
 				prevLive.AnchorFromReset != meta.AnchorFromReset ||
+				prevLive.EstimatedResetAtMs != meta.EstimatedResetAtMs ||
 				prevLive.FloorClamped != meta.FloorClamped ||
 				prevLive.DeltaRequests != meta.DeltaRequests ||
 				math.Abs(prevLive.DeltaCostUsd-meta.DeltaCostUsd) >= 0.05 ||

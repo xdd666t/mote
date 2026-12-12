@@ -4,6 +4,7 @@ export interface LiveQuotaWindowMeta {
   readonly anchorFraction: number;
   readonly anchorAtMs: number;
   readonly anchorFromReset?: boolean;
+  readonly estimatedResetAtMs?: number;
   readonly estimatedDropPct: number;
   readonly deltaCostUsd: number;
   readonly deltaRequests: number;
